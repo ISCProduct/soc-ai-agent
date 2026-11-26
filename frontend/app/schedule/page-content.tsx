@@ -330,6 +330,7 @@ export default function PageContent() {
                     day.getMonth() === today.getMonth() &&
                     day.getDate() === today.getDate()
                   const dayEvents = day ? eventsOnDay(day) : []
+                  const dayLabel = day ? `${day.getFullYear()}年${day.getMonth() + 1}月${day.getDate()}日` : ''
                   return (
                     <Box
                       key={di}
@@ -350,8 +351,15 @@ export default function PageContent() {
                     >
                       {day && (
                         <>
+                          {/* マス全体のクリックはマウス・タップ用に残し、キーボードの入口は日付のボタン1つにする（#2215）。
+                              押すとマスのクリックへ伝わり、予定の追加を開く */}
                           <Box
+                            component="button"
+                            type="button"
+                            aria-label={`${dayLabel}、予定を追加`}
+                            aria-current={isToday ? 'date' : undefined}
                             sx={{
+                              p: 0, border: 0, font: 'inherit', cursor: 'pointer',
                               width: { xs: 20, sm: 26 }, height: { xs: 20, sm: 26 }, borderRadius: '50%', display: 'flex',
                               alignItems: 'center', justifyContent: 'center',
                               bgcolor: isToday ? '#1976d2' : 'transparent',
@@ -365,9 +373,14 @@ export default function PageContent() {
                           <Stack spacing={0.3}>
                             {dayEvents.map(ev => (
                               <Tooltip key={ev.id} title={`${ev.company_name} - ${ev.stage}${ev.title ? ` (${ev.title})` : ''}`}>
+                                {/* 予定の帯はボタンにして、キーボードでも編集を開けるようにする。名前は企業名と種類（#2215） */}
                                 <Box
+                                  component="button"
+                                  type="button"
+                                  aria-label={`${ev.company_name}、${ev.stage}${ev.title ? `（${ev.title}）` : ''}、予定を編集`}
                                   onClick={e => { e.stopPropagation(); openEditDialog(ev) }}
                                   sx={{
+                                    display: 'block', width: '100%', border: 0, font: 'inherit', textAlign: 'left',
                                     bgcolor: stageColor(ev.stage),
                                     color: '#fff',
                                     borderRadius: 0.5,
