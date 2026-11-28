@@ -315,5 +315,6 @@ func formatDate(t *time.Time) string {
 
 func startOfDayJST(t time.Time) time.Time {
 	j := t.In(jst)
-	return time.Date(j.Year(), j.Month(), j.Day(), 0, 0, 0, 0, jst)
+	// 暦日だけを UTC 0時で返す。JST 0時のまま DATE 列へ書くと、DSN loc=Local（UTC）で前日にずれる。
+	return time.Date(j.Year(), j.Month(), j.Day(), 0, 0, 0, 0, time.UTC)
 }
