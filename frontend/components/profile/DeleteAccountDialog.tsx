@@ -1,6 +1,7 @@
 'use client'
 
-import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, Typography } from '@mui/material'
+import { Button, Dialog, DialogActions, DialogContent, DialogTitle, Typography } from '@mui/material'
+import { Alert } from '@/components/common/Alert'
 
 type DeleteAccountDialogProps = {
   open: boolean
