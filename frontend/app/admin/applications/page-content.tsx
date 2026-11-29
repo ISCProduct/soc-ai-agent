@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState } from 'react'
 import {
-  Alert,
   Button,
   FormControl,
   InputLabel,
@@ -12,6 +11,7 @@ import {
   TableBody,
   TableCell,
   TableHead,
+  TablePagination,
   TableRow,
   TextField,
   Typography,
@@ -37,10 +37,14 @@ type AdminApplication = {
   notes: string
 }
 
+/** 1ページの件数。API の上限（100件）以内で、既定値と揃える（SOCAIAGENT-739） */
+const PAGE_SIZE = 50
+
 export default function PageContent() {
   const [applications, setApplications] = useState<AdminApplication[]>([])
-  /** 条件に合う総件数。API は新しい順に上限件数までしか返さない（SOCAIAGENT-739） */
+  /** 条件に合う総件数。API は新しい順に PAGE_SIZE 件ずつ返す（SOCAIAGENT-739） */
   const [total, setTotal] = useState(0)
+  const [page, setPage] = useState(0)
   const [statusFilter, setStatusFilter] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
@@ -66,13 +70,15 @@ export default function PageContent() {
     setScopeReady(true)
   }
 
-  const load = async (status = statusFilter, school = schoolId) => {
+  const load = async (status = statusFilter, school = schoolId, p = page) => {
     const seq = ++loadSeq.current
     setError('')
     setLoading(true)
     const params = new URLSearchParams()
     if (status) params.set('status', status)
     if (school !== undefined) params.set('school_id', String(school))
+    params.set('limit', String(PAGE_SIZE))
+    if (p > 0) params.set('offset', String(p * PAGE_SIZE))
     const qs = params.toString()
     try {
       const res = await fetch(`/api/admin/applications${qs ? `?${qs}` : ''}`, {
@@ -97,7 +103,7 @@ export default function PageContent() {
   useEffect(() => {
     if (!scopeReady) return
     void load()
-  }, [statusFilter, schoolId, scopeReady])
+  }, [statusFilter, schoolId, scopeReady, page])
 
   const save = async (app: AdminApplication) => {
     const next = pending[app.id] ?? { status: app.status, notes: app.notes || '' }
@@ -138,11 +144,15 @@ export default function PageContent() {
         <AdminPanelBody>
           <Stack direction="row" spacing={2} alignItems="center" sx={{ mb: 2, flexWrap: 'wrap' }}>
             <FormControl size="small" sx={{ minWidth: 200 }}>
-              <InputLabel>ステータス</InputLabel>
+              <InputLabel id="application-status-filter-label">ステータス</InputLabel>
               <Select
+                labelId="application-status-filter-label"
                 value={statusFilter}
                 label="ステータス"
-                onChange={(e) => setStatusFilter(e.target.value)}
+                onChange={(e) => {
+                  setStatusFilter(e.target.value)
+                  setPage(0)
+                }}
               >
                 <MenuItem value="">すべて</MenuItem>
                 {APPLICATION_STATUSES.map((s) => (
@@ -153,7 +163,14 @@ export default function PageContent() {
               </Select>
             </FormControl>
             {/* 担当校が1校の管理者には表示されず自動適用される(#798 の既存コンポーネント) */}
-            <SchoolFilterSelect value={schoolId} onChange={setSchoolId} onResolved={handleScopeResolved} />
+            <SchoolFilterSelect
+              value={schoolId}
+              onChange={(id) => {
+                setSchoolId(id)
+                setPage(0)
+              }}
+              onResolved={handleScopeResolved}
+            />
           </Stack>
           {loading ? (
             <ListSkeleton rows={3} label="応募を読み込み中" />
@@ -171,11 +188,6 @@ export default function PageContent() {
             )
           ) : (
             <>
-              {total > applications.length && (
-                <Alert severity="info" sx={{ mb: 2 }}>
-                  新しい順に {applications.length} 件を表示しています（全 {total} 件）。ステータスや学校で絞り込んでください。
-                </Alert>
-              )}
               <AdminTableWrapper>
                 <TableHead>
                   <TableRow>
@@ -241,6 +253,19 @@ export default function PageContent() {
                   })}
                 </TableBody>
               </AdminTableWrapper>
+              {total > PAGE_SIZE && (
+                <TablePagination
+                  component="div"
+                  count={total}
+                  page={page}
+                  onPageChange={(_, next) => setPage(next)}
+                  rowsPerPage={PAGE_SIZE}
+                  rowsPerPageOptions={[]}
+                  labelDisplayedRows={({ from, to, count }) => `${from}–${to} / ${count}件`}
+                  getItemAriaLabel={(type) => (type === 'next' ? '次のページ' : '前のページ')}
+                  sx={{ '& .MuiTablePagination-actions button': { minWidth: 44, minHeight: 44 } }}
+                />
+              )}
             </>
           )}
         </AdminPanelBody>
