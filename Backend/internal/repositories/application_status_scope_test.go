@@ -42,19 +42,22 @@ func TestFindAll_ScopedBySchool(t *testing.T) {
 	repo, mock, captured := newAppStatusRepo(t)
 	schoolID := uint(5)
 
+	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `user_application_statuses` JOIN users").
+		WithArgs(schoolID, schoolID).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
 	// 学園一致の条件も入る（#1675）。素の school_id だけだと他学園の学生の応募が混ざる。
 	mock.ExpectQuery("SELECT .* FROM `user_application_statuses` JOIN users ON users.id = user_application_statuses.user_id WHERE users.school_id = \\? AND users.organization_id = \\(SELECT organization_id FROM schools WHERE id = \\?\\)").
-		WithArgs(schoolID, schoolID).
+		WithArgs(schoolID, schoolID, 50).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "company_id", "status"}))
 
-	if _, err := repo.FindAll(0, 0, "", &schoolID); err != nil {
+	if _, _, err := repo.FindAll(0, 0, "", &schoolID, 50, 0); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
 	}
 
-	sql := (*captured)[0]
+	sql := (*captured)[1]
 	// created_at は users 側にも存在するため、修飾を外すと MySQL が
 	// "Column 'created_at' in order clause is ambiguous" で落ちる
 	if !strings.Contains(sql, "ORDER BY user_application_statuses.created_at") {
@@ -67,18 +70,48 @@ func TestFindAll_ScopedBySchool(t *testing.T) {
 func TestFindAll_NoSchoolFilterKeepsQueryUnchanged(t *testing.T) {
 	repo, mock, captured := newAppStatusRepo(t)
 
-	mock.ExpectQuery("SELECT \\* FROM `user_application_statuses` WHERE user_id = \\?").
+	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `user_application_statuses` WHERE user_id = \\?").
 		WithArgs(uint(7)).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+	mock.ExpectQuery("SELECT \\* FROM `user_application_statuses` WHERE user_id = \\?").
+		WithArgs(uint(7), 50).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "company_id", "status"}))
 
-	if _, err := repo.FindAll(7, 0, "", nil); err != nil {
+	if _, _, err := repo.FindAll(7, 0, "", nil, 50, 0); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains((*captured)[0], "JOIN users") {
-		t.Errorf("絞り込みなしなのに JOIN が付いている: %s", (*captured)[0])
+	for _, q := range *captured {
+		if strings.Contains(q, "JOIN users") {
+			t.Errorf("絞り込みなしなのに JOIN が付いている: %s", q)
+		}
+	}
+}
+
+// TestFindAll_LimitOffsetAndTotal は一覧に LIMIT/OFFSET が付き、総件数を別に数えることを検証する（SOCAIAGENT-739）。
+func TestFindAll_LimitOffsetAndTotal(t *testing.T) {
+	repo, mock, captured := newAppStatusRepo(t)
+
+	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `user_application_statuses` WHERE company_id = \\?").
+		WithArgs(uint(3)).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(123))
+	mock.ExpectQuery("SELECT \\* FROM `user_application_statuses` WHERE company_id = \\? ORDER BY .* LIMIT \\? OFFSET \\?").
+		WithArgs(uint(3), 20, 40).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "company_id", "status"}).AddRow(1, 1, 3, "applied"))
+	mock.ExpectQuery("SELECT \\* FROM `companies`").
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(3))
+
+	got, total, err := repo.FindAll(0, 3, "", nil, 20, 40)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if total != 123 || len(got) != 1 {
+		t.Errorf("total=%d len=%d, want 123/1", total, len(got))
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("%v (SQL: %v)", err, *captured)
 	}
 }
 

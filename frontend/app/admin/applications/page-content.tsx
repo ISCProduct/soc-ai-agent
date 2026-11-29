@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import {
+  Alert,
   Button,
   FormControl,
   InputLabel,
@@ -38,6 +39,8 @@ type AdminApplication = {
 
 export default function PageContent() {
   const [applications, setApplications] = useState<AdminApplication[]>([])
+  /** 条件に合う総件数。API は新しい順に上限件数までしか返さない（SOCAIAGENT-739） */
+  const [total, setTotal] = useState(0)
   const [statusFilter, setStatusFilter] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
@@ -81,7 +84,9 @@ export default function PageContent() {
         setError(data?.error || '応募一覧の取得に失敗しました')
         return
       }
-      setApplications(data?.applications || [])
+      const list: AdminApplication[] = data?.applications || []
+      setApplications(list)
+      setTotal(typeof data?.total === 'number' ? data.total : list.length)
     } catch {
       if (seq === loadSeq.current) setError('応募一覧の取得に失敗しました。通信状況を確認して再読み込みしてください')
     } finally {
@@ -165,71 +170,78 @@ export default function PageContent() {
               />
             )
           ) : (
-            <AdminTableWrapper>
-              <TableHead>
-                <TableRow>
-                  <TableCell>ID</TableCell>
-                  <TableCell>ユーザー</TableCell>
-                  <TableCell>企業</TableCell>
-                  <TableCell>ステータス</TableCell>
-                  <TableCell>メモ</TableCell>
-                  <TableCell />
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {applications.map((app) => {
-                  const edit = pending[app.id] ?? { status: app.status, notes: app.notes || '' }
-                  const nexts = adminNextStatuses(app.status)
-                  return (
-                    <TableRow key={app.id}>
-                      <TableCell>{app.id}</TableCell>
-                      <TableCell>{app.user_id}</TableCell>
-                      <TableCell>{app.company_name || app.company_id}</TableCell>
-                      <TableCell>
-                        {nexts.length === 0 ? (
-                          <StatusBadge status={app.status} fallbackLabel={STATUS_LABELS[app.status] || app.status} />
-                        ) : (
-                          <Select
+            <>
+              {total > applications.length && (
+                <Alert severity="info" sx={{ mb: 2 }}>
+                  新しい順に {applications.length} 件を表示しています（全 {total} 件）。ステータスや学校で絞り込んでください。
+                </Alert>
+              )}
+              <AdminTableWrapper>
+                <TableHead>
+                  <TableRow>
+                    <TableCell>ID</TableCell>
+                    <TableCell>ユーザー</TableCell>
+                    <TableCell>企業</TableCell>
+                    <TableCell>ステータス</TableCell>
+                    <TableCell>メモ</TableCell>
+                    <TableCell />
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {applications.map((app) => {
+                    const edit = pending[app.id] ?? { status: app.status, notes: app.notes || '' }
+                    const nexts = adminNextStatuses(app.status)
+                    return (
+                      <TableRow key={app.id}>
+                        <TableCell>{app.id}</TableCell>
+                        <TableCell>{app.user_id}</TableCell>
+                        <TableCell>{app.company_name || app.company_id}</TableCell>
+                        <TableCell>
+                          {nexts.length === 0 ? (
+                            <StatusBadge status={app.status} fallbackLabel={STATUS_LABELS[app.status] || app.status} />
+                          ) : (
+                            <Select
+                              size="small"
+                              value={edit.status}
+                              onChange={(e) =>
+                                setPending((prev) => ({
+                                  ...prev,
+                                  [app.id]: { ...edit, status: e.target.value },
+                                }))
+                              }
+                            >
+                              <MenuItem value={app.status}>{STATUS_LABELS[app.status] || app.status}</MenuItem>
+                              {nexts.map((s) => (
+                                <MenuItem key={s} value={s}>
+                                  {STATUS_LABELS[s] || s}
+                                </MenuItem>
+                              ))}
+                            </Select>
+                          )}
+                        </TableCell>
+                        <TableCell>
+                          <TextField
                             size="small"
-                            value={edit.status}
+                            value={edit.notes}
                             onChange={(e) =>
                               setPending((prev) => ({
                                 ...prev,
-                                [app.id]: { ...edit, status: e.target.value },
+                                [app.id]: { ...edit, notes: e.target.value },
                               }))
                             }
-                          >
-                            <MenuItem value={app.status}>{STATUS_LABELS[app.status] || app.status}</MenuItem>
-                            {nexts.map((s) => (
-                              <MenuItem key={s} value={s}>
-                                {STATUS_LABELS[s] || s}
-                              </MenuItem>
-                            ))}
-                          </Select>
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        <TextField
-                          size="small"
-                          value={edit.notes}
-                          onChange={(e) =>
-                            setPending((prev) => ({
-                              ...prev,
-                              [app.id]: { ...edit, notes: e.target.value },
-                            }))
-                          }
-                        />
-                      </TableCell>
-                      <TableCell>
-                        <Button size="small" variant="contained" onClick={() => void save(app)}>
-                          更新
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  )
-                })}
-              </TableBody>
-            </AdminTableWrapper>
+                          />
+                        </TableCell>
+                        <TableCell>
+                          <Button size="small" variant="contained" onClick={() => void save(app)}>
+                            更新
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    )
+                  })}
+                </TableBody>
+              </AdminTableWrapper>
+            </>
           )}
         </AdminPanelBody>
       </AdminPanel>
