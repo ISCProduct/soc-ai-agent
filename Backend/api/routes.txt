@@ -148,9 +148,7 @@ GET /api/admin/users
 DELETE /api/admin/users/:id
 PUT /api/admin/users/:id
 POST /api/admin/users/purge-expired
-GET /api/admin/vector/collections
 POST /api/admin/vector/reembed
-GET /api/admin/vector/stats
 GET /api/admin/vector/status
 POST /api/admin/whats-new/ingest
 GET /api/applications

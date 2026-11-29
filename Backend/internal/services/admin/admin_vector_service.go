@@ -50,14 +50,6 @@ func (s *AdminVectorService) Reembed(ctx context.Context, body []byte) (*AdminVe
 	return s.proxyJSON(ctx, http.MethodPost, s.ragBaseURL+"/vector/reembed", body)
 }
 
-func (s *AdminVectorService) Stats(ctx context.Context) (*AdminVectorProxyResult, error) {
-	return s.proxyJSON(ctx, http.MethodGet, s.ragBaseURL+"/vector/stats", nil)
-}
-
-func (s *AdminVectorService) Collections(ctx context.Context) (*AdminVectorProxyResult, error) {
-	return s.proxyJSON(ctx, http.MethodGet, s.ragBaseURL+"/vector/collections", nil)
-}
-
 func (s *AdminVectorService) proxyJSON(ctx context.Context, method, endpoint string, body []byte) (*AdminVectorProxyResult, error) {
 	var reader io.Reader
 	if body != nil {
