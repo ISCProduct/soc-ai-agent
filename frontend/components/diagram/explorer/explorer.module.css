@@ -133,7 +133,9 @@
 .detailPanel .detailBody h4 { color:var(--ui-ink,#0f172a); font-size:15px; font-weight:700; }
 .detailPanel .detailFooter { flex-direction:row; gap:12px; padding:16px 24px; border-top:1px solid var(--ui-rule,#d0d7de); margin-top:auto; }
 .detailPanel .detailFooter > * { flex:1; min-width:0; min-height:44px; white-space:nowrap; }
+/* outlined はブランド色の文字。contained まで同じ色にすると青背景で文字が消える */
 .aiButton { color:var(--ui-mark,#0072b2)!important; border-color:var(--ui-mark,#0072b2)!important; }
+.aiButton:global(.MuiButton-contained) { color:#fff!important; }
 .sheet { height:94dvh; max-height:calc(100dvh - env(safe-area-inset-top) - 8px); border-radius:16px 16px 0 0; padding-bottom:env(safe-area-inset-bottom); background:var(--ui-field,#fff)!important; }
 .handle { height:4px; width:48px; border-radius:4px; background:var(--ui-ink-faint,#64748b); margin:12px auto 8px; flex-shrink:0; }
 .sheet .details { flex:1; height:auto; overflow:hidden; }
