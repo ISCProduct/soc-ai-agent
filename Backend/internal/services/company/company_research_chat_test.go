@@ -82,6 +82,28 @@ func TestResearchChat_Answered(t *testing.T) {
 	assert.NotContains(t, llm.prompt, "他社の文章")
 }
 
+// マスタの従業員数などは登録情報材料に含め、EDINET 未取込でも答えられるようにする。
+func TestResearchChat_IncludesCompanyProfileNumbers(t *testing.T) {
+	t.Setenv("COMPANY_RESEARCH_CHAT_ENABLED", "true")
+	repo := &mocks.CompanyRepositoryMock{}
+	repo.On("FindByID", uint(10)).Return(&models.Company{
+		ID: 10, Name: "合成信託", IsActive: true, Industry: "金融",
+		EmployeeCount: 6431, EmployeeCountBasis: "consolidated",
+		AverageAge: 41.5, FemaleRatio: 32, Culture: "お客さま本位",
+	}, nil)
+	llm := &fakeLLM{reply: `{"status":"answered","answer":"従業員数は6431人（連結）です。","source_ids":["M1"]}`}
+	svc := company.NewResearchChatService(repo, &fakeResearch{}, &fakeQuerier{}, llm, &fakeQuota{})
+	ans, err := svc.Ask(context.Background(), 7, 10, 0, "従業員数は？")
+	require.NoError(t, err)
+	assert.Equal(t, "answered", ans.Status)
+	assert.Contains(t, llm.prompt, "従業員数:")
+	assert.Contains(t, llm.prompt, "6431")
+	assert.Contains(t, llm.prompt, "平均年齢: 41.5歳")
+	assert.Contains(t, llm.prompt, "女性比率: 32%")
+	assert.Contains(t, llm.prompt, "企業文化: お客さま本位")
+	assert.Contains(t, ans.Answer, "6431")
+}
+
 func TestResearchChat_RejectsUnknownSourceIDs(t *testing.T) {
 	// 渡していない番号を出典に挙げた回答は、材料に基づかないとみなして捨てる
 	llm := &fakeLLM{reply: `{"status":"answered","answer":"推測の答え","source_ids":["M99"]}`}

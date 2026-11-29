@@ -266,9 +266,21 @@ func registeredProfileText(c *models.Company) string {
 	addf("業種", c.Industry)
 	addf("主な事業", c.MainBusiness)
 	addf("会社の説明", c.Description)
+	addf("企業文化", c.Culture)
 	addf("所在地", c.Location)
 	if c.FoundedYear > 0 {
 		addf("設立年", strconv.Itoa(c.FoundedYear))
+	}
+	// マスタに載っている数字も材料にする。ここに入れないと「従業員数は？」が
+	// EDINET 未取込の会社で全部 not_found になり、画面上は使い物にならない。
+	if c.EmployeeCount > 0 {
+		addf("従業員数", models.FormatEmployeeCount(c.EmployeeCount, c.EmployeeCountBasis))
+	}
+	if c.AverageAge > 0 {
+		addf("平均年齢", strconv.FormatFloat(c.AverageAge, 'f', -1, 64)+"歳")
+	}
+	if c.FemaleRatio > 0 {
+		addf("女性比率", strconv.FormatFloat(c.FemaleRatio, 'f', -1, 64)+"%")
 	}
 	addf("公式サイト", c.WebsiteURL)
 	return strings.Join(parts, "\n")
