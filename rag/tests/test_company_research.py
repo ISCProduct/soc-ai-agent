@@ -79,11 +79,10 @@ def test_query_two_companies_uses_in(client):
 def test_similar_companies_ranks_by_company_document_vectors(client):
     col, chroma = _collection()
     col.get.return_value = {"embeddings": [[1.0, 0.0], [1.0, 0.0]]}
-    col.count.return_value = 4
-    col.query.return_value = {
-        "metadatas": [[{"company_id": 8}, {"company_id": 9}, {"company_id": 5}]],
-        "distances": [[0.1, 0.9, 0.0]],
-    }
+    col.query.side_effect = [
+        {"metadatas": [[{"company_id": 8}]], "distances": [[0.1]]},
+        {"metadatas": [[{"company_id": 9}]], "distances": [[0.9]]},
+    ]
     with patch.object(store, "get_chroma_client", return_value=chroma):
         res = client.post("/company-research/similar", json={"company_id": 5, "limit": 2})
     assert res.status_code == 200, res.text
@@ -91,7 +90,24 @@ def test_similar_companies_ranks_by_company_document_vectors(client):
     assert [row["company_id"] for row in results] == [8, 9]
     assert results[0]["score"] > results[1]["score"]
     assert col.get.call_args.kwargs["where"] == {"company_id": 5}
-    assert col.query.call_args.kwargs["where"] == {"company_id": {"$ne": 5}}
+    assert [call.kwargs["where"] for call in col.query.call_args_list] == [
+        {"company_id": {"$nin": [5]}},
+        {"company_id": {"$nin": [5, 8]}},
+    ]
+
+
+def test_similar_companies_finds_distinct_companies_beyond_many_chunks(client):
+    col, chroma = _collection()
+    col.get.return_value = {"embeddings": [[1.0, 0.0]]}
+    # 先頭100件が同一企業でも、企業除外フィルターで次の企業を検索できる。
+    col.query.side_effect = [
+        {"metadatas": [[{"company_id": 8}]], "distances": [[0.1]]},
+        {"metadatas": [[{"company_id": 9}]], "distances": [[0.2]]},
+    ]
+    with patch.object(store, "get_chroma_client", return_value=chroma):
+        res = client.post("/company-research/similar", json={"company_id": 5, "limit": 2})
+    assert res.status_code == 200, res.text
+    assert [row["company_id"] for row in res.json()["companies"]] == [8, 9]
 
 
 def test_similar_companies_returns_empty_when_source_has_no_vectors(client):

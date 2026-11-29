@@ -62,6 +62,9 @@ def _get_embeddings_cached(provider: str, model: str, base_url: str | None, api_
     }
     if base_url:
         kwargs["base_url"] = base_url
+    if provider == "local":
+        # Ollama OpenAI互換APIはトークンID配列を受け付けず、文字列入力を必要とする。
+        kwargs["check_embedding_ctx_length"] = False
     return OpenAIEmbeddings(**kwargs)
 
 

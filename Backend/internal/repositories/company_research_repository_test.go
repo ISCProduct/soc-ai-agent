@@ -114,17 +114,18 @@ func toDriverValues(vs []any) []driver.Value {
 func TestCompanyResearchRepository_MarkIndexedMatchesHash(t *testing.T) {
 	repo, mock := newResearchRepo(t)
 	mock.ExpectBegin()
-	mock.ExpectExec("UPDATE `company_documents` SET `indexed_at`=.*,`updated_at`=.* WHERE id = \\? AND content_hash = \\?").
-		WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), 3, "h3").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("UPDATE `company_documents` SET `indexed_at`=.*,`updated_at`=.* WHERE id = \\? AND content_hash = \\? AND index_generation = \\?").
+		WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), 3, "h3", uint64(4)).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
-	require.NoError(t, repo.MarkIndexed(context.Background(), []models.CompanyDocument{{ID: 3, ContentHash: "h3"}}, time.Now()))
+	require.NoError(t, repo.MarkIndexed(context.Background(), []models.CompanyDocument{{ID: 3, ContentHash: "h3", IndexGeneration: 4}}, time.Now()))
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
 func TestCompanyResearchRepository_ResetIndexed(t *testing.T) {
 	repo, mock := newResearchRepo(t)
 	mock.ExpectBegin()
-	mock.ExpectExec("UPDATE `company_documents` SET `indexed_at`=.* WHERE indexed_at IS NOT NULL").
+	mock.ExpectExec("UPDATE `company_documents` SET `index_generation`=index_generation \\+ 1,`indexed_at`=\\? WHERE id > 0").
+		WithArgs(nil).
 		WillReturnResult(sqlmock.NewResult(0, 12))
 	mock.ExpectCommit()
 	count, err := repo.ResetIndexed(context.Background())

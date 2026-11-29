@@ -9,8 +9,10 @@ from __future__ import annotations
 import logging
 import math
 import re
+import threading
+from contextlib import contextmanager
 from datetime import datetime, timezone
-from typing import Any, Dict, List
+from typing import Any, Dict, Iterator, List
 
 from vector_store import get_chroma_client, physical_collection_name
 
@@ -21,6 +23,14 @@ COLLECTION_COMPANY_RESEARCH = "company_research"
 # 1チャンクの目安の文字数と、前のチャンクとの重なり。有報の1節（数百〜数千字）を数個に分ける長さ。
 CHUNK_CHARS = 600
 CHUNK_OVERLAP = 100
+_COMPANY_RESEARCH_INDEX_LOCK = threading.RLock()
+
+
+@contextmanager
+def index_lock() -> Iterator[None]:
+    """企業研究インデックス更新とコレクション再作成を直列化する。"""
+    with _COMPANY_RESEARCH_INDEX_LOCK:
+        yield
 
 _SENTENCE_END = re.compile(r"(?<=[。！？\n])")
 
@@ -144,30 +154,29 @@ def similar_companies(company_id: int, limit: int) -> List[Dict[str, Any]]:
     if source is None:
         return []
 
-    candidate_count = max(collection.count() - len(source_vectors), 0)
-    if candidate_count == 0:
-        return []
-    result = collection.query(
-        query_embeddings=[source],
-        n_results=min(candidate_count, max(limit * 20, 100)),
-        where={"company_id": {"$ne": int(company_id)}},
-        include=["metadatas", "distances"],
-    )
-    metadatas = (result.get("metadatas") or [[]])[0]
-    distances = (result.get("distances") or [[]])[0]
-    best_by_company: Dict[int, float] = {}
-    for meta, distance in zip(metadatas, distances):
+    excluded_ids = [int(company_id)]
+    matches: List[Dict[str, Any]] = []
+    # 最も近い未選択チャンクを1件ずつ取得し、企業単位の上位候補を返す。
+    for _ in range(limit):
+        result = collection.query(
+            query_embeddings=[source],
+            n_results=1,
+            where={"company_id": {"$nin": list(excluded_ids)}},
+            include=["metadatas", "distances"],
+        )
+        metadatas = (result.get("metadatas") or [[]])[0]
+        distances = (result.get("distances") or [[]])[0]
+        if not metadatas or not distances:
+            break
         try:
-            candidate_id = int((meta or {}).get("company_id", 0))
+            candidate_id = int((metadatas[0] or {}).get("company_id", 0))
         except (TypeError, ValueError):
-            continue
-        if candidate_id <= 0 or candidate_id == int(company_id):
-            continue
-        score = 1.0 - float(distance)
-        best_by_company[candidate_id] = max(score, best_by_company.get(candidate_id, float("-inf")))
-    matches = [{"company_id": candidate_id, "score": score} for candidate_id, score in best_by_company.items()]
-    matches.sort(key=lambda row: (-row["score"], row["company_id"]))
-    return matches[:limit]
+            break
+        if candidate_id <= 0 or candidate_id in excluded_ids:
+            break
+        excluded_ids.append(candidate_id)
+        matches.append({"company_id": candidate_id, "score": 1.0 - float(distances[0])})
+    return matches
 
 
 def _normalized_centroid(vectors: List[List[float]], dimensions: int) -> List[float] | None:

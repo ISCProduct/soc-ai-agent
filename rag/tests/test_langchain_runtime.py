@@ -52,6 +52,7 @@ def test_langchain_runtime_local_provider_uses_base_url_without_openai_key(monke
     assert kwargs["model"] == "nomic-embed-text"
     assert kwargs["base_url"] == "http://ollama:11434/v1"
     assert kwargs["api_key"] == "local"
+    assert kwargs["check_embedding_ctx_length"] is False
 
 
 def test_langchain_runtime_local_provider_requires_base_url(monkeypatch):
