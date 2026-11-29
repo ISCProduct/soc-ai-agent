@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -266,6 +267,38 @@ func TestCompanyRelationController_WebSearchCompanies_NoCandidates(t *testing.T)
 	if len(payload.Results) != 0 {
 		t.Fatalf("候補なしを期待: %s", rec.Body.String())
 	}
+}
+
+func TestCompanyRelationController_GetInterviewHints_Success(t *testing.T) {
+	repo := &mocks.CompanyRelationQueryRepositoryMock{}
+	repo.On("GetCompaniesFiltered", 1, 0, "", "テスト株式会社", "").Return([]models.Company{
+		{ID: 1, Name: "テスト株式会社", Description: "会社概要", WebsiteURL: "https://example.com"},
+	}, int64(1), nil)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/company/hints" {
+			t.Fatalf("unexpected path: %s", r.URL.Path)
+		}
+		_, _ = w.Write([]byte(`{"style_tags":["論理重視"],"top_questions":["志望動機は？"]}`))
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("RAG_REVIEW_URL", srv.URL)
+	_ = os.Unsetenv("RAG_REVIEW_TOKEN")
+
+	req := httptest.NewRequest(http.MethodPost, "/api/companies/interview-hints", strings.NewReader(`{"company_name":"テスト株式会社","position":"エンジニア"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+
+	testsupport.AssertStatus(t, newCompanyRelationController(repo).GetInterviewHints, testsupport.NewCtx(req, rec), http.StatusOK)
+
+	var payload map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := payload["company_brief"]; !ok {
+		t.Fatalf("company_brief が無い: %s", rec.Body.String())
+	}
+	repo.AssertExpectations(t)
 }
 
 func TestCompanyRelationController_ValidateCompany_BudgetExceededHidesSentinel(t *testing.T) {

@@ -12,12 +12,9 @@ describe('企業別面接ヒントAPI', () => {
   it('RAGが失敗した場合はエラーを返し、空の成功レスポンスにしない', async () => {
     global.fetch = jest.fn()
       .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({ brief: '企業概要' }),
-      } as Response)
-      .mockResolvedValueOnce({
         ok: false,
         status: 503,
+        json: async () => ({ error: '企業の面接傾向を取得できませんでした' }),
       } as Response)
 
     const request = new NextRequest('http://localhost/api/companies/interview-hints', {
@@ -31,6 +28,12 @@ describe('企業別面接ヒントAPI', () => {
     await expect(response.json()).resolves.toEqual({
       error: '企業の面接傾向を取得できませんでした',
     })
+    expect(global.fetch).toHaveBeenCalledWith(
+      'http://localhost:8080/api/companies/interview-hints',
+      expect.objectContaining({
+        method: 'POST',
+      }),
+    )
   })
 
   it('企業名が空の場合は入力エラーを返す', async () => {

@@ -566,6 +566,7 @@ func (s *InterviewService) applyReportScores(session *models.InterviewSession, r
 		log.Printf("[CrossFeature] interview score update failed for session %d: %v\n", sessionID, err)
 		// 反映できていないので権利を返す。次の試行が改めて確保できる。
 		s.releaseScoresClaim(sessionID)
+		return fmt.Errorf("面接スコアの反映に失敗 (session=%d): %w", sessionID, err)
 	} else if s.matchingRunner != nil && !repositories.IsInterviewSnapshotSession(targetSession) {
 		userID, sessionID := session.UserID, targetSession
 		safego.Go(func() {
