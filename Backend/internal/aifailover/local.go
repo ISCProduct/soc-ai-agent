@@ -144,10 +144,13 @@ type LocalTTS struct {
 	URL     string // 例 http://192.168.0.10:50021
 	Speaker string // VOICEVOX の話者 ID
 	HTTP    *http.Client
+	// LastMouthCues は直近の Speak で audio_query から作った口の形の時刻表（SOCAIAGENT-749）。
+	LastMouthCues []MouthCue
 }
 
 // Speak は読み上げの WAV を返す。
 func (l *LocalTTS) Speak(ctx context.Context, text string) ([]byte, error) {
+	l.LastMouthCues = nil
 	base := strings.TrimRight(l.URL, "/")
 	query := url.Values{"text": {text}, "speaker": {l.Speaker}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/audio_query?"+query.Encode(), nil)
@@ -157,6 +160,9 @@ func (l *LocalTTS) Speak(ctx context.Context, text string) ([]byte, error) {
 	audioQuery, err := do(l.HTTP, req)
 	if err != nil {
 		return nil, fmt.Errorf("local tts audio_query: %w", err)
+	}
+	if cues, cueErr := MouthCuesFromAudioQuery(audioQuery); cueErr == nil {
+		l.LastMouthCues = cues
 	}
 	req, err = http.NewRequestWithContext(ctx, http.MethodPost, base+"/synthesis?"+url.Values{"speaker": {l.Speaker}}.Encode(), bytes.NewReader(audioQuery))
 	if err != nil {

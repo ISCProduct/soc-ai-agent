@@ -16,17 +16,19 @@ const backendOrigin = process.env.NEXT_PUBLIC_BACKEND_URL || process.env.BACKEND
  * しまうため、本番だけで踏む。`'wasm-unsafe-eval'` が許すのはWebAssemblyの
  * コンパイルだけで、JavaScriptの eval() は許可しない。
  */
-function cspValue({ wasm }: { wasm: boolean }): string {
+function cspValue({ wasm, imgBlob = false }: { wasm: boolean; imgBlob?: boolean }): string {
   // 開発モードのバンドラ（Turbopack）が eval() を使うため 'unsafe-eval' が必要
   const scriptSrc = isDev
     ? "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://va.vercel-scripts.com"
     : `script-src 'self' 'unsafe-inline'${wasm ? " 'wasm-unsafe-eval'" : ''} https://va.vercel-scripts.com`
+  // 面接の3Dモデルは埋め込みテクスチャを blob: で読むことがある（SOCAIAGENT-749）
+  const imgSrc = imgBlob ? "img-src 'self' data: blob: https:" : "img-src 'self' data: https:"
   return [
     "default-src 'self'",
     scriptSrc,
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src 'self' https://fonts.gstatic.com",
-    "img-src 'self' data: https:",
+    imgSrc,
     // blob: URL の音声/動画再生を許可（AI面接の TTS は blob: 経由で再生。connect-src の blob: では不足）
     "media-src 'self' blob:",
     // 開発モードの HMR の WebSocket 接続を許可
@@ -63,7 +65,7 @@ const interviewPermissionsHeader = {
 // Live2D(Cubism Core)のWebAssemblyを使うのは面接ページだけなので、許可もここに限る
 const interviewCspHeader = {
   key: 'Content-Security-Policy',
-  value: cspValue({ wasm: true }),
+  value: cspValue({ wasm: true, imgBlob: true }),
 }
 
 const nextConfig: NextConfig = {
@@ -86,6 +88,10 @@ const nextConfig: NextConfig = {
         // Live2D の資産（Core・モデル・テクスチャ）はデプロイ時にしか変わらない。
         // 既定の max-age=0 だと面接のたびに全部を問い合わせ直すので、1日はキャッシュさせる。
         source: '/live2d/:path*',
+        headers: [{ key: 'Cache-Control', value: 'public, max-age=86400, stale-while-revalidate=604800' }],
+      },
+      {
+        source: '/avatar3d/:path*',
         headers: [{ key: 'Cache-Control', value: 'public, max-age=86400, stale-while-revalidate=604800' }],
       },
       {

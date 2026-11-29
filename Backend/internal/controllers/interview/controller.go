@@ -431,22 +431,7 @@ func (c *InterviewController) Turn(ctx echo.Context) error {
 		return httpapi.InternalError(err)
 	}
 
-	return writeTurnMultipart(ctx, map[string]any{
-		"limit_reached":            result.LimitReached,
-		"limit_reason":             result.LimitReason,
-		"user_text":                result.UserText,
-		"ai_text":                  result.AIText,
-		"utterance_save_failed":    result.UtteranceSaveFailed,
-		"question_source":          result.QuestionSource,
-		"question_category":        result.QuestionCategory,
-		"is_deepening":             result.IsDeepening,
-		"total_questions":          result.TotalQuestions,
-		"resolved_company_id":      result.ResolvedCompanyID,
-		"custom_questions_enabled": result.CustomQuestionsEnabled,
-		"ai_fallback":              result.AIFallback,
-		"company_reading":          result.CompanyReading,
-		"company_reading_resolved": result.CompanyReadingResolved,
-	}, result.Audio)
+	return writeTurnMultipart(ctx, turnMeta(result, true), result.Audio)
 }
 
 // StartTurn POST /api/interviews/:id/start-turn
@@ -508,7 +493,13 @@ func (c *InterviewController) StartTurn(ctx echo.Context) error {
 		return httpapi.InternalError(err)
 	}
 
-	return writeTurnMultipart(ctx, map[string]any{
+	return writeTurnMultipart(ctx, turnMeta(result, false), result.Audio)
+}
+
+// turnMeta は Turn / StartTurn の JSON メタを組み立てる。
+// includeUser が true のときだけ user_text を入れる（Turn）。
+func turnMeta(result *interviewsvc.TurnResult, includeUser bool) map[string]any {
+	meta := map[string]any{
 		"limit_reached":            result.LimitReached,
 		"limit_reason":             result.LimitReason,
 		"ai_text":                  result.AIText,
@@ -522,7 +513,18 @@ func (c *InterviewController) StartTurn(ctx echo.Context) error {
 		"ai_fallback":              result.AIFallback,
 		"company_reading":          result.CompanyReading,
 		"company_reading_resolved": result.CompanyReadingResolved,
-	}, result.Audio)
+	}
+	if includeUser {
+		meta["user_text"] = result.UserText
+	}
+	// 3D 口パク用。空ならキーを省略して古いクライアントとの差分を小さくする。
+	if len(result.AIReading) > 0 {
+		meta["ai_reading"] = result.AIReading
+	}
+	if len(result.AIMouthCues) > 0 {
+		meta["ai_mouth_cues"] = result.AIMouthCues
+	}
+	return meta
 }
 
 // writeTurnMultipart は Turn / StartTurn の応答を multipart/mixed で書く。

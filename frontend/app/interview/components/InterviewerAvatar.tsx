@@ -5,17 +5,21 @@ import dynamic from 'next/dynamic'
 
 import Avatar2D from './Avatar2D'
 
-// Live2DAvatar は WebGL(window)前提のため、Avatar2D と違い ssr:false が必須。
+// Live2D / Three は WebGL(window)前提のため ssr:false。
 const Live2DAvatar = dynamic(() => import('./Live2DAvatar'), { ssr: false })
+const ThreeAvatar = dynamic(() => import('./ThreeAvatar'), { ssr: false })
 
-// 資産（Cubism Core・モデル）が未配置の環境でも、毎セッション必ず404するリクエストを
-// 試みない・SSR直後に一瞬アバターが空白になるのを避けるため、明示的なフラグで止める。
-// 置いて試すときは .env.local で NEXT_PUBLIC_LIVE2D_ENABLED=true にする。
-//
-// 読み取りを関数にしているのはモジュール読み込み時の値で固定しないため。
-// Next は NEXT_PUBLIC_* をビルド時に埋めるので、本番の結果は定数と同じ。
-function live2dEnabled(): boolean {
-  return process.env.NEXT_PUBLIC_LIVE2D_ENABLED === 'true'
+export type AvatarRenderer = 'three' | 'live2d' | '2d'
+
+/**
+ * ビルド時の表示方式。既定は 2d。
+ * NEXT_PUBLIC_LIVE2D_ENABLED=true は移行期間のあいだ live2d と同じ扱い（SOCAIAGENT-749）。
+ */
+export function preferredAvatarRenderer(): AvatarRenderer {
+  const v = process.env.NEXT_PUBLIC_AVATAR_RENDERER
+  if (v === 'three' || v === 'live2d' || v === '2d') return v
+  if (process.env.NEXT_PUBLIC_LIVE2D_ENABLED === 'true') return 'live2d'
+  return '2d'
 }
 
 export interface InterviewerAvatarProps {
@@ -25,30 +29,17 @@ export interface InterviewerAvatarProps {
   active: boolean
   pending?: boolean
   acknowledgeSignal?: number
+  /** 学生が録音中（聞いている姿勢用） */
+  listening?: boolean
 }
 
 /**
- * 面接官アバターの描画エンジンを選ぶ入口。
- *
- * `NEXT_PUBLIC_LIVE2D_ENABLED=true` のときだけ Live2D を試す。Core/モデルが
- * 未配置、または置かれたモデルが面接官として要件（口・うなずき）を満たさない
- * 場合は `onUnavailable` が呼ばれ、現行の Avatar2D（2Dイラスト）へ自動で切り替わる。
- * フラグが無い（既定）ときは Avatar2D を直接返すので、本番の挙動・SSR結果は
- * このコンポーネントを入れる前と完全に同じになる。
- *
- * Live2D化を本採用するかどうかは別issueの判断（Avatar2D.tsx のコメント参照:
- * 3D(ThreeAvatar)は骨格・モーフを持たない静止メッシュ止まりで廃止した経緯がある。
- * Live2Dモデルを実際に用意できたときにどちらを残すか決める）。
+ * 読み込み・描画例外を受け止め、次の代替へ切り替える境界。
  */
-/**
- * Live2D の読み込み・描画で投げられた例外をここで止め、Avatar2D へ切り替える。
- *
- * `onUnavailable` は Live2DAvatar が自分で異常を見つけたときだけ呼ばれる。
- * next/dynamic のチャンク取得失敗やレンダー中の例外はそこを通らず、境界が無いと
- * app/error.tsx の ServiceErrorView が面接ページ全体を置き換えてしまう。
- * アバターが出ないだけなら面接は続けられるので、ここで受け止める。
- */
-class Live2DBoundary extends Component<{ onError: () => void; children: ReactNode }, { failed: boolean }> {
+class AvatarBoundary extends Component<
+  { label: string; onError: () => void; children: ReactNode },
+  { failed: boolean }
+> {
   state = { failed: false }
 
   static getDerivedStateFromError() {
@@ -56,29 +47,45 @@ class Live2DBoundary extends Component<{ onError: () => void; children: ReactNod
   }
 
   componentDidCatch(error: unknown) {
-    // 切り替わった理由を追えるように残す（面接自体は止めない）。
-    console.error('[InterviewerAvatar] Live2D の描画に失敗したため Avatar2D に切り替えます', error)
+    console.error(`[InterviewerAvatar] ${this.props.label} の描画に失敗したため代替表示へ切り替えます`, error)
     this.props.onError()
   }
 
   render() {
-    // 失敗したフレームで壊れた子を再描画しない。親が avatar2d へ切り替えるとこの境界は外れる。
     return this.state.failed ? null : this.props.children
   }
 }
 
+/**
+ * 面接官アバターの描画エンジンを選ぶ入口。
+ *
+ * `NEXT_PUBLIC_AVATAR_RENDERER=three|live2d|2d` で優先方式を選び、
+ * 失敗時は three → live2d → 2d の順に落とす（既定は 2d 直出し）。
+ */
 export default function InterviewerAvatar(props: InterviewerAvatarProps) {
-  const [renderer, setRenderer] = useState<'live2d' | 'avatar2d'>(
-    live2dEnabled() ? 'live2d' : 'avatar2d',
-  )
+  const preferred = preferredAvatarRenderer()
+  const [renderer, setRenderer] = useState<AvatarRenderer>(preferred)
+  const { listening, ...base } = props
 
-  if (renderer === 'avatar2d') {
-    return <Avatar2D {...props} />
+  if (renderer === '2d') {
+    return <Avatar2D {...base} />
   }
-  const fallback = () => setRenderer('avatar2d')
+
+  if (renderer === 'three') {
+    const fallback = () => setRenderer('live2d')
+    // three 失敗後は live2d を試し、それも駄目なら 2d（下の分岐へ state 更新）。
+    return (
+      <AvatarBoundary label="3D" onError={fallback}>
+        <ThreeAvatar {...base} listening={listening} onUnavailable={fallback} />
+      </AvatarBoundary>
+    )
+  }
+
+  // live2d
+  const fallback = () => setRenderer('2d')
   return (
-    <Live2DBoundary onError={fallback}>
-      <Live2DAvatar {...props} onUnavailable={fallback} />
-    </Live2DBoundary>
+    <AvatarBoundary label="Live2D" onError={fallback}>
+      <Live2DAvatar {...base} onUnavailable={fallback} />
+    </AvatarBoundary>
   )
 }

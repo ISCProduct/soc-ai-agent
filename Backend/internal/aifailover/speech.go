@@ -156,6 +156,15 @@ func (s *Speech) Speak(ctx context.Context, text, voice string) ([]byte, Outcome
 	}, local)
 }
 
+// LastLocalMouthCues は直近のローカル TTS（VOICEVOX）で作った口の形の時刻表。
+// OpenAI 経路や未実行時は nil。
+func (s *Speech) LastLocalMouthCues() []MouthCue {
+	if s == nil || s.tts == nil {
+		return nil
+	}
+	return s.tts.LastMouthCues
+}
+
 // run は OpenAI → ローカルの順に呼ぶ。
 //   - ローカルが無い工程は OpenAI の結果をそのまま返す（Breaker も待ち時間の上限も使わない）
 //   - Breaker が開いていれば OpenAI を飛ばしてローカルへ

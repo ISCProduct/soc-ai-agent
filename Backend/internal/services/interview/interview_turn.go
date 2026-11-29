@@ -120,7 +120,7 @@ func (s *InterviewService) Turn(
 	followUpSaveFailed := err == nil && !s.saveFollowUpQuestionText(sessionID, plan.directive, aiText)
 
 	// TTS: AI返答を音声化（企業名は読み仮名に置換して誤読を防ぐ。表示用のaiTextはそのまま保持）。
-	audio, ttsOutcome := s.speakReply(ctx, session, aiText, companyName, companyReading)
+	audio, ttsOutcome, mouthCues := s.speakReply(ctx, session, aiText, companyName, companyReading)
 
 	// 書き起こしはサーバーが保存する（#1969）。ユーザー → 面接官の順に並べる。
 	// 応答を返す直前に保存し、クライアントが切断・タイムアウトした（context が終わった）ターンは
@@ -148,6 +148,8 @@ func (s *InterviewService) Turn(
 		CustomQuestionsEnabled: companyID > 0 && s.questionStateRepo != nil,
 		AIFallback:             fallbackStages(sttOutcome, llmOutcome, ttsOutcome),
 		UtteranceSaveFailed:    utteranceSaveFailed || followUpSaveFailed,
+		AIReading:              BuildAIReading(aiText),
+		AIMouthCues:            mouthCues,
 	}
 	applyDirectiveToResult(result, plan.directive)
 	return result, nil
@@ -379,11 +381,12 @@ func (s *InterviewService) saveFollowUpQuestionText(sessionID uint, directive *q
 // speakReply は面接官の返答を読み上げ音声にする。
 // 企業名は読み仮名に置換して誤読を防ぐ（表示用のaiTextはそのまま保持）。
 // TTS失敗時もターンは中断させず、音声なし（テキストのみ）で返す（#910）。
+// VOICEVOX 縮退時は口の形の時刻表も返す（SOCAIAGENT-749）。
 func (s *InterviewService) speakReply(
 	ctx context.Context,
 	session *models.InterviewSession,
 	aiText, companyName, companyReading string,
-) ([]byte, aifailover.Outcome) {
+) ([]byte, aifailover.Outcome, []MouthCue) {
 	voice := ttsVoiceForGenderAndLang(session.InterviewerGender, session.Language)
 	ttsText := applyCompanyReadingForTTS(aiText, companyName, companyReading)
 	ttsStart := time.Now()
@@ -397,7 +400,13 @@ func (s *InterviewService) speakReply(
 		log.Printf("[Interview] tts error: %v", err)
 		audio = nil
 	}
-	return audio, ttsOutcome
+	var cues []MouthCue
+	if ttsOutcome.Local && s.speech != nil {
+		for _, c := range s.speech.LastLocalMouthCues() {
+			cues = append(cues, MouthCue{StartMs: c.StartMs, EndMs: c.EndMs, Shape: c.Shape})
+		}
+	}
+	return audio, ttsOutcome, cues
 }
 
 // applyDirectiveToResult は質問キューの指示（出所・カテゴリ・深掘りか・総数）を結果へ写す。
@@ -492,7 +501,7 @@ func (s *InterviewService) StartTurn(
 	aiText = piimask.StripTokens(aiText)
 
 	// TTS: 企業名は読み仮名に置換して誤読を防ぐ（表示用のaiTextはそのまま保持）。
-	audio, ttsOutcome := s.speakReply(ctx, session, aiText, companyName, companyReading)
+	audio, ttsOutcome, mouthCues := s.speakReply(ctx, session, aiText, companyName, companyReading)
 
 	// 冒頭の質問もサーバーが書き起こしへ保存する（#1969）。届かなかった質問は保存しない。
 	if err := ctx.Err(); err != nil {
@@ -513,6 +522,8 @@ func (s *InterviewService) StartTurn(
 		CustomQuestionsEnabled: companyID > 0 && s.questionStateRepo != nil,
 		AIFallback:             fallbackStages(aifailover.Outcome{}, llmOutcome, ttsOutcome),
 		UtteranceSaveFailed:    utteranceSaveFailed,
+		AIReading:              BuildAIReading(aiText),
+		AIMouthCues:            mouthCues,
 	}
 	applyDirectiveToResult(result, plan.directive)
 	return result, nil
