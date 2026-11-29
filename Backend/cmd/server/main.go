@@ -1,6 +1,7 @@
 package main
 
 import (
+	"Backend/internal/companyfetch"
 	"Backend/internal/config"
 	abilitycontrollers "Backend/internal/controllers/ability"
 	admincontrollers "Backend/internal/controllers/admin"
@@ -638,6 +639,12 @@ func main() {
 	routes.SetupChatRoutes(api, chatController, cfg.UserSecret, userDeletionService, organizationService, aiBudgetGuards)
 	routes.SetupCompanyRoutes(api, relationController, cfg.UserSecret, userDeletionService, organizationService, aiBudgetGuards)
 	researchChatService := company.NewResearchChatService(companyRepo, companyResearchRepo, researchRAG, aiClient, repositories.NewResearchChatQuotaRepository(db))
+	{
+		ondemandLLM := companyfetch.NewLLM(aiClient)
+		ondemandFill := company.NewResearchOnDemandFillService(companyResearchRepo, ondemandLLM, researchRAG, aiClient)
+		ondemandFill.SetSearchBudget(companySearchBudget)
+		researchChatService.SetOnDemandFiller(ondemandFill)
+	}
 	routes.SetupCompanyResearchRoutes(api, companycontrollers.NewResearchChatController(researchChatService, subjectReader), cfg.UserSecret, userDeletionService, organizationService, aiBudgetGuards)
 	// 学生向けの企業検索（SOCAIAGENT-612）。業界・地域・職種で絞り込み、企業名順で返す
 	routes.SetupCompanySearchRoutes(api, companysearchcontrollers.NewController(repositories.NewCompanySearchRepository(db)), cfg.UserSecret, userDeletionService, organizationService)
