@@ -4,6 +4,7 @@ import { useRef, useState } from 'react'
 import type { User } from '@/lib/auth'
 import { interviewApi, InterviewReport, InterviewSession } from '@/lib/interview'
 import { WeightScore } from '@/components/feedback/ScoreUpdateBanner'
+import { getStoredChatSessionId } from '@/lib/results-navigation'
 import {
   evaluateReportPollTick,
   REPORT_POLL_INTERVAL_MS,
@@ -25,11 +26,9 @@ export const REPORT_RETRY_FAILED_MESSAGE =
 
 /** 面接前後のスコア比較に使うセッションID。チャットのセッションがあればそれを使う */
 export const resolveScoreSessionId = (userId: number) => {
-  if (typeof window !== 'undefined') {
-    const chatSession = window.localStorage.getItem('chat_session_id')
-    if (chatSession && chatSession.trim() !== '') {
-      return chatSession
-    }
+  const chatSession = getStoredChatSessionId()
+  if (chatSession && chatSession.trim() !== '') {
+    return chatSession
   }
   return `interview-${userId}`
 }
