@@ -743,6 +743,7 @@ module "backend" {
     # 企業研究AI（SOCAIAGENT-724/725）。材料の取り込みとチャットAPIを有効化。
     COMPANY_RESEARCH_INGEST_ENABLED = "true"
     COMPANY_RESEARCH_CHAT_ENABLED   = "true"
+    COMPANY_RESEARCH_ONDEMAND_FILL  = "true"
     }, {
     for stage, version in var.prompt_versions :
     "PROMPT_VERSION_${upper(stage)}" => version
