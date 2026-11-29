@@ -21,7 +21,7 @@ jest.mock('@/lib/admin/use-require-platform-admin', () => ({
 
 const originalFetch = global.fetch
 
-function job(status: 'running' | 'paused') {
+function job(status: 'running' | 'paused' | 'completed') {
   return {
     id: 7,
     calculation_version: 'v1',
@@ -33,8 +33,8 @@ function job(status: 'running' | 'paused') {
   }
 }
 
-function jsonResponse(body: unknown) {
-  return { ok: true, status: 200, json: async () => body }
+function jsonResponse(body: unknown, status = 200) {
+  return { ok: status < 400, status, json: async () => body }
 }
 
 afterEach(() => {
@@ -42,7 +42,10 @@ afterEach(() => {
   window.localStorage.clear()
 })
 
-it('一時停止後に届いた run の応答で running に戻らない', async () => {
+type Pause = { pauseResponse: unknown; refetched: ReturnType<typeof job> }
+
+/** run を保留したまま返す fetch を仕込み、run を resolve する関数を返す */
+function mockFetch({ pauseResponse, refetched }: Pause): () => (value: unknown) => void {
   window.localStorage.setItem('user-score-recalculation-job', '7')
   let resolveRun: (value: unknown) => void = () => {}
   global.fetch = jest.fn().mockImplementation((url: string, init?: RequestInit) => {
@@ -59,20 +62,42 @@ it('一時停止後に届いた run の応答で running に戻らない', async
       }))
     }
     if (path === 'jobs/7/run') return new Promise((resolve) => { resolveRun = resolve })
-    if (path === 'jobs/7/pause' || (path === 'jobs/7' && init?.method === 'GET')) {
-      return Promise.resolve(jsonResponse(job('paused')))
-    }
+    if (path === 'jobs/7/pause') return Promise.resolve(pauseResponse)
+    if (path === 'jobs/7' && init?.method === 'GET') return Promise.resolve(jsonResponse(refetched))
     throw new Error(`unexpected ${path}`)
   }) as jest.Mock
+  return () => resolveRun
+}
+
+it('一時停止後に届いた run の応答で running に戻らない', async () => {
+  const getResolveRun = mockFetch({ pauseResponse: jsonResponse(job('paused')), refetched: job('paused') })
 
   render(<PageContent />)
   fireEvent.click(await screen.findByRole('button', { name: '一時停止' }))
   expect(await screen.findByRole('button', { name: '再開' })).toBeInTheDocument()
 
   await act(async () => {
-    resolveRun(jsonResponse(job('running')))
+    getResolveRun()(jsonResponse(job('running')))
   })
 
   expect(screen.getByRole('button', { name: '再開' })).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '一時停止' })).not.toBeInTheDocument()
+})
+
+it('最終バッチの完了と一時停止が競合して pause が失敗しても、completed を表示する', async () => {
+  const getResolveRun = mockFetch({
+    pauseResponse: jsonResponse({ error: '実行中のジョブではありません' }, 409),
+    refetched: job('completed'),
+  })
+
+  render(<PageContent />)
+  fireEvent.click(await screen.findByRole('button', { name: '一時停止' }))
+  expect(await screen.findByText('ジョブ #7 — 完了')).toBeInTheDocument()
+
+  await act(async () => {
+    getResolveRun()(jsonResponse(job('completed')))
+  })
+
+  expect(screen.queryByRole('button', { name: '一時停止' })).not.toBeInTheDocument()
+  expect(screen.queryByText('実行中のジョブではありません')).not.toBeInTheDocument()
 })

@@ -209,14 +209,21 @@ export default function PageContent() {
   const pauseJob = async () => {
     if (!job) return
     stopRequested.current = true
+    let pauseError = ''
     try {
       await request(`jobs/${job.id}/pause`, 'POST')
-      // 一時停止中に終わったバッチの進捗も反映するため、停止後の状態を取り直す。
+    } catch (e) {
+      pauseError = e instanceof Error ? e.message : '再計算を一時停止できませんでした'
+    }
+    // run の応答は捨てているので、pause の成否にかかわらず停止後の状態をサーバーから取り直す。
+    // 最終バッチの完了と競合すると pause は失敗するが、ジョブは completed になっている。
+    try {
       const updated = parseJob(await request(`jobs/${job.id}`))
       if (!updated) throw new Error('一時停止状態を読み取れませんでした')
       setJob(updated)
+      if (pauseError && updated.status === 'running') setError(pauseError)
     } catch (e) {
-      setError(e instanceof Error ? e.message : '再計算を一時停止できませんでした')
+      setError(pauseError || (e instanceof Error ? e.message : '再計算の状態を取得できませんでした'))
     }
   }
 
