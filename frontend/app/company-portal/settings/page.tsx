@@ -9,6 +9,8 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  FormControl,
+  InputLabel,
   MenuItem,
   Paper,
   Select,
@@ -377,13 +379,18 @@ export default function CompanyPortalSettingsPage() {
               value={inviteName}
               onChange={(e) => setInviteName(e.target.value)}
             />
-            <Select
-              value={inviteRole}
-              onChange={(e) => setInviteRole(e.target.value as 'owner' | 'member')}
-            >
-              <MenuItem value="member">担当者（閲覧のみ）</MenuItem>
-              <MenuItem value="owner">管理者（編集・公開ができる）</MenuItem>
-            </Select>
+            <FormControl fullWidth>
+              <InputLabel id="invite-role-label">権限</InputLabel>
+              <Select
+                labelId="invite-role-label"
+                label="権限"
+                value={inviteRole}
+                onChange={(e) => setInviteRole(e.target.value as 'owner' | 'member')}
+              >
+                <MenuItem value="member">担当者（閲覧のみ）</MenuItem>
+                <MenuItem value="owner">管理者（編集・公開ができる）</MenuItem>
+              </Select>
+            </FormControl>
             <Typography variant="caption" color="text.secondary">
               招待メールが送信されます。受信者がパスワードを設定すると利用開始できます。
             </Typography>
