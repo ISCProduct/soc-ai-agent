@@ -65,14 +65,6 @@ func (s *AdminVectorService) Reembed(ctx context.Context, body []byte) (*AdminVe
 	return s.proxyJSON(ctx, http.MethodPost, s.ragBaseURL+"/vector/reembed", body)
 }
 
-func (s *AdminVectorService) Stats(ctx context.Context) (*AdminVectorProxyResult, error) {
-	return s.proxyJSON(ctx, http.MethodGet, s.ragBaseURL+"/vector/stats", nil)
-}
-
-func (s *AdminVectorService) Collections(ctx context.Context) (*AdminVectorProxyResult, error) {
-	return s.proxyJSON(ctx, http.MethodGet, s.ragBaseURL+"/vector/collections", nil)
-}
-
 // QueueCompanyResearchReindex は保存本文を次回の企業研究インデックスジョブで再処理する。
 func (s *AdminVectorService) QueueCompanyResearchReindex(ctx context.Context) (*AdminVectorProxyResult, error) {
 	if !s.Configured() {

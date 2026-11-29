@@ -34,6 +34,7 @@ export function createAdminMuiTheme() {
       primary: { main: ADMIN_COLORS.indigo },
       secondary: { main: ADMIN_COLORS.teal },
       error: { main: ADMIN_COLORS.seal },
+      warning: { main: ADMIN_COLORS.amber },
       background: { default: ADMIN_COLORS.rail, paper: ADMIN_COLORS.paper },
       text: { primary: ADMIN_COLORS.ink, secondary: ADMIN_COLORS.muted },
       divider: ADMIN_COLORS.rule,

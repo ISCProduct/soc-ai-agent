@@ -514,7 +514,7 @@ func main() {
 	adminSchoolController := admincontrollers.NewAdminSchoolController(schoolService)
 	// 掲載申請の審査キュー (#1507)。申請テーブルと承認リスト(school_company_approvals)を束ねる。
 	adminSchoolAppController := admincontrollers.NewAdminSchoolApplicationController(
-		schoolapproval.NewReviewService(repositories.NewSchoolCompanyApplicationRepository(db), schoolRepo),
+		schoolapproval.NewReviewService(repositories.NewSchoolCompanyApplicationRepository(db)),
 		schoolService,
 	)
 	// 個別求人停止 (#1508)。承認済み企業の求人でも学校ごとに止められる。

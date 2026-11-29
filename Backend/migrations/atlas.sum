@@ -1,4 +1,4 @@
-h1:iHLkRemGh3qM2UXNGo5fTM2ZRWUM6fz2aEwokaRQYoE=
+h1:SKoEIVX2aHtJtTNZfGWxPxRuFgHBZUEyHXfkaQpbPt8=
 000001_init_schema.up.sql h1:7/a/jDWOYKJebsHYFwcxHFTwpMlrRtMNTUDw9MasZUk=
 000002_create_user_refresh_tokens.up.sql h1:TwVBfn19t4a8Ljhh3cdNHHBlYs8ohnAOKGPbYkyof6Y=
 000003_add_withdrawn_users.up.sql h1:/yGy9guVbBsBonDXe6n7eE167F0OKoSBsgBIqFGMIjs=
@@ -102,4 +102,6 @@ h1:iHLkRemGh3qM2UXNGo5fTM2ZRWUM6fz2aEwokaRQYoE=
 20261128200508_create_company_research_chat_quotas.up.sql h1:F6CUQxZvKZzV+suxWAOxjgfLr5aiP47IZZPeHtKY7kE=
 20261128201000_add_registry_status_to_companies.up.sql h1:NqWKRMphLhFPko+CNGOPwk2agvmRCSmBy070qR0uQwo=
 20261128201100_guidance_messages.up.sql h1:G7GLu8tmPH8VrIl5w0sbVbWUoo7oI45XES6E+kmxKpI=
-20261129162207_add_index_generation_to_company_documents.up.sql h1:zKcaVPPhNO7gtjgn9ukisDCpM1Xnku/s5M7s8vyzioo=
+20261129164944_dedupe_collective_insight_logs.up.sql h1:uHZRIlb3tFo/8asH3b1WDiMPkkBirE2PoxA8l/d4TSw=
+20261129164945_collective_insight_logs_unique.up.sql h1:KCmeZLWBdOHkkdO3WhKVsqEo2Ha+XR8btVA6tktSraA=
+20261129192947_add_index_generation_to_company_documents.up.sql h1:8lAkqnGvxQ1XAiOSGXuX+1wtKyIVgQWa/yMBo8tfE28=

@@ -52,30 +52,6 @@ func (c *AdminVectorController) Reembed(ctx echo.Context) error {
 	return ctx.JSON(result.StatusCode, result.Payload)
 }
 
-// Stats handles GET /api/admin/vector/stats - RAG利用統計情報の取得
-func (c *AdminVectorController) Stats(ctx echo.Context) error {
-	if !c.svc.Configured() {
-		return echo.NewHTTPError(http.StatusServiceUnavailable, "RAG_REVIEW_URL is not configured")
-	}
-	result, err := c.svc.Stats(ctx.Request().Context())
-	if err != nil {
-		return echo.NewHTTPError(http.StatusBadGateway, err.Error())
-	}
-	return ctx.JSON(result.StatusCode, result.Payload)
-}
-
-// Collections handles GET /api/admin/vector/collections - RAG全コレクション情報の取得
-func (c *AdminVectorController) Collections(ctx echo.Context) error {
-	if !c.svc.Configured() {
-		return echo.NewHTTPError(http.StatusServiceUnavailable, "RAG_REVIEW_URL is not configured")
-	}
-	result, err := c.svc.Collections(ctx.Request().Context())
-	if err != nil {
-		return echo.NewHTTPError(http.StatusBadGateway, err.Error())
-	}
-	return ctx.JSON(result.StatusCode, result.Payload)
-}
-
 // ReindexCompanyResearch handles POST /api/admin/vector/company-research/reindex.
 func (c *AdminVectorController) ReindexCompanyResearch(ctx echo.Context) error {
 	if !c.svc.Configured() {

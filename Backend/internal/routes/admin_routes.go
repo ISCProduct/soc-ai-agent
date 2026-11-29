@@ -207,8 +207,6 @@ func SetupAdminRoutes(
 	admin.GET("/vector/status", adminVectorController.Status, platform)
 	admin.POST("/vector/reembed", adminVectorController.Reembed, platform)
 	admin.POST("/vector/company-research/reindex", adminVectorController.ReindexCompanyResearch, platform)
-	admin.GET("/vector/stats", adminVectorController.Stats, platform)
-	admin.GET("/vector/collections", adminVectorController.Collections, platform)
 
 	admin.GET("/crawl-sources", adminCrawlController.ListSources, platform)
 	admin.POST("/crawl-sources", adminCrawlController.CreateSource, platform)

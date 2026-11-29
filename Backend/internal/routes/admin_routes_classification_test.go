@@ -163,8 +163,6 @@ var expectedAdminRouteClasses = mergeRouteClasses(
 		"GET /vector/status":                                   classPlatform,
 		"POST /vector/reembed":                                 classPlatform,
 		"POST /vector/company-research/reindex":                classPlatform,
-		"GET /vector/stats":                                    classPlatform,
-		"GET /vector/collections":                              classPlatform,
 		"GET /crawl-sources":                                   classPlatform,
 		"POST /crawl-sources":                                  classPlatform,
 		"PUT /crawl-sources/:id":                               classPlatform,
