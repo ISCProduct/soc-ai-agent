@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { Alert, Box, Button, Card, CardContent, Skeleton, Stack, Typography } from '@mui/material'
 import { authService } from '@/lib/auth'
 import { getAdminSchoolAccess } from '@/lib/admin/school-access'
+import { alertActionBelowOnXsSx } from '@/components/admin/StudentsNeedingAttention'
 import type { FunnelResponse, FunnelStage } from '@/components/admin/ConversionFunnelCard'
 
 type Tile = { key: string; label: string; count: number }
@@ -76,6 +77,7 @@ export function JobHuntingStatusSummary() {
           ) : state.kind === 'error' ? (
             <Alert
               severity="error"
+              sx={alertActionBelowOnXsSx}
               action={<Button color="inherit" onClick={() => load()}>再読み込み</Button>}
             >
               就活状況を読み込めませんでした。時間をおいて再読み込みしてください。

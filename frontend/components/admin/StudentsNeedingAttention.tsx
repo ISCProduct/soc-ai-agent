@@ -27,6 +27,13 @@ const CONDITIONS = [
 
 const PREVIEW = 3
 
+/** スマホ幅ではエラーの「再読み込み」を文の下に置き、文を細く折り返させない（SOCAIAGENT-679 の Figma 案）。PC は右に置いたまま。 */
+export const alertActionBelowOnXsSx = {
+  flexWrap: { xs: 'wrap', sm: 'nowrap' },
+  '& .MuiAlert-message': { flex: { xs: '1 1 0', sm: 'initial' }, minWidth: 0 },
+  '& .MuiAlert-action': { width: { xs: '100%', sm: 'auto' }, ml: { xs: 0, sm: 'auto' }, pl: { xs: 0, sm: 2 } },
+} as const
+
 async function loadRows(): Promise<Row[]> {
   const access = await getAdminSchoolAccess()
   // ponytail: 担当校が複数ある教員は先頭校だけを数える。全校合算が要るなら学校ごとに並べる。
@@ -79,6 +86,7 @@ export function StudentsNeedingAttention() {
           ) : state.kind === 'error' ? (
             <Alert
               severity="error"
+              sx={alertActionBelowOnXsSx}
               action={<Button color="inherit" onClick={() => load()}>再読み込み</Button>}
             >
               対応が必要な学生を読み込めませんでした。時間をおいて再読み込みしてください。
