@@ -91,8 +91,15 @@ export default function PageContent() {
         return
       }
       const list: AdminApplication[] = data?.applications || []
+      const nextTotal = typeof data?.total === 'number' ? data.total : list.length
+      // 更新で総件数が減り、今のページが最終ページを超えたら有効な最終ページで取り直す（page 変更で effect が再取得する）
+      const lastPage = Math.max(0, Math.ceil(nextTotal / PAGE_SIZE) - 1)
+      if (p > lastPage) {
+        setPage(lastPage)
+        return
+      }
       setApplications(list)
-      setTotal(typeof data?.total === 'number' ? data.total : list.length)
+      setTotal(nextTotal)
     } catch {
       if (seq === loadSeq.current) setError('応募一覧の取得に失敗しました。通信状況を確認して再読み込みしてください')
     } finally {
