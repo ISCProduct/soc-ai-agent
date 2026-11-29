@@ -463,7 +463,8 @@ export default function PageContent() {
       </Box>
 
       {/* Create / Edit dialog */}
-      <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} maxWidth="sm" fullWidth aria-labelledby="schedule-event-form-title">
+      {/* 保存中は閉じない（閉じると保存の失敗がダイアログの中に出ても見えない） */}
+      <Dialog open={dialogOpen} onClose={() => { if (!saving) setDialogOpen(false) }} maxWidth="sm" fullWidth aria-labelledby="schedule-event-form-title">
         <DialogTitle id="schedule-event-form-title">{editingId ? 'イベントを編集' : 'イベントを追加'}</DialogTitle>
         <DialogContent>
           {dialogError && (
@@ -525,7 +526,7 @@ export default function PageContent() {
             </Button>
           )}
           <Box flex={1} />
-          <Button onClick={() => setDialogOpen(false)}>キャンセル</Button>
+          <Button onClick={() => setDialogOpen(false)} disabled={saving}>キャンセル</Button>
           <Button variant="contained" onClick={handleSave} disabled={saving || !form.company_name.trim() || !form.scheduled_at}>
             {saving ? '保存中...' : '保存'}
           </Button>

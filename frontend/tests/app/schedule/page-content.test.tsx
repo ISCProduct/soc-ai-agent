@@ -189,4 +189,30 @@ describe('選考スケジュールの画面', () => {
     fireEvent.change(within(dialog).getByLabelText(/^日時/), { target: { value: '2026-12-01T10:00' } })
     expect(save).toBeEnabled()
   })
+
+  it('保存中は Esc・キャンセルで閉じず、その後の失敗をダイアログの中に出す', async () => {
+    let rejectSave: (e: Error) => void = () => {}
+    global.fetch = jest.fn((_url: string, init?: RequestInit) => {
+      if ((init?.method ?? 'GET') === 'GET') {
+        return Promise.resolve({ ok: true, status: 200, json: async () => [], text: async () => '' } as Response)
+      }
+      return new Promise<Response>((_, reject) => { rejectSave = reject })
+    }) as unknown as typeof fetch
+    render(<PageContent />)
+    await screen.findByText('この月の予定はまだありません')
+    fireEvent.click(screen.getByRole('button', { name: '追加' }))
+    const dialog = screen.getByRole('dialog')
+    fireEvent.change(within(dialog).getByLabelText(/企業名/), { target: { value: 'テスト商事' } })
+    fireEvent.change(within(dialog).getByLabelText(/^日時/), { target: { value: '2026-12-01T10:00' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: '保存' }))
+
+    expect(within(dialog).getByRole('button', { name: 'キャンセル' })).toBeDisabled()
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+
+    rejectSave(new TypeError('Failed to fetch'))
+    expect(
+      await within(screen.getByRole('dialog')).findByText('保存できませんでした。通信を確かめてもう一度お試しください'),
+    ).toBeInTheDocument()
+  })
 })

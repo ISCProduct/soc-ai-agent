@@ -365,7 +365,8 @@ export default function CompanyPortalSettingsPage() {
         </Table>
       </Paper>
 
-      <Dialog open={inviteOpen} onClose={() => setInviteOpen(false)} fullWidth maxWidth="sm" aria-labelledby="portal-invite-title">
+      {/* 招待の処理中は閉じない（閉じると失敗がダイアログの中に出ても見えない） */}
+      <Dialog open={inviteOpen} onClose={() => { if (!saving) setInviteOpen(false) }} fullWidth maxWidth="sm" aria-labelledby="portal-invite-title">
         <DialogTitle id="portal-invite-title">担当者を招待</DialogTitle>
         <DialogContent>
           {inviteError && (
@@ -401,7 +402,7 @@ export default function CompanyPortalSettingsPage() {
           </Stack>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setInviteOpen(false)}>キャンセル</Button>
+          <Button onClick={() => setInviteOpen(false)} disabled={saving}>キャンセル</Button>
           <Button
             variant="contained"
             disabled={saving || !inviteEmail.trim()}
