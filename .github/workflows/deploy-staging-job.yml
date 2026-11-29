@@ -27,15 +27,22 @@ jobs:
           # 変更検知(git diff)で前回pushからの差分を見るためフル履歴を取得する
           fetch-depth: 0
 
-      # Dockerfile/依存関係に変更が無いサービスまでビルド・ECRへpushしてしまうと、
-      # ビルド時間とECRストレージの両方が無駄になる。前回push(github.event.before)
-      # からの変更パスを見て、サービスごとにビルドが必要かどうかを判定する。
-      # before が取れない場合(workflow_dispatch手動実行・force push直後等)は
-      # 安全側に倒して全サービスをビルドする。
+      # 比較の起点は「最後に成功した Deploy」の HEAD（SOCAIAGENT-753）。
+      # 直前 push だけだと取り消された待ちデプロイ分の変更を取りこぼす。
       - name: Detect changed services
         id: changes
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          BEFORE="${{ github.event.before }}"
+          BEFORE=""
+          if [ "${{ github.event_name }}" != "workflow_dispatch" ]; then
+            BEFORE=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/deployment.yml/runs?branch=${GITHUB_REF_NAME}&status=completed&per_page=30" \
+              --jq '[.workflow_runs[] | select(.conclusion == "success")][0].head_sha // empty' 2>/dev/null || true)
+          fi
+          if [ -z "$BEFORE" ]; then
+            BEFORE="${{ github.event.before }}"
+          fi
+          echo "change base: ${BEFORE:-<none>}"
           if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ -z "$BEFORE" ] || \
              [ "$BEFORE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BEFORE" 2>/dev/null; then
             echo "before commit unavailable; building all services"
