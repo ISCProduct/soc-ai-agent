@@ -74,13 +74,16 @@ export default function PageContent() {
         },
         body: JSON.stringify({ name, website_url: websiteUrl }),
       })
-      const data = await res.json()
-      if (!res.ok) {
+      // JSON 以外の応答（プロキシのエラーページ等）でも無言で終わらせない
+      const data = await res.json().catch(() => null)
+      if (!res.ok || !data) {
         setError(data?.error || '企業情報取得に失敗しました')
         return
       }
       applyInfoPayload(data, infoSetters)
       setSuccess('プレビュー取得が完了しました。内容を確認・修正してから「追加する」を押してください。')
+    } catch {
+      setError('企業情報を取得できませんでした。通信を確かめてもう一度お試しください')
     } finally {
       setAiLoading(false)
     }
@@ -118,13 +121,15 @@ export default function PageContent() {
           last_fetch_confidence: lastFetchConfidence || undefined,
         }),
       })
-      const data = await res.json()
-      if (!res.ok) {
+      const data = await res.json().catch(() => null)
+      if (!res.ok || !data?.id) {
         setError(data?.error || '企業の作成に失敗しました')
         return
       }
       // 追加後は基本情報画面へ。公開済みでも継続して AI 取得・URL 更新が可能。
       router.push(`/admin/companies/${data.id}/info`)
+    } catch {
+      setError('企業を追加できませんでした。通信を確かめてもう一度お試しください')
     } finally {
       setCreating(false)
     }

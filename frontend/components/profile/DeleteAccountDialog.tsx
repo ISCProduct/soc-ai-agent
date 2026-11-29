@@ -1,19 +1,21 @@
 'use client'
 
-import { Button, Dialog, DialogActions, DialogContent, DialogTitle, Typography } from '@mui/material'
+import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, Typography } from '@mui/material'
 
 type DeleteAccountDialogProps = {
   open: boolean
   /** 退会の処理中。処理中は Esc・幕のタップ・キャンセルで閉じない。 */
   deleting: boolean
+  /** 退会に失敗したときの文言。ダイアログの中に出す（裏の画面に出すと見えない）。 */
+  error?: string
   onClose: () => void
   onConfirm: () => void
 }
 
 /** アカウントの退会の確認ダイアログ（#2212） */
-export function DeleteAccountDialog({ open, deleting, onClose, onConfirm }: DeleteAccountDialogProps) {
+export function DeleteAccountDialog({ open, deleting, error, onClose, onConfirm }: DeleteAccountDialogProps) {
   // 処理の最中に閉じると、結果（失敗の文言・ログイン画面への移動）を待たずに画面へ戻ってしまう。
-  // 処理が終わる（成功・失敗）と、呼び出し側が閉じる。
+  // 成功すると画面ごと移動し、失敗すると開いたまま中に文言を出す。
   const handleClose = () => {
     if (deleting) return
     onClose()
@@ -22,6 +24,11 @@ export function DeleteAccountDialog({ open, deleting, onClose, onConfirm }: Dele
     <Dialog open={open} onClose={handleClose} maxWidth="xs" fullWidth aria-labelledby="account-delete-title">
       <DialogTitle id="account-delete-title">アカウントを退会しますか？</DialogTitle>
       <DialogContent>
+        {error && (
+          <Alert severity="error" sx={{ mb: 2 }}>
+            {error}
+          </Alert>
+        )}
         <Typography variant="body2" color="text.secondary">
           退会後すぐにログインできなくなり、サービス上でのデータ閲覧もできなくなります。
           保管データ（チャット・面接録画・職務経歴書など）は12ヶ月後に完全削除されます。この操作は取り消せません。
