@@ -146,6 +146,8 @@ export default function PageContent() {
     try {
       while (!stopRequested.current) {
         const nextJob = parseJob(await request(`jobs/${jobID}/run`, 'POST'))
+        // 応答待ちの間に一時停止された場合、この応答は pause より前の状態なので反映しない。
+        if (stopRequested.current) break
         if (!nextJob) throw new Error('再計算の進捗を読み取れませんでした')
         setJob(nextJob)
         if (nextJob.status !== 'running') break
@@ -208,7 +210,9 @@ export default function PageContent() {
     if (!job) return
     stopRequested.current = true
     try {
-      const updated = parseJob(await request(`jobs/${job.id}/pause`, 'POST'))
+      await request(`jobs/${job.id}/pause`, 'POST')
+      // 一時停止中に終わったバッチの進捗も反映するため、停止後の状態を取り直す。
+      const updated = parseJob(await request(`jobs/${job.id}`))
       if (!updated) throw new Error('一時停止状態を読み取れませんでした')
       setJob(updated)
     } catch (e) {
