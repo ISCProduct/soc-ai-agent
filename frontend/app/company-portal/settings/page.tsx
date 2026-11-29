@@ -50,6 +50,8 @@ export default function CompanyPortalSettingsPage() {
   const [saving, setSaving] = useState(false)
 
   const [inviteOpen, setInviteOpen] = useState(false)
+  // 招待の失敗はダイアログの中に出す（画面側の error だとダイアログの裏に隠れる）
+  const [inviteError, setInviteError] = useState('')
   const [inviteEmail, setInviteEmail] = useState('')
   const [inviteName, setInviteName] = useState('')
   const [inviteRole, setInviteRole] = useState<'owner' | 'member'>('member')
@@ -124,6 +126,7 @@ export default function CompanyPortalSettingsPage() {
 
   const invite = async () => {
     setSaving(true)
+    setInviteError('')
     try {
       await companyProfileService.invite(inviteEmail, inviteName, inviteRole)
       setInviteOpen(false)
@@ -134,7 +137,7 @@ export default function CompanyPortalSettingsPage() {
       setNotice('招待メールを送信しました')
       setError('')
     } catch (e) {
-      setError(e instanceof Error ? e.message : '招待できませんでした')
+      setInviteError(e instanceof Error ? e.message : '招待できませんでした')
     } finally {
       setSaving(false)
     }
@@ -309,7 +312,10 @@ export default function CompanyPortalSettingsPage() {
         <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 1 }}>
           <Typography variant="h6">担当者</Typography>
           {isOwner && (
-            <Button variant="contained" onClick={() => setInviteOpen(true)}>
+            <Button variant="contained" onClick={() => {
+              setInviteError('')
+              setInviteOpen(true)
+            }}>
               担当者を招待
             </Button>
           )}
@@ -361,9 +367,15 @@ export default function CompanyPortalSettingsPage() {
         </Table>
       </Paper>
 
-      <Dialog open={inviteOpen} onClose={() => setInviteOpen(false)} fullWidth maxWidth="sm" aria-labelledby="portal-invite-title">
+      {/* 招待の処理中は閉じない（閉じると失敗がダイアログの中に出ても見えない） */}
+      <Dialog open={inviteOpen} onClose={() => { if (!saving) setInviteOpen(false) }} fullWidth maxWidth="sm" aria-labelledby="portal-invite-title">
         <DialogTitle id="portal-invite-title">担当者を招待</DialogTitle>
         <DialogContent>
+          {inviteError && (
+            <Alert severity="error" sx={{ mt: 1 }}>
+              {inviteError}
+            </Alert>
+          )}
           <Stack spacing={2} sx={{ mt: 1 }}>
             <TextField
               label="メールアドレス"
@@ -397,7 +409,7 @@ export default function CompanyPortalSettingsPage() {
           </Stack>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setInviteOpen(false)}>キャンセル</Button>
+          <Button onClick={() => setInviteOpen(false)} disabled={saving}>キャンセル</Button>
           <Button
             variant="contained"
             disabled={saving || !inviteEmail.trim()}
