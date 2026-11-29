@@ -1,6 +1,7 @@
 package repositories
 
 import (
+	"Backend/domain/valueobject"
 	"Backend/internal/models"
 	"encoding/json"
 	"errors"
@@ -19,74 +20,125 @@ func NewProfileRecalculationRepository(db *gorm.DB) *ProfileRecalculationReposit
 	return &ProfileRecalculationRepository{db: db}
 }
 
-// PassedApplicantScores 通過実績の集計結果
+// PassedApplicantScores 通過実績の集計結果。
+// Averages は「実測があった軸」だけを持つ。未計測の軸はキー自体を入れない。
 type PassedApplicantScores struct {
-	CompanyID        uint
-	SampleCount      int
-	AvgTechnical     float64
-	AvgTeamwork      float64
-	AvgLeadership    float64
-	AvgCreativity    float64
-	AvgStability     float64
-	AvgGrowth        float64
-	AvgWorkLife      float64
-	AvgChallenge     float64
-	AvgDetail        float64
-	AvgCommunication float64
+	CompanyID   uint
+	SampleCount int
+	Averages    map[string]float64
 }
 
-// GetPassedApplicantScores 企業ごとの通過実績スコアを集計
+// GetPassedApplicantScores 企業ごとの通過実績スコアを集計する。
+//
+// マッチ度（user_company_matches.*_match）ではなく、通過者の学生スコアを使う。
+// 応募時点の score_snapshot.categories を優先し、無い場合だけ診断セッションの
+// user_weight_scores に倒す。軸ごとに実測があった応募だけを平均し、未計測を 0 扱いしない。
 func (r *ProfileRecalculationRepository) GetPassedApplicantScores(companyID uint) (*PassedApplicantScores, error) {
-	type row struct {
-		SampleCount      int
-		AvgTechnical     float64
-		AvgTeamwork      float64
-		AvgLeadership    float64
-		AvgCreativity    float64
-		AvgStability     float64
-		AvgGrowth        float64
-		AvgWorkLife      float64
-		AvgChallenge     float64
-		AvgDetail        float64
-		AvgCommunication float64
+	type appRow struct {
+		ID            uint
+		UserID        uint
+		SessionID     string
+		ScoreSnapshot string
 	}
-	var result row
-
+	var apps []appRow
 	err := r.db.Table("user_application_statuses uas").
-		Select(`
-			COUNT(*) AS sample_count,
-			AVG(ucm.technical_match)     AS avg_technical,
-			AVG(ucm.teamwork_match)      AS avg_teamwork,
-			AVG(ucm.leadership_match)    AS avg_leadership,
-			AVG(ucm.creativity_match)    AS avg_creativity,
-			AVG(ucm.stability_match)     AS avg_stability,
-			AVG(ucm.growth_match)        AS avg_growth,
-			AVG(ucm.work_life_match)     AS avg_work_life,
-			AVG(ucm.challenge_match)     AS avg_challenge,
-			AVG(ucm.detail_match)        AS avg_detail,
-			AVG(ucm.communication_match) AS avg_communication
-		`).
-		Joins("JOIN user_company_matches ucm ON ucm.id = uas.match_id").
+		Select("uas.id, uas.user_id, COALESCE(ucm.session_id, '') AS session_id, COALESCE(uas.score_snapshot, '') AS score_snapshot").
+		Joins("LEFT JOIN user_company_matches ucm ON ucm.id = uas.match_id").
 		Where("uas.company_id = ? AND uas.status IN ?", companyID, models.FlywheelPassedStatusFilter()).
-		Scan(&result).Error
+		Scan(&apps).Error
 	if err != nil {
 		return nil, fmt.Errorf("集計クエリエラー: %w", err)
 	}
 
-	return &PassedApplicantScores{
-		CompanyID:        companyID,
-		SampleCount:      result.SampleCount,
-		AvgTechnical:     result.AvgTechnical,
-		AvgTeamwork:      result.AvgTeamwork,
-		AvgLeadership:    result.AvgLeadership,
-		AvgCreativity:    result.AvgCreativity,
-		AvgStability:     result.AvgStability,
-		AvgGrowth:        result.AvgGrowth,
-		AvgWorkLife:      result.AvgWorkLife,
-		AvgChallenge:     result.AvgChallenge,
-		AvgDetail:        result.AvgDetail,
-		AvgCommunication: result.AvgCommunication,
-	}, nil
+	out := &PassedApplicantScores{
+		CompanyID:   companyID,
+		SampleCount: len(apps),
+		Averages:    map[string]float64{},
+	}
+	if len(apps) == 0 {
+		return out, nil
+	}
+
+	type agg struct {
+		sum float64
+		n   int
+	}
+	byCat := map[string]*agg{}
+	for _, app := range apps {
+		scores, ok := applicantScoresForRecalc(app.ScoreSnapshot)
+		if !ok {
+			scores, err = r.loadUserWeightScores(app.UserID, app.SessionID)
+			if err != nil {
+				return nil, err
+			}
+		}
+		for cat, score := range scores {
+			a := byCat[cat]
+			if a == nil {
+				a = &agg{}
+				byCat[cat] = a
+			}
+			a.sum += score
+			a.n++
+		}
+	}
+	for cat, a := range byCat {
+		if a.n == 0 {
+			continue
+		}
+		out.Averages[cat] = a.sum / float64(a.n)
+	}
+	return out, nil
+}
+
+func applicantScoresForRecalc(raw string) (map[string]float64, bool) {
+	snap, ok := parseScoreSnapshot(raw)
+	if !ok {
+		return nil, false
+	}
+	filtered := filterCanonicalMeasuredScores(snap)
+	return filtered, len(filtered) > 0
+}
+
+func filterCanonicalMeasuredScores(in map[string]float64) map[string]float64 {
+	out := map[string]float64{}
+	for _, cat := range valueobject.AllWeightCategories() {
+		key := string(cat)
+		score, ok := in[key]
+		if !ok {
+			continue
+		}
+		// 0 は未評価の初期値として扱う。診断が進んでいない軸を重視度 0 に落とさない。
+		if score == 0 {
+			continue
+		}
+		out[key] = score
+	}
+	return out
+}
+
+func (r *ProfileRecalculationRepository) loadUserWeightScores(userID uint, sessionID string) (map[string]float64, error) {
+	if userID == 0 || sessionID == "" {
+		return map[string]float64{}, nil
+	}
+	var rows []models.UserWeightScore
+	err := r.db.Where("user_id = ? AND session_id = ? AND score <> 0", userID, sessionID).
+		Find(&rows).Error
+	if err != nil {
+		return nil, fmt.Errorf("学生スコア取得エラー: %w", err)
+	}
+	out := map[string]float64{}
+	for _, row := range rows {
+		if row.Score == 0 {
+			continue
+		}
+		normalized, err := valueobject.ParseWeightCategory(row.WeightCategory)
+		if err != nil {
+			continue
+		}
+		out[string(normalized)] = row.Score
+	}
+	return out, nil
 }
 
 // GetAllCompanyIDsWithPassedApplicants 通過実績がある企業IDを全件取得

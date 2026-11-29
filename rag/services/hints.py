@@ -55,13 +55,12 @@ async def _run_hints_web_search_pipeline(
 
     全体に上限時間があり、過ぎたら空文字を返す（services/deadline.py、SOCAIAGENT-558）。
     """
-    # 上限までに検索が終わっていれば、要約が間に合わなくても検索結果の連結を返す
-    # （要約が失敗したときと同じ扱い。下の except 節）
-    progress: dict = {}
+    # 要約が間に合わない／失敗した場合は空を返す。
+    # 生テキストを返すと再埋め込みが既存のヒントを上書きしてしまう。
     return await run_with_deadline(
-        lambda executor: _hints_web_search_steps(company_name, role_text, queries, executor, progress),
+        lambda executor: _hints_web_search_steps(company_name, role_text, queries, executor, None),
         "hints_web_search", company_name,
-        fallback=lambda: progress.get("raw", ""),
+        fallback=lambda: "",
     )
 
 
@@ -86,7 +85,8 @@ async def _hints_web_search_steps(
     # 面接観点での要約（一次情報優先）
     api_key = os.getenv("OPENAI_API_KEY")
     if not api_key:
-        return "\n\n".join(raw_results)
+        logger.warning("hints summary skipped: OPENAI_API_KEY is not set company=%s", company_name)
+        return ""
     client = m.OpenAI(api_key=api_key, timeout=m.OPENAI_TIMEOUT_SEC)
     combined = "\n\n---\n\n".join(raw_results)[:5000]
     prompt = (
@@ -139,7 +139,7 @@ async def _hints_web_search_steps(
         return summary.strip()
     except Exception as exc:
         logger.warning("hints web search summary failed company=%s error=%s", company_name, exc)
-        return "\n\n".join(raw_results)
+        return ""
 
 
 def _parse_hints_from_text(company_name: str, position: str, research_text: str) -> CompanyHintsResponse:

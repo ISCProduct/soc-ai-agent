@@ -57,6 +57,18 @@ func (r *mockScheduleRepo) Update(event *models.ScheduleEvent) error {
 	return nil
 }
 
+func (r *mockScheduleRepo) UpdateGoogleCalendarEventID(id uint, googleEventID string) error {
+	if r.errOn == "UpdateGoogleCalendarEventID" {
+		return errors.New("db error")
+	}
+	ev, ok := r.events[id]
+	if !ok {
+		return errors.New("record not found")
+	}
+	ev.GoogleCalendarEventID = googleEventID
+	return nil
+}
+
 func (r *mockScheduleRepo) Delete(id uint) error {
 	if r.errOn == "Delete" {
 		return errors.New("db error")
