@@ -5,7 +5,7 @@
  * オンボーディングの面接ステップ完了判定（SOCAIAGENT-744）。
  * 以前は誰も書かない localStorage の interview_session_id を見ていたため、永遠に未完了だった。
  */
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import PageContent from '@/app/onboarding/page-content'
 import { authService, type User } from '@/lib/auth'
 import { interviewApi } from '@/lib/interview'
@@ -29,6 +29,7 @@ describe('オンボーディングの面接ステップ', () => {
   beforeEach(() => {
     sessionStorage.clear()
     localStorage.clear()
+    mockList.mockReset()
     mockUser.mockReturnValue({ user_id: 1 } as User)
   })
 
@@ -42,10 +43,15 @@ describe('オンボーディングの面接ステップ', () => {
     await waitFor(() => expect(screen.queryAllByText('完了')).toHaveLength(done))
   })
 
-  it('履歴の取得に失敗したら未完了のまま', async () => {
-    mockList.mockRejectedValue(new Error('network'))
+  it('履歴の取得に失敗したら未完了と区別して知らせ、再試行できる', async () => {
+    mockList.mockRejectedValueOnce(new Error('network')).mockResolvedValueOnce({ sessions: [], total: 1 })
     render(<PageContent />)
-    await waitFor(() => expect(mockList).toHaveBeenCalled())
+    expect(await screen.findByText(/面接練習の履歴を確認できませんでした/)).toBeInTheDocument()
     expect(screen.queryAllByText('完了')).toHaveLength(0)
+
+    fireEvent.click(screen.getByRole('button', { name: '再試行' }))
+    await waitFor(() => expect(screen.queryByText(/面接練習の履歴を確認できませんでした/)).not.toBeInTheDocument())
+    expect(screen.getAllByText('完了')).toHaveLength(1)
+    expect(mockList).toHaveBeenCalledTimes(2)
   })
 })
