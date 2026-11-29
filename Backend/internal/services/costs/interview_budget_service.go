@@ -50,7 +50,6 @@ type InterviewBudgetService struct {
 	lastAlertMonthID string
 }
 
-
 var jst = time.FixedZone("JST", 9*60*60)
 
 // defaultInterviewMonthlyLimit は月次の面接回数の既定上限。

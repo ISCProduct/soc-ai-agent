@@ -34,7 +34,6 @@ func escapeCompanyNameLike(s string) string {
 	return r.Replace(s)
 }
 
-
 // FindAllActive アクティブな企業をページネーション付きで取得
 func (r *CompanyRepository) FindAllActive(limit, offset int) ([]models.Company, error) {
 	var companies []models.Company
