@@ -60,7 +60,8 @@ func TestFindAll_ScopedBySchool(t *testing.T) {
 	sql := (*captured)[1]
 	// created_at は users 側にも存在するため、修飾を外すと MySQL が
 	// "Column 'created_at' in order clause is ambiguous" で落ちる
-	if !strings.Contains(sql, "ORDER BY user_application_statuses.created_at") {
+	// 同時刻の行がページ境界で重複・欠落しないよう id を第2キーにする（SOCAIAGENT-739）
+	if !strings.Contains(sql, "ORDER BY user_application_statuses.created_at DESC, user_application_statuses.id DESC") {
 		t.Errorf("ORDER BY が修飾されていない: %s", sql)
 	}
 }
@@ -97,7 +98,7 @@ func TestFindAll_LimitOffsetAndTotal(t *testing.T) {
 	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `user_application_statuses` WHERE company_id = \\?").
 		WithArgs(uint(3)).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(123))
-	mock.ExpectQuery("SELECT \\* FROM `user_application_statuses` WHERE company_id = \\? ORDER BY .* LIMIT \\? OFFSET \\?").
+	mock.ExpectQuery("SELECT \\* FROM `user_application_statuses` WHERE company_id = \\? ORDER BY user_application_statuses.created_at DESC, user_application_statuses.id DESC LIMIT \\? OFFSET \\?").
 		WithArgs(uint(3), 20, 40).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "company_id", "status"}).AddRow(1, 1, 3, "applied"))
 	mock.ExpectQuery("SELECT \\* FROM `companies`").

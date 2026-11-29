@@ -94,7 +94,7 @@ func (r *UserApplicationStatusRepository) FindAll(userID, companyID uint, status
 		return nil, 0, err
 	}
 	var ms []*models.UserApplicationStatus
-	if err := q.Preload("Company").Order("user_application_statuses.created_at DESC").
+	if err := q.Preload("Company").Order("user_application_statuses.created_at DESC, user_application_statuses.id DESC").
 		Limit(limit).Offset(offset).Find(&ms).Error; err != nil {
 		return nil, 0, err
 	}
