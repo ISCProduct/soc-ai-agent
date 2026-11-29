@@ -121,6 +121,30 @@ func (r *UserRepository) UpdateUser(user *models.User) error {
 	return r.db.Omit("allow_training_use").Save(&m).Error
 }
 
+// PromoteGuestUser はゲストの本登録を、まだゲストかつ未退会の行に限って書く（SOCAIAGENT-721）。
+// 日次掃除が先に退会させると RowsAffected=0 になり、退会済みアカウントを本登録で上書きしない。
+func (r *UserRepository) PromoteGuestUser(ctx context.Context, user *models.User) (bool, error) {
+	res := r.db.WithContext(ctx).Model(&models.User{}).
+		Where("id = ? AND is_guest = ? AND withdrawn_at IS NULL", user.ID, true).
+		Updates(map[string]any{
+			"email":                      user.Email,
+			"password":                   user.Password,
+			"name":                       user.Name,
+			"is_guest":                   false,
+			"target_level":               user.TargetLevel,
+			"school_name":                user.SchoolName,
+			"school_id":                  user.SchoolID,
+			"certifications_acquired":    user.CertificationsAcquired,
+			"certifications_in_progress": user.CertificationsInProgress,
+			"email_verification_token":   user.EmailVerificationToken,
+			"email_verification_expires": user.EmailVerificationExpires,
+		})
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected > 0, nil
+}
+
 // DeleteUser ユーザー削除
 func (r *UserRepository) DeleteUser(id uint) error {
 	return r.db.Delete(&models.User{}, id).Error
