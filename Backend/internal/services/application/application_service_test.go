@@ -109,6 +109,7 @@ func TestCanTransition_AdminTransitions(t *testing.T) {
 		// 許可: 管理者による選考進捗
 		{"not_applied→applied (admin)", "not_applied", "applied", true, true},
 		{"applied→document_screening (admin)", "applied", "document_screening", true, true},
+		{"applied→rejected (admin)", "applied", "rejected", true, true},
 		{"document_screening→document_passed (admin)", "document_screening", "document_passed", true, true},
 		{"document_screening→rejected (admin)", "document_screening", "rejected", true, true},
 		{"document_passed→interview_scheduled (admin)", "document_passed", "interview_scheduled", true, true},

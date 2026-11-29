@@ -107,7 +107,7 @@ var userAllowedTransitions = map[string][]string{
 // adminAllowedTransitions 管理者が実行できる遷移（ユーザー遷移 + 選考進捗更新）
 var adminAllowedTransitions = map[string][]string{
 	"not_applied":           {"applied"},
-	"applied":               {"document_screening", "withdrawn"},
+	"applied":               {"document_screening", "rejected", "withdrawn"},
 	"document_screening":    {"document_passed", "rejected", "withdrawn"},
 	"document_passed":       {"interview_scheduled", "withdrawn"},
 	"interview_scheduled":   {"interview_in_progress", "withdrawn"},
