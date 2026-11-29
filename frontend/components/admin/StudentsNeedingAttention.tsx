@@ -67,7 +67,7 @@ export function StudentsNeedingAttention() {
 
   return (
     <Box component="section" aria-labelledby="needs-attention-heading" sx={{ mb: 3 }}>
-      <Typography id="needs-attention-heading" variant="h6" sx={{ mt: 1, mb: 1.5 }}>
+      <Typography id="needs-attention-heading" variant="h6" component="h2" sx={{ mt: 1, mb: 1.5 }}>
         対応が必要な学生
       </Typography>
       <Card elevation={0} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1 }}>
@@ -79,7 +79,7 @@ export function StudentsNeedingAttention() {
           ) : state.kind === 'error' ? (
             <Alert
               severity="error"
-              action={<Button color="inherit" size="small" onClick={() => load()}>再読み込み</Button>}
+              action={<Button color="inherit" onClick={() => load()}>再読み込み</Button>}
             >
               対応が必要な学生を読み込めませんでした。時間をおいて再読み込みしてください。
             </Alert>
