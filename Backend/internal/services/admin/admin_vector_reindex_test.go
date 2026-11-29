@@ -43,4 +43,5 @@ func TestQueueCompanyResearchReindexPropagatesRepositoryError(t *testing.T) {
 	svc.SetCompanyResearchRepository(fakeCompanyResearchResetter{err: errors.New("db unavailable")})
 	_, err := svc.QueueCompanyResearchReindex(context.Background())
 	require.Error(t, err)
+	require.ErrorIs(t, err, ErrCompanyResearchReindexQueue)
 }

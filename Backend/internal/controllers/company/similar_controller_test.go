@@ -2,9 +2,12 @@ package company_test
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 
+	"Backend/domain/repository"
 	"Backend/internal/controllers/company"
 	"Backend/internal/middleware"
 	"Backend/internal/models"
@@ -14,9 +17,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type similarCompaniesRepo struct{ rows map[uint]models.Company }
+type similarCompaniesRepo struct {
+	rows         map[uint]models.Company
+	findErr      error
+	findByIDsErr error
+}
 
 func (r similarCompaniesRepo) FindByID(id uint) (*models.Company, error) {
+	if r.findErr != nil {
+		return nil, r.findErr
+	}
 	row, ok := r.rows[id]
 	if !ok {
 		return nil, nil
@@ -24,6 +34,9 @@ func (r similarCompaniesRepo) FindByID(id uint) (*models.Company, error) {
 	return &row, nil
 }
 func (r similarCompaniesRepo) FindByIDs(ids []uint) ([]models.Company, error) {
+	if r.findByIDsErr != nil {
+		return nil, r.findByIDsErr
+	}
 	rows := make([]models.Company, 0, len(ids))
 	for _, id := range ids {
 		if row, ok := r.rows[id]; ok {
@@ -83,4 +96,34 @@ func TestSimilarControllerCanBeDisabledDuringRollout(t *testing.T) {
 	ctx.SetParamValues("1")
 	err := company.NewSimilarController(similarCompaniesRepo{rows: map[uint]models.Company{1: {ID: 1, IsActive: true}}}, similarCompaniesRAG{enabled: true}).Get(ctx)
 	require.Equal(t, 404, err.(*echo.HTTPError).Code)
+}
+
+func TestSimilarControllerReturnsInternalErrorForCompanyDatabaseFailure(t *testing.T) {
+	t.Setenv("COMPANY_SIMILAR_SEARCH_ENABLED", "true")
+	e := echo.New()
+	req := httptest.NewRequest("GET", "/api/companies/1/similar", nil)
+	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDContextKey, uint(7)))
+	ctx := e.NewContext(req, httptest.NewRecorder())
+	ctx.SetParamNames("id")
+	ctx.SetParamValues("1")
+	err := company.NewSimilarController(
+		similarCompaniesRepo{findErr: errors.New("database unavailable")},
+		similarCompaniesRAG{enabled: true},
+	).Get(ctx)
+	httpErr := err.(*echo.HTTPError)
+	require.Equal(t, http.StatusInternalServerError, httpErr.Code)
+}
+
+func TestSimilarControllerReturnsNotFoundForMissingCompany(t *testing.T) {
+	t.Setenv("COMPANY_SIMILAR_SEARCH_ENABLED", "true")
+	e := echo.New()
+	req := httptest.NewRequest("GET", "/api/companies/1/similar", nil)
+	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDContextKey, uint(7)))
+	ctx := e.NewContext(req, httptest.NewRecorder())
+	ctx.SetParamNames("id")
+	ctx.SetParamValues("1")
+	err := company.NewSimilarController(
+		similarCompaniesRepo{findErr: repository.ErrNotFound}, similarCompaniesRAG{enabled: true},
+	).Get(ctx)
+	require.Equal(t, http.StatusNotFound, err.(*echo.HTTPError).Code)
 }

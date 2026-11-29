@@ -1,11 +1,14 @@
 package company
 
 import (
+	"Backend/domain/repository"
 	"context"
+	"errors"
 	"net/http"
 	"os"
 	"strconv"
 
+	"Backend/internal/controllers/httpapi"
 	"Backend/internal/middleware"
 	"Backend/internal/models"
 	"Backend/internal/ragclient"
@@ -52,7 +55,13 @@ func (ctrl *SimilarController) Get(ctx echo.Context) error {
 		return echo.NewHTTPError(http.StatusNotFound, "Not found")
 	}
 	source, err := ctrl.companies.FindByID(uint(id))
-	if err != nil || source == nil || !similarCompanyVisible(source) {
+	if errors.Is(err, repository.ErrNotFound) {
+		return echo.NewHTTPError(http.StatusNotFound, "Not found")
+	}
+	if err != nil {
+		return httpapi.InternalError(err)
+	}
+	if source == nil || !similarCompanyVisible(source) {
 		return echo.NewHTTPError(http.StatusNotFound, "Not found")
 	}
 	if ctrl.rag == nil || !ctrl.rag.Enabled() {
@@ -70,7 +79,7 @@ func (ctrl *SimilarController) Get(ctx echo.Context) error {
 	}
 	companies, err := ctrl.companies.FindByIDs(ids)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, "企業検索に失敗しました")
+		return httpapi.InternalError(err)
 	}
 	byID := make(map[uint]models.Company, len(companies))
 	for _, company := range companies {

@@ -112,7 +112,7 @@ def reset_collection() -> None:
     client = get_chroma_client()
     physical_name = physical_collection_name(COLLECTION_COMPANY_RESEARCH)
     collections = client.list_collections()
-    if any(getattr(collection, "name", collection) == physical_name for collection in collections):
+    if physical_name in collections:
         client.delete_collection(physical_name)
 
 

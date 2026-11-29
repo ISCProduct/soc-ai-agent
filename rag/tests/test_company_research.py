@@ -6,6 +6,14 @@ from unittest.mock import MagicMock, patch
 import company_research_store as store
 
 
+class ChromaCollectionName(str):
+    """Chroma 0.6.x の list_collections() が返す文字列サブクラス。"""
+
+    @property
+    def name(self):
+        raise NotImplementedError
+
+
 def test_split_text_respects_size_and_overlap():
     text = "当社は合成データの会社です。" * 100  # 1400字
     chunks = store.split_text(text, size=300, overlap=50)
@@ -121,10 +129,9 @@ def test_similar_companies_returns_empty_when_source_has_no_vectors(client):
 
 def test_reset_collection_deletes_only_company_research_collection(client):
     col, chroma = _collection()
-    from types import SimpleNamespace
     chroma.list_collections.return_value = [
-        SimpleNamespace(name=store.physical_collection_name("company_research")),
-        SimpleNamespace(name="es_review"),
+        ChromaCollectionName(store.physical_collection_name("company_research")),
+        ChromaCollectionName("es_review"),
     ]
     with patch.object(store, "get_chroma_client", return_value=chroma):
         res = client.post("/company-research/reset")

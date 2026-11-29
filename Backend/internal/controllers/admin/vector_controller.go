@@ -1,7 +1,9 @@
 package admin
 
 import (
+	"Backend/internal/controllers/httpapi"
 	"Backend/internal/services/admin"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -81,7 +83,12 @@ func (c *AdminVectorController) ReindexCompanyResearch(ctx echo.Context) error {
 	}
 	result, err := c.svc.QueueCompanyResearchReindex(ctx.Request().Context())
 	if err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, "企業研究データの再登録を予約できません")
+		loggedErr := httpapi.InternalError(err)
+		if errors.Is(err, admin.ErrCompanyResearchReindexQueue) {
+			return echo.NewHTTPError(http.StatusInternalServerError,
+				"RAG索引を削除しましたが再登録を予約できませんでした。DB復旧後にこのAPIを再実行してください。").SetInternal(loggedErr)
+		}
+		return loggedErr
 	}
 	return ctx.JSON(result.StatusCode, result.Payload)
 }

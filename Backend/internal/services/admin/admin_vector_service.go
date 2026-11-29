@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -23,6 +24,10 @@ type AdminVectorService struct {
 		ResetIndexed(ctx context.Context) (int64, error)
 	}
 }
+
+// ErrCompanyResearchReindexQueue indicates that Chroma was cleared but MySQL
+// could not be queued for rebuilding. The admin must retry after DB recovery.
+var ErrCompanyResearchReindexQueue = errors.New("company research reindex queue failed after RAG reset")
 
 // SetCompanyResearchRepository は再ベクトル化対象を戻すリポジトリを設定する。
 func (s *AdminVectorService) SetCompanyResearchRepository(repo interface {
@@ -85,7 +90,7 @@ func (s *AdminVectorService) QueueCompanyResearchReindex(ctx context.Context) (*
 	}
 	count, err := s.researchRepo.ResetIndexed(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("company research reindex could not be queued: %w", err)
+		return nil, fmt.Errorf("%w: %w", ErrCompanyResearchReindexQueue, err)
 	}
 	return &AdminVectorProxyResult{StatusCode: http.StatusAccepted, Payload: map[string]any{
 		"queued_documents": count,
