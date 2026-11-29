@@ -216,7 +216,7 @@ func (s *CalendarSyncService) CreateEvent(ctx context.Context, userID uint, ev *
 	}
 
 	ev.GoogleCalendarEventID = result.ID
-	if err := s.scheduleRepo.UpdateGoogleCalendarEventID(ev.ID, result.ID); err != nil {
+	if err := s.scheduleRepo.UpdateGoogleCalendarEventID(ctx, ev.ID, result.ID); err != nil {
 		// 作成自体は成功している。やり直すとカレンダー側が二重になるので、再試行しない。
 		return fmt.Errorf("failed to save event id for schedule %d: %w", ev.ID, err)
 	}

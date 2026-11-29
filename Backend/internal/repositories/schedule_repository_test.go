@@ -1,6 +1,7 @@
 package repositories
 
 import (
+	"context"
 	"testing"
 
 	sqlmock "github.com/DATA-DOG/go-sqlmock"
@@ -30,7 +31,7 @@ func TestScheduleRepository_UpdateGoogleCalendarEventID_OnlyTouchesEventID(t *te
 	mock.ExpectCommit()
 
 	repo := NewScheduleRepository(db)
-	if err := repo.UpdateGoogleCalendarEventID(9, "gcal-1"); err != nil {
+	if err := repo.UpdateGoogleCalendarEventID(context.Background(), 9, "gcal-1"); err != nil {
 		t.Fatalf("UpdateGoogleCalendarEventID: %v", err)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {

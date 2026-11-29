@@ -3,6 +3,7 @@ package repositories
 import (
 	"Backend/domain/valueobject"
 	"Backend/internal/models"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -67,7 +68,8 @@ func (r *ProfileRecalculationRepository) GetPassedApplicantScores(companyID uint
 	for _, app := range apps {
 		scores, ok := applicantScoresForRecalc(app.ScoreSnapshot)
 		if !ok {
-			scores, err = r.loadUserWeightScores(app.UserID, app.SessionID)
+			// GetPassedApplicantScores 自体は未移行の allowlist メソッドなので Background。
+			scores, err = r.loadUserWeightScores(context.Background(), app.UserID, app.SessionID)
 			if err != nil {
 				return nil, err
 			}
@@ -117,12 +119,12 @@ func filterCanonicalMeasuredScores(in map[string]float64) map[string]float64 {
 	return out
 }
 
-func (r *ProfileRecalculationRepository) loadUserWeightScores(userID uint, sessionID string) (map[string]float64, error) {
+func (r *ProfileRecalculationRepository) loadUserWeightScores(ctx context.Context, userID uint, sessionID string) (map[string]float64, error) {
 	if userID == 0 || sessionID == "" {
 		return map[string]float64{}, nil
 	}
 	var rows []models.UserWeightScore
-	err := r.db.Where("user_id = ? AND session_id = ? AND score <> 0", userID, sessionID).
+	err := r.db.WithContext(ctx).Where("user_id = ? AND session_id = ? AND score <> 0", userID, sessionID).
 		Find(&rows).Error
 	if err != nil {
 		return nil, fmt.Errorf("学生スコア取得エラー: %w", err)

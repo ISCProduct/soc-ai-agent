@@ -39,7 +39,7 @@ func (r *memScheduleRepo) Update(event *models.ScheduleEvent) error {
 	return nil
 }
 
-func (r *memScheduleRepo) UpdateGoogleCalendarEventID(id uint, googleEventID string) error {
+func (r *memScheduleRepo) UpdateGoogleCalendarEventID(_ context.Context, id uint, googleEventID string) error {
 	ev, ok := r.events[id]
 	if !ok {
 		return errors.New("record not found")
