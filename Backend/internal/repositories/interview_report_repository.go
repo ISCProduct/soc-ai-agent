@@ -4,8 +4,8 @@ import (
 	"Backend/internal/models"
 	"time"
 
-	"gorm.io/gorm/clause"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type InterviewReportRepository struct {
