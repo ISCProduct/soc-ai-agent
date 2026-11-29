@@ -92,3 +92,10 @@ func (r *CompanyResearchRepository) MarkIndexed(ctx context.Context, docs []mode
 		return nil
 	})
 }
+
+// ResetIndexed は全企業の文章を次回のRAG登録ジョブで再ベクトル化する。
+func (r *CompanyResearchRepository) ResetIndexed(ctx context.Context) (int64, error) {
+	result := r.db.WithContext(ctx).Model(&models.CompanyDocument{}).
+		Where("indexed_at IS NOT NULL").UpdateColumn("indexed_at", nil)
+	return result.RowsAffected, result.Error
+}

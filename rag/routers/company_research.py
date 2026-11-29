@@ -40,6 +40,11 @@ class QueryRequest(BaseModel):
     top_k: int = Field(default=6, gt=0, le=MAX_TOP_K)
 
 
+class SimilarRequest(BaseModel):
+    company_id: int = Field(gt=0)
+    limit: int = Field(default=5, gt=0, le=20)
+
+
 def _usage(texts: List[str]) -> dict:
     """ベクトル化のトークン量。RAG は api_call_logs を持たないので Backend が記録する（ES 添削と同じ形）。"""
     model = os.getenv("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small")
@@ -76,6 +81,18 @@ def query_documents(req: QueryRequest) -> dict:
     vector = embed_texts([req.question])[0]
     hits = store.query(req.company_ids, vector, req.top_k)
     return {"hits": hits, "usage": _usage([req.question])}
+
+
+@router.post("/company-research/similar")
+def find_similar_companies(req: SimilarRequest) -> dict:
+    return {"companies": store.similar_companies(req.company_id, req.limit)}
+
+
+@router.post("/company-research/reset")
+def reset_company_research_index() -> dict:
+    """埋め込みモデル変更時にChroma側の索引だけを削除する。正本はBackendのMySQLにある。"""
+    store.reset_collection()
+    return {"reset": True}
 
 
 @router.delete("/company-research/{company_id}")

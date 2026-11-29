@@ -120,3 +120,15 @@ func TestCompanyResearchRepository_MarkIndexedMatchesHash(t *testing.T) {
 	require.NoError(t, repo.MarkIndexed(context.Background(), []models.CompanyDocument{{ID: 3, ContentHash: "h3"}}, time.Now()))
 	require.NoError(t, mock.ExpectationsWereMet())
 }
+
+func TestCompanyResearchRepository_ResetIndexed(t *testing.T) {
+	repo, mock := newResearchRepo(t)
+	mock.ExpectBegin()
+	mock.ExpectExec("UPDATE `company_documents` SET `indexed_at`=.* WHERE indexed_at IS NOT NULL").
+		WillReturnResult(sqlmock.NewResult(0, 12))
+	mock.ExpectCommit()
+	count, err := repo.ResetIndexed(context.Background())
+	require.NoError(t, err)
+	require.EqualValues(t, 12, count)
+	require.NoError(t, mock.ExpectationsWereMet())
+}

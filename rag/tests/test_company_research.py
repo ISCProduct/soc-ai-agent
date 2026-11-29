@@ -76,11 +76,54 @@ def test_query_two_companies_uses_in(client):
     assert col.query.call_args.kwargs["where"] == {"company_id": {"$in": [5, 6]}}
 
 
+def test_similar_companies_ranks_by_company_document_vectors(client):
+    col, chroma = _collection()
+    col.get.return_value = {"embeddings": [[1.0, 0.0], [1.0, 0.0]]}
+    col.count.return_value = 4
+    col.query.return_value = {
+        "metadatas": [[{"company_id": 8}, {"company_id": 9}, {"company_id": 5}]],
+        "distances": [[0.1, 0.9, 0.0]],
+    }
+    with patch.object(store, "get_chroma_client", return_value=chroma):
+        res = client.post("/company-research/similar", json={"company_id": 5, "limit": 2})
+    assert res.status_code == 200, res.text
+    results = res.json()["companies"]
+    assert [row["company_id"] for row in results] == [8, 9]
+    assert results[0]["score"] > results[1]["score"]
+    assert col.get.call_args.kwargs["where"] == {"company_id": 5}
+    assert col.query.call_args.kwargs["where"] == {"company_id": {"$ne": 5}}
+
+
+def test_similar_companies_returns_empty_when_source_has_no_vectors(client):
+    col, chroma = _collection()
+    col.get.return_value = {"embeddings": [], "metadatas": []}
+    with patch.object(store, "get_chroma_client", return_value=chroma):
+        res = client.post("/company-research/similar", json={"company_id": 5})
+    assert res.status_code == 200, res.text
+    assert res.json()["companies"] == []
+
+
+def test_reset_collection_deletes_only_company_research_collection(client):
+    col, chroma = _collection()
+    from types import SimpleNamespace
+    chroma.list_collections.return_value = [
+        SimpleNamespace(name=store.physical_collection_name("company_research")),
+        SimpleNamespace(name="es_review"),
+    ]
+    with patch.object(store, "get_chroma_client", return_value=chroma):
+        res = client.post("/company-research/reset")
+    assert res.status_code == 200, res.text
+    chroma.delete_collection.assert_called_once_with(store.physical_collection_name("company_research"))
+
+
 def test_requires_internal_token():
     from fastapi.testclient import TestClient
     import main
-    res = TestClient(main.app).post("/company-research/query", json={"company_ids": [5], "question": "x"})
-    assert res.status_code in (401, 403)
+    client = TestClient(main.app)
+    query_res = client.post("/company-research/query", json={"company_ids": [5], "question": "x"})
+    reset_res = client.post("/company-research/reset")
+    assert query_res.status_code in (401, 403)
+    assert reset_res.status_code in (401, 403)
 
 
 def test_split_text_overlap_never_exceeds_size():

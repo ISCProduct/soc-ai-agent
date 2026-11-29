@@ -17,8 +17,18 @@ import (
 
 // AdminVectorService は RAG ベクトルDB管理 API へのアクセスを担う。
 type AdminVectorService struct {
-	ragBaseURL string
-	httpClient *http.Client
+	ragBaseURL   string
+	httpClient   *http.Client
+	researchRepo interface {
+		ResetIndexed(ctx context.Context) (int64, error)
+	}
+}
+
+// SetCompanyResearchRepository は再ベクトル化対象を戻すリポジトリを設定する。
+func (s *AdminVectorService) SetCompanyResearchRepository(repo interface {
+	ResetIndexed(ctx context.Context) (int64, error)
+}) {
+	s.researchRepo = repo
 }
 
 func NewAdminVectorService() *AdminVectorService {
@@ -56,6 +66,31 @@ func (s *AdminVectorService) Stats(ctx context.Context) (*AdminVectorProxyResult
 
 func (s *AdminVectorService) Collections(ctx context.Context) (*AdminVectorProxyResult, error) {
 	return s.proxyJSON(ctx, http.MethodGet, s.ragBaseURL+"/vector/collections", nil)
+}
+
+// QueueCompanyResearchReindex は保存本文を次回の企業研究インデックスジョブで再処理する。
+func (s *AdminVectorService) QueueCompanyResearchReindex(ctx context.Context) (*AdminVectorProxyResult, error) {
+	if !s.Configured() {
+		return nil, fmt.Errorf("RAG is not configured")
+	}
+	if s.researchRepo == nil {
+		return nil, fmt.Errorf("company research repository is not configured")
+	}
+	reset, err := s.proxyJSON(ctx, http.MethodPost, s.ragBaseURL+"/company-research/reset", nil)
+	if err != nil {
+		return nil, err
+	}
+	if reset.StatusCode < http.StatusOK || reset.StatusCode >= http.StatusMultipleChoices {
+		return nil, fmt.Errorf("RAG company research reset returned status %d", reset.StatusCode)
+	}
+	count, err := s.researchRepo.ResetIndexed(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("company research reindex could not be queued: %w", err)
+	}
+	return &AdminVectorProxyResult{StatusCode: http.StatusAccepted, Payload: map[string]any{
+		"queued_documents": count,
+		"message":          "保存済み本文を次回の企業研究インデックスジョブで再ベクトル化します",
+	}}, nil
 }
 
 func (s *AdminVectorService) proxyJSON(ctx context.Context, method, endpoint string, body []byte) (*AdminVectorProxyResult, error) {

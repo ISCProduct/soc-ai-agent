@@ -3454,6 +3454,22 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/PlatformAdminOnly" }
 
+  /api/admin/vector/company-research/reindex:
+    post:
+      tags: [admin-vector]
+      summary: 保存済み企業文章を再ベクトル化キューへ戻す
+      description: 現在の RAG 埋め込みモデルで再生成するため、登録済みフラグを戻す。次回の企業研究インデックスジョブが保存本文から再登録する。
+      security: [{ adminAuth: [] }]
+      responses:
+        "202":
+          description: 再登録キューへ追加した件数
+        "500":
+          description: DB 更新または RAG 索引の初期化に失敗
+        "503":
+          description: RAG が未設定
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/PlatformAdminOnly" }
+
   # ── admin: 学校・組織・利用者・分析・コスト / ルート ──────
   /api/admin/schools:
     get:
@@ -5333,6 +5349,44 @@ paths:
           description: 1日の質問回数の上限、またはAI予算の上限
         "503":
           description: 回答を作れなかった（時間をおいて再試行）
+  /api/companies/{id}/similar:
+    get:
+      tags: [companies]
+      summary: 企業文章のベクトルから類似企業を検索する
+      description: 保存済み企業文章のベクトルを使い、公開対象の類似企業を上位5件まで返す（SOCAIAGENT-727）。COMPANY_SIMILAR_SEARCH_ENABLED=true の環境のみ有効。
+      security: [{ userToken: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+          description: 類似企業を探す基準企業のID
+      responses:
+        "200":
+          description: 類似企業一覧（文章未登録時は空配列）
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  companies:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        name:
+                          type: string
+                        score:
+                          type: number
+        "401":
+          description: 未ログイン
+        "404":
+          description: 企業が見つからない、公開対象外、または機能が無効
+        "503":
+          description: RAG が利用できない
   /api/companies/web-search:
     get:
       tags: [companies]

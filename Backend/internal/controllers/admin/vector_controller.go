@@ -74,5 +74,17 @@ func (c *AdminVectorController) Collections(ctx echo.Context) error {
 	return ctx.JSON(result.StatusCode, result.Payload)
 }
 
+// ReindexCompanyResearch handles POST /api/admin/vector/company-research/reindex.
+func (c *AdminVectorController) ReindexCompanyResearch(ctx echo.Context) error {
+	if !c.svc.Configured() {
+		return echo.NewHTTPError(http.StatusServiceUnavailable, "RAG_REVIEW_URL is not configured")
+	}
+	result, err := c.svc.QueueCompanyResearchReindex(ctx.Request().Context())
+	if err != nil {
+		return echo.NewHTTPError(http.StatusInternalServerError, "企業研究データの再登録を予約できません")
+	}
+	return ctx.JSON(result.StatusCode, result.Payload)
+}
+
 // 未使用インポート回避（strings は QueryParam 周りで将来使う可能性があったが Status では不要）
 var _ = strings.TrimSpace
