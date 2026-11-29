@@ -552,12 +552,12 @@ rejected         → 不合格
 ```
 
 ### 行動ログ記録リクエスト例
+`action_type` は `viewed` のみ。応募・通過・不採用は応募の状態遷移からサーバー側で記録する。
 ```json
 {
-  "user_id": 1,
   "session_id": "session-abc123",
   "company_id": 42,
-  "action_type": "applied"
+  "action_type": "viewed"
 }
 ```
 
