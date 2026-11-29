@@ -206,8 +206,9 @@ function ApplicationsContent() {
                 {editingId === app.id ? (
                   <Box mt={2}>
                     <FormControl fullWidth size="small" sx={{ mb: 2 }}>
-                      <InputLabel>選考ステータス</InputLabel>
+                      <InputLabel id="application-edit-status-label">選考ステータス</InputLabel>
                       <Select
+                        labelId="application-edit-status-label"
                         value={editStatus}
                         label="選考ステータス"
                         onChange={e => setEditStatus(e.target.value)}
