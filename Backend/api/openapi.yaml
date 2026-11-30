@@ -67,6 +67,8 @@ tags:
     description: エントリーシートの添削とリライト（未ログインでも使える）
   - name: schedule
     description: 選考スケジュール
+  - name: graduate-outcomes
+    description: 卒業生の進路実績（学生向け、自分の学校の実績を人数で）
   - name: portfolio
     description: 自己分析ポートフォリオ（診断・面接・ES・適性検査のまとめ）
   - name: notifications
@@ -227,6 +229,42 @@ components:
           description: |
             本人が同意を最後に変更した日時（同意の履歴の最後の行）。一度も変更していなければ null。
             履歴の記録を始める前（20261117104108 の適用前）から同意していた人は、本人が操作するまでは 20261117104108 の適用時刻になる
+
+    GrowthHistory:
+      type: object
+      description: スコアと診断フェーズの記録（SOCAIAGENT-601）。比較は新しい2件。値はシステムの見立て。
+      required: [points, has_previous, categories, phase]
+      properties:
+        points:
+          type: array
+          description: 古い順。最大30件。
+          items: { type: object }
+        has_previous: { type: boolean, description: 比較できる1つ前の記録がある }
+        categories:
+          type: array
+          items:
+            type: object
+            required: [category, change_label]
+            properties:
+              category: { type: string }
+              previous: { type: integer, nullable: true }
+              current: { type: integer, nullable: true }
+              delta: { type: integer, nullable: true }
+              change_label:
+                type: string
+                description: 伸びた / 落ちた / 変化なし / 新しく出た / 今回は出ていない
+        phase:
+          type: object
+          required: [completed_previous, completed_current, change_label, newly_completed]
+          properties:
+            completed_previous: { type: integer }
+            completed_current: { type: integer }
+            change_label:
+              type: string
+              description: 進んだ / 戻った / 変化なし / 比較できない
+            newly_completed:
+              type: array
+              items: { type: string }
 
     CompanyInterviewQuestionInput:
       type: object
@@ -1103,6 +1141,9 @@ paths:
     get:
       tags: [chat]
       summary: 現在のスコアを取得する
+      description: |
+        チャット由来のスコア（適性検査を合流させる前の値）。推薦の計算・軸ごとの内訳と同じ合流後の値は
+        `GET /api/chat/axis-scores` を使う（SOCAIAGENT-611）。
       security: [{ userToken: [] }]
       parameters:
         - in: query
@@ -1195,6 +1236,41 @@ paths:
         "400": { description: match_id が無い }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
+  /api/chat/matches/{id}/axes:
+    get:
+      tags: [chat]
+      summary: 推薦1件の、軸別のマッチの内訳（あなたのスコア・企業の重視度・一致度）
+      description: |
+        SOCAIAGENT-611。`id` は推薦の `match_id`（`UserCompanyMatch` の ID）。本人の推薦だけを返し、
+        他人の推薦・存在しない推薦・企業のプロファイルが無い推薦は 404。
+        10軸ごとに `user_score`（まだ診断で測れていない軸は null）・`company_weight`・`match`（100 - 差）を返す。
+        `strengths`（あなたも企業も60以上で差が15以内）と `gaps`（企業が60以上で、あなたが20以上下回る）は
+        決まった規則で作る文章で、それぞれ3件まで。推薦順位は変えない（自己理解のための説明）。
+      security: [{ userToken: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: integer } }
+      responses:
+        "200": { description: 軸別の内訳 }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: 推薦が見つからない }
+
+  /api/chat/axis-scores:
+    get:
+      tags: [chat]
+      summary: 本人の診断の10軸のスコア（「あなたの10の傾向」）
+      description: |
+        SOCAIAGENT-611。`/api/chat/matches/{id}/axes` の `user_score` と同じ基準（その診断のスコアに適性検査を合流させ、整数に丸めた値）で返す。
+        `/api/chat/scores` は合流前のチャット由来の値なので、同じ画面で内訳と並べると数値が食い違う。
+        `axes` は10軸の並びで、まだ測れていない軸の `score` は null。本人のスコアだけを返す。
+      security: [{ userToken: [] }]
+      parameters:
+        - { in: query, name: session_id, required: true, schema: { type: string } }
+      responses:
+        "200": { description: 10軸のスコア }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
   /api/chat/favorites:
     get:
       tags: [chat]
@@ -1204,11 +1280,17 @@ paths:
         閲覧や再計算で進む更新時刻では選ばない。並びは適合度の高い順。
         重みプロファイルの無い企業は件数を数える前に外す。
         `limit` は 1 以上 100 以下。未指定・0以下・数値でないときは 50。100 を超える指定は 100。
+        `offset` は何社目から返すか。未指定・0以下・数値でないときは 0。末尾を超えても空の配列を返す。
+        対象ユーザーは認証だけを見る。クエリの user_id では他人のお気に入りを読めない。
       security: [{ userToken: [] }]
       parameters:
         - in: query
           name: limit
           schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - in: query
+          name: offset
+          description: 何社目から返すか。0 が先頭。
+          schema: { type: integer, minimum: 0, default: 0 }
       responses:
         "200":
           description: お気に入り企業
@@ -1229,6 +1311,13 @@ paths:
                         score: { type: integer }
                         industry: { type: string }
                         job_title: { type: string }
+                  total:
+                    type: integer
+                    description: ページを切る前の社数。0件のときは省略することがある。
+                  favorite_company_ids:
+                    type: array
+                    description: ページに載らない企業も含めた、お気に入りの企業ID。適合度の高い順。
+                    items: { type: integer }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "503": { description: マッチングサービスが無い }
 
@@ -1506,6 +1595,36 @@ paths:
         "200": { description: アップロードした }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "413": { description: 512MB を超えた }
+
+  /api/interviews/{id}/videos:
+    get:
+      tags: [interviews]
+      summary: 本人の面接録画と、発話を録画時刻へ合わせる目安
+      description: |
+        保存先のキーと恒久URLは返さない。時刻は面接開始からの目安で、録画は面接開始の直後から始まる。
+      security: [{ userToken: [] }]
+      parameters: [{ in: path, name: id, required: true, schema: { type: integer } }]
+      responses:
+        "200": { description: 録画一覧と発話の目安時刻 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: セッションが無い }
+
+  /api/interviews/{id}/videos/{video_id}/url:
+    get:
+      tags: [interviews]
+      summary: 本人の面接録画の短時間再生URL
+      description: セッションとユーザーが一致する完了済み録画だけ。有効期限は15分。
+      security: [{ userToken: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: integer } }
+        - { in: path, name: video_id, required: true, schema: { type: integer } }
+      responses:
+        "200": { description: 再生URL }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: 録画が無い、または本人のものではない }
+        "422": { description: まだ再生できない }
 
   /api/hr/interviews:
     get:
@@ -1955,6 +2074,146 @@ paths:
         "429": { $ref: "#/components/responses/TooManyRequests" }
 
   # ── schedule ───────────────────────────────────────
+  /api/user/consultations:
+    get:
+      tags: [schedule]
+      summary: 自分の相談（先生からの案内と自分の質問）の一覧
+      description: |
+        #2028。新しく動いた順（`updated_at`, `id` の降順）。閉じた案内も含む（ホームの案内一覧とは別）。
+        続きは、前のページの `next_cursor` を `cursor` に渡して取る（空なら最後のページ）。
+      security: [{ userToken: [] }]
+      parameters:
+        - { in: query, name: limit, description: 件数（既定30・上限100）, schema: { type: integer } }
+        - { in: query, name: cursor, description: 前のページの next_cursor, schema: { type: string } }
+      responses:
+        "200": { description: "`items`（スレッドごとの未読数を含む）と `next_cursor`" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [schedule]
+      summary: 学生から先生への質問のスレッドを作る
+      description: |
+        #2028。学生は `X-User-Token` から決まる。本文は前後の空白を除いて1000文字（Unicode のコードポイント）まで。
+        学生でない（ゲスト・管理者・職員）、または保存の直前に退会が確定していたなら 403。学校が未登録・学校の学園が本人と違うなら 400（どの先生にも届かないため）。
+        先生がまだ答えていない質問が5件あれば 429。
+        保存のあとのスレッドの読み直しに失敗しても 201 で `stale: true` を返す（再送で二重にしない）。
+      security: [{ userToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [body], properties: { body: { type: string, maxLength: 1000 } } }
+      responses:
+        "201": { description: 作成したスレッド }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /api/user/consultations/unread:
+    get:
+      tags: [schedule]
+      summary: 自分のスレッドごとの、先生の未読の発言の数
+      security: [{ userToken: [] }]
+      responses:
+        "200": { description: スレッドごとの未読の数と合計 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/user/consultations/{id}:
+    get:
+      tags: [schedule]
+      summary: 自分のスレッド（案内または質問）と発言。表示した先生の発言を既読にする
+      description: 他人の案内は 404。既読にするのは、この応答に含めた最後の発言の ID まで。
+      security: [{ userToken: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: integer } }
+      responses:
+        "200": { description: スレッド }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: 相談が見つからない }
+
+  /api/user/consultations/{id}/messages:
+    post:
+      tags: [schedule]
+      summary: 自分のスレッドに返信する
+      security: [{ userToken: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [body], properties: { body: { type: string, maxLength: 1000 } } }
+      responses:
+        "201": { description: 返信後のスレッド }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: 相談が見つからない }
+
+  /api/admin/teacher/consultations:
+    get:
+      tags: [admin-analytics]
+      summary: 先生の受信一覧（学生の発言があるスレッド）
+      description: |
+        担当校スコープが掛かる（#2028）。担当校を持つ管理者・職員は `school_id` が必須で、担当校以外は 403。
+        学生（学生ロール・管理者でない・ゲストでない・退会していない）の相談だけを、最後の発言の新しい順に返す。
+        続きは、前のページの `next_before_id` を `before_id` に渡して取る（無ければ最後のページ）。
+      security: [{ adminAuth: [] }]
+      parameters:
+        - { in: query, name: school_id, schema: { type: integer } }
+        - { in: query, name: limit, description: 件数（既定30・上限100）, schema: { type: integer } }
+        - { in: query, name: before_id, description: 前のページの next_before_id, schema: { type: integer } }
+      responses:
+        "200": { description: "`items` と `next_before_id`" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/admin/teacher/consultations/{id}:
+    get:
+      tags: [admin-analytics]
+      summary: スレッドを見る（表示した学生の発言を既読にする）
+      description: |
+        スレッドの学生の学校が担当校でなければ、存在しない ID と同じく 404（他校の相談の有無を探らせない）。
+        既読にするのは、この応答に含めた最後の発言の ID まで。
+      security: [{ adminAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: integer } }
+      responses:
+        "200": { description: スレッド }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: 相談が見つからない（担当校以外を含む） }
+
+  /api/admin/teacher/consultations/{id}/messages:
+    post:
+      tags: [admin-analytics]
+      summary: スレッドに先生が返信する
+      description: |
+        スレッドの学生の学校が担当校でなければ 404。`seen_message_ids`（返信を書いた画面に出ていた発言の ID）のうち
+        学生の未読の発言を、返信と同じトランザクションで既読にする（省略・空なら既読にしない。1000 件を超えたら 400）。
+        画面に出ていなかった発言は、ID が小さくても既読にしない。
+        保存のあとのスレッドの読み直しに失敗しても 201 で `stale: true` を返す（再送で二重にしない）。
+      security: [{ adminAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties:
+                body: { type: string, maxLength: 1000 }
+                seen_message_ids:
+                  type: array
+                  maxItems: 1000
+                  items: { type: integer }
+      responses:
+        "201": { description: 返信後のスレッド }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: 相談が見つからない（担当校以外を含む） }
   /api/portfolio:
     get:
       tags: [portfolio]
@@ -2046,6 +2305,43 @@ paths:
         "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { description: 通知が見つからない }
+
+  /api/graduate-outcomes:
+    get:
+      tags: [graduate-outcomes]
+      summary: 自分の学校の卒業生の進路実績（企業ごとの人数）
+      description: |
+        学生は `X-User-Token` から決まり、学校もその学生の登録から決まる（#2032）。学校の学園が本人の学園と一致するときだけ実績を返す。
+        卒業生の氏名・学科・メモは返さず人数だけ。学校が未登録なら `school_linked: false` で実績は空（他校の実績は返さない）。
+        人数が3人未満の区分（企業 × 年度 × 職種）は数を出さない。企業の `total`・年度別・一覧の `total` はどれも、見せる区分の和
+        （隠した人数は入れない）。3人未満の区分があれば `total_few`・`by_year_few` を立てる。見せる区分の無い企業は `total` が null。
+        並びは人数の多い順で、見せる区分の無い企業は末尾に企業名順。年度が未登録の実績は `year: 0` で、絞り込みの選択肢には出さない。
+        無効・削除済み・審査前のゲスト投稿の企業は含めない。
+      security: [{ userToken: [] }]
+      parameters:
+        - { in: query, name: year, description: 卒業年度で絞る（1900〜2100）, schema: { type: integer } }
+        - { in: query, name: industry, description: 業界で絞る, schema: { type: string } }
+      responses:
+        "200": { description: 企業ごとの人数と、絞り込みの選択肢（年度・業界） }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/graduate-outcomes/companies/{id}:
+    get:
+      tags: [graduate-outcomes]
+      summary: 自分の学校の卒業生の、1社への進路実績（年度別・職種別の人数）
+      description: |
+        3人未満の区分（年度 × 職種）は数を出さず、`total`・年度別・職種別はどれも見せる区分の和にする（年度別の和も職種別の和も `total` と一致する）。
+        3人未満の区分があれば `total_few`・`by_year_few`・`by_position_few` を立てる。見せる区分が無ければ `total` は null で内訳も返さない。
+        企業が存在しない、または学生に見せない企業なら 404。
+      security: [{ userToken: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: integer } }
+      responses:
+        "200": { description: 年度別・職種別の人数 }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: 企業が見つからない }
 
   /api/schedule:
     get:
@@ -3123,28 +3419,6 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/PlatformAdminOnly" }
 
-  /api/admin/vector/stats:
-    get:
-      tags: [admin-vector]
-      summary: ベクトルの統計
-      security: [{ adminAuth: [] }]
-      responses:
-        "200":
-          description: 成功
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/PlatformAdminOnly" }
-
-  /api/admin/vector/collections:
-    get:
-      tags: [admin-vector]
-      summary: コレクション一覧
-      security: [{ adminAuth: [] }]
-      responses:
-        "200":
-          description: 成功
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/PlatformAdminOnly" }
-
   /api/admin/vector/reembed:
     post:
       tags: [admin-vector]
@@ -3894,6 +4168,27 @@ paths:
           description: 成功
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/admin/interviews/{id}/shadow-score:
+    get:
+      tags: [admin-analytics]
+      summary: 面接のローカル採点と LLM 採点の並び
+      description: |
+        管理者だけが見る。学生向けの画面やマッチングには使わない。担当校の外は拒否する。
+        シャドー採点が無いときは 404。
+      security: [{ adminAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: 成功
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404":
+          description: セッションまたはシャドー採点が無い
 
   /api/admin/interviews/{id}/videos:
     get:
@@ -4885,6 +5180,15 @@ paths:
         `business_tags=[]`・`business_tags_status=unavailable`（業種などから推測して補わない）。
         採用情報は含めない。審査前のゲスト投稿企業と停止中（is_active=false）の企業はノードから除外する。
 
+        次の企業もノードから除外し、つながる辺も出さない（`meta.direct_child_*` などの件数は除外後で数える）。
+        - 国の機関・地方公共団体（国税庁の法人種別コード 101・201）
+        - 登記が閉鎖された企業（`registry_closed_on` あり）。ただし「よく知る企業」（上場している、
+          または従業員数が閾値以上。暫定で 1000 人）は残し、ノードに `registry_closed=true` と
+          `registry_closed_on`（YYYY-MM-DD。不明なら省略）を付ける。画面は「登記上は閉鎖」と注記する。
+          閉鎖されていない企業は `registry_closed=false`。
+        - 国税庁で未確認の企業（法人種別が空）は除外しない。
+        起点企業自身が除外対象のときは 404。
+
         レート制限は IP 単位 300回/10分（`CORRELATION_MAP_RATE_LIMIT_PER_IP`、compare と共通）。
       security: []
       parameters:
@@ -4897,7 +5201,7 @@ paths:
         "200":
           description: 成功
         "404":
-          description: 企業が見つからない
+          description: 企業が見つからない（除外対象の起点を含む）
         "429":
           description: レート制限超過
 
@@ -4907,6 +5211,7 @@ paths:
       summary: 起点企業と選択企業の事業説明を並べて返す
       description: |
         組み合わせ専用の比較文は持たない。両社の short_business / main_business / description を返す。
+        相関図と同じ除外規則を使い、どちらかが除外対象（国の機関・地方公共団体、よく知る企業でない閉鎖企業）なら 404。
       security: []
       parameters:
         - in: path
@@ -4931,6 +5236,81 @@ paths:
         "429":
           description: レート制限超過
 
+  /api/companies/{id}/research-chat:
+    post:
+      tags: [companies]
+      summary: 企業研究AIチャット（企業について質問し、出典つきで答えを受け取る）
+      description: |
+        登録済みの企業情報・有価証券報告書（EDINET）などの材料だけで答える。Web検索はしない（SOCAIAGENT-724）。
+        材料から答えられないときは status=not_found を 200 で返し、回答の生成に失敗したときは 503 を返す。
+        質問は外部の AI へ送る前に伏字にする。COMPANY_RESEARCH_CHAT_ENABLED=true の環境だけ有効（無効なら 404）。
+      security: [{ userToken: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+          description: 質問する企業のID
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [question]
+              properties:
+                question:
+                  type: string
+                  maxLength: 500
+                compare_with:
+                  type: integer
+                  description: 比べる企業のID（省略時は1社だけ）
+      responses:
+        "200":
+          description: 回答（answered）または材料から確認できない（not_found）
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum: [answered, not_found]
+                  answer:
+                    type: string
+                  company_ids:
+                    type: array
+                    items:
+                      type: integer
+                  sources:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        company_id:
+                          type: integer
+                        type:
+                          type: string
+                          description: edinet / gbizinfo / official_site / registered
+                        title:
+                          type: string
+                        url:
+                          type: string
+                        as_of:
+                          type: string
+                        fetched_at:
+                          type: string
+        "400":
+          description: 質問が空、または500文字を超える
+        "401":
+          description: 未ログイン
+        "404":
+          description: 企業が見つからない、または機能が無効
+        "429":
+          description: 1日の質問回数の上限、またはAI予算の上限
+        "503":
+          description: 回答を作れなかった（時間をおいて再試行）
   /api/companies/web-search:
     get:
       tags: [companies]
@@ -5027,6 +5407,95 @@ paths:
           description: 成功
         "401": { $ref: "#/components/responses/Unauthorized" }
 
+  /api/user/growth-history:
+    get:
+      tags: [user]
+      summary: スコアと診断フェーズの成長履歴を取得
+      description: |
+        本人の10カテゴリ適性と診断フェーズの記録（SOCAIAGENT-601）。
+        クエリの user_id は見ない。トークンの本人だけを返す。
+        比較は新しい2件。記録はこの機能を入れてから始まり、過去のスコアは復元しない。
+        値はシステムの見立てであり、確定した適性ではない。
+      security: [{ userToken: [] }]
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GrowthHistory" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/admin/students/{id}/growth-history:
+    get:
+      tags: [admin-users]
+      summary: 担当校の学生の成長履歴を取得
+      description: |
+        職員が担当校の学生について、スコアと診断フェーズの記録を見る（SOCAIAGENT-601）。
+        担当外の学生は 403。
+      security: [{ adminAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GrowthHistory" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: 学生がいない }
+  /api/user/interview-video-retention:
+    get:
+      tags: [user]
+      summary: 自分の学校の面接動画の保持期間を取得
+      description: |
+        学校が選んだ保持期間（SOCAIAGENT-671）。30 / 90 / 180 日、または期限なし。
+        学校が無い学生は既定の 90 日。クエリの user_id は見ない。
+        退会者は対象外で、退会後12ヶ月の削除に従う。
+      security: [{ userToken: [] }]
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [days, unlimited]
+                properties:
+                  days: { type: integer, nullable: true, description: 期限なしのときは null }
+                  unlimited: { type: boolean }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/admin/schools/{id}/interview-video-retention:
+    put:
+      tags: [admin-schools]
+      summary: 学校の面接動画の保持期間を更新
+      description: |
+        学校管理者だけが変更できる（SOCAIAGENT-671）。職員は 403。
+        `days` は 30、90、180、または null（期限なし）。
+        短くしても、公開から30日の猶予が終わるまでは既存の録画を消さない。
+      security: [{ adminAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [days]
+              properties:
+                days: { type: integer, nullable: true }
+      responses:
+        "200": { description: 更新した期間 }
+        "400": { description: 選べない日数 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: 学校がいない }
   /api/user/training-consent:
     get:
       tags: [user]
@@ -5404,11 +5873,25 @@ paths:
       tags: [collective-insights]
       summary: 行動ログを記録する
       description: |
-        匿名化して `collective_insight_logs` に入る。
+        匿名化して `collective_insight_logs` に入る。受け付けるのは閲覧（`viewed`）だけ。
+        応募・通過・不採用は応募の状態遷移からサーバー側で記録する。
       security: [{ userToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [company_id, action_type]
+              properties:
+                session_id: { type: string }
+                company_id: { type: integer }
+                action_type: { type: string, enum: [viewed] }
       responses:
-        "200":
+        "201":
           description: 成功
+        "400":
+          description: company_id が無い、または action_type が viewed 以外
         "401": { $ref: "#/components/responses/Unauthorized" }
 
   /api/github/profile:

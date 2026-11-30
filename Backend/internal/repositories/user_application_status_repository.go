@@ -1,11 +1,13 @@
 package repositories
 
 import (
-	"Backend/domain/repository"
-	"Backend/internal/models"
+	"context"
 	"errors"
 	"fmt"
 	"time"
+
+	"Backend/domain/repository"
+	"Backend/internal/models"
 
 	"github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
@@ -116,8 +118,13 @@ func (r *UserApplicationStatusRepository) FindOwnerSchoolID(applicationID uint) 
 	return row.SchoolID, nil
 }
 
+// ErrStatusConflict は読んだ時点の状態から既に変わっていて更新できなかったとき。
+// 確認と UPDATE の間に別の人が状態を変えた場合に返る（楽観ロック）。
+var ErrStatusConflict = errors.New("status changed by another request")
+
 // UpdateStatus 選考ステータスを更新する。notes が nil ならメモは変更しない（#1084）。
-func (r *UserApplicationStatusRepository) UpdateStatus(id uint, status string, notes *string) error {
+// expectedStatus は呼び出し側が読んだときの値。DB の値が違えば ErrStatusConflict を返す。
+func (r *UserApplicationStatusRepository) UpdateStatus(id uint, expectedStatus, status string, notes *string) error {
 	now := time.Now()
 	updates := map[string]any{
 		"status":            status,
@@ -127,9 +134,16 @@ func (r *UserApplicationStatusRepository) UpdateStatus(id uint, status string, n
 	if notes != nil {
 		updates["notes"] = *notes
 	}
-	return r.db.Model(&models.UserApplicationStatus{}).
-		Where("id = ?", id).
-		Updates(updates).Error
+	res := r.db.Model(&models.UserApplicationStatus{}).
+		Where("id = ? AND status = ?", id, expectedStatus).
+		Updates(updates)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrStatusConflict
+	}
+	return nil
 }
 
 // GetCorrelationByCompany 企業ごとのマッチングスコア×選考通過率の相関データを取得
@@ -377,6 +391,14 @@ func (r *UserApplicationStatusRepository) CreateActive(userID, companyID, matchI
 		return nil, err
 	}
 	return created, nil
+}
+
+// RecordStatusEvent は遷移履歴を1行足す。応募本体の成否とは別トランザクション。
+func (r *UserApplicationStatusRepository) RecordStatusEvent(ctx context.Context, ev *models.ApplicationStatusEvent) error {
+	if ev.CreatedAt.IsZero() {
+		ev.CreatedAt = time.Now()
+	}
+	return r.db.WithContext(ctx).Create(ev).Error
 }
 
 // isDuplicateEntryErr はMySQLの一意制約違反(Error 1062)かどうかを判定する。

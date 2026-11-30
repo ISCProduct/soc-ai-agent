@@ -49,7 +49,9 @@ var expectedAdminRouteClasses = mergeRouteClasses(
 		"GET /teacher/students/tendency-analysis":               classStaff,
 		"POST /teacher/students/:id/guidances":                  classStaff,
 		"GET /teacher/students/:id/es-reviews":                  classStaff,
+		"GET /students/:id/growth-history":                      classStaff,
 		"GET /interviews":                                       classStaff,
+		"GET /interviews/:id/shadow-score":                      classStaff,
 		"GET /interviews/:id/videos":                            classStaff,
 		"GET /interviews/videos/:video_id/url":                  classStaff,
 		"GET /dashboard/users":                                  classStaff,
@@ -90,10 +92,11 @@ var expectedAdminRouteClasses = mergeRouteClasses(
 	},
 	map[string]routeClass{
 		// ── 権限管理(requireAdmin) ──
-		"PUT /users/:id":                       classRequireAdmin,
-		"DELETE /users/:id":                    classRequireAdmin,
-		"POST /schools/:id/members":            classRequireAdmin,
-		"DELETE /schools/:id/members/:user_id": classRequireAdmin,
+		"PUT /users/:id":    classRequireAdmin,
+		"DELETE /users/:id": classRequireAdmin,
+		"PUT /schools/:id/interview-video-retention": classRequireAdmin,
+		"POST /schools/:id/members":                  classRequireAdmin,
+		"DELETE /schools/:id/members/:user_id":       classRequireAdmin,
 	},
 	// ── 意図的に staff へ開放(要判断) ──
 	// 求人(POST)は全テナント共通データを書き換える。締める場合は admin_routes.go の該当ルートへ
@@ -159,8 +162,6 @@ var expectedAdminRouteClasses = mergeRouteClasses(
 		"DELETE /scraper-sessions/:site_key":                   classPlatform,
 		"GET /vector/status":                                   classPlatform,
 		"POST /vector/reembed":                                 classPlatform,
-		"GET /vector/stats":                                    classPlatform,
-		"GET /vector/collections":                              classPlatform,
 		"GET /crawl-sources":                                   classPlatform,
 		"POST /crawl-sources":                                  classPlatform,
 		"PUT /crawl-sources/:id":                               classPlatform,
@@ -211,6 +212,7 @@ var schoolScopedRoutes = map[string]bool{
 	"GET /users": true,
 	"GET /teacher/students/tendency-analysis": true,
 	"GET /teacher/students/:id/es-reviews":    true,
+	"GET /students/:id/growth-history":        true,
 	"GET /interviews":                         true,
 	"GET /dashboard/users":                    true,
 	"GET /dashboard/export/csv":               true,

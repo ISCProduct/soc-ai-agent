@@ -115,6 +115,8 @@ def upsert_company_context(request: CompanyContextRequest) -> CompanyContextResp
             embeddings=embeddings,
             source=source,
             company_original=request.company_name,
+            # jobs と persona が同じキーで後勝ちにならないよう種類ごとに別文書にする（SOCAIAGENT-740）
+            context_type=raw_type,
         )
         keys_updated += 1
 

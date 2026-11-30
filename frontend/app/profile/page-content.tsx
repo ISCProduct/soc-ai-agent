@@ -26,6 +26,7 @@ import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import { authService, User } from '@/lib/auth'
 import { CERTIFICATION_OPTIONS, joinCertifications, splitCertifications } from '@/lib/profile'
 import GitHubSkills from '@/components/github-skills'
+import { GrowthHistoryCard } from '@/components/profile/GrowthHistoryCard'
 import { ScoutPreferencesCard } from '@/components/profile/ScoutPreferencesCard'
 import { TrainingConsentCard } from '@/components/profile/TrainingConsentCard'
 import { DeleteAccountDialog } from '@/components/profile/DeleteAccountDialog'
@@ -58,6 +59,7 @@ function ProfilePageContent() {
   const [saved, setSaved] = useState(false)
   const [isFirstTime, setIsFirstTime] = useState(false)
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
   const [deleting, setDeleting] = useState(false)
   const [calendarConnected, setCalendarConnected] = useState(false)
   const [calendarLoading, setCalendarLoading] = useState(false)
@@ -168,21 +170,23 @@ function ProfilePageContent() {
   const handleDeleteAccount = async () => {
     if (!user) return
     setDeleting(true)
+    setDeleteError('')
     try {
       const res = await fetch('/api/auth/account', {
         method: 'DELETE',
         headers: authService.getUserFetchHeaders(),
       })
       if (!res.ok) {
-        const err = await res.text()
-        setError(err || 'アカウント削除に失敗しました')
+        // 応答本文はサーバー内部の文言を含みうるので出さない
+        setDeleteError('退会できませんでした。時間をおいてもう一度お試しください')
         return
       }
       authService.logout?.()
       router.replace('/login?deleted=1')
+    } catch {
+      setDeleteError('退会できませんでした。通信を確かめてもう一度お試しください')
     } finally {
       setDeleting(false)
-      setDeleteDialogOpen(false)
     }
   }
 
@@ -216,6 +220,8 @@ function ProfilePageContent() {
       } else {
         setCalendarMessage('連携解除に失敗しました')
       }
+    } catch {
+      setCalendarMessage('通信できませんでした。接続を確かめてもう一度お試しください')
     } finally {
       setCalendarLoading(false)
     }
@@ -271,6 +277,7 @@ function ProfilePageContent() {
             </CardContent>
           </Card>
         )}
+        <GrowthHistoryCard />
         {/* ユーザーヘッダーカード */}
         <Card sx={{ mb: 3, borderRadius: 2 }}>
           <CardContent sx={{ p: 3 }}>
@@ -348,13 +355,13 @@ function ProfilePageContent() {
                       基本情報
                     </Typography>
                   </Box>
+                  {/* 入力欄は size="small"（高さ約40px）にしない。押せる範囲を 44px 以上にする（#2214） */}
                   <TextField
                     fullWidth
                     label="名前"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     required
-                    size="small"
                     sx={{ mb: 2 }}
                   />
                   <TextField
@@ -363,7 +370,6 @@ function ProfilePageContent() {
                     label="区分"
                     value={targetLevel}
                     onChange={(e) => setTargetLevel(e.target.value)}
-                    size="small"
                     sx={{ mb: 3 }}
                   >
                     <MenuItem value="新卒">新卒</MenuItem>
@@ -386,7 +392,6 @@ function ProfilePageContent() {
                     value={schoolOption}
                     onChange={(e) => setSchoolOption(e.target.value)}
                     required
-                    size="small"
                     sx={{ mb: 2 }}
                   >
                     <MenuItem value="学校法人岩崎学園情報科学専門学校">
@@ -404,7 +409,6 @@ function ProfilePageContent() {
                       value={schoolName}
                       onChange={(e) => setSchoolName(e.target.value)}
                       required
-                      size="small"
                       sx={{ mb: 2 }}
                     />
                   )}
@@ -433,7 +437,6 @@ function ProfilePageContent() {
                       renderValue: (selected) => (selected as string[]).join(', '),
                     }}
                     helperText="複数選択可"
-                    size="small"
                     sx={{ mb: 2 }}
                   >
                     {CERTIFICATION_OPTIONS.map((option) => (
@@ -450,7 +453,6 @@ function ProfilePageContent() {
                     placeholder="例: 応用情報技術者、AWS SAA（改行区切り可）"
                     multiline
                     minRows={2}
-                    size="small"
                     sx={{ mb: 3 }}
                   />
 
@@ -554,6 +556,18 @@ function ProfilePageContent() {
 
       {/* アカウント管理セクション */}
       <Container maxWidth="lg" sx={{ pb: 6 }}>
+        {/* 先生への相談（#2028） */}
+        {!isGuest && (
+          <Card sx={{ mb: 3, borderRadius: 2 }}>
+            <CardContent sx={{ p: 3, display: 'flex', alignItems: { sm: 'center' }, justifyContent: 'space-between', gap: 2, flexDirection: { xs: 'column', sm: 'row' } }}>
+              <Box>
+                <Typography variant="subtitle1" component="h2" fontWeight="bold">先生への相談</Typography>
+                <Typography variant="body2" color="text.secondary">進路や就職活動のことを、学校の先生に質問できます</Typography>
+              </Box>
+              <Button variant="outlined" onClick={() => router.push('/consultations')} sx={{ flexShrink: 0 }}>相談する</Button>
+            </CardContent>
+          </Card>
+        )}
         <Divider sx={{ my: 4 }} />
         <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 2 }}>
           <Box>
@@ -579,7 +593,11 @@ function ProfilePageContent() {
       <DeleteAccountDialog
         open={deleteDialogOpen}
         deleting={deleting}
-        onClose={() => setDeleteDialogOpen(false)}
+        error={deleteError}
+        onClose={() => {
+          setDeleteDialogOpen(false)
+          setDeleteError('')
+        }}
         onConfirm={handleDeleteAccount}
       />
 

@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { DeleteAccountDialog } from '@/components/profile/DeleteAccountDialog'
 
 // #2212: 退会の処理中は、Esc・幕のタップ・キャンセルで閉じない。処理の前は閉じられる。
@@ -50,5 +50,11 @@ describe('DeleteAccountDialog', () => {
     setup(true)
     expect(screen.getByRole('button', { name: 'キャンセル' })).toBeDisabled()
     expect(screen.getByRole('button', { name: '退会処理中...' })).toBeDisabled()
+  })
+
+  // SOCAIAGENT-743: 退会の失敗はダイアログの中に出す
+  it('失敗の文言をダイアログの中に出す', () => {
+    render(<DeleteAccountDialog open deleting={false} error="退会できませんでした" onClose={jest.fn()} onConfirm={jest.fn()} />)
+    expect(within(screen.getByRole('dialog')).getByRole('alert')).toHaveTextContent('退会できませんでした')
   })
 })

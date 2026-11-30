@@ -233,6 +233,8 @@ func hardDeleteUserData(tx *gorm.DB, userID uint, collectiveAnonymousID string) 
 		&models.AIGeneratedQuestion{},
 		&models.ConversationContext{},
 		&models.UserWeightScore{},
+		// 成長の記録（SOCAIAGENT-601）。スコアの写しなので退会後に残さない
+		&models.UserGrowthSnapshot{},
 		// 再計算の控え（#1770）。scores_json にスコアを丸ごと持つので、退会後に残さない
 		&models.UserScoreRecalculationSnapshot{},
 		&models.UserAnalysisProgress{},
@@ -241,6 +243,7 @@ func hardDeleteUserData(tx *gorm.DB, userID uint, collectiveAnonymousID string) 
 		// 推薦へのフィードバック（SOCAIAGENT-670）。推薦（user_company_matches）への FK があるので、推薦より先に消す
 		&models.UserMatchFeedback{},
 		&models.UserCompanyMatch{},
+		&models.ApplicationStatusEvent{},
 		&models.UserApplicationStatus{},
 		&models.CompanyReview{},
 		&models.ResumeDocument{},
@@ -264,11 +267,21 @@ func hardDeleteUserData(tx *gorm.DB, userID uint, collectiveAnonymousID string) 
 		&models.Notification{},
 		// 学習利用の同意の履歴（#2168）。users への FK CASCADE でも落ちるが、依存を暗黙にしない。
 		&models.TrainingConsentEvent{},
+		// 企業研究AIチャットの1日の質問回数（SOCAIAGENT-724）。users への FK CASCADE でも落ちるが、依存を暗黙にしない。
+		&models.CompanyResearchChatQuota{},
 	}
 	for _, m := range deletes {
 		if err := tx.Where("user_id = ?", userID).Delete(m).Error; err != nil {
 			return err
 		}
+	}
+	// 相談の発言（#2028）。本文を持ち、案内・ユーザーへの FK が無いので、案内より先に明示的に消す。
+	// 本人が書いた発言と、本人が生徒・送信教員である案内のスレッドの発言を両方消す。
+	if err := tx.Where(
+		"author_user_id = ? OR guidance_id IN (SELECT id FROM teacher_student_guidances WHERE student_user_id = ? OR teacher_user_id = ?)",
+		userID, userID, userID,
+	).Delete(&models.GuidanceMessage{}).Error; err != nil {
+		return err
 	}
 	// 教員案内は生徒・送信教員のどちらとして退会しても本文が残らないよう両側で消す
 	if err := tx.Where("student_user_id = ? OR teacher_user_id = ?", userID, userID).Delete(&models.TeacherStudentGuidance{}).Error; err != nil {
