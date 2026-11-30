@@ -10,7 +10,7 @@ import { useHandsFreeVad } from './useHandsFreeVad'
 import { useInterviewAudioPlayback } from './useInterviewAudioPlayback'
 import { useInterviewRecorder } from './useInterviewRecorder'
 import { useInterviewClock } from './useInterviewClock'
-import { useInterviewReport, resolveScoreSessionId } from './useInterviewReport'
+import { useInterviewReport, SCORE_COMPARISON_URL } from './useInterviewReport'
 import { useInterviewTurns } from './useInterviewTurns'
 import { resolveFinishOutcomeMessage } from '../finishOutcome'
 import type { Utterance, InterviewCompany, Position, InterviewStatus } from '../types'
@@ -259,9 +259,8 @@ export function useInterviewSession({
       return
     }
 
-    const scoreSessionId = resolveScoreSessionId(currentUser.user_id)
     try {
-      const res = await fetch(`/api/user/weight-scores?session_id=${encodeURIComponent(scoreSessionId)}`)
+      const res = await fetch(SCORE_COMPARISON_URL)
       const data = await res.json()
       setScoresBefore(data.weight_scores ?? null)
     } catch {

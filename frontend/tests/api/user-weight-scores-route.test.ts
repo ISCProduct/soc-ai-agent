@@ -6,12 +6,14 @@ describe('GET /api/user/weight-scores', () => {
     jest.restoreAllMocks()
   })
 
-  it('session_id がなければバックエンドへ行かず400を返す', async () => {
-    const fetchMock = jest.spyOn(global, 'fetch')
+  it('session_id がなければ付けずに転送し、書き込み先の選択をバックエンドに任せる', async () => {
+    const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ weight_scores: [] }), { status: 200 }),
+    )
     const request = new NextRequest('http://localhost:3000/api/user/weight-scores')
     const response = await GET(request)
-    expect(response.status).toBe(400)
-    expect(fetchMock).not.toHaveBeenCalled()
+    expect(response.status).toBe(200)
+    expect(String(fetchMock.mock.calls[0][0])).toMatch(/\/api\/user\/profile$/)
   })
 
   // このルートは認証ヘッダーを転送しておらず、Backend の /api/user/profile は

@@ -230,8 +230,10 @@ def _is_fresh(fetched_at: Optional[str], ttl_seconds: int = CACHE_TTL_SECONDS) -
     return age <= ttl_seconds
 
 
-def _doc_ids(cache_key: str, count: int) -> List[str]:
-    digest = hashlib.sha256(cache_key.encode("utf-8")).hexdigest()[:16]
+def _doc_ids(cache_key: str, count: int, context_type: Optional[str] = None) -> List[str]:
+    """文書IDを作る。context_type を渡すと種類ごとに別IDになり、同じキーでも互いに上書きしない（SOCAIAGENT-740）。"""
+    seed = f"{cache_key}::{context_type}" if context_type else cache_key
+    digest = hashlib.sha256(seed.encode("utf-8")).hexdigest()[:16]
     return [f"{digest}_{i}" for i in range(count)]
 
 
@@ -372,8 +374,12 @@ def set_cached_documents(
     embeddings: List[List[float]],
     source: str = "unknown",
     doc_type: Optional[str] = None,
+    context_type: Optional[str] = None,
 ) -> None:
-    """ドキュメントを固定コレクションへ upsert する。"""
+    """ドキュメントを固定コレクションへ upsert する。
+
+    context_type（jobs / persona / brief など）を渡すと、同じキャッシュキーでも種類ごとに別文書として残る。
+    """
     if not docs or not embeddings or len(docs) != len(embeddings):
         return
     meta = parse_cache_key(cache_key)
@@ -387,19 +393,19 @@ def set_cached_documents(
     try:
         client = get_chroma_client()
         collection = client.get_or_create_collection(collection_name)
-        ids = _doc_ids(cache_key, len(docs))
-        metadatas = [
-            {
-                "company": meta["company"],
-                "company_hash": meta.get("company_hash", ""),
-                "role": meta["role"],
-                "doc_type": meta["doc_type"],
-                "source": source,
-                "fetched_at": fetched_at,
-                "cache_key": meta["cache_key"],
-            }
-            for _ in docs
-        ]
+        ids = _doc_ids(cache_key, len(docs), context_type)
+        metadata = {
+            "company": meta["company"],
+            "company_hash": meta.get("company_hash", ""),
+            "role": meta["role"],
+            "doc_type": meta["doc_type"],
+            "source": source,
+            "fetched_at": fetched_at,
+            "cache_key": meta["cache_key"],
+        }
+        if context_type:
+            metadata["context_type"] = context_type
+        metadatas = [dict(metadata) for _ in docs]
         collection.upsert(
             ids=ids,
             documents=docs,
@@ -426,11 +432,12 @@ def upsert_by_doc_type(
     embeddings: List[List[float]],
     source: str = "unknown",
     company_original: Optional[str] = None,
+    context_type: Optional[str] = None,
 ) -> str:
     """company / role / doc_type で統一書き込みし、使用したキャッシュキーを返す。"""
     cache_key = build_cache_key(doc_type, company, role, company_original=company_original)
     set_cached_documents(
-        cache_key, docs, embeddings, source=source, doc_type=doc_type
+        cache_key, docs, embeddings, source=source, doc_type=doc_type, context_type=context_type
     )
     return cache_key
 

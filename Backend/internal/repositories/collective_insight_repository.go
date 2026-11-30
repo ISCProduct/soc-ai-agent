@@ -17,8 +17,13 @@ func NewCollectiveInsightRepository(db *gorm.DB) *CollectiveInsightRepository {
 }
 
 // LogAction 行動ログを保存する（同意済みユーザーのみ）
+// viewed 以外は (anonymous_user_id, company_id, action_type) が一意。同時送信で後から来た側が
+// 一意制約に当たっても、記録済みと同じ意味なので成功として扱う。
 func (r *CollectiveInsightRepository) LogAction(log *models.CollectiveInsightLog) error {
-	return r.db.Create(log).Error
+	if err := r.db.Create(log).Error; err != nil && !isDuplicateEntryErr(err) {
+		return err
+	}
+	return nil
 }
 
 // HasAction は、同じ匿名ユーザーが同じ企業に対して同じ種別の行動をすでに記録しているかを返す。

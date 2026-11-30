@@ -1,9 +1,11 @@
 package schoolapproval
 
 import (
+	"context"
 	"errors"
 
 	"Backend/internal/models"
+	"Backend/internal/repositories"
 )
 
 var (
@@ -18,21 +20,16 @@ type applicationRepo interface {
 	ListBySchool(schoolID uint, status string) ([]models.SchoolCompanyApplication, error)
 	FindByID(id uint) (*models.SchoolCompanyApplication, error)
 	UpdateStatus(id uint, status string, reviewedBy uint) error
-}
-
-// approvalWriter は承認済み企業リストへの追加。既存の SchoolRepository が満たす。
-type approvalWriter interface {
-	AddCompanyApproval(a *models.SchoolCompanyApproval) error
+	Approve(ctx context.Context, id, reviewedBy uint, approval *models.SchoolCompanyApproval) error
 }
 
 // ReviewService はキャリア担当による掲載申請の審査（#1507）。
 type ReviewService struct {
-	apps      applicationRepo
-	approvals approvalWriter
+	apps applicationRepo
 }
 
-func NewReviewService(apps applicationRepo, approvals approvalWriter) *ReviewService {
-	return &ReviewService{apps: apps, approvals: approvals}
+func NewReviewService(apps applicationRepo) *ReviewService {
+	return &ReviewService{apps: apps}
 }
 
 // List は学校の申請一覧を返す。status が空なら全件。
@@ -57,9 +54,8 @@ func (s *ReviewService) findScoped(appID, schoolID uint) (*models.SchoolCompanyA
 
 // Approve は申請を承認し、承認済み企業リストに追加する。
 //
-// 承認済みリストへの追加を先に行う。ここが失敗したのに status だけ approved に
-// なると、学生に企業が出ないのに承認済み表示になり不整合が起きる。既に承認済み
-// （一意制約違反）はべき等に扱う。
+// 状態の更新とリストへの追加は repo 側で1つのトランザクションにまとめる。
+// 別の人が先に承認・却下していたら ErrNotPending を返し、どちらも書かない。
 func (s *ReviewService) Approve(appID, schoolID, reviewerID uint) (*models.SchoolCompanyApplication, error) {
 	app, err := s.findScoped(appID, schoolID)
 	if err != nil {
@@ -68,13 +64,9 @@ func (s *ReviewService) Approve(appID, schoolID, reviewerID uint) (*models.Schoo
 	if !app.IsPending() {
 		return nil, ErrNotPending
 	}
-	if err := s.approvals.AddCompanyApproval(&models.SchoolCompanyApproval{SchoolID: schoolID, CompanyID: app.CompanyID}); err != nil {
-		if !isDuplicateEntryErr(err) {
-			return nil, err
-		}
-	}
-	if err := s.apps.UpdateStatus(appID, models.SchoolCompanyApplicationApproved, reviewerID); err != nil {
-		return nil, err
+	approval := &models.SchoolCompanyApproval{SchoolID: schoolID, CompanyID: app.CompanyID}
+	if err := s.apps.Approve(context.Background(), appID, reviewerID, approval); err != nil {
+		return nil, mapConflict(err)
 	}
 	app.Status = models.SchoolCompanyApplicationApproved
 	app.ReviewedBy = &reviewerID
@@ -91,9 +83,17 @@ func (s *ReviewService) Reject(appID, schoolID, reviewerID uint) (*models.School
 		return nil, ErrNotPending
 	}
 	if err := s.apps.UpdateStatus(appID, models.SchoolCompanyApplicationRejected, reviewerID); err != nil {
-		return nil, err
+		return nil, mapConflict(err)
 	}
 	app.Status = models.SchoolCompanyApplicationRejected
 	app.ReviewedBy = &reviewerID
 	return app, nil
+}
+
+// mapConflict は確認後に別の人が処理していた場合を ErrNotPending にそろえる。
+func mapConflict(err error) error {
+	if errors.Is(err, repositories.ErrStatusConflict) {
+		return ErrNotPending
+	}
+	return err
 }
