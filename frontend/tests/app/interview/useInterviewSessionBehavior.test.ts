@@ -107,7 +107,7 @@ const flush = () => act(async () => { await new Promise(resolve => setTimeout(re
  */
 const skipClock = (ms: number) => jest.setSystemTime(Date.now() + ms)
 
-type Route = (url: string, init?: RequestInit) => FakeResponse | Promise<FakeResponse> | undefined
+type Route = (url: string, init?: RequestInit) => FakeResponse | Promise<FakeResponse | undefined> | undefined
 
 describe('useInterviewSession の挙動', () => {
   const originalFetch = global.fetch
