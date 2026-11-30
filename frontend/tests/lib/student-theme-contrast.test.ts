@@ -64,6 +64,19 @@ describe('学生画面の色のコントラスト（#2219）', () => {
     }
   })
 
+  it.each(MODES)('%s: 塗りのボタンのホバー中（塗りが dark に変わる）も、文字は 4.5:1 以上を保つ', (mode) => {
+    const { palette } = createStudentMuiTheme(mode)
+    // MUI の既定の dark（main を 30% 暗くした色）だと、黒文字の塗りではホバー中に 2.68〜4.35:1 まで下がっていた（#2626 のレビュー）
+    for (const key of ['primary', 'secondary', 'success', 'info', 'warning', 'error'] as const) {
+      const ratio = contrast(palette[key].contrastText, palette[key].dark)
+      expect({ key, ok: ratio >= 4.5 }).toEqual({ key, ok: true })
+      // ホバー中は、今までどおり main より暗く（明るさが低く）なる
+      if (palette[key].main !== '#000000') {
+        expect({ key, darker: luminance(parseColor(palette[key].dark)) < luminance(parseColor(palette[key].main)) }).toEqual({ key, darker: true })
+      }
+    }
+  })
+
   it.each(MODES)('%s: 予定の段階の札と帯（6種）の白文字は、塗りに対して 4.5:1 以上になる', (mode) => {
     for (const stage of SCHEDULE_STAGES) {
       const ratio = contrast(SCHEDULE_STAGE_TEXT, SCHEDULE_STAGE_COLORS[mode][stage])

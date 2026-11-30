@@ -15,6 +15,10 @@ export const STUDENT_THEME_LABELS: Record<StudentThemeMode, string> = {
 // 定義は design-tokens に一本化してある（企業ポータルも同じ書体を使うため）。
 const FONT_FAMILY = FONT_STACK_PROPORTIONAL
 
+/** info の塗り（MUI の既定の色）と、黒文字で 4.5:1 を保つホバー中の色。 */
+const INFO_MAIN = '#0288d1'
+const INFO_DARK = '#0183ca'
+
 /** パターン3 既定: Wong に近い色覚セーフ青 */
 export const COMFORTABLE_PRIMARY = '#0072B2'
 
@@ -23,6 +27,9 @@ const COMFORTABLE = {
   success: '#009E73',
   warning: '#E69F00',
   error: '#000000',
+  // 黒文字の塗り（success・warning）のホバー中の色。下の HOVER_DARK を参照。
+  successDark: '#008e67',
+  warningDark: '#b87f00',
   background: '#f4f7fb',
   paper: '#ffffff',
 }
@@ -31,8 +38,12 @@ const COMFORTABLE = {
 const HIGH_CONTRAST = {
   primary: '#0B3D91',
   success: '#006400',
-  warning: '#B36B00',
+  // 白文字で 5.38:1。以前の #B36B00 は白文字 4.18:1 で黒文字に切り替わり、ホバー中（暗くした塗り）に 2.70:1 まで下がっていた（#2626 のレビュー）。
+  warning: '#9A5C00',
   error: '#8B0000',
+  // 白文字の塗りはホバーで暗くなるほど比が上がるので、MUI の既定（main を 30% 暗くした色）のままでよい。
+  successDark: undefined,
+  warningDark: undefined,
   background: '#ffffff',
   paper: '#ffffff',
 }
@@ -205,11 +216,16 @@ export function createStudentMuiTheme(mode: StudentThemeMode) {
       // 塗りの部品（Chip・Button など）の文字色を、塗りとの比が 4.5:1 以上になる側に選ばせる（#2219）。
       // MUI の既定は 3 で、success #009E73（白文字 3.42:1）や info #0288d1（同 3.86:1）にも白文字を載せていた。
       contrastThreshold: 4.5,
+      // contained の Button は、ホバー中に塗りを dark に変え、文字は contrastText のまま。MUI の既定の dark
+      // （main を 30% 暗くした色）だと、黒文字の塗りではホバー中に 4.5:1 を割る（#2626 のレビュー）。
+      // 黒文字の塗りは、4.5:1 を保てるところまで暗くした色を dark に明示する。
       primary: { main: p.primary },
-      secondary: { main: p.warning },
-      success: { main: p.success },
-      warning: { main: p.warning },
+      secondary: { main: p.warning, ...(p.warningDark && { dark: p.warningDark }) },
+      success: { main: p.success, ...(p.successDark && { dark: p.successDark }) },
+      warning: { main: p.warning, ...(p.warningDark && { dark: p.warningDark }) },
       error: { main: p.error },
+      // info は MUI の既定の色のまま（黒文字で 4.95:1）。暗くできる幅が小さいので、ホバー中は 3% だけ暗くする（4.64:1）。
+      info: { main: INFO_MAIN, dark: INFO_DARK },
       background: { default: p.background, paper: p.paper },
       text: { primary: '#111111', secondary: '#333333' },
     },
