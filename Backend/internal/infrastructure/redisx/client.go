@@ -43,6 +43,10 @@ func ParseOptions(url string) (*redis.Options, error) {
 		return nil, err
 	}
 	opt.ContextTimeoutEnabled = true
+	// 接続拒否（Redis 停止・ポート閉鎖）では、既定の dial 5 回再試行（100ms 間隔）で呼び出しごとに ctx 期限
+	// いっぱい（500ms）塞がり、全リクエストが遅くなる。1 回で諦めてすぐメモリ判定へ落とす。
+	opt.DialerRetries = 1
+	opt.MaxRetries = 1
 	return opt, nil
 }
 
