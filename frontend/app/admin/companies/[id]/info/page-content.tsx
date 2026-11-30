@@ -52,6 +52,7 @@ export default function PageContent() {
   const [industry, setIndustry] = useState('')
   const [location, setLocation] = useState('')
   const [websiteUrl, setWebsiteUrl] = useState('')
+  const [corporateNumber, setCorporateNumber] = useState('')
   const [foundedYear, setFoundedYear] = useState('')
   const [employeeCount, setEmployeeCount] = useState('')
   const [mainBusiness, setMainBusiness] = useState('')
@@ -82,6 +83,7 @@ export default function PageContent() {
         setIndustry(data.industry || '')
         setLocation(data.location || '')
         setWebsiteUrl(data.website_url || '')
+        setCorporateNumber(data.corporate_number || '')
         setFoundedYear(data.founded_year ? String(data.founded_year) : '')
         setEmployeeCount(data.employee_count ? String(data.employee_count) : '')
         setMainBusiness(data.main_business || '')
@@ -243,6 +245,8 @@ export default function PageContent() {
         industry,
         location,
         website_url: websiteUrl,
+        // 空のままなら送らない（API は未指定を変更なしとして扱う）
+        ...(corporateNumber.trim() ? { corporate_number: corporateNumber.trim() } : {}),
         founded_year: foundedYear ? parseInt(foundedYear, 10) : undefined,
         employee_count: employeeCount ? parseInt(employeeCount, 10) : undefined,
         main_business: mainBusiness,
@@ -375,6 +379,19 @@ export default function PageContent() {
         {show('website_url') && (
           <TextField label="公式サイトURL" value={websiteUrl} onChange={(e) => setWebsiteUrl(e.target.value)} />
         )}
+        <TextField
+          label="法人番号（13桁）"
+          value={corporateNumber}
+          onChange={(e) => setCorporateNumber(e.target.value)}
+          error={corporateNumber.trim() !== '' && !/^\d{13}$/.test(corporateNumber.trim())}
+          helperText={
+            corporateNumber.trim()
+              ? '国税庁の法人番号公表サイトで確認した番号を入れてください。未入力のあいだ、学生向けには基本情報のみ表示されます。'
+              : '未入力のため、学生向けには基本情報のみ表示されます。国税庁の法人番号公表サイトで確認して入力してください。'
+          }
+          slotProps={{ htmlInput: { inputMode: 'numeric', maxLength: 13 } }}
+          disabled={!isPlatform}
+        />
         {(show('founded_year') || show('employee_count')) && (
           <Stack direction="row" spacing={2}>
             {show('founded_year') && (

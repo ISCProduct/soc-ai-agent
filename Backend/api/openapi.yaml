@@ -696,6 +696,13 @@ components:
         female_ratio: { type: number, format: double, description: 女性比率（%） }
         is_active: { type: boolean, default: true }
         is_verified: { type: boolean, default: false }
+        basic_only:
+          type: boolean
+          description: |
+            学生・教員向けの公開 API（`/api/companies`・`/api/companies/{id}`・`/api/companies/search`）で、
+            法人番号が未解決（13桁の数字でない）のため基本情報のみ返していることを示す。true のとき説明文・文化・
+            技術・数値・取得メタ（`description` / `culture` / `tech_stack` / `employee_count` / `last_model_used` など）は空。
+            管理画面・企業ポータルのレスポンスには付かない。
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         deleted_at: { type: string, format: date-time }
@@ -2508,6 +2515,7 @@ paths:
             type: string
         - in: query
           name: readiness
+          description: "ready / missing / no_corporate_number（法人番号が未解決の企業のみ）"
           schema:
             type: string
         - in: query

@@ -9,6 +9,7 @@ import (
 	"Backend/internal/openai"
 	"Backend/internal/services/company"
 	"Backend/internal/services/gbizinfo"
+	"Backend/internal/services/houjinbangou"
 	ifaces "Backend/internal/services/interfaces"
 	"encoding/json"
 	"errors"
@@ -527,7 +528,12 @@ func mergeCompany(existing *models.Company, payload *models.Company) error {
 		existing.LogoURL = payload.LogoURL
 	}
 	if strings.TrimSpace(payload.CorporateNumber) != "" {
-		existing.CorporateNumber = payload.CorporateNumber
+		// 13桁の数字で検査用数字が合うものだけ受け付ける（SOCAIAGENT-827）
+		n := strings.TrimSpace(payload.CorporateNumber)
+		if !houjinbangou.ValidateNumber(n) {
+			return errors.New("corporate_number must be a valid 13-digit corporate number")
+		}
+		existing.CorporateNumber = n
 	}
 	if strings.TrimSpace(payload.MainBusiness) != "" {
 		existing.MainBusiness = payload.MainBusiness

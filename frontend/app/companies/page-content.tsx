@@ -33,6 +33,7 @@ import {
   type CompanySearchResult,
 } from '@/lib/company-search'
 import { ProvenanceBadge } from '@/components/company/ProvenanceBadge'
+import { BasicOnlyCaption } from '@/components/company/BasicOnlyNotice'
 import { classifyProvenance } from '@/lib/company/provenance'
 
 /**
@@ -239,6 +240,7 @@ export default function CompanySearchPage() {
                                 {c.description}
                               </Typography>
                             )}
+                            {c.basic_only && <BasicOnlyCaption />}
                           </CardContent>
                         </CardActionArea>
                         {/* AI 補完の紹介文を確認済みの事実に見せない（詳細画面と同じ判定）。ツールチップを開けるようリンクの外に置く */}

@@ -167,3 +167,21 @@ test('21社以上ならページを切り替えられる', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Go to page 3' }))
   await waitFor(() => expect(calls.some((c) => c.url.includes('offset=40'))).toBe(true))
 })
+
+// SOCAIAGENT-827: 法人番号が未解決の企業は基本情報のみ（説明文は空）で、案内を出す。
+test('basic_only の企業にだけ「基本情報のみ表示」の案内を出す', async () => {
+  mockFetch((url) => {
+    if (url.startsWith('/api/companies/search-options')) return [200, OPTIONS]
+    return [200, {
+      companies: [
+        { ...company(1, 'A社'), description: '', basic_only: true },
+        company(2, 'B社'),
+      ],
+      total: 2,
+    }]
+  })
+  render(<CompanySearchPage />)
+  const items = await screen.findAllByRole('listitem')
+  expect(within(items[0]).getByTestId('basic-only-caption')).toHaveTextContent('公式情報の確認中のため基本情報のみ表示しています')
+  expect(within(items[1]).queryByTestId('basic-only-caption')).not.toBeInTheDocument()
+})

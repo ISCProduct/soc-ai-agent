@@ -4,6 +4,7 @@ import (
 	"Backend/domain/repository"
 	"Backend/internal/companyfetch"
 	"Backend/internal/controllers/httpapi"
+	"Backend/internal/models"
 	"Backend/internal/openai"
 	"Backend/internal/services/company"
 	"Backend/internal/services/shared"
@@ -158,7 +159,8 @@ func (ctrl *CompanyRelationController) GetCompanyByID(ctx echo.Context) error {
 		return echo.NewHTTPError(http.StatusNotFound, "Company not found")
 	}
 
-	return ctx.JSON(http.StatusOK, company)
+	// 法人番号が未解決の企業は AI 補完の項目を返さない（SOCAIAGENT-827）
+	return ctx.JSON(http.StatusOK, models.PublicView(*company))
 }
 
 // GetCompanyJobPositions 企業の公開済み求人一覧を取得
@@ -209,7 +211,7 @@ func (ctrl *CompanyRelationController) GetCompanies(ctx echo.Context) error {
 	}
 
 	response := CompanyResponse{
-		Companies: companies,
+		Companies: models.PublicViews(companies),
 		Total:     total,
 		Limit:     limit,
 		Offset:    offset,
@@ -235,7 +237,7 @@ func (ctrl *CompanyRelationController) GetCompanyBrief(ctx echo.Context) error {
 			"found": false,
 		})
 	}
-	c := companies[0]
+	c := models.PublicView(companies[0])
 	return ctx.JSON(http.StatusOK, map[string]any{
 		"brief":      company.BuildCompanyBrief(&c, nil),
 		"found":      true,
