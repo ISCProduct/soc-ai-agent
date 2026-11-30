@@ -36,6 +36,8 @@ export default defineConfig({
     'company-portal-flows.spec.ts',
     // AI 面接の本編フロー（開始→Q&A→提出→レポート。SOCAIAGENT-592）
     'interview-flow.spec.ts',
+    // 企業の掲載申請（投稿→審査→公開・却下）と新しい学生のオンボーディング（SOCAIAGENT-594）
+    'entry-onboarding.spec.ts',
   ],
   fullyParallel: false,
   forbidOnly: !!process.env.CI,
