@@ -33,7 +33,7 @@ type InterviewCapacityReader interface {
 
 // OrganizationNameReader は組織IDから組織名を引く。
 type OrganizationNameReader interface {
-	NamesByIDs(ids []uint) (map[uint]string, error)
+	NamesByIDs(ctx context.Context, ids []uint) (map[uint]string, error)
 }
 
 // SetOrganizationNames は学校別の同時数に出す組織名の取得元を注入する（オプション）。
@@ -63,7 +63,7 @@ func (c *AdminCostsController) interviewCapacityPayload(ctx context.Context) map
 		}
 		names := map[uint]string{}
 		if c.orgNames != nil {
-			if m, nerr := c.orgNames.NamesByIDs(ids); nerr == nil {
+			if m, nerr := c.orgNames.NamesByIDs(ctx, ids); nerr == nil {
 				names = m
 			}
 		}

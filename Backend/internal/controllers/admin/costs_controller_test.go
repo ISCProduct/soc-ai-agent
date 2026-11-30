@@ -180,7 +180,7 @@ func (capacityStub) ActiveByOrg(context.Context, int) ([]interviewsvc.OrgActive,
 
 type orgNamesStub struct{}
 
-func (orgNamesStub) NamesByIDs([]uint) (map[uint]string, error) {
+func (orgNamesStub) NamesByIDs(context.Context, []uint) (map[uint]string, error) {
 	return map[uint]string{2: "テスト学園"}, nil
 }
 
