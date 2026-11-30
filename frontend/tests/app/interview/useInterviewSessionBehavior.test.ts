@@ -14,6 +14,7 @@ import { act, renderHook } from '@testing-library/react'
 
 Object.assign(globalThis, { TextEncoder, TextDecoder })
 
+import { interviewApi } from '@/lib/interview'
 import { useInterviewSession } from '@/app/interview/hooks/useInterviewSession'
 import { useInterviewClock } from '@/app/interview/hooks/useInterviewClock'
 import type { InterviewMedia } from '@/app/interview/hooks/useInterviewMedia'
@@ -603,6 +604,143 @@ describe('useInterviewSession の挙動', () => {
     expect(result.current.videoUploadProgress).toBe(0)
     expect(result.current.videoSizeWarning).toBeNull()
     expect(result.current.finishFailed).toBe(false)
+
+    unmount()
+  })
+
+  /** 解決を手元で握れる Promise */
+  const deferred = <T,>() => {
+    let resolve!: (v: T) => void
+    let reject!: (e: unknown) => void
+    const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej })
+    return { promise, resolve, reject }
+  }
+
+  it('生成待ちのまま再開始しても、前回のレポート取得が次の面接を書き換えない (SOCAIAGENT-801)', async () => {
+    const gate = deferred<void>()
+    route = async (url) => {
+      if (isDetail(url)) {
+        await gate.promise
+        return jsonResponse({ session: { id: 1 }, report: { id: 9, summary: '前回' } })
+      }
+      return undefined
+    }
+    const { result, unmount } = renderSession(fakeMedia())
+    await act(async () => { await result.current.handleJoin() })
+    await act(async () => { await result.current.handleStop() })
+    expect(result.current.reportStatus).toBe('pending')
+
+    await act(async () => { await result.current.handleJoin() })
+    await act(async () => { gate.resolve(); await new Promise(r => setTimeout(r, 0)) })
+    await flush()
+
+    expect(result.current.report).toBeNull()
+    expect(result.current.reportStatus).toBe('idle')
+    expect(result.current.scoresAfter).toBeNull()
+
+    unmount()
+  })
+
+  it('面接後スコアの取得中に再開始しても、遅れて届いた結果を次の面接へ出さない (SOCAIAGENT-801)', async () => {
+    const gate = deferred<void>()
+    let scoreCalls = 0
+    route = async (url) => {
+      if (isDetail(url)) return jsonResponse({ session: { id: 1 }, report: { id: 9 } })
+      if (url.includes('/user/weight-scores')) {
+        scoreCalls++
+        // 1回目は面接前、2回目（面接後）だけ握る
+        if (scoreCalls === 2) await gate.promise
+        return jsonResponse({ weight_scores: [{ category: 'old' }] })
+      }
+      return undefined
+    }
+    const { result, unmount } = renderSession(fakeMedia())
+    await act(async () => { await result.current.handleJoin() })
+    await act(async () => { await result.current.handleStop() })
+    await flush()
+    expect(result.current.reportStatus).toBe('ready')
+
+    await act(async () => { await result.current.handleJoin() })
+    await act(async () => { gate.resolve(); await new Promise(r => setTimeout(r, 0)) })
+    await flush()
+
+    expect(result.current.scoresAfter).toBeNull()
+
+    unmount()
+  })
+
+  const bigVideo = () => new Blob(['v'])
+
+  it('遅れた動画アップロードの完了が次の面接の表示を書き換えない (SOCAIAGENT-801)', async () => {
+    const upload = deferred<{ video_id: number; status: string }>()
+    jest.spyOn(interviewApi, 'uploadVideo').mockReturnValue(upload.promise)
+    const media = fakeMedia()
+    ;(media.stopAndCollectVideoBlob as jest.Mock).mockResolvedValueOnce(bigVideo())
+    const { result, unmount } = renderSession(media)
+    await act(async () => { await result.current.handleJoin() })
+    await act(async () => { await result.current.handleStop() })
+    expect(result.current.videoUploadStatus).toBe('uploading')
+
+    await act(async () => { await result.current.handleJoin() })
+    expect(result.current.videoUploadStatus).toBe('idle')
+    await act(async () => { upload.resolve({ video_id: 1, status: 'ok' }); await new Promise(r => setTimeout(r, 0)) })
+
+    expect(result.current.videoUploadStatus).toBe('idle')
+
+    unmount()
+  })
+
+  it('遅れた動画アップロードの失敗・進捗も次の面接の表示を書き換えない (SOCAIAGENT-801)', async () => {
+    const upload = deferred<{ video_id: number; status: string }>()
+    let onProgress: ((p: number) => void) | undefined
+    jest.spyOn(interviewApi, 'uploadVideo').mockImplementation((_s, _u, _b, cb) => {
+      onProgress = cb
+      return upload.promise
+    })
+    const media = fakeMedia()
+    ;(media.stopAndCollectVideoBlob as jest.Mock).mockResolvedValueOnce(bigVideo())
+    const { result, unmount } = renderSession(media)
+    await act(async () => { await result.current.handleJoin() })
+    await act(async () => { await result.current.handleStop() })
+    await act(async () => { await result.current.handleJoin() })
+    await act(async () => { onProgress?.(55); upload.reject(new Error('x')); await new Promise(r => setTimeout(r, 0)) })
+
+    expect(result.current.videoUploadStatus).toBe('idle')
+    expect(result.current.videoUploadProgress).toBe(0)
+
+    unmount()
+  })
+
+  it('同じ面接の動画アップロード完了は反映される (SOCAIAGENT-801)', async () => {
+    const upload = deferred<{ video_id: number; status: string }>()
+    jest.spyOn(interviewApi, 'uploadVideo').mockReturnValue(upload.promise)
+    const media = fakeMedia()
+    ;(media.stopAndCollectVideoBlob as jest.Mock).mockResolvedValueOnce(bigVideo())
+    const { result, unmount } = renderSession(media)
+    await act(async () => { await result.current.handleJoin() })
+    await act(async () => { await result.current.handleStop() })
+    await act(async () => { upload.resolve({ video_id: 1, status: 'ok' }); await new Promise(r => setTimeout(r, 0)) })
+
+    expect(result.current.videoUploadStatus).toBe('done')
+
+    unmount()
+  })
+
+  it('2回目を録画なしで終えても、前回の動画アップロードの状態は出ない (SOCAIAGENT-801)', async () => {
+    jest.spyOn(interviewApi, 'uploadVideo').mockResolvedValue({ video_id: 1, status: 'ok' })
+    const media = fakeMedia()
+    ;(media.stopAndCollectVideoBlob as jest.Mock).mockResolvedValueOnce(bigVideo())
+    const { result, unmount } = renderSession(media)
+    await act(async () => { await result.current.handleJoin() })
+    await act(async () => { await result.current.handleStop() })
+    await flush()
+    expect(result.current.videoUploadStatus).toBe('done')
+
+    await act(async () => { await result.current.handleJoin() })
+    await act(async () => { await result.current.handleStop() })
+    await flush()
+
+    expect(result.current.videoUploadStatus).toBe('idle')
 
     unmount()
   })

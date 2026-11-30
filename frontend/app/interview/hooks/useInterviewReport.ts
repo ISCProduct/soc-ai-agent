@@ -71,9 +71,12 @@ export function useInterviewReport({ session, user }: UseInterviewReportArgs) {
   }
 
   const loadScoresAfter = async () => {
+    const generation = pollGenerationRef.current
     try {
       const res = await fetch(SCORE_COMPARISON_URL)
       const data = await res.json()
+      // 取得中に次の面接が始まっていたら、古い結果は捨てる(SOCAIAGENT-801)
+      if (generation !== pollGenerationRef.current) return
       setScoresAfter(data.weight_scores ?? null)
     } catch { /* ignore */ }
   }
@@ -187,6 +190,10 @@ export function useInterviewReport({ session, user }: UseInterviewReportArgs) {
 
   /** 次の面接の開始時に、前回のレポート由来の状態を初期値へ戻す(SOCAIAGENT-801) */
   const resetReportState = () => {
+    // 生成待ちのポーリングと取得中の結果が、次の面接の表示を書き換えないよう世代を進める
+    stopReportPolling()
+    pollGenerationRef.current++
+    pollSessionRef.current = null
     setReport(null)
     setReportStatus('idle')
     setReportRetryError('')

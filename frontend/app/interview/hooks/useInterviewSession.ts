@@ -284,16 +284,19 @@ export function useInterviewSession({
       if (videoBlob.size > 200 * MB) {
         setVideoSizeWarning(`動画サイズが ${sizeMB} MB と非常に大きいです。アップロードに時間がかかる場合があります。`)
       }
+      // アップロード中に次の面接が始まったら、遅れて届いた進捗・結果は書き込まない(SOCAIAGENT-801)
+      const joinGeneration = companyContextGenerationRef.current
+      const isStale = () => joinGeneration !== companyContextGenerationRef.current
       setVideoUploadStatus('uploading')
       setVideoUploadProgress(0)
       interviewApi.uploadVideo(
         currentSession.id,
         currentUser.user_id,
         videoBlob,
-        (percent) => setVideoUploadProgress(percent),
+        (percent) => { if (!isStale()) setVideoUploadProgress(percent) },
       )
-        .then(() => { setVideoUploadStatus('done'); setVideoSizeWarning(null) })
-        .catch(() => setVideoUploadStatus('error'))
+        .then(() => { if (!isStale()) { setVideoUploadStatus('done'); setVideoSizeWarning(null) } })
+        .catch(() => { if (!isStale()) setVideoUploadStatus('error') })
     }
 
     // 応答待ちのターンが終わってから終了APIを呼ぶ(#1476)。
