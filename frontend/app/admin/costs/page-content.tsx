@@ -80,8 +80,6 @@ type Summary = {
     active_connections: number
     user_breakdown: RealtimeUserRow[]
   }
-  /** 面接の全体同時数（active=-1 は取得失敗、limit<=0 は無制限） */
-  interview_capacity?: { active: number; limit: number }
 }
 
 type RealtimeDailyRow = {
@@ -290,21 +288,6 @@ export default function PageContent() {
           label="Realtime 今月コスト"
           value={`$${(summary?.realtime?.current_month_cost_usd ?? 0).toFixed(4)}`}
           caption={`active: ${summary?.realtime?.active_connections ?? 0}`}
-        />
-        <KpiCard
-          label="面接 同時数"
-          value={
-            summary?.interview_capacity
-              ? summary.interview_capacity.active < 0
-                ? '不明'
-                : formatNumber(summary.interview_capacity.active)
-              : '-'
-          }
-          caption={
-            summary?.interview_capacity
-              ? `上限: ${summary.interview_capacity.limit > 0 ? summary.interview_capacity.limit : '無制限'}`
-              : undefined
-          }
         />
         <KpiCard
           label="企業 Search 今月"

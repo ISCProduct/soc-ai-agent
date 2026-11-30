@@ -1,6 +1,6 @@
 import { authService } from '../auth/index'
 import { fetchWithTimeout, LIST_FETCH_TIMEOUT_MS } from '../fetch-timeout'
-import { extractApiErrorMessage, InterviewCapacityError } from '../interview/utils'
+import { extractApiErrorMessage } from '../interview/utils'
 
 /** 発話保存のタイムアウト。再試行前提なので一覧系より短くする（#1476） */
 const UTTERANCE_FETCH_TIMEOUT_MS = 8_000
@@ -176,7 +176,6 @@ export const interviewApi = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ user_id: userId }),
     })
-    if (res.status === 429) throw new InterviewCapacityError()
     if (!res.ok) throw new Error(extractApiErrorMessage(await res.text()))
     return res.json()
   },

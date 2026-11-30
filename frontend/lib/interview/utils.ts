@@ -35,23 +35,11 @@ export function extractApiErrorMessage(bodyText: string): string {
   return bodyText
 }
 
-/** 面接の同時数が上限（429 INTERVIEW_CAPACITY_FULL）のときに投げるエラー (SOCAIAGENT-823) */
-export class InterviewCapacityError extends Error {
-  constructor() {
-    super('interview capacity is full')
-    this.name = 'InterviewCapacityError'
-  }
-}
-
-export const INTERVIEW_CAPACITY_MESSAGE =
-  '現在、面接が混み合っていて開始できません（同時に行える面接の上限に達しています）。1〜2分ほど待ってから、もう一度「面接を開始」をお試しください。'
-
 /**
  * Converts a media-device / API error into a user-friendly Japanese message.
  * Keeps error-message logic out of UI components.
  */
 export function parseMediaError(error: unknown): string {
-  if (error instanceof InterviewCapacityError) return INTERVIEW_CAPACITY_MESSAGE
   const msg: string = (error as { message?: string })?.message || ''
   const lower = msg.toLowerCase()
   if (msg.includes('NotAllowedError') || lower.includes('denied'))

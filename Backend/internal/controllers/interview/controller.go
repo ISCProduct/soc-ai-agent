@@ -607,9 +607,6 @@ func (c *InterviewController) Start(ctx echo.Context) error {
 	}
 	resp, err := c.interviewService.StartSession(userID, sessionID)
 	if err != nil {
-		if errors.Is(err, interviewsvc.ErrCapacityFull) {
-			return httpapi.CapacityFullError(ctx)
-		}
 		if errors.Is(err, shared.ErrForbidden) {
 			return echo.NewHTTPError(http.StatusForbidden, err.Error())
 		}
