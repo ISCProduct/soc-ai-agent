@@ -50,14 +50,28 @@ SOCAIAGENT-821。ECS の max=2、RDS `db.t4g.micro`、RAG/Chroma 単一という
 - Chroma は EFS 上の単一書き込み主体（`IS_PERSISTENT`）なので、台数では増やさずサイズで受ける。複数台化は別課題（レプリケーション方式の検討が要る）。
 - 常時値のまま全台数が上限まで伸びる状況では DB 接続が micro の上限に近づく。一斉利用日が分かっているときは前日に一斉利用日の値へ上げる。
 
-## 4. コスト増分の概算（東京リージョン・オンデマンド、概算）
+## 4. コスト増分の概算（東京リージョン・オンデマンド）
 
-単価は Fargate 約 $0.0506/vCPU 時・$0.00553/GB 時、RDS(MySQL) micro 約 $0.026/時・medium 約 $0.104/時を使う（公式料金表で再確認すること）。
+単価は AWS 公開料金表（Price List、ap-northeast-1、2026-11-25〜27 版）から読み取った値。
+Fargate は Linux/x86（タスク定義に `runtime_platform` 指定なし）、RDS は MySQL・Single-AZ（`multi_az = false`）。
+
+| 項目 | 単価 |
+|---|---|
+| Fargate x86 vCPU | $0.05056 / 時 |
+| Fargate x86 メモリ | $0.00553 / GB 時 |
+| RDS db.t4g.micro | $0.025 / 時 |
+| RDS db.t4g.small | $0.050 / 時 |
+| RDS db.t4g.medium | $0.101 / 時 |
+
+（参考: Fargate ARM は vCPU $0.04045・メモリ $0.00442 で約 2 割安い。現行定義は x86 のため未検討、別課題）
 
 - 常時値: **$0**（max の引き上げは負荷が出たときだけ課金される）。
-- 一斉利用日（ピーク時の台数・サイズで稼働した場合）の増分: 1時間あたり約 $0.43
-  （backend +$0.18、frontend +$0.03、rag-review +$0.11、chroma +$0.03、RDS +$0.08）。
-  8 時間で約 $3.5/日、月 10 日で約 $35。本番は稼働日のみ起動するため、この日数だけが増える。
+- 一斉利用日の増分は、台数がどこまで伸びるかで幅がある。いずれも稼働日の通常運用（各サービス1台・現行サイズ）との差。
+  - **サイズのみ上げ、台数は各1台のまま**: 約 $0.16/時（backend +$0.036、rag-review +$0.015、chroma +$0.031、RDS medium +$0.076）。
+  - **ピーク値で上限台数まで伸びた場合**（backend 8台 1 vCPU/4GB、frontend 4台、rag-review 4台 0.5 vCPU/1GB、chroma 1 vCPU/2GB、RDS medium）: 約 $0.81/時
+    （backend +$0.545、frontend +$0.046、rag-review +$0.108、chroma +$0.031、RDS +$0.076）。
+  - 8 時間・月 10 日で、前者は約 $13/月、後者は約 $64/月。実際の台数は負荷しだいで両者の間になる。
+  - 本番は稼働日のみ起動するため、この日数だけが増える。
 
 ## 5. 適用手順と注意
 
@@ -66,10 +80,13 @@ SOCAIAGENT-821。ECS の max=2、RDS `db.t4g.micro`、RAG/Chroma 単一という
   **次の本番デプロイ**（最新リビジョンを拾う）か強制再デプロイまで反映されない。chroma はデプロイ対象外なので強制再デプロイが必要。
 - RDS クラス変更は**再起動**を伴う（`apply_immediately = true`）。稼働日の前日など、DB が停止している／影響のない時間に行う。
   RDS は稼働日スケジューラが起動・停止するため、そのタイミングと重ならないようにする。
-- backend/frontend の `desired_count`・`min_capacity` は uptime スケジューラが更新し、Terraform は `ignore_changes` で尊重する。
-  rag-review のスケーラブルターゲットは今回**新規作成**され、初期 `min_capacity` は `rag_review_desired_count`（既定 1）になる。
-  停止日に apply すると rag-review が 1 台起動して次の停止処理まで残るため、稼働日に apply するか、apply 後に
-  `automation/ops/prod-scale.sh` で状態を実態に合わせる。
+- backend/frontend/rag-review の `desired_count`・`min_capacity` は uptime スケジューラが更新し、Terraform は `ignore_changes` で尊重する。
+  スケジューラ（`prod-uptime-scheduler.yml`）と `automation/ops/prod-scale.sh` は `chroma rag-review backend frontend` の4つを対象にしており、
+  スケーラブルターゲットが登録済みなら min を desired に合わせる。rag-review のターゲットは今回**新規作成**されるが、
+  初期 `min_capacity` は 0 固定で、サービスの `desired_count` も `ignore_changes` のため、**apply が rag-review を起動することはない**
+  （停止日でも課金は増えない）。
+- 稼働日に apply した場合は、min=0 のターゲットが既存の1台を CPU 追跡で縮退させうる（タスク0ではメトリクスが出ず自力復帰できない）。
+  apply 後に `PROJECT_NAME=soc-app ./automation/ops/prod-scale.sh 1` を実行するか、次の毎時スケジューラ実行（最大1時間）で min が 1 に揃う。
 - 並行して共有 Redis（SOCAIAGENT-820）が terraform を変更する。サイドカー redis の定義には触れていないが、apply 順は調整する。
 
 関連: [operations.md](operations.md) / [slo.md](slo.md) / `docs/architecture/infra-decision-oci-stg-aws-prod.md`

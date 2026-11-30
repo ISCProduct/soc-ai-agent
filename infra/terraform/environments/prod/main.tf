@@ -974,9 +974,13 @@ resource "aws_appautoscaling_policy" "backend_cpu" {
 # (IS_PERSISTENT) のため水平に増やさない。サイズ(chroma_cpu/chroma_memory)で受ける。
 # min_capacity は backend/frontend と同じくuptimeスケジューラが 0/1 に更新するので ignore する。
 # スケジューラは「スケーラブルターゲット登録済み」なら min を desired に合わせて max を引き継ぐ。
+# 初期 min は 0 固定。rag_review_desired_count(既定1)を使うと、停止日に apply したとき
+# min=1 の下限へ引き上げられて rag-review が起動したまま残るため。
+# サービスの desired_count は module 側で ignore_changes なので、min=0 の登録は既存タスクを起動も停止もしない。
+# 稼働日の min はスケジューラ(prod-uptime-scheduler.yml / prod-scale.sh)が desired に合わせる。
 resource "aws_appautoscaling_target" "rag_review" {
   max_capacity       = var.rag_review_max_capacity
-  min_capacity       = var.rag_review_desired_count
+  min_capacity       = 0
   resource_id        = "service/${var.project_name}/rag-review"
   scalable_dimension = "ecs:service:DesiredCount"
   service_namespace  = "ecs"
