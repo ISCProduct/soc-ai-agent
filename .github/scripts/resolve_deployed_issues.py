@@ -50,6 +50,18 @@ def extract_pr_numbers(commit_subjects: list[str]) -> list[int]:
     return out
 
 
+# 昇格PR(develop/release/main へ進めるだけのPR)。個別PRではないので検出対象から外す。
+PROMOTION_HEADS = frozenset({"develop", "release", "main"})
+
+
+def filter_promotion(prs: dict[int, str]) -> list[int]:
+    """{PR番号: headRefName} から昇格PRを外した番号を、順序を保って返す。
+
+    題名だけでは昇格PRか分からないので、gh で取った headRefName で判定する。
+    """
+    return [n for n, head in prs.items() if head not in PROMOTION_HEADS]
+
+
 def deployed_commit_subjects() -> list[str]:
     """直近のデプロイ範囲(HEAD~1..HEAD)のコミット題名を返す。
 

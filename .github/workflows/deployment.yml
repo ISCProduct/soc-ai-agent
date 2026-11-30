@@ -395,7 +395,7 @@ jobs:
           import json, os, subprocess, sys
 
           sys.path.insert(0, ".github/scripts")
-          from resolve_deployed_issues import deployed_commit_subjects, extract_pr_numbers, resolve_issues
+          from resolve_deployed_issues import deployed_commit_subjects, extract_pr_numbers, filter_promotion, resolve_issues
 
           REPO = os.environ["GH_REPO"]
 
@@ -417,10 +417,17 @@ jobs:
           # 直近のデプロイ範囲(HEAD~1..HEAD)のコミット題名。マージコミットも含める。
           subjects = deployed_commit_subjects()
 
-          prs = extract_pr_numbers(subjects)
-          print(f"コミット {len(subjects)} 件から 元PR {len(prs)} 件を検出")
-          if not prs:
+          detected = extract_pr_numbers(subjects)
+          print(f"コミット {len(subjects)} 件から 元PR {len(detected)} 件を検出")
+          if not detected:
               print("::warning::元PRを1件も検出できませんでした(コミット題名の形式を確認)")
+
+          # 昇格PR(head が develop/release/main)は個別PRではないので外す。
+          # head が取れなかったPRは、外さず残す(本文側の解決に任せる)。
+          heads = {n: gh(["pr", "view", str(n), "--json", "headRefName", "-q", ".headRefName"]).strip()
+                   for n in detected}
+          prs = filter_promotion(heads)
+          print(f"昇格PRを除いた 元PR {len(prs)} 件")
 
           def body_of(pr):
               return gh(["pr", "view", str(pr), "--json", "body", "-q", ".body"])

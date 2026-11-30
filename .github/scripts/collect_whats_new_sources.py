@@ -19,7 +19,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, ".github/scripts")
-from resolve_deployed_issues import deployed_commit_subjects, extract_pr_numbers
+from resolve_deployed_issues import deployed_commit_subjects, extract_pr_numbers, filter_promotion
 
 REPO = os.environ.get("GH_REPO") or os.environ.get("GITHUB_REPOSITORY", "")
 
@@ -27,15 +27,13 @@ REPO = os.environ.get("GH_REPO") or os.environ.get("GITHUB_REPOSITORY", "")
 # 傘PR1本に数十件ぶら下がるため、際限なく引くとAPIを叩きすぎる。
 MAX_PRS = 60
 
-UMBRELLA_HEADS = {"develop", "release"}
-
 
 class GhError(Exception):
     pass
 
 
 def fetch_pr(number: int) -> dict | None:
-    """マージ済みの個別PRを返す。未マージ・傘PRは None。gh の失敗は GhError。"""
+    """マージ済みPRを返す(未マージは None)。head は昇格PR判定用。gh の失敗は GhError。"""
     r = subprocess.run(
         ["gh", "pr", "view", str(number), "--repo", REPO,
          "--json", "number,title,body,mergedAt,headRefName"],
@@ -43,10 +41,10 @@ def fetch_pr(number: int) -> dict | None:
     if r.returncode != 0:
         raise GhError(r.stderr.strip()[:200])
     pr = json.loads(r.stdout)
-    # マージコミット運用では傘PR(develop/release)も範囲に現れる。要約対象にしない。
-    if not pr.get("mergedAt") or pr.get("headRefName") in UMBRELLA_HEADS:
+    if not pr.get("mergedAt"):
         return None
     return {
+        "head": pr.get("headRefName") or "",
         "pr_number": pr["number"],
         "title": pr.get("title") or "",
         "body": pr.get("body") or "",
@@ -55,12 +53,15 @@ def fetch_pr(number: int) -> dict | None:
 
 
 def main() -> int:
-    numbers = extract_pr_numbers(deployed_commit_subjects())[:MAX_PRS]
-    print(f"元PR {len(numbers)} 件を検出", file=sys.stderr)
-    if not numbers:
+    detected = extract_pr_numbers(deployed_commit_subjects())
+    numbers = detected[:MAX_PRS]
+    print(f"元PR {len(detected)} 件を検出", file=sys.stderr)
+    if len(detected) > MAX_PRS:
+        print(f"検出 {len(detected)} 件のうち {MAX_PRS} 件を取り込み", file=sys.stderr)
+    if not detected:
         print("::warning::元PRを1件も検出できませんでした(コミット題名の形式を確認)", file=sys.stderr)
 
-    sources, failed = [], 0
+    fetched, failed = {}, 0
     for n in numbers:
         try:
             pr = fetch_pr(n)
@@ -69,14 +70,19 @@ def main() -> int:
             failed += 1
             continue
         if pr is not None:
-            sources.append(pr)
+            fetched[n] = pr
+
+    # 昇格PR(develop/release/main)は要約対象にしない。個別PRだけを送る。
+    keep = filter_promotion({n: pr["head"] for n, pr in fetched.items()})
+    sources = [{k: v for k, v in fetched[n].items() if k != "head"} for n in keep]
 
     print(f"取り込み対象 {len(sources)} 件 / 取得失敗 {failed} 件", file=sys.stderr)
     json.dump(sources, sys.stdout, ensure_ascii=False)
-    # 一部の失敗は取り込みを止めない(ingest は pr_number でべき等で後続実行が回収する)。
-    # 全件失敗は認証/権限など恒久的な問題なので落とす。
-    if numbers and failed == len(numbers):
-        print("::error::全PRの取得に失敗しました", file=sys.stderr)
+    # 一部の失敗は止めない(ingest は pr_number でべき等で後続実行が回収する)。
+    # gh の失敗があり、取り込める個別PRが0件のときだけ落とす。
+    # 昇格PRや未マージだけで0件になる場合は失敗にしない。
+    if failed and not sources:
+        print("::error::gh の失敗により取り込める個別PRが0件です", file=sys.stderr)
         return 1
     return 0
 
