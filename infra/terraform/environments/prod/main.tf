@@ -8,7 +8,7 @@ locals {
   backend_domain  = "api.${var.domain_name}"
 
   backend_secret_arns = compact(concat(
-    [module.secrets.db_secret_arn, aws_secretsmanager_secret.oauth.arn, aws_secretsmanager_secret.email.arn, aws_secretsmanager_secret.admin.arn, aws_secretsmanager_secret.openai.arn, aws_secretsmanager_secret.rag_internal.arn, aws_secretsmanager_secret.bff_internal.arn, aws_secretsmanager_secret.service_secret.arn],
+    [module.secrets.db_secret_arn, aws_secretsmanager_secret.oauth.arn, aws_secretsmanager_secret.email.arn, aws_secretsmanager_secret.admin.arn, aws_secretsmanager_secret.openai.arn, aws_secretsmanager_secret.rag_internal.arn, aws_secretsmanager_secret.bff_internal.arn, aws_secretsmanager_secret.service_secret.arn, aws_secretsmanager_secret.redis_url.arn],
     # 法人番号API / gBizINFO(#1360)。AWS 側には既にあったがコードに無く、
     # apply すると実行ロールからこの2つの取得許可が外れ、次のタスク起動が失敗する状態だった。
     [aws_secretsmanager_secret.houjin_bangou.arn, aws_secretsmanager_secret.gbizinfo.arn],
@@ -115,6 +115,11 @@ locals {
         # 未設定でも起動はする（その場合はIP単位の制限が従来どおりBFFの出口IPで集計される）。
         name      = "BFF_INTERNAL_TOKEN"
         valueFrom = "${aws_secretsmanager_secret.bff_internal.arn}:bff_internal_token::"
+      },
+      {
+        # 共有 ElastiCache(TLS + AUTH)。トークン入りの URL なので secrets で渡す(SOCAIAGENT-820)
+        name      = "REDIS_URL"
+        valueFrom = "${aws_secretsmanager_secret.redis_url.arn}:redis_url::"
       }
     ],
     [
@@ -731,8 +736,7 @@ module "backend" {
     APP_URL  = "https://${local.frontend_domain}"
     # 学園マルチテナントサブドメイン・admin.shukatsu-ai.jpからの直接アクセスを許可
     ALLOWED_ORIGINS = "https://${local.frontend_domain},https://*.${var.domain_name}"
-    # 共有 ElastiCache(TLS)。複数タスクでレート制限・asynq のキューを共有する(SOCAIAGENT-820)
-    REDIS_URL = "rediss://${aws_elasticache_replication_group.redis.primary_endpoint_address}:6379/0"
+    # REDIS_URL は AUTH トークンを含むため environment ではなく secrets(redis_url)で渡す(SOCAIAGENT-820)
     # 本番だけ Sentry が未設定で、エラーがどこにも残っていなかった(stagingにはある)。
     # 空文字なら InitSentry が no-op になるので、未設定のままでも起動はする。
     SENTRY_DSN         = var.sentry_dsn

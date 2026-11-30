@@ -62,8 +62,11 @@ resource "aws_elasticache_replication_group" "redis" {
   subnet_group_name  = aws_elasticache_subnet_group.redis.name
   security_group_ids = [aws_security_group.redis.id]
 
-  # 転送中の暗号化。REDIS_URL は rediss:// になる。
+  # 転送中の暗号化。REDIS_URL は rediss:// になる。AUTH は TLS 有効時のみ使える。
   transit_encryption_enabled = true
+  auth_token                 = random_password.redis_auth.result
+  # ローテーション時は SET(新旧どちらも通す) → ROTATE(新のみ)の2段階で切る(docs/wiki/redis-jobs.md)。
+  auth_token_update_strategy = "ROTATE"
   at_rest_encryption_enabled = true
 
   # 定期スナップショットは取らない(消えて困るデータを置かない)。
@@ -71,4 +74,26 @@ resource "aws_elasticache_replication_group" "redis" {
   apply_immediately        = false
 
   tags = local.tags
+}
+
+# AUTH トークン。ElastiCache の制約は 16〜128 文字で、@ " / と空白は使えない。
+# special=false の英数字のみなので URL エンコードも不要。
+# state には平文で残る(service_secret など既存の random_password と同じ扱い)。
+resource "random_password" "redis_auth" {
+  length  = 48
+  special = false
+}
+
+# トークン入りの REDIS_URL。backend タスクは environment ではなくこの secret から受け取る。
+resource "aws_secretsmanager_secret" "redis_url" {
+  name        = "${var.project_name}/redis-url"
+  description = "共有 ElastiCache の接続 URL(AUTH トークン入り)"
+  tags        = local.tags
+}
+
+resource "aws_secretsmanager_secret_version" "redis_url" {
+  secret_id = aws_secretsmanager_secret.redis_url.id
+  secret_string = jsonencode({
+    redis_url = "rediss://:${random_password.redis_auth.result}@${aws_elasticache_replication_group.redis.primary_endpoint_address}:6379/0"
+  })
 }

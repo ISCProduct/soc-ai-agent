@@ -19,10 +19,12 @@ compose の `backend` サービスは `redis` に依存し、既定で `REDIS_UR
 
 - Redis は **Backend と別コンテナ**（同梱しない）
 - 本番は共有 ElastiCache（`infra/terraform/environments/prod/elasticache.tf`）が正。
-  `REDIS_URL` は `rediss://<primary endpoint>:6379/0`（転送中暗号化。バックエンドの go-redis / asynq とも TLS で接続する）
+  `REDIS_URL` は `rediss://:<AUTHトークン>@<primary endpoint>:6379/0`（転送中暗号化 + AUTH。バックエンドの go-redis / asynq とも TLS・パスワードを引き継いで接続する）。
+  トークン入りなので ECS タスク定義では `environment` ではなく `secrets`（Secrets Manager `soc-app/redis-url` の `redis_url` キー）で渡す
 - 本番の同一タスク内 redis サイドカーは廃止済み。サイドカーはタスクごとに別の Redis になり、
   2タスク時にレート制限のカウンタとジョブキューが分裂するため
-- ElastiCache は 1ノード・`maxmemory-policy noeviction`・SG は backend タスクの SG からの 6379 のみ
+- ElastiCache は 1ノード・`maxmemory-policy noeviction`・SG は backend タスクの SG からの 6379 のみ + AUTH トークン
+- AUTH トークンは `random_password`（英数字48文字）。tfstate には他の `random_password` と同様に平文で残るため、state のアクセス権で守る
 - staging はこの対象外（別構成）
 
 ## 本番切替・ロールバック（SOCAIAGENT-820）
@@ -31,16 +33,29 @@ compose の `backend` サービスは `redis` に依存し、既定で `REDIS_UR
 どちらも再構築可能（レポートは `POST /api/interviews/:id/report/regenerate` で回復、カウンタは窓が過ぎれば元に戻る）。
 切替は面接の少ない時間帯に行う。
 
-1. `terraform plan` で ElastiCache 一式の追加と backend タスク定義（`REDIS_URL` 変更・redis コンテナ削除）だけが差分になっていることを確認
-2. ElastiCache を先に作る: `terraform apply -target=aws_elasticache_replication_group.redis`（数分〜十数分）
+1. `terraform plan` で ElastiCache 一式・AUTH トークン・`soc-app/redis-url` secret の追加と、backend タスク定義（`REDIS_URL` を `secrets` へ移動・redis コンテナ削除）・実行ロールの secret 読み取り権限だけが差分になっていることを確認
+2. ElastiCache と secret を先に作る: `terraform apply -target=aws_secretsmanager_secret_version.redis_url`（依存で ElastiCache・トークンも作られる。数分〜十数分）
 3. 残りを apply し、backend サービスをローリング更新
 4. 確認: backend のログに `[redis] connected (rediss://...)` が出ること。
    **`インメモリフォールバック` / `ping 失敗` が出たら接続できていない**（フェイルオープンで動き続けるので気づきにくい）
 5. 2タスクとも上記ログが出ていることを確認してから完了とする
 
+### AUTH トークンのローテーション
+
+`auth_token_update_strategy = "ROTATE"` を使う。新旧トークンを同時に通せる期間を作り、無停止で切り替える。
+
+1. `random_password.redis_auth` を `terraform apply -replace=random_password.redis_auth -target=aws_elasticache_replication_group.redis`
+   （ROTATE: 新トークンが追加され、旧トークンもまだ有効）
+2. `terraform apply -target=aws_secretsmanager_secret_version.redis_url` で secret を新トークンへ更新
+3. backend サービスを強制再デプロイ（タスク起動時に secret を読むため。全タスクが新トークンで `[redis] connected` を出すこと）
+4. 旧トークンを失効させるには、全タスクの切替後にもう一度 apply して `auth_token_update_strategy = "SET"` で確定する
+   （ROTATE のままだと旧トークンが残る場合がある。実機の挙動は apply 後に確認）
+
+secret の更新だけでは稼働中のタスクに反映されない（起動時に注入される）。ステップ3を忘れないこと。
+
 ロールバック（問題があれば）:
 
-- 当該 PR を revert して apply すれば、`REDIS_URL=redis://localhost:6379/0` とサイドカーが戻る（ElastiCache は削除される）
+- 当該 PR を revert して apply すれば、`REDIS_URL=redis://localhost:6379/0` とサイドカーが戻る（ElastiCache・トークン・`soc-app/redis-url` secret は削除される）
 - 戻した時点で ElastiCache 上のキューは使われなくなり、未処理ジョブは消える。再生成 API で回復する
 - 切替後に Redis が不通でもアプリは止まらない（レート制限はフェイルオープン、ジョブは channel にフォールバック）
 

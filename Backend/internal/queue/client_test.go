@@ -266,3 +266,24 @@ func TestRedisOptFromClientKeepsTLS(t *testing.T) {
 		t.Fatal("redis:// では TLSConfig は nil のはず")
 	}
 }
+
+// rediss://:password@host の Password / Username が asynq へ引き継がれること（SOCAIAGENT-820 AUTH）。
+// 落とすと asynq だけ認証に失敗する。
+func TestRedisOptFromClientKeepsPassword(t *testing.T) {
+	opt, err := redis.ParseURL("rediss://:s3cretToken123@example.invalid:6379/0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rdb := redis.NewClient(opt)
+	defer rdb.Close()
+	got := queue.RedisOptFromClient(rdb)
+	if got.Password != "s3cretToken123" {
+		t.Fatalf("Password が asynq へ渡っていない: %q", got.Password)
+	}
+	if got.TLSConfig == nil {
+		t.Fatal("TLSConfig が asynq へ渡っていない")
+	}
+	if got.Addr != "example.invalid:6379" {
+		t.Fatalf("Addr = %q", got.Addr)
+	}
+}
