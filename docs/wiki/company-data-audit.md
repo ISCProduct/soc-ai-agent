@@ -86,3 +86,5 @@ cp /tmp/company-before-20261101.json ~/soc-ai-agent-backups/
 - gBiz 再同期は、AI が推定で入れた値（`field_sources` が `ai`）を公式値に置き換える。取得元が記録されていない既存値は上書きしない。
 - 取得元は `companies.field_sources`（JSON）に `{"フィールド名": "gbizinfo|houjin_bangou|edinet|website|ai"}` で持つ。`ai` は推定、キーが無い項目は取得元不明。
 - web_search の呼び出し回数は変えない。
+- 所在地が gBizINFO に無く法人番号が分かっている企業は、国税庁 法人番号 API の所在地で埋めて `field_sources.location` に `houjin_bangou` と記録する（1企業1回、`HOUJIN_BANGOU_APP_ID` 未設定なら何もしない、閉鎖法人は採らない）。
+- 法人番号も無い企業の所在地は空のまま。AI の所在地は入れない。法人番号が未解決の企業は基本情報のみの表示になる（SOCAIAGENT-827）。

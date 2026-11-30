@@ -6,6 +6,7 @@ import (
 	"Backend/internal/models"
 	"Backend/internal/openai"
 	"Backend/internal/services/gbizinfo"
+	"Backend/internal/services/houjinbangou"
 	"Backend/internal/services/prompts"
 	"Backend/internal/services/shared"
 	"Backend/internal/usagectx"
@@ -56,12 +57,22 @@ type CompanyInfoFetcher struct {
 	gbiz   *gbizinfo.GBizInfoService
 	flight *CompanySearchFlight
 	shared *SearchContext
+	houjin HoujinAddressFinder
 
 	// provisionFailures は ProvisionByName が失敗した企業名の記録（#1124）。
 	// 打ち間違えを繰り返し投げられたときに毎回 Web検索を払わないためのネガティブキャッシュ。
 	provisionMu       sync.RWMutex
 	provisionFailures map[string]time.Time
 }
+
+// HoujinAddressFinder は法人番号から登記上の所在地を引く国税庁 API（houjinbangou.Client）。
+type HoujinAddressFinder interface {
+	Enabled() bool
+	FindByNumber(ctx context.Context, corporateNumber string) (*houjinbangou.Corporation, error)
+}
+
+// SetHoujinAddressFinder は gBiz に所在地が無い企業を法人番号 API で補うクライアントを注入する（SOCAIAGENT-825）。
+func (f *CompanyInfoFetcher) SetHoujinAddressFinder(h HoujinAddressFinder) { f.houjin = h }
 
 func NewCompanyInfoFetcher(repo repository.CompanyRepository, client *openai.Client, gbiz ...*gbizinfo.GBizInfoService) *CompanyInfoFetcher {
 	f := &CompanyInfoFetcher{repo: repo, llm: companyfetch.NewLLM(client)}
@@ -386,6 +397,33 @@ func (f *CompanyInfoFetcher) Acquire(ctx context.Context, companyName, websiteUR
 }
 
 func (f *CompanyInfoFetcher) acquireForCompany(ctx context.Context, company *models.Company) (*CompanyInfoResult, error) {
+	result, err := f.acquireForCompanyBase(ctx, company)
+	if err == nil {
+		f.fillLocationFromHoujin(ctx, company, result)
+	}
+	return result, err
+}
+
+// fillLocationFromHoujin は所在地が空で法人番号が分かっている企業に限り、国税庁 API の所在地で埋める。
+// 呼び出しは1企業1回まで。APP_ID 未設定・取得失敗・閉鎖法人は何もしない（空のまま。AI の所在地は入れない）。
+func (f *CompanyInfoFetcher) fillLocationFromHoujin(ctx context.Context, company *models.Company, result *CompanyInfoResult) {
+	number := strings.TrimSpace(company.CorporateNumber)
+	if result == nil || result.Location != "" || number == "" || f.houjin == nil || !f.houjin.Enabled() {
+		return
+	}
+	corp, err := f.houjin.FindByNumber(ctx, number)
+	if err != nil {
+		log.Printf("houjinbangou location lookup failed company_id=%d: %v", company.ID, err)
+		return
+	}
+	if corp == nil || corp.IsClosed() || corp.Address() == "" {
+		return
+	}
+	result.Location = corp.Address()
+	result.setFieldSource(companyfetch.FieldLocation, companyfetch.FieldSrcHoujin)
+}
+
+func (f *CompanyInfoFetcher) acquireForCompanyBase(ctx context.Context, company *models.Company) (*CompanyInfoResult, error) {
 	ctx = f.withCompanyExtractionVersion(ctx, company.ID)
 	ctx, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
