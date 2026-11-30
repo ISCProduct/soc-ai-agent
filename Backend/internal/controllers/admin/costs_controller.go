@@ -5,6 +5,7 @@ import (
 	"Backend/internal/repositories"
 	"Backend/internal/services/costs"
 	"Backend/internal/services/interfaces"
+	"context"
 	"net/http"
 	"strings"
 	"time"
@@ -15,7 +16,19 @@ import (
 type AdminCostsController struct {
 	costService          interfaces.APICostService
 	realtimeUsageService interfaces.RealtimeUsageService
+	interviewCapacity    InterviewCapacityReader
 	searchBudgetService  interfaces.CompanySearchBudgetService
+}
+
+// InterviewCapacityReader は面接の全体同時数と上限を読む（SOCAIAGENT-823）。
+type InterviewCapacityReader interface {
+	Active(ctx context.Context) (int64, error)
+	Limit() int64
+}
+
+// SetInterviewCapacity は管理画面に出す面接の同時数の取得元を注入する（オプション）。
+func (c *AdminCostsController) SetInterviewCapacity(r InterviewCapacityReader) {
+	c.interviewCapacity = r
 }
 
 func NewAdminCostsController(costService interfaces.APICostService, realtimeUsageService interfaces.RealtimeUsageService, searchBudget ...interfaces.CompanySearchBudgetService) *AdminCostsController {
@@ -67,6 +80,14 @@ func (c *AdminCostsController) Summary(ctx echo.Context) error {
 			"active_connections":     activeConnections,
 			"user_breakdown":         realtimeUsers,
 		},
+	}
+	if c.interviewCapacity != nil {
+		// 取得に失敗しても集計全体は返す。active は -1 で「不明」を表す。
+		active, aerr := c.interviewCapacity.Active(ctx.Request().Context())
+		if aerr != nil {
+			active = -1
+		}
+		payload["interview_capacity"] = map[string]any{"active": active, "limit": c.interviewCapacity.Limit()}
 	}
 	if c.searchBudgetService != nil {
 		if status, serr := c.searchBudgetService.Status(); serr == nil {

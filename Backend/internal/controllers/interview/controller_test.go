@@ -18,6 +18,7 @@ import (
 	interviewcontrollers "Backend/internal/controllers/interview"
 	"Backend/internal/controllers/mocks"
 	"Backend/internal/controllers/testsupport"
+	"Backend/internal/middleware"
 	"Backend/internal/models"
 	"Backend/internal/services/interview"
 	"Backend/internal/services/shared"
@@ -394,6 +395,29 @@ func TestInterviewController_Start_Forbidden(t *testing.T) {
 	svc := &mocks.InterviewServiceMock{}
 	svc.On("StartSession", uint(1), uint(3)).Return(nil, shared.ErrForbidden)
 	testsupport.AssertStatus(t, newInterviewController(svc).Start, c, http.StatusForbidden)
+}
+
+func TestInterviewController_Start_CapacityFull(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/api/interviews/3/start", nil)
+	req = testsupport.WithUserID(req, 1)
+	rec := httptest.NewRecorder()
+	c := testsupport.NewCtx(req, rec)
+	c.SetParamNames("id")
+	c.SetParamValues("3")
+
+	svc := &mocks.InterviewServiceMock{}
+	svc.On("StartSession", uint(1), uint(3)).Return(nil, interview.ErrCapacityFull)
+	err := newInterviewController(svc).Start(c)
+	var he *echo.HTTPError
+	if !errors.As(err, &he) || he.Code != http.StatusTooManyRequests {
+		t.Fatalf("429 のはず: %v", err)
+	}
+	if apiErr, ok := he.Message.(middleware.APIError); !ok || apiErr.Code != "INTERVIEW_CAPACITY_FULL" {
+		t.Fatalf("コードが違う: %#v", he.Message)
+	}
+	if rec.Header().Get("Retry-After") == "" {
+		t.Fatal("Retry-After が無い")
+	}
 }
 
 // ---- Finish ----

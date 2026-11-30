@@ -413,6 +413,11 @@ func main() {
 	crossFeatureService := flywheel.NewCrossFeatureIntegrationService(userWeightScoreRepo)
 	crossFeatureService.SetGrowthRecorder(growthRecorder)
 	interviewService.SetCrossFeatureService(crossFeatureService)
+	// 面接の全体同時数の上限（SOCAIAGENT-823）。0 以下で無制限。Redis があれば複数タスクで共有する。
+	interviewCapacityGate := interview.NewCapacityGate(rdb,
+		int64(shared.GetIntEnv("INTERVIEW_MAX_CONCURRENT_SESSIONS", 30)),
+		time.Duration(shared.GetIntEnv("INTERVIEW_SLOT_TTL_MINUTES", 45))*time.Minute)
+	interviewService.SetCapacityGate(interviewCapacityGate)
 	interviewService.SetMatchingRunner(matchingService)
 	interviewService.SetAIBudget(aiBudgetService)
 	interviewService.SetCompanyQuestionRepo(interviewCompanyQuestionRepo)
@@ -540,6 +545,7 @@ func main() {
 	adminDashboardController.SetOrganizationService(organizationService)
 	adminDashboardController.SetFunnelSource(repositories.NewConversionFunnelRepository(db))
 	adminCostsController := admincontrollers.NewAdminCostsController(apiCostService, realtimeUsageService, companySearchBudget)
+	adminCostsController.SetInterviewCapacity(interviewCapacityGate)
 	adminAIBudgetController := admincontrollers.NewAIBudgetController(aiBudgetService, auditLogService)
 	userAIBudgetController := usercontrollers.NewAIBudgetController(aiBudgetService)
 	adminVectorController := admincontrollers.NewAdminVectorController(admin.NewAdminVectorService())

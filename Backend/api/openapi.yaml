@@ -1484,6 +1484,10 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/InterviewSession" }
+        "429":
+          description: 面接の全体同時数が上限（INTERVIEW_MAX_CONCURRENT_SESSIONS）。code=INTERVIEW_CAPACITY_FULL。Retry-After（秒）に待機の目安を返す。
+          headers:
+            Retry-After: { schema: { type: integer }, description: 再試行までの目安（秒） }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
   /api/interviews/{id}/finish:
@@ -1666,6 +1670,10 @@ paths:
                 type: object
                 properties:
                   client_secret: { type: string }
+        "429":
+          description: 面接の全体同時数が上限（INTERVIEW_MAX_CONCURRENT_SESSIONS）。code=INTERVIEW_CAPACITY_FULL。Retry-After（秒）に待機の目安を返す。
+          headers:
+            Retry-After: { schema: { type: integer }, description: 再試行までの目安（秒） }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
@@ -4697,6 +4705,7 @@ paths:
     get:
       tags: [admin-costs]
       summary: コストの概況
+      description: "interview_capacity に面接の全体同時数（active。取得失敗は -1）と上限（limit。0 以下は無制限）を含む。"
       security: [{ adminAuth: [] }]
       responses:
         "200":

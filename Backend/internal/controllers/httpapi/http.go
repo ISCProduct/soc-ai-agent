@@ -21,18 +21,19 @@ import (
 // ── エラーコード定数 ──────────────────────────────────────────────────────────
 
 const (
-	ErrCodeDuplicateEmail  = "DUPLICATE_EMAIL"
-	ErrCodeNotFound        = "NOT_FOUND"
-	ErrCodeValidationError = "VALIDATION_ERROR"
-	ErrCodeUnauthorized    = "UNAUTHORIZED"
-	ErrCodeForbidden       = "FORBIDDEN"
-	ErrCodeInvalidStatus   = "INVALID_STATUS"
-	ErrCodeInternalError   = "INTERNAL_ERROR"
-	ErrCodeServiceUnavail  = "SERVICE_UNAVAILABLE"
-	ErrCodeConflict        = "CONFLICT"
-	ErrCodeTooManyRequests = "TOO_MANY_REQUESTS"
-	ErrCodeGatewayTimeout  = "GATEWAY_TIMEOUT"
-	ErrCodeBadGateway      = "BAD_GATEWAY"
+	ErrCodeDuplicateEmail        = "DUPLICATE_EMAIL"
+	ErrCodeNotFound              = "NOT_FOUND"
+	ErrCodeValidationError       = "VALIDATION_ERROR"
+	ErrCodeUnauthorized          = "UNAUTHORIZED"
+	ErrCodeForbidden             = "FORBIDDEN"
+	ErrCodeInvalidStatus         = "INVALID_STATUS"
+	ErrCodeInternalError         = "INTERNAL_ERROR"
+	ErrCodeServiceUnavail        = "SERVICE_UNAVAILABLE"
+	ErrCodeConflict              = "CONFLICT"
+	ErrCodeTooManyRequests       = "TOO_MANY_REQUESTS"
+	ErrCodeInterviewCapacityFull = "INTERVIEW_CAPACITY_FULL"
+	ErrCodeGatewayTimeout        = "GATEWAY_TIMEOUT"
+	ErrCodeBadGateway            = "BAD_GATEWAY"
 )
 
 // ── ヘルパー関数 ──────────────────────────────────────────────────────────────
@@ -49,6 +50,14 @@ func NewAPIError(status int, code, message string, detail ...string) error {
 		Msg:    message,
 		Detail: d,
 	})
+}
+
+// CapacityFullError は面接の同時数が上限のときの 429。待機の目安を Retry-After（秒）で返す。
+func CapacityFullError(c echo.Context) error {
+	const retryAfterSeconds = 60
+	c.Response().Header().Set("Retry-After", strconv.Itoa(retryAfterSeconds))
+	return NewAPIError(http.StatusTooManyRequests, ErrCodeInterviewCapacityFull,
+		"現在、面接が混み合っていて開始できません。1〜2分ほど待ってから、もう一度お試しください。")
 }
 
 // UintParam はパスパラメータを uint として取得する。
