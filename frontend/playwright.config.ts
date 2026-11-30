@@ -1,5 +1,8 @@
 import { defineConfig, devices } from '@playwright/test';
 
+/** スマホ・タブレットのプロジェクトで回す spec（SOCAIAGENT-593） */
+const MOBILE_SMOKE = ['mobile-smoke.spec.ts']
+
 export default defineConfig({
   testDir: './e2e',
   // 新規作成したテストのみ実行（既存デバッグ用スペックを除外）
@@ -54,6 +57,26 @@ export default defineConfig({
     {
       name: 'chromium',
       use: { ...devices['Desktop Chrome'] },
+    },
+    // スマホ・タブレットの端末の大きさで、学生の主な画面のスモークだけを回す（SOCAIAGENT-593）。
+    // 展示会の運用はスマホが中心だが、各 spec が setViewportSize で個別に幅を変えていて、端末としての確認が無かった。
+    // 上の testMatch（デスクトップで回す spec）には入れず、ここでだけ回す。
+    // iPhone・iPad の端末設定は既定で WebKit を使うが、CI は Chromium だけを入れている
+    // （test.yml の `npx playwright install chromium`）。ブラウザは Chromium のまま、画面の大きさ・タッチ・UA だけをまねる。
+    {
+      name: 'mobile-pixel5',
+      testMatch: MOBILE_SMOKE,
+      use: { ...devices['Pixel 5'] },
+    },
+    {
+      name: 'mobile-iphone',
+      testMatch: MOBILE_SMOKE,
+      use: { ...devices['iPhone 13'], browserName: 'chromium' },
+    },
+    {
+      name: 'tablet-ipad',
+      testMatch: MOBILE_SMOKE,
+      use: { ...devices['iPad (gen 7)'], browserName: 'chromium' },
     },
   ],
 
