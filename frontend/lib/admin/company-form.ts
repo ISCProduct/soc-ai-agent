@@ -1,5 +1,7 @@
 /** 企業管理フォームの共通ロジック */
 
+import { infoPayloadPatch, type InfoPayloadPatch } from './company-info-form'
+
 export const WORK_STYLE_OPTIONS = ['リモート', 'ハイブリッド', 'オフィス'] as const
 
 export type CompanyInfoSetters = {
@@ -23,34 +25,33 @@ export type CompanyInfoSetters = {
 
 /**
  * AI取得結果やAPI応答のペイロードをフォームのstateに反映する。
- * 空文字列・ゼロ値のフィールドは上書きしない。
+ * 空文字列・ゼロ値のフィールドは上書きしない（プロンプトの版だけは空でも上書きする）。
+ * どの項目をどう上書きするかは infoPayloadPatch に一本化してある（会社概要の画面は reducer で同じ決まりを使う。SOCAIAGENT-540）。
  */
 export function applyInfoPayload(
   data: Record<string, unknown>,
   setters: CompanyInfoSetters,
 ) {
-  const s = (key: string, setter: (v: string) => void) => {
-    if (typeof data[key] === 'string' && data[key]) setter(data[key] as string)
+  const patch = infoPayloadPatch(data)
+  const setterOf: Record<keyof InfoPayloadPatch, ((v: string) => void) | undefined> = {
+    description: setters.setDescription,
+    industry: setters.setIndustry,
+    location: setters.setLocation,
+    websiteUrl: setters.setWebsiteUrl,
+    foundedYear: setters.setFoundedYear,
+    employeeCount: setters.setEmployeeCount,
+    mainBusiness: setters.setMainBusiness,
+    culture: setters.setCulture,
+    workStyle: setters.setWorkStyle,
+    techStack: setters.setTechStack,
+    welfareDetails: setters.setWelfareDetails,
+    sourceType: setters.setSourceType,
+    sourceUrl: setters.setSourceUrl,
+    lastModelUsed: setters.setLastModelUsed,
+    lastFetchConfidence: setters.setLastFetchConfidence,
+    promptVersion: setters.setPromptVersion,
   }
-  const n = (key: string, setter: (v: string) => void) => {
-    if (typeof data[key] === 'number' && data[key]) setter(String(data[key]))
+  for (const [field, value] of Object.entries(patch) as [keyof InfoPayloadPatch, string][]) {
+    setterOf[field]?.(value)
   }
-
-  s('description', setters.setDescription)
-  s('industry', setters.setIndustry)
-  s('location', setters.setLocation)
-  s('website_url', setters.setWebsiteUrl)
-  n('founded_year', setters.setFoundedYear)
-  n('employee_count', setters.setEmployeeCount)
-  s('main_business', setters.setMainBusiness)
-  s('culture', setters.setCulture)
-  s('work_style', setters.setWorkStyle)
-  s('tech_stack', setters.setTechStack)
-  s('welfare_details', setters.setWelfareDetails)
-  s('source', setters.setSourceType)
-  s('source_url', setters.setSourceUrl)
-  s('model_used', setters.setLastModelUsed)
-  s('confidence', setters.setLastFetchConfidence)
-  // AIを使わないプレビューには版が無い。前回のAIプレビューの版を確定保存へ持ち越さないよう、空でも上書きする。
-  setters.setPromptVersion?.(typeof data.prompt_version === 'string' ? data.prompt_version : '')
 }
