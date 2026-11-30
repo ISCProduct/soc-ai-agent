@@ -1485,7 +1485,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/InterviewSession" }
         "429":
-          description: 面接の全体同時数が上限（INTERVIEW_MAX_CONCURRENT_SESSIONS）。code=INTERVIEW_CAPACITY_FULL。Retry-After（秒）に待機の目安を返す。
+          description: 面接の同時数が上限。全体（INTERVIEW_MAX_CONCURRENT_SESSIONS）または学校単位（INTERVIEW_MAX_CONCURRENT_SESSIONS_PER_ORG）。code=INTERVIEW_CAPACITY_FULL、detail は満員の範囲（global=全体 / organization=学校）。Retry-After（秒）に待機の目安を返す。
           headers:
             Retry-After: { schema: { type: integer }, description: 再試行までの目安（秒） }
         "401": { $ref: "#/components/responses/Unauthorized" }
@@ -4705,7 +4705,7 @@ paths:
     get:
       tags: [admin-costs]
       summary: コストの概況
-      description: "interview_capacity に面接の全体同時数（active。取得失敗は -1）と上限（limit。0 以下は無制限）を含む。"
+      description: "interview_capacity に面接の全体同時数（active。取得失敗は -1）と上限（limit。0 以下は無制限）、学校単位の上限（org_limit。0 は学校単位では制限しない）、学校別の現在数の上位校（orgs: organization_id / organization_name / active。多い順）を含む。"
       security: [{ adminAuth: [] }]
       responses:
         "200":

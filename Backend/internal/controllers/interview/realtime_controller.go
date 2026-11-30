@@ -57,7 +57,7 @@ func (c *RealtimeController) Token(ctx echo.Context) error {
 			return echo.NewHTTPError(http.StatusForbidden, err.Error())
 		}
 		if strings.Contains(err.Error(), "realtime capacity exceeded") {
-			return httpapi.CapacityFullError(ctx)
+			return httpapi.CapacityFullError(ctx, "global")
 		}
 		// AI プロバイダ未設定・ローカル構成では 503 + 固定文言にする。
 		// err.Error() をそのまま返すと OpenAI のエラー本文や内部設定が学生に見える(#1293)

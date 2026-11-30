@@ -89,7 +89,7 @@ func (s *InterviewService) StartSession(userID uint, sessionID uint) (*Interview
 		return nil, shared.ErrSessionFinished
 	}
 	// 同時数の上限は開始時に見る。Realtime / Turn のどちらの面接もここを通る。
-	if err := s.capacityGate.Acquire(context.Background(), sessionID); err != nil {
+	if err := s.capacityGate.Acquire(context.Background(), sessionID, session.OrganizationID); err != nil {
 		return nil, err
 	}
 	if session.StartedAt == nil {
@@ -98,7 +98,7 @@ func (s *InterviewService) StartSession(userID uint, sessionID uint) (*Interview
 	}
 	session.Status = "in_progress"
 	if err := s.sessionRepo.Update(session); err != nil {
-		s.capacityGate.Release(context.Background(), sessionID)
+		s.capacityGate.Release(context.Background(), sessionID, session.OrganizationID)
 		return nil, err
 	}
 	return toSessionResponse(session), nil
@@ -121,7 +121,7 @@ func (s *InterviewService) FinishSession(userID uint, sessionID uint) (*Intervie
 		session.EndedAt = &now
 	}
 	session.Status = "finished"
-	s.capacityGate.Release(context.Background(), sessionID)
+	s.capacityGate.Release(context.Background(), sessionID, session.OrganizationID)
 	if s.realtimeUsageService != nil {
 		if durationSec, cost, err := s.realtimeUsageService.CloseSession(sessionID, *session.EndedAt, nil); err == nil && durationSec >= 0 {
 			session.EstimatedCostUSD = cost
