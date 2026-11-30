@@ -83,8 +83,15 @@ func TestIntegration_TLS_UntrustedCARejected(t *testing.T) {
 		t.Skip("REDIS_INTEGRATION_TLS_URL 未設定")
 	}
 	t.Setenv("REDIS_URL", url)
-	if rdb := redisx.NewFromEnv(); rdb != nil {
-		_ = rdb.Close()
+	// 起動時に繋がらなくてもクライアントは返る。ただし接続は検証失敗で通らない。
+	rdb := redisx.NewFromEnv()
+	if rdb == nil {
+		t.Fatal("URL が正しいのでクライアントは返るはず")
+	}
+	defer rdb.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := rdb.Ping(ctx).Err(); err == nil {
 		t.Fatal("未信頼 CA なのに接続できた（証明書検証が効いていない）")
 	}
 }

@@ -27,6 +27,8 @@ type RedisRateLimiter struct {
 	prefix  string
 	window  time.Duration
 	maxReqs int
+	// fallback は Redis 障害時の代替（任意）。nil ならフェイルオープン。
+	fallback KeyRateLimiter
 }
 
 // NewRedisRateLimiter は Redis ベースの KeyRateLimiter を生成する。
@@ -36,11 +38,14 @@ func NewRedisRateLimiter(client *redis.Client, prefix string, window time.Durati
 		prefix:  prefix,
 		window:  window,
 		maxReqs: maxReqs,
+		// 起動時に Redis が不通でもクライアントは返る（復旧後に自動で使う）ので、不通中は同じ窓・上限のメモリで判定する。
+
+		fallback: NewRateLimiter(window, maxReqs),
 	}
 }
 
 // Allow はキーに対するリクエストを記録し、制限内なら true を返す。
-// Redis 障害時はフェイルオープン（true）。
+// Redis 障害時は fallback があればそれで判定し、無ければフェイルオープン（true）。
 func (rl *RedisRateLimiter) Allow(key string) bool {
 	if rl == nil || rl.client == nil {
 		return true
@@ -59,6 +64,9 @@ func (rl *RedisRateLimiter) Allow(key string) bool {
 		cutoff, rl.maxReqs, score, member, expireSec,
 	).Int()
 	if err != nil {
+		if rl.fallback != nil {
+			return rl.fallback.Allow(key)
+		}
 		return true
 	}
 	return res == 1

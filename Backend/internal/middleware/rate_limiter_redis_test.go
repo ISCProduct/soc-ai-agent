@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"Backend/internal/infrastructure/redisx"
 	"Backend/internal/middleware"
 
 	"github.com/alicebob/miniredis/v2"
@@ -87,5 +88,50 @@ func TestRedisRateLimiter_SharedAcrossTwoTasks(t *testing.T) {
 	}
 	if taskB.Allow("ip-x") {
 		t.Fatal("taskB: 合算で上限超過のはずが許可された")
+	}
+}
+
+// 起動時から Redis が不通でも、制限はメモリで効き、Redis が起きたら同じ制限器が Redis で数える。
+func TestRedisRateLimiter_DownThenUp_MemoryThenRedis(t *testing.T) {
+	mr := miniredis.NewMiniRedis()
+	if err := mr.StartAddr("127.0.0.1:0"); err != nil {
+		t.Fatal(err)
+	}
+	addr := mr.Addr()
+	mr.Close()
+
+	opt, err := redisx.ParseOptions("redis://" + addr + "/0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rdb := redis.NewClient(opt)
+	defer rdb.Close()
+	rl := middleware.NewRedisRateLimiter(rdb, "down-up", time.Minute, 3)
+
+	for i := range 3 {
+		if !rl.Allow("k") {
+			t.Fatalf("不通中 %d 回目が拒否された", i+1)
+		}
+	}
+	if rl.Allow("k") {
+		t.Fatal("不通中でも上限（メモリ）で止まるべき（フェイルオープンしない）")
+	}
+
+	mr2 := miniredis.NewMiniRedis()
+	if err := mr2.StartAddr(addr); err != nil {
+		t.Skipf("同じポートを再取得できない: %v", err)
+	}
+	defer mr2.Close()
+	// 復旧後は Redis で数える（メモリの使用済み分は持ち越さない）
+	for i := range 3 {
+		if !rl.Allow("k") {
+			t.Fatalf("復旧後 %d 回目が拒否された", i+1)
+		}
+	}
+	if rl.Allow("k") {
+		t.Fatal("復旧後は Redis の上限で止まるべき")
+	}
+	if !mr2.Exists("ratelimit:down-up:k") {
+		t.Fatal("復旧後の判定が Redis に記録されていない")
 	}
 }

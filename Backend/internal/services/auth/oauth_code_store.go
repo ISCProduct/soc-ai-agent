@@ -65,10 +65,10 @@ func (s *OAuthCodeStore) Issue(ctx context.Context, payload []byte, bindHash str
 		if err != nil {
 			return "", err
 		}
-		if err := s.rdb.Set(ctx, codeKey(code), raw, OAuthCodeTTL).Err(); err != nil {
-			return "", err
+		if err := s.rdb.Set(ctx, codeKey(code), raw, OAuthCodeTTL).Err(); err == nil {
+			return code, nil
 		}
-		return code, nil
+		// Redis 不通（起動時から不通でもクライアントは返る）。ログイン自体を止めず、このタスクのメモリへ置く。
 	}
 
 	s.mu.Lock()
@@ -100,16 +100,13 @@ func (s *OAuthCodeStore) take(ctx context.Context, code string) (oauthCodeEntry,
 	var entry oauthCodeEntry
 	if s.rdb != nil {
 		raw, err := s.rdb.GetDel(ctx, codeKey(code)).Bytes()
-		if errors.Is(err, redis.Nil) {
-			return entry, ErrOAuthCodeInvalid
+		if err == nil {
+			if err := json.Unmarshal(raw, &entry); err != nil {
+				return entry, ErrOAuthCodeInvalid
+			}
+			return entry, nil
 		}
-		if err != nil {
-			return entry, err
-		}
-		if err := json.Unmarshal(raw, &entry); err != nil {
-			return entry, ErrOAuthCodeInvalid
-		}
-		return entry, nil
+		// Redis に無い・不通。不通中にメモリへ置いたコードを復旧後も引き換えられるよう、メモリも見る。
 	}
 
 	s.mu.Lock()
