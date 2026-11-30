@@ -49,7 +49,9 @@ return 0
 
 // CapacityGate は面接（Realtime / Turn のどちらも）の同時数を全体と学校単位で制限する (SOCAIAGENT-823)。
 // 面接開始（/start）で枠を取り、終了（/finish）で返す。返し忘れても ttl で枠は空く。
-// Redis が使えないときは、止めずに通す（fail-open）。完全停止よりは上限超過のほうがましという判断。
+// Redis が使えないときは、止めずにタスク内メモリのゲートで同じ上限を判定し続ける（レート制限 SOCAIAGENT-822 と同じ方針）。
+// 複数タスクだと上限は台数倍に緩むが無制限にはならない。復旧後は Redis に戻る。
+// メモリで取った枠（mem に残る）の Release はメモリ側だけで行い、Redis 側を誤って減らさない。
 // 学校の上限（orgLimit）は 1 校が全体枠を食い尽くさないためのもの。0 以下は学校単位では制限しない（現在数は数える）。
 // Redis が無い構成ではタスクごとのメモリで数える（複数タスクだと上限は台数倍になる）。
 type CapacityGate struct {
@@ -59,9 +61,13 @@ type CapacityGate struct {
 	ttl      time.Duration
 	now      func() time.Time
 
-	mu  sync.Mutex
-	mem map[uint]memSlot // sessionID -> 枠
+	mu       sync.Mutex
+	mem      map[uint]memSlot // sessionID -> 枠
+	lastWarn time.Time        // Redis 失敗ログの間引き用
 }
+
+// warnInterval は Redis 失敗の警告ログを出す最短間隔。
+const warnInterval = time.Minute
 
 type memSlot struct {
 	exp time.Time
@@ -106,10 +112,20 @@ func (g *CapacityGate) Acquire(ctx context.Context, sessionID, orgID uint) error
 	code, err := acquireScript.Run(ctx, g.rdb, keys,
 		now.UnixMilli(), now.Add(g.ttl).UnixMilli(), sessionID, g.limit, g.orgLimit).Int64()
 	if err != nil {
-		log.Printf("[Interview] capacity gate: Redis 失敗のため制限せず通す: %v", err)
-		return nil
+		g.warnThrottled("acquire", err)
+		return g.acquireMem(sessionID, orgID)
 	}
 	return capacityResult(code)
+}
+
+// warnThrottled は Redis 失敗の警告を warnInterval に1回だけ出す。
+func (g *CapacityGate) warnThrottled(op string, err error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if now := g.now(); now.Sub(g.lastWarn) >= warnInterval {
+		g.lastWarn = now
+		log.Printf("[Interview] capacity gate: Redis 失敗のためメモリで判定を継続 (%s): %v", op, err)
+	}
 }
 
 func capacityResult(code int64) error {
@@ -162,10 +178,12 @@ func (g *CapacityGate) Release(ctx context.Context, sessionID, orgID uint) {
 	if g == nil {
 		return
 	}
-	if g.rdb == nil {
-		g.mu.Lock()
-		delete(g.mem, sessionID)
-		g.mu.Unlock()
+	// メモリで取った枠はメモリ側だけで返す（Redis には入っていない）
+	g.mu.Lock()
+	_, inMem := g.mem[sessionID]
+	delete(g.mem, sessionID)
+	g.mu.Unlock()
+	if inMem || g.rdb == nil {
 		return
 	}
 	pipe := g.rdb.Pipeline()

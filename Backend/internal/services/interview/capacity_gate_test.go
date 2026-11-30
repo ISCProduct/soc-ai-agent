@@ -3,6 +3,7 @@ package interview
 import (
 	"context"
 	"errors"
+	"strconv"
 	"testing"
 	"time"
 
@@ -66,17 +67,8 @@ func TestCapacityGate_TTLExpiryFreesSlot(t *testing.T) {
 	}
 }
 
-func TestCapacityGate_FailOpenAndUnlimited(t *testing.T) {
+func TestCapacityGate_Unlimited(t *testing.T) {
 	ctx := context.Background()
-	// Redis 不通は止めずに通す
-	mr := miniredis.RunT(t)
-	g := NewCapacityGate(redis.NewClient(&redis.Options{Addr: mr.Addr()}), 1, time.Hour)
-	mr.Close()
-	for id := uint(1); id <= 3; id++ {
-		if err := g.Acquire(ctx, id, 0); err != nil {
-			t.Fatalf("Redis 不通時は通すはず: %v", err)
-		}
-	}
 	// 上限 0 は無制限、nil ゲートも通す
 	if err := NewCapacityGate(nil, 0, time.Hour).Acquire(ctx, 1, 0); err != nil {
 		t.Fatal(err)
@@ -190,5 +182,108 @@ func TestCapacityGate_OrgTTLAndTopN(t *testing.T) {
 	orgs, _ := g.ActiveByOrg(ctx, 2)
 	if len(orgs) != 2 {
 		t.Fatalf("上位2校のはず: %+v", orgs)
+	}
+}
+
+// Redis 不通時はメモリで同じ上限を判定し、メモリで取った枠はメモリ側で返す。復旧後の新規は Redis。
+func TestCapacityGate_RedisFallbackToMemory(t *testing.T) {
+	ctx := context.Background()
+	redisHas := func(mr *miniredis.Miniredis, id uint) bool {
+		ok, _ := mr.ZMScore(capacityKey, strconv.Itoa(int(id)))
+		return len(ok) > 0
+	}
+	tests := []struct {
+		name string
+		run  func(t *testing.T, g *CapacityGate, mr *miniredis.Miniredis, restore func())
+	}{
+		{"Redis正常ならRedisで数える", func(t *testing.T, g *CapacityGate, mr *miniredis.Miniredis, _ func()) {
+			if err := g.Acquire(ctx, 1, 0); err != nil {
+				t.Fatal(err)
+			}
+			if !redisHas(mr, 1) || len(g.mem) != 0 {
+				t.Fatal("Redis に入りメモリには入らないはず")
+			}
+		}},
+		{"Redis不通ならメモリで上限判定し超過は拒否", func(t *testing.T, g *CapacityGate, mr *miniredis.Miniredis, _ func()) {
+			mr.Close()
+			for id := uint(1); id <= 2; id++ {
+				if err := g.Acquire(ctx, id, 0); err != nil {
+					t.Fatalf("上限内は通るはず: %v", err)
+				}
+			}
+			if err := g.Acquire(ctx, 3, 0); !errors.Is(err, ErrCapacityFull) {
+				t.Fatalf("上限超過は ErrCapacityFull のはず: %v", err)
+			}
+		}},
+		{"メモリで取った枠は復旧後もメモリ側で解放しRedisを減らさない", func(t *testing.T, g *CapacityGate, mr *miniredis.Miniredis, restore func()) {
+			if err := g.Acquire(ctx, 1, 0); err != nil { // Redis で取る
+				t.Fatal(err)
+			}
+			mr.Close()
+			if err := g.Acquire(ctx, 2, 0); err != nil { // メモリで取る
+				t.Fatal(err)
+			}
+			restore()
+			before := mr.CommandCount()
+			g.Release(ctx, 2, 0)
+			if mr.CommandCount() != before {
+				t.Fatal("メモリの枠の解放で Redis に触ってはいけない")
+			}
+			if len(g.mem) != 0 {
+				t.Fatal("メモリ側が解放されるはず")
+			}
+			if !redisHas(mr, 1) {
+				t.Fatal("Redis 側の別セッションの枠が減ってはいけない")
+			}
+		}},
+		{"復旧後の新規はRedisで数える", func(t *testing.T, g *CapacityGate, mr *miniredis.Miniredis, restore func()) {
+			mr.Close()
+			if err := g.Acquire(ctx, 1, 0); err != nil {
+				t.Fatal(err)
+			}
+			restore()
+			if err := g.Acquire(ctx, 2, 0); err != nil {
+				t.Fatal(err)
+			}
+			if !redisHas(mr, 2) || len(g.mem) != 1 {
+				t.Fatal("新規は Redis、既存はメモリに残るはず")
+			}
+			g.Release(ctx, 2, 0)
+			if redisHas(mr, 2) {
+				t.Fatal("Redis で取った枠は Redis から返るはず")
+			}
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mr := miniredis.RunT(t)
+			addr := mr.Addr()
+			g := NewCapacityGate(redis.NewClient(&redis.Options{Addr: addr, MaxRetries: -1}), 2, time.Hour)
+			restore := func() {
+				if err := mr.StartAddr(addr); err != nil {
+					t.Fatal(err)
+				}
+			}
+			tt.run(t, g, mr, restore)
+		})
+	}
+}
+
+// 警告ログは warnInterval に1回に間引かれる。
+func TestCapacityGate_WarnThrottled(t *testing.T) {
+	g := NewCapacityGate(nil, 1, time.Hour)
+	clock := time.Now()
+	g.now = func() time.Time { return clock }
+	g.warnThrottled("x", errors.New("e"))
+	first := g.lastWarn
+	clock = clock.Add(warnInterval / 2)
+	g.warnThrottled("x", errors.New("e"))
+	if !g.lastWarn.Equal(first) {
+		t.Fatal("間隔内は出さないはず")
+	}
+	clock = clock.Add(warnInterval)
+	g.warnThrottled("x", errors.New("e"))
+	if g.lastWarn.Equal(first) {
+		t.Fatal("間隔後は出すはず")
 	}
 }
