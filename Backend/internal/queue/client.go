@@ -18,6 +18,7 @@ const (
 	TaskEmailPasswordReset  = "email:password_reset"
 	TaskInterviewReport     = "interview:report"
 	TaskDiagnosisQuality    = "diagnosis:quality"
+	TaskMatchingRecalc      = "matching:recalculate"
 
 	QueueDefault  = "default"
 	QueueCritical = "critical"
@@ -86,6 +87,13 @@ type InterviewReportPayload struct {
 type DiagnosisQualityPayload struct {
 	UserID    uint   `json:"user_id"`
 	SessionID string `json:"session_id"`
+}
+
+// MatchingRecalcPayload は再マッチングジョブのペイロード。ID だけを持ち、スコアは worker が DB から読む。
+type MatchingRecalcPayload struct {
+	UserID         uint   `json:"user_id"`
+	OrganizationID uint   `json:"organization_id"`
+	SessionID      string `json:"session_id"`
 }
 
 func (c *Client) enqueue(taskType, queueName string, payload any, maxRetry int, timeout time.Duration, extra ...asynq.Option) error {
@@ -210,6 +218,24 @@ func (c *Client) dropFinishedTask(queueName, taskID string) (bool, error) {
 
 func (c *Client) EnqueueDiagnosisQuality(userID uint, sessionID string) error {
 	return c.enqueue(TaskDiagnosisQuality, QueueDefault, DiagnosisQualityPayload{UserID: userID, SessionID: sessionID}, 3, 5*time.Minute)
+}
+
+// matchingRecalcDedupWindow は同じ (user, org, session) の再マッチングを束ねる期間。
+// worker は実行時点の最新スコアを読むので、待機中の同一ジョブがあれば後続は不要。
+// ponytail: 実行中に入った再要求は重複排除の窓内なら捨てられる。窓を過ぎれば次の要求が拾う。
+const matchingRecalcDedupWindow = 2 * time.Minute
+
+// EnqueueMatchingRecalc は面接レポート・履歴書レビュー後の再マッチングを永続化する（SOCAIAGENT-824）。
+// 再計算は DB の最新スコアから作り直す冪等処理なので、リトライや二重実行で壊れない。
+func (c *Client) EnqueueMatchingRecalc(userID, orgID uint, sessionID string) error {
+	err := c.enqueue(TaskMatchingRecalc, QueueDefault,
+		MatchingRecalcPayload{UserID: userID, OrganizationID: orgID, SessionID: sessionID},
+		5, 5*time.Minute, asynq.Unique(matchingRecalcDedupWindow))
+	if errors.Is(err, asynq.ErrDuplicateTask) {
+		// 同じジョブが控えている＝望む状態。エラーにすると呼び出し側が二重に直接実行してしまう。
+		return nil
+	}
+	return err
 }
 
 // RedisOptFromClient は go-redis Client から asynq の RedisConnOpt を作る。

@@ -31,6 +31,18 @@ type DiagnosisQualityRunner interface {
 	RunDiagnosisQuality(ctx context.Context, userID uint, sessionID string) error
 }
 
+// MatchingRecalculator は再マッチング面。費用の配賦先・予算判定の context は実装側が作る。
+type MatchingRecalculator interface {
+	RecalculateMatching(ctx context.Context, userID, orgID uint, sessionID string) error
+}
+
+// MatchingRecalculatorFunc は関数を MatchingRecalculator として使うための型。
+type MatchingRecalculatorFunc func(ctx context.Context, userID, orgID uint, sessionID string) error
+
+func (f MatchingRecalculatorFunc) RecalculateMatching(ctx context.Context, userID, orgID uint, sessionID string) error {
+	return f(ctx, userID, orgID, sessionID)
+}
+
 // Server は asynq ワーカーを起動する（#617）。
 type Server struct {
 	server *asynq.Server
@@ -66,6 +78,14 @@ func (s *Server) RegisterHandlers(email EmailSender, interview InterviewReportGe
 	s.mux.HandleFunc(TaskEmailPasswordReset, handleEmailPasswordReset(email))
 	s.mux.HandleFunc(TaskInterviewReport, handleInterviewReport(interview))
 	s.mux.HandleFunc(TaskDiagnosisQuality, handleDiagnosisQuality(diagnosis))
+}
+
+// RegisterMatchingHandler は再マッチングのハンドラを登録する。Start より前に呼ぶこと。
+func (s *Server) RegisterMatchingHandler(m MatchingRecalculator) {
+	if s == nil {
+		return
+	}
+	s.mux.HandleFunc(TaskMatchingRecalc, handleMatchingRecalc(m))
 }
 
 // Start はブロッキングせずにワーカーを開始する。
@@ -158,5 +178,20 @@ func handleDiagnosisQuality(diagnosis DiagnosisQualityRunner) asynq.HandlerFunc 
 			return fmt.Errorf("diagnosis quality runner is nil")
 		}
 		return diagnosis.RunDiagnosisQuality(ctx, p.UserID, p.SessionID)
+	}
+}
+
+// handleMatchingRecalc はエラーを返せば asynq がリトライし、使い切ると archived（DLQ）に残る。
+func handleMatchingRecalc(m MatchingRecalculator) asynq.HandlerFunc {
+	return func(ctx context.Context, t *asynq.Task) error {
+		var p MatchingRecalcPayload
+		if err := json.Unmarshal(t.Payload(), &p); err != nil {
+			// 壊れたペイロードは何度やっても直らないのでリトライしない。
+			return fmt.Errorf("decode payload: %v: %w", err, asynq.SkipRetry)
+		}
+		if m == nil {
+			return fmt.Errorf("matching recalculator is nil")
+		}
+		return m.RecalculateMatching(ctx, p.UserID, p.OrganizationID, p.SessionID)
 	}
 }

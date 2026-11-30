@@ -77,6 +77,7 @@ import (
 	"Backend/internal/services/training/scorerexport"
 	"Backend/internal/services/userpreference"
 	"Backend/internal/services/videoretention"
+	"Backend/internal/usagectx"
 	"context"
 	"log"
 	"log/slog"
@@ -404,6 +405,13 @@ func main() {
 	if rdb != nil {
 		queueServer = queue.NewServer(rdb)
 		queueServer.RegisterHandlers(emailService, interviewService, diagnosisQualityService)
+		// 再マッチング（SOCAIAGENT-824）。直接実行と同じく、費用の配賦先と予算判定を載せた context で呼ぶ。
+		queueServer.RegisterMatchingHandler(queue.MatchingRecalculatorFunc(
+			func(ctx context.Context, userID, orgID uint, sessionID string) error {
+				ctx = usagectx.WithActor(ctx, userID, orgID)
+				ctx = costs.WithUserAIBudgetCheck(ctx, aiBudgetService, userID)
+				return matchingService.CalculateMatching(ctx, userID, sessionID)
+			}))
 		if err := queueServer.Start(); err != nil {
 			log.Printf("[queue] failed to start worker: %v", err)
 		}
@@ -426,6 +434,9 @@ func main() {
 	})
 	resumeService.SetCrossFeatureService(crossFeatureService)
 	resumeService.SetMatchingRunner(matchingService)
+	if jobEnqueuer != nil {
+		resumeService.SetJobEnqueuer(jobEnqueuer)
+	}
 	resumeService.SetAIBudget(aiBudgetService)
 
 	// コントローラー層の初期化

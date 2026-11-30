@@ -568,11 +568,7 @@ func (s *InterviewService) applyReportScores(session *models.InterviewSession, r
 		s.releaseScoresClaim(sessionID)
 	} else if s.matchingRunner != nil && !repositories.IsInterviewSnapshotSession(targetSession) {
 		userID, sessionID := session.UserID, targetSession
-		safego.Go(func() {
-			if err := s.matchingRunner.CalculateMatching(s.rematchContext(userID, session.OrganizationID), userID, sessionID); err != nil {
-				log.Printf("[CrossFeature] rematch after interview failed user=%d session=%s: %v\n", userID, sessionID, err)
-			}
-		})
+		s.requestRematch(userID, session.OrganizationID, sessionID)
 	}
 	return nil
 }
