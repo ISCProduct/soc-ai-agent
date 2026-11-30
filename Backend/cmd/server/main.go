@@ -32,6 +32,7 @@ import (
 	"Backend/internal/ragclient"
 	"Backend/internal/repositories"
 	"Backend/internal/routes"
+	"Backend/internal/safego"
 	"Backend/internal/scraper"
 	abilitysvc "Backend/internal/services/ability"
 	"Backend/internal/services/admin"
@@ -570,7 +571,11 @@ func main() {
 	// Googleカレンダー連携
 	googleTokenRepo := repositories.NewUserGoogleTokenRepository(db)
 	calendarSyncService := schedule.NewCalendarSyncService(googleTokenRepo, scheduleRepo, oauthConfig)
+	// 同期の送信待ちは DB に残し、保存直後と定期処理の両方から送る（SOCAIAGENT-830）。
+	calendarSyncService.SetOutbox(repositories.NewCalendarSyncJobRepository(db), scheduleRepo)
 	scheduleService.SetCalendarSyncService(calendarSyncService)
+	// 取りこぼし（保存直後の送信の失敗・デプロイや OOM でのプロセス停止）を拾い直す。
+	safego.Every(30*time.Second, false, calendarSyncService.RunPending)
 	googleCalendarController := schedulecontrollers.NewGoogleCalendarController(calendarSyncService)
 	scheduleController := schedulecontrollers.NewScheduleController(scheduleService)
 	esReviewController := escontrollers.NewESReviewController(aiClient)
