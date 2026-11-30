@@ -51,7 +51,7 @@ return 0
 // 面接開始（/start）で枠を取り、終了（/finish）で返す。返し忘れても ttl で枠は空く。
 // Redis が使えないときは、止めずにタスク内メモリのゲートで同じ上限を判定し続ける（レート制限 SOCAIAGENT-822 と同じ方針）。
 // 複数タスクだと上限は台数倍に緩むが無制限にはならない。復旧後は Redis に戻る。
-// メモリで取った枠（mem に残る）の Release はメモリ側だけで行い、Redis 側を誤って減らさない。
+// メモリで取った枠（mem に残る）の Release はメモリ側だけで行い、Redis 側を誤って減らさない（復旧後に Redis で取り直した枠は Acquire がメモリ枠を捨てる）。
 // 学校の上限（orgLimit）は 1 校が全体枠を食い尽くさないためのもの。0 以下は学校単位では制限しない（現在数は数える）。
 // Redis が無い構成ではタスクごとのメモリで数える（複数タスクだと上限は台数倍になる）。
 type CapacityGate struct {
@@ -68,6 +68,9 @@ type CapacityGate struct {
 
 // warnInterval は Redis 失敗の警告ログを出す最短間隔。
 const warnInterval = time.Minute
+
+// redisOpTimeout は面接開始・終了で Redis に待つ最大時間（超えたらメモリ判定 / ttl 解放）。
+const redisOpTimeout = 500 * time.Millisecond
 
 type memSlot struct {
 	exp time.Time
@@ -109,12 +112,20 @@ func (g *CapacityGate) Acquire(ctx context.Context, sessionID, orgID uint) error
 		keys = append(keys, orgKey(orgID))
 	}
 	now := g.now()
-	code, err := acquireScript.Run(ctx, g.rdb, keys,
+	// Redis が応答しないとき面接開始が数秒止まらないよう、Redis への問い合わせは短く切ってメモリへ落とす。
+	rctx, cancel := context.WithTimeout(ctx, redisOpTimeout)
+	defer cancel()
+	code, err := acquireScript.Run(rctx, g.rdb, keys,
 		now.UnixMilli(), now.Add(g.ttl).UnixMilli(), sessionID, g.limit, g.orgLimit).Int64()
 	if err != nil {
 		g.warnThrottled("acquire", err)
 		return g.acquireMem(sessionID, orgID)
 	}
+	// Redis で取れた（または満員と判定できた）なら、停止中にメモリへ入れた同じ枠は捨てる。残すと二重に数え、
+	// Release 時に Redis 側が取り残される。
+	g.mu.Lock()
+	delete(g.mem, sessionID)
+	g.mu.Unlock()
 	return capacityResult(code)
 }
 
@@ -178,7 +189,8 @@ func (g *CapacityGate) Release(ctx context.Context, sessionID, orgID uint) {
 	if g == nil {
 		return
 	}
-	// メモリで取った枠はメモリ側だけで返す（Redis には入っていない）
+	// メモリで取った枠はメモリ側だけで返す（Redis には入っていない。復旧後に同じ session が Redis で取り直したら
+	// Acquire がメモリ枠を捨てるので、ここへ来るのは Redis に入っていない枠だけ）
 	g.mu.Lock()
 	_, inMem := g.mem[sessionID]
 	delete(g.mem, sessionID)
@@ -186,6 +198,8 @@ func (g *CapacityGate) Release(ctx context.Context, sessionID, orgID uint) {
 	if inMem || g.rdb == nil {
 		return
 	}
+	ctx, cancel := context.WithTimeout(ctx, redisOpTimeout)
+	defer cancel()
 	pipe := g.rdb.Pipeline()
 	pipe.ZRem(ctx, capacityKey, sessionID)
 	if orgID != 0 {

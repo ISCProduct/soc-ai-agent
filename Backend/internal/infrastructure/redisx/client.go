@@ -17,7 +17,7 @@ func NewFromEnv() *redis.Client {
 		log.Printf("[redis] REDIS_URL 未設定のためインメモリフォールバックを使用します")
 		return nil
 	}
-	opt, err := redis.ParseURL(url)
+	opt, err := ParseOptions(url)
 	if err != nil {
 		log.Printf("[redis] REDIS_URL のパースに失敗したためインメモリフォールバック: %v", err)
 		return nil
@@ -32,6 +32,18 @@ func NewFromEnv() *redis.Client {
 	}
 	log.Printf("[redis] connected (%s)", redactRedisURL(url))
 	return client
+}
+
+// ParseOptions は REDIS_URL 形式の文字列から go-redis のオプションを作る。
+// ContextTimeoutEnabled を有効にして、呼び出し側の ctx 期限（レート制限の 500ms 等）を実際に効かせる。
+// 無効のままだと Redis が応答しない（停止・ハング）とき ReadTimeout+再試行で1回5秒ほど塞がり、フォールバックが遅れる。
+func ParseOptions(url string) (*redis.Options, error) {
+	opt, err := redis.ParseURL(url)
+	if err != nil {
+		return nil, err
+	}
+	opt.ContextTimeoutEnabled = true
+	return opt, nil
 }
 
 func redactRedisURL(url string) string {
