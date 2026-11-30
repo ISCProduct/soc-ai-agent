@@ -651,7 +651,7 @@ func mergeCompanyInfoGaps(base, ai *CompanyInfoResult) {
 	if base.FoundedYear == 0 {
 		base.FoundedYear = ai.FoundedYear
 	}
-	if ai.EmployeeCount > 0 && !hasConflict(DetectConflicts(base, ai), FieldEmployeeCount) { // 公的値と食い違うときは上書きしない(#826)
+	if ai.EmployeeCount > 0 && base.EmployeeCount == 0 { // 公的値がある従業員数は basis が違っても上書きしない(#826/#825)
 		base.EmployeeCount = ai.EmployeeCount
 		base.EmployeeCountBasis = firstNonEmpty(models.NormalizeEmployeeCountBasis(ai.EmployeeCountBasis), models.EmployeeCountBasisConsolidated)
 	} else if base.EmployeeCount > 0 && base.EmployeeCountBasis == "" {

@@ -27,23 +27,25 @@ type Conflict struct {
 	Official  float64
 	AI        float64
 	DiffRatio float64 // |AI-Official| / Official
+	// 従業員数のみ。連結/単体の定義(正規化後。不明は空のまま、連結と決め打ちしない)。
+	OfficialBasis, AIBasis string
 }
 
 // DetectConflicts は、取得済みの公的値(official)と AI 値(ai)を比べて食い違いを返す。
 // 追加の検索・LLM 呼び出しはしない。どちらかが 0(未取得)のフィールドは比べない。
-// 従業員数は連結/単体が違うと別の数字なので、定義が揃うときだけ比べる(AI が定義を
-// 返さないときは mergeCompanyInfoGaps と同じく連結として扱う)。
+// 従業員数は連結/単体が違っても比べる(定義が違う=食い違いの原因として basis をログに残す)。
+// 採用値は常に公的値で、AI 値で上書きしない(SOCAIAGENT-825 と同じ規則)。
 func DetectConflicts(official, ai *CompanyInfoResult) []Conflict {
 	if official == nil || ai == nil {
 		return nil
 	}
 	var out []Conflict
-	if official.EmployeeCount > 0 && ai.EmployeeCount > 0 &&
-		firstNonEmpty(models.NormalizeEmployeeCountBasis(official.EmployeeCountBasis), models.EmployeeCountBasisStandalone) ==
-			firstNonEmpty(models.NormalizeEmployeeCountBasis(ai.EmployeeCountBasis), models.EmployeeCountBasisConsolidated) {
+	if official.EmployeeCount > 0 && ai.EmployeeCount > 0 {
 		o, a := float64(official.EmployeeCount), float64(ai.EmployeeCount)
 		if r := math.Abs(a-o) / o; r > EmployeeCountTolerance {
-			out = append(out, Conflict{Field: FieldEmployeeCount, Official: o, AI: a, DiffRatio: r})
+			out = append(out, Conflict{Field: FieldEmployeeCount, Official: o, AI: a, DiffRatio: r,
+				OfficialBasis: models.NormalizeEmployeeCountBasis(official.EmployeeCountBasis),
+				AIBasis:       models.NormalizeEmployeeCountBasis(ai.EmployeeCountBasis)})
 		}
 	}
 	if official.FoundedYear > 0 && ai.FoundedYear > 0 {
@@ -54,20 +56,12 @@ func DetectConflicts(official, ai *CompanyInfoResult) []Conflict {
 	return out
 }
 
-func hasConflict(cs []Conflict, field string) bool {
-	for _, c := range cs {
-		if c.Field == field {
-			return true
-		}
-	}
-	return false
-}
-
 // logConflicts は食い違いを構造化ログに出す。採用値は常に公的値。
 func logConflicts(companyID uint, cs []Conflict) {
 	for _, c := range cs {
 		slog.Warn("公的値とAI値が食い違いました。公的値を採用します",
 			"company_id", companyID, "field", c.Field,
-			"official", c.Official, "ai", c.AI, "diff_ratio", c.DiffRatio)
+			"official", c.Official, "ai", c.AI, "diff_ratio", c.DiffRatio,
+			"official_basis", c.OfficialBasis, "ai_basis", c.AIBasis)
 	}
 }

@@ -128,10 +128,10 @@ func TestMergeCompanyInfoGaps(t *testing.T) {
 			},
 		},
 		{
-			name: "AIの連結がgBiz単体を上書き",
+			name: "AIの連結はgBiz単体を上書きしない(SOCAIAGENT-825)",
 			base: &CompanyInfoResult{EmployeeCount: 21934, EmployeeCountBasis: "standalone"},
 			ai:   &CompanyInfoResult{EmployeeCount: 101800, EmployeeCountBasis: "consolidated"},
-			want: &CompanyInfoResult{EmployeeCount: 101800, EmployeeCountBasis: "consolidated"},
+			want: &CompanyInfoResult{EmployeeCount: 21934, EmployeeCountBasis: "standalone"},
 		},
 	}
 	for _, tt := range tests {
