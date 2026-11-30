@@ -66,3 +66,23 @@ cp /tmp/company-before-20261101.json ~/soc-ai-agent-backups/
 - staging・本番での実行は未実施。本番に適用する前に、まず dry-run の出力で対象企業と「残す値」を確認する。
 - gBizINFO と LLM 出力の突き合わせ(従業員数の食い違い検出)は含まない。
 - 全角半角の正規化(NFKC)はしていない。全角の「ＩＴ」などは「要判断」に出る。
+
+## フィールド別の取得元と優先順位 (SOCAIAGENT-825)
+
+公的 API で埋まる項目を AI 検索で上書きしないため、フィールドごとに許可する取得元を決めている。
+コード上の定義は `Backend/internal/companyfetch/field_sources.go` の `fieldSourcePolicy` 1か所。課金企業かどうかで優先順位は変えない。
+
+| フィールド | 許可ソース（左ほど優先） | AI の扱い |
+|---|---|---|
+| 法人番号 `corporate_number` | 法人番号API / gBizINFO | 不可 |
+| 所在地 `location` | 法人番号API / gBizINFO | 不可（空でも入れない） |
+| 従業員数 `employee_count` | gBizINFO > EDINET > 公式サイト > AI | 空のときだけ推定として入る |
+| 設立年 `founded_year` | gBizINFO > EDINET > 公式サイト > AI | 同上 |
+| 公式サイトURL `website_url` | gBizINFO > 公式サイト > AI | 同上 |
+| 概要・業種・主要事業 | gBizINFO > EDINET > 公式サイト > AI | 同上 |
+| 社風・働き方・技術・福利厚生 | 公式サイト > AI | 同上 |
+
+- 取得結果のマージは「空欄だけ埋める」。既にある値は AI で上書きしない。保存時と gBiz 再同期も同じ表で守る。
+- gBiz 再同期は、AI が推定で入れた値（`field_sources` が `ai`）を公式値に置き換える。取得元が記録されていない既存値は上書きしない。
+- 取得元は `companies.field_sources`（JSON）に `{"フィールド名": "gbizinfo|houjin_bangou|edinet|website|ai"}` で持つ。`ai` は推定、キーが無い項目は取得元不明。
+- web_search の呼び出し回数は変えない。

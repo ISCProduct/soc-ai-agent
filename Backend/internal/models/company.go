@@ -50,6 +50,9 @@ type Company struct {
 	LastModelUsed       string     `gorm:"type:varchar(64)" json:"last_model_used,omitempty"`
 	LastFetchConfidence string     `gorm:"type:varchar(16)" json:"last_fetch_confidence,omitempty"` // high|medium|low
 	InfoPromptVersion   string     `gorm:"type:varchar(64);not null;default:''" json:"info_prompt_version,omitempty"`
+	// フィールド→取得元(gbizinfo|houjin_bangou|edinet|website|ai)。ai は公式値が無い項目への推定(SOCAIAGENT-825)。
+	// 許可ソースと優先順位は companyfetch.fieldSourcePolicy。値が無いキーは取得元不明。
+	FieldSources map[string]string `gorm:"type:json;serializer:json" json:"field_sources,omitempty"`
 
 	// 企業の特徴・文化
 	Culture        string `gorm:"type:text" json:"culture"`            // 企業文化の説明

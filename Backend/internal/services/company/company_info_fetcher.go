@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"strings"
 	"sync"
@@ -43,6 +44,8 @@ type CompanyInfoResult struct {
 	FromCache      bool   `json:"from_cache,omitempty"`
 	BudgetExceeded bool   `json:"budget_exceeded,omitempty"`
 	SkipReason     string `json:"skip_reason,omitempty"` // ttl | budget
+	// FieldSources はフィールド→取得元（companies.field_sources）。ai は推定。表は companyfetch.fieldSourcePolicy。
+	FieldSources map[string]string `json:"field_sources,omitempty"`
 }
 
 // CompanyInfoFetcher は gBizINFO を足がかりにしつつ、不足分は AI（安価 Search→Parse）で充足する。
@@ -507,7 +510,7 @@ func (f *CompanyInfoFetcher) enrichGapsWithAI(ctx context.Context, companyName, 
 	// #1124 でコストを触るときはここを見ること。
 	if websiteExtractEnabled() {
 		if site, siteErr := f.acquireFromWebsite(ctx, companyName, siteURL); siteErr == nil {
-			mergeCompanyInfoGaps(base, site)
+			mergeCompanyInfoFrom(base, site, companyfetch.FieldSrcSite)
 			if !companyInfoHasGaps(base) {
 				base.Source = companyfetch.SourceGBiz + "+" + companyfetch.SourceScrape
 				base.Confidence = companyfetch.ConfidenceMedium
@@ -631,45 +634,88 @@ func (f *CompanyInfoFetcher) acquireViaAISearch(ctx context.Context, companyName
 	return result, nil
 }
 
+// mergeCompanyInfoGaps は AI(web_search)の結果で base の空欄だけを埋める。
 func mergeCompanyInfoGaps(base, ai *CompanyInfoResult) {
-	if ai.PromptVersion != "" {
-		base.PromptVersion = ai.PromptVersion
+	mergeCompanyInfoFrom(base, ai, companyfetch.FieldSrcAI)
+}
+
+// mergeCompanyInfoFrom は src を取得元として base の空欄だけを埋め、埋めた項目を FieldSources に記録する。
+// 既に値がある項目は上書きしない（公式値を落とさない）。フィールドごとに src が許可されているかは
+// companyfetch の表で決まり、所在地など AI 不可の項目は空でも入れない（SOCAIAGENT-825）。
+func mergeCompanyInfoFrom(base, in *CompanyInfoResult, src string) {
+	if in.PromptVersion != "" {
+		base.PromptVersion = in.PromptVersion
 	}
-	if base.Description == "" {
-		base.Description = ai.Description
+	take := func(field string, baseEmpty, inHas bool) bool {
+		if !baseEmpty || !inHas || !companyfetch.FieldSourceAllowed(field, src) {
+			return false
+		}
+		base.setFieldSource(field, src)
+		return true
 	}
-	if base.Industry == "" {
-		base.Industry = ai.Industry
+	if take(companyfetch.FieldDescription, base.Description == "", in.Description != "") {
+		base.Description = in.Description
 	}
-	if base.Location == "" {
-		base.Location = ai.Location
+	if take(companyfetch.FieldIndustry, base.Industry == "", in.Industry != "") {
+		base.Industry = in.Industry
 	}
-	if base.WebsiteURL == "" {
-		base.WebsiteURL = ai.WebsiteURL
+	if take(companyfetch.FieldLocation, base.Location == "", in.Location != "") {
+		base.Location = in.Location
 	}
-	if base.FoundedYear == 0 {
-		base.FoundedYear = ai.FoundedYear
+	if take(companyfetch.FieldWebsiteURL, base.WebsiteURL == "", in.WebsiteURL != "") {
+		base.WebsiteURL = in.WebsiteURL
 	}
-	if ai.EmployeeCount > 0 {
-		base.EmployeeCount = ai.EmployeeCount
-		base.EmployeeCountBasis = firstNonEmpty(models.NormalizeEmployeeCountBasis(ai.EmployeeCountBasis), models.EmployeeCountBasisConsolidated)
+	if take(companyfetch.FieldFoundedYear, base.FoundedYear == 0, in.FoundedYear != 0) {
+		base.FoundedYear = in.FoundedYear
+	}
+	if take(companyfetch.FieldEmployeeCount, base.EmployeeCount == 0, in.EmployeeCount > 0) {
+		base.EmployeeCount = in.EmployeeCount
+		base.EmployeeCountBasis = firstNonEmpty(models.NormalizeEmployeeCountBasis(in.EmployeeCountBasis), models.EmployeeCountBasisConsolidated)
 	} else if base.EmployeeCount > 0 && base.EmployeeCountBasis == "" {
 		base.EmployeeCountBasis = models.EmployeeCountBasisStandalone
 	}
-	if base.MainBusiness == "" {
-		base.MainBusiness = ai.MainBusiness
+	if take(companyfetch.FieldMainBusiness, base.MainBusiness == "", in.MainBusiness != "") {
+		base.MainBusiness = in.MainBusiness
 	}
-	if base.Culture == "" {
-		base.Culture = ai.Culture
+	if take(companyfetch.FieldCulture, base.Culture == "", in.Culture != "") {
+		base.Culture = in.Culture
 	}
-	if base.WorkStyle == "" {
-		base.WorkStyle = ai.WorkStyle
+	if take(companyfetch.FieldWorkStyle, base.WorkStyle == "", in.WorkStyle != "") {
+		base.WorkStyle = in.WorkStyle
 	}
-	if base.TechStack == "" {
-		base.TechStack = ai.TechStack
+	if take(companyfetch.FieldTechStack, base.TechStack == "", in.TechStack != "") {
+		base.TechStack = in.TechStack
 	}
-	if base.WelfareDetails == "" {
-		base.WelfareDetails = ai.WelfareDetails
+	if take(companyfetch.FieldWelfareDetails, base.WelfareDetails == "", in.WelfareDetails != "") {
+		base.WelfareDetails = in.WelfareDetails
+	}
+}
+
+func (r *CompanyInfoResult) setFieldSource(field, src string) {
+	if r.FieldSources == nil {
+		r.FieldSources = map[string]string{}
+	}
+	r.FieldSources[field] = src
+}
+
+// markFieldSources は値のある項目すべての取得元を src として記録する（取得結果をそのまま保存する経路用）。
+func (r *CompanyInfoResult) markFieldSources(src string) {
+	for field, has := range map[string]bool{
+		companyfetch.FieldDescription:    r.Description != "",
+		companyfetch.FieldIndustry:       r.Industry != "",
+		companyfetch.FieldLocation:       r.Location != "",
+		companyfetch.FieldWebsiteURL:     r.WebsiteURL != "",
+		companyfetch.FieldFoundedYear:    r.FoundedYear > 0,
+		companyfetch.FieldEmployeeCount:  r.EmployeeCount > 0,
+		companyfetch.FieldMainBusiness:   r.MainBusiness != "",
+		companyfetch.FieldCulture:        r.Culture != "",
+		companyfetch.FieldWorkStyle:      r.WorkStyle != "",
+		companyfetch.FieldTechStack:      r.TechStack != "",
+		companyfetch.FieldWelfareDetails: r.WelfareDetails != "",
+	} {
+		if has {
+			r.setFieldSource(field, src)
+		}
 	}
 }
 
@@ -785,6 +831,7 @@ func companyInfoFromModel(company *models.Company) *CompanyInfoResult {
 		ModelUsed:          company.LastModelUsed,
 		Confidence:         company.LastFetchConfidence,
 		PromptVersion:      company.InfoPromptVersion,
+		FieldSources:       maps.Clone(company.FieldSources),
 	}
 }
 
@@ -799,42 +846,37 @@ func markInfoCacheSkip(r *CompanyInfoResult, reason string, budgetExceeded bool)
 }
 
 func applyCompanyInfoResult(company *models.Company, result *CompanyInfoResult) {
-	if result.Description != "" {
-		company.Description = result.Description
+	// 取得元の表に照らして書いてよい項目だけ書く。公式値(gBiz 等)を AI の結果で上書きしない（SOCAIAGENT-825）。
+	set := func(field string, has bool, apply func()) bool {
+		src := result.FieldSources[field]
+		if !has || !companyfetch.FieldSourceMayReplace(field, company.FieldSources[field], src) {
+			return false
+		}
+		apply()
+		if src != "" {
+			if company.FieldSources == nil {
+				company.FieldSources = map[string]string{}
+			}
+			company.FieldSources[field] = src
+		}
+		return true
 	}
-	if result.Industry != "" {
-		company.Industry = result.Industry
-	}
-	if result.Location != "" {
-		company.Location = result.Location
-	}
-	if result.WebsiteURL != "" {
-		company.WebsiteURL = result.WebsiteURL
-	}
-	if result.FoundedYear > 0 {
-		company.FoundedYear = result.FoundedYear
-	}
-	if result.EmployeeCount > 0 {
+	set(companyfetch.FieldDescription, result.Description != "", func() { company.Description = result.Description })
+	set(companyfetch.FieldIndustry, result.Industry != "", func() { company.Industry = result.Industry })
+	set(companyfetch.FieldLocation, result.Location != "", func() { company.Location = result.Location })
+	set(companyfetch.FieldWebsiteURL, result.WebsiteURL != "", func() { company.WebsiteURL = result.WebsiteURL })
+	set(companyfetch.FieldFoundedYear, result.FoundedYear > 0, func() { company.FoundedYear = result.FoundedYear })
+	set(companyfetch.FieldEmployeeCount, result.EmployeeCount > 0, func() {
 		company.EmployeeCount = result.EmployeeCount
 		if basis := models.NormalizeEmployeeCountBasis(result.EmployeeCountBasis); basis != "" {
 			company.EmployeeCountBasis = basis
 		}
-	}
-	if result.MainBusiness != "" {
-		company.MainBusiness = result.MainBusiness
-	}
-	if result.Culture != "" {
-		company.Culture = result.Culture
-	}
-	if result.WorkStyle != "" {
-		company.WorkStyle = result.WorkStyle
-	}
-	if result.TechStack != "" {
-		company.TechStack = result.TechStack
-	}
-	if result.WelfareDetails != "" {
-		company.WelfareDetails = result.WelfareDetails
-	}
+	})
+	set(companyfetch.FieldMainBusiness, result.MainBusiness != "", func() { company.MainBusiness = result.MainBusiness })
+	set(companyfetch.FieldCulture, result.Culture != "", func() { company.Culture = result.Culture })
+	set(companyfetch.FieldWorkStyle, result.WorkStyle != "", func() { company.WorkStyle = result.WorkStyle })
+	set(companyfetch.FieldTechStack, result.TechStack != "", func() { company.TechStack = result.TechStack })
+	set(companyfetch.FieldWelfareDetails, result.WelfareDetails != "", func() { company.WelfareDetails = result.WelfareDetails })
 	// AI が本文を作ったときだけ版を更新する。gBiz だけの再取得では前回 AI が作った本文が
 	// 残るので、last_model_used が変わっても、残っている本文の版を消さない。
 	if result.PromptVersion != "" {
