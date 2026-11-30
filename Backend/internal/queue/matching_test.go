@@ -44,7 +44,7 @@ func TestEnqueueMatchingRecalcPayloadAndDedup(t *testing.T) {
 
 	inspector := asynq.NewInspector(queue.RedisOptFromClient(rdb))
 	defer inspector.Close()
-	tasks, err := inspector.ListPendingTasks(queue.QueueDefault)
+	tasks, err := inspector.ListScheduledTasks(queue.QueueDefault)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,6 +97,11 @@ func TestMatchingRecalcHandler(t *testing.T) {
 	if err := client.EnqueueMatchingRecalc(7, 3, "chat-1"); err != nil {
 		t.Fatal(err)
 	}
+	insp := asynq.NewInspector(queue.RedisOptFromClient(rdb))
+	defer insp.Close()
+	if err := insp.RunTask(queue.QueueDefault, queue.MatchingRecalcTaskID(7, 3, "chat-1", 0)); err != nil {
+		t.Fatal(err)
+	}
 	deadline := time.Now().Add(5 * time.Second)
 	for calls.Load() == 0 && time.Now().Before(deadline) {
 		time.Sleep(50 * time.Millisecond)
@@ -135,4 +140,62 @@ func TestHandleMatchingRecalcErrors(t *testing.T) {
 			}
 		})
 	}
+}
+
+// 実行中（スコアを読み終えた後）に来た更新は捨てず、後続ジョブとして必ず残る。
+func TestEnqueueMatchingRecalcWhileActiveKeepsFollowUp(t *testing.T) {
+	rdb := newMiniRedis(t)
+	client := queue.NewClient(rdb)
+	defer client.Close()
+	inspector := asynq.NewInspector(queue.RedisOptFromClient(rdb))
+	defer inspector.Close()
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var calls atomic.Int32
+	srv := queue.NewServer(rdb)
+	srv.RegisterMatchingHandler(queue.MatchingRecalculatorFunc(
+		func(context.Context, uint, uint, string) error {
+			if calls.Add(1) == 1 {
+				close(started)
+				<-release
+			}
+			return nil
+		}))
+	if err := srv.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Shutdown()
+
+	if err := client.EnqueueMatchingRecalc(7, 3, "chat-1"); err != nil {
+		t.Fatal(err)
+	}
+	// 待機中の重複は1件に束ねる。
+	if err := client.EnqueueMatchingRecalc(7, 3, "chat-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := inspector.RunTask(queue.QueueDefault, queue.MatchingRecalcTaskID(7, 3, "chat-1", 0)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("ジョブが実行中にならない")
+	}
+
+	// 実行中に新しい更新が来た。
+	if err := client.EnqueueMatchingRecalc(7, 3, "chat-1"); err != nil {
+		t.Fatalf("実行中の投入は成功し後続を残すはず: %v", err)
+	}
+	if err := client.EnqueueMatchingRecalc(7, 3, "chat-1"); err != nil {
+		t.Fatalf("後続が待機中なら束ねて成功: %v", err)
+	}
+	info, err := inspector.GetTaskInfo(queue.QueueDefault, queue.MatchingRecalcTaskID(7, 3, "chat-1", 1))
+	if err != nil {
+		t.Fatalf("後続ジョブが残っていない（取りこぼし）: %v", err)
+	}
+	if info.State != asynq.TaskStateScheduled {
+		t.Fatalf("state=%v", info.State)
+	}
+	close(release)
 }

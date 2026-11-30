@@ -220,22 +220,76 @@ func (c *Client) EnqueueDiagnosisQuality(userID uint, sessionID string) error {
 	return c.enqueue(TaskDiagnosisQuality, QueueDefault, DiagnosisQualityPayload{UserID: userID, SessionID: sessionID}, 3, 5*time.Minute)
 }
 
-// matchingRecalcDedupWindow は同じ (user, org, session) の再マッチングを束ねる期間。
-// worker は実行時点の最新スコアを読むので、待機中の同一ジョブがあれば後続は不要。
-// ponytail: 実行中に入った再要求は重複排除の窓内なら捨てられる。窓を過ぎれば次の要求が拾う。
-const matchingRecalcDedupWindow = 2 * time.Minute
+// matchingRecalcDelay は再マッチングの実行を遅らせる時間。この間（scheduled）に来た同一対象の
+// 要求は1件に束ねる。worker は実行時点の最新スコアを読むので、待機中の重複は捨てて安全。
+const matchingRecalcDelay = 10 * time.Second
+
+// MatchingRecalcTaskID は再マッチングジョブの ID。slot は 0=通常、1=実行中に来た要求の受け皿。
+func MatchingRecalcTaskID(userID, orgID uint, sessionID string, slot int) string {
+	id := fmt.Sprintf("matching-recalc-%d-%d-%s", userID, orgID, sessionID)
+	if slot > 0 {
+		id += "-next"
+	}
+	return id
+}
 
 // EnqueueMatchingRecalc は面接レポート・履歴書レビュー後の再マッチングを永続化する（SOCAIAGENT-824）。
 // 再計算は DB の最新スコアから作り直す冪等処理なので、リトライや二重実行で壊れない。
+//
+// asynq.Unique は使わない。Unique のロックは active 中も保持されるため、実行中（スコアを読み終えた後）に
+// 来た更新の投入が捨てられ、最新スコアが反映されない取りこぼしになる。
+// 代わりに TaskID で束ね、衝突時に既存ジョブの状態で分岐する。
+//   - pending/scheduled/retry/aggregating: これから最新を読むので捨てる（成功扱い）
+//   - completed/archived: 終わったものを消して入れ直す
+//   - active: 既に読み終えている可能性があるので、別 ID（-next）で必ず後続を残す
 func (c *Client) EnqueueMatchingRecalc(userID, orgID uint, sessionID string) error {
-	err := c.enqueue(TaskMatchingRecalc, QueueDefault,
-		MatchingRecalcPayload{UserID: userID, OrganizationID: orgID, SessionID: sessionID},
-		5, 5*time.Minute, asynq.Unique(matchingRecalcDedupWindow))
-	if errors.Is(err, asynq.ErrDuplicateTask) {
-		// 同じジョブが控えている＝望む状態。エラーにすると呼び出し側が二重に直接実行してしまう。
-		return nil
+	for slot := range 2 {
+		id := MatchingRecalcTaskID(userID, orgID, sessionID, slot)
+		done, err := c.enqueueMatchingRecalcSlot(userID, orgID, sessionID, id)
+		if err != nil || done {
+			return err
+		}
 	}
-	return err
+	// 通常枠も後続枠も実行中。極めて稀なので、呼び出し側のフォールバック（直接実行）に任せる。
+	return fmt.Errorf("matching recalc: all slots active user=%d session=%s", userID, sessionID)
+}
+
+// enqueueMatchingRecalcSlot は1つの ID 枠へ投入する。done=false は「その枠が実行中なので次の枠へ」。
+func (c *Client) enqueueMatchingRecalcSlot(userID, orgID uint, sessionID, id string) (done bool, err error) {
+	put := func() error {
+		return c.enqueue(TaskMatchingRecalc, QueueDefault,
+			MatchingRecalcPayload{UserID: userID, OrganizationID: orgID, SessionID: sessionID},
+			5, 5*time.Minute, asynq.TaskID(id), asynq.ProcessIn(matchingRecalcDelay))
+	}
+	err = put()
+	if !errors.Is(err, asynq.ErrTaskIDConflict) {
+		return err == nil, err
+	}
+	if c.inspector == nil {
+		return false, err
+	}
+	info, gerr := c.inspector.GetTaskInfo(QueueDefault, id)
+	switch {
+	case errors.Is(gerr, asynq.ErrTaskNotFound):
+		// 衝突判定との間に消えた。入れ直す。
+	case gerr != nil:
+		return false, gerr
+	case info.State == asynq.TaskStateActive:
+		return false, nil
+	case info.State == asynq.TaskStateArchived || info.State == asynq.TaskStateCompleted:
+		if derr := c.inspector.DeleteTask(QueueDefault, id); derr != nil && !errors.Is(derr, asynq.ErrTaskNotFound) {
+			return false, derr
+		}
+	default:
+		// pending/scheduled/retry/aggregating: 待機中。これから最新を読むので捨ててよい。
+		return true, nil
+	}
+	err = put()
+	if errors.Is(err, asynq.ErrTaskIDConflict) {
+		// 消した直後に別要求が入れ直した。待機中なら望む状態。
+		return true, nil
+	}
+	return err == nil, err
 }
 
 // RedisOptFromClient は go-redis Client から asynq の RedisConnOpt を作る。
