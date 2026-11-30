@@ -36,6 +36,7 @@ type InterviewService struct {
 	speech               *aifailover.Speech
 	budgetGuard          interviewBudgetGuard
 	realtimeUsageService *costs.RealtimeUsageService
+	capacityGate         *CapacityGate
 	crossFeature         *flywheel.CrossFeatureIntegrationService
 	matchingRunner       MatchingRunner
 	aiBudget             costs.AIBudgetStatusProvider
@@ -122,6 +123,9 @@ func NewInterviewService(
 		skipScoreThreshold:   skipScoreThresholdFromEnv(),
 	}
 }
+
+// SetCapacityGate は面接の全体同時数の制限を注入する（オプション。nil なら制限なし）。
+func (s *InterviewService) SetCapacityGate(g *CapacityGate) { s.capacityGate = g }
 
 // SetCompanyQuestionRepo 企業別質問リポジトリを注入する（オプション）
 func (s *InterviewService) SetCompanyQuestionRepo(r repository.InterviewCompanyQuestionRepository) {
