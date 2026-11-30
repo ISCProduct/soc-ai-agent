@@ -294,7 +294,9 @@ POST /api/interviews/:id/turn
 POST /api/interviews/:id/upload-video
 POST /api/interviews/:id/utterances
 GET /api/interviews/:id/videos
+POST /api/interviews/:id/videos/:video_id/complete
 GET /api/interviews/:id/videos/:video_id/url
+POST /api/interviews/:id/videos/uploads
 GET /api/interviews/axis-comparison
 GET /api/interviews/trend
 GET /api/notifications

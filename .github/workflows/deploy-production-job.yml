@@ -123,6 +123,7 @@ jobs:
               --build-arg NEXT_PUBLIC_BACKEND_URL=https://${{ vars.PROD_API_DOMAIN || 'api.shukatsu-ai.jp' }} \
               --build-arg NEXT_PUBLIC_SENTRY_DSN=${{ secrets.SENTRY_DSN_FRONTEND_PROD }} \
               --build-arg NEXT_PUBLIC_APP_ENV=production \
+              --build-arg NEXT_PUBLIC_VIDEO_UPLOAD_ORIGIN=${{ vars.PROD_VIDEO_UPLOAD_ORIGIN }} \
               --build-arg NEXT_PUBLIC_SENTRY_RELEASE=${{ github.sha }} \
               --build-arg NEXT_PUBLIC_LIVE2D_ENABLED=true \
               --cache-from type=registry,ref=$ECR_REGISTRY/soc-frontend:buildcache-production \
