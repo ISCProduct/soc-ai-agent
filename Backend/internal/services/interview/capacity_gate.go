@@ -83,6 +83,9 @@ type OrgActive struct {
 	Active         int64
 }
 
+// SlotTTLMinutes は分数を枠の TTL に変換する（cmd/server が time を直接 import しなくて済むように置く）。
+func SlotTTLMinutes(m int) time.Duration { return time.Duration(m) * time.Minute }
+
 func NewCapacityGate(rdb *redis.Client, limit int64, ttl time.Duration) *CapacityGate {
 	return &CapacityGate{rdb: rdb, limit: limit, ttl: ttl, now: time.Now, mem: map[uint]memSlot{}}
 }
