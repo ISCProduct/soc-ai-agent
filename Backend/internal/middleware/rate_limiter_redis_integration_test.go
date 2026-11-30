@@ -35,8 +35,22 @@ func realRedisClient(t *testing.T) *redis.Client {
 // newTaskLimiter は「1タスク分」の制限器（インメモリ元 + Redis 差し替え）を作る。
 func newTaskLimiter(t *testing.T, rdb *redis.Client, window time.Duration, max int) middleware.KeyRateLimiter {
 	t.Helper()
-	orig := middleware.LoginRateLimiter
-	t.Cleanup(func() { middleware.LoginRateLimiter = orig })
+	// UseRedisRateLimiters は全グローバル制限器を差し替えるので、全部を元に戻す（他テストへ漏らさない）。
+	origs := []*middleware.KeyRateLimiter{
+		&middleware.LoginRateLimiter, &middleware.PasswordResetRateLimiter, &middleware.VerificationResendRateLimiter,
+		&middleware.VerificationResendEmailRateLimiter, &middleware.GuestCreateRateLimiter, &middleware.RegistrationRequestRateLimiter,
+		&middleware.RegistrationRequestEmailRateLimiter, &middleware.GuestAIRateLimiter, &middleware.AuthenticatedAIRateLimiter,
+		&middleware.GuestAIGlobalRateLimiter, &middleware.CorrelationMapRateLimiter, &middleware.CompanyEntryRateLimiter,
+	}
+	saved := make([]middleware.KeyRateLimiter, len(origs))
+	for i, p := range origs {
+		saved[i] = *p
+	}
+	t.Cleanup(func() {
+		for i, p := range origs {
+			*p = saved[i]
+		}
+	})
 	middleware.LoginRateLimiter = middleware.NewRateLimiter(window, max)
 	middleware.UseRedisRateLimiters(rdb)
 	return middleware.LoginRateLimiter
