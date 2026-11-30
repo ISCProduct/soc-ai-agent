@@ -90,13 +90,14 @@ terraform plan -lock-timeout=60s            # 差分が出ないこと
 
 ### SOCAIAGENT-820 ElastiCache 切替（共有 Redis）
 
-1. plan で ElastiCache 一式の追加と backend タスク定義（`REDIS_URL` 変更・redis サイドカー削除）だけが差分であること。
-2. 先に `terraform apply -target=aws_elasticache_replication_group.redis`（他のリソースが依存するため先に作る）。
-3. 全体を apply（plan から差分 0 を確認）。続けて backend を再デプロイし、2 タスクとも新しいタスク定義で起動させる（利用の少ない時間帯）。
-4. backend 2 タスクのログで確認する。
-   - 期待: `[redis] connected (rediss://`
-   - 戻す条件: `インメモリフォールバック` / `ping 失敗`（フェイルオープンで動き続けるため見落としやすい）
-5. 失われるもの: 旧サイドカー上の未処理 asynq ジョブとレート制限カウンタ。面接レポートは `POST /api/interviews/:id/report/regenerate` で回復できる。
+切替・ロールバック・AUTH トークンのローテーションの詳細は [redis-jobs.md](./redis-jobs.md)（#2809 のマージ後）が正。ここには apply 側の要点だけ書く。
+
+- `REDIS_URL` は環境変数ではなく Secrets Manager の secret `soc-app/redis-url`（キー `redis_url`）から backend の `secrets`（valueFrom）で渡る。AUTH トークンは `random_password` で生成される。
+- plan の差分は、ElastiCache 一式・AUTH トークン・`soc-app/redis-url` secret の追加と、backend タスク定義（`REDIS_URL` を secrets へ移動・redis サイドカー削除）・実行ロールの secret 読み取り権限だけであること。
+- apply 順: まず `terraform apply -target=aws_secretsmanager_secret_version.redis_url`（依存で ElastiCache とトークンも作られる。数分〜十数分）→ 残りを全体 apply → backend を再デプロイ（利用の少ない時間帯）。
+- 確認: backend 2 タスクとも `[redis] connected (rediss://` が出ること。`インメモリフォールバック` / `ping 失敗` なら未接続（フェイルオープンで動き続けるため見落としやすい）。戻す場合は redis-jobs.md のロールバック。
+- トークンのローテーション（ROTATE → secret 更新 → backend 再デプロイ → SET で旧トークン失効）は redis-jobs.md の手順に従う。secret を更新しただけでは稼働中タスクに反映されない。
+- 失われるもの: 旧サイドカー上の未処理 asynq ジョブとレート制限カウンタ（再生成 API で回復可）。
 
 ### SOCAIAGENT-821 キャパ変更
 
@@ -116,7 +117,7 @@ terraform plan -lock-timeout=60s            # 差分が出ないこと
 3. `terraform plan` で、元に戻る差分だけであることを確認し、apply する。
 4. 事後確認（§4）を再度行う。
 
-課題別の戻し方: 820 は revert して apply すると `REDIS_URL=redis://localhost:6379/0` とサイドカーが戻り、ElastiCache は削除される。821 は変数を既定へ戻して apply する。
+課題別の戻し方: 820 は redis-jobs.md のロールバックに従う。821 は変数を既定へ戻して apply する。
 
 ## 7. AI（Claude）が実行するときの約束
 
