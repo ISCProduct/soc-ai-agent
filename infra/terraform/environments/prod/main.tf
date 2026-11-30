@@ -12,6 +12,8 @@ locals {
     # 法人番号API / gBizINFO(#1360)。AWS 側には既にあったがコードに無く、
     # apply すると実行ロールからこの2つの取得許可が外れ、次のタスク起動が失敗する状態だった。
     [aws_secretsmanager_secret.houjin_bangou.arn, aws_secretsmanager_secret.gbizinfo.arn],
+    # EDINET API(SOCAIAGENT-726)。値は AWS 側で人が入れる（secret_version は持たない）。
+    [aws_secretsmanager_secret.edinet.arn],
     var.openai_secret_arn != "" ? [var.openai_secret_arn] : [],
     var.additional_secret_arns
   ))
@@ -127,6 +129,10 @@ locals {
       {
         name      = "GBIZINFO_API_KEY"
         valueFrom = "${aws_secretsmanager_secret.gbizinfo.arn}:gbizinfo_api_key::"
+      },
+      {
+        name      = "EDINET_API_KEY"
+        valueFrom = "${aws_secretsmanager_secret.edinet.arn}:edinet_api_key::"
       }
     ]
   )
@@ -238,11 +244,6 @@ resource "aws_secretsmanager_secret_version" "admin" {
 #
 # 値は Terraform で管理しない(#1158 と同じ方針)。ここでは入れ物だけを持つ。
 # secret_version を作ると、既存の値を空文字で上書きしてしまう。
-import {
-  to = aws_secretsmanager_secret.houjin_bangou
-  id = "arn:aws:secretsmanager:ap-northeast-1:508897596159:secret:soc-app/houjin-bangou-5RpFkr"
-}
-
 resource "aws_secretsmanager_secret" "houjin_bangou" {
   name = "${var.project_name}/houjin-bangou"
   # AWS 側に入っている説明をそのまま持つ。書かないと import で消える。
@@ -250,14 +251,22 @@ resource "aws_secretsmanager_secret" "houjin_bangou" {
   tags        = local.tags
 }
 
-import {
-  to = aws_secretsmanager_secret.gbizinfo
-  id = "arn:aws:secretsmanager:ap-northeast-1:508897596159:secret:soc-app/gbizinfo-KojOzj"
-}
-
 resource "aws_secretsmanager_secret" "gbizinfo" {
   name        = "${var.project_name}/gbizinfo"
   description = "gBizINFO Web-API のアクセストークン"
+  tags        = local.tags
+}
+
+# EDINET API のキー(SOCAIAGENT-726)。2026-11-25 に AWS 側へ手で作成済みなので import する。
+# gbizinfo と同じく secret_version は作らない（作ると入っている値を上書きしてしまう）。
+import {
+  to = aws_secretsmanager_secret.edinet
+  id = "arn:aws:secretsmanager:ap-northeast-1:508897596159:secret:soc-app/edinet-HjqjrO"
+}
+
+resource "aws_secretsmanager_secret" "edinet" {
+  name        = "${var.project_name}/edinet"
+  description = "EDINET API のAPIキー"
   tags        = local.tags
 }
 
@@ -731,6 +740,10 @@ module "backend" {
     SENTRY_ENVIRONMENT = "production"
     # Cloud Map(Service Discovery)経由でrag-reviewタスクへ到達する
     RAG_REVIEW_URL = "http://rag-review.${aws_service_discovery_private_dns_namespace.internal.name}:9000"
+    # 企業研究AI（SOCAIAGENT-724/725）。材料の取り込みとチャットAPIを有効化。
+    COMPANY_RESEARCH_INGEST_ENABLED = "true"
+    COMPANY_RESEARCH_CHAT_ENABLED   = "true"
+    COMPANY_RESEARCH_ONDEMAND_FILL  = "true"
     }, {
     for stage, version in var.prompt_versions :
     "PROMPT_VERSION_${upper(stage)}" => version
