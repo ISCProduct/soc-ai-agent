@@ -216,5 +216,9 @@ func RedisOptFromClient(rdb *redis.Client) asynq.RedisClientOpt {
 		Username: rdb.Options().Username,
 		// rediss://（ElastiCache の転送中暗号化）のとき TLS を引き継ぐ。落とすと asynq だけ平文で接続して失敗する。
 		TLSConfig: rdb.Options().TLSConfig,
+		// Redis が無応答のとき、メール等の投入が既定（dial 5秒・read 3秒）で HTTP を塞がないよう短くする。
+		DialTimeout:  time.Second,
+		ReadTimeout:  2 * time.Second,
+		WriteTimeout: 2 * time.Second,
 	}
 }

@@ -287,3 +287,14 @@ func TestRedisOptFromClientKeepsPassword(t *testing.T) {
 		t.Fatalf("Addr = %q", got.Addr)
 	}
 }
+
+// Redis 無応答時に投入が長く塞がらないよう、asynq の接続タイムアウトを既定より短くしていること。
+func TestRedisOptFromClientShortTimeouts(t *testing.T) {
+	opt := queue.RedisOptFromClient(redis.NewClient(&redis.Options{Addr: "127.0.0.1:1"}))
+	if opt.DialTimeout <= 0 || opt.DialTimeout > time.Second {
+		t.Fatalf("DialTimeout = %v, want (0, 1s]", opt.DialTimeout)
+	}
+	if opt.ReadTimeout <= 0 || opt.ReadTimeout > 2*time.Second || opt.WriteTimeout <= 0 || opt.WriteTimeout > 2*time.Second {
+		t.Fatalf("Read/WriteTimeout = %v/%v, want (0, 2s]", opt.ReadTimeout, opt.WriteTimeout)
+	}
+}
