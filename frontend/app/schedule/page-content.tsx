@@ -22,7 +22,7 @@ import {
 } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
 import { scheduleStageColor } from '@/lib/design/tokens'
-import { SCHEDULE_STAGE_TEXT, type ScheduleStage } from '@/lib/student-theme'
+import { SCHEDULE_STAGES, SCHEDULE_STAGE_TEXT, type ScheduleStage } from '@/lib/student-theme'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import ArrowBackIosIcon from '@mui/icons-material/ArrowBackIos'
 import ArrowForwardIosIcon from '@mui/icons-material/ArrowForwardIos'
@@ -37,16 +37,19 @@ import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ListSkeleton } from '@/components/common/ListSkeleton'
 
-// short はカレンダーの帯に出す略称。種類を色だけでなく文字でも示す（#2218）
-// 色は lib/student-theme.ts の SCHEDULE_STAGE_COLORS（白文字で 4.5:1 以上・高コントラストに追従。#2219）
-const STAGE_OPTIONS = [
-  { value: '書類選考', label: '書類選考', short: '書類' },
-  { value: '1次面接', label: '1次面接', short: '1次' },
-  { value: '2次面接', label: '2次面接', short: '2次' },
-  { value: '最終面接', label: '最終面接', short: '最終' },
-  { value: '内定',    label: '内定',    short: '内定' },
-  { value: 'その他',  label: 'その他',  short: '他' },
-] satisfies { value: ScheduleStage; label: string; short: string }[]
+// カレンダーの帯に出す略称。種類を色だけでなく文字でも示す（#2218）
+// 段階の一覧は lib/student-theme.ts の SCHEDULE_STAGES が正。段階を足したときに略称の漏れを型で見つけられるよう Record にする。
+// 色は同じファイルの SCHEDULE_STAGE_COLORS（白文字で 4.5:1 以上・高コントラストに追従。#2219）
+const STAGE_SHORT: Record<ScheduleStage, string> = {
+  書類選考: '書類',
+  '1次面接': '1次',
+  '2次面接': '2次',
+  最終面接: '最終',
+  内定: '内定',
+  その他: '他',
+}
+
+const STAGE_OPTIONS = SCHEDULE_STAGES.map((stage) => ({ value: stage, label: stage, short: STAGE_SHORT[stage] }))
 
 type ScheduleEvent = {
   id: number
@@ -358,7 +361,7 @@ export default function PageContent() {
                             sx={{
                               width: { xs: 20, sm: 26 }, height: { xs: 20, sm: 26 }, borderRadius: '50%', display: 'flex',
                               alignItems: 'center', justifyContent: 'center',
-                              bgcolor: isToday ? '#1976d2' : 'transparent',
+                              bgcolor: isToday ? 'primary.main' : 'transparent',
                               color: isToday ? '#fff' : di === 0 ? '#d32f2f' : di === 6 ? '#1565c0' : 'text.primary',
                               fontSize: { xs: '0.65rem', sm: '0.85rem' }, fontWeight: isToday ? 700 : 400,
                               mb: 0.5,

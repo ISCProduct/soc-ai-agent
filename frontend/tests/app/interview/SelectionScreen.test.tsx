@@ -2,6 +2,7 @@
  * @jest-environment jsdom
  */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { focusVisibleOutline } from '../../fixtures/focus-ring'
 import SelectionScreen from '@/app/interview/components/SelectionScreen'
 import { POSITIONS } from '@/app/interview/constants'
 import type { User } from '@/lib/auth'
@@ -202,5 +203,14 @@ describe('SelectionScreen', () => {
       )
       expect(onStartInterview).toHaveBeenCalled()
     })
+  })
+
+  // #2219: 以前は企業名の入力欄が outline を消し、薄い影だけだった。職種カードは太さ 2px 固定だった
+  it('企業名の入力欄と職種カードは、フォーカスの枠を消さず、表示設定に追従する太さで描く', () => {
+    renderScreen()
+    const input = screen.getByPlaceholderText(/企業名を入力/)
+    expect(getComputedStyle(input).outline).not.toBe('none')
+    expect(focusVisibleOutline(input)).toContain('var(--ui-focus-width')
+    expect(focusVisibleOutline(screen.getAllByRole('radio')[0])).toContain('var(--ui-focus-width')
   })
 })

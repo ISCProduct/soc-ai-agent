@@ -381,7 +381,7 @@ export default function SelectionScreen({
                                 p: 1.5, borderRadius: 2, cursor: 'pointer',
                                 border: `2px solid ${isSelected ? UI.mark : UI.ruleSoft}`,
                                 bgcolor: isSelected ? `color-mix(in srgb, ${UI.mark} 3%, transparent)` : UI.tint,
-                                transition: 'all 0.15s',
+                                transition: 'border-color 0.15s, background-color 0.15s',
                                 '&:hover': { borderColor: UI.mark, bgcolor: `color-mix(in srgb, ${UI.mark} 2%, transparent)` },
                                 '&:focus-visible': focusRingSx(),
                               }}
@@ -475,7 +475,7 @@ export default function SelectionScreen({
                           p: 2, borderRadius: 2, cursor: 'pointer',
                           border: `2px solid ${isSelected ? UI.mark : 'transparent'}`,
                           bgcolor: isSelected ? `color-mix(in srgb, ${UI.mark} 3%, transparent)` : UI.tint,
-                          transition: 'all 0.15s',
+                          transition: 'border-color 0.15s, background-color 0.15s',
                           '&:hover': { borderColor: isSelected ? UI.mark : UI.rule },
                           '&:focus-visible': focusRingSx(),
                         }}

@@ -227,4 +227,31 @@ test.describe('AI 面接の本編フロー', () => {
     await expect(page.getByText(QUESTION_1).first()).toBeVisible()
     await expect(page.getByText(ANSWER_1)).toHaveCount(0)
   })
+
+  // #2219: 暗い面（カメラの枠）の MUI のボタンにも、キーボードのフォーカスで枠が描かれること。
+  // 以前は ButtonBase の outline: 0 が勝ち、色だけ明るくしても太さ 0 で枠が出ていなかった（#2626 のレビュー）
+  for (const [mode, width, ink] of [
+    ['comfortable', '2px', 'rgb(232, 234, 237)'],
+    ['high-contrast', '3px', 'rgb(255, 255, 255)'],
+  ] as const) {
+    test(`ロビーのカメラ・マイクのボタンに、キーボードのフォーカスで明るい色の枠が出る（${mode}）`, async ({ page }) => {
+      await page.addInitScript((m) => window.localStorage.setItem('student-theme-mode', m), mode)
+      await mockInterviewApis(page)
+      await page.goto('/interview', { timeout: 60000 })
+      await page.getByRole('button', { name: COMPANY.name }).click({ timeout: 30000 })
+      await page.getByRole('button', { name: '面接を開始する' }).click()
+
+      for (const name of [/カメラをオン\/オフする/, /マイクをオン\/オフする/]) {
+        const button = page.getByRole('button', { name })
+        await expect(button).toBeVisible({ timeout: 30000 })
+        // キーボードで操作した後のフォーカス（:focus-visible）にする
+        await page.keyboard.press('Shift')
+        await button.focus()
+        await expect.poll(async () => button.evaluate((el) => {
+          const cs = getComputedStyle(el)
+          return { style: cs.outlineStyle, width: cs.outlineWidth, color: cs.outlineColor }
+        })).toEqual({ style: 'solid', width, color: ink })
+      }
+    })
+  }
 })

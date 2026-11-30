@@ -1,4 +1,5 @@
 import {
+  FOCUS_COLOR_VAR,
   FOCUS_WIDTH,
   FOCUS_WIDTH_VAR,
   SCHEDULE_STAGE_COLORS,
@@ -27,8 +28,9 @@ export const UI = Object.fromEntries(
 /**
  * 個別の部品で書くフォーカスの枠（#2219）。太さは表示設定に追従する（既定 2px・高コントラスト 3px）。
  * 太さを固定値で書くと、高コントラストでも細いままになるので、こちらを使う。
+ * 色の既定は、テーマが配る枠の色（暗い面の中では明るい色）。テーマの外では UI.mark にフォールバックする。
  */
-export function focusRingSx(color: string = UI.mark) {
+export function focusRingSx(color: string = `var(${FOCUS_COLOR_VAR}, ${UI.mark})`) {
   return { outline: `var(${FOCUS_WIDTH_VAR}, ${FOCUS_WIDTH.comfortable}px) solid ${color}`, outlineOffset: 2 }
 }
 

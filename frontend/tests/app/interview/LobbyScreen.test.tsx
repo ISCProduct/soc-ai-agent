@@ -134,4 +134,14 @@ describe('LobbyScreen', () => {
     expect(footer.textContent).not.toContain('利用規約')
     expect(footer.textContent).not.toContain('ヘルプ')
   })
+
+  // #2219: カメラの枠は暗い面で、オン/オフのボタンが載るので、フォーカスの枠を明るい色にする印を付ける
+  it('カメラの枠に暗い面の印（data-surface="night"）を付け、カメラ・マイクのボタンはその中にある', () => {
+    renderScreen()
+    for (const name of [/カメラをオン\/オフする/, /マイクをオン\/オフする/]) {
+      expect(screen.getByRole('button', { name }).closest('[data-surface="night"]')).not.toBeNull()
+    }
+    // 明るい面（戻るボタン）には付けない
+    expect(screen.getByRole('button', { name: '前の画面へ戻る' }).closest('[data-surface="night"]')).toBeNull()
+  })
 })

@@ -47,7 +47,7 @@ const COMFORTABLE = {
 const HIGH_CONTRAST = {
   primary: '#0B3D91',
   success: '#006400',
-  // 白文字で 5.38:1。以前の #B36B00 は白文字 4.18:1 で黒文字に切り替わり、ホバー中（暗くした塗り）に 2.70:1 まで下がっていた（#2626 のレビュー）。
+  // 白文字で 5.38:1。以前の #B36B00 は白文字 4.18:1 で黒文字に切り替わり、ホバー中（暗くした塗り）に 2.70:1 まで下がっていた（#2219 のレビュー）。
   warning: '#9A5C00',
   error: '#8B0000',
   // 白文字の塗りはホバーで暗くなるほど比が上がるので、MUI の既定（main を 30% 暗くした色）のままでよい。
@@ -168,7 +168,9 @@ export const SCHEDULE_STAGE_TEXT = '#ffffff'
 
 /** 段階の色の CSS 変数名。テーマ（:root）が表示設定に応じて差し替える。 */
 export function scheduleStageVar(stage: ScheduleStage): string {
-  return `--ui-stage-${SCHEDULE_STAGES.indexOf(stage)}`
+  // 型にない文字列が来ても --ui-stage--1 にならないよう、「その他」の番号に寄せる
+  const i = SCHEDULE_STAGES.indexOf(stage)
+  return `--ui-stage-${i >= 0 ? i : SCHEDULE_STAGES.indexOf('その他')}`
 }
 
 /**
@@ -177,12 +179,22 @@ export function scheduleStageVar(stage: ScheduleStage): string {
  */
 export const FOCUS_WIDTH: Record<StudentThemeMode, number> = { comfortable: 2, 'high-contrast': 3 }
 export const FOCUS_WIDTH_VAR = '--ui-focus-width'
+/**
+ * フォーカスの枠の色の CSS 変数名。:root では primary、暗い面（NIGHT_SURFACE_SELECTOR）の中では nightInk に差し替える。
+ * 変数は継承されるので、暗い面の中のどの部品でも、ポータルの外側でも、同じ規則で色が決まる（#2219）。
+ */
+export const FOCUS_COLOR_VAR = '--ui-focus-color'
 
 /**
  * 暗い面（面接中の画面・カメラの枠など）に付ける印。この中では、フォーカスの枠を明るい色（nightInk）にする。
  * primary の青は暗い面の上で 3:1 に届かない（nightPanel 上で 2.62:1）ため（#2219）。
  */
 export const NIGHT_SURFACE_ATTR = { 'data-surface': 'night' } as const
+/** NIGHT_SURFACE_ATTR を付けた要素を選ぶセレクタ。 */
+export const NIGHT_SURFACE_SELECTOR = '[data-surface="night"]'
+
+/** テーマが配るフォーカスの枠。太さと色は CSS 変数なので、表示設定と暗い面に追従する。 */
+const FOCUS_OUTLINE = `var(${FOCUS_WIDTH_VAR}) solid var(${FOCUS_COLOR_VAR})`
 
 /** UI トークンが参照する CSS 変数名。 */
 export function surfaceVar(key: keyof StudentSurface): string {
@@ -217,7 +229,6 @@ export function writeStudentThemeMode(
 
 export function createStudentMuiTheme(mode: StudentThemeMode) {
   const p = mode === 'high-contrast' ? HIGH_CONTRAST : COMFORTABLE
-  const focusWidth = FOCUS_WIDTH[mode]
 
   return createTheme({
     palette: {
@@ -226,14 +237,14 @@ export function createStudentMuiTheme(mode: StudentThemeMode) {
       // MUI の既定は 3 で、success #009E73（白文字 3.42:1）や info #0288d1（同 3.86:1）にも白文字を載せていた。
       contrastThreshold: 4.5,
       // contained の Button は、ホバー中に塗りを dark に変え、文字は contrastText のまま。MUI の既定の dark
-      // （main を 30% 暗くした色）だと、黒文字の塗りではホバー中に 4.5:1 を割る（#2626 のレビュー）。
+      // （main を 30% 暗くした色）だと、黒文字の塗りではホバー中に 4.5:1 を割る（#2219 のレビュー）。
       // 黒文字の塗りは、4.5:1 を保てるところまで暗くした色を dark に明示する。
       primary: { main: p.primary },
       secondary: { main: p.warning, ...(p.warningDark && { dark: p.warningDark }) },
       success: { main: p.success, ...(p.successDark && { dark: p.successDark }) },
       warning: { main: p.warning, ...(p.warningDark && { dark: p.warningDark }) },
       error: { main: p.error },
-      // info は MUI の既定の色のまま（黒文字で 4.95:1）。暗くできる幅が小さいので、ホバー中は 3% だけ暗くする（4.64:1）。
+      // info は MUI の既定の色のまま（黒文字で 4.95:1）。暗くできる幅が小さいので、ホバー中は 3% だけ暗くする（4.66:1）。
       info: { main: INFO_MAIN, dark: INFO_DARK },
       background: { default: p.background, paper: p.paper },
       text: { primary: '#111111', secondary: '#333333' },
@@ -267,20 +278,26 @@ export function createStudentMuiTheme(mode: StudentThemeMode) {
     components: {
       MuiCssBaseline: {
         styleOverrides: {
-          ':root': surfaceCssVars(mode),
+          ':root': { ...surfaceCssVars(mode), [FOCUS_COLOR_VAR]: p.primary },
+          [NIGHT_SURFACE_SELECTOR]: { [FOCUS_COLOR_VAR]: STUDENT_SURFACES[mode].nightInk },
           body: { fontFamily: FONT_FAMILY },
-          '*:focus-visible': {
-            outline: `${focusWidth}px solid ${p.primary}`,
-            outlineOffset: 2,
-          },
-          '[data-surface="night"] *:focus-visible, [data-surface="night"]:focus-visible': {
-            outlineColor: STUDENT_SURFACES[mode].nightInk,
-          },
+          '*:focus-visible': { outline: FOCUS_OUTLINE, outlineOffset: 2 },
         },
       },
-      MuiButton: {
+      // MUI のボタン類（ButtonBase）は自分で `outline: 0` を持ち、上の `*:focus-visible` と詳細度が同じで後から入るため、
+      // 枠が消える（#2219 のレビュー。暗い面のカメラ・マイクのボタンも枠が出ていなかった）。
+      // ButtonBase がキーボードのフォーカスで付ける .Mui-focusVisible に、同じ枠を直接付ける。
+      MuiButtonBase: {
         styleOverrides: {
-          root: { textTransform: 'none', fontWeight: 700, minHeight: 44 },
+          root: {
+            '&.Mui-focusVisible': {
+              outline: FOCUS_OUTLINE,
+              outlineOffset: 2,
+              // メニュー・リスト・タブの項目は、はみ出しを隠す親（Menu の Paper・Tabs のスクロール枠）の中にあり、外側の枠は切れる。
+              // 枠を内側に描く。MuiMenuItem などの側で上書きすると、ButtonBase のこの規則が後に入って負けるので、ここに書く。
+              '&.MuiMenuItem-root, &.MuiListItemButton-root, &.MuiTab-root': { outlineOffset: -FOCUS_WIDTH[mode] },
+            },
+          },
         },
       },
       // #2214: アイコンだけのボタン・切り替えボタンの押せる範囲を縦横 44px 以上にする。
