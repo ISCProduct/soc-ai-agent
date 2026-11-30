@@ -1,6 +1,9 @@
 package models
 
-import "testing"
+import (
+	"reflect"
+	"testing"
+)
 
 func TestIsCorporateNumberResolved(t *testing.T) {
 	tests := []struct {
@@ -66,7 +69,7 @@ func TestPublicView_未解決はAI由来を返さない(t *testing.T) {
 func TestPublicView_解決済みはそのまま(t *testing.T) {
 	in := filledCompany("1234567890123")
 	got := PublicView(in)
-	if got.BasicOnly || got != in {
+	if got.BasicOnly || !reflect.DeepEqual(got, in) {
 		t.Fatalf("解決済みは変えない: %+v", got)
 	}
 }
