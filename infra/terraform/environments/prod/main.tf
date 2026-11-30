@@ -731,9 +731,8 @@ module "backend" {
     APP_URL  = "https://${local.frontend_domain}"
     # 学園マルチテナントサブドメイン・admin.shukatsu-ai.jpからの直接アクセスを許可
     ALLOWED_ORIGINS = "https://${local.frontend_domain},https://*.${var.domain_name}"
-    # 同一タスク内のredisサイドカーへlocalhost経由で接続(awsvpcモードはコンテナ間で
-    # ネットワーク名前空間を共有するため)
-    REDIS_URL = "redis://localhost:6379/0"
+    # 共有 ElastiCache(TLS)。複数タスクでレート制限・asynq のキューを共有する(SOCAIAGENT-820)
+    REDIS_URL = "rediss://${aws_elasticache_replication_group.redis.primary_endpoint_address}:6379/0"
     # 本番だけ Sentry が未設定で、エラーがどこにも残っていなかった(stagingにはある)。
     # 空文字なら InitSentry が no-op になるので、未設定のままでも起動はする。
     SENTRY_DSN         = var.sentry_dsn
@@ -751,20 +750,6 @@ module "backend" {
     for stage, arms in var.prompt_ab :
     "PROMPT_AB_${upper(stage)}" => arms
   })
-  extra_container_definitions = [
-    {
-      name      = "redis"
-      image     = "redis:7-alpine"
-      essential = false
-      memory    = 64
-      # コンテナのメモリハードリミット(64MiB)を超えるとOOM Killされるため、Redis自体の
-      # maxmemoryはプロセスオーバーヘッド分の余裕を見て低めに設定する。noevictionにして、
-      # 上限到達時はデータ(asynqのキュー・レートリミット用キー)を黙って捨てず書き込みエラーに
-      # する(キュー済みジョブの消失より、書き込み失敗で気づける方を優先)。
-      command      = ["redis-server", "--maxmemory", "48mb", "--maxmemory-policy", "noeviction"]
-      portMappings = []
-    }
-  ]
   tags = local.tags
 }
 

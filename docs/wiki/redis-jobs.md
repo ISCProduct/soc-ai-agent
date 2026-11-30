@@ -18,7 +18,31 @@ compose の `backend` サービスは `redis` に依存し、既定で `REDIS_UR
 ## 配置方針
 
 - Redis は **Backend と別コンテナ**（同梱しない）
-- staging/prod は ElastiCache または別 ECS サービス推奨（サイドカー同一タスクは非推奨）
+- 本番は共有 ElastiCache（`infra/terraform/environments/prod/elasticache.tf`）が正。
+  `REDIS_URL` は `rediss://<primary endpoint>:6379/0`（転送中暗号化。バックエンドの go-redis / asynq とも TLS で接続する）
+- 本番の同一タスク内 redis サイドカーは廃止済み。サイドカーはタスクごとに別の Redis になり、
+  2タスク時にレート制限のカウンタとジョブキューが分裂するため
+- ElastiCache は 1ノード・`maxmemory-policy noeviction`・SG は backend タスクの SG からの 6379 のみ
+- staging はこの対象外（別構成）
+
+## 本番切替・ロールバック（SOCAIAGENT-820）
+
+切替で失われるもの: 旧サイドカー上の未処理 asynq ジョブ（`interview:report` / メール等）とレート制限カウンタ。
+どちらも再構築可能（レポートは `POST /api/interviews/:id/report/regenerate` で回復、カウンタは窓が過ぎれば元に戻る）。
+切替は面接の少ない時間帯に行う。
+
+1. `terraform plan` で ElastiCache 一式の追加と backend タスク定義（`REDIS_URL` 変更・redis コンテナ削除）だけが差分になっていることを確認
+2. ElastiCache を先に作る: `terraform apply -target=aws_elasticache_replication_group.redis`（数分〜十数分）
+3. 残りを apply し、backend サービスをローリング更新
+4. 確認: backend のログに `[redis] connected (rediss://...)` が出ること。
+   **`インメモリフォールバック` / `ping 失敗` が出たら接続できていない**（フェイルオープンで動き続けるので気づきにくい）
+5. 2タスクとも上記ログが出ていることを確認してから完了とする
+
+ロールバック（問題があれば）:
+
+- 当該 PR を revert して apply すれば、`REDIS_URL=redis://localhost:6379/0` とサイドカーが戻る（ElastiCache は削除される）
+- 戻した時点で ElastiCache 上のキューは使われなくなり、未処理ジョブは消える。再生成 API で回復する
+- 切替後に Redis が不通でもアプリは止まらない（レート制限はフェイルオープン、ジョブは channel にフォールバック）
 
 ## ジョブ
 

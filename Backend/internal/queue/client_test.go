@@ -247,3 +247,22 @@ func TestNewClientNilRedis(t *testing.T) {
 		t.Fatal("expected nil client")
 	}
 }
+
+// rediss:// の TLS 設定が asynq 側へ引き継がれること（SOCAIAGENT-820）。
+func TestRedisOptFromClientKeepsTLS(t *testing.T) {
+	opt, err := redis.ParseURL("rediss://example.invalid:6379/0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rdb := redis.NewClient(opt)
+	defer rdb.Close()
+	if queue.RedisOptFromClient(rdb).TLSConfig == nil {
+		t.Fatal("rediss:// の TLSConfig が asynq へ渡っていない")
+	}
+
+	plain := redis.NewClient(&redis.Options{Addr: "example.invalid:6379"})
+	defer plain.Close()
+	if queue.RedisOptFromClient(plain).TLSConfig != nil {
+		t.Fatal("redis:// では TLSConfig は nil のはず")
+	}
+}
