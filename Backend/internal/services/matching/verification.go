@@ -1,8 +1,11 @@
 package matching
 
 import (
+	"log"
 	"os"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"Backend/internal/models"
 )
@@ -52,4 +55,76 @@ func isVerifiedForMatching(c *models.Company) bool {
 		}
 	}
 	return true
+}
+
+// minCandidatesAfterExclusion は、除外後に推薦候補（検証済み かつ プロファイルあり）がこの数を下回るなら、
+// 除外を適用しない（従来どおり全社を対象にする）ための下限。AI 取得の企業が大半の環境で、
+// 除外によって全学生の推薦が空・極端に少なくなるのを防ぐ安全弁。
+// 候補は企業単位の判定で学生によらないため、判定は全学生に共通。テストで差し替えるため var。
+var minCandidatesAfterExclusion = 10
+
+// ExclusionPlan は、公開企業に対する未検証除外の見積もり。件数だけを持ち、企業名は持たない。
+type ExclusionPlan struct {
+	Enabled               bool           // MATCHING_EXCLUDE_UNVERIFIED が off でない
+	Applied               bool           // 実際に除外する（有効 かつ 除外後の候補が下限以上）
+	Total                 int            // 公開企業の総数
+	WithProfile           int            // うちプロファイルあり
+	Unverified            int            // 未検証（AI 推定のみ）の企業数
+	UnverifiedWithProfile int            // うちプロファイルあり（= 推薦から外れる数）
+	CandidatesAfter       int            // 除外した場合に残る推薦候補数（プロファイルあり かつ 検証済み）
+	BySource              map[string]int // 未検証企業の source_type 別内訳
+	ExcludedIDs           map[uint]bool  // 除外対象の企業 ID（Applied のときだけ中身がある）
+}
+
+// PlanExclusion は除外の見積もりと、適用するかの判断（安全弁）を返す。副作用なし。
+// enabled が false のときは何も除外しない（件数の見積もりだけは出す）。
+func PlanExclusion(companies []models.Company, profiles map[uint]*models.CompanyWeightProfile, enabled bool) ExclusionPlan {
+	plan := ExclusionPlan{Enabled: enabled, Total: len(companies), BySource: map[string]int{}}
+	ids := map[uint]bool{}
+	for i := range companies {
+		c := &companies[i]
+		hasProfile := profiles[c.ID] != nil
+		verified := isVerifiedForMatching(c)
+		if hasProfile {
+			plan.WithProfile++
+		}
+		if verified {
+			if hasProfile {
+				plan.CandidatesAfter++
+			}
+			continue
+		}
+		plan.Unverified++
+		plan.BySource[strings.ToLower(strings.TrimSpace(c.SourceType))]++
+		ids[c.ID] = true
+		if hasProfile {
+			plan.UnverifiedWithProfile++
+		}
+	}
+	if enabled && plan.CandidatesAfter >= minCandidatesAfterExclusion {
+		plan.Applied = true
+		plan.ExcludedIDs = ids
+	}
+	return plan
+}
+
+var lastExclusionLog atomic.Int64
+
+// logExclusionPlan は除外の概況を1行で出す。計算のたびではなく 1 時間に 1 回まで。
+// 有効なのに安全弁で適用されない場合は警告として出す。
+func logExclusionPlan(p ExclusionPlan) {
+	if !p.Enabled || p.UnverifiedWithProfile == 0 {
+		return
+	}
+	now := time.Now().Unix()
+	if last := lastExclusionLog.Load(); now-last < 3600 || !lastExclusionLog.CompareAndSwap(last, now) {
+		return
+	}
+	if !p.Applied {
+		log.Printf("[CalculateMatching] WARN 未検証の除外を適用しません: 除外後の候補 %d 件が下限 %d 件未満（公開 %d / プロファイルあり %d / 未検証 %d）\n",
+			p.CandidatesAfter, minCandidatesAfterExclusion, p.Total, p.WithProfile, p.Unverified)
+		return
+	}
+	log.Printf("[CalculateMatching] 未検証の除外: 公開 %d / プロファイルあり %d / 除外 %d（うちプロファイルあり %d）/ 残る候補 %d\n",
+		p.Total, p.WithProfile, p.Unverified, p.UnverifiedWithProfile, p.CandidatesAfter)
 }

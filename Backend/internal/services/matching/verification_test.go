@@ -40,6 +40,7 @@ func TestIsVerifiedForMatching(t *testing.T) {
 // 同じ入力でスイッチ ON/OFF を比べる。AI 推定の企業は ON で結果に出ず、OFF で従来どおり。
 // 検証済み企業の順位・スコアは、AI 推定の企業の有無で動かない。
 func TestCalculateMatching_ExcludeUnverifiedSwitch(t *testing.T) {
+	setMinCandidates(t, 1)
 	companies := []models.Company{
 		{ID: 1, Name: "公的", SourceType: "gbizinfo"},
 		{ID: 2, Name: "AI推定", SourceType: "web_search"},
@@ -97,6 +98,7 @@ func TestCalculateMatching_ExcludeUnverifiedSwitch(t *testing.T) {
 // AI 推定の値が、他企業のスコアに影響しない（ばらつき集計 InformativeAxes にも入らない）。
 // AI 推定の企業がどんな値でも、ON のときの検証済み企業のスコアは同一。
 func TestCalculateMatching_UnverifiedValuesDoNotAffectOthers(t *testing.T) {
+	setMinCandidates(t, 1)
 	t.Setenv("MATCHING_EXCLUDE_UNVERIFIED", "")
 	run := func(aiValue int) map[uint]float64 {
 		profiles := map[uint]*models.CompanyWeightProfile{
@@ -126,8 +128,9 @@ func TestCalculateMatching_UnverifiedValuesDoNotAffectOthers(t *testing.T) {
 	}
 }
 
-// 全社が AI 推定でも落ちず、0件で正常終了する（推薦が空になるだけ。表示側は別経路）。
-func TestCalculateMatching_AllUnverifiedYieldsNoMatches(t *testing.T) {
+// 全社が AI 推定のとき、除外すると候補が 0 件になる。安全弁で除外せず、従来どおり全社を対象にする。
+func TestCalculateMatching_AllUnverifiedFallsBackToAll(t *testing.T) {
+	setMinCandidates(t, 1)
 	matchRepo := &matchingMatchRepo{}
 	svc := NewMatchingService(&matchingScoreRepo{scores: scoresFor(50)},
 		&matchingCompanyRepo{
@@ -137,8 +140,59 @@ func TestCalculateMatching_AllUnverifiedYieldsNoMatches(t *testing.T) {
 	if err := svc.CalculateMatching(context.Background(), 1, "s"); err != nil {
 		t.Fatal(err)
 	}
-	if len(matchRepo.savedMatches) != 0 {
-		t.Errorf("saved=%d want 0", len(matchRepo.savedMatches))
+	if len(matchRepo.savedMatches) != 2 {
+		t.Errorf("saved=%d want 2（0件になるので除外しない）", len(matchRepo.savedMatches))
+	}
+}
+
+func setMinCandidates(t *testing.T, n int) {
+	t.Helper()
+	old := minCandidatesAfterExclusion
+	minCandidatesAfterExclusion = n
+	t.Cleanup(func() { minCandidatesAfterExclusion = old })
+}
+
+// 安全弁と件数の見積もり（テーブル駆動）。
+func TestPlanExclusion(t *testing.T) {
+	companies := []models.Company{
+		{ID: 1, SourceType: "gbizinfo"},
+		{ID: 2, SourceType: "manual"},
+		{ID: 3, SourceType: ""},
+		{ID: 4, SourceType: "web_search"},
+		{ID: 5, SourceType: "gbizinfo+web_search"},
+		{ID: 6, SourceType: "scrape"}, // プロファイル無し
+	}
+	profiles := map[uint]*models.CompanyWeightProfile{
+		1: flatProfile(1, 50), 2: flatProfile(2, 50), 3: flatProfile(3, 50),
+		4: flatProfile(4, 50), 5: flatProfile(5, 50),
+	}
+	tests := []struct {
+		name     string
+		enabled  bool
+		min      int
+		applied  bool
+		wantExcl int
+	}{
+		{"下限ちょうど: 適用", true, 3, true, 3},
+		{"下限未満: 適用しない（従来どおり）", true, 4, false, 0},
+		{"無効: 適用しない", false, 1, false, 0},
+		{"下限0: 常に適用", true, 0, true, 3},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setMinCandidates(t, tt.min)
+			p := PlanExclusion(companies, profiles, tt.enabled)
+			if p.Applied != tt.applied || len(p.ExcludedIDs) != tt.wantExcl {
+				t.Errorf("applied=%v excluded=%d want %v/%d", p.Applied, len(p.ExcludedIDs), tt.applied, tt.wantExcl)
+			}
+			// 見積もりは適用の可否によらず同じ
+			if p.Total != 6 || p.WithProfile != 5 || p.Unverified != 3 || p.UnverifiedWithProfile != 2 || p.CandidatesAfter != 3 {
+				t.Errorf("counts=%+v", p)
+			}
+			if p.BySource["web_search"] != 1 || p.BySource["gbizinfo+web_search"] != 1 || p.BySource["scrape"] != 1 {
+				t.Errorf("bySource=%v", p.BySource)
+			}
+		})
 	}
 }
 
@@ -190,6 +244,7 @@ func TestMatching_BillingStateNeverAffectsScore(t *testing.T) {
 // 検証済み5社が全軸同じ値（ばらつき無し）のとき、極端な値の AI 推定企業が1社いても、
 // 検証済み企業に「ずれる軸」の減点が掛からない。
 func TestCalculateMatching_UnverifiedExcludedFromSpread(t *testing.T) {
+	setMinCandidates(t, 1)
 	t.Setenv("MATCHING_EXCLUDE_UNVERIFIED", "")
 	var cs []models.Company
 	profiles := map[uint]*models.CompanyWeightProfile{}

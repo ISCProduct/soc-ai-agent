@@ -116,15 +116,10 @@ func (s *MatchingService) CalculateMatching(ctx context.Context, userID uint, se
 	log.Printf("[CalculateMatching] Loaded %d weight profiles\n", len(profiles))
 
 	// 未検証（AI 推定のみ）の企業は根拠から外す（SOCAIAGENT-829）。軸のばらつきの集計にも入れない。
-	excludeUnverified := excludeUnverifiedEnabled()
-	unverified := make(map[uint]bool)
-	if excludeUnverified {
-		for i := range companies {
-			if !isVerifiedForMatching(&companies[i]) {
-				unverified[companies[i].ID] = true
-			}
-		}
-	}
+	// 除外後の候補が下限未満なら除外しない（安全弁。PlanExclusion）。
+	plan := PlanExclusion(companies, profiles, excludeUnverifiedEnabled())
+	logExclusionPlan(plan)
+	unverified := plan.ExcludedIDs
 	profileList := make([]*models.CompanyWeightProfile, 0, len(profiles))
 	for id, p := range profiles {
 		if p != nil && !unverified[id] {
