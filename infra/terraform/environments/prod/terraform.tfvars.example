@@ -53,8 +53,8 @@ frontend_image = "ACCOUNT_ID.dkr.ecr.ap-northeast-1.amazonaws.com/soc-frontend:l
 # frontend_desired_count = 1
 
 # タスクサイズ（Fargateの有効な組み合わせに従うこと）
-# backend_cpu    = 256
-# backend_memory = 512
+# backend_cpu    = 512
+# backend_memory = 2048
 # frontend_cpu    = 256
 # frontend_memory = 512
 

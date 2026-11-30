@@ -171,7 +171,9 @@ func BuildHistory(rows []models.UserGrowthSnapshot) History {
 	})
 	history := History{
 		Points: points,
-		Phase:  PhaseChange{ChangeLabel: PhaseIncomparable, NewlyCompleted: []string{}},
+		// nil のままだと JSON が null になり、画面が「読み込めませんでした」になる（記録が1件以下の学生全員）。
+		Categories: []CategoryChange{},
+		Phase:      PhaseChange{ChangeLabel: PhaseIncomparable, NewlyCompleted: []string{}},
 	}
 	if len(points) < 2 {
 		return history
