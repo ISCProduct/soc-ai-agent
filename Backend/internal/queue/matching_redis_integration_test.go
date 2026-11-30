@@ -26,11 +26,11 @@ func TestIntegration_MatchingRecalc_CoalesceAndFollowUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	rdb := redis.NewClient(opt)
-	defer rdb.Close()
+	t.Cleanup(func() { _ = rdb.Close() }) // defer だと下の t.Cleanup（残ジョブ削除）より先に閉じてしまう
 	client := queue.NewClient(rdb)
-	defer client.Close()
+	t.Cleanup(func() { _ = client.Close() })
 	inspector := asynq.NewInspector(queue.RedisOptFromClient(rdb))
-	defer inspector.Close()
+	t.Cleanup(func() { _ = inspector.Close() })
 
 	user := uint(time.Now().Unix() % 1_000_000) // 他の実行と衝突しない対象
 	const sid = "it-chat"

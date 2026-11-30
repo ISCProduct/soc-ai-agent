@@ -9,6 +9,7 @@ import (
 	"Backend/internal/infrastructure/redisx"
 	"Backend/internal/queue"
 
+	"github.com/hibiken/asynq"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -44,11 +45,19 @@ func TestIntegration_EnqueueMatchingRecalc_StopAndRecover(t *testing.T) {
 		t.Fatal(err)
 	}
 	rdb := redis.NewClient(opt)
-	defer rdb.Close()
+	t.Cleanup(func() { _ = rdb.Close() })
 	c := queue.NewClient(rdb)
-	defer c.Close()
+	t.Cleanup(func() { _ = c.Close() })
 	user := uint(time.Now().Unix() % 1_000_000)
 	const sid = "it-stop"
+	// 残すと他の結合テストの asynq サーバがこのジョブを拾って呼び出し回数を狂わせるので、必ず消す。
+	insp := asynq.NewInspector(queue.RedisOptFromClient(rdb))
+	t.Cleanup(func() { _ = insp.Close() })
+	t.Cleanup(func() {
+		for _, id := range []string{sid, sid + "-after"} {
+			_ = insp.DeleteTask(queue.QueueDefault, queue.MatchingRecalcTaskID(user, 1, id, 0))
+		}
+	})
 
 	if err := c.EnqueueMatchingRecalc(user, 1, sid); err != nil {
 		t.Fatalf("停止前のエンキュー: %v", err)
