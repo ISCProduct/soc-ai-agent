@@ -4,7 +4,7 @@ import type { MouseEvent } from 'react'
 import { Box } from '@mui/material'
 import { usePathname } from 'next/navigation'
 import { shouldShowStudentBottomNav } from '@/lib/sidebar-nav'
-import { UI, focusRingSx } from '@/lib/design/tokens'
+import { UI } from '@/lib/design/tokens'
 
 /** 本文の印。画面が本文の入口をはっきり決めたいときは、この id を付ける。 */
 export const MAIN_CONTENT_ID = 'main-content'
@@ -58,7 +58,8 @@ export function SkipToContentLink() {
         fontWeight: 700,
         textDecoration: 'underline',
         '&:focus': { left: 8, top: 8 },
-        '&:focus-visible': focusRingSx(),
+        // 表示設定に追従する focusRingSx() は #2626（#2219）で入る。それまでは他の部品と同じ固定の枠
+        '&:focus-visible': { outline: `2px solid ${UI.mark}`, outlineOffset: 2 },
         '@media print': { display: 'none' },
       }}
     >
