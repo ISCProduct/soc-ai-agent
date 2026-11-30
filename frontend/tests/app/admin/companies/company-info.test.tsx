@@ -48,7 +48,7 @@ const COMPANY = {
 }
 
 type Reply = { status: number; body?: unknown }
-type Routes = Partial<Record<'get' | 'put' | 'webSearch' | 'force' | 'confirm', Reply | Reply[]>>
+type Routes = Partial<Record<'get' | 'put' | 'cands' | 'webSearch' | 'force' | 'confirm', Reply | Reply[]>>
 
 const originalFetch = global.fetch
 
@@ -65,6 +65,7 @@ function mockFetch(routes: Routes = {}) {
     let reply: Reply
     if (url === '/api/admin/companies/7' && method === 'GET') reply = next('get', { status: 200, body: COMPANY })
     else if (url === '/api/admin/companies/7' && method === 'PUT') reply = next('put', { status: 200, body: {} })
+    else if (url === '/api/admin/companies/7/corporate-number-candidates') reply = next('cands', { status: 200, body: { candidates: [] } })
     else if (url === '/api/admin/companies/web-search') reply = next('webSearch', { status: 200, body: {} })
     else if (url === '/api/admin/companies/7/fetch-info?force=true') reply = next('force', { status: 200, body: {} })
     else if (url === '/api/admin/companies/7/confirm-info') reply = next('confirm', { status: 200, body: {} })
@@ -257,5 +258,44 @@ describe('企業の会社概要の画面', () => {
 
     await screen.findByText('保存しました')
     expect(bodyOf(fetchMock, '/api/admin/companies/7', 'PUT')).toMatchObject({ is_provisional: true, data_status: 'published' })
+  })
+
+  describe('法人番号の候補（SOCAIAGENT-827）', () => {
+    const CAND = { corporate_number: '6700012345678', name: 'サンプル株式会社', address: '東京都渋谷区' }
+
+    it('候補を探して表示し、選んだ番号だけを保存する（自動では確定しない）', async () => {
+      const fetchMock = mockFetch({ cands: { status: 200, body: { candidates: [CAND] } } })
+      await renderLoaded()
+      fireEvent.click(await screen.findByRole('button', { name: '候補を探す' }))
+      expect(await screen.findByText(/6700012345678・東京都渋谷区/)).toBeInTheDocument()
+      expect(bodyOf(fetchMock, '/api/admin/companies/7', 'PUT')).toBeUndefined()
+
+      fireEvent.click(screen.getByRole('button', { name: /この番号で確定/ }))
+      expect(await screen.findByText('法人番号を確定しました')).toBeInTheDocument()
+      expect(bodyOf(fetchMock, '/api/admin/companies/7', 'PUT')).toEqual({ corporate_number: '6700012345678' })
+      expect(screen.getByLabelText('法人番号（13桁）')).toHaveValue('6700012345678')
+    })
+
+    it('API 未設定(503)なら手入力を案内する', async () => {
+      mockFetch({ cands: { status: 503, body: { error: 'x' } } })
+      await renderLoaded()
+      fireEvent.click(await screen.findByRole('button', { name: '候補を探す' }))
+      expect(await screen.findByText('法人番号 API が未設定のため候補を出せません。手入力してください')).toBeInTheDocument()
+    })
+
+    it('0件なら手入力を案内する。担当校つき管理者には候補ボタンを出さない', async () => {
+      mockFetch()
+      await renderLoaded()
+      fireEvent.click(await screen.findByRole('button', { name: '候補を探す' }))
+      expect(await screen.findByText(/候補が見つかりませんでした/)).toBeInTheDocument()
+    })
+
+    it('担当校つき管理者には候補ボタンを出さない', async () => {
+      mockRestricted = true
+      mockFetch()
+      await renderLoaded()
+      await screen.findByLabelText('法人番号（13桁）')
+      expect(screen.queryByRole('button', { name: '候補を探す' })).toBeNull()
+    })
   })
 })

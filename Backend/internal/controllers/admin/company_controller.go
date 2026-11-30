@@ -27,6 +27,7 @@ type AdminCompanyController struct {
 	repo             repository.CompanyRepository
 	audit            ifaces.AuditLogService
 	gbiz             *gbizinfo.GBizInfoService
+	houjin           CorporateNumberSearcher
 	openaiClient     *openai.Client
 	infoFetcher      *company.CompanyInfoFetcher
 	relationsFetcher *company.CompanyRelationsFetcher
