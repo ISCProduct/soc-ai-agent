@@ -252,6 +252,8 @@ func mapPortalApplicationError(err error) error {
 		return httpapi.NewAPIError(http.StatusConflict, httpapi.ErrCodeInvalidStatus, msg)
 	case strings.HasPrefix(msg, "application_already_closed:"):
 		return httpapi.NewAPIError(http.StatusConflict, httpapi.ErrCodeInvalidStatus, msg)
+	case strings.HasPrefix(msg, "application_status_conflict:"):
+		return httpapi.NewAPIError(http.StatusConflict, httpapi.ErrCodeInvalidStatus, msg)
 	case strings.HasPrefix(msg, "invalid_status:"):
 		return httpapi.NewAPIError(http.StatusBadRequest, httpapi.ErrCodeValidationError, msg)
 	case strings.HasPrefix(msg, "application_not_found:"):

@@ -546,10 +546,42 @@ func TestIntegratedProfileController_GetProfile_Unauthenticated(t *testing.T) {
 	testsupport.AssertStatus(t, newIntegratedProfileController(nil, nil, nil).GetProfile, testsupport.NewCtx(req, rec), http.StatusUnauthorized)
 }
 
-func TestIntegratedProfileController_GetProfile_MissingSessionID(t *testing.T) {
-	req := testsupport.WithUserID(httptest.NewRequest(http.MethodGet, "/api/user/profile", nil), 1)
-	rec := httptest.NewRecorder()
-	testsupport.AssertStatus(t, newIntegratedProfileController(nil, nil, nil).GetProfile, testsupport.NewCtx(req, rec), http.StatusBadRequest)
+// session_id 省略時は書き込み先（ResolveDiagnosisSessionID）のスコアを返す（SOCAIAGENT-744）。
+func TestIntegratedProfileController_GetProfile_WithoutSessionID(t *testing.T) {
+	tests := []struct {
+		name       string
+		resolved   string
+		resolveErr error
+		wantStatus int
+	}{
+		{name: "チャット診断あり", resolved: "sess-diag", wantStatus: http.StatusOK},
+		{name: "チャット診断なしは面接スナップショット", resolved: "interview-1", wantStatus: http.StatusOK},
+		{name: "解決に失敗したら500", resolveErr: errors.New("db down"), wantStatus: http.StatusInternalServerError},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := testsupport.WithUserID(httptest.NewRequest(http.MethodGet, "/api/user/profile", nil), 1)
+			rec := httptest.NewRecorder()
+			cf := &mocks.CrossFeatureServiceMock{}
+			sc := &mocks.InterviewSessionCounterMock{}
+			rd := &mocks.ResumeDocumentFinderMock{}
+			cf.On("ResolveDiagnosisSessionID", uint(1)).Return(tt.resolved, tt.resolveErr)
+			if tt.resolveErr == nil {
+				sc.On("CountByUser", uint(1)).Return(int64(0), nil)
+				rd.On("FindDocumentsByUserID", uint(1)).Return([]models.ResumeDocument{}, nil)
+				cf.On("BuildIntegratedProfile", uint(1), tt.resolved, 0, false).
+					Return(&flywheel.UserIntegratedProfile{UserID: 1, ChatSessionID: tt.resolved}, nil)
+			}
+
+			testsupport.AssertStatus(t, newIntegratedProfileController(cf, sc, rd).GetProfile, testsupport.NewCtx(req, rec), tt.wantStatus)
+			cf.AssertExpectations(t)
+			if tt.resolveErr == nil {
+				var body map[string]any
+				assert.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+				assert.Equal(t, tt.resolved, body["chat_session_id"])
+			}
+		})
+	}
 }
 
 func TestIntegratedProfileController_GetProfile_Success(t *testing.T) {

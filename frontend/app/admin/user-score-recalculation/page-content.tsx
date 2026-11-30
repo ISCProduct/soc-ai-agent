@@ -146,6 +146,8 @@ export default function PageContent() {
     try {
       while (!stopRequested.current) {
         const nextJob = parseJob(await request(`jobs/${jobID}/run`, 'POST'))
+        // 応答待ちの間に一時停止された場合、この応答は pause より前の状態なので反映しない。
+        if (stopRequested.current) break
         if (!nextJob) throw new Error('再計算の進捗を読み取れませんでした')
         setJob(nextJob)
         if (nextJob.status !== 'running') break
@@ -207,12 +209,21 @@ export default function PageContent() {
   const pauseJob = async () => {
     if (!job) return
     stopRequested.current = true
+    let pauseError = ''
     try {
-      const updated = parseJob(await request(`jobs/${job.id}/pause`, 'POST'))
+      await request(`jobs/${job.id}/pause`, 'POST')
+    } catch (e) {
+      pauseError = e instanceof Error ? e.message : '再計算を一時停止できませんでした'
+    }
+    // run の応答は捨てているので、pause の成否にかかわらず停止後の状態をサーバーから取り直す。
+    // 最終バッチの完了と競合すると pause は失敗するが、ジョブは completed になっている。
+    try {
+      const updated = parseJob(await request(`jobs/${job.id}`))
       if (!updated) throw new Error('一時停止状態を読み取れませんでした')
       setJob(updated)
+      if (pauseError && updated.status === 'running') setError(pauseError)
     } catch (e) {
-      setError(e instanceof Error ? e.message : '再計算を一時停止できませんでした')
+      setError(pauseError || (e instanceof Error ? e.message : '再計算の状態を取得できませんでした'))
     }
   }
 
