@@ -1,0 +1,128 @@
+# terraform apply 手順書（本番 / staging）
+
+本番・staging の `terraform apply` を、人または AI が安全に最後まで進めるための手順。
+事前/事後確認は `infra/scripts/tf-preflight.sh`、AI 用の要約は `.claude/skills/terraform-apply/SKILL.md`。
+
+## 1. 対象と判断表
+
+| 環境 | ディレクトリ | 実行基盤 | state |
+|------|-------------|----------|-------|
+| 本番 | `infra/terraform/environments/prod` | ECS on Fargate（クラスタ `soc-app`: backend / frontend / rag-review / chroma） | S3（`-backend-config=backend.hcl`） |
+| staging | `infra/terraform/environments/staging` | EC2 上の compose（ECS サービスなし） | S3（同上） |
+
+`backend.hcl` と `terraform.tfvars` は git 管理外（`.gitignore` 済み）。メインの作業ツリーにある実ファイルを使う。worktree で作業するときはコピーし、**終わったら削除する**。
+
+| 状況 | apply が要るか | いつ・誰が |
+|------|---------------|-----------|
+| アプリ（Go / Next.js / Python）だけの変更 | 不要（CI のデプロイが image を差し替える） | - |
+| `infra/terraform/` の変更を含む PR | 要る | PR が main にマージされ、本番デプロイ完了後に運用担当 |
+| タスク定義の環境変数・コンテナ構成を変える変更 | 要る。さらに次の本番デプロイ or 強制再デプロイで反映 | 同上 |
+| 一斉利用日の値（`peak.tfvars.example`） | 当日前に適用、終了後に戻す | 運用担当 |
+
+staging は develop にマージ後、本番と同じ手順（Deploy 実行中でないことを確認してから）で適用する。
+
+## 2. 事前確認
+
+```bash
+cd <repo>
+infra/scripts/tf-preflight.sh prod      # staging は staging
+```
+
+確認する内容と、失敗したときの対処:
+
+| 確認 | 失敗時 |
+|------|--------|
+| GitHub Actions の `Deploy` が実行中/待機中でない | 完了を待つ。デプロイ中は apply しない |
+| 稼働中の image / desiredCount と tfvars の `*_image` / `*_desired_count` が一致 | 表示された案どおり tfvars を直す（`--write` で tfvars のコピーへ書ける） |
+| image にプレースホルダ（`ACCOUNT_ID` 等）がない | 実値に直す |
+| 稼働中タスク定義の image が ECR に存在する | ECR は直近 20 件のみ保持。無い image を指していたら、存在するタグへ戻す |
+| RDS の状態（`available` / `stopped`） | `stopped` のときは §5 の RDS クラス変更をしない |
+
+なぜ必要か: CI が ECS に直接新しいタスク定義を登録するため、terraform の image 変数は実態とずれる。ずれたまま apply すると、存在しない image や desired=0 に書き換えて本番が落ちる（`aws_ecs_service` は `desired_count` を `ignore_changes` しているが、オートスケーリングの min は変数の値を使う）。
+
+本番は普段停止している（`prod-uptime-scheduler.yml`、展示・指定日のみ稼働）。**稼働日か停止日かで tfvars の期待値が変わる**。停止日は desired=0 が正で、稼働日は 1 以上。preflight は「いまの実態」に合わせる案を出すので、稼働日に tfvars を実態へ寄せたまま停止日に apply すると、min が稼働値で残る点に注意する。
+
+## 3. plan の読み方
+
+```bash
+cd infra/terraform/environments/<env>
+terraform init -backend-config=backend.hcl
+terraform plan -lock-timeout=60s -out=tf.plan
+```
+
+- 差分は要約する: 追加 / 変更 / 削除の数と、対象リソースの種別。
+- `aws_ecs_task_definition` の `must be replaced` は通常動作（image やコンテナ定義が変わったとき）。サービス側は task_definition を `ignore_changes` しているので、置換だけでは稼働中のタスクは入れ替わらない。反映は次の本番デプロイ or 強制再デプロイ。
+
+### 止める条件（1つでも該当したら apply しない）
+
+- `aws_db_instance`（RDS）の replace / destroy
+- `aws_ecs_service` / `aws_ecs_cluster` の destroy や replace
+- `aws_lb` / `aws_lb_target_group` / `aws_cloudfront_distribution` の destroy や replace
+- Secrets Manager の secret や version の destroy（値の消失）
+- image が プレースホルダ、または ECR に存在しない
+- 変数ファイル由来で `desired_count` / `min_capacity` が実態と違う値へ変わる
+- 手元の PR にない、想定外の変更が出ている（先に原因を調べる。tfvars の乖離が典型）
+
+止めた場合は、tfvars を直して plan をやり直すか、課題の担当へ相談する。
+
+## 4. apply と事後確認
+
+```bash
+terraform apply tf.plan            # 直前の plan をそのまま適用
+```
+
+課題によっては `-target` で先に作るものがある（§5）。`-target` は例外で、最後は必ず全体を apply して差分を 0 にする。
+
+事後確認:
+
+```bash
+infra/scripts/tf-preflight.sh prod --post   # 各サービスの image が ECR に在り、running == desired
+terraform plan -lock-timeout=60s            # 差分が出ないこと
+```
+
+- ECS タスクが running（上のスクリプトで確認）
+- ログに期待行（課題別の節を参照）: `aws logs tail /ecs/soc-app/<service> --since 10m`
+- ALB / 公開 URL のヘルス: `公開 URL の `/health` を `curl` で確認（稼働日のみ。停止日は 503 が正常）
+- スモーク: `automation/deploy-smoke/` の既存手順、`make rag-smoke`（RAG）
+- `container_definitions` の変更は、反映時にタスクの入れ替えが走る（`minimumHealthyPercent=0` / `maximumPercent=100` のため短時間停止あり）。ALB の `deregistration_delay` は別途確認する。利用の少ない時間に行う
+
+## 5. 課題別
+
+### SOCAIAGENT-820 ElastiCache 切替（共有 Redis）
+
+1. plan で ElastiCache 一式の追加と backend タスク定義（`REDIS_URL` 変更・redis サイドカー削除）だけが差分であること。
+2. 先に `terraform apply -target=aws_elasticache_replication_group.redis`（他のリソースが依存するため先に作る）。
+3. 全体を apply（plan から差分 0 を確認）。続けて backend を再デプロイし、2 タスクとも新しいタスク定義で起動させる（利用の少ない時間帯）。
+4. backend 2 タスクのログで確認する。
+   - 期待: `[redis] connected (rediss://`
+   - 戻す条件: `インメモリフォールバック` / `ping 失敗`（フェイルオープンで動き続けるため見落としやすい）
+5. 失われるもの: 旧サイドカー上の未処理 asynq ジョブとレート制限カウンタ。面接レポートは `POST /api/interviews/:id/report/regenerate` で回復できる。
+
+### SOCAIAGENT-821 キャパ変更
+
+- 常時値（`max_capacity` の引き上げ、rag-review のオートスケーリング新設）: 既定値のまま apply。負荷時のみ課金。rag-review のスケーラブルターゲットは初期 min=`rag_review_desired_count`。停止日に apply すると 1 台起動して残るので、稼働日に行うか apply 後に実態へ合わせる。
+- 一斉利用日: `peak.tfvars.example`（#2810 でマージされる）を使う。`terraform plan -var-file=terraform.tfvars -var-file=peak.tfvars`（peak 側を後に置く）で内容を確認して apply。終了後は同じ手順で peak を外して apply し、元へ戻す。
+- RDS クラス変更は再起動を伴う（`apply_immediately=true`）。**RDS が停止している日は変更できない**。停止日に変更する場合は、先に RDS を起動してから行う（起動はコストと公開 URL に影響するので、運用担当が判断する）。
+- CPU / メモリ変更は次の本番デプロイまで反映されない。chroma は専用のデプロイ経路がないため、`aws ecs update-service --force-new-deployment` で強制再デプロイする。
+
+### 820 と 821 の順序
+
+両方が同じ `main.tf` / `variables.tf` を触る。**820 を先に apply し、ログで接続を確認してから 821** を適用する。間に本番デプロイが挟まれば、毎回 §2 の preflight をやり直す。
+
+## 6. ロールバック
+
+1. 原因の変更を `git revert` し、PR で main へ戻す（または直前のコミットへ戻した状態を作る）。
+2. tfvars を戻す（稼働中の image / desired に合わせる。`tf-preflight.sh` の案を使う）。
+3. `terraform plan` で、元に戻る差分だけであることを確認し、apply する。
+4. 事後確認（§4）を再度行う。
+
+課題別の戻し方: 820 は revert して apply すると `REDIS_URL=redis://localhost:6379/0` とサイドカーが戻り、ElastiCache は削除される。821 は変数を既定へ戻して apply する。
+
+## 7. AI（Claude）が実行するときの約束
+
+本番に効く操作なので、次を守る。
+
+- `terraform apply` の前に、plan の結果（追加 / 変更 / 削除の数と対象リソース種別、止める条件の該当有無）をユーザーへ提示し、**一言の確認を得てから** apply する。staging も同じ。
+- `destroy` / `import` / `state rm|mv` / `force-unlock`、AWS への書き込み（ECS 更新、RDS 変更）は、この手順にない限りしない。
+- Deploy 実行中は apply しない。preflight が失敗している間は apply しない。
+- 秘密の値（Secrets の中身、パスワード、トークン、アカウント ID を含む ARN）を出力・コミット・PR に書かない。`terraform.tfvars` / `backend.hcl` はコミットしない。worktree へコピーしたものは作業後に削除する。

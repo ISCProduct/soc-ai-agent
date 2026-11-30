@@ -35,6 +35,7 @@
 | ドキュメント | 対象 | 内容 |
 |------------|------|------|
 | [運用手順書](./operations.md) | 運用担当 | デプロイ・監視・バッチ・障害対応手順 |
+| [terraform apply 手順書](./terraform-apply-runbook.md) | 運用担当 | 本番/staging の plan・apply・ロールバック |
 | [企業データの点検と一括修正](./company-data-audit.md) | 運用担当 | 既存企業の業種・勤務スタイル等の表記ゆれ点検、バックアップつき一括修正 |
 | [本番シークレットの管理とローテーション](./prod-secrets-rotation.md) | 運用担当 | Secrets Manager を正とする運用・鍵の入れ替え手順 |
 | [SLO とアラート](./slo.md) | 運用担当 | 信頼性目標・計測方法・エラーバジェットポリシー |

@@ -1,5 +1,7 @@
 # 運用手順書
 
+> インフラ（terraform）の反映は [terraform apply 手順書](./terraform-apply-runbook.md) に従う。
+
 ## 目次
 
 1. [デプロイ手順](#1-デプロイ手順)
