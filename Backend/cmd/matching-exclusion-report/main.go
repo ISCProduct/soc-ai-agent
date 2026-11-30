@@ -66,7 +66,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("集計に失敗しました: %v", err)
 	}
-	print(plan)
+	printReport(plan)
 }
 
 func printReport(p matching.ExclusionPlan) {
