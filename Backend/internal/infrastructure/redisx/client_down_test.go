@@ -2,6 +2,7 @@ package redisx
 
 import (
 	"bytes"
+	"context"
 	"log"
 	"os"
 	"strings"
@@ -9,9 +10,10 @@ import (
 	"time"
 )
 
-// 起動時に Redis が落ちている（接続拒否）場合、NewFromEnv は短時間で nil を返し（インメモリへ）、ログを残す。
-// 起動時に nil になった後は再接続しない設計（Redis が後から起きても、タスク再起動までインメモリのまま）。
-func TestNewFromEnv_ConnectionRefused_ReturnsNilFast(t *testing.T) {
+// 起動時に Redis が落ちている（接続拒否）場合、NewFromEnv は短時間で戻り、インメモリへ落ちるログを残す。
+// クライアントを返すか nil かは実装による（#820 以降は復旧後に自動で使えるようクライアントを返す）ので、
+// 返った場合は Ping が失敗する（=呼び出し側がメモリへ落ちる）ことだけを確かめる。
+func TestNewFromEnv_ConnectionRefused_ReturnsFast(t *testing.T) {
 	t.Setenv("REDIS_URL", "redis://127.0.0.1:1/0")
 	var buf bytes.Buffer
 	log.SetOutput(&buf)
@@ -20,12 +22,15 @@ func TestNewFromEnv_ConnectionRefused_ReturnsNilFast(t *testing.T) {
 	t0 := time.Now()
 	c := NewFromEnv()
 	if c != nil {
-		t.Fatal("Redis 不通なのに nil でない")
+		defer c.Close()
+		if err := c.Ping(context.Background()).Err(); err == nil {
+			t.Fatal("Redis 不通なのに Ping が成功した")
+		}
 	}
 	if d := time.Since(t0); d > 2*time.Second {
 		t.Fatalf("起動時の Redis 不通で %v ブロックした", d)
 	}
-	if !strings.Contains(buf.String(), "ping 失敗のためインメモリフォールバック") {
+	if !strings.Contains(buf.String(), "インメモリ") {
 		t.Fatalf("フォールバックのログが無い: %q", buf.String())
 	}
 }
