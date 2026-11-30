@@ -19,7 +19,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, ".github/scripts")
-from resolve_deployed_issues import extract_pr_numbers
+from resolve_deployed_issues import deployed_commit_subjects, extract_pr_numbers
 
 REPO = os.environ.get("GH_REPO") or os.environ.get("GITHUB_REPOSITORY", "")
 
@@ -27,34 +27,24 @@ REPO = os.environ.get("GH_REPO") or os.environ.get("GITHUB_REPOSITORY", "")
 # 傘PR1本に数十件ぶら下がるため、際限なく引くとAPIを叩きすぎる。
 MAX_PRS = 60
 
-
-def run(args: list[str]) -> str:
-    r = subprocess.run(args, capture_output=True, text=True)
-    return r.stdout if r.returncode == 0 else ""
+UMBRELLA_HEADS = {"develop", "release"}
 
 
-def commit_subjects() -> list[str]:
-    """直近のリリースマージに含まれるコミット題名を返す。"""
-    out = run(["git", "log", "--format=%s", "HEAD~1..HEAD", "--no-merges"])
-    subjects = out.splitlines()
-    if not subjects:
-        # マージコミット自体しか無い場合は、マージした側の履歴を辿る。
-        subjects = run(["git", "log", "--format=%s", "HEAD^1..HEAD^2"]).splitlines()
-    return subjects
+class GhError(Exception):
+    pass
 
 
 def fetch_pr(number: int) -> dict | None:
-    out = run([
-        "gh", "pr", "view", str(number), "--repo", REPO,
-        "--json", "number,title,body,mergedAt",
-    ])
-    if not out.strip():
-        return None
-    try:
-        pr = json.loads(out)
-    except json.JSONDecodeError:
-        return None
-    if not pr.get("mergedAt"):
+    """マージ済みの個別PRを返す。未マージ・傘PRは None。gh の失敗は GhError。"""
+    r = subprocess.run(
+        ["gh", "pr", "view", str(number), "--repo", REPO,
+         "--json", "number,title,body,mergedAt,headRefName"],
+        capture_output=True, text=True)
+    if r.returncode != 0:
+        raise GhError(r.stderr.strip()[:200])
+    pr = json.loads(r.stdout)
+    # マージコミット運用では傘PR(develop/release)も範囲に現れる。要約対象にしない。
+    if not pr.get("mergedAt") or pr.get("headRefName") in UMBRELLA_HEADS:
         return None
     return {
         "pr_number": pr["number"],
@@ -65,17 +55,29 @@ def fetch_pr(number: int) -> dict | None:
 
 
 def main() -> int:
-    numbers = extract_pr_numbers(commit_subjects())[:MAX_PRS]
+    numbers = extract_pr_numbers(deployed_commit_subjects())[:MAX_PRS]
     print(f"元PR {len(numbers)} 件を検出", file=sys.stderr)
+    if not numbers:
+        print("::warning::元PRを1件も検出できませんでした(コミット題名の形式を確認)", file=sys.stderr)
 
-    sources = []
+    sources, failed = [], 0
     for n in numbers:
-        pr = fetch_pr(n)
+        try:
+            pr = fetch_pr(n)
+        except GhError as e:
+            print(f"::warning::PR #{n} の取得に失敗: {e}", file=sys.stderr)
+            failed += 1
+            continue
         if pr is not None:
             sources.append(pr)
 
-    print(f"取り込み対象 {len(sources)} 件", file=sys.stderr)
+    print(f"取り込み対象 {len(sources)} 件 / 取得失敗 {failed} 件", file=sys.stderr)
     json.dump(sources, sys.stdout, ensure_ascii=False)
+    # 一部の失敗は取り込みを止めない(ingest は pr_number でべき等で後続実行が回収する)。
+    # 全件失敗は認証/権限など恒久的な問題なので落とす。
+    if numbers and failed == len(numbers):
+        print("::error::全PRの取得に失敗しました", file=sys.stderr)
+        return 1
     return 0
 
 
