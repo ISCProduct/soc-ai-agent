@@ -49,6 +49,10 @@ func (r *playbackRepo) UpdateStatus(context.Context, uint, string, string, strin
 func (r *playbackRepo) FindBySessionID(context.Context, uint) ([]models.InterviewVideo, error) {
 	return r.bySession, nil
 }
+func (r *playbackRepo) ListStaleUploading(context.Context, time.Time, int) ([]models.InterviewVideo, error) {
+	return nil, nil
+}
+
 func (r *playbackRepo) FindByID(context.Context, uint) (*models.InterviewVideo, error) {
 	if r.findErr != nil {
 		return nil, r.findErr
