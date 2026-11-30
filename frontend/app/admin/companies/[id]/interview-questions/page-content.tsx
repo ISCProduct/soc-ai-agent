@@ -173,7 +173,7 @@ export default function PageContent() {
       })
       if (!res.ok) {
         const d = await res.json().catch(() => ({}))
-        throw new Error(d?.message || '保存に失敗しました')
+        throw new Error(d?.message || d?.error || '保存に失敗しました')
       }
       setSuccess(editingId ? '質問を更新しました' : '質問を追加しました')
       setDialogOpen(false)
