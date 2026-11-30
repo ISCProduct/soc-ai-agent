@@ -185,6 +185,19 @@ export function useInterviewReport({ session, user }: UseInterviewReportArgs) {
     startReportPolling(target.sessionId, target.userId)
   }
 
+  /** 次の面接の開始時に、前回のレポート由来の状態を初期値へ戻す(SOCAIAGENT-801) */
+  const resetReportState = () => {
+    setReport(null)
+    setReportStatus('idle')
+    setReportRetryError('')
+    setReportProgress(null)
+    setReportFailedByServer(false)
+    setEmailSending(false)
+    setEmailSent(false)
+    setEmailError('')
+    setScoresAfter(null)
+  }
+
   const sendReportEmail = async () => {
     if (!session || !user) return
     setEmailSending(true)
@@ -220,5 +233,6 @@ export function useInterviewReport({ session, user }: UseInterviewReportArgs) {
     startReportPolling,
     retryReportPolling,
     sendReportEmail,
+    resetReportState,
   }
 }

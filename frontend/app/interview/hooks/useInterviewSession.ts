@@ -98,7 +98,7 @@ export function useInterviewSession({
     report, setReport, reportStatus, setReportStatus, reportProgress, setReportProgress,
     reportFailedByServer, setReportFailedByServer, reportStartedAt, reportRetryError, setReportRetryError,
     emailSending, emailSent, emailError, scoresAfter, stopReportPolling,
-    startReportPolling, retryReportPolling, sendReportEmail,
+    startReportPolling, retryReportPolling, sendReportEmail, resetReportState,
   } = useInterviewReport({ session, user })
   const {
     inFlightTurnRef, startTurnSettledRef, historyRef, companyContextRef, companyContextGenerationRef,
@@ -196,7 +196,10 @@ export function useInterviewSession({
     setErrorMessage(null)
     setUtterances([])
     setPartialUser(''); setPartialAi('')
-    setReport(null); setReportStatus('idle'); setReportRetryError(''); setReportProgress(null); setReportFailedByServer(false)
+    resetReportState()
+    setScoresBefore(null)
+    setVideoUploadStatus('idle'); setVideoUploadProgress(0); setVideoSizeWarning(null)
+    setFinishFailed(false)
     setRemainingSeconds(interviewLimits.maxMinutes * 60)
     setElapsedSeconds(0)
     setCurrentQuestionIndex(1)

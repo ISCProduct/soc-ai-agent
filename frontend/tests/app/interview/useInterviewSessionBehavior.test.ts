@@ -567,6 +567,46 @@ describe('useInterviewSession の挙動', () => {
     }
   })
 
+  it('もう一度参加したら、前回のメール送信・動画アップロード・スコア比較を初期値へ戻す (SOCAIAGENT-801)', async () => {
+    route = (url) => {
+      if (isDetail(url)) return jsonResponse({ session: { id: 1 }, report: { id: 9, summary: 'よかった' } })
+      if (url.endsWith('/send-report')) return jsonResponse({ message: 'ok' })
+      if (url.includes('/video')) return jsonResponse({}, false)
+      if (url.includes('/user/weight-scores')) return jsonResponse({ weight_scores: [{ category: 'x' }] })
+      return undefined
+    }
+    const media = fakeMedia()
+    // 200MB超の動画を返し、アップロード失敗とサイズ警告を前回の状態として残す
+    const big = new Blob(['v'])
+    Object.defineProperty(big, 'size', { value: 201 * 1024 * 1024 })
+    ;(media.stopAndCollectVideoBlob as jest.Mock).mockResolvedValue(big)
+    const { result, unmount } = renderSession(media)
+    await act(async () => { await result.current.handleJoin() })
+    await act(async () => { await result.current.handleStop() })
+    await act(async () => { await result.current.sendReportEmail() })
+    await flush()
+    await flush()
+
+    expect(result.current.emailSent).toBe(true)
+    expect(result.current.scoresBefore).not.toBeNull()
+    expect(result.current.scoresAfter).not.toBeNull()
+    expect(result.current.videoUploadStatus).toBe('error')
+    expect(result.current.videoSizeWarning).not.toBeNull()
+
+    await act(async () => { await result.current.handleJoin() })
+
+    expect(result.current.emailSent).toBe(false)
+    expect(result.current.emailError).toBe('')
+    expect(result.current.scoresBefore).toBeNull()
+    expect(result.current.scoresAfter).toBeNull()
+    expect(result.current.videoUploadStatus).toBe('idle')
+    expect(result.current.videoUploadProgress).toBe(0)
+    expect(result.current.videoSizeWarning).toBeNull()
+    expect(result.current.finishFailed).toBe(false)
+
+    unmount()
+  })
+
   it('終了後に再び参加すれば、もう一度終了できる (#2573)', async () => {
     const { result, unmount } = renderSession(fakeMedia())
     await act(async () => { await result.current.handleJoin() })
