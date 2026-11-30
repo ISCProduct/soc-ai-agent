@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { authService } from '@/lib/auth'
 
 type BudgetScope = 'user' | 'school'
@@ -45,6 +46,10 @@ async function readBudgetResponse<T extends BudgetListResponse | BudgetActionRes
   return data
 }
 
+function scopeLabel(setting: Pick<BudgetSetting, 'scope' | 'scope_id'>): string {
+  return `${setting.scope === 'user' ? '利用者' : '学校'}ID ${setting.scope_id}`
+}
+
 function limitLabel(limit: number, used: number): string {
   return limit > 0 ? `$${used.toFixed(2)} / $${limit.toFixed(2)}` : `$${used.toFixed(2)}（上限なし）`
 }
@@ -62,6 +67,8 @@ export function AIBudgetSettings() {
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const requestID = useRef(0)
+  // 解除の確認ダイアログで確認中の設定。null なら閉じている（SOCAIAGENT-731）
+  const [deleteTarget, setDeleteTarget] = useState<BudgetSetting | null>(null)
 
   const fetchSettings = useCallback(async (requestedOffset = 0) => {
     const currentRequestID = ++requestID.current
@@ -133,8 +140,8 @@ export function AIBudgetSettings() {
     }
   }
 
+  // 解除は確認ダイアログ（ConfirmDialog）で確定してから実行する。失敗は画面の上の role="alert" で知らせる
   const deleteSetting = async (setting: BudgetSetting) => {
-    if (!window.confirm('このAI利用上限を解除しますか？')) return
     setError('')
     setMessage('')
     try {
@@ -252,7 +259,7 @@ export function AIBudgetSettings() {
                   <td className="px-3 py-2">
                     <button
                       type="button"
-                      onClick={() => void deleteSetting(setting)}
+                      onClick={() => setDeleteTarget(setting)}
                       className="text-destructive underline underline-offset-2"
                     >
                       解除
@@ -297,6 +304,26 @@ export function AIBudgetSettings() {
             </div>
           </div>
         )}
+        <ConfirmDialog
+          open={deleteTarget !== null}
+          title="AI利用上限を解除"
+          message={
+            deleteTarget
+              ? `${scopeLabel(deleteTarget)} のAI利用上限（日次・月次）を解除します。解除すると、この対象に設定した上限ではAIリクエストを止めなくなります。よろしいですか？`
+              : ''
+          }
+          confirmLabel="解除する"
+          destructive
+          onConfirm={async () => {
+            if (!deleteTarget) return
+            try {
+              await deleteSetting(deleteTarget)
+            } finally {
+              setDeleteTarget(null)
+            }
+          }}
+          onCancel={() => setDeleteTarget(null)}
+        />
         {loading && <p role="status" className="text-sm text-muted-foreground">設定を読み込んでいます...</p>}
         {!loading && error && (
           <button type="button" onClick={() => void fetchSettings()} className="text-sm underline">
