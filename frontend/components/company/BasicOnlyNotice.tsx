@@ -1,4 +1,5 @@
-import { Alert, Typography } from '@mui/material'
+import { Typography } from '@mui/material'
+import { Alert } from '@/components/common/Alert'
 
 /** 公式情報（法人番号）が確認できていない企業は基本情報のみ表示している、という案内（SOCAIAGENT-827）。 */
 export const BASIC_ONLY_MESSAGE = '公式情報の確認中のため基本情報のみ表示しています'
