@@ -1,6 +1,8 @@
 package growth
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -116,5 +118,21 @@ func TestBuildHistory_DecimalScoreDeltaHasNoFloatNoise(t *testing.T) {
 	}
 	if got == nil || *got != 2.2 {
 		t.Fatalf("delta should be 2.2 without float noise: %v", got)
+	}
+}
+
+// 比較できないときも categories は [] で返す。null だと画面が応答を壊れたものとして扱う。
+func TestBuildHistory_EmptyListsAreNotNullInJSON(t *testing.T) {
+	for _, rows := range [][]models.UserGrowthSnapshot{
+		nil,
+		{snapshot(1, time.Now(), `{"技術志向":50}`, `[]`)},
+	} {
+		body, err := json.Marshal(BuildHistory(rows))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(body), "null") {
+			t.Fatalf("null が含まれている: %s", body)
+		}
 	}
 }

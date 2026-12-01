@@ -85,6 +85,7 @@ def set_cached_context(
         docs: List[str],
         source: str = "unknown",
         doc_type: Optional[str] = None,
+        context_type: Optional[str] = None,
 ) -> None:
     """ドキュメントと埋め込みをベクトルDBに永続保存する。"""
     import main as m
@@ -94,7 +95,8 @@ def set_cached_context(
     try:
         embeddings = m.embed_texts(docs)
         set_cached_documents(
-            cache_key, docs, embeddings, source=source, doc_type=doc_type
+            cache_key, docs, embeddings, source=source, doc_type=doc_type,
+            context_type=context_type,
         )
     except Exception as exc:
         logger.exception("chromadb set failed key=%s error=%s", cache_key, exc)

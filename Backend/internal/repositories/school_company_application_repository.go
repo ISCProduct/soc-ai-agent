@@ -1,6 +1,7 @@
 package repositories
 
 import (
+	"context"
 	"errors"
 
 	"Backend/internal/models"
@@ -83,9 +84,37 @@ func (r *SchoolCompanyApplicationRepository) ListBySchool(schoolID uint, status 
 	return apps, nil
 }
 
-// UpdateStatus は申請の状態と審査者を更新する。承認・却下で使う。
+// UpdateStatus は承認待ちの申請の状態と審査者を更新する。却下で使う。
+// 既に承認待ちでなければ ErrStatusConflict を返す（同時の承認と却下で後勝ちにしない）。
 func (r *SchoolCompanyApplicationRepository) UpdateStatus(id uint, status string, reviewedBy uint) error {
-	return r.db.Model(&models.SchoolCompanyApplication{}).
-		Where("id = ?", id).
-		Updates(map[string]any{"status": status, "reviewed_by": reviewedBy}).Error
+	return updatePendingStatus(r.db, id, status, reviewedBy)
+}
+
+// Approve は承認待ちの申請を承認し、承認済み企業リストに追加する。
+//
+// 1つのトランザクションで行うので、どちらかが失敗すれば両方なかったことになる。
+// 既に承認済みリストにある企業（一意制約違反）はべき等に扱う。
+func (r *SchoolCompanyApplicationRepository) Approve(ctx context.Context, id, reviewedBy uint, approval *models.SchoolCompanyApproval) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := updatePendingStatus(tx, id, models.SchoolCompanyApplicationApproved, reviewedBy); err != nil {
+			return err
+		}
+		if err := tx.Create(approval).Error; err != nil && !isDuplicateEntryErr(err) {
+			return err
+		}
+		return nil
+	})
+}
+
+func updatePendingStatus(db *gorm.DB, id uint, status string, reviewedBy uint) error {
+	res := db.Model(&models.SchoolCompanyApplication{}).
+		Where("id = ? AND status = ?", id, models.SchoolCompanyApplicationPending).
+		Updates(map[string]any{"status": status, "reviewed_by": reviewedBy})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrStatusConflict
+	}
+	return nil
 }
