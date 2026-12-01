@@ -27,6 +27,13 @@ const CONDITIONS = [
 
 const PREVIEW = 3
 
+/** スマホ幅ではエラーの「再読み込み」を文の下に置き、文を細く折り返させない（SOCAIAGENT-679 の Figma 案）。PC は右に置いたまま。 */
+export const alertActionBelowOnXsSx = {
+  flexWrap: { xs: 'wrap', sm: 'nowrap' },
+  '& .MuiAlert-message': { flex: { xs: '1 1 0', sm: 'initial' }, minWidth: 0 },
+  '& .MuiAlert-action': { width: { xs: '100%', sm: 'auto' }, ml: { xs: 0, sm: 'auto' }, pl: { xs: 0, sm: 2 } },
+} as const
+
 async function loadRows(): Promise<Row[]> {
   const access = await getAdminSchoolAccess()
   // ponytail: 担当校が複数ある教員は先頭校だけを数える。全校合算が要るなら学校ごとに並べる。
@@ -67,7 +74,7 @@ export function StudentsNeedingAttention() {
 
   return (
     <Box component="section" aria-labelledby="needs-attention-heading" sx={{ mb: 3 }}>
-      <Typography id="needs-attention-heading" variant="h6" sx={{ mt: 1, mb: 1.5 }}>
+      <Typography id="needs-attention-heading" variant="h6" component="h2" sx={{ mt: 1, mb: 1.5 }}>
         対応が必要な学生
       </Typography>
       <Card elevation={0} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1 }}>
@@ -79,7 +86,8 @@ export function StudentsNeedingAttention() {
           ) : state.kind === 'error' ? (
             <Alert
               severity="error"
-              action={<Button color="inherit" size="small" onClick={() => load()}>再読み込み</Button>}
+              sx={alertActionBelowOnXsSx}
+              action={<Button color="inherit" onClick={() => load()}>再読み込み</Button>}
             >
               対応が必要な学生を読み込めませんでした。時間をおいて再読み込みしてください。
             </Alert>

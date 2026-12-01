@@ -109,6 +109,8 @@ export default function PageContent() {
   const [userId, setUserId] = useState<number | null>(null)
   const [events, setEvents] = useState<ScheduleEvent[]>([])
   const [error, setError] = useState<string | null>(null)
+  // 追加・編集ダイアログの保存失敗。画面側の error に出すとダイアログの裏に隠れて見えない
+  const [dialogError, setDialogError] = useState<string | null>(null)
   const [loaded, setLoaded] = useState(false)
   const [viewYear, setViewYear] = useState(new Date().getFullYear())
   const [viewMonth, setViewMonth] = useState(new Date().getMonth())
@@ -135,6 +137,7 @@ export default function PageContent() {
       if (!res.ok) throw new Error('スケジュールの取得に失敗しました')
       const data = await res.json()
       setEvents(Array.isArray(data) ? data : [])
+      setError(null)
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : 'スケジュールの取得に失敗しました')
     } finally {
@@ -171,6 +174,7 @@ export default function PageContent() {
       ...EMPTY_FORM,
       scheduled_at: date ? `${formatLocalDateKey(date)}T10:00` : '',
     })
+    setDialogError(null)
     setDialogOpen(true)
   }
 
@@ -183,13 +187,14 @@ export default function PageContent() {
       scheduled_at: isoToDatetimeLocal(ev.scheduled_at),
       notes: ev.notes,
     })
+    setDialogError(null)
     setDialogOpen(true)
   }
 
   const handleSave = async () => {
     if (!userId) return
     setSaving(true)
-    setError(null)
+    setDialogError(null)
     try {
       const payload = {
         ...form,
@@ -205,13 +210,14 @@ export default function PageContent() {
         body: JSON.stringify(payload),
       })
       if (!res.ok) {
-        const data = await res.text()
-        throw new Error(data || '保存に失敗しました')
+        // 応答本文はサーバー内部の文言を含みうるので出さない
+        setDialogError('保存できませんでした。入力内容を確かめて、もう一度お試しください')
+        return
       }
       setDialogOpen(false)
       await fetchEvents()
-    } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : String(e))
+    } catch {
+      setDialogError('保存できませんでした。通信を確かめてもう一度お試しください')
     } finally {
       setSaving(false)
     }
@@ -457,9 +463,15 @@ export default function PageContent() {
       </Box>
 
       {/* Create / Edit dialog */}
-      <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} maxWidth="sm" fullWidth aria-labelledby="schedule-event-form-title">
+      {/* 保存中は閉じない（閉じると保存の失敗がダイアログの中に出ても見えない） */}
+      <Dialog open={dialogOpen} onClose={() => { if (!saving) setDialogOpen(false) }} maxWidth="sm" fullWidth aria-labelledby="schedule-event-form-title">
         <DialogTitle id="schedule-event-form-title">{editingId ? 'イベントを編集' : 'イベントを追加'}</DialogTitle>
         <DialogContent>
+          {dialogError && (
+            <Alert severity="error" sx={{ mt: 1 }}>
+              {dialogError}
+            </Alert>
+          )}
           <Stack spacing={2} mt={1}>
             <TextField
               label="企業名"
@@ -514,8 +526,8 @@ export default function PageContent() {
             </Button>
           )}
           <Box flex={1} />
-          <Button onClick={() => setDialogOpen(false)}>キャンセル</Button>
-          <Button variant="contained" onClick={handleSave} disabled={saving}>
+          <Button onClick={() => setDialogOpen(false)} disabled={saving}>キャンセル</Button>
+          <Button variant="contained" onClick={handleSave} disabled={saving || !form.company_name.trim() || !form.scheduled_at}>
             {saving ? '保存中...' : '保存'}
           </Button>
         </DialogActions>

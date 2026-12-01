@@ -432,7 +432,9 @@ def test_rebuild_student_profiles_resumes_interrupted_swap(service_created_empty
         # 中断のあとに rag-review が起動し、空の cosine の student_profiles を作った
         client.get_or_create_collection("student_profiles", metadata={"hnsw:space": "cosine"})
 
-    assert rb.rebuild_student_profiles(client) == {"status": "interrupted", "action": "resume", "old_count": 3}
+    assert rb.rebuild_student_profiles(client) == {
+        "status": "interrupted", "action": "resume", "old_count": 3, "kept_new": 0,
+    }
     out = rb.rebuild_student_profiles(client, apply=True)
 
     assert out["status"] == "resumed"
@@ -448,11 +450,49 @@ def test_rebuild_student_profiles_rolls_back_when_swap_is_incomplete():
 
     out = rb.rebuild_student_profiles(client, apply=True)
 
-    assert out == {"status": "rolled_back", "count": 3}
+    assert out == {"status": "rolled_back", "count": 3, "kept_new": 0}
     assert vs.collection_space(client.collections["student_profiles"]) == "l2"
     assert len(client.collections["student_profiles"].rows) == 3
     # もう一度動かせば写し直して入れ替える
     assert rb.rebuild_student_profiles(client, apply=True)["status"] == "swapped"
+
+
+@pytest.mark.parametrize("swap_complete", [True, False])
+def test_interrupted_swap_keeps_registrations_made_after_interruption(swap_complete):
+    # 中断のあとに rag-review が student_profiles を作り、新しい登録（学生10）と既存の学生の更新（学生1）が入った。
+    # 移行済みと誤って判定せず、既存の学生も新しい登録も検索に残す（SOCAIAGENT-554 のレビュー）
+    client = FakeFullChroma()
+    rb = _interrupt_after_old_rename(client)
+    if not swap_complete:
+        del client.collections[rb.STUDENT_SWAP].rows["student-0"]
+    current = client.get_or_create_collection("student_profiles", metadata={"hnsw:space": "cosine"})
+    current.upsert(ids=["student-10", "student-1"], documents=["", ""], embeddings=[[9.0, 1.0], [1.5, 1.0]],
+                   metadatas=[{"user_id": 10}, {"user_id": 1, "updated": True}])
+
+    plan = rb.rebuild_student_profiles(client)
+    assert plan["status"] == "interrupted" and plan["kept_new"] == 2
+    out = rb.rebuild_student_profiles(client, apply=True)
+
+    assert out["status"] == ("resumed" if swap_complete else "rolled_back")
+    rows = client.collections["student_profiles"].rows
+    assert sorted(rows) == ["student-0", "student-1", "student-10", "student-2"]
+    assert rows["student-1"]["metadata"].get("updated") is True  # 中断のあとの更新が勝つ
+    assert vs.collection_space(client.collections["student_profiles"]) == ("cosine" if swap_complete else "l2")
+
+
+def test_delete_student_during_interruption_also_removes_from_swap(monkeypatch):
+    # 改名の途中で止まっている間の削除は、写しにも反映する（再開したときに消した学生が戻らない）
+    import student_profile_store as sps
+
+    client = FakeFullChroma()
+    monkeypatch.setattr(sps, "get_chroma_client", lambda: client)
+    rb = _interrupt_after_old_rename(client)
+
+    sps.delete_student(2)
+    rb.rebuild_student_profiles(client, apply=True)
+
+    assert "student-2" not in client.collections["student_profiles"].rows
+    assert "student-2" not in client.collections[rb.STUDENT_OLD].rows
 
 
 def test_delete_student_also_removes_from_old_collection(monkeypatch):

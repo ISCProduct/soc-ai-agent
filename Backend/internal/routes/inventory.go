@@ -61,6 +61,7 @@ func Inventory() []Route {
 	budget := NewAIBudgetGuards(nil)
 	SetupChatRoutes(api, nil, "", nil, nil, budget)
 	SetupCompanyRoutes(api, nil, "", nil, nil, budget)
+	SetupCompanyResearchRoutes(api, nil, "", nil, nil, budget)
 	SetupCompanySearchRoutes(api, nil, "", nil, nil)
 	SetupAdminRoutes(api,
 		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
@@ -92,6 +93,7 @@ func Inventory() []Route {
 	SetupCollectiveInsightRoutes(api, nil, "", nil, nil)
 	SetupAssessmentRoutes(api, nil, "", nil, nil, budget)
 	SetupAssessmentSchoolRoutes(api, nil, nil, nil, "")
+	SetupConsultationRoutes(api, nil, "", nil, nil, nil, nil, "")
 	SetupAbilityRoutes(api, nil, "", nil, nil)
 
 	out := make([]Route, 0, len(e.Routes())+len(mainGoRoutes))

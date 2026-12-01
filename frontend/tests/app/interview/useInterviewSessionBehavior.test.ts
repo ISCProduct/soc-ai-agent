@@ -324,7 +324,8 @@ describe('useInterviewSession の挙動', () => {
     expect(scoreIdx).toBeLessThan(finishIdx)
     expect(finishIdx).toBeLessThan(detailIdx)
     expect(calls.filter(isDetail)).toHaveLength(1)
-    expect(calls[calls.length - 1]).toContain('session_id=interview-7')
+    // 前後とも session_id を付けず、バックエンドが選ぶ書き込み先から取る（SOCAIAGENT-744）
+    expect(calls.filter(u => u.includes('/user/weight-scores'))).toEqual(['/api/user/weight-scores', '/api/user/weight-scores'])
 
     unmount()
   })

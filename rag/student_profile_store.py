@@ -24,6 +24,8 @@ COLLECTION_STUDENT_PROFILES = "student_profiles"
 # cosine へ切り替える前の l2 のコレクション（SOCAIAGENT-554。scripts/rebuild_collections.py --student-profiles が作る）。
 # 切り戻し用に7日残すので、その間の削除（同意撤回・退会）はこちらにも反映する
 COLLECTION_STUDENT_PROFILES_OLD = "student_profiles__l2old554"
+# 切り替えの写し（cosine）。改名の途中で止まっている間だけ残る。その間の削除はこちらにも反映する
+COLLECTION_STUDENT_PROFILES_SWAP = "student_profiles__cos554"
 
 
 def _collection() -> Any:
@@ -88,13 +90,16 @@ def _delete_from_old(user_id: int) -> None:
     旧いほうに残ったまま切り戻したときに、同意撤回・退会した学生が検索に戻る。
     """
     client = get_chroma_client()
-    if COLLECTION_STUDENT_PROFILES_OLD not in _collection_names(client):
-        return  # 切り替え前のコレクションが無い（切り替えていない・消し終わった）
-    try:
-        old = client.get_collection(COLLECTION_STUDENT_PROFILES_OLD)
-    except _MISSING_COLLECTION_ERRORS:
-        return  # 一覧を見たあとに消された
-    old.delete(ids=[_doc_id(user_id)])
+    existing = _collection_names(client)
+    # 改名の途中で止まっている間は写しも残る。再開すると写しが student_profiles になるので、写しからも消す
+    for name in (COLLECTION_STUDENT_PROFILES_OLD, COLLECTION_STUDENT_PROFILES_SWAP):
+        if name not in existing:
+            continue  # 無い（切り替えていない・消し終わった・改名が済んだ）
+        try:
+            col = client.get_collection(name)
+        except _MISSING_COLLECTION_ERRORS:
+            continue  # 一覧を見たあとに消された・改名された
+        col.delete(ids=[_doc_id(user_id)])
 
 
 def _missing_collection_errors() -> tuple:

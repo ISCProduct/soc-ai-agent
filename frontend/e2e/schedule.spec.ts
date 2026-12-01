@@ -85,6 +85,8 @@ test.describe('選考スケジュール管理フロー', () => {
       if (await companyInput.isVisible()) {
         await companyInput.fill('新規企業')
       }
+      // 企業名と日時がそろうまで保存ボタンは押せない（SOCAIAGENT-743）
+      await page.getByLabel(/^日時/).fill('2026-12-01T10:00')
 
       const saveButton = page.getByRole('button', { name: /保存|登録|追加/ })
       if (await saveButton.count() > 0) {

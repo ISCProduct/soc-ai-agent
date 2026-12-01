@@ -170,8 +170,13 @@ WHERE allow_scout_visibility = 1 AND withdrawn_at IS NULL AND role = 'student' A
 
 #### 改名の途中で止まったとき
 
-`student_profiles` が無い、または止まったあとに rag-review が空の `student_profiles` を作ったときは、もう一度 `--student-profiles --apply` を動かす。
-写し（`student_profiles__cos554`）が元と同じ件数そろっていれば再開し、そろっていなければ元に戻す（`--apply` なしなら、どちらをするかだけを出す）。空の `student_profiles` は件数 0 のときだけ消す。
+元を `student_profiles__l2old554` に改名したあと、写し（`student_profiles__cos554`）を `student_profiles` に改名する前に止まると、
+退避先と写しが両方残る。このときは、もう一度 `--student-profiles --apply` を動かす（`--apply` なしなら、どちらをするかと残す件数だけを出す）。
+
+- 写しが元と同じ件数そろっていれば、写しを `student_profiles` にする（再開）。そろっていなければ、元を `student_profiles` に戻す（切り戻し）
+- 止まったあとに rag-review が `student_profiles` を作り、新しい登録・更新が入っていても、入れ替える先へ写してから入れ替える
+  （同じ学生は新しいほうが勝つ）。移行済みと判定して既存の学生が検索から消える、ということはない
+- 止まっている間の削除（同意撤回・退会）は、`delete_student` が退避先と写しの両方にも反映するので、再開・切り戻しで戻らない
 
 #### 企業データの世代と、fetched_at_ts のバックフィル（#2455）の順番
 
