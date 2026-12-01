@@ -110,10 +110,7 @@ func filterCanonicalMeasuredScores(in map[string]float64) map[string]float64 {
 		if !ok {
 			continue
 		}
-		// 0 は未評価の初期値として扱う。診断が進んでいない軸を重視度 0 に落とさない。
-		if score == 0 {
-			continue
-		}
+		// カテゴリが記録されていれば、0 点でも計測済みとして扱う。
 		out[key] = score
 	}
 	return out
@@ -124,16 +121,13 @@ func (r *ProfileRecalculationRepository) loadUserWeightScores(ctx context.Contex
 		return map[string]float64{}, nil
 	}
 	var rows []models.UserWeightScore
-	err := r.db.WithContext(ctx).Where("user_id = ? AND session_id = ? AND score <> 0", userID, sessionID).
+	err := r.db.WithContext(ctx).Where("user_id = ? AND session_id = ?", userID, sessionID).
 		Find(&rows).Error
 	if err != nil {
 		return nil, fmt.Errorf("学生スコア取得エラー: %w", err)
 	}
 	out := map[string]float64{}
 	for _, row := range rows {
-		if row.Score == 0 {
-			continue
-		}
 		normalized, err := valueobject.ParseWeightCategory(row.WeightCategory)
 		if err != nil {
 			continue
