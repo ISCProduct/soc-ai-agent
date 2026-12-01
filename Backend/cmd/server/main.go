@@ -731,12 +731,13 @@ func main() {
 	routes.SetupCollectiveInsightRoutes(api, collectiveInsightController, cfg.UserSecret, userDeletionService, organizationService)
 	api.POST("/company-entry", companyEntryController.Submit, echoCompanyEntryRateLimit())
 	api.GET("/whats-new", releaseNoteController.List, routes.EchoUserAuth(cfg.UserSecret, userDeletionService))
+	// 企業応募メールの再送は従来の管理者権限を維持する。
+	api.POST("/admin/company-entry-submissions/:id/resend-email", companyEntryController.ResendEmail, routes.EchoAdminAuth(userRepo, cfg.AdminSecret), routes.EchoRequireAdmin())
 	// 企業ユーザー招待・学習データ出力等は担当校に閉じない横断操作なので、
 	// システム管理者（is_admin かつ担当校0件）だけに限定する（SOCAIAGENT-752）。
 	// EchoRequireAdmin だと担当校付き is_admin も通るため、EchoRequirePlatformAdmin を使う。
 	// SetupAdminRoutes の外で作られているため、グループに明示的に掛ける。
 	adminEntry := api.Group("/admin", routes.EchoAdminAuth(userRepo, cfg.AdminSecret), routes.EchoRequirePlatformAdmin(schoolService))
-	adminEntry.POST("/company-entry-submissions/:id/resend-email", companyEntryController.ResendEmail)
 	adminEntry.POST("/companies/:id/company-users", adminCompanyUserController.Invite)
 	adminEntry.GET("/companies/:id/company-users", adminCompanyUserController.List)
 	adminEntry.PATCH("/companies/:id/company-users/:userID", adminCompanyUserController.SetDisabled)

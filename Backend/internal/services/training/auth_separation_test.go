@@ -84,6 +84,19 @@ func TestAdminEntry_企業ユーザー招待もシステム管理者専用(t *te
 	}
 }
 
+func TestAdminEntry_メール再送は従来の管理者認証を維持する(t *testing.T) {
+	src, err := os.ReadFile("../../../cmd/server/main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := findLine(string(src), "/company-entry-submissions/:id/resend-email")
+	for _, required := range []string{`api.POST("/admin/company-entry-submissions/:id/resend-email"`, "EchoAdminAuth(", "EchoRequireAdmin()"} {
+		if !strings.Contains(line, required) {
+			t.Errorf("メール再送のルートに %s が必要: %s", required, strings.TrimSpace(line))
+		}
+	}
+}
+
 func findLine(text, needle string) string {
 	for _, line := range strings.Split(text, "\n") {
 		if strings.Contains(line, needle) && !strings.HasPrefix(strings.TrimSpace(line), "//") {
