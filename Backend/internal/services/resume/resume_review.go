@@ -645,9 +645,14 @@ func (s *ResumeService) streamRAGReport(ctx context.Context, w http.ResponseWrit
 	defer ragBody.Close()
 	report, err := relaySSEChunks(ragBody, w)
 	if err != nil {
-		// 無通信・全体の上限で切ったときも、ここまでに届いた分でレビューを続ける（取得の失敗と同じ扱い）。
-		// 理由だけをログに残す（本文は出さない）
+		// 無通信・全体の上限などで途中で切れた。途中までのレポートは採点の企業情報に使わない
+		// （取得に失敗したときと同じく、企業のブリーフだけで採点する）。理由だけをログに残す（本文は出さない）
 		log.Printf("resume_review_stream: rag stream interrupted: %v (received=%d)", err, len(report))
+		if report != "" {
+			// 画面には届いた分が出ているので、途中で打ち切られたことを書き添える
+			writeRAGInterruptedNotice(w)
+		}
+		return ""
 	}
 	return report
 }
@@ -687,6 +692,19 @@ func flushSSE(w http.ResponseWriter) {
 		}
 		return
 	}
+}
+
+// ragInterruptedNotice は、企業情報のレポートが途中で打ち切られたことを利用者に伝える文。
+const ragInterruptedNotice = "\n\n（企業情報のレポートは途中で打ち切られました。スコアと指摘はこのレポートを使わずに作成しています）"
+
+// writeRAGInterruptedNotice は打ち切りの一文を、レポートの続き（chunk イベント）として送る。
+func writeRAGInterruptedNotice(w http.ResponseWriter) {
+	payload, err := json.Marshal(map[string]string{"type": "chunk", "text": ragInterruptedNotice})
+	if err != nil {
+		return
+	}
+	fmt.Fprintf(w, "data: %s\n\n", payload)
+	flushSSE(w)
 }
 
 // relaySSEChunks はFastAPIからのSSEストリームを読み取り、chunk イベントをそのまま

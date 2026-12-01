@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -100,8 +101,8 @@ func TestStreamRAGReport_KeepsStreamingWhileDataFlows(t *testing.T) {
 	}
 }
 
-// 無通信で切れても、それまでに届いた分でレビューを続ける（取得の失敗と同じ扱い）。
-func TestStreamRAGReport_ReturnsPartialReportOnIdle(t *testing.T) {
+// 無通信で切れたら、途中までのレポートは採点に使わず（取得の失敗と同じ扱い）、画面には打ち切りを書き添える。
+func TestStreamRAGReport_DiscardsPartialReportOnIdle(t *testing.T) {
 	release := make(chan struct{})
 	newRAGStreamServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -114,9 +115,15 @@ func TestStreamRAGReport_ReturnsPartialReportOnIdle(t *testing.T) {
 	defer close(release)
 	s := &ResumeService{}
 
-	report := s.streamRAGReport(context.Background(), httptest.NewRecorder(), "本文", "テスト社", "", 0)
+	rec := httptest.NewRecorder()
 
-	if report != "前半" {
-		t.Fatalf("届いた分が返らない: %q", report)
+	report := s.streamRAGReport(context.Background(), rec, "本文", "テスト社", "", 0)
+
+	if report != "" {
+		t.Fatalf("途中までのレポートを採点に渡している: %q", report)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "前半") || !strings.Contains(body, "途中で打ち切られました") {
+		t.Fatalf("届いた分と打ち切りの一文が画面へ送られていない:\n%s", body)
 	}
 }

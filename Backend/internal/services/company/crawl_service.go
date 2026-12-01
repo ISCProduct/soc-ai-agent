@@ -51,6 +51,7 @@ func NewCrawlService(repo repository.CrawlRepository, companyRepo repository.Com
 
 // Stop はサーバー停止のときに呼ぶ。実行中のバッチは次の企業へ進まず、実行中の AI 呼び出しも取り消す。
 // 止めたバッチは次回の実行で続きから取り直す（未取得のものだけを取るので、二重には取らない）。
+// 取り消しは戻せない（以後このサービスのバッチはすぐ止まる）。プロセスを止めるときだけ呼ぶこと。
 func (s *CrawlService) Stop() {
 	if s != nil && s.stop != nil {
 		s.stop()
