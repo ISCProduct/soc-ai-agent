@@ -147,6 +147,10 @@ def _parse_hints_from_text(company_name: str, position: str, research_text: str)
     import json as _json
     import main as m
 
+    # 根拠のないテキストで LLM を呼ぶと、推測の質問を作るうえに毎回課金される（SOCAIAGENT-741）
+    if not research_text.strip():
+        logger.info("hints parse skipped company=%s llm_skipped=true reason=empty_research", company_name)
+        return CompanyHintsResponse(style_tags=[], top_questions=[])
     api_key = os.getenv("OPENAI_API_KEY")
     if not api_key:
         return CompanyHintsResponse(style_tags=[], top_questions=[])

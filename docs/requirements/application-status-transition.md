@@ -199,6 +199,7 @@ stateDiagram-v2
 | --- | --- |
 | 許可されていないステータス遷移 | `invalid_status_transition` |
 | 終了状態から通常更新しようとした | `application_already_closed` |
+| 確認後に別の操作で状態が変わっていた（同時更新） | `application_status_conflict`（409） |
 | 同一企業へ重複応募しようとした | `duplicate_active_application` |
 | 権限のないユーザーが更新しようとした | `forbidden` |
 | 内定以外を承諾しようとした | `application_not_offered` |

@@ -15,7 +15,11 @@ export async function GET(request: NextRequest) {
     },
   })
   if (!res.ok) {
-    return NextResponse.json({ error: 'Export failed' }, { status: res.status })
+    // ステータスとエラーメッセージ(413 の絞り込み案内など)を画面へそのまま伝える
+    return new NextResponse(await res.text(), {
+      status: res.status,
+      headers: { 'Content-Type': res.headers.get('Content-Type') ?? 'application/json' },
+    })
   }
   const csv = await res.text()
   return new NextResponse(csv, {

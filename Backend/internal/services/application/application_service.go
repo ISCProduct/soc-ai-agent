@@ -271,7 +271,11 @@ func (s *ApplicationService) updateStatus(applicationID uint, userID uint, statu
 		return nil, fmt.Errorf("invalid_status_transition: %s から %s への遷移は許可されていません", app.Status, status)
 	}
 
-	if err := s.appRepo.UpdateStatus(applicationID, status, notes); err != nil {
+	// 読んだときの状態を条件に更新する。確認後に辞退などで状態が変わっていれば上書きしない。
+	if err := s.appRepo.UpdateStatus(applicationID, app.Status, status, notes); err != nil {
+		if errors.Is(err, repositories.ErrStatusConflict) {
+			return nil, fmt.Errorf("application_status_conflict: 他の人が先にステータスを更新しました。画面を再読み込みしてください")
+		}
 		return nil, fmt.Errorf("ステータス更新エラー: %w", err)
 	}
 	s.recordStatusEvent(applicationID, app.UserID, current, status, actorRole)
