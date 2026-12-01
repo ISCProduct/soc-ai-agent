@@ -64,7 +64,11 @@ test.describe('選考スケジュール管理フロー', () => {
 
   test('選考スケジュールページが表示される', async ({ page }) => {
     await page.goto('/schedule')
-    await expect(page.getByText('選考スケジュール')).toBeVisible({ timeout: 8000 })
+    // loading.tsx の見出しと本文の見出しが一時的に重なるので、読み込み終了を待ってから1件だけ見る
+    await expect(page.getByRole('status', { name: '選考スケジュールを読み込み中...' })).toHaveCount(0, {
+      timeout: 15000,
+    })
+    await expect(page.getByRole('heading', { name: '選考スケジュール' })).toBeVisible({ timeout: 8000 })
   })
 
   test('既存のイベントが一覧表示される', async ({ page }) => {
@@ -75,7 +79,10 @@ test.describe('選考スケジュール管理フロー', () => {
 
   test('新しいイベントを登録できる', async ({ page }) => {
     await page.goto('/schedule')
-    await expect(page.getByText('選考スケジュール')).toBeVisible({ timeout: 8000 })
+    await expect(page.getByRole('status', { name: '選考スケジュールを読み込み中...' })).toHaveCount(0, {
+      timeout: 15000,
+    })
+    await expect(page.getByRole('heading', { name: '選考スケジュール' })).toBeVisible({ timeout: 8000 })
 
     const addButton = page.getByRole('button', { name: /追加|新規|＋|\+/ })
     if (await addButton.count() > 0) {
