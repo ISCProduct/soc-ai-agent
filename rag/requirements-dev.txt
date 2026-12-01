@@ -1,0 +1,8 @@
+# RAG のテスト用の依存（SOCAIAGENT-665）。本番のイメージ（rag/Dockerfile）は requirements.txt だけを入れるので、
+# ここに書いたものは本番に入らない。
+# インストール: pip install -r requirements-dev.txt -c constraints.txt
+# 依存の脆弱性スキャン（pip-audit）は、検査する依存に混ぜないよう CI で別の環境に入れる（rag-tests.yml）ので、ここには書かない。
+-r requirements.txt
+pytest==9.2.0
+coverage>=7.6.0,<8.0
+pytest-cov>=6.0.0,<8.0

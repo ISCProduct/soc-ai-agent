@@ -496,6 +496,7 @@ GET /training/export
 | `rag/training/` | LoRA 学習・データ出力スクリプト |
 | `rag/constraints.txt` | バージョン制約ファイル（`-c` で渡す。単体で `-r` に渡さない） |
 | `rag/requirements.txt` | 直接依存の宣言（主インストール元。全件に上下限つき。`test_requirements_declaration_is_bounded` が強制する） |
+| `rag/requirements-dev.txt` | テスト用の依存（`-r requirements.txt` ＋ pytest・coverage・pytest-cov）。CI のテストはこちらを入れる。本番のイメージには入れない |
 | `rag/training/export_training_data.py` | ログからトレーニングデータを生成 |
 
 ---
@@ -517,8 +518,12 @@ LOG_LEVEL=DEBUG python3 main.py
 
 ### テスト
 
+テスト用の道具（pytest・coverage・pytest-cov）は `requirements-dev.txt` に分けてある（SOCAIAGENT-665）。
+本番のイメージ（`rag/Dockerfile`）は `requirements.txt` だけを入れるので、pytest は入らない。
+
 ```sh
 cd rag
+pip install -r requirements-dev.txt -c constraints.txt   # -r requirements.txt を含む
 python3 -m pytest tests/ -v
 ```
 
