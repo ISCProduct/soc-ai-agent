@@ -46,8 +46,12 @@ async function readBudgetResponse<T extends BudgetListResponse | BudgetActionRes
   return data
 }
 
+function scopeName(scope: BudgetScope): string {
+  return scope === 'user' ? '利用者' : '学校'
+}
+
 function scopeLabel(setting: Pick<BudgetSetting, 'scope' | 'scope_id'>): string {
-  return `${setting.scope === 'user' ? '利用者' : '学校'}ID ${setting.scope_id}`
+  return `${scopeName(setting.scope)}ID ${setting.scope_id}`
 }
 
 function limitLabel(limit: number, used: number): string {
@@ -69,6 +73,9 @@ export function AIBudgetSettings() {
   const requestID = useRef(0)
   // 解除の確認ダイアログで確認中の設定。null なら閉じている（SOCAIAGENT-731）
   const [deleteTarget, setDeleteTarget] = useState<BudgetSetting | null>(null)
+  // 解除した行は一覧の取り直しで消えるので、フォーカスを結果のメッセージ（role="status"）へ移す
+  const statusRef = useRef<HTMLParagraphElement>(null)
+  const focusStatusAfterDelete = useRef(false)
 
   const fetchSettings = useCallback(async (requestedOffset = 0) => {
     const currentRequestID = ++requestID.current
@@ -98,6 +105,12 @@ export function AIBudgetSettings() {
   useEffect(() => {
     void fetchSettings(0)
   }, [fetchSettings])
+
+  useEffect(() => {
+    if (!focusStatusAfterDelete.current || deleteTarget !== null || loading) return
+    focusStatusAfterDelete.current = false
+    statusRef.current?.focus()
+  }, [deleteTarget, loading])
 
   const saveSetting = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -140,7 +153,6 @@ export function AIBudgetSettings() {
     }
   }
 
-  // 解除は確認ダイアログ（ConfirmDialog）で確定してから実行する。失敗は画面の上の role="alert" で知らせる
   const deleteSetting = async (setting: BudgetSetting) => {
     setError('')
     setMessage('')
@@ -154,11 +166,15 @@ export function AIBudgetSettings() {
         headers: authService.getAdminFetchHeaders(),
       })
       await readBudgetResponse<BudgetActionResponse>(response)
-      setMessage('AI利用上限を解除しました')
-      await fetchSettings(settings.length === 1 && offset > 0 ? Math.max(0, offset - PAGE_LIMIT) : offset)
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'AI利用上限を解除できませんでした')
+      // どの対象の解除に失敗したかが分かるよう、対象を先に書く
+      setError(`${scopeLabel(setting)}：${err instanceof Error ? err.message : 'AI利用上限を解除できませんでした'}`)
+      return
     }
+    setMessage('AI利用上限を解除しました')
+    focusStatusAfterDelete.current = true
+    // 一覧の取り直しは待たない（ダイアログは解除の API が終わった時点で閉じる）
+    void fetchSettings(settings.length === 1 && offset > 0 ? Math.max(0, offset - PAGE_LIMIT) : offset)
   }
 
   return (
@@ -176,7 +192,7 @@ export function AIBudgetSettings() {
           </p>
         )}
         {message && (
-          <p role="status" className="rounded-md border px-3 py-2 text-sm">
+          <p ref={statusRef} tabIndex={-1} role="status" className="rounded-md border px-3 py-2 text-sm">
             {message}
           </p>
         )}
@@ -194,7 +210,7 @@ export function AIBudgetSettings() {
             </select>
           </label>
           <label className="grid gap-1 text-sm">
-            {scope === 'user' ? '利用者ID' : '学校ID'}
+            {scopeName(scope)}ID
             <input
               type="number"
               min="1"
@@ -252,7 +268,7 @@ export function AIBudgetSettings() {
             <tbody>
               {settings.map((setting) => (
                 <tr key={`${setting.scope}-${setting.scope_id}`} className="border-t">
-                  <td className="px-3 py-2">{setting.scope === 'user' ? '利用者' : '学校'}</td>
+                  <td className="px-3 py-2">{scopeName(setting.scope)}</td>
                   <td className="px-3 py-2">{setting.scope_id}</td>
                   <td className="px-3 py-2">{limitLabel(setting.daily_limit_usd, setting.daily_used_usd)}</td>
                   <td className="px-3 py-2">{limitLabel(setting.monthly_limit_usd, setting.monthly_used_usd)}</td>
@@ -304,6 +320,7 @@ export function AIBudgetSettings() {
             </div>
           </div>
         )}
+        {/* 解除は、この確認ダイアログで確定してから実行する。失敗は画面の上の role="alert" で知らせる */}
         <ConfirmDialog
           open={deleteTarget !== null}
           title="AI利用上限を解除"
