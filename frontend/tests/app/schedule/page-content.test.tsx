@@ -215,4 +215,14 @@ describe('選考スケジュールの画面', () => {
       await within(screen.getByRole('dialog')).findByText('保存できませんでした。通信を確かめてもう一度お試しください'),
     ).toBeInTheDocument()
   })
+
+  // #2219: 段階の色はテーマが表示設定に応じて配る CSS 変数。知らない段階は「その他」の色にする
+  it('一覧の段階の札は、段階ごとの色の変数で塗り、知らない段階は「その他」の変数にする', async () => {
+    mockFetch([event({ id: 1, stage: '内定', company_name: 'A社' }), event({ id: 2, stage: '一次面接', company_name: 'B社' })])
+    render(<PageContent />)
+    await screen.findAllByText('A社')
+    const chipOf = (label: string) => screen.getAllByText(label).map((el) => el.closest('.MuiChip-root')).find(Boolean) as HTMLElement
+    expect(getComputedStyle(chipOf('内定')).backgroundColor).toContain('var(--ui-stage-4')
+    expect(getComputedStyle(chipOf('一次面接')).backgroundColor).toContain('var(--ui-stage-5')
+  })
 })

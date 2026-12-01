@@ -100,8 +100,9 @@ def test_deadline_sec_rejects_non_finite(monkeypatch, value):
     assert deadline.web_search_deadline_sec() == deadline.DEFAULT_WEB_SEARCH_DEADLINE_SEC
 
 
-def test_hints_pipeline_falls_back_to_search_results_when_summary_is_late(monkeypatch):
-    # 検索は終わったが要約が上限に間に合わないときは、検索結果の連結を返す（要約が失敗したときと同じ）
+def test_hints_pipeline_returns_empty_when_summary_is_late(monkeypatch):
+    # 検索は終わっても要約が上限に間に合わないときは空を返す。
+    # 生テキストを返すと再埋め込みが既存ヒントを上書きする。
     import main
     from services import hints
 
@@ -120,7 +121,7 @@ def test_hints_pipeline_falls_back_to_search_results_when_summary_is_late(monkey
     monkeypatch.setattr(main, "OpenAI", SlowClient)
     started = time.monotonic()
     out = asyncio.run(hints._run_hints_web_search_pipeline("A社", "一般職", ["q1", "q2"]))
-    assert out == "結果:q1\n\n結果:q2"
+    assert out == ""
     assert time.monotonic() - started < 1.5
 
 
