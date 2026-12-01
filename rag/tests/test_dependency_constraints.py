@@ -326,8 +326,12 @@ class TestDevRequirementsAreSeparated:
 
     def test_dev_requirements_include_production_requirements(self):
         with open(_REQUIREMENTS_DEV_TXT, encoding="utf-8") as f:
-            lines = [line.strip() for line in f]
-        assert "-r requirements.txt" in lines, "requirements-dev.txt は -r requirements.txt で本番の依存を含める"
+            includes = [
+                os.path.normpath(m.group(1))
+                for line in f
+                if (m := re.match(r"^(?:-r|--requirement)\s*=?\s*(\S+)", line.strip()))
+            ]
+        assert "requirements.txt" in includes, "requirements-dev.txt は -r requirements.txt で本番の依存を含める"
 
     def test_dev_requirements_declare_test_tools(self):
         assert not _DEV_DECLARED_ERRORS, f"requirements-dev.txt にパースできない行がある: {_DEV_DECLARED_ERRORS}"
