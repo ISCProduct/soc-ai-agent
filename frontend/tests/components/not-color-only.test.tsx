@@ -10,6 +10,7 @@ import FormatFindingsSection from '@/components/feedback/FormatFindingsSection'
 import { LoginPage } from '@/components/auth/LoginPage'
 import ApplicationsPage from '@/app/applications/page-content'
 import SchedulePage from '@/app/schedule/page-content'
+import { SCHEDULE_STAGES } from '@/lib/student-theme'
 
 jest.mock('next/navigation', () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
@@ -131,13 +132,22 @@ describe('カレンダーの帯', () => {
     expect(within(shorts.find((el) => el.textContent === '1次')!.parentElement!).getByText(/A社/)).toBeInTheDocument()
   })
 
-  // 新しい種類を足したときに略称を付け忘れないよう、定義はソースで確かめる
+  // 新しい種類を足したときに略称を付け忘れないよう、定義はソースで確かめる。
+  // 略称は STAGE_SHORT（Record<ScheduleStage, string>）に持ち、種類の一覧は SCHEDULE_STAGES が正（#2219）。
+  // Record なので漏れは型でも落ちるが、空の略称は型では見つからないので、ここで確かめる
   const src = readFileSync(join(__dirname, '..', '..', 'app', 'schedule', 'page-content.tsx'), 'utf8')
 
   it('全部の種類に略称がある', () => {
-    const options = src.match(/const STAGE_OPTIONS = \[([\s\S]*?)\n\]/)?.[1] ?? ''
-    const rows = options.split('\n').filter((l) => l.includes('value:'))
-    expect(rows.length).toBeGreaterThan(0)
-    for (const row of rows) expect(row).toMatch(/short: '[^']+'/)
+    const block = src.match(/const STAGE_SHORT: Record<ScheduleStage, string> = \{([\s\S]*?)\n\}/)?.[1] ?? ''
+    const shorts = Object.fromEntries(
+      block
+        .split('\n')
+        .map((l) => l.match(/^\s*'?([^':]+?)'?: '([^']*)',?$/))
+        .filter((m): m is RegExpMatchArray => m !== null)
+        .map((m) => [m[1], m[2]]),
+    )
+    for (const stage of SCHEDULE_STAGES) {
+      expect({ stage, short: shorts[stage] }).toEqual({ stage, short: expect.stringMatching(/.+/) })
+    }
   })
 })

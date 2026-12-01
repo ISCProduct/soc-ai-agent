@@ -9,16 +9,14 @@ export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url)
   const sessionId = searchParams.get('session_id')
 
-  if (!sessionId) {
-    return NextResponse.json({ error: 'session_id is required' }, { status: 400 })
-  }
-
   try {
     // 認証ヘッダを渡す。これが無いと /api/user/profile は EchoUserAuth で 401 を返し、
     // 下の !res.ok に落ちて常に空配列になる（履歴書の前後比較と面接のスコア表示が
     // 無言で動かなくなっていた）。
+    // session_id 省略時はバックエンドがスコアの書き込み先を選ぶ（面接の前後比較。SOCAIAGENT-744）
+    const query = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : ''
     const res = await fetch(
-      `${BACKEND_URL}/api/user/profile?session_id=${encodeURIComponent(sessionId)}`,
+      `${BACKEND_URL}/api/user/profile${query}`,
       { headers: extractUserAuthHeaders(request) },
     )
     if (!res.ok) {

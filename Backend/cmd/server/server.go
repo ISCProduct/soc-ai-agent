@@ -188,7 +188,8 @@ func startMaintenanceJobs(crawlService *company.CrawlService, userDeletionServic
 
 	// L1 温存ジョブの作成はクロール本体と分けて起動する。
 	// 同じ goroutine に入れると、ここが落ちたときにクロールごと止まる。
-	safego.Go(crawlService.EnsureL1WarmCrawlSource)
+	// 自動で作る定期取得ジョブは、複数タスクで二重に作らないよう DB ロックの中でまとめて確かめる。
+	safego.Go(crawlService.EnsureDefaultCrawlSources)
 	safego.Every(1*time.Minute, false, crawlService.RunDueSources)
 	// 予定（締切・面接など）の前日通知（#2033）。同じ予定には1件だけ（dedupe_key）
 	safego.Every(1*time.Hour, true, notificationService.NotifyUpcomingSchedules)
@@ -277,7 +278,7 @@ const shutdownBudget = 25 * time.Second
 
 // startServer は HTTP サーバーを起動し、SIGTERM / SIGINT で処理中の要求を待ってから止める。
 // デプロイのたびに in-flight のリクエストと、キューに入った面接レポートが切れていた（SOCAIAGENT-514）。
-func startServer(e *echo.Echo, port string, interviewService *interview.InterviewService, queueServer *queue.Server) {
+func startServer(e *echo.Echo, port string, interviewService *interview.InterviewService, queueServer *queue.Server, crawlStopper stopper) {
 	slog.Info("Starting server", "port", port)
 	// ヘッダーの読み取りと keep-alive の放置に上限を置く。WriteTimeout は履歴書レビューの
 	// SSE を途中で切るので設定しない。予算判定はロックを持たないので、書き込みの遅い
@@ -310,13 +311,20 @@ func startServer(e *echo.Echo, port string, interviewService *interview.Intervie
 		// ドレイン中の2回目は、チャネルに溜めずプロセスの既定動作（終了）に戻す。
 		signal.Stop(sigCh)
 		slog.Info("shutdown signal received", "signal", sig.String())
-		shutdownWithinBudget(e, interviewService, queueServer)
+		shutdownWithinBudget(e, interviewService, queueServer, crawlStopper)
 	}
 }
 
+// stopper は停止のときに取り消すバッチ（企業クロール）。
+type stopper interface{ Stop() }
+
 // shutdownWithinBudget は HTTP・面接レポート・asynq を同時に止め、全体を shutdownBudget で打ち切る。
 // 直列に待つと 15 秒 + レポート生成 + asynq が ECS の 30 秒を超えて SIGKILL される。
-func shutdownWithinBudget(e *echo.Echo, interviewService *interview.InterviewService, queueServer *queue.Server) {
+func shutdownWithinBudget(e *echo.Echo, interviewService *interview.InterviewService, queueServer *queue.Server, crawlStopper stopper) {
+	// 企業クロールのバッチは待たずに取り消す（SOCAIAGENT-656）。未取得のものだけを取るので、次回の実行で続きから取り直せる
+	if crawlStopper != nil {
+		crawlStopper.Stop()
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), shutdownBudget)
 	defer cancel()
 

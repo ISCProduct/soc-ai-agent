@@ -1,6 +1,7 @@
 package main
 
 import (
+	"Backend/internal/companyfetch"
 	"Backend/internal/config"
 	abilitycontrollers "Backend/internal/controllers/ability"
 	admincontrollers "Backend/internal/controllers/admin"
@@ -10,6 +11,7 @@ import (
 	chatcontrollers "Backend/internal/controllers/chat"
 	companycontrollers "Backend/internal/controllers/company"
 	companysearchcontrollers "Backend/internal/controllers/companysearch"
+	consultationcontrollers "Backend/internal/controllers/consultation"
 	escontrollers "Backend/internal/controllers/es"
 	githubcontrollers "Backend/internal/controllers/github"
 	graduateoutcomecontrollers "Backend/internal/controllers/graduateoutcome"
@@ -27,6 +29,7 @@ import (
 	"Backend/internal/observability"
 	"Backend/internal/openai"
 	"Backend/internal/queue"
+	"Backend/internal/ragclient"
 	"Backend/internal/repositories"
 	"Backend/internal/routes"
 	"Backend/internal/scraper"
@@ -42,6 +45,7 @@ import (
 	"Backend/internal/services/companyportal"
 	"Backend/internal/services/costs"
 	"Backend/internal/services/diagnosis"
+	"Backend/internal/services/edinet"
 	"Backend/internal/services/email"
 	"Backend/internal/services/esreview"
 	"Backend/internal/services/flywheel"
@@ -339,7 +343,8 @@ func main() {
 	gbizInfoService.SetDetailFetcher(infoFetcher)
 	// gBizINFO は法人番号が無いと何も引けない。商号しか分かっていない企業のために、
 	// 国税庁 法人番号システムで法人番号を特定できるようにする(未設定なら無効)。
-	gbizInfoService.SetCorporateNumberFinder(houjinbangou.NewClientFromEnv())
+	houjinBangouClient := houjinbangou.NewClientFromEnv()
+	gbizInfoService.SetCorporateNumberFinder(houjinBangouClient)
 	relationsFetcher := company.NewCompanyRelationsFetcher(companyRepo, companyRelationRepo, aiClient, gbizInfoService)
 	relationsFetcher.SetSearchBudget(companySearchBudget)
 	relationsFetcher.SetSearchFlight(companySearchFlight)
@@ -350,6 +355,14 @@ func main() {
 	jobFetcher.SetSearchFlight(companySearchFlight)
 	crawlService.SetInfoFetcher(infoFetcher)
 	crawlService.SetJobFetcher(jobFetcher)
+	crawlService.SetCorporateNumberFinder(houjinBangouClient)
+	crawlService.SetRegistryFinder(houjinBangouClient) // 登記照合の日次ジョブ（SOCAIAGENT-617）
+	companyResearchRepo := repositories.NewCompanyResearchRepository(db)
+	researchRAG := ragclient.NewResearchClient(config.RAGReviewURL())
+	crawlService.SetEDINETIngest(edinet.NewClient(cfg.EDINETBaseURL, cfg.EDINETAPIKey), companyResearchRepo)
+	crawlService.SetResearchIndexer(researchRAG)
+	// 企業クロールのバッチの費用の上限（CRAWL_BATCH_MAX_COST_USD。既定は上限なし）の集計元（SOCAIAGENT-656）
+	crawlService.SetBatchCostReader(apiCallLogRepo)
 	auditLogService := admin.NewAuditLogService(auditLogRepo)
 	analysisService := analysis.NewAnalysisScoringService(
 		userWeightScoreRepo,
@@ -504,7 +517,7 @@ func main() {
 	adminSchoolController := admincontrollers.NewAdminSchoolController(schoolService)
 	// 掲載申請の審査キュー (#1507)。申請テーブルと承認リスト(school_company_approvals)を束ねる。
 	adminSchoolAppController := admincontrollers.NewAdminSchoolApplicationController(
-		schoolapproval.NewReviewService(repositories.NewSchoolCompanyApplicationRepository(db), schoolRepo),
+		schoolapproval.NewReviewService(repositories.NewSchoolCompanyApplicationRepository(db)),
 		schoolService,
 	)
 	// 個別求人停止 (#1508)。承認済み企業の求人でも学校ごとに止められる。
@@ -628,6 +641,14 @@ func main() {
 	aiBudgetGuards := routes.NewAIBudgetGuards(aiBudgetService)
 	routes.SetupChatRoutes(api, chatController, cfg.UserSecret, userDeletionService, organizationService, aiBudgetGuards)
 	routes.SetupCompanyRoutes(api, relationController, cfg.UserSecret, userDeletionService, organizationService, aiBudgetGuards)
+	researchChatService := company.NewResearchChatService(companyRepo, companyResearchRepo, researchRAG, aiClient, repositories.NewResearchChatQuotaRepository(db))
+	{
+		ondemandLLM := companyfetch.NewLLM(aiClient)
+		ondemandFill := company.NewResearchOnDemandFillService(companyResearchRepo, ondemandLLM, researchRAG, aiClient)
+		ondemandFill.SetSearchBudget(companySearchBudget)
+		researchChatService.SetOnDemandFiller(ondemandFill)
+	}
+	routes.SetupCompanyResearchRoutes(api, companycontrollers.NewResearchChatController(researchChatService, subjectReader), cfg.UserSecret, userDeletionService, organizationService, aiBudgetGuards)
 	// 学生向けの企業検索（SOCAIAGENT-612）。業界・地域・職種で絞り込み、企業名順で返す
 	routes.SetupCompanySearchRoutes(api, companysearchcontrollers.NewController(repositories.NewCompanySearchRepository(db)), cfg.UserSecret, userDeletionService, organizationService)
 	industryWeightProfileRepo := repositories.NewIndustryWeightProfileRepository(db)
@@ -658,6 +679,9 @@ func main() {
 	routes.SetupAssessmentRoutes(api, assessmentcontrollers.NewController(assessmentService), cfg.UserSecret, userDeletionService, organizationService, aiBudgetGuards)
 	// 適性検査 第2段（#1675）。学校独自テンプレートはマッチングに合流させない
 	routes.SetupAssessmentSchoolRoutes(api, assessmentcontrollers.NewSchoolController(assessmentsvc.NewSchoolService(assessmentRepo)), userRepo, schoolService, cfg.AdminSecret)
+	// 教員と学生の相談（案内への返信・学生からの質問、#2028）
+	consultationService := teacher.NewConsultationService(repositories.NewGuidanceMessageRepository(db))
+	routes.SetupConsultationRoutes(api, consultationcontrollers.NewController(consultationService, guidanceService, schoolService), cfg.UserSecret, userDeletionService, organizationService, userRepo, schoolService, cfg.AdminSecret)
 
 	// 適性検査 第3段: 能力検査（SOCAIAGENT-433）。言語・非言語の正答数を独立スコアとして持つ。
 	// user_weight_scores へは書かない（10カテゴリへ変換する方法が無い）ので、
@@ -731,7 +755,7 @@ func main() {
 
 	startMaintenanceJobs(crawlService, userDeletionService, notificationService, pendingRegistrationRepo, refreshTokenRepo, companyUserRefreshRepo, scoreValidationService, apiCallLogRepo, videoretention.NewPurger(videoRepo, s3UploadService))
 
-	startServer(e, cfg.ServerPort, interviewService, queueServer)
+	startServer(e, cfg.ServerPort, interviewService, queueServer, crawlService)
 }
 
 func echoCompanyEntryRateLimit() echo.MiddlewareFunc {

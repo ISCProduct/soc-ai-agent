@@ -1,5 +1,8 @@
 import { defineConfig, devices } from '@playwright/test';
 
+/** スマホ・タブレットのプロジェクトで回す spec（SOCAIAGENT-593） */
+const MOBILE_SMOKE = ['mobile-smoke.spec.ts']
+
 export default defineConfig({
   testDir: './e2e',
   // 新規作成したテストのみ実行（既存デバッグ用スペックを除外）
@@ -18,7 +21,7 @@ export default defineConfig({
     'home-next-actions.spec.ts',
     'home-consult.spec.ts',
     'chat-ui-states.spec.ts',
-    'correlation-diagram-a11y.spec.ts',
+    'correlation-explorer.spec.ts',
     'assessments.spec.ts',
     'ability-assessments.spec.ts',
     'schedule.spec.ts',
@@ -36,6 +39,8 @@ export default defineConfig({
     'company-portal-flows.spec.ts',
     // AI 面接の本編フロー（開始→Q&A→提出→レポート。SOCAIAGENT-592）
     'interview-flow.spec.ts',
+    // 企業の掲載申請（投稿→審査→公開・却下）と新しい学生のオンボーディング（SOCAIAGENT-594）
+    'entry-onboarding.spec.ts',
   ],
   fullyParallel: false,
   forbidOnly: !!process.env.CI,
@@ -54,6 +59,26 @@ export default defineConfig({
     {
       name: 'chromium',
       use: { ...devices['Desktop Chrome'] },
+    },
+    // スマホ・タブレットの端末の大きさで、学生の主な画面のスモークだけを回す（SOCAIAGENT-593）。
+    // 展示会の運用はスマホが中心だが、各 spec が setViewportSize で個別に幅を変えていて、端末としての確認が無かった。
+    // 上の testMatch（デスクトップで回す spec）には入れず、ここでだけ回す。
+    // iPhone・iPad の端末設定は既定で WebKit を使うが、CI は Chromium だけを入れている
+    // （test.yml の `npx playwright install chromium`）。ブラウザは Chromium のまま、画面の大きさ・タッチ・UA だけをまねる。
+    {
+      name: 'mobile-pixel5',
+      testMatch: MOBILE_SMOKE,
+      use: { ...devices['Pixel 5'] },
+    },
+    {
+      name: 'mobile-iphone',
+      testMatch: MOBILE_SMOKE,
+      use: { ...devices['iPhone 13'], browserName: 'chromium' },
+    },
+    {
+      name: 'tablet-ipad',
+      testMatch: MOBILE_SMOKE,
+      use: { ...devices['iPad (gen 7)'], browserName: 'chromium' },
     },
   ],
 

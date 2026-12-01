@@ -1,9 +1,12 @@
 package repositories_test
 
 import (
+	"context"
+	"errors"
 	"testing"
 
 	sqlmock "github.com/DATA-DOG/go-sqlmock"
+	mysqldriver "github.com/go-sql-driver/mysql"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -101,19 +104,88 @@ func TestListBySchool_NoStatus(t *testing.T) {
 	}
 }
 
-// TestUpdateStatus は status と reviewed_by を更新することを検証する。
+// TestUpdateStatus は承認待ちのときだけ status と reviewed_by を更新することを検証する。
+// 承認待ちでなければ ErrStatusConflict（承認と却下が同時に走っても後勝ちにしない）。
 func TestUpdateStatus(t *testing.T) {
-	repo, mock := newSchoolAppRepo(t)
-	mock.ExpectBegin()
-	mock.ExpectExec("UPDATE `school_company_applications` SET").
-		WithArgs(uint(99), models.SchoolCompanyApplicationApproved, sqlmock.AnyArg(), uint(10)).
-		WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectCommit()
-
-	if err := repo.UpdateStatus(10, models.SchoolCompanyApplicationApproved, 99); err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	tests := []struct {
+		name     string
+		affected int64
+		wantErr  error
+	}{
+		{"承認待ちなら更新", 1, nil},
+		{"既に処理済みなら競合", 0, repositories.ErrStatusConflict},
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo, mock := newSchoolAppRepo(t)
+			mock.ExpectBegin()
+			mock.ExpectExec("UPDATE `school_company_applications` SET .* WHERE id = \\? AND status = \\?").
+				WithArgs(uint(99), models.SchoolCompanyApplicationRejected, sqlmock.AnyArg(), uint(10), models.SchoolCompanyApplicationPending).
+				WillReturnResult(sqlmock.NewResult(0, tt.affected))
+			mock.ExpectCommit()
+
+			err := repo.UpdateStatus(10, models.SchoolCompanyApplicationRejected, 99)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// TestApprove_Transaction は状態更新と承認済みリスト追加を1つのトランザクションで行うことを検証する。
+// 承認待ちでなくなっていたら追加せずロールバックし、追加が失敗したら状態の更新も戻す。
+func TestApprove_Transaction(t *testing.T) {
+	updateSQL := "UPDATE `school_company_applications` SET .* WHERE id = \\? AND status = \\?"
+	insertSQL := "INSERT INTO `school_company_approvals`"
+	tests := []struct {
+		name    string
+		setup   func(sqlmock.Sqlmock)
+		wantErr error
+		anyErr  bool
+	}{
+		{"成功", func(m sqlmock.Sqlmock) {
+			m.ExpectBegin()
+			m.ExpectExec(updateSQL).WillReturnResult(sqlmock.NewResult(0, 1))
+			m.ExpectExec(insertSQL).WillReturnResult(sqlmock.NewResult(1, 1))
+			m.ExpectCommit()
+		}, nil, false},
+		{"既に承認済みリストにあってもべき等", func(m sqlmock.Sqlmock) {
+			m.ExpectBegin()
+			m.ExpectExec(updateSQL).WillReturnResult(sqlmock.NewResult(0, 1))
+			m.ExpectExec(insertSQL).WillReturnError(&mysqldriver.MySQLError{Number: 1062})
+			m.ExpectCommit()
+		}, nil, false},
+		{"他の人が先に処理していたら追加せずロールバック", func(m sqlmock.Sqlmock) {
+			m.ExpectBegin()
+			m.ExpectExec(updateSQL).WillReturnResult(sqlmock.NewResult(0, 0))
+			m.ExpectRollback()
+		}, repositories.ErrStatusConflict, false},
+		{"追加が失敗したら状態もロールバック", func(m sqlmock.Sqlmock) {
+			m.ExpectBegin()
+			m.ExpectExec(updateSQL).WillReturnResult(sqlmock.NewResult(0, 1))
+			m.ExpectExec(insertSQL).WillReturnError(errors.New("db down"))
+			m.ExpectRollback()
+		}, nil, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo, mock := newSchoolAppRepo(t)
+			tt.setup(mock)
+			err := repo.Approve(context.Background(), 10, 99, &models.SchoolCompanyApproval{SchoolID: 3, CompanyID: 7})
+			switch {
+			case tt.anyErr:
+				if err == nil {
+					t.Fatal("expected error")
+				}
+			case !errors.Is(err, tt.wantErr):
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

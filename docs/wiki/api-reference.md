@@ -469,7 +469,7 @@ rejected         → 不合格
 
 | メソッド | パス | 概要 |
 |---------|------|------|
-| GET | `/api/user/profile?session_id=xxx` | 統合プロファイル取得 |
+| GET | `/api/user/profile?session_id=xxx` | 統合プロファイル取得（`session_id` 省略時は面接・職務経歴書のスコアの書き込み先を使い、`chat_session_id` で返す） |
 
 ### レスポンス例
 ```json
@@ -552,12 +552,12 @@ rejected         → 不合格
 ```
 
 ### 行動ログ記録リクエスト例
+`action_type` は `viewed` のみ。応募・通過・不採用は応募の状態遷移からサーバー側で記録する。
 ```json
 {
-  "user_id": 1,
   "session_id": "session-abc123",
   "company_id": 42,
-  "action_type": "applied"
+  "action_type": "viewed"
 }
 ```
 

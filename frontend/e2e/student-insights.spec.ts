@@ -215,7 +215,28 @@ test.describe('教員の入口', () => {
       })
     })
 
+    await page.route('**/api/admin/dashboard/funnel*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          funnel: {
+            students: 12,
+            stages: [
+              { stage: 'applied', reached: 5, rate_of_students: 0, continued_from_previous: 0, continuation_rate: 0 },
+              { stage: 'offered', reached: 2, rate_of_students: 0, continued_from_previous: 0, continuation_rate: 0 },
+            ],
+          },
+        }),
+      }),
+    )
+
     await page.goto('/admin')
+    // 就活状況 → 対応が必要な学生 → メニュー の順に並ぶ（SOCAIAGENT-679）
+    await expect(page.getByRole('region', { name: '就活状況' })).toContainText('12人', { timeout: 15000 })
+    const headings = await page.getByRole('heading', { level: 2 }).allTextContents()
+    const order = ['就活状況', '対応が必要な学生', 'メニュー'].map((h) => headings.indexOf(h))
+    expect(order.every((i, n) => i >= 0 && (n === 0 || i > order[n - 1]))).toBe(true)
     const section = page.getByRole('region', { name: '対応が必要な学生' })
     await expect(section).toContainText('4人: 最近14日間、活動がありません', { timeout: 15000 })
     await expect(section).toContainText('佐藤花子 ほか3人')

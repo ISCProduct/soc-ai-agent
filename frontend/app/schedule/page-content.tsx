@@ -21,6 +21,8 @@ import {
   Typography,
 } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
+import { scheduleStageColor } from '@/lib/design/tokens'
+import { SCHEDULE_STAGES, SCHEDULE_STAGE_TEXT, type ScheduleStage } from '@/lib/student-theme'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import ArrowBackIosIcon from '@mui/icons-material/ArrowBackIos'
 import ArrowForwardIosIcon from '@mui/icons-material/ArrowForwardIos'
@@ -35,15 +37,19 @@ import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ListSkeleton } from '@/components/common/ListSkeleton'
 
-// short はカレンダーの帯に出す略称。種類を色だけでなく文字でも示す（#2218）
-const STAGE_OPTIONS = [
-  { value: '書類選考', label: '書類選考', short: '書類', color: '#9c27b0' },
-  { value: '1次面接', label: '1次面接', short: '1次', color: '#1976d2' },
-  { value: '2次面接', label: '2次面接', short: '2次', color: '#0288d1' },
-  { value: '最終面接', label: '最終面接', short: '最終', color: '#e65100' },
-  { value: '内定',    label: '内定',    short: '内定', color: '#388e3c' },
-  { value: 'その他',  label: 'その他',  short: '他',   color: '#757575' },
-]
+// カレンダーの帯に出す略称。種類を色だけでなく文字でも示す（#2218）
+// 段階の一覧は lib/student-theme.ts の SCHEDULE_STAGES が正。段階を足したときに略称の漏れを型で見つけられるよう Record にする。
+// 色は同じファイルの SCHEDULE_STAGE_COLORS（白文字で 4.5:1 以上・高コントラストに追従。#2219）
+const STAGE_SHORT: Record<ScheduleStage, string> = {
+  書類選考: '書類',
+  '1次面接': '1次',
+  '2次面接': '2次',
+  最終面接: '最終',
+  内定: '内定',
+  その他: '他',
+}
+
+const STAGE_OPTIONS = SCHEDULE_STAGES.map((stage) => ({ value: stage, label: stage, short: STAGE_SHORT[stage] }))
 
 type ScheduleEvent = {
   id: number
@@ -73,8 +79,9 @@ const EMPTY_FORM: EventFormState = {
   notes: '',
 }
 
+/** 段階の塗りの色。知らない種類は「その他」の色にする */
 function stageColor(stage: string): string {
-  return STAGE_OPTIONS.find(s => s.value === stage)?.color ?? '#757575'
+  return scheduleStageColor(STAGE_OPTIONS.find(s => s.value === stage)?.value ?? 'その他')
 }
 
 /** カレンダーの帯に出す種類の略称。知らない種類はそのまま出す */
@@ -109,6 +116,8 @@ export default function PageContent() {
   const [userId, setUserId] = useState<number | null>(null)
   const [events, setEvents] = useState<ScheduleEvent[]>([])
   const [error, setError] = useState<string | null>(null)
+  // 追加・編集ダイアログの保存失敗。画面側の error に出すとダイアログの裏に隠れて見えない
+  const [dialogError, setDialogError] = useState<string | null>(null)
   const [loaded, setLoaded] = useState(false)
   const [viewYear, setViewYear] = useState(new Date().getFullYear())
   const [viewMonth, setViewMonth] = useState(new Date().getMonth())
@@ -135,6 +144,7 @@ export default function PageContent() {
       if (!res.ok) throw new Error('スケジュールの取得に失敗しました')
       const data = await res.json()
       setEvents(Array.isArray(data) ? data : [])
+      setError(null)
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : 'スケジュールの取得に失敗しました')
     } finally {
@@ -171,6 +181,7 @@ export default function PageContent() {
       ...EMPTY_FORM,
       scheduled_at: date ? `${formatLocalDateKey(date)}T10:00` : '',
     })
+    setDialogError(null)
     setDialogOpen(true)
   }
 
@@ -183,13 +194,14 @@ export default function PageContent() {
       scheduled_at: isoToDatetimeLocal(ev.scheduled_at),
       notes: ev.notes,
     })
+    setDialogError(null)
     setDialogOpen(true)
   }
 
   const handleSave = async () => {
     if (!userId) return
     setSaving(true)
-    setError(null)
+    setDialogError(null)
     try {
       const payload = {
         ...form,
@@ -205,13 +217,14 @@ export default function PageContent() {
         body: JSON.stringify(payload),
       })
       if (!res.ok) {
-        const data = await res.text()
-        throw new Error(data || '保存に失敗しました')
+        // 応答本文はサーバー内部の文言を含みうるので出さない
+        setDialogError('保存できませんでした。入力内容を確かめて、もう一度お試しください')
+        return
       }
       setDialogOpen(false)
       await fetchEvents()
-    } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : String(e))
+    } catch {
+      setDialogError('保存できませんでした。通信を確かめてもう一度お試しください')
     } finally {
       setSaving(false)
     }
@@ -324,6 +337,7 @@ export default function PageContent() {
                     day.getMonth() === today.getMonth() &&
                     day.getDate() === today.getDate()
                   const dayEvents = day ? eventsOnDay(day) : []
+                  const dayLabel = day ? `${day.getFullYear()}年${day.getMonth() + 1}月${day.getDate()}日` : ''
                   return (
                     <Box
                       key={di}
@@ -344,11 +358,18 @@ export default function PageContent() {
                     >
                       {day && (
                         <>
+                          {/* マス全体のクリックはマウス・タップ用に残し、キーボードの入口は日付のボタン1つにする（#2215）。
+                              押すとマスのクリックへ伝わり、予定の追加を開く */}
                           <Box
+                            component="button"
+                            type="button"
+                            aria-label={`${dayLabel}、予定を追加`}
+                            aria-current={isToday ? 'date' : undefined}
                             sx={{
+                              p: 0, border: 0, font: 'inherit', cursor: 'pointer',
                               width: { xs: 20, sm: 26 }, height: { xs: 20, sm: 26 }, borderRadius: '50%', display: 'flex',
                               alignItems: 'center', justifyContent: 'center',
-                              bgcolor: isToday ? '#1976d2' : 'transparent',
+                              bgcolor: isToday ? 'primary.main' : 'transparent',
                               color: isToday ? '#fff' : di === 0 ? '#d32f2f' : di === 6 ? '#1565c0' : 'text.primary',
                               fontSize: { xs: '0.65rem', sm: '0.85rem' }, fontWeight: isToday ? 700 : 400,
                               mb: 0.5,
@@ -359,11 +380,16 @@ export default function PageContent() {
                           <Stack spacing={0.3}>
                             {dayEvents.map(ev => (
                               <Tooltip key={ev.id} title={`${ev.company_name} - ${ev.stage}${ev.title ? ` (${ev.title})` : ''}`}>
+                                {/* 予定の帯はボタンにして、キーボードでも編集を開けるようにする。名前は企業名と種類（#2215） */}
                                 <Box
+                                  component="button"
+                                  type="button"
+                                  aria-label={`${ev.company_name}、${ev.stage}${ev.title ? `（${ev.title}）` : ''}、予定を編集`}
                                   onClick={e => { e.stopPropagation(); openEditDialog(ev) }}
                                   sx={{
+                                    display: 'block', width: '100%', border: 0, font: 'inherit', textAlign: 'left',
                                     bgcolor: stageColor(ev.stage),
-                                    color: '#fff',
+                                    color: SCHEDULE_STAGE_TEXT,
                                     borderRadius: 0.5,
                                     px: 0.5,
                                     fontSize: { xs: '0.55rem', sm: '0.7rem' },
@@ -414,7 +440,7 @@ export default function PageContent() {
                 <Box flex={1} minWidth={0}>
                   <Stack direction="row" alignItems="center" spacing={1} mb={0.5} flexWrap="wrap" useFlexGap>
                     <Typography fontWeight={600} sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>{ev.company_name}</Typography>
-                    <Chip label={ev.stage} size="small" sx={{ bgcolor: stageColor(ev.stage), color: '#fff', height: 20, fontSize: '0.7rem', flexShrink: 0 }} />
+                    <Chip label={ev.stage} size="small" sx={{ bgcolor: stageColor(ev.stage), color: SCHEDULE_STAGE_TEXT, height: 20, fontSize: '0.7rem', flexShrink: 0 }} />
                   </Stack>
                   <Typography variant="body2" color="text.secondary">
                     {formatDateTime(ev.scheduled_at, { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
@@ -457,9 +483,15 @@ export default function PageContent() {
       </Box>
 
       {/* Create / Edit dialog */}
-      <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} maxWidth="sm" fullWidth aria-labelledby="schedule-event-form-title">
+      {/* 保存中は閉じない（閉じると保存の失敗がダイアログの中に出ても見えない） */}
+      <Dialog open={dialogOpen} onClose={() => { if (!saving) setDialogOpen(false) }} maxWidth="sm" fullWidth aria-labelledby="schedule-event-form-title">
         <DialogTitle id="schedule-event-form-title">{editingId ? 'イベントを編集' : 'イベントを追加'}</DialogTitle>
         <DialogContent>
+          {dialogError && (
+            <Alert severity="error" sx={{ mt: 1 }}>
+              {dialogError}
+            </Alert>
+          )}
           <Stack spacing={2} mt={1}>
             <TextField
               label="企業名"
@@ -514,8 +546,8 @@ export default function PageContent() {
             </Button>
           )}
           <Box flex={1} />
-          <Button onClick={() => setDialogOpen(false)}>キャンセル</Button>
-          <Button variant="contained" onClick={handleSave} disabled={saving}>
+          <Button onClick={() => setDialogOpen(false)} disabled={saving}>キャンセル</Button>
+          <Button variant="contained" onClick={handleSave} disabled={saving || !form.company_name.trim() || !form.scheduled_at}>
             {saving ? '保存中...' : '保存'}
           </Button>
         </DialogActions>
