@@ -4,6 +4,7 @@ import (
 	"Backend/domain/repository"
 	"Backend/internal/companyfetch"
 	"Backend/internal/models"
+	"context"
 	"fmt"
 	"sort"
 	"strings"
@@ -18,6 +19,53 @@ const CorrelationMapInitialChildLimit = 4
 // CorrelationMapShortBusinessMaxRunes はカード用の短い事業説明の上限。
 const CorrelationMapShortBusinessMaxRunes = 48
 
+// 国税庁の法人種別コード（リソース定義書 k-resource-dl-ver4 の「法人種別」）。
+// 相関図から除くのは、企業ではない次の2種別だけ。他のコード（301 株式会社 など）は推測で足さない。
+const (
+	CorporateKindNationalAgency  = "101" // 国の機関（行政機関・裁判所・国会の機関）
+	CorporateKindLocalGovernment = "201" // 地方公共団体（普通地方公共団体・特別地方公共団体）
+)
+
+// wellKnownEmployeeThreshold は「よく知る企業」とみなす従業員数の下限。
+// 登記が閉鎖された企業でも、よく知る企業なら相関図に残す（合併・社名変更の前の名前で知られているため）。
+// 暫定値。運用しながら調整する前提で、定義はこの定数と isWellKnownCompany の1か所に集めている。
+const wellKnownEmployeeThreshold = 1000
+
+// isWellKnownCompany は「よく知る企業」か。上場している、または従業員数が閾値以上。
+// 「よく知る企業」の定義を変えるときは、ここだけを直す。
+func isWellKnownCompany(c *models.Company, market *models.CompanyMarketInfo) bool {
+	if market != nil && market.IsListed {
+		return true
+	}
+	return c.EmployeeCount >= wellKnownEmployeeThreshold
+}
+
+// isPublicBody は国の機関・地方公共団体か（企業ではない）。未確認（空）は false。
+func isPublicBody(c *models.Company) bool {
+	switch strings.TrimSpace(c.CorporateKind) {
+	case CorporateKindNationalAgency, CorporateKindLocalGovernment:
+		return true
+	}
+	return false
+}
+
+// isRegistryClosed は登記が閉鎖されているか。未確認・閉鎖なし（nil）は false。
+func isRegistryClosed(c *models.Company) bool {
+	return c.RegistryClosedOn != nil
+}
+
+// correlationExcluded は相関図に出さない企業か。
+// 国の機関・地方公共団体、または「よく知る企業」でない閉鎖企業。未確認（registry_checked_at が NULL）は除外しない。
+func correlationExcluded(c *models.Company, market *models.CompanyMarketInfo) bool {
+	if c.RegistryCheckedAt == nil {
+		return false
+	}
+	if isPublicBody(c) {
+		return true
+	}
+	return isRegistryClosed(c) && !isWellKnownCompany(c, market)
+}
+
 // CorrelationMapNode は相関図カード／詳細に必要な企業情報。
 type CorrelationMapNode struct {
 	ID                  uint       `json:"id"`
@@ -30,8 +78,8 @@ type CorrelationMapNode struct {
 	MainBusiness        string     `json:"main_business"`
 	Description         string     `json:"description"`
 	Industry            string     `json:"industry,omitempty"`   // 業種。事業タグではない
-	BusinessTags        []string   `json:"business_tags"`        // 事業・サービス分類。未整備時は空
-	BusinessTagsStatus  string     `json:"business_tags_status"` // available|unavailable
+	BusinessTags        []string   `json:"business_tags"`        // 事業・サービス分類。未登録なら空
+	BusinessTagsStatus  string     `json:"business_tags_status"` // available|unavailable（未登録・未確認）
 	MarketType          string     `json:"market_type"`          // prime|standard|growth|unlisted|""
 	MarketTypeKnown     bool       `json:"market_type_known"`    // false=未確認（非上場とは別）
 	IsListed            bool       `json:"is_listed"`
@@ -39,7 +87,10 @@ type CorrelationMapNode struct {
 	SourceFetchedAt     *time.Time `json:"source_fetched_at,omitempty"`
 	RelationsFetchedAt  *time.Time `json:"relations_fetched_at,omitempty"`
 	IsFocus             bool       `json:"is_focus"`
-	DetailPath          string     `json:"detail_path"` // FE の企業詳細への相対パス
+	// RegistryClosed は登記上は閉鎖されている企業（よく知る企業のため残している）。画面で「登記上は閉鎖」と注記する。
+	RegistryClosed   bool   `json:"registry_closed"`
+	RegistryClosedOn string `json:"registry_closed_on,omitempty"` // YYYY-MM-DD。不明なら省略
+	DetailPath       string `json:"detail_path"`                  // FE の企業詳細への相対パス
 }
 
 // CorrelationMapCapitalEdge は資本関係（親→子）。subsidiary と affiliate を区別する。
@@ -93,6 +144,7 @@ type CompanyCorrelationMap struct {
 type CompanyCorrelationMapService struct {
 	companyRepo  repository.CompanyRepository
 	relationRepo repository.CompanyRelationRepository
+	tagRepo      repository.CompanyBusinessTagRepository
 	graph        *CompanyRelationGraphService
 }
 
@@ -100,15 +152,23 @@ func NewCompanyCorrelationMapService(
 	companyRepo repository.CompanyRepository,
 	relationRepo repository.CompanyRelationRepository,
 ) *CompanyCorrelationMapService {
+	graph := NewCompanyRelationGraphService(companyRepo, relationRepo)
+	// 国の機関・閉鎖企業は枠を埋める前に除き、経由にも使わない（レビュー指摘）。
+	graph.SetExcludeNode(correlationExcluded)
 	return &CompanyCorrelationMapService{
 		companyRepo:  companyRepo,
 		relationRepo: relationRepo,
-		graph:        NewCompanyRelationGraphService(companyRepo, relationRepo),
+		graph:        graph,
 	}
 }
 
+// SetBusinessTagRepository は事業タグの読み出し元を注入する。未注入なら全企業 unavailable。
+func (s *CompanyCorrelationMapService) SetBusinessTagRepository(r repository.CompanyBusinessTagRepository) {
+	s.tagRepo = r
+}
+
 // Build は起点企業の相関図データを返す。
-func (s *CompanyCorrelationMapService) Build(focusID uint) (*CompanyCorrelationMap, error) {
+func (s *CompanyCorrelationMapService) Build(ctx context.Context, focusID uint) (*CompanyCorrelationMap, error) {
 	base, err := s.graph.BuildGraph(focusID)
 	if err != nil {
 		return nil, err
@@ -134,14 +194,14 @@ func (s *CompanyCorrelationMapService) Build(focusID uint) (*CompanyCorrelationM
 		}
 		companyByID[focusID] = *focus
 	}
-	focusCompany := companyByID[focusID]
-	if !briefVisible(&focusCompany) {
-		return nil, fmt.Errorf("company not found (id=%d)", focusID)
-	}
-
 	marketByID, err := s.relationRepo.GetMarketInfoByCompanyIDs(nodeIDs)
 	if err != nil {
 		return nil, fmt.Errorf("load market info: %w", err)
+	}
+
+	focusCompany := companyByID[focusID]
+	if !briefVisible(&focusCompany) || correlationExcluded(&focusCompany, marketByID[focusID]) {
+		return nil, fmt.Errorf("company not found (id=%d): %w", focusID, repository.ErrNotFound)
 	}
 
 	relations, err := s.relationRepo.GetRelationsByCompanyIDs(nodeIDs)
@@ -149,15 +209,26 @@ func (s *CompanyCorrelationMapService) Build(focusID uint) (*CompanyCorrelationM
 		return nil, fmt.Errorf("load relations: %w", err)
 	}
 
-	// 公開API向け: 審査前ゲスト投稿をノードから除外（GetRelationsByCompanyIDs に
+	// 公開API向け: 国の機関・地方公共団体と、よく知る企業でない閉鎖企業もここで除く
+	// （辺は下の nodeSet に無いノードにつながるものを出さないので、一緒に消える）。
+	// 審査前ゲスト投稿をノードから除外（GetRelationsByCompanyIDs に
 	// guestEntryVisibilityGuard が無いため、ここで多層防御する）。
 	visibleIDs := make([]uint, 0, len(base.Nodes))
 	for _, n := range base.Nodes {
 		c, ok := companyByID[n.ID]
-		if !ok || !briefVisible(&c) {
+		if !ok || !briefVisible(&c) || correlationExcluded(&c, marketByID[n.ID]) {
 			continue
 		}
 		visibleIDs = append(visibleIDs, n.ID)
+	}
+
+	// 初期表示で折りたたまれる企業も含め、返すノード全件のタグを1回で引く。
+	tagsByID := map[uint][]string{}
+	if s.tagRepo != nil {
+		tagsByID, err = s.tagRepo.NamesByCompanyIDs(ctx, visibleIDs)
+		if err != nil {
+			return nil, fmt.Errorf("load business tags: %w", err)
+		}
 	}
 
 	out := &CompanyCorrelationMap{
@@ -169,7 +240,7 @@ func (s *CompanyCorrelationMapService) Build(focusID uint) (*CompanyCorrelationM
 
 	for _, id := range visibleIDs {
 		c := companyByID[id]
-		out.Nodes = append(out.Nodes, buildCorrelationNode(c, marketByID[id], id == focusID))
+		out.Nodes = append(out.Nodes, buildCorrelationNode(c, marketByID[id], tagsByID[id], id == focusID))
 	}
 	sortCorrelationNodes(out.Nodes)
 
@@ -292,9 +363,19 @@ func (s *CompanyCorrelationMapService) CompareBusiness(focusID, selectedID uint)
 	}
 	focus, ok1 := byID[focusID]
 	selected, ok2 := byID[selectedID]
-	// 公開API。審査前のゲスト投稿企業は、Build と同じ条件で隠す。
+	// 公開API。審査前のゲスト投稿企業と、相関図から除く企業は、Build と同じ条件で隠す。
 	if !ok1 || !ok2 || !briefVisible(&focus) || !briefVisible(&selected) {
-		return nil, fmt.Errorf("company not found")
+		return nil, fmt.Errorf("company not found: %w", repository.ErrNotFound)
+	}
+	// 市場情報（上場）は、閉鎖企業の判定に要るときだけ引く。
+	var marketByID map[uint]*models.CompanyMarketInfo
+	if isRegistryClosed(&focus) || isRegistryClosed(&selected) {
+		if marketByID, err = s.relationRepo.GetMarketInfoByCompanyIDs(ids); err != nil {
+			return nil, fmt.Errorf("load market info: %w", err)
+		}
+	}
+	if correlationExcluded(&focus, marketByID[focusID]) || correlationExcluded(&selected, marketByID[selectedID]) {
+		return nil, fmt.Errorf("company not found: %w", repository.ErrNotFound)
 	}
 	fs, fsrc, fKnown := DeriveShortBusiness(focus.MainBusiness, focus.Description)
 	ss, ssrc, sKnown := DeriveShortBusiness(selected.MainBusiness, selected.Description)
@@ -323,7 +404,7 @@ func (s *CompanyCorrelationMapService) CompareBusiness(focusID, selectedID uint)
 	}, nil
 }
 
-func buildCorrelationNode(c models.Company, market *models.CompanyMarketInfo, isFocus bool) CorrelationMapNode {
+func buildCorrelationNode(c models.Company, market *models.CompanyMarketInfo, tags []string, isFocus bool) CorrelationMapNode {
 	reading := strings.TrimSpace(c.NameReading)
 	short, src, known := DeriveShortBusiness(c.MainBusiness, c.Description)
 	n := CorrelationMapNode{
@@ -338,12 +419,20 @@ func buildCorrelationNode(c models.Company, market *models.CompanyMarketInfo, is
 		Description:         c.Description,
 		Industry:            c.Industry,
 		BusinessTags:        []string{},
-		BusinessTagsStatus:  "unavailable", // 事業タグ専用データは未整備（industry は流用しない）
+		BusinessTagsStatus:  "unavailable", // 未登録。industry などから推測して補わない
 		IsFocus:             isFocus,
 		SourceURL:           c.SourceURL,
 		SourceFetchedAt:     c.SourceFetchedAt,
 		RelationsFetchedAt:  c.RelationsFetchedAt,
 		DetailPath:          fmt.Sprintf("/company/%d", c.ID),
+	}
+	if isRegistryClosed(&c) {
+		n.RegistryClosed = true
+		n.RegistryClosedOn = c.RegistryClosedOn.Format("2006-01-02")
+	}
+	if len(tags) > 0 {
+		n.BusinessTags = tags
+		n.BusinessTagsStatus = "available"
 	}
 	if market != nil {
 		n.MarketTypeKnown = true

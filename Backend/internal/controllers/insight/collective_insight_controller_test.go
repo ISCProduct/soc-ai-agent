@@ -164,7 +164,8 @@ func TestCollectiveInsightController_RecordAction_MissingFields(t *testing.T) {
 }
 
 func TestCollectiveInsightController_RecordAction_InvalidActionType(t *testing.T) {
-	for _, at := range []string{"unknown", "liked", "clicked"} {
+	// applied / passed / rejected は応募サービスの状態遷移からだけ記録する。学生の自己申告は受け付けない。
+	for _, at := range []string{"unknown", "liked", "clicked", "applied", "passed", "rejected"} {
 		t.Run(at, func(t *testing.T) {
 			body, _ := json.Marshal(map[string]any{"company_id": 1, "action_type": at})
 			req := httptest.NewRequest(http.MethodPost, "/api/collective-insights/actions", bytes.NewBuffer(body))

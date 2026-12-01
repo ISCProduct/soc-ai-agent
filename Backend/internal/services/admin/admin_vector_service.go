@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"Backend/internal/config"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -8,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
@@ -22,7 +22,7 @@ type AdminVectorService struct {
 }
 
 func NewAdminVectorService() *AdminVectorService {
-	base := strings.TrimSpace(os.Getenv("RAG_REVIEW_URL"))
+	base := config.RAGReviewURL()
 	return &AdminVectorService{
 		ragBaseURL: strings.TrimRight(base, "/"),
 		httpClient: &http.Client{Timeout: 120 * time.Second},
@@ -48,14 +48,6 @@ func (s *AdminVectorService) Status(ctx context.Context, company string) (*Admin
 
 func (s *AdminVectorService) Reembed(ctx context.Context, body []byte) (*AdminVectorProxyResult, error) {
 	return s.proxyJSON(ctx, http.MethodPost, s.ragBaseURL+"/vector/reembed", body)
-}
-
-func (s *AdminVectorService) Stats(ctx context.Context) (*AdminVectorProxyResult, error) {
-	return s.proxyJSON(ctx, http.MethodGet, s.ragBaseURL+"/vector/stats", nil)
-}
-
-func (s *AdminVectorService) Collections(ctx context.Context) (*AdminVectorProxyResult, error) {
-	return s.proxyJSON(ctx, http.MethodGet, s.ragBaseURL+"/vector/collections", nil)
 }
 
 func (s *AdminVectorService) proxyJSON(ctx context.Context, method, endpoint string, body []byte) (*AdminVectorProxyResult, error) {

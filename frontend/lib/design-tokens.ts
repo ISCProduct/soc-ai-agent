@@ -66,6 +66,11 @@ export const ADMIN_COLORS = {
   teal: '#2A6B6B',
   /** 破壊的操作と期限切れだけに使う。 */
   seal: '#A4303F',
+  /**
+   * 要対応（warning）。MUI 既定の #ed6c02 は白地の文字で 4.5:1 に届かないため、
+   * 枠線付きの札・ボタンの文字にも使える濃さにする（SOCAIAGENT-641 の管理画面分）。
+   */
+  amber: '#8A5A14',
   /** 補助文字。白地で 4.5:1 を満たす。 */
   muted: '#5B6B7C',
 } as const
@@ -82,7 +87,7 @@ export const COMPANY_COLORS = {
   /** 主操作。白文字を載せてコントラストを取る。 */
   forest: '#1F5136',
   /** 未対応・滞留。放置すると困る状態の文字色にだけ使う。 */
-  amber: '#8A5A14',
+  amber: ADMIN_COLORS.amber,
   /** 破壊的操作。管理画面の seal と同じ値。 */
   seal: ADMIN_COLORS.seal,
   /** 画面の地。管理画面の寒色 rail と対になる温かい紙。 */

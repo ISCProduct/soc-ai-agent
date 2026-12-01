@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useReducer, useState } from 'react'
 import { useParams } from 'next/navigation'
 import {
   Alert,
@@ -19,14 +19,19 @@ import { infoFieldEnabled, resolveIndustryFieldProfile } from '@/lib/admin/compa
 import { AdminFormContainer } from '@/components/admin/AdminFormContainer'
 import { CompanyAspectTabs } from '@/components/admin/CompanyAspectTabs'
 import { ErrorAlert } from '@/components/common/ErrorAlert'
-import { applyInfoPayload, WORK_STYLE_OPTIONS } from '@/lib/admin/company-form'
+import { WORK_STYLE_OPTIONS } from '@/lib/admin/company-form'
+import {
+  companyInfoFormReducer,
+  INITIAL_COMPANY_INFO_FORM,
+  type CompanyInfoForm,
+} from '@/lib/admin/company-info-form'
 import { CompanyUsersPanel } from '@/components/admin/CompanyUsersPanel'
 
 export default function PageContent() {
   const params = useParams()
   const id = params.id as string
 
-  // 掲載状態（ステータス・暫定データ）はシステム管理者しか変えられない（API も 403 を返す）
+  // 企業マスタは全校共有のため、保存（PUT）と掲載状態の変更はシステム管理者のみ（API も 403 を返す）
   const [isPlatform, setIsPlatform] = useState(false)
 
   useEffect(() => {
@@ -47,29 +52,16 @@ export default function PageContent() {
   const [confirmLoading, setConfirmLoading] = useState(false)
   const [previewPending, setPreviewPending] = useState(false)
 
-  const [name, setName] = useState('')
-  const [description, setDescription] = useState('')
-  const [industry, setIndustry] = useState('')
-  const [location, setLocation] = useState('')
-  const [websiteUrl, setWebsiteUrl] = useState('')
-  const [foundedYear, setFoundedYear] = useState('')
-  const [employeeCount, setEmployeeCount] = useState('')
-  const [mainBusiness, setMainBusiness] = useState('')
-  const [culture, setCulture] = useState('')
-  const [workStyle, setWorkStyle] = useState('')
-  const [techStack, setTechStack] = useState('')
-  const [welfareDetails, setWelfareDetails] = useState('')
-  const [sourceType, setSourceType] = useState('manual')
-  const [sourceUrl, setSourceUrl] = useState('')
-  const [dataStatus, setDataStatus] = useState('draft')
-  const [isProvisional, setIsProvisional] = useState(false)
-  const [infoFetchedAt, setInfoFetchedAt] = useState<string | null>(null)
-  const [jobsFetchedAt, setJobsFetchedAt] = useState<string | null>(null)
-  const [techFetchedAt, setTechFetchedAt] = useState<string | null>(null)
-  const [relationsFetchedAt, setRelationsFetchedAt] = useState<string | null>(null)
-  const [lastModelUsed, setLastModelUsed] = useState('')
-  const [promptVersion, setPromptVersion] = useState('')
-  const [lastFetchConfidence, setLastFetchConfidence] = useState('')
+  // 入力欄の値は1つの reducer にまとめる（以前は項目ごとに useState が約30個あった。SOCAIAGENT-540）
+  const [form, dispatch] = useReducer(companyInfoFormReducer, INITIAL_COMPANY_INFO_FORM)
+  const setField = <K extends keyof CompanyInfoForm>(field: K, value: CompanyInfoForm[K]) =>
+    dispatch({ type: 'set', field, value } as Parameters<typeof dispatch>[0])
+  const {
+    name, description, industry, location, websiteUrl, foundedYear, employeeCount,
+    mainBusiness, culture, workStyle, techStack, welfareDetails, sourceType, sourceUrl,
+    dataStatus, isProvisional, infoFetchedAt, techFetchedAt, relationsFetchedAt,
+    lastModelUsed, promptVersion, lastFetchConfidence,
+  } = form
 
   const loadCompany = () => {
     fetch(`/api/admin/companies/${id}`, {
@@ -77,28 +69,7 @@ export default function PageContent() {
     })
       .then((r) => r.json())
       .then((data) => {
-        setName(data.name || '')
-        setDescription(data.description || '')
-        setIndustry(data.industry || '')
-        setLocation(data.location || '')
-        setWebsiteUrl(data.website_url || '')
-        setFoundedYear(data.founded_year ? String(data.founded_year) : '')
-        setEmployeeCount(data.employee_count ? String(data.employee_count) : '')
-        setMainBusiness(data.main_business || '')
-        setCulture(data.culture || '')
-        setWorkStyle(data.work_style || '')
-        setTechStack(data.tech_stack || '')
-        setWelfareDetails(data.welfare_details || '')
-        setSourceType(data.source_type || 'manual')
-        setSourceUrl(data.source_url || '')
-        setDataStatus(data.data_status || 'draft')
-        setIsProvisional(data.is_provisional ?? false)
-        setInfoFetchedAt(data.info_fetched_at || null)
-        setJobsFetchedAt(data.jobs_fetched_at || null)
-        setTechFetchedAt(data.tech_fetched_at || null)
-        setRelationsFetchedAt(data.relations_fetched_at || null)
-        setLastModelUsed(data.last_model_used || '')
-        setLastFetchConfidence(data.last_fetch_confidence || '')
+        dispatch({ type: 'loaded', data })
         setPreviewPending(false)
       })
       .catch(() => setError('企業情報の取得に失敗しました'))
@@ -107,13 +78,6 @@ export default function PageContent() {
   useEffect(() => {
     loadCompany()
   }, [id])
-
-  const infoSetters = {
-    setDescription, setIndustry, setLocation, setWebsiteUrl,
-    setFoundedYear, setEmployeeCount, setMainBusiness, setCulture,
-    setWorkStyle, setTechStack, setWelfareDetails, setSourceType,
-    setSourceUrl, setLastModelUsed, setLastFetchConfidence, setPromptVersion,
-  }
 
   const handleAiFetch = async () => {
     if (!name.trim()) return
@@ -137,7 +101,7 @@ export default function PageContent() {
         )
         return
       }
-      applyInfoPayload(data, infoSetters)
+      dispatch({ type: 'payload', data })
       setPreviewPending(true)
       setSuccess('プレビュー取得が完了しました。内容を確認・修正してから「確定して保存」してください。')
     } catch {
@@ -164,7 +128,7 @@ export default function PageContent() {
         )
         return
       }
-      applyInfoPayload(data, infoSetters)
+      dispatch({ type: 'payload', data })
       loadCompany()
       if (data.budget_exceeded) {
         setSuccess('月次 Search 予算超過のため、既存キャッシュのみ返却しました（新規 Search なし）。コスト画面を確認してください。')
@@ -218,7 +182,7 @@ export default function PageContent() {
         )
         return
       }
-      applyInfoPayload(data, infoSetters)
+      dispatch({ type: 'payload', data })
       loadCompany()
       setSuccess('プレビュー内容を確定して保存しました。')
     } catch {
@@ -312,7 +276,7 @@ export default function PageContent() {
       )}
 
       <Stack spacing={2}>
-        <TextField label="企業名" value={name} onChange={(e) => setName(e.target.value)} required />
+        <TextField label="企業名" value={name} onChange={(e) => setField('name', e.target.value)} required />
 
         <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap" useFlexGap>
           <Button
@@ -356,7 +320,7 @@ export default function PageContent() {
           <TextField
             label="企業概要"
             value={description}
-            onChange={(e) => setDescription(e.target.value)}
+            onChange={(e) => setField('description', e.target.value)}
             multiline
             minRows={2}
           />
@@ -365,15 +329,15 @@ export default function PageContent() {
           <TextField
             label="業種"
             value={industry}
-            onChange={(e) => setIndustry(e.target.value)}
+            onChange={(e) => setField('industry', e.target.value)}
             helperText={`判定中のプロファイル: ${profile.label}${profile.techAspectEnabled ? `（「${profile.techAspectLabel}」タブあり）` : '（技術タブなし）'}`}
           />
         )}
         {show('location') && (
-          <TextField label="所在地" value={location} onChange={(e) => setLocation(e.target.value)} />
+          <TextField label="所在地" value={location} onChange={(e) => setField('location', e.target.value)} />
         )}
         {show('website_url') && (
-          <TextField label="公式サイトURL" value={websiteUrl} onChange={(e) => setWebsiteUrl(e.target.value)} />
+          <TextField label="公式サイトURL" value={websiteUrl} onChange={(e) => setField('websiteUrl', e.target.value)} />
         )}
         {(show('founded_year') || show('employee_count')) && (
           <Stack direction="row" spacing={2}>
@@ -381,7 +345,7 @@ export default function PageContent() {
               <TextField
                 label="設立年"
                 value={foundedYear}
-                onChange={(e) => setFoundedYear(e.target.value)}
+                onChange={(e) => setField('foundedYear', e.target.value)}
                 type="number"
                 sx={{ flex: 1 }}
               />
@@ -390,7 +354,7 @@ export default function PageContent() {
               <TextField
                 label="従業員数"
                 value={employeeCount}
-                onChange={(e) => setEmployeeCount(e.target.value)}
+                onChange={(e) => setField('employeeCount', e.target.value)}
                 type="number"
                 sx={{ flex: 1 }}
                 helperText="取得時は連結を優先し、単体／連結を保存します"
@@ -402,7 +366,7 @@ export default function PageContent() {
           <TextField
             label="主要事業内容"
             value={mainBusiness}
-            onChange={(e) => setMainBusiness(e.target.value)}
+            onChange={(e) => setField('mainBusiness', e.target.value)}
             multiline
             minRows={2}
           />
@@ -411,7 +375,7 @@ export default function PageContent() {
           <TextField
             label="企業文化"
             value={culture}
-            onChange={(e) => setCulture(e.target.value)}
+            onChange={(e) => setField('culture', e.target.value)}
             multiline
             minRows={2}
           />
@@ -421,7 +385,7 @@ export default function PageContent() {
             select
             label="勤務スタイル"
             value={workStyle}
-            onChange={(e) => setWorkStyle(e.target.value)}
+            onChange={(e) => setField('workStyle', e.target.value)}
           >
             <MenuItem value="">未設定</MenuItem>
             {WORK_STYLE_OPTIONS.map((opt) => (
@@ -433,7 +397,7 @@ export default function PageContent() {
           <TextField
             label="技術スタック"
             value={techStack}
-            onChange={(e) => setTechStack(e.target.value)}
+            onChange={(e) => setField('techStack', e.target.value)}
             placeholder="例: Go, TypeScript, React"
             multiline
             minRows={1}
@@ -443,7 +407,7 @@ export default function PageContent() {
           <TextField
             label="福利厚生"
             value={welfareDetails}
-            onChange={(e) => setWelfareDetails(e.target.value)}
+            onChange={(e) => setField('welfareDetails', e.target.value)}
             multiline
             minRows={2}
           />
@@ -451,7 +415,7 @@ export default function PageContent() {
 
         <Divider />
 
-        <TextField select label="出典タイプ" value={sourceType} onChange={(e) => setSourceType(e.target.value)}>
+        <TextField select label="出典タイプ" value={sourceType} onChange={(e) => setField('sourceType', e.target.value)}>
           <MenuItem value="official">公式サイト</MenuItem>
           <MenuItem value="job_site">就活/転職サイト</MenuItem>
           <MenuItem value="gbizinfo">gBizINFO</MenuItem>
@@ -461,10 +425,10 @@ export default function PageContent() {
           <MenuItem value="manual">手入力</MenuItem>
           <MenuItem value="llm_web_search">旧LLM知識（非推奨）</MenuItem>
         </TextField>
-        <TextField label="出典URL" value={sourceUrl} onChange={(e) => setSourceUrl(e.target.value)} />
+        <TextField label="出典URL" value={sourceUrl} onChange={(e) => setField('sourceUrl', e.target.value)} />
         {isPlatform && (
           <>
-            <TextField select label="ステータス" value={dataStatus} onChange={(e) => setDataStatus(e.target.value)}>
+            <TextField select label="ステータス" value={dataStatus} onChange={(e) => setField('dataStatus', e.target.value)}>
               <MenuItem value="draft">下書き</MenuItem>
               <MenuItem value="published">公開</MenuItem>
             </TextField>
@@ -472,7 +436,7 @@ export default function PageContent() {
               select
               label="暫定データ"
               value={isProvisional ? 'yes' : 'no'}
-              onChange={(e) => setIsProvisional(e.target.value === 'yes')}
+              onChange={(e) => setField('isProvisional', e.target.value === 'yes')}
             >
               <MenuItem value="yes">暫定</MenuItem>
               <MenuItem value="no">確定</MenuItem>
@@ -480,9 +444,15 @@ export default function PageContent() {
           </>
         )}
 
-        <Button variant="outlined" onClick={handleSave} disabled={!name.trim()}>
-          手入力のみ保存（メタデータ更新なし）
-        </Button>
+        {isPlatform ? (
+          <Button variant="outlined" onClick={handleSave} disabled={!name.trim()}>
+            手入力のみ保存（メタデータ更新なし）
+          </Button>
+        ) : (
+          <Alert severity="info">
+            企業情報は全校で共有するため、手入力での保存はシステム管理者のみ行えます。修正が必要なときはシステム管理者に依頼してください。
+          </Alert>
+        )}
       </Stack>
       <CompanyUsersPanel companyId={id} />
     </AdminFormContainer>

@@ -7,6 +7,7 @@ import (
 	"Backend/internal/repositories"
 
 	sqlmock "github.com/DATA-DOG/go-sqlmock"
+	mysqldriver "github.com/go-sql-driver/mysql"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/mysql"
@@ -53,5 +54,22 @@ func TestRecordAction_ViewedIsNotDeduplicated(t *testing.T) {
 	mock.ExpectCommit()
 
 	require.NoError(t, s.RecordAction(7, "sess-a", 10, "viewed"))
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// HasAction の確認と INSERT の間に同じ行が入ると一意制約（1062）になる。
+// 既に記録済みと同じ意味なので、エラーにせず成功として扱う。
+func TestRecordAction_DuplicateKeyIsTreatedAsRecorded(t *testing.T) {
+	s, mock := newDedupTestService(t)
+	mock.ExpectQuery(consentQuery).WillReturnRows(sqlmock.NewRows([]string{"allow_collective_insight"}).AddRow(true))
+	mock.ExpectQuery(hasActionQuery).WithArgs(anonymizeUserID(7), uint(10), "passed", 1).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+	mock.ExpectQuery("SELECT").WillReturnRows(sqlmock.NewRows([]string{"id"}))
+	mock.ExpectBegin()
+	mock.ExpectExec("INSERT INTO `collective_insight_logs`").
+		WillReturnError(&mysqldriver.MySQLError{Number: 1062, Message: "Duplicate entry"})
+	mock.ExpectRollback()
+
+	require.NoError(t, s.RecordAction(7, "sess-a", 10, "passed"))
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
