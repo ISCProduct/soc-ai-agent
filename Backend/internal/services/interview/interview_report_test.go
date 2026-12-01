@@ -3,12 +3,17 @@ package interview
 import (
 	"Backend/domain/repository"
 	"Backend/internal/models"
+	"Backend/internal/repositories"
+	"Backend/internal/services/flywheel"
 	"Backend/internal/services/shared"
 	"context"
 	"errors"
 	"testing"
 
+	sqlmock "github.com/DATA-DOG/go-sqlmock"
+	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 // utterRepoStub は InterviewUtteranceRepository の最小実装。
@@ -294,5 +299,41 @@ func TestClaimScoresApplication_確保失敗はエラーにする(t *testing.T) 
 	}
 	if ok {
 		t.Error("エラー時に確保できたことにしてはいけない")
+	}
+}
+
+func TestApplyReportScores_反映失敗は再試行用にエラーを返す(t *testing.T) {
+	sqlDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	db, err := gorm.Open(mysql.New(mysql.Config{Conn: sqlDB, SkipInitializeWithVersion: true}), &gorm.Config{
+		Logger: logger.Default.LogMode(logger.Silent),
+	})
+	if err != nil {
+		t.Fatalf("gorm.Open: %v", err)
+	}
+	mock.ExpectQuery("SELECT \\* FROM `user_weight_scores`").
+		WithArgs(uint(3), "interview-%", models.ScoreSourceAssessment, 1).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "session_id", "source"}).AddRow(1, 3, "diag-1", models.ScoreSourceChat))
+
+	reportRepo := &reportRepoStub{}
+	svc := NewInterviewService(newSessionRepoStub(&models.InterviewSession{ID: 7, UserID: 3}), &utterRepoStub{}, reportRepo, nil, nil, nil, nil)
+	svc.crossFeature = flywheel.NewCrossFeatureIntegrationService(repositories.NewUserWeightScoreRepository(db))
+
+	err = svc.applyReportScores(
+		&models.InterviewSession{ID: 7, UserID: 3},
+		&models.InterviewReport{SessionID: 7, ScoresJSON: "{"},
+		[]models.InterviewUtterance{{ID: 1, Role: "user", Text: "回答"}},
+	)
+	if err == nil {
+		t.Fatal("反映失敗を成功扱いにしてはいけない")
+	}
+	if reportRepo.releaseCalls != 1 {
+		t.Fatalf("releaseCalls=%d want 1", reportRepo.releaseCalls)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("sql expectations: %v", err)
 	}
 }
