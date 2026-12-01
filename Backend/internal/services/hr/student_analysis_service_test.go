@@ -30,6 +30,10 @@ func (s *stubCrossFeature) BuildIntegratedProfile(uint, string, int, bool) (*fly
 	return s.profile, s.err
 }
 
+func (s *stubCrossFeature) ResolveDiagnosisSessionID(uint) (string, error) {
+	return "", nil
+}
+
 type stubInterviewSessions struct{}
 
 func (stubInterviewSessions) ListByUser(uint, int, int) ([]models.InterviewSession, error) {

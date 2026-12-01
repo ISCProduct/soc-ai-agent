@@ -151,9 +151,9 @@ export default function PageContent() {
         <AdminPanelBody>
           <Stack direction="row" spacing={2} alignItems="center" sx={{ mb: 2, flexWrap: 'wrap' }}>
             <FormControl size="small" sx={{ minWidth: 200 }}>
-              <InputLabel id="application-status-filter-label">ステータス</InputLabel>
+              <InputLabel id="admin-application-status-filter-label">ステータス</InputLabel>
               <Select
-                labelId="application-status-filter-label"
+                labelId="admin-application-status-filter-label"
                 value={statusFilter}
                 label="ステータス"
                 onChange={(e) => {
@@ -221,6 +221,7 @@ export default function PageContent() {
                           ) : (
                             <Select
                               size="small"
+                              inputProps={{ 'aria-label': `応募 ${app.id} のステータス` }}
                               value={edit.status}
                               onChange={(e) =>
                                 setPending((prev) => ({

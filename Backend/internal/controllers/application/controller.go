@@ -40,6 +40,7 @@ var applicationErrorStatus = map[string]int{
 	"invalid_status_transition":    http.StatusConflict,
 	"application_not_offered":      http.StatusConflict,
 	"duplicate_active_application": http.StatusConflict,
+	"application_status_conflict":  http.StatusConflict,
 }
 
 // mapApplicationError はサービス層エラー（"コード: 詳細" 形式）を、JSONの code フィールドが

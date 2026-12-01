@@ -604,7 +604,7 @@ cpr "123"
 | Go | `cd Backend && go vet ./... && go test ./internal/... ./migrations/...` | Go Unit Tests |
 | Frontend | `cd frontend && npm run lint && npx jest` | Frontend Unit Tests |
 | E2E | `cd frontend && npx playwright test` | Frontend E2E Tests |
-| RAG | `cd rag && python -m pytest tests` | test（`rag/**` の変更時のみ） |
+| RAG | `cd rag && pip install -r requirements-dev.txt -c constraints.txt && python -m pytest tests` | test（`rag/**` の変更時のみ） |
 | ワークフロー | `./automation/test/*.sh` | Workflow Scripts |
 
 - **ブランチフロー**: `feature/* → develop → release → main`（各段でPRレビュー必須）
