@@ -7,7 +7,8 @@ from typing import Callable, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException
 
-from models import VectorReembedRequest, VectorReembedResponse, VectorReembedResult, VectorStatusResponse
+from models import ESReviewUsage, VectorReembedRequest, VectorReembedResponse, VectorReembedResult, VectorStatusResponse
+from services import usage_meter
 from services.sanitize import _sanitize_company_name_for_query
 from vector_store import build_cache_key, delete_company_documents, get_index_status, replace_documents
 
@@ -53,6 +54,20 @@ def _refresh_targets(doc_type: Optional[str]) -> List[str]:
 
 @router.post("/vector/reembed", response_model=VectorReembedResponse)
 def vector_reembed(request: VectorReembedRequest) -> VectorReembedResponse:
+    """企業ベクトルを再取得して置き換える（本体は _vector_reembed）。
+
+    取り直しの Web Search・要約の使用量を集め、usage に載せて返す（SOCAIAGENT-555）。
+    Backend が記録し、管理画面へは出さない。
+    """
+    with usage_meter.metering() as meter:
+        response = _vector_reembed(request)
+    usage = usage_meter.usage_payload(meter)
+    if usage:
+        response.usage = ESReviewUsage(**usage)
+    return response
+
+
+def _vector_reembed(request: VectorReembedRequest) -> VectorReembedResponse:
     """企業ベクトルを再取得して置き換える。refresh=false なら削除だけ。
 
     SOCAIAGENT-658: 以前は「削除 → 再取得」の順で、再取得が例外・空だと企業データが空のまま残った。

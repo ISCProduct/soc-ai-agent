@@ -542,7 +542,9 @@ func main() {
 	adminCostsController := admincontrollers.NewAdminCostsController(apiCostService, realtimeUsageService, companySearchBudget)
 	adminAIBudgetController := admincontrollers.NewAIBudgetController(aiBudgetService, auditLogService)
 	userAIBudgetController := usercontrollers.NewAIBudgetController(aiBudgetService)
-	adminVectorController := admincontrollers.NewAdminVectorController(admin.NewAdminVectorService())
+	adminVectorService := admin.NewAdminVectorService()
+	adminVectorService.SetUsageReporter(aiClient) // 再埋め込みの Web Search・要約の使用量（SOCAIAGENT-555）
+	adminVectorController := admincontrollers.NewAdminVectorController(adminVectorService)
 	profileRecalcService := flywheel.NewProfileRecalculationService(profileRecalcRepo, companyRepo)
 	profileRecalcController := admincontrollers.NewAdminProfileRecalculationController(profileRecalcService)
 	userScoreRecalculationService := admin.NewUserScoreRecalculationService(

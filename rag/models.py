@@ -58,6 +58,9 @@ class ReviewRequest(BaseModel):
 
 class ReviewResponse(BaseModel):
     report: str
+    # RAG が使った OpenAI の使用量（企業情報の Web Search・要約・レポートの生成。SOCAIAGENT-555）。
+    # 形は ESReviewUsage と同じ。Backend が api_call_logs へ記録する。公開 API へは出さない
+    usage: Optional["ESReviewUsage"] = None
 
 
 class CompanyHintsRequest(BaseModel):
@@ -129,6 +132,8 @@ class ESReviewModelUsage(BaseModel):
     prompt_tokens: int = 0
     completion_tokens: int = 0
     calls: int = 0
+    # web_search ツールの呼び出し回数（トークンとは別に1回ごとに課金される。SOCAIAGENT-555）
+    web_search_calls: int = 0
 
 
 class ESReviewUsage(BaseModel):
@@ -142,6 +147,7 @@ class ESReviewUsage(BaseModel):
     prompt_tokens: int = 0
     completion_tokens: int = 0
     calls: int = 0
+    web_search_calls: int = 0  # 同上（合計）
     # モデルごとの内訳（SOCAIAGENT-559）。Backend はこれがあればモデルごとに記録する。
     # 上の model と合計は、内訳を読まない古い Backend 向けに残す（model は評価のモデル）。
     by_model: List["ESReviewModelUsage"] = Field(default_factory=list)
@@ -238,3 +244,5 @@ class VectorReembedResponse(BaseModel):
     refreshed: bool
     sources: List[str] = []
     results: List[VectorReembedResult] = []
+    # 取り直しの Web Search・要約の使用量（SOCAIAGENT-555）。Backend が記録して管理画面へは出さない
+    usage: Optional["ESReviewUsage"] = None
