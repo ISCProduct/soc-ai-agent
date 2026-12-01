@@ -173,3 +173,11 @@ func assertLogHidesNeedle(t *testing.T, logs string) {
 		t.Fatalf("応答の本文がログに出ている:\n%s", logs)
 	}
 }
+
+// 空の回答は区切りが付かないので、回答が無いことをはっきり書く。
+func TestAnswerForPrompt(t *testing.T) {
+	if got := answerForPrompt("  "); got != "（回答なし）" {
+		t.Fatalf("空の回答 = %q", got)
+	}
+	untrustedtest.AssertInside(t, answerForPrompt("営業 "+promptIONeedle), "ユーザーの回答", promptIONeedle)
+}

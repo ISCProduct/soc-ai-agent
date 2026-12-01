@@ -145,7 +145,7 @@ B) 数字やデータを分析する
 C) ものづくりや工夫を考える
 D) 調べてまとめる」
 
-JSONのみを返してください。説明は不要です。`, shared.WrapUntrustedText(userAnswer, "ユーザーの回答"), string(categoryJSON))
+JSONのみを返してください。説明は不要です。`, answerForPrompt(userAnswer), string(categoryJSON))
 
 	responseText, err := v.aiClient.Responses(usagectx.WithFeature(ctx, usagectx.FeatureChatQuestion), prompt)
 	if err != nil {
@@ -287,4 +287,13 @@ func (v *JobCategoryValidator) GenerateJobSelectionQuestion(ctx context.Context)
 	question += "\n番号で答えても、職種名で答えても構いません。"
 
 	return question, nil
+}
+
+// answerForPrompt は回答を参照データとして区切って返す（SOCAIAGENT-657）。空の回答は区切りが付かず
+// 見出しの下が空になるので、「（回答なし）」と書く（以前の「」で囲んだ形と同じく、回答が空であることを伝える）。
+func answerForPrompt(answer string) string {
+	if wrapped := shared.WrapUntrustedText(answer, "ユーザーの回答"); wrapped != "" {
+		return wrapped
+	}
+	return "（回答なし）"
 }
