@@ -191,7 +191,20 @@ function InterviewContent() {
         body: JSON.stringify({ company_name: interviewCompany.name, position: selectedPosition.title }),
       })
         .then(async (response) => {
-          if (!response.ok) throw new Error('企業の面接傾向を取得できませんでした')
+          if (!response.ok) {
+            const errorBody: unknown = await response.json().catch(() => null)
+            if (
+              typeof errorBody === 'object'
+              && errorBody !== null
+              && 'code' in errorBody
+              && errorBody.code === 'ai_budget_exceeded'
+              && 'error' in errorBody
+              && typeof errorBody.error === 'string'
+            ) {
+              throw new Error(errorBody.error)
+            }
+            throw new Error('企業の面接傾向を取得できませんでした')
+          }
           const data: unknown = await response.json()
           if (
             typeof data !== 'object'

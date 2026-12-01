@@ -5101,6 +5101,49 @@ paths:
         "200":
           description: 成功
 
+  /api/companies/interview-hints:
+    post:
+      tags: [companies]
+      summary: 企業別の面接ヒントを取得
+      description: Backend 経由で RAG の面接ヒントを返す。フロントから RAG を直接呼ばない。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [company_name]
+              properties:
+                company_name:
+                  type: string
+                position:
+                  type: string
+      responses:
+        "200":
+          description: 面接ヒント
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  style_tags:
+                    type: array
+                    items:
+                      type: string
+                  top_questions:
+                    type: array
+                    items:
+                      type: string
+                  company_brief:
+                    type: string
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "502":
+          description: RAG 取得失敗
+        "503":
+          description: RAG 未設定
+
   /api/companies/relations:
     get:
       tags: [companies]
