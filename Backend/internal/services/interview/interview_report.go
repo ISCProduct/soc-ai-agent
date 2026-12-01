@@ -3,9 +3,11 @@ package interview
 import (
 	"Backend/domain/repository"
 	"Backend/internal/aimodel"
+	"Backend/internal/config"
 	"Backend/internal/models"
 	"Backend/internal/repositories"
 	"Backend/internal/safego"
+	"Backend/internal/services/costs"
 	"Backend/internal/services/email"
 	"Backend/internal/services/flywheel"
 	"Backend/internal/services/shared"
@@ -123,8 +125,21 @@ func (s *InterviewService) StopWorker(ctx context.Context) {
 	select {
 	case <-s.workerFinished:
 	case <-ctx.Done():
+		// 期限までに終わらなかった生成は、AI 呼び出しごと取り消す（SOCAIAGENT-656）。
+		// 取り消さないと、プロセスが止まるまで呼び出しが続き、費用だけが掛かる。
+		if s.cancelWorker != nil {
+			s.cancelWorker()
+		}
 		s.logAbandonedReports()
 	}
+}
+
+// reportParentCtx はワーカーで動くレポート生成の親 context。停止の期限を過ぎると取り消される。
+func (s *InterviewService) reportParentCtx() context.Context {
+	if s.workerCtx == nil {
+		return context.Background()
+	}
+	return s.workerCtx
 }
 
 func (s *InterviewService) runWorker() {
@@ -201,12 +216,12 @@ func (s *InterviewService) runReportJob(sessionID uint) {
 		s.inFlightMu.Unlock()
 	}()
 	if s.reportJob != nil {
-		if err := s.reportJob(context.Background(), sessionID); err != nil {
+		if err := s.reportJob(s.reportParentCtx(), sessionID); err != nil {
 			log.Printf("[Interview] Report generation failed for session %d: %v\n", sessionID, err)
 		}
 		return
 	}
-	if err := s.generateReport(context.Background(), sessionID); err != nil {
+	if err := s.generateReport(s.reportParentCtx(), sessionID); err != nil {
 		log.Printf("[Interview] Report generation failed for session %d: %v\n", sessionID, err)
 		return
 	}
@@ -315,6 +330,10 @@ Interview transcript:
 }
 
 func (s *InterviewService) generateReport(ctx context.Context, sessionID uint) error {
+	// 作り直し・ローカル採点・スコア反映まで含めた全体の締切（SOCAIAGENT-656）。
+	// 個々の LLM 呼び出しの上限（2分）だけでは、作り直しと再試行で全体が長く伸びる。
+	ctx, cancel := context.WithTimeout(ctx, config.InterviewReportTimeout())
+	defer cancel()
 	session, err := s.sessionRepo.FindByID(sessionID)
 	if err != nil {
 		return err
@@ -322,6 +341,9 @@ func (s *InterviewService) generateReport(ctx context.Context, sessionID uint) e
 	// ワーカーには認証ミドルウェアの actor が届かない。載せないとレポートの費用が
 	// 誰の予算にも入らない。
 	ctx = usagectx.WithActor(ctx, session.UserID, session.OrganizationID)
+	// 予算の判定も届かないので、レポートの持ち主の予算で判定する（SOCAIAGENT-656。他の経路と同じ）。
+	// 他のユーザーの予算に計上しないよう、判定の相手は actor と同じ session.UserID にする。
+	ctx = costs.WithUserAIBudgetCheck(ctx, s.aiBudget, session.UserID)
 	ctx = s.withPIIGuard(ctx, session.UserID) // 面接ログを外部 AI へ送る前に伏字にする
 
 	utterances, err := s.utterRepo.FindBySessionID(sessionID)
@@ -332,6 +354,9 @@ func (s *InterviewService) generateReport(ctx context.Context, sessionID uint) e
 		return fmt.Errorf("%w (session=%d)", ErrNoUtterances, sessionID)
 	}
 
+	if err := usagectx.CheckAIBudget(ctx); err != nil {
+		return fmt.Errorf("interview report session=%d: %w", sessionID, err)
+	}
 	payload, err := s.generateReportPayload(ctx, sessionID, normalizeLanguage(session.Language), utterances)
 	if err != nil {
 		return err
