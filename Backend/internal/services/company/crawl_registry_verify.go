@@ -90,10 +90,10 @@ func (s *CrawlService) executeVerifyRegistry(source *models.CrawlSource) error {
 		after, _ = strconv.ParseUint(source.ProgressCursor, 10, 64)
 	}
 	limit := config.RegistryVerifyDailyLimit()
-	ctx := context.Background()
 	var st registryVerifyStats
 	var lastTried uint
-	err := s.forEachActiveCompanyPage(200, func(c models.Company) error {
+	// SOCAIAGENT-656: forEachActiveCompanyPage は企業ごとに期限付き ctx を渡す
+	err := s.forEachActiveCompanyPage(200, func(ctx context.Context, c models.Company) error {
 		if c.IsGuestEntry || (after != 0 && uint64(c.ID) >= after) {
 			return nil
 		}
