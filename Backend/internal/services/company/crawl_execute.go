@@ -79,6 +79,8 @@ func (s *CrawlService) executeCrawl(source *models.CrawlSource) error {
 		return s.executeEDINETDaily(source)
 	case researchIndexTarget:
 		return s.executeResearchIndex()
+	case registryVerifyTarget:
+		return s.executeVerifyRegistry(source)
 	default:
 		return fmt.Errorf("unsupported target_type: %s", source.TargetType)
 	}
