@@ -174,10 +174,13 @@ func (r *CompanyQueryRepository) GetJobPositionsByCompany(companyID uint) ([]mod
 // 審査前のゲスト投稿は返さない（#1203）。
 func (r *CompanyQueryRepository) GetCompanyByID(id uint) (*models.Company, error) {
 	var company models.Company
-	err := r.db.
+	q := r.db.
 		Where("id = ? AND is_active = ?", id, true).
-		Where(guestEntryVisibilityGuard("companies.id")).
-		First(&company).Error
+		Where(guestEntryVisibilityGuard("companies.id"))
+	if cond, v, ok := registryGateWhere(); ok {
+		q = q.Where(cond, v) // 登記照合のゲート（SOCAIAGENT-617。有効なときだけ）
+	}
+	err := q.First(&company).Error
 	if err != nil {
 		return nil, err
 	}
@@ -209,6 +212,9 @@ func (r *CompanyQueryRepository) GetCompaniesFiltered(limit, offset int, industr
 // 審査前のゲスト投稿を除く理由は unreviewedGuestEntryCondition のコメント参照（#1203）。
 func applyCompanyFilters(db *gorm.DB, industry, name, tech string) *gorm.DB {
 	db = db.Where("is_active = ?", true).Where(guestEntryVisibilityGuard("companies.id"))
+	if cond, v, ok := registryGateWhere(); ok {
+		db = db.Where(cond, v) // 登記照合のゲート（SOCAIAGENT-617。有効なときだけ）
+	}
 	if industry != "" {
 		db = db.Where("industry = ?", industry)
 	}

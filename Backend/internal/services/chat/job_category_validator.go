@@ -2,8 +2,10 @@ package chat
 
 import (
 	"Backend/domain/repository"
+	"Backend/internal/logsafe"
 	"Backend/internal/models"
 	"Backend/internal/openai"
+	"Backend/internal/services/shared"
 	"Backend/internal/usagectx"
 	"context"
 	"encoding/json"
@@ -75,7 +77,7 @@ func (v *JobCategoryValidator) ValidateJobCategoryWithQuestion(
 ユーザーが回答した職種が、以下の職種リストのどれに該当するかを判定してください。
 
 ## ユーザーの回答
-「%s」
+%s
 
 ## 利用可能な職種リスト
 %s
@@ -143,7 +145,7 @@ B) 数字やデータを分析する
 C) ものづくりや工夫を考える
 D) 調べてまとめる」
 
-JSONのみを返してください。説明は不要です。`, userAnswer, string(categoryJSON))
+JSONのみを返してください。説明は不要です。`, answerForPrompt(userAnswer), string(categoryJSON))
 
 	responseText, err := v.aiClient.Responses(usagectx.WithFeature(ctx, usagectx.FeatureChatQuestion), prompt)
 	if err != nil {
@@ -171,7 +173,8 @@ JSONのみを返してください。説明は不要です。`, userAnswer, stri
 	}
 
 	if err := json.Unmarshal([]byte(cleanJSON), &aiResponse); err != nil {
-		return nil, fmt.Errorf("failed to parse AI response: %w, response: %s", err, responseText)
+		// 応答の本文は返さない（呼び出し元がログに出す。応答が回答を引用していると、学生の入力がログに残る）
+		return nil, fmt.Errorf("failed to parse AI response (chars=%d): %w", logsafe.Chars(responseText), err)
 	}
 
 	// 5. マッチした職種の詳細を取得。IDごとに問い合わせると、候補の数だけ往復する。
@@ -284,4 +287,13 @@ func (v *JobCategoryValidator) GenerateJobSelectionQuestion(ctx context.Context)
 	question += "\n番号で答えても、職種名で答えても構いません。"
 
 	return question, nil
+}
+
+// answerForPrompt は回答を参照データとして区切って返す（SOCAIAGENT-657）。空の回答は区切りが付かず
+// 見出しの下が空になるので、「（回答なし）」と書く（以前の「」で囲んだ形と同じく、回答が空であることを伝える）。
+func answerForPrompt(answer string) string {
+	if wrapped := shared.WrapUntrustedText(answer, "ユーザーの回答"); wrapped != "" {
+		return wrapped
+	}
+	return "（回答なし）"
 }

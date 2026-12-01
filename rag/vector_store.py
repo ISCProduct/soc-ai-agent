@@ -40,12 +40,38 @@ DOC_TYPE_TO_COLLECTION = {
     "es_review": COLLECTION_ES_REVIEW,
 }
 
+# 新しく作るコレクションの距離関数（SOCAIAGENT-554）。指定しないと Chroma の既定の l2（ユークリッド距離の2乗）になる。
+# Chroma はコレクションを作ったあとで距離関数を変えられない。既存のコレクションにこの指定を付けて
+# get_or_create_collection を呼んでも、指定は無視されて l2 のまま開く（chromadb 0.6.3 で確認）。
+# 既存のコレクションを cosine にするときは scripts/rebuild_collections.py で新しいコレクションへ写して切り替える。
+COLLECTION_METADATA: Dict[str, str] = {"hnsw:space": "cosine"}
+
 _chroma_client: Any = None
 _chroma_lock = threading.Lock()
 # 文書の書き込み（set_cached_documents / replace_documents の upsert）と、backfill の
 # 「読み直し → fetched_at_ts の update」を同じプロセスの中で重ねないためのロック（SOCAIAGENT-659）。
 # backfill が読んだあとに新しい本文が書かれ、そこへ古い時刻を上書きしないようにする。
 _write_lock = threading.RLock()
+
+
+def collection_space(collection: Any) -> str:
+    """コレクションの距離関数（l2 / cosine / ip）。指定なしで作られたものは Chroma の既定の l2。"""
+    metadata = getattr(collection, "metadata", None)
+    space = metadata.get("hnsw:space") if isinstance(metadata, dict) else None
+    return str(space or "l2")
+
+
+def to_cosine_distance(distance: float, space: str) -> float:
+    """Chroma が返す距離を、距離関数によらない cosine 距離（1 - 類似度）に直す。
+
+    - cosine: そのまま
+    - l2: ユークリッド距離の2乗。長さ1の埋め込み（OpenAI の埋め込み・評価のハッシュの埋め込み）なら 2 × cosine 距離
+    - ip: 1 - 内積（長さ1なら cosine 距離と同じ）
+    距離の値で閾値を決めるとき（学生検索の関連度の下限など）、コレクションの距離関数が違っても同じ意味になるようにする。
+    """
+    if space == "l2":
+        return float(distance) / 2.0
+    return float(distance)
 
 
 def reset_chroma_client_for_tests() -> None:
@@ -167,13 +193,15 @@ def parse_cache_key(cache_key: str) -> Dict[str, str]:
     company_segment = parts[0] if parts else "unknown"
     role = parts[1] if len(parts) > 1 else "general"
     company, company_hash = _split_company_segment(company_segment)
-    if role == "es_review":
+    if role == "es_review" or role.startswith("es_review::"):
+        # 「企業::es_review::役割」は ES 添削の観点ごとのキー（エンジニア向けなど、#2082）
+        es_role = role.split("::", 1)[1] if "::" in role else "general"
         return {
             "collection": COLLECTION_ES_REVIEW,
             "doc_type": "es_review",
             "company": company or "unknown",
             "company_hash": company_hash,
-            "role": "general",
+            "role": es_role or "general",
             "cache_key": key,
         }
     # デフォルトは企業調査。履歴書レビューは呼び出し側で doc_type を上書きする。
@@ -203,7 +231,8 @@ def build_cache_key(
     if doc_type == "interview_hints":
         return f"hints::{company_segment}::{role}"
     if doc_type == "es_review":
-        return f"{company_segment}::es_review"
+        # 役割（観点）を省いたときは今までどおりのキー。エンジニア向けなどは「::es_review::役割」
+        return f"{company_segment}::es_review" if role == "general" else f"{company_segment}::es_review::{role}"
     return f"{company_segment}::{role}"
 
 
@@ -520,7 +549,7 @@ def set_cached_documents(
     fetched_at = now.isoformat()
     try:
         client = get_chroma_client()
-        collection = client.get_or_create_collection(collection_name)
+        collection = client.get_or_create_collection(collection_name, metadata=dict(COLLECTION_METADATA))
         ids = _doc_ids(cache_key, len(docs), meta["doc_type"], context_type)
         metadata: Dict[str, Any] = {
             "company": meta["company"],
@@ -701,10 +730,14 @@ def replace_documents(
     logical = DOC_TYPE_TO_COLLECTION.get(doc_type or "", meta["collection"])
     meta["doc_type"] = doc_type or meta["doc_type"]
     client = get_chroma_client()
-    collection = client.get_or_create_collection(physical_collection_name(logical))
+    collection = client.get_or_create_collection(
+        physical_collection_name(logical), metadata=dict(COLLECTION_METADATA)
+    )
     ids = _doc_ids(cache_key, len(docs), meta["doc_type"])
     now = datetime.now(timezone.utc)
     fetched_at = now.isoformat()
+    # 書き込み・確認・旧文書削除を同じロックで守る。upsert のあとロックを外すと、
+    # 通常の set_cached_documents が同じ用途へ書いたチャンクを「旧文書」として消してしまう（SOCAIAGENT-659）。
     with _write_lock:
         collection.upsert(
             ids=ids,
@@ -724,26 +757,26 @@ def replace_documents(
                 for _ in docs
             ],
         )
-    written = collection.get(ids=ids, include=[]).get("ids") or []
-    if len(set(written)) != len(ids):
-        raise ReplaceDocumentsError(
-            f"written documents not found collection={logical} expected={len(ids)} found={len(written)}"
-        )
-    # Chroma の where では「doc_type が無い」を条件にできないので、同じ企業の文書を読み、
-    # 消す用途の文書と doc_type を持たない旧文書を選ぶ
-    where = _build_where(_company_filter(
-        {"company": meta["company"], "company_hash": meta.get("company_hash", "")}
-    ))
-    purge = {t for t in (purge_doc_types or [meta.get("doc_type") or ""]) if t}
-    got = collection.get(where=where, include=["metadatas"])
-    written_ids = set(ids)
-    stale = [
-        doc_id
-        for doc_id, m in zip(got.get("ids") or [], got.get("metadatas") or [])
-        if doc_id not in written_ids and (str((m or {}).get("doc_type") or "") in purge or not (m or {}).get("doc_type"))
-    ]
-    if stale:
-        collection.delete(ids=stale)
+        written = collection.get(ids=ids, include=[]).get("ids") or []
+        if len(set(written)) != len(ids):
+            raise ReplaceDocumentsError(
+                f"written documents not found collection={logical} expected={len(ids)} found={len(written)}"
+            )
+        # Chroma の where では「doc_type が無い」を条件にできないので、同じ企業の文書を読み、
+        # 消す用途の文書と doc_type を持たない旧文書を選ぶ
+        where = _build_where(_company_filter(
+            {"company": meta["company"], "company_hash": meta.get("company_hash", "")}
+        ))
+        purge = {t for t in (purge_doc_types or [meta.get("doc_type") or ""]) if t}
+        got = collection.get(where=where, include=["metadatas"])
+        written_ids = set(ids)
+        stale = [
+            doc_id
+            for doc_id, m in zip(got.get("ids") or [], got.get("metadatas") or [])
+            if doc_id not in written_ids and (str((m or {}).get("doc_type") or "") in purge or not (m or {}).get("doc_type"))
+        ]
+        if stale:
+            collection.delete(ids=stale)
     logger.info(
         "chromadb replace key=%s collection=%s replaced=%d deleted=%d",
         cache_key, logical, len(ids), len(stale),
