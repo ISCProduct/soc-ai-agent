@@ -123,7 +123,9 @@ async function readCostJson(res: Response): Promise<Record<string, unknown>> {
 
 function costErrorMessage(data: Record<string, unknown>): string {
   const err = data.error ?? data.message
-  return typeof err === 'string' && err ? err : ''
+  if (typeof err !== 'string' || !err) return ''
+  // 空白だけの文言は、そのまま出すと文字の無い帯になる。失敗には変わりないので、決まった文言にする（SOCAIAGENT-812）
+  return err.trim() || 'コストの取得に失敗しました'
 }
 
 function Spinner({ className }: { className?: string }) {
