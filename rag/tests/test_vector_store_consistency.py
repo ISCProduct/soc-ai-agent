@@ -174,6 +174,55 @@ def test_shrinking_update_keeps_chunks_written_later_by_another_request(client):
     assert _docs(client, "es_review") == ["A1", "A2", "B の3つ目"]
 
 
+def test_shrinking_update_does_not_delete_chunks_written_during_its_cleanup(client, monkeypatch):
+    # 縮める更新 A が余りの候補を読んだ直後に、別の更新 B が同じ ID へ新しいチャンクを書く場合。
+    # 候補を読んでから消すまでを書き込みと同じロックで守るので、B の書き込みは A の掃除のあとになり、
+    # B の2つ目が消えない（SOCAIAGENT-659 のレビュー）
+    import threading
+
+    key = vs.build_cache_key("es_review", "A社", company_original="A社")
+    vs.set_cached_documents(key, ["旧1", "旧2"], [NEAR] * 2, doc_type="es_review")
+    col = _col(client, "es_review")
+    original_get = col.get
+    a_reading = threading.Event()
+    b_done = threading.Event()
+
+    def get_then_pause(*args, **kwargs):
+        got = original_get(*args, **kwargs)
+        if kwargs.get("where") is not None and threading.current_thread().name == "A":
+            a_reading.set()
+            b_done.wait(0.5)  # ロックが無ければ、この間に B が書き終わる
+        return got
+
+    monkeypatch.setattr(col, "get", get_then_pause)
+    a = threading.Thread(
+        name="A", target=lambda: vs.set_cached_documents(key, ["A1"], [NEAR], doc_type="es_review")
+    )
+
+    def write_b():
+        a_reading.wait(2)
+        vs.set_cached_documents(key, ["B1", "B2"], [NEAR] * 2, doc_type="es_review")
+        b_done.set()
+
+    b = threading.Thread(name="B", target=write_b)
+    a.start()
+    b.start()
+    a.join(5)
+    b.join(5)
+
+    assert _docs(client, "es_review") == ["B1", "B2"]
+
+
+def test_stale_cleanup_keeps_other_context_types(client):
+    # 同じキーでも種類（context_type。SOCAIAGENT-740）が違う文書は、余りとして消さない
+    key = vs.build_cache_key("es_review", "A社", company_original="A社")
+    vs.set_cached_documents(key, ["人物像1", "人物像2"], [NEAR] * 2, doc_type="es_review", context_type="persona")
+
+    vs.set_cached_documents(key, ["求人"], [NEAR], doc_type="es_review", context_type="jobs")
+
+    assert _docs(client, "es_review") == ["人物像1", "人物像2", "求人"]
+
+
 def test_writes_record_numeric_fetched_at_ts(client):
     key = vs.build_cache_key("es_review", "A社", company_original="A社")
     before = _ts(timedelta(0))

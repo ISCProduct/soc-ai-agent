@@ -294,15 +294,19 @@ def _doc_is_fresh(meta: Dict[str, Any], ttl_seconds: int = CACHE_TTL_SECONDS) ->
     return _is_fresh(meta.get("fetched_at"), ttl_seconds)
 
 
-def _doc_ids(cache_key: str, count: int, doc_type: str = "") -> List[str]:
-    """文書の ID。cache_key と用途（doc_type）から作る（SOCAIAGENT-659）。
+def _doc_ids(cache_key: str, count: int, doc_type: str = "", context_type: Optional[str] = None) -> List[str]:
+    """文書の ID。cache_key と用途（doc_type）と種類（context_type）から作る。
 
     resume_review と company_research は、職種が同じなら cache_key も同じで、同じコレクションに並ぶ。
     以前は cache_key だけから ID を作っていたので、片方を書くともう片方の同じ番号のチャンクを上書きし、
-    別の用途の断片が残っていた。doc_type を含めて、用途ごとに別の文書にする。
+    別の用途の断片が残っていた。doc_type を含めて、用途ごとに別の文書にする（SOCAIAGENT-659）。
+    context_type（jobs / persona / brief など）を渡すと、同じ用途の中でも種類ごとに別の文書になる（SOCAIAGENT-740）。
     doc_type を含めない旧 ID の文書は、次の書き込みの余りの掃除・再取得の削除で消える。
     """
-    digest = hashlib.sha256(f"{doc_type}\x00{cache_key}".encode("utf-8")).hexdigest()[:16]
+    seed = f"{doc_type}\x00{cache_key}"
+    if context_type:
+        seed += f"::{context_type}"
+    digest = hashlib.sha256(seed.encode("utf-8")).hexdigest()[:16]
     return [f"{digest}_{i}" for i in range(count)]
 
 
@@ -497,8 +501,12 @@ def set_cached_documents(
     embeddings: List[List[float]],
     source: str = "unknown",
     doc_type: Optional[str] = None,
+    context_type: Optional[str] = None,
 ) -> None:
-    """ドキュメントを固定コレクションへ upsert する。"""
+    """ドキュメントを固定コレクションへ upsert する。
+
+    context_type（jobs / persona / brief など）を渡すと、同じキャッシュキーでも種類ごとに別文書として残る。
+    """
     if not docs or not embeddings or len(docs) != len(embeddings):
         return
     meta = parse_cache_key(cache_key)
@@ -513,21 +521,23 @@ def set_cached_documents(
     try:
         client = get_chroma_client()
         collection = client.get_or_create_collection(collection_name)
-        ids = _doc_ids(cache_key, len(docs), meta["doc_type"])
-        metadatas = [
-            {
-                "company": meta["company"],
-                "company_hash": meta.get("company_hash", ""),
-                "role": meta["role"],
-                "doc_type": meta["doc_type"],
-                "source": source,
-                "fetched_at": fetched_at,
-                # TTL を検索の where で絞るための数値（SOCAIAGENT-659）
-                "fetched_at_ts": int(now.timestamp()),
-                "cache_key": meta["cache_key"],
-            }
-            for _ in docs
-        ]
+        ids = _doc_ids(cache_key, len(docs), meta["doc_type"], context_type)
+        metadata: Dict[str, Any] = {
+            "company": meta["company"],
+            "company_hash": meta.get("company_hash", ""),
+            "role": meta["role"],
+            "doc_type": meta["doc_type"],
+            "source": source,
+            "fetched_at": fetched_at,
+            # TTL を検索の where で絞るための数値（SOCAIAGENT-659）
+            "fetched_at_ts": int(now.timestamp()),
+            "cache_key": meta["cache_key"],
+        }
+        if context_type:
+            metadata["context_type"] = context_type
+        metadatas = [dict(metadata) for _ in docs]
+        # 書き込みと余りの掃除を同じロックの中で続けて行う。掃除の候補を読んでから消すまでの間に、
+        # 別の更新が同じ ID へ新しいチャンクを書くと、その新しいチャンクまで消してしまうため（SOCAIAGENT-659）
         with _write_lock:
             collection.upsert(
                 ids=ids,
@@ -535,6 +545,13 @@ def set_cached_documents(
                 embeddings=embeddings,
                 metadatas=metadatas,
             )
+            # 書き込みは済んでいるので、余りの掃除の失敗は「書き込みの失敗」とは別に記録する
+            try:
+                _delete_stale_chunks(collection, meta, set(ids), fetched_at, context_type)
+            except Exception as exc:
+                logger.warning(
+                    "chromadb stale cleanup failed key=%s collection=%s error=%s", cache_key, collection_name, exc
+                )
         logger.info(
             "chromadb upsert key=%s collection=%s docs=%d source=%s doc_type=%s",
             cache_key,
@@ -546,29 +563,29 @@ def set_cached_documents(
     except Exception as exc:
         logger.exception("chromadb set failed key=%s error=%s", cache_key, exc)
         return
-    # 書き込みは済んでいるので、余りの掃除の失敗は「書き込みの失敗」とは別に記録する
-    try:
-        _delete_stale_chunks(collection, meta, set(ids), fetched_at)
-    except Exception as exc:
-        logger.warning("chromadb stale cleanup failed key=%s collection=%s error=%s", cache_key, collection_name, exc)
 
 
-def _delete_stale_chunks(collection: Any, meta: Dict[str, str], written: set, fetched_at: str) -> None:
+def _delete_stale_chunks(
+    collection: Any, meta: Dict[str, str], written: set, fetched_at: str, context_type: Optional[str] = None
+) -> None:
     """件数が減る更新（3チャンク → 2チャンク）で、前回の余ったチャンクを消す（SOCAIAGENT-659）。
 
     同じ cache_key・同じ用途（doc_type）で、今回書かなかった ID のうち、今回より前に書かれたもの
     （fetched_at が今回より古い・無い）だけを消す。fetched_at は常に UTC の isoformat で書くので、
     文字列の大小がそのまま時刻の前後になる（無い文書は空文字で、いちばん古い扱い）。
 
-    今回より後に書かれた別のリクエストのチャンクは消さない。ただし同じキーを同時に書いたときの
-    結果は「最後に書いたものが勝つ」で、両方の書き込みがきれいに残ることまでは保証しない。
+    種類（context_type）が違う文書は、同じ cache_key でも別の文書なので消さない（SOCAIAGENT-740）。
+    呼び出し元（set_cached_documents）は書き込みと同じ _write_lock の中で呼ぶ。候補を読んでから消すまでに
+    同じプロセスの別の更新が同じ ID を書き直すと、その新しいチャンクまで消すため。
     """
     stale_where = _build_where({"cache_key": meta["cache_key"], "doc_type": meta["doc_type"]})
     got = collection.get(where=stale_where, include=["metadatas"])
     stale = [
         doc_id
         for doc_id, m in zip(got.get("ids") or [], got.get("metadatas") or [])
-        if doc_id not in written and str((m or {}).get("fetched_at") or "") < fetched_at
+        if doc_id not in written
+        and ((m or {}).get("context_type") or None) == (context_type or None)
+        and str((m or {}).get("fetched_at") or "") < fetched_at
     ]
     if stale:
         collection.delete(ids=stale)
@@ -582,11 +599,12 @@ def upsert_by_doc_type(
     embeddings: List[List[float]],
     source: str = "unknown",
     company_original: Optional[str] = None,
+    context_type: Optional[str] = None,
 ) -> str:
     """company / role / doc_type で統一書き込みし、使用したキャッシュキーを返す。"""
     cache_key = build_cache_key(doc_type, company, role, company_original=company_original)
     set_cached_documents(
-        cache_key, docs, embeddings, source=source, doc_type=doc_type
+        cache_key, docs, embeddings, source=source, doc_type=doc_type, context_type=context_type
     )
     return cache_key
 

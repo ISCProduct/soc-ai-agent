@@ -199,7 +199,6 @@ export default function PageContent() {
           placeholder="氏名・メール・学校名で検索"
           value={query}
           onChange={(e) => { setQuery(e.target.value); setPage(0) }}
-          size="small"
           sx={{ flex: '1 1 240px' }}
           InputProps={{
             startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment>,
@@ -209,35 +208,35 @@ export default function PageContent() {
         <FormControlLabel
           control={
             <Checkbox
-              size="small"
               checked={inactiveOnly}
               onChange={(e) => { setInactiveOnly(e.target.checked); setPage(0) }}
             />
           }
           label={`最近${INACTIVE_DAYS}日間、活動がない生徒のみ`}
           slotProps={{ typography: { variant: 'body2' } }}
+          sx={{ minHeight: 44 }}
         />
         <FormControlLabel
           control={
             <Checkbox
-              size="small"
               checked={lowMatchOnly}
               onChange={(e) => { setLowMatchOnly(e.target.checked); setPage(0) }}
             />
           }
           label={`マッチ度${LOW_MATCH_THRESHOLD}未満の応募がある生徒のみ`}
           slotProps={{ typography: { variant: 'body2' } }}
+          sx={{ minHeight: 44 }}
         />
         <FormControlLabel
           control={
             <Checkbox
-              size="small"
               checked={resumeNeedsAttentionOnly}
               onChange={(e) => { setResumeNeedsAttentionOnly(e.target.checked); setPage(0) }}
             />
           }
           label="履歴書要対応の生徒のみ"
           slotProps={{ typography: { variant: 'body2' } }}
+          sx={{ minHeight: 44 }}
         />
       </Stack>
 
@@ -324,7 +323,7 @@ export default function PageContent() {
                     </TableCell>
                     <TableCell>
                       {lowMatches.length === 0 && !resumeLabel ? (
-                        <Typography variant="body2" color="text.disabled">—</Typography>
+                        <Typography variant="body2" color="text.secondary">—</Typography>
                       ) : (
                         <Stack spacing={0.5} sx={{ minWidth: 180 }}>
                           {lowMatches.map((a, i) => (
@@ -346,7 +345,6 @@ export default function PageContent() {
                       <Stack spacing={0.5} sx={{ minWidth: 180 }}>
                         {canGuideLowMatch && (
                           <Button
-                            size="small"
                             variant="outlined"
                             disabled={sendingKeys.has(lowMatchKey) || lowMatchSent}
                             onClick={() => sendGuidance(s, 'low_match')}
@@ -356,7 +354,6 @@ export default function PageContent() {
                         )}
                         {canGuideResume && (
                           <Button
-                            size="small"
                             variant="outlined"
                             color="warning"
                             disabled={sendingKeys.has(resumeKey) || resumeSent}
@@ -366,13 +363,12 @@ export default function PageContent() {
                           </Button>
                         )}
                         {!canGuideLowMatch && !canGuideResume && (
-                          <Typography variant="body2" color="text.disabled">—</Typography>
+                          <Typography variant="body2" color="text.secondary">—</Typography>
                         )}
                       </Stack>
                     </TableCell>
                     <TableCell>
                       <Button
-                        size="small"
                         aria-expanded={open}
                         aria-controls={detailId}
                         onClick={() => setExpanded(open ? null : s.user_id)}

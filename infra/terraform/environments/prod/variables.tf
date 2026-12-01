@@ -52,12 +52,16 @@ variable "rag_review_desired_count" {
 variable "backend_cpu" {
   type        = number
   description = "Fargateの有効な組み合わせに従うこと（例: 256/512/1024）"
-  default     = 256
+  # 履歴書OCR(PaddleOCR)は子プロセス単体で約700MB。256/512 だと OOM で
+  # "ocr failed: signal: killed" になる（2026-11-30 本番で再発）。
+  default = 512
 }
 
 variable "backend_memory" {
-  type    = number
-  default = 512
+  type = number
+  # 上記 OCR 用。反映には terraform apply のあと、次の本番デプロイ
+  # （image 差し替えが最新リビジョンを拾う）かサービスの強制再デプロイが必要。
+  default = 2048
 }
 
 variable "frontend_cpu" {

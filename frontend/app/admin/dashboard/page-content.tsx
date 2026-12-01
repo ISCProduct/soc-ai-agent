@@ -176,22 +176,29 @@ export default function PageContent() {
     return () => { cancelled = true; clearTimeout(timer) }
   }, [fetchUsers, query])
 
-  const handleExport = () => {
+  const handleExport = async () => {
     const exportUrl = schoolId !== undefined
       ? `/api/admin/dashboard/export?school_id=${schoolId}`
       : '/api/admin/dashboard/export'
-    const link = document.createElement('a')
-    link.href = exportUrl
-    const headers = new Headers({ 'X-Admin-Email': adminEmail })
-    fetch(exportUrl, { headers })
-      .then(res => res.blob())
-      .then(blob => {
-        const url = URL.createObjectURL(blob)
-        link.href = url
-        link.download = 'user_scores.csv'
-        link.click()
-        URL.revokeObjectURL(url)
-      })
+    setError('')
+    try {
+      const res = await fetch(exportUrl, { headers: { 'X-Admin-Email': adminEmail } })
+      // 失敗時のエラーJSONを user_scores.csv として保存させない
+      if (!res.ok) {
+        setError(res.status === 413
+          ? '出力対象が多すぎます。学校で絞り込んで出力してください。'
+          : 'CSV の出力に失敗しました。しばらくしてから再試行してください。')
+        return
+      }
+      const url = URL.createObjectURL(await res.blob())
+      const link = document.createElement('a')
+      link.href = url
+      link.download = 'user_scores.csv'
+      link.click()
+      URL.revokeObjectURL(url)
+    } catch {
+      setError('通信エラーが発生しました。しばらくしてから再試行してください。')
+    }
   }
 
   const handleOpenDetail = async (user: UserSummary) => {
