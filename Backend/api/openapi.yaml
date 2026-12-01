@@ -3229,6 +3229,14 @@ paths:
       tags: [admin-companies]
       summary: 求人一覧
       security: [{ adminAuth: [] }]
+      parameters:
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 50
+            maximum: 100
+          description: 100 を超える値は 100 として扱う
       responses:
         "200":
           description: 成功
@@ -4121,9 +4129,21 @@ paths:
           name: status
           schema:
             type: string
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 50
+            maximum: 100
+          description: 100 を超える値は 100 として扱う
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            default: 0
       responses:
         "200":
-          description: 成功
+          description: 成功。新しい順に `limit` 件まで返し、`total` は条件に合う総件数
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
@@ -5785,7 +5805,21 @@ paths:
     get:
       tags: [hr]
       summary: 自社への応募一覧
+      description: 新しい順に `limit` 件まで返す。`total` は条件に合う総件数。
       security: [{ userToken: [] }]
+      parameters:
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 50
+            maximum: 100
+          description: 100 を超える値は 100 として扱う
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            default: 0
       responses:
         "200":
           description: 成功
@@ -5851,6 +5885,14 @@ paths:
       tags: [collective-insights]
       summary: 通過率の高い企業
       security: [{ userToken: [] }]
+      parameters:
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 10
+            maximum: 100
+          description: 100 を超える値は 100 として扱う
       responses:
         "200":
           description: 成功
