@@ -176,8 +176,12 @@ export const interviewApi = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ user_id: userId }),
     })
-    if (res.status === 429) throw new InterviewCapacityError()
-    if (!res.ok) throw new Error(extractApiErrorMessage(await res.text()))
+    if (!res.ok) {
+      const body = await res.text()
+      // 429 はレート制限・AI予算でも返るため、同時数の上限はコードで見分ける
+      if (res.status === 429 && body.includes('"INTERVIEW_CAPACITY_FULL"')) throw new InterviewCapacityError()
+      throw new Error(extractApiErrorMessage(body))
+    }
     return res.json()
   },
 

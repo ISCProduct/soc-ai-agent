@@ -55,6 +55,13 @@ describe('面接の同時数上限 (SOCAIAGENT-823)', () => {
     await expect(interviewApi.startSession(1, 2)).rejects.toBeInstanceOf(InterviewCapacityError)
   })
 
+  it('同時数以外の 429（レート制限など）は上限エラーにしない', async () => {
+    global.fetch = jest.fn().mockResolvedValue(
+      new Response('{"error":"リクエストが多すぎます","code":"RATE_LIMITED"}', { status: 429 }),
+    ) as typeof fetch
+    await expect(interviewApi.startSession(1, 2)).rejects.toThrow('リクエストが多すぎます')
+  })
+
   it('429 以外の失敗は汎用メッセージのまま', async () => {
     global.fetch = jest.fn().mockResolvedValue(new Response('{"error":"boom"}', { status: 400 })) as typeof fetch
     await expect(interviewApi.startSession(1, 2)).rejects.toThrow('boom')
