@@ -276,6 +276,13 @@ func (ctrl *CompanyRelationController) GetInterviewHints(ctx echo.Context) error
 	if err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, "Failed to fetch company")
 	}
+	if err := usagectx.CheckAIBudget(ctx.Request().Context()); err != nil {
+		if errors.Is(err, usagectx.ErrAIBudgetExceeded) {
+			return httpapi.AIBudgetExceeded(ctx)
+		}
+		httpapi.LogError(err)
+		return httpapi.AIBudgetUnavailable()
+	}
 	out, status, err := postInterviewHints(ctx.Request().Context(), req.CompanyName, req.Position, brief)
 	if err != nil {
 		return err

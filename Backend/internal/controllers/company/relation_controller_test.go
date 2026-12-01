@@ -5,6 +5,7 @@ package company_test
 // 実行: cd Backend && go test ./internal/controllers/company/... -run CompanyRelation -v
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 	"Backend/internal/models"
 	"Backend/internal/openai"
 	companysvc "Backend/internal/services/company"
+	"Backend/internal/usagectx"
 )
 
 func newCompanyRelationController(repo *mocks.CompanyRelationQueryRepositoryMock) *companycontrollers.CompanyRelationController {
@@ -309,5 +311,33 @@ func TestCompanyRelationController_ValidateCompany_BudgetExceededHidesSentinel(t
 	testsupport.AssertStatus(t, ctrl.ValidateCompany, testsupport.NewCtx(req, rec), http.StatusTooManyRequests)
 	if strings.Contains(rec.Body.String(), "budget exceeded") || strings.Contains(rec.Body.String(), "127.0.0.1") {
 		t.Fatalf("内部情報を返した: %s", rec.Body.String())
+	}
+}
+
+func TestCompanyRelationController_GetInterviewHints_ChecksBudgetBeforeRAG(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		err    error
+		status int
+	}{
+		{"上限超過", usagectx.ErrAIBudgetExceeded, http.StatusTooManyRequests},
+		{"予算取得失敗", usagectx.ErrAIBudgetUnavailable, http.StatusServiceUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &mocks.CompanyRelationQueryRepositoryMock{}
+			repo.On("GetCompaniesFiltered", 1, 0, "", "テスト株式会社", "").Return(nil, int64(0), nil).Maybe()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				t.Error("予算判定に失敗した場合はRAGを呼び出さない")
+				w.WriteHeader(http.StatusInternalServerError)
+			}))
+			t.Cleanup(srv.Close)
+			t.Setenv("RAG_REVIEW_URL", srv.URL)
+			req := httptest.NewRequest(http.MethodPost, "/api/companies/interview-hints", strings.NewReader(`{"company_name":"テスト株式会社"}`))
+			req.Header.Set("Content-Type", "application/json")
+			req = req.WithContext(usagectx.WithAIBudgetCheck(req.Context(), func(context.Context) error {
+				return tc.err
+			}))
+			testsupport.AssertStatus(t, newCompanyRelationController(repo).GetInterviewHints, testsupport.NewCtx(req, httptest.NewRecorder()), tc.status)
+		})
 	}
 }

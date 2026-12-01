@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { AI_BUDGET_EXCEEDED_CODE, aiBudgetExceededMessage, extractUserAuthHeaders } from '@/lib/api-proxy'
 
 const BACKEND_URL = process.env.BACKEND_URL || process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:8080'
 
@@ -19,7 +20,7 @@ export async function POST(request: NextRequest) {
     const companyName = body.company_name.trim()
     const response = await fetch(`${BACKEND_URL.replace(/\/$/, '')}/api/companies/interview-hints`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...extractUserAuthHeaders(request) },
       body: JSON.stringify({
         company_name: companyName,
         position: body.position || '',
@@ -31,6 +32,13 @@ export async function POST(request: NextRequest) {
       let errorMessage = '企業の面接傾向を取得できませんでした'
       try {
         const data: unknown = await response.json()
+        const budgetMessage = aiBudgetExceededMessage(data)
+        if (budgetMessage) {
+          return NextResponse.json(
+            { error: budgetMessage, code: AI_BUDGET_EXCEEDED_CODE },
+            { status: response.status },
+          )
+        }
         if (isRecord(data) && typeof data.error === 'string' && data.error.trim()) {
           errorMessage = data.error
         }
