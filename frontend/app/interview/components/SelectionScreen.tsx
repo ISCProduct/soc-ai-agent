@@ -42,6 +42,34 @@ function activateOnEnterOrSpace(event: KeyboardEvent, action: () => void) {
   }
 }
 
+/**
+ * 矢印キー・Home・End で移る先の位置（#2215）。端から先は反対の端へ回る。移るキーでなければ null。
+ * 職種（radiogroup）と検索結果（listbox）で使う（WAI-ARIA の Radio Group / Listbox の操作に合わせる）。
+ */
+export function arrowKeyTarget(key: string, index: number, count: number): number | null {
+  if (count <= 0) return null
+  switch (key) {
+    case 'ArrowDown':
+    case 'ArrowRight':
+      return (index + 1) % count
+    case 'ArrowUp':
+    case 'ArrowLeft':
+      return (index - 1 + count) % count
+    case 'Home':
+      return 0
+    case 'End':
+      return count - 1
+    default:
+      return null
+  }
+}
+
+/** 同じ親の中で、同じ role の index 番目の要素へフォーカスを移す。 */
+function focusSiblingByRole(event: KeyboardEvent<HTMLElement>, role: string, index: number) {
+  const items = event.currentTarget.parentElement?.querySelectorAll<HTMLElement>(`[role="${role}"]`)
+  items?.[index]?.focus()
+}
+
 export interface CompanyHints {
   style_tags: string[]
   top_questions: string[]
@@ -351,7 +379,7 @@ export default function SelectionScreen({
                       <LinearProgress sx={{ borderRadius: 1 }} />
                     ) : (
                       <Stack spacing={1} role="listbox" aria-label="検索結果">
-                        {withStableKeys(webSearchResults, (r) => r.name).map(({ key, item: result }) => {
+                        {withStableKeys(webSearchResults, (r) => r.name).map(({ key, item: result }, resultIndex) => {
                           const isSelected = interviewCompany?.name === result.name
                           const selectResult = () => {
                             setCompanySearch(result.name)
@@ -374,7 +402,16 @@ export default function SelectionScreen({
                               aria-selected={isSelected}
                               tabIndex={0}
                               onClick={selectResult}
-                              onKeyDown={(e) => activateOnEnterOrSpace(e, selectResult)}
+                              onKeyDown={(e) => {
+                                // 上下の矢印・Home・End でほかの結果へフォーカスを移す。選ぶのは Enter / Space（#2215）
+                                const next = arrowKeyTarget(e.key, resultIndex, webSearchResults.length)
+                                if (next !== null && e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') {
+                                  e.preventDefault()
+                                  focusSiblingByRole(e, 'option', next)
+                                  return
+                                }
+                                activateOnEnterOrSpace(e, selectResult)
+                              }}
                               sx={{
                                 p: 1.5, borderRadius: 2, cursor: 'pointer',
                                 border: `2px solid ${isSelected ? UI.mark : UI.ruleSoft}`,
@@ -458,16 +495,29 @@ export default function SelectionScreen({
                   aria-label="応募職種"
                   sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 1.5 }}
                 >
-                  {POSITIONS.filter(p => p.category === positionCategory).map(pos => {
+                  {POSITIONS.filter(p => p.category === positionCategory).map((pos, posIndex, categoryPositions) => {
                     const isSelected = selectedPosition.id === pos.id
+                    // Tab で入るのは選んでいる職種だけ。選んでいる職種がこの分類に無ければ先頭（#2215）
+                    const hasSelectedInCategory = categoryPositions.some((p) => p.id === selectedPosition.id)
+                    const isTabStop = isSelected || (!hasSelectedInCategory && posIndex === 0)
                     return (
                       <Box
                         key={pos.id}
                         role="radio"
                         aria-checked={isSelected}
-                        tabIndex={0}
+                        tabIndex={isTabStop ? 0 : -1}
                         onClick={() => setSelectedPosition(pos)}
-                        onKeyDown={(e) => activateOnEnterOrSpace(e, () => setSelectedPosition(pos))}
+                        onKeyDown={(e) => {
+                          // 矢印キー・Home・End で次の職種へ移り、そのまま選ぶ（#2215）
+                          const next = arrowKeyTarget(e.key, posIndex, categoryPositions.length)
+                          if (next !== null) {
+                            e.preventDefault()
+                            setSelectedPosition(categoryPositions[next])
+                            focusSiblingByRole(e, 'radio', next)
+                            return
+                          }
+                          activateOnEnterOrSpace(e, () => setSelectedPosition(pos))
+                        }}
                         sx={{
                           position: 'relative', display: 'flex', alignItems: 'center', gap: 1.5,
                           p: 2, borderRadius: 2, cursor: 'pointer',
