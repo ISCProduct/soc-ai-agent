@@ -357,10 +357,13 @@ func main() {
 	crawlService.SetInfoFetcher(infoFetcher)
 	crawlService.SetJobFetcher(jobFetcher)
 	crawlService.SetCorporateNumberFinder(houjinBangouClient)
+	crawlService.SetRegistryFinder(houjinBangouClient) // 登記照合の日次ジョブ（SOCAIAGENT-617）
 	companyResearchRepo := repositories.NewCompanyResearchRepository(db)
 	researchRAG := ragclient.NewResearchClient(config.RAGReviewURL())
 	crawlService.SetEDINETIngest(edinet.NewClient(cfg.EDINETBaseURL, cfg.EDINETAPIKey), companyResearchRepo)
 	crawlService.SetResearchIndexer(researchRAG)
+	// 企業クロールのバッチの費用の上限（CRAWL_BATCH_MAX_COST_USD。既定は上限なし）の集計元（SOCAIAGENT-656）
+	crawlService.SetBatchCostReader(apiCallLogRepo)
 	auditLogService := admin.NewAuditLogService(auditLogRepo)
 	analysisService := analysis.NewAnalysisScoringService(
 		userWeightScoreRepo,
@@ -757,7 +760,7 @@ func main() {
 
 	startMaintenanceJobs(crawlService, userDeletionService, notificationService, pendingRegistrationRepo, refreshTokenRepo, companyUserRefreshRepo, scoreValidationService, apiCallLogRepo, videoretention.NewPurger(videoRepo, s3UploadService))
 
-	startServer(e, cfg.ServerPort, interviewService, queueServer)
+	startServer(e, cfg.ServerPort, interviewService, queueServer, crawlService)
 }
 
 func echoCompanyEntryRateLimit() echo.MiddlewareFunc {

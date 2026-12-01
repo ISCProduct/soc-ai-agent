@@ -25,12 +25,15 @@ import {
 } from '@mui/material'
 import AddIcon from '@mui/icons-material/Add'
 import { formatPercent, formatRate } from '@/lib/admin/score-validation'
+import { ErrorState } from '@/components/common/ErrorState'
 import type { Variant, VariantResult } from '../types'
 
 export function ABTestTab({ headers }: { headers: Record<string, string> }) {
   const [variants, setVariants] = useState<Variant[]>([])
   const [results, setResults] = useState<VariantResult[]>([])
   const [selectedExp, setSelectedExp] = useState('')
+  const [resultsStatus, setResultsStatus] = useState<'loading' | 'ok' | 'error'>('loading')
+  const [resultsAttempt, setResultsAttempt] = useState(0)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [createOpen, setCreateOpen] = useState(false)
@@ -48,15 +51,30 @@ export function ABTestTab({ headers }: { headers: Record<string, string> }) {
 
   useEffect(() => { fetchVariants() }, [fetchVariants])
 
-  const fetchResults = useCallback((exp: string) => {
-    if (!exp) return
-    fetch(`/api/admin/score-validation/variants/results?experiment=${encodeURIComponent(exp)}`, { headers })
-      .then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json() })
-      .then(d => setResults(d.results ?? []))
-      .catch(() => setResults([]))
-  }, [])
+  // 実験の結果。選び直したら、前の実験の結果は出さずに読み込み中にし、
+  // 選び直す前に投げた取得の応答は捨てる（SOCAIAGENT-814）。
+  // 失敗は「結果データがありません」と分け、エラーと再読み込みを出す（SOCAIAGENT-815）。
+  // 「結果確認」を押すたびに attempt を進め、同じ実験でも取り直す
+  const showResults = (exp: string) => {
+    setSelectedExp(exp)
+    setResultsAttempt(a => a + 1)
+  }
 
-  useEffect(() => { if (selectedExp) fetchResults(selectedExp) }, [selectedExp, fetchResults])
+  useEffect(() => {
+    if (!selectedExp) return
+    let stale = false
+    setResults([])
+    setResultsStatus('loading')
+    fetch(`/api/admin/score-validation/variants/results?experiment=${encodeURIComponent(selectedExp)}`, { headers })
+      .then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json() })
+      .then(d => {
+        if (stale) return
+        setResults(d.results ?? [])
+        setResultsStatus('ok')
+      })
+      .catch(() => { if (!stale) setResultsStatus('error') })
+    return () => { stale = true }
+  }, [selectedExp, resultsAttempt, headers])
 
   const handleCreate = async () => {
     setSubmitting(true)
@@ -124,7 +142,7 @@ export function ABTestTab({ headers }: { headers: Record<string, string> }) {
                     <Typography variant="body2">{formatDate(v.created_at)}</Typography>
                   </TableCell>
                   <TableCell>
-                    <Button size="small" onClick={() => setSelectedExp(v.experiment_name)}>
+                    <Button size="small" onClick={() => showResults(v.experiment_name)}>
                       結果確認
                     </Button>
                   </TableCell>
@@ -140,6 +158,15 @@ export function ABTestTab({ headers }: { headers: Record<string, string> }) {
           <Typography variant="h6" gutterBottom>
             実験結果: {selectedExp}
           </Typography>
+          {resultsStatus === 'loading' ? (
+            <Box textAlign="center" py={4}><CircularProgress aria-label="実験結果を読み込み中" /></Box>
+          ) : resultsStatus === 'error' ? (
+            <ErrorState
+              title="実験結果の取得に失敗しました"
+              description="時間をおいて、再読み込みしてください。"
+              onRetry={() => setResultsAttempt(a => a + 1)}
+            />
+          ) : (
           <TableContainer component={Paper} elevation={0} variant="outlined">
             <Table size="small">
               <TableHead>
@@ -168,6 +195,7 @@ export function ABTestTab({ headers }: { headers: Record<string, string> }) {
               </TableBody>
             </Table>
           </TableContainer>
+          )}
         </Box>
       )}
 

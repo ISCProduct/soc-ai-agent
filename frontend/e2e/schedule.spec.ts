@@ -11,7 +11,7 @@ const MOCK_EVENTS = [
     user_id: 1,
     company_name: 'テスト株式会社',
     title: '一次面接',
-    stage: '一次面接',
+    stage: '1次面接',
     scheduled_at: _mid.toISOString(),
     notes: '',
     created_at: _mid.toISOString(),
