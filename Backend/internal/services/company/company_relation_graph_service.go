@@ -214,7 +214,7 @@ func (s *CompanyRelationGraphService) buildGraph(companyID uint, includeBusiness
 		}
 
 		for _, item := range currentBatch {
-			if len(nodeSeen) >= RelationGraphMaxNodes && !(includeBusinessNodes && item.depth == 0) {
+			if len(nodeSeen) >= RelationGraphMaxNodes && (!includeBusinessNodes || item.depth != 0) {
 				graph.Truncated = true
 				break
 			}
