@@ -69,7 +69,18 @@ def _with_research_usage(response: ESReviewResponse, meter: usage_meter.UsageMet
     response.usage.completion_tokens += extra["completion_tokens"]
     response.usage.calls += extra["calls"]
     response.usage.web_search_calls += extra["web_search_calls"]
-    response.usage.by_model.extend(ESReviewModelUsage(**row) for row in extra["by_model"])
+    # 同じモデルは1行にまとめる（添削と企業情報の取得が同じモデルだと、記録の行が重複するため）
+    by_model = {row.model: row for row in response.usage.by_model}
+    for row in extra["by_model"]:
+        if row["model"] in by_model:
+            merged = by_model[row["model"]]
+            merged.prompt_tokens += row["prompt_tokens"]
+            merged.completion_tokens += row["completion_tokens"]
+            merged.calls += row["calls"]
+            merged.web_search_calls += row["web_search_calls"]
+        else:
+            by_model[row["model"]] = ESReviewModelUsage(**row)
+    response.usage.by_model = list(by_model.values())
     return response
 
 

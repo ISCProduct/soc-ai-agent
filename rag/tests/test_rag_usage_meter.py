@@ -125,3 +125,25 @@ def test_web_search_pipeline_records_queries_search_and_summary(monkeypatch):
     # ツール料がかかるのは Web Search の2回だけ
     assert sum(r["web_search_calls"] for r in rows) == 2
     assert sum(r["prompt_tokens"] for r in rows) == 100 + 30000 * 2 + 100
+
+
+def test_es_review_usage_merges_research_rows_by_model():
+    """ES 添削の usage に企業情報の取得の分を足すとき、同じモデルは1行にまとめる（#2852 のレビュー）。"""
+    from models import ESReviewModelUsage, ESReviewResponse, ESReviewUsage
+    from routers.es import _with_research_usage
+
+    response = ESReviewResponse.model_construct(usage=ESReviewUsage(
+        model="gpt-4o-mini", prompt_tokens=100, completion_tokens=10, calls=1,
+        by_model=[ESReviewModelUsage(model="gpt-4o-mini", prompt_tokens=100, completion_tokens=10, calls=1)],
+    ))
+    meter = usage_meter.UsageMeter()
+    meter.add("gpt-4o-mini", 30000, 500, web_search_calls=1)
+    meter.add("gpt-4.1-mini", 200, 50)
+
+    usage = _with_research_usage(response, meter).usage
+
+    rows = {r.model: r for r in usage.by_model}
+    assert len(usage.by_model) == 2
+    assert (rows["gpt-4o-mini"].prompt_tokens, rows["gpt-4o-mini"].calls, rows["gpt-4o-mini"].web_search_calls) == (30100, 2, 1)
+    assert rows["gpt-4.1-mini"].calls == 1
+    assert (usage.prompt_tokens, usage.calls, usage.web_search_calls) == (30300, 3, 1)
