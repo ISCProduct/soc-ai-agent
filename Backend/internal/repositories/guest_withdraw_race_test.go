@@ -57,11 +57,11 @@ func TestWithdrawStaleGuest_本登録と重なったら巻き戻す(t *testing.T
 func TestPromoteGuestUser_未退会のゲストだけ更新する(t *testing.T) {
 	db, mock := newWithdrawalTestDB(t)
 	mock.ExpectBegin()
-	mock.ExpectExec("UPDATE `users` SET .* WHERE id = \\? AND is_guest = \\? AND withdrawn_at IS NULL").
+	mock.ExpectExec("UPDATE `users` SET .* WHERE id = \\? AND is_guest = \\? AND is_admin = \\? AND withdrawn_at IS NULL").
 		WithArgs(
 			sqlmock.AnyArg(), sqlmock.AnyArg(), "a@example.com", sqlmock.AnyArg(), sqlmock.AnyArg(),
 			false, "太郎", "hash", sqlmock.AnyArg(), sqlmock.AnyArg(), "新卒", sqlmock.AnyArg(),
-			uint(9), true,
+			uint(9), true, false,
 		).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()

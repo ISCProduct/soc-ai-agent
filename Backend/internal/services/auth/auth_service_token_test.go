@@ -47,8 +47,8 @@ func (r *userRepoAuthStub) UpdateUser(user *models.User) error {
 	return nil
 }
 func (r *userRepoAuthStub) PromoteGuestUser(_ context.Context, user *models.User) (bool, error) {
-	// 呼び出し時点の DB 相当（昇格前の行）がまだゲストかつ未退会か見る。
-	if r.user == nil || r.user.ID != user.ID || !r.user.IsGuest || r.user.WithdrawnAt != nil {
+	// 呼び出し時点の DB 相当（昇格前の行）がまだゲスト・非管理者・未退会か見る。
+	if r.user == nil || r.user.ID != user.ID || !r.user.IsGuest || r.user.IsAdmin || r.user.WithdrawnAt != nil {
 		return false, nil
 	}
 	// 元のポインタを保ったまま中身を更新する（テストが guest 変数を見ている）。

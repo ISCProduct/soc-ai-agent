@@ -121,11 +121,13 @@ func (r *UserRepository) UpdateUser(user *models.User) error {
 	return r.db.Omit("allow_training_use").Save(&m).Error
 }
 
-// PromoteGuestUser はゲストの本登録を、まだゲストかつ未退会の行に限って書く（SOCAIAGENT-721）。
+// PromoteGuestUser はゲストの本登録を、まだゲスト・非管理者・未退会の行に限って書く（SOCAIAGENT-721）。
 // 日次掃除が先に退会させると RowsAffected=0 になり、退会済みアカウントを本登録で上書きしない。
+// is_admin=false も要求する。読取り後に管理者へ昇格した行へメール・パスワードだけ載せて
+// 管理者アカウントを成立させない（部分更新で is_admin を書き戻さなくなったため）。
 func (r *UserRepository) PromoteGuestUser(ctx context.Context, user *models.User) (bool, error) {
 	res := r.db.WithContext(ctx).Model(&models.User{}).
-		Where("id = ? AND is_guest = ? AND withdrawn_at IS NULL", user.ID, true).
+		Where("id = ? AND is_guest = ? AND is_admin = ? AND withdrawn_at IS NULL", user.ID, true, false).
 		Updates(map[string]any{
 			"email":                      user.Email,
 			"password":                   user.Password,
