@@ -60,12 +60,21 @@ function report(path) {
   return ok
 }
 
+function expandTargets(paths) {
+  const out = []
+  for (const p of paths) {
+    if (!existsSync(p)) continue
+    if (statSync(p).isDirectory()) {
+      out.push(...readdirSync(p).filter((f) => /\.glb$/i.test(f)).map((f) => join(p, f)))
+    } else if (/\.glb$/i.test(p)) {
+      out.push(p)
+    }
+  }
+  return out
+}
+
 const args = process.argv.slice(2)
-const targets = args.length > 0
-  ? args
-  : (existsSync(DEFAULT_DIR)
-    ? readdirSync(DEFAULT_DIR).filter((f) => /\.glb$/i.test(f)).map((f) => join(DEFAULT_DIR, f))
-    : [])
+const targets = expandTargets(args.length > 0 ? args : [DEFAULT_DIR])
 
 if (targets.length === 0) {
   console.log(`${DEFAULT_DIR} に .glb がありません。制作仕様のパスに配置してください。`)

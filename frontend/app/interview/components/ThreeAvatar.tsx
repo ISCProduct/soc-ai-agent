@@ -171,11 +171,13 @@ export default function ThreeAvatar({
             return
           }
         }
+        const chest = findBone(root, 'Chest')
         head = findBone(root, 'Head')
         neck = findBone(root, 'Neck')
         leftEye = findBone(root, 'LeftEye')
         rightEye = findBone(root, 'RightEye')
-        if (!head || !neck || !leftEye || !rightEye) {
+        // REQUIRED_BONES と揃える（Chest 欠落を usable 扱いにしない）
+        if (!chest || !head || !neck || !leftEye || !rightEye) {
           fail('必須の骨（Chest/Neck/Head/LeftEye/RightEye）が揃っていません')
           return
         }
