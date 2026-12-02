@@ -39,25 +39,64 @@ test.each([true, false])('details limit relationships and reveal comparisons on 
     const map = sampleMap()
     map.capital_edges.push(subsidiary(4, 7))
     mockFetchCompare.mockResolvedValue({ focus_company_id: 1, selected_company_id: 4, focus: map.nodes[0], selected: map.nodes[3], compare_text_available: true })
-    render(<CompanyDetails node={map.nodes[3]} map={map} mode="capital" onClose={jest.fn()} onFocus={jest.fn()} />)
-    expect(screen.queryByText('あおば保守は、あおばクラウドの子会社として登録されています。')).not.toBeInTheDocument()
+    const onClose = jest.fn()
+    render(<CompanyDetails node={map.nodes[3]} map={map} mode="capital" onClose={onClose} onFocus={jest.fn()} />)
+    const relationships = within(screen.getByRole('heading', { name: '会社同士のつながり' }).parentElement!)
+    const parentRow = relationships.getByText('青葉テクノロジー').closest('li')
+    const childRow = relationships.getAllByText('あおばクラウド')[0].closest('li')
+    expect(parentRow).toHaveClass('relationshipOrigin')
+    expect(parentRow).toHaveTextContent('親会社')
+    expect(childRow).toHaveClass('relationshipSelected')
+    expect(childRow).toHaveTextContent('子会社')
+    expect(relationships.queryByText('あおば保守')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '残りのつながりを見る（1件）' }))
-    expect(screen.getByText('あおば保守は、あおばクラウドの子会社として登録されています。')).toBeInTheDocument()
+    expect(relationships.getByText('あおば保守')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'つながりを折りたたむ' }))
-    expect(screen.queryByText('あおば保守は、あおばクラウドの子会社として登録されています。')).not.toBeInTheDocument()
-    expect(screen.queryByRole('heading', { name: '青葉テクノロジー', level: 4 })).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: '起点の企業と比較する' }))
-    expect(await screen.findByRole('heading', { name: '青葉テクノロジー', level: 4 })).toBeInTheDocument()
+    expect(relationships.queryByText('あおば保守')).not.toBeInTheDocument()
+    const toggle = screen.getByRole('button', { name: '起点の企業と比較する' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('region', { name: '事業内容の比較' })).not.toBeInTheDocument()
+
+    act(() => toggle.focus())
+    fireEvent.click(toggle)
+    expect(screen.getByRole('button', { name: '比較を閉じる' })).toBe(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    const comparison = screen.getByRole('region', { name: '事業内容の比較' })
+    expect(toggle).toHaveAttribute('aria-controls', comparison.id)
+    expect(await within(comparison).findByRole('heading', { name: '青葉テクノロジー', level: 4 })).toBeInTheDocument()
+    expect(within(comparison).getByRole('heading', { name: 'あおばクラウド', level: 4 })).toBeInTheDocument()
+    expect(within(comparison).queryByText('起点の企業')).not.toBeInTheDocument()
+    expect(within(comparison).queryByText('選択中の企業')).not.toBeInTheDocument()
+
+    fireEvent.click(toggle)
+    expect(screen.getByRole('button', { name: '起点の企業と比較する' })).toBe(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(toggle).toHaveFocus()
+    expect(screen.queryByRole('region', { name: '事業内容の比較' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '閉じる' })).toBeInTheDocument()
+    expect(onClose).not.toHaveBeenCalled()
   } finally { window.matchMedia = original }
 })
-test.each(['capital', 'business'] as const)('an empty %s graph keeps the origin without an empty-relationship notice', (mode) => {
+test('a capital graph without relations keeps the origin', () => {
   const map = sampleMap()
   map.capital_edges = []
   map.business_edges = []
-  render(<CompanyGraph map={map} mode={mode} selectedId={null} onSelect={jest.fn()} onFocus={jest.fn()} all={false} filtered={null} />)
+  render(<CompanyGraph map={map} mode="capital" selectedId={null} onSelect={jest.fn()} onFocus={jest.fn()} all={false} filtered={null} />)
   expect(screen.getByRole('button', { name: '青葉テクノロジーの情報を見る（起点）' })).toBeInTheDocument()
   expect(screen.queryByText(/まだ登録されていません/)).not.toBeInTheDocument()
+})
+test.each([
+  [false, false, 'この企業に直接つながる取引・協力先は、現在登録されていません'],
+  [true, false, 'この相関図で表示できる取引・協力先はありません'],
+  [true, true, 'この相関図で表示できる取引・協力先はありません'],
+  [undefined, false, 'この相関図で表示できる取引・協力先はありません'],
+])('an empty business graph explains zero displayable partners (registered: %s, truncated: %s)', (registered, truncated, notice) => {
+  const map = sampleMap()
+  map.business_edges = []
+  map.meta = { ...map.meta, has_registered_business_partners: registered, truncated }
+  render(<CompanyGraph map={map} mode="business" selectedId={null} onSelect={jest.fn()} onFocus={jest.fn()} all={false} filtered={null} />)
+  expect(screen.getByRole('button', { name: '青葉テクノロジーの情報を見る（起点）' })).toBeInTheDocument()
+  expect(screen.getByRole('status')).toHaveTextContent(notice)
 })
 beforeEach(() => {
   mockFetchMap.mockReset().mockResolvedValue(sampleMap())
@@ -69,6 +108,7 @@ beforeEach(() => {
 test('keeps the parent, initially shows four subsidiaries and expands without losing existing cards', async () => {
   render(<CorrelationExplorer companyId={1} onFocus={jest.fn()} />)
   expect(await screen.findByRole('button', { name: '青葉ホールディングスの情報を見る' })).toBeInTheDocument()
+  expect(screen.queryByText('親会社として登録')).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'あおば保守の情報を見る' })).not.toBeInTheDocument()
   const originalCard = screen.getByRole('button', { name: 'あおばアプリの情報を見る' })
   expect(screen.getByText('直接つながる子会社：5社中4社を表示')).toBeInTheDocument()
@@ -174,9 +214,10 @@ test('failed requests expose retry and a late response cannot replace a new orig
   rerender(<CorrelationExplorer companyId={3} onFocus={jest.fn()} />)
   mockFetchMap.mockResolvedValueOnce({ ...sampleMap(), focus_company_id: 4 })
   rerender(<CorrelationExplorer companyId={4} onFocus={jest.fn()} />)
-  await screen.findByText('あおばクラウドから探す')
+  await screen.findByRole('button', { name: 'あおばクラウドの情報を見る（起点）' })
   await act(async () => complete?.({ ...sampleMap(), focus_company_id: 3 }))
-  expect(screen.queryByText('あおばアプリから探す')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'あおばクラウドの情報を見る（起点）' })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'あおばアプリの情報を見る（起点）' })).not.toBeInTheDocument()
 })
 test('cyclic data does not expand recursively into the origin', () => {
   const map = sampleMap()

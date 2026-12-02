@@ -2,6 +2,7 @@ package company_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"Backend/internal/controllers/mocks"
@@ -194,6 +195,81 @@ func TestCompanyCorrelationMapService_Build_BusinessDirectionNotTrusted(t *testi
 		}
 	}
 	assert.Equal(t, "/company/1", focus.DetailPath)
+}
+
+func TestCompanyCorrelationMapService_Build_IncludesBusinessOnlyPartnerFromEitherEnd(t *testing.T) {
+	rows := []models.Company{
+		{ID: 1, Name: "A", IsActive: true},
+		{ID: 2, Name: "B", IsActive: true},
+	}
+	companyRepo := &mocks.CompanyRepositoryMock{}
+	companyRepo.On("FindByID", uint(1)).Return(&rows[0], nil)
+	companyRepo.On("FindByID", uint(2)).Return(&rows[1], nil)
+	companyRepo.On("FindByIDs", mock.Anything).Return(rows, nil)
+
+	relation := businessRel(1, 2, "business_partner", "共同で開発する")
+	relation.ID = 1
+	relRepo := &relationRepoMock{}
+	relRepo.On("GetMarketInfoByCompanyIDs", mock.Anything).Return(map[uint]*models.CompanyMarketInfo{}, nil)
+	relRepo.On("GetRelationsByCompanyIDs", mock.Anything).Return([]models.CompanyRelation{relation}, nil)
+	svc := company.NewCompanyCorrelationMapService(companyRepo, relRepo)
+
+	for _, focusID := range []uint{1, 2} {
+		t.Run(fmt.Sprint(focusID), func(t *testing.T) {
+			got, err := svc.Build(context.Background(), focusID)
+			require.NoError(t, err)
+			require.Len(t, got.Nodes, 2)
+			assert.ElementsMatch(t, []uint{1, 2}, []uint{got.Nodes[0].ID, got.Nodes[1].ID})
+			assert.Empty(t, got.CapitalEdges)
+			require.Len(t, got.BusinessEdges, 1)
+			assert.Equal(t, uint(1), got.BusinessEdges[0].FromID)
+			assert.Equal(t, uint(2), got.BusinessEdges[0].ToID)
+			assert.True(t, got.Meta.HasRegisteredBusinessPartners)
+		})
+	}
+}
+
+func TestCompanyCorrelationMapService_Build_DistinguishesMissingAndUnavailablePartners(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		registered bool
+		inactive   bool
+		maxNodes   int
+		truncated  bool
+	}{
+		{name: "no relationship", maxNodes: 2},
+		{name: "inactive partner", registered: true, inactive: true, maxNodes: 2},
+		{name: "node limit", registered: true, maxNodes: 1, truncated: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			maxNodes := company.RelationGraphMaxNodes
+			company.RelationGraphMaxNodes = tt.maxNodes
+			t.Cleanup(func() { company.RelationGraphMaxNodes = maxNodes })
+			rows := []models.Company{
+				{ID: 1, Name: "A", IsActive: true},
+				{ID: 2, Name: "B", IsActive: !tt.inactive},
+			}
+			companyRepo := &mocks.CompanyRepositoryMock{}
+			companyRepo.On("FindByID", uint(1)).Return(&rows[0], nil)
+			companyRepo.On("FindByIDs", mock.Anything).Return(rows, nil)
+			var relations []models.CompanyRelation
+			if tt.registered {
+				relations = append(relations, businessRel(1, 2, "business_partner", "共同で開発する"))
+			}
+			relRepo := &relationRepoMock{}
+			relRepo.On("GetMarketInfoByCompanyIDs", mock.Anything).Return(map[uint]*models.CompanyMarketInfo{}, nil)
+			relRepo.On("GetRelationsByCompanyIDs", mock.Anything).Return(relations, nil)
+			svc := company.NewCompanyCorrelationMapService(companyRepo, relRepo)
+
+			got, err := svc.Build(context.Background(), 1)
+			require.NoError(t, err)
+			require.Len(t, got.Nodes, 1)
+			assert.Equal(t, uint(1), got.Nodes[0].ID)
+			assert.Empty(t, got.BusinessEdges)
+			assert.Equal(t, tt.registered, got.Meta.HasRegisteredBusinessPartners)
+			assert.Equal(t, tt.truncated, got.Meta.Truncated)
+		})
+	}
 }
 
 func TestCompanyCorrelationMapService_Build_HidesUnpublishedGuestEntry(t *testing.T) {

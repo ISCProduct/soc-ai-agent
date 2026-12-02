@@ -99,9 +99,14 @@ export function CompanyGraph({ map, mode, selectedId, onSelect, onFocus, all, fi
   }
   return <div className={`${styles.graph} ${mode === 'business' ? styles.businessGraph : ''}`}>
     {parents.length > 0 && <div className={`${styles.parents} ${parents.length === 1 ? styles.singleParent : styles.multipleParents}`}>
-      {parents.map((node) => <div key={node.id}>{card(node, '親会社として登録')}</div>)}
+      {parents.map((node) => <div key={node.id}>{card(node)}</div>)}
     </div>}
     <div className={`${styles.focus} ${parents.length ? styles.hasParent : ''}`}>{card(focus)}</div>
+    {mode === 'business' && direct.length === 0 && <p className={styles.emptyRelationships} role="status">
+      {map.meta.has_registered_business_partners === false && !map.meta.truncated
+        ? 'この企業に直接つながる取引・協力先は、現在登録されていません'
+        : 'この相関図で表示できる取引・協力先はありません'}
+    </p>}
     {direct.length > 0 && <>
       <ul className={`${styles.branches} ${shown.length === 1 ? styles.singleBranch : ''}`} aria-label={mode === 'capital' ? '登録されている子会社' : '取引・協力関係のある企業'}>
         {shown.map((node) => mode === 'capital' ? branch(node, [focus.id], 0) : <li key={node.id} className={styles.branch}>
