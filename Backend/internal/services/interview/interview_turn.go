@@ -79,7 +79,8 @@ func (s *InterviewService) Turn(
 
 	usedAnswerText := strings.TrimSpace(answerText) != ""
 	userText, sttOutcome := s.resolveTurnAnswer(ctx, sessionID, turnCount, audioData, answerText, companyID, companyName, companyInfo)
-	// テキスト回答経路では STT を呼ばない。聞き取れなかった扱いは音声経路だけ。
+	// テキスト回答経路では STT を呼ばない。音声経路で空・失敗のときだけ「聞き取れなかった」扱い。
+	// 同じ文言を文字で送った本登録済みの回答は sttFailed にしない。
 	sttFailed := !usedAnswerText && userText == "（聞き取れませんでした）"
 
 	// WEB検索・手入力で company_id=0 でも、企業名が DB 登録と一致すれば解決する (#567)

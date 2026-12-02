@@ -48,9 +48,28 @@ export function voiceDegradeReason(
   return null
 }
 
-/** 文字回答欄を出すべきか（一度 true にしたらセッション中 sticky にする想定）。 */
-export function shouldEnterTextContinue(reason: VoiceDegradeReason): boolean {
-  return reason !== null
+/**
+ * stt_failed は無音・咳などでも立つので、1回では文字回答に切り替えない（#1831 再レビュー）。
+ * 連続この回数で textContinueMode に入る。
+ */
+export const STT_FAILED_TEXT_CONTINUE_STREAK = 2
+
+/** stt_failed の連続回数を更新する。他の理由・復旧では 0 に戻す。 */
+export function nextSttFailStreak(reason: VoiceDegradeReason, previous: number): number {
+  return reason === 'stt_failed' ? previous + 1 : 0
+}
+
+/**
+ * 文字回答欄を出すべきか（一度 true にしたらセッション中 sticky にする想定）。
+ * stt_failed は sttFailStreak が閾値以上のときだけ。
+ */
+export function shouldEnterTextContinue(
+  reason: VoiceDegradeReason,
+  sttFailStreak = 0,
+): boolean {
+  if (reason === null) return false
+  if (reason === 'stt_failed') return sttFailStreak >= STT_FAILED_TEXT_CONTINUE_STREAK
+  return true
 }
 
 export function voiceDegradeBannerText(reason: VoiceDegradeReason): string | null {

@@ -294,6 +294,39 @@ func TestInterviewService_TurnDegradesGracefullyOnAPIFailure(t *testing.T) {
 		assert.False(t, result.STTFailed)
 	})
 
+	t.Run("テキスト回答が聞き取れなかった文言でもSTTFailedはfalse", func(t *testing.T) {
+		transcribeCalled := false
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/audio/transcriptions":
+				transcribeCalled = true
+				w.WriteHeader(http.StatusInternalServerError)
+			case "/audio/speech":
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte("audio"))
+			default:
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"もう一度お願いします"}}],"text":"もう一度お願いします"}`))
+			}
+		}))
+		defer server.Close()
+
+		sRepo := new(mockSessionRepo)
+		uRepo := new(mockUserRepo)
+		client := openai.NewWithBaseURL(server.URL, "gpt-4o-mini")
+		svc := interview.NewInterviewService(sRepo, nil, nil, uRepo, nil, client, nil)
+
+		session := newSession(206)
+		sRepo.On("FindByID", uint(206)).Return(session, nil)
+		uRepo.On("GetUserByID", uint(1)).Return(&models.User{ID: 1, Name: "テスト太郎"}, nil)
+
+		result, err := svc.Turn(context.Background(), 1, 206, nil, "（聞き取れませんでした）", "", "", false, "", "", "", 0, 1, 0, 1, 1, 0, 0)
+		assert.NoError(t, err)
+		assert.Equal(t, "（聞き取れませんでした）", result.UserText)
+		assert.False(t, transcribeCalled)
+		assert.False(t, result.STTFailed)
+	})
+
 	t.Run("Chat失敗時は言い換え応答にフォールバックする", func(t *testing.T) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {

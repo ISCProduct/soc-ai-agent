@@ -14,6 +14,7 @@ import { useInterviewReport, SCORE_COMPARISON_URL } from './useInterviewReport'
 import { useInterviewTurns } from './useInterviewTurns'
 import { resolveFinishOutcomeMessage } from '../finishOutcome'
 import {
+  nextSttFailStreak,
   shouldEnterTextContinue,
   voiceDegradeBannerText,
   type VoiceDegradeReason,
@@ -75,6 +76,8 @@ export function useInterviewSession({
    */
   const [voiceDegradeReason, setVoiceDegradeReason] = useState<VoiceDegradeReason>(null)
   const [textContinueMode, setTextContinueMode] = useState(false)
+  /** stt_failed の連続回数。無音1回でハンズフリーを止めない（#1831 再レビュー）。 */
+  const sttFailStreakRef = useRef(0)
   const transcriptEndRef = useRef<HTMLDivElement | null>(null)
   // タイマーのsetIntervalコールバックがstale closureでhandleStop実行時点の
   // session/userを読んでしまう(#926)のを防ぐため、常に最新値を反映するrefを使う
@@ -141,9 +144,12 @@ export function useInterviewSession({
     onLimitReached: () => { void handleStop(false, true) },
     onVoiceDegradeUpdate: (reason) => {
       setVoiceDegradeReason(reason)
-      if (shouldEnterTextContinue(reason)) {
+      sttFailStreakRef.current = nextSttFailStreak(reason, sttFailStreakRef.current)
+      if (shouldEnterTextContinue(reason, sttFailStreakRef.current)) {
         setTextContinueMode(true)
         setCaptionsVisible(true)
+        // VAD を止めるならトグル表示も OFF に揃える（#1831 再レビュー）
+        setHandsFreeMode(false)
       }
     },
   })
@@ -217,6 +223,7 @@ export function useInterviewSession({
     setPartialUser(''); setPartialAi('')
     setVoiceDegradeReason(null)
     setTextContinueMode(false)
+    sttFailStreakRef.current = 0
     setReport(null); setReportStatus('idle'); setReportRetryError(''); setReportProgress(null); setReportFailedByServer(false)
     setRemainingSeconds(interviewLimits.maxMinutes * 60)
     setElapsedSeconds(0)

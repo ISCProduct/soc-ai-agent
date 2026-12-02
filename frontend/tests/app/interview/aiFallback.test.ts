@@ -1,7 +1,9 @@
 import {
+  STT_FAILED_TEXT_CONTINUE_STREAK,
   hasVoiceFallbackStages,
   isEmptyAudio,
   metaFlagTrue,
+  nextSttFailStreak,
   parseAIFallback,
   shouldEnterTextContinue,
   voiceDegradeBannerText,
@@ -38,10 +40,14 @@ describe('aiFallback (#1831 テキスト継続)', () => {
     expect(voiceDegradeBannerText(null)).toBeNull()
   })
 
-  it('文字回答欄は理由があるときだけ入る', () => {
+  it('文字回答欄は理由があるときだけ入る（stt_failed は連続閾値）', () => {
     expect(shouldEnterTextContinue('no_audio')).toBe(true)
-    expect(shouldEnterTextContinue('stt_failed')).toBe(true)
+    expect(shouldEnterTextContinue('stt_failed', 1)).toBe(false)
+    expect(shouldEnterTextContinue('stt_failed', STT_FAILED_TEXT_CONTINUE_STREAK)).toBe(true)
     expect(shouldEnterTextContinue(null)).toBe(false)
+    expect(nextSttFailStreak('stt_failed', 0)).toBe(1)
+    expect(nextSttFailStreak('stt_failed', 1)).toBe(2)
+    expect(nextSttFailStreak(null, 2)).toBe(0)
   })
 
   it('メタの真偽フラグを読む', () => {

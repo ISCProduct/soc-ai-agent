@@ -323,8 +323,9 @@ type TurnResult struct {
 	CustomQuestionsEnabled bool
 	// AIFallback はローカルへ縮退した工程（stt / llm / tts）。OpenAI だけで済んだら空（#1833）。
 	AIFallback []string
-	// STTFailed は音声認識に失敗し「聞き取れませんでした」扱いにしたこと（#1831）。
-	// FE は文字回答欄への切替に使う。テキスト回答経路では false。
+	// STTFailed は音声経路で「（聞き取れませんでした）」扱いにしたこと（#1831）。
+	// STT エラーだけでなく、書き起こしが空（無音・咳など）のときも true。
+	// FE は連続回数を見て文字回答欄へ切り替える。テキスト回答経路では false。
 	STTFailed bool
 	// UtteranceSaveFailed はターンの発話を書き起こしへ保存できなかったことを示す（#1969）。
 	// 面接は止めず、画面に「記録できていない」ことを出すために返す（#1476 と同じ扱い）。

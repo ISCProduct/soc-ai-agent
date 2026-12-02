@@ -331,26 +331,56 @@ describe('useInterviewSession の挙動', () => {
     unmount()
   })
 
-  it('stt_failed なら文字回答欄に入り、sendTurnText は answer_text を送る（#1831）', async () => {
+  it('stt_failed が連続2回で文字回答に入り、1回ではハンズフリーを止めない（#1831）', async () => {
+    class FakeAudioContext {
+      state = 'running'
+      createMediaStreamSource() {
+        return { connect: jest.fn(), disconnect: jest.fn() }
+      }
+      createAnalyser() {
+        return {
+          fftSize: 0,
+          frequencyBinCount: 32,
+          getFloatTimeDomainData: (buf: Float32Array) => { buf.fill(0) },
+          connect: jest.fn(),
+        }
+      }
+      close() {
+        return Promise.resolve()
+      }
+    }
+    Object.assign(globalThis, { AudioContext: FakeAudioContext })
+
     const { result, unmount } = renderSession(fakeMedia())
     await act(async () => { await result.current.handleJoin() })
+    act(() => { result.current.setHandsFreeMode(true) })
 
-    route = (url, init) => {
-      if (!url.endsWith('/turn')) return undefined
-      turnBodies.push(init?.body as FormData)
-      return turnResponse({
-        user_text: '（聞き取れませんでした）',
-        ai_text: 'もう一度お願いします',
-        stt_failed: true,
-      })
+    const sttFailedTurn = () => {
+      route = (url, init) => {
+        if (!url.endsWith('/turn')) return undefined
+        turnBodies.push(init?.body as FormData)
+        return turnResponse({
+          user_text: '（聞き取れませんでした）',
+          ai_text: 'もう一度お願いします',
+          stt_failed: true,
+        })
+      }
+      act(() => { result.current.startRecording() })
+      act(() => { result.current.stopRecording() })
     }
-    act(() => { result.current.startRecording() })
-    act(() => { result.current.stopRecording() })
-    await flush()
-    await flush()
 
-    expect(result.current.textContinueMode).toBe(true)
+    sttFailedTurn()
+    await flush()
+    await flush()
+    expect(result.current.textContinueMode).toBe(false)
+    expect(result.current.handsFreeMode).toBe(true)
     expect(result.current.voiceDegradeText).toMatch(/聞き取れません/)
+
+    sttFailedTurn()
+    await flush()
+    await flush()
+    expect(result.current.textContinueMode).toBe(true)
+    expect(result.current.handsFreeMode).toBe(false)
 
     route = (url, init) => {
       if (!url.endsWith('/turn')) return undefined
@@ -360,7 +390,7 @@ describe('useInterviewSession の挙動', () => {
     await act(async () => { await result.current.sendTurnText('チームで開発しました') })
     await flush()
 
-    const textTurn = turnBodies[1]
+    const textTurn = turnBodies[2]
     expect(textTurn.get('answer_text')).toBe('チームで開発しました')
     expect(textTurn.get('audio')).toBeNull()
     expect(result.current.voiceDegradeText).toBeNull()
