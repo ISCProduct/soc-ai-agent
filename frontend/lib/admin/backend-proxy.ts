@@ -116,7 +116,9 @@ export async function proxyAdminBackend(
 
 export function jsonFromProxyResult(result: ProxyResult): NextResponse {
   let data: Record<string, unknown> = {}
-  if (result.text) {
+  // 空白だけの本文も空として扱う。以前は `"  "` を truthy として `{ error: "  " }` にし、
+  // 画面に文字の無いエラーの帯が出ていた（SOCAIAGENT-812）
+  if (result.text.trim()) {
     try {
       data = JSON.parse(result.text) as Record<string, unknown>
     } catch {

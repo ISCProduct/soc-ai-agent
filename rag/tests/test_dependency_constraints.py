@@ -24,6 +24,7 @@ _RAG_DIR = os.path.join(os.path.dirname(__file__), "..")
 _REPO_ROOT = os.path.join(_RAG_DIR, "..")
 _REQUIREMENTS_TXT = os.path.join(_RAG_DIR, "requirements.txt")
 _CONSTRAINTS_TXT = os.path.join(_RAG_DIR, "constraints.txt")
+_REQUIREMENTS_DEV_TXT = os.path.join(_RAG_DIR, "requirements-dev.txt")
 _FRONTEND_PACKAGE_JSON = os.path.join(_REPO_ROOT, "frontend", "package.json")
 
 
@@ -307,6 +308,42 @@ class TestDeclaredPackagesMatchInstalled:
             f"{req.name}: インストール済み {installed} が constraints.txt の "
             f"{req.specifier} を満たしていない (#1159)"
         )
+
+
+# ── テスト用の依存の分離（SOCAIAGENT-665） ─────────────────────────────────
+
+_TEST_TOOLS = {"pytest", "coverage", "pytest-cov"}
+_DEV_DECLARED, _DEV_DECLARED_ERRORS = _declared_requirements(_REQUIREMENTS_DEV_TXT)
+
+
+class TestDevRequirementsAreSeparated:
+    """本番のイメージ（requirements.txt だけを入れる）にテスト用の道具が入らず、
+    テストの環境（requirements-dev.txt）には本番と同じ依存が入ること。"""
+
+    def test_requirements_txt_has_no_test_tools(self):
+        names = {r.name.lower() for r in _DECLARED}
+        assert not names & _TEST_TOOLS, f"本番の requirements.txt にテスト用の道具がある: {names & _TEST_TOOLS}"
+
+    def test_dev_requirements_include_production_requirements(self):
+        with open(_REQUIREMENTS_DEV_TXT, encoding="utf-8") as f:
+            includes = [
+                os.path.normpath(m.group(1))
+                for line in f
+                if (m := re.match(r"^(?:-r|--requirement)\s*=?\s*(\S+)", line.strip()))
+            ]
+        assert "requirements.txt" in includes, "requirements-dev.txt は -r requirements.txt で本番の依存を含める"
+
+    def test_dev_requirements_declare_test_tools(self):
+        assert not _DEV_DECLARED_ERRORS, f"requirements-dev.txt にパースできない行がある: {_DEV_DECLARED_ERRORS}"
+        names = {r.name.lower() for r in _DEV_DECLARED}
+        assert _TEST_TOOLS <= names, f"requirements-dev.txt に足りない: {_TEST_TOOLS - names}"
+
+    @pytest.mark.parametrize("req", _DEV_DECLARED, ids=[r.name for r in _DEV_DECLARED])
+    def test_dev_requirements_are_bounded(self, req: Requirement):
+        """テスト用の道具も上下から縛る（requirements.txt と同じ方針）。"""
+        ops = {spec.operator for spec in req.specifier}
+        bounded = ops & {"==", "===", "~="} or ({">=", ">"} & ops and {"<", "<="} & ops)
+        assert bounded, f"{req.name}: 宣言 {req.specifier or '(指定なし)'} が上限・下限の両方を縛っていない"
 
 
 # ── Frontend: package.json バージョン整合性 ────────────────────────────────

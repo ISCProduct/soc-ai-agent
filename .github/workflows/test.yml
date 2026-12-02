@@ -169,6 +169,9 @@ jobs:
       - name: 本番デプロイのRDSガード検査
         run: ./automation/test/prod-deploy-db-guard-test.sh
 
+      - name: デプロイの変更検知テスト
+        run: python3 automation/test/deploy-change-base-test.py
+
       # デプロイ後に本番を desired=0 へ戻す判定。失効済みの override を
       # 「起動指示」と読むと、停止日のデプロイが本番を起動したまま終わり
       # 次の毎時5分まで Fargate と RDS が課金される（2026-10-31 に発生）。

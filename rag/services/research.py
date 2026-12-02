@@ -369,7 +369,9 @@ def _summarize_for_hiring(company_name: str, job_title: str, raw_texts: List[str
         return ""
     api_key = os.getenv("OPENAI_API_KEY")
     if not api_key:
-        return "\n\n".join(raw_texts)
+        # 要約できないのに生テキストを返すと、再埋め込みが既存サマリーを上書きする。
+        logger.warning("hiring summary skipped: OPENAI_API_KEY is not set company=%s", company_name)
+        return ""
     client = m.OpenAI(api_key=api_key, timeout=m.OPENAI_TIMEOUT_SEC)
     safe_company = _sanitize_company_name_for_query(company_name)
     role_text = _sanitize_job_title(job_title) if job_title else "一般職"
@@ -423,8 +425,9 @@ def _summarize_for_hiring(company_name: str, job_title: str, raw_texts: List[str
         logger.info("hiring summary generated company=%s chars=%d", company_name, len(summary))
         return summary.strip()
     except Exception as exc:
+        # 失敗時は空を返す。呼び出し側（reembed）は空なら既存ドキュメントを残す。
         logger.warning("hiring summary failed company=%s error=%s", company_name, exc)
-        return "\n\n".join(raw_texts)
+        return ""
 
 
 # 検索ログの大きさの上限と、残す世代数（SOCAIAGENT-564）。
