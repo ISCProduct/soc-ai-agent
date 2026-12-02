@@ -158,7 +158,8 @@ UpdateScore(delta)  // 加算式で更新
 ユーザー行動発生（同意済みのみ）:
   ApplicationService.Apply / UpdateStatus から自動 RecordAction
   （applied / document_passed|offered|accepted→passed / rejected）
-  手動 API POST /api/collective-insights/actions も併用可（viewed 等）
+  手動 API POST /api/collective-insights/actions は viewed のみ受け付ける（それ以外は 400）
+  viewed 以外は (anonymous_user_id, company_id, action_type) で一意（1人1企業1種別1行）
   userID → SHA-256ハッシュ化（匿名化）
   スコアスナップショット（JSON）と共に CollectiveInsightLog に保存
 

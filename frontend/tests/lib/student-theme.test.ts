@@ -62,7 +62,8 @@ describe('student-theme', () => {
     const theme = createStudentMuiTheme('high-contrast')
     expect(theme.palette.primary.main.toUpperCase()).toBe('#0B3D91')
     expect(theme.palette.background.default).toBe('#ffffff')
-    expect(JSON.stringify(theme.components?.MuiCssBaseline)).toContain('3px solid')
+    // 枠の太さは CSS 変数で配る（#2219）
+    expect((theme.components?.MuiCssBaseline?.styleOverrides as Record<string, Record<string, string>>)[':root']['--ui-focus-width']).toBe('3px')
   })
 
   it('画面 primary にブランド橙を使わない', () => {

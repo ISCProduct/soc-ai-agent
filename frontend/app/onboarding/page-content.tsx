@@ -24,6 +24,8 @@ import ArrowForwardIcon from '@mui/icons-material/ArrowForward'
 import CheckCircleIcon from '@mui/icons-material/CheckCircle'
 import { getResultsPathOrChat, getResultsSessionContext } from '@/lib/results-navigation'
 import { authService } from '@/lib/auth'
+import { interviewApi } from '@/lib/interview'
+import { Alert } from '@/components/common/Alert'
 import { resolveActiveStep, resolveOnboardingSteps, type OnboardingStepFlags } from './steps'
 
 const STEPS = [
@@ -57,37 +59,45 @@ export default function PageContent() {
   const router = useRouter()
   const [activeStep, setActiveStep] = useState(0)
   const [completedSteps, setCompletedSteps] = useState<OnboardingStepFlags>([false, false, false])
+  // 面接履歴を取得できなかった。「未完了」と区別して知らせ、再試行させる（SOCAIAGENT-744）
+  const [interviewCheckFailed, setInterviewCheckFailed] = useState(false)
+  const [reloadKey, setReloadKey] = useState(0)
 
   useEffect(() => {
     let ignore = false
     const context = getResultsSessionContext()
     const hasChatSession = !!context
-    const hasInterview = !!localStorage.getItem('interview_session_id')
+    const user = authService.getStoredUser()
 
-    const applyCompleted = (hasMatchingResults: boolean) => {
+    // マッチング結果（recommendations）が1件以上あれば閲覧可能とみなす（#1015）
+    const matchingPromise: Promise<boolean> = context
+      ? fetch(`/api/chat/recommendations?session_id=${encodeURIComponent(context.sessionId)}&limit=1`, {
+          headers: authService.getUserFetchHeaders(),
+        })
+          .then((res) => (res.ok ? res.json() : null))
+          .then((data) => Array.isArray(data?.recommendations) && data.recommendations.length > 0)
+          .catch(() => false)
+      : Promise.resolve(false)
+    // 面接履歴が1件以上あれば面接ステップ完了（SOCAIAGENT-744）。取得失敗は null
+    const interviewPromise: Promise<boolean | null> = user?.user_id
+      ? interviewApi.listSessions(user.user_id, 1, 1)
+          .then((data) => data.total > 0 || (data.sessions?.length ?? 0) > 0)
+          .catch(() => null)
+      : Promise.resolve(false)
+
+    void Promise.all([matchingPromise, interviewPromise]).then(([hasMatchingResults, interviewResult]) => {
       if (ignore) return
+      setInterviewCheckFailed(interviewResult === null)
+      const hasInterview = interviewResult === true
       const completed = resolveOnboardingSteps({ hasChatSession, hasMatchingResults, hasInterview })
       setCompletedSteps(completed)
       setActiveStep(resolveActiveStep(completed))
-    }
-
-    if (!context) {
-      applyCompleted(false)
-      return
-    }
-
-    // マッチング結果（recommendations）が1件以上あれば閲覧可能とみなす（#1015）
-    fetch(`/api/chat/recommendations?session_id=${encodeURIComponent(context.sessionId)}&limit=1`, {
-      headers: authService.getUserFetchHeaders(),
     })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => applyCompleted(Array.isArray(data?.recommendations) && data.recommendations.length > 0))
-      .catch(() => applyCompleted(false))
 
     return () => {
       ignore = true
     }
-  }, [])
+  }, [reloadKey])
 
   const handleStart = (path: string) => {
     localStorage.setItem('onboarding_completed', 'true')
@@ -124,6 +134,17 @@ export default function PageContent() {
             3つのステップで就活を効率的に進められます。まず自己分析チャットから始めてください。
           </Typography>
         </Box>
+
+        {interviewCheckFailed && (
+          <Alert
+            severity="warning"
+            role="alert"
+            sx={{ mb: 3 }}
+            action={<Button color="inherit" size="small" onClick={() => setReloadKey((k) => k + 1)}>再試行</Button>}
+          >
+            面接練習の履歴を確認できませんでした。面接練習の完了状態が正しく表示されていない可能性があります。
+          </Alert>
+        )}
 
         {/* ステッパー */}
         <Stepper activeStep={activeStep} alternativeLabel sx={{ mb: 4 }}>

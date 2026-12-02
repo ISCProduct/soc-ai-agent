@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type InterviewReportRepository struct {
@@ -24,7 +25,20 @@ func (r *InterviewReportRepository) FindBySessionID(sessionID uint) (*models.Int
 }
 
 func (r *InterviewReportRepository) Upsert(report *models.InterviewReport) error {
-	return r.db.Save(report).Error
+	return r.db.Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "session_id"}},
+		DoUpdates: clause.AssignmentColumns([]string{
+			"summary_text",
+			"scores_json",
+			"evidence_json",
+			"evidence_utterance_ids_json",
+			"strengths_json",
+			"improvements_json",
+			"teacher_report_json",
+			"category_breakdown_json",
+			"updated_at",
+		}),
+	}).Create(report).Error
 }
 
 // ClaimScoresApplication はスコア反映の権利を1つのプロセスだけに与える（#1512）。

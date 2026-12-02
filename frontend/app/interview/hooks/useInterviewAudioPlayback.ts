@@ -2,6 +2,7 @@
 
 import { useRef, useState } from 'react'
 import { createAiAudioMeter, measureLevel, setAiAudioMeter } from '@/lib/interview/ai-audio-meter'
+import { applyAudioOutput } from '@/lib/interview/audio-output'
 import {
   resolveMouthCues,
   type MouthCue,
@@ -78,6 +79,8 @@ export function useInterviewAudioPlayback() {
         aiAudioCtxRef.current = new AudioContext()
       }
       const ctx = aiAudioCtxRef.current
+      // 準備画面で選んだスピーカーから鳴らす（#2634）
+      await applyAudioOutput(ctx)
       await ctx.resume()
       // await中に次のターンが始まっていれば、この古い音声は再生せず破棄する
       if (gen !== audioGenerationRef.current) { cleanup(); return }

@@ -42,20 +42,20 @@ func (m *ApplicationServiceMock) Accept(applicationID, userID uint, isAdmin bool
 	return args.Get(0).(*models.UserApplicationStatus), args.Error(1)
 }
 
-func (m *ApplicationServiceMock) ListForAdmin(userID, companyID uint, status string, schoolID *uint) ([]*models.UserApplicationStatus, error) {
-	args := m.Called(userID, companyID, status, schoolID)
+func (m *ApplicationServiceMock) ListForAdmin(userID, companyID uint, status string, schoolID *uint, limit, offset int) ([]*models.UserApplicationStatus, int64, error) {
+	args := m.Called(userID, companyID, status, schoolID, limit, offset)
 	if args.Get(0) == nil {
-		return nil, args.Error(1)
+		return nil, 0, args.Error(2)
 	}
-	return args.Get(0).([]*models.UserApplicationStatus), args.Error(1)
+	return args.Get(0).([]*models.UserApplicationStatus), args.Get(1).(int64), args.Error(2)
 }
 
-func (m *ApplicationServiceMock) ListForOwner(userID, companyID uint, status string) ([]*models.UserApplicationStatus, error) {
-	args := m.Called(userID, companyID, status)
+func (m *ApplicationServiceMock) ListForOwner(userID, companyID uint, status string, limit, offset int) ([]*models.UserApplicationStatus, int64, error) {
+	args := m.Called(userID, companyID, status, limit, offset)
 	if args.Get(0) == nil {
-		return nil, args.Error(1)
+		return nil, 0, args.Error(2)
 	}
-	return args.Get(0).([]*models.UserApplicationStatus), args.Error(1)
+	return args.Get(0).([]*models.UserApplicationStatus), args.Get(1).(int64), args.Error(2)
 }
 
 func (m *ApplicationServiceMock) UpdateStatusAsOwner(applicationID, userID uint, status string, notes *string) (*models.UserApplicationStatus, error) {
