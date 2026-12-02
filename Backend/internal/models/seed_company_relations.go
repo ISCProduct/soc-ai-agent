@@ -96,6 +96,49 @@ var factBusinessRelations = []factBusinessRelationSpec{
 	},
 }
 
+// 2025年3月期のNTTデータグループ有価証券報告書「関係会社の状況」に記載された
+// 連結子会社。親会社・子会社名と法人番号を照合し、出資比率も同報告書に合わせる。
+// 出典: https://www.nttdata.com/global/ja/-/media/nttdataglobal-ja/files/investors/library/asr/2025/yuho2025_all.pdf?rev=fdcd8d6dec834f61b5141b58f76c0f81
+// 初期シードが既に存在する環境にも追加できるよう、従来の初回投入分とは分けている。
+var supplementalFactCapitalRelations = []factCapitalRelationSpec{
+	{
+		parentCorpNum: "9010601021385", parentName: "株式会社ＮＴＴデータグループ",
+		childCorpNum: "6010601062093", childName: "株式会社ＮＴＴデータ",
+		relationType: "capital_subsidiary", ratio: 100,
+		note: "有価証券報告書（2025年3月期）に連結子会社として記載（議決権所有割合100%、2025年3月31日現在）",
+	},
+	{
+		parentCorpNum: "9010601021385", parentName: "株式会社ＮＴＴデータグループ",
+		childCorpNum: "2011101056358", childName: "株式会社ＮＴＴデータ・アイ",
+		relationType: "capital_subsidiary", ratio: 100,
+		note: "有価証券報告書（2025年3月期）に連結子会社として記載（議決権所有割合100%、2025年3月31日現在）",
+	},
+	{
+		parentCorpNum: "9010601021385", parentName: "株式会社ＮＴＴデータグループ",
+		childCorpNum: "6010601032609", childName: "ＮＴＴデータ・カスタマサービス株式会社",
+		relationType: "capital_subsidiary", ratio: 100,
+		note: "有価証券報告書（2025年3月期）に連結子会社として記載（議決権所有割合100%、2025年3月31日現在）",
+	},
+	{
+		parentCorpNum: "9010601021385", parentName: "株式会社ＮＴＴデータグループ",
+		childCorpNum: "4010001012386", childName: "株式会社ＮＴＴデータ・フィナンシャルテクノロジー",
+		relationType: "capital_subsidiary", ratio: 100,
+		note: "有価証券報告書（2025年3月期）に連結子会社として記載（議決権所有割合100%、2025年3月31日現在）",
+	},
+	{
+		parentCorpNum: "9010601021385", parentName: "株式会社ＮＴＴデータグループ",
+		childCorpNum: "7010001130664", childName: "株式会社ＮＴＴデータ先端技術",
+		relationType: "capital_subsidiary", ratio: 100,
+		note: "有価証券報告書（2025年3月期）に連結子会社として記載（議決権所有割合100%、2025年3月31日現在）",
+	},
+	{
+		parentCorpNum: "9010601021385", parentName: "株式会社ＮＴＴデータグループ",
+		childCorpNum: "9020001021753", childName: "株式会社ＮＴＴデータＭＳＥ",
+		relationType: "capital_subsidiary", ratio: 45,
+		note: "有価証券報告書（2025年3月期）に連結子会社として記載（議決権所有割合45%、2025年3月31日現在）",
+	},
+}
+
 // seedCompanyRelations は公開情報に基づく実在企業の関係を投入する（冪等）。
 func seedCompanyRelations(db *gorm.DB) error {
 	if err := db.Where("description LIKE ?", "%開発用シード%").Delete(&CompanyRelation{}).Error; err != nil {
@@ -108,18 +151,22 @@ func seedCompanyRelations(db *gorm.DB) error {
 		Count(&factCount).Error; err != nil {
 		return err
 	}
-	if factCount > 0 {
-		return nil
-	}
-
-	for _, spec := range factCapitalRelations {
-		if err := upsertFactCapitalRelation(db, spec); err != nil {
-			return fmt.Errorf("capital relation %s→%s: %w", spec.parentCorpNum, spec.childCorpNum, err)
+	if factCount == 0 {
+		for _, spec := range factCapitalRelations {
+			if err := upsertFactCapitalRelation(db, spec); err != nil {
+				return fmt.Errorf("capital relation %s→%s: %w", spec.parentCorpNum, spec.childCorpNum, err)
+			}
+		}
+		for _, spec := range factBusinessRelations {
+			if err := upsertFactBusinessRelation(db, spec); err != nil {
+				return fmt.Errorf("business relation %s→%s: %w", spec.fromCorpNum, spec.toCorpNum, err)
+			}
 		}
 	}
-	for _, spec := range factBusinessRelations {
-		if err := upsertFactBusinessRelation(db, spec); err != nil {
-			return fmt.Errorf("business relation %s→%s: %w", spec.fromCorpNum, spec.toCorpNum, err)
+
+	for _, spec := range supplementalFactCapitalRelations {
+		if err := upsertFactCapitalRelation(db, spec); err != nil {
+			return fmt.Errorf("supplemental capital relation %s→%s: %w", spec.parentCorpNum, spec.childCorpNum, err)
 		}
 	}
 
