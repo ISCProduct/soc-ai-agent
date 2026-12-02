@@ -364,7 +364,8 @@ func parseAnswerValidity(response string) bool {
 	// プロンプトの出力形式と同じ定義で読む（SOCAIAGENT-661）
 	var result prompts.AnswerValidationOutput
 	if err := json.Unmarshal([]byte(response), &result); err != nil {
-		log.Printf("Warning: Failed to parse AI validation response: %v, response: %s\n", err, response)
+		// 応答の本文は出さない（回答を引用していると、学生の入力がログに残る）。長さだけを出す
+		log.Printf("Warning: Failed to parse AI validation response: %v, chars=%d\n", err, logsafe.Chars(response))
 		return false
 	}
 	return result.Valid

@@ -19,6 +19,11 @@ func (m *CrossFeatureServiceMock) BuildIntegratedProfile(userID uint, chatSessio
 	return args.Get(0).(*flywheel.UserIntegratedProfile), args.Error(1)
 }
 
+func (m *CrossFeatureServiceMock) ResolveDiagnosisSessionID(userID uint) (string, error) {
+	args := m.Called(userID)
+	return args.String(0), args.Error(1)
+}
+
 type InterviewSessionCounterMock struct {
 	mock.Mock
 }

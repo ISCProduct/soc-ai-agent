@@ -54,6 +54,10 @@ type InterviewService struct {
 	stopping   atomic.Bool
 	// shutdownCtx は StopWorker の期限。nil のときは打ち切らない。
 	shutdownCtx context.Context
+	// workerCtx はワーカーで動くレポート生成の親。停止の期限を過ぎたら cancelWorker で
+	// 取り消し、実行中の AI 呼び出しを止める（SOCAIAGENT-656）。nil なら context.Background。
+	workerCtx    context.Context
+	cancelWorker context.CancelFunc
 	// reportJob はテストが生成処理を差し替える。nil なら generateReport。
 	reportJob func(ctx context.Context, sessionID uint) error
 	// activeReport は今生成している sessionID。0 は処理中でない。
@@ -105,7 +109,10 @@ func NewInterviewService(
 	openaiClient *openai.Client,
 	realtimeUsageService *costs.RealtimeUsageService,
 ) *InterviewService {
+	workerCtx, cancelWorker := context.WithCancel(context.Background())
 	return &InterviewService{
+		workerCtx:            workerCtx,
+		cancelWorker:         cancelWorker,
 		sessionRepo:          sessionRepo,
 		utterRepo:            utterRepo,
 		reportRepo:           reportRepo,

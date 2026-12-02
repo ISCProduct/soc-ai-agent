@@ -12,6 +12,9 @@ jobs:
     name: Deploy to staging
     runs-on: ubuntu-latest
     environment: staging
+    permissions:
+      contents: read
+      actions: read
     env:
       AWS_REGION: ${{ vars.AWS_REGION || 'ap-northeast-1' }}
       ECR_REGISTRY: ${{ vars.ECR_REGISTRY }}
@@ -24,20 +27,27 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          # 変更検知(git diff)で前回pushからの差分を見るためフル履歴を取得する
+          # 最後に成功したデプロイとの差分を取るためフル履歴を取得する
           fetch-depth: 0
 
-      # Dockerfile/依存関係に変更が無いサービスまでビルド・ECRへpushしてしまうと、
-      # ビルド時間とECRストレージの両方が無駄になる。前回push(github.event.before)
-      # からの変更パスを見て、サービスごとにビルドが必要かどうかを判定する。
-      # before が取れない場合(workflow_dispatch手動実行・force push直後等)は
-      # 安全側に倒して全サービスをビルドする。
+      # 比較の起点は「最後に成功した Deploy」の HEAD（SOCAIAGENT-753）。
+      # 直前 push だけだと取り消された待ちデプロイ分の変更を取りこぼす。
+      # 有効な成功履歴が取れない場合は全サービスをビルドする。
       - name: Detect changed services
         id: changes
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          BEFORE="${{ github.event.before }}"
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ -z "$BEFORE" ] || \
-             [ "$BEFORE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BEFORE" 2>/dev/null; then
+          BEFORE=""
+          if [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ]; then
+            if ! BEFORE=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/deployment.yml/runs?branch=${GITHUB_REF_NAME}&status=completed&per_page=30" \
+              --jq '[.workflow_runs[] | select(.conclusion == "success")][0].head_sha // empty' 2>/dev/null); then
+              echo "::warning::Could not look up successful deployment history"
+              BEFORE=""
+            fi
+          fi
+          echo "change base: ${BEFORE:-<none>}"
+          if [ -z "$BEFORE" ] || ! git merge-base --is-ancestor "$BEFORE" HEAD 2>/dev/null; then
             echo "before commit unavailable; building all services"
             echo "frontend=true" >> "$GITHUB_OUTPUT"
             echo "backend=true" >> "$GITHUB_OUTPUT"
@@ -54,7 +64,7 @@ jobs:
           fi
 
       - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
@@ -411,6 +421,20 @@ jobs:
               if [ -f .env ] && ! grep -q '^RAG_INTERNAL_TOKEN=.' .env; then
                 sed -i /^RAG_INTERNAL_TOKEN=/d .env
                 echo "RAG_INTERNAL_TOKEN=$(openssl rand -hex 32)" >> .env
+              fi
+              # app-env シークレット(#1158)に後から足したキーを、稼働中インスタンスの .env へ届ける。
+              # user_data は新規インスタンスでしか走らないため、これが無いと EDINET_API_KEY
+              # (SOCAIAGENT-726)のような追加分が置換まで届かない。.env に既にあるキーは触らない。
+              if [ -f .env ]; then
+                APP_ENV_JSON=$(aws secretsmanager get-secret-value --region ${{ env.AWS_REGION }} --secret-id ${{ env.PROJECT_NAME }}/app-env --query SecretString --output text 2>/dev/null || true)
+                if [ -n "$APP_ENV_JSON" ]; then
+                  # この手順全体が sudo bash -c の単一引用符の中なので、単一引用符は使えない（使うと外側の引用が閉じて構文エラーになる）
+                  printf "%s" "$APP_ENV_JSON" | jq -r "to_entries[] | select(.value != \"\") | \"\\(.key | ascii_upcase)=\\(.value)\"" | while IFS= read -r line; do
+                    grep -q "^${line%%=*}=." .env || { sed -i "/^${line%%=*}=/d" .env; printf "%s\n" "$line" >> .env; }
+                  done
+                else
+                  echo "WARN: ${{ env.PROJECT_NAME }}/app-env を読めませんでした。.env への追加分の反映を飛ばします" >&2
+                fi
               fi
               df -h /
               # アプリを動かしたまま先に pull する。変更のないイメージは取得されないので、

@@ -238,4 +238,12 @@ describe('SessionScreen', () => {
       expect(screen.queryByRole('complementary')).not.toBeInTheDocument()
     })
   })
+
+  // #2219: 面接中の画面は暗い面なので、フォーカスの枠を明るい色にする印を、画面の外枠に付ける
+  it('画面の外枠に暗い面の印（data-surface="night"）を付け、操作のボタンはその中にある', () => {
+    renderScreen()
+    const night = document.querySelector('[data-surface="night"]') as HTMLElement
+    expect(night).not.toBeNull()
+    expect(night).toContainElement(screen.getByRole('button', { name: /終了/ }))
+  })
 })

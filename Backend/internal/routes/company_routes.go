@@ -21,6 +21,7 @@ func SetupCompanyRoutes(api *echo.Group, relationController *companycontrollers.
 	optionalAuth := EchoOptionalUserAuth(userSecret, access, orgs)
 	companies.GET("/web-search", relationController.WebSearchCompanies, echoGuestAIRateLimit(), optionalAuth, budget.Deferred)
 	companies.GET("/brief", relationController.GetCompanyBrief)
+	companies.POST("/interview-hints", relationController.GetInterviewHints, echoGuestAIRateLimit(), optionalAuth, budget.Deferred)
 	companies.POST("/validate", relationController.ValidateCompany, echoGuestAIRateLimit(), optionalAuth, budget.Deferred)
 	// 固定パスを :id より先に登録してEchoが優先解決する（順序は不問だがドキュメント目的で明示）
 	companies.GET("/:id", relationController.GetCompanyByID)
@@ -43,4 +44,11 @@ func echoCorrelationMapRateLimit() echo.MiddlewareFunc {
 			return next(c)
 		}
 	}
+}
+
+// SetupCompanyResearchRoutes 企業研究AIチャット（SOCAIAGENT-724）。ログイン必須。
+// 外部の AI を呼ぶので AI 予算を適用する（材料が無いときは AI を呼ばないため Deferred）。
+// 1日の質問回数の上限はサービス側で数える（COMPANY_RESEARCH_CHAT_DAILY_LIMIT）。
+func SetupCompanyResearchRoutes(api *echo.Group, ctrl *companycontrollers.ResearchChatController, userSecret string, access auth.UserAccessGuard, orgs OrganizationIDResolver, budget AIBudgetGuards) {
+	api.POST("/companies/:id/research-chat", ctrl.Ask, EchoUserAuth(userSecret, access, orgs), budget.Deferred)
 }

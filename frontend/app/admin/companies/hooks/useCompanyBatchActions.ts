@@ -80,14 +80,20 @@ export function useCompanyBatchActions({
     path: '/api/admin/companies/fetch-missing-batch' | '/api/admin/companies/warm-l1',
     body: Record<string, unknown>,
   ): Promise<{ ok: boolean; status: number; data: Record<string, unknown> }> => {
-    const res = await fetch(path, {
-      method: 'POST',
-      headers: {
-        ...authService.getAdminFetchHeaders(),
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(body),
-    })
+    let res: Response
+    try {
+      res = await fetch(path, {
+        method: 'POST',
+        headers: {
+          ...authService.getAdminFetchHeaders(),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      })
+    } catch {
+      // 通信断でも呼び出し側の失敗表示（setError）に乗せる
+      return { ok: false, status: 0, data: { error: '通信できませんでした。接続を確かめてもう一度お試しください' } }
+    }
     const data = (await res.json().catch(() => ({}))) as Record<string, unknown>
     return { ok: res.ok, status: res.status, data }
   }

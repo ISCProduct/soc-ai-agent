@@ -23,16 +23,12 @@ export type ReportStatus = 'idle' | 'pending' | 'ready' | 'error' | 'timeout'
 export const REPORT_RETRY_FAILED_MESSAGE =
   'レポート生成の再試行リクエストに失敗しました。通信状況を確認して、もう一度お試しください。'
 
-/** 面接前後のスコア比較に使うセッションID。チャットのセッションがあればそれを使う */
-export const resolveScoreSessionId = (userId: number) => {
-  if (typeof window !== 'undefined') {
-    const chatSession = window.localStorage.getItem('chat_session_id')
-    if (chatSession && chatSession.trim() !== '') {
-      return chatSession
-    }
-  }
-  return `interview-${userId}`
-}
+/**
+ * 面接前後のスコア比較に使う取得先。session_id を付けず、バックエンドが面接スコアを書き込む先
+ * （最新のチャット診断、無ければ interview-{userId}）を選ばせる。ブラウザに残るチャットIDは
+ * 未診断のこともあり、書き込み先と食い違う（SOCAIAGENT-744）。
+ */
+export const SCORE_COMPARISON_URL = '/api/user/weight-scores'
 
 type UseInterviewReportArgs = {
   session: InterviewSession | null
@@ -74,10 +70,9 @@ export function useInterviewReport({ session, user }: UseInterviewReportArgs) {
     }
   }
 
-  const loadScoresAfter = async (userId: number) => {
-    const scoreSessionId = resolveScoreSessionId(userId)
+  const loadScoresAfter = async () => {
     try {
-      const res = await fetch(`/api/user/weight-scores?session_id=${encodeURIComponent(scoreSessionId)}`)
+      const res = await fetch(SCORE_COMPARISON_URL)
       const data = await res.json()
       setScoresAfter(data.weight_scores ?? null)
     } catch { /* ignore */ }
@@ -139,7 +134,7 @@ export function useInterviewReport({ session, user }: UseInterviewReportArgs) {
         setReport(reportPayload)
         setReportStatus('ready')
         stopReportPolling()
-        await loadScoresAfter(userId)
+        await loadScoresAfter()
         return
       }
       // サーバーが失敗と確定した場合は、タイムアウトを待たずに失敗表示へ（最終リトライ後にだけ書かれる）
