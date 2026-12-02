@@ -210,6 +210,10 @@ func (s *CatalogWarmService) WarmL1(ctx context.Context, opts L1WarmOptions) (*L
 }
 
 func (s *CatalogWarmService) processItem(ctx context.Context, item *L1WarmItem, force bool, result *L1WarmResult, mu *sync.Mutex) {
+	// 1社（基本情報と人物像）に、企業クロールのバッチと同じ期限を付ける（SOCAIAGENT-656）。
+	// 1社が応答しなくても、ほかの企業の温存を止めない
+	ctx, cancel := context.WithTimeout(ctx, config.CrawlCompanyTimeout())
+	defer cancel()
 	if item.NeedInfo {
 		if s.infoFetcher == nil {
 			mu.Lock()

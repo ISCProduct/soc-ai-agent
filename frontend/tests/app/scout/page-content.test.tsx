@@ -147,4 +147,16 @@ describe('学生のスカウト受信箱', () => {
     ).toBeInTheDocument()
     expect(screen.getByRole('link', { name: '公開設定を確認' })).toHaveAttribute('href', '/profile')
   })
+
+  // SOCAIAGENT-810: ルートの loading.tsx と同じ表示にし、読み込みの表示が途中で切り替わらないようにする
+  it('一覧を読み込んでいる間は、ルートの読み込み中と同じ見出しと Skeleton を出す', async () => {
+    let resolve!: (v: unknown) => void
+    list.mockImplementation(() => new Promise((r) => (resolve = r)))
+    render(<PageContent />)
+    expect(screen.getByRole('status', { name: 'スカウトを読み込み中...' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: '受け取ったスカウト' })).toBeInTheDocument()
+    resolve({ items: [scout(1, 'デモ株式会社')], total: 1, blocked_company_ids: [] })
+    expect(await screen.findByText('デモ株式会社')).toBeInTheDocument()
+    expect(screen.queryByRole('status', { name: 'スカウトを読み込み中...' })).not.toBeInTheDocument()
+  })
 })
