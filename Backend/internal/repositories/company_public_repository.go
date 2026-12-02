@@ -34,6 +34,7 @@ func (r *CompanyPublicRepository) FindByID(id uint) (*models.Company, error) {
 	err := r.db.
 		Where("id = ?", id).
 		Where(guestEntryVisibilityGuard("companies.id")).
+		Scopes(registryGateScope("companies")).
 		First(&company).Error
 	if err != nil {
 		return nil, err
@@ -47,6 +48,7 @@ func (r *CompanyPublicRepository) FindByName(name string) (*models.Company, erro
 	err := r.db.
 		Where("name = ?", name).
 		Where(guestEntryVisibilityGuard("companies.id")).
+		Scopes(registryGateScope("companies")).
 		First(&company).Error
 	if err != nil {
 		return nil, err
@@ -60,7 +62,8 @@ func (r *CompanyPublicRepository) FindAllActiveNames(q string) ([]models.Company
 	query := r.db.Model(&models.Company{}).
 		Select("id, name").
 		Where("is_active = ?", true).
-		Where(guestEntryVisibilityGuard("companies.id"))
+		Where(guestEntryVisibilityGuard("companies.id")).
+		Scopes(registryGateScope("companies"))
 	if q = strings.TrimSpace(q); q != "" {
 		query = query.Where("name LIKE ?", "%"+q+"%")
 	}
@@ -77,6 +80,7 @@ func (r *CompanyPublicRepository) FindByIDs(ids []uint) ([]models.Company, error
 	err := r.db.
 		Where("id IN ?", ids).
 		Where(guestEntryVisibilityGuard("companies.id")).
+		Scopes(registryGateScope("companies")).
 		Find(&companies).Error
 	return companies, err
 }
@@ -87,6 +91,7 @@ func (r *CompanyPublicRepository) FindByCorporateNumber(corporateNumber string) 
 	err := r.db.
 		Where("corporate_number = ?", corporateNumber).
 		Where(guestEntryVisibilityGuard("companies.id")).
+		Scopes(registryGateScope("companies")).
 		First(&company).Error
 	if err != nil {
 		return nil, err
@@ -99,6 +104,7 @@ func (r *CompanyPublicRepository) FindJobPositionByID(id uint) (*models.CompanyJ
 	var position models.CompanyJobPosition
 	err := r.db.
 		Where(guestEntryVisibilityGuard("company_job_positions.company_id")).
+		Scopes(registryGateExistsScope("company_job_positions.company_id")).
 		First(&position, id).Error
 	if err != nil {
 		return nil, err

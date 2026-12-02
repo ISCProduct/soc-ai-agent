@@ -36,9 +36,13 @@ Notion の PRD・DesignDoc（#2165 / SOCAIAGENT-356）の3段の公開のうち�
 | マッチングの候補 | `CompanyRepository.FindAllPublished` |
 | マッチング結果 | `UserCompanyMatchRepository.FindTopMatchesByUserAndSession` |
 | お気に入り | `UserCompanyMatchRepository.FindFavoritedByUser` |
+| 企業検索（`GET /api/companies/search`）と検索の選択肢（業界・職種） | `CompanySearchRepository.visible` / `SearchOptions` |
+| 企業の求人一覧・職種での絞り込み | `publishedCompanyExists`（`GetJobPositionsByCompany`・企業検索の職種の条件） |
+| 面接・履歴書の企業情報、企業名の候補、企業名のバリデーションの候補 | `CompanyPublicRepository` のすべての取得 |
 
 管理画面の一覧・集計は絞らない（照合できていない企業を把握して是正するため）。
-企業の関係・相関図・市場情報などは、この段では絞っていない（後続の課題で、一覧・詳細と同じ条件に揃えるかを決める）。
+企業の関係・相関図・市場情報は、この段では絞っていない（相関図には登記の状態による別の除外がある。
+一覧・詳細と同じ条件に揃えるかは後続の段で決める）。
 
 ### 有効にする手順
 

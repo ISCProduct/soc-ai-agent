@@ -3,6 +3,8 @@ package repositories
 import (
 	"Backend/internal/config"
 	"Backend/internal/models"
+
+	"gorm.io/gorm"
 )
 
 // 登記照合による企業の表示ゲート（SOCAIAGENT-617）。
@@ -36,4 +38,44 @@ func registryGateAnd(companyIDColumn string) string {
 		return " AND " + gate
 	}
 	return ""
+}
+
+// registryGateSQL は、alias の企業（companies の別名。例 "companies" / "c"）が登記照合済みであることの条件。
+// ゲートが無効なら空文字。alias は呼び出し元がコード内のリテラルで渡す。
+func registryGateSQL(alias string) string {
+	if !config.CompanyRegistryGateEnabled() {
+		return ""
+	}
+	return alias + ".registry_status = '" + models.RegistryStatusVerified + "'"
+}
+
+// withRegistryGate は、gorm のクエリにゲートの条件を足す（無効なら何もしない）。
+func withRegistryGate(q *gorm.DB, alias string) *gorm.DB {
+	if cond := registryGateSQL(alias); cond != "" {
+		return q.Where(cond)
+	}
+	return q
+}
+
+// registryGateAndSQL は生の SQL の条件に続けて書く「 AND <alias の企業が照合済み>」。ゲートが無効なら空文字。
+func registryGateAndSQL(alias string) string {
+	if cond := registryGateSQL(alias); cond != "" {
+		return " AND " + cond
+	}
+	return ""
+}
+
+// registryGateScope は gorm の Scopes に渡す形のゲート（companies を直接引くクエリ向け）。
+func registryGateScope(alias string) func(*gorm.DB) *gorm.DB {
+	return func(q *gorm.DB) *gorm.DB { return withRegistryGate(q, alias) }
+}
+
+// registryGateExistsScope は gorm の Scopes に渡す形のゲート（企業 ID の列を持つクエリ向け）。
+func registryGateExistsScope(companyIDColumn string) func(*gorm.DB) *gorm.DB {
+	return func(q *gorm.DB) *gorm.DB {
+		if gate := registryGateExistsSQL(companyIDColumn); gate != "" {
+			return q.Where(gate)
+		}
+		return q
+	}
 }

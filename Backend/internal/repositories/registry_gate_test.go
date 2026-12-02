@@ -37,6 +37,37 @@ func TestRegistryGate_StudentFacingQueries(t *testing.T) {
 		{name: "お気に入り", want: exists, calls: 1, call: func(db *gorm.DB) {
 			_, _ = repositories.NewUserCompanyMatchRepository(db).FindFavoritedByUser(context.Background(), 1)
 		}},
+		// 以下は #2851 のレビュー（必須1〜3）で揃えた経路
+		{name: "企業検索（件数と本体）", want: "companies.registry_status = 'verified'", calls: 2, call: func(db *gorm.DB) {
+			_, _, _ = repositories.NewCompanySearchRepository(db).Search(context.Background(), repositories.CompanySearchFilter{Limit: 10})
+		}},
+		{name: "企業検索の職種の絞り込み（求人側の企業）", want: "c.registry_status = 'verified'", calls: 1, call: func(db *gorm.DB) {
+			_, _, _ = repositories.NewCompanySearchRepository(db).Search(context.Background(), repositories.CompanySearchFilter{JobCategoryID: 3, Limit: 10})
+		}},
+		{name: "企業検索の選択肢（業界・職種）", want: "companies.registry_status = 'verified'", calls: 2, call: func(db *gorm.DB) {
+			_, _, _ = repositories.NewCompanySearchRepository(db).SearchOptions(context.Background())
+		}},
+		{name: "企業の求人一覧", want: "c.registry_status = 'verified'", calls: 1, call: func(db *gorm.DB) {
+			_, _ = repositories.NewCompanyQueryRepository(db).GetJobPositionsByCompany(1)
+		}},
+		{name: "面接・履歴書の企業情報（ID）", want: "companies.registry_status = 'verified'", calls: 1, call: func(db *gorm.DB) {
+			_, _ = repositories.NewCompanyPublicRepository(db).FindByID(1)
+		}},
+		{name: "面接・履歴書の企業情報（名前）", want: "companies.registry_status = 'verified'", calls: 1, call: func(db *gorm.DB) {
+			_, _ = repositories.NewCompanyPublicRepository(db).FindByName("テスト社")
+		}},
+		{name: "企業名の候補", want: "companies.registry_status = 'verified'", calls: 1, call: func(db *gorm.DB) {
+			_, _ = repositories.NewCompanyPublicRepository(db).FindAllActiveNames("テ")
+		}},
+		{name: "面接・履歴書の企業情報（複数ID）", want: "companies.registry_status = 'verified'", calls: 1, call: func(db *gorm.DB) {
+			_, _ = repositories.NewCompanyPublicRepository(db).FindByIDs([]uint{1, 2})
+		}},
+		{name: "面接・履歴書の企業情報（法人番号）", want: "companies.registry_status = 'verified'", calls: 1, call: func(db *gorm.DB) {
+			_, _ = repositories.NewCompanyPublicRepository(db).FindByCorporateNumber("8000000000001")
+		}},
+		{name: "面接の職種", want: "rg.registry_status = 'verified'", calls: 1, call: func(db *gorm.DB) {
+			_, _ = repositories.NewCompanyPublicRepository(db).FindJobPositionByID(1)
+		}},
 	}
 	for _, gate := range []bool{true, false} {
 		for _, p := range paths {
