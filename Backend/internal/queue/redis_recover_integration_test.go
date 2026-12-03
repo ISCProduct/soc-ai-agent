@@ -44,7 +44,8 @@ func TestIntegration_RedisDownAtStartup_RecoversWithoutRestart(t *testing.T) {
 	if err := c.EnqueueEmailVerification(queue.EmailVerificationPayload{UserID: 1, Email: "a@example.invalid", Token: "t"}); err == nil {
 		t.Fatal("Redis 停止中の投入が成功した")
 	}
-	if !rl.Allow("k") || !rl.Allow("k") || rl.Allow("k") {
+	first, second, third := rl.Allow("k"), rl.Allow("k"), rl.Allow("k")
+	if !first || !second || third {
 		t.Fatal("不通中はメモリで上限 2 が効くべき")
 	}
 
@@ -77,7 +78,8 @@ func TestIntegration_RedisDownAtStartup_RecoversWithoutRestart(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	// 復旧後の制限は Redis で数える
-	if !rl.Allow("k") || !rl.Allow("k") || rl.Allow("k") {
+	first, second, third = rl.Allow("k"), rl.Allow("k"), rl.Allow("k")
+	if !first || !second || third {
 		t.Fatal("復旧後は Redis で上限 2 が効くべき")
 	}
 	if n, _ := rdb.Exists(context.Background(), "ratelimit:recover:k").Result(); n != 1 {
