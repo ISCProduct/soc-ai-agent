@@ -131,7 +131,8 @@ export function useInterviewSession({
   })
 
   useHandsFreeVad({
-    enabled: handsFreeMode,
+    handsFreeMode,
+    isRecording,
     status,
     streamRef: media.streamRef,
     isRecordingRef,
