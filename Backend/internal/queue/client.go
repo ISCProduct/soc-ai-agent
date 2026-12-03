@@ -1,6 +1,7 @@
 package queue
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,6 +30,7 @@ type Client struct {
 	client *asynq.Client
 	// inspector は TaskID で重複排除したジョブの状態確認・削除に使う（EnqueueInterviewReport 参照）。
 	inspector *asynq.Inspector
+	rdb       *redis.Client
 }
 
 // NewClient は Redis クライアントから asynq Client を生成する。redis が nil なら nil。
@@ -42,7 +44,7 @@ func NewClient(rdb *redis.Client) *Client {
 		DB:       rdb.Options().DB,
 		Username: rdb.Options().Username,
 	}
-	return &Client{client: asynq.NewClient(opt), inspector: asynq.NewInspector(opt)}
+	return &Client{client: asynq.NewClient(opt), inspector: asynq.NewInspector(opt), rdb: rdb}
 }
 
 // Close はクライアントを閉じる。
@@ -224,13 +226,70 @@ func (c *Client) EnqueueDiagnosisQuality(userID uint, sessionID string) error {
 // 要求は1件に束ねる。worker は実行時点の最新スコアを読むので、待機中の重複は捨てて安全。
 const matchingRecalcDelay = 10 * time.Second
 
-// MatchingRecalcTaskID は再マッチングジョブの ID。slot は 0=通常、1=実行中に来た要求の受け皿。
-func MatchingRecalcTaskID(userID, orgID uint, sessionID string, slot int) string {
-	id := fmt.Sprintf("matching-recalc-%d-%d-%s", userID, orgID, sessionID)
-	if slot > 0 {
-		id += "-next"
+const matchingRecalcPendingTTL = time.Hour
+
+// MatchingRecalcTaskID は再マッチングジョブの ID（ユーザー×組織×セッションで1件に束ねる）。
+func MatchingRecalcTaskID(userID, orgID uint, sessionID string) string {
+	return fmt.Sprintf("matching-recalc-%d-%d-%s", userID, orgID, sessionID)
+}
+
+func matchingRecalcPendingKey(userID, orgID uint, sessionID string) string {
+	return fmt.Sprintf("matching:recalc:pending:%d:%d:%s", userID, orgID, sessionID)
+}
+
+func (c *Client) markMatchingRecalcPending(userID, orgID uint, sessionID string) error {
+	if c == nil || c.rdb == nil {
+		return fmt.Errorf("queue client redis is not configured")
 	}
-	return id
+	return c.rdb.Set(context.Background(), matchingRecalcPendingKey(userID, orgID, sessionID), "1", matchingRecalcPendingTTL).Err()
+}
+
+// ConsumeMatchingRecalcPending は実行中に溜めた後続フラグを取り出す。あれば true。
+// scheduleMatchingRecalcAfterActive は実行中ジョブのハンドラ末尾から後続を投入する。
+// ハンドラが返る前は TaskID が active のままなので、この goroutine で完了遷移を待ってから入れる。
+func (c *Client) scheduleMatchingRecalcAfterActive(userID, orgID uint, sessionID string) {
+	if c == nil {
+		return
+	}
+	id := MatchingRecalcTaskID(userID, orgID, sessionID)
+	go func() {
+		for range 50 {
+			if c.inspector == nil {
+				return
+			}
+			info, err := c.inspector.GetTaskInfo(QueueDefault, id)
+			switch {
+			case errors.Is(err, asynq.ErrTaskNotFound):
+				if err := c.EnqueueMatchingRecalc(userID, orgID, sessionID); err != nil {
+					log.Printf("[queue] matching recalc follow-up enqueue failed user=%d session=%s: %v", userID, sessionID, err)
+				}
+				return
+			case err != nil:
+				log.Printf("[queue] matching recalc follow-up inspect failed id=%s: %v", id, err)
+				return
+			case info.State == asynq.TaskStateActive:
+				time.Sleep(100 * time.Millisecond)
+				continue
+			default:
+				if err := c.EnqueueMatchingRecalc(userID, orgID, sessionID); err != nil {
+					log.Printf("[queue] matching recalc follow-up enqueue failed user=%d session=%s: %v", userID, sessionID, err)
+				}
+				return
+			}
+		}
+		log.Printf("[queue] matching recalc follow-up timed out user=%d session=%s", userID, sessionID)
+	}()
+}
+
+func (c *Client) ConsumeMatchingRecalcPending(userID, orgID uint, sessionID string) (bool, error) {
+	if c == nil || c.rdb == nil {
+		return false, fmt.Errorf("queue client redis is not configured")
+	}
+	n, err := c.rdb.Del(context.Background(), matchingRecalcPendingKey(userID, orgID, sessionID)).Result()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
 }
 
 // EnqueueMatchingRecalc は面接レポート・履歴書レビュー後の再マッチングを永続化する（SOCAIAGENT-824）。
@@ -241,20 +300,20 @@ func MatchingRecalcTaskID(userID, orgID uint, sessionID string, slot int) string
 // 代わりに TaskID で束ね、衝突時に既存ジョブの状態で分岐する。
 //   - pending/scheduled/retry/aggregating: これから最新を読むので捨てる（成功扱い）
 //   - completed/archived: 終わったものを消して入れ直す
-//   - active: 既に読み終えている可能性があるので、別 ID（-next）で必ず後続を残す
+//   - active: 並走させず Redis に後続フラグだけ残し、終了後にワーカーが1件だけ再投入する
 func (c *Client) EnqueueMatchingRecalc(userID, orgID uint, sessionID string) error {
-	for slot := range 2 {
-		id := MatchingRecalcTaskID(userID, orgID, sessionID, slot)
-		done, err := c.enqueueMatchingRecalcSlot(userID, orgID, sessionID, id)
-		if err != nil || done {
-			return err
-		}
+	id := MatchingRecalcTaskID(userID, orgID, sessionID)
+	done, err := c.enqueueMatchingRecalcSlot(userID, orgID, sessionID, id)
+	if err != nil {
+		return err
 	}
-	// 通常枠も後続枠も実行中。極めて稀なので、呼び出し側のフォールバック（直接実行）に任せる。
-	return fmt.Errorf("matching recalc: all slots active user=%d session=%s", userID, sessionID)
+	if !done {
+		return fmt.Errorf("matching recalc: enqueue incomplete user=%d session=%s", userID, sessionID)
+	}
+	return nil
 }
 
-// enqueueMatchingRecalcSlot は1つの ID 枠へ投入する。done=false は「その枠が実行中なので次の枠へ」。
+// enqueueMatchingRecalcSlot は TaskID 枠へ投入する。done は「待機側で完了（成功扱いでよい）」。
 func (c *Client) enqueueMatchingRecalcSlot(userID, orgID uint, sessionID, id string) (done bool, err error) {
 	put := func() error {
 		return c.enqueue(TaskMatchingRecalc, QueueDefault,
@@ -275,7 +334,10 @@ func (c *Client) enqueueMatchingRecalcSlot(userID, orgID uint, sessionID, id str
 	case gerr != nil:
 		return false, gerr
 	case info.State == asynq.TaskStateActive:
-		return false, nil
+		if err := c.markMatchingRecalcPending(userID, orgID, sessionID); err != nil {
+			return false, err
+		}
+		return true, nil
 	case info.State == asynq.TaskStateArchived || info.State == asynq.TaskStateCompleted:
 		if derr := c.inspector.DeleteTask(QueueDefault, id); derr != nil && !errors.Is(derr, asynq.ErrTaskNotFound) {
 			return false, derr

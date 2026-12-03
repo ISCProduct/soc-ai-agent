@@ -55,7 +55,7 @@ func TestIntegration_EnqueueMatchingRecalc_StopAndRecover(t *testing.T) {
 	t.Cleanup(func() { _ = insp.Close() })
 	t.Cleanup(func() {
 		for _, id := range []string{sid, sid + "-after"} {
-			_ = insp.DeleteTask(queue.QueueDefault, queue.MatchingRecalcTaskID(user, 1, id, 0))
+			_ = insp.DeleteTask(queue.QueueDefault, queue.MatchingRecalcTaskID(user, 1, id))
 		}
 	})
 

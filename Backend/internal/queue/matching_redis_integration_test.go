@@ -2,6 +2,7 @@ package queue_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"sync/atomic"
 	"testing"
@@ -35,9 +36,8 @@ func TestIntegration_MatchingRecalc_CoalesceAndFollowUp(t *testing.T) {
 	user := uint(time.Now().Unix() % 1_000_000) // 他の実行と衝突しない対象
 	const sid = "it-chat"
 	t.Cleanup(func() {
-		for slot := range 2 {
-			_ = inspector.DeleteTask(queue.QueueDefault, queue.MatchingRecalcTaskID(user, 1, sid, slot))
-		}
+		_ = inspector.DeleteTask(queue.QueueDefault, queue.MatchingRecalcTaskID(user, 1, sid))
+		_ = rdb.Del(context.Background(), fmt.Sprintf("matching:recalc:pending:%d:%d:%s", user, 1, sid))
 	})
 
 	var calls atomic.Int32
@@ -50,7 +50,7 @@ func TestIntegration_MatchingRecalc_CoalesceAndFollowUp(t *testing.T) {
 			started <- struct{}{}
 			<-release
 			return nil
-		}))
+		}), client)
 	if err := srv.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestIntegration_MatchingRecalc_CoalesceAndFollowUp(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	info, err := inspector.GetTaskInfo(queue.QueueDefault, queue.MatchingRecalcTaskID(user, 1, sid, 0))
+	info, err := inspector.GetTaskInfo(queue.QueueDefault, queue.MatchingRecalcTaskID(user, 1, sid))
 	if err != nil || info.State != asynq.TaskStateScheduled {
 		t.Fatalf("待機（scheduled）で 1 件のはず: %v %+v", err, info)
 	}
@@ -79,9 +79,9 @@ func TestIntegration_MatchingRecalc_CoalesceAndFollowUp(t *testing.T) {
 			t.Fatalf("実行中の投入は成功するはず: %v", err)
 		}
 	}
-	next, err := inspector.GetTaskInfo(queue.QueueDefault, queue.MatchingRecalcTaskID(user, 1, sid, 1))
-	if err != nil || next.State != asynq.TaskStateScheduled {
-		t.Fatalf("後続（-next）が scheduled で残っているはず: %v %+v", err, next)
+	pendingKey := fmt.Sprintf("matching:recalc:pending:%d:%d:%s", user, 1, sid)
+	if n, err := rdb.Exists(context.Background(), pendingKey).Result(); err != nil || n != 1 {
+		t.Fatalf("後続 pending フラグが立っているはず: err=%v n=%d", err, n)
 	}
 	close(release)
 
@@ -100,7 +100,7 @@ func TestIntegration_MatchingRecalc_CoalesceAndFollowUp(t *testing.T) {
 	if err := client.EnqueueMatchingRecalc(user, 1, sid); err != nil {
 		t.Fatalf("完了済みと衝突して投入できない: %v", err)
 	}
-	if info, err := inspector.GetTaskInfo(queue.QueueDefault, queue.MatchingRecalcTaskID(user, 1, sid, 0)); err != nil || info.State != asynq.TaskStateScheduled {
+	if info, err := inspector.GetTaskInfo(queue.QueueDefault, queue.MatchingRecalcTaskID(user, 1, sid)); err != nil || info.State != asynq.TaskStateScheduled {
 		t.Fatalf("完了後の再投入が scheduled になっていない: %v %+v", err, info)
 	}
 }

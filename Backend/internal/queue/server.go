@@ -81,11 +81,12 @@ func (s *Server) RegisterHandlers(email EmailSender, interview InterviewReportGe
 }
 
 // RegisterMatchingHandler は再マッチングのハンドラを登録する。Start より前に呼ぶこと。
-func (s *Server) RegisterMatchingHandler(m MatchingRecalculator) {
+// qc は実行中に溜めた後続要求を終了後に再投入するために使う（並走させない）。
+func (s *Server) RegisterMatchingHandler(m MatchingRecalculator, qc *Client) {
 	if s == nil {
 		return
 	}
-	s.mux.HandleFunc(TaskMatchingRecalc, handleMatchingRecalc(m))
+	s.mux.HandleFunc(TaskMatchingRecalc, handleMatchingRecalc(m, qc))
 }
 
 // Start はブロッキングせずにワーカーを開始する。
@@ -182,7 +183,7 @@ func handleDiagnosisQuality(diagnosis DiagnosisQualityRunner) asynq.HandlerFunc 
 }
 
 // handleMatchingRecalc はエラーを返せば asynq がリトライし、使い切ると archived（DLQ）に残る。
-func handleMatchingRecalc(m MatchingRecalculator) asynq.HandlerFunc {
+func handleMatchingRecalc(m MatchingRecalculator, qc *Client) asynq.HandlerFunc {
 	return func(ctx context.Context, t *asynq.Task) error {
 		var p MatchingRecalcPayload
 		if err := json.Unmarshal(t.Payload(), &p); err != nil {
@@ -192,6 +193,19 @@ func handleMatchingRecalc(m MatchingRecalculator) asynq.HandlerFunc {
 		if m == nil {
 			return fmt.Errorf("matching recalculator is nil")
 		}
-		return m.RecalculateMatching(ctx, p.UserID, p.OrganizationID, p.SessionID)
+		if err := m.RecalculateMatching(ctx, p.UserID, p.OrganizationID, p.SessionID); err != nil {
+			return err
+		}
+		if qc == nil {
+			return nil
+		}
+		pending, err := qc.ConsumeMatchingRecalcPending(p.UserID, p.OrganizationID, p.SessionID)
+		if err != nil {
+			return err
+		}
+		if pending {
+			qc.scheduleMatchingRecalcAfterActive(p.UserID, p.OrganizationID, p.SessionID)
+		}
+		return nil
 	}
 }

@@ -26,7 +26,7 @@ compose の `backend` サービスは `redis` に依存し、既定で `REDIS_UR
 |--------|----------|------|
 | `email:*` | 5 | critical キュー |
 | `interview:report` | 3 | default キュー / セッション単位で重複排除（`asynq.TaskID`） |
-| `matching:recalculate` | 5 | default キュー / 面接レポート・履歴書レビュー後の再マッチング（SOCAIAGENT-824）。`asynq.TaskID` + `ProcessIn(10秒)` で同一 (user, org, session) の待機中を束ね、実行中に来た更新は `-next` ID の後続ジョブとして必ず残す（`asynq.Unique` は active 中もロックを保持し、実行中の更新を捨てて取りこぼすため不使用） |
+| `matching:recalculate` | 5 | default キュー / 面接レポート・履歴書レビュー後の再マッチング（SOCAIAGENT-824）。`asynq.TaskID` + `ProcessIn(10秒)` で同一 (user, org, session) の待機中を束ね、実行中に来た更新は Redis の pending フラグに溜め、終了後に1件だけ再投入する（並走で古いスコアが上書きするのを防ぐ。`asynq.Unique` は active 中もロックを保持し更新を捨てるため不使用） |
 
 失敗はログ `[queue] task failed`。asynq の archive（DLQ）に保持。
 

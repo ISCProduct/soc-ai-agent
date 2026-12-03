@@ -282,8 +282,9 @@ func main() {
 	}
 	var jobEnqueuer shared.JobEnqueuer
 	var queueServer *queue.Server
+	var qClient *queue.Client
 	if rdb != nil {
-		qClient := queue.NewClient(rdb)
+		qClient = queue.NewClient(rdb)
 		jobEnqueuer = &queue.EnqueuerAdapter{Client: qClient}
 	}
 
@@ -411,7 +412,7 @@ func main() {
 				ctx = usagectx.WithActor(ctx, userID, orgID)
 				ctx = costs.WithUserAIBudgetCheck(ctx, aiBudgetService, userID)
 				return matchingService.CalculateMatching(ctx, userID, sessionID)
-			}))
+			}), qClient)
 		if err := queueServer.Start(); err != nil {
 			log.Printf("[queue] failed to start worker: %v", err)
 		}

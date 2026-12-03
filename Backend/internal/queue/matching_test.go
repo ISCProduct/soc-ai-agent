@@ -88,7 +88,7 @@ func TestMatchingRecalcHandler(t *testing.T) {
 				return errors.New("unexpected session")
 			}
 			return nil
-		}))
+		}), client)
 	if err := srv.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestMatchingRecalcHandler(t *testing.T) {
 	}
 	insp := asynq.NewInspector(queue.RedisOptFromClient(rdb))
 	defer insp.Close()
-	if err := insp.RunTask(queue.QueueDefault, queue.MatchingRecalcTaskID(7, 3, "chat-1", 0)); err != nil {
+	if err := insp.RunTask(queue.QueueDefault, queue.MatchingRecalcTaskID(7, 3, "chat-1")); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(5 * time.Second)
@@ -161,7 +161,7 @@ func TestEnqueueMatchingRecalcWhileActiveKeepsFollowUp(t *testing.T) {
 				<-release
 			}
 			return nil
-		}))
+		}), client)
 	if err := srv.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +174,7 @@ func TestEnqueueMatchingRecalcWhileActiveKeepsFollowUp(t *testing.T) {
 	if err := client.EnqueueMatchingRecalc(7, 3, "chat-1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := inspector.RunTask(queue.QueueDefault, queue.MatchingRecalcTaskID(7, 3, "chat-1", 0)); err != nil {
+	if err := inspector.RunTask(queue.QueueDefault, queue.MatchingRecalcTaskID(7, 3, "chat-1")); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -183,19 +183,29 @@ func TestEnqueueMatchingRecalcWhileActiveKeepsFollowUp(t *testing.T) {
 		t.Fatal("ジョブが実行中にならない")
 	}
 
-	// 実行中に新しい更新が来た。
+	// 実行中に新しい更新が来た（並走ジョブは作らず pending フラグだけ）。
 	if err := client.EnqueueMatchingRecalc(7, 3, "chat-1"); err != nil {
 		t.Fatalf("実行中の投入は成功し後続を残すはず: %v", err)
 	}
 	if err := client.EnqueueMatchingRecalc(7, 3, "chat-1"); err != nil {
 		t.Fatalf("後続が待機中なら束ねて成功: %v", err)
 	}
-	info, err := inspector.GetTaskInfo(queue.QueueDefault, queue.MatchingRecalcTaskID(7, 3, "chat-1", 1))
-	if err != nil {
-		t.Fatalf("後続ジョブが残っていない（取りこぼし）: %v", err)
+	if n, err := rdb.Exists(context.Background(), "matching:recalc:pending:7:3:chat-1").Result(); err != nil || n != 1 {
+		t.Fatalf("pending フラグが立っていない: err=%v n=%d", err, n)
 	}
-	if info.State != asynq.TaskStateScheduled {
-		t.Fatalf("state=%v", info.State)
+	if scheduled, err := inspector.ListScheduledTasks(queue.QueueDefault); err != nil {
+		t.Fatal(err)
+	} else if len(scheduled) != 0 {
+		t.Fatalf("実行中に並走用の scheduled ジョブを作らない: %d 件", len(scheduled))
 	}
 	close(release)
+
+	// 後続は ProcessIn(10秒) で投入される。
+	deadline := time.Now().Add(15 * time.Second)
+	for calls.Load() < 2 && time.Now().Before(deadline) {
+		time.Sleep(100 * time.Millisecond)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("後続が1回だけ実行されるはず calls=%d", calls.Load())
+	}
 }
