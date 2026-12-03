@@ -88,7 +88,7 @@ func TestAdminCompanyController_Get_InvalidID(t *testing.T) {
 
 func TestAdminCompanyController_Get_NotFound(t *testing.T) {
 	repo := &mocks.CompanyRepositoryMock{}
-	repo.On("FindByID", uint(1)).Return(nil, errors.New("not found"))
+	repo.On("FindByID", uint(1)).Return(nil, gorm.ErrRecordNotFound) // 本物のリポジトリは gorm のエラーを返す（SOCAIAGENT-776）
 
 	req := httptest.NewRequest(http.MethodGet, "/api/admin/companies/1", nil)
 	rec := httptest.NewRecorder()
@@ -209,7 +209,7 @@ func TestAdminCompanyController_Verify_フラグ未指定は400(t *testing.T) {
 
 func TestAdminCompanyController_Publish_NotFound(t *testing.T) {
 	repo := &mocks.CompanyRepositoryMock{}
-	repo.On("FindByID", uint(1)).Return(nil, errors.New("not found"))
+	repo.On("FindByID", uint(1)).Return(nil, gorm.ErrRecordNotFound)
 
 	req := httptest.NewRequest(http.MethodPatch, "/api/admin/companies/1/publish", nil)
 	rec := httptest.NewRecorder()
