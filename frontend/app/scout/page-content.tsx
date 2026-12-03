@@ -14,7 +14,6 @@ import {
   DialogTitle,
   IconButton,
   Paper,
-  Skeleton,
   Stack,
   Typography,
 } from '@mui/material'
@@ -23,6 +22,7 @@ import { ArrowBack } from '@mui/icons-material'
 import { authService } from '@/lib/auth'
 import { BottomNavSpacer } from '@/components/common/BottomNavSpacer'
 import { EmptyState } from '@/components/common/EmptyState'
+import ScoutLoading from './loading'
 import {
   SCOUT_STATUS_LABEL,
   studentScoutService,
@@ -142,12 +142,8 @@ export default function PageContent() {
   }
 
   if (loading) {
-    return (
-      <Box sx={{ maxWidth: 800, mx: 'auto', p: { xs: 2, sm: 3 } }}>
-        <Skeleton variant="text" width={180} height={40} />
-        <Skeleton variant="rectangular" height={120} sx={{ mt: 2 }} />
-      </Box>
-    )
+    // ルートの loading.tsx と同じ形にし、読み込みの表示が途中で切り替わらないようにする（SOCAIAGENT-810）
+    return <ScoutLoading />
   }
 
   return (

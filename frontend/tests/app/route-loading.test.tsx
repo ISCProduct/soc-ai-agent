@@ -34,12 +34,19 @@ const STUDENT_ROUTES: [route: string, message: string][] = [
   ['resume', '履歴書レビューを読み込み中...'],
   ['correlation-diagram', '企業相関図を読み込み中...'],
   // #2084 で足したもの
-  ['applications', '選考管理を読み込み中...'],
-  ['schedule', '選考スケジュールを読み込み中...'],
-  ['chat-history', 'チャット履歴を読み込み中...'],
   ['es-rewrite', 'ESリライト・添削を読み込み中...'],
-  ['scout', 'スカウトを読み込み中...'],
   ['company', '企業情報を読み込み中...'],
+]
+
+/**
+ * 一覧の画面は、スピナーではなく、画面と同じ見出しと Skeleton を出す（SOCAIAGENT-810）。
+ * 以前はスピナーの後に画面の中の Skeleton へ切り替わり、読み込みの表示が2段階に見えた。
+ */
+const SKELETON_ROUTES: [route: string, message: string, title: string][] = [
+  ['applications', '選考管理を読み込み中...', '選考管理'],
+  ['schedule', '選考スケジュールを読み込み中...', '選考スケジュール'],
+  ['chat-history', 'チャット履歴を読み込み中...', 'チャット履歴'],
+  ['scout', 'スカウトを読み込み中...', '受け取ったスカウト'],
 ]
 
 async function loadingOf(route: string): Promise<ComponentType> {
@@ -54,6 +61,18 @@ describe('ルートごとの loading.tsx (#2084)', () => {
     render(<Loading />)
     expect(screen.getByText(message)).toBeInTheDocument()
     expect(screen.getByRole('progressbar')).toBeInTheDocument()
+  })
+
+  it.each(SKELETON_ROUTES)('学生画面の /%s は、スピナーではなく、画面と同じ見出しと Skeleton を出し、読み上げで「%s」を伝える', async (route, message, title) => {
+    expect(existsSync(join(APP, route, 'loading.tsx'))).toBe(true)
+    const Loading = await loadingOf(route)
+    const { container } = render(<Loading />)
+    // 読み込み中は1か所だけで伝える（中の Skeleton は読み上げない）
+    expect(screen.getAllByRole('status')).toHaveLength(1)
+    expect(screen.getByRole('status', { name: message })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: title })).toBeInTheDocument()
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+    expect(container.querySelector('.MuiSkeleton-root')).not.toBeNull()
   })
 
   it('管理画面の loading.tsx は、管理画面のレイアウトの中に出るので、学生画面のブランド名を出さない', () => {
