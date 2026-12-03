@@ -34,7 +34,7 @@ func (l *lookupStub) FindByName(name string) (*models.Company, error) {
 	}
 	return nil, errors.New("not found")
 }
-func (l *lookupStub) FindAllActiveNames(q string) ([]models.CompanyName, error) {
+func (l *lookupStub) FindAllActiveNames(q string, limit int) ([]models.CompanyName, error) {
 	return nil, nil
 }
 
