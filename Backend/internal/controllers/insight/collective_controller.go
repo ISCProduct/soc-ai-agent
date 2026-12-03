@@ -60,12 +60,7 @@ func (c *CollectiveInsightController) GetRecommendations(ctx echo.Context) error
 // GetTopPassRateCompanies GET /api/collective-insights/top-companies?limit=10
 // 全ユーザー通過率の高い企業ランキング
 func (c *CollectiveInsightController) GetTopPassRateCompanies(ctx echo.Context) error {
-	limit := 10
-	if l := ctx.QueryParam("limit"); l != "" {
-		if n, err := strconv.Atoi(l); err == nil && n > 0 {
-			limit = n
-		}
-	}
+	limit := httpapi.LimitQuery(ctx, "limit", 10)
 
 	companies, err := c.svc.GetTopPassRateCompanies(limit)
 	if err != nil {

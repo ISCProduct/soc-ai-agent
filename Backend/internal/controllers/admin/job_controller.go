@@ -59,12 +59,7 @@ func (c *AdminJobController) JobPositions(ctx echo.Context) error {
 			companyID = &value
 		}
 	}
-	limit := 50
-	if limitStr := strings.TrimSpace(ctx.QueryParam("limit")); limitStr != "" {
-		if v, err := strconv.Atoi(limitStr); err == nil {
-			limit = v
-		}
-	}
+	limit := httpapi.LimitQuery(ctx, "limit", 50)
 	// 求人カタログは共有のため school_id は「承認済み企業の求人だけ見る」任意の絞り込み(閲覧制限ではない)。
 	var jobSchoolID *uint
 	if raw := strings.TrimSpace(ctx.QueryParam("school_id")); raw != "" {
@@ -169,12 +164,7 @@ func (c *AdminJobController) GraduateEmployments(ctx echo.Context) error {
 			companyID = &value
 		}
 	}
-	limit := 50
-	if limitStr := strings.TrimSpace(ctx.QueryParam("limit")); limitStr != "" {
-		if v, err := strconv.Atoi(limitStr); err == nil {
-			limit = v
-		}
-	}
+	limit := httpapi.LimitQuery(ctx, "limit", 50)
 	schoolID, err := httpapi.AdminSchoolFilter(ctx)
 	if err != nil {
 		return err

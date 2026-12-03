@@ -38,5 +38,9 @@ def test_jobs_persona_brief_all_survive(chroma):
 
 def test_doc_ids_without_context_type_unchanged():
     # context_type なしの書き込み（企業調査・面接ヒントなど）は今までと同じID
-    assert vs._doc_ids("A::指定なし", 1) == vs._doc_ids("A::指定なし", 1, None)
-    assert vs._doc_ids("A::指定なし", 1) != vs._doc_ids("A::指定なし", 1, "jobs")
+    assert vs._doc_ids("A::指定なし", 1) == vs._doc_ids("A::指定なし", 1, context_type=None)
+    assert vs._doc_ids("A::指定なし", 1) != vs._doc_ids("A::指定なし", 1, context_type="jobs")
+    # 用途（doc_type。SOCAIAGENT-659）と種類（context_type）のどちらが違っても別の ID になる
+    assert vs._doc_ids("A::指定なし", 1, "company_research", "jobs") != vs._doc_ids(
+        "A::指定なし", 1, "es_review", "jobs"
+    )

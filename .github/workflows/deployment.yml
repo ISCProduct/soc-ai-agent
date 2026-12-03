@@ -14,6 +14,9 @@ jobs:
   deploy-staging:
     if: github.ref_name == 'develop'
     name: Deploy to staging
+    permissions:
+      contents: read
+      actions: read
     concurrency:
       group: deploy-staging
       cancel-in-progress: false
@@ -144,6 +147,7 @@ jobs:
     name: Deploy to production
     permissions:
       contents: read
+      actions: read
       pull-requests: read
     concurrency:
       group: deploy-production
@@ -366,8 +370,8 @@ jobs:
   # プロモーションPRの本文には issue 番号が書かれないため。
   # 結果、本番反映済みの issue が開いたまま溜まる（2026-09-10 時点で16件）。
   #
-  # squash マージのコミット題名に残る元PR番号 `(#1234)` を辿り、
-  # そのPR本文の close キーワードから issue を解決して閉じる。
+  # マージコミットの題名 `Merge pull request #1234 from ...` と、squash の
+  # 題名末尾 `(#1234)` から元PR番号を辿り、そのPR本文の close キーワードから issue を解決して閉じる。
   close-deployed-issues:
     needs: deploy-production
     if: github.ref_name == 'main' && needs.deploy-production.result == 'success'
@@ -395,28 +399,39 @@ jobs:
           import json, os, subprocess, sys
 
           sys.path.insert(0, ".github/scripts")
-          from resolve_deployed_issues import extract_pr_numbers, resolve_issues
+          from resolve_deployed_issues import deployed_commit_subjects, extract_pr_numbers, filter_promotion, resolve_issues
 
           REPO = os.environ["GH_REPO"]
 
+          gh_failures = 0
+
           def gh(args):
+              # 失敗を握りつぶさない。呼び出し側の結果は空文字になるが、
+              # 失敗は数えて最後にジョブを赤にする(閉じ漏れに気づけるように)。
+              global gh_failures
               r = subprocess.run(["gh", *args, "--repo", REPO],
                                  capture_output=True, text=True)
-              return r.stdout if r.returncode == 0 else ""
+              if r.returncode != 0:
+                  gh_failures += 1
+                  print(f"::error::gh {' '.join(args[:2])} に失敗: {r.stderr.strip()[:200]}",
+                        file=sys.stderr)
+                  return ""
+              return r.stdout
 
-          # 直近のリリースマージ（HEAD）に含まれるコミット題名を集める。
-          # 1つ前のmainのコミットとの差分を取る。
-          subjects = subprocess.run(
-              ["git", "log", "--format=%s", "HEAD~1..HEAD", "--no-merges"],
-              capture_output=True, text=True).stdout.splitlines()
-          if not subjects:
-              # マージコミット自体しか無い場合は、マージした側の履歴を辿る
-              subjects = subprocess.run(
-                  ["git", "log", "--format=%s", "HEAD^1..HEAD^2"],
-                  capture_output=True, text=True).stdout.splitlines()
+          # 直近のデプロイ範囲(HEAD~1..HEAD)のコミット題名。マージコミットも含める。
+          subjects = deployed_commit_subjects()
 
-          prs = extract_pr_numbers(subjects)
-          print(f"コミット {len(subjects)} 件から 元PR {len(prs)} 件を検出")
+          detected = extract_pr_numbers(subjects)
+          print(f"コミット {len(subjects)} 件から 元PR {len(detected)} 件を検出")
+          if not detected:
+              print("::warning::元PRを1件も検出できませんでした(コミット題名の形式を確認)")
+
+          # 昇格PR(head が develop/release/main)は個別PRではないので外す。
+          # head が取れなかったPRは、外さず残す(本文側の解決に任せる)。
+          heads = {n: gh(["pr", "view", str(n), "--json", "headRefName", "-q", ".headRefName"]).strip()
+                   for n in detected}
+          prs = filter_promotion(heads)
+          print(f"昇格PRを除いた 元PR {len(prs)} 件")
 
           def body_of(pr):
               return gh(["pr", "view", str(pr), "--json", "body", "-q", ".body"])
@@ -432,7 +447,7 @@ jobs:
 
           if not issues:
               print("閉じる対象の issue はありません。")
-              sys.exit(0)
+              sys.exit(1 if gh_failures else 0)
 
           closed, skipped, failed = 0, 0, 0
           for issue in sorted(issues):
@@ -454,6 +469,8 @@ jobs:
                   failed += 1
 
           print(f"クローズ {closed} 件 / スキップ {skipped} 件 / 失敗 {failed} 件")
+          if failed or gh_failures:
+              sys.exit(1)
           PYEOF
 
   # PRイベント時の一時的な失敗や、プロモーションPRの課題キー解決漏れがあっても、

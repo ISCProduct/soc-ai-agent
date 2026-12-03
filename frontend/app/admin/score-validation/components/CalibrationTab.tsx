@@ -20,23 +20,29 @@ import {
 } from '@mui/material'
 import PlayArrowIcon from '@mui/icons-material/PlayArrow'
 import { formatRate } from '@/lib/admin/score-validation'
+import { ErrorState } from '@/components/common/ErrorState'
 import type { CalibrationWeightRow } from '../types'
 
 export function CalibrationTab({ headers }: { headers: Record<string, string> }) {
   const [history, setHistory] = useState<CalibrationWeightRow[]>([])
-  const [loading, setLoading] = useState(false)
+  // 最初の描画から、取得が終わるまでは空の表示を出さない
+  const [loading, setLoading] = useState(true)
+  const [historyFailed, setHistoryFailed] = useState(false)
   const [running, setRunning] = useState(false)
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
 
+  // 履歴の取得に失敗したときは、「実行履歴がありません」ではなくエラーと再読み込みを出す（SOCAIAGENT-816）。
+  // 実行の失敗（error）とは分けて持つ
   const fetchHistory = useCallback(() => {
     setLoading(true)
+    setHistoryFailed(false)
     fetch('/api/admin/score-validation/calibration/history', { headers })
       .then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json() })
       .then(d => setHistory(d.history ?? []))
-      .catch(() => setError('キャリブレーション履歴の取得に失敗しました'))
+      .catch(() => setHistoryFailed(true))
       .finally(() => setLoading(false))
-  }, [])
+  }, [headers])
 
   useEffect(() => { fetchHistory() }, [fetchHistory])
 
@@ -90,6 +96,12 @@ export function CalibrationTab({ headers }: { headers: Record<string, string> })
 
       {loading ? (
         <Box textAlign="center" py={6}><CircularProgress /></Box>
+      ) : historyFailed ? (
+        <ErrorState
+          title="キャリブレーション履歴の取得に失敗しました"
+          description="時間をおいて、再読み込みしてください。"
+          onRetry={fetchHistory}
+        />
       ) : versions.length === 0 ? (
         <Paper elevation={0} variant="outlined" sx={{ py: 4, textAlign: 'center', color: 'text.secondary' }}>
           実行履歴がありません

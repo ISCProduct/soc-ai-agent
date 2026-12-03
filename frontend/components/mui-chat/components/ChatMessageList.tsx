@@ -47,6 +47,114 @@ type ChatMessageListProps = {
   onQuickSelect: (option: string) => void
 }
 
+/**
+ * 1件の発言。入力欄に1文字打つたびに親（MuiChat）が描き直されるので、
+ * 発言そのもの（message）が変わらない限り描き直さない（SOCAIAGENT-550）。
+ * 発言は追加されるだけで、既存の Message は作り直さない（useMuiChat は [...prev, 新しい発言] で足す）。
+ */
+const ChatMessageItem = React.memo(function ChatMessageItem({ message }: { message: Message }) {
+  // 目印は utils の VALIDATION_FEEDBACK_MARKERS に寄せる。
+  // ここだけ別の文字列を見ていると、文言を変えたときに
+  // 片方の判定だけ外れて表示が崩れる。
+  const isTerminationMessage =
+    message.role === 'assistant' && isValidationTerminationMessage(message.content)
+
+  const isValidationError =
+    message.role === 'assistant' &&
+    !isTerminationMessage &&
+    isValidationFeedbackMessage(message.content)
+
+  const choices =
+    message.role === 'assistant' ? extractChoices(message.content) : []
+  const displayContent =
+    choices.length > 0 ? stripChoiceLines(message.content) : message.content
+  const speakerLabel = messageAccessibleLabel(message.role, message.timestamp)
+
+  return (
+    <Box
+      // 1件ずつを名前付きの区切りにする。発言者と時刻が無いと、
+      // 読み上げでは誰の発言か分からないまま本文だけが並ぶ。
+      component="article"
+      aria-label={speakerLabel}
+      sx={{
+        display: 'flex',
+        mb: { xs: 2, md: 2.5 },
+        justifyContent: message.role === 'user' ? 'flex-end' : 'flex-start',
+      }}
+    >
+      <Paper
+        elevation={0}
+        className={styles.messageBubble}
+        sx={{
+          // 聞き取りの記録として読ませる。
+          //
+          // 以前は左右に吹き出しを並べ、ロボットと人のアイコンを向かい合わせていた。
+          // これは「AIとの雑談」の見た目で、15問の聞き取りという中身と合わない。
+          //
+          // 質問は枠で囲わず左の罫だけを引いて本文として読ませ、
+          // 回答は右寄せで塗り、発言した側に向いた角を落として向きを示す。
+          // 位置と形で区別するので、色が読めなくても誰の発言か分かる（§19）。
+          backgroundColor:
+            message.role === 'user'
+              ? CHAT_ACCENT
+              : isTerminationMessage
+                ? '#FDF1EA'
+                : isValidationError
+                  ? '#FDF6E7'
+                  : 'transparent',
+          color: message.role === 'user' ? '#fff' : '#1a1a1a',
+          border: 'none',
+          borderLeft:
+            message.role === 'assistant'
+              ? `3px solid ${
+                  isTerminationMessage
+                    ? CHAT_STOP_EDGE
+                    : isValidationError
+                      ? CHAT_WARN_EDGE
+                      : CHAT_ACCENT
+                }`
+              : 'none',
+          borderRadius:
+            message.role === 'user' ? '12px 12px 2px 12px' : '0 10px 10px 0',
+          // 囲いが無いぶん行長が伸びすぎないよう上限を付ける。
+          maxWidth: message.role === 'assistant' ? '46rem' : undefined,
+        }}
+      >
+        {/*
+          発言者を文字としても置く。ライブリージョンは追加された部分の
+          文字列を読み上げるため、発言者が aria-label にしか無いと、
+          名前を読む実装では本文が落ち、本文を読む実装では誰の発言かが落ちる。
+          画面には出さないので、見た目は変わらない。
+        */}
+        <Box component="span" sx={visuallyHidden}>
+          {speakerLabel}
+        </Box>
+        {(isTerminationMessage || isValidationError) && (
+          <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mb: 0.5 }}>
+            {isTerminationMessage ? (
+              <ErrorOutline sx={{ fontSize: 16, color: CHAT_STOP_TEXT }} />
+            ) : (
+              <WarningAmber sx={{ fontSize: 16, color: CHAT_WARN_TEXT }} />
+            )}
+            <Typography
+              variant="caption"
+              sx={{ fontWeight: 700, color: isTerminationMessage ? CHAT_STOP_TEXT : CHAT_WARN_TEXT }}
+            >
+              {isTerminationMessage ? 'チャット終了' : '注意'}
+            </Typography>
+          </Stack>
+        )}
+        <Typography
+          variant="body1"
+          sx={{ whiteSpace: 'pre-line', lineHeight: 1.65, fontSize: { xs: '0.9375rem', md: '1rem' } }}
+        >
+          {displayContent}
+        </Typography>
+      </Paper>
+    </Box>
+  )
+})
+
 /** メッセージ一覧・履歴エラー・クイック選択・ローディング表示 */
 export function ChatMessageList({
   messages,
@@ -166,109 +274,9 @@ export function ChatMessageList({
         </>
       )}
 
-      {messages.map((message) => {
-        // 目印は utils の VALIDATION_FEEDBACK_MARKERS に寄せる。
-        // ここだけ別の文字列を見ていると、文言を変えたときに
-        // 片方の判定だけ外れて表示が崩れる。
-        const isTerminationMessage =
-          message.role === 'assistant' && isValidationTerminationMessage(message.content)
-
-        const isValidationError =
-          message.role === 'assistant' &&
-          !isTerminationMessage &&
-          isValidationFeedbackMessage(message.content)
-
-        const choices =
-          message.role === 'assistant' ? extractChoices(message.content) : []
-        const displayContent =
-          choices.length > 0 ? stripChoiceLines(message.content) : message.content
-        const speakerLabel = messageAccessibleLabel(message.role, message.timestamp)
-
-        return (
-          <Box
-            key={message.id}
-            // 1件ずつを名前付きの区切りにする。発言者と時刻が無いと、
-            // 読み上げでは誰の発言か分からないまま本文だけが並ぶ。
-            component="article"
-            aria-label={speakerLabel}
-            sx={{
-              display: 'flex',
-              mb: { xs: 2, md: 2.5 },
-              justifyContent: message.role === 'user' ? 'flex-end' : 'flex-start',
-            }}
-          >
-            <Paper
-              elevation={0}
-              className={styles.messageBubble}
-              sx={{
-                // 聞き取りの記録として読ませる。
-                //
-                // 以前は左右に吹き出しを並べ、ロボットと人のアイコンを向かい合わせていた。
-                // これは「AIとの雑談」の見た目で、15問の聞き取りという中身と合わない。
-                //
-                // 質問は枠で囲わず左の罫だけを引いて本文として読ませ、
-                // 回答は右寄せで塗り、発言した側に向いた角を落として向きを示す。
-                // 位置と形で区別するので、色が読めなくても誰の発言か分かる（§19）。
-                backgroundColor:
-                  message.role === 'user'
-                    ? CHAT_ACCENT
-                    : isTerminationMessage
-                      ? '#FDF1EA'
-                      : isValidationError
-                        ? '#FDF6E7'
-                        : 'transparent',
-                color: message.role === 'user' ? '#fff' : '#1a1a1a',
-                border: 'none',
-                borderLeft:
-                  message.role === 'assistant'
-                    ? `3px solid ${
-                        isTerminationMessage
-                          ? CHAT_STOP_EDGE
-                          : isValidationError
-                            ? CHAT_WARN_EDGE
-                            : CHAT_ACCENT
-                      }`
-                    : 'none',
-                borderRadius:
-                  message.role === 'user' ? '12px 12px 2px 12px' : '0 10px 10px 0',
-                // 囲いが無いぶん行長が伸びすぎないよう上限を付ける。
-                maxWidth: message.role === 'assistant' ? '46rem' : undefined,
-              }}
-            >
-              {/*
-                発言者を文字としても置く。ライブリージョンは追加された部分の
-                文字列を読み上げるため、発言者が aria-label にしか無いと、
-                名前を読む実装では本文が落ち、本文を読む実装では誰の発言かが落ちる。
-                画面には出さないので、見た目は変わらない。
-              */}
-              <Box component="span" sx={visuallyHidden}>
-                {speakerLabel}
-              </Box>
-              {(isTerminationMessage || isValidationError) && (
-                <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mb: 0.5 }}>
-                  {isTerminationMessage ? (
-                    <ErrorOutline sx={{ fontSize: 16, color: CHAT_STOP_TEXT }} />
-                  ) : (
-                    <WarningAmber sx={{ fontSize: 16, color: CHAT_WARN_TEXT }} />
-                  )}
-                  <Typography
-                    variant="caption"
-                    sx={{ fontWeight: 700, color: isTerminationMessage ? CHAT_STOP_TEXT : CHAT_WARN_TEXT }}
-                  >
-                    {isTerminationMessage ? 'チャット終了' : '注意'}
-                  </Typography>
-                </Stack>
-              )}
-              <Typography
-                variant="body1"
-                sx={{ whiteSpace: 'pre-line', lineHeight: 1.65, fontSize: { xs: '0.9375rem', md: '1rem' } }}
-              >
-                {displayContent}
-              </Typography>
-            </Paper>
-          </Box>
-        )
-      })}
+      {messages.map((message) => (
+        <ChatMessageItem key={message.id} message={message} />
+      ))}
 
       {isLoading && (
         <Box sx={{ display: 'flex', mb: 2, justifyContent: 'flex-start' }} role="status" aria-label="エージェントが入力中です">
