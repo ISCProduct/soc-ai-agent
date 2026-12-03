@@ -134,7 +134,9 @@ async function readCostJson(res: Response): Promise<Record<string, unknown>> {
 
 function costErrorMessage(data: Record<string, unknown>): string {
   const err = data.error ?? data.message
-  return typeof err === 'string' && err ? err : ''
+  if (typeof err !== 'string' || !err) return ''
+  // 空白だけの文言は、そのまま出すと文字の無い帯になる。失敗には変わりないので、決まった文言にする（SOCAIAGENT-812）
+  return err.trim() || 'コストの取得に失敗しました'
 }
 
 function Spinner({ className }: { className?: string }) {
@@ -170,6 +172,25 @@ function KpiCard({
   )
 }
 
+/**
+ * 表が0件のときの1行。読み込み中は「読み込み中」、読み込み終わって0件のときだけ「データなし」を出す。
+ * 以前は読み込み中も「データなし」で、空なのか読み込み中なのか見分けられなかった（SOCAIAGENT-811）。
+ */
+function EmptyRow({ colSpan, pending }: { colSpan: number; pending: boolean }) {
+  return (
+    <TableRow>
+      <TableCell colSpan={colSpan} className="text-center text-muted-foreground py-6">
+        {pending ? '読み込み中' : 'データなし'}
+      </TableCell>
+    </TableRow>
+  )
+}
+
+/** 表ではない欄（内訳・グラフ）の0件のときの文。EmptyRow と同じ使い分け。 */
+function EmptyText({ pending, className = 'py-6' }: { pending: boolean; className?: string }) {
+  return <p className={cn('text-center text-muted-foreground', className)}>{pending ? '読み込み中' : 'データなし'}</p>
+}
+
 const CostBarChart = dynamic(() => import('./cost-bar-chart'), {
   ssr: false,
   loading: () => (
@@ -188,6 +209,8 @@ export default function PageContent() {
   const [breakdownAxis, setBreakdownAxis] = useState<BreakdownAxis>('feature')
   const [breakdown, setBreakdown] = useState<BreakdownRow[]>([])
   const [loading, setLoading] = useState(false)
+  // 一度でも取得を終えたか（成功・失敗とも）。終える前の0件は「データなし」ではなく「読み込み中」にする
+  const [loadedOnce, setLoadedOnce] = useState(false)
   const [error, setError] = useState('')
 
   useEffect(() => {
@@ -235,6 +258,7 @@ export default function PageContent() {
       setError(e instanceof Error ? e.message : '取得に失敗しました')
     } finally {
       setLoading(false)
+      setLoadedOnce(true)
     }
   }, [adminEmail, dailyDays, breakdownAxis])
 
@@ -249,6 +273,16 @@ export default function PageContent() {
   const totalDailyCost = daily.reduce((s, r) => s + r.total_cost_usd, 0)
   const maxDailyModel = summary?.model_breakdown?.[0]?.total_cost_usd ?? 0.0001
   const realtimeDailyCost = realtimeDaily.reduce((s, r) => s + r.total_cost_usd, 0)
+  const realtimeUsers = summary?.realtime?.user_breakdown ?? []
+  // 0件の欄に「読み込み中」を出すか。取得を一度も終えていないか、取り直している間
+  const pending = !loadedOnce || loading
+  /** グラフ。0件で読み込み中なら、グラフの部品（0件だと「データなし」を出す）の代わりに「読み込み中」を出す */
+  const chart = (data: Record<string, unknown>[], labelKey: string) =>
+    pending && data.length === 0 ? (
+      <EmptyText pending className="text-sm py-8" />
+    ) : (
+      <CostBarChart data={data} valueKey="total_cost_usd" labelKey={labelKey} />
+    )
 
   return (
     <div className="max-w-[1100px] mx-auto w-full p-4 sm:p-6 md:p-8">
@@ -368,7 +402,7 @@ export default function PageContent() {
           </div>
         </CardHeader>
         <CardContent>
-          <CostBarChart data={daily} valueKey="total_cost_usd" labelKey="date" />
+          {chart(daily, 'date')}
           <div className="mt-4 max-h-[300px] overflow-y-auto rounded-md border">
             <Table>
               <TableHeader className="sticky top-0 bg-muted/80 backdrop-blur">
@@ -388,13 +422,7 @@ export default function PageContent() {
                     <TableCell className="text-right">{formatNumber(row.call_count)}</TableCell>
                   </TableRow>
                 ))}
-                {daily.length === 0 && (
-                  <TableRow>
-                    <TableCell colSpan={4} className="text-center text-muted-foreground py-6">
-                      データなし
-                    </TableCell>
-                  </TableRow>
-                )}
+                {daily.length === 0 && <EmptyRow colSpan={4} pending={pending} />}
               </TableBody>
             </Table>
           </div>
@@ -407,7 +435,7 @@ export default function PageContent() {
           <CardTitle className="text-base">月次コスト推移（過去12ヶ月）</CardTitle>
         </CardHeader>
         <CardContent>
-          <CostBarChart data={monthly} valueKey="total_cost_usd" labelKey="month" />
+          {chart(monthly, 'month')}
           <div className="mt-4 overflow-y-auto rounded-md border">
             <Table>
               <TableHeader>
@@ -427,13 +455,7 @@ export default function PageContent() {
                     <TableCell className="text-right">{formatNumber(row.call_count)}</TableCell>
                   </TableRow>
                 ))}
-                {monthly.length === 0 && (
-                  <TableRow>
-                    <TableCell colSpan={4} className="text-center text-muted-foreground py-6">
-                      データなし
-                    </TableCell>
-                  </TableRow>
-                )}
+                {monthly.length === 0 && <EmptyRow colSpan={4} pending={pending} />}
               </TableBody>
             </Table>
           </div>
@@ -457,7 +479,7 @@ export default function PageContent() {
           </p>
         </CardHeader>
         <CardContent>
-          <CostBarChart data={realtimeDaily} valueKey="total_cost_usd" labelKey="date" />
+          {chart(realtimeDaily, 'date')}
           <div className="mt-4 max-h-[280px] overflow-y-auto rounded-md border">
             <Table>
               <TableHeader className="sticky top-0 bg-muted/80 backdrop-blur">
@@ -487,6 +509,7 @@ export default function PageContent() {
                     <TableCell className="text-right">{formatNumber(row.total_output_text_tokens ?? 0)}</TableCell>
                   </TableRow>
                 ))}
+                {realtimeDaily.length === 0 && <EmptyRow colSpan={9} pending={pending} />}
               </TableBody>
             </Table>
           </div>
@@ -514,7 +537,7 @@ export default function PageContent() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {(summary?.realtime?.user_breakdown ?? []).map((row) => (
+                {realtimeUsers.map((row) => (
                   <TableRow key={row.user_id}>
                     <TableCell>{row.user_id}</TableCell>
                     <TableCell className="text-right">${row.total_cost_usd.toFixed(4)}</TableCell>
@@ -526,6 +549,7 @@ export default function PageContent() {
                     <TableCell className="text-right">{formatNumber(row.total_output_text_tokens ?? 0)}</TableCell>
                   </TableRow>
                 ))}
+                {realtimeUsers.length === 0 && <EmptyRow colSpan={8} pending={pending} />}
               </TableBody>
             </Table>
           </div>
@@ -558,7 +582,7 @@ export default function PageContent() {
         </CardHeader>
         <CardContent>
           {breakdown.length === 0 ? (
-            <p className="text-center text-muted-foreground py-6">データなし</p>
+            <EmptyText pending={pending} />
           ) : (
             <div className="overflow-x-auto">
               <Table>
@@ -605,7 +629,7 @@ export default function PageContent() {
         </CardHeader>
         <CardContent>
           {(summary?.model_breakdown ?? []).length === 0 ? (
-            <p className="text-center text-muted-foreground py-6">データなし</p>
+            <EmptyText pending={pending} />
           ) : (
             <div className="flex flex-col gap-3">
               {(summary?.model_breakdown ?? []).map((row) => (
