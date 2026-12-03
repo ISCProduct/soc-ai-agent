@@ -40,7 +40,7 @@ func (s *matchingCompanyRepo) GetWeightProfilesByCompanyIDs([]uint) (map[uint]*m
 	return s.profiles, nil
 }
 func (s *matchingCompanyRepo) FindAllActive(int, int) ([]models.Company, error) { return nil, nil }
-func (s *matchingCompanyRepo) FindAllActiveNames(string) ([]models.CompanyName, error) {
+func (s *matchingCompanyRepo) FindAllActiveNames(string, int) ([]models.CompanyName, error) {
 	return nil, nil
 }
 func (s *matchingCompanyRepo) ListActiveFiltered(int, int, string, string, string, string, string, *uint) ([]models.Company, int64, error) {
