@@ -185,7 +185,11 @@ func (c *AdminDashboardController) userAvgScores(ctx context.Context, userIDs []
 // ListUsers handles GET /api/admin/dashboard/users
 func (c *AdminDashboardController) ListUsers(ctx echo.Context) error {
 	limit := httpapi.LimitQuery(ctx, "limit", 25)
-	offset := (httpapi.IntQuery(ctx, "page", 1) - 1) * limit
+	page, err := httpapi.PageQuery(ctx, "page", 1)
+	if err != nil {
+		return err
+	}
+	offset := (page - 1) * limit
 	query := ctx.QueryParam("query")
 	sort := ctx.QueryParam("sort") // avg_score_asc | avg_score_desc | session_count_desc | registered_desc
 	schoolID, err := httpapi.AdminSchoolFilter(ctx)
