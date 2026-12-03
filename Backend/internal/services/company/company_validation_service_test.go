@@ -14,8 +14,11 @@ import (
 )
 
 type fakeCompanyLookup struct {
-	exact   map[string]*models.Company
-	partial []models.CompanyName
+	exact        map[string]*models.Company
+	partial      []models.CompanyName
+	lastQuery    string
+	lastLimit    int
+	findAllCalls int
 }
 
 func (f *fakeCompanyLookup) FindByName(name string) (*models.Company, error) {
@@ -25,7 +28,10 @@ func (f *fakeCompanyLookup) FindByName(name string) (*models.Company, error) {
 	return nil, errors.New("not found")
 }
 
-func (f *fakeCompanyLookup) FindAllActiveNames(q string) ([]models.CompanyName, error) {
+func (f *fakeCompanyLookup) FindAllActiveNames(q string, limit int) ([]models.CompanyName, error) {
+	f.lastQuery = q
+	f.lastLimit = limit
+	f.findAllCalls++
 	qKey := normalizeCompanyKey(q)
 	var out []models.CompanyName
 	for _, n := range f.partial {
@@ -105,6 +111,9 @@ func TestCompanyValidationService_PartialSingleDBHit(t *testing.T) {
 	if !result.Exists || result.Source != "db" || result.CanonicalName != "株式会社ユニーク" {
 		t.Fatalf("unexpected result: %+v", result)
 	}
+	if repo.lastLimit != companyNameValidateLimit {
+		t.Fatalf("FindAllActiveNames limit = %d, want %d", repo.lastLimit, companyNameValidateLimit)
+	}
 }
 
 func TestCompanyValidationService_RejectsEmpty(t *testing.T) {
@@ -174,6 +183,7 @@ func TestCompanyValidationService_SearchCandidatesBudgetExceeded(t *testing.T) {
 }
 
 func TestCompanyValidationService_SearchCandidatesSkipsWebWhenDBHits(t *testing.T) {
+	repo := &fakeCompanyLookup{partial: []models.CompanyName{{ID: 1, Name: "登録済み株式会社"}}}
 	hits := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits++
@@ -182,7 +192,7 @@ func TestCompanyValidationService_SearchCandidatesSkipsWebWhenDBHits(t *testing.
 	t.Cleanup(srv.Close)
 
 	svc := NewCompanyValidationService(
-		&fakeCompanyLookup{partial: []models.CompanyName{{ID: 1, Name: "登録済み株式会社"}}},
+		repo,
 		openai.NewWithBaseURL(srv.URL, "gpt-4o-mini"),
 	)
 	out, err := svc.SearchCandidates(context.Background(), "登録済み", true)
@@ -194,6 +204,9 @@ func TestCompanyValidationService_SearchCandidatesSkipsWebWhenDBHits(t *testing.
 	}
 	if hits != 0 {
 		t.Fatalf("DBに当たっているのに web_search を %d 回呼んだ", hits)
+	}
+	if repo.lastLimit != companyNameSuggestLimit {
+		t.Fatalf("FindAllActiveNames limit = %d, want %d", repo.lastLimit, companyNameSuggestLimit)
 	}
 }
 
