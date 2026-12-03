@@ -985,8 +985,7 @@ paths:
       tags: [auth]
       summary: OAuth 完了時の短命コードを認証情報と交換する
       description: |
-        OAUTH_CODE_EXCHANGE=true のとき、OAuth コールバックはトークンを URL に載せず
-        `/auth/callback?code=...` へ戻す。FE の Route Handler がこの API をサーバー間で呼び、
+        OAuth コールバックはトークンを URL に載せず `/auth/callback?code=...` へ戻す。FE の Route Handler がこの API をサーバー間で呼び、
         結果を httpOnly Cookie にする。コードは60秒・1回限り。verifier はログインを始めた
         ブラウザだけが持つ値で、開始時の `bind`（base64url の SHA-256）と合わなければ拒否する。
       security: []
@@ -1001,7 +1000,7 @@ paths:
                 code: { type: string }
                 verifier: { type: string }
       responses:
-        "200": { description: 認証情報（OAuth コールバックで従来 user= に載せていた内容） }
+        "200": { description: 認証情報（AuthResponse） }
         "400": { description: リクエスト不正、またはコードが無効・使用済み・期限切れ・照合値不一致 }
 
   /api/auth/github:
@@ -3275,6 +3274,14 @@ paths:
       tags: [admin-companies]
       summary: 求人一覧
       security: [{ adminAuth: [] }]
+      parameters:
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 50
+            maximum: 100
+          description: 100 を超える値は 100 として扱う
       responses:
         "200":
           description: 成功
@@ -4167,9 +4174,21 @@ paths:
           name: status
           schema:
             type: string
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 50
+            maximum: 100
+          description: 100 を超える値は 100 として扱う
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            default: 0
       responses:
         "200":
-          description: 成功
+          description: 成功。新しい順に `limit` 件まで返し、`total` は条件に合う総件数
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
@@ -5128,6 +5147,49 @@ paths:
         "200":
           description: 成功
 
+  /api/companies/interview-hints:
+    post:
+      tags: [companies]
+      summary: 企業別の面接ヒントを取得
+      description: Backend 経由で RAG の面接ヒントを返す。フロントから RAG を直接呼ばない。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [company_name]
+              properties:
+                company_name:
+                  type: string
+                position:
+                  type: string
+      responses:
+        "200":
+          description: 面接ヒント
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  style_tags:
+                    type: array
+                    items:
+                      type: string
+                  top_questions:
+                    type: array
+                    items:
+                      type: string
+                  company_brief:
+                    type: string
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "502":
+          description: RAG 取得失敗
+        "503":
+          description: RAG 未設定
+
   /api/companies/relations:
     get:
       tags: [companies]
@@ -5831,7 +5893,21 @@ paths:
     get:
       tags: [hr]
       summary: 自社への応募一覧
+      description: 新しい順に `limit` 件まで返す。`total` は条件に合う総件数。
       security: [{ userToken: [] }]
+      parameters:
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 50
+            maximum: 100
+          description: 100 を超える値は 100 として扱う
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            default: 0
       responses:
         "200":
           description: 成功
@@ -5897,6 +5973,14 @@ paths:
       tags: [collective-insights]
       summary: 通過率の高い企業
       security: [{ userToken: [] }]
+      parameters:
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 10
+            maximum: 100
+          description: 100 を超える値は 100 として扱う
       responses:
         "200":
           description: 成功
