@@ -1,5 +1,6 @@
 """面接ヒントの Web Search と構造化パース。"""
 from __future__ import annotations
+from services import usage_meter
 from services.output_schemas import HINTS_PARSE_SCHEMA, is_schema_unsupported, json_response_format
 from services.prompt_versions import log_prompt_call
 
@@ -73,7 +74,8 @@ async def _hints_web_search_steps(
     loop = asyncio.get_event_loop()
 
     raw_results = list(await asyncio.gather(
-        *[loop.run_in_executor(executor, m._web_search_openai, q) for q in queries]
+        # 使用量を集める文脈（usage_meter）を引き継ぐため bind で包む（SOCAIAGENT-555）
+        *[loop.run_in_executor(executor, usage_meter.bind(m._web_search_openai, q)) for q in queries]
     ))
     raw_results = [r for r in raw_results if r]
 
@@ -134,6 +136,7 @@ async def _hints_web_search_steps(
             temperature=0.2,
             max_tokens=800,
         ))
+        usage_meter.record(getattr(resp, "usage", None), summary_model())  # SOCAIAGENT-555
         summary = resp.choices[0].message.content or ""
         logger.info("hints web search summary company=%s chars=%d", company_name, len(summary))
         return summary.strip()
@@ -202,6 +205,7 @@ def _parse_hints_from_text(company_name: str, position: str, research_text: str)
                 raise
             logger.warning("structured outputs unsupported model=%s; falling back to json mode error=%s", model, exc)
             resp = create({"type": "json_object"})
+        usage_meter.record(getattr(resp, "usage", None), model)  # SOCAIAGENT-555
         raw = resp.choices[0].message.content or "{}"
         data = _json.loads(raw)
         return CompanyHintsResponse(
