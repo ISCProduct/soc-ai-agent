@@ -4276,6 +4276,7 @@ paths:
       responses:
         "200":
           description: 成功
+        "400": { description: "company_id が無い、または hired_at が YYYY-MM-DD として読めない（空欄は未設定として受け付ける）" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
@@ -4327,6 +4328,7 @@ paths:
       responses:
         "200":
           description: 成功
+        "400": { description: "hired_at が YYYY-MM-DD として読めない（空欄は未設定に戻す）" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
