@@ -70,7 +70,6 @@ cd Backend && go test ./internal/routes/ -v -run TestOpenAPIPaths
   そのハッシュを `bind` として Backend の OAuth 開始へ渡します。
 - `/auth/callback?code=...` で戻ってきたら、フロントの `POST /api/auth/oauth/exchange` が
   Cookie の verifier とコードを Backend の `/api/auth/oauth/exchange` に送り、セッション Cookie を張ります。
-  旧方式の `/auth/callback?user=...` も移行期間中は読みます。
 - フロントは7日固定（`frontend/lib/auth/admin-token.ts`）で期限を判定するため、
   `ADMIN_TOKEN_TTL_HOURS` を短縮するときはフロント側も同時に変更してください。
 
@@ -164,9 +163,9 @@ Referer に user_id が残るだけです。
 | GET | `/api/auth/github` | GitHub OAuth開始。`bind` は同上 |
 | POST | `/api/auth/oauth/exchange` | OAuth 完了時の短命コードを認証情報と交換する（FE の Route Handler からサーバー間で呼ぶ） |
 
-`OAUTH_CODE_EXCHANGE=true` のとき、OAuth コールバックはトークンを URL に載せず、
-`/auth/callback?code=...` へ戻します。コードは60秒・1回限りで、開始時の `bind` と対になる
-`verifier` を添えたときだけ交換できます。未設定（既定）の間は従来どおり `user=` で渡します。
+OAuth コールバックはトークンを URL に載せず、`/auth/callback?code=...` へ戻します。
+コードは60秒・1回限りで、開始時の `bind` と対になる `verifier` を添えたときだけ交換できます。
+開始時の `bind` が無い・形式が違うときはログインを止めます（`?error=auth_failed`）。
 コードの保管は `REDIS_URL` があれば Redis、無ければプロセス内メモリです（複数タスク構成では Redis 必須）。
 
 ### トークン仕様（#616）
@@ -303,9 +302,9 @@ ES本文と改善文は `es_reviews` に残る。退会の猶予期間中は閲�
 | GET | `/api/company-auth/me` | `X-Company-User-Token` | 自分の情報 |
 | GET | `/api/company-portal/*` | `X-Company-User-Token` | 学生検索・タグ・分析（company_id はJWT由来） |
 | GET/POST/DELETE | `/api/company-portal/school-applications` | `X-Company-User-Token` | 学校への掲載申請（#1506）。申請・取消は owner のみ。他社の申請取消は403 |
-| POST | `/api/admin/companies/{id}/company-users` | admin | 企業ユーザー招待 |
-| GET | `/api/admin/companies/{id}/company-users` | admin | 企業ユーザー一覧 |
-| PATCH | `/api/admin/companies/{id}/company-users/{userID}` | admin | 有効/無効の切替（#1196） |
+| POST | `/api/admin/companies/{id}/company-users` | システム管理者 | 企業ユーザー招待（SOCAIAGENT-752） |
+| GET | `/api/admin/companies/{id}/company-users` | システム管理者 | 企業ユーザー一覧（SOCAIAGENT-752） |
+| PATCH | `/api/admin/companies/{id}/company-users/{userID}` | システム管理者 | 有効/無効の切替（#1196 / SOCAIAGENT-752） |
 
 企業ユーザーの**アクセス剥奪は行削除ではなく無効化**で行う。
 削除はタグの外部キー制約（`RESTRICT`）で失敗する。
@@ -469,7 +468,7 @@ rejected         → 不合格
 
 | メソッド | パス | 概要 |
 |---------|------|------|
-| GET | `/api/user/profile?session_id=xxx` | 統合プロファイル取得 |
+| GET | `/api/user/profile?session_id=xxx` | 統合プロファイル取得（`session_id` 省略時は面接・職務経歴書のスコアの書き込み先を使い、`chat_session_id` で返す） |
 
 ### レスポンス例
 ```json
@@ -552,12 +551,12 @@ rejected         → 不合格
 ```
 
 ### 行動ログ記録リクエスト例
+`action_type` は `viewed` のみ。応募・通過・不採用は応募の状態遷移からサーバー側で記録する。
 ```json
 {
-  "user_id": 1,
   "session_id": "session-abc123",
   "company_id": 42,
-  "action_type": "applied"
+  "action_type": "viewed"
 }
 ```
 

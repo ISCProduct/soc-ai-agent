@@ -10,9 +10,15 @@ import { useHandsFreeVad } from './useHandsFreeVad'
 import { useInterviewAudioPlayback } from './useInterviewAudioPlayback'
 import { useInterviewRecorder } from './useInterviewRecorder'
 import { useInterviewClock } from './useInterviewClock'
-import { useInterviewReport, resolveScoreSessionId } from './useInterviewReport'
+import { useInterviewReport, SCORE_COMPARISON_URL } from './useInterviewReport'
 import { useInterviewTurns } from './useInterviewTurns'
 import { resolveFinishOutcomeMessage } from '../finishOutcome'
+import {
+  nextSttFailStreak,
+  shouldEnterTextContinue,
+  voiceDegradeBannerText,
+  type VoiceDegradeReason,
+} from '../lib/aiFallback'
 import type { Utterance, InterviewCompany, Position, InterviewStatus } from '../types'
 
 export { REPORT_RETRY_FAILED_MESSAGE, type ReportStatus } from './useInterviewReport'
@@ -64,6 +70,16 @@ export function useInterviewSession({
    * 発話はサーバーが /start-turn・/turn の中で保存し、失敗を応答の utterance_save_failed で返す(#1969)。
    */
   const [utteranceSaveFailed, setUtteranceSaveFailed] = useState(false)
+  /**
+   * 音声縮退・テキスト継続（#1831）。
+   * バナー理由は直近ターンの結果（復旧したら null）。文字回答欄だけ sticky。
+   */
+  const [voiceDegradeReason, setVoiceDegradeReason] = useState<VoiceDegradeReason>(null)
+  const [textContinueMode, setTextContinueMode] = useState(false)
+  const textContinueModeRef = useRef(false)
+  textContinueModeRef.current = textContinueMode
+  /** stt_failed の連続回数。無音1回でハンズフリーを止めない（#1831 再レビュー）。 */
+  const sttFailStreakRef = useRef(0)
   const transcriptEndRef = useRef<HTMLDivElement | null>(null)
   // タイマーのsetIntervalコールバックがstale closureでhandleStop実行時点の
   // session/userを読んでしまう(#926)のを防ぐため、常に最新値を反映するrefを使う
@@ -102,7 +118,7 @@ export function useInterviewSession({
   } = useInterviewReport({ session, user })
   const {
     inFlightTurnRef, startTurnSettledRef, historyRef, companyContextRef, companyContextGenerationRef,
-    doStartTurn, sendTurn,
+    doStartTurn, sendTurn, sendTurnText,
   } = useInterviewTurns({
     user,
     session,
@@ -128,9 +144,21 @@ export function useInterviewSession({
     setErrorMessage,
     setUtteranceSaveFailed,
     onLimitReached: () => { void handleStop(false, true) },
+    onVoiceDegradeUpdate: (reason) => {
+      setVoiceDegradeReason(reason)
+      sttFailStreakRef.current = nextSttFailStreak(reason, sttFailStreakRef.current)
+      // 入ったあとのターンで、学生が戻したトグルをまた OFF にしない（#1831 再レビュー）
+      if (!textContinueModeRef.current && shouldEnterTextContinue(reason, sttFailStreakRef.current)) {
+        setTextContinueMode(true)
+        setCaptionsVisible(true)
+        // VAD を止めるならトグル表示も OFF に揃える（#1831 再レビュー）
+        setHandsFreeMode(false)
+      }
+    },
   })
 
   useHandsFreeVad({
+    // 文字回答に入るときはトグルを OFF にする。その後学生が ON に戻したら、その操作を尊重する。
     enabled: handsFreeMode,
     status,
     streamRef: media.streamRef,
@@ -196,6 +224,9 @@ export function useInterviewSession({
     setErrorMessage(null)
     setUtterances([])
     setPartialUser(''); setPartialAi('')
+    setVoiceDegradeReason(null)
+    setTextContinueMode(false)
+    sttFailStreakRef.current = 0
     setReport(null); setReportStatus('idle'); setReportRetryError(''); setReportProgress(null); setReportFailedByServer(false)
     setRemainingSeconds(interviewLimits.maxMinutes * 60)
     setElapsedSeconds(0)
@@ -259,9 +290,8 @@ export function useInterviewSession({
       return
     }
 
-    const scoreSessionId = resolveScoreSessionId(currentUser.user_id)
     try {
-      const res = await fetch(`/api/user/weight-scores?session_id=${encodeURIComponent(scoreSessionId)}`)
+      const res = await fetch(SCORE_COMPARISON_URL)
       const data = await res.json()
       setScoresBefore(data.weight_scores ?? null)
     } catch {
@@ -372,6 +402,9 @@ export function useInterviewSession({
     scoresAfter,
     finishFailed,
     utteranceSaveFailed,
+    voiceDegradeText: voiceDegradeBannerText(voiceDegradeReason),
+    textContinueMode,
+    sendTurnText,
     retryFinish,
     aiAudioRef,
     transcriptEndRef,

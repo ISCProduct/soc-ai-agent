@@ -60,12 +60,7 @@ func (c *CollectiveInsightController) GetRecommendations(ctx echo.Context) error
 // GetTopPassRateCompanies GET /api/collective-insights/top-companies?limit=10
 // 全ユーザー通過率の高い企業ランキング
 func (c *CollectiveInsightController) GetTopPassRateCompanies(ctx echo.Context) error {
-	limit := 10
-	if l := ctx.QueryParam("limit"); l != "" {
-		if n, err := strconv.Atoi(l); err == nil && n > 0 {
-			limit = n
-		}
-	}
+	limit := httpapi.LimitQuery(ctx, "limit", 10)
 
 	companies, err := c.svc.GetTopPassRateCompanies(limit)
 	if err != nil {
@@ -113,7 +108,7 @@ func (c *CollectiveInsightController) RecordAction(ctx echo.Context) error {
 	var req struct {
 		SessionID  string `json:"session_id"`
 		CompanyID  uint   `json:"company_id"`
-		ActionType string `json:"action_type"` // viewed / applied / passed / rejected
+		ActionType string `json:"action_type"` // viewed のみ
 	}
 	if err := ctx.Bind(&req); err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, "invalid request body")
@@ -122,8 +117,9 @@ func (c *CollectiveInsightController) RecordAction(ctx echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, "company_id, action_type are required")
 	}
 
-	validActions := map[string]bool{"viewed": true, "applied": true, "passed": true, "rejected": true}
-	if !validActions[req.ActionType] {
+	// applied / passed / rejected は応募サービスの状態遷移からだけ記録する。
+	// ここで受け付けると、応募の事実が無くても通過率（pass_rate）に入ってしまう。
+	if req.ActionType != "viewed" {
 		return echo.NewHTTPError(http.StatusBadRequest, "invalid action_type")
 	}
 

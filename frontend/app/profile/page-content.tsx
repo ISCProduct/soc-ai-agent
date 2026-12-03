@@ -59,6 +59,7 @@ function ProfilePageContent() {
   const [saved, setSaved] = useState(false)
   const [isFirstTime, setIsFirstTime] = useState(false)
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
   const [deleting, setDeleting] = useState(false)
   const [calendarConnected, setCalendarConnected] = useState(false)
   const [calendarLoading, setCalendarLoading] = useState(false)
@@ -169,21 +170,23 @@ function ProfilePageContent() {
   const handleDeleteAccount = async () => {
     if (!user) return
     setDeleting(true)
+    setDeleteError('')
     try {
       const res = await fetch('/api/auth/account', {
         method: 'DELETE',
         headers: authService.getUserFetchHeaders(),
       })
       if (!res.ok) {
-        const err = await res.text()
-        setError(err || 'アカウント削除に失敗しました')
+        // 応答本文はサーバー内部の文言を含みうるので出さない
+        setDeleteError('退会できませんでした。時間をおいてもう一度お試しください')
         return
       }
       authService.logout?.()
       router.replace('/login?deleted=1')
+    } catch {
+      setDeleteError('退会できませんでした。通信を確かめてもう一度お試しください')
     } finally {
       setDeleting(false)
-      setDeleteDialogOpen(false)
     }
   }
 
@@ -217,6 +220,8 @@ function ProfilePageContent() {
       } else {
         setCalendarMessage('連携解除に失敗しました')
       }
+    } catch {
+      setCalendarMessage('通信できませんでした。接続を確かめてもう一度お試しください')
     } finally {
       setCalendarLoading(false)
     }
@@ -588,7 +593,11 @@ function ProfilePageContent() {
       <DeleteAccountDialog
         open={deleteDialogOpen}
         deleting={deleting}
-        onClose={() => setDeleteDialogOpen(false)}
+        error={deleteError}
+        onClose={() => {
+          setDeleteDialogOpen(false)
+          setDeleteError('')
+        }}
         onConfirm={handleDeleteAccount}
       />
 

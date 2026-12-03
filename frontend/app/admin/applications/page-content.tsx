@@ -11,6 +11,7 @@ import {
   TableBody,
   TableCell,
   TableHead,
+  TablePagination,
   TableRow,
   TextField,
   Typography,
@@ -36,8 +37,14 @@ type AdminApplication = {
   notes: string
 }
 
+/** 1ページの件数。API の上限（100件）以内で、既定値と揃える（SOCAIAGENT-739） */
+const PAGE_SIZE = 50
+
 export default function PageContent() {
   const [applications, setApplications] = useState<AdminApplication[]>([])
+  /** 条件に合う総件数。API は新しい順に PAGE_SIZE 件ずつ返す（SOCAIAGENT-739） */
+  const [total, setTotal] = useState(0)
+  const [page, setPage] = useState(0)
   const [statusFilter, setStatusFilter] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
@@ -63,13 +70,15 @@ export default function PageContent() {
     setScopeReady(true)
   }
 
-  const load = async (status = statusFilter, school = schoolId) => {
+  const load = async (status = statusFilter, school = schoolId, p = page) => {
     const seq = ++loadSeq.current
     setError('')
     setLoading(true)
     const params = new URLSearchParams()
     if (status) params.set('status', status)
     if (school !== undefined) params.set('school_id', String(school))
+    params.set('limit', String(PAGE_SIZE))
+    if (p > 0) params.set('offset', String(p * PAGE_SIZE))
     const qs = params.toString()
     try {
       const res = await fetch(`/api/admin/applications${qs ? `?${qs}` : ''}`, {
@@ -81,7 +90,16 @@ export default function PageContent() {
         setError(data?.error || '応募一覧の取得に失敗しました')
         return
       }
-      setApplications(data?.applications || [])
+      const list: AdminApplication[] = data?.applications || []
+      const nextTotal = typeof data?.total === 'number' ? data.total : list.length
+      // 更新で総件数が減り、今のページが最終ページを超えたら有効な最終ページで取り直す（page 変更で effect が再取得する）
+      const lastPage = Math.max(0, Math.ceil(nextTotal / PAGE_SIZE) - 1)
+      if (p > lastPage) {
+        setPage(lastPage)
+        return
+      }
+      setApplications(list)
+      setTotal(nextTotal)
     } catch {
       if (seq === loadSeq.current) setError('応募一覧の取得に失敗しました。通信状況を確認して再読み込みしてください')
     } finally {
@@ -92,7 +110,7 @@ export default function PageContent() {
   useEffect(() => {
     if (!scopeReady) return
     void load()
-  }, [statusFilter, schoolId, scopeReady])
+  }, [statusFilter, schoolId, scopeReady, page])
 
   const save = async (app: AdminApplication) => {
     const next = pending[app.id] ?? { status: app.status, notes: app.notes || '' }
@@ -133,11 +151,15 @@ export default function PageContent() {
         <AdminPanelBody>
           <Stack direction="row" spacing={2} alignItems="center" sx={{ mb: 2, flexWrap: 'wrap' }}>
             <FormControl size="small" sx={{ minWidth: 200 }}>
-              <InputLabel>ステータス</InputLabel>
+              <InputLabel id="admin-application-status-filter-label">ステータス</InputLabel>
               <Select
+                labelId="admin-application-status-filter-label"
                 value={statusFilter}
                 label="ステータス"
-                onChange={(e) => setStatusFilter(e.target.value)}
+                onChange={(e) => {
+                  setStatusFilter(e.target.value)
+                  setPage(0)
+                }}
               >
                 <MenuItem value="">すべて</MenuItem>
                 {APPLICATION_STATUSES.map((s) => (
@@ -148,7 +170,14 @@ export default function PageContent() {
               </Select>
             </FormControl>
             {/* 担当校が1校の管理者には表示されず自動適用される(#798 の既存コンポーネント) */}
-            <SchoolFilterSelect value={schoolId} onChange={setSchoolId} onResolved={handleScopeResolved} />
+            <SchoolFilterSelect
+              value={schoolId}
+              onChange={(id) => {
+                setSchoolId(id)
+                setPage(0)
+              }}
+              onResolved={handleScopeResolved}
+            />
           </Stack>
           {loading ? (
             <ListSkeleton rows={3} label="応募を読み込み中" />
@@ -165,71 +194,87 @@ export default function PageContent() {
               />
             )
           ) : (
-            <AdminTableWrapper>
-              <TableHead>
-                <TableRow>
-                  <TableCell>ID</TableCell>
-                  <TableCell>ユーザー</TableCell>
-                  <TableCell>企業</TableCell>
-                  <TableCell>ステータス</TableCell>
-                  <TableCell>メモ</TableCell>
-                  <TableCell />
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {applications.map((app) => {
-                  const edit = pending[app.id] ?? { status: app.status, notes: app.notes || '' }
-                  const nexts = adminNextStatuses(app.status)
-                  return (
-                    <TableRow key={app.id}>
-                      <TableCell>{app.id}</TableCell>
-                      <TableCell>{app.user_id}</TableCell>
-                      <TableCell>{app.company_name || app.company_id}</TableCell>
-                      <TableCell>
-                        {nexts.length === 0 ? (
-                          <StatusBadge status={app.status} fallbackLabel={STATUS_LABELS[app.status] || app.status} />
-                        ) : (
-                          <Select
+            <>
+              <AdminTableWrapper>
+                <TableHead>
+                  <TableRow>
+                    <TableCell>ID</TableCell>
+                    <TableCell>ユーザー</TableCell>
+                    <TableCell>企業</TableCell>
+                    <TableCell>ステータス</TableCell>
+                    <TableCell>メモ</TableCell>
+                    <TableCell />
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {applications.map((app) => {
+                    const edit = pending[app.id] ?? { status: app.status, notes: app.notes || '' }
+                    const nexts = adminNextStatuses(app.status)
+                    return (
+                      <TableRow key={app.id}>
+                        <TableCell>{app.id}</TableCell>
+                        <TableCell>{app.user_id}</TableCell>
+                        <TableCell>{app.company_name || app.company_id}</TableCell>
+                        <TableCell>
+                          {nexts.length === 0 ? (
+                            <StatusBadge status={app.status} fallbackLabel={STATUS_LABELS[app.status] || app.status} />
+                          ) : (
+                            <Select
+                              size="small"
+                              inputProps={{ 'aria-label': `応募 ${app.id} のステータス` }}
+                              value={edit.status}
+                              onChange={(e) =>
+                                setPending((prev) => ({
+                                  ...prev,
+                                  [app.id]: { ...edit, status: e.target.value },
+                                }))
+                              }
+                            >
+                              <MenuItem value={app.status}>{STATUS_LABELS[app.status] || app.status}</MenuItem>
+                              {nexts.map((s) => (
+                                <MenuItem key={s} value={s}>
+                                  {STATUS_LABELS[s] || s}
+                                </MenuItem>
+                              ))}
+                            </Select>
+                          )}
+                        </TableCell>
+                        <TableCell>
+                          <TextField
                             size="small"
-                            value={edit.status}
+                            value={edit.notes}
                             onChange={(e) =>
                               setPending((prev) => ({
                                 ...prev,
-                                [app.id]: { ...edit, status: e.target.value },
+                                [app.id]: { ...edit, notes: e.target.value },
                               }))
                             }
-                          >
-                            <MenuItem value={app.status}>{STATUS_LABELS[app.status] || app.status}</MenuItem>
-                            {nexts.map((s) => (
-                              <MenuItem key={s} value={s}>
-                                {STATUS_LABELS[s] || s}
-                              </MenuItem>
-                            ))}
-                          </Select>
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        <TextField
-                          size="small"
-                          value={edit.notes}
-                          onChange={(e) =>
-                            setPending((prev) => ({
-                              ...prev,
-                              [app.id]: { ...edit, notes: e.target.value },
-                            }))
-                          }
-                        />
-                      </TableCell>
-                      <TableCell>
-                        <Button size="small" variant="contained" onClick={() => void save(app)}>
-                          更新
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  )
-                })}
-              </TableBody>
-            </AdminTableWrapper>
+                          />
+                        </TableCell>
+                        <TableCell>
+                          <Button size="small" variant="contained" onClick={() => void save(app)}>
+                            更新
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    )
+                  })}
+                </TableBody>
+              </AdminTableWrapper>
+              {total > PAGE_SIZE && (
+                <TablePagination
+                  component="div"
+                  count={total}
+                  page={page}
+                  onPageChange={(_, next) => setPage(next)}
+                  rowsPerPage={PAGE_SIZE}
+                  rowsPerPageOptions={[]}
+                  labelDisplayedRows={({ from, to, count }) => `${from}–${to} / ${count}件`}
+                  getItemAriaLabel={(type) => (type === 'next' ? '次のページ' : '前のページ')}
+                  sx={{ '& .MuiTablePagination-actions button': { minWidth: 44, minHeight: 44 } }}
+                />
+              )}
+            </>
           )}
         </AdminPanelBody>
       </AdminPanel>

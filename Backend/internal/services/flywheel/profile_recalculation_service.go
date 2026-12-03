@@ -1,6 +1,7 @@
 package flywheel
 
 import (
+	"Backend/domain/valueobject"
 	"Backend/internal/models"
 	"Backend/internal/repositories"
 	"encoding/json"
@@ -99,18 +100,10 @@ func (s *ProfileRecalculationService) recalculateSingle(companyID uint, minSampl
 	// 更新前プロファイルを保存用にコピー
 	prevProfile := *currentProfile
 
-	// 通過者の平均スコアをプロファイルに反映（0-100 に丸め）
+	// 通過者の学生スコア平均を重視度へ反映する。
+	// 未計測の軸は averages に無いので、既存の重視度を保つ（0 埋めしない）。
 	newProfile := *currentProfile
-	newProfile.TechnicalOrientation = clamp(scores.AvgTechnical)
-	newProfile.TeamworkOrientation = clamp(scores.AvgTeamwork)
-	newProfile.LeadershipOrientation = clamp(scores.AvgLeadership)
-	newProfile.CreativityOrientation = clamp(scores.AvgCreativity)
-	newProfile.StabilityOrientation = clamp(scores.AvgStability)
-	newProfile.GrowthOrientation = clamp(scores.AvgGrowth)
-	newProfile.WorkLifeBalance = clamp(scores.AvgWorkLife)
-	newProfile.ChallengeSeeking = clamp(scores.AvgChallenge)
-	newProfile.DetailOrientation = clamp(scores.AvgDetail)
-	newProfile.CommunicationSkill = clamp(scores.AvgCommunication)
+	applyPassedAverages(&newProfile, scores.Averages)
 
 	// 変更がない場合はスキップ
 	if profilesEqual(&prevProfile, &newProfile) {
@@ -160,6 +153,34 @@ func (s *ProfileRecalculationService) GetHistory(companyID uint) ([]*models.Comp
 // clamp float64 スコアを 0-100 の整数に丸める
 func clamp(v float64) int {
 	return int(math.Max(0, math.Min(100, math.Round(v))))
+}
+
+func applyPassedAverages(profile *models.CompanyWeightProfile, averages map[string]float64) {
+	for cat, avg := range averages {
+		value := clamp(avg)
+		switch valueobject.WeightCategory(cat) {
+		case valueobject.CategoryTechnical:
+			profile.TechnicalOrientation = value
+		case valueobject.CategoryTeamwork:
+			profile.TeamworkOrientation = value
+		case valueobject.CategoryLeadership:
+			profile.LeadershipOrientation = value
+		case valueobject.CategoryCreativity:
+			profile.CreativityOrientation = value
+		case valueobject.CategoryStability:
+			profile.StabilityOrientation = value
+		case valueobject.CategoryGrowth:
+			profile.GrowthOrientation = value
+		case valueobject.CategoryWorkLife:
+			profile.WorkLifeBalance = value
+		case valueobject.CategoryChallenge:
+			profile.ChallengeSeeking = value
+		case valueobject.CategoryDetail:
+			profile.DetailOrientation = value
+		case valueobject.CategoryCommunication:
+			profile.CommunicationSkill = value
+		}
+	}
 }
 
 // profilesEqual 10カテゴリが同一か比較

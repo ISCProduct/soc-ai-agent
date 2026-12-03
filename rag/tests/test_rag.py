@@ -287,6 +287,24 @@ class TestReviewEndpoint:
         mock_search.assert_not_called()
         mock_parse.assert_called_once()
 
+    def test_hints_does_not_call_llm_when_research_empty(self):
+        """キャッシュミス・Web検索無効で調査テキストが空なら OpenAI を呼ばない（SOCAIAGENT-741）。"""
+        with patch("main.get_cached_context", return_value=[]), \
+             patch("main.ALLOW_WEB_SEARCH_FALLBACK", False), \
+             patch.dict("os.environ", {"OPENAI_API_KEY": "sk-test"}), \
+             patch("main.OpenAI") as mock_openai:
+
+            client = _auth_client()
+            resp = client.post("/company/hints", json={
+                "company_name": "テスト企業",
+                "position": "エンジニア",
+            })
+
+        assert resp.status_code == 200
+        assert resp.json()["style_tags"] == []
+        assert resp.json()["top_questions"] == []
+        mock_openai.assert_not_called()
+
     def test_review_missing_company_name(self):
         client = _auth_client()
         resp = client.post("/resume/review", json={

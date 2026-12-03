@@ -57,7 +57,7 @@ reviews:
 
     - path: "rag/**/*.py"
       instructions: |
-        Python 3.10+ / FastAPI / LangChain のプロジェクトです:
+        Python 3.12 / FastAPI / LangChain のプロジェクトです:
         - 型ヒントが付与されているか
         - Pydantic モデルを使用しているか
         - `logging` モジュールで適切にログを出力しているか
