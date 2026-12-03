@@ -1,19 +1,15 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { formatNumber } from '@/lib/i18n/format'
 import Link from 'next/link'
 import {
   Alert,
   Box,
   Button,
-  Card,
-  CardContent,
   Chip,
   CircularProgress,
   Divider,
   FormControlLabel,
-  Grid,
   IconButton,
   MenuItem,
   Paper,
@@ -32,16 +28,6 @@ import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import RefreshIcon from '@mui/icons-material/Refresh'
 import { authService } from '@/lib/auth'
 import { useRequirePlatformAdmin } from '@/lib/admin/use-require-platform-admin'
-
-type VectorStats = {
-  total_collections: number
-  total_documents: number
-  cache_hit_count: number
-  cache_miss_count: number
-  cache_hit_rate: number
-  estimated_savings_usd: number
-  last_updated: string
-}
 
 type CollectionStatus = {
   name: string
@@ -77,9 +63,7 @@ export default function PageContent() {
   const platformReady = useRequirePlatformAdmin()
   const [company, setCompany] = useState('')
   const [status, setStatus] = useState<VectorStatus | null>(null)
-  const [stats, setStats] = useState<VectorStats | null>(null)
   const [loading, setLoading] = useState(false)
-  const [statsLoading, setStatsLoading] = useState(false)
   const [error, setError] = useState('')
   const [reembedCompany, setReembedCompany] = useState('')
   const [docType, setDocType] = useState('')
@@ -114,31 +98,10 @@ export default function PageContent() {
     }
   }, [company])
 
-  const loadStats = useCallback(async () => {
-    setStatsLoading(true)
-    try {
-      const headers = authService.getAdminFetchHeaders()
-      const res = await fetch('/api/admin/vector/stats', { headers, cache: 'no-store' })
-      const data = await res.json()
-      if (!res.ok) {
-        console.warn('Stats API not available:', data?.message || data?.error)
-        setStats(null)
-        return
-      }
-      setStats(data as VectorStats)
-    } catch (err) {
-      console.warn('Failed to load stats:', err instanceof Error ? err.message : '不明なエラー')
-      setStats(null)
-    } finally {
-      setStatsLoading(false)
-    }
-  }, [])
-
   useEffect(() => {
     if (!platformReady) return
     void loadStatus()
-    void loadStats()
-  }, [platformReady, loadStatus, loadStats])
+  }, [platformReady, loadStatus])
 
   if (!platformReady) return null
 
@@ -172,7 +135,6 @@ export default function PageContent() {
         `削除 ${data.deleted ?? 0} 件 / refreshed=${Boolean(data.refreshed)} / sources=${(data.sources || []).join(',') || '-'}`,
       )
       await loadStatus()
-      await loadStats()
     } catch (err) {
       setReembedResult(err instanceof Error ? err.message : '再埋め込みに失敗しました')
     } finally {
@@ -191,98 +153,17 @@ export default function PageContent() {
         </Typography>
         <Box sx={{ ml: 'auto' }}>
           <IconButton
-            aria-label="統計とステータスを更新"
-            onClick={() => { void loadStatus(); void loadStats() }}
-            disabled={loading || statsLoading}
+            aria-label="ステータスを更新"
+            onClick={() => { void loadStatus() }}
+            disabled={loading}
           >
             <RefreshIcon />
           </IconButton>
         </Box>
       </Stack>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-        RAG ベクトルDB、キャッシュヒット率、コスト削減効果を一元管理します。
+        RAG ベクトルDBのインデックス状況の確認と、企業ごとの再埋め込みを行います。
       </Typography>
-
-      {/* RAG 利用統計セクション */}
-      {stats && (
-        <Box sx={{ mb: 3 }}>
-          <Typography variant="h6" gutterBottom sx={{ mb: 2 }}>
-            RAG 利用統計
-          </Typography>
-          <Grid container spacing={2} sx={{ mb: 3 }}>
-            <Grid size={{ xs: 12, md: 6 }}>
-              <Card>
-                <CardContent>
-                  <Typography color="textSecondary" gutterBottom>
-                    コレクション数
-                  </Typography>
-                  <Typography variant="h4">
-                    {stats.total_collections}
-                  </Typography>
-                </CardContent>
-              </Card>
-            </Grid>
-            <Grid size={{ xs: 12, md: 6 }}>
-              <Card>
-                <CardContent>
-                  <Typography color="textSecondary" gutterBottom>
-                    総ドキュメント数
-                  </Typography>
-                  <Typography variant="h4">
-                    {formatNumber(stats.total_documents)}
-                  </Typography>
-                </CardContent>
-              </Card>
-            </Grid>
-            <Grid size={{ xs: 12, md: 6 }}>
-              <Card>
-                <CardContent>
-                  <Typography color="textSecondary" gutterBottom>
-                    キャッシュヒット率
-                  </Typography>
-                  <Stack direction="row" alignItems="center" spacing={1}>
-                    <Typography variant="h4">
-                      {(stats.cache_hit_rate * 100).toFixed(1)}%
-                    </Typography>
-                    <Chip
-                      label={`${stats.cache_hit_count} hits`}
-                      size="small"
-                      color="primary"
-                      variant="outlined"
-                    />
-                  </Stack>
-                  <Typography variant="caption" color="textSecondary" sx={{ mt: 1, display: 'block' }}>
-                    キャッシュミス: {stats.cache_miss_count}
-                  </Typography>
-                </CardContent>
-              </Card>
-            </Grid>
-            <Grid size={{ xs: 12, md: 6 }}>
-              <Card>
-                <CardContent>
-                  <Typography color="textSecondary" gutterBottom>
-                    推定月次節約額
-                  </Typography>
-                  <Stack direction="row" alignItems="baseline" spacing={1}>
-                    <Typography variant="h4">
-                      ${stats.estimated_savings_usd.toFixed(2)}
-                    </Typography>
-                    <Typography variant="caption" color="success.main">
-                      RAG による削減
-                    </Typography>
-                  </Stack>
-                </CardContent>
-              </Card>
-            </Grid>
-          </Grid>
-        </Box>
-      )}
-
-      {statsLoading && (
-        <Box sx={{ display: 'flex', justifyContent: 'center', p: 2, mb: 3 }}>
-          <CircularProgress size={24} />
-        </Box>
-      )}
 
       <Paper sx={{ p: 3, mb: 3 }}>
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems={{ sm: 'center' }}>

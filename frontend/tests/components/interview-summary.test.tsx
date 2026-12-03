@@ -256,4 +256,22 @@ describe('InterviewSummary', () => {
     })
     expect(screen.queryByText('古いセッションの発言')).not.toBeInTheDocument()
   })
+
+  // #2219: 暗い表示（theme="dark"）のときだけ、フォーカスの枠を明るい色にする印を付ける
+  it('暗い表示では暗い面の印（data-surface="night"）を付け、明るい表示では付けない', () => {
+    const report: InterviewReport = {
+      session_id: 1,
+      summary_text: '落ち着いて回答できていました。',
+      scores_json: JSON.stringify({ logic: 4 }),
+      evidence_json: '',
+      strengths_json: JSON.stringify(['結論から話せる']),
+      improvements_json: JSON.stringify(['数値を添える']),
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:00Z',
+    }
+    const { container, rerender } = render(<InterviewSummary report={report} theme="dark" />)
+    expect(container.querySelector('[data-surface="night"]')).not.toBeNull()
+    rerender(<InterviewSummary report={report} theme="light" />)
+    expect(container.querySelector('[data-surface="night"]')).toBeNull()
+  })
 })

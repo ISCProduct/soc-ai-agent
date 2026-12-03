@@ -201,3 +201,12 @@ func (m *CompanyRepositoryMock) FillCorporateNumberIfEmpty(ctx context.Context, 
 	args := m.Called(ctx, id, corporateNumber)
 	return args.Bool(0), args.Error(1)
 }
+
+func (m *CompanyRepositoryMock) SaveRegistryCheck(ctx context.Context, id uint, corporateNumber, status, kind string, closedOn, checkedAt *time.Time) (bool, error) {
+	args := m.Called(ctx, id, corporateNumber, status, kind, closedOn, checkedAt)
+	return args.Bool(0), args.Error(1)
+}
+
+func (m *CompanyRepositoryMock) ResetRegistryStatus(ctx context.Context, id uint) error {
+	return m.Called(ctx, id).Error(0)
+}
