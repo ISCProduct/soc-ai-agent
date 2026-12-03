@@ -369,8 +369,9 @@ def _web_search_openai(query: str) -> str:
             max_output_tokens=1000,
         )
         # 最も高くつく呼び出し（1回あたり数万トークン）。応答の usage を集める（SOCAIAGENT-555）
-        usage_meter.record(getattr(response, "usage", None), model, web_search_calls=int(_has_web_search_call(response)))
-        if not _has_web_search_call(response):
+        searched = _has_web_search_call(response)
+        usage_meter.record(getattr(response, "usage", None), model, web_search_calls=int(searched))
+        if not searched:
             logger.info("web search not invoked model=%s", model)
             return ""
         text = extract_output_text(response)
