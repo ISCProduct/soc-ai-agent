@@ -26,6 +26,7 @@ from services.sanitize import (
     _wrap_untrusted_text,
 )
 from services import query_cache
+from services import usage_meter
 from services.deadline import run_with_deadline
 from services.settings import DEFAULT_SEARCH_LOG_DIR
 
@@ -113,7 +114,10 @@ def run_deep_research(company_name: str, job_title: str) -> str:
         if use_tools:
             kwargs["tools"] = [{"type": "web_search"}]
         log_prompt_call("deep_research", model_name)
-        return client.responses.create(**kwargs)
+        resp = client.responses.create(**kwargs)
+        # SOCAIAGENT-555。tools 付きのときは web_search のツール料も数える
+        usage_meter.record(getattr(resp, "usage", None), model_name, web_search_calls=1 if use_tools else 0)
+        return resp
 
     # 1回目: メインリクエスト（tools有効・メインモデル）
     try:
@@ -318,6 +322,7 @@ def _generate_search_queries(company_name: str, job_title: str) -> List[str]:
                 max_tokens=300,
                 response_format={"type": "json_object"},
             )
+            usage_meter.record(getattr(resp, "usage", None), summary_model())  # SOCAIAGENT-555
             data = json.loads(resp.choices[0].message.content or "{}")
             queries = data.get("queries", [])
             if queries:
@@ -363,6 +368,8 @@ def _web_search_openai(query: str) -> str:
             tool_choice="auto",
             max_output_tokens=1000,
         )
+        # 最も高くつく呼び出し（1回あたり数万トークン）。応答の usage を集める（SOCAIAGENT-555）
+        usage_meter.record(getattr(response, "usage", None), model, web_search_calls=int(_has_web_search_call(response)))
         if not _has_web_search_call(response):
             logger.info("web search not invoked model=%s", model)
             return ""
@@ -433,6 +440,7 @@ def _summarize_for_hiring(company_name: str, job_title: str, raw_texts: List[str
             temperature=0.2,
             max_tokens=800,
         )
+        usage_meter.record(getattr(resp, "usage", None), summary_model())  # SOCAIAGENT-555
         summary = resp.choices[0].message.content or ""
         logger.info("hiring summary generated company=%s chars=%d", company_name, len(summary))
         return summary.strip()
@@ -552,13 +560,14 @@ async def _web_search_steps(company_name: str, job_title: str, executor: ThreadP
     loop = asyncio.get_event_loop()
 
     # クエリ生成（スレッドプールで実行）
+    # 使用量を集める文脈（usage_meter）を引き継ぐため bind で包む（SOCAIAGENT-555）
     queries = await loop.run_in_executor(
-        executor, m._generate_search_queries, company_name, job_title
+        executor, usage_meter.bind(m._generate_search_queries, company_name, job_title)
     )
 
     # Web Search を並列実行
     raw_results = list(await asyncio.gather(
-        *[loop.run_in_executor(executor, m._web_search_openai, q) for q in queries]
+        *[loop.run_in_executor(executor, usage_meter.bind(m._web_search_openai, q)) for q in queries]
     ))
     raw_results = [r for r in raw_results if r]
 
@@ -575,7 +584,7 @@ async def _web_search_steps(company_name: str, job_title: str, executor: ThreadP
 
     # 採用観点での要約
     summary = await loop.run_in_executor(
-        executor, m._summarize_for_hiring, company_name, job_title, ranked_results
+        executor, usage_meter.bind(m._summarize_for_hiring, company_name, job_title, ranked_results)
     )
 
     # JSONL ログ保存（上限時間の外で、待たずに。失敗しても処理を止めない）
