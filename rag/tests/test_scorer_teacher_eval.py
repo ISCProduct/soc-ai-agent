@@ -236,6 +236,40 @@ def test_run_rejects_holdout_mismatch(tmp_path):
         teacher_eval.run(model_out, export_dir, teacher_dir, tmp_path / "out.md")
 
 
+def test_run_rejects_same_count_different_holdout_faces(tmp_path):
+    """人数は同じでも顔ぶれが違うと指紋で止める（人数比較だけでは素通りするケース）。"""
+    export_dir = _llm_export(tmp_path / "export", n_subjects=6, per_subject=2)
+    holdout = {"subj-00", "subj-01"}
+    model_out = _train_model(tmp_path, export_dir, holdout=holdout)
+    train_set, _ = data.split_by_subject(
+        data.load_export(export_dir).samples, train.DEFAULT_EVAL_FRACTION, FAST.seed, holdout_subjects=holdout
+    )
+    train_subj = sorted({s.subject for s in train_set})[0]
+    assert train_subj not in holdout
+    # holdout 1人 + 学習側 1人 = 人数2で顔ぶれが違う
+    teacher_dir = _teacher_from_export(export_dir, tmp_path / "teacher", ["subj-00", train_subj])
+    with pytest.raises(ValueError, match="holdout と教員セットが違い"):
+        teacher_eval.run(model_out, export_dir, teacher_dir, tmp_path / "out.md")
+
+
+def test_holdout_sha256_is_order_independent():
+    assert data.holdout_sha256(["b", "a"]) == data.holdout_sha256(["a", "b"])
+    assert data.holdout_sha256(["a", "b"]) != data.holdout_sha256(["a", "c"])
+
+
+def test_train_holdout_fingerprint_ignores_subjects_missing_from_export(tmp_path):
+    export_dir = _llm_export(tmp_path / "export", n_subjects=5, per_subject=2)
+    holdout = {"subj-00", "missing-subject"}
+    model_out = _train_model(tmp_path, export_dir, holdout=holdout)
+    training = model.load(model_out).header["training"]
+    assert training["holdout_count"] == 1
+    assert training["holdout_sha256"] == data.holdout_sha256({"subj-00"})
+    teacher_dir = _teacher_from_export(export_dir, tmp_path / "teacher", ["subj-00"])
+    # README どおり教員セット全員を渡しても、書き出しにいない人は学習時に指紋から外れるので評価できる
+    result = teacher_eval.run(model_out, export_dir, teacher_dir, tmp_path / "out.md")
+    assert result.teacher_subjects == 1
+
+
 def test_model_header_does_not_store_holdout_subjects(tmp_path):
     export_dir = _llm_export(tmp_path / "export", n_subjects=5, per_subject=2)
     holdout = {"subj-00", "subj-01"}
@@ -377,6 +411,25 @@ def test_reference_marks_mae_and_qwk():
     assert "0.500（参考値）" in report
     assert "0.800（参考値）" in report
     assert "対にできた面接がありません" in report
+
+
+def test_run_llm_vs_teacher_empty_when_unpaired(tmp_path):
+    export_dir = _llm_export(tmp_path / "export", n_subjects=5, per_subject=2)
+    holdout = {"subj-00"}
+    model_out = _train_model(tmp_path, export_dir, holdout=holdout)
+    teacher_dir = _write_dir(
+        tmp_path / "teacher",
+        {"subj-00": [_line(
+            sample_id="unpaired-id",
+            subject="subj-00",
+            label_source=LABEL_SOURCE_TEACHER,
+            turns=[{"q": "学生時代に力を入れたことは？", "a": "架空の回答"}],
+        )]},
+        label_source=LABEL_SOURCE_TEACHER,
+    )
+    result = teacher_eval.run(model_out, export_dir, teacher_dir, tmp_path / "out.md")
+    assert result.llm_vs_teacher == []
+    assert "対にできた面接がありません" in (tmp_path / "out.md").read_text(encoding="utf-8")
 
 
 def test_main_returns_2_on_rubric_mismatch(tmp_path):

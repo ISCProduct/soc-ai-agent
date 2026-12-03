@@ -34,8 +34,11 @@ LABEL_SOURCE_TEACHER = "teacher"
 
 
 def holdout_sha256(subjects: Iterable[str]) -> str:
-    """holdout 利用者一覧の指紋。モデルヘッダには subject 本体を書かず、このハッシュだけを残す。"""
-    payload = "\n".join(sorted(subjects)).encode("utf-8")
+    """holdout 利用者一覧の指紋。モデルヘッダには subject 本体を書かず、このハッシュだけを残す。
+
+    区切りは json.dumps（整列済み配列）なので、subject に改行が含まれても集合の取り違えが起きない。
+    """
+    payload = json.dumps(sorted(subjects), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(payload).hexdigest()
 
 # SCORE_MIN / SCORE_MAX はルーブリックのスコアの値域（Go の interview.RubricScoreMin / RubricScoreMax）。

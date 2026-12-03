@@ -50,8 +50,18 @@ def run(
     ds = load_export(input_dir)
     if not ds.samples:
         raise ValueError("学習に使える行がありません（書き出しが空か、すべての行が読み飛ばされました）")
+    # 評価側と同じく、書き出しにいる利用者だけを holdout の件数・指紋に使う（README 手順とのずれを防ぐ）。
+    requested_holdout = set(holdout_subjects or ())
+    present_subjects = {s.subject for s in ds.samples}
+    holdout = requested_holdout & present_subjects
+    missing_holdout = requested_holdout - present_subjects
+    if missing_holdout:
+        logger.warning(
+            "holdout のうち書き出しにいない利用者が %d 人います（分割と指紋には含めません）",
+            len(missing_holdout),
+        )
     train_set, eval_set = split_by_subject(
-        ds.samples, eval_fraction, cfg.seed, holdout_subjects=holdout_subjects
+        ds.samples, eval_fraction, cfg.seed, holdout_subjects=holdout or None
     )
     # 学習と評価の重なりは分割の設計上起きないが、holdout の取り違えを最後にもう一度落とす。
     train_subjects = {s.subject for s in train_set}
@@ -59,8 +69,8 @@ def run(
     overlap = train_subjects & eval_subjects
     if overlap:
         raise ValueError(f"学習と評価に同じ利用者がいます（{len(overlap)}人）")
-    if holdout_subjects:
-        leaked = set(holdout_subjects) & train_subjects
+    if holdout:
+        leaked = holdout & train_subjects
         if leaked:
             raise ValueError(f"holdout の利用者が学習に含まれています（{len(leaked)}人）")
     weights, thresholds = model.train(train_set, ds.rubric_keys, cfg)
@@ -77,8 +87,8 @@ def run(
         "l2": cfg.l2,
         "eval_fraction": eval_fraction,
         # 教員評価セット用に外した利用者の件数と指紋だけを持つ（subject 本体はモデルに残さない。#2172 レビュー）。
-        "holdout_count": len(holdout_subjects or ()),
-        "holdout_sha256": holdout_sha256(holdout_subjects or ()),
+        "holdout_count": len(holdout),
+        "holdout_sha256": holdout_sha256(holdout),
     }
     built = model.build_model(weights, thresholds, ds.rubric_keys, info)
     size = model.save(built, model_out)
