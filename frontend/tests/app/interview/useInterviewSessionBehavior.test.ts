@@ -616,6 +616,41 @@ describe('useInterviewSession の挙動', () => {
     return { promise, resolve, reject }
   }
 
+  it('終了処理の待ちのあいだに再参加しても、古いセッションのレポート取得を始めない (SOCAIAGENT-801)', async () => {
+    const finish = deferred<void>()
+    let detailCalls = 0
+    route = async (url) => {
+      if (url.endsWith('/finish')) {
+        await finish.promise
+        return jsonResponse({})
+      }
+      if (isDetail(url)) {
+        detailCalls++
+        return jsonResponse({ session: { id: 1 }, report: { id: 9, summary: '古い' } })
+      }
+      return undefined
+    }
+    const { result, unmount } = renderSession(fakeMedia())
+    await act(async () => { await result.current.handleJoin() })
+    let stopDone!: Promise<void>
+    await act(async () => {
+      stopDone = result.current.handleStop()
+      await flush()
+    })
+    expect(result.current.reportStatus).toBe('pending')
+
+    await act(async () => { await result.current.handleJoin() })
+    expect(result.current.reportStatus).toBe('idle')
+
+    await act(async () => { finish.resolve(); await stopDone; await flush() })
+
+    expect(result.current.reportStatus).toBe('idle')
+    expect(result.current.report).toBeNull()
+    expect(detailCalls).toBe(0)
+
+    unmount()
+  })
+
   it('生成待ちのまま再開始しても、前回のレポート取得が次の面接を書き換えない (SOCAIAGENT-801)', async () => {
     const gate = deferred<void>()
     route = async (url) => {

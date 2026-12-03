@@ -299,6 +299,10 @@ export function useInterviewSession({
         .catch(() => { if (!isStale()) setVideoUploadStatus('error') })
     }
 
+    // 待ちのあいだに「もう一度練習する」と世代が進む。遅れて戻った終了処理は新しい面接へ書き込まない(SOCAIAGENT-801)
+    const stopGeneration = companyContextGenerationRef.current
+    const isStaleStop = () => stopGeneration !== companyContextGenerationRef.current
+
     // 応答待ちのターンが終わってから終了APIを呼ぶ(#1476)。
     // 画面は既に finished へ進めてあるので、ここで待ってもユーザーは止まらない。
     try {
@@ -306,12 +310,15 @@ export function useInterviewSession({
       // 「完了する」の後に返った /turn の発話が finishSession の後に保存され、
       // レポートが最後のやり取り抜きで生成される(#1476)。
       await inFlightTurnRef.current
+      if (isStaleStop()) return
       await interviewApi.finishSession(currentSession.id, currentUser.user_id)
     } catch {
+      if (isStaleStop()) return
       // 終了APIの失敗を握りつぶさず、レポート画面にエラーと再試行手段を出す(#1015)
       setFinishFailed(true)
       setErrorMessage(resolveFinishOutcomeMessage({ finishFailed: true, forced, limitReached }))
     }
+    if (isStaleStop()) return
     // ポーリングは終了API（=レポート生成のキュー投入）の後に始める。
     // 先に始めるとタイムアウトの3分が生成開始前から減り始める。
     startReportPolling(currentSession.id, currentUser.user_id)
