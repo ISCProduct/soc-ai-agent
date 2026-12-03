@@ -554,7 +554,13 @@ export default function PageContent() {
           </Alert>
         )}
       </Stack>
-      <CompanyUsersPanel companyId={id} />
+      {isPlatform ? (
+        <CompanyUsersPanel companyId={id} />
+      ) : (
+        <Alert severity="info">
+          企業ユーザーの招待・無効化は全校共有の操作のため、システム管理者のみ行えます。
+        </Alert>
+      )}
     </AdminFormContainer>
   )
 }

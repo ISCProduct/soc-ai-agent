@@ -2,6 +2,8 @@ package admin
 
 import (
 	"Backend/internal/config"
+	"Backend/internal/openai"
+	"Backend/internal/usagectx"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -19,7 +21,17 @@ import (
 type AdminVectorService struct {
 	ragBaseURL string
 	httpClient *http.Client
+	// usage は再埋め込みで RAG が使った OpenAI の使用量の記録先（未設定なら記録しない。SOCAIAGENT-555）
+	usage ragUsageReporter
 }
+
+// ragUsageReporter は openai.Client が満たす。
+type ragUsageReporter interface {
+	ReportRAGUsage(ctx context.Context, usage openai.RAGUsage, latency time.Duration)
+}
+
+// SetUsageReporter は再埋め込みの使用量の記録先を設定する（SOCAIAGENT-555）。
+func (s *AdminVectorService) SetUsageReporter(r ragUsageReporter) { s.usage = r }
 
 func NewAdminVectorService() *AdminVectorService {
 	base := config.RAGReviewURL()
@@ -47,7 +59,40 @@ func (s *AdminVectorService) Status(ctx context.Context, company string) (*Admin
 }
 
 func (s *AdminVectorService) Reembed(ctx context.Context, body []byte) (*AdminVectorProxyResult, error) {
-	return s.proxyJSON(ctx, http.MethodPost, s.ragBaseURL+"/vector/reembed", body)
+	started := time.Now()
+	res, err := s.proxyJSON(ctx, http.MethodPost, s.ragBaseURL+"/vector/reembed", body)
+	if err != nil {
+		return nil, err
+	}
+	s.consumeUsage(ctx, res, time.Since(started))
+	return res, nil
+}
+
+// consumeUsage は再埋め込みの応答の usage（取り直しの Web Search・要約。SOCAIAGENT-555）を api_call_logs へ記録し、
+// 管理画面へ返す本文からは取り除く。読めない usage は記録だけ諦める（応答は壊さない）。
+func (s *AdminVectorService) consumeUsage(ctx context.Context, res *AdminVectorProxyResult, latency time.Duration) {
+	payload, ok := res.Payload.(map[string]any)
+	if !ok {
+		return
+	}
+	raw, ok := payload["usage"]
+	if !ok {
+		return
+	}
+	delete(payload, "usage")
+	if s.usage == nil || raw == nil {
+		return
+	}
+	b, err := json.Marshal(raw)
+	if err != nil {
+		return
+	}
+	var usage openai.RAGUsage
+	if err := json.Unmarshal(b, &usage); err != nil {
+		return
+	}
+	// 企業情報の取り直しなので、企業検索の機能名で記録する（実行主体は管理者のリクエストの context から取る）
+	s.usage.ReportRAGUsage(usagectx.WithFeature(ctx, usagectx.FeatureCompanySearch), usage, latency)
 }
 
 func (s *AdminVectorService) proxyJSON(ctx context.Context, method, endpoint string, body []byte) (*AdminVectorProxyResult, error) {

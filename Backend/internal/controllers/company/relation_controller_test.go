@@ -5,10 +5,12 @@ package company_test
 // 実行: cd Backend && go test ./internal/controllers/company/... -run CompanyRelation -v
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -19,6 +21,7 @@ import (
 	"Backend/internal/models"
 	"Backend/internal/openai"
 	companysvc "Backend/internal/services/company"
+	"Backend/internal/usagectx"
 )
 
 func newCompanyRelationController(repo *mocks.CompanyRelationQueryRepositoryMock) *companycontrollers.CompanyRelationController {
@@ -268,6 +271,38 @@ func TestCompanyRelationController_WebSearchCompanies_NoCandidates(t *testing.T)
 	}
 }
 
+func TestCompanyRelationController_GetInterviewHints_Success(t *testing.T) {
+	repo := &mocks.CompanyRelationQueryRepositoryMock{}
+	repo.On("GetCompaniesFiltered", 1, 0, "", "テスト株式会社", "").Return([]models.Company{
+		{ID: 1, Name: "テスト株式会社", Description: "会社概要", WebsiteURL: "https://example.com"},
+	}, int64(1), nil)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/company/hints" {
+			t.Fatalf("unexpected path: %s", r.URL.Path)
+		}
+		_, _ = w.Write([]byte(`{"style_tags":["論理重視"],"top_questions":["志望動機は？"]}`))
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("RAG_REVIEW_URL", srv.URL)
+	_ = os.Unsetenv("RAG_REVIEW_TOKEN")
+
+	req := httptest.NewRequest(http.MethodPost, "/api/companies/interview-hints", strings.NewReader(`{"company_name":"テスト株式会社","position":"エンジニア"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+
+	testsupport.AssertStatus(t, newCompanyRelationController(repo).GetInterviewHints, testsupport.NewCtx(req, rec), http.StatusOK)
+
+	var payload map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := payload["company_brief"]; !ok {
+		t.Fatalf("company_brief が無い: %s", rec.Body.String())
+	}
+	repo.AssertExpectations(t)
+}
+
 func TestCompanyRelationController_ValidateCompany_BudgetExceededHidesSentinel(t *testing.T) {
 	ctrl := newValidatedRelationController(openai.NewWithBaseURL("http://127.0.0.1:1", "gpt-4o-mini"), denyRelationSearchBudget{})
 	req := httptest.NewRequest(http.MethodPost, "/api/companies/validate", strings.NewReader(`{"query":"架空電機"}`))
@@ -336,5 +371,33 @@ func TestCompanyRelationController_GetCompanies_法人番号未解決は基本�
 	}
 	if got.Companies[0]["description"] != "" || got.Companies[0]["basic_only"] != true || got.Companies[1]["description"] != "説明" {
 		t.Fatalf("%v", got.Companies)
+	}
+}
+
+func TestCompanyRelationController_GetInterviewHints_ChecksBudgetBeforeRAG(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		err    error
+		status int
+	}{
+		{"上限超過", usagectx.ErrAIBudgetExceeded, http.StatusTooManyRequests},
+		{"予算取得失敗", usagectx.ErrAIBudgetUnavailable, http.StatusServiceUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &mocks.CompanyRelationQueryRepositoryMock{}
+			repo.On("GetCompaniesFiltered", 1, 0, "", "テスト株式会社", "").Return(nil, int64(0), nil).Maybe()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				t.Error("予算判定に失敗した場合はRAGを呼び出さない")
+				w.WriteHeader(http.StatusInternalServerError)
+			}))
+			t.Cleanup(srv.Close)
+			t.Setenv("RAG_REVIEW_URL", srv.URL)
+			req := httptest.NewRequest(http.MethodPost, "/api/companies/interview-hints", strings.NewReader(`{"company_name":"テスト株式会社"}`))
+			req.Header.Set("Content-Type", "application/json")
+			req = req.WithContext(usagectx.WithAIBudgetCheck(req.Context(), func(context.Context) error {
+				return tc.err
+			}))
+			testsupport.AssertStatus(t, newCompanyRelationController(repo).GetInterviewHints, testsupport.NewCtx(req, httptest.NewRecorder()), tc.status)
+		})
 	}
 }
