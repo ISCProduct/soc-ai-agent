@@ -12,8 +12,8 @@ import (
 	sqlmock "github.com/DATA-DOG/go-sqlmock"
 )
 
-// SOCAIAGENT-721: 古いゲスト掃除の最終更新は is_guest=1 かつ未退会の条件付き。
-// 本登録が先に is_guest=0 にすると RowsAffected=0 で ErrNotStaleGuest になり、退会記録も巻き戻る。
+// SOCAIAGENT-721: 古いゲスト掃除の最終更新は is_guest=1・非管理者・未退会の条件付き。
+// 本登録や管理者付与が先だと RowsAffected=0 で ErrNotStaleGuest になり、退会記録も巻き戻る。
 func TestWithdrawStaleGuest_本登録と重なったら巻き戻す(t *testing.T) {
 	cutoff := time.Date(2026, 11, 15, 3, 0, 0, 0, time.UTC)
 	now := cutoff.Add(7 * 24 * time.Hour)
@@ -35,8 +35,13 @@ func TestWithdrawStaleGuest_本登録と重なったら巻き戻す(t *testing.T
 		WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectExec("DELETE FROM `pending_registrations`").
 		WillReturnResult(sqlmock.NewResult(0, 0))
-	// 本登録が先に終わったので条件に合う行が無い
-	mock.ExpectExec(regexp.QuoteMeta("UPDATE `users` SET")).
+	// 読取り後に管理者へ変わると is_admin=false の条件に合わず 0 件になる。
+	mock.ExpectExec("UPDATE `users` SET .* WHERE \\(id = \\? AND withdrawn_at IS NULL\\) AND \\(is_guest = \\? AND is_admin = \\?\\)").
+		WithArgs(
+			sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
+			sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
+			uint(9), true, false,
+		).
 		WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectRollback()
 

@@ -26,7 +26,7 @@ func (r *UserWithdrawalRepository) Withdraw(userID uint, now time.Time, build re
 
 // WithdrawStaleGuest は、一覧を取ってから退会させるまでの間に、本登録したゲストや使われたゲストを消さないよう、
 // 退会のトランザクションの中で掃除の条件を確かめ直す(SOCAIAGENT-689)。条件は ListStaleGuestIDs と同じ。
-// 最終更新も is_guest=1 かつ未退会の条件付きにし、本登録と重なったら RowsAffected=0 で巻き戻す（SOCAIAGENT-721）。
+// 最終更新も is_guest=1・非管理者・未退会の条件付きにし、本登録や管理者付与と重なったら RowsAffected=0 で巻き戻す（SOCAIAGENT-721）。
 func (r *UserWithdrawalRepository) WithdrawStaleGuest(ctx context.Context, userID uint, cutoff, now time.Time, build repository.WithdrawalRecordBuilder) error {
 	return r.withdraw(ctx, userID, now, func(tx *gorm.DB, user *models.User) error {
 		if !user.IsGuest || user.IsAdmin || !user.CreatedAt.Before(cutoff) {
@@ -46,7 +46,7 @@ func (r *UserWithdrawalRepository) WithdrawStaleGuest(ctx context.Context, userI
 }
 
 // withdraw は論理退会の本体。check が nil でなければ、退会済みの確認のあとに呼び、エラーなら巻き戻す。
-// requireStillGuest が true のとき、ユーザー更新は is_guest=1 かつ未退会の行に限る（SOCAIAGENT-721）。
+// requireStillGuest が true のとき、ユーザー更新は is_guest=1・非管理者・未退会の行に限る（SOCAIAGENT-721）。
 func (r *UserWithdrawalRepository) withdraw(ctx context.Context, userID uint, now time.Time, check func(tx *gorm.DB, user *models.User) error, requireStillGuest bool, build repository.WithdrawalRecordBuilder) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var user models.User
@@ -96,11 +96,12 @@ func (r *UserWithdrawalRepository) withdraw(ctx context.Context, userID uint, no
 }
 
 // applyLogicalWithdrawal は論理退会の印とログイン不能化を条件付きで書く。
-// requireStillGuest なら is_guest=1 も要求する（日次の古いゲスト掃除と本登録の競合対策）。
+// requireStillGuest なら is_guest=1 かつ is_admin=0 も要求する。
+// 読取り後に本登録、または管理者付与が進むと 0 件になり、退会記録ごと巻き戻す（SOCAIAGENT-721）。
 func applyLogicalWithdrawal(tx *gorm.DB, userID uint, now time.Time, requireStillGuest bool) error {
 	q := tx.Model(&models.User{}).Where("id = ? AND withdrawn_at IS NULL", userID)
 	if requireStillGuest {
-		q = q.Where("is_guest = ?", true)
+		q = q.Where("is_guest = ? AND is_admin = ?", true, false)
 	}
 	res := q.Updates(map[string]any{
 		"withdrawn_at":              now,
