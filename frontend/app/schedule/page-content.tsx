@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useRef, useState, useCallback, type KeyboardEvent } from 'react'
 import { formatDateTime } from '@/lib/i18n/format'
 import { useRouter } from 'next/navigation'
 import {
@@ -32,6 +32,7 @@ import DeleteIcon from '@mui/icons-material/Delete'
 import FileDownloadIcon from '@mui/icons-material/FileDownload'
 import { authService } from '@/lib/auth'
 import { datetimeLocalToISO, formatLocalDateKey, isoToDatetimeLocal } from '@/lib/datetime-local'
+import { calendarKeyTarget } from '@/lib/schedule-calendar-keys'
 import { BottomNavSpacer } from '@/components/common/BottomNavSpacer'
 import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { EmptyState } from '@/components/common/EmptyState'
@@ -163,6 +164,34 @@ export default function PageContent() {
         d.getMonth() === date.getMonth() &&
         d.getDate() === date.getDate()
     })
+  }
+
+  // 日付のボタンは、Tab で止まるのを1つ（focusDay の日）にし、ほかへは矢印キーなどで移る（SOCAIAGENT-837）。
+  // 1か月で約30回 Tab を押さないと先へ進めなかったため。focusDay がその月に無ければ、今日（その月なら）か1日にする
+  const [focusDay, setFocusDay] = useState<number | null>(null)
+  const dayButtons = useRef(new Map<number, HTMLButtonElement>())
+  // キーで移ったときだけ、描き直した後にその日のボタンへフォーカスを移す（月をまたぐと描き直しが要るため）
+  const focusAfterRender = useRef(false)
+  const now = new Date()
+  const daysInViewMonth = new Date(viewYear, viewMonth + 1, 0).getDate()
+  const tabbableDay = focusDay !== null && focusDay <= daysInViewMonth
+    ? focusDay
+    : now.getFullYear() === viewYear && now.getMonth() === viewMonth ? now.getDate() : 1
+
+  useEffect(() => {
+    if (!focusAfterRender.current) return
+    focusAfterRender.current = false
+    dayButtons.current.get(tabbableDay)?.focus()
+  })
+
+  const handleDayKeyDown = (day: Date) => (e: KeyboardEvent<HTMLButtonElement>) => {
+    const target = calendarKeyTarget(day, e.key)
+    if (!target) return
+    e.preventDefault()
+    setViewYear(target.getFullYear())
+    setViewMonth(target.getMonth())
+    setFocusDay(target.getDate())
+    focusAfterRender.current = true
   }
 
   const handlePrevMonth = () => {
@@ -359,10 +388,18 @@ export default function PageContent() {
                       {day && (
                         <>
                           {/* マス全体のクリックはマウス・タップ用に残し、キーボードの入口は日付のボタン1つにする（#2215）。
-                              押すとマスのクリックへ伝わり、予定の追加を開く */}
+                              押すとマスのクリックへ伝わり、予定の追加を開く。
+                              Tab で止まるのは月の中で1日だけで、ほかの日へは矢印キーなどで移る（SOCAIAGENT-837） */}
                           <Box
                             component="button"
                             type="button"
+                            ref={(el: HTMLButtonElement | null) => {
+                              if (el) dayButtons.current.set(day.getDate(), el)
+                              else dayButtons.current.delete(day.getDate())
+                            }}
+                            tabIndex={day.getDate() === tabbableDay ? 0 : -1}
+                            onKeyDown={handleDayKeyDown(day)}
+                            onFocus={() => setFocusDay(day.getDate())}
                             aria-label={`${dayLabel}、予定を追加`}
                             aria-current={isToday ? 'date' : undefined}
                             sx={{
