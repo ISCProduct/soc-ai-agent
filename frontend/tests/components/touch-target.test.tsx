@@ -217,7 +217,7 @@ describe('ソースの静的な検査', () => {
   }
 
   it('プロフィールの入力欄は size="small"（高さ約40px）にしない', () => {
-    const tags = openingTags(source('app/profile/page-content.tsx'), 'TextField')
+    const tags = openingTags(source('app/profile/components/ProfileEditForm.tsx'), 'TextField')
     expect(tags.length).toBeGreaterThanOrEqual(6)
     for (const tag of tags) {
       expect(tag).not.toContain('size="small"')
