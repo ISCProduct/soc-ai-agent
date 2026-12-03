@@ -18,7 +18,7 @@ import (
 )
 
 // 本文に出てはいけない DB の文言
-var adminDBDown = errors.New("dial tcp 10.0.0.1:3306: connection refused")
+var errAdminDBDown = errors.New("dial tcp 10.0.0.1:3306: connection refused")
 
 func adminCtx(method, path, body string) (echo.Context, *httptest.ResponseRecorder) {
 	var req *http.Request
@@ -57,7 +57,7 @@ func TestAdminCompanyController_NotFoundVsInternal(t *testing.T) {
 		wantStatus int
 	}{
 		{name: "存在しないは404", err: gorm.ErrRecordNotFound, wantStatus: http.StatusNotFound},
-		{name: "DB障害は500", err: adminDBDown, wantStatus: http.StatusInternalServerError},
+		{name: "DB障害は500", err: errAdminDBDown, wantStatus: http.StatusInternalServerError},
 	}
 	for _, tg := range targets {
 		for _, tc := range cases {
@@ -92,7 +92,7 @@ func TestAdminUserController_NotFoundVsInternal(t *testing.T) {
 		wantStatus int
 	}{
 		{name: "存在しないは404", err: nil, wantStatus: http.StatusNotFound},
-		{name: "DB障害は500", err: adminDBDown, wantStatus: http.StatusInternalServerError},
+		{name: "DB障害は500", err: errAdminDBDown, wantStatus: http.StatusInternalServerError},
 	}
 	for _, tg := range targets {
 		for _, tc := range cases {

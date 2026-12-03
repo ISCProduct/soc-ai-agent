@@ -19,8 +19,8 @@ import (
 	"gorm.io/gorm"
 )
 
-// dbDown は DB 障害のときのエラー。本文に出てはいけない内部の文言を含む
-var dbDown = errors.New("dial tcp 10.0.0.1:3306: connection refused")
+// errDBDown は DB 障害のときのエラー。本文に出てはいけない内部の文言を含む
+var errDBDown = errors.New("dial tcp 10.0.0.1:3306: connection refused")
 
 // assertNoLeak は、応答の本文に内部のエラー文が含まれないことを確かめる
 func assertNoLeak(t *testing.T, rec *httptest.ResponseRecorder) {
@@ -39,7 +39,7 @@ type opCase struct {
 // 取得・開始・終了・発話の保存に共通するエラーの写し方（SOCAIAGENT-776）
 var commonOpCases = []opCase{
 	{name: "存在しないは404", err: fmt.Errorf("find: %w", gorm.ErrRecordNotFound), wantStatus: http.StatusNotFound},
-	{name: "DB障害は500", err: dbDown, wantStatus: http.StatusInternalServerError},
+	{name: "DB障害は500", err: errDBDown, wantStatus: http.StatusInternalServerError},
 	{name: "他人のセッションは403", err: shared.ErrForbidden, wantStatus: http.StatusForbidden},
 }
 
@@ -140,7 +140,7 @@ func TestInterviewController_List_InternalError(t *testing.T) {
 	req = testsupport.WithUserID(req, 1)
 	rec := httptest.NewRecorder()
 	svc := &mocks.InterviewServiceMock{}
-	svc.On("ListSessions", uint(1), 20, 0).Return([]interview.InterviewSessionResponse(nil), int64(0), dbDown)
+	svc.On("ListSessions", uint(1), 20, 0).Return([]interview.InterviewSessionResponse(nil), int64(0), errDBDown)
 	testsupport.AssertStatus(t, newInterviewController(svc).List, testsupport.NewCtx(req, rec), http.StatusInternalServerError)
 	assertNoLeak(t, rec)
 }
