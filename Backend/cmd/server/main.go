@@ -641,7 +641,8 @@ func main() {
 	aiBudgetGuards := routes.NewAIBudgetGuards(aiBudgetService)
 	routes.SetupChatRoutes(api, chatController, cfg.UserSecret, userDeletionService, organizationService, aiBudgetGuards)
 	routes.SetupCompanyRoutes(api, relationController, cfg.UserSecret, userDeletionService, organizationService, aiBudgetGuards)
-	researchChatService := company.NewResearchChatService(companyRepo, companyResearchRepo, researchRAG, aiClient, repositories.NewResearchChatQuotaRepository(db))
+	// 学生向けの公開 API なので、登記照合のゲート（SOCAIAGENT-617）の掛かった取得を渡す
+	researchChatService := company.NewResearchChatService(companyPublicRepo, companyResearchRepo, researchRAG, aiClient, repositories.NewResearchChatQuotaRepository(db))
 	{
 		ondemandLLM := companyfetch.NewLLM(aiClient)
 		ondemandFill := company.NewResearchOnDemandFillService(companyResearchRepo, ondemandLLM, researchRAG, aiClient)

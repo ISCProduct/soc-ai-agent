@@ -9,10 +9,15 @@ import (
 
 // 登記照合による企業の表示ゲート（SOCAIAGENT-617）。
 //
-// COMPANY_REGISTRY_GATE を有効にすると、学生向けの企業一覧・詳細・マッチングの候補・マッチング結果・お気に入りを、
-// 登記と照合できた企業（registry_status = verified）だけに絞る。外国会社等（foreign）と未照合（unverified）は出さない。
-// 管理画面の一覧・集計は絞らない（照合できていない企業を把握して是正するため）。
-// 無効（既定）のときは条件を足さないので、今と同じ表示になる。
+// COMPANY_REGISTRY_GATE を有効にすると、学生向けの経路を登記と照合できた企業（registry_status = verified）だけに絞る。
+// 外国会社等（foreign）と未照合（unverified）は出さない。管理画面の一覧・集計は絞らない（照合できていない企業を
+// 把握して是正するため）。無効（既定）のときは条件を足さないので、今と同じ表示になる。
+// 対象の経路の一覧は docs/wiki/company-registry-gate.md にある（経路を足したら wiki と registry_gate_test.go も直す）。
+//
+// 部品は、条件をどこに書くかで分かれる（名前の末尾がそろえてある）。
+//   - companies を直接引く gorm のクエリ: registryGateWhere（値を ? で渡す）/ withRegistryGate・registryGateScope（alias を渡す）
+//   - 企業 ID の列を持つクエリ（EXISTS で相関させる）: registryGateExistsSQL / registryGateExistsAndSQL / registryGateExistsScope
+//   - 生の SQL の中で企業の別名に条件を書く: registryGateSQL / registryGateAndSQL（alias を渡す）
 
 // registryGateWhere は companies を直接引くクエリに足す条件と値。ゲートが無効なら ok=false。
 func registryGateWhere() (query string, value string, ok bool) {
@@ -32,8 +37,9 @@ func registryGateExistsSQL(companyIDColumn string) string {
 		" AND rg.registry_status = '" + models.RegistryStatusVerified + "')"
 }
 
-// registryGateAnd は生の SQL の WHERE に続けて書く「 AND <条件>」。ゲートが無効なら空文字。
-func registryGateAnd(companyIDColumn string) string {
+// registryGateExistsAndSQL は生の SQL の WHERE に続けて書く「 AND EXISTS (...)」。ゲートが無効なら空文字。
+// 引数は企業 ID の列（テーブル名つき）。企業の別名を渡す registryGateAndSQL と取り違えないこと。
+func registryGateExistsAndSQL(companyIDColumn string) string {
 	if gate := registryGateExistsSQL(companyIDColumn); gate != "" {
 		return " AND " + gate
 	}
@@ -58,6 +64,7 @@ func withRegistryGate(q *gorm.DB, alias string) *gorm.DB {
 }
 
 // registryGateAndSQL は生の SQL の条件に続けて書く「 AND <alias の企業が照合済み>」。ゲートが無効なら空文字。
+// 引数は企業の別名（例 "companies" / "c"）。企業 ID の列を渡す registryGateExistsAndSQL と取り違えないこと。
 func registryGateAndSQL(alias string) string {
 	if cond := registryGateSQL(alias); cond != "" {
 		return " AND " + cond

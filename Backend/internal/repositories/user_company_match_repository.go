@@ -153,7 +153,7 @@ SELECT id FROM (
          ) AS rn
   FROM user_company_matches
   WHERE user_id = ? AND is_favorited = ? AND `+CompanyHasWeightProfileSQL("user_company_matches.company_id")+
-		registryGateAnd("user_company_matches.company_id")+`
+		registryGateExistsAndSQL("user_company_matches.company_id")+`
 ) ranked
 WHERE rn = 1`, userID, true).Scan(&picked).Error
 	if err != nil {

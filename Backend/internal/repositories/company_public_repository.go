@@ -18,8 +18,12 @@ import (
 // /companies/web-search と /companies/validate、および面接・履歴書の
 // 企業ブリーフはこちらを経由する。
 //
-// 埋め込みにより GetWeightProfile など残りの参照系はそのまま引き継ぐ。
-// 企業行・職種行を返す参照を基底に足したら、ここでもガード付きで上書きすること（#1636）。
+// 登記照合のゲート（COMPANY_REGISTRY_GATE。SOCAIAGENT-617）も、ここで上書きした取得に掛ける
+// （FindByID / FindByName / FindAllActiveNames / FindByIDs / FindByCorporateNumber / FindJobPositionByID）。
+//
+// 埋め込みにより GetWeightProfile など残りの参照系はそのまま引き継ぐ。上書きしていないメソッドには
+// どちらのガードも掛からない。企業行・職種行・企業名を返す参照を基底に足したら、ここでも
+// 両方のガード付きで上書きすること（#1636）。company_public_repository_guard_test.go が漏れを検出する。
 type CompanyPublicRepository struct {
 	*CompanyRepository
 }

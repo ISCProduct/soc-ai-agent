@@ -55,17 +55,13 @@ func NewCompanyQueryRepository(db *gorm.DB) *CompanyQueryRepository {
 // 登記照合のゲート（COMPANY_REGISTRY_GATE。SOCAIAGENT-617）が有効なら、照合済みの企業だけにする。
 // 企業詳細を隠しても、求人の API から照合できていない企業が読めないように。
 func publishedCompanyExists(col string) string {
-	gate := ""
-	if cond := registryGateSQL("c"); cond != "" {
-		gate = "\n\t  AND " + cond
-	}
 	return fmt.Sprintf(`EXISTS (
 	SELECT 1 FROM companies c
 	WHERE c.id = %s
 	  AND c.is_active = true
 	  AND c.data_status = 'published'
 	  AND c.deleted_at IS NULL%s
-)`, col, gate)
+)`, col, registryGateAndSQL("c"))
 }
 
 func guestEntryVisibilityGuard(cols ...string) string {
