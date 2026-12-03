@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"Backend/internal/safego"
+	"Backend/internal/services/shared"
 )
 
 // CalendarSyncer は予定の作成・更新・削除を Google カレンダーへ伝える。
@@ -73,7 +74,7 @@ func (s *ScheduleService) Get(userID, eventID uint) (*models.ScheduleEvent, erro
 		return nil, err
 	}
 	if event.UserID != userID {
-		return nil, errors.New("forbidden")
+		return nil, shared.ErrForbidden
 	}
 	return event, nil
 }
@@ -84,7 +85,7 @@ func (s *ScheduleService) Update(userID, eventID uint, companyName, stage, title
 		return nil, err
 	}
 	if event.UserID != userID {
-		return nil, errors.New("forbidden")
+		return nil, shared.ErrForbidden
 	}
 	if strings.TrimSpace(companyName) != "" {
 		event.CompanyName = companyName
@@ -117,7 +118,7 @@ func (s *ScheduleService) Delete(userID, eventID uint) error {
 		return err
 	}
 	if event.UserID != userID {
-		return errors.New("forbidden")
+		return shared.ErrForbidden
 	}
 	googleEventID := event.GoogleCalendarEventID
 	if err := s.repo.Delete(eventID); err != nil {
