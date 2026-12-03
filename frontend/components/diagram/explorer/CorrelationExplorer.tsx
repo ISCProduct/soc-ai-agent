@@ -98,6 +98,9 @@ function FocusedExplorer({ companyId, onFocus, initialMode }: { companyId: numbe
     if (returnFocus.current?.isConnected) returnFocus.current.focus()
     graphRef.current?.querySelector<HTMLElement>(`[data-company-id="${selectedId}"]`)?.focus()
   }
+  function getModalContainer() {
+    return graphRef.current?.closest('main')?.parentElement ?? document.body
+  }
   function toggleExpanded(id: number) {
     setExpandedIds((old) => {
       const next = new Set(old)
@@ -163,10 +166,11 @@ function FocusedExplorer({ companyId, onFocus, initialMode }: { companyId: numbe
     </div>
     <ExpandedGraph open={expandedView} onClose={() => setExpandedView(false)} focusId={companyId} countControl={countControl} selectedId={selectedId}
       details={expandedView ? details : null} onCloseDetails={close}
-      container={() => graphRef.current?.closest('main')?.parentElement ?? document.body}>
+      container={getModalContainer}>
       {expandedView && graph}
     </ExpandedGraph>
     <SwipeableDrawer anchor="bottom" open={!!selected && !desktopDetails && !expandedView} onClose={close} onOpen={() => undefined} disableSwipeToOpen
+      container={getModalContainer}
       transitionDuration={reducedMotion ? 0 : undefined}
       slotProps={{ paper: { className: styles.sheet, role: 'dialog', 'aria-modal': true, 'aria-labelledby': 'company-details-title', sx: { height: '94dvh', maxHeight: 'calc(100dvh - env(safe-area-inset-top) - 8px)', overflow: 'hidden' } } }}>
       <div className={styles.handle} aria-hidden />{!desktopDetails && !expandedView && details}

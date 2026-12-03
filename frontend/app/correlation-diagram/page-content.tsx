@@ -50,12 +50,12 @@ function CorrelationDiagramContent({ user }: { user: User }) {
     <HomeSidebar user={user} onLogout={() => { authService.logout(); router.push('/login') }} mobileOpen={menuOpen} onMobileClose={() => setMenuOpen(false)} />
     <Box component="main" ref={mainRef} sx={{
       flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', overflowY: 'auto',
-      px: { xs: 2, md: 4 }, pt: 1, pb: { xs: 0, md: 3 }, '& button': { minHeight: 44 },
+      px: { xs: companyId === null ? 2.5 : 2, sm: 2, md: 4 }, pt: 1, pb: { xs: 0, md: 3 }, '& button': { minHeight: 44 },
       ...(companyId === null ? { scrollbarWidth: 'none', '&::-webkit-scrollbar': { display: 'none' } } : {}),
     }}>
       <Box component="header" sx={{
         width: '100%', maxWidth: companyId === null ? CONTENT_MAX_WIDTH : undefined, mx: 'auto',
-        mb: companyId === null ? 2 : 1.5, flexShrink: 0,
+        mb: companyId === null ? { xs: 2.5, sm: 2 } : 1.5, flexShrink: 0,
       }}>
         <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 1, mb: 1, minHeight: 48 }}>
           <Button startIcon={<ArrowBack />} onClick={() => companyId ? focusCompany(null) : router.push('/')}>戻る</Button>

@@ -334,6 +334,7 @@
   .nested .cardTitle { font-size:18px; }
   .filters { gap:8px; }
   .relationshipHelp p { inset-block-start:calc(100% + 4px); inset-block-end:auto; }
+  .relationshipHelp[open] summary::before { rotate:90deg; }
   .viewTools { gap:0; }
   .workspace { margin:0 -16px; }
   .viewTools { padding:8px 16px; }
@@ -347,5 +348,4 @@
   .detailBody,.detailHeader,.detailFooter { padding-left:16px; padding-right:16px; }
   .detailHeader { grid-template-areas:"title close"; }
   .detailHeader .context { display:none; }
-  .sheet .detailFooter a { color:var(--ui-mark,#0072b2); background:var(--ui-field,#fff); border:1px solid var(--ui-rule,#d0d7de); }
 }

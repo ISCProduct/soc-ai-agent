@@ -24,14 +24,14 @@ function CompanyPickerRow({ company, onSelect, parentName, nested = false }: {
 }) {
   return <ButtonBase onClick={() => onSelect(company.id, company.capital ? 'capital' : 'business')}
     sx={{
-      width: '100%', px: { xs: 2, sm: 2.5 }, py: nested ? 1.25 : 1.75, minHeight: 56,
+      width: '100%', px: { xs: 2.25, sm: 2.5 }, py: { xs: nested ? 1.5 : 2.25, sm: nested ? 1.25 : 1.75 }, minHeight: 56,
       textAlign: 'left', justifyContent: 'space-between', gap: 2, borderRadius: '10px',
       '&:hover': { bgcolor: UI.paper }, '&.Mui-focusVisible': { outline: `2px solid ${UI.mark}`, outlineOffset: -2 },
     }}>
     <Box component="span" sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
       <Typography component="span" sx={{ display: 'block', fontWeight: 700, fontSize: nested ? 15 : 17, lineHeight: 1.4 }}>{company.name}</Typography>
       {parentName && <Typography component="span" sx={{ display: 'block', mt: 0.25, fontSize: 13, color: UI.inkSoft }}>親会社：{parentName}</Typography>}
-      <Typography component="span" sx={{ display: 'block', mt: 0.5, fontSize: 13, lineHeight: 1.5, color: UI.inkSoft }}>つながりのある企業：{company.neighbors.size}社</Typography>
+      <Typography component="span" sx={{ display: 'block', mt: { xs: 0.75, sm: 0.5 }, fontSize: 13, lineHeight: 1.5, color: UI.inkSoft }}>つながりのある企業：{company.neighbors.size}社</Typography>
     </Box>
     <ArrowForward aria-hidden sx={{ flexShrink: 0, fontSize: nested ? 18 : 20, color: UI.mark }} />
   </ButtonBase>
@@ -97,7 +97,7 @@ export function CompanyPicker({ onSelect }: { onSelect: (id: number, mode: 'capi
   return <Box component="section" aria-labelledby="company-picker-title" sx={{ width: '100%', maxWidth: CONTENT_MAX_WIDTH, mx: 'auto', flexShrink: 0, pb: 3 }}>
     <Box sx={{
       display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'minmax(0, 1fr) minmax(260px, 42%)' },
-      alignItems: 'center', gap: { xs: 1.5, md: 3 }, p: { xs: 2, md: 2.5 }, mb: 2,
+      alignItems: 'center', gap: { xs: 2, sm: 1.5, md: 3 }, p: { xs: 2.5, sm: 2, md: 2.5 }, mb: { xs: 2.5, sm: 2 },
       bgcolor: UI.markTint, border: `1px solid ${UI.rule}`, borderInlineStart: `3px solid ${UI.mark}`, borderRadius: '12px',
     }}>
       <Box>
@@ -106,16 +106,16 @@ export function CompanyPicker({ onSelect }: { onSelect: (id: number, mode: 'capi
       </Box>
       <TextField fullWidth size="small" label="企業名で検索" value={query} onChange={(event) => setQuery(event.target.value)}
         slotProps={{ input: { startAdornment: <InputAdornment position="start"><Search aria-hidden fontSize="small" /></InputAdornment> } }}
-        sx={{ '& .MuiOutlinedInput-root': { minHeight: 44, bgcolor: UI.field, borderRadius: '8px' } }} />
+        sx={{ '& .MuiOutlinedInput-root': { minHeight: { xs: 48, sm: 44 }, bgcolor: UI.field, borderRadius: '8px' } }} />
     </Box>
     {error ? <Alert severity="error" action={<Button onClick={() => setRetry((value) => value + 1)}>再試行</Button>}>企業一覧を取得できませんでした。</Alert>
       : !relations ? <PageLoading message="企業一覧を読み込んでいます…" />
         : <>
-          <Typography role="status" sx={{ mb: 1.5, fontSize: 14, fontWeight: 700, color: UI.inkSoft }}>{visible.length}社</Typography>
+          <Typography role="status" sx={{ mb: { xs: 2, sm: 1.5 }, fontSize: 14, fontWeight: 700, color: UI.inkSoft }}>{visible.length}社</Typography>
           {visible.length === 0 && <Typography>{companies.length === 0 ? '相関図を表示できる企業はまだ登録されていません。' : '条件に合う企業が見つかりません。企業名を変えて検索してください。'}</Typography>}
           <Box component="ul" role="list" sx={{
             display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: rows.length > 1 ? 'repeat(2, minmax(0, 1fr))' : 'minmax(0, 1fr)' },
-            alignItems: 'start', rowGap: { xs: 1.5, lg: 2 }, columnGap: 2.5, listStyle: 'none', m: 0, p: 0,
+            alignItems: 'start', rowGap: { xs: 2, sm: 1.5, lg: 2 }, columnGap: 2.5, listStyle: 'none', m: 0, p: 0,
           }}>
             {rows.map((company) => {
               const children = !keyword ? childrenByParent.get(company.id) : undefined
@@ -125,7 +125,8 @@ export function CompanyPicker({ onSelect }: { onSelect: (id: number, mode: 'capi
                 <CompanyPickerRow company={company} onSelect={onSelect} parentName={parentName} />
                 {children && <Box component="details" sx={{ borderTop: `1px solid ${UI.rule}` }}>
                   <Box component="summary" aria-label={`${company.name}の子会社${children.length}社`} sx={{
-                    px: { xs: 2, sm: 2.5 }, py: 1.5, minHeight: 44, boxSizing: 'border-box', cursor: 'pointer',
+                    px: { xs: 2.25, sm: 2.5 }, py: { xs: 1.75, sm: 1.5 }, minHeight: { xs: 48, sm: 44 },
+                    boxSizing: 'border-box', cursor: 'pointer',
                     bgcolor: UI.markTint, color: UI.mark, fontSize: 14, fontWeight: 600, lineHeight: '20px', borderRadius: '0 0 11px 11px',
                     '&:hover': { bgcolor: UI.paper }, '&:focus-visible': { outline: `2px solid ${UI.mark}`, outlineOffset: -2 },
                   }}>子会社{children.length}社</Box>

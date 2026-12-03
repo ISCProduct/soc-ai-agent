@@ -9,6 +9,7 @@ import ExpandMore from '@mui/icons-material/ExpandMore'
 import OpenInNew from '@mui/icons-material/OpenInNew'
 import { businessText, companyTags, fetchCorrelationCompare, marketLabel, safeSourceURL, type CorrelationCompare, type CorrelationMap, type CorrelationMode, type CorrelationNode } from '@/lib/company/correlation-map'
 import { askResearchChat, MAX_RESEARCH_QUESTION_LENGTH, ResearchChatError, type ResearchChatAnswer } from '@/lib/company/research-chat'
+import { UI } from '@/lib/design/tokens'
 import styles from './explorer.module.css'
 
 export function CompanyDetails({ node, map, mode, onClose, onFocus }: {
@@ -207,7 +208,7 @@ export function CompanyDetails({ node, map, mode, onClose, onFocus }: {
       <Button variant="outlined" fullWidth onClick={() => setAiOpen(true)} className={styles.aiButton}>
         AIに質問する
       </Button>
-      <Button component={Link} href={`/company/${node.id}`} variant="contained" fullWidth>企業詳細を見る</Button>
+      <Button component={Link} href={`/company/${node.id}`} variant="contained" fullWidth sx={{ bgcolor: UI.mark, color: '#fff' }}>企業詳細を見る</Button>
     </footer>
   </div>
 }
