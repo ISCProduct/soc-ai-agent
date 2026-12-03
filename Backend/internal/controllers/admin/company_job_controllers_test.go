@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	admincontrollers "Backend/internal/controllers/admin"
+	"Backend/internal/controllers/httpapi"
 	"Backend/internal/controllers/mocks"
 	"Backend/internal/controllers/testsupport"
 	"Backend/internal/models"
@@ -284,6 +285,35 @@ func TestAdminJobController_GraduateEmployments_List_Success(t *testing.T) {
 	rec := httptest.NewRecorder()
 	testsupport.AssertStatus(t, newAdminJobController(nil, nil, gradRepo, nil).GraduateEmployments, testsupport.NewCtx(req, rec), http.StatusOK)
 	gradRepo.AssertExpectations(t)
+}
+
+// TestAdminJobController_ListLimitClamped は求人・卒業生一覧の limit が上限で頭打ちになることを検証する（SOCAIAGENT-739）。
+func TestAdminJobController_ListLimitClamped(t *testing.T) {
+	tests := []struct {
+		name      string
+		query     string
+		wantLimit int
+	}{
+		{name: "未指定は50件", query: "", wantLimit: 50},
+		{name: "巨大な limit は上限", query: "?limit=1000000", wantLimit: httpapi.MaxListLimit},
+		{name: "上限内はそのまま", query: "?limit=20", wantLimit: 20},
+	}
+	for _, tt := range tests {
+		t.Run("求人/"+tt.name, func(t *testing.T) {
+			companyRepo := &mocks.CompanyRepositoryMock{}
+			companyRepo.On("ListJobPositions", (*uint)(nil), (*uint)(nil), tt.wantLimit).Return([]models.CompanyJobPosition{}, nil)
+			req := httptest.NewRequest(http.MethodGet, "/api/admin/job-positions"+tt.query, nil)
+			testsupport.AssertStatus(t, newAdminJobController(companyRepo, nil, nil, nil).JobPositions, testsupport.NewCtx(req, httptest.NewRecorder()), http.StatusOK)
+			companyRepo.AssertExpectations(t)
+		})
+		t.Run("卒業生/"+tt.name, func(t *testing.T) {
+			gradRepo := &mocks.GraduateEmploymentRepositoryMock{}
+			gradRepo.On("List", (*uint)(nil), (*uint)(nil), tt.wantLimit).Return([]models.GraduateEmployment{}, nil)
+			req := testsupport.WithSchoolFilter(httptest.NewRequest(http.MethodGet, "/api/admin/graduate-employments"+tt.query, nil), nil)
+			testsupport.AssertStatus(t, newAdminJobController(nil, nil, gradRepo, nil).GraduateEmployments, testsupport.NewCtx(req, httptest.NewRecorder()), http.StatusOK)
+			gradRepo.AssertExpectations(t)
+		})
+	}
 }
 
 func TestAdminJobController_GraduateEmploymentSummary_NoNames(t *testing.T) {
