@@ -188,6 +188,9 @@ export default function PageContent() {
     const target = calendarKeyTarget(day, e.key)
     if (!target) return
     e.preventDefault()
+    // 同じ日（日曜の Home・土曜の End）なら何もしない。状態が変わらず描き直されないので、
+    // フォーカスの印だけが残り、後の別の描き直しでフォーカスを奪ってしまうため
+    if (target.getTime() === day.getTime()) return
     setViewYear(target.getFullYear())
     setViewMonth(target.getMonth())
     setFocusDay(target.getDate())

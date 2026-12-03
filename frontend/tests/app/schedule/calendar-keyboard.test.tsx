@@ -181,6 +181,26 @@ describe('予定画面のカレンダーの矢印キーでの移動', () => {
     expect(fireEvent.keyDown(start, { key: 'ArrowDown' })).toBe(false)
   })
 
+  it('土曜で End を押しても（移り先が同じ日）、後で月を切り替えたときにフォーカスを日付へ奪わない', async () => {
+    mockSchedule([])
+    render(<SchedulePage />)
+    const start = await focusToday()
+    fireEvent.keyDown(start, { key: 'End' })
+    const saturday = offset(today(), 6 - today().getDay())
+    const saturdayButton = await screen.findByRole('button', { name: dateLabel(saturday) })
+    await waitFor(() => expect(saturdayButton).toHaveFocus())
+
+    // 土曜でもう一度 End。既定の動きは止めるが、ほかは何も変えない
+    expect(fireEvent.keyDown(saturdayButton, { key: 'End' })).toBe(false)
+    expect(saturdayButton).toHaveFocus()
+
+    const nextMonth = screen.getByRole('button', { name: '次の月' })
+    nextMonth.focus()
+    fireEvent.click(nextMonth)
+    await screen.findByText(heading(new Date(saturday.getFullYear(), saturday.getMonth() + 1, 1)))
+    expect(nextMonth).toHaveFocus()
+  })
+
   it('予定の帯は、これまでどおり Tab で止まる', async () => {
     mockSchedule([{ id: 7, user_id: 1, company_name: 'A社', stage: '1次面接', title: '', scheduled_at: dayIso(10), notes: '' }])
     render(<SchedulePage />)
