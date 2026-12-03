@@ -1,0 +1,71 @@
+package companyfetch
+
+import "slices"
+
+// 企業フィールドごとの「許可ソースと優先順位」(SOCAIAGENT-825)。
+//
+// 公的 API で埋まる項目を AI 検索で上書きしないための表。ここが唯一の定義で、
+// 取得結果のマージ(company.mergeCompanyInfoFrom)・保存(applyCompanyInfoResult)・
+// gBiz 再同期(gbizinfo.applyGBizProfile)が参照する。課金企業かどうかでは変えない。
+//
+// 取得元の値(companies.field_sources の値)。
+const (
+	FieldSrcGBiz   = "gbizinfo"
+	FieldSrcHoujin = "houjin_bangou"
+	FieldSrcEDINET = "edinet"
+	FieldSrcSite   = "website"
+	FieldSrcAI     = "ai" // web_search + LLM。公式値が無い項目に入れる「推定」
+)
+
+// フィールド名(companies.field_sources のキー)。
+const (
+	FieldCorporateNumber = "corporate_number"
+	FieldLocation        = "location"
+	FieldEmployeeCount   = "employee_count"
+	FieldFoundedYear     = "founded_year"
+	FieldWebsiteURL      = "website_url"
+	FieldDescription     = "description"
+	FieldIndustry        = "industry"
+	FieldMainBusiness    = "main_business"
+	FieldCulture         = "culture"
+	FieldWorkStyle       = "work_style"
+	FieldTechStack       = "tech_stack"
+	FieldWelfareDetails  = "welfare_details"
+)
+
+// fieldSourcePolicy はフィールド→許可ソース。先頭ほど優先(強い)。
+// 表に無いソースはそのフィールドへ書けない。法人番号・所在地は公的 API 固定で AI は入れない。
+var fieldSourcePolicy = map[string][]string{
+	FieldCorporateNumber: {FieldSrcHoujin, FieldSrcGBiz},
+	FieldLocation:        {FieldSrcHoujin, FieldSrcGBiz},
+	FieldEmployeeCount:   {FieldSrcGBiz, FieldSrcEDINET, FieldSrcSite, FieldSrcAI},
+	FieldFoundedYear:     {FieldSrcGBiz, FieldSrcEDINET, FieldSrcSite, FieldSrcAI},
+	FieldWebsiteURL:      {FieldSrcGBiz, FieldSrcSite, FieldSrcAI},
+	FieldDescription:     {FieldSrcGBiz, FieldSrcEDINET, FieldSrcSite, FieldSrcAI},
+	FieldIndustry:        {FieldSrcGBiz, FieldSrcEDINET, FieldSrcSite, FieldSrcAI},
+	FieldMainBusiness:    {FieldSrcGBiz, FieldSrcEDINET, FieldSrcSite, FieldSrcAI},
+	FieldCulture:         {FieldSrcSite, FieldSrcAI},
+	FieldWorkStyle:       {FieldSrcSite, FieldSrcAI},
+	FieldTechStack:       {FieldSrcSite, FieldSrcAI},
+	FieldWelfareDetails:  {FieldSrcSite, FieldSrcAI},
+}
+
+// FieldSourceAllowed は src が field に書いてよいソースかを返す。
+func FieldSourceAllowed(field, src string) bool {
+	return slices.Contains(fieldSourcePolicy[field], src)
+}
+
+// FieldSourceMayReplace は、既存の取得元 cur の値を src の値で置き換えてよいかを返す。
+// cur が空(未記録)なら許可ソースであれば置換可。cur が表に無い/同順位以上に強い場合は不可。
+func FieldSourceMayReplace(field, cur, src string) bool {
+	if src == "" { // 取得元不明(旧データ由来の持ち回り)は現状どおり通す
+		return true
+	}
+	order := fieldSourcePolicy[field]
+	n := slices.Index(order, src)
+	if n < 0 {
+		return false
+	}
+	c := slices.Index(order, cur)
+	return c < 0 || n <= c
+}
