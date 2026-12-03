@@ -104,7 +104,8 @@ func (r *UserRepository) ListUsersPaged(limit, offset int, query string, schoolI
 	if err := q.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
-	err := q.Order("created_at desc").Limit(limit).Offset(offset).Find(&ms).Error
+	// 同じ時刻の行もページをまたいでずれないよう、id を第2キーにする（SOCAIAGENT-781）
+	err := q.Order("created_at desc, id desc").Limit(limit).Offset(offset).Find(&ms).Error
 	if err != nil {
 		return nil, 0, err
 	}

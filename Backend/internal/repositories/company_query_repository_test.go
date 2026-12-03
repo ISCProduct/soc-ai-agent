@@ -63,7 +63,7 @@ func TestGetCompaniesFiltered_Order(t *testing.T) {
 			},
 		},
 		{
-			name:       "名前検索時は name ASC",
+			name:       "名前検索時は name ASC。同名の企業は id で並びを固定する（SOCAIAGENT-781）",
 			searchName: "テック",
 			limit:      10,
 			offset:     0,
@@ -73,7 +73,7 @@ func TestGetCompaniesFiltered_Order(t *testing.T) {
 				mock.ExpectQuery("SELECT count.*"+publicCompanyGuards+".*name LIKE").
 					WithArgs(true, "%テック%").
 					WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
-				mock.ExpectQuery(publicCompanyGuards+".*name LIKE.*ORDER BY name ASC LIMIT").
+				mock.ExpectQuery(publicCompanyGuards+".*name LIKE.*ORDER BY name ASC, id ASC LIMIT").
 					WithArgs(true, "%テック%", 10).
 					WillReturnRows(sqlmock.NewRows([]string{"id", "name", "is_active"}).
 						AddRow(1, "テック株式会社", true))
