@@ -247,7 +247,7 @@ describe('API コストモニタリングの画面', () => {
     expect(container.querySelector('.animate-spin')).not.toBeNull()
     await waitFor(() => expect(container.querySelector('.animate-spin')).toBeNull())
 
-    // 日次：グラフと表の2つ、月次：グラフと表の2つ、Realtime：グラフと表の2つ
+    // 日次：グラフと表の2つ、月次：グラフと表の2つ、Realtime：グラフと表の2つ（SOCAIAGENT-813）
     expect(within(card('日次コスト推移')).getAllByText('データなし')).toHaveLength(2)
     expect(within(card('月次コスト推移（過去12ヶ月）')).getAllByText('データなし')).toHaveLength(2)
     expect(within(card(/Realtime 利用状況/)).getAllByText('データなし')).toHaveLength(2)

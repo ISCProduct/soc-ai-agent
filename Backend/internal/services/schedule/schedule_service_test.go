@@ -7,6 +7,7 @@ package schedule_test
 import (
 	"Backend/internal/models"
 	"Backend/internal/services/schedule"
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -54,6 +55,18 @@ func (r *mockScheduleRepo) Update(event *models.ScheduleEvent) error {
 		return errors.New("db error")
 	}
 	r.events[event.ID] = event
+	return nil
+}
+
+func (r *mockScheduleRepo) UpdateGoogleCalendarEventID(_ context.Context, id uint, googleEventID string) error {
+	if r.errOn == "UpdateGoogleCalendarEventID" {
+		return errors.New("db error")
+	}
+	ev, ok := r.events[id]
+	if !ok {
+		return errors.New("record not found")
+	}
+	ev.GoogleCalendarEventID = googleEventID
 	return nil
 }
 

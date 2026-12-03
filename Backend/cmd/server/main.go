@@ -546,7 +546,9 @@ func main() {
 	adminCostsController := admincontrollers.NewAdminCostsController(apiCostService, realtimeUsageService, companySearchBudget)
 	adminAIBudgetController := admincontrollers.NewAIBudgetController(aiBudgetService, auditLogService)
 	userAIBudgetController := usercontrollers.NewAIBudgetController(aiBudgetService)
-	adminVectorController := admincontrollers.NewAdminVectorController(admin.NewAdminVectorService())
+	adminVectorService := admin.NewAdminVectorService()
+	adminVectorService.SetUsageReporter(aiClient) // 再埋め込みの Web Search・要約の使用量（SOCAIAGENT-555）
+	adminVectorController := admincontrollers.NewAdminVectorController(adminVectorService)
 	profileRecalcService := flywheel.NewProfileRecalculationService(profileRecalcRepo, companyRepo)
 	profileRecalcController := admincontrollers.NewAdminProfileRecalculationController(profileRecalcService)
 	userScoreRecalculationService := admin.NewUserScoreRecalculationService(
@@ -739,20 +741,22 @@ func main() {
 	routes.SetupCollectiveInsightRoutes(api, collectiveInsightController, cfg.UserSecret, userDeletionService, organizationService)
 	api.POST("/company-entry", companyEntryController.Submit, echoCompanyEntryRateLimit())
 	api.GET("/whats-new", releaseNoteController.List, routes.EchoUserAuth(cfg.UserSecret, userDeletionService))
-	// これらは企業ユーザー招待・学習データのエクスポート等、担当校に閉じない
-	// 横断操作なので is_admin 必須にする（職員=staff は不可）。SetupAdminRoutes の外で
-	// 作られているため EchoRequireAdmin をグループに明示的に掛ける(#職員ロール)。
-	adminEntry := api.Group("/admin", routes.EchoAdminAuth(userRepo, cfg.AdminSecret), routes.EchoRequireAdmin())
-	adminEntry.POST("/company-entry-submissions/:id/resend-email", companyEntryController.ResendEmail)
+	// 企業応募メールの再送は従来の管理者権限を維持する。
+	api.POST("/admin/company-entry-submissions/:id/resend-email", companyEntryController.ResendEmail, routes.EchoAdminAuth(userRepo, cfg.AdminSecret), routes.EchoRequireAdmin())
+	// 企業ユーザー招待・学習データ出力等は担当校に閉じない横断操作なので、
+	// システム管理者（is_admin かつ担当校0件）だけに限定する（SOCAIAGENT-752）。
+	// EchoRequireAdmin だと担当校付き is_admin も通るため、EchoRequirePlatformAdmin を使う。
+	// SetupAdminRoutes の外で作られているため、グループに明示的に掛ける。
+	adminEntry := api.Group("/admin", routes.EchoAdminAuth(userRepo, cfg.AdminSecret), routes.EchoRequirePlatformAdmin(schoolService))
 	adminEntry.POST("/companies/:id/company-users", adminCompanyUserController.Invite)
 	adminEntry.GET("/companies/:id/company-users", adminCompanyUserController.List)
 	adminEntry.PATCH("/companies/:id/company-users/:userID", adminCompanyUserController.SetDisabled)
-	// 学習データのエクスポート(#268)。候補者の発話と選考結果を含むため管理者のみ。
+	// 学習データのエクスポート(#268)。候補者の発話と選考結果を含むためシステム管理者のみ。
 	adminTrainingController := admincontrollers.NewAdminTrainingController(training.NewService(repositories.NewTrainingExportRepository(db)))
 	// stats は件数しか返さない(個人情報を含まない)。運用から機械的に叩けるよう、
 	// whats-new/ingest と同じサービス間認証にする。管理者になりすます形を避ける。
 	api.GET("/admin/training/stats", adminTrainingController.Stats, routes.EchoStaticSecretAuth(cfg.ServiceSecret))
-	// export は候補者の発話と選考結果を返すので、管理者本人の認証を要求する。
+	// export は候補者の発話と選考結果を返すので、システム管理者本人の認証を要求する。
 	adminEntry.GET("/training/export", adminTrainingController.Export)
 	// CI(GitHub Actions)からのマシン間呼び出しのため、ログインユーザー前提のEchoAdminAuthではなく
 	// 共有シークレットのみで認証する(#861)

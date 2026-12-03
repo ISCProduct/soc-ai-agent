@@ -32,6 +32,12 @@ func (r *ScheduleRepository) Update(event *models.ScheduleEvent) error {
 	return r.db.Save(event).Error
 }
 
+func (r *ScheduleRepository) UpdateGoogleCalendarEventID(ctx context.Context, id uint, googleEventID string) error {
+	return r.db.WithContext(ctx).Model(&models.ScheduleEvent{}).
+		Where("id = ?", id).
+		Update("google_calendar_event_id", googleEventID).Error
+}
+
 func (r *ScheduleRepository) Delete(id uint) error {
 	return r.db.Delete(&models.ScheduleEvent{}, id).Error
 }

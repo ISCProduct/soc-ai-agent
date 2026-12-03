@@ -302,9 +302,9 @@ ES本文と改善文は `es_reviews` に残る。退会の猶予期間中は閲�
 | GET | `/api/company-auth/me` | `X-Company-User-Token` | 自分の情報 |
 | GET | `/api/company-portal/*` | `X-Company-User-Token` | 学生検索・タグ・分析（company_id はJWT由来） |
 | GET/POST/DELETE | `/api/company-portal/school-applications` | `X-Company-User-Token` | 学校への掲載申請（#1506）。申請・取消は owner のみ。他社の申請取消は403 |
-| POST | `/api/admin/companies/{id}/company-users` | admin | 企業ユーザー招待 |
-| GET | `/api/admin/companies/{id}/company-users` | admin | 企業ユーザー一覧 |
-| PATCH | `/api/admin/companies/{id}/company-users/{userID}` | admin | 有効/無効の切替（#1196） |
+| POST | `/api/admin/companies/{id}/company-users` | システム管理者 | 企業ユーザー招待（SOCAIAGENT-752） |
+| GET | `/api/admin/companies/{id}/company-users` | システム管理者 | 企業ユーザー一覧（SOCAIAGENT-752） |
+| PATCH | `/api/admin/companies/{id}/company-users/{userID}` | システム管理者 | 有効/無効の切替（#1196 / SOCAIAGENT-752） |
 
 企業ユーザーの**アクセス剥奪は行削除ではなく無効化**で行う。
 削除はタグの外部キー制約（`RESTRICT`）で失敗する。
