@@ -1,5 +1,6 @@
 """履歴書レビューレポート生成（stream / 非stream 共通）。"""
 from __future__ import annotations
+from services import usage_meter
 from services.prompt_versions import log_prompt_call
 
 import logging
@@ -113,6 +114,7 @@ def generate_resume_report(
         temperature=SCORING_TEMPERATURE,
         seed=SCORING_SEED,
     )
+    usage_meter.record(getattr(resp, "usage", None), resume_review_model())  # SOCAIAGENT-555
     text = (resp.choices[0].message.content or "").strip()
     if not text:
         raise RuntimeError("empty resume review report")
