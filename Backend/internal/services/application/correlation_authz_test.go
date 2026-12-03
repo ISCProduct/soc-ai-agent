@@ -50,7 +50,7 @@ func TestGetCorrelation_OtherCompanyForbidden(t *testing.T) {
 func TestListForOwner_OtherCompanyForbidden(t *testing.T) {
 	access := &stubAccess{}
 	s := &ApplicationService{access: access}
-	_, err := s.ListForOwner(1, 99, "")
+	_, _, err := s.ListForOwner(1, 99, "", 50, 0)
 	if !errors.Is(err, shared.ErrForbidden) {
 		t.Fatalf("got %v want ErrForbidden", err)
 	}
@@ -61,7 +61,7 @@ func TestListForOwner_OtherCompanyForbidden(t *testing.T) {
 
 func TestListForOwner_MissingCompanyIDForbidden(t *testing.T) {
 	s := &ApplicationService{}
-	_, err := s.ListForOwner(1, 0, "")
+	_, _, err := s.ListForOwner(1, 0, "", 50, 0)
 	if !errors.Is(err, shared.ErrForbidden) {
 		t.Fatalf("got %v want ErrForbidden", err)
 	}

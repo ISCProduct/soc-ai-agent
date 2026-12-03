@@ -21,6 +21,7 @@ func SetupCompanyRoutes(api *echo.Group, relationController *companycontrollers.
 	optionalAuth := EchoOptionalUserAuth(userSecret, access, orgs)
 	companies.GET("/web-search", relationController.WebSearchCompanies, echoGuestAIRateLimit(), optionalAuth, budget.Deferred)
 	companies.GET("/brief", relationController.GetCompanyBrief)
+	companies.POST("/interview-hints", relationController.GetInterviewHints, echoGuestAIRateLimit(), optionalAuth, budget.Deferred)
 	companies.POST("/validate", relationController.ValidateCompany, echoGuestAIRateLimit(), optionalAuth, budget.Deferred)
 	// 固定パスを :id より先に登録してEchoが優先解決する（順序は不問だがドキュメント目的で明示）
 	companies.GET("/:id", relationController.GetCompanyByID)
