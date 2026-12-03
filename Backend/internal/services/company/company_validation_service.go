@@ -23,6 +23,10 @@ import (
 var companyValidationCacheTTL = 30 * time.Minute
 
 const companyValidationMaxTok = 200
+const (
+	companyNameValidateLimit = 20
+	companyNameSuggestLimit  = 50
+)
 
 // 失敗を「存在しない」として30分キャッシュすると、実在企業を不存在に見せる（#1447）。
 // 失敗そのものは短時間だけ覚え、同じクエリの web_search を連打しない。
@@ -35,7 +39,7 @@ func init() {
 // companyLookup は企業実在確認に必要な最小の参照インターフェース。
 type companyLookup interface {
 	FindByName(name string) (*models.Company, error)
-	FindAllActiveNames(q string) ([]models.CompanyName, error)
+	FindAllActiveNames(q string, limit int) ([]models.CompanyName, error)
 }
 
 // CompanyValidationResult は企業実在確認の結果。
@@ -160,7 +164,7 @@ func (s *CompanyValidationService) ValidateFromDB(query string) (*CompanyValidat
 			return &result, nil
 		}
 
-		if names, err := s.companyRepo.FindAllActiveNames(q); err == nil {
+		if names, err := s.companyRepo.FindAllActiveNames(q, companyNameValidateLimit); err == nil {
 			for _, n := range names {
 				if normalizeCompanyKey(n.Name) == key {
 					id := n.ID
@@ -208,7 +212,7 @@ func (s *CompanyValidationService) SearchCandidates(ctx context.Context, query s
 	seen := map[string]struct{}{}
 
 	if s.companyRepo != nil {
-		if names, err := s.companyRepo.FindAllActiveNames(q); err == nil {
+		if names, err := s.companyRepo.FindAllActiveNames(q, companyNameSuggestLimit); err == nil {
 			limit := 5
 			if len(names) < limit {
 				limit = len(names)

@@ -13,7 +13,7 @@ import (
 
 func TestAdminCompanyController_Names_ServiceError(t *testing.T) {
 	repo := &mocks.CompanyRepositoryMock{}
-	repo.On("FindAllActiveNames", "").Return(nil, errors.New("db error"))
+	repo.On("FindAllActiveNames", "", 20).Return(nil, errors.New("db error"))
 
 	req := httptest.NewRequest(http.MethodGet, "/api/admin/companies/names", nil)
 	rec := httptest.NewRecorder()
@@ -24,7 +24,7 @@ func TestAdminCompanyController_Names_ServiceError(t *testing.T) {
 func TestAdminCompanyController_Names_Success(t *testing.T) {
 	repo := &mocks.CompanyRepositoryMock{}
 	list := []models.CompanyName{{ID: 1, Name: "Test Corp"}}
-	repo.On("FindAllActiveNames", "Test").Return(list, nil)
+	repo.On("FindAllActiveNames", "Test", 20).Return(list, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/admin/companies/names?q=Test", nil)
 	rec := httptest.NewRecorder()
