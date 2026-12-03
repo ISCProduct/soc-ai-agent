@@ -4,7 +4,7 @@
 
 | 変数 | 説明 |
 |------|------|
-| `REDIS_URL` | 例 `redis://localhost:6379/0`。未設定時はインメモリレート制限 + `go func` / in-process channel |
+| `REDIS_URL` | 例 `redis://localhost:6379/0`。未設定時（または URL 不正時）はインメモリレート制限 + `go func` / in-process channel。設定済みなら起動時に不通でも、復旧後は自動で Redis を使う |
 
 ## ローカル
 
@@ -18,7 +18,46 @@ compose の `backend` サービスは `redis` に依存し、既定で `REDIS_UR
 ## 配置方針
 
 - Redis は **Backend と別コンテナ**（同梱しない）
-- staging/prod は ElastiCache または別 ECS サービス推奨（サイドカー同一タスクは非推奨）
+- 本番は共有 ElastiCache（`infra/terraform/environments/prod/elasticache.tf`）が正。
+  `REDIS_URL` は `rediss://:<AUTHトークン>@<primary endpoint>:6379/0`（転送中暗号化 + AUTH。バックエンドの go-redis / asynq とも TLS・パスワードを引き継いで接続する）。
+  トークン入りなので ECS タスク定義では `environment` ではなく `secrets`（Secrets Manager `soc-app/redis-url` の `redis_url` キー）で渡す
+- 本番の同一タスク内 redis サイドカーは廃止済み。サイドカーはタスクごとに別の Redis になり、
+  2タスク時にレート制限のカウンタとジョブキューが分裂するため
+- ElastiCache は 1ノード・`maxmemory-policy noeviction`・SG は backend タスクの SG からの 6379 のみ + AUTH トークン
+- AUTH トークンは `random_password`（英数字48文字）。tfstate には他の `random_password` と同様に平文で残るため、state のアクセス権で守る
+- staging はこの対象外（別構成）
+
+## 本番切替・ロールバック（SOCAIAGENT-820）
+
+切替で失われるもの: 旧サイドカー上の未処理 asynq ジョブ（`interview:report` / メール等）とレート制限カウンタ。
+どちらも再構築可能（レポートは `POST /api/interviews/:id/report/regenerate` で回復、カウンタは窓が過ぎれば元に戻る）。
+切替は面接の少ない時間帯に行う。
+
+1. `terraform plan` で ElastiCache 一式・AUTH トークン・`soc-app/redis-url` secret の追加と、backend タスク定義（`REDIS_URL` を `secrets` へ移動・redis コンテナ削除）・実行ロールの secret 読み取り権限だけが差分になっていることを確認
+2. ElastiCache と secret を先に作る: `terraform apply -target=aws_secretsmanager_secret_version.redis_url`（依存で ElastiCache・トークンも作られる。数分〜十数分）
+3. 残りを apply し、backend サービスをローリング更新
+4. 確認: backend のログに `[redis] connected (rediss://...)` が出ること。
+   **`起動時に Redis に繋がらない` が出たら、そのタスクは起動時点で接続できていない**（アプリは止まらずメモリで動き続けるので気づきにくい）。復旧すれば再起動なしで自動的に Redis へ切り替わる
+5. 2タスクとも上記ログが出ていることを確認してから完了とする
+
+### AUTH トークンのローテーション
+
+`auth_token_update_strategy = "ROTATE"` を使う。新旧トークンを同時に通せる期間を作り、無停止で切り替える。
+
+1. `random_password.redis_auth` を `terraform apply -replace=random_password.redis_auth -target=aws_elasticache_replication_group.redis`
+   （ROTATE: 新トークンが追加され、旧トークンもまだ有効）
+2. `terraform apply -target=aws_secretsmanager_secret_version.redis_url` で secret を新トークンへ更新
+3. backend サービスを強制再デプロイ（タスク起動時に secret を読むため。全タスクが新トークンで `[redis] connected` を出すこと）
+4. 旧トークンを失効させるには、全タスクの切替後にもう一度 apply して `auth_token_update_strategy = "SET"` で確定する
+   （ROTATE のままだと旧トークンが残る場合がある。実機の挙動は apply 後に確認）
+
+secret の更新だけでは稼働中のタスクに反映されない（起動時に注入される）。ステップ3を忘れないこと。
+
+ロールバック（問題があれば）:
+
+- 当該 PR を revert して apply すれば、`REDIS_URL=redis://localhost:6379/0` とサイドカーが戻る（ElastiCache・トークン・`soc-app/redis-url` secret は削除される）
+- 戻した時点で ElastiCache 上のキューは使われなくなり、未処理ジョブは消える。再生成 API で回復する
+- 切替後に Redis が不通でもアプリは止まらない（レート制限は各タスクのメモリで判定、ジョブは channel にフォールバック）
 
 ## ジョブ
 
@@ -87,7 +126,22 @@ Redis 障害中に Redis ロックは使えないので、ここでは正しさ�
 
 ## フォールバック
 
-Redis 不通時:
+Redis 不通時（起動時から不通でも、起動後に不通になっても同じ）:
 
-- レート制限: フェイルオープン（許可）
+- レート制限: 同じ窓・上限のタスク内メモリで判定する（上限は外さない。ただしタスクごとに数える）
+- OAuth コード: タスク内メモリに置く（別タスクで引き換えると失敗。再ログインで回復）
 - ジョブ: エンキュー失敗時は従来の `go func` / channel にフォールバック
+
+### 起動時に Redis が落ちていた場合
+
+`REDIS_URL` が設定されていて URL が正しければ、起動時の PING に失敗しても Redis クライアントは作る
+（URL が不正なときだけ従来どおりメモリ固定）。go-redis は呼び出しごとに接続を試みるので、
+Redis（ElastiCache）が復旧すれば**タスクを再起動しなくても**共有レート制限・面接上限・asynq が Redis に戻る。
+起動時に nil にすると、復旧後もそのタスクはタスクの寿命中ずっとメモリのままで、タスクごとにバラバラに数えてしまう。
+
+運用上の注意:
+
+- 起動ログに `起動時に Redis に繋がらない` が出たタスクは、接続できるまで共有されない。`[redis] connected` が出ているタスクと混在しうる
+- 不通の間は asynq のワーカーも `Dequeue error` を出し続ける（復旧すれば自動で動き出す。ジョブはエンキュー側が channel にフォールバック済み）
+- 復旧後に Redis が空なら、不通中にメモリで数えた分は持ち越さない（レート制限は窓が短いので実害は小さい）
+- 接続先・認証・TLS の設定ミスでも同じログになる。復旧しないときは URL・SG・証明書を確認する

@@ -35,12 +35,7 @@ func NewClient(rdb *redis.Client) *Client {
 	if rdb == nil {
 		return nil
 	}
-	opt := asynq.RedisClientOpt{
-		Addr:     rdb.Options().Addr,
-		Password: rdb.Options().Password,
-		DB:       rdb.Options().DB,
-		Username: rdb.Options().Username,
-	}
+	opt := RedisOptFromClient(rdb)
 	return &Client{client: asynq.NewClient(opt), inspector: asynq.NewInspector(opt)}
 }
 
@@ -219,5 +214,11 @@ func RedisOptFromClient(rdb *redis.Client) asynq.RedisClientOpt {
 		Password: rdb.Options().Password,
 		DB:       rdb.Options().DB,
 		Username: rdb.Options().Username,
+		// rediss://（ElastiCache の転送中暗号化）のとき TLS を引き継ぐ。落とすと asynq だけ平文で接続して失敗する。
+		TLSConfig: rdb.Options().TLSConfig,
+		// Redis が無応答のとき、メール等の投入が既定（dial 5秒・read 3秒）で HTTP を塞がないよう短くする。
+		DialTimeout:  time.Second,
+		ReadTimeout:  2 * time.Second,
+		WriteTimeout: 2 * time.Second,
 	}
 }
