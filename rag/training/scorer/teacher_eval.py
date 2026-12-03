@@ -174,6 +174,9 @@ def run(
     reference_below: int | None = None,
 ) -> RunResult:
     """教員の評価セットでモデルを評価し、レポートを書く。"""
+    # 同じパスだと、読み込んだモデルをレポートで上書きし、成功したのにモデルが残らない。
+    if Path(model_path).resolve() == Path(report_out).resolve():
+        raise ValueError("--model と --report-out に同じパスは指定できません")
     loaded = model.load(model_path)
     header = loaded.header
     rubric_keys: list[str] = list(header["rubric"]["keys"])

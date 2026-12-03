@@ -163,6 +163,7 @@ python -m training.scorer.teacher_eval \
 | 引数 | 意味 |
 | --- | --- |
 | `--teacher` | 必須。無いときは終了コード 2（レポートは出さない） |
+| `--model` と `--report-out` | 同じパスは指定できない（モデルをレポートで上書きしない） |
 | `--teacher-count` | 採点した教員の人数（名前は書かない） |
 | `--artificial` | 人工データの結果である旨を先頭と表に書く |
 | `--reference-below N` | 教員面接が N 件未満なら MAE に「参考値」を付ける（件数の目安は評価セット確定後） |

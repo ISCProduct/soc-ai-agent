@@ -349,6 +349,28 @@ def test_qwk_na_when_single_category():
     assert "N/A（評価データのラベルと予測が1種類だけで定義できない）" in report
 
 
+@pytest.mark.parametrize("same", ["identical", "via_dotdot"])
+def test_run_rejects_same_model_and_report_path(tmp_path, same):
+    """--model と --report-out が同じファイルなら、モデルをレポートで上書きせず終了コード 2。"""
+    export_dir = _llm_export(tmp_path / "export", n_subjects=5, per_subject=2)
+    holdout = {"subj-00", "subj-01"}
+    model_out = _train_model(tmp_path, export_dir, holdout=holdout)
+    teacher_dir = _teacher_from_export(export_dir, tmp_path / "teacher", sorted(holdout))
+    before = model_out.read_bytes()
+    other = model_out if same == "identical" else tmp_path / "export" / ".." / model_out.name
+    with pytest.raises(ValueError, match="同じパス"):
+        teacher_eval.run(model_out, export_dir, teacher_dir, other)
+    assert model_out.read_bytes() == before
+    rc = teacher_eval.main([
+        "--model", str(model_out),
+        "--export", str(export_dir),
+        "--teacher", str(teacher_dir),
+        "--report-out", str(other),
+    ])
+    assert rc == 2
+    assert model_out.read_bytes() == before
+
+
 def test_main_returns_2_without_teacher(tmp_path):
     export_dir = _llm_export(tmp_path / "export", n_subjects=4, per_subject=2)
     model_out = _train_model(tmp_path, export_dir, holdout={"subj-00"})
