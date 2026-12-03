@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, type MutableRefObject, type RefObject } from 'react'
+import { useCallback, useEffect, useRef, type MutableRefObject, type RefObject } from 'react'
 import type { InterviewStatus } from '../types'
 import { initialVadState, stepVad, type VadState } from '../lib/vadDecision'
 
@@ -55,46 +55,49 @@ export function useHandsFreeVad({
   discardRecording,
   onPause,
 }: UseHandsFreeVadArgs) {
-  useEffect(() => {
-    // ハンズフリー時は常時。ボタン録音時は録音中だけ pause 検出（SOCAIAGENT-749）。
-    if (status !== 'connected' || !streamRef.current) return
-    if (!handsFreeMode && !isRecording) return
-    // jsdom など AudioContext が無い環境では何もしない（ブラウザの面接画面では存在する）。
-    if (typeof AudioContext === 'undefined') return
+  const startRef = useRef(startRecording)
+  const stopRef = useRef(stopRecording)
+  const discardRef = useRef(discardRecording)
+  const pauseRef = useRef(onPause)
+  startRef.current = startRecording
+  stopRef.current = stopRecording
+  discardRef.current = discardRecording
+  pauseRef.current = onPause
+
+  const attach = useCallback((handsFree: boolean) => {
+    const stream = streamRef.current
+    if (!stream || typeof AudioContext === 'undefined') return
     const audioCtx = new AudioContext()
-    const source = audioCtx.createMediaStreamSource(streamRef.current)
+    const source = audioCtx.createMediaStreamSource(stream)
     const analyser = audioCtx.createAnalyser()
     analyser.fftSize = 512
     source.connect(analyser)
     const buf = new Float32Array(analyser.fftSize)
     let vad: VadState = initialVadState()
-    let rafId: number
+    let rafId = 0
 
     const tick = () => {
       rafId = requestAnimationFrame(tick)
       analyser.getFloatTimeDomainData(buf)
       const rms = Math.sqrt(buf.reduce((s, v) => s + v * v, 0) / buf.length)
-
-      // 送信中・AI発話中は新しい録音を始めない。
       const canStart =
-        handsFreeMode && !isRecordingRef.current && !turnPendingRef.current && !aiSpeakingRef.current
-      // ハンズフリー時は externalRecording を渡さない（既存の自動制御のまま）。
-      const externalRecording = handsFreeMode ? undefined : isRecordingRef.current
+        handsFree && !isRecordingRef.current && !turnPendingRef.current && !aiSpeakingRef.current
+      // ハンズフリー時は externalRecording を渡さない。録音開始で effect をやり直さない。
+      const externalRecording = handsFree ? undefined : isRecordingRef.current
       const { state, action } = stepVad(vad, { rms, now: Date.now(), canStart, externalRecording })
       vad = state
-
       switch (action) {
         case 'start':
-          if (handsFreeMode) startRecording()
+          if (handsFree) startRef.current()
           break
         case 'stop':
-          if (handsFreeMode) stopRecording()
+          if (handsFree) stopRef.current()
           break
         case 'discard':
-          if (handsFreeMode) discardRecording()
+          if (handsFree) discardRef.current()
           break
         case 'pause':
-          onPause?.()
+          pauseRef.current?.()
           break
       }
     }
@@ -105,5 +108,18 @@ export function useHandsFreeVad({
       source.disconnect()
       audioCtx.close().catch(() => {})
     }
-  }, [handsFreeMode, isRecording, status])
+  }, [aiSpeakingRef, isRecordingRef, streamRef, turnPendingRef])
+
+  // ハンズフリーは isRecording の変化で作り直さない。作り直すと録音開始直後に
+  // 未録音の状態へ戻り、無音での自動停止・送信ができなくなる。
+  useEffect(() => {
+    if (!handsFreeMode || status !== 'connected') return
+    return attach(true)
+  }, [attach, handsFreeMode, status])
+
+  // ボタン録音中だけ pause を見る。こちらは録音の開始・終了で付け外す。
+  useEffect(() => {
+    if (handsFreeMode || !isRecording || status !== 'connected') return
+    return attach(false)
+  }, [attach, handsFreeMode, isRecording, status])
 }

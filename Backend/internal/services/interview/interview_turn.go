@@ -390,7 +390,7 @@ func (s *InterviewService) speakReply(
 	voice := ttsVoiceForGenderAndLang(session.InterviewerGender, session.Language)
 	ttsText := applyCompanyReadingForTTS(aiText, companyName, companyReading)
 	ttsStart := time.Now()
-	audio, ttsOutcome, err := s.speak(ctx, ttsText, voice)
+	audio, localCues, ttsOutcome, err := s.speak(ctx, ttsText, voice)
 	// 失敗しても課金されている可能性があるため、成否に関わらず記録する（#1294）。
 	// Breaker で OpenAI を飛ばしてローカルで読み上げたときだけ記録しない（#1833）。
 	if ttsOutcome.PrimaryTried {
@@ -399,10 +399,11 @@ func (s *InterviewService) speakReply(
 	if err != nil {
 		log.Printf("[Interview] tts error: %v", err)
 		audio = nil
+		localCues = nil
 	}
 	var cues []MouthCue
-	if ttsOutcome.Local && s.speech != nil {
-		for _, c := range s.speech.LastLocalMouthCues() {
+	if ttsOutcome.Local {
+		for _, c := range localCues {
 			cues = append(cues, MouthCue{StartMs: c.StartMs, EndMs: c.EndMs, Shape: c.Shape})
 		}
 	}
