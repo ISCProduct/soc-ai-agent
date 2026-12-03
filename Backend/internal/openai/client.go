@@ -117,7 +117,9 @@ type ProxyUsage struct {
 	Model            string
 	PromptTokens     int
 	CompletionTokens int
-	Latency          time.Duration
+	// WebSearchCalls は RAG が web_search ツールを使った回数（ツール料。SOCAIAGENT-555）
+	WebSearchCalls int
+	Latency        time.Duration
 }
 
 // ReportProxyUsage は RAG が実行した生成の使用量を記録する(#1533)。
@@ -141,6 +143,7 @@ func (cli *Client) ReportProxyUsage(ctx context.Context, u ProxyUsage) {
 		OrganizationID:   orgID,
 		PromptTokens:     u.PromptTokens,
 		CompletionTokens: u.CompletionTokens,
+		WebSearchCalls:   u.WebSearchCalls,
 		LatencyMs:        int(u.Latency.Milliseconds()),
 	})
 }
