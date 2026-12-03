@@ -81,6 +81,10 @@ func (r *memScheduleRepo) DeleteWithCalendarSync(_ context.Context, id, _ uint, 
 	return r.Delete(id)
 }
 
+func (r *memScheduleRepo) UpdateGoogleCalendarEventID(ctx context.Context, id uint, googleEventID string) error {
+	return r.SetGoogleEventID(ctx, id, googleEventID)
+}
+
 func (r *memScheduleRepo) SetGoogleEventID(_ context.Context, id uint, googleEventID string) error {
 	if r.setIDs == nil {
 		r.setIDs = map[uint]string{}
