@@ -3,13 +3,16 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"Backend/internal/middleware"
 
 	"github.com/labstack/echo/v4"
+	"gorm.io/gorm"
 )
 
 // setupEcho はテスト用のEchoインスタンスを生成する
@@ -226,4 +229,28 @@ func TestErrorCodeConstants(t *testing.T) {
 		}
 		seen[c] = true
 	}
+}
+
+// TestNotFoundOrInternal は「対象が無い」だけを 404 にし、それ以外は DB の文言を出さずに 500 にすることを見る（SOCAIAGENT-776）。
+func TestNotFoundOrInternal(t *testing.T) {
+	t.Run("見つからないは404", func(t *testing.T) {
+		var he *echo.HTTPError
+		if err := NotFoundOrInternal(fmt.Errorf("wrap: %w", gorm.ErrRecordNotFound), "company not found"); !errors.As(err, &he) || he.Code != http.StatusNotFound || he.Message != "company not found" {
+			t.Fatalf("404 company not found を期待したが %v", err)
+		}
+	})
+	t.Run("それ以外は500で、本文に元の文言を出さない", func(t *testing.T) {
+		var he *echo.HTTPError
+		err := NotFoundOrInternal(errors.New("dial tcp 10.0.0.1: connection refused"), "company not found")
+		if !errors.As(err, &he) || he.Code != http.StatusInternalServerError {
+			t.Fatalf("500 を期待したが %v", err)
+		}
+		apiErr, ok := he.Message.(middleware.APIError)
+		if !ok || apiErr.Code != ErrCodeInternalError {
+			t.Fatalf("INTERNAL_ERROR を期待したが %#v", he.Message)
+		}
+		if strings.Contains(fmt.Sprint(he.Message), "dial tcp") {
+			t.Fatalf("本文に DB の文言が出ている: %v", he.Message)
+		}
+	})
 }
