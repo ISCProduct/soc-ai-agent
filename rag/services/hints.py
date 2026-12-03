@@ -1,5 +1,6 @@
 """面接ヒントの Web Search と構造化パース。"""
 from __future__ import annotations
+from services import usage_meter
 from services.output_schemas import HINTS_PARSE_SCHEMA, is_schema_unsupported, json_response_format
 from services.prompt_versions import log_prompt_call
 
@@ -55,13 +56,12 @@ async def _run_hints_web_search_pipeline(
 
     全体に上限時間があり、過ぎたら空文字を返す（services/deadline.py、SOCAIAGENT-558）。
     """
-    # 上限までに検索が終わっていれば、要約が間に合わなくても検索結果の連結を返す
-    # （要約が失敗したときと同じ扱い。下の except 節）
-    progress: dict = {}
+    # 要約が間に合わない／失敗した場合は空を返す。
+    # 生テキストを返すと再埋め込みが既存のヒントを上書きしてしまう。
     return await run_with_deadline(
-        lambda executor: _hints_web_search_steps(company_name, role_text, queries, executor, progress),
+        lambda executor: _hints_web_search_steps(company_name, role_text, queries, executor, None),
         "hints_web_search", company_name,
-        fallback=lambda: progress.get("raw", ""),
+        fallback=lambda: "",
     )
 
 
@@ -74,7 +74,8 @@ async def _hints_web_search_steps(
     loop = asyncio.get_event_loop()
 
     raw_results = list(await asyncio.gather(
-        *[loop.run_in_executor(executor, m._web_search_openai, q) for q in queries]
+        # 使用量を集める文脈（usage_meter）を引き継ぐため bind で包む（SOCAIAGENT-555）
+        *[loop.run_in_executor(executor, usage_meter.bind(m._web_search_openai, q)) for q in queries]
     ))
     raw_results = [r for r in raw_results if r]
 
@@ -86,7 +87,8 @@ async def _hints_web_search_steps(
     # 面接観点での要約（一次情報優先）
     api_key = os.getenv("OPENAI_API_KEY")
     if not api_key:
-        return "\n\n".join(raw_results)
+        logger.warning("hints summary skipped: OPENAI_API_KEY is not set company=%s", company_name)
+        return ""
     client = m.OpenAI(api_key=api_key, timeout=m.OPENAI_TIMEOUT_SEC)
     combined = "\n\n---\n\n".join(raw_results)[:5000]
     prompt = (
@@ -134,12 +136,13 @@ async def _hints_web_search_steps(
             temperature=0.2,
             max_tokens=800,
         ))
+        usage_meter.record(getattr(resp, "usage", None), summary_model())  # SOCAIAGENT-555
         summary = resp.choices[0].message.content or ""
         logger.info("hints web search summary company=%s chars=%d", company_name, len(summary))
         return summary.strip()
     except Exception as exc:
         logger.warning("hints web search summary failed company=%s error=%s", company_name, exc)
-        return "\n\n".join(raw_results)
+        return ""
 
 
 def _parse_hints_from_text(company_name: str, position: str, research_text: str) -> CompanyHintsResponse:
@@ -147,6 +150,10 @@ def _parse_hints_from_text(company_name: str, position: str, research_text: str)
     import json as _json
     import main as m
 
+    # 根拠のないテキストで LLM を呼ぶと、推測の質問を作るうえに毎回課金される（SOCAIAGENT-741）
+    if not research_text.strip():
+        logger.info("hints parse skipped company=%s llm_skipped=true reason=empty_research", company_name)
+        return CompanyHintsResponse(style_tags=[], top_questions=[])
     api_key = os.getenv("OPENAI_API_KEY")
     if not api_key:
         return CompanyHintsResponse(style_tags=[], top_questions=[])
@@ -198,6 +205,7 @@ def _parse_hints_from_text(company_name: str, position: str, research_text: str)
                 raise
             logger.warning("structured outputs unsupported model=%s; falling back to json mode error=%s", model, exc)
             resp = create({"type": "json_object"})
+        usage_meter.record(getattr(resp, "usage", None), model)  # SOCAIAGENT-555
         raw = resp.choices[0].message.content or "{}"
         data = _json.loads(raw)
         return CompanyHintsResponse(

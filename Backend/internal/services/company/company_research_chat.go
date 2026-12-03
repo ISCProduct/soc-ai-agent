@@ -21,9 +21,10 @@ import (
 // 企業研究AIチャット（SOCAIAGENT-724）。設計は DesignDoc SOCAIAGENT-722 §3.2・§3.4。
 //
 // 学生の質問に、登録済みの企業情報・company_facts の数字・RAG の文章だけを材料にして答える。
-// Web検索はしない。材料に無いことは推測せず「確認できない」（not_found）と返す。
+// 通常は Web 検索しない。材料に無いことは推測せず「確認できない」（not_found）と返す。
+// COMPANY_RESEARCH_ONDEMAND_FILL=true のときだけ、allowlist の数字不足時に1回取得して保存し再回答する。
 //   - 材料には M1, M2 … の番号を振り、AI に使った番号を返させる。渡していない番号を挙げた回答は捨てる。
-//   - 材料が1つも無ければ AI を呼ばずに not_found を返す（費用をかけない）。
+//   - 材料が1つも無ければ AI を呼ばずに not_found を返す（オンデマンドで埋めたあと再収集する）。
 //   - 質問は外部の AI（ベクトル化と回答）へ送る前に、呼び出し側（コントローラ）で伏字にしておく。
 
 // FeatureCompanyResearchChat は api_call_logs の機能名（費用の集計軸）。
@@ -72,16 +73,29 @@ type researchQuota interface {
 	Reserve(ctx context.Context, userID uint, day time.Time, limit int) (bool, error)
 }
 
+// ResearchOnDemandFiller は不足数字のオンデマンド取得。未注入・フラグOFFなら何もしない。
+type ResearchOnDemandFiller interface {
+	FillMissing(ctx context.Context, company *models.Company, kinds []ResearchFactKind) (bool, error)
+}
+
 type ResearchChatService struct {
 	companies repository.CompanyRepository
 	research  repository.CompanyResearchRepository
 	rag       researchQuerier
 	llm       researchLLM
 	quota     researchQuota
+	ondemand  ResearchOnDemandFiller
 }
 
 func NewResearchChatService(companies repository.CompanyRepository, research repository.CompanyResearchRepository, rag researchQuerier, llm researchLLM, quota researchQuota) *ResearchChatService {
 	return &ResearchChatService{companies: companies, research: research, rag: rag, llm: llm, quota: quota}
+}
+
+// SetOnDemandFiller は不足時のオンデマンド取得を注入する。
+func (s *ResearchChatService) SetOnDemandFiller(f ResearchOnDemandFiller) {
+	if s != nil {
+		s.ondemand = f
+	}
 }
 
 func researchChatEnabled() bool { return os.Getenv("COMPANY_RESEARCH_CHAT_ENABLED") == "true" }
@@ -135,10 +149,65 @@ func (s *ResearchChatService) Ask(ctx context.Context, userID, companyID, compar
 	if err != nil {
 		return nil, err
 	}
-	answer := &ResearchChatAnswer{Status: "not_found", Answer: researchNotFoundText, Sources: []ResearchChatSource{}, CompanyIDs: ids}
+	notFound := &ResearchChatAnswer{Status: "not_found", Answer: researchNotFoundText, Sources: []ResearchChatSource{}, CompanyIDs: ids}
 	if len(materials) == 0 {
+		if filled, fillErr := s.fillOnDemandOnce(ctx, companies, question); fillErr != nil {
+			return nil, fillErr
+		} else if filled {
+			materials, err = s.collectMaterials(ctx, companies, question)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if len(materials) == 0 {
+			return notFound, nil
+		}
+	}
+	answer, err := s.answerFromMaterials(ctx, companies, materials, question, ids)
+	if err != nil {
+		return nil, err
+	}
+	if answer.Status == "answered" {
 		return answer, nil
 	}
+	// not_found かつ allowlist の数字不足 → 1回だけ埋めて再回答（冷却は Fill 側）。
+	if filled, fillErr := s.fillOnDemandOnce(ctx, companies, question); fillErr != nil {
+		return nil, fillErr
+	} else if filled {
+		materials, err = s.collectMaterials(ctx, companies, question)
+		if err != nil {
+			return nil, err
+		}
+		if len(materials) > 0 {
+			return s.answerFromMaterials(ctx, companies, materials, question, ids)
+		}
+	}
+	return notFound, nil
+}
+
+func (s *ResearchChatService) fillOnDemandOnce(ctx context.Context, companies []*models.Company, question string) (bool, error) {
+	if !researchOnDemandFillEnabled() || s.ondemand == nil {
+		return false, nil
+	}
+	kinds := DetectResearchFactKinds(question)
+	if len(kinds) == 0 {
+		return false, nil
+	}
+	any := false
+	for _, c := range companies {
+		ok, err := s.ondemand.FillMissing(ctx, c, kinds)
+		if err != nil {
+			return false, err
+		}
+		if ok {
+			any = true
+		}
+	}
+	return any, nil
+}
+
+func (s *ResearchChatService) answerFromMaterials(ctx context.Context, companies []*models.Company, materials []researchMaterial, question string, ids []uint) (*ResearchChatAnswer, error) {
+	answer := &ResearchChatAnswer{Status: "not_found", Answer: researchNotFoundText, Sources: []ResearchChatSource{}, CompanyIDs: ids}
 	// 質問は呼び出し側で伏字済み。材料（企業の文章）まで伏字にすると企業名が崩れるので、ガードは外す。
 	llmCtx := usagectx.WithFeature(openai.WithoutInputGuard(ctx), FeatureCompanyResearchChat)
 	raw, err := s.llm.ChatCompletionJSON(llmCtx, researchSystemPrompt, buildResearchUserPrompt(companies, materials, question), 0.1, 500)
@@ -266,9 +335,21 @@ func registeredProfileText(c *models.Company) string {
 	addf("業種", c.Industry)
 	addf("主な事業", c.MainBusiness)
 	addf("会社の説明", c.Description)
+	addf("企業文化", c.Culture)
 	addf("所在地", c.Location)
 	if c.FoundedYear > 0 {
 		addf("設立年", strconv.Itoa(c.FoundedYear))
+	}
+	// マスタに載っている数字も材料にする。ここに入れないと「従業員数は？」が
+	// EDINET 未取込の会社で全部 not_found になり、画面上は使い物にならない。
+	if c.EmployeeCount > 0 {
+		addf("従業員数", models.FormatEmployeeCount(c.EmployeeCount, c.EmployeeCountBasis))
+	}
+	if c.AverageAge > 0 {
+		addf("平均年齢", strconv.FormatFloat(c.AverageAge, 'f', -1, 64)+"歳")
+	}
+	if c.FemaleRatio > 0 {
+		addf("女性比率", strconv.FormatFloat(c.FemaleRatio, 'f', -1, 64)+"%")
 	}
 	addf("公式サイト", c.WebsiteURL)
 	return strings.Join(parts, "\n")
@@ -302,6 +383,8 @@ func factSourceTitle(f models.CompanyFact) string {
 		return "有価証券報告書（EDINET）"
 	case models.ResearchSourceGBizINFO:
 		return "gBizINFO"
+	case models.ResearchSourceWebSearch:
+		return "Web検索（保存済み）"
 	}
 	return f.SourceType
 }

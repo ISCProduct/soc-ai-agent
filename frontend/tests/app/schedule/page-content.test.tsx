@@ -27,7 +27,7 @@ function isoAtJstMidnight30(day: number): string {
   return new Date(Date.UTC(now.getFullYear(), now.getMonth(), day - 1, 15, 30)).toISOString()
 }
 
-function mockFetch(events: Ev[], options: { getStatus?: number } = {}) {
+function mockFetch(events: Ev[], options: { getStatus?: number; saveFails?: 'network' | number } = {}) {
   const calls: Array<{ url: string; method: string; body?: unknown }> = []
   global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET'
@@ -36,7 +36,9 @@ function mockFetch(events: Ev[], options: { getStatus?: number } = {}) {
       const status = options.getStatus ?? 200
       return { ok: status < 400, status, json: async () => events, text: async () => '' } as Response
     }
-    return { ok: true, status: 200, json: async () => ({}), text: async () => '' } as Response
+    if (options.saveFails === 'network') throw new TypeError('Failed to fetch')
+    const status = typeof options.saveFails === 'number' ? options.saveFails : 200
+    return { ok: status < 400, status, json: async () => ({}), text: async () => 'internal detail' } as Response
   }) as unknown as typeof fetch
   return calls
 }
@@ -153,5 +155,74 @@ describe('選考スケジュールの画面', () => {
     mockFetch([], { getStatus: 500 })
     render(<PageContent />)
     expect(await screen.findByText('スケジュールの取得に失敗しました')).toBeInTheDocument()
+  })
+
+  // SOCAIAGENT-743: 保存の失敗はダイアログの中に出す（裏の画面に出すと見えない）。応答本文は出さない
+  it.each([
+    ['通信が切れた', 'network' as const, '保存できませんでした。通信を確かめてもう一度お試しください'],
+    ['サーバーが失敗を返した', 500, '保存できませんでした。入力内容を確かめて、もう一度お試しください'],
+  ])('保存で%sら、ダイアログを開いたまま中にエラーを出す', async (_label, saveFails, message) => {
+    mockFetch([], { saveFails })
+    render(<PageContent />)
+    await screen.findByText('この月の予定はまだありません')
+    fireEvent.click(screen.getByRole('button', { name: '追加' }))
+    const dialog = screen.getByRole('dialog')
+    fireEvent.change(within(dialog).getByLabelText(/企業名/), { target: { value: 'テスト商事' } })
+    fireEvent.change(within(dialog).getByLabelText(/^日時/), { target: { value: '2026-12-01T10:00' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: '保存' }))
+
+    expect(await within(dialog).findByText(message)).toBeInTheDocument()
+    expect(screen.queryByText('internal detail')).not.toBeInTheDocument()
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+  })
+
+  it('企業名と日時が空のうちは保存できない', async () => {
+    mockFetch([])
+    render(<PageContent />)
+    await screen.findByText('この月の予定はまだありません')
+    fireEvent.click(screen.getByRole('button', { name: '追加' }))
+    const dialog = screen.getByRole('dialog')
+    const save = within(dialog).getByRole('button', { name: '保存' })
+    expect(save).toBeDisabled()
+    fireEvent.change(within(dialog).getByLabelText(/企業名/), { target: { value: 'テスト商事' } })
+    expect(save).toBeDisabled()
+    fireEvent.change(within(dialog).getByLabelText(/^日時/), { target: { value: '2026-12-01T10:00' } })
+    expect(save).toBeEnabled()
+  })
+
+  it('保存中は Esc・キャンセルで閉じず、その後の失敗をダイアログの中に出す', async () => {
+    let rejectSave: (e: Error) => void = () => {}
+    global.fetch = jest.fn((_url: string, init?: RequestInit) => {
+      if ((init?.method ?? 'GET') === 'GET') {
+        return Promise.resolve({ ok: true, status: 200, json: async () => [], text: async () => '' } as Response)
+      }
+      return new Promise<Response>((_, reject) => { rejectSave = reject })
+    }) as unknown as typeof fetch
+    render(<PageContent />)
+    await screen.findByText('この月の予定はまだありません')
+    fireEvent.click(screen.getByRole('button', { name: '追加' }))
+    const dialog = screen.getByRole('dialog')
+    fireEvent.change(within(dialog).getByLabelText(/企業名/), { target: { value: 'テスト商事' } })
+    fireEvent.change(within(dialog).getByLabelText(/^日時/), { target: { value: '2026-12-01T10:00' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: '保存' }))
+
+    expect(within(dialog).getByRole('button', { name: 'キャンセル' })).toBeDisabled()
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+
+    rejectSave(new TypeError('Failed to fetch'))
+    expect(
+      await within(screen.getByRole('dialog')).findByText('保存できませんでした。通信を確かめてもう一度お試しください'),
+    ).toBeInTheDocument()
+  })
+
+  // #2219: 段階の色はテーマが表示設定に応じて配る CSS 変数。知らない段階は「その他」の色にする
+  it('一覧の段階の札は、段階ごとの色の変数で塗り、知らない段階は「その他」の変数にする', async () => {
+    mockFetch([event({ id: 1, stage: '内定', company_name: 'A社' }), event({ id: 2, stage: '一次面接', company_name: 'B社' })])
+    render(<PageContent />)
+    await screen.findAllByText('A社')
+    const chipOf = (label: string) => screen.getAllByText(label).map((el) => el.closest('.MuiChip-root')).find(Boolean) as HTMLElement
+    expect(getComputedStyle(chipOf('内定')).backgroundColor).toContain('var(--ui-stage-4')
+    expect(getComputedStyle(chipOf('一次面接')).backgroundColor).toContain('var(--ui-stage-5')
   })
 })
