@@ -252,9 +252,9 @@ func (s *ApplicationService) updateStatus(applicationID uint, userID uint, statu
 		return nil, fmt.Errorf("invalid_status: 無効なステータス %s", status)
 	}
 
-	app, err := s.appRepo.FindByID(applicationID)
+	app, err := s.findApplication(applicationID)
 	if err != nil {
-		return nil, fmt.Errorf("application_not_found: 応募データが見つかりません: %w", err)
+		return nil, err
 	}
 	if !isAdmin && app.UserID != userID {
 		return nil, fmt.Errorf("forbidden: 権限がありません")
@@ -309,9 +309,9 @@ func (s *ApplicationService) Withdraw(applicationID, userID uint, isAdmin bool) 
 
 // Accept 内定を承諾する（§10.4）。offered 以外は application_not_offered を返す。
 func (s *ApplicationService) Accept(applicationID, userID uint, isAdmin bool) (*models.UserApplicationStatus, error) {
-	app, err := s.appRepo.FindByID(applicationID)
+	app, err := s.findApplication(applicationID)
 	if err != nil {
-		return nil, fmt.Errorf("application_not_found: 応募データが見つかりません: %w", err)
+		return nil, err
 	}
 	if !isAdmin && app.UserID != userID {
 		return nil, fmt.Errorf("forbidden: 権限がありません")
@@ -351,14 +351,28 @@ func (s *ApplicationService) ListForOwner(userID, companyID uint, status string,
 // UpdateStatusAsOwner は企業オーナーによる選考ステータス更新。
 // 応募の company_id の所有者のみ許可し、遷移表は管理者相当を使う。
 func (s *ApplicationService) UpdateStatusAsOwner(applicationID, userID uint, status string, notes *string) (*models.UserApplicationStatus, error) {
-	app, err := s.appRepo.FindByID(applicationID)
+	app, err := s.findApplication(applicationID)
 	if err != nil {
-		return nil, fmt.Errorf("application_not_found: 応募データが見つかりません: %w", err)
+		return nil, err
 	}
 	if err := s.requireCompanyOwner(userID, app.CompanyID); err != nil {
 		return nil, err
 	}
 	return s.UpdateStatus(applicationID, userID, status, notes, true)
+}
+
+// findApplication は応募を取得する。存在しないときだけ application_not_found（404 に写る）を付ける。
+// DB 障害などはコードを付けずに返す（controller が 500 にする。SOCAIAGENT-776）。
+// 以前は DB 障害も application_not_found にしていたので、DB が止まっていても 404 になっていた。
+func (s *ApplicationService) findApplication(applicationID uint) (*models.UserApplicationStatus, error) {
+	app, err := s.appRepo.FindByID(applicationID)
+	if err == nil {
+		return app, nil
+	}
+	if errors.Is(err, repository.ErrNotFound) {
+		return nil, fmt.Errorf("application_not_found: 応募データが見つかりません: %w", err)
+	}
+	return nil, fmt.Errorf("応募データ取得エラー: %w", err)
 }
 
 // requireCompanyOwner は company_ownerships の所有者のみ通す。platform admin は通さない。
