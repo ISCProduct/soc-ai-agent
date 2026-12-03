@@ -101,7 +101,11 @@ func (m *mockUserRepo) ListUsersPaged(l, o int, q string, schoolID *uint) ([]mod
 	return args.Get(0).([]models.User), args.Get(1).(int64), args.Error(2)
 }
 func (m *mockUserRepo) UpdateUser(u *models.User) error { return m.Called(u).Error(0) }
-func (m *mockUserRepo) DeleteUser(id uint) error        { return m.Called(id).Error(0) }
+func (m *mockUserRepo) PromoteGuestUser(_ context.Context, u *models.User) (bool, error) {
+	args := m.Called(u)
+	return args.Bool(0), args.Error(1)
+}
+func (m *mockUserRepo) DeleteUser(id uint) error { return m.Called(id).Error(0) }
 func (m *mockUserRepo) RenewEmailVerification(id uint, token string, expires time.Time) (bool, error) {
 	args := m.Called(id, token, expires)
 	return args.Bool(0), args.Error(1)
