@@ -2,10 +2,12 @@ package chat
 
 import (
 	"Backend/internal/models"
+	"Backend/internal/services/shared"
 	"Backend/internal/usagectx"
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 )
@@ -143,7 +145,8 @@ func (s *ChatService) evaluateJobFitScoreWithAI(ctx context.Context, jobCategory
 		jobCode,
 		questionType,
 		question,
-		answer,
+		// 回答はほかの経路（面接・職務経歴書）と同じく、参照データとして区切って入れる（SOCAIAGENT-657）
+		shared.WrapUntrustedText(answer, "ユーザーの回答"),
 		strings.Join(coreKeywords, ", "),
 		strings.Join(relatedKeywords, ", "),
 	)
@@ -170,8 +173,19 @@ func (s *ChatService) evaluateJobFitScoreWithAI(ctx context.Context, jobCategory
 	if err := json.Unmarshal([]byte(response[jsonStart:jsonEnd+1]), &evaluation); err != nil {
 		return nil, fmt.Errorf("failed to parse job fit evaluation: %w", err)
 	}
+	evaluation.Score = clampJobFitScore(evaluation.Score)
 
 	return &evaluation, nil
+}
+
+// clampJobFitScore は職種の採点を 0〜100 に収める（SOCAIAGENT-657）。範囲の外だったときは値だけをログに残す
+// （急に増えたらプロンプトかモデルの変化を疑う）。
+func clampJobFitScore(score int) int {
+	clamped := min(max(score, 0), 100)
+	if clamped != score {
+		log.Printf("[ChatJobFit] score out of range: %d -> %d", score, clamped)
+	}
+	return clamped
 }
 
 func (s *ChatService) getLastAssistantMessage(history []models.ChatMessage) string {

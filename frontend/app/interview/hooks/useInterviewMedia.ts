@@ -3,8 +3,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { InterviewStatus } from '../types'
 import { shouldStartInterviewMediaPreview } from './mediaPreviewGate'
+import { setAudioOutputId } from '@/lib/interview/audio-output'
 import {
   MEDIA_CONSTRAINTS,
+  buildMediaConstraints,
   classifyMediaErrorKind,
   isStreamUsable,
   mediaErrorMessage,
@@ -26,6 +28,14 @@ export function useInterviewMedia({ loading, status }: UseInterviewMediaArgs) {
   const [micEnabled, setMicEnabled] = useState(true)
   const [cameraEnabled, setCameraEnabled] = useState(true)
   const [lobbyPermissionError, setLobbyPermissionError] = useState<string | null>(null)
+  // 準備画面で選んだ機器（#2634）。'' は既定の機器。
+  // 取得（acquireStream）は再生成しない callback なので、最新値は ref からも読めるようにする。
+  const [micId, setMicId] = useState('')
+  const [cameraId, setCameraId] = useState('')
+  const [speakerId, setSpeakerId] = useState('')
+  const deviceIdsRef = useRef({ mic: '', camera: '' })
+  // 準備画面のプレビューに繋いだストリーム。音量メーターと機器一覧の取得のきっかけに使う。
+  const [lobbyStream, setLobbyStream] = useState<MediaStream | null>(null)
 
   const streamRef = useRef<MediaStream | null>(null)
   // getUserMedia の同時実行を1本にまとめる。
@@ -57,7 +67,19 @@ export function useInterviewMedia({ loading, status }: UseInterviewMediaArgs) {
     if (acquiringRef.current) return acquiringRef.current
 
     const pending = (async () => {
-      const stream = await navigator.mediaDevices.getUserMedia(MEDIA_CONSTRAINTS)
+      const { mic, camera } = deviceIdsRef.current
+      let stream: MediaStream
+      try {
+        stream = await navigator.mediaDevices.getUserMedia(buildMediaConstraints(mic, camera))
+      } catch (err: unknown) {
+        // 選んだ機器が抜かれた等で取れないときは、既定の機器で取り直す
+        const name = (err as { name?: unknown } | null)?.name
+        if ((!mic && !camera) || (name !== 'OverconstrainedError' && name !== 'NotFoundError')) throw err
+        deviceIdsRef.current = { mic: '', camera: '' }
+        setMicId('')
+        setCameraId('')
+        stream = await navigator.mediaDevices.getUserMedia(MEDIA_CONSTRAINTS)
+      }
       // 待っている間に別経路が使えるストリームを確保していたら、
       // 今取得したほうを捨てる。掴みっぱなしを作らない。
       const existing = streamRef.current
@@ -92,7 +114,7 @@ export function useInterviewMedia({ loading, status }: UseInterviewMediaArgs) {
       try {
         // 取得は acquireStream に一本化する。ここで直接 getUserMedia すると
         // handleStart の ensureStream() と二重に走り、片方が取り残される。
-        const stream = await acquireStream()
+        const stream = await acquireForLobby()
         // cancelled でもストリームは止めない。streamRef が所有しており、
         // 面接中も使い続ける。ここで止めると handleStart 側が死んだストリームを掴む。
         if (cancelled) return
@@ -100,6 +122,7 @@ export function useInterviewMedia({ loading, status }: UseInterviewMediaArgs) {
           lobbyVideoRef.current.srcObject = stream
           lobbyVideoRef.current.play().catch(() => undefined)
         }
+        setLobbyStream(stream)
         setLobbyPermissionError(null)
       } catch (err: unknown) {
         if (cancelled) return
@@ -121,13 +144,11 @@ export function useInterviewMedia({ loading, status }: UseInterviewMediaArgs) {
     }
   }, [status])
 
-  const classifyMediaError = async (err: unknown): Promise<string> => {
-    const kind = classifyMediaErrorKind(err)
-    if (kind !== 'denied') return mediaErrorMessage(kind)
-
-    // 権限拒否と分かっている場合だけ、どちらが拒否されたのかを個別に確かめる。
-    // デバイス使用中など他の失敗でここへ来ると、この問い合わせも失敗して
-    // 「許可したのに権限エラー」と誤表示する原因になる。
+  /**
+   * カメラとマイクを1つずつ取り直し、権限で拒否されたものの名前を返す。
+   * 使用中や未検出は権限の問題ではないので挙げない。
+   */
+  const findBlockedDevices = async (): Promise<string[]> => {
     const blocked: string[] = []
     for (const [label, constraints] of [
       ['カメラ', { video: true }],
@@ -137,11 +158,38 @@ export function useInterviewMedia({ loading, status }: UseInterviewMediaArgs) {
         const probe = await navigator.mediaDevices.getUserMedia(constraints)
         probe.getTracks().forEach((t) => t.stop())
       } catch (probeErr) {
-        // 拒否されたものだけを挙げる。使用中や未検出は権限の問題ではない。
         if (classifyMediaErrorKind(probeErr) === 'denied') blocked.push(label)
       }
     }
+    return blocked
+  }
+
+  const classifyMediaError = async (err: unknown): Promise<string> => {
+    const kind = classifyMediaErrorKind(err)
+    if (kind !== 'denied') return mediaErrorMessage(kind)
+
+    // 権限拒否と分かっている場合だけ、どちらが拒否されたのかを個別に確かめる。
+    // デバイス使用中など他の失敗でここへ来ると、この問い合わせも失敗して
+    // 「許可したのに権限エラー」と誤表示する原因になる。
+    const blocked = await findBlockedDevices()
     return mediaErrorMessage('denied', blocked.length > 0 ? blocked.join('と') : undefined)
+  }
+
+  /**
+   * 準備画面用の取得。
+   *
+   * 初めて開いて許可ダイアログに答えた回だけ、許可したのに拒否扱いで失敗し、
+   * リロードすると直る不具合があった (#2633)。拒否扱いで失敗しても、
+   * 個別に確かめてどちらも拒否されていなければ、もう一度だけ取り直す。
+   */
+  const acquireForLobby = async (): Promise<MediaStream> => {
+    try {
+      return await acquireStream()
+    } catch (err: unknown) {
+      if (classifyMediaErrorKind(err) !== 'denied') throw err
+      if ((await findBlockedDevices()).length > 0) throw err
+      return acquireStream()
+    }
   }
 
   /** ページリロードせず getUserMedia を再実行する（会社選択状態を維持）。 */
@@ -154,7 +202,11 @@ export function useInterviewMedia({ loading, status }: UseInterviewMediaArgs) {
     // 進行中の取得があれば、その結果を掴まないよう捨てる
     acquiringRef.current = null
     try {
-      const stream = await acquireStream()
+      const stream = await acquireForLobby()
+      // 取り直したトラックにも、今のオン／オフを引き継ぐ
+      stream.getAudioTracks().forEach((t) => { t.enabled = micEnabled })
+      stream.getVideoTracks().forEach((t) => { t.enabled = cameraEnabled })
+      setLobbyStream(stream)
       // エラー UI 解除後に video がマウントされるのを待つ
       await new Promise<void>((resolve) => {
         requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
@@ -166,6 +218,19 @@ export function useInterviewMedia({ loading, status }: UseInterviewMediaArgs) {
     } catch (err: unknown) {
       setLobbyPermissionError(await classifyMediaError(err))
     }
+  }
+
+  /** 準備画面でマイク／カメラを選び直す。今のストリームを止めて、選んだ機器で取り直す。 */
+  const selectInputDevice = async (kind: 'mic' | 'camera', id: string) => {
+    deviceIdsRef.current = { ...deviceIdsRef.current, [kind]: id }
+    if (kind === 'mic') setMicId(id)
+    else setCameraId(id)
+    await retryLobbyPreview()
+  }
+
+  const selectSpeaker = (id: string) => {
+    setAudioOutputId(id)
+    setSpeakerId(id)
   }
 
   const ensureStream = async (): Promise<MediaStream> => {
@@ -183,6 +248,7 @@ export function useInterviewMedia({ loading, status }: UseInterviewMediaArgs) {
   }
 
   const stopStream = () => {
+    setLobbyStream(null)
     // 進行中の取得結果が後から streamRef に入るのを防ぐ。
     // これが無いと、停止したつもりのストリームが残って次回の取得を妨げる。
     const pending = acquiringRef.current
@@ -269,6 +335,12 @@ export function useInterviewMedia({ loading, status }: UseInterviewMediaArgs) {
     startVideoRecording,
     stopAndCollectVideoBlob,
     retryLobbyPreview,
+    lobbyStream,
+    micId,
+    cameraId,
+    speakerId,
+    selectInputDevice,
+    selectSpeaker,
   }
 }
 

@@ -70,13 +70,13 @@ func (s *CrawlService) executeFillCorporateNumbers(source *models.CrawlSource) e
 	limit := corporateNumberFillLimit()
 	var tried, filled, unresolved, failed int
 	var lastTried uint
-	err := s.forEachActiveCompanyPage(200, func(c models.Company) error {
+	err := s.forEachActiveCompanyPage(200, func(ctx context.Context, c models.Company) error {
 		if tried >= limit || (after != 0 && uint64(c.ID) >= after) || c.IsGuestEntry || strings.TrimSpace(c.CorporateNumber) != "" {
 			return nil
 		}
 		tried++
 		lastTried = c.ID
-		corp, err := s.numberFinder.ResolveCorporateNumber(context.Background(), c.Name, c.Location)
+		corp, err := s.numberFinder.ResolveCorporateNumber(ctx, c.Name, c.Location)
 		if err != nil {
 			failed++
 			return err
@@ -85,7 +85,7 @@ func (s *CrawlService) executeFillCorporateNumbers(source *models.CrawlSource) e
 			unresolved++
 			return nil
 		}
-		wrote, err := filler.FillCorporateNumberIfEmpty(context.Background(), c.ID, corp.CorporateNumber)
+		wrote, err := filler.FillCorporateNumberIfEmpty(ctx, c.ID, corp.CorporateNumber)
 		if err != nil {
 			failed++
 			return err
