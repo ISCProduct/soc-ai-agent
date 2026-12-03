@@ -133,6 +133,10 @@ jobs:
       - name: pip-audit の例外判定
         run: ./automation/test/pip-audit-filter-test.sh
 
+      # terraform apply 事前確認スクリプト（aws / gh をフェイクに差し替えて検証）。
+      - name: tf-preflight の自己チェック
+        run: ./infra/scripts/test/tf-preflight-test.sh
+
       # 版番号の比較対象。checkout の既定は fetch-depth=1 で origin/develop を
       # 持たないため、ここで取得する。
       - name: develop を取得（版番号の比較用）
