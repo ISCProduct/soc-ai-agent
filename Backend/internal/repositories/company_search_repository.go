@@ -68,6 +68,22 @@ type CompanySearchRow struct {
 	SourceURL           string `json:"source_url"`
 	LastFetchConfidence string `json:"last_fetch_confidence"`
 	LastModelUsed       string `json:"last_model_used"`
+	// 法人番号が未解決なら基本情報のみ（SOCAIAGENT-827）。番号そのものは返さない。
+	CorporateNumber string `json:"-"`
+	BasicOnly       bool   `json:"basic_only,omitempty"`
+}
+
+// applyBasicOnly は法人番号が未解決の行から AI 補完の項目を外す。
+func applyBasicOnly(rows []CompanySearchRow) {
+	for i := range rows {
+		if models.IsCorporateNumberResolved(rows[i].CorporateNumber) {
+			continue
+		}
+		rows[i].BasicOnly = true
+		rows[i].Description = ""
+		rows[i].LastFetchConfidence = ""
+		rows[i].LastModelUsed = ""
+	}
 }
 
 // visibleCompanyForSearch は学生に見せてよい企業（applyCompanyFilters と同じ判定）。
@@ -112,13 +128,14 @@ func (r *CompanySearchRepository) Search(ctx context.Context, f CompanySearchFil
 	err := q.Session(&gorm.Session{}).
 		Select("companies.id, companies.name, COALESCE(companies.industry, '') AS industry, COALESCE(companies.location, '') AS location, COALESCE(companies.description, '') AS description, COALESCE(companies.logo_url, '') AS logo_url, " +
 			"COALESCE(companies.source_type, '') AS source_type, COALESCE(companies.source_url, '') AS source_url, " +
-			"COALESCE(companies.last_fetch_confidence, '') AS last_fetch_confidence, COALESCE(companies.last_model_used, '') AS last_model_used").
+			"COALESCE(companies.last_fetch_confidence, '') AS last_fetch_confidence, COALESCE(companies.last_model_used, '') AS last_model_used, COALESCE(companies.corporate_number, '') AS corporate_number").
 		Order("companies.name ASC, companies.id ASC").
 		Limit(f.Limit).Offset(f.Offset).
 		Scan(&rows).Error
 	if err != nil {
 		return nil, 0, err
 	}
+	applyBasicOnly(rows)
 	return rows, total, nil
 }
 

@@ -27,6 +27,12 @@ import {
 } from '@/lib/admin/company-info-form'
 import { CompanyUsersPanel } from '@/components/admin/CompanyUsersPanel'
 
+type CorporateNumberCandidate = {
+  corporate_number: string
+  name: string
+  address: string
+}
+
 export default function PageContent() {
   const params = useParams()
   const id = params.id as string
@@ -52,6 +58,12 @@ export default function PageContent() {
   const [confirmLoading, setConfirmLoading] = useState(false)
   const [previewPending, setPreviewPending] = useState(false)
 
+  // 法人番号は reducer の外で持つ（SOCAIAGENT-827）
+  const [corporateNumber, setCorporateNumber] = useState('')
+  // 法人番号の候補（国税庁 API）。自動では確定せず、運営が選んで確定する（SOCAIAGENT-827）
+  const [candidates, setCandidates] = useState<CorporateNumberCandidate[] | null>(null)
+  const [candidateMsg, setCandidateMsg] = useState('')
+  const [candidateLoading, setCandidateLoading] = useState(false)
   // 入力欄の値は1つの reducer にまとめる（以前は項目ごとに useState が約30個あった。SOCAIAGENT-540）
   const [form, dispatch] = useReducer(companyInfoFormReducer, INITIAL_COMPANY_INFO_FORM)
   const setField = <K extends keyof CompanyInfoForm>(field: K, value: CompanyInfoForm[K]) =>
@@ -70,6 +82,7 @@ export default function PageContent() {
       .then((r) => r.json())
       .then((data) => {
         dispatch({ type: 'loaded', data })
+        setCorporateNumber(data.corporate_number || '')
         setPreviewPending(false)
       })
       .catch(() => setError('企業情報の取得に失敗しました'))
@@ -192,6 +205,50 @@ export default function PageContent() {
     }
   }
 
+  const findCandidates = async () => {
+    setCandidateMsg('')
+    setCandidates(null)
+    setCandidateLoading(true)
+    try {
+      const res = await fetch(`/api/admin/companies/${id}/corporate-number-candidates`, {
+        headers: authService.getAdminFetchHeaders(),
+      })
+      if (res.status === 503) {
+        setCandidateMsg('法人番号 API が未設定のため候補を出せません。手入力してください')
+        return
+      }
+      const d = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        setCandidateMsg(d?.error || d?.message || '候補の取得に失敗しました')
+        return
+      }
+      setCandidates(d.candidates ?? [])
+    } catch {
+      setCandidateMsg('候補の取得に失敗しました')
+    } finally {
+      setCandidateLoading(false)
+    }
+  }
+
+  // 候補を選んだ番号だけを保存する（他の入力欄の未保存の編集は送らない）。検査用数字の検証は API 側
+  const confirmCandidate = async (number: string) => {
+    setError('')
+    setSuccess('')
+    const res = await fetch(`/api/admin/companies/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', ...authService.getAdminFetchHeaders() },
+      body: JSON.stringify({ corporate_number: number }),
+    })
+    if (!res.ok) {
+      const d = await res.json().catch(() => ({}))
+      setError(d?.error || '法人番号の保存に失敗しました')
+      return
+    }
+    setCorporateNumber(number)
+    setCandidates(null)
+    setSuccess('法人番号を確定しました')
+  }
+
   const handleSave = async () => {
     setError('')
     setSuccess('')
@@ -207,6 +264,8 @@ export default function PageContent() {
         industry,
         location,
         website_url: websiteUrl,
+        // 空のままなら送らない（API は未指定を変更なしとして扱う）
+        ...(corporateNumber.trim() ? { corporate_number: corporateNumber.trim() } : {}),
         founded_year: foundedYear ? parseInt(foundedYear, 10) : undefined,
         employee_count: employeeCount ? parseInt(employeeCount, 10) : undefined,
         main_business: mainBusiness,
@@ -338,6 +397,47 @@ export default function PageContent() {
         )}
         {show('website_url') && (
           <TextField label="公式サイトURL" value={websiteUrl} onChange={(e) => setField('websiteUrl', e.target.value)} />
+        )}
+        <TextField
+          label="法人番号（13桁）"
+          value={corporateNumber}
+          onChange={(e) => setCorporateNumber(e.target.value)}
+          error={corporateNumber.trim() !== '' && !/^\d{13}$/.test(corporateNumber.trim())}
+          helperText={
+            corporateNumber.trim()
+              ? '国税庁の法人番号公表サイトで確認した番号を入れてください。未入力のあいだ、学生向けには基本情報のみ表示されます。'
+              : '未入力のため、学生向けには基本情報のみ表示されます。国税庁の法人番号公表サイトで確認して入力してください。'
+          }
+          slotProps={{ htmlInput: { inputMode: 'numeric', maxLength: 13 } }}
+          disabled={!isPlatform}
+        />
+        {isPlatform && (
+          <Stack spacing={1}>
+            <Button variant="outlined" size="small" onClick={findCandidates} disabled={candidateLoading || !name.trim()} sx={{ alignSelf: 'flex-start' }}>
+              {candidateLoading ? '検索中…' : '候補を探す'}
+            </Button>
+            {candidateMsg && <Alert severity="warning">{candidateMsg}</Alert>}
+            {candidates?.length === 0 && (
+              <Alert severity="info">候補が見つかりませんでした。国税庁の法人番号公表サイトで確認して手入力してください。</Alert>
+            )}
+            {candidates && candidates.length > 0 && (
+              <Stack component="ul" spacing={1} sx={{ listStyle: 'none', p: 0, m: 0 }} aria-label="法人番号の候補">
+                {candidates.map((c) => (
+                  <Stack component="li" key={c.corporate_number} direction="row" spacing={2} alignItems="center" justifyContent="space-between">
+                    <Stack>
+                      <Typography variant="body2">{c.name}</Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        {c.corporate_number}・{c.address || '所在地不明'}
+                      </Typography>
+                    </Stack>
+                    <Button size="small" variant="contained" onClick={() => confirmCandidate(c.corporate_number)} aria-label={`${c.name}（${c.corporate_number}）をこの番号で確定`}>
+                      この番号で確定
+                    </Button>
+                  </Stack>
+                ))}
+              </Stack>
+            )}
+          </Stack>
         )}
         {(show('founded_year') || show('employee_count')) && (
           <Stack direction="row" spacing={2}>

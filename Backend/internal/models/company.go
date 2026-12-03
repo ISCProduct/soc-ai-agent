@@ -81,6 +81,9 @@ type Company struct {
 	IsActive   bool `gorm:"default:true;index:idx_companies_active_status_industry,priority:1;index:idx_companies_active_status_id,priority:1" json:"is_active"`
 	IsVerified bool `gorm:"default:false" json:"is_verified"` // 認証済み企業フラグ
 
+	// BasicOnly は公開 API で法人番号が未解決のため基本情報のみ返していること（DBの列ではない。PublicView が立てる）。
+	BasicOnly bool `gorm:"-" json:"basic_only,omitempty"`
+
 	CreatedAt time.Time      `json:"created_at"`
 	UpdatedAt time.Time      `json:"updated_at"`
 	DeletedAt gorm.DeletedAt `gorm:"index" json:"deleted_at,omitempty"`

@@ -696,6 +696,13 @@ components:
         female_ratio: { type: number, format: double, description: 女性比率（%） }
         is_active: { type: boolean, default: true }
         is_verified: { type: boolean, default: false }
+        basic_only:
+          type: boolean
+          description: |
+            学生・教員向けの公開 API（`/api/companies`・`/api/companies/{id}`・`/api/companies/search`）で、
+            法人番号が未解決（13桁の数字でない）のため基本情報のみ返していることを示す。true のとき説明文・文化・
+            技術・数値・取得メタ（`description` / `culture` / `tech_stack` / `employee_count` / `last_model_used` など）は空。
+            管理画面・企業ポータルのレスポンスには付かない。
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         deleted_at: { type: string, format: date-time }
@@ -2507,6 +2514,7 @@ paths:
             type: string
         - in: query
           name: readiness
+          description: "ready / missing / no_corporate_number（法人番号が未解決の企業のみ）"
           schema:
             type: string
         - in: query
@@ -3122,6 +3130,45 @@ paths:
           description: 成功
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/PlatformAdminOnly" }
+
+  /api/admin/companies/{id}/corporate-number-candidates:
+    get:
+      tags: [admin-companies]
+      summary: 法人番号の候補を探す
+      description: |
+        企業名で国税庁 法人番号 API を1回だけ検索し、候補（法人番号・商号・所在地）を最大10件返す。
+        登録済みの所在地と一致する候補を先に並べ、閉鎖済みは除く。自動確定はしない。
+        運営が候補を選び、企業更新 API（PUT `/api/admin/companies/{id}` の `corporate_number`、検査用数字を検証）で保存する。
+      security: [{ adminAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: 候補（0件なら空配列）
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  candidates:
+                    type: array
+                    maxItems: 10
+                    items:
+                      type: object
+                      properties:
+                        corporate_number: { type: string }
+                        name: { type: string }
+                        address: { type: string }
+                        post_code: { type: string }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/PlatformAdminOnly" }
+        "404": { description: 企業が無い }
+        "502": { description: 法人番号 API の呼び出しに失敗 }
+        "503": { description: 法人番号 API のアプリケーションIDが未設定 }
 
   /api/admin/companies/{id}/gbiz-sync:
     post:
