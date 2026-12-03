@@ -21,8 +21,12 @@ async function drain(stream: ReadableStream<Uint8Array>): Promise<number> {
 
 describe('measureTransfer', () => {
   it('流したバイト数と、受信開始から流し終わるまでの時間を1回だけ通知する', async () => {
-    const clock = [1000, 1450] // 開始時刻の記録、流し終わり
-    const now = () => clock.shift() as number
+    let t = 1000
+    const now = () => {
+      const current = t
+      t += 450 // 呼ぶたびに進む時計。開始から流し終わりまでで450ms
+      return current
+    }
     const seen: TransferTiming[] = []
 
     const out = measureTransfer(streamOf([new Uint8Array(10), new Uint8Array(25)]), {
@@ -54,5 +58,40 @@ describe('measureTransfer', () => {
     await reader.read()
     await reader.cancel()
     expect(seen).toEqual([])
+  })
+
+  it('長さ0のチャンクが混ざっても、バイト数の合計が狂わない', async () => {
+    const seen: TransferTiming[] = []
+    const out = measureTransfer(streamOf([new Uint8Array(0), new Uint8Array(3), new Uint8Array(0), new Uint8Array(4)]), {
+      waitedMs: 1,
+      now: () => 0,
+      onDone: (t) => seen.push(t),
+    })
+    await drain(out)
+    expect(seen[0].bytes).toBe(7)
+  })
+
+  it('上流が途中でエラーになったら、読み手へエラーを伝え、通知しない', async () => {
+    const seen: TransferTiming[] = []
+    const broken = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(5))
+        controller.error(new Error('upstream reset'))
+      },
+    })
+    const out = measureTransfer(broken, { waitedMs: 1, now: () => 0, onDone: (t) => seen.push(t) })
+    await expect(drain(out)).rejects.toThrow('upstream reset')
+    expect(seen).toEqual([])
+  })
+
+  it('onDone が例外を投げても、本文は最後まで流れる', async () => {
+    const out = measureTransfer(streamOf([new Uint8Array(10), new Uint8Array(20)]), {
+      waitedMs: 1,
+      now: () => 0,
+      onDone: () => {
+        throw new Error('log failed')
+      },
+    })
+    await expect(drain(out)).resolves.toBe(30)
   })
 })

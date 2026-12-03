@@ -21,6 +21,10 @@ interface MeasureOptions {
  * `waitedMs` に出て、ブラウザが読み取る速さは `streamMs` に出る
  * （受け取り側が読むまで流れが止まるので、遅い回線では `streamMs` が伸びる）。
  * 受け取り側が途中でやめたときは流し切れていないので通知しない。
+ *
+ * 制約: `streamMs` は最後のチャンクを受け取り側が読み切る前に確定する。応答が1チャンクに
+ * 収まるほど小さいと、実際より短く出る（音声は約300KBで複数チャンクになるので誤差は小さい）。
+ * 計測の失敗で応答を壊さないよう、`onDone` が投げた例外は握りつぶす。
  */
 export function measureTransfer(
   body: ReadableStream<Uint8Array>,
@@ -35,7 +39,11 @@ export function measureTransfer(
         controller.enqueue(chunk)
       },
       flush() {
-        onDone({ bytes, waitedMs, streamMs: now() - startedAt })
+        try {
+          onDone({ bytes, waitedMs, streamMs: now() - startedAt })
+        } catch {
+          // 計測のログが失敗しても、面接の音声応答は最後まで流す
+        }
       },
     }),
   )
