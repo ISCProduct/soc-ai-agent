@@ -8,6 +8,8 @@ import (
 	"log"
 	"time"
 
+	"Backend/internal/safego"
+
 	"github.com/hibiken/asynq"
 	"github.com/redis/go-redis/v9"
 )
@@ -252,33 +254,48 @@ func (c *Client) scheduleMatchingRecalcAfterActive(userID, orgID uint, sessionID
 		return
 	}
 	id := MatchingRecalcTaskID(userID, orgID, sessionID)
-	go func() {
+	enqueueFollowUp := func() bool {
+		if err := c.EnqueueMatchingRecalc(userID, orgID, sessionID); err != nil {
+			log.Printf("[queue] matching recalc follow-up enqueue failed user=%d session=%s: %v", userID, sessionID, err)
+			return false
+		}
+		return true
+	}
+	restorePending := func() {
+		if err := c.markMatchingRecalcPending(userID, orgID, sessionID); err != nil {
+			log.Printf("[queue] matching recalc follow-up restore pending failed user=%d session=%s: %v", userID, sessionID, err)
+		}
+	}
+	safego.Go(func() {
 		for range 50 {
 			if c.inspector == nil {
+				restorePending()
 				return
 			}
 			info, err := c.inspector.GetTaskInfo(QueueDefault, id)
 			switch {
 			case errors.Is(err, asynq.ErrTaskNotFound):
-				if err := c.EnqueueMatchingRecalc(userID, orgID, sessionID); err != nil {
-					log.Printf("[queue] matching recalc follow-up enqueue failed user=%d session=%s: %v", userID, sessionID, err)
+				if !enqueueFollowUp() {
+					restorePending()
 				}
 				return
 			case err != nil:
 				log.Printf("[queue] matching recalc follow-up inspect failed id=%s: %v", id, err)
-				return
+				time.Sleep(100 * time.Millisecond)
+				continue
 			case info.State == asynq.TaskStateActive:
 				time.Sleep(100 * time.Millisecond)
 				continue
 			default:
-				if err := c.EnqueueMatchingRecalc(userID, orgID, sessionID); err != nil {
-					log.Printf("[queue] matching recalc follow-up enqueue failed user=%d session=%s: %v", userID, sessionID, err)
+				if !enqueueFollowUp() {
+					restorePending()
 				}
 				return
 			}
 		}
 		log.Printf("[queue] matching recalc follow-up timed out user=%d session=%s", userID, sessionID)
-	}()
+		restorePending()
+	})
 }
 
 func (c *Client) ConsumeMatchingRecalcPending(userID, orgID uint, sessionID string) (bool, error) {
