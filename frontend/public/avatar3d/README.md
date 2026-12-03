@@ -11,5 +11,6 @@
 
 - 公開リポジトリには `.glb` を入れない（Live2D 実行時モデルと同じ）。
 - 検査: `npm run check:avatar3d`（ディレクトリ指定可）
+- 配送手順: `docs/wiki/avatar3d-assets.md`
 - 有効化: `NEXT_PUBLIC_AVATAR_RENDERER=three`
 - S3 のキー例: `avatar3d/interviewers/male.glb` / `female.glb`

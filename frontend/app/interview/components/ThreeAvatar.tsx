@@ -33,6 +33,21 @@ function between([lo, hi]: [number, number], rand: () => number): number {
   return lo + rand() * (hi - lo)
 }
 
+function disposeSceneResources(root: THREE.Object3D) {
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh
+    mesh.geometry?.dispose()
+    const materials = mesh.material
+    const list = Array.isArray(materials) ? materials : materials ? [materials] : []
+    for (const mat of list) {
+      for (const value of Object.values(mat)) {
+        if (value instanceof THREE.Texture) value.dispose()
+      }
+      mat.dispose()
+    }
+  })
+}
+
 function lipSyncOffsetSec(): number {
   try {
     const v = Number(localStorage.getItem('lipSyncOffsetMs'))
@@ -91,6 +106,8 @@ export default function ThreeAvatar({
   const listeningRef = useRef(listening)
   const activeRef = useRef(active)
   const ackRef = useRef(acknowledgeSignal)
+  const onUnavailableRef = useRef(onUnavailable)
+  onUnavailableRef.current = onUnavailable
 
   useEffect(() => { speakingRef.current = speaking }, [speaking])
   useEffect(() => { pendingRef.current = pending }, [pending])
@@ -154,7 +171,7 @@ export default function ThreeAvatar({
 
     const fail = (reason: unknown) => {
       console.error('[ThreeAvatar] 3D の読み込み/描画に失敗したため代替表示へ切り替えます', reason)
-      onUnavailable?.()
+      onUnavailableRef.current?.()
     }
 
     const loader = new GLTFLoader()
@@ -307,10 +324,11 @@ export default function ThreeAvatar({
       disposed = true
       cancelAnimationFrame(rafId)
       ro.disconnect()
+      disposeSceneResources(scene)
       renderer.dispose()
       if (renderer.domElement.parentElement === container) container.removeChild(renderer.domElement)
     }
-  }, [gender, onUnavailable])
+  }, [gender])
 
   return (
     <Box

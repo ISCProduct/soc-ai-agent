@@ -144,6 +144,8 @@ jobs:
             ./automation/ops/fetch-live2d-assets.sh
             # 3D面接官 .glb（公開リポジトリ外）。揃っていなければここで落ちる（SOCAIAGENT-749）。
             ./automation/ops/fetch-avatar3d-assets.sh
+            # 空でないことだけでなく、骨・表情が仕様どおりかをここで落とす（壊れた .glb を配らない）。
+            (cd frontend && npm run check:avatar3d -- public/avatar3d/interviewers)
             (cd frontend && docker buildx build --platform linux/amd64 --provenance=false \
               --build-arg NODE_ENV=production \
               --build-arg NEXT_PUBLIC_BACKEND_URL=https://${{ vars.STAGING_API_DOMAIN || 'api-stg.shukatsu-ai.jp' }} \

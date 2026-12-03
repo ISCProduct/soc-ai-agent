@@ -73,9 +73,11 @@ export default function InterviewerAvatar(props: InterviewerAvatarProps) {
 
   if (renderer === 'three') {
     const fallback = () => setRenderer('live2d')
-    // three 失敗後は live2d を試し、それも駄目なら 2d（下の分岐へ state 更新）。
+    // three 失敗時は NEXT_PUBLIC_LIVE2D_ENABLED に関係なく Live2D を試す。
+    // 資産が無い環境では 404 を 1 回受けてから 2D に落ちる（staging / 本番は両方配っている）。
+    // key を分ける。同じ AvatarBoundary を使い回すと failed が残って代替が空になる。
     return (
-      <AvatarBoundary label="3D" onError={fallback}>
+      <AvatarBoundary key="three" label="3D" onError={fallback}>
         <ThreeAvatar {...base} listening={listening} onUnavailable={fallback} />
       </AvatarBoundary>
     )
@@ -84,7 +86,7 @@ export default function InterviewerAvatar(props: InterviewerAvatarProps) {
   // live2d
   const fallback = () => setRenderer('2d')
   return (
-    <AvatarBoundary label="Live2D" onError={fallback}>
+    <AvatarBoundary key="live2d" label="Live2D" onError={fallback}>
       <Live2DAvatar {...base} onUnavailable={fallback} />
     </AvatarBoundary>
   )
