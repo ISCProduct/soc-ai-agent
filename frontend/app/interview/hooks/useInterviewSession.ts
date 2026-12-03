@@ -310,18 +310,20 @@ export function useInterviewSession({
       // 「完了する」の後に返った /turn の発話が finishSession の後に保存され、
       // レポートが最後のやり取り抜きで生成される(#1476)。
       await inFlightTurnRef.current
-      if (isStaleStop()) return
+      // 世代が変わっても、捕捉済みの古いセッションはサーバー上で終了させる（SOCAIAGENT-801）
       await interviewApi.finishSession(currentSession.id, currentUser.user_id)
     } catch {
-      if (isStaleStop()) return
-      // 終了APIの失敗を握りつぶさず、レポート画面にエラーと再試行手段を出す(#1015)
-      setFinishFailed(true)
-      setErrorMessage(resolveFinishOutcomeMessage({ finishFailed: true, forced, limitReached }))
+      if (!isStaleStop()) {
+        // 終了APIの失敗を握りつぶさず、レポート画面にエラーと再試行手段を出す(#1015)
+        setFinishFailed(true)
+        setErrorMessage(resolveFinishOutcomeMessage({ finishFailed: true, forced, limitReached }))
+      }
     }
-    if (isStaleStop()) return
-    // ポーリングは終了API（=レポート生成のキュー投入）の後に始める。
-    // 先に始めるとタイムアウトの3分が生成開始前から減り始める。
-    startReportPolling(currentSession.id, currentUser.user_id)
+    if (!isStaleStop()) {
+      // ポーリングは終了API（=レポート生成のキュー投入）の後に始める。
+      // 先に始めるとタイムアウトの3分が生成開始前から減り始める。
+      startReportPolling(currentSession.id, currentUser.user_id)
+    }
   }
 
   /** finishSession失敗時にレポート画面から再試行するための関数(#1015) */

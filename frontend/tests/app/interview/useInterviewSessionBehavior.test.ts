@@ -616,6 +616,40 @@ describe('useInterviewSession の挙動', () => {
     return { promise, resolve, reject }
   }
 
+  it('ターン待ちのあいだに再参加しても、古いセッションの finishSession は呼ぶ (SOCAIAGENT-801)', async () => {
+    const turnGate = deferred<void>()
+    route = async (url) => {
+      if (url.includes('/turn') && !url.includes('start-turn')) {
+        await turnGate.promise
+        return turnResponse({ user_text: '最後', ai_text: 'ありがとう' })
+      }
+      return undefined
+    }
+    const { result, unmount } = renderSession(fakeMedia())
+    await act(async () => { await result.current.handleJoin() })
+    act(() => { result.current.startRecording() })
+    act(() => { result.current.stopRecording() })
+    await flush()
+
+    let stopDone!: Promise<void>
+    await act(async () => {
+      stopDone = result.current.handleStop()
+      await flush()
+    })
+    expect(calls.some(u => u.endsWith('/finish'))).toBe(false)
+
+    await act(async () => { await result.current.handleJoin() })
+    expect(result.current.reportStatus).toBe('idle')
+
+    await act(async () => { turnGate.resolve(); await stopDone; await flush() })
+
+    expect(calls.filter(u => u.endsWith('/finish'))).toHaveLength(1)
+    expect(result.current.reportStatus).toBe('idle')
+    expect(result.current.report).toBeNull()
+
+    unmount()
+  })
+
   it('終了処理の待ちのあいだに再参加しても、古いセッションのレポート取得を始めない (SOCAIAGENT-801)', async () => {
     const finish = deferred<void>()
     let detailCalls = 0
