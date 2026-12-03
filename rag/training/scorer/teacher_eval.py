@@ -19,6 +19,7 @@ from training.scorer.data import (
     LABEL_SOURCE_TEACHER,
     Dataset,
     ExportFormatError,
+    holdout_sha256,
     load_export,
     load_export_for_source,
     split_by_subject,
@@ -64,10 +65,11 @@ def _metrics_from_pairs(
     return out
 
 
-def _format_qwk(value: float | None) -> str:
+def _format_qwk(value: float | None, *, reference: bool) -> str:
     if value is None:
         return "N/A（評価データのラベルと予測が1種類だけで定義できない）"
-    return f"{value:.3f}"
+    base = f"{value:.3f}"
+    return f"{base}（参考値）" if reference else base
 
 
 def _format_mae(value: float, *, reference: bool) -> str:
@@ -139,7 +141,7 @@ def render_teacher_report(
     ]
     for m in model_vs_teacher:
         lines.append(
-            f"| {m.key} | {_format_mae(m.mae, reference=reference)} | {_format_qwk(m.qwk)} |"
+            f"| {m.key} | {_format_mae(m.mae, reference=reference)} | {_format_qwk(m.qwk, reference=reference)} |"
         )
     lines += [
         "",
@@ -150,12 +152,12 @@ def render_teacher_report(
         "| 軸 | MAE | QWK |",
         "| --- | --- | --- |",
     ]
-    if paired_with_llm == 0:
+    if paired_with_llm == 0 or not llm_vs_teacher:
         lines.append("| （対にできた面接がありません） | - | - |")
     else:
         for m in llm_vs_teacher:
             lines.append(
-                f"| {m.key} | {_format_mae(m.mae, reference=reference)} | {_format_qwk(m.qwk)} |"
+                f"| {m.key} | {_format_mae(m.mae, reference=reference)} | {_format_qwk(m.qwk, reference=reference)} |"
             )
     lines.append("")
     return "\n".join(lines)
@@ -193,15 +195,33 @@ def run(
         )
 
     training = header["training"]
+    recorded_run_id = training.get("export_run_id")
+    if export_ds.run_id != recorded_run_id:
+        raise ValueError(
+            "学習に使った書き出しと --export が違います: "
+            f"model={recorded_run_id!r} export={export_ds.run_id!r}"
+        )
+
     seed = int(training["seed"])
     eval_fraction = float(training.get("eval_fraction", DEFAULT_EVAL_FRACTION))
-    # 学習時と同じ holdout で分割を再現し、教員セットの利用者が学習側にいないことを確かめる。
-    recorded_holdout = set(training.get("holdout_subjects") or ())
-    train_set, _ = split_by_subject(
-        export_ds.samples, eval_fraction, seed, holdout_subjects=recorded_holdout or None
-    )
-    train_subjects = {s.subject for s in train_set}
     teacher_subjects = {s.subject for s in teacher_ds.samples}
+    export_subjects = {s.subject for s in export_ds.samples}
+    # 教員セットのうち書き出しにいる人を holdout とみなし、学習時の指紋と突き合わせる（subject はヘッダに無い）。
+    holdout_from_teacher = teacher_subjects & export_subjects
+    recorded_count = int(training.get("holdout_count") or 0)
+    recorded_sha = training.get("holdout_sha256") or holdout_sha256(())
+    if recorded_count == 0:
+        train_set, _ = split_by_subject(export_ds.samples, eval_fraction, seed)
+    else:
+        if len(holdout_from_teacher) != recorded_count or holdout_sha256(holdout_from_teacher) != recorded_sha:
+            raise ValueError(
+                "学習時の holdout と教員セットが違います"
+                f"（学習時 {recorded_count} 人 / 教員セットのうち書き出しにいる人 {len(holdout_from_teacher)} 人）"
+            )
+        train_set, _ = split_by_subject(
+            export_ds.samples, eval_fraction, seed, holdout_subjects=holdout_from_teacher
+        )
+    train_subjects = {s.subject for s in train_set}
     overlap = train_subjects & teacher_subjects
     if overlap:
         raise ValueError(
@@ -237,9 +257,8 @@ def run(
     if paired:
         llm_vs_teacher = _metrics_from_pairs(rubric_keys, llm_true, llm_pred)
     else:
-        llm_vs_teacher = [
-            evaluate.AxisMetrics(key=k, mae=0.0, qwk=None) for k in rubric_keys
-        ]
+        # mae=0.0 だと「完全一致」と区別できないので、対が無いときは空にする。
+        llm_vs_teacher = []
 
     model_bytes = Path(model_path).read_bytes()
     sha = model.model_sha256(model_bytes)
@@ -301,17 +320,21 @@ def build_parser() -> argparse.ArgumentParser:
         "--reference-below",
         type=int,
         default=None,
-        help="教員面接がこの件数未満なら MAE に「参考値」を付ける（目安の件数は評価セット確定後に決める）",
+        help="教員面接がこの件数未満なら MAE・QWK に「参考値」を付ける（目安の件数は評価セット確定後に決める）",
     )
     return p
+
+
+def _has_teacher_arg(argv_list: Sequence[str]) -> bool:
+    return any(a == "--teacher" or a.startswith("--teacher=") for a in argv_list)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI の入口。入力の誤りは終了コード 2、成功は 0。"""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    # --teacher 未指定は argparse がエラーにするが、受け入れ条件のため明示メッセージも出す
+    # --teacher 未指定は受け入れ条件のため明示メッセージも出す（--teacher=dir も認める）
     argv_list = list(sys.argv[1:] if argv is None else argv)
-    if "--teacher" not in argv_list:
+    if not _has_teacher_arg(argv_list):
         logger.error("教員の評価セット（--teacher）が必要です。評価セットが無いときは実行しません")
         return 2
     try:

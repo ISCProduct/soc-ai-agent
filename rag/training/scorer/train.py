@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Sequence
 
 from training.scorer import evaluate, model
-from training.scorer.data import ExportFormatError, load_export, split_by_subject
+from training.scorer.data import ExportFormatError, holdout_sha256, load_export, split_by_subject
 
 logger = logging.getLogger(__name__)
 
@@ -76,8 +76,9 @@ def run(
         "learning_rate": cfg.learning_rate,
         "l2": cfg.l2,
         "eval_fraction": eval_fraction,
-        # 教員評価セット用に外した利用者。空なら従来の乱数分割のみ（#2172）。
-        "holdout_subjects": sorted(holdout_subjects or ()),
+        # 教員評価セット用に外した利用者の件数と指紋だけを持つ（subject 本体はモデルに残さない。#2172 レビュー）。
+        "holdout_count": len(holdout_subjects or ()),
+        "holdout_sha256": holdout_sha256(holdout_subjects or ()),
     }
     built = model.build_model(weights, thresholds, ds.rubric_keys, info)
     size = model.save(built, model_out)

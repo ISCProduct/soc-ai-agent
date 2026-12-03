@@ -11,10 +11,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import random
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -29,6 +31,12 @@ LABEL_SOURCE_LLM = "llm"
 
 # LABEL_SOURCE_TEACHER は教員の採点。学習には混ぜず、評価セット専用（#2172 / SOCAIAGENT-623）。
 LABEL_SOURCE_TEACHER = "teacher"
+
+
+def holdout_sha256(subjects: Iterable[str]) -> str:
+    """holdout 利用者一覧の指紋。モデルヘッダには subject 本体を書かず、このハッシュだけを残す。"""
+    payload = "\n".join(sorted(subjects)).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
 
 # SCORE_MIN / SCORE_MAX はルーブリックのスコアの値域（Go の interview.RubricScoreMin / RubricScoreMax）。
 # 軸の一覧はマニフェストの rubric_keys（Go の interview.RubricKeys()）から取り、ここには書かない（#795）。

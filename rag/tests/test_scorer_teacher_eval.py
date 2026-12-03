@@ -203,6 +203,51 @@ def test_run_rejects_overlap_between_train_and_teacher(tmp_path):
         teacher_eval.run(model_out, export_dir, teacher_dir, tmp_path / "out.md")
 
 
+def test_run_rejects_wrong_export_run_id(tmp_path):
+    export_a = _llm_export(tmp_path / "export-a", n_subjects=5, per_subject=2)
+    holdout = {"subj-00"}
+    model_out = _train_model(tmp_path, export_a, holdout=holdout)
+    teacher_dir = _teacher_from_export(export_a, tmp_path / "teacher", sorted(holdout))
+    export_b = _write_dir(
+        tmp_path / "export-b",
+        {"subj-00": [_line(sample_id="subj-00-0", subject="subj-00")], "subj-01": [_line(sample_id="subj-01-0", subject="subj-01")]},
+        label_source=LABEL_SOURCE_LLM,
+        manifest_override={"run_id": "other-run"},
+    )
+    with pytest.raises(ValueError, match="書き出しと --export が違います"):
+        teacher_eval.run(model_out, export_b, teacher_dir, tmp_path / "out.md")
+    rc = teacher_eval.main([
+        "--model", str(model_out),
+        "--export", str(export_b),
+        "--teacher", str(teacher_dir),
+        "--report-out", str(tmp_path / "out.md"),
+    ])
+    assert rc == 2
+    assert not (tmp_path / "out.md").exists()
+
+
+def test_run_rejects_holdout_mismatch(tmp_path):
+    export_dir = _llm_export(tmp_path / "export", n_subjects=6, per_subject=2)
+    holdout = {"subj-00", "subj-01"}
+    model_out = _train_model(tmp_path, export_dir, holdout=holdout)
+    # 学習時 holdout の一部だけを教員セットにすると指紋が合わない
+    teacher_dir = _teacher_from_export(export_dir, tmp_path / "teacher", ["subj-00"])
+    with pytest.raises(ValueError, match="holdout と教員セットが違い"):
+        teacher_eval.run(model_out, export_dir, teacher_dir, tmp_path / "out.md")
+
+
+def test_model_header_does_not_store_holdout_subjects(tmp_path):
+    export_dir = _llm_export(tmp_path / "export", n_subjects=5, per_subject=2)
+    holdout = {"subj-00", "subj-01"}
+    model_out = _train_model(tmp_path, export_dir, holdout=holdout)
+    header = model.load(model_out).header
+    training = header["training"]
+    assert "holdout_subjects" not in training
+    assert training["holdout_count"] == 2
+    assert training["holdout_sha256"] == data.holdout_sha256(holdout)
+    assert all(s not in json.dumps(header) for s in holdout)
+
+
 def test_run_succeeds_when_teacher_subjects_held_out(tmp_path):
     export_dir = _llm_export(tmp_path / "export", n_subjects=6, per_subject=2)
     holdout = {"subj-00", "subj-01"}
@@ -280,6 +325,58 @@ def test_main_returns_2_without_teacher(tmp_path):
     ])
     assert rc == 2
     assert not (tmp_path / "out.md").exists()
+
+
+def test_main_accepts_teacher_equals_form(tmp_path):
+    export_dir = _llm_export(tmp_path / "export", n_subjects=5, per_subject=2)
+    holdout = {"subj-00", "subj-01"}
+    model_out = _train_model(tmp_path, export_dir, holdout=holdout)
+    teacher_dir = _teacher_from_export(export_dir, tmp_path / "teacher", sorted(holdout))
+    out = tmp_path / "out.md"
+    rc = teacher_eval.main([
+        "--model", str(model_out),
+        "--export", str(export_dir),
+        f"--teacher={teacher_dir}",
+        "--report-out", str(out),
+        "--teacher-count", "2",
+    ])
+    assert rc == 0
+    assert out.is_file()
+
+
+def test_reference_marks_mae_and_qwk():
+    metrics = [evaluate.AxisMetrics(key="logic", mae=0.5, qwk=0.8)]
+    report = teacher_eval.render_teacher_report(
+        model_vs_teacher=metrics,
+        llm_vs_teacher=[],
+        header={
+            "format": "soc-interview-scorer",
+            "format_version": 1,
+            "rubric": {"version": "v", "keys": ["logic"]},
+            "label_source": "llm",
+            "training": {
+                "export_run_id": "r",
+                "train_samples": 8,
+                "train_subjects": 4,
+                "eval_samples": 2,
+                "eval_subjects": 1,
+                "seed": 1,
+            },
+            "weights": {"sha256": "abc"},
+        },
+        model_sha256="deadbeef",
+        teacher_samples=2,
+        teacher_subjects=1,
+        teacher_count=1,
+        paired_with_llm=0,
+        skipped_teacher=Counter(),
+        skipped_unpaired=0,
+        artificial=False,
+        reference_below=10,
+    )
+    assert "0.500（参考値）" in report
+    assert "0.800（参考値）" in report
+    assert "対にできた面接がありません" in report
 
 
 def test_main_returns_2_on_rubric_mismatch(tmp_path):
