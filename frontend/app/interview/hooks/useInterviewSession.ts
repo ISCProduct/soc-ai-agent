@@ -76,6 +76,8 @@ export function useInterviewSession({
    */
   const [voiceDegradeReason, setVoiceDegradeReason] = useState<VoiceDegradeReason>(null)
   const [textContinueMode, setTextContinueMode] = useState(false)
+  const textContinueModeRef = useRef(false)
+  textContinueModeRef.current = textContinueMode
   /** stt_failed の連続回数。無音1回でハンズフリーを止めない（#1831 再レビュー）。 */
   const sttFailStreakRef = useRef(0)
   const transcriptEndRef = useRef<HTMLDivElement | null>(null)
@@ -145,7 +147,8 @@ export function useInterviewSession({
     onVoiceDegradeUpdate: (reason) => {
       setVoiceDegradeReason(reason)
       sttFailStreakRef.current = nextSttFailStreak(reason, sttFailStreakRef.current)
-      if (shouldEnterTextContinue(reason, sttFailStreakRef.current)) {
+      // 入ったあとのターンで、学生が戻したトグルをまた OFF にしない（#1831 再レビュー）
+      if (!textContinueModeRef.current && shouldEnterTextContinue(reason, sttFailStreakRef.current)) {
         setTextContinueMode(true)
         setCaptionsVisible(true)
         // VAD を止めるならトグル表示も OFF に揃える（#1831 再レビュー）
@@ -155,8 +158,8 @@ export function useInterviewSession({
   })
 
   useHandsFreeVad({
-    // 文字回答中はタイピング音で VAD が録音を始めないよう止める（#1831 レビュー）
-    enabled: handsFreeMode && !textContinueMode,
+    // 文字回答に入るときはトグルを OFF にする。その後学生が ON に戻したら、その操作を尊重する。
+    enabled: handsFreeMode,
     status,
     streamRef: media.streamRef,
     isRecordingRef,

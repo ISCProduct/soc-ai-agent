@@ -14,7 +14,15 @@ import { act, renderHook } from '@testing-library/react'
 
 Object.assign(globalThis, { TextEncoder, TextDecoder })
 
+jest.mock('@/app/interview/hooks/useHandsFreeVad', () => ({
+  useHandsFreeVad: (opts: { enabled: boolean }) => {
+    ;(globalThis as { __mockVadEnabled?: boolean }).__mockVadEnabled = opts.enabled
+  },
+}))
+
 import { useInterviewSession } from '@/app/interview/hooks/useInterviewSession'
+
+const vadEnabled = () => (globalThis as { __mockVadEnabled?: boolean }).__mockVadEnabled === true
 import { useInterviewClock } from '@/app/interview/hooks/useInterviewClock'
 import type { InterviewMedia } from '@/app/interview/hooks/useInterviewMedia'
 import type { InterviewCompany, InterviewStatus, Position } from '@/app/interview/types'
@@ -395,6 +403,93 @@ describe('useInterviewSession の挙動', () => {
     expect(textTurn.get('audio')).toBeNull()
     expect(result.current.voiceDegradeText).toBeNull()
     expect(result.current.textContinueMode).toBe(true)
+
+    unmount()
+  })
+
+  it('文字回答に入ったあとトグルを ON に戻すと VAD が有効になる（#1831）', async () => {
+    const { result, unmount } = renderSession(fakeMedia())
+    await act(async () => { await result.current.handleJoin() })
+
+    route = (url, init) => {
+      if (!url.endsWith('/turn')) return undefined
+      turnBodies.push(init?.body as FormData)
+      return turnResponse({ user_text: '', ai_text: '音声がありません' }, { emptyAudio: true })
+    }
+    act(() => { result.current.startRecording() })
+    act(() => { result.current.stopRecording() })
+    await flush()
+    await flush()
+    expect(result.current.textContinueMode).toBe(true)
+    expect(result.current.handsFreeMode).toBe(false)
+    expect(vadEnabled()).toBe(false)
+
+    act(() => { result.current.setHandsFreeMode(true) })
+    expect(result.current.handsFreeMode).toBe(true)
+    expect(vadEnabled()).toBe(true)
+
+    unmount()
+  })
+
+  it('stt_failed のあいだに成功を挟むと連続回数を数え直す（#1831）', async () => {
+    const { result, unmount } = renderSession(fakeMedia())
+    await act(async () => { await result.current.handleJoin() })
+    act(() => { result.current.setHandsFreeMode(true) })
+
+    const send = (sttFailed: boolean) => {
+      route = (url, init) => {
+        if (!url.endsWith('/turn')) return undefined
+        turnBodies.push(init?.body as FormData)
+        return turnResponse({
+          user_text: sttFailed ? '（聞き取れませんでした）' : '回答しました',
+          ai_text: '次へ',
+          stt_failed: sttFailed,
+        })
+      }
+      act(() => { result.current.startRecording() })
+      act(() => { result.current.stopRecording() })
+    }
+
+    send(true)
+    await flush()
+    await flush()
+    send(false)
+    await flush()
+    await flush()
+    send(true)
+    await flush()
+    await flush()
+
+    expect(result.current.textContinueMode).toBe(false)
+    expect(result.current.handsFreeMode).toBe(true)
+
+    unmount()
+  })
+
+  it('文字回答に入ったあと no_audio が来てもトグルを OFF に戻さない（#1831）', async () => {
+    const { result, unmount } = renderSession(fakeMedia())
+    await act(async () => { await result.current.handleJoin() })
+
+    route = (url, init) => {
+      if (!url.endsWith('/turn')) return undefined
+      turnBodies.push(init?.body as FormData)
+      return turnResponse({ user_text: '', ai_text: '音声がありません' }, { emptyAudio: true })
+    }
+    act(() => { result.current.startRecording() })
+    act(() => { result.current.stopRecording() })
+    await flush()
+    await flush()
+    expect(result.current.textContinueMode).toBe(true)
+
+    act(() => { result.current.setHandsFreeMode(true) })
+    act(() => { result.current.startRecording() })
+    act(() => { result.current.stopRecording() })
+    await flush()
+    await flush()
+
+    expect(result.current.textContinueMode).toBe(true)
+    expect(result.current.handsFreeMode).toBe(true)
+    expect(vadEnabled()).toBe(true)
 
     unmount()
   })
