@@ -193,6 +193,8 @@ cd rag
 
 # 依存インストール（requirements.txt の宣言を constraints.txt で縛る）
 pip install -r requirements.txt -c constraints.txt
+# テストも動かすなら、テスト用の依存（requirements-dev.txt、-r requirements.txt を含む）を入れる
+pip install -r requirements-dev.txt -c constraints.txt
 
 # サービス起動（http://localhost:9000）
 python3 main.py

@@ -216,6 +216,20 @@ func (r *APICallLogRepository) TotalFallbackCostSince(ctx context.Context, since
 	return total, err
 }
 
+// TotalCostForFeaturesSince は指定日時以降の、指定した機能（api_call_logs.feature）の合計コストを返す。
+// 企業クロールのバッチの費用の上限（SOCAIAGENT-656）に使う。features が空なら 0。
+func (r *APICallLogRepository) TotalCostForFeaturesSince(ctx context.Context, since time.Time, features []string) (float64, error) {
+	if len(features) == 0 {
+		return 0, nil
+	}
+	var total float64
+	err := r.db.WithContext(ctx).Model(&models.APICallLog{}).
+		Where("called_at >= ? AND feature IN ?", since, features).
+		Select("COALESCE(SUM(cost_usd), 0)").
+		Scan(&total).Error
+	return total, err
+}
+
 // TotalCostSince は指定日時以降の合計コストを返す
 func (r *APICallLogRepository) TotalCostSince(since time.Time) (float64, error) {
 	var total float64

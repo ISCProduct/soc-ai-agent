@@ -124,9 +124,13 @@ func (r *UserCompanyMatchRepository) FindTopMatchesByUserAndSession(
 	userID uint, sessionID string, limit int,
 ) ([]*models.UserCompanyMatch, error) {
 	var ms []*models.UserCompanyMatch
-	err := r.db.Where("user_id = ? AND session_id = ?", userID, sessionID).
-		Where(CompanyHasWeightProfileSQL("user_company_matches.company_id")).
-		Where(PublishedCompanySQL("user_company_matches.company_id")).
+	q := r.db.Where("user_id = ? AND session_id = ?", userID, sessionID).
+		Where(CompanyHasWeightProfileSQL("user_company_matches.company_id"))
+	if gate := registryGateExistsSQL("user_company_matches.company_id"); gate != "" {
+		// 登記照合のゲート（SOCAIAGENT-617）。ゲートを有効にする前に作られたマッチも出さない
+		q = q.Where(gate)
+	}
+	err := q.Where(PublishedCompanySQL("user_company_matches.company_id")).
 		Order(matchrank.OrderSQL).
 		Limit(limit).
 		Preload("Company").
@@ -160,7 +164,8 @@ SELECT id FROM (
            ORDER BY created_at DESC, id DESC
          ) AS rn
   FROM user_company_matches
-  WHERE user_id = ? AND is_favorited = ? AND `+CompanyHasWeightProfileSQL("user_company_matches.company_id")+`
+  WHERE user_id = ? AND is_favorited = ? AND `+CompanyHasWeightProfileSQL("user_company_matches.company_id")+
+		registryGateAnd("user_company_matches.company_id")+`
     AND `+PublishedCompanySQL("user_company_matches.company_id")+`
 ) ranked
 WHERE rn = 1`, userID, true).Scan(&picked).Error

@@ -10,12 +10,14 @@ import (
 	"Backend/internal/services/organization"
 	"Backend/internal/services/school"
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -327,16 +329,23 @@ func (c *AdminDashboardController) ExportCSV(ctx echo.Context) error {
 	if err != nil {
 		return err
 	}
-	users, _, err := c.userRepo.ListUsersPaged(10000, 0, "", schoolID)
+	users, total, err := c.userRepo.ListUsersPaged(csvExportMaxUsers, 0, "", schoolID)
 	if err != nil {
 		return httpapi.InternalError(err)
+	}
+	// 上限を超えた分を黙って欠けさせない
+	if total > csvExportMaxUsers {
+		return echo.NewHTTPError(http.StatusRequestEntityTooLarge, "出力対象が多すぎます。絞り込んで出力してください")
 	}
 	userIDs := make([]uint, len(users))
 	for i, u := range users {
 		userIDs[i] = u.ID
 	}
 
-	statMap, _ := c.sessionRepo.GetUserStatsBatch(userIDs)
+	statMap, err := c.sessionRepo.GetUserStatsBatch(userIDs)
+	if err != nil {
+		return httpapi.InternalError(err)
+	}
 
 	// 取得失敗時は平均スコア空欄で出力を続ける(従来動作)
 	userAvg, _ := c.userAvgScores(ctx.Request().Context(), userIDs)
@@ -346,7 +355,10 @@ func (c *AdminDashboardController) ExportCSV(ctx echo.Context) error {
 	w.Header().Set("Content-Disposition", "attachment; filename=\"user_scores.csv\"")
 
 	fmt.Fprint(w, "\xef\xbb\xbf") // Excel用BOM
-	fmt.Fprintln(w, "ユーザーID,名前,メール,ロール,登録日,練習回数,最終練習日,平均スコア")
+	cw := csv.NewWriter(w)
+	if err := cw.Write([]string{"ユーザーID", "名前", "メール", "ロール", "登録日", "練習回数", "最終練習日", "平均スコア"}); err != nil {
+		return err
+	}
 	for _, u := range users {
 		stat := statMap[u.ID]
 		avgScore := ""
@@ -357,23 +369,30 @@ func (c *AdminDashboardController) ExportCSV(ctx echo.Context) error {
 		if stat.LastSessionAt != nil {
 			lastSession = stat.LastSessionAt.Format("2006-01-02 15:04")
 		}
-		fmt.Fprintf(w, "%d,%s,%s,%s,%s,%d,%s,%s\n",
-			u.ID,
-			csvEscape(u.Name),
-			csvEscape(u.Email),
-			u.TargetLevel,
+		if err := cw.Write([]string{
+			strconv.FormatUint(uint64(u.ID), 10),
+			sanitizeCSVCell(u.Name),
+			sanitizeCSVCell(u.Email),
+			sanitizeCSVCell(u.TargetLevel),
 			u.CreatedAt.Format("2006-01-02"),
-			stat.SessionCount,
+			strconv.FormatInt(stat.SessionCount, 10),
 			lastSession,
 			avgScore,
-		)
+		}); err != nil {
+			return err
+		}
 	}
-	return nil
+	cw.Flush()
+	return cw.Error()
 }
 
-func csvEscape(s string) string {
-	if strings.ContainsAny(s, ",\"\n") {
-		return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
+// csvExportMaxUsers は CSV 出力の対象人数の上限。超える場合は 413 を返す
+const csvExportMaxUsers = 10000
+
+// sanitizeCSVCell は表計算ソフトで式として解釈される先頭文字の値に ' を前置する
+func sanitizeCSVCell(s string) string {
+	if s != "" && strings.ContainsRune("=+-@\t\r", rune(s[0])) {
+		return "'" + s
 	}
 	return s
 }

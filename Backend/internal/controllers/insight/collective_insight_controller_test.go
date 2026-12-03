@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"Backend/internal/controllers/httpapi"
 	insightcontrollers "Backend/internal/controllers/insight"
 	"Backend/internal/controllers/mocks"
 	"Backend/internal/controllers/testsupport"
@@ -92,6 +93,28 @@ func TestCollectiveInsightController_GetTopPassRateCompanies_Success(t *testing.
 	svc.AssertExpectations(t)
 }
 
+// TestCollectiveInsightController_GetTopPassRateCompanies_LimitClamped は limit が上限で頭打ちになることを検証する（SOCAIAGENT-739）。
+func TestCollectiveInsightController_GetTopPassRateCompanies_LimitClamped(t *testing.T) {
+	tests := []struct {
+		name      string
+		query     string
+		wantLimit int
+	}{
+		{name: "巨大な limit は上限", query: "?limit=1000000", wantLimit: httpapi.MaxListLimit},
+		{name: "上限内はそのまま", query: "?limit=5", wantLimit: 5},
+		{name: "不正値は既定の10件", query: "?limit=-3", wantLimit: 10},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			svc := &mocks.CollectiveInsightServiceMock{}
+			svc.On("GetTopPassRateCompanies", tt.wantLimit).Return(nil, nil)
+			req := httptest.NewRequest(http.MethodGet, "/api/collective-insights/top-companies"+tt.query, nil)
+			testsupport.AssertStatus(t, newCollectiveInsightController(svc).GetTopPassRateCompanies, testsupport.NewCtx(req, httptest.NewRecorder()), http.StatusOK)
+			svc.AssertExpectations(t)
+		})
+	}
+}
+
 // ---- UpdateConsent ----
 
 func TestCollectiveInsightController_UpdateConsent_Unauthorized(t *testing.T) {
@@ -164,7 +187,8 @@ func TestCollectiveInsightController_RecordAction_MissingFields(t *testing.T) {
 }
 
 func TestCollectiveInsightController_RecordAction_InvalidActionType(t *testing.T) {
-	for _, at := range []string{"unknown", "liked", "clicked"} {
+	// applied / passed / rejected は応募サービスの状態遷移からだけ記録する。学生の自己申告は受け付けない。
+	for _, at := range []string{"unknown", "liked", "clicked", "applied", "passed", "rejected"} {
 		t.Run(at, func(t *testing.T) {
 			body, _ := json.Marshal(map[string]any{"company_id": 1, "action_type": at})
 			req := httptest.NewRequest(http.MethodPost, "/api/collective-insights/actions", bytes.NewBuffer(body))

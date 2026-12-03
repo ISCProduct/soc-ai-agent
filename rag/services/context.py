@@ -33,8 +33,9 @@ def _gather_context(request: ReviewRequest) -> Tuple[List[str], str]:
 
     if request.company_context:
         docs = [request.company_context]
+        # brief は別種類として書き、同じキーの取得済み求人情報・企業調査を上書きしない（SOCAIAGENT-740）
         m.set_cached_context(
-            cache_key, docs, source="company_brief", doc_type="resume_review"
+            cache_key, docs, source="company_brief", doc_type="resume_review", context_type="brief"
         )
         return docs, "company_brief"
 
