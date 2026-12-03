@@ -122,6 +122,9 @@ jobs:
       - name: ワークフロー埋め込み Python の構文検査
         run: ./automation/test/workflow-embedded-python-test.sh
 
+      - name: 元PR番号の抽出(マージコミット/squash)の検査
+        run: ./automation/test/deployed-pr-numbers-test.sh
+
       # govulncheck の例外判定。例外が広がると本物の脆弱性を見逃したまま CI が通る。
       - name: govulncheck の例外判定
         run: ./automation/test/govulncheck-filter-test.sh
