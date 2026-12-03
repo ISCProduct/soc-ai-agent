@@ -53,7 +53,7 @@ func SeedData(db *gorm.DB) error {
 		return err
 	}
 
-	// 相関図用: 公開情報に基づく実在企業の関係（空のときのみ）
+	// 相関図用: 公開情報に基づく実在企業の関係（初回分と追加分を冪等投入）
 	if err := seedCompanyRelations(db); err != nil {
 		return err
 	}

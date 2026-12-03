@@ -12,9 +12,10 @@ jobs:
     name: Deploy to production
     runs-on: ubuntu-latest
     environment: production
-    # checkout と Notify Discord release の gh pr 参照に必要な分だけ与える。
+    # checkout、デプロイ成功履歴、Notify Discord release の gh pr 参照に必要。
     permissions:
       contents: read
+      actions: read
       pull-requests: read
     env:
       AWS_REGION: ${{ vars.AWS_REGION || 'ap-northeast-1' }}
@@ -27,20 +28,29 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          # 変更検知(git diff)で前回pushからの差分を見るためフル履歴を取得する
+          # 最後に成功したデプロイとの差分を取るためフル履歴を取得する
           fetch-depth: 0
 
       # Dockerfile/依存関係に変更が無いサービスまでビルド・ECRへpushしてしまうと、
-      # ビルド時間とECRストレージの両方が無駄になる。前回push(github.event.before)
-      # からの変更パスを見て、サービスごとにビルド・デプロイが必要かどうかを判定する。
-      # before が取れない場合(workflow_dispatch手動実行・force push直後等)は
-      # 安全側に倒して全サービスをビルド・デプロイする。
+      # ビルド時間とECRストレージの両方が無駄になる。比較の起点は「最後に成功した
+      # Deploy」の HEAD（SOCAIAGENT-753）。直前 push だけだと、取り消された待ち
+      # デプロイ分の Backend/RAG 変更を取りこぼしてジョブが成功のまま終わる。
+      # 有効な成功履歴が取れない場合は全サービスをビルドする。
       - name: Detect changed services
         id: changes
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          BEFORE="${{ github.event.before }}"
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ -z "$BEFORE" ] || \
-             [ "$BEFORE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BEFORE" 2>/dev/null; then
+          BEFORE=""
+          if [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ]; then
+            if ! BEFORE=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/deployment.yml/runs?branch=${GITHUB_REF_NAME}&status=completed&per_page=30" \
+              --jq '[.workflow_runs[] | select(.conclusion == "success")][0].head_sha // empty' 2>/dev/null); then
+              echo "::warning::Could not look up successful deployment history"
+              BEFORE=""
+            fi
+          fi
+          echo "change base: ${BEFORE:-<none>}"
+          if [ -z "$BEFORE" ] || ! git merge-base --is-ancestor "$BEFORE" HEAD 2>/dev/null; then
             echo "before commit unavailable; building all services"
             echo "frontend=true" >> "$GITHUB_OUTPUT"
             echo "backend=true" >> "$GITHUB_OUTPUT"
@@ -304,12 +314,13 @@ jobs:
           # 後段のRDS停止が「タスクが本当に止まったか」を確認できるようにARNを残す。
           echo "task_arn=$TASK_ARN" >> "$GITHUB_OUTPUT"
           aws ecs wait tasks-stopped --cluster "${PROJECT_NAME}" --tasks "$TASK_ARN"
+          # サイドカーがあるため containers[0] は migrate 本体とは限らない（SOCAIAGENT-758）
           EXIT_CODE=$(aws ecs describe-tasks --cluster "${PROJECT_NAME}" --tasks "$TASK_ARN" \
-            --query 'tasks[0].containers[0].exitCode' --output text)
+            --query "tasks[0].containers[?name=='soc-backend'].exitCode | [0]" --output text)
           if [ "$EXIT_CODE" != "0" ]; then
             echo "Migration failed (exit code: $EXIT_CODE)" >&2
             aws ecs describe-tasks --cluster "${PROJECT_NAME}" --tasks "$TASK_ARN" \
-              --query 'tasks[0].containers[0].reason' --output text >&2
+              --query "tasks[0].containers[?name=='soc-backend'].reason | [0]" --output text >&2
             exit 1
           fi
           echo "✓ Migration applied successfully"
