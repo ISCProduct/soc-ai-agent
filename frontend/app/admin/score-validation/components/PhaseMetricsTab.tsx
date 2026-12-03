@@ -1,8 +1,7 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import {
-  Alert,
   Box,
   CircularProgress,
   Paper,
@@ -15,6 +14,7 @@ import {
   Typography,
 } from '@mui/material'
 import { formatRate } from '@/lib/admin/score-validation'
+import { ErrorState } from '@/components/common/ErrorState'
 import type { PhaseMetrics } from '../types'
 
 export function PhaseMetricsTab({ headers }: { headers: Record<string, string> }) {
@@ -22,17 +22,21 @@ export function PhaseMetricsTab({ headers }: { headers: Record<string, string> }
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
 
-  useEffect(() => {
+  // 失敗したときは、エラーの帯の再読み込みからもう一度呼ぶ（SOCAIAGENT-818）
+  const load = useCallback(() => {
+    setError('')
     setLoading(true)
     fetch('/api/admin/score-validation/phase-metrics', { headers })
       .then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json() })
       .then(d => setData(d))
       .catch(() => setError('フェーズ別メトリクスの取得に失敗しました'))
       .finally(() => setLoading(false))
-  }, [])
+  }, [headers])
+
+  useEffect(() => { load() }, [load])
 
   if (loading) return <Box textAlign="center" py={6}><CircularProgress /></Box>
-  if (error) return <Alert severity="error">{error}</Alert>
+  if (error) return <ErrorState title={error} description="時間をおいて、再読み込みしてください。" onRetry={load} />
   if (!data) return null
 
   return (
