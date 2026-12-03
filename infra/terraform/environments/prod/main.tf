@@ -978,6 +978,8 @@ resource "aws_appautoscaling_policy" "backend_cpu" {
 # min=1 の下限へ引き上げられて rag-review が起動したまま残るため。
 # サービスの desired_count は module 側で ignore_changes なので、min=0 の登録は既存タスクを起動も停止もしない。
 # 稼働日の min はスケジューラ(prod-uptime-scheduler.yml / prod-scale.sh)が desired に合わせる。
+# min=0 のまま通常の CPU 追跡を掛けると、スケジューラが min を合わせるまでの間に 0 台へ縮退し復帰できない。
+# rag-review は scale-in を止め、apply 直後も既存タスクをポリシーで 0 に落とさない（SOCAIAGENT-821）。
 resource "aws_appautoscaling_target" "rag_review" {
   max_capacity       = var.rag_review_max_capacity
   min_capacity       = 0
@@ -1006,6 +1008,7 @@ resource "aws_appautoscaling_policy" "rag_review_cpu" {
     target_value       = 70
     scale_in_cooldown  = 300
     scale_out_cooldown = 60
+    disable_scale_in   = true
   }
 }
 
