@@ -115,5 +115,6 @@ func (s *CrawlService) ensureDefaultSourcesLocked() {
 	s.EnsureCorporateNumberFillCrawlSource()
 	s.EnsureEDINETDailyCrawlSource()
 	s.EnsureResearchIndexCrawlSource()
+	s.EnsureRegistryVerifyCrawlSource()
 	s.defaultsEnsured.Store(true)
 }

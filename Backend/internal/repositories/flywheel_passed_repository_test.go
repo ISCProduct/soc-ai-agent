@@ -29,7 +29,7 @@ func newFlywheelTestDB(t *testing.T) (*gorm.DB, sqlmock.Sqlmock) {
 	return db, mock
 }
 
-func TestGetPassedApplicantScores_BindsCurrentAndLegacyStatuses(t *testing.T) {
+func TestGetPassedApplicantScores_UsesStudentScoresNotMatchDegree(t *testing.T) {
 	db, mock := newFlywheelTestDB(t)
 	repo := repositories.NewProfileRecalculationRepository(db)
 
@@ -38,20 +38,58 @@ func TestGetPassedApplicantScores_BindsCurrentAndLegacyStatuses(t *testing.T) {
 		args = append(args, s)
 	}
 
-	cols := []string{
-		"sample_count", "avg_technical", "avg_teamwork", "avg_leadership",
-		"avg_creativity", "avg_stability", "avg_growth", "avg_work_life",
-		"avg_challenge", "avg_detail", "avg_communication",
-	}
+	cols := []string{"id", "user_id", "session_id", "score_snapshot"}
 	mock.ExpectQuery("(?i)FROM user_application_statuses").
 		WithArgs(args...).
-		WillReturnRows(sqlmock.NewRows(cols).AddRow(3, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10))
+		WillReturnRows(sqlmock.NewRows(cols).AddRow(
+			1,
+			3,
+			"diag-1",
+			`{"version":2,"categories":{"技術志向":80,"チームワーク志向":60},"axis_match":{"技術志向":10}}`,
+		).AddRow(
+			2,
+			4,
+			"diag-2",
+			`{"version":2,"categories":{"技術志向":0,"安定志向":0},"axis_match":{"技術志向":99,"創造性志向":1}}`,
+		))
 
 	got, err := repo.GetPassedApplicantScores(7)
 	require.NoError(t, err)
 	assert.Equal(t, uint(7), got.CompanyID)
-	assert.Equal(t, 3, got.SampleCount)
-	assert.Contains(t, models.FlywheelPassedStatusFilter(), "interview_in_progress")
+	assert.Equal(t, 2, got.SampleCount)
+	assert.InDelta(t, 40, got.Averages["技術志向"], 0.001)
+	assert.InDelta(t, 60, got.Averages["チームワーク志向"], 0.001)
+	assert.Contains(t, got.Averages, "安定志向")
+	assert.Zero(t, got.Averages["安定志向"])
+	_, hasCreativity := got.Averages["創造性志向"]
+	assert.False(t, hasCreativity, "未計測の軸を 0 平均してはいけない")
+	_, hasAxisMatchLeak := got.Averages[""]
+	assert.False(t, hasAxisMatchLeak)
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestGetPassedApplicantScores_FallsBackToUserWeightScores(t *testing.T) {
+	db, mock := newFlywheelTestDB(t)
+	repo := repositories.NewProfileRecalculationRepository(db)
+
+	args := []driver.Value{uint(7)}
+	for _, s := range models.FlywheelPassedStatusFilter() {
+		args = append(args, s)
+	}
+	mock.ExpectQuery("(?i)FROM user_application_statuses").
+		WithArgs(args...).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "session_id", "score_snapshot"}).
+			AddRow(1, 3, "diag-1", ""))
+
+	mock.ExpectQuery("SELECT \\* FROM `user_weight_scores` WHERE user_id = \\? AND session_id = \\?\\z").
+		WithArgs(uint(3), "diag-1").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "session_id", "weight_category", "score"}).
+			AddRow(1, 3, "diag-1", "技術志向", 88).
+			AddRow(2, 3, "diag-1", "創造性志向", 0))
+
+	got, err := repo.GetPassedApplicantScores(7)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]float64{"技術志向": 88, "創造性志向": 0}, got.Averages)
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 

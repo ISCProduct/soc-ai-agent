@@ -8,7 +8,7 @@ import (
 	"gorm.io/gorm"
 )
 
-func TestSeedCompanyRelations_SkipsWhenFactRelationsExist(t *testing.T) {
+func TestSeedCompanyRelations_AddsVerifiedRelationsWhenFactsAlreadyExist(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	if err != nil {
 		t.Fatalf("sqlmock: %v", err)
@@ -29,6 +29,29 @@ func TestSeedCompanyRelations_SkipsWhenFactRelationsExist(t *testing.T) {
 	mock.ExpectCommit()
 	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `company_relations`").
 		WillReturnRows(sqlmock.NewRows([]string{"count(*)"}).AddRow(2))
+
+	// Existing public facts must not prevent later verified additions from
+	// being inserted. The company rows already exist in the catalog.
+	for _, spec := range supplementalFactCapitalRelations {
+		for _, company := range []struct {
+			id   uint
+			name string
+			num  string
+		}{
+			{id: 1615, name: spec.parentName, num: spec.parentCorpNum},
+			{id: 1398, name: spec.childName, num: spec.childCorpNum},
+		} {
+			mock.ExpectQuery("SELECT .* FROM `companies`").
+				WillReturnRows(sqlmock.NewRows([]string{"id", "name", "corporate_number"}).
+					AddRow(company.id, company.name, company.num))
+		}
+		mock.ExpectQuery("SELECT .* FROM `company_relations`").
+			WillReturnRows(sqlmock.NewRows([]string{"id"}))
+		mock.ExpectBegin()
+		mock.ExpectExec("INSERT INTO `company_relations`").
+			WillReturnResult(sqlmock.NewResult(1, 1))
+		mock.ExpectCommit()
+	}
 
 	if err := seedCompanyRelations(gdb); err != nil {
 		t.Fatalf("seedCompanyRelations: %v", err)
