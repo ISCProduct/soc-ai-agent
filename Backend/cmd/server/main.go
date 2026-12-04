@@ -416,6 +416,13 @@ func main() {
 	crossFeatureService := flywheel.NewCrossFeatureIntegrationService(userWeightScoreRepo)
 	crossFeatureService.SetGrowthRecorder(growthRecorder)
 	interviewService.SetCrossFeatureService(crossFeatureService)
+	// 面接の全体同時数の上限（SOCAIAGENT-823）。0 以下で無制限。Redis があれば複数タスクで共有する。
+	interviewCapacityGate := interview.NewCapacityGate(rdb,
+		int64(shared.GetIntEnv("INTERVIEW_MAX_CONCURRENT_SESSIONS", 30)),
+		interview.SlotTTLMinutes(shared.GetIntEnv("INTERVIEW_SLOT_TTL_MINUTES", 45)))
+	// 学校（組織）単位の上限。1 校が全体枠を食い尽くさないための設定。0 以下は学校単位では制限しない。
+	interviewCapacityGate.SetOrgLimit(int64(shared.GetIntEnv("INTERVIEW_MAX_CONCURRENT_SESSIONS_PER_ORG", 0)))
+	interviewService.SetCapacityGate(interviewCapacityGate)
 	interviewService.SetMatchingRunner(matchingService)
 	interviewService.SetAIBudget(aiBudgetService)
 	interviewService.SetCompanyQuestionRepo(interviewCompanyQuestionRepo)
@@ -543,9 +550,13 @@ func main() {
 	adminDashboardController.SetOrganizationService(organizationService)
 	adminDashboardController.SetFunnelSource(repositories.NewConversionFunnelRepository(db))
 	adminCostsController := admincontrollers.NewAdminCostsController(apiCostService, realtimeUsageService, companySearchBudget)
+	adminCostsController.SetInterviewCapacity(interviewCapacityGate)
+	adminCostsController.SetOrganizationNames(repositories.NewOrganizationRepository(db))
 	adminAIBudgetController := admincontrollers.NewAIBudgetController(aiBudgetService, auditLogService)
 	userAIBudgetController := usercontrollers.NewAIBudgetController(aiBudgetService)
-	adminVectorController := admincontrollers.NewAdminVectorController(admin.NewAdminVectorService())
+	adminVectorService := admin.NewAdminVectorService()
+	adminVectorService.SetUsageReporter(aiClient) // 再埋め込みの Web Search・要約の使用量（SOCAIAGENT-555）
+	adminVectorController := admincontrollers.NewAdminVectorController(adminVectorService)
 	profileRecalcService := flywheel.NewProfileRecalculationService(profileRecalcRepo, companyRepo)
 	profileRecalcController := admincontrollers.NewAdminProfileRecalculationController(profileRecalcService)
 	userScoreRecalculationService := admin.NewUserScoreRecalculationService(

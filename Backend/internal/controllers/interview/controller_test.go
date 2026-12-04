@@ -13,11 +13,13 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	interviewcontrollers "Backend/internal/controllers/interview"
 	"Backend/internal/controllers/mocks"
 	"Backend/internal/controllers/testsupport"
+	"Backend/internal/middleware"
 	"Backend/internal/models"
 	"Backend/internal/services/interview"
 	"Backend/internal/services/shared"
@@ -96,6 +98,88 @@ func TestInterviewController_Create_ServiceError(t *testing.T) {
 	testsupport.AssertStatus(t, newInterviewController(svc).Create, testsupport.NewCtx(req, rec), http.StatusBadRequest)
 }
 
+func TestInterviewController_Turn_AnswerTextOnly(t *testing.T) {
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	for key, value := range map[string]string{
+		"answer_text": "チームで開発しました", "company_name": "Example",
+		"company_info": "profile", "company_type": "general", "company_id": "1",
+	} {
+		if err := form.WriteField(key, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := form.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/interviews/10/turn", &body)
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	req = testsupport.WithUserID(req, 1)
+	rec := httptest.NewRecorder()
+	ctx := testsupport.NewCtx(req, rec)
+	ctx.SetParamNames("id")
+	ctx.SetParamValues("10")
+
+	svc := &mocks.InterviewServiceMock{}
+	svc.On("Turn",
+		mock.Anything, uint(1), uint(10), mock.Anything, "チームで開発しました",
+		"Example", "", false, "", "profile", "general", uint(1),
+		0, 0, 0, 0, 0, 0,
+	).Return(&interview.TurnResult{
+		UserText: "チームで開発しました",
+		AIText:   "具体的には？",
+		Audio:    []byte("audio"),
+	}, nil)
+	if err := newInterviewController(svc).Turn(ctx); err != nil {
+		t.Fatal(err)
+	}
+	assert.Equal(t, http.StatusOK, rec.Code)
+	metadata := readInterviewMetadata(t, rec)
+	assert.Equal(t, "チームで開発しました", metadata["user_text"])
+	assert.Equal(t, false, metadata["stt_failed"])
+	svc.AssertExpectations(t)
+}
+
+func TestInterviewController_Turn_AnswerTextTooLong(t *testing.T) {
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	long := strings.Repeat("あ", 2001)
+	if err := form.WriteField("answer_text", long); err != nil {
+		t.Fatal(err)
+	}
+	if err := form.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/interviews/10/turn", &body)
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	req = testsupport.WithUserID(req, 1)
+	rec := httptest.NewRecorder()
+	ctx := testsupport.NewCtx(req, rec)
+	ctx.SetParamNames("id")
+	ctx.SetParamValues("10")
+	testsupport.AssertStatus(t, newInterviewController(nil).Turn, ctx, http.StatusBadRequest)
+}
+
+func TestInterviewController_Turn_RequiresAudioOrAnswerText(t *testing.T) {
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	if err := form.WriteField("company_name", "Example"); err != nil {
+		t.Fatal(err)
+	}
+	if err := form.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/interviews/10/turn", &body)
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	req = testsupport.WithUserID(req, 1)
+	rec := httptest.NewRecorder()
+	ctx := testsupport.NewCtx(req, rec)
+	ctx.SetParamNames("id")
+	ctx.SetParamValues("10")
+	testsupport.AssertStatus(t, newInterviewController(nil).Turn, ctx, http.StatusBadRequest)
+}
+
 func TestInterviewController_Turn_OmitsCompanyInfoFromResponse(t *testing.T) {
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
@@ -126,7 +210,7 @@ func TestInterviewController_Turn_OmitsCompanyInfoFromResponse(t *testing.T) {
 
 	svc := &mocks.InterviewServiceMock{}
 	svc.On("Turn",
-		mock.Anything, uint(1), uint(10), []byte("audio"),
+		mock.Anything, uint(1), uint(10), []byte("audio"), "",
 		"Example", "", true, "", "private company profile", "general", uint(42),
 		0, 0, 0, 0, 0, 0,
 	).Return(&interview.TurnResult{
@@ -394,6 +478,56 @@ func TestInterviewController_Start_Forbidden(t *testing.T) {
 	svc := &mocks.InterviewServiceMock{}
 	svc.On("StartSession", uint(1), uint(3)).Return(nil, shared.ErrForbidden)
 	testsupport.AssertStatus(t, newInterviewController(svc).Start, c, http.StatusForbidden)
+}
+
+// 全体満員か学校満員かを detail で区別して返す (SOCAIAGENT-823)。
+func TestInterviewController_Start_CapacityFullScope(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{interview.ErrCapacityFull, "global"},
+		{interview.ErrOrgCapacityFull, "organization"},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/api/interviews/3/start", nil)
+		req = testsupport.WithUserID(req, 1)
+		c := testsupport.NewCtx(req, httptest.NewRecorder())
+		c.SetParamNames("id")
+		c.SetParamValues("3")
+		svc := &mocks.InterviewServiceMock{}
+		svc.On("StartSession", uint(1), uint(3)).Return(nil, tc.err)
+		err := newInterviewController(svc).Start(c)
+		var he *echo.HTTPError
+		if !errors.As(err, &he) {
+			t.Fatalf("HTTPError のはず: %v", err)
+		}
+		if apiErr, ok := he.Message.(middleware.APIError); !ok || apiErr.Detail != tc.want {
+			t.Fatalf("detail=%#v, want %s", he.Message, tc.want)
+		}
+	}
+}
+
+func TestInterviewController_Start_CapacityFull(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/api/interviews/3/start", nil)
+	req = testsupport.WithUserID(req, 1)
+	rec := httptest.NewRecorder()
+	c := testsupport.NewCtx(req, rec)
+	c.SetParamNames("id")
+	c.SetParamValues("3")
+
+	svc := &mocks.InterviewServiceMock{}
+	svc.On("StartSession", uint(1), uint(3)).Return(nil, interview.ErrCapacityFull)
+	err := newInterviewController(svc).Start(c)
+	var he *echo.HTTPError
+	if !errors.As(err, &he) || he.Code != http.StatusTooManyRequests {
+		t.Fatalf("429 のはず: %v", err)
+	}
+	if apiErr, ok := he.Message.(middleware.APIError); !ok || apiErr.Code != "INTERVIEW_CAPACITY_FULL" {
+		t.Fatalf("コードが違う: %#v", he.Message)
+	}
+	if rec.Header().Get("Retry-After") == "" {
+		t.Fatal("Retry-After が無い")
+	}
 }
 
 // ---- Finish ----
@@ -898,4 +1032,24 @@ func TestInterviewController_VideoPlaybackURL_DoesNotPresignAnotherUsersVideo(t 
 			videoRepo.AssertNotCalled(t, "FindByID", mock.Anything, mock.Anything)
 		})
 	}
+}
+
+// SOCAIAGENT-782: page が上限（10000）を超えたら 400。サービスを呼ばない
+func TestInterviewController_List_PageTooLarge(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/api/interviews?page=10001", nil)
+	req = testsupport.WithUserID(req, 1)
+	rec := httptest.NewRecorder()
+	svc := &mocks.InterviewServiceMock{}
+	testsupport.AssertStatus(t, newInterviewController(svc).List, testsupport.NewCtx(req, rec), http.StatusBadRequest)
+	svc.AssertNotCalled(t, "ListSessions", mock.Anything, mock.Anything, mock.Anything)
+}
+
+// SOCAIAGENT-782: int64 の最大の page は、(page-1)*limit が溢れて先頭ページを返していた
+func TestInterviewController_HRList_PageTooLarge(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/api/hr/interviews?company_id=10&page=9223372036854775807", nil)
+	req = testsupport.WithUserID(req, 1)
+	rec := httptest.NewRecorder()
+	svc := &mocks.InterviewServiceMock{}
+	testsupport.AssertStatus(t, newInterviewController(svc).HRList, testsupport.NewCtx(req, rec), http.StatusBadRequest)
+	svc.AssertNotCalled(t, "ListSessionsForOwner", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 }
