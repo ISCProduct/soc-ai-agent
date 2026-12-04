@@ -227,3 +227,48 @@ func TestErrorCodeConstants(t *testing.T) {
 		seen[c] = true
 	}
 }
+
+// TestPageQuery は一覧APIの page の読み取りと上限を固定する（SOCAIAGENT-782）。
+// 上限を超えた page は 400 にする。(page-1)*limit が溢れて負の offset になり、先頭ページが返るのを防ぐ。
+func TestPageQuery(t *testing.T) {
+	tests := []struct {
+		name    string
+		query   string
+		def     int
+		want    int
+		wantErr bool
+	}{
+		{name: "未指定は既定値", query: "", def: 1, want: 1},
+		{name: "数字でないは既定値", query: "?page=abc", def: 1, want: 1},
+		{name: "0は既定値", query: "?page=0", def: 1, want: 1},
+		{name: "負は既定値", query: "?page=-3", def: 1, want: 1},
+		{name: "読めないほど大きい値は既定値（今までと同じ）", query: "?page=99999999999999999999", def: 1, want: 1},
+		{name: "通常", query: "?page=5", def: 1, want: 5},
+		{name: "上限ちょうど", query: "?page=10000", def: 1, want: MaxListPage},
+		{name: "上限+1は400", query: "?page=10001", def: 1, wantErr: true},
+		{name: "int64の最大は400", query: "?page=9223372036854775807", def: 1, wantErr: true},
+		{name: "既定値が2", query: "", def: 2, want: 2},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/"+tt.query, nil)
+			rec := httptest.NewRecorder()
+			c := setupEcho().NewContext(req, rec)
+			got, err := PageQuery(c, "page", tt.def)
+			if tt.wantErr {
+				var he *echo.HTTPError
+				if !errors.As(err, &he) || he.Code != http.StatusBadRequest {
+					t.Fatalf("400 の echo.HTTPError を期待したが %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("エラーなしを期待したが %v", err)
+			}
+			if got != tt.want {
+				t.Fatalf("PageQuery() = %d, want %d", got, tt.want)
+			}
+		})
+	}
+}
