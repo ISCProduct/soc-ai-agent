@@ -2400,6 +2400,9 @@ paths:
     put:
       tags: [schedule]
       summary: 予定を更新する
+      description: >-
+        送った項目だけを変える。company_name・stage・scheduled_at は空なら変えない。
+        title・notes は、キーを送らない（または null）なら変えず、空文字を送ったときだけ空にする（SOCAIAGENT-777）。
       security: [{ userToken: [] }]
       parameters: [{ in: path, name: id, required: true, schema: { type: integer } }]
       requestBody:
@@ -3248,6 +3251,7 @@ paths:
         "200":
           description: 成功
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { description: DB などの内部エラー（データが無いときは 200 で空の配列） }
         "403": { $ref: "#/components/responses/Forbidden" }
     post:
       tags: [admin-companies]
@@ -4000,6 +4004,7 @@ paths:
       summary: ダッシュボードをCSVで書き出す
       description: |
         担当校スコープが掛かる。`EchoAdminSchoolScope` が未適用のルートからは fail-closed で拒否する（#1157）。学園側管理者・教員は自分の担当校の範囲しか見えない。
+        登録日・最終練習日は日本時間（JST）で出力する（SOCAIAGENT-779）。
       security: [{ adminAuth: [] }]
       responses:
         "200":
@@ -4284,6 +4289,7 @@ paths:
       responses:
         "200":
           description: 成功
+        "400": { description: "company_id が無い、または hired_at が YYYY-MM-DD として読めない（空欄は未設定として受け付ける）" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
@@ -4335,6 +4341,7 @@ paths:
       responses:
         "200":
           description: 成功
+        "400": { description: "hired_at が YYYY-MM-DD として読めない（空欄は未設定に戻す）" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
@@ -5930,6 +5937,7 @@ paths:
         "200":
           description: 成功
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { description: DB などの内部エラー（データが無いときは 200 で空の配列） }
 
   /api/collective-insights/top-companies:
     get:

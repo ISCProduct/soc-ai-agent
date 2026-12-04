@@ -1033,3 +1033,23 @@ func TestInterviewController_VideoPlaybackURL_DoesNotPresignAnotherUsersVideo(t 
 		})
 	}
 }
+
+// SOCAIAGENT-782: page が上限（10000）を超えたら 400。サービスを呼ばない
+func TestInterviewController_List_PageTooLarge(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/api/interviews?page=10001", nil)
+	req = testsupport.WithUserID(req, 1)
+	rec := httptest.NewRecorder()
+	svc := &mocks.InterviewServiceMock{}
+	testsupport.AssertStatus(t, newInterviewController(svc).List, testsupport.NewCtx(req, rec), http.StatusBadRequest)
+	svc.AssertNotCalled(t, "ListSessions", mock.Anything, mock.Anything, mock.Anything)
+}
+
+// SOCAIAGENT-782: int64 の最大の page は、(page-1)*limit が溢れて先頭ページを返していた
+func TestInterviewController_HRList_PageTooLarge(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/api/hr/interviews?company_id=10&page=9223372036854775807", nil)
+	req = testsupport.WithUserID(req, 1)
+	rec := httptest.NewRecorder()
+	svc := &mocks.InterviewServiceMock{}
+	testsupport.AssertStatus(t, newInterviewController(svc).HRList, testsupport.NewCtx(req, rec), http.StatusBadRequest)
+	svc.AssertNotCalled(t, "ListSessionsForOwner", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+}

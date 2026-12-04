@@ -133,7 +133,8 @@ describe('AIBudgetSettings 上限の解除の確認ダイアログ', () => {
 
     resolveDelete({ ok: true, status: 200, body: '{}' })
 
-    const status = await screen.findByText('AI利用上限を解除しました')
+    // 結果のメッセージは MUI の Alert（role="status"）。フォーカスは文字ではなく、その外枠に移る（SOCAIAGENT-532）
+    const status = (await screen.findByText('AI利用上限を解除しました')).closest('[role="status"]')
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(deleteCalls(fetchMock)).toHaveLength(1)
     // 一覧を取り直して行が消え、フォーカスは消えた行ではなく結果のメッセージへ移る
