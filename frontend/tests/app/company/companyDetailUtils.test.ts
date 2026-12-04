@@ -71,6 +71,14 @@ describe('mapCompanyApiToViewModel', () => {
     expect(vm?.employees).toBe('101,800名（連結）')
   })
 
+  it('matchScore が数値のときだけ残し、無い・不正な値は null', () => {
+    expect(mapCompanyApiToViewModel({ id: 1, name: 'A', matchScore: 87 })?.matchScore).toBe(87)
+    expect(mapCompanyApiToViewModel({ id: 1, name: 'A' })?.matchScore).toBeNull()
+    expect(mapCompanyApiToViewModel({ id: 1, name: 'A', matchScore: '87' })?.matchScore).toBeNull()
+    expect(mapCompanyApiToViewModel({ id: 1, name: 'A', matchScore: null })?.matchScore).toBeNull()
+    expect(mapCompanyApiToViewModel({ id: 1, name: 'A', matchScore: Number.NaN })?.matchScore).toBeNull()
+  })
+
   it('ラップされたレスポンスも扱える', () => {
     const vm = mapCompanyApiToViewModel({
       data: { id: 1, name: 'Wrapped' },
