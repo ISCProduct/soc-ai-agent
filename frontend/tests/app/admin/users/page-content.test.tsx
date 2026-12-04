@@ -251,8 +251,8 @@ describe('管理ユーザー画面 担当校スコープの取得失敗 (#1448)'
       text: async () => JSON.stringify({ users: [{ ...USER, updated_at: updatedAt }], total: 1 }),
     }) as unknown as typeof fetch
     render(<PageContent />)
-    const formatted = new Date('2026-11-30T05:12:33Z').toLocaleString('ja-JP')
-    expect(await screen.findByText(formatted)).toBeInTheDocument()
+    expect(await screen.findByText('2026/11/30 14:12:33')).toBeInTheDocument()
     expect(screen.queryByText(updatedAt)).not.toBeInTheDocument()
+    expect(screen.queryByText('2026/11/30 5:12:33')).not.toBeInTheDocument()
   })
 })

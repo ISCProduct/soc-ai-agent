@@ -34,7 +34,7 @@ describe('監査ログの日時', () => {
     const raw = '2026-11-30T05:12:33.123456Z'
     mockLogs(raw)
     render(<PageContent />)
-    expect(await screen.findByText(new Date(raw).toLocaleString('ja-JP'))).toBeInTheDocument()
+    expect(await screen.findByText('2026/11/30 14:12:33')).toBeInTheDocument()
     expect(screen.queryByText(raw)).not.toBeInTheDocument()
   })
 

@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start --keepAliveTimeout 100000",
     "lint": "eslint .",
-    "test": "jest",
+    "test": "TZ=Asia/Tokyo jest",
     "test:watch": "jest --watch",
     "pdfjs:assets": "mkdir -p public/pdfjs && cp -r node_modules/pdfjs-dist/cmaps node_modules/pdfjs-dist/standard_fonts public/pdfjs/",
     "check:live2d": "node --no-warnings=MODULE_TYPELESS_PACKAGE_JSON scripts/check-live2d.mjs"
