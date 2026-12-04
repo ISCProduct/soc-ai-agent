@@ -13,7 +13,7 @@ describe('PriceBasisBadge', () => {
 
   it('単価表に無いモデルには「単価未登録」を出し、gpt-4o 単価で計算していると説明する', () => {
     render(<PriceBasisBadge basis="unknown" />)
-    const badge = screen.getByText('単価未登録')
+    const badge = screen.getByText('単価未登録').closest('.MuiChip-root')
     expect(badge).toHaveAttribute('title', expect.stringContaining('gpt-4o'))
   })
 

@@ -369,16 +369,17 @@ func (c *AdminDashboardController) ExportCSV(ctx echo.Context) error {
 		if v, ok := userAvg[u.ID]; ok {
 			avgScore = fmt.Sprintf("%.2f", v)
 		}
+		// CSV は教員が日本時間で読む。DB の日時はコンテナの TZ（UTC）の値なので、整形の前に日本時間へ変える（SOCAIAGENT-779）
 		lastSession := ""
 		if stat.LastSessionAt != nil {
-			lastSession = stat.LastSessionAt.Format("2006-01-02 15:04")
+			lastSession = stat.LastSessionAt.In(jstLocation).Format("2006-01-02 15:04")
 		}
 		if err := cw.Write([]string{
 			strconv.FormatUint(uint64(u.ID), 10),
 			sanitizeCSVCell(u.Name),
 			sanitizeCSVCell(u.Email),
 			sanitizeCSVCell(u.TargetLevel),
-			u.CreatedAt.Format("2006-01-02"),
+			u.CreatedAt.In(jstLocation).Format("2006-01-02"),
 			strconv.FormatInt(stat.SessionCount, 10),
 			lastSession,
 			avgScore,

@@ -47,6 +47,8 @@ type InterviewVideoRepository interface {
 	UpdateStatus(ctx context.Context, id uint, status, errorMessage string, driveFileID, driveFileURL string, uploadedAt *time.Time) error
 	FindBySessionID(ctx context.Context, sessionID uint) ([]models.InterviewVideo, error)
 	FindByID(ctx context.Context, id uint) (*models.InterviewVideo, error)
+	// ListStaleUploading は created_at が before より古く、uploading のままの録画を古い順に返す。
+	ListStaleUploading(ctx context.Context, before time.Time, limit int) ([]models.InterviewVideo, error)
 }
 
 // InterviewCompanyQuestionRepository は企業別カスタム面接質問の永続化インターフェース。

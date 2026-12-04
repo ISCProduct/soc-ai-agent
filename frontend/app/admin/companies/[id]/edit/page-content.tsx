@@ -27,7 +27,7 @@ import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContaine
 import { CompanyAspectTabs } from '@/components/admin/CompanyAspectTabs'
 import { ErrorAlert } from '@/components/common/ErrorAlert'
 
-function ChipEditor({
+export function ChipEditor({
   label,
   values,
   onChange,
@@ -64,7 +64,11 @@ function ChipEditor({
           size="small"
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && add()}
+          onKeyDown={(e) => {
+            // 日本語入力の変換確定の Enter ではチップを追加しない
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return
+            if (e.key === 'Enter') add()
+          }}
           placeholder={placeholder || '入力してEnter'}
           sx={{ flex: 1 }}
         />

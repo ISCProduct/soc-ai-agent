@@ -5,6 +5,8 @@ import (
 	"Backend/internal/repositories"
 	"Backend/internal/services/costs"
 	"Backend/internal/services/interfaces"
+	interviewsvc "Backend/internal/services/interview"
+	"context"
 	"net/http"
 	"strings"
 	"time"
@@ -15,7 +17,71 @@ import (
 type AdminCostsController struct {
 	costService          interfaces.APICostService
 	realtimeUsageService interfaces.RealtimeUsageService
+	interviewCapacity    InterviewCapacityReader
+	orgNames             OrganizationNameReader
 	searchBudgetService  interfaces.CompanySearchBudgetService
+}
+
+// InterviewCapacityReader は面接の全体同時数と上限を読む（SOCAIAGENT-823）。
+type InterviewCapacityReader interface {
+	Active(ctx context.Context) (int64, error)
+	Limit() int64
+	OrgLimit() int64
+	// ActiveByOrg は学校ごとの現在の同時数（多い順、上位 n 校）。
+	ActiveByOrg(ctx context.Context, n int) ([]interviewsvc.OrgActive, error)
+}
+
+// OrganizationNameReader は組織IDから組織名を引く。
+type OrganizationNameReader interface {
+	NamesByIDs(ctx context.Context, ids []uint) (map[uint]string, error)
+}
+
+// SetOrganizationNames は学校別の同時数に出す組織名の取得元を注入する（オプション）。
+func (c *AdminCostsController) SetOrganizationNames(r OrganizationNameReader) { c.orgNames = r }
+
+// interviewCapacityTopOrgs は管理画面に出す学校別の同時数の上位校数。
+const interviewCapacityTopOrgs = 10
+
+type orgCapacityRow struct {
+	OrganizationID   uint   `json:"organization_id"`
+	OrganizationName string `json:"organization_name"`
+	Active           int64  `json:"active"`
+}
+
+// interviewCapacityPayload は interview_capacity を組み立てる。学校別の取得に失敗しても全体は返す。
+func (c *AdminCostsController) interviewCapacityPayload(ctx context.Context) map[string]any {
+	// 取得に失敗しても集計全体は返す。active は -1 で「不明」を表す。
+	active, aerr := c.interviewCapacity.Active(ctx)
+	if aerr != nil {
+		active = -1
+	}
+	rows := []orgCapacityRow{}
+	if byOrg, err := c.interviewCapacity.ActiveByOrg(ctx, interviewCapacityTopOrgs); err == nil {
+		ids := make([]uint, 0, len(byOrg))
+		for _, o := range byOrg {
+			ids = append(ids, o.OrganizationID)
+		}
+		names := map[uint]string{}
+		if c.orgNames != nil {
+			if m, nerr := c.orgNames.NamesByIDs(ctx, ids); nerr == nil {
+				names = m
+			}
+		}
+		for _, o := range byOrg {
+			rows = append(rows, orgCapacityRow{o.OrganizationID, names[o.OrganizationID], o.Active})
+		}
+	}
+	return map[string]any{
+		"active":    active,
+		"limit":     c.interviewCapacity.Limit(),
+		"org_limit": c.interviewCapacity.OrgLimit(),
+		"orgs":      rows,
+	}
+}
+
+// SetInterviewCapacity は管理画面に出す面接の同時数の取得元を注入する（オプション）。
+func (c *AdminCostsController) SetInterviewCapacity(r InterviewCapacityReader) {
+	c.interviewCapacity = r
 }
 
 func NewAdminCostsController(costService interfaces.APICostService, realtimeUsageService interfaces.RealtimeUsageService, searchBudget ...interfaces.CompanySearchBudgetService) *AdminCostsController {
@@ -67,6 +133,9 @@ func (c *AdminCostsController) Summary(ctx echo.Context) error {
 			"active_connections":     activeConnections,
 			"user_breakdown":         realtimeUsers,
 		},
+	}
+	if c.interviewCapacity != nil {
+		payload["interview_capacity"] = c.interviewCapacityPayload(ctx.Request().Context())
 	}
 	if c.searchBudgetService != nil {
 		if status, serr := c.searchBudgetService.Status(); serr == nil {

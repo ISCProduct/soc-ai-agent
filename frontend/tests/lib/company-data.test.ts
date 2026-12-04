@@ -108,6 +108,18 @@ describe('fetchCompanySummary', () => {
     global.fetch = originalFetch
   })
 
+  it.each([
+    ['AI取得', { source_type: 'web_search', last_fetch_confidence: 'high' }, undefined],
+    ['公的DB', { source_type: 'gbizinfo', gbiz_last_synced_at: '2026-11-01T00:00:00Z' }, 'consolidated'],
+  ])('%s の人数区分は公的DB・手入力のときだけ残す', async (_label, provenance, want) => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ id: 4, name: 'X', employee_count: 100, employee_count_basis: 'consolidated', ...provenance }),
+    }) as unknown as typeof fetch
+    const got = await fetchCompanySummary(4)
+    expect(got.employee_count_basis).toBe(want)
+  })
+
   it('maps company detail fields for the side panel', async () => {
     global.fetch = jest.fn().mockResolvedValue({
       ok: true,

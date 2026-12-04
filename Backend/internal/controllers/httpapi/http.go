@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strconv"
 
+	"Backend/domain/repository"
 	"Backend/internal/companyfetch"
 	"Backend/internal/logger"
 	"Backend/internal/middleware"
@@ -21,18 +22,19 @@ import (
 // ── エラーコード定数 ──────────────────────────────────────────────────────────
 
 const (
-	ErrCodeDuplicateEmail  = "DUPLICATE_EMAIL"
-	ErrCodeNotFound        = "NOT_FOUND"
-	ErrCodeValidationError = "VALIDATION_ERROR"
-	ErrCodeUnauthorized    = "UNAUTHORIZED"
-	ErrCodeForbidden       = "FORBIDDEN"
-	ErrCodeInvalidStatus   = "INVALID_STATUS"
-	ErrCodeInternalError   = "INTERNAL_ERROR"
-	ErrCodeServiceUnavail  = "SERVICE_UNAVAILABLE"
-	ErrCodeConflict        = "CONFLICT"
-	ErrCodeTooManyRequests = "TOO_MANY_REQUESTS"
-	ErrCodeGatewayTimeout  = "GATEWAY_TIMEOUT"
-	ErrCodeBadGateway      = "BAD_GATEWAY"
+	ErrCodeDuplicateEmail        = "DUPLICATE_EMAIL"
+	ErrCodeNotFound              = "NOT_FOUND"
+	ErrCodeValidationError       = "VALIDATION_ERROR"
+	ErrCodeUnauthorized          = "UNAUTHORIZED"
+	ErrCodeForbidden             = "FORBIDDEN"
+	ErrCodeInvalidStatus         = "INVALID_STATUS"
+	ErrCodeInternalError         = "INTERNAL_ERROR"
+	ErrCodeServiceUnavail        = "SERVICE_UNAVAILABLE"
+	ErrCodeConflict              = "CONFLICT"
+	ErrCodeTooManyRequests       = "TOO_MANY_REQUESTS"
+	ErrCodeInterviewCapacityFull = "INTERVIEW_CAPACITY_FULL"
+	ErrCodeGatewayTimeout        = "GATEWAY_TIMEOUT"
+	ErrCodeBadGateway            = "BAD_GATEWAY"
 )
 
 // ── ヘルパー関数 ──────────────────────────────────────────────────────────────
@@ -49,6 +51,15 @@ func NewAPIError(status int, code, message string, detail ...string) error {
 		Msg:    message,
 		Detail: d,
 	})
+}
+
+// CapacityFullError は面接の同時数が上限のときの 429。待機の目安を Retry-After（秒）で返す。
+// scope は満員になった枠の範囲（"global"=全体 / "organization"=学校単位）。detail に入れる。
+func CapacityFullError(c echo.Context, scope string) error {
+	const retryAfterSeconds = 60
+	c.Response().Header().Set("Retry-After", strconv.Itoa(retryAfterSeconds))
+	return NewAPIError(http.StatusTooManyRequests, ErrCodeInterviewCapacityFull,
+		"現在、面接が混み合っていて開始できません。1〜2分ほど待ってから、もう一度お試しください。", scope)
 }
 
 // UintParam はパスパラメータを uint として取得する。
@@ -84,6 +95,17 @@ func InternalError(err error) error {
 			"検索の回数が多すぎます。少し時間を置いてからお試しください。")
 	}
 	return NewAPIError(http.StatusInternalServerError, ErrCodeInternalError, InternalServerErrorMessage)
+}
+
+// NotFoundOrInternal は「対象が無い」ときだけ 404 を返し、それ以外（DB 障害など）は
+// InternalError で 500 にする。DB の文言は本文に出さず、原因はログに残る（SOCAIAGENT-776）。
+// notFoundMsg は 404 の本文（例: "company not found"）。
+// repository.ErrNotFound は gorm.ErrRecordNotFound と同じ値なので、gorm のエラーを素通しで返す経路でも判定できる。
+func NotFoundOrInternal(err error, notFoundMsg string) error {
+	if errors.Is(err, repository.ErrNotFound) {
+		return echo.NewHTTPError(http.StatusNotFound, notFoundMsg)
+	}
+	return InternalError(err)
 }
 
 // UserID は echo.Context のリクエストコンテキストからユーザーIDを取得する。
