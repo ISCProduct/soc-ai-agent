@@ -3996,6 +3996,7 @@ paths:
       summary: ダッシュボードをCSVで書き出す
       description: |
         担当校スコープが掛かる。`EchoAdminSchoolScope` が未適用のルートからは fail-closed で拒否する（#1157）。学園側管理者・教員は自分の担当校の範囲しか見えない。
+        登録日・最終練習日は日本時間（JST）で出力する（SOCAIAGENT-779）。
       security: [{ adminAuth: [] }]
       responses:
         "200":
