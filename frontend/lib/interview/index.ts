@@ -1,6 +1,6 @@
 import { authService } from '../auth/index'
 import { fetchWithTimeout, LIST_FETCH_TIMEOUT_MS } from '../fetch-timeout'
-import { extractApiErrorMessage } from '../interview/utils'
+import { extractApiErrorMessage, InterviewCapacityError } from '../interview/utils'
 
 /** 発話保存のタイムアウト。再試行前提なので一覧系より短くする（#1476） */
 const UTTERANCE_FETCH_TIMEOUT_MS = 8_000
@@ -176,7 +176,12 @@ export const interviewApi = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ user_id: userId }),
     })
-    if (!res.ok) throw new Error(extractApiErrorMessage(await res.text()))
+    if (!res.ok) {
+      const body = await res.text()
+      // 429 はレート制限・AI予算でも返るため、同時数の上限はコードで見分ける
+      if (res.status === 429 && body.includes('"INTERVIEW_CAPACITY_FULL"')) throw new InterviewCapacityError()
+      throw new Error(extractApiErrorMessage(body))
+    }
     return res.json()
   },
 

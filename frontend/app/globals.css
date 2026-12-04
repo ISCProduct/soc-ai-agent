@@ -8,10 +8,10 @@
 @import url('https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&family=Noto+Sans+JP:wght@400;500;700&display=swap');
 
 /*
- * @layer base に入れる理由: admin/costs 等の一部画面で Tailwind (styles/globals.css) を
- * 併用しており、レイヤー化されていないCSSはTailwindのユーティリティクラス(@layer utilities)より
- * 常に優先されてしまう(CSSのカスケードレイヤー仕様)。layer化してもMUIページ側は
- * CssBaseline が同等のリセットを提供済みのため影響しない。
+ * @layer base に入れる理由: 以前は admin/costs で Tailwind を併用しており、レイヤー化されていないCSSは
+ * Tailwindのユーティリティクラス(@layer utilities)より常に優先されてしまったため(CSSのカスケードレイヤー仕様)。
+ * Tailwind は SOCAIAGENT-532 で外したが、layer化してもMUIページ側は CssBaseline が同等のリセットを
+ * 提供済みのため影響しないので、そのままにしている。
  */
 @layer base {
   * {
