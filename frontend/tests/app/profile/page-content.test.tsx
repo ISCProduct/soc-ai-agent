@@ -217,6 +217,21 @@ describe('プロフィールの画面', () => {
       expect(mockReplace).toHaveBeenCalledWith('/profile')
     })
 
+    it('連携のクエリを消しても、メッセージは残り、入力と取得はやり直さない', async () => {
+      mockSearchParams = new URLSearchParams('calendar_connected=1')
+      const fetchMock = mockFetch({ status: { status: 200, body: { connected: true } } })
+      const { rerender } = render(<PageContent />)
+      expect(await screen.findByText('Googleカレンダーと連携しました')).toBeInTheDocument()
+      const statusCalls = calls(fetchMock, '/api/google-calendar/status').length
+      fireEvent.change(screen.getByLabelText(/名前/), { target: { value: '入力途中' } })
+
+      mockSearchParams = new URLSearchParams()
+      rerender(<PageContent />)
+      expect(screen.getByText('Googleカレンダーと連携しました')).toBeInTheDocument()
+      expect(screen.getByLabelText(/名前/)).toHaveValue('入力途中')
+      expect(calls(fetchMock, '/api/google-calendar/status')).toHaveLength(statusCalls)
+    })
+
     it('連携に失敗して戻ってきたとき（calendar_error）は、失敗を知らせる', async () => {
       mockSearchParams = new URLSearchParams('calendar_error=access_denied')
       mockFetch()
