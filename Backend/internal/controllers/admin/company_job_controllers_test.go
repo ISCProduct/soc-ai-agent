@@ -12,8 +12,10 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	admincontrollers "Backend/internal/controllers/admin"
+	"Backend/internal/controllers/httpapi"
 	"Backend/internal/controllers/mocks"
 	"Backend/internal/controllers/testsupport"
 	"Backend/internal/models"
@@ -286,6 +288,35 @@ func TestAdminJobController_GraduateEmployments_List_Success(t *testing.T) {
 	gradRepo.AssertExpectations(t)
 }
 
+// TestAdminJobController_ListLimitClamped は求人・卒業生一覧の limit が上限で頭打ちになることを検証する（SOCAIAGENT-739）。
+func TestAdminJobController_ListLimitClamped(t *testing.T) {
+	tests := []struct {
+		name      string
+		query     string
+		wantLimit int
+	}{
+		{name: "未指定は50件", query: "", wantLimit: 50},
+		{name: "巨大な limit は上限", query: "?limit=1000000", wantLimit: httpapi.MaxListLimit},
+		{name: "上限内はそのまま", query: "?limit=20", wantLimit: 20},
+	}
+	for _, tt := range tests {
+		t.Run("求人/"+tt.name, func(t *testing.T) {
+			companyRepo := &mocks.CompanyRepositoryMock{}
+			companyRepo.On("ListJobPositions", (*uint)(nil), (*uint)(nil), tt.wantLimit).Return([]models.CompanyJobPosition{}, nil)
+			req := httptest.NewRequest(http.MethodGet, "/api/admin/job-positions"+tt.query, nil)
+			testsupport.AssertStatus(t, newAdminJobController(companyRepo, nil, nil, nil).JobPositions, testsupport.NewCtx(req, httptest.NewRecorder()), http.StatusOK)
+			companyRepo.AssertExpectations(t)
+		})
+		t.Run("卒業生/"+tt.name, func(t *testing.T) {
+			gradRepo := &mocks.GraduateEmploymentRepositoryMock{}
+			gradRepo.On("List", (*uint)(nil), (*uint)(nil), tt.wantLimit).Return([]models.GraduateEmployment{}, nil)
+			req := testsupport.WithSchoolFilter(httptest.NewRequest(http.MethodGet, "/api/admin/graduate-employments"+tt.query, nil), nil)
+			testsupport.AssertStatus(t, newAdminJobController(nil, nil, gradRepo, nil).GraduateEmployments, testsupport.NewCtx(req, httptest.NewRecorder()), http.StatusOK)
+			gradRepo.AssertExpectations(t)
+		})
+	}
+}
+
 func TestAdminJobController_GraduateEmploymentSummary_NoNames(t *testing.T) {
 	gradRepo := &mocks.GraduateEmploymentRepositoryMock{}
 	gradRepo.On("PlacementFacts", mock.Anything, (*uint)(nil)).Return([]models.GraduatePlacement{
@@ -536,6 +567,150 @@ func TestAdminJobController_GraduateEmployments_Create_Success(t *testing.T) {
 	testsupport.AssertStatus(t, ctrl.CreateGraduateEmployment, testsupport.NewCtx(req, rec), http.StatusOK)
 	gradRepo.AssertExpectations(t)
 }
+
+// ---- 就職日（hired_at）の検証（SOCAIAGENT-778） ----
+
+const hiredAtFormatMessage = "hired_at は YYYY-MM-DD で指定してください"
+
+func postGraduateEmployment(t *testing.T, gradRepo *mocks.GraduateEmploymentRepositoryMock, audit *mocks.AuditLogServiceMock, payload map[string]interface{}) *httptest.ResponseRecorder {
+	t.Helper()
+	body, _ := json.Marshal(payload)
+	req := testsupport.WithAdminUserID(httptest.NewRequest(http.MethodPost, "/api/admin/graduate-employments", bytes.NewReader(body)), 1)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	ctrl := newAdminJobController(nil, nil, gradRepo, audit)
+	ctrl.SetSchoolAccess(testsupport.NewUnrestrictedSchoolService(1))
+	ctx := testsupport.NewCtx(req, rec)
+	if err := ctrl.CreateGraduateEmployment(ctx); err != nil {
+		testsupport.Echo.HTTPErrorHandler(err, ctx)
+	}
+	return rec
+}
+
+func putGraduateEmployment(t *testing.T, gradRepo *mocks.GraduateEmploymentRepositoryMock, audit *mocks.AuditLogServiceMock, payload map[string]interface{}) *httptest.ResponseRecorder {
+	t.Helper()
+	body, _ := json.Marshal(payload)
+	req := testsupport.WithAdminUserID(httptest.NewRequest(http.MethodPut, "/api/admin/graduate-employments/1", bytes.NewReader(body)), 1)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	ctx := testsupport.NewCtx(req, rec)
+	ctx.SetParamNames("id")
+	ctx.SetParamValues("1")
+	ctrl := newAdminJobController(nil, nil, gradRepo, audit)
+	ctrl.SetSchoolAccess(testsupport.NewUnrestrictedSchoolService(1))
+	if err := ctrl.UpdateGraduateEmployment(ctx); err != nil {
+		testsupport.Echo.HTTPErrorHandler(err, ctx)
+	}
+	return rec
+}
+
+func TestAdminJobController_GraduateEmployments_Create_InvalidHiredAt(t *testing.T) {
+	for _, hiredAt := range []string{"2026/04/01", "2026-13-40", "2026-4-1"} {
+		t.Run(hiredAt, func(t *testing.T) {
+			gradRepo := &mocks.GraduateEmploymentRepositoryMock{}
+			audit := &mocks.AuditLogServiceMock{}
+			rec := postGraduateEmployment(t, gradRepo, audit, map[string]interface{}{"company_id": 1, "hired_at": hiredAt})
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want 400", rec.Code)
+			}
+			if !strings.Contains(rec.Body.String(), hiredAtFormatMessage) {
+				t.Errorf("本文に %q が無い: %s", hiredAtFormatMessage, rec.Body.String())
+			}
+			// 保存しない
+			gradRepo.AssertNotCalled(t, "Create", mock.Anything)
+		})
+	}
+}
+
+func TestAdminJobController_GraduateEmployments_Create_HiredAt(t *testing.T) {
+	tests := []struct {
+		name    string
+		hiredAt string
+		want    *time.Time
+	}{
+		{name: "正しい日付は保存する", hiredAt: "2026-04-01", want: ptrTime(time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC))},
+		{name: "前後に空白があっても保存する", hiredAt: " 2026-04-01 ", want: ptrTime(time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC))},
+		{name: "空は未設定", hiredAt: ""},
+		{name: "空白だけも未設定", hiredAt: "  "},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gradRepo := &mocks.GraduateEmploymentRepositoryMock{}
+			audit := &mocks.AuditLogServiceMock{}
+			gradRepo.On("Create", mock.MatchedBy(func(e *models.GraduateEmployment) bool {
+				if tt.want == nil {
+					return e.HiredAt == nil
+				}
+				return e.HiredAt != nil && e.HiredAt.Equal(*tt.want)
+			})).Return(nil)
+			audit.On("Record", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+
+			rec := postGraduateEmployment(t, gradRepo, audit, map[string]interface{}{"company_id": 1, "hired_at": tt.hiredAt})
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
+			}
+			gradRepo.AssertExpectations(t)
+		})
+	}
+}
+
+func TestAdminJobController_UpdateGraduateEmployment_InvalidHiredAt(t *testing.T) {
+	gradRepo := &mocks.GraduateEmploymentRepositoryMock{}
+	audit := &mocks.AuditLogServiceMock{}
+	before := time.Date(2025, 4, 1, 0, 0, 0, 0, time.UTC)
+	entry := &models.GraduateEmployment{GraduateName: "元の氏名", CompanyID: 1, HiredAt: ptrTime(before)}
+	gradRepo.On("FindByID", uint(1)).Return(entry, nil)
+
+	rec := putGraduateEmployment(t, gradRepo, audit, map[string]interface{}{"graduate_name": "新しい氏名", "hired_at": "2026/04/01"})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), hiredAtFormatMessage) {
+		t.Errorf("本文に %q が無い: %s", hiredAtFormatMessage, rec.Body.String())
+	}
+	// 何も変えず、保存もしない
+	gradRepo.AssertNotCalled(t, "Update", mock.Anything)
+	if entry.GraduateName != "元の氏名" {
+		t.Errorf("氏名が変わった: %q", entry.GraduateName)
+	}
+	if entry.HiredAt == nil || !entry.HiredAt.Equal(before) {
+		t.Errorf("就職日が変わった: %v", entry.HiredAt)
+	}
+}
+
+func TestAdminJobController_UpdateGraduateEmployment_HiredAt(t *testing.T) {
+	tests := []struct {
+		name    string
+		hiredAt string
+		want    *time.Time
+	}{
+		{name: "正しい日付に変える", hiredAt: "2026-04-01", want: ptrTime(time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC))},
+		{name: "空なら未設定に戻す（今までと同じ）", hiredAt: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gradRepo := &mocks.GraduateEmploymentRepositoryMock{}
+			audit := &mocks.AuditLogServiceMock{}
+			entry := &models.GraduateEmployment{GraduateName: "卒業生", CompanyID: 1, HiredAt: ptrTime(time.Date(2025, 4, 1, 0, 0, 0, 0, time.UTC))}
+			gradRepo.On("FindByID", uint(1)).Return(entry, nil)
+			gradRepo.On("Update", mock.MatchedBy(func(e *models.GraduateEmployment) bool {
+				if tt.want == nil {
+					return e.HiredAt == nil
+				}
+				return e.HiredAt != nil && e.HiredAt.Equal(*tt.want)
+			})).Return(nil)
+			audit.On("Record", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+
+			rec := putGraduateEmployment(t, gradRepo, audit, map[string]interface{}{"graduate_name": "卒業生", "hired_at": tt.hiredAt})
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
+			}
+			gradRepo.AssertExpectations(t)
+		})
+	}
+}
+
+func ptrTime(t time.Time) *time.Time { return &t }
 
 // TestAdminJobController_CreateGraduateEmployment_StampsOwnSchool は、担当校を持つ管理者(先生)が
 // 作成した卒業生就職情報に自校の school_id が入ることを検証する（#1157）。

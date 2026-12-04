@@ -1,25 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { AI_BUDGET_EXCEEDED_CODE, aiBudgetExceededMessage, extractUserAuthHeaders } from '@/lib/api-proxy'
 
-const RAG_REVIEW_URL = process.env.RAG_REVIEW_URL || 'http://rag-review:9000'
 const BACKEND_URL = process.env.BACKEND_URL || process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:8080'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
-}
-
-async function fetchCompanyBrief(companyName: string): Promise<string> {
-  try {
-    const url = `${BACKEND_URL.replace(/\/$/, '')}/api/companies/brief?name=${encodeURIComponent(companyName)}`
-    const response = await fetch(url, {
-      cache: 'no-store',
-      signal: AbortSignal.timeout(8000),
-    })
-    if (!response.ok) return ''
-    const data = (await response.json()) as { brief?: string }
-    return typeof data.brief === 'string' ? data.brief.trim() : ''
-  } catch {
-    return ''
-  }
 }
 
 export async function POST(request: NextRequest) {
@@ -33,23 +18,36 @@ export async function POST(request: NextRequest) {
     }
 
     const companyName = body.company_name.trim()
-    const company_context = await fetchCompanyBrief(companyName)
-
-    const response = await fetch(`${RAG_REVIEW_URL}/company/hints`, {
+    const response = await fetch(`${BACKEND_URL.replace(/\/$/, '')}/api/companies/interview-hints`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...extractUserAuthHeaders(request) },
       body: JSON.stringify({
         company_name: companyName,
         position: body.position || '',
-        company_context,
       }),
       signal: AbortSignal.timeout(30000),
     })
 
     if (!response.ok) {
+      let errorMessage = '企業の面接傾向を取得できませんでした'
+      try {
+        const data: unknown = await response.json()
+        const budgetMessage = aiBudgetExceededMessage(data)
+        if (budgetMessage) {
+          return NextResponse.json(
+            { error: budgetMessage, code: AI_BUDGET_EXCEEDED_CODE },
+            { status: response.status },
+          )
+        }
+        if (isRecord(data) && typeof data.error === 'string' && data.error.trim()) {
+          errorMessage = data.error
+        }
+      } catch {
+        // ignore
+      }
       return NextResponse.json(
-        { error: '企業の面接傾向を取得できませんでした' },
-        { status: 502 },
+        { error: errorMessage },
+        { status: response.status >= 500 ? 502 : response.status },
       )
     }
 
@@ -69,7 +67,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       style_tags: data.style_tags,
       top_questions: data.top_questions,
-      company_brief: company_context,
+      company_brief: typeof data.company_brief === 'string' ? data.company_brief : '',
     })
   } catch (error: unknown) {
     const err = error as { cause?: { code?: string } }

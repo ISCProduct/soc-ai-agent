@@ -1,8 +1,7 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  Alert,
   Box,
   Chip,
   CircularProgress,
@@ -17,6 +16,7 @@ import {
   Typography,
 } from '@mui/material'
 import { correlationLabel, correlationColor, formatRate } from '@/lib/admin/score-validation'
+import { ErrorState } from '@/components/common/ErrorState'
 import type { CorrelationReport } from '../types'
 
 export function CorrelationTab({ headers }: { headers: Record<string, string> }) {
@@ -24,17 +24,30 @@ export function CorrelationTab({ headers }: { headers: Record<string, string> })
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
 
-  useEffect(() => {
+  // 失敗したときは、エラーの帯の再読み込みからもう一度呼ぶ（SOCAIAGENT-817）。
+  // 応答は、最後に出した取得のものだけを使う。前の取得の応答が後から届いたときや、
+  // タブを離れた（アンマウントした）後に届いたときは捨てる（SOCAIAGENT-839）
+  const latestRequest = useRef(0)
+  const load = useCallback(() => {
+    const request = ++latestRequest.current
+    const isLatest = () => request === latestRequest.current
+    setError('')
     setLoading(true)
     fetch('/api/admin/score-validation/correlation', { headers })
       .then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json() })
-      .then(d => setData(d))
-      .catch(() => setError('相関データの取得に失敗しました'))
-      .finally(() => setLoading(false))
-  }, [])
+      .then(d => { if (isLatest()) setData(d) })
+      .catch(() => { if (isLatest()) setError('相関データの取得に失敗しました') })
+      .finally(() => { if (isLatest()) setLoading(false) })
+  }, [headers])
+
+  useEffect(() => {
+    load()
+    // 取得の条件が変わったときやアンマウントのときは、出していた取得の応答を捨てる
+    return () => { latestRequest.current++ }
+  }, [load])
 
   if (loading) return <Box textAlign="center" py={6}><CircularProgress /></Box>
-  if (error) return <Alert severity="error">{error}</Alert>
+  if (error) return <ErrorState title={error} description="時間をおいて、再読み込みしてください。" onRetry={load} />
   if (!data) return null
 
   const isTop = (category: string) => data.top_correlated.includes(category)

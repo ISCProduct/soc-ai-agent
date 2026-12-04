@@ -7,6 +7,7 @@ package schedule_test
 import (
 	"Backend/internal/models"
 	"Backend/internal/services/schedule"
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -54,6 +55,18 @@ func (r *mockScheduleRepo) Update(event *models.ScheduleEvent) error {
 		return errors.New("db error")
 	}
 	r.events[event.ID] = event
+	return nil
+}
+
+func (r *mockScheduleRepo) UpdateGoogleCalendarEventID(_ context.Context, id uint, googleEventID string) error {
+	if r.errOn == "UpdateGoogleCalendarEventID" {
+		return errors.New("db error")
+	}
+	ev, ok := r.events[id]
+	if !ok {
+		return errors.New("record not found")
+	}
+	ev.GoogleCalendarEventID = googleEventID
 	return nil
 }
 
@@ -168,7 +181,47 @@ func TestScheduleService_Update_ForbiddenForOtherUser(t *testing.T) {
 	ev, err := svc.Create(1, "テスト", "es", "ES提出", time.Now().Add(time.Hour), "")
 	require.NoError(t, err)
 
-	_, err = svc.Update(2, ev.ID, "新テスト", "", "", time.Time{}, "")
+	_, err = svc.Update(2, ev.ID, "新テスト", "", nil, time.Time{}, nil)
 	assert.Error(t, err, "他ユーザーのイベントは更新不可")
 	assert.Contains(t, err.Error(), "forbidden")
+}
+
+func strPtr(s string) *string { return &s }
+
+// SOCAIAGENT-777: 送っていない title・notes（nil）は空で上書きしない。空文字を送ったときだけ空にする
+func TestScheduleService_Update_TitleAndNotes(t *testing.T) {
+	tests := []struct {
+		name      string
+		stage     string
+		title     *string
+		notes     *string
+		wantStage models.ScheduleStage
+		wantTitle string
+		wantNotes string
+	}{
+		{name: "ステージだけを送ると、タイトルとメモは元のまま", stage: "2次面接", wantStage: "2次面接", wantTitle: "二次面接 13:00〜", wantNotes: "持ち物: 筆記用具"},
+		{name: "メモを空文字で送ると、メモだけが空になる", notes: strPtr(""), wantStage: "1次面接", wantTitle: "二次面接 13:00〜", wantNotes: ""},
+		{name: "タイトルを空文字で送ると、タイトルだけが空になる", title: strPtr(""), wantStage: "1次面接", wantTitle: "", wantNotes: "持ち物: 筆記用具"},
+		{name: "両方を値つきで送ると、両方が変わる", title: strPtr("新"), notes: strPtr("新メモ"), wantStage: "1次面接", wantTitle: "新", wantNotes: "新メモ"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := newMockScheduleRepo()
+			svc := schedule.NewScheduleService(repo)
+			ev, err := svc.Create(1, "テスト株式会社", "1次面接", "二次面接 13:00〜", time.Now().Add(time.Hour), "持ち物: 筆記用具")
+			require.NoError(t, err)
+
+			updated, err := svc.Update(1, ev.ID, "", tt.stage, tt.title, time.Time{}, tt.notes)
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantStage, updated.Stage)
+			assert.Equal(t, tt.wantTitle, updated.Title)
+			assert.Equal(t, tt.wantNotes, updated.Notes)
+
+			// 保存された値も同じ
+			saved := repo.events[ev.ID]
+			assert.Equal(t, tt.wantTitle, saved.Title)
+			assert.Equal(t, tt.wantNotes, saved.Notes)
+			assert.Equal(t, "テスト株式会社", saved.CompanyName)
+		})
+	}
 }

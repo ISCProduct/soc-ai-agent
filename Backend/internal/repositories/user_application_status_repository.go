@@ -66,10 +66,11 @@ func (r *UserApplicationStatusRepository) FindByUserID(userID uint) ([]*models.U
 	return ms, nil
 }
 
-// FindAll 条件を指定して応募一覧を取得する（管理者向け。§10.5）。
+// FindAll 条件を指定して応募一覧を limit/offset 分だけ取得し、条件に合う総件数も返す（管理者向け。§10.5）。
 // userID/companyID が 0、status が空文字の場合はその条件で絞り込まない。
-func (r *UserApplicationStatusRepository) FindAll(userID, companyID uint, status string, schoolID *uint) ([]*models.UserApplicationStatus, error) {
-	q := r.db.Preload("Company")
+// 件数上限が無いと全件を企業情報付きで読むため、呼び出し側で上限を付けた limit を渡す（SOCAIAGENT-739）。
+func (r *UserApplicationStatusRepository) FindAll(userID, companyID uint, status string, schoolID *uint, limit, offset int) ([]*models.UserApplicationStatus, int64, error) {
+	q := r.db.Model(&models.UserApplicationStatus{})
 	// 担当校を持つ管理者(先生)には自校の生徒の応募だけを返す(#1157)。
 	// 呼び出し側の検証だけに頼らず、クエリ自体をスコープする。
 	if schoolID != nil {
@@ -88,11 +89,16 @@ func (r *UserApplicationStatusRepository) FindAll(userID, companyID uint, status
 	if status != "" {
 		q = q.Where("status = ?", status)
 	}
-	var ms []*models.UserApplicationStatus
-	if err := q.Order("user_application_statuses.created_at DESC").Find(&ms).Error; err != nil {
-		return nil, err
+	var total int64
+	if err := q.Session(&gorm.Session{}).Count(&total).Error; err != nil {
+		return nil, 0, err
 	}
-	return ms, nil
+	var ms []*models.UserApplicationStatus
+	if err := q.Preload("Company").Order("user_application_statuses.created_at DESC, user_application_statuses.id DESC").
+		Limit(limit).Offset(offset).Find(&ms).Error; err != nil {
+		return nil, 0, err
+	}
+	return ms, total, nil
 }
 
 // FindOwnerSchoolID は応募データを所有するユーザーの学校ID(未所属ならnil)を返す。
@@ -281,7 +287,7 @@ func (r *UserApplicationStatusRepository) FindByCompanyPaged(
 
 	var ms []*models.UserApplicationStatus
 	rows := q.Session(&gorm.Session{}).Preload("User").Preload("Company").
-		Order("user_application_statuses.created_at DESC")
+		Order("user_application_statuses.created_at DESC, user_application_statuses.id DESC") // SOCAIAGENT-781
 	if limit > 0 {
 		rows = rows.Limit(limit)
 	}

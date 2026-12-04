@@ -84,7 +84,6 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/labstack/echo/v4"
 )
@@ -275,10 +274,8 @@ func main() {
 	// Redis（#617）: レート制限共有 + 永続ジョブキュー。未設定時はインメモリ/go func フォールバック。
 	rdb := redisx.NewFromEnv()
 	if rdb != nil {
-		middleware.ConfigureRateLimiters(
-			middleware.NewRedisRateLimiter(rdb, "login", time.Minute, 20),
-			middleware.NewRedisRateLimiter(rdb, "password_reset", time.Hour, 5),
-		)
+		// 全てのIP/利用者単位の制限器を共有Redisへ（複数タスクでも上限が二重にならない）
+		middleware.UseRedisRateLimiters(rdb)
 	}
 	var jobEnqueuer shared.JobEnqueuer
 	var queueServer *queue.Server
@@ -358,10 +355,13 @@ func main() {
 	crawlService.SetInfoFetcher(infoFetcher)
 	crawlService.SetJobFetcher(jobFetcher)
 	crawlService.SetCorporateNumberFinder(houjinBangouClient)
+	crawlService.SetRegistryFinder(houjinBangouClient) // 登記照合の日次ジョブ（SOCAIAGENT-617）
 	companyResearchRepo := repositories.NewCompanyResearchRepository(db)
 	researchRAG := ragclient.NewResearchClient(config.RAGReviewURL())
 	crawlService.SetEDINETIngest(edinet.NewClient(cfg.EDINETBaseURL, cfg.EDINETAPIKey), companyResearchRepo)
 	crawlService.SetResearchIndexer(researchRAG)
+	// 企業クロールのバッチの費用の上限（CRAWL_BATCH_MAX_COST_USD。既定は上限なし）の集計元（SOCAIAGENT-656）
+	crawlService.SetBatchCostReader(apiCallLogRepo)
 	auditLogService := admin.NewAuditLogService(auditLogRepo)
 	analysisService := analysis.NewAnalysisScoringService(
 		userWeightScoreRepo,
@@ -422,6 +422,13 @@ func main() {
 	crossFeatureService := flywheel.NewCrossFeatureIntegrationService(userWeightScoreRepo)
 	crossFeatureService.SetGrowthRecorder(growthRecorder)
 	interviewService.SetCrossFeatureService(crossFeatureService)
+	// 面接の全体同時数の上限（SOCAIAGENT-823）。0 以下で無制限。Redis があれば複数タスクで共有する。
+	interviewCapacityGate := interview.NewCapacityGate(rdb,
+		int64(shared.GetIntEnv("INTERVIEW_MAX_CONCURRENT_SESSIONS", 30)),
+		interview.SlotTTLMinutes(shared.GetIntEnv("INTERVIEW_SLOT_TTL_MINUTES", 45)))
+	// 学校（組織）単位の上限。1 校が全体枠を食い尽くさないための設定。0 以下は学校単位では制限しない。
+	interviewCapacityGate.SetOrgLimit(int64(shared.GetIntEnv("INTERVIEW_MAX_CONCURRENT_SESSIONS_PER_ORG", 0)))
+	interviewService.SetCapacityGate(interviewCapacityGate)
 	interviewService.SetMatchingRunner(matchingService)
 	interviewService.SetAIBudget(aiBudgetService)
 	interviewService.SetCompanyQuestionRepo(interviewCompanyQuestionRepo)
@@ -552,9 +559,13 @@ func main() {
 	adminDashboardController.SetOrganizationService(organizationService)
 	adminDashboardController.SetFunnelSource(repositories.NewConversionFunnelRepository(db))
 	adminCostsController := admincontrollers.NewAdminCostsController(apiCostService, realtimeUsageService, companySearchBudget)
+	adminCostsController.SetInterviewCapacity(interviewCapacityGate)
+	adminCostsController.SetOrganizationNames(repositories.NewOrganizationRepository(db))
 	adminAIBudgetController := admincontrollers.NewAIBudgetController(aiBudgetService, auditLogService)
 	userAIBudgetController := usercontrollers.NewAIBudgetController(aiBudgetService)
-	adminVectorController := admincontrollers.NewAdminVectorController(admin.NewAdminVectorService())
+	adminVectorService := admin.NewAdminVectorService()
+	adminVectorService.SetUsageReporter(aiClient) // 再埋め込みの Web Search・要約の使用量（SOCAIAGENT-555）
+	adminVectorController := admincontrollers.NewAdminVectorController(adminVectorService)
 	profileRecalcService := flywheel.NewProfileRecalculationService(profileRecalcRepo, companyRepo)
 	profileRecalcController := admincontrollers.NewAdminProfileRecalculationController(profileRecalcService)
 	userScoreRecalculationService := admin.NewUserScoreRecalculationService(
@@ -743,20 +754,22 @@ func main() {
 	routes.SetupCollectiveInsightRoutes(api, collectiveInsightController, cfg.UserSecret, userDeletionService, organizationService)
 	api.POST("/company-entry", companyEntryController.Submit, echoCompanyEntryRateLimit())
 	api.GET("/whats-new", releaseNoteController.List, routes.EchoUserAuth(cfg.UserSecret, userDeletionService))
-	// これらは企業ユーザー招待・学習データのエクスポート等、担当校に閉じない
-	// 横断操作なので is_admin 必須にする（職員=staff は不可）。SetupAdminRoutes の外で
-	// 作られているため EchoRequireAdmin をグループに明示的に掛ける(#職員ロール)。
-	adminEntry := api.Group("/admin", routes.EchoAdminAuth(userRepo, cfg.AdminSecret), routes.EchoRequireAdmin())
-	adminEntry.POST("/company-entry-submissions/:id/resend-email", companyEntryController.ResendEmail)
+	// 企業応募メールの再送は従来の管理者権限を維持する。
+	api.POST("/admin/company-entry-submissions/:id/resend-email", companyEntryController.ResendEmail, routes.EchoAdminAuth(userRepo, cfg.AdminSecret), routes.EchoRequireAdmin())
+	// 企業ユーザー招待・学習データ出力等は担当校に閉じない横断操作なので、
+	// システム管理者（is_admin かつ担当校0件）だけに限定する（SOCAIAGENT-752）。
+	// EchoRequireAdmin だと担当校付き is_admin も通るため、EchoRequirePlatformAdmin を使う。
+	// SetupAdminRoutes の外で作られているため、グループに明示的に掛ける。
+	adminEntry := api.Group("/admin", routes.EchoAdminAuth(userRepo, cfg.AdminSecret), routes.EchoRequirePlatformAdmin(schoolService))
 	adminEntry.POST("/companies/:id/company-users", adminCompanyUserController.Invite)
 	adminEntry.GET("/companies/:id/company-users", adminCompanyUserController.List)
 	adminEntry.PATCH("/companies/:id/company-users/:userID", adminCompanyUserController.SetDisabled)
-	// 学習データのエクスポート(#268)。候補者の発話と選考結果を含むため管理者のみ。
+	// 学習データのエクスポート(#268)。候補者の発話と選考結果を含むためシステム管理者のみ。
 	adminTrainingController := admincontrollers.NewAdminTrainingController(training.NewService(repositories.NewTrainingExportRepository(db)))
 	// stats は件数しか返さない(個人情報を含まない)。運用から機械的に叩けるよう、
 	// whats-new/ingest と同じサービス間認証にする。管理者になりすます形を避ける。
 	api.GET("/admin/training/stats", adminTrainingController.Stats, routes.EchoStaticSecretAuth(cfg.ServiceSecret))
-	// export は候補者の発話と選考結果を返すので、管理者本人の認証を要求する。
+	// export は候補者の発話と選考結果を返すので、システム管理者本人の認証を要求する。
 	adminEntry.GET("/training/export", adminTrainingController.Export)
 	// CI(GitHub Actions)からのマシン間呼び出しのため、ログインユーザー前提のEchoAdminAuthではなく
 	// 共有シークレットのみで認証する(#861)
@@ -764,7 +777,7 @@ func main() {
 
 	startMaintenanceJobs(crawlService, userDeletionService, notificationService, pendingRegistrationRepo, refreshTokenRepo, companyUserRefreshRepo, scoreValidationService, apiCallLogRepo, videoretention.NewPurger(videoRepo, s3UploadService))
 
-	startServer(e, cfg.ServerPort, interviewService, queueServer)
+	startServer(e, cfg.ServerPort, interviewService, queueServer, crawlService)
 }
 
 func echoCompanyEntryRateLimit() echo.MiddlewareFunc {

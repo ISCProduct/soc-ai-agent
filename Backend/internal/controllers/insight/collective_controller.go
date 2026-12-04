@@ -2,6 +2,7 @@ package insight
 
 import (
 	"Backend/internal/controllers/httpapi"
+	"Backend/internal/models"
 	"Backend/internal/services/flywheel"
 	"Backend/internal/services/interfaces"
 	"net/http"
@@ -60,16 +61,15 @@ func (c *CollectiveInsightController) GetRecommendations(ctx echo.Context) error
 // GetTopPassRateCompanies GET /api/collective-insights/top-companies?limit=10
 // 全ユーザー通過率の高い企業ランキング
 func (c *CollectiveInsightController) GetTopPassRateCompanies(ctx echo.Context) error {
-	limit := 10
-	if l := ctx.QueryParam("limit"); l != "" {
-		if n, err := strconv.Atoi(l); err == nil && n > 0 {
-			limit = n
-		}
-	}
+	limit := httpapi.LimitQuery(ctx, "limit", 10)
 
 	companies, err := c.svc.GetTopPassRateCompanies(limit)
 	if err != nil {
 		return httpapi.InternalError(err)
+	}
+	// おすすめの API と同じく、空を null にしない（SOCAIAGENT-780）
+	if companies == nil {
+		companies = []models.AnonymizedBehaviorSummary{}
 	}
 
 	return ctx.JSON(http.StatusOK, map[string]any{

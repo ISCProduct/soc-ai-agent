@@ -985,8 +985,7 @@ paths:
       tags: [auth]
       summary: OAuth 完了時の短命コードを認証情報と交換する
       description: |
-        OAUTH_CODE_EXCHANGE=true のとき、OAuth コールバックはトークンを URL に載せず
-        `/auth/callback?code=...` へ戻す。FE の Route Handler がこの API をサーバー間で呼び、
+        OAuth コールバックはトークンを URL に載せず `/auth/callback?code=...` へ戻す。FE の Route Handler がこの API をサーバー間で呼び、
         結果を httpOnly Cookie にする。コードは60秒・1回限り。verifier はログインを始めた
         ブラウザだけが持つ値で、開始時の `bind`（base64url の SHA-256）と合わなければ拒否する。
       security: []
@@ -1001,7 +1000,7 @@ paths:
                 code: { type: string }
                 verifier: { type: string }
       responses:
-        "200": { description: 認証情報（OAuth コールバックで従来 user= に載せていた内容） }
+        "200": { description: 認証情報（AuthResponse） }
         "400": { description: リクエスト不正、またはコードが無効・使用済み・期限切れ・照合値不一致 }
 
   /api/auth/github:
@@ -1484,6 +1483,10 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/InterviewSession" }
+        "429":
+          description: 面接の同時数が上限。全体（INTERVIEW_MAX_CONCURRENT_SESSIONS）または学校単位（INTERVIEW_MAX_CONCURRENT_SESSIONS_PER_ORG）。code=INTERVIEW_CAPACITY_FULL、detail は満員の範囲（global=全体 / organization=学校）。Retry-After（秒）に待機の目安を返す。
+          headers:
+            Retry-After: { schema: { type: integer }, description: 再試行までの目安（秒） }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
   /api/interviews/{id}/finish:
@@ -1666,6 +1669,10 @@ paths:
                 type: object
                 properties:
                   client_secret: { type: string }
+        "429":
+          description: 面接の全体同時数が上限（INTERVIEW_MAX_CONCURRENT_SESSIONS）。code=INTERVIEW_CAPACITY_FULL。Retry-After（秒）に待機の目安を返す。
+          headers:
+            Retry-After: { schema: { type: integer }, description: 再試行までの目安（秒） }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
@@ -2393,6 +2400,9 @@ paths:
     put:
       tags: [schedule]
       summary: 予定を更新する
+      description: >-
+        送った項目だけを変える。company_name・stage・scheduled_at は空なら変えない。
+        title・notes は、キーを送らない（または null）なら変えず、空文字を送ったときだけ空にする（SOCAIAGENT-777）。
       security: [{ userToken: [] }]
       parameters: [{ in: path, name: id, required: true, schema: { type: integer } }]
       requestBody:
@@ -3229,10 +3239,19 @@ paths:
       tags: [admin-companies]
       summary: 求人一覧
       security: [{ adminAuth: [] }]
+      parameters:
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 50
+            maximum: 100
+          description: 100 を超える値は 100 として扱う
       responses:
         "200":
           description: 成功
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { description: DB などの内部エラー（データが無いときは 200 で空の配列） }
         "403": { $ref: "#/components/responses/Forbidden" }
     post:
       tags: [admin-companies]
@@ -3985,6 +4004,7 @@ paths:
       summary: ダッシュボードをCSVで書き出す
       description: |
         担当校スコープが掛かる。`EchoAdminSchoolScope` が未適用のルートからは fail-closed で拒否する（#1157）。学園側管理者・教員は自分の担当校の範囲しか見えない。
+        登録日・最終練習日は日本時間（JST）で出力する（SOCAIAGENT-779）。
       security: [{ adminAuth: [] }]
       responses:
         "200":
@@ -4121,9 +4141,21 @@ paths:
           name: status
           schema:
             type: string
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 50
+            maximum: 100
+          description: 100 を超える値は 100 として扱う
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            default: 0
       responses:
         "200":
-          description: 成功
+          description: 成功。新しい順に `limit` 件まで返し、`total` は条件に合う総件数
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
@@ -4257,6 +4289,7 @@ paths:
       responses:
         "200":
           description: 成功
+        "400": { description: "company_id が無い、または hired_at が YYYY-MM-DD として読めない（空欄は未設定として受け付ける）" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
@@ -4308,6 +4341,7 @@ paths:
       responses:
         "200":
           description: 成功
+        "400": { description: "hired_at が YYYY-MM-DD として読めない（空欄は未設定に戻す）" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
@@ -4697,6 +4731,7 @@ paths:
     get:
       tags: [admin-costs]
       summary: コストの概況
+      description: "interview_capacity に面接の全体同時数（active。取得失敗は -1）と上限（limit。0 以下は無制限）、学校単位の上限（org_limit。0 は学校単位では制限しない）、学校別の現在数の上位校（orgs: organization_id / organization_name / active。多い順）を含む。"
       security: [{ adminAuth: [] }]
       responses:
         "200":
@@ -5081,6 +5116,49 @@ paths:
       responses:
         "200":
           description: 成功
+
+  /api/companies/interview-hints:
+    post:
+      tags: [companies]
+      summary: 企業別の面接ヒントを取得
+      description: Backend 経由で RAG の面接ヒントを返す。フロントから RAG を直接呼ばない。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [company_name]
+              properties:
+                company_name:
+                  type: string
+                position:
+                  type: string
+      responses:
+        "200":
+          description: 面接ヒント
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  style_tags:
+                    type: array
+                    items:
+                      type: string
+                  top_questions:
+                    type: array
+                    items:
+                      type: string
+                  company_brief:
+                    type: string
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "502":
+          description: RAG 取得失敗
+        "503":
+          description: RAG 未設定
 
   /api/companies/relations:
     get:
@@ -5785,7 +5863,21 @@ paths:
     get:
       tags: [hr]
       summary: 自社への応募一覧
+      description: 新しい順に `limit` 件まで返す。`total` は条件に合う総件数。
       security: [{ userToken: [] }]
+      parameters:
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 50
+            maximum: 100
+          description: 100 を超える値は 100 として扱う
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            default: 0
       responses:
         "200":
           description: 成功
@@ -5845,12 +5937,21 @@ paths:
         "200":
           description: 成功
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { description: DB などの内部エラー（データが無いときは 200 で空の配列） }
 
   /api/collective-insights/top-companies:
     get:
       tags: [collective-insights]
       summary: 通過率の高い企業
       security: [{ userToken: [] }]
+      parameters:
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 10
+            maximum: 100
+          description: 100 を超える値は 100 として扱う
       responses:
         "200":
           description: 成功
