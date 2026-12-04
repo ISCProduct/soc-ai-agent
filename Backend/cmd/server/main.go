@@ -77,13 +77,13 @@ import (
 	"Backend/internal/services/training/scorerexport"
 	"Backend/internal/services/userpreference"
 	"Backend/internal/services/videoretention"
+	"Backend/internal/usagectx"
 	"context"
 	"log"
 	"log/slog"
 	"net/http"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/labstack/echo/v4"
 )
@@ -274,15 +274,14 @@ func main() {
 	// Redis（#617）: レート制限共有 + 永続ジョブキュー。未設定時はインメモリ/go func フォールバック。
 	rdb := redisx.NewFromEnv()
 	if rdb != nil {
-		middleware.ConfigureRateLimiters(
-			middleware.NewRedisRateLimiter(rdb, "login", time.Minute, 20),
-			middleware.NewRedisRateLimiter(rdb, "password_reset", time.Hour, 5),
-		)
+		// 全てのIP/利用者単位の制限器を共有Redisへ（複数タスクでも上限が二重にならない）
+		middleware.UseRedisRateLimiters(rdb)
 	}
 	var jobEnqueuer shared.JobEnqueuer
 	var queueServer *queue.Server
+	var qClient *queue.Client
 	if rdb != nil {
-		qClient := queue.NewClient(rdb)
+		qClient = queue.NewClient(rdb)
 		jobEnqueuer = &queue.EnqueuerAdapter{Client: qClient}
 	}
 
@@ -407,6 +406,13 @@ func main() {
 	if rdb != nil {
 		queueServer = queue.NewServer(rdb)
 		queueServer.RegisterHandlers(emailService, interviewService, diagnosisQualityService)
+		// 再マッチング（SOCAIAGENT-824）。直接実行と同じく、費用の配賦先と予算判定を載せた context で呼ぶ。
+		queueServer.RegisterMatchingHandler(queue.MatchingRecalculatorFunc(
+			func(ctx context.Context, userID, orgID uint, sessionID string) error {
+				ctx = usagectx.WithActor(ctx, userID, orgID)
+				ctx = costs.WithUserAIBudgetCheck(ctx, aiBudgetService, userID)
+				return matchingService.CalculateMatching(ctx, userID, sessionID)
+			}), qClient)
 		if err := queueServer.Start(); err != nil {
 			log.Printf("[queue] failed to start worker: %v", err)
 		}
@@ -436,6 +442,9 @@ func main() {
 	})
 	resumeService.SetCrossFeatureService(crossFeatureService)
 	resumeService.SetMatchingRunner(matchingService)
+	if jobEnqueuer != nil {
+		resumeService.SetJobEnqueuer(jobEnqueuer)
+	}
 	resumeService.SetAIBudget(aiBudgetService)
 
 	// コントローラー層の初期化
@@ -766,7 +775,7 @@ func main() {
 	// 共有シークレットのみで認証する(#861)
 	api.POST("/admin/whats-new/ingest", releaseNoteController.Ingest, routes.EchoStaticSecretAuth(cfg.ServiceSecret))
 
-	startMaintenanceJobs(crawlService, userDeletionService, notificationService, pendingRegistrationRepo, refreshTokenRepo, companyUserRefreshRepo, scoreValidationService, apiCallLogRepo, videoretention.NewPurger(videoRepo, s3UploadService))
+	startMaintenanceJobs(crawlService, userDeletionService, notificationService, pendingRegistrationRepo, refreshTokenRepo, companyUserRefreshRepo, scoreValidationService, apiCallLogRepo, videoretention.NewPurger(videoRepo, s3UploadService), videoUploadSweeper(videoRepo, s3UploadService))
 
 	startServer(e, cfg.ServerPort, interviewService, queueServer, crawlService)
 }

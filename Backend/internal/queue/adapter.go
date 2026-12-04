@@ -35,5 +35,9 @@ func (a *EnqueuerAdapter) EnqueueDiagnosisQuality(userID uint, sessionID string)
 	return a.Client.EnqueueDiagnosisQuality(userID, sessionID)
 }
 
+func (a *EnqueuerAdapter) EnqueueMatchingRecalc(userID, orgID uint, sessionID string) error {
+	return a.Client.EnqueueMatchingRecalc(userID, orgID, sessionID)
+}
+
 // コンパイル時チェック
 var _ shared.JobEnqueuer = (*EnqueuerAdapter)(nil)

@@ -242,7 +242,7 @@ export default function CompanyPortalSettingsPage() {
               type="number"
               fullWidth
               disabled={!isOwner}
-              value={form.founded_year ?? 0}
+              value={form.founded_year ? form.founded_year : ''}
               onChange={(e) => setForm({ ...form, founded_year: Number(e.target.value) })}
             />
             <TextField
@@ -250,7 +250,7 @@ export default function CompanyPortalSettingsPage() {
               type="number"
               fullWidth
               disabled={!isOwner}
-              value={form.employee_count ?? 0}
+              value={form.employee_count ? form.employee_count : ''}
               onChange={(e) => setForm({ ...form, employee_count: Number(e.target.value) })}
             />
           </Stack>

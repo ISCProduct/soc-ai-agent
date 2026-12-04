@@ -33,6 +33,10 @@ const (
 var (
 	ErrUtteranceTooLong  = errors.New("utterance too long")
 	ErrTooManyUtterances = errors.New("too many utterances in session")
+	// 発話の入力エラー。controller が 400 と DB のエラーを見分けるための値（SOCAIAGENT-776）。文言は今までと同じ。
+	ErrInvalidUtteranceRole     = errors.New("invalid role")
+	ErrEmptyUtteranceText       = errors.New("empty text")
+	ErrClientUtteranceIDTooLong = errors.New("client_utterance_id too long")
 )
 
 // interviewBudgetGuard は月次上限の判定面。未設定なら常に許可する。
@@ -180,11 +184,11 @@ func (s *InterviewService) SaveUtterance(userID uint, sessionID uint, role strin
 		return nil
 	}
 	if role != "user" {
-		return errors.New("invalid role")
+		return ErrInvalidUtteranceRole
 	}
 	text = strings.TrimSpace(text)
 	if text == "" {
-		return errors.New("empty text")
+		return ErrEmptyUtteranceText
 	}
 	// 発話はスコアとレポートの入力で、面接官の履歴にもなる（#1636）。
 	// 長さと件数に上限が無いと、1リクエストで文脈を埋め尽くせる。
@@ -208,7 +212,7 @@ func (s *InterviewService) SaveUtterance(userID uint, sessionID uint, role strin
 	}
 	if id := strings.TrimSpace(clientUtteranceID); id != "" {
 		if len(id) > maxClientUtteranceIDLen {
-			return errors.New("client_utterance_id too long")
+			return ErrClientUtteranceIDTooLong
 		}
 		utter.ClientUtteranceID = &id
 	}

@@ -31,6 +31,8 @@ export default function CompanyPortalScoutTemplatesPage() {
   const [editingId, setEditingId] = useState<number | null>(null)
   const [formError, setFormError] = useState('')
   const [deleteTarget, setDeleteTarget] = useState<ScoutTemplate | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [deleting, setDeleting] = useState(false)
 
   const load = useCallback(async () => {
     try {
@@ -59,6 +61,16 @@ export default function CompanyPortalScoutTemplatesPage() {
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
+    if (saving) return
+    if (!title.trim()) {
+      setFormError('タイトルは必須です')
+      return
+    }
+    if (!body.trim()) {
+      setFormError('本文は必須です')
+      return
+    }
+    setSaving(true)
     setFormError('')
     try {
       if (editingId) {
@@ -70,6 +82,8 @@ export default function CompanyPortalScoutTemplatesPage() {
       await load()
     } catch (err) {
       setFormError(err instanceof Error ? err.message : '保存に失敗しました')
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -119,8 +133,8 @@ export default function CompanyPortalScoutTemplatesPage() {
             helperText="例: {{学生名}} さんへ。{{企業名}}の採用担当です。"
           />
           <Stack direction="row" spacing={1}>
-            <Button type="submit" variant="contained">
-              {editingId ? 'テンプレートを更新' : 'テンプレートを保存'}
+            <Button type="submit" variant="contained" disabled={saving}>
+              {saving ? '保存中…' : editingId ? 'テンプレートを更新' : 'テンプレートを保存'}
             </Button>
             {editingId && (
               <Button type="button" onClick={resetForm}>
@@ -182,8 +196,10 @@ export default function CompanyPortalScoutTemplatesPage() {
           <Button
             color="error"
             variant="contained"
+            disabled={deleting}
             onClick={async () => {
-              if (!deleteTarget) return
+              if (!deleteTarget || deleting) return
+              setDeleting(true)
               try {
                 await companyScoutService.deleteTemplate(deleteTarget.id)
                 if (editingId === deleteTarget.id) resetForm()
@@ -192,10 +208,12 @@ export default function CompanyPortalScoutTemplatesPage() {
               } catch (e) {
                 setError(e instanceof Error ? e.message : '削除に失敗しました')
                 setDeleteTarget(null)
+              } finally {
+                setDeleting(false)
               }
             }}
           >
-            削除する
+            {deleting ? '削除中…' : '削除する'}
           </Button>
         </DialogActions>
       </Dialog>
