@@ -160,11 +160,15 @@ test('0件・読み込みの失敗・選択肢の失敗を出し分ける', asyn
   expect(await screen.findByText('A社')).toBeInTheDocument()
 })
 
-beforeAll(() => {
+const originalMatchMedia = window.matchMedia
+const originalScrollIntoView = Element.prototype.scrollIntoView
+
+function installMatchMedia(matches: boolean) {
   Object.defineProperty(window, 'matchMedia', {
     writable: true,
+    configurable: true,
     value: (query: string) => ({
-      matches: false,
+      matches,
       media: query,
       addEventListener: () => {},
       removeEventListener: () => {},
@@ -173,6 +177,15 @@ beforeAll(() => {
       dispatchEvent: () => false,
     }),
   })
+}
+
+beforeAll(() => {
+  installMatchMedia(false)
+})
+
+afterAll(() => {
+  window.matchMedia = originalMatchMedia
+  Element.prototype.scrollIntoView = originalScrollIntoView
 })
 
 test('ページを切り替えたあと、結果が届いてから一覧の先頭へ戻る', async () => {
@@ -187,12 +200,48 @@ test('ページを切り替えたあと、結果が届いてから一覧の先�
   await waitFor(() => expect(scrollIntoView).toHaveBeenCalled())
   const behavior = scrollIntoView.mock.calls.at(-1)?.[0]?.behavior
   expect(behavior).toBe('smooth')
+})
 
-  scrollIntoView.mockClear()
+test('ページ送りの読み込み中に条件を変えても、結果が届いても先頭へ戻らない', async () => {
+  const scrollIntoView = jest.fn()
+  Element.prototype.scrollIntoView = scrollIntoView
+  const pending: ((value: [number, unknown]) => void)[] = []
+  let searches = 0
+  mockFetch((url, init) => {
+    if (!url.startsWith('/api/companies/search?')) return defaultRoutes(url, init)
+    searches += 1
+    if (searches === 1) return [200, { companies: [company(1, 'A社')], total: 45 }]
+    return new Promise((resolve) => pending.push(resolve))
+  })
+  render(<CompanySearchPage />)
+  await screen.findByText('A社')
+
+  fireEvent.click(screen.getByRole('button', { name: 'Go to page 2' }))
+  await waitFor(() => expect(pending).toHaveLength(1))
   fireEvent.change(screen.getByLabelText('企業名'), { target: { value: 'A社' } })
   fireEvent.click(screen.getByRole('button', { name: '検索' }))
-  await waitFor(() => expect(screen.getByText('A社')).toBeInTheDocument())
+  await waitFor(() => expect(pending.length).toBeGreaterThanOrEqual(2))
+
+  scrollIntoView.mockClear()
+  await act(async () => {
+    pending[0]([200, { companies: [company(3, '2ページ目')], total: 45 }])
+    pending[1]([200, { companies: [company(1, 'A社')], total: 45 }])
+  })
+  expect(await screen.findByText('A社')).toBeInTheDocument()
   expect(scrollIntoView).not.toHaveBeenCalled()
+})
+
+test('動きを減らす設定では、一覧の先頭へ瞬間移動する', async () => {
+  installMatchMedia(true)
+  const scrollIntoView = jest.fn()
+  Element.prototype.scrollIntoView = scrollIntoView
+  mockFetch((url, init) => (url.startsWith('/api/companies/search?') ? [200, { companies: [company(1, 'A社')], total: 45 }] : defaultRoutes(url, init)))
+  render(<CompanySearchPage />)
+  await screen.findByText('A社')
+  fireEvent.click(screen.getByRole('button', { name: 'Go to page 2' }))
+  await waitFor(() => expect(scrollIntoView).toHaveBeenCalled())
+  expect(scrollIntoView.mock.calls.at(-1)?.[0]?.behavior).toBe('auto')
+  installMatchMedia(false)
 })
 
 test('21社以上ならページを切り替えられる', async () => {

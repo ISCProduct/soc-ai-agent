@@ -12,7 +12,6 @@ import {
   IconButton,
   MenuItem,
   Pagination,
-  useMediaQuery,
   Skeleton,
   Stack,
   TextField,
@@ -58,7 +57,6 @@ export default function CompanySearchPage() {
   /** ページ送りの直後だけ、結果が届いたら一覧の先頭へ戻す印 */
   const scrollAfterLoad = useRef(false)
   const listTopRef = useRef<HTMLDivElement>(null)
-  const reduceMotion = useMediaQuery('(prefers-reduced-motion: reduce)')
   const [favoriteError, setFavoriteError] = useState('')
   // お気に入りの状態を取れなかった（推薦が無いのとは区別して、再試行を出す）
   const [favoritesLoadFailed, setFavoritesLoadFailed] = useState(false)
@@ -121,8 +119,11 @@ export default function CompanySearchPage() {
   useEffect(() => {
     if (loading || !scrollAfterLoad.current) return
     scrollAfterLoad.current = false
+    // useMediaQuery は最初の描画で false のことがあり、その場で印を消すと reduced-motion を見ない。
+    // スクロールする瞬間の設定を読む。
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     listTopRef.current?.scrollIntoView?.({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' })
-  }, [loading, reduceMotion])
+  }, [loading])
 
   // 条件を変えたら1ページ目に戻す。ページ送りの印は降ろす。
   const update = (patch: Partial<CompanySearchFilter>) => {
