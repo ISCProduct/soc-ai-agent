@@ -160,7 +160,9 @@ describe('企業詳細の画面の状態', () => {
     }
 
     fireEvent.click(screen.getByRole('button', { name: 'この企業で面接練習' }))
-    expect(mockPush).toHaveBeenCalledWith('/interview?company_id=1')
+    // 面接ページは company_name が無いと企業を事前選択しないので、企業名と業種も引き継ぐ
+    const query = new URLSearchParams({ company_id: '1', company_name: 'サンプル株式会社', industry: '情報通信業' })
+    expect(mockPush).toHaveBeenCalledWith(`/interview?${query.toString()}`)
   })
 
   it.each([
