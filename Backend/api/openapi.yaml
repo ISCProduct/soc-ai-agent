@@ -1617,6 +1617,52 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { description: セッションが無い }
 
+  /api/interviews/{id}/videos/uploads:
+    post:
+      tags: [interviews]
+      summary: 面接録画を S3 へ直接送るための署名付き URL を発行する
+      description: |
+        録画レコードを uploading で作り、ブラウザが PUT する署名付き URL を返す（有効期限1時間）。
+        サイズと形式は署名に含まれ、申告と違うファイルは保存先が受け付けない。送り終えたら complete を呼ぶ。
+      security: [{ userToken: [] }]
+      parameters: [{ in: path, name: id, required: true, schema: { type: integer } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [size_bytes, mime_type]
+              properties:
+                size_bytes: { type: integer, minimum: 1, maximum: 524288000 }
+                mime_type: { type: string, enum: [video/webm, video/mp4] }
+      responses:
+        "201": { description: "video_id・upload_url・content_type・expires_at" }
+        "400": { description: サイズまたは形式が正しくない }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: セッションが無い }
+        "413": { description: 上限（500MB）を超えている }
+        "503": { description: 録画の保存先が設定されていない }
+
+  /api/interviews/{id}/videos/{video_id}/complete:
+    post:
+      tags: [interviews]
+      summary: 直接アップロードした面接録画を完了にする
+      description: 保存先に届いていてサイズが一致すれば done にする。done 済みならそのまま 200。
+      security: [{ userToken: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: integer } }
+        - { in: path, name: video_id, required: true, schema: { type: integer } }
+      responses:
+        "200": { description: "video_id と status" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: 録画が無い、または本人のものではない }
+        "409": { description: まだ保存先に届いていない }
+        "422": { description: サイズが一致しない、または完了にできない録画 }
+        "503": { description: 録画の保存先が設定されていない }
+
   /api/interviews/{id}/videos/{video_id}/url:
     get:
       tags: [interviews]
