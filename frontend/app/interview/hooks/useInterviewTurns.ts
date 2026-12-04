@@ -48,6 +48,8 @@ type UseInterviewTurnsArgs = {
   setUtterances: Dispatch<SetStateAction<Utterance[]>>
   setErrorMessage: Dispatch<SetStateAction<string | null>>
   setUtteranceSaveFailed: Dispatch<SetStateAction<boolean>>
+  /** 回答（/turn）の送信が失敗している間 true。面接中の警告バナー用 */
+  setTurnFailed: Dispatch<SetStateAction<boolean>>
   /** サーバーが上限（発話数・経過時間・予算）に達したと返したときに呼ぶ（SOCAIAGENT-696） */
   onLimitReached: () => void
 }
@@ -80,6 +82,7 @@ export function useInterviewTurns({
   setUtterances,
   setErrorMessage,
   setUtteranceSaveFailed,
+  setTurnFailed,
   onLimitReached,
 }: UseInterviewTurnsArgs) {
   /**
@@ -283,9 +286,13 @@ export function useInterviewTurns({
     }
     try {
       await playTurnAudio(receive())
+      // 成功したら失敗の表示を消す。世代が違う古いターンは触らない。
+      // 音声の再生失敗は playAudioBlob が内側で処理し、ここでは投げない。
+      if (companyContextGeneration === companyContextGenerationRef.current) setTurnFailed(false)
     } catch (e: unknown) {
       if (companyContextGeneration === companyContextGenerationRef.current) {
         setErrorMessage(parseMediaError(e))
+        setTurnFailed(true)
       }
     } finally {
       if (companyContextGeneration === companyContextGenerationRef.current) {

@@ -290,6 +290,14 @@ describe('useInterviewSession の挙動', () => {
 
     expect(result.current.turnPending).toBe(false)
     expect(result.current.errorMessage).toBeTruthy()
+    expect(result.current.turnFailed).toBe(true)
+
+    route = (url) => (url.endsWith('/turn') ? turnResponse({ user_text: 'もう一度', ai_text: '次です' }) : undefined)
+    act(() => { result.current.startRecording() })
+    act(() => { result.current.stopRecording() })
+    await flush()
+    await flush()
+    expect(result.current.turnFailed).toBe(false)
 
     unmount()
   })

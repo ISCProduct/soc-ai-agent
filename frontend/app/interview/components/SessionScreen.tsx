@@ -49,6 +49,8 @@ export interface SessionScreenProps {
   errorMessage: string | null
   /** 発話保存が再試行しても失敗したか。true なら「記録できていない」ことを画面に出す（#1476） */
   utteranceSaveFailed?: boolean
+  /** 回答の送信が失敗している間 true。面接を止めずに知らせる（SOCAIAGENT-800） */
+  turnFailed?: boolean
   /** video 要素がマウントした瞬間にストリームをアタッチするための callback ref（page.tsx 側で理由を解説） */
   sessionVideoCallbackRef: RefCallback<HTMLVideoElement>
   transcriptEndRef: RefObject<HTMLDivElement | null>
@@ -94,6 +96,7 @@ export default function SessionScreen(props: SessionScreenProps) {
         warningText={isConnected ? sessionWarningText(props.sessionWarningShown, remainingSeconds) : null}
         sessionEnded={remainingSeconds <= 0}
         utteranceSaveFailed={!!props.utteranceSaveFailed}
+        turnFailed={!!props.turnFailed && status === 'connected'}
       />
 
       <Box sx={{ position: 'relative', flex: 1, minHeight: 0, display: 'flex', gap: 1.5, p: 1.5 }}>

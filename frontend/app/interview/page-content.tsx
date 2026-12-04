@@ -461,6 +461,7 @@ function InterviewContent() {
       isRecording={session.isRecording}
       turnPending={session.turnPending}
       errorMessage={session.errorMessage}
+      turnFailed={session.turnFailed}
       utteranceSaveFailed={session.utteranceSaveFailed}
       sessionVideoCallbackRef={media.sessionVideoCallbackRef}
       transcriptEndRef={session.transcriptEndRef}
