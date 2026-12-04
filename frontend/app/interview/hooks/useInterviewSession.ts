@@ -114,7 +114,7 @@ export function useInterviewSession({
     report, setReport, reportStatus, setReportStatus, reportProgress, setReportProgress,
     reportFailedByServer, setReportFailedByServer, reportStartedAt, reportRetryError, setReportRetryError,
     emailSending, emailSent, emailError, scoresAfter, stopReportPolling,
-    startReportPolling, retryReportPolling, sendReportEmail,
+    startReportPolling, retryReportPolling, sendReportEmail, resetReportState,
   } = useInterviewReport({ session, user })
   const {
     inFlightTurnRef, startTurnSettledRef, historyRef, companyContextRef, companyContextGenerationRef,
@@ -224,10 +224,13 @@ export function useInterviewSession({
     setErrorMessage(null)
     setUtterances([])
     setPartialUser(''); setPartialAi('')
+    resetReportState()
+    setScoresBefore(null)
+    setVideoUploadStatus('idle'); setVideoUploadProgress(0); setVideoSizeWarning(null)
+    setFinishFailed(false)
     setVoiceDegradeReason(null)
     setTextContinueMode(false)
     sttFailStreakRef.current = 0
-    setReport(null); setReportStatus('idle'); setReportRetryError(''); setReportProgress(null); setReportFailedByServer(false)
     setRemainingSeconds(interviewLimits.maxMinutes * 60)
     setElapsedSeconds(0)
     setCurrentQuestionIndex(1)
@@ -312,16 +315,23 @@ export function useInterviewSession({
       if (videoBlob.size > 200 * MB) {
         setVideoSizeWarning(`動画サイズが ${sizeMB} MB と非常に大きいです。アップロードに時間がかかる場合があります。`)
       }
+      // アップロード中に次の面接が始まったら、遅れて届いた進捗・結果は書き込まない(SOCAIAGENT-801)
+      const joinGeneration = companyContextGenerationRef.current
+      const isStale = () => joinGeneration !== companyContextGenerationRef.current
       setVideoUploadStatus('uploading')
       setVideoUploadProgress(0)
       interviewApi.uploadVideo(
         currentSession.id,
         videoBlob,
-        (percent) => setVideoUploadProgress(percent),
+        (percent) => { if (!isStale()) setVideoUploadProgress(percent) },
       )
-        .then(() => { setVideoUploadStatus('done'); setVideoSizeWarning(null) })
-        .catch(() => setVideoUploadStatus('error'))
+        .then(() => { if (!isStale()) { setVideoUploadStatus('done'); setVideoSizeWarning(null) } })
+        .catch(() => { if (!isStale()) setVideoUploadStatus('error') })
     }
+
+    // 待ちのあいだに「もう一度練習する」と世代が進む。遅れて戻った終了処理は新しい面接へ書き込まない(SOCAIAGENT-801)
+    const stopGeneration = companyContextGenerationRef.current
+    const isStaleStop = () => stopGeneration !== companyContextGenerationRef.current
 
     // 応答待ちのターンが終わってから終了APIを呼ぶ(#1476)。
     // 画面は既に finished へ進めてあるので、ここで待ってもユーザーは止まらない。
@@ -330,15 +340,20 @@ export function useInterviewSession({
       // 「完了する」の後に返った /turn の発話が finishSession の後に保存され、
       // レポートが最後のやり取り抜きで生成される(#1476)。
       await inFlightTurnRef.current
+      // 世代が変わっても、捕捉済みの古いセッションはサーバー上で終了させる（SOCAIAGENT-801）
       await interviewApi.finishSession(currentSession.id, currentUser.user_id)
     } catch {
-      // 終了APIの失敗を握りつぶさず、レポート画面にエラーと再試行手段を出す(#1015)
-      setFinishFailed(true)
-      setErrorMessage(resolveFinishOutcomeMessage({ finishFailed: true, forced, limitReached }))
+      if (!isStaleStop()) {
+        // 終了APIの失敗を握りつぶさず、レポート画面にエラーと再試行手段を出す(#1015)
+        setFinishFailed(true)
+        setErrorMessage(resolveFinishOutcomeMessage({ finishFailed: true, forced, limitReached }))
+      }
     }
-    // ポーリングは終了API（=レポート生成のキュー投入）の後に始める。
-    // 先に始めるとタイムアウトの3分が生成開始前から減り始める。
-    startReportPolling(currentSession.id, currentUser.user_id)
+    if (!isStaleStop()) {
+      // ポーリングは終了API（=レポート生成のキュー投入）の後に始める。
+      // 先に始めるとタイムアウトの3分が生成開始前から減り始める。
+      startReportPolling(currentSession.id, currentUser.user_id)
+    }
   }
 
   /** finishSession失敗時にレポート画面から再試行するための関数(#1015) */
