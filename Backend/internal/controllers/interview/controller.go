@@ -619,6 +619,13 @@ func (c *InterviewController) Start(ctx echo.Context) error {
 	}
 	resp, err := c.interviewService.StartSession(userID, sessionID)
 	if err != nil {
+		if errors.Is(err, interviewsvc.ErrCapacityFull) {
+			scope := "global"
+			if errors.Is(err, interviewsvc.ErrOrgCapacityFull) {
+				scope = "organization"
+			}
+			return httpapi.CapacityFullError(ctx, scope)
+		}
 		if errors.Is(err, shared.ErrForbidden) {
 			return echo.NewHTTPError(http.StatusForbidden, err.Error())
 		}
@@ -653,7 +660,10 @@ func (c *InterviewController) List(ctx echo.Context) error {
 	if !ok {
 		return echo.NewHTTPError(http.StatusUnauthorized, "Unauthorized")
 	}
-	page := httpapi.IntQuery(ctx, "page", 1)
+	page, err := httpapi.PageQuery(ctx, "page", 1)
+	if err != nil {
+		return err
+	}
 	limit := httpapi.LimitQuery(ctx, "limit", 20)
 	offset := (page - 1) * limit
 	// all=1（全件一覧）は廃止。指定されても本人分だけを返す（SOCAIAGENT-687）。
@@ -679,7 +689,10 @@ func (c *InterviewController) HRList(ctx echo.Context) error {
 	if err != nil {
 		return err
 	}
-	page := httpapi.IntQuery(ctx, "page", 1)
+	page, err := httpapi.PageQuery(ctx, "page", 1)
+	if err != nil {
+		return err
+	}
 	limit := httpapi.LimitQuery(ctx, "limit", 20)
 	offset := (page - 1) * limit
 	sessions, total, err := c.interviewService.ListSessionsForOwner(userID, companyID, limit, offset)

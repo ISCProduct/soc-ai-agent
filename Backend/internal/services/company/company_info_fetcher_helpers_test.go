@@ -118,7 +118,7 @@ func TestMergeCompanyInfoGaps(t *testing.T) {
 				WebsiteURL:         "https://example.com",
 				FoundedYear:        2000,
 				EmployeeCount:      50,
-				EmployeeCountBasis: "consolidated",
+				EmployeeCountBasis: "", // AI が区別を示さないとき連結と決め打たない（SOCAIAGENT-828）
 				MainBusiness:       "開発",
 				Culture:            "フラット",
 				WorkStyle:          "リモート",
