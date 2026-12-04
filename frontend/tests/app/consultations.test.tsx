@@ -9,7 +9,8 @@ import type { ConsultationThread as Thread } from '@/lib/consultation'
 
 // #2028: 教員と学生の相談。
 
-jest.mock('next/navigation', () => ({ useRouter: () => ({ push: jest.fn() }), usePathname: () => '/' }))
+const mockReplace = jest.fn()
+jest.mock('next/navigation', () => ({ useRouter: () => ({ push: jest.fn(), replace: mockReplace }), usePathname: () => '/' }))
 jest.mock('@/lib/auth', () => ({
   authService: {
     getUserFetchHeaders: () => ({ 'X-User-Token': 'jwt' }),
@@ -250,6 +251,37 @@ describe('学生の相談の画面', () => {
     fireEvent.click(screen.getByRole('button', { name: '質問を送る' }))
     expect(await screen.findByText(/学校が登録されていないため/)).toBeInTheDocument()
     expect(screen.getByLabelText('質問の内容')).toHaveValue('面接について')
+  })
+
+  test('thread 付きで開いた相談を閉じると、URL から thread を消す', async () => {
+    window.history.pushState({}, '', '/consultations?thread=3')
+    mockReplace.mockClear()
+    respondWith((url) => {
+      if (url.endsWith('/unread')) return [200, { by_guidance: { '3': 2 }, total: 2 }]
+      if (url.endsWith('/3')) return [200, { ...THREAD, guidance_id: 3 }]
+      return [200, { items: [ITEM], next_cursor: '' }]
+    })
+    render(<ConsultationsPage />)
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '閉じる' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(mockReplace).toHaveBeenCalledWith('/consultations', { scroll: false })
+    window.history.pushState({}, '', '/consultations')
+  })
+
+  test('thread の無い相談を閉じても、URL は変えない', async () => {
+    window.history.pushState({}, '', '/consultations')
+    mockReplace.mockClear()
+    respondWith((url) => {
+      if (url.endsWith('/unread')) return [200, { by_guidance: { '3': 2 }, total: 2 }]
+      if (url.endsWith('/3')) return [200, { ...THREAD, guidance_id: 3 }]
+      return [200, { items: [ITEM], next_cursor: '' }]
+    })
+    render(<ConsultationsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: '先生からの案内を開く（未読 2 件）' }))
+    fireEvent.click(screen.getByRole('button', { name: '閉じる' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(mockReplace).not.toHaveBeenCalled()
   })
 })
 
