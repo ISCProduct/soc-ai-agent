@@ -74,6 +74,8 @@ func (ctrl *ResearchChatController) Ask(ctx echo.Context) error {
 	case errors.Is(err, usagectx.ErrAIBudgetExceeded):
 		return httpapi.AIBudgetExceeded(ctx)
 	case errors.Is(err, company.ErrResearchChatGeneration):
+		// 利用者には固定文言、詳細はログだけ（LLM/JSON の原因切り分け用）
+		httpapi.LogError(err)
 		return echo.NewHTTPError(http.StatusServiceUnavailable, "回答を作れませんでした。時間をおいて再度お試しください。")
 	default:
 		return httpapi.InternalError(err)

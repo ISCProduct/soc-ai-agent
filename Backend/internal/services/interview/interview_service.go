@@ -36,6 +36,7 @@ type InterviewService struct {
 	speech               *aifailover.Speech
 	budgetGuard          interviewBudgetGuard
 	realtimeUsageService *costs.RealtimeUsageService
+	capacityGate         *CapacityGate
 	crossFeature         *flywheel.CrossFeatureIntegrationService
 	matchingRunner       MatchingRunner
 	aiBudget             costs.AIBudgetStatusProvider
@@ -129,6 +130,9 @@ func NewInterviewService(
 		skipScoreThreshold:   skipScoreThresholdFromEnv(),
 	}
 }
+
+// SetCapacityGate は面接の全体同時数の制限を注入する（オプション。nil なら制限なし）。
+func (s *InterviewService) SetCapacityGate(g *CapacityGate) { s.capacityGate = g }
 
 // SetCompanyQuestionRepo 企業別質問リポジトリを注入する（オプション）
 func (s *InterviewService) SetCompanyQuestionRepo(r repository.InterviewCompanyQuestionRepository) {
@@ -323,6 +327,10 @@ type TurnResult struct {
 	CustomQuestionsEnabled bool
 	// AIFallback はローカルへ縮退した工程（stt / llm / tts）。OpenAI だけで済んだら空（#1833）。
 	AIFallback []string
+	// STTFailed は音声経路で「（聞き取れませんでした）」扱いにしたこと（#1831）。
+	// STT エラーだけでなく、書き起こしが空（無音・咳など）のときも true。
+	// FE は連続回数を見て文字回答欄へ切り替える。テキスト回答経路では false。
+	STTFailed bool
 	// UtteranceSaveFailed はターンの発話を書き起こしへ保存できなかったことを示す（#1969）。
 	// 面接は止めず、画面に「記録できていない」ことを出すために返す（#1476 と同じ扱い）。
 	UtteranceSaveFailed bool

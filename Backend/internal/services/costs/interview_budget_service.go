@@ -44,10 +44,13 @@ type InterviewBudgetService struct {
 	alertThreshold int64
 	enforce        bool
 	notify         func(InterviewBudgetStatus)
+	now            func() time.Time
 
 	mu               sync.Mutex
 	lastAlertMonthID string
 }
+
+var jst = time.FixedZone("JST", 9*60*60)
 
 // defaultInterviewMonthlyLimit は月次の面接回数の既定上限。
 //
@@ -73,6 +76,7 @@ func NewInterviewBudgetService(repo interviewSessionCounter, notify func(Intervi
 		alertThreshold: alert,
 		enforce:        enforce,
 		notify:         notify,
+		now:            time.Now,
 	}
 }
 
@@ -106,8 +110,8 @@ func (s *InterviewBudgetService) AllowStart() error {
 
 // Status は当月の面接回数と残枠を返す。
 func (s *InterviewBudgetService) Status() (InterviewBudgetStatus, error) {
-	now := time.Now().UTC()
-	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	now := s.now().In(jst)
+	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, jst)
 	count, err := s.repo.CountSince(monthStart)
 	if err != nil {
 		return InterviewBudgetStatus{}, err

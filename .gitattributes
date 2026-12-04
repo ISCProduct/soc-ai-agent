@@ -1,1 +1,21 @@
+# テキストの改行は LF にそろえる（Windows で編集しても CRLF で入らないように。SOCAIAGENT-838）
+* text=auto eol=lf
+
+# シェルスクリプトは CRLF だと動かないので、自動判定に任せず LF に固定する
 *.sh text eol=lf
+
+# バイナリ（改行の変換をしない・差分を出さない）
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.webp binary
+*.pdf binary
+*.wav binary
+*.mp3 binary
+*.ttf binary
+*.woff binary
+*.woff2 binary
+*.pfb binary
+*.bcmap binary

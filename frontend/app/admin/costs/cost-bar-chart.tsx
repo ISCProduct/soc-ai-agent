@@ -1,5 +1,6 @@
 'use client'
 
+import { Box, Typography, useTheme } from '@mui/material'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 
 export default function CostBarChart({
@@ -11,19 +12,24 @@ export default function CostBarChart({
   valueKey: string
   labelKey: string
 }) {
+  const theme = useTheme()
   if (data.length === 0) {
-    return <p className="text-center text-sm text-muted-foreground py-8">データなし</p>
+    return (
+      <Typography variant="body2" color="text.secondary" align="center" sx={{ py: 4 }}>
+        データなし
+      </Typography>
+    )
   }
   return (
-    <div className="h-56 mt-2">
+    <Box sx={{ height: 224, mt: 1 }}>
       <ResponsiveContainer width="100%" height="100%">
         <BarChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-          <CartesianGrid strokeDasharray="3 3" className="stroke-border" vertical={false} />
+          <CartesianGrid strokeDasharray="3 3" stroke={theme.palette.divider} vertical={false} />
           <XAxis
             dataKey={labelKey}
             tick={{ fontSize: 11 }}
             tickLine={false}
-            axisLine={{ className: 'stroke-border' } as never}
+            axisLine={{ stroke: theme.palette.divider }}
           />
           <YAxis
             tick={{ fontSize: 11 }}
@@ -36,9 +42,9 @@ export default function CostBarChart({
             formatter={(value: number) => [`$${value.toFixed(4)}`, 'コスト']}
             contentStyle={{ fontSize: 12, borderRadius: 8 }}
           />
-          <Bar dataKey={valueKey} fill="var(--chart-1)" radius={[3, 3, 0, 0]} />
+          <Bar dataKey={valueKey} fill={theme.palette.primary.main} radius={[3, 3, 0, 0]} />
         </BarChart>
       </ResponsiveContainer>
-    </div>
+    </Box>
   )
 }
