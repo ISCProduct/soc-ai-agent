@@ -134,6 +134,12 @@ function ProfilePageContent() {
     } else if (calendarErrorParam) {
       setCalendarMessage('Googleカレンダーの連携に失敗しました')
     }
+    // メッセージを出したら URL から外す。残すと再読込・戻るのたびに同じメッセージが出る。
+    // 外すと searchParams が変わってこの effect がもう一度走るが、分岐に入らないので
+    // メッセージの state（calendarMessage）はそのまま残る。
+    if (calendarConnectedParam === '1' || calendarErrorParam) {
+      router.replace('/profile')
+    }
 
     setAuthLoading(false)
   }, [router, searchParams])
@@ -142,13 +148,24 @@ function ProfilePageContent() {
     e.preventDefault()
     if (!user) return
 
+    // required は空文字しか止めない。空白だけの名前・学校名は保存させない
+    const trimmedName = name.trim()
+    const finalSchoolName = (schoolOption === 'other' ? schoolName : schoolOption).trim()
+    if (!trimmedName) {
+      setError('名前を入力してください')
+      return
+    }
+    if (!finalSchoolName) {
+      setError('学校名を入力してください')
+      return
+    }
+
     setError('')
     setLoading(true)
     try {
-      const finalSchoolName = schoolOption === 'other' ? schoolName : schoolOption
       const response = await authService.updateProfile(
         user.user_id,
-        name,
+        trimmedName,
         targetLevel,
         finalSchoolName,
         joinCertifications(certificationsAcquired),
@@ -231,7 +248,7 @@ function ProfilePageContent() {
     return <PageLoading message="プロフィールを読み込んでいます..." />
   }
 
-  const avatarLetter = name ? name[0].toUpperCase() : user.email[0].toUpperCase()
+  const avatarLetter = name.trim() ? name.trim()[0].toUpperCase() : user.email[0].toUpperCase()
   const isGitHubUser = user.oauth_provider === 'github'
   const isGuest = user.is_guest === true
 
