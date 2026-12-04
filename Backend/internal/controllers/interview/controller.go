@@ -389,14 +389,24 @@ func (c *InterviewController) Turn(ctx echo.Context) error {
 	questionElapsedSeconds := parseFormInt(r, "question_elapsed_seconds", 0)
 	questionDurationSeconds := parseFormInt(r, "question_duration_seconds", 0)
 
+	// テキスト回答（全音声失敗時の継続 #1831）。あれば音声は任意。
+	answerText := strings.TrimSpace(r.FormValue("answer_text"))
+	if utf8.RuneCountInString(answerText) > 2000 {
+		return echo.NewHTTPError(http.StatusBadRequest, "answer_text too long")
+	}
+
+	var audioData []byte
 	audioFile, _, err := r.FormFile("audio")
 	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, "audio file required")
-	}
-	defer audioFile.Close()
-	audioData, err := io.ReadAll(audioFile)
-	if err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, "Failed to read audio")
+		if answerText == "" {
+			return echo.NewHTTPError(http.StatusBadRequest, "audio file required")
+		}
+	} else {
+		defer audioFile.Close()
+		audioData, err = io.ReadAll(audioFile)
+		if err != nil {
+			return echo.NewHTTPError(http.StatusInternalServerError, "Failed to read audio")
+		}
 	}
 
 	result, err := c.interviewService.Turn(
@@ -404,6 +414,7 @@ func (c *InterviewController) Turn(ctx echo.Context) error {
 		userID,
 		sessionID,
 		audioData,
+		answerText,
 		companyName,
 		companyReading,
 		companyReadingResolved,
@@ -437,6 +448,7 @@ func (c *InterviewController) Turn(ctx echo.Context) error {
 		"user_text":                result.UserText,
 		"ai_text":                  result.AIText,
 		"utterance_save_failed":    result.UtteranceSaveFailed,
+		"stt_failed":               result.STTFailed,
 		"question_source":          result.QuestionSource,
 		"question_category":        result.QuestionCategory,
 		"is_deepening":             result.IsDeepening,
@@ -607,6 +619,13 @@ func (c *InterviewController) Start(ctx echo.Context) error {
 	}
 	resp, err := c.interviewService.StartSession(userID, sessionID)
 	if err != nil {
+		if errors.Is(err, interviewsvc.ErrCapacityFull) {
+			scope := "global"
+			if errors.Is(err, interviewsvc.ErrOrgCapacityFull) {
+				scope = "organization"
+			}
+			return httpapi.CapacityFullError(ctx, scope)
+		}
 		if errors.Is(err, shared.ErrForbidden) {
 			return echo.NewHTTPError(http.StatusForbidden, err.Error())
 		}
@@ -641,7 +660,10 @@ func (c *InterviewController) List(ctx echo.Context) error {
 	if !ok {
 		return echo.NewHTTPError(http.StatusUnauthorized, "Unauthorized")
 	}
-	page := httpapi.IntQuery(ctx, "page", 1)
+	page, err := httpapi.PageQuery(ctx, "page", 1)
+	if err != nil {
+		return err
+	}
 	limit := httpapi.LimitQuery(ctx, "limit", 20)
 	offset := (page - 1) * limit
 	// all=1（全件一覧）は廃止。指定されても本人分だけを返す（SOCAIAGENT-687）。
@@ -667,7 +689,10 @@ func (c *InterviewController) HRList(ctx echo.Context) error {
 	if err != nil {
 		return err
 	}
-	page := httpapi.IntQuery(ctx, "page", 1)
+	page, err := httpapi.PageQuery(ctx, "page", 1)
+	if err != nil {
+		return err
+	}
 	limit := httpapi.LimitQuery(ctx, "limit", 20)
 	offset := (page - 1) * limit
 	sessions, total, err := c.interviewService.ListSessionsForOwner(userID, companyID, limit, offset)

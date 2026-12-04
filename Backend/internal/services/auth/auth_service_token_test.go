@@ -27,7 +27,10 @@ func (r *userRepoAuthStub) GetUserByEmail(email string) (*models.User, error) {
 }
 func (r *userRepoAuthStub) GetUserByID(id uint) (*models.User, error) {
 	if r.user != nil && r.user.ID == id {
-		return r.user, nil
+		// DB から読むのと同じくコピーを返す。同じポインタだと昇格前に IsGuest を書き換え、
+		// PromoteGuestUser の条件判定が常に失敗する。
+		u := *r.user
+		return &u, nil
 	}
 	return nil, nil
 }
@@ -35,8 +38,22 @@ func (r *userRepoAuthStub) ListUsersPaged(limit, offset int, query string, schoo
 	return nil, 0, nil
 }
 func (r *userRepoAuthStub) UpdateUser(user *models.User) error {
+	// GetUserByID はコピーを返すので、呼び出し側が持つ元ポインタへ中身を書き戻す。
+	if r.user != nil && r.user.ID == user.ID {
+		*r.user = *user
+		return nil
+	}
 	r.user = user
 	return nil
+}
+func (r *userRepoAuthStub) PromoteGuestUser(_ context.Context, user *models.User) (bool, error) {
+	// 呼び出し時点の DB 相当（昇格前の行）がまだゲスト・非管理者・未退会か見る。
+	if r.user == nil || r.user.ID != user.ID || !r.user.IsGuest || r.user.IsAdmin || r.user.WithdrawnAt != nil {
+		return false, nil
+	}
+	// 元のポインタを保ったまま中身を更新する（テストが guest 変数を見ている）。
+	*r.user = *user
+	return true, nil
 }
 func (r *userRepoAuthStub) DeleteUser(id uint) error { return nil }
 func (r *userRepoAuthStub) RenewEmailVerification(userID uint, token string, expires time.Time) (bool, error) {

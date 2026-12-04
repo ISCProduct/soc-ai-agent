@@ -11,8 +11,7 @@ import { join } from 'path'
  * （中身は TableContainer + Table）で包んであるが、直書きの <Table> が残っていた。
  * 画面を足すたびに増えうるので、ここで落とす。
  *
- * components/ui/table の Table（shadcn。admin/costs が使う）は自分で overflow-x-auto の
- * div を持つので対象外。'@mui/material' から Table を import しているファイルだけを見る。
+ * '@mui/material' から Table を import しているファイルだけを見る（shadcn/ui の Table は SOCAIAGENT-532 で無くなった）。
  */
 
 function tsxFiles(dir: string): string[] {
@@ -76,7 +75,7 @@ describe('管理画面の表の横スクロール (#2099)', () => {
   })
 
   // 検査が常に空を返すようになっていないことを、修正前と同じ形の断片で確かめる。
-  it('直書きの <Table> を見つけ、包まれたものと shadcn の Table は見逃す', () => {
+  it('直書きの <Table> を見つけ、包まれたものは見逃す', () => {
     const bare = [
       "import { Table, TableBody } from '@mui/material'",
       '<Table size="small">',
@@ -90,10 +89,8 @@ describe('管理画面の表の横スクロール (#2099)', () => {
       '</Table>',
       '</TableContainer>',
     ].join('\n')
-    const shadcn = ["import { Table } from '@/components/ui/table'", '<Table>', '</Table>'].join('\n')
 
     expect(uncontainedTableLines(bare)).toEqual([2])
     expect(uncontainedTableLines(wrapped)).toEqual([])
-    expect(uncontainedTableLines(shadcn)).toEqual([])
   })
 })

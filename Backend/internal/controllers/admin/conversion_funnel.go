@@ -25,7 +25,9 @@ func (c *AdminDashboardController) SetFunnelSource(src FunnelSource) {
 // funnelDateLayout は期間の指定の形式（日付のみ。日本時間の0時で区切る）。
 const funnelDateLayout = "2006-01-02"
 
-var funnelLocation = func() *time.Location {
+// jstLocation は日本時間。ファネルの期間の区切りと、CSV の日付の出力で使う（SOCAIAGENT-779 で funnelLocation から改名）。
+// タイムゾーンの DB が無いコンテナでも、固定の UTC+9 に戻るので結果は同じ。
+var jstLocation = func() *time.Location {
 	if loc, err := time.LoadLocation("Asia/Tokyo"); err == nil {
 		return loc
 	}
@@ -37,14 +39,14 @@ var funnelLocation = func() *time.Location {
 func parseFunnelPeriod(from, to string) (repositories.FunnelPeriod, error) {
 	var p repositories.FunnelPeriod
 	if from != "" {
-		t, err := time.ParseInLocation(funnelDateLayout, from, funnelLocation)
+		t, err := time.ParseInLocation(funnelDateLayout, from, jstLocation)
 		if err != nil {
 			return p, echo.NewHTTPError(http.StatusBadRequest, "from は YYYY-MM-DD で指定してください")
 		}
 		p.From = &t
 	}
 	if to != "" {
-		t, err := time.ParseInLocation(funnelDateLayout, to, funnelLocation)
+		t, err := time.ParseInLocation(funnelDateLayout, to, jstLocation)
 		if err != nil {
 			return p, echo.NewHTTPError(http.StatusBadRequest, "to は YYYY-MM-DD で指定してください")
 		}
