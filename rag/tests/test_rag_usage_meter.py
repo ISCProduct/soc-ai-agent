@@ -109,7 +109,8 @@ def test_web_search_pipeline_records_queries_search_and_summary(monkeypatch):
             )
 
         def _responses(self, **kw):
-            return SimpleNamespace(output_text="検索結果 " + kw["input"], output=[], usage=_responses_usage(30000, 500))
+            return SimpleNamespace(output_text="検索結果 " + kw["input"],
+                output=[SimpleNamespace(type="web_search_call", status="completed")], usage=_responses_usage(30000, 500))
 
     monkeypatch.setattr(m, "OpenAI", FakeClient)
     with patch("services.research.query_cache") as qc:

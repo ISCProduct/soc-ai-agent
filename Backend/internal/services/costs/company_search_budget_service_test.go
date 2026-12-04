@@ -8,6 +8,14 @@ import (
 	"os"
 	"sync/atomic"
 	"testing"
+	"time"
+
+	"Backend/internal/repositories"
+
+	sqlmock "github.com/DATA-DOG/go-sqlmock"
+	"gorm.io/driver/mysql"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 func TestPostCompanySearchDiscordAlert(t *testing.T) {
@@ -58,5 +66,41 @@ func TestCompanySearchBudgetService_NotifyDiscord(t *testing.T) {
 	})
 	if !hit.Load() {
 		t.Fatal("expected discord webhook to be called")
+	}
+}
+
+func TestCompanySearchBudgetService_StatusUsesJSTMonthBoundary(t *testing.T) {
+	sqlDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	t.Cleanup(func() { _ = sqlDB.Close() })
+
+	db, err := gorm.Open(mysql.New(mysql.Config{Conn: sqlDB, SkipInitializeWithVersion: true}), &gorm.Config{
+		Logger: logger.Default.LogMode(logger.Silent),
+	})
+	if err != nil {
+		t.Fatalf("gorm.Open: %v", err)
+	}
+
+	wantSince := time.Date(2026, 3, 1, 0, 0, 0, 0, jst)
+	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `api_call_logs` WHERE called_at >= \\? AND LOWER\\(model\\) LIKE \\?").
+		WithArgs(wantSince, "%search%").
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(3))
+
+	svc := NewCompanySearchBudgetService(repositories.NewAPICallLogRepository(db), nil)
+	svc.now = func() time.Time {
+		return time.Date(2026, 2, 28, 15, 30, 0, 0, time.UTC) // JST では 2026-03-01 00:30
+	}
+
+	status, err := svc.Status()
+	if err != nil {
+		t.Fatalf("Status err: %v", err)
+	}
+	if status.Month != "2026-03" {
+		t.Fatalf("Month = %q, want 2026-03", status.Month)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("sql expectations: %v", err)
 	}
 }
