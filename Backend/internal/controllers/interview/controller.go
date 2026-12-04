@@ -269,6 +269,89 @@ func (c *InterviewController) UploadVideo(ctx echo.Context) error {
 	})
 }
 
+type directUploadRequest struct {
+	SizeBytes int64  `json:"size_bytes"`
+	MimeType  string `json:"mime_type"`
+}
+
+// BeginVideoUpload POST /api/interviews/:id/videos/uploads
+// 録画レコードを作り、ブラウザが S3 へ直接 PUT する署名付き URL を返す（SOCAIAGENT-830）。
+func (c *InterviewController) BeginVideoUpload(ctx echo.Context) error {
+	sessionID, userID, err := c.ownedSession(ctx)
+	if err != nil {
+		return err
+	}
+	if c.videoUpload == nil {
+		return echo.NewHTTPError(http.StatusServiceUnavailable, "video upload service not configured")
+	}
+	var req directUploadRequest
+	if err := ctx.Bind(&req); err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, "invalid request")
+	}
+	if err := c.interviewService.EnsureSessionOwnership(userID, sessionID); err != nil {
+		return interviewAccessError(err)
+	}
+	up, err := c.videoUpload.BeginDirectUpload(ctx.Request().Context(), sessionID, userID, req.SizeBytes, req.MimeType)
+	if err != nil {
+		switch {
+		case errors.Is(err, interviewsvc.ErrVideoTooLarge):
+			return echo.NewHTTPError(http.StatusRequestEntityTooLarge,
+				fmt.Sprintf("動画ファイルが大きすぎます（上限 %d MB）。録画設定を下げて再度お試しください", interviewsvc.MaxVideoSize>>20))
+		case errors.Is(err, interviewsvc.ErrVideoInvalidSize), errors.Is(err, interviewsvc.ErrVideoInvalidType):
+			return echo.NewHTTPError(http.StatusBadRequest, "動画のサイズまたは形式が正しくありません")
+		case errors.Is(err, interviewsvc.ErrVideoDirectUnavailable):
+			return echo.NewHTTPError(http.StatusServiceUnavailable, "video upload service not configured")
+		}
+		return httpapi.InternalError(err)
+	}
+	return ctx.JSON(http.StatusCreated, map[string]any{
+		"video_id":     up.Video.ID,
+		"status":       up.Video.Status,
+		"upload_url":   up.UploadURL,
+		"content_type": up.ContentType,
+		"expires_at":   up.ExpiresAt.Format(time.RFC3339),
+	})
+}
+
+// CompleteVideoUpload POST /api/interviews/:id/videos/:video_id/complete
+// S3 に届いたかを確かめて done にする。まだ届いていなければ 409。
+func (c *InterviewController) CompleteVideoUpload(ctx echo.Context) error {
+	sessionID, userID, err := c.ownedSession(ctx)
+	if err != nil {
+		return err
+	}
+	videoID, err := httpapi.UintParam(ctx, "video_id")
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, "Invalid video ID")
+	}
+	if c.videoUpload == nil {
+		return echo.NewHTTPError(http.StatusServiceUnavailable, "video upload service not configured")
+	}
+	if err := c.interviewService.EnsureSessionOwnership(userID, sessionID); err != nil {
+		return interviewAccessError(err)
+	}
+	video, err := c.videoUpload.CompleteDirectUpload(ctx.Request().Context(), sessionID, videoID, userID)
+	if err != nil {
+		switch {
+		case errors.Is(err, interviewsvc.ErrVideoNotFound):
+			return echo.NewHTTPError(http.StatusNotFound, "video not found")
+		case errors.Is(err, interviewsvc.ErrVideoNotUploaded):
+			return echo.NewHTTPError(http.StatusConflict, "video has not arrived yet")
+		case errors.Is(err, interviewsvc.ErrVideoNotReady):
+			return echo.NewHTTPError(http.StatusUnprocessableEntity, "video cannot be completed")
+		case errors.Is(err, interviewsvc.ErrVideoSizeMismatch):
+			return echo.NewHTTPError(http.StatusUnprocessableEntity, "アップロードされたファイルのサイズが一致しませんでした")
+		case errors.Is(err, interviewsvc.ErrVideoDirectUnavailable):
+			return echo.NewHTTPError(http.StatusServiceUnavailable, "video upload service not configured")
+		}
+		return httpapi.InternalError(err)
+	}
+	return ctx.JSON(http.StatusOK, map[string]any{
+		"video_id": video.ID,
+		"status":   video.Status,
+	})
+}
+
 // Playback GET /api/interviews/:id/videos
 // 本人の録画一覧と、発話を録画時刻へ合わせるための目安を返す。保存先のキーは返さない。
 func (c *InterviewController) Playback(ctx echo.Context) error {

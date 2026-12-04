@@ -1034,6 +1034,51 @@ func TestInterviewController_VideoPlaybackURL_DoesNotPresignAnotherUsersVideo(t 
 	}
 }
 
+// 直接アップロード（SOCAIAGENT-830）も、他人・存在しないセッションでは録画レコードに触れない。
+func TestInterviewController_DirectVideoUpload_RejectsOtherSessions(t *testing.T) {
+	tests := []struct {
+		name       string
+		withUser   bool
+		ownErr     error
+		wantStatus int
+		wantOwn    bool
+	}{
+		{name: "未認証は401", withUser: false, wantStatus: http.StatusUnauthorized},
+		{name: "他人のセッションは403", withUser: true, ownErr: shared.ErrForbidden, wantStatus: http.StatusForbidden, wantOwn: true},
+		{name: "セッションが無いときは404", withUser: true, ownErr: gorm.ErrRecordNotFound, wantStatus: http.StatusNotFound, wantOwn: true},
+	}
+	for _, tt := range tests {
+		for _, ep := range []string{"uploads", "complete"} {
+			t.Run(tt.name+"/"+ep, func(t *testing.T) {
+				req := httptest.NewRequest(http.MethodPost, "/api/interviews/9/videos/"+ep, bytes.NewBufferString(`{"size_bytes":10,"mime_type":"video/webm"}`))
+				req.Header.Set("Content-Type", "application/json")
+				if tt.withUser {
+					req = testsupport.WithUserID(req, 1)
+				}
+				rec := httptest.NewRecorder()
+				c := testsupport.NewCtx(req, rec)
+				c.SetParamNames("id", "video_id")
+				c.SetParamValues("9", "4")
+
+				svc := &mocks.InterviewServiceMock{}
+				if tt.wantOwn {
+					svc.On("EnsureSessionOwnership", uint(1), uint(9)).Return(tt.ownErr)
+				}
+				videoRepo := &mocks.InterviewVideoRepositoryMock{}
+				ctrl := interviewcontrollers.NewInterviewController(svc, videoRepo, &storage.S3UploadService{})
+				handler := ctrl.BeginVideoUpload
+				if ep == "complete" {
+					handler = ctrl.CompleteVideoUpload
+				}
+				testsupport.AssertStatus(t, handler, c, tt.wantStatus)
+				svc.AssertExpectations(t)
+				videoRepo.AssertNotCalled(t, "Create", mock.Anything, mock.Anything)
+				videoRepo.AssertNotCalled(t, "FindByID", mock.Anything, mock.Anything)
+			})
+		}
+	}
+}
+
 // SOCAIAGENT-782: page が上限（10000）を超えたら 400。サービスを呼ばない
 func TestInterviewController_List_PageTooLarge(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/interviews?page=10001", nil)
