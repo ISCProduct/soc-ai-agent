@@ -12,6 +12,7 @@ import {
   IconButton,
   MenuItem,
   Pagination,
+  useMediaQuery,
   Skeleton,
   Stack,
   TextField,
@@ -54,6 +55,10 @@ export default function CompanySearchPage() {
   const [toggling, setToggling] = useState<ReadonlySet<number>>(() => new Set())
   // 同じ描画のうちに続けて押されても弾けるよう、判定は ref で行う（state は表示用）
   const togglingRef = useRef<Set<number>>(new Set())
+  /** ページ送りの直後だけ、結果が届いたら一覧の先頭へ戻す印 */
+  const scrollAfterLoad = useRef(false)
+  const listTopRef = useRef<HTMLDivElement>(null)
+  const reduceMotion = useMediaQuery('(prefers-reduced-motion: reduce)')
   const [favoriteError, setFavoriteError] = useState('')
   // お気に入りの状態を取れなかった（推薦が無いのとは区別して、再試行を出す）
   const [favoritesLoadFailed, setFavoritesLoadFailed] = useState(false)
@@ -113,8 +118,17 @@ export default function CompanySearchPage() {
     return () => controller.current?.abort()
   }, [filter, load])
 
-  // 条件を変えたら1ページ目に戻す
-  const update = (patch: Partial<CompanySearchFilter>) => setFilter((prev) => ({ ...prev, ...patch, page: 1 }))
+  useEffect(() => {
+    if (loading || !scrollAfterLoad.current) return
+    scrollAfterLoad.current = false
+    listTopRef.current?.scrollIntoView?.({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' })
+  }, [loading, reduceMotion])
+
+  // 条件を変えたら1ページ目に戻す。ページ送りの印は降ろす。
+  const update = (patch: Partial<CompanySearchFilter>) => {
+    scrollAfterLoad.current = false
+    setFilter((prev) => ({ ...prev, ...patch, page: 1 }))
+  }
 
   const submitName = (e: FormEvent) => {
     e.preventDefault()
@@ -122,6 +136,7 @@ export default function CompanySearchPage() {
   }
 
   const clearAll = () => {
+    scrollAfterLoad.current = false
     setNameInput('')
     setFilter({ page: 1 })
   }
@@ -210,7 +225,7 @@ export default function CompanySearchPage() {
 
         {result && !error && (
           <>
-            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1, gap: 1 }}>
+            <Box ref={listTopRef} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1, gap: 1 }}>
               <Typography variant="body2" role="status">
                 {loading ? '読み込み中…' : `${result.total}社`}
               </Typography>
@@ -273,7 +288,10 @@ export default function CompanySearchPage() {
                 <Pagination
                   count={pageCount}
                   page={filter.page}
-                  onChange={(_, page) => setFilter((prev) => ({ ...prev, page }))}
+                  onChange={(_, page) => {
+                    scrollAfterLoad.current = true
+                    setFilter((prev) => ({ ...prev, page }))
+                  }}
                   // 新しい条件の読み込み中は、古い結果のページ数で移動させない
                   disabled={loading}
                   aria-label="ページ"

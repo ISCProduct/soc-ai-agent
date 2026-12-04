@@ -160,6 +160,41 @@ test('0件・読み込みの失敗・選択肢の失敗を出し分ける', asyn
   expect(await screen.findByText('A社')).toBeInTheDocument()
 })
 
+beforeAll(() => {
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    value: (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false,
+    }),
+  })
+})
+
+test('ページを切り替えたあと、結果が届いてから一覧の先頭へ戻る', async () => {
+  const scrollIntoView = jest.fn()
+  Element.prototype.scrollIntoView = scrollIntoView
+  mockFetch((url, init) => (url.startsWith('/api/companies/search?') ? [200, { companies: [company(1, 'A社')], total: 45 }] : defaultRoutes(url, init)))
+  render(<CompanySearchPage />)
+  await screen.findByText('A社')
+  expect(scrollIntoView).not.toHaveBeenCalled()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Go to page 2' }))
+  await waitFor(() => expect(scrollIntoView).toHaveBeenCalled())
+  const behavior = scrollIntoView.mock.calls.at(-1)?.[0]?.behavior
+  expect(behavior).toBe('smooth')
+
+  scrollIntoView.mockClear()
+  fireEvent.change(screen.getByLabelText('企業名'), { target: { value: 'A社' } })
+  fireEvent.click(screen.getByRole('button', { name: '検索' }))
+  await waitFor(() => expect(screen.getByText('A社')).toBeInTheDocument())
+  expect(scrollIntoView).not.toHaveBeenCalled()
+})
+
 test('21社以上ならページを切り替えられる', async () => {
   const calls = mockFetch((url, init) => (url.startsWith('/api/companies/search?') ? [200, { companies: [company(1, 'A社')], total: 45 }] : defaultRoutes(url, init)))
   render(<CompanySearchPage />)
