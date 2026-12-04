@@ -38,6 +38,67 @@ def test_langchain_runtime_get_embeddings_requires_api_key():
             runtime.get_embeddings()
 
 
+def test_langchain_runtime_local_provider_uses_base_url_without_openai_key(monkeypatch):
+    from services import langchain_runtime as runtime
+
+    monkeypatch.setenv("RAG_EMBEDDING_PROVIDER", "local")
+    monkeypatch.setenv("RAG_EMBEDDING_BASE_URL", "http://ollama:11434/v1")
+    monkeypatch.setenv("OPENAI_EMBEDDING_MODEL", "nomic-embed-text")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    with patch("services.langchain_runtime.OpenAIEmbeddings") as mock_cls:
+        mock_cls.return_value = MagicMock(name="embeddings")
+        runtime.get_embeddings()
+        kwargs = mock_cls.call_args.kwargs
+    assert kwargs["model"] == "nomic-embed-text"
+    assert kwargs["base_url"] == "http://ollama:11434/v1"
+    assert kwargs["api_key"] == "local"
+    assert kwargs["check_embedding_ctx_length"] is False
+
+
+def test_langchain_runtime_local_provider_requires_base_url(monkeypatch):
+    from services import langchain_runtime as runtime
+
+    monkeypatch.setenv("RAG_EMBEDDING_PROVIDER", "local")
+    monkeypatch.delenv("RAG_EMBEDDING_BASE_URL", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-real")
+    with pytest.raises(ValueError, match="RAG_EMBEDDING_BASE_URL"):
+        runtime.get_embeddings()
+
+
+def test_langchain_runtime_rejects_unknown_provider(monkeypatch):
+    from services import langchain_runtime as runtime
+
+    monkeypatch.setenv("RAG_EMBEDDING_PROVIDER", "unsupported")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    with pytest.raises(ValueError, match="RAG_EMBEDDING_PROVIDER must be"):
+        runtime.get_embeddings()
+
+
+def test_openai_provider_rejects_custom_url_to_avoid_sending_real_key(monkeypatch):
+    from services import langchain_runtime as runtime
+
+    monkeypatch.setenv("RAG_EMBEDDING_PROVIDER", "openai")
+    monkeypatch.setenv("RAG_EMBEDDING_BASE_URL", "http://ollama:11434/v1")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-real")
+    with pytest.raises(ValueError, match="requires RAG_EMBEDDING_PROVIDER=local"):
+        runtime.get_embeddings()
+
+
+def test_langchain_runtime_openai_provider_keeps_default(monkeypatch):
+    from services import langchain_runtime as runtime
+
+    monkeypatch.delenv("RAG_EMBEDDING_PROVIDER", raising=False)
+    monkeypatch.delenv("RAG_EMBEDDING_BASE_URL", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    with patch("services.langchain_runtime.OpenAIEmbeddings") as mock_cls:
+        mock_cls.return_value = MagicMock(name="embeddings")
+        runtime.get_embeddings()
+        kwargs = mock_cls.call_args.kwargs
+    assert kwargs["model"] == "text-embedding-3-small"
+    assert kwargs["api_key"] == "sk-test"
+    assert "base_url" not in kwargs
+
+
 def test_langchain_runtime_get_embeddings_cached(monkeypatch):
     from services import langchain_runtime as runtime
 

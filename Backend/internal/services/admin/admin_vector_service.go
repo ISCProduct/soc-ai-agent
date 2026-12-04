@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -19,10 +20,23 @@ import (
 
 // AdminVectorService は RAG ベクトルDB管理 API へのアクセスを担う。
 type AdminVectorService struct {
-	ragBaseURL string
-	httpClient *http.Client
-	// usage は再埋め込みで RAG が使った OpenAI の使用量の記録先（未設定なら記録しない。SOCAIAGENT-555）
-	usage ragUsageReporter
+	ragBaseURL   string
+	httpClient   *http.Client
+	usage        ragUsageReporter
+	researchRepo interface {
+		ResetIndexed(ctx context.Context) (int64, error)
+	}
+}
+
+// ErrCompanyResearchReindexQueue indicates that Chroma was cleared but MySQL
+// could not be queued for rebuilding. The admin must retry after DB recovery.
+var ErrCompanyResearchReindexQueue = errors.New("company research reindex queue failed after RAG reset")
+
+// SetCompanyResearchRepository は再ベクトル化対象を戻すリポジトリを設定する。
+func (s *AdminVectorService) SetCompanyResearchRepository(repo interface {
+	ResetIndexed(ctx context.Context) (int64, error)
+}) {
+	s.researchRepo = repo
 }
 
 // ragUsageReporter は openai.Client が満たす。
@@ -93,6 +107,31 @@ func (s *AdminVectorService) consumeUsage(ctx context.Context, res *AdminVectorP
 	}
 	// 企業情報の取り直しなので、企業検索の機能名で記録する（実行主体は管理者のリクエストの context から取る）
 	s.usage.ReportRAGUsage(usagectx.WithFeature(ctx, usagectx.FeatureCompanySearch), usage, latency)
+}
+
+// QueueCompanyResearchReindex は保存本文を次回の企業研究インデックスジョブで再処理する。
+func (s *AdminVectorService) QueueCompanyResearchReindex(ctx context.Context) (*AdminVectorProxyResult, error) {
+	if !s.Configured() {
+		return nil, fmt.Errorf("RAG is not configured")
+	}
+	if s.researchRepo == nil {
+		return nil, fmt.Errorf("company research repository is not configured")
+	}
+	reset, err := s.proxyJSON(ctx, http.MethodPost, s.ragBaseURL+"/company-research/reset", nil)
+	if err != nil {
+		return nil, err
+	}
+	if reset.StatusCode < http.StatusOK || reset.StatusCode >= http.StatusMultipleChoices {
+		return nil, fmt.Errorf("RAG company research reset returned status %d", reset.StatusCode)
+	}
+	count, err := s.researchRepo.ResetIndexed(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrCompanyResearchReindexQueue, err)
+	}
+	return &AdminVectorProxyResult{StatusCode: http.StatusAccepted, Payload: map[string]any{
+		"queued_documents": count,
+		"message":          "保存済み本文を次回の企業研究インデックスジョブで再ベクトル化します",
+	}}, nil
 }
 
 func (s *AdminVectorService) proxyJSON(ctx context.Context, method, endpoint string, body []byte) (*AdminVectorProxyResult, error) {

@@ -1,6 +1,7 @@
 package repositories
 
 import (
+	domainrepo "Backend/domain/repository"
 	"Backend/internal/companyfetch"
 	"Backend/internal/companyfields"
 	"Backend/internal/models"
@@ -159,6 +160,9 @@ func (r *CompanyRepository) FindByID(id uint) (*models.Company, error) {
 	var company models.Company
 	err := r.db.First(&company, id).Error
 	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, domainrepo.ErrNotFound
+		}
 		return nil, err
 	}
 	return &company, nil

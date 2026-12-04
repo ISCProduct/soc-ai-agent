@@ -79,16 +79,25 @@ func (r *CompanyResearchRepository) ListDocumentsToIndex(ctx context.Context, li
 // MarkIndexed は RAG に登録した文章に登録日時を入れる。
 //
 // 登録している間に本文が変わる（UpsertDocument が indexed_at を NULL に戻す）ことがあるので、
-// 送ったときと同じ本文（content_hash）の行だけを登録済みにする。変わった行は次回また拾われる。
+// 送ったときと同じ本文・世代の行だけを登録済みにする。再インデックス開始後に古いジョブが
+// 完了しても、世代が違うため登録済み状態に戻らず、次回また拾われる。
 func (r *CompanyResearchRepository) MarkIndexed(ctx context.Context, docs []models.CompanyDocument, at time.Time) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		for _, d := range docs {
 			if err := tx.Model(&models.CompanyDocument{}).
-				Where("id = ? AND content_hash = ?", d.ID, d.ContentHash).
+				Where("id = ? AND content_hash = ? AND index_generation = ?", d.ID, d.ContentHash, d.IndexGeneration).
 				Update("indexed_at", at).Error; err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+}
+
+// ResetIndexed は全企業の文章を次回のRAG登録ジョブで再ベクトル化する。
+func (r *CompanyResearchRepository) ResetIndexed(ctx context.Context) (int64, error) {
+	result := r.db.WithContext(ctx).Model(&models.CompanyDocument{}).
+		Where("id > 0").
+		UpdateColumns(map[string]any{"indexed_at": nil, "index_generation": gorm.Expr("index_generation + 1")})
+	return result.RowsAffected, result.Error
 }

@@ -162,6 +162,7 @@ var expectedAdminRouteClasses = mergeRouteClasses(
 		"DELETE /scraper-sessions/:site_key":                   classPlatform,
 		"GET /vector/status":                                   classPlatform,
 		"POST /vector/reembed":                                 classPlatform,
+		"POST /vector/company-research/reindex":                classPlatform,
 		"GET /crawl-sources":                                   classPlatform,
 		"POST /crawl-sources":                                  classPlatform,
 		"PUT /crawl-sources/:id":                               classPlatform,

@@ -7,9 +7,12 @@ Backend が company_documents（公的資料・公式サイトの文章）を送
 from __future__ import annotations
 
 import logging
+import math
 import re
+import threading
+from contextlib import contextmanager
 from datetime import datetime, timezone
-from typing import Any, Dict, List
+from typing import Any, Dict, Iterator, List
 
 from vector_store import get_chroma_client, physical_collection_name
 
@@ -20,6 +23,14 @@ COLLECTION_COMPANY_RESEARCH = "company_research"
 # 1チャンクの目安の文字数と、前のチャンクとの重なり。有報の1節（数百〜数千字）を数個に分ける長さ。
 CHUNK_CHARS = 600
 CHUNK_OVERLAP = 100
+_COMPANY_RESEARCH_INDEX_LOCK = threading.RLock()
+
+
+@contextmanager
+def index_lock() -> Iterator[None]:
+    """企業研究インデックス更新とコレクション再作成を直列化する。"""
+    with _COMPANY_RESEARCH_INDEX_LOCK:
+        yield
 
 _SENTENCE_END = re.compile(r"(?<=[。！？\n])")
 
@@ -96,6 +107,15 @@ def delete_company(company_id: int) -> None:
     _collection().delete(where={"company_id": int(company_id)})
 
 
+def reset_collection() -> None:
+    """企業研究コレクションを破棄する。保存本文から埋め込み次元を変えて作り直すときに使う。"""
+    client = get_chroma_client()
+    physical_name = physical_collection_name(COLLECTION_COMPANY_RESEARCH)
+    collections = client.list_collections()
+    if physical_name in collections:
+        client.delete_collection(physical_name)
+
+
 def query(company_ids: List[int], embedding: List[float], top_k: int) -> List[Dict[str, Any]]:
     """企業IDで絞って、質問に近いチャンクを関連度順に返す。"""
     if not company_ids:
@@ -120,3 +140,51 @@ def query(company_ids: List[int], embedding: List[float], top_k: int) -> List[Di
             continue
         hits.append({"text": text, "score": 1.0 - float(dist), **meta})
     return hits
+
+
+def similar_companies(company_id: int, limit: int) -> List[Dict[str, Any]]:
+    """保存済みチャンクの重心ベクトルで近い企業文書を検索する。"""
+    collection = _collection()
+    source_result = collection.get(where={"company_id": int(company_id)}, include=["embeddings"])
+    embeddings = source_result.get("embeddings")
+    if embeddings is None or len(embeddings) == 0:
+        return []
+    source_vectors = [[float(value) for value in vector] for vector in embeddings if vector is not None and len(vector) > 0]
+    source = _normalized_centroid(source_vectors, len(source_vectors[0])) if source_vectors else None
+    if source is None:
+        return []
+
+    excluded_ids = [int(company_id)]
+    matches: List[Dict[str, Any]] = []
+    # 最も近い未選択チャンクを1件ずつ取得し、企業単位の上位候補を返す。
+    for _ in range(limit):
+        result = collection.query(
+            query_embeddings=[source],
+            n_results=1,
+            where={"company_id": {"$nin": list(excluded_ids)}},
+            include=["metadatas", "distances"],
+        )
+        metadatas = (result.get("metadatas") or [[]])[0]
+        distances = (result.get("distances") or [[]])[0]
+        if not metadatas or not distances:
+            break
+        try:
+            candidate_id = int((metadatas[0] or {}).get("company_id", 0))
+        except (TypeError, ValueError):
+            break
+        if candidate_id <= 0 or candidate_id in excluded_ids:
+            break
+        excluded_ids.append(candidate_id)
+        matches.append({"company_id": candidate_id, "score": 1.0 - float(distances[0])})
+    return matches
+
+
+def _normalized_centroid(vectors: List[List[float]], dimensions: int) -> List[float] | None:
+    valid = [vector for vector in vectors if len(vector) == dimensions]
+    if not valid or dimensions == 0:
+        return None
+    centroid = [sum(vector[i] for vector in valid) / len(valid) for i in range(dimensions)]
+    norm = math.sqrt(sum(value * value for value in centroid))
+    if norm == 0:
+        return None
+    return [value / norm for value in centroid]
