@@ -1,7 +1,7 @@
 /**
  * 企業詳細ページ用のユーティリティ。
  */
-import type { CompanyProvenanceInput } from '@/lib/company/provenance'
+import { classifyProvenance, type CompanyProvenanceInput } from '@/lib/company/provenance'
 
 export function parseJsonArray(s?: string): string[] {
   if (!s) return []
@@ -104,7 +104,13 @@ export function mapCompanyApiToViewModel(raw: unknown): CompanyDetailViewModel |
   const employeeCount = typeof data.employee_count === 'number' ? data.employee_count : undefined
   const employeeBasis = typeof data.employee_count_basis === 'string' ? data.employee_count_basis : undefined
   const foundedYear = typeof data.founded_year === 'number' ? data.founded_year : undefined
-  const employees = formatEmployeeCount(employeeCount, employeeBasis)
+  const basic = buildProvenance(data, 'info_fetched_at')
+  // AI 取得の人数に付いた「連結/単体」は根拠が不確かな過去の決め打ちがあり得るため、
+  // 公的DB・手入力由来のときだけ区分を表示する（AI推定は人数のみ。出どころは ProvenanceBadge が示す）
+  const employees = formatEmployeeCount(
+    employeeCount,
+    classifyProvenance(basic)?.kind === 'ai' ? undefined : employeeBasis,
+  )
 
   return {
     id,
@@ -132,7 +138,7 @@ export function mapCompanyApiToViewModel(raw: unknown): CompanyDetailViewModel |
     subsidiaries: Array.isArray(data.subsidiaries) ? data.subsidiaries.map(String) : undefined,
     partnerships: Array.isArray(data.partnerships) ? data.partnerships.map(String) : undefined,
     provenance: {
-      basic: buildProvenance(data, 'info_fetched_at'),
+      basic,
       // tech_fetched_at / relations_fetched_at の打刻は AI 取得側だけが行う
       tech: buildProvenance(data, 'tech_fetched_at', provenanceString(data, 'tech_fetched_at') !== undefined),
       relations: buildProvenance(

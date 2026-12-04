@@ -13,6 +13,12 @@ import { useInterviewClock } from './useInterviewClock'
 import { useInterviewReport, SCORE_COMPARISON_URL } from './useInterviewReport'
 import { useInterviewTurns } from './useInterviewTurns'
 import { resolveFinishOutcomeMessage } from '../finishOutcome'
+import {
+  nextSttFailStreak,
+  shouldEnterTextContinue,
+  voiceDegradeBannerText,
+  type VoiceDegradeReason,
+} from '../lib/aiFallback'
 import type { Utterance, InterviewCompany, Position, InterviewStatus } from '../types'
 
 export { REPORT_RETRY_FAILED_MESSAGE, type ReportStatus } from './useInterviewReport'
@@ -64,6 +70,16 @@ export function useInterviewSession({
    * 発話はサーバーが /start-turn・/turn の中で保存し、失敗を応答の utterance_save_failed で返す(#1969)。
    */
   const [utteranceSaveFailed, setUtteranceSaveFailed] = useState(false)
+  /**
+   * 音声縮退・テキスト継続（#1831）。
+   * バナー理由は直近ターンの結果（復旧したら null）。文字回答欄だけ sticky。
+   */
+  const [voiceDegradeReason, setVoiceDegradeReason] = useState<VoiceDegradeReason>(null)
+  const [textContinueMode, setTextContinueMode] = useState(false)
+  const textContinueModeRef = useRef(false)
+  textContinueModeRef.current = textContinueMode
+  /** stt_failed の連続回数。無音1回でハンズフリーを止めない（#1831 再レビュー）。 */
+  const sttFailStreakRef = useRef(0)
   const transcriptEndRef = useRef<HTMLDivElement | null>(null)
   // タイマーのsetIntervalコールバックがstale closureでhandleStop実行時点の
   // session/userを読んでしまう(#926)のを防ぐため、常に最新値を反映するrefを使う
@@ -98,11 +114,11 @@ export function useInterviewSession({
     report, setReport, reportStatus, setReportStatus, reportProgress, setReportProgress,
     reportFailedByServer, setReportFailedByServer, reportStartedAt, reportRetryError, setReportRetryError,
     emailSending, emailSent, emailError, scoresAfter, stopReportPolling,
-    startReportPolling, retryReportPolling, sendReportEmail,
+    startReportPolling, retryReportPolling, sendReportEmail, resetReportState,
   } = useInterviewReport({ session, user })
   const {
     inFlightTurnRef, startTurnSettledRef, historyRef, companyContextRef, companyContextGenerationRef,
-    doStartTurn, sendTurn,
+    doStartTurn, sendTurn, sendTurnText,
   } = useInterviewTurns({
     user,
     session,
@@ -128,9 +144,21 @@ export function useInterviewSession({
     setErrorMessage,
     setUtteranceSaveFailed,
     onLimitReached: () => { void handleStop(false, true) },
+    onVoiceDegradeUpdate: (reason) => {
+      setVoiceDegradeReason(reason)
+      sttFailStreakRef.current = nextSttFailStreak(reason, sttFailStreakRef.current)
+      // 入ったあとのターンで、学生が戻したトグルをまた OFF にしない（#1831 再レビュー）
+      if (!textContinueModeRef.current && shouldEnterTextContinue(reason, sttFailStreakRef.current)) {
+        setTextContinueMode(true)
+        setCaptionsVisible(true)
+        // VAD を止めるならトグル表示も OFF に揃える（#1831 再レビュー）
+        setHandsFreeMode(false)
+      }
+    },
   })
 
   useHandsFreeVad({
+    // 文字回答に入るときはトグルを OFF にする。その後学生が ON に戻したら、その操作を尊重する。
     enabled: handsFreeMode,
     status,
     streamRef: media.streamRef,
@@ -196,7 +224,13 @@ export function useInterviewSession({
     setErrorMessage(null)
     setUtterances([])
     setPartialUser(''); setPartialAi('')
-    setReport(null); setReportStatus('idle'); setReportRetryError(''); setReportProgress(null); setReportFailedByServer(false)
+    resetReportState()
+    setScoresBefore(null)
+    setVideoUploadStatus('idle'); setVideoUploadProgress(0); setVideoSizeWarning(null)
+    setFinishFailed(false)
+    setVoiceDegradeReason(null)
+    setTextContinueMode(false)
+    sttFailStreakRef.current = 0
     setRemainingSeconds(interviewLimits.maxMinutes * 60)
     setElapsedSeconds(0)
     setCurrentQuestionIndex(1)
@@ -281,17 +315,23 @@ export function useInterviewSession({
       if (videoBlob.size > 200 * MB) {
         setVideoSizeWarning(`動画サイズが ${sizeMB} MB と非常に大きいです。アップロードに時間がかかる場合があります。`)
       }
+      // アップロード中に次の面接が始まったら、遅れて届いた進捗・結果は書き込まない(SOCAIAGENT-801)
+      const joinGeneration = companyContextGenerationRef.current
+      const isStale = () => joinGeneration !== companyContextGenerationRef.current
       setVideoUploadStatus('uploading')
       setVideoUploadProgress(0)
       interviewApi.uploadVideo(
         currentSession.id,
-        currentUser.user_id,
         videoBlob,
-        (percent) => setVideoUploadProgress(percent),
+        (percent) => { if (!isStale()) setVideoUploadProgress(percent) },
       )
-        .then(() => { setVideoUploadStatus('done'); setVideoSizeWarning(null) })
-        .catch(() => setVideoUploadStatus('error'))
+        .then(() => { if (!isStale()) { setVideoUploadStatus('done'); setVideoSizeWarning(null) } })
+        .catch(() => { if (!isStale()) setVideoUploadStatus('error') })
     }
+
+    // 待ちのあいだに「もう一度練習する」と世代が進む。遅れて戻った終了処理は新しい面接へ書き込まない(SOCAIAGENT-801)
+    const stopGeneration = companyContextGenerationRef.current
+    const isStaleStop = () => stopGeneration !== companyContextGenerationRef.current
 
     // 応答待ちのターンが終わってから終了APIを呼ぶ(#1476)。
     // 画面は既に finished へ進めてあるので、ここで待ってもユーザーは止まらない。
@@ -300,15 +340,20 @@ export function useInterviewSession({
       // 「完了する」の後に返った /turn の発話が finishSession の後に保存され、
       // レポートが最後のやり取り抜きで生成される(#1476)。
       await inFlightTurnRef.current
+      // 世代が変わっても、捕捉済みの古いセッションはサーバー上で終了させる（SOCAIAGENT-801）
       await interviewApi.finishSession(currentSession.id, currentUser.user_id)
     } catch {
-      // 終了APIの失敗を握りつぶさず、レポート画面にエラーと再試行手段を出す(#1015)
-      setFinishFailed(true)
-      setErrorMessage(resolveFinishOutcomeMessage({ finishFailed: true, forced, limitReached }))
+      if (!isStaleStop()) {
+        // 終了APIの失敗を握りつぶさず、レポート画面にエラーと再試行手段を出す(#1015)
+        setFinishFailed(true)
+        setErrorMessage(resolveFinishOutcomeMessage({ finishFailed: true, forced, limitReached }))
+      }
     }
-    // ポーリングは終了API（=レポート生成のキュー投入）の後に始める。
-    // 先に始めるとタイムアウトの3分が生成開始前から減り始める。
-    startReportPolling(currentSession.id, currentUser.user_id)
+    if (!isStaleStop()) {
+      // ポーリングは終了API（=レポート生成のキュー投入）の後に始める。
+      // 先に始めるとタイムアウトの3分が生成開始前から減り始める。
+      startReportPolling(currentSession.id, currentUser.user_id)
+    }
   }
 
   /** finishSession失敗時にレポート画面から再試行するための関数(#1015) */
@@ -371,6 +416,9 @@ export function useInterviewSession({
     scoresAfter,
     finishFailed,
     utteranceSaveFailed,
+    voiceDegradeText: voiceDegradeBannerText(voiceDegradeReason),
+    textContinueMode,
+    sendTurnText,
     retryFinish,
     aiAudioRef,
     transcriptEndRef,

@@ -32,6 +32,9 @@ func SetupInterviewRoutes(api *echo.Group, interviewController *interviewcontrol
 	// （maxVideoSize=500MB + multipart のオーバーヘッド分）。
 	interviews.POST("/:id/upload-video", interviewController.UploadVideo, echomw.BodyLimit("512M"))
 	interviews.GET("/:id/videos", interviewController.Playback)
+	// 録画はブラウザから S3 へ直接送る（SOCAIAGENT-830）。上の upload-video は古い画面のために残す。
+	interviews.POST("/:id/videos/uploads", interviewController.BeginVideoUpload)
+	interviews.POST("/:id/videos/:video_id/complete", interviewController.CompleteVideoUpload)
 	interviews.GET("/:id/videos/:video_id/url", interviewController.VideoPlaybackURL)
 	interviews.GET("/:id/phrase-suggestions", interviewController.GetPhraseSuggestions, echoAuthenticatedAIRateLimit(), budget.Immediate)
 	interviews.POST("/:id/turn", interviewController.Turn, echoAuthenticatedAIRateLimit(), budget.Deferred)

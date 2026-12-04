@@ -119,8 +119,7 @@ func TestTurn_RejectsFinishedSession(t *testing.T) {
 	svc := newTestInterviewService(repo)
 
 	// openaiClient は nil のまま: finished ガードが先に return するため触れられないことも同時に検証する。
-	result, err := svc.Turn(context.Background(), 10, 1, []byte("audio"),
-		"企業名", "", false, "position", "info", "general", 0, 0, 60, 0, 0, 0, 0)
+	result, err := svc.Turn(context.Background(), 10, 1, []byte("audio"), "", "企業名", "", false, "position", "info", "general", 0, 0, 60, 0, 0, 0, 0)
 	assert.Nil(t, result)
 	assert.ErrorIs(t, err, shared.ErrSessionFinished)
 }
@@ -148,8 +147,7 @@ func TestTurn_AllowsInProgressSession_UpToFinishedCheck(t *testing.T) {
 	repo := newSessionRepoStub(&models.InterviewSession{ID: 1, UserID: 10, Status: "in_progress"})
 	svc := newTestInterviewService(repo)
 
-	result, err := svc.Turn(context.Background(), 10, 1, []byte("audio"),
-		"企業名", "", false, "position", "info", "general", 0, 0, 60, 0, 0, 0, 0)
+	result, err := svc.Turn(context.Background(), 10, 1, []byte("audio"), "", "企業名", "", false, "position", "info", "general", 0, 0, 60, 0, 0, 0, 0)
 
 	// AI が使えないときは面接を落とさず、聞き取れなかった旨の応答で続行する（既存の縮退挙動）
 	assert.NoError(t, err)
@@ -299,4 +297,59 @@ func (r *saveUtterRepoStub) Create(u *models.InterviewUtterance) error {
 
 func (r *saveUtterRepoStub) FindBySessionID(uint) ([]models.InterviewUtterance, error) {
 	return nil, nil
+}
+
+// 面接31本目（上限30）の開始は拒否され、他の面接が終われば開始できる (SOCAIAGENT-823)。
+func TestStartSession_CapacityLimit(t *testing.T) {
+	t.Parallel()
+
+	const limit = 30
+	var sessions []*models.InterviewSession
+	for id := uint(1); id <= limit+1; id++ {
+		sessions = append(sessions, &models.InterviewSession{ID: id, UserID: id, Status: "ready"})
+	}
+	repo := newSessionRepoStub(sessions...)
+	svc := newTestInterviewService(repo)
+	svc.SetCapacityGate(NewCapacityGate(nil, limit, time.Hour))
+
+	for id := uint(1); id <= limit; id++ {
+		_, err := svc.StartSession(id, id)
+		assert.NoError(t, err, "%d本目", id)
+	}
+	_, err := svc.StartSession(limit+1, limit+1)
+	assert.ErrorIs(t, err, ErrCapacityFull, "31本目は拒否")
+	assert.Equal(t, "ready", repo.sessions[limit+1].Status, "拒否された面接は開始状態にならない")
+
+	_, err = svc.FinishSession(1, 1)
+	assert.NoError(t, err)
+	_, err = svc.StartSession(limit+1, limit+1)
+	assert.NoError(t, err, "1本終われば空く")
+}
+
+// 学校枠は StartSession で取り、FinishSession で解放される (SOCAIAGENT-823)。
+func TestStartSession_OrgCapacityReleasedOnFinish(t *testing.T) {
+	t.Parallel()
+
+	repo := newSessionRepoStub(
+		&models.InterviewSession{ID: 1, UserID: 1, OrganizationID: 5, Status: "ready"},
+		&models.InterviewSession{ID: 2, UserID: 2, OrganizationID: 5, Status: "ready"},
+		&models.InterviewSession{ID: 3, UserID: 3, OrganizationID: 6, Status: "ready"},
+	)
+	svc := newTestInterviewService(repo)
+	gate := NewCapacityGate(nil, 10, time.Hour)
+	gate.SetOrgLimit(1)
+	svc.SetCapacityGate(gate)
+
+	_, err := svc.StartSession(1, 1)
+	assert.NoError(t, err)
+	_, err = svc.StartSession(2, 2)
+	assert.ErrorIs(t, err, ErrOrgCapacityFull, "同校2本目は拒否")
+	assert.Equal(t, "ready", repo.sessions[2].Status)
+	_, err = svc.StartSession(3, 3)
+	assert.NoError(t, err, "他校は通る")
+
+	_, err = svc.FinishSession(1, 1)
+	assert.NoError(t, err)
+	_, err = svc.StartSession(2, 2)
+	assert.NoError(t, err, "終了で学校枠が空く")
 }
