@@ -359,7 +359,7 @@ func TestEnrichGapsWithAI_KeepsGBizWhenSearchFails(t *testing.T) {
 		Source:     "gbizinfo",
 		ModelUsed:  "gbizinfo",
 	}
-	got, err := f.enrichGapsWithAI(context.Background(), "テスト株式会社", "", base)
+	got, err := f.enrichGapsWithAI(context.Background(), 1, "テスト株式会社", "", base)
 	if err != nil {
 		t.Fatalf("gBiz result must not be discarded: %v", err)
 	}

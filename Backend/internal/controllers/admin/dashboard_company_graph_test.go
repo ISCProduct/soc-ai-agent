@@ -12,6 +12,7 @@ import (
 	"Backend/internal/repositories"
 	"Backend/internal/services/organization"
 	"Backend/internal/services/school"
+	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -22,6 +23,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 )
 
 // ========== AdminDashboardController ==========
@@ -293,6 +295,57 @@ func TestAdminDashboardController_ExportCSV_Success(t *testing.T) {
 	assert.Equal(t, "text/csv; charset=utf-8", rec.Header().Get("Content-Type"))
 	assert.Contains(t, rec.Body.String(), "田中 太郎")
 }
+
+// TestAdminDashboardController_ExportCSV_Dates_AreJST は、CSV の登録日・最終練習日を
+// 日本時間で出すことを見る（SOCAIAGENT-779）。コンテナの TZ は UTC なので、以前は日本時間の
+// 0:00〜8:59 の登録が前日になり、最終練習日も9時間手前になっていた。
+// 入力の場所（タイムゾーン）を明示して渡すので、テストを動かすマシンの TZ には依らない。
+func TestAdminDashboardController_ExportCSV_Dates_AreJST(t *testing.T) {
+	jst := time.FixedZone("JST", 9*60*60)
+	pst := time.FixedZone("PST", -8*60*60)
+	utc1600 := time.Date(2026, 11, 30, 16, 0, 0, 0, time.UTC) // 日本時間 12/1 1:00
+	tests := []struct {
+		name        string
+		createdAt   time.Time
+		lastSession *time.Time
+		wantCreated string
+		wantLast    string
+	}{
+		{name: "UTC 16:00 は日本時間で翌日", createdAt: utc1600, lastSession: &utc1600, wantCreated: "2026-12-01", wantLast: "2026-12-01 01:00"},
+		{name: "境界の直前（日本時間 23:59）", createdAt: time.Date(2026, 11, 30, 14, 59, 0, 0, time.UTC), wantCreated: "2026-11-30", wantLast: ""},
+		{name: "境界（日本時間 0:00）", createdAt: time.Date(2026, 11, 30, 15, 0, 0, 0, time.UTC), wantCreated: "2026-12-01", wantLast: ""},
+		{name: "日本時間の値でも同じ", createdAt: utc1600.In(jst), lastSession: ptrTimeOf(utc1600.In(jst)), wantCreated: "2026-12-01", wantLast: "2026-12-01 01:00"},
+		{name: "別の場所の値でも同じ", createdAt: utc1600.In(pst), lastSession: ptrTimeOf(utc1600.In(pst)), wantCreated: "2026-12-01", wantLast: "2026-12-01 01:00"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := testsupport.WithSchoolFilter(httptest.NewRequest(http.MethodGet, "/api/admin/dashboard/export/csv", nil), nil)
+			rec := httptest.NewRecorder()
+			userRepo := &mocks.UserRepositoryMock{}
+			sessRepo := &mocks.DashboardSessionRepoMock{}
+			repRepo := &mocks.DashboardReportRepoMock{}
+			userRepo.On("ListUsersPaged", 10000, 0, "", mock.Anything).
+				Return([]models.User{{ID: 1, Name: "田中 太郎", CreatedAt: tt.createdAt}}, int64(1), nil)
+			sessRepo.On("GetUserStatsBatch", []uint{1}).Return(map[uint]repositories.UserSessionStat{
+				1: {UserID: 1, SessionCount: 3, LastSessionAt: tt.lastSession},
+			}, nil)
+			sessRepo.On("ListFinishedSessionIDsByUsers", []uint{1}).Return(map[uint][]uint{}, nil)
+			repRepo.On("FindBySessionIDs", []uint(nil)).Return([]models.InterviewReport{}, nil)
+
+			testsupport.AssertStatus(t, newAdminDashboardController(userRepo, sessRepo, repRepo).ExportCSV, testsupport.NewCtx(req, rec), http.StatusOK)
+
+			rows, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(rec.Body.String(), "\xef\xbb\xbf"))).ReadAll()
+			require.NoError(t, err)
+			require.Len(t, rows, 2)
+			assert.Equal(t, "登録日", rows[0][4])
+			assert.Equal(t, "最終練習日", rows[0][6])
+			assert.Equal(t, tt.wantCreated, rows[1][4], "登録日")
+			assert.Equal(t, tt.wantLast, rows[1][6], "最終練習日")
+		})
+	}
+}
+
+func ptrTimeOf(t time.Time) *time.Time { return &t }
 
 // ========== AdminCompanyGraphController ==========
 

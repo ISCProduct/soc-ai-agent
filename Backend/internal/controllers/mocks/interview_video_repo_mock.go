@@ -36,3 +36,11 @@ func (m *InterviewVideoRepositoryMock) FindByID(ctx context.Context, id uint) (*
 	}
 	return nil, args.Error(1)
 }
+
+func (m *InterviewVideoRepositoryMock) ListStaleUploading(ctx context.Context, before time.Time, limit int) ([]models.InterviewVideo, error) {
+	args := m.Called(ctx, before, limit)
+	if v := args.Get(0); v != nil {
+		return v.([]models.InterviewVideo), args.Error(1)
+	}
+	return nil, args.Error(1)
+}

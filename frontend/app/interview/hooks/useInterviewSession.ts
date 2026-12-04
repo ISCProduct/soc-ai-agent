@@ -322,7 +322,6 @@ export function useInterviewSession({
       setVideoUploadProgress(0)
       interviewApi.uploadVideo(
         currentSession.id,
-        currentUser.user_id,
         videoBlob,
         (percent) => { if (!isStale()) setVideoUploadProgress(percent) },
       )

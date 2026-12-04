@@ -5,6 +5,11 @@ const isDev = process.env.NODE_ENV === 'development'
 // クライアントから直接叩くバックエンドのオリジン(headers()はリクエスト時に実行されるため
 // ビルド時焼き込み不要、コンテナのランタイム環境変数をそのまま読める)
 const backendOrigin = process.env.NEXT_PUBLIC_BACKEND_URL || process.env.BACKEND_URL || ''
+// 面接録画をブラウザから直接 PUT する S3 バケットのオリジン（SOCAIAGENT-830）。
+// `https://<bucket>.s3.ap-northeast-1.amazonaws.com` を1つだけ許可する。
+// S3 全体（*.s3.…amazonaws.com）を許可すると、どのバケットへも送れてしまうため。未設定なら足さない。
+const videoUploadOrigin = process.env.NEXT_PUBLIC_VIDEO_UPLOAD_ORIGIN || ''
+const videoUploadSrc = videoUploadOrigin ? ` ${videoUploadOrigin}` : ''
 
 /**
  * Content-Security-Policy を組み立てる。
@@ -31,8 +36,8 @@ function cspValue({ wasm }: { wasm: boolean }): string {
     "media-src 'self' blob:",
     // 開発モードの HMR の WebSocket 接続を許可
     isDev
-      ? "connect-src 'self' blob: http://localhost:* https://*.sentry.io ws://localhost:* wss://localhost:*"
-      : `connect-src 'self' blob: https://*.sentry.io${backendOrigin ? ` ${backendOrigin}` : ''}`,
+      ? `connect-src 'self' blob: http://localhost:* https://*.sentry.io ws://localhost:* wss://localhost:*${videoUploadSrc}`
+      : `connect-src 'self' blob: https://*.sentry.io${backendOrigin ? ` ${backendOrigin}` : ''}${videoUploadSrc}`,
     "frame-ancestors 'none'",
     // <base> の差し替え・外部へのフォーム送信・プラグイン埋め込みを止める（いずれも使っていない）
     "base-uri 'self'",
