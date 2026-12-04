@@ -35,9 +35,8 @@ for (const contentHeight of [900, 2000]) {
   })
 }
 
-async function mockDiagram(page: Page) {
+async function mockDiagram(page: Page, map = sampleMap()) {
   await setupAuth(page, TEST_USER)
-  const map = sampleMap()
   await page.route('**/api/**', (route) => route.fulfill({ json: {} }))
   await page.route('**/api/notifications/unread-count', (route) => route.fulfill({ json: { count: 0 } }))
   await page.route('**/api/notifications?*', (route) => route.fulfill({ json: { notifications: [], unread_count: 0 } }))
@@ -49,7 +48,7 @@ async function mockDiagram(page: Page) {
   })
 }
 
-test('PC: keyboard selection, close focus, expansion and a textual relationship view', async ({ page }) => {
+test('PC: keyboard selection, close focus, expansion and a textual relationship view', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await mockDiagram(page)
   await page.goto('/correlation-diagram?company_id=1')
@@ -57,6 +56,24 @@ test('PC: keyboard selection, close focus, expansion and a textual relationship 
   await expect(menu.getByRole('link', { name: 'ホーム', exact: true })).toBeVisible()
   await expect(menu.getByRole('link', { name: '企業相関図', exact: true })).toHaveAttribute('aria-current', 'page')
   await expect(menu.getByRole('link', { name: 'お気に入り', exact: true })).toBeVisible()
+  const help = page.getByText('相関図の見方', { exact: true })
+  const capitalHelp = page.getByText(/A社 → B社/)
+  const businessHelp = page.getByText(/線でつながった会社同士/)
+  const helpTriangleRotation = () => help.evaluate((summary) => getComputedStyle(summary, '::before').rotate)
+  await expect(help).toHaveCount(1)
+  await expect(capitalHelp).not.toBeVisible()
+  await help.focus()
+  await page.keyboard.press('Enter')
+  await expect(capitalHelp).toBeVisible()
+  await page.getByRole('tab', { name: '取引・協力関係' }).click()
+  await expect(businessHelp).toBeVisible()
+  expect(await helpTriangleRotation()).toBe('-90deg')
+  await expect(businessHelp).toContainText('この図では、どちらの会社が商品やサービスを提供したかは分かりません。')
+  await expect(capitalHelp).toHaveCount(0)
+  await page.getByRole('tab', { name: '親会社・子会社' }).click()
+  await help.click()
+  await expect(capitalHelp).not.toBeVisible()
+  expect(await helpTriangleRotation()).toBe('none')
   const card = page.getByRole('button', { name: 'あおばクラウドの情報を見る' })
   await expect(card).toBeVisible()
   await page.screenshot({ path: 'test-results/correlation-pc-initial.png' })
@@ -64,6 +81,32 @@ test('PC: keyboard selection, close focus, expansion and a textual relationship 
   await page.keyboard.press('Enter')
   const detail = page.getByRole('complementary', { name: 'あおばクラウド' })
   await expect(detail).toBeVisible()
+  const relationshipsHeading = detail.getByRole('heading', { name: '会社同士のつながり' })
+  const relationshipLabel = detail.getByText('親会社', { exact: true }).first()
+  const relationshipName = relationshipLabel.locator('..').getByText('青葉テクノロジー', { exact: true })
+  const relationshipNote = detail.getByText('事業上の役割や協力内容はまだ登録されていません。', { exact: true }).first()
+  const headingLeft = (await relationshipsHeading.boundingBox())!.x
+  const labelBox = (await relationshipLabel.boundingBox())!
+  const nameBox = (await relationshipName.boundingBox())!
+  expect(labelBox.x).toBeCloseTo(headingLeft)
+  expect(labelBox.y).toBeCloseTo(nameBox.y)
+  expect(labelBox.height).toBeCloseTo(nameBox.height)
+  expect((await relationshipNote.boundingBox())!.x).toBeCloseTo(headingLeft)
+  await expect(detail.locator('summary')).toHaveCount(0)
+  await expect(help).toHaveCount(1)
+  const graph = page.getByRole('tabpanel')
+  await help.scrollIntoViewIfNeeded()
+  const layoutTop = async () => Promise.all([graph, detail].map(async (element) => (await element.boundingBox())!.y))
+  const beforeHelp = await layoutTop()
+  await help.click()
+  await expect(capitalHelp).toBeVisible()
+  const helpBox = (await help.boundingBox())!
+  const explanationBox = (await capitalHelp.boundingBox())!
+  expect(explanationBox.y + explanationBox.height).toBeLessThanOrEqual(helpBox.y)
+  expect(await layoutTop()).toEqual(beforeHelp)
+  await help.click()
+  await expect(capitalHelp).not.toBeVisible()
+  expect(await layoutTop()).toEqual(beforeHelp)
   await expect(detail.getByRole('heading', { name: 'あおばクラウド', level: 2 })).toBeInViewport()
   await expect(detail.getByRole('link', { name: '企業詳細を見る' })).toHaveAttribute('href', '/company/4')
   expect((await detail.boundingBox())!.width).toBeGreaterThanOrEqual(360)
@@ -74,6 +117,24 @@ test('PC: keyboard selection, close focus, expansion and a textual relationship 
   const body = detail.getByRole('region', { name: '企業情報の本文' })
   expect(await body.evaluate((el) => el.scrollHeight <= el.clientHeight + 1)).toBe(true)
   expect(await body.evaluate((el) => getComputedStyle(el).overflowY)).toBe('visible')
+  const toggle = detail.getByRole('button', { name: /起点の企業と比較する|比較を閉じる/ })
+  const comparison = detail.getByRole('region', { name: '事業内容の比較' })
+  await expect(toggle).toHaveText('起点の企業と比較する')
+  await toggle.focus()
+  await page.keyboard.press('Enter')
+  await expect(toggle).toHaveText('比較を閉じる')
+  const comparisonContent = comparison.getByRole('heading', { name: '青葉テクノロジー' })
+  await expect(comparisonContent).toBeVisible()
+  expect(await comparison.evaluate((el) =>
+    getComputedStyle(el).transitionDuration.split(',').some((duration) => parseFloat(duration) > 0),
+  )).toBe(true)
+  await comparisonContent.scrollIntoViewIfNeeded()
+  await page.screenshot({ path: testInfo.outputPath('comparison-open.png'), animations: 'disabled' })
+  await page.keyboard.press('Enter')
+  await expect(toggle).toHaveText('起点の企業と比較する')
+  await expect(toggle).toBeFocused()
+  await expect(comparison).toHaveCount(0)
+  await expect(detail).toBeVisible()
   await detail.getByRole('link', { name: '企業詳細を見る' }).scrollIntoViewIfNeeded()
   expect(await page.getByRole('main').evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
   expect(await detail.evaluate((el) => el.scrollTop)).toBe(0)
@@ -101,14 +162,14 @@ test('PC: keyboard selection, close focus, expansion and a textual relationship 
 
 test('PC: graph scroll is independent while details use page scrolling', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  await mockDiagram(page)
   const map = sampleMap()
   const children = Array.from({ length: 40 }, (_, i) => company(i + 100, `関連企業${i + 1}`))
+  children[39].main_business = '業務システムの設計と運用を担当しています。顧客の課題整理から導入後の改善まで、複数の部署が連携して支援します。\n'.repeat(4)
   map.nodes = [map.nodes[0], ...children]
   map.capital_edges = children.map(node => subsidiary(1, node.id))
   map.business_edges = []
   map.meta = { ...map.meta, direct_parent_ids: [], direct_child_ids: children.map(node => node.id), direct_child_total: 40, initial_child_ids: children.slice(0, 4).map(node => node.id), remaining_child_count: 36 }
-  await page.route('**/api/companies/1/correlation-map', route => route.fulfill({ json: map }))
+  await mockDiagram(page, map)
   await page.goto('/correlation-diagram?company_id=1')
   await page.addStyleTag({ content: 'nextjs-portal{display:none!important}' })
   await page.getByRole('button', { name: '残り36社を見る' }).click()
@@ -135,9 +196,12 @@ test('PC: graph scroll is independent while details use page scrolling', async (
   const readingPosition = await main.evaluate((el) => el.scrollTop)
   expect(readingPosition).toBeGreaterThan(before)
   await expect(lower).toBeInViewport()
-  await details.locator('summary').click()
+  await details.getByRole('button', { name: '起点の企業と比較する' }).click()
+  const comparison = details.getByRole('region', { name: '事業内容の比較' })
+  await expect(comparison.getByRole('heading', { name: selectedName! })).toBeVisible()
   await expect.poll(bottomGap).toBeLessThan(1)
-  await details.locator('summary').click()
+  await details.getByRole('button', { name: '比較を閉じる' }).click()
+  await expect(details.locator('[aria-label="事業内容の比較"]')).toHaveCSS('height', '0px')
   await expect.poll(bottomGap).toBeLessThan(1)
   await page.screenshot({ path: 'test-results/correlation-independent-scroll.png' })
   await page.getByRole('button', { name: '拡大表示', exact: true }).scrollIntoViewIfNeeded()
@@ -160,6 +224,17 @@ test('mobile: outside trunk, nested expansion, drawer details and menu', async (
   await mockDiagram(page)
   await page.goto('/correlation-diagram?company_id=1')
   await expect(page.getByRole('button', { name: 'メニュー', exact: true })).toBeVisible()
+  const help = page.getByText('相関図の見方', { exact: true })
+  await expect(help).toBeVisible()
+  const helpBox = (await help.boundingBox())!
+  expect(helpBox.height).toBeGreaterThanOrEqual(44)
+  await help.click()
+  const explanation = page.getByText(/A社 → B社/)
+  await expect(explanation).toBeVisible()
+  expect((await explanation.boundingBox())!.y).toBeGreaterThanOrEqual(helpBox.y + helpBox.height)
+  expect(await help.evaluate((summary) => getComputedStyle(summary, '::before').rotate)).toBe('90deg')
+  await help.click()
+  await expect(explanation).not.toBeVisible()
   const bell = page.getByRole('button', { name: '通知', exact: true })
   await expect(bell).toHaveCount(1)
   const menuBox = (await page.getByRole('button', { name: 'メニュー', exact: true }).boundingBox())!
@@ -187,6 +262,13 @@ test('mobile: outside trunk, nested expansion, drawer details and menu', async (
   await expect.poll(async () => (await sheet.boundingBox())?.y ?? 844).toBeLessThan(85)
   const detailBody = sheet.getByRole('region', { name: '企業情報の本文' })
   expect((await detailBody.boundingBox())!.height).toBeGreaterThan(500)
+  await sheet.getByRole('button', { name: '起点の企業と比較する' }).click()
+  const comparison = sheet.getByRole('region', { name: '事業内容の比較' })
+  await expect(comparison.getByRole('heading', { name: '東日本クラウド', exact: true })).toBeVisible()
+  await expect(comparison).toHaveCSS('transition-duration', '0s')
+  await sheet.getByRole('button', { name: '比較を閉じる' }).click()
+  await expect(comparison).toHaveCount(0)
+  await expect(sheet).toBeVisible()
   await detailBody.evaluate((el) => { el.scrollTop = el.scrollHeight })
   await expect(sheet.getByRole('button', { name: '閉じる', exact: true })).toBeInViewport()
   const detailLink = sheet.getByRole('link', { name: '企業詳細を見る' })
@@ -225,15 +307,26 @@ test('29 companies stay readable and a company can be selected from the entry sc
   map.capital_edges = [subsidiary(2, 1), subsidiary(28, 1), subsidiary(29, 1), ...map.nodes.slice(2, -2).map((node) => subsidiary(1, node.id))]
   map.business_edges = []
   await page.route('**/api/companies/1/correlation-map', (route) => route.fulfill({ json: map }))
-  await page.route('**/api/companies/relations', (route) => route.fulfill({ json: [{ id: 1, parent_id: 1, child_id: 3, parent: map.nodes[0], child: map.nodes[2], relation_type: 'capital_subsidiary', description: '' }] }))
+  await page.route('**/api/companies/relations', (route) => route.fulfill({ json: map.nodes.slice(1).map((node) => ({
+    id: node.id, parent_id: 1, child_id: node.id, parent: map.nodes[0], child: node, relation_type: 'capital_subsidiary', description: '',
+  })) }))
   await page.route('**/api/companies/market-info', (route) => route.fulfill({ json: [] }))
   await page.goto('/correlation-diagram')
   await expect(page.getByRole('navigation', { name: 'メニュー' })).toBeVisible()
-  await expect(page.getByRole('heading', { name: '気になる企業から探す' })).toBeVisible()
-  await page.getByRole('textbox', { name: '企業名で検索' }).fill('青葉テクノロジー')
+  const picker = page.getByRole('region', { name: '気になる企業から探す' })
+  const main = page.getByRole('main')
+  await expect(picker.getByText('29社', { exact: true })).toBeVisible()
+  await picker.getByText('子会社28社', { exact: true }).click()
+  await expect(main).toHaveCSS('scrollbar-width', 'none')
+  await expect(picker).toHaveCSS('overflow-y', 'visible')
+  const pickerBox = (await picker.boundingBox())!
+  await page.mouse.move(pickerBox.x - 24, pickerBox.y + 200)
+  await page.mouse.wheel(0, 480)
+  await expect.poll(() => main.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
   await page.getByRole('button', { name: /青葉テクノロジー/ }).click()
   const panel = page.getByRole('tabpanel')
   await expect(panel.getByRole('button', { name: /情報を見る/ })).toHaveCount(8)
+  await expect.poll(() => main.evaluate((element) => element.scrollTop)).toBe(0)
   const first = panel.getByRole('button', { name: '関連企業1の情報を見る' })
   const font = await first.evaluate((element) => getComputedStyle(element).fontSize)
   await page.getByRole('button', { name: '残り21社を見る' }).click()
@@ -259,6 +352,64 @@ test('29 companies stay readable and a company can be selected from the entry sc
   await expect(page.getByRole('tab', { name: '親会社・子会社' })).toBeVisible()
 })
 
+test('picker groups direct subsidiaries and searches by name or reading', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1920, height: 900 })
+  await mockDiagram(page)
+  const map = sampleMap()
+  const [parent, otherParent, child, sibling, sharedChild] = map.nodes
+  const affiliate = map.nodes[7]
+  const relations = [
+    { parent: { ...parent, name_reading: 'アオバテクノロジー' }, child: { ...child, name_reading: '' } },
+    { parent, child: sibling },
+    { parent, child: sharedChild },
+    { parent: otherParent, child: sharedChild },
+    { parent, child: affiliate, relation_type: 'capital_affiliate' },
+  ].map((row, index) => ({ id: index + 1, relation_type: 'capital_subsidiary', description: '', ...row }))
+  await page.route('**/api/companies/relations', (route) => route.fulfill({ json: relations }))
+  await page.route(`**/api/companies/${child.id}/correlation-map`, (route) =>
+    route.fulfill({ json: { ...map, focus_company_id: child.id } }))
+  await page.goto('/correlation-diagram')
+  const picker = page.getByRole('region', { name: '気になる企業から探す' })
+  const companies = picker.getByRole('list').first()
+  await expect(companies).toHaveCSS('grid-template-columns', /^\S+px \S+px$/)
+  await expect(companies).toHaveCSS('column-gap', '20px')
+  const heading = page.getByRole('heading', { name: '企業相関図', level: 1 })
+  expect((await heading.boundingBox())!.x).toBeCloseTo((await picker.boundingBox())!.x)
+  await page.screenshot({ path: testInfo.outputPath('picker-desktop.png') })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(companies).toHaveCSS('grid-template-columns', /^\S+px$/)
+  await expect(companies).toHaveCSS('row-gap', '16px')
+  await expect(picker.getByRole('status')).toHaveCSS('margin-bottom', '16px')
+  await expect(companies.getByRole('button').first()).toHaveCSS('padding-top', '18px')
+  await page.screenshot({ path: testInfo.outputPath('picker-mobile.png') })
+  const groupToggle = picker.getByText('子会社2社', { exact: true })
+  const childRow = picker.getByRole('button', { name: new RegExp(child.name) })
+  await expect(groupToggle).toBeVisible()
+  await expect(groupToggle).toHaveCSS('min-height', '48px')
+  await expect(childRow).toHaveCount(0)
+  await expect(picker.getByRole('button', { name: new RegExp(sharedChild.name) })).toBeVisible()
+  await expect(picker.getByRole('button', { name: new RegExp(affiliate.name) })).toBeVisible()
+  await groupToggle.click()
+  await expect(childRow).toBeVisible()
+  await expect(picker.getByRole('button', { name: new RegExp(sibling.name) })).toBeVisible()
+  await groupToggle.click()
+  const search = picker.getByRole('textbox', { name: '企業名で検索' })
+  await search.fill('あおばてく')
+  await expect(picker.getByRole('status')).toHaveText('1社')
+  await expect(picker.getByRole('button', { name: new RegExp(parent.name) })).toBeVisible()
+  await search.fill('あぷ')
+  await expect(childRow).toBeVisible()
+  await search.fill('ｱﾌﾟ')
+  await expect(childRow).toBeVisible()
+  await search.fill(child.name)
+  await expect(childRow).toContainText(`親会社：${parent.name}`)
+  await expect(groupToggle).toHaveCount(0)
+  await childRow.click()
+  await expect(page).toHaveURL(new RegExp(`company_id=${child.id}&diagram_type=capital`))
+  await expect(page.getByRole('button', { name: `${child.name}の情報を見る（起点）`, exact: true })).toBeVisible()
+  await expect(page.getByText(`${child.name}から探す`, { exact: true })).toHaveCount(0)
+})
+
 test('back goes from a directly opened diagram to the picker, then home without returning to the diagram', async ({ page }) => {
   await mockDiagram(page)
   await page.route('**/api/companies/relations', (route) => route.fulfill({ json: [] }))
@@ -271,6 +422,48 @@ test('back goes from a directly opened diagram to the picker, then home without 
   await expect(page.getByRole('heading', { name: '気になる企業から探す' })).toBeVisible()
   await page.getByRole('button', { name: '戻る', exact: true }).click()
   await expect(page).toHaveURL(/\/$/, { timeout: 30000 })
+})
+
+test('picker and both tabs match direct company IDs with ten business partners', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const focus = company(1, '起点工業株式会社')
+  const parent = company(2, '親会社')
+  const grandchild = company(3, '孫会社')
+  const partners = Array.from({ length: 10 }, (_, index) => company(index + 10, `取引先${index + 1}`))
+  const child = partners[0]
+  const capital = [subsidiary(parent.id, focus.id), subsidiary(focus.id, child.id), subsidiary(child.id, grandchild.id)]
+  const business = partners.map((partner, index) => ({
+    id: 1000 + index,
+    from_id: index % 2 ? partner.id : focus.id,
+    to_id: index % 2 ? focus.id : partner.id,
+    direction_known: false,
+    relation_type: 'business_partner',
+    relation_label: '取引・協力関係',
+    description: '',
+    description_known: false,
+  }))
+  business.push({ ...business[0], id: 2000, relation_type: 'business_subsidy', relation_label: '補助金' })
+  const nodes = [focus, parent, grandchild, ...partners]
+  await mockDiagram(page, { ...sampleMap(), nodes, capital_edges: capital, business_edges: business })
+  const companyById = new Map(nodes.map((node) => [node.id, node]))
+  const capitalRows = capital.map((edge) => ({ ...edge, parent: companyById.get(edge.parent_id), child: companyById.get(edge.child_id) }))
+  const businessRows = business.map((edge) => ({ ...edge, from: companyById.get(edge.from_id), to: companyById.get(edge.to_id) }))
+  await page.route('**/api/companies/relations', (route) => route.fulfill({ json: [...capitalRows, ...businessRows] }))
+  await page.goto('/correlation-diagram')
+  await page.getByRole('textbox', { name: '企業名で検索' }).fill(focus.name)
+  const row = page.getByRole('button', { name: new RegExp(focus.name) })
+  await expect(row).toContainText('つながりのある企業：11社')
+  await row.click()
+
+  const panel = page.getByRole('tabpanel')
+  const companyIds = () => panel.locator('[data-company-id]').evaluateAll((cards) =>
+    cards.map((card) => Number(card.getAttribute('data-company-id'))).sort((a, b) => a - b),
+  )
+  await expect.poll(companyIds).toEqual([focus.id, parent.id, child.id])
+  await page.getByRole('tab', { name: '取引・協力関係' }).click()
+  await expect(panel.locator('[data-company-id]')).toHaveCount(5)
+  await page.getByRole('button', { name: '残り6社を見る' }).click()
+  await expect.poll(companyIds).toEqual([focus.id, ...partners.map((partner) => partner.id)])
 })
 
 test('a company with only business relations opens its business graph', async ({ page }) => {
@@ -384,21 +577,45 @@ for (const width of [390, 1440]) {
   test(`unselected diagram uses page scrolling and restores it after closing details at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 })
     await page.emulateMedia({ reducedMotion: 'reduce' })
-    await mockDiagram(page)
+    const companyName = 'あおばクラウドデジタルソリューション開発株式会社'
+    const map = sampleMap()
+    map.nodes = map.nodes.map((node) => node.name === 'あおばクラウド' ? { ...node, name: companyName } : node)
+    await mockDiagram(page, map)
     await page.goto('/correlation-diagram?company_id=1')
     await page.addStyleTag({ content: 'nextjs-portal{display:none!important}' })
     // The mobile modal hides its background from the accessibility tree.
     const graph = page.getByRole('tabpanel', { includeHidden: true })
-    await expect(page.getByRole('button', { name: 'あおばクラウドの情報を見る' })).toBeAttached()
+    const companyCard = page.getByRole('button', { name: `${companyName}の情報を見る` })
+    await expect(companyCard).toBeAttached()
     expect(await graph.evaluate(el => getComputedStyle(el).overflowY)).toBe('visible')
     await graph.locator('[data-company-id]').last().scrollIntoViewIfNeeded()
     expect(await page.getByRole('main').evaluate(el => el.scrollTop)).toBeGreaterThan(0)
     expect(await graph.evaluate(el => el.scrollTop)).toBe(0)
-    await page.getByRole('button', { name: 'あおばクラウドの情報を見る' }).click()
-    const details = page.getByRole(width >= 1200 ? 'complementary' : 'dialog', { name: 'あおばクラウド' })
-    await expect(details.getByRole('heading', { name: 'あおばクラウド', level: 2 })).toBeInViewport()
+    await companyCard.click()
+    const details = page.getByRole(width >= 1200 ? 'complementary' : 'dialog', { name: companyName })
+    const heading = details.getByRole('heading', { name: companyName, level: 2 })
+    const close = details.getByRole('button', { name: '閉じる', exact: true })
+    await expect(heading).toBeInViewport()
+    await expect(close).toBeInViewport()
+    const detailLink = details.getByRole('link', { name: '企業詳細を見る' })
+    await expect(detailLink).toHaveCSS('background-color', 'rgb(0, 119, 173)')
+    await expect(detailLink).toHaveCSS('color', 'rgb(255, 255, 255)')
+    const relationships = details.getByRole('heading', { name: '会社同士のつながり' }).locator('..')
+    const originRow = relationships.getByRole('listitem').filter({ hasText: '青葉テクノロジー' })
+    const selectedRow = relationships.getByRole('listitem').filter({ hasText: companyName }).first()
+    await expect(originRow).toHaveCSS('background-color', 'rgb(255, 247, 222)')
+    await expect(selectedRow).toHaveCSS('background-color', 'rgb(230, 241, 248)')
+    await expect(selectedRow).toHaveCSS('border-inline-start-color', 'rgb(0, 119, 173)')
+    const titleBox = (await heading.boundingBox())!
+    const closeBox = (await close.boundingBox())!
+    expect(closeBox.height).toBeGreaterThanOrEqual(44)
+    if (width >= 1200) {
+      expect(closeBox.y + closeBox.height).toBeLessThanOrEqual(titleBox.y)
+    } else {
+      expect(titleBox.x + titleBox.width).toBeLessThan(closeBox.x)
+    }
     expect(await graph.evaluate(el => getComputedStyle(el).overflowY)).toBe('auto')
-    await details.getByRole('button', { name: '閉じる', exact: true }).click()
+    await close.click()
     expect(await graph.evaluate(el => getComputedStyle(el).overflowY)).toBe('visible')
     await graph.locator('[data-company-id]').last().scrollIntoViewIfNeeded()
     expect(await graph.evaluate(el => el.scrollTop)).toBe(0)

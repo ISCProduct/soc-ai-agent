@@ -4,9 +4,12 @@ import { FormEvent, useEffect, useId, useRef, useState } from 'react'
 import Link from 'next/link'
 import { Button, CircularProgress, Link as MuiLink, TextField } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
+import Close from '@mui/icons-material/Close'
+import ExpandMore from '@mui/icons-material/ExpandMore'
 import OpenInNew from '@mui/icons-material/OpenInNew'
 import { businessText, companyTags, fetchCorrelationCompare, marketLabel, safeSourceURL, type CorrelationCompare, type CorrelationMap, type CorrelationMode, type CorrelationNode } from '@/lib/company/correlation-map'
 import { askResearchChat, MAX_RESEARCH_QUESTION_LENGTH, ResearchChatError, type ResearchChatAnswer } from '@/lib/company/research-chat'
+import { UI } from '@/lib/design/tokens'
 import styles from './explorer.module.css'
 
 export function CompanyDetails({ node, map, mode, onClose, onFocus }: {
@@ -23,6 +26,7 @@ export function CompanyDetails({ node, map, mode, onClose, onFocus }: {
   const [askError, setAskError] = useState<string | null>(null)
   const [answer, setAnswer] = useState<ResearchChatAnswer | null>(null)
   const aiHeading = useRef<HTMLHeadingElement>(null)
+  const comparisonId = useId()
   const questionFieldId = useId()
   useEffect(() => {
     if (aiOpen) aiHeading.current?.focus()
@@ -47,6 +51,18 @@ export function CompanyDetails({ node, map, mode, onClose, onFocus }: {
   const capital = map.capital_edges.filter((edge) => edge.parent_id === node.id || edge.child_id === node.id)
   const business = map.business_edges.filter((edge) => edge.from_id === node.id || edge.to_id === node.id)
   const source = safeSourceURL(node.source_url)
+  const closeButton = <Button variant="text" className={styles.closeDetails} startIcon={<Close />} onClick={onClose}>閉じる</Button>
+
+  function relationshipParty(company: CorrelationNode | undefined, label?: string) {
+    const origin = company?.id === focus.id
+    const selected = company?.id === node.id
+    const className = [styles.relationshipCompany, origin && styles.relationshipOrigin, selected && styles.relationshipSelected].filter(Boolean).join(' ')
+    return <li className={className}>
+      {label && <span className={styles.relationshipRole}>{label}</span>}
+      <strong>{company?.name ?? '関連する企業'}</strong>
+      {(origin || selected) && <span className={styles.srOnly}>{origin && selected ? '（起点・選択中）' : origin ? '（起点）' : '（選択中）'}</span>}
+    </li>
+  }
 
   async function onAsk(event: FormEvent) {
     event.preventDefault()
@@ -68,13 +84,10 @@ export function CompanyDetails({ node, map, mode, onClose, onFocus }: {
   }
 
   if (aiOpen) return <div className={styles.details}>
-    <header className={`${styles.detailHeader} ${styles.aiHeader}`}>
-      <div>
-        <span className={styles.context}>{node.name}について</span>
-        <h2 id="company-details-title" ref={aiHeading} tabIndex={-1}>企業研究AI</h2>
-      </div>
-      {/* 閉じるは詳細パネル自体を閉じ、カードへフォーカスを戻す（既存E2E・操作感） */}
-      <Button variant="outlined" onClick={onClose}>閉じる</Button>
+    <header className={styles.detailHeader}>
+      <span className={styles.context}>{node.name}について</span>
+      <h2 className={styles.aiHeading} id="company-details-title" ref={aiHeading} tabIndex={-1}>企業研究AI</h2>
+      {closeButton}
     </header>
     <div className={styles.detailBody}>
       <p className={styles.aiNotice}>登録情報と有価証券報告書などの材料だけで答えます。Web検索はしません。回答は参考情報です。</p>
@@ -121,8 +134,9 @@ export function CompanyDetails({ node, map, mode, onClose, onFocus }: {
 
   return <div className={styles.details}>
     <header className={styles.detailHeader}>
-      <div><span className={styles.context}>選択中</span><h2 id="company-details-title">{node.name}</h2></div>
-      <Button variant="outlined" onClick={onClose}>閉じる</Button>
+      <span className={styles.context}>選択中</span>
+      <h2 id="company-details-title">{node.name}</h2>
+      {closeButton}
     </header>
     <div className={styles.detailBody} role="region" aria-label="企業情報の本文" tabIndex={0}>
       <p className={styles.badges}>{companyTags(node).map((tag) => <span className={styles.tag} key={tag}>{tag}</span>)}<span className={styles.market}>{marketLabel(node)}</span></p>
@@ -133,31 +147,60 @@ export function CompanyDetails({ node, map, mode, onClose, onFocus }: {
           const parent = map.nodes.find((company) => company.id === edge.parent_id)
           const child = map.nodes.find((company) => company.id === edge.child_id)
           if (!parent || !child) return null
+          const subsidiary = edge.relation_type === 'capital_subsidiary'
           return <div className={styles.relationship} key={edge.id}>
-            <p>{edge.relation_type === 'capital_subsidiary' ? `${child.name}は、${parent.name}の子会社として登録されています。` : `${parent.name}と${child.name}には資本関係が登録されています。`}</p>
+            {!subsidiary && <div className={styles.relationshipKind}>資本関係</div>}
+            <ul className={styles.relationshipCompanies} role="list">
+              {relationshipParty(parent, subsidiary ? '親会社' : undefined)}
+              {relationshipParty(child, subsidiary ? '子会社' : undefined)}
+            </ul>
             <p>{edge.description_known && edge.description.trim() ? edge.description : '事業上の役割や協力内容はまだ登録されていません。'}</p>
           </div>
         }) : (!showAllRelations ? business.slice(0, 2) : business).map((edge) => {
           const other = map.nodes.find((company) => company.id === (edge.from_id === node.id ? edge.to_id : edge.from_id))
-          return <div className={styles.relationship} key={edge.id}><p>{other?.name ?? '関連する企業'}との{edge.relation_label || '取引・協力関係'}</p>
+          return <div className={styles.relationship} key={edge.id}>
+            <div className={styles.relationshipKind}>{edge.relation_label || '取引・協力関係'}</div>
+            <ul className={styles.relationshipCompanies} role="list">
+              {relationshipParty(node)}
+              {relationshipParty(other)}
+            </ul>
             <p>{edge.description_known && edge.description.trim() ? edge.description : '取引・協力内容はまだ登録されていません。'}</p>
           </div>
         })}
         {(mode === 'capital' ? capital.length : business.length) > 2 && <Button fullWidth aria-expanded={showAllRelations} onClick={() => setShowAllRelations((value) => !value)}>{showAllRelations ? 'つながりを折りたたむ' : "残りのつながりを見る（" + ((mode === 'capital' ? capital.length : business.length) - 2) + '件）'}</Button>}
       </section>
-      {node.id !== focus.id && <section>{<Button fullWidth aria-expanded={showComparison} onClick={() => setShowComparison((value) => !value)}>起点の企業と比較する</Button>}
-        {showComparison && <div>
-        {error ? <Alert severity="info" role="alert" action={<Button onClick={() => setRetry((value) => value + 1)}>再試行</Button>}>比較情報を取得できませんでした。</Alert> : comparison ? <>
-          {[comparison.focus, comparison.selected].map((company) => <div className={styles.comparison} key={company.id}><h4>{company.name}</h4><p>{businessText(company)}</p></div>)}
-        </> : <p role="status"><CircularProgress size={20} aria-hidden /> 比較情報を読み込み中…</p>}
-        </div>}
+      {node.id !== focus.id && <section className={styles.comparisonSection}>
+        <Button
+          variant="outlined"
+          fullWidth
+          className={styles.comparisonToggle}
+          aria-expanded={showComparison}
+          aria-controls={comparisonId}
+          endIcon={<ExpandMore className={styles.comparisonChevron} aria-hidden />}
+          onClick={() => setShowComparison((value) => !value)}
+        >
+          {showComparison ? '比較を閉じる' : '起点の企業と比較する'}
+        </Button>
+        <div
+          id={comparisonId}
+          role="region"
+          aria-label="事業内容の比較"
+          aria-hidden={!showComparison}
+          inert={!showComparison}
+          className={styles.comparisonDisclosure}
+        >
+          <div className={styles.comparisonOverflow}>
+            <div className={styles.comparisonContent}>
+              {error ? <Alert severity="error" role="alert" action={<Button onClick={() => setRetry((value) => value + 1)}>再試行</Button>}>
+                比較情報を取得できませんでした。
+              </Alert> : comparison ? [comparison.focus, comparison.selected].map((company) => <div className={styles.comparison} key={company.id}>
+                <h4>{company.name}</h4>
+                <p>{businessText(company)}</p>
+              </div>) : <p role="status" className={styles.comparisonLoading}><CircularProgress size={20} aria-hidden />比較情報を読み込み中…</p>}
+            </div>
+          </div>
+        </div>
       </section>}
-      <details className={styles.hint}><summary>関係を読み解くヒント</summary>
-        {mode === 'capital' ? <><p>子会社は、親会社が経営を支配する関係にある会社です。事業内容や仕事、働く条件は会社ごとに異なります。</p>
-          <p>出資比率は、その会社への出資の割合を表します。割合だけでは、事業での役割や働き方までは分かりません。</p>
-          <p className={styles.context}>親子の向きは登録情報にもとづく表示です。実際の関係は企業の公式情報でも確認してください。</p>
-        </> : <p>取引・協力関係は、会社同士が仕事や事業でつながっていることを表します。親会社・子会社とは異なる関係です。</p>}
-      </details>
       {source && <MuiLink href={source} target="_blank" rel="noopener noreferrer" className={styles.source}>情報の出典を開く <OpenInNew fontSize="small" /><span className={styles.srOnly}>（新しいタブ）</span></MuiLink>}
       {node.id !== focus.id && <Button variant="outlined" fullWidth onClick={() => onFocus(node.id)}>この企業からつながりを探す</Button>}
     </div>
@@ -165,7 +208,7 @@ export function CompanyDetails({ node, map, mode, onClose, onFocus }: {
       <Button variant="outlined" fullWidth onClick={() => setAiOpen(true)} className={styles.aiButton}>
         AIに質問する
       </Button>
-      <Button component={Link} href={`/company/${node.id}`} variant="contained" fullWidth>企業詳細を見る</Button>
+      <Button component={Link} href={`/company/${node.id}`} variant="contained" fullWidth sx={{ bgcolor: UI.mark, color: '#fff' }}>企業詳細を見る</Button>
     </footer>
   </div>
 }
