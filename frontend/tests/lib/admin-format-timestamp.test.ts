@@ -16,6 +16,7 @@ describe('formatAdminTimestamp', () => {
 
   it('空は - を出し、解釈できない文字列はそのまま出す', () => {
     expect(formatAdminTimestamp('')).toBe('-')
+    expect(formatAdminTimestamp('   ')).toBe('-')
     expect(formatAdminTimestamp(null)).toBe('-')
     expect(formatAdminTimestamp(undefined)).toBe('-')
     expect(formatAdminTimestamp('foo')).toBe('foo')
