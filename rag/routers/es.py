@@ -7,7 +7,8 @@ from typing import Dict, List, Optional
 
 from fastapi import APIRouter
 
-from models import ESReviewRequest, ESReviewResponse
+from models import ESReviewModelUsage, ESReviewRequest, ESReviewResponse, ESReviewUsage
+from services import usage_meter
 from services.sanitize import _sanitize_company_name_for_query
 from vector_store import build_cache_key
 
@@ -41,7 +42,8 @@ def _es_web_search(m, company_name: str, views: List[str]) -> Dict[str, Optional
         return {views[0]: m._run_async(m._run_web_search_pipeline, company_name, job)}
     with ThreadPoolExecutor(max_workers=len(views)) as pool:
         futures = {
-            v: pool.submit(m._run_async, m._run_web_search_pipeline, company_name, _ES_VIEWS[v][0])
+            # 使用量を集める文脈を引き継ぐ（SOCAIAGENT-555）
+            v: pool.submit(usage_meter.bind(m._run_async, m._run_web_search_pipeline, company_name, _ES_VIEWS[v][0]))
             for v in views
         }
         return {v: f.result() for v, f in futures.items()}
@@ -49,6 +51,40 @@ def _es_web_search(m, company_name: str, views: List[str]) -> Dict[str, Optional
 
 @router.post("/es/review", response_model=ESReviewResponse)
 def es_review(request: ESReviewRequest) -> ESReviewResponse:
+    # 企業情報の Web Search・要約の使用量も、添削の使用量（usage）に足して返す（SOCAIAGENT-555）
+    with usage_meter.metering() as meter:
+        response = _es_review(request)
+    return _with_research_usage(response, meter)
+
+
+def _with_research_usage(response: ESReviewResponse, meter: usage_meter.UsageMeter) -> ESReviewResponse:
+    """添削の usage に、企業情報の取得で使った分のモデルごとの内訳と合計を足す。"""
+    extra = usage_meter.usage_payload(meter)
+    if not extra:
+        return response
+    if response.usage is None:
+        response.usage = ESReviewUsage(**extra)
+        return response
+    response.usage.prompt_tokens += extra["prompt_tokens"]
+    response.usage.completion_tokens += extra["completion_tokens"]
+    response.usage.calls += extra["calls"]
+    response.usage.web_search_calls += extra["web_search_calls"]
+    # 同じモデルは1行にまとめる（添削と企業情報の取得が同じモデルだと、記録の行が重複するため）
+    by_model = {row.model: row for row in response.usage.by_model}
+    for row in extra["by_model"]:
+        if row["model"] in by_model:
+            merged = by_model[row["model"]]
+            merged.prompt_tokens += row["prompt_tokens"]
+            merged.completion_tokens += row["completion_tokens"]
+            merged.calls += row["calls"]
+            merged.web_search_calls += row["web_search_calls"]
+        else:
+            by_model[row["model"]] = ESReviewModelUsage(**row)
+    response.usage.by_model = list(by_model.values())
+    return response
+
+
+def _es_review(request: ESReviewRequest) -> ESReviewResponse:
     import main as m
 
     context_docs: List[str] = []

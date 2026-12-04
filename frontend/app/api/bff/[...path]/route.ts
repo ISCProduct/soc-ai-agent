@@ -3,6 +3,7 @@ import { SERVER_BACKEND_URL } from '@/lib/auth/session-cookies'
 import { respondWithStudentSession } from '@/lib/auth/issue-session'
 import { rejectCrossSiteSessionPost } from '@/lib/auth/session-request'
 import { buildProxyNetworkErrorResponse, extractUserAuthHeaders } from '@/lib/api-proxy'
+import { measureTransfer } from '@/lib/transfer-timing'
 
 /**
  * 画面が Backend を直接呼んでいた学生向けAPIの中継 (SOCAIAGENT-683)。
@@ -19,6 +20,9 @@ const ALLOWED_PATHS = [
 ]
 
 const SESSION_ISSUING = /^auth\/(login|register|guest)$/
+
+// 応答音声を流す面接のターン。受け取りの遅さの切り分けのため、所要時間をログに残す (SOCAIAGENT-718)
+const INTERVIEW_TURN = /^interviews\/\d+\/(turn|start-turn)$/
 
 // 応答に載っていても画面へは渡さない項目（トークンは Cookie にだけ置く）
 const TOKEN_FIELDS = ['token', 'user_token', 'refresh_token']
@@ -62,6 +66,7 @@ async function proxy(request: NextRequest, path: string[]): Promise<NextResponse
   }
 
   let res: Response
+  const requestedAt = Date.now()
   try {
     res = await fetch(`${SERVER_BACKEND_URL}/api/${joined}${request.nextUrl.search}`, {
       method: request.method,
@@ -87,6 +92,14 @@ async function proxy(request: NextRequest, path: string[]): Promise<NextResponse
     return NextResponse.json(data, { status: res.status })
   }
   // 面接の multipart 応答（音声）を読み切らずに流す
+  if (INTERVIEW_TURN.test(joined) && res.body) {
+    const body = measureTransfer(res.body, {
+      waitedMs: Date.now() - requestedAt,
+      onDone: ({ bytes, waitedMs, streamMs }) =>
+        console.warn(`[interview_turn_transfer] path=${joined.replace(/\d+/, ':id')} bytes=${bytes} waited_ms=${waitedMs} stream_ms=${streamMs}`),
+    })
+    return new NextResponse(body, { status: res.status, headers: { 'Content-Type': resType } })
+  }
   return new NextResponse(res.body, { status: res.status, headers: { 'Content-Type': resType } })
 }
 

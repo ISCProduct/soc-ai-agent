@@ -5,6 +5,8 @@ package admin_test
 // 実行: cd Backend && go test ./internal/controllers/admin/... -run "AdminCosts" -v
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +18,7 @@ import (
 	"Backend/internal/controllers/testsupport"
 	"Backend/internal/services/costs"
 	ifaces "Backend/internal/services/interfaces"
+	interviewsvc "Backend/internal/services/interview"
 
 	"github.com/stretchr/testify/mock"
 )
@@ -164,4 +167,56 @@ func TestAdminCostsController_Monthly_Success_WithRealtime(t *testing.T) {
 	rec := httptest.NewRecorder()
 	testsupport.AssertStatus(t, newAdminCostsController(cost, realtime).Monthly, testsupport.NewCtx(req, rec), http.StatusOK)
 
+}
+
+type capacityStub struct{}
+
+func (capacityStub) Active(context.Context) (int64, error) { return 5, nil }
+func (capacityStub) Limit() int64                          { return 30 }
+func (capacityStub) OrgLimit() int64                       { return 10 }
+func (capacityStub) ActiveByOrg(context.Context, int) ([]interviewsvc.OrgActive, error) {
+	return []interviewsvc.OrgActive{{OrganizationID: 2, Active: 3}, {OrganizationID: 9, Active: 2}}, nil
+}
+
+type orgNamesStub struct{}
+
+func (orgNamesStub) NamesByIDs(context.Context, []uint) (map[uint]string, error) {
+	return map[uint]string{2: "テスト学園"}, nil
+}
+
+// interview_capacity に学校別の現在数（組織ID+組織名）と学校上限が入る (SOCAIAGENT-823)。
+func TestAdminCostsController_Summary_InterviewCapacityByOrg(t *testing.T) {
+	cost := &mocks.APICostServiceMock{}
+	cost.On("GetCurrentMonthTotal").Return(1.5, nil)
+	cost.On("GetModelBreakdown", mock.Anything).Return([]costs.ModelCostSummary{}, nil)
+	ctrl := newAdminCostsController(cost, nil)
+	ctrl.SetInterviewCapacity(capacityStub{})
+	ctrl.SetOrganizationNames(orgNamesStub{})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/admin/costs/summary", nil)
+	rec := httptest.NewRecorder()
+	testsupport.AssertStatus(t, ctrl.Summary, testsupport.NewCtx(req, rec), http.StatusOK)
+
+	var body struct {
+		IC struct {
+			Active   int64 `json:"active"`
+			Limit    int64 `json:"limit"`
+			OrgLimit int64 `json:"org_limit"`
+			Orgs     []struct {
+				ID     uint   `json:"organization_id"`
+				Name   string `json:"organization_name"`
+				Active int64  `json:"active"`
+			} `json:"orgs"`
+		} `json:"interview_capacity"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	ic := body.IC
+	if ic.Active != 5 || ic.Limit != 30 || ic.OrgLimit != 10 || len(ic.Orgs) != 2 {
+		t.Fatalf("interview_capacity=%+v", ic)
+	}
+	if ic.Orgs[0].ID != 2 || ic.Orgs[0].Name != "テスト学園" || ic.Orgs[0].Active != 3 || ic.Orgs[1].Name != "" {
+		t.Fatalf("orgs=%+v", ic.Orgs)
+	}
 }
