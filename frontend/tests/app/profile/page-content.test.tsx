@@ -329,6 +329,15 @@ describe('プロフィールの画面', () => {
       expect(mockUpdateProfile).toHaveBeenCalledWith(1, '新入 生', '新卒', '架空の専門学校', '', '')
     })
 
+    it('全角空白だけの名前は送らない', async () => {
+      mockFetch()
+      render(<PageContent />)
+      fireEvent.change(await screen.findByLabelText(/名前/), { target: { value: '　' } })
+      fireEvent.click(screen.getByRole('button', { name: '保存する' }))
+      expect(await screen.findByText('名前を入力してください')).toBeInTheDocument()
+      expect(mockUpdateProfile).not.toHaveBeenCalled()
+    })
+
     it('空白だけの名前は送らず、前後の空白は除いて送る', async () => {
       mockFetch()
       mockUpdateProfile.mockResolvedValue({ token: 't' })
