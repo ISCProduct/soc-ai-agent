@@ -33,8 +33,8 @@ describe('application-status', () => {
 })
 
 describe('adminNextStatuses', () => {
-  it('applied から書類選考と辞退へ進める', () => {
-    expect(adminNextStatuses('applied')).toEqual(['document_screening', 'withdrawn'])
+  it('applied から書類選考・不採用・辞退へ進める', () => {
+    expect(adminNextStatuses('applied')).toEqual(['document_screening', 'rejected', 'withdrawn'])
   })
 
   it('レガシー interview は面接中として次ステータスを返す', () => {

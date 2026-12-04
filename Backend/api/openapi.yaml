@@ -2438,6 +2438,9 @@ paths:
     put:
       tags: [schedule]
       summary: 予定を更新する
+      description: >-
+        送った項目だけを変える。company_name・stage・scheduled_at は空なら変えない。
+        title・notes は、キーを送らない（または null）なら変えず、空文字を送ったときだけ空にする（SOCAIAGENT-777）。
       security: [{ userToken: [] }]
       parameters: [{ in: path, name: id, required: true, schema: { type: integer } }]
       requestBody:
