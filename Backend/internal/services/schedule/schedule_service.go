@@ -78,7 +78,7 @@ func (s *ScheduleService) Get(userID, eventID uint) (*models.ScheduleEvent, erro
 	return event, nil
 }
 
-func (s *ScheduleService) Update(userID, eventID uint, companyName, stage, title string, scheduledAt time.Time, notes string) (*models.ScheduleEvent, error) {
+func (s *ScheduleService) Update(userID, eventID uint, companyName, stage string, title *string, scheduledAt time.Time, notes *string) (*models.ScheduleEvent, error) {
 	event, err := s.repo.FindByID(eventID)
 	if err != nil {
 		return nil, err
@@ -92,11 +92,16 @@ func (s *ScheduleService) Update(userID, eventID uint, companyName, stage, title
 	if stage != "" {
 		event.Stage = models.ScheduleStage(stage)
 	}
-	event.Title = title
+	// title・notes は、送られていない（nil）なら変えない。空文字が送られたら空にする（SOCAIAGENT-777）
+	if title != nil {
+		event.Title = *title
+	}
 	if !scheduledAt.IsZero() {
 		event.ScheduledAt = scheduledAt
 	}
-	event.Notes = notes
+	if notes != nil {
+		event.Notes = *notes
+	}
 	if err := s.repo.Update(event); err != nil {
 		return nil, err
 	}
