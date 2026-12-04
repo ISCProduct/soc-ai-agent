@@ -318,7 +318,9 @@ module "s3" {
 
   project_name  = var.project_name
   force_destroy = false
-  tags          = local.tags
+  # 面接録画をブラウザから直接 PUT する（SOCAIAGENT-830）。backend の ALLOWED_ORIGINS と同じ範囲
+  cors_allowed_origins = ["https://${local.frontend_domain}", "https://*.${var.domain_name}"]
+  tags                 = local.tags
 }
 
 module "rds" {
