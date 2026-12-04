@@ -33,6 +33,8 @@ import { PriceBasisBadge, type PriceBasis } from './price-basis-badge'
 
 // この画面は以前 shadcn/ui（radix + Tailwind）で作っていた。他の管理画面と同じ MUI にそろえた（SOCAIAGENT-532）。
 
+import { InterviewCapacityOrgs, type InterviewCapacityOrg } from './interview-capacity-orgs'
+
 type DailyRow = {
   date: string
   total_cost_usd: number
@@ -90,6 +92,15 @@ type Summary = {
     current_month_cost_usd: number
     active_connections: number
     user_breakdown: RealtimeUserRow[]
+  }
+  /** 面接の全体同時数（active=-1 は取得失敗、limit<=0 は無制限） */
+  interview_capacity?: {
+    active: number
+    limit: number
+    /** 学校単位の上限（0 以下は学校単位では制限しない） */
+    org_limit?: number
+    /** 学校別の現在数（多い順、上位N校） */
+    orgs?: InterviewCapacityOrg[]
   }
 }
 
@@ -455,6 +466,30 @@ export default function PageContent() {
           label="Realtime 今月コスト"
           value={`$${(summary?.realtime?.current_month_cost_usd ?? 0).toFixed(4)}`}
           caption={`active: ${summary?.realtime?.active_connections ?? 0}`}
+        />
+        <KpiCard
+          label="面接 同時数"
+          value={
+            summary?.interview_capacity
+              ? summary.interview_capacity.active < 0
+                ? '不明'
+                : formatNumber(summary.interview_capacity.active)
+              : '-'
+          }
+          caption={
+            summary?.interview_capacity ? (
+              <>
+                上限: {summary.interview_capacity.limit > 0 ? summary.interview_capacity.limit : '無制限'}
+                {summary.interview_capacity.org_limit && summary.interview_capacity.org_limit > 0
+                  ? `（学校ごと ${summary.interview_capacity.org_limit}）`
+                  : ''}
+                <InterviewCapacityOrgs
+                  orgs={summary.interview_capacity.orgs}
+                  orgLimit={summary.interview_capacity.org_limit}
+                />
+              </>
+            ) : undefined
+          }
         />
         <KpiCard
           label="企業 Search 今月"
