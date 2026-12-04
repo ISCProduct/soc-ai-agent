@@ -963,7 +963,7 @@ describe('useInterviewSession の挙動', () => {
   it('遅れた動画アップロードの失敗・進捗も次の面接の表示を書き換えない (SOCAIAGENT-801)', async () => {
     const upload = deferred<{ video_id: number; status: string }>()
     let onProgress: ((p: number) => void) | undefined
-    jest.spyOn(interviewApi, 'uploadVideo').mockImplementation((_s, _u, _b, cb) => {
+    jest.spyOn(interviewApi, 'uploadVideo').mockImplementation((_s, _b, cb) => {
       onProgress = cb
       return upload.promise
     })
