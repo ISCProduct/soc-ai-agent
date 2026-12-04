@@ -17,6 +17,7 @@ import (
 	notificationsvc "Backend/internal/services/notification"
 	"Backend/internal/services/organization"
 	"Backend/internal/services/prompts"
+	"Backend/internal/services/storage"
 	"Backend/internal/services/videoretention"
 	"Backend/migrations"
 	"context"
@@ -180,8 +181,17 @@ func readyHandler(db *gorm.DB) echo.HandlerFunc {
 	}
 }
 
+// videoUploadSweeper は S3 が使えるときだけ録画の拾い直しを返す。
+// nil のポインタをインターフェースに入れると非nilになるので、ここで判定する。
+func videoUploadSweeper(repo *repositories.InterviewVideoRepository, s3 *storage.S3UploadService) *interview.VideoUploadService {
+	if repo == nil || s3 == nil {
+		return nil
+	}
+	return interview.NewVideoUploadService(repo, s3)
+}
+
 // startMaintenanceJobs は定期実行ジョブを safego 経由で起動する。
-func startMaintenanceJobs(crawlService *company.CrawlService, userDeletionService *auth.UserDeletionService, notificationService *notificationsvc.Service, pendingRegistrationRepo *repositories.PendingRegistrationRepository, refreshTokenRepo *repositories.UserRefreshTokenRepository, companyUserRefreshRepo *repositories.CompanyUserRefreshTokenRepository, scoreValidationService *admin.ScoreValidationService, apiCallLogRepo *repositories.APICallLogRepository, videoRetention *videoretention.Purger) {
+func startMaintenanceJobs(crawlService *company.CrawlService, userDeletionService *auth.UserDeletionService, notificationService *notificationsvc.Service, pendingRegistrationRepo *repositories.PendingRegistrationRepository, refreshTokenRepo *repositories.UserRefreshTokenRepository, companyUserRefreshRepo *repositories.CompanyUserRefreshTokenRepository, scoreValidationService *admin.ScoreValidationService, apiCallLogRepo *repositories.APICallLogRepository, videoRetention *videoretention.Purger, videoUploads *interview.VideoUploadService) {
 	// 以下の定期実行は safego 経由で起動する。素の go だと 1 回の panic で
 	// Backend プロセスが丸ごと落ち、全ユーザーが 502 になる(#1405, #1446)。
 	// Every は各回を個別に recover するので、1 回落ちても次の回は走る。
@@ -239,6 +249,20 @@ func startMaintenanceJobs(crawlService *company.CrawlService, userDeletionServic
 			}
 			if n > 0 {
 				slog.Info("purged expired interview videos", "count", n)
+			}
+		})
+	}
+
+	// URL の期限を過ぎても uploading のままの録画を done / error に確定させる（SOCAIAGENT-830）。
+	if videoUploads != nil {
+		safego.Every(10*time.Minute, false, func() {
+			n, err := videoUploads.SweepStaleUploads(context.Background(), time.Now())
+			if err != nil {
+				slog.Error("interview video upload sweep failed", "error", err)
+				return
+			}
+			if n > 0 {
+				slog.Info("settled stale interview video uploads", "count", n)
 			}
 		})
 	}

@@ -1,12 +1,12 @@
 /**
  * @jest-environment jsdom
  */
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { ResumeTargetCard } from '@/app/resume/components/ResumeTargetCard'
 
 const noop = () => {}
 
-function renderCard(companyQuery: string) {
+function renderCard(companyQuery: string, onSearchCompanies: (includeWebSearch: boolean) => void = noop) {
   return render(
     <ResumeTargetCard
       mode="company"
@@ -19,7 +19,7 @@ function renderCard(companyQuery: string) {
       companySearchError=""
       selectedCompanyMeta={null}
       companyCandidates={[]}
-      onSearchCompanies={noop}
+      onSearchCompanies={onSearchCompanies}
       onSelectCompany={noop}
       jobTitle=""
       onJobTitleChange={noop}
@@ -40,5 +40,20 @@ describe('ResumeTargetCard', () => {
     renderCard('')
     expect(screen.queryByRole('button', { name: 'Web から探す' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '職種だけで見る' })).toBeInTheDocument()
+  })
+
+  it('変換中の Enter では検索せず、確定後の Enter で検索する', () => {
+    jest.useFakeTimers()
+    const onSearchCompanies = jest.fn()
+    renderCard('とよた', onSearchCompanies)
+    const box = screen.getByRole('textbox', { name: '応募企業名を検索' })
+
+    fireEvent.keyDown(box, { key: 'Enter', keyCode: 229 })
+    expect(onSearchCompanies).not.toHaveBeenCalled()
+
+    fireEvent.keyDown(box, { key: 'Enter' })
+    expect(onSearchCompanies).toHaveBeenCalledTimes(1)
+    expect(onSearchCompanies).toHaveBeenCalledWith(false)
+    jest.useRealTimers()
   })
 })

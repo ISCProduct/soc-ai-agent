@@ -49,11 +49,24 @@ func (c *AdminCompanyGraphController) SetRelationsFetcher(fetcher *company.Compa
 	}
 }
 
+// 対象年の許容範囲。graduateoutcome の year と同じ（SOCAIAGENT-782）。
+const (
+	minTargetYear = 1900
+	maxTargetYear = 2100
+)
+
+func validTargetYear(y int) bool { return y >= minTargetYear && y <= maxTargetYear }
+
 // TargetYear handles GET /api/admin/company-graph/target-year
 func (c *AdminCompanyGraphController) TargetYear(ctx echo.Context) error {
 	override := 0
+	// 空は既定年。値があれば数字で、範囲内でなければ 400（SOCAIAGENT-782）。以前は読めない値を既定年にし、範囲外の値をそのまま返していた
 	if v := ctx.QueryParam("year"); v != "" {
-		override, _ = strconv.Atoi(v)
+		y, err := strconv.Atoi(v)
+		if err != nil || !validTargetYear(y) {
+			return echo.NewHTTPError(http.StatusBadRequest, "year が不正です")
+		}
+		override = y
 	}
 	y := scraper.ResolveYear(override)
 	return ctx.JSON(http.StatusOK, map[string]int{"target_year": y})
@@ -77,6 +90,10 @@ func (c *AdminCompanyGraphController) Crawl(ctx echo.Context) error {
 	// 「指定したつもりの条件と違う対象をクロールする」ことになる。
 	if err := ctx.Bind(&req); err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, "invalid request body")
+	}
+	// 0 は未指定（既定年）。0 以外で範囲外は 400。クロールを始める前に弾く（SOCAIAGENT-782）
+	if req.Year != 0 && !validTargetYear(req.Year) {
+		return echo.NewHTTPError(http.StatusBadRequest, "year が不正です")
 	}
 
 	// company-graph コンテナ経由でクロール（未設定の場合は埋め込みパイプラインを使用）
