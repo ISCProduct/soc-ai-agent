@@ -375,7 +375,7 @@ func (f *CompanyInfoFetcher) Acquire(ctx context.Context, companyName, websiteUR
 
 	if f.gbiz != nil {
 		if result, err := f.acquireFromGBizName(ctx, companyName); err == nil && gbizResultUseful(result) {
-			return f.enrichGapsWithAI(ctx, companyName, websiteURL, result)
+			return f.enrichGapsWithAI(ctx, 0, companyName, websiteURL, result)
 		}
 	}
 
@@ -389,7 +389,7 @@ func (f *CompanyInfoFetcher) acquireForCompany(ctx context.Context, company *mod
 
 	if f.gbiz != nil {
 		if result, err := f.acquireFromGBizCompany(ctx, company); err == nil && gbizResultUseful(result) {
-			return f.enrichGapsWithAI(ctx, company.Name, company.WebsiteURL, result)
+			return f.enrichGapsWithAI(ctx, company.ID, company.Name, company.WebsiteURL, result)
 		}
 	}
 
@@ -482,7 +482,7 @@ func gbizResultUseful(r *CompanyInfoResult) bool {
 }
 
 // enrichGapsWithAI は gBiz で埋まった結果の空欄だけ、安価 AI Search で補完する。
-func (f *CompanyInfoFetcher) enrichGapsWithAI(ctx context.Context, companyName, websiteURL string, base *CompanyInfoResult) (*CompanyInfoResult, error) {
+func (f *CompanyInfoFetcher) enrichGapsWithAI(ctx context.Context, companyID uint, companyName, websiteURL string, base *CompanyInfoResult) (*CompanyInfoResult, error) {
 	if !companyInfoHasGaps(base) {
 		return base, nil
 	}
@@ -533,6 +533,7 @@ func (f *CompanyInfoFetcher) enrichGapsWithAI(ctx context.Context, companyName, 
 		base.ModelUsed += "+ai_enrich_failed"
 		return base, nil
 	}
+	logConflicts(companyID, DetectConflicts(base, ai))
 	mergeCompanyInfoGaps(base, ai)
 	if ai.ModelUsed != "" {
 		base.ModelUsed = "gbizinfo+" + ai.ModelUsed
@@ -650,7 +651,7 @@ func mergeCompanyInfoGaps(base, ai *CompanyInfoResult) {
 	if base.FoundedYear == 0 {
 		base.FoundedYear = ai.FoundedYear
 	}
-	if ai.EmployeeCount > 0 {
+	if ai.EmployeeCount > 0 && base.EmployeeCount == 0 { // 公的値がある従業員数は basis が違っても上書きしない(#826/#825)
 		base.EmployeeCount = ai.EmployeeCount
 		// 区別が根拠から分からないときは空のまま（連結と決め打たない。SOCAIAGENT-828）。
 		base.EmployeeCountBasis = models.NormalizeEmployeeCountBasis(ai.EmployeeCountBasis)
