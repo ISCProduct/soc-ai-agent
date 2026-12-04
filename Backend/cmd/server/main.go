@@ -83,7 +83,6 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/labstack/echo/v4"
 )
@@ -274,10 +273,8 @@ func main() {
 	// Redis（#617）: レート制限共有 + 永続ジョブキュー。未設定時はインメモリ/go func フォールバック。
 	rdb := redisx.NewFromEnv()
 	if rdb != nil {
-		middleware.ConfigureRateLimiters(
-			middleware.NewRedisRateLimiter(rdb, "login", time.Minute, 20),
-			middleware.NewRedisRateLimiter(rdb, "password_reset", time.Hour, 5),
-		)
+		// 全てのIP/利用者単位の制限器を共有Redisへ（複数タスクでも上限が二重にならない）
+		middleware.UseRedisRateLimiters(rdb)
 	}
 	var jobEnqueuer shared.JobEnqueuer
 	var queueServer *queue.Server
