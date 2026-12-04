@@ -185,7 +185,11 @@ func (c *AdminDashboardController) userAvgScores(ctx context.Context, userIDs []
 // ListUsers handles GET /api/admin/dashboard/users
 func (c *AdminDashboardController) ListUsers(ctx echo.Context) error {
 	limit := httpapi.LimitQuery(ctx, "limit", 25)
-	offset := (httpapi.IntQuery(ctx, "page", 1) - 1) * limit
+	page, err := httpapi.PageQuery(ctx, "page", 1)
+	if err != nil {
+		return err
+	}
+	offset := (page - 1) * limit
 	query := ctx.QueryParam("query")
 	sort := ctx.QueryParam("sort") // avg_score_asc | avg_score_desc | session_count_desc | registered_desc
 	schoolID, err := httpapi.AdminSchoolFilter(ctx)
@@ -365,16 +369,17 @@ func (c *AdminDashboardController) ExportCSV(ctx echo.Context) error {
 		if v, ok := userAvg[u.ID]; ok {
 			avgScore = fmt.Sprintf("%.2f", v)
 		}
+		// CSV は教員が日本時間で読む。DB の日時はコンテナの TZ（UTC）の値なので、整形の前に日本時間へ変える（SOCAIAGENT-779）
 		lastSession := ""
 		if stat.LastSessionAt != nil {
-			lastSession = stat.LastSessionAt.Format("2006-01-02 15:04")
+			lastSession = stat.LastSessionAt.In(jstLocation).Format("2006-01-02 15:04")
 		}
 		if err := cw.Write([]string{
 			strconv.FormatUint(uint64(u.ID), 10),
 			sanitizeCSVCell(u.Name),
 			sanitizeCSVCell(u.Email),
 			sanitizeCSVCell(u.TargetLevel),
-			u.CreatedAt.Format("2006-01-02"),
+			u.CreatedAt.In(jstLocation).Format("2006-01-02"),
 			strconv.FormatInt(stat.SessionCount, 10),
 			lastSession,
 			avgScore,

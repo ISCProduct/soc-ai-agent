@@ -3,7 +3,14 @@
  */
 import type { ReactNode } from 'react'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { createTheme } from '@mui/material'
 import PageContent from '@/app/admin/costs/page-content'
+
+// KPI の値の色（MUI の既定のテーマ。黄は白地でのコントラストのため warning.dark）
+const PALETTE = createTheme().palette
+const GREEN = PALETTE.success.main
+const YELLOW = PALETTE.warning.dark
+const RED = PALETTE.error.main
 
 // SOCAIAGENT-546 / #2089: API コストモニタリングの画面（集計の表示・グラフと表の空・エラーの分岐）を確かめる
 
@@ -112,7 +119,7 @@ function costCalls(fetchMock: jest.Mock): string[] {
 /** 見出し（CardTitle）を含むカードの中を探す */
 function card(title: string | RegExp): HTMLElement {
   const heading = screen.getByText(title)
-  const el = heading.closest('[data-slot="card"]') as HTMLElement | null
+  const el = heading.closest('.MuiCard-root') as HTMLElement | null
   if (!el) throw new Error(`カードが見つからない: ${String(title)}`)
   return el
 }
@@ -168,26 +175,26 @@ describe('API コストモニタリングの画面', () => {
   })
 
   it.each([
-    [10, 'text-emerald-600'],
-    [20, 'text-emerald-600'],
-    [20.0001, 'text-amber-600'],
-    [50, 'text-amber-600'],
-    [50.0001, 'text-destructive'],
-  ])('今月の合計が %p ドルなら、色は %s（20ドル以下は緑、50ドル以下は黄、それより上は赤）', async (cost, className) => {
+    [10, 'green', GREEN],
+    [20, 'green', GREEN],
+    [20.0001, 'yellow', YELLOW],
+    [50, 'yellow', YELLOW],
+    [50.0001, 'red', RED],
+  ])('今月の合計が %p ドルなら、色は %s（20ドル以下は緑、50ドル以下は黄、それより上は赤）', async (cost, _name, color) => {
     mockFetch({ summary: ok({ ...SUMMARY, current_month_cost_usd: cost }) })
     render(<PageContent />)
-    expect(await screen.findByText(`$${cost.toFixed(4)}`)).toHaveClass(className)
+    expect(await screen.findByText(`$${cost.toFixed(4)}`)).toHaveStyle({ color })
   })
 
   it.each([
-    ['残り 200', 'text-emerald-600', { remaining: 200, exceeded: false }],
-    ['残り 199', 'text-amber-600', { remaining: 199, exceeded: false }],
-    ['上限超え', 'text-destructive', { remaining: 0, exceeded: true }],
-  ])('企業 Search が %s なら、件数の色は %s（残り 200 未満は黄、上限を超えたら赤）', async (_label, className, state) => {
+    ['残り 200', 'green', GREEN, { remaining: 200, exceeded: false }],
+    ['残り 199', 'yellow', YELLOW, { remaining: 199, exceeded: false }],
+    ['上限超え', 'red', RED, { remaining: 0, exceeded: true }],
+  ])('企業 Search が %s なら、件数の色は %s（残り 200 未満は黄、上限を超えたら赤）', async (_label, _name, color, state) => {
     mockFetch({ summary: ok({ ...SUMMARY, company_search: { ...SUMMARY.company_search, enforce: true, ...state } }) })
     render(<PageContent />)
     expect(await screen.findByText(`残 ${state.remaining}`)).toBeInTheDocument()
-    expect(kpiValue('企業 Search 今月')).toHaveClass(className)
+    expect(kpiValue('企業 Search 今月')).toHaveStyle({ color })
   })
 
   it('日次・月次・Realtime の表は新しい順に並べ、グラフには古い順のままそれぞれのデータを渡す', async () => {
@@ -241,11 +248,11 @@ describe('API コストモニタリングの画面', () => {
       monthly: ok({ monthly: [] }),
       breakdown: ok({ breakdown: [] }),
     })
-    const { container } = render(<PageContent />)
+    render(<PageContent />)
     // 今の画面は、読み込む前も同じ「データなし」を出す（既存の挙動）。それと取り違えないよう、
     // 読み込み中の印が出て、消えるまで待ってから確かめる
-    expect(container.querySelector('.animate-spin')).not.toBeNull()
-    await waitFor(() => expect(container.querySelector('.animate-spin')).toBeNull())
+    expect(screen.getByRole('progressbar', { name: 'コストを読み込み中' })).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('progressbar', { name: 'コストを読み込み中' })).not.toBeInTheDocument())
 
     // 日次：グラフと表の2つ、月次：グラフと表の2つ、Realtime：グラフと表の2つ（SOCAIAGENT-813）
     expect(within(card('日次コスト推移')).getAllByText('データなし')).toHaveLength(2)

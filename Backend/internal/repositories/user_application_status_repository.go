@@ -287,7 +287,7 @@ func (r *UserApplicationStatusRepository) FindByCompanyPaged(
 
 	var ms []*models.UserApplicationStatus
 	rows := q.Session(&gorm.Session{}).Preload("User").Preload("Company").
-		Order("user_application_statuses.created_at DESC")
+		Order("user_application_statuses.created_at DESC, user_application_statuses.id DESC") // SOCAIAGENT-781
 	if limit > 0 {
 		rows = rows.Limit(limit)
 	}
