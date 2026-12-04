@@ -673,6 +673,25 @@ func validateCompanyQuestionHints(hints []string) error {
 	return nil
 }
 
+// sessionOpError は面接セッションの操作（取得・開始・終了・発話の保存）のエラーを HTTP に写す（SOCAIAGENT-776）。
+// 403: 他人のセッション／404: 存在しない／400: 業務上の入力エラー（本文は今までどおり）／500: それ以外（DB 障害など）。
+// 以前は 403 以外を全部 400 にしていたので、存在しない ID も DB 障害も 400 になり、本文に内部のエラー文が出ていた。
+func sessionOpError(err error) error {
+	switch {
+	case errors.Is(err, shared.ErrForbidden):
+		return echo.NewHTTPError(http.StatusForbidden, err.Error())
+	case errors.Is(err, shared.ErrSessionFinished),
+		errors.Is(err, interviewsvc.ErrUtteranceTooLong),
+		errors.Is(err, interviewsvc.ErrTooManyUtterances),
+		errors.Is(err, interviewsvc.ErrInvalidUtteranceRole),
+		errors.Is(err, interviewsvc.ErrEmptyUtteranceText),
+		errors.Is(err, interviewsvc.ErrClientUtteranceIDTooLong):
+		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+	default:
+		return httpapi.NotFoundOrInternal(err, "interview not found")
+	}
+}
+
 // Create POST /api/interviews
 func (c *InterviewController) Create(ctx echo.Context) error {
 	userID, ok := httpapi.UserID(ctx)
@@ -709,10 +728,7 @@ func (c *InterviewController) Start(ctx echo.Context) error {
 			}
 			return httpapi.CapacityFullError(ctx, scope)
 		}
-		if errors.Is(err, shared.ErrForbidden) {
-			return echo.NewHTTPError(http.StatusForbidden, err.Error())
-		}
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return sessionOpError(err)
 	}
 	return ctx.JSON(http.StatusOK, resp)
 }
@@ -729,10 +745,7 @@ func (c *InterviewController) Finish(ctx echo.Context) error {
 	}
 	resp, err := c.interviewService.FinishSession(userID, sessionID)
 	if err != nil {
-		if errors.Is(err, shared.ErrForbidden) {
-			return echo.NewHTTPError(http.StatusForbidden, err.Error())
-		}
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return sessionOpError(err)
 	}
 	return ctx.JSON(http.StatusOK, resp)
 }
@@ -752,7 +765,7 @@ func (c *InterviewController) List(ctx echo.Context) error {
 	// all=1（全件一覧）は廃止。指定されても本人分だけを返す（SOCAIAGENT-687）。
 	sessions, total, err := c.interviewService.ListSessions(userID, limit, offset)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return httpapi.InternalError(err) // DB のエラーだけ。本文に出さず 500 にする（SOCAIAGENT-776）
 	}
 	return ctx.JSON(http.StatusOK, map[string]any{
 		"sessions": sessions,
@@ -806,10 +819,7 @@ func (c *InterviewController) Get(ctx echo.Context) error {
 	// 教員用レポートの開示可否は実ロールからサービス側で決める。role クエリは認可に使わない(#1814)。
 	resp, err := c.interviewService.GetSessionDetail(userID, sessionID)
 	if err != nil {
-		if errors.Is(err, shared.ErrForbidden) {
-			return echo.NewHTTPError(http.StatusForbidden, err.Error())
-		}
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return sessionOpError(err)
 	}
 	return ctx.JSON(http.StatusOK, resp)
 }
@@ -829,10 +839,7 @@ func (c *InterviewController) AddUtterance(ctx echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, "Invalid request body")
 	}
 	if err := c.interviewService.SaveUtterance(userID, sessionID, req.Role, req.Text, req.ClientUtteranceID); err != nil {
-		if errors.Is(err, shared.ErrForbidden) {
-			return echo.NewHTTPError(http.StatusForbidden, err.Error())
-		}
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return sessionOpError(err)
 	}
 	return ctx.NoContent(http.StatusNoContent)
 }

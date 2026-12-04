@@ -1488,6 +1488,8 @@ paths:
           headers:
             Retry-After: { schema: { type: integer }, description: 再試行までの目安（秒） }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: 存在しない }
 
   /api/interviews/{id}/finish:
     post:
@@ -1498,6 +1500,8 @@ paths:
       responses:
         "200": { description: 終了した }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: 存在しない }
 
   /api/interviews/{id}/start-turn:
     post:
@@ -2442,7 +2446,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ScheduleEvent" }
         "401": { $ref: "#/components/responses/Unauthorized" }
-        "404": { description: 存在しない（他人の予定も 404 で伏せる） }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: 存在しない }
     put:
       tags: [schedule]
       summary: 予定を更新する
@@ -2463,6 +2468,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ScheduleEvent" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { description: 存在しない }
     delete:
       tags: [schedule]
@@ -2472,6 +2478,7 @@ paths:
       responses:
         "200": { description: 削除した }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { description: 存在しない }
 
   /api/schedule/export/ics:
