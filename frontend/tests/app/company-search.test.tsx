@@ -191,15 +191,28 @@ afterAll(() => {
 test('ページを切り替えたあと、結果が届いてから一覧の先頭へ戻る', async () => {
   const scrollIntoView = jest.fn()
   Element.prototype.scrollIntoView = scrollIntoView
-  mockFetch((url, init) => (url.startsWith('/api/companies/search?') ? [200, { companies: [company(1, 'A社')], total: 45 }] : defaultRoutes(url, init)))
+  let releasePage2: (value: [number, unknown]) => void = () => {}
+  let searches = 0
+  mockFetch((url, init) => {
+    if (!url.startsWith('/api/companies/search?')) return defaultRoutes(url, init)
+    searches += 1
+    if (searches === 1) return [200, { companies: [company(1, 'A社')], total: 45 }]
+    return new Promise((resolve) => { releasePage2 = resolve })
+  })
   render(<CompanySearchPage />)
   await screen.findByText('A社')
   expect(scrollIntoView).not.toHaveBeenCalled()
 
   fireEvent.click(screen.getByRole('button', { name: 'Go to page 2' }))
+  await waitFor(() => expect(searches).toBe(2))
+  // 読み込み中は戻さない。loading の判定を外すと、ここで scrollIntoView が呼ばれる。
+  expect(scrollIntoView).not.toHaveBeenCalled()
+
+  await act(async () => {
+    releasePage2([200, { companies: [company(3, '2ページ目')], total: 45 }])
+  })
   await waitFor(() => expect(scrollIntoView).toHaveBeenCalled())
-  const behavior = scrollIntoView.mock.calls.at(-1)?.[0]?.behavior
-  expect(behavior).toBe('smooth')
+  expect(scrollIntoView.mock.calls.at(-1)?.[0]?.behavior).toBe('smooth')
 })
 
 test('ページ送りの読み込み中に条件を変えても、結果が届いても先頭へ戻らない', async () => {
