@@ -44,7 +44,8 @@ var applicationErrorStatus = map[string]int{
 }
 
 // mapApplicationError はサービス層エラー（"コード: 詳細" 形式）を、JSONの code フィールドが
-// 一致する echo.HTTPError に変換する。未知のエラーは 400 Bad Request にフォールバックする。
+// 一致する echo.HTTPError に変換する。無効なステータス（invalid_status）は入力エラーとして 400、
+// それ以外のコードの無いエラーは想定外（DB 障害など）として 500 にする（SOCAIAGENT-776）。
 func mapApplicationError(err error) error {
 	msg := err.Error()
 	for code, status := range applicationErrorStatus {
@@ -52,7 +53,12 @@ func mapApplicationError(err error) error {
 			return httpapi.NewAPIError(status, code, msg)
 		}
 	}
-	return echo.NewHTTPError(http.StatusBadRequest, msg)
+	// 無効なステータスの送信は入力エラー（今までどおり 400。本文の形も変えない）
+	if strings.HasPrefix(msg, "invalid_status:") {
+		return echo.NewHTTPError(http.StatusBadRequest, msg)
+	}
+	// 以前は未知のエラーも 400 にして、本文に DB の文言を出していた。本文に出さずログに残して 500 にする
+	return httpapi.InternalError(err)
 }
 
 // Apply POST /api/applications - 企業への応募登録

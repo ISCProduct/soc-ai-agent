@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"Backend/internal/safego"
+	"Backend/internal/services/shared"
 )
 
 // CalendarSyncer は予定の作成・更新・削除を Google カレンダーへ伝える。
@@ -73,18 +74,18 @@ func (s *ScheduleService) Get(userID, eventID uint) (*models.ScheduleEvent, erro
 		return nil, err
 	}
 	if event.UserID != userID {
-		return nil, errors.New("forbidden")
+		return nil, shared.ErrForbidden
 	}
 	return event, nil
 }
 
-func (s *ScheduleService) Update(userID, eventID uint, companyName, stage, title string, scheduledAt time.Time, notes string) (*models.ScheduleEvent, error) {
+func (s *ScheduleService) Update(userID, eventID uint, companyName, stage string, title *string, scheduledAt time.Time, notes *string) (*models.ScheduleEvent, error) {
 	event, err := s.repo.FindByID(eventID)
 	if err != nil {
 		return nil, err
 	}
 	if event.UserID != userID {
-		return nil, errors.New("forbidden")
+		return nil, shared.ErrForbidden
 	}
 	if strings.TrimSpace(companyName) != "" {
 		event.CompanyName = companyName
@@ -92,11 +93,16 @@ func (s *ScheduleService) Update(userID, eventID uint, companyName, stage, title
 	if stage != "" {
 		event.Stage = models.ScheduleStage(stage)
 	}
-	event.Title = title
+	// title・notes は、送られていない（nil）なら変えない。空文字が送られたら空にする（SOCAIAGENT-777）
+	if title != nil {
+		event.Title = *title
+	}
 	if !scheduledAt.IsZero() {
 		event.ScheduledAt = scheduledAt
 	}
-	event.Notes = notes
+	if notes != nil {
+		event.Notes = *notes
+	}
 	if err := s.repo.Update(event); err != nil {
 		return nil, err
 	}
@@ -117,7 +123,7 @@ func (s *ScheduleService) Delete(userID, eventID uint) error {
 		return err
 	}
 	if event.UserID != userID {
-		return errors.New("forbidden")
+		return shared.ErrForbidden
 	}
 	googleEventID := event.GoogleCalendarEventID
 	if err := s.repo.Delete(eventID); err != nil {
