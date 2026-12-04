@@ -1,5 +1,7 @@
 # 運用手順書
 
+> インフラ（terraform）の反映は [terraform apply 手順書](./terraform-apply-runbook.md) に従う。
+
 ## 目次
 
 1. [デプロイ手順](#1-デプロイ手順)
@@ -756,7 +758,7 @@ null を返し、`Backend/internal/observability/sentry.go` も DSN 空なら初
 
 - `Authorization` / `Cookie` / `X-*-Token` などの認証ヘッダー
 - **URL のクエリとフラグメント** — `/verify-email?token=` `/company-portal/setup?token=`
-  `/auth/callback?user=`（旧方式）/ `/auth/callback?code=` にワンタイムトークンやユーザー情報が載るため
+  `/auth/callback?code=` にワンタイムトークンが載るため
 - **Referer** — 遷移元のクエリ（＝トークン）が載る
 - リクエストボディ（履歴書・チャット本文の混入防止）
 - パンくずの URL、および console のパンくずは丸ごと破棄

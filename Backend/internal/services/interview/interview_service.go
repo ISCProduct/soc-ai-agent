@@ -54,6 +54,10 @@ type InterviewService struct {
 	stopping   atomic.Bool
 	// shutdownCtx は StopWorker の期限。nil のときは打ち切らない。
 	shutdownCtx context.Context
+	// workerCtx はワーカーで動くレポート生成の親。停止の期限を過ぎたら cancelWorker で
+	// 取り消し、実行中の AI 呼び出しを止める（SOCAIAGENT-656）。nil なら context.Background。
+	workerCtx    context.Context
+	cancelWorker context.CancelFunc
 	// reportJob はテストが生成処理を差し替える。nil なら generateReport。
 	reportJob func(ctx context.Context, sessionID uint) error
 	// activeReport は今生成している sessionID。0 は処理中でない。
@@ -105,7 +109,10 @@ func NewInterviewService(
 	openaiClient *openai.Client,
 	realtimeUsageService *costs.RealtimeUsageService,
 ) *InterviewService {
+	workerCtx, cancelWorker := context.WithCancel(context.Background())
 	return &InterviewService{
+		workerCtx:            workerCtx,
+		cancelWorker:         cancelWorker,
 		sessionRepo:          sessionRepo,
 		utterRepo:            utterRepo,
 		reportRepo:           reportRepo,
@@ -316,6 +323,10 @@ type TurnResult struct {
 	CustomQuestionsEnabled bool
 	// AIFallback はローカルへ縮退した工程（stt / llm / tts）。OpenAI だけで済んだら空（#1833）。
 	AIFallback []string
+	// STTFailed は音声経路で「（聞き取れませんでした）」扱いにしたこと（#1831）。
+	// STT エラーだけでなく、書き起こしが空（無音・咳など）のときも true。
+	// FE は連続回数を見て文字回答欄へ切り替える。テキスト回答経路では false。
+	STTFailed bool
 	// UtteranceSaveFailed はターンの発話を書き起こしへ保存できなかったことを示す（#1969）。
 	// 面接は止めず、画面に「記録できていない」ことを出すために返す（#1476 と同じ扱い）。
 	UtteranceSaveFailed bool

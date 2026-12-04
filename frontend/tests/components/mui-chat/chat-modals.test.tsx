@@ -70,4 +70,12 @@ describe('ChatModals 分析完了モーダル（全フェーズ完了）', () =>
     fireEvent.click(button)
     expect(onViewResults).toHaveBeenCalledTimes(1)
   })
+
+describe('ChatModals チャット終了の確認', () => {
+  // #2219: 以前は warning.main（白地で 2.9:1）だった。表示設定に追従する flag の色（白地で 4.5:1 以上）を使う
+  it('見出し「チャットを終了しますか？」の色は、テーマが配る flag の色（CSS 変数）', () => {
+    render(<ChatModals {...baseProps} showEndChatModal />)
+    expect(getComputedStyle(screen.getByText('チャットを終了しますか？')).color).toContain('var(--ui-flag')
+  })
+})
 })
