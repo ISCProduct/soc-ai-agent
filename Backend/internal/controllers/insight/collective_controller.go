@@ -2,6 +2,7 @@ package insight
 
 import (
 	"Backend/internal/controllers/httpapi"
+	"Backend/internal/models"
 	"Backend/internal/services/flywheel"
 	"Backend/internal/services/interfaces"
 	"net/http"
@@ -65,6 +66,10 @@ func (c *CollectiveInsightController) GetTopPassRateCompanies(ctx echo.Context) 
 	companies, err := c.svc.GetTopPassRateCompanies(limit)
 	if err != nil {
 		return httpapi.InternalError(err)
+	}
+	// おすすめの API と同じく、空を null にしない（SOCAIAGENT-780）
+	if companies == nil {
+		companies = []models.AnonymizedBehaviorSummary{}
 	}
 
 	return ctx.JSON(http.StatusOK, map[string]any{

@@ -125,8 +125,18 @@ JSONL の1行（`format_version` は今 `1`）:
 `labels` は LLM の採点で、教員の採点ではありません。LLM の出力を学習に使うのは、#1834 の軽量採点モデルに限った例外です。
 
 - 学習したモデルのレポートに、LLM ラベルで学習したことを書く（学習スクリプト #2170 がヘッダとレポートに書く）
-- 精度の評価は、教員が採点したセット（#2172）で行う
+- 精度の評価は、教員が採点したセット（#2172 / SOCAIAGENT-623）で行う
 - ほかの学習（LoRA など）には使わない
+
+### 教員の評価セットでの評価（手順のみ）
+
+実運用の精度は `python -m training.scorer.teacher_eval` で測ります（詳細は `rag/training/scorer/README.md`）。
+
+1. 教員セットに入れる利用者を、学習時に `--holdout-subject` で外す
+2. 教員セットは書き出しと同じ JSONL 形で、`label_source` を `"teacher"` にする（リポジトリには置かない）
+3. `--model` / `--export` / `--teacher` / `--report-out` を渡してレポートを出す
+
+実測値（QWK・MAE の数字）は公開 wiki に書かず、Notion の非公開ページへ置きます。評価セットが無いときはこのコマンドは終了コード 2 で止まり、精度を主張しません。
 
 ---
 
@@ -152,4 +162,5 @@ JSONL の1行（`format_version` は今 `1`）:
 ## 関連
 
 - 学習スクリプト（`rag/training/scorer/`。#2170 で追加）が、この出力を読んでモデルを作ります
+- 教員評価（`rag/training/scorer/teacher_eval.py`。#2172 / SOCAIAGENT-623）が、教員の評価セットで精度レポートを出します
 - [データプライバシー設計](./data-privacy.md)

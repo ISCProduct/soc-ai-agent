@@ -60,6 +60,7 @@ export default function PageContent() {
       setItems(data.items)
       setTotal(data.total)
       setBlockedIds(data.blocked_company_ids || [])
+      setOffset(nextOffset)
     } catch (e) {
       if (seq !== loadSeq.current) return
       setError(e instanceof Error ? e.message : 'スカウトを取得できませんでした')
@@ -180,7 +181,7 @@ export default function PageContent() {
         </Alert>
       )}
 
-      {items.length === 0 && total === 0 ? (
+      {items.length === 0 && total === 0 && !error ? (
         <Paper variant="outlined">
           <EmptyState
             title="届いているスカウトはまだありません"
@@ -240,11 +241,7 @@ export default function PageContent() {
           <Button
             size="small"
             disabled={offset === 0}
-            onClick={() => {
-              const next = Math.max(offset - PAGE_SIZE, 0)
-              setOffset(next)
-              void load(next)
-            }}
+            onClick={() => void load(Math.max(offset - PAGE_SIZE, 0))}
           >
             前へ
           </Button>
@@ -254,11 +251,7 @@ export default function PageContent() {
           <Button
             size="small"
             disabled={offset + PAGE_SIZE >= total}
-            onClick={() => {
-              const next = offset + PAGE_SIZE
-              setOffset(next)
-              void load(next)
-            }}
+            onClick={() => void load(offset + PAGE_SIZE)}
           >
             次へ
           </Button>

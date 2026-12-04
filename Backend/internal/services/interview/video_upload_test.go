@@ -39,6 +39,10 @@ func (r *fakeVideoRepo) FindByID(context.Context, uint) (*models.InterviewVideo,
 	return nil, nil
 }
 
+func (r *fakeVideoRepo) ListStaleUploading(context.Context, time.Time, int) ([]models.InterviewVideo, error) {
+	return nil, nil
+}
+
 type fakeStore struct {
 	err     error
 	gotKey  string

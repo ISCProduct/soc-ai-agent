@@ -4,6 +4,7 @@ import (
 	"Backend/domain/repository"
 	"Backend/internal/controllers/httpapi"
 	"Backend/internal/services/interfaces"
+	"Backend/internal/services/shared"
 	"errors"
 	"net/http"
 	"time"
@@ -25,6 +26,16 @@ type scheduleRequest struct {
 	Title       string `json:"title"`
 	ScheduledAt string `json:"scheduled_at"`
 	Notes       string `json:"notes"`
+}
+
+// scheduleUpdateRequest は更新用。title・notes は、キーが無い（または null）のと "" を区別するためポインタで受ける。
+// nil なら変えず、"" なら空にする（SOCAIAGENT-777）
+type scheduleUpdateRequest struct {
+	CompanyName string  `json:"company_name"`
+	Stage       string  `json:"stage"`
+	Title       *string `json:"title"`
+	ScheduledAt string  `json:"scheduled_at"`
+	Notes       *string `json:"notes"`
 }
 
 // List GET /api/schedule
@@ -76,10 +87,7 @@ func (c *ScheduleController) Get(ctx echo.Context) error {
 	}
 	event, err := c.service.Get(userID, eventID)
 	if err != nil {
-		if err.Error() == "forbidden" {
-			return echo.NewHTTPError(http.StatusForbidden, "Forbidden")
-		}
-		return echo.NewHTTPError(http.StatusNotFound, err.Error())
+		return scheduleOpError(err)
 	}
 	return ctx.JSON(http.StatusOK, event)
 }
@@ -94,7 +102,7 @@ func (c *ScheduleController) Update(ctx echo.Context) error {
 	if err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, "invalid event id")
 	}
-	var req scheduleRequest
+	var req scheduleUpdateRequest
 	if err := ctx.Bind(&req); err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, "Invalid request body")
 	}
@@ -107,10 +115,7 @@ func (c *ScheduleController) Update(ctx echo.Context) error {
 	}
 	event, err := c.service.Update(userID, eventID, req.CompanyName, req.Stage, req.Title, scheduledAt, req.Notes)
 	if err != nil {
-		if mapped := mapScheduleServiceError(err); mapped != nil {
-			return mapped
-		}
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return scheduleOpError(err)
 	}
 	return ctx.JSON(http.StatusOK, event)
 }
@@ -126,10 +131,7 @@ func (c *ScheduleController) Delete(ctx echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, "invalid event id")
 	}
 	if err := c.service.Delete(userID, eventID); err != nil {
-		if err.Error() == "forbidden" {
-			return echo.NewHTTPError(http.StatusForbidden, "Forbidden")
-		}
-		return echo.NewHTTPError(http.StatusNotFound, err.Error())
+		return scheduleOpError(err)
 	}
 	return ctx.NoContent(http.StatusNoContent)
 }
@@ -164,11 +166,22 @@ func mapScheduleServiceError(err error) *echo.HTTPError {
 	if err == nil {
 		return nil
 	}
-	if err.Error() == "forbidden" {
+	if errors.Is(err, shared.ErrForbidden) {
 		return echo.NewHTTPError(http.StatusForbidden, "Forbidden")
 	}
 	if errors.Is(err, repository.ErrNotFound) {
 		return echo.NewHTTPError(http.StatusNotFound, "not found")
 	}
 	return nil
+}
+
+// scheduleOpError は予定の取得・更新・削除のエラーを HTTP に写す（SOCAIAGENT-776）。
+// 403 他人の予定／404 存在しない／500 それ以外（DB 障害など。本文に内部の文言を出さずログに残す）。
+// 以前は DB 障害も 404 や 400 にして、本文にエラー文を出していた。
+// 作成（Create）は、サービスが文字列の入力エラー（company_name is required など）を返すので使わない。
+func scheduleOpError(err error) error {
+	if mapped := mapScheduleServiceError(err); mapped != nil {
+		return mapped
+	}
+	return httpapi.InternalError(err)
 }

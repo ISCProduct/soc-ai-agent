@@ -128,7 +128,7 @@ func TestPublicCompanyEndpoints_ExcludeUnreviewedGuestEntries(t *testing.T) {
 		}},
 		// #1203 レビュー指摘: 以下3つは CompanyRepository を直接使っており素通りしていた。
 		{name: "企業名サジェスト(web-search)", want: []string{companyGuard}, call: func(db *gorm.DB) {
-			_, _ = repositories.NewCompanyPublicRepository(db).FindAllActiveNames("あ")
+			_, _ = repositories.NewCompanyPublicRepository(db).FindAllActiveNames("あ", 20)
 		}},
 		{name: "企業実在確認(validate)", want: []string{companyGuard}, call: func(db *gorm.DB) {
 			_, _ = repositories.NewCompanyPublicRepository(db).FindByName("あ")
