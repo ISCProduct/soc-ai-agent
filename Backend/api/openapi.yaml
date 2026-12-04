@@ -1483,6 +1483,10 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/InterviewSession" }
+        "429":
+          description: 面接の同時数が上限。全体（INTERVIEW_MAX_CONCURRENT_SESSIONS）または学校単位（INTERVIEW_MAX_CONCURRENT_SESSIONS_PER_ORG）。code=INTERVIEW_CAPACITY_FULL、detail は満員の範囲（global=全体 / organization=学校）。Retry-After（秒）に待機の目安を返す。
+          headers:
+            Retry-After: { schema: { type: integer }, description: 再試行までの目安（秒） }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
   /api/interviews/{id}/finish:
@@ -1711,6 +1715,10 @@ paths:
                 type: object
                 properties:
                   client_secret: { type: string }
+        "429":
+          description: 面接の全体同時数が上限（INTERVIEW_MAX_CONCURRENT_SESSIONS）。code=INTERVIEW_CAPACITY_FULL。Retry-After（秒）に待機の目安を返す。
+          headers:
+            Retry-After: { schema: { type: integer }, description: 再試行までの目安（秒） }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
@@ -3289,6 +3297,7 @@ paths:
         "200":
           description: 成功
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { description: DB などの内部エラー（データが無いときは 200 で空の配列） }
         "403": { $ref: "#/components/responses/Forbidden" }
     post:
       tags: [admin-companies]
@@ -4041,6 +4050,7 @@ paths:
       summary: ダッシュボードをCSVで書き出す
       description: |
         担当校スコープが掛かる。`EchoAdminSchoolScope` が未適用のルートからは fail-closed で拒否する（#1157）。学園側管理者・教員は自分の担当校の範囲しか見えない。
+        登録日・最終練習日は日本時間（JST）で出力する（SOCAIAGENT-779）。
       security: [{ adminAuth: [] }]
       responses:
         "200":
@@ -4325,6 +4335,7 @@ paths:
       responses:
         "200":
           description: 成功
+        "400": { description: "company_id が無い、または hired_at が YYYY-MM-DD として読めない（空欄は未設定として受け付ける）" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
@@ -4376,6 +4387,7 @@ paths:
       responses:
         "200":
           description: 成功
+        "400": { description: "hired_at が YYYY-MM-DD として読めない（空欄は未設定に戻す）" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
@@ -4765,6 +4777,7 @@ paths:
     get:
       tags: [admin-costs]
       summary: コストの概況
+      description: "interview_capacity に面接の全体同時数（active。取得失敗は -1）と上限（limit。0 以下は無制限）、学校単位の上限（org_limit。0 は学校単位では制限しない）、学校別の現在数の上位校（orgs: organization_id / organization_name / active。多い順）を含む。"
       security: [{ adminAuth: [] }]
       responses:
         "200":
@@ -5970,6 +5983,7 @@ paths:
         "200":
           description: 成功
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { description: DB などの内部エラー（データが無いときは 200 で空の配列） }
 
   /api/collective-insights/top-companies:
     get:

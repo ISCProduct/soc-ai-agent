@@ -3,6 +3,8 @@
  */
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import PageContent from '@/app/admin/score-validation/page-content'
+import { CorrelationTab } from '@/app/admin/score-validation/components/CorrelationTab'
+import { PhaseMetricsTab } from '@/app/admin/score-validation/components/PhaseMetricsTab'
 
 // SOCAIAGENT-814〜818: スコア精度検証の画面で、取得の失敗を空の表示と分け、エラーと再読み込みを出す。
 // A/B テストでは、選び直す前に投げた結果の取得の応答で、今の実験の結果を上書きしない。
@@ -207,5 +209,94 @@ describe('キャリブレーションの履歴の取得の失敗（SOCAIAGENT-81
     fireEvent.click(within(alert).getByRole('button', { name: '再読み込み' }))
     expect(await screen.findByText('実行履歴がありません')).toBeInTheDocument()
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+  })
+})
+
+// SOCAIAGENT-839: 相関・フェーズ別でも、最後に出した取得の応答だけを使う（A/B テストのタブと同じ）。
+// 取得の条件（headers）が変わったら取り直し、前の取得の応答が後から届いても上書きしない。
+// アンマウントのときも同じ後片付け（effect の cleanup）で応答を捨てるが、React 18 はアンマウント後の更新に
+// 警告を出さず、テストでは見分けられないため、条件が変わったときのテストで確かめる
+describe('相関分析・フェーズ別メトリクスの古い応答（SOCAIAGENT-839）', () => {
+  const PHASE_URL = '/api/admin/score-validation/phase-metrics'
+  const phases = (phase_name: string) => ({
+    phases: [{ phase_name, session_count: 3, avg_completion: 80, pass_count: 2, pass_rate: 66 }],
+    overall_pass_rate: 66,
+  })
+  const HEADERS_A = { 'X-Admin-Email': 'a@example.com' }
+  const HEADERS_B = { 'X-Admin-Email': 'b@example.com' }
+
+  it('相関：条件が変わる前の取得の応答が後から届いても、最後の取得の結果のまま変わらない', async () => {
+    const first = deferred()
+    const second = deferred()
+    mockFetch({ [CORRELATION_URL]: [first.route, second.route] })
+    const { rerender } = render(<CorrelationTab headers={HEADERS_A} />)
+    rerender(<CorrelationTab headers={HEADERS_B} />)
+
+    await act(async () => { second.resolve({ status: 200, body: { ...CORRELATION, total_samples: 20 } }) })
+    expect(await screen.findByText('総サンプル数: 20件')).toBeInTheDocument()
+
+    await act(async () => { first.resolve({ status: 200, body: CORRELATION }) })
+    expect(screen.getByText('総サンプル数: 20件')).toBeInTheDocument()
+    expect(screen.queryByText('総サンプル数: 10件')).not.toBeInTheDocument()
+  })
+
+  it('相関：前の取得が後から失敗しても、最後の取得の結果を消してエラーにしない', async () => {
+    const first = deferred()
+    const second = deferred()
+    mockFetch({ [CORRELATION_URL]: [first.route, second.route] })
+    const { rerender } = render(<CorrelationTab headers={HEADERS_A} />)
+    rerender(<CorrelationTab headers={HEADERS_B} />)
+
+    await act(async () => { second.resolve({ status: 200, body: CORRELATION }) })
+    expect(await screen.findByText('総サンプル数: 10件')).toBeInTheDocument()
+
+    await act(async () => { first.resolve({ status: 500 }) })
+    expect(screen.getByText('総サンプル数: 10件')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('相関：最後の取得が終わるまでは、前の取得が終わっても読み込み中のまま', async () => {
+    const first = deferred()
+    const second = deferred()
+    mockFetch({ [CORRELATION_URL]: [first.route, second.route] })
+    const { rerender } = render(<CorrelationTab headers={HEADERS_A} />)
+    rerender(<CorrelationTab headers={HEADERS_B} />)
+
+    await act(async () => { first.resolve({ status: 200, body: CORRELATION }) })
+    expect(screen.getByRole('progressbar')).toBeInTheDocument()
+    expect(screen.queryByText('総サンプル数: 10件')).not.toBeInTheDocument()
+
+    await act(async () => { second.resolve({ status: 200, body: { ...CORRELATION, total_samples: 20 } }) })
+    expect(await screen.findByText('総サンプル数: 20件')).toBeInTheDocument()
+  })
+
+  it('フェーズ別：条件が変わる前の取得の応答が後から届いても、最後の取得の結果のまま変わらない', async () => {
+    const first = deferred()
+    const second = deferred()
+    mockFetch({ [PHASE_URL]: [first.route, second.route] })
+    const { rerender } = render(<PhaseMetricsTab headers={HEADERS_A} />)
+    rerender(<PhaseMetricsTab headers={HEADERS_B} />)
+
+    await act(async () => { second.resolve({ status: 200, body: phases('面接') }) })
+    expect(await screen.findByText('面接')).toBeInTheDocument()
+
+    await act(async () => { first.resolve({ status: 200, body: phases('自己分析') }) })
+    expect(screen.getByText('面接')).toBeInTheDocument()
+    expect(screen.queryByText('自己分析')).not.toBeInTheDocument()
+  })
+
+  it('フェーズ別：前の取得が後から失敗しても、最後の取得の結果を消してエラーにしない', async () => {
+    const first = deferred()
+    const second = deferred()
+    mockFetch({ [PHASE_URL]: [first.route, second.route] })
+    const { rerender } = render(<PhaseMetricsTab headers={HEADERS_A} />)
+    rerender(<PhaseMetricsTab headers={HEADERS_B} />)
+
+    await act(async () => { second.resolve({ status: 200, body: phases('面接') }) })
+    expect(await screen.findByText('面接')).toBeInTheDocument()
+
+    await act(async () => { first.resolve({ status: 500 }) })
+    expect(screen.getByText('面接')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 })

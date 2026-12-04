@@ -641,3 +641,14 @@ Backend 側（`OPENAI_WEB_SEARCH_CONTEXT_SIZE` が効く企業検索）は
 - RAG の企業リサーチ・ヒント生成のトークン使用量が `api_call_logs` に無いため、削減の効果を数字で確認できない（#1294）。**削減の再検討は計測の整備後**に行う。
 - 穴判定の緩和・Brave への切り替え・公式サイト取得の有効化・業種の LLM 分類は、いずれも今回は行わない。
 - 安い検索 API（Brave など）の採用は、企業データの正しさを検証する前は見送る判断とし、公的 API（法人番号・gBizINFO）を先に使う。単価の比較は [検索プロバイダのコスト](search-provider-cost.md) を参照。
+
+## 「有報から」の主張と EDINET 取得の整合（SOCAIAGENT-828）
+
+方針: **EDINET の取り込み（SOCAIAGENT-726）には接続せず、AI 取得経路から有報の断定を外す**。
+
+- 理由: 企業プロフィールの取得（`company_info_fetcher`）は Web 検索 + LLM 抽出で、EDINET の事実（`company_facts`、`source_type=edinet`）を読まない。接続するにはプロフィール項目ごとの出典管理（項目別の取得元）が要り、並行している取得元優先順位の変更と衝突するため見送った。
+- 変更: 検索・抽出プロンプトから「直近有価証券報告書の連結従業員数」といった有報の断定を削除した。`employee_count_basis` は、根拠から連結・単体が分かるときだけ入れる。以前は区別が無いと `consolidated` に決め打ちしていたが、空のままにする（表示は人数のみ）。
+- 有報・EDINET と表示してよいのは、出典が実際に EDINET のとき（企業研究チャットの回答元 `type=edinet`、EDINET 取り込みの事実）だけ。AI 推定の数字に有報の根拠を付けない。
+- オンデマンド取得（`company_research_ondemand`）の検索語「有価証券報告書 OR 公式発表」は検索のヒントで、保存する出典は `web_search` のまま。
+- プロンプトの版ラベル（現在は全工程共通の `v2`）は上げていない。版は工程ごとの本文（`Body`）に付く仕組みで、今回変えた検索文・スキーマはその外にあるため。
+- テスト: `company_info_prompt_claims_test.go`（有報・EDINET を根拠として要求しないこと）、`TestMergeCompanyInfoGaps`（区別が無いとき連結にしないこと）。

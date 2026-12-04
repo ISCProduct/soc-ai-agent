@@ -898,8 +898,8 @@ module "chroma" {
   container_name                 = "chroma"
   container_image                = "chromadb/chroma:0.6.3"
   container_port                 = 8000
-  cpu                            = 512
-  memory                         = 1024
+  cpu                            = var.chroma_cpu
+  memory                         = var.chroma_memory
   desired_count                  = var.rag_review_desired_count
   service_discovery_registry_arn = aws_service_discovery_service.chroma.arn
   enable_execute_command         = true
@@ -935,14 +935,14 @@ module "chroma" {
   depends_on = [aws_efs_mount_target.chroma]
 }
 
-# backend/frontendのCPU使用率に応じたオートスケーリング(0〜2タスク)。
+# backend/frontend/rag-reviewのCPU使用率に応じたオートスケーリング(上限は *_max_capacity、容量計画は docs/wiki/capacity-plan.md)。
 # min_capacityの実値はuptimeスケジューラ(prod-uptime-scheduler.yml)が稼働日に応じて
 # 0/1へ更新するため、desired_countと同様にignore_changesで実態を尊重する。
 # ここをignoreしないと、稼働日にスケジューラがdesired_count=1にしても
 # min_capacity=0のままCPUターゲット追跡が0まで縮退させ、しかもタスク0では
 # CPUメトリクスが出ないため自力復帰できない(本番APIが断続的に503になる)。
 resource "aws_appautoscaling_target" "backend" {
-  max_capacity       = 2
+  max_capacity       = var.backend_max_capacity
   min_capacity       = var.backend_desired_count
   resource_id        = "service/${var.project_name}/backend"
   scalable_dimension = "ecs:service:DesiredCount"
@@ -972,8 +972,50 @@ resource "aws_appautoscaling_policy" "backend_cpu" {
   }
 }
 
+# rag-review もCPUで水平スケールさせる(SOCAIAGENT-821)。chroma は EFS 上の単一書き込み主体
+# (IS_PERSISTENT) のため水平に増やさない。サイズ(chroma_cpu/chroma_memory)で受ける。
+# min_capacity は backend/frontend と同じくuptimeスケジューラが 0/1 に更新するので ignore する。
+# スケジューラは「スケーラブルターゲット登録済み」なら min を desired に合わせて max を引き継ぐ。
+# 初期 min は 0 固定。rag_review_desired_count(既定1)を使うと、停止日に apply したとき
+# min=1 の下限へ引き上げられて rag-review が起動したまま残るため。
+# サービスの desired_count は module 側で ignore_changes なので、min=0 の登録は既存タスクを起動も停止もしない。
+# 稼働日の min はスケジューラ(prod-uptime-scheduler.yml / prod-scale.sh)が desired に合わせる。
+# min=0 のまま通常の CPU 追跡を掛けると、スケジューラが min を合わせるまでの間に 0 台へ縮退し復帰できない。
+# rag-review は scale-in を止め、apply 直後も既存タスクをポリシーで 0 に落とさない（SOCAIAGENT-821）。
+resource "aws_appautoscaling_target" "rag_review" {
+  max_capacity       = var.rag_review_max_capacity
+  min_capacity       = 0
+  resource_id        = "service/${var.project_name}/rag-review"
+  scalable_dimension = "ecs:service:DesiredCount"
+  service_namespace  = "ecs"
+
+  lifecycle {
+    ignore_changes = [min_capacity]
+  }
+
+  depends_on = [module.rag_review]
+}
+
+resource "aws_appautoscaling_policy" "rag_review_cpu" {
+  name               = "${var.project_name}-rag-review-cpu"
+  policy_type        = "TargetTrackingScaling"
+  resource_id        = aws_appautoscaling_target.rag_review.resource_id
+  scalable_dimension = aws_appautoscaling_target.rag_review.scalable_dimension
+  service_namespace  = aws_appautoscaling_target.rag_review.service_namespace
+
+  target_tracking_scaling_policy_configuration {
+    predefined_metric_specification {
+      predefined_metric_type = "ECSServiceAverageCPUUtilization"
+    }
+    target_value       = 70
+    scale_in_cooldown  = 300
+    scale_out_cooldown = 60
+    disable_scale_in   = true
+  }
+}
+
 resource "aws_appautoscaling_target" "frontend" {
-  max_capacity       = 2
+  max_capacity       = var.frontend_max_capacity
   min_capacity       = var.frontend_desired_count
   resource_id        = "service/${var.project_name}/frontend"
   scalable_dimension = "ecs:service:DesiredCount"

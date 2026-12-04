@@ -83,7 +83,6 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/labstack/echo/v4"
 )
@@ -274,10 +273,8 @@ func main() {
 	// Redis（#617）: レート制限共有 + 永続ジョブキュー。未設定時はインメモリ/go func フォールバック。
 	rdb := redisx.NewFromEnv()
 	if rdb != nil {
-		middleware.ConfigureRateLimiters(
-			middleware.NewRedisRateLimiter(rdb, "login", time.Minute, 20),
-			middleware.NewRedisRateLimiter(rdb, "password_reset", time.Hour, 5),
-		)
+		// 全てのIP/利用者単位の制限器を共有Redisへ（複数タスクでも上限が二重にならない）
+		middleware.UseRedisRateLimiters(rdb)
 	}
 	var jobEnqueuer shared.JobEnqueuer
 	var queueServer *queue.Server
@@ -416,6 +413,13 @@ func main() {
 	crossFeatureService := flywheel.NewCrossFeatureIntegrationService(userWeightScoreRepo)
 	crossFeatureService.SetGrowthRecorder(growthRecorder)
 	interviewService.SetCrossFeatureService(crossFeatureService)
+	// 面接の全体同時数の上限（SOCAIAGENT-823）。0 以下で無制限。Redis があれば複数タスクで共有する。
+	interviewCapacityGate := interview.NewCapacityGate(rdb,
+		int64(shared.GetIntEnv("INTERVIEW_MAX_CONCURRENT_SESSIONS", 30)),
+		interview.SlotTTLMinutes(shared.GetIntEnv("INTERVIEW_SLOT_TTL_MINUTES", 45)))
+	// 学校（組織）単位の上限。1 校が全体枠を食い尽くさないための設定。0 以下は学校単位では制限しない。
+	interviewCapacityGate.SetOrgLimit(int64(shared.GetIntEnv("INTERVIEW_MAX_CONCURRENT_SESSIONS_PER_ORG", 0)))
+	interviewService.SetCapacityGate(interviewCapacityGate)
 	interviewService.SetMatchingRunner(matchingService)
 	interviewService.SetAIBudget(aiBudgetService)
 	interviewService.SetCompanyQuestionRepo(interviewCompanyQuestionRepo)
@@ -543,6 +547,8 @@ func main() {
 	adminDashboardController.SetOrganizationService(organizationService)
 	adminDashboardController.SetFunnelSource(repositories.NewConversionFunnelRepository(db))
 	adminCostsController := admincontrollers.NewAdminCostsController(apiCostService, realtimeUsageService, companySearchBudget)
+	adminCostsController.SetInterviewCapacity(interviewCapacityGate)
+	adminCostsController.SetOrganizationNames(repositories.NewOrganizationRepository(db))
 	adminAIBudgetController := admincontrollers.NewAIBudgetController(aiBudgetService, auditLogService)
 	userAIBudgetController := usercontrollers.NewAIBudgetController(aiBudgetService)
 	adminVectorService := admin.NewAdminVectorService()
