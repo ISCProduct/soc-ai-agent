@@ -122,7 +122,7 @@ func (r *CollectiveInsightRepository) UpsertBehaviorSummary(summary *models.Anon
 func (r *CollectiveInsightRepository) GetTopPassRateCompanies(limit int) ([]models.AnonymizedBehaviorSummary, error) {
 	var summaries []models.AnonymizedBehaviorSummary
 	err := r.db.Where("apply_count >= 3").
-		Order("pass_rate DESC").
+		Order("pass_rate DESC, company_id ASC"). // 同率の企業の並びを固定する（SOCAIAGENT-781）
 		Limit(limit).
 		Find(&summaries).Error
 	return summaries, err

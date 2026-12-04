@@ -19,7 +19,13 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     })
     const text = await response.text()
     if (!response.ok) {
-      return NextResponse.json({ error: text || 'Failed to update status' }, { status: response.status })
+      // POST /api/applications と同じく、Backend の {"error":"..."} を二重に包まない（SOCAIAGENT-765）
+      let message = text || 'Failed to update status'
+      try {
+        const parsed: { error?: unknown } = JSON.parse(text)
+        if (typeof parsed.error === 'string' && parsed.error !== '') message = parsed.error
+      } catch { /* JSON でなければそのまま使う */ }
+      return NextResponse.json({ error: message }, { status: response.status })
     }
     return NextResponse.json(JSON.parse(text))
   } catch (error) {

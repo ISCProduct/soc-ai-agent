@@ -420,3 +420,62 @@ func TestAdminCompanyGraphController_Crawl_ExternalServiceSuccess(t *testing.T) 
 	assert.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
 	assert.Equal(t, true, body["ok"])
 }
+
+// ---- 範囲の検証（SOCAIAGENT-782） ----
+
+func TestAdminDashboardController_ListUsers_PageTooLarge(t *testing.T) {
+	req := testsupport.WithSchoolFilter(httptest.NewRequest(http.MethodGet, "/api/admin/dashboard/users?page=10001", nil), nil)
+	rec := httptest.NewRecorder()
+	userRepo := &mocks.UserRepositoryMock{}
+	testsupport.AssertStatus(t, newAdminDashboardController(userRepo, nil, nil).ListUsers, testsupport.NewCtx(req, rec), http.StatusBadRequest)
+	userRepo.AssertNotCalled(t, "ListUsersPaged", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+}
+
+func TestAdminInterviewController_ListSessions_PageTooLarge(t *testing.T) {
+	req := testsupport.WithSchoolFilter(httptest.NewRequest(http.MethodGet, "/api/admin/interviews?page=10001", nil), nil)
+	rec := httptest.NewRecorder()
+	// サービスは nil。page の検証より先に呼ばれれば panic する
+	c := admincontrollers.NewAdminInterviewController(nil, nil, nil)
+	testsupport.AssertStatus(t, c.ListSessions, testsupport.NewCtx(req, rec), http.StatusBadRequest)
+}
+
+func TestAdminCompanyGraphController_TargetYear_Validation(t *testing.T) {
+	tests := []struct {
+		name       string
+		year       string
+		wantStatus int
+		wantYear   int
+	}{
+		{name: "下限", year: "1900", wantStatus: http.StatusOK, wantYear: 1900},
+		{name: "上限", year: "2100", wantStatus: http.StatusOK, wantYear: 2100},
+		{name: "下限-1", year: "1899", wantStatus: http.StatusBadRequest},
+		{name: "上限+1", year: "2101", wantStatus: http.StatusBadRequest},
+		{name: "大きすぎる値", year: "99999999", wantStatus: http.StatusBadRequest},
+		{name: "数字でない", year: "abc", wantStatus: http.StatusBadRequest},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/admin/company-graph/target-year?year="+tt.year, nil)
+			rec := httptest.NewRecorder()
+			testsupport.AssertStatus(t, newAdminCompanyGraphController().TargetYear, testsupport.NewCtx(req, rec), tt.wantStatus)
+			if tt.wantStatus == http.StatusOK {
+				var body map[string]int
+				assert.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+				assert.Equal(t, tt.wantYear, body["target_year"])
+			}
+		})
+	}
+}
+
+// クロールの本文の year も、範囲外ならクロールを始める前に 400 にする。
+// pipeline は nil なので、検証を通り抜ければ 500 になる
+func TestAdminCompanyGraphController_Crawl_InvalidYear(t *testing.T) {
+	for _, year := range []string{"1899", "2101", "99999999"} {
+		t.Run(year, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/api/admin/company-graph/crawl", strings.NewReader(`{"year":`+year+`}`))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			testsupport.AssertStatus(t, newAdminCompanyGraphController().Crawl, testsupport.NewCtx(req, rec), http.StatusBadRequest)
+		})
+	}
+}

@@ -71,7 +71,39 @@ func TestCollectiveInsightController_GetRecommendations_Success(t *testing.T) {
 	svc.AssertExpectations(t)
 }
 
+// SOCAIAGENT-780: 空の結果は null ではなく [] で返す
+func TestCollectiveInsightController_GetRecommendations_NilFromService_ReturnsEmptyArray(t *testing.T) {
+	svc := &mocks.CollectiveInsightServiceMock{}
+	svc.On("GetCollectiveRecommendations", uint(1), "sess-1", []uint(nil)).Return(nil, nil)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/collective-insights/recommendations?session_id=sess-1", nil)
+	req = testsupport.WithUserID(req, 1)
+	rec := httptest.NewRecorder()
+	testsupport.AssertStatus(t, newCollectiveInsightController(svc).GetRecommendations, testsupport.NewCtx(req, rec), http.StatusOK)
+
+	var resp map[string]json.RawMessage
+	require.NoError(t, json.NewDecoder(rec.Body).Decode(&resp))
+	assert.JSONEq(t, `[]`, string(resp["recommendations"]))
+	assert.JSONEq(t, `0`, string(resp["count"]))
+	svc.AssertExpectations(t)
+}
+
 // ---- GetTopPassRateCompanies ----
+
+// SOCAIAGENT-780: サービスが nil を返しても、companies は null ではなく []
+func TestCollectiveInsightController_GetTopPassRateCompanies_NilFromService_ReturnsEmptyArray(t *testing.T) {
+	svc := &mocks.CollectiveInsightServiceMock{}
+	svc.On("GetTopPassRateCompanies", 10).Return(nil, nil)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/collective-insights/top-companies", nil)
+	rec := httptest.NewRecorder()
+	testsupport.AssertStatus(t, newCollectiveInsightController(svc).GetTopPassRateCompanies, testsupport.NewCtx(req, rec), http.StatusOK)
+
+	var resp map[string]json.RawMessage
+	require.NoError(t, json.NewDecoder(rec.Body).Decode(&resp))
+	assert.JSONEq(t, `[]`, string(resp["companies"]))
+	svc.AssertExpectations(t)
+}
 
 func TestCollectiveInsightController_GetTopPassRateCompanies_ServiceError(t *testing.T) {
 	svc := &mocks.CollectiveInsightServiceMock{}
