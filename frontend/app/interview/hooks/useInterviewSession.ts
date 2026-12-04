@@ -47,6 +47,7 @@ export function useInterviewSession({
   setStatus,
 }: UseInterviewSessionArgs) {
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [turnFailed, setTurnFailed] = useState(false)
   const [utterances, setUtterances] = useState<Utterance[]>([])
   const [partialUser, setPartialUser] = useState('')
   const [partialAi, setPartialAi] = useState('')
@@ -143,6 +144,7 @@ export function useInterviewSession({
     setUtterances,
     setErrorMessage,
     setUtteranceSaveFailed,
+    setTurnFailed,
     onLimitReached: () => { void handleStop(false, true) },
     onVoiceDegradeUpdate: (reason) => {
       setVoiceDegradeReason(reason)
@@ -222,6 +224,7 @@ export function useInterviewSession({
     stoppingRef.current = false
     companyContextGenerationRef.current++
     setErrorMessage(null)
+    setTurnFailed(false)
     setUtterances([])
     setPartialUser(''); setPartialAi('')
     setVoiceDegradeReason(null)
@@ -359,6 +362,7 @@ export function useInterviewSession({
 
   return {
     errorMessage,
+    turnFailed,
     utterances,
     partialUser,
     partialAi,
