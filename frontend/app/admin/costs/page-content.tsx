@@ -1,26 +1,37 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { formatNumber } from '@/lib/i18n/format'
 import Link from 'next/link'
 import dynamic from 'next/dynamic'
-import { ArrowLeft, Info } from 'lucide-react'
-import { authService } from '@/lib/auth'
-import { useRequirePlatformAdmin } from '@/lib/admin/use-require-platform-admin'
-import { cn } from '@/lib/utils'
-import { AIBudgetSettings } from '@/components/admin/AIBudgetSettings'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Badge } from '@/components/ui/badge'
-import { PriceBasisBadge, type PriceBasis } from './price-basis-badge'
-import { Progress } from '@/components/ui/progress'
 import {
-  Table,
+  Alert,
+  Box,
+  Button,
+  Card,
+  CardContent,
+  Chip,
+  CircularProgress,
+  IconButton,
+  LinearProgress,
   TableBody,
   TableCell,
   TableHead,
-  TableHeader,
   TableRow,
-} from '@/components/ui/table'
+  ToggleButton,
+  ToggleButtonGroup,
+  Tooltip,
+  Typography,
+} from '@mui/material'
+import ArrowBackIcon from '@mui/icons-material/ArrowBack'
+import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined'
+import { authService } from '@/lib/auth'
+import { useRequirePlatformAdmin } from '@/lib/admin/use-require-platform-admin'
+import { AIBudgetSettings } from '@/components/admin/AIBudgetSettings'
+import { AdminTableWrapper } from '@/components/admin/AdminTableWrapper'
+import { PriceBasisBadge, type PriceBasis } from './price-basis-badge'
+
+// この画面は以前 shadcn/ui（radix + Tailwind）で作っていた。他の管理画面と同じ MUI にそろえた（SOCAIAGENT-532）。
 
 type DailyRow = {
   date: string
@@ -107,6 +118,15 @@ type RealtimeUserRow = {
 
 const DAY_RANGES = [7, 30, 90] as const
 
+/** KPI の値の色。warning.main は白地でのコントラストが足りないので、黄は warning.dark にする */
+const LEVEL_COLOR = {
+  ok: 'success.main',
+  warn: 'warning.dark',
+  danger: 'error.main',
+} as const
+
+type Level = keyof typeof LEVEL_COLOR
+
 async function readCostJson(res: Response): Promise<Record<string, unknown>> {
   const text = await res.text()
   if (!text.trim()) {
@@ -128,37 +148,128 @@ function costErrorMessage(data: Record<string, unknown>): string {
   return err.trim() || 'コストの取得に失敗しました'
 }
 
-function Spinner({ className }: { className?: string }) {
-  return (
-    <div
-      className={cn(
-        'size-4 animate-spin rounded-full border-2 border-current border-t-transparent',
-        className,
-      )}
-    />
-  )
-}
-
 function KpiCard({
   label,
   value,
-  valueClassName,
+  level,
   caption,
 }: {
   label: string
-  value: React.ReactNode
-  valueClassName?: string
-  caption?: React.ReactNode
+  value: ReactNode
+  level?: Level
+  caption?: ReactNode
 }) {
   return (
-    <Card className="flex-1 min-w-[200px]">
-      <CardContent className="px-6">
-        <p className="text-sm text-muted-foreground">{label}</p>
-        <p className={cn('text-3xl font-bold mt-1', valueClassName)}>{value}</p>
-        {caption ? <p className="text-xs text-muted-foreground mt-1">{caption}</p> : null}
+    <Card variant="outlined" sx={{ flex: 1, minWidth: 200 }}>
+      <CardContent>
+        <Typography variant="body2" color="text.secondary">
+          {label}
+        </Typography>
+        <Typography
+          component="p"
+          sx={{ fontSize: '1.875rem', fontWeight: 700, mt: 0.5, color: level ? LEVEL_COLOR[level] : undefined }}
+        >
+          {value}
+        </Typography>
+        {caption ? (
+          <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 0.5 }}>
+            {caption}
+          </Typography>
+        ) : null}
       </CardContent>
     </Card>
   )
+}
+
+/** カードの見出しと、右側に置く操作（期間・軸の切り替え） */
+function SectionCard({
+  title,
+  subtitle,
+  action,
+  children,
+  last = false,
+}: {
+  title: ReactNode
+  subtitle?: ReactNode
+  action?: ReactNode
+  children: ReactNode
+  last?: boolean
+}) {
+  return (
+    <Card variant="outlined" sx={{ mb: last ? 0 : 3 }}>
+      <CardContent>
+        <Box
+          sx={{
+            display: 'flex',
+            flexDirection: { xs: 'column', sm: 'row' },
+            alignItems: { sm: 'center' },
+            justifyContent: 'space-between',
+            gap: 1,
+            mb: 2,
+          }}
+        >
+          <Box>
+            <Typography variant="subtitle1" component="h2" fontWeight={700} sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+              {title}
+            </Typography>
+            {subtitle ? (
+              <Typography variant="body2" color="text.secondary">
+                {subtitle}
+              </Typography>
+            ) : null}
+          </Box>
+          {action}
+        </Box>
+        {children}
+      </CardContent>
+    </Card>
+  )
+}
+
+/** 期間・内訳の軸の切り替え。押されている方は aria-pressed で分かる */
+function Segmented<T extends string | number>({
+  value,
+  options,
+  onChange,
+  label,
+}: {
+  value: T
+  options: readonly { value: T; label: string }[]
+  onChange: (value: T) => void
+  label: string
+}) {
+  return (
+    <ToggleButtonGroup
+      exclusive
+      size="small"
+      color="primary"
+      value={value}
+      aria-label={label}
+      // 押されているボタンをもう一度押すと null が来る。選択を外さない
+      onChange={(_e, next: T | null) => {
+        if (next !== null) onChange(next)
+      }}
+    >
+      {options.map((o) => (
+        <ToggleButton key={String(o.value)} value={o.value} sx={{ px: 1.5, py: 0.5 }}>
+          {o.label}
+        </ToggleButton>
+      ))}
+    </ToggleButtonGroup>
+  )
+}
+
+/** 数値の列（右寄せ・桁をそろえる） */
+function Num({ children }: { children: ReactNode }) {
+  return (
+    <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+      {children}
+    </TableCell>
+  )
+}
+
+function NumHead({ children }: { children: ReactNode }) {
+  return <TableCell align="right">{children}</TableCell>
 }
 
 /**
@@ -168,7 +279,7 @@ function KpiCard({
 function EmptyRow({ colSpan, pending }: { colSpan: number; pending: boolean }) {
   return (
     <TableRow>
-      <TableCell colSpan={colSpan} className="text-center text-muted-foreground py-6">
+      <TableCell colSpan={colSpan} align="center" sx={{ color: 'text.secondary', py: 3 }}>
         {pending ? '読み込み中' : 'データなし'}
       </TableCell>
     </TableRow>
@@ -176,15 +287,29 @@ function EmptyRow({ colSpan, pending }: { colSpan: number; pending: boolean }) {
 }
 
 /** 表ではない欄（内訳・グラフ）の0件のときの文。EmptyRow と同じ使い分け。 */
-function EmptyText({ pending, className = 'py-6' }: { pending: boolean; className?: string }) {
-  return <p className={cn('text-center text-muted-foreground', className)}>{pending ? '読み込み中' : 'データなし'}</p>
+function EmptyText({ pending, py = 3 }: { pending: boolean; py?: number }) {
+  return (
+    <Typography variant="body2" color="text.secondary" align="center" sx={{ py }}>
+      {pending ? '読み込み中' : 'データなし'}
+    </Typography>
+  )
 }
 
 const CostBarChart = dynamic(() => import('./cost-bar-chart'), {
   ssr: false,
   loading: () => (
-    <p className="text-center text-sm text-muted-foreground py-8">グラフを読み込み中</p>
+    <Typography variant="body2" color="text.secondary" align="center" sx={{ py: 4 }}>
+      グラフを読み込み中
+    </Typography>
   ),
+})
+
+/** 縦に長い表は、この高さで中だけスクロールし、見出しの行は上に止める */
+const scrollTable = (maxHeight?: number) => ({
+  tableProps: { size: 'small' as const, stickyHeader: maxHeight !== undefined },
+  containerProps: {
+    sx: { mt: 2, maxHeight, border: 1, borderColor: 'divider', borderRadius: 1 },
+  },
 })
 
 export default function PageContent() {
@@ -268,51 +393,59 @@ export default function PageContent() {
   /** グラフ。0件で読み込み中なら、グラフの部品（0件だと「データなし」を出す）の代わりに「読み込み中」を出す */
   const chart = (data: Record<string, unknown>[], labelKey: string) =>
     pending && data.length === 0 ? (
-      <EmptyText pending className="text-sm py-8" />
+      <EmptyText pending py={4} />
     ) : (
       <CostBarChart data={data} valueKey="total_cost_usd" labelKey={labelKey} />
     )
 
+  const monthCost = summary?.current_month_cost_usd ?? 0
+  const monthLevel: Level = monthCost > 50 ? 'danger' : monthCost > 20 ? 'warn' : 'ok'
+  const search = summary?.company_search
+  const searchLevel: Level = search?.exceeded ? 'danger' : (search?.remaining ?? 1) < 200 ? 'warn' : 'ok'
+  const dayOptions = DAY_RANGES.map((d) => ({ value: d, label: `${d}日` }))
+
   return (
-    <div className="max-w-[1100px] mx-auto w-full p-4 sm:p-6 md:p-8">
-      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2 mb-6">
-        <div className="flex items-center gap-1.5">
-          <Link
-            href="/admin"
-            aria-label="戻る"
-            className="inline-flex size-8 items-center justify-center rounded-md hover:bg-accent text-foreground"
-          >
-            <ArrowLeft className="size-5" />
-          </Link>
-          <h1 className="text-2xl font-bold tracking-tight">APIコストモニタリング</h1>
-        </div>
-        {loading && <Spinner className="text-muted-foreground mt-1" />}
-      </div>
+    <Box sx={{ maxWidth: 1100, mx: 'auto', width: '100%', p: { xs: 2, sm: 3, md: 4 } }}>
+      <Box
+        sx={{
+          display: 'flex',
+          flexDirection: { xs: 'column', sm: 'row' },
+          alignItems: { sm: 'flex-start' },
+          justifyContent: 'space-between',
+          gap: 1,
+          mb: 3,
+        }}
+      >
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+          <IconButton component={Link} href="/admin" aria-label="戻る">
+            <ArrowBackIcon />
+          </IconButton>
+          <Typography variant="h5" component="h1" fontWeight={700}>
+            APIコストモニタリング
+          </Typography>
+        </Box>
+        {loading && <CircularProgress size={20} aria-label="コストを読み込み中" sx={{ mt: 1 }} />}
+      </Box>
 
       {error && (
-        <div className="mb-4 rounded-md border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive flex items-center justify-between">
-          <span>{error}</span>
-          <button type="button" onClick={() => setError('')} className="text-xs underline">
-            閉じる
-          </button>
-        </div>
+        <Alert
+          severity="error"
+          sx={{ mb: 2 }}
+          action={
+            <Button color="inherit" size="small" onClick={() => setError('')}>
+              閉じる
+            </Button>
+          }
+        >
+          {error}
+        </Alert>
       )}
 
       <AIBudgetSettings />
 
       {/* KPI Cards */}
-      <div className="flex flex-wrap gap-4 mb-6">
-        <KpiCard
-          label="今月の合計コスト"
-          value={`$${(summary?.current_month_cost_usd ?? 0).toFixed(4)}`}
-          valueClassName={
-            (summary?.current_month_cost_usd ?? 0) > 50
-              ? 'text-destructive'
-              : (summary?.current_month_cost_usd ?? 0) > 20
-                ? 'text-amber-600'
-                : 'text-emerald-600'
-          }
-        />
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 2, mb: 3 }}>
+        <KpiCard label="今月の合計コスト" value={`$${monthCost.toFixed(4)}`} level={monthLevel} />
         <KpiCard label={`過去${dailyDays}日合計コスト`} value={`$${totalDailyCost.toFixed(4)}`} />
         <KpiCard
           label={`過去${dailyDays}日 APIコール数`}
@@ -327,300 +460,234 @@ export default function PageContent() {
           label="企業 Search 今月"
           value={
             <>
-              {formatNumber(summary?.company_search?.count ?? 0)}
-              <span className="text-base text-muted-foreground font-normal">
-                {' '}/ {formatNumber(summary?.company_search?.limit ?? 2000)}
-              </span>
+              {formatNumber(search?.count ?? 0)}
+              <Box component="span" sx={{ fontSize: '1rem', color: 'text.secondary', fontWeight: 400 }}>
+                {' '}/ {formatNumber(search?.limit ?? 2000)}
+              </Box>
             </>
           }
-          valueClassName={
-            summary?.company_search?.exceeded
-              ? 'text-destructive'
-              : (summary?.company_search?.remaining ?? 1) < 200
-                ? 'text-amber-600'
-                : 'text-emerald-600'
-          }
-          caption={`残 ${summary?.company_search?.remaining ?? '—'}${summary?.company_search?.enforce === false ? ' (observe)' : ''}`}
+          level={searchLevel}
+          caption={`残 ${search?.remaining ?? '—'}${search?.enforce === false ? ' (observe)' : ''}`}
         />
-      </div>
+      </Box>
 
       {/* Daily cost chart */}
-      <Card className="mb-6">
-        <CardHeader className="flex-row items-center justify-between space-y-0">
-          <CardTitle className="text-base">日次コスト推移</CardTitle>
-          <div className="inline-flex rounded-md border p-0.5">
-            {DAY_RANGES.map((d) => (
-              <button
-                key={d}
-                type="button"
-                onClick={() => setDailyDays(d)}
-                className={cn(
-                  'px-3 py-1 text-xs rounded-sm font-medium transition-colors',
-                  dailyDays === d
-                    ? 'bg-primary text-primary-foreground'
-                    : 'text-muted-foreground hover:bg-accent',
-                )}
-              >
-                {d}日
-              </button>
+      <SectionCard
+        title="日次コスト推移"
+        action={<Segmented label="集計の期間" value={dailyDays} options={dayOptions} onChange={setDailyDays} />}
+      >
+        {chart(daily, 'date')}
+        <AdminTableWrapper {...scrollTable(300)}>
+          <TableHead>
+            <TableRow>
+              <TableCell>日付</TableCell>
+              <NumHead>コスト (USD)</NumHead>
+              <NumHead>トークン数</NumHead>
+              <NumHead>コール数</NumHead>
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {[...daily].reverse().map((row) => (
+              <TableRow key={row.date}>
+                <TableCell>{row.date}</TableCell>
+                <Num>${row.total_cost_usd.toFixed(6)}</Num>
+                <Num>{formatNumber(row.total_tokens)}</Num>
+                <Num>{formatNumber(row.call_count)}</Num>
+              </TableRow>
             ))}
-          </div>
-        </CardHeader>
-        <CardContent>
-          {chart(daily, 'date')}
-          <div className="mt-4 max-h-[300px] overflow-y-auto rounded-md border">
-            <Table>
-              <TableHeader className="sticky top-0 bg-muted/80 backdrop-blur">
-                <TableRow>
-                  <TableHead>日付</TableHead>
-                  <TableHead className="text-right">コスト (USD)</TableHead>
-                  <TableHead className="text-right">トークン数</TableHead>
-                  <TableHead className="text-right">コール数</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {[...daily].reverse().map((row) => (
-                  <TableRow key={row.date}>
-                    <TableCell>{row.date}</TableCell>
-                    <TableCell className="text-right">${row.total_cost_usd.toFixed(6)}</TableCell>
-                    <TableCell className="text-right">{formatNumber(row.total_tokens)}</TableCell>
-                    <TableCell className="text-right">{formatNumber(row.call_count)}</TableCell>
-                  </TableRow>
-                ))}
-                {daily.length === 0 && <EmptyRow colSpan={4} pending={pending} />}
-              </TableBody>
-            </Table>
-          </div>
-        </CardContent>
-      </Card>
+            {daily.length === 0 && <EmptyRow colSpan={4} pending={pending} />}
+          </TableBody>
+        </AdminTableWrapper>
+      </SectionCard>
 
       {/* Monthly chart */}
-      <Card className="mb-6">
-        <CardHeader>
-          <CardTitle className="text-base">月次コスト推移（過去12ヶ月）</CardTitle>
-        </CardHeader>
-        <CardContent>
-          {chart(monthly, 'month')}
-          <div className="mt-4 overflow-y-auto rounded-md border">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>月</TableHead>
-                  <TableHead className="text-right">コスト (USD)</TableHead>
-                  <TableHead className="text-right">トークン数</TableHead>
-                  <TableHead className="text-right">コール数</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {[...monthly].reverse().map((row) => (
-                  <TableRow key={row.month}>
-                    <TableCell>{row.month}</TableCell>
-                    <TableCell className="text-right">${row.total_cost_usd.toFixed(4)}</TableCell>
-                    <TableCell className="text-right">{formatNumber(row.total_tokens)}</TableCell>
-                    <TableCell className="text-right">{formatNumber(row.call_count)}</TableCell>
-                  </TableRow>
-                ))}
-                {monthly.length === 0 && <EmptyRow colSpan={4} pending={pending} />}
-              </TableBody>
-            </Table>
-          </div>
-        </CardContent>
-      </Card>
+      <SectionCard title="月次コスト推移（過去12ヶ月）">
+        {chart(monthly, 'month')}
+        <AdminTableWrapper {...scrollTable()}>
+          <TableHead>
+            <TableRow>
+              <TableCell>月</TableCell>
+              <NumHead>コスト (USD)</NumHead>
+              <NumHead>トークン数</NumHead>
+              <NumHead>コール数</NumHead>
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {[...monthly].reverse().map((row) => (
+              <TableRow key={row.month}>
+                <TableCell>{row.month}</TableCell>
+                <Num>${row.total_cost_usd.toFixed(4)}</Num>
+                <Num>{formatNumber(row.total_tokens)}</Num>
+                <Num>{formatNumber(row.call_count)}</Num>
+              </TableRow>
+            ))}
+            {monthly.length === 0 && <EmptyRow colSpan={4} pending={pending} />}
+          </TableBody>
+        </AdminTableWrapper>
+      </SectionCard>
 
       {/* Realtime usage */}
-      <Card className="mb-6">
-        <CardHeader>
-          <CardTitle className="text-base flex items-center gap-1.5">
+      <SectionCard
+        title={
+          <>
             Realtime 利用状況
-            <span
-              title="コスト計算方法: トークン使用量が記録されている場合はトークンベース（音声入力 $100/1M・出力 $200/1M、テキスト入力 $5/1M・出力 $15/1M）、記録がない場合は時間ベース（INTERVIEW_COST_PER_MIN_USD × 利用分数）で算出します。"
-              className="text-muted-foreground cursor-help"
-            >
-              <Info className="size-4" />
-            </span>
-          </CardTitle>
-          <p className="text-sm text-muted-foreground">
-            過去{dailyDays}日合計: ${realtimeDailyCost.toFixed(4)}
-          </p>
-        </CardHeader>
-        <CardContent>
-          {chart(realtimeDaily, 'date')}
-          <div className="mt-4 max-h-[280px] overflow-y-auto rounded-md border">
-            <Table>
-              <TableHeader className="sticky top-0 bg-muted/80 backdrop-blur">
-                <TableRow>
-                  <TableHead>日付</TableHead>
-                  <TableHead className="text-right">コスト (USD)</TableHead>
-                  <TableHead className="text-right">時間 (分)</TableHead>
-                  <TableHead className="text-right">セッション数</TableHead>
-                  <TableHead className="text-right">利用ユーザー数</TableHead>
-                  <TableHead className="text-right">音声入力 (tok)</TableHead>
-                  <TableHead className="text-right">音声出力 (tok)</TableHead>
-                  <TableHead className="text-right">テキスト入力 (tok)</TableHead>
-                  <TableHead className="text-right">テキスト出力 (tok)</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {[...realtimeDaily].reverse().map((row) => (
-                  <TableRow key={row.date}>
-                    <TableCell>{row.date}</TableCell>
-                    <TableCell className="text-right">${row.total_cost_usd.toFixed(4)}</TableCell>
-                    <TableCell className="text-right">{(row.total_duration_seconds / 60).toFixed(1)}</TableCell>
-                    <TableCell className="text-right">{formatNumber(row.session_count)}</TableCell>
-                    <TableCell className="text-right">{formatNumber(row.user_count)}</TableCell>
-                    <TableCell className="text-right">{formatNumber(row.total_input_audio_tokens ?? 0)}</TableCell>
-                    <TableCell className="text-right">{formatNumber(row.total_output_audio_tokens ?? 0)}</TableCell>
-                    <TableCell className="text-right">{formatNumber(row.total_input_text_tokens ?? 0)}</TableCell>
-                    <TableCell className="text-right">{formatNumber(row.total_output_text_tokens ?? 0)}</TableCell>
-                  </TableRow>
-                ))}
-                {realtimeDaily.length === 0 && <EmptyRow colSpan={9} pending={pending} />}
-              </TableBody>
-            </Table>
-          </div>
-        </CardContent>
-      </Card>
+            <Tooltip title="コスト計算方法: トークン使用量が記録されている場合はトークンベース（音声入力 $100/1M・出力 $200/1M、テキスト入力 $5/1M・出力 $15/1M）、記録がない場合は時間ベース（INTERVIEW_COST_PER_MIN_USD × 利用分数）で算出します。">
+              <IconButton size="small" aria-label="Realtime のコストの計算方法">
+                <InfoOutlinedIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
+          </>
+        }
+        subtitle={`過去${dailyDays}日合計: $${realtimeDailyCost.toFixed(4)}`}
+      >
+        {chart(realtimeDaily, 'date')}
+        <AdminTableWrapper {...scrollTable(280)}>
+          <TableHead>
+            <TableRow>
+              <TableCell>日付</TableCell>
+              <NumHead>コスト (USD)</NumHead>
+              <NumHead>時間 (分)</NumHead>
+              <NumHead>セッション数</NumHead>
+              <NumHead>利用ユーザー数</NumHead>
+              <NumHead>音声入力 (tok)</NumHead>
+              <NumHead>音声出力 (tok)</NumHead>
+              <NumHead>テキスト入力 (tok)</NumHead>
+              <NumHead>テキスト出力 (tok)</NumHead>
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {[...realtimeDaily].reverse().map((row) => (
+              <TableRow key={row.date}>
+                <TableCell>{row.date}</TableCell>
+                <Num>${row.total_cost_usd.toFixed(4)}</Num>
+                <Num>{(row.total_duration_seconds / 60).toFixed(1)}</Num>
+                <Num>{formatNumber(row.session_count)}</Num>
+                <Num>{formatNumber(row.user_count)}</Num>
+                <Num>{formatNumber(row.total_input_audio_tokens ?? 0)}</Num>
+                <Num>{formatNumber(row.total_output_audio_tokens ?? 0)}</Num>
+                <Num>{formatNumber(row.total_input_text_tokens ?? 0)}</Num>
+                <Num>{formatNumber(row.total_output_text_tokens ?? 0)}</Num>
+              </TableRow>
+            ))}
+            {realtimeDaily.length === 0 && <EmptyRow colSpan={9} pending={pending} />}
+          </TableBody>
+        </AdminTableWrapper>
+      </SectionCard>
 
       {/* Realtime users */}
-      <Card className="mb-6">
-        <CardHeader>
-          <CardTitle className="text-base">Realtime ユーザー別利用（過去30日）</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="overflow-y-auto rounded-md border">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>User ID</TableHead>
-                  <TableHead className="text-right">コスト (USD)</TableHead>
-                  <TableHead className="text-right">時間 (分)</TableHead>
-                  <TableHead className="text-right">セッション数</TableHead>
-                  <TableHead className="text-right">音声入力 (tok)</TableHead>
-                  <TableHead className="text-right">音声出力 (tok)</TableHead>
-                  <TableHead className="text-right">テキスト入力 (tok)</TableHead>
-                  <TableHead className="text-right">テキスト出力 (tok)</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {realtimeUsers.map((row) => (
-                  <TableRow key={row.user_id}>
-                    <TableCell>{row.user_id}</TableCell>
-                    <TableCell className="text-right">${row.total_cost_usd.toFixed(4)}</TableCell>
-                    <TableCell className="text-right">{(row.total_duration_seconds / 60).toFixed(1)}</TableCell>
-                    <TableCell className="text-right">{formatNumber(row.session_count)}</TableCell>
-                    <TableCell className="text-right">{formatNumber(row.total_input_audio_tokens ?? 0)}</TableCell>
-                    <TableCell className="text-right">{formatNumber(row.total_output_audio_tokens ?? 0)}</TableCell>
-                    <TableCell className="text-right">{formatNumber(row.total_input_text_tokens ?? 0)}</TableCell>
-                    <TableCell className="text-right">{formatNumber(row.total_output_text_tokens ?? 0)}</TableCell>
-                  </TableRow>
-                ))}
-                {realtimeUsers.length === 0 && <EmptyRow colSpan={8} pending={pending} />}
-              </TableBody>
-            </Table>
-          </div>
-        </CardContent>
-      </Card>
+      <SectionCard title="Realtime ユーザー別利用（過去30日）">
+        <AdminTableWrapper {...scrollTable()}>
+          <TableHead>
+            <TableRow>
+              <TableCell>User ID</TableCell>
+              <NumHead>コスト (USD)</NumHead>
+              <NumHead>時間 (分)</NumHead>
+              <NumHead>セッション数</NumHead>
+              <NumHead>音声入力 (tok)</NumHead>
+              <NumHead>音声出力 (tok)</NumHead>
+              <NumHead>テキスト入力 (tok)</NumHead>
+              <NumHead>テキスト出力 (tok)</NumHead>
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {realtimeUsers.map((row) => (
+              <TableRow key={row.user_id}>
+                <TableCell>{row.user_id}</TableCell>
+                <Num>${row.total_cost_usd.toFixed(4)}</Num>
+                <Num>{(row.total_duration_seconds / 60).toFixed(1)}</Num>
+                <Num>{formatNumber(row.session_count)}</Num>
+                <Num>{formatNumber(row.total_input_audio_tokens ?? 0)}</Num>
+                <Num>{formatNumber(row.total_output_audio_tokens ?? 0)}</Num>
+                <Num>{formatNumber(row.total_input_text_tokens ?? 0)}</Num>
+                <Num>{formatNumber(row.total_output_text_tokens ?? 0)}</Num>
+              </TableRow>
+            ))}
+            {realtimeUsers.length === 0 && <EmptyRow colSpan={8} pending={pending} />}
+          </TableBody>
+        </AdminTableWrapper>
+      </SectionCard>
 
       {/* 利用量の内訳（#1294）。ローカル推論はコスト0なので、件数とレイテンシで効果を見る */}
-      <Card className="mb-6">
-        <CardHeader>
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <CardTitle className="text-base">AI利用量の内訳（過去{dailyDays}日）</CardTitle>
-            <div className="inline-flex rounded-md border p-0.5">
-              {BREAKDOWN_AXES.map((axis) => (
-                <button
-                  key={axis.value}
-                  type="button"
-                  onClick={() => setBreakdownAxis(axis.value)}
-                  className={cn(
-                    'px-3 py-1 text-xs rounded-sm font-medium transition-colors',
-                    breakdownAxis === axis.value
-                      ? 'bg-primary text-primary-foreground'
-                      : 'text-muted-foreground hover:bg-accent',
-                  )}
-                >
-                  {axis.label}
-                </button>
-              ))}
-            </div>
-          </div>
-        </CardHeader>
-        <CardContent>
-          {breakdown.length === 0 ? (
-            <EmptyText pending={pending} />
-          ) : (
-            <div className="overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>{BREAKDOWN_AXES.find((a) => a.value === breakdownAxis)?.label}</TableHead>
-                    <TableHead className="text-right">コスト (推定 USD)</TableHead>
-                    <TableHead className="text-right">呼び出し数</TableHead>
-                    <TableHead className="text-right">トークン数</TableHead>
-                    <TableHead className="text-right">平均レイテンシ</TableHead>
-                    <TableHead className="text-right">キャッシュヒット</TableHead>
+      <SectionCard
+        title={`AI利用量の内訳（過去${dailyDays}日）`}
+        action={
+          <Segmented
+            label="内訳の軸"
+            value={breakdownAxis}
+            options={BREAKDOWN_AXES}
+            onChange={setBreakdownAxis}
+          />
+        }
+      >
+        {breakdown.length === 0 ? (
+          <EmptyText pending={pending} />
+        ) : (
+          <>
+            <AdminTableWrapper>
+              <TableHead>
+                <TableRow>
+                  <TableCell>{BREAKDOWN_AXES.find((a) => a.value === breakdownAxis)?.label}</TableCell>
+                  <NumHead>コスト (推定 USD)</NumHead>
+                  <NumHead>呼び出し数</NumHead>
+                  <NumHead>トークン数</NumHead>
+                  <NumHead>平均レイテンシ</NumHead>
+                  <NumHead>キャッシュヒット</NumHead>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {breakdown.map((row) => (
+                  <TableRow key={row.key}>
+                    <TableCell>
+                      <Chip label={row.key} size="small" variant="outlined" />
+                    </TableCell>
+                    <Num>${row.total_cost_usd.toFixed(4)}</Num>
+                    <Num>{formatNumber(row.call_count)}</Num>
+                    <Num>{formatNumber(row.total_tokens)}</Num>
+                    <Num>{formatNumber(Math.round(row.avg_latency_ms))} ms</Num>
+                    <Num>{formatNumber(row.cache_hit_count)}</Num>
                   </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {breakdown.map((row) => (
-                    <TableRow key={row.key}>
-                      <TableCell>
-                        <Badge variant="outline">{row.key}</Badge>
-                      </TableCell>
-                      <TableCell className="text-right tabular-nums">${row.total_cost_usd.toFixed(4)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{formatNumber(row.call_count)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{formatNumber(row.total_tokens)}</TableCell>
-                      <TableCell className="text-right tabular-nums">
-                        {formatNumber(Math.round(row.avg_latency_ms))} ms
-                      </TableCell>
-                      <TableCell className="text-right tabular-nums">{formatNumber(row.cache_hit_count)}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-              <p className="text-xs text-muted-foreground mt-3">
-                コストは記録時の単価で計算した推定値です。実請求額とは一致しません。
-                ローカル推論は $0 で記録されるため、件数とレイテンシで効果を見てください。
-              </p>
-            </div>
-          )}
-        </CardContent>
-      </Card>
+                ))}
+              </TableBody>
+            </AdminTableWrapper>
+            <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 1.5 }}>
+              コストは記録時の単価で計算した推定値です。実請求額とは一致しません。
+              ローカル推論は $0 で記録されるため、件数とレイテンシで効果を見てください。
+            </Typography>
+          </>
+        )}
+      </SectionCard>
 
       {/* Model breakdown */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">モデル別コスト内訳（過去30日）</CardTitle>
-        </CardHeader>
-        <CardContent>
-          {(summary?.model_breakdown ?? []).length === 0 ? (
-            <EmptyText pending={pending} />
-          ) : (
-            <div className="flex flex-col gap-3">
-              {(summary?.model_breakdown ?? []).map((row) => (
-                <div key={row.model}>
-                  <div className="flex items-center gap-2 mb-1">
-                    <Badge variant="outline">{row.model}</Badge>
-                    <PriceBasisBadge basis={row.price_basis} />
-                    <span className="text-xs text-muted-foreground">
-                      {formatNumber(row.call_count)} calls / {formatNumber(row.total_tokens)} tokens
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Progress
-                      value={Math.min(100, (row.total_cost_usd / maxDailyModel) * 100)}
-                      className="flex-1"
-                    />
-                    <span className="text-sm w-16 text-right tabular-nums">
-                      ${row.total_cost_usd.toFixed(4)}
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </CardContent>
-      </Card>
-    </div>
+      <SectionCard title="モデル別コスト内訳（過去30日）" last>
+        {(summary?.model_breakdown ?? []).length === 0 ? (
+          <EmptyText pending={pending} />
+        ) : (
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+            {(summary?.model_breakdown ?? []).map((row) => (
+              <Box key={row.model}>
+                <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, mb: 0.5 }}>
+                  <Chip label={row.model} size="small" variant="outlined" />
+                  <PriceBasisBadge basis={row.price_basis} />
+                  <Typography variant="caption" color="text.secondary">
+                    {formatNumber(row.call_count)} calls / {formatNumber(row.total_tokens)} tokens
+                  </Typography>
+                </Box>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                  <LinearProgress
+                    variant="determinate"
+                    value={Math.min(100, (row.total_cost_usd / maxDailyModel) * 100)}
+                    aria-label={`${row.model} のコストの割合`}
+                    sx={{ flex: 1, height: 8, borderRadius: 4 }}
+                  />
+                  <Typography variant="body2" sx={{ width: 64, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                    ${row.total_cost_usd.toFixed(4)}
+                  </Typography>
+                </Box>
+              </Box>
+            ))}
+          </Box>
+        )}
+      </SectionCard>
+    </Box>
   )
 }
