@@ -272,7 +272,12 @@ export default function PageContent() {
               <Button
                 variant="contained"
                 startIcon={<WorkIcon />}
-                onClick={() => router.push(`/interview?company_id=${company.id}`)}
+                onClick={() => {
+                  // 面接ページは company_name が無いと企業を事前選択しない
+                  const query = new URLSearchParams({ company_id: String(company.id), company_name: company.name })
+                  if (company.industry) query.set('industry', company.industry)
+                  router.push(`/interview?${query.toString()}`)
+                }}
               >
                 この企業で面接練習
               </Button>

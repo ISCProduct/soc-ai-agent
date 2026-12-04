@@ -5,7 +5,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -18,20 +20,8 @@ import (
 func writeTargetAllowed(target, appEnv, host string, allowRemote, confirmProduction bool) error {
 	target = strings.ToLower(strings.TrimSpace(target))
 	appEnv = strings.ToLower(strings.TrimSpace(appEnv))
-	if target != "local" && target != "staging" && target != "production" {
-		return fmt.Errorf("target must be local, staging, or production")
-	}
-	envMatches := false
-	switch target {
-	case "local":
-		envMatches = appEnv == "local" || appEnv == "development" || appEnv == "dev" || appEnv == "test"
-	case "staging":
-		envMatches = appEnv == "staging"
-	case "production":
-		envMatches = appEnv == "production"
-	}
-	if !envMatches {
-		return fmt.Errorf("target does not match APP_ENV")
+	if err := validateTargetEnvironment(target, appEnv); err != nil {
+		return err
 	}
 	isLoopback := strings.EqualFold(host, "localhost")
 	if ip := netParseIP(host); ip {
@@ -44,6 +34,43 @@ func writeTargetAllowed(target, appEnv, host string, allowRemote, confirmProduct
 		return fmt.Errorf("production writes require --confirm-production")
 	}
 	return nil
+}
+
+func validateTargetEnvironment(target, appEnv string) error {
+	target = strings.ToLower(strings.TrimSpace(target))
+	appEnv = strings.ToLower(strings.TrimSpace(appEnv))
+	if target != "local" && target != "staging" && target != "production" {
+		return fmt.Errorf("target must be local, staging, or production")
+	}
+	if target == "local" && (appEnv == "local" || appEnv == "development" || appEnv == "dev" || appEnv == "test") || target == appEnv {
+		return nil
+	}
+	return fmt.Errorf("target does not match APP_ENV")
+}
+
+func datasetImportID(target, companiesPath, relationsPath string) (string, error) {
+	hash := sha256.New()
+	_, _ = io.WriteString(hash, strings.ToLower(strings.TrimSpace(target))+"\x00")
+	for _, path := range []string{companiesPath, relationsPath} {
+		if path == "" {
+			_, _ = io.WriteString(hash, "\x00")
+			continue
+		}
+		file, err := os.Open(path)
+		if err != nil {
+			return "", err
+		}
+		_, copyErr := io.Copy(hash, file)
+		closeErr := file.Close()
+		if copyErr != nil {
+			return "", copyErr
+		}
+		if closeErr != nil {
+			return "", closeErr
+		}
+		_, _ = io.WriteString(hash, "\x00")
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
 func netParseIP(host string) bool {
@@ -426,7 +453,7 @@ func parseDatePointer(raw string) *time.Time {
 	if raw == "" {
 		return nil
 	}
-	value, err := time.Parse("2006-01-02", raw)
+	value, err := time.ParseInLocation("2006-01-02", raw, time.Local)
 	if err != nil {
 		return nil
 	}

@@ -317,8 +317,11 @@ func (s *CompanyCorrelationMapService) Build(ctx context.Context, focusID uint) 
 			continue
 		}
 		key := undirectedPairKey(edge.FromID, edge.ToID, edge.RelationType)
-		if _, seen := businessByPair[key]; seen {
+		if previous, seen := businessByPair[key]; seen {
 			// 鏡像の取引行は片方だけ残す（向きは信頼しない）
+			if (edge.VerificationStatus == "verified") != (previous.VerificationStatus == "verified") && edge.VerificationStatus == "verified" {
+				businessByPair[key] = edge
+			}
 			continue
 		}
 		businessByPair[key] = edge

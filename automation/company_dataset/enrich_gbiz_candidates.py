@@ -66,7 +66,10 @@ def open_records(path: Path):
 
 def valid_http_url(value: str) -> str:
     value = value.strip()
-    parsed = urlparse(value)
+    try:
+        parsed = urlparse(value)
+    except ValueError:
+        return ""
     if parsed.scheme not in {"http", "https"} or not parsed.netloc or parsed.username or parsed.password or len(value) > 500:
         return ""
     return value

@@ -1,0 +1,138 @@
+/**
+ * @jest-environment jsdom
+ */
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import ScoutTemplatesPage from '@/app/company-portal/scout-templates/page'
+import { companyScoutService, type ScoutTemplate } from '@/lib/company/scouts'
+
+jest.mock('next/navigation', () => {
+  const router = { replace: jest.fn(), push: jest.fn() }
+  return { useRouter: () => router }
+})
+
+jest.mock('@/lib/company/auth', () => ({
+  companyAuthService: {
+    getStoredUser: () => ({ id: 1 }),
+  },
+}))
+
+jest.mock('@/lib/company/scouts', () => ({
+  companyScoutService: {
+    listTemplates: jest.fn(),
+    createTemplate: jest.fn(),
+    updateTemplate: jest.fn(),
+    deleteTemplate: jest.fn(),
+  },
+}))
+
+const scouts = companyScoutService as jest.Mocked<typeof companyScoutService>
+const stamp = '2026-01-01T00:00:00Z'
+
+function template(id: number, title: string, body: string): ScoutTemplate {
+  return { id, title, body, created_at: stamp, updated_at: stamp }
+}
+
+function deferred<T>() {
+  let resolve: (value: T) => void = () => {}
+  let reject: (reason: unknown) => void = () => {}
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+describe('スカウトテンプレート', () => {
+  beforeEach(() => {
+    scouts.listTemplates.mockReset()
+    scouts.createTemplate.mockReset()
+    scouts.updateTemplate.mockReset()
+    scouts.deleteTemplate.mockReset()
+    scouts.listTemplates.mockResolvedValue({ items: [template(3, '既存', '本文')] })
+    scouts.createTemplate.mockResolvedValue(template(4, '新規', '本文です'))
+    scouts.updateTemplate.mockResolvedValue(template(3, '既存', '本文'))
+    scouts.deleteTemplate.mockResolvedValue(undefined)
+  })
+
+  async function fillAndSave(title = '案内', body = '本文です') {
+    fireEvent.change(await screen.findByLabelText(/タイトル/), { target: { value: title } })
+    fireEvent.change(screen.getByLabelText(/本文/), { target: { value: body } })
+    fireEvent.click(screen.getByRole('button', { name: 'テンプレートを保存' }))
+  }
+
+  it('保存を続けて押しても作成は1回で、保存中は押せない', async () => {
+    const pending = deferred<ScoutTemplate>()
+    scouts.createTemplate.mockReturnValue(pending.promise)
+    render(<ScoutTemplatesPage />)
+    await fillAndSave()
+    const button = screen.getByRole('button', { name: '保存中…' })
+    expect(button).toBeDisabled()
+    fireEvent.click(button)
+    expect(scouts.createTemplate).toHaveBeenCalledTimes(1)
+    await act(async () => pending.resolve(template(4, '案内', '本文です')))
+    expect(await screen.findByRole('button', { name: 'テンプレートを保存' })).toBeEnabled()
+  })
+
+  it('空白だけでは送らず、足りない欄を知らせる', async () => {
+    render(<ScoutTemplatesPage />)
+    fireEvent.change(await screen.findByLabelText(/タイトル/), { target: { value: '   ' } })
+    fireEvent.change(screen.getByLabelText(/本文/), { target: { value: '本文です' } })
+    fireEvent.click(screen.getByRole('button', { name: 'テンプレートを保存' }))
+    expect(await screen.findByText('タイトルは必須です')).toBeInTheDocument()
+    expect(scouts.createTemplate).not.toHaveBeenCalled()
+
+    fireEvent.change(screen.getByLabelText(/タイトル/), { target: { value: '案内' } })
+    fireEvent.change(screen.getByLabelText(/本文/), { target: { value: '  ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'テンプレートを保存' }))
+    expect(await screen.findByText('本文は必須です')).toBeInTheDocument()
+    expect(scouts.createTemplate).not.toHaveBeenCalled()
+  })
+
+  it('編集中の更新も続けて押しても1回だけ', async () => {
+    const pending = deferred<ScoutTemplate>()
+    scouts.updateTemplate.mockReturnValue(pending.promise)
+    render(<ScoutTemplatesPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'この文面を編集' }))
+    fireEvent.click(screen.getByRole('button', { name: 'テンプレートを更新' }))
+    fireEvent.click(screen.getByRole('button', { name: '保存中…' }))
+    expect(scouts.updateTemplate).toHaveBeenCalledTimes(1)
+    await act(async () => pending.resolve(template(3, '既存', '本文')))
+  })
+
+  it('保存に失敗しても入力は残り、もう一度保存できる', async () => {
+    scouts.createTemplate.mockRejectedValueOnce(new Error('保存できませんでした'))
+    render(<ScoutTemplatesPage />)
+    fireEvent.change(await screen.findByLabelText(/タイトル/), { target: { value: '案内' } })
+    fireEvent.change(screen.getByLabelText(/本文/), { target: { value: '本文です' } })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'テンプレートを保存' }))
+    })
+    expect(await screen.findByText('保存できませんでした')).toBeInTheDocument()
+    expect(screen.getByLabelText(/タイトル/)).toHaveValue('案内')
+    scouts.createTemplate.mockResolvedValue(template(4, '案内', '本文です'))
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'テンプレートを保存' }))
+    })
+    expect(scouts.createTemplate).toHaveBeenCalledTimes(2)
+  })
+
+  it('削除を続けて押しても1回で、失敗したら知らせてもう一度押せる', async () => {
+    const pending = deferred<void>()
+    scouts.deleteTemplate.mockReturnValue(pending.promise)
+    render(<ScoutTemplatesPage />)
+    fireEvent.click(await screen.findByRole('button', { name: '削除' }))
+    const remove = screen.getByRole('button', { name: '削除する' })
+    fireEvent.click(remove)
+    fireEvent.click(screen.getByRole('button', { name: '削除中…' }))
+    expect(scouts.deleteTemplate).toHaveBeenCalledTimes(1)
+    await act(async () => pending.resolve())
+
+    scouts.deleteTemplate.mockRejectedValueOnce(new Error('削除に失敗しました'))
+    fireEvent.click(await screen.findByRole('button', { name: '削除' }))
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '削除する' }))
+    })
+    expect(await screen.findByText('削除に失敗しました')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+})

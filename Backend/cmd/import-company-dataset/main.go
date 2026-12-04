@@ -68,6 +68,9 @@ func main() {
 	if strings.TrimSpace(*backupS3Key) != "" && !*apply {
 		log.Fatal("--backup-s3-key は --apply と同時に指定してください")
 	}
+	if *validateOnly && (*restorePath != "" || *restoreS3Key != "") {
+		log.Fatal("--validate-only と --restore は同時に指定できません")
+	}
 	if strings.TrimSpace(*envFile) != "" {
 		if err := godotenv.Load(*envFile); err != nil {
 			log.Fatalf("環境設定ファイルを読み込めません: %v", err)
@@ -87,6 +90,9 @@ func main() {
 	if *validateOnly {
 		fmt.Printf("CSV検証完了: 企業 %d 行 / 確認済み関係 %d 行 / 未確認関係スキップ %d 行\n", len(companies), len(relations), skippedRelations)
 		return
+	}
+	if err := validateTargetEnvironment(*target, os.Getenv("APP_ENV")); err != nil {
+		log.Fatal(err)
 	}
 	if *apply || *restorePath != "" || *restoreS3Key != "" {
 		if err := writeTargetAllowed(*target, os.Getenv("APP_ENV"), dbHost(), *allowRemote, *confirmProduction); err != nil {
@@ -110,12 +116,18 @@ func main() {
 		}
 		defer cleanup()
 		if err := restoreImport(db, path, *target); err != nil {
+			cleanup()
 			log.Fatalf("復元失敗: %v", err)
 		}
+		cleanup()
 		return
 	}
 
-	plan, err := prepareImport(db, companies, relations)
+	importID, err := datasetImportID(*target, *companiesPath, *relationsPath)
+	if err != nil {
+		log.Fatalf("取込データの識別子を作成できません: %v", err)
+	}
+	plan, err := prepareImport(db, companies, relations, importID)
 	if err != nil {
 		log.Fatalf("取込計画の作成失敗: %v", err)
 	}
@@ -131,7 +143,7 @@ func main() {
 		fmt.Println("変更対象がないため、DBとbackupは変更していません。")
 		return
 	}
-	backup := makeBackup(*target, plan)
+	backup := makeBackup(*target, plan, importID)
 	if err := writeNewBackup(*backupPath, backup); err != nil {
 		log.Fatalf("backupを書き込めません。DBは変更していません: %v", err)
 	}
@@ -140,7 +152,7 @@ func main() {
 			log.Fatalf("S3へbackupを保存できません。DBは変更していません: %v", err)
 		}
 	}
-	if err := applyImport(db, plan); err != nil {
+	if err := applyImport(db, plan, importID); err != nil {
 		log.Fatalf("DB書き込み失敗（トランザクションをロールバックしました）。backup: %s: %v", *backupPath, err)
 	}
 	fmt.Printf("取込完了: backup=%s\n", *backupPath)
@@ -196,10 +208,11 @@ type relationSnapshot struct {
 }
 
 type relationChange struct {
-	Key    relationKey       `json:"key"`
-	Before *relationSnapshot `json:"before,omitempty"`
-	After  relationSnapshot  `json:"after"`
-	Create bool              `json:"create"`
+	Key            relationKey       `json:"key"`
+	Before         *relationSnapshot `json:"before,omitempty"`
+	After          relationSnapshot  `json:"after"`
+	Create         bool              `json:"create"`
+	RestoreDeleted bool              `json:"restore_deleted,omitempty"`
 }
 
 type importPlan struct {
@@ -216,6 +229,7 @@ type importPlan struct {
 type importBackup struct {
 	Version   int              `json:"version"`
 	Target    string           `json:"target"`
+	ImportID  string           `json:"import_id"`
 	CreatedAt time.Time        `json:"created_at"`
 	Companies []companyChange  `json:"companies"`
 	Relations []relationChange `json:"relations"`
@@ -245,7 +259,7 @@ func loadRelations(path string) ([]relationRow, int, error) {
 	return parseRelationCSV(f)
 }
 
-func prepareImport(db *gorm.DB, companies []companyRow, relations []relationRow) (*importPlan, error) {
+func prepareImport(db *gorm.DB, companies []companyRow, relations []relationRow, importID string) (*importPlan, error) {
 	plan := &importPlan{}
 	needed := map[string]struct{}{}
 	for _, row := range companies {
@@ -412,6 +426,13 @@ func prepareImport(db *gorm.DB, companies []companyRow, relations []relationRow)
 		}
 		current := matches[0]
 		if current.DeletedAt.Valid {
+			if current.DataImportRestoreEligible && current.DataImportID == importID {
+				incoming := snapshotRelation(relationFromRow(row))
+				if snapshotRelation(current) == incoming {
+					plan.RelationCreates = append(plan.RelationCreates, relationChange{Key: key, After: incoming, Create: true, RestoreDeleted: true})
+					continue
+				}
+			}
 			plan.RelationSkipped++
 			continue
 		}
@@ -429,7 +450,7 @@ func prepareImport(db *gorm.DB, companies []companyRow, relations []relationRow)
 	return plan, nil
 }
 
-func applyImport(db *gorm.DB, plan *importPlan) error {
+func applyImport(db *gorm.DB, plan *importPlan, importID string) error {
 	return db.Transaction(func(tx *gorm.DB) error {
 		companyIDs := map[string]uint{}
 		const companyBatchSize = 500
@@ -510,6 +531,9 @@ func applyImport(db *gorm.DB, plan *importPlan) error {
 				return fmt.Errorf("dry-run後に法人番号 %s の企業が複数になったため全件を中止", company.CorporateNumber)
 			}
 			seenNumbers[company.CorporateNumber] = struct{}{}
+			if company.DeletedAt.Valid {
+				return fmt.Errorf("企業 %s が論理削除済みのため関係の取込を中止", company.CorporateNumber)
+			}
 			if _, ok := companyIDs[company.CorporateNumber]; !ok {
 				companyIDs[company.CorporateNumber] = company.ID
 			}
@@ -522,6 +546,21 @@ func applyImport(db *gorm.DB, plan *importPlan) error {
 			query := relationQuery(tx.Unscoped(), change.Key, parentID, childID, fromID, toID)
 			var current models.CompanyRelation
 			err = query.Clauses(clause.Locking{Strength: "UPDATE"}).First(&current).Error
+			if change.RestoreDeleted {
+				if err != nil {
+					return fmt.Errorf("復元対象の関係 %s を再取得できません: %w", change.Key.RelationType, err)
+				}
+				if !current.DeletedAt.Valid || !current.DataImportRestoreEligible || current.DataImportID != importID || snapshotRelation(current) != change.After {
+					return fmt.Errorf("関係 %s の復元状態がdry-run後に変わったため全件を中止", change.Key.RelationType)
+				}
+				applyRelationSnapshot(&current, change.After)
+				current.DeletedAt = gorm.DeletedAt{}
+				current.DataImportRestoreEligible = false
+				if err := tx.Unscoped().Save(&current).Error; err != nil {
+					return err
+				}
+				continue
+			}
 			if change.Create {
 				if err == nil {
 					return fmt.Errorf("関係 %s がdry-run後に作成されたため全件を中止", change.Key.RelationType)
@@ -530,6 +569,7 @@ func applyImport(db *gorm.DB, plan *importPlan) error {
 					return err
 				}
 				relation := relationFromSnapshot(change.Key, change.After, parentID, childID, fromID, toID)
+				relation.DataImportID = importID
 				if err := tx.Create(&relation).Error; err != nil {
 					return err
 				}
@@ -553,8 +593,8 @@ func applyImport(db *gorm.DB, plan *importPlan) error {
 	})
 }
 
-func makeBackup(target string, plan *importPlan) importBackup {
-	backup := importBackup{Version: 2, Target: target, CreatedAt: time.Now().UTC()}
+func makeBackup(target string, plan *importPlan, importID string) importBackup {
+	backup := importBackup{Version: 3, Target: target, ImportID: importID, CreatedAt: time.Now().UTC()}
 	backup.Companies = append(backup.Companies, plan.CompanyCreates...)
 	backup.Companies = append(backup.Companies, plan.CompanyUpdates...)
 	backup.Relations = append(backup.Relations, plan.RelationCreates...)
@@ -566,6 +606,9 @@ func writeNewBackup(path string, backup importBackup) error {
 	b, err := json.MarshalIndent(backup, "", "  ")
 	if err != nil {
 		return err
+	}
+	if len(b) > maxBackupBytes {
+		return fmt.Errorf("backupがサイズ上限を超えています。DBは変更していません")
 	}
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
@@ -579,6 +622,13 @@ func writeNewBackup(path string, backup importBackup) error {
 }
 
 func restoreImport(db *gorm.DB, path, target string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if info.Size() > maxBackupBytes {
+		return fmt.Errorf("backupがサイズ上限を超えています")
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return err
@@ -588,7 +638,7 @@ func restoreImport(db *gorm.DB, path, target string) error {
 	if err := json.NewDecoder(io.LimitReader(f, 256<<20)).Decode(&backup); err != nil {
 		return err
 	}
-	if backup.Version != 1 && backup.Version != 2 {
+	if backup.Version != 1 && backup.Version != 2 && backup.Version != 3 {
 		return fmt.Errorf("未対応のbackup versionです")
 	}
 	if backup.Target != target {
@@ -617,6 +667,13 @@ func restoreImport(db *gorm.DB, path, target string) error {
 				continue
 			}
 			if change.Before == nil {
+				if backup.Version < 3 || backup.ImportID == "" || current.DataImportID != backup.ImportID {
+					continue
+				}
+				current.DataImportRestoreEligible = true
+				if err := tx.Save(&current).Error; err != nil {
+					return err
+				}
 				if err := tx.Delete(&current).Error; err != nil {
 					return err
 				}

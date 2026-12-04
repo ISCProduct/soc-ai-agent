@@ -9,26 +9,28 @@ import (
 
 // CompanyRelation 企業間の関係（資本関係・ビジネス関係）
 type CompanyRelation struct {
-	ID                 uint           `gorm:"primarykey" json:"id"`
-	ParentID           *uint          `gorm:"index" json:"parent_id"`                         // 親会社ID（資本関係の場合）
-	ChildID            *uint          `gorm:"index" json:"child_id"`                          // 子会社ID（資本関係の場合）
-	FromID             *uint          `gorm:"index" json:"from_id"`                           // 供給元企業ID（ビジネス関係の場合）
-	ToID               *uint          `gorm:"index" json:"to_id"`                             // 供給先企業ID（ビジネス関係の場合）
-	RelationType       string         `gorm:"type:varchar(50);not null" json:"relation_type"` // 関係タイプ: capital_subsidiary, capital_affiliate, business
-	Ratio              *float64       `json:"ratio,omitempty"`                                // 出資比率（資本関係の場合）
-	Description        string         `gorm:"type:text" json:"description"`                   // 関係の説明
-	SourceType         string         `gorm:"type:varchar(32);not null;default:'legacy'" json:"source_type,omitempty"`
-	SourceURL          string         `gorm:"type:varchar(500);not null;default:''" json:"source_url,omitempty"`
-	SourceTitle        string         `gorm:"type:varchar(255);not null;default:''" json:"source_title,omitempty"`
-	SourceLocator      string         `gorm:"type:varchar(255);not null;default:''" json:"source_locator,omitempty"`
-	SourceExcerpt      string         `gorm:"type:text" json:"source_excerpt,omitempty"`
-	SourceAsOf         *time.Time     `gorm:"type:date" json:"source_as_of,omitempty"`
-	SourceFetchedAt    *time.Time     `json:"source_fetched_at,omitempty"`
-	VerificationStatus string         `gorm:"type:varchar(16);not null;default:'legacy'" json:"verification_status,omitempty"`
-	IsActive           bool           `gorm:"default:true" json:"is_active"`
-	CreatedAt          time.Time      `json:"created_at"`
-	UpdatedAt          time.Time      `json:"updated_at"`
-	DeletedAt          gorm.DeletedAt `gorm:"index" json:"deleted_at,omitempty"`
+	ID                        uint           `gorm:"primarykey" json:"id"`
+	ParentID                  *uint          `gorm:"index" json:"parent_id"`                         // 親会社ID（資本関係の場合）
+	ChildID                   *uint          `gorm:"index" json:"child_id"`                          // 子会社ID（資本関係の場合）
+	FromID                    *uint          `gorm:"index" json:"from_id"`                           // 供給元企業ID（ビジネス関係の場合）
+	ToID                      *uint          `gorm:"index" json:"to_id"`                             // 供給先企業ID（ビジネス関係の場合）
+	RelationType              string         `gorm:"type:varchar(50);not null" json:"relation_type"` // 関係タイプ: capital_subsidiary, capital_affiliate, business
+	Ratio                     *float64       `json:"ratio,omitempty"`                                // 出資比率（資本関係の場合）
+	Description               string         `gorm:"type:text" json:"description"`                   // 関係の説明
+	SourceType                string         `gorm:"type:varchar(32);not null;default:'legacy'" json:"source_type,omitempty"`
+	SourceURL                 string         `gorm:"type:varchar(500);not null;default:''" json:"source_url,omitempty"`
+	SourceTitle               string         `gorm:"type:varchar(255);not null;default:''" json:"source_title,omitempty"`
+	SourceLocator             string         `gorm:"type:varchar(255);not null;default:''" json:"source_locator,omitempty"`
+	SourceExcerpt             string         `gorm:"type:text" json:"source_excerpt,omitempty"`
+	SourceAsOf                *time.Time     `gorm:"type:date" json:"source_as_of,omitempty"`
+	SourceFetchedAt           *time.Time     `json:"source_fetched_at,omitempty"`
+	VerificationStatus        string         `gorm:"type:varchar(16);not null;default:'legacy'" json:"verification_status,omitempty"`
+	DataImportID              string         `gorm:"type:varchar(64);not null;default:''" json:"-"`
+	DataImportRestoreEligible bool           `gorm:"not null;default:false" json:"-"`
+	IsActive                  bool           `gorm:"default:true" json:"is_active"`
+	CreatedAt                 time.Time      `json:"created_at"`
+	UpdatedAt                 time.Time      `json:"updated_at"`
+	DeletedAt                 gorm.DeletedAt `gorm:"index" json:"deleted_at,omitempty"`
 
 	// リレーション
 	Parent *Company `gorm:"foreignKey:ParentID" json:"parent,omitempty"`

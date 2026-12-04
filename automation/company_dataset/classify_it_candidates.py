@@ -30,7 +30,7 @@ CLASSIFICATION = re.compile(r"(?:^|[-:])(?:39[1-9]|40[1-9])(?:[-:]|$)")
 
 def classify(name: str, industry: str, business: str) -> tuple[str, str]:
     if CLASSIFICATION.search(industry):
-        return "日本標準産業分類39・40", "事業概要欄に細分類コード391–409"
+        return "日本標準産業分類39・40", "業種分類コード391–409"
     has_it_activity = bool(IT_ACTIVITY.search(business))
     is_info_comm = industry.startswith("G:") or "情報通信業" in industry
     if has_it_activity and is_info_comm:

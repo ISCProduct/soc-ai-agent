@@ -78,7 +78,7 @@ describe('操作の結果・失敗の通知は role="alert" を明示する', ()
     ['components/auth/LoginPage.tsx', 2], // 確認メールの再送・新規登録の確認メール
     ['components/profile/ScoutPreferencesCard.tsx', 1], // 保存
     ['components/profile/TrainingConsentCard.tsx', 2], // 保存・文言の更新で保存しなかった
-    ['app/profile/page-content.tsx', 2], // カレンダーの連携・解除の結果、連携の状態の取得の失敗
+    ['app/profile/components/GoogleCalendarCard.tsx', 2], // カレンダーの連携・解除の結果、連携の状態の取得の失敗
     ['app/ability-assessments/[sessionId]/page-content.tsx', 1], // 時間切れ（回答欄がすぐ無効になる）
     ['app/results/components/list/AnalysisErrorAlert.tsx', 1], // 分析の取得の失敗
     ['app/resume/components/ResumeResultSummary.tsx', 1], // 注記の取得の失敗

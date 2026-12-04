@@ -2,8 +2,10 @@ package main
 
 import (
 	"encoding/csv"
+	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -46,6 +48,11 @@ type relationRow struct {
 	FetchedAt     time.Time
 }
 
+type csvRecord struct {
+	Fields map[string]string
+	Line   int
+}
+
 func parseCompanyCSV(input io.Reader) ([]companyRow, error) {
 	rows, err := readCSV(input, []string{"corporate_number", "name", "source_type", "source_url", "as_of", "fetched_at"})
 	if err != nil {
@@ -53,8 +60,8 @@ func parseCompanyCSV(input io.Reader) ([]companyRow, error) {
 	}
 	seen := make(map[string]struct{}, len(rows))
 	result := make([]companyRow, 0, len(rows))
-	for i, row := range rows {
-		line := i + 2
+	for _, record := range rows {
+		row, line := record.Fields, record.Line
 		corp := strings.TrimSpace(row["corporate_number"])
 		name := strings.TrimSpace(row["name"])
 		sourceType := strings.ToLower(strings.TrimSpace(row["source_type"]))
@@ -140,8 +147,8 @@ func parseRelationCSV(input io.Reader) ([]relationRow, int, error) {
 	result := make([]relationRow, 0, len(rows))
 	skipped := 0
 	seen := map[string]struct{}{}
-	for i, row := range rows {
-		line := i + 2
+	for _, record := range rows {
+		row, line := record.Fields, record.Line
 		status := strings.ToLower(strings.TrimSpace(row["verification_status"]))
 		if status == "candidate" || status == "pending" || status == "unverified" {
 			skipped++
@@ -179,7 +186,7 @@ func parseRelationCSV(input io.Reader) ([]relationRow, int, error) {
 		}
 		if ratio != "" {
 			value, err := strconv.ParseFloat(ratio, 64)
-			if err != nil || value < 0 || value > 100 {
+			if err != nil || math.IsNaN(value) || math.IsInf(value, 0) || value < 0 || value > 100 {
 				return nil, skipped, fmt.Errorf("relations.csv line %d: ratio must be a percentage from 0 to 100", line)
 			}
 		}
@@ -226,18 +233,18 @@ func parseRelationCSV(input io.Reader) ([]relationRow, int, error) {
 	return result, skipped, nil
 }
 
-func readCSV(input io.Reader, required []string) ([]map[string]string, error) {
+func readCSV(input io.Reader, required []string) ([]csvRecord, error) {
 	reader := csv.NewReader(input)
 	reader.TrimLeadingSpace = true
-	records, err := reader.ReadAll()
+	header, err := reader.Read()
 	if err != nil {
-		return nil, fmt.Errorf("read CSV: %w", err)
+		if errors.Is(err, io.EOF) {
+			return nil, fmt.Errorf("CSV is empty")
+		}
+		return nil, fmt.Errorf("CSV header line %d: %w", csvErrorLine(err), err)
 	}
-	if len(records) == 0 {
-		return nil, fmt.Errorf("CSV is empty")
-	}
-	columns := make(map[string]int, len(records[0]))
-	for i, name := range records[0] {
+	columns := make(map[string]int, len(header))
+	for i, name := range header {
 		key := strings.ToLower(strings.TrimSpace(name))
 		if key == "" {
 			continue
@@ -252,24 +259,40 @@ func readCSV(input io.Reader, required []string) ([]map[string]string, error) {
 			return nil, fmt.Errorf("CSV is missing required column %q", name)
 		}
 	}
-	rows := make([]map[string]string, 0, len(records)-1)
-	for line, record := range records[1:] {
-		if len(record) > len(records[0]) {
-			return nil, fmt.Errorf("CSV line %d has more fields than header", line+2)
+	rows := make([]csvRecord, 0)
+	for {
+		fields, err := reader.Read()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("CSV line %d: %w", csvErrorLine(err), err)
+		}
+		line, _ := reader.FieldPos(0)
+		if len(fields) > len(header) {
+			return nil, fmt.Errorf("CSV line %d has more fields than header", line)
 		}
 		row := make(map[string]string, len(columns))
 		for name, index := range columns {
-			if index < len(record) {
-				row[name] = record[index]
+			if index < len(fields) {
+				row[name] = fields[index]
 			}
 		}
-		rows = append(rows, row)
+		rows = append(rows, csvRecord{Fields: row, Line: line})
 	}
 	return rows, nil
 }
 
+func csvErrorLine(err error) int {
+	var parseErr *csv.ParseError
+	if errors.As(err, &parseErr) {
+		return parseErr.StartLine
+	}
+	return 1
+}
+
 func parseAsOf(raw string) (time.Time, error) {
-	parsed, err := time.Parse("2006-01-02", strings.TrimSpace(raw))
+	parsed, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(raw), time.Local)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("as_of must be a date in YYYY-MM-DD format")
 	}
@@ -278,7 +301,7 @@ func parseAsOf(raw string) (time.Time, error) {
 
 func parseFlexibleDate(raw string) (time.Time, error) {
 	for _, layout := range []string{"2006-01-02", "2006/01/02", "20060102"} {
-		if parsed, err := time.Parse(layout, strings.TrimSpace(raw)); err == nil {
+		if parsed, err := time.ParseInLocation(layout, strings.TrimSpace(raw), time.Local); err == nil {
 			return parsed, nil
 		}
 	}

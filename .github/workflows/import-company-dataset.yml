@@ -39,7 +39,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ inputs.target == 'staging' && 'deploy-staging' || 'deploy-production' }}
+  group: company-data-import-${{ inputs.target }}
   cancel-in-progress: false
 
 jobs:
@@ -88,6 +88,18 @@ jobs:
               echo "release_id は英数字・ドット・ハイフン・アンダースコアで指定してください" >&2
               exit 1
             }
+          fi
+
+      - name: Ensure target deployment is not queued or running
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          active=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/deployment.yml/runs?branch=${GITHUB_REF_NAME}&per_page=100" \
+            --jq '[.workflow_runs[] | select(.status != "completed")] | length')
+          if [[ "$active" != "0" ]]; then
+            echo "通常デプロイが待機中または実行中です。完了後に取込を再実行してください。" >&2
+            exit 1
           fi
 
       - name: Checkout selected release
@@ -248,6 +260,19 @@ jobs:
                 --companies "$RUN_DIR/companies.csv" --relations "$RUN_DIR/relations.csv"
             fi
 
+      - name: Clean up staging upload directory
+        if: always() && inputs.target == 'staging' && steps.staging.outputs.host != ''
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1
+        env:
+          RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+        with:
+          host: ${{ steps.staging.outputs.host }}
+          username: ubuntu
+          key: ${{ secrets.STAGING_SSH_PRIVATE_KEY }}
+          envs: RUN_ID
+          script_stop: true
+          script: rm -rf "/home/ubuntu/company-data-import-${RUN_ID}"
+
       - name: Read production task network and log settings
         if: inputs.target == 'production'
         id: production
@@ -257,6 +282,10 @@ jobs:
           aws ecs describe-services --cluster "$PROJECT_NAME" --services backend --query 'services[0]' --output json > /tmp/service.json
           aws ecs describe-task-definition --task-definition "$(jq -r '.taskDefinition' /tmp/service.json)" --query taskDefinition --output json > /tmp/task-definition.json
           jq -e '.networkConfiguration.awsvpcConfiguration.subnets | length > 0' /tmp/service.json >/dev/null
+          jq -e '.networkConfiguration.awsvpcConfiguration.assignPublicIp == "ENABLED"' /tmp/service.json >/dev/null || {
+            echo "本番 importer task に public IP が割り当てられません。CSV取得の外向きHTTPS経路を確保してください。" >&2
+            exit 1
+          }
           echo "task_definition=$(jq -r '.taskDefinition' /tmp/service.json)" >> "$GITHUB_OUTPUT"
           echo "network=$(jq -c '.networkConfiguration' /tmp/service.json)" >> "$GITHUB_OUTPUT"
           echo "container_name=$(jq -r '.containerDefinitions[0].name' /tmp/task-definition.json)" >> "$GITHUB_OUTPUT"
@@ -325,7 +354,18 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$TASK_ARN"
-          aws ecs wait tasks-stopped --cluster "$PROJECT_NAME" --tasks "$TASK_ARN"
+          deadline=$((SECONDS + 5400))
+          status=""
+          while (( SECONDS < deadline )); do
+            status=$(aws ecs describe-tasks --cluster "$PROJECT_NAME" --tasks "$TASK_ARN" \
+              --query 'tasks[0].lastStatus' --output text)
+            if [[ "$status" == "STOPPED" ]]; then break; fi
+            sleep 15
+          done
+          if [[ "$status" != "STOPPED" ]]; then
+            echo "Fargate importer が90分以内に終了しませんでした。cleanup stepで停止します。" >&2
+            exit 1
+          fi
           TASK_ID=${TASK_ARN##*/}
           STREAM="${LOG_PREFIX}/${CONTAINER_NAME}/${TASK_ID}"
           LOGS=""
