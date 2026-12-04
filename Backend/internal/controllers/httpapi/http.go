@@ -208,6 +208,24 @@ func LimitQuery(c echo.Context, key string, def int) int {
 	return min(IntQuery(c, key, def), MaxListLimit)
 }
 
+// MaxListPage は一覧APIの page クエリの上限。
+// 10000 ページ × 最大 100 件で 100 万件。実データより十分大きい。
+const MaxListPage = 10000
+
+// PageQuery は一覧APIの page クエリ（1始まり）を取得する。
+// 未指定・不正値・0以下は def を返す（IntQuery と同じ）。MaxListPage を超えたら 400。
+//
+// 上限が無いと page=9223372036854775807 で (page-1)*limit が int を溢れて負の offset になり、
+// GORM が OFFSET を付けずに先頭ページを返す。溢れない巨大な値でも、巨大な OFFSET が DB に渡る（SOCAIAGENT-782）。
+// 超えたときに上限へ丸めないのは、「空になるまで送る」連携が同じページを繰り返し受け取るため。
+func PageQuery(c echo.Context, key string, def int) (int, error) {
+	page := IntQuery(c, key, def)
+	if page > MaxListPage {
+		return 0, NewAPIError(http.StatusBadRequest, ErrCodeValidationError, "invalid "+key)
+	}
+	return page, nil
+}
+
 func LogError(err error) {
 	if err == nil {
 		return

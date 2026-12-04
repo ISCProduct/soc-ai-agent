@@ -33,6 +33,7 @@ type CompanySearchBudgetService struct {
 	limit          int64
 	alertThreshold int64
 	enforce        bool
+	now            func() time.Time
 
 	mu               sync.Mutex
 	lastAlertMonthID string
@@ -54,6 +55,7 @@ func NewCompanySearchBudgetService(repo *repositories.APICallLogRepository, emai
 		limit:          limit,
 		alertThreshold: alert,
 		enforce:        enforce,
+		now:            time.Now,
 	}
 }
 
@@ -79,8 +81,8 @@ func (s *CompanySearchBudgetService) AllowSearch() error {
 
 // Status は当月の企業 Search 回数と残枠を返す。
 func (s *CompanySearchBudgetService) Status() (CompanySearchBudgetStatus, error) {
-	now := time.Now().UTC()
-	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	now := s.now().In(jst)
+	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, jst)
 	month := now.Format("2006-01")
 	count, err := s.repo.CountSearchCallsSince(monthStart)
 	if err != nil {
