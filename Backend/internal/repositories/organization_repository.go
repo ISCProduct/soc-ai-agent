@@ -2,6 +2,7 @@ package repositories
 
 import (
 	"Backend/internal/models"
+	"context"
 	"errors"
 	"strings"
 
@@ -14,6 +15,22 @@ type OrganizationRepository struct {
 
 func NewOrganizationRepository(db *gorm.DB) *OrganizationRepository {
 	return &OrganizationRepository{db: db}
+}
+
+// NamesByIDs は組織IDから組織名を引く（管理画面の表示用）。
+func (r *OrganizationRepository) NamesByIDs(ctx context.Context, ids []uint) (map[uint]string, error) {
+	out := map[uint]string{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	var orgs []models.Organization
+	if err := r.db.WithContext(ctx).Select("id", "name").Where("id IN ?", ids).Find(&orgs).Error; err != nil {
+		return nil, err
+	}
+	for _, o := range orgs {
+		out[o.ID] = o.Name
+	}
+	return out, nil
 }
 
 func (r *OrganizationRepository) Create(org *models.Organization) error {

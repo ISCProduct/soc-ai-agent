@@ -44,7 +44,7 @@ func (m *ScheduleServiceMock) Get(userID, eventID uint) (*models.ScheduleEvent, 
 	return nil, args.Error(1)
 }
 
-func (m *ScheduleServiceMock) Update(userID, eventID uint, companyName, stage, title string, scheduledAt time.Time, notes string) (*models.ScheduleEvent, error) {
+func (m *ScheduleServiceMock) Update(userID, eventID uint, companyName, stage string, title *string, scheduledAt time.Time, notes *string) (*models.ScheduleEvent, error) {
 	args := m.Called(userID, eventID, companyName, stage, title, scheduledAt, notes)
 	if v := args.Get(0); v != nil {
 		return v.(*models.ScheduleEvent), args.Error(1)

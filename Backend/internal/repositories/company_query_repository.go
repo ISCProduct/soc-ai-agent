@@ -196,7 +196,8 @@ func (r *CompanyQueryRepository) GetCompaniesFiltered(limit, offset int, industr
 
 	order := "updated_at DESC, id ASC"
 	if name != "" {
-		order = "name ASC"
+		// 同名の企業の並びを固定する（SOCAIAGENT-781）
+		order = "name ASC, id ASC"
 	}
 
 	var companies []models.Company

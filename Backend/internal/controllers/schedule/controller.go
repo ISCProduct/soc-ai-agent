@@ -28,6 +28,16 @@ type scheduleRequest struct {
 	Notes       string `json:"notes"`
 }
 
+// scheduleUpdateRequest は更新用。title・notes は、キーが無い（または null）のと "" を区別するためポインタで受ける。
+// nil なら変えず、"" なら空にする（SOCAIAGENT-777）
+type scheduleUpdateRequest struct {
+	CompanyName string  `json:"company_name"`
+	Stage       string  `json:"stage"`
+	Title       *string `json:"title"`
+	ScheduledAt string  `json:"scheduled_at"`
+	Notes       *string `json:"notes"`
+}
+
 // List GET /api/schedule
 func (c *ScheduleController) List(ctx echo.Context) error {
 	userID, err := echoScheduleUserID(ctx)
@@ -92,7 +102,7 @@ func (c *ScheduleController) Update(ctx echo.Context) error {
 	if err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, "invalid event id")
 	}
-	var req scheduleRequest
+	var req scheduleUpdateRequest
 	if err := ctx.Bind(&req); err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, "Invalid request body")
 	}
