@@ -148,6 +148,19 @@ describe('SelectionScreen', () => {
     fireEvent.change(screen.getByLabelText('企業名'), { target: { value: '' } })
     const updater = setInterviewCompany.mock.calls.at(-1)?.[0] as (prev: { id: number; name: string } | null) => unknown
     expect(updater({ id: 0, name: 'abc' })).toBeNull()
+    expect(updater({ id: 5, name: 'abc' })).toBeNull()
+    expect(updater({ id: 2, name: 'B社' })).toEqual({ id: 2, name: 'B社' })
+  })
+
+  it('検索語と違う企業を選んだあと、一覧が更新されても選択を検索語へ戻さない', () => {
+    const setInterviewCompany = jest.fn()
+    renderScreen({
+      companySearch: 'abc',
+      interviewCompany: { id: 2, name: 'B社' },
+      setInterviewCompany,
+      allCompanies: [{ id: 5, name: 'abc' }, { id: 2, name: 'B社' }],
+    })
+    const updater = setInterviewCompany.mock.calls.at(-1)?.[0] as (prev: { id: number; name: string } | null) => unknown
     expect(updater({ id: 2, name: 'B社' })).toEqual({ id: 2, name: 'B社' })
   })
 

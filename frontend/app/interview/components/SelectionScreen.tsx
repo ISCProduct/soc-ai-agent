@@ -153,10 +153,9 @@ export default function SelectionScreen({
     if (local) {
       setInterviewCompany((prev) => {
         if (prev?.id === local.id && prev.name === local.name) return prev
-        if (!prev || prev.name !== trimmed || prev.id === 0 || prev.id !== local.id) {
-          return local
-        }
-        return prev
+        // 検索語と違う登録企業をボタンで選んでいるときは、一覧の再取得で検索語側へ戻さない
+        if (prev && prev.id > 0 && prev.name !== trimmed) return prev
+        return local
       })
       return
     }
