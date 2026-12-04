@@ -224,6 +224,17 @@ type ragReviewRequest struct {
 
 type ragReviewResponse struct {
 	Report string `json:"report"`
+	// Usage は RAG が使った OpenAI の使用量（企業情報の Web Search・要約・レポートの生成。SOCAIAGENT-555）
+	Usage *openai.RAGUsage `json:"usage"`
+}
+
+// reportRAGUsage は RAG の使用量を、職務経歴書レビューの機能名で api_call_logs へ記録する（SOCAIAGENT-555）。
+// RAG は記録先を持たないので、ここでしか残せない。使用量が無い（古い RAG）ときは何もしない。
+func (s *ResumeService) reportRAGUsage(ctx context.Context, usage *openai.RAGUsage, latency time.Duration) {
+	if usage == nil || s.aiClient == nil {
+		return
+	}
+	s.aiClient.ReportRAGUsage(usagectx.WithFeature(ctx, usagectx.FeatureResumeReview), *usage, latency)
 }
 
 // candidateContextForRAG はチャット診断スコアの要約を RAG へ渡す文言にする。
@@ -264,6 +275,7 @@ func (s *ResumeService) fetchRAGReport(ctx context.Context, resumeText, companyN
 	ragclient.SetAuthHeader(req)
 
 	client := &http.Client{Timeout: 45 * time.Second}
+	started := time.Now()
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", err
@@ -282,6 +294,8 @@ func (s *ResumeService) fetchRAGReport(ctx context.Context, resumeText, companyN
 	if err := json.Unmarshal(respBody, &response); err != nil {
 		return "", err
 	}
+	// レポートが空でも RAG は課金済みなので、先に記録する
+	s.reportRAGUsage(ctx, response.Usage, time.Since(started))
 	if strings.TrimSpace(response.Report) == "" {
 		return "", errors.New("rag report is empty")
 	}
@@ -637,13 +651,16 @@ func (s *ResumeService) streamRAGReport(ctx context.Context, w http.ResponseWrit
 	if strings.TrimSpace(companyName) == "" {
 		return ""
 	}
+	started := time.Now()
 	ragBody, err := s.fetchRAGReportStream(ctx, text, companyName, jobTitle, userID)
 	if err != nil {
 		log.Printf("resume_review_stream: rag stream failed: %v", err)
 		return ""
 	}
 	defer ragBody.Close()
-	report, err := relaySSEChunks(ragBody, w)
+	report, usage, err := relaySSEReport(ragBody, w)
+	// 使用量は done イベントで届く（利用者へは転送しない。SOCAIAGENT-555）。途中で切れたら done は来ないので nil
+	s.reportRAGUsage(ctx, usage, time.Since(started))
 	if err != nil {
 		// 無通信・全体の上限などで途中で切れた。途中までのレポートは採点の企業情報に使わない
 		// （取得に失敗したときと同じく、企業のブリーフだけで採点する）。理由だけをログに残す（本文は出さない）
@@ -710,6 +727,13 @@ func writeRAGInterruptedNotice(w http.ResponseWriter) {
 // relaySSEChunks はFastAPIからのSSEストリームを読み取り、chunk イベントをそのまま
 // クライアントに転送しつつ、全テキストを返す。
 func relaySSEChunks(body io.Reader, w http.ResponseWriter) (string, error) {
+	report, _, err := relaySSEReport(body, w)
+	return report, err
+}
+
+// relaySSEReport は relaySSEChunks と同じく中継し、done イベントに付いた RAG の使用量も返す（SOCAIAGENT-555）。
+// done は利用者へ転送しないので、使用量が外へ出ることはない。
+func relaySSEReport(body io.Reader, w http.ResponseWriter) (string, *openai.RAGUsage, error) {
 	var accum strings.Builder
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 64*1024), 64*1024)
@@ -722,9 +746,10 @@ func relaySSEChunks(body io.Reader, w http.ResponseWriter) (string, error) {
 		payload := line[6:]
 
 		var event struct {
-			Type    string `json:"type"`
-			Text    string `json:"text"`
-			Message string `json:"message"`
+			Type    string           `json:"type"`
+			Text    string           `json:"text"`
+			Message string           `json:"message"`
+			Usage   *openai.RAGUsage `json:"usage"`
 		}
 		if err := json.Unmarshal([]byte(payload), &event); err != nil {
 			continue
@@ -736,12 +761,12 @@ func relaySSEChunks(body io.Reader, w http.ResponseWriter) (string, error) {
 			fmt.Fprintf(w, "data: %s\n\n", payload)
 			flushSSE(w)
 		case "done":
-			return accum.String(), nil
+			return accum.String(), event.Usage, nil
 		case "error":
-			return accum.String(), fmt.Errorf("rag stream error: %s", event.Message)
+			return accum.String(), nil, fmt.Errorf("rag stream error: %s", event.Message)
 		}
 	}
-	return accum.String(), scanner.Err()
+	return accum.String(), nil, scanner.Err()
 }
 
 func (s *ResumeService) buildResumeReviewWithAI(ctx context.Context, blocks llmBlocks, companyName string, jobTitle string, candidateType string, userID uint) (*models.ResumeReview, []models.ResumeReviewItem, error) {

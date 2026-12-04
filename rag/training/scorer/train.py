@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Sequence
 
 from training.scorer import evaluate, model
-from training.scorer.data import ExportFormatError, load_export, split_by_subject
+from training.scorer.data import ExportFormatError, holdout_sha256, load_export, split_by_subject
 
 logger = logging.getLogger(__name__)
 
@@ -36,10 +36,12 @@ def run(
     report_out: str | Path,
     cfg: model.TrainConfig = model.TrainConfig(),
     eval_fraction: float = DEFAULT_EVAL_FRACTION,
+    holdout_subjects: set[str] | frozenset[str] | None = None,
 ) -> RunResult:
     """学習を1回行い、モデルファイルとレポートを書く。
 
     評価は、保存したファイルを読み直したモデル（float16 の重み）で行う。Go が読むのと同じ中身で測るため。
+    holdout_subjects を渡すと、その利用者は必ず評価側に入り学習に混ざらない（教員評価セット用。#2172）。
     """
     # 同じパスだと、保存して読み直したモデルをレポートで上書きし、成功と SHA-256 を出したのに
     # モデルが残らない（#2326 のレビュー）。何かを読み書きする前に確かめる。
@@ -48,7 +50,29 @@ def run(
     ds = load_export(input_dir)
     if not ds.samples:
         raise ValueError("学習に使える行がありません（書き出しが空か、すべての行が読み飛ばされました）")
-    train_set, eval_set = split_by_subject(ds.samples, eval_fraction, cfg.seed)
+    # 評価側と同じく、書き出しにいる利用者だけを holdout の件数・指紋に使う（README 手順とのずれを防ぐ）。
+    requested_holdout = set(holdout_subjects or ())
+    present_subjects = {s.subject for s in ds.samples}
+    holdout = requested_holdout & present_subjects
+    missing_holdout = requested_holdout - present_subjects
+    if missing_holdout:
+        logger.warning(
+            "holdout のうち書き出しにいない利用者が %d 人います（分割と指紋には含めません）",
+            len(missing_holdout),
+        )
+    train_set, eval_set = split_by_subject(
+        ds.samples, eval_fraction, cfg.seed, holdout_subjects=holdout or None
+    )
+    # 学習と評価の重なりは分割の設計上起きないが、holdout の取り違えを最後にもう一度落とす。
+    train_subjects = {s.subject for s in train_set}
+    eval_subjects = {s.subject for s in eval_set}
+    overlap = train_subjects & eval_subjects
+    if overlap:
+        raise ValueError(f"学習と評価に同じ利用者がいます（{len(overlap)}人）")
+    if holdout:
+        leaked = holdout & train_subjects
+        if leaked:
+            raise ValueError(f"holdout の利用者が学習に含まれています（{len(leaked)}人）")
     weights, thresholds = model.train(train_set, ds.rubric_keys, cfg)
     info = {
         "export_run_id": ds.run_id,
@@ -62,6 +86,9 @@ def run(
         "learning_rate": cfg.learning_rate,
         "l2": cfg.l2,
         "eval_fraction": eval_fraction,
+        # 教員評価セット用に外した利用者の件数と指紋だけを持つ（subject 本体はモデルに残さない。#2172 レビュー）。
+        "holdout_count": len(holdout),
+        "holdout_sha256": holdout_sha256(holdout),
     }
     built = model.build_model(weights, thresholds, ds.rubric_keys, info)
     size = model.save(built, model_out)
@@ -92,6 +119,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--eval-fraction", type=float, default=DEFAULT_EVAL_FRACTION,
         help=f"評価用に回す利用者の割合（既定 {DEFAULT_EVAL_FRACTION}）",
     )
+    p.add_argument(
+        "--holdout-subject",
+        action="append",
+        default=[],
+        dest="holdout_subjects",
+        help="必ず評価側に置く利用者（subject）。教員評価セット用。複数回指定可",
+    )
     return p
 
 
@@ -103,8 +137,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         logger.error("--epochs と --learning-rate は正の値、--l2 は 0 以上にしてください")
         return 2
     cfg = model.TrainConfig(epochs=args.epochs, learning_rate=args.learning_rate, l2=args.l2, seed=args.seed)
+    holdout = set(args.holdout_subjects) or None
     try:
-        result = run(args.input, args.model_out, args.report_out, cfg, args.eval_fraction)
+        result = run(args.input, args.model_out, args.report_out, cfg, args.eval_fraction, holdout_subjects=holdout)
     except (ExportFormatError, ValueError) as exc:
         logger.error("%s", exc)
         return 2

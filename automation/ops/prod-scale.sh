@@ -31,7 +31,7 @@ for SERVICE in $SERVICES; do
     --scalable-dimension ecs:service:DesiredCount \
     --query 'ScalableTargets[0].MaxCapacity' --output text); then
     if [ -z "$MAX" ] || [ "$MAX" = "None" ]; then
-      # chroma/rag-review はオートスケーリング対象外（Terraformでも未登録）。
+      # chroma はオートスケーリング対象外（Terraformでも未登録）。rag-review は登録済みなら上の分岐で min を同期する。
       echo "$SERVICE: スケーラブルターゲット未登録、desired_count のみ更新する"
     elif aws application-autoscaling register-scalable-target \
       --service-namespace ecs --resource-id "$RESOURCE_ID" \

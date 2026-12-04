@@ -445,7 +445,10 @@ func buildPositionSummaryForInterview(positions []models.CompanyJobPosition) str
 // ListSessions handles GET /api/admin/interviews
 // Returns all interview sessions with pagination.
 func (c *AdminInterviewController) ListSessions(ctx echo.Context) error {
-	page := httpapi.IntQuery(ctx, "page", 1)
+	page, err := httpapi.PageQuery(ctx, "page", 1)
+	if err != nil {
+		return err
+	}
 	limit := httpapi.LimitQuery(ctx, "limit", 20)
 	offset := (page - 1) * limit
 	schoolID, err := httpapi.AdminSchoolFilter(ctx)

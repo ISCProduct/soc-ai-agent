@@ -47,6 +47,11 @@ func (m *UserRepositoryMock) UpdateUser(user *models.User) error {
 	return args.Error(0)
 }
 
+func (m *UserRepositoryMock) PromoteGuestUser(ctx context.Context, user *models.User) (bool, error) {
+	args := m.Called(ctx, user)
+	return args.Bool(0), args.Error(1)
+}
+
 func (m *UserRepositoryMock) DeleteUser(id uint) error {
 	args := m.Called(id)
 	return args.Error(0)
