@@ -223,6 +223,7 @@ type importPlan struct {
 	RelationUpdates          []relationChange
 	RelationSkipped          int
 	RelationAmbiguousSkipped int
+	RelationUnresolved       []relationKey
 	RelationConflicts        []relationKey
 	Errors                   int
 }
@@ -420,12 +421,13 @@ func prepareImport(db *gorm.DB, companies []companyRow, relations []relationRow,
 			}
 		}
 		if !endpointsExist {
-			plan.Errors++
+			plan.RelationSkipped++
+			plan.RelationUnresolved = append(plan.RelationUnresolved, key)
 			continue
 		}
 		matches := relationsByKey[key]
 		if len(matches) > 1 {
-			plan.Errors++
+			plan.RelationSkipped++
 			plan.RelationConflicts = append(plan.RelationConflicts, key)
 			continue
 		}
@@ -750,9 +752,16 @@ func restoreImport(db *gorm.DB, path, target string) error {
 }
 
 func printImportPlan(plan *importPlan, skippedUnverified int) {
-	fmt.Printf("取込計画: 企業 新規%d / 更新%d / スキップ%d; 関係 新規%d / 更新%d / スキップ%d（曖昧な法人番号を含む端点%d） / 未確認スキップ%d / 矛盾%d\n",
+	fmt.Printf("取込計画: 企業 新規%d / 更新%d / スキップ%d; 関係 新規%d / 更新%d / スキップ%d（曖昧端点%d / 端点未登録%d / 既存重複%d） / 未確認スキップ%d / 企業矛盾%d\n",
 		len(plan.CompanyCreates), len(plan.CompanyUpdates), plan.CompanySkipped,
-		len(plan.RelationCreates), len(plan.RelationUpdates), plan.RelationSkipped, plan.RelationAmbiguousSkipped, skippedUnverified, plan.Errors)
+		len(plan.RelationCreates), len(plan.RelationUpdates), plan.RelationSkipped, plan.RelationAmbiguousSkipped, len(plan.RelationUnresolved), len(plan.RelationConflicts), skippedUnverified, plan.Errors)
+	for _, key := range plan.RelationUnresolved {
+		first, second := key.ParentNumber, key.ChildNumber
+		if first == "" {
+			first, second = key.FromNumber, key.ToNumber
+		}
+		fmt.Printf("関係端点未登録のためスキップ: type=%s endpoints=%s -> %s\n", key.RelationType, first, second)
+	}
 	for _, key := range plan.RelationConflicts {
 		first, second := key.ParentNumber, key.ChildNumber
 		if first == "" {
