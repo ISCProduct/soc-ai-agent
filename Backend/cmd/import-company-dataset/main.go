@@ -219,6 +219,8 @@ type importPlan struct {
 	CompanyCreates           []companyChange
 	CompanyUpdates           []companyChange
 	CompanySkipped           int
+	CompanyAmbiguousSkipped  []string
+	CompanyDeletedSkipped    []string
 	RelationCreates          []relationChange
 	RelationUpdates          []relationChange
 	RelationSkipped          int
@@ -300,11 +302,13 @@ func prepareImport(db *gorm.DB, companies []companyRow, relations []relationRow,
 	}
 	for _, row := range companies {
 		if _, ambiguous := ambiguousNumbers[row.CorporateNumber]; ambiguous {
-			plan.Errors++
+			plan.CompanySkipped++
+			plan.CompanyAmbiguousSkipped = append(plan.CompanyAmbiguousSkipped, row.CorporateNumber)
 			continue
 		}
 		if _, deleted := deletedNumbers[row.CorporateNumber]; deleted {
-			plan.Errors++
+			plan.CompanySkipped++
+			plan.CompanyDeletedSkipped = append(plan.CompanyDeletedSkipped, row.CorporateNumber)
 			continue
 		}
 		current, found := byNumber[row.CorporateNumber]
@@ -752,9 +756,15 @@ func restoreImport(db *gorm.DB, path, target string) error {
 }
 
 func printImportPlan(plan *importPlan, skippedUnverified int) {
-	fmt.Printf("取込計画: 企業 新規%d / 更新%d / スキップ%d; 関係 新規%d / 更新%d / スキップ%d（曖昧端点%d / 端点未登録%d / 既存重複%d） / 未確認スキップ%d / 企業矛盾%d\n",
-		len(plan.CompanyCreates), len(plan.CompanyUpdates), plan.CompanySkipped,
+	fmt.Printf("取込計画: 企業 新規%d / 更新%d / スキップ%d（法人番号重複%d / 論理削除済み%d）; 関係 新規%d / 更新%d / スキップ%d（曖昧端点%d / 端点未登録%d / 既存重複%d） / 未確認スキップ%d / 企業矛盾%d\n",
+		len(plan.CompanyCreates), len(plan.CompanyUpdates), plan.CompanySkipped, len(plan.CompanyAmbiguousSkipped), len(plan.CompanyDeletedSkipped),
 		len(plan.RelationCreates), len(plan.RelationUpdates), plan.RelationSkipped, plan.RelationAmbiguousSkipped, len(plan.RelationUnresolved), len(plan.RelationConflicts), skippedUnverified, plan.Errors)
+	for _, number := range plan.CompanyAmbiguousSkipped {
+		fmt.Printf("企業行をスキップ（DBに同じ法人番号が複数）: %s\n", number)
+	}
+	for _, number := range plan.CompanyDeletedSkipped {
+		fmt.Printf("企業行をスキップ（既存企業が論理削除済み）: %s\n", number)
+	}
 	for _, key := range plan.RelationUnresolved {
 		first, second := key.ParentNumber, key.ChildNumber
 		if first == "" {

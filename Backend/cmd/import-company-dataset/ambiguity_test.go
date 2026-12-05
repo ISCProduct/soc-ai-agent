@@ -1,7 +1,9 @@
 package main
 
 import (
+	"database/sql/driver"
 	"testing"
+	"time"
 
 	"Backend/internal/models"
 	"github.com/DATA-DOG/go-sqlmock"
@@ -96,25 +98,60 @@ func TestPrepareImportSkipsAmbiguousRelationAndPreservesUniqueRelation(t *testin
 	}
 }
 
-func TestPrepareImportErrorsOnAmbiguousCompanyRow(t *testing.T) {
-	db, mock := newImportPlanTestDB(t)
-	mock.ExpectQuery("SELECT \\* FROM `companies` WHERE corporate_number IN ").
-		WillReturnRows(sqlmock.NewRows([]string{"id", "corporate_number", "deleted_at"}).
-			AddRow(1, "3180301014273", nil).
-			AddRow(2, "3180301014273", nil))
+func TestPrepareImportSkipsUnsafeCompanyRows(t *testing.T) {
+	deletedAt := time.Date(2026, time.December, 1, 0, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name            string
+		corporateNumber string
+		dbRows          [][]driver.Value
+		wantAmbiguous   int
+		wantDeleted     int
+	}{
+		{
+			name:            "duplicate existing corporate number",
+			corporateNumber: "3180301014273",
+			dbRows: [][]driver.Value{
+				{1, "3180301014273", nil},
+				{2, "3180301014273", nil},
+			},
+			wantAmbiguous: 1,
+		},
+		{
+			name:            "soft deleted existing company",
+			corporateNumber: "3180301014273",
+			dbRows: [][]driver.Value{
+				{1, "3180301014273", deletedAt},
+			},
+			wantDeleted: 1,
+		},
+	}
 
-	plan, err := prepareImport(db, []companyRow{{CorporateNumber: "3180301014273"}}, nil, "test-import")
-	if err != nil {
-		t.Fatalf("prepareImport() error = %v", err)
-	}
-	if plan.Errors != 1 {
-		t.Fatalf("plan.Errors = %d, want 1", plan.Errors)
-	}
-	if len(plan.CompanyCreates) != 0 || len(plan.CompanyUpdates) != 0 {
-		t.Fatalf("ambiguous company was scheduled for mutation: creates=%d updates=%d", len(plan.CompanyCreates), len(plan.CompanyUpdates))
-	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("unmet SQL expectations: %v", err)
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			db, mock := newImportPlanTestDB(t)
+			rows := sqlmock.NewRows([]string{"id", "corporate_number", "deleted_at"})
+			for _, row := range tt.dbRows {
+				rows.AddRow(row...)
+			}
+			mock.ExpectQuery("SELECT \\* FROM `companies` WHERE corporate_number IN ").WillReturnRows(rows)
+
+			plan, err := prepareImport(db, []companyRow{{CorporateNumber: tt.corporateNumber}}, nil, "test-import")
+			if err != nil {
+				t.Fatalf("prepareImport() error = %v", err)
+			}
+			if plan.Errors != 0 || plan.CompanySkipped != 1 {
+				t.Fatalf("errors/skipped = %d/%d, want 0/1", plan.Errors, plan.CompanySkipped)
+			}
+			if len(plan.CompanyCreates) != 0 || len(plan.CompanyUpdates) != 0 {
+				t.Fatalf("unsafe company was scheduled for mutation: creates=%d updates=%d", len(plan.CompanyCreates), len(plan.CompanyUpdates))
+			}
+			if len(plan.CompanyAmbiguousSkipped) != tt.wantAmbiguous || len(plan.CompanyDeletedSkipped) != tt.wantDeleted {
+				t.Fatalf("ambiguous/deleted skips = %d/%d, want %d/%d", len(plan.CompanyAmbiguousSkipped), len(plan.CompanyDeletedSkipped), tt.wantAmbiguous, tt.wantDeleted)
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatalf("unmet SQL expectations: %v", err)
+			}
+		})
 	}
 }
 
