@@ -216,14 +216,15 @@ type relationChange struct {
 }
 
 type importPlan struct {
-	CompanyCreates    []companyChange
-	CompanyUpdates    []companyChange
-	CompanySkipped    int
-	RelationCreates   []relationChange
-	RelationUpdates   []relationChange
-	RelationSkipped   int
-	RelationConflicts []relationKey
-	Errors            int
+	CompanyCreates           []companyChange
+	CompanyUpdates           []companyChange
+	CompanySkipped           int
+	RelationCreates          []relationChange
+	RelationUpdates          []relationChange
+	RelationSkipped          int
+	RelationAmbiguousSkipped int
+	RelationConflicts        []relationKey
+	Errors                   int
 }
 
 type importBackup struct {
@@ -282,15 +283,14 @@ func prepareImport(db *gorm.DB, companies []companyRow, relations []relationRow,
 	}
 	byNumber := make(map[string]models.Company, len(existing)+len(companies))
 	deletedNumbers := map[string]struct{}{}
-	seenNumbers := map[string]struct{}{}
+	ambiguousNumbers := duplicateCorporateNumbers(existing)
 	for _, company := range existing {
 		if company.CorporateNumber == "" {
 			continue
 		}
-		if _, duplicate := seenNumbers[company.CorporateNumber]; duplicate {
-			return nil, fmt.Errorf("DBに法人番号 %s の企業が複数あります", company.CorporateNumber)
+		if _, ambiguous := ambiguousNumbers[company.CorporateNumber]; ambiguous {
+			continue
 		}
-		seenNumbers[company.CorporateNumber] = struct{}{}
 		if company.DeletedAt.Valid {
 			deletedNumbers[company.CorporateNumber] = struct{}{}
 			continue
@@ -298,6 +298,10 @@ func prepareImport(db *gorm.DB, companies []companyRow, relations []relationRow,
 		byNumber[company.CorporateNumber] = company
 	}
 	for _, row := range companies {
+		if _, ambiguous := ambiguousNumbers[row.CorporateNumber]; ambiguous {
+			plan.Errors++
+			continue
+		}
 		if _, deleted := deletedNumbers[row.CorporateNumber]; deleted {
 			plan.Errors++
 			continue
@@ -403,6 +407,11 @@ func prepareImport(db *gorm.DB, companies []companyRow, relations []relationRow,
 		}
 	}
 	for _, row := range relations {
+		if hasAmbiguousRelationEndpoint(row, ambiguousNumbers) {
+			plan.RelationSkipped++
+			plan.RelationAmbiguousSkipped++
+			continue
+		}
 		key := keyFromRow(row)
 		endpointsExist := true
 		for _, number := range relationNumbers(row) {
@@ -448,6 +457,31 @@ func prepareImport(db *gorm.DB, companies []companyRow, relations []relationRow,
 		})
 	}
 	return plan, nil
+}
+
+func duplicateCorporateNumbers(companies []models.Company) map[string]struct{} {
+	counts := make(map[string]int, len(companies))
+	for _, company := range companies {
+		if company.CorporateNumber != "" {
+			counts[company.CorporateNumber]++
+		}
+	}
+	duplicates := make(map[string]struct{})
+	for number, count := range counts {
+		if count > 1 {
+			duplicates[number] = struct{}{}
+		}
+	}
+	return duplicates
+}
+
+func hasAmbiguousRelationEndpoint(row relationRow, ambiguous map[string]struct{}) bool {
+	for _, number := range relationNumbers(row) {
+		if _, found := ambiguous[number]; found {
+			return true
+		}
+	}
+	return false
 }
 
 func applyImport(db *gorm.DB, plan *importPlan, importID string) error {
@@ -716,9 +750,9 @@ func restoreImport(db *gorm.DB, path, target string) error {
 }
 
 func printImportPlan(plan *importPlan, skippedUnverified int) {
-	fmt.Printf("取込計画: 企業 新規%d / 更新%d / スキップ%d; 関係 新規%d / 更新%d / スキップ%d / 未確認スキップ%d / 矛盾%d\n",
+	fmt.Printf("取込計画: 企業 新規%d / 更新%d / スキップ%d; 関係 新規%d / 更新%d / スキップ%d（曖昧な法人番号を含む端点%d） / 未確認スキップ%d / 矛盾%d\n",
 		len(plan.CompanyCreates), len(plan.CompanyUpdates), plan.CompanySkipped,
-		len(plan.RelationCreates), len(plan.RelationUpdates), plan.RelationSkipped, skippedUnverified, plan.Errors)
+		len(plan.RelationCreates), len(plan.RelationUpdates), plan.RelationSkipped, plan.RelationAmbiguousSkipped, skippedUnverified, plan.Errors)
 	for _, key := range plan.RelationConflicts {
 		first, second := key.ParentNumber, key.ChildNumber
 		if first == "" {
