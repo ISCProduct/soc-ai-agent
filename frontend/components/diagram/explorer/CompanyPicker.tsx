@@ -5,6 +5,7 @@ import { Box, Button, ButtonBase, TextField, Typography } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
 import ArrowForward from '@mui/icons-material/ArrowForward'
 import { PageLoading } from '@/components/common/PageLoading'
+import { fetchCompanyRelations } from '@/lib/company/data'
 import { UI } from '@/lib/design/tokens'
 
 type CompanyOption = { id: number; name: string; industry?: string }
@@ -17,6 +18,24 @@ export function CompanyPicker({ onSelect }: { onSelect: (id: number, mode: 'capi
   const [retry, setRetry] = useState(0)
   const [query, setQuery] = useState('')
   const [offset, setOffset] = useState(0)
+  const [businessOnlyIds, setBusinessOnlyIds] = useState<Set<number>>(new Set())
+  useEffect(() => {
+    let active = true
+    fetchCompanyRelations().then((relations) => {
+      const typesByCompany = new Map<number, { hasRelation: boolean; hasCapital: boolean }>()
+      for (const relation of relations) {
+        const ids = [relation.parent?.id, relation.child?.id, relation.from?.id, relation.to?.id].filter((id): id is number => typeof id === 'number')
+        for (const id of ids) {
+          const types = typesByCompany.get(id) ?? { hasRelation: false, hasCapital: false }
+          types.hasRelation = true
+          types.hasCapital ||= relation.relation_type.startsWith('capital')
+          typesByCompany.set(id, types)
+        }
+      }
+      if (active) setBusinessOnlyIds(new Set([...typesByCompany].filter(([, types]) => types.hasRelation && !types.hasCapital).map(([id]) => id)))
+    }).catch(() => { /* The company catalog remains usable; unclassified companies open in capital mode. */ })
+    return () => { active = false }
+  }, [])
   useEffect(() => {
     const controller = new AbortController()
     const timer = window.setTimeout(() => {
@@ -54,7 +73,7 @@ export function CompanyPicker({ onSelect }: { onSelect: (id: number, mode: 'capi
           <Typography role="status" sx={{ mb: 3 }}>{query ? `${total}社が見つかりました` : `${total.toLocaleString()}社から検索できます`}</Typography>
           {companies.length === 0 && <Typography>条件に合う企業が見つかりません。企業名を変えて検索してください。</Typography>}
           <Box sx={{ display: 'grid', gap: 1.5 }}>
-            {companies.map((company) => <ButtonBase key={company.id} onClick={() => onSelect(company.id, 'capital')}
+            {companies.map((company) => <ButtonBase key={company.id} onClick={() => onSelect(company.id, businessOnlyIds.has(company.id) ? 'business' : 'capital')}
               sx={{ p: 2.5, minHeight: 96, border: `1px solid ${UI.rule}`, borderRadius: '12px', textAlign: 'left', justifyContent: 'space-between', gap: 2, '&:hover': { bgcolor: UI.paper }, '&.Mui-focusVisible': { outline: `2px solid ${UI.mark}`, outlineOffset: 2 } }}>
               <Box sx={{ minWidth: 0, overflowWrap: 'anywhere' }}><Typography component="span" sx={{ display: 'block', fontWeight: 700, fontSize: 18 }}>{company.name}</Typography>{company.industry && <Typography component="span" sx={{ display: 'block', mt: 0.5, fontSize: 14, color: UI.inkSoft }}>{company.industry}</Typography>}</Box>
               <ArrowForward aria-hidden sx={{ flexShrink: 0 }} />
