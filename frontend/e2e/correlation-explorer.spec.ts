@@ -43,6 +43,9 @@ async function mockDiagram(page: Page) {
   await page.route('**/api/notifications?*', (route) => route.fulfill({ json: { notifications: [], unread_count: 0 } }))
   await page.route('**/api/bff/auth/user', (route) => route.fulfill({ json: TEST_USER }))
   await page.route('**/api/companies/*/correlation-map', (route) => route.fulfill({ json: map }))
+  await page.route('**/api/companies?*', (route) => route.fulfill({
+    json: { companies: map.nodes.map(({ id, name }) => ({ id, name })), total: map.nodes.length, limit: 50, offset: 0 },
+  }))
   await page.route('**/api/companies/*/correlation-map/compare?*', (route) => {
     const selected = Number(new URL(route.request().url()).searchParams.get('with'))
     return route.fulfill({ json: { focus_company_id: 1, selected_company_id: selected, focus: map.nodes[0], selected: map.nodes.find((node) => node.id === selected), compare_text_available: false } })
