@@ -132,15 +132,25 @@ export function CompanyDetails({ node, map, mode, onClose, onFocus }: {
         {mode === 'capital' ? (!showAllRelations ? capital.slice(0, 2) : capital).map((edge) => {
           const parent = map.nodes.find((company) => company.id === edge.parent_id)
           const child = map.nodes.find((company) => company.id === edge.child_id)
+          const sourceURL = safeSourceURL(edge.source_url)
           if (!parent || !child) return null
           return <div className={styles.relationship} key={edge.id}>
-            <p>{edge.relation_type === 'capital_subsidiary' ? `${child.name}は、${parent.name}の子会社として登録されています。` : `${parent.name}と${child.name}には資本関係が登録されています。`}</p>
+            <p>{edge.verification_status === 'verified'
+              ? (edge.relation_type === 'capital_subsidiary' ? `${child.name}は、${parent.name}の子会社として公開資料で確認されています。` : `${parent.name}と${child.name}の資本関係は公開資料で確認されています。`)
+              : `${parent.name}と${child.name}の資本関係として登録されています（根拠未確認）。`}</p>
             <p>{edge.description_known && edge.description.trim() ? edge.description : '事業上の役割や協力内容はまだ登録されていません。'}</p>
+            <p>{edge.verification_status === 'verified' ? '公開資料で確認済み' : '根拠未確認'}</p>
+            {edge.source_excerpt && <blockquote className={styles.evidenceExcerpt}>{edge.source_excerpt}</blockquote>}
+            {sourceURL && <MuiLink href={sourceURL} target="_blank" rel="noopener noreferrer">出典: {edge.source_title || edge.source_url}{edge.source_locator ? ` / ${edge.source_locator}` : ''}{edge.source_as_of ? `（${edge.source_as_of}時点）` : ''}</MuiLink>}
           </div>
         }) : (!showAllRelations ? business.slice(0, 2) : business).map((edge) => {
           const other = map.nodes.find((company) => company.id === (edge.from_id === node.id ? edge.to_id : edge.from_id))
-          return <div className={styles.relationship} key={edge.id}><p>{other?.name ?? '関連する企業'}との{edge.relation_label || '取引・協力関係'}</p>
+          const sourceURL = safeSourceURL(edge.source_url)
+          return <div className={styles.relationship} key={edge.id}><p>{other?.name ?? '関連する企業'}との{edge.relation_label || '取引・協力関係'}{edge.verification_status === 'verified' ? '（公開資料で確認済み）' : '（根拠未確認）'}</p>
             <p>{edge.description_known && edge.description.trim() ? edge.description : '取引・協力内容はまだ登録されていません。'}</p>
+            <p>{edge.verification_status === 'verified' ? '公開資料で確認済み' : '根拠未確認'}</p>
+            {edge.source_excerpt && <blockquote className={styles.evidenceExcerpt}>{edge.source_excerpt}</blockquote>}
+            {sourceURL && <MuiLink href={sourceURL} target="_blank" rel="noopener noreferrer">出典: {edge.source_title || edge.source_url}{edge.source_locator ? ` / ${edge.source_locator}` : ''}{edge.source_as_of ? `（${edge.source_as_of}時点）` : ''}</MuiLink>}
           </div>
         })}
         {(mode === 'capital' ? capital.length : business.length) > 2 && <Button fullWidth aria-expanded={showAllRelations} onClick={() => setShowAllRelations((value) => !value)}>{showAllRelations ? 'つながりを折りたたむ' : "残りのつながりを見る（" + ((mode === 'capital' ? capital.length : business.length) - 2) + '件）'}</Button>}

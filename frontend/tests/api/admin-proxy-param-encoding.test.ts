@@ -32,13 +32,13 @@ describe('admin 系プロキシのパラメータエンコード', () => {
   it('users/[id] は id をエンコードする', async () => {
     const req = new NextRequest('http://localhost/api/admin/users/x', { method: 'PUT', headers: adminHeaders, body: '{}' })
     await usersId.PUT(req, { params: Promise.resolve({ id: '../schools' }) })
-    expect(fetchedUrl()).toMatch(/\/api\/admin\/users\/\.\.%2Fschools$/)
+    expect(proxiedPath()).toMatch(/\/api\/admin\/users\/\.\.%2Fschools$/)
   })
 
   it('interviews/[id]/videos/[video_id]/url は両方の id をエンコードする', async () => {
     const req = new NextRequest('http://localhost/api/admin/interviews/x', { headers: adminHeaders })
     await videoUrl.GET(req, { params: Promise.resolve({ id: 'a/b', video_id: 'c?d' }) })
-    expect(fetchedUrl()).toMatch(/\/api\/admin\/interviews\/a%2Fb\/videos\/c%3Fd\/url$/)
+    expect(proxiedPath()).toMatch(/\/api\/admin\/interviews\/a%2Fb\/videos\/c%3Fd\/url$/)
   })
 
   it.each([

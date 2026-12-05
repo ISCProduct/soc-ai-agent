@@ -1,4 +1,4 @@
-import { Badge } from '@/components/ui/badge'
+import { Chip } from '@mui/material'
 
 /**
  * 単価の根拠（#2004）。バックエンドの costs.PriceBasis* と同じ値。
@@ -35,8 +35,6 @@ export function PriceBasisBadge({ basis }: { basis?: string }) {
   if (!isFlagged(basis)) return null
   const { label, title } = LABELS[basis]
   return (
-    <Badge variant="secondary" title={title} aria-label={`${label}：${title}`}>
-      {label}
-    </Badge>
+    <Chip label={label} size="small" title={title} aria-label={`${label}：${title}`} />
   )
 }
