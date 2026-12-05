@@ -19,6 +19,7 @@ export function CompanyPicker({ onSelect }: { onSelect: (id: number, mode: 'capi
   const [query, setQuery] = useState('')
   const [offset, setOffset] = useState(0)
   const [businessOnlyIds, setBusinessOnlyIds] = useState<Set<number>>(new Set())
+  const [relationWarning, setRelationWarning] = useState(false)
   useEffect(() => {
     let active = true
     fetchCompanyRelations().then((relations) => {
@@ -33,7 +34,7 @@ export function CompanyPicker({ onSelect }: { onSelect: (id: number, mode: 'capi
         }
       }
       if (active) setBusinessOnlyIds(new Set([...typesByCompany].filter(([, types]) => types.hasRelation && !types.hasCapital).map(([id]) => id)))
-    }).catch(() => { /* The company catalog remains usable; unclassified companies open in capital mode. */ })
+    }).catch(() => { if (active) setRelationWarning(true) })
     return () => { active = false }
   }, [])
   useEffect(() => {
@@ -71,6 +72,7 @@ export function CompanyPicker({ onSelect }: { onSelect: (id: number, mode: 'capi
       : loading ? <PageLoading message="企業一覧を読み込んでいます…" />
         : <>
           <Typography role="status" sx={{ mb: 3 }}>{query ? `${total}社が見つかりました` : `${total.toLocaleString()}社から検索できます`}</Typography>
+          {relationWarning && <Alert severity="warning">関係情報を取得できなかったため、企業を開くと資本関係から表示します。</Alert>}
           {companies.length === 0 && <Typography>条件に合う企業が見つかりません。企業名を変えて検索してください。</Typography>}
           <Box sx={{ display: 'grid', gap: 1.5 }}>
             {companies.map((company) => <ButtonBase key={company.id} onClick={() => onSelect(company.id, businessOnlyIds.has(company.id) ? 'business' : 'capital')}
