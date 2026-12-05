@@ -14,6 +14,7 @@ import (
 func SetupCompanyRoutes(api *echo.Group, relationController *companycontrollers.CompanyRelationController, userSecret string, access auth.UserAccessGuard, orgs OrganizationIDResolver, budget AIBudgetGuards) {
 	companies := api.Group("/companies")
 	companies.GET("", relationController.GetCompanies)
+	companies.GET("/correlation-options", relationController.GetCorrelationCompanies)
 	companies.GET("/relations", relationController.GetAllCompanyRelations)
 	companies.GET("/market-info", relationController.GetAllMarketInfo)
 	// OpenAI WebSearch を呼ぶ未認証経路。コスト濫用をレート制限で止める（#1154）。

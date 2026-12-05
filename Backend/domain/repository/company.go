@@ -15,6 +15,7 @@ type CompanyRelationQueryRepository interface {
 	GetAllMarketInfo() ([]models.CompanyMarketInfo, error)
 	GetJobPositionsByCompany(companyID uint) ([]models.CompanyJobPosition, error)
 	GetCompaniesFiltered(limit, offset int, industry, name, tech string) ([]models.Company, int64, error)
+	GetCorrelationCompaniesFiltered(limit, offset int, name string) ([]models.Company, int64, error)
 	GetCompanyByID(id uint) (*models.Company, error)
 }
 

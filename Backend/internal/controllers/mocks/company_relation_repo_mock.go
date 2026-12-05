@@ -59,6 +59,14 @@ func (m *CompanyRelationQueryRepositoryMock) GetCompaniesFiltered(limit, offset 
 	return nil, 0, args.Error(2)
 }
 
+func (m *CompanyRelationQueryRepositoryMock) GetCorrelationCompaniesFiltered(limit, offset int, name string) ([]models.Company, int64, error) {
+	args := m.Called(limit, offset, name)
+	if v := args.Get(0); v != nil {
+		return v.([]models.Company), args.Get(1).(int64), args.Error(2)
+	}
+	return nil, 0, args.Error(2)
+}
+
 func (m *CompanyRelationQueryRepositoryMock) GetCompanyByID(id uint) (*models.Company, error) {
 	args := m.Called(id)
 	if v := args.Get(0); v != nil {

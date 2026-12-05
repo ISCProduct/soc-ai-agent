@@ -44,7 +44,7 @@ export function CompanyPicker({ onSelect }: { onSelect: (id: number, mode: 'capi
       setError(false)
       const params = new URLSearchParams({ limit: '50', offset: String(offset) })
       if (query.trim()) params.set('name', query.trim())
-      fetch(`/api/companies?${params}`, { cache: 'no-store', signal: controller.signal })
+      fetch(`/api/companies/correlation-options?${params}`, { cache: 'no-store', signal: controller.signal })
         .then(async (response) => {
           if (!response.ok) throw new Error('企業一覧を取得できませんでした')
           const body: unknown = await response.json()
@@ -67,7 +67,7 @@ export function CompanyPicker({ onSelect }: { onSelect: (id: number, mode: 'capi
   return <Box component="section" aria-labelledby="company-picker-title" sx={{ width: '100%', maxWidth: 760, mx: 'auto', mt: { xs: 2, md: 4 }, minHeight: 0, overflowY: 'auto', pb: 3, px: 0.5 }}>
     <Typography id="company-picker-title" component="h2" sx={{ fontSize: 22, fontWeight: 700, mb: 2 }}>気になる企業から探す</Typography>
     <Typography sx={{ mb: 3 }}>企業を選ぶと、登録済みのつながりを確認できます。関係データが未登録の企業も起点として開けます。</Typography>
-    <TextField fullWidth label="企業名で検索" value={query} onChange={(event) => { setQuery(event.target.value); setOffset(0) }} sx={{ mb: 2, '& .MuiOutlinedInput-root': { borderRadius: '12px' } }} />
+    <TextField fullWidth label="企業名で検索" value={query} onChange={(event) => { setLoading(true); setError(false); setQuery(event.target.value); setOffset(0) }} sx={{ mb: 2, '& .MuiOutlinedInput-root': { borderRadius: '12px' } }} />
     {error ? <Alert severity="error" action={<Button onClick={() => setRetry((value) => value + 1)}>再試行</Button>}>企業一覧を取得できませんでした。</Alert>
       : loading ? <PageLoading message="企業一覧を読み込んでいます…" />
         : <>
@@ -81,7 +81,7 @@ export function CompanyPicker({ onSelect }: { onSelect: (id: number, mode: 'capi
               <ArrowForward aria-hidden sx={{ flexShrink: 0 }} />
             </ButtonBase>)}
           </Box>
-          {total > 50 && <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 2, mt: 2 }}>
+          {(total > 50 || offset > 0) && <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 2, mt: 2 }}>
             <Button disabled={offset === 0} onClick={() => setOffset((value) => Math.max(0, value - 50))}>前へ</Button>
             <Typography>{Math.floor(offset / 50) + 1} / {Math.ceil(total / 50)}</Typography>
             <Button disabled={offset + 50 >= total} onClick={() => setOffset((value) => value + 50)}>次へ</Button>

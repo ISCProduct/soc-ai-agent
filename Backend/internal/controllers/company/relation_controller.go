@@ -233,6 +233,27 @@ func (ctrl *CompanyRelationController) GetCompanies(ctx echo.Context) error {
 	return ctx.JSON(http.StatusOK, response)
 }
 
+// GetCorrelationCompanies は企業相関図の起点選択に使える企業を検索する。
+// GET /api/companies/correlation-options
+func (ctrl *CompanyRelationController) GetCorrelationCompanies(ctx echo.Context) error {
+	limit := httpapi.LimitQuery(ctx, "limit", 10)
+	offset := 0
+	if value, err := strconv.Atoi(ctx.QueryParam("offset")); err == nil && value >= 0 {
+		offset = value
+	}
+	name := strings.TrimSpace(ctx.QueryParam("name"))
+	companies, total, err := ctrl.repo.GetCorrelationCompaniesFiltered(limit, offset, name)
+	if err != nil {
+		return httpapi.InternalError(err)
+	}
+	return ctx.JSON(http.StatusOK, map[string]any{
+		"companies": companies,
+		"total":     total,
+		"limit":     limit,
+		"offset":    offset,
+	})
+}
+
 // GetCompanyBrief 共有キャッシュから壁打ち/面接用スナップショットを返す（Search なし）
 // GET /api/companies/brief?name=xxx
 func (ctrl *CompanyRelationController) GetCompanyBrief(ctx echo.Context) error {

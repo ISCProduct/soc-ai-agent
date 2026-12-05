@@ -209,6 +209,43 @@ func (r *CompanyQueryRepository) GetCompaniesFiltered(limit, offset int, industr
 	return companies, total, err
 }
 
+// GetCorrelationCompaniesFiltered は相関図が表示できる企業だけを、名前検索・ページングして返す。
+// graph service の correlationExcluded と同じ除外条件をSQLで適用し、対象外の公的機関や閉鎖企業が
+// 起点候補に混ざって選択後404になることを防ぐ。
+func (r *CompanyQueryRepository) GetCorrelationCompaniesFiltered(limit, offset int, name string) ([]models.Company, int64, error) {
+	query := correlationCompanyOptionsQuery(r.db, name)
+	var total int64
+	if err := query.Session(&gorm.Session{}).Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	order := "updated_at DESC, id ASC"
+	if strings.TrimSpace(name) != "" {
+		order = "name ASC, id ASC"
+	}
+	var companies []models.Company
+	err := query.Order(order).Limit(limit).Offset(offset).Find(&companies).Error
+	return companies, total, err
+}
+
+func correlationCompanyOptionsQuery(db *gorm.DB, name string) *gorm.DB {
+	query := db.Model(&models.Company{}).
+		Where("companies.is_active = ?", true).
+		Where(guestEntryVisibilityGuard("companies.id")).
+		Where(`(companies.registry_checked_at IS NULL OR (
+			companies.corporate_kind NOT IN (?, ?) AND
+			(companies.registry_closed_on IS NULL OR COALESCE(companies.employee_count, 0) >= ? OR EXISTS (
+				SELECT 1 FROM company_market_info cmi WHERE cmi.company_id = companies.id AND cmi.is_listed = true
+			))
+		))`, "101", "201", 1000)
+	if cond, v, ok := registryGateWhere(); ok {
+		query = query.Where(cond, v)
+	}
+	if name = strings.TrimSpace(name); name != "" {
+		query = query.Where("companies.name LIKE ?", "%"+name+"%")
+	}
+	return query
+}
+
 // applyCompanyFilters は無認証の企業検索に共通の絞り込みを適用する。
 // 審査前のゲスト投稿を除く理由は unreviewedGuestEntryCondition のコメント参照（#1203）。
 func applyCompanyFilters(db *gorm.DB, industry, name, tech string) *gorm.DB {
