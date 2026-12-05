@@ -3,13 +3,16 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"Backend/internal/middleware"
 
 	"github.com/labstack/echo/v4"
+	"gorm.io/gorm"
 )
 
 // setupEcho はテスト用のEchoインスタンスを生成する
@@ -226,4 +229,73 @@ func TestErrorCodeConstants(t *testing.T) {
 		}
 		seen[c] = true
 	}
+}
+
+// TestPageQuery は一覧APIの page の読み取りと上限を固定する（SOCAIAGENT-782）。
+// 上限を超えた page は 400 にする。(page-1)*limit が溢れて負の offset になり、先頭ページが返るのを防ぐ。
+func TestPageQuery(t *testing.T) {
+	tests := []struct {
+		name    string
+		query   string
+		def     int
+		want    int
+		wantErr bool
+	}{
+		{name: "未指定は既定値", query: "", def: 1, want: 1},
+		{name: "数字でないは既定値", query: "?page=abc", def: 1, want: 1},
+		{name: "0は既定値", query: "?page=0", def: 1, want: 1},
+		{name: "負は既定値", query: "?page=-3", def: 1, want: 1},
+		{name: "読めないほど大きい値は既定値（今までと同じ）", query: "?page=99999999999999999999", def: 1, want: 1},
+		{name: "通常", query: "?page=5", def: 1, want: 5},
+		{name: "上限ちょうど", query: "?page=10000", def: 1, want: MaxListPage},
+		{name: "上限+1は400", query: "?page=10001", def: 1, wantErr: true},
+		{name: "int64の最大は400", query: "?page=9223372036854775807", def: 1, wantErr: true},
+		{name: "既定値が2", query: "", def: 2, want: 2},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/"+tt.query, nil)
+			rec := httptest.NewRecorder()
+			c := setupEcho().NewContext(req, rec)
+			got, err := PageQuery(c, "page", tt.def)
+			if tt.wantErr {
+				var he *echo.HTTPError
+				if !errors.As(err, &he) || he.Code != http.StatusBadRequest {
+					t.Fatalf("400 の echo.HTTPError を期待したが %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("エラーなしを期待したが %v", err)
+			}
+			if got != tt.want {
+				t.Fatalf("PageQuery() = %d, want %d", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestNotFoundOrInternal は「対象が無い」だけを 404 にし、それ以外は DB の文言を出さずに 500 にすることを見る（SOCAIAGENT-776）。
+func TestNotFoundOrInternal(t *testing.T) {
+	t.Run("見つからないは404", func(t *testing.T) {
+		var he *echo.HTTPError
+		if err := NotFoundOrInternal(fmt.Errorf("wrap: %w", gorm.ErrRecordNotFound), "company not found"); !errors.As(err, &he) || he.Code != http.StatusNotFound || he.Message != "company not found" {
+			t.Fatalf("404 company not found を期待したが %v", err)
+		}
+	})
+	t.Run("それ以外は500で、本文に元の文言を出さない", func(t *testing.T) {
+		var he *echo.HTTPError
+		err := NotFoundOrInternal(errors.New("dial tcp 10.0.0.1: connection refused"), "company not found")
+		if !errors.As(err, &he) || he.Code != http.StatusInternalServerError {
+			t.Fatalf("500 を期待したが %v", err)
+		}
+		apiErr, ok := he.Message.(middleware.APIError)
+		if !ok || apiErr.Code != ErrCodeInternalError {
+			t.Fatalf("INTERNAL_ERROR を期待したが %#v", he.Message)
+		}
+		if strings.Contains(fmt.Sprint(he.Message), "dial tcp") {
+			t.Fatalf("本文に DB の文言が出ている: %v", he.Message)
+		}
+	})
 }

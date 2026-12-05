@@ -14,12 +14,11 @@ import (
 	"gorm.io/gorm/logger"
 )
 
-// #2262 のレビュー: users を全カラムで保存する経路（UpdateUser・退会の Withdraw）は、
+// #2262 のレビュー: users を保存する経路（UpdateUser・退会の Withdraw）は、
 // 学習利用の同意（allow_training_use）を書かない。読み込んだ時点の古い値で書き戻すと、
 // その間に本人が取り消した同意が元に戻り、履歴（training_consent_events）とも食い違う。
 //
-// 発行される SQL をすべて記録し、users の UPDATE に allow_training_use が無いことと、
-// ほかのカラム（allow_scout_visibility など）は従来どおり保存していることを確かめる。
+// 発行される SQL をすべて記録し、users の UPDATE に allow_training_use が無いことを確かめる。
 
 // sqlRecorder は、どの SQL にも当てはまる期待を置き、実行された SQL を記録する。
 // 狙った文（users の UPDATE）の中身だけを見たいので、ほかの文の並びには依存しない。
@@ -63,9 +62,7 @@ func newRecordingDB(t *testing.T) (*gorm.DB, sqlmock.Sqlmock, *sqlRecorder) {
 	return db, mock, rec
 }
 
-// assertUserUpdateOmitsTrainingConsent は、users の UPDATE が1本以上あり、どれも allow_training_use を
-// 書かず、allow_scout_visibility（同じく全カラム保存で書かれる同意）は書いていることを確かめる。
-// 後者で「UPDATE が別の形（対象カラムだけ）に変わったので当たらない」誤検知を防ぐ。
+// assertUserUpdateOmitsTrainingConsent は、users の UPDATE が1本以上あり、どれも allow_training_use を書かないことを確かめる。
 func assertUserUpdateOmitsTrainingConsent(t *testing.T, rec *sqlRecorder) {
 	t.Helper()
 	updates := rec.find("UPDATE `users` SET")
@@ -74,8 +71,17 @@ func assertUserUpdateOmitsTrainingConsent(t *testing.T, rec *sqlRecorder) {
 	}
 	for _, s := range updates {
 		if strings.Contains(s, "`allow_training_use`") {
-			t.Errorf("users の全カラム保存が allow_training_use を書いている: %s", s)
+			t.Errorf("users の更新が allow_training_use を書いている: %s", s)
 		}
+	}
+}
+
+// assertFullUserSaveOmitsTrainingConsent は UpdateUser（全カラム Save）向け。
+// allow_scout_visibility を書いていれば、対象カラムだけの Updates にすり替わっていない。
+func assertFullUserSaveOmitsTrainingConsent(t *testing.T, rec *sqlRecorder) {
+	t.Helper()
+	assertUserUpdateOmitsTrainingConsent(t, rec)
+	for _, s := range rec.find("UPDATE `users` SET") {
 		if !strings.Contains(s, "`allow_scout_visibility`") {
 			t.Errorf("全カラム保存のはずが、ほかのカラムを書いていない（確かめ方が成り立たない）: %s", s)
 		}
@@ -93,7 +99,7 @@ func TestUpdateUser_DoesNotWriteTrainingConsent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UpdateUser: %v", err)
 	}
-	assertUserUpdateOmitsTrainingConsent(t, rec)
+	assertFullUserSaveOmitsTrainingConsent(t, rec)
 }
 
 func TestWithdraw_DoesNotWriteTrainingConsent(t *testing.T) {
