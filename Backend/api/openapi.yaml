@@ -5117,6 +5117,21 @@ paths:
         "200":
           description: 成功
 
+  /api/companies/correlation-options:
+    get:
+      tags: [companies]
+      summary: 企業相関図の起点企業を検索
+      description: |
+        相関図の表示対象となるアクティブ企業を名前検索し、ページングして返す。
+        国の機関・地方公共団体と、相関図の対象外となる閉鎖企業は除外する。関係未登録企業も候補に含む。
+      security: []
+      parameters:
+        - { in: query, name: name, description: 企業名の部分一致, schema: { type: string } }
+        - { in: query, name: limit, description: 既定10・上限100, schema: { type: integer } }
+        - { in: query, name: offset, schema: { type: integer } }
+      responses:
+        "200": { description: "`companies`・`total`・`limit`・`offset`" }
+
   /api/companies/search:
     get:
       tags: [companies]

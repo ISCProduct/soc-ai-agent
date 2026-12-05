@@ -242,7 +242,7 @@ func (ctrl *CompanyRelationController) GetCorrelationCompanies(ctx echo.Context)
 		offset = value
 	}
 	name := strings.TrimSpace(ctx.QueryParam("name"))
-	companies, total, err := ctrl.repo.GetCorrelationCompaniesFiltered(limit, offset, name)
+	companies, total, err := ctrl.repo.GetCorrelationCompaniesFiltered(ctx.Request().Context(), limit, offset, name)
 	if err != nil {
 		return httpapi.InternalError(err)
 	}

@@ -1,6 +1,7 @@
 package repositories
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -212,8 +213,8 @@ func (r *CompanyQueryRepository) GetCompaniesFiltered(limit, offset int, industr
 // GetCorrelationCompaniesFiltered は相関図が表示できる企業だけを、名前検索・ページングして返す。
 // graph service の correlationExcluded と同じ除外条件をSQLで適用し、対象外の公的機関や閉鎖企業が
 // 起点候補に混ざって選択後404になることを防ぐ。
-func (r *CompanyQueryRepository) GetCorrelationCompaniesFiltered(limit, offset int, name string) ([]models.Company, int64, error) {
-	query := correlationCompanyOptionsQuery(r.db, name)
+func (r *CompanyQueryRepository) GetCorrelationCompaniesFiltered(ctx context.Context, limit, offset int, name string) ([]models.Company, int64, error) {
+	query := correlationCompanyOptionsQuery(r.db.WithContext(ctx), name)
 	var total int64
 	if err := query.Session(&gorm.Session{}).Count(&total).Error; err != nil {
 		return nil, 0, err
