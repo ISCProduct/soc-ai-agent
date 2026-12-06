@@ -72,7 +72,9 @@ function InterviewContent() {
 
   // 企業を選んでいる間に面接官（Live2D）の資産を読み始める。面接開始時の表示待ちを短くするため
   useEffect(() => {
+    // 面接官は面接ごとに男女交互なので両方読む
     preloadLive2D('male')
+    preloadLive2D('female')
   }, [])
 
   // Auth check

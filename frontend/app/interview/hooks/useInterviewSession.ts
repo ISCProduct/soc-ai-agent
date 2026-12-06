@@ -19,6 +19,7 @@ import {
   voiceDegradeBannerText,
   type VoiceDegradeReason,
 } from '../lib/aiFallback'
+import { getNextAvatarGender } from '../utils'
 import type { Utterance, InterviewCompany, Position, InterviewStatus } from '../types'
 
 export { REPORT_RETRY_FAILED_MESSAGE, type ReportStatus } from './useInterviewReport'
@@ -53,8 +54,8 @@ export function useInterviewSession({
   const [session, setSession] = useState<InterviewSession | null>(null)
   /** 学生の発話に区切りが来るたびに増える。面接官アバターの相槌の合図（#1646）。 */
   const [studentPauseCount, setStudentPauseCount] = useState(0)
-  // 面接官は男性のみ。声(バックエンドの interviewer_gender)と見た目(Live2D)を揃える。
-  const avatarGender = 'male' as const
+  // 面接官は面接ごとに男女交互。声(バックエンドの interviewer_gender)と見た目(Live2D)を同じ値で揃える。
+  const [avatarGender, setAvatarGender] = useState<'male' | 'female'>('male')
   const [captionsVisible, setCaptionsVisible] = useState(true)
   const [handsFreeMode, setHandsFreeMode] = useState(false)
   const [consentDialogOpen, setConsentDialogOpen] = useState(false)
@@ -257,7 +258,9 @@ export function useInterviewSession({
 
       const stream = await media.ensureStream()
 
-      const created = await interviewApi.createSession(user.user_id, 'ja', avatarGender)
+      const nextGender = getNextAvatarGender()
+      setAvatarGender(nextGender)
+      const created = await interviewApi.createSession(user.user_id, 'ja', nextGender)
       sessionRef.current = created
       setSession(created)
       await interviewApi.startSession(created.id, user.user_id)
