@@ -646,7 +646,7 @@ export default function SelectionScreen({
                     </Stack>
                   ) : (
                     <Typography sx={{ fontSize: 12, color: '#92400e' }}>
-                      企業情報が登録されていると、面接の傾向をここに表示します。
+                      この企業の面接傾向はまだありません。管理者に情報の取得を依頼しました。面接はこのまま開始できます。
                     </Typography>
                   )}
                 </Paper>
