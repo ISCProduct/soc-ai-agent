@@ -5,6 +5,7 @@ import (
 	"Backend/internal/companyfetch"
 	"Backend/internal/config"
 	"Backend/internal/controllers/httpapi"
+	"Backend/internal/middleware"
 	"Backend/internal/openai"
 	"Backend/internal/ragclient"
 	"Backend/internal/services/company"
@@ -20,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/labstack/echo/v4"
 )
@@ -31,6 +33,9 @@ type CompanyRelationController struct {
 	correlationMap *company.CompanyCorrelationMapService
 	hintGaps       hintGapRecorder
 }
+
+// maxHintGapNameRunes は記録する企業名の最大文字数。実在の企業名はこれより短い。
+const maxHintGapNameRunes = 100
 
 // hintGapRecorder は面接傾向を出せなかった企業を記録する（管理画面の一覧に出す）。
 type hintGapRecorder interface {
@@ -335,6 +340,11 @@ func (ctrl *CompanyRelationController) recordHintGap(ctx context.Context, req in
 		if err := ctrl.hintGaps.ResolveByName(ctx, req.CompanyName, now); err != nil {
 			httpapi.LogError(err)
 		}
+		return
+	}
+	// 未ログインの要求と長すぎる名前は記録しない。企業名は学生の入力なので、偽の名前で
+	// 管理画面の一覧を埋められないよう、記録するのはログイン中の学生（＝誰か分かる）の要求だけにする。
+	if _, ok := middleware.UserIDFromContext(ctx); !ok || utf8.RuneCountInString(req.CompanyName) > maxHintGapNameRunes {
 		return
 	}
 	var id *uint

@@ -27,7 +27,7 @@ func (c *AdminCompanyController) SetHintGapStore(s hintGapStore) {
 }
 
 // ListInterviewHintGaps GET /api/admin/interview-hint-gaps
-// 面接練習で面接傾向を出せなかった企業（未対応のもの）を、最後に起きた順に返す。
+// 面接練習で面接傾向を出せなかった企業（未対応のもの）を、回数の多い順に返す。
 func (c *AdminCompanyController) ListInterviewHintGaps(ctx echo.Context) error {
 	if c.hintGaps == nil {
 		return ctx.JSON(http.StatusOK, map[string]any{"gaps": []models.InterviewHintGap{}})

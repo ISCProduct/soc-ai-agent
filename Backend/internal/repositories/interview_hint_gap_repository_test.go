@@ -31,6 +31,8 @@ func TestInterviewHintGapRepository_RecordUpsertsAndReopens(t *testing.T) {
 	repo, mock := newHintGapRepoTest(t)
 	at := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
 	long := strings.Repeat("あ", 300)
+	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `interview_hint_gaps` WHERE resolved_at IS NULL").
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(3))
 	// 同じ企業は1行にまとめて回数を足し、対応済みでも一覧へ戻す。企業名は列の長さで切る
 	mock.ExpectExec(`(?s)INSERT INTO interview_hint_gaps .*ON DUPLICATE KEY UPDATE.*miss_count = miss_count \+ 1.*resolved_at = NULL`).
 		WithArgs(strings.Repeat("あ", 191), nil, "エンジニア", at, at).
@@ -53,6 +55,22 @@ func TestInterviewHintGapRepository_ResolveOnlyOpenRows(t *testing.T) {
 	ok, err := repo.Resolve(context.Background(), 5, at)
 	if err != nil || ok {
 		t.Fatalf("対応済みの行は更新しない: ok=%v err=%v", ok, err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInterviewHintGapRepository_RecordDoesNotAddNamesWhenFull(t *testing.T) {
+	repo, mock := newHintGapRepoTest(t)
+	at := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	// 未対応が上限に達したら新しい名前は足さず、既にある行の回数だけ更新する
+	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `interview_hint_gaps` WHERE resolved_at IS NULL").
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(maxOpenHintGaps))
+	mock.ExpectExec(`UPDATE interview_hint_gaps SET miss_count = miss_count \+ 1, last_seen_at = \? WHERE company_name = \?`).
+		WithArgs(at, "架空株式会社").WillReturnResult(sqlmock.NewResult(0, 0))
+	if err := repo.Record(context.Background(), "架空株式会社", nil, "", at); err != nil {
+		t.Fatal(err)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)

@@ -189,7 +189,8 @@ function InterviewContent() {
       setHintsLoading(true)
       void fetch('/api/companies/interview-hints', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        // ログイン中なら本人として送る（面接傾向が無い企業を管理画面に記録する対象を、ログイン中の学生に限るため）
+        headers: { 'Content-Type': 'application/json', ...authService.getUserFetchHeaders() },
         body: JSON.stringify({ company_name: interviewCompany.name, position: selectedPosition.title }),
       })
         .then(async (response) => {
