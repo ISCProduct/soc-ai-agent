@@ -10,7 +10,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
   if (!/^\d+$/.test(id)) {
     return NextResponse.json({ error: 'invalid id' }, { status: 400 })
   }
-  const response = await fetch(`${BACKEND_URL}/api/admin/interview-hint-gaps/${id}/resolve`, {
+  const response = await fetch(`${BACKEND_URL}/api/admin/interview-hint-gaps/${encodeURIComponent(id)}/resolve`, {
     method: 'PATCH',
     headers: {
       'X-Admin-Email': request.headers.get('x-admin-email') || '',

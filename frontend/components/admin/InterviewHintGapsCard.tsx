@@ -55,7 +55,7 @@ export function InterviewHintGapsCard({ adminEmail }: Props) {
     setResolvingId(gap.id)
     setError('')
     try {
-      const res = await fetch(`/api/admin/interview-hint-gaps/${gap.id}/resolve`, {
+      const res = await fetch(`/api/admin/interview-hint-gaps/${encodeURIComponent(gap.id)}/resolve`, {
         method: 'PATCH',
         headers: { 'X-Admin-Email': adminEmail },
       })
