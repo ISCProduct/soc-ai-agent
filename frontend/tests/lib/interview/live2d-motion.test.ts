@@ -1,4 +1,5 @@
 import { Live2DMotion, pulse } from '@/lib/interview/live2d-motion'
+import { nodAngleY } from '@/lib/interview/live2d-params'
 
 describe('pulse', () => {
   it('is 0 at both edges and peaks in the middle', () => {
@@ -41,6 +42,17 @@ describe('Live2DMotion', () => {
     motion.acknowledge(1)
     expect(motion.update(1.05).blinkProgress).toBeNull()
     expect(motion.update(1.12).blinkProgress).not.toBeNull()
+  })
+
+  it('closes the eyes when the first nod reaches its bottom (-30)', () => {
+    const motion = new Live2DMotion(() => 0.99)
+    motion.update(0)
+    motion.acknowledge(1)
+    // 実際の描画ループと同じく 60fps で進める。1回目の頷きの底 = 900ms × 0.55 × 0.35 ≒ 0.173秒後
+    for (let t = 1; t < 1.173; t += 1 / 60) motion.update(t)
+    const frame = motion.update(1.173)
+    expect(nodAngleY(frame.nodProgress!)).toBeCloseTo(-30, 0)
+    expect(pulse(frame.blinkProgress!)).toBeGreaterThan(0.9)
   })
 
   it('blinks once within the configured interval using the injected rand', () => {

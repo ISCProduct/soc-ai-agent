@@ -54,7 +54,8 @@ export function mergeResolvedCompany(
 export function getNextAvatarGender(): 'male' | 'female' {
   try {
     const key = 'interview_avatar_index'
-    const next = Number(localStorage.getItem(key) || '0') + 1
+    // 壊れた値(NaN)でも交互が止まらないよう 0 に戻す
+    const next = (Number(localStorage.getItem(key)) || 0) + 1
     localStorage.setItem(key, String(next))
     return next % 2 === 0 ? 'female' : 'male'
   } catch {
