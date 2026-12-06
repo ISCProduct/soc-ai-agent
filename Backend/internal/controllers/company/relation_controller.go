@@ -29,6 +29,13 @@ type CompanyRelationController struct {
 	openaiClient   *openai.Client
 	validator      *company.CompanyValidationService
 	correlationMap *company.CompanyCorrelationMapService
+	hintGaps       hintGapRecorder
+}
+
+// hintGapRecorder は面接傾向を出せなかった企業を記録する（管理画面の一覧に出す）。
+type hintGapRecorder interface {
+	Record(ctx context.Context, companyName string, companyID *uint, position string, at time.Time) error
+	ResolveByName(ctx context.Context, companyName string, at time.Time) error
 }
 
 type interviewHintsRequest struct {
@@ -48,6 +55,11 @@ func NewCompanyRelationController(repo repository.CompanyRelationQueryRepository
 
 func (ctrl *CompanyRelationController) SetCompanyValidator(v *company.CompanyValidationService) {
 	ctrl.validator = v
+}
+
+// SetHintGapRecorder は、面接傾向を出せなかった企業の記録を有効にする。
+func (ctrl *CompanyRelationController) SetHintGapRecorder(r hintGapRecorder) {
+	ctrl.hintGaps = r
 }
 
 // SetCorrelationMapService は学生向け企業相関図APIを有効にする。
@@ -293,7 +305,7 @@ func (ctrl *CompanyRelationController) GetInterviewHints(ctx echo.Context) error
 		return echo.NewHTTPError(http.StatusBadRequest, "company_name is required")
 	}
 
-	brief, err := ctrl.companyBriefByName(req.CompanyName)
+	brief, companyID, err := ctrl.companyBriefByName(req.CompanyName)
 	if err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, "Failed to fetch company")
 	}
@@ -308,15 +320,38 @@ func (ctrl *CompanyRelationController) GetInterviewHints(ctx echo.Context) error
 	if err != nil {
 		return err
 	}
+	ctrl.recordHintGap(ctx.Request().Context(), req, companyID, out)
 	return ctx.JSON(status, out)
 }
 
-func (ctrl *CompanyRelationController) companyBriefByName(name string) (string, error) {
+// recordHintGap は、面接傾向も企業情報も出せなかった企業を管理画面の一覧に載せ、
+// 出せるようになった企業は一覧から外す。記録は付け足しなので、失敗しても応答は止めない。
+func (ctrl *CompanyRelationController) recordHintGap(ctx context.Context, req interviewHintsRequest, companyID uint, out *interviewHintsResponse) {
+	if ctrl.hintGaps == nil {
+		return
+	}
+	now := time.Now()
+	if len(out.StyleTags) > 0 || len(out.TopQuestions) > 0 || out.CompanyBrief != "" {
+		if err := ctrl.hintGaps.ResolveByName(ctx, req.CompanyName, now); err != nil {
+			httpapi.LogError(err)
+		}
+		return
+	}
+	var id *uint
+	if companyID > 0 {
+		id = &companyID
+	}
+	if err := ctrl.hintGaps.Record(ctx, req.CompanyName, id, req.Position, now); err != nil {
+		httpapi.LogError(err)
+	}
+}
+
+func (ctrl *CompanyRelationController) companyBriefByName(name string) (string, uint, error) {
 	companies, _, err := ctrl.repo.GetCompaniesFiltered(1, 0, "", name, "")
 	if err != nil || len(companies) == 0 {
-		return "", err
+		return "", 0, err
 	}
-	return company.BuildCompanyBrief(&companies[0], nil), nil
+	return company.BuildCompanyBrief(&companies[0], nil), companies[0].ID, nil
 }
 
 func postInterviewHints(ctx context.Context, companyName, position, companyBrief string) (*interviewHintsResponse, int, error) {

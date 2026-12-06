@@ -2664,6 +2664,39 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
+  /api/admin/interview-hint-gaps:
+    get:
+      tags: [admin-companies]
+      summary: 面接傾向を出せなかった企業の一覧
+      description: |
+        面接練習で、企業DBの情報もキャッシュも無く面接傾向を出せなかった企業（未対応のもの）を、
+        最後に起きた順に最大100件返す。管理者が企業情報を取りに行くために使う。システム管理者専用。
+      security: [{ adminAuth: [] }]
+      responses:
+        "200":
+          description: 一覧（gaps）
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/PlatformAdminOnly" }
+
+  /api/admin/interview-hint-gaps/{id}/resolve:
+    patch:
+      tags: [admin-companies]
+      summary: 面接傾向を出せなかった企業を対応済みにする
+      security: [{ adminAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      responses:
+        "204":
+          description: 対応済みにした
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/PlatformAdminOnly" }
+        "404":
+          description: 対象が無い（対応済みを含む）
+
   /api/admin/business-tags:
     get:
       tags: [admin-companies]
