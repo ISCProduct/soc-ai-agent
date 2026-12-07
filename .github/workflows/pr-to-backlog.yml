@@ -62,14 +62,13 @@ name: PR → Backlog 同期
 #   BACKLOG_DOMAIN      : ドメイン（省略時は backlog.jp → backlog.com の順に自動判定）
 
 on:
-  # pull_request ではなく pull_request_target を使う。
-  # pull_request は「ベースとコンフリクトしている PR では起動しない」（GitHub の仕様）。
-  # 実際に #2438 / #2443 は作成時にコンフリクトしていて一度も同期されず、
-  # 課題が「PR が紐づいていない」ままになった。
-  # pull_request_target はベースブランチのワークフローで動き、checkout もベース側になる。
-  # PR のタイトル・本文は API から取ってデータとして扱うだけで、PR のコードは実行しない。
+  # pull_request で起動する。以前は pull_request_target を使っていたが、GitHub が公開リポジトリでの
+  # pull_request_target を既定で止めるようになり、2026-12-03 からすべての PR で startup_failure に
+  # なっていた（Backlog が一切更新されなかった）。リポジトリの安全設定を緩めずに済むよう pull_request に戻す。
+  # 引き換えに「ベースとコンフリクトしている PR では起動しない」（GitHub の仕様。#2438 / #2443 の取りこぼし）
+  # ため、コンフリクトを解消して push したときに同期される。マージ漏れは workflow_dispatch で手動リカバリできる。
   # edited: 本文やタイトルに後からキーを書き足したとき、次の push を待たずに同期する。
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, ready_for_review, synchronize, edited, closed]
   # ブランチ作成の検知用。実際に動くのは新しいブランチの最初の push（下の job の if）だけ
   push:
@@ -90,13 +89,12 @@ jobs:
     # 同期する課題がそもそも無いのでスキップする。
     # workflow_dispatch（手動リカバリ）は actor が人間なので影響しない。
     #
-    # pull_request_target は fork の PR にも secrets を渡す。公開リポジトリなので、
-    # 書き込み権限の無い人が任意の課題キーを書いた PR を開閉するだけで課題を動かせてしまう。
-    # このリポジトリ自身のブランチから出た PR だけを同期する。
+    # fork の PR には secrets が渡らず必ず失敗するうえ、公開リポジトリなので書き込み権限の無い人の
+    # PR で課題を動かさせない。このリポジトリ自身のブランチから出た PR だけを同期する。
     if: >-
       github.actor != 'dependabot[bot]'
       && (github.event_name != 'push' || github.event.created)
-      && (github.event_name != 'pull_request_target'
+      && (github.event_name != 'pull_request'
           || github.event.pull_request.head.repo.full_name == github.repository)
 
     permissions:
