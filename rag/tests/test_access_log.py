@@ -1,5 +1,7 @@
 """例外で終わった要求にもアクセスログを出す（SOCAIAGENT-774）。"""
+import datetime
 import json
+import re
 
 import pytest
 from fastapi import FastAPI
@@ -58,3 +60,17 @@ def test_trace_id_var_reset_after_exception():
     client = TestClient(_app(), raise_server_exceptions=False)
     client.get("/boom")
     assert main._trace_id_var.get() == before
+
+
+def test_access_log_time_is_utc_iso(capsys):
+    before = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
+    client = TestClient(_app(), raise_server_exceptions=False)
+    client.get("/ok")
+    after = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
+    rows = _access_lines(capsys)
+    assert len(rows) == 1
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", rows[0]["time"])
+    logged = datetime.datetime.strptime(rows[0]["time"], "%Y-%m-%dT%H:%M:%SZ").replace(
+        tzinfo=datetime.timezone.utc
+    )
+    assert before <= logged <= after

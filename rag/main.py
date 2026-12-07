@@ -168,10 +168,10 @@ def _safe_trace_id(value: str | None) -> str | None:
 
 
 def _log_access(request: Request, trace_id: str, status: int, start: float) -> None:
-    """アクセスログ（JSON 1行）。例外で終わった要求も出せるよう切り出してある(#774)。"""
+    """アクセスログ（JSON 1行）。時刻は UTC。例外で終わった要求も出せるよう切り出してある(#774)。"""
     level = "INFO" if status < 400 else ("WARN" if status < 500 else "ERROR")
     payload = {
-        "time": datetime.datetime.now().strftime("%Y-%m-%dT%H:%M:%S"),
+        "time": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "level": level,
         "logger": __name__,
         "message": "http request",
