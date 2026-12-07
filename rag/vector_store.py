@@ -784,6 +784,28 @@ def replace_documents(
     return {"collection": logical, "replaced": len(ids), "deleted": len(stale)}
 
 
+# /vector/status の表示用に取る件数。実件数はこの件数に達したときだけ別に数える(#774)
+_STATUS_SAMPLE_LIMIT = 20
+_STATUS_COUNT_BATCH = 500
+
+
+def _count_where(collection: Any, where: Dict[str, Any], sample_size: int) -> int:
+    """where に合う文書数。先頭 _STATUS_SAMPLE_LIMIT 件で足りたとき（未満）は追加の問い合わせをしない。
+
+    include=[] で ids だけをページングで数える（本文・埋め込み・メタデータは取らない）。
+    """
+    if sample_size < _STATUS_SAMPLE_LIMIT:
+        return sample_size
+    total = 0
+    while True:
+        ids = collection.get(
+            where=where, include=[], limit=_STATUS_COUNT_BATCH, offset=total
+        ).get("ids") or []
+        total += len(ids)
+        if len(ids) < _STATUS_COUNT_BATCH:
+            return total
+
+
 def get_index_status(
     company: Optional[str] = None,
     company_original: Optional[str] = None,
@@ -810,15 +832,17 @@ def get_index_status(
                     got = collection.get(
                         where=where,
                         include=["metadatas"],
-                        limit=20,
+                        limit=_STATUS_SAMPLE_LIMIT,
                     )
                 except TypeError:
                     got = collection.get(
                         where=where,
                         include=["metadatas"],
                     )
-                metas = (got.get("metadatas") or [])[:20]
-                info["company_count"] = len(metas)
+                fetched = got.get("metadatas") or []
+                metas = fetched[:_STATUS_SAMPLE_LIMIT]
+                # TypeError 側（limit 非対応）は全件取れているが、同じ関数で数える
+                info["company_count"] = _count_where(collection, where, len(fetched))
                 sources = sorted({
                     str((m or {}).get("source") or "")
                     for m in metas
