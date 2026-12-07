@@ -77,6 +77,13 @@ const interviewCspHeader = {
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  experimental: {
+    // ミドルウェア（middleware.ts）は全パスに掛かり、通る本文を既定 10MB で切り詰める。
+    // 切り詰められた multipart は Backend で壊れたフォームになり 400 になる（SOCAIAGENT-844）。
+    // 履歴書の上限（Backend の BodyLimit 32M）に揃える。録画（最大 500MB）は、
+    // NEXT_PUBLIC_VIDEO_UPLOAD_ORIGIN を設定した環境ではここを通さず S3 へ直接送る（未設定の旧経路は 32MB で切られる）
+    proxyClientMaxBodySize: '32mb',
+  },
   // zod v4 は ESM-first ("type":"module") のため Webpack が解決できない場合がある
   transpilePackages: ['zod'],
   // MUI emotion CSS-in-JS のSSR対応

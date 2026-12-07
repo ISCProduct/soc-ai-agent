@@ -98,3 +98,13 @@ describe('Live2D の資産のキャッシュ', () => {
     expect(cache?.value).toMatch(/max-age=[1-9]\d*/)
   })
 })
+
+// ミドルウェアは全パスに掛かる。Next.js は通る本文を既定 10MB で切り詰めるため、
+// 10MB を超える履歴書が壊れた multipart になって 400 になっていた（SOCAIAGENT-844）。Backend の上限 32MB に揃える
+describe('ミドルウェアを通る本文の上限', () => {
+  it('Backend の上限（32MB）と揃える', async () => {
+    jest.resetModules()
+    const config = (await import('@/next.config')).default
+    expect(config.experimental?.proxyClientMaxBodySize).toBe('32mb')
+  })
+})
