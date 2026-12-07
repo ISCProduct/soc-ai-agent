@@ -47,6 +47,8 @@ export default function PageContent() {
   const [query, setQuery] = useState('')
   const [page, setPage] = useState(0)
   const [rowsPerPage, setRowsPerPage] = useState(25)
+  // 削除のあとなど、同じ条件で一覧を取得し直したいときに進める
+  const [reloadKey, setReloadKey] = useState(0)
   const [loading, setLoading] = useState(false)
   // 完全削除の確認ダイアログで確認中のユーザー。null なら閉じている
   const [deleteTarget, setDeleteTarget] = useState<AdminUser | null>(null)
@@ -109,7 +111,7 @@ export default function PageContent() {
       }
     }, query ? 400 : 0)
     return () => { cancelled = true; clearTimeout(timer) }
-  }, [page, rowsPerPage, query, schoolId])
+  }, [page, rowsPerPage, query, schoolId, reloadKey])
 
   const patchUser = async (user: AdminUser, body: Record<string, unknown>) => {
     const admin = authService.getStoredUser()
@@ -147,8 +149,14 @@ export default function PageContent() {
         { method: 'DELETE', headers: authService.getAdminFetchHeaders() },
         'ユーザー削除に失敗しました',
       )
-      setUsers((prev) => prev.filter((item) => item.id !== user.id))
-      setTotal((prev) => Math.max(0, prev - 1))
+      if (page > 0 && users.length === 1) {
+        // 最後のページの最後の 1 件。1 つ前のページへ戻る（effect が取得する。空表示を挟まない）
+        setPage(page - 1)
+      } else {
+        setUsers((prev) => prev.filter((item) => item.id !== user.id))
+        setTotal((prev) => Math.max(0, prev - 1))
+        setReloadKey((k) => k + 1)
+      }
     } catch (e) {
       setError(toAdminErrorMessage(e))
     } finally {

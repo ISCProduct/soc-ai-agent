@@ -126,11 +126,14 @@ describe('管理ユーザー画面 完全削除の確認ダイアログ', () => 
   }
 
   function mockListAndDeleteOk() {
+    let deleted = false
     const fetchMock = jest.fn().mockImplementation((_input: RequestInfo | URL, init?: RequestInit) => {
       const method = (init?.method || 'GET').toUpperCase()
       if (method === 'GET') {
-        return Promise.resolve({ ok: true, status: 200, text: async () => JSON.stringify({ users: [USER], total: 1 }) })
+        const body = deleted ? { users: [], total: 0 } : { users: [USER], total: 1 }
+        return Promise.resolve({ ok: true, status: 200, text: async () => JSON.stringify(body) })
       }
+      deleted = true
       return Promise.resolve({ ok: true, status: 200, text: async () => '{}' })
     })
     global.fetch = fetchMock as unknown as typeof fetch
@@ -241,5 +244,164 @@ describe('管理ユーザー画面 担当校スコープの取得失敗 (#1448)'
       expect(putCall).toBeTruthy()
       expect(JSON.parse(putCall![1].body)).toEqual({ is_staff: true })
     })
+  })
+})
+
+const EMPTY_USERS = '該当するユーザーがいません。'
+const PAGE_ONE_LABEL = '1\u201325 / 25\u4ef6'
+const PAGE_TWO_LABEL = '26\u201350 / 50\u4ef6'
+
+function makeUsers(count: number) {
+  return Array.from({ length: count }, (_, index) => {
+    const n = index + 1
+    return {
+      ...USER,
+      id: n,
+      email: `user${n}@example.com`,
+      name: `U${n}`,
+    }
+  })
+}
+
+function listGets(fetchMock: jest.Mock): string[] {
+  return fetchMock.mock.calls
+    .filter((call) => ((call[1]?.method as string | undefined) || 'GET').toUpperCase() === 'GET')
+    .map((call) => String(call[0]))
+    .filter((url) => url.startsWith('/api/admin/users'))
+}
+
+function mockPagedList(state: { deleted: boolean }, totalBefore: number) {
+  const fetchMock = jest.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+    const method = (init?.method || 'GET').toUpperCase()
+    if (method === 'DELETE') {
+      state.deleted = true
+      return Promise.resolve({ ok: true, status: 200, text: async () => '{}' })
+    }
+    const url = new URL(String(input), 'http://localhost')
+    const offset = Number(url.searchParams.get('offset') || 0)
+    const all = makeUsers(state.deleted ? totalBefore - 1 : totalBefore)
+    const users = all.slice(offset, offset + 25)
+    return Promise.resolve({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ users, total: all.length }),
+    })
+  })
+  global.fetch = fetchMock as unknown as typeof fetch
+  return fetchMock
+}
+
+function watchText(text: string) {
+  let seen = document.body.textContent?.includes(text) ?? false
+  const observer = new MutationObserver(() => {
+    if (document.body.textContent?.includes(text)) seen = true
+  })
+  observer.observe(document.body, { subtree: true, childList: true, characterData: true })
+  return {
+    saw: () => seen,
+    stop: () => observer.disconnect(),
+  }
+}
+
+async function confirmDelete() {
+  fireEvent.click(screen.getByRole('button', { name: '削除' }))
+  fireEvent.click(await screen.findByRole('button', { name: '完全削除する' }))
+}
+
+describe('管理ユーザー画面 最終ページの削除', () => {
+  afterEach(() => {
+    global.fetch = originalFetch
+    jest.restoreAllMocks()
+  })
+
+  it('最終ページの最後の 1 件を削除すると前のページに戻る', async () => {
+    const fetchMock = mockPagedList({ deleted: false }, 26)
+    render(<PageContent />)
+
+    await screen.findByText('U1')
+    fireEvent.click(screen.getByRole('button', { name: 'Go to next page' }))
+    await screen.findByText('U26')
+
+    const empty = watchText(EMPTY_USERS)
+    await confirmDelete()
+
+    expect(await screen.findByText('U1')).toBeInTheDocument()
+    expect(screen.getByText(PAGE_ONE_LABEL)).toBeInTheDocument()
+    expect(screen.queryByText(EMPTY_USERS)).not.toBeInTheDocument()
+    expect(empty.saw()).toBe(false)
+    empty.stop()
+    expect(listGets(fetchMock).some((url) => url.includes('offset=0'))).toBe(true)
+    expect(screen.queryByText('U26')).not.toBeInTheDocument()
+  })
+
+  it('1 ページ目で最後の 1 件を削除すると空状態', async () => {
+    let deleted = false
+    const fetchMock = jest.fn().mockImplementation((_input: RequestInfo | URL, init?: RequestInit) => {
+      const method = (init?.method || 'GET').toUpperCase()
+      if (method === 'DELETE') {
+        deleted = true
+        return Promise.resolve({ ok: true, status: 200, text: async () => '{}' })
+      }
+      const body = deleted ? { users: [], total: 0 } : { users: [USER], total: 1 }
+      return Promise.resolve({ ok: true, status: 200, text: async () => JSON.stringify(body) })
+    })
+    global.fetch = fetchMock as unknown as typeof fetch
+    render(<PageContent />)
+
+    await screen.findByText('student@example.com')
+    await confirmDelete()
+
+    expect(await screen.findByText(EMPTY_USERS)).toBeInTheDocument()
+    await waitFor(() => expect(listGets(fetchMock).length).toBeLessThanOrEqual(2))
+    expect(listGets(fetchMock).some((url) => url.includes('offset=-'))).toBe(false)
+    expect(listGets(fetchMock)).toHaveLength(2)
+  })
+
+  it('途中のページで削除すると同じページに留まる', async () => {
+    const fetchMock = mockPagedList({ deleted: false }, 51)
+    render(<PageContent />)
+
+    await screen.findByText('U1')
+    const offset0Before = listGets(fetchMock).filter((url) => url.includes('offset=0')).length
+    fireEvent.click(screen.getByRole('button', { name: 'Go to next page' }))
+    await screen.findByText('U26')
+    fireEvent.click(screen.getAllByRole('button', { name: '削除' })[0])
+    fireEvent.click(await screen.findByRole('button', { name: '完全削除する' }))
+
+    expect(await screen.findByText(PAGE_TWO_LABEL)).toBeInTheDocument()
+    await waitFor(() => {
+      const offset25 = listGets(fetchMock).filter((url) => url.includes('offset=25'))
+      expect(offset25.length).toBeGreaterThanOrEqual(2)
+    })
+    expect(listGets(fetchMock).filter((url) => url.includes('offset=0'))).toHaveLength(offset0Before)
+  })
+
+  it('削除に失敗したら再取得しない', async () => {
+    const fetchMock = jest.fn().mockImplementation((_input: RequestInfo | URL, init?: RequestInit) => {
+      const method = (init?.method || 'GET').toUpperCase()
+      if (method === 'DELETE') {
+        return Promise.resolve({
+          ok: false,
+          status: 500,
+          text: async () => JSON.stringify({ error: 'ユーザー削除に失敗しました' }),
+        })
+      }
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ users: [USER], total: 1 }),
+      })
+    })
+    global.fetch = fetchMock as unknown as typeof fetch
+    render(<PageContent />)
+
+    await screen.findByText('student@example.com')
+    const getsBefore = listGets(fetchMock).length
+    await confirmDelete()
+
+    expect(await screen.findByText('ユーザー削除に失敗しました')).toBeInTheDocument()
+    expect(screen.getByText('student@example.com')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(listGets(fetchMock)).toHaveLength(getsBefore)
   })
 })
