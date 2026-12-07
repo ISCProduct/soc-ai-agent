@@ -167,6 +167,23 @@ def _safe_trace_id(value: str | None) -> str | None:
     return None
 
 
+def _log_access(request: Request, trace_id: str, status: int, start: float) -> None:
+    """アクセスログ（JSON 1行）。例外で終わった要求も出せるよう切り出してある(#774)。"""
+    level = "INFO" if status < 400 else ("WARN" if status < 500 else "ERROR")
+    payload = {
+        "time": datetime.datetime.now().strftime("%Y-%m-%dT%H:%M:%S"),
+        "level": level,
+        "logger": __name__,
+        "message": "http request",
+        "trace_id": trace_id,
+        "method": request.method,
+        "path": request.url.path,
+        "status": status,
+        "duration_ms": int((time.time() - start) * 1000),
+    }
+    print(json.dumps(payload, ensure_ascii=False), flush=True)
+
+
 @app.middleware("http")
 async def _trace_id_middleware(request: Request, call_next: Callable) -> Any:
     # Backend は X-Request-ID で自身のリクエストIDを送る(#1188)。
@@ -177,21 +194,13 @@ async def _trace_id_middleware(request: Request, call_next: Callable) -> Any:
     token = _trace_id_var.set(trace_id)
     start = time.time()
     try:
-        response = await call_next(request)
-        duration_ms = int((time.time() - start) * 1000)
-        level = "INFO" if response.status_code < 400 else ("WARN" if response.status_code < 500 else "ERROR")
-        payload = {
-            "time": datetime.datetime.now().strftime("%Y-%m-%dT%H:%M:%S"),
-            "level": level,
-            "logger": __name__,
-            "message": "http request",
-            "trace_id": trace_id,
-            "method": request.method,
-            "path": request.url.path,
-            "status": response.status_code,
-            "duration_ms": duration_ms,
-        }
-        print(json.dumps(payload, ensure_ascii=False), flush=True)
+        try:
+            response = await call_next(request)
+        except Exception:
+            # 想定外の例外。応答は FastAPI が 500 にするので、同じ値でログだけ残して再 raise する
+            _log_access(request, trace_id, 500, start)
+            raise
+        _log_access(request, trace_id, response.status_code, start)
         response.headers["X-Trace-ID"] = trace_id
         response.headers["X-Request-ID"] = trace_id
         return response
