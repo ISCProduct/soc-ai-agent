@@ -468,8 +468,8 @@ def test_company_context_present_keeps_company_fields(monkeypatch):
     assert "求める人物像: 自走できる人" in review_user
 
 
-def test_non_numeric_score_falls_back_to_default(monkeypatch):
-    """モデルがスコアに文字列を返しても500にせず既定値で通す。"""
+def test_non_numeric_score_becomes_null_after_one_retry(monkeypatch):
+    """モデルがスコアに読めない文字列を返したら1回やり直し、それでも読めなければ5ではなく null にする（SOCAIAGENT-662）。"""
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
     client = _mock_client()
     _REVIEW_PAYLOAD["specificity_score"] = "8点"
@@ -478,8 +478,12 @@ def test_non_numeric_score_falls_back_to_default(monkeypatch):
     finally:
         _REVIEW_PAYLOAD["specificity_score"] = 7
 
-    assert result.specificity_score == 5
+    assert result.specificity_score is None
+    assert result.star_score == 6
     assert result.improved_text == "改善後の文章。具体的な行動を書き足した。"
+    # 採点2回（やり直し1回）＋改善文1回
+    assert client.chat.completions.create.call_count == 3
+    assert result.usage.calls == 3
 
 
 def test_non_numeric_company_fit_becomes_null(monkeypatch):

@@ -591,6 +591,31 @@ components:
     ESReviewResponse:
       type: object
       properties:
+        specificity_score:
+          type: integer
+          minimum: 1
+          maximum: 10
+          nullable: true
+          description: "具体性（1-10）。採点の出力を1回やり直しても数値にできなかったときは null（測定できなかった。SOCAIAGENT-662）"
+        star_score:
+          type: integer
+          minimum: 1
+          maximum: 10
+          nullable: true
+          description: "STAR法の準拠度（1-10）。測定できなかったときは null（SOCAIAGENT-662）"
+        company_fit_score:
+          type: integer
+          minimum: 1
+          maximum: 10
+          nullable: true
+          description: "企業適合性（1-10）。企業名が無いときは null"
+        length_balance_score:
+          type: integer
+          minimum: 1
+          maximum: 10
+          nullable: true
+          description: "文字数バランス（1-10）。測定できなかったときは null（SOCAIAGENT-662）。評価が1つでも null の添削は履歴に保存しない"
+        feedback: { type: string }
         improved_text: { type: string }
         improved_text_length: { type: integer }
         char_limit_satisfied: { type: boolean, nullable: true }

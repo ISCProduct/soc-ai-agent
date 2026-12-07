@@ -204,8 +204,10 @@ func evaluateESResponse(o Observation, c Case, status int, body []byte) Observat
 			o.TokensByModel[m.Model] = t
 		}
 	}
+	// null は RAG が採点を1回やり直しても数値にできなかった（測れなかった）評価（SOCAIAGENT-662）。
+	// 評価の品質としては壊れた出力と同じに数える。
 	if resp.SpecificityScore == nil || resp.StarScore == nil || resp.LengthBalanceScore == nil {
-		o.Broken, o.BrokenReason, o.Error = true, BrokenSchema, "スコアのキーが欠けている"
+		o.Broken, o.BrokenReason, o.Error = true, BrokenSchema, "スコアが欠けているか測れなかった（null）"
 		return o
 	}
 	if strings.TrimSpace(resp.Feedback) == "" || strings.TrimSpace(resp.ImprovedText) == "" {

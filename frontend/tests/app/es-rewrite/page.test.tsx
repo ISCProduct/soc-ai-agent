@@ -723,3 +723,74 @@ describe('ESRewritePage 形式チェックの表示 (#1530)', () => {
     expect(screen.queryByText('必ず直す')).toBeNull()
   })
 })
+
+describe('ESRewritePage 測定できなかった評価 (SOCAIAGENT-662)', () => {
+  const baseResult = {
+    specificity_score: 7,
+    star_score: 6,
+    company_fit_score: null,
+    length_balance_score: 5,
+    feedback: 'フィードバック本文',
+    improved_text: '改善後の文章',
+  }
+
+  const reviewWith = async (result: Record<string, unknown>) => {
+    ;(global.fetch as jest.Mock).mockResolvedValue({ ok: true, json: async () => result })
+    render(<ESRewritePage />)
+    fireEvent.click(screen.getByRole('button', { name: 'ES添削' }))
+    fireEvent.change(screen.getByPlaceholderText(/チームで開発した経験があります/), {
+      target: { value: '元の文章です。' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: '添削する' }))
+    await screen.findByText('添削スコア')
+  }
+
+  beforeEach(() => {
+    global.fetch = jest.fn()
+  })
+
+  afterEach(() => {
+    jest.restoreAllMocks()
+  })
+
+  it('null の評価は 5 などの点数にせず「測定できませんでした」と出す', async () => {
+    await reviewWith({ ...baseResult, star_score: null })
+
+    const row = screen.getByTestId('score-unmeasured-star_score')
+    expect(row).toHaveTextContent('STAR法準拠')
+    expect(row).toHaveTextContent('測定できませんでした')
+    expect(row).not.toHaveTextContent('/ 10')
+    expect(screen.getByText(/一部の項目は今回うまく採点できませんでした/)).toBeInTheDocument()
+    // 測れた項目はそのまま
+    expect(screen.getByText('7 / 10')).toBeInTheDocument()
+    expect(screen.getByText('5 / 10')).toBeInTheDocument()
+    expect(screen.queryByText('6 / 10')).not.toBeInTheDocument()
+  })
+
+  it('前回の点数があっても、測れなかった項目には差分を出さない', async () => {
+    await reviewWith({
+      ...baseResult,
+      specificity_score: null,
+      previous: {
+        id: 1,
+        created_at: '2026-12-01T00:00:00Z',
+        question: '設問',
+        question_type: 'ガクチカ',
+        specificity_score: 4,
+        star_score: 6,
+        length_balance_score: 5,
+      },
+    })
+
+    const row = screen.getByTestId('score-unmeasured-specificity_score')
+    expect(row).not.toHaveTextContent('▲')
+    expect(row).not.toHaveTextContent('▼')
+  })
+
+  it('すべて測れたときは案内を出さない', async () => {
+    await reviewWith(baseResult)
+
+    expect(screen.queryByText('測定できませんでした')).not.toBeInTheDocument()
+    expect(screen.queryByText(/一部の項目は今回うまく採点できませんでした/)).not.toBeInTheDocument()
+  })
+})
