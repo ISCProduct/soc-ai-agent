@@ -14,6 +14,7 @@ import (
 func SetupCompanyRoutes(api *echo.Group, relationController *companycontrollers.CompanyRelationController, userSecret string, access auth.UserAccessGuard, orgs OrganizationIDResolver, budget AIBudgetGuards) {
 	companies := api.Group("/companies")
 	companies.GET("", relationController.GetCompanies)
+	companies.GET("/correlation-options", relationController.GetCorrelationCompanies)
 	companies.GET("/relations", relationController.GetAllCompanyRelations)
 	companies.GET("/market-info", relationController.GetAllMarketInfo)
 	// OpenAI WebSearch を呼ぶ未認証経路。コスト濫用をレート制限で止める（#1154）。
@@ -22,6 +23,8 @@ func SetupCompanyRoutes(api *echo.Group, relationController *companycontrollers.
 	companies.GET("/web-search", relationController.WebSearchCompanies, echoGuestAIRateLimit(), optionalAuth, budget.Deferred)
 	companies.GET("/brief", relationController.GetCompanyBrief)
 	companies.POST("/interview-hints", relationController.GetInterviewHints, echoGuestAIRateLimit(), optionalAuth, budget.Deferred)
+	// 面接傾向が出ないまま面接を始めた企業を管理画面に載せる。偽の名前で一覧を埋められないようログイン必須
+	companies.POST("/interview-hints/missing", relationController.ReportInterviewHintGap, echoGuestAIRateLimit(), EchoUserAuth(userSecret, access, orgs))
 	companies.POST("/validate", relationController.ValidateCompany, echoGuestAIRateLimit(), optionalAuth, budget.Deferred)
 	// 固定パスを :id より先に登録してEchoが優先解決する（順序は不問だがドキュメント目的で明示）
 	companies.GET("/:id", relationController.GetCompanyByID)

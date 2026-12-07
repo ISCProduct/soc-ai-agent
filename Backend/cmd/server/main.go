@@ -465,6 +465,8 @@ func main() {
 	correlationMapService := company.NewCompanyCorrelationMapService(companyRepo, companyRelationRepo)
 	correlationMapService.SetBusinessTagRepository(businessTagRepo)
 	relationController.SetCorrelationMapService(correlationMapService)
+	interviewHintGapRepo := repositories.NewInterviewHintGapRepository(db)
+	relationController.SetHintGapRecorder(interviewHintGapRepo)
 	companyValidator := company.NewCompanyValidationService(companyPublicRepo, aiClient)
 	companyValidator.SetSearchBudget(companySearchBudget)
 	companyValidator.SetSearchFlight(companySearchFlight)
@@ -478,6 +480,7 @@ func main() {
 	// 企業検索・マッチング・面接ヒントからも参照できるようになる（#1124）。
 	resumeService.SetCompanyProvisioner(infoFetcher)
 	adminCompanyController := admincontrollers.NewAdminCompanyController(companyRepo, auditLogService, gbizInfoService, aiClient)
+	adminCompanyController.SetHintGapStore(interviewHintGapRepo)
 	adminCompanyController.SetBusinessTagRepository(businessTagRepo)
 	adminCompanyController.SetCompanySearchGuards(companySearchBudget, companySearchFlight)
 	adminCompanyController.SetSchoolRestrictionChecker(func(adminUserID uint) (bool, error) {

@@ -11,6 +11,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"Backend/internal/services/discord"
@@ -61,5 +62,19 @@ func TestHandleScheduled_未設定ならエラーにする(t *testing.T) {
 	})
 	if err == nil {
 		t.Error("未設定を成功扱いにしてはいけない（起動しなくても気づけなくなる）")
+	}
+}
+
+func TestBacklogWebhook_クエリで振り分け未設定なら404(t *testing.T) {
+	// Backlog の Webhook は同じパスに backlog_token を付けて届く。中継が未設定なら 404 で、Discord の処理へは流さない
+	handler := newLambdaHandler(nil, nil, nil, nil)
+	raw := json.RawMessage(`{"httpMethod":"POST","path":"/api/discord/interactions","queryStringParameters":{"backlog_token":"x"},"body":"{}","isBase64Encoded":false}`)
+	resp, err := handler(context.Background(), raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(resp)
+	if !strings.Contains(string(b), `"statusCode":404`) {
+		t.Fatalf("404 のはず: %s", b)
 	}
 }

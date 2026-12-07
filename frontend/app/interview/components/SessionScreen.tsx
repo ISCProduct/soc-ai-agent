@@ -50,6 +50,8 @@ export interface SessionScreenProps {
   errorMessage: string | null
   /** 発話保存が再試行しても失敗したか。true なら「記録できていない」ことを画面に出す（#1476） */
   utteranceSaveFailed?: boolean
+  /** 回答の送信が失敗している間 true。面接を止めずに知らせる（SOCAIAGENT-800） */
+  turnFailed?: boolean
   /** 音声縮退・テキスト継続の案内（#1831） */
   voiceDegradeText?: string | null
   textContinueMode?: boolean
@@ -95,11 +97,13 @@ export default function SessionScreen(props: SessionScreenProps) {
   return (
     // 暗い面なので、フォーカスの枠を明るい色にする（NIGHT_SURFACE_ATTR。#2219）
     <Box {...NIGHT_SURFACE_ATTR} sx={{ height: '100vh', '@supports (height: 100dvh)': { height: '100dvh' }, width: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden', bgcolor: CALL.stage, color: CALL.ink }}>
+      {/* 送信失敗は接続中だけ出す。接続エラーは StatusOverlay が errorMessage を出すので重ねない。発話保存の失敗は接続前から残すため、同じ絞り込みはしない。 */}
       <NoticeBanners
         warningText={isConnected ? sessionWarningText(props.sessionWarningShown, remainingSeconds) : null}
         sessionEnded={remainingSeconds <= 0}
         utteranceSaveFailed={!!props.utteranceSaveFailed}
         voiceDegradeText={props.voiceDegradeText}
+        turnFailed={!!props.turnFailed && status === 'connected'}
       />
 
       <Box sx={{ position: 'relative', flex: 1, minHeight: 0, display: 'flex', gap: 1.5, p: 1.5 }}>

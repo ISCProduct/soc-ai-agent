@@ -2664,6 +2664,39 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
+  /api/admin/interview-hint-gaps:
+    get:
+      tags: [admin-companies]
+      summary: 面接傾向を出せなかった企業の一覧
+      description: |
+        面接練習で、企業DBの情報もキャッシュも無く面接傾向を出せなかった企業（未対応のもの）を、
+        回数の多い順に最大100件返す。記録するのはログイン中の学生の要求だけ。管理者が企業情報を取りに行くために使う。システム管理者専用。
+      security: [{ adminAuth: [] }]
+      responses:
+        "200":
+          description: 一覧（gaps）
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/PlatformAdminOnly" }
+
+  /api/admin/interview-hint-gaps/{id}/resolve:
+    patch:
+      tags: [admin-companies]
+      summary: 面接傾向を出せなかった企業を対応済みにする
+      security: [{ adminAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      responses:
+        "204":
+          description: 対応済みにした
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/PlatformAdminOnly" }
+        "404":
+          description: 対象が無い（対応済みを含む）
+
   /api/admin/business-tags:
     get:
       tags: [admin-companies]
@@ -5117,6 +5150,21 @@ paths:
         "200":
           description: 成功
 
+  /api/companies/correlation-options:
+    get:
+      tags: [companies]
+      summary: 企業相関図の起点企業を検索
+      description: |
+        相関図の表示対象となるアクティブ企業を名前検索し、ページングして返す。
+        国の機関・地方公共団体と、相関図の対象外となる閉鎖企業は除外する。関係未登録企業も候補に含む。
+      security: []
+      parameters:
+        - { in: query, name: name, description: 企業名の部分一致, schema: { type: string } }
+        - { in: query, name: limit, description: 既定10・上限100, schema: { type: integer } }
+        - { in: query, name: offset, schema: { type: integer } }
+      responses:
+        "200": { description: "`companies`・`total`・`limit`・`offset`" }
+
   /api/companies/search:
     get:
       tags: [companies]
@@ -5212,6 +5260,35 @@ paths:
           description: RAG 取得失敗
         "503":
           description: RAG 未設定
+
+  /api/companies/interview-hints/missing:
+    post:
+      tags: [companies]
+      summary: 面接傾向が出なかった企業を管理者へ知らせる
+      description: |
+        面接傾向が出ないまま面接を始めた企業を、管理画面の「面接傾向の情報が無い企業」に載せる。
+        企業名は学生の入力なので、ログイン中の学生の要求だけを、100文字までの名前に限って受け付ける。
+        企業DBにその企業自身の情報があれば記録しない。
+      security: [{ userToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [company_name]
+              properties:
+                company_name:
+                  type: string
+                  maxLength: 100
+                position:
+                  type: string
+      responses:
+        "204":
+          description: 受け付けた（記録が要らない場合も含む）
+        "400":
+          description: 企業名が空、または長すぎる
+        "401": { $ref: "#/components/responses/Unauthorized" }
 
   /api/companies/relations:
     get:
