@@ -19,6 +19,7 @@ import (
 	interviewcontrollers "Backend/internal/controllers/interview"
 	"Backend/internal/controllers/mocks"
 	"Backend/internal/controllers/testsupport"
+	"Backend/internal/middleware"
 	"Backend/internal/models"
 	"Backend/internal/services/interview"
 	"Backend/internal/services/shared"
@@ -477,6 +478,56 @@ func TestInterviewController_Start_Forbidden(t *testing.T) {
 	svc := &mocks.InterviewServiceMock{}
 	svc.On("StartSession", uint(1), uint(3)).Return(nil, shared.ErrForbidden)
 	testsupport.AssertStatus(t, newInterviewController(svc).Start, c, http.StatusForbidden)
+}
+
+// 全体満員か学校満員かを detail で区別して返す (SOCAIAGENT-823)。
+func TestInterviewController_Start_CapacityFullScope(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{interview.ErrCapacityFull, "global"},
+		{interview.ErrOrgCapacityFull, "organization"},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/api/interviews/3/start", nil)
+		req = testsupport.WithUserID(req, 1)
+		c := testsupport.NewCtx(req, httptest.NewRecorder())
+		c.SetParamNames("id")
+		c.SetParamValues("3")
+		svc := &mocks.InterviewServiceMock{}
+		svc.On("StartSession", uint(1), uint(3)).Return(nil, tc.err)
+		err := newInterviewController(svc).Start(c)
+		var he *echo.HTTPError
+		if !errors.As(err, &he) {
+			t.Fatalf("HTTPError のはず: %v", err)
+		}
+		if apiErr, ok := he.Message.(middleware.APIError); !ok || apiErr.Detail != tc.want {
+			t.Fatalf("detail=%#v, want %s", he.Message, tc.want)
+		}
+	}
+}
+
+func TestInterviewController_Start_CapacityFull(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/api/interviews/3/start", nil)
+	req = testsupport.WithUserID(req, 1)
+	rec := httptest.NewRecorder()
+	c := testsupport.NewCtx(req, rec)
+	c.SetParamNames("id")
+	c.SetParamValues("3")
+
+	svc := &mocks.InterviewServiceMock{}
+	svc.On("StartSession", uint(1), uint(3)).Return(nil, interview.ErrCapacityFull)
+	err := newInterviewController(svc).Start(c)
+	var he *echo.HTTPError
+	if !errors.As(err, &he) || he.Code != http.StatusTooManyRequests {
+		t.Fatalf("429 のはず: %v", err)
+	}
+	if apiErr, ok := he.Message.(middleware.APIError); !ok || apiErr.Code != "INTERVIEW_CAPACITY_FULL" {
+		t.Fatalf("コードが違う: %#v", he.Message)
+	}
+	if rec.Header().Get("Retry-After") == "" {
+		t.Fatal("Retry-After が無い")
+	}
 }
 
 // ---- Finish ----
@@ -980,6 +1031,51 @@ func TestInterviewController_VideoPlaybackURL_DoesNotPresignAnotherUsersVideo(t 
 			svc.AssertExpectations(t)
 			videoRepo.AssertNotCalled(t, "FindByID", mock.Anything, mock.Anything)
 		})
+	}
+}
+
+// 直接アップロード（SOCAIAGENT-830）も、他人・存在しないセッションでは録画レコードに触れない。
+func TestInterviewController_DirectVideoUpload_RejectsOtherSessions(t *testing.T) {
+	tests := []struct {
+		name       string
+		withUser   bool
+		ownErr     error
+		wantStatus int
+		wantOwn    bool
+	}{
+		{name: "未認証は401", withUser: false, wantStatus: http.StatusUnauthorized},
+		{name: "他人のセッションは403", withUser: true, ownErr: shared.ErrForbidden, wantStatus: http.StatusForbidden, wantOwn: true},
+		{name: "セッションが無いときは404", withUser: true, ownErr: gorm.ErrRecordNotFound, wantStatus: http.StatusNotFound, wantOwn: true},
+	}
+	for _, tt := range tests {
+		for _, ep := range []string{"uploads", "complete"} {
+			t.Run(tt.name+"/"+ep, func(t *testing.T) {
+				req := httptest.NewRequest(http.MethodPost, "/api/interviews/9/videos/"+ep, bytes.NewBufferString(`{"size_bytes":10,"mime_type":"video/webm"}`))
+				req.Header.Set("Content-Type", "application/json")
+				if tt.withUser {
+					req = testsupport.WithUserID(req, 1)
+				}
+				rec := httptest.NewRecorder()
+				c := testsupport.NewCtx(req, rec)
+				c.SetParamNames("id", "video_id")
+				c.SetParamValues("9", "4")
+
+				svc := &mocks.InterviewServiceMock{}
+				if tt.wantOwn {
+					svc.On("EnsureSessionOwnership", uint(1), uint(9)).Return(tt.ownErr)
+				}
+				videoRepo := &mocks.InterviewVideoRepositoryMock{}
+				ctrl := interviewcontrollers.NewInterviewController(svc, videoRepo, &storage.S3UploadService{})
+				handler := ctrl.BeginVideoUpload
+				if ep == "complete" {
+					handler = ctrl.CompleteVideoUpload
+				}
+				testsupport.AssertStatus(t, handler, c, tt.wantStatus)
+				svc.AssertExpectations(t)
+				videoRepo.AssertNotCalled(t, "Create", mock.Anything, mock.Anything)
+				videoRepo.AssertNotCalled(t, "FindByID", mock.Anything, mock.Anything)
+			})
+		}
 	}
 }
 

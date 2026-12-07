@@ -3,6 +3,7 @@ package interview
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -109,4 +110,34 @@ func TestSaveUtterance_RejectsOverlongAndTooMany(t *testing.T) {
 			t.Fatalf("err = %v, want ErrTooManyUtterances", err)
 		}
 	})
+}
+
+// SOCAIAGENT-776: 発話の入力エラーは名前付きの値で返す。controller が 400 と DB のエラーを見分けるのに使う。
+// 文言は今までと同じ（API の本文が変わらない）。
+func TestSaveUtterance_InputErrorsAreSentinels(t *testing.T) {
+	repo := newSessionRepoStub(&models.InterviewSession{ID: 1, UserID: 10, Status: "in_progress"})
+	svc := NewInterviewService(repo, &utterRepoStub{}, nil, nil, nil, nil, nil)
+	tests := []struct {
+		name     string
+		role     string
+		text     string
+		clientID string
+		want     error
+		wantMsg  string
+	}{
+		{name: "話者が不正", role: "bot", text: "こんにちは", want: ErrInvalidUtteranceRole, wantMsg: "invalid role"},
+		{name: "本文が空白だけ", role: "user", text: "   ", want: ErrEmptyUtteranceText, wantMsg: "empty text"},
+		{name: "冪等キーが長すぎる", role: "user", text: "こんにちは", clientID: strings.Repeat("a", 200), want: ErrClientUtteranceIDTooLong, wantMsg: "client_utterance_id too long"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := svc.SaveUtterance(10, 1, tt.role, tt.text, tt.clientID)
+			if !errors.Is(err, tt.want) {
+				t.Fatalf("err = %v, want %v", err, tt.want)
+			}
+			if err.Error() != tt.wantMsg {
+				t.Fatalf("文言 = %q, want %q", err.Error(), tt.wantMsg)
+			}
+		})
+	}
 }

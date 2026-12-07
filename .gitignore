@@ -178,3 +178,4 @@ docs/avatar/live2d-interviewers/cubism-wip/
 Backend/config/l1_it_candidates.csv
 Backend/l1_enrich_cache.jsonl
 l1_enrich_cache.jsonl
+automation/company_dataset/import-company-dataset-linux-amd64

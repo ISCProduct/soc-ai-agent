@@ -72,6 +72,26 @@ describe('学生のスカウト受信箱', () => {
 
     expect(await screen.findByText('次の企業')).toBeInTheDocument()
     expect(list).toHaveBeenLastCalledWith({ limit: 30, offset: 30 })
+    expect(screen.getByText('31–31 / 31件')).toBeInTheDocument()
+  })
+
+  it('初回の取得に失敗しても、届いていないとは言わない', async () => {
+    list.mockRejectedValueOnce(new Error('取得できませんでした'))
+    render(<PageContent />)
+    expect(await screen.findByText('取得できませんでした')).toBeInTheDocument()
+    expect(screen.queryByText('届いているスカウトはまだありません')).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: '公開設定を確認' })).not.toBeInTheDocument()
+  })
+
+  it('次への取得に失敗しても、表示範囲は進まない', async () => {
+    render(<PageContent />)
+    expect(await screen.findByText('デモ株式会社')).toBeInTheDocument()
+    expect(screen.getByText('1–30 / 31件')).toBeInTheDocument()
+    list.mockRejectedValueOnce(new Error('次のページを取得できませんでした'))
+    fireEvent.click(screen.getByRole('button', { name: '次へ' }))
+    expect(await screen.findByText('次のページを取得できませんでした')).toBeInTheDocument()
+    expect(screen.getByText('1–30 / 31件')).toBeInTheDocument()
+    expect(screen.getByText('デモ株式会社')).toBeInTheDocument()
   })
 
   it('内容確認・辞退・ブロックは studentScoutService を通す', async () => {

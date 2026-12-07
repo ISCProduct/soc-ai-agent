@@ -1,8 +1,9 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import * as Sentry from '@sentry/nextjs'
 import { User } from '@/lib/auth'
-import { interviewApi, interviewLimits, InterviewSession } from '@/lib/interview'
+import { interviewApi, interviewLimits, InterviewSession, type VideoUploadError } from '@/lib/interview'
 import { parseMediaError } from '@/lib/interview/utils'
 import { WeightScore } from '@/components/feedback/ScoreUpdateBanner'
 import type { InterviewMedia } from './useInterviewMedia'
@@ -19,6 +20,7 @@ import {
   voiceDegradeBannerText,
   type VoiceDegradeReason,
 } from '../lib/aiFallback'
+import { getNextAvatarGender } from '../utils'
 import type { Utterance, InterviewCompany, Position, InterviewStatus } from '../types'
 
 export { REPORT_RETRY_FAILED_MESSAGE, type ReportStatus } from './useInterviewReport'
@@ -47,14 +49,15 @@ export function useInterviewSession({
   setStatus,
 }: UseInterviewSessionArgs) {
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [turnFailed, setTurnFailed] = useState(false)
   const [utterances, setUtterances] = useState<Utterance[]>([])
   const [partialUser, setPartialUser] = useState('')
   const [partialAi, setPartialAi] = useState('')
   const [session, setSession] = useState<InterviewSession | null>(null)
   /** 学生の発話に区切りが来るたびに増える。面接官アバターの相槌の合図（#1646）。 */
   const [studentPauseCount, setStudentPauseCount] = useState(0)
-  // 面接官は男性のみ。声(バックエンドの interviewer_gender)と見た目(Live2D)を揃える。
-  const avatarGender = 'male' as const
+  // 面接官は面接ごとに男女交互。声(バックエンドの interviewer_gender)と見た目(Live2D)を同じ値で揃える。
+  const [avatarGender, setAvatarGender] = useState<'male' | 'female'>('male')
   const [captionsVisible, setCaptionsVisible] = useState(true)
   const [handsFreeMode, setHandsFreeMode] = useState(false)
   const [consentDialogOpen, setConsentDialogOpen] = useState(false)
@@ -114,7 +117,7 @@ export function useInterviewSession({
     report, setReport, reportStatus, setReportStatus, reportProgress, setReportProgress,
     reportFailedByServer, setReportFailedByServer, reportStartedAt, reportRetryError, setReportRetryError,
     emailSending, emailSent, emailError, scoresAfter, stopReportPolling,
-    startReportPolling, retryReportPolling, sendReportEmail,
+    startReportPolling, retryReportPolling, sendReportEmail, resetReportState,
   } = useInterviewReport({ session, user })
   const {
     inFlightTurnRef, startTurnSettledRef, historyRef, companyContextRef, companyContextGenerationRef,
@@ -143,6 +146,7 @@ export function useInterviewSession({
     setUtterances,
     setErrorMessage,
     setUtteranceSaveFailed,
+    setTurnFailed,
     onLimitReached: () => { void handleStop(false, true) },
     onVoiceDegradeUpdate: (reason) => {
       setVoiceDegradeReason(reason)
@@ -222,12 +226,16 @@ export function useInterviewSession({
     stoppingRef.current = false
     companyContextGenerationRef.current++
     setErrorMessage(null)
+    setTurnFailed(false)
     setUtterances([])
     setPartialUser(''); setPartialAi('')
+    resetReportState()
+    setScoresBefore(null)
+    setVideoUploadStatus('idle'); setVideoUploadProgress(0); setVideoSizeWarning(null)
+    setFinishFailed(false)
     setVoiceDegradeReason(null)
     setTextContinueMode(false)
     sttFailStreakRef.current = 0
-    setReport(null); setReportStatus('idle'); setReportRetryError(''); setReportProgress(null); setReportFailedByServer(false)
     setRemainingSeconds(interviewLimits.maxMinutes * 60)
     setElapsedSeconds(0)
     setCurrentQuestionIndex(1)
@@ -254,7 +262,9 @@ export function useInterviewSession({
 
       const stream = await media.ensureStream()
 
-      const created = await interviewApi.createSession(user.user_id, 'ja', avatarGender)
+      const nextGender = getNextAvatarGender()
+      setAvatarGender(nextGender)
+      const created = await interviewApi.createSession(user.user_id, 'ja', nextGender)
       sessionRef.current = created
       setSession(created)
       await interviewApi.startSession(created.id, user.user_id)
@@ -312,17 +322,30 @@ export function useInterviewSession({
       if (videoBlob.size > 200 * MB) {
         setVideoSizeWarning(`動画サイズが ${sizeMB} MB と非常に大きいです。アップロードに時間がかかる場合があります。`)
       }
+      // アップロード中に次の面接が始まったら、遅れて届いた進捗・結果は書き込まない(SOCAIAGENT-801)
+      const joinGeneration = companyContextGenerationRef.current
+      const isStale = () => joinGeneration !== companyContextGenerationRef.current
       setVideoUploadStatus('uploading')
       setVideoUploadProgress(0)
       interviewApi.uploadVideo(
         currentSession.id,
-        currentUser.user_id,
         videoBlob,
-        (percent) => setVideoUploadProgress(percent),
+        (percent) => { if (!isStale()) setVideoUploadProgress(percent) },
       )
-        .then(() => { setVideoUploadStatus('done'); setVideoSizeWarning(null) })
-        .catch(() => setVideoUploadStatus('error'))
+        .then(() => { if (!isStale()) { setVideoUploadStatus('done'); setVideoSizeWarning(null) } })
+        .catch((err: unknown) => {
+          // 本番で録画が残らない原因を段階ごとに数える（SOCAIAGENT-843）。URL・ファイルの中身は送らない
+          Sentry.captureException(err, {
+            tags: { feature: 'interview_video_upload', video_upload_stage: (err as Partial<VideoUploadError> | null)?.stage ?? 'unknown' },
+            extra: { size_mb: Number(sizeMB) },
+          })
+          if (!isStale()) setVideoUploadStatus('error')
+        })
     }
+
+    // 待ちのあいだに「もう一度練習する」と世代が進む。遅れて戻った終了処理は新しい面接へ書き込まない(SOCAIAGENT-801)
+    const stopGeneration = companyContextGenerationRef.current
+    const isStaleStop = () => stopGeneration !== companyContextGenerationRef.current
 
     // 応答待ちのターンが終わってから終了APIを呼ぶ(#1476)。
     // 画面は既に finished へ進めてあるので、ここで待ってもユーザーは止まらない。
@@ -331,15 +354,20 @@ export function useInterviewSession({
       // 「完了する」の後に返った /turn の発話が finishSession の後に保存され、
       // レポートが最後のやり取り抜きで生成される(#1476)。
       await inFlightTurnRef.current
+      // 世代が変わっても、捕捉済みの古いセッションはサーバー上で終了させる（SOCAIAGENT-801）
       await interviewApi.finishSession(currentSession.id, currentUser.user_id)
     } catch {
-      // 終了APIの失敗を握りつぶさず、レポート画面にエラーと再試行手段を出す(#1015)
-      setFinishFailed(true)
-      setErrorMessage(resolveFinishOutcomeMessage({ finishFailed: true, forced, limitReached }))
+      if (!isStaleStop()) {
+        // 終了APIの失敗を握りつぶさず、レポート画面にエラーと再試行手段を出す(#1015)
+        setFinishFailed(true)
+        setErrorMessage(resolveFinishOutcomeMessage({ finishFailed: true, forced, limitReached }))
+      }
     }
-    // ポーリングは終了API（=レポート生成のキュー投入）の後に始める。
-    // 先に始めるとタイムアウトの3分が生成開始前から減り始める。
-    startReportPolling(currentSession.id, currentUser.user_id)
+    if (!isStaleStop()) {
+      // ポーリングは終了API（=レポート生成のキュー投入）の後に始める。
+      // 先に始めるとタイムアウトの3分が生成開始前から減り始める。
+      startReportPolling(currentSession.id, currentUser.user_id)
+    }
   }
 
   /** finishSession失敗時にレポート画面から再試行するための関数(#1015) */
@@ -359,6 +387,7 @@ export function useInterviewSession({
 
   return {
     errorMessage,
+    turnFailed,
     utterances,
     partialUser,
     partialAi,

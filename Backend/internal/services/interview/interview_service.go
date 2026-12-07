@@ -5,6 +5,7 @@ import (
 	"Backend/internal/aifailover"
 	"Backend/internal/models"
 	"Backend/internal/openai"
+	"Backend/internal/safego"
 	"Backend/internal/services/costs"
 	"Backend/internal/services/email"
 	"Backend/internal/services/flywheel"
@@ -36,6 +37,7 @@ type InterviewService struct {
 	speech               *aifailover.Speech
 	budgetGuard          interviewBudgetGuard
 	realtimeUsageService *costs.RealtimeUsageService
+	capacityGate         *CapacityGate
 	crossFeature         *flywheel.CrossFeatureIntegrationService
 	matchingRunner       MatchingRunner
 	aiBudget             costs.AIBudgetStatusProvider
@@ -130,6 +132,9 @@ func NewInterviewService(
 	}
 }
 
+// SetCapacityGate は面接の全体同時数の制限を注入する（オプション。nil なら制限なし）。
+func (s *InterviewService) SetCapacityGate(g *CapacityGate) { s.capacityGate = g }
+
 // SetCompanyQuestionRepo 企業別質問リポジトリを注入する（オプション）
 func (s *InterviewService) SetCompanyQuestionRepo(r repository.InterviewCompanyQuestionRepository) {
 	s.companyQuestionRepo = r
@@ -180,6 +185,23 @@ func (s *InterviewService) SetAIBudget(p costs.AIBudgetStatusProvider) {
 func (s *InterviewService) rematchContext(userID, organizationID uint) context.Context {
 	ctx := usagectx.WithActor(context.Background(), userID, organizationID)
 	return costs.WithUserAIBudgetCheck(ctx, s.aiBudget, userID)
+}
+
+// requestRematch は再マッチングを永続キューへ投入する。キュー未設定・投入失敗時は従来どおり
+// その場の goroutine で実行する（SOCAIAGENT-824。メール・レポートと同じフォールバック方針）。
+func (s *InterviewService) requestRematch(userID, orgID uint, sessionID string) {
+	if s.jobs != nil {
+		err := s.jobs.EnqueueMatchingRecalc(userID, orgID, sessionID)
+		if err == nil {
+			return
+		}
+		log.Printf("[Interview] enqueue rematch failed, fallback goroutine: %v", err)
+	}
+	safego.Go(func() {
+		if err := s.matchingRunner.CalculateMatching(s.rematchContext(userID, orgID), userID, sessionID); err != nil {
+			log.Printf("[CrossFeature] rematch after interview failed user=%d session=%s: %v\n", userID, sessionID, err)
+		}
+	})
 }
 
 // SetJobEnqueuer は面接レポート等の永続キュー投入先を設定する（#617）。

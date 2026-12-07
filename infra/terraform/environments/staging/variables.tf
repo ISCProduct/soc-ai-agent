@@ -479,3 +479,17 @@ variable "alarm_email" {
   description = "CloudWatchアラームの通知先メールアドレス。空ならアラームは状態を持つだけで誰にも届かない。購読はメール側でConfirmするまで有効にならない"
   default     = ""
 }
+
+variable "backlog_webhook_token" {
+  type        = string
+  sensitive   = true
+  description = "Backlog の Webhook を Discord へ転送する口の照合トークン（24文字以上）。Backlog の Webhook URL に ?backlog_token= で付ける。未設定なら転送しない"
+  default     = ""
+}
+
+variable "discord_backlog_webhook_url" {
+  type        = string
+  sensitive   = true
+  description = "Backlog の更新を投稿する Discord Webhook URL。未設定なら転送しない"
+  default     = ""
+}

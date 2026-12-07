@@ -427,6 +427,31 @@ describe('ResultsListView', () => {
     expect(onFavoritesOffsetChange).toHaveBeenCalledWith(100)
   })
 
+  it('表示中のお気に入りが0件でも、見出しに Infinity を出さない', () => {
+    renderList({ favoriteCompanies: [], favoritesTotal: 2 })
+    fireEvent.click(screen.getByRole('button', { name: 'お気に入りだけ（2）' }))
+    expect(screen.getByText('お気に入りにした2社')).toBeInTheDocument()
+    expect(screen.queryByText(/Infinity/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/適合度はどれも|適合度は\d/)).not.toBeInTheDocument()
+  })
+
+  it('お気に入りが1社のときは、適合度の幅の文を出さない', () => {
+    renderList({ favoriteCompanies: [sampleCompany], favoritesTotal: 1 })
+    fireEvent.click(screen.getByRole('button', { name: 'お気に入りだけ（1）' }))
+    expect(screen.queryByText(/適合度はどれも|適合度は\d/)).not.toBeInTheDocument()
+  })
+
+  it('お気に入りが複数社で差が小さいときは、今までどおり幅の文を出す', () => {
+    renderList({
+      favoriteCompanies: [
+        { ...sampleCompany, matchScore: 80 },
+        { ...sampleCompany, id: '2', matchId: 11, name: '同点株式会社', matchScore: 90 },
+      ],
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'お気に入りだけ（2）' }))
+    expect(screen.getByText('適合度は80〜90に収まっていて差はわずかです。上から順に決める必要はありません。')).toBeInTheDocument()
+  })
+
   it('お気に入りが無いときは、すべての企業へ戻れる', () => {
     renderList()
 
