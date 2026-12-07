@@ -23,6 +23,8 @@ import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContaine
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader'
 import { AdminPanel, AdminPanelBody } from '@/components/admin/AdminPanel'
 import { ErrorAlert } from '@/components/common/ErrorAlert'
+import { Alert } from '@/components/common/Alert'
+import { ListSkeleton } from '@/components/common/ListSkeleton'
 import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { AdminListCard } from '@/components/admin/AdminListCard'
 import { StatusBadge } from '@/components/admin/StatusBadge'
@@ -55,6 +57,9 @@ type JobPosition = {
   }
   job_category?: { id: number; name: string }
 }
+
+/** 1回に取得する件数。「さらに読み込む」でこの件数ずつ増やす。Backend の limit に上限は無い */
+const POSITIONS_PAGE_SIZE = 100
 
 const formatDate = (dateStr?: string) => {
   if (!dateStr) return null
@@ -253,17 +258,36 @@ export default function PageContent() {
   // 承認・却下は掲載状態を全テナントに対して変える操作なのでシステム管理者だけ
   const [isPlatform, setIsPlatform] = useState(false)
   const [jobPositions, setJobPositions] = useState<JobPosition[]>([])
+  const [limit, setLimit] = useState(POSITIONS_PAGE_SIZE)
+  // 空の文言は 'ready' のときだけ出す（取得中・失敗で「求人がありません」と誤解させない）
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState('')
   // 未公開企業の求人を承認する確認ダイアログで確認中の求人ID。null なら閉じている
   const [publishConfirmId, setPublishConfirmId] = useState<number | null>(null)
   const [filterStatus, setFilterStatus] = useState<'all' | 'draft' | 'published' | 'rejected'>('all')
 
-  const fetchJobPositions = async () => {
-    const res = await fetch('/api/admin/job-positions?limit=100', {
-      headers: authService.getAdminFetchHeaders(),
-    })
-    const data = await res.json()
-    if (res.ok) setJobPositions(data?.positions || [])
+  /** 新しい順に limit 件を取得する。失敗は error に出し、取得済みの一覧は残す。 */
+  const fetchJobPositions = async (nextLimit = limit) => {
+    try {
+      const res = await fetch(`/api/admin/job-positions?limit=${nextLimit}`, {
+        headers: authService.getAdminFetchHeaders(),
+      })
+      const data: { positions?: JobPosition[]; error?: string } | null = await res.json().catch(() => null)
+      if (!res.ok || data === null) {
+        setError(data?.error || '求人の取得に失敗しました')
+        setLoadState('error')
+        return false
+      }
+      setJobPositions(data.positions || [])
+      setError('')
+      setLoadState('ready')
+      return true
+    } catch {
+      setError('求人の取得に失敗しました。通信状況を確かめて、もう一度お試しください')
+      setLoadState('error')
+      return false
+    }
   }
 
   useEffect(() => {
@@ -286,42 +310,41 @@ export default function PageContent() {
     await publishPosition(id)
   }
 
-  const publishPosition = async (id: number) => {
+  /** 求人の状態を PATCH し、失敗はエラーに出し、成功したら一覧を取得し直す。 */
+  const changePositionStatus = async (id: number, action: 'publish' | 'reject', failure: string) => {
     // 通信が切れたときや、エラーの応答が JSON でないときも、黙って終わらずにエラーを出す（#2614 のレビュー）
     try {
-      const res = await fetch(`/api/admin/job-positions/${id}/publish`, {
+      const res = await fetch(`/api/admin/job-positions/${id}/${action}`, {
         method: 'PATCH',
         headers: authService.getAdminFetchHeaders(),
       })
       if (!res.ok) {
-        const data = await res.json().catch(() => null)
-        setError(data?.error || '承認に失敗しました')
+        const data: { error?: string } | null = await res.json().catch(() => null)
+        setError(data?.error || failure)
         return
       }
     } catch {
-      setError('承認に失敗しました。通信状況を確かめて、もう一度お試しください')
+      setError(`${failure}。通信状況を確かめて、もう一度お試しください`)
       return
     }
-    fetchJobPositions()
+    await fetchJobPositions()
   }
+  const publishPosition = (id: number) => changePositionStatus(id, 'publish', '承認に失敗しました')
+  const handleReject = (id: number) => changePositionStatus(id, 'reject', '却下に失敗しました')
 
-  const handleReject = async (id: number) => {
-    const res = await fetch(`/api/admin/job-positions/${id}/reject`, {
-      method: 'PATCH',
-      headers: authService.getAdminFetchHeaders(),
-    })
-    if (!res.ok) {
-      const data = await res.json()
-      setError(data?.error || '却下に失敗しました')
-      return
-    }
-    fetchJobPositions()
+  const loadMore = async () => {
+    const next = limit + POSITIONS_PAGE_SIZE
+    setLoadingMore(true)
+    // 失敗したら limit は進めない（続きがあるのにボタンが消えるのを防ぐ）
+    if (await fetchJobPositions(next)) setLimit(next)
+    setLoadingMore(false)
   }
 
   const filtered = jobPositions.filter((p) => {
     if (filterStatus === 'all') return true
     return (p.data_status || 'draft') === filterStatus
   })
+  const hasMore = jobPositions.length >= limit
 
   return (
     <PageContainer maxWidth={ADMIN_PAGE_WIDTH.standard}>
@@ -344,7 +367,7 @@ export default function PageContent() {
       <ErrorAlert error={error} />
 
       <AdminPanel
-        title={`求人一覧 (${filtered.length}件)`}
+        title={`求人一覧 (${filtered.length}件${hasMore ? '・一部のみ表示' : ''})`}
         headerRight={
           <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
             {(['all', 'draft', 'published', 'rejected'] as const).map((s) => (
@@ -361,11 +384,28 @@ export default function PageContent() {
         }
       >
         <AdminPanelBody>
+          {hasMore && (
+            <Alert
+              severity="info"
+              sx={{ mb: 2 }}
+              action={
+                <Button color="inherit" size="small" disabled={loadingMore} onClick={() => void loadMore()}>
+                  さらに読み込む
+                </Button>
+              }
+            >
+              新しい順に {jobPositions.length} 件だけ表示しています。
+            </Alert>
+          )}
           <Stack spacing={1}>
-            {filtered.length === 0 ? (
-              <Typography variant="body2" color="text.secondary">
-                該当する求人がありません。
-              </Typography>
+            {loadState === 'loading' ? (
+              <ListSkeleton rows={3} label="求人を読み込み中" />
+            ) : filtered.length === 0 ? (
+              loadState === 'ready' && (
+                <Typography variant="body2" color="text.secondary">
+                  該当する求人がありません。
+                </Typography>
+              )
             ) : (
               filtered.map((position) => (
                 <JobPositionCard
