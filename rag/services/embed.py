@@ -13,6 +13,7 @@ import time
 from functools import lru_cache
 from typing import List
 
+import openai
 import tiktoken
 from fastapi import HTTPException
 from langchain_core.documents import Document
@@ -20,6 +21,16 @@ from langchain_core.documents import Document
 from services.langchain_runtime import get_embeddings
 
 logger = logging.getLogger("main")
+
+# 再試行しても直らないエラー（認証・権限・不正入力・対象なし）。これらは待たずに上げる(#774)。
+# 429・5xx・タイムアウト・接続エラーと、型が分からない例外は従来どおり再試行する。
+_PERMANENT_EMBED_ERRORS = (
+    openai.AuthenticationError,
+    openai.PermissionDeniedError,
+    openai.BadRequestError,
+    openai.NotFoundError,
+    openai.UnprocessableEntityError,
+)
 
 
 @lru_cache(maxsize=8)
@@ -78,6 +89,9 @@ def embed_texts(texts: List[str]) -> List[List[float]]:
     for attempt in range(1, m.EMBED_MAX_RETRIES + 1):
         try:
             return embeddings.embed_documents(texts)
+        except _PERMANENT_EMBED_ERRORS as exc:
+            logger.warning("embed_texts permanent error, not retrying type=%s", type(exc).__name__)
+            raise
         except Exception as exc:
             last_err = exc
             if attempt < m.EMBED_MAX_RETRIES:

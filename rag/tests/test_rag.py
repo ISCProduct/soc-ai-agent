@@ -10,9 +10,25 @@ import os
 import re
 from unittest.mock import MagicMock, patch
 
+import httpx2
+import openai
 import pytest
 
 import main
+
+
+def _status_error(cls: type[openai.APIStatusError], status: int) -> openai.APIStatusError:
+    request = httpx2.Request("POST", "https://example.invalid/embeddings")
+    response = httpx2.Response(status, request=request)
+    return cls("synthetic", response=response, body=None)
+
+
+def _timeout_error() -> openai.APITimeoutError:
+    return openai.APITimeoutError(httpx2.Request("POST", "https://example.invalid/embeddings"))
+
+
+def _connection_error() -> openai.APIConnectionError:
+    return openai.APIConnectionError(request=httpx2.Request("POST", "https://example.invalid/embeddings"))
 
 
 # ── 純粋関数テスト（モック不要） ────────────────────────────────────────────
@@ -133,6 +149,46 @@ class TestEmbedTexts:
             with pytest.raises(HTTPException) as exc_info:
                 main.embed_texts(["test"])
         assert exc_info.value.status_code == 500
+
+    @pytest.mark.parametrize(
+        "exc",
+        [
+            _status_error(openai.AuthenticationError, 401),
+            _status_error(openai.PermissionDeniedError, 403),
+            _status_error(openai.BadRequestError, 400),
+            _status_error(openai.NotFoundError, 404),
+            _status_error(openai.UnprocessableEntityError, 422),
+        ],
+    )
+    def test_permanent_error_is_not_retried(self, exc):
+        p, mock_emb = self._patch_embeddings(embed_documents_side_effect=exc)
+        with patch.dict("os.environ", {"OPENAI_API_KEY": "sk-test"}):
+            with p:
+                with patch("main.EMBED_MAX_RETRIES", 3):
+                    with patch("time.sleep") as mock_sleep:
+                        with pytest.raises(type(exc)):
+                            main.embed_texts(["test"])
+        assert mock_emb.embed_documents.call_count == 1
+        mock_sleep.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "exc",
+        [
+            _status_error(openai.RateLimitError, 429),
+            _status_error(openai.InternalServerError, 500),
+            _timeout_error(),
+            _connection_error(),
+        ],
+    )
+    def test_transient_errors_are_retried(self, exc):
+        p, mock_emb = self._patch_embeddings(embed_documents_side_effect=[exc, [[0.5]]])
+        with patch.dict("os.environ", {"OPENAI_API_KEY": "sk-test"}):
+            with p:
+                with patch("main.EMBED_MAX_RETRIES", 3):
+                    with patch("time.sleep"):
+                        result = main.embed_texts(["test"])
+        assert result == [[0.5]]
+        assert mock_emb.embed_documents.call_count == 2
 
 
 # ── retrieve_docs テスト ─────────────────────────────────────────────────────
