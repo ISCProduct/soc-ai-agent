@@ -5,9 +5,11 @@
  * (旧 avatar-motion.ts の AvatarMotion)は、2Dイラスト版(Avatar2D, SOCAIAGENT-2D)
  * への移行で削除され、もっと単純な作りに変わっている:
  *   - まばたきは状態と無関係に独立したタイマーで常時回る
- *   - うなずきは `acknowledgeSignal` が変わった瞬間だけ固定時間(450ms)動く
- * Live2Dでも同じ単純さに合わせる（Avatar2D.tsx の BLINK_INTERVAL_MS /
- * BLINK_DURATION_MS / NOD_DURATION_MS と同じ値）。
+ *   - うなずき（うん、うん）は `acknowledgeSignal` が変わった瞬間だけ固定時間動き、
+ *     1回目の頷きの底でまばたきを1回入れる（相槌らしく見せるため）
+ * Live2Dでも同じ単純さに合わせる（まばたきは Avatar2D.tsx の BLINK_INTERVAL_MS /
+ * BLINK_DURATION_MS と同じ値）。うなずきは頭を実際に傾けて2回頷くので、Avatar2D(450ms)より
+ * 長い 900ms にしている。
  *
  * ここでは「いつ・どれだけ」の進行度(0-1)だけを返す。実際のパラメータへの
  * 反映は呼び出し側（Live2DAvatar）が `nodAngleY` / `pulse` を使って行う。
@@ -15,7 +17,9 @@
 
 const BLINK_INTERVAL_SEC: [number, number] = [2.5, 6.0]
 const BLINK_DURATION_SEC = 0.12
-const NOD_DURATION_SEC = 0.45
+const NOD_DURATION_SEC = 0.9
+/** 相槌から、1回目の頷きの底でまばたきが閉じきるまでの遅れ（底 ≒ 0.9 × 0.55 × 0.35 ≒ 0.17秒）。 */
+const NOD_BLINK_DELAY_SEC = 0.11
 
 /** 0→1→0 の滑らかな山。まばたきの開閉に使う。 */
 export function pulse(progress: number): number {
@@ -47,6 +51,7 @@ export class Live2DMotion {
   /** 学生の発話の区切り（`acknowledgeSignal` の変化）。相槌を1回入れる。 */
   acknowledge(now: number): void {
     this.nodStartedAt = now
+    if (this.blinkStartedAt === null) this.blinkNext = now + NOD_BLINK_DELAY_SEC
   }
 
   /** 1フレーム進める。now は秒（`performance.now()/1000` 等）。 */

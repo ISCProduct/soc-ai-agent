@@ -49,6 +49,10 @@ ENV NEXT_PUBLIC_SENTRY_RELEASE=$NEXT_PUBLIC_SENTRY_RELEASE
 # ワークフローと必ずセットで渡す。
 ARG NEXT_PUBLIC_LIVE2D_ENABLED
 ENV NEXT_PUBLIC_LIVE2D_ENABLED=$NEXT_PUBLIC_LIVE2D_ENABLED
+# 面接官アバター表示（three|live2d|2d）。three のときはビルド前に
+# automation/ops/fetch-avatar3d-assets.sh で .glb を展開すること（SOCAIAGENT-749）。
+ARG NEXT_PUBLIC_AVATAR_RENDERER
+ENV NEXT_PUBLIC_AVATAR_RENDERER=$NEXT_PUBLIC_AVATAR_RENDERER
 
 RUN if [ "$NODE_ENV" = "production" ]; then npm run build; fi
 

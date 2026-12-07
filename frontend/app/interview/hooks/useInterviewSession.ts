@@ -1,8 +1,9 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import * as Sentry from '@sentry/nextjs'
 import { User } from '@/lib/auth'
-import { interviewApi, interviewLimits, InterviewSession } from '@/lib/interview'
+import { interviewApi, interviewLimits, InterviewSession, type VideoUploadError } from '@/lib/interview'
 import { parseMediaError } from '@/lib/interview/utils'
 import { WeightScore } from '@/components/feedback/ScoreUpdateBanner'
 import type { InterviewMedia } from './useInterviewMedia'
@@ -19,6 +20,7 @@ import {
   voiceDegradeBannerText,
   type VoiceDegradeReason,
 } from '../lib/aiFallback'
+import { getNextAvatarGender } from '../utils'
 import type { Utterance, InterviewCompany, Position, InterviewStatus } from '../types'
 
 export { REPORT_RETRY_FAILED_MESSAGE, type ReportStatus } from './useInterviewReport'
@@ -47,14 +49,15 @@ export function useInterviewSession({
   setStatus,
 }: UseInterviewSessionArgs) {
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [turnFailed, setTurnFailed] = useState(false)
   const [utterances, setUtterances] = useState<Utterance[]>([])
   const [partialUser, setPartialUser] = useState('')
   const [partialAi, setPartialAi] = useState('')
   const [session, setSession] = useState<InterviewSession | null>(null)
   /** 学生の発話に区切りが来るたびに増える。面接官アバターの相槌の合図（#1646）。 */
   const [studentPauseCount, setStudentPauseCount] = useState(0)
-  // 面接官は男性のみ。声(バックエンドの interviewer_gender)と見た目(Live2D)を揃える。
-  const avatarGender = 'male' as const
+  // 面接官は面接ごとに男女交互。声(バックエンドの interviewer_gender)と見た目(Live2D)を同じ値で揃える。
+  const [avatarGender, setAvatarGender] = useState<'male' | 'female'>('male')
   const [captionsVisible, setCaptionsVisible] = useState(true)
   const [handsFreeMode, setHandsFreeMode] = useState(false)
   const [consentDialogOpen, setConsentDialogOpen] = useState(false)
@@ -143,6 +146,7 @@ export function useInterviewSession({
     setUtterances,
     setErrorMessage,
     setUtteranceSaveFailed,
+    setTurnFailed,
     onLimitReached: () => { void handleStop(false, true) },
     onVoiceDegradeUpdate: (reason) => {
       setVoiceDegradeReason(reason)
@@ -159,7 +163,8 @@ export function useInterviewSession({
 
   useHandsFreeVad({
     // 文字回答に入るときはトグルを OFF にする。その後学生が ON に戻したら、その操作を尊重する。
-    enabled: handsFreeMode,
+    handsFreeMode,
+    isRecording,
     status,
     streamRef: media.streamRef,
     isRecordingRef,
@@ -222,6 +227,7 @@ export function useInterviewSession({
     stoppingRef.current = false
     companyContextGenerationRef.current++
     setErrorMessage(null)
+    setTurnFailed(false)
     setUtterances([])
     setPartialUser(''); setPartialAi('')
     resetReportState()
@@ -257,7 +263,9 @@ export function useInterviewSession({
 
       const stream = await media.ensureStream()
 
-      const created = await interviewApi.createSession(user.user_id, 'ja', avatarGender)
+      const nextGender = getNextAvatarGender()
+      setAvatarGender(nextGender)
+      const created = await interviewApi.createSession(user.user_id, 'ja', nextGender)
       sessionRef.current = created
       setSession(created)
       await interviewApi.startSession(created.id, user.user_id)
@@ -326,7 +334,14 @@ export function useInterviewSession({
         (percent) => { if (!isStale()) setVideoUploadProgress(percent) },
       )
         .then(() => { if (!isStale()) { setVideoUploadStatus('done'); setVideoSizeWarning(null) } })
-        .catch(() => { if (!isStale()) setVideoUploadStatus('error') })
+        .catch((err: unknown) => {
+          // 本番で録画が残らない原因を段階ごとに数える（SOCAIAGENT-843）。URL・ファイルの中身は送らない
+          Sentry.captureException(err, {
+            tags: { feature: 'interview_video_upload', video_upload_stage: (err as Partial<VideoUploadError> | null)?.stage ?? 'unknown' },
+            extra: { size_mb: Number(sizeMB) },
+          })
+          if (!isStale()) setVideoUploadStatus('error')
+        })
     }
 
     // 待ちのあいだに「もう一度練習する」と世代が進む。遅れて戻った終了処理は新しい面接へ書き込まない(SOCAIAGENT-801)
@@ -373,6 +388,7 @@ export function useInterviewSession({
 
   return {
     errorMessage,
+    turnFailed,
     utterances,
     partialUser,
     partialAi,

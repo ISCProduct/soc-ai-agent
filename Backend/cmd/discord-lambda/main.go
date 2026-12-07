@@ -26,6 +26,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 
@@ -73,7 +74,10 @@ func main() {
 		}
 	}
 
-	lambda.Start(newLambdaHandler(handler, discord.NewWorkflowDispatcherFromEnv(), reminder))
+	// Backlog の Webhook を Discord へ転送する口。設定が無ければ無効（その URL は 404）。
+	relay := discord.NewBacklogWebhookRelayFromEnv()
+
+	lambda.Start(newLambdaHandler(handler, discord.NewWorkflowDispatcherFromEnv(), reminder, relay))
 }
 
 // schedulerEvent は EventBridge Scheduler から渡す固定ペイロード（#1388）。
@@ -105,7 +109,7 @@ const reminderSource = "backlog-deadline-reminder"
 //
 // 入口を分けずに1つの Lambda で受けるのは、本番を起動する口を増やさないため。
 // ALB 経由の受け口は staging が停止していても生きている（既存の構成）。
-func newLambdaHandler(h *discord.Handler, dispatcher *discord.WorkflowDispatcher, reminder *discord.ReminderService) func(context.Context, json.RawMessage) (any, error) {
+func newLambdaHandler(h *discord.Handler, dispatcher *discord.WorkflowDispatcher, reminder *discord.ReminderService, relay *discord.BacklogWebhookRelay) func(context.Context, json.RawMessage) (any, error) {
 	return func(ctx context.Context, raw json.RawMessage) (any, error) {
 		// EventBridge Scheduler からの呼び出しかを先に判定する。
 		// ALB のリクエストには source フィールドが無いので取り違えない。
@@ -124,8 +128,32 @@ func newLambdaHandler(h *discord.Handler, dispatcher *discord.WorkflowDispatcher
 			log.Printf("[Discord] event decode error: %v", err)
 			return textResponse(http.StatusBadRequest), nil
 		}
+		// Backlog の Webhook は同じパスにクエリ backlog_token を付けて届く（ALB のルールはパスしか見ないので、
+		// インフラを増やさずに受けられる）。Discord の Interaction には付かない。
+		if token, ok := req.QueryStringParameters[backlogTokenParam]; ok && req.HTTPMethod == http.MethodPost && req.Path == backlogWebhookPath {
+			return handleBacklogWebhook(ctx, relay, token, req), nil
+		}
 		return handleALB(ctx, h, req)
 	}
+}
+
+// backlogTokenParam は Backlog の Webhook を見分けて照合するクエリ。
+const backlogTokenParam = "backlog_token"
+
+// backlogWebhookPath は Backlog の Webhook を受けるパス（Discord の受け口と同じ。ALB のルールがこのパスだけを流す）。
+const backlogWebhookPath = "/api/discord/interactions"
+
+// handleBacklogWebhook は Backlog の Webhook を Discord へ転送する。
+func handleBacklogWebhook(ctx context.Context, relay *discord.BacklogWebhookRelay, token string, req events.ALBTargetGroupRequest) events.ALBTargetGroupResponse {
+	body, err := decodeBody(req)
+	if err != nil {
+		return textResponse(http.StatusBadRequest)
+	}
+	// ALB はクエリをURLエンコードしたまま渡す。
+	if unescaped, err := url.QueryUnescape(token); err == nil {
+		token = unescaped
+	}
+	return textResponse(relay.Handle(ctx, token, body))
 }
 
 // handleScheduled はワークフローを起動する。

@@ -92,5 +92,11 @@ func (s *InterviewService) checkTurnStart(ctx context.Context, session *models.I
 		return nil, nil
 	}
 	log.Printf("[Interview] turn limit reached session=%d user=%d reason=%s", session.ID, session.UserID, reason)
-	return &TurnResult{AIText: interviewLimitClosingText, LimitReached: true, LimitReason: reason}, nil
+	text := interviewLimitClosingText
+	return &TurnResult{
+		AIText:       text,
+		LimitReached: true,
+		LimitReason:  reason,
+		AIReading:    BuildAIReading(text),
+	}, nil
 }

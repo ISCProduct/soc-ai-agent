@@ -146,31 +146,36 @@ type LocalTTS struct {
 	HTTP    *http.Client
 }
 
-// Speak は読み上げの WAV を返す。
-func (l *LocalTTS) Speak(ctx context.Context, text string) ([]byte, error) {
+// Speak は読み上げの WAV と、その呼び出しの口形キューを返す。
+// キューは共有フィールドに残さない。同時発話が互いの時刻表を上書きしないため。
+func (l *LocalTTS) Speak(ctx context.Context, text string) ([]byte, []MouthCue, error) {
 	base := strings.TrimRight(l.URL, "/")
 	query := url.Values{"text": {text}, "speaker": {l.Speaker}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/audio_query?"+query.Encode(), nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	audioQuery, err := do(l.HTTP, req)
 	if err != nil {
-		return nil, fmt.Errorf("local tts audio_query: %w", err)
+		return nil, nil, fmt.Errorf("local tts audio_query: %w", err)
+	}
+	var cues []MouthCue
+	if parsed, cueErr := MouthCuesFromAudioQuery(audioQuery); cueErr == nil {
+		cues = parsed
 	}
 	req, err = http.NewRequestWithContext(ctx, http.MethodPost, base+"/synthesis?"+url.Values{"speaker": {l.Speaker}}.Encode(), bytes.NewReader(audioQuery))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	wav, err := do(l.HTTP, req)
 	if err != nil {
-		return nil, fmt.Errorf("local tts synthesis: %w", err)
+		return nil, nil, fmt.Errorf("local tts synthesis: %w", err)
 	}
 	if !IsWAV(wav) {
-		return nil, errors.New("local tts: WAV ではない応答")
+		return nil, nil, errors.New("local tts: WAV ではない応答")
 	}
-	return wav, nil
+	return wav, cues, nil
 }
 
 // IsWAV は RIFF/WAVE のヘッダーを持つかを返す。応答の Content-Type を決めるのに使う。
