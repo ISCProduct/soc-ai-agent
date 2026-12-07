@@ -209,10 +209,20 @@ export function valueAt(history: ReadonlyArray<{ t: number; v: number }>, t: num
 }
 
 /**
- * うなずき1回ぶんの首の角度を返す。0→1 の進行度に対し、下げて戻す山を1つ作る。
- * Cubism の Angle 系は -30..30 度。
+ * 相槌1回ぶんの首の角度を返す。「うん、うん」と、深い頷き(-30)のあとに浅い頷き(-14)を続ける。
+ * 1回だけゆっくり下げると「顔が下へ滑る」ようにしか見えず、相槌に見えなかったため。
+ * 各頷きは、さっと下げてゆっくり戻す。Cubism の Angle 系は -30..30 度で、モデルの頷きの
+ * 変形は -30 に作ってあるので、1回目の底で -30 まで使う。
  */
+const NOD_FIRST_PORTION = 0.55
+const NOD_DOWN_PORTION = 0.35
+function nodDip(p: number, depth: number): number {
+  const t = p < NOD_DOWN_PORTION ? p / NOD_DOWN_PORTION : 1 - (p - NOD_DOWN_PORTION) / (1 - NOD_DOWN_PORTION)
+  return -depth * t * t * (3 - 2 * t)
+}
 export function nodAngleY(progress: number): number {
   if (!Number.isFinite(progress) || progress <= 0 || progress >= 1) return 0
-  return -Math.sin(progress * Math.PI) * 12
+  return progress < NOD_FIRST_PORTION
+    ? nodDip(progress / NOD_FIRST_PORTION, 30)
+    : nodDip((progress - NOD_FIRST_PORTION) / (1 - NOD_FIRST_PORTION), 14)
 }

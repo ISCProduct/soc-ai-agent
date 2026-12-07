@@ -1,7 +1,7 @@
 /**
  * 履歴書レビューページ向けの純粋ヘルパー（React state 非依存）。
  */
-import type { CompanyCandidate, ReviewResult } from './types'
+import type { CompanyCandidate, ReviewProgress, ReviewResult } from './types'
 
 // 重要度の表示は形式チェック（#1530）と共通なので lib/severity.ts に置き、ここからも使えるようにする
 export { getSeverityConfig, severityConfig } from '@/lib/severity'
@@ -261,3 +261,28 @@ export function overlayRect(box: BBox): { left: number; top: number; width: numb
   const bottom = clamp((box.y1 / box.pageHeight) * 100)
   return { left, top, width: right - left, height: bottom - top }
 }
+
+/**
+ * 段階ごとの表示の上限。Backend が次の段階で送る percent（30/50/85）の手前で止め、最終段階は 99 まで。
+ * 100 は完了のときだけ（SOCAIAGENT-844）。
+ */
+const STAGE_CEILING = [29, 49, 84, 99] as const
+/** 上限へ近づく速さ（秒）。大きいほどゆっくり進む */
+const EASE_SECONDS = 15
+
+/**
+ * 進み具合の表示値を dtSec 秒ぶん進める。Backend の percent は節目ごとの固定値なので、
+ * そのまま出すと一気に跳んで長く止まる。届いた値までは数回に分けて追いつき、
+ * そこからは段階の上限へ漸近させる（上限は超えない・逆戻りしない）。
+ */
+export function nextDisplayPercent(display: number, target: ReviewProgress | null, dtSec: number): number {
+  if (!target) return display
+  if (display < target.percent) {
+    return Math.min(target.percent, display + Math.max(1, Math.ceil((target.percent - display) / 2)))
+  }
+  const ceiling = STAGE_CEILING[Math.min(Math.max(target.stage, 0), STAGE_CEILING.length - 1)]
+  if (display >= ceiling) return display
+  // 指数で近づくので上限は超えない
+  return display + (ceiling - display) * (1 - Math.exp(-dtSec / EASE_SECONDS))
+}
+

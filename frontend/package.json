@@ -10,7 +10,8 @@
     "test": "TZ=Asia/Tokyo jest",
     "test:watch": "jest --watch",
     "pdfjs:assets": "mkdir -p public/pdfjs && cp -r node_modules/pdfjs-dist/cmaps node_modules/pdfjs-dist/standard_fonts public/pdfjs/",
-    "check:live2d": "node --no-warnings=MODULE_TYPELESS_PACKAGE_JSON scripts/check-live2d.mjs"
+    "check:live2d": "node --no-warnings=MODULE_TYPELESS_PACKAGE_JSON scripts/check-live2d.mjs",
+    "check:avatar3d": "node --no-warnings=MODULE_TYPELESS_PACKAGE_JSON scripts/check-avatar3d.mjs"
   },
   "dependencies": {
     "@emotion/react": "^11.14.0",
@@ -28,6 +29,7 @@
     "react-pdf": "11.1.0",
     "reactflow": "^11.11.4",
     "recharts": "^2.15.3",
+    "three": "^0.170.0",
     "wawa-lipsync": "^0.0.2",
     "zod": "^4.6.7"
   },
@@ -39,6 +41,7 @@
     "@types/node": "24.19.4",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.170.0",
     "@typescript-eslint/eslint-plugin": "^8.74.0",
     "@typescript-eslint/parser": "^8.74.0",
     "baseline-browser-mapping": "^2.11.39",

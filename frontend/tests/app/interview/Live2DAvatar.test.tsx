@@ -81,9 +81,10 @@ describe('Live2DAvatar の非同期な失敗', () => {
       return rafCallbacks.length
     })
     jest.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+    // @types/three 導入後、getContext のオーバーロードに webgpu が入り単純な戻り値型が合わなくなる
     jest
       .spyOn(HTMLCanvasElement.prototype, 'getContext')
-      .mockImplementation(() => fakeGl as unknown as RenderingContext)
+      .mockImplementation((() => fakeGl) as unknown as typeof HTMLCanvasElement.prototype.getContext)
   })
   afterEach(() => {
     jest.restoreAllMocks()
