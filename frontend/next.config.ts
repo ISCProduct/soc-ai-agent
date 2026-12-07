@@ -33,7 +33,8 @@ function cspValue({ wasm }: { wasm: boolean }): string {
     "font-src 'self' https://fonts.gstatic.com",
     "img-src 'self' data: https:",
     // blob: URL の音声/動画再生を許可（AI面接の TTS は blob: 経由で再生。connect-src の blob: では不足）
-    "media-src 'self' blob:",
+    // 録画の再生は同じバケットの署名付き URL を <video> に入れるので、そのバケットも許可する（SOCAIAGENT-842）
+    `media-src 'self' blob:${videoUploadSrc}`,
     // 開発モードの HMR の WebSocket 接続を許可
     isDev
       ? `connect-src 'self' blob: http://localhost:* https://*.sentry.io ws://localhost:* wss://localhost:*${videoUploadSrc}`
