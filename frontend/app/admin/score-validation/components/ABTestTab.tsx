@@ -37,6 +37,7 @@ export function ABTestTab({ headers }: { headers: Record<string, string> }) {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [createOpen, setCreateOpen] = useState(false)
+  const [createError, setCreateError] = useState('')
   const [form, setForm] = useState({ experiment_name: '', variant_name: '', description: '', traffic_ratio: '0.5' })
   const [submitting, setSubmitting] = useState(false)
 
@@ -76,8 +77,14 @@ export function ABTestTab({ headers }: { headers: Record<string, string> }) {
     return () => { stale = true }
   }, [selectedExp, resultsAttempt, headers])
 
+  const openCreate = () => {
+    setCreateError('')
+    setCreateOpen(true)
+  }
+
   const handleCreate = async () => {
     setSubmitting(true)
+    setCreateError('')
     try {
       const res = await fetch('/api/admin/score-validation/variants', {
         method: 'POST',
@@ -89,7 +96,7 @@ export function ABTestTab({ headers }: { headers: Record<string, string> }) {
       setForm({ experiment_name: '', variant_name: '', description: '', traffic_ratio: '0.5' })
       fetchVariants()
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : '作成に失敗しました')
+      setCreateError(e instanceof Error ? e.message : '作成に失敗しました')
     } finally {
       setSubmitting(false)
     }
@@ -101,7 +108,7 @@ export function ABTestTab({ headers }: { headers: Record<string, string> }) {
     <Box>
       {error && <Alert severity="error" onClose={() => setError('')} sx={{ mb: 2 }}>{error}</Alert>}
       <Stack direction="row" justifyContent="flex-end" mb={2}>
-        <Button variant="contained" startIcon={<AddIcon />} onClick={() => setCreateOpen(true)}>
+        <Button variant="contained" startIcon={<AddIcon />} onClick={openCreate}>
           バリアント作成
         </Button>
       </Stack>
@@ -202,6 +209,7 @@ export function ABTestTab({ headers }: { headers: Record<string, string> }) {
       <Dialog open={createOpen} onClose={() => setCreateOpen(false)} maxWidth="sm" fullWidth aria-labelledby="variant-create-title">
         <DialogTitle id="variant-create-title">バリアント作成</DialogTitle>
         <DialogContent>
+          {createError && <Alert severity="error" sx={{ mt: 1 }}>{createError}</Alert>}
           <Stack spacing={2} mt={1}>
             <TextField
               label="実験名"

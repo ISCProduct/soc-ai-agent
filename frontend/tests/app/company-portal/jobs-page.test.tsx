@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import CompanyPortalJobsPage from '@/app/company-portal/jobs/page'
 import { companyJobService } from '@/lib/company/jobs'
 
@@ -32,6 +32,34 @@ jest.mock('@/lib/company/jobs', () => ({
 
 const list = companyJobService.list as jest.Mock
 const remove = companyJobService.remove as jest.Mock
+const create = companyJobService.create as jest.Mock
+const setPublished = companyJobService.setPublished as jest.Mock
+
+const JOB = {
+  id: 7,
+  title: 'バックエンド',
+  description: '',
+  job_url: '',
+  job_category_id: 0,
+  min_salary: 0,
+  max_salary: 0,
+  employment_type: '',
+  work_location: '東京',
+  remote_option: false,
+  required_skills: '',
+  preferred_skills: '',
+  data_status: 'draft',
+  is_active: true,
+  created_at: '',
+  updated_at: '',
+}
+
+async function openNewJob(title: string) {
+  fireEvent.click(await screen.findByRole('button', { name: '求人を作る' }))
+  const dialog = await screen.findByRole('dialog')
+  fireEvent.change(within(dialog).getByLabelText(/職種名/), { target: { value: title } })
+  return dialog
+}
 
 describe('求人管理', () => {
   beforeEach(() => {
@@ -138,5 +166,94 @@ describe('求人管理', () => {
     expect(await screen.findByText('求人がまだありません')).toBeInTheDocument()
     expect(screen.getByText('求人の作成は管理者のみ行えます。')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '求人を作る' })).not.toBeInTheDocument()
+  })
+})
+
+describe('求人の保存失敗と再取得（SOCAIAGENT-785）', () => {
+  const SAVE_ERROR = '保存失敗（テスト）'
+  const LOAD_ERROR = '取得失敗（テスト）'
+
+  beforeEach(() => {
+    list.mockResolvedValue({ jobs: [JOB], companyPublished: true })
+    create.mockReset()
+    setPublished.mockReset()
+  })
+
+  it('保存に失敗するとダイアログの中にエラーを出す', async () => {
+    create.mockRejectedValue(new Error(SAVE_ERROR))
+    render(<CompanyPortalJobsPage />)
+    const dialog = await openNewJob('新しい職種')
+    fireEvent.click(within(dialog).getByRole('button', { name: '保存' }))
+
+    expect(await within(dialog).findByText(SAVE_ERROR)).toBeInTheDocument()
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(within(dialog).getByLabelText(/職種名/)).toHaveValue('新しい職種')
+    expect(screen.getAllByText(SAVE_ERROR)).toHaveLength(1)
+    expect(dialog.contains(screen.getByText(SAVE_ERROR))).toBe(true)
+  })
+
+  it('開き直すと前回の保存エラーが消える', async () => {
+    create.mockRejectedValue(new Error(SAVE_ERROR))
+    render(<CompanyPortalJobsPage />)
+    const dialog = await openNewJob('新しい職種')
+    fireEvent.click(within(dialog).getByRole('button', { name: '保存' }))
+    expect(await within(dialog).findByText(SAVE_ERROR)).toBeInTheDocument()
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'キャンセル' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    const reopened = await openNewJob('別の職種')
+    expect(within(reopened).queryByText(SAVE_ERROR)).not.toBeInTheDocument()
+  })
+
+  it('保存を押すと前回のエラーが消える', async () => {
+    let resolveSecond: () => void = () => {}
+    create.mockRejectedValueOnce(new Error(SAVE_ERROR))
+    create.mockImplementationOnce(() => new Promise<void>((resolve) => { resolveSecond = resolve }))
+    render(<CompanyPortalJobsPage />)
+    const dialog = await openNewJob('新しい職種')
+    fireEvent.click(within(dialog).getByRole('button', { name: '保存' }))
+    expect(await within(dialog).findByText(SAVE_ERROR)).toBeInTheDocument()
+
+    fireEvent.click(within(dialog).getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(within(dialog).queryByText(SAVE_ERROR)).not.toBeInTheDocument())
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+
+    await act(async () => { resolveSecond() })
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(screen.queryByText(SAVE_ERROR)).not.toBeInTheDocument()
+  })
+
+  it('保存は成功し再取得だけ失敗するとエラーが残る', async () => {
+    list.mockResolvedValueOnce({ jobs: [JOB], companyPublished: true })
+    list.mockRejectedValueOnce(new Error(LOAD_ERROR))
+    create.mockResolvedValue(undefined)
+    render(<CompanyPortalJobsPage />)
+    const dialog = await openNewJob('新しい職種')
+    fireEvent.click(within(dialog).getByRole('button', { name: '保存' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(await screen.findByText(LOAD_ERROR)).toBeInTheDocument()
+  })
+
+  it('公開切り替え後の再取得失敗でエラーが残る', async () => {
+    list.mockResolvedValueOnce({ jobs: [JOB], companyPublished: true })
+    list.mockRejectedValueOnce(new Error(LOAD_ERROR))
+    setPublished.mockResolvedValue({ companyPublished: true })
+    render(<CompanyPortalJobsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: '公開する' }))
+    expect(await screen.findByText(LOAD_ERROR)).toBeInTheDocument()
+  })
+
+  it('再取得が成功するとエラーが消える', async () => {
+    setPublished
+      .mockRejectedValueOnce(new Error('公開失敗（テスト）'))
+      .mockResolvedValueOnce({ companyPublished: true })
+    render(<CompanyPortalJobsPage />)
+    const publish = await screen.findByRole('button', { name: '公開する' })
+    fireEvent.click(publish)
+    expect(await screen.findByText('公開失敗（テスト）')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '公開する' }))
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
   })
 })
