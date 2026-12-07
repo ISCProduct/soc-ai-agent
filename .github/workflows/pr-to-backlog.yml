@@ -66,7 +66,11 @@ on:
   # pull_request_target を既定で止めるようになり、2026-12-03 からすべての PR で startup_failure に
   # なっていた（Backlog が一切更新されなかった）。リポジトリの安全設定を緩めずに済むよう pull_request に戻す。
   # 引き換えに「ベースとコンフリクトしている PR では起動しない」（GitHub の仕様。#2438 / #2443 の取りこぼし）
-  # ため、コンフリクトを解消して push したときに同期される。マージ漏れは workflow_dispatch で手動リカバリできる。
+  # ため、コンフリクトを解消して push したときに同期される。コンフリクトしたまま閉じた PR は同期されないので、
+  # マージ漏れと同じく workflow_dispatch（PR番号指定）で手動リカバリする。
+  # PR 側のコードが secrets 付きで動くことになるが、このワークフローは元から push（ブランチ側のコード）でも
+  # secrets 付きで動いており、ブランチを push できる人に新たな権限を与えるものではない。fork の PR には
+  # secrets が渡らず、下の if でも除外している。
   # edited: 本文やタイトルに後からキーを書き足したとき、次の push を待たずに同期する。
   pull_request:
     types: [opened, reopened, ready_for_review, synchronize, edited, closed]
