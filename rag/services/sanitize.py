@@ -3,8 +3,25 @@ from __future__ import annotations
 
 import re
 import secrets
+import unicodedata
 
 from fastapi import HTTPException
+
+# 企業名として許可する文字（これ以外は削除する）。NFKC 正規化のあとに適用する（SOCAIAGENT-771）。
+#   英数字・&               P&G のような社名のため
+#   ぁ-ん ァ-ン ー ヵヶ ・   かな
+#   一-鿿 㐀-䶿             CJK 統合漢字（U+4E00〜9FFF）と拡張A（U+3400〜4DBF）
+#   U+F900〜U+FAFF          CJK 互換漢字（「﨑」U+FA11 などは NFKC でも変わらない）
+#   U+20000〜U+3134F        CJK 拡張B〜G（「𠮷」U+20BB7 など）
+#   々 〆 〇                 繰り返し・締め・漢数字のゼロ
+# 改行・引用符・括弧・; < > などは含めない（検索クエリ・キャッシュキー・プロンプトに入る値のため）。
+_COMPANY_NAME_DISALLOWED = re.compile(
+    "[^0-9A-Za-z&ぁ-んァ-ンー々〆〇ヵヶ・"
+    "一-鿿㐀-䶿"
+    "\uF900-\uFAFF"
+    "\U00020000-\U0003134F"
+    r"\s]"
+)
 
 # 非信頼テキストを囲む区切りに混ぜるノンスのバイト数（hex表記なので文字数はこの2倍）。
 # 8桁hex = 32bit。ユーザーが1回の入力で当てる確率は 1/2^32 で、区切りを閉じる目的には
@@ -18,7 +35,10 @@ def _generate_untrusted_nonce() -> str:
 
 
 def _sanitize_company_name_for_query(company_name: str) -> str:
-    sanitized = re.sub(r"[^0-9A-Za-zぁ-んァ-ン一-龥ー々〆ヵヶ・\s]", "", company_name)
+    # 全角英数・半角カナ・互換文字を揃えてから削る。キャッシュキー側（vector_store._company_hash）と同じ正規化。
+    # これを通さないと「ＮＴＴデータ」が「データ」に欠け、「ＮＴＴ」は空になって 400 になる。
+    normalized = unicodedata.normalize("NFKC", company_name)
+    sanitized = _COMPANY_NAME_DISALLOWED.sub("", normalized)
     sanitized = re.sub(r"\s+", " ", sanitized).strip()
     if not sanitized:
         raise HTTPException(status_code=400, detail="invalid company_name")
