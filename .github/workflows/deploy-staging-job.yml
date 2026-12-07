@@ -151,6 +151,7 @@ jobs:
               --build-arg NEXT_PUBLIC_BACKEND_URL=https://${{ vars.STAGING_API_DOMAIN || 'api-stg.shukatsu-ai.jp' }} \
               --build-arg NEXT_PUBLIC_SENTRY_DSN=${{ secrets.SENTRY_DSN_FRONTEND_STAGING }} \
               --build-arg NEXT_PUBLIC_APP_ENV=staging \
+              --build-arg NEXT_PUBLIC_VIDEO_UPLOAD_ORIGIN=${{ vars.STAGING_VIDEO_UPLOAD_ORIGIN }} \
               --build-arg NEXT_PUBLIC_SENTRY_RELEASE=${{ github.sha }} \
               --build-arg NEXT_PUBLIC_LIVE2D_ENABLED=true \
               --build-arg NEXT_PUBLIC_AVATAR_RENDERER=three \

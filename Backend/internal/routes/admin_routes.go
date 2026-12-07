@@ -123,6 +123,9 @@ func SetupAdminRoutes(
 	admin.POST("/companies/:id/fetch-tech-stack", adminCompanyController.FetchTechStack)
 	admin.POST("/companies/:id/fetch-info", adminCompanyController.FetchCompanyInfo)
 	admin.POST("/companies/:id/confirm-info", adminCompanyController.ConfirmCompanyInfo)
+	// 面接練習で面接傾向を出せなかった企業（管理者が企業情報を取りに行くための一覧）
+	admin.GET("/interview-hint-gaps", adminCompanyController.ListInterviewHintGaps, platform)
+	admin.PATCH("/interview-hint-gaps/:id/resolve", adminCompanyController.ResolveInterviewHintGap, platform)
 	admin.GET("/companies/:id/relation-graph", adminCompanyGraphController.RelationGraph)
 	// 事業タグ（SOCAIAGENT-717）。タグ一覧は全校共有のため、書き込みはシステム管理者専用。
 	admin.GET("/business-tags", adminCompanyController.ListBusinessTags)

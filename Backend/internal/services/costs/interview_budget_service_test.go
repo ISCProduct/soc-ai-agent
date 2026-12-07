@@ -136,6 +136,26 @@ func TestStatus_CountsFromMonthStart(t *testing.T) {
 	}
 }
 
+// 月替わりは UTC ではなく JST で判定する。
+func TestStatus_UsesJSTMonthBoundary(t *testing.T) {
+	stub := &stubCounter{count: 5}
+	svc := NewInterviewBudgetService(stub, nil)
+	svc.now = func() time.Time {
+		return time.Date(2026, 2, 28, 15, 30, 0, 0, time.UTC) // JST では 2026-03-01 00:30
+	}
+	status, err := svc.Status()
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	want := time.Date(2026, 3, 1, 0, 0, 0, 0, jst)
+	if !stub.since.Equal(want) {
+		t.Fatalf("since = %v, want %v", stub.since, want)
+	}
+	if status.Month != "2026-03" {
+		t.Fatalf("Month = %q, want 2026-03", status.Month)
+	}
+}
+
 // 残枠は負にしない。画面に -3 と出ても意味が無い。
 func TestStatus_RemainingNeverNegative(t *testing.T) {
 	t.Setenv("INTERVIEW_MONTHLY_LIMIT", "10")

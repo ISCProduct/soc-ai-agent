@@ -114,6 +114,8 @@ var expectedAdminRouteClasses = mergeRouteClasses(
 		"PUT /companies/:id/interview-questions/:qid":          classPlatform,
 		"DELETE /companies/:id/interview-questions/:qid":       classPlatform,
 		"PATCH /companies/:id/publish":                         classPlatform,
+		"GET /interview-hint-gaps":                             classPlatform,
+		"PATCH /interview-hint-gaps/:id/resolve":               classPlatform,
 		"PATCH /companies/:id/verify":                          classPlatform,
 		"PATCH /companies/:id/reject":                          classPlatform,
 		"PUT /companies/:id/business-tags":                     classPlatform,

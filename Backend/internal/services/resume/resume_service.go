@@ -5,6 +5,7 @@ import (
 	"Backend/internal/models"
 	"Backend/internal/netsafe"
 	"Backend/internal/openai"
+	"Backend/internal/safego"
 	"Backend/internal/services/company"
 	"Backend/internal/services/costs"
 	"Backend/internal/services/piimask"
@@ -132,6 +133,7 @@ type ResumeService struct {
 	s3Err          error
 	crossFeature   resumeCrossFeature
 	matchingRunner MatchingRunner
+	jobs           shared.JobEnqueuer
 	aiBudget       costs.AIBudgetStatusProvider
 	validator      *company.CompanyValidationService
 	companyRepo    shared.CompanyBriefReader
@@ -208,6 +210,27 @@ func (s *ResumeService) SetCrossFeatureService(cf resumeCrossFeature) {
 // SetMatchingRunner は履歴書→スコア反映後の再マッチングを注入する（オプション）。
 func (s *ResumeService) SetMatchingRunner(m MatchingRunner) {
 	s.matchingRunner = m
+}
+
+// SetJobEnqueuer は再マッチングの永続キュー投入先を設定する（SOCAIAGENT-824）。
+func (s *ResumeService) SetJobEnqueuer(j shared.JobEnqueuer) {
+	s.jobs = j
+}
+
+// requestRematch は再マッチングをキューへ投入し、できなければその場の goroutine で実行する。
+func (s *ResumeService) requestRematch(userID, orgID uint, sessionID string) {
+	if s.jobs != nil {
+		err := s.jobs.EnqueueMatchingRecalc(userID, orgID, sessionID)
+		if err == nil {
+			return
+		}
+		log.Printf("[Resume] enqueue rematch failed, fallback goroutine: %v\n", err)
+	}
+	safego.Go(func() {
+		if err := s.matchingRunner.CalculateMatching(s.rematchContext(userID, orgID), userID, sessionID); err != nil {
+			log.Printf("[Resume] rematch after review failed user=%d session=%s: %v\n", userID, sessionID, err)
+		}
+	})
 }
 
 // SetAIBudget は履歴書後の再マッチングで AI 理由を作る前の予算判定を設定する。

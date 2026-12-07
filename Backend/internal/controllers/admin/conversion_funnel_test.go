@@ -55,7 +55,7 @@ func TestFunnel_担当校と期間で集計する(t *testing.T) {
 	if src.gotSchool == nil || *src.gotSchool != 7 {
 		t.Fatalf("担当校で絞っていない: %v", src.gotSchool)
 	}
-	jst := funnelLocation
+	jst := jstLocation
 	if !src.gotPeriod.From.Equal(time.Date(2026, 4, 1, 0, 0, 0, 0, jst)) || !src.gotPeriod.To.Equal(time.Date(2026, 5, 1, 0, 0, 0, 0, jst)) {
 		t.Fatalf("期間 = %v 〜 %v（to はその日の終わりまで含めるため翌日0時）", src.gotPeriod.From, src.gotPeriod.To)
 	}
