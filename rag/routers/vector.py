@@ -132,6 +132,8 @@ def _vector_reembed(request: VectorReembedRequest) -> VectorReembedResponse:
                 sources=[],
             )
 
+        # 職種ラベルが違うので検索も別物（「指定なし」と空 → 「一般職」でクエリ・キャッシュ・要約が分かれる）。
+        # 共有すると es_review の中身が変わるため、まとめない(#774)。
         fetchers: Dict[str, Callable[[], Optional[str]]] = {
             "company_research": lambda: m._run_async(m._run_web_search_pipeline, safe_company, "指定なし"),
             "interview_hints": lambda: m._run_hints_web_search(safe_company, "一般職"),
