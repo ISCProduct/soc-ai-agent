@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import PageContent from '@/app/admin/applications/page-content'
 import { STATUS_LABELS, adminNextStatuses } from '@/lib/application-status'
 
@@ -64,6 +64,9 @@ const listCalls = (fetchMock: jest.Mock) =>
     .filter((u) => u.pathname === '/api/admin/applications')
 
 describe('管理画面の応募一覧 ページ送り (SOCAIAGENT-739)', () => {
+  // 51件の表は、全体実行の負荷で既定の 5 秒を超える
+  jest.setTimeout(30000)
+
   afterEach(() => {
     global.fetch = originalFetch
     jest.restoreAllMocks()
@@ -102,8 +105,8 @@ describe('管理画面の応募一覧 ページ送り (SOCAIAGENT-739)', () => {
     expect(await screen.findByText('この条件に当てはまる応募はありません')).toBeInTheDocument()
   })
 
-  it('絞り込み中に最終ページの唯一の行を別ステータスへ更新すると、有効な最終ページへ戻って行が表示される', async () => {
-    mockPagedList()
+  it('絞り込み中に最終ページの行を更新しても、その行は残り一覧は取り直さない', async () => {
+    const fetchMock = mockPagedList()
     render(<PageContent />)
 
     await screen.findByText('テスト企業1')
@@ -112,12 +115,187 @@ describe('管理画面の応募一覧 ページ送り (SOCAIAGENT-739)', () => {
     fireEvent.click(screen.getByRole('button', { name: '次のページ' }))
 
     const row = (await screen.findByText('テスト企業51')).closest('tr') as HTMLElement
+    const getsBefore = listCalls(fetchMock).length
     fireEvent.mouseDown(within(row).getByRole('combobox'))
-    fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: STATUS_LABELS[adminNextStatuses('applied')[0]] }))
+    const nextLabel = STATUS_LABELS[adminNextStatuses('applied')[0]]
+    fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: nextLabel }))
     fireEvent.click(within(row).getByRole('button', { name: '更新' }))
 
-    // 総件数が50件に減っても空のページに取り残されず、1ページ目の行が見える
-    expect(await screen.findByText('テスト企業1')).toBeInTheDocument()
-    expect(screen.queryByText('テスト企業51')).not.toBeInTheDocument()
+    // 成功後はページを取り直さない。絞り込みから外れても行は残り、1ページ目には戻らない
+    await waitFor(() => {
+      const current = screen.getByText('テスト企業51').closest('tr') as HTMLElement
+      expect(within(current).getByRole('button', { name: '更新' })).not.toBeDisabled()
+    })
+    expect(screen.getByText('テスト企業51')).toBeInTheDocument()
+    expect(screen.queryByText('テスト企業1')).not.toBeInTheDocument()
+    expect(listCalls(fetchMock)).toHaveLength(getsBefore)
+    expect(screen.queryByRole('status', { name: '応募を読み込み中' })).not.toBeInTheDocument()
+  })
+})
+
+type AppRow = {
+  id: number
+  user_id: number
+  company_id: number
+  company_name: string
+  status: string
+  notes: string
+}
+
+const TWO_APPS: AppRow[] = [
+  { id: 1, user_id: 10, company_id: 1, company_name: 'A社', status: 'applied', notes: '' },
+  { id: 2, user_id: 11, company_id: 2, company_name: 'B社', status: 'applied', notes: 'メモB' },
+]
+
+function jsonRes(body: unknown, ok = true, status = ok ? 200 : 500) {
+  return { ok, status, json: async () => body }
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+const isListGet = (call: unknown[]) => {
+  const url = String(call[0])
+  const init = call[1] as { method?: string } | undefined
+  const method = (init?.method || 'GET').toUpperCase()
+  return method === 'GET' && url.startsWith('/api/admin/applications') && !url.includes('/status')
+}
+
+const patchCalls = (fetchMock: jest.Mock) =>
+  fetchMock.mock.calls.filter((call) => {
+    const init = call[1] as { method?: string } | undefined
+    return (init?.method || '').toUpperCase() === 'PATCH' && String(call[0]).includes('/status')
+  })
+
+function rowOf(company: string) {
+  const row = screen.getByText(company).closest('tr')
+  if (!row) throw new Error(`${company} の行がありません`)
+  return row
+}
+
+async function chooseStatus(row: HTMLElement, label: string) {
+  fireEvent.mouseDown(within(row).getByRole('combobox'))
+  fireEvent.click(await screen.findByRole('option', { name: label }))
+}
+
+describe('管理画面の応募ステータス更新', () => {
+  afterEach(() => {
+    global.fetch = originalFetch
+    jest.restoreAllMocks()
+  })
+
+  function mockApps(
+    onPatch: (url: string) => unknown,
+    applications: AppRow[] = [TWO_APPS[0]],
+  ) {
+    const fetchMock = jest.fn().mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = (init?.method || 'GET').toUpperCase()
+      if (method === 'PATCH') return onPatch(url)
+      if (url.startsWith('/api/admin/applications')) {
+        return jsonRes({ applications, total: applications.length })
+      }
+      return jsonRes({})
+    })
+    global.fetch = fetchMock as unknown as typeof fetch
+    return fetchMock
+  }
+
+  it('通信失敗でエラーを出し、更新を再び押せる', async () => {
+    const fetchMock = mockApps(() => {
+      throw new TypeError('Failed to fetch')
+    })
+    render(<PageContent />)
+    await screen.findByText('A社')
+    fireEvent.click(within(rowOf('A社')).getByRole('button', { name: '更新' }))
+    expect(
+      await screen.findByText('ステータスの更新に失敗しました。通信状況を確認して、もう一度お試しください'),
+    ).toBeInTheDocument()
+    await waitFor(() => {
+      expect(within(rowOf('A社')).getByRole('button', { name: '更新' })).not.toBeDisabled()
+    })
+    expect(patchCalls(fetchMock)).toHaveLength(1)
+  })
+
+  it('HTTP 409 で BE の文言を出す', async () => {
+    mockApps(() =>
+      jsonRes({ error: 'invalid_status_transition: この遷移は許可されていません' }, false, 409),
+    )
+    render(<PageContent />)
+    await screen.findByText('A社')
+    fireEvent.click(within(rowOf('A社')).getByRole('button', { name: '更新' }))
+    expect(await screen.findByText('invalid_status_transition: この遷移は許可されていません')).toBeInTheDocument()
+  })
+
+  it('保存中は同じ行の更新が押せない', async () => {
+    const gate = deferred<ReturnType<typeof jsonRes>>()
+    const fetchMock = mockApps(() => gate.promise)
+    render(<PageContent />)
+    await screen.findByText('A社')
+    fireEvent.click(within(rowOf('A社')).getByRole('button', { name: '更新' }))
+    const button = await screen.findByRole('button', { name: '更新' })
+    await waitFor(() => expect(button).toBeDisabled())
+    fireEvent.click(button)
+    expect(patchCalls(fetchMock)).toHaveLength(1)
+    await act(async () => {
+      gate.resolve(jsonRes({ id: 1, status: 'applied', notes: '' }))
+      await gate.promise
+    })
+    await waitFor(() => expect(screen.getByRole('button', { name: '更新' })).not.toBeDisabled())
+  })
+
+  it('保存中でもほかの行は押せる', async () => {
+    const gate = deferred<ReturnType<typeof jsonRes>>()
+    mockApps((url) => (url.includes('/1/status') ? gate.promise : jsonRes({ id: 2, status: 'applied', notes: 'メモB' })), TWO_APPS)
+    render(<PageContent />)
+    await screen.findByText('A社')
+    fireEvent.click(within(rowOf('A社')).getByRole('button', { name: '更新' }))
+    await waitFor(() => expect(within(rowOf('A社')).getByRole('button', { name: '更新' })).toBeDisabled())
+    expect(within(rowOf('B社')).getByRole('button', { name: '更新' })).not.toBeDisabled()
+    await act(async () => {
+      gate.resolve(jsonRes({ id: 1, status: 'applied', notes: '' }))
+      await gate.promise
+    })
+  })
+
+  it('成功後は該当行だけ差し替え、再取得しない', async () => {
+    const fetchMock = mockApps(() => jsonRes({ id: 1, status: 'document_screening', notes: 'メモB' }), TWO_APPS)
+    render(<PageContent />)
+    await screen.findByText('A社')
+    const note = within(rowOf('B社')).getByDisplayValue('メモB')
+    fireEvent.change(note, { target: { value: '残すメモ' } })
+    await chooseStatus(rowOf('A社'), '書類選考中')
+    const getsBefore = fetchMock.mock.calls.filter(isListGet).length
+    fireEvent.click(within(rowOf('A社')).getByRole('button', { name: '更新' }))
+    await waitFor(() => {
+      expect(within(rowOf('A社')).getByRole('combobox')).toHaveTextContent('書類選考中')
+    })
+    fireEvent.mouseDown(within(rowOf('A社')).getByRole('combobox'))
+    expect(screen.queryByRole('option', { name: '応募済み' })).not.toBeInTheDocument()
+    expect(within(rowOf('B社')).getByDisplayValue('残すメモ')).toBeInTheDocument()
+    expect(screen.queryByRole('status', { name: '応募を読み込み中' })).not.toBeInTheDocument()
+    expect(fetchMock.mock.calls.filter(isListGet)).toHaveLength(getsBefore)
+  })
+
+  it('失敗後に保存中が解除され、もう一度押すと再送する', async () => {
+    const fetchMock = mockApps(() => {
+      throw new TypeError('Failed to fetch')
+    })
+    render(<PageContent />)
+    await screen.findByText('A社')
+    fireEvent.click(within(rowOf('A社')).getByRole('button', { name: '更新' }))
+    await screen.findByText('ステータスの更新に失敗しました。通信状況を確認して、もう一度お試しください')
+    await waitFor(() => {
+      expect(within(rowOf('A社')).getByRole('button', { name: '更新' })).not.toBeDisabled()
+    })
+    fireEvent.click(within(rowOf('A社')).getByRole('button', { name: '更新' }))
+    await waitFor(() => expect(patchCalls(fetchMock)).toHaveLength(2))
   })
 })

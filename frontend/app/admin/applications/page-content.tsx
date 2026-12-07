@@ -51,6 +51,8 @@ export default function PageContent() {
   /** 絞り込みを素早く切り替えたとき、後着の古い応答で一覧を上書きしないための番号 */
   const loadSeq = useRef(0)
   const [pending, setPending] = useState<Record<number, { status: string; notes: string }>>({})
+  /** 保存中の応募ID。同じ行の「更新」の連打を防ぐ（行ごと。ほかの行は押せる） */
+  const [savingIds, setSavingIds] = useState<Set<number>>(new Set())
   // 担当校を持つ管理者(先生)は school_id が必須（未指定は 400）。
   // 解決前に一覧を取ると必ず失敗するため、scopeReady で初回ロードを待たせる(#1157)
   const [schoolId, setSchoolId] = useState<number | undefined>(undefined)
@@ -113,30 +115,52 @@ export default function PageContent() {
   }, [statusFilter, schoolId, scopeReady, page])
 
   const save = async (app: AdminApplication) => {
+    if (savingIds.has(app.id)) return
     const next = pending[app.id] ?? { status: app.status, notes: app.notes || '' }
     const body: { status: string; notes?: string } = { status: next.status }
     if (next.notes !== (app.notes || '')) {
       body.notes = next.notes
     }
-    const res = await fetch(`/api/admin/applications/${app.id}/status`, {
-      method: 'PATCH',
-      headers: {
-        'Content-Type': 'application/json',
-        ...authService.getAdminFetchHeaders(),
-      },
-      body: JSON.stringify(body),
-    })
-    const data = await res.json().catch(() => null)
-    if (!res.ok) {
-      setError(data?.error || data?.message || 'ステータスの更新に失敗しました')
-      return
+    setError('')
+    setSavingIds((prev) => new Set(prev).add(app.id))
+    try {
+      const res = await fetch(`/api/admin/applications/${app.id}/status`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          ...authService.getAdminFetchHeaders(),
+        },
+        body: JSON.stringify(body),
+      })
+      const data: { status?: string; notes?: string; error?: string; message?: string } | null =
+        await res.json().catch(() => null)
+      if (!res.ok) {
+        setError(data?.error || data?.message || 'ステータスの更新に失敗しました')
+        return
+      }
+      setPending((prev) => {
+        const copy = { ...prev }
+        delete copy[app.id]
+        return copy
+      })
+      // 一覧を取り直さず、保存した行だけ差し替える（全体のスケルトンに戻さない）。
+      // 絞り込みに合わなくなった行はその場に残り、次の読み込みで消える。
+      setApplications((prev) =>
+        prev.map((a) =>
+          a.id === app.id
+            ? { ...a, status: data?.status ?? next.status, notes: data?.notes ?? next.notes }
+            : a,
+        ),
+      )
+    } catch {
+      setError('ステータスの更新に失敗しました。通信状況を確認して、もう一度お試しください')
+    } finally {
+      setSavingIds((prev) => {
+        const copy = new Set(prev)
+        copy.delete(app.id)
+        return copy
+      })
     }
-    setPending((prev) => {
-      const copy = { ...prev }
-      delete copy[app.id]
-      return copy
-    })
-    await load()
   }
 
   return (
@@ -252,7 +276,12 @@ export default function PageContent() {
                           />
                         </TableCell>
                         <TableCell>
-                          <Button size="small" variant="contained" onClick={() => void save(app)}>
+                          <Button
+                            size="small"
+                            variant="contained"
+                            disabled={savingIds.has(app.id)}
+                            onClick={() => void save(app)}
+                          >
                             更新
                           </Button>
                         </TableCell>
