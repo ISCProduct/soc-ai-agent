@@ -329,6 +329,12 @@ describe('useInterviewSession の挙動', () => {
     unmount()
   })
 
+  /** /turn は /start-turn の完了を待ってから飛ぶ。fetch が始まるまで待たないと、拒否も解決も届かない。 */
+  const waitForTurnFetch = async () => {
+    for (let i = 0; i < 10 && !calls.some((url) => url.endsWith('/turn')); i++) await flush()
+    expect(calls.some((url) => url.endsWith('/turn'))).toBe(true)
+  }
+
   it('古いターンの失敗は、入り直したあとの警告を書き換えない', async () => {
     const { result, unmount } = renderSession(fakeMedia())
     await act(async () => { await result.current.handleJoin() })
@@ -339,7 +345,7 @@ describe('useInterviewSession の挙動', () => {
     }
     act(() => { result.current.startRecording() })
     act(() => { result.current.stopRecording() })
-    expect(result.current.turnPending).toBe(true)
+    await waitForTurnFetch()
 
     route = () => undefined
     await act(async () => { await result.current.handleJoin() })
@@ -347,6 +353,32 @@ describe('useInterviewSession の挙動', () => {
     await act(async () => { rejectTurn(new Error('遅れた失敗')) })
     await flush()
     expect(result.current.turnFailed).toBe(false)
+    unmount()
+  })
+
+  it('古いターンの成功は、入り直したあとの警告を消さない', async () => {
+    const { result, unmount } = renderSession(fakeMedia())
+    await act(async () => { await result.current.handleJoin() })
+    let resolveTurn: (value: FakeResponse) => void = () => {}
+    route = (url) => {
+      if (!url.endsWith('/turn')) return undefined
+      return new Promise<FakeResponse>((resolve) => { resolveTurn = resolve })
+    }
+    act(() => { result.current.startRecording() })
+    act(() => { result.current.stopRecording() })
+    await waitForTurnFetch()
+
+    route = () => undefined
+    await act(async () => { await result.current.handleJoin() })
+    route = (url) => (url.endsWith('/turn') ? jsonResponse({ error: '処理に失敗しました' }, false) : undefined)
+    await act(async () => { await result.current.sendTurnText('次の回答') })
+    await flush()
+    await flush()
+    expect(result.current.turnFailed).toBe(true)
+
+    await act(async () => { resolveTurn(turnResponse({ user_text: '古い回答', ai_text: '遅れた成功' })) })
+    await flush()
+    expect(result.current.turnFailed).toBe(true)
     unmount()
   })
 
