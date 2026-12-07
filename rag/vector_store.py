@@ -854,14 +854,18 @@ def get_index_status(
 
 
 def ping_chroma() -> Tuple[bool, str]:
-    """Chroma 接続確認。"""
+    """Chroma 接続確認。
+
+    戻り値の文字列は認証なしの /health・/healthz の応答にそのまま載る。接続先（ホスト・ポート・
+    データのパス）や例外の本文（サーバー内部のパスなどを含みうる）を返さない（SOCAIAGENT-772）。
+    詳しい原因はログで見る。
+    """
     try:
         client = get_chroma_client()
         client.list_collections()
-        return True, describe_backend()
+        return True, "chromadb http" if CHROMA_HOST else "chromadb persistent"
     except Exception as exc:
-        # 例外の本文は接続先などを含みうるので、種類だけを返す（SOCAIAGENT-701）
-        logger.warning("chroma ping failed err=%s", type(exc).__name__)
+        logger.warning("chroma ping failed type=%s error=%s", type(exc).__name__, exc)
         return False, type(exc).__name__
 
 

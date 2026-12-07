@@ -80,15 +80,18 @@ def _openai_status(deep: bool) -> Dict[str, Any]:
     return status
 
 
-def _payload(deep: bool, ok: bool | None = None) -> Dict[str, Any]:
+def _payload(deep: bool, ok: bool | None = None, detail: str | None = None) -> Dict[str, Any]:
     if ok is None:
-        ok, _ = ping_chroma()
+        ok, detail = ping_chroma()
+    elif detail is None:
+        # タイムアウトなど、ping の文字列が無いときの表示。接続先は出さない。
+        detail = "ok" if ok else "unavailable"
     openai_status = _openai_status(deep)
     openai_ok = openai_status["configured"] and openai_status.get("reachable", True)
     return {
         "status": "ok" if ok and openai_ok else "degraded",
-        # 認証なしで読めるので、接続先や例外の本文は載せない（SOCAIAGENT-701）
-        "vector_store": {"ok": ok, "detail": "ok" if ok else "unavailable"},
+        # 認証なしで読める。載せるのは ping_chroma が接続先と例外本文を除いた文字列だけ（SOCAIAGENT-772）。
+        "vector_store": {"ok": ok, "detail": detail},
         "openai": openai_status,
         "chat_model": _chat_model(),
     }
@@ -117,21 +120,21 @@ def health(request: Request, deep: bool = False) -> dict:
     return _payload(deep)
 
 
-async def _ping_chroma_with_timeout() -> bool:
+async def _ping_chroma_with_timeout() -> tuple[bool, str]:
     """Chroma の確認を専用スレッドで行い、上限時間を過ぎたら届かないとみなす。
 
     ping_chroma は同期の一覧取得なので、イベントループ上で直接呼ぶと
     Chroma がハングしたときにループごと止まり、ほかのリクエストも進まなくなる。
+    戻り値の文字列は ping_chroma と同じ（接続先と例外本文を除いたもの）。
     """
     loop = asyncio.get_running_loop()
     try:
-        ok, _ = await asyncio.wait_for(
+        return await asyncio.wait_for(
             loop.run_in_executor(_ping_executor, ping_chroma), _CHROMA_PING_TIMEOUT_SEC
         )
-        return ok
     except asyncio.TimeoutError:
         logger.warning("chroma ping timed out timeout_sec=%s", _CHROMA_PING_TIMEOUT_SEC)
-        return False
+        return False, "unavailable"
 
 
 # /healthz は ECS ターゲットグループ・ALB・Kubernetes の標準パス
@@ -150,7 +153,8 @@ async def healthz() -> dict:
     OpenAI の状態は payload に載せるが、503 にはしない。OpenAI の障害でタスクを入れ替えても
     直らず、全タスクが入れ替わり続けるだけになるため。
     """
-    payload = _payload(deep=False, ok=await _ping_chroma_with_timeout())
+    ok, detail = await _ping_chroma_with_timeout()
+    payload = _payload(deep=False, ok=ok, detail=detail)
     token_configured = bool(os.getenv("RAG_INTERNAL_TOKEN", "").strip())
     payload["internal_auth"] = {"configured": token_configured}
     if not payload["vector_store"]["ok"] or not token_configured:

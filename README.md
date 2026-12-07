@@ -338,7 +338,7 @@ make rag-smoke
 # または
 curl -s http://localhost:8000/api/v2/heartbeat
 curl -s http://localhost:9000/health
-# → {"status":"ok","vector_store":{"ok":true,"detail":"chromadb http://chroma:8000"}}
+# → {"status":"ok","vector_store":{"ok":true,"detail":"chromadb http"}, ...}
 curl -s http://localhost:9000/vector/status
 ```
 
