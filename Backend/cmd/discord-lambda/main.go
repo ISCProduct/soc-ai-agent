@@ -130,7 +130,7 @@ func newLambdaHandler(h *discord.Handler, dispatcher *discord.WorkflowDispatcher
 		}
 		// Backlog の Webhook は同じパスにクエリ backlog_token を付けて届く（ALB のルールはパスしか見ないので、
 		// インフラを増やさずに受けられる）。Discord の Interaction には付かない。
-		if token, ok := req.QueryStringParameters[backlogTokenParam]; ok {
+		if token, ok := req.QueryStringParameters[backlogTokenParam]; ok && req.HTTPMethod == http.MethodPost && req.Path == backlogWebhookPath {
 			return handleBacklogWebhook(ctx, relay, token, req), nil
 		}
 		return handleALB(ctx, h, req)
@@ -139,6 +139,9 @@ func newLambdaHandler(h *discord.Handler, dispatcher *discord.WorkflowDispatcher
 
 // backlogTokenParam は Backlog の Webhook を見分けて照合するクエリ。
 const backlogTokenParam = "backlog_token"
+
+// backlogWebhookPath は Backlog の Webhook を受けるパス（Discord の受け口と同じ。ALB のルールがこのパスだけを流す）。
+const backlogWebhookPath = "/api/discord/interactions"
 
 // handleBacklogWebhook は Backlog の Webhook を Discord へ転送する。
 func handleBacklogWebhook(ctx context.Context, relay *discord.BacklogWebhookRelay, token string, req events.ALBTargetGroupRequest) events.ALBTargetGroupResponse {

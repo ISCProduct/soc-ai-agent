@@ -143,30 +143,41 @@ func FormatBacklogWebhook(ev backlogWebhookEvent, issueBase string) string {
 		return ""
 	}
 	var b strings.Builder
-	who := strings.TrimSpace(ev.CreatedUser.Name)
-	if who == "" {
+	who := escapeMarkdown(oneLine(ev.CreatedUser.Name))
+	if strings.TrimSpace(who) == "" {
 		who = "誰か"
 	}
 	if ev.Content.KeyID > 0 && ev.Project.ProjectKey != "" {
 		key := fmt.Sprintf("%s-%d", ev.Project.ProjectKey, ev.Content.KeyID)
-		fmt.Fprintf(&b, "**%s** が%s: [%s](%s/view/%s) %s", who, label, key, issueBase, key, oneLine(ev.Content.Summary))
+		fmt.Fprintf(&b, "**%s** が%s: [%s](%s/view/%s) %s", who, label, key, issueBase, key, escapeMarkdown(oneLine(ev.Content.Summary)))
 	} else {
-		fmt.Fprintf(&b, "**%s** が%s: %s", who, label, oneLine(firstNonEmpty(ev.Content.Summary, ev.Content.Name)))
+		fmt.Fprintf(&b, "**%s** が%s: %s", who, label, escapeMarkdown(oneLine(firstNonEmpty(ev.Content.Summary, ev.Content.Name))))
 	}
 	for _, c := range ev.Content.Changes {
 		name := backlogFieldLabels[c.Field]
 		if name == "" {
-			name = c.Field
+			name = escapeMarkdown(oneLine(c.Field))
 		}
-		fmt.Fprintf(&b, "\n・%s: %s → %s", name, orDash(c.OldValue), orDash(c.NewValue))
+		fmt.Fprintf(&b, "\n・%s: %s → %s", name, escapeMarkdown(orDash(c.OldValue)), escapeMarkdown(orDash(c.NewValue)))
 	}
 	if ev.Content.Comment != nil {
 		if text := strings.TrimSpace(ev.Content.Comment.Content); text != "" {
-			fmt.Fprintf(&b, "\n> %s", strings.ReplaceAll(truncate(text, maxCommentRunes), "\n", "\n> "))
+			fmt.Fprintf(&b, "\n> %s", strings.ReplaceAll(escapeMarkdown(truncate(text, maxCommentRunes)), "\n", "\n> "))
 		}
 	}
 	// Discord の content は2000文字まで。
 	return truncate(b.String(), 1900)
+}
+
+// markdownEscaper は Backlog 由来の文字列を Discord の Markdown として解釈させない。
+// 件名などに "[偽](https://...)" を入れてリンクや強調を偽装されないようにする。
+var markdownEscaper = strings.NewReplacer(
+	`\`, `\\`, "*", `\*`, "_", `\_`, "~", `\~`, "`", "\\`", "|", `\|`,
+	"[", `\[`, "]", `\]`, "(", `\(`, ")", `\)`, ">", `\>`, "#", `\#`,
+)
+
+func escapeMarkdown(s string) string {
+	return markdownEscaper.Replace(s)
 }
 
 func orDash(s string) string {

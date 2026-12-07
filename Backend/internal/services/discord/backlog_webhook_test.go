@@ -90,3 +90,19 @@ func TestNewBacklogWebhookRelayFromEnv(t *testing.T) {
 		t.Error("設定が揃えば有効にする")
 	}
 }
+
+func TestFormatBacklogWebhook_EscapesMarkdown(t *testing.T) {
+	// 件名に Markdown を入れてリンクや強調を偽装されない
+	ev := backlogWebhookEvent{Type: 1}
+	ev.Project.ProjectKey = "SOCAIAGENT"
+	ev.Content.KeyID = 1
+	ev.Content.Summary = "[公式](https://evil.example) **重要**"
+	ev.CreatedUser.Name = "攻撃者"
+	got := FormatBacklogWebhook(ev, "https://iwasaki-ac.backlog.com")
+	if strings.Contains(got, "[公式](https://evil.example)") || strings.Contains(got, "**重要**") {
+		t.Fatalf("Markdown がそのまま残っている: %s", got)
+	}
+	if !strings.Contains(got, "[SOCAIAGENT-1](https://iwasaki-ac.backlog.com/view/SOCAIAGENT-1)") {
+		t.Fatalf("課題リンクは残すべき: %s", got)
+	}
+}
