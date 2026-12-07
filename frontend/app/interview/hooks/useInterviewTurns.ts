@@ -9,6 +9,8 @@ import { buildCompanyInfo } from '../utils'
 import { applyCompanyReadingResponse } from '../companyReadingContext'
 import { nextQuestionIndex } from '../questionEvents'
 import { fetchAndReadWithTimeout } from '@/lib/fetch-timeout'
+import type { PlayAudioOptions } from './useInterviewAudioPlayback'
+import type { ReadingPhrase } from '@/lib/interview/mouth-cues'
 import {
   isEmptyAudio,
   metaFlagTrue,
@@ -17,6 +19,38 @@ import {
   type VoiceDegradeReason,
 } from '../lib/aiFallback'
 import type { Utterance, InterviewCompany, Position } from '../types'
+
+type TurnAudioPayload = {
+  blob: Blob
+  reading?: ReadingPhrase[]
+  mouthCues?: PlayAudioOptions['mouthCues']
+}
+
+function readingFromMeta(meta: Record<string, unknown>): ReadingPhrase[] | undefined {
+  const raw = meta.ai_reading
+  if (!Array.isArray(raw) || raw.length === 0) return undefined
+  const out: ReadingPhrase[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const row = item as { kana?: unknown; pause?: unknown }
+    if (typeof row.kana !== 'string') continue
+    out.push({ kana: row.kana, pause: Boolean(row.pause) })
+  }
+  return out.length > 0 ? out : undefined
+}
+
+function mouthCuesFromMeta(meta: Record<string, unknown>): PlayAudioOptions['mouthCues'] {
+  const raw = meta.ai_mouth_cues
+  if (!Array.isArray(raw) || raw.length === 0) return undefined
+  const out: NonNullable<PlayAudioOptions['mouthCues']> = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const row = item as { start_ms?: unknown; end_ms?: unknown; shape?: unknown }
+    if (typeof row.start_ms !== 'number' || typeof row.end_ms !== 'number' || typeof row.shape !== 'string') continue
+    out.push({ start_ms: row.start_ms, end_ms: row.end_ms, shape: row.shape })
+  }
+  return out.length > 0 ? out : undefined
+}
 
 /**
  * ターン(/turn, /start-turn)のタイムアウト(#1476)。
@@ -51,7 +85,7 @@ type UseInterviewTurnsArgs = {
   recorderFormatRef: RefObject<RecorderFormat>
   setTurnPending: (v: boolean) => void
   audioGenerationRef: RefObject<number>
-  playAudioBlob: (blob: Blob, gen: number) => Promise<void>
+  playAudioBlob: (blob: Blob, gen: number, opts?: PlayAudioOptions) => Promise<void>
   setUtterances: Dispatch<SetStateAction<Utterance[]>>
   setErrorMessage: Dispatch<SetStateAction<string | null>>
   setUtteranceSaveFailed: Dispatch<SetStateAction<boolean>>
@@ -146,7 +180,7 @@ export function useInterviewTurns({
    * 上書きすると handleStop は最後の1件しか待たず、遅れて返った /start-turn の質問が
    * finishSession の後に保存され、質問を欠いた書き起こしでレポートが確定する。
    */
-  const trackTurn = (receiving: Promise<Blob>): Promise<Blob> => {
+  const trackTurn = (receiving: Promise<TurnAudioPayload>): Promise<TurnAudioPayload> => {
     const settled = receiving.then(() => {}, () => {})
     inFlightTurnRef.current = Promise.all([inFlightTurnRef.current, settled]).then(() => {})
     return receiving
@@ -158,17 +192,20 @@ export function useInterviewTurns({
    * 間に cleanupConnection が割り込む隙は無い）で取り、playAudioBlob へ引き継ぐ。
    * 応答待ちの間に面接が終了していれば再生しない。/turn と /start-turn の両方をここに通す。
    */
-  const playTurnAudio = async (receiving: Promise<Blob>): Promise<void> => {
+  const playTurnAudio = async (receiving: Promise<TurnAudioPayload>): Promise<void> => {
     const gen = audioGenerationRef.current
-    const audio = await trackTurn(receiving)
+    const payload = await trackTurn(receiving)
     // TTS 失敗時は空のパートが来る。再生を試みるとエラーになり面接の流れが乱れる。
-    if (isEmptyAudio(audio)) return
-    await playAudioBlob(audio, gen)
+    if (isEmptyAudio(payload.blob)) return
+    await playAudioBlob(payload.blob, gen, {
+      reading: payload.reading,
+      mouthCues: payload.mouthCues,
+    })
   }
 
   const doStartTurn = async (sessionId: number, userId: number) => {
     const companyContextGeneration = companyContextGenerationRef.current
-    const receive = async (): Promise<Blob> => {
+    const receive = async (): Promise<TurnAudioPayload> => {
       const { meta, audio } = await fetchAndReadWithTimeout(`/api/bff/interviews/${sessionId}/start-turn`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authService.getUserFetchHeaders() },
@@ -190,7 +227,7 @@ export function useInterviewTurns({
         if (!res.ok) throw new Error(extractApiErrorMessage(await res.text()))
         return parseMultipartResponse(res)
       })
-      if (companyContextGeneration !== companyContextGenerationRef.current) return audio
+      if (companyContextGeneration !== companyContextGenerationRef.current) return { blob: audio }
       companyContextRef.current = applyCompanyReadingResponse(
         companyContextRef.current,
         meta,
@@ -210,14 +247,18 @@ export function useInterviewTurns({
       setIsDeepeningQuestion(Boolean(meta.is_deepening))
       setQuestionCategory(typeof meta.question_category === 'string' ? meta.question_category : null)
       // 書き起こしはサーバーが保存済み(#1969)。ここでは表示だけを更新する。
-      if (String(meta.utterance_save_failed) === 'true') setUtteranceSaveFailed(true)
+      if (meta.utterance_save_failed === true || String(meta.utterance_save_failed) === 'true') setUtteranceSaveFailed(true)
       if (aiText) {
         historyRef.current.push({ role: 'assistant', content: aiText })
         setUtterances(p => [...p, { role: 'ai', text: aiText }])
       }
       noteVoiceDegrade(meta, audio)
       endIfLimitReached(meta)
-      return audio
+      return {
+        blob: audio,
+        reading: readingFromMeta(meta),
+        mouthCues: mouthCuesFromMeta(meta),
+      }
     }
     const receiving = receive()
     startTurnSettledRef.current = receiving.then(() => {}, () => {})
@@ -258,8 +299,8 @@ export function useInterviewTurns({
     audio: Blob,
     companyContextGeneration: number,
     fallbackUserText = '',
-  ): Blob => {
-    if (companyContextGeneration !== companyContextGenerationRef.current) return audio
+  ): TurnAudioPayload => {
+    if (companyContextGeneration !== companyContextGenerationRef.current) return { blob: audio }
     companyContextRef.current = applyCompanyReadingResponse(
       companyContextRef.current,
       meta,
@@ -292,15 +333,19 @@ export function useInterviewTurns({
     }
     noteVoiceDegrade(meta, audio)
     endIfLimitReached(meta)
-    return audio
+    return {
+      blob: audio,
+      reading: readingFromMeta(meta),
+      mouthCues: mouthCuesFromMeta(meta),
+    }
   }
 
   const postTurn = async (
     formData: FormData,
     companyContextGeneration: number,
     fallbackUserText = '',
-  ): Promise<Blob> => {
-    if (!session) return new Blob([])
+  ): Promise<TurnAudioPayload> => {
+    if (!session) return { blob: new Blob([]) }
     // Backend は保存済みの発話から履歴を組み直す（#1636）。発話はサーバーがターンの中で
     // 保存し終えてから応答する。冒頭の質問より先に回答が保存されないよう、/start-turn の
     // 応答を待ってから送る(#1969)。
