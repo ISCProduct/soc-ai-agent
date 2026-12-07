@@ -189,8 +189,7 @@ function InterviewContent() {
       setHintsLoading(true)
       void fetch('/api/companies/interview-hints', {
         method: 'POST',
-        // ログイン中なら本人として送る（面接傾向が無い企業を管理画面に記録する対象を、ログイン中の学生に限るため）
-        headers: { 'Content-Type': 'application/json', ...authService.getUserFetchHeaders() },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ company_name: interviewCompany.name, position: selectedPosition.title }),
       })
         .then(async (response) => {
@@ -333,6 +332,19 @@ function InterviewContent() {
         onRetryHints={retryHints}
         questionDurationSeconds={questionDurationSeconds}
         onStartInterview={() => {
+          // 面接傾向が出ないまま始めた企業は、管理者が企業情報を取りに行けるよう知らせる。
+          // 入力途中の名前を載せないよう、知らせるのは面接を始めたこの時点だけ（失敗しても面接は止めない）
+          const nothingShown = companyHints !== null
+            && companyHints.style_tags.length === 0
+            && companyHints.top_questions.length === 0
+            && !companyHints.company_brief
+          if (interviewCompany?.name && !hintsLoading && !hintsError && nothingShown) {
+            void fetch('/api/companies/interview-hints/missing', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', ...authService.getUserFetchHeaders() },
+              body: JSON.stringify({ company_name: interviewCompany.name, position: selectedPosition.title }),
+            }).catch(() => { /* 知らせられなくても面接は続ける */ })
+          }
           if (interviewCompany?.name) {
             saveInterviewLobbyDraft({
               company: interviewCompany,

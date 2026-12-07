@@ -310,7 +310,7 @@ func (ctrl *CompanyRelationController) GetInterviewHints(ctx echo.Context) error
 		return echo.NewHTTPError(http.StatusBadRequest, "company_name is required")
 	}
 
-	brief, companyID, err := ctrl.companyBriefByName(req.CompanyName)
+	brief, _, exact, err := ctrl.companyBriefByName(req.CompanyName)
 	if err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, "Failed to fetch company")
 	}
@@ -325,43 +325,73 @@ func (ctrl *CompanyRelationController) GetInterviewHints(ctx echo.Context) error
 	if err != nil {
 		return err
 	}
-	ctrl.recordHintGap(ctx.Request().Context(), req, companyID, out)
+	ctrl.resolveHintGap(ctx.Request().Context(), req.CompanyName, exact, out)
 	return ctx.JSON(status, out)
 }
 
-// recordHintGap は、面接傾向も企業情報も出せなかった企業を管理画面の一覧に載せ、
-// 出せるようになった企業は一覧から外す。記録は付け足しなので、失敗しても応答は止めない。
-func (ctrl *CompanyRelationController) recordHintGap(ctx context.Context, req interviewHintsRequest, companyID uint, out *interviewHintsResponse) {
+// resolveHintGap は、面接傾向か（その企業自身の）企業情報を出せた企業を、管理画面の
+// 「面接傾向の情報が無い企業」から外す。記録は面接開始時の ReportInterviewHintGap が行う
+// （ここで記録すると、入力途中の企業名まで載ってしまうため）。失敗しても応答は止めない。
+func (ctrl *CompanyRelationController) resolveHintGap(ctx context.Context, companyName string, exact bool, out *interviewHintsResponse) {
 	if ctrl.hintGaps == nil {
 		return
 	}
-	now := time.Now()
-	if len(out.StyleTags) > 0 || len(out.TopQuestions) > 0 || out.CompanyBrief != "" {
-		if err := ctrl.hintGaps.ResolveByName(ctx, req.CompanyName, now); err != nil {
-			httpapi.LogError(err)
-		}
+	// 部分一致で見つかった別企業の情報は、この企業の情報ではないので解消に使わない
+	if len(out.StyleTags) == 0 && len(out.TopQuestions) == 0 && (out.CompanyBrief == "" || !exact) {
 		return
 	}
-	// 未ログインの要求と長すぎる名前は記録しない。企業名は学生の入力なので、偽の名前で
-	// 管理画面の一覧を埋められないよう、記録するのはログイン中の学生（＝誰か分かる）の要求だけにする。
-	if _, ok := middleware.UserIDFromContext(ctx); !ok || utf8.RuneCountInString(req.CompanyName) > maxHintGapNameRunes {
-		return
-	}
-	var id *uint
-	if companyID > 0 {
-		id = &companyID
-	}
-	if err := ctrl.hintGaps.Record(ctx, req.CompanyName, id, req.Position, now); err != nil {
+	if err := ctrl.hintGaps.ResolveByName(ctx, companyName, time.Now()); err != nil {
 		httpapi.LogError(err)
 	}
 }
 
-func (ctrl *CompanyRelationController) companyBriefByName(name string) (string, uint, error) {
+// ReportInterviewHintGap は、面接傾向が出ないまま面接を始めた企業を管理画面の一覧に載せる。
+// POST /api/companies/interview-hints/missing（ログイン必須）
+//
+// 企業名は学生の入力なので、偽の名前で一覧を埋められないよう、ログイン中の学生の要求だけを、
+// 100文字までの名前に限って受け付ける。企業DBにその企業自身の情報があれば記録しない。
+func (ctrl *CompanyRelationController) ReportInterviewHintGap(ctx echo.Context) error {
+	if _, ok := middleware.UserIDFromContext(ctx.Request().Context()); !ok {
+		return echo.NewHTTPError(http.StatusUnauthorized, "login required")
+	}
+	var req interviewHintsRequest
+	if err := ctx.Bind(&req); err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, "invalid request body")
+	}
+	req.CompanyName = strings.TrimSpace(req.CompanyName)
+	req.Position = strings.TrimSpace(req.Position)
+	if req.CompanyName == "" || utf8.RuneCountInString(req.CompanyName) > maxHintGapNameRunes {
+		return echo.NewHTTPError(http.StatusBadRequest, "company_name is invalid")
+	}
+	if ctrl.hintGaps == nil {
+		return ctx.NoContent(http.StatusNoContent)
+	}
+	brief, companyID, exact, err := ctrl.companyBriefByName(req.CompanyName)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusInternalServerError, "Failed to fetch company")
+	}
+	if exact && brief != "" {
+		return ctx.NoContent(http.StatusNoContent)
+	}
+	var id *uint
+	if exact && companyID > 0 {
+		id = &companyID
+	}
+	if err := ctrl.hintGaps.Record(ctx.Request().Context(), req.CompanyName, id, req.Position, time.Now()); err != nil {
+		return httpapi.InternalError(err)
+	}
+	return ctx.NoContent(http.StatusNoContent)
+}
+
+// companyBriefByName は企業名で企業を1件探し、その概要とIDを返す。exact は見つかった企業の名前が
+// 完全一致したか（検索は部分一致なので、別企業が返ることがある）。
+func (ctrl *CompanyRelationController) companyBriefByName(name string) (string, uint, bool, error) {
 	companies, _, err := ctrl.repo.GetCompaniesFiltered(1, 0, "", name, "")
 	if err != nil || len(companies) == 0 {
-		return "", 0, err
+		return "", 0, false, err
 	}
-	return company.BuildCompanyBrief(&companies[0], nil), companies[0].ID, nil
+	c := &companies[0]
+	return company.BuildCompanyBrief(c, nil), c.ID, strings.TrimSpace(c.Name) == name, nil
 }
 
 func postInterviewHints(ctx context.Context, companyName, position, companyBrief string) (*interviewHintsResponse, int, error) {

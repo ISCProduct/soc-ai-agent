@@ -33,16 +33,21 @@ func (f *fakeHintGaps) ResolveByName(_ context.Context, name string, _ time.Time
 	return nil
 }
 
-func callInterviewHints(t *testing.T, companies []models.Company, ragBody string) *fakeHintGaps {
+func hintsRequest(t *testing.T, path, companyName string, userID uint) *http.Request {
 	t.Helper()
-	return callInterviewHintsAs(t, 42, "架空株式会社", companies, ragBody)
+	body, _ := json.Marshal(map[string]string{"company_name": companyName, "position": "エンジニア"})
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(string(body)))
+	req.Header.Set("Content-Type", "application/json")
+	if userID > 0 {
+		req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDContextKey, userID))
+	}
+	return req
 }
 
-// callInterviewHintsAs は userID の学生として面接傾向を取る（0 なら未ログイン）。
-func callInterviewHintsAs(t *testing.T, userID uint, companyName string, companies []models.Company, ragBody string) *fakeHintGaps {
+func callInterviewHints(t *testing.T, companies []models.Company, ragBody string) *fakeHintGaps {
 	t.Helper()
 	repo := &mocks.CompanyRelationQueryRepositoryMock{}
-	repo.On("GetCompaniesFiltered", 1, 0, "", companyName, "").Return(companies, int64(len(companies)), nil)
+	repo.On("GetCompaniesFiltered", 1, 0, "", "架空株式会社", "").Return(companies, int64(len(companies)), nil)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(ragBody))
 	}))
@@ -52,57 +57,79 @@ func callInterviewHintsAs(t *testing.T, userID uint, companyName string, compani
 	gaps := &fakeHintGaps{}
 	ctrl := newCompanyRelationController(repo)
 	ctrl.SetHintGapRecorder(gaps)
-	body, _ := json.Marshal(map[string]string{"company_name": companyName, "position": "エンジニア"})
-	req := httptest.NewRequest(http.MethodPost, "/api/companies/interview-hints", strings.NewReader(string(body)))
-	req.Header.Set("Content-Type", "application/json")
-	if userID > 0 {
-		req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDContextKey, userID))
-	}
+	req := hintsRequest(t, "/api/companies/interview-hints", "架空株式会社", 42)
 	testsupport.AssertStatus(t, ctrl.GetInterviewHints, testsupport.NewCtx(req, httptest.NewRecorder()), http.StatusOK)
 	return gaps
 }
 
-func TestGetInterviewHints_RecordsGapWhenNothingToShow(t *testing.T) {
-	// 企業DBに無く、RAG も空 → 管理画面の一覧に載せる（企業IDは無い）
-	gaps := callInterviewHints(t, nil, `{"style_tags":[],"top_questions":[]}`)
-	if len(gaps.recorded) != 1 || gaps.recorded[0] != "架空株式会社" || gaps.ids[0] != nil {
+func TestGetInterviewHints_NeverRecordsButResolvesWhenShown(t *testing.T) {
+	visible := models.Company{ID: 7, Name: "架空株式会社", Description: "会社概要", IsActive: true}
+	other := models.Company{ID: 8, Name: "架空株式会社ホールディングス", Description: "別企業", IsActive: true}
+	for _, tc := range []struct {
+		name      string
+		companies []models.Company
+		rag       string
+		resolved  bool
+	}{
+		// 入力途中の企業名でも呼ばれるので、ここでは決して記録しない
+		{"傾向も企業情報も無い", nil, `{"style_tags":[],"top_questions":[]}`, false},
+		{"傾向が出た", nil, `{"style_tags":["論理重視"],"top_questions":[]}`, true},
+		{"その企業自身の企業情報が出た", []models.Company{visible}, `{"style_tags":[],"top_questions":[]}`, true},
+		// 部分一致で見つかった別企業の情報は、この企業の情報ではない
+		{"別企業の企業情報だけ", []models.Company{other}, `{"style_tags":[],"top_questions":[]}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gaps := callInterviewHints(t, tc.companies, tc.rag)
+			if len(gaps.recorded) != 0 {
+				t.Fatalf("面接傾向の取得では記録しない: %+v", gaps.recorded)
+			}
+			if (len(gaps.resolved) == 1) != tc.resolved {
+				t.Fatalf("解消=%v のはず: %+v", tc.resolved, gaps.resolved)
+			}
+		})
+	}
+}
+
+func reportHintGap(t *testing.T, userID uint, companyName string, companies []models.Company, want int) *fakeHintGaps {
+	t.Helper()
+	repo := &mocks.CompanyRelationQueryRepositoryMock{}
+	repo.On("GetCompaniesFiltered", 1, 0, "", companyName, "").Return(companies, int64(len(companies)), nil).Maybe()
+	gaps := &fakeHintGaps{}
+	ctrl := newCompanyRelationController(repo)
+	ctrl.SetHintGapRecorder(gaps)
+	req := hintsRequest(t, "/api/companies/interview-hints/missing", companyName, userID)
+	testsupport.AssertStatus(t, ctrl.ReportInterviewHintGap, testsupport.NewCtx(req, httptest.NewRecorder()), want)
+	return gaps
+}
+
+func TestReportInterviewHintGap(t *testing.T) {
+	// 企業DBに無い企業 → 企業IDなしで記録する
+	if gaps := reportHintGap(t, 42, "架空株式会社", nil, http.StatusNoContent); len(gaps.recorded) != 1 || gaps.ids[0] != nil {
 		t.Fatalf("記録されるべき: %+v", gaps)
 	}
-	if len(gaps.resolved) != 0 {
-		t.Fatalf("空なのに対応済みにした: %+v", gaps.resolved)
-	}
-}
-
-func TestGetInterviewHints_ResolvesGapWhenHintsFound(t *testing.T) {
-	gaps := callInterviewHints(t, nil, `{"style_tags":["論理重視"],"top_questions":[]}`)
-	if len(gaps.recorded) != 0 || len(gaps.resolved) != 1 {
-		t.Fatalf("傾向が出たら一覧から外すべき: %+v", gaps)
-	}
-}
-
-func TestGetInterviewHints_CompanyBriefIsNotAGap(t *testing.T) {
-	// 企業DBの情報（スナップショット）は画面に出るので、傾向が空でも一覧に載せない
-	gaps := callInterviewHints(t, []models.Company{{ID: 7, Name: "架空株式会社", Description: "会社概要", IsActive: true}}, `{"style_tags":[],"top_questions":[]}`)
-	if len(gaps.recorded) != 0 || len(gaps.resolved) != 1 {
-		t.Fatalf("企業情報がある企業は一覧に載せない: %+v", gaps)
-	}
-}
-
-func TestGetInterviewHints_RecordsCompanyIDForHiddenCompany(t *testing.T) {
-	// 企業DBにはあるが非公開（企業情報を出せない）→ 管理者が情報取得ページへ飛べるよう企業IDを残す
-	gaps := callInterviewHints(t, []models.Company{{ID: 7, Name: "架空株式会社", IsActive: false}}, `{"style_tags":[],"top_questions":[]}`)
-	if len(gaps.recorded) != 1 || gaps.ids[0] == nil || *gaps.ids[0] != 7 {
+	// 企業DBにあるが情報を出せない（未公開のゲスト登録）→ 情報取得ページへ飛べるよう企業IDを残す
+	hidden := models.Company{ID: 7, Name: "架空株式会社", IsActive: true, IsGuestEntry: true, DataStatus: "draft"}
+	if gaps := reportHintGap(t, 42, "架空株式会社", []models.Company{hidden}, http.StatusNoContent); len(gaps.recorded) != 1 || gaps.ids[0] == nil || *gaps.ids[0] != 7 {
 		t.Fatalf("企業ID付きで記録されるべき: %+v", gaps)
 	}
+	// 部分一致の別企業のIDは使わない
+	other := models.Company{ID: 8, Name: "架空株式会社ホールディングス", IsActive: true, IsGuestEntry: true}
+	if gaps := reportHintGap(t, 42, "架空株式会社", []models.Company{other}, http.StatusNoContent); len(gaps.recorded) != 1 || gaps.ids[0] != nil {
+		t.Fatalf("別企業のIDを使った: %+v", gaps)
+	}
+	// その企業自身の情報があるなら不足ではない
+	visible := models.Company{ID: 7, Name: "架空株式会社", Description: "会社概要", IsActive: true}
+	if gaps := reportHintGap(t, 42, "架空株式会社", []models.Company{visible}, http.StatusNoContent); len(gaps.recorded) != 0 {
+		t.Fatalf("情報がある企業を記録した: %+v", gaps.recorded)
+	}
 }
 
-func TestGetInterviewHints_DoesNotRecordAnonymousOrTooLongNames(t *testing.T) {
-	// 企業名は学生の入力。未ログインの要求と長すぎる名前は、偽の名前で一覧を埋められないよう記録しない
-	if gaps := callInterviewHintsAs(t, 0, "架空株式会社", nil, `{"style_tags":[],"top_questions":[]}`); len(gaps.recorded) != 0 {
+func TestReportInterviewHintGap_RejectsAnonymousAndTooLongNames(t *testing.T) {
+	// 企業名は学生の入力。偽の名前で一覧を埋められないよう、未ログインと長すぎる名前は受け付けない
+	if gaps := reportHintGap(t, 0, "架空株式会社", nil, http.StatusUnauthorized); len(gaps.recorded) != 0 {
 		t.Fatalf("未ログインの要求を記録した: %+v", gaps.recorded)
 	}
-	long := strings.Repeat("あ", 101)
-	if gaps := callInterviewHintsAs(t, 42, long, nil, `{"style_tags":[],"top_questions":[]}`); len(gaps.recorded) != 0 {
+	if gaps := reportHintGap(t, 42, strings.Repeat("あ", 101), nil, http.StatusBadRequest); len(gaps.recorded) != 0 {
 		t.Fatalf("長すぎる名前を記録した: %+v", gaps.recorded)
 	}
 }

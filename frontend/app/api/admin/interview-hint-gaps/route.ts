@@ -13,6 +13,11 @@ export async function GET(request: NextRequest) {
     },
     cache: 'no-store',
   })
-  const data: unknown = await response.json().catch(() => ({}))
-  return NextResponse.json(data, { status: response.status })
+  try {
+    const data: unknown = await response.json()
+    return NextResponse.json(data, { status: response.status })
+  } catch {
+    // 読めない応答を空の一覧として見せない（対応が必要な企業を見落とすため）
+    return NextResponse.json({ error: '一覧を読み取れませんでした' }, { status: 502 })
+  }
 }

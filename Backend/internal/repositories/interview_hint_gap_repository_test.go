@@ -67,9 +67,11 @@ func TestInterviewHintGapRepository_RecordDoesNotAddNamesWhenFull(t *testing.T) 
 	// 未対応が上限に達したら新しい名前は足さず、既にある行の回数だけ更新する
 	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `interview_hint_gaps` WHERE resolved_at IS NULL").
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(maxOpenHintGaps))
-	mock.ExpectExec(`UPDATE interview_hint_gaps SET miss_count = miss_count \+ 1, last_seen_at = \? WHERE company_name = \?`).
-		WithArgs(at, "架空株式会社").WillReturnResult(sqlmock.NewResult(0, 0))
-	if err := repo.Record(context.Background(), "架空株式会社", nil, "", at); err != nil {
+	// 企業DBに後から登録された企業なら、既存の行に企業IDも入れる
+	id := uint(7)
+	mock.ExpectExec(`UPDATE interview_hint_gaps SET miss_count = miss_count \+ 1, company_id = COALESCE\(\?, company_id\), last_seen_at = \? WHERE company_name = \?`).
+		WithArgs(&id, at, "架空株式会社").WillReturnResult(sqlmock.NewResult(0, 0))
+	if err := repo.Record(context.Background(), "架空株式会社", &id, "", at); err != nil {
 		t.Fatal(err)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {

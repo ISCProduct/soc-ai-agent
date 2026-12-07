@@ -5261,6 +5261,35 @@ paths:
         "503":
           description: RAG 未設定
 
+  /api/companies/interview-hints/missing:
+    post:
+      tags: [companies]
+      summary: 面接傾向が出なかった企業を管理者へ知らせる
+      description: |
+        面接傾向が出ないまま面接を始めた企業を、管理画面の「面接傾向の情報が無い企業」に載せる。
+        企業名は学生の入力なので、ログイン中の学生の要求だけを、100文字までの名前に限って受け付ける。
+        企業DBにその企業自身の情報があれば記録しない。
+      security: [{ userToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [company_name]
+              properties:
+                company_name:
+                  type: string
+                  maxLength: 100
+                position:
+                  type: string
+      responses:
+        "204":
+          description: 受け付けた（記録が要らない場合も含む）
+        "400":
+          description: 企業名が空、または長すぎる
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
   /api/companies/relations:
     get:
       tags: [companies]

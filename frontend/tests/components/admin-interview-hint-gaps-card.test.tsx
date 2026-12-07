@@ -54,3 +54,9 @@ test('一件も無ければその旨を出す', async () => {
   render(<InterviewHintGapsCard adminEmail="admin@example.com" />)
   expect(await screen.findByText('対応が必要な企業はありません。')).toBeInTheDocument()
 })
+
+test('管理者トークンの期限切れ（403）は、カードを消さずに再ログインを案内する', async () => {
+  mockFetch(() => ({ status: 403, body: { message: '管理者トークンの有効期限が切れました。再ログインしてください。' } }))
+  render(<InterviewHintGapsCard adminEmail="admin@example.com" />)
+  expect(await screen.findByText('ログインの有効期限が切れています。再ログインしてください。')).toBeInTheDocument()
+})

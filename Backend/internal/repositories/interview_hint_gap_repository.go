@@ -42,8 +42,8 @@ func (r *InterviewHintGapRepository) Record(ctx context.Context, companyName str
 	if open >= maxOpenHintGaps {
 		// ponytail: 件数確認と挿入の間の競合で上限を数件超えうる。一覧の荒らし対策なので許容する
 		return db.Exec(
-			`UPDATE interview_hint_gaps SET miss_count = miss_count + 1, last_seen_at = ? WHERE company_name = ?`,
-			at, name,
+			`UPDATE interview_hint_gaps SET miss_count = miss_count + 1, company_id = COALESCE(?, company_id), last_seen_at = ? WHERE company_name = ?`,
+			companyID, at, name,
 		).Error
 	}
 	return db.Exec(
