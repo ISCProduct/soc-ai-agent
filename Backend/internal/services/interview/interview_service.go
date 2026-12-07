@@ -5,6 +5,7 @@ import (
 	"Backend/internal/aifailover"
 	"Backend/internal/models"
 	"Backend/internal/openai"
+	"Backend/internal/safego"
 	"Backend/internal/services/costs"
 	"Backend/internal/services/email"
 	"Backend/internal/services/flywheel"
@@ -186,6 +187,23 @@ func (s *InterviewService) rematchContext(userID, organizationID uint) context.C
 	return costs.WithUserAIBudgetCheck(ctx, s.aiBudget, userID)
 }
 
+// requestRematch は再マッチングを永続キューへ投入する。キュー未設定・投入失敗時は従来どおり
+// その場の goroutine で実行する（SOCAIAGENT-824。メール・レポートと同じフォールバック方針）。
+func (s *InterviewService) requestRematch(userID, orgID uint, sessionID string) {
+	if s.jobs != nil {
+		err := s.jobs.EnqueueMatchingRecalc(userID, orgID, sessionID)
+		if err == nil {
+			return
+		}
+		log.Printf("[Interview] enqueue rematch failed, fallback goroutine: %v", err)
+	}
+	safego.Go(func() {
+		if err := s.matchingRunner.CalculateMatching(s.rematchContext(userID, orgID), userID, sessionID); err != nil {
+			log.Printf("[CrossFeature] rematch after interview failed user=%d session=%s: %v\n", userID, sessionID, err)
+		}
+	})
+}
+
 // SetJobEnqueuer は面接レポート等の永続キュー投入先を設定する（#617）。
 func (s *InterviewService) SetJobEnqueuer(j shared.JobEnqueuer) {
 	s.jobs = j
@@ -338,6 +356,10 @@ type TurnResult struct {
 	// FE はこれを受けて既存の終了経路（/finish）で面接を終え、途中までのレポートを作る。
 	LimitReached bool
 	LimitReason  string
+	// AIReading は応答文の読み（カタカナ）。3D 口パク用。古いフロントは無視する（SOCAIAGENT-749）。
+	AIReading []ReadingPhrase
+	// AIMouthCues は VOICEVOX 経路のときだけ埋める正確な口の形の時刻表。無ければ省略（nil）。
+	AIMouthCues []MouthCue
 }
 
 func (s *InterviewService) estimateCost(start, end *time.Time) float64 {

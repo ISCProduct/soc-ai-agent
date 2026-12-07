@@ -161,8 +161,11 @@ resource "aws_lambda_function" "discord" {
       DISCORD_BACKLOG_BOT_SECRET_ID = aws_secretsmanager_secret.discord_backlog_bot.name
 
       DISCORD_REMINDER_WEBHOOK_URL = var.discord_reminder_webhook_url
-      BACKLOG_REVIEWER_IDS         = var.backlog_reviewer_ids
-      DISCORD_LINKS_TABLE          = aws_dynamodb_table.discord_links.name
+      # Backlog の Webhook を Discord へ転送する口（?backlog_token= 付きの同じパス）。未設定なら無効
+      BACKLOG_WEBHOOK_TOKEN       = var.backlog_webhook_token
+      DISCORD_BACKLOG_WEBHOOK_URL = var.discord_backlog_webhook_url
+      BACKLOG_REVIEWER_IDS        = var.backlog_reviewer_ids
+      DISCORD_LINKS_TABLE         = aws_dynamodb_table.discord_links.name
     }
   }
 

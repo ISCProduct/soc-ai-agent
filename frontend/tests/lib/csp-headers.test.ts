@@ -38,6 +38,12 @@ describe('本番の Content-Security-Policy', () => {
     expect(csp(await headersFor('/interview'))).toContain("'wasm-unsafe-eval'")
   })
 
+  it('面接ページの img-src だけ blob: を許可する', async () => {
+    const imgSrc = (value: string) => value.split(';').find((part) => part.trim().startsWith('img-src')) ?? ''
+    expect(imgSrc(csp(await headersFor('/interview')))).toContain('blob:')
+    expect(imgSrc(csp(await headersFor('/(.*)')))).not.toContain('blob:')
+  })
+
   it('面接ページ以外には WebAssembly の許可を広げない', async () => {
     expect(csp(await headersFor('/(.*)'))).not.toContain("'wasm-unsafe-eval'")
   })
@@ -65,10 +71,40 @@ describe('本番の Content-Security-Policy', () => {
   })
 })
 
+// 録画の再生は S3 の署名付き URL を <video> に入れる。media-src に無いとブラウザが拒否する（SOCAIAGENT-842）。
+describe('録画を再生するための media-src', () => {
+  const origin = 'https://bucket.s3.ap-northeast-1.amazonaws.com'
+  afterEach(() => {
+    delete process.env.NEXT_PUBLIC_VIDEO_UPLOAD_ORIGIN
+  })
+
+  function mediaSrc(value: string): string | undefined {
+    return value.split('; ').find((d) => d.startsWith('media-src '))
+  }
+
+  it.each(['/(.*)', '/interview'])('%s は録画のバケットだけを media-src に足す', async (prefix) => {
+    process.env.NEXT_PUBLIC_VIDEO_UPLOAD_ORIGIN = origin
+    expect(mediaSrc(csp(await headersFor(prefix)))).toBe(`media-src 'self' blob: ${origin}`)
+  })
+
+  it.each(['/(.*)', '/interview'])('%s は変数が無ければ media-src を広げない', async (prefix) => {
+    expect(mediaSrc(csp(await headersFor(prefix)))).toBe("media-src 'self' blob:")
+  })
+})
 
 describe('Live2D の資産のキャッシュ', () => {
   it('面接のたびに問い合わせ直さないよう、キャッシュさせる', async () => {
     const cache = (await headersFor('/live2d')).find((h) => h.key === 'Cache-Control')
     expect(cache?.value).toMatch(/max-age=[1-9]\d*/)
+  })
+})
+
+// ミドルウェアは全パスに掛かる。Next.js は通る本文を既定 10MB で切り詰めるため、
+// 10MB を超える履歴書が壊れた multipart になって 400 になっていた（SOCAIAGENT-844）。Backend の上限 32MB に揃える
+describe('ミドルウェアを通る本文の上限', () => {
+  it('Backend の上限（32MB）と揃える', async () => {
+    jest.resetModules()
+    const config = (await import('@/next.config')).default
+    expect(config.experimental?.proxyClientMaxBodySize).toBe('32mb')
   })
 })

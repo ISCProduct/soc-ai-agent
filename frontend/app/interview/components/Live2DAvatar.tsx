@@ -21,9 +21,11 @@ import { getAiAudioMeter } from '@/lib/interview/ai-audio-meter'
 import { FEMALE_OVERLAY_MESH_IDS, OVERLAY_MESH_IDS } from '@/lib/interview/live2d-overlay'
 
 // 全身絵の余白を切って顔を大きく見せる。FACE_FOCUS_Y は画像の上端0・下端1とした顔の中心位置。
-// 書き出し済み男性モデルの絵に合わせた値なので、モデルを差し替えたら見直すこと。
-const FACE_ZOOM = 1.6
-const FACE_FOCUS_Y = 0.36
+// 男女で絵の顔の位置・大きさが違うので、性別ごとに持つ（モデルを差し替えたら見直すこと）。
+const FACE_FRAMING: Record<'male' | 'female', { zoom: number; focusY: number }> = {
+  male: { zoom: 1.9, focusY: 0.34 },
+  female: { zoom: 1.9, focusY: 0.33 },
+}
 
 /**
  * 口と声のタイミング微調整(ミリ秒)。正の値で口を遅らせる。出力遅延は自動で補正するが、
@@ -67,8 +69,7 @@ function modelDirOf(modelUrl: string): { dir: string; fileName: string } {
  * 直接使って素のcanvas+WebGLに描画する（`pixi-live2d-display`は現行Coreと非互換なため不採用。
  * 詳細はそちらのファイル先頭コメント参照）。
  *
- * `gender` は Avatar2D との props 互換のために受け取るが、v1では使わない
- * （Live2Dモデルは性別ごとに用意していない）。口は顔パーツのビセームではなく
+ * `gender` で男女のモデルと顔の枠を切り替える。口は顔パーツのビセームではなく
  * `level`/`speaking` の音声振幅で駆動する（Avatar2D と同じ入力源）。
  */
 export default function Live2DAvatar({
@@ -226,7 +227,7 @@ export default function Live2DAvatar({
         model.commitFrame(dt)
         gl.viewport(0, 0, canvas.width, canvas.height)
         gl.clear(gl.COLOR_BUFFER_BIT)
-        model.draw(gl, canvas.width, canvas.height, 0.98, FACE_ZOOM, FACE_FOCUS_Y)
+        model.draw(gl, canvas.width, canvas.height, 0.98, FACE_FRAMING[gender].zoom, FACE_FRAMING[gender].focusY)
       }
 
       const tick = (nowMs: number) => {

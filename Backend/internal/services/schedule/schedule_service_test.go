@@ -7,6 +7,7 @@ package schedule_test
 import (
 	"Backend/internal/models"
 	"Backend/internal/services/schedule"
+	"Backend/internal/services/shared"
 	"context"
 	"errors"
 	"testing"
@@ -224,4 +225,21 @@ func TestScheduleService_Update_TitleAndNotes(t *testing.T) {
 			assert.Equal(t, "テスト株式会社", saved.CompanyName)
 		})
 	}
+}
+
+// SOCAIAGENT-776: 他人の予定の操作は shared.ErrForbidden を返す。controller は文字列ではなく errors.Is で 403 にする
+func TestScheduleService_ForbiddenIsSentinel(t *testing.T) {
+	repo := newMockScheduleRepo()
+	svc := schedule.NewScheduleService(repo)
+	ev, err := svc.Create(1, "テスト", "es", "ES提出", time.Now().Add(time.Hour), "")
+	require.NoError(t, err)
+
+	_, err = svc.Get(2, ev.ID)
+	assert.True(t, errors.Is(err, shared.ErrForbidden), "Get: %v", err)
+	_, err = svc.Update(2, ev.ID, "新テスト", "", nil, time.Time{}, nil)
+	assert.True(t, errors.Is(err, shared.ErrForbidden), "Update: %v", err)
+	err = svc.Delete(2, ev.ID)
+	assert.True(t, errors.Is(err, shared.ErrForbidden), "Delete: %v", err)
+	// 文言は今までと同じ（API の本文や既存の照合が変わらない）
+	assert.Equal(t, "forbidden", err.Error())
 }

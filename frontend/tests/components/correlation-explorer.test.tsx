@@ -37,14 +37,24 @@ test.each([true, false])('details limit relationships and reveal comparisons on 
     addListener: jest.fn(), removeListener: jest.fn(), addEventListener: jest.fn(), removeEventListener: jest.fn(), dispatchEvent: jest.fn() }))
   try {
     const map = sampleMap()
-    map.capital_edges.push(subsidiary(4, 7))
+    map.capital_edges.push(subsidiary(4, 7, {
+      verification_status: 'verified',
+      source_url: 'https://example.com/evidence',
+      source_title: '企業公式資料',
+      source_locator: '会社概要',
+      source_excerpt: '青葉クラウドは青葉保守を子会社として紹介しています。',
+      source_as_of: '2026-12-01',
+    }))
     mockFetchCompare.mockResolvedValue({ focus_company_id: 1, selected_company_id: 4, focus: map.nodes[0], selected: map.nodes[3], compare_text_available: true })
     render(<CompanyDetails node={map.nodes[3]} map={map} mode="capital" onClose={jest.fn()} onFocus={jest.fn()} />)
-    expect(screen.queryByText('あおば保守は、あおばクラウドの子会社として登録されています。')).not.toBeInTheDocument()
+    expect(screen.getAllByText('根拠未確認').length).toBeGreaterThan(0)
+    expect(screen.queryByText('あおば保守は、あおばクラウドの子会社として公開資料で確認されています。')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '残りのつながりを見る（1件）' }))
-    expect(screen.getByText('あおば保守は、あおばクラウドの子会社として登録されています。')).toBeInTheDocument()
+    expect(screen.getByText('あおば保守は、あおばクラウドの子会社として公開資料で確認されています。')).toBeInTheDocument()
+    expect(screen.getByText('青葉クラウドは青葉保守を子会社として紹介しています。')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '出典: 企業公式資料 / 会社概要（2026-12-01時点）' })).toHaveAttribute('href', 'https://example.com/evidence')
     fireEvent.click(screen.getByRole('button', { name: 'つながりを折りたたむ' }))
-    expect(screen.queryByText('あおば保守は、あおばクラウドの子会社として登録されています。')).not.toBeInTheDocument()
+    expect(screen.queryByText('あおば保守は、あおばクラウドの子会社として公開資料で確認されています。')).not.toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: '青葉テクノロジー', level: 4 })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '起点の企業と比較する' }))
     expect(await screen.findByRole('heading', { name: '青葉テクノロジー', level: 4 })).toBeInTheDocument()

@@ -269,6 +269,89 @@ func (c *InterviewController) UploadVideo(ctx echo.Context) error {
 	})
 }
 
+type directUploadRequest struct {
+	SizeBytes int64  `json:"size_bytes"`
+	MimeType  string `json:"mime_type"`
+}
+
+// BeginVideoUpload POST /api/interviews/:id/videos/uploads
+// 録画レコードを作り、ブラウザが S3 へ直接 PUT する署名付き URL を返す（SOCAIAGENT-830）。
+func (c *InterviewController) BeginVideoUpload(ctx echo.Context) error {
+	sessionID, userID, err := c.ownedSession(ctx)
+	if err != nil {
+		return err
+	}
+	if c.videoUpload == nil {
+		return echo.NewHTTPError(http.StatusServiceUnavailable, "video upload service not configured")
+	}
+	var req directUploadRequest
+	if err := ctx.Bind(&req); err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, "invalid request")
+	}
+	if err := c.interviewService.EnsureSessionOwnership(userID, sessionID); err != nil {
+		return interviewAccessError(err)
+	}
+	up, err := c.videoUpload.BeginDirectUpload(ctx.Request().Context(), sessionID, userID, req.SizeBytes, req.MimeType)
+	if err != nil {
+		switch {
+		case errors.Is(err, interviewsvc.ErrVideoTooLarge):
+			return echo.NewHTTPError(http.StatusRequestEntityTooLarge,
+				fmt.Sprintf("動画ファイルが大きすぎます（上限 %d MB）。録画設定を下げて再度お試しください", interviewsvc.MaxVideoSize>>20))
+		case errors.Is(err, interviewsvc.ErrVideoInvalidSize), errors.Is(err, interviewsvc.ErrVideoInvalidType):
+			return echo.NewHTTPError(http.StatusBadRequest, "動画のサイズまたは形式が正しくありません")
+		case errors.Is(err, interviewsvc.ErrVideoDirectUnavailable):
+			return echo.NewHTTPError(http.StatusServiceUnavailable, "video upload service not configured")
+		}
+		return httpapi.InternalError(err)
+	}
+	return ctx.JSON(http.StatusCreated, map[string]any{
+		"video_id":     up.Video.ID,
+		"status":       up.Video.Status,
+		"upload_url":   up.UploadURL,
+		"content_type": up.ContentType,
+		"expires_at":   up.ExpiresAt.Format(time.RFC3339),
+	})
+}
+
+// CompleteVideoUpload POST /api/interviews/:id/videos/:video_id/complete
+// S3 に届いたかを確かめて done にする。まだ届いていなければ 409。
+func (c *InterviewController) CompleteVideoUpload(ctx echo.Context) error {
+	sessionID, userID, err := c.ownedSession(ctx)
+	if err != nil {
+		return err
+	}
+	videoID, err := httpapi.UintParam(ctx, "video_id")
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, "Invalid video ID")
+	}
+	if c.videoUpload == nil {
+		return echo.NewHTTPError(http.StatusServiceUnavailable, "video upload service not configured")
+	}
+	if err := c.interviewService.EnsureSessionOwnership(userID, sessionID); err != nil {
+		return interviewAccessError(err)
+	}
+	video, err := c.videoUpload.CompleteDirectUpload(ctx.Request().Context(), sessionID, videoID, userID)
+	if err != nil {
+		switch {
+		case errors.Is(err, interviewsvc.ErrVideoNotFound):
+			return echo.NewHTTPError(http.StatusNotFound, "video not found")
+		case errors.Is(err, interviewsvc.ErrVideoNotUploaded):
+			return echo.NewHTTPError(http.StatusConflict, "video has not arrived yet")
+		case errors.Is(err, interviewsvc.ErrVideoNotReady):
+			return echo.NewHTTPError(http.StatusUnprocessableEntity, "video cannot be completed")
+		case errors.Is(err, interviewsvc.ErrVideoSizeMismatch):
+			return echo.NewHTTPError(http.StatusUnprocessableEntity, "アップロードされたファイルのサイズが一致しませんでした")
+		case errors.Is(err, interviewsvc.ErrVideoDirectUnavailable):
+			return echo.NewHTTPError(http.StatusServiceUnavailable, "video upload service not configured")
+		}
+		return httpapi.InternalError(err)
+	}
+	return ctx.JSON(http.StatusOK, map[string]any{
+		"video_id": video.ID,
+		"status":   video.Status,
+	})
+}
+
 // Playback GET /api/interviews/:id/videos
 // 本人の録画一覧と、発話を録画時刻へ合わせるための目安を返す。保存先のキーは返さない。
 func (c *InterviewController) Playback(ctx echo.Context) error {
@@ -442,23 +525,7 @@ func (c *InterviewController) Turn(ctx echo.Context) error {
 		return httpapi.InternalError(err)
 	}
 
-	return writeTurnMultipart(ctx, map[string]any{
-		"limit_reached":            result.LimitReached,
-		"limit_reason":             result.LimitReason,
-		"user_text":                result.UserText,
-		"ai_text":                  result.AIText,
-		"utterance_save_failed":    result.UtteranceSaveFailed,
-		"stt_failed":               result.STTFailed,
-		"question_source":          result.QuestionSource,
-		"question_category":        result.QuestionCategory,
-		"is_deepening":             result.IsDeepening,
-		"total_questions":          result.TotalQuestions,
-		"resolved_company_id":      result.ResolvedCompanyID,
-		"custom_questions_enabled": result.CustomQuestionsEnabled,
-		"ai_fallback":              result.AIFallback,
-		"company_reading":          result.CompanyReading,
-		"company_reading_resolved": result.CompanyReadingResolved,
-	}, result.Audio)
+	return writeTurnMultipart(ctx, turnMeta(result, true), result.Audio)
 }
 
 // StartTurn POST /api/interviews/:id/start-turn
@@ -520,7 +587,13 @@ func (c *InterviewController) StartTurn(ctx echo.Context) error {
 		return httpapi.InternalError(err)
 	}
 
-	return writeTurnMultipart(ctx, map[string]any{
+	return writeTurnMultipart(ctx, turnMeta(result, false), result.Audio)
+}
+
+// turnMeta は Turn / StartTurn の JSON メタを組み立てる。
+// includeUser が true のときだけ user_text を入れる（Turn）。
+func turnMeta(result *interviewsvc.TurnResult, includeUser bool) map[string]any {
+	meta := map[string]any{
 		"limit_reached":            result.LimitReached,
 		"limit_reason":             result.LimitReason,
 		"ai_text":                  result.AIText,
@@ -532,9 +605,21 @@ func (c *InterviewController) StartTurn(ctx echo.Context) error {
 		"resolved_company_id":      result.ResolvedCompanyID,
 		"custom_questions_enabled": result.CustomQuestionsEnabled,
 		"ai_fallback":              result.AIFallback,
+		"stt_failed":               result.STTFailed,
 		"company_reading":          result.CompanyReading,
 		"company_reading_resolved": result.CompanyReadingResolved,
-	}, result.Audio)
+	}
+	if includeUser {
+		meta["user_text"] = result.UserText
+	}
+	// 3D 口パク用。空ならキーを省略して古いクライアントとの差分を小さくする。
+	if len(result.AIReading) > 0 {
+		meta["ai_reading"] = result.AIReading
+	}
+	if len(result.AIMouthCues) > 0 {
+		meta["ai_mouth_cues"] = result.AIMouthCues
+	}
+	return meta
 }
 
 // writeTurnMultipart は Turn / StartTurn の応答を multipart/mixed で書く。
@@ -590,6 +675,25 @@ func validateCompanyQuestionHints(hints []string) error {
 	return nil
 }
 
+// sessionOpError は面接セッションの操作（取得・開始・終了・発話の保存）のエラーを HTTP に写す（SOCAIAGENT-776）。
+// 403: 他人のセッション／404: 存在しない／400: 業務上の入力エラー（本文は今までどおり）／500: それ以外（DB 障害など）。
+// 以前は 403 以外を全部 400 にしていたので、存在しない ID も DB 障害も 400 になり、本文に内部のエラー文が出ていた。
+func sessionOpError(err error) error {
+	switch {
+	case errors.Is(err, shared.ErrForbidden):
+		return echo.NewHTTPError(http.StatusForbidden, err.Error())
+	case errors.Is(err, shared.ErrSessionFinished),
+		errors.Is(err, interviewsvc.ErrUtteranceTooLong),
+		errors.Is(err, interviewsvc.ErrTooManyUtterances),
+		errors.Is(err, interviewsvc.ErrInvalidUtteranceRole),
+		errors.Is(err, interviewsvc.ErrEmptyUtteranceText),
+		errors.Is(err, interviewsvc.ErrClientUtteranceIDTooLong):
+		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+	default:
+		return httpapi.NotFoundOrInternal(err, "interview not found")
+	}
+}
+
 // Create POST /api/interviews
 func (c *InterviewController) Create(ctx echo.Context) error {
 	userID, ok := httpapi.UserID(ctx)
@@ -626,10 +730,7 @@ func (c *InterviewController) Start(ctx echo.Context) error {
 			}
 			return httpapi.CapacityFullError(ctx, scope)
 		}
-		if errors.Is(err, shared.ErrForbidden) {
-			return echo.NewHTTPError(http.StatusForbidden, err.Error())
-		}
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return sessionOpError(err)
 	}
 	return ctx.JSON(http.StatusOK, resp)
 }
@@ -646,10 +747,7 @@ func (c *InterviewController) Finish(ctx echo.Context) error {
 	}
 	resp, err := c.interviewService.FinishSession(userID, sessionID)
 	if err != nil {
-		if errors.Is(err, shared.ErrForbidden) {
-			return echo.NewHTTPError(http.StatusForbidden, err.Error())
-		}
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return sessionOpError(err)
 	}
 	return ctx.JSON(http.StatusOK, resp)
 }
@@ -669,7 +767,7 @@ func (c *InterviewController) List(ctx echo.Context) error {
 	// all=1（全件一覧）は廃止。指定されても本人分だけを返す（SOCAIAGENT-687）。
 	sessions, total, err := c.interviewService.ListSessions(userID, limit, offset)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return httpapi.InternalError(err) // DB のエラーだけ。本文に出さず 500 にする（SOCAIAGENT-776）
 	}
 	return ctx.JSON(http.StatusOK, map[string]any{
 		"sessions": sessions,
@@ -723,10 +821,7 @@ func (c *InterviewController) Get(ctx echo.Context) error {
 	// 教員用レポートの開示可否は実ロールからサービス側で決める。role クエリは認可に使わない(#1814)。
 	resp, err := c.interviewService.GetSessionDetail(userID, sessionID)
 	if err != nil {
-		if errors.Is(err, shared.ErrForbidden) {
-			return echo.NewHTTPError(http.StatusForbidden, err.Error())
-		}
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return sessionOpError(err)
 	}
 	return ctx.JSON(http.StatusOK, resp)
 }
@@ -746,10 +841,7 @@ func (c *InterviewController) AddUtterance(ctx echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, "Invalid request body")
 	}
 	if err := c.interviewService.SaveUtterance(userID, sessionID, req.Role, req.Text, req.ClientUtteranceID); err != nil {
-		if errors.Is(err, shared.ErrForbidden) {
-			return echo.NewHTTPError(http.StatusForbidden, err.Error())
-		}
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return sessionOpError(err)
 	}
 	return ctx.NoContent(http.StatusNoContent)
 }

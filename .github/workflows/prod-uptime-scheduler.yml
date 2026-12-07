@@ -337,8 +337,9 @@ jobs:
               --scalable-dimension ecs:service:DesiredCount \
               --query 'ScalableTargets[0].MaxCapacity' --output text 2>/tmp/as_describe_err); then
               if [ -z "$MAX" ] || [ "$MAX" == "None" ]; then
-                # スケーラブルターゲット未登録。chroma/rag-reviewはオートスケーリング対象外
+                # スケーラブルターゲット未登録。chromaはオートスケーリング対象外
                 # (Terraform側でも登録していない)ため、desired_countの更新だけで足りる。
+                # rag-reviewは登録済みなので上の分岐でminをdesiredに同期する。
                 echo "$SERVICE: スケーラブルターゲット未登録、desired_count のみ更新する"
               elif aws application-autoscaling register-scalable-target \
                 --service-namespace ecs --resource-id "$RESOURCE_ID" \
