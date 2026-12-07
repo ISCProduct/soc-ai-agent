@@ -307,7 +307,83 @@ describe('useInterviewSession の挙動', () => {
 
     expect(result.current.turnPending).toBe(false)
     expect(result.current.errorMessage).toBeTruthy()
+    expect(result.current.turnFailed).toBe(true)
 
+    route = (url) => (url.endsWith('/turn') ? turnResponse({ user_text: 'もう一度', ai_text: '次です' }) : undefined)
+    act(() => { result.current.startRecording() })
+    act(() => { result.current.stopRecording() })
+    await flush()
+    await flush()
+    expect(result.current.turnFailed).toBe(false)
+
+    unmount()
+  })
+
+  it('入り直すと、前回の送信失敗は消える', async () => {
+    const { result, unmount } = renderSession(fakeMedia())
+    await act(async () => { await result.current.handleJoin() })
+    route = (url) => (url.endsWith('/turn') ? jsonResponse({ error: '処理に失敗しました' }, false) : undefined)
+    act(() => { result.current.startRecording() })
+    act(() => { result.current.stopRecording() })
+    await flush()
+    await flush()
+    expect(result.current.turnFailed).toBe(true)
+
+    await act(async () => { await result.current.handleJoin() })
+    expect(result.current.turnFailed).toBe(false)
+    unmount()
+  })
+
+  /** /turn は /start-turn の完了を待ってから飛ぶ。fetch が始まるまで待たないと、拒否も解決も届かない。 */
+  const waitForTurnFetch = async () => {
+    for (let i = 0; i < 10 && !calls.some((url) => url.endsWith('/turn')); i++) await flush()
+    expect(calls.some((url) => url.endsWith('/turn'))).toBe(true)
+  }
+
+  it('古いターンの失敗は、入り直したあとの警告を書き換えない', async () => {
+    const { result, unmount } = renderSession(fakeMedia())
+    await act(async () => { await result.current.handleJoin() })
+    let rejectTurn: (reason: unknown) => void = () => {}
+    route = (url) => {
+      if (!url.endsWith('/turn')) return undefined
+      return new Promise<FakeResponse>((_, reject) => { rejectTurn = reject })
+    }
+    act(() => { result.current.startRecording() })
+    act(() => { result.current.stopRecording() })
+    await waitForTurnFetch()
+
+    route = () => undefined
+    await act(async () => { await result.current.handleJoin() })
+    expect(result.current.turnFailed).toBe(false)
+    await act(async () => { rejectTurn(new Error('遅れた失敗')) })
+    await flush()
+    expect(result.current.turnFailed).toBe(false)
+    unmount()
+  })
+
+  it('古いターンの成功は、入り直したあとの警告を消さない', async () => {
+    const { result, unmount } = renderSession(fakeMedia())
+    await act(async () => { await result.current.handleJoin() })
+    let resolveTurn: (value: FakeResponse) => void = () => {}
+    route = (url) => {
+      if (!url.endsWith('/turn')) return undefined
+      return new Promise<FakeResponse>((resolve) => { resolveTurn = resolve })
+    }
+    act(() => { result.current.startRecording() })
+    act(() => { result.current.stopRecording() })
+    await waitForTurnFetch()
+
+    route = () => undefined
+    await act(async () => { await result.current.handleJoin() })
+    route = (url) => (url.endsWith('/turn') ? jsonResponse({ error: '処理に失敗しました' }, false) : undefined)
+    await act(async () => { await result.current.sendTurnText('次の回答') })
+    await flush()
+    await flush()
+    expect(result.current.turnFailed).toBe(true)
+
+    await act(async () => { resolveTurn(turnResponse({ user_text: '古い回答', ai_text: '遅れた成功' })) })
+    await flush()
+    expect(result.current.turnFailed).toBe(true)
     unmount()
   })
 
