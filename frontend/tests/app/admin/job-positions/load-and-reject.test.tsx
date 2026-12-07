@@ -35,11 +35,11 @@ const htmlRes = (status = 502) => ({
   },
 })
 
-const makePositions = (n: number) =>
+const makePositions = (n: number, start = 1) =>
   Array.from({ length: n }, (_, i) => ({
-    id: i + 1,
+    id: start + i,
     company_id: 10,
-    title: `求人${i + 1}`,
+    title: `求人${start + i}`,
     data_status: 'draft' as const,
     company: { id: 10, name: 'A社', data_status: 'published' },
   }))
@@ -134,7 +134,7 @@ describe('求人管理 一覧の取得と却下', () => {
 
   it('100 件で「さらに読み込む」が出る', async () => {
     mockFetch((url) => {
-      if (url.startsWith('/api/admin/job-positions?')) return res({ positions: makePositions(100) })
+      if (url.startsWith('/api/admin/job-positions?')) return res({ positions: makePositions(100), has_more: true })
       return res({})
     })
     render(<PageContent />)
@@ -145,7 +145,7 @@ describe('求人管理 一覧の取得と却下', () => {
 
   it('99 件では出ない', async () => {
     mockFetch((url) => {
-      if (url.startsWith('/api/admin/job-positions?')) return res({ positions: makePositions(99) })
+      if (url.startsWith('/api/admin/job-positions?')) return res({ positions: makePositions(99), has_more: false })
       return res({})
     })
     render(<PageContent />)
@@ -155,16 +155,16 @@ describe('求人管理 一覧の取得と却下', () => {
     expect(screen.getByText('求人一覧 (99件)')).toBeInTheDocument()
   })
 
-  it('押すと limit=200 で取得し直す', async () => {
+  it('押すと offset=100 で続きを足す', async () => {
     const fetchMock = mockFetch((url) => {
-      if (url.includes('limit=200')) return res({ positions: makePositions(150) })
-      if (url.startsWith('/api/admin/job-positions?')) return res({ positions: makePositions(100) })
+      if (url.includes('offset=100')) return res({ positions: makePositions(50, 101), has_more: false })
+      if (url.startsWith('/api/admin/job-positions?')) return res({ positions: makePositions(100), has_more: true })
       return res({})
     })
     render(<PageContent />)
     fireEvent.click(await screen.findByRole('button', { name: 'さらに読み込む' }))
     await waitFor(() => {
-      expect(listUrls(fetchMock)).toContain('/api/admin/job-positions?limit=200')
+      expect(listUrls(fetchMock)).toContain('/api/admin/job-positions?limit=100&offset=100')
     })
     expect(await screen.findByText('求人150')).toBeInTheDocument()
     await waitFor(() => {
@@ -178,10 +178,9 @@ describe('求人管理 一覧の取得と却下', () => {
     const fetchMock = mockFetch((url) => {
       if (!url.startsWith('/api/admin/job-positions?')) return res({})
       listCount += 1
-      if (listCount === 1) return res({ positions: makePositions(100) })
+      if (listCount === 1) return res({ positions: makePositions(100), has_more: true })
       if (listCount === 2) return res({ error: '続きを取得できません' }, false)
-      // 再試行の確認は URL だけで足りる。150件の再描画で全体実行が制限時間を超えないようにする
-      return res({ positions: makePositions(100) })
+      return res({ positions: makePositions(50, 101), has_more: false })
     })
     render(<PageContent />)
     fireEvent.click(await screen.findByRole('button', { name: 'さらに読み込む' }))
@@ -193,7 +192,7 @@ describe('求人管理 一覧の取得と却下', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: 'さらに読み込む' }))
     await waitFor(() => {
-      expect(listUrls(fetchMock).filter((url) => url.includes('limit=200'))).toHaveLength(2)
+      expect(listUrls(fetchMock).filter((url) => url.includes('offset=100'))).toHaveLength(2)
     })
   })
 
@@ -243,6 +242,6 @@ describe('求人管理 一覧の取得と却下', () => {
     await waitFor(() => {
       expect(listUrls(fetchMock)).toHaveLength(2)
     })
-    expect(listUrls(fetchMock).every((url) => url.includes('limit=100'))).toBe(true)
+    expect(listUrls(fetchMock).every((url) => url.includes('limit=100') && url.includes('offset=0'))).toBe(true)
   })
 })

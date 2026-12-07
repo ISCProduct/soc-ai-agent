@@ -58,7 +58,7 @@ type JobPosition = {
   job_category?: { id: number; name: string }
 }
 
-/** 1回に取得する件数。「さらに読み込む」でこの件数ずつ増やす。Backend の limit に上限は無い */
+/** 1回に取得する件数。一覧APIは100件で頭打ちなので、続きは offset をずらして足す */
 const POSITIONS_PAGE_SIZE = 100
 
 const formatDate = (dateStr?: string) => {
@@ -258,40 +258,55 @@ export default function PageContent() {
   // 承認・却下は掲載状態を全テナントに対して変える操作なのでシステム管理者だけ
   const [isPlatform, setIsPlatform] = useState(false)
   const [jobPositions, setJobPositions] = useState<JobPosition[]>([])
-  const [limit, setLimit] = useState(POSITIONS_PAGE_SIZE)
   // 空の文言は 'ready' のときだけ出す（取得中・失敗で「求人がありません」と誤解させない）
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading')
   const [loadingMore, setLoadingMore] = useState(false)
+  // 一覧APIは1回100件まで。件数比較では続きが分からないので、応答の has_more を使う
+  const [hasMore, setHasMore] = useState(false)
   const [error, setError] = useState('')
   // 未公開企業の求人を承認する確認ダイアログで確認中の求人ID。null なら閉じている
   const [publishConfirmId, setPublishConfirmId] = useState<number | null>(null)
   const [filterStatus, setFilterStatus] = useState<'all' | 'draft' | 'published' | 'rejected'>('all')
 
-  /** 新しい順に limit 件を取得する。失敗は error に出し、取得済みの一覧は残す。 */
-  const fetchJobPositions = async (nextLimit = limit) => {
+  type PositionsPage = { positions: JobPosition[]; hasMore: boolean }
+
+  /** offset 件目から1ページ取る。失敗は error に出し、取得済みの一覧は残す。 */
+  const fetchPage = async (offset: number): Promise<PositionsPage | null> => {
     try {
-      const res = await fetch(`/api/admin/job-positions?limit=${nextLimit}`, {
-        headers: authService.getAdminFetchHeaders(),
-      })
-      const data: { positions?: JobPosition[]; error?: string } | null = await res.json().catch(() => null)
+      const res = await fetch(
+        `/api/admin/job-positions?limit=${POSITIONS_PAGE_SIZE}&offset=${offset}`,
+        { headers: authService.getAdminFetchHeaders() },
+      )
+      const data: { positions?: JobPosition[]; has_more?: boolean; error?: string } | null =
+        await res.json().catch(() => null)
       if (!res.ok || data === null) {
         setError(data?.error || '求人の取得に失敗しました')
         setLoadState('error')
-        return false
+        return null
       }
-      setJobPositions(data.positions || [])
-      setError('')
-      setLoadState('ready')
-      return true
+      return { positions: data.positions || [], hasMore: data.has_more === true }
     } catch {
       setError('求人の取得に失敗しました。通信状況を確かめて、もう一度お試しください')
       setLoadState('error')
-      return false
+      return null
     }
   }
 
+  const applyPage = (positions: JobPosition[], more: boolean) => {
+    setJobPositions(positions)
+    setHasMore(more)
+    setError('')
+    setLoadState('ready')
+  }
+
+  const loadFirst = async () => {
+    const page = await fetchPage(0)
+    if (!page) return
+    applyPage(page.positions, page.hasMore)
+  }
+
   useEffect(() => {
-    fetchJobPositions()
+    void loadFirst()
   }, [])
 
   useEffect(() => {
@@ -327,16 +342,38 @@ export default function PageContent() {
       setError(`${failure}。通信状況を確かめて、もう一度お試しください`)
       return
     }
-    await fetchJobPositions()
+    await reloadVisible(jobPositions.length)
   }
   const publishPosition = (id: number) => changePositionStatus(id, 'publish', '承認に失敗しました')
   const handleReject = (id: number) => changePositionStatus(id, 'reject', '却下に失敗しました')
 
+  /** いま見えている件数まで、100件ずつ取り直す。失敗したページで止め、取得済みは残す。 */
+  const reloadVisible = async (loaded: number) => {
+    const want = Math.max(loaded, POSITIONS_PAGE_SIZE)
+    const all: JobPosition[] = []
+    let offset = 0
+    let more = false
+    for (;;) {
+      const page = await fetchPage(offset)
+      if (!page) return
+      all.push(...page.positions)
+      more = page.hasMore
+      offset += page.positions.length
+      if (!more || page.positions.length === 0 || offset >= want) break
+    }
+    applyPage(all, more)
+  }
+
   const loadMore = async () => {
-    const next = limit + POSITIONS_PAGE_SIZE
+    if (loadingMore) return
     setLoadingMore(true)
-    // 失敗したら limit は進めない（続きがあるのにボタンが消えるのを防ぐ）
-    if (await fetchJobPositions(next)) setLimit(next)
+    const page = await fetchPage(jobPositions.length)
+    if (page) {
+      setJobPositions((prev) => [...prev, ...page.positions])
+      setHasMore(page.hasMore)
+      setError('')
+      setLoadState('ready')
+    }
     setLoadingMore(false)
   }
 
@@ -344,8 +381,6 @@ export default function PageContent() {
     if (filterStatus === 'all') return true
     return (p.data_status || 'draft') === filterStatus
   })
-  const hasMore = jobPositions.length >= limit
-
   return (
     <PageContainer maxWidth={ADMIN_PAGE_WIDTH.standard}>
       <AdminPageHeader
