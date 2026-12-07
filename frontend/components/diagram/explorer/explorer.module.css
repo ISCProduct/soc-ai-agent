@@ -106,6 +106,7 @@
 .detailBody h4 { font-size:14px; color:var(--ui-ink-soft,#475569); font-weight:400; margin:0 0 8px; }
 .relationship { margin-bottom:16px; }
 .relationship p:last-child { margin-bottom:8px; }
+.evidenceExcerpt { margin:8px 0; padding-left:12px; border-left:2px solid var(--ui-rule,#d0d7de); color:var(--ui-text-muted,#57606a); }
 .comparison { padding:4px 0; }
 .hint { margin:16px 0; }
 .hint summary { cursor:pointer; min-height:44px; font-size:14px; color:var(--ui-ink-soft,#475569); }

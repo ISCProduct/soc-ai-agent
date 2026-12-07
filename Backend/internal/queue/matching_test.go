@@ -200,10 +200,27 @@ func TestEnqueueMatchingRecalcWhileActiveKeepsFollowUp(t *testing.T) {
 	}
 	close(release)
 
-	// 後続は ProcessIn(10秒) で投入される。
-	deadline := time.Now().Add(15 * time.Second)
+	// 後続は同じ TaskID で ProcessIn(10秒) の scheduled として投入される。10秒待つと、asynq が
+	// scheduled を pending へ移す間隔（数秒）次第で15秒を超えて不安定になるので、scheduled に
+	// なったのを確かめてから最初のジョブと同じく即時実行する。
+	id := queue.MatchingRecalcTaskID(7, 3, "chat-1")
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		info, err := inspector.GetTaskInfo(queue.QueueDefault, id)
+		if err == nil && info.State == asynq.TaskStateScheduled {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("後続が scheduled で投入されない: info=%v err=%v", info, err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err := inspector.RunTask(queue.QueueDefault, id); err != nil {
+		t.Fatal(err)
+	}
+	deadline = time.Now().Add(5 * time.Second)
 	for calls.Load() < 2 && time.Now().Before(deadline) {
-		time.Sleep(100 * time.Millisecond)
+		time.Sleep(50 * time.Millisecond)
 	}
 	if calls.Load() != 2 {
 		t.Fatalf("後続が1回だけ実行されるはず calls=%d", calls.Load())

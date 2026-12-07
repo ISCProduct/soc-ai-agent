@@ -153,10 +153,9 @@ export default function SelectionScreen({
     if (local) {
       setInterviewCompany((prev) => {
         if (prev?.id === local.id && prev.name === local.name) return prev
-        if (!prev || prev.name !== trimmed || prev.id === 0 || prev.id !== local.id) {
-          return local
-        }
-        return prev
+        // 検索語と違う登録企業をボタンで選んでいるときは、一覧の再取得で検索語側へ戻さない
+        if (prev && prev.id > 0 && prev.name !== trimmed) return prev
+        return local
       })
       return
     }
@@ -277,10 +276,13 @@ export default function SelectionScreen({
                   <Box
                     component="input"
                     value={companySearch}
+                    aria-label="企業名"
                     onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
                       const value = e.target.value
+                      const previous = companySearch.trim()
                       setCompanySearch(value)
-                      if (companySourceTab === 'db' && value.trim()) {
+                      if (companySourceTab !== 'db') return
+                      if (value.trim()) {
                         const local = allCompanies.find((c) => c.name === value.trim())
                         if (local) {
                           setInterviewCompany(local)
@@ -288,7 +290,11 @@ export default function SelectionScreen({
                           // 即時は id=0 の仮選択。DB 解決は上記 useEffect でデバウンス
                           setInterviewCompany({ id: 0, name: value.trim() })
                         }
+                        return
                       }
+                      // 空にしたら、入力から作られた選択（id:0 の仮選択、または名前が直前の検索語と同じもの）を外す。
+                      // ボタンで選んだ企業（名前が検索語と違う）は残す。
+                      setInterviewCompany((prev) => (prev && (prev.id === 0 || prev.name === previous) ? null : prev))
                     }}
                     placeholder={companySourceTab === 'web' ? '企業名を入力して検索' : '企業名を入力、または下のリストから選択'}
                     sx={{
@@ -342,7 +348,8 @@ export default function SelectionScreen({
                             <Button
                               key={c.id}
                               size="small"
-                              onClick={() => { setInterviewCompany(c); setCompanySearch(c.name) }}
+                              aria-pressed={isSelected}
+                              onClick={() => setInterviewCompany(c)}
                               startIcon={isSelected ? <CheckCircleIcon sx={{ fontSize: '16px !important' }} /> : undefined}
                               sx={{
                                 px: 2, py: 0.8, borderRadius: 2, fontWeight: 500, fontSize: 13,
@@ -646,7 +653,7 @@ export default function SelectionScreen({
                     </Stack>
                   ) : (
                     <Typography sx={{ fontSize: 12, color: '#92400e' }}>
-                      企業情報が登録されていると、面接の傾向をここに表示します。
+                      この企業の面接傾向はまだありません。面接を始めると、管理者に情報の取得を依頼します。
                     </Typography>
                   )}
                 </Paper>
