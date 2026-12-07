@@ -4,6 +4,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 
 import SessionScreen from '@/app/interview/components/SessionScreen'
+import { TURN_FAILED_MESSAGE } from '@/app/interview/components/session/NoticeBanners'
 import { UTTERANCE_SAVE_FAILED_MESSAGE } from '@/app/interview/utteranceSave'
 import { setInterviewSessionActive, useInterviewSessionActive } from '@/app/interview/sessionChrome'
 import { renderHook } from '@testing-library/react'
@@ -66,6 +67,15 @@ describe('SessionScreen', () => {
   it('status=connecting の場合は接続中オーバーレイを表示する', () => {
     renderScreen({ status: 'connecting', isConnected: false })
     expect(screen.getByText('接続中...')).toBeInTheDocument()
+  })
+
+  it('接続中に回答の送信が失敗したら警告を出し、接続エラーのときは出さない', () => {
+    const { unmount } = renderScreen({ turnFailed: true })
+    expect(screen.getByText(TURN_FAILED_MESSAGE)).toBeInTheDocument()
+    unmount()
+    renderScreen({ status: 'error', isConnected: false, turnFailed: true, errorMessage: '接続に失敗しました' })
+    expect(screen.getByText('接続に失敗しました')).toBeInTheDocument()
+    expect(screen.queryByText(TURN_FAILED_MESSAGE)).not.toBeInTheDocument()
   })
 
   it('エラー時はメッセージと「再接続する」を出し、押すと onJoin が呼ばれる', () => {
