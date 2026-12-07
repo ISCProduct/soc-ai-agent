@@ -48,6 +48,7 @@ export function InterviewHintGapsCard({ adminEmail }: Props) {
         // 管理者トークンの期限切れも 403 で返る（本文で見分ける）。それ以外の 403 は権限不足なのでカードを出さない
         const body = (await res.json().catch(() => ({}))) as { message?: unknown; error?: unknown }
         const message = String(body.message ?? body.error ?? '')
+        if (gen !== generation.current) return
         if (res.status === 401 || message.includes('有効期限')) {
           setError('ログインの有効期限が切れています。再ログインしてください。')
         } else {

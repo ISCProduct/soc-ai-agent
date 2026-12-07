@@ -385,16 +385,24 @@ func (ctrl *CompanyRelationController) ReportInterviewHintGap(ctx echo.Context) 
 	return ctx.NoContent(http.StatusNoContent)
 }
 
-// companyBriefByName は企業名で企業を1件探し、その概要とIDを返す。exact は見つかった企業の名前が
-// 完全一致したか（検索は部分一致なので、別企業が返ることがある）。
+// companyBriefByName は企業名で企業を探し、その概要とIDを返す。exact は名前が完全一致する企業が
+// 見つかったか（検索は部分一致なので、完全一致が無ければ1件目の別企業を返す）。
 func (ctrl *CompanyRelationController) companyBriefByName(name string) (string, uint, bool, error) {
-	companies, _, err := ctrl.repo.GetCompaniesFiltered(1, 0, "", name, "")
+	companies, _, err := ctrl.repo.GetCompaniesFiltered(companyBriefCandidates, 0, "", name, "")
 	if err != nil || len(companies) == 0 {
 		return "", 0, false, err
 	}
-	c := &companies[0]
-	return company.BuildCompanyBrief(c, nil), c.ID, strings.TrimSpace(c.Name) == name, nil
+	// 部分一致の候補の中に、名前が完全一致する企業があればそれを使う（1件目とは限らない）
+	for i := range companies {
+		if strings.TrimSpace(companies[i].Name) == name {
+			return company.BuildCompanyBrief(&companies[i], nil), companies[i].ID, true, nil
+		}
+	}
+	return company.BuildCompanyBrief(&companies[0], nil), companies[0].ID, false, nil
 }
+
+// companyBriefCandidates は企業名で探すときに見る候補数（完全一致の企業を見落とさないため）。
+const companyBriefCandidates = 20
 
 func postInterviewHints(ctx context.Context, companyName, position, companyBrief string) (*interviewHintsResponse, int, error) {
 	ragURL := config.RAGReviewURL()

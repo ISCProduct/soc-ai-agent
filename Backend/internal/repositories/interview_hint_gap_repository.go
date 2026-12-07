@@ -65,7 +65,8 @@ func (r *InterviewHintGapRepository) Record(ctx context.Context, companyName str
 	return db.Exec(
 		`INSERT INTO interview_hint_gaps (company_name, company_id, position, reporter_user_id, miss_count, first_seen_at, last_seen_at)
 		 VALUES (?, ?, ?, ?, 1, ?, ?)
-		 ON DUPLICATE KEY UPDATE miss_count = miss_count + 1, last_seen_at = VALUES(last_seen_at), resolved_at = NULL`,
+		 ON DUPLICATE KEY UPDATE miss_count = miss_count + 1, company_id = COALESCE(VALUES(company_id), company_id),
+		   position = VALUES(position), last_seen_at = VALUES(last_seen_at), resolved_at = NULL`,
 		name, companyID, pos, reporterUserID, at, at,
 	).Error
 }

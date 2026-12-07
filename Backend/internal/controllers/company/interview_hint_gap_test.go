@@ -47,7 +47,7 @@ func hintsRequest(t *testing.T, path, companyName string, userID uint) *http.Req
 func callInterviewHints(t *testing.T, companies []models.Company, ragBody string) *fakeHintGaps {
 	t.Helper()
 	repo := &mocks.CompanyRelationQueryRepositoryMock{}
-	repo.On("GetCompaniesFiltered", 1, 0, "", "架空株式会社", "").Return(companies, int64(len(companies)), nil)
+	repo.On("GetCompaniesFiltered", 20, 0, "", "架空株式会社", "").Return(companies, int64(len(companies)), nil)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(ragBody))
 	}))
@@ -77,6 +77,8 @@ func TestGetInterviewHints_NeverRecordsButResolvesWhenShown(t *testing.T) {
 		{"その企業自身の企業情報が出た", []models.Company{visible}, `{"style_tags":[],"top_questions":[]}`, true},
 		// 部分一致で見つかった別企業の情報は、この企業の情報ではない
 		{"別企業の企業情報だけ", []models.Company{other}, `{"style_tags":[],"top_questions":[]}`, false},
+		// 部分一致の候補の2件目に完全一致の企業がいれば、そちらを使う
+		{"完全一致の企業が2件目", []models.Company{other, visible}, `{"style_tags":[],"top_questions":[]}`, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			gaps := callInterviewHints(t, tc.companies, tc.rag)
@@ -93,7 +95,7 @@ func TestGetInterviewHints_NeverRecordsButResolvesWhenShown(t *testing.T) {
 func reportHintGap(t *testing.T, userID uint, companyName string, companies []models.Company, want int) *fakeHintGaps {
 	t.Helper()
 	repo := &mocks.CompanyRelationQueryRepositoryMock{}
-	repo.On("GetCompaniesFiltered", 1, 0, "", companyName, "").Return(companies, int64(len(companies)), nil).Maybe()
+	repo.On("GetCompaniesFiltered", 20, 0, "", companyName, "").Return(companies, int64(len(companies)), nil).Maybe()
 	gaps := &fakeHintGaps{}
 	ctrl := newCompanyRelationController(repo)
 	ctrl.SetHintGapRecorder(gaps)
