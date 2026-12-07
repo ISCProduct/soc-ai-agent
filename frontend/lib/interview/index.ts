@@ -351,6 +351,8 @@ export const interviewApi = {
         await new Promise((r) => setTimeout(r, VIDEO_COMPLETE_RETRY_MS))
         done = await complete()
       }
+      // まだ届いていないだけなら、後でサーバーの拾い直しが done にし得る。残らなかった録画と分けて数える
+      if (done.status === 409) throw new VideoUploadError('complete_pending', new Error(extractApiErrorMessage(await done.text())))
       if (!done.ok) throw new Error(extractApiErrorMessage(await done.text()))
       return (await done.json()) as { video_id: number; status: string }
     })
@@ -360,7 +362,7 @@ export const interviewApi = {
 const VIDEO_COMPLETE_RETRY_MS = 3_000
 
 /** 録画の送信のどこで失敗したか。本番で録画が残らない原因を段階ごとに数えるために使う（SOCAIAGENT-843）。 */
-export type VideoUploadStage = 'legacy' | 'begin' | 'put' | 'complete'
+export type VideoUploadStage = 'legacy' | 'begin' | 'put' | 'complete' | 'complete_pending'
 
 export class VideoUploadError extends Error {
   constructor(readonly stage: VideoUploadStage, cause: unknown) {
@@ -373,7 +375,7 @@ async function atStage<T>(stage: VideoUploadStage, run: () => Promise<T>): Promi
   try {
     return await run()
   } catch (err) {
-    throw new VideoUploadError(stage, err)
+    throw err instanceof VideoUploadError ? err : new VideoUploadError(stage, err)
   }
 }
 

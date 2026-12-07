@@ -139,6 +139,16 @@ describe('録画の直接アップロード', () => {
       return (err as VideoUploadError).stage
     }
 
+    it('元の例外を cause に残し、メッセージは変えない', async () => {
+      FakeXHR.status = 403
+      global.fetch = jest.fn(async () =>
+        json(201, { video_id: 4, upload_url: 'https://upload.example.test/signed', content_type: 'video/webm' }),
+      ) as typeof fetch
+      const err = await interviewApi.uploadVideo(9, new Blob(['x'], { type: 'video/webm' })).then(() => null, (e: unknown) => e)
+      expect((err as Error).message).toBe('アップロードに失敗しました (HTTP 403)')
+      expect((err as Error).cause).toBeInstanceOf(Error)
+    })
+
     it('URL の発行に失敗したら begin', async () => {
       global.fetch = jest.fn(async () => json(500, { message: 'x' })) as typeof fetch
       expect(await stageOf(interviewApi.uploadVideo(9, new Blob(['x'], { type: 'video/webm' })))).toBe('begin')
@@ -159,6 +169,18 @@ describe('録画の直接アップロード', () => {
           : json(500, { message: 'x' }),
       ) as typeof fetch
       expect(await stageOf(interviewApi.uploadVideo(9, new Blob(['x'], { type: 'video/webm' })))).toBe('complete')
+    })
+
+    it('やり直しても 409（まだ届いていない）なら complete_pending', async () => {
+      jest.useFakeTimers()
+      global.fetch = jest.fn(async (url: RequestInfo | URL) =>
+        String(url).endsWith('/videos/uploads')
+          ? json(201, { video_id: 4, upload_url: 'https://upload.example.test/signed', content_type: 'video/webm' })
+          : json(409, { message: 'not yet' }),
+      ) as typeof fetch
+      const pending = stageOf(interviewApi.uploadVideo(9, new Blob(['x'], { type: 'video/webm' })))
+      await jest.advanceTimersByTimeAsync(3_000)
+      expect(await pending).toBe('complete_pending')
     })
 
     it('サーバー経由の送信に失敗したら legacy', async () => {

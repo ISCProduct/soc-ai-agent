@@ -1002,6 +1002,23 @@ describe('useInterviewSession の挙動', () => {
     unmount()
   })
 
+  it('段階の分からない失敗は unknown として送る (SOCAIAGENT-843)', async () => {
+    jest.spyOn(interviewApi, 'uploadVideo').mockRejectedValue(new Error('x'))
+    const media = fakeMedia()
+    ;(media.stopAndCollectVideoBlob as jest.Mock).mockResolvedValueOnce(bigVideo())
+    const { result, unmount } = renderSession(media)
+    await act(async () => { await result.current.handleJoin() })
+    await act(async () => { await result.current.handleStop() })
+    await flush()
+
+    expect(Sentry.captureException).toHaveBeenLastCalledWith(expect.any(Error), {
+      tags: { feature: 'interview_video_upload', video_upload_stage: 'unknown' },
+      extra: { size_mb: expect.any(Number) },
+    })
+
+    unmount()
+  })
+
   it('同じ面接の動画アップロード完了は反映される (SOCAIAGENT-801)', async () => {
     const upload = deferred<{ video_id: number; status: string }>()
     jest.spyOn(interviewApi, 'uploadVideo').mockReturnValue(upload.promise)
