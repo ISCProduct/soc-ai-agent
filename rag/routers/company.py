@@ -11,6 +11,7 @@ from models import (
     CompanyHintsRequest,
     CompanyHintsResponse,
 )
+from services.chunking import split_text
 from services.sanitize import _sanitize_company_name_for_query, _sanitize_job_title
 from vector_store import build_cache_key, upsert_by_doc_type
 
@@ -87,7 +88,9 @@ def upsert_company_context(request: CompanyContextRequest) -> CompanyContextResp
     import main as m
 
     safe_company = _sanitize_company_name_for_query(request.company_name)
-    docs = [request.content]
+    # トークン数で分割して chunk ごとに埋め込む（SOCAIAGENT-660）。以前は1件のまま埋め込み、
+    # 上限を超えた後半が切り詰められて検索に効かなかった
+    docs = split_text(request.content) or [request.content]
     # jobs / persona は設計上の source=job_fetch に正規化
     raw_type = (request.context_type or "general").strip().lower()
     source = "job_fetch" if raw_type in {"jobs", "persona", "general", "job_fetch"} else raw_type
@@ -121,8 +124,8 @@ def upsert_company_context(request: CompanyContextRequest) -> CompanyContextResp
         keys_updated += 1
 
     logger.info(
-        "company context upserted company=%s type=%s source=%s keys=%d chars=%d",
-        safe_company, request.context_type, source, keys_updated, len(request.content),
+        "company context upserted company=%s type=%s source=%s keys=%d chars=%d chunks=%d",
+        safe_company, request.context_type, source, keys_updated, len(request.content), len(docs),
     )
     return CompanyContextResponse(
         status="ok",

@@ -10,6 +10,7 @@ import contextlib
 from typing import Any, Dict, Iterator, List, Sequence
 
 import vector_store
+from services.chunking import split_text
 from student_profile_store import query_students, upsert_student
 
 from .dataset import Dataset
@@ -66,21 +67,26 @@ def _cache_key(company: str, role: str, company_original: str) -> str:
     return vector_store.build_cache_key("company_research", company, role, company_original=company_original or None)
 
 
-def _mark_stale(client: Any, cache_key: str, docs: List, embeddings: List[List[float]]) -> None:
-    """stale の文書だけ、取得時刻を期限切れにして同じ ID で上書きする。
+def _chunks_of(docs: List) -> List[tuple]:
+    """本番の書き込み口（services/cache.set_cached_context）と同じ分割を通し、(chunk, 元の文書) を並べる（SOCAIAGENT-660）。"""
+    return [(chunk, doc) for doc in docs for chunk in split_text(doc.text)]
+
+
+def _mark_stale(client: Any, cache_key: str, chunks: List[tuple], embeddings: List[List[float]]) -> None:
+    """stale の文書の chunk だけ、取得時刻を期限切れにして同じ ID で上書きする。
 
     set_cached_documents は取得時刻を常に「今」にするので、そのままでは鮮度の判定（_is_fresh）が
     壊れても結果が変わらない。期限切れの文書を混ぜ、それが返らないことを確かめる。
     """
     meta = vector_store.parse_cache_key(cache_key)
     collection = client.get_collection(vector_store._sanitize_collection_name(meta["collection"]))
-    ids = vector_store._doc_ids(cache_key, len(docs), meta["doc_type"])
-    for doc_id, doc, embedding in zip(ids, docs, embeddings):
+    ids = vector_store._doc_ids(cache_key, len(chunks), meta["doc_type"])
+    for doc_id, (chunk, doc), embedding in zip(ids, chunks, embeddings):
         if not doc.stale:
             continue
         collection.upsert(
             ids=[doc_id],
-            documents=[doc.text],
+            documents=[chunk],
             embeddings=[embedding],
             metadatas=[{
                 "company": meta["company"],
@@ -105,23 +111,29 @@ def evaluate_company_research(dataset: Dataset, embed: Embedder, client: Any, ks
       - stale_documents: 期限切れの文書が返った件数
       - over_limit_queries: 上限（5件）を超えて返ったクエリの数
     """
-    # キャッシュは本文しか返さないので本文で照合する。別企業に同じ本文があっても上書きしないよう、
+    # キャッシュは本文（chunk）しか返さないので本文で照合する。別企業に同じ本文があっても上書きしないよう、
     # 本文ごとに全候補を持ち、問い合わせた企業の文書を優先して当てる。
-    by_text: Dict[str, List] = {}
-    for doc in dataset.documents:
-        by_text.setdefault(doc.text, []).append(doc)
+    # 長い文書は分割して保存する（SOCAIAGENT-660）ので、chunk から元の文書へ戻して順位を付ける。
     groups: Dict[tuple, List] = {}
     for doc in dataset.documents:
         groups.setdefault((doc.company, doc.role, doc.company_original), []).append(doc)
+    chunked = {key: _chunks_of(docs) for key, docs in groups.items()}
+    by_text: Dict[str, List] = {}
+    for chunks in chunked.values():
+        for chunk, doc in chunks:
+            by_text.setdefault(chunk, []).append(doc)
+    chunk_counts: List[int] = []
     per_query: List[Dict[str, Any]] = []
     foreign = stale = over_limit = 0
     with use_chroma_client(client):
-        for (company, role, company_original), docs in groups.items():
+        for (company, role, company_original), chunks in chunked.items():
             cache_key = _cache_key(company, role, company_original)
-            embeddings = embed([doc.text for doc in docs])
-            vector_store.set_cached_documents(cache_key, [doc.text for doc in docs], embeddings, source="search_quality_eval")
-            if any(doc.stale for doc in docs):
-                _mark_stale(client, cache_key, docs, embeddings)
+            texts = [chunk for chunk, _ in chunks]
+            embeddings = embed(texts)
+            vector_store.set_cached_documents(cache_key, texts, embeddings, source="search_quality_eval")
+            chunk_counts.append(len(texts))
+            if any(doc.stale for _, doc in chunks):
+                _mark_stale(client, cache_key, chunks, embeddings)
         for query in dataset.queries:
             cache_key = _cache_key(query.company, query.role, query.company_original)
             texts = vector_store.get_cached_documents(cache_key, embed([query.query])[0], n_results=COMPANY_RESEARCH_N_RESULTS)
@@ -137,9 +149,13 @@ def evaluate_company_research(dataset: Dataset, embed: Embedder, client: Any, ks
                     continue
                 if doc.stale:
                     stale += 1
-                ranked.append(doc.id)
+                # 同じ文書の別の chunk が続けて当たっても、文書としては最初の順位だけを数える
+                if doc.id not in ranked:
+                    ranked.append(doc.id)
             per_query.append({"id": query.id, "ranked": ranked, **evaluate_query(ranked, query.relevant, ks)})
     summary = _summary(dataset, per_query)
+    # 保存した chunk の数（分割の設定で変わる。基準値との比較には使わない）
+    summary["chunks"] = sum(chunk_counts)
     summary["foreign_documents"] = foreign
     summary["stale_documents"] = stale
     summary["over_limit_queries"] = over_limit

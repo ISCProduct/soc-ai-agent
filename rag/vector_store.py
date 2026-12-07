@@ -465,12 +465,17 @@ def _query_with_where(
     n_results: int,
     fallback_where: Optional[Dict[str, Any]] = None,
 ) -> List[str]:
+    max_distance = max_cosine_distance()
+
     def _run(w: Dict[str, Any]) -> Any:
+        include = ["documents", "metadatas"]
+        if max_distance is not None:
+            include.append("distances")
         return collection.query(
             query_embeddings=[query_embedding],
             n_results=n_results,
             where=_with_ttl(w),
-            include=["documents", "metadatas"],
+            include=include,
         )
 
     try:
@@ -501,13 +506,50 @@ def _query_with_where(
 
     documents: List[str] = results.get("documents", [[]])[0] or []
     metadatas: List[Dict[str, Any]] = results.get("metadatas", [[]])[0] or []
+    distances: List[Optional[float]] = list((results.get("distances") or [[]])[0] or [])
+    distances += [None] * (len(documents) - len(distances))
+    space = collection_space(collection)
     fresh_docs: List[str] = []
-    for doc, md in zip(documents, metadatas):
+    too_far = 0
+    for doc, md, distance in zip(documents, metadatas, distances):
         if not doc:
             continue
-        if _doc_is_fresh(md or {}):
-            fresh_docs.append(doc)
+        if not _doc_is_fresh(md or {}):
+            continue
+        # 距離の閾値（SOCAIAGENT-660）。距離関数によらず cosine 距離に直して比べる。
+        # 距離が返らないときは、関連の薄い文書を返さないよう外す
+        if max_distance is not None and (
+            distance is None or to_cosine_distance(distance, space) > max_distance
+        ):
+            too_far += 1
+            continue
+        fresh_docs.append(doc)
+    if too_far:
+        logger.info(
+            "chromadb dropped documents beyond max distance dropped=%d kept=%d max_distance=%s",
+            too_far, len(fresh_docs), max_distance,
+        )
     return fresh_docs
+
+
+def max_cosine_distance() -> Optional[float]:
+    """企業コンテキストの検索で返す文書の cosine 距離（1 - 類似度）の上限。RAG_MAX_DISTANCE（SOCAIAGENT-660）。
+
+    未設定・空・数値でない値なら None（距離で絞らない。既定）。評価で数値を決めてから有効にする。
+    閾値を超える文書しかないときは何も返らず、呼び出し元はキャッシュミスとして扱う（従来の Web 検索へ）。
+    """
+    raw = os.getenv("RAG_MAX_DISTANCE", "").strip()
+    if not raw:
+        return None
+    try:
+        value = float(raw)
+    except ValueError:
+        logger.warning("RAG_MAX_DISTANCE is not a number; distance filter disabled")
+        return None
+    if value != value or value < 0:  # NaN・負の値は設定ミスとして扱う
+        logger.warning("RAG_MAX_DISTANCE must be a non-negative number; distance filter disabled")
+        return None
+    return value
 
 
 def _where_keys(where: Optional[Dict[str, Any]]) -> List[str]:
@@ -564,7 +606,8 @@ def set_cached_documents(
         }
         if context_type:
             metadata["context_type"] = context_type
-        metadatas = [dict(metadata) for _ in docs]
+        # chunk の番号と数（SOCAIAGENT-660）。書き込み口（services/chunking）で分割した順に並ぶ
+        metadatas = [dict(metadata, chunk_index=i, chunk_count=len(docs)) for i in range(len(docs))]
         # 書き込みと余りの掃除を同じロックの中で続けて行う。掃除の候補を読んでから消すまでの間に、
         # 別の更新が同じ ID へ新しいチャンクを書くと、その新しいチャンクまで消してしまうため（SOCAIAGENT-659）
         with _write_lock:
@@ -753,8 +796,11 @@ def replace_documents(
                     "fetched_at": fetched_at,
                     "fetched_at_ts": int(now.timestamp()),
                     "cache_key": meta["cache_key"],
+                    # chunk の番号と数（SOCAIAGENT-660。set_cached_documents と同じ）
+                    "chunk_index": i,
+                    "chunk_count": len(docs),
                 }
-                for _ in docs
+                for i in range(len(docs))
             ],
         )
         written = collection.get(ids=ids, include=[]).get("ids") or []

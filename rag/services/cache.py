@@ -11,6 +11,7 @@ import threading
 from collections import OrderedDict
 from typing import List, Optional, Tuple
 
+from services.chunking import split_documents
 from vector_store import get_cached_documents, set_cached_documents
 
 logger = logging.getLogger("main")
@@ -87,12 +88,18 @@ def set_cached_context(
         doc_type: Optional[str] = None,
         context_type: Optional[str] = None,
 ) -> None:
-    """ドキュメントと埋め込みをベクトルDBに永続保存する。"""
+    """ドキュメントと埋め込みをベクトルDBに永続保存する。
+
+    本文はトークン数で分割してから埋め込む（SOCAIAGENT-660）。長い本文の後半も検索に効くようにする。
+    """
     import main as m
 
     if not docs:
         return
     try:
+        docs = split_documents(docs)
+        if not docs:
+            return
         embeddings = m.embed_texts(docs)
         set_cached_documents(
             cache_key, docs, embeddings, source=source, doc_type=doc_type,

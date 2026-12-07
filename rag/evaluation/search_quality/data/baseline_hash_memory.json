@@ -21,20 +21,21 @@
   },
   "company_research": {
     "dataset": "company_research",
-    "documents": 21,
-    "queries": 12,
+    "documents": 29,
+    "queries": 13,
     "mean": {
-      "mrr": 0.9583,
-      "precision@1": 0.9167,
-      "recall@1": 0.9167,
-      "ndcg@1": 0.9167,
+      "mrr": 0.9615,
+      "precision@1": 0.9231,
+      "recall@1": 0.9231,
+      "ndcg@1": 0.9231,
       "precision@3": 0.3333,
       "recall@3": 1.0,
-      "ndcg@3": 0.9692,
+      "ndcg@3": 0.9716,
       "precision@5": 0.2,
       "recall@5": 1.0,
-      "ndcg@5": 0.9692
+      "ndcg@5": 0.9716
     },
+    "chunks": 36,
     "foreign_documents": 0,
     "stale_documents": 0,
     "over_limit_queries": 0

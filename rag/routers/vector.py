@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException
 
 from models import ESReviewUsage, VectorReembedRequest, VectorReembedResponse, VectorReembedResult, VectorStatusResponse
 from services import usage_meter
+from services.chunking import split_text
 from services.sanitize import _sanitize_company_name_for_query
 from vector_store import build_cache_key, delete_company_documents, get_index_status, replace_documents
 
@@ -155,9 +156,11 @@ def _vector_reembed(request: VectorReembedRequest) -> VectorReembedResponse:
                 if not text:
                     results.append(VectorReembedResult(doc_type=target, status="unchanged"))
                     continue
-                embeddings = m.embed_texts([text])
+                # ほかの書き込み口と同じく、トークン数で分割してから埋め込む（SOCAIAGENT-660）
+                docs = split_text(text) or [text]
+                embeddings = m.embed_texts(docs)
                 outcome = replace_documents(
-                    cache_keys[target], [text], embeddings, source="web_search", doc_type=target,
+                    cache_keys[target], docs, embeddings, source="web_search", doc_type=target,
                     purge_doc_types=_purge_doc_types(doc_type, target),
                 )
             except Exception as exc:

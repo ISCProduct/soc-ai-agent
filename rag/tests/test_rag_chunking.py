@@ -1,0 +1,256 @@
+"""SOCAIAGENT-660: 企業コンテキストの分割と、検索の距離の閾値。
+
+本番と同じ書き込み口（services/cache.set_cached_context・/company/context）と検索
+（vector_store.get_cached_documents）を、メモリ上の Chroma 互換クライアントと決定的なハッシュ埋め込みで通す。
+"""
+from __future__ import annotations
+
+from unittest.mock import patch
+
+import pytest
+
+import vector_store as vs
+from evaluation.search_quality.embedders import hash_embedder
+from evaluation.search_quality.memory_store import MemoryClient
+from evaluation.search_quality.runner import use_chroma_client
+from services import cache, chunking, settings
+from services.embed import _encoder_for
+
+EMBED = hash_embedder()
+KEY = vs.build_cache_key("company_research", "ハヤテ物流", "エンジニア", company_original="ハヤテ物流")
+
+FILLER = [
+    f"第{i}段落: 物流センターでは検品と保管と仕分けを一つの流れとして管理し、繁忙期の段取りを前日までに決める。"
+    for i in range(1, 13)
+]
+TAIL = "資格取得支援: 情報処理技術者試験の受験料と教材費を会社が全額負担し、合格したときは報奨金を支給する。"
+LONG_TEXT = "\n\n".join([*FILLER, TAIL])
+
+
+def _tokens(text: str) -> int:
+    return len(_encoder_for("text-embedding-3-small").encode(text, disallowed_special=()))
+
+
+@pytest.fixture
+def store():
+    client = MemoryClient()
+    with use_chroma_client(client), patch("main.embed_texts", side_effect=EMBED):
+        yield client
+
+
+# ── 分割 ──────────────────────────────────────────
+
+
+def test_split_long_text_into_chunks_within_limit_and_covering_everything(monkeypatch):
+    """トークン上限の2倍の本文は複数の chunk になり、元の本文のすべての部分がいずれかの chunk に入る。"""
+    total = _tokens(LONG_TEXT)
+    monkeypatch.setattr(settings, "MAX_EMBED_TOKENS", total // 2)
+    # chunk の設定が上限より大きくても、上限で頭打ちにする（切り詰めが起きない）
+    monkeypatch.setenv("RAG_CHUNK_TOKENS", str(total * 10))
+    monkeypatch.setenv("RAG_CHUNK_OVERLAP_TOKENS", "0")
+
+    chunks = chunking.split_text(LONG_TEXT)
+
+    assert len(chunks) >= 2
+    assert all(_tokens(chunk) <= total // 2 for chunk in chunks)
+    for part in [*FILLER, TAIL]:
+        assert any(part in chunk for chunk in chunks), part
+
+
+def test_split_prefers_sentence_boundaries(monkeypatch):
+    """段落・句点で切り、文の途中では切らない（1文が chunk より短いとき）。"""
+    monkeypatch.setenv("RAG_CHUNK_TOKENS", "120")
+    monkeypatch.setenv("RAG_CHUNK_OVERLAP_TOKENS", "0")
+    chunks = chunking.split_text(LONG_TEXT)
+    assert len(chunks) >= 2
+    assert all(chunk.endswith(("。", "）")) for chunk in chunks)
+
+
+def test_short_text_stays_one_chunk(monkeypatch):
+    monkeypatch.delenv("RAG_CHUNK_TOKENS", raising=False)
+    assert chunking.split_text(TAIL) == [TAIL]
+
+
+def test_chunking_disabled_by_zero(monkeypatch):
+    """RAG_CHUNK_TOKENS=0 は従来どおり1件のまま（切り戻し用）。"""
+    monkeypatch.setenv("RAG_CHUNK_TOKENS", "0")
+    assert chunking.split_text(LONG_TEXT) == [LONG_TEXT]
+
+
+def test_empty_text_has_no_chunks():
+    assert chunking.split_text("") == []
+    assert chunking.split_text("  \n ") == []
+    assert chunking.split_documents(["", TAIL]) == [TAIL]
+
+
+@pytest.mark.parametrize(
+    "size, overlap, want",
+    [
+        ("", "", (chunking.DEFAULT_CHUNK_TOKENS, chunking.DEFAULT_CHUNK_OVERLAP_TOKENS)),
+        ("abc", "x", (chunking.DEFAULT_CHUNK_TOKENS, chunking.DEFAULT_CHUNK_OVERLAP_TOKENS)),
+        ("300", "300", (300, 299)),  # 重なりは chunk より小さくする
+        ("300", "-5", (300, 0)),
+        ("-1", "10", (0, 0)),
+    ],
+)
+def test_chunk_settings(monkeypatch, size, overlap, want):
+    monkeypatch.setenv("RAG_CHUNK_TOKENS", size)
+    monkeypatch.setenv("RAG_CHUNK_OVERLAP_TOKENS", overlap)
+    assert chunking.chunk_settings() == want
+
+
+def test_default_chunk_fits_embedding_limit():
+    size, overlap = chunking.chunk_settings()
+    assert 0 < overlap < size <= settings.DEFAULT_MAX_EMBED_TOKENS
+
+
+# ── 書き込み口 ──────────────────────────────────────
+
+
+def test_set_cached_context_writes_chunks_with_index(store, monkeypatch):
+    monkeypatch.setenv("RAG_CHUNK_TOKENS", "120")
+    cache.set_cached_context(KEY, [LONG_TEXT], source="web_search", doc_type="company_research")
+
+    got = store.get_collection(vs.physical_collection_name(vs.COLLECTION_COMPANY_CONTEXT)).get()
+    metas = got["metadatas"]
+    assert len(metas) >= 2
+    assert sorted(m["chunk_index"] for m in metas) == list(range(len(metas)))
+    assert {m["chunk_count"] for m in metas} == {len(metas)}
+    assert any(TAIL in doc for doc in got["documents"])
+
+
+def test_tail_only_word_is_found(store, monkeypatch):
+    """本文の末尾にだけある語で検索すると、その chunk がいちばん上に来る。"""
+    monkeypatch.setenv("RAG_CHUNK_TOKENS", "120")
+    cache.set_cached_context(KEY, [LONG_TEXT], source="web_search", doc_type="company_research")
+
+    got = cache.get_cached_context(KEY, query="資格取得支援 受験料 報奨金")
+
+    assert got and TAIL in got[0]
+    assert got[0] != LONG_TEXT  # 全文ではなく chunk が返る
+
+
+def test_fewer_chunks_on_update_leaves_no_old_chunk(store, monkeypatch):
+    """3 chunk 以上 → 1 chunk への更新で、前回の余った chunk が残らない（SOCAIAGENT-659 と共通）。"""
+    monkeypatch.setenv("RAG_CHUNK_TOKENS", "120")
+    cache.set_cached_context(KEY, [LONG_TEXT], source="web_search", doc_type="company_research")
+    collection = store.get_collection(vs.physical_collection_name(vs.COLLECTION_COMPANY_CONTEXT))
+    assert collection.count() >= 3
+
+    cache.set_cached_context(KEY, [TAIL], source="web_search", doc_type="company_research")
+
+    got = collection.get()
+    assert got["documents"] == [TAIL]
+    assert got["metadatas"][0]["chunk_count"] == 1
+
+
+def test_company_context_endpoint_splits_before_embedding(client, monkeypatch):
+    """/company/context も分割してから埋め込む（全文を1件で埋め込まない）。"""
+    monkeypatch.setenv("RAG_CHUNK_TOKENS", "120")
+    memory = MemoryClient()
+    with use_chroma_client(memory), patch("main.embed_texts", side_effect=EMBED) as embed:
+        res = client.post(
+            "/company/context",
+            json={"company_name": "ハヤテ物流", "content": LONG_TEXT, "context_type": "general"},
+        )
+    assert res.status_code == 200
+    embedded = embed.call_args.args[0]
+    assert len(embedded) >= 2 and LONG_TEXT not in embedded
+    for name in (vs.COLLECTION_COMPANY_CONTEXT, vs.COLLECTION_ES_REVIEW, vs.COLLECTION_INTERVIEW_HINTS):
+        assert memory.get_collection(vs.physical_collection_name(name)).count() == len(embedded)
+
+
+# ── 距離の閾値 ──────────────────────────────────────
+
+
+def _seed(store, role="エンジニア"):
+    key = vs.build_cache_key("company_research", "ハヤテ物流", role, company_original="ハヤテ物流")
+    docs = [TAIL, "福利厚生: 社員寮と住宅手当があり、育児休業の取得実績もある。"]
+    vs.set_cached_documents(key, docs, EMBED(docs), source="test", doc_type="company_research")
+
+
+def _query(role="エンジニア", text="資格取得支援 受験料 報奨金"):
+    key = vs.build_cache_key("company_research", "ハヤテ物流", role, company_original="ハヤテ物流")
+    return vs.get_cached_documents(key, EMBED([text])[0], n_results=5)
+
+
+def _distances(store, text):
+    collection = store.get_collection(vs.physical_collection_name(vs.COLLECTION_COMPANY_CONTEXT))
+    res = collection.query(query_embeddings=EMBED([text]), n_results=5, include=["documents", "distances"])
+    return dict(zip(res["documents"][0], res["distances"][0]))
+
+
+def test_no_threshold_by_default(store, monkeypatch):
+    """RAG_MAX_DISTANCE が未設定なら従来どおり距離で絞らない。"""
+    monkeypatch.delenv("RAG_MAX_DISTANCE", raising=False)
+    _seed(store)
+    assert len(_query()) == 2
+
+
+def test_documents_beyond_threshold_are_not_returned(store, monkeypatch):
+    _seed(store)
+    dist = _distances(store, "資格取得支援 受験料 報奨金")
+    near, far = sorted(dist.values())
+    monkeypatch.setenv("RAG_MAX_DISTANCE", str((near + far) / 2))
+
+    assert _query() == [TAIL]
+
+
+def test_nothing_within_threshold_is_cache_miss(store, monkeypatch):
+    """閾値を通る文書が無ければ何も返さない（呼び出し元はキャッシュミスとして Web 検索へ）。"""
+    _seed(store)
+    monkeypatch.setenv("RAG_MAX_DISTANCE", "0.0001")
+    assert _query(text="まったく関係のない質問 天気 料理") == []
+
+
+def test_threshold_applies_to_company_fallback(store, monkeypatch):
+    """職種が違うときの企業単位のフォールバックでも、閾値を超える文書は返さない。"""
+    _seed(store, role="エンジニア")
+    dist = _distances(store, "資格取得支援 受験料 報奨金")
+    near, far = sorted(dist.values())
+    monkeypatch.setenv("RAG_MAX_DISTANCE", str((near + far) / 2))
+
+    assert _query(role="営業") == [TAIL]
+
+
+def test_threshold_is_cosine_distance_on_l2_collection(monkeypatch):
+    """l2 のコレクション（距離は 2 × cosine 距離）でも、閾値は cosine 距離として比べる。"""
+    client = MemoryClient()
+    name = vs.physical_collection_name(vs.COLLECTION_COMPANY_CONTEXT)
+    client.get_or_create_collection(name)  # 距離関数の指定なし = l2
+    with use_chroma_client(client):
+        _seed(client)
+        l2 = _distances(client, "資格取得支援 受験料 報奨金")
+        assert client.get_collection(name).metadata is None
+        # l2 のコレクションはユークリッド距離の2乗を返す。長さ1の埋め込みなら cosine 距離はその半分
+        near_cos = min(l2.values()) / 2
+        monkeypatch.setenv("RAG_MAX_DISTANCE", str(near_cos * 1.01))
+        assert _query() == [TAIL]
+        monkeypatch.setenv("RAG_MAX_DISTANCE", str(near_cos * 0.99))
+        assert _query() == []
+
+
+def test_missing_distances_are_dropped_when_threshold_is_set(monkeypatch):
+    """閾値があるのに距離が返らない文書は、関連の薄い文書を返さないよう外す。"""
+    monkeypatch.setenv("RAG_MAX_DISTANCE", "0.5")
+    fresh = {"fetched_at_ts": vs._now_ts(), "fetched_at": "2999-01-01T00:00:00+00:00"}
+
+    class NoDistances:
+        metadata = {"hnsw:space": "cosine"}
+
+        def query(self, **kwargs):
+            assert "distances" in kwargs["include"]
+            return {"documents": [["a"]], "metadatas": [[fresh]]}
+
+    assert vs._query_with_where(NoDistances(), [0.0], where={}, n_results=5) == []
+
+
+@pytest.mark.parametrize("raw", ["", "abc", "-0.1", "nan"])
+def test_invalid_threshold_disables_filter(monkeypatch, raw):
+    monkeypatch.setenv("RAG_MAX_DISTANCE", raw)
+    assert vs.max_cosine_distance() is None
+
+
+def test_threshold_value(monkeypatch):
+    monkeypatch.setenv("RAG_MAX_DISTANCE", " 0.42 ")
+    assert vs.max_cosine_distance() == pytest.approx(0.42)
