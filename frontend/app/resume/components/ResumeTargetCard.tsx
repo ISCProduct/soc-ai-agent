@@ -98,6 +98,8 @@ export function ResumeTargetCard({
             value={companyQuery}
             onChange={(e) => onCompanyQueryChange(e.target.value)}
             onKeyDown={(e) => {
+              // 日本語入力の変換確定の Enter は検索にしない（Safari は isComposing が false で keyCode 229 になる）
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return
               if (e.key === 'Enter') {
                 e.preventDefault()
                 // Enter で今すぐ探すときは、入力待ちの自動検索を止めて二重に走らせない

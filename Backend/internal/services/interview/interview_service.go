@@ -5,6 +5,7 @@ import (
 	"Backend/internal/aifailover"
 	"Backend/internal/models"
 	"Backend/internal/openai"
+	"Backend/internal/safego"
 	"Backend/internal/services/costs"
 	"Backend/internal/services/email"
 	"Backend/internal/services/flywheel"
@@ -36,6 +37,7 @@ type InterviewService struct {
 	speech               *aifailover.Speech
 	budgetGuard          interviewBudgetGuard
 	realtimeUsageService *costs.RealtimeUsageService
+	capacityGate         *CapacityGate
 	crossFeature         *flywheel.CrossFeatureIntegrationService
 	matchingRunner       MatchingRunner
 	aiBudget             costs.AIBudgetStatusProvider
@@ -130,6 +132,9 @@ func NewInterviewService(
 	}
 }
 
+// SetCapacityGate は面接の全体同時数の制限を注入する（オプション。nil なら制限なし）。
+func (s *InterviewService) SetCapacityGate(g *CapacityGate) { s.capacityGate = g }
+
 // SetCompanyQuestionRepo 企業別質問リポジトリを注入する（オプション）
 func (s *InterviewService) SetCompanyQuestionRepo(r repository.InterviewCompanyQuestionRepository) {
 	s.companyQuestionRepo = r
@@ -180,6 +185,23 @@ func (s *InterviewService) SetAIBudget(p costs.AIBudgetStatusProvider) {
 func (s *InterviewService) rematchContext(userID, organizationID uint) context.Context {
 	ctx := usagectx.WithActor(context.Background(), userID, organizationID)
 	return costs.WithUserAIBudgetCheck(ctx, s.aiBudget, userID)
+}
+
+// requestRematch は再マッチングを永続キューへ投入する。キュー未設定・投入失敗時は従来どおり
+// その場の goroutine で実行する（SOCAIAGENT-824。メール・レポートと同じフォールバック方針）。
+func (s *InterviewService) requestRematch(userID, orgID uint, sessionID string) {
+	if s.jobs != nil {
+		err := s.jobs.EnqueueMatchingRecalc(userID, orgID, sessionID)
+		if err == nil {
+			return
+		}
+		log.Printf("[Interview] enqueue rematch failed, fallback goroutine: %v", err)
+	}
+	safego.Go(func() {
+		if err := s.matchingRunner.CalculateMatching(s.rematchContext(userID, orgID), userID, sessionID); err != nil {
+			log.Printf("[CrossFeature] rematch after interview failed user=%d session=%s: %v\n", userID, sessionID, err)
+		}
+	})
 }
 
 // SetJobEnqueuer は面接レポート等の永続キュー投入先を設定する（#617）。
@@ -323,6 +345,10 @@ type TurnResult struct {
 	CustomQuestionsEnabled bool
 	// AIFallback はローカルへ縮退した工程（stt / llm / tts）。OpenAI だけで済んだら空（#1833）。
 	AIFallback []string
+	// STTFailed は音声経路で「（聞き取れませんでした）」扱いにしたこと（#1831）。
+	// STT エラーだけでなく、書き起こしが空（無音・咳など）のときも true。
+	// FE は連続回数を見て文字回答欄へ切り替える。テキスト回答経路では false。
+	STTFailed bool
 	// UtteranceSaveFailed はターンの発話を書き起こしへ保存できなかったことを示す（#1969）。
 	// 面接は止めず、画面に「記録できていない」ことを出すために返す（#1476 と同じ扱い）。
 	UtteranceSaveFailed bool
@@ -330,6 +356,10 @@ type TurnResult struct {
 	// FE はこれを受けて既存の終了経路（/finish）で面接を終え、途中までのレポートを作る。
 	LimitReached bool
 	LimitReason  string
+	// AIReading は応答文の読み（カタカナ）。3D 口パク用。古いフロントは無視する（SOCAIAGENT-749）。
+	AIReading []ReadingPhrase
+	// AIMouthCues は VOICEVOX 経路のときだけ埋める正確な口の形の時刻表。無ければ省略（nil）。
+	AIMouthCues []MouthCue
 }
 
 func (s *InterviewService) estimateCost(start, end *time.Time) float64 {

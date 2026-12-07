@@ -273,7 +273,7 @@ func TestCompanyRelationController_WebSearchCompanies_NoCandidates(t *testing.T)
 
 func TestCompanyRelationController_GetInterviewHints_Success(t *testing.T) {
 	repo := &mocks.CompanyRelationQueryRepositoryMock{}
-	repo.On("GetCompaniesFiltered", 1, 0, "", "テスト株式会社", "").Return([]models.Company{
+	repo.On("GetCompaniesFiltered", 20, 0, "", "テスト株式会社", "").Return([]models.Company{
 		{ID: 1, Name: "テスト株式会社", Description: "会社概要", WebsiteURL: "https://example.com"},
 	}, int64(1), nil)
 
@@ -325,7 +325,7 @@ func TestCompanyRelationController_GetInterviewHints_ChecksBudgetBeforeRAG(t *te
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := &mocks.CompanyRelationQueryRepositoryMock{}
-			repo.On("GetCompaniesFiltered", 1, 0, "", "テスト株式会社", "").Return(nil, int64(0), nil).Maybe()
+			repo.On("GetCompaniesFiltered", 20, 0, "", "テスト株式会社", "").Return(nil, int64(0), nil).Maybe()
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				t.Error("予算判定に失敗した場合はRAGを呼び出さない")
 				w.WriteHeader(http.StatusInternalServerError)
