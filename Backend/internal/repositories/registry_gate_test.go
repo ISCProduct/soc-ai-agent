@@ -22,10 +22,30 @@ func gateCond(alias string) string { return alias + ".registry_status = 'verifie
 // gateBound は、companies に値を ? で渡す形の条件（registryGateWhere）。
 const gateBound = "companies.registry_status = ?"
 
-// hasPositiveCondition は、q に cond が「AND cond」か「(cond」の形で入っているか。
-// 部分一致だけだと、NOT EXISTS・OR・Not() のような逆向きの誤実装でも通るので、直前の語まで確かめる（#2859 のレビュー）。
+var (
+	// 条件の直前（開き括弧と空白を除いたあと）が AND か WHERE で終わっていること
+	positivePrefix = regexp.MustCompile(`(?:^|\s)(?:AND|WHERE)$`)
+	// 条件の直後（閉じ括弧と空白を除いたあと）が OR で始まっていないこと
+	orSuffix = regexp.MustCompile(`^OR\b`)
+)
+
+// hasPositiveCondition は、q に cond が「AND / WHERE ＋（括弧）＋ cond」の形で入り、後ろに OR が続かないか。
+// 部分一致だけだと、NOT EXISTS・NOT (...)・OR・後ろに OR を足して範囲を広げる、のような誤実装でも通るので、
+// 条件の前後の語まで確かめる（#2859 のレビュー）。
 func hasPositiveCondition(q, cond string) bool {
-	return regexp.MustCompile(`(?:\bAND |\()` + regexp.QuoteMeta(cond)).MatchString(q)
+	for off := 0; ; {
+		i := strings.Index(q[off:], cond)
+		if i < 0 {
+			return false
+		}
+		i += off
+		before := strings.TrimRight(q[:i], " \t\n(")
+		after := strings.TrimLeft(q[i+len(cond):], " \t\n)")
+		if positivePrefix.MatchString(before) && !orSuffix.MatchString(after) {
+			return true
+		}
+		off = i + 1
+	}
 }
 
 // 登記照合による企業の表示ゲート（SOCAIAGENT-617）。
@@ -73,7 +93,7 @@ func TestRegistryGate_StudentFacingQueries(t *testing.T) {
 			_, _ = repositories.NewCompanyPublicRepository(db).FindByName("テスト社")
 		}},
 		{name: "企業名の候補", queries: 1, want: []string{gateCond("companies")}, call: func(db *gorm.DB) {
-			_, _ = repositories.NewCompanyPublicRepository(db).FindAllActiveNames("テ")
+			_, _ = repositories.NewCompanyPublicRepository(db).FindAllActiveNames("テ", 20)
 		}},
 		{name: "面接・履歴書の企業情報（複数ID）", queries: 1, want: []string{gateCond("companies")}, call: func(db *gorm.DB) {
 			_, _ = repositories.NewCompanyPublicRepository(db).FindByIDs([]uint{1, 2})
@@ -127,9 +147,15 @@ func TestHasPositiveCondition(t *testing.T) {
 	}{
 		{name: "AND で入る", q: "SELECT * FROM x WHERE a = ? AND " + cond, want: true},
 		{name: "括弧で包まれて入る", q: "SELECT * FROM x WHERE a = ? AND (" + cond + ")", want: true},
+		{name: "WHERE の直後に入る", q: "SELECT * FROM x WHERE " + cond + " ORDER BY id", want: true},
+		{name: "改行のあとに入る", q: "SELECT * FROM x WHERE a = ?\n\t  AND " + cond + "\n)", want: true},
+		{name: "後ろに AND が続く", q: "SELECT * FROM x WHERE a = ? AND (" + cond + ") AND b = ?", want: true},
 		{name: "NOT EXISTS", q: "SELECT * FROM x WHERE a = ? AND NOT " + cond, want: false},
 		{name: "括弧の中の NOT EXISTS", q: "SELECT * FROM x WHERE a = ? AND (NOT " + cond + ")", want: false},
+		{name: "NOT で括弧ごと否定（gorm の Not）", q: "SELECT * FROM x WHERE a = ? AND NOT (" + cond + ")", want: false},
 		{name: "OR で入る", q: "SELECT * FROM x WHERE a = ? OR " + cond, want: false},
+		{name: "後ろに OR を足して範囲を広げる", q: "SELECT * FROM x WHERE a = ? AND " + cond + " OR b = ?", want: false},
+		{name: "括弧を閉じたあとに OR", q: "SELECT * FROM x WHERE a = ? AND (" + cond + ") OR b = ?", want: false},
 		{name: "相関する列の取り違え", q: "SELECT * FROM x WHERE a = ? AND " + gateExists("company_job_positions.id"), want: false},
 	}
 	for _, tt := range tests {
