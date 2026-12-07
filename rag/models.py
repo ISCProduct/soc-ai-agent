@@ -16,6 +16,8 @@ COMPANY_CONTEXT_MAX_LENGTH = 20000
 QUESTION_TYPE_MAX_LENGTH = 100
 # 職種名。FE の選択肢は最長でも数十字で、これを超える値は入力ミスか攻撃(#1591)
 POSITION_MAX_LENGTH = 100
+# context_type の上限。Backend が送るのは jobs / persona だけで、最長でも十数字（SOCAIAGENT-773）
+CONTEXT_TYPE_MAX_LENGTH = 32
 # 企業名。プロンプト・キャッシュキー・ログに入るので上限を置く（SOCAIAGENT-701）
 COMPANY_NAME_MAX_LENGTH = 200
 # 技術スタック（ESリライト経路の任意入力）の上限（SOCAIAGENT-701）
@@ -35,6 +37,17 @@ def _normalize_company_context(value: str, field_name: str) -> str:
     return normalized
 
 
+def _require_text(value: str, field_name: str) -> str:
+    """前後の空白を除き、空なら ValueError（FastAPI が 422 にする）。
+
+    min_length=1 は空白も1字に数えるので、空白だけの本文がここで抜ける（SOCAIAGENT-773）。
+    """
+    stripped = value.strip()
+    if not stripped:
+        raise ValueError(f"{field_name} must not be blank")
+    return stripped
+
+
 class ReviewRequest(BaseModel):
     resume_text: str = Field(min_length=1, max_length=10000)
     company_name: str = Field(min_length=1, max_length=COMPANY_NAME_MAX_LENGTH)
@@ -48,6 +61,11 @@ class ReviewRequest(BaseModel):
     @classmethod
     def normalize_job_title(cls, v: str) -> str:
         return v.strip()
+
+    @field_validator("resume_text")
+    @classmethod
+    def require_resume_text(cls, v: str) -> str:
+        return _require_text(v, "resume_text")
 
     @field_validator("company_context")
     @classmethod
@@ -72,6 +90,12 @@ class CompanyHintsRequest(BaseModel):
     # 職種はプロンプトとキャッシュキーの両方に入るので上限を置く(#1591)
     position: str = Field(default="", max_length=POSITION_MAX_LENGTH)
     company_context: str = Field(default="")
+
+    @field_validator("position")
+    @classmethod
+    def normalize_position(cls, v: str) -> str:
+        # 空白だけの職種は空欄と同じ扱いにする（SOCAIAGENT-773）。ルーターは falsy なら「一般職」にする
+        return v.strip()
 
     @field_validator("company_context")
     @classmethod
@@ -113,6 +137,11 @@ class ESReviewRequest(BaseModel):
     char_limit_mode: Literal["within", "around"] = "within"
     # ESリライトは評価根拠を表示しないため、不要な生成を省く（Backend内部から指定）。
     include_feedback_items: bool = True
+
+    @field_validator("es_text")
+    @classmethod
+    def require_es_text(cls, v: str) -> str:
+        return _require_text(v, "es_text")
 
     @field_validator("company_context")
     @classmethod
@@ -200,7 +229,7 @@ class ESReviewResponse(BaseModel):
 
 class CompanyContextRequest(BaseModel):
     company_name: str = Field(min_length=1, max_length=COMPANY_NAME_MAX_LENGTH)
-    context_type: Literal["jobs", "persona", "general"] = "general"
+    context_type: str = Field(default="general", max_length=CONTEXT_TYPE_MAX_LENGTH)  # "jobs", "persona", "general"
     # Backend が企業横断キャッシュへ保存する本文も他の企業コンテキストと同じ上限で拒否する。
     content: str = Field(min_length=1, max_length=COMPANY_CONTEXT_MAX_LENGTH)
 

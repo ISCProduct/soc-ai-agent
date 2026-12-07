@@ -88,9 +88,11 @@ def upsert_company_context(request: CompanyContextRequest) -> CompanyContextResp
 
     safe_company = _sanitize_company_name_for_query(request.company_name)
     docs = [request.content]
-    # jobs / persona は設計上の source=job_fetch に正規化
+    # jobs / persona / general と未知の値はすべて設計上の source=job_fetch に正規化する。
+    # 生の値を source メタデータへ入れない（長さ・内容が不定になる。SOCAIAGENT-773）。
+    # 文書の種類（context_type）は jobs と persona が同じキーで後勝ちにならないよう残す。
     raw_type = (request.context_type or "general").strip().lower()
-    source = "job_fetch" if raw_type in {"jobs", "persona", "general", "job_fetch"} else raw_type
+    source = "job_fetch"
 
     try:
         embeddings = m.embed_texts(docs)
