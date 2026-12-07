@@ -295,6 +295,11 @@ jobs:
       - name: develop 最新との版番号再検査
         run: ./automation/test/migration-vs-develop-test.sh
 
+      # ローカル RAG スモークが /vector/status を内部認証つきで呼ぶこと。
+      # トークン無しのままだと、RAG が正常でも確認コマンドが失敗する（SOCAIAGENT-770）。
+      - name: RAG スモークの内部認証テスト
+        run: ./automation/test/rag-internal-curl-test.sh
+
       # automation/test のスクリプトがワークフローから呼ばれていること。
       # 手で並べているため、足して登録を忘れると CI で一度も走らない。
       - name: 検査スクリプトの登録漏れ検査

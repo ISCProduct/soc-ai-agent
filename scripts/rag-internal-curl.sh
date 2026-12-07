@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# rag-review（RAG）の内部認証つきエンドポイントを GET する（SOCAIAGENT-770）。
+#   使い方: scripts/rag-internal-curl.sh /vector/status
+# トークンは rag-review コンテナの RAG_INTERNAL_TOKEN を読む。RAG が実際に照合する値と
+# 必ず一致する（ホストの .env は compose.yml と docker-compose.yml で出どころが違う）。
+# トークンは出力・引数に出さない（curl には -H @- で標準入力から渡す）。
+#   終了コード: 0=成功 / 3=トークンを読めない（呼び出し側はスキップしてよい） / 1=失敗
+set -uo pipefail
+
+path="${1:?path を渡してください（例: /vector/status）}"
+url="http://127.0.0.1:${RAG_REVIEW_PORT:-9000}${path}"
+
+token="$(docker compose exec -T rag-review printenv RAG_INTERNAL_TOKEN 2>/dev/null | tr -d '\r\n')"
+if [[ -z "${token}" ]]; then
+  echo "WARN: rag-review の RAG_INTERNAL_TOKEN を読めませんでした（コンテナ未起動、または未設定）。${path} は確認しません。" >&2
+  echo "      RAG は未設定だと /health 以外すべて 503 になります。Backend/.env に RAG_INTERNAL_TOKEN を設定してください。" >&2
+  exit 3
+fi
+
+body="$(mktemp)"
+trap 'rm -f "${body}"' EXIT
+code="$(curl -s -m 10 -o "${body}" -w '%{http_code}' -H @- "${url}" <<<"X-Internal-Token: ${token}")"
+
+case "${code}" in
+  200) cat "${body}" ;;
+  401) echo "ERROR: ${path} が 401 を返しました。Backend/.env の RAG_INTERNAL_TOKEN と rag-review の値が一致していません（rag-review を作り直してください: make rag-rebuild）。" >&2; exit 1 ;;
+  503) echo "ERROR: ${path} が 503 を返しました。RAG 側で RAG_INTERNAL_TOKEN が未設定か、${path} の処理に失敗しています（docker compose logs --tail 50 rag-review）。" >&2; exit 1 ;;
+  000) echo "ERROR: ${path} に接続できません（${url}）。" >&2; exit 1 ;;
+  *)   echo "ERROR: ${path} が HTTP ${code} を返しました。" >&2; exit 1 ;;
+esac

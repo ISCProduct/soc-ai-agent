@@ -339,10 +339,11 @@ make rag-smoke
 curl -s http://localhost:8000/api/v2/heartbeat
 curl -s http://localhost:9000/health
 # → {"status":"ok","vector_store":{"ok":true,"detail":"chromadb http://chroma:8000"}}
-curl -s http://localhost:9000/vector/status
+scripts/rag-internal-curl.sh /vector/status   # 内部認証(X-Internal-Token)が要るので、素の curl ではなくこちら
 ```
 
 `/health` に `vector_store` が無い・`/vector/status` が 404 のときは **旧 RAG イメージ**です。
+`/vector/status` が 401 のときは、`Backend/.env` の `RAG_INTERNAL_TOKEN` と rag-review の値が一致していません。
 
 ```sh
 make rag-rebuild
