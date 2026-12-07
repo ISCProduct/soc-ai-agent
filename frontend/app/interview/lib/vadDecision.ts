@@ -118,11 +118,6 @@ export type VadInput = {
   now: number
   /** 録音を開始してよいか（AI発話中・送信中は false）。 */
   canStart: boolean
-  /**
-   * ボタン録音など、外部で録音が始まっているとき true。
-   * VAD 自身が start していなくても pause 検出できるようにする（SOCAIAGENT-749）。
-   */
-  externalRecording?: boolean
 }
 
 /**
@@ -132,30 +127,6 @@ export type VadInput = {
  */
 export function stepVad(state: VadState, input: VadInput): { state: VadState; action: VadAction } {
   const { rms, now, canStart } = input
-
-  // ボタン録音の終了: 明示的に false のときだけ状態を戻す（未指定の既存呼び出しは触らない）。
-  if (input.externalRecording === false) {
-    const noiseFloor = updateNoiseFloor(state.noiseFloor, rms)
-    return {
-      state: {
-        ...initialVadStateKeepingNoise(noiseFloor),
-        observed: Math.max(state.observed, WARMUP_FRAMES),
-      },
-      action: 'none',
-    }
-  }
-
-  // ボタン録音中は VAD の recording に同期し、pause だけ使う（自動 start/stop はしない）。
-  if (input.externalRecording === true && !state.recording) {
-    state = {
-      ...state,
-      recording: true,
-      speechConfirmed: true,
-      startedAt: now,
-      silenceSince: null,
-      pauseSignaled: false,
-    }
-  }
 
   if (!state.recording) {
     // 録音していない間だけ暗騒音を更新する。
@@ -189,15 +160,6 @@ export function stepVad(state: VadState, input: VadInput): { state: VadState; ac
       state: { ...state, speechConfirmed: true, silenceSince: null, pauseSignaled: false },
       action: 'none',
     }
-  }
-
-  // ボタン録音中は stop/discard を出さない（送信はユーザー操作）。pause だけ出す。
-  if (input.externalRecording === true) {
-    const silenceSince = state.silenceSince ?? now
-    if (!state.pauseSignaled && now - silenceSince >= PAUSE_MS) {
-      return { state: { ...state, silenceSince, pauseSignaled: true }, action: 'pause' }
-    }
-    return { state: { ...state, silenceSince }, action: 'none' }
   }
 
   // 発話が確定しないまま確認時間を過ぎたら破棄する。

@@ -174,11 +174,6 @@ docs/avatar/live2d-interviewers/cubism-wip/
 !frontend/public/live2d/shaders/
 !frontend/public/live2d/shaders/*
 
-# 3D面接官モデル（.glb）は公開リポジトリに入れない。ビルド時に S3 から展開する
-# （automation/ops/fetch-avatar3d-assets.sh / SOCAIAGENT-749）。
-frontend/public/avatar3d/**
-!frontend/public/avatar3d/README.md
-
 # ローカル用の大きな候補リストと、l1enrich の結果キャッシュ（コミットしない）
 Backend/config/l1_it_candidates.csv
 Backend/l1_enrich_cache.jsonl

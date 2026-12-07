@@ -61,7 +61,7 @@ jobs:
             echo "$CHANGED"
             # 資産取得スクリプトを直したときも frontend を作り直す。ここに入れないと
             # スクリプトだけ変えた push ではビルドが省かれ、修正が反映されない。
-            echo "frontend=$(echo "$CHANGED" | grep -qE '^frontend/|^automation/ops/fetch-live2d-assets\.sh$|^automation/ops/fetch-avatar3d-assets\.sh$' && echo true || echo false)" >> "$GITHUB_OUTPUT"
+            echo "frontend=$(echo "$CHANGED" | grep -qE '^frontend/|^automation/ops/fetch-live2d-assets\.sh$' && echo true || echo false)" >> "$GITHUB_OUTPUT"
             echo "backend=$(echo "$CHANGED" | grep -q '^Backend/' && echo true || echo false)" >> "$GITHUB_OUTPUT"
             echo "rag=$(echo "$CHANGED" | grep -q '^rag/' && echo true || echo false)" >> "$GITHUB_OUTPUT"
           fi
@@ -128,11 +128,6 @@ jobs:
             # バックグラウンドのビルドより前に、同期的に終わらせる。
             # 詳細は docs/wiki/live2d-assets.md。
             ./automation/ops/fetch-live2d-assets.sh
-            # 3D面接官 .glb は取得する。表示の既定 three は staging だけ。
-            # 本番切替は staging で口パクを見てから別差分で行う（SOCAIAGENT-749）。
-            ./automation/ops/fetch-avatar3d-assets.sh
-            # 空でないことだけでなく、骨・表情が仕様どおりかをここで落とす（壊れた .glb を配らない）。
-            (cd frontend && npm run check:avatar3d -- public/avatar3d/interviewers)
             (cd frontend && docker buildx build --platform linux/amd64 --provenance=false \
               --build-arg NODE_ENV=production \
               --build-arg NEXT_PUBLIC_BACKEND_URL=https://${{ vars.PROD_API_DOMAIN || 'api.shukatsu-ai.jp' }} \

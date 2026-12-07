@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -220,7 +219,7 @@ func TestSpeech_一時的な障害ならローカルへ縮退する(t *testing.T
 	if err != nil || !out.Local || reply != "ローカルの応答" {
 		t.Fatalf("LLM: reply=%q fallback=%v err=%v（<think> は落とす）", reply, out.Local, err)
 	}
-	audio, _, out, err := s.Speak(ctx, "次の質問です", "alloy")
+	audio, out, err := s.Speak(ctx, "次の質問です", "alloy")
 	if err != nil || !out.Local || !IsWAV(audio) {
 		t.Fatalf("TTS: fallback=%v err=%v wav=%v", out.Local, err, IsWAV(audio))
 	}
@@ -289,53 +288,12 @@ func TestSpeech_OpenAIが成功ならローカルを呼ばない(t *testing.T) {
 	}
 }
 
-func TestLocalTTS_同時発話でも口形は呼び出しごとに分かれる(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/audio_query":
-			vowel := "a"
-			if r.URL.Query().Get("text") == "い" {
-				vowel = "i"
-			}
-			_, _ = fmt.Fprintf(w, `{"accent_phrases":[{"moras":[{"vowel":"%s","vowel_length":0.2}]}]}`, vowel)
-		case "/synthesis":
-			_, _ = w.Write(testWAV)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer server.Close()
-	tts := &LocalTTS{URL: server.URL, Speaker: "1"}
-	texts := []string{"あ", "い"}
-	want := []string{"a", "i"}
-	var wg sync.WaitGroup
-	got := make([]string, len(texts))
-	errs := make([]error, len(texts))
-	for i, text := range texts {
-		wg.Add(1)
-		go func(i int, text string) {
-			defer wg.Done()
-			_, cues, err := tts.Speak(context.Background(), text)
-			errs[i] = err
-			if len(cues) > 0 {
-				got[i] = cues[0].Shape
-			}
-		}(i, text)
-	}
-	wg.Wait()
-	for i := range texts {
-		if errs[i] != nil || got[i] != want[i] {
-			t.Fatalf("text=%s shape=%q err=%v want=%s", texts[i], got[i], errs[i], want[i])
-		}
-	}
-}
-
 func TestLocalTTS_WAVでなければエラー(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{}`))
 	}))
 	defer server.Close()
-	if _, _, err := (&LocalTTS{URL: server.URL, Speaker: "1"}).Speak(context.Background(), "こんにちは"); err == nil {
+	if _, err := (&LocalTTS{URL: server.URL, Speaker: "1"}).Speak(context.Background(), "こんにちは"); err == nil {
 		t.Fatal("WAV でない応答をエラーにしない")
 	}
 }
@@ -387,9 +345,9 @@ func TestSpeech_Breakerで飛ばしたらPrimaryTriedはfalse(t *testing.T) {
 	local, _ := newLocalServer(t)
 	primary := &fakePrimary{err: &openai.StatusError{Format: "error %d: %s", StatusCode: 503}}
 	s := newTestSpeech(primary, local.URL)
-	_, _, first, _ := s.Speak(context.Background(), "a", "alloy")
-	_, _, _, _ = s.Speak(context.Background(), "a", "alloy")
-	_, _, skipped, _ := s.Speak(context.Background(), "a", "alloy")
+	_, first, _ := s.Speak(context.Background(), "a", "alloy")
+	_, _, _ = s.Speak(context.Background(), "a", "alloy")
+	_, skipped, _ := s.Speak(context.Background(), "a", "alloy")
 	if !first.PrimaryTried || !first.Local {
 		t.Fatalf("1回目は OpenAI を試してから縮退: %+v", first)
 	}
