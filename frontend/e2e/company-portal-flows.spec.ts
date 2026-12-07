@@ -316,9 +316,14 @@ test.describe('owner（管理者）', () => {
     await expect(page.getByText('山田 花子')).toBeVisible()
     await expect(page.getByText('佐藤 次郎')).toHaveCount(0)
 
-    // 「条件をクリア」は入力を空に戻すだけで、検索はし直さない（今の仕様）。検索し直すと全件に戻る
+    // 「条件をクリア」は入力を空にし、空の条件で検索し直す
+    const beforeClear = queries.length
     await page.getByRole('button', { name: '条件をクリア' }).click()
     await expect(page.getByLabel('希望勤務地')).toHaveValue('')
+    await expect.poll(() => queries.length).toBeGreaterThan(beforeClear)
+    const clearedByButton = queries[queries.length - 1]
+    expect(clearedByButton.get('industry_id')).toBeNull()
+    expect(clearedByButton.get('location')).toBeNull()
     const beforeResearch = queries.length
     await page.getByRole('button', { name: '検索' }).click()
 

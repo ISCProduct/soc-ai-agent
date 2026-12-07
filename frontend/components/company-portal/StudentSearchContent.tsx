@@ -1,12 +1,14 @@
 'use client'
 
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react'
+import NextLink from 'next/link'
 import { useRouter } from 'next/navigation'
 import {
   Alert,
   Box,
   Button,
   Card,
+  CardActionArea,
   CardContent,
   Chip,
   CircularProgress,
@@ -28,6 +30,35 @@ type IndustryOption = { id: number; name: string; level: number }
 
 const PAGE_SIZE = 20
 
+/** 検索フォームの条件。入力欄の値をそのまま持つ（空文字 = 指定なし）。 */
+type SearchConditions = {
+  industryId: string
+  location: string
+  skill: string
+  tag: string
+  semanticQuery: string
+}
+
+const EMPTY_CONDITIONS: SearchConditions = {
+  industryId: '',
+  location: '',
+  skill: '',
+  tag: '',
+  semanticQuery: '',
+}
+
+/** 条件を API の絞り込みに変換する。state には依存しない。 */
+function buildFilters(c: SearchConditions, offset: number): StudentFilters {
+  return {
+    industryId: c.industryId ? Number(c.industryId) : undefined,
+    location: c.location.trim() || undefined,
+    skill: c.skill.trim() || undefined,
+    tag: c.tag.trim() || undefined,
+    limit: PAGE_SIZE,
+    offset,
+  }
+}
+
 export function StudentSearchContent() {
   const router = useRouter()
 
@@ -42,6 +73,8 @@ export function StudentSearchContent() {
   const [tag, setTag] = useState('')
   const [semanticQuery, setSemanticQuery] = useState('')
   const [page, setPage] = useState(0)
+  // 最後に成功した検索の条件。ページ送りはこれを使う（入力欄の未送信の変更は使わない）
+  const [appliedConditions, setAppliedConditions] = useState<SearchConditions>(EMPTY_CONDITIONS)
 
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -50,43 +83,30 @@ export function StudentSearchContent() {
   // 検索の応答が前後したとき、最後に出した検索の結果だけを反映するための連番
   const searchSeq = useRef(0)
 
-  const buildFilters = useCallback(
-    (offset: number): StudentFilters => ({
-      industryId: industryId ? Number(industryId) : undefined,
-      location: location.trim() || undefined,
-      skill: skill.trim() || undefined,
-      tag: tag.trim() || undefined,
-      limit: PAGE_SIZE,
-      offset,
-    }),
-    [industryId, location, skill, tag],
-  )
-
-  const runSearch = useCallback(
-    async (nextPage: number) => {
-      const seq = ++searchSeq.current
-      const isLatest = () => seq === searchSeq.current
-      setLoading(true)
-      setError('')
-      try {
-        const filters = buildFilters(nextPage * PAGE_SIZE)
-        const query = semanticQuery.trim()
-        const result = query
-          ? await companyStudentService.semanticSearch(query, { ...filters, offset: 0 })
-          : await companyStudentService.search(filters)
-        if (!isLatest()) return
-        setItems(result.items)
-        setTotal(result.total)
-        setIsSemantic(Boolean(query))
-        setPage(query ? 0 : nextPage)
-      } catch (e) {
-        if (isLatest()) setError(e instanceof Error ? e.message : '検索に失敗しました')
-      } finally {
-        if (isLatest()) setLoading(false)
-      }
-    },
-    [buildFilters, semanticQuery],
-  )
+  const runSearch = useCallback(async (conditions: SearchConditions, nextPage: number) => {
+    const seq = ++searchSeq.current
+    const isLatest = () => seq === searchSeq.current
+    setLoading(true)
+    setError('')
+    try {
+      const filters = buildFilters(conditions, nextPage * PAGE_SIZE)
+      const query = conditions.semanticQuery.trim()
+      const result = query
+        ? await companyStudentService.semanticSearch(query, { ...filters, offset: 0 })
+        : await companyStudentService.search(filters)
+      if (!isLatest()) return
+      setItems(result.items)
+      setTotal(result.total)
+      setIsSemantic(Boolean(query))
+      setPage(query ? 0 : nextPage)
+      // 表示中の一覧に対応する条件。失敗・古い応答のときは更新しない
+      setAppliedConditions(conditions)
+    } catch (e) {
+      if (isLatest()) setError(e instanceof Error ? e.message : '検索に失敗しました')
+    } finally {
+      if (isLatest()) setLoading(false)
+    }
+  }, [])
 
   useEffect(() => {
     if (!companyAuthService.getStoredUser()) {
@@ -122,7 +142,7 @@ export function StudentSearchContent() {
 
   const onSubmit = (e: FormEvent) => {
     e.preventDefault()
-    void runSearch(0)
+    void runSearch({ industryId, location, skill, tag, semanticQuery }, 0)
   }
 
   const clearFilters = () => {
@@ -131,6 +151,8 @@ export function StudentSearchContent() {
     setSkill('')
     setTag('')
     setSemanticQuery('')
+    // 空の条件で再検索する（意味検索は呼ばれない）
+    void runSearch(EMPTY_CONDITIONS, 0)
   }
 
   return (
@@ -239,35 +261,35 @@ export function StudentSearchContent() {
                     border: '1px solid',
                     borderColor: 'divider',
                     borderRadius: '4px',
-                    cursor: 'pointer',
                   }}
-                  onClick={() => router.push(`/company-portal/students/${student.user_id}`)}
                 >
-                  <CardContent>
-                    <Typography variant="h6">{student.name || '氏名非公開'}</Typography>
-                    <Typography variant="body2" color="text.secondary">
-                      {[student.school_name, student.target_level].filter(Boolean).join(' / ')}
-                    </Typography>
-                    <Divider sx={{ my: 1 }} />
-                    <Stack spacing={0.5}>
-                      {student.desired_industry_name && (
-                        <Typography variant="body2">希望業界: {student.desired_industry_name}</Typography>
-                      )}
-                      {student.desired_location && (
-                        <Typography variant="body2">希望勤務地: {student.desired_location}</Typography>
-                      )}
-                      {student.certifications_acquired && (
-                        <Typography variant="body2">取得資格: {student.certifications_acquired}</Typography>
-                      )}
-                    </Stack>
-                    {student.tags.length > 0 && (
-                      <Stack direction="row" spacing={1} sx={{ mt: 1, flexWrap: 'wrap', gap: 1 }}>
-                        {student.tags.map((t) => (
-                          <Chip key={t.id} label={t.tag_name} size="small" />
-                        ))}
+                  <CardActionArea component={NextLink} href={`/company-portal/students/${student.user_id}`}>
+                    <CardContent>
+                      <Typography variant="h6">{student.name || '氏名非公開'}</Typography>
+                      <Typography variant="body2" color="text.secondary">
+                        {[student.school_name, student.target_level].filter(Boolean).join(' / ')}
+                      </Typography>
+                      <Divider sx={{ my: 1 }} />
+                      <Stack spacing={0.5}>
+                        {student.desired_industry_name && (
+                          <Typography variant="body2">希望業界: {student.desired_industry_name}</Typography>
+                        )}
+                        {student.desired_location && (
+                          <Typography variant="body2">希望勤務地: {student.desired_location}</Typography>
+                        )}
+                        {student.certifications_acquired && (
+                          <Typography variant="body2">取得資格: {student.certifications_acquired}</Typography>
+                        )}
                       </Stack>
-                    )}
-                  </CardContent>
+                      {student.tags.length > 0 && (
+                        <Stack direction="row" spacing={1} sx={{ mt: 1, flexWrap: 'wrap', gap: 1 }}>
+                          {student.tags.map((t) => (
+                            <Chip key={t.id} label={t.tag_name} size="small" />
+                          ))}
+                        </Stack>
+                      )}
+                    </CardContent>
+                  </CardActionArea>
                 </Card>
               ))}
             </Stack>
@@ -275,12 +297,12 @@ export function StudentSearchContent() {
 
           {!isSemantic && total > PAGE_SIZE && (
             <Stack direction="row" spacing={1} justifyContent="center" sx={{ mt: 3 }}>
-              <Button disabled={page === 0} onClick={() => void runSearch(page - 1)}>
+              <Button disabled={page === 0} onClick={() => void runSearch(appliedConditions, page - 1)}>
                 前へ
               </Button>
               <Button
                 disabled={(page + 1) * PAGE_SIZE >= total}
-                onClick={() => void runSearch(page + 1)}
+                onClick={() => void runSearch(appliedConditions, page + 1)}
               >
                 次へ
               </Button>
