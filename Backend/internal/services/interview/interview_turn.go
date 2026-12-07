@@ -44,12 +44,14 @@ func historyFromUtterances(utterances []models.InterviewUtterance) []map[string]
 	return history
 }
 
-// Turn はユーザー音声を受け取り、STT→Chat→TTSを実行してTurnResultを返します
+// Turn はユーザー音声（またはテキスト回答）を受け取り、STT→Chat→TTSを実行してTurnResultを返します。
+// answerText が空でなければ STT をスキップし、その文を回答として使う（#1831 全音声失敗時のテキスト継続）。
 func (s *InterviewService) Turn(
 	ctx context.Context,
 	userID uint,
 	sessionID uint,
 	audioData []byte,
+	answerText string,
 	companyName, companyReading string,
 	companyReadingResolved bool,
 	position, companyInfo, companyType string,
@@ -75,7 +77,11 @@ func (s *InterviewService) Turn(
 
 	companyContextCh := s.prefetchCompanyContext(ctx, companyID, companyName, companyReading, companyReadingResolved, companyInfo)
 
-	userText, sttOutcome := s.transcribeTurnAudio(ctx, sessionID, turnCount, audioData, companyID, companyName, companyInfo)
+	usedAnswerText := strings.TrimSpace(answerText) != ""
+	userText, sttOutcome := s.resolveTurnAnswer(ctx, sessionID, turnCount, audioData, answerText, companyID, companyName, companyInfo)
+	// テキスト回答経路では STT を呼ばない。音声経路で空・失敗のときだけ「聞き取れなかった」扱い。
+	// 同じ文言を文字で送った本登録済みの回答は sttFailed にしない。
+	sttFailed := !usedAnswerText && userText == "（聞き取れませんでした）"
 
 	// WEB検索・手入力で company_id=0 でも、企業名が DB 登録と一致すれば解決する (#567)
 	companyContext := <-companyContextCh
@@ -120,7 +126,7 @@ func (s *InterviewService) Turn(
 	followUpSaveFailed := err == nil && !s.saveFollowUpQuestionText(sessionID, plan.directive, aiText)
 
 	// TTS: AI返答を音声化（企業名は読み仮名に置換して誤読を防ぐ。表示用のaiTextはそのまま保持）。
-	audio, ttsOutcome := s.speakReply(ctx, session, aiText, companyName, companyReading)
+	audio, ttsOutcome, mouthCues := s.speakReply(ctx, session, aiText, companyName, companyReading)
 
 	// 書き起こしはサーバーが保存する（#1969）。ユーザー → 面接官の順に並べる。
 	// 応答を返す直前に保存し、クライアントが切断・タイムアウトした（context が終わった）ターンは
@@ -147,7 +153,10 @@ func (s *InterviewService) Turn(
 		ResolvedCompanyID:      companyID,
 		CustomQuestionsEnabled: companyID > 0 && s.questionStateRepo != nil,
 		AIFallback:             fallbackStages(sttOutcome, llmOutcome, ttsOutcome),
+		STTFailed:              sttFailed,
 		UtteranceSaveFailed:    utteranceSaveFailed || followUpSaveFailed,
+		AIReading:              BuildAIReading(aiText),
+		AIMouthCues:            mouthCues,
 	}
 	applyDirectiveToResult(result, plan.directive)
 	return result, nil
@@ -206,6 +215,26 @@ func (s *InterviewService) prefetchCompanyContext(
 		result.info = s.resolveCompanyInfo(result.id, companyName, companyInfo)
 	}()
 	return companyContextCh
+}
+
+// resolveTurnAnswer はテキスト回答があればそれを使い、無ければ STT する（#1831）。
+func (s *InterviewService) resolveTurnAnswer(
+	ctx context.Context,
+	sessionID uint,
+	turnCount int,
+	audioData []byte,
+	answerText string,
+	companyID uint,
+	companyName, companyInfo string,
+) (string, aifailover.Outcome) {
+	if trimmed := strings.TrimSpace(answerText); trimmed != "" {
+		runes := []rune(trimmed)
+		if len(runes) > maxUtteranceRunes {
+			trimmed = string(runes[:maxUtteranceRunes])
+		}
+		return trimmed, aifailover.Outcome{}
+	}
+	return s.transcribeTurnAudio(ctx, sessionID, turnCount, audioData, companyID, companyName, companyInfo)
 }
 
 // transcribeTurnAudio はユーザー音声をテキスト化する。失敗・空なら「聞き取れなかった」扱いの文を返す。
@@ -379,15 +408,16 @@ func (s *InterviewService) saveFollowUpQuestionText(sessionID uint, directive *q
 // speakReply は面接官の返答を読み上げ音声にする。
 // 企業名は読み仮名に置換して誤読を防ぐ（表示用のaiTextはそのまま保持）。
 // TTS失敗時もターンは中断させず、音声なし（テキストのみ）で返す（#910）。
+// VOICEVOX 縮退時は口の形の時刻表も返す（SOCAIAGENT-749）。
 func (s *InterviewService) speakReply(
 	ctx context.Context,
 	session *models.InterviewSession,
 	aiText, companyName, companyReading string,
-) ([]byte, aifailover.Outcome) {
+) ([]byte, aifailover.Outcome, []MouthCue) {
 	voice := ttsVoiceForGenderAndLang(session.InterviewerGender, session.Language)
 	ttsText := applyCompanyReadingForTTS(aiText, companyName, companyReading)
 	ttsStart := time.Now()
-	audio, ttsOutcome, err := s.speak(ctx, ttsText, voice)
+	audio, localCues, ttsOutcome, err := s.speak(ctx, ttsText, voice)
 	// 失敗しても課金されている可能性があるため、成否に関わらず記録する（#1294）。
 	// Breaker で OpenAI を飛ばしてローカルで読み上げたときだけ記録しない（#1833）。
 	if ttsOutcome.PrimaryTried {
@@ -396,8 +426,15 @@ func (s *InterviewService) speakReply(
 	if err != nil {
 		log.Printf("[Interview] tts error: %v", err)
 		audio = nil
+		localCues = nil
 	}
-	return audio, ttsOutcome
+	var cues []MouthCue
+	if ttsOutcome.Local {
+		for _, c := range localCues {
+			cues = append(cues, MouthCue{StartMs: c.StartMs, EndMs: c.EndMs, Shape: c.Shape})
+		}
+	}
+	return audio, ttsOutcome, cues
 }
 
 // applyDirectiveToResult は質問キューの指示（出所・カテゴリ・深掘りか・総数）を結果へ写す。
@@ -492,7 +529,7 @@ func (s *InterviewService) StartTurn(
 	aiText = piimask.StripTokens(aiText)
 
 	// TTS: 企業名は読み仮名に置換して誤読を防ぐ（表示用のaiTextはそのまま保持）。
-	audio, ttsOutcome := s.speakReply(ctx, session, aiText, companyName, companyReading)
+	audio, ttsOutcome, mouthCues := s.speakReply(ctx, session, aiText, companyName, companyReading)
 
 	// 冒頭の質問もサーバーが書き起こしへ保存する（#1969）。届かなかった質問は保存しない。
 	if err := ctx.Err(); err != nil {
@@ -513,6 +550,8 @@ func (s *InterviewService) StartTurn(
 		CustomQuestionsEnabled: companyID > 0 && s.questionStateRepo != nil,
 		AIFallback:             fallbackStages(aifailover.Outcome{}, llmOutcome, ttsOutcome),
 		UtteranceSaveFailed:    utteranceSaveFailed,
+		AIReading:              BuildAIReading(aiText),
+		AIMouthCues:            mouthCues,
 	}
 	applyDirectiveToResult(result, plan.directive)
 	return result, nil

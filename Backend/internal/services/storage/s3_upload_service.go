@@ -3,6 +3,7 @@ package storage
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 
 	"Backend/internal/services/shared"
 )
@@ -87,6 +89,37 @@ func (s *S3UploadService) PresignGetURL(ctx context.Context, key string, expires
 		return "", fmt.Errorf("presign: %w", err)
 	}
 	return req.URL, nil
+}
+
+// PresignPutURL はブラウザが直接 PUT するための署名付き URL を返す（SOCAIAGENT-830）。
+// Content-Length と Content-Type を署名に含めるので、申告と違うサイズ・形式は S3 が拒否する。
+func (s *S3UploadService) PresignPutURL(ctx context.Context, key, contentType string, size int64, expires time.Duration) (string, error) {
+	req, err := s3.NewPresignClient(s.client).PresignPutObject(ctx, &s3.PutObjectInput{
+		Bucket:        aws.String(s.bucket),
+		Key:           aws.String(key),
+		ContentType:   aws.String(contentType),
+		ContentLength: aws.Int64(size),
+	}, s3.WithPresignExpires(expires))
+	if err != nil {
+		return "", fmt.Errorf("presign put: %w", err)
+	}
+	return req.URL, nil
+}
+
+// HeadObject はオブジェクトのサイズを返す。無ければ found=false でエラーにしない。
+func (s *S3UploadService) HeadObject(ctx context.Context, key string) (int64, bool, error) {
+	out, err := s.client.HeadObject(ctx, &s3.HeadObjectInput{
+		Bucket: aws.String(s.bucket),
+		Key:    aws.String(key),
+	})
+	if err != nil {
+		var notFound *types.NotFound
+		if errors.As(err, &notFound) {
+			return 0, false, nil
+		}
+		return 0, false, fmt.Errorf("s3 head: %w", err)
+	}
+	return aws.ToInt64(out.ContentLength), true, nil
 }
 
 // DeleteObject は S3 オブジェクトを削除する（退会時の PII 削除用）。

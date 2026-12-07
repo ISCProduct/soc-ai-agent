@@ -14,7 +14,20 @@ import { act, renderHook } from '@testing-library/react'
 
 Object.assign(globalThis, { TextEncoder, TextDecoder })
 
+import { interviewApi, VideoUploadError } from '@/lib/interview'
+import * as Sentry from '@sentry/nextjs'
+
+jest.mock('@sentry/nextjs', () => ({ captureException: jest.fn() }))
+
+jest.mock('@/app/interview/hooks/useHandsFreeVad', () => ({
+  useHandsFreeVad: (opts: { handsFreeMode: boolean }) => {
+    ;(globalThis as { __mockVadEnabled?: boolean }).__mockVadEnabled = opts.handsFreeMode
+  },
+}))
+
 import { useInterviewSession } from '@/app/interview/hooks/useInterviewSession'
+
+const vadEnabled = () => (globalThis as { __mockVadEnabled?: boolean }).__mockVadEnabled === true
 import { useInterviewClock } from '@/app/interview/hooks/useInterviewClock'
 import type { InterviewMedia } from '@/app/interview/hooks/useInterviewMedia'
 import type { InterviewCompany, InterviewStatus, Position } from '@/app/interview/types'
@@ -40,11 +53,15 @@ const jsonResponse = (body: unknown, ok = true): FakeResponse => ({
 })
 
 /** 面接ターンの応答（multipart/mixed: JSONメタ + 音声） */
-const turnResponse = (meta: Record<string, string | boolean | number>): FakeResponse => {
+const turnResponse = (
+  meta: Record<string, string | boolean | number | string[]>,
+  options?: { emptyAudio?: boolean },
+): FakeResponse => {
   const boundary = 'turnboundary'
+  const audioPart = options?.emptyAudio ? '' : 'AUDIO'
   const body =
     `--${boundary}\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(meta)}\r\n` +
-    `--${boundary}\r\nContent-Type: audio/mpeg\r\n\r\nAUDIO\r\n` +
+    `--${boundary}\r\nContent-Type: audio/mpeg\r\n\r\n${audioPart}\r\n` +
     `--${boundary}--\r\n`
   const bytes = new TextEncoder().encode(body)
   return {
@@ -106,7 +123,7 @@ const flush = () => act(async () => { await new Promise(resolve => setTimeout(re
  */
 const skipClock = (ms: number) => jest.setSystemTime(Date.now() + ms)
 
-type Route = (url: string, init?: RequestInit) => FakeResponse | Promise<FakeResponse> | undefined
+type Route = (url: string, init?: RequestInit) => FakeResponse | Promise<FakeResponse | undefined> | undefined
 
 describe('useInterviewSession の挙動', () => {
   const originalFetch = global.fetch
@@ -290,6 +307,194 @@ describe('useInterviewSession の挙動', () => {
 
     expect(result.current.turnPending).toBe(false)
     expect(result.current.errorMessage).toBeTruthy()
+
+    unmount()
+  })
+
+  it('空音声のあと音声が復旧したらバナーは消え、文字回答欄は残る（#1831）', async () => {
+    const { result, unmount } = renderSession(fakeMedia())
+    await act(async () => { await result.current.handleJoin() })
+
+    route = (url, init) => {
+      if (!url.endsWith('/turn')) return undefined
+      turnBodies.push(init?.body as FormData)
+      return turnResponse({ user_text: '回答', ai_text: '次へ' }, { emptyAudio: true })
+    }
+    act(() => { result.current.startRecording() })
+    act(() => { result.current.stopRecording() })
+    await flush()
+    await flush()
+
+    expect(result.current.textContinueMode).toBe(true)
+    expect(result.current.voiceDegradeText).toMatch(/再生できません/)
+
+    route = (url, init) => {
+      if (!url.endsWith('/turn')) return undefined
+      turnBodies.push(init?.body as FormData)
+      return turnResponse({ user_text: '2つ目', ai_text: '続けます' })
+    }
+    act(() => { result.current.startRecording() })
+    act(() => { result.current.stopRecording() })
+    await flush()
+    await flush()
+
+    expect(result.current.textContinueMode).toBe(true)
+    expect(result.current.voiceDegradeText).toBeNull()
+
+    unmount()
+  })
+
+  it('stt_failed が連続2回で文字回答に入り、1回ではハンズフリーを止めない（#1831）', async () => {
+    class FakeAudioContext {
+      state = 'running'
+      createMediaStreamSource() {
+        return { connect: jest.fn(), disconnect: jest.fn() }
+      }
+      createAnalyser() {
+        return {
+          fftSize: 0,
+          frequencyBinCount: 32,
+          getFloatTimeDomainData: (buf: Float32Array) => { buf.fill(0) },
+          connect: jest.fn(),
+        }
+      }
+      close() {
+        return Promise.resolve()
+      }
+    }
+    Object.assign(globalThis, { AudioContext: FakeAudioContext })
+
+    const { result, unmount } = renderSession(fakeMedia())
+    await act(async () => { await result.current.handleJoin() })
+    act(() => { result.current.setHandsFreeMode(true) })
+
+    const sttFailedTurn = () => {
+      route = (url, init) => {
+        if (!url.endsWith('/turn')) return undefined
+        turnBodies.push(init?.body as FormData)
+        return turnResponse({
+          user_text: '（聞き取れませんでした）',
+          ai_text: 'もう一度お願いします',
+          stt_failed: true,
+        })
+      }
+      act(() => { result.current.startRecording() })
+      act(() => { result.current.stopRecording() })
+    }
+
+    sttFailedTurn()
+    await flush()
+    await flush()
+    expect(result.current.textContinueMode).toBe(false)
+    expect(result.current.handsFreeMode).toBe(true)
+    expect(result.current.voiceDegradeText).toMatch(/聞き取れません/)
+
+    sttFailedTurn()
+    await flush()
+    await flush()
+    expect(result.current.textContinueMode).toBe(true)
+    expect(result.current.handsFreeMode).toBe(false)
+
+    route = (url, init) => {
+      if (!url.endsWith('/turn')) return undefined
+      turnBodies.push(init?.body as FormData)
+      return turnResponse({ user_text: 'チームで開発しました', ai_text: '具体的には？' })
+    }
+    await act(async () => { await result.current.sendTurnText('チームで開発しました') })
+    await flush()
+
+    const textTurn = turnBodies[2]
+    expect(textTurn.get('answer_text')).toBe('チームで開発しました')
+    expect(textTurn.get('audio')).toBeNull()
+    expect(result.current.voiceDegradeText).toBeNull()
+    expect(result.current.textContinueMode).toBe(true)
+
+    unmount()
+  })
+
+  it('文字回答に入ったあとトグルを ON に戻すと VAD が有効になる（#1831）', async () => {
+    const { result, unmount } = renderSession(fakeMedia())
+    await act(async () => { await result.current.handleJoin() })
+
+    route = (url, init) => {
+      if (!url.endsWith('/turn')) return undefined
+      turnBodies.push(init?.body as FormData)
+      return turnResponse({ user_text: '', ai_text: '音声がありません' }, { emptyAudio: true })
+    }
+    act(() => { result.current.startRecording() })
+    act(() => { result.current.stopRecording() })
+    await flush()
+    await flush()
+    expect(result.current.textContinueMode).toBe(true)
+    expect(result.current.handsFreeMode).toBe(false)
+    expect(vadEnabled()).toBe(false)
+
+    act(() => { result.current.setHandsFreeMode(true) })
+    expect(result.current.handsFreeMode).toBe(true)
+    expect(vadEnabled()).toBe(true)
+
+    unmount()
+  })
+
+  it('stt_failed のあいだに成功を挟むと連続回数を数え直す（#1831）', async () => {
+    const { result, unmount } = renderSession(fakeMedia())
+    await act(async () => { await result.current.handleJoin() })
+    act(() => { result.current.setHandsFreeMode(true) })
+
+    const send = (sttFailed: boolean) => {
+      route = (url, init) => {
+        if (!url.endsWith('/turn')) return undefined
+        turnBodies.push(init?.body as FormData)
+        return turnResponse({
+          user_text: sttFailed ? '（聞き取れませんでした）' : '回答しました',
+          ai_text: '次へ',
+          stt_failed: sttFailed,
+        })
+      }
+      act(() => { result.current.startRecording() })
+      act(() => { result.current.stopRecording() })
+    }
+
+    send(true)
+    await flush()
+    await flush()
+    send(false)
+    await flush()
+    await flush()
+    send(true)
+    await flush()
+    await flush()
+
+    expect(result.current.textContinueMode).toBe(false)
+    expect(result.current.handsFreeMode).toBe(true)
+
+    unmount()
+  })
+
+  it('文字回答に入ったあと no_audio が来てもトグルを OFF に戻さない（#1831）', async () => {
+    const { result, unmount } = renderSession(fakeMedia())
+    await act(async () => { await result.current.handleJoin() })
+
+    route = (url, init) => {
+      if (!url.endsWith('/turn')) return undefined
+      turnBodies.push(init?.body as FormData)
+      return turnResponse({ user_text: '', ai_text: '音声がありません' }, { emptyAudio: true })
+    }
+    act(() => { result.current.startRecording() })
+    act(() => { result.current.stopRecording() })
+    await flush()
+    await flush()
+    expect(result.current.textContinueMode).toBe(true)
+
+    act(() => { result.current.setHandsFreeMode(true) })
+    act(() => { result.current.startRecording() })
+    act(() => { result.current.stopRecording() })
+    await flush()
+    await flush()
+
+    expect(result.current.textContinueMode).toBe(true)
+    expect(result.current.handsFreeMode).toBe(true)
+    expect(vadEnabled()).toBe(true)
 
     unmount()
   })
@@ -565,6 +770,287 @@ describe('useInterviewSession の挙動', () => {
     } finally {
       jest.useRealTimers()
     }
+  })
+
+  it('もう一度参加したら、前回のメール送信・動画アップロード・スコア比較を初期値へ戻す (SOCAIAGENT-801)', async () => {
+    route = (url) => {
+      if (isDetail(url)) return jsonResponse({ session: { id: 1 }, report: { id: 9, summary: 'よかった' } })
+      if (url.endsWith('/send-report')) return jsonResponse({ message: 'ok' })
+      if (url.includes('/video')) return jsonResponse({}, false)
+      if (url.includes('/user/weight-scores')) return jsonResponse({ weight_scores: [{ category: 'x' }] })
+      return undefined
+    }
+    const media = fakeMedia()
+    // 200MB超の動画を返し、アップロード失敗とサイズ警告を前回の状態として残す
+    const big = new Blob(['v'])
+    Object.defineProperty(big, 'size', { value: 201 * 1024 * 1024 })
+    ;(media.stopAndCollectVideoBlob as jest.Mock).mockResolvedValue(big)
+    const { result, unmount } = renderSession(media)
+    await act(async () => { await result.current.handleJoin() })
+    await act(async () => { await result.current.handleStop() })
+    await act(async () => { await result.current.sendReportEmail() })
+    await flush()
+    await flush()
+
+    expect(result.current.emailSent).toBe(true)
+    expect(result.current.scoresBefore).not.toBeNull()
+    expect(result.current.scoresAfter).not.toBeNull()
+    expect(result.current.videoUploadStatus).toBe('error')
+    expect(result.current.videoSizeWarning).not.toBeNull()
+
+    await act(async () => { await result.current.handleJoin() })
+
+    expect(result.current.emailSent).toBe(false)
+    expect(result.current.emailError).toBe('')
+    expect(result.current.scoresBefore).toBeNull()
+    expect(result.current.scoresAfter).toBeNull()
+    expect(result.current.videoUploadStatus).toBe('idle')
+    expect(result.current.videoUploadProgress).toBe(0)
+    expect(result.current.videoSizeWarning).toBeNull()
+    expect(result.current.finishFailed).toBe(false)
+
+    unmount()
+  })
+
+  /** 解決を手元で握れる Promise */
+  const deferred = <T,>() => {
+    let resolve!: (v: T) => void
+    let reject!: (e: unknown) => void
+    const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej })
+    return { promise, resolve, reject }
+  }
+
+  it('ターン待ちのあいだに再参加しても、古いセッションの finishSession は呼ぶ (SOCAIAGENT-801)', async () => {
+    const turnGate = deferred<void>()
+    route = async (url) => {
+      if (url.includes('/turn') && !url.includes('start-turn')) {
+        await turnGate.promise
+        return turnResponse({ user_text: '最後', ai_text: 'ありがとう' })
+      }
+      return undefined
+    }
+    const { result, unmount } = renderSession(fakeMedia())
+    await act(async () => { await result.current.handleJoin() })
+    act(() => { result.current.startRecording() })
+    act(() => { result.current.stopRecording() })
+    await flush()
+
+    let stopDone!: Promise<void>
+    await act(async () => {
+      stopDone = result.current.handleStop()
+      await flush()
+    })
+    expect(calls.some(u => u.endsWith('/finish'))).toBe(false)
+
+    await act(async () => { await result.current.handleJoin() })
+    expect(result.current.reportStatus).toBe('idle')
+
+    await act(async () => { turnGate.resolve(); await stopDone; await flush() })
+
+    expect(calls.filter(u => u.endsWith('/finish'))).toHaveLength(1)
+    expect(result.current.reportStatus).toBe('idle')
+    expect(result.current.report).toBeNull()
+
+    unmount()
+  })
+
+  it('終了処理の待ちのあいだに再参加しても、古いセッションのレポート取得を始めない (SOCAIAGENT-801)', async () => {
+    const finish = deferred<void>()
+    let detailCalls = 0
+    route = async (url) => {
+      if (url.endsWith('/finish')) {
+        await finish.promise
+        return jsonResponse({})
+      }
+      if (isDetail(url)) {
+        detailCalls++
+        return jsonResponse({ session: { id: 1 }, report: { id: 9, summary: '古い' } })
+      }
+      return undefined
+    }
+    const { result, unmount } = renderSession(fakeMedia())
+    await act(async () => { await result.current.handleJoin() })
+    let stopDone!: Promise<void>
+    await act(async () => {
+      stopDone = result.current.handleStop()
+      await flush()
+    })
+    expect(result.current.reportStatus).toBe('pending')
+
+    await act(async () => { await result.current.handleJoin() })
+    expect(result.current.reportStatus).toBe('idle')
+
+    await act(async () => { finish.resolve(); await stopDone; await flush() })
+
+    expect(result.current.reportStatus).toBe('idle')
+    expect(result.current.report).toBeNull()
+    expect(detailCalls).toBe(0)
+
+    unmount()
+  })
+
+  it('生成待ちのまま再開始しても、前回のレポート取得が次の面接を書き換えない (SOCAIAGENT-801)', async () => {
+    const gate = deferred<void>()
+    route = async (url) => {
+      if (isDetail(url)) {
+        await gate.promise
+        return jsonResponse({ session: { id: 1 }, report: { id: 9, summary: '前回' } })
+      }
+      return undefined
+    }
+    const { result, unmount } = renderSession(fakeMedia())
+    await act(async () => { await result.current.handleJoin() })
+    await act(async () => { await result.current.handleStop() })
+    expect(result.current.reportStatus).toBe('pending')
+
+    await act(async () => { await result.current.handleJoin() })
+    await act(async () => { gate.resolve(); await new Promise(r => setTimeout(r, 0)) })
+    await flush()
+
+    expect(result.current.report).toBeNull()
+    expect(result.current.reportStatus).toBe('idle')
+    expect(result.current.scoresAfter).toBeNull()
+
+    unmount()
+  })
+
+  it('面接後スコアの取得中に再開始しても、遅れて届いた結果を次の面接へ出さない (SOCAIAGENT-801)', async () => {
+    const gate = deferred<void>()
+    let scoreCalls = 0
+    route = async (url) => {
+      if (isDetail(url)) return jsonResponse({ session: { id: 1 }, report: { id: 9 } })
+      if (url.includes('/user/weight-scores')) {
+        scoreCalls++
+        // 1回目は面接前、2回目（面接後）だけ握る
+        if (scoreCalls === 2) await gate.promise
+        return jsonResponse({ weight_scores: [{ category: 'old' }] })
+      }
+      return undefined
+    }
+    const { result, unmount } = renderSession(fakeMedia())
+    await act(async () => { await result.current.handleJoin() })
+    await act(async () => { await result.current.handleStop() })
+    await flush()
+    expect(result.current.reportStatus).toBe('ready')
+
+    await act(async () => { await result.current.handleJoin() })
+    await act(async () => { gate.resolve(); await new Promise(r => setTimeout(r, 0)) })
+    await flush()
+
+    expect(result.current.scoresAfter).toBeNull()
+
+    unmount()
+  })
+
+  const bigVideo = () => new Blob(['v'])
+
+  it('遅れた動画アップロードの完了が次の面接の表示を書き換えない (SOCAIAGENT-801)', async () => {
+    const upload = deferred<{ video_id: number; status: string }>()
+    jest.spyOn(interviewApi, 'uploadVideo').mockReturnValue(upload.promise)
+    const media = fakeMedia()
+    ;(media.stopAndCollectVideoBlob as jest.Mock).mockResolvedValueOnce(bigVideo())
+    const { result, unmount } = renderSession(media)
+    await act(async () => { await result.current.handleJoin() })
+    await act(async () => { await result.current.handleStop() })
+    expect(result.current.videoUploadStatus).toBe('uploading')
+
+    await act(async () => { await result.current.handleJoin() })
+    expect(result.current.videoUploadStatus).toBe('idle')
+    await act(async () => { upload.resolve({ video_id: 1, status: 'ok' }); await new Promise(r => setTimeout(r, 0)) })
+
+    expect(result.current.videoUploadStatus).toBe('idle')
+
+    unmount()
+  })
+
+  it('遅れた動画アップロードの失敗・進捗も次の面接の表示を書き換えない (SOCAIAGENT-801)', async () => {
+    const upload = deferred<{ video_id: number; status: string }>()
+    let onProgress: ((p: number) => void) | undefined
+    jest.spyOn(interviewApi, 'uploadVideo').mockImplementation((_s, _b, cb) => {
+      onProgress = cb
+      return upload.promise
+    })
+    const media = fakeMedia()
+    ;(media.stopAndCollectVideoBlob as jest.Mock).mockResolvedValueOnce(bigVideo())
+    const { result, unmount } = renderSession(media)
+    await act(async () => { await result.current.handleJoin() })
+    await act(async () => { await result.current.handleStop() })
+    await act(async () => { await result.current.handleJoin() })
+    await act(async () => { onProgress?.(55); upload.reject(new Error('x')); await new Promise(r => setTimeout(r, 0)) })
+
+    expect(result.current.videoUploadStatus).toBe('idle')
+    expect(result.current.videoUploadProgress).toBe(0)
+
+    unmount()
+  })
+
+  it('動画アップロードの失敗は、失敗した段階つきで Sentry に送る (SOCAIAGENT-843)', async () => {
+    const err = new VideoUploadError('put', new Error('アップロードに失敗しました (HTTP 403)'))
+    jest.spyOn(interviewApi, 'uploadVideo').mockRejectedValue(err)
+    const media = fakeMedia()
+    ;(media.stopAndCollectVideoBlob as jest.Mock).mockResolvedValueOnce(bigVideo())
+    const { result, unmount } = renderSession(media)
+    await act(async () => { await result.current.handleJoin() })
+    await act(async () => { await result.current.handleStop() })
+    await flush()
+
+    expect(result.current.videoUploadStatus).toBe('error')
+    expect(Sentry.captureException).toHaveBeenCalledWith(err, expect.objectContaining({
+      tags: { feature: 'interview_video_upload', video_upload_stage: 'put' },
+    }))
+
+    unmount()
+  })
+
+  it('段階の分からない失敗は unknown として送る (SOCAIAGENT-843)', async () => {
+    jest.spyOn(interviewApi, 'uploadVideo').mockRejectedValue(new Error('x'))
+    const media = fakeMedia()
+    ;(media.stopAndCollectVideoBlob as jest.Mock).mockResolvedValueOnce(bigVideo())
+    const { result, unmount } = renderSession(media)
+    await act(async () => { await result.current.handleJoin() })
+    await act(async () => { await result.current.handleStop() })
+    await flush()
+
+    expect(Sentry.captureException).toHaveBeenLastCalledWith(expect.any(Error), {
+      tags: { feature: 'interview_video_upload', video_upload_stage: 'unknown' },
+      extra: { size_mb: expect.any(Number) },
+    })
+
+    unmount()
+  })
+
+  it('同じ面接の動画アップロード完了は反映される (SOCAIAGENT-801)', async () => {
+    const upload = deferred<{ video_id: number; status: string }>()
+    jest.spyOn(interviewApi, 'uploadVideo').mockReturnValue(upload.promise)
+    const media = fakeMedia()
+    ;(media.stopAndCollectVideoBlob as jest.Mock).mockResolvedValueOnce(bigVideo())
+    const { result, unmount } = renderSession(media)
+    await act(async () => { await result.current.handleJoin() })
+    await act(async () => { await result.current.handleStop() })
+    await act(async () => { upload.resolve({ video_id: 1, status: 'ok' }); await new Promise(r => setTimeout(r, 0)) })
+
+    expect(result.current.videoUploadStatus).toBe('done')
+
+    unmount()
+  })
+
+  it('2回目を録画なしで終えても、前回の動画アップロードの状態は出ない (SOCAIAGENT-801)', async () => {
+    jest.spyOn(interviewApi, 'uploadVideo').mockResolvedValue({ video_id: 1, status: 'ok' })
+    const media = fakeMedia()
+    ;(media.stopAndCollectVideoBlob as jest.Mock).mockResolvedValueOnce(bigVideo())
+    const { result, unmount } = renderSession(media)
+    await act(async () => { await result.current.handleJoin() })
+    await act(async () => { await result.current.handleStop() })
+    await flush()
+    expect(result.current.videoUploadStatus).toBe('done')
+
+    await act(async () => { await result.current.handleJoin() })
+    await act(async () => { await result.current.handleStop() })
+    await flush()
+
+    expect(result.current.videoUploadStatus).toBe('idle')
+
+    unmount()
   })
 
   it('終了後に再び参加すれば、もう一度終了できる (#2573)', async () => {

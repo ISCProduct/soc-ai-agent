@@ -61,17 +61,20 @@ func (r *CompanyPublicRepository) FindByName(name string) (*models.Company, erro
 }
 
 // FindAllActiveNames アクティブ企業のIDと名前を取得（審査前のゲスト投稿は返さない）
-func (r *CompanyPublicRepository) FindAllActiveNames(q string) ([]models.CompanyName, error) {
+func (r *CompanyPublicRepository) FindAllActiveNames(q string, limit int) ([]models.CompanyName, error) {
 	var names []models.CompanyName
 	query := r.db.Model(&models.Company{}).
 		Select("id, name").
 		Where("is_active = ?", true).
 		Where(guestEntryVisibilityGuard("companies.id")).
 		Scopes(registryGateScope("companies"))
-	if q = strings.TrimSpace(q); q != "" {
-		query = query.Where("name LIKE ?", "%"+q+"%")
+	if limit <= 0 {
+		limit = companyNameSuggestLimit
 	}
-	err := query.Order("name asc").Find(&names).Error
+	if q = strings.TrimSpace(q); q != "" {
+		query = query.Where("name LIKE ? ESCAPE \"\\\"", "%"+escapeCompanyNameLike(q)+"%")
+	}
+	err := query.Order("name asc").Limit(limit).Find(&names).Error
 	return names, err
 }
 

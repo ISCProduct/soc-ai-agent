@@ -99,6 +99,27 @@ Backlog の期限通知でメンションを飛ばす・`/deadline` で本人確
 - 手動確認（投稿しない）: Lambda を `{"source":"backlog-deadline-reminder","dry_run":true}` で invoke すると、投稿予定の本文が返る。
 - 再試行はしない（成功後の失敗で二重投稿になるため）。失敗は CloudWatch Logs `/aws/lambda/<project>-discord` の `[Reminder]` に残る。
 
+## Backlog の更新を Discord へ転送する（Webhook）
+
+Backlog の Webhook は Backlog 独自の JSON をそのまま送るため、Discord の Webhook へ直接向けると
+400 で拒否される（Discord は `content` に文字列を求める）。Discord 用の Lambda が受けて、
+「誰が・どの課題を・どう変えたか」の文面に組み直して転送する。
+
+- 受け口: `https://<backend_domain>/api/discord/interactions?backlog_token=<トークン>`
+  （Discord の受け口と同じパス。ALB のルールはパスしか見ないので、インフラは増やしていない）
+- Lambda の環境変数: `BACKLOG_WEBHOOK_TOKEN`（24文字以上の乱数）と `DISCORD_BACKLOG_WEBHOOK_URL`（投稿先の Discord Webhook）。
+  どちらかが無ければ転送しない（その URL は 404）。トークンが違えば 401。
+- 通知する種類: 課題の追加・更新・コメント・削除、Wiki の追加・更新・削除、課題のまとめて更新。
+  課題名やコメントの `@everyone` などでは誰にも通知が飛ばない（メンションを無効にして投稿する）。
+- Backlog 側: プロジェクト設定 → インテグレーション → Webhook で、URL を上の受け口に設定する。
+  送信履歴でステータスコードが 204 なら転送できている。
+- 注意:
+  - トークンは URL のクエリに載る。staging の ALB はアクセスログを取っていないので記録されないが、
+    **アクセスログを有効にするとトークンが残る**。有効にするときはトークンを作り直すか、ログの閲覧者を絞る。
+  - Discord への投稿に失敗すると 502 を返し、Backlog が再送する。Discord が受理した後に応答だけ失われた
+    場合は、同じ通知が重複して出ることがある（通知なので許容している）。
+  - 件名・コメント内の Markdown は無効化して載せる（リンクや強調を偽装されないように）。
+
 ## 期限の変更（/deadline）
 
 間に合わないときに、担当者本人が Discord から期限を変更する。Backlog の期限日を更新し、変更履歴をコメントに残す。
