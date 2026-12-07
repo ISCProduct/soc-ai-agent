@@ -262,6 +262,10 @@ jobs:
       - name: 運用アラート通知スクリプトのテスト
         run: ./automation/test/ops-notify-discord-test.sh
 
+      # ES 添削の週次評価（SOCAIAGENT-663）。未計測を成功扱いにしないことと、基準との比較。
+      - name: AI Bench の CI スクリプトのテスト
+        run: ./automation/test/aibench-ci-run-test.sh
+
       # Bind のエラー握りつぶし。#1064 は修正が入らないままクローズされた。
       - name: Bind エラー握りつぶしの検査
         run: ./automation/test/bind-error-check.sh

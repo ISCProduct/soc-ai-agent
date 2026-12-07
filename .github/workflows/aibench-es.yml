@@ -1,0 +1,135 @@
+name: AI Bench (ES)
+
+# ES 添削の品質の評価を週1回測り、リポジトリの基準と比べる（SOCAIAGENT-663）。
+#
+# ES 添削は RAG（rag/）がプロンプトを持つので、RAG を起動してから aibench -target es で測る。
+# aibench.yml（PR＋手動）とは分ける。あちらはフォークの PR のためにキー未設定を成功扱いにするが、
+# 定期実行で成功扱いにすると「未計測」と「劣化なし」が区別できない。
+#
+#   - 起動: 毎週月曜 03:00 JST（schedule）と手動実行（workflow_dispatch）。PR では走らせない
+#   - 比較: docs/research/ai-eval/baseline/es.json（集計値だけ。LLM の出力は含めない）
+#   - 費用: AIBENCH_MAX_COST_USD（既定 $1.00、概算の上限見積もり）を超えるなら API を呼ばずに失敗
+#   - 通知: 失敗（劣化・未計測・RAG の起動失敗を含む）を Discord の既存 Webhook へ
+#
+# GitHub の schedule と workflow_dispatch は、既定ブランチ（main）にあるワークフローだけが対象になる。
+# develop に入れただけでは動かない。基準の取り直しは docs/research/ai-eval/README.md を参照。
+
+on:
+  schedule:
+    # 月曜 03:00 JST = 日曜 18:00 UTC
+    - cron: '0 18 * * 0'
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: 同一入力の実行回数（基準と同じ回数で比べる）
+        default: '2'
+      max_cost_usd:
+        description: 1回の実行の上限（USD、概算の上限見積もり）
+        default: '1.00'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aibench-es
+  cancel-in-progress: false
+
+jobs:
+  aibench-es:
+    name: AI Bench (ES)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      AIBENCH_TARGETS: es
+      AIBENCH_RUNS: ${{ github.event.inputs.runs || '2' }}
+      AIBENCH_MAX_COST_USD: ${{ github.event.inputs.max_cost_usd || '1.00' }}
+      AIBENCH_BASE_REF: ''
+      AIBENCH_BASELINE_DIR: docs/research/ai-eval/baseline
+      AIBENCH_REQUIRE_KEY: '1'
+      RAG_REVIEW_URL: http://127.0.0.1:9000
+
+    steps:
+      - uses: actions/checkout@v7
+
+      # 未計測を早く失敗にする（RAG のビルドを待たない）。値はログに出さない
+      - name: API キーの確認
+        env:
+          OPENAI_API_KEY: ${{ secrets.AIBENCH_OPENAI_API_KEY }}
+        run: |
+          if [ -z "$OPENAI_API_KEY" ]; then
+            echo "::error title=AI Bench (ES) は未計測です::AIBENCH_OPENAI_API_KEY が未設定のため測れません"
+            exit 1
+          fi
+
+      # RAG と評価ハーネスで同じ値が要る。実行ごとに作り、ログでは伏せる
+      - name: RAG の内部トークンを作る
+        run: |
+          token="$(openssl rand -hex 32)"
+          echo "::add-mask::$token"
+          echo "RAG_INTERNAL_TOKEN=$token" >> "$GITHUB_ENV"
+
+      - name: RAG を起動する
+        env:
+          OPENAI_API_KEY: ${{ secrets.AIBENCH_OPENAI_API_KEY }}
+        run: |
+          # compose.yml の rag-review は Backend/.env を読む。CI では内部トークンだけを渡す
+          umask 077
+          printf 'RAG_INTERNAL_TOKEN=%s\n' "$RAG_INTERNAL_TOKEN" > Backend/.env
+          docker compose up -d --build chroma rag-review
+          for _ in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:8000/api/v2/heartbeat >/dev/null \
+              && curl -sf http://127.0.0.1:9000/health | grep -q '"ok":true'; then
+              echo "RAG を起動しました"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error title=RAG が起動しませんでした::5分待っても /health が応答しません（コンテナのログはアーティファクト）"
+          exit 1
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: ./Backend/go.mod
+          cache-dependency-path: ./Backend/go.sum
+
+      - name: aibench を実行して基準と比べる
+        env:
+          # API キーは RAG の起動と評価のステップだけに渡す
+          OPENAI_API_KEY: ${{ secrets.AIBENCH_OPENAI_API_KEY }}
+          AIBENCH_OUT_DIR: ${{ runner.temp }}/aibench
+        run: ./automation/aibench/ci-run.sh
+
+      - name: RAG のログを残す
+        if: failure()
+        run: |
+          mkdir -p "$RUNNER_TEMP/aibench"
+          docker compose logs --no-color --tail 300 chroma rag-review > "$RUNNER_TEMP/aibench/rag-containers.log" 2>&1 || true
+
+      # 結果には LLM の出力本文が入る（固定セットは合成データのみ）。短い期間だけ残す。
+      # baseline-es.json は集計値だけの基準の候補（取り直すときにコミットする）。
+      - name: 結果を保存
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aibench-es-results
+          path: |
+            ${{ runner.temp }}/aibench/*.json
+            ${{ runner.temp }}/aibench/*.log
+            ${{ runner.temp }}/aibench/diff-*.txt
+          retention-days: 14
+          if-no-files-found: ignore
+
+      # 本文には結果を載せず、実行の URL だけを送る
+      - name: Discord へ通知
+        if: failure()
+        env:
+          DISCORD_OPS_WEBHOOK_URL: ${{ secrets.DISCORD_OPS_WEBHOOK_URL }}
+          DISCORD_RELEASE_WEBHOOK_URL: ${{ secrets.DISCORD_RELEASE_WEBHOOK_URL }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          ./automation/ops/notify-discord.sh "⚠️ AI 評価（ES 添削）の週次実行が失敗しました（劣化・未計測・RAG の起動失敗のいずれか）。サマリーを確認してください: $RUN_URL"
+
+      - name: RAG を止める
+        if: always()
+        run: docker compose down -v || true

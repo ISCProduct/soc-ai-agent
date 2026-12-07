@@ -94,7 +94,7 @@ go run ./cmd/aibench -diff /tmp/resume-prev.json,/tmp/resume-4o.json
   既定の5つ（ES 以外）を base と head の両方で測ると概算 $0.74、実測はその約3分の1（$0.25 前後）。
   PR の実行は既定の $1.00 が上限。手動実行の入力 `max_cost_usd` は書き込み権限のある人なら上げられるので、既定を実質の上限として扱い、上げるのは理由があるときだけにする
 - **起動の条件（PR）**: `aibench` ラベルを付けたとき、ラベルが付いた PR への push・再オープンのとき。ほかのラベルを付けても走らない。同じ PR の古い実行は新しい実行で止める
-- **ES 添削は CI で測らない**（RAG の起動が要るため）。手元で測る
+- **ES 添削はここでは測らない**（RAG の起動が要るため）。下の「ES 添削の週次実行」で測る
 - **結果**: ジョブサマリーに head の結果と base との差分を出し、劣化を検知したらジョブを失敗させる。結果JSONとログはアーティファクト（14日）に残る
 - **base に無い評価対象**（新しく足したもの）は差分を取らず、head だけ測る
 - **固定セットを変えた PR** は base と head で入力が違うので、差分は参考として出すだけで劣化の判定に使わない
@@ -102,6 +102,28 @@ go run ./cmd/aibench -diff /tmp/resume-prev.json,/tmp/resume-4o.json
 - **シークレット**: `AIBENCH_OPENAI_API_KEY`。未設定やフォークの PR では、案内と「未計測」の警告（注釈）を出して成功で終わる。
   PR の中で `ci-run.sh` を書き換えればキーを読めるので（`pull_request` でシークレットを渡す設計の性質）、利用上限を付けた aibench 専用のキーを使う
 - **所要時間**: 既定の5つを base と head で測ると 40〜60 分程度（逐次実行。`resume` が長い）
+
+### ES 添削の週次実行（SOCAIAGENT-663）
+
+`.github/workflows/aibench-es.yml`。RAG（chroma・rag-review）を起動し、`es` だけを測って、リポジトリの基準と比べる。
+スクリプトは同じ `automation/aibench/ci-run.sh`（`AIBENCH_BASELINE_DIR` と `AIBENCH_REQUIRE_KEY=1` を渡す）。
+
+| 項目 | 内容 |
+|---|---|
+| 起動 | 毎週月曜 03:00 JST（`schedule`、cron は UTC の `0 18 * * 0`）と手動実行。**PR では走らせない** |
+| 比べる相手 | `docs/research/ai-eval/baseline/es.json`（基準。集計値だけで、呼び出しごとの記録 `observations` は含めない） |
+| 費用の上限 | `AIBENCH_MAX_COST_USD`（既定 **$1.00**）。超える見積もりなら API を呼ばずに失敗する |
+| 失敗にするもの | 劣化の検知、API キー未設定（未計測）、RAG の起動失敗、1件も計測できなかったとき |
+| 通知 | 失敗したら Discord の既存 Webhook（`DISCORD_OPS_WEBHOOK_URL`、無ければ `DISCORD_RELEASE_WEBHOOK_URL`）へ実行の URL を送る。結果の中身は載せない |
+| 結果 | ジョブサマリーと、アーティファクト `aibench-es-results`（14日）。基準の候補 `baseline-es.json` も入る |
+
+- **schedule と手動実行は、既定ブランチ（main）にあるワークフローだけが対象になる。** develop にマージしただけでは動かない
+- **基準が無いとき**は測るだけで比べず、警告を出して成功で終わる（初回）
+- **固定セット（`es.jsonl`）を変えたとき**は、基準と入力が違うので差分は参考として出すだけにする。基準を取り直す
+- **基準の取り直し**: 手動実行のアーティファクトから `baseline-es.json` を取り出し、`docs/research/ai-eval/baseline/es.json` として PR でコミットする。
+  プロンプトやモデルを意図して変えたときも取り直す（変えた PR と同じ PR に入れると、レビューで数値の変化が見える）
+- RAG の内部トークン（`RAG_INTERNAL_TOKEN`）は実行ごとに作り、ログでは伏せる
+- 件数が 42 件と少ないので、σ の閾値だけでは小さな退行を見逃しうる。週ごとのサマリーで推移も見る
 
 ---
 
