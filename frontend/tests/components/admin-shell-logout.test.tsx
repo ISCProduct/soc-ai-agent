@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { AdminShell } from '@/components/admin/AdminShell'
 import { authService } from '@/lib/auth'
 
@@ -17,7 +17,7 @@ jest.mock('@/lib/admin/school-access', () => ({
 jest.mock('@/lib/auth', () => ({
   authService: {
     ensureFreshAdminToken: jest.fn(),
-    logout: jest.fn(),
+    logout: jest.fn().mockResolvedValue(undefined),
   },
 }))
 
@@ -30,6 +30,7 @@ const ensureFreshAdminToken = authService.ensureFreshAdminToken as jest.Mock
 describe('AdminShell のログアウト', () => {
   afterEach(() => {
     jest.clearAllMocks()
+    ;(authService.logout as jest.Mock).mockResolvedValue(undefined)
   })
 
   it('ログアウトを押すと、セッションを消してログイン画面へ移る', async () => {
@@ -40,7 +41,22 @@ describe('AdminShell のログアウト', () => {
     fireEvent.click(screen.getByRole('button', { name: 'ログアウト' }))
 
     expect(authService.logout).toHaveBeenCalledTimes(1)
-    expect(push).toHaveBeenCalledWith('/login')
+    await waitFor(() => expect(push).toHaveBeenCalledWith('/login'))
+  })
+
+  it('Cookie の削除が終わるまでログイン画面へ移らない', async () => {
+    ensureFreshAdminToken.mockResolvedValue(undefined)
+    let finish: () => void = () => {}
+    ;(authService.logout as jest.Mock).mockReturnValue(new Promise<void>((resolve) => { finish = resolve }))
+    render(<AdminShell><p>管理の本文</p></AdminShell>)
+    await screen.findByText('管理の本文')
+
+    fireEvent.click(screen.getByRole('button', { name: 'ログアウト' }))
+    await Promise.resolve()
+    expect(push).not.toHaveBeenCalled()
+
+    finish()
+    await waitFor(() => expect(push).toHaveBeenCalledWith('/login'))
   })
 
   it('管理者セッションを更新できない画面でもログアウトできる', async () => {

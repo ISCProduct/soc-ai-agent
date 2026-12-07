@@ -144,9 +144,9 @@ export function AdminShell({ children }: { children: ReactNode }) {
       <Divider sx={{ mt: 1.5 }} />
       <List dense disablePadding sx={{ mt: 0.5 }}>
         <ListItemButton
+          // Cookie の削除が終わってから移る。先に移って次のログインが済むと、遅れた削除が新しい Cookie を消す
           onClick={() => {
-            authService.logout()
-            router.push('/login')
+            void authService.logout().then(() => router.push('/login'))
           }}
           sx={{ minHeight: 44 }}
         >
