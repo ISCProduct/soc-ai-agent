@@ -12,11 +12,14 @@ import {
   parseApiErrorMessage,
 } from '../utils'
 
-const REVIEW_FAILED_MESSAGE = 'レビューに失敗しました。時間をおいてもう一度お試しください。'
+// BE が本文を返さないときの既定の文言（画面にそのまま出る）
+const MSG_UPLOAD_FAILED = '書類のアップロードに失敗しました'
+const MSG_REVIEW_FAILED = 'レビューに失敗しました。時間をおいてもう一度お試しください。'
+const MSG_DOWNLOAD_FAILED = '注釈つきPDFのダウンロードに失敗しました'
 
 function userFacingMessage(message: unknown): string {
   const text = typeof message === 'string' ? message.trim() : ''
-  return text !== '' && text.length <= 200 ? text : REVIEW_FAILED_MESSAGE
+  return text !== '' && text.length <= 200 ? text : MSG_REVIEW_FAILED
 }
 
 /**
@@ -227,12 +230,12 @@ export function useResumePage() {
       })
       if (!response.ok) {
         const errText = await response.text()
-        throw new Error(parseApiErrorMessage(errText, 'Upload failed'))
+        throw new Error(parseApiErrorMessage(errText, MSG_UPLOAD_FAILED))
       }
       const data = await response.json()
       setDocumentId(data?.document?.id ?? null)
     } catch (err) {
-      setUploadError(err instanceof Error ? err.message : 'Upload failed')
+      setUploadError(err instanceof Error ? err.message : MSG_UPLOAD_FAILED)
     } finally {
       setLoading(false)
     }
@@ -346,7 +349,7 @@ export function useResumePage() {
 
       if (!response.ok || !response.body) {
         const errText = await response.text()
-        throw new Error(errText || 'Review failed')
+        throw new Error(parseApiErrorMessage(errText, MSG_REVIEW_FAILED))
       }
 
       const reader = response.body.getReader()
@@ -439,7 +442,7 @@ export function useResumePage() {
       if (err instanceof DOMException && err.name === 'AbortError') {
         return
       }
-      setReviewError(err instanceof Error ? err.message : 'Review failed')
+      setReviewError(err instanceof Error ? err.message : MSG_REVIEW_FAILED)
     } finally {
       if (!abortController.signal.aborted) {
         setReviewLoading(false)
@@ -449,25 +452,27 @@ export function useResumePage() {
 
   const handleDownload = () => {
     if (!documentId) {
-      setReviewError('document_id が未設定です')
+      // 結果画面でも見えるよう annotateError に入れる（reviewError は入力画面にしか出ない）
+      setAnnotateError('書類が見つかりません。もう一度アップロードしてください')
       return
     }
     void (async () => {
       try {
-        setReviewError('')
+        setAnnotateError('')
         const response = await fetch(`/api/resume/annotated?document_id=${documentId}`, {
           headers: authService.getUserFetchHeaders(),
         })
         if (!response.ok) {
           const errText = await response.text()
-          throw new Error(errText || 'Download failed')
+          throw new Error(parseApiErrorMessage(errText, MSG_DOWNLOAD_FAILED))
         }
         const blob = await response.blob()
         const url = URL.createObjectURL(blob)
         window.open(url, '_blank')
         setTimeout(() => URL.revokeObjectURL(url), 60_000)
       } catch (err) {
-        setReviewError(err instanceof Error ? err.message : 'Download failed')
+        // ネットワーク断などの TypeError（Failed to fetch）はブラウザの英語文言なので出さない
+        setAnnotateError(err instanceof Error && !(err instanceof TypeError) ? err.message : MSG_DOWNLOAD_FAILED)
       }
     })()
   }

@@ -137,6 +137,11 @@ export function ResumeFindingsPane({
         )}
       </Stack>
 
+      {!showNav && findings.length === 0 && (
+        <Typography role="status" sx={{ fontSize: 14, color: UI.inkSoft, px: 2.5, py: 2 }}>
+          該当する指摘はありません
+        </Typography>
+      )}
       <Box component="ol" sx={{ flex: 1, overflow: 'auto', listStyle: 'none', m: 0, p: 0 }}>
         {pages.map((page) => {
           const group = findings.filter((f) => f.page === page)
