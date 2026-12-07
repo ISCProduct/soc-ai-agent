@@ -38,6 +38,12 @@ describe('本番の Content-Security-Policy', () => {
     expect(csp(await headersFor('/interview'))).toContain("'wasm-unsafe-eval'")
   })
 
+  it('面接ページの img-src だけ blob: を許可する', async () => {
+    const imgSrc = (value: string) => value.split(';').find((part) => part.trim().startsWith('img-src')) ?? ''
+    expect(imgSrc(csp(await headersFor('/interview')))).toContain('blob:')
+    expect(imgSrc(csp(await headersFor('/(.*)')))).not.toContain('blob:')
+  })
+
   it('面接ページ以外には WebAssembly の許可を広げない', async () => {
     expect(csp(await headersFor('/(.*)'))).not.toContain("'wasm-unsafe-eval'")
   })
