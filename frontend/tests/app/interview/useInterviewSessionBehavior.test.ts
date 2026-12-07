@@ -17,8 +17,8 @@ Object.assign(globalThis, { TextEncoder, TextDecoder })
 import { interviewApi } from '@/lib/interview'
 
 jest.mock('@/app/interview/hooks/useHandsFreeVad', () => ({
-  useHandsFreeVad: (opts: { enabled: boolean }) => {
-    ;(globalThis as { __mockVadEnabled?: boolean }).__mockVadEnabled = opts.enabled
+  useHandsFreeVad: (opts: { handsFreeMode: boolean }) => {
+    ;(globalThis as { __mockVadEnabled?: boolean }).__mockVadEnabled = opts.handsFreeMode
   },
 }))
 

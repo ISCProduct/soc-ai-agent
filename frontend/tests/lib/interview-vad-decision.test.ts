@@ -11,6 +11,7 @@ import {
   SILENCE_MS,
   MIN_RECORDING_MS,
   PAUSE_MS,
+  WARMUP_FRAMES,
   type VadState,
 } from '@/app/interview/lib/vadDecision'
 
@@ -222,5 +223,20 @@ describe('発話の区切り', () => {
   it('最短録音時間の前の無音では pause を出さない', () => {
     const { state, t0 } = speakingState()
     expect(stepVad(state, { rms: 0, now: t0 + PAUSE_MS, canStart: true }).action).toBe('none')
+  })
+
+  it('ボタン録音(externalRecording)中は pause を出し、stop は出さない', () => {
+    let state = initialVadState()
+    // 較正を済ませる
+    for (let i = 0; i < WARMUP_FRAMES; i++) {
+      state = stepVad(state, { rms: 0.001, now: i, canStart: false, externalRecording: false }).state
+    }
+    const t0 = 10_000
+    state = stepVad(state, { rms: 0.5, now: t0, canStart: false, externalRecording: true }).state
+    expect(state.recording).toBe(true)
+    let now = t0 + 16
+    state = stepVad(state, { rms: 0, now, canStart: false, externalRecording: true }).state
+    expect(stepVad(state, { rms: 0, now: now + PAUSE_MS, canStart: false, externalRecording: true }).action).toBe('pause')
+    expect(stepVad(state, { rms: 0, now: now + SILENCE_MS, canStart: false, externalRecording: true }).action).not.toBe('stop')
   })
 })
