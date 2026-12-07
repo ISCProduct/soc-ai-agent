@@ -145,15 +145,26 @@ func (s *Speech) Chat(ctx context.Context, systemPrompt string, history []map[st
 	}, local)
 }
 
-// Speak は読み上げの音声を作る。ローカル（VOICEVOX）は WAV を返す（OpenAI は mp3）。
-func (s *Speech) Speak(ctx context.Context, text, voice string) ([]byte, Outcome, error) {
-	var local func(context.Context) ([]byte, error)
+// speakAudio は読み上げの音声と、その呼び出しだけの口形キュー。
+type speakAudio struct {
+	wav  []byte
+	cues []MouthCue
+}
+
+// Speak は読み上げの音声を作る。ローカル（VOICEVOX）は WAV と口形キューを返す（OpenAI は mp3、キューは nil）。
+func (s *Speech) Speak(ctx context.Context, text, voice string) ([]byte, []MouthCue, Outcome, error) {
+	var local func(context.Context) (speakAudio, error)
 	if s.tts != nil {
-		local = func(c context.Context) ([]byte, error) { return s.tts.Speak(c, text) }
+		local = func(c context.Context) (speakAudio, error) {
+			wav, cues, err := s.tts.Speak(c, text)
+			return speakAudio{wav: wav, cues: cues}, err
+		}
 	}
-	return run(ctx, s, StageTTS, s.ttsBreaker, func(c context.Context) ([]byte, error) {
-		return s.primary.TTS(c, text, voice)
+	res, out, err := run(ctx, s, StageTTS, s.ttsBreaker, func(c context.Context) (speakAudio, error) {
+		wav, err := s.primary.TTS(c, text, voice)
+		return speakAudio{wav: wav}, err
 	}, local)
+	return res.wav, res.cues, out, err
 }
 
 // run は OpenAI → ローカルの順に呼ぶ。

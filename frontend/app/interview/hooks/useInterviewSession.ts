@@ -160,7 +160,8 @@ export function useInterviewSession({
 
   useHandsFreeVad({
     // 文字回答に入るときはトグルを OFF にする。その後学生が ON に戻したら、その操作を尊重する。
-    enabled: handsFreeMode,
+    handsFreeMode,
+    isRecording,
     status,
     streamRef: media.streamRef,
     isRecordingRef,
