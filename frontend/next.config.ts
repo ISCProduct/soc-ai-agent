@@ -21,19 +21,17 @@ const videoUploadSrc = videoUploadOrigin ? ` ${videoUploadOrigin}` : ''
  * しまうため、本番だけで踏む。`'wasm-unsafe-eval'` が許すのはWebAssemblyの
  * コンパイルだけで、JavaScriptの eval() は許可しない。
  */
-function cspValue({ wasm, imgBlob = false }: { wasm: boolean; imgBlob?: boolean }): string {
+function cspValue({ wasm }: { wasm: boolean }): string {
   // 開発モードのバンドラ（Turbopack）が eval() を使うため 'unsafe-eval' が必要
   const scriptSrc = isDev
     ? "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://va.vercel-scripts.com"
     : `script-src 'self' 'unsafe-inline'${wasm ? " 'wasm-unsafe-eval'" : ''} https://va.vercel-scripts.com`
-  // 面接の3Dモデルは埋め込みテクスチャを blob: で読むことがある（SOCAIAGENT-749）
-  const imgSrc = imgBlob ? "img-src 'self' data: blob: https:" : "img-src 'self' data: https:"
   return [
     "default-src 'self'",
     scriptSrc,
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src 'self' https://fonts.gstatic.com",
-    imgSrc,
+    "img-src 'self' data: https:",
     // blob: URL の音声/動画再生を許可（AI面接の TTS は blob: 経由で再生。connect-src の blob: では不足）
     // 録画の再生は同じバケットの署名付き URL を <video> に入れるので、そのバケットも許可する（SOCAIAGENT-842）
     // 変数を設定していない環境では許可が入らず、録画は再生できない（直接アップロードと同じ変数で有効になる）
@@ -72,7 +70,7 @@ const interviewPermissionsHeader = {
 // Live2D(Cubism Core)のWebAssemblyを使うのは面接ページだけなので、許可もここに限る
 const interviewCspHeader = {
   key: 'Content-Security-Policy',
-  value: cspValue({ wasm: true, imgBlob: true }),
+  value: cspValue({ wasm: true }),
 }
 
 const nextConfig: NextConfig = {
@@ -102,10 +100,6 @@ const nextConfig: NextConfig = {
         // Live2D の資産（Core・モデル・テクスチャ）はデプロイ時にしか変わらない。
         // 既定の max-age=0 だと面接のたびに全部を問い合わせ直すので、1日はキャッシュさせる。
         source: '/live2d/:path*',
-        headers: [{ key: 'Cache-Control', value: 'public, max-age=86400, stale-while-revalidate=604800' }],
-      },
-      {
-        source: '/avatar3d/:path*',
         headers: [{ key: 'Cache-Control', value: 'public, max-age=86400, stale-while-revalidate=604800' }],
       },
       {

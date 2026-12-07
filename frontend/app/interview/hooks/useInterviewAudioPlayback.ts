@@ -1,18 +1,8 @@
 'use client'
 
 import { useRef, useState } from 'react'
-import { createAiAudioMeter, measureLevel, setAiAudioMeter } from '@/lib/interview/ai-audio-meter'
+import { measureLevel, setAiAudioMeter } from '@/lib/interview/ai-audio-meter'
 import { applyAudioOutput } from '@/lib/interview/audio-output'
-import {
-  resolveMouthCues,
-  type MouthCue,
-  type ReadingPhrase,
-} from '@/lib/interview/mouth-cues'
-
-export type PlayAudioOptions = {
-  reading?: ReadingPhrase[] | null
-  mouthCues?: Array<{ start_ms: number; end_ms: number; shape: string }> | null
-}
 
 /**
  * 面接官の応答音声の再生と、リップシンク用の音量（aiLevel）。
@@ -38,7 +28,7 @@ export function useInterviewAudioPlayback() {
    * cleanupConnection が世代を進めていても更新後の値を読むため stale 判定を通過し、
    * レポート画面へ遷移した後に面接官の音声が鳴り出す。
    */
-  const playAudioBlob = async (blob: Blob, gen: number, opts: PlayAudioOptions = {}): Promise<void> => {
+  const playAudioBlob = async (blob: Blob, gen: number): Promise<void> => {
     // 終了済み（または次のターンに切り替わった後）なら、再生を始めない
     if (gen !== audioGenerationRef.current) return
     const url = URL.createObjectURL(blob)
@@ -48,7 +38,6 @@ export function useInterviewAudioPlayback() {
     setAiSpeaking(true)
 
     let rafId: number | null = null
-    let mouthCues: MouthCue[] = []
 
     const cleanup = () => {
       if (rafId !== null) {
@@ -85,22 +74,6 @@ export function useInterviewAudioPlayback() {
       // await中に次のターンが始まっていれば、この古い音声は再生せず破棄する
       if (gen !== audioGenerationRef.current) { cleanup(); return }
 
-      // 3D 口パク用の時刻表。サーバー cues があれば優先。無ければ波形から区間を取る。
-      try {
-        const ab = await blob.arrayBuffer()
-        if (gen !== audioGenerationRef.current) { cleanup(); return }
-        const decoded = await ctx.decodeAudioData(ab.slice(0))
-        const ch = decoded.getChannelData(0)
-        mouthCues = resolveMouthCues({
-          reading: opts.reading,
-          serverCues: opts.mouthCues,
-          samples: ch,
-          sampleRate: decoded.sampleRate,
-        })
-      } catch {
-        mouthCues = resolveMouthCues({ reading: opts.reading, serverCues: opts.mouthCues })
-      }
-
       const source = ctx.createMediaElementSource(el)
       const analyser = ctx.createAnalyser()
       analyser.fftSize = 512
@@ -113,15 +86,13 @@ export function useInterviewAudioPlayback() {
         setAiLevel(measureLevel(analyser, timeData))
         rafId = requestAnimationFrame(trackLevel)
       }
-      // Live2D / 3D は状態(再描画)を経由せずここから直接読む。出力遅延ぶん音より先に測れてしまうので、
+      // Live2D は状態(再描画)を経由せずここから直接読む。出力遅延ぶん音より先に測れてしまうので、
       // 遅れの秒数も渡して、描画側で口を遅らせる。
       const meterBuf = new Uint8Array(analyser.fftSize)
-      setAiAudioMeter(createAiAudioMeter(
-        () => measureLevel(analyser, meterBuf),
-        (ctx.outputLatency || 0) + (ctx.baseLatency || 0),
-        mouthCues,
-        () => (Number.isFinite(el.currentTime) ? el.currentTime : 0),
-      ))
+      setAiAudioMeter({
+        read: () => measureLevel(analyser, meterBuf),
+        latencySec: (ctx.outputLatency || 0) + (ctx.baseLatency || 0),
+      })
       rafId = requestAnimationFrame(trackLevel)
       aiLevelRafRef.current = rafId
     } catch (err) {

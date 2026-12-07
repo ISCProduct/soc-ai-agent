@@ -20,8 +20,8 @@ import * as Sentry from '@sentry/nextjs'
 jest.mock('@sentry/nextjs', () => ({ captureException: jest.fn() }))
 
 jest.mock('@/app/interview/hooks/useHandsFreeVad', () => ({
-  useHandsFreeVad: (opts: { handsFreeMode: boolean }) => {
-    ;(globalThis as { __mockVadEnabled?: boolean }).__mockVadEnabled = opts.handsFreeMode
+  useHandsFreeVad: (opts: { enabled: boolean }) => {
+    ;(globalThis as { __mockVadEnabled?: boolean }).__mockVadEnabled = opts.enabled
   },
 }))
 

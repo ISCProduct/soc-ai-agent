@@ -52,11 +52,11 @@ func (s *InterviewService) chatInterview(ctx context.Context, systemPrompt strin
 	return s.speech.Chat(ctx, systemPrompt, history)
 }
 
-// speak は読み上げの音声を作る。ローカルは WAV と、その呼び出しの口形キューを返す。
-func (s *InterviewService) speak(ctx context.Context, text, voice string) ([]byte, []aifailover.MouthCue, aifailover.Outcome, error) {
+// speak は読み上げの音声を作る。ローカルは WAV を返す。
+func (s *InterviewService) speak(ctx context.Context, text, voice string) ([]byte, aifailover.Outcome, error) {
 	if s.speech == nil {
 		audio, err := s.openaiClient.TTS(ctx, text, voice)
-		return audio, nil, aifailover.Outcome{PrimaryTried: true}, err
+		return audio, aifailover.Outcome{PrimaryTried: true}, err
 	}
 	return s.speech.Speak(ctx, text, voice)
 }

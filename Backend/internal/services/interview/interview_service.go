@@ -356,10 +356,6 @@ type TurnResult struct {
 	// FE はこれを受けて既存の終了経路（/finish）で面接を終え、途中までのレポートを作る。
 	LimitReached bool
 	LimitReason  string
-	// AIReading は応答文の読み（カタカナ）。3D 口パク用。古いフロントは無視する（SOCAIAGENT-749）。
-	AIReading []ReadingPhrase
-	// AIMouthCues は VOICEVOX 経路のときだけ埋める正確な口の形の時刻表。無ければ省略（nil）。
-	AIMouthCues []MouthCue
 }
 
 func (s *InterviewService) estimateCost(start, end *time.Time) float64 {
