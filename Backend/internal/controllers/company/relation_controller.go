@@ -39,7 +39,7 @@ const maxHintGapNameRunes = 100
 
 // hintGapRecorder は面接傾向を出せなかった企業を記録する（管理画面の一覧に出す）。
 type hintGapRecorder interface {
-	Record(ctx context.Context, companyName string, companyID *uint, position string, at time.Time) error
+	Record(ctx context.Context, companyName string, companyID *uint, position string, reporterUserID uint, at time.Time) error
 	ResolveByName(ctx context.Context, companyName string, at time.Time) error
 }
 
@@ -349,9 +349,11 @@ func (ctrl *CompanyRelationController) resolveHintGap(ctx context.Context, compa
 // POST /api/companies/interview-hints/missing（ログイン必須）
 //
 // 企業名は学生の入力なので、偽の名前で一覧を埋められないよう、ログイン中の学生の要求だけを、
-// 100文字までの名前に限って受け付ける。企業DBにその企業自身の情報があれば記録しない。
+// 100文字までの名前に限って受け付ける（1人が新しく足せる件数にも上限がある）。
+// 企業DBにその企業自身の情報があれば記録しない。
 func (ctrl *CompanyRelationController) ReportInterviewHintGap(ctx echo.Context) error {
-	if _, ok := middleware.UserIDFromContext(ctx.Request().Context()); !ok {
+	userID, ok := middleware.UserIDFromContext(ctx.Request().Context())
+	if !ok {
 		return echo.NewHTTPError(http.StatusUnauthorized, "login required")
 	}
 	var req interviewHintsRequest
@@ -377,7 +379,7 @@ func (ctrl *CompanyRelationController) ReportInterviewHintGap(ctx echo.Context) 
 	if exact && companyID > 0 {
 		id = &companyID
 	}
-	if err := ctrl.hintGaps.Record(ctx.Request().Context(), req.CompanyName, id, req.Position, time.Now()); err != nil {
+	if err := ctrl.hintGaps.Record(ctx.Request().Context(), req.CompanyName, id, req.Position, userID, time.Now()); err != nil {
 		return httpapi.InternalError(err)
 	}
 	return ctx.NoContent(http.StatusNoContent)

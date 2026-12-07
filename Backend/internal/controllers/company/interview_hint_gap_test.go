@@ -22,7 +22,7 @@ type fakeHintGaps struct {
 	resolved []string
 }
 
-func (f *fakeHintGaps) Record(_ context.Context, name string, id *uint, _ string, _ time.Time) error {
+func (f *fakeHintGaps) Record(_ context.Context, name string, id *uint, _ string, _ uint, _ time.Time) error {
 	f.recorded = append(f.recorded, name)
 	f.ids = append(f.ids, id)
 	return nil

@@ -13,6 +13,9 @@ import (
 // maxOpenHintGaps は未対応として持つ行の上限。偽の企業名で表が膨らみ続けないようにする。
 const maxOpenHintGaps = 500
 
+// maxOpenHintGapsPerReporter は学生1人が新しく足せる未対応の行の上限。
+const maxOpenHintGapsPerReporter = 20
+
 // InterviewHintGapRepository は面接傾向を出せなかった企業（interview_hint_gaps）の永続化。
 type InterviewHintGapRepository struct {
 	db *gorm.DB
@@ -29,33 +32,41 @@ func truncateRunes(s string, n int) string {
 	return string([]rune(s)[:n])
 }
 
-// Record は面接傾向を出せなかったことを記録する。同じ企業名は1行にまとめて回数を足し、
+// Record は面接傾向を出せなかったことを記録する。同じ企業名の行があれば回数を足し、
 // 対応済みにしたものでも再び起きたら一覧へ戻す（resolved_at を空にする）。
-// 未対応の行が maxOpenHintGaps 件に達していたら、新しい企業名は足さない（既にある行は更新する）。
-func (r *InterviewHintGapRepository) Record(ctx context.Context, companyName string, companyID *uint, position string, at time.Time) error {
+//
+// 新しい企業名は、未対応が全体で maxOpenHintGaps 件、報告した学生1人あたり
+// maxOpenHintGapsPerReporter 件に達していたら足さない（偽の名前で一覧を埋められないように）。
+func (r *InterviewHintGapRepository) Record(ctx context.Context, companyName string, companyID *uint, position string, reporterUserID uint, at time.Time) error {
 	name := truncateRunes(companyName, 191)
+	pos := truncateRunes(position, 100)
 	db := r.db.WithContext(ctx)
-	var open int64
+	res := db.Exec(
+		`UPDATE interview_hint_gaps
+		 SET miss_count = miss_count + 1, company_id = COALESCE(?, company_id), position = ?, last_seen_at = ?, resolved_at = NULL
+		 WHERE company_name = ?`,
+		companyID, pos, at, name,
+	)
+	if res.Error != nil || res.RowsAffected > 0 {
+		return res.Error
+	}
+	var open, mine int64
 	if err := db.Model(&models.InterviewHintGap{}).Where("resolved_at IS NULL").Count(&open).Error; err != nil {
 		return err
 	}
-	if open >= maxOpenHintGaps {
-		// ponytail: 件数確認と挿入の間の競合で上限を数件超えうる。一覧の荒らし対策なので許容する
-		return db.Exec(
-			`UPDATE interview_hint_gaps SET miss_count = miss_count + 1, company_id = COALESCE(?, company_id), last_seen_at = ? WHERE company_name = ?`,
-			companyID, at, name,
-		).Error
+	if err := db.Model(&models.InterviewHintGap{}).Where("resolved_at IS NULL AND reporter_user_id = ?", reporterUserID).Count(&mine).Error; err != nil {
+		return err
 	}
+	// ponytail: 件数確認と挿入の間の競合で上限を数件超えうる。一覧の荒らし対策なので許容する
+	if open >= maxOpenHintGaps || mine >= maxOpenHintGapsPerReporter {
+		return nil
+	}
+	// 同時に同じ名前が来たときは一意制約にぶつかるので、その場合は回数を足すだけにする
 	return db.Exec(
-		`INSERT INTO interview_hint_gaps (company_name, company_id, position, miss_count, first_seen_at, last_seen_at)
-		 VALUES (?, ?, ?, 1, ?, ?)
-		 ON DUPLICATE KEY UPDATE
-		   miss_count = miss_count + 1,
-		   company_id = COALESCE(VALUES(company_id), company_id),
-		   position = VALUES(position),
-		   last_seen_at = VALUES(last_seen_at),
-		   resolved_at = NULL`,
-		name, companyID, truncateRunes(position, 100), at, at,
+		`INSERT INTO interview_hint_gaps (company_name, company_id, position, reporter_user_id, miss_count, first_seen_at, last_seen_at)
+		 VALUES (?, ?, ?, ?, 1, ?, ?)
+		 ON DUPLICATE KEY UPDATE miss_count = miss_count + 1, last_seen_at = VALUES(last_seen_at), resolved_at = NULL`,
+		name, companyID, pos, reporterUserID, at, at,
 	).Error
 }
 
