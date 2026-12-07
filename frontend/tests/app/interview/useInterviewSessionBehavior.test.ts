@@ -14,7 +14,10 @@ import { act, renderHook } from '@testing-library/react'
 
 Object.assign(globalThis, { TextEncoder, TextDecoder })
 
-import { interviewApi } from '@/lib/interview'
+import { interviewApi, VideoUploadError } from '@/lib/interview'
+import * as Sentry from '@sentry/nextjs'
+
+jest.mock('@sentry/nextjs', () => ({ captureException: jest.fn() }))
 
 jest.mock('@/app/interview/hooks/useHandsFreeVad', () => ({
   useHandsFreeVad: (opts: { enabled: boolean }) => {
@@ -977,6 +980,24 @@ describe('useInterviewSession の挙動', () => {
 
     expect(result.current.videoUploadStatus).toBe('idle')
     expect(result.current.videoUploadProgress).toBe(0)
+
+    unmount()
+  })
+
+  it('動画アップロードの失敗は、失敗した段階つきで Sentry に送る (SOCAIAGENT-843)', async () => {
+    const err = new VideoUploadError('put', new Error('アップロードに失敗しました (HTTP 403)'))
+    jest.spyOn(interviewApi, 'uploadVideo').mockRejectedValue(err)
+    const media = fakeMedia()
+    ;(media.stopAndCollectVideoBlob as jest.Mock).mockResolvedValueOnce(bigVideo())
+    const { result, unmount } = renderSession(media)
+    await act(async () => { await result.current.handleJoin() })
+    await act(async () => { await result.current.handleStop() })
+    await flush()
+
+    expect(result.current.videoUploadStatus).toBe('error')
+    expect(Sentry.captureException).toHaveBeenCalledWith(err, expect.objectContaining({
+      tags: { feature: 'interview_video_upload', video_upload_stage: 'put' },
+    }))
 
     unmount()
   })

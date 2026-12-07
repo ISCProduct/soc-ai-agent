@@ -1,8 +1,9 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import * as Sentry from '@sentry/nextjs'
 import { User } from '@/lib/auth'
-import { interviewApi, interviewLimits, InterviewSession } from '@/lib/interview'
+import { interviewApi, interviewLimits, InterviewSession, type VideoUploadError } from '@/lib/interview'
 import { parseMediaError } from '@/lib/interview/utils'
 import { WeightScore } from '@/components/feedback/ScoreUpdateBanner'
 import type { InterviewMedia } from './useInterviewMedia'
@@ -329,7 +330,14 @@ export function useInterviewSession({
         (percent) => { if (!isStale()) setVideoUploadProgress(percent) },
       )
         .then(() => { if (!isStale()) { setVideoUploadStatus('done'); setVideoSizeWarning(null) } })
-        .catch(() => { if (!isStale()) setVideoUploadStatus('error') })
+        .catch((err: unknown) => {
+          // 本番で録画が残らない原因を段階ごとに数える（SOCAIAGENT-843）。URL・ファイルの中身は送らない
+          Sentry.captureException(err, {
+            tags: { feature: 'interview_video_upload', video_upload_stage: (err as Partial<VideoUploadError> | null)?.stage ?? 'unknown' },
+            extra: { size_mb: Number(sizeMB) },
+          })
+          if (!isStale()) setVideoUploadStatus('error')
+        })
     }
 
     // 待ちのあいだに「もう一度練習する」と世代が進む。遅れて戻った終了処理は新しい面接へ書き込まない(SOCAIAGENT-801)

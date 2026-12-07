@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 
-import { interviewApi } from '@/lib/interview'
+import { interviewApi, VideoUploadError } from '@/lib/interview'
 
 /**
  * 録画はブラウザから S3 へ直接送る（SOCAIAGENT-830）。
@@ -129,5 +129,42 @@ describe('録画の直接アップロード', () => {
     expect(FakeXHR.last?.method).toBe('POST')
     expect(FakeXHR.last?.url).toBe('/api/bff/interviews/9/upload-video')
     expect(FakeXHR.last?.headers).toEqual({ 'X-User-Token': 't' })
+  })
+
+  // 本番で録画が残らない原因を追えるよう、どの段階で失敗したかを例外に持たせる（SOCAIAGENT-843）
+  describe('失敗した段階', () => {
+    async function stageOf(p: Promise<unknown>): Promise<string> {
+      const err = await p.then(() => null, (e: unknown) => e)
+      expect(err).toBeInstanceOf(VideoUploadError)
+      return (err as VideoUploadError).stage
+    }
+
+    it('URL の発行に失敗したら begin', async () => {
+      global.fetch = jest.fn(async () => json(500, { message: 'x' })) as typeof fetch
+      expect(await stageOf(interviewApi.uploadVideo(9, new Blob(['x'], { type: 'video/webm' })))).toBe('begin')
+    })
+
+    it('S3 への PUT に失敗したら put', async () => {
+      FakeXHR.status = 403
+      global.fetch = jest.fn(async () =>
+        json(201, { video_id: 4, upload_url: 'https://upload.example.test/signed', content_type: 'video/webm' }),
+      ) as typeof fetch
+      expect(await stageOf(interviewApi.uploadVideo(9, new Blob(['x'], { type: 'video/webm' })))).toBe('put')
+    })
+
+    it('完了確認に失敗したら complete', async () => {
+      global.fetch = jest.fn(async (url: RequestInfo | URL) =>
+        String(url).endsWith('/videos/uploads')
+          ? json(201, { video_id: 4, upload_url: 'https://upload.example.test/signed', content_type: 'video/webm' })
+          : json(500, { message: 'x' }),
+      ) as typeof fetch
+      expect(await stageOf(interviewApi.uploadVideo(9, new Blob(['x'], { type: 'video/webm' })))).toBe('complete')
+    })
+
+    it('サーバー経由の送信に失敗したら legacy', async () => {
+      delete process.env.NEXT_PUBLIC_VIDEO_UPLOAD_ORIGIN
+      FakeXHR.status = 400
+      expect(await stageOf(interviewApi.uploadVideo(9, new Blob(['x'], { type: 'video/webm' })))).toBe('legacy')
+    })
   })
 })
