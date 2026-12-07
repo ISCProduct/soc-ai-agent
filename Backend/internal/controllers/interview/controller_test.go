@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -86,16 +87,39 @@ func TestInterviewController_Create_Success(t *testing.T) {
 	svc.AssertExpectations(t)
 }
 
+// SOCAIAGENT-840: 面接の作成のエラーは、月次の上限を 400、利用者が見つからないを 404 にし、
+// それ以外（DB 障害など）は本文に内部の文言を出さずに 500 にする。以前はどれも 400 で、本文にエラー文が出ていた
 func TestInterviewController_Create_ServiceError(t *testing.T) {
-	body, _ := json.Marshal(map[string]string{"language": "ja"})
-	req := httptest.NewRequest(http.MethodPost, "/api/interviews", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	req = testsupport.WithUserID(req, 1)
-	rec := httptest.NewRecorder()
+	cases := []struct {
+		name       string
+		err        error
+		wantStatus int
+		wantBody   string
+	}{
+		{name: "月次の上限は400", err: interview.ErrInterviewBudgetExceeded, wantStatus: http.StatusBadRequest, wantBody: "interview monthly budget exceeded"},
+		{name: "利用者が見つからないは404", err: interview.ErrUserNotFound, wantStatus: http.StatusNotFound, wantBody: "user not found"},
+		{name: "利用者の取得のDB障害は500", err: fmt.Errorf("get user 1: %w", errors.New("dial tcp 10.0.0.1:3306: connection refused")), wantStatus: http.StatusInternalServerError},
+		{name: "知らないエラーは500", err: errors.New("dial tcp 10.0.0.1:3306: connection refused"), wantStatus: http.StatusInternalServerError},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			body, _ := json.Marshal(map[string]string{"language": "ja"})
+			req := httptest.NewRequest(http.MethodPost, "/api/interviews", bytes.NewBuffer(body))
+			req.Header.Set("Content-Type", "application/json")
+			req = testsupport.WithUserID(req, 1)
+			rec := httptest.NewRecorder()
 
-	svc := &mocks.InterviewServiceMock{}
-	svc.On("CreateSession", uint(1), "ja", "").Return(nil, errors.New("guest limit exceeded"))
-	testsupport.AssertStatus(t, newInterviewController(svc).Create, testsupport.NewCtx(req, rec), http.StatusBadRequest)
+			svc := &mocks.InterviewServiceMock{}
+			svc.On("CreateSession", uint(1), "ja", "").Return(nil, tc.err)
+			testsupport.AssertStatus(t, newInterviewController(svc).Create, testsupport.NewCtx(req, rec), tc.wantStatus)
+			if strings.Contains(rec.Body.String(), "dial tcp") {
+				t.Errorf("本文に DB の文言が出ている: %s", rec.Body.String())
+			}
+			if tc.wantBody != "" && !strings.Contains(rec.Body.String(), tc.wantBody) {
+				t.Errorf("本文に %q が無い: %s", tc.wantBody, rec.Body.String())
+			}
+		})
+	}
 }
 
 func TestInterviewController_Turn_AnswerTextOnly(t *testing.T) {
