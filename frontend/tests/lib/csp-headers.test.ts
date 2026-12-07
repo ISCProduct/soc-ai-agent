@@ -71,6 +71,26 @@ describe('本番の Content-Security-Policy', () => {
   })
 })
 
+// 録画の再生は S3 の署名付き URL を <video> に入れる。media-src に無いとブラウザが拒否する（SOCAIAGENT-842）。
+describe('録画を再生するための media-src', () => {
+  const origin = 'https://bucket.s3.ap-northeast-1.amazonaws.com'
+  afterEach(() => {
+    delete process.env.NEXT_PUBLIC_VIDEO_UPLOAD_ORIGIN
+  })
+
+  function mediaSrc(value: string): string | undefined {
+    return value.split('; ').find((d) => d.startsWith('media-src '))
+  }
+
+  it.each(['/(.*)', '/interview'])('%s は録画のバケットだけを media-src に足す', async (prefix) => {
+    process.env.NEXT_PUBLIC_VIDEO_UPLOAD_ORIGIN = origin
+    expect(mediaSrc(csp(await headersFor(prefix)))).toBe(`media-src 'self' blob: ${origin}`)
+  })
+
+  it.each(['/(.*)', '/interview'])('%s は変数が無ければ media-src を広げない', async (prefix) => {
+    expect(mediaSrc(csp(await headersFor(prefix)))).toBe("media-src 'self' blob:")
+  })
+})
 
 describe('Live2D の資産のキャッシュ', () => {
   it('面接のたびに問い合わせ直さないよう、キャッシュさせる', async () => {
