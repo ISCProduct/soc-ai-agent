@@ -351,6 +351,16 @@ describe('nextDisplayPercent', () => {
     expect(nextDisplayPercent(40, { stage: 1, percent: 30 }, 1)).toBeGreaterThanOrEqual(40)
   })
 
+  it('表示が段階の上限より上にあっても下げない', () => {
+    expect(nextDisplayPercent(40, { stage: 0, percent: 5 }, 1)).toBe(40)
+  })
+
+  it('負の段階番号は最初の段階として扱う', () => {
+    const v = nextDisplayPercent(10, { stage: -1, percent: 5 }, 1)
+    expect(Number.isFinite(v)).toBe(true)
+    expect(v).toBeLessThanOrEqual(29)
+  })
+
   it('範囲外の段階番号でも上限 99 を超えない', () => {
     expect(nextDisplayPercent(99, { stage: 9, percent: 85 }, 100)).toBeLessThanOrEqual(99)
   })
