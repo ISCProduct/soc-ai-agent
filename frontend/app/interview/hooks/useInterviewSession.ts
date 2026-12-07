@@ -49,6 +49,7 @@ export function useInterviewSession({
   setStatus,
 }: UseInterviewSessionArgs) {
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [turnFailed, setTurnFailed] = useState(false)
   const [utterances, setUtterances] = useState<Utterance[]>([])
   const [partialUser, setPartialUser] = useState('')
   const [partialAi, setPartialAi] = useState('')
@@ -145,6 +146,7 @@ export function useInterviewSession({
     setUtterances,
     setErrorMessage,
     setUtteranceSaveFailed,
+    setTurnFailed,
     onLimitReached: () => { void handleStop(false, true) },
     onVoiceDegradeUpdate: (reason) => {
       setVoiceDegradeReason(reason)
@@ -161,8 +163,7 @@ export function useInterviewSession({
 
   useHandsFreeVad({
     // 文字回答に入るときはトグルを OFF にする。その後学生が ON に戻したら、その操作を尊重する。
-    handsFreeMode,
-    isRecording,
+    enabled: handsFreeMode,
     status,
     streamRef: media.streamRef,
     isRecordingRef,
@@ -225,6 +226,7 @@ export function useInterviewSession({
     stoppingRef.current = false
     companyContextGenerationRef.current++
     setErrorMessage(null)
+    setTurnFailed(false)
     setUtterances([])
     setPartialUser(''); setPartialAi('')
     resetReportState()
@@ -385,6 +387,7 @@ export function useInterviewSession({
 
   return {
     errorMessage,
+    turnFailed,
     utterances,
     partialUser,
     partialAi,

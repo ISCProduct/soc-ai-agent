@@ -1,6 +1,3 @@
-import type { MouthCue, MouthCueFrame } from './mouth-cues'
-import { cueAt } from './mouth-cues'
-
 /**
  * 再生中のAI音声の音量を、Reactの状態(再描画)を経由せずに読むための受け渡し口。
  * 口パクを毎フレームの描画ループで直接読めるようにして、1〜2フレームの遅れと
@@ -11,10 +8,6 @@ export interface AiAudioMeter {
   read(): number
   /** 音量を測った時点から実際に聞こえるまでの遅れ（秒）。AudioContext の出力遅延。 */
   latencySec: number
-  /** 再生位置（秒）。Audio 要素の currentTime。 */
-  currentTime(): number
-  /** 再生時刻（秒）の口の形。時刻表が無ければ shape:null（開け閉めのみ）。 */
-  cueAt(tSec: number): MouthCueFrame
 }
 
 let current: AiAudioMeter | null = null
@@ -36,19 +29,4 @@ export function measureLevel(analyser: AnalyserNode, buf: Uint8Array<ArrayBuffer
     sum += n * n
   }
   return Math.min(1, Math.sqrt(sum / buf.length) * 6)
-}
-
-/** 時刻表付きメーターを作る。cues が空なら cueAt は常に開け閉めのみ。 */
-export function createAiAudioMeter(
-  read: () => number,
-  latencySec: number,
-  cues: readonly MouthCue[] = [],
-  currentTime: () => number = () => 0,
-): AiAudioMeter {
-  return {
-    read,
-    latencySec,
-    currentTime,
-    cueAt: (tSec: number) => cueAt(cues, tSec),
-  }
 }
