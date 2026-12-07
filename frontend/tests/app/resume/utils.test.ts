@@ -17,6 +17,7 @@ import {
   RUBRIC_CRITERIA,
   RUBRIC_SCORE_MAX,
   severityConfig,
+  nextDisplayPercent,
 } from '@/app/resume/utils'
 
 describe('severityConfig / getSeverityConfig', () => {
@@ -307,5 +308,50 @@ describe('parseBBox / overlayRect（書類の上の位置）', () => {
     })
     expect(ai.box).not.toBeNull()
     expect(rule.box).toBeNull()
+  })
+})
+
+// 進み具合の％は Backend が節目で送る固定値（5/30/50/85）。そのままだと一気に跳んで長く止まるので、
+// 表示は時間に応じて少しずつ進める（SOCAIAGENT-844）
+describe('nextDisplayPercent', () => {
+  it('進捗を受け取る前は動かさない', () => {
+    expect(nextDisplayPercent(0, null, 1)).toBe(0)
+  })
+
+  it('段階の上限（次の段階の手前）に向けて少しずつ進み、上限は超えない', () => {
+    const once = nextDisplayPercent(50, { stage: 2, percent: 50 }, 1)
+    expect(once).toBeGreaterThan(50)
+    expect(once).toBeLessThan(55)
+    let v = 50
+    for (let i = 0; i < 1000; i++) v = nextDisplayPercent(v, { stage: 2, percent: 50 }, 1)
+    expect(v).toBeLessThanOrEqual(84)
+    expect(v).toBeGreaterThan(80)
+  })
+
+  it('最終段階は 99 で止まり、100 にはしない', () => {
+    let v = 85
+    for (let i = 0; i < 1000; i++) v = nextDisplayPercent(v, { stage: 3, percent: 85 }, 1)
+    expect(v).toBeLessThanOrEqual(99)
+    expect(v).toBeGreaterThan(95)
+  })
+
+  it('次の段階を受け取ったら、一気に跳ばずに追いつく', () => {
+    const steps: number[] = []
+    let v = 6
+    for (let i = 0; i < 10; i++) {
+      const next = nextDisplayPercent(v, { stage: 1, percent: 30 }, 0.5)
+      steps.push(next - v)
+      v = next
+    }
+    expect(v).toBeGreaterThanOrEqual(30)
+    expect(Math.max(...steps)).toBeLessThanOrEqual(15)
+  })
+
+  it('逆戻りしない', () => {
+    expect(nextDisplayPercent(40, { stage: 1, percent: 30 }, 1)).toBeGreaterThanOrEqual(40)
+  })
+
+  it('範囲外の段階番号でも上限 99 を超えない', () => {
+    expect(nextDisplayPercent(99, { stage: 9, percent: 85 }, 100)).toBeLessThanOrEqual(99)
   })
 })

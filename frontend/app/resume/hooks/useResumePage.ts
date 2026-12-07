@@ -19,6 +19,9 @@ function userFacingMessage(message: unknown): string {
   return text !== '' && text.length <= 200 ? text : REVIEW_FAILED_MESSAGE
 }
 
+/** 履歴書の上限。Backend のボディ上限（cmd/server の BodyLimit 32M）と next.config の proxyClientMaxBodySize に揃える */
+const MAX_RESUME_UPLOAD_BYTES = 32 * 1024 * 1024
+
 /**
  * 履歴書レビューページの state・副作用・イベントハンドラ。
  */
@@ -186,6 +189,11 @@ export function useResumePage() {
     // 既存のレビュー結果もクリアしない（アップロードは開始されていないため）。
     if (!file && !sourceUrl.trim()) {
       setUploadError('ファイルを選択するかURLを入力してください')
+      return
+    }
+    // Backend の上限（32MB）を超えると、届く前に英語の 413 で落ちる。送る前に日本語で止める（SOCAIAGENT-844）
+    if (file && file.size > MAX_RESUME_UPLOAD_BYTES) {
+      setUploadError('ファイルが大きすぎます（上限 32MB）。ページ数を減らすか、画質を下げて保存し直してください')
       return
     }
 
