@@ -31,9 +31,9 @@ test.describe('企業の掲載申請', () => {
     })
 
     await page.goto('/company-entry')
-    await page.getByLabel('担当者メールアドレス *').fill('hr@example.com')
-    await page.getByLabel('企業名 *').fill('E2E掲載株式会社')
-    await page.getByLabel('職種名 *').first().fill('バックエンドエンジニア')
+    await page.getByRole('textbox', { name: /^担当者メールアドレス/ }).fill('hr@example.com')
+    await page.getByRole('textbox', { name: /^企業名/ }).fill('E2E掲載株式会社')
+    await page.getByRole('textbox', { name: /^職種名/ }).first().fill('バックエンドエンジニア')
 
     // 同意しないと送れない
     await page.getByRole('button', { name: /送信/ }).click()
@@ -60,8 +60,8 @@ test.describe('企業の掲載申請', () => {
       route.fulfill({ status: 429, contentType: 'application/json', body: JSON.stringify({ error: '送信回数の上限に達しました。時間をおいてお試しください。' }) }),
     )
     await page.goto('/company-entry')
-    await page.getByLabel('担当者メールアドレス *').fill('hr@example.com')
-    await page.getByLabel('企業名 *').fill('E2E掲載株式会社')
+    await page.getByRole('textbox', { name: /^担当者メールアドレス/ }).fill('hr@example.com')
+    await page.getByRole('textbox', { name: /^企業名/ }).fill('E2E掲載株式会社')
     await page.getByRole('checkbox', { name: /同意し/ }).check()
     await page.getByRole('button', { name: /送信/ }).click()
     await expect(page.getByText('送信回数の上限に達しました。時間をおいてお試しください。')).toBeVisible()

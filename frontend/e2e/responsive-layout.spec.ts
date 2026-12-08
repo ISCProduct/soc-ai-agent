@@ -523,15 +523,14 @@ test.describe('レスポンシブ: ES添削画面の列揃え', () => {
     for (const width of [2000, 1440, 1024, 768]) {
       await page.setViewportSize({ width, height: 900 })
       await page.goto('/es-rewrite')
-      await expect(page.getByText('ES添削・リライト', { exact: true })).toBeVisible({ timeout: 15000 })
 
-      const headerRow = page.getByTestId('es-rewrite-header-row')
+      const band = page.getByRole('banner').filter({ has: page.getByTestId('es-rewrite-header-row') })
+      const headerRow = band.getByTestId('es-rewrite-header-row')
       const modeButton = page.getByRole('button', { name: 'ES添削' })
-      const form = page.getByTestId('es-rewrite-form')
+      const form = page.getByTestId('es-rewrite-form').filter({ visible: true })
       const backButton = page.getByRole('button', { name: 'ホームへ戻る' })
-      const band = page.getByTestId('es-rewrite-header')
 
-      await expect(headerRow).toBeVisible()
+      await expect(headerRow.getByText('ES添削・リライト', { exact: true })).toBeVisible({ timeout: 15000 })
       await expect(form).toBeVisible()
 
       const headerRowBox = await headerRow.boundingBox()
