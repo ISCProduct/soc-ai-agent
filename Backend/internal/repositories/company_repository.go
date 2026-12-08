@@ -357,7 +357,8 @@ func (r *CompanyRepository) ListJobPositionsPage(ctx context.Context, companyID,
 			Joins("LEFT JOIN school_job_suppressions ON school_job_suppressions.job_position_id = company_job_positions.id AND school_job_suppressions.school_id = ?", *schoolID).
 			Where("school_job_suppressions.id IS NULL")
 	}
-	err := query.Order("created_at desc").Offset(offset).Limit(limit).Find(&positions).Error
+	// 作成日時が同じ行が offset をまたぐと、id が無い並びでは重複や取りこぼしが起きる。
+	err := query.Order("company_job_positions.created_at DESC, company_job_positions.id DESC").Offset(offset).Limit(limit).Find(&positions).Error
 	return positions, err
 }
 

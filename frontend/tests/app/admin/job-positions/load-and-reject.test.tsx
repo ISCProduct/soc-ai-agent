@@ -81,6 +81,7 @@ describe('求人管理 一覧の取得と却下', () => {
     render(<PageContent />)
     expect(await screen.findByText('取得できません')).toBeInTheDocument()
     expect(screen.queryByText('該当する求人がありません。')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '再読み込み' })).toBeInTheDocument()
   })
 
   it('通信失敗でもエラー', async () => {
@@ -173,7 +174,7 @@ describe('求人管理 一覧の取得と却下', () => {
     expect(screen.getByText('求人一覧 (150件)')).toBeInTheDocument()
   })
 
-  it('続きの取得に失敗したら limit を進めない', async () => {
+  it('続きの取得に失敗したら offset を進めない', async () => {
     let listCount = 0
     const fetchMock = mockFetch((url) => {
       if (!url.startsWith('/api/admin/job-positions?')) return res({})
@@ -194,6 +195,8 @@ describe('求人管理 一覧の取得と却下', () => {
     await waitFor(() => {
       expect(listUrls(fetchMock).filter((url) => url.includes('offset=100'))).toHaveLength(2)
     })
+    fireEvent.click(screen.getByRole('button', { name: '公開' }))
+    expect(screen.getByText('該当する求人がありません。')).toBeInTheDocument()
   })
 
   it('却下の通信失敗で例外にならない', async () => {

@@ -23,6 +23,7 @@ import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContaine
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader'
 import { AdminPanel, AdminPanelBody } from '@/components/admin/AdminPanel'
 import { ErrorAlert } from '@/components/common/ErrorAlert'
+import { ErrorState } from '@/components/common/ErrorState'
 import { Alert } from '@/components/common/Alert'
 import { ListSkeleton } from '@/components/common/ListSkeleton'
 import { ConfirmDialog } from '@/components/common/ConfirmDialog'
@@ -272,6 +273,11 @@ export default function PageContent() {
 
   /** offset 件目から1ページ取る。失敗は error に出し、取得済みの一覧は残す。 */
   const fetchPage = async (offset: number): Promise<PositionsPage | null> => {
+    const fail = (message: string) => {
+      setError(message)
+      // 続きの失敗で error にすると、その後の絞り込み 0 件が空の文言にならない
+      if (offset === 0) setLoadState('error')
+    }
     try {
       const res = await fetch(
         `/api/admin/job-positions?limit=${POSITIONS_PAGE_SIZE}&offset=${offset}`,
@@ -280,14 +286,12 @@ export default function PageContent() {
       const data: { positions?: JobPosition[]; has_more?: boolean; error?: string } | null =
         await res.json().catch(() => null)
       if (!res.ok || data === null) {
-        setError(data?.error || '求人の取得に失敗しました')
-        setLoadState('error')
+        fail(data?.error || '求人の取得に失敗しました')
         return null
       }
       return { positions: data.positions || [], hasMore: data.has_more === true }
     } catch {
-      setError('求人の取得に失敗しました。通信状況を確かめて、もう一度お試しください')
-      setLoadState('error')
+      fail('求人の取得に失敗しました。通信状況を確かめて、もう一度お試しください')
       return null
     }
   }
@@ -399,7 +403,7 @@ export default function PageContent() {
         }
       />
 
-      <ErrorAlert error={error} />
+      {!(loadState === 'error' && jobPositions.length === 0) && <ErrorAlert error={error} />}
 
       <AdminPanel
         title={`求人一覧 (${filtered.length}件${hasMore ? '・一部のみ表示' : ''})`}
@@ -435,12 +439,16 @@ export default function PageContent() {
           <Stack spacing={1}>
             {loadState === 'loading' ? (
               <ListSkeleton rows={3} label="求人を読み込み中" />
+            ) : loadState === 'error' && jobPositions.length === 0 ? (
+              <ErrorState
+                title={error || '求人の取得に失敗しました'}
+                description="通信状態を確認して、もう一度お試しください。"
+                onRetry={() => { void loadFirst() }}
+              />
             ) : filtered.length === 0 ? (
-              loadState === 'ready' && (
-                <Typography variant="body2" color="text.secondary">
-                  該当する求人がありません。
-                </Typography>
-              )
+              <Typography variant="body2" color="text.secondary">
+                該当する求人がありません。
+              </Typography>
             ) : (
               filtered.map((position) => (
                 <JobPositionCard
