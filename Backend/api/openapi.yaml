@@ -1556,7 +1556,10 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/InterviewSession" }
+        "400": { description: 月次の面接上限に達した（interview monthly budget exceeded） }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: 利用者が見つからない }
+        "500": { description: DB などの内部エラー（本文に内部の文言は出さない。SOCAIAGENT-840） }
 
   /api/interviews/trend:
     get:
@@ -2565,8 +2568,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ScheduleEvent" }
-        "400": { description: 入力が不正 }
+        "400": { description: 入力が不正（company_name・scheduled_at が無い、scheduled_at が RFC3339 でない） }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { description: DB などの内部エラー（本文に内部の文言は出さない。SOCAIAGENT-840） }
 
   /api/schedule/{id}:
     get:
