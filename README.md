@@ -343,7 +343,7 @@ scripts/rag-internal-curl.sh /vector/status   # 内部認証(X-Internal-Token)�
 ```
 
 `/health` に `vector_store` が無い・`/vector/status` が 404 のときは **旧 RAG イメージ**です。
-`/vector/status` が 401 のときは、`Backend/.env` の `RAG_INTERNAL_TOKEN` と rag-review の値が一致していません。
+`/vector/status` が 401 のときは、9000番で応答しているのが rag-review コンテナではありません（別の compose プロジェクトや、コンテナを使わない直接起動）。トークンはコンテナの `RAG_INTERNAL_TOKEN` から読むので、ホストの `Backend/.env` と値が違っても、同じコンテナに対する 401 にはなりません。
 
 ```sh
 make rag-rebuild

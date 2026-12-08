@@ -72,6 +72,10 @@ if [[ "${1:-}" == "compose" && "${2:-}" == "exec" ]]; then
   esac
   exit 0
 fi
+# 起動中かつトークン空（empty）のときだけコンテナ ID を返す。止まっている（fail）は空。
+if [[ "${1:-}" == "compose" && "${2:-}" == "ps" && "${FAKE_DOCKER_MODE:-}" == "empty" ]]; then
+  printf '%s\n' "container-up"
+fi
 exit 0
 EOF
 
@@ -228,29 +232,42 @@ else
   fi
   assert_token_hidden "改行付きトークン" "$out" "$err" "$CURL_ARGS_LOG" "$DOCKER_ARGS_LOG"
 
-  # トークンを読めない: 終了コード 3。HTTP は呼ばない。
-  for mode in empty fail; do
-    reset_logs
-    run_script "$out" "$err" PATH="$PATH" RAG_REVIEW_PORT="$PORT" FAKE_DOCKER_MODE="$mode"
-    rc=$?
-    if [[ "$rc" -eq 3 ]] && grep -q 'RAG_INTERNAL_TOKEN を読めませんでした' "$err"; then
-      ok "トークンを読めない ($mode) は終了コード 3"
-    else
-      fail "トークンを読めない ($mode) は終了コード 3 (exit=$rc)"
-      sed 's/^/    /' "$err"
-    fi
-    if [[ -s "$ACCESS_LOG" ]]; then
-      fail "トークンを読めない ($mode) のに /vector/status を呼んだ"
-    fi
-    assert_token_hidden "読めない ($mode)" "$out" "$err" "$CURL_ARGS_LOG" "$DOCKER_ARGS_LOG"
-  done
+  # コンテナは起動しているがトークンが空: 失敗（終了コード 1）。HTTP は呼ばない。
+  reset_logs
+  run_script "$out" "$err" PATH="$PATH" RAG_REVIEW_PORT="$PORT" FAKE_DOCKER_MODE=empty
+  rc=$?
+  if [[ "$rc" -eq 1 ]] && grep -q 'RAG_INTERNAL_TOKEN が空です' "$err"; then
+    ok "起動中でトークンが空なら失敗する"
+  else
+    fail "起動中でトークンが空なら失敗する (exit=$rc)"
+    sed 's/^/    /' "$err"
+  fi
+  if [[ -s "$ACCESS_LOG" ]]; then
+    fail "トークンが空なのに /vector/status を呼んだ"
+  fi
+  assert_token_hidden "空トークン" "$out" "$err" "$CURL_ARGS_LOG" "$DOCKER_ARGS_LOG"
+
+  # コンテナが止まっていて読めない: 終了コード 3。HTTP は呼ばない。
+  reset_logs
+  run_script "$out" "$err" PATH="$PATH" RAG_REVIEW_PORT="$PORT" FAKE_DOCKER_MODE=fail
+  rc=$?
+  if [[ "$rc" -eq 3 ]] && grep -q 'RAG_INTERNAL_TOKEN を読めませんでした' "$err"; then
+    ok "コンテナ未起動でトークンを読めないときは終了コード 3"
+  else
+    fail "コンテナ未起動でトークンを読めないときは終了コード 3 (exit=$rc)"
+    sed 's/^/    /' "$err"
+  fi
+  if [[ -s "$ACCESS_LOG" ]]; then
+    fail "トークンを読めないのに /vector/status を呼んだ"
+  fi
+  assert_token_hidden "読めない (fail)" "$out" "$err" "$CURL_ARGS_LOG" "$DOCKER_ARGS_LOG"
 
   # 不一致は 401。本文は出さない。
   reset_logs
   printf '%s' other-token >"$TOKEN_FILE"
   run_script "$out" "$err" PATH="$PATH" RAG_REVIEW_PORT="$PORT" FAKE_DOCKER_MODE=token FAKE_RAG_TOKEN="$TOKEN"
   rc=$?
-  if [[ "$rc" -eq 1 ]] && grep -q '401' "$err" && grep -q '一致していません' "$err" && ! grep -q 'Unauthorized' "$out"; then
+  if [[ "$rc" -eq 1 ]] && grep -q '401' "$err" && grep -q '別の compose' "$err" && ! grep -q 'Unauthorized' "$out"; then
     ok "不一致は 401 で失敗する"
   else
     fail "不一致は 401 で失敗する (exit=$rc)"
@@ -385,7 +402,7 @@ else
   export FAKE_DOCKER_MODE=token FAKE_RAG_TOKEN="$TOKEN"
   run_recipe "$WORK/out" "$WORK/err"
   rc=$?
-  if [[ "$rc" -eq 1 ]] && grep -q '401' "$WORK/err" && grep -q '一致していません' "$WORK/err"; then
+  if [[ "$rc" -eq 1 ]] && grep -q '401' "$WORK/err" && grep -q '別の compose' "$WORK/err"; then
     ok "rag-smoke は 401 で止まる"
   else
     fail "rag-smoke は 401 で止まる (exit=$rc)"
@@ -471,7 +488,7 @@ else
     && grep -q 'FAILED' "$WORK/out" \
     && grep -q '確認に失敗しました' "$WORK/out" \
     && grep -q '401' "$WORK/err" \
-    && grep -q '一致していません' "$WORK/err" \
+    && grep -q '別の compose' "$WORK/err" \
     && ! grep -q 'are ready.' "$WORK/out"; then
     ok "rag-up は 401 で失敗する"
   else
