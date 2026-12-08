@@ -25,7 +25,7 @@ var (
 	ErrScoutNotVisible = errors.New("student not visible for scout")
 	ErrScoutNotFound   = shared.ErrNotFound
 	// ErrScoutQuotaExceeded は企業ごとの日次・月次の送信上限に達したとき（SOCAIAGENT-694）。
-	ErrScoutQuotaExceeded = errors.New("scout quota exceeded")
+	ErrScoutQuotaExceeded = repository.ErrScoutQuotaExceeded
 )
 
 // 企業ごとのスカウト送信上限の既定値（SOCAIAGENT-694）。環境変数で上書きできる。
@@ -51,11 +51,10 @@ type scoutStore interface {
 	ListTemplates(companyID uint) ([]models.ScoutTemplate, error)
 	FindTemplate(companyID, id uint) (*models.ScoutTemplate, error)
 	// CreateScoutWithinCooldown はクールダウン中なら残り時間を返し、切れていれば保存する。
-	// 判定と作成はストア側で直列化する。
-	CreateScoutWithinCooldown(s *models.Scout, cooldown time.Duration, now time.Time) (time.Duration, error)
+	// quotas（企業ごとの送信上限）を超えるなら保存せず repository.ErrScoutQuotaExceeded を返す。
+	// 上限・クールダウンの判定と作成はストア側で直列化する（企業単位のロックを含む）。
+	CreateScoutWithinCooldown(ctx context.Context, s *models.Scout, cooldown time.Duration, now time.Time, quotas []repository.ScoutQuota) (time.Duration, error)
 	ListByCompany(companyID uint, limit, offset int) ([]models.Scout, int64, error)
-	// CountByCompanySince は企業が since 以降に送ったスカウトの件数を返す。
-	CountByCompanySince(ctx context.Context, companyID uint, since time.Time) (int64, error)
 	ListByUser(userID uint, limit, offset int) ([]models.Scout, int64, error)
 	FindByIDForUser(userID, id uint) (*models.Scout, error)
 	UpdateStatusForUser(userID, id uint, fromStatuses []string, toStatus string) error
@@ -124,29 +123,13 @@ func NewScoutService(
 	}
 }
 
-// checkQuota は企業の当日・当月の送信数が上限に達していれば ErrScoutQuotaExceeded を返す。
-// ponytail: 判定と保存は別の処理のため、同じ企業から別々の学生へ同時に送ると上限を数件超えうる。
-// 厳密にしたい場合は企業単位のロック行を CreateScoutWithinCooldown のトランザクションで取る。
-func (s *ScoutService) checkQuota(ctx context.Context, companyID uint) error {
-	now := s.now().In(scoutQuotaZone)
-	y, m, d := now.Date()
-	limits := []struct {
-		since time.Time
-		limit int
-	}{
-		{time.Date(y, m, d, 0, 0, 0, 0, scoutQuotaZone), s.dailyLimit},
-		{time.Date(y, m, 1, 0, 0, 0, 0, scoutQuotaZone), s.monthlyLimit},
+// quotas は企業の当日・当月（JST の暦日・暦月）の送信上限を返す。判定は保存と同じトランザクションで行う。
+func (s *ScoutService) quotas(now time.Time) []repository.ScoutQuota {
+	y, m, d := now.In(scoutQuotaZone).Date()
+	return []repository.ScoutQuota{
+		{Since: time.Date(y, m, d, 0, 0, 0, 0, scoutQuotaZone), Limit: s.dailyLimit},
+		{Since: time.Date(y, m, 1, 0, 0, 0, 0, scoutQuotaZone), Limit: s.monthlyLimit},
 	}
-	for _, l := range limits {
-		n, err := s.store.CountByCompanySince(ctx, companyID, l.since)
-		if err != nil {
-			return err
-		}
-		if n >= int64(l.limit) {
-			return ErrScoutQuotaExceeded
-		}
-	}
-	return nil
 }
 
 type ScoutTemplateInput struct {
@@ -340,11 +323,6 @@ func (s *ScoutService) Send(ctx context.Context, companyID, companyUserID uint, 
 		return nil, &shared.ValidationError{Message: "文面が長すぎます"}
 	}
 
-	// 上限超過は保存・通知・メールより前に止める（SOCAIAGENT-694）。
-	if err := s.checkQuota(ctx, companyID); err != nil {
-		return nil, err
-	}
-
 	scout := &models.Scout{
 		CompanyID:  companyID,
 		UserID:     in.UserID,
@@ -353,7 +331,9 @@ func (s *ScoutService) Send(ctx context.Context, companyID, companyUserID uint, 
 		Message:    message,
 		Status:     models.ScoutStatusSent,
 	}
-	remaining, err := s.store.CreateScoutWithinCooldown(scout, ScoutCooldown, s.now())
+	// 上限超過は保存・通知・メールより前に止まる（SOCAIAGENT-694）。
+	now := s.now()
+	remaining, err := s.store.CreateScoutWithinCooldown(ctx, scout, ScoutCooldown, now, s.quotas(now))
 	if err != nil {
 		return nil, err
 	}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"Backend/domain/repository"
 	"Backend/internal/models"
 
 	"gorm.io/gorm"
@@ -71,12 +72,38 @@ func (r *ScoutRepository) FindTemplate(companyID, id uint) (*models.ScoutTemplat
 // (company_id, user_id) のロック行を排他ロックしてから行う。
 // ロックなしの「読んでから書く」だと、二つのタブからの同時送信が両方履歴なしと見て保存され、
 // 24時間クールダウンと重複メールをすり抜ける。
-func (r *ScoutRepository) CreateScoutWithinCooldown(s *models.Scout, cooldown time.Duration, now time.Time) (time.Duration, error) {
+//
+// quotas は企業ごとの送信上限（SOCAIAGENT-694）。同じトランザクションで companies の行を
+// 先に排他ロックしてから数えるので、同じ企業から別々の学生へ同時に送っても上限を超えない。
+// 超えるときは保存せず repository.ErrScoutQuotaExceeded を返す。
+// ロック順は companies → scout_send_locks → scouts で固定（逆順で取る処理は無い）。
+func (r *ScoutRepository) CreateScoutWithinCooldown(ctx context.Context, s *models.Scout, cooldown time.Duration, now time.Time, quotas []repository.ScoutQuota) (time.Duration, error) {
 	if now.IsZero() {
 		now = time.Now()
 	}
 	var remaining time.Duration
-	err := r.db.Transaction(func(tx *gorm.DB) error {
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var companyID uint
+		if err := tx.Raw("SELECT id FROM companies WHERE id = ? FOR UPDATE", s.CompanyID).Scan(&companyID).Error; err != nil {
+			return err
+		}
+		if companyID == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		// 件数はロック取得後の通常の読み取り。InnoDB の読み取りビューは最初の非ロック読み取りで作られるため、
+		// 先にロックを待っていた送信の保存（コミット済み）も数えられる。
+		for _, q := range quotas {
+			var n int64
+			if err := tx.Model(&models.Scout{}).
+				Where("company_id = ? AND created_at >= ?", s.CompanyID, q.Since).
+				Count(&n).Error; err != nil {
+				return err
+			}
+			if n >= int64(q.Limit) {
+				return repository.ErrScoutQuotaExceeded
+			}
+		}
+
 		lock := models.ScoutSendLock{CompanyID: s.CompanyID, UserID: s.UserID}
 		// 行が無い組でも待たせるため、先にロック行を作る（既存なら同じ行を掴む）。
 		if err := tx.Clauses(clause.OnConflict{
@@ -114,15 +141,6 @@ func (r *ScoutRepository) CreateScoutWithinCooldown(s *models.Scout, cooldown ti
 		return 0, err
 	}
 	return remaining, nil
-}
-
-// CountByCompanySince は企業が since 以降に送ったスカウトの件数を返す（送信上限の判定用。SOCAIAGENT-694）。
-func (r *ScoutRepository) CountByCompanySince(ctx context.Context, companyID uint, since time.Time) (int64, error) {
-	var n int64
-	err := r.db.WithContext(ctx).Model(&models.Scout{}).
-		Where("company_id = ? AND created_at >= ?", companyID, since).
-		Count(&n).Error
-	return n, err
 }
 
 func (r *ScoutRepository) ListByCompany(companyID uint, limit, offset int) ([]models.Scout, int64, error) {

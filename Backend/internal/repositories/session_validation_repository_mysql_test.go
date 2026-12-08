@@ -187,10 +187,9 @@ func resetSessionOwnershipRows(t *testing.T, db *gorm.DB) {
 	}
 }
 
-func newSessionOwnershipMySQLTestRepository(
-	t *testing.T,
-	dsn string,
-) (*gorm.DB, *SessionValidationRepository) {
+// newIsolatedMySQLTestDB は TEST_MYSQL_DSN のサーバーにランダム名のデータベースを作って接続し、
+// テスト終了時に削除する。既存のデータベースには触れない。
+func newIsolatedMySQLTestDB(t *testing.T, dsn, prefix string) *gorm.DB {
 	t.Helper()
 
 	config, err := mysqlDriver.ParseDSN(dsn)
@@ -216,7 +215,7 @@ func newSessionOwnershipMySQLTestRepository(
 		_ = adminDB.Close()
 		t.Fatalf("テスト用データベース名の生成に失敗: %v", err)
 	}
-	databaseName := fmt.Sprintf("claim_session_test_%x", randomSuffix)
+	databaseName := fmt.Sprintf("%s_%x", prefix, randomSuffix)
 	if _, err := adminDB.ExecContext(ctx, "CREATE DATABASE `"+databaseName+"` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"); err != nil {
 		_ = adminDB.Close()
 		t.Fatalf("隔離されたテスト用データベースの作成に失敗: %v", err)
@@ -247,6 +246,17 @@ func newSessionOwnershipMySQLTestRepository(
 			t.Errorf("MySQL管理接続のクローズに失敗: %v", err)
 		}
 	})
+
+	return db
+}
+
+func newSessionOwnershipMySQLTestRepository(
+	t *testing.T,
+	dsn string,
+) (*gorm.DB, *SessionValidationRepository) {
+	t.Helper()
+
+	db := newIsolatedMySQLTestDB(t, dsn, "claim_session_test")
 
 	if err := db.Exec(`
 		CREATE TABLE session_validations (

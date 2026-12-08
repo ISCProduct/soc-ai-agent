@@ -1,6 +1,7 @@
 package companyportal
 
 import (
+	"Backend/domain/repository"
 	"Backend/internal/models"
 	"Backend/internal/services/shared"
 	"context"
@@ -74,9 +75,21 @@ func (f *fakeScoutStore) FindTemplate(companyID, id uint) (*models.ScoutTemplate
 	return nil, gorm.ErrRecordNotFound
 }
 
-func (f *fakeScoutStore) CreateScoutWithinCooldown(s *models.Scout, cooldown time.Duration, now time.Time) (time.Duration, error) {
+// CreateScoutWithinCooldown は本物と同じく、上限・クールダウンの判定と保存を1つのロックの中で行う。
+func (f *fakeScoutStore) CreateScoutWithinCooldown(_ context.Context, s *models.Scout, cooldown time.Duration, now time.Time, quotas []repository.ScoutQuota) (time.Duration, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	for _, q := range quotas {
+		n := 0
+		for _, sc := range f.scouts {
+			if sc.CompanyID == s.CompanyID && !sc.CreatedAt.Before(q.Since) {
+				n++
+			}
+		}
+		if n >= q.Limit {
+			return 0, repository.ErrScoutQuotaExceeded
+		}
+	}
 	last, err := f.latestBetween(s.CompanyID, s.UserID)
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return 0, err
@@ -92,18 +105,6 @@ func (f *fakeScoutStore) CreateScoutWithinCooldown(s *models.Scout, cooldown tim
 	s.CreatedAt = now
 	f.scouts = append(f.scouts, *s)
 	return 0, nil
-}
-
-func (f *fakeScoutStore) CountByCompanySince(_ context.Context, companyID uint, since time.Time) (int64, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var n int64
-	for _, s := range f.scouts {
-		if s.CompanyID == companyID && !s.CreatedAt.Before(since) {
-			n++
-		}
-	}
-	return n, nil
 }
 
 func (f *fakeScoutStore) ListByCompany(companyID uint, _, _ int) ([]models.Scout, int64, error) {
