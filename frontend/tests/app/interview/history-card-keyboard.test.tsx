@@ -67,6 +67,7 @@ describe('面接履歴のカードのキーボード操作', () => {
   it('セッションのカードは button で、押すと詳細を取りに行く', async () => {
     render(<PageContent />)
     const card = await screen.findByRole('button', { name: /面接セッション #1/ })
+    expect(card.tagName).toBe('BUTTON')
     await act(async () => { fireEvent.click(card) })
     expect(mockDetail).toHaveBeenCalledWith(1, 1)
   })

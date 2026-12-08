@@ -250,7 +250,7 @@ export default function PageContent() {
                     transition: 'all 0.15s',
                   }}
                 >
-                  {/* 余白はボタン側に置く。波紋とフォーカスの枠が角丸からはみ出さないよう Paper で切る */}
+                  {/* 余白はボタン側に置く。波紋が角丸からはみ出さないよう Paper で切る。フォーカスの枠はテーマ側で内側に描く */}
                   <CardActionArea
                     onClick={() => handleSelectSession(s)}
                     aria-current={selectedDetail?.session.id === s.id ? 'true' : undefined}
