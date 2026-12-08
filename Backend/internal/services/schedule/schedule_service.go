@@ -24,7 +24,7 @@ type CalendarSyncer interface {
 type calendarSyncStore interface {
 	CreateWithCalendarSync(ctx context.Context, event *models.ScheduleEvent, eventID string) error
 	UpdateWithCalendarSync(ctx context.Context, event *models.ScheduleEvent, eventID string) error
-	DeleteWithCalendarSync(ctx context.Context, id, userID uint, googleEventID string) error
+	DeleteWithCalendarSync(ctx context.Context, id, userID uint) error
 }
 
 type ScheduleService struct {
@@ -152,7 +152,7 @@ func (s *ScheduleService) Delete(userID, eventID uint) error {
 	if !s.syncing(userID) {
 		return s.repo.Delete(eventID)
 	}
-	if err := s.syncStore.DeleteWithCalendarSync(context.Background(), eventID, userID, event.GoogleCalendarEventID); err != nil {
+	if err := s.syncStore.DeleteWithCalendarSync(context.Background(), eventID, userID); err != nil {
 		return err
 	}
 	s.syncSoon(eventID)

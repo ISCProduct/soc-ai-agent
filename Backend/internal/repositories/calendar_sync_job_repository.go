@@ -49,7 +49,9 @@ func (r *CalendarSyncJobRepository) claim(ctx context.Context, now time.Time, le
 			return nil
 		}
 		ids := make([]uint, len(jobs))
-		until := now.Add(lease)
+		// locked_until は確保ごとの目印も兼ねる（ownedBy）。列は datetime(3) なので、
+		// 照合で一致するようミリ秒に切り捨てる。同じ行の確保し直しは期限の後なので、値は必ず前より大きい。
+		until := now.Add(lease).Truncate(time.Millisecond)
 		for i := range jobs {
 			ids[i] = jobs[i].ID
 			jobs[i].LockedUntil = &until
@@ -59,9 +61,19 @@ func (r *CalendarSyncJobRepository) claim(ctx context.Context, now time.Time, le
 	return jobs, err
 }
 
+// ownedBy は、job を確保したタスクがまだその行を確保しているときだけ当たる条件。
+// 期限が切れて別のタスクが確保し直していれば locked_until が変わっているので、古いタスクは何も書かない。
+func ownedBy(db *gorm.DB, job models.CalendarSyncJob) *gorm.DB {
+	q := db.Where("id = ?", job.ID)
+	if job.LockedUntil == nil {
+		return q.Where("locked_until IS NULL")
+	}
+	return q.Where("locked_until = ?", *job.LockedUntil)
+}
+
 // Done は同期できた行を消す。処理中に予定が編集されていれば（revision が違えば）残し、確保だけ外す。
 func (r *CalendarSyncJobRepository) Done(ctx context.Context, job models.CalendarSyncJob) error {
-	res := r.db.WithContext(ctx).Where("id = ? AND revision = ?", job.ID, job.Revision).Delete(&models.CalendarSyncJob{})
+	res := ownedBy(r.db.WithContext(ctx), job).Where("revision = ?", job.Revision).Delete(&models.CalendarSyncJob{})
 	if res.Error != nil {
 		return res.Error
 	}
@@ -83,8 +95,8 @@ func (r *CalendarSyncJobRepository) Fail(ctx context.Context, job models.Calenda
 }
 
 func (r *CalendarSyncJobRepository) finish(ctx context.Context, job models.CalendarSyncJob, cols map[string]any) error {
-	res := r.db.WithContext(ctx).Model(&models.CalendarSyncJob{}).
-		Where("id = ? AND revision = ?", job.ID, job.Revision).Updates(cols)
+	res := ownedBy(r.db.WithContext(ctx).Model(&models.CalendarSyncJob{}), job).
+		Where("revision = ?", job.Revision).Updates(cols)
 	if res.Error != nil {
 		return res.Error
 	}
@@ -92,13 +104,12 @@ func (r *CalendarSyncJobRepository) finish(ctx context.Context, job models.Calen
 }
 
 // releaseIfEdited は、処理中に編集が来て行を書けなかったとき確保だけ外す。
-// 外さないと、新しい編集の同期が確保の期限（数分）まで待たされる。
+// 外さないと、新しい編集の同期が確保の期限（数分）まで待たされる。別のタスクの確保は外さない。
 func (r *CalendarSyncJobRepository) releaseIfEdited(ctx context.Context, job models.CalendarSyncJob, affected int64) error {
 	if affected > 0 {
 		return nil
 	}
-	return r.db.WithContext(ctx).Model(&models.CalendarSyncJob{}).
-		Where("id = ?", job.ID).Update("locked_until", nil).Error
+	return ownedBy(r.db.WithContext(ctx).Model(&models.CalendarSyncJob{}), job).Update("locked_until", nil).Error
 }
 
 // RetryFailedForUser はあきらめた行を拾い直す。カレンダーを連携し直したときに呼ぶ。

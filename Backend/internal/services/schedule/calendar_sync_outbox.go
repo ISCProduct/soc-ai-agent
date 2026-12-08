@@ -26,6 +26,10 @@ const (
 	calendarJobRetention = 30 * 24 * time.Hour
 )
 
+// calendarJobTimeout は1件の同期（トークン更新・送信・応答の読み取り）の期限。確保の期間より短くし、
+// 期限が切れて別のタスクが同じ行を確保し直す前に、送信を終えるか打ち切る。テストで差し替える。
+var calendarJobTimeout = 30 * time.Second
+
 // calendarJobBackoff は attempts 回失敗したあとの待ち時間。足りない分は最後の値。
 var calendarJobBackoff = []time.Duration{
 	time.Minute, 5 * time.Minute, 15 * time.Minute, time.Hour, 6 * time.Hour, 24 * time.Hour,
@@ -78,6 +82,12 @@ func (s *CalendarSyncService) RunPending() {
 		return
 	}
 	for _, job := range jobs {
+		// 前の行の処理で時間を使い、確保の残りが送信の期限より短くなった行は触らない。処理中に期限が切れると
+		// 別のタスクが同じ予定を同時に処理し、古い内容が後から Google に届くことがある。期限が切れれば拾い直される。
+		if job.LockedUntil != nil && time.Until(*job.LockedUntil) < calendarJobTimeout {
+			log.Printf("[CalendarSync] defer schedule=%d: lease nearly expired", job.ScheduleID)
+			continue
+		}
 		s.runJob(ctx, job)
 	}
 	if err := s.jobs.PurgeFailed(ctx, now.Add(-calendarJobRetention)); err != nil {
@@ -86,7 +96,10 @@ func (s *CalendarSyncService) RunPending() {
 }
 
 func (s *CalendarSyncService) runJob(ctx context.Context, job models.CalendarSyncJob) {
-	err := s.reconcile(ctx, job)
+	// Google の応答が止まっても戻れるよう期限を付ける。結果の保存は期限の外（ctx）で行う。
+	rctx, cancel := context.WithTimeout(ctx, calendarJobTimeout)
+	err := s.reconcile(rctx, job)
+	cancel()
 	var storeErr error
 	switch {
 	case err == nil:

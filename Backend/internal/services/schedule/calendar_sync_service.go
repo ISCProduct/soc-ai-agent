@@ -104,9 +104,11 @@ func (s *CalendarSyncService) ExchangeAndSave(ctx context.Context, userID uint, 
 		return err
 	}
 	// 連携が切れてあきらめていた同期を、連携し直したので拾い直す。
+	// 失敗したら連携の失敗として返す（画面で連携し直すと、新しい認可コードでここをもう一度通る）。
+	// ログだけにすると、あきらめた行は二度と拾われない。
 	if s.jobs != nil {
 		if err := s.jobs.RetryFailedForUser(ctx, userID, time.Now()); err != nil {
-			log.Printf("[CalendarSync] retry failed jobs user=%d: %v", userID, err)
+			return fmt.Errorf("failed to retry calendar sync jobs: %w", err)
 		}
 	}
 	return nil
@@ -130,7 +132,8 @@ func (s *CalendarSyncService) getOAuthClient(ctx context.Context, userID uint) (
 		if errors.Is(err, repository.ErrNotFound) {
 			return nil, "", errCalendarNotConnected
 		}
-		return nil, "", fmt.Errorf("failed to get token: %w", err)
+		// DB の一時的な障害。あきらめずにやり直す（ShouldSync が残した送信待ちを、ここで捨てない）。
+		return nil, "", &retryableCalendarError{msg: fmt.Sprintf("failed to get token: %v", err)}
 	}
 
 	encKey := config.TokenEncryptionKey()
@@ -283,16 +286,25 @@ func (s *CalendarSyncService) send(ctx context.Context, userID uint, method, pat
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		// リフレッシュトークンの失効（invalid_grant 等）は、やり直しても通らない。
-		var rerr *oauth2.RetrieveError
-		if errors.As(err, &rerr) {
-			return 0, fmt.Errorf("token refresh failed: %s", rerr.ErrorCode)
-		}
-		return 0, &retryableCalendarError{msg: fmt.Sprintf("http error: %v", err)}
+		return 0, classifyHTTPError(err)
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, resp.Body)
 	return resp.StatusCode, nil
+}
+
+// classifyHTTPError は送信の失敗を、やり直せるかで分ける。
+// トークン更新の失敗（RetrieveError）は、429/5xx ならやり直し、それ以外（invalid_grant 等の失効）はやり直さない。
+// 通信の失敗・期限切れはやり直す。
+func classifyHTTPError(err error) error {
+	var rerr *oauth2.RetrieveError
+	if errors.As(err, &rerr) {
+		if rerr.Response != nil && (rerr.Response.StatusCode == http.StatusTooManyRequests || rerr.Response.StatusCode >= 500) {
+			return &retryableCalendarError{msg: fmt.Sprintf("token refresh failed: status %d", rerr.Response.StatusCode)}
+		}
+		return fmt.Errorf("token refresh failed: %s", rerr.ErrorCode)
+	}
+	return &retryableCalendarError{msg: fmt.Sprintf("http error: %v", err)}
 }
 
 // DeleteEvent はGoogleカレンダーのイベントを削除する。無ければ成功とする。

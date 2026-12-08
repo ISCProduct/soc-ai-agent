@@ -3,9 +3,11 @@ package repositories
 import (
 	"Backend/internal/models"
 	"context"
+	"database/sql"
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type ScheduleRepository struct {
@@ -86,9 +88,20 @@ func (r *ScheduleRepository) UpdateWithCalendarSync(ctx context.Context, event *
 }
 
 // DeleteWithCalendarSync は予定を消し、Google の予定を消す送信待ちを入れる。
-// googleEventID は予定に保存されていた ID（空なら、作成時に決めた ID が残る）。
-func (r *ScheduleRepository) DeleteWithCalendarSync(ctx context.Context, id, userID uint, googleEventID string) error {
+// 消す Google の ID は、行ロックを取ってこのトランザクションの中で読み直す。先に読んだ値を使うと、
+// その後に同期する側が作成を終えていた場合に古い（空の）ID で送信待ちを作り、Google に予定が残る。
+// 空なら、作成時に決めた ID が送信待ちに残る。
+func (r *ScheduleRepository) DeleteWithCalendarSync(ctx context.Context, id, userID uint) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var googleEventIDs []sql.NullString
+		if err := tx.Model(&models.ScheduleEvent{}).Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ?", id).Pluck("google_calendar_event_id", &googleEventIDs).Error; err != nil {
+			return err
+		}
+		googleEventID := ""
+		if len(googleEventIDs) > 0 {
+			googleEventID = googleEventIDs[0].String
+		}
 		if err := tx.Delete(&models.ScheduleEvent{}, id).Error; err != nil {
 			return err
 		}

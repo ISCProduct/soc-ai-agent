@@ -76,8 +76,8 @@ func (r *memScheduleRepo) UpdateWithCalendarSync(_ context.Context, ev *models.S
 	return r.Update(ev)
 }
 
-func (r *memScheduleRepo) DeleteWithCalendarSync(_ context.Context, id, _ uint, googleEventID string) error {
-	r.deleted = append(r.deleted, googleEventID)
+func (r *memScheduleRepo) DeleteWithCalendarSync(_ context.Context, id, _ uint) error {
+	r.deleted = append(r.deleted, r.events[id].GoogleCalendarEventID)
 	return r.Delete(id)
 }
 
@@ -93,9 +93,15 @@ func (r *memScheduleRepo) SetGoogleEventID(_ context.Context, id uint, googleEve
 	return nil
 }
 
-type fakeTokens struct{ connected bool }
+type fakeTokens struct {
+	connected bool
+	err       error // DB の障害など
+}
 
 func (f fakeTokens) FindByUserID(uint) (*models.UserGoogleToken, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
 	if !f.connected {
 		return nil, repository.ErrNotFound
 	}
@@ -113,6 +119,7 @@ func (fakeTokens) DeleteByUserID(uint) error            { return nil }
 // fakeJobs は処理結果（Done / Retry / Fail）だけを記録する。
 type fakeJobs struct {
 	result   string
+	ran      []uint // 処理した行の ID
 	next     time.Time
 	claimFor []models.CalendarSyncJob
 }
@@ -126,13 +133,16 @@ func (f *fakeJobs) ClaimBySchedule(context.Context, uint, time.Time, time.Durati
 	}
 	return &f.claimFor[0], nil
 }
-func (f *fakeJobs) Done(context.Context, models.CalendarSyncJob) error { f.result = "done"; return nil }
-func (f *fakeJobs) Retry(_ context.Context, _ models.CalendarSyncJob, next time.Time, _ string) error {
-	f.result, f.next = "retry", next
+func (f *fakeJobs) Done(_ context.Context, j models.CalendarSyncJob) error {
+	f.result, f.ran = "done", append(f.ran, j.ID)
 	return nil
 }
-func (f *fakeJobs) Fail(context.Context, models.CalendarSyncJob, time.Time, string) error {
-	f.result = "fail"
+func (f *fakeJobs) Retry(_ context.Context, j models.CalendarSyncJob, next time.Time, _ string) error {
+	f.result, f.next, f.ran = "retry", next, append(f.ran, j.ID)
+	return nil
+}
+func (f *fakeJobs) Fail(_ context.Context, j models.CalendarSyncJob, _ time.Time, _ string) error {
+	f.result, f.ran = "fail", append(f.ran, j.ID)
 	return nil
 }
 func (f *fakeJobs) RetryFailedForUser(context.Context, uint, time.Time) error { return nil }
@@ -289,6 +299,87 @@ func TestScheduleService_EnqueuesCalendarSyncOnlyWhenConnected(t *testing.T) {
 				t.Fatal("保存のあとすぐ同期を始めていない")
 			}
 		}
+	}
+}
+
+func TestCalendarOutbox_TokenLoadFailureIsRetried(t *testing.T) {
+	repo := &memScheduleRepo{events: map[uint]*models.ScheduleEvent{1: {ID: 1, UserID: 9, ScheduledAt: time.Now()}}}
+	jobs := &fakeJobs{}
+	svc := &CalendarSyncService{tokenRepo: fakeTokens{err: errors.New("db down")}, scheduleRepo: repo, oauthConfig: &oauth2.Config{}, apiBase: "http://127.0.0.1:1"}
+	svc.SetOutbox(jobs, repo)
+	svc.runJob(context.Background(), models.CalendarSyncJob{ID: 5, ScheduleID: 1, UserID: 9, GoogleEventID: strPtr("x")})
+	if jobs.result != "retry" {
+		t.Fatalf("トークンの読み込み失敗（DB 障害）で %q、want retry", jobs.result)
+	}
+}
+
+func TestCalendarOutbox_GoogleHangIsCutOffAndRetried(t *testing.T) {
+	old := calendarJobTimeout
+	calendarJobTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { calendarJobTimeout = old })
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
+	defer srv.Close()
+	defer close(release) // 応答しないまま止めておき、終わったら Close できるよう放す
+
+	repo := &memScheduleRepo{events: map[uint]*models.ScheduleEvent{1: {ID: 1, UserID: 9, ScheduledAt: time.Now()}}}
+	jobs := &fakeJobs{}
+	svc := &CalendarSyncService{tokenRepo: fakeTokens{connected: true}, scheduleRepo: repo, oauthConfig: &oauth2.Config{}, apiBase: srv.URL}
+	svc.SetOutbox(jobs, repo)
+	done := make(chan struct{})
+	go func() {
+		svc.runJob(context.Background(), models.CalendarSyncJob{ID: 5, ScheduleID: 1, UserID: 9, GoogleEventID: strPtr("x")})
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Google が応答しないと処理が戻らない")
+	}
+	if jobs.result != "retry" {
+		t.Fatalf("結果 = %q, want retry", jobs.result)
+	}
+}
+
+func TestCalendarOutbox_RunPendingSkipsJobsWithoutEnoughLease(t *testing.T) {
+	srv := httptest.NewServer(&fakeGoogle{})
+	defer srv.Close()
+	repo := &memScheduleRepo{events: map[uint]*models.ScheduleEvent{1: {ID: 1, UserID: 9, ScheduledAt: time.Now(), GoogleCalendarEventID: "g1"}}}
+	short, long := time.Now().Add(calendarJobTimeout/2), time.Now().Add(calendarJobLease)
+	jobs := &fakeJobs{claimFor: []models.CalendarSyncJob{
+		{ID: 1, ScheduleID: 1, UserID: 9, LockedUntil: &short},
+		{ID: 2, ScheduleID: 1, UserID: 9, LockedUntil: &long},
+	}}
+	svc := &CalendarSyncService{tokenRepo: fakeTokens{connected: true}, scheduleRepo: repo, oauthConfig: &oauth2.Config{}, apiBase: srv.URL}
+	svc.SetOutbox(jobs, repo)
+	svc.RunPending()
+	// 確保の残りが送信の期限より短い行は、処理中に期限が切れて別のタスクと重なるので触らない
+	if len(jobs.ran) != 1 || jobs.ran[0] != 2 {
+		t.Fatalf("処理した行 = %v, want [2]", jobs.ran)
+	}
+}
+
+func TestClassifyTokenRefreshError(t *testing.T) {
+	tests := []struct {
+		name      string
+		status    int
+		retryable bool
+	}{
+		{"429 はやり直す", http.StatusTooManyRequests, true},
+		{"503 はやり直す", http.StatusServiceUnavailable, true},
+		{"400（invalid_grant 等）はやり直さない", http.StatusBadRequest, false},
+		{"401 はやり直さない", http.StatusUnauthorized, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := classifyHTTPError(&oauth2.RetrieveError{Response: &http.Response{StatusCode: tt.status}, ErrorCode: "x"})
+			if isRetryableCalendar(err) != tt.retryable {
+				t.Fatalf("retryable = %v, want %v（%v）", isRetryableCalendar(err), tt.retryable, err)
+			}
+		})
+	}
+	if !isRetryableCalendar(classifyHTTPError(errors.New("connection reset"))) {
+		t.Fatal("通信の失敗はやり直す")
 	}
 }
 
