@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { authService } from '@/lib/auth'
+import { userFacingApiMessage } from '@/lib/user-facing-error'
 import type { WeightScore } from '@/components/feedback/ScoreUpdateBanner'
 import type { CompanyCandidate, ReviewProgress, ReviewResult } from '../types'
 import {
@@ -20,6 +21,18 @@ const MSG_DOWNLOAD_FAILED = '注釈つきPDFのダウンロードに失敗しま
 function userFacingMessage(message: unknown): string {
   const text = typeof message === 'string' ? message.trim() : ''
   return text !== '' && text.length <= 200 ? text : MSG_REVIEW_FAILED
+}
+
+const CONNECTION_FAILURE = /Failed to (fetch|connect to backend)/
+
+/** ブラウザやプロキシの英語（Failed to fetch / Failed to connect to backend）は出さない。 */
+function messageFromFailure(err: unknown, fallback: string): string {
+  if (err instanceof TypeError) return fallback
+  if (err instanceof Error) {
+    if (CONNECTION_FAILURE.test(err.message)) return fallback
+    return err.message || fallback
+  }
+  return fallback
 }
 
 /**
@@ -230,12 +243,17 @@ export function useResumePage() {
       })
       if (!response.ok) {
         const errText = await response.text()
-        throw new Error(parseApiErrorMessage(errText, MSG_UPLOAD_FAILED))
+        const status = response.status
+        if (status === 401 || status === 403) {
+          throw new Error(userFacingApiMessage(status, errText))
+        }
+        const parsed = parseApiErrorMessage(errText, MSG_UPLOAD_FAILED)
+        throw new Error(CONNECTION_FAILURE.test(parsed) ? MSG_UPLOAD_FAILED : parsed)
       }
       const data = await response.json()
       setDocumentId(data?.document?.id ?? null)
     } catch (err) {
-      setUploadError(err instanceof Error ? err.message : MSG_UPLOAD_FAILED)
+      setUploadError(messageFromFailure(err, MSG_UPLOAD_FAILED))
     } finally {
       setLoading(false)
     }
@@ -349,7 +367,16 @@ export function useResumePage() {
 
       if (!response.ok || !response.body) {
         const errText = await response.text()
-        throw new Error(parseApiErrorMessage(errText, MSG_REVIEW_FAILED))
+        const status = response.status
+        // 401/403 はログイン案内。それ以外の 4xx 本文（forbidden など）は出さず既定文言にする
+        if (status === 401 || status === 403) {
+          throw new Error(userFacingApiMessage(status, errText))
+        }
+        if (status >= 400 && status < 500) {
+          throw new Error(MSG_REVIEW_FAILED)
+        }
+        const parsed = parseApiErrorMessage(errText, MSG_REVIEW_FAILED)
+        throw new Error(CONNECTION_FAILURE.test(parsed) ? MSG_REVIEW_FAILED : parsed)
       }
 
       const reader = response.body.getReader()
@@ -442,7 +469,7 @@ export function useResumePage() {
       if (err instanceof DOMException && err.name === 'AbortError') {
         return
       }
-      setReviewError(err instanceof Error ? err.message : MSG_REVIEW_FAILED)
+      setReviewError(messageFromFailure(err, MSG_REVIEW_FAILED))
     } finally {
       if (!abortController.signal.aborted) {
         setReviewLoading(false)
@@ -464,15 +491,19 @@ export function useResumePage() {
         })
         if (!response.ok) {
           const errText = await response.text()
-          throw new Error(parseApiErrorMessage(errText, MSG_DOWNLOAD_FAILED))
+          const status = response.status
+          if (status === 401 || status === 403) {
+            throw new Error(userFacingApiMessage(status, errText))
+          }
+          const parsed = parseApiErrorMessage(errText, MSG_DOWNLOAD_FAILED)
+          throw new Error(CONNECTION_FAILURE.test(parsed) ? MSG_DOWNLOAD_FAILED : parsed)
         }
         const blob = await response.blob()
         const url = URL.createObjectURL(blob)
         window.open(url, '_blank')
         setTimeout(() => URL.revokeObjectURL(url), 60_000)
       } catch (err) {
-        // ネットワーク断などの TypeError（Failed to fetch）はブラウザの英語文言なので出さない
-        setAnnotateError(err instanceof Error && !(err instanceof TypeError) ? err.message : MSG_DOWNLOAD_FAILED)
+        setAnnotateError(messageFromFailure(err, MSG_DOWNLOAD_FAILED))
       }
     })()
   }
