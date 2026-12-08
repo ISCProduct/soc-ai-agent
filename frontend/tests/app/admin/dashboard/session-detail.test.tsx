@@ -316,28 +316,38 @@ describe('管理ダッシュボード 面接詳細', () => {
     expect(screen.queryByText(EMPTY_TITLE)).not.toBeInTheDocument()
   })
 
-  it('閉じたあとに着いた応答を捨て、次は読み込み表示から始まる', async () => {
-    const first = deferred<MockResponse>()
-    sessionsImpl = () => first.promise
+  it('学生Aの失敗が遅れても、学生Bの成功表示をエラーにしない', async () => {
+    const studentA = deferred<MockResponse>()
+    const studentB = deferred<MockResponse>()
+    sessionsImpl = (userId) => (userId === '1' ? studentA.promise : studentB.promise)
     installFetch()
     await renderDashboard()
 
     await openDetail('学生A')
-    expect(await screen.findByRole('status', { name: LOADING_LABEL })).toBeInTheDocument()
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape', code: 'Escape' })
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
 
+    await openDetail('学生B')
     await act(async () => {
-      first.resolve(jsonResponse(500, 'boom'))
+      studentB.resolve(jsonResponse(200, { sessions: [session(21, 3)] }))
     })
+    expect(await screen.findByText('3.0')).toBeInTheDocument()
 
-    const second = deferred<MockResponse>()
-    sessionsImpl = () => second.promise
-    await openDetail('学生A')
-
-    expect(await screen.findByRole('status', { name: LOADING_LABEL })).toBeInTheDocument()
+    await act(async () => {
+      studentA.resolve(jsonResponse(500, 'boom'))
+    })
     expect(screen.queryByText(FETCH_FAILED)).not.toBeInTheDocument()
+    expect(screen.getByText('3.0')).toBeInTheDocument()
+    expect(screen.getByRole('dialog')).toHaveTextContent('学生B')
+  })
+
+  it('sessions が配列でない応答は未受験にしない', async () => {
+    sessionsImpl = () => Promise.resolve(jsonResponse(200, { sessions: 'nope' }))
+    installFetch()
+    await renderDashboard()
+
+    await openDetail('学生A')
+    expect(await screen.findByText(FETCH_FAILED)).toBeInTheDocument()
     expect(screen.queryByText(EMPTY_TITLE)).not.toBeInTheDocument()
-    expect(screen.queryByText('5.0')).not.toBeInTheDocument()
   })
 })

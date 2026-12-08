@@ -219,7 +219,12 @@ export default function PageContent() {
         '面接履歴の取得に失敗しました',
       )
       if (seq !== detailSeq.current) return
-      setDetailSessions(data?.sessions ?? [])
+      const sessions = data?.sessions
+      if (sessions != null && !Array.isArray(sessions)) {
+        setDetailError('面接履歴の取得に失敗しました')
+        return
+      }
+      setDetailSessions(sessions ?? [])
     } catch (e) {
       if (seq !== detailSeq.current) return
       setDetailError(toAdminErrorMessage(e))
