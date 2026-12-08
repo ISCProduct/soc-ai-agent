@@ -14,7 +14,7 @@ interface Props {
   favoritesOnly: boolean
   isProvisional: boolean
   diagnosisSummary: string | null
-  band: { min: number; max: number }
+  band?: { min: number; max: number }
   isGuestUser: boolean
   /** PC のみ右上に出すメール送信ボタン */
   emailAction: ReactNode
@@ -50,7 +50,8 @@ export function ResultsHeader({ companyCount, favoritesOnly, isProvisional, diag
               ? '今までの診断でお気に入りにした企業です。同じ企業は1社にまとめています。適合度は、いちばん新しい診断のものです。'
               : '回答の傾向と、企業が重視する点を突き合わせた順に並べています。順位はAIが回答から推定したもので、企業の良し悪しを決めるものではありません。'}
           </Typography>
-          {companyCount > 1 && band.max - band.min <= NARROW_BAND_SPAN && (
+          {companyCount > 1 && band && Number.isFinite(band.min) && Number.isFinite(band.max) &&
+            band.max - band.min <= NARROW_BAND_SPAN && (
             <Typography sx={{ fontSize: { xs: 15, md: 16 }, color: UI.inkSoft, lineHeight: { xs: 1.85, md: '28px' } }}>
               {band.min === band.max
                 ? `適合度はどれも${band.min}で、差はありません。上から順に決める必要はありません。`

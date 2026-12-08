@@ -1,7 +1,7 @@
 /**
  * 企業詳細ページ用のユーティリティ。
  */
-import type { CompanyProvenanceInput } from '@/lib/company/provenance'
+import { classifyProvenance, type CompanyProvenanceInput } from '@/lib/company/provenance'
 
 export function parseJsonArray(s?: string): string[] {
   if (!s) return []
@@ -33,7 +33,7 @@ export type CompanyDetailViewModel = {
   location: string
   employees: string
   description: string
-  matchScore: number
+  matchScore: number | null
   tags: string[]
   tech_stack?: string
   techStack: string[]
@@ -104,7 +104,13 @@ export function mapCompanyApiToViewModel(raw: unknown): CompanyDetailViewModel |
   const employeeCount = typeof data.employee_count === 'number' ? data.employee_count : undefined
   const employeeBasis = typeof data.employee_count_basis === 'string' ? data.employee_count_basis : undefined
   const foundedYear = typeof data.founded_year === 'number' ? data.founded_year : undefined
-  const employees = formatEmployeeCount(employeeCount, employeeBasis)
+  const basic = buildProvenance(data, 'info_fetched_at')
+  // AI 取得の人数に付いた「連結/単体」は根拠が不確かな過去の決め打ちがあり得るため、
+  // 公的DB・手入力由来のときだけ区分を表示する（AI推定は人数のみ。出どころは ProvenanceBadge が示す）
+  const employees = formatEmployeeCount(
+    employeeCount,
+    classifyProvenance(basic)?.kind === 'ai' ? undefined : employeeBasis,
+  )
 
   return {
     id,
@@ -117,7 +123,8 @@ export function mapCompanyApiToViewModel(raw: unknown): CompanyDetailViewModel |
     cicd_tools: typeof data.cicd_tools === 'string' ? data.cicd_tools : undefined,
     development_style: typeof data.development_style === 'string' ? data.development_style : undefined,
     techStack: parseJsonArray(typeof data.tech_stack === 'string' ? data.tech_stack : undefined),
-    matchScore: typeof data.matchScore === 'number' ? data.matchScore : 0,
+    matchScore:
+      typeof data.matchScore === 'number' && Number.isFinite(data.matchScore) ? data.matchScore : null,
     tags: Array.isArray(data.tags) ? data.tags.map(String) : [],
     projectTypes: Array.isArray(data.projectTypes) ? data.projectTypes.map(String) : [],
     salary: typeof data.salary === 'string' ? data.salary : '',
@@ -131,7 +138,7 @@ export function mapCompanyApiToViewModel(raw: unknown): CompanyDetailViewModel |
     subsidiaries: Array.isArray(data.subsidiaries) ? data.subsidiaries.map(String) : undefined,
     partnerships: Array.isArray(data.partnerships) ? data.partnerships.map(String) : undefined,
     provenance: {
-      basic: buildProvenance(data, 'info_fetched_at'),
+      basic,
       // tech_fetched_at / relations_fetched_at の打刻は AI 取得側だけが行う
       tech: buildProvenance(data, 'tech_fetched_at', provenanceString(data, 'tech_fetched_at') !== undefined),
       relations: buildProvenance(

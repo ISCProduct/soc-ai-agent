@@ -107,6 +107,18 @@ func CompanyHasWeightProfileSQL(companyIDColumn string) string {
 		" AND cwp.job_position_id IS NULL)"
 }
 
+// PublishedCompanySQL は掲載承認済みで有効な企業に限定する SQL 条件を返す。
+//
+// CalculateMatching は公開企業だけを計算対象にするが、保存済みの user_company_matches は残る。
+// ここで外さないと、非公開に戻した企業が古い適合度のまま推薦やお気に入り一覧へ出続ける。
+func PublishedCompanySQL(companyIDColumn string) string {
+	return "EXISTS (SELECT 1 FROM companies c" +
+		" WHERE c.id = " + companyIDColumn +
+		" AND c.is_active = true" +
+		" AND c.data_status = 'published'" +
+		" AND c.deleted_at IS NULL)"
+}
+
 // FindTopMatchesByUserAndSession マッチング度の高い順に企業を取得
 func (r *UserCompanyMatchRepository) FindTopMatchesByUserAndSession(
 	userID uint, sessionID string, limit int,
@@ -118,7 +130,7 @@ func (r *UserCompanyMatchRepository) FindTopMatchesByUserAndSession(
 		// 登記照合のゲート（SOCAIAGENT-617）。ゲートを有効にする前に作られたマッチも出さない
 		q = q.Where(gate)
 	}
-	err := q.
+	err := q.Where(PublishedCompanySQL("user_company_matches.company_id")).
 		Order(matchrank.OrderSQL).
 		Limit(limit).
 		Preload("Company").
@@ -153,7 +165,8 @@ SELECT id FROM (
          ) AS rn
   FROM user_company_matches
   WHERE user_id = ? AND is_favorited = ? AND `+CompanyHasWeightProfileSQL("user_company_matches.company_id")+
-		registryGateAnd("user_company_matches.company_id")+`
+		registryGateExistsAndSQL("user_company_matches.company_id")+`
+    AND `+PublishedCompanySQL("user_company_matches.company_id")+`
 ) ranked
 WHERE rn = 1`, userID, true).Scan(&picked).Error
 	if err != nil {
