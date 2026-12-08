@@ -23,7 +23,7 @@ docker cp soc-ai-rag-review:/app/chroma_db ./backup/chroma_db_$(date +%Y%m%d)
 make rag-up
 # chroma :8000 / rag-review :9000
 curl -s http://localhost:9000/health
-# → vector_store.ok=true, detail に chromadb http（接続先は応答に出ない。確認はログの "vector_store backend=" 行）
+# → vector_store.ok=true, detail は "ok"（接続先は応答に出ない。確認はログの "vector_store backend=" 行）
 ```
 
 ## 3. ドライラン → 本番移行

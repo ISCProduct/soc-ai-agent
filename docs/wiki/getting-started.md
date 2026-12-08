@@ -123,7 +123,7 @@ curl http://localhost:8000/api/v2/heartbeat
 # → {"nanosecond heartbeat":...}
 
 curl http://localhost:9000/health
-# → {"status":"ok","vector_store":{"ok":true,"detail":"chromadb http"}, ...}
+# → {"status":"ok","vector_store":{"ok":true,"detail":"ok"}, ...}
 
 curl http://localhost:9000/vector/status
 # → collections / total_documents を含む JSON
