@@ -9,6 +9,8 @@ package samlsso
 import (
 	"context"
 	"crypto"
+	"crypto/ecdsa"
+	"crypto/rsa"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/xml"
@@ -17,6 +19,7 @@ import (
 	"net/http"
 	"net/url"
 	"time"
+	"unicode/utf8"
 
 	"Backend/domain/repository"
 	"Backend/internal/models"
@@ -24,6 +27,7 @@ import (
 
 	"github.com/crewjam/saml"
 	"github.com/crewjam/saml/samlsp"
+	dsig "github.com/russellhaering/goxmldsig"
 )
 
 // LoginRequestTTL はログイン要求を預ける時間。IdP でのパスワード入力・多要素認証を待つ。
@@ -139,9 +143,22 @@ func (s *Service) baseSP(schoolID uint) *saml.ServiceProvider {
 		Certificate: s.spCert,
 		AcsURL:      *acs,
 		MetadataURL: *meta,
+		// 鍵があれば AuthnRequest に署名する（空だと鍵があっても署名しない）。署名を求める IdP のため
+		SignatureMethod: signatureMethod(s.spKey),
 		// IdP から突然届く応答（こちらが頼んでいないログイン）は受け付けない
 		AllowIDPInitiated: false,
 	}
+}
+
+// signatureMethod は鍵の種類に合う署名方式を返す。鍵が無ければ空（署名しない）。
+func signatureMethod(key crypto.Signer) string {
+	switch key.(type) {
+	case *rsa.PrivateKey:
+		return dsig.RSASHA256SignatureMethod
+	case *ecdsa.PrivateKey:
+		return dsig.ECDSASHA256SignatureMethod
+	}
+	return ""
 }
 
 // Metadata は学校の SP メタデータ（XML）を返す。IdP の設定より前に、学校の情報システム担当へ渡せる。
@@ -310,7 +327,7 @@ func ValidateConfig(cfg *models.SchoolSAMLConfig) error {
 	default:
 		return &ValidationError{Msg: "状態は disabled・testing・enabled のどれかにしてください"}
 	}
-	if len(cfg.IdPDisplayName) > 100 {
+	if utf8.RuneCountInString(cfg.IdPDisplayName) > 100 {
 		return &ValidationError{Msg: "IdP の名前は100文字までにしてください"}
 	}
 	if cfg.Status == models.SAMLStatusDisabled && cfg.IdPMetadataXML == "" {

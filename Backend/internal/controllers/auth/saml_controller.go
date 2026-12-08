@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 
+	"Backend/internal/controllers/httpapi"
 	"Backend/internal/middleware"
 	"Backend/internal/models"
 	"Backend/internal/services/admin"
@@ -115,7 +116,12 @@ func (c *SAMLController) ACS(ctx echo.Context) error {
 		slog.Warn("[SAML] login rejected", "school_id", schoolID, "error", err)
 		return loginErrorRedirect(ctx, base, samlErrorCode(err))
 	}
-	return c.oauth.completeLogin(ctx, "saml", base, res.Request.Bind, resp)
+	// コードを発行できなかったときも、理由を付けてログイン画面へ戻す（トップページへ戻すと理由が出ない）
+	callback, err := c.oauth.issueCallbackURL(ctx, "saml", base, res.Request.Bind, resp)
+	if err != nil {
+		return loginErrorRedirect(ctx, base, "auth_failed")
+	}
+	return ctx.Redirect(http.StatusSeeOther, callback)
 }
 
 var samlTestTemplate = template.Must(template.New("saml-test").Parse(`<!doctype html>
@@ -177,7 +183,7 @@ func (c *SAMLController) Metadata(ctx echo.Context) error {
 		return ctx.JSON(http.StatusNotFound, map[string]string{"error": "not found"})
 	}
 	if err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, "Internal Server Error")
+		return httpapi.InternalError(err)
 	}
 	return ctx.Blob(http.StatusOK, "application/samlmetadata+xml", body)
 }
@@ -193,7 +199,7 @@ type samlLoginOption struct {
 func (c *SAMLController) Lookup(ctx echo.Context) error {
 	cfg, err := c.svc.FindByEmail(ctx.Request().Context(), ctx.QueryParam("email"))
 	if err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, "Internal Server Error")
+		return httpapi.InternalError(err)
 	}
 	if cfg == nil {
 		return ctx.JSON(http.StatusNotFound, map[string]string{"error": "not found"})
@@ -210,7 +216,7 @@ func (c *SAMLController) SchoolOption(ctx echo.Context) error {
 	}
 	cfg, err := c.svc.Config(ctx.Request().Context(), schoolID)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, "Internal Server Error")
+		return httpapi.InternalError(err)
 	}
 	if cfg == nil || cfg.Status != models.SAMLStatusEnabled {
 		return ctx.JSON(http.StatusNotFound, map[string]string{"error": "not found"})
@@ -233,7 +239,7 @@ func (c *SAMLController) GetConfig(ctx echo.Context) error {
 	}
 	cfg, err := c.svc.Config(ctx.Request().Context(), schoolID)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, "Internal Server Error")
+		return httpapi.InternalError(err)
 	}
 	if cfg == nil {
 		cfg = &models.SchoolSAMLConfig{SchoolID: schoolID, Status: models.SAMLStatusDisabled, StudentValues: "student"}
@@ -279,7 +285,7 @@ func (c *SAMLController) PutConfig(ctx echo.Context) error {
 	case errors.Is(err, samlsso.ErrSchoolNotFound):
 		return ctx.JSON(http.StatusNotFound, map[string]string{"error": "school not found"})
 	case err != nil:
-		return echo.NewHTTPError(http.StatusInternalServerError, "Internal Server Error")
+		return httpapi.InternalError(err)
 	}
 	c.audit.Record(ctx.Request().Header.Get("X-Admin-Email"), "school.saml.update", "school", schoolID, map[string]any{
 		"status": cfg.Status, "idp_display_name": cfg.IdPDisplayName, "allowed_email_domains": cfg.AllowedEmailDomains,

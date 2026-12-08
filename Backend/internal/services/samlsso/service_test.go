@@ -178,7 +178,7 @@ func TestSAMLLoginFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HandleACS: %v", err)
 	}
-	want := Identity{SubjectKey: "7:nameid-taro", Email: "taro@st.example.ac.jp", Name: "山田 太郎", Affiliations: []string{"student"}}
+	want := Identity{SubjectKey: SubjectKey(7, "https://idp.test/metadata", "nameid-taro"), Email: "taro@st.example.ac.jp", Name: "山田 太郎", Affiliations: []string{"student"}}
 	if res.Identity.SubjectKey != want.SubjectKey || res.Identity.Email != want.Email || res.Identity.Name != want.Name || res.Identity.IsStaff {
 		t.Fatalf("identity = %+v, want %+v", res.Identity, want)
 	}
@@ -300,6 +300,8 @@ func TestValidateConfig(t *testing.T) {
 		{"読めないメタデータは保存しない", models.SchoolSAMLConfig{Status: models.SAMLStatusDisabled, IdPMetadataXML: "<x/>"}, true},
 		{"正しい設定は保存できる", models.SchoolSAMLConfig{Status: models.SAMLStatusEnabled, IdPMetadataXML: md, AllowedEmailDomains: "example.ac.jp"}, false},
 		{"知らない状態は保存しない", models.SchoolSAMLConfig{Status: "on"}, true},
+		{"IdP の名前は100文字まで（バイト数ではなく文字数で数える）", models.SchoolSAMLConfig{Status: models.SAMLStatusDisabled, IdPDisplayName: strings.Repeat("あ", 100)}, false},
+		{"IdP の名前が101文字なら保存しない", models.SchoolSAMLConfig{Status: models.SAMLStatusDisabled, IdPDisplayName: strings.Repeat("あ", 101)}, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -334,5 +336,33 @@ func TestFindByEmail(t *testing.T) {
 		if got != tc.wantSchool {
 			t.Fatalf("%s: school = %d, want %d", tc.email, got, tc.wantSchool)
 		}
+	}
+}
+
+func TestStartLoginSignsWhenSPKeyIsSet(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name     string
+		withKey  bool
+		wantSign bool
+	}{
+		{"鍵が無ければ署名しない", false, false},
+		{"鍵があれば AuthnRequest に署名する", true, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, _, _ := newTestEnv(t)
+			if tc.withKey {
+				key, cert := newKeyPair(t)
+				svc.SetSPKey(key, cert)
+			}
+			redirectURL, err := svc.StartLogin(ctx, LoginRequest{SchoolID: 7, Bind: "b"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains(redirectURL, "Signature="); got != tc.wantSign {
+				t.Fatalf("署名あり = %v, want %v", got, tc.wantSign)
+			}
+		})
 	}
 }

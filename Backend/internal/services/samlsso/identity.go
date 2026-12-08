@@ -40,12 +40,9 @@ var (
 	}
 )
 
-// maxSubjectKeyLen は users.oauth_id（255文字）に収める長さ。超える値はハッシュにする。
-const maxSubjectKeyLen = 255
-
 // Identity は IdP の応答から取り出した、ログインする人の情報。
 type Identity struct {
-	// SubjectKey は users.oauth_id に入れる値。学校ごとに分けるため、先頭に学校の ID を付ける。
+	// SubjectKey は users.oauth_id に入れる値。「学校の ID:SHA-256(IdP の発行元＋本人の目印)」。
 	SubjectKey string
 	Email      string
 	Name       string
@@ -141,18 +138,24 @@ func ExtractIdentity(a *saml.Assertion, cfg *models.SchoolSAMLConfig) (Identity,
 	if subject == "" || nameIDFormat == string(saml.TransientNameIDFormat) {
 		subject = email
 	}
-	id.SubjectKey = subjectKey(cfg.SchoolID, subject)
+	id.SubjectKey = SubjectKey(cfg.SchoolID, strings.TrimSpace(a.Issuer.Value), subject)
 	return id, nil
 }
 
-// subjectKey は学校の ID と IdP の本人の目印をつなぐ。長すぎる値はハッシュにして oauth_id に収める。
-func subjectKey(schoolID uint, subject string) string {
-	key := fmt.Sprintf("%d:%s", schoolID, subject)
-	if len(key) <= maxSubjectKeyLen {
-		return key
-	}
-	sum := sha256.Sum256([]byte(subject))
-	return fmt.Sprintf("%d:sha256:%s", schoolID, hex.EncodeToString(sum[:]))
+// SubjectKey は users.oauth_id に入れる本人の目印を作る。
+//
+//   - IdP の発行元（検証済みの Issuer）を含める。学校が IdP を差し替えたとき、新しい IdP の別人が
+//     同じ NameID を持っていても、前の IdP の本人と取り違えない。証明書の更新では発行元は変わらない。
+//   - ハッシュにする。users.oauth_id は大文字小文字を区別しない照合なので、生の NameID だと
+//     Alice と alice が同じ人になる。16進の小文字なら照合の規則に左右されない。長さも 255 文字に収まる。
+func SubjectKey(schoolID uint, issuer, subject string) string {
+	sum := sha256.Sum256([]byte(issuer + "\x00" + subject))
+	return fmt.Sprintf("%d:%s", schoolID, hex.EncodeToString(sum[:]))
+}
+
+// SchoolPrefix は SubjectKey の学校の部分。同じ学校の SAML の本人かどうかを見分ける。
+func SchoolPrefix(schoolID uint) string {
+	return fmt.Sprintf("%d:", schoolID)
 }
 
 // splitList はカンマ区切りの設定値を、小文字・前後の空白なしの一覧にする。空の要素は捨てる。

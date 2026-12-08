@@ -1,15 +1,29 @@
 package oauth
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
 
 	"Backend/internal/models"
+	"Backend/internal/services/refreshtoken"
 	"Backend/internal/services/samlsso"
 )
 
 func uintPtr(v uint) *uint { return &v }
+
+// refreshStoreStub はセッションの失効を記録する。
+type refreshStoreStub struct {
+	refreshtoken.RefreshTokenStore
+	revokedUsers []uint
+	err          error
+}
+
+func (r *refreshStoreStub) DeleteAllByUser(_ context.Context, userID uint) error {
+	r.revokedUsers = append(r.revokedUsers, userID)
+	return r.err
+}
 
 func TestLoginWithSAML(t *testing.T) {
 	school := &models.School{ID: 7, OrganizationID: 3, Name: "情報科学専門学校"}
@@ -28,6 +42,8 @@ func TestLoginWithSAML(t *testing.T) {
 		wantCreated  bool
 		wantLinked   bool
 		wantPassword string
+		wantRevoked  bool // 既存のセッションを失効させたか
+		revokeErr    error
 	}{
 		{
 			name:        "初めての学生は、学校の利用者として作る",
@@ -57,9 +73,24 @@ func TestLoginWithSAML(t *testing.T) {
 			wantPassword: "hash",
 		},
 		{
-			name:         "未確認の同じメールのアカウントは、他人が先に作った恐れがあるのでパスワードを消す",
+			name:         "未確認の同じメールのアカウントは、他人が先に作った恐れがあるので、パスワードとセッションを消す",
 			id:           student,
-			byEmail:      map[string]*models.User{student.Email: {ID: 4, Email: student.Email, OrganizationID: 3, Password: "attacker"}},
+			byEmail:      map[string]*models.User{student.Email: {ID: 4, Email: student.Email, OrganizationID: 3, Password: "attacker", PasswordResetTokenHash: strPtr("reset")}},
+			wantLinked:   true,
+			wantPassword: "",
+			wantRevoked:  true,
+		},
+		{
+			name:      "セッションを消せなければ、ログインさせない",
+			id:        student,
+			byEmail:   map[string]*models.User{student.Email: {ID: 4, Email: student.Email, OrganizationID: 3, Password: "attacker"}},
+			revokeErr: errors.New("db down"),
+			wantErr:   errRevokeFailed,
+		},
+		{
+			name:         "学校が IdP を差し替えたときは、同じ学校の SAML の本人から付け替える",
+			id:           student,
+			byEmail:      map[string]*models.User{student.Email: {ID: 10, Email: student.Email, OrganizationID: 3, SchoolID: uintPtr(7), OAuthProvider: SAMLProvider, OAuthID: "7:old-idp-key", EmailVerifiedAt: &verified}},
 			wantLinked:   true,
 			wantPassword: "",
 		},
@@ -76,9 +107,9 @@ func TestLoginWithSAML(t *testing.T) {
 			wantErr: ErrSAMLAccountMismatch,
 		},
 		{
-			name:    "別の SAML の本人に結びついたアカウントを付け替えない",
+			name:    "別の学校の SAML の本人に結びついたアカウントを付け替えない",
 			id:      student,
-			byEmail: map[string]*models.User{student.Email: {ID: 7, Email: student.Email, OrganizationID: 3, OAuthProvider: SAMLProvider, OAuthID: "7:other"}},
+			byEmail: map[string]*models.User{student.Email: {ID: 7, Email: student.Email, OrganizationID: 3, OAuthProvider: SAMLProvider, OAuthID: "8:other"}},
 			wantErr: ErrSAMLAccountMismatch,
 		},
 		{
@@ -97,7 +128,21 @@ func TestLoginWithSAML(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := &oauthUserRepoStub{byOAuth: tc.byOAuth, byEmail: tc.byEmail}
-			resp, err := newOAuthTestService(repo).LoginWithSAML(tc.id, school)
+			store := &refreshStoreStub{err: tc.revokeErr}
+			svc := newOAuthTestService(repo)
+			svc.SetRefreshTokenService(refreshtoken.NewRefreshTokenService(store))
+			resp, err := svc.LoginWithSAML(tc.id, school)
+			if tc.wantErr == errRevokeFailed {
+				// 失効の失敗はログインの失敗にする（攻撃者のセッションを残したまま本人を入れない）
+				if err == nil || resp != nil {
+					t.Fatalf("セッションを消せないのにログインさせた: err=%v", err)
+				}
+				// 結びつけていなければ、次のログインでもまたセッションを消しにいく
+				if len(repo.updated) != 0 {
+					t.Fatalf("セッションを消す前に結びつけた: %+v", repo.updated[0])
+				}
+				return
+			}
 			if tc.wantErr != nil {
 				if !errors.Is(err, tc.wantErr) {
 					t.Fatalf("err = %v, want %v", err, tc.wantErr)
@@ -106,6 +151,9 @@ func TestLoginWithSAML(t *testing.T) {
 					t.Fatalf("失敗したのにアカウントを書き換えた: created=%d updated=%d", len(repo.created), len(repo.updated))
 				}
 				return
+			}
+			if got := len(store.revokedUsers) > 0; got != tc.wantRevoked {
+				t.Fatalf("revoked = %v, want %v", store.revokedUsers, tc.wantRevoked)
 			}
 			if err != nil {
 				t.Fatalf("err = %v", err)
@@ -130,7 +178,15 @@ func TestLoginWithSAML(t *testing.T) {
 				if u.OAuthProvider != SAMLProvider || u.OAuthID != tc.id.SubjectKey || u.EmailVerifiedAt == nil || u.Password != tc.wantPassword || u.SchoolID == nil || *u.SchoolID != school.ID {
 					t.Fatalf("結びつけた結果が違う: %+v", u)
 				}
+				if tc.wantRevoked && u.PasswordResetTokenHash != nil {
+					t.Fatalf("結びつけた結果が違う: %+v", u)
+				}
 			}
 		})
 	}
 }
+
+func strPtr(v string) *string { return &v }
+
+// errRevokeFailed は「セッションを消せずにログインに失敗する」ことを期待する印。
+var errRevokeFailed = errors.New("revoke failed")

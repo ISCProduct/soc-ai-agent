@@ -3,6 +3,7 @@ package oauth
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"Backend/internal/models"
@@ -89,8 +90,9 @@ func (s *OAuthService) linkSAML(user *models.User, id samlsso.Identity, school *
 	if err := checkSAMLAccount(user, school); err != nil {
 		return err
 	}
-	// 別の IdP の本人（別の学校の SAML）に結びついたアカウントを、黙って付け替えない
-	if user.OAuthProvider == SAMLProvider && user.OAuthID != id.SubjectKey {
+	// 別の学校の SAML の本人に結びついたアカウントを、黙って付け替えない。
+	// 同じ学校なら付け替える（学校が IdP を差し替えると本人の目印が変わるため。メールは IdP が確かめている）
+	if user.OAuthProvider == SAMLProvider && !strings.HasPrefix(user.OAuthID, samlsso.SchoolPrefix(school.ID)) {
 		return ErrSAMLAccountMismatch
 	}
 	user.OAuthProvider = SAMLProvider
@@ -101,12 +103,25 @@ func (s *OAuthService) linkSAML(user *models.User, id samlsso.Identity, school *
 	if user.Name == "" {
 		user.Name = id.Name
 	}
-	if user.EmailVerifiedAt == nil {
+	// メールの確認をしていないアカウントは、他人が先に作った恐れがある。その人が持っているもの
+	// （パスワード・再設定のトークン・ログイン中のセッション）をすべて無効にしてから結びつける。
+	// 確認済みのアカウントは本人のものなので、今のセッションは残す。
+	unverified := user.EmailVerifiedAt == nil
+	if unverified {
 		now := time.Now()
 		user.EmailVerifiedAt = &now
 		user.Password = ""
 		user.EmailVerificationToken = ""
 		user.EmailVerificationExpires = nil
+		user.PasswordResetTokenHash = nil
+		user.PasswordResetExpiresAt = nil
+	}
+	// セッションは結びつける前に消す。後にすると、消すのに失敗したあと次のログインで
+	// IdP の本人として見つかり、消さないまま通ってしまう
+	if unverified && s.refreshTokens != nil {
+		if err := s.refreshTokens.RevokeAllForUser(user.ID); err != nil {
+			return fmt.Errorf("failed to revoke sessions of unverified account: %w", err)
+		}
 	}
 	if err := s.userRepo.UpdateUser(user); err != nil {
 		return fmt.Errorf("failed to update user: %w", err)
