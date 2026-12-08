@@ -51,11 +51,11 @@ disable-model-invocation: true
    - 方針全般: `references/governance-policy.md`
    - 既存スキルの再利用: `references/skill-routing.md`（実在確認→副作用確認→読み取り専用で使えるものだけ。結果と未実行理由を `G record <ID> --key skills`）
    - 指摘は `G record <ID> --key findings --json '{"severity":"HIGH","expert":"QA","blocker":true,...}'`
-5. **QUESTIONING** — 判断材料が足りなければ `references/questioning-policy.md` に従い**1回に1問**。質問は `G record --key questions`、回答後 `answer` を付けて再記録し、再監査する。回答は承認ではない。
+5. **QUESTIONING** — 判断材料が足りなければ `references/questioning-policy.md` に従い**1回に1問**。**質問はその CLI の選択式ツールで出す**（Claude Code `AskUserQuestion` / Cursor `AskQuestion` / Codex `request_user_input`。使えないときだけ文章で1問）。質問は `G record --key questions`、回答後 `answer` を付けて再記録し、再監査する。回答は承認ではない。自動回答・無回答は回答として扱わない。
 6. **DOCUMENTATION_REQUIRED**（資料に問題がある場合） — 修正案（対象ファイル・箇所・修正前後・追加する Mermaid・影響）を提示し、**ドキュメント修正の承認**を求める（WAITING_FOR_DOCUMENT_APPROVAL）。承認されたら既存の PRD/DesignDoc/仕様書スキル（`references/skill-routing.md`）で実際に保存し（DOCUMENTATION_UPDATING）、`M` で検証（DIAGRAM_VALIDATING）、`G hash-docs` を取り直して REAUDITING。前回結果を流用しない。
 7. **判定** — `references/approval-policy.md` の判定基準とハードブロッカー。PASS 以外は `G set-state <ID> HOLD|DEFERRED|REJECTED --verdict <...>`（RECLASSIFY は分類を変えて REAUDITING）。PASS は `G set-state <ID> PASSED`。
 8. **レポート** — `references/report-template.md` の形式で最終監査レポートを出す。
-9. **最終承認（PASS かつ統合監査のときだけ）** — 登録予定の Issue を承認対象 JSON（`references/approval-policy.md` の形式）として scratch に書き、`G propose <ID> --payload <file>` → 返った `payload_hash` とともに内容を提示し、Issue 作成の可否を明示的に尋ねる。
+9. **最終承認（PASS かつ統合監査のときだけ）** — 登録予定の Issue を承認対象 JSON（`references/approval-policy.md` の形式）として scratch に書き、`G propose <ID> --payload <file>` → 返った `payload_hash` とともに内容を本文で提示し、Issue 作成の可否を選択式ツールで尋ねる（「この内容で起票する / 修正して再提示する / 起票しない」）。ユーザー自身が「起票する」を選んだときだけ承認として扱う。
 10. **承認後の自動起票** — ユーザーが Issue 作成を明示的に承認したら、確認を重ねずに:
     1. `G approve <ID> --payload-hash <hash> --evidence "<承認発言の原文>"`（監査後の変更を検出したら内容を読み、影響がなければ `--accept-stale`、あれば再監査）
     2. `G begin-create <ID> --payload <file>`（未承認・内容変更・二重実行・結果不明はここで止まる）
