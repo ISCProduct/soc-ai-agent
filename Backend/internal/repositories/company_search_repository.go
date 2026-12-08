@@ -72,15 +72,19 @@ type CompanySearchRow struct {
 
 // visibleCompanyForSearch は学生に見せてよい企業（applyCompanyFilters と同じ判定）。
 func (r *CompanySearchRepository) visible(ctx context.Context) *gorm.DB {
-	return r.db.WithContext(ctx).Model(&models.Company{}).
+	q := r.db.WithContext(ctx).Model(&models.Company{}).
 		Where("companies.is_active = ? AND companies.deleted_at IS NULL", true).
 		Where(guestEntryVisibilityGuard("companies.id"))
+	// 登記照合のゲート（SOCAIAGENT-617）。一覧・詳細と同じ条件にする（検索に出て詳細が 404 にならないように）
+	return withRegistryGate(q, "companies")
 }
 
 // jobCategoryCondition は、その職種（または子の職種）の公開中の求人を持つ企業に絞る条件。
 // 企業本体が公開中であることも求める。下書きの企業の求人は、学生向けの求人一覧
 // （publishedCompanyExists）と同じく根拠に数えない。
-var jobCategoryCondition = `EXISTS (
+// 登記照合のゲートの設定を読むので、呼ぶたびに組み立てる（SOCAIAGENT-617）。
+func jobCategoryCondition() string {
+	return `EXISTS (
 	SELECT 1 FROM company_job_positions jp
 	JOIN job_categories jc ON jc.id = jp.job_category_id
 	WHERE jp.company_id = companies.id
@@ -88,6 +92,7 @@ var jobCategoryCondition = `EXISTS (
 	  AND ` + publishedCompanyExists("jp.company_id") + `
 	  AND (jc.id = ? OR jc.parent_id = ?)
 )`
+}
 
 // Search は条件に合う企業を企業名順に返す（総件数つき）。
 func (r *CompanySearchRepository) Search(ctx context.Context, f CompanySearchFilter) ([]CompanySearchRow, int64, error) {
@@ -102,7 +107,7 @@ func (r *CompanySearchRepository) Search(ctx context.Context, f CompanySearchFil
 		q = q.Where("companies.location LIKE ?", "%"+f.Prefecture+"%")
 	}
 	if f.JobCategoryID > 0 {
-		q = q.Where(jobCategoryCondition, f.JobCategoryID, f.JobCategoryID)
+		q = q.Where(jobCategoryCondition(), f.JobCategoryID, f.JobCategoryID)
 	}
 	var total int64
 	if err := q.Session(&gorm.Session{}).Count(&total).Error; err != nil {
@@ -150,7 +155,7 @@ func (r *CompanySearchRepository) SearchOptions(ctx context.Context) ([]string, 
 			  AND jp.is_active = true AND jp.data_status = 'published' AND jp.deleted_at IS NULL
 			  AND companies.is_active = true AND companies.deleted_at IS NULL
 			  AND companies.data_status = 'published'
-			  AND ` + guestEntryVisibilityGuard("companies.id") + `
+			  AND ` + guestEntryVisibilityGuard("companies.id") + registryGateAndSQL("companies") + `
 		)`).
 		Order("top.level ASC, top.display_order ASC, top.id ASC").
 		Scan(&cats).Error
