@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import PageContent from '@/app/admin/users/page-content'
 
 jest.mock('@/lib/auth', () => ({
@@ -352,9 +352,10 @@ describe('管理ユーザー画面 最終ページの削除', () => {
     await confirmDelete()
 
     expect(await screen.findByText(EMPTY_USERS)).toBeInTheDocument()
-    await waitFor(() => expect(listGets(fetchMock).length).toBeLessThanOrEqual(2))
-    expect(listGets(fetchMock).some((url) => url.includes('offset=-'))).toBe(false)
+    await waitFor(() => expect(listGets(fetchMock)).toHaveLength(2))
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)) })
     expect(listGets(fetchMock)).toHaveLength(2)
+    expect(listGets(fetchMock).some((url) => url.includes('offset=-'))).toBe(false)
   })
 
   it('途中のページで削除すると同じページに留まる', async () => {
