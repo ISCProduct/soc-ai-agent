@@ -120,6 +120,8 @@ def test_forged_delimiter_cannot_be_guessed_without_nonce():
         ("\uff7f\uff86\uff70", "ソニー"),  # ｿﾆｰ
         ("\uff76\uff9e\uff72\uff71", "ガイア"),  # ｶﾞｲｱ
         ("\uff84\uff96\uff80自動車", "トヨタ自動車"),  # ﾄﾖﾀ自動車
+        ("ヴィテス", "ヴィテス"),  # ヴ U+30F4（ァ-ン の外）
+        ("\uff73\uff9eィテス", "ヴィテス"),  # ｳﾞ は NFKC で ヴ になる
         ("\uff12\uff43\uff48", "2ch"),  # ２ｃｈ
         ("\u2162社", "III社"),  # Ⅲ社
     ],
