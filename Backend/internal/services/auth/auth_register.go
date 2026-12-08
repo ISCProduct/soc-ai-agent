@@ -4,6 +4,8 @@ import (
 	"Backend/internal/config"
 	"Backend/internal/models"
 	"Backend/internal/safego"
+	"Backend/internal/services/shared"
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
@@ -87,8 +89,8 @@ func (s *AuthService) Register(req RegisterRequest, tenantOrgID uint, promoteGue
 	if req.Email == "" || req.Password == "" {
 		return nil, errors.New("email and password are required")
 	}
-	if len(req.Password) < 8 {
-		return nil, errors.New("password must be at least 8 characters")
+	if err := shared.ValidatePassword(req.Password); err != nil {
+		return nil, err
 	}
 
 	// トークン検証
@@ -185,8 +187,13 @@ func (s *AuthService) Register(req RegisterRequest, tenantOrgID uint, promoteGue
 	user.EmailVerificationExpires = &emailVerExpires
 
 	if promoting {
-		if err := s.userRepo.UpdateUser(user); err != nil {
+		// 無条件 Save だと、日次掃除が先に退会させた行を本登録で上書きしてしまう（SOCAIAGENT-721）。
+		ok, err := s.userRepo.PromoteGuestUser(context.Background(), user)
+		if err != nil {
 			return nil, fmt.Errorf("failed to promote guest user: %w", err)
+		}
+		if !ok {
+			return nil, ErrGuestNotPromotable
 		}
 		log.Printf("[AuthService] guest promoted to registered account %s", guestPromotionLogLabel(user.ID))
 	} else if err := s.userRepo.CreateUser(user); err != nil {

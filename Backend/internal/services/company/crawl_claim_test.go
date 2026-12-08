@@ -86,6 +86,12 @@ func (r *claimFakeCrawlRepo) UpdateRun(run *models.CrawlRun) error {
 }
 func (r *claimFakeCrawlRepo) ListRuns(uint, int) ([]models.CrawlRun, error) { return nil, nil }
 
+// WithRunLock はロックを取らずに fn を呼ぶ。GET_LOCK を素通りしても ClaimSource だけで二重実行を防げることを確かめるため。
+func (r *claimFakeCrawlRepo) WithRunLock(_ context.Context, fn func()) (bool, error) {
+	fn()
+	return true, nil
+}
+
 func newClaimFake(src models.CrawlSource) *claimFakeCrawlRepo {
 	return &claimFakeCrawlRepo{sources: map[uint]*models.CrawlSource{src.ID: &src}}
 }

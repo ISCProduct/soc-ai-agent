@@ -2,7 +2,8 @@
 
 import { useEffect, useState, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { Box, CircularProgress, Typography, Alert } from '@mui/material'
+import { Box, CircularProgress, Typography } from '@mui/material'
+import { Alert } from '@/components/common/Alert'
 import { authService } from '@/lib/auth'
 import { fixMojibake } from '@/lib/mojibake'
 
@@ -10,9 +11,6 @@ type OAuthUser = {
   user_id: number | string
   email: string
   name: string
-  token?: string
-  user_token?: string
-  refresh_token?: string
   is_guest: boolean
   target_level?: string
   is_admin?: boolean
@@ -34,9 +32,6 @@ function validateOAuthPayload(raw: unknown): OAuthUser {
     user_id: d.user_id as number | string,
     email: d.email,
     name: d.name,
-    token: typeof d.token === 'string' ? d.token : undefined,
-    user_token: typeof d.user_token === 'string' ? d.user_token : undefined,
-    refresh_token: typeof d.refresh_token === 'string' ? d.refresh_token : undefined,
     is_guest: typeof d.is_guest === 'boolean' ? d.is_guest : false,
     target_level: typeof d.target_level === 'string' ? d.target_level : '',
     is_admin: typeof d.is_admin === 'boolean' ? d.is_admin : undefined,
@@ -45,6 +40,8 @@ function validateOAuthPayload(raw: unknown): OAuthUser {
     avatar_url: typeof d.avatar_url === 'string' ? d.avatar_url : undefined,
   }
 }
+
+const LOGIN_RETRY_MESSAGE = 'ログインを確認できませんでした。もう一度ログインをやり直してください'
 
 function OAuthCallbackContent() {
   const router = useRouter()
@@ -59,21 +56,25 @@ function OAuthCallbackContent() {
         return
       }
 
-      const userParam = searchParams.get('user')
-
-      if (!userParam) {
+      const code = searchParams.get('code')
+      if (!code) {
         setError('ユーザー情報が見つかりません')
         return
       }
 
       try {
-        // Base64デコードしてユーザー情報を取得
-        // Properly handle URL-safe Base64 and UTF-8
-        const normalized = userParam.replace(/-/g, '+').replace(/_/g, '/')
-        const binary = atob(normalized)
-        const bytes = Uint8Array.from(binary, c => c.charCodeAt(0))
-        const userDataString = new TextDecoder('utf-8').decode(bytes)
-        const userDataRaw = JSON.parse(userDataString)
+        // 短命コードを交換する (SOCAIAGENT-683)。このブラウザで始めたログインでなければ拒否される。
+        // 交換の中継ルートがセッション Cookie を張り、トークンは画面へ返さない
+        const res = await fetch('/api/auth/oauth/exchange', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code }),
+        })
+        if (!res.ok) {
+          setError(LOGIN_RETRY_MESSAGE)
+          return
+        }
+        const userDataRaw: unknown = await res.json()
         // スキーマ検証: 不正な構造のペイロードを拒否
         const validatedData = validateOAuthPayload(userDataRaw)
         let userData = { ...validatedData, name: fixMojibake(validatedData.name) }
@@ -86,7 +87,6 @@ function OAuthCallbackContent() {
 
         // ローカルストレージに保存
         await authService.saveAuth(userData)
-        localStorage.removeItem('oauth_state')
 
         // 名前が未設定の場合のみオンボーディングへ（初回登録ユーザー）
         if (!userData.name) {

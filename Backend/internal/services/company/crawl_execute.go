@@ -2,7 +2,9 @@ package company
 
 import (
 	"Backend/domain/repository"
+	"Backend/internal/config"
 	"Backend/internal/models"
+	"Backend/internal/usagectx"
 	"context"
 	"errors"
 	"fmt"
@@ -104,6 +106,14 @@ func (s *CrawlService) executeCrawl(source *models.CrawlSource) error {
 		return s.executeFetchPersonaAll()
 	case "warm_l1_catalog":
 		return s.executeWarmL1Catalog()
+	case fillCorporateNumbersTarget:
+		return s.executeFillCorporateNumbers(source)
+	case edinetDailyTarget:
+		return s.executeEDINETDaily(source)
+	case researchIndexTarget:
+		return s.executeResearchIndex()
+	case registryVerifyTarget:
+		return s.executeVerifyRegistry(source)
 	default:
 		return fmt.Errorf("unsupported target_type: %s", source.TargetType)
 	}
@@ -140,8 +150,8 @@ func (s *CrawlService) executeFetchInfoAll() error {
 	if s.infoFetcher == nil {
 		return fmt.Errorf("info fetcher not configured")
 	}
-	return s.forEachActiveCompanyPage(200, func(company models.Company) error {
-		_, err := s.infoFetcher.FetchAndSave(context.Background(), company.ID, false)
+	return s.forEachActiveCompanyAIPage(200, func(ctx context.Context, company models.Company) error {
+		_, err := s.infoFetcher.FetchAndSave(ctx, company.ID, false)
 		return err
 	}, "fetch_info_all")
 }
@@ -151,8 +161,8 @@ func (s *CrawlService) executeFetchJobsAll() error {
 	if s.jobFetcher == nil {
 		return fmt.Errorf("job fetcher not configured")
 	}
-	return s.forEachActiveCompanyPage(200, func(company models.Company) error {
-		_, err := s.jobFetcher.FetchAndSaveJobs(context.Background(), company.ID, false)
+	return s.forEachActiveCompanyAIPage(200, func(ctx context.Context, company models.Company) error {
+		_, err := s.jobFetcher.FetchAndSaveJobs(ctx, company.ID, false)
 		return err
 	}, "fetch_jobs_all")
 }
@@ -162,8 +172,8 @@ func (s *CrawlService) executeFetchPersonaAll() error {
 	if s.jobFetcher == nil {
 		return fmt.Errorf("job fetcher not configured")
 	}
-	return s.forEachActiveCompanyPage(200, func(company models.Company) error {
-		_, err := s.jobFetcher.FetchAndSavePersona(context.Background(), company.ID, false)
+	return s.forEachActiveCompanyAIPage(200, func(ctx context.Context, company models.Company) error {
+		_, err := s.jobFetcher.FetchAndSavePersona(ctx, company.ID, false)
 		return err
 	}, "fetch_persona_all")
 }
@@ -174,7 +184,8 @@ func (s *CrawlService) executeWarmL1Catalog() error {
 		return fmt.Errorf("info/job fetcher not configured")
 	}
 	warm := NewCatalogWarmService(s.companyRepo, s.infoFetcher, s.jobFetcher)
-	result, err := warm.WarmL1(context.Background(), L1WarmOptions{
+	// 停止で取り消す。WarmL1 は内部で ctx の取り消しを見て、次の企業へ進まない
+	result, err := warm.WarmL1(s.baseCtx(), L1WarmOptions{
 		IncludeInfo:    true,
 		IncludePersona: true,
 	})
@@ -194,12 +205,49 @@ func (s *CrawlService) executeWarmL1Catalog() error {
 	return nil
 }
 
-func (s *CrawlService) forEachActiveCompanyPage(pageSize int, fn func(models.Company) error, label string) error {
+// crawlBatchAIFeatures は企業クロールのバッチが AI を呼ぶときの機能名（api_call_logs.feature）。
+// バッチの費用はこの機能の合計で見る。同じ時間帯に利用者の操作で同じ機能を使った分も数えるので、
+// 上限は実際より早めに効く（費用を超えない側に倒す）。
+var crawlBatchAIFeatures = []string{
+	usagectx.FeatureCompanySearch,
+	usagectx.FeatureCompanyParse,
+	usagectx.FeatureCompanyCrawl,
+	usagectx.FeatureCompanyJobFetch,
+}
+
+// errCrawlStopped はサーバー停止でバッチを途中で止めたこと。
+var errCrawlStopped = errors.New("サーバー停止のため中断しました")
+
+// errCrawlBatchBudget はバッチの費用の上限に達して途中で止めたこと。
+var errCrawlBatchBudget = errors.New("バッチの AI 費用の上限に達したため中断しました")
+
+// forEachActiveCompanyPage は有効な企業を順に処理する（AI を呼ばない処理向け。費用の上限は見ない）。
+func (s *CrawlService) forEachActiveCompanyPage(pageSize int, fn func(context.Context, models.Company) error, label string) error {
+	return s.forEachCompany(pageSize, fn, label, false)
+}
+
+// forEachActiveCompanyAIPage は AI を呼ぶバッチ向け。企業ごとに期限を付け、バッチの費用の上限も見る。
+func (s *CrawlService) forEachActiveCompanyAIPage(pageSize int, fn func(context.Context, models.Company) error, label string) error {
+	return s.forEachCompany(pageSize, fn, label, true)
+}
+
+// forEachCompany は有効な企業を順に処理する（SOCAIAGENT-656）。
+//   - 企業ごとに期限（CRAWL_COMPANY_TIMEOUT_SECONDS）を付けた ctx を fn に渡す。1社が応答しなくても次へ進む
+//   - サーバー停止（Stop）で、次の企業へ進まずに止める。実行中の呼び出しも ctx の取り消しで止まる
+//   - checkBudget なら、企業を始める前にバッチ開始からの AI 費用を見て、上限（CRAWL_BATCH_MAX_COST_USD）に
+//     達していたら止める。上限 0（既定）なら見ない
+func (s *CrawlService) forEachCompany(pageSize int, fn func(context.Context, models.Company) error, label string, checkBudget bool) error {
 	if pageSize <= 0 {
 		pageSize = 200
 	}
+	parent := s.baseCtx()
+	started := time.Now()
+	maxCost := config.CrawlBatchMaxCostUSD()
+	companyTimeout := config.CrawlCompanyTimeout()
 	var errs []string
 	processed := 0
+	var stopErr error
+pages:
 	for offset := 0; ; offset += pageSize {
 		companies, err := s.companyRepo.FindAllActive(pageSize, offset)
 		if err != nil {
@@ -209,7 +257,23 @@ func (s *CrawlService) forEachActiveCompanyPage(pageSize int, fn func(models.Com
 			break
 		}
 		for _, company := range companies {
-			if err := fn(company); err != nil {
+			if parent.Err() != nil {
+				stopErr = errCrawlStopped
+				break pages
+			}
+			if checkBudget && s.batchBudgetExceeded(parent, label, started, maxCost) {
+				stopErr = errCrawlBatchBudget
+				break pages
+			}
+			ctx, cancel := context.WithTimeout(parent, companyTimeout)
+			err := fn(ctx, company)
+			timedOut := errors.Is(ctx.Err(), context.DeadlineExceeded)
+			cancel()
+			if err != nil {
+				if timedOut {
+					// 期限切れは理由と企業 ID だけを残す（個人情報は含まれない）
+					log.Printf("%s: company_id=%d timed out after %s", label, company.ID, companyTimeout)
+				}
 				errs = append(errs, fmt.Sprintf("id=%d: %v", company.ID, err))
 			}
 			processed++
@@ -222,9 +286,30 @@ func (s *CrawlService) forEachActiveCompanyPage(pageSize int, fn func(models.Com
 		log.Printf("%s: %d errors: %s", label, len(errs), strings.Join(errs, "; "))
 	}
 	log.Printf("%s: processed %d companies, errors=%d", label, processed, len(errs))
+	if stopErr != nil {
+		log.Printf("%s: interrupted after %d companies: %v", label, processed, stopErr)
+		return fmt.Errorf("%s: %d 件を処理したところで%w", label, processed, stopErr)
+	}
 	// 全件失敗は success 扱いにしない（部分失敗は継続しつつログ済み）
 	if processed > 0 && len(errs) == processed {
 		return fmt.Errorf("%s: 全 %d 件の処理に失敗しました", label, processed)
 	}
 	return nil
+}
+
+// batchBudgetExceeded はバッチ開始からの AI 費用が上限に達したか。集計できないときは止めない（ログだけ残す）。
+func (s *CrawlService) batchBudgetExceeded(ctx context.Context, label string, since time.Time, maxCost float64) bool {
+	if maxCost <= 0 || s.batchCost == nil {
+		return false
+	}
+	spent, err := s.batchCost.TotalCostForFeaturesSince(ctx, since, crawlBatchAIFeatures)
+	if err != nil {
+		log.Printf("%s: batch cost lookup failed: %v", label, err)
+		return false
+	}
+	if spent >= maxCost {
+		log.Printf("%s: batch AI cost %.4f USD reached the limit %.4f USD", label, spent, maxCost)
+		return true
+	}
+	return false
 }

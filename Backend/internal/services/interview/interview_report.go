@@ -3,9 +3,11 @@ package interview
 import (
 	"Backend/domain/repository"
 	"Backend/internal/aimodel"
+	"Backend/internal/config"
 	"Backend/internal/models"
 	"Backend/internal/repositories"
 	"Backend/internal/safego"
+	"Backend/internal/services/costs"
 	"Backend/internal/services/email"
 	"Backend/internal/services/flywheel"
 	"Backend/internal/services/shared"
@@ -23,7 +25,7 @@ import (
 // interviewReportLLMCallTimeout はレポート生成の LLM 呼び出し1回の締切。
 //
 // 試行上限(60秒)と同じ値だと、1試行目が長引いたときに再試行の余地がなくなる。
-// レポートは非同期ジョブ（上限10分）で生成され、利用者を画面で待たせない。maxTokens=2000 で
+// レポートは非同期ジョブ（上限10分）で生成され、利用者を画面で待たせない。maxTokens=ReportMaxTokens で
 // INTERVIEW_REPORT_MODEL により重いモデルにもなるため、論理コールの上限と同じ長さにする。
 const interviewReportLLMCallTimeout = 2 * time.Minute
 
@@ -123,8 +125,21 @@ func (s *InterviewService) StopWorker(ctx context.Context) {
 	select {
 	case <-s.workerFinished:
 	case <-ctx.Done():
+		// 期限までに終わらなかった生成は、AI 呼び出しごと取り消す（SOCAIAGENT-656）。
+		// 取り消さないと、プロセスが止まるまで呼び出しが続き、費用だけが掛かる。
+		if s.cancelWorker != nil {
+			s.cancelWorker()
+		}
 		s.logAbandonedReports()
 	}
+}
+
+// reportParentCtx はワーカーで動くレポート生成の親 context。停止の期限を過ぎると取り消される。
+func (s *InterviewService) reportParentCtx() context.Context {
+	if s.workerCtx == nil {
+		return context.Background()
+	}
+	return s.workerCtx
 }
 
 func (s *InterviewService) runWorker() {
@@ -201,12 +216,12 @@ func (s *InterviewService) runReportJob(sessionID uint) {
 		s.inFlightMu.Unlock()
 	}()
 	if s.reportJob != nil {
-		if err := s.reportJob(context.Background(), sessionID); err != nil {
+		if err := s.reportJob(s.reportParentCtx(), sessionID); err != nil {
 			log.Printf("[Interview] Report generation failed for session %d: %v\n", sessionID, err)
 		}
 		return
 	}
-	if err := s.generateReport(context.Background(), sessionID); err != nil {
+	if err := s.generateReport(s.reportParentCtx(), sessionID); err != nil {
 		log.Printf("[Interview] Report generation failed for session %d: %v\n", sessionID, err)
 		return
 	}
@@ -281,6 +296,9 @@ func BuildReportPrompts(lang, transcript string) (systemPrompt, userPrompt strin
     "communication": null,
     "enthusiasm": 123
   },
+  "category_breakdown": [
+    {"category": "自己紹介・志望動機", "score": 3, "weakness": "志望理由が一般的で、その企業を選んだ理由が伝わりにくい", "practice": "企業の事業と自分の経験を結びつけて1文で言えるようにする"}
+  ],
   "strengths": ["強み1", "強み2", "強み3"],
   "improvements": ["改善点1", "改善点2", "改善点3"],
   "teacher": {
@@ -299,8 +317,10 @@ func BuildReportPrompts(lang, transcript string) (systemPrompt, userPrompt strin
 ※ strengths/improvementsは各2〜4件のリスト形式で具体的に記述してください。
 ※ teacher以下は教員専用の詳細情報として出力してください。
 
+%s
+
 Interview transcript:
-%s`, lang, BuildRubricPromptSection(),
+%s`, lang, BuildRubricPromptSection(), categoryBreakdownPromptSection(),
 		// transcript は面接官（role=ai）の発話も含むので、面接プロンプトへの注入で
 		// 面接官に任意のテキストを言わせれば2ホップで採点プロンプトへ届く（#1600）。
 		// 受験者の発話自体も自由記述なので、いずれにせよ非信頼テキストとして囲む。
@@ -310,6 +330,10 @@ Interview transcript:
 }
 
 func (s *InterviewService) generateReport(ctx context.Context, sessionID uint) error {
+	// 作り直し・ローカル採点・スコア反映まで含めた全体の締切（SOCAIAGENT-656）。
+	// 個々の LLM 呼び出しの上限（2分）だけでは、作り直しと再試行で全体が長く伸びる。
+	ctx, cancel := context.WithTimeout(ctx, config.InterviewReportTimeout())
+	defer cancel()
 	session, err := s.sessionRepo.FindByID(sessionID)
 	if err != nil {
 		return err
@@ -317,6 +341,9 @@ func (s *InterviewService) generateReport(ctx context.Context, sessionID uint) e
 	// ワーカーには認証ミドルウェアの actor が届かない。載せないとレポートの費用が
 	// 誰の予算にも入らない。
 	ctx = usagectx.WithActor(ctx, session.UserID, session.OrganizationID)
+	// 予算の判定も届かないので、レポートの持ち主の予算で判定する（SOCAIAGENT-656。他の経路と同じ）。
+	// 他のユーザーの予算に計上しないよう、判定の相手は actor と同じ session.UserID にする。
+	ctx = costs.WithUserAIBudgetCheck(ctx, s.aiBudget, session.UserID)
 	ctx = s.withPIIGuard(ctx, session.UserID) // 面接ログを外部 AI へ送る前に伏字にする
 
 	utterances, err := s.utterRepo.FindBySessionID(sessionID)
@@ -327,6 +354,9 @@ func (s *InterviewService) generateReport(ctx context.Context, sessionID uint) e
 		return fmt.Errorf("%w (session=%d)", ErrNoUtterances, sessionID)
 	}
 
+	if err := usagectx.CheckAIBudget(ctx); err != nil {
+		return fmt.Errorf("interview report session=%d: %w", sessionID, err)
+	}
 	payload, err := s.generateReportPayload(ctx, sessionID, normalizeLanguage(session.Language), utterances)
 	if err != nil {
 		return err
@@ -336,6 +366,8 @@ func (s *InterviewService) generateReport(ctx context.Context, sessionID uint) e
 	if err := s.reportRepo.Upsert(report); err != nil {
 		return err
 	}
+	// ローカル採点はレポート保存の後。失敗しても、上で書いた LLM の採点はそのまま残す。
+	s.recordShadowScore(ctx, session.UserID, sessionID, utterances)
 	return s.applyReportScores(session, report, utterances)
 }
 
@@ -373,8 +405,10 @@ const (
 	ReportTemperature float32 = 0.01
 	// ReportSeed は採点の seed（best effort。OpenAI は完全一致を保証しない）。
 	ReportSeed = 513
-	// ReportMaxTokens は採点応答の出力上限。
-	ReportMaxTokens = 2000
+	// ReportMaxTokens は採点応答の出力上限（評価ハーネス cmd/aibench も同じ値を使う）。
+	// 質問カテゴリ別の評価（SOCAIAGENT-610、最大6件×2文）を足したぶん 2000 から増やした。
+	// 足りないと JSON が途中で切れ、レポート全体が読めなくなる。
+	ReportMaxTokens = 2600
 )
 
 // generateReportPayload は LLM に講評を作らせ、保存してよい内容を返す。
@@ -512,6 +546,9 @@ func (s *InterviewService) buildReportRecord(sessionID uint, payload reportPaylo
 		StrengthsJSON:            string(strengthsJSON),
 		ImprovementsJSON:         string(improvementsJSON),
 		TeacherReportJSON:        string(teacherJSON),
+		// 知らないカテゴリ・範囲外の点数は捨てる。ルーブリックのスコアを捨てた場合も、
+		// カテゴリ別の評価は別に検証しているので残す
+		CategoryBreakdownJSON: categoryBreakdownJSON(SanitizeCategoryBreakdown(payload.CategoryBreakdown)),
 	}
 }
 
@@ -554,13 +591,10 @@ func (s *InterviewService) applyReportScores(session *models.InterviewSession, r
 		log.Printf("[CrossFeature] interview score update failed for session %d: %v\n", sessionID, err)
 		// 反映できていないので権利を返す。次の試行が改めて確保できる。
 		s.releaseScoresClaim(sessionID)
+		return fmt.Errorf("面接スコアの反映に失敗 (session=%d): %w", sessionID, err)
 	} else if s.matchingRunner != nil && !repositories.IsInterviewSnapshotSession(targetSession) {
 		userID, sessionID := session.UserID, targetSession
-		safego.Go(func() {
-			if err := s.matchingRunner.CalculateMatching(s.rematchContext(userID, session.OrganizationID), userID, sessionID); err != nil {
-				log.Printf("[CrossFeature] rematch after interview failed user=%d session=%s: %v\n", userID, sessionID, err)
-			}
-		})
+		s.requestRematch(userID, session.OrganizationID, sessionID)
 	}
 	return nil
 }
@@ -729,9 +763,11 @@ type reportPayload struct {
 	Scores               map[string]int    `json:"scores"`
 	Evidence             map[string]string `json:"evidence"`
 	EvidenceUtteranceIDs map[string]*uint  `json:"evidence_utterance_ids"`
-	Strengths            []string          `json:"strengths"`
-	Improvements         []string          `json:"improvements"`
-	Teacher              *teacherReport    `json:"teacher"`
+	// CategoryBreakdown は質問カテゴリ別の評価（SOCAIAGENT-610）。保存前に SanitizeCategoryBreakdown を通す
+	CategoryBreakdown []CategoryBreakdown `json:"category_breakdown"`
+	Strengths         []string            `json:"strengths"`
+	Improvements      []string            `json:"improvements"`
+	Teacher           *teacherReport      `json:"teacher"`
 }
 
 // parseReportJSON は LLM 出力を reportPayload として読む。

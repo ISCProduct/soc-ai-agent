@@ -1,10 +1,9 @@
 'use client'
 
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useRef, useState, useCallback, type KeyboardEvent } from 'react'
 import { formatDateTime } from '@/lib/i18n/format'
 import { useRouter } from 'next/navigation'
 import {
-  Alert,
   Box,
   Button,
   Chip,
@@ -21,6 +20,9 @@ import {
   Tooltip,
   Typography,
 } from '@mui/material'
+import { Alert } from '@/components/common/Alert'
+import { scheduleStageColor } from '@/lib/design/tokens'
+import { SCHEDULE_STAGES, SCHEDULE_STAGE_TEXT, type ScheduleStage } from '@/lib/student-theme'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import ArrowBackIosIcon from '@mui/icons-material/ArrowBackIos'
 import ArrowForwardIosIcon from '@mui/icons-material/ArrowForwardIos'
@@ -30,18 +32,25 @@ import DeleteIcon from '@mui/icons-material/Delete'
 import FileDownloadIcon from '@mui/icons-material/FileDownload'
 import { authService } from '@/lib/auth'
 import { datetimeLocalToISO, formatLocalDateKey, isoToDatetimeLocal } from '@/lib/datetime-local'
+import { calendarKeyTarget } from '@/lib/schedule-calendar-keys'
 import { BottomNavSpacer } from '@/components/common/BottomNavSpacer'
+import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ListSkeleton } from '@/components/common/ListSkeleton'
 
-const STAGE_OPTIONS = [
-  { value: '書類選考', label: '書類選考', color: '#9c27b0' },
-  { value: '1次面接', label: '1次面接', color: '#1976d2' },
-  { value: '2次面接', label: '2次面接', color: '#0288d1' },
-  { value: '最終面接', label: '最終面接', color: '#e65100' },
-  { value: '内定',    label: '内定',    color: '#388e3c' },
-  { value: 'その他',  label: 'その他',  color: '#757575' },
-]
+// カレンダーの帯に出す略称。種類を色だけでなく文字でも示す（#2218）
+// 段階の一覧は lib/student-theme.ts の SCHEDULE_STAGES が正。段階を足したときに略称の漏れを型で見つけられるよう Record にする。
+// 色は同じファイルの SCHEDULE_STAGE_COLORS（白文字で 4.5:1 以上・高コントラストに追従。#2219）
+const STAGE_SHORT: Record<ScheduleStage, string> = {
+  書類選考: '書類',
+  '1次面接': '1次',
+  '2次面接': '2次',
+  最終面接: '最終',
+  内定: '内定',
+  その他: '他',
+}
+
+const STAGE_OPTIONS = SCHEDULE_STAGES.map((stage) => ({ value: stage, label: stage, short: STAGE_SHORT[stage] }))
 
 type ScheduleEvent = {
   id: number
@@ -71,8 +80,14 @@ const EMPTY_FORM: EventFormState = {
   notes: '',
 }
 
+/** 段階の塗りの色。知らない種類は「その他」の色にする */
 function stageColor(stage: string): string {
-  return STAGE_OPTIONS.find(s => s.value === stage)?.color ?? '#757575'
+  return scheduleStageColor(STAGE_OPTIONS.find(s => s.value === stage)?.value ?? 'その他')
+}
+
+/** カレンダーの帯に出す種類の略称。知らない種類はそのまま出す */
+function stageShort(stage: string): string {
+  return STAGE_OPTIONS.find(s => s.value === stage)?.short ?? stage
 }
 
 function getDaysInMonth(year: number, month: number): Date[] {
@@ -102,6 +117,8 @@ export default function PageContent() {
   const [userId, setUserId] = useState<number | null>(null)
   const [events, setEvents] = useState<ScheduleEvent[]>([])
   const [error, setError] = useState<string | null>(null)
+  // 追加・編集ダイアログの保存失敗。画面側の error に出すとダイアログの裏に隠れて見えない
+  const [dialogError, setDialogError] = useState<string | null>(null)
   const [loaded, setLoaded] = useState(false)
   const [viewYear, setViewYear] = useState(new Date().getFullYear())
   const [viewMonth, setViewMonth] = useState(new Date().getMonth())
@@ -109,6 +126,8 @@ export default function PageContent() {
   const [editingId, setEditingId] = useState<number | null>(null)
   const [form, setForm] = useState<EventFormState>(EMPTY_FORM)
   const [saving, setSaving] = useState(false)
+  // 削除の確認ダイアログで確認中のイベントID。null なら閉じている
+  const [deleteTargetId, setDeleteTargetId] = useState<number | null>(null)
 
   useEffect(() => {
     const auth = authService.getStoredUser()
@@ -126,6 +145,7 @@ export default function PageContent() {
       if (!res.ok) throw new Error('スケジュールの取得に失敗しました')
       const data = await res.json()
       setEvents(Array.isArray(data) ? data : [])
+      setError(null)
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : 'スケジュールの取得に失敗しました')
     } finally {
@@ -146,6 +166,37 @@ export default function PageContent() {
     })
   }
 
+  // 日付のボタンは、Tab で止まるのを1つ（focusDay の日）にし、ほかへは矢印キーなどで移る（SOCAIAGENT-837）。
+  // 1か月で約30回 Tab を押さないと先へ進めなかったため。focusDay がその月に無ければ、今日（その月なら）か1日にする
+  const [focusDay, setFocusDay] = useState<number | null>(null)
+  const dayButtons = useRef(new Map<number, HTMLButtonElement>())
+  // キーで移ったときだけ、描き直した後にその日のボタンへフォーカスを移す（月をまたぐと描き直しが要るため）
+  const focusAfterRender = useRef(false)
+  const now = new Date()
+  const daysInViewMonth = new Date(viewYear, viewMonth + 1, 0).getDate()
+  const tabbableDay = focusDay !== null && focusDay <= daysInViewMonth
+    ? focusDay
+    : now.getFullYear() === viewYear && now.getMonth() === viewMonth ? now.getDate() : 1
+
+  useEffect(() => {
+    if (!focusAfterRender.current) return
+    focusAfterRender.current = false
+    dayButtons.current.get(tabbableDay)?.focus()
+  })
+
+  const handleDayKeyDown = (day: Date) => (e: KeyboardEvent<HTMLButtonElement>) => {
+    const target = calendarKeyTarget(day, e.key)
+    if (!target) return
+    e.preventDefault()
+    // 同じ日（日曜の Home・土曜の End）なら何もしない。状態が変わらず描き直されないので、
+    // フォーカスの印だけが残り、後の別の描き直しでフォーカスを奪ってしまうため
+    if (target.getTime() === day.getTime()) return
+    setViewYear(target.getFullYear())
+    setViewMonth(target.getMonth())
+    setFocusDay(target.getDate())
+    focusAfterRender.current = true
+  }
+
   const handlePrevMonth = () => {
     if (viewMonth === 0) { setViewMonth(11); setViewYear(y => y - 1) }
     else setViewMonth(m => m - 1)
@@ -162,6 +213,7 @@ export default function PageContent() {
       ...EMPTY_FORM,
       scheduled_at: date ? `${formatLocalDateKey(date)}T10:00` : '',
     })
+    setDialogError(null)
     setDialogOpen(true)
   }
 
@@ -174,13 +226,14 @@ export default function PageContent() {
       scheduled_at: isoToDatetimeLocal(ev.scheduled_at),
       notes: ev.notes,
     })
+    setDialogError(null)
     setDialogOpen(true)
   }
 
   const handleSave = async () => {
     if (!userId) return
     setSaving(true)
-    setError(null)
+    setDialogError(null)
     try {
       const payload = {
         ...form,
@@ -196,27 +249,37 @@ export default function PageContent() {
         body: JSON.stringify(payload),
       })
       if (!res.ok) {
-        const data = await res.text()
-        throw new Error(data || '保存に失敗しました')
+        // 応答本文はサーバー内部の文言を含みうるので出さない
+        setDialogError('保存できませんでした。入力内容を確かめて、もう一度お試しください')
+        return
       }
       setDialogOpen(false)
       await fetchEvents()
-    } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : String(e))
+    } catch {
+      setDialogError('保存できませんでした。通信を確かめてもう一度お試しください')
     } finally {
       setSaving(false)
     }
   }
 
+  // 削除は確認ダイアログで確定するまで実行しない
+  const requestDelete = (id: number) => {
+    if (!userId) return
+    setDeleteTargetId(id)
+  }
+
   const handleDelete = async (id: number) => {
     if (!userId) return
-    if (!confirm('このイベントを削除しますか？')) return
+    // 編集ダイアログから削除した場合も閉じる。失敗時のエラーは画面側に出すため
+    setDialogOpen(false)
     try {
       const res = await fetch(`/api/schedule/${id}`, { method: 'DELETE' })
       if (!res.ok && res.status !== 204) throw new Error('削除に失敗しました')
       await fetchEvents()
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setDeleteTargetId(null)
     }
   }
 
@@ -306,6 +369,7 @@ export default function PageContent() {
                     day.getMonth() === today.getMonth() &&
                     day.getDate() === today.getDate()
                   const dayEvents = day ? eventsOnDay(day) : []
+                  const dayLabel = day ? `${day.getFullYear()}年${day.getMonth() + 1}月${day.getDate()}日` : ''
                   return (
                     <Box
                       key={di}
@@ -326,11 +390,26 @@ export default function PageContent() {
                     >
                       {day && (
                         <>
+                          {/* マス全体のクリックはマウス・タップ用に残し、キーボードの入口は日付のボタン1つにする（#2215）。
+                              押すとマスのクリックへ伝わり、予定の追加を開く。
+                              Tab で止まるのは月の中で1日だけで、ほかの日へは矢印キーなどで移る（SOCAIAGENT-837） */}
                           <Box
+                            component="button"
+                            type="button"
+                            ref={(el: HTMLButtonElement | null) => {
+                              if (el) dayButtons.current.set(day.getDate(), el)
+                              else dayButtons.current.delete(day.getDate())
+                            }}
+                            tabIndex={day.getDate() === tabbableDay ? 0 : -1}
+                            onKeyDown={handleDayKeyDown(day)}
+                            onFocus={() => setFocusDay(day.getDate())}
+                            aria-label={`${dayLabel}、予定を追加`}
+                            aria-current={isToday ? 'date' : undefined}
                             sx={{
+                              p: 0, border: 0, font: 'inherit', cursor: 'pointer',
                               width: { xs: 20, sm: 26 }, height: { xs: 20, sm: 26 }, borderRadius: '50%', display: 'flex',
                               alignItems: 'center', justifyContent: 'center',
-                              bgcolor: isToday ? '#1976d2' : 'transparent',
+                              bgcolor: isToday ? 'primary.main' : 'transparent',
                               color: isToday ? '#fff' : di === 0 ? '#d32f2f' : di === 6 ? '#1565c0' : 'text.primary',
                               fontSize: { xs: '0.65rem', sm: '0.85rem' }, fontWeight: isToday ? 700 : 400,
                               mb: 0.5,
@@ -341,11 +420,16 @@ export default function PageContent() {
                           <Stack spacing={0.3}>
                             {dayEvents.map(ev => (
                               <Tooltip key={ev.id} title={`${ev.company_name} - ${ev.stage}${ev.title ? ` (${ev.title})` : ''}`}>
+                                {/* 予定の帯はボタンにして、キーボードでも編集を開けるようにする。名前は企業名と種類（#2215） */}
                                 <Box
+                                  component="button"
+                                  type="button"
+                                  aria-label={`${ev.company_name}、${ev.stage}${ev.title ? `（${ev.title}）` : ''}、予定を編集`}
                                   onClick={e => { e.stopPropagation(); openEditDialog(ev) }}
                                   sx={{
+                                    display: 'block', width: '100%', border: 0, font: 'inherit', textAlign: 'left',
                                     bgcolor: stageColor(ev.stage),
-                                    color: '#fff',
+                                    color: SCHEDULE_STAGE_TEXT,
                                     borderRadius: 0.5,
                                     px: 0.5,
                                     fontSize: { xs: '0.55rem', sm: '0.7rem' },
@@ -355,6 +439,10 @@ export default function PageContent() {
                                     cursor: 'pointer',
                                   }}
                                 >
+                                  {/* 種類は色だけでなく略称でも示す（#2218）。名前は Tooltip にも出す */}
+                                  <Box component="span" data-testid="schedule-stage-short" sx={{ fontWeight: 700, mr: 0.5 }}>
+                                    {stageShort(ev.stage)}
+                                  </Box>
                                   {ev.company_name}
                                 </Box>
                               </Tooltip>
@@ -392,7 +480,7 @@ export default function PageContent() {
                 <Box flex={1} minWidth={0}>
                   <Stack direction="row" alignItems="center" spacing={1} mb={0.5} flexWrap="wrap" useFlexGap>
                     <Typography fontWeight={600} sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>{ev.company_name}</Typography>
-                    <Chip label={ev.stage} size="small" sx={{ bgcolor: stageColor(ev.stage), color: '#fff', height: 20, fontSize: '0.7rem', flexShrink: 0 }} />
+                    <Chip label={ev.stage} size="small" sx={{ bgcolor: stageColor(ev.stage), color: SCHEDULE_STAGE_TEXT, height: 20, fontSize: '0.7rem', flexShrink: 0 }} />
                   </Stack>
                   <Typography variant="body2" color="text.secondary">
                     {formatDateTime(ev.scheduled_at, { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
@@ -412,7 +500,7 @@ export default function PageContent() {
                   <IconButton size="small" onClick={() => openEditDialog(ev)} aria-label="予定を編集">
                     <EditIcon fontSize="small" />
                   </IconButton>
-                  <IconButton size="small" onClick={() => handleDelete(ev.id)} aria-label="予定を削除">
+                  <IconButton size="small" onClick={() => requestDelete(ev.id)} aria-label="予定を削除">
                     <DeleteIcon fontSize="small" />
                   </IconButton>
                 </Stack>
@@ -435,9 +523,15 @@ export default function PageContent() {
       </Box>
 
       {/* Create / Edit dialog */}
-      <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} maxWidth="sm" fullWidth>
-        <DialogTitle>{editingId ? 'イベントを編集' : 'イベントを追加'}</DialogTitle>
+      {/* 保存中は閉じない（閉じると保存の失敗がダイアログの中に出ても見えない） */}
+      <Dialog open={dialogOpen} onClose={() => { if (!saving) setDialogOpen(false) }} maxWidth="sm" fullWidth aria-labelledby="schedule-event-form-title">
+        <DialogTitle id="schedule-event-form-title">{editingId ? 'イベントを編集' : 'イベントを追加'}</DialogTitle>
         <DialogContent>
+          {dialogError && (
+            <Alert severity="error" sx={{ mt: 1 }}>
+              {dialogError}
+            </Alert>
+          )}
           <Stack spacing={2} mt={1}>
             <TextField
               label="企業名"
@@ -486,21 +580,29 @@ export default function PageContent() {
           {editingId && (
             <Button
               color="error"
-              onClick={async () => {
-                setDialogOpen(false)
-                await handleDelete(editingId)
-              }}
+              onClick={() => requestDelete(editingId)}
             >
               削除
             </Button>
           )}
           <Box flex={1} />
-          <Button onClick={() => setDialogOpen(false)}>キャンセル</Button>
-          <Button variant="contained" onClick={handleSave} disabled={saving}>
+          <Button onClick={() => setDialogOpen(false)} disabled={saving}>キャンセル</Button>
+          <Button variant="contained" onClick={handleSave} disabled={saving || !form.company_name.trim() || !form.scheduled_at}>
             {saving ? '保存中...' : '保存'}
           </Button>
         </DialogActions>
       </Dialog>
+      <ConfirmDialog
+        open={deleteTargetId !== null}
+        title="イベントを削除"
+        message="このイベントを削除しますか？"
+        confirmLabel="削除する"
+        destructive
+        onConfirm={async () => {
+          if (deleteTargetId !== null) await handleDelete(deleteTargetId)
+        }}
+        onCancel={() => setDeleteTargetId(null)}
+      />
       <BottomNavSpacer />
     </Box>
   )

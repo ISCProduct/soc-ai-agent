@@ -10,6 +10,8 @@ import {
   FormControlLabel,
   Typography,
 } from '@mui/material'
+import Link from 'next/link'
+import { useVideoRetentionSentence } from '@/components/interview/VideoRetentionNote'
 
 export interface ConsentDialogProps {
   open: boolean
@@ -23,11 +25,19 @@ export interface ConsentDialogProps {
  * 録画同意ダイアログ（LOBBY / SESSION 画面で共有）
  */
 export default function ConsentDialog({ open, consentGiven, onConsentChange, onClose, onConfirm }: ConsentDialogProps) {
+  const retentionSentence = useVideoRetentionSentence()
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
-      <DialogTitle>面接練習を開始する前に</DialogTitle>
+    <Dialog
+      open={open}
+      onClose={onClose}
+      maxWidth="sm"
+      fullWidth
+      aria-labelledby="interview-consent-title"
+      aria-describedby="interview-consent-description"
+    >
+      <DialogTitle id="interview-consent-title">面接練習を開始する前に</DialogTitle>
       <DialogContent>
-        <Typography variant="body2" sx={{ mb: 2 }}>
+        <Typography id="interview-consent-description" variant="body2" sx={{ mb: 2 }}>
           面接練習では、より良いフィードバックのために以下のデータを収集します。
         </Typography>
         <Typography variant="body2" component="ul" sx={{ pl: 2, mb: 2, color: 'text.secondary' }}>
@@ -39,10 +49,9 @@ export default function ConsentDialog({ open, consentGiven, onConsentChange, onC
           ※ これらのデータは企業には提供されません。サービス内でのみ使用します。
         </Typography>
         <Typography variant="body2" sx={{ mb: 2 }}>
-          録画データは、アカウントが有効な間保管し、退会後12ヶ月で削除します。
+          {retentionSentence}
           AI の学習に使うかどうかは、プロフィールの設定で、いつでも選べます（同意しない場合は学習に使いません）。
-          詳細は<Button size="small" sx={{ p: 0, minWidth: 0, textDecoration: 'underline', fontSize: 'inherit' }}
-            onClick={() => window.open('/privacy', '_blank')}>プライバシーポリシー</Button>をご確認ください。
+          詳細は<Link href="/privacy" target="_blank" rel="noopener" style={{ color: 'inherit', textDecoration: 'underline' }}>プライバシーポリシー</Link>をご確認ください。
         </Typography>
         <FormControlLabel
           control={

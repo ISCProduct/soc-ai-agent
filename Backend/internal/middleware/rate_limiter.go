@@ -1,7 +1,7 @@
 package middleware
 
 // レート制限ミドルウェア（Issue #325 / #617）
-// 既定はインメモリ。REDIS_URL 利用時は Redis スライディングウィンドウに切替可能。
+// 既定はインメモリ。REDIS_URL 利用時は UseRedisRateLimiters で全制限器を共有 Redis へ差し替える（SOCAIAGENT-822）。
 
 import (
 	"crypto/subtle"
@@ -182,12 +182,21 @@ var PasswordResetRateLimiter KeyRateLimiter = NewRateLimiter(time.Hour, 5)
 // VerificationResendRateLimiter は認証メール再送のIP単位の制限器。
 // 未認証で叩けるうえ、メールが出るので、連打でメール爆撃の踏み台にされないための上限。
 // 上限は環境変数で調整できる(正規利用の大半が BFF 経由で、IP が収束する場合を考慮)。
-// ponytail: インメモリのため、ECS のタスクごとに数える。厳密にしたい場合は Redis 版(NewRedisRateLimiter)に差し替える。
 var VerificationResendRateLimiter KeyRateLimiter = NewRateLimiter(time.Hour, envPositiveInt("VERIFICATION_RESEND_RATE_LIMIT_PER_IP", 10))
 
 // VerificationResendEmailRateLimiter は認証メール再送の、メールアドレス単位の制限器。
 // 同じ人のメールボックスに、短時間に何通も送らないための上限(サービス層が使う)。
 var VerificationResendEmailRateLimiter KeyRateLimiter = NewRateLimiter(time.Hour, envPositiveInt("VERIFICATION_RESEND_RATE_LIMIT_PER_EMAIL", 3))
+
+// GuestCreateRateLimiter はゲスト作成（POST /api/auth/guest）の IP 単位の制限器 (SOCAIAGENT-689)。
+// 未認証でユーザー行とトークンを作れるので、連打で行を積み上げられないための上限。
+// 学校の共有 IP・BFF 経由で IP が収束するため緩めに取り、環境変数で調整できるようにする。
+var GuestCreateRateLimiter KeyRateLimiter = NewRateLimiter(time.Hour, envPositiveInt("GUEST_CREATE_RATE_LIMIT_PER_IP", 20))
+
+// RegistrationRequestRateLimiter / RegistrationRequestEmailRateLimiter は登録申請(確認メール送信)の制限器。
+// 認証メール再送と同じ値・同じ環境変数で調整する。回数は再送とは別に数える。
+var RegistrationRequestRateLimiter KeyRateLimiter = NewRateLimiter(time.Hour, envPositiveInt("VERIFICATION_RESEND_RATE_LIMIT_PER_IP", 10))
+var RegistrationRequestEmailRateLimiter KeyRateLimiter = NewRateLimiter(time.Hour, envPositiveInt("VERIFICATION_RESEND_RATE_LIMIT_PER_EMAIL", 3))
 
 // ConfigureRateLimiters は外部 KeyRateLimiter でグローバル制限器を差し替える（#617）。
 func ConfigureRateLimiters(login, passwordReset KeyRateLimiter) {
@@ -206,9 +215,18 @@ func ConfigureRateLimiters(login, passwordReset KeyRateLimiter) {
 // したがってIP単位は緩く取り、課金の総量は下の全体上限で止める。
 var GuestAIRateLimiter KeyRateLimiter = NewRateLimiter(10*time.Minute, envPositiveInt("GUEST_AI_RATE_LIMIT_PER_IP", 300))
 
+// AuthenticatedAIRateLimiter は認証済み利用者の AI 呼び出しを毎分で止める（SOCAIAGENT-529）。
+// 日次予算とは別。漏れたトークンで毎秒叩かれると、予算の集計が追いつく前に費用が積み上がる。
+// 面接の発話は数秒に1回なので、60回/分なら会話は通り、スクリプトの連打は止まる。
+var AuthenticatedAIRateLimiter KeyRateLimiter = NewRateLimiter(time.Minute, envPositiveInt("AUTHED_AI_RATE_LIMIT_PER_MINUTE", 60))
+
 // GuestAIGlobalRateLimiter は同エンドポイント群の全体上限（#1154）。
 // IPを変えれば per-IP 制限は回避できるため、実質的なコスト上限はこちらが担う。
 var GuestAIGlobalRateLimiter KeyRateLimiter = NewRateLimiter(time.Hour, envPositiveInt("GUEST_AI_RATE_LIMIT_GLOBAL", 1000))
+
+// CorrelationMapRateLimiter は企業相関図（未認証で叩ける）のIP単位制限（SOCAIAGENT-694）。
+// GuestAIRateLimiter と同じく、BFF 経由で送信元IPが収束しうるため緩めに取り、環境変数で調整できるようにする。
+var CorrelationMapRateLimiter KeyRateLimiter = NewRateLimiter(10*time.Minute, envPositiveInt("CORRELATION_MAP_RATE_LIMIT_PER_IP", 300))
 
 // envPositiveInt は環境変数を正の整数として読む。未設定・不正値は既定値。
 // 展示会中に上限へ当たった場合、再ビルドせずタスク定義の環境変数だけで緩められるようにするための調整つまみ。
@@ -221,7 +239,7 @@ func envPositiveInt(key string, def int) int {
 
 // CompanyEntryRateLimiter は企業情報ゲスト投稿のレート制限器（#754）
 // IP単位: 1時間に5回まで
-var CompanyEntryRateLimiter = NewRateLimiter(time.Hour, 5)
+var CompanyEntryRateLimiter KeyRateLimiter = NewRateLimiter(time.Hour, 5)
 
 // LoginRateLimit はログインエンドポイントのレート制限ミドルウェア
 func LoginRateLimit(next http.HandlerFunc) http.HandlerFunc {

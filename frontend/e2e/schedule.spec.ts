@@ -11,7 +11,7 @@ const MOCK_EVENTS = [
     user_id: 1,
     company_name: 'テスト株式会社',
     title: '一次面接',
-    stage: '一次面接',
+    stage: '1次面接',
     scheduled_at: _mid.toISOString(),
     notes: '',
     created_at: _mid.toISOString(),
@@ -64,7 +64,8 @@ test.describe('選考スケジュール管理フロー', () => {
 
   test('選考スケジュールページが表示される', async ({ page }) => {
     await page.goto('/schedule')
-    await expect(page.getByText('選考スケジュール')).toBeVisible({ timeout: 8000 })
+    // loading.tsx と本体の両方に同じ見出しがあるため、厳密一致は heading の先頭を見る（SOCAIAGENT-810）
+    await expect(page.getByRole('heading', { name: '選考スケジュール' }).first()).toBeVisible({ timeout: 8000 })
   })
 
   test('既存のイベントが一覧表示される', async ({ page }) => {
@@ -75,7 +76,7 @@ test.describe('選考スケジュール管理フロー', () => {
 
   test('新しいイベントを登録できる', async ({ page }) => {
     await page.goto('/schedule')
-    await expect(page.getByText('選考スケジュール')).toBeVisible({ timeout: 8000 })
+    await expect(page.getByRole('heading', { name: '選考スケジュール' }).first()).toBeVisible({ timeout: 8000 })
 
     const addButton = page.getByRole('button', { name: /追加|新規|＋|\+/ })
     if (await addButton.count() > 0) {
@@ -85,6 +86,8 @@ test.describe('選考スケジュール管理フロー', () => {
       if (await companyInput.isVisible()) {
         await companyInput.fill('新規企業')
       }
+      // 企業名と日時がそろうまで保存ボタンは押せない（SOCAIAGENT-743）
+      await page.getByLabel(/^日時/).fill('2026-12-01T10:00')
 
       const saveButton = page.getByRole('button', { name: /保存|登録|追加/ })
       if (await saveButton.count() > 0) {

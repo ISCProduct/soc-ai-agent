@@ -11,14 +11,15 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from openai import OpenAI
 
-from models import ReviewRequest, ReviewResponse
+from models import ESReviewUsage, ReviewRequest, ReviewResponse
+from services import usage_meter
 from services.model_tiers import resume_review_model
 from services.resume_report import (
     RESUME_SYSTEM_PROMPT,
     build_resume_review_prompt,
     generate_resume_report,
 )
-from services.settings import OPENAI_TIMEOUT_SEC
+from services.settings import OPENAI_TIMEOUT_SEC, SCORING_SEED, SCORING_TEMPERATURE
 
 REVIEW_STREAM_ERROR_MESSAGE = "レビューに失敗しました。時間をおいてもう一度お試しください。"
 
@@ -32,7 +33,10 @@ def review_resume_stream(request: ReviewRequest) -> StreamingResponse:
     """RAGレポートをSSEでストリーミング配信するエンドポイント。"""
     import main as m
 
-    retrieved, context_source = m._gather_context(request)
+    # 企業情報の取得（Web Search・要約）の使用量を集める（SOCAIAGENT-555）。
+    # 生成（ストリーム）は応答を返したあとに別の文脈で動くので、同じ meter へ record_to で足す
+    with usage_meter.metering() as meter:
+        retrieved, context_source = m._gather_context(request)
     prompt, _, _ = build_resume_review_prompt(
         request, retrieved, context_source, m.RESUME_REVIEW_INPUT_CHAR_LIMIT
     )
@@ -56,15 +60,28 @@ def review_resume_stream(request: ReviewRequest) -> StreamingResponse:
                 ],
                 stream=True,
                 max_tokens=1500,
-                temperature=0.3,
+                # 採点にあたる呼び出しなので温度を下げて seed を固定する（SOCAIAGENT-699）
+                temperature=SCORING_TEMPERATURE,
+                seed=SCORING_SEED,
+                # 最後のチャンクに使用量を付けてもらう（choices が空のチャンク。SOCAIAGENT-555）
+                stream_options={"include_usage": True},
             )
             for chunk in stream:
+                if getattr(chunk, "usage", None) is not None:
+                    usage_meter.record_to(meter, chunk.usage, resume_review_model())
+                if not chunk.choices:
+                    continue
                 delta = chunk.choices[0].delta
                 if delta.content:
                     yield "data: {}\n\n".format(
                         json.dumps({"type": "chunk", "text": delta.content}, ensure_ascii=False)
                     )
-            yield "data: {}\n\n".format(json.dumps({"type": "done"}, ensure_ascii=False))
+            done: dict = {"type": "done"}
+            usage = usage_meter.usage_payload(meter)
+            if usage:
+                # Backend が記録して、利用者へは転送しない（done は Backend で止まる）
+                done["usage"] = usage
+            yield "data: {}\n\n".format(json.dumps(done, ensure_ascii=False))
         except Exception as exc:
             # 例外文は内部情報を含みうるので、ログにだけ残し、利用者へは固定文言を返す
             logger.error("review_stream generate error: %s", exc)
@@ -84,12 +101,15 @@ def review_resume(request: ReviewRequest) -> ReviewResponse:
     """
     import main as m
 
-    retrieved, context_source = m._gather_context(request)
-    try:
-        report = generate_resume_report(
-            request, retrieved, context_source, m.RESUME_REVIEW_INPUT_CHAR_LIMIT
-        )
-    except Exception as exc:
-        logger.error("review_resume generate error: %s", exc)
-        raise HTTPException(status_code=502, detail="resume review generation failed") from exc
-    return ReviewResponse(report=report)
+    # 企業情報の取得とレポートの生成の使用量を集めて返す（SOCAIAGENT-555）
+    with usage_meter.metering() as meter:
+        retrieved, context_source = m._gather_context(request)
+        try:
+            report = generate_resume_report(
+                request, retrieved, context_source, m.RESUME_REVIEW_INPUT_CHAR_LIMIT
+            )
+        except Exception as exc:
+            logger.error("review_resume generate error: %s", exc)
+            raise HTTPException(status_code=502, detail="resume review generation failed") from exc
+    usage = usage_meter.usage_payload(meter)
+    return ReviewResponse(report=report, usage=ESReviewUsage(**usage) if usage else None)

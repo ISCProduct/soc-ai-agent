@@ -1,5 +1,6 @@
 """履歴書レビューレポート生成（stream / 非stream 共通）。"""
 from __future__ import annotations
+from services import usage_meter
 from services.prompt_versions import log_prompt_call
 
 import logging
@@ -11,7 +12,7 @@ from openai import OpenAI
 from models import ReviewRequest
 from services.model_tiers import resume_review_model
 from services.sanitize import _sanitize_company_name_for_query, _sanitize_job_title, _wrap_untrusted_text
-from services.settings import OPENAI_TIMEOUT_SEC
+from services.settings import OPENAI_TIMEOUT_SEC, SCORING_SEED, SCORING_TEMPERATURE
 
 logger = logging.getLogger("main")
 
@@ -109,8 +110,11 @@ def generate_resume_report(
         ],
         stream=False,
         max_tokens=1500,
-        temperature=0.3,
+        # 採点にあたる呼び出しなので温度を下げて seed を固定する（SOCAIAGENT-699）
+        temperature=SCORING_TEMPERATURE,
+        seed=SCORING_SEED,
     )
+    usage_meter.record(getattr(resp, "usage", None), resume_review_model())  # SOCAIAGENT-555
     text = (resp.choices[0].message.content or "").strip()
     if not text:
         raise RuntimeError("empty resume review report")

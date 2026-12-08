@@ -15,10 +15,16 @@ feature/* -> develop -> release -> main のフローでは、GitHub の
 from __future__ import annotations
 
 import re
+import subprocess
 import sys
 
 # squash マージのコミット題名末尾に付く元PR番号: "feat: 〜 (#1234)"
 PR_REF_PATTERN = re.compile(r"\(#(\d+)\)\s*$")
+
+# マージコミット運用の題名: "Merge pull request #1234 from ISCProduct/develop"
+# このリポジトリは feature/* -> develop -> release -> main をマージコミットで進めるため、
+# 題名末尾の (#N) だけ見ると常に0件になる(本番デプロイのログが「元PR 0 件」だった)。
+MERGE_REF_PATTERN = re.compile(r"^Merge pull request #(\d+) from ")
 
 # GitHub が解釈する close キーワード（大文字小文字を区別しない）。
 # 同じリポジトリの issue のみ対象にする。`owner/repo#12` 形式は拾わない。
@@ -33,7 +39,8 @@ def extract_pr_numbers(commit_subjects: list[str]) -> list[int]:
     seen: set[int] = set()
     out: list[int] = []
     for subject in commit_subjects:
-        m = PR_REF_PATTERN.search(subject.strip())
+        subject = subject.strip()
+        m = MERGE_REF_PATTERN.search(subject) or PR_REF_PATTERN.search(subject)
         if not m:
             continue
         num = int(m.group(1))
@@ -41,6 +48,31 @@ def extract_pr_numbers(commit_subjects: list[str]) -> list[int]:
             seen.add(num)
             out.append(num)
     return out
+
+
+# 昇格PR(develop/release/main へ進めるだけのPR)。個別PRではないので検出対象から外す。
+PROMOTION_HEADS = frozenset({"develop", "release", "main"})
+
+
+def filter_promotion(prs: dict[int, str]) -> list[int]:
+    """{PR番号: headRefName} から昇格PRを外した番号を、順序を保って返す。
+
+    題名だけでは昇格PRか分からないので、gh で取った headRefName で判定する。
+    """
+    return [n for n, head in prs.items() if head not in PROMOTION_HEADS]
+
+
+def deployed_commit_subjects() -> list[str]:
+    """直近のデプロイ範囲(HEAD~1..HEAD)のコミット題名を返す。
+
+    マージコミットを除外しない。除外すると "Merge pull request #N" が消えて
+    PR番号を拾えない。git の失敗は握りつぶさず例外にする。
+    """
+    r = subprocess.run(["git", "log", "--format=%s", "HEAD~1..HEAD"],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"git log に失敗: {r.stderr.strip()}")
+    return r.stdout.splitlines()
 
 
 def extract_issue_numbers(pr_body: str) -> list[int]:
@@ -101,6 +133,8 @@ if __name__ == "__main__":
     assert extract_pr_numbers(["fix: 直す (#12)", "feat: 足す (#34)"]) == [12, 34]
     assert extract_pr_numbers(["fix: 直す (#12)", "chore: 別 (#12)"]) == [12], "重複は1つ"
     assert extract_pr_numbers(["マージコミット"]) == []
+    assert extract_pr_numbers(["Merge pull request #2792 from ISCProduct/release"]) == [2792]
+    assert extract_pr_numbers(["Merge pull request #5 from a/b", "fix: x (#5)"]) == [5]
     # 文中の #123 は拾わない（末尾のみ）
     assert extract_pr_numbers(["fix: #123 を直す"]) == []
     # Revert なども題名末尾の形式なら拾う

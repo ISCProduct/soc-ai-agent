@@ -35,11 +35,23 @@ export function extractApiErrorMessage(bodyText: string): string {
   return bodyText
 }
 
+/** 面接の同時数が上限（429 INTERVIEW_CAPACITY_FULL）のときに投げるエラー (SOCAIAGENT-823) */
+export class InterviewCapacityError extends Error {
+  constructor() {
+    super('interview capacity is full')
+    this.name = 'InterviewCapacityError'
+  }
+}
+
+export const INTERVIEW_CAPACITY_MESSAGE =
+  '現在、面接が混み合っていて開始できません（同時に行える面接の上限に達しています）。1〜2分ほど待ってから、もう一度「面接を開始」をお試しください。'
+
 /**
  * Converts a media-device / API error into a user-friendly Japanese message.
  * Keeps error-message logic out of UI components.
  */
 export function parseMediaError(error: unknown): string {
+  if (error instanceof InterviewCapacityError) return INTERVIEW_CAPACITY_MESSAGE
   const msg: string = (error as { message?: string })?.message || ''
   const lower = msg.toLowerCase()
   if (msg.includes('NotAllowedError') || lower.includes('denied'))
@@ -74,7 +86,7 @@ export function parseMediaError(error: unknown): string {
  */
 export async function parseMultipartResponse(
   res: Response
-): Promise<{ meta: Record<string, string>; audio: Blob }> {
+): Promise<{ meta: Record<string, unknown>; audio: Blob }> {
   const contentType = res.headers.get('content-type') || ''
   const boundaryMatch = contentType.match(/boundary=([^\s;]+)/)
   if (!boundaryMatch) throw new Error('No boundary in multipart response')
@@ -117,4 +129,29 @@ export async function parseMultipartResponse(
   const audio = new Blob([bytes.slice(part2HeaderEnd + 4, audioEnd)], { type: audioType })
 
   return { meta, audio }
+}
+
+/** 質問の種類ごとの評価の1件（SOCAIAGENT-610）。 */
+export type QuestionCategoryScore = { category: string; score: number; weakness: string; practice: string }
+
+/**
+ * report.category_breakdown_json を読む。壊れている・形が違う行は捨てる（画面全体は止めない）。
+ * 無い（この機能より前のレポート）なら空の配列。
+ */
+export function parseQuestionCategoryBreakdown(value?: string | null): QuestionCategoryScore[] {
+  const raw = parseJsonSafe(value ?? undefined)
+  if (!Array.isArray(raw)) return []
+  const out: QuestionCategoryScore[] = []
+  for (const item of raw as unknown[]) {
+    if (typeof item !== 'object' || item === null) continue
+    const r = item as Record<string, unknown>
+    if (typeof r.category !== 'string' || !r.category || typeof r.score !== 'number' || !Number.isFinite(r.score)) continue
+    out.push({
+      category: r.category,
+      score: Math.max(0, Math.min(5, Math.round(r.score))),
+      weakness: typeof r.weakness === 'string' ? r.weakness : '',
+      practice: typeof r.practice === 'string' ? r.practice : '',
+    })
+  }
+  return out
 }

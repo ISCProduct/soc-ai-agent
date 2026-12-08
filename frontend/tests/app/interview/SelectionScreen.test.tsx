@@ -2,6 +2,7 @@
  * @jest-environment jsdom
  */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { focusVisibleOutline } from '../../fixtures/focus-ring'
 import SelectionScreen from '@/app/interview/components/SelectionScreen'
 import { POSITIONS } from '@/app/interview/constants'
 import type { User } from '@/lib/auth'
@@ -56,6 +57,114 @@ describe('SelectionScreen', () => {
     return { setSelectedPosition }
   }
 
+  it('登録企業のボタンは検索語を変えず、選択状態を読み上げる', () => {
+    const setInterviewCompany = jest.fn()
+    const setCompanySearch = jest.fn()
+    const companies = [
+      { id: 1, name: 'A社' },
+      { id: 2, name: 'B社' },
+    ]
+    const { rerender } = render(
+      <SelectionScreen
+        user={user}
+        onBack={noop}
+        interviewCompany={null}
+        setInterviewCompany={setInterviewCompany}
+        companySourceTab="db"
+        setCompanySourceTab={noop}
+        companySearch=""
+        setCompanySearch={setCompanySearch}
+        allCompanies={companies}
+        setAllCompanies={noop}
+        companiesLoading={false}
+        companiesLoadError={null}
+        onRetryCompaniesLoad={noop}
+        webSearchResults={[]}
+        setWebSearchResults={noop}
+        webSearchLoading={false}
+        webSearchError={null}
+        onRetryWebSearch={noop}
+        positionCategory="general"
+        setPositionCategory={noop}
+        selectedPosition={POSITIONS[0]}
+        setSelectedPosition={jest.fn()}
+        companyHints={null}
+        hintsLoading={false}
+        hintsError={null}
+        onRetryHints={noop}
+        questionDurationSeconds={180}
+        onStartInterview={noop}
+      />,
+    )
+    expect(screen.getByLabelText('企業名')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'A社' }))
+    expect(setInterviewCompany).toHaveBeenCalledWith({ id: 1, name: 'A社' })
+    expect(setCompanySearch).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'B社' })).toHaveAttribute('aria-pressed', 'false')
+
+    rerender(
+      <SelectionScreen
+        user={user}
+        onBack={noop}
+        interviewCompany={{ id: 1, name: 'A社' }}
+        setInterviewCompany={setInterviewCompany}
+        companySourceTab="db"
+        setCompanySourceTab={noop}
+        companySearch=""
+        setCompanySearch={setCompanySearch}
+        allCompanies={companies}
+        setAllCompanies={noop}
+        companiesLoading={false}
+        companiesLoadError={null}
+        onRetryCompaniesLoad={noop}
+        webSearchResults={[]}
+        setWebSearchResults={noop}
+        webSearchLoading={false}
+        webSearchError={null}
+        onRetryWebSearch={noop}
+        positionCategory="general"
+        setPositionCategory={noop}
+        selectedPosition={POSITIONS[0]}
+        setSelectedPosition={jest.fn()}
+        companyHints={null}
+        hintsLoading={false}
+        hintsError={null}
+        onRetryHints={noop}
+        questionDurationSeconds={180}
+        onStartInterview={noop}
+      />,
+    )
+    expect(screen.getByRole('button', { name: 'A社' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('検索欄を空にすると、入力から作った選択だけ外す', () => {
+    const setInterviewCompany = jest.fn()
+    renderScreen({
+      companySearch: 'abc',
+      interviewCompany: { id: 0, name: 'abc' },
+      setInterviewCompany,
+      allCompanies: [{ id: 2, name: 'B社' }],
+    })
+    fireEvent.change(screen.getByLabelText('企業名'), { target: { value: '' } })
+    const updater = setInterviewCompany.mock.calls.at(-1)?.[0] as (prev: { id: number; name: string } | null) => unknown
+    expect(updater({ id: 0, name: 'abc' })).toBeNull()
+    expect(updater({ id: 0, name: '別名' })).toBeNull()
+    expect(updater({ id: 5, name: 'abc' })).toBeNull()
+    expect(updater({ id: 2, name: 'B社' })).toEqual({ id: 2, name: 'B社' })
+  })
+
+  it('検索語と違う企業を選んだあと、一覧が更新されても選択を検索語へ戻さない', () => {
+    const setInterviewCompany = jest.fn()
+    renderScreen({
+      companySearch: 'abc',
+      interviewCompany: { id: 2, name: 'B社' },
+      setInterviewCompany,
+      allCompanies: [{ id: 5, name: 'abc' }, { id: 2, name: 'B社' }],
+    })
+    const updater = setInterviewCompany.mock.calls.at(-1)?.[0] as (prev: { id: number; name: string } | null) => unknown
+    expect(updater({ id: 2, name: 'B社' })).toEqual({ id: 2, name: 'B社' })
+  })
+
   it('最小限の props でステップタイトルと企業名を表示する', () => {
     renderScreen()
 
@@ -94,6 +203,82 @@ describe('SelectionScreen', () => {
 
     fireEvent.keyDown(radios[1], { key: 'Enter' })
     expect(setSelectedPosition).toHaveBeenCalled()
+  })
+
+  // #2215: 職種は WAI-ARIA の Radio Group の操作（矢印キーで移り、そのまま選ぶ）
+  describe('職種の矢印キー操作', () => {
+    const general = POSITIONS.filter((p) => p.category === 'general')
+
+    it('Tab で入るのは選んでいる職種だけ', () => {
+      renderScreen({ selectedPosition: general[1] })
+      const radios = screen.getAllByRole('radio')
+      expect(radios.map((r) => r.tabIndex)).toEqual(general.map((_, i) => (i === 1 ? 0 : -1)))
+    })
+
+    it('選んでいる職種がこの分類に無ければ、先頭の職種で Tab に入る', () => {
+      const sier = POSITIONS.find((p) => p.category === 'sier')!
+      renderScreen({ selectedPosition: sier })
+      expect(screen.getAllByRole('radio').map((r) => r.tabIndex)).toEqual(general.map((_, i) => (i === 0 ? 0 : -1)))
+    })
+
+    it.each(['ArrowDown', 'ArrowRight'])('%s で次の職種を選び、フォーカスも移す', (key) => {
+      const { setSelectedPosition } = renderScreen({ selectedPosition: general[0] })
+      const radios = screen.getAllByRole('radio')
+      fireEvent.keyDown(radios[0], { key })
+      expect(setSelectedPosition).toHaveBeenCalledWith(general[1])
+      expect(radios[1]).toHaveFocus()
+    })
+
+    it.each(['ArrowUp', 'ArrowLeft'])('先頭で %s を押すと、末尾の職種へ回る', (key) => {
+      const { setSelectedPosition } = renderScreen({ selectedPosition: general[0] })
+      const radios = screen.getAllByRole('radio')
+      fireEvent.keyDown(radios[0], { key })
+      expect(setSelectedPosition).toHaveBeenCalledWith(general[general.length - 1])
+      expect(radios[radios.length - 1]).toHaveFocus()
+    })
+
+    it('Home・End で先頭・末尾の職種へ移る', () => {
+      const { setSelectedPosition } = renderScreen({ selectedPosition: general[1] })
+      const radios = screen.getAllByRole('radio')
+      fireEvent.keyDown(radios[1], { key: 'End' })
+      expect(setSelectedPosition).toHaveBeenLastCalledWith(general[general.length - 1])
+      fireEvent.keyDown(radios[1], { key: 'Home' })
+      expect(setSelectedPosition).toHaveBeenLastCalledWith(general[0])
+      expect(radios[0]).toHaveFocus()
+    })
+
+    it('ほかのキー（Tab など）では選ばない', () => {
+      const { setSelectedPosition } = renderScreen({ selectedPosition: general[0] })
+      fireEvent.keyDown(screen.getAllByRole('radio')[0], { key: 'Tab' })
+      expect(setSelectedPosition).not.toHaveBeenCalled()
+    })
+  })
+
+  // #2215: 検索結果は上下の矢印でフォーカスだけを移し、選ぶのは Enter / Space
+  it('検索結果は上下の矢印でほかの結果へフォーカスを移し、矢印だけでは選ばない', () => {
+    const setInterviewCompany = jest.fn()
+    renderScreen({
+      companySourceTab: 'web',
+      companySearch: 'テスト',
+      setInterviewCompany,
+      webSearchResults: [
+        { name: 'A社', description: '' },
+        { name: 'B社', description: '' },
+        { name: 'C社', description: '' },
+      ],
+    })
+    const options = screen.getAllByRole('option')
+    expect(options).toHaveLength(3)
+    fireEvent.keyDown(options[0], { key: 'ArrowDown' })
+    expect(options[1]).toHaveFocus()
+    fireEvent.keyDown(options[1], { key: 'ArrowUp' })
+    expect(options[0]).toHaveFocus()
+    fireEvent.keyDown(options[0], { key: 'ArrowUp' })
+    expect(options[2]).toHaveFocus()
+    expect(setInterviewCompany).not.toHaveBeenCalled()
+
+    fireEvent.keyDown(options[2], { key: 'Enter' })
+    expect(setInterviewCompany).toHaveBeenCalledWith(expect.objectContaining({ name: 'C社' }))
   })
 
   it('企業一覧の取得失敗時はエラーと再試行を表示する', () => {
@@ -202,5 +387,14 @@ describe('SelectionScreen', () => {
       )
       expect(onStartInterview).toHaveBeenCalled()
     })
+  })
+
+  // #2219: 以前は企業名の入力欄が outline を消し、薄い影だけだった。職種カードは太さ 2px 固定だった
+  it('企業名の入力欄と職種カードは、フォーカスの枠を消さず、表示設定に追従する太さで描く', () => {
+    renderScreen()
+    const input = screen.getByPlaceholderText(/企業名を入力/)
+    expect(getComputedStyle(input).outline).not.toBe('none')
+    expect(focusVisibleOutline(input)).toContain('var(--ui-focus-width')
+    expect(focusVisibleOutline(screen.getAllByRole('radio')[0])).toContain('var(--ui-focus-width')
   })
 })

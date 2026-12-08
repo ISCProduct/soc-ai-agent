@@ -56,6 +56,12 @@ export const ADMIN_NAV: AdminNavGroup[] = [
         cta: 'ベクトルDB管理へ',
       },
       {
+        title: '診断品質',
+        description: '診断の自動評価が低いセッションを確認します。学生の適性そのものではありません。',
+        href: '/admin/diagnosis-quality',
+        cta: '確認が必要な診断を見る',
+      },
+      {
         title: 'スコア精度検証',
         description: '相関分析・フェーズ別メトリクス・A/Bテスト・キャリブレーションを管理します。',
         href: '/admin/score-validation',
@@ -142,6 +148,12 @@ export const ADMIN_NAV: AdminNavGroup[] = [
         description: '担当する生徒のタイプと向いている業界を一覧比較します（参考情報）。',
         href: '/admin/student-insights',
         cta: '傾向分析へ',
+      },
+      {
+        title: '学生からの相談',
+        description: '担当校の学生からの、案内への返信と質問を確認して返信します。',
+        href: '/admin/consultations',
+        cta: '相談へ',
       },
       {
         title: '学校独自の適性検査',

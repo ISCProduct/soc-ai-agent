@@ -91,14 +91,15 @@ test.describe('一覧の Loading / Empty', () => {
     await expect(page.getByText('この月の予定はまだありません')).toHaveCount(0)
     release()
     await expect(page.getByText('この月の予定はまだありません')).toBeVisible()
-    await expect(page.getByRole('button', { name: '予定を追加' })).toBeVisible()
+    // カレンダーの日付のボタン（「2026年11月13日、予定を追加」。#2215）にも当たらないよう、名前は完全一致で探す
+    await expect(page.getByRole('button', { name: '予定を追加', exact: true })).toBeVisible()
   })
 
   test('面接履歴: 空ならAI面接を始める導線を出す', async ({ page }) => {
-    await page.route('**/api/interviews/trend*', (route) =>
+    await page.route('**/api/bff/interviews/trend*', (route) =>
       route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ points: [] }) }),
     )
-    const release = holdThenFulfill(page, '**/api/interviews?*', { sessions: [], total: 0 })
+    const release = holdThenFulfill(page, '**/api/bff/interviews?*', { sessions: [], total: 0 })
     await page.goto('/interview/history')
     await expect(page.getByRole('status', { name: '面接履歴を読み込み中' })).toBeVisible({ timeout: 15000 })
     release()

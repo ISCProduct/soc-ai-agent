@@ -12,6 +12,8 @@ locals {
     # 法人番号API / gBizINFO(#1360)。AWS 側には既にあったがコードに無く、
     # apply すると実行ロールからこの2つの取得許可が外れ、次のタスク起動が失敗する状態だった。
     [aws_secretsmanager_secret.houjin_bangou.arn, aws_secretsmanager_secret.gbizinfo.arn],
+    # EDINET API(SOCAIAGENT-726)。値は AWS 側で人が入れる（secret_version は持たない）。
+    [aws_secretsmanager_secret.edinet.arn],
     var.openai_secret_arn != "" ? [var.openai_secret_arn] : [],
     var.additional_secret_arns
   ))
@@ -127,6 +129,10 @@ locals {
       {
         name      = "GBIZINFO_API_KEY"
         valueFrom = "${aws_secretsmanager_secret.gbizinfo.arn}:gbizinfo_api_key::"
+      },
+      {
+        name      = "EDINET_API_KEY"
+        valueFrom = "${aws_secretsmanager_secret.edinet.arn}:edinet_api_key::"
       }
     ]
   )
@@ -238,11 +244,6 @@ resource "aws_secretsmanager_secret_version" "admin" {
 #
 # 値は Terraform で管理しない(#1158 と同じ方針)。ここでは入れ物だけを持つ。
 # secret_version を作ると、既存の値を空文字で上書きしてしまう。
-import {
-  to = aws_secretsmanager_secret.houjin_bangou
-  id = "arn:aws:secretsmanager:ap-northeast-1:508897596159:secret:soc-app/houjin-bangou-5RpFkr"
-}
-
 resource "aws_secretsmanager_secret" "houjin_bangou" {
   name = "${var.project_name}/houjin-bangou"
   # AWS 側に入っている説明をそのまま持つ。書かないと import で消える。
@@ -250,14 +251,22 @@ resource "aws_secretsmanager_secret" "houjin_bangou" {
   tags        = local.tags
 }
 
-import {
-  to = aws_secretsmanager_secret.gbizinfo
-  id = "arn:aws:secretsmanager:ap-northeast-1:508897596159:secret:soc-app/gbizinfo-KojOzj"
-}
-
 resource "aws_secretsmanager_secret" "gbizinfo" {
   name        = "${var.project_name}/gbizinfo"
   description = "gBizINFO Web-API のアクセストークン"
+  tags        = local.tags
+}
+
+# EDINET API のキー(SOCAIAGENT-726)。2026-11-25 に AWS 側へ手で作成済みなので import する。
+# gbizinfo と同じく secret_version は作らない（作ると入っている値を上書きしてしまう）。
+import {
+  to = aws_secretsmanager_secret.edinet
+  id = "arn:aws:secretsmanager:ap-northeast-1:508897596159:secret:soc-app/edinet-HjqjrO"
+}
+
+resource "aws_secretsmanager_secret" "edinet" {
+  name        = "${var.project_name}/edinet"
+  description = "EDINET API のAPIキー"
   tags        = local.tags
 }
 
@@ -309,7 +318,9 @@ module "s3" {
 
   project_name  = var.project_name
   force_destroy = false
-  tags          = local.tags
+  # 面接録画をブラウザから直接 PUT する（SOCAIAGENT-830）。backend の ALLOWED_ORIGINS と同じ範囲
+  cors_allowed_origins = ["https://${local.frontend_domain}", "https://*.${var.domain_name}"]
+  tags                 = local.tags
 }
 
 module "rds" {
@@ -731,6 +742,10 @@ module "backend" {
     SENTRY_ENVIRONMENT = "production"
     # Cloud Map(Service Discovery)経由でrag-reviewタスクへ到達する
     RAG_REVIEW_URL = "http://rag-review.${aws_service_discovery_private_dns_namespace.internal.name}:9000"
+    # 企業研究AI（SOCAIAGENT-724/725）。材料の取り込みとチャットAPIを有効化。
+    COMPANY_RESEARCH_INGEST_ENABLED = "true"
+    COMPANY_RESEARCH_CHAT_ENABLED   = "true"
+    COMPANY_RESEARCH_ONDEMAND_FILL  = "true"
     }, {
     for stage, version in var.prompt_versions :
     "PROMPT_VERSION_${upper(stage)}" => version
@@ -850,6 +865,7 @@ module "rag_review" {
     # 工程ごとのモデルの二層化（#1526）。空なら工程ごとの既定のまま
     AI_MODEL_PREMIUM         = var.ai_model_premium
     AI_MODEL_LIGHT           = var.ai_model_light
+    OPENAI_ES_IMPROVE_MODEL  = var.es_improve_model
     OPENAI_EMBEDDING_MODEL   = "text-embedding-3-small"
     OPENAI_HINTS_MODEL       = "gpt-4o-mini"
     OPENAI_HINTS_PARSE_MODEL = "gpt-4o-mini"
@@ -882,8 +898,8 @@ module "chroma" {
   container_name                 = "chroma"
   container_image                = "chromadb/chroma:0.6.3"
   container_port                 = 8000
-  cpu                            = 512
-  memory                         = 1024
+  cpu                            = var.chroma_cpu
+  memory                         = var.chroma_memory
   desired_count                  = var.rag_review_desired_count
   service_discovery_registry_arn = aws_service_discovery_service.chroma.arn
   enable_execute_command         = true
@@ -919,14 +935,14 @@ module "chroma" {
   depends_on = [aws_efs_mount_target.chroma]
 }
 
-# backend/frontendのCPU使用率に応じたオートスケーリング(0〜2タスク)。
+# backend/frontend/rag-reviewのCPU使用率に応じたオートスケーリング(上限は *_max_capacity、容量計画は docs/wiki/capacity-plan.md)。
 # min_capacityの実値はuptimeスケジューラ(prod-uptime-scheduler.yml)が稼働日に応じて
 # 0/1へ更新するため、desired_countと同様にignore_changesで実態を尊重する。
 # ここをignoreしないと、稼働日にスケジューラがdesired_count=1にしても
 # min_capacity=0のままCPUターゲット追跡が0まで縮退させ、しかもタスク0では
 # CPUメトリクスが出ないため自力復帰できない(本番APIが断続的に503になる)。
 resource "aws_appautoscaling_target" "backend" {
-  max_capacity       = 2
+  max_capacity       = var.backend_max_capacity
   min_capacity       = var.backend_desired_count
   resource_id        = "service/${var.project_name}/backend"
   scalable_dimension = "ecs:service:DesiredCount"
@@ -956,8 +972,50 @@ resource "aws_appautoscaling_policy" "backend_cpu" {
   }
 }
 
+# rag-review もCPUで水平スケールさせる(SOCAIAGENT-821)。chroma は EFS 上の単一書き込み主体
+# (IS_PERSISTENT) のため水平に増やさない。サイズ(chroma_cpu/chroma_memory)で受ける。
+# min_capacity は backend/frontend と同じくuptimeスケジューラが 0/1 に更新するので ignore する。
+# スケジューラは「スケーラブルターゲット登録済み」なら min を desired に合わせて max を引き継ぐ。
+# 初期 min は 0 固定。rag_review_desired_count(既定1)を使うと、停止日に apply したとき
+# min=1 の下限へ引き上げられて rag-review が起動したまま残るため。
+# サービスの desired_count は module 側で ignore_changes なので、min=0 の登録は既存タスクを起動も停止もしない。
+# 稼働日の min はスケジューラ(prod-uptime-scheduler.yml / prod-scale.sh)が desired に合わせる。
+# min=0 のまま通常の CPU 追跡を掛けると、スケジューラが min を合わせるまでの間に 0 台へ縮退し復帰できない。
+# rag-review は scale-in を止め、apply 直後も既存タスクをポリシーで 0 に落とさない（SOCAIAGENT-821）。
+resource "aws_appautoscaling_target" "rag_review" {
+  max_capacity       = var.rag_review_max_capacity
+  min_capacity       = 0
+  resource_id        = "service/${var.project_name}/rag-review"
+  scalable_dimension = "ecs:service:DesiredCount"
+  service_namespace  = "ecs"
+
+  lifecycle {
+    ignore_changes = [min_capacity]
+  }
+
+  depends_on = [module.rag_review]
+}
+
+resource "aws_appautoscaling_policy" "rag_review_cpu" {
+  name               = "${var.project_name}-rag-review-cpu"
+  policy_type        = "TargetTrackingScaling"
+  resource_id        = aws_appautoscaling_target.rag_review.resource_id
+  scalable_dimension = aws_appautoscaling_target.rag_review.scalable_dimension
+  service_namespace  = aws_appautoscaling_target.rag_review.service_namespace
+
+  target_tracking_scaling_policy_configuration {
+    predefined_metric_specification {
+      predefined_metric_type = "ECSServiceAverageCPUUtilization"
+    }
+    target_value       = 70
+    scale_in_cooldown  = 300
+    scale_out_cooldown = 60
+    disable_scale_in   = true
+  }
+}
+
 resource "aws_appautoscaling_target" "frontend" {
-  max_capacity       = 2
+  max_capacity       = var.frontend_max_capacity
   min_capacity       = var.frontend_desired_count
   resource_id        = "service/${var.project_name}/frontend"
   scalable_dimension = "ecs:service:DesiredCount"

@@ -32,6 +32,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: Backend/go.mod
+
       - name: Setup Python
         uses: actions/setup-python@v7
         with:
@@ -45,6 +50,7 @@ jobs:
           cache: pip
           cache-dependency-path: |
             rag/requirements.txt
+            rag/requirements-dev.txt
             rag/constraints.txt
 
       - name: Upgrade pip
@@ -57,21 +63,24 @@ jobs:
           # requirements として入れるため、litellm 等の推移的要求が pydantic /
           # tiktoken の ==ピンを超えて解決しても `|| true` で失敗が隠れ、
           # 宣言と実インストールが乖離した状態でテストが走りえた。
-          # テスト用ツールも既存のピンを崩さないよう -c で縛る。
-          pip install -r rag/requirements.txt -c rag/constraints.txt
-          pip install coverage pytest-cov -c rag/requirements.txt -c rag/constraints.txt
+          # テスト用ツール（pytest・coverage・pytest-cov）は requirements-dev.txt に分けた（SOCAIAGENT-665）。
+          # requirements-dev.txt は -r requirements.txt を含むので、本番の依存も同じピンで入る。
+          pip install -r rag/requirements-dev.txt -c rag/constraints.txt
 
       - name: Run tests with coverage
         working-directory: rag
         run: |
-          python -m pytest tests -q --maxfail=1 --disable-warnings --cov=.
+          python -m pytest tests -q --maxfail=1 --disable-warnings --cov=. --cov-report=xml:coverage.xml
 
       - name: Upload coverage report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: rag-test-coverage
-          path: rag/coverage.xml || coverage.xml || ''
+          # pytest は rag/ で動かすので、rag/coverage.xml にできる。path は1つだけ書く
+          # （`a || b` のような書き方は upload-artifact が解釈せず、何も上げられていなかった）。
+          path: rag/coverage.xml
+          if-no-files-found: warn
 
   # RAG（pip）の依存の脆弱性スキャン（SOCAIAGENT-578）。Go は govulncheck、FE は dependency-review が
   # 見ているが、pip の依存は見ていなかった（#295 の Pillow のような再発を検知できない）。

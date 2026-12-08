@@ -2,6 +2,7 @@ package mocks
 
 import (
 	"Backend/internal/models"
+	"context"
 	"time"
 
 	"github.com/stretchr/testify/mock"
@@ -46,6 +47,11 @@ func (m *UserRepositoryMock) UpdateUser(user *models.User) error {
 	return args.Error(0)
 }
 
+func (m *UserRepositoryMock) PromoteGuestUser(ctx context.Context, user *models.User) (bool, error) {
+	args := m.Called(ctx, user)
+	return args.Bool(0), args.Error(1)
+}
+
 func (m *UserRepositoryMock) DeleteUser(id uint) error {
 	args := m.Called(id)
 	return args.Error(0)
@@ -64,8 +70,8 @@ func (m *UserRepositoryMock) GetUserByVerificationToken(token string) (*models.U
 	return nil, args.Error(1)
 }
 
-func (m *UserRepositoryMock) GetUserByPasswordResetToken(token string) (*models.User, error) {
-	args := m.Called(token)
+func (m *UserRepositoryMock) GetUserByPasswordResetTokenHash(_ context.Context, hash string) (*models.User, error) {
+	args := m.Called(hash)
 	if v := args.Get(0); v != nil {
 		return v.(*models.User), args.Error(1)
 	}

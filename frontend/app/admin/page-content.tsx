@@ -4,27 +4,21 @@ import Link from 'next/link'
 import { useEffect, useState } from 'react'
 import {
   Alert,
-  Button,
-  Card,
-  CardContent,
+  Box,
   Chip,
-  Divider,
+  List,
+  ListItemButton,
+  ListItemText,
   Typography,
 } from '@mui/material'
-import Grid from '@mui/material/Grid'
 import { authService } from '@/lib/auth'
 import { getAdminSchoolAccess } from '@/lib/admin/school-access'
 import { visibleAdminNav } from '@/lib/admin/nav'
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader'
 import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContainer'
 import { StudentsNeedingAttention } from '@/components/admin/StudentsNeedingAttention'
-
-const cardSx = {
-  height: '100%',
-  border: '1px solid',
-  borderColor: 'divider',
-  borderRadius: 1,
-} as const
+import { JobHuntingStatusSummary } from '@/components/admin/JobHuntingStatusSummary'
+import { InterviewVideoRetentionCard } from '@/components/admin/InterviewVideoRetentionCard'
 
 type HubCard = {
   title: string
@@ -34,6 +28,7 @@ type HubCard = {
   chip?: string | null
 }
 
+// サイドバーと同じ項目なので、就活状況・対応が必要な学生より目立たない一覧で出す（SOCAIAGENT-679）。
 function HubSection({
   heading,
   cards,
@@ -43,34 +38,29 @@ function HubSection({
 }) {
   if (cards.length === 0) return null
   return (
-    <>
-      <Typography variant="h6" sx={{ mt: 1, mb: 1.5 }}>
+    <Box component="section" aria-label={heading} sx={{ mb: 3 }}>
+      <Typography variant="subtitle1" component="h3" fontWeight={700} sx={{ mb: 1 }}>
         {heading}
       </Typography>
-      <Grid container spacing={2} sx={{ mb: 3 }}>
-        {cards.map((card) => (
-          <Grid key={card.href + card.title} size={{ xs: 12, md: 6 }}>
-            <Card elevation={0} sx={cardSx}>
-              <CardContent>
-                <Typography variant="h6" gutterBottom>
-                  {card.title}
-                </Typography>
-                <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-                  {card.description}
-                </Typography>
-                {card.chip != null && (
-                  <Chip label={card.chip} size="small" sx={{ mb: 2 }} />
-                )}
-                <Divider sx={{ mb: 2 }} />
-                <Button variant="contained" component={Link} href={card.href}>
-                  {card.cta}
-                </Button>
-              </CardContent>
-            </Card>
-          </Grid>
+      <List disablePadding sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1 }}>
+        {cards.map((card, i) => (
+          <ListItemButton
+            key={card.href + card.title}
+            component={Link}
+            href={card.href}
+            divider={i < cards.length - 1}
+            sx={{ minHeight: 44 }}
+          >
+            <ListItemText
+              primary={card.title}
+              secondary={card.description}
+              slotProps={{ primary: { fontWeight: 600 }, secondary: { color: 'text.secondary' } }}
+            />
+            {card.chip != null && <Chip label={card.chip} size="small" sx={{ ml: 1, flexShrink: 0 }} />}
+          </ListItemButton>
         ))}
-      </Grid>
-    </>
+      </List>
+    </Box>
   )
 }
 
@@ -131,9 +121,14 @@ export default function PageContent() {
         </Typography>
       )}
 
-      {/* 教員が最初に見るべきもの（いま声をかける学生）をカードより先に出す（#1573） */}
+      {/* 教員の入口は「就活状況 → 対応が必要な学生 → メニュー」の順（school-career-ui-design §5 / SOCAIAGENT-679） */}
+      <JobHuntingStatusSummary />
       <StudentsNeedingAttention />
+      <InterviewVideoRetentionCard />
 
+      <Typography variant="h6" component="h2" sx={{ mt: 1, mb: 1.5 }}>
+        メニュー
+      </Typography>
       {visibleAdminNav(restricted === null ? null : isPlatform).map((group) => (
         <HubSection
           key={group.heading}
