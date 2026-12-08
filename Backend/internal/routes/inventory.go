@@ -58,6 +58,7 @@ func Inventory() []Route {
 	api := e.Group("/api")
 
 	SetupAuthRoutes(api, nil, nil, "", nil, nil)
+	SetupSAMLRoutes(api, nil, nil, "", nil)
 	budget := NewAIBudgetGuards(nil)
 	SetupChatRoutes(api, nil, "", nil, nil, budget)
 	SetupCompanyRoutes(api, nil, "", nil, nil, budget)
