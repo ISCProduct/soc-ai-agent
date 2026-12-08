@@ -1,7 +1,26 @@
 """環境変数由来の設定値。"""
 from __future__ import annotations
 
+import logging
 import os
+from typing import Optional
+
+
+def env_int(name: str, default: int, minimum: Optional[int] = None) -> int:
+    """整数の環境変数。未設定・数値でない値は default。minimum より小さければ minimum にして警告する。"""
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        logging.getLogger("main").warning("invalid %s=%r; using %d", name, raw, default)
+        return default
+    if minimum is not None and value < minimum:
+        logging.getLogger("main").warning("%s=%d is below the minimum; using %d", name, value, minimum)
+        return minimum
+    return value
+
 
 DEFAULT_CACHE_TTL_SECONDS = 86400
 DEFAULT_MAX_EMBED_TOKENS = 8191

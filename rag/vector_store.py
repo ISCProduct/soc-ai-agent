@@ -339,6 +339,34 @@ def _doc_ids(cache_key: str, count: int, doc_type: str = "", context_type: Optio
     return [f"{digest}_{i}" for i in range(count)]
 
 
+# 検索で何倍の chunk を取るか（SOCAIAGENT-660）。同じ文書の chunk は1件にまとめるので、
+# n_results 件の文書を揃えるには余分に取る必要がある。上限の本文（2万字）は百件弱の chunk になる。
+CHUNK_FETCH_FACTOR = 40
+
+
+def _chunk_metadata(ids: List[str], groups: Optional[Sequence[Tuple[str, int]]]) -> List[Dict[str, Any]]:
+    """chunk ごとのメタデータ。groups は元の文書ごとの (全文, chunk の数)。
+
+    parent_id は文書の先頭の chunk の ID で、全文（parent_text）はその先頭の chunk にだけ持たせる。
+    chunk が1件の文書は本文がそのまま全文なので持たせない。
+    Chroma の upsert はメタデータを項目ごとにマージするので、前の書き込みの全文が残らないよう
+    すべての chunk に必ず両方の項目を書く。
+    """
+    if not groups or sum(count for _, count in groups) != len(ids):
+        groups = [("", 1)] * len(ids)
+    out: List[Dict[str, Any]] = []
+    for original, count in groups:
+        start = len(out)
+        for offset in range(count):
+            out.append({
+                "chunk_index": start + offset,
+                "chunk_count": len(ids),
+                "parent_id": ids[start],
+                "parent_text": original if offset == 0 and count > 1 else "",
+            })
+    return out
+
+
 def _company_filter(meta: Dict[str, str], *, role: Optional[str] = None) -> Dict[str, str]:
     """meta（parse_cache_keyの戻り値）から company [+ company_hash] [+ role] のフィルタ辞書を作る。
 
@@ -468,14 +496,12 @@ def _query_with_where(
     max_distance = max_cosine_distance()
 
     def _run(w: Dict[str, Any]) -> Any:
-        include = ["documents", "metadatas"]
-        if max_distance is not None:
-            include.append("distances")
+        # 距離は閾値が無効でも取り、ログに残す（閾値を決める材料にする。SOCAIAGENT-660）
         return collection.query(
             query_embeddings=[query_embedding],
-            n_results=n_results,
+            n_results=n_results * CHUNK_FETCH_FACTOR,
             where=_with_ttl(w),
-            include=include,
+            include=["documents", "metadatas", "distances"],
         )
 
     try:
@@ -508,28 +534,72 @@ def _query_with_where(
     metadatas: List[Dict[str, Any]] = results.get("metadatas", [[]])[0] or []
     distances: List[Optional[float]] = list((results.get("distances") or [[]])[0] or [])
     distances += [None] * (len(documents) - len(distances))
+    ids: List[Optional[str]] = list((results.get("ids") or [[]])[0] or [])
+    ids += [None] * (len(documents) - len(ids))
     space = collection_space(collection)
-    fresh_docs: List[str] = []
+    # 当たった順に、文書ごとに1件だけ残す: (chunk の本文, メタデータ)
+    hits: List[Tuple[str, Dict[str, Any]]] = []
+    seen: set = set()
+    cosines: List[float] = []
     too_far = 0
-    for doc, md, distance in zip(documents, metadatas, distances):
-        if not doc:
+    for index, (doc, md, distance, doc_id) in enumerate(zip(documents, metadatas, distances, ids)):
+        md = md or {}
+        if not doc or not _doc_is_fresh(md):
             continue
-        if not _doc_is_fresh(md or {}):
-            continue
+        cosine = None if distance is None else to_cosine_distance(distance, space)
+        if cosine is not None:
+            cosines.append(cosine)
         # 距離の閾値（SOCAIAGENT-660）。距離関数によらず cosine 距離に直して比べる。
         # 距離が返らないときは、関連の薄い文書を返さないよう外す
-        if max_distance is not None and (
-            distance is None or to_cosine_distance(distance, space) > max_distance
-        ):
+        if max_distance is not None and (cosine is None or cosine > max_distance):
             too_far += 1
             continue
-        fresh_docs.append(doc)
+        parent = md.get("parent_id") or doc_id or index
+        if parent in seen or len(hits) >= n_results:
+            continue
+        seen.add(parent)
+        hits.append((doc, dict(md, _id=doc_id)))
+    if cosines:
+        logger.info(
+            "chromadb query distances min=%.3f max=%.3f chunks=%d", min(cosines), max(cosines), len(cosines)
+        )
     if too_far:
         logger.info(
-            "chromadb dropped documents beyond max distance dropped=%d kept=%d max_distance=%s",
-            too_far, len(fresh_docs), max_distance,
+            "chromadb dropped chunks beyond max distance dropped=%d documents=%d max_distance=%s",
+            too_far, len(hits), max_distance,
         )
-    return fresh_docs
+        if not hits:
+            logger.warning(
+                "chromadb all chunks beyond max distance; treated as cache miss max_distance=%s", max_distance
+            )
+    return _full_texts(collection, hits)
+
+
+def _full_texts(collection: Any, hits: List[Tuple[str, Dict[str, Any]]]) -> List[str]:
+    """当たった chunk を、元の文書の全文に置き換える（SOCAIAGENT-660）。
+
+    全文は文書の先頭の chunk が持つ。分割していない文書と、分割する前に書いた文書は本文をそのまま返す。
+    """
+    missing = [
+        md["parent_id"] for _, md in hits
+        if md.get("parent_id") and md["parent_id"] != md["_id"]
+    ]
+    parents: Dict[str, str] = {}
+    if missing:
+        try:
+            got = collection.get(ids=missing, include=["metadatas"])
+            parents = {
+                doc_id: (md or {}).get("parent_text") or ""
+                for doc_id, md in zip(got.get("ids") or [], got.get("metadatas") or [])
+            }
+        except Exception as exc:
+            logger.warning("chromadb parent lookup failed; returning chunks error=%s", type(exc).__name__)
+    texts: List[str] = []
+    for doc, md in hits:
+        full = md.get("parent_text") or parents.get(md.get("parent_id") or "") or doc
+        if full not in texts:
+            texts.append(full)
+    return texts
 
 
 def max_cosine_distance() -> Optional[float]:
@@ -546,8 +616,9 @@ def max_cosine_distance() -> Optional[float]:
     except ValueError:
         logger.warning("RAG_MAX_DISTANCE is not a number; distance filter disabled")
         return None
-    if value != value or value < 0:  # NaN・負の値は設定ミスとして扱う
-        logger.warning("RAG_MAX_DISTANCE must be a non-negative number; distance filter disabled")
+    # NaN・0 以下は設定ミスとして扱う。0 は完全に一致する文書も浮動小数の誤差で落ち、検索が常に0件になる
+    if value != value or value <= 0:
+        logger.warning("RAG_MAX_DISTANCE must be a positive number; distance filter disabled")
         return None
     return value
 
@@ -573,8 +644,11 @@ def set_cached_documents(
     source: str = "unknown",
     doc_type: Optional[str] = None,
     context_type: Optional[str] = None,
+    groups: Optional[Sequence[Tuple[str, int]]] = None,
 ) -> None:
     """ドキュメントを固定コレクションへ upsert する。
+
+    docs が分割した chunk のときは、groups に元の文書ごとの (全文, chunk の数) を渡す（_chunk_metadata）。
 
     context_type（jobs / persona / brief など）を渡すと、同じキャッシュキーでも種類ごとに別文書として残る。
     """
@@ -606,8 +680,8 @@ def set_cached_documents(
         }
         if context_type:
             metadata["context_type"] = context_type
-        # chunk の番号と数（SOCAIAGENT-660）。書き込み口（services/chunking）で分割した順に並ぶ
-        metadatas = [dict(metadata, chunk_index=i, chunk_count=len(docs)) for i in range(len(docs))]
+        # chunk の番号と元の文書（SOCAIAGENT-660）。書き込み口（services/chunking）で分割した順に並ぶ
+        metadatas = [dict(metadata, **chunk) for chunk in _chunk_metadata(ids, groups)]
         # 書き込みと余りの掃除を同じロックの中で続けて行う。掃除の候補を読んでから消すまでの間に、
         # 別の更新が同じ ID へ新しいチャンクを書くと、その新しいチャンクまで消してしまうため（SOCAIAGENT-659）
         with _write_lock:
@@ -672,11 +746,13 @@ def upsert_by_doc_type(
     source: str = "unknown",
     company_original: Optional[str] = None,
     context_type: Optional[str] = None,
+    groups: Optional[Sequence[Tuple[str, int]]] = None,
 ) -> str:
     """company / role / doc_type で統一書き込みし、使用したキャッシュキーを返す。"""
     cache_key = build_cache_key(doc_type, company, role, company_original=company_original)
     set_cached_documents(
-        cache_key, docs, embeddings, source=source, doc_type=doc_type, context_type=context_type
+        cache_key, docs, embeddings, source=source, doc_type=doc_type, context_type=context_type,
+        groups=groups,
     )
     return cache_key
 
@@ -749,6 +825,7 @@ def replace_documents(
     source: str = "unknown",
     doc_type: Optional[str] = None,
     purge_doc_types: Optional[Sequence[str]] = None,
+    groups: Optional[Sequence[Tuple[str, int]]] = None,
 ) -> Dict[str, Any]:
     """企業の文書を「新しく書く → 書けたことを確かめる → 不要な旧文書を消す」の順で置き換える（SOCAIAGENT-658）。
 
@@ -796,11 +873,10 @@ def replace_documents(
                     "fetched_at": fetched_at,
                     "fetched_at_ts": int(now.timestamp()),
                     "cache_key": meta["cache_key"],
-                    # chunk の番号と数（SOCAIAGENT-660。set_cached_documents と同じ）
-                    "chunk_index": i,
-                    "chunk_count": len(docs),
+                    # chunk の番号と元の文書（SOCAIAGENT-660。set_cached_documents と同じ）
+                    **chunk,
                 }
-                for i in range(len(docs))
+                for chunk in _chunk_metadata(ids, groups)
             ],
         )
         written = collection.get(ids=ids, include=[]).get("ids") or []
@@ -852,18 +928,8 @@ def get_index_status(
                 _company_filter({"company": company, "company_hash": _company_hash(company_original)})
             )
             try:
-                try:
-                    got = collection.get(
-                        where=where,
-                        include=["metadatas"],
-                        limit=20,
-                    )
-                except TypeError:
-                    got = collection.get(
-                        where=where,
-                        include=["metadatas"],
-                    )
-                metas = (got.get("metadatas") or [])[:20]
+                got = collection.get(where=where, include=["metadatas"])
+                metas = got.get("metadatas") or []
                 info["company_count"] = len(metas)
                 sources = sorted({
                     str((m or {}).get("source") or "")

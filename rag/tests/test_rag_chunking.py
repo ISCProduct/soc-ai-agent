@@ -80,7 +80,7 @@ def test_chunking_disabled_by_zero(monkeypatch):
 def test_empty_text_has_no_chunks():
     assert chunking.split_text("") == []
     assert chunking.split_text("  \n ") == []
-    assert chunking.split_documents(["", TAIL]) == [TAIL]
+    assert chunking.chunk_documents(["", TAIL]) == ([TAIL], [(TAIL, 1)])
 
 
 @pytest.mark.parametrize(
@@ -88,9 +88,10 @@ def test_empty_text_has_no_chunks():
     [
         ("", "", (chunking.DEFAULT_CHUNK_TOKENS, chunking.DEFAULT_CHUNK_OVERLAP_TOKENS)),
         ("abc", "x", (chunking.DEFAULT_CHUNK_TOKENS, chunking.DEFAULT_CHUNK_OVERLAP_TOKENS)),
-        ("300", "300", (300, 299)),  # 重なりは chunk より小さくする
+        ("300", "300", (300, 150)),  # 重なりは chunk の半分まで
         ("300", "-5", (300, 0)),
         ("-1", "10", (0, 0)),
+        ("1", "0", (chunking.MIN_CHUNK_TOKENS, 0)),  # 小さすぎる値は下限へ引き上げる
     ],
 )
 def test_chunk_settings(monkeypatch, size, overlap, want):
@@ -119,15 +120,71 @@ def test_set_cached_context_writes_chunks_with_index(store, monkeypatch):
     assert any(TAIL in doc for doc in got["documents"])
 
 
-def test_tail_only_word_is_found(store, monkeypatch):
-    """本文の末尾にだけある語で検索すると、その chunk がいちばん上に来る。"""
+def test_tail_only_word_returns_full_document(store, monkeypatch):
+    """本文の末尾にだけある語で検索すると、その文書の全文が返る（chunk の断片ではない）。"""
     monkeypatch.setenv("RAG_CHUNK_TOKENS", "120")
     cache.set_cached_context(KEY, [LONG_TEXT], source="web_search", doc_type="company_research")
 
-    got = cache.get_cached_context(KEY, query="資格取得支援 受験料 報奨金")
+    assert cache.get_cached_context(KEY, query="資格取得支援 受験料 報奨金") == [LONG_TEXT]
 
-    assert got and TAIL in got[0]
-    assert got[0] != LONG_TEXT  # 全文ではなく chunk が返る
+
+def test_chunks_of_one_document_do_not_push_out_other_documents(store, monkeypatch):
+    """長い文書の chunk が上位を占めても、ほかの文書が押し出されず、同じ文書は1回だけ返る。"""
+    monkeypatch.setenv("RAG_CHUNK_TOKENS", "64")
+    other = "福利厚生: 社員寮と住宅手当があり、育児休業の取得実績もある。"
+    cache.set_cached_context(KEY, [LONG_TEXT, other], source="web_search", doc_type="company_research")
+    collection = store.get_collection(vs.physical_collection_name(vs.COLLECTION_COMPANY_CONTEXT))
+    assert collection.count() > 6  # 長い文書だけで上位5件を超える
+
+    got = cache.get_cached_context(KEY, query="物流センター 検品 保管 仕分け")
+
+    assert sorted(got) == sorted([LONG_TEXT, other])
+
+
+def test_full_text_is_stored_once_and_not_left_after_update(store, monkeypatch):
+    """全文は先頭の chunk にだけ持たせる。短い本文へ更新すると、前の全文は残らない。"""
+    monkeypatch.setenv("RAG_CHUNK_TOKENS", "120")
+    cache.set_cached_context(KEY, [LONG_TEXT], source="web_search", doc_type="company_research")
+    collection = store.get_collection(vs.physical_collection_name(vs.COLLECTION_COMPANY_CONTEXT))
+    assert [m["parent_text"] for m in collection.get()["metadatas"] if m["parent_text"]] == [LONG_TEXT]
+
+    cache.set_cached_context(KEY, [TAIL], source="web_search", doc_type="company_research")
+
+    assert [m["parent_text"] for m in collection.get()["metadatas"]] == [""]
+    assert cache.get_cached_context(KEY, query="資格取得支援") == [TAIL]
+
+
+def test_expired_long_document_is_not_returned(store, monkeypatch):
+    monkeypatch.setenv("RAG_CHUNK_TOKENS", "120")
+    cache.set_cached_context(KEY, [LONG_TEXT], source="web_search", doc_type="company_research")
+    later = vs._now_ts() + vs.CACHE_TTL_SECONDS * 2
+    monkeypatch.setattr(vs, "_now_ts", lambda: later)
+
+    assert cache.get_cached_context(KEY, query="資格取得支援") == []
+
+
+def test_sentences_without_newlines_split_at_period(monkeypatch):
+    monkeypatch.setenv("RAG_CHUNK_TOKENS", "120")
+    monkeypatch.setenv("RAG_CHUNK_OVERLAP_TOKENS", "0")
+    chunks = chunking.split_text("".join(FILLER))
+    assert len(chunks) >= 2
+    assert all(chunk.endswith("。") for chunk in chunks)
+
+
+def test_adjacent_chunks_overlap(monkeypatch):
+    """重なりより短い区切りがある本文では、隣の chunk の末尾と先頭が重なる。"""
+    monkeypatch.setenv("RAG_CHUNK_TOKENS", "80")
+    monkeypatch.setenv("RAG_CHUNK_OVERLAP_TOKENS", "30")
+    text = "".join(f"項目{i}、" for i in range(120))
+    chunks = chunking.split_text(text)
+    assert len(chunks) >= 2
+    for first, second in zip(chunks, chunks[1:]):
+        assert second.split("、")[0] + "、" in first
+
+
+def test_special_token_string_does_not_raise():
+    text = "本文に <|endoftext|> が含まれる。" * 40
+    assert chunking.split_text(text)
 
 
 def test_fewer_chunks_on_update_leaves_no_old_chunk(store, monkeypatch):
@@ -155,7 +212,8 @@ def test_company_context_endpoint_splits_before_embedding(client, monkeypatch):
         )
     assert res.status_code == 200
     embedded = embed.call_args.args[0]
-    assert len(embedded) >= 2 and LONG_TEXT not in embedded
+    assert len(embedded) >= 3 and LONG_TEXT not in embedded
+    assert embedded == chunking.split_text(LONG_TEXT)
     for name in (vs.COLLECTION_COMPANY_CONTEXT, vs.COLLECTION_ES_REVIEW, vs.COLLECTION_INTERVIEW_HINTS):
         assert memory.get_collection(vs.physical_collection_name(name)).count() == len(embedded)
 
@@ -245,7 +303,7 @@ def test_missing_distances_are_dropped_when_threshold_is_set(monkeypatch):
     assert vs._query_with_where(NoDistances(), [0.0], where={}, n_results=5) == []
 
 
-@pytest.mark.parametrize("raw", ["", "abc", "-0.1", "nan"])
+@pytest.mark.parametrize("raw", ["", "abc", "-0.1", "nan", "0"])
 def test_invalid_threshold_disables_filter(monkeypatch, raw):
     monkeypatch.setenv("RAG_MAX_DISTANCE", raw)
     assert vs.max_cosine_distance() is None
@@ -254,3 +312,34 @@ def test_invalid_threshold_disables_filter(monkeypatch, raw):
 def test_threshold_value(monkeypatch):
     monkeypatch.setenv("RAG_MAX_DISTANCE", " 0.42 ")
     assert vs.max_cosine_distance() == pytest.approx(0.42)
+
+
+# ── 再取得（/vector/reembed） ─────────────────────────
+
+
+def test_reembed_embeds_each_chunk(client, monkeypatch):
+    """再取得も chunk ごとに埋め込み、各 chunk に自分の埋め込みを付ける（全文の埋め込みを使い回さない）。"""
+    monkeypatch.setenv("RAG_CHUNK_TOKENS", "120")
+    memory = MemoryClient()
+    with use_chroma_client(memory), patch("main.embed_texts", side_effect=EMBED), \
+            patch("main._run_async", return_value=LONG_TEXT):
+        res = client.post(
+            "/vector/reembed", json={"company_name": "ハヤテ物流", "doc_type": "company_research"}
+        )
+    assert res.status_code == 200, res.text
+    rows = memory.get_collection(vs.physical_collection_name(vs.COLLECTION_COMPANY_CONTEXT))._rows.values()
+    assert [row["document"] for row in rows] == chunking.split_text(LONG_TEXT)
+    for row in rows:
+        assert row["embedding"] == pytest.approx(EMBED([row["document"]])[0])
+
+
+def test_company_context_with_blank_content_writes_nothing(client):
+    memory = MemoryClient()
+    with use_chroma_client(memory), patch("main.embed_texts", side_effect=EMBED) as embed:
+        res = client.post(
+            "/company/context",
+            json={"company_name": "ハヤテ物流", "content": "   ", "context_type": "general"},
+        )
+    assert res.status_code == 200
+    assert res.json()["keys_updated"] == 0
+    assert not embed.called and memory.list_collections() == []

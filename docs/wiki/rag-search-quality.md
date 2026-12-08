@@ -9,7 +9,7 @@
 | 対象 | 通す経路（本番と同じ関数） | 固定セット |
 |---|---|---|
 | 学生検索 | `student_profile_store.upsert_student` → `query_students` | `rag/evaluation/search_quality/data/student_search.json`（学生20人・クエリ11件） |
-| 企業リサーチ | `services/chunking.split_text`（本番の書き込み口と同じ分割）→ `vector_store.set_cached_documents` → `get_cached_documents`（企業［＋企業ハッシュ］・職種の絞り込み、職種が無ければ同じ企業へのフォールバック、鮮度判定、上位5件）。本番の入口 `services/cache.get_cached_context` は通さず、その中で呼ばれる `get_cached_documents` を直接呼ぶ（クエリ文字列の既定値と例外時の空返却は対象外）。件数5は `get_cached_context` と同じ値を評価側の定数 `COMPANY_RESEARCH_N_RESULTS` に持っているので、本番側を変えたらこちらも合わせる | `rag/evaluation/search_quality/data/company_research.json`（架空の6社・文書29件・クエリ13件）。返った chunk は元の文書へ戻して順位を付ける（同じ文書の chunk は最初の順位だけ数える） |
+| 企業リサーチ | `services/chunking.split_text`（本番の書き込み口と同じ分割）→ `vector_store.set_cached_documents` → `get_cached_documents`（企業［＋企業ハッシュ］・職種の絞り込み、職種が無ければ同じ企業へのフォールバック、鮮度判定、上位5件）。本番の入口 `services/cache.get_cached_context` は通さず、その中で呼ばれる `get_cached_documents` を直接呼ぶ（クエリ文字列の既定値と例外時の空返却は対象外）。件数5は `get_cached_context` と同じ値を評価側の定数 `COMPANY_RESEARCH_N_RESULTS` に持っているので、本番側を変えたらこちらも合わせる | `rag/evaluation/search_quality/data/company_research.json`（架空の6社・文書29件・クエリ13件）。検索は当たった chunk の元の文書の全文を返し、文書ごとに順位を付ける |
 
 指標（クエリごとに計算してマクロ平均）:
 
@@ -96,15 +96,22 @@ CI での検索経路の回帰の検知には十分だが、**OpenAI の埋め�
 ## 文書の分割と距離の閾値（SOCAIAGENT-660）
 
 企業コンテキストの本文は、書き込む前にトークン数で分割し、chunk ごとに埋め込んで保存する（`rag/services/chunking.py`）。
-以前は1件のまま埋め込み、埋め込みの上限（`RAG_MAX_EMBED_TOKENS`）を超えた後半は切り詰められて検索に効かなかった。
-分割は `/company/context` と `services/cache.set_cached_context`（Web 検索・企業 brief の保存）の両方の書き込み口で行う。
+以前は1件のまま埋め込んでいて、長い本文は話題が混ざって埋め込みが薄まり、後半にだけある内容が当たりにくかった。
+**分割は当たり判定にだけ使う。** 検索は当たった chunk の元の文書の全文を返し、同じ文書の chunk は1件にまとめるので、
+呼び出し元が受け取る形と件数（上位5文書）は分割する前と同じ。全文は文書の先頭の chunk のメタデータ（`parent_text`）に1回だけ持つ。
+分割は `/company/context` と `services/cache.set_cached_context`（Web 検索・企業 brief の保存）・`/vector/reembed`（取り直し）の3つの書き込み口で行う。
 chunk のメタデータには `chunk_index` と `chunk_count` が入る。
 
 | 環境変数 | 既定 | 意味 |
 |---|---|---|
-| `RAG_CHUNK_TOKENS` | 300 | chunk のトークン数（埋め込みと同じ tiktoken で数える）。`RAG_MAX_EMBED_TOKENS` を超えない。0 で分割しない（切り戻し用） |
-| `RAG_CHUNK_OVERLAP_TOKENS` | 36 | 隣の chunk と重ねるトークン数（chunk より小さくする） |
+| `RAG_CHUNK_TOKENS` | 300 | chunk のトークン数の**上限**（埋め込みと同じ tiktoken で数える）。64 未満は 64 に、`RAG_MAX_EMBED_TOKENS` を超える値は上限にする。0 で分割しない（切り戻し用）。負の値は警告して分割しない |
+| `RAG_CHUNK_OVERLAP_TOKENS` | 36 | 隣の chunk と重ねるトークン数。chunk の半分まで |
 | `RAG_MAX_DISTANCE` | 未設定（無効） | 検索で返す文書の cosine 距離（1 − 類似度）の上限。コレクションの距離関数（l2 / cosine）によらず cosine 距離に直して比べる。超える文書しかなければキャッシュミス（従来の Web 検索へ）。職種違いのフォールバックにも掛かる |
+
+- 英語など空白で区切る本文は、区切りの数え方の都合で、設定値の半分ほど（約150トークン）で切れることがある。上限は超えない
+- 重なりは、重なりより短い区切り（行・文・読点まで）があるときだけ効く。日本語の普通の文は1文が36トークンより長いことが多く、実質ほとんど重ならない
+- `RAG_MAX_DISTANCE` は 0 以下を受け付けない（警告して無効にする）
+- 管理画面の状態表示の件数は chunk の数。分割で Chroma の件数とメモリ使用量は増える（2万字の本文で百件弱）。期限切れの文書を消す処理は無い
 
 ### 既定値を決めた評価（2026-12-07、text-embedding-3-small・本物の Chroma）
 
@@ -119,6 +126,10 @@ chunk のメタデータには `chunk_index` と `chunk_count` が入る。
 
 距離（cosine 距離、分割 300）: 正解の文書は 0.33〜0.82、関連の薄い質問（天気・料理など）の1位は 0.62〜0.89 で、分布が重なる。
 絶対値の閾値では両者をきれいに分けられないので、`RAG_MAX_DISTANCE` は既定で無効にした。
+この値は評価セットの質問で測ったもので、本番の固定の問い合わせとは分布が違う可能性がある。
+**有効にする前に、staging で本番と同じ問い合わせの距離を測る。** 閾値が無効のあいだも、検索ごとの距離の最小・最大を
+ログ（`chromadb query distances`）に出す。有効にしたあとは、全件が閾値で落ちたときの警告
+（`chromadb all chunks beyond max distance`）を監視する。
 有効にするなら候補は 0.83（正解はすべて残り、関連の薄い質問の1位は 20 件中 8 件が落ちる）。
 有効にしたあとはキャッシュのヒット・ミスのログ（`chromadb cache hit` / `cache miss`）と、閾値で落とした件数のログ
 （`chromadb dropped documents beyond max distance`）でミス率を見て、Web 検索が増えすぎていないかを確かめる。

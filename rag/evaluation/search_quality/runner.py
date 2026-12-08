@@ -10,7 +10,7 @@ import contextlib
 from typing import Any, Dict, Iterator, List, Sequence
 
 import vector_store
-from services.chunking import split_text
+from services.chunking import chunk_documents, split_text
 from student_profile_store import query_students, upsert_student
 
 from .dataset import Dataset
@@ -111,17 +111,16 @@ def evaluate_company_research(dataset: Dataset, embed: Embedder, client: Any, ks
       - stale_documents: 期限切れの文書が返った件数
       - over_limit_queries: 上限（5件）を超えて返ったクエリの数
     """
-    # キャッシュは本文（chunk）しか返さないので本文で照合する。別企業に同じ本文があっても上書きしないよう、
+    # キャッシュは本文しか返さないので本文で照合する。別企業に同じ本文があっても上書きしないよう、
     # 本文ごとに全候補を持ち、問い合わせた企業の文書を優先して当てる。
-    # 長い文書は分割して保存する（SOCAIAGENT-660）ので、chunk から元の文書へ戻して順位を付ける。
+    # 長い文書は分割して保存するが、返るのは元の文書の全文（SOCAIAGENT-660）。
     groups: Dict[tuple, List] = {}
     for doc in dataset.documents:
         groups.setdefault((doc.company, doc.role, doc.company_original), []).append(doc)
     chunked = {key: _chunks_of(docs) for key, docs in groups.items()}
     by_text: Dict[str, List] = {}
-    for chunks in chunked.values():
-        for chunk, doc in chunks:
-            by_text.setdefault(chunk, []).append(doc)
+    for doc in dataset.documents:
+        by_text.setdefault(doc.text, []).append(doc)
     chunk_counts: List[int] = []
     per_query: List[Dict[str, Any]] = []
     foreign = stale = over_limit = 0
@@ -130,7 +129,10 @@ def evaluate_company_research(dataset: Dataset, embed: Embedder, client: Any, ks
             cache_key = _cache_key(company, role, company_original)
             texts = [chunk for chunk, _ in chunks]
             embeddings = embed(texts)
-            vector_store.set_cached_documents(cache_key, texts, embeddings, source="search_quality_eval")
+            vector_store.set_cached_documents(
+                cache_key, texts, embeddings, source="search_quality_eval",
+                groups=chunk_documents(doc.text for doc in groups[(company, role, company_original)]).groups,
+            )
             chunk_counts.append(len(texts))
             if any(doc.stale for _, doc in chunks):
                 _mark_stale(client, cache_key, chunks, embeddings)
@@ -149,7 +151,7 @@ def evaluate_company_research(dataset: Dataset, embed: Embedder, client: Any, ks
                     continue
                 if doc.stale:
                     stale += 1
-                # 同じ文書の別の chunk が続けて当たっても、文書としては最初の順位だけを数える
+                # 本文が同じ文書は1件として数える
                 if doc.id not in ranked:
                     ranked.append(doc.id)
             per_query.append({"id": query.id, "ranked": ranked, **evaluate_query(ranked, query.relevant, ks)})
