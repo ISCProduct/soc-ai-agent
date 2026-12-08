@@ -1,6 +1,7 @@
 package repositories
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -51,14 +52,17 @@ func NewCompanyQueryRepository(db *gorm.DB) *CompanyQueryRepository {
 //
 // guestEntryVisibilityGuard（ゲスト投稿だけを弾く NOT EXISTS）より強く、
 // 掲載承認前の企業を一律に除外する。学生向けの導線はすべてこの条件に揃える。
+//
+// 登記照合のゲート（COMPANY_REGISTRY_GATE。SOCAIAGENT-617）が有効なら、照合済みの企業だけにする。
+// 企業詳細を隠しても、求人の API から照合できていない企業が読めないように。
 func publishedCompanyExists(col string) string {
 	return fmt.Sprintf(`EXISTS (
 	SELECT 1 FROM companies c
 	WHERE c.id = %s
 	  AND c.is_active = true
 	  AND c.data_status = 'published'
-	  AND c.deleted_at IS NULL
-)`, col)
+	  AND c.deleted_at IS NULL%s
+)`, col, registryGateAndSQL("c"))
 }
 
 func guestEntryVisibilityGuard(cols ...string) string {
@@ -82,6 +86,12 @@ func guestEntryVisibilityGuard(cols ...string) string {
 )`, joined)
 }
 
+// inactiveCompanyGuard は端点のいずれかが停止中の企業である行を除く条件を返す。
+// 相関図(SOCAIAGENT-694)は停止中の企業を出さないため、関係一覧から選べても開けない企業が残らないよう揃える。
+func inactiveCompanyGuard(cols ...string) string {
+	return fmt.Sprintf(`NOT EXISTS (SELECT 1 FROM companies c WHERE c.id IN (%s) AND c.is_active = false)`, strings.Join(cols, ", "))
+}
+
 // GetByCompanyID 指定企業IDに関連する企業関係を取得
 func (r *CompanyQueryRepository) GetByCompanyID(companyID uint) ([]models.CompanyRelation, error) {
 	var relations []models.CompanyRelation
@@ -97,6 +107,7 @@ func (r *CompanyQueryRepository) GetByCompanyID(companyID uint) ([]models.Compan
 		// Preload("Parent"/"Child"/"From"/"To") が models.Company を丸ごと返すため、
 		// ここを塞がないと企業一覧を絞っても隣から読めてしまう。
 		Where(guestEntryVisibilityGuard("parent_id", "child_id", "from_id", "to_id")).
+		Where(inactiveCompanyGuard("parent_id", "child_id", "from_id", "to_id")).
 		Find(&relations).Error
 	return relations, err
 }
@@ -111,6 +122,7 @@ func (r *CompanyQueryRepository) GetAll() ([]models.CompanyRelation, error) {
 		Preload("To").
 		Where("is_active = ?", true).
 		Where(guestEntryVisibilityGuard("parent_id", "child_id", "from_id", "to_id")).
+		Where(inactiveCompanyGuard("parent_id", "child_id", "from_id", "to_id")).
 		Find(&relations).Error
 	return relations, err
 }
@@ -166,10 +178,13 @@ func (r *CompanyQueryRepository) GetJobPositionsByCompany(companyID uint) ([]mod
 // 審査前のゲスト投稿は返さない（#1203）。
 func (r *CompanyQueryRepository) GetCompanyByID(id uint) (*models.Company, error) {
 	var company models.Company
-	err := r.db.
+	q := r.db.
 		Where("id = ? AND is_active = ?", id, true).
-		Where(guestEntryVisibilityGuard("companies.id")).
-		First(&company).Error
+		Where(guestEntryVisibilityGuard("companies.id"))
+	if cond, v, ok := registryGateWhere(); ok {
+		q = q.Where(cond, v) // 登記照合のゲート（SOCAIAGENT-617。有効なときだけ）
+	}
+	err := q.First(&company).Error
 	if err != nil {
 		return nil, err
 	}
@@ -185,7 +200,8 @@ func (r *CompanyQueryRepository) GetCompaniesFiltered(limit, offset int, industr
 
 	order := "updated_at DESC, id ASC"
 	if name != "" {
-		order = "name ASC"
+		// 同名の企業の並びを固定する（SOCAIAGENT-781）
+		order = "name ASC, id ASC"
 	}
 
 	var companies []models.Company
@@ -197,10 +213,50 @@ func (r *CompanyQueryRepository) GetCompaniesFiltered(limit, offset int, industr
 	return companies, total, err
 }
 
+// GetCorrelationCompaniesFiltered は相関図が表示できる企業だけを、名前検索・ページングして返す。
+// graph service の correlationExcluded と同じ除外条件をSQLで適用し、対象外の公的機関や閉鎖企業が
+// 起点候補に混ざって選択後404になることを防ぐ。
+func (r *CompanyQueryRepository) GetCorrelationCompaniesFiltered(ctx context.Context, limit, offset int, name string) ([]models.Company, int64, error) {
+	query := correlationCompanyOptionsQuery(r.db.WithContext(ctx), name)
+	var total int64
+	if err := query.Session(&gorm.Session{}).Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	order := "updated_at DESC, id ASC"
+	if strings.TrimSpace(name) != "" {
+		order = "name ASC, id ASC"
+	}
+	var companies []models.Company
+	err := query.Order(order).Limit(limit).Offset(offset).Find(&companies).Error
+	return companies, total, err
+}
+
+func correlationCompanyOptionsQuery(db *gorm.DB, name string) *gorm.DB {
+	query := db.Model(&models.Company{}).
+		Where("companies.is_active = ?", true).
+		Where(guestEntryVisibilityGuard("companies.id")).
+		Where(`(companies.registry_checked_at IS NULL OR (
+			companies.corporate_kind NOT IN (?, ?) AND
+			(companies.registry_closed_on IS NULL OR COALESCE(companies.employee_count, 0) >= ? OR EXISTS (
+				SELECT 1 FROM company_market_info cmi WHERE cmi.company_id = companies.id AND cmi.is_listed = true
+			))
+		))`, "101", "201", 1000)
+	if cond, v, ok := registryGateWhere(); ok {
+		query = query.Where(cond, v)
+	}
+	if name = strings.TrimSpace(name); name != "" {
+		query = query.Where("companies.name LIKE ?", "%"+name+"%")
+	}
+	return query
+}
+
 // applyCompanyFilters は無認証の企業検索に共通の絞り込みを適用する。
 // 審査前のゲスト投稿を除く理由は unreviewedGuestEntryCondition のコメント参照（#1203）。
 func applyCompanyFilters(db *gorm.DB, industry, name, tech string) *gorm.DB {
 	db = db.Where("is_active = ?", true).Where(guestEntryVisibilityGuard("companies.id"))
+	if cond, v, ok := registryGateWhere(); ok {
+		db = db.Where(cond, v) // 登記照合のゲート（SOCAIAGENT-617。有効なときだけ）
+	}
 	if industry != "" {
 		db = db.Where("industry = ?", industry)
 	}

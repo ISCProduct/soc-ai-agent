@@ -9,12 +9,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
 	applicationcontrollers "Backend/internal/controllers/application"
+	"Backend/internal/controllers/httpapi"
 	"Backend/internal/controllers/mocks"
 	"Backend/internal/controllers/testsupport"
 	"Backend/internal/middleware"
@@ -477,7 +479,7 @@ func TestApplicationController_AdminList_Success(t *testing.T) {
 	apps := []*models.UserApplicationStatus{
 		{UserID: 1, CompanyID: 2, Status: "document_screening"},
 	}
-	svc.On("ListForAdmin", uint(1), uint(2), "document_screening", (*uint)(nil)).Return(apps, nil)
+	svc.On("ListForAdmin", uint(1), uint(2), "document_screening", (*uint)(nil), 50, 0).Return(apps, int64(1), nil)
 
 	req := testsupport.WithSchoolFilter(httptest.NewRequest(http.MethodGet, "/api/admin/applications?user_id=1&company_id=2&status=document_screening", nil), nil)
 	rec := httptest.NewRecorder()
@@ -491,7 +493,7 @@ func TestApplicationController_AdminList_Success(t *testing.T) {
 
 func TestApplicationController_AdminList_NoFilters(t *testing.T) {
 	svc := &mocks.ApplicationServiceMock{}
-	svc.On("ListForAdmin", uint(0), uint(0), "", (*uint)(nil)).Return([]*models.UserApplicationStatus{}, nil)
+	svc.On("ListForAdmin", uint(0), uint(0), "", (*uint)(nil), 50, 0).Return([]*models.UserApplicationStatus{}, int64(0), nil)
 
 	req := testsupport.WithSchoolFilter(httptest.NewRequest(http.MethodGet, "/api/admin/applications", nil), nil)
 	rec := httptest.NewRecorder()
@@ -505,11 +507,42 @@ func TestApplicationController_AdminList_InvalidUserID(t *testing.T) {
 	testsupport.AssertStatus(t, applicationcontrollers.NewApplicationController(nil).AdminList, testsupport.NewCtx(req, rec), http.StatusBadRequest)
 }
 
+// TestApplicationController_ListLimit は応募一覧の limit/offset が上限付きでサービスへ渡り、
+// total が返した件数ではなく総件数になることを検証する（SOCAIAGENT-739）。
+func TestApplicationController_ListLimit(t *testing.T) {
+	tests := []struct {
+		name       string
+		query      string
+		wantLimit  int
+		wantOffset int
+	}{
+		{name: "未指定は50件", query: "", wantLimit: 50, wantOffset: 0},
+		{name: "巨大な limit は上限で頭打ち", query: "?limit=1000000", wantLimit: httpapi.MaxListLimit, wantOffset: 0},
+		{name: "offset を渡す", query: "?limit=20&offset=40", wantLimit: 20, wantOffset: 40},
+		{name: "不正な値は既定値", query: "?limit=-1&offset=abc", wantLimit: 50, wantOffset: 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			svc := &mocks.ApplicationServiceMock{}
+			svc.On("ListForAdmin", uint(0), uint(0), "", (*uint)(nil), tt.wantLimit, tt.wantOffset).
+				Return([]*models.UserApplicationStatus{{UserID: 1, CompanyID: 2}}, int64(321), nil)
+			req := testsupport.WithSchoolFilter(httptest.NewRequest(http.MethodGet, "/api/admin/applications"+tt.query, nil), nil)
+			rec := httptest.NewRecorder()
+			testsupport.AssertStatus(t, newApplicationController(svc).AdminList, testsupport.NewCtx(req, rec), http.StatusOK)
+
+			var resp map[string]any
+			require.NoError(t, json.NewDecoder(rec.Body).Decode(&resp))
+			assert.Equal(t, float64(321), resp["total"])
+			svc.AssertExpectations(t)
+		})
+	}
+}
+
 // TestApplicationController_AdminList_ScopedToSchool は担当校フィルタがクエリまで届くことを検証する(#1157)。
 // 先生が他校の生徒の user_id を指定しても、学校で絞り込まれたクエリになるため他校のデータは返らない。
 func TestApplicationController_AdminList_ScopedToSchool(t *testing.T) {
 	svc := &mocks.ApplicationServiceMock{}
-	svc.On("ListForAdmin", uint(42), uint(0), "", uintPtr(5)).Return([]*models.UserApplicationStatus{}, nil)
+	svc.On("ListForAdmin", uint(42), uint(0), "", uintPtr(5), 50, 0).Return([]*models.UserApplicationStatus{}, int64(0), nil)
 
 	req := testsupport.WithSchoolFilter(httptest.NewRequest(http.MethodGet, "/api/admin/applications?user_id=42", nil), uintPtr(5))
 	rec := httptest.NewRecorder()
@@ -524,7 +557,7 @@ func TestApplicationController_AdminList_RequiresSchoolScope(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/admin/applications", nil)
 	rec := httptest.NewRecorder()
 	testsupport.AssertStatus(t, newApplicationController(svc).AdminList, testsupport.NewCtx(req, rec), http.StatusForbidden)
-	svc.AssertNotCalled(t, "ListForAdmin", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+	svc.AssertNotCalled(t, "ListForAdmin", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 }
 
 // ---- List ----
@@ -629,7 +662,7 @@ func TestApplicationController_HRList_MissingCompanyID(t *testing.T) {
 
 func TestApplicationController_HRList_Forbidden(t *testing.T) {
 	svc := &mocks.ApplicationServiceMock{}
-	svc.On("ListForOwner", uint(1), uint(99), "").Return(nil, shared.ErrForbidden)
+	svc.On("ListForOwner", uint(1), uint(99), "", 50, 0).Return(nil, int64(0), shared.ErrForbidden)
 	req := httptest.NewRequest(http.MethodGet, "/api/hr/applications?company_id=99", nil)
 	req = testsupport.WithUserID(req, 1)
 	rec := httptest.NewRecorder()
@@ -659,4 +692,45 @@ func TestApplicationController_HRUpdateStatus_Unauthorized(t *testing.T) {
 	c.SetParamNames("id")
 	c.SetParamValues("5")
 	testsupport.AssertStatus(t, applicationcontrollers.NewApplicationController(nil).HRUpdateStatus, c, http.StatusUnauthorized)
+}
+
+// SOCAIAGENT-776: コードの無いエラー（DB 障害など）は 500 にし、本文に内部の文言を出さない。
+// invalid_status は入力エラーなので 400 のまま。コード付きは今までどおり。
+func TestApplicationController_MapError(t *testing.T) {
+	tests := []struct {
+		name       string
+		err        error
+		wantStatus int
+		wantCode   string
+	}{
+		{name: "無効なステータスは400", err: errors.New("invalid_status: 無効なステータス x"), wantStatus: http.StatusBadRequest},
+		{name: "コードの無いエラーは500", err: errors.New("ステータス更新エラー: dial tcp 10.0.0.1:3306: connection refused"), wantStatus: http.StatusInternalServerError, wantCode: "INTERNAL_ERROR"},
+		{name: "応募が無いは404", err: errors.New("application_not_found: 応募データが見つかりません: record not found"), wantStatus: http.StatusNotFound, wantCode: "application_not_found"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			svc := &mocks.ApplicationServiceMock{}
+			svc.On("UpdateStatus", uint(1), uint(1), "interview_in_progress", (*string)(nil), false).Return(nil, tt.err)
+
+			body, _ := json.Marshal(map[string]any{"status": "interview_in_progress"})
+			req := httptest.NewRequest(http.MethodPut, "/api/applications/1", bytes.NewBuffer(body))
+			req.Header.Set("Content-Type", "application/json")
+			req = testsupport.WithUserID(req, 1)
+			c := testsupport.NewCtx(req, httptest.NewRecorder())
+			c.SetParamNames("id")
+			c.SetParamValues("1")
+
+			err := newApplicationController(svc).UpdateStatus(c)
+			var he *echo.HTTPError
+			require.ErrorAs(t, err, &he)
+			assert.Equal(t, tt.wantStatus, he.Code)
+			if tt.wantCode != "" {
+				assert.Equal(t, tt.wantCode, apiErrorCode(t, err))
+			} else {
+				// invalid_status の本文は今までどおり文字列
+				assert.Equal(t, tt.err.Error(), he.Message)
+			}
+			assert.NotContains(t, fmt.Sprint(he.Message), "dial tcp")
+		})
+	}
 }

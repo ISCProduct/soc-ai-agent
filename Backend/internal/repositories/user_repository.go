@@ -2,6 +2,7 @@ package repositories
 
 import (
 	"Backend/internal/models"
+	"context"
 	"errors"
 	"time"
 
@@ -103,7 +104,8 @@ func (r *UserRepository) ListUsersPaged(limit, offset int, query string, schoolI
 	if err := q.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
-	err := q.Order("created_at desc").Limit(limit).Offset(offset).Find(&ms).Error
+	// 同じ時刻の行もページをまたいでずれないよう、id を第2キーにする（SOCAIAGENT-781）
+	err := q.Order("created_at desc, id desc").Limit(limit).Offset(offset).Find(&ms).Error
 	if err != nil {
 		return nil, 0, err
 	}
@@ -118,6 +120,32 @@ func (r *UserRepository) ListUsersPaged(limit, offset int, query string, schoolI
 func (r *UserRepository) UpdateUser(user *models.User) error {
 	m := *user
 	return r.db.Omit("allow_training_use").Save(&m).Error
+}
+
+// PromoteGuestUser はゲストの本登録を、まだゲスト・非管理者・未退会の行に限って書く（SOCAIAGENT-721）。
+// 日次掃除が先に退会させると RowsAffected=0 になり、退会済みアカウントを本登録で上書きしない。
+// is_admin=false も要求する。読取り後に管理者へ昇格した行へメール・パスワードだけ載せて
+// 管理者アカウントを成立させない（部分更新で is_admin を書き戻さなくなったため）。
+func (r *UserRepository) PromoteGuestUser(ctx context.Context, user *models.User) (bool, error) {
+	res := r.db.WithContext(ctx).Model(&models.User{}).
+		Where("id = ? AND is_guest = ? AND is_admin = ? AND withdrawn_at IS NULL", user.ID, true, false).
+		Updates(map[string]any{
+			"email":                      user.Email,
+			"password":                   user.Password,
+			"name":                       user.Name,
+			"is_guest":                   false,
+			"target_level":               user.TargetLevel,
+			"school_name":                user.SchoolName,
+			"school_id":                  user.SchoolID,
+			"certifications_acquired":    user.CertificationsAcquired,
+			"certifications_in_progress": user.CertificationsInProgress,
+			"email_verification_token":   user.EmailVerificationToken,
+			"email_verification_expires": user.EmailVerificationExpires,
+		})
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected > 0, nil
 }
 
 // DeleteUser ユーザー削除
@@ -149,10 +177,10 @@ func (r *UserRepository) RenewEmailVerification(userID uint, token string, expir
 	return res.RowsAffected > 0, res.Error
 }
 
-// GetUserByPasswordResetToken パスワードリセットトークンでユーザー取得
-func (r *UserRepository) GetUserByPasswordResetToken(token string) (*models.User, error) {
+// GetUserByPasswordResetTokenHash はパスワード再設定トークンの SHA-256 hex でユーザーを取得する (SOCAIAGENT-693)
+func (r *UserRepository) GetUserByPasswordResetTokenHash(ctx context.Context, hash string) (*models.User, error) {
 	var m models.User
-	if err := r.db.Where("password_reset_token = ?", token).First(&m).Error; err != nil {
+	if err := r.db.WithContext(ctx).Where("password_reset_token_hash = ?", hash).First(&m).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil
 		}

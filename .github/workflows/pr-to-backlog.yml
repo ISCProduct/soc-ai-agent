@@ -62,14 +62,17 @@ name: PR → Backlog 同期
 #   BACKLOG_DOMAIN      : ドメイン（省略時は backlog.jp → backlog.com の順に自動判定）
 
 on:
-  # pull_request ではなく pull_request_target を使う。
-  # pull_request は「ベースとコンフリクトしている PR では起動しない」（GitHub の仕様）。
-  # 実際に #2438 / #2443 は作成時にコンフリクトしていて一度も同期されず、
-  # 課題が「PR が紐づいていない」ままになった。
-  # pull_request_target はベースブランチのワークフローで動き、checkout もベース側になる。
-  # PR のタイトル・本文は API から取ってデータとして扱うだけで、PR のコードは実行しない。
+  # pull_request で起動する。以前は pull_request_target を使っていたが、GitHub が公開リポジトリでの
+  # pull_request_target を既定で止めるようになり、2026-12-03 からすべての PR で startup_failure に
+  # なっていた（Backlog が一切更新されなかった）。リポジトリの安全設定を緩めずに済むよう pull_request に戻す。
+  # 引き換えに「ベースとコンフリクトしている PR では起動しない」（GitHub の仕様。#2438 / #2443 の取りこぼし）
+  # ため、コンフリクトを解消して push したときに同期される。コンフリクトしたまま閉じた PR は同期されないので、
+  # マージ漏れと同じく workflow_dispatch（PR番号指定）で手動リカバリする。
+  # PR 側のコードが secrets 付きで動くことになるが、このワークフローは元から push（ブランチ側のコード）でも
+  # secrets 付きで動いており、ブランチを push できる人に新たな権限を与えるものではない。fork の PR には
+  # secrets が渡らず、下の if でも除外している。
   # edited: 本文やタイトルに後からキーを書き足したとき、次の push を待たずに同期する。
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, ready_for_review, synchronize, edited, closed]
   # ブランチ作成の検知用。実際に動くのは新しいブランチの最初の push（下の job の if）だけ
   push:
@@ -90,13 +93,12 @@ jobs:
     # 同期する課題がそもそも無いのでスキップする。
     # workflow_dispatch（手動リカバリ）は actor が人間なので影響しない。
     #
-    # pull_request_target は fork の PR にも secrets を渡す。公開リポジトリなので、
-    # 書き込み権限の無い人が任意の課題キーを書いた PR を開閉するだけで課題を動かせてしまう。
-    # このリポジトリ自身のブランチから出た PR だけを同期する。
+    # fork の PR には secrets が渡らず必ず失敗するうえ、公開リポジトリなので書き込み権限の無い人の
+    # PR で課題を動かさせない。このリポジトリ自身のブランチから出た PR だけを同期する。
     if: >-
       github.actor != 'dependabot[bot]'
       && (github.event_name != 'push' || github.event.created)
-      && (github.event_name != 'pull_request_target'
+      && (github.event_name != 'pull_request'
           || github.event.pull_request.head.repo.full_name == github.repository)
 
     permissions:
@@ -256,6 +258,24 @@ jobs:
                           return bl_key
               return None
 
+          def list_pr_commits(pr_number):
+              """PR のコミットを全件返す。
+
+              /pulls/{n}/commits は1回100件・合計250件までしか返さない。per_page=250 と書いても
+              100件で切れ、昇格PR(300件超)の大半を読まずに success になっていた
+              (2026-11-24 の #2580 は368件中100件。101件目以降の課題が「ステージング環境反映」のまま)。
+              compare API でベースとの差分をページ送りで最後まで読む。"""
+              pr = gh_api(f"/pulls/{pr_number}")
+              base, head = pr['base']['sha'], pr['head']['sha']
+              commits, page = [], 1
+              while True:
+                  data = gh_api(f"/compare/{base}...{head}?per_page=100&page={page}")
+                  batch = data.get('commits') or []
+                  commits += batch
+                  if len(batch) < 100 or len(commits) >= data.get('total_commits', 0):
+                      return commits
+                  page += 1
+
           def resolve_bl_keys_from_commits(pr_number, depth=3, _seen_numbers=None):
               """プロモーションPRのコミットが参照する番号からBacklogキーを解決する。
               参照先がBacklogキーを持たない別のプロモーションPRだった場合は、
@@ -266,7 +286,7 @@ jobs:
                   _seen_numbers = set()
 
               try:
-                  commits = gh_api(f"/pulls/{pr_number}/commits?per_page=250")
+                  commits = list_pr_commits(pr_number)
               except Exception as e:
                   print(f"コミット一覧の取得に失敗しました(#{pr_number}): {e}", file=sys.stderr)
                   return set()
@@ -497,6 +517,19 @@ jobs:
                   print("閉じた PR の編集のため何もしません。")
                   sys.exit(0)
               is_draft = bool(pr.get('draft'))
+              # 昇格 PR（develop→release、release→main）は本文に課題キーを持たない。
+              # 含まれるマージ済み PR のコミットから課題を集め、各課題に昇格 PR の URL を載せる。
+              # ステータスはマージ時に進める（開いただけでは動かさない）。
+              if not own_key and (PR_HEAD_REF, PR_BASE_REF) in (('develop', 'release'), ('release', 'main')):
+                  keys = sorted(resolve_bl_keys_from_commits(PR_NUMBER))
+                  if not keys:
+                      warn("昇格 PR に含まれる PR から Backlog 課題を見つけられませんでした。"
+                           "含まれる PR のタイトルか本文に課題キーがあるか確認してください。")
+                      sys.exit(1)
+                  for key in keys:
+                      append_pr_url(key, PR_URL)
+                  print(f"昇格 PR に含まれる Backlog 課題: {', '.join(keys)}（PR URL を追記。ステータスはマージ時に進めます）")
+                  sys.exit(0)
               if not own_key:
                   warn("課題キーが見つからず、課題名でも特定できません。ステータスを更新しません。"
                        "PR タイトルに [SOCAIAGENT-N]、または本文に「Backlog: SOCAIAGENT-N」を書くと同期されます。")

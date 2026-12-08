@@ -17,8 +17,13 @@ func NewCollectiveInsightRepository(db *gorm.DB) *CollectiveInsightRepository {
 }
 
 // LogAction 行動ログを保存する（同意済みユーザーのみ）
+// viewed 以外は (anonymous_user_id, company_id, action_type) が一意。同時送信で後から来た側が
+// 一意制約に当たっても、記録済みと同じ意味なので成功として扱う。
 func (r *CollectiveInsightRepository) LogAction(log *models.CollectiveInsightLog) error {
-	return r.db.Create(log).Error
+	if err := r.db.Create(log).Error; err != nil && !isDuplicateEntryErr(err) {
+		return err
+	}
+	return nil
 }
 
 // HasAction は、同じ匿名ユーザーが同じ企業に対して同じ種別の行動をすでに記録しているかを返す。
@@ -117,7 +122,7 @@ func (r *CollectiveInsightRepository) UpsertBehaviorSummary(summary *models.Anon
 func (r *CollectiveInsightRepository) GetTopPassRateCompanies(limit int) ([]models.AnonymizedBehaviorSummary, error) {
 	var summaries []models.AnonymizedBehaviorSummary
 	err := r.db.Where("apply_count >= 3").
-		Order("pass_rate DESC").
+		Order("pass_rate DESC, company_id ASC"). // 同率の企業の並びを固定する（SOCAIAGENT-781）
 		Limit(limit).
 		Find(&summaries).Error
 	return summaries, err

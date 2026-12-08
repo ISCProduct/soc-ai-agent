@@ -5,6 +5,7 @@ import (
 	"Backend/internal/controllers/httpapi"
 	"Backend/internal/middleware"
 	"Backend/internal/models"
+	"Backend/internal/services/graduate"
 	"Backend/internal/services/interfaces"
 	"Backend/internal/services/school"
 	"net/http"
@@ -58,12 +59,7 @@ func (c *AdminJobController) JobPositions(ctx echo.Context) error {
 			companyID = &value
 		}
 	}
-	limit := 50
-	if limitStr := strings.TrimSpace(ctx.QueryParam("limit")); limitStr != "" {
-		if v, err := strconv.Atoi(limitStr); err == nil {
-			limit = v
-		}
-	}
+	limit := httpapi.LimitQuery(ctx, "limit", 50)
 	// 求人カタログは共有のため school_id は「承認済み企業の求人だけ見る」任意の絞り込み(閲覧制限ではない)。
 	var jobSchoolID *uint
 	if raw := strings.TrimSpace(ctx.QueryParam("school_id")); raw != "" {
@@ -168,12 +164,7 @@ func (c *AdminJobController) GraduateEmployments(ctx echo.Context) error {
 			companyID = &value
 		}
 	}
-	limit := 50
-	if limitStr := strings.TrimSpace(ctx.QueryParam("limit")); limitStr != "" {
-		if v, err := strconv.Atoi(limitStr); err == nil {
-			limit = v
-		}
-	}
+	limit := httpapi.LimitQuery(ctx, "limit", 50)
 	schoolID, err := httpapi.AdminSchoolFilter(ctx)
 	if err != nil {
 		return err
@@ -185,6 +176,28 @@ func (c *AdminJobController) GraduateEmployments(ctx echo.Context) error {
 	return ctx.JSON(http.StatusOK, map[string]any{
 		"entries": entries,
 	})
+}
+
+// GraduateEmploymentSummary GET /api/admin/graduate-employments/summary
+// 氏名は返さない。内定率は卒業生全体の人数が無いので計算しない。
+func (c *AdminJobController) GraduateEmploymentSummary(ctx echo.Context) error {
+	schoolID, err := httpapi.AdminSchoolFilter(ctx)
+	if err != nil {
+		return err
+	}
+	rows, err := c.graduateRepo.PlacementFacts(ctx.Request().Context(), schoolID)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusInternalServerError, "failed to summarize graduate employments")
+	}
+	facts := make([]graduate.Placement, len(rows))
+	for i, row := range rows {
+		facts[i] = graduate.Placement{
+			GraduationYear: row.GraduationYear,
+			SchoolName:     row.SchoolName,
+			Industry:       row.Industry,
+		}
+	}
+	return ctx.JSON(http.StatusOK, graduate.Summarize(facts))
 }
 
 // resolveGraduateSchoolID は作成する卒業生就職情報に紐づける学校IDを決める(#1157)。
@@ -220,6 +233,25 @@ func (c *AdminJobController) resolveGraduateSchoolID(ctx echo.Context, requested
 	return requested, nil
 }
 
+// hiredAtFormatMessage は就職日の形式が正しくないときの 400 の文言（教員に見える）。
+const hiredAtFormatMessage = "hired_at は YYYY-MM-DD で指定してください"
+
+// parseHiredAt は卒業生就職の就職日（YYYY-MM-DD）を読む。
+// 前後の空白を除き、空なら「未設定」として (nil, nil)。読めなければ 400 を返す（SOCAIAGENT-778）。
+// 以前は読めない日付を黙って捨て、200 で保存していた（登録は就職日なし、編集は前の就職日のまま）。
+// 月日が1桁（2026-4-1）・区切り違い（2026/04/01）・存在しない日付（2026-13-40）はすべて 400。
+func parseHiredAt(raw string) (*time.Time, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, nil
+	}
+	parsed, err := time.Parse("2006-01-02", trimmed)
+	if err != nil {
+		return nil, echo.NewHTTPError(http.StatusBadRequest, hiredAtFormatMessage)
+	}
+	return &parsed, nil
+}
+
 // CreateGraduateEmployment POST /api/admin/graduate-employments
 func (c *AdminJobController) CreateGraduateEmployment(ctx echo.Context) error {
 	type payloadRequest struct {
@@ -240,6 +272,11 @@ func (c *AdminJobController) CreateGraduateEmployment(ctx echo.Context) error {
 	if payload.CompanyID == 0 {
 		return echo.NewHTTPError(http.StatusBadRequest, "company_id is required")
 	}
+	// 担当校の解決（DB を読む）より前に、入力だけで分かる誤りを返す
+	hiredAt, err := parseHiredAt(payload.HiredAt)
+	if err != nil {
+		return err
+	}
 	// school_id を入れないと、一覧(WHERE school_id = ?)も単体取得(httpapi.EnsureAdminSchoolAccess)も
 	// 担当校を持つ管理者から見えなくなる。作成者自身が見られない行が増えるのを防ぐ(#1157)
 	schoolID, err := c.resolveGraduateSchoolID(ctx, payload.SchoolID)
@@ -247,12 +284,6 @@ func (c *AdminJobController) CreateGraduateEmployment(ctx echo.Context) error {
 		return err
 	}
 
-	var hiredAt *time.Time
-	if strings.TrimSpace(payload.HiredAt) != "" {
-		if parsed, err := time.Parse("2006-01-02", payload.HiredAt); err == nil {
-			hiredAt = &parsed
-		}
-	}
 	entry := &models.GraduateEmployment{
 		CompanyID:      payload.CompanyID,
 		SchoolID:       schoolID,
@@ -319,6 +350,11 @@ func (c *AdminJobController) UpdateGraduateEmployment(ctx echo.Context) error {
 	if err := ctx.Bind(&payload); err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, "invalid payload")
 	}
+	// 項目を書き換える前に読む。400 のときは何も変えず、保存もしない
+	hiredAt, err := parseHiredAt(payload.HiredAt)
+	if err != nil {
+		return err
+	}
 	if payload.CompanyID != 0 {
 		entry.CompanyID = payload.CompanyID
 	}
@@ -328,13 +364,7 @@ func (c *AdminJobController) UpdateGraduateEmployment(ctx echo.Context) error {
 	entry.SchoolName = strings.TrimSpace(payload.SchoolName)
 	entry.Department = strings.TrimSpace(payload.Department)
 	entry.Note = strings.TrimSpace(payload.Note)
-	if strings.TrimSpace(payload.HiredAt) != "" {
-		if parsed, err := time.Parse("2006-01-02", payload.HiredAt); err == nil {
-			entry.HiredAt = &parsed
-		}
-	} else {
-		entry.HiredAt = nil
-	}
+	entry.HiredAt = hiredAt // 空・空白だけは nil（未設定に戻す。今までと同じ）
 	if err := c.graduateRepo.Update(entry); err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, "failed to update")
 	}

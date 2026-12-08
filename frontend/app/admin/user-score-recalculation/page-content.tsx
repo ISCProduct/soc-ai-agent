@@ -146,6 +146,8 @@ export default function PageContent() {
     try {
       while (!stopRequested.current) {
         const nextJob = parseJob(await request(`jobs/${jobID}/run`, 'POST'))
+        // 応答待ちの間に一時停止された場合、この応答は pause より前の状態なので反映しない。
+        if (stopRequested.current) break
         if (!nextJob) throw new Error('再計算の進捗を読み取れませんでした')
         setJob(nextJob)
         if (nextJob.status !== 'running') break
@@ -207,12 +209,21 @@ export default function PageContent() {
   const pauseJob = async () => {
     if (!job) return
     stopRequested.current = true
+    let pauseError = ''
     try {
-      const updated = parseJob(await request(`jobs/${job.id}/pause`, 'POST'))
+      await request(`jobs/${job.id}/pause`, 'POST')
+    } catch (e) {
+      pauseError = e instanceof Error ? e.message : '再計算を一時停止できませんでした'
+    }
+    // run の応答は捨てているので、pause の成否にかかわらず停止後の状態をサーバーから取り直す。
+    // 最終バッチの完了と競合すると pause は失敗するが、ジョブは completed になっている。
+    try {
+      const updated = parseJob(await request(`jobs/${job.id}`))
       if (!updated) throw new Error('一時停止状態を読み取れませんでした')
       setJob(updated)
+      if (pauseError && updated.status === 'running') setError(pauseError)
     } catch (e) {
-      setError(e instanceof Error ? e.message : '再計算を一時停止できませんでした')
+      setError(pauseError || (e instanceof Error ? e.message : '再計算の状態を取得できませんでした'))
     }
   }
 
@@ -433,9 +444,14 @@ export default function PageContent() {
           )}
         </Stack>
       )}
-      <Dialog open={confirmOpen} onClose={() => setConfirmOpen(false)}>
-        <DialogTitle>ユーザースコア再計算を開始しますか？</DialogTitle>
-        <DialogContent>
+      <Dialog
+        open={confirmOpen}
+        onClose={() => setConfirmOpen(false)}
+        aria-labelledby="user-score-start-title"
+        aria-describedby="user-score-start-description"
+      >
+        <DialogTitle id="user-score-start-title">ユーザースコア再計算を開始しますか？</DialogTitle>
+        <DialogContent id="user-score-start-description">
           <Typography>
             {preview?.eligible_sessions ?? 0} セッションを再計算します。費用概算は
             ${preview?.estimated_cost_usd.toFixed(4) ?? '0.0000'} USDです。
@@ -449,10 +465,15 @@ export default function PageContent() {
           <Button variant="contained" onClick={() => void startJob()}>開始する</Button>
         </DialogActions>
       </Dialog>
-      <Dialog open={cancelConfirmOpen} onClose={() => setCancelConfirmOpen(false)}>
-        <DialogTitle>再計算を中止しますか？</DialogTitle>
+      <Dialog
+        open={cancelConfirmOpen}
+        onClose={() => setCancelConfirmOpen(false)}
+        aria-labelledby="user-score-cancel-title"
+        aria-describedby="user-score-cancel-description"
+      >
+        <DialogTitle id="user-score-cancel-title">再計算を中止しますか？</DialogTitle>
         <DialogContent>
-          <Typography>
+          <Typography id="user-score-cancel-description">
             再計算済みのセッションは新しい値のまま残ります（中止の後に「元に戻す」で戻せます）。未処理のセッションは、次に開始するジョブの対象になります。
           </Typography>
         </DialogContent>
@@ -461,10 +482,15 @@ export default function PageContent() {
           <Button variant="contained" color="error" onClick={() => void cancelJob()}>中止する</Button>
         </DialogActions>
       </Dialog>
-      <Dialog open={rollbackConfirmOpen} onClose={() => setRollbackConfirmOpen(false)}>
-        <DialogTitle>再計算の前の値に戻しますか？</DialogTitle>
+      <Dialog
+        open={rollbackConfirmOpen}
+        onClose={() => setRollbackConfirmOpen(false)}
+        aria-labelledby="user-score-rollback-title"
+        aria-describedby="user-score-rollback-description"
+      >
+        <DialogTitle id="user-score-rollback-title">再計算の前の値に戻しますか？</DialogTitle>
         <DialogContent>
-          <Typography>
+          <Typography id="user-score-rollback-description">
             このジョブが置き換えたスコアを元に戻し、企業マッチングも作り直します。再計算の後にチャット回答や履歴書・ES・面接の反映があったセッションは戻しません。
           </Typography>
         </DialogContent>

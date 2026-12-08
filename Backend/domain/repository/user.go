@@ -3,6 +3,7 @@
 package repository
 
 import (
+	"context"
 	"time"
 
 	"Backend/internal/models"
@@ -16,12 +17,17 @@ type UserRepository interface {
 	// schoolID が非nilの場合は個別校で絞り込む。
 	ListUsersPaged(limit, offset int, query string, schoolID *uint) ([]models.User, int64, error)
 	UpdateUser(user *models.User) error
+	// PromoteGuestUser はゲスト行を本登録内容で条件付き更新する（SOCAIAGENT-721）。
+	// WHERE id=? AND is_guest=1 AND is_admin=0 AND withdrawn_at IS NULL。更新できたら true。
+	// 日次掃除の退会と重なってゲストでなくなっていれば false（エラーではない）。
+	PromoteGuestUser(ctx context.Context, user *models.User) (bool, error)
 	DeleteUser(id uint) error
 	GetUserByVerificationToken(token string) (*models.User, error)
 	// RenewEmailVerification はメール認証トークンと期限だけを、未認証(email_verified_at が NULL)の行に限って更新する。
 	// 更新した場合に true を返す。認証済み・存在しない行では false(エラーではない)。
 	RenewEmailVerification(userID uint, token string, expires time.Time) (bool, error)
-	GetUserByPasswordResetToken(token string) (*models.User, error)
+	// GetUserByPasswordResetTokenHash は再設定トークンの SHA-256 hex でユーザーを引く。見つからなければ nil, nil。
+	GetUserByPasswordResetTokenHash(ctx context.Context, hash string) (*models.User, error)
 	GetUserByOAuth(provider, oauthID string) (*models.User, error)
 }
 

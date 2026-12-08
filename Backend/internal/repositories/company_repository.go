@@ -4,6 +4,7 @@ import (
 	"Backend/internal/companyfetch"
 	"Backend/internal/companyfields"
 	"Backend/internal/models"
+	"context"
 	"errors"
 	"strings"
 	"time"
@@ -21,6 +22,16 @@ func NewCompanyRepository(db *gorm.DB) *CompanyRepository {
 
 func (r *CompanyRepository) DB() *gorm.DB {
 	return r.db
+}
+
+const (
+	companyNameValidateLimit = 20
+	companyNameSuggestLimit  = 50
+)
+
+func escapeCompanyNameLike(s string) string {
+	r := strings.NewReplacer("\\", "\\\\", "%", "\\%", "_", "\\_")
+	return r.Replace(s)
 }
 
 // FindAllActive アクティブな企業をページネーション付きで取得
@@ -107,21 +118,28 @@ func (r *CompanyRepository) ListActiveIndustries() ([]string, error) {
 }
 
 // FindAllActiveNames アクティブ企業のIDと名前を取得（フィルタ q で部分一致）
-func (r *CompanyRepository) FindAllActiveNames(q string) ([]models.CompanyName, error) {
+func (r *CompanyRepository) FindAllActiveNames(q string, limit int) ([]models.CompanyName, error) {
 	var names []models.CompanyName
 	query := r.db.Model(&models.Company{}).Select("id, name").Where("is_active = ?", true)
-	if q = strings.TrimSpace(q); q != "" {
-		query = query.Where("name LIKE ?", "%"+q+"%")
+	if limit <= 0 {
+		limit = companyNameSuggestLimit
 	}
-	err := query.Order("name asc").Find(&names).Error
+	if q = strings.TrimSpace(q); q != "" {
+		query = query.Where("name LIKE ? ESCAPE \"\\\"", "%"+escapeCompanyNameLike(q)+"%")
+	}
+	err := query.Order("name asc").Limit(limit).Find(&names).Error
 	return names, err
 }
 
 // FindAllPublished 公開済み企業をページネーション付きで取得（マッチング用）
 func (r *CompanyRepository) FindAllPublished(limit, offset int) ([]models.Company, error) {
 	var companies []models.Company
-	err := r.db.Where("is_active = ? AND data_status = ?", true, "published").
-		Order("id desc").
+	q := r.db.Where("is_active = ? AND data_status = ?", true, "published")
+	if cond, v, ok := registryGateWhere(); ok {
+		// 登記照合のゲート（SOCAIAGENT-617）。照合できていない企業をマッチングの候補にしない
+		q = q.Where(cond, v)
+	}
+	err := q.Order("id desc").
 		Limit(limit).Offset(offset).
 		Find(&companies).Error
 	return companies, err
@@ -174,6 +192,42 @@ func (r *CompanyRepository) FindByCorporateNumber(corporateNumber string) (*mode
 		return nil, err
 	}
 	return &company, nil
+}
+
+// FillCorporateNumberIfEmpty は法人番号が空のときだけ、その列だけを書き込む。
+// 行全体を保存（Save）すると、読んでから書くまでの間の他の更新を古い値で戻してしまうため、条件付きの UPDATE にする。
+func (r *CompanyRepository) FillCorporateNumberIfEmpty(ctx context.Context, id uint, corporateNumber string) (bool, error) {
+	res := r.db.WithContext(ctx).Model(&models.Company{}).
+		Where("id = ? AND (corporate_number = '' OR corporate_number IS NULL)", id).
+		Update("corporate_number", corporateNumber)
+	return res.RowsAffected > 0, res.Error
+}
+
+// SaveRegistryCheck は登記照合の結果（SOCAIAGENT-617）を、照合の列だけに書き込む。
+// 照合に使った法人番号のままの企業だけを更新する（照合の間に法人番号が直されたら、古い結果で上書きしない）。
+// checkedAt を渡すのは商号が一致したときだけ（法人種別・閉鎖日・確認日時も書く。cmd/update-registry-status と同じ3列）。
+// nil なら照合の状態だけを書く。
+func (r *CompanyRepository) SaveRegistryCheck(
+	ctx context.Context, id uint, corporateNumber, status, kind string, closedOn, checkedAt *time.Time,
+) (bool, error) {
+	updates := map[string]any{"registry_status": status}
+	if checkedAt != nil {
+		updates["corporate_kind"] = kind
+		updates["registry_closed_on"] = closedOn
+		updates["registry_checked_at"] = checkedAt
+	}
+	res := r.db.WithContext(ctx).Model(&models.Company{}).
+		Where("id = ? AND corporate_number = ?", id, corporateNumber).
+		Updates(updates)
+	return res.RowsAffected > 0, res.Error
+}
+
+// ResetRegistryStatus は法人番号の無い企業を未照合に戻す（照合済みのあとに法人番号が消された企業を出し続けないため）。
+func (r *CompanyRepository) ResetRegistryStatus(ctx context.Context, id uint) error {
+	return r.db.WithContext(ctx).Model(&models.Company{}).
+		Where("id = ? AND registry_status <> ?", id, models.RegistryStatusUnverified).
+		Where("(corporate_number = '' OR corporate_number IS NULL)").
+		Update("registry_status", models.RegistryStatusUnverified).Error
 }
 
 // GetWeightProfile 企業の重視度プロファイルを取得

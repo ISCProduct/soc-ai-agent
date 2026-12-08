@@ -49,7 +49,7 @@ SOC AI Agent の RAG（Retrieval-Augmented Generation）サービスは Python /
 | POST | `/company/hints` | 企業面接ヒント収集 |
 | POST | `/es/review` | エントリーシートレビュー |
 | GET | `/health` | ヘルスチェック（Chroma 接続含む） |
-| GET | `/healthz` | ヘルスチェック（Chroma 失敗時 503） |
+| GET | `/healthz` | ヘルスチェック（Chroma 失敗時・Chroma が2秒以内に応答しないとき・`RAG_INTERNAL_TOKEN` 未設定時 503） |
 | POST | `/company/context` | Backend からの企業コンテキスト書き込み |
 | GET | `/vector/status` | ベクトルインデックス状況 |
 | POST | `/vector/reembed` | 企業ベクトル削除・再埋め込み |
@@ -59,7 +59,7 @@ SOC AI Agent の RAG（Retrieval-Augmented Generation）サービスは Python /
 `/health` / `/healthz` を除く全エンドポイントは、Backend からの内部認証ヘッダー `X-Internal-Token` を要求します。
 
 - トークンは環境変数 `RAG_INTERNAL_TOKEN` で設定し、**Backend と RAG で同一の値**を使う（docker compose では両サービスが `Backend/.env` を読むため1箇所の設定で足りる）
-- `RAG_INTERNAL_TOKEN` 未設定時はフェイルクローズ: ヘルスチェック以外の全リクエストを 503 で拒否する
+- `RAG_INTERNAL_TOKEN` 未設定時はフェイルクローズ: ヘルスチェック以外の全リクエストを 503 で拒否する。`/healthz` も 503 を返す（起動は失敗させない）
 - トークン不一致は 401
 - 本番のトークンは `openssl rand -hex 32` などで生成する
 - Backend 側は `internal/ragclient.SetAuthHeader` がリクエストへ自動付与する（RAG 呼び出しを追加する際は必ずこれを通すこと）
@@ -372,6 +372,37 @@ RAG_CHROMA_DATA_DIR=/app/chroma_db
 
 HttpClient 構成では RAG コンテナ内の `/app/chroma_db` 削除では消えません。`/vector/reembed` または Chroma 側コレクション削除を使います。ロールバックは [chroma-migration.md](./chroma-migration.md) を参照。
 
+### 削除・更新・TTL の範囲（SOCAIAGENT-659）
+
+| 操作 | 作用する範囲 |
+|---|---|
+| `delete_company_documents(company, doc_type=...)` | その企業の、指定した `doc_type` の文書だけ。`company_context` を共有する `resume_review` / `company_research` の片方を消しても、もう片方は残る。`doc_type` を持たない旧文書は消さない。`doc_type` を省いたときは今までどおり企業の文書をすべて消す。**企業の文書を完全に消すときは `doc_type` を付けない**（付けると、別の用途の文書と `doc_type` の無い旧文書が残る） |
+| `replace_documents`（`/vector/reembed` の再取得） | 書けたことを確かめたあと、同じ企業・消す用途（`purge_doc_types`。既定は書いた `doc_type`）の、今回書かなかった文書を消す（役割が違っても消す）。`resume_review` は `company_research` として取り直すので、`resume_review` を指定したとき・`doc_type` を省いたときは両方の旧文書を入れ替える。同じ企業の `doc_type` を持たない旧文書も消す（残すと、backfill で `fetched_at_ts` が付いたあと、会社と TTL で絞る検索が再取得前の旧文書を返すため） |
+| `set_cached_documents`（件数が減る更新） | 書いたあと、同じ `cache_key` かつ同じ `doc_type` で、今回書かなかった ID（前回の余ったチャンク）を消す。今回より後に書かれたもの（`fetched_at` が新しい）は消さない（同時に書いたときは最後に書いたものが勝つ）。掃除の失敗は `stale cleanup failed` の WARNING（書き込み自体は成功） |
+| 文書の ID | `cache_key` と `doc_type` から作る。`resume_review` と `company_research` は職種が同じなら `cache_key` も同じだが、ID が分かれるので、片方を書いてももう片方を上書き・削除しない。読み出しは今までどおり共有（`resume_review` の検索は `company_research` の文書も使う） |
+| 検索の TTL | where に `今 - RAG_SEARCH_CACHE_TTL_SECONDS <= fetched_at_ts <= 今 + 5分` を足して検索する。取れた文書の後段の確認も同じ整数の範囲で行う。期限切れや、ありえない未来の日付の文書が類似度の上位を占めても、有効な文書が `n_results` 件まで返る。`fetched_at_ts` を持たない文書は古い扱い |
+| 検索の失敗 | 例外をキャッシュミスにするとき、where の項目名（値は出さない）と例外を WARNING で出す。フォールバックで取れたときは INFO |
+
+書き込む文書には、`fetched_at`（ISO 8601、UTC）に加えて `fetched_at_ts`（UNIX 秒の整数）を入れます。タイムゾーンの無い `fetched_at` は UTC とみなします。
+
+**既存の文書への補完（backfill）**: `fetched_at_ts` の無い既存の文書は検索に当たらないので、rag-review は**起動のたびに**
+バックグラウンドで backfill を流します（`fetched_at` が読める文書だけに補う）。何度流しても同じ結果になり、通常の push デプロイで
+手順は要りません。デプロイ中に旧版が書いた文書も、次の起動で補われます。起動直後の補い終わるまでは、補っていない文書が
+キャッシュミスになりえます。
+
+- 読んでから書くまでに同じ ID へ新しい本文が書かれた文書は上書きしない（書き込みと同じロックの中で読み直し、数値の `fetched_at_ts` が付いた・`fetched_at` が変わった文書を除く）。手で流すスクリプトは別のプロセスなのでロックは共有しないが、読み直しの確認はする
+- 結果はログの `fetched_at_ts backfill done result=...`
+- chroma に届かない・一部のコレクションが失敗したときは、`RAG_BACKFILL_ATTEMPTS`（既定 4）回まで、`RAG_BACKFILL_RETRY_DELAY_SEC`（既定 5 秒）から倍々に待って試し直す。1つのコレクションが失敗しても残りは補う（ログ `fetched_at_ts backfill failed collection=...`）。最後まで失敗したら `gave up`（起動は止めない。次の起動でまた試す）
+- 止めるときは `RAG_BACKFILL_ON_STARTUP=0`
+- 手で流すとき: `python scripts/backfill_fetched_at_ts.py`（件数だけ。既定は dry-run）→ `--apply` で書き込む
+
+**`fetched_at` が無い・読めない文書**は補えず、古い扱いのままです（U1）。既定（`RAG_ALLOW_WEB_SEARCH_FALLBACK=false`）では検索で
+取り直されないので、その企業は再埋め込み（`/vector/reembed`）か、Backend からの書き込み（`/company/context` など）まで
+キャッシュミスになります。マージの前に本番で dry-run（`python scripts/backfill_fetched_at_ts.py`）を流し、結果の `unreadable`
+の件数を確かめてください。
+
+切り戻しは `RAG_TTL_WHERE=0`（where で絞らず、取得後の `fetched_at` の判定だけにする）。
+
 ---
 
 ## OpenAI Web Search パイプライン
@@ -496,6 +527,7 @@ GET /training/export
 | `rag/training/` | LoRA 学習・データ出力スクリプト |
 | `rag/constraints.txt` | バージョン制約ファイル（`-c` で渡す。単体で `-r` に渡さない） |
 | `rag/requirements.txt` | 直接依存の宣言（主インストール元。全件に上下限つき。`test_requirements_declaration_is_bounded` が強制する） |
+| `rag/requirements-dev.txt` | テスト用の依存（`-r requirements.txt` ＋ pytest・coverage・pytest-cov）。CI のテストはこちらを入れる。本番のイメージには入れない |
 | `rag/training/export_training_data.py` | ログからトレーニングデータを生成 |
 
 ---
@@ -517,8 +549,12 @@ LOG_LEVEL=DEBUG python3 main.py
 
 ### テスト
 
+テスト用の道具（pytest・coverage・pytest-cov）は `requirements-dev.txt` に分けてある（SOCAIAGENT-665）。
+本番のイメージ（`rag/Dockerfile`）は `requirements.txt` だけを入れるので、pytest は入らない。
+
 ```sh
 cd rag
+pip install -r requirements-dev.txt -c constraints.txt   # -r requirements.txt を含む
 python3 -m pytest tests/ -v
 ```
 
@@ -605,3 +641,14 @@ Backend 側（`OPENAI_WEB_SEARCH_CONTEXT_SIZE` が効く企業検索）は
 - RAG の企業リサーチ・ヒント生成のトークン使用量が `api_call_logs` に無いため、削減の効果を数字で確認できない（#1294）。**削減の再検討は計測の整備後**に行う。
 - 穴判定の緩和・Brave への切り替え・公式サイト取得の有効化・業種の LLM 分類は、いずれも今回は行わない。
 - 安い検索 API（Brave など）の採用は、企業データの正しさを検証する前は見送る判断とし、公的 API（法人番号・gBizINFO）を先に使う。単価の比較は [検索プロバイダのコスト](search-provider-cost.md) を参照。
+
+## 「有報から」の主張と EDINET 取得の整合（SOCAIAGENT-828）
+
+方針: **EDINET の取り込み（SOCAIAGENT-726）には接続せず、AI 取得経路から有報の断定を外す**。
+
+- 理由: 企業プロフィールの取得（`company_info_fetcher`）は Web 検索 + LLM 抽出で、EDINET の事実（`company_facts`、`source_type=edinet`）を読まない。接続するにはプロフィール項目ごとの出典管理（項目別の取得元）が要り、並行している取得元優先順位の変更と衝突するため見送った。
+- 変更: 検索・抽出プロンプトから「直近有価証券報告書の連結従業員数」といった有報の断定を削除した。`employee_count_basis` は、根拠から連結・単体が分かるときだけ入れる。以前は区別が無いと `consolidated` に決め打ちしていたが、空のままにする（表示は人数のみ）。
+- 有報・EDINET と表示してよいのは、出典が実際に EDINET のとき（企業研究チャットの回答元 `type=edinet`、EDINET 取り込みの事実）だけ。AI 推定の数字に有報の根拠を付けない。
+- オンデマンド取得（`company_research_ondemand`）の検索語「有価証券報告書 OR 公式発表」は検索のヒントで、保存する出典は `web_search` のまま。
+- プロンプトの版ラベル（現在は全工程共通の `v2`）は上げていない。版は工程ごとの本文（`Body`）に付く仕組みで、今回変えた検索文・スキーマはその外にあるため。
+- テスト: `company_info_prompt_claims_test.go`（有報・EDINET を根拠として要求しないこと）、`TestMergeCompanyInfoGaps`（区別が無いとき連結にしないこと）。

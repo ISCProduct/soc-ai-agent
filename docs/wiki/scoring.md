@@ -87,7 +87,7 @@ type UserWeightScore struct {
 （`matching_service.go` の `scoredMatch`、#1124）。名前が揺れるとユーザーの実スコアが
 捨てられて軸数が減るため、保存経路では正典化が必須。
 
-保存経路（`UserWeightScoreRepository.SetScore/AddScore`、`POST /api/questions/*`）は
+保存経路（`UserWeightScoreRepository.SetScore/AddScore`）は
 `valueobject.ParseWeightCategory` を必ず通し、正典外を弾く。
 
 ### 別名表の2種類
@@ -188,7 +188,7 @@ PRD でも「初期データ投入作業自体はスコープ外」としてい�
 
 - `industries.parent_id` はシードが設定しておらず全件 NULL。
   親子関係は `level` でしか判別できない。一覧は大分類（level 0）のみを対象にしている
-- マッチ度は #1124 で線形化され、95〜99 への張り付きは解消済み。同点は残る。副キーは [SOCAIAGENT-674](https://iwasaki-ac.backlog.com/view/SOCAIAGENT-674)（課金・プランは使わない）。develop では同点は DB の取得順のまま
+- マッチ度は #1124 で線形化され、95〜99 への張り付きは解消済み。同点は残る。同点は `match_tie_key`、次に `company_id`、最後に行の `id` で決まる（SOCAIAGENT-674。課金・プランは使わない）。
   UI では順位として扱い、数値を適合率のように見せないこと
 
 ---
@@ -339,7 +339,7 @@ type CompanyWeightProfile struct {
 
 本番相当の842社での実測。7軸は面接だけ受けた学生（`interviewScoreMapping` の反映先7軸しか
 持たない）で、1点の重みが 1.43倍になるうえ、格子が粗くなるぶん**同点はさらに増える**。
-同点は `sort.SliceStable` により DB の取得順のまま残る。決定的な副キーは [SOCAIAGENT-674](https://iwasaki-ac.backlog.com/view/SOCAIAGENT-674)（課金・プランは使わない）。
+同点は `match_tie_key`（`CRC32(CONCAT(user_id, ':', company_id))` の生成列）、次に `company_id`、最後に行の `id` で決まる。取得順には依存しない。並びは `idx_ucm_user_session_rank` に載せる（SOCAIAGENT-674）。課金・プランは使わない。
 
 固定は `matching/match_resolution_test.go`、小数化の経緯は §6.3（#1560 / SOCAIAGENT-513）。
 
@@ -701,9 +701,8 @@ rubric 0 と 5 は 0〜100 の clamp に当たるため、上下に半分はみ�
   変わるのは、小数の値を持つ軸で1点未満の差が総合マッチ度に反映されることだけ。
   1点の変化が総合マッチ度を `1/計測軸数` 点動かす関係は、`match_resolution_test.go`
   （`TestMatchScoreMovesOnePointPerUserPoint` など）で固定している。
-- **同点の割り方は別問題。** 小数化で同点が割れる場合があるが、それは割る根拠のある順序ではない。
-  同点は `sort.SliceStable` により DB の取得順のまま残る（`topMatchesByScore`）。
-  副キーの設計は [SOCAIAGENT-674](https://iwasaki-ac.backlog.com/view/SOCAIAGENT-674) で扱う。
+- **同点の割り方。** 小数化で同点が割れる場合があるが、それは割る根拠のある順序ではない。
+  同点は `topMatchesByScore` が `matchrank.Less` で割り、DB の `ORDER BY match_tie_key, company_id, id` と同じ順になる。取得順のままではない（SOCAIAGENT-674）。
 - **相関検証は粗いまま。** `/api/admin/score-validation/correlation`（§7）は
   `FLOOR(uws.score / 20)` で 20点幅のバンドに丸めるので、1点未満の改善は観測できない。
   小数化の効果をこの経路で確かめられる、とは主張しない。
@@ -1448,6 +1447,31 @@ JSON mode を入れて指示遵守率は0%→100%、破損率は0%のまま。
 - **切り戻し**: 環境変数 `MATCHING_JOB_BONUS=off`（加点しない。`job_matched` の保存は残る）。
 - **公平性**: 課金の有無は関係しない。加点の根拠は、企業の募集データと本人の選択だけ。
 - **効く範囲**: 募集データがある企業の割合に依存する。
+
+#### 未検証（AI 推定のみ）の企業をマッチングの根拠から外す
+
+取得元が AI 推定（`companies.source_type` が `web_search` / `llm_extract` / `scrape` 等、複合 `gbizinfo+web_search` も AI 側を含めば対象）の企業は、重視度プロファイルが AI の推定だけなので、マッチング計算に入れない。
+
+- **外す範囲**: マッチング計算と、軸のばらつき集計（ずれる軸の判定）だけ。企業詳細などの表示は変えない（推定として表示は残る）。
+- **根拠が無くなった企業の扱い**: プロファイル無しと同じく推薦に出さない（中立値で埋めない）。
+- **検証済みの扱い**: 公的（gbizinfo / official）・手入力（manual）・取得元が空の旧データは対象外。判定は `isVerifiedForMatching` 1関数に閉じており、フィールド別の取得元が入ったらそこだけ差し替える。
+- **切り戻し**: 環境変数 `MATCHING_EXCLUDE_UNVERIFIED=off`（既定は ON）。
+- **公平性**: 課金の有無は判定にも計算にも使わない（テストで固定）。
+- **安全弁**: 除外後の推薦候補（検証済み かつ プロファイルあり）が下限（`minCandidatesAfterExclusion`、10 件）未満なら、除外を適用せず従来どおり全社を対象にし、警告ログを出す。候補は企業単位の判定で学生によらないため、判定は全学生に共通。
+- **ログ**: 除外が有効なら、公開数・除外数・残る候補数を 1 行で出す（1 時間に 1 回まで）。
+
+**有効化前の確認手順**
+
+1. 読み取り専用コマンドで件数を見る（接続先は SSM のポートフォワード越しでよい。書き込みはしない。企業名は出さない）。
+
+   ```
+   cd Backend && go run ./cmd/matching-exclusion-report
+   ```
+
+   出る数字: 公開企業数、除外対象数、プロファイルありのうち外れる数、残る候補数、`source_type` 別内訳、安全弁を満たすか。
+2. 判断基準（目安）: 外れる割合が大きく、残る候補が学生に十分な選択肢にならない場合は、先に公的ソースでの検証（法人番号・gBizINFO 等）を進めてから有効化する。残る候補が下限未満なら、有効にしても適用されない。
+3. 有効化後は、ログの「未検証の除外」行で件数を確認する。
+4. **戻し方**: 環境変数 `MATCHING_EXCLUDE_UNVERIFIED=off` にして再起動する。次回のマッチング計算から従来どおりになる（保存済みの推薦は再計算まで残る）。
 
 #### 推薦へのフィードバック（精度を測る正解ラベル）
 

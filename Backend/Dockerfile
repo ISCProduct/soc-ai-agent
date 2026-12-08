@@ -2,7 +2,7 @@
 # ローカルの compose は target: dev（Go と air がある）。デプロイの docker build は
 # ターゲット未指定なので runtime だけがイメージになる。
 
-FROM golang:1.26-bookworm AS builder
+FROM golang:1.27-bookworm AS builder
 
 WORKDIR /app
 
@@ -32,6 +32,11 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 go build -ldflags="-s -w" -o /bin/promptcheck ./cmd/promptcheck
+
+# VPC内の staging/prod DB へ安全に出典データを投入する one-shot CLI。
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 go build -ldflags="-s -w" -o /bin/import-company-dataset ./cmd/import-company-dataset
 
 # OCR の Python 依存はここで作り、実行イメージへ中身だけコピーする。
 # PyMuPDF 1.20.2 は cp311 の wheel が無く、ソースビルドにコンパイラが要る（#1142）。
@@ -63,7 +68,7 @@ RUN if [ -d /tmp/ocr-scripts/wheels ] && [ "$(ls -A /tmp/ocr-scripts/wheels)" ];
  && rm -rf /tmp/ocr-scripts
 
 # ローカル compose 用。ソースはマウントされ、entrypoint が go run と air を使う。
-FROM golang:1.26-bookworm AS dev
+FROM golang:1.27-bookworm AS dev
 
 WORKDIR /app
 
@@ -141,11 +146,12 @@ RUN groupadd --gid 10001 app \
 COPY --from=builder /bin/server /bin/server
 COPY --from=builder /bin/migrate /bin/migrate
 COPY --from=builder /bin/promptcheck /bin/promptcheck
+COPY --from=builder /bin/import-company-dataset /bin/import-company-dataset
 COPY --chown=app:app config/match_reason_templates.json /app/config/match_reason_templates.json
 COPY --chown=app:app config/l1_catalog_seed.sample.csv /app/config/l1_catalog_seed.sample.csv
 COPY --chown=app:app scripts/ocr_extract.py scripts/annotate_pdf.py /app/scripts/
 
-RUN chmod +x /bin/server /bin/migrate /bin/promptcheck \
+RUN chmod +x /bin/server /bin/migrate /bin/promptcheck /bin/import-company-dataset \
  && mkdir -p /app/storage \
  && chown -R app:app /app/storage /home/app
 

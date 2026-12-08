@@ -1,0 +1,111 @@
+/**
+ * @jest-environment jsdom
+ */
+import { fireEvent, render, screen } from '@testing-library/react'
+import CompanyPortalSettingsPage from '@/app/company-portal/settings/page'
+import { companyAuthService } from '@/lib/company/auth'
+import { companyProfileService } from '@/lib/company/profile'
+
+jest.mock('next/navigation', () => {
+  const router = { replace: jest.fn(), push: jest.fn() }
+  return { useRouter: () => router }
+})
+
+jest.mock('@/lib/company/auth', () => ({
+  companyAuthService: {
+    getStoredUser: () => ({ id: 1 }),
+    fetchMe: jest.fn(),
+    logout: jest.fn(),
+  },
+}))
+
+jest.mock('@/lib/company/profile', () => ({
+  companyNameChangeNotice: () => null,
+  notifyCompanyNameChanged: jest.fn(),
+  companyProfileService: {
+    get: jest.fn(),
+    listMembers: jest.fn().mockResolvedValue([]),
+    update: jest.fn(),
+    invite: jest.fn(),
+    setDisabled: jest.fn(),
+  },
+}))
+
+const auth = companyAuthService as jest.Mocked<typeof companyAuthService>
+const service = companyProfileService as jest.Mocked<typeof companyProfileService>
+
+const profile = (founded: number, employees: number) => ({
+  id: 1,
+  name: 'サンプル株式会社',
+  description: '',
+  industry: '',
+  location: '',
+  website_url: '',
+  logo_url: '',
+  founded_year: founded,
+  employee_count: employees,
+  culture: '',
+  work_style: '',
+  welfare_details: '',
+  main_business: '',
+  data_status: 'published' as const,
+  is_active: true,
+  corporate_number: '',
+})
+
+describe('企業ポータル設定: 設立年と従業員数', () => {
+  beforeEach(() => {
+    auth.fetchMe.mockResolvedValue({ role: 'owner', company_user_id: 1, company_id: 1, email: 'a@example.com', name: '担当' })
+    service.listMembers.mockResolvedValue([])
+    service.get.mockResolvedValue(profile(0, 0))
+    service.update.mockImplementation(async (form) => profile(form.founded_year ?? 0, form.employee_count ?? 0))
+  })
+
+  it('未設定の 0 は空欄で、数値が入っていればその値を出す', async () => {
+    const { unmount } = render(<CompanyPortalSettingsPage />)
+    expect(await screen.findByLabelText('設立年')).toHaveValue(null)
+    expect(screen.getByLabelText('従業員数')).toHaveValue(null)
+    unmount()
+
+    service.get.mockResolvedValue(profile(2015, 120))
+    render(<CompanyPortalSettingsPage />)
+    expect(await screen.findByLabelText('設立年')).toHaveValue(2015)
+    expect(screen.getByLabelText('従業員数')).toHaveValue(120)
+  })
+
+  it('欄を空にして保存すると 0 を送り、空のまま残す', async () => {
+    service.get.mockResolvedValue(profile(2015, 120))
+    render(<CompanyPortalSettingsPage />)
+    const year = await screen.findByLabelText('設立年')
+    fireEvent.change(year, { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    await screen.findByText('企業情報を保存しました')
+    expect(service.update).toHaveBeenCalledWith(expect.objectContaining({ founded_year: 0 }))
+    expect(service.update.mock.calls[0][0].founded_year).not.toBeNull()
+    expect(screen.getByLabelText('設立年')).toHaveValue(null)
+  })
+
+  it('空欄に年を入れて保存すると、その年を送る', async () => {
+    render(<CompanyPortalSettingsPage />)
+    fireEvent.change(await screen.findByLabelText('設立年'), { target: { value: '2015' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    await screen.findByText('企業情報を保存しました')
+    expect(service.update).toHaveBeenCalledWith(expect.objectContaining({ founded_year: 2015 }))
+  })
+
+  it('オーナーでない担当者は欄が無効で、未設定なら空', async () => {
+    auth.fetchMe.mockResolvedValue({ role: 'member', company_user_id: 2, company_id: 1, email: 'b@example.com', name: 'メンバー' })
+    render(<CompanyPortalSettingsPage />)
+    expect(await screen.findByLabelText('設立年')).toBeDisabled()
+    expect(screen.getByLabelText('従業員数')).toBeDisabled()
+    expect(screen.getByLabelText('設立年')).toHaveValue(null)
+  })
+
+  it('設立年が不正なら、その文言を出す', async () => {
+    service.update.mockRejectedValue(new Error('設立年が不正です'))
+    render(<CompanyPortalSettingsPage />)
+    fireEvent.change(await screen.findByLabelText('設立年'), { target: { value: '1799' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    expect(await screen.findByText('設立年が不正です')).toBeInTheDocument()
+  })
+})

@@ -36,8 +36,8 @@ func (m *InterviewServiceMock) FinishSession(userID uint, sessionID uint) (*inte
 	return args.Get(0).(*interview.InterviewSessionResponse), args.Error(1)
 }
 
-func (m *InterviewServiceMock) ListSessions(userID uint, all bool, limit int, offset int) ([]interview.InterviewSessionResponse, int64, error) {
-	args := m.Called(userID, all, limit, offset)
+func (m *InterviewServiceMock) ListSessions(userID uint, limit int, offset int) ([]interview.InterviewSessionResponse, int64, error) {
+	args := m.Called(userID, limit, offset)
 	return args.Get(0).([]interview.InterviewSessionResponse), args.Get(1).(int64), args.Error(2)
 }
 
@@ -72,6 +72,14 @@ func (m *InterviewServiceMock) GetTrend(userID uint, limit int) ([]interview.Int
 	return args.Get(0).([]interview.InterviewTrendPoint), args.Error(1)
 }
 
+func (m *InterviewServiceMock) CompareAxes(userID, baseSessionID, targetSessionID uint) (*interview.AxisComparison, error) {
+	args := m.Called(userID, baseSessionID, targetSessionID)
+	if args.Get(0) == nil {
+		return nil, args.Error(1)
+	}
+	return args.Get(0).(*interview.AxisComparison), args.Error(1)
+}
+
 func (m *InterviewServiceMock) SendReportEmail(userID, sessionID uint) error {
 	return m.Called(userID, sessionID).Error(0)
 }
@@ -99,13 +107,14 @@ func (m *InterviewServiceMock) Turn(
 	userID uint,
 	sessionID uint,
 	audioData []byte,
+	answerText string,
 	companyName, companyReading string,
 	companyReadingResolved bool,
 	position, companyInfo, companyType string,
 	companyID uint,
 	turnCount, remainingSeconds, questionIndex, totalQuestions, questionElapsedSeconds, questionDurationSeconds int,
 ) (*interview.TurnResult, error) {
-	args := m.Called(ctx, userID, sessionID, audioData,
+	args := m.Called(ctx, userID, sessionID, audioData, answerText,
 		companyName, companyReading, companyReadingResolved, position, companyInfo, companyType, companyID,
 		turnCount, remainingSeconds, questionIndex, totalQuestions, questionElapsedSeconds, questionDurationSeconds)
 	if args.Get(0) == nil {

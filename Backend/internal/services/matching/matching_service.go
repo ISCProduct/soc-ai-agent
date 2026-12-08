@@ -5,6 +5,7 @@ import (
 	"Backend/domain/valueobject"
 	"Backend/internal/aimodel"
 	"Backend/internal/config"
+	"Backend/internal/matchrank"
 	"Backend/internal/models"
 	"Backend/internal/openai"
 	"Backend/internal/services/assessment"
@@ -16,7 +17,6 @@ import (
 	"fmt"
 	"log"
 	"math"
-	"os"
 	"regexp"
 	"sort"
 	"strings"
@@ -119,9 +119,14 @@ func (s *MatchingService) CalculateMatching(ctx context.Context, userID uint, se
 	}
 	log.Printf("[CalculateMatching] Loaded %d weight profiles\n", len(profiles))
 
+	// 未検証（AI 推定のみ）の企業は根拠から外す（SOCAIAGENT-829）。軸のばらつきの集計にも入れない。
+	// 除外後の候補が下限未満なら除外しない（安全弁。PlanExclusion）。
+	plan := PlanExclusion(companies, profiles, excludeUnverifiedEnabled())
+	logExclusionPlan(plan)
+	unverified := plan.ExcludedIDs
 	profileList := make([]*models.CompanyWeightProfile, 0, len(profiles))
-	for _, p := range profiles {
-		if p != nil {
+	for id, p := range profiles {
+		if p != nil && !unverified[id] {
 			profileList = append(profileList, p)
 		}
 	}
@@ -138,6 +143,7 @@ func (s *MatchingService) CalculateMatching(ctx context.Context, userID uint, se
 	// 3. 各企業とのマッチングを計算（プロファイルはメモリ上で参照）
 	pending := make([]*models.UserCompanyMatch, 0, len(companies))
 	skippedNoProfile := 0
+	skippedUnverified := 0
 	for i := range companies {
 		company := &companies[i]
 		profile, ok := profiles[company.ID]
@@ -153,6 +159,13 @@ func (s *MatchingService) CalculateMatching(ctx context.Context, userID uint, se
 			// 根拠が無いなら勧めない。件数は CountPublishedWithoutWeightProfile
 			// （GetDiagnostics の companies_without_profile）で集計できる。
 			skippedNoProfile++
+			continue
+		}
+
+		if unverified[company.ID] {
+			// 根拠が AI 推定だけの企業は勧めない（プロファイル無しと同じ扱い。#1380 と同じ理由）。
+			// 企業詳細での表示は変えない。課金状態は判定にも計算にも使わない。
+			skippedUnverified++
 			continue
 		}
 
@@ -196,6 +209,11 @@ func (s *MatchingService) CalculateMatching(ctx context.Context, userID uint, se
 	if skippedNoProfile > 0 {
 		log.Printf("[CalculateMatching] Skipped %d of %d published companies without weight profile\n",
 			skippedNoProfile, len(companies))
+	}
+
+	if skippedUnverified > 0 {
+		log.Printf("[CalculateMatching] Skipped %d of %d published companies with unverified (AI-estimated) profile\n",
+			skippedUnverified, len(companies))
 	}
 
 	// 4. 表示されるのは match_score 降順の上位のみ（FindTopMatchesByUserAndSession）。
@@ -277,15 +295,16 @@ func (s *MatchingService) applyAIReasonsToTopMatches(
 
 // topMatchesByScore は MatchScore 降順の上位 limit 件を返す。
 // pending の並び順は保存順に影響するため変更せず、スライスだけ複製して並べ替える。
-// 同点時の順序を安定させるため SliceStable を使う。
+// 同点は DB の FindTopMatchesByUserAndSession と同じ副キー（matchrank）で決める。
 func topMatchesByScore(pending []*models.UserCompanyMatch, limit int) []*models.UserCompanyMatch {
 	if limit <= 0 || len(pending) == 0 {
 		return nil
 	}
 	sorted := make([]*models.UserCompanyMatch, len(pending))
 	copy(sorted, pending)
-	sort.SliceStable(sorted, func(i, j int) bool {
-		return sorted[i].MatchScore > sorted[j].MatchScore
+	sort.Slice(sorted, func(i, j int) bool {
+		a, b := sorted[i], sorted[j]
+		return matchrank.Less(a.MatchScore, a.UserID, a.CompanyID, a.ID, b.MatchScore, b.UserID, b.CompanyID, b.ID)
 	})
 	if limit > len(sorted) {
 		limit = len(sorted)
@@ -484,12 +503,16 @@ func (s *MatchingService) ToggleFavorite(matchID uint, userID uint) error {
 }
 
 // ListFavoriteCompanies は過去の診断を含め、お気に入り企業を1社1行で返す。
-func (s *MatchingService) ListFavoriteCompanies(ctx context.Context, userID uint, limit int) ([]*models.UserCompanyMatch, error) {
+// offset 社目から limit 件。total はページを切る前の社数。
+// companyIDs は表示できる全社の企業IDで、ページの外のハートを付けるために使う。
+// 取得そのものは全件のまま。件数の上限はページを切るときに掛ける。
+func (s *MatchingService) ListFavoriteCompanies(ctx context.Context, userID uint, offset, limit int) ([]*models.UserCompanyMatch, int, []uint, error) {
 	rows, err := s.matchRepo.FindFavoritedByUser(ctx, userID)
 	if err != nil {
-		return nil, err
+		return nil, 0, nil, err
 	}
-	return DedupedFavorites(rows, limit), nil
+	page, total, companyIDs := PageFavorites(rows, offset, limit)
+	return page, total, companyIDs, nil
 }
 
 // UnfavoriteCompany はそのユーザーの、その企業のお気に入りを診断をまたいで外す。
@@ -616,8 +639,7 @@ func MatchingReasonPrompts(match *models.UserCompanyMatch, userScores []models.U
 }
 
 func matchingReasonUseAI() bool {
-	v := strings.TrimSpace(os.Getenv("MATCHING_REASON_USE_AI"))
-	return strings.EqualFold(v, "true") || v == "1" || strings.EqualFold(v, "yes")
+	return config.MatchingReasonUseAI()
 }
 
 func buildMatchingReasonUserPrompt(match *models.UserCompanyMatch, userScores []models.UserWeightScore) string {

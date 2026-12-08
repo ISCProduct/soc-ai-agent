@@ -79,7 +79,9 @@ module "s3" {
 
   project_name  = var.project_name
   force_destroy = true
-  tags          = local.tags
+  # 面接録画をブラウザから直接 PUT する（SOCAIAGENT-830）。backend の ALLOWED_ORIGINS と同じ範囲
+  cors_allowed_origins = ["https://${local.frontend_domain}"]
+  tags                 = local.tags
 }
 
 module "rds" {
@@ -470,6 +472,7 @@ resource "aws_launch_template" "app" {
     openai_model                  = var.openai_model
     ai_model_premium              = var.ai_model_premium
     ai_model_light                = var.ai_model_light
+    es_improve_model              = var.es_improve_model
     ai_failover_local_stt_url     = var.ai_failover_local_stt_url
     ai_failover_local_llm_url     = var.ai_failover_local_llm_url
     ai_failover_local_llm_model   = var.ai_failover_local_llm_model

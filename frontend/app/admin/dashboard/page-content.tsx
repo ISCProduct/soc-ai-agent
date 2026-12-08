@@ -35,6 +35,7 @@ import { AdminPageHeader } from '@/components/admin/AdminPageHeader'
 import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContainer'
 import { SchoolFilterSelect } from '@/components/admin/SchoolFilterSelect'
 import { ConversionFunnelCard } from '@/components/admin/ConversionFunnelCard'
+import { InterviewHintGapsCard } from '@/components/admin/InterviewHintGapsCard'
 import { canUseFeature, fetchEntitlements, type Entitlements } from '@/lib/entitlements'
 import dynamic from 'next/dynamic'
 import type { InterviewTrendPoint } from '@/lib/interview'
@@ -152,7 +153,7 @@ export default function PageContent() {
         ...(schoolId !== undefined ? { school_id: String(schoolId) } : {}),
       })
       const res = await fetch(`/api/admin/dashboard/users?${params}`, {
-        headers: { 'X-Admin-Email': adminEmail, 'X-Admin-Token': authService.getStoredToken() || '' },
+        headers: { 'X-Admin-Email': adminEmail },
       })
       if (!res.ok) throw new Error('データの取得に失敗しました')
       const data = await res.json()
@@ -176,22 +177,29 @@ export default function PageContent() {
     return () => { cancelled = true; clearTimeout(timer) }
   }, [fetchUsers, query])
 
-  const handleExport = () => {
+  const handleExport = async () => {
     const exportUrl = schoolId !== undefined
       ? `/api/admin/dashboard/export?school_id=${schoolId}`
       : '/api/admin/dashboard/export'
-    const link = document.createElement('a')
-    link.href = exportUrl
-    const headers = new Headers({ 'X-Admin-Email': adminEmail, 'X-Admin-Token': authService.getStoredToken() || '' })
-    fetch(exportUrl, { headers })
-      .then(res => res.blob())
-      .then(blob => {
-        const url = URL.createObjectURL(blob)
-        link.href = url
-        link.download = 'user_scores.csv'
-        link.click()
-        URL.revokeObjectURL(url)
-      })
+    setError('')
+    try {
+      const res = await fetch(exportUrl, { headers: { 'X-Admin-Email': adminEmail } })
+      // 失敗時のエラーJSONを user_scores.csv として保存させない
+      if (!res.ok) {
+        setError(res.status === 413
+          ? '出力対象が多すぎます。学校で絞り込んで出力してください。'
+          : 'CSV の出力に失敗しました。しばらくしてから再試行してください。')
+        return
+      }
+      const url = URL.createObjectURL(await res.blob())
+      const link = document.createElement('a')
+      link.href = url
+      link.download = 'user_scores.csv'
+      link.click()
+      URL.revokeObjectURL(url)
+    } catch {
+      setError('通信エラーが発生しました。しばらくしてから再試行してください。')
+    }
   }
 
   const handleOpenDetail = async (user: UserSummary) => {
@@ -200,7 +208,7 @@ export default function PageContent() {
     setDetailLoading(true)
     try {
       const res = await fetch(`/api/admin/dashboard/users/${user.user_id}/sessions`, {
-        headers: { 'X-Admin-Email': adminEmail, 'X-Admin-Token': authService.getStoredToken() || '' },
+        headers: { 'X-Admin-Email': adminEmail },
       })
       const data = await res.json()
       setDetailSessions(data.sessions ?? [])
@@ -277,6 +285,9 @@ export default function PageContent() {
 
       {/* 診断→面接→ES→応募→内定のファネル（#2039）。学校の選択は一覧と共通 */}
       <ConversionFunnelCard adminEmail={adminEmail} schoolId={schoolId} />
+
+      {/* 面接練習で面接傾向を出せなかった企業（管理者が企業情報を取りに行く） */}
+      <InterviewHintGapsCard adminEmail={adminEmail} />
 
       {/* Table */}
       <Paper elevation={0} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1 }}>
@@ -364,8 +375,8 @@ export default function PageContent() {
       </Paper>
 
       {/* Session detail dialog */}
-      <Dialog open={!!detailUser} onClose={() => setDetailUser(null)} maxWidth="md" fullWidth>
-        <DialogTitle>
+      <Dialog open={!!detailUser} onClose={() => setDetailUser(null)} maxWidth="md" fullWidth aria-labelledby="admin-session-history-title">
+        <DialogTitle id="admin-session-history-title">
           {detailUser?.name || detailUser?.email} — セッション履歴
         </DialogTitle>
         <DialogContent>

@@ -71,6 +71,36 @@ describe('mapCompanyApiToViewModel', () => {
     expect(vm?.employees).toBe('101,800名（連結）')
   })
 
+  it('matchScore が数値のときだけ残し、無い・不正な値は null', () => {
+    expect(mapCompanyApiToViewModel({ id: 1, name: 'A', matchScore: 87 })?.matchScore).toBe(87)
+    expect(mapCompanyApiToViewModel({ id: 1, name: 'A' })?.matchScore).toBeNull()
+    expect(mapCompanyApiToViewModel({ id: 1, name: 'A', matchScore: '87' })?.matchScore).toBeNull()
+    expect(mapCompanyApiToViewModel({ id: 1, name: 'A', matchScore: null })?.matchScore).toBeNull()
+    expect(mapCompanyApiToViewModel({ id: 1, name: 'A', matchScore: Number.NaN })?.matchScore).toBeNull()
+  })
+
+  it('AI取得の従業員数には連結/単体を付けない（過去の決め打ち対策）', () => {
+    const vm = mapCompanyApiToViewModel({
+      id: 1,
+      name: 'テスト',
+      employee_count: 101800,
+      employee_count_basis: 'consolidated',
+      source_type: 'web_search',
+    })
+    expect(vm?.employees).toBe('101,800名')
+  })
+
+  it('公的DB由来の従業員数は連結/単体を保つ', () => {
+    const vm = mapCompanyApiToViewModel({
+      id: 1,
+      name: 'テスト',
+      employee_count: 101800,
+      employee_count_basis: 'consolidated',
+      source_type: 'gbizinfo',
+    })
+    expect(vm?.employees).toBe('101,800名（連結）')
+  })
+
   it('ラップされたレスポンスも扱える', () => {
     const vm = mapCompanyApiToViewModel({
       data: { id: 1, name: 'Wrapped' },

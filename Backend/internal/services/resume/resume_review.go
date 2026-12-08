@@ -2,8 +2,8 @@ package resume
 
 import (
 	"Backend/domain/repository"
+	"Backend/internal/config"
 	"Backend/internal/repositories"
-	"Backend/internal/safego"
 	"Backend/internal/services/piimask"
 	"Backend/internal/services/shared"
 	"Backend/internal/usagectx"
@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"Backend/internal/models"
@@ -123,8 +124,11 @@ const (
 	// requestReviewJSON が枠を倍にして1度だけやり直す。
 	ReviewMaxOutputTokens = 2400
 
-	// ReviewTemperature はレビュー生成の温度。
-	ReviewTemperature = 0.2
+	// ReviewTemperature はレビュー生成（採点を含む）の温度。同一入力での点のゆらぎを下げるため、
+	// 面接レポート（interview.ReportTemperature, SOCAIAGENT-513）と同じ 0.01 にする（SOCAIAGENT-699）。
+	// 0 にしないのは、温度を省略する経路で API 既定の 1.0 になりうるため。
+	// seed は固定しない。この呼び出しは Responses API で、seed のパラメータが無い。
+	ReviewTemperature = 0.01
 
 	// ReviewMaxItems はプロンプトが指定している items の上限。
 	// プロンプト本文と指示遵守率の判定で同じ値を使う。
@@ -219,6 +223,17 @@ type ragReviewRequest struct {
 
 type ragReviewResponse struct {
 	Report string `json:"report"`
+	// Usage は RAG が使った OpenAI の使用量（企業情報の Web Search・要約・レポートの生成。SOCAIAGENT-555）
+	Usage *openai.RAGUsage `json:"usage"`
+}
+
+// reportRAGUsage は RAG の使用量を、職務経歴書レビューの機能名で api_call_logs へ記録する（SOCAIAGENT-555）。
+// RAG は記録先を持たないので、ここでしか残せない。使用量が無い（古い RAG）ときは何もしない。
+func (s *ResumeService) reportRAGUsage(ctx context.Context, usage *openai.RAGUsage, latency time.Duration) {
+	if usage == nil || s.aiClient == nil {
+		return
+	}
+	s.aiClient.ReportRAGUsage(usagectx.WithFeature(ctx, usagectx.FeatureResumeReview), *usage, latency)
 }
 
 // candidateContextForRAG はチャット診断スコアの要約を RAG へ渡す文言にする。
@@ -231,7 +246,7 @@ func (s *ResumeService) candidateContextForRAG(userID uint) string {
 
 // ctx はリクエストIDを RAG へ伝播させるために受け取る(#1188)
 func (s *ResumeService) fetchRAGReport(ctx context.Context, resumeText, companyName, jobTitle string, userID uint) (string, error) {
-	baseURL := strings.TrimSpace(os.Getenv("RAG_REVIEW_URL"))
+	baseURL := config.RAGReviewURL()
 	if baseURL == "" {
 		return "", errors.New("RAG_REVIEW_URL is not set")
 	}
@@ -259,6 +274,7 @@ func (s *ResumeService) fetchRAGReport(ctx context.Context, resumeText, companyN
 	ragclient.SetAuthHeader(req)
 
 	client := &http.Client{Timeout: 45 * time.Second}
+	started := time.Now()
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", err
@@ -277,6 +293,8 @@ func (s *ResumeService) fetchRAGReport(ctx context.Context, resumeText, companyN
 	if err := json.Unmarshal(respBody, &response); err != nil {
 		return "", err
 	}
+	// レポートが空でも RAG は課金済みなので、先に記録する
+	s.reportRAGUsage(ctx, response.Usage, time.Since(started))
 	if strings.TrimSpace(response.Report) == "" {
 		return "", errors.New("rag report is empty")
 	}
@@ -287,7 +305,7 @@ func (s *ResumeService) fetchRAGReport(ctx context.Context, resumeText, companyN
 // fetchRAGReportStream は FastAPI ストリーミングエンドポイントを呼び出し、
 // SSE レスポンスボディ (io.ReadCloser) を返す。呼び出し元がクローズする責務を持つ。
 func (s *ResumeService) fetchRAGReportStream(ctx context.Context, resumeText, companyName, jobTitle string, userID uint) (io.ReadCloser, error) {
-	baseURL := strings.TrimSpace(os.Getenv("RAG_REVIEW_URL"))
+	baseURL := config.RAGReviewURL()
 	if baseURL == "" {
 		return nil, errors.New("RAG_REVIEW_URL is not set")
 	}
@@ -305,24 +323,89 @@ func (s *ResumeService) fetchRAGReportStream(ctx context.Context, resumeText, co
 	}
 
 	url := strings.TrimRight(baseURL, "/") + "/resume/review/stream"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	// http.Client.Timeout は本文の読み取りまで含むので、長い生成を途中で切ってしまう。
+	// そこで全体の上限は ctx で、無通信の上限は本文を読むたびに延ばすタイマーでかける（SOCAIAGENT-656）。
+	streamCtx, cancel := context.WithTimeout(ctx, config.ResumeRAGStreamTimeout())
+	idle := newIdleCanceler(config.ResumeRAGStreamIdleTimeout(), cancel)
+	req, err := http.NewRequestWithContext(streamCtx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
+		idle.stop()
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "text/event-stream")
 	ragclient.SetAuthHeader(req)
 
-	// ストリーミングのためタイムアウトなし
+	// 応答のヘッダーが来るまでの待ちも、無通信として数える
 	resp, err := (&http.Client{}).Do(req)
 	if err != nil {
-		return nil, err
+		idle.stop()
+		return nil, idle.wrap(err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		resp.Body.Close()
+		idle.stop()
 		return nil, fmt.Errorf("rag stream request failed: status %d", resp.StatusCode)
 	}
-	return resp.Body, nil
+	return &idleTimeoutBody{ReadCloser: resp.Body, idle: idle}, nil
+}
+
+// ErrRAGStreamIdle は RAG のストリームが無通信の上限を超えて切断されたこと（SOCAIAGENT-656）。
+var ErrRAGStreamIdle = errors.New("rag stream idle timeout")
+
+// idleCanceler は、無通信が idle を超えたら cancel を呼ぶ。touch で延ばす。
+type idleCanceler struct {
+	idle     time.Duration
+	cancel   context.CancelFunc
+	timer    *time.Timer
+	timedOut atomic.Bool
+}
+
+func newIdleCanceler(idle time.Duration, cancel context.CancelFunc) *idleCanceler {
+	c := &idleCanceler{idle: idle, cancel: cancel}
+	c.timer = time.AfterFunc(idle, func() {
+		c.timedOut.Store(true)
+		cancel()
+	})
+	return c
+}
+
+func (c *idleCanceler) touch() { c.timer.Reset(c.idle) }
+
+// stop はタイマーを止めて ctx を解放する。二度呼んでもよい。
+func (c *idleCanceler) stop() {
+	c.timer.Stop()
+	c.cancel()
+}
+
+// wrap は、無通信で切ったときのエラーを ErrRAGStreamIdle で包む（ログで理由を分けるため）。
+func (c *idleCanceler) wrap(err error) error {
+	if err != nil && c.timedOut.Load() {
+		return fmt.Errorf("%w (%s): %w", ErrRAGStreamIdle, c.idle, err)
+	}
+	return err
+}
+
+// idleTimeoutBody は、読めるたびに無通信のタイマーを延ばす本文。Close で ctx を解放する。
+type idleTimeoutBody struct {
+	io.ReadCloser
+	idle *idleCanceler
+}
+
+func (b *idleTimeoutBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if n > 0 {
+		b.idle.touch()
+	}
+	if err != nil && !errors.Is(err, io.EOF) {
+		err = b.idle.wrap(err)
+	}
+	return n, err
+}
+
+func (b *idleTimeoutBody) Close() error {
+	b.idle.stop()
+	return b.ReadCloser.Close()
 }
 
 // ReviewDocumentStream はドキュメントを前処理した後、SSEでRAGレポートをストリーミングし、
@@ -399,13 +482,16 @@ func (s *ResumeService) persistReview(doc *models.ResumeDocument, review *models
 			return nil
 		}
 		userID, sessionID, orgID := doc.UserID, targetSession, doc.OrganizationID
-		safego.Go(func() {
-			if err := s.matchingRunner.CalculateMatching(s.rematchContext(userID, orgID), userID, sessionID); err != nil {
-				log.Printf("[Resume] rematch after review failed user=%d session=%s: %v\n", userID, sessionID, err)
-			}
-		})
+		s.requestRematch(userID, orgID, sessionID)
 	}
 	return nil
+}
+
+// reviewProgressEvent は、画面の進み具合表示に使う progress イベントを作る。
+// stage は 0=書類を読み取る / 1=内容を確認する / 2=レポートを書く / 3=仕上げをする。
+// percent は処理の節目ごとの目安で、実測の進捗ではない。
+func reviewProgressEvent(stage, percent int, message string) map[string]any {
+	return map[string]any{"type": "progress", "stage": stage, "percent": percent, "message": message}
 }
 
 func (s *ResumeService) ReviewDocumentStream(ctx context.Context, documentID uint, requestingUserID uint, companyName, jobTitle, candidateType string, w http.ResponseWriter) error {
@@ -432,7 +518,7 @@ func (s *ResumeService) ReviewDocumentStream(ctx context.Context, documentID uin
 	}
 	// 未登録企業の取得は最大 provisionTimeout かかる。その間レスポンスが
 	// 無言だとエッジ(60秒)に切られるため、先に1イベント流して時計を進めておく。
-	sendEvent(map[string]any{"type": "progress", "message": "企業情報を確認しています"})
+	sendEvent(reviewProgressEvent(0, 5, "企業情報を確認しています"))
 
 	canonicalName, err := s.ensureRealCompany(ctx, companyName)
 	if err != nil {
@@ -488,6 +574,7 @@ func (s *ResumeService) ReviewDocumentStream(ctx context.Context, documentID uin
 	}
 	_ = s.repo.ReplaceTextBlocks(doc.ID, blocks)
 	findings := formatFindingsFor(blocks)
+	sendEvent(reviewProgressEvent(1, 30, "書類の内容を確認しています"))
 
 	// 外へ送るのは伏字済みの写しだけ。失敗したら送らない
 	masked, err := s.maskBlocksForLLM(doc.UserID, blocks)
@@ -499,6 +586,7 @@ func (s *ResumeService) ReviewDocumentStream(ctx context.Context, documentID uin
 	text := buildResumeText(masked, reviewTextLimit)
 
 	// RAGレポートをストリーミングしつつ全文を収集する
+	sendEvent(reviewProgressEvent(2, 50, "レポートを書いています"))
 	ragReport := s.streamRAGReport(ctx, w, text, companyName, jobTitle, doc.UserID)
 
 	// スコア・指摘事項を生成
@@ -508,6 +596,8 @@ func (s *ResumeService) ReviewDocumentStream(ctx context.Context, documentID uin
 		sendEvent(map[string]any{"type": "error", "message": reviewScoreErrorMessage(err)})
 		return err
 	}
+
+	sendEvent(reviewProgressEvent(3, 85, "仕上げをしています"))
 
 	// レビューを保存する。注釈PDFより先に行う。
 	// ここが欠けていたため、画面には出るのに resume_reviews が0件のままだった(#1332)。
@@ -556,13 +646,26 @@ func (s *ResumeService) streamRAGReport(ctx context.Context, w http.ResponseWrit
 	if strings.TrimSpace(companyName) == "" {
 		return ""
 	}
+	started := time.Now()
 	ragBody, err := s.fetchRAGReportStream(ctx, text, companyName, jobTitle, userID)
 	if err != nil {
 		log.Printf("resume_review_stream: rag stream failed: %v", err)
 		return ""
 	}
 	defer ragBody.Close()
-	report, _ := relaySSEChunks(ragBody, w)
+	report, usage, err := relaySSEReport(ragBody, w)
+	// 使用量は done イベントで届く（利用者へは転送しない。SOCAIAGENT-555）。途中で切れたら done は来ないので nil
+	s.reportRAGUsage(ctx, usage, time.Since(started))
+	if err != nil {
+		// 無通信・全体の上限などで途中で切れた。途中までのレポートは採点の企業情報に使わない
+		// （取得に失敗したときと同じく、企業のブリーフだけで採点する）。理由だけをログに残す（本文は出さない）
+		log.Printf("resume_review_stream: rag stream interrupted: %v (received=%d)", err, len(report))
+		if report != "" {
+			// 画面には届いた分が出ているので、途中で打ち切られたことを書き添える
+			writeRAGInterruptedNotice(w)
+		}
+		return ""
+	}
 	return report
 }
 
@@ -603,9 +706,29 @@ func flushSSE(w http.ResponseWriter) {
 	}
 }
 
+// ragInterruptedNotice は、企業情報のレポートが途中で打ち切られたことを利用者に伝える文。
+const ragInterruptedNotice = "\n\n（企業情報のレポートは途中で打ち切られました。スコアと指摘はこのレポートを使わずに作成しています）"
+
+// writeRAGInterruptedNotice は打ち切りの一文を、レポートの続き（chunk イベント）として送る。
+func writeRAGInterruptedNotice(w http.ResponseWriter) {
+	payload, err := json.Marshal(map[string]string{"type": "chunk", "text": ragInterruptedNotice})
+	if err != nil {
+		return
+	}
+	fmt.Fprintf(w, "data: %s\n\n", payload)
+	flushSSE(w)
+}
+
 // relaySSEChunks はFastAPIからのSSEストリームを読み取り、chunk イベントをそのまま
 // クライアントに転送しつつ、全テキストを返す。
 func relaySSEChunks(body io.Reader, w http.ResponseWriter) (string, error) {
+	report, _, err := relaySSEReport(body, w)
+	return report, err
+}
+
+// relaySSEReport は relaySSEChunks と同じく中継し、done イベントに付いた RAG の使用量も返す（SOCAIAGENT-555）。
+// done は利用者へ転送しないので、使用量が外へ出ることはない。
+func relaySSEReport(body io.Reader, w http.ResponseWriter) (string, *openai.RAGUsage, error) {
 	var accum strings.Builder
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 64*1024), 64*1024)
@@ -618,9 +741,10 @@ func relaySSEChunks(body io.Reader, w http.ResponseWriter) (string, error) {
 		payload := line[6:]
 
 		var event struct {
-			Type    string `json:"type"`
-			Text    string `json:"text"`
-			Message string `json:"message"`
+			Type    string           `json:"type"`
+			Text    string           `json:"text"`
+			Message string           `json:"message"`
+			Usage   *openai.RAGUsage `json:"usage"`
 		}
 		if err := json.Unmarshal([]byte(payload), &event); err != nil {
 			continue
@@ -632,12 +756,12 @@ func relaySSEChunks(body io.Reader, w http.ResponseWriter) (string, error) {
 			fmt.Fprintf(w, "data: %s\n\n", payload)
 			flushSSE(w)
 		case "done":
-			return accum.String(), nil
+			return accum.String(), event.Usage, nil
 		case "error":
-			return accum.String(), fmt.Errorf("rag stream error: %s", event.Message)
+			return accum.String(), nil, fmt.Errorf("rag stream error: %s", event.Message)
 		}
 	}
-	return accum.String(), scanner.Err()
+	return accum.String(), nil, scanner.Err()
 }
 
 func (s *ResumeService) buildResumeReviewWithAI(ctx context.Context, blocks llmBlocks, companyName string, jobTitle string, candidateType string, userID uint) (*models.ResumeReview, []models.ResumeReviewItem, error) {
