@@ -235,8 +235,8 @@ go test ./...                             # 全テスト
 
 ```sh
 docker run -d --rm --name mysql-test -e MYSQL_ROOT_PASSWORD=test -p 33306:3306 mysql:8.0
-# 起動直後は初期化中なので、接続できるまで待つ
-until docker exec mysql-test mysqladmin ping -h 127.0.0.1 -ptest --silent; do sleep 2; done
+# 起動直後は初期化中なので、TCP で接続できるまで待つ（最大2分。コンテナが落ちていても止まる）
+for i in $(seq 60); do docker exec mysql-test mysqladmin ping -h 127.0.0.1 -ptest --silent 2>/dev/null && break; sleep 2; done
 cd Backend
 TEST_MYSQL_DSN='root:test@tcp(127.0.0.1:33306)/?parseTime=true' go test ./internal/repositories/ -run MySQL
 ```
