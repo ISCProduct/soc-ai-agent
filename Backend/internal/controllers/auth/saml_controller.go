@@ -42,13 +42,14 @@ func schoolIDParam(ctx echo.Context, name string) (uint, bool) {
 	return uint(id), err == nil && id > 0
 }
 
-// loginErrorRedirect はログイン画面へ、理由のコードと問い合わせ番号（リクエスト ID）を付けて戻す。
+// loginErrorRedirect はログイン画面（/login）へ、理由のコードと問い合わせ番号（リクエスト ID）を付けて戻す。
+// ログイン画面がコードを読んで理由を出す。
 func loginErrorRedirect(ctx echo.Context, base, code string) error {
 	q := url.Values{"error": {code}}
 	if ref := ctx.Response().Header().Get(middleware.RequestIDHeader); ref != "" {
 		q.Set("ref", ref)
 	}
-	return ctx.Redirect(http.StatusSeeOther, base+"?"+q.Encode())
+	return ctx.Redirect(http.StatusSeeOther, base+"/login?"+q.Encode())
 }
 
 // errorCode は失敗の理由を、ログイン画面で見せる種類に分ける。細かい理由はログにだけ出す。

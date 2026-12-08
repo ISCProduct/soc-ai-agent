@@ -92,6 +92,9 @@ func TestSAMLLoginRedirectsWithReason(t *testing.T) {
 				t.Fatalf("status = %d", rec.Code)
 			}
 			loc, _ := url.Parse(rec.Header().Get("Location"))
+			if loc.Path != "/login" {
+				t.Fatalf("ログイン画面へ戻していない: %s", loc)
+			}
 			if got := loc.Query().Get("error"); got != tc.wantCode {
 				t.Fatalf("error = %q, want %q (Location %s)", got, tc.wantCode, loc)
 			}

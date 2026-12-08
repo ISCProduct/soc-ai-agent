@@ -1027,7 +1027,7 @@ paths:
       description: |
         SAML の AuthnRequest を作り、学校の IdP へリダイレクトする（SOCAIAGENT-858）。
         ログイン要求はサーバー側に10分預け、RelayState には預け先の ID だけを載せる。
-        失敗したときはログイン画面へ `error`（saml_unavailable / saml_no_account / auth_failed）と `ref`（問い合わせ番号）を付けて戻す。
+        失敗したときはログイン画面（/login）へ `error`（saml_unavailable / saml_no_account / auth_failed）と `ref`（問い合わせ番号）を付けて戻す。
       security: []
       parameters:
         - { in: path, name: school_id, required: true, schema: { type: integer } }
