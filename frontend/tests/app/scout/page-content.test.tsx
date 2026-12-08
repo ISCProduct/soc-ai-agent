@@ -72,6 +72,26 @@ describe('学生のスカウト受信箱', () => {
 
     expect(await screen.findByText('次の企業')).toBeInTheDocument()
     expect(list).toHaveBeenLastCalledWith({ limit: 30, offset: 30 })
+    expect(screen.getByText('31–31 / 31件')).toBeInTheDocument()
+  })
+
+  it('初回の取得に失敗しても、届いていないとは言わない', async () => {
+    list.mockRejectedValueOnce(new Error('取得できませんでした'))
+    render(<PageContent />)
+    expect(await screen.findByText('取得できませんでした')).toBeInTheDocument()
+    expect(screen.queryByText('届いているスカウトはまだありません')).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: '公開設定を確認' })).not.toBeInTheDocument()
+  })
+
+  it('次への取得に失敗しても、表示範囲は進まない', async () => {
+    render(<PageContent />)
+    expect(await screen.findByText('デモ株式会社')).toBeInTheDocument()
+    expect(screen.getByText('1–30 / 31件')).toBeInTheDocument()
+    list.mockRejectedValueOnce(new Error('次のページを取得できませんでした'))
+    fireEvent.click(screen.getByRole('button', { name: '次へ' }))
+    expect(await screen.findByText('次のページを取得できませんでした')).toBeInTheDocument()
+    expect(screen.getByText('1–30 / 31件')).toBeInTheDocument()
+    expect(screen.getByText('デモ株式会社')).toBeInTheDocument()
   })
 
   it('内容確認・辞退・ブロックは studentScoutService を通す', async () => {
@@ -119,6 +139,23 @@ describe('学生のスカウト受信箱', () => {
     expect(screen.queryByRole('button', { name: 'このスカウトを承諾' })).not.toBeInTheDocument()
   })
 
+  // スクリーンリーダーが何のダイアログかを読み上げられるよう、タイトルを名前にする（#2101）
+  it('スカウトの本文とブロックの確認のダイアログは、タイトルが名前になる', async () => {
+    render(<PageContent />)
+    expect(await screen.findByText('デモ株式会社')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '内容を確認' }))
+    expect(await screen.findByRole('dialog', { name: 'デモ株式会社からのスカウト' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '閉じる' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    fireEvent.click(screen.getByRole('button', { name: 'この企業をブロック' }))
+    const blockDialog = await screen.findByRole('dialog', { name: 'この企業をブロックしますか' })
+    expect(blockDialog).toHaveAccessibleDescription(
+      'デモ株式会社からの新しいスカウトは届かなくなります。すでに届いている文面は履歴に残ります。',
+    )
+  })
+
   it('スカウトが0件のとき理由と次の操作を表示する（SOCAIAGENT-401）', async () => {
     list.mockResolvedValueOnce({ items: [], total: 0, blocked_company_ids: [] })
 
@@ -129,5 +166,17 @@ describe('学生のスカウト受信箱', () => {
       screen.getByText('企業が送るとここに表示されます。公開設定はプロフィールから変更できます。'),
     ).toBeInTheDocument()
     expect(screen.getByRole('link', { name: '公開設定を確認' })).toHaveAttribute('href', '/profile')
+  })
+
+  // SOCAIAGENT-810: ルートの loading.tsx と同じ表示にし、読み込みの表示が途中で切り替わらないようにする
+  it('一覧を読み込んでいる間は、ルートの読み込み中と同じ見出しと Skeleton を出す', async () => {
+    let resolve!: (v: unknown) => void
+    list.mockImplementation(() => new Promise((r) => (resolve = r)))
+    render(<PageContent />)
+    expect(screen.getByRole('status', { name: 'スカウトを読み込み中...' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: '受け取ったスカウト' })).toBeInTheDocument()
+    resolve({ items: [scout(1, 'デモ株式会社')], total: 1, blocked_company_ids: [] })
+    expect(await screen.findByText('デモ株式会社')).toBeInTheDocument()
+    expect(screen.queryByRole('status', { name: 'スカウトを読み込み中...' })).not.toBeInTheDocument()
   })
 })

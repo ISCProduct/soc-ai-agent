@@ -2,6 +2,7 @@ package repositories
 
 import (
 	"Backend/internal/models"
+	"context"
 	"time"
 
 	"gorm.io/gorm"
@@ -36,7 +37,7 @@ func (r *InterviewSessionRepository) Update(session *models.InterviewSession) er
 
 func (r *InterviewSessionRepository) ListByUser(userID uint, limit int, offset int) ([]models.InterviewSession, error) {
 	var sessions []models.InterviewSession
-	query := r.db.Where("user_id = ?", userID).Order("created_at DESC")
+	query := r.db.Where("user_id = ?", userID).Order("created_at DESC, id DESC") // id で同じ時刻の並びを固定する（SOCAIAGENT-781）
 	if limit > 0 {
 		query = query.Limit(limit).Offset(offset)
 	}
@@ -51,7 +52,8 @@ func (r *InterviewSessionRepository) ListByUser(userID uint, limit int, offset i
 // companyID が非nilの場合は interview_sessions.company_id で絞り込む。
 func (r *InterviewSessionRepository) ListAll(limit int, offset int, schoolID *uint, companyID *uint) ([]models.InterviewSession, error) {
 	var sessions []models.InterviewSession
-	query := applyInterviewSessionFilters(r.db.Order("interview_sessions.created_at DESC"), schoolID, companyID)
+	// 担当校で絞るときは users を JOIN するので、id はテーブル名で修飾する（SOCAIAGENT-781）
+	query := applyInterviewSessionFilters(r.db.Order("interview_sessions.created_at DESC, interview_sessions.id DESC"), schoolID, companyID)
 	if limit > 0 {
 		query = query.Limit(limit).Offset(offset)
 	}
@@ -151,4 +153,25 @@ func (r *InterviewSessionRepository) ListFinishedSessionIDsByUser(userID uint) (
 		ids[i] = s.ID
 	}
 	return ids, nil
+}
+
+// ListFinishedSessionIDsByUsers は複数ユーザーの終了済みセッションIDをユーザーIDごとに一括取得する
+func (r *InterviewSessionRepository) ListFinishedSessionIDsByUsers(ctx context.Context, userIDs []uint) (map[uint][]uint, error) {
+	result := make(map[uint][]uint, len(userIDs))
+	if len(userIDs) == 0 {
+		return result, nil
+	}
+	var rows []struct {
+		ID     uint
+		UserID uint
+	}
+	if err := r.db.WithContext(ctx).Model(&models.InterviewSession{}).Select("id, user_id").
+		Where("user_id IN ? AND status = ? AND deleted_at IS NULL", userIDs, "finished").
+		Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		result[row.UserID] = append(result[row.UserID], row.ID)
+	}
+	return result, nil
 }

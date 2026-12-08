@@ -3,6 +3,7 @@ package repositories
 import (
 	"Backend/domain/repository"
 	"Backend/internal/models"
+	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -20,13 +21,45 @@ func NewUserWithdrawalRepository(db *gorm.DB) *UserWithdrawalRepository {
 }
 
 func (r *UserWithdrawalRepository) Withdraw(userID uint, now time.Time, build repository.WithdrawalRecordBuilder) error {
-	return r.db.Transaction(func(tx *gorm.DB) error {
+	return r.withdraw(context.Background(), userID, now, nil, false, build)
+}
+
+// WithdrawStaleGuest は、一覧を取ってから退会させるまでの間に、本登録したゲストや使われたゲストを消さないよう、
+// 退会のトランザクションの中で掃除の条件を確かめ直す(SOCAIAGENT-689)。条件は ListStaleGuestIDs と同じ。
+// 最終更新も is_guest=1・非管理者・未退会の条件付きにし、本登録や管理者付与と重なったら RowsAffected=0 で巻き戻す（SOCAIAGENT-721）。
+func (r *UserWithdrawalRepository) WithdrawStaleGuest(ctx context.Context, userID uint, cutoff, now time.Time, build repository.WithdrawalRecordBuilder) error {
+	return r.withdraw(ctx, userID, now, func(tx *gorm.DB, user *models.User) error {
+		if !user.IsGuest || user.IsAdmin || !user.CreatedAt.Before(cutoff) {
+			return repository.ErrNotStaleGuest
+		}
+		var recent int64
+		if err := tx.Model(&models.UserRefreshToken{}).
+			Where("user_id = ? AND created_at >= ?", userID, cutoff).
+			Count(&recent).Error; err != nil {
+			return err
+		}
+		if recent > 0 {
+			return repository.ErrNotStaleGuest
+		}
+		return nil
+	}, true, build)
+}
+
+// withdraw は論理退会の本体。check が nil でなければ、退会済みの確認のあとに呼び、エラーなら巻き戻す。
+// requireStillGuest が true のとき、ユーザー更新は is_guest=1・非管理者・未退会の行に限る（SOCAIAGENT-721）。
+func (r *UserWithdrawalRepository) withdraw(ctx context.Context, userID uint, now time.Time, check func(tx *gorm.DB, user *models.User) error, requireStillGuest bool, build repository.WithdrawalRecordBuilder) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var user models.User
 		if err := tx.First(&user, userID).Error; err != nil {
 			return err
 		}
 		if user.IsWithdrawn() {
 			return repository.ErrAlreadyWithdrawn
+		}
+		if check != nil {
+			if err := check(tx, &user); err != nil {
+				return err
+			}
 		}
 		email := user.Email
 
@@ -47,18 +80,11 @@ func (r *UserWithdrawalRepository) Withdraw(userID uint, now time.Time, build re
 			return fmt.Errorf("delete pending registrations: %w", err)
 		}
 
-		// メール再利用を許し、ログイン不能にする
-		user.WithdrawnAt = &now
-		user.Email = fmt.Sprintf("withdrawn+%d@deleted.invalid", userID)
-		user.Password = ""
-		user.OAuthProvider = ""
-		user.OAuthID = ""
-		user.EmailVerificationToken = ""
-		user.PasswordResetToken = ""
-		user.IsAdmin = false
-		// 学習利用の同意は書かない（#2168）。上で読んだ値で書き戻すと、退会の処理中に本人が取り消した同意を
-		// 元に戻してしまう。同意は SetTrainingUse で履歴と一緒にだけ変える。
-		if err := tx.Omit("allow_training_use").Save(&user).Error; err != nil {
+		// 読んだスナップショットの Save ではなく条件付き Updates にする（SOCAIAGENT-721）。
+		// 判定後に本登録が進むと古いゲスト行で上書き退会してしまうため、書き込み時点でも
+		// ゲストかつ未退会であることを要求し、0件なら退会記録ごと巻き戻す。
+		// 学習利用の同意は書かない（#2168）。
+		if err := applyLogicalWithdrawal(tx, userID, now, requireStillGuest); err != nil {
 			return err
 		}
 
@@ -67,6 +93,36 @@ func (r *UserWithdrawalRepository) Withdraw(userID uint, now time.Time, build re
 			Where("user_id = ? AND revoked_at IS NULL", userID).
 			Update("revoked_at", now).Error
 	})
+}
+
+// applyLogicalWithdrawal は論理退会の印とログイン不能化を条件付きで書く。
+// requireStillGuest なら is_guest=1 かつ is_admin=0 も要求する。
+// 読取り後に本登録、または管理者付与が進むと 0 件になり、退会記録ごと巻き戻す（SOCAIAGENT-721）。
+func applyLogicalWithdrawal(tx *gorm.DB, userID uint, now time.Time, requireStillGuest bool) error {
+	q := tx.Model(&models.User{}).Where("id = ? AND withdrawn_at IS NULL", userID)
+	if requireStillGuest {
+		q = q.Where("is_guest = ? AND is_admin = ?", true, false)
+	}
+	res := q.Updates(map[string]any{
+		"withdrawn_at":              now,
+		"email":                     fmt.Sprintf("withdrawn+%d@deleted.invalid", userID),
+		"password":                  "",
+		"oauth_provider":            "",
+		"oauth_id":                  "",
+		"email_verification_token":  "",
+		"password_reset_token_hash": nil,
+		"is_admin":                  false,
+	})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		if requireStillGuest {
+			return repository.ErrNotStaleGuest
+		}
+		return repository.ErrAlreadyWithdrawn
+	}
+	return nil
 }
 
 func (r *UserWithdrawalRepository) HardDeleteUser(userID uint, collectiveAnonymousID string) error {
@@ -95,6 +151,25 @@ func (r *UserWithdrawalRepository) MarkPurged(withdrawnUserID uint, at time.Time
 	return r.db.Model(&models.WithdrawnUser{}).Where("id = ?", withdrawnUserID).Updates(map[string]any{
 		"purged_at": at,
 	}).Error
+}
+
+// ListStaleGuestIDs は掃除対象のゲストの ID を返す(SOCAIAGENT-689)。
+// 「最終利用」は列を足さず、リフレッシュトークンの発行日時で測る(ゲストは使うたびにローテーションで発行される)。
+// トークンが1本も無いゲストは作成日時で測る。
+// ponytail: users.is_guest に索引は無い。日次1回・件数上限つきなので全件走査で足りる。重くなったら索引を足す。
+func (r *UserWithdrawalRepository) ListStaleGuestIDs(ctx context.Context, cutoff time.Time, limit int) ([]uint, error) {
+	// GORM は Limit(-1) を「上限なし」と解釈するので、0 以下はここで弾く。
+	if limit <= 0 {
+		return nil, fmt.Errorf("limit は 1 以上を指定してください: %d", limit)
+	}
+	var ids []uint
+	err := r.db.WithContext(ctx).Model(&models.User{}).
+		Where("is_guest = ? AND is_admin = ? AND withdrawn_at IS NULL AND created_at < ?", true, false, cutoff).
+		Where("NOT EXISTS (SELECT 1 FROM user_refresh_tokens t WHERE t.user_id = users.id AND t.created_at >= ?)", cutoff).
+		Order("id").
+		Limit(limit).
+		Pluck("id", &ids).Error
+	return ids, err
 }
 
 func (r *UserWithdrawalRepository) FindWithdrawalState(userID uint) (*models.User, bool, error) {
@@ -183,6 +258,8 @@ func hardDeleteUserData(tx *gorm.DB, userID uint, collectiveAnonymousID string) 
 		&models.AIGeneratedQuestion{},
 		&models.ConversationContext{},
 		&models.UserWeightScore{},
+		// 成長の記録（SOCAIAGENT-601）。スコアの写しなので退会後に残さない
+		&models.UserGrowthSnapshot{},
 		// 再計算の控え（#1770）。scores_json にスコアを丸ごと持つので、退会後に残さない
 		&models.UserScoreRecalculationSnapshot{},
 		&models.UserAnalysisProgress{},
@@ -191,6 +268,7 @@ func hardDeleteUserData(tx *gorm.DB, userID uint, collectiveAnonymousID string) 
 		// 推薦へのフィードバック（SOCAIAGENT-670）。推薦（user_company_matches）への FK があるので、推薦より先に消す
 		&models.UserMatchFeedback{},
 		&models.UserCompanyMatch{},
+		&models.ApplicationStatusEvent{},
 		&models.UserApplicationStatus{},
 		&models.CompanyReview{},
 		&models.ResumeDocument{},
@@ -214,11 +292,21 @@ func hardDeleteUserData(tx *gorm.DB, userID uint, collectiveAnonymousID string) 
 		&models.Notification{},
 		// 学習利用の同意の履歴（#2168）。users への FK CASCADE でも落ちるが、依存を暗黙にしない。
 		&models.TrainingConsentEvent{},
+		// 企業研究AIチャットの1日の質問回数（SOCAIAGENT-724）。users への FK CASCADE でも落ちるが、依存を暗黙にしない。
+		&models.CompanyResearchChatQuota{},
 	}
 	for _, m := range deletes {
 		if err := tx.Where("user_id = ?", userID).Delete(m).Error; err != nil {
 			return err
 		}
+	}
+	// 相談の発言（#2028）。本文を持ち、案内・ユーザーへの FK が無いので、案内より先に明示的に消す。
+	// 本人が書いた発言と、本人が生徒・送信教員である案内のスレッドの発言を両方消す。
+	if err := tx.Where(
+		"author_user_id = ? OR guidance_id IN (SELECT id FROM teacher_student_guidances WHERE student_user_id = ? OR teacher_user_id = ?)",
+		userID, userID, userID,
+	).Delete(&models.GuidanceMessage{}).Error; err != nil {
+		return err
 	}
 	// 教員案内は生徒・送信教員のどちらとして退会しても本文が残らないよう両側で消す
 	if err := tx.Where("student_user_id = ? OR teacher_user_id = ?", userID, userID).Delete(&models.TeacherStudentGuidance{}).Error; err != nil {

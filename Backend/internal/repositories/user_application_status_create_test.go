@@ -52,9 +52,11 @@ func TestFindByUserID_NoRowsIsEmptyNotNil(t *testing.T) {
 		t.Fatal("FindByUserID: 該当なしで nil が返った")
 	}
 
+	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `user_application_statuses`").
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
 	mock.ExpectQuery("SELECT .* FROM `user_application_statuses`").
 		WillReturnRows(sqlmock.NewRows(cols))
-	got, err = repo.FindAll(0, 0, "", nil)
+	got, _, err = repo.FindAll(0, 0, "", nil, 50, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,9 +1,10 @@
 'use client'
 
-import { useCallback, useEffect, useState, Suspense } from 'react'
+import { useCallback, useEffect, useRef, useState, Suspense } from 'react'
 import dynamic from 'next/dynamic'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { interviewLimits } from '@/lib/interview'
+import { preloadLive2D } from '@/lib/interview/live2d-loader'
 import { authService, User } from '@/lib/auth'
 import ConsentDialog from './components/ConsentDialog'
 import SelectionScreen, { type CompanyHints } from './components/SelectionScreen'
@@ -55,6 +56,8 @@ function InterviewContent() {
   const [positionCategory, setPositionCategory] = useState<'general' | 'sier'>('general')
   const [companyHints, setCompanyHints] = useState<CompanyHints | null>(null)
   const [hintsLoading, setHintsLoading] = useState(false)
+  // companyHints がどの企業名のものか（企業を切り替えた直後に、前の企業の結果で判断しないため）
+  const [hintsCompanyName, setHintsCompanyName] = useState<string | null>(null)
   const [hintsError, setHintsError] = useState<string | null>(null)
   const [hintsRefreshKey, setHintsRefreshKey] = useState(0)
 
@@ -68,6 +71,13 @@ function InterviewContent() {
     status,
     setStatus,
   })
+
+  // 企業を選んでいる間に面接官（Live2D）の資産を読み始める。面接開始時の表示待ちを短くするため
+  useEffect(() => {
+    // 面接官は面接ごとに男女交互なので両方読む
+    preloadLive2D('male')
+    preloadLive2D('female')
+  }, [])
 
   // Auth check
   useEffect(() => {
@@ -167,6 +177,24 @@ function InterviewContent() {
     return () => { cancelled = true; clearTimeout(timer) }
   }, [loading, companySearch, companySourceTab, companiesRefreshKey])
 
+  // 面接傾向が出ないまま面接へ進んだ企業は、管理者が企業情報を取りに行けるよう知らせる。
+  // 企業名の入力中は知らせない（入力途中の名前を載せないため）。ロビー以降に入った時点、または
+  // ロビーで読み込みが終わった時点で、企業ごとに1回だけ送る。マッチング結果や下書きから直接
+  // ロビーへ入った場合も同じ。失敗しても面接は止めない。
+  const reportedHintGapRef = useRef<string | null>(null)
+  useEffect(() => {
+    const name = interviewCompany?.name
+    if (!name || status === 'selection' || hintsLoading || hintsError || companyHints === null || hintsCompanyName !== name) return
+    if (companyHints.style_tags.length > 0 || companyHints.top_questions.length > 0 || companyHints.company_brief) return
+    if (reportedHintGapRef.current === name) return
+    reportedHintGapRef.current = name
+    void fetch('/api/companies/interview-hints/missing', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authService.getUserFetchHeaders() },
+      body: JSON.stringify({ company_name: name, position: selectedPosition.title }),
+    }).catch(() => { /* 知らせられなくても面接は続ける */ })
+  }, [status, interviewCompany?.name, companyHints, hintsCompanyName, hintsLoading, hintsError, selectedPosition.title])
+
   // 企業別面接傾向ヒント取得
   useEffect(() => {
     setCompanyHints(null)
@@ -185,7 +213,20 @@ function InterviewContent() {
         body: JSON.stringify({ company_name: interviewCompany.name, position: selectedPosition.title }),
       })
         .then(async (response) => {
-          if (!response.ok) throw new Error('企業の面接傾向を取得できませんでした')
+          if (!response.ok) {
+            const errorBody: unknown = await response.json().catch(() => null)
+            if (
+              typeof errorBody === 'object'
+              && errorBody !== null
+              && 'code' in errorBody
+              && errorBody.code === 'ai_budget_exceeded'
+              && 'error' in errorBody
+              && typeof errorBody.error === 'string'
+            ) {
+              throw new Error(errorBody.error)
+            }
+            throw new Error('企業の面接傾向を取得できませんでした')
+          }
           const data: unknown = await response.json()
           if (
             typeof data !== 'object'
@@ -200,7 +241,10 @@ function InterviewContent() {
           ) {
             throw new Error('企業の面接傾向を正しく読み取れませんでした')
           }
-          if (!cancelled) setCompanyHints(data as CompanyHints)
+          if (!cancelled) {
+            setCompanyHints(data as CompanyHints)
+            setHintsCompanyName(interviewCompany.name)
+          }
         })
         .catch((error: unknown) => {
           if (!cancelled) {
@@ -356,6 +400,13 @@ function InterviewContent() {
         onToggleMic={media.toggleMic}
         onToggleCamera={media.toggleCamera}
         lobbyVideoRef={media.lobbyVideoRef}
+        lobbyStream={media.lobbyStream}
+        micId={media.micId}
+        cameraId={media.cameraId}
+        speakerId={media.speakerId}
+        onSelectMic={(id) => { void media.selectInputDevice('mic', id) }}
+        onSelectCamera={(id) => { void media.selectInputDevice('camera', id) }}
+        onSelectSpeaker={media.selectSpeaker}
         onBack={handleBackToSelection}
         consentGiven={session.consentGiven}
         onConsentChange={session.setConsentGiven}
@@ -435,7 +486,10 @@ function InterviewContent() {
       isRecording={session.isRecording}
       turnPending={session.turnPending}
       errorMessage={session.errorMessage}
+      turnFailed={session.turnFailed}
       utteranceSaveFailed={session.utteranceSaveFailed}
+      voiceDegradeText={session.voiceDegradeText}
+      textContinueMode={session.textContinueMode}
       sessionVideoCallbackRef={media.sessionVideoCallbackRef}
       transcriptEndRef={session.transcriptEndRef}
       aiAudioRef={session.aiAudioRef}
@@ -445,6 +499,7 @@ function InterviewContent() {
       onToggleHandsFree={() => session.setHandsFreeMode(p => !p)}
       onStartRecording={session.startRecording}
       onStopRecording={session.stopRecording}
+      onSubmitTextAnswer={(text) => { void session.sendTurnText(text) }}
       onJoin={session.handleJoin}
       onStop={session.handleStop}
     />

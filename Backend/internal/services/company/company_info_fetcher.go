@@ -100,8 +100,8 @@ const companyInfoJSONSchema = `{
   "location": "本社所在地（例: 東京都渋谷区）",
   "website_url": "公式サイトURL（https://から始まる）",
   "founded_year": 設立年（整数、不明なら0）,
-  "employee_count": 直近有価証券報告書の連結従業員数（整数。非上場で連結が無いときだけ単体。不明なら0）,
-  "employee_count_basis": "consolidated（連結）または standalone（単体）",
+  "employee_count": 従業員数（整数。検索結果に根拠があるときだけ。不明なら0）,
+  "employee_count_basis": "consolidated（連結）または standalone（単体）。根拠から区別できないときは空文字",
   "main_business": "主要事業内容（50〜100文字程度）",
   "culture": "企業文化・働き方の特徴（50〜100文字程度）",
   "work_style": "勤務スタイル（リモート / ハイブリッド / オフィス のいずれか、不明なら空文字）",
@@ -375,7 +375,7 @@ func (f *CompanyInfoFetcher) Acquire(ctx context.Context, companyName, websiteUR
 
 	if f.gbiz != nil {
 		if result, err := f.acquireFromGBizName(ctx, companyName); err == nil && gbizResultUseful(result) {
-			return f.enrichGapsWithAI(ctx, companyName, websiteURL, result)
+			return f.enrichGapsWithAI(ctx, 0, companyName, websiteURL, result)
 		}
 	}
 
@@ -389,7 +389,7 @@ func (f *CompanyInfoFetcher) acquireForCompany(ctx context.Context, company *mod
 
 	if f.gbiz != nil {
 		if result, err := f.acquireFromGBizCompany(ctx, company); err == nil && gbizResultUseful(result) {
-			return f.enrichGapsWithAI(ctx, company.Name, company.WebsiteURL, result)
+			return f.enrichGapsWithAI(ctx, company.ID, company.Name, company.WebsiteURL, result)
 		}
 	}
 
@@ -482,7 +482,7 @@ func gbizResultUseful(r *CompanyInfoResult) bool {
 }
 
 // enrichGapsWithAI は gBiz で埋まった結果の空欄だけ、安価 AI Search で補完する。
-func (f *CompanyInfoFetcher) enrichGapsWithAI(ctx context.Context, companyName, websiteURL string, base *CompanyInfoResult) (*CompanyInfoResult, error) {
+func (f *CompanyInfoFetcher) enrichGapsWithAI(ctx context.Context, companyID uint, companyName, websiteURL string, base *CompanyInfoResult) (*CompanyInfoResult, error) {
 	if !companyInfoHasGaps(base) {
 		return base, nil
 	}
@@ -491,8 +491,9 @@ func (f *CompanyInfoFetcher) enrichGapsWithAI(ctx context.Context, companyName, 
 	// 公式サイトの本文から穴を埋める経路。既定では無効。
 	//
 	// 相手サイトの利用規約が自動取得を禁じている場合があり、規約は企業ごとに
-	// 異なるため機械的に判断できない。robots.txt も未対応。これらを詰めるまでは
-	// 動かさない。COMPANY_WEBSITE_EXTRACT=1 で明示的に有効化したときだけ走る。
+	// 異なるため機械的に判断できない。法務確認(SOCAIAGENT-327)が済むまでは
+	// 動かさない。COMPANY_WEBSITE_EXTRACT=1 と連絡先 COMPANY_BOT_CONTACT の
+	// 両方があるときだけ走る。robots.txt は collectWebsiteText が確認する。
 	//
 	// #1338 の時点では gBizINFO が 404 で必ず失敗していたため、この経路には
 	// そもそも到達していなかった。#1341 で gBizINFO を直した結果、意図せず
@@ -532,6 +533,7 @@ func (f *CompanyInfoFetcher) enrichGapsWithAI(ctx context.Context, companyName, 
 		base.ModelUsed += "+ai_enrich_failed"
 		return base, nil
 	}
+	logConflicts(companyID, DetectConflicts(base, ai))
 	mergeCompanyInfoGaps(base, ai)
 	if ai.ModelUsed != "" {
 		base.ModelUsed = "gbizinfo+" + ai.ModelUsed
@@ -543,15 +545,19 @@ func (f *CompanyInfoFetcher) enrichGapsWithAI(ctx context.Context, companyName, 
 
 // websiteExtractEnabled は公式サイトからの本文取得を行うかを返す。
 //
-// 既定は無効。利用規約・robots.txt の扱いを詰めるまで自動では動かさない。
+// 既定は無効。利用規約の扱いを詰めるまで自動では動かさない。
+// 連絡先の無いボットで相手サイトを読まないよう、COMPANY_BOT_CONTACT も必須にする。
 func websiteExtractEnabled() bool {
-	return os.Getenv("COMPANY_WEBSITE_EXTRACT") == "1"
+	return os.Getenv("COMPANY_WEBSITE_EXTRACT") == "1" && companyfetch.BotContact() != ""
 }
 
 // companyInfoHasGaps は AI で補う必要のある空欄が残っているかを返す。
+//
+// 社風(Culture)・働き方(WorkStyle)は見ない（SOCAIAGENT-723）。gBizINFO では埋まらないため、
+// これを条件に入れると gBiz で基本情報がそろっても毎回 Web検索が走っていた。
+// 空のままなら「未確認」として扱い、推測で埋めない。
 func companyInfoHasGaps(r *CompanyInfoResult) bool {
-	return r.Description == "" || r.MainBusiness == "" || r.Industry == "" ||
-		r.Culture == "" || r.WorkStyle == "" || r.WebsiteURL == ""
+	return r.Description == "" || r.MainBusiness == "" || r.Industry == "" || r.WebsiteURL == ""
 }
 
 // acquireFromWebsite は公式サイトの本文から情報を組み立てる（web_search を使わない）。
@@ -645,9 +651,10 @@ func mergeCompanyInfoGaps(base, ai *CompanyInfoResult) {
 	if base.FoundedYear == 0 {
 		base.FoundedYear = ai.FoundedYear
 	}
-	if ai.EmployeeCount > 0 {
+	if ai.EmployeeCount > 0 && base.EmployeeCount == 0 { // 公的値がある従業員数は basis が違っても上書きしない(#826/#825)
 		base.EmployeeCount = ai.EmployeeCount
-		base.EmployeeCountBasis = firstNonEmpty(models.NormalizeEmployeeCountBasis(ai.EmployeeCountBasis), models.EmployeeCountBasisConsolidated)
+		// 区別が根拠から分からないときは空のまま（連結と決め打たない。SOCAIAGENT-828）。
+		base.EmployeeCountBasis = models.NormalizeEmployeeCountBasis(ai.EmployeeCountBasis)
 	} else if base.EmployeeCount > 0 && base.EmployeeCountBasis == "" {
 		base.EmployeeCountBasis = models.EmployeeCountBasisStandalone
 	}
@@ -685,7 +692,7 @@ func buildCompanyInfoSearchPrompts(companyName, websiteURL string) (searchPrompt
 		siteHint = fmt.Sprintf("（参考公式URL: %s）", websiteURL)
 	}
 	searchPrompt = fmt.Sprintf(
-		`日本の企業「%s」%sについて、公開情報から確認できる事実だけを調べてください。対象: 企業概要・業種・本社所在地・公式サイトURL・設立年・従業員数・主要事業・企業文化・勤務スタイル・技術スタック・福利厚生。従業員数は直近有価証券報告書の連結を優先し、連結なら連結、単体しか無ければ単体と明記してください。各事実の根拠URLを含めてください。不明な項目は推測せず「不明」と書いてください。非上場企業も含め、公式サイト・採用ページ・登記情報などから確認できる範囲のみ。`,
+		`日本の企業「%s」%sについて、公開情報から確認できる事実だけを調べてください。対象: 企業概要・業種・本社所在地・公式サイトURL・設立年・従業員数・主要事業・企業文化・勤務スタイル・技術スタック・福利厚生。従業員数は根拠のある数字だけを書き、連結か単体かが根拠から分かるときだけ明記してください（分からなければ区別を書かない）。有価証券報告書に基づくとは断定しないでください（有報の数字は EDINET の取り込み経由でのみ扱います）。各事実の根拠URLを含めてください。不明な項目は推測せず「不明」と書いてください。非上場企業も含め、公式サイト・採用ページ・登記情報などから確認できる範囲のみ。`,
 		shared.InlinePromptName(companyName), siteHint,
 	)
 	parseUser = fmt.Sprintf(
@@ -752,9 +759,6 @@ func parseCompanyInfoResult(text string) (*CompanyInfoResult, error) {
 		return nil, fmt.Errorf("failed to parse company info json: %w", err)
 	}
 	result.EmployeeCountBasis = models.NormalizeEmployeeCountBasis(result.EmployeeCountBasis)
-	if result.EmployeeCount > 0 && result.EmployeeCountBasis == "" {
-		result.EmployeeCountBasis = models.EmployeeCountBasisConsolidated
-	}
 	// スキーマで縛れない内容(業種の表記ゆれ、年や人数の妥当性)をここで潰す。
 	// スキーマ非対応モデルへフォールバックした場合もここを通る。
 	sanitizeCompanyInfo(&result)

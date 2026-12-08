@@ -71,9 +71,12 @@ test.describe('管理者ダッシュボードフロー', () => {
   test('管理者ダッシュボードにメニューカードが表示される', async ({ page }) => {
     await page.goto('/admin')
     await page.waitForLoadState('networkidle')
-    await expect(page.getByRole('heading', { name: '企業情報' })).toBeVisible({ timeout: 8000 })
-    await expect(page.getByRole('heading', { name: 'スコアダッシュボード' })).toBeVisible({ timeout: 8000 })
-    await expect(page.getByRole('heading', { name: 'スコア精度検証' })).toBeVisible({ timeout: 8000 })
+    // メニューはサイドバーと重複するため、カードではなく本文側の一覧で出す（SOCAIAGENT-679）
+    const main = page.getByRole('main')
+    await expect(main.getByRole('heading', { name: 'メニュー', exact: true })).toBeVisible({ timeout: 8000 })
+    await expect(main.getByRole('link', { name: /^企業情報/ })).toBeVisible({ timeout: 8000 })
+    await expect(main.getByRole('link', { name: /^スコアダッシュボード/ })).toBeVisible({ timeout: 8000 })
+    await expect(main.getByRole('link', { name: /^スコア精度検証/ })).toBeVisible({ timeout: 8000 })
   })
 
   test('スコアダッシュボードページに遷移できる', async ({ page }) => {
@@ -115,7 +118,6 @@ test.describe('非管理者アクセス制御', () => {
     await page.addInitScript(() => {
       const user = { user_id: 1, email: 'normal@example.com', name: 'Normal', is_guest: false, is_admin: false }
       sessionStorage.setItem('user', JSON.stringify(user))
-      sessionStorage.setItem('token', 'normal-token')
     })
 
     await page.goto('/admin')

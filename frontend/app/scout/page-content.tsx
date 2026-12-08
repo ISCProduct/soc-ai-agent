@@ -5,7 +5,6 @@ import { formatDateTime } from '@/lib/i18n/format'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import {
-  Alert,
   Box,
   Button,
   Chip,
@@ -15,14 +14,15 @@ import {
   DialogTitle,
   IconButton,
   Paper,
-  Skeleton,
   Stack,
   Typography,
 } from '@mui/material'
+import { Alert } from '@/components/common/Alert'
 import { ArrowBack } from '@mui/icons-material'
 import { authService } from '@/lib/auth'
 import { BottomNavSpacer } from '@/components/common/BottomNavSpacer'
 import { EmptyState } from '@/components/common/EmptyState'
+import ScoutLoading from './loading'
 import {
   SCOUT_STATUS_LABEL,
   studentScoutService,
@@ -60,6 +60,7 @@ export default function PageContent() {
       setItems(data.items)
       setTotal(data.total)
       setBlockedIds(data.blocked_company_ids || [])
+      setOffset(nextOffset)
     } catch (e) {
       if (seq !== loadSeq.current) return
       setError(e instanceof Error ? e.message : 'スカウトを取得できませんでした')
@@ -142,12 +143,8 @@ export default function PageContent() {
   }
 
   if (loading) {
-    return (
-      <Box sx={{ maxWidth: 800, mx: 'auto', p: { xs: 2, sm: 3 } }}>
-        <Skeleton variant="text" width={180} height={40} />
-        <Skeleton variant="rectangular" height={120} sx={{ mt: 2 }} />
-      </Box>
-    )
+    // ルートの loading.tsx と同じ形にし、読み込みの表示が途中で切り替わらないようにする（SOCAIAGENT-810）
+    return <ScoutLoading />
   }
 
   return (
@@ -184,7 +181,7 @@ export default function PageContent() {
         </Alert>
       )}
 
-      {items.length === 0 && total === 0 ? (
+      {items.length === 0 && total === 0 && !error ? (
         <Paper variant="outlined">
           <EmptyState
             title="届いているスカウトはまだありません"
@@ -244,11 +241,7 @@ export default function PageContent() {
           <Button
             size="small"
             disabled={offset === 0}
-            onClick={() => {
-              const next = Math.max(offset - PAGE_SIZE, 0)
-              setOffset(next)
-              void load(next)
-            }}
+            onClick={() => void load(Math.max(offset - PAGE_SIZE, 0))}
           >
             前へ
           </Button>
@@ -258,19 +251,15 @@ export default function PageContent() {
           <Button
             size="small"
             disabled={offset + PAGE_SIZE >= total}
-            onClick={() => {
-              const next = offset + PAGE_SIZE
-              setOffset(next)
-              void load(next)
-            }}
+            onClick={() => void load(offset + PAGE_SIZE)}
           >
             次へ
           </Button>
         </Box>
       )}
 
-      <Dialog open={Boolean(opened)} onClose={() => setOpened(null)} fullWidth maxWidth="sm">
-        <DialogTitle>{opened?.company_name}からのスカウト</DialogTitle>
+      <Dialog open={Boolean(opened)} onClose={() => setOpened(null)} fullWidth maxWidth="sm" aria-labelledby="scout-message-title">
+        <DialogTitle id="scout-message-title">{opened?.company_name}からのスカウト</DialogTitle>
         <DialogContent>
           <Typography variant="body1" sx={{ whiteSpace: 'pre-wrap', pt: 1 }}>
             {opened?.message}
@@ -281,10 +270,15 @@ export default function PageContent() {
         </DialogActions>
       </Dialog>
 
-      <Dialog open={Boolean(blockTarget)} onClose={() => setBlockTarget(null)}>
-        <DialogTitle>この企業をブロックしますか</DialogTitle>
+      <Dialog
+        open={Boolean(blockTarget)}
+        onClose={() => setBlockTarget(null)}
+        aria-labelledby="scout-block-title"
+        aria-describedby="scout-block-description"
+      >
+        <DialogTitle id="scout-block-title">この企業をブロックしますか</DialogTitle>
         <DialogContent>
-          <Typography>
+          <Typography id="scout-block-description">
             {blockTarget?.company_name}
             からの新しいスカウトは届かなくなります。すでに届いている文面は履歴に残ります。
           </Typography>

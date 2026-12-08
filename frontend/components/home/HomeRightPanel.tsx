@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import NextLink from 'next/link'
-import { Alert, Box, Button, ButtonBase, Skeleton, Typography } from '@mui/material'
+import { Box, Button, ButtonBase, Skeleton, Typography } from '@mui/material'
+import { Alert } from '@/components/common/Alert'
 import { HOME_COLORS, HOME_LAYOUT } from '@/lib/home-theme'
 import { canDismiss, type StudentGuidance } from '@/lib/teacher-guidance'
 import { type NextAction } from '@/lib/next-actions'
@@ -103,6 +104,14 @@ export function HomeRightPanel({
             <Typography sx={{ fontSize: 16, lineHeight: 1.7, color: HOME_COLORS.noticeInk, overflowWrap: 'anywhere' }}>
               {g.message}
               {g.suggested_industries && g.suggested_industries.length > 0 && `（参考: ${g.suggested_industries.join('、')}）`}
+            </Typography>
+            {/* 案内に返信・相談できる（#2028）。狭い画面の案内（page-content.tsx）と同じリンク */}
+            <Typography
+              component={NextLink}
+              href={`/consultations?thread=${g.id}`}
+              sx={{ alignSelf: 'flex-start', fontSize: 16, fontWeight: 700, color: HOME_COLORS.link, textDecoration: 'underline' }}
+            >
+              先生に返信する
             </Typography>
             <ButtonBase
               // 閉じる処理中は無効にする。連打すると同じ案内へ何度も POST が飛ぶ。

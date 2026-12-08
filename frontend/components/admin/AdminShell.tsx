@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from 'react'
 import Link from 'next/link'
-import { usePathname } from 'next/navigation'
+import { usePathname, useRouter } from 'next/navigation'
 import {
   Alert,
   AppBar,
@@ -19,7 +19,6 @@ import {
 } from '@mui/material'
 import MenuIcon from '@mui/icons-material/Menu'
 import { authService } from '@/lib/auth'
-import { adminTokenNeedsRefresh } from '@/lib/auth/admin-token'
 import { getAdminSchoolAccess } from '@/lib/admin/school-access'
 import { ADMIN_COLORS } from '@/lib/design-tokens'
 import { activeAdminNavItem, visibleAdminNav } from '@/lib/admin/nav'
@@ -39,6 +38,7 @@ const MAIN_ID = 'admin-main'
  */
 export function AdminShell({ children }: { children: ReactNode }) {
   const pathname = usePathname() || ''
+  const router = useRouter()
   const [isPlatform, setIsPlatform] = useState<boolean | null>(null)
   const [drawerOpen, setDrawerOpen] = useState(false)
   // 期限が切れた管理者トークンのまま子画面を描くと、開いた瞬間に 403 になる。
@@ -48,12 +48,6 @@ export function AdminShell({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let alive = true
-    if (!adminTokenNeedsRefresh(authService.getStoredToken())) {
-      setAdminTokenPhase('ready')
-      return () => {
-        alive = false
-      }
-    }
     // 表示中（ready）の遷移では本文を隠さない。隠すとアンマウントされ、遷移先の入力が消える。
     // 背景で取り直し、失敗してもまだ有効なトークンで動いている間は ready のまま残す。
     setAdminTokenPhase((phase) => (phase === 'ready' ? phase : 'pending'))
@@ -145,6 +139,20 @@ export function AdminShell({ children }: { children: ReactNode }) {
           </List>
         </Box>
       ))}
+
+      {/* 教員はログイン後に管理画面へ直行するので、ここに無いとログアウトする方法が無い（SOCAIAGENT-845） */}
+      <Divider sx={{ mt: 1.5 }} />
+      <List dense disablePadding sx={{ mt: 0.5 }}>
+        <ListItemButton
+          // Cookie の削除が終わってから移る。先に移って次のログインが済むと、遅れた削除が新しい Cookie を消す
+          onClick={() => {
+            void authService.logout().then(() => router.push('/login'))
+          }}
+          sx={{ minHeight: 44 }}
+        >
+          <ListItemText primary="ログアウト" />
+        </ListItemButton>
+      </List>
     </Box>
   )
 

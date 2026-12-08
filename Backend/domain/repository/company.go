@@ -2,6 +2,7 @@ package repository
 
 import (
 	"Backend/internal/models"
+	"context"
 	"time"
 )
 
@@ -14,13 +15,14 @@ type CompanyRelationQueryRepository interface {
 	GetAllMarketInfo() ([]models.CompanyMarketInfo, error)
 	GetJobPositionsByCompany(companyID uint) ([]models.CompanyJobPosition, error)
 	GetCompaniesFiltered(limit, offset int, industry, name, tech string) ([]models.Company, int64, error)
+	GetCorrelationCompaniesFiltered(ctx context.Context, limit, offset int, name string) ([]models.Company, int64, error)
 	GetCompanyByID(id uint) (*models.Company, error)
 }
 
 // CompanyRepository は企業情報の永続化インターフェース。
 type CompanyRepository interface {
 	FindAllActive(limit, offset int) ([]models.Company, error)
-	FindAllActiveNames(q string) ([]models.CompanyName, error)
+	FindAllActiveNames(q string, limit int) ([]models.CompanyName, error)
 	// ListActiveFiltered は名前・公開ステータス・業界・情報充足で絞り込んだアクティブ企業一覧と総件数を返す。
 	// industry が "__unset__" のときは業界未設定のみ。readiness は "ready" / "missing" / ""。
 	// orderBy は "industry" のとき業界順、それ以外は id desc。
@@ -69,6 +71,17 @@ type CompanyRelationRepository interface {
 	UpsertMarketInfo(info *models.CompanyMarketInfo) error
 }
 
+// CompanyBusinessTagRepository は企業の事業タグ（SOCAIAGENT-717）の永続化インターフェース。
+type CompanyBusinessTagRepository interface {
+	// ListAll は共通のタグ一覧を名前順で返す。
+	ListAll(ctx context.Context) ([]models.BusinessTag, error)
+	// NamesByCompanyIDs は企業ごとのタグ名を名前順で返す。タグの無い企業はキーを持たない。
+	NamesByCompanyIDs(ctx context.Context, companyIDs []uint) (map[uint][]string, error)
+	// ReplaceForCompany は企業のタグを names で丸ごと置き換える。一覧に無い名前は作る。
+	// names は models.NormalizeBusinessTagNames を通したものを渡す。
+	ReplaceForCompany(ctx context.Context, companyID uint, names []string) error
+}
+
 // CompanyPopularityRepository は企業人気情報の永続化インターフェース。
 type CompanyPopularityRepository interface {
 	Create(record *models.CompanyPopularityRecord) error
@@ -82,4 +95,18 @@ type GBizInfoRepository interface {
 	ReplaceSubsidies(companyID uint, rows []models.GBizSubsidy) error
 	ReplaceFinances(companyID uint, rows []models.GBizFinance) error
 	UpsertWorkplace(workplace *models.GBizWorkplace) error
+}
+
+// CompanyResearchRepository は企業研究AIの材料（文章と数字）を読み書きする（SOCAIAGENT-724）。
+type CompanyResearchRepository interface {
+	// UpsertDocument は (company_id, source_type, source_ref) で1行に保つ。
+	// 本文のハッシュが前と同じなら何も書かず false を返す（呼び出し側は RAG への登録を省ける）。
+	UpsertDocument(ctx context.Context, doc *models.CompanyDocument) (changed bool, err error)
+	ListDocuments(ctx context.Context, companyID uint) ([]models.CompanyDocument, error)
+	// UpsertFacts は (company_id, field, source_type) で1行に保つ。
+	UpsertFacts(ctx context.Context, facts []models.CompanyFact) error
+	ListFacts(ctx context.Context, companyID uint) ([]models.CompanyFact, error)
+	// ListDocumentsToIndex / MarkIndexed は RAG への登録ジョブが使う（SOCAIAGENT-725）。
+	ListDocumentsToIndex(ctx context.Context, limit int) ([]models.CompanyDocument, error)
+	MarkIndexed(ctx context.Context, docs []models.CompanyDocument, at time.Time) error
 }

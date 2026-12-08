@@ -66,14 +66,17 @@ func (m *mockUserRepo2) ListUsersPaged(limit, offset int, query string, schoolID
 	return nil, 0, nil
 }
 func (m *mockUserRepo2) UpdateUser(u *models.User) error { return nil }
-func (m *mockUserRepo2) DeleteUser(id uint) error        { return nil }
+func (m *mockUserRepo2) PromoteGuestUser(context.Context, *models.User) (bool, error) {
+	return true, nil
+}
+func (m *mockUserRepo2) DeleteUser(id uint) error { return nil }
 func (m *mockUserRepo2) RenewEmailVerification(uint, string, time.Time) (bool, error) {
 	return false, nil
 }
 func (m *mockUserRepo2) GetUserByVerificationToken(token string) (*models.User, error) {
 	return nil, nil
 }
-func (m *mockUserRepo2) GetUserByPasswordResetToken(token string) (*models.User, error) {
+func (m *mockUserRepo2) GetUserByPasswordResetTokenHash(_ context.Context, token string) (*models.User, error) {
 	return nil, nil
 }
 func (m *mockUserRepo2) GetUserByOAuth(provider, oauthID string) (*models.User, error) {

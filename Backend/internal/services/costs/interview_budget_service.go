@@ -1,12 +1,10 @@
 package costs
 
 import (
+	"Backend/internal/config"
 	"errors"
 	"fmt"
 	"log"
-	"os"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -46,10 +44,13 @@ type InterviewBudgetService struct {
 	alertThreshold int64
 	enforce        bool
 	notify         func(InterviewBudgetStatus)
+	now            func() time.Time
 
 	mu               sync.Mutex
 	lastAlertMonthID string
 }
+
+var jst = time.FixedZone("JST", 9*60*60)
 
 // defaultInterviewMonthlyLimit は月次の面接回数の既定上限。
 //
@@ -68,18 +69,14 @@ func NewInterviewBudgetService(repo interviewSessionCounter, notify func(Intervi
 	if alert <= 0 || alert > limit {
 		alert = limit
 	}
-	enforce := false
-	if v := strings.TrimSpace(os.Getenv("INTERVIEW_BUDGET_ENFORCE")); v != "" {
-		if b, err := strconv.ParseBool(v); err == nil {
-			enforce = b
-		}
-	}
+	enforce := config.InterviewBudgetEnforce()
 	return &InterviewBudgetService{
 		repo:           repo,
 		limit:          limit,
 		alertThreshold: alert,
 		enforce:        enforce,
 		notify:         notify,
+		now:            time.Now,
 	}
 }
 
@@ -113,8 +110,8 @@ func (s *InterviewBudgetService) AllowStart() error {
 
 // Status は当月の面接回数と残枠を返す。
 func (s *InterviewBudgetService) Status() (InterviewBudgetStatus, error) {
-	now := time.Now().UTC()
-	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	now := s.now().In(jst)
+	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, jst)
 	count, err := s.repo.CountSince(monthStart)
 	if err != nil {
 		return InterviewBudgetStatus{}, err
@@ -155,9 +152,9 @@ func (s *InterviewBudgetService) notifyIfNeeded(status InterviewBudgetStatus) {
 // 既存の企業検索アラートと同じWebhookを使う。通知先を増やすより、
 // 費用の話が1か所に集まる方が気づかれやすい。
 func NotifyInterviewBudgetToDiscord(status InterviewBudgetStatus) {
-	webhook := strings.TrimSpace(os.Getenv("COMPANY_SEARCH_ALERT_DISCORD_WEBHOOK_URL"))
+	webhook := config.CompanySearchAlertDiscordWebhookURL()
 	if webhook == "" {
-		webhook = strings.TrimSpace(os.Getenv("OPENAI_COST_ALERT_DISCORD_WEBHOOK_URL"))
+		webhook = config.OpenAICostAlertDiscordWebhookURL()
 	}
 	if webhook == "" {
 		log.Printf("[InterviewBudget] ALERT month=%s count=%d/%d enforce=%t (webhook未設定)",

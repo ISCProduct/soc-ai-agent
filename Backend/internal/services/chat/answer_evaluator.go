@@ -2,6 +2,7 @@ package chat
 
 import (
 	"Backend/internal/aimodel"
+	"Backend/internal/logsafe"
 	"Backend/internal/models"
 	internalOpenAI "Backend/internal/openai"
 	"Backend/internal/safego"
@@ -55,7 +56,8 @@ func (e *AnswerEvaluator) llmEvaluateWithPromptVersion(ctx context.Context, ques
 	}
 	var eval LLMAnswerEvaluation
 	if err := json.Unmarshal([]byte(raw), &eval); err != nil {
-		log.Printf("[AnswerEvaluator] LLMレスポンスパースエラー: %v raw=%s", err, raw)
+		// 応答の本文は出さない（回答を引用していると、学生の入力がログに残る）。長さだけを出す
+		log.Printf("[AnswerEvaluator] LLMレスポンスパースエラー: %v chars=%d", err, logsafe.Chars(raw))
 		return nil, ""
 	}
 	if eval.Score < 0 {

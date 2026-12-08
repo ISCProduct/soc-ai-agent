@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { authService } from '@/lib/auth'
 import type { WeightScore } from '@/components/feedback/ScoreUpdateBanner'
-import type { CompanyCandidate, ReviewResult } from '../types'
+import type { CompanyCandidate, ReviewProgress, ReviewResult } from '../types'
 import {
   isAnnotatedPdfResponse,
   mapDbCompanyResults,
@@ -18,6 +18,12 @@ function userFacingMessage(message: unknown): string {
   const text = typeof message === 'string' ? message.trim() : ''
   return text !== '' && text.length <= 200 ? text : REVIEW_FAILED_MESSAGE
 }
+
+/**
+ * 履歴書ファイルの上限。本文全体の上限（Backend の BodyLimit 32M・next.config の proxyClientMaxBodySize 32mb）は
+ * multipart の境界やほかの項目も含むので、ファイルは余白を取って 30MB までにする
+ */
+const MAX_RESUME_UPLOAD_BYTES = 30 * 1024 * 1024
 
 /**
  * 履歴書レビューページの state・副作用・イベントハンドラ。
@@ -44,6 +50,7 @@ export function useResumePage() {
   const [uploadError, setUploadError] = useState('')
   const [reviewError, setReviewError] = useState('')
   const [reviewInterrupted, setReviewInterrupted] = useState(false)
+  const [reviewProgress, setReviewProgress] = useState<ReviewProgress | null>(null)
   // 応募先の決め方: 企業を選ぶ / 職種だけで見る
   const [targetMode, setTargetMode] = useState<'company' | 'job'>('company')
   // ファイル選択・URL入力のたびに増やし、読み込みを自動で始める合図にする
@@ -187,6 +194,11 @@ export function useResumePage() {
       setUploadError('ファイルを選択するかURLを入力してください')
       return
     }
+    // 本文全体の上限（32MB）を超えると、届く前に英語の 413 や壊れたフォームの 400 で落ちる。送る前に日本語で止める（SOCAIAGENT-844）
+    if (file && file.size > MAX_RESUME_UPLOAD_BYTES) {
+      setUploadError('ファイルが大きすぎます（上限 30MB）。ページ数を減らすか、画質を下げて保存し直してください')
+      return
+    }
 
     // 別文書の再アップロード時、直前のレビュー結果の残存や
     // 進行中ストリームによる上書きを防ぐため、レビュー関連stateを初期化する
@@ -312,6 +324,7 @@ export function useResumePage() {
     setReview(null)
     setRagReport('')
     setScoresAfter(null)
+    setReviewProgress(null)
     setReviewLoading(true)
 
     if (userId && sessionId) {
@@ -377,6 +390,8 @@ export function useResumePage() {
             annotated_available?: boolean
             format_findings?: ReviewResult['format_findings']
             message?: string
+            stage?: number
+            percent?: number
           }
           try {
             data = JSON.parse(line.slice(6))
@@ -385,7 +400,13 @@ export function useResumePage() {
             continue
           }
 
-          if (data.type === 'chunk') {
+          if (data.type === 'progress') {
+            if (Number.isInteger(data.stage) && Number.isFinite(data.percent)) {
+              const next = { stage: data.stage as number, percent: Math.round(Math.min(100, Math.max(0, data.percent as number))) }
+              // 届く順が前後しても、％と段階は逆戻りさせない
+              setReviewProgress((prev) => (prev && (next.percent < prev.percent || next.stage < prev.stage) ? prev : next))
+            }
+          } else if (data.type === 'chunk') {
             setRagReport((prev) => prev + (data.text ?? ''))
           } else if (data.type === 'complete') {
             sawTerminal = true
@@ -493,6 +514,7 @@ export function useResumePage() {
     reviewLoading,
     reviewError,
     reviewInterrupted,
+    reviewProgress,
     targetMode,
     chooseTargetMode,
     selectFile,

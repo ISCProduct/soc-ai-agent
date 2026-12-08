@@ -6,6 +6,8 @@ import {
   type Freshness,
 } from '@/lib/design-tokens'
 import { COMFORTABLE_PRIMARY } from '@/lib/student-theme'
+import { getContrastRatio } from '@mui/material/styles'
+import { createAdminMuiTheme } from '@/lib/admin/theme'
 
 const NOW = new Date('2026-10-01T00:00:00Z')
 
@@ -77,5 +79,21 @@ describe('ADMIN_COLORS', () => {
   it('本文色を #111 系の黒代わりにしない', () => {
     // AI生成UIの典型を避ける意図をテストで固定する。
     expect(['#111', '#111111', '#0b0b0b', '#000000']).not.toContain(ADMIN_COLORS.ink.toLowerCase())
+  })
+
+  it('文字に使う色は白地で 4.5:1 を満たす（SOCAIAGENT-641 の管理画面分）', () => {
+    const theme = createAdminMuiTheme()
+    const textColors = {
+      ink: ADMIN_COLORS.ink,
+      muted: ADMIN_COLORS.muted,
+      indigo: ADMIN_COLORS.indigo,
+      seal: ADMIN_COLORS.seal,
+      warning: theme.palette.warning.main,
+      warningOnFill: theme.palette.warning.contrastText,
+    }
+    for (const [name, color] of Object.entries(textColors)) {
+      const bg = name === 'warningOnFill' ? theme.palette.warning.main : ADMIN_COLORS.paper
+      expect({ name, ok: getContrastRatio(color, bg) >= 4.5 }).toEqual({ name, ok: true })
+    }
   })
 })
