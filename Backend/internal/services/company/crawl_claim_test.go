@@ -16,6 +16,8 @@ type claimFakeCrawlRepo struct {
 	sources map[uint]*models.CrawlSource
 	runs    []models.CrawlRun
 	created int
+	// createRunGate が非 nil なら、閉じられるまで最初の CreateRun を返さない（実行が長引いている状態を作る）
+	createRunGate chan struct{}
 	// listBarrier が非 nil なら、全実行体が一覧を取り終えるまで ListDueSources を返さない（競合を確実に起こす）
 	listBarrier *sync.WaitGroup
 }
@@ -71,12 +73,34 @@ func (r *claimFakeCrawlRepo) ClaimSource(_ context.Context, id uint, now time.Ti
 	s.NextRunAt = &until
 	return true, nil
 }
-func (r *claimFakeCrawlRepo) CreateRun(run *models.CrawlRun) error {
+
+// ExtendClaim は DB の「next_run_at が自分の確保時刻のままなら延ばす」条件付き UPDATE を模す。
+func (r *claimFakeCrawlRepo) ExtendClaim(_ context.Context, id uint, current, until time.Time) (bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	s, ok := r.sources[id]
+	if !ok || s.NextRunAt == nil || !s.NextRunAt.Equal(current) {
+		return false, nil
+	}
+	s.NextRunAt = &until
+	return true, nil
+}
+func (r *claimFakeCrawlRepo) CreateRun(run *models.CrawlRun) error {
+	r.mu.Lock()
 	r.created++
 	run.ID = uint(r.created)
+	gate := r.createRunGate
+	first := r.created == 1
+	r.mu.Unlock()
+	if gate != nil && first {
+		<-gate
+	}
 	return nil
+}
+func (r *claimFakeCrawlRepo) createdCount() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.created
 }
 func (r *claimFakeCrawlRepo) UpdateRun(run *models.CrawlRun) error {
 	r.mu.Lock()
@@ -165,6 +189,55 @@ func TestRunSource_panicでもrunをfailedにし次回時刻を進める(t *test
 	got, _ := repo.GetSource(1)
 	if got.NextRunAt == nil || time.Until(*got.NextRunAt) > 24*time.Hour || got.LastRunAt == nil {
 		t.Fatalf("next_run_at = %v last_run_at = %v, want 次の定期時刻", got.NextRunAt, got.LastRunAt)
+	}
+}
+
+func TestRunSource_先送り時間を超えて実行中でも再確保されない(t *testing.T) {
+	const lease = 200 * time.Millisecond
+	t.Setenv("CRAWL_CLAIM_LEASE", lease.String())
+	past := time.Now().Add(-time.Minute)
+	repo := newClaimFake(models.CrawlSource{
+		ID: 1, TargetType: "unsupported_for_test", ScheduleType: "daily", ScheduleTime: "02:00",
+		IsActive: true, NextRunAt: &past,
+	})
+	repo.createRunGate = make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		NewCrawlService(repo, nil, nil, nil).RunDueSources()
+	}()
+	// 先送り時間の3倍待つ。延長されていなければ next_run_at <= now になり再確保される。
+	time.Sleep(3 * lease)
+	other := NewCrawlService(repo, nil, nil, nil) // 別タスク
+	other.RunDueSources()
+	if _, err := other.RunSource(1); !errors.Is(err, ErrCrawlSourceBusy) {
+		t.Errorf("手動実行 err = %v, want ErrCrawlSourceBusy", err)
+	}
+	if got := repo.createdCount(); got != 1 {
+		t.Errorf("CreateRun の回数 = %d, want 1（実行中に再確保された）", got)
+	}
+	close(repo.createRunGate)
+	<-done
+	got, _ := repo.GetSource(1)
+	if got.NextRunAt == nil || time.Until(*got.NextRunAt) < time.Minute || got.LastRunAt == nil {
+		t.Fatalf("next_run_at = %v, want 終了後は次の定期時刻", got.NextRunAt)
+	}
+}
+
+func TestRunDueSources_延長されない確保は期限切れで回収される(t *testing.T) {
+	const lease = 2 * time.Hour
+	past := time.Now().Add(-time.Minute)
+	repo := newClaimFake(models.CrawlSource{
+		ID: 1, TargetType: "unsupported_for_test", ScheduleType: "daily", ScheduleTime: "02:00",
+		IsActive: true, NextRunAt: &past,
+	})
+	// 3時間前に確保したプロセスが落ち、延長が止まった状態（next_run_at = 1時間前）。
+	if ok, _ := repo.ClaimSource(context.Background(), 1, time.Now().Add(-3*time.Hour), lease, false); !ok {
+		t.Fatal("前提の確保に失敗")
+	}
+	NewCrawlService(repo, nil, nil, nil).RunDueSources()
+	if got := repo.createdCount(); got != 1 {
+		t.Fatalf("CreateRun の回数 = %d, want 1（落ちた実行の確保を回収できていない）", got)
 	}
 }
 

@@ -64,6 +64,15 @@ func (r *CrawlRepository) ClaimSource(ctx context.Context, id uint, now time.Tim
 	return res.RowsAffected == 1, res.Error
 }
 
+// ExtendClaim は next_run_at が current（確保・前回延長で自分が書いた値）のままのときだけ until へ延ばす。
+// 値が変わっていれば期限切れ後に他の実行体が確保し直したので false を返す。
+func (r *CrawlRepository) ExtendClaim(ctx context.Context, id uint, current, until time.Time) (bool, error) {
+	res := r.db.WithContext(ctx).Model(&models.CrawlSource{}).
+		Where("id = ? AND next_run_at = ?", id, current).
+		Update("next_run_at", until)
+	return res.RowsAffected == 1, res.Error
+}
+
 func (r *CrawlRepository) CreateRun(run *models.CrawlRun) error {
 	return r.db.Create(run).Error
 }

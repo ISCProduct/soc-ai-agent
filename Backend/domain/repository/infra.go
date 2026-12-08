@@ -22,6 +22,9 @@ type CrawlRepository interface {
 	// ClaimSource は実行前にソースを確保する（next_run_at を now+lease へ先送り）。
 	// onlyIfDue=true（定期実行）は next_run_at<=now のときだけ、false（手動実行）は確保中でなければ確保する。
 	ClaimSource(ctx context.Context, id uint, now time.Time, lease time.Duration, onlyIfDue bool) (bool, error)
+	// ExtendClaim は実行中の確保を延ばす。next_run_at が current（自分が書いた値）のままのときだけ until にし、
+	// 他の実行体に取られていれば false。
+	ExtendClaim(ctx context.Context, id uint, current, until time.Time) (bool, error)
 	CreateRun(run *models.CrawlRun) error
 	UpdateRun(run *models.CrawlRun) error
 	ListRuns(sourceID uint, limit int) ([]models.CrawlRun, error)

@@ -46,3 +46,30 @@ func TestCrawlRepository_ClaimSource(t *testing.T) {
 		})
 	}
 }
+
+func TestCrawlRepository_ExtendClaim(t *testing.T) {
+	tests := []struct {
+		name     string
+		affected int64
+		want     bool
+	}{
+		{"自分の確保のまま: 延長できた", 1, true},
+		{"他の実行体が確保し直した: 延長しない", 0, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			db, mock := newTestDB(t)
+			current := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
+			until := current.Add(30 * time.Minute)
+			mock.ExpectBegin()
+			mock.ExpectExec("UPDATE `crawl_sources` SET `next_run_at`=\\?.*WHERE id = \\? AND next_run_at = \\?").
+				WithArgs(until, sqlmock.AnyArg(), uint(7), current).
+				WillReturnResult(sqlmock.NewResult(0, tt.affected))
+			mock.ExpectCommit()
+			got, err := repositories.NewCrawlRepository(db).ExtendClaim(context.Background(), 7, current, until)
+			require.NoError(t, err)
+			require.Equal(t, tt.want, got)
+			require.NoError(t, mock.ExpectationsWereMet())
+		})
+	}
+}

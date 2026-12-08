@@ -11,6 +11,7 @@ import (
 	"log"
 	"os"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -18,7 +19,10 @@ func (s *CrawlService) runSource(source *models.CrawlSource, onlyIfDue bool) (*m
 	if source == nil {
 		return nil, errors.New("source not found")
 	}
-	claimed, err := s.repo.ClaimSource(context.Background(), source.ID, time.Now(), crawlClaimLease(), onlyIfDue)
+	// next_run_at は datetime(3)。延長時に「自分が書いた値のままか」を等号で比べるため、ミリ秒に揃えて書く。
+	now := time.Now().Truncate(time.Millisecond)
+	lease := crawlClaimLease()
+	claimed, err := s.repo.ClaimSource(context.Background(), source.ID, now, lease, onlyIfDue)
 	if err != nil {
 		return nil, err
 	}
@@ -26,6 +30,8 @@ func (s *CrawlService) runSource(source *models.CrawlSource, onlyIfDue bool) (*m
 		log.Printf("[Crawl] claim skipped source=%d (他の実行体が確保中)", source.ID)
 		return nil, ErrCrawlSourceBusy
 	}
+	stopKeep := s.keepClaim(source.ID, now.Add(lease), lease)
+	defer stopKeep()
 	run := &models.CrawlRun{
 		SourceID:  source.ID,
 		Status:    "running",
@@ -51,6 +57,8 @@ func (s *CrawlService) runSource(source *models.CrawlSource, onlyIfDue bool) (*m
 		log.Printf("[Crawl] UpdateRun failed source=%d run=%d: %v", source.ID, run.ID, err)
 	}
 
+	// 延長を止めてから次回時刻を書く（止める前だと延長が書き戻す余地が残る）。
+	stopKeep()
 	source.LastRunAt = &finished
 	source.NextRunAt = computeNextRun(finished, source)
 	if err := s.repo.UpdateSource(source); err != nil {
@@ -65,12 +73,48 @@ var ErrCrawlSourceBusy = errors.New("このソースは実行中です。しば�
 
 const defaultCrawlClaimLease = 2 * time.Hour
 
-// crawlClaimLease は確保時の先送り時間。最長クロールより長くする。CRAWL_CLAIM_LEASE（例: 3h）で変更可。
+// crawlClaimLease は確保の有効期間。実行中は keepClaim が延ばし続けるので、クロールの長さではなく
+// 「落ちたプロセスの確保を何時間で回収するか」を決める値。CRAWL_CLAIM_LEASE（例: 3h）で変更可。
 func crawlClaimLease() time.Duration {
 	if d, err := time.ParseDuration(os.Getenv("CRAWL_CLAIM_LEASE")); err == nil && d > 0 {
 		return d
 	}
 	return defaultCrawlClaimLease
+}
+
+// keepClaim は実行が終わるまで lease/4 ごとに確保を延ばす。延長が止まれば（プロセスが落ちれば）
+// 最後の延長から lease で期限が切れ、定期実行が回収する。返す関数で止め、延長の終了まで待つ（何度呼んでもよい）。
+func (s *CrawlService) keepClaim(id uint, held time.Time, lease time.Duration) func() {
+	done := make(chan struct{})
+	exited := make(chan struct{})
+	go func() {
+		defer close(exited)
+		ticker := time.NewTicker(max(lease/4, time.Millisecond))
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ticker.C:
+				until := time.Now().Truncate(time.Millisecond).Add(lease)
+				ok, err := s.repo.ExtendClaim(context.Background(), id, held, until)
+				if err != nil {
+					// 一時的な DB エラーは次の周期で再試行する（next_run_at が held のままなら延ばせる）。
+					log.Printf("[Crawl] claim extend failed source=%d: %v", id, err)
+					continue
+				}
+				if !ok {
+					log.Printf("[Crawl] claim lost source=%d (期限切れ後に他の実行体が確保した)", id)
+					return
+				}
+				held = until
+			}
+		}
+	}()
+	return sync.OnceFunc(func() {
+		close(done)
+		<-exited
+	})
 }
 
 // executeCrawlRecovered は panic を失敗に変換し、run が running のまま残らないようにする。

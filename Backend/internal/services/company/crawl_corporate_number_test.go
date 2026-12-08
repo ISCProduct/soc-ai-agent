@@ -37,6 +37,9 @@ func (f *fakeCrawlRepo) ListRuns(uint, int) ([]models.CrawlRun, error)          
 func (f *fakeCrawlRepo) ClaimSource(context.Context, uint, time.Time, time.Duration, bool) (bool, error) {
 	return true, nil
 }
+func (f *fakeCrawlRepo) ExtendClaim(context.Context, uint, time.Time, time.Time) (bool, error) {
+	return true, nil
+}
 func (f *fakeCrawlRepo) WithRunLock(_ context.Context, fn func()) (bool, error) {
 	fn()
 	return true, nil
