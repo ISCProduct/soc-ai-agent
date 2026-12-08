@@ -63,5 +63,15 @@ export function LoginContent() {
     router.push(authResponse.is_staff ? '/admin' : '/')
   }
 
-  return <LoginPage onAuthSuccess={handleAuthSuccess} initialTab={wantRegister ? 1 : 0} />
+  // 学校の URL から来たとき（?school=）は、学校のアカウントでのログインを一番上に出す（SOCAIAGENT-858）
+  const schoolParam = Number(searchParams.get('school'))
+  return (
+    <LoginPage
+      onAuthSuccess={handleAuthSuccess}
+      initialTab={wantRegister ? 1 : 0}
+      schoolId={Number.isInteger(schoolParam) && schoolParam > 0 ? schoolParam : undefined}
+      loginErrorCode={searchParams.get('error')}
+      loginErrorRef={searchParams.get('ref')}
+    />
+  )
 }

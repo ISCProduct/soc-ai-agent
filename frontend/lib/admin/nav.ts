@@ -38,6 +38,12 @@ export const ADMIN_NAV: AdminNavGroup[] = [
         cta: '学園管理へ',
       },
       {
+        title: '学校のアカウントでのログイン（SAML）',
+        description: '学校ごとに、学校のアカウントでログインできるようにします。学校の情報システム担当と一緒に設定します。',
+        href: '/admin/school-saml',
+        cta: 'SAML の設定へ',
+      },
+      {
         title: '監査ログ',
         description: '管理者操作の履歴を確認できます。',
         href: '/admin/audit-logs',
