@@ -4,7 +4,6 @@ import (
 	"Backend/domain/repository"
 	"Backend/internal/config"
 	"Backend/internal/repositories"
-	"Backend/internal/safego"
 	"Backend/internal/services/piimask"
 	"Backend/internal/services/shared"
 	"Backend/internal/usagectx"
@@ -483,11 +482,7 @@ func (s *ResumeService) persistReview(doc *models.ResumeDocument, review *models
 			return nil
 		}
 		userID, sessionID, orgID := doc.UserID, targetSession, doc.OrganizationID
-		safego.Go(func() {
-			if err := s.matchingRunner.CalculateMatching(s.rematchContext(userID, orgID), userID, sessionID); err != nil {
-				log.Printf("[Resume] rematch after review failed user=%d session=%s: %v\n", userID, sessionID, err)
-			}
-		})
+		s.requestRematch(userID, orgID, sessionID)
 	}
 	return nil
 }

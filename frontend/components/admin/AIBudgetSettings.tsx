@@ -2,9 +2,22 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import {
+  Alert,
+  Box,
+  Button,
+  Card,
+  CardContent,
+  MenuItem,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableRow,
+  TextField,
+  Typography,
+} from '@mui/material'
 import { ConfirmDialog } from '@/components/common/ConfirmDialog'
+import { AdminTableWrapper } from '@/components/admin/AdminTableWrapper'
 import { authService } from '@/lib/auth'
 
 type BudgetScope = 'user' | 'school'
@@ -28,6 +41,7 @@ type BudgetListResponse = {
 }
 type BudgetActionResponse = { error?: string }
 const PAGE_LIMIT = 50
+const DELETE_RETRY_HINT = '時間をおいて、もう一度解除してください。'
 
 async function readBudgetResponse<T extends BudgetListResponse | BudgetActionResponse>(
   response: Response,
@@ -74,8 +88,12 @@ export function AIBudgetSettings() {
   // 解除の確認ダイアログで確認中の設定。null なら閉じている（SOCAIAGENT-731）
   const [deleteTarget, setDeleteTarget] = useState<BudgetSetting | null>(null)
   // 解除した行は一覧の取り直しで消えるので、フォーカスを結果のメッセージ（role="status"）へ移す
-  const statusRef = useRef<HTMLParagraphElement>(null)
+  const statusRef = useRef<HTMLDivElement>(null)
   const focusStatusAfterDelete = useRef(false)
+  // 解除に失敗したら、エラーのメッセージへフォーカスを移す。メッセージはカードの一番上に出るので、
+  // 表の下のほうで操作していると画面の外になるため（SOCAIAGENT-841）
+  const errorRef = useRef<HTMLDivElement>(null)
+  const focusErrorAfterDelete = useRef(false)
 
   const fetchSettings = useCallback(async (requestedOffset = 0) => {
     const currentRequestID = ++requestID.current
@@ -111,6 +129,20 @@ export function AIBudgetSettings() {
     focusStatusAfterDelete.current = false
     statusRef.current?.focus()
   }, [deleteTarget, loading])
+
+  useEffect(() => {
+    if (!focusErrorAfterDelete.current || deleteTarget !== null) return
+    focusErrorAfterDelete.current = false
+    errorRef.current?.focus()
+  }, [deleteTarget])
+
+  // 「解除」を押してダイアログを開くときは、前回の解除の後に残ったフォーカスの印を消す。
+  // 一覧の読み直しの途中で開いてキャンセルすると、「解除」ボタンではなく前回のメッセージへフォーカスが移っていた（SOCAIAGENT-841）
+  const openDeleteDialog = (setting: BudgetSetting) => {
+    focusStatusAfterDelete.current = false
+    focusErrorAfterDelete.current = false
+    setDeleteTarget(setting)
+  }
 
   const saveSetting = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -167,158 +199,144 @@ export function AIBudgetSettings() {
       })
       await readBudgetResponse<BudgetActionResponse>(response)
     } catch (err: unknown) {
-      // どの対象の解除に失敗したかが分かるよう、対象を先に書く
-      setError(`${scopeLabel(setting)}：${err instanceof Error ? err.message : 'AI利用上限を解除できませんでした'}`)
+      // どの対象の解除に失敗したかが分かるよう、対象を先に書き、次にすることを添える（SOCAIAGENT-841）
+      setError(`${scopeLabel(setting)}：${err instanceof Error ? err.message : 'AI利用上限を解除できませんでした'} ${DELETE_RETRY_HINT}`)
+      focusErrorAfterDelete.current = true
       return
     }
+    // 無い設定の解除も 204（成功）になる。ほかの管理者が先に解除していても、ここへ来て一覧を読み直し、行が消える
     setMessage('AI利用上限を解除しました')
     focusStatusAfterDelete.current = true
     // 一覧の取り直しは待たない（ダイアログは解除の API が終わった時点で閉じる）
     void fetchSettings(settings.length === 1 && offset > 0 ? Math.max(0, offset - PAGE_LIMIT) : offset)
   }
 
+  // 以前は shadcn/ui（Tailwind）で作っていた。他の管理画面と同じ MUI にそろえた（SOCAIAGENT-532）
   return (
-    <Card className="mb-6">
-      <CardHeader>
-        <CardTitle className="text-base">AI利用予算ブレーカー</CardTitle>
-        <p className="text-sm text-muted-foreground">
-          0ドルは上限なしです。日次は毎日0時、月次は毎月1日0時（日本時間）に戻ります。同時に実行された分だけ上限を少し超えることがあります。利用額が日次または月次上限に達すると、新しいAIリクエストを停止します。
-        </p>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        {error && (
-          <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
-            {error}
-          </p>
-        )}
+    <Card variant="outlined" sx={{ mb: 3 }}>
+      <CardContent sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+        <Box>
+          <Typography variant="subtitle1" component="h2" fontWeight={700}>
+            AI利用予算ブレーカー
+          </Typography>
+          <Typography variant="body2" color="text.secondary">
+            0ドルは上限なしです。日次は毎日0時、月次は毎月1日0時（日本時間）に戻ります。同時に実行された分だけ上限を少し超えることがあります。利用額が日次または月次上限に達すると、新しいAIリクエストを停止します。
+          </Typography>
+        </Box>
+        {error && <Alert ref={errorRef} tabIndex={-1} severity="error">{error}</Alert>}
         {message && (
-          <p ref={statusRef} tabIndex={-1} role="status" className="rounded-md border px-3 py-2 text-sm">
+          <Alert ref={statusRef} tabIndex={-1} role="status" severity="success">
             {message}
-          </p>
+          </Alert>
         )}
 
-        <form onSubmit={saveSetting} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-          <label className="grid gap-1 text-sm">
-            対象
-            <select
-              value={scope}
-              onChange={(event) => setScope(event.target.value as BudgetScope)}
-              className="h-10 rounded-md border bg-background px-3"
-            >
-              <option value="user">利用者</option>
-              <option value="school">学校</option>
-            </select>
-          </label>
-          <label className="grid gap-1 text-sm">
-            {scopeName(scope)}ID
-            <input
-              type="number"
-              min="1"
-              step="1"
-              required
-              value={scopeID}
-              onChange={(event) => setScopeID(event.target.value)}
-              className="h-10 rounded-md border bg-background px-3"
-            />
-          </label>
-          <label className="grid gap-1 text-sm">
-            日次上限 (USD)
-            <input
-              type="number"
-              min="0"
-              step="0.000001"
-              max="999999.999999"
-              required
-              value={dailyLimit}
-              onChange={(event) => setDailyLimit(event.target.value)}
-              className="h-10 rounded-md border bg-background px-3"
-            />
-          </label>
-          <label className="grid gap-1 text-sm">
-            月次上限 (USD)
-            <input
-              type="number"
-              min="0"
-              step="0.000001"
-              max="999999.999999"
-              required
-              value={monthlyLimit}
-              onChange={(event) => setMonthlyLimit(event.target.value)}
-              className="h-10 rounded-md border bg-background px-3"
-            />
-          </label>
-          <div className="flex items-end">
-            <Button type="submit" disabled={saving} className="w-full">
-              {saving ? '保存中...' : '上限を保存'}
-            </Button>
-          </div>
-        </form>
+        <Box
+          component="form"
+          onSubmit={saveSetting}
+          sx={{
+            display: 'grid',
+            gap: 1.5,
+            gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', lg: 'repeat(5, 1fr)' },
+            alignItems: 'end',
+          }}
+        >
+          <TextField
+            select
+            label="対象"
+            value={scope}
+            onChange={(event) => setScope(event.target.value as BudgetScope)}
+          >
+            <MenuItem value="user">利用者</MenuItem>
+            <MenuItem value="school">学校</MenuItem>
+          </TextField>
+          <TextField
+            label={`${scopeName(scope)}ID`}
+            type="number"
+            required
+            value={scopeID}
+            onChange={(event) => setScopeID(event.target.value)}
+            inputProps={{ min: 1, step: 1 }}
+          />
+          <TextField
+            label="日次上限 (USD)"
+            type="number"
+            required
+            value={dailyLimit}
+            onChange={(event) => setDailyLimit(event.target.value)}
+            inputProps={{ min: 0, step: 0.000001, max: 999999.999999 }}
+          />
+          <TextField
+            label="月次上限 (USD)"
+            type="number"
+            required
+            value={monthlyLimit}
+            onChange={(event) => setMonthlyLimit(event.target.value)}
+            inputProps={{ min: 0, step: 0.000001, max: 999999.999999 }}
+          />
+          <Button type="submit" variant="contained" disabled={saving} sx={{ height: 56 }}>
+            {saving ? '保存中...' : '上限を保存'}
+          </Button>
+        </Box>
 
-        <div className="overflow-x-auto rounded-md border">
-          <table className="w-full min-w-[540px] text-sm">
-            <thead className="bg-muted/60 text-left">
-              <tr>
-                <th className="px-3 py-2 font-medium">対象</th>
-                <th className="px-3 py-2 font-medium">ID</th>
-                <th className="px-3 py-2 font-medium">日次（利用 / 上限）</th>
-                <th className="px-3 py-2 font-medium">月次（利用 / 上限）</th>
-                <th className="px-3 py-2 font-medium">操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              {settings.map((setting) => (
-                <tr key={`${setting.scope}-${setting.scope_id}`} className="border-t">
-                  <td className="px-3 py-2">{scopeName(setting.scope)}</td>
-                  <td className="px-3 py-2">{setting.scope_id}</td>
-                  <td className="px-3 py-2">{limitLabel(setting.daily_limit_usd, setting.daily_used_usd)}</td>
-                  <td className="px-3 py-2">{limitLabel(setting.monthly_limit_usd, setting.monthly_used_usd)}</td>
-                  <td className="px-3 py-2">
-                    <button
-                      type="button"
-                      onClick={() => setDeleteTarget(setting)}
-                      className="text-destructive underline underline-offset-2"
-                    >
-                      解除
-                    </button>
-                  </td>
-                </tr>
-              ))}
-              {!loading && settings.length === 0 && (
-                <tr>
-                  <td colSpan={5} className="px-3 py-5 text-center text-muted-foreground">
-                    予算上限は設定されていません
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+        <AdminTableWrapper containerProps={{ sx: { border: 1, borderColor: 'divider', borderRadius: 1 } }}>
+          <TableHead>
+            <TableRow>
+              <TableCell>対象</TableCell>
+              <TableCell>ID</TableCell>
+              <TableCell>日次（利用 / 上限）</TableCell>
+              <TableCell>月次（利用 / 上限）</TableCell>
+              <TableCell>操作</TableCell>
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {settings.map((setting) => (
+              <TableRow key={`${setting.scope}-${setting.scope_id}`}>
+                <TableCell>{scopeName(setting.scope)}</TableCell>
+                <TableCell>{setting.scope_id}</TableCell>
+                <TableCell>{limitLabel(setting.daily_limit_usd, setting.daily_used_usd)}</TableCell>
+                <TableCell>{limitLabel(setting.monthly_limit_usd, setting.monthly_used_usd)}</TableCell>
+                <TableCell>
+                  <Button size="small" color="error" onClick={() => openDeleteDialog(setting)}>
+                    解除
+                  </Button>
+                </TableCell>
+              </TableRow>
+            ))}
+            {!loading && settings.length === 0 && (
+              <TableRow>
+                <TableCell colSpan={5} align="center" sx={{ color: 'text.secondary', py: 2.5 }}>
+                  予算上限は設定されていません
+                </TableCell>
+              </TableRow>
+            )}
+          </TableBody>
+        </AdminTableWrapper>
         {total > PAGE_LIMIT && (
-          <div className="flex items-center justify-between gap-3 text-sm">
-            <span aria-live="polite">
+          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1.5 }}>
+            <Typography variant="body2" component="span" aria-live="polite">
               {offset + 1}〜{Math.min(offset + settings.length, total)}件 / {total}件
-            </span>
-            <div className="flex gap-2">
-              <button
-                type="button"
+            </Typography>
+            <Box sx={{ display: 'flex', gap: 1 }}>
+              <Button
+                variant="outlined"
+                size="small"
                 onClick={() => void fetchSettings(Math.max(0, offset - PAGE_LIMIT))}
                 disabled={loading || offset === 0}
-                className="rounded-md border px-3 py-1 disabled:opacity-50"
                 aria-label="前の予算設定ページ"
               >
                 前へ
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
+                variant="outlined"
+                size="small"
                 onClick={() => void fetchSettings(offset + PAGE_LIMIT)}
                 disabled={loading || offset + PAGE_LIMIT >= total}
-                className="rounded-md border px-3 py-1 disabled:opacity-50"
                 aria-label="次の予算設定ページ"
               >
                 次へ
-              </button>
-            </div>
-          </div>
+              </Button>
+            </Box>
+          </Box>
         )}
         {/* 解除は、この確認ダイアログで確定してから実行する。失敗は画面の上の role="alert" で知らせる */}
         <ConfirmDialog
@@ -341,11 +359,17 @@ export function AIBudgetSettings() {
           }}
           onCancel={() => setDeleteTarget(null)}
         />
-        {loading && <p role="status" className="text-sm text-muted-foreground">設定を読み込んでいます...</p>}
+        {loading && (
+          <Typography role="status" variant="body2" color="text.secondary">
+            設定を読み込んでいます...
+          </Typography>
+        )}
         {!loading && error && (
-          <button type="button" onClick={() => void fetchSettings()} className="text-sm underline">
-            設定を再読み込み
-          </button>
+          <Box>
+            <Button size="small" onClick={() => void fetchSettings()}>
+              設定を再読み込み
+            </Button>
+          </Box>
         )}
       </CardContent>
     </Card>

@@ -2,6 +2,7 @@ package interview
 
 import (
 	"Backend/domain/repository"
+	"context"
 	"log"
 
 	"Backend/internal/models"
@@ -19,6 +20,10 @@ import (
 // 既定では上限に達しても止めない（監視のみ）。costs.InterviewBudgetService を参照。
 var ErrInterviewBudgetExceeded = errors.New("interview monthly budget exceeded")
 
+// ErrUserNotFound は面接を作る利用者が見つからないことを表す（SOCAIAGENT-840）。
+// 以前は利用者の取得の DB 障害も同じ "user not found" にしていたので、障害が 400 になっていた。
+var ErrUserNotFound = errors.New("user not found")
+
 // maxClientUtteranceIDLen は client_utterance_id の上限。DBの VARCHAR(64) と揃える。
 const maxClientUtteranceIDLen = 64
 
@@ -32,6 +37,10 @@ const (
 var (
 	ErrUtteranceTooLong  = errors.New("utterance too long")
 	ErrTooManyUtterances = errors.New("too many utterances in session")
+	// 発話の入力エラー。controller が 400 と DB のエラーを見分けるための値（SOCAIAGENT-776）。文言は今までと同じ。
+	ErrInvalidUtteranceRole     = errors.New("invalid role")
+	ErrEmptyUtteranceText       = errors.New("empty text")
+	ErrClientUtteranceIDTooLong = errors.New("client_utterance_id too long")
 )
 
 // interviewBudgetGuard は月次上限の判定面。未設定なら常に許可する。
@@ -53,8 +62,11 @@ func (s *InterviewService) CreateSession(userID uint, language string, interview
 		}
 	}
 	user, err := s.userRepo.GetUserByID(userID)
-	if err != nil || user == nil {
-		return nil, errors.New("user not found")
+	if err != nil {
+		return nil, fmt.Errorf("get user %d: %w", userID, err)
+	}
+	if user == nil {
+		return nil, ErrUserNotFound
 	}
 	// 対応言語のホワイトリスト。以前は空文字しか弾いておらず、未知の値が
 	// 採点プロンプトへ生で入った（normalizeLanguage のコメント参照、#1600）。
@@ -87,12 +99,17 @@ func (s *InterviewService) StartSession(userID uint, sessionID uint) (*Interview
 	if session.Status == "finished" {
 		return nil, shared.ErrSessionFinished
 	}
+	// 同時数の上限は開始時に見る。Realtime / Turn のどちらの面接もここを通る。
+	if err := s.capacityGate.Acquire(context.Background(), sessionID, session.OrganizationID); err != nil {
+		return nil, err
+	}
 	if session.StartedAt == nil {
 		now := time.Now()
 		session.StartedAt = &now
 	}
 	session.Status = "in_progress"
 	if err := s.sessionRepo.Update(session); err != nil {
+		s.capacityGate.Release(context.Background(), sessionID, session.OrganizationID)
 		return nil, err
 	}
 	return toSessionResponse(session), nil
@@ -115,6 +132,7 @@ func (s *InterviewService) FinishSession(userID uint, sessionID uint) (*Intervie
 		session.EndedAt = &now
 	}
 	session.Status = "finished"
+	s.capacityGate.Release(context.Background(), sessionID, session.OrganizationID)
 	if s.realtimeUsageService != nil {
 		if durationSec, cost, err := s.realtimeUsageService.CloseSession(sessionID, *session.EndedAt, nil); err == nil && durationSec >= 0 {
 			session.EstimatedCostUSD = cost
@@ -173,11 +191,11 @@ func (s *InterviewService) SaveUtterance(userID uint, sessionID uint, role strin
 		return nil
 	}
 	if role != "user" {
-		return errors.New("invalid role")
+		return ErrInvalidUtteranceRole
 	}
 	text = strings.TrimSpace(text)
 	if text == "" {
-		return errors.New("empty text")
+		return ErrEmptyUtteranceText
 	}
 	// 発話はスコアとレポートの入力で、面接官の履歴にもなる（#1636）。
 	// 長さと件数に上限が無いと、1リクエストで文脈を埋め尽くせる。
@@ -201,7 +219,7 @@ func (s *InterviewService) SaveUtterance(userID uint, sessionID uint, role strin
 	}
 	if id := strings.TrimSpace(clientUtteranceID); id != "" {
 		if len(id) > maxClientUtteranceIDLen {
-			return errors.New("client_utterance_id too long")
+			return ErrClientUtteranceIDTooLong
 		}
 		utter.ClientUtteranceID = &id
 	}

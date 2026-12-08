@@ -15,13 +15,14 @@ type CompanyRelationQueryRepository interface {
 	GetAllMarketInfo() ([]models.CompanyMarketInfo, error)
 	GetJobPositionsByCompany(companyID uint) ([]models.CompanyJobPosition, error)
 	GetCompaniesFiltered(limit, offset int, industry, name, tech string) ([]models.Company, int64, error)
+	GetCorrelationCompaniesFiltered(ctx context.Context, limit, offset int, name string) ([]models.Company, int64, error)
 	GetCompanyByID(id uint) (*models.Company, error)
 }
 
 // CompanyRepository は企業情報の永続化インターフェース。
 type CompanyRepository interface {
 	FindAllActive(limit, offset int) ([]models.Company, error)
-	FindAllActiveNames(q string) ([]models.CompanyName, error)
+	FindAllActiveNames(q string, limit int) ([]models.CompanyName, error)
 	// ListActiveFiltered は名前・公開ステータス・業界・情報充足で絞り込んだアクティブ企業一覧と総件数を返す。
 	// industry が "__unset__" のときは業界未設定のみ。readiness は "ready" / "missing" / ""。
 	// orderBy は "industry" のとき業界順、それ以外は id desc。

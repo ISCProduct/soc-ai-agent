@@ -64,7 +64,7 @@ jobs:
           fi
 
       - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
@@ -147,6 +147,7 @@ jobs:
               --build-arg NEXT_PUBLIC_BACKEND_URL=https://${{ vars.STAGING_API_DOMAIN || 'api-stg.shukatsu-ai.jp' }} \
               --build-arg NEXT_PUBLIC_SENTRY_DSN=${{ secrets.SENTRY_DSN_FRONTEND_STAGING }} \
               --build-arg NEXT_PUBLIC_APP_ENV=staging \
+              --build-arg NEXT_PUBLIC_VIDEO_UPLOAD_ORIGIN=${{ vars.STAGING_VIDEO_UPLOAD_ORIGIN }} \
               --build-arg NEXT_PUBLIC_SENTRY_RELEASE=${{ github.sha }} \
               --build-arg NEXT_PUBLIC_LIVE2D_ENABLED=true \
               --cache-from type=registry,ref=$ECR_REGISTRY/soc-frontend:buildcache-staging \

@@ -274,4 +274,43 @@ describe('InterviewSummary', () => {
     rerender(<InterviewSummary report={report} theme="light" />)
     expect(container.querySelector('[data-surface="night"]')).toBeNull()
   })
+
+  function suggestionReport(): InterviewReport {
+    return {
+      session_id: 1,
+      summary_text: '落ち着いて回答できていました。',
+      scores_json: '{}',
+      evidence_json: '',
+      strengths_json: '[]',
+      improvements_json: '[]',
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:00Z',
+    }
+  }
+
+  it('コピーに失敗したら警告を出し、コピー済みにはしない', async () => {
+    jest.spyOn(interviewApi, 'getPhraseSuggestions').mockResolvedValue([
+      { original: 'えーと', suggestions: ['結論から言うと'] },
+    ])
+    const writeText = jest.fn().mockRejectedValue(new Error('denied'))
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    render(<InterviewSummary report={suggestionReport()} userId={1} />)
+    fireEvent.click(await screen.findByRole('button', { name: '要約をコピー' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('コピーできませんでした。文章を選択して、手でコピーしてください。')
+    expect(screen.queryByText('コピーしました')).not.toBeInTheDocument()
+  })
+
+  it('コピーできたらコピーしましたと知らせる', async () => {
+    jest.spyOn(interviewApi, 'getPhraseSuggestions').mockResolvedValue([
+      { original: 'えーと', suggestions: ['結論から言うと'] },
+    ])
+    const writeText = jest.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    render(<InterviewSummary report={suggestionReport()} userId={1} />)
+    const button = await screen.findByRole('button', { name: '要約をコピー' })
+    fireEvent.click(button)
+    await act(async () => {})
+    fireEvent.mouseOver(button)
+    expect(await screen.findByText('コピーしました')).toBeInTheDocument()
+  })
 })

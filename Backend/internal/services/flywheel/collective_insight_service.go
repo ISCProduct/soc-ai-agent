@@ -86,8 +86,11 @@ func (s *CollectiveInsightService) GetCollectiveRecommendations(
 ) ([]CollectiveRecommendItem, error) {
 	// 自分のスコアを取得
 	myScores, err := s.weightScoreRepo.FindByUserAndSession(userID, sessionID)
-	if err != nil || len(myScores) == 0 {
-		return nil, nil
+	if err != nil {
+		return nil, err // DB のエラーを「スコアなし」として隠さない（SOCAIAGENT-780）
+	}
+	if len(myScores) == 0 {
+		return []CollectiveRecommendItem{}, nil // 診断前でスコアがない。エラーではない
 	}
 
 	// スコアマップに変換
@@ -104,7 +107,7 @@ func (s *CollectiveInsightService) GetCollectiveRecommendations(
 
 	similarHashes := findSimilarUsers(myScoreMap, anonymizeUserID(userID), logs, 0.85, 20)
 	if len(similarHashes) == 0 {
-		return nil, nil
+		return []CollectiveRecommendItem{}, nil // 似た人がいない。nil だと JSON で null になる
 	}
 
 	rows, err := s.repo.GetPassedCompaniesBySimilarUsers(similarHashes, excludeCompanyIDs)

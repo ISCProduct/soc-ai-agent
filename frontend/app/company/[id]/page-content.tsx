@@ -223,15 +223,17 @@ export default function PageContent() {
                   <ProvenanceBadge provenance={company.provenance.basic} target="基本情報" />
                 </Stack>
               </Box>
-              <Box sx={{ textAlign: { xs: 'left', sm: 'right' } }}>
-                <Stack direction="row" spacing={0.75} alignItems="center" justifyContent={{ sm: 'flex-end' }}>
-                  <StarIcon sx={{ color: '#f59e0b' }} />
-                  <Typography variant="h5" fontWeight={700} color="primary.main">
-                    {company.matchScore}%
-                  </Typography>
-                </Stack>
-                <Typography variant="body2" color="text.secondary">マッチ度</Typography>
-              </Box>
+              {company.matchScore !== null && (
+                <Box sx={{ textAlign: { xs: 'left', sm: 'right' } }}>
+                  <Stack direction="row" spacing={0.75} alignItems="center" justifyContent={{ sm: 'flex-end' }}>
+                    <StarIcon sx={{ color: '#f59e0b' }} />
+                    <Typography variant="h5" fontWeight={700} color="primary.main">
+                      {company.matchScore}%
+                    </Typography>
+                  </Stack>
+                  <Typography variant="body2" color="text.secondary">マッチ度</Typography>
+                </Box>
+              )}
             </Stack>
 
             <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} sx={{ mb: 2.5 }}>
@@ -273,7 +275,12 @@ export default function PageContent() {
               <Button
                 variant="contained"
                 startIcon={<WorkIcon />}
-                onClick={() => router.push(`/interview?company_id=${company.id}`)}
+                onClick={() => {
+                  // 面接ページは company_name が無いと企業を事前選択しない
+                  const query = new URLSearchParams({ company_id: String(company.id), company_name: company.name })
+                  if (company.industry) query.set('industry', company.industry)
+                  router.push(`/interview?${query.toString()}`)
+                }}
               >
                 この企業で面接練習
               </Button>

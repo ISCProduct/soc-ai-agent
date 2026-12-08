@@ -5,9 +5,11 @@ import { useEffect } from 'react'
 import { fireEvent, render, screen } from '@testing-library/react'
 import PageContent from '@/app/company/[id]/page-content'
 
+const mockPush = jest.fn()
+
 jest.mock('next/navigation', () => ({
   useParams: () => ({ id: '1' }),
-  useRouter: () => ({ back: jest.fn(), push: jest.fn() }),
+  useRouter: () => ({ back: jest.fn(), push: mockPush }),
 }))
 
 let mockDiagramMounts = 0
@@ -26,6 +28,7 @@ jest.mock('next/dynamic', () => () => {
 const originalFetch = global.fetch
 
 beforeEach(() => {
+  mockPush.mockClear()
   mockDiagramMounts = 0
   global.fetch = jest.fn().mockImplementation(async (input: RequestInfo | URL) => {
     if (String(input) === '/api/companies/1') {
@@ -38,6 +41,28 @@ beforeEach(() => {
 
 afterEach(() => {
   global.fetch = originalFetch
+})
+
+describe('企業ページのマッチ度', () => {
+  it('matchScore が無いとき、0% とマッチ度を出さない', async () => {
+    render(<PageContent />)
+    await screen.findByText('サンプル株式会社')
+    expect(screen.queryByText('マッチ度')).not.toBeInTheDocument()
+    expect(screen.queryByText('0%')).not.toBeInTheDocument()
+  })
+
+  it('matchScore が数値のとき、パーセントとマッチ度を出す', async () => {
+    global.fetch = jest.fn().mockImplementation(async (input: RequestInfo | URL) => {
+      if (String(input) === '/api/companies/1') {
+        return { ok: true, status: 200, json: async () => ({ id: 1, name: 'サンプル株式会社', matchScore: 87 }) }
+      }
+      return { ok: false, status: 404, json: async () => ({}) }
+    }) as unknown as typeof fetch
+    render(<PageContent />)
+    await screen.findByText('サンプル株式会社')
+    expect(screen.getByText('87%')).toBeInTheDocument()
+    expect(screen.getByText('マッチ度')).toBeInTheDocument()
+  })
 })
 
 describe('企業ページ（/company/[id]）の関連図タブと中身の対応', () => {
@@ -103,5 +128,26 @@ describe('企業ページ（/company/[id]）の法人番号未解決の表示（
     await screen.findByText('特定済み株式会社')
     expect(screen.queryByTestId('basic-only-notice')).not.toBeInTheDocument()
     expect(screen.getByText('紹介文')).toBeInTheDocument()
+  })
+})
+
+describe('企業ページの「この企業で面接練習」', () => {
+  it('企業名・業種も付けて遷移し、面接ページが企業を事前選択できる', async () => {
+    global.fetch = jest.fn().mockImplementation(async (input: RequestInfo | URL) => {
+      if (String(input) === '/api/companies/1') {
+        return { ok: true, status: 200, json: async () => ({ id: 1, name: 'A&B 株式会社', industry: 'IT・通信' }) }
+      }
+      return { ok: false, status: 404, json: async () => ({}) }
+    }) as unknown as typeof fetch
+    render(<PageContent />)
+    await screen.findByText('A&B 株式会社')
+
+    fireEvent.click(screen.getByRole('button', { name: 'この企業で面接練習' }))
+
+    const url = new URL(mockPush.mock.calls[0][0] as string, 'http://localhost')
+    expect(url.pathname).toBe('/interview')
+    expect(url.searchParams.get('company_id')).toBe('1')
+    expect(url.searchParams.get('company_name')).toBe('A&B 株式会社')
+    expect(url.searchParams.get('industry')).toBe('IT・通信')
   })
 })

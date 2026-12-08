@@ -149,7 +149,11 @@ func (c *AdminUserController) Update(ctx echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, "invalid payload")
 	}
 	user, err := c.repo.GetUserByID(uint(id))
-	if err != nil || user == nil {
+	if err != nil {
+		// 見つからないときは (nil, nil) が返るので、err は DB 障害。404 にせず 500 にする（SOCAIAGENT-776）
+		return httpapi.InternalError(err)
+	}
+	if user == nil {
 		return echo.NewHTTPError(http.StatusNotFound, "user not found")
 	}
 	if err := c.ensureSchoolAccess(ctx, user); err != nil {
@@ -215,7 +219,11 @@ func (c *AdminUserController) Delete(ctx echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, "invalid user id")
 	}
 	user, err := c.repo.GetUserByID(uint(id))
-	if err != nil || user == nil {
+	if err != nil {
+		// 見つからないときは (nil, nil) が返るので、err は DB 障害。404 にせず 500 にする（SOCAIAGENT-776）
+		return httpapi.InternalError(err)
+	}
+	if user == nil {
 		return echo.NewHTTPError(http.StatusNotFound, "user not found")
 	}
 	if err := c.ensureSchoolAccess(ctx, user); err != nil {

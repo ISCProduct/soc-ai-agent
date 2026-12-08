@@ -115,9 +115,14 @@ func (s *MatchingService) CalculateMatching(ctx context.Context, userID uint, se
 	}
 	log.Printf("[CalculateMatching] Loaded %d weight profiles\n", len(profiles))
 
+	// 未検証（AI 推定のみ）の企業は根拠から外す（SOCAIAGENT-829）。軸のばらつきの集計にも入れない。
+	// 除外後の候補が下限未満なら除外しない（安全弁。PlanExclusion）。
+	plan := PlanExclusion(companies, profiles, excludeUnverifiedEnabled())
+	logExclusionPlan(plan)
+	unverified := plan.ExcludedIDs
 	profileList := make([]*models.CompanyWeightProfile, 0, len(profiles))
-	for _, p := range profiles {
-		if p != nil {
+	for id, p := range profiles {
+		if p != nil && !unverified[id] {
 			profileList = append(profileList, p)
 		}
 	}
@@ -134,6 +139,7 @@ func (s *MatchingService) CalculateMatching(ctx context.Context, userID uint, se
 	// 3. 各企業とのマッチングを計算（プロファイルはメモリ上で参照）
 	pending := make([]*models.UserCompanyMatch, 0, len(companies))
 	skippedNoProfile := 0
+	skippedUnverified := 0
 	for i := range companies {
 		company := &companies[i]
 		profile, ok := profiles[company.ID]
@@ -149,6 +155,13 @@ func (s *MatchingService) CalculateMatching(ctx context.Context, userID uint, se
 			// 根拠が無いなら勧めない。件数は CountPublishedWithoutWeightProfile
 			// （GetDiagnostics の companies_without_profile）で集計できる。
 			skippedNoProfile++
+			continue
+		}
+
+		if unverified[company.ID] {
+			// 根拠が AI 推定だけの企業は勧めない（プロファイル無しと同じ扱い。#1380 と同じ理由）。
+			// 企業詳細での表示は変えない。課金状態は判定にも計算にも使わない。
+			skippedUnverified++
 			continue
 		}
 
@@ -192,6 +205,11 @@ func (s *MatchingService) CalculateMatching(ctx context.Context, userID uint, se
 	if skippedNoProfile > 0 {
 		log.Printf("[CalculateMatching] Skipped %d of %d published companies without weight profile\n",
 			skippedNoProfile, len(companies))
+	}
+
+	if skippedUnverified > 0 {
+		log.Printf("[CalculateMatching] Skipped %d of %d published companies with unverified (AI-estimated) profile\n",
+			skippedUnverified, len(companies))
 	}
 
 	// 4. 表示されるのは match_score 降順の上位のみ（FindTopMatchesByUserAndSession）。

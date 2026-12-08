@@ -134,7 +134,8 @@ export default function ResultsListView({
   const favoritesTotal = favoritesTotalProp ?? favoriteCompanies.length
   // 見出しの文には実際の最小・最大を渡す（scaleBand は描画用に同点の幅を広げるので使わない）
   const scores = listedCompanies.map((c) => c.matchScore)
-  const band = { min: Math.min(...scores), max: Math.max(...scores) }
+  // 空の配列に Math.min/max を使うと Infinity になるので、0件のときは作らない
+  const band = scores.length > 0 ? { min: Math.min(...scores), max: Math.max(...scores) } : undefined
   const ctx: CompanyRowContext = {
     isDesktop, maxAxisCount: maxMatchedAxisCount(companies), isProvisional, isGuestUser, applyEnabled,
     favoritingId, applyingId, feedbackingId, onSelectCompany, onToggleFavorite, onFeedback, onApply, onNavigate,

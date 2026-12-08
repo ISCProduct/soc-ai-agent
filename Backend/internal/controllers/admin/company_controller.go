@@ -36,6 +36,7 @@ type AdminCompanyController struct {
 	catalogWarm      *company.CatalogWarmService
 	missingBatch     *company.CompanyMissingBatchService
 	businessTags     repository.CompanyBusinessTagRepository
+	hintGaps         hintGapStore
 	// schoolRestricted は「担当校つき管理者か」を返す。公開状態の変更可否の判定に使う。
 	schoolRestricted func(adminUserID uint) (bool, error)
 }
@@ -208,7 +209,7 @@ func (c *AdminCompanyController) Get(ctx echo.Context) error {
 	}
 	company, err := c.repo.FindByID(uint(id))
 	if err != nil {
-		return echo.NewHTTPError(http.StatusNotFound, "company not found")
+		return httpapi.NotFoundOrInternal(err, "company not found") // DB 障害は 500（SOCAIAGENT-776）
 	}
 	return ctx.JSON(http.StatusOK, company)
 }
@@ -241,7 +242,7 @@ func (c *AdminCompanyController) Update(ctx echo.Context) error {
 
 	company, err := c.repo.FindByID(uint(id))
 	if err != nil {
-		return echo.NewHTTPError(http.StatusNotFound, "company not found")
+		return httpapi.NotFoundOrInternal(err, "company not found") // DB 障害は 500（SOCAIAGENT-776）
 	}
 
 	// data_status / is_provisional は学校をまたいで共有される。PATCH /publish と同じ権限で守らないと
@@ -335,7 +336,7 @@ func (c *AdminCompanyController) Publish(ctx echo.Context) error {
 	companyID := uint(id)
 	company, err := c.repo.FindByID(companyID)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusNotFound, "company not found")
+		return httpapi.NotFoundOrInternal(err, "company not found") // DB 障害は 500（SOCAIAGENT-776）
 	}
 	profile, err := c.repo.GetWeightProfile(companyID, nil)
 	if err != nil {
@@ -404,7 +405,7 @@ func (c *AdminCompanyController) Verify(ctx echo.Context) error {
 	}
 	company, err := c.repo.FindByID(uint(id))
 	if err != nil {
-		return echo.NewHTTPError(http.StatusNotFound, "company not found")
+		return httpapi.NotFoundOrInternal(err, "company not found") // DB 障害は 500（SOCAIAGENT-776）
 	}
 	company.IsVerified = verified
 	if err := c.repo.Update(company); err != nil {
@@ -426,7 +427,7 @@ func (c *AdminCompanyController) Reject(ctx echo.Context) error {
 	}
 	company, err := c.repo.FindByID(uint(id))
 	if err != nil {
-		return echo.NewHTTPError(http.StatusNotFound, "company not found")
+		return httpapi.NotFoundOrInternal(err, "company not found") // DB 障害は 500（SOCAIAGENT-776）
 	}
 	company.IsActive = false
 	if err := c.repo.Update(company); err != nil {

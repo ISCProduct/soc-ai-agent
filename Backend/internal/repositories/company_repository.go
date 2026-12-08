@@ -24,6 +24,16 @@ func (r *CompanyRepository) DB() *gorm.DB {
 	return r.db
 }
 
+const (
+	companyNameValidateLimit = 20
+	companyNameSuggestLimit  = 50
+)
+
+func escapeCompanyNameLike(s string) string {
+	r := strings.NewReplacer("\\", "\\\\", "%", "\\%", "_", "\\_")
+	return r.Replace(s)
+}
+
 // FindAllActive アクティブな企業をページネーション付きで取得
 func (r *CompanyRepository) FindAllActive(limit, offset int) ([]models.Company, error) {
 	var companies []models.Company
@@ -111,13 +121,16 @@ func (r *CompanyRepository) ListActiveIndustries() ([]string, error) {
 }
 
 // FindAllActiveNames アクティブ企業のIDと名前を取得（フィルタ q で部分一致）
-func (r *CompanyRepository) FindAllActiveNames(q string) ([]models.CompanyName, error) {
+func (r *CompanyRepository) FindAllActiveNames(q string, limit int) ([]models.CompanyName, error) {
 	var names []models.CompanyName
 	query := r.db.Model(&models.Company{}).Select("id, name").Where("is_active = ?", true)
-	if q = strings.TrimSpace(q); q != "" {
-		query = query.Where("name LIKE ?", "%"+q+"%")
+	if limit <= 0 {
+		limit = companyNameSuggestLimit
 	}
-	err := query.Order("name asc").Find(&names).Error
+	if q = strings.TrimSpace(q); q != "" {
+		query = query.Where("name LIKE ? ESCAPE \"\\\"", "%"+escapeCompanyNameLike(q)+"%")
+	}
+	err := query.Order("name asc").Limit(limit).Find(&names).Error
 	return names, err
 }
 
