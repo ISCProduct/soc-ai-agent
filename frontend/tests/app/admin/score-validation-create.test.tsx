@@ -74,10 +74,11 @@ describe('バリアント作成の失敗（SOCAIAGENT-785）', () => {
         await pending
         return { ok: true, status: 200, json: async () => ({}) }
       }
-      const reply = {
+      const routes: Record<string, Reply> = {
         'GET /api/admin/score-validation/correlation': { status: 200, body: { rows: [], top_correlated: [], low_correlated: [], total_samples: 0 } },
         'GET /api/admin/score-validation/variants': { status: 200, body: { experiments: [] } },
-      }[`${method} ${url}`]
+      }
+      const reply = routes[`${method} ${url}`]
       if (!reply) throw new Error(`想定外の呼び出し: ${method} ${url}`)
       return { ok: true, status: reply.status, json: async () => reply.body }
     }) as unknown as typeof fetch
