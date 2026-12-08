@@ -18,6 +18,9 @@ QUESTION_TYPE_MAX_LENGTH = 100
 POSITION_MAX_LENGTH = 100
 # context_type の上限。Backend が送るのは jobs / persona だけで、最長でも十数字（SOCAIAGENT-773）
 CONTEXT_TYPE_MAX_LENGTH = 32
+# 文書の種類として残す値。これ以外（空白だけ・未知の短い文字列）は general に揃える。
+# 未知の値をそのまま残すと、同じ企業の別文書が増える（SOCAIAGENT-740）。
+_KNOWN_CONTEXT_TYPES = frozenset({"jobs", "persona", "general", "brief", "job_fetch"})
 # 企業名。プロンプト・キャッシュキー・ログに入るので上限を置く（SOCAIAGENT-701）
 COMPANY_NAME_MAX_LENGTH = 200
 # 技術スタック（ESリライト経路の任意入力）の上限（SOCAIAGENT-701）
@@ -35,6 +38,14 @@ def _normalize_company_context(value: str, field_name: str) -> str:
         )
         return normalized[:COMPANY_CONTEXT_MAX_LENGTH]
     return normalized
+
+
+def _normalize_context_type(value: str) -> str:
+    """空白だけ・未知の値は general。既知の値は小文字に揃えて残す。"""
+    cleaned = (value or "").strip().lower()
+    if cleaned in _KNOWN_CONTEXT_TYPES:
+        return cleaned
+    return "general"
 
 
 def _require_text(value: str, field_name: str) -> str:
@@ -232,6 +243,16 @@ class CompanyContextRequest(BaseModel):
     context_type: str = Field(default="general", max_length=CONTEXT_TYPE_MAX_LENGTH)  # "jobs", "persona", "general"
     # Backend が企業横断キャッシュへ保存する本文も他の企業コンテキストと同じ上限で拒否する。
     content: str = Field(min_length=1, max_length=COMPANY_CONTEXT_MAX_LENGTH)
+
+    @field_validator("context_type")
+    @classmethod
+    def normalize_context_type(cls, v: str) -> str:
+        return _normalize_context_type(v)
+
+    @field_validator("content")
+    @classmethod
+    def require_content(cls, v: str) -> str:
+        return _require_text(v, "content")
 
 
 class CompanyContextResponse(BaseModel):

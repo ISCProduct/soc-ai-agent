@@ -83,8 +83,9 @@ def test_text_is_stripped_not_rejected():
 
 
 def test_context_type_max_length(client):
+    # 上限内でも未知の値は general に揃える。長すぎる値だけ 422。
     accepted = CompanyContextRequest(company_name="a", content="本文", context_type="x" * 32)
-    assert accepted.context_type == "x" * 32
+    assert accepted.context_type == "general"
 
     response = client.post(
         "/company/context",
@@ -92,6 +93,23 @@ def test_context_type_max_length(client):
     )
     assert response.status_code == 422
     assert response.json()["detail"][0]["type"] == "string_too_long"
+
+
+@pytest.mark.parametrize(
+    ("raw", "stored"),
+    [
+        ("   ", "general"),
+        ("  Jobs  ", "jobs"),
+        ("foo", "general"),
+    ],
+)
+def test_blank_or_unknown_context_type_becomes_general(raw, stored):
+    assert CompanyContextRequest(company_name="a", content="本文", context_type=raw).context_type == stored
+
+
+def test_blank_company_context_content_is_rejected():
+    with pytest.raises(ValueError):
+        CompanyContextRequest(company_name="a", content="   ")
 
 
 @pytest.mark.parametrize("context_type", ["jobs", "persona", "general", "job_fetch", "foo"])
@@ -112,6 +130,8 @@ def test_context_type_normalizes_to_job_fetch(client, monkeypatch, context_type)
         json={"company_name": "a", "content": "本文", "context_type": context_type},
     )
 
+    expected_type = context_type if context_type in {"jobs", "persona", "general", "job_fetch"} else "general"
     assert response.status_code == 200
     assert response.json()["keys_updated"] == 3
+    assert response.json()["context_type"] == expected_type
     assert sources == ["job_fetch", "job_fetch", "job_fetch"]

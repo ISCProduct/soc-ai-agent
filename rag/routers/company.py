@@ -88,10 +88,9 @@ def upsert_company_context(request: CompanyContextRequest) -> CompanyContextResp
 
     safe_company = _sanitize_company_name_for_query(request.company_name)
     docs = [request.content]
-    # jobs / persona / general と未知の値はすべて設計上の source=job_fetch に正規化する。
-    # 生の値を source メタデータへ入れない（長さ・内容が不定になる。SOCAIAGENT-773）。
-    # 文書の種類（context_type）は jobs と persona が同じキーで後勝ちにならないよう残す。
-    raw_type = (request.context_type or "general").strip().lower()
+    # source は常に job_fetch。文書の種類はモデルが揃えた値（空白・未知は general）を使う。
+    # jobs と persona は同じキーで後勝ちにならないよう残す（SOCAIAGENT-740）。
+    raw_type = request.context_type or "general"
     source = "job_fetch"
 
     try:
