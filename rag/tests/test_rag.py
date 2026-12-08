@@ -10,7 +10,7 @@ import os
 import re
 from unittest.mock import MagicMock, patch
 
-import httpx2
+import httpx
 import openai
 import pytest
 
@@ -18,17 +18,17 @@ import main
 
 
 def _status_error(cls: type[openai.APIStatusError], status: int) -> openai.APIStatusError:
-    request = httpx2.Request("POST", "https://example.invalid/embeddings")
-    response = httpx2.Response(status, request=request)
+    request = httpx.Request("POST", "https://example.invalid/embeddings")
+    response = httpx.Response(status, request=request)
     return cls("synthetic", response=response, body=None)
 
 
 def _timeout_error() -> openai.APITimeoutError:
-    return openai.APITimeoutError(httpx2.Request("POST", "https://example.invalid/embeddings"))
+    return openai.APITimeoutError(httpx.Request("POST", "https://example.invalid/embeddings"))
 
 
 def _connection_error() -> openai.APIConnectionError:
-    return openai.APIConnectionError(request=httpx2.Request("POST", "https://example.invalid/embeddings"))
+    return openai.APIConnectionError(request=httpx.Request("POST", "https://example.invalid/embeddings"))
 
 
 # ── 純粋関数テスト（モック不要） ────────────────────────────────────────────

@@ -589,6 +589,31 @@ def test_status_company_count_under_sample_limit():
     assert len(collection.gets) == 1
 
 
+class _NoLimitCollection(_CountingCollection):
+    """limit / offset を受け付けない古い get。全件だけ返す。"""
+
+    def get(self, where: Optional[Dict[str, Any]] = None, include: Optional[list[str]] = None, limit: Optional[int] = None, offset: Optional[int] = None) -> Dict[str, Any]:
+        self.gets.append({"where": where, "include": include, "limit": limit, "offset": offset})
+        if limit is not None or offset not in (None, 0):
+            raise TypeError("limit is not supported")
+        return super().get(where=where, include=include)
+
+
+def test_status_company_count_when_limit_unsupported():
+    collection = _NoLimitCollection(25)
+    client = MagicMock()
+    client.list_collections.return_value = [vs.physical_collection_name(vs.COLLECTION_COMPANY_CONTEXT)]
+    client.get_collection.return_value = collection
+    with patch.object(vs, "get_chroma_client", return_value=client):
+        status = vs.get_index_status("Acme")
+    info = next(item for item in status["collections"] if item["name"] == vs.COLLECTION_COMPANY_CONTEXT)
+    assert info["company_count"] == 25
+    assert info.get("error") is None
+    assert info["sources"] == ["first-page"]
+    # limit 付きは最初の1回だけ。全件取れたあとに数え直して TypeError にしない
+    assert [call["limit"] for call in collection.gets].count(vs._STATUS_SAMPLE_LIMIT) == 1
+
+
 def test_status_count_fetches_ids_only():
     _info, collection = _company_status(45)
     assert len(collection.gets) >= 2

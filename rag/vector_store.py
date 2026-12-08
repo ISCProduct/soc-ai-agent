@@ -828,6 +828,7 @@ def get_index_status(
                 _company_filter({"company": company, "company_hash": _company_hash(company_original)})
             )
             try:
+                limited = True
                 try:
                     got = collection.get(
                         where=where,
@@ -835,14 +836,19 @@ def get_index_status(
                         limit=_STATUS_SAMPLE_LIMIT,
                     )
                 except TypeError:
+                    # limit 非対応の実装は、ここで全件取れている。同じ get を limit 付きで
+                    # 呼び直すとまた TypeError になり、件数も出典も消える。
+                    limited = False
                     got = collection.get(
                         where=where,
                         include=["metadatas"],
                     )
                 fetched = got.get("metadatas") or []
                 metas = fetched[:_STATUS_SAMPLE_LIMIT]
-                # TypeError 側（limit 非対応）は全件取れているが、同じ関数で数える
-                info["company_count"] = _count_where(collection, where, len(fetched))
+                if limited:
+                    info["company_count"] = _count_where(collection, where, len(fetched))
+                else:
+                    info["company_count"] = len(fetched)
                 sources = sorted({
                     str((m or {}).get("source") or "")
                     for m in metas
