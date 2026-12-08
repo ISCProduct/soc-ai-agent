@@ -59,35 +59,33 @@ func TestConfigureRateLimiters_SwapsGlobals(t *testing.T) {
 	}
 }
 
-// 2タスク構成（SOCAIAGENT-820）: 別々のクライアント/リミッタ（=別タスク）から
-// 同一 Redis に当てても、上限が合算で効くこと。
-func TestRedisRateLimiter_SharedAcrossTwoTasks(t *testing.T) {
+// 同じ Redis に繋いだ独立な2インスタンス（別クライアント・別制限器）で、合算して上限になる（SOCAIAGENT-822）。
+func TestRedisRateLimiter_TwoInstancesShareLimit(t *testing.T) {
 	mr, err := miniredis.Run()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer mr.Close()
 
-	newTask := func() (*middleware.RedisRateLimiter, func()) {
+	newInstance := func() *middleware.RedisRateLimiter {
 		rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
-		return middleware.NewRedisRateLimiter(rdb, "login", time.Minute, 4), func() { _ = rdb.Close() }
+		t.Cleanup(func() { _ = rdb.Close() })
+		return middleware.NewRedisRateLimiter(rdb, "shared", time.Minute, 5)
 	}
-	taskA, closeA := newTask()
-	defer closeA()
-	taskB, closeB := newTask()
-	defer closeB()
+	a, b := newInstance(), newInstance()
 
-	// 各タスク2回ずつ = 合計4回は許可、どちらの5回目も拒否される。
-	for i := range 2 {
-		if !taskA.Allow("ip-x") || !taskB.Allow("ip-x") {
-			t.Fatalf("round %d: 上限内なのに拒否された", i+1)
+	allowed := 0
+	for i := range 10 {
+		rl := a
+		if i%2 == 1 {
+			rl = b
+		}
+		if rl.Allow("ip") {
+			allowed++
 		}
 	}
-	if taskA.Allow("ip-x") {
-		t.Fatal("taskA: 合算で上限超過のはずが許可された")
-	}
-	if taskB.Allow("ip-x") {
-		t.Fatal("taskB: 合算で上限超過のはずが許可された")
+	if allowed != 5 {
+		t.Fatalf("2インスタンス合算で許可は5回のはずが %d 回", allowed)
 	}
 }
 
@@ -133,5 +131,53 @@ func TestRedisRateLimiter_DownThenUp_MemoryThenRedis(t *testing.T) {
 	}
 	if !mr2.Exists("ratelimit:down-up:k") {
 		t.Fatal("復旧後の判定が Redis に記録されていない")
+	}
+}
+
+// UseRedisRateLimiters は上限値を引き継いで全グローバル制限器を共有化し、Redis 不通時は元のインメモリで制限を続ける。
+func TestUseRedisRateLimiters_KeepsLimitsAndFallsBack(t *testing.T) {
+	orig := middleware.GuestAIGlobalRateLimiter
+	origPer := middleware.GuestAIRateLimiter
+	t.Cleanup(func() {
+		middleware.GuestAIGlobalRateLimiter = orig
+		middleware.GuestAIRateLimiter = origPer
+	})
+
+	// nil（REDIS_URL 未設定）は何も変えない
+	middleware.UseRedisRateLimiters(nil)
+	if _, ok := middleware.GuestAIRateLimiter.(*middleware.RateLimiter); !ok {
+		t.Fatal("nil のときはインメモリのまま")
+	}
+
+	middleware.GuestAIGlobalRateLimiter = middleware.NewRateLimiter(time.Hour, 3)
+	mr, err := miniredis.Run()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	defer rdb.Close()
+	middleware.UseRedisRateLimiters(rdb)
+
+	if _, ok := middleware.GuestAIGlobalRateLimiter.(*middleware.RedisRateLimiter); !ok {
+		t.Fatal("Redis 版に差し替わるはず")
+	}
+	for i := range 3 {
+		if !middleware.GuestAIGlobalRateLimiter.Allow("global") {
+			t.Fatalf("%d 回目は許可", i+1)
+		}
+	}
+	if middleware.GuestAIGlobalRateLimiter.Allow("global") {
+		t.Fatal("上限(3)を引き継いで4回目は遮断")
+	}
+
+	// Redis 不通: フェイルオープンせず、元のインメモリ(上限3)で止める
+	mr.Close()
+	for i := range 3 {
+		if !middleware.GuestAIGlobalRateLimiter.Allow("k2") {
+			t.Fatalf("フォールバック %d 回目は許可", i+1)
+		}
+	}
+	if middleware.GuestAIGlobalRateLimiter.Allow("k2") {
+		t.Fatal("Redis 不通でもフォールバックで遮断される")
 	}
 }

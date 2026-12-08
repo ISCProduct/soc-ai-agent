@@ -67,6 +67,18 @@ def _is_incomplete_response(response: object) -> bool:
     return getattr(response, "status", None) == "incomplete"
 
 
+def _has_web_search_call(response: object) -> bool:
+    """Responses APIがWeb Searchを実際に実行したかを判定する。"""
+    output = getattr(response, "output", None)
+    if not isinstance(output, (list, tuple)):
+        return False
+    return any(
+        getattr(item, "type", None) == "web_search_call"
+        and getattr(item, "status", None) == "completed"
+        for item in output
+    )
+
+
 def run_deep_research(company_name: str, job_title: str) -> str:
     import main as m
 
@@ -331,7 +343,7 @@ def _generate_search_queries(company_name: str, job_title: str) -> List[str]:
 
 
 def _web_search_openai(query: str) -> str:
-    """Responses API の web_search で 1 クエリを実行し、結果テキストを返す。"""
+    """モデルが必要と判断してWeb Searchを実行した場合だけ結果を返す。"""
     import main as m
 
     api_key = os.getenv("OPENAI_API_KEY")
@@ -346,18 +358,27 @@ def _web_search_openai(query: str) -> str:
         log_prompt_call("web_search", model)
         response = client.responses.create(
             model=model,
-            input=query,
+            input=(
+                "企業や採用に関する情報を調べるための依頼です。回答に最新情報や外部の根拠が"
+                "必要な場合だけweb_searchを使ってください。検索が不要ならツールを呼ばず、"
+                "空文字だけを返してください。\n\n"
+                f"{_wrap_untrusted_text(query, '検索対象')}"
+            ),
             tools=[{"type": "web_search", "search_context_size": web_search_context_size()}],
-            tool_choice="required",
+            tool_choice="auto",
             max_output_tokens=1000,
         )
         # 最も高くつく呼び出し（1回あたり数万トークン）。応答の usage を集める（SOCAIAGENT-555）
-        usage_meter.record(getattr(response, "usage", None), model, web_search_calls=1)
+        searched = _has_web_search_call(response)
+        usage_meter.record(getattr(response, "usage", None), model, web_search_calls=int(searched))
+        if not searched:
+            logger.info("web search not invoked model=%s", model)
+            return ""
         text = extract_output_text(response)
-        logger.info("web search query=%s chars=%d model=%s", query[:60], len(text), model)
+        logger.info("web search completed chars=%d model=%s", len(text), model)
         return text.strip()
     except Exception as exc:
-        logger.warning("web search failed query=%s model=%s error=%s", query[:60], model, exc)
+        logger.warning("web search failed model=%s error_type=%s", model, type(exc).__name__)
         return ""
 
 

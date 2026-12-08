@@ -3,6 +3,7 @@ package middleware
 import (
 	"context"
 	"fmt"
+	"math/rand/v2"
 	"strconv"
 	"time"
 
@@ -57,7 +58,8 @@ func (rl *RedisRateLimiter) Allow(key string) bool {
 	redisKey := fmt.Sprintf("ratelimit:%s:%s", rl.prefix, key)
 	cutoff := strconv.FormatInt(now.Add(-rl.window).UnixNano(), 10)
 	score := strconv.FormatInt(now.UnixNano(), 10)
-	member := score
+	// 複数インスタンスが同一ナノ秒に打っても ZADD が上書きされないよう乱数を足す。
+	member := score + "-" + strconv.FormatUint(rand.Uint64(), 36)
 	expireSec := int64(rl.window.Seconds()) + 60
 
 	res, err := redisRateLimitScript.Run(ctx, rl.client, []string{redisKey},
@@ -70,4 +72,33 @@ func (rl *RedisRateLimiter) Allow(key string) bool {
 		return true
 	}
 	return res == 1
+}
+
+// UseRedisRateLimiters はインメモリのグローバル制限器を、同じ窓・上限の共有 Redis 版へ差し替える（SOCAIAGENT-822）。
+// 複数タスクでも上限が二重にならない。Redis 障害時は元のインメモリ制限器で判定する（制限を外さない）。
+// 上限値は元の制限器から引き継ぐので、ここで値を持たない。rdb が nil（REDIS_URL 未設定）なら何もしない。
+func UseRedisRateLimiters(rdb *redis.Client) {
+	if rdb == nil {
+		return
+	}
+	for prefix, target := range map[string]*KeyRateLimiter{
+		"login":                  &LoginRateLimiter,
+		"password_reset":         &PasswordResetRateLimiter,
+		"verification_resend_ip": &VerificationResendRateLimiter,
+		"verification_resend_em": &VerificationResendEmailRateLimiter,
+		"guest_create":           &GuestCreateRateLimiter,
+		"registration_ip":        &RegistrationRequestRateLimiter,
+		"registration_email":     &RegistrationRequestEmailRateLimiter,
+		"guest_ai":               &GuestAIRateLimiter,
+		"authed_ai":              &AuthenticatedAIRateLimiter,
+		"guest_ai_global":        &GuestAIGlobalRateLimiter,
+		"correlation_map":        &CorrelationMapRateLimiter,
+		"company_entry":          &CompanyEntryRateLimiter,
+	} {
+		if mem, ok := (*target).(*RateLimiter); ok {
+			r := NewRedisRateLimiter(rdb, prefix, mem.window, mem.maxReqs)
+			r.fallback = mem
+			*target = r
+		}
+	}
 }

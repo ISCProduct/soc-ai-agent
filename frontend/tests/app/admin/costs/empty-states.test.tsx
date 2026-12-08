@@ -52,7 +52,7 @@ function mockFetch(bodies: Record<string, unknown>) {
 }
 
 function card(title: string | RegExp): HTMLElement {
-  return screen.getByText(title).closest('[data-slot="card"]') as HTMLElement
+  return screen.getByText(title).closest('.MuiCard-root') as HTMLElement
 }
 
 const CARDS: [string | RegExp, number][] = [

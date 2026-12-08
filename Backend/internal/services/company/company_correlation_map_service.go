@@ -95,27 +95,41 @@ type CorrelationMapNode struct {
 
 // CorrelationMapCapitalEdge は資本関係（親→子）。subsidiary と affiliate を区別する。
 type CorrelationMapCapitalEdge struct {
-	ID               uint     `json:"id"`
-	ParentID         uint     `json:"parent_id"`
-	ChildID          uint     `json:"child_id"`
-	RelationType     string   `json:"relation_type"` // capital_subsidiary|capital_affiliate|...
-	RelationLabel    string   `json:"relation_label"`
-	Description      string   `json:"description"`
-	DescriptionKnown bool     `json:"description_known"` // 役割説明があるか（種別ラベルだけなら false）
-	Ratio            *float64 `json:"ratio,omitempty"`
+	ID                 uint     `json:"id"`
+	ParentID           uint     `json:"parent_id"`
+	ChildID            uint     `json:"child_id"`
+	RelationType       string   `json:"relation_type"` // capital_subsidiary|capital_affiliate|...
+	RelationLabel      string   `json:"relation_label"`
+	Description        string   `json:"description"`
+	DescriptionKnown   bool     `json:"description_known"` // 役割説明があるか（種別ラベルだけなら false）
+	Ratio              *float64 `json:"ratio,omitempty"`
+	SourceType         string   `json:"source_type,omitempty"`
+	SourceURL          string   `json:"source_url,omitempty"`
+	SourceTitle        string   `json:"source_title,omitempty"`
+	SourceLocator      string   `json:"source_locator,omitempty"`
+	SourceExcerpt      string   `json:"source_excerpt,omitempty"`
+	SourceAsOf         string   `json:"source_as_of,omitempty"`
+	VerificationStatus string   `json:"verification_status"`
 }
 
 // CorrelationMapBusinessEdge は取引・協力関係。
 // DirectionKnown は現状常に false。from/to は取得起点→相手であり、提供側→利用側ではない。
 type CorrelationMapBusinessEdge struct {
-	ID               uint   `json:"id"`
-	FromID           uint   `json:"from_id"`
-	ToID             uint   `json:"to_id"`
-	DirectionKnown   bool   `json:"direction_known"`
-	RelationType     string `json:"relation_type"`
-	RelationLabel    string `json:"relation_label"`
-	Description      string `json:"description"`
-	DescriptionKnown bool   `json:"description_known"`
+	ID                 uint   `json:"id"`
+	FromID             uint   `json:"from_id"`
+	ToID               uint   `json:"to_id"`
+	DirectionKnown     bool   `json:"direction_known"`
+	RelationType       string `json:"relation_type"`
+	RelationLabel      string `json:"relation_label"`
+	Description        string `json:"description"`
+	DescriptionKnown   bool   `json:"description_known"`
+	SourceType         string `json:"source_type,omitempty"`
+	SourceURL          string `json:"source_url,omitempty"`
+	SourceTitle        string `json:"source_title,omitempty"`
+	SourceLocator      string `json:"source_locator,omitempty"`
+	SourceExcerpt      string `json:"source_excerpt,omitempty"`
+	SourceAsOf         string `json:"source_as_of,omitempty"`
+	VerificationStatus string `json:"verification_status"`
 }
 
 // CorrelationMapMeta は初期表示・追加表示・並び用の補助情報。
@@ -273,14 +287,21 @@ func (s *CompanyCorrelationMapService) Build(ctx context.Context, focusID uint) 
 			}
 			desc := companyfetch.SanitizeRelationDescription(rel.Description)
 			edge := CorrelationMapCapitalEdge{
-				ID:               rel.ID,
-				ParentID:         *rel.ParentID,
-				ChildID:          *rel.ChildID,
-				RelationType:     rel.RelationType,
-				RelationLabel:    companyfetch.DefaultRelationDescription(rel.RelationType),
-				Description:      desc,
-				DescriptionKnown: desc != "",
-				Ratio:            rel.Ratio,
+				ID:                 rel.ID,
+				ParentID:           *rel.ParentID,
+				ChildID:            *rel.ChildID,
+				RelationType:       rel.RelationType,
+				RelationLabel:      companyfetch.DefaultRelationDescription(rel.RelationType),
+				Description:        desc,
+				DescriptionKnown:   desc != "",
+				Ratio:              rel.Ratio,
+				SourceType:         rel.SourceType,
+				SourceURL:          rel.SourceURL,
+				SourceTitle:        rel.SourceTitle,
+				SourceLocator:      rel.SourceLocator,
+				SourceExcerpt:      rel.SourceExcerpt,
+				SourceAsOf:         formatRelationSourceDate(rel.SourceAsOf),
+				VerificationStatus: rel.VerificationStatus,
 			}
 			key := undirectedPairKey(edge.ParentID, edge.ChildID, edge.RelationType)
 			if prev, ok := capitalByPair[key]; ok {
@@ -296,8 +317,11 @@ func (s *CompanyCorrelationMapService) Build(ctx context.Context, focusID uint) 
 			continue
 		}
 		key := undirectedPairKey(edge.FromID, edge.ToID, edge.RelationType)
-		if _, seen := businessByPair[key]; seen {
+		if previous, seen := businessByPair[key]; seen {
 			// 鏡像の取引行は片方だけ残す（向きは信頼しない）
+			if (edge.VerificationStatus == "verified") != (previous.VerificationStatus == "verified") && edge.VerificationStatus == "verified" {
+				businessByPair[key] = edge
+			}
 			continue
 		}
 		businessByPair[key] = edge
@@ -454,15 +478,29 @@ func buildCorrelationBusinessEdge(rel models.CompanyRelation, nodeSet map[uint]s
 	}
 	desc := companyfetch.SanitizeRelationDescription(rel.Description)
 	return CorrelationMapBusinessEdge{
-		ID:               rel.ID,
-		FromID:           *rel.FromID,
-		ToID:             *rel.ToID,
-		DirectionKnown:   false, // persist は取得起点→相手。提供/利用の意味は持たない
-		RelationType:     rel.RelationType,
-		RelationLabel:    companyfetch.DefaultRelationDescription(rel.RelationType),
-		Description:      desc,
-		DescriptionKnown: desc != "",
+		ID:                 rel.ID,
+		FromID:             *rel.FromID,
+		ToID:               *rel.ToID,
+		DirectionKnown:     false, // persist は取得起点→相手。提供/利用の意味は持たない
+		RelationType:       rel.RelationType,
+		RelationLabel:      companyfetch.DefaultRelationDescription(rel.RelationType),
+		Description:        desc,
+		DescriptionKnown:   desc != "",
+		SourceType:         rel.SourceType,
+		SourceURL:          rel.SourceURL,
+		SourceTitle:        rel.SourceTitle,
+		SourceLocator:      rel.SourceLocator,
+		SourceExcerpt:      rel.SourceExcerpt,
+		SourceAsOf:         formatRelationSourceDate(rel.SourceAsOf),
+		VerificationStatus: rel.VerificationStatus,
 	}, true
+}
+
+func formatRelationSourceDate(value *time.Time) string {
+	if value == nil || value.IsZero() {
+		return ""
+	}
+	return value.Format("2006-01-02")
 }
 
 func undirectedPairKey(a, b uint, relationType string) string {
@@ -480,6 +518,12 @@ func preferCapitalEdge(
 	parentFreq map[uint]int,
 	marketByID map[uint]*models.CompanyMarketInfo,
 ) CorrelationMapCapitalEdge {
+	if (a.VerificationStatus == "verified") != (b.VerificationStatus == "verified") {
+		if a.VerificationStatus == "verified" {
+			return a
+		}
+		return b
+	}
 	if parentFreq[a.ParentID] != parentFreq[b.ParentID] {
 		if parentFreq[a.ParentID] > parentFreq[b.ParentID] {
 			return a
