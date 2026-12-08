@@ -64,14 +64,12 @@ const listCalls = (fetchMock: jest.Mock) =>
     .filter((u) => u.pathname === '/api/admin/applications')
 
 describe('管理画面の応募一覧 ページ送り (SOCAIAGENT-739)', () => {
-  // 51件の表は、全体実行の負荷で既定の 5 秒を超える
-  jest.setTimeout(30000)
-
   afterEach(() => {
     global.fetch = originalFetch
     jest.restoreAllMocks()
   })
 
+  // 51件の表は、全体実行の負荷で既定の 5 秒を超える
   it('51件目は次のページで offset=50 を送って取得できる', async () => {
     const fetchMock = mockPagedList()
     render(<PageContent />)
@@ -85,7 +83,7 @@ describe('管理画面の応募一覧 ページ送り (SOCAIAGENT-739)', () => {
     const last = listCalls(fetchMock).at(-1)
     expect(last?.searchParams.get('offset')).toBe('50')
     expect(last?.searchParams.get('limit')).toBe('50')
-  })
+  }, 30000)
 
   it('絞り込みを変えると offset を付けずに1ページ目から取り直す', async () => {
     const fetchMock = mockPagedList()
@@ -216,8 +214,8 @@ describe('管理画面の応募ステータス更新', () => {
     await screen.findByText('A社')
     fireEvent.click(within(rowOf('A社')).getByRole('button', { name: '更新' }))
     expect(
-      await screen.findByText('ステータスの更新に失敗しました。通信状況を確認して、もう一度お試しください'),
-    ).toBeInTheDocument()
+      await screen.findByRole('alert'),
+    ).toHaveTextContent('A社のステータスを更新できませんでした。通信状況を確認して、もう一度お試しください')
     await waitFor(() => {
       expect(within(rowOf('A社')).getByRole('button', { name: '更新' })).not.toBeDisabled()
     })
@@ -231,7 +229,9 @@ describe('管理画面の応募ステータス更新', () => {
     render(<PageContent />)
     await screen.findByText('A社')
     fireEvent.click(within(rowOf('A社')).getByRole('button', { name: '更新' }))
-    expect(await screen.findByText('invalid_status_transition: この遷移は許可されていません')).toBeInTheDocument()
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('A社のステータスを更新できませんでした')
+    expect(alert).toHaveTextContent('invalid_status_transition: この遷移は許可されていません')
   })
 
   it('保存中は同じ行の更新が押せない', async () => {
@@ -242,6 +242,8 @@ describe('管理画面の応募ステータス更新', () => {
     fireEvent.click(within(rowOf('A社')).getByRole('button', { name: '更新' }))
     const button = await screen.findByRole('button', { name: '更新' })
     await waitFor(() => expect(button).toBeDisabled())
+    expect(within(rowOf('A社')).getByRole('combobox')).toHaveAttribute('aria-disabled', 'true')
+    expect(within(rowOf('A社')).getByRole('textbox', { name: '応募 1 のメモ' })).toBeDisabled()
     fireEvent.click(button)
     expect(patchCalls(fetchMock)).toHaveLength(1)
     await act(async () => {
@@ -266,7 +268,10 @@ describe('管理画面の応募ステータス更新', () => {
   })
 
   it('成功後は該当行だけ差し替え、再取得しない', async () => {
-    const fetchMock = mockApps(() => jsonRes({ id: 1, status: 'document_screening', notes: 'メモB' }), TWO_APPS)
+    const fetchMock = mockApps(
+      () => jsonRes({ id: 1, status: 'document_screening', notes: 'サーバが付けたメモ' }),
+      TWO_APPS,
+    )
     render(<PageContent />)
     await screen.findByText('A社')
     const note = within(rowOf('B社')).getByDisplayValue('メモB')
@@ -276,6 +281,7 @@ describe('管理画面の応募ステータス更新', () => {
     fireEvent.click(within(rowOf('A社')).getByRole('button', { name: '更新' }))
     await waitFor(() => {
       expect(within(rowOf('A社')).getByRole('combobox')).toHaveTextContent('書類選考中')
+      expect(within(rowOf('A社')).getByRole('textbox', { name: '応募 1 のメモ' })).toHaveValue('サーバが付けたメモ')
     })
     fireEvent.mouseDown(within(rowOf('A社')).getByRole('combobox'))
     expect(screen.queryByRole('option', { name: '応募済み' })).not.toBeInTheDocument()
@@ -354,6 +360,21 @@ describe('管理画面の応募ステータス更新', () => {
     expect(screen.queryByRole('status', { name: '応募を読み込み中' })).not.toBeInTheDocument()
   })
 
+  it('別の行を保存しても、先の行の失敗表示は残る', async () => {
+    const fetchMock = mockApps((url) => {
+      if (url.includes('/1/status')) throw new TypeError('Failed to fetch')
+      return jsonRes({ id: 2, status: 'applied', notes: 'メモB' })
+    }, TWO_APPS)
+    render(<PageContent />)
+    await screen.findByText('A社')
+    fireEvent.click(within(rowOf('A社')).getByRole('button', { name: '更新' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('A社のステータスを更新できませんでした')
+    fireEvent.click(within(rowOf('B社')).getByRole('button', { name: '更新' }))
+    await waitFor(() => expect(patchCalls(fetchMock)).toHaveLength(2))
+    expect(screen.getByRole('alert')).toHaveTextContent('A社のステータスを更新できませんでした')
+    expect(screen.queryByText(/B社のステータスを更新できませんでした/)).not.toBeInTheDocument()
+  })
+
   it('失敗後に保存中が解除され、もう一度押すと再送する', async () => {
     const fetchMock = mockApps(() => {
       throw new TypeError('Failed to fetch')
@@ -361,7 +382,7 @@ describe('管理画面の応募ステータス更新', () => {
     render(<PageContent />)
     await screen.findByText('A社')
     fireEvent.click(within(rowOf('A社')).getByRole('button', { name: '更新' }))
-    await screen.findByText('ステータスの更新に失敗しました。通信状況を確認して、もう一度お試しください')
+    await screen.findByRole('alert')
     await waitFor(() => {
       expect(within(rowOf('A社')).getByRole('button', { name: '更新' })).not.toBeDisabled()
     })

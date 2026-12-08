@@ -47,6 +47,8 @@ export default function PageContent() {
   const [page, setPage] = useState(0)
   const [statusFilter, setStatusFilter] = useState('')
   const [error, setError] = useState('')
+  /** 行の保存失敗。別の行を保存しても、ほかの行の失敗は残す */
+  const [rowErrors, setRowErrors] = useState<Record<number, string>>({})
   const [loading, setLoading] = useState(true)
   /** 絞り込みを素早く切り替えたとき、後着の古い応答で一覧を上書きしないための番号 */
   const loadSeq = useRef(0)
@@ -128,6 +130,15 @@ export default function PageContent() {
     void load()
   }, [statusFilter, schoolId, scopeReady, page])
 
+  const clearRowError = (id: number) => {
+    setRowErrors((prev) => {
+      if (!prev[id]) return prev
+      const copy = { ...prev }
+      delete copy[id]
+      return copy
+    })
+  }
+
   const save = async (app: AdminApplication) => {
     if (savingIds.has(app.id)) return
     const next = pending[app.id] ?? { status: app.status, notes: app.notes || '' }
@@ -135,7 +146,8 @@ export default function PageContent() {
     if (next.notes !== (app.notes || '')) {
       body.notes = next.notes
     }
-    setError('')
+    const who = app.company_name || `応募ID ${app.id}`
+    clearRowError(app.id)
     setSavingIds((prev) => new Set(prev).add(app.id))
     try {
       const res = await fetch(`/api/admin/applications/${app.id}/status`, {
@@ -149,9 +161,14 @@ export default function PageContent() {
       const data: { status?: string; notes?: string; error?: string; message?: string } | null =
         await res.json().catch(() => null)
       if (!res.ok) {
-        setError(data?.error || data?.message || 'ステータスの更新に失敗しました')
+        const detail = data?.error || data?.message || 'もう一度お試しください'
+        setRowErrors((prev) => ({
+          ...prev,
+          [app.id]: `${who}のステータスを更新できませんでした。${detail}`,
+        }))
         return
       }
+      clearRowError(app.id)
       setPending((prev) => {
         const copy = { ...prev }
         delete copy[app.id]
@@ -174,7 +191,10 @@ export default function PageContent() {
         ),
       )
     } catch {
-      setError('ステータスの更新に失敗しました。通信状況を確認して、もう一度お試しください')
+      setRowErrors((prev) => ({
+        ...prev,
+        [app.id]: `${who}のステータスを更新できませんでした。通信状況を確認して、もう一度お試しください`,
+      }))
     } finally {
       setSavingIds((prev) => {
         const copy = new Set(prev)
@@ -255,6 +275,8 @@ export default function PageContent() {
                   {applications.map((app) => {
                     const edit = pending[app.id] ?? { status: app.status, notes: app.notes || '' }
                     const nexts = adminNextStatuses(app.status)
+                    const saving = savingIds.has(app.id)
+                    const rowError = rowErrors[app.id]
                     return (
                       <TableRow key={app.id}>
                         <TableCell>{app.id}</TableCell>
@@ -266,6 +288,7 @@ export default function PageContent() {
                           ) : (
                             <Select
                               size="small"
+                              disabled={saving}
                               inputProps={{ 'aria-label': `応募 ${app.id} のステータス` }}
                               value={edit.status}
                               onChange={(e) =>
@@ -287,6 +310,8 @@ export default function PageContent() {
                         <TableCell>
                           <TextField
                             size="small"
+                            disabled={saving}
+                            slotProps={{ htmlInput: { 'aria-label': `応募 ${app.id} のメモ` } }}
                             value={edit.notes}
                             onChange={(e) =>
                               setPending((prev) => ({
@@ -300,11 +325,16 @@ export default function PageContent() {
                           <Button
                             size="small"
                             variant="contained"
-                            disabled={savingIds.has(app.id)}
+                            disabled={saving}
                             onClick={() => void save(app)}
                           >
                             更新
                           </Button>
+                          {rowError ? (
+                            <Typography role="alert" color="error" variant="body2" sx={{ mt: 1 }}>
+                              {rowError}
+                            </Typography>
+                          ) : null}
                         </TableCell>
                       </TableRow>
                     )
