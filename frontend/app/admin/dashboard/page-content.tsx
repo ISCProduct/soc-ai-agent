@@ -35,6 +35,7 @@ import { AdminPageHeader } from '@/components/admin/AdminPageHeader'
 import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContainer'
 import { SchoolFilterSelect } from '@/components/admin/SchoolFilterSelect'
 import { ConversionFunnelCard } from '@/components/admin/ConversionFunnelCard'
+import { InterviewHintGapsCard } from '@/components/admin/InterviewHintGapsCard'
 import { canUseFeature, fetchEntitlements, type Entitlements } from '@/lib/entitlements'
 import dynamic from 'next/dynamic'
 import type { InterviewTrendPoint } from '@/lib/interview'
@@ -284,6 +285,9 @@ export default function PageContent() {
 
       {/* 診断→面接→ES→応募→内定のファネル（#2039）。学校の選択は一覧と共通 */}
       <ConversionFunnelCard adminEmail={adminEmail} schoolId={schoolId} />
+
+      {/* 面接練習で面接傾向を出せなかった企業（管理者が企業情報を取りに行く） */}
+      <InterviewHintGapsCard adminEmail={adminEmail} />
 
       {/* Table */}
       <Paper elevation={0} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1 }}>

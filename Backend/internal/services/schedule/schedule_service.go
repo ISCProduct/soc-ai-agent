@@ -36,12 +36,19 @@ func (s *ScheduleService) SetCalendarSyncService(svc CalendarSyncer) {
 	s.calendarSync = svc
 }
 
+// 予定の作成の入力エラー。controller は errors.Is で 400 にし、それ以外（DB 障害など）は 500 にする（SOCAIAGENT-840）。
+// 文言は API の本文にそのまま出るので、以前の errors.New の文言と同じにしている。
+var (
+	ErrCompanyNameRequired = errors.New("company_name is required")
+	ErrScheduledAtRequired = errors.New("scheduled_at is required")
+)
+
 func (s *ScheduleService) Create(userID uint, companyName, stage, title string, scheduledAt time.Time, notes string) (*models.ScheduleEvent, error) {
 	if strings.TrimSpace(companyName) == "" {
-		return nil, errors.New("company_name is required")
+		return nil, ErrCompanyNameRequired
 	}
 	if scheduledAt.IsZero() {
-		return nil, errors.New("scheduled_at is required")
+		return nil, ErrScheduledAtRequired
 	}
 	event := &models.ScheduleEvent{
 		UserID:      userID,
