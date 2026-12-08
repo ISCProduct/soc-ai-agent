@@ -67,14 +67,20 @@ if [[ "${1:-}" == "compose" && "${2:-}" == "exec" ]]; then
     token) printf '%s\n' "${FAKE_RAG_TOKEN-}" ;;
     crlf) printf '%s\r\n' "${FAKE_RAG_TOKEN-}" ;;
     empty) printf '\n' ;;
-    fail) exit 1 ;;
+    fail|psfail) exit 1 ;;
     *) echo "unknown FAKE_DOCKER_MODE" >&2; exit 1 ;;
   esac
   exit 0
 fi
-# 起動中かつトークン空（empty）のときだけコンテナ ID を返す。止まっている（fail）は空。
-if [[ "${1:-}" == "compose" && "${2:-}" == "ps" && "${FAKE_DOCKER_MODE:-}" == "empty" ]]; then
-  printf '%s\n' "container-up"
+# 起動中かつトークン空（empty）のときだけコンテナ ID を返す。
+# 止まっている（fail）は空で成功。ps 自体の失敗（psfail）は終了コード 1。
+if [[ "${1:-}" == "compose" && "${2:-}" == "ps" ]]; then
+  if [[ "${FAKE_DOCKER_MODE:-}" == "empty" ]]; then
+    printf '%s\n' "container-up"
+  elif [[ "${FAKE_DOCKER_MODE:-}" == "psfail" ]]; then
+    echo "docker daemon error" >&2
+    exit 1
+  fi
 fi
 exit 0
 EOF
@@ -261,6 +267,20 @@ else
     fail "トークンを読めないのに /vector/status を呼んだ"
   fi
   assert_token_hidden "読めない (fail)" "$out" "$err" "$CURL_ARGS_LOG" "$DOCKER_ARGS_LOG"
+
+  # docker compose ps 自体が失敗したときは、未起動とみなしてスキップしない。
+  reset_logs
+  run_script "$out" "$err" PATH="$PATH" RAG_REVIEW_PORT="$PORT" FAKE_DOCKER_MODE=psfail
+  rc=$?
+  if [[ "$rc" -eq 1 ]] && grep -q 'docker compose ps' "$err" && ! grep -q '読めませんでした' "$err"; then
+    ok "起動確認が失敗したらスキップせず失敗する"
+  else
+    fail "起動確認が失敗したらスキップせず失敗する (exit=$rc)"
+    sed 's/^/    /' "$err"
+  fi
+  if [[ -s "$ACCESS_LOG" ]]; then
+    fail "起動確認の失敗なのに /vector/status を呼んだ"
+  fi
 
   # 不一致は 401。本文は出さない。
   reset_logs
