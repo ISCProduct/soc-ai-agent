@@ -333,7 +333,7 @@ func TestAdminUserController_Update_InvalidBody(t *testing.T) {
 
 func TestAdminUserController_Update_UserNotFound(t *testing.T) {
 	repo := &mocks.UserRepositoryMock{}
-	repo.On("GetUserByID", uint(1)).Return(nil, errors.New("not found"))
+	repo.On("GetUserByID", uint(1)).Return(nil, nil) // 本物の GetUserByID は、見つからないとき (nil, nil) を返す（SOCAIAGENT-776）
 
 	body, _ := json.Marshal(map[string]bool{"is_admin": true})
 	req := httptest.NewRequest(http.MethodPut, "/api/admin/users/1", bytes.NewReader(body))

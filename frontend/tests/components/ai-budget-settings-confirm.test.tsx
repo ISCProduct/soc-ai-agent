@@ -133,7 +133,8 @@ describe('AIBudgetSettings 上限の解除の確認ダイアログ', () => {
 
     resolveDelete({ ok: true, status: 200, body: '{}' })
 
-    const status = await screen.findByText('AI利用上限を解除しました')
+    // 結果のメッセージは MUI の Alert（role="status"）。フォーカスは文字ではなく、その外枠に移る（SOCAIAGENT-532）
+    const status = (await screen.findByText('AI利用上限を解除しました')).closest('[role="status"]')
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(deleteCalls(fetchMock)).toHaveLength(1)
     // 一覧を取り直して行が消え、フォーカスは消えた行ではなく結果のメッセージへ移る
@@ -184,9 +185,75 @@ describe('AIBudgetSettings 上限の解除の確認ダイアログ', () => {
     const dialog = await openDialog()
     fireEvent.click(within(dialog).getByRole('button', { name: '解除する' }))
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('利用者ID 12：解除に失敗しました（テスト）')
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('利用者ID 12：解除に失敗しました（テスト）')
+    // 次にすることを添える（SOCAIAGENT-841）
+    expect(alert).toHaveTextContent('時間をおいて、もう一度解除してください。')
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     // 解除されていないので、行は残る
     expect(screen.getByRole('button', { name: '解除' })).toBeInTheDocument()
+    // メッセージはカードの一番上に出るので、フォーカスをそこへ移して見える位置へ動かす（SOCAIAGENT-841）
+    await waitFor(() => expect(alert).toHaveFocus())
+  })
+
+  it('解除の API が 500 でも、対象と次にすることを添えて知らせ、フォーカスをエラーへ移す', async () => {
+    mockFetch(() => ({ ok: false, status: 500, body: JSON.stringify({ error: 'internal server error' }) }))
+    render(<AIBudgetSettings />)
+
+    const dialog = await openDialog()
+    fireEvent.click(within(dialog).getByRole('button', { name: '解除する' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('利用者ID 12：internal server error 時間をおいて、もう一度解除してください。')
+    await waitFor(() => expect(alert).toHaveFocus())
+  })
+
+  it('ほかの管理者が先に解除していても（API は 204）、成功として一覧を読み直し、行が消える', async () => {
+    // バックエンドの解除は、無い設定を消しても 204 を返す（DeleteSetting は消した件数を見ない）。
+    // 一覧の取り直しでは、もう返ってこない（SOCAIAGENT-841）
+    const fetchMock = mockFetch(() => ({ ok: true, status: 204, body: '' }))
+    render(<AIBudgetSettings />)
+
+    const dialog = await openDialog()
+    fireEvent.click(within(dialog).getByRole('button', { name: '解除する' }))
+
+    expect(await screen.findByText('AI利用上限を解除しました')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('button', { name: '解除' })).not.toBeInTheDocument())
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(fetchMock.mock.calls.filter((c) => (c[1]?.method || 'GET').toUpperCase() === 'GET')).toHaveLength(2)
+  })
+
+  it('読み直しの途中で別の行の解除を開いてキャンセルすると、フォーカスは前回のメッセージではなく「解除」ボタンに残る', async () => {
+    let listCalls = 0
+    let resolveRefetch: () => void = () => {}
+    const fetchMock = mockFetch(undefined, [SETTING, SCHOOL_SETTING])
+    const base = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if ((init?.method || 'GET').toUpperCase() === 'GET' && ++listCalls === 2) {
+        await new Promise<void>((resolve) => { resolveRefetch = resolve })
+      }
+      return base(input, init)
+    })
+    render(<AIBudgetSettings />)
+
+    // 利用者の行を解除する。一覧の読み直しは止めておく
+    const first = await openDialog(0)
+    fireEvent.click(within(first).getByRole('button', { name: '解除する' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(listCalls).toBe(2)
+
+    // 読み直しの途中で、学校の行の解除を開いてキャンセルする
+    const schoolButton = screen.getAllByRole('button', { name: '解除' })[1]
+    schoolButton.focus()
+    fireEvent.click(schoolButton)
+    const second = await screen.findByRole('dialog', { name: 'AI利用上限を解除' })
+    fireEvent.click(within(second).getByRole('button', { name: 'キャンセル' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    // 読み直しが終わっても、フォーカスは学校の行の「解除」ボタンのまま
+    resolveRefetch()
+    await waitFor(() => expect(screen.getAllByRole('button', { name: '解除' })).toHaveLength(1))
+    await waitFor(() => expect(screen.queryByText('設定を読み込んでいます...')).not.toBeInTheDocument())
+    expect(screen.getByRole('button', { name: '解除' })).toHaveFocus()
   })
 })

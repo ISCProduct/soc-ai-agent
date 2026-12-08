@@ -54,6 +54,7 @@ export default function InterviewSummary({ report, utterances, userId, theme = '
   const [suggestionsLoading, setSuggestionsLoading] = useState(false)
   const [suggestionsError, setSuggestionsError] = useState<string | null>(null)
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null)
+  const [copyError, setCopyError] = useState(false)
   const [sourceUtterances, setSourceUtterances] = useState<InterviewUtterance[] | null>(utterances ?? null)
   const [sourceLoading, setSourceLoading] = useState(false)
   const [sourceError, setSourceError] = useState<string | null>(null)
@@ -111,7 +112,15 @@ export default function InterviewSummary({ report, utterances, userId, theme = '
   }
 
   const handleCopy = async (text: string, idx: number) => {
-    await navigator.clipboard.writeText(text)
+    try {
+      await navigator.clipboard.writeText(text)
+    } catch {
+      // 権限拒否・非 HTTPS など。コピー済みの表示は出さず、手でコピーできることを伝える
+      setCopyError(true)
+      setTimeout(() => setCopyError(false), 4000)
+      return
+    }
+    setCopyError(false)
     setCopiedIdx(idx)
     setTimeout(() => setCopiedIdx(null), 2000)
   }
@@ -360,6 +369,12 @@ export default function InterviewSummary({ report, utterances, userId, theme = '
           ) : suggestionsError ? (
             <Alert severity="error">{suggestionsError}</Alert>
           ) : suggestions && suggestions.length > 0 ? (
+            <>
+            {copyError && (
+              <Alert severity="warning" role="alert" sx={{ mb: 1.5 }}>
+                コピーできませんでした。文章を選択して、手でコピーしてください。
+              </Alert>
+            )}
             <Stack spacing={2}>
               {suggestions.map((item, i) => (
                 <Box key={i}>
@@ -421,6 +436,7 @@ export default function InterviewSummary({ report, utterances, userId, theme = '
                 </Box>
               ))}
             </Stack>
+            </>
           ) : suggestions !== null ? (
             <Typography variant="body2" sx={{ color: textMuted }}>提案はありません。</Typography>
           ) : null}

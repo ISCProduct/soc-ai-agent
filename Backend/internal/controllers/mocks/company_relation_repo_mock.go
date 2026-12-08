@@ -2,6 +2,7 @@ package mocks
 
 import (
 	"Backend/internal/models"
+	"context"
 
 	"github.com/stretchr/testify/mock"
 )
@@ -53,6 +54,14 @@ func (m *CompanyRelationQueryRepositoryMock) GetJobPositionsByCompany(companyID 
 
 func (m *CompanyRelationQueryRepositoryMock) GetCompaniesFiltered(limit, offset int, industry, name, tech string) ([]models.Company, int64, error) {
 	args := m.Called(limit, offset, industry, name, tech)
+	if v := args.Get(0); v != nil {
+		return v.([]models.Company), args.Get(1).(int64), args.Error(2)
+	}
+	return nil, 0, args.Error(2)
+}
+
+func (m *CompanyRelationQueryRepositoryMock) GetCorrelationCompaniesFiltered(ctx context.Context, limit, offset int, name string) ([]models.Company, int64, error) {
+	args := m.Called(ctx, limit, offset, name)
 	if v := args.Get(0); v != nil {
 		return v.([]models.Company), args.Get(1).(int64), args.Error(2)
 	}

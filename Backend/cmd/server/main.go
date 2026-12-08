@@ -77,13 +77,13 @@ import (
 	"Backend/internal/services/training/scorerexport"
 	"Backend/internal/services/userpreference"
 	"Backend/internal/services/videoretention"
+	"Backend/internal/usagectx"
 	"context"
 	"log"
 	"log/slog"
 	"net/http"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/labstack/echo/v4"
 )
@@ -274,15 +274,14 @@ func main() {
 	// Redis（#617）: レート制限共有 + 永続ジョブキュー。未設定時はインメモリ/go func フォールバック。
 	rdb := redisx.NewFromEnv()
 	if rdb != nil {
-		middleware.ConfigureRateLimiters(
-			middleware.NewRedisRateLimiter(rdb, "login", time.Minute, 20),
-			middleware.NewRedisRateLimiter(rdb, "password_reset", time.Hour, 5),
-		)
+		// 全てのIP/利用者単位の制限器を共有Redisへ（複数タスクでも上限が二重にならない）
+		middleware.UseRedisRateLimiters(rdb)
 	}
 	var jobEnqueuer shared.JobEnqueuer
 	var queueServer *queue.Server
+	var qClient *queue.Client
 	if rdb != nil {
-		qClient := queue.NewClient(rdb)
+		qClient = queue.NewClient(rdb)
 		jobEnqueuer = &queue.EnqueuerAdapter{Client: qClient}
 	}
 
@@ -408,6 +407,13 @@ func main() {
 	if rdb != nil {
 		queueServer = queue.NewServer(rdb)
 		queueServer.RegisterHandlers(emailService, interviewService, diagnosisQualityService)
+		// 再マッチング（SOCAIAGENT-824）。直接実行と同じく、費用の配賦先と予算判定を載せた context で呼ぶ。
+		queueServer.RegisterMatchingHandler(queue.MatchingRecalculatorFunc(
+			func(ctx context.Context, userID, orgID uint, sessionID string) error {
+				ctx = usagectx.WithActor(ctx, userID, orgID)
+				ctx = costs.WithUserAIBudgetCheck(ctx, aiBudgetService, userID)
+				return matchingService.CalculateMatching(ctx, userID, sessionID)
+			}), qClient)
 		if err := queueServer.Start(); err != nil {
 			log.Printf("[queue] failed to start worker: %v", err)
 		}
@@ -417,6 +423,13 @@ func main() {
 	crossFeatureService := flywheel.NewCrossFeatureIntegrationService(userWeightScoreRepo)
 	crossFeatureService.SetGrowthRecorder(growthRecorder)
 	interviewService.SetCrossFeatureService(crossFeatureService)
+	// 面接の全体同時数の上限（SOCAIAGENT-823）。0 以下で無制限。Redis があれば複数タスクで共有する。
+	interviewCapacityGate := interview.NewCapacityGate(rdb,
+		int64(shared.GetIntEnv("INTERVIEW_MAX_CONCURRENT_SESSIONS", 30)),
+		interview.SlotTTLMinutes(shared.GetIntEnv("INTERVIEW_SLOT_TTL_MINUTES", 45)))
+	// 学校（組織）単位の上限。1 校が全体枠を食い尽くさないための設定。0 以下は学校単位では制限しない。
+	interviewCapacityGate.SetOrgLimit(int64(shared.GetIntEnv("INTERVIEW_MAX_CONCURRENT_SESSIONS_PER_ORG", 0)))
+	interviewService.SetCapacityGate(interviewCapacityGate)
 	interviewService.SetMatchingRunner(matchingService)
 	interviewService.SetAIBudget(aiBudgetService)
 	interviewService.SetCompanyQuestionRepo(interviewCompanyQuestionRepo)
@@ -430,6 +443,9 @@ func main() {
 	})
 	resumeService.SetCrossFeatureService(crossFeatureService)
 	resumeService.SetMatchingRunner(matchingService)
+	if jobEnqueuer != nil {
+		resumeService.SetJobEnqueuer(jobEnqueuer)
+	}
 	resumeService.SetAIBudget(aiBudgetService)
 
 	// コントローラー層の初期化
@@ -450,6 +466,8 @@ func main() {
 	correlationMapService := company.NewCompanyCorrelationMapService(companyRepo, companyRelationRepo)
 	correlationMapService.SetBusinessTagRepository(businessTagRepo)
 	relationController.SetCorrelationMapService(correlationMapService)
+	interviewHintGapRepo := repositories.NewInterviewHintGapRepository(db)
+	relationController.SetHintGapRecorder(interviewHintGapRepo)
 	companyValidator := company.NewCompanyValidationService(companyPublicRepo, aiClient)
 	companyValidator.SetSearchBudget(companySearchBudget)
 	companyValidator.SetSearchFlight(companySearchFlight)
@@ -463,6 +481,7 @@ func main() {
 	// 企業検索・マッチング・面接ヒントからも参照できるようになる（#1124）。
 	resumeService.SetCompanyProvisioner(infoFetcher)
 	adminCompanyController := admincontrollers.NewAdminCompanyController(companyRepo, auditLogService, gbizInfoService, aiClient)
+	adminCompanyController.SetHintGapStore(interviewHintGapRepo)
 	adminCompanyController.SetBusinessTagRepository(businessTagRepo)
 	adminCompanyController.SetCompanySearchGuards(companySearchBudget, companySearchFlight)
 	adminCompanyController.SetSchoolRestrictionChecker(func(adminUserID uint) (bool, error) {
@@ -544,6 +563,8 @@ func main() {
 	adminDashboardController.SetOrganizationService(organizationService)
 	adminDashboardController.SetFunnelSource(repositories.NewConversionFunnelRepository(db))
 	adminCostsController := admincontrollers.NewAdminCostsController(apiCostService, realtimeUsageService, companySearchBudget)
+	adminCostsController.SetInterviewCapacity(interviewCapacityGate)
+	adminCostsController.SetOrganizationNames(repositories.NewOrganizationRepository(db))
 	adminAIBudgetController := admincontrollers.NewAIBudgetController(aiBudgetService, auditLogService)
 	userAIBudgetController := usercontrollers.NewAIBudgetController(aiBudgetService)
 	adminVectorService := admin.NewAdminVectorService()
@@ -644,7 +665,8 @@ func main() {
 	aiBudgetGuards := routes.NewAIBudgetGuards(aiBudgetService)
 	routes.SetupChatRoutes(api, chatController, cfg.UserSecret, userDeletionService, organizationService, aiBudgetGuards)
 	routes.SetupCompanyRoutes(api, relationController, cfg.UserSecret, userDeletionService, organizationService, aiBudgetGuards)
-	researchChatService := company.NewResearchChatService(companyRepo, companyResearchRepo, researchRAG, aiClient, repositories.NewResearchChatQuotaRepository(db))
+	// 学生向けの公開 API なので、登記照合のゲート（SOCAIAGENT-617）の掛かった取得を渡す
+	researchChatService := company.NewResearchChatService(companyPublicRepo, companyResearchRepo, researchRAG, aiClient, repositories.NewResearchChatQuotaRepository(db))
 	{
 		ondemandLLM := companyfetch.NewLLM(aiClient)
 		ondemandFill := company.NewResearchOnDemandFillService(companyResearchRepo, ondemandLLM, researchRAG, aiClient)
@@ -758,7 +780,7 @@ func main() {
 	// 共有シークレットのみで認証する(#861)
 	api.POST("/admin/whats-new/ingest", releaseNoteController.Ingest, routes.EchoStaticSecretAuth(cfg.ServiceSecret))
 
-	startMaintenanceJobs(crawlService, userDeletionService, notificationService, pendingRegistrationRepo, refreshTokenRepo, companyUserRefreshRepo, scoreValidationService, apiCallLogRepo, videoretention.NewPurger(videoRepo, s3UploadService))
+	startMaintenanceJobs(crawlService, userDeletionService, notificationService, pendingRegistrationRepo, refreshTokenRepo, companyUserRefreshRepo, scoreValidationService, apiCallLogRepo, videoretention.NewPurger(videoRepo, s3UploadService), videoUploadSweeper(videoRepo, s3UploadService))
 
 	startServer(e, cfg.ServerPort, interviewService, queueServer, crawlService)
 }

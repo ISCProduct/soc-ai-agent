@@ -8,6 +8,7 @@ import {
 } from '@mui/material'
 import { authService } from '@/lib/auth'
 import { useRequirePlatformAdmin } from '@/lib/admin/use-require-platform-admin'
+import { formatAdminTimestamp } from '@/lib/admin/format-timestamp'
 import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContainer'
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader'
 import { AdminPanel, AdminPanelBody } from '@/components/admin/AdminPanel'
@@ -134,7 +135,7 @@ export default function PageContent() {
                     メタデータ: {renderMetadata(log.metadata)}
                   </Typography>
                   <Typography variant="caption" color="text.secondary">
-                    {log.created_at}
+                    {formatAdminTimestamp(log.created_at)}
                   </Typography>
                 </Stack>
               </AdminListCard>

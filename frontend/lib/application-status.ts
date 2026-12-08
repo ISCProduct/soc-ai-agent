@@ -91,7 +91,7 @@ const USER_TRANSITIONS: Record<string, string[]> = {
 
 const ADMIN_TRANSITIONS: Record<string, string[]> = {
   not_applied: ['applied'],
-  applied: ['document_screening', 'withdrawn'],
+  applied: ['document_screening', 'rejected', 'withdrawn'],
   document_screening: ['document_passed', 'rejected', 'withdrawn'],
   document_passed: ['interview_scheduled', 'withdrawn'],
   interview_scheduled: ['interview_in_progress', 'withdrawn'],
