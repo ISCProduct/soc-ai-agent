@@ -17,6 +17,7 @@ import (
 	"Backend/internal/services/houjinbangou"
 
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 type fakeHoujin struct {
@@ -76,6 +77,32 @@ func TestAdminCompanyController_CorporateNumberCandidates(t *testing.T) {
 				nums = append(nums, c.CorporateNumber)
 			}
 			require.Equal(t, tt.wantNums, nums)
+		})
+	}
+}
+
+// 企業が無いときだけ 404。DB 障害は 500 で返し、外部 API は呼ばない。
+func TestAdminCompanyController_CorporateNumberCandidates_FindError(t *testing.T) {
+	tests := []struct {
+		name     string
+		err      error
+		wantCode int
+	}{
+		{"企業が無いは404", gorm.ErrRecordNotFound, http.StatusNotFound},
+		{"DB障害は500", errors.New("db down"), http.StatusInternalServerError},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := &mocks.CompanyRepositoryMock{}
+			repo.On("FindByID", uint(1)).Return(nil, tt.err)
+			ctrl := admincontrollers.NewAdminCompanyController(repo, &mocks.AuditLogServiceMock{}, nil)
+			fake := &fakeHoujin{enabled: true}
+			ctrl.SetCorporateNumberSearcher(fake)
+			ctx := testsupport.NewCtx(httptest.NewRequest(http.MethodGet, "/", nil), httptest.NewRecorder())
+			ctx.SetParamNames("id")
+			ctx.SetParamValues("1")
+			testsupport.AssertStatus(t, ctrl.CorporateNumberCandidates, ctx, tt.wantCode)
+			require.Zero(t, fake.calls)
 		})
 	}
 }

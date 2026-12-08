@@ -319,6 +319,7 @@ func (ctrl *CompanyRelationController) GetCompanyBrief(ctx echo.Context) error {
 		"found":      true,
 		"company_id": c.ID,
 		"name":       c.Name,
+		"basic_only": c.BasicOnly, // 法人番号が未解決なら基本情報のみ（SOCAIAGENT-827）
 	})
 }
 

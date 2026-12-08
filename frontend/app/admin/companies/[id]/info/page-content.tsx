@@ -60,6 +60,9 @@ export default function PageContent() {
 
   // 法人番号は reducer の外で持つ（SOCAIAGENT-827）
   const [corporateNumber, setCorporateNumber] = useState('')
+  // 保存済みの法人番号。変えたときだけ PUT に載せ、確定保存後の読み直しで未保存の入力を消さないために使う
+  const [savedCorporateNumber, setSavedCorporateNumber] = useState('')
+  const [candidateSaving, setCandidateSaving] = useState(false)
   // 法人番号の候補（国税庁 API）。自動では確定せず、運営が選んで確定する（SOCAIAGENT-827）
   const [candidates, setCandidates] = useState<CorporateNumberCandidate[] | null>(null)
   const [candidateMsg, setCandidateMsg] = useState('')
@@ -75,14 +78,16 @@ export default function PageContent() {
     lastModelUsed, promptVersion, lastFetchConfidence,
   } = form
 
-  const loadCompany = () => {
+  // keepCorporateNumber: 読み直しても入力中（未保存）の法人番号は残す
+  const loadCompany = (keepCorporateNumber = false) => {
     fetch(`/api/admin/companies/${id}`, {
       headers: authService.getAdminFetchHeaders(),
     })
       .then((r) => r.json())
       .then((data) => {
         dispatch({ type: 'loaded', data })
-        setCorporateNumber(data.corporate_number || '')
+        setSavedCorporateNumber(data.corporate_number || '')
+        if (!keepCorporateNumber) setCorporateNumber(data.corporate_number || '')
         setPreviewPending(false)
       })
       .catch(() => setError('企業情報の取得に失敗しました'))
@@ -196,8 +201,14 @@ export default function PageContent() {
         return
       }
       dispatch({ type: 'payload', data })
-      loadCompany()
-      setSuccess('プレビュー内容を確定して保存しました。')
+      // 確定保存は法人番号を送らない。入力中の番号は消さず、別途保存が要ることを知らせる
+      const unsavedNumber = corporateNumber.trim() !== savedCorporateNumber
+      loadCompany(true)
+      setSuccess(
+        unsavedNumber
+          ? 'プレビュー内容を確定して保存しました。法人番号はまだ保存されていません。「手入力のみ保存」で保存してください。'
+          : 'プレビュー内容を確定して保存しました。',
+      )
     } catch {
       setError('確定保存中に通信エラーが発生しました。時間をおいて再度お試しください。')
     } finally {
@@ -213,10 +224,6 @@ export default function PageContent() {
       const res = await fetch(`/api/admin/companies/${id}/corporate-number-candidates`, {
         headers: authService.getAdminFetchHeaders(),
       })
-      if (res.status === 503) {
-        setCandidateMsg('法人番号 API が未設定のため候補を出せません。手入力してください')
-        return
-      }
       const d = await res.json().catch(() => ({}))
       if (!res.ok) {
         setCandidateMsg(d?.error || d?.message || '候補の取得に失敗しました')
@@ -232,21 +239,30 @@ export default function PageContent() {
 
   // 候補を選んだ番号だけを保存する（他の入力欄の未保存の編集は送らない）。検査用数字の検証は API 側
   const confirmCandidate = async (number: string) => {
+    if (candidateSaving) return
+    setCandidateSaving(true)
     setError('')
     setSuccess('')
-    const res = await fetch(`/api/admin/companies/${id}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', ...authService.getAdminFetchHeaders() },
-      body: JSON.stringify({ corporate_number: number }),
-    })
-    if (!res.ok) {
-      const d = await res.json().catch(() => ({}))
-      setError(d?.error || '法人番号の保存に失敗しました')
-      return
+    try {
+      const res = await fetch(`/api/admin/companies/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', ...authService.getAdminFetchHeaders() },
+        body: JSON.stringify({ corporate_number: number }),
+      })
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}))
+        setError(d?.error || '法人番号の保存に失敗しました')
+        return
+      }
+      setCorporateNumber(number)
+      setSavedCorporateNumber(number)
+      setCandidates(null)
+      setSuccess('法人番号を確定しました')
+    } catch {
+      setError('法人番号の保存中に通信エラーが発生しました。保存されたか画面を読み直して確認し、再度お試しください。')
+    } finally {
+      setCandidateSaving(false)
     }
-    setCorporateNumber(number)
-    setCandidates(null)
-    setSuccess('法人番号を確定しました')
   }
 
   const handleSave = async () => {
@@ -264,8 +280,10 @@ export default function PageContent() {
         industry,
         location,
         website_url: websiteUrl,
-        // 空のままなら送らない（API は未指定を変更なしとして扱う）
-        ...(corporateNumber.trim() ? { corporate_number: corporateNumber.trim() } : {}),
+        // 変えたときだけ送る（API は未指定を変更なしとして扱う。保存済みの番号を検査し直さない）
+        ...(corporateNumber.trim() && corporateNumber.trim() !== savedCorporateNumber
+          ? { corporate_number: corporateNumber.trim() }
+          : {}),
         founded_year: foundedYear ? parseInt(foundedYear, 10) : undefined,
         employee_count: employeeCount ? parseInt(employeeCount, 10) : undefined,
         main_business: mainBusiness,
@@ -284,6 +302,7 @@ export default function PageContent() {
       return
     }
     setPreviewPending(false)
+    if (corporateNumber.trim()) setSavedCorporateNumber(corporateNumber.trim())
     setSuccess('保存しました')
   }
 
@@ -430,7 +449,7 @@ export default function PageContent() {
                         {c.corporate_number}・{c.address || '所在地不明'}
                       </Typography>
                     </Stack>
-                    <Button size="small" variant="contained" onClick={() => confirmCandidate(c.corporate_number)} aria-label={`${c.name}（${c.corporate_number}）をこの番号で確定`}>
+                    <Button size="small" variant="contained" onClick={() => confirmCandidate(c.corporate_number)} disabled={candidateSaving} aria-label={`${c.name}（${c.corporate_number}）をこの番号で確定`}>
                       この番号で確定
                     </Button>
                   </Stack>
@@ -545,7 +564,7 @@ export default function PageContent() {
         )}
 
         {isPlatform ? (
-          <Button variant="outlined" onClick={handleSave} disabled={!name.trim()}>
+          <Button variant="outlined" onClick={handleSave} disabled={!name.trim() || candidateSaving}>
             手入力のみ保存（メタデータ更新なし）
           </Button>
         ) : (

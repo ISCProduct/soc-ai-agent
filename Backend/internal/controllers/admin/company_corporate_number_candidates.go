@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"Backend/internal/controllers/httpapi"
 	"Backend/internal/services/houjinbangou"
 
 	"github.com/labstack/echo/v4"
@@ -43,7 +44,7 @@ func (c *AdminCompanyController) CorporateNumberCandidates(ctx echo.Context) err
 	}
 	company, err := c.repo.FindByID(uint(id))
 	if err != nil {
-		return echo.NewHTTPError(http.StatusNotFound, "company not found")
+		return httpapi.NotFoundOrInternal(err, "company not found") // DB 障害は 500
 	}
 	if c.houjin == nil || !c.houjin.Enabled() {
 		return echo.NewHTTPError(http.StatusServiceUnavailable, "法人番号 API が未設定のため候補を出せません。手入力してください")

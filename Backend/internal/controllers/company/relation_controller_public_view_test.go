@@ -1,6 +1,7 @@
 package company_test
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -131,5 +132,36 @@ func TestCompanyRelationController_法人番号ゲート_周辺経路(t *testing
 				}
 			})
 		}
+	}
+}
+
+// SOCAIAGENT-827: /brief も基本情報のみの応答かどうかを basic_only で返す。
+func TestCompanyRelationController_GetCompanyBrief_BasicOnly(t *testing.T) {
+	tests := []struct {
+		name            string
+		corporateNumber string
+		want            bool
+	}{
+		{"未解決は true", "", true},
+		{"解決済みは false", "1234567890123", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := &mocks.CompanyRelationQueryRepositoryMock{}
+			repo.On("GetCompaniesFiltered", 1, 0, "", "合成株式会社", "").
+				Return([]models.Company{{ID: 1, Name: "合成株式会社", CorporateNumber: tt.corporateNumber}}, int64(1), nil)
+			rec := httptest.NewRecorder()
+			ctx := testsupport.NewCtx(httptest.NewRequest(http.MethodGet, "/api/companies/brief?name=合成株式会社", nil), rec)
+			testsupport.AssertStatus(t, newCompanyRelationController(repo).GetCompanyBrief, ctx, http.StatusOK)
+			var body struct {
+				BasicOnly bool `json:"basic_only"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			if body.BasicOnly != tt.want {
+				t.Fatalf("basic_only=%v want %v: %s", body.BasicOnly, tt.want, rec.Body.String())
+			}
+		})
 	}
 }
