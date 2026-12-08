@@ -50,6 +50,11 @@ export default function PageContent() {
   const [loading, setLoading] = useState(true)
   /** 絞り込みを素早く切り替えたとき、後着の古い応答で一覧を上書きしないための番号 */
   const loadSeq = useRef(0)
+  /**
+   * 保存成功時点の loadSeq。それ以前に始まった一覧応答は、保存した行だけ上書きしない。
+   * 保存時に loadSeq は進めない。進めると、先行取得の finally が loading を戻せなくなる。
+   */
+  const savedRows = useRef<Map<number, { status: string; notes: string; loadSeqAtSave: number }>>(new Map())
   const [pending, setPending] = useState<Record<number, { status: string; notes: string }>>({})
   /** 保存中の応募ID。同じ行の「更新」の連打を防ぐ（行ごと。ほかの行は押せる） */
   const [savingIds, setSavingIds] = useState<Set<number>>(new Set())
@@ -92,7 +97,16 @@ export default function PageContent() {
         setError(data?.error || '応募一覧の取得に失敗しました')
         return
       }
-      const list: AdminApplication[] = data?.applications || []
+      const list: AdminApplication[] = (data?.applications || []).map((row: AdminApplication) => {
+        const saved = savedRows.current.get(row.id)
+        if (!saved) return row
+        // この取得は保存より後に始まっている。サーバの値を使い、保護は捨てる
+        if (seq > saved.loadSeqAtSave) {
+          savedRows.current.delete(row.id)
+          return row
+        }
+        return { ...row, status: saved.status, notes: saved.notes }
+      })
       const nextTotal = typeof data?.total === 'number' ? data.total : list.length
       // 更新で総件数が減り、今のページが最終ページを超えたら有効な最終ページで取り直す（page 変更で effect が再取得する）
       const lastPage = Math.max(0, Math.ceil(nextTotal / PAGE_SIZE) - 1)
@@ -143,12 +157,19 @@ export default function PageContent() {
         delete copy[app.id]
         return copy
       })
+      const savedStatus = data?.status ?? next.status
+      const savedNotes = data?.notes ?? next.notes
+      savedRows.current.set(app.id, {
+        status: savedStatus,
+        notes: savedNotes,
+        loadSeqAtSave: loadSeq.current,
+      })
       // 一覧を取り直さず、保存した行だけ差し替える（全体のスケルトンに戻さない）。
       // 絞り込みに合わなくなった行はその場に残り、次の読み込みで消える。
       setApplications((prev) =>
         prev.map((a) =>
           a.id === app.id
-            ? { ...a, status: data?.status ?? next.status, notes: data?.notes ?? next.notes }
+            ? { ...a, status: savedStatus, notes: savedNotes }
             : a,
         ),
       )

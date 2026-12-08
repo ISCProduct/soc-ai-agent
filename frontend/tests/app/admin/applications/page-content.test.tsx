@@ -284,6 +284,76 @@ describe('管理画面の応募ステータス更新', () => {
     expect(fetchMock.mock.calls.filter(isListGet)).toHaveLength(getsBefore)
   })
 
+  it('保存開始前の一覧応答は、保存した行を元に戻さない', async () => {
+    const initial = deferred<ReturnType<typeof jsonRes>>()
+    const stale = deferred<ReturnType<typeof jsonRes>>()
+    const later = deferred<ReturnType<typeof jsonRes>>()
+    const patch = deferred<ReturnType<typeof jsonRes>>()
+    let gets = 0
+    const applied: AppRow = {
+      id: 1,
+      user_id: 10,
+      company_id: 1,
+      company_name: 'A社',
+      status: 'applied',
+      notes: '',
+    }
+    const fetchMock = jest.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = (init?.method || 'GET').toUpperCase()
+      if (method === 'PATCH') return patch.promise
+      if (url.startsWith('/api/admin/applications')) {
+        gets += 1
+        if (gets === 1) return initial.promise
+        if (gets === 2) return stale.promise
+        return later.promise
+      }
+      return Promise.resolve(jsonRes({}))
+    })
+    global.fetch = fetchMock as unknown as typeof fetch
+    render(<PageContent />)
+    await act(async () => {
+      initial.resolve(jsonRes({ applications: [{ ...applied }], total: 1 }))
+    })
+    await screen.findByText('A社')
+
+    await chooseStatus(rowOf('A社'), '書類選考中')
+    fireEvent.click(within(rowOf('A社')).getByRole('button', { name: '更新' }))
+    await waitFor(() => expect(patchCalls(fetchMock)).toHaveLength(1))
+
+    // 保存完了前に絞り込みを変え、保存前の一覧を返す GET を始める
+    selectStatusFilter(STATUS_LABELS.applied)
+    await waitFor(() => expect(fetchMock.mock.calls.filter(isListGet)).toHaveLength(2))
+
+    await act(async () => {
+      patch.resolve(jsonRes({ id: 1, status: 'document_screening', notes: '' }))
+    })
+    await act(async () => {
+      stale.resolve(jsonRes({ applications: [{ ...applied }], total: 1 }))
+    })
+
+    await waitFor(() => {
+      expect(screen.queryByRole('status', { name: '応募を読み込み中' })).not.toBeInTheDocument()
+    })
+    expect(within(rowOf('A社')).getByRole('combobox')).toHaveTextContent('書類選考中')
+
+    // 保存より後に始まった取得は、サーバの一覧で置き換える
+    selectStatusFilter('すべて')
+    await waitFor(() => expect(fetchMock.mock.calls.filter(isListGet)).toHaveLength(3))
+    await act(async () => {
+      later.resolve(
+        jsonRes({
+          applications: [{ ...applied, company_name: '更新後のA社', status: 'offered', notes: '' }],
+          total: 1,
+        }),
+      )
+    })
+    expect(await screen.findByText('更新後のA社')).toBeInTheDocument()
+    expect(screen.getByText(STATUS_LABELS.offered)).toBeInTheDocument()
+    expect(screen.queryByText('書類選考中')).not.toBeInTheDocument()
+    expect(screen.queryByRole('status', { name: '応募を読み込み中' })).not.toBeInTheDocument()
+  })
+
   it('失敗後に保存中が解除され、もう一度押すと再送する', async () => {
     const fetchMock = mockApps(() => {
       throw new TypeError('Failed to fetch')
