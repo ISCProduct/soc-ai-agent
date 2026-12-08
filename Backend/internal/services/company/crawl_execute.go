@@ -4,6 +4,7 @@ import (
 	"Backend/domain/repository"
 	"Backend/internal/config"
 	"Backend/internal/models"
+	"Backend/internal/safego"
 	"Backend/internal/usagectx"
 	"context"
 	"errors"
@@ -87,7 +88,7 @@ func crawlClaimLease() time.Duration {
 func (s *CrawlService) keepClaim(id uint, held time.Time, lease time.Duration) func() {
 	done := make(chan struct{})
 	exited := make(chan struct{})
-	go func() {
+	safego.Go(func() {
 		defer close(exited)
 		ticker := time.NewTicker(max(lease/4, time.Millisecond))
 		defer ticker.Stop()
@@ -110,7 +111,7 @@ func (s *CrawlService) keepClaim(id uint, held time.Time, lease time.Duration) f
 				held = until
 			}
 		}
-	}()
+	})
 	return sync.OnceFunc(func() {
 		close(done)
 		<-exited
