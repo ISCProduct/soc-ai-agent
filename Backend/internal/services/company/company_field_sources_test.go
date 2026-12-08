@@ -110,6 +110,25 @@ func TestApplyCompanyInfoResult_ProtectsOfficial(t *testing.T) {
 			result:       CompanyInfoResult{EmployeeCount: 100, FieldSources: map[string]string{"employee_count": "gbizinfo"}},
 			wantLocation: "", wantEmp: 100, wantEmpSrc: "gbizinfo",
 		},
+		{
+			// マージの「既にある値を AI で上書きしない」、gBiz 再同期の「取得元が無い既存値は残す」と揃える。
+			name:         "取得元が無い既存の従業員数はAIで上書きしない",
+			company:      models.Company{EmployeeCount: 100},
+			result:       CompanyInfoResult{EmployeeCount: 999, FieldSources: map[string]string{"employee_count": "ai"}},
+			wantLocation: "", wantEmp: 100, wantEmpSrc: "",
+		},
+		{
+			name:         "取得元が無い既存の従業員数はgBiz由来の結果でも上書きしない",
+			company:      models.Company{EmployeeCount: 100},
+			result:       CompanyInfoResult{EmployeeCount: 999, FieldSources: map[string]string{"employee_count": "gbizinfo"}},
+			wantLocation: "", wantEmp: 100, wantEmpSrc: "",
+		},
+		{
+			name:         "取得元が無い既存の所在地は取得元不明の結果なら従来どおり置き換える",
+			company:      models.Company{Location: "東京都"},
+			result:       CompanyInfoResult{Location: "東京都千代田区"},
+			wantLocation: "東京都千代田区", wantEmp: 0, wantEmpSrc: "",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
