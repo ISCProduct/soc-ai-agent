@@ -1,6 +1,6 @@
 import { authService } from '../auth/index'
 import { fetchWithTimeout, LIST_FETCH_TIMEOUT_MS } from '../fetch-timeout'
-import { extractApiErrorMessage } from '../interview/utils'
+import { extractApiErrorMessage, InterviewCapacityError } from '../interview/utils'
 
 /** 発話保存のタイムアウト。再試行前提なので一覧系より短くする（#1476） */
 const UTTERANCE_FETCH_TIMEOUT_MS = 8_000
@@ -176,7 +176,12 @@ export const interviewApi = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ user_id: userId }),
     })
-    if (!res.ok) throw new Error(extractApiErrorMessage(await res.text()))
+    if (!res.ok) {
+      const body = await res.text()
+      // 429 はレート制限・AI予算でも返るため、同時数の上限はコードで見分ける
+      if (res.status === 429 && body.includes('"INTERVIEW_CAPACITY_FULL"')) throw new InterviewCapacityError()
+      throw new Error(extractApiErrorMessage(body))
+    }
     return res.json()
   },
 
@@ -303,51 +308,102 @@ export const interviewApi = {
     return res.json()
   },
 
-  uploadVideo(
+  /**
+   * 録画をブラウザから S3 へ直接送る（SOCAIAGENT-830）。
+   * 1) 署名付き URL をもらう → 2) S3 へ PUT（進捗は onProgress）→ 3) 届いたことを backend に確かめさせる。
+   * S3 への PUT にはログインのヘッダを付けない（署名付き URL だけで認可される）。
+   */
+  async uploadVideo(
     sessionId: number,
-    userId: number,
     blob: Blob,
     onProgress?: (percent: number) => void,
   ): Promise<{ video_id: number; status: string }> {
-    return new Promise((resolve, reject) => {
-      void (async () => {
-        try {
-                } catch (e) {
-          reject(e instanceof Error ? e : new Error(String(e)))
-          return
-        }
+    // 送り先のバケットが CSP に入っていない環境（ビルド時に未設定）では、ブラウザが S3 への送信を拒否する。
+    // その場合は従来どおりサーバー経由で送る。旧経路はこの切り替えが全環境で済んだら消す。
+    if (!process.env.NEXT_PUBLIC_VIDEO_UPLOAD_ORIGIN) {
+      return atStage('legacy', async () => {
+        const form = new FormData()
+        form.append('video', blob, `interview_${sessionId}.webm`)
+        const text = await sendWithProgress('POST', `/api/bff/interviews/${sessionId}/upload-video`, authService.getUserFetchHeaders(), form, onProgress)
+        return JSON.parse(text) as { video_id: number; status: string }
+      })
+    }
+    // MediaRecorder の型は "video/webm;codecs=vp9,opus" のように付くので、基本の形式だけを申告する
+    const mimeType = blob.type.split(';')[0].trim() || 'video/webm'
+    const upload = await atStage('begin', async () => {
+      const res = await interviewFetch(`/api/bff/interviews/${sessionId}/videos/uploads`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ size_bytes: blob.size, mime_type: mimeType }),
+      })
+      if (!res.ok) throw new Error(extractApiErrorMessage(await res.text()))
+      return (await res.json()) as { video_id: number; upload_url: string; content_type: string }
+    })
 
-      const form = new FormData()
-      form.append('user_id', String(userId))
-      form.append('video', blob, `interview_${sessionId}.webm`)
+    // 署名に含めた形式と一致させる（違うと S3 が 403 を返す）。ログインのヘッダは付けない
+    await atStage('put', () => sendWithProgress('PUT', upload.upload_url, { 'Content-Type': upload.content_type }, blob, onProgress))
 
-      const xhr = new XMLHttpRequest()
-      xhr.open('POST', `/api/bff/interviews/${sessionId}/upload-video`)
-      const userHeaders = authService.getUserFetchHeaders()
-      Object.entries(userHeaders).forEach(([k, v]) => xhr.setRequestHeader(k, v))
-
-      if (onProgress) {
-        xhr.upload.onprogress = (e) => {
-          if (e.lengthComputable) {
-            onProgress(Math.round((e.loaded / e.total) * 100))
-          }
-        }
+    return atStage('complete', async () => {
+      const complete = () => interviewFetch(`/api/bff/interviews/${sessionId}/videos/${upload.video_id}/complete`, { method: 'POST' })
+      let done = await complete()
+      if (done.status === 409) {
+        // S3 の反映待ち。少し待って1回だけやり直す（届かなければサーバーの拾い直しが確定させる）
+        await new Promise((r) => setTimeout(r, VIDEO_COMPLETE_RETRY_MS))
+        done = await complete()
       }
-
-      xhr.onload = () => {
-        if (xhr.status >= 200 && xhr.status < 300) {
-          resolve(JSON.parse(xhr.responseText))
-        } else {
-          reject(new Error(xhr.responseText || `アップロードに失敗しました (HTTP ${xhr.status})`))
-        }
-      }
-      xhr.onerror = () => reject(new Error('ネットワークエラーが発生しました。接続を確認してください'))
-      xhr.ontimeout = () => reject(new Error('アップロードがタイムアウトしました'))
-      xhr.timeout = 30 * 60 * 1000 // 30分
-      xhr.send(form)
-      })()
+      // まだ届いていないだけなら、後でサーバーの拾い直しが done にし得る。残らなかった録画と分けて数える
+      if (done.status === 409) throw new VideoUploadError('complete_pending', new Error(extractApiErrorMessage(await done.text())))
+      if (!done.ok) throw new Error(extractApiErrorMessage(await done.text()))
+      return (await done.json()) as { video_id: number; status: string }
     })
   },
+}
+
+const VIDEO_COMPLETE_RETRY_MS = 3_000
+
+/** 録画の送信のどこで失敗したか。本番で録画が残らない原因を段階ごとに数えるために使う（SOCAIAGENT-843）。 */
+export type VideoUploadStage = 'legacy' | 'begin' | 'put' | 'complete' | 'complete_pending'
+
+export class VideoUploadError extends Error {
+  constructor(readonly stage: VideoUploadStage, cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause })
+    this.name = 'VideoUploadError'
+  }
+}
+
+async function atStage<T>(stage: VideoUploadStage, run: () => Promise<T>): Promise<T> {
+  try {
+    return await run()
+  } catch (err) {
+    throw err instanceof VideoUploadError ? err : new VideoUploadError(stage, err)
+  }
+}
+
+function sendWithProgress(
+  method: string,
+  url: string,
+  headers: Record<string, string>,
+  body: Blob | FormData,
+  onProgress?: (percent: number) => void,
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open(method, url)
+    Object.entries(headers).forEach(([k, v]) => xhr.setRequestHeader(k, v))
+    if (onProgress) {
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100))
+      }
+    }
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) resolve(xhr.responseText)
+      else reject(new Error(`アップロードに失敗しました (HTTP ${xhr.status})`))
+    }
+    xhr.onerror = () => reject(new Error('ネットワークエラーが発生しました。接続を確認してください'))
+    xhr.ontimeout = () => reject(new Error('アップロードがタイムアウトしました'))
+    xhr.timeout = 30 * 60 * 1000 // 30分
+    xhr.send(body)
+  })
 }
 
 export const interviewLimits = {

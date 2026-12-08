@@ -9,4 +9,5 @@ type JobEnqueuer interface {
 	EnqueueEmailPasswordReset(email, token, appURL string) error
 	EnqueueInterviewReport(sessionID uint) error
 	EnqueueDiagnosisQuality(userID uint, sessionID string) error
+	EnqueueMatchingRecalc(userID, orgID uint, sessionID string) error
 }

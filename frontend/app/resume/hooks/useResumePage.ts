@@ -20,6 +20,12 @@ function userFacingMessage(message: unknown): string {
 }
 
 /**
+ * 履歴書ファイルの上限。本文全体の上限（Backend の BodyLimit 32M・next.config の proxyClientMaxBodySize 32mb）は
+ * multipart の境界やほかの項目も含むので、ファイルは余白を取って 30MB までにする
+ */
+const MAX_RESUME_UPLOAD_BYTES = 30 * 1024 * 1024
+
+/**
  * 履歴書レビューページの state・副作用・イベントハンドラ。
  */
 export function useResumePage() {
@@ -186,6 +192,11 @@ export function useResumePage() {
     // 既存のレビュー結果もクリアしない（アップロードは開始されていないため）。
     if (!file && !sourceUrl.trim()) {
       setUploadError('ファイルを選択するかURLを入力してください')
+      return
+    }
+    // 本文全体の上限（32MB）を超えると、届く前に英語の 413 や壊れたフォームの 400 で落ちる。送る前に日本語で止める（SOCAIAGENT-844）
+    if (file && file.size > MAX_RESUME_UPLOAD_BYTES) {
+      setUploadError('ファイルが大きすぎます（上限 30MB）。ページ数を減らすか、画質を下げて保存し直してください')
       return
     }
 

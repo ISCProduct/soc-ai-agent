@@ -263,7 +263,7 @@ func TestScheduleService_EnqueuesCalendarSyncOnlyWhenConnected(t *testing.T) {
 			t.Fatal(err)
 		}
 		repo.events[ev.ID].GoogleCalendarEventID = "g1"
-		if _, err := svc.Update(9, ev.ID, "テスト株式会社", "2次面接", "", at, ""); err != nil {
+		if _, err := svc.Update(9, ev.ID, "テスト株式会社", "2次面接", nil, at, nil); err != nil {
 			t.Fatal(err)
 		}
 		if err := svc.Delete(9, ev.ID); err != nil {
