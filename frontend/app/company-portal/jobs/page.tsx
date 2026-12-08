@@ -293,7 +293,7 @@ export default function CompanyPortalJobsPage() {
         </Paper>
       )}
 
-      <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} fullWidth maxWidth="sm" aria-labelledby="portal-job-form-title">
+      <Dialog open={dialogOpen} onClose={() => { if (!saving) setDialogOpen(false) }} fullWidth maxWidth="sm" aria-labelledby="portal-job-form-title">
         <DialogTitle id="portal-job-form-title">{editingId === null ? '求人を作る' : '求人を編集'}</DialogTitle>
         <DialogContent>
           {saveError && (
@@ -368,7 +368,7 @@ export default function CompanyPortalJobsPage() {
             <span />
           )}
           <Stack direction="row" spacing={1}>
-            <Button onClick={() => setDialogOpen(false)}>キャンセル</Button>
+            <Button disabled={saving} onClick={() => { if (!saving) setDialogOpen(false) }}>キャンセル</Button>
             <Button
               variant="contained"
               disabled={saving || !form.title.trim()}
@@ -382,7 +382,7 @@ export default function CompanyPortalJobsPage() {
 
       <Dialog
         open={confirmOpen}
-        onClose={() => setConfirmOpen(false)}
+        onClose={() => { if (!saving) setConfirmOpen(false) }}
         fullWidth
         maxWidth="xs"
         aria-labelledby="portal-job-delete-title"

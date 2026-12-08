@@ -192,6 +192,22 @@ describe('求人の保存失敗と再取得（SOCAIAGENT-785）', () => {
     expect(dialog.contains(screen.getByText(SAVE_ERROR))).toBe(true)
   })
 
+  it('保存中はダイアログを閉じられない', async () => {
+    let release: () => void = () => {}
+    create.mockImplementation(() => new Promise<void>((resolve) => { release = resolve }))
+    render(<CompanyPortalJobsPage />)
+    const dialog = await openNewJob('新しい職種')
+    fireEvent.click(within(dialog).getByRole('button', { name: '保存' }))
+
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'キャンセル' })).toBeDisabled())
+    fireEvent.click(within(dialog).getByRole('button', { name: 'キャンセル' }))
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+
+    await act(async () => { release() })
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
   it('開き直すと前回の保存エラーが消える', async () => {
     create.mockRejectedValue(new Error(SAVE_ERROR))
     render(<CompanyPortalJobsPage />)

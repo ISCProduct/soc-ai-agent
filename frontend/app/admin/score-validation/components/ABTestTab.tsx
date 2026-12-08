@@ -206,7 +206,7 @@ export function ABTestTab({ headers }: { headers: Record<string, string> }) {
         </Box>
       )}
 
-      <Dialog open={createOpen} onClose={() => setCreateOpen(false)} maxWidth="sm" fullWidth aria-labelledby="variant-create-title">
+      <Dialog open={createOpen} onClose={() => { if (!submitting) setCreateOpen(false) }} maxWidth="sm" fullWidth aria-labelledby="variant-create-title">
         <DialogTitle id="variant-create-title">バリアント作成</DialogTitle>
         <DialogContent>
           {createError && <Alert severity="error" sx={{ mt: 1 }}>{createError}</Alert>}
@@ -244,7 +244,7 @@ export function ABTestTab({ headers }: { headers: Record<string, string> }) {
           </Stack>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setCreateOpen(false)}>キャンセル</Button>
+          <Button disabled={submitting} onClick={() => { if (!submitting) setCreateOpen(false) }}>キャンセル</Button>
           <Button
             variant="contained"
             onClick={handleCreate}
