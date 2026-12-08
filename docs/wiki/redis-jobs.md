@@ -42,16 +42,73 @@ compose の `backend` サービスは `redis` に依存し、既定で `REDIS_UR
 
 ### AUTH トークンのローテーション
 
-`auth_token_update_strategy = "ROTATE"` を使う。新旧トークンを同時に通せる期間を作り、無停止で切り替える。
+ElastiCache の `auth_token_update_strategy` の意味（AWS 公式ドキュメント
+[Authenticating with the Valkey and Redis OSS AUTH command](https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/auth.html#auth-modifyng-token)）:
 
-1. `random_password.redis_auth` を `terraform apply -replace=random_password.redis_auth -target=aws_elasticache_replication_group.redis`
-   （ROTATE: 新トークンが追加され、旧トークンもまだ有効）
-2. `terraform apply -target=aws_secretsmanager_secret_version.redis_url` で secret を新トークンへ更新
-3. backend サービスを強制再デプロイ（タスク起動時に secret を読むため。全タスクが新トークンで `[redis] connected` を出すこと）
-4. 旧トークンを失効させるには、全タスクの切替後にもう一度 apply して `auth_token_update_strategy = "SET"` で確定する
-   （ROTATE のままだと旧トークンが残る場合がある。実機の挙動は apply 後に確認）
+| 値 | 動き |
+|----|------|
+| `ROTATE` | 新トークンを**足す**。旧トークンも残り、新旧どちらでも接続できる（最大2つ。3つ目を足すと最も古いものが消える） |
+| `SET` | 指定した1つ（最後に足したトークン）**だけ**を通す。旧トークンが消える。ROTATE の後でしか使えない |
+| `DELETE` | RBAC へ移るときだけ使う（ここでは使わない） |
 
-secret の更新だけでは稼働中のタスクに反映されない（起動時に注入される）。ステップ3を忘れないこと。
+Terraform 上は常に `ROTATE`。aws provider（>= 6.73）はトークンの変更を `apply_immediately` に関係なく
+即時適用で送り、反映が終わる（replication group が `available` に戻る）まで apply を返さない。
+メンテナンス枠を待って再デプロイ後のタスクが AUTH に失敗する、ということは起きない。
+それでも下の手順では、secret を変える前に ElastiCache 側の反映を自分の目で確かめる。
+
+守ること: **secret が新トークンで ElastiCache が旧トークンだけ、という時間を作らない**。
+ElastiCache に新トークンが入ったのを確かめてから secret を変え、全タスクが新トークンになってから旧トークンを消す。
+
+#### 初回作成
+
+`terraform apply`（上の「本番切替」のステップ2）でトークン1つの ElastiCache が作られる（作成時は strategy は使われない）。
+secret は ElastiCache の endpoint を参照しているので、ElastiCache の作成が終わってから同じトークンで作られる。
+タスクは secret を作った後（ステップ3）に起動するので、不一致の時間は無い。
+
+#### 新トークンへの切替（新旧を重ねる）
+
+1. ElastiCache に新トークンを足す（ROTATE。旧トークンはまだ通る。secret はまだ旧トークン）:
+
+   ```bash
+   terraform apply -replace=random_password.redis_auth -target=aws_elasticache_replication_group.redis
+   ```
+
+   plan で `aws_elasticache_replication_group.redis` の `auth_token` だけが変わり、secret が対象外であることを確認してから yes。
+2. ElastiCache の反映を確認する。`Status` が `available`、`AuthTokenStatus` が空（`null`）、`AuthTokenLastModifiedDate` が今の時刻であること:
+
+   ```bash
+   aws elasticache describe-replication-groups --replication-group-id soc-app-redis \
+     --query 'ReplicationGroups[0].{Status:Status,AuthTokenStatus:PendingModifiedValues.AuthTokenStatus,AuthTokenLastModifiedDate:AuthTokenLastModifiedDate}'
+   ```
+
+   `AuthTokenStatus` が `ROTATING` の間は次へ進まない。
+3. secret を新トークンへ: `terraform apply -target=aws_secretsmanager_secret_version.redis_url`
+   （稼働中のタスクは起動時に読んだ旧トークンのまま。旧トークンはまだ通るので影響なし）
+4. backend サービスを強制再デプロイ: `aws ecs update-service --cluster soc-app --service backend --force-new-deployment`。
+   入れ替え中は旧タスク（旧トークン）と新タスク（新トークン）が混在するが、どちらも通る。
+   デプロイ完了（`aws ecs describe-services --cluster soc-app --services backend --query 'services[0].deployments'` が1件だけで `rolloutState` が `COMPLETED`）と、
+   全タスクのログに `[redis] connected` が出ていることを確認する
+
+secret の更新だけでは稼働中のタスクに反映されない（起動時に注入される）。ステップ4を忘れないこと。
+
+#### 旧トークンの失効（SET）
+
+ステップ4の確認が終わってから行う。終わる前に行うと、旧トークンのまま動いているタスクが AUTH に失敗する。
+
+SET は Terraform ではなく CLI で行う。Terraform の `auth_token_update_strategy` を `SET` に変えると、
+次に `ROTATE` へ戻したときの apply で同じトークンへの ROTATE が送られてしまうため。CLI なら state は変わらず、次の plan に差分は出ない。
+トークンは今の secret（= ステップ1で足したトークン）から取り、画面やシェル履歴に出さない:
+
+```bash
+TOKEN=$(aws secretsmanager get-secret-value --secret-id soc-app/redis-url --query SecretString --output text \
+  | jq -r .redis_url | sed -E 's#^rediss://:([^@]+)@.*#\1#')
+aws elasticache modify-replication-group --replication-group-id soc-app-redis \
+  --auth-token "$TOKEN" --auth-token-update-strategy SET --apply-immediately >/dev/null
+unset TOKEN
+```
+
+ステップ2と同じコマンドで `AuthTokenStatus`（`SETTING`）が空に戻るまで待ち、backend のログに AUTH 失敗が出ていないことを確認する。
+SET を行わなくても動作は続く（旧トークンが残るだけ）。次の ROTATE で最も古いトークンは消える。
 
 ロールバック（問題があれば）:
 

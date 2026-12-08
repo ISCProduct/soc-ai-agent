@@ -65,13 +65,22 @@ resource "aws_elasticache_replication_group" "redis" {
   # 転送中の暗号化。REDIS_URL は rediss:// になる。AUTH は TLS 有効時のみ使える。
   transit_encryption_enabled = true
   auth_token                 = random_password.redis_auth.result
-  # ローテーション時は SET(新旧どちらも通す) → ROTATE(新のみ)の2段階で切る(docs/wiki/redis-jobs.md)。
+  # トークン変更時の動き(AWS 公式: ROTATE は新トークンを足して旧トークンも残す=新旧どちらも通る。
+  # SET は ROTATE の後にだけ使え、指定した1つ(最後のトークン)だけを通す=旧トークンを消す)。
+  # ここは常に ROTATE。新トークンへの切替は ROTATE で重ねてから secret・タスクを替え、
+  # 旧トークンの失効(SET)は Terraform 外の CLI で行う(state の値が変わらず、次の apply で差分を出さない)。
+  # 初回作成時はこの値は使われない(作成時はトークン1つ)。手順は docs/wiki/redis-jobs.md。
+  #
+  # apply_immediately = false でもトークン変更は待たされない: aws provider(>= 6.73)は
+  # auth_token / auth_token_update_strategy の変更を、ほかの変更と別の ModifyReplicationGroup 呼び出しで
+  # ApplyImmediately=true 固定で送り、replication group が available に戻るまで apply を終えない。
   auth_token_update_strategy = "ROTATE"
   at_rest_encryption_enabled = true
 
   # 定期スナップショットは取らない(消えて困るデータを置かない)。
   snapshot_retention_limit = 0
-  apply_immediately        = false
+  # ノード種別などはメンテナンス枠で反映する。AUTH トークンの変更だけは上のとおり即時に入る。
+  apply_immediately = false
 
   tags = local.tags
 }
