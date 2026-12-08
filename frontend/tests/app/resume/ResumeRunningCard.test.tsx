@@ -25,6 +25,26 @@ describe('ResumeRunningCard', () => {
     expect(screen.getAllByText('待機中')).toHaveLength(1)
   })
 
+  it('次の進捗が来なくても、時間に応じて少しずつ進む（SOCAIAGENT-844）', () => {
+    jest.useFakeTimers()
+    renderCard({ stage: 2, percent: 50 })
+    const now = () => Number(screen.getByRole('progressbar').getAttribute('aria-valuenow'))
+    expect(now()).toBe(50)
+    act(() => { jest.advanceTimersByTime(10_000) })
+    expect(now()).toBeGreaterThan(50)
+    expect(now()).toBeLessThan(85)
+  })
+
+  it('新しい段階の進捗が届いたら、その値まで追いつく（SOCAIAGENT-844）', () => {
+    jest.useFakeTimers()
+    const { rerender } = renderCard({ stage: 0, percent: 5 })
+    rerender(
+      <ResumeRunningCard progress={{ stage: 1, percent: 30 }} fileName="履歴書.pdf" targetLabel="サンプル株式会社" candidateLabel="新卒" onCancel={() => {}} />,
+    )
+    act(() => { jest.advanceTimersByTime(5_000) })
+    expect(Number(screen.getByRole('progressbar').getAttribute('aria-valuenow'))).toBeGreaterThanOrEqual(30)
+  })
+
   it('進捗を受け取る前は 0% から始める', () => {
     renderCard(null)
     expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '0')

@@ -4,6 +4,7 @@ import (
 	"Backend/domain/repository"
 	"Backend/internal/controllers/httpapi"
 	"Backend/internal/services/interfaces"
+	schedulesvc "Backend/internal/services/schedule"
 	"Backend/internal/services/shared"
 	"errors"
 	"net/http"
@@ -67,10 +68,7 @@ func (c *ScheduleController) Create(ctx echo.Context) error {
 	}
 	event, err := c.service.Create(userID, req.CompanyName, req.Stage, req.Title, scheduledAt, req.Notes)
 	if err != nil {
-		if mapped := mapScheduleServiceError(err); mapped != nil {
-			return mapped
-		}
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return scheduleCreateError(err)
 	}
 	return ctx.JSON(http.StatusCreated, event)
 }
@@ -178,10 +176,19 @@ func mapScheduleServiceError(err error) *echo.HTTPError {
 // scheduleOpError は予定の取得・更新・削除のエラーを HTTP に写す（SOCAIAGENT-776）。
 // 403 他人の予定／404 存在しない／500 それ以外（DB 障害など。本文に内部の文言を出さずログに残す）。
 // 以前は DB 障害も 404 や 400 にして、本文にエラー文を出していた。
-// 作成（Create）は、サービスが文字列の入力エラー（company_name is required など）を返すので使わない。
 func scheduleOpError(err error) error {
 	if mapped := mapScheduleServiceError(err); mapped != nil {
 		return mapped
 	}
 	return httpapi.InternalError(err)
+}
+
+// scheduleCreateError は予定の作成のエラーを HTTP に写す（SOCAIAGENT-840）。
+// 400: 入力エラー（company_name・scheduled_at が無い。本文は今までどおり）／500: それ以外（DB 障害など。本文に内部の文言を出さずログに残す）。
+// 以前は入力エラー以外も 400 にして、本文に内部のエラー文を出していた。
+func scheduleCreateError(err error) error {
+	if errors.Is(err, schedulesvc.ErrCompanyNameRequired) || errors.Is(err, schedulesvc.ErrScheduledAtRequired) {
+		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+	}
+	return scheduleOpError(err)
 }
