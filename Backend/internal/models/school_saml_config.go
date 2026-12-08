@@ -19,9 +19,9 @@ type SchoolSAMLConfig struct {
 	SchoolID uint   `gorm:"not null;uniqueIndex" json:"school_id"`
 	Status   string `gorm:"size:16;not null;default:'disabled'" json:"status"`
 	// IdPMetadataXML は学校の IdP のメタデータ（XML）。署名の証明書と SSO の宛先をここから読む。
-	IdPMetadataXML string `gorm:"type:mediumtext;not null" json:"idp_metadata_xml"`
+	IdPMetadataXML string `gorm:"column:idp_metadata_xml;type:mediumtext;not null" json:"idp_metadata_xml"`
 	// IdPDisplayName はログイン画面に出す IdP の名前（例：Microsoft アカウント）。
-	IdPDisplayName string `gorm:"size:100;not null;default:''" json:"idp_display_name"`
+	IdPDisplayName string `gorm:"column:idp_display_name;size:100;not null;default:''" json:"idp_display_name"`
 	// 属性の名前。空なら、よく使われる名前を順に探す。
 	AttrEmail       string `gorm:"size:255;not null;default:''" json:"attr_email"`
 	AttrName        string `gorm:"size:255;not null;default:''" json:"attr_name"`
