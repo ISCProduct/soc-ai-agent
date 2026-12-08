@@ -41,6 +41,8 @@ func (r *CompanyResearchRepository) UpsertDocument(ctx context.Context, doc *mod
 		}
 		changed = true
 		doc.ID = cur.ID
+		// 世代は保存済みの値を引き継ぐ。0 のままだと MarkIndexed の世代条件に一致せず、登録済みにならない。
+		doc.IndexGeneration = cur.IndexGeneration
 		doc.IndexedAt = nil // 本文が変わったので RAG に登録し直す
 		return tx.Model(&cur).Select("title", "url", "as_of", "fetched_at", "content_hash", "body", "indexed_at").Updates(doc).Error
 	})

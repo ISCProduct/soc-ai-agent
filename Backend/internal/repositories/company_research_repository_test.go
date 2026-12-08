@@ -27,7 +27,7 @@ func newResearchRepo(t *testing.T) (*CompanyResearchRepository, sqlmock.Sqlmock)
 }
 
 func docCols() []string {
-	return []string{"id", "company_id", "source_type", "source_ref", "title", "url", "as_of", "fetched_at", "content_hash", "body", "created_at", "updated_at"}
+	return []string{"id", "company_id", "source_type", "source_ref", "title", "url", "as_of", "fetched_at", "content_hash", "body", "index_generation", "created_at", "updated_at"}
 }
 
 // 本文のハッシュが同じなら書き込まず changed=false。変わったら更新、無ければ作成する。
@@ -37,6 +37,7 @@ func TestCompanyResearchRepository_UpsertDocument(t *testing.T) {
 		name        string
 		existing    []any // nil なら行なし
 		wantChanged bool
+		wantGen     uint64 // 呼び出し後の doc.IndexGeneration（保存済みの世代を引き継ぐ）
 		expectWrite func(m sqlmock.Sqlmock)
 	}{
 		{
@@ -48,14 +49,16 @@ func TestCompanyResearchRepository_UpsertDocument(t *testing.T) {
 		},
 		{
 			name:        "本文が同じなら書かない",
-			existing:    []any{3, 1, "edinet", "S100AAAA:business", "事業の内容", "", nil, now, "hash-1", "本文", now, now},
+			existing:    []any{3, 1, "edinet", "S100AAAA:business", "事業の内容", "", nil, now, "hash-1", "本文", uint64(2), now, now},
 			wantChanged: false,
+			wantGen:     2,
 			expectWrite: func(m sqlmock.Sqlmock) {},
 		},
 		{
 			name:        "本文が変わったら更新する",
-			existing:    []any{3, 1, "edinet", "S100AAAA:business", "事業の内容", "", nil, now, "hash-0", "古い本文", now, now},
+			existing:    []any{3, 1, "edinet", "S100AAAA:business", "事業の内容", "", nil, now, "hash-0", "古い本文", uint64(7), now, now},
 			wantChanged: true,
+			wantGen:     7,
 			expectWrite: func(m sqlmock.Sqlmock) {
 				m.ExpectExec("UPDATE `company_documents` SET").WillReturnResult(sqlmock.NewResult(0, 1))
 			},
@@ -80,6 +83,7 @@ func TestCompanyResearchRepository_UpsertDocument(t *testing.T) {
 			changed, err := repo.UpsertDocument(context.Background(), doc)
 			require.NoError(t, err)
 			require.Equal(t, tt.wantChanged, changed)
+			require.Equal(t, tt.wantGen, doc.IndexGeneration)
 			require.NoError(t, mock.ExpectationsWereMet())
 		})
 	}

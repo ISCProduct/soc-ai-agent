@@ -6,7 +6,7 @@ import os
 from typing import List, Optional
 
 import tiktoken
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 import company_research_store as store
@@ -58,10 +58,16 @@ def _usage(texts: List[str]) -> dict:
 
 @router.post("/company-research/index")
 def index_documents(req: IndexRequest) -> dict:
+    # 埋め込み（外部サービス待ち・リトライあり）はロック外で行い、他の企業の操作を止めない。
     with store.index_lock():
-        chunked = [(d, store.split_text(d.body)) for d in req.documents]
-        all_chunks = [c for _, chunks in chunked for c in chunks]
-        vectors = embed_texts(all_chunks) if all_chunks else []
+        epoch = store.index_epoch()
+    chunked = [(d, store.split_text(d.body)) for d in req.documents]
+    all_chunks = [c for _, chunks in chunked for c in chunks]
+    vectors = embed_texts(all_chunks) if all_chunks else []
+    with store.index_lock():
+        if store.index_epoch() != epoch:
+            # 埋め込み中に削除・リセットが走った。古いベクトルを書かず、Backend が次回また送る。
+            raise HTTPException(status_code=409, detail="index was reset during embedding")
         pos = 0
         total = 0
         for d, chunks in chunked:

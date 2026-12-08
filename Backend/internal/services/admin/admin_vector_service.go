@@ -32,6 +32,10 @@ type AdminVectorService struct {
 // could not be queued for rebuilding. The admin must retry after DB recovery.
 var ErrCompanyResearchReindexQueue = errors.New("company research reindex queue failed after RAG reset")
 
+// ErrCompanyResearchResetUnknown は RAG へのリセット要求の結果が分からない（送信後のタイムアウト・切断など）ことを表す。
+// 削除済みの可能性がある。RAG 側のリセットは削除済みでも成功するので、同じ API の再実行で回復する。
+var ErrCompanyResearchResetUnknown = errors.New("company research RAG reset result unknown")
+
 // SetCompanyResearchRepository は再ベクトル化対象を戻すリポジトリを設定する。
 func (s *AdminVectorService) SetCompanyResearchRepository(repo interface {
 	ResetIndexed(ctx context.Context) (int64, error)
@@ -119,7 +123,7 @@ func (s *AdminVectorService) QueueCompanyResearchReindex(ctx context.Context) (*
 	}
 	reset, err := s.proxyJSON(ctx, http.MethodPost, s.ragBaseURL+"/company-research/reset", nil)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrCompanyResearchResetUnknown, err)
 	}
 	if reset.StatusCode < http.StatusOK || reset.StatusCode >= http.StatusMultipleChoices {
 		return nil, fmt.Errorf("RAG company research reset returned status %d", reset.StatusCode)

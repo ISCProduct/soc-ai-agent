@@ -89,6 +89,7 @@ def test_langchain_runtime_openai_provider_keeps_default(monkeypatch):
 
     monkeypatch.delenv("RAG_EMBEDDING_PROVIDER", raising=False)
     monkeypatch.delenv("RAG_EMBEDDING_BASE_URL", raising=False)
+    monkeypatch.delenv("OPENAI_EMBEDDING_MODEL", raising=False)  # 開発環境のモデル設定に左右されないように
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
     with patch("services.langchain_runtime.OpenAIEmbeddings") as mock_cls:
         mock_cls.return_value = MagicMock(name="embeddings")

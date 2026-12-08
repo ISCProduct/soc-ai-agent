@@ -57,6 +57,53 @@ def test_index_replaces_document_chunks(client):
     assert meta["company_id"] == 5 and meta["document_id"] == 11 and meta["source_type"] == "edinet"
 
 
+def test_index_embeds_outside_lock(client):
+    """埋め込み（外部サービス待ち）の間は、他の企業の操作を止めない。"""
+    import threading
+
+    col, chroma = _collection()
+    acquired: list[bool] = []
+
+    def embed(ts):
+        def try_lock():
+            ok = store._COMPANY_RESEARCH_INDEX_LOCK.acquire(blocking=False)
+            if ok:
+                store._COMPANY_RESEARCH_INDEX_LOCK.release()
+            acquired.append(ok)
+        t = threading.Thread(target=try_lock)
+        t.start()
+        t.join()
+        return [[0.1, 0.2] for _ in ts]
+
+    with patch.object(store, "get_chroma_client", return_value=chroma), \
+         patch("routers.company_research.embed_texts", side_effect=embed):
+        res = client.post("/company-research/index", json={
+            "company_id": 5,
+            "documents": [{"document_id": 11, "source_type": "edinet", "body": "合成の事業説明です。"}],
+        })
+    assert res.status_code == 200, res.text
+    assert acquired == [True]
+
+
+def test_index_rejects_stale_vectors_after_reset_during_embedding(client):
+    """埋め込み中にリセット・削除が走ったら、古いベクトルを書き込まない（Backend は次回また送る）。"""
+    col, chroma = _collection()
+    chroma.list_collections.return_value = []
+
+    def embed(ts):
+        store.reset_collection()
+        return [[0.1, 0.2] for _ in ts]
+
+    with patch.object(store, "get_chroma_client", return_value=chroma), \
+         patch("routers.company_research.embed_texts", side_effect=embed):
+        res = client.post("/company-research/index", json={
+            "company_id": 5,
+            "documents": [{"document_id": 11, "source_type": "edinet", "body": "合成の事業説明です。"}],
+        })
+    assert res.status_code == 409, res.text
+    col.upsert.assert_not_called()
+
+
 def test_query_filters_by_company(client):
     col, chroma = _collection()
     col.query.return_value = {

@@ -64,6 +64,10 @@ func (c *AdminVectorController) ReindexCompanyResearch(ctx echo.Context) error {
 			return echo.NewHTTPError(http.StatusInternalServerError,
 				"RAG索引を削除しましたが再登録を予約できませんでした。DB復旧後にこのAPIを再実行してください。").SetInternal(loggedErr)
 		}
+		if errors.Is(err, admin.ErrCompanyResearchResetUnknown) {
+			return echo.NewHTTPError(http.StatusInternalServerError,
+				"RAG索引の削除結果を確認できませんでした。削除済みの可能性があるため、このAPIを再実行してください。").SetInternal(loggedErr)
+		}
 		return loggedErr
 	}
 	return ctx.JSON(result.StatusCode, result.Payload)

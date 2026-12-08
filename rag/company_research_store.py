@@ -24,6 +24,17 @@ COLLECTION_COMPANY_RESEARCH = "company_research"
 CHUNK_CHARS = 600
 CHUNK_OVERLAP = 100
 _COMPANY_RESEARCH_INDEX_LOCK = threading.RLock()
+# 削除・リセットのたびに増やす。埋め込みはロック外で行うので、書き込み前にこの値で古い計算結果を弾く。
+_index_epoch = 0
+
+
+def index_epoch() -> int:
+    return _index_epoch
+
+
+def _bump_index_epoch() -> None:
+    global _index_epoch
+    _index_epoch += 1
 
 
 @contextmanager
@@ -104,6 +115,7 @@ def replace_document(company_id: int, document_id: int, chunks: List[str], embed
 
 def delete_company(company_id: int) -> None:
     """企業のチャンクをすべて消す（停止・削除した企業）。存在しなくても正常終了する。"""
+    _bump_index_epoch()
     _collection().delete(where={"company_id": int(company_id)})
 
 
@@ -111,6 +123,7 @@ def reset_collection() -> None:
     """企業研究コレクションを破棄する。保存本文から埋め込み次元を変えて作り直すときに使う。"""
     client = get_chroma_client()
     physical_name = physical_collection_name(COLLECTION_COMPANY_RESEARCH)
+    _bump_index_epoch()
     collections = client.list_collections()
     if physical_name in collections:
         client.delete_collection(physical_name)

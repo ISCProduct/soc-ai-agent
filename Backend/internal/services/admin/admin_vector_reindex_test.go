@@ -45,3 +45,17 @@ func TestQueueCompanyResearchReindexPropagatesRepositoryError(t *testing.T) {
 	require.Error(t, err)
 	require.ErrorIs(t, err, ErrCompanyResearchReindexQueue)
 }
+
+// リセット要求の送信後に応答が切れたら、結果不明として区別できるエラーを返す。
+func TestQueueCompanyResearchReindexMarksUnknownResetResult(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		conn, _, err := w.(http.Hijacker).Hijack()
+		require.NoError(t, err)
+		_ = conn.Close()
+	}))
+	defer server.Close()
+	svc := &AdminVectorService{ragBaseURL: server.URL, httpClient: server.Client()}
+	svc.SetCompanyResearchRepository(fakeCompanyResearchResetter{count: 1})
+	_, err := svc.QueueCompanyResearchReindex(context.Background())
+	require.ErrorIs(t, err, ErrCompanyResearchResetUnknown)
+}
