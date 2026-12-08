@@ -188,6 +188,9 @@ describe('求人管理 一覧の取得と却下', () => {
     expect(await screen.findByText('続きを取得できません')).toBeInTheDocument()
     expect(screen.getByText('求人100')).toBeInTheDocument()
     expect(screen.queryByText('求人101')).not.toBeInTheDocument()
+    // 再試行で loadState が ready に戻る前に絞る。続きの失敗で error のままだと空の文言が出ない
+    fireEvent.click(screen.getByRole('button', { name: '公開' }))
+    expect(screen.getByText('該当する求人がありません。')).toBeInTheDocument()
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'さらに読み込む' })).not.toBeDisabled()
     })
@@ -195,8 +198,6 @@ describe('求人管理 一覧の取得と却下', () => {
     await waitFor(() => {
       expect(listUrls(fetchMock).filter((url) => url.includes('offset=100'))).toHaveLength(2)
     })
-    fireEvent.click(screen.getByRole('button', { name: '公開' }))
-    expect(screen.getByText('該当する求人がありません。')).toBeInTheDocument()
   })
 
   it('却下の通信失敗で例外にならない', async () => {
