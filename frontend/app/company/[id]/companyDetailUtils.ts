@@ -33,7 +33,7 @@ export type CompanyDetailViewModel = {
   location: string
   employees: string
   description: string
-  matchScore: number
+  matchScore: number | null
   tags: string[]
   tech_stack?: string
   techStack: string[]
@@ -123,7 +123,8 @@ export function mapCompanyApiToViewModel(raw: unknown): CompanyDetailViewModel |
     cicd_tools: typeof data.cicd_tools === 'string' ? data.cicd_tools : undefined,
     development_style: typeof data.development_style === 'string' ? data.development_style : undefined,
     techStack: parseJsonArray(typeof data.tech_stack === 'string' ? data.tech_stack : undefined),
-    matchScore: typeof data.matchScore === 'number' ? data.matchScore : 0,
+    matchScore:
+      typeof data.matchScore === 'number' && Number.isFinite(data.matchScore) ? data.matchScore : null,
     tags: Array.isArray(data.tags) ? data.tags.map(String) : [],
     projectTypes: Array.isArray(data.projectTypes) ? data.projectTypes.map(String) : [],
     salary: typeof data.salary === 'string' ? data.salary : '',
