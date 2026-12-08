@@ -59,3 +59,32 @@ func TestGenerateMatchReason_出力を検証してテンプレートへ戻す(t 
 		})
 	}
 }
+
+// 数字は入力の数字と桁の境界で完全に一致したときだけ通す。部分一致で通すと、入力の 82.5 を根拠に
+// 「従業員82名」「年収8万円」が通ってしまう（PR #2517 のレビュー）。
+func TestInvalidMatchReason_数字は桁の境界で照合する(t *testing.T) {
+	input := "総合マッチ度: 82.5\n技術志向:88\n- 企業名: テスト株式会社（従業員 1,200 名）"
+	tests := []struct {
+		name   string
+		reason string
+		want   string
+	}{
+		{name: "82.5 は 82.5 と一致", reason: "総合マッチ度は82.5です。", want: ""},
+		{name: "全角の 82.5 も一致", reason: "総合マッチ度は８２．５です。", want: ""},
+		{name: "88 は 88 と一致", reason: "技術志向88が強みです。", want: ""},
+		{name: "82 は 82.5 の一部なので不一致", reason: "従業員82名の企業です。", want: "number_not_in_input"},
+		{name: "8 は 82.5・88 の一部なので不一致", reason: "年収8万円が見込めます。", want: "number_not_in_input"},
+		{name: "5 は 82.5 の小数部なので不一致", reason: "5年で昇進できます。", want: "number_not_in_input"},
+		{name: "入力に無い 600 は不一致", reason: "年収600万円が見込めます。", want: "number_not_in_input"},
+		// 桁区切りは既存のパターンどおりカンマで別の数字に分かれる。入力も同じに分けて照合するので、同じ書き方なら一致する
+		{name: "桁区切りの 1,200 は入力の 1,200 と一致", reason: "従業員1,200名です。", want: ""},
+		{name: "桁区切りでない 1200 は不一致", reason: "従業員1200名です。", want: "number_not_in_input"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := invalidMatchReason(tt.reason, input); got != tt.want {
+				t.Errorf("invalidMatchReason(%q) = %q, want %q", tt.reason, got, tt.want)
+			}
+		})
+	}
+}

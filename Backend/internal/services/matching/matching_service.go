@@ -18,6 +18,7 @@ import (
 	"log"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -615,9 +616,12 @@ func invalidMatchReason(reason, userPrompt string) string {
 	if utf8.RuneCountInString(reason) > matchReasonMaxRunes {
 		return "too_long"
 	}
-	input := width.Narrow.String(userPrompt)
+	// 入力も同じパターンで数字に分け、数字として完全に一致したものだけ通す。
+	// 部分一致だと、入力の 82.5 を根拠に「従業員82名」「年収8万円」が通るため（PR #2517 のレビュー）。
+	// 桁区切りのカンマはパターンに含めないので、両側とも「1」「200」に分かれ、同じ書き方どうしで一致する。
+	inputNumbers := reasonNumberPattern.FindAllString(width.Narrow.String(userPrompt), -1)
 	for _, n := range reasonNumberPattern.FindAllString(width.Narrow.String(reason), -1) {
-		if !strings.Contains(input, n) {
+		if !slices.Contains(inputNumbers, n) {
 			return "number_not_in_input"
 		}
 	}
