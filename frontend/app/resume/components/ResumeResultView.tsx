@@ -212,7 +212,7 @@ export function ResumeResultView({ review, scoresBefore, scoresAfter, annotateEr
           )}
         </Stack>
       ) : (
-        <Box sx={{ display: 'grid', gridTemplateColumns: 'minmax(0, 680px) minmax(0, 1fr)', gap: 3, alignItems: 'start' }}>
+        <Box sx={{ display: 'grid', gridTemplateColumns: 'minmax(0, min(680px, 50%)) minmax(0, 1fr)', gap: 3, alignItems: 'start' }}>
           {viewer}
           {pane}
         </Box>
