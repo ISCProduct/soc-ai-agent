@@ -393,7 +393,7 @@ func (f *CompanyInfoFetcher) Acquire(ctx context.Context, companyName, websiteUR
 		}
 	}
 
-	return f.acquireViaAISearch(ctx, companyName, websiteURL)
+	return aiOnlyResult(f.acquireViaAISearch(ctx, companyName, websiteURL))
 }
 
 func (f *CompanyInfoFetcher) acquireForCompany(ctx context.Context, company *models.Company) (*CompanyInfoResult, error) {
@@ -434,7 +434,21 @@ func (f *CompanyInfoFetcher) acquireForCompanyBase(ctx context.Context, company 
 		}
 	}
 
-	return f.acquireViaAISearch(ctx, company.Name, company.WebsiteURL)
+	return aiOnlyResult(f.acquireViaAISearch(ctx, company.Name, company.WebsiteURL))
+}
+
+// aiOnlyResult は AI 検索だけで得た結果の取得元を ai と記録する（SOCAIAGENT-825）。
+// 取得元が無いと保存時の表の判定を素通りし、gBiz 由来の値を AI で置き換えてしまう。
+// 所在地は AI では入れない項目なので捨てる（空なら法人番号 API で埋められる）。
+func aiOnlyResult(r *CompanyInfoResult, err error) (*CompanyInfoResult, error) {
+	if err != nil || r == nil {
+		return r, err
+	}
+	if !companyfetch.FieldSourceAllowed(companyfetch.FieldLocation, companyfetch.FieldSrcAI) {
+		r.Location = ""
+	}
+	r.markFieldSources(companyfetch.FieldSrcAI)
+	return r, nil
 }
 
 // withCompanyExtractionVersion は企業情報の抽出の版を決める。利用者を持たない経路なので、
