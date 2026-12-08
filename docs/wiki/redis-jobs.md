@@ -30,7 +30,15 @@ compose の `backend` サービスは `redis` に依存し、既定で `REDIS_UR
 ## 本番切替・ロールバック（SOCAIAGENT-820）
 
 切替で失われるもの: 旧サイドカー上の未処理 asynq ジョブ（`interview:report` / メール等）とレート制限カウンタ。
-どちらも再構築可能（レポートは `POST /api/interviews/:id/report/regenerate` で回復、カウンタは窓が過ぎれば元に戻る）。
+どちらも再構築可能。ただし回復の仕方はジョブの種類で異なる:
+
+- `interview:report`: `POST /api/interviews/:id/report/regenerate` で再投入して回復する
+- `email:*`: 上の再生成 API では**回復しない**。運営側からの再送手段は無く、利用者が再度要求すると新しいトークンで送り直される
+  - `email:verification` / `email:reverification`: 認証メールの再送（`POST /api/auth/resend-verification`）
+  - `email:registration`: 登録画面からもう一度仮登録する（`POST /api/auth/register`。前回の仮登録は消える）
+  - `email:password_reset`: パスワード再設定をもう一度要求する（`POST /api/auth/forgot-password`）
+- レート制限カウンタ: 窓が過ぎれば元に戻る
+
 切替は面接の少ない時間帯に行う。
 
 1. `terraform plan` で ElastiCache 一式・AUTH トークン・`soc-app/redis-url` secret の追加と、backend タスク定義（`REDIS_URL` を `secrets` へ移動・redis コンテナ削除）・実行ロールの secret 読み取り権限だけが差分になっていることを確認
@@ -113,7 +121,7 @@ SET を行わなくても動作は続く（旧トークンが残るだけ）。�
 ロールバック（問題があれば）:
 
 - 当該 PR を revert して apply すれば、`REDIS_URL=redis://localhost:6379/0` とサイドカーが戻る（ElastiCache・トークン・`soc-app/redis-url` secret は削除される）
-- 戻した時点で ElastiCache 上のキューは使われなくなり、未処理ジョブは消える。再生成 API で回復する
+- 戻した時点で ElastiCache 上のキューは使われなくなり、未処理ジョブは消える。レポートは再生成 API で、メールは利用者の再要求で回復する（上の「切替で失われるもの」参照）
 - 切替後に Redis が不通でもアプリは止まらない（レート制限は各タスクのメモリで判定、ジョブは channel にフォールバック）
 
 ## ジョブ
