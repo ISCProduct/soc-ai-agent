@@ -31,7 +31,7 @@ jobs:
       run:
         working-directory: ./Backend
 
-    # 実 MySQL で SQL を流す回帰テスト（*_mysql_test.go / TEST_MYSQL_DSN）用。
+    # 実 MySQL で SQL を流す回帰テスト（TEST_MYSQL_DSN を読むテスト）用。
     # sqlmock は SQL を解釈しないため、方言の誤りはここでしか見つからない（SOCAIAGENT-849）。
     # 各テストは使い捨てのデータベースを作って消すので、スキーマは用意しない。
     services:

@@ -231,6 +231,16 @@ go test ./...                             # 全テスト
 > テストは対象パッケージの隣に置きます（例: `internal/controllers/admin/*_test.go`）。
 > `Backend/test/` に残しているのは、対象が1パッケージに定まらないものだけです。
 
+実際の MySQL で SQL を流すテスト（`TEST_MYSQL_DSN` を読むもの）は、DSN が無いとスキップされます。sqlmock は SQL を解釈しないので、MySQL の方言に依存する書き方（`LIKE ... ESCAPE` など）はこのテストで確かめます。CI の Go Unit Tests では MySQL を用意して実行しています。手元で動かすとき:
+
+```sh
+docker run -d --rm --name mysql-test -e MYSQL_ROOT_PASSWORD=test -p 33306:3306 mysql:8.0
+cd Backend
+TEST_MYSQL_DSN='root:test@tcp(127.0.0.1:33306)/?parseTime=true' go test ./internal/repositories/ -run MySQL
+```
+
+各テストは使い捨てのデータベースを作り、終わると消します。
+
 ### フロントエンド
 
 ```sh

@@ -44,13 +44,15 @@ func TestFindAllActiveNamesMySQL(t *testing.T) {
 
 	repos := []struct {
 		name string
-		find func(q string, limit int) ([]string, error)
+		// public は公開側（審査前のゲスト投稿を返さない）か。
+		public bool
+		find   func(q string, limit int) ([]string, error)
 	}{
-		{"CompanyRepository", func(q string, limit int) ([]string, error) {
+		{"CompanyRepository", false, func(q string, limit int) ([]string, error) {
 			names, err := NewCompanyRepository(db).FindAllActiveNames(q, limit)
 			return companyNamesOf(names), err
 		}},
-		{"CompanyPublicRepository", func(q string, limit int) ([]string, error) {
+		{"CompanyPublicRepository", true, func(q string, limit int) ([]string, error) {
 			names, err := NewCompanyPublicRepository(db).FindAllActiveNames(q, limit)
 			return companyNamesOf(names), err
 		}},
@@ -59,23 +61,57 @@ func TestFindAllActiveNamesMySQL(t *testing.T) {
 		name string
 		q    string
 		want []string
+		// wantPublic は公開側だけ結果が違うときの期待値（nil なら want と同じ）。
+		wantPublic []string
 	}{
-		{"部分一致", "日立", []string{"日立システムズ"}},
-		{"パーセントは文字どおり", "%", []string{"100%カンパニー"}},
-		{"アンダースコアは文字どおり", "A_B", []string{"A_B商事"}},
-		{"エスケープ文字を含む社名", "Yahoo!", []string{"Yahoo!ジャパン"}},
-		{"バックスラッシュを含む入力でもエラーにしない", `\`, []string{`円\マーク`}},
-		{"停止中の企業は返さない", "停止", []string{}},
+		{"部分一致", "日立", []string{"日立システムズ"}, nil},
+		{"パーセントは文字どおり", "%", []string{"100%カンパニー"}, nil},
+		{"アンダースコアは文字どおり", "A_B", []string{"A_B商事"}, nil},
+		{"エスケープ文字を含む社名", "Yahoo!", []string{"Yahoo!ジャパン"}, nil},
+		{"バックスラッシュを含む入力でもエラーにしない", `\`, []string{`円\マーク`}, nil},
+		{"停止中の企業は返さない", "停止", []string{}, nil},
+		{"審査前のゲスト投稿は公開側だけ返さない", "ゲスト", []string{"審査前ゲスト商事"}, []string{}},
 	}
 	for _, repo := range repos {
 		for _, tt := range tests {
 			t.Run(repo.name+"/"+tt.name, func(t *testing.T) {
+				want := tt.want
+				if repo.public && tt.wantPublic != nil {
+					want = tt.wantPublic
+				}
 				got, err := repo.find(tt.q, 20)
 				if err != nil {
 					t.Fatalf("FindAllActiveNames(%q) error = %v", tt.q, err)
 				}
-				if strings.Join(got, ",") != strings.Join(tt.want, ",") {
-					t.Errorf("FindAllActiveNames(%q) = %v, want %v", tt.q, got, tt.want)
+				if strings.Join(got, ",") != strings.Join(want, ",") {
+					t.Errorf("FindAllActiveNames(%q) = %v, want %v", tt.q, got, want)
+				}
+			})
+		}
+
+		// 件数だけを見るケース（並び順は照合順序に任せる）。
+		active := 8 // 停止中の1件を除く
+		if repo.public {
+			active = 7 // さらに審査前のゲスト投稿を除く
+		}
+		counts := []struct {
+			name  string
+			q     string
+			limit int
+			want  int
+		}{
+			{"空白だけなら条件を付けず全件", "  ", 20, active},
+			{"limit で件数を切る", "", 1, 1},
+			{"limit が 0 以下なら既定の上限", "", 0, active},
+		}
+		for _, tt := range counts {
+			t.Run(repo.name+"/"+tt.name, func(t *testing.T) {
+				got, err := repo.find(tt.q, tt.limit)
+				if err != nil {
+					t.Fatalf("FindAllActiveNames(%q, %d) error = %v", tt.q, tt.limit, err)
+				}
+				if len(got) != tt.want {
+					t.Errorf("FindAllActiveNames(%q, %d) = %d 件 %v, want %d 件", tt.q, tt.limit, len(got), got, tt.want)
 				}
 			})
 		}
@@ -112,6 +148,8 @@ func createCompanyNameLikeTables(t *testing.T, db *gorm.DB) {
 			('日立システムズ', 1), ('100%カンパニー', 1), ('100件カンパニー', 1),
 			('A_B商事', 1), ('AXB商事', 1), ('Yahoo!ジャパン', 1),
 			('円\\マーク', 1), ('停止中の会社', 0)`,
+		// 審査前のゲスト投稿（公開側の表示ガードで隠れる）。
+		`INSERT INTO companies (name, is_active, data_status, is_guest_entry) VALUES ('審査前ゲスト商事', 1, 'pending', 1)`,
 	}
 	for _, s := range stmts {
 		if err := db.Exec(s).Error; err != nil {
