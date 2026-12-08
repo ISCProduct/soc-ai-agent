@@ -358,6 +358,43 @@ describe('管理ユーザー画面 最終ページの削除', () => {
     expect(listGets(fetchMock).some((url) => url.includes('offset=-'))).toBe(false)
   })
 
+  it('削除後の再取得が終わるまで削除した行を出さない', async () => {
+    let releaseList: () => void = () => {}
+    let listCount = 0
+    global.fetch = jest.fn().mockImplementation((_input: RequestInfo | URL, init?: RequestInit) => {
+      const method = (init?.method || 'GET').toUpperCase()
+      if (method === 'DELETE') {
+        return Promise.resolve({ ok: true, status: 200, text: async () => '{}' })
+      }
+      listCount += 1
+      if (listCount === 1) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ users: [USER], total: 1 }),
+        })
+      }
+      return new Promise((resolve) => {
+        releaseList = () => resolve({
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ users: [], total: 0 }),
+        })
+      })
+    }) as unknown as typeof fetch
+    render(<PageContent />)
+
+    await screen.findByText('学生 太郎')
+    await confirmDelete()
+
+    expect(await screen.findByRole('status', { name: 'ユーザーを読み込み中' })).toBeInTheDocument()
+    expect(screen.queryByText('学生 太郎')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '削除' })).not.toBeInTheDocument()
+
+    await act(async () => { releaseList() })
+    expect(await screen.findByText(EMPTY_USERS)).toBeInTheDocument()
+  })
+
   it('途中のページで削除すると同じページに留まる', async () => {
     const fetchMock = mockPagedList({ deleted: false }, 51)
     render(<PageContent />)
