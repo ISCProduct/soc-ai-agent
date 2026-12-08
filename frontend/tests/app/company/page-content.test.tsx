@@ -43,6 +43,28 @@ afterEach(() => {
   global.fetch = originalFetch
 })
 
+describe('企業ページのマッチ度', () => {
+  it('matchScore が無いとき、0% とマッチ度を出さない', async () => {
+    render(<PageContent />)
+    await screen.findByText('サンプル株式会社')
+    expect(screen.queryByText('マッチ度')).not.toBeInTheDocument()
+    expect(screen.queryByText('0%')).not.toBeInTheDocument()
+  })
+
+  it('matchScore が数値のとき、パーセントとマッチ度を出す', async () => {
+    global.fetch = jest.fn().mockImplementation(async (input: RequestInfo | URL) => {
+      if (String(input) === '/api/companies/1') {
+        return { ok: true, status: 200, json: async () => ({ id: 1, name: 'サンプル株式会社', matchScore: 87 }) }
+      }
+      return { ok: false, status: 404, json: async () => ({}) }
+    }) as unknown as typeof fetch
+    render(<PageContent />)
+    await screen.findByText('サンプル株式会社')
+    expect(screen.getByText('87%')).toBeInTheDocument()
+    expect(screen.getByText('マッチ度')).toBeInTheDocument()
+  })
+})
+
 describe('企業ページ（/company/[id]）の関連図タブと中身の対応', () => {
   it('各タブの aria-controls が tabpanel を指し、tabpanel の aria-labelledby が選ばれているタブを指す', async () => {
     render(<PageContent />)
