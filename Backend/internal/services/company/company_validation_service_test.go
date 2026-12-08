@@ -19,6 +19,7 @@ type fakeCompanyLookup struct {
 	lastQuery    string
 	lastLimit    int
 	findAllCalls int
+	findAllErr   error
 }
 
 func (f *fakeCompanyLookup) FindByName(name string) (*models.Company, error) {
@@ -32,6 +33,9 @@ func (f *fakeCompanyLookup) FindAllActiveNames(q string, limit int) ([]models.Co
 	f.lastQuery = q
 	f.lastLimit = limit
 	f.findAllCalls++
+	if f.findAllErr != nil {
+		return nil, f.findAllErr
+	}
 	qKey := normalizeCompanyKey(q)
 	var out []models.CompanyName
 	for _, n := range f.partial {
@@ -252,5 +256,43 @@ func TestCompanyValidationService_ParseFailureIsErrorAndNotRetriedImmediately(t 
 	}
 	if hits != 1 {
 		t.Fatalf("失敗の直後に web_search を再課金した: hits=%d", hits)
+	}
+}
+
+// SOCAIAGENT-849: DB の企業名検索が失敗したら、Web 確認へ進みつつログに残す（入力の企業名は出さない）。
+func TestCompanyValidationService_LogsDBNameSearchFailure(t *testing.T) {
+	const secret = "架空秘密商事"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(srv.Close)
+
+	tests := []struct {
+		name string
+		call func(svc *CompanyValidationService)
+	}{
+		{"候補検索", func(svc *CompanyValidationService) {
+			_, _ = svc.SearchCandidates(context.Background(), secret, false)
+		}},
+		{"実在チェック", func(svc *CompanyValidationService) {
+			_, _ = svc.Validate(context.Background(), secret)
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			buf := captureCompanyEntryLog(t)
+			repo := &fakeCompanyLookup{findAllErr: errors.New("Error 1064: syntax error")}
+			svc := NewCompanyValidationService(repo, openai.NewWithBaseURL(srv.URL, "gpt-4o-mini"))
+			tt.call(svc)
+			got := buf.String()
+			if !strings.Contains(got, "db name search failed err=Error 1064") {
+				t.Fatalf("DB検索の失敗がログに出ていない: %q", got)
+			}
+			for _, line := range strings.Split(got, "\n") {
+				if strings.Contains(line, "db name search failed") && strings.Contains(line, secret) {
+					t.Fatalf("入力の企業名をログに出している: %q", line)
+				}
+			}
+		})
 	}
 }
