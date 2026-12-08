@@ -70,13 +70,14 @@ test.describe('認証フロー', () => {
     // LPの骨格。索引ページに戻していないことを見る（#1653）。
     // 課題提起と解決策が無いと、できることを並べただけのページになる。
     // ラベルの文言ではなくセクションIDで見る（見出しの言い回しは変わりうる）。
+    const main = page.getByRole('main')
     for (const id of ['#issue', '#solution', '#entrances', '#faq']) {
-      await expect(page.locator(id)).toBeVisible()
+      await expect(main.locator(id)).toBeVisible()
     }
 
     // 3系統の入口。文言が重複するので入口セクションに絞る。
     // 「無料で診断を始める」は FV・入口・クロージングの3箇所に出る。
-    const entrances = page.locator('#entrances')
+    const entrances = main.locator('#entrances')
     for (const name of ['学生', '企業', '学校・教員']) {
       await expect(entrances.getByRole('heading', { name, exact: true })).toBeVisible()
     }
@@ -130,7 +131,7 @@ test.describe('認証フロー', () => {
     // LPからログイン画面へ進んでも、ストレージを見て / へ送り返されない。
     // 送り返しを止めているのは LoginContent 側の Cookie 確認
     // (/api/auth/session が401ならその場に留まる)。
-    await page.locator('#entrances').getByRole('link', { name: '無料で診断を始める' }).click()
+    await page.getByRole('main').locator('#entrances').getByRole('link', { name: '無料で診断を始める' }).click()
     await expect(page).toHaveURL(/\/login/, { timeout: 15000 })
     await expect(page.getByRole('tab', { name: 'ログイン' })).toBeVisible({ timeout: 10000 })
 
