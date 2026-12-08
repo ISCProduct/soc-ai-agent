@@ -157,7 +157,7 @@ func (s *CompanyValidationService) ValidateFromDB(query string) (*CompanyValidat
 				EvidenceURLs:  nonEmptyURLs(company.WebsiteURL),
 				Source:        "db",
 				Confidence:    "high",
-				Description:   truncateRunes(company.Description, 80),
+				Description:   truncateRunes(models.PublicView(*company).Description, 80), // SOCAIAGENT-827
 				Query:         q,
 			}
 			s.putCache(key, result)
