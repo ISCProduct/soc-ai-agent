@@ -73,27 +73,31 @@ func TestOAuthCallback_CodeExchange(t *testing.T) {
 		{"トークンを載せずコードだけ渡す", bind, "/auth/callback", []string{"code"}, []string{"user"}},
 		{"照合値が無ければログインを止める", "", "", []string{"error"}, []string{"user", "code"}},
 	}
-	for _, tt := range cases {
-		t.Run(tt.name, func(t *testing.T) {
-			// 旧方式のフラグが残っていても、旧経路（user=）に戻らないこと (SOCAIAGENT-707)
-			t.Setenv("OAUTH_CODE_EXCHANGE", "false")
-			c := NewOAuthController(fakeOAuthService{}, nil, authsvc.NewOAuthCodeStore(nil))
-			loc := googleCallback(t, c, tt.bind)
-			if loc.Path != tt.wantPath {
-				t.Fatalf("path = %q want %q", loc.Path, tt.wantPath)
-			}
-			for _, k := range tt.wantKeys {
-				if loc.Query().Get(k) == "" {
-					t.Fatalf("query %q が無い: %s", k, loc)
-				}
-			}
-			for _, k := range tt.noKeys {
-				if loc.Query().Has(k) {
-					t.Fatalf("query %q があってはいけない: %s", k, loc)
-				}
-			}
-			if strings.Contains(loc.String(), "user-jwt") {
-				t.Fatal("URL にトークンが載っている")
+	for _, flag := range []string{"false", "true"} {
+		t.Run("OAUTH_CODE_EXCHANGE="+flag, func(t *testing.T) {
+			t.Setenv("OAUTH_CODE_EXCHANGE", flag)
+			for _, tt := range cases {
+				t.Run(tt.name, func(t *testing.T) {
+					// 旧方式のフラグが残っていても、旧経路（user=）に戻らないこと (SOCAIAGENT-707)
+					c := NewOAuthController(fakeOAuthService{}, nil, authsvc.NewOAuthCodeStore(nil))
+					loc := googleCallback(t, c, tt.bind)
+					if loc.Path != tt.wantPath {
+						t.Fatalf("path = %q want %q", loc.Path, tt.wantPath)
+					}
+					for _, k := range tt.wantKeys {
+						if loc.Query().Get(k) == "" {
+							t.Fatalf("query %q が無い: %s", k, loc)
+						}
+					}
+					for _, k := range tt.noKeys {
+						if loc.Query().Has(k) {
+							t.Fatalf("query %q があってはいけない: %s", k, loc)
+						}
+					}
+					if strings.Contains(loc.String(), "user-jwt") {
+						t.Fatal("URL にトークンが載っている")
+					}
+				})
 			}
 		})
 	}

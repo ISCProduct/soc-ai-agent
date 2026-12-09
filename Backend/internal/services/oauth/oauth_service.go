@@ -21,6 +21,9 @@ import (
 	"golang.org/x/oauth2"
 )
 
+// ErrOAuthEmailAccountExists は、未ログインの OAuth で既存メールアカウントへ自動紐付けしようとしたときに返す。
+var ErrOAuthEmailAccountExists = errors.New("existing account requires login before oauth link")
+
 type OAuthService struct {
 	userRepo      repository.UserRepository
 	oauthConfig   *config.OAuthConfig
@@ -194,37 +197,24 @@ func (s *OAuthService) HandleGoogleCallback(ctx context.Context, code string, te
 		}
 
 		if existingUser != nil {
-			if tenantOrgID != 0 && !existingUser.IsAdmin && existingUser.OrganizationID != tenantOrgID {
-				return nil, errors.New("tenant mismatch")
-			}
-			// 既存ユーザーにOAuth情報を紐付け
-			existingUser.OAuthProvider = "google"
-			existingUser.OAuthID = userInfo.ID
-			existingUser.AvatarURL = userInfo.Picture
-			if existingUser.Name == "" {
-				existingUser.Name = userInfo.Name
-			}
-			if err := s.userRepo.UpdateUser(existingUser); err != nil {
-				return nil, fmt.Errorf("failed to update user: %w", err)
-			}
-			user = existingUser
-		} else {
-			// 新規ユーザー作成
-			user = &models.User{
-				Email:          userInfo.Email,
-				Name:           userInfo.Name,
-				OAuthProvider:  "google",
-				OAuthID:        userInfo.ID,
-				AvatarURL:      userInfo.Picture,
-				IsGuest:        false,
-				TargetLevel:    "未設定",
-				SchoolName:     config.SchoolName(),
-				IsAdmin:        false,
-				OrganizationID: tenantOrgID,
-			}
-			if err := s.userRepo.CreateUser(user); err != nil {
-				return nil, fmt.Errorf("failed to create user: %w", err)
-			}
+			log.Printf("[OAuth] Google callback: rejected email auto-link user_id=%d", existingUser.ID)
+			return nil, ErrOAuthEmailAccountExists
+		}
+		// 新規ユーザー作成
+		user = &models.User{
+			Email:          userInfo.Email,
+			Name:           userInfo.Name,
+			OAuthProvider:  "google",
+			OAuthID:        userInfo.ID,
+			AvatarURL:      userInfo.Picture,
+			IsGuest:        false,
+			TargetLevel:    "未設定",
+			SchoolName:     config.SchoolName(),
+			IsAdmin:        false,
+			OrganizationID: tenantOrgID,
+		}
+		if err := s.userRepo.CreateUser(user); err != nil {
+			return nil, fmt.Errorf("failed to create user: %w", err)
 		}
 	} else if tenantOrgID != 0 && !user.IsAdmin && user.OrganizationID != tenantOrgID {
 		return nil, errors.New("tenant mismatch")
@@ -322,45 +312,27 @@ func (s *OAuthService) HandleGitHubCallback(ctx context.Context, code string, te
 		}
 
 		if existingUser != nil {
-			if tenantOrgID != 0 && !existingUser.IsAdmin && existingUser.OrganizationID != tenantOrgID {
-				return nil, errors.New("tenant mismatch")
-			}
-			// 既存ユーザーにOAuth情報を紐付け
-			existingUser.OAuthProvider = "github"
-			existingUser.OAuthID = oauthID
-			existingUser.AvatarURL = userInfo.AvatarURL
-			if existingUser.Name == "" {
-				name := userInfo.Name
-				if name == "" {
-					name = userInfo.Login
-				}
-				existingUser.Name = name
-			}
-			if err := s.userRepo.UpdateUser(existingUser); err != nil {
-				return nil, fmt.Errorf("failed to update user: %w", err)
-			}
-			user = existingUser
-		} else {
-			// 新規ユーザー作成
-			name := userInfo.Name
-			if name == "" {
-				name = userInfo.Login
-			}
-			user = &models.User{
-				Email:          email,
-				Name:           name,
-				OAuthProvider:  "github",
-				OAuthID:        oauthID,
-				AvatarURL:      userInfo.AvatarURL,
-				IsGuest:        false,
-				TargetLevel:    "未設定",
-				SchoolName:     config.SchoolName(),
-				IsAdmin:        false,
-				OrganizationID: tenantOrgID,
-			}
-			if err := s.userRepo.CreateUser(user); err != nil {
-				return nil, fmt.Errorf("failed to create user: %w", err)
-			}
+			log.Printf("[OAuth] GitHub callback: rejected email auto-link user_id=%d", existingUser.ID)
+			return nil, ErrOAuthEmailAccountExists
+		}
+		name := userInfo.Name
+		if name == "" {
+			name = userInfo.Login
+		}
+		user = &models.User{
+			Email:          email,
+			Name:           name,
+			OAuthProvider:  "github",
+			OAuthID:        oauthID,
+			AvatarURL:      userInfo.AvatarURL,
+			IsGuest:        false,
+			TargetLevel:    "未設定",
+			SchoolName:     config.SchoolName(),
+			IsAdmin:        false,
+			OrganizationID: tenantOrgID,
+		}
+		if err := s.userRepo.CreateUser(user); err != nil {
+			return nil, fmt.Errorf("failed to create user: %w", err)
 		}
 	} else if tenantOrgID != 0 && !user.IsAdmin && user.OrganizationID != tenantOrgID {
 		return nil, errors.New("tenant mismatch")
@@ -369,12 +341,12 @@ func (s *OAuthService) HandleGitHubCallback(ctx context.Context, code string, te
 	// アクセストークン保存 & 非同期データ同期
 	if s.githubService != nil {
 		accessToken := token.AccessToken
+		// 保存に失敗したら GitHub 連携できないままログインさせない（本番で鍵未設定など、設定漏れを利用者に見せる）
 		if err := s.githubService.StoreAccessToken(user.ID, userInfo.Login, accessToken); err != nil {
-			// トークン保存失敗はログのみ（ログイン自体は成功扱い）
 			log.Printf("[OAuthService] failed to store github access token for user %d: %v\n", user.ID, err)
-		} else {
-			s.githubService.TriggerAsyncSync(user.ID, false)
+			return nil, fmt.Errorf("failed to store github access token: %w", err)
 		}
+		s.githubService.TriggerAsyncSync(user.ID, false)
 	}
 
 	authResp := &auth.AuthResponse{
