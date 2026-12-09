@@ -95,7 +95,7 @@ check "基準が無ければ測るだけで成功する" "$([ "$rc" = 0 ] && ech
 grep -q "baseline-es.json" "$WORK/summary"
 check "基準が無いときは候補のコミットを案内する" $?
 check "基準の候補を出力する" "$(test -f "$WORK/out/baseline-es.json" && echo 0 || echo 1)"
-! grep -q "observations\|LLM の出力" "$WORK/out/baseline-es.json"
+test -f "$WORK/out/baseline-es.json" && ! grep -q "observations\|LLM の出力" "$WORK/out/baseline-es.json"
 check "基準の候補に呼び出しごとの記録（LLM の出力）を含めない" $?
 grep -q '"cases_detail"' "$WORK/out/baseline-es.json"
 check "基準の候補に集計値は残す" $?
@@ -116,8 +116,48 @@ check "劣化をサマリーに出す" $?
 run OPENAI_API_KEY=dummy AIBENCH_BASELINE_DIR="$BASE" FAKE_DIFF_RC=1 FAKE_SHA=bbb
 rc=$?
 check "固定セットが基準と違えば劣化の判定をしない（成功）" "$([ "$rc" = 0 ] && echo 0 || echo 1)"
-grep -q "固定セットが基準と違うため参考値" "$WORK/summary"
+grep -q "固定セットが基準を取ったときと違う" "$WORK/summary"
 check "固定セットの違いをサマリーに出す" $?
+
+# --- 定期実行（AIBENCH_REQUIRE_BASELINE=1）: 判定できないときは失敗にする ---
+REQ=(OPENAI_API_KEY=dummy AIBENCH_BASELINE_DIR="$BASE" AIBENCH_REQUIRE_BASELINE=1)
+
+run "${REQ[@]}" FAKE_DIFF_RC=0
+rc=$?
+check "定期実行でも基準が使えて劣化が無ければ成功する" "$([ "$rc" = 0 ] && echo 0 || echo 1)"
+
+run "${REQ[@]}" FAKE_DIFF_RC=1
+rc=$?
+check "定期実行で劣化したら失敗する" "$([ "$rc" = 1 ] && echo 0 || echo 1)"
+
+run "${REQ[@]}" FAKE_DIFF_RC=0 FAKE_SHA=bbb
+rc=$?
+check "定期実行で固定セットが基準と違えば（差分が無くても）失敗する" "$([ "$rc" = 1 ] && echo 0 || echo 1)"
+grep -q '::error title=AI Bench: es は劣化の判定ができません' "$WORK/stdout"
+check "固定セットの違いをエラーの注釈で出す" $?
+
+mv "$BASE/es.json" "$BASE/es.json.bak"
+run "${REQ[@]}"
+rc=$?
+check "定期実行で基準が無ければ失敗する" "$([ "$rc" = 1 ] && echo 0 || echo 1)"
+check "基準が無くても候補は出力する" "$(test -f "$WORK/out/baseline-es.json" && echo 0 || echo 1)"
+mv "$BASE/es.json.bak" "$BASE/es.json"
+
+printf 'not json\n' >"$BASE/es.json"
+run "${REQ[@]}"
+rc=$?
+check "定期実行で基準が壊れていれば失敗する" "$([ "$rc" = 1 ] && echo 0 || echo 1)"
+grep -q "壊れているか manifest_sha256 が無い" "$WORK/summary"
+check "壊れた基準は固定セットの違いと区別して案内する" $?
+run OPENAI_API_KEY=dummy AIBENCH_BASELINE_DIR="$BASE"
+rc=$?
+check "手動実行では基準が壊れていても成功する（警告のみ）" "$([ "$rc" = 0 ] && echo 0 || echo 1)"
+
+printf '{"target": "es"}\n' >"$BASE/es.json"
+run "${REQ[@]}"
+rc=$?
+check "定期実行で基準に manifest_sha256 が無ければ失敗する" "$([ "$rc" = 1 ] && echo 0 || echo 1)"
+printf '{"target": "es", "manifest_sha256": "aaa"}\n' >"$BASE/es.json"
 
 # base と比べる従来の経路では基準を使わない（AIBENCH_BASELINE_DIR が空なら比べない）
 run OPENAI_API_KEY=dummy FAKE_DIFF_RC=1

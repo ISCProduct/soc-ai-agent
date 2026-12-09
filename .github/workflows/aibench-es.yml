@@ -68,7 +68,10 @@ jobs:
           echo "::add-mask::$token"
           echo "RAG_INTERNAL_TOKEN=$token" >> "$GITHUB_ENV"
 
+      # ステップごとにも上限を置く。ジョブ全体のタイムアウトだと「キャンセル」になり、
+      # failure() の通知とログ回収のステップが走らないため、先にステップを失敗させる
       - name: RAG を起動する
+        timeout-minutes: 20
         env:
           OPENAI_API_KEY: ${{ secrets.AIBENCH_OPENAI_API_KEY }}
         run: |
@@ -76,15 +79,17 @@ jobs:
           umask 077
           printf 'RAG_INTERNAL_TOKEN=%s\n' "$RAG_INTERNAL_TOKEN" > Backend/.env
           docker compose up -d --build chroma rag-review
+          # /healthz はベクトルストアに届かない・内部トークンが空のとき 503（-f で失敗にする）。
+          # /health は常に 200 でも、評価の呼び出しが全部 503 になる状態を見逃すので使わない
           for _ in $(seq 1 60); do
             if curl -sf http://127.0.0.1:8000/api/v2/heartbeat >/dev/null \
-              && curl -sf http://127.0.0.1:9000/health | grep -q '"ok":true'; then
+              && curl -sf http://127.0.0.1:9000/healthz >/dev/null; then
               echo "RAG を起動しました"
               exit 0
             fi
             sleep 5
           done
-          echo "::error title=RAG が起動しませんでした::5分待っても /health が応答しません（コンテナのログはアーティファクト）"
+          echo "::error title=RAG が起動しませんでした::5分待っても /healthz が 200 になりません（コンテナのログはアーティファクト）"
           exit 1
 
       - name: Set up Go
@@ -94,17 +99,32 @@ jobs:
           cache-dependency-path: ./Backend/go.sum
 
       - name: aibench を実行して基準と比べる
+        timeout-minutes: 60
         env:
           # API キーは RAG の起動と評価のステップだけに渡す
           OPENAI_API_KEY: ${{ secrets.AIBENCH_OPENAI_API_KEY }}
           AIBENCH_OUT_DIR: ${{ runner.temp }}/aibench
+          # 定期実行では、基準が無い・壊れている・固定セットが違うときも失敗にする（手動実行は警告だけ）
+          AIBENCH_REQUIRE_BASELINE: ${{ github.event_name == 'schedule' && '1' || '' }}
         run: ./automation/aibench/ci-run.sh
 
+      # コンテナのログは評価結果と別の成果物にし、末尾だけを短い期間だけ残す。
+      # ::add-mask:: はログの表示にしか効かず、アーティファクトのファイルは伏せられないため、
+      # 公開リポジトリでは量と期間を絞る（RAG の起動失敗を調べる用）
       - name: RAG のログを残す
-        if: failure()
+        if: failure() || cancelled()
         run: |
-          mkdir -p "$RUNNER_TEMP/aibench"
-          docker compose logs --no-color --tail 300 chroma rag-review > "$RUNNER_TEMP/aibench/rag-containers.log" 2>&1 || true
+          mkdir -p "$RUNNER_TEMP/rag-logs"
+          docker compose logs --no-color --tail 100 chroma rag-review > "$RUNNER_TEMP/rag-logs/rag-containers.log" 2>&1 || true
+
+      - name: RAG のログを保存
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aibench-es-rag-logs
+          path: ${{ runner.temp }}/rag-logs/rag-containers.log
+          retention-days: 3
+          if-no-files-found: ignore
 
       # 結果には LLM の出力本文が入る（固定セットは合成データのみ）。短い期間だけ残す。
       # baseline-es.json は集計値だけの基準の候補（取り直すときにコミットする）。
@@ -122,7 +142,7 @@ jobs:
 
       # 本文には結果を載せず、実行の URL だけを送る
       - name: Discord へ通知
-        if: failure()
+        if: failure() || cancelled()
         env:
           DISCORD_OPS_WEBHOOK_URL: ${{ secrets.DISCORD_OPS_WEBHOOK_URL }}
           DISCORD_RELEASE_WEBHOOK_URL: ${{ secrets.DISCORD_RELEASE_WEBHOOK_URL }}

@@ -10,6 +10,8 @@
 #   AIBENCH_BASE_REF       比べる base（例: origin/develop）。空なら head だけ測る
 #   AIBENCH_BASELINE_DIR   基準の結果JSON（<評価対象>.json）を置いたディレクトリ。AIBENCH_BASE_REF が空のとき、
 #                          head をこの基準と比べる（定期実行。SOCAIAGENT-663）。基準が無い評価対象は測るだけにする
+#   AIBENCH_REQUIRE_BASELINE 1 なら、基準が無い・壊れている・manifest_sha256 が無い・固定セットが基準と違うときも失敗にする
+#                          （定期実行。劣化の判定ができないまま毎週成功しないため。SOCAIAGENT-663）。手動実行は警告だけで成功
 #   AIBENCH_OUT_DIR        結果の置き場所（既定 /tmp/aibench。リポジトリの外）
 #   AIBENCH_DRY_RUN        1 なら API を呼ばずに流れだけ確かめる（手元の確認用）
 #
@@ -132,21 +134,46 @@ json_field() {
   python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get(sys.argv[2], ""))' "$1" "$2"
 }
 
+# 基準が使えないとき（無い・壊れている・固定セットが違う）の扱い。
+# AIBENCH_REQUIRE_BASELINE=1（定期実行）なら失敗、そうでなければ警告だけで成功（手動実行）。
+baseline_unusable() {
+  local t="$1" reason="$2" action="$3"
+  if [ "${AIBENCH_REQUIRE_BASELINE:-}" = 1 ]; then
+    echo "::error title=AI Bench: $t は劣化の判定ができません::$reason（定期実行は失敗にします）"
+    summary "基準との差分: **劣化の判定ができません（失敗）**: $reason。$action"
+    return 1
+  fi
+  echo "::warning title=AI Bench: $t は劣化の判定をしていません::$reason（成功扱いですが、劣化は判定していません）"
+  summary "基準との差分: **劣化の判定をしていません**（$reason）。$action"
+  return 0
+}
+
 # 基準と比べる（定期実行。SOCAIAGENT-663）。劣化なら 1 を返す。
 compare_baseline() {
   local t="$1" baseline="$BASELINE_DIR/$1.json"
   write_baseline_candidate "$OUT/head-$t.json" "$OUT/baseline-$t.json"
   if [ ! -f "$baseline" ]; then
-    echo "::warning title=AI Bench: $t の基準がありません::測るだけで比べていません。アーティファクトの baseline-$t.json を $baseline としてコミットしてください"
-    summary "基準（\`$baseline\`）が無いため比べていません。アーティファクトの \`baseline-$t.json\` を基準としてコミットしてください。"
-    return 0
+    baseline_unusable "$t" "基準（\`$baseline\`）が無い" \
+      "アーティファクトの \`baseline-$t.json\` を基準としてコミットしてください。"
+    return $?
   fi
-  if [ "$(json_field "$baseline" manifest_sha256)" != "$(json_field "$OUT/head-$t.json" manifest_sha256)" ]; then
-    # 固定セットが変わると入力が違うので、劣化とは言えない（base と比べるときと同じ扱い）
+  local base_sha head_sha
+  base_sha="$(json_field "$baseline" manifest_sha256 2>/dev/null || true)"
+  head_sha="$(json_field "$OUT/head-$t.json" manifest_sha256 2>/dev/null || true)"
+  if [ -z "$base_sha" ] || [ -z "$head_sha" ]; then
+    # 壊れた基準・manifest_sha256 の無い基準では、固定セットが同じか確かめられない
+    baseline_unusable "$t" "基準（\`$baseline\`）が壊れているか manifest_sha256 が無い" \
+      "基準を取り直してください。"
+    return $?
+  fi
+  if [ "$base_sha" != "$head_sha" ]; then
+    # 固定セットが変わると入力が違うので、劣化とは言えない。PR の比較では参考値にするが、
+    # 定期実行では「基準が古い」まま毎週通ってしまうので失敗にする
     "$OUT/aibench-head" -diff "$baseline,$OUT/head-$t.json" >"$OUT/diff-$t.txt" 2>&1 || true
-    echo "::warning title=AI Bench: $t は劣化の判定をしていません::固定セットが基準を取ったときと違うため参考値です。基準を取り直してください"
-    summary "基準との差分: **固定セットが基準と違うため参考値です（劣化の判定に使いません）**。基準を取り直してください。"       '````' "$(head -60 "$OUT/diff-$t.txt")" '````'
-    return 0
+    local rc=0
+    baseline_unusable "$t" "固定セットが基準を取ったときと違う" "基準を取り直してください。" || rc=$?
+    summary '````' "$(head -60 "$OUT/diff-$t.txt")" '````'
+    return "$rc"
   fi
   local rc=0
   if "$OUT/aibench-head" -diff "$baseline,$OUT/head-$t.json" >"$OUT/diff-$t.txt" 2>&1; then
