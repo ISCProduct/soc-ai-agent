@@ -51,14 +51,21 @@ function formatTime(iso: string): string {
 
 /**
  * ヘッダのベルと未読バッジ（#2033）。締切・選考結果・スカウト・先生の案内を見落とさないようにする。
- * 学生の画面（下のナビと同じ範囲）で、ログイン中だけ右上に出す。AI 面接の本番中は操作の邪魔になるので隠す。
+ * 学生の画面（下のナビと同じ範囲）で、ログイン中だけ出す。AI 面接の本番中は操作の邪魔になるので隠す。
  */
 export function NotificationBell({ placement = 'global' }: { placement?: 'global' | 'inline' }) {
   const pathname = usePathname()
   const theme = useTheme()
   const mobile = useMediaQuery(theme.breakpoints.down('md'))
   const inline = placement === 'inline'
-  const mobileCorrelation = mobile && pathname === '/correlation-diagram'
+  const usesInlineBell = pathname === '/schedule'
+    || (mobile && (pathname === '/' || pathname === '/correlation-diagram'))
+
+  if (inline !== usesInlineBell) return null
+  return <NotificationBellContent inline={inline} pathname={pathname} />
+}
+
+function NotificationBellContent({ inline, pathname }: { inline: boolean; pathname: string }) {
   const router = useRouter()
   const interviewSessionActive = useInterviewSessionActive()
   const [loggedIn, setLoggedIn] = useState(false)
@@ -71,7 +78,6 @@ export function NotificationBell({ placement = 'global' }: { placement?: 'global
   const [loadingMore, setLoadingMore] = useState(false)
 
   const visible = loggedIn && !interviewSessionActive && (pathname === '/' || shouldShowStudentBottomNav(pathname))
-    && (inline ? mobileCorrelation : !mobileCorrelation)
 
   useEffect(() => {
     const user = authService.getStoredUser()
@@ -194,8 +200,13 @@ export function NotificationBell({ placement = 'global' }: { placement?: 'global
             right: inline ? undefined : 8,
             zIndex: inline ? undefined : (theme) => theme.zIndex.appBar + 1,
             bgcolor: 'background.paper',
-            boxShadow: inline ? 0 : 1,
-            ...(inline ? { width: 44, height: 44, borderRadius: '12px', border: '1px solid', borderColor: 'divider', color: 'text.secondary', flexShrink: 0 } : {}),
+            width: 44,
+            height: 44,
+            flexShrink: 0,
+            borderRadius: '12px',
+            border: '1px solid',
+            borderColor: 'divider',
+            color: 'text.secondary',
             '&:hover': { bgcolor: 'background.paper' },
           }}
         >

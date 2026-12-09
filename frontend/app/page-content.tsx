@@ -9,6 +9,7 @@ import { Menu as MenuIcon } from '@mui/icons-material'
 import { HomeSidebar } from '@/components/home/HomeSidebar'
 import { ConsultHome } from '@/components/home/ConsultHome'
 import { HomeRightPanel } from '@/components/home/HomeRightPanel'
+import { NotificationBell } from '@/components/layout/NotificationBell'
 import { MuiChat } from '@/components/mui-chat'
 import { PageLoading } from '@/components/common/PageLoading'
 import { authService, User } from '@/lib/auth'
@@ -322,20 +323,21 @@ export default function PageContent() {
             borderBottom: '1px solid #e0e0e0',
           }}
         >
-          <Toolbar variant="dense" sx={{ minHeight: 48 }}>
+          <Toolbar variant="dense" sx={{ minHeight: 48, gap: 1 }}>
             <IconButton
               edge="start"
               onClick={() => setMobileOpen(true)}
-              sx={{ mr: 1, color: 'text.primary' }}
+              sx={{ color: 'text.primary' }}
               aria-label="メニューを開く"
             >
               <MenuIcon />
             </IconButton>
             {/* モバイル専用の見出し（#1479）。PCでは AppBar ごと非表示になり、
                 代わりに ChatHeader 側のタイトルが h1 として見える。 */}
-            <Typography variant="subtitle1" component="h1" sx={{ fontWeight: 600, color: 'text.primary' }}>
+            <Typography variant="subtitle1" component="h1" sx={{ flex: 1, minWidth: 0, fontWeight: 600, color: 'text.primary' }}>
               IT業界キャリアエージェント
             </Typography>
+            <NotificationBell placement="inline" />
           </Toolbar>
         </AppBar>
         {/* 狭い画面（lg 未満）は右パネルが無いので、従来どおり上に積む */}

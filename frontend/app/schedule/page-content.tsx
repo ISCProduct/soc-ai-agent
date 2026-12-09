@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState, useCallback, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState, useCallback, type KeyboardEvent, type ReactNode } from 'react'
 import { formatDateTime } from '@/lib/i18n/format'
 import { useRouter } from 'next/navigation'
 import {
@@ -112,7 +112,7 @@ function getCalendarGrid(year: number, month: number): (Date | null)[][] {
 
 const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土']
 
-export default function PageContent() {
+export default function PageContent({ notificationBell }: { notificationBell?: ReactNode }) {
   const router = useRouter()
   const [userId, setUserId] = useState<number | null>(null)
   const [events, setEvents] = useState<ScheduleEvent[]>([])
@@ -294,31 +294,37 @@ export default function PageContent() {
   return (
     <Box sx={{ minHeight: '100vh', bgcolor: 'background.default', p: { xs: 1.5, sm: 3 } }}>
       <Box sx={{ maxWidth: 900, mx: 'auto' }}>
-        {/* Header */}
-        <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, mb: 3 }}>
-          {/* size="small" のままだと34x34でモバイルのタップ領域が足りない（#1481） */}
-          <IconButton onClick={() => router.back()} size="small" aria-label="前のページに戻る" sx={{ width: 44, height: 44 }}>
-            <ArrowBackIcon />
-          </IconButton>
-          <Typography variant="h5" component="h1" fontWeight={700} sx={{ flex: 1, minWidth: 0, fontSize: { xs: '1.1rem', sm: '1.5rem' } }}>
-            選考スケジュール
-          </Typography>
-          <Button
-            variant="outlined"
-            startIcon={<FileDownloadIcon />}
-            onClick={handleExport}
-            size="small"
-          >
-            .ics
-          </Button>
-          <Button
-            variant="contained"
-            startIcon={<AddIcon />}
-            onClick={() => openCreateDialog()}
-            size="small"
-          >
-            追加
-          </Button>
+        <Box component="header" sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, alignItems: { sm: 'center' }, gap: 1, mb: 3 }}>
+          <Stack direction="row" spacing={1} alignItems="center" sx={{ flex: 1, minWidth: 0 }}>
+            {/* size="small" のままだと34x34でモバイルのタップ領域が足りない（#1481） */}
+            <IconButton onClick={() => router.back()} size="small" aria-label="前のページに戻る" sx={{ width: 44, height: 44, flexShrink: 0 }}>
+              <ArrowBackIcon />
+            </IconButton>
+            <Typography variant="h5" component="h1" fontWeight={700} sx={{ fontSize: { xs: '1.5rem', md: '1.75rem' } }}>
+              選考スケジュール
+            </Typography>
+          </Stack>
+          <Stack direction="row" spacing={1} alignItems="center" justifyContent="flex-end" sx={{ flexShrink: 0 }}>
+            <Button
+              variant="outlined"
+              startIcon={<FileDownloadIcon />}
+              onClick={handleExport}
+              size="small"
+              sx={{ minHeight: 44, borderRadius: '12px' }}
+            >
+              .ics
+            </Button>
+            <Button
+              variant="contained"
+              startIcon={<AddIcon />}
+              onClick={() => openCreateDialog()}
+              size="small"
+              sx={{ minHeight: 44, borderRadius: '12px' }}
+            >
+              追加
+            </Button>
+            {notificationBell}
+          </Stack>
         </Box>
 
         {error && (
