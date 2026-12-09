@@ -19,6 +19,8 @@ func (s *GitHubService) StoreAccessToken(userID uint, login, accessToken string)
 			return fmt.Errorf("failed to encrypt access token: %w", err)
 		}
 		storedToken = encrypted
+	} else if config.IsProduction() {
+		return fmt.Errorf("本番環境では TOKEN_ENCRYPTION_KEY の設定が必須です")
 	} else {
 		log.Printf("[GitHubService] WARNING: TOKEN_ENCRYPTION_KEY not set, storing access token in plaintext for user %d", userID)
 	}
