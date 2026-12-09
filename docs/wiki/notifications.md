@@ -10,12 +10,30 @@
 | `application` | 学校・企業が選考ステータスを変えたとき（書類選考開始・書類通過・面接予定・面接中・内定・不採用）。学生が自分で変えたとき（応募・辞退・承諾）は出さない | `/applications` | `application:<応募ID>:<ステータス>` |
 | `scout` | 企業がスカウトを送ったとき | `/scout` | `scout:<スカウトID>` |
 | `guidance` | 先生が案内を出したとき | `/` | `guidance:<案内ID>` |
-| `deadline` | 予定（`schedule_events`）の24時間前から。1時間ごとの定期処理で拾う。タイトルが空なら会社名と選考段階を見出しにする | `/schedule` | `schedule:<予定ID>:<予定日時>`（日時を変えたら改めて出す） |
+| `deadline`（前日） | 予定（`schedule_events`）の日が明日（JST）で、24時間以内に入ったとき。見出しは「明日の予定: …」。1時間ごとの定期処理で拾う。タイトルが空なら会社名と選考段階を見出しにする | `/schedule` | `schedule:<予定ID>:<予定日時>`（日時を変えたら改めて出す。#2033 から変えていない） |
+| `deadline`（当日の朝） | 予定の日が今日（JST）で、7時以降・予定の時刻より前。見出しは「今日の予定: …」。定期処理が1時間ごとなので7時台に届く（SOCAIAGENT-603） | `/schedule` | `schedule-day:<予定ID>:<予定日時>` |
 
 - 通知の作成は本来の処理の付け足しなので、失敗しても本来の処理（応募の更新・スカウトの送信など）は止めず、ログだけ残す
 - スカウトの通知はメールより先に作る（メール送信が応答しないと通知まで届かなくなるため）
 - 退会ユーザーの物理削除（`hardDeleteUserData`）で通知も消す（先生の案内文や企業名を含むため。`users` への FK は無い）
 - 見出しは200文字、本文は1000文字で切り詰める
+- 予定の通知は、退会手続き中（`withdrawn_at` あり）の学生には出さない
+
+## 予定の通知の設定とメール（SOCAIAGENT-603）
+
+学生ごとの設定を `notification_settings`（主キー `user_id`）に持つ。行が無ければ初期値を使う。
+
+| 列 | 初期値 | 内容 |
+|---|---|---|
+| `schedule_day_before` | オン | 前日の通知（明日の予定） |
+| `schedule_same_day` | オン | 当日の朝の通知（今日の予定） |
+| `schedule_email` | オフ | 予定の通知をメールでも受け取る |
+
+- メールは、アプリ内の通知を**新しく作れたときだけ**送る（`dedupe_key` が重なったら送らない。定期処理が何度走っても1通）
+- メール認証（`email_verified_at`）が済んでいない学生には送らない。退会済みにも送らない
+- 本文は見出し・日時・予定表へのリンク（`APP_URL` + `/schedule`）だけ。予定のメモは載せない
+- 送信に失敗しても通知は作り済みのまま（再送しない）。ログにメールアドレスは出さない
+- 退会ユーザーの物理削除で設定の行も消す
 
 ## API（学生）
 
@@ -25,6 +43,8 @@
 | GET | `/api/notifications/unread-count` | 未読の件数（ベルのバッジ用） |
 | POST | `/api/notifications/:id/read` | 1件を既読に。他人の通知や存在しない通知は 404、既読済みは 204 |
 | POST | `/api/notifications/read-all` | 未読をすべて既読に |
+| GET | `/api/notification-settings` | 予定の通知の設定（保存していなければ初期値） |
+| PUT | `/api/notification-settings` | 予定の通知の設定を保存。`schedule_day_before`・`schedule_same_day`・`schedule_email` の3つとも必須（欠けたら 400） |
 
 宛先は `EchoUserAuth`（`X-User-Token`）から決め、`user_id` はクエリや本文から受け取らない。リポジトリのどの操作も `user_id` で絞る。
 

@@ -117,3 +117,31 @@ func TestNewEmailService_ResendWithoutKeyFallsBackToLog(t *testing.T) {
 		t.Fatalf("expected log fallback, got %s", svc.Provider())
 	}
 }
+
+// SOCAIAGENT-603: 予定の通知のメール。見出しはエスケープし、宛先が空なら送らない。
+func TestEmailService_SendScheduleReminderEmail(t *testing.T) {
+	rec := &recordingMailTransport{}
+	svc := &EmailService{provider: "recording", from: "noreply@example.com", transport: rec}
+	if err := svc.SendScheduleReminderEmail("student@example.com", "今日の予定: <b>A社</b> 面接", "2026年12月10日 15:30", "https://app.example.com/schedule"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(rec.messages) != 1 {
+		t.Fatalf("expected 1 message, got %d", len(rec.messages))
+	}
+	msg := rec.messages[0]
+	if msg.Subject != "【AI就活エージェント】今日の予定: <b>A社</b> 面接" || len(msg.To) != 1 || msg.To[0] != "student@example.com" {
+		t.Errorf("subject/to = %q %#v", msg.Subject, msg.To)
+	}
+	for _, want := range []string{"今日の予定: &lt;b&gt;A社&lt;/b&gt; 面接", "2026年12月10日 15:30", `href="https://app.example.com/schedule"`} {
+		if !strings.Contains(msg.HTML, want) {
+			t.Errorf("html に %q が無い: %s", want, msg.HTML)
+		}
+	}
+	if strings.Contains(msg.HTML, "<b>A社</b>") {
+		t.Errorf("見出しをエスケープしていない: %s", msg.HTML)
+	}
+
+	if err := svc.SendScheduleReminderEmail("  ", "x", "y", "z"); err != nil || len(rec.messages) != 1 {
+		t.Fatalf("宛先が空でも送った: err=%v count=%d", err, len(rec.messages))
+	}
+}

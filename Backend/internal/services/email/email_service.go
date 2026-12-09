@@ -599,3 +599,25 @@ func (s *EmailService) SendScoutOfferEmail(toEmail, studentName, companyName, me
 </body></html>`, safeStudent, safeCompany, safeMessage, scoutURL)
 	return s.sendHTML([]string{toEmail}, "【AI就活エージェント】スカウトが届きました", body)
 }
+
+// SendScheduleReminderEmail は予定（締切・面接など）の通知をメールで送る（SOCAIAGENT-603）。
+// 本文は見出し・日時・予定表へのリンクだけにする（予定のメモは載せない）。
+func (s *EmailService) SendScheduleReminderEmail(to, heading, when, link string) error {
+	if strings.TrimSpace(to) == "" {
+		return nil
+	}
+	safeHeading := template.HTMLEscapeString(heading)
+	safeWhen := template.HTMLEscapeString(when)
+	safeLink := template.HTMLEscapeString(link)
+	body := fmt.Sprintf(`<!DOCTYPE html>
+<html lang="ja"><head><meta charset="UTF-8"><title>%s</title></head>
+<body style="font-family:sans-serif;background:#f5f5f5;padding:20px;">
+<div style="max-width:560px;margin:0 auto;background:#fff;border-radius:8px;padding:32px;">
+<h2 style="color:#1976D2;">%s</h2>
+<p>日時：%s</p>
+<a href="%s" style="display:inline-block;background:#1976D2;color:#fff;padding:12px 24px;border-radius:6px;text-decoration:none;font-weight:bold;margin:16px 0;">予定を確認する</a>
+<p style="color:#888;font-size:12px;">このメールはAI就活エージェントから自動送信されました。通知のメールはプロフィールの「通知の設定」で止められます。</p>
+</div>
+</body></html>`, safeHeading, safeHeading, safeWhen, safeLink)
+	return s.sendHTML([]string{to}, "【AI就活エージェント】"+heading, body)
+}
