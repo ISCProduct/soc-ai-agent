@@ -154,7 +154,7 @@ describe('企業詳細の画面の状態', () => {
     const links = screen.getAllByRole('link', { name: /公式サイト/ })
     expect(links).toHaveLength(2)
     for (const link of links) {
-      expect(link).toHaveAttribute('href', 'https://example.com')
+      expect(link).toHaveAttribute('href', 'https://example.com/')
       expect(link).toHaveAttribute('target', '_blank')
       expect(link).toHaveAttribute('rel', 'noopener noreferrer')
     }

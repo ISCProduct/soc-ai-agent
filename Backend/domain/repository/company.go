@@ -48,6 +48,8 @@ type CompanyRepository interface {
 	FindJobPositionsByCompany(companyID uint) ([]models.CompanyJobPosition, error)
 	// schoolID が非nilの場合は学校ごとの掲載承認リスト(school_company_approvals)で絞り込む。
 	ListJobPositions(companyID, schoolID *uint, limit int) ([]models.CompanyJobPosition, error)
+	// ListJobPositionsPage は offset 件目から limit 件。並びは ListJobPositions と同じ（新しい順）。
+	ListJobPositionsPage(ctx context.Context, companyID, schoolID *uint, limit, offset int) ([]models.CompanyJobPosition, error)
 	CreateOrUpdateWeightProfile(profile *models.CompanyWeightProfile) error
 	CountWeightProfiles() (int64, error)
 	// CountPublishedWithoutWeightProfile は公開中で会社単位プロファイルを持たない企業数を返す（#1380）。

@@ -31,6 +31,25 @@ jobs:
       run:
         working-directory: ./Backend
 
+    # 実 MySQL で SQL を流す回帰テスト（TEST_MYSQL_DSN を読むテスト）用。
+    # sqlmock は SQL を解釈しないため、方言の誤りはここでしか見つからない（SOCAIAGENT-849）。
+    # 各テストは使い捨てのデータベースを作って消すので、スキーマは用意しない。
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -ptest --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+
+    env:
+      TEST_MYSQL_DSN: root:test@tcp(127.0.0.1:3306)/?parseTime=true
+
     steps:
       - uses: actions/checkout@v7
 
@@ -294,6 +313,11 @@ jobs:
       # 再検査ワークフローが落ちると、同じ番号の先行マージに気づけない。
       - name: develop 最新との版番号再検査
         run: ./automation/test/migration-vs-develop-test.sh
+
+      # ローカル RAG スモークが /vector/status を内部認証つきで呼ぶこと。
+      # トークン無しのままだと、RAG が正常でも確認コマンドが失敗する（SOCAIAGENT-770）。
+      - name: RAG スモークの内部認証テスト
+        run: ./automation/test/rag-internal-curl-test.sh
 
       # automation/test のスクリプトがワークフローから呼ばれていること。
       # 手で並べているため、足して登録を忘れると CI で一度も走らない。
