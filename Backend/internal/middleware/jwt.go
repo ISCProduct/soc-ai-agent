@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"time"
 
+	"Backend/internal/models"
+
 	"github.com/golang-jwt/jwt/v5"
 )
 
@@ -33,6 +35,12 @@ func GenerateJWT(userID uint, email, secret string) (string, error) {
 
 // ParseJWT はJWTを検証してユーザーIDとメールアドレスを返す
 func ParseJWT(tokenStr, secret string) (userID uint, email string, err error) {
+	userID, email, _, err = ParseJWTWithIssuedAt(tokenStr, secret)
+	return userID, email, err
+}
+
+// ParseJWTWithIssuedAt は JWT を検証し、ユーザーID・メール・発行時刻を返す。
+func ParseJWTWithIssuedAt(tokenStr, secret string) (userID uint, email string, issuedAt time.Time, err error) {
 	token, err := jwt.ParseWithClaims(tokenStr, &userClaims{}, func(t *jwt.Token) (any, error) {
 		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
 			return nil, fmt.Errorf("unexpected signing method: %v", t.Header["alg"])
@@ -40,22 +48,33 @@ func ParseJWT(tokenStr, secret string) (userID uint, email string, err error) {
 		return []byte(secret), nil
 	})
 	if err != nil {
-		return 0, "", err
+		return 0, "", time.Time{}, err
 	}
 
 	claims, ok := token.Claims.(*userClaims)
 	if !ok || !token.Valid {
-		return 0, "", errors.New("invalid token claims")
+		return 0, "", time.Time{}, errors.New("invalid token claims")
 	}
 
 	sub, err := claims.GetSubject()
 	if err != nil || sub == "" {
-		return 0, "", errors.New("missing subject in token")
+		return 0, "", time.Time{}, errors.New("missing subject in token")
 	}
 
 	var id uint64
 	if _, err := fmt.Sscanf(sub, "%d", &id); err != nil {
-		return 0, "", errors.New("invalid subject in token")
+		return 0, "", time.Time{}, errors.New("invalid subject in token")
 	}
-	return uint(id), claims.Email, nil
+	if claims.IssuedAt == nil {
+		return 0, "", time.Time{}, errors.New("missing issued at in token")
+	}
+	return uint(id), claims.Email, claims.IssuedAt.Time, nil
+}
+
+// UserJWTNotBeforeOK は、発行時刻がユーザー個別の失効境界より後かを返す。
+func UserJWTNotBeforeOK(issuedAt time.Time, user *models.User) bool {
+	if user == nil || user.UserTokenNotBefore == nil {
+		return true
+	}
+	return !issuedAt.Before(*user.UserTokenNotBefore)
 }
