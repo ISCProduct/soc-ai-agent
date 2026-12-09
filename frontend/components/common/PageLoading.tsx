@@ -4,13 +4,11 @@ import { Box, CircularProgress, Typography } from '@mui/material'
 
 type PageLoadingProps = {
   message?: string
-  showBrand?: boolean
   fullScreen?: boolean
 }
 
 export function PageLoading({
   message = '読み込み中...',
-  showBrand = true,
   fullScreen = true,
 }: PageLoadingProps) {
   return (
@@ -29,11 +27,6 @@ export function PageLoading({
           : { flex: 1, minHeight: 240, width: '100%' }),
       }}
     >
-      {showBrand && (
-        <Typography variant="h6" sx={{ fontWeight: 700, color: 'primary.main' }}>
-          IT業界キャリアエージェント
-        </Typography>
-      )}
       <CircularProgress color="primary" />
       <Typography variant="body2" color="text.secondary">
         {message}

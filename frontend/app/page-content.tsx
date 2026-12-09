@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
-import { Box, Button, IconButton, AppBar, Toolbar, Typography, Link as MuiLink, useMediaQuery, useTheme } from '@mui/material'
+import { Box, Button, IconButton, AppBar, Toolbar, Link as MuiLink, useMediaQuery, useTheme } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
 import NextLink from 'next/link'
 import { Menu as MenuIcon } from '@mui/icons-material'
@@ -309,21 +309,17 @@ export default function PageContent() {
         onMobileClose={() => setMobileOpen(false)}
       />
       <main className={styles.mainContent}>
-        {/* モバイル用ヘッダー（ハンバーガーメニュー） */}
+        {/* モバイル用のメニューと通知 */}
         <AppBar
           position="static"
           elevation={0}
-          // 表示条件は sx に一本化する。
-          // CSS Modules の `@media (min-width:900px){ display:none }` は
-          // MUI が AppBar へ当てる `display:flex` に負けており、PCでも
-          // 高さ49pxのモバイルヘッダーが残ってチャット内のタイトルと重複していた。
           sx={{
             display: { xs: 'flex', md: 'none' },
             backgroundColor: '#fff',
             borderBottom: '1px solid #e0e0e0',
           }}
         >
-          <Toolbar variant="dense" sx={{ minHeight: 48, gap: 1 }}>
+          <Toolbar variant="dense" sx={{ minHeight: 48, justifyContent: 'space-between' }}>
             <IconButton
               edge="start"
               onClick={() => setMobileOpen(true)}
@@ -332,11 +328,6 @@ export default function PageContent() {
             >
               <MenuIcon />
             </IconButton>
-            {/* モバイル専用の見出し（#1479）。PCでは AppBar ごと非表示になり、
-                代わりに ChatHeader 側のタイトルが h1 として見える。 */}
-            <Typography variant="subtitle1" component="h1" sx={{ flex: 1, minWidth: 0, fontWeight: 600, color: 'text.primary' }}>
-              IT業界キャリアエージェント
-            </Typography>
             <NotificationBell placement="inline" />
           </Toolbar>
         </AppBar>

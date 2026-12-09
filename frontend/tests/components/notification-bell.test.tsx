@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { NotificationBell } from '@/components/layout/NotificationBell'
 import { safeNotificationLink } from '@/lib/notifications'
 
@@ -58,8 +58,11 @@ test('未読の件数をバッジに出し、開くと一覧を出す', async ()
   render(<NotificationBell />)
   const bell = await screen.findByRole('button', { name: '通知（未読 2 件）' })
   fireEvent.click(bell)
-  expect(await screen.findByText('内定の連絡がありました')).toBeInTheDocument()
-  expect(screen.getByText('企業からスカウトが届きました')).toBeInTheDocument()
+  const notifications = await screen.findByRole('dialog', { name: '通知一覧' })
+  expect(await within(notifications).findByText('内定の連絡がありました')).toBeInTheDocument()
+  expect(within(notifications).getByText('企業からスカウトが届きました')).toBeInTheDocument()
+  fireEvent.click(within(notifications).getByRole('button', { name: '通知を閉じる' }))
+  await waitFor(() => expect(notifications).not.toBeInTheDocument())
 })
 
 test('通知を開くと既読にして、アプリ内のリンク先へ移る', async () => {

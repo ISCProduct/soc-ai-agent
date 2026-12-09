@@ -19,9 +19,8 @@
     gap: 8px;
 }
 
-/* デスクトップタイトル: モバイルでは非表示 */
+/* 相談画面の見出し */
 .chatTitle {
-    display: none;
     font-size: 1rem;
     font-weight: 600;
 }
@@ -69,7 +68,6 @@
     }
 
     .chatTitle {
-        display: block;
         font-size: 1.35rem;
     }
 

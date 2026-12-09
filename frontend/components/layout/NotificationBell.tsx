@@ -221,12 +221,20 @@ function NotificationBellContent({ inline, pathname }: { inline: boolean; pathna
         onClose={() => setAnchor(null)}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
         transformOrigin={{ vertical: 'top', horizontal: 'right' }}
-        slotProps={{ paper: { ...(inline ? { role: 'dialog', 'aria-label': '通知一覧' } : {}), sx: { width: { xs: 'calc(100vw - 32px)', sm: 360 }, maxHeight: inline ? 'calc(100dvh - 160px)' : 480, ...(inline ? { mt: 1, borderRadius: '12px' } : {}) } } }}
+        slotProps={{
+          paper: {
+            role: 'dialog',
+            'aria-label': '通知一覧',
+            sx: { width: { xs: 'calc(100vw - 32px)', sm: 360 }, maxHeight: 'min(480px, calc(100dvh - 160px))', mt: 1, borderRadius: '12px' },
+          },
+        }}
       >
         <Stack direction="row" sx={{ px: 2, py: 1.5, alignItems: 'center', justifyContent: 'space-between' }}>
           <Typography variant="subtitle1" component="h2" fontWeight={600}>通知</Typography>
-          <Button size="small" onClick={() => void readAll()} disabled={unread === 0} sx={inline ? { minHeight: 44, ml: 'auto' } : undefined}>すべて既読にする</Button>
-          {inline && <IconButton aria-label="通知を閉じる" onClick={() => setAnchor(null)} sx={{ width: 44, height: 44 }}><CloseIcon /></IconButton>}
+          <Button size="small" onClick={() => void readAll()} disabled={unread === 0} sx={{ minHeight: 44, ml: 'auto' }}>すべて既読にする</Button>
+          <IconButton aria-label="通知を閉じる" onClick={() => setAnchor(null)} sx={{ width: 44, height: 44, flexShrink: 0 }}>
+            <CloseIcon />
+          </IconButton>
         </Stack>
         {error && (
           <Alert

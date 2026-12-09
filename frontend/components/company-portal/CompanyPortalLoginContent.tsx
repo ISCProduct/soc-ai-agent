@@ -49,10 +49,7 @@ export function CompanyPortalLoginContent() {
     >
       <Card sx={{ maxWidth: 520, width: '100%' }}>
         <CardContent sx={{ p: { xs: 3, sm: 5 } }}>
-          <Typography variant="h4" component="h1" align="center" gutterBottom fontWeight="bold">
-            IT業界キャリアエージェント
-          </Typography>
-          <Typography variant="body2" align="center" color="text.secondary" sx={{ mb: 3 }}>
+          <Typography variant="h4" component="h1" align="center" fontWeight="bold" sx={{ mb: 3 }}>
             企業担当者ログイン
           </Typography>
 
