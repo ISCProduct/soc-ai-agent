@@ -45,19 +45,20 @@ func isPlaintextGitHubToken(v string) bool {
 }
 
 // encryptPlaintextTokens は平文の行を暗号化する。apply が false なら対象の件数を数えるだけ。
-// 戻り値は対象（平文）の件数と、判定できず触らなかった件数。
-func encryptPlaintextTokens(db *gorm.DB, key string, apply bool) (target, unknown int, err error) {
+// 戻り値は対象（平文）の件数、実際に書いた件数、判定できず触らなかった件数。
+// 読んだ後に再連携などで値が変わった行は、読んだ平文を条件にした UPDATE で書かれないため、written に入らない。
+func encryptPlaintextTokens(db *gorm.DB, key string, apply bool) (target, written, unknown int, err error) {
 	var rows []struct {
 		ID          uint
 		AccessToken string
 	}
 	if err := db.Table(profileTable).Select("id", "access_token").Find(&rows).Error; err != nil {
-		return 0, 0, fmt.Errorf("トークン一覧の取得に失敗: %w", err)
+		return 0, 0, 0, fmt.Errorf("トークン一覧の取得に失敗: %w", err)
 	}
 
 	type update struct {
-		id  uint
-		enc string
+		id       uint
+		old, enc string
 	}
 	var updates []update
 	for _, r := range rows {
@@ -71,26 +72,28 @@ func encryptPlaintextTokens(db *gorm.DB, key string, apply bool) (target, unknow
 		}
 		enc, err := crypto.EncryptToken(r.AccessToken, key)
 		if err != nil {
-			return 0, 0, fmt.Errorf("暗号化に失敗: id=%d: %w", r.ID, err)
+			return 0, 0, 0, fmt.Errorf("暗号化に失敗: id=%d: %w", r.ID, err)
 		}
-		updates = append(updates, update{id: r.ID, enc: enc})
+		updates = append(updates, update{id: r.ID, old: r.AccessToken, enc: enc})
 	}
 	if !apply || len(updates) == 0 {
-		return target, unknown, nil
+		return target, 0, unknown, nil
 	}
 
 	err = db.Transaction(func(tx *gorm.DB) error {
 		for _, u := range updates {
-			if err := tx.Table(profileTable).Where("id = ?", u.id).Update("access_token", u.enc).Error; err != nil {
-				return fmt.Errorf("更新に失敗: id=%d: %w", u.id, err)
+			res := tx.Table(profileTable).Where("id = ? AND access_token = ?", u.id, u.old).Update("access_token", u.enc)
+			if res.Error != nil {
+				return fmt.Errorf("更新に失敗: id=%d: %w", u.id, res.Error)
 			}
+			written += int(res.RowsAffected)
 		}
 		return nil
 	})
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
-	return target, unknown, nil
+	return target, written, unknown, nil
 }
 
 func main() {
@@ -109,12 +112,13 @@ func main() {
 		log.Fatalf("DB接続失敗: %v", err)
 	}
 
-	target, unknown, err := encryptPlaintextTokens(db, key, *apply)
+	target, written, unknown, err := encryptPlaintextTokens(db, key, *apply)
 	if err != nil {
 		log.Fatal(err)
 	}
 	if *apply {
-		fmt.Printf("✓ 平文の %d 件を暗号化しました（判定できず未変更: %d 件）\n", target, unknown)
+		fmt.Printf("✓ 平文の %d 件のうち %d 件を暗号化しました（読んだ後に変わっていたため未変更: %d 件、判定できず未変更: %d 件）\n",
+			target, written, target-written, unknown)
 		return
 	}
 	fmt.Printf("平文の %d 件が対象です（判定できず未変更: %d 件）。保存するには --apply を付けてください\n", target, unknown)
