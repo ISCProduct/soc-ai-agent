@@ -75,7 +75,7 @@ test.describe('選考スケジュール管理フロー', () => {
   })
 
   for (const width of [375, 390, 768, 1024, 1440]) {
-    test(`幅${width}pxで通知と予定追加を個別に操作できる`, async ({ page }) => {
+    test(`幅${width}pxで上部のメニューと通知、予定追加を個別に操作できる`, async ({ page }) => {
       await page.setViewportSize({ width, height: 844 })
       await page.route('**/api/notifications/unread-count', route => route.fulfill({ json: { unread_count: 0 } }))
       await page.route('**/api/notifications?*', route => route.fulfill({ json: { notifications: [], unread_count: 0 } }))
@@ -88,13 +88,16 @@ test.describe('選考スケジュール管理フロー', () => {
 
       const bell = page.getByRole('button', { name: '通知', exact: true })
       const add = page.getByRole('button', { name: '追加', exact: true })
+      const menu = page.getByRole('button', { name: 'メニューを開く', exact: true })
+      await expect(menu).toHaveCount(1)
+      await expect(page.locator('header').getByRole('button', { name: 'メニューを開く', exact: true })).toBeVisible()
       await expect(bell).toHaveCount(1)
       await expect(add).toBeVisible()
       await expect(bell).toBeVisible()
       const addBounds = await add.boundingBox()
       const bellBounds = await bell.boundingBox()
       if (!addBounds || !bellBounds) throw new Error('通知ベルと追加ボタンの位置を取得できませんでした')
-      expect(addBounds.x + addBounds.width).toBeLessThanOrEqual(bellBounds.x)
+      expect(addBounds.y).toBeGreaterThanOrEqual(bellBounds.y + bellBounds.height)
       expect(addBounds.height).toBeGreaterThanOrEqual(44)
       if (width <= 390) {
         const title = page.getByRole('heading', { name: '選考スケジュール', exact: true })
@@ -102,6 +105,12 @@ test.describe('選考スケジュール管理フロー', () => {
         if (!titleBounds) throw new Error('見出しの位置を取得できませんでした')
         expect(titleBounds.y + titleBounds.height).toBeLessThanOrEqual(addBounds.y)
       }
+
+      await menu.click()
+      const navigation = page.getByRole('navigation', { name: '画面の切り替え', exact: true })
+      await expect(navigation.getByRole('link', { name: /選考管理/ })).toHaveAttribute('href', '/applications')
+      await page.keyboard.press('Escape')
+      await expect(navigation).toBeHidden()
 
       await bell.click()
       const notifications = page.getByRole('dialog', { name: '通知一覧' })

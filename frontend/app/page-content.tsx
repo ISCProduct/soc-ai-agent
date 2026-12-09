@@ -2,14 +2,14 @@
 
 import { useState, useEffect, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
-import { Box, Button, IconButton, AppBar, Toolbar, Link as MuiLink, useMediaQuery, useTheme } from '@mui/material'
+import { Box, Button, AppBar, Toolbar, Link as MuiLink, useMediaQuery, useTheme } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
 import NextLink from 'next/link'
-import { Menu as MenuIcon } from '@mui/icons-material'
 import { HomeSidebar } from '@/components/home/HomeSidebar'
 import { ConsultHome } from '@/components/home/ConsultHome'
 import { HomeRightPanel } from '@/components/home/HomeRightPanel'
 import { NotificationBell } from '@/components/layout/NotificationBell'
+import { StudentMenuButton } from '@/components/layout/StudentMenuButton'
 import { MuiChat } from '@/components/mui-chat'
 import { PageLoading } from '@/components/common/PageLoading'
 import { authService, User } from '@/lib/auth'
@@ -319,15 +319,8 @@ export default function PageContent() {
             borderBottom: '1px solid #e0e0e0',
           }}
         >
-          <Toolbar variant="dense" sx={{ minHeight: 48, justifyContent: 'space-between' }}>
-            <IconButton
-              edge="start"
-              onClick={() => setMobileOpen(true)}
-              sx={{ color: 'text.primary' }}
-              aria-label="メニューを開く"
-            >
-              <MenuIcon />
-            </IconButton>
+          <Toolbar variant="dense" sx={{ minHeight: 48, justifyContent: 'flex-end', gap: 1 }}>
+            <StudentMenuButton open={mobileOpen} onClick={() => setMobileOpen(true)} />
             <NotificationBell placement="inline" />
           </Toolbar>
         </AppBar>

@@ -215,7 +215,7 @@ export function HomeSidebar({ user, onLogout, mobileOpen = false, onMobileClose 
       </Box>
       <Box sx={{ height: 8 }} />
 
-      <Box component="nav" aria-label="メニュー" sx={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
+      <Box component="nav" aria-label={t('menu.button')} sx={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
         {navItem(HOME_SIDEBAR_TOP[0].href, HOME_SIDEBAR_TOP[0].label)}
         {navItem(HOME_SIDEBAR_TOP[1].href, HOME_SIDEBAR_TOP[1].label, {
           // 結果画面へは、いまのチャットの session を付けて遷移する（付けられないときはチャットへ）

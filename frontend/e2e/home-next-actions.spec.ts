@@ -71,21 +71,30 @@ test.describe('ホームの次にやること（狭い画面）', () => {
 })
 
 test.describe('全画面メニュー', () => {
-  test('ホーム以外からホームとマッチング結果へ戻れ、現在地が分かる', async ({ page }) => {
-    await page.setViewportSize({ width: 1280, height: 800 })
+  test('他の学生画面の上部にメニューと通知が並び、現在地が分かる', async ({ page }) => {
     await setupAuth(page, TEST_USER)
-    await page.route('**/api/schedule', (route) => route.fulfill(json([])))
+    await page.route('**/api/applications*', (route) => route.fulfill(json({ applications: [] })))
 
-    await page.goto('/schedule')
-    await page.getByRole('button', { name: /メニュー/ }).first().click()
-    const nav = page.getByRole('navigation', { name: '画面の切り替え' })
-    await expect(nav.getByRole('link', { name: /ホーム（AI相談）/ })).toHaveAttribute('href', '/')
-    await expect(nav.getByRole('link', { name: /マッチング結果/ })).toBeVisible()
-    const current = nav.locator('[aria-current="page"]')
-    await expect(current).toHaveCount(1)
-    await expect(current).toContainText('表示中')
+    for (const width of [390, 1280]) {
+      await page.setViewportSize({ width, height: 800 })
+      await page.goto('/applications')
+      const header = page.getByRole('banner').filter({ has: page.getByRole('button', { name: 'メニューを開く', exact: true }) })
+      await expect(header.getByRole('button', { name: 'メニューを開く', exact: true })).toBeVisible()
+      await expect(header.getByRole('button', { name: '通知', exact: true })).toBeVisible()
+      await expect(page.getByRole('button', { name: 'メニューを開く', exact: true })).toHaveCount(1)
+      await expect(page.getByRole('button', { name: '通知', exact: true })).toHaveCount(1)
 
-    await nav.getByRole('link', { name: /ホーム（AI相談）/ }).click()
-    await expect(page).toHaveURL(/\/$/)
+      await header.getByRole('button', { name: 'メニューを開く', exact: true }).click()
+      const nav = page.getByRole('navigation', { name: '画面の切り替え' })
+      await expect(nav.getByRole('link', { name: /ホーム（AI相談）/ })).toHaveAttribute('href', '/')
+      await expect(nav.getByRole('link', { name: /マッチング結果/ })).toBeVisible()
+      const current = nav.locator('[aria-current="page"]')
+      await expect(current).toHaveCount(1)
+      await expect(current).toContainText('選考管理')
+      await expect(current).toContainText('表示中')
+
+      await nav.getByRole('link', { name: /ホーム（AI相談）/ }).click()
+      await expect(page).toHaveURL(/\/$/)
+    }
   })
 })

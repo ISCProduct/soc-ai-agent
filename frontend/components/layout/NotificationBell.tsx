@@ -58,8 +58,8 @@ export function NotificationBell({ placement = 'global' }: { placement?: 'global
   const theme = useTheme()
   const mobile = useMediaQuery(theme.breakpoints.down('md'))
   const inline = placement === 'inline'
-  const usesInlineBell = pathname === '/schedule'
-    || (mobile && (pathname === '/' || pathname === '/correlation-diagram'))
+  const hasDesktopSidebar = pathname === '/' || pathname === '/correlation-diagram'
+  const usesInlineBell = mobile || !hasDesktopSidebar
 
   if (inline !== usesInlineBell) return null
   return <NotificationBellContent inline={inline} pathname={pathname} />

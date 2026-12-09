@@ -27,6 +27,21 @@
   }
 }
 
+/* 画面内でスクロールする結果画面では、上部ヘッダーの高さを引く。 */
+body:has(> [data-student-nav-header]) {
+  --student-nav-header-height: 56px;
+}
+
+@media print {
+  [data-student-nav-header] {
+    display: none !important;
+  }
+
+  body:has(> [data-student-nav-header]) {
+    --student-nav-header-height: 0px;
+  }
+}
+
 /* ログイン系フォームの補助リンク */
 .auth-link {
   font-size: 0.875rem;

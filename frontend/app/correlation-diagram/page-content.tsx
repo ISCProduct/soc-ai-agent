@@ -5,10 +5,10 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import dynamic from 'next/dynamic'
 import { Box, Button, Typography } from '@mui/material'
-import Menu from '@mui/icons-material/Menu'
 import ArrowBack from '@mui/icons-material/ArrowBack'
 import { HomeSidebar } from '@/components/home/HomeSidebar'
 import { NotificationBell } from '@/components/layout/NotificationBell'
+import { StudentMenuButton } from '@/components/layout/StudentMenuButton'
 import { useStudentTheme } from '@/components/providers/MuiProvider'
 import { CompanyPicker } from '@/components/diagram/explorer/CompanyPicker'
 import { BottomNavSpacer } from '@/components/common/BottomNavSpacer'
@@ -47,7 +47,7 @@ function CorrelationDiagramContent({ user }: { user: User }) {
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 1, mb: 1, minHeight: 48, flexShrink: 0 }}>
         <Button startIcon={<ArrowBack />} onClick={() => companyId ? focusCompany(null) : router.push('/')}>戻る</Button>
         {user ? <Box sx={{ display: { xs: 'flex', md: 'none' }, alignItems: 'center', gap: 1 }}>
-          <Button variant="outlined" startIcon={<Menu />} onClick={() => setMenuOpen(true)} aria-expanded={menuOpen} sx={{ height: 44, px: 1.5, whiteSpace: 'nowrap' }}>メニュー</Button>
+          <StudentMenuButton open={menuOpen} onClick={() => setMenuOpen(true)} />
           <NotificationBell placement="inline" />
         </Box> : <Button component={Link} href="/">ホームへ</Button>}
       </Box>
