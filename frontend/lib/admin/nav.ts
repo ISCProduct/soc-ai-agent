@@ -17,6 +17,8 @@ export type AdminNavItem = {
   href: string
   /** ハブカードのボタン文言。具体的な操作名にする（§13）。 */
   cta: string
+  /** true のときは職員（staff）に見せない。is_admin が要る画面（API 側は EchoRequireAdmin）。 */
+  adminOnly?: boolean
 }
 
 export type AdminNavGroup = {
@@ -36,12 +38,6 @@ export const ADMIN_NAV: AdminNavGroup[] = [
         description: '学園サブドメインの登録・契約プラン・契約期間を管理します。',
         href: '/admin/organizations',
         cta: '学園管理へ',
-      },
-      {
-        title: '学校のアカウントでのログイン（SAML）',
-        description: '学校ごとに、学校のアカウントでログインできるようにします。学校の情報システム担当と一緒に設定します。',
-        href: '/admin/school-saml',
-        cta: 'SAML の設定へ',
       },
       {
         title: '監査ログ',
@@ -132,6 +128,13 @@ export const ADMIN_NAV: AdminNavGroup[] = [
         href: '/admin/users',
         cta: 'ユーザー管理へ',
       },
+      {
+        title: '学校のアカウントでのログイン（SAML）',
+        description: '担当校の利用者が、学校のアカウントでログインできるようにします。学校の情報システム担当と一緒に設定します。',
+        href: '/admin/school-saml',
+        cta: 'SAML の設定へ',
+        adminOnly: true,
+      },
     ],
   },
   {
@@ -176,9 +179,12 @@ export const ADMIN_NAV: AdminNavGroup[] = [
  *
  * `isPlatform` が未確定（null）のあいだは platformOnly を出さない。
  * 読み込み中に出して直後に消すと、押そうとした項目が消える。
+ * adminOnly の項目は、管理者（is_admin）と分かったとき（`isAdmin === true`）だけ出す。
  */
-export function visibleAdminNav(isPlatform: boolean | null): AdminNavGroup[] {
-  return ADMIN_NAV.filter((g) => !g.platformOnly || isPlatform === true)
+export function visibleAdminNav(isPlatform: boolean | null, isAdmin: boolean | null = null): AdminNavGroup[] {
+  return ADMIN_NAV.filter((g) => !g.platformOnly || isPlatform === true).map((g) =>
+    isAdmin === true ? g : { ...g, items: g.items.filter((item) => !item.adminOnly) },
+  )
 }
 
 /**

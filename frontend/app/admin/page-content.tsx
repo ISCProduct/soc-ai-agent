@@ -68,6 +68,7 @@ export default function PageContent() {
   const [companyCount, setCompanyCount] = useState<number | null>(null)
   const [restricted, setRestricted] = useState<boolean | null>(null)
   const [accessError, setAccessError] = useState<string | null>(null)
+  const [isAdmin, setIsAdmin] = useState<boolean | null>(null)
 
   useEffect(() => {
     const user = authService.getStoredUser()
@@ -75,6 +76,7 @@ export default function PageContent() {
     if (!user?.is_admin && !user?.is_staff) {
       window.location.href = '/'
     }
+    setIsAdmin(user?.is_admin === true)
   }, [])
 
   useEffect(() => {
@@ -129,7 +131,7 @@ export default function PageContent() {
       <Typography variant="h6" component="h2" sx={{ mt: 1, mb: 1.5 }}>
         メニュー
       </Typography>
-      {visibleAdminNav(restricted === null ? null : isPlatform).map((group) => (
+      {visibleAdminNav(restricted === null ? null : isPlatform, isAdmin).map((group) => (
         <HubSection
           key={group.heading}
           heading={group.heading}

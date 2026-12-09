@@ -1,10 +1,10 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { useRouter } from 'next/navigation'
 import { Alert, Box, Button, MenuItem, Stack, TextField, Typography } from '@mui/material'
 import { authService } from '@/lib/auth'
 import { getAdminSchoolAccess, type AdminSchool } from '@/lib/admin/school-access'
-import { useRequirePlatformAdmin } from '@/lib/admin/use-require-platform-admin'
 import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContainer'
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader'
 import { AdminPanel, AdminPanelBody } from '@/components/admin/AdminPanel'
@@ -83,11 +83,16 @@ function CopyRow({ label, value }: { label: string; value: string }) {
 }
 
 /**
- * 学校のアカウントでのログイン（SAML）の設定（システム管理者だけ, SOCAIAGENT-858）。
+ * 学校のアカウントでのログイン（SAML）の設定（SOCAIAGENT-858）。
+ * システム管理者は全校、学校の管理者（is_admin）は担当校だけを設定できる。職員（staff）は /admin へ戻す。
+ * 許すメールのドメインはシステム管理者だけが変えられる（API 側も 403 にする。ここは UX の防御）。
  * ① 学校の情報システム担当に渡す情報 → ② 学校の IdP を登録する → ③ 試してから有効にする、の順に並べる。
  */
 export default function PageContent() {
-  const platformReady = useRequirePlatformAdmin()
+  const router = useRouter()
+  const [ready, setReady] = useState(false)
+  // true は担当校に絞られた学校の管理者。許すドメインを変えられない
+  const [restricted, setRestricted] = useState(true)
   const [schools, setSchools] = useState<AdminSchool[]>([])
   const [schoolId, setSchoolId] = useState<number | null>(null)
   const [form, setForm] = useState<SAMLConfigForm>(EMPTY_FORM)
@@ -99,17 +104,24 @@ export default function PageContent() {
   const [saved, setSaved] = useState('')
 
   useEffect(() => {
-    if (!platformReady) return
+    // 職員（is_admin でない）は設定できない。API も 403 を返す
+    if (!authService.getStoredUser()?.is_admin) {
+      router.replace('/admin')
+      return
+    }
     let cancelled = false
     getAdminSchoolAccess()
       .then((access) => {
         if (cancelled) return
+        setRestricted(access.restricted)
+        setReady(true)
         setSchools(access.schools)
         setSchoolId(access.schools[0]?.id ?? null)
         if (access.schools.length === 0) setLoading(false)
       })
       .catch(() => {
         if (!cancelled) {
+          setReady(true)
           setError('学校の一覧を読み込めませんでした。再読み込みしてください')
           setLoading(false)
         }
@@ -117,7 +129,7 @@ export default function PageContent() {
     return () => {
       cancelled = true
     }
-  }, [platformReady])
+  }, [router])
 
   useEffect(() => {
     if (schoolId == null) return
@@ -188,7 +200,7 @@ export default function PageContent() {
     }
   }
 
-  if (!platformReady) return null
+  if (!ready) return null
 
   const canTest = savedStatus !== 'disabled' && schoolId != null
 
@@ -219,7 +231,11 @@ export default function PageContent() {
       <ErrorAlert error={error} />
       {loading && <ListSkeleton rows={3} label="学校の設定を読み込み中" />}
       {!loading && schools.length === 0 && !error && (
-        <Typography variant="body2">学校がまだ登録されていません。先に学園と学校を登録してください。</Typography>
+        <Typography variant="body2">
+          {restricted
+            ? '担当している学校がありません。システム管理者に、担当校の割り当てを依頼してください。'
+            : '学校がまだ登録されていません。先に学園と学校を登録してください。'}
+        </Typography>
       )}
 
       {!loading && schoolId != null && sp && (
@@ -273,9 +289,14 @@ export default function PageContent() {
                 <TextField
                   label="ログインを許すメールのドメイン（カンマ区切り）"
                   placeholder="例：st.example.ac.jp, example.ac.jp"
-                  helperText="空のままでは誰もログインできません"
+                  helperText={
+                    restricted
+                      ? 'ドメインはシステム管理者だけが変更できます。変更したいときはシステム管理者に依頼してください'
+                      : '空のままでは誰もログインできません。その学校が持っているドメインか確かめてから登録してください'
+                  }
                   value={form.allowed_email_domains}
                   onChange={set('allowed_email_domains')}
+                  disabled={restricted}
                   fullWidth
                 />
                 <Typography variant="subtitle2">属性の名前（空ならよく使われる名前を順に探します）</Typography>
