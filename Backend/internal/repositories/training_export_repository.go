@@ -17,6 +17,11 @@ func NewTrainingExportRepository(db *gorm.DB) *TrainingExportRepository {
 	return &TrainingExportRepository{db: db}
 }
 
+// interview_sessions は Table() 参照のため GORM の論理削除が効かない。conversion_funnel / scorerexport と同様に明示する。
+func whereActiveInterviewSession(alias string) string {
+	return alias + ".deleted_at IS NULL"
+}
+
 // trainingConsentedUserIDs は「学習に使ってよい学生」のIDの副問い合わせ。
 // 学習利用に同意済み・未退会・学生ロール・非ゲスト。退会の猶予期間中は論理削除で allow_training_use が
 // 1 のまま残るため、フラグだけでは判定しない。同意の画面は学生にしか出さないので、学生以外は対象にしない。
@@ -47,6 +52,7 @@ func (r *TrainingExportRepository) CountSessionsByStatus(ctx context.Context, st
 	if err := r.db.WithContext(ctx).Table("user_application_statuses AS a").
 		Select("a.status AS status, COUNT(DISTINCT s.id) AS n").
 		Joins("JOIN interview_sessions AS s ON s.user_id = a.user_id AND s.company_id = a.company_id").
+		Where(whereActiveInterviewSession("s")).
 		Where("a.status IN ?", statuses).
 		Where("a.user_id IN (?)", r.trainingConsentedUserIDs(ctx)).
 		Group("a.status").
@@ -66,6 +72,7 @@ func (r *TrainingExportRepository) CountExportableSessions(ctx context.Context, 
 	err := r.db.WithContext(ctx).Table("interview_sessions AS s").
 		Joins("JOIN user_application_statuses AS a ON s.user_id = a.user_id AND s.company_id = a.company_id").
 		Joins("JOIN interview_utterances AS u ON u.session_id = s.id AND u.role = ?", "user").
+		Where(whereActiveInterviewSession("s")).
 		Where("a.status IN ?", statuses).
 		Where("a.user_id IN (?)", r.trainingConsentedUserIDs(ctx)).
 		Distinct("s.id").
@@ -78,6 +85,7 @@ func (r *TrainingExportRepository) CountUserUtterances(ctx context.Context, stat
 	err := r.db.WithContext(ctx).Table("interview_utterances AS u").
 		Joins("JOIN interview_sessions AS s ON s.id = u.session_id").
 		Joins("JOIN user_application_statuses AS a ON s.user_id = a.user_id AND s.company_id = a.company_id").
+		Where(whereActiveInterviewSession("s")).
 		Where("a.status IN ? AND u.role = ?", statuses, "user").
 		Where("a.user_id IN (?)", r.trainingConsentedUserIDs(ctx)).
 		Count(&n).Error
@@ -92,6 +100,7 @@ func (r *TrainingExportRepository) ListOutcomeSessions(ctx context.Context, stat
 	q := r.db.WithContext(ctx).Table("interview_sessions AS s").
 		Select("s.id AS session_id, a.status AS status").
 		Joins("JOIN user_application_statuses AS a ON s.user_id = a.user_id AND s.company_id = a.company_id").
+		Where(whereActiveInterviewSession("s")).
 		Where("a.status IN ?", statuses).
 		Where("a.user_id IN (?)", r.trainingConsentedUserIDs(ctx)).
 		Order("s.id")
@@ -126,6 +135,7 @@ func (r *TrainingExportRepository) ListUserUtterances(ctx context.Context, sessi
 		Where("session_id IN ? AND role = ?", sessionIDs, "user").
 		// 一覧を取ったあとに同意を取り消した人の発話を、ここで取り出さない（セッション単位で条件を付け直す）
 		Where("session_id IN (?)", r.db.WithContext(ctx).Table("interview_sessions AS s").Select("s.id").
+			Where(whereActiveInterviewSession("s")).
 			Where("s.user_id IN (?)", r.trainingConsentedUserIDs(ctx))).
 		Order("session_id, created_at, id").
 		Scan(&rows).Error; err != nil {
