@@ -1,4 +1,4 @@
-import { correlationLabel, correlationColor, formatPercent } from '@/lib/admin/score-validation'
+import { correlationLabel, correlationColor, formatPercent, parseTrafficRatio } from '@/lib/admin/score-validation'
 
 describe('correlationLabel', () => {
   it('強い相関を返す (|r| >= 0.7)', () => {
@@ -59,5 +59,29 @@ describe('formatPercent', () => {
   it('小数点以下1桁でフォーマットされる', () => {
     expect(formatPercent(0.666)).toBe('66.6%')
     expect(formatPercent(0.999)).toBe('99.9%')
+  })
+})
+
+describe('parseTrafficRatio', () => {
+  it('範囲内は数値にする', () => {
+    expect(parseTrafficRatio('0.5')).toBe(0.5)
+    expect(parseTrafficRatio('1')).toBe(1)
+    expect(parseTrafficRatio('0.01')).toBe(0.01)
+  })
+
+  it('空は null', () => {
+    expect(parseTrafficRatio('')).toBeNull()
+    expect(parseTrafficRatio('  ')).toBeNull()
+  })
+
+  it('範囲外は null', () => {
+    expect(parseTrafficRatio('0')).toBeNull()
+    expect(parseTrafficRatio('-0.1')).toBeNull()
+    expect(parseTrafficRatio('1.5')).toBeNull()
+  })
+
+  it('数値でない文字は null', () => {
+    expect(parseTrafficRatio('abc')).toBeNull()
+    expect(parseTrafficRatio('NaN')).toBeNull()
   })
 })

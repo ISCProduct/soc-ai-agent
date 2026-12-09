@@ -23,3 +23,15 @@ export function formatPercent(v: number): string {
 export function formatRate(v: number): string {
   return `${v.toFixed(1)}%`
 }
+
+/**
+ * バリアントのトラフィック比率の入力文字列を数値にする。
+ * BE は 0 以下・1 超を黙って 0.5 にするため、送信前にここで止める。
+ * 空・数値でない・0 以下・1 超は null（呼び出し側が入力欄にエラーを出す）。
+ */
+export function parseTrafficRatio(input: string): number | null {
+  if (input.trim() === '') return null
+  const n = Number(input)
+  if (!Number.isFinite(n) || n <= 0 || n > 1) return null
+  return n
+}
