@@ -630,13 +630,18 @@ func TestHandleGitHubCallback_本番で鍵未設定ならログインを失敗�
 		fakeTokenURL:  okToken,
 		githubUserURL: {200, `{"id":42,"login":"octo","name":"Octo","email":"octo@example.com"}`},
 	}}
-	s := newOAuthTestService(&oauthUserRepoStub{})
+	repo := &oauthUserRepoStub{}
+	s := newOAuthTestService(repo)
 	s.githubService = &github.GitHubService{}
 
 	_, err := s.HandleGitHubCallback(fake.ctx(), "code", 0)
 	fake.checkBodies(t)
 	if err == nil || !strings.Contains(err.Error(), "TOKEN_ENCRYPTION_KEY") {
 		t.Fatalf("err = %v, want TOKEN_ENCRYPTION_KEY の設定エラー", err)
+	}
+	// 失敗したら、ユーザー（と組織所属）を作ってはいけない（後から残らないようにする）
+	if len(repo.created) != 0 {
+		t.Fatalf("失敗したのにユーザーを作成した: %+v", repo.created)
 	}
 }
 
