@@ -93,7 +93,8 @@ export function GlobalNavMenu({
     <>
       {placement === 'inline' ? trigger : (
         <Stack
-          component="header"
+          component="nav"
+          aria-label={t('menu.header')}
           data-student-nav-header
           direction="row"
           spacing={1}

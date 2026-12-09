@@ -78,7 +78,7 @@ test.describe('全画面メニュー', () => {
     for (const width of [390, 1280]) {
       await page.setViewportSize({ width, height: 800 })
       await page.goto('/applications')
-      const header = page.getByRole('banner').filter({ has: page.getByRole('button', { name: 'メニューを開く', exact: true }) })
+      const header = page.getByRole('navigation', { name: 'ページ上部の操作', exact: true })
       await expect(header.getByRole('button', { name: 'メニューを開く', exact: true })).toBeVisible()
       await expect(header.getByRole('button', { name: '通知', exact: true })).toBeVisible()
       await expect(page.getByRole('button', { name: 'メニューを開く', exact: true })).toHaveCount(1)

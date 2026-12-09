@@ -43,7 +43,7 @@ describe('GlobalNavMenu', () => {
     window.localStorage.setItem('user', JSON.stringify(STORED_USER)) // saveAuth
     mockPathname = '/results' // router.push
     rerender(<GlobalNavMenu />)
-    expect(within(screen.getByRole('banner')).getByRole('button', { name: 'メニューを開く' })).toBeInTheDocument()
+    expect(within(screen.getByRole('navigation', { name: 'ページ上部の操作' })).getByRole('button', { name: 'メニューを開く' })).toBeInTheDocument()
   })
 
   it('ログアウトして別の画面へ移ると、同じマウントのままメニューボタンが消える', () => {
@@ -80,7 +80,7 @@ describe('GlobalNavMenu', () => {
   it('選考スケジュールでは画面のヘッダーに入れるメニューだけを表示する', () => {
     mockPathname = '/schedule'
     render(<><GlobalNavMenu /><GlobalNavMenu placement="inline" /></>)
-    expect(screen.queryByRole('banner')).not.toBeInTheDocument()
+    expect(screen.queryByRole('navigation', { name: 'ページ上部の操作' })).not.toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: 'メニューを開く' })).toHaveLength(1)
   })
 
