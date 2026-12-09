@@ -12,6 +12,7 @@ import (
 	"Backend/internal/config"
 	"Backend/internal/middleware"
 	"Backend/internal/models"
+	"Backend/internal/services/github"
 
 	"golang.org/x/oauth2"
 )
@@ -670,6 +671,26 @@ func TestHandleGitHubCallback(t *testing.T) {
 			}
 			checkLogin(t, "github", resp.UserToken, resp.Token, resp.UserID, resp.OAuthProvider, tc.repo, tc.want)
 		})
+	}
+}
+
+// 本番で TOKEN_ENCRYPTION_KEY が無いと GitHub トークンを保存できない。その失敗はログインを成功させず、エラーで返す（SOCAIAGENT-903）。
+func TestHandleGitHubCallback_本番で鍵未設定ならログインを失敗させる(t *testing.T) {
+	t.Setenv("USER_SECRET", userSecret)
+	t.Setenv("ADMIN_SECRET", adminSecret)
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("TOKEN_ENCRYPTION_KEY", "")
+	fake := &fakeProvider{t: t, responses: map[string]fakeResponse{
+		fakeTokenURL:  okToken,
+		githubUserURL: {200, `{"id":42,"login":"octo","name":"Octo","email":"octo@example.com"}`},
+	}}
+	s := newOAuthTestService(&oauthUserRepoStub{})
+	s.githubService = &github.GitHubService{}
+
+	_, err := s.HandleGitHubCallback(fake.ctx(), "code", 0)
+	fake.checkBodies(t)
+	if err == nil || !strings.Contains(err.Error(), "TOKEN_ENCRYPTION_KEY") {
+		t.Fatalf("err = %v, want TOKEN_ENCRYPTION_KEY の設定エラー", err)
 	}
 }
 

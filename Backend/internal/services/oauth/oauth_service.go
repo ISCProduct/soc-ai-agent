@@ -369,12 +369,12 @@ func (s *OAuthService) HandleGitHubCallback(ctx context.Context, code string, te
 	// アクセストークン保存 & 非同期データ同期
 	if s.githubService != nil {
 		accessToken := token.AccessToken
+		// 保存に失敗したら GitHub 連携できないままログインさせない（本番で鍵未設定など、設定漏れを利用者に見せる）
 		if err := s.githubService.StoreAccessToken(user.ID, userInfo.Login, accessToken); err != nil {
-			// トークン保存失敗はログのみ（ログイン自体は成功扱い）
 			log.Printf("[OAuthService] failed to store github access token for user %d: %v\n", user.ID, err)
-		} else {
-			s.githubService.TriggerAsyncSync(user.ID, false)
+			return nil, fmt.Errorf("failed to store github access token: %w", err)
 		}
+		s.githubService.TriggerAsyncSync(user.ID, false)
 	}
 
 	authResp := &auth.AuthResponse{
