@@ -25,6 +25,7 @@ import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { AdminTableWrapper } from '@/components/admin/AdminTableWrapper'
 import { SchoolFilterSelect } from '@/components/admin/SchoolFilterSelect'
 import { getAdminSchoolAccess } from '@/lib/admin/school-access'
+import { formatAdminTimestamp } from '@/lib/admin/format-timestamp'
 
 type AdminUser = {
   id: number
@@ -262,7 +263,7 @@ export default function PageContent() {
                             color={user.is_admin ? 'success' : user.is_staff ? 'info' : 'default'}
                           />
                         </TableCell>
-                        <TableCell>{user.updated_at}</TableCell>
+                        <TableCell>{formatAdminTimestamp(user.updated_at)}</TableCell>
                         <TableCell align="right">
                           <Stack direction="row" spacing={1} justifyContent="flex-end">
                             {/* 担当校を持つ管理者(先生)は is_admin を変更できない(#1157)。

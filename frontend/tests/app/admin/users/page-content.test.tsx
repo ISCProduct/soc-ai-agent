@@ -245,6 +245,19 @@ describe('管理ユーザー画面 担当校スコープの取得失敗 (#1448)'
       expect(JSON.parse(putCall![1].body)).toEqual({ is_staff: true })
     })
   })
+
+  it('更新日時を UTC として整形して表示する', async () => {
+    const updatedAt = '2026-11-30 05:12:33'
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ users: [{ ...USER, updated_at: updatedAt }], total: 1 }),
+    }) as unknown as typeof fetch
+    render(<PageContent />)
+    expect(await screen.findByText('2026/11/30 14:12:33')).toBeInTheDocument()
+    expect(screen.queryByText(updatedAt)).not.toBeInTheDocument()
+    expect(screen.queryByText('2026/11/30 5:12:33')).not.toBeInTheDocument()
+  })
 })
 
 const EMPTY_USERS = '該当するユーザーがいません。'

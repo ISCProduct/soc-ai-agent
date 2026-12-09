@@ -50,14 +50,26 @@ export function useProfileForm() {
   const displaySchoolName = schoolOption === 'other' ? schoolName : schoolOption
 
   const submit = async (user: User, onSaved: (updated: User | null) => void) => {
+    // required は空文字しか止めない。空白だけの名前・学校名は保存させない
+    const trimmedName = name.trim()
+    const finalSchoolName = displaySchoolName.trim()
+    if (!trimmedName) {
+      setError('名前を入力してください')
+      return
+    }
+    if (!finalSchoolName) {
+      setError('学校名を入力してください')
+      return
+    }
+
     setError('')
     setSaving(true)
     try {
       const response = await authService.updateProfile(
         user.user_id,
-        name,
+        trimmedName,
         targetLevel,
-        displaySchoolName,
+        finalSchoolName,
         joinCertifications(certificationsAcquired),
         certificationsInProgress,
       )
