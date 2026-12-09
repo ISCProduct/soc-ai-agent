@@ -1,6 +1,7 @@
 /**
  * 企業詳細ページ用のユーティリティ。
  */
+import { safeSourceURL } from '@/lib/company/correlation-map'
 import { classifyProvenance, type CompanyProvenanceInput } from '@/lib/company/provenance'
 
 export function parseJsonArray(s?: string): string[] {
@@ -131,7 +132,7 @@ export function mapCompanyApiToViewModel(raw: unknown): CompanyDetailViewModel |
     benefits: Array.isArray(data.benefits) ? data.benefits.map(String) : [],
     culture,
     founded: foundedYear ? `${foundedYear}年` : '',
-    website: typeof data.website_url === 'string' ? data.website_url : '',
+    website: safeSourceURL(typeof data.website_url === 'string' ? data.website_url : undefined) ?? '',
     employees,
     size: employees ? `${employees}規模` : '',
     parentCompany: typeof data.parentCompany === 'string' ? data.parentCompany : undefined,
