@@ -296,6 +296,13 @@ func (s *OAuthService) HandleGitHubCallback(ctx context.Context, code string, te
 		return nil, errors.New("email not found")
 	}
 
+	// 鍵が無いと後の保存で必ず失敗する。ユーザーを作る前に弾き、作成済みのユーザー・組織所属だけが残らないようにする（SOCAIAGENT-903）
+	if s.githubService != nil {
+		if err := github.CheckTokenStorage(); err != nil {
+			return nil, err
+		}
+	}
+
 	// 既存ユーザーチェック（OAuth）
 	oauthID := fmt.Sprintf("%d", userInfo.ID)
 	user, err := s.userRepo.GetUserByOAuth("github", oauthID)
