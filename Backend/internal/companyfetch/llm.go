@@ -49,6 +49,8 @@ func (l *LLM) ExtractJSONWithSchema(ctx context.Context, systemPrompt, userPromp
 		maxTokens = 600
 	}
 	model = ExtractModel()
+	// AI 費用の記録で feature=unknown にならないよう、機能名が無ければ company_parse を付ける（SOCAIAGENT-894）
+	ctx = usagectx.WithDefaultFeature(ctx, usagectx.FeatureCompanyParse)
 	text, err = l.Client.ChatCompletionWithSchema(ctx, systemPrompt, userPrompt, 0.2, maxTokens, schema, model)
 	return text, model, err
 }
@@ -70,6 +72,8 @@ func (l *LLM) SearchLiteJSON(ctx context.Context, userPrompt string, maxTokens i
 	if provider == nil {
 		return "", "", fmt.Errorf("search provider is nil")
 	}
+	// 機能名が無ければ company_search を付ける。呼び出し元が付けた機能名（company_crawl など）は保つ（SOCAIAGENT-894）
+	ctx = usagectx.WithDefaultFeature(ctx, usagectx.FeatureCompanySearch)
 	return provider.Search(ctx, userPrompt, maxTokens)
 }
 
@@ -130,6 +134,8 @@ func (l *LLM) ParseJSONWithSchema(ctx context.Context, systemPrompt, userPrompt 
 		maxTokens = 600
 	}
 	model = ParseModel()
+	// スキーマ指定のパースも、機能名が無ければ company_parse を付ける（SOCAIAGENT-894）
+	ctx = usagectx.WithDefaultFeature(ctx, usagectx.FeatureCompanyParse)
 	text, err = l.Client.ChatCompletionWithSchema(ctx, systemPrompt, userPrompt, 0.2, maxTokens, schema, model)
 	return text, model, err
 }
