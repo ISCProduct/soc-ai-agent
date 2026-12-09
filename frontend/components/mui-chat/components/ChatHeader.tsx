@@ -1,6 +1,7 @@
 'use client'
 
 import { Box, Button, LinearProgress, Typography } from '@mui/material'
+import { visuallyHidden } from '@mui/utils'
 import styles from '../MuiChat.module.css'
 import { CHAT_ACCENT, CHAT_BRAND } from '../utils'
 import type { ProgressTotals } from '../types'
@@ -36,7 +37,15 @@ export function ChatHeader({
           学生が見たいのは「あと何問か」であって、何が診断しているかではない。
           %は棒グラフが同じことを示しているので数字からは外す。
         */}
-        <Typography variant="h5" component="h1" className={styles.chatTitle}>
+        <Typography
+          variant="h5"
+          component="h1"
+          sx={(theme) => ({
+            fontSize: '1.35rem',
+            fontWeight: 600,
+            [theme.breakpoints.down('md')]: visuallyHidden,
+          })}
+        >
           キャリア相談
         </Typography>
         <Typography variant="body2" color="text.secondary" className={styles.chatProgress}>
