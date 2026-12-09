@@ -29,8 +29,14 @@ const (
 	companyNameSuggestLimit  = 50
 )
 
+// companyNameLikeCond は企業名の部分一致条件。エスケープ文字に '!' を使う（SOCAIAGENT-849）。
+// バックスラッシュは MySQL の文字列リテラル内でそれ自体がエスケープになり、
+// ESCAPE に書くと閉じ引用符まで食って構文エラーになるため使わない。
+const companyNameLikeCond = "name LIKE ? ESCAPE '!'"
+
+// escapeCompanyNameLike は LIKE のワイルドカード（% と _）とエスケープ文字を文字どおりに扱う形にする。
 func escapeCompanyNameLike(s string) string {
-	r := strings.NewReplacer("\\", "\\\\", "%", "\\%", "_", "\\_")
+	r := strings.NewReplacer("!", "!!", "%", "!%", "_", "!_")
 	return r.Replace(s)
 }
 
@@ -125,7 +131,7 @@ func (r *CompanyRepository) FindAllActiveNames(q string, limit int) ([]models.Co
 		limit = companyNameSuggestLimit
 	}
 	if q = strings.TrimSpace(q); q != "" {
-		query = query.Where("name LIKE ? ESCAPE \"\\\"", "%"+escapeCompanyNameLike(q)+"%")
+		query = query.Where(companyNameLikeCond, "%"+escapeCompanyNameLike(q)+"%")
 	}
 	err := query.Order("name asc").Limit(limit).Find(&names).Error
 	return names, err
