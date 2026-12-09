@@ -767,6 +767,8 @@ describe('ESRewritePage 測定できなかった評価 (SOCAIAGENT-662)', () => 
     expect(screen.queryByText('6 / 10')).not.toBeInTheDocument()
   })
 
+  // Backend は評価が欠けた応答に previous を付けないので、この組み合わせは今は起きない。
+  // 将来 previous が付いても、測れなかった項目に差分を出さないことを守る。
   it('前回の点数があっても、測れなかった項目には差分を出さない', async () => {
     await reviewWith({
       ...baseResult,

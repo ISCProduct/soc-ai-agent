@@ -21,7 +21,7 @@ import os
 import re
 import time
 import unicodedata
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
@@ -367,15 +367,20 @@ class ESReviewLLMOutput(BaseModel):
         return [name for name in _REQUIRED_SCORE_FIELDS if getattr(self, name) is None]
 
 
-# 採点の出力が2回とも使えなかったときの応答（SOCAIAGENT-662）。上流（LLM）の応答の不正なので 502。
-# 例外文や LLM の出力は含めない
-_INVALID_REVIEW_OUTPUT_MESSAGE = "ES添削の結果を生成できませんでした。時間をおいて再度お試しください。"
+# 採点の出力が2回とも使えなかったときの応答（SOCAIAGENT-662）。出力切れと同じ 422 にする。
+# 502 は CloudFront・nginx・FE のプロキシがゲートウェイの障害として差し替え、この文言が利用者に届かない
+_INVALID_REVIEW_OUTPUT_MESSAGE = "ES添削の結果を生成できませんでした。文章を少し直してから、もう一度お試しください。"
 
 
-def _review_with_validation(call: Any) -> Tuple[Dict[str, Any], ESReviewLLMOutput]:
+def _review_with_validation(
+        call: Callable[[int], Dict[str, Any]], tally: _UsageTally, retry_unmeasured: bool = True
+) -> Tuple[Dict[str, Any], ESReviewLLMOutput]:
     """採点を呼び、出力を検証する。不正なら同じ入力で1回だけやり直す（SOCAIAGENT-662）。
 
-    - JSON として読めない・講評が空: 2回目も同じなら 502（固定文言）
+    call には何回目か（1 か 2）を渡す。2回目は seed と温度を変える（同じ条件では同じ出力になりやすい）。
+    retry_unmeasured=False（ES リライト。スコアを使わない）なら、読めないスコアはやり直しの理由にしない。
+
+    - JSON として読めない・講評が空: 2回目も同じなら 422（固定文言）
     - スコアが読めない: 2回目も読めない項目は None（「測れなかった」）。5 で補わない
     2回目が読めなかったときは、1回目に読めた結果（スコアの一部が None）を使う。
     ログには項目名と回数だけを出し、値や ES の本文は出さない。
@@ -384,7 +389,7 @@ def _review_with_validation(call: Any) -> Tuple[Dict[str, Any], ESReviewLLMOutpu
     usable: Optional[Tuple[Dict[str, Any], ESReviewLLMOutput]] = None
     for attempt in (1, 2):
         try:
-            data = call()
+            data = call(attempt)
         except ValueError:
             logger.warning("es review output invalid attempt=%d problem=invalid_json", attempt)
             continue
@@ -395,14 +400,20 @@ def _review_with_validation(call: Any) -> Tuple[Dict[str, Any], ESReviewLLMOutpu
             logger.warning("es review output invalid attempt=%d problem=schema fields=%s", attempt, fields)
             continue
         unmeasured = parsed.unmeasured()
-        if not unmeasured:
+        if not unmeasured or not retry_unmeasured:
             return data, parsed
         logger.warning("es review output invalid attempt=%d problem=score fields=%s", attempt, unmeasured)
-        # 2回目のほうが測れた項目が多ければ、そちらを使う
+        # 2回目の測れた項目が同じか多ければ、2回目を使う
         if usable is None or len(unmeasured) <= len(usable[1].unmeasured()):
             usable = (data, parsed)
     if usable is None:
-        raise HTTPException(status_code=502, detail=_INVALID_REVIEW_OUTPUT_MESSAGE)
+        # 失敗した応答は Backend が使用量を記録しないので、数だけログに残す
+        used = tally.to_model()
+        logger.warning(
+            "es review output unusable calls=%d prompt_tokens=%d completion_tokens=%d",
+            used.calls, used.prompt_tokens, used.completion_tokens,
+        )
+        raise HTTPException(status_code=422, detail=_INVALID_REVIEW_OUTPUT_MESSAGE)
     logger.warning("es review scores unmeasured fields=%s", usable[1].unmeasured())
     return usable
 
@@ -841,7 +852,7 @@ source_excerpt は【ES文章】内の連続した文章を正確に引用して
 
     try:
         review_data, review = _review_with_validation(
-            lambda: _call_json_with_retry(
+            lambda attempt: _call_json_with_retry(
                 client,
                 model,
                 review_system_prompt,
@@ -855,9 +866,12 @@ source_excerpt は【ES文章】内の連続した文章を正確に引用して
                 tally=tally,
                 schema=("es_review", ES_REVIEW_SCHEMA),
                 # 採点の呼び出しだけ温度を下げて seed を固定する（SOCAIAGENT-699）
-                temperature=SCORING_TEMPERATURE,
-                seed=SCORING_SEED,
-            )
+                # やり直し（2回目）は seed と温度を変えて、同じ不正な出力の繰り返しを避ける（SOCAIAGENT-662）
+                temperature=SCORING_TEMPERATURE if attempt == 1 else _DEFAULT_TEMPERATURE,
+                seed=SCORING_SEED if attempt == 1 else SCORING_SEED + 1,
+            ),
+            tally,
+            retry_unmeasured=include_feedback_items,
         )
         feedback = review.feedback
 

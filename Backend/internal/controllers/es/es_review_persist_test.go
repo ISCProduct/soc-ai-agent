@@ -260,10 +260,10 @@ func TestReview_NullScoreIsReturnedButNotPersisted(t *testing.T) {
 	}
 }
 
-// RAG が採点の出力を読めず 502 を返したとき（SOCAIAGENT-662）、状態と固定文言をそのまま返し、保存しない。
-func TestReview_RAGInvalidOutput502IsForwarded(t *testing.T) {
-	const msg = "ES添削の結果を生成できませんでした。時間をおいて再度お試しください。"
-	srv := ragStub(t, http.StatusBadGateway, `{"detail": "`+msg+`"}`, nil)
+// RAG が採点の出力を読めず 422 を返したとき（SOCAIAGENT-662）、状態と固定文言をそのまま返し、保存しない。
+func TestReview_RAGInvalidOutput422IsForwarded(t *testing.T) {
+	const msg = "ES添削の結果を生成できませんでした。文章を少し直してから、もう一度お試しください。"
+	srv := ragStub(t, http.StatusUnprocessableEntity, `{"detail": "`+msg+`"}`, nil)
 	defer srv.Close()
 	t.Setenv("RAG_REVIEW_URL", srv.URL)
 
@@ -276,8 +276,8 @@ func TestReview_RAGInvalidOutput502IsForwarded(t *testing.T) {
 	if err := c.Review(ctx); err != nil {
 		t.Fatalf("Review が失敗: %v", err)
 	}
-	if rec.Code != http.StatusBadGateway {
-		t.Fatalf("status=%d, want 502", rec.Code)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status=%d, want 422", rec.Code)
 	}
 	var got map[string]any
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {

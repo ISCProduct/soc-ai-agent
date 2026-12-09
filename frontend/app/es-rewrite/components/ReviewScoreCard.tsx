@@ -94,7 +94,7 @@ export default function ReviewScoreCard({
       </Stack>
       {UNMEASURED_KEYS.some((key) => reviewResult[key] == null) && (
         <Typography role="status" sx={{ mt: 2, fontSize: 13, color: UI.inkFaint, lineHeight: 1.8 }}>
-          一部の項目は今回うまく採点できませんでした。フィードバックと改善文は利用できます。点数も知りたい場合は、もう一度「添削する」を押してください。
+          一部の項目は今回うまく採点できませんでした。フィードバックと改善文は利用できます。点数も知りたい場合は、文章を少し直してからもう一度添削してください。
         </Typography>
       )}
       {reviewResult.company_fit_score == null && (

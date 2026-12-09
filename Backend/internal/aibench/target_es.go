@@ -150,6 +150,13 @@ func (t *esTarget) Run(ctx context.Context, c Case) Observation {
 	return evaluateESResponse(o, c, status, body)
 }
 
+// isESOutputUnusable は、採点の出力が2回とも使えなかったときの 422（SOCAIAGENT-662）かを返す。
+// 呼び出しの失敗ではなくモデルの出力の問題なので、壊れた出力として数える。
+// 文言は rag/services/es_review.py の _INVALID_REVIEW_OUTPUT_MESSAGE の先頭と合わせる。
+func isESOutputUnusable(body []byte) bool {
+	return strings.Contains(string(body), "ES添削の結果を生成できませんでした")
+}
+
 // evaluateESResponse は /es/review のレスポンスを指標へ落とす（純粋関数）。
 //
 // ステータスコードで破損理由を分けている。es_review.py は出力上限に到達した
@@ -168,6 +175,8 @@ func evaluateESResponse(o Observation, c Case, status int, body []byte) Observat
 			reason = BrokenValidation
 		} else if isESOutputTruncated(body) {
 			reason = BrokenTruncated
+		} else if isESOutputUnusable(body) {
+			reason = BrokenSchema
 		}
 		o.Broken, o.BrokenReason, o.Error = true, reason, snippet(body)
 		return o

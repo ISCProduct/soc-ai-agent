@@ -2,7 +2,7 @@
 
 - 不正な出力（壊れた JSON・講評が空・スコアが読めない）は、同じ入力で1回だけやり直す
 - やり直しても読めないスコアは null（「測れなかった」）。5 で補わない
-- JSON が読めない・講評が空のままなら、例外文を含まない固定文言で 502
+- JSON が読めない・講評が空のままなら、例外文を含まない固定文言で 422
 """
 from __future__ import annotations
 
@@ -169,12 +169,12 @@ def test_never_more_than_one_retry():
     [["{broken", "{broken"], [{**GOOD_REVIEW, "feedback": " "}, "{broken"], ["null", {**GOOD_REVIEW, "feedback": None}]],
     ids=["JSONが2回とも壊れている", "講評が空と壊れたJSON", "nullと講評なし"],
 )
-def test_unusable_twice_returns_502_with_fixed_message(outputs, caplog):
+def test_unusable_twice_returns_422_with_fixed_message(outputs, caplog):
     caplog.set_level(logging.DEBUG)
     client = _client(outputs)
     with pytest.raises(HTTPException) as exc_info:
         _run(client)
-    assert exc_info.value.status_code == 502
+    assert exc_info.value.status_code == 422
     assert exc_info.value.detail == _INVALID_REVIEW_OUTPUT_MESSAGE
     # 例外の名前・文、ES の本文を応答にもログにも出さない
     for text in (str(exc_info.value.detail), caplog.text):
@@ -188,3 +188,39 @@ def test_logs_only_field_names(caplog):
     _run(_client([bad, bad]))
     assert "star_score" in caplog.text
     assert "秘密の値" not in caplog.text
+
+
+def test_tie_uses_the_second_result():
+    """測れなかった項目の数が同じなら、2回目を使う。"""
+    first = {**GOOD_REVIEW, "star_score": "N/A", "feedback": "1回目"}
+    second = {**GOOD_REVIEW, "star_score": "N/A", "feedback": "2回目"}
+    assert _run(_client([first, second])).feedback == "2回目"
+
+
+def test_retry_changes_seed_and_temperature():
+    client = _client(["{broken", GOOD_REVIEW])
+    _run(client)
+    first, second = [
+        call.kwargs for call in client.chat.completions.create.call_args_list[:2]
+    ]
+    assert second["seed"] != first["seed"]
+    assert second["temperature"] > first["temperature"]
+
+
+def test_rewrite_does_not_retry_for_unreadable_score():
+    """ES リライト（include_feedback_items=False）はスコアを使わないので、読めなくてもやり直さない。"""
+    client = _client([{**GOOD_REVIEW, "star_score": "N/A"}])
+    with patch("main.OpenAI", return_value=client):
+        result = _run_es_review(
+            es_text=SECRET_ES, question_type="自己PR", company_name="", context_docs=[],
+            include_feedback_items=False,
+        )
+    assert result.star_score is None
+    assert _review_calls(client) == 1
+
+
+def test_unusable_output_logs_usage_numbers(caplog):
+    caplog.set_level(logging.WARNING)
+    with pytest.raises(HTTPException):
+        _run(_client(["{a", "{b"]))
+    assert "es review output unusable calls=2" in caplog.text
