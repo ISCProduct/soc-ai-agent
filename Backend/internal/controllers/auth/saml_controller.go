@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 
@@ -28,14 +29,56 @@ type SAMLLoginer interface {
 // SAMLController は学校ごとの SAML ログイン（SOCAIAGENT-858）。
 // ログイン後の流れ（短命コードで FE へ戻す）と、学園のサブドメインへの戻し方は OAuthController と共通。
 type SAMLController struct {
-	oauth *OAuthController
-	svc   *samlsso.Service
-	login SAMLLoginer
-	audit *admin.AuditLogService
+	oauth   *OAuthController
+	svc     *samlsso.Service
+	login   SAMLLoginer
+	audit   *admin.AuditLogService
+	schools SchoolAccessResolver
+}
+
+// SchoolAccessResolver は管理者の担当校を返す（school.SchoolService.ResolveAccess）。
+type SchoolAccessResolver interface {
+	ResolveAccess(isAdmin bool, userID uint) (restricted bool, schoolIDs []uint, err error)
 }
 
 func NewSAMLController(oauthController *OAuthController, svc *samlsso.Service, login SAMLLoginer, audit *admin.AuditLogService) *SAMLController {
 	return &SAMLController{oauth: oauthController, svc: svc, login: login, audit: audit}
+}
+
+// SetSchoolAccess は設定の画面・API を担当校に絞るために注入する。未注入なら設定は誰も触れない（fail-closed）。
+func (c *SAMLController) SetSchoolAccess(r SchoolAccessResolver) {
+	c.schools = r
+}
+
+// errSchoolAccessDenied は担当校でない学校の設定を触ろうとしたとき。
+var errSchoolAccessDenied = errors.New("school access denied")
+
+// configAccess は呼び出し元がこの学校の設定を触れるか確かめ、担当校に絞られた管理者（学校の管理者）かを返す。
+// システム管理者（is_admin かつ担当校0件）は全校を触れる。職員はルートの EchoRequireAdmin で弾く。
+func (c *SAMLController) configAccess(ctx echo.Context, schoolID uint) (restricted bool, err error) {
+	if c.schools == nil {
+		return false, errors.New("saml: school access resolver is not configured")
+	}
+	adminUserID, ok := middleware.AdminUserIDFromContext(ctx.Request().Context())
+	if !ok {
+		return false, errSchoolAccessDenied
+	}
+	isPlatform := middleware.AdminIsPlatformFromContext(ctx.Request().Context())
+	restricted, ids, err := c.schools.ResolveAccess(isPlatform, adminUserID)
+	if err != nil {
+		return false, err
+	}
+	if restricted && !slices.Contains(ids, schoolID) {
+		return true, errSchoolAccessDenied
+	}
+	return restricted, nil
+}
+
+func configAccessError(err error) error {
+	if errors.Is(err, errSchoolAccessDenied) {
+		return echo.NewHTTPError(http.StatusForbidden, "school access denied")
+	}
+	return httpapi.InternalError(err)
 }
 
 func schoolIDParam(ctx echo.Context, name string) (uint, bool) {
@@ -231,11 +274,14 @@ type samlConfigView struct {
 }
 
 // GetConfig は学校の SAML の設定を返す。設定が無ければ空の設定（disabled）を返す。
-// GET /api/admin/schools/:id/saml（システム管理者だけ）
+// GET /api/admin/schools/:id/saml（システム管理者と、その学校の管理者）
 func (c *SAMLController) GetConfig(ctx echo.Context) error {
 	schoolID, ok := schoolIDParam(ctx, "id")
 	if !ok {
 		return ctx.JSON(http.StatusBadRequest, map[string]string{"error": "invalid school id"})
+	}
+	if _, err := c.configAccess(ctx, schoolID); err != nil {
+		return configAccessError(err)
 	}
 	cfg, err := c.svc.Config(ctx.Request().Context(), schoolID)
 	if err != nil {
@@ -259,15 +305,36 @@ type samlConfigRequest struct {
 }
 
 // PutConfig は学校の SAML の設定を保存する。変更は監査ログに残す（メタデータの中身は残さない）。
-// PUT /api/admin/schools/:id/saml（システム管理者だけ）
+// PUT /api/admin/schools/:id/saml（システム管理者と、その学校の管理者）
+//
+// 許すメールのドメインはシステム管理者だけが変えられる。学校の管理者は IdP を差し替えられるので、
+// ドメインまで自由に広げられると、学校の外のアドレスのアカウントへ IdP の言うままに入れてしまう。
+// ドメインはその学校が持っているとシステム管理者が確かめたものに限る。
 func (c *SAMLController) PutConfig(ctx echo.Context) error {
 	schoolID, ok := schoolIDParam(ctx, "id")
 	if !ok {
 		return ctx.JSON(http.StatusBadRequest, map[string]string{"error": "invalid school id"})
 	}
+	restricted, err := c.configAccess(ctx, schoolID)
+	if err != nil {
+		return configAccessError(err)
+	}
 	var req samlConfigRequest
 	if err := ctx.Bind(&req); err != nil {
 		return ctx.JSON(http.StatusBadRequest, map[string]string{"error": "invalid request"})
+	}
+	if restricted {
+		current, err := c.svc.Config(ctx.Request().Context(), schoolID)
+		if err != nil {
+			return httpapi.InternalError(err)
+		}
+		currentDomains := ""
+		if current != nil {
+			currentDomains = current.AllowedEmailDomains
+		}
+		if req.AllowedEmailDomains != currentDomains {
+			return ctx.JSON(http.StatusForbidden, map[string]string{"error": "許可するメールのドメインは、システム管理者だけが変更できます"})
+		}
 	}
 	cfg := &models.SchoolSAMLConfig{
 		SchoolID: schoolID, Status: req.Status, IdPMetadataXML: req.IdPMetadataXML, IdPDisplayName: req.IdPDisplayName,
@@ -277,7 +344,7 @@ func (c *SAMLController) PutConfig(ctx echo.Context) error {
 	if cfg.StudentValues == "" {
 		cfg.StudentValues = "student"
 	}
-	err := c.svc.SaveConfig(ctx.Request().Context(), cfg)
+	err = c.svc.SaveConfig(ctx.Request().Context(), cfg)
 	var ve *samlsso.ValidationError
 	switch {
 	case errors.As(err, &ve):

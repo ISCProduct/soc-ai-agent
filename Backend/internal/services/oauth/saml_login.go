@@ -3,6 +3,7 @@ package oauth
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -65,21 +66,54 @@ func (s *OAuthService) LoginWithSAML(id samlsso.Identity, school *models.School)
 				return nil, fmt.Errorf("failed to create user: %w", err)
 			}
 		}
-	} else if err := checkSAMLAccount(user, school); err != nil {
+	} else if err := s.checkSAMLAccount(user, school); err != nil {
 		return nil, err
 	}
 	return s.loginResponse(user, SAMLProvider), nil
 }
 
-// checkSAMLAccount はアカウントがこの学校の人か確かめる。システム管理者は学校をまたいでよい。
-func checkSAMLAccount(user *models.User, school *models.School) error {
+// AdminSchoolLister は教職員の担当校を返す（repositories.SchoolRepository.ListSchoolsForAdmin。学園が一致する学校だけ）。
+type AdminSchoolLister interface {
+	ListSchoolsForAdmin(userID uint) ([]models.School, error)
+}
+
+// SetAdminSchools は教職員の担当校を引くために注入する。未注入なら教職員は SAML でログインできない（fail-closed）。
+func (s *OAuthService) SetAdminSchools(l AdminSchoolLister) {
+	s.adminSchools = l
+}
+
+// isStaffAccount は教職員のアカウント（管理者・職員）か。学生と違い、学校は users.school_id ではなく担当校で決まる。
+func isStaffAccount(user *models.User) bool {
+	return user.IsAdmin || user.HasStaffRole()
+}
+
+// checkSAMLAccount はアカウントがこの学校の人か確かめる。
+//
+//   - 学生：同じ学園で、学校が未設定かこの学校。
+//   - 教職員：この学校が担当校に入っていること。担当校の無い管理者（システム管理者）は学校の IdP では
+//     ログインさせない。学校の IdP は学校の管理者が差し替えられるので、全校を見られるアカウントを
+//     学校の IdP の言うままに通すと、学校側から全校の権限が取れてしまう。
+func (s *OAuthService) checkSAMLAccount(user *models.User, school *models.School) error {
 	if user.IsWithdrawn() {
 		return ErrSAMLAccountWithdrawn
 	}
-	if user.IsAdmin {
+	if user.OrganizationID != school.OrganizationID {
+		return ErrSAMLAccountMismatch
+	}
+	if !isStaffAccount(user) {
+		if user.SchoolID != nil && *user.SchoolID != school.ID {
+			return ErrSAMLAccountMismatch
+		}
 		return nil
 	}
-	if user.OrganizationID != school.OrganizationID || (user.SchoolID != nil && *user.SchoolID != school.ID) {
+	if s.adminSchools == nil {
+		return ErrSAMLAccountMismatch
+	}
+	schools, err := s.adminSchools.ListSchoolsForAdmin(user.ID)
+	if err != nil {
+		return fmt.Errorf("failed to list admin schools: %w", err)
+	}
+	if !slices.ContainsFunc(schools, func(sc models.School) bool { return sc.ID == school.ID }) {
 		return ErrSAMLAccountMismatch
 	}
 	return nil
@@ -87,7 +121,7 @@ func checkSAMLAccount(user *models.User, school *models.School) error {
 
 // linkSAML は同じメールアドレスの既存アカウントに、SAML の本人を結びつける。
 func (s *OAuthService) linkSAML(user *models.User, id samlsso.Identity, school *models.School) error {
-	if err := checkSAMLAccount(user, school); err != nil {
+	if err := s.checkSAMLAccount(user, school); err != nil {
 		return err
 	}
 	// 別の学校の SAML の本人に結びついたアカウントを、黙って付け替えない。
@@ -97,7 +131,7 @@ func (s *OAuthService) linkSAML(user *models.User, id samlsso.Identity, school *
 	}
 	user.OAuthProvider = SAMLProvider
 	user.OAuthID = id.SubjectKey
-	if user.SchoolID == nil && !user.IsAdmin {
+	if user.SchoolID == nil && !isStaffAccount(user) {
 		user.SchoolID = &school.ID
 	}
 	if user.Name == "" {

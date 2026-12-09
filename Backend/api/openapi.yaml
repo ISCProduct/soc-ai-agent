@@ -5819,7 +5819,8 @@ paths:
       tags: [admin-schools]
       summary: 学校の SAML ログインの設定を取得
       description: |
-        システム管理者だけ（SOCAIAGENT-858）。設定が無ければ disabled の空の設定を返す。
+        システム管理者（全校）と、その学校を担当する学校の管理者（is_admin）。職員（staff）と担当でない学校は 403（SOCAIAGENT-858）。
+        設定が無ければ disabled の空の設定を返す。
         `sp` は学校の情報システム担当に渡す SP の URL。
       security: [{ adminAuth: [] }]
       parameters:
@@ -5836,7 +5837,9 @@ paths:
       tags: [admin-schools]
       summary: 学校の SAML ログインの設定を保存
       description: |
-        システム管理者だけ（SOCAIAGENT-858）。変更は監査ログに残す。
+        システム管理者（全校）と、その学校を担当する学校の管理者（is_admin）。職員（staff）と担当でない学校は 403（SOCAIAGENT-858）。
+        allowed_email_domains はシステム管理者だけが変えられる。学校の管理者が今の値と違うドメインを送ると 403。
+        変更は監査ログに残す。
         testing・enabled にするには、読める IdP のメタデータ（HTTP-Redirect の SSO の宛先と署名の証明書を含む）と、
         ログインを許すメールのドメインが1つ以上要る。
       security: [{ adminAuth: [] }]

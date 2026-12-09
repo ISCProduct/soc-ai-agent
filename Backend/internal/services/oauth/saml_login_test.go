@@ -25,6 +25,17 @@ func (r *refreshStoreStub) DeleteAllByUser(_ context.Context, userID uint) error
 	return r.err
 }
 
+// adminSchoolsStub は教職員の担当校（ユーザーID → 学校ID）。
+type adminSchoolsStub map[uint][]uint
+
+func (a adminSchoolsStub) ListSchoolsForAdmin(userID uint) ([]models.School, error) {
+	var out []models.School
+	for _, id := range a[userID] {
+		out = append(out, models.School{ID: id, OrganizationID: 3})
+	}
+	return out, nil
+}
+
 func TestLoginWithSAML(t *testing.T) {
 	school := &models.School{ID: 7, OrganizationID: 3, Name: "情報科学専門学校"}
 	student := samlsso.Identity{SubjectKey: "7:abc", Email: "taro@st.example.ac.jp", Name: "山田 太郎"}
@@ -37,13 +48,17 @@ func TestLoginWithSAML(t *testing.T) {
 		id      samlsso.Identity
 		byOAuth map[string]*models.User
 		byEmail map[string]*models.User
-		wantErr error
+		// 教職員の担当校（ユーザーID → 学校ID）
+		adminSchools adminSchoolsStub
+		wantErr      error
 		// 成功したときの期待
 		wantCreated  bool
 		wantLinked   bool
 		wantPassword string
-		wantRevoked  bool // 既存のセッションを失効させたか
-		revokeErr    error
+		// 結びつけたあとも users.school_id を空のままにするか（教職員の学校は担当校で決まる）
+		wantSchoolUnset bool
+		wantRevoked     bool // 既存のセッションを失効させたか
+		revokeErr       error
 	}{
 		{
 			name:        "初めての学生は、学校の利用者として作る",
@@ -61,9 +76,45 @@ func TestLoginWithSAML(t *testing.T) {
 			byOAuth: map[string]*models.User{"saml:7:abc": {ID: 1, Email: student.Email, OrganizationID: 3, SchoolID: uintPtr(7)}},
 		},
 		{
-			name:    "登録済みの教職員は、IdP の本人で見つかればログインできる",
+			name:         "登録済みの教職員は、IdP の本人で見つかればログインできる",
+			id:           staff,
+			byOAuth:      map[string]*models.User{"saml:7:abc": {ID: 2, Email: student.Email, OrganizationID: 3, Role: models.UserRoleStaff}},
+			adminSchools: adminSchoolsStub{2: {7}},
+		},
+		{
+			name:         "担当校に入っていない学校の IdP では、教職員はログインできない",
+			id:           staff,
+			byOAuth:      map[string]*models.User{"saml:7:abc": {ID: 2, Email: student.Email, OrganizationID: 3, Role: models.UserRoleStaff}},
+			adminSchools: adminSchoolsStub{2: {8}},
+			wantErr:      ErrSAMLAccountMismatch,
+		},
+		{
+			name:            "学校の管理者は、担当校の IdP なら同じメールのアカウントに結びつく（school_id は付けない）",
+			id:              staff,
+			byEmail:         map[string]*models.User{student.Email: {ID: 11, Email: student.Email, OrganizationID: 3, IsAdmin: true, Password: "hash", EmailVerifiedAt: &verified}},
+			adminSchools:    adminSchoolsStub{11: {7, 8}},
+			wantLinked:      true,
+			wantPassword:    "hash",
+			wantSchoolUnset: true,
+		},
+		{
+			name:         "別の学校の管理者は、この学校の IdP では結びつかない",
+			id:           staff,
+			byEmail:      map[string]*models.User{student.Email: {ID: 12, Email: student.Email, OrganizationID: 3, IsAdmin: true, EmailVerifiedAt: &verified}},
+			adminSchools: adminSchoolsStub{12: {8}},
+			wantErr:      ErrSAMLAccountMismatch,
+		},
+		{
+			name:    "担当校の無いシステム管理者は、学校の IdP ではログインできない",
 			id:      staff,
-			byOAuth: map[string]*models.User{"saml:7:abc": {ID: 2, Email: student.Email, OrganizationID: 3, SchoolID: uintPtr(7), Role: models.UserRoleStaff}},
+			byEmail: map[string]*models.User{student.Email: {ID: 13, Email: student.Email, OrganizationID: 3, IsAdmin: true, EmailVerifiedAt: &verified}},
+			wantErr: ErrSAMLAccountMismatch,
+		},
+		{
+			name:    "IdP の本人で見つかっても、担当校の無いシステム管理者は通さない",
+			id:      staff,
+			byOAuth: map[string]*models.User{"saml:7:abc": {ID: 13, Email: student.Email, OrganizationID: 3, IsAdmin: true}},
+			wantErr: ErrSAMLAccountMismatch,
 		},
 		{
 			name:         "確認済みの同じメールのアカウントには、パスワードを残して結びつける",
@@ -131,6 +182,7 @@ func TestLoginWithSAML(t *testing.T) {
 			store := &refreshStoreStub{err: tc.revokeErr}
 			svc := newOAuthTestService(repo)
 			svc.SetRefreshTokenService(refreshtoken.NewRefreshTokenService(store))
+			svc.SetAdminSchools(tc.adminSchools)
 			resp, err := svc.LoginWithSAML(tc.id, school)
 			if tc.wantErr == errRevokeFailed {
 				// 失効の失敗はログインの失敗にする（攻撃者のセッションを残したまま本人を入れない）
@@ -175,7 +227,14 @@ func TestLoginWithSAML(t *testing.T) {
 			}
 			if tc.wantLinked {
 				u := repo.updated[0]
-				if u.OAuthProvider != SAMLProvider || u.OAuthID != tc.id.SubjectKey || u.EmailVerifiedAt == nil || u.Password != tc.wantPassword || u.SchoolID == nil || *u.SchoolID != school.ID {
+				if u.OAuthProvider != SAMLProvider || u.OAuthID != tc.id.SubjectKey || u.EmailVerifiedAt == nil || u.Password != tc.wantPassword {
+					t.Fatalf("結びつけた結果が違う: %+v", u)
+				}
+				if tc.wantSchoolUnset {
+					if u.SchoolID != nil {
+						t.Fatalf("教職員に school_id を付けた: %+v", u)
+					}
+				} else if u.SchoolID == nil || *u.SchoolID != school.ID {
 					t.Fatalf("結びつけた結果が違う: %+v", u)
 				}
 				if tc.wantRevoked && u.PasswordResetTokenHash != nil {

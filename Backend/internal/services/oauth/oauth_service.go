@@ -26,6 +26,7 @@ type OAuthService struct {
 	oauthConfig   *config.OAuthConfig
 	githubService *github.GitHubService
 	refreshTokens *refreshtoken.RefreshTokenService
+	adminSchools  AdminSchoolLister
 }
 
 // SetRefreshTokenService はリフレッシュトークン管理サービスを注入する (#616)

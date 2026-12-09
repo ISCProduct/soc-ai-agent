@@ -461,6 +461,9 @@ func main() {
 		samlService.SetSPKey(spKey, spCert)
 	}
 	samlController := authcontrollers.NewSAMLController(oauthController, samlService, oauthService, auditLogService)
+	samlController.SetSchoolAccess(schoolService)
+	// 教職員のアカウントは、担当校の IdP からだけ SAML でログインさせる
+	oauthService.SetAdminSchools(schoolRepo)
 	chatController := chatcontrollers.NewChatController(chatService, matchingService, analysisService, userRepo, emailService)
 	// 推薦への「合う／合わない」（SOCAIAGENT-670）
 	chatController.SetMatchFeedback(matching.NewMatchFeedbackService(repositories.NewUserMatchFeedbackRepository(db)))
@@ -670,7 +673,7 @@ func main() {
 
 	// ルーティング設定
 	routes.SetupAuthRoutes(api, authController, oauthController, cfg.UserSecret, userDeletionService, organizationService)
-	routes.SetupSAMLRoutes(api, samlController, userRepo, cfg.AdminSecret, schoolService)
+	routes.SetupSAMLRoutes(api, samlController, userRepo, cfg.AdminSecret)
 	aiBudgetGuards := routes.NewAIBudgetGuards(aiBudgetService)
 	routes.SetupChatRoutes(api, chatController, cfg.UserSecret, userDeletionService, organizationService, aiBudgetGuards)
 	routes.SetupCompanyRoutes(api, relationController, cfg.UserSecret, userDeletionService, organizationService, aiBudgetGuards)

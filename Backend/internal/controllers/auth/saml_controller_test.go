@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"Backend/domain/repository"
+	"Backend/internal/middleware"
 	"Backend/internal/models"
 	authsvc "Backend/internal/services/auth"
 	"Backend/internal/services/oauth"
@@ -66,7 +67,29 @@ func (samlSchoolRepoStub) FindByID(id uint) (*models.School, error) {
 
 func newSAMLTestController(cfgs *samlCfgRepoStub) *SAMLController {
 	svc := samlsso.NewService(cfgs, samlSchoolRepoStub{}, authsvc.NewOAuthCodeStore(nil), func() string { return "https://sp.test" })
-	return NewSAMLController(NewOAuthController(nil, nil, authsvc.NewOAuthCodeStore(nil)), svc, nil, nil)
+	c := NewSAMLController(NewOAuthController(nil, nil, authsvc.NewOAuthCodeStore(nil)), svc, nil, nil)
+	c.SetSchoolAccess(schoolAccessStub{})
+	return c
+}
+
+// schoolAccessStub は管理者の担当校。restricted=false はシステム管理者（全校）。
+type schoolAccessStub struct {
+	restricted bool
+	ids        []uint
+}
+
+func (s schoolAccessStub) ResolveAccess(bool, uint) (bool, []uint, error) {
+	return s.restricted, s.ids, nil
+}
+
+// asAdmin は EchoAdminAuth が積む値（検証済みの管理者）を積む。
+func asAdmin(next echo.HandlerFunc) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		ctx := context.WithValue(c.Request().Context(), middleware.AdminUserIDContextKey, uint(50))
+		ctx = context.WithValue(ctx, middleware.AdminIsPlatformContextKey, true)
+		c.SetRequest(c.Request().WithContext(ctx))
+		return next(c)
+	}
 }
 
 func TestSAMLLoginRedirectsWithReason(t *testing.T) {
@@ -119,7 +142,7 @@ func TestSAMLPutConfigValidation(t *testing.T) {
 			cfgs := &samlCfgRepoStub{}
 			c := newSAMLTestController(cfgs)
 			e := echo.New()
-			e.PUT("/api/admin/schools/:id/saml", c.PutConfig)
+			e.PUT("/api/admin/schools/:id/saml", c.PutConfig, asAdmin)
 			req := httptest.NewRequest(http.MethodPut, "/api/admin/schools/"+tc.school+"/saml", strings.NewReader(tc.body))
 			req.Header.Set("Content-Type", "application/json")
 			rec := httptest.NewRecorder()
@@ -136,6 +159,53 @@ func TestSAMLPutConfigValidation(t *testing.T) {
 				}
 			} else if cfgs.saved != nil {
 				t.Fatalf("誤った設定を保存した: %+v", cfgs.saved)
+			}
+		})
+	}
+}
+
+// 設定はシステム管理者なら全校、学校の管理者なら担当校だけ。許すドメインはシステム管理者だけが変えられる。
+func TestSAMLConfigSchoolAccess(t *testing.T) {
+	platform := schoolAccessStub{}
+	ownSchool := schoolAccessStub{restricted: true, ids: []uint{7}}
+	otherSchool := schoolAccessStub{restricted: true, ids: []uint{8}}
+	stored := &models.SchoolSAMLConfig{SchoolID: 7, Status: models.SAMLStatusDisabled, StudentValues: "student", AllowedEmailDomains: "st.example.ac.jp"}
+
+	cases := []struct {
+		name       string
+		access     SchoolAccessResolver
+		method     string
+		body       string
+		wantStatus int
+		wantSaved  bool
+	}{
+		{"システム管理者はどの学校の設定も見られる", platform, http.MethodGet, "", http.StatusOK, false},
+		{"学校の管理者は担当校の設定を見られる", ownSchool, http.MethodGet, "", http.StatusOK, false},
+		{"学校の管理者は担当でない学校の設定を見られない", otherSchool, http.MethodGet, "", http.StatusForbidden, false},
+		{"学校の管理者は担当でない学校の設定を保存できない", otherSchool, http.MethodPut, `{"status":"disabled","allowed_email_domains":"st.example.ac.jp"}`, http.StatusForbidden, false},
+		{"学校の管理者はドメインを変えなければ担当校の設定を保存できる", ownSchool, http.MethodPut, `{"status":"disabled","idp_display_name":"学校のアカウント","allowed_email_domains":"st.example.ac.jp"}`, http.StatusOK, true},
+		{"学校の管理者は許すドメインを変えられない", ownSchool, http.MethodPut, `{"status":"disabled","allowed_email_domains":"st.example.ac.jp,gmail.com"}`, http.StatusForbidden, false},
+		{"システム管理者は許すドメインを変えられる", platform, http.MethodPut, `{"status":"disabled","allowed_email_domains":"st.example.ac.jp,example.ac.jp"}`, http.StatusOK, true},
+		{"担当校を引けない設定ミスなら誰も触れない", nil, http.MethodGet, "", http.StatusInternalServerError, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			before := *stored
+			cfgs := &samlCfgRepoStub{saved: &before}
+			c := newSAMLTestController(cfgs)
+			c.SetSchoolAccess(tc.access)
+			e := echo.New()
+			e.GET("/api/admin/schools/:id/saml", c.GetConfig, asAdmin)
+			e.PUT("/api/admin/schools/:id/saml", c.PutConfig, asAdmin)
+			req := httptest.NewRequest(tc.method, "/api/admin/schools/7/saml", strings.NewReader(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			e.ServeHTTP(rec, req)
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d (%s)", rec.Code, tc.wantStatus, rec.Body.String())
+			}
+			if saved := cfgs.saved != &before; saved != tc.wantSaved {
+				t.Fatalf("saved = %v, want %v (%+v)", saved, tc.wantSaved, cfgs.saved)
 			}
 		})
 	}
