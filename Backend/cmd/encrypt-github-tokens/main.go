@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"Backend/internal/config"
 	"Backend/internal/crypto"
@@ -27,6 +28,7 @@ import (
 	"github.com/joho/godotenv"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 )
 
 const profileTable = "git_hub_profiles"
@@ -117,7 +119,7 @@ func main() {
 		log.Fatal(err)
 	}
 	if *apply {
-		fmt.Printf("✓ 平文の %d 件のうち %d 件を暗号化しました（読んだ後に変わっていたため未変更: %d 件、判定できず未変更: %d 件）\n",
+		fmt.Printf("✓ 平文の %d 件のうち %d 件を暗号化しました（読んだ後に再連携・削除などで変わっていたため未変更: %d 件、判定できず未変更: %d 件）\n",
 			target, written, target-written, unknown)
 		return
 	}
@@ -156,5 +158,11 @@ func connectDB() (*gorm.DB, error) {
 	}
 	dsn := fmt.Sprintf("%s:%s@tcp(%s:%s)/%s?charset=utf8mb4&parseTime=True&loc=Local",
 		user, os.Getenv("DB_PASSWORD"), host, port, dbname)
-	return gorm.Open(mysql.Open(dsn), &gorm.Config{})
+	// WHERE に平文トークンを入れるため、遅い・失敗した SQL をログに出すときも値は ? のままにする（既定のロガーは値を展開して出す）
+	logger := gormlogger.New(log.New(os.Stderr, "\r\n", log.LstdFlags), gormlogger.Config{
+		SlowThreshold:        200 * time.Millisecond,
+		LogLevel:             gormlogger.Warn,
+		ParameterizedQueries: true,
+	})
+	return gorm.Open(mysql.Open(dsn), &gorm.Config{Logger: logger})
 }
