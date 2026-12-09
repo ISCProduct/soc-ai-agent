@@ -71,7 +71,7 @@ test.describe('ホームの次にやること（狭い画面）', () => {
 })
 
 test.describe('全画面メニュー', () => {
-  test('他の学生画面の上部にメニューと通知が並び、現在地が分かる', async ({ page }) => {
+  test('他の学生画面の上部にメニューと通知が並び、左から開くメニューで現在地が分かる', async ({ page }) => {
     await setupAuth(page, TEST_USER)
     await page.route('**/api/applications*', (route) => route.fulfill(json({ applications: [] })))
 
@@ -86,6 +86,7 @@ test.describe('全画面メニュー', () => {
 
       await header.getByRole('button', { name: 'メニューを開く', exact: true }).click()
       const nav = page.getByRole('navigation', { name: '画面の切り替え' })
+      await expect.poll(async () => (await nav.boundingBox())?.x).toBe(0)
       await expect(nav.getByRole('link', { name: /ホーム（AI相談）/ })).toHaveAttribute('href', '/')
       await expect(nav.getByRole('link', { name: /マッチング結果/ })).toBeVisible()
       const current = nav.locator('[aria-current="page"]')

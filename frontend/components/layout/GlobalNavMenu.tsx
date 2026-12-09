@@ -106,7 +106,7 @@ export function GlobalNavMenu({
           {notificationBell}
         </Stack>
       )}
-      <Drawer anchor="right" open={open} onClose={() => setOpen(false)}>
+      <Drawer anchor="left" open={open} onClose={() => setOpen(false)}>
         <Box sx={{ width: 280 }} role="presentation">
           <List component="nav" aria-label={t('menu.label')}>
             {[...GLOBAL_NAV_HOME_ITEMS, ...SIDEBAR_NAV_ITEMS].map((item) => {
