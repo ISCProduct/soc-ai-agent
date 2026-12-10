@@ -11,21 +11,19 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
-  Divider,
   IconButton,
   MenuItem,
-  Paper,
   Stack,
   TextField,
   Tooltip,
   Typography,
 } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
-import { scheduleStageColor } from '@/lib/design/tokens'
-import { SCHEDULE_STAGES, SCHEDULE_STAGE_TEXT, type ScheduleStage } from '@/lib/student-theme'
+import { scheduleStageColor, UI } from '@/lib/design/tokens'
+import { SCHEDULE_STAGES, SCHEDULE_STAGE_TEXT, TOUCH_TARGET_MIN, type ScheduleStage } from '@/lib/student-theme'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
-import ArrowBackIosIcon from '@mui/icons-material/ArrowBackIos'
-import ArrowForwardIosIcon from '@mui/icons-material/ArrowForwardIos'
+import ChevronLeftIcon from '@mui/icons-material/ChevronLeft'
+import ChevronRightIcon from '@mui/icons-material/ChevronRight'
 import AddIcon from '@mui/icons-material/Add'
 import EditIcon from '@mui/icons-material/Edit'
 import DeleteIcon from '@mui/icons-material/Delete'
@@ -37,6 +35,7 @@ import { BottomNavSpacer } from '@/components/common/BottomNavSpacer'
 import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ListSkeleton } from '@/components/common/ListSkeleton'
+import { scheduleContentSx, scheduleFrameSx, scheduleMonthLayoutSx } from './layout-styles'
 
 // カレンダーの帯に出す略称。種類を色だけでなく文字でも示す（#2218）
 // 段階の一覧は lib/student-theme.ts の SCHEDULE_STAGES が正。段階を足したときに略称の漏れを型で見つけられるよう Record にする。
@@ -112,6 +111,23 @@ function getCalendarGrid(year: number, month: number): (Date | null)[][] {
 
 const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土']
 const UPCOMING_EVENT_LIMIT = 2
+const WEEK_COLUMNS = 'repeat(7, minmax(0, 1fr))'
+
+function weekdayColor(index: number) {
+  if (index === 0) return UI.flag
+  if (index === 6) return UI.mark
+  return UI.ink
+}
+
+function StageLabel({ stage }: { stage: string }) {
+  return (
+    <Chip label={stage} size="small" sx={{
+      bgcolor: stageColor(stage), color: SCHEDULE_STAGE_TEXT, height: 'auto', minHeight: 24,
+      maxWidth: '100%', fontSize: '0.875rem',
+      '& .MuiChip-label': { whiteSpace: 'normal', overflowWrap: 'anywhere', py: 0.25 },
+    }} />
+  )
+}
 
 export default function PageContent() {
   const router = useRouter()
@@ -143,13 +159,13 @@ export default function PageContent() {
     if (!userId) return
     try {
       const res = await fetch('/api/schedule')
-      if (!res.ok) throw new Error('スケジュールの取得に失敗しました')
+      if (!res.ok) throw new Error('スケジュールを取得できませんでした。ページを再読み込みしてください。')
       const data = await res.json()
       setEvents(Array.isArray(data) ? data : [])
       setError(null)
       setLoadStatus('ready')
-    } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : 'スケジュールの取得に失敗しました')
+    } catch {
+      setError('スケジュールを取得できませんでした。ページを再読み込みしてください。')
       setLoadStatus('error')
     }
   }, [userId])
@@ -298,34 +314,35 @@ export default function PageContent() {
     .filter(({ startsAt }) => startsAt >= nowTime)
     .sort((a, b) => a.startsAt - b.startsAt)
     .slice(0, UPCOMING_EVENT_LIMIT)
+  const monthEvents = events.filter(ev => {
+    const d = new Date(ev.scheduled_at)
+    return d.getFullYear() === viewYear && d.getMonth() === viewMonth
+  }).sort((a, b) => Date.parse(a.scheduled_at) - Date.parse(b.scheduled_at))
 
   return (
-    <Box sx={{ minHeight: '100vh', bgcolor: 'background.default', p: { xs: 1.5, sm: 3 } }}>
-      <Box sx={{ maxWidth: 900, mx: 'auto' }}>
-        {/* Header */}
-        <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, mb: 3 }}>
-          {/* size="small" のままだと34x34でモバイルのタップ領域が足りない（#1481） */}
-          <IconButton onClick={() => router.back()} size="small" aria-label="前のページに戻る" sx={{ width: 44, height: 44 }}>
-            <ArrowBackIcon />
-          </IconButton>
-          <Typography variant="h5" component="h1" fontWeight={700} sx={{ flex: 1, minWidth: 0, fontSize: { xs: '1.1rem', sm: '1.5rem' } }}>
+    <Box sx={scheduleFrameSx}>
+      <Box sx={scheduleContentSx}>
+        <Box component="header" sx={{
+          display: 'grid', alignItems: 'center', gap: { xs: 0.5, sm: 1 },
+          gridTemplateColumns: 'minmax(0, 1fr) auto auto',
+          gridTemplateAreas: { xs: '"back export export" "title title add"', sm: '"back back back" "title export add"' },
+          mb: 3, pb: 2, borderBottom: 1, borderColor: UI.rule,
+        }}>
+          <Button color="inherit" startIcon={<ArrowBackIcon />} onClick={() => router.back()} aria-label="前のページに戻る"
+            sx={{ gridArea: 'back', justifySelf: 'start', minHeight: TOUCH_TARGET_MIN }}>
+            戻る
+          </Button>
+          <Typography variant="h4" component="h1" sx={{ gridArea: 'title', fontSize: { xs: '1.25rem', sm: '1.75rem' } }}>
             選考スケジュール
           </Typography>
-          <Button
-            variant="outlined"
-            startIcon={<FileDownloadIcon />}
-            onClick={handleExport}
-            size="small"
-          >
-            .ics
+          {/* スマホの1段目は右上の通知ベルの幅を空ける。 */}
+          <Button startIcon={<FileDownloadIcon />} onClick={handleExport}
+            sx={{ gridArea: 'export', justifySelf: 'end', minHeight: TOUCH_TARGET_MIN, mr: { xs: 6, sm: 0 } }}>
+            予定を書き出す
           </Button>
-          <Button
-            variant="contained"
-            startIcon={<AddIcon />}
-            onClick={() => openCreateDialog()}
-            size="small"
-          >
-            追加
+          <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => openCreateDialog()}
+            sx={{ gridArea: 'add', justifySelf: 'end', minHeight: TOUCH_TARGET_MIN }}>
+            予定を追加
           </Button>
         </Box>
 
@@ -336,32 +353,32 @@ export default function PageContent() {
         )}
 
         {loadStatus !== 'error' && (
-          <Paper component="section" variant="outlined" aria-labelledby="schedule-upcoming-heading" sx={{ mb: 3, borderRadius: 1.5 }}>
+          <Box component="section" aria-labelledby="schedule-upcoming-heading" sx={{ mb: { xs: 3, sm: 4 } }}>
             <Typography
               id="schedule-upcoming-heading"
               component="h2"
               variant="h6"
-              fontWeight={700}
-              sx={{ px: { xs: 1.5, sm: 2 }, py: 1 }}
+              sx={{ mb: 1 }}
             >
               次の予定
             </Typography>
             {loadStatus === 'loading' ? (
-              <Box sx={{ px: { xs: 1.5, sm: 2 }, pb: 1.5 }}>
-                <ListSkeleton rows={1} label="予定を読み込み中" />
-              </Box>
+              <ListSkeleton rows={1} label="予定を読み込み中" />
             ) : upcomingEvents.length === 0 ? (
-              <Typography variant="body2" color="text.secondary" sx={{ px: { xs: 1.5, sm: 2 }, pb: 1.5 }}>
-                今後の予定はありません
-              </Typography>
+              <Box sx={{ py: 1.5, borderTop: 1, borderColor: UI.rule }}>
+                <Typography>今後の予定はありません</Typography>
+                <Typography variant="caption" color={UI.inkSoft}>
+                  面接や締切を登録すると、日付が近い順にここに表示されます。
+                </Typography>
+              </Box>
             ) : (
               <Box component="ol" role="list" sx={{
-                m: 0, p: 0, listStyle: 'none', display: 'grid', borderTop: 1, borderColor: 'divider',
-                gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: `repeat(${upcomingEvents.length}, minmax(0, 1fr))` },
-                '& > li + li': {
-                  borderStyle: 'solid', borderColor: 'divider', borderWidth: 0,
-                  borderTopWidth: { xs: 1, md: 0 }, borderInlineStartWidth: { xs: 0, md: 1 },
-                },
+                m: 0, p: 0, listStyle: 'none', display: 'grid', alignItems: 'stretch',
+                gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: upcomingEvents.length > 1 ? 'minmax(0, 1.2fr) minmax(0, 1fr)' : 'minmax(0, 1fr)' },
+                gap: { xs: 1, md: 2 },
+                '& > li': { borderInlineStart: '3px solid transparent' },
+                '& > li:first-of-type': { bgcolor: UI.markTint, borderInlineStartColor: UI.mark },
+                '& > li + li': { borderBottom: `1px solid ${UI.rule}` },
               }}>
                 {upcomingEvents.map(({ event, startsAt }) => {
                   const date = new Date(startsAt)
@@ -371,32 +388,30 @@ export default function PageContent() {
 
                   return (
                     <Box key={event.id} component="li" sx={{
-                      display: 'grid', gridTemplateColumns: '96px minmax(0, 1fr)', alignItems: 'start',
-                      columnGap: 1.5, px: { xs: 1.5, sm: 2 }, py: 1.5,
+                      display: 'grid', gridTemplateColumns: { xs: '6rem minmax(0, 1fr)', sm: '7.25rem minmax(0, 1fr)' },
+                      alignItems: 'center', columnGap: { xs: 1.25, sm: 2 }, px: { xs: 1.5, sm: 2 }, py: 1.5,
                     }}>
                       <Box component="time" dateTime={event.scheduled_at} sx={{
-                        display: 'grid', gap: 0.25, borderInlineEnd: '1px solid', borderColor: 'divider', pr: 1,
+                        display: 'grid', gap: 0.25,
                       }}>
-                        <Typography component="span" variant="caption" color="text.secondary" sx={{
+                        <Typography component="span" variant="caption" color={UI.inkSoft} sx={{
                           display: 'flex', flexWrap: 'wrap', gap: 0.5, lineHeight: 1.25,
                         }}>
-                          {dayLabel && <Box component="span" sx={{ color: 'primary.main', fontWeight: 700 }}>{dayLabel}</Box>}
+                          {dayLabel && <Box component="span" sx={{ color: UI.mark, fontWeight: 700 }}>{dayLabel}</Box>}
                           <span>{formatDateTime(date, {
                             year: date.getFullYear() !== now.getFullYear() ? 'numeric' : undefined,
                             month: 'numeric', day: 'numeric', weekday: 'short',
                           })}</span>
                         </Typography>
-                        <Typography component="span" variant="h6" fontWeight={700} sx={{ lineHeight: 1.2, fontVariantNumeric: 'tabular-nums' }}>
+                        <Typography component="span" variant="h5" sx={{ lineHeight: 1.2, fontVariantNumeric: 'tabular-nums' }}>
                           {formatDateTime(date, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}
                         </Typography>
                       </Box>
                       <Box>
-                        <Typography fontWeight={700} sx={{ lineHeight: 1.4, overflowWrap: 'anywhere' }}>{title}</Typography>
-                        <Stack direction="row" alignItems="center" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ mt: 0.5 }}>
-                          <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>{event.company_name}</Typography>
-                          {title !== event.stage && (
-                            <Chip label={event.stage} size="small" sx={{ bgcolor: stageColor(event.stage), color: SCHEDULE_STAGE_TEXT, height: 20 }} />
-                          )}
+                        <Typography variant="h6" component="p" sx={{ lineHeight: 1.4, overflowWrap: 'anywhere' }}>{title}</Typography>
+                        <Stack direction="row" alignItems="center" gap={0.75} flexWrap="wrap" sx={{ mt: 0.5 }}>
+                          <Typography variant="body1" color={UI.inkSoft} sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>{event.company_name}</Typography>
+                          {title !== event.stage && <StageLabel stage={event.stage} />}
                         </Stack>
                       </Box>
                     </Box>
@@ -404,202 +419,198 @@ export default function PageContent() {
                 })}
               </Box>
             )}
-          </Paper>
+          </Box>
         )}
 
-        {/* Calendar */}
-        <Paper elevation={1} sx={{ borderRadius: 2, overflow: 'hidden', mb: 3 }}>
-          {/* Month navigation */}
-          <Stack direction="row" alignItems="center" justifyContent="center" sx={{ p: 2, bgcolor: '#fff' }}>
-            <IconButton onClick={handlePrevMonth} aria-label="前の月"><ArrowBackIosIcon fontSize="small" /></IconButton>
-            <Typography variant="h6" fontWeight={600} sx={{ minWidth: { xs: 120, sm: 160 }, textAlign: 'center' }}>
-              {viewYear}年 {viewMonth + 1}月
-            </Typography>
-            <IconButton onClick={handleNextMonth} aria-label="次の月"><ArrowForwardIosIcon fontSize="small" /></IconButton>
-          </Stack>
-
-          <Divider />
-
-          {/* Weekday headers */}
-          {/* 曜日行とカレンダー行は同じ列定義にする。
-              1fr は最小コンテンツ幅を下回れないため、長い企業名が入った週だけ
-              列幅が変わり、曜日と日付の対応がずれていた
-              （320pxでは右端の25・26日が画面外へ消えた）。 */}
-          <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', bgcolor: '#f9f9f9' }}>
-            {WEEKDAYS.map((d, i) => (
-              <Box key={d} sx={{
-                p: { xs: 0.5, sm: 1 }, textAlign: 'center',
-                color: i === 0 ? '#d32f2f' : i === 6 ? '#1565c0' : 'text.secondary',
-                fontWeight: 600, fontSize: { xs: '0.65rem', sm: '0.85rem' },
-              }}>
-                {d}
-              </Box>
-            ))}
-          </Box>
-
-          <Divider />
-
-          {/* Calendar grid */}
-          <Box>
-            {weeks.map((week, wi) => (
-              <Box key={wi} sx={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', borderBottom: wi < weeks.length - 1 ? '1px solid #eee' : 'none' }}>
-                {week.map((day, di) => {
-                  const isToday = day &&
-                    day.getFullYear() === now.getFullYear() &&
-                    day.getMonth() === now.getMonth() &&
-                    day.getDate() === now.getDate()
-                  const dayEvents = day ? eventsOnDay(day) : []
-                  const dayLabel = day ? `${day.getFullYear()}年${day.getMonth() + 1}月${day.getDate()}日` : ''
-                  return (
-                    <Box
-                      key={di}
-                      onClick={() => day && openCreateDialog(day)}
-                      sx={{
-                        minHeight: { xs: 52, sm: 80 },
-                        // 列が中身に押し広げられないようにする。
-                        // これが無いと minmax(0,1fr) でもセル自身が最小幅を主張する。
-                        minWidth: 0,
-                        overflow: 'hidden',
-                        p: 0.5,
-                        borderRight: di < 6 ? '1px solid #eee' : 'none',
-                        bgcolor: day ? '#fff' : '#f9f9f9',
-                        cursor: day ? 'pointer' : 'default',
-                        '&:hover': day ? { bgcolor: '#f0f4ff' } : {},
-                        transition: 'background-color 0.15s',
-                      }}
-                    >
-                      {day && (
-                        <>
-                          {/* マス全体のクリックはマウス・タップ用に残し、キーボードの入口は日付のボタン1つにする（#2215）。
-                              押すとマスのクリックへ伝わり、予定の追加を開く。
-                              Tab で止まるのは月の中で1日だけで、ほかの日へは矢印キーなどで移る（SOCAIAGENT-837） */}
-                          <Box
-                            component="button"
-                            type="button"
-                            ref={(el: HTMLButtonElement | null) => {
-                              if (el) dayButtons.current.set(day.getDate(), el)
-                              else dayButtons.current.delete(day.getDate())
-                            }}
-                            tabIndex={day.getDate() === tabbableDay ? 0 : -1}
-                            onKeyDown={handleDayKeyDown(day)}
-                            onFocus={() => setFocusDay(day.getDate())}
-                            aria-label={`${dayLabel}、予定を追加`}
-                            aria-current={isToday ? 'date' : undefined}
-                            sx={{
-                              p: 0, border: 0, font: 'inherit', cursor: 'pointer',
-                              width: { xs: 20, sm: 26 }, height: { xs: 20, sm: 26 }, borderRadius: '50%', display: 'flex',
-                              alignItems: 'center', justifyContent: 'center',
-                              bgcolor: isToday ? 'primary.main' : 'transparent',
-                              color: isToday ? '#fff' : di === 0 ? '#d32f2f' : di === 6 ? '#1565c0' : 'text.primary',
-                              fontSize: { xs: '0.65rem', sm: '0.85rem' }, fontWeight: isToday ? 700 : 400,
-                              mb: 0.5,
-                            }}
-                          >
-                            {day.getDate()}
-                          </Box>
-                          <Stack spacing={0.3}>
-                            {dayEvents.map(ev => (
-                              <Tooltip key={ev.id} title={`${ev.company_name} - ${ev.stage}${ev.title ? ` (${ev.title})` : ''}`}>
-                                {/* 予定の帯はボタンにして、キーボードでも編集を開けるようにする。名前は企業名と種類（#2215） */}
-                                <Box
-                                  component="button"
-                                  type="button"
-                                  aria-label={`${ev.company_name}、${ev.stage}${ev.title ? `（${ev.title}）` : ''}、予定を編集`}
-                                  onClick={e => { e.stopPropagation(); openEditDialog(ev) }}
-                                  sx={{
-                                    display: 'block', width: '100%', border: 0, font: 'inherit', textAlign: 'left',
-                                    bgcolor: stageColor(ev.stage),
-                                    color: SCHEDULE_STAGE_TEXT,
-                                    borderRadius: 0.5,
-                                    px: 0.5,
-                                    fontSize: { xs: '0.55rem', sm: '0.7rem' },
-                                    whiteSpace: 'nowrap',
-                                    overflow: 'hidden',
-                                    textOverflow: 'ellipsis',
-                                    cursor: 'pointer',
-                                  }}
-                                >
-                                  {/* 種類は色だけでなく略称でも示す（#2218）。名前は Tooltip にも出す */}
-                                  <Box component="span" data-testid="schedule-stage-short" sx={{ fontWeight: 700, mr: 0.5 }}>
-                                    {stageShort(ev.stage)}
-                                  </Box>
-                                  {ev.company_name}
-                                </Box>
-                              </Tooltip>
-                            ))}
-                          </Stack>
-                        </>
-                      )}
-                    </Box>
-                  )
-                })}
-              </Box>
-            ))}
-          </Box>
-        </Paper>
-
-        {/* Event list */}
-        <Typography variant="h6" fontWeight={600} mb={2}>
-          {viewYear}年 {viewMonth + 1}月 のイベント一覧
-        </Typography>
-        {events
-          .filter(ev => {
-            const d = new Date(ev.scheduled_at)
-            return d.getFullYear() === viewYear && d.getMonth() === viewMonth
-          })
-          .sort((a, b) => new Date(a.scheduled_at).getTime() - new Date(b.scheduled_at).getTime())
-          .map(ev => (
-            <Paper key={ev.id} elevation={1} sx={{ p: 2, mb: 1.5, borderRadius: 2, borderLeft: `4px solid ${stageColor(ev.stage)}` }}>
-              <Stack direction="row" alignItems="flex-start" spacing={2}>
-                {/*
-                  390px では企業名・段階・面接名を1行に詰めると面接名が数文字ずつに
-                  割れて読めなくなる（UI監査 R5）。1行目は企業名と段階だけにし、
-                  日時・面接名・メモはそれぞれ独立した行に落とす。
-                  minWidth:0 がないと長い企業名が右の編集/削除ボタンを押し出す。
-                */}
-                <Box flex={1} minWidth={0}>
-                  <Stack direction="row" alignItems="center" spacing={1} mb={0.5} flexWrap="wrap" useFlexGap>
-                    <Typography fontWeight={600} sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>{ev.company_name}</Typography>
-                    <Chip label={ev.stage} size="small" sx={{ bgcolor: stageColor(ev.stage), color: SCHEDULE_STAGE_TEXT, height: 20, fontSize: '0.7rem', flexShrink: 0 }} />
-                  </Stack>
-                  <Typography variant="body2" color="text.secondary">
-                    {formatDateTime(ev.scheduled_at, { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
-                  </Typography>
-                  {ev.title && (
-                    <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
-                      {ev.title}
-                    </Typography>
-                  )}
-                  {ev.notes && (
-                    <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, overflowWrap: 'anywhere' }}>
-                      {ev.notes}
-                    </Typography>
-                  )}
-                </Box>
-                <Stack direction="row" sx={{ flexShrink: 0 }}>
-                  <IconButton size="small" onClick={() => openEditDialog(ev)} aria-label="予定を編集">
-                    <EditIcon fontSize="small" />
+        <Box sx={scheduleMonthLayoutSx}>
+          <Box component="section" aria-label="月間カレンダー" sx={{ minWidth: 0 }}>
+            <Stack direction="row" alignItems="center" justifyContent="space-between" gap={1} sx={{ mb: 1 }}>
+              <Typography variant="h5" component="h2" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                {viewYear}年{viewMonth + 1}月
+              </Typography>
+              <Stack direction="row" spacing={0.75}>
+                <Tooltip title="前の月">
+                  <IconButton onClick={handlePrevMonth} aria-label="前の月"
+                    sx={{ border: 1, borderColor: UI.rule, borderRadius: 1, bgcolor: UI.field, color: UI.inkSoft }}>
+                    <ChevronLeftIcon />
                   </IconButton>
-                  <IconButton size="small" onClick={() => requestDelete(ev.id)} aria-label="予定を削除">
-                    <DeleteIcon fontSize="small" />
+                </Tooltip>
+                <Tooltip title="次の月">
+                  <IconButton onClick={handleNextMonth} aria-label="次の月"
+                    sx={{ border: 1, borderColor: UI.rule, borderRadius: 1, bgcolor: UI.field, color: UI.inkSoft }}>
+                    <ChevronRightIcon />
                   </IconButton>
-                </Stack>
+                </Tooltip>
               </Stack>
-            </Paper>
-          ))}
+            </Stack>
 
-        {loadStatus === 'loading' ? (
-          <ListSkeleton rows={2} announce={false} />
-        ) : loadStatus === 'ready' && !error && events.filter(ev => {
-          const d = new Date(ev.scheduled_at)
-          return d.getFullYear() === viewYear && d.getMonth() === viewMonth
-        }).length === 0 && (
-          <EmptyState
-            title="この月の予定はまだありません"
-            description="面接や締切を登録すると、日付ごとに確認できます。"
-            action={<Button variant="outlined" onClick={() => openCreateDialog()}>予定を追加</Button>}
-          />
-        )}
+            {/* 曜日と週の列幅をそろえ、企業名が長くても日付の位置を動かさない。 */}
+            <Box sx={{ border: 1, borderColor: UI.rule, bgcolor: UI.field }}>
+              <Box sx={{ display: 'grid', gridTemplateColumns: WEEK_COLUMNS, bgcolor: UI.tint }}>
+                {WEEKDAYS.map((d, i) => (
+                  <Typography key={d} component="span" variant="caption" sx={{
+                    py: 0.75, textAlign: 'center', color: weekdayColor(i), fontWeight: 700,
+                  }}>
+                    {d}
+                  </Typography>
+                ))}
+              </Box>
+
+              {weeks.map((week, wi) => (
+                <Box key={wi} sx={{ display: 'grid', gridTemplateColumns: WEEK_COLUMNS, borderTop: 1, borderColor: UI.ruleSoft }}>
+                  {week.map((day, di) => {
+                    const isToday = day &&
+                      day.getFullYear() === now.getFullYear() &&
+                      day.getMonth() === now.getMonth() &&
+                      day.getDate() === now.getDate()
+                    const dayEvents = day ? eventsOnDay(day) : []
+                    const dayLabel = day ? `${day.getFullYear()}年${day.getMonth() + 1}月${day.getDate()}日` : ''
+                    return (
+                      <Box
+                        key={di}
+                        onClick={() => day && openCreateDialog(day)}
+                        sx={{
+                          minHeight: { xs: 54, sm: 64, lg: 72 },
+                          minWidth: 0,
+                          borderInlineEnd: di < 6 ? `1px solid ${UI.ruleSoft}` : 'none',
+                          bgcolor: !day ? UI.tint : isToday ? UI.markTint : UI.field,
+                          cursor: day ? 'pointer' : 'default',
+                          '&:hover': day ? { bgcolor: UI.markTint } : {},
+                        }}
+                      >
+                        {day && (
+                          <>
+                            {/* マス全体のクリックはマウス・タップ用に残し、キーボードの入口は日付のボタン1つにする（#2215）。
+                                押すとマスのクリックへ伝わり、予定の追加を開く。
+                                Tab で止まるのは月の中で1日だけで、ほかの日へは矢印キーなどで移る（SOCAIAGENT-837） */}
+                            <Box
+                              component="button"
+                              type="button"
+                              ref={(el: HTMLButtonElement | null) => {
+                                if (el) dayButtons.current.set(day.getDate(), el)
+                                else dayButtons.current.delete(day.getDate())
+                              }}
+                              tabIndex={day.getDate() === tabbableDay ? 0 : -1}
+                              onKeyDown={handleDayKeyDown(day)}
+                              onFocus={() => setFocusDay(day.getDate())}
+                              aria-label={`${dayLabel}、予定を追加`}
+                              aria-current={isToday ? 'date' : undefined}
+                              sx={{
+                                px: { xs: 0, sm: 0.5 }, border: 0, font: 'inherit', cursor: 'pointer',
+                                width: '100%', minHeight: TOUCH_TARGET_MIN, display: 'flex', alignItems: 'center',
+                                bgcolor: 'transparent', color: weekdayColor(di),
+                                '&:focus-visible': { outlineOffset: -2 },
+                              }}
+                            >
+                              <Box component="span" sx={{
+                                width: 28, height: 28, borderRadius: '50%', display: 'grid', placeItems: 'center',
+                                bgcolor: isToday ? 'primary.main' : 'transparent',
+                                color: isToday ? 'primary.contrastText' : 'inherit',
+                                fontWeight: isToday ? 700 : 400, fontVariantNumeric: 'tabular-nums',
+                              }}>
+                                {day.getDate()}
+                              </Box>
+                            </Box>
+                            <Stack>
+                              {dayEvents.map(ev => (
+                                <Tooltip key={ev.id} title={`${ev.company_name} - ${ev.stage}${ev.title ? ` (${ev.title})` : ''}`}>
+                                  {/* 予定の帯はボタンにして、キーボードでも編集を開けるようにする。名前は企業名と種類（#2215） */}
+                                  <Box
+                                    component="button"
+                                    type="button"
+                                    aria-label={`${ev.company_name}、${ev.stage}${ev.title ? `（${ev.title}）` : ''}、予定を編集`}
+                                    onClick={e => { e.stopPropagation(); openEditDialog(ev) }}
+                                    sx={{
+                                      display: 'block', width: '100%', minHeight: TOUCH_TARGET_MIN, border: 0,
+                                        px: { xs: 0.125, sm: 0.5 }, py: 0.25, textAlign: 'left',
+                                      font: 'inherit', bgcolor: 'transparent', cursor: 'pointer', color: UI.ink,
+                                      '&:focus-visible': { outlineOffset: -2 },
+                                      '&:hover > span': { bgcolor: UI.markTint },
+                                    }}
+                                  >
+                                    <Box component="span" sx={{
+                                      display: 'block', px: { xs: 0.25, sm: 0.75 }, py: 0.25,
+                                      borderInlineStart: '3px solid', borderColor: stageColor(ev.stage), bgcolor: UI.tint,
+                                      '& > span': { display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', lineHeight: 1.25 },
+                                    }}>
+                                      <Typography component="span" variant="caption" data-testid="schedule-stage-short" fontWeight={700}>
+                                        {stageShort(ev.stage)}
+                                      </Typography>
+                                      <Typography component="span" variant="caption" color={UI.inkSoft}>
+                                        {ev.company_name}
+                                      </Typography>
+                                    </Box>
+                                  </Box>
+                                </Tooltip>
+                              ))}
+                            </Stack>
+                          </>
+                        )}
+                      </Box>
+                    )
+                  })}
+                </Box>
+              ))}
+            </Box>
+          </Box>
+
+          <Box component="section" aria-labelledby="schedule-month-events-heading" sx={{ minWidth: 0 }}>
+            <Stack justifyContent="center" sx={{ minHeight: TOUCH_TARGET_MIN, mb: 1 }}>
+              <Typography id="schedule-month-events-heading" variant="h6" component="h2">
+                {viewMonth + 1}月の予定
+              </Typography>
+            </Stack>
+            {loadStatus === 'loading' ? (
+              <ListSkeleton rows={2} announce={false} />
+            ) : monthEvents.length > 0 ? (
+              <Box component="ol" role="list" sx={{ listStyle: 'none', m: 0, p: 0, borderTop: 1, borderColor: UI.rule }}>
+                {monthEvents.map(ev => (
+                  <Box key={ev.id} component="li" sx={{ pb: 1.5, borderBottom: 1, borderColor: UI.rule }}>
+                    <Stack direction="row" alignItems="center" justifyContent="space-between" gap={0.5}>
+                      <Typography component="time" dateTime={ev.scheduled_at} variant="caption"
+                        sx={{ color: UI.inkSoft, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
+                        {formatDateTime(ev.scheduled_at, { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                      </Typography>
+                      <Stack direction="row" sx={{ flexShrink: 0 }}>
+                        <Tooltip title="予定を編集">
+                          <IconButton size="small" onClick={() => openEditDialog(ev)} aria-label="予定を編集">
+                            <EditIcon fontSize="small" />
+                          </IconButton>
+                        </Tooltip>
+                        <Tooltip title="予定を削除">
+                          <IconButton size="small" onClick={() => requestDelete(ev.id)} aria-label="予定を削除">
+                            <DeleteIcon fontSize="small" />
+                          </IconButton>
+                        </Tooltip>
+                      </Stack>
+                    </Stack>
+                    <Stack direction="row" alignItems="center" gap={0.75} mb={0.5} flexWrap="wrap">
+                      <Typography fontWeight={700} sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                        {ev.company_name}
+                      </Typography>
+                      <StageLabel stage={ev.stage} />
+                    </Stack>
+                    {ev.title && (
+                      <Typography sx={{ overflowWrap: 'anywhere' }}>{ev.title}</Typography>
+                    )}
+                    {ev.notes && (
+                      <Typography color={UI.inkSoft} sx={{ mt: 0.5, overflowWrap: 'anywhere' }}>{ev.notes}</Typography>
+                    )}
+                  </Box>
+                ))}
+              </Box>
+            ) : loadStatus === 'ready' && !error && (
+              <Box sx={{ borderTop: 1, borderColor: UI.rule }}>
+                <EmptyState
+                  dense
+                  title="この月の予定はまだありません"
+                  description="面接や締切を登録すると、日付ごとに確認できます。"
+                  action={<Button variant="outlined" onClick={() => openCreateDialog()} sx={{ minHeight: TOUCH_TARGET_MIN }}>予定を追加</Button>}
+                />
+              </Box>
+            )}
+          </Box>
+        </Box>
       </Box>
 
       {/* Create / Edit dialog */}

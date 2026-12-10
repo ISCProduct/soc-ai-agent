@@ -74,6 +74,53 @@ test.describe('選考スケジュール管理フロー', () => {
     await expect(page.getByText('サンプル工業').first()).toBeVisible({ timeout: 8000 })
   })
 
+  test('PCでは月の予定一覧がカレンダーの右に並び、スマホでは下に並ぶ', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await page.goto('/schedule')
+
+    const calendar = page.getByRole('region', { name: '月間カレンダー' })
+    const monthEvents = page.getByRole('region', { name: /月の予定$/ })
+    await expect(monthEvents.getByRole('listitem')).toHaveCount(2)
+    const desktopCalendar = await calendar.boundingBox()
+    const desktopList = await monthEvents.boundingBox()
+    if (!desktopCalendar || !desktopList) throw new Error('PCのカレンダーと予定一覧の位置を確認できません')
+    expect(desktopCalendar.x + desktopCalendar.width).toBeLessThan(desktopList.x)
+    expect(desktopCalendar.width).toBeGreaterThan(desktopList.width)
+
+    await page.setViewportSize({ width: 375, height: 812 })
+    const mobileCalendar = await calendar.boundingBox()
+    const mobileList = await monthEvents.boundingBox()
+    if (!mobileCalendar || !mobileList) throw new Error('スマホのカレンダーと予定一覧の位置を確認できません')
+    expect(mobileCalendar.y + mobileCalendar.height).toBeLessThan(mobileList.y)
+    expect(mobileCalendar.x).toBeCloseTo(mobileList.x)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375)
+
+    const exportButton = page.getByRole('button', { name: '予定を書き出す' })
+    const addButton = page.getByRole('banner').getByRole('button', { name: '予定を追加' })
+    const bell = page.getByRole('button', { name: /^通知/ })
+    await expect(bell).toBeVisible()
+    const exportBounds = await exportButton.boundingBox()
+    const addBounds = await addButton.boundingBox()
+    const bellBounds = await bell.boundingBox()
+    if (!exportBounds || !addBounds || !bellBounds) throw new Error('ヘッダーの操作範囲を確認できません')
+    expect(exportBounds.x + exportBounds.width).toBeLessThan(bellBounds.x)
+    expect(addBounds.y).toBeGreaterThanOrEqual(bellBounds.y + bellBounds.height)
+
+    const today = calendar.locator('button[aria-current="date"]')
+    const event = calendar.getByRole('button', { name: /テスト株式会社.*予定を編集/ })
+    for (const target of [today, event]) {
+      const bounds = await target.boundingBox()
+      if (!bounds) throw new Error('カレンダーの操作範囲を確認できません')
+      expect(bounds.width).toBeGreaterThanOrEqual(44)
+      expect(bounds.height).toBeGreaterThanOrEqual(44)
+    }
+    await today.focus()
+    await page.keyboard.press('ArrowRight')
+    await expect(today).not.toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('dialog', { name: 'イベントを追加' })).toBeVisible()
+  })
+
   test('スマホの次の予定に表示月をまたいで直近2件を表示する', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 })
     const now = new Date()
