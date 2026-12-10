@@ -291,6 +291,8 @@ export default function PageContent() {
 
   const weeks = getCalendarGrid(viewYear, viewMonth)
   const nowTime = now.getTime()
+  const todayKey = formatLocalDateKey(now)
+  const tomorrowKey = formatLocalDateKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1))
   const upcomingEvents = events
     .map(event => ({ event, startsAt: Date.parse(event.scheduled_at) }))
     .filter(({ startsAt }) => startsAt >= nowTime)
@@ -334,41 +336,75 @@ export default function PageContent() {
         )}
 
         {loadStatus !== 'error' && (
-          <Box component="section" aria-labelledby="schedule-upcoming-heading" sx={{ mb: 3 }}>
-            <Typography id="schedule-upcoming-heading" component="h2" variant="h6" fontWeight={700} mb={1}>
+          <Paper component="section" variant="outlined" aria-labelledby="schedule-upcoming-heading" sx={{ mb: 3, borderRadius: 1.5 }}>
+            <Typography
+              id="schedule-upcoming-heading"
+              component="h2"
+              variant="h6"
+              fontWeight={700}
+              sx={{ px: { xs: 1.5, sm: 2 }, py: 1 }}
+            >
               次の予定
             </Typography>
             {loadStatus === 'loading' ? (
-              <ListSkeleton rows={1} label="予定を読み込み中" />
+              <Box sx={{ px: { xs: 1.5, sm: 2 }, pb: 1.5 }}>
+                <ListSkeleton rows={1} label="予定を読み込み中" />
+              </Box>
             ) : upcomingEvents.length === 0 ? (
-              <Typography variant="body2" color="text.secondary">今後の予定はありません</Typography>
+              <Typography variant="body2" color="text.secondary" sx={{ px: { xs: 1.5, sm: 2 }, pb: 1.5 }}>
+                今後の予定はありません
+              </Typography>
             ) : (
-              <Box component="ul" role="list" sx={{
-                m: 0, p: 0, listStyle: 'none', display: 'grid', gap: 1,
-                gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))' },
+              <Box component="ol" role="list" sx={{
+                m: 0, p: 0, listStyle: 'none', display: 'grid', borderTop: 1, borderColor: 'divider',
+                gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: `repeat(${upcomingEvents.length}, minmax(0, 1fr))` },
+                '& > li + li': {
+                  borderStyle: 'solid', borderColor: 'divider', borderWidth: 0,
+                  borderTopWidth: { xs: 1, md: 0 }, borderInlineStartWidth: { xs: 0, md: 1 },
+                },
               }}>
-                {upcomingEvents.map(({ event, startsAt }) => (
-                  <Paper key={event.id} component="li" variant="outlined" sx={{ px: 1.5, py: 1.25, borderRadius: 2 }}>
-                    <Typography component="time" dateTime={event.scheduled_at} variant="body2" fontWeight={600}>
-                      {formatDateTime(startsAt, {
-                        year: new Date(startsAt).getFullYear() !== now.getFullYear() ? 'numeric' : undefined,
-                        month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit',
-                      })}
-                    </Typography>
-                    <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap" useFlexGap>
-                      <Typography fontWeight={700} sx={{ overflowWrap: 'anywhere' }}>{event.company_name}</Typography>
-                      <Chip label={event.stage} size="small" sx={{ bgcolor: stageColor(event.stage), color: SCHEDULE_STAGE_TEXT }} />
-                    </Stack>
-                    {event.title && (
-                      <Typography variant="body2" color="text.secondary" sx={{ mt: 0.25, overflowWrap: 'anywhere' }}>
-                        {event.title}
-                      </Typography>
-                    )}
-                  </Paper>
-                ))}
+                {upcomingEvents.map(({ event, startsAt }) => {
+                  const date = new Date(startsAt)
+                  const dateKey = formatLocalDateKey(date)
+                  const dayLabel = dateKey === todayKey ? '今日' : dateKey === tomorrowKey ? '明日' : null
+                  const title = event.title?.trim() || event.stage
+
+                  return (
+                    <Box key={event.id} component="li" sx={{
+                      display: 'grid', gridTemplateColumns: '96px minmax(0, 1fr)', alignItems: 'start',
+                      columnGap: 1.5, px: { xs: 1.5, sm: 2 }, py: 1.5,
+                    }}>
+                      <Box component="time" dateTime={event.scheduled_at} sx={{
+                        display: 'grid', gap: 0.25, borderInlineEnd: '1px solid', borderColor: 'divider', pr: 1,
+                      }}>
+                        <Typography component="span" variant="caption" color="text.secondary" sx={{
+                          display: 'flex', flexWrap: 'wrap', gap: 0.5, lineHeight: 1.25,
+                        }}>
+                          {dayLabel && <Box component="span" sx={{ color: 'primary.main', fontWeight: 700 }}>{dayLabel}</Box>}
+                          <span>{formatDateTime(date, {
+                            year: date.getFullYear() !== now.getFullYear() ? 'numeric' : undefined,
+                            month: 'numeric', day: 'numeric', weekday: 'short',
+                          })}</span>
+                        </Typography>
+                        <Typography component="span" variant="h6" fontWeight={700} sx={{ lineHeight: 1.2, fontVariantNumeric: 'tabular-nums' }}>
+                          {formatDateTime(date, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}
+                        </Typography>
+                      </Box>
+                      <Box>
+                        <Typography fontWeight={700} sx={{ lineHeight: 1.4, overflowWrap: 'anywhere' }}>{title}</Typography>
+                        <Stack direction="row" alignItems="center" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ mt: 0.5 }}>
+                          <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>{event.company_name}</Typography>
+                          {title !== event.stage && (
+                            <Chip label={event.stage} size="small" sx={{ bgcolor: stageColor(event.stage), color: SCHEDULE_STAGE_TEXT, height: 20 }} />
+                          )}
+                        </Stack>
+                      </Box>
+                    </Box>
+                  )
+                })}
               </Box>
             )}
-          </Box>
+          </Paper>
         )}
 
         {/* Calendar */}

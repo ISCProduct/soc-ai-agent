@@ -82,7 +82,7 @@ test.describe('選考スケジュール管理フロー', () => {
     const deadline = new Date(now.getFullYear(), now.getMonth() + 1, 1, 10)
     const later = new Date(now.getFullYear(), now.getMonth() + 1, 2, 10)
     let events = [
-      { ...MOCK_EVENTS[1], id: 4, company_name: '後日の予定', scheduled_at: later.toISOString() },
+      { ...MOCK_EVENTS[1], id: 4, company_name: '後日の予定', title: '', scheduled_at: later.toISOString() },
       { ...MOCK_EVENTS[1], company_name: 'みらいソフト', title: 'エントリーシート提出締切', scheduled_at: deadline.toISOString() },
       { ...MOCK_EVENTS[0], id: 3, company_name: '実施済みの面接', scheduled_at: past.toISOString() },
       { ...MOCK_EVENTS[0], company_name: 'さくらテクノロジー', scheduled_at: interview.toISOString() },
@@ -97,8 +97,10 @@ test.describe('選考スケジュール管理フロー', () => {
 
     const upcoming = page.getByRole('region', { name: '次の予定' })
     const rows = upcoming.getByRole('listitem')
-    await expect(rows).toHaveText([/さくらテクノロジー.*1次面接/s, /みらいソフト.*書類選考.*エントリーシート提出締切/s])
+    await expect(rows).toHaveText([/一次面接.*さくらテクノロジー.*1次面接/s, /エントリーシート提出締切.*みらいソフト.*書類選考/s])
     await expect(rows.nth(0).locator('time')).toHaveAttribute('datetime', interview.toISOString())
+    const interviewDayLabel = interview.toDateString() === now.toDateString() ? '今日' : '明日'
+    await expect(rows.nth(0).locator('time').getByText(interviewDayLabel, { exact: true })).toBeVisible()
     await expect(rows.nth(1).locator('time')).toHaveAttribute('datetime', deadline.toISOString())
     await expect(upcoming).toBeInViewport({ ratio: 1 })
     const nextMonth = page.getByRole('button', { name: '次の月' })
@@ -114,6 +116,7 @@ test.describe('選考スケジュール管理フロー', () => {
     await page.getByRole('dialog', { name: 'イベントを編集' }).getByRole('button', { name: '削除', exact: true }).click()
     await page.getByRole('dialog', { name: 'イベントを削除' }).getByRole('button', { name: '削除する', exact: true }).click()
     await expect(rows).toHaveText([/さくらテクノロジー/, /後日の予定/])
+    await expect(rows.nth(1).getByText('書類選考', { exact: true })).toBeVisible()
   })
 
   test('新しいイベントを登録できる', async ({ page }) => {
