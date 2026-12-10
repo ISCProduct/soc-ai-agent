@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { StudentSearchContent } from '@/components/company-portal/StudentSearchContent'
 import { companyStudentService } from '@/lib/company/students'
 
@@ -21,16 +21,33 @@ jest.mock('@/lib/company/auth', () => ({
 jest.mock('@/lib/company/students', () => ({
   companyStudentService: {
     search: jest.fn().mockResolvedValue({ items: [], total: 0 }),
+    semanticSearch: jest.fn().mockResolvedValue({ items: [], total: 0 }),
     listTagNames: jest.fn().mockResolvedValue({ items: [] }),
   },
 }))
 
 const search = companyStudentService.search as jest.Mock
+const semanticSearch = companyStudentService.semanticSearch as jest.Mock
+
+const emptyFilters = {
+  industryId: undefined,
+  location: undefined,
+  skill: undefined,
+  tag: undefined,
+  limit: 20,
+  offset: 0,
+}
+
+function studentPage(name: string, total = 1) {
+  return { items: [{ user_id: 7, name, tags: [] }], total }
+}
 
 describe('StudentSearchContent', () => {
   beforeEach(() => {
     search.mockReset()
     search.mockResolvedValue({ items: [], total: 0 })
+    semanticSearch.mockReset()
+    semanticSearch.mockResolvedValue({ items: [], total: 0 })
     global.fetch = jest.fn().mockResolvedValue({
       ok: true,
       json: async () => ({ items: [] }),
@@ -77,5 +94,174 @@ describe('StudentSearchContent', () => {
     expect(screen.getByRole('button', { name: '検索' })).toBeDisabled()
     await act(async () => resolvers[1]({ items: [], total: 0 }))
     expect(screen.getByRole('button', { name: '検索' })).toBeEnabled()
+  })
+
+  it('条件をクリアすると空の条件で再検索する', async () => {
+    render(<StudentSearchContent />)
+    const location = await screen.findByLabelText('希望勤務地')
+    fireEvent.change(location, { target: { value: '東京' } })
+    fireEvent.submit(location.closest('form') as HTMLFormElement)
+
+    await screen.findByRole('button', { name: '条件をクリア' })
+    fireEvent.click(screen.getByRole('button', { name: '条件をクリア' }))
+
+    await waitFor(() => {
+      expect(search).toHaveBeenLastCalledWith(emptyFilters)
+    })
+    expect(screen.getByLabelText('希望勤務地')).toHaveValue('')
+    expect(semanticSearch).not.toHaveBeenCalled()
+  })
+
+  it('クリアは意味検索を呼ばない', async () => {
+    render(<StudentSearchContent />)
+    const query = await screen.findByLabelText('自然文で検索')
+    fireEvent.change(query, { target: { value: 'リーダーシップがある学生' } })
+    fireEvent.submit(query.closest('form') as HTMLFormElement)
+
+    await waitFor(() => {
+      expect(semanticSearch).toHaveBeenCalledTimes(1)
+    })
+
+    const callsBeforeClear = search.mock.calls.length
+    fireEvent.click(screen.getByRole('button', { name: '条件をクリア' }))
+
+    await waitFor(() => {
+      expect(search.mock.calls.length).toBe(callsBeforeClear + 1)
+    })
+    expect(search).toHaveBeenLastCalledWith(emptyFilters)
+    expect(semanticSearch).toHaveBeenCalledTimes(1)
+    expect(screen.getByLabelText('自然文で検索')).toHaveValue('')
+  })
+
+  it('次へは検索した条件で検索する', async () => {
+    search.mockResolvedValue(studentPage('東京の学生', 45))
+    render(<StudentSearchContent />)
+    const location = await screen.findByLabelText('希望勤務地')
+    fireEvent.change(location, { target: { value: '東京' } })
+    fireEvent.submit(location.closest('form') as HTMLFormElement)
+    await screen.findByRole('button', { name: '次へ' })
+
+    fireEvent.change(location, { target: { value: '大阪' } })
+    fireEvent.click(screen.getByRole('button', { name: '次へ' }))
+
+    await waitFor(() => {
+      expect(search).toHaveBeenLastCalledWith({ ...emptyFilters, location: '東京', offset: 20 })
+    })
+    expect(semanticSearch).not.toHaveBeenCalled()
+  })
+
+  it('前へも検索した条件で検索する', async () => {
+    search.mockResolvedValue(studentPage('東京の学生', 45))
+    render(<StudentSearchContent />)
+    const location = await screen.findByLabelText('希望勤務地')
+    fireEvent.change(location, { target: { value: '東京' } })
+    fireEvent.submit(location.closest('form') as HTMLFormElement)
+    const next = await screen.findByRole('button', { name: '次へ' })
+    fireEvent.click(next)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '前へ' })).toBeEnabled()
+    })
+
+    fireEvent.change(screen.getByLabelText('希望勤務地'), { target: { value: '大阪' } })
+    const callsBefore = search.mock.calls.length
+    fireEvent.click(screen.getByRole('button', { name: '前へ' }))
+
+    await waitFor(() => {
+      expect(search.mock.calls.length).toBe(callsBefore + 1)
+    })
+    expect(search).toHaveBeenLastCalledWith({ ...emptyFilters, location: '東京', offset: 0 })
+  })
+
+  it('意味検索の文字を入れても次へは通常検索', async () => {
+    search.mockResolvedValue(studentPage('東京の学生', 45))
+    render(<StudentSearchContent />)
+    const location = await screen.findByLabelText('希望勤務地')
+    fireEvent.change(location, { target: { value: '東京' } })
+    fireEvent.submit(location.closest('form') as HTMLFormElement)
+    await screen.findByRole('button', { name: '次へ' })
+
+    fireEvent.change(screen.getByLabelText('自然文で検索'), { target: { value: '未送信の意味検索' } })
+    fireEvent.click(screen.getByRole('button', { name: '次へ' }))
+
+    await waitFor(() => {
+      expect(search).toHaveBeenLastCalledWith({ ...emptyFilters, location: '東京', offset: 20 })
+    })
+    expect(semanticSearch).not.toHaveBeenCalled()
+  })
+
+  it('検索に失敗しても、ページ送りは表示中の一覧の条件', async () => {
+    search
+      .mockResolvedValueOnce({ items: [], total: 0 })
+      .mockResolvedValueOnce(studentPage('東京の学生', 45))
+    render(<StudentSearchContent />)
+    const location = await screen.findByLabelText('希望勤務地')
+    fireEvent.change(location, { target: { value: '東京' } })
+    fireEvent.submit(location.closest('form') as HTMLFormElement)
+    expect(await screen.findByText('東京の学生')).toBeInTheDocument()
+
+    search.mockRejectedValueOnce(new Error('検索に失敗しました'))
+    fireEvent.change(location, { target: { value: '大阪' } })
+    fireEvent.submit(location.closest('form') as HTMLFormElement)
+    expect(await screen.findByText('検索に失敗しました')).toBeInTheDocument()
+    expect(screen.getByText('東京の学生')).toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText('希望勤務地'), { target: { value: '名古屋' } })
+    fireEvent.click(screen.getByRole('button', { name: '次へ' }))
+
+    await waitFor(() => {
+      expect(search).toHaveBeenLastCalledWith({ ...emptyFilters, location: '東京', offset: 20 })
+    })
+  })
+
+  it('クリア直後に古い応答が着いても空条件の結果が残る', async () => {
+    const resolvers: Array<(value: unknown) => void> = []
+    search.mockImplementation(() => new Promise((resolve) => resolvers.push(resolve)))
+    const named = (name: string) => ({ items: [{ user_id: 1, name, tags: [] }], total: 1 })
+
+    const { container } = render(<StudentSearchContent />)
+    await act(async () => {
+      resolvers[0]({ items: [], total: 0 })
+    })
+    const form = container.querySelector('form') as HTMLFormElement
+    fireEvent.change(screen.getByLabelText('希望勤務地'), { target: { value: '東京' } })
+    const clearButton = screen.getByRole('button', { name: '条件をクリア' })
+    // 再描画前に検索とクリアを連続で出す（検索中はクリアが disabled になるため）
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      clearButton.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    })
+    expect(resolvers).toHaveLength(3)
+
+    await act(async () => {
+      resolvers[2](named('クリアの学生'))
+    })
+    await act(async () => {
+      resolvers[1](named('検索の学生'))
+    })
+
+    expect(await screen.findByText('クリアの学生')).toBeInTheDocument()
+    expect(screen.queryByText('検索の学生')).not.toBeInTheDocument()
+    expect(screen.queryByText('初回の学生')).not.toBeInTheDocument()
+  })
+
+  it('カードはリンクで、詳細ページを指す', async () => {
+    search.mockResolvedValue(studentPage('山田太郎', 1))
+    render(<StudentSearchContent />)
+
+    const link = await screen.findByRole('link', { name: /山田/ })
+    expect(link).toHaveAttribute('href', '/company-portal/students/7')
+    expect(link.tabIndex).toBeGreaterThanOrEqual(0)
+  })
+
+  it('検索中はクリアも無効', async () => {
+    search.mockResolvedValueOnce({ items: [], total: 0 })
+    render(<StudentSearchContent />)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '条件をクリア' })).toBeEnabled()
+    })
+
+    search.mockImplementation(() => new Promise(() => {}))
+    fireEvent.submit(screen.getByLabelText('希望勤務地').closest('form') as HTMLFormElement)
+    expect(screen.getByRole('button', { name: '条件をクリア' })).toBeDisabled()
   })
 })
