@@ -424,7 +424,7 @@ export default function PageContent() {
 
         <Box sx={scheduleMonthLayoutSx}>
           <Box component="section" aria-label="月間カレンダー" sx={{ minWidth: 0 }}>
-            <Stack direction="row" alignItems="center" justifyContent="space-between" gap={1} sx={{ mb: 1 }}>
+            <Stack direction="row" alignItems="center" justifyContent="space-between" gap={1} sx={{ mb: 2 }}>
               <Typography variant="h5" component="h2" sx={{ fontVariantNumeric: 'tabular-nums' }}>
                 {viewYear}年{viewMonth + 1}月
               </Typography>
@@ -560,7 +560,7 @@ export default function PageContent() {
           </Box>
 
           <Box component="section" aria-labelledby="schedule-month-events-heading" sx={{ minWidth: 0 }}>
-            <Stack justifyContent="center" sx={{ minHeight: TOUCH_TARGET_MIN, mb: 1 }}>
+            <Stack justifyContent="center" sx={{ minHeight: TOUCH_TARGET_MIN, mb: { xs: 1, md: 2 } }}>
               <Typography id="schedule-month-events-heading" variant="h6" component="h2">
                 {viewMonth + 1}月の予定
               </Typography>
