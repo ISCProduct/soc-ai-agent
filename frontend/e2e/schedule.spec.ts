@@ -108,12 +108,22 @@ test.describe('選考スケジュール管理フロー', () => {
 
     const today = calendar.locator('button[aria-current="date"]')
     const event = calendar.getByRole('button', { name: /テスト株式会社.*予定を編集/ })
-    for (const target of [today, event]) {
+    const monthSwitcher = calendar.getByRole('group', { name: '表示する月を切り替える' })
+    const previousMonth = monthSwitcher.getByRole('button', { name: '前の月' })
+    const nextMonth = monthSwitcher.getByRole('button', { name: '次の月' })
+    for (const target of [today, event, previousMonth, nextMonth]) {
       const bounds = await target.boundingBox()
       if (!bounds) throw new Error('カレンダーの操作範囲を確認できません')
       expect(bounds.width).toBeGreaterThanOrEqual(44)
       expect(bounds.height).toBeGreaterThanOrEqual(44)
     }
+    const monthHeading = calendar.getByRole('heading', { level: 2 })
+    const currentMonth = await monthHeading.innerText()
+    await previousMonth.click()
+    await expect(monthHeading).not.toHaveText(currentMonth)
+    await nextMonth.click()
+    await expect(monthHeading).toHaveText(currentMonth)
+
     await today.focus()
     await page.keyboard.press('ArrowRight')
     await expect(today).not.toBeFocused()

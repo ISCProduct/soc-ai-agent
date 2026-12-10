@@ -428,17 +428,22 @@ export default function PageContent() {
               <Typography variant="h5" component="h2" sx={{ fontVariantNumeric: 'tabular-nums' }}>
                 {viewYear}年{viewMonth + 1}月
               </Typography>
-              <Stack direction="row" spacing={0.75}>
+              <Stack direction="row" alignItems="center" role="group" aria-label="表示する月を切り替える" sx={{
+                bgcolor: UI.tint, borderRadius: 1,
+                '& .MuiIconButton-root': {
+                  color: UI.inkSoft,
+                  '&:hover': { bgcolor: UI.markTint, color: UI.mark },
+                },
+              }}>
                 <Tooltip title="前の月">
-                  <IconButton onClick={handlePrevMonth} aria-label="前の月"
-                    sx={{ border: 1, borderColor: UI.rule, borderRadius: 1, bgcolor: UI.field, color: UI.inkSoft }}>
-                    <ChevronLeftIcon />
+                  <IconButton onClick={handlePrevMonth} aria-label="前の月">
+                    <ChevronLeftIcon fontSize="small" />
                   </IconButton>
                 </Tooltip>
+                <Box component="span" aria-hidden sx={{ width: '1px', height: 16, bgcolor: UI.rule }} />
                 <Tooltip title="次の月">
-                  <IconButton onClick={handleNextMonth} aria-label="次の月"
-                    sx={{ border: 1, borderColor: UI.rule, borderRadius: 1, bgcolor: UI.field, color: UI.inkSoft }}>
-                    <ChevronRightIcon />
+                  <IconButton onClick={handleNextMonth} aria-label="次の月">
+                    <ChevronRightIcon fontSize="small" />
                   </IconButton>
                 </Tooltip>
               </Stack>
