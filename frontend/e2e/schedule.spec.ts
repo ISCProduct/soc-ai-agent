@@ -74,6 +74,48 @@ test.describe('選考スケジュール管理フロー', () => {
     await expect(page.getByText('サンプル工業').first()).toBeVisible({ timeout: 8000 })
   })
 
+  test('スマホの次の予定に表示月をまたいで直近2件を表示する', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    const now = new Date()
+    const past = new Date(now.getTime() - 60 * 60_000)
+    const interview = new Date(now.getTime() + 30 * 60_000)
+    const deadline = new Date(now.getFullYear(), now.getMonth() + 1, 1, 10)
+    const later = new Date(now.getFullYear(), now.getMonth() + 1, 2, 10)
+    let events = [
+      { ...MOCK_EVENTS[1], id: 4, company_name: '後日の予定', scheduled_at: later.toISOString() },
+      { ...MOCK_EVENTS[1], company_name: 'みらいソフト', title: 'エントリーシート提出締切', scheduled_at: deadline.toISOString() },
+      { ...MOCK_EVENTS[0], id: 3, company_name: '実施済みの面接', scheduled_at: past.toISOString() },
+      { ...MOCK_EVENTS[0], company_name: 'さくらテクノロジー', scheduled_at: interview.toISOString() },
+    ]
+    await page.route('**/api/schedule', route => route.fulfill({ json: events }))
+    await page.route(`**/api/schedule/${MOCK_EVENTS[1].id}`, async route => {
+      expect(route.request().method()).toBe('DELETE')
+      events = events.filter(event => event.id !== MOCK_EVENTS[1].id)
+      await route.fulfill({ status: 204 })
+    })
+    await page.goto('/schedule')
+
+    const upcoming = page.getByRole('region', { name: '次の予定' })
+    const rows = upcoming.getByRole('listitem')
+    await expect(rows).toHaveText([/さくらテクノロジー.*1次面接/s, /みらいソフト.*書類選考.*エントリーシート提出締切/s])
+    await expect(rows.nth(0).locator('time')).toHaveAttribute('datetime', interview.toISOString())
+    await expect(rows.nth(1).locator('time')).toHaveAttribute('datetime', deadline.toISOString())
+    await expect(upcoming).toBeInViewport({ ratio: 1 })
+    const nextMonth = page.getByRole('button', { name: '次の月' })
+    const upcomingBounds = await upcoming.boundingBox()
+    const calendarBounds = await nextMonth.boundingBox()
+    if (!upcomingBounds || !calendarBounds) throw new Error('次の予定とカレンダーの位置を確認できません')
+    expect(upcomingBounds.y + upcomingBounds.height).toBeLessThan(calendarBounds.y)
+
+    await nextMonth.click()
+    await expect(rows).toHaveText([/さくらテクノロジー/, /みらいソフト/])
+
+    await page.getByRole('button', { name: /みらいソフト.*予定を編集/ }).click()
+    await page.getByRole('dialog', { name: 'イベントを編集' }).getByRole('button', { name: '削除', exact: true }).click()
+    await page.getByRole('dialog', { name: 'イベントを削除' }).getByRole('button', { name: '削除する', exact: true }).click()
+    await expect(rows).toHaveText([/さくらテクノロジー/, /後日の予定/])
+  })
+
   test('新しいイベントを登録できる', async ({ page }) => {
     await page.goto('/schedule')
     await expect(page.getByRole('heading', { name: '選考スケジュール' }).first()).toBeVisible({ timeout: 8000 })

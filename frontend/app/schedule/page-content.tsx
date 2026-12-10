@@ -111,6 +111,7 @@ function getCalendarGrid(year: number, month: number): (Date | null)[][] {
 }
 
 const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土']
+const UPCOMING_EVENT_LIMIT = 2
 
 export default function PageContent() {
   const router = useRouter()
@@ -119,7 +120,7 @@ export default function PageContent() {
   const [error, setError] = useState<string | null>(null)
   // 追加・編集ダイアログの保存失敗。画面側の error に出すとダイアログの裏に隠れて見えない
   const [dialogError, setDialogError] = useState<string | null>(null)
-  const [loaded, setLoaded] = useState(false)
+  const [loadStatus, setLoadStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [viewYear, setViewYear] = useState(new Date().getFullYear())
   const [viewMonth, setViewMonth] = useState(new Date().getMonth())
   const [dialogOpen, setDialogOpen] = useState(false)
@@ -146,10 +147,10 @@ export default function PageContent() {
       const data = await res.json()
       setEvents(Array.isArray(data) ? data : [])
       setError(null)
+      setLoadStatus('ready')
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : 'スケジュールの取得に失敗しました')
-    } finally {
-      setLoaded(true)
+      setLoadStatus('error')
     }
   }, [userId])
 
@@ -289,7 +290,12 @@ export default function PageContent() {
   }
 
   const weeks = getCalendarGrid(viewYear, viewMonth)
-  const today = new Date()
+  const nowTime = now.getTime()
+  const upcomingEvents = events
+    .map(event => ({ event, startsAt: Date.parse(event.scheduled_at) }))
+    .filter(({ startsAt }) => startsAt >= nowTime)
+    .sort((a, b) => a.startsAt - b.startsAt)
+    .slice(0, UPCOMING_EVENT_LIMIT)
 
   return (
     <Box sx={{ minHeight: '100vh', bgcolor: 'background.default', p: { xs: 1.5, sm: 3 } }}>
@@ -325,6 +331,44 @@ export default function PageContent() {
           <Alert severity="error" onClose={() => setError(null)} sx={{ mb: 2 }}>
             {error}
           </Alert>
+        )}
+
+        {loadStatus !== 'error' && (
+          <Box component="section" aria-labelledby="schedule-upcoming-heading" sx={{ mb: 3 }}>
+            <Typography id="schedule-upcoming-heading" component="h2" variant="h6" fontWeight={700} mb={1}>
+              次の予定
+            </Typography>
+            {loadStatus === 'loading' ? (
+              <ListSkeleton rows={1} label="予定を読み込み中" />
+            ) : upcomingEvents.length === 0 ? (
+              <Typography variant="body2" color="text.secondary">今後の予定はありません</Typography>
+            ) : (
+              <Box component="ul" role="list" sx={{
+                m: 0, p: 0, listStyle: 'none', display: 'grid', gap: 1,
+                gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))' },
+              }}>
+                {upcomingEvents.map(({ event, startsAt }) => (
+                  <Paper key={event.id} component="li" variant="outlined" sx={{ px: 1.5, py: 1.25, borderRadius: 2 }}>
+                    <Typography component="time" dateTime={event.scheduled_at} variant="body2" fontWeight={600}>
+                      {formatDateTime(startsAt, {
+                        year: new Date(startsAt).getFullYear() !== now.getFullYear() ? 'numeric' : undefined,
+                        month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit',
+                      })}
+                    </Typography>
+                    <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap" useFlexGap>
+                      <Typography fontWeight={700} sx={{ overflowWrap: 'anywhere' }}>{event.company_name}</Typography>
+                      <Chip label={event.stage} size="small" sx={{ bgcolor: stageColor(event.stage), color: SCHEDULE_STAGE_TEXT }} />
+                    </Stack>
+                    {event.title && (
+                      <Typography variant="body2" color="text.secondary" sx={{ mt: 0.25, overflowWrap: 'anywhere' }}>
+                        {event.title}
+                      </Typography>
+                    )}
+                  </Paper>
+                ))}
+              </Box>
+            )}
+          </Box>
         )}
 
         {/* Calendar */}
@@ -365,9 +409,9 @@ export default function PageContent() {
               <Box key={wi} sx={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', borderBottom: wi < weeks.length - 1 ? '1px solid #eee' : 'none' }}>
                 {week.map((day, di) => {
                   const isToday = day &&
-                    day.getFullYear() === today.getFullYear() &&
-                    day.getMonth() === today.getMonth() &&
-                    day.getDate() === today.getDate()
+                    day.getFullYear() === now.getFullYear() &&
+                    day.getMonth() === now.getMonth() &&
+                    day.getDate() === now.getDate()
                   const dayEvents = day ? eventsOnDay(day) : []
                   const dayLabel = day ? `${day.getFullYear()}年${day.getMonth() + 1}月${day.getDate()}日` : ''
                   return (
@@ -508,9 +552,9 @@ export default function PageContent() {
             </Paper>
           ))}
 
-        {!loaded ? (
-          <ListSkeleton rows={2} label="予定を読み込み中" />
-        ) : !error && events.filter(ev => {
+        {loadStatus === 'loading' ? (
+          <ListSkeleton rows={2} announce={false} />
+        ) : loadStatus === 'ready' && !error && events.filter(ev => {
           const d = new Date(ev.scheduled_at)
           return d.getFullYear() === viewYear && d.getMonth() === viewMonth
         }).length === 0 && (

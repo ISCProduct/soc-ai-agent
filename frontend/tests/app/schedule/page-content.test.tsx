@@ -74,6 +74,7 @@ describe('選考スケジュールの画面', () => {
     expect(screen.getByText(`${now.getFullYear()}年 ${now.getMonth() + 1}月`)).toBeInTheDocument()
     for (const d of ['日', '月', '火', '水', '木', '金', '土']) expect(screen.getAllByText(d).length).toBeGreaterThan(0)
     expect(await screen.findByText('この月の予定はまだありません')).toBeInTheDocument()
+    expect(within(screen.getByRole('region', { name: '次の予定' })).getByText('今後の予定はありません')).toBeInTheDocument()
   })
 
   it('UTC では前日になる時刻の予定も、一覧には日本時間の日付と時刻で出す（#137）', async () => {
@@ -155,6 +156,7 @@ describe('選考スケジュールの画面', () => {
     mockFetch([], { getStatus: 500 })
     render(<PageContent />)
     expect(await screen.findByText('スケジュールの取得に失敗しました')).toBeInTheDocument()
+    expect(screen.queryByText('今後の予定はありません')).not.toBeInTheDocument()
   })
 
   // SOCAIAGENT-743: 保存の失敗はダイアログの中に出す（裏の画面に出すと見えない）。応答本文は出さない
