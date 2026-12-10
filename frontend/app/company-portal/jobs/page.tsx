@@ -52,6 +52,8 @@ export default function CompanyPortalJobsPage() {
   const [dialogOpen, setDialogOpen] = useState(false)
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [deleteError, setDeleteError] = useState('')
+  // 保存の失敗はダイアログの中に出す（ページ上部の error だとダイアログの裏に隠れる）
+  const [saveError, setSaveError] = useState('')
   const [editingId, setEditingId] = useState<number | null>(null)
   const [form, setForm] = useState<JobInput>(EMPTY_FORM)
 
@@ -89,6 +91,7 @@ export default function CompanyPortalJobsPage() {
     setEditingId(null)
     setForm(EMPTY_FORM)
     setDeleteError('')
+    setSaveError('')
     setDialogOpen(true)
   }
 
@@ -105,6 +108,7 @@ export default function CompanyPortalJobsPage() {
       remote_option: job.remote_option,
     })
     setDeleteError('')
+    setSaveError('')
     setDialogOpen(true)
   }
 
@@ -137,6 +141,7 @@ export default function CompanyPortalJobsPage() {
 
   const save = async () => {
     setSaving(true)
+    setSaveError('')
     try {
       if (editingId === null) {
         await companyJobService.create(form)
@@ -145,9 +150,8 @@ export default function CompanyPortalJobsPage() {
       }
       setDialogOpen(false)
       await load()
-      setError('')
     } catch (e) {
-      setError(e instanceof Error ? e.message : '保存できませんでした')
+      setSaveError(e instanceof Error ? e.message : '保存できませんでした')
     } finally {
       setSaving(false)
     }
@@ -159,7 +163,6 @@ export default function CompanyPortalJobsPage() {
       const res = await companyJobService.setPublished(job.id, !isPublished(job))
       setCompanyPublished(res.companyPublished)
       await load()
-      setError('')
     } catch (e) {
       // 企業本体が未公開のときはここに理由が出る。
       setError(e instanceof Error ? e.message : '公開状態を変更できませんでした')
@@ -290,9 +293,14 @@ export default function CompanyPortalJobsPage() {
         </Paper>
       )}
 
-      <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} fullWidth maxWidth="sm" aria-labelledby="portal-job-form-title">
+      <Dialog open={dialogOpen} onClose={() => { if (!saving) setDialogOpen(false) }} fullWidth maxWidth="sm" aria-labelledby="portal-job-form-title">
         <DialogTitle id="portal-job-form-title">{editingId === null ? '求人を作る' : '求人を編集'}</DialogTitle>
         <DialogContent>
+          {saveError && (
+            <Alert severity="error" sx={{ mt: 1 }}>
+              {saveError}
+            </Alert>
+          )}
           <Stack spacing={2} sx={{ mt: 1 }}>
             <TextField
               label="職種名"
@@ -360,7 +368,7 @@ export default function CompanyPortalJobsPage() {
             <span />
           )}
           <Stack direction="row" spacing={1}>
-            <Button onClick={() => setDialogOpen(false)}>キャンセル</Button>
+            <Button disabled={saving} onClick={() => { if (!saving) setDialogOpen(false) }}>キャンセル</Button>
             <Button
               variant="contained"
               disabled={saving || !form.title.trim()}
@@ -374,7 +382,7 @@ export default function CompanyPortalJobsPage() {
 
       <Dialog
         open={confirmOpen}
-        onClose={() => setConfirmOpen(false)}
+        onClose={() => { if (!saving) setConfirmOpen(false) }}
         fullWidth
         maxWidth="xs"
         aria-labelledby="portal-job-delete-title"
