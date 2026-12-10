@@ -35,7 +35,7 @@ import { BottomNavSpacer } from '@/components/common/BottomNavSpacer'
 import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ListSkeleton } from '@/components/common/ListSkeleton'
-import { scheduleContentSx, scheduleFrameSx, scheduleMonthLayoutSx } from './layout-styles'
+import { scheduleContentSx, scheduleFrameSx, scheduleMonthLayoutSx, scheduleUpcomingSx } from './layout-styles'
 
 // カレンダーの帯に出す略称。種類を色だけでなく文字でも示す（#2218）
 // 段階の一覧は lib/student-theme.ts の SCHEDULE_STAGES が正。段階を足したときに略称の漏れを型で見つけられるよう Record にする。
@@ -353,19 +353,19 @@ export default function PageContent() {
         )}
 
         {loadStatus !== 'error' && (
-          <Box component="section" aria-labelledby="schedule-upcoming-heading" sx={{ mb: { xs: 3, sm: 4 } }}>
+          <Box component="section" aria-labelledby="schedule-upcoming-heading" sx={scheduleUpcomingSx}>
             <Typography
               id="schedule-upcoming-heading"
               component="h2"
               variant="h6"
-              sx={{ mb: 1 }}
+              sx={{ mb: { xs: 1, sm: 1.5 } }}
             >
               次の予定
             </Typography>
             {loadStatus === 'loading' ? (
               <ListSkeleton rows={1} label="予定を読み込み中" />
             ) : upcomingEvents.length === 0 ? (
-              <Box sx={{ py: 1.5, borderTop: 1, borderColor: UI.rule }}>
+              <Box>
                 <Typography>今後の予定はありません</Typography>
                 <Typography variant="caption" color={UI.inkSoft}>
                   面接や締切を登録すると、日付が近い順にここに表示されます。
@@ -375,21 +375,25 @@ export default function PageContent() {
               <Box component="ol" role="list" sx={{
                 m: 0, p: 0, listStyle: 'none', display: 'grid', alignItems: 'stretch',
                 gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: upcomingEvents.length > 1 ? 'minmax(0, 1.2fr) minmax(0, 1fr)' : 'minmax(0, 1fr)' },
-                gap: { xs: 1, md: 2 },
-                '& > li': { borderInlineStart: '3px solid transparent' },
-                '& > li:first-of-type': { bgcolor: UI.markTint, borderInlineStartColor: UI.mark },
-                '& > li + li': { borderBottom: `1px solid ${UI.rule}` },
+                gap: { xs: 1.5, md: 2.5 },
+                '& > li + li': {
+                  borderBlockStart: { xs: `1px solid ${UI.rule}`, md: 0 },
+                  borderInlineStart: { xs: 0, md: `1px solid ${UI.rule}` },
+                  pt: { xs: 1.5, md: 0 },
+                  pl: { md: 2.5 },
+                },
               }}>
-                {upcomingEvents.map(({ event, startsAt }) => {
+                {upcomingEvents.map(({ event, startsAt }, index) => {
                   const date = new Date(startsAt)
                   const dateKey = formatLocalDateKey(date)
                   const dayLabel = dateKey === todayKey ? '今日' : dateKey === tomorrowKey ? '明日' : null
                   const title = event.title?.trim() || event.stage
+                  const isNext = index === 0
 
                   return (
                     <Box key={event.id} component="li" sx={{
                       display: 'grid', gridTemplateColumns: { xs: '6rem minmax(0, 1fr)', sm: '7.25rem minmax(0, 1fr)' },
-                      alignItems: 'center', columnGap: { xs: 1.25, sm: 2 }, px: { xs: 1.5, sm: 2 }, py: 1.5,
+                      alignItems: 'center', columnGap: { xs: 1, sm: 1.5 },
                     }}>
                       <Box component="time" dateTime={event.scheduled_at} sx={{
                         display: 'grid', gap: 0.25,
@@ -403,7 +407,8 @@ export default function PageContent() {
                             month: 'numeric', day: 'numeric', weekday: 'short',
                           })}</span>
                         </Typography>
-                        <Typography component="span" variant="h5" sx={{ lineHeight: 1.2, fontVariantNumeric: 'tabular-nums' }}>
+                        <Typography component="span" variant={isNext ? 'h4' : 'h5'} color={isNext ? UI.mark : UI.ink}
+                          sx={{ lineHeight: 1.2, fontVariantNumeric: 'tabular-nums' }}>
                           {formatDateTime(date, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}
                         </Typography>
                       </Box>

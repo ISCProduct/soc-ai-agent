@@ -13,6 +13,14 @@ export const scheduleContentSx = {
   mx: 'auto',
 }
 
+export const scheduleUpcomingSx = {
+  mb: { xs: 3.5, sm: 5 },
+  bgcolor: UI.markTint,
+  borderInlineStart: `3px solid ${UI.mark}`,
+  px: { xs: 1.5, sm: 2.5 },
+  py: { xs: 1.5, sm: 2 },
+}
+
 export const scheduleMonthLayoutSx = {
   display: 'grid',
   alignItems: 'start',
