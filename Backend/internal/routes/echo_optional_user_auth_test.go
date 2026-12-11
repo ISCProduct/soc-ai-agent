@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"Backend/internal/middleware"
 	"Backend/internal/routes"
@@ -17,6 +18,8 @@ import (
 type stubAccessGuard struct{ err error }
 
 func (s stubAccessGuard) EnsureActiveUser(uint) error { return s.err }
+
+func (s stubAccessGuard) EnsureUserJWTNotRevoked(uint, time.Time) error { return s.err }
 
 // optionalAuthEcho は EchoOptionalUserAuth を1本だけ通す echo を組む。
 // ハンドラは「実行者が載ったか」をレスポンスに出す。
