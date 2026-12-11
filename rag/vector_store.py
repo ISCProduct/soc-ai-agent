@@ -575,14 +575,22 @@ def _query_with_where(
     return _full_texts(collection, hits)
 
 
+def _needs_parent(md: Dict[str, Any]) -> bool:
+    """先頭以外の chunk は、全文を先頭の chunk（parent_id）から引く。"""
+    parent_id = md.get("parent_id")
+    # _id が無い（id が返らない）ときは、自分が親かどうか分からないので本文をそのまま使う
+    return bool(parent_id) and md.get("_id") is not None and parent_id != md["_id"] and not md.get("parent_text")
+
+
 def _full_texts(collection: Any, hits: List[Tuple[str, Dict[str, Any]]]) -> List[str]:
     """当たった chunk を、元の文書の全文に置き換える（SOCAIAGENT-660）。
 
     全文は文書の先頭の chunk が持つ。分割していない文書と、分割する前に書いた文書は本文をそのまま返す。
+    親（先頭の chunk）を引けないときは、断片を返さずキャッシュミスとして扱う。
     """
     missing = [
         md["parent_id"] for _, md in hits
-        if md.get("parent_id") and md["parent_id"] != md["_id"]
+        if _needs_parent(md)
     ]
     parents: Dict[str, str] = {}
     if missing:
@@ -593,12 +601,26 @@ def _full_texts(collection: Any, hits: List[Tuple[str, Dict[str, Any]]]) -> List
                 for doc_id, md in zip(got.get("ids") or [], got.get("metadatas") or [])
             }
         except Exception as exc:
-            logger.warning("chromadb parent lookup failed; returning chunks error=%s", type(exc).__name__)
+            # 全文が分からないまま chunk の断片を返すと、文脈が欠けた回答の元になる
+            logger.warning("chromadb parent lookup failed; treated as cache miss error=%s", type(exc).__name__)
+            return []
     texts: List[str] = []
+    dropped = 0
     for doc, md in hits:
-        full = md.get("parent_text") or parents.get(md.get("parent_id") or "") or doc
+        parent_id = md.get("parent_id")
+        if md.get("parent_text"):
+            full = md["parent_text"]
+        elif _needs_parent(md):
+            full = parents.get(parent_id) or ""
+            if not full:
+                dropped += 1
+                continue
+        else:
+            full = doc
         if full not in texts:
             texts.append(full)
+    if dropped:
+        logger.warning("chromadb parent text missing; dropped documents=%d", dropped)
     return texts
 
 

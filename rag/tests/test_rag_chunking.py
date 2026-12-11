@@ -154,6 +154,36 @@ def test_full_text_is_stored_once_and_not_left_after_update(store, monkeypatch):
     assert cache.get_cached_context(KEY, query="資格取得支援") == [TAIL]
 
 
+def test_parent_lookup_failure_is_cache_miss_not_fragment(store, monkeypatch):
+    """先頭の chunk（全文）を引けないときは、断片を返さずキャッシュミスにする。"""
+    monkeypatch.setenv("RAG_CHUNK_TOKENS", "120")
+    cache.set_cached_context(KEY, [LONG_TEXT], source="web_search", doc_type="company_research")
+    collection = store.get_collection(vs.physical_collection_name(vs.COLLECTION_COMPANY_CONTEXT))
+
+    def broken_get(*args, **kwargs):
+        raise RuntimeError("get failed")
+
+    monkeypatch.setattr(collection, "get", broken_get)
+
+    assert cache.get_cached_context(KEY, query="資格取得支援 受験料 報奨金") == []
+
+
+def test_missing_parent_chunk_is_dropped_not_returned_as_fragment(store, monkeypatch):
+    """先頭の chunk が消えている文書は返さない。ほかの文書は返る。"""
+    monkeypatch.setenv("RAG_CHUNK_TOKENS", "120")
+    other = "福利厚生: 社員寮と住宅手当があり、育児休業の取得実績もある。"
+    cache.set_cached_context(KEY, [LONG_TEXT, other], source="web_search", doc_type="company_research")
+    collection = store.get_collection(vs.physical_collection_name(vs.COLLECTION_COMPANY_CONTEXT))
+    got = collection.get()
+    parent_ids = [i for i, m in zip(got["ids"], got["metadatas"]) if m.get("parent_text") == LONG_TEXT]
+    assert len(parent_ids) == 1
+    collection.delete(ids=parent_ids)
+
+    result = cache.get_cached_context(KEY, query="資格取得支援 受験料 報奨金 社員寮 住宅手当")
+
+    assert result == [other]  # 長い文書の断片（chunk）は混ざらない
+
+
 def test_expired_long_document_is_not_returned(store, monkeypatch):
     monkeypatch.setenv("RAG_CHUNK_TOKENS", "120")
     cache.set_cached_context(KEY, [LONG_TEXT], source="web_search", doc_type="company_research")
