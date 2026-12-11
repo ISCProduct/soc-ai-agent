@@ -35,5 +35,49 @@
       "SimpleRBACAuthorizationProvider",
       "chroma_server_authz"
     ]
+  },
+  {
+    "id": "PYSEC-2026-4403",
+    "package": "orjson",
+    "reason": "orjson.loads() でハッシュの衝突により JSON のキーが別のキーに置き換わる問題。orjson は chromadb の依存として入り、RAG のコードは直接使わない。chromadb が自前の Chroma サーバーとのやり取りに使うだけで、外部から受け取った JSON を orjson で読まない。修正版が出ていない（最新の 3.13.0 も対象）。",
+    "expires": "2027-01-31",
+    "forbidden_patterns": [
+      "^\\s*import\\s+orjson",
+      "^\\s*from\\s+orjson\\s+import",
+      "\\borjson\\.(loads|dumps)"
+    ]
+  },
+  {
+    "id": "PYSEC-2026-4404",
+    "package": "orjson",
+    "reason": "orjson.dumps() で文字列の後に数値が続くとヒープを越えて書き込む問題。orjson は chromadb の依存として入り、RAG のコードは直接使わない。chromadb が自前の Chroma サーバーとのやり取りに使うだけで、外部から受け取った JSON を orjson で読まない。修正版が出ていない（最新の 3.13.0 も対象）。",
+    "expires": "2027-01-31",
+    "forbidden_patterns": [
+      "^\\s*import\\s+orjson",
+      "^\\s*from\\s+orjson\\s+import",
+      "\\borjson\\.(loads|dumps)"
+    ]
+  },
+  {
+    "id": "PYSEC-2026-4405",
+    "package": "orjson",
+    "reason": "orjson.loads() に解放済みの memoryview を渡すと解放後のメモリを使う問題。orjson は chromadb の依存として入り、RAG のコードは直接使わない。chromadb が自前の Chroma サーバーとのやり取りに使うだけで、外部から受け取った JSON を orjson で読まない。修正版が出ていない（最新の 3.13.0 も対象）。",
+    "expires": "2027-01-31",
+    "forbidden_patterns": [
+      "^\\s*import\\s+orjson",
+      "^\\s*from\\s+orjson\\s+import",
+      "\\borjson\\.(loads|dumps)"
+    ]
+  },
+  {
+    "id": "PYSEC-2026-4406",
+    "package": "orjson",
+    "reason": "orjson.dumps() で入れ子の配列を閉じるときにヒープを越えて書き込む問題。orjson は chromadb の依存として入り、RAG のコードは直接使わない。chromadb が自前の Chroma サーバーとのやり取りに使うだけで、外部から受け取った JSON を orjson で読まない。修正版が出ていない（最新の 3.13.0 も対象）。",
+    "expires": "2027-01-31",
+    "forbidden_patterns": [
+      "^\\s*import\\s+orjson",
+      "^\\s*from\\s+orjson\\s+import",
+      "\\borjson\\.(loads|dumps)"
+    ]
   }
 ]
