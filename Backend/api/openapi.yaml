@@ -1421,7 +1421,10 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/InterviewSession" }
+        "400": { description: 月次の面接上限に達した（interview monthly budget exceeded） }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: 利用者が見つからない }
+        "500": { description: DB などの内部エラー（本文に内部の文言は出さない。SOCAIAGENT-840） }
 
   /api/interviews/trend:
     get:
@@ -1507,13 +1510,11 @@ paths:
     post:
       tags: [interviews]
       summary: 1ターンを開始する
-      description: |
-        発話数・StartedAt からの経過時間・（フラグ有効時）予算の上限に達すると、AI を呼ばずに固定の締め文と limit_reached=true（limit_reason: utterances / duration / budget）を返す。クライアントは /finish で面接を終える。
-        成功時は multipart/mixed（JSON メタ + 音声）。メタに ai_reading（句読点ごとのカタカナ読み）を含めることがある（3D 口パク用。省略可）。VOICEVOX 縮退時は ai_mouth_cues も付くことがある。
+      description: "発話数・StartedAt からの経過時間・（フラグ有効時）予算の上限に達すると、AI を呼ばずに固定の締め文と limit_reached=true（limit_reason: utterances / duration / budget）を返す。クライアントは /finish で面接を終える。"
       security: [{ userToken: [] }]
       parameters: [{ in: path, name: id, required: true, schema: { type: integer } }]
       responses:
-        "200": { description: 開始した（上限時は締め文と limit_reached。メタに ai_reading / ai_mouth_cues が付くことがある） }
+        "200": { description: 開始した（上限時は締め文と limit_reached） }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "409": { description: 開始前（ready）のセッション }
 
@@ -1521,13 +1522,11 @@ paths:
     post:
       tags: [interviews]
       summary: 1ターンの応答を処理する
-      description: |
-        発話数・StartedAt からの経過時間・（フラグ有効時）予算の上限に達すると、AI を呼ばずに固定の締め文と limit_reached=true（limit_reason: utterances / duration / budget）を返す。クライアントは /finish で面接を終える。
-        成功時は multipart/mixed（JSON メタ + 音声）。メタに ai_reading（句読点ごとのカタカナ読み）を含めることがある（3D 口パク用。省略可）。VOICEVOX 縮退時は ai_mouth_cues も付くことがある。
+      description: "発話数・StartedAt からの経過時間・（フラグ有効時）予算の上限に達すると、AI を呼ばずに固定の締め文と limit_reached=true（limit_reason: utterances / duration / budget）を返す。クライアントは /finish で面接を終える。"
       security: [{ userToken: [] }]
       parameters: [{ in: path, name: id, required: true, schema: { type: integer } }]
       responses:
-        "200": { description: 次の質問（上限時は締め文と limit_reached。メタに ai_reading / ai_mouth_cues が付くことがある） }
+        "200": { description: 次の質問（上限時は締め文と limit_reached） }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "409": { description: 開始前（ready）のセッション }
 
@@ -2434,8 +2433,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ScheduleEvent" }
-        "400": { description: 入力が不正 }
+        "400": { description: 入力が不正（company_name・scheduled_at が無い、scheduled_at が RFC3339 でない） }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { description: DB などの内部エラー（本文に内部の文言は出さない。SOCAIAGENT-840） }
 
   /api/schedule/{id}:
     get:
@@ -3337,9 +3337,19 @@ paths:
             default: 50
             maximum: 100
           description: 100 を超える値は 100 として扱う
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            default: 0
+            minimum: 0
+            maximum: 1000000
+          description: 先頭から飛ばす件数。続きはこの件数をずらして 100 件ずつ取る
       responses:
         "200":
-          description: 成功
+          description: |
+            成功。`positions` は最大 100 件。続きがあるとき `has_more` は true。
+        "400": { description: offset が上限を超えた }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "500": { description: DB などの内部エラー（データが無いときは 200 で空の配列） }
         "403": { $ref: "#/components/responses/Forbidden" }

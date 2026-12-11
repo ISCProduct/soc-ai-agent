@@ -223,8 +223,7 @@ OAuth コールバックはトークンを URL に載せず、`/auth/callback?co
 | POST | `/api/interviews` | セッション作成 |
 | GET | `/api/interviews?page=&limit=` | セッション一覧 |
 | POST | `/api/interviews/{id}/start` | 開始（チャットスコアをAIプロンプトに注入） |
-| POST | `/api/interviews/{id}/turn` | 1ターン実行（音声→テキスト→AI→音声）。multipart メタに `ai_reading`（カタカナ読み）／VOICEVOX 縮退時は `ai_mouth_cues` が付くことがある（SOCAIAGENT-749） |
-| POST | `/api/interviews/{id}/start-turn` | 冒頭ターン。メタに `ai_reading` / `ai_mouth_cues` が付くことがある（同上） |
+| POST | `/api/interviews/{id}/turn` | 1ターン実行（音声→テキスト→AI→音声） |
 | POST | `/api/interviews/{id}/finish` | 終了・レポート生成キュー |
 | POST | `/api/interviews/{id}/utterances` | 学生の発話保存（保存するのは `role=user` のみ。`role=ai` は保存せず 204）。面接官の発話は `/start-turn`・`/turn` の中でサーバーが保存する（#1969）。`client_utterance_id` を付けると再送が冪等になる（#1476） |
 | GET | `/api/interviews/{id}/report` | レポート取得 |

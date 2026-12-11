@@ -370,6 +370,6 @@ def test_company_context_with_blank_content_writes_nothing(client):
             "/company/context",
             json={"company_name": "ハヤテ物流", "content": "   ", "context_type": "general"},
         )
-    assert res.status_code == 200
-    assert res.json()["keys_updated"] == 0
+    # 空白だけの本文は、入力の検証（develop の _require_text）が 422 で止める。何も書かない
+    assert res.status_code == 422
     assert not embed.called and memory.list_collections() == []

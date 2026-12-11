@@ -525,7 +525,23 @@ func (c *InterviewController) Turn(ctx echo.Context) error {
 		return httpapi.InternalError(err)
 	}
 
-	return writeTurnMultipart(ctx, turnMeta(result, true), result.Audio)
+	return writeTurnMultipart(ctx, map[string]any{
+		"limit_reached":            result.LimitReached,
+		"limit_reason":             result.LimitReason,
+		"user_text":                result.UserText,
+		"ai_text":                  result.AIText,
+		"utterance_save_failed":    result.UtteranceSaveFailed,
+		"stt_failed":               result.STTFailed,
+		"question_source":          result.QuestionSource,
+		"question_category":        result.QuestionCategory,
+		"is_deepening":             result.IsDeepening,
+		"total_questions":          result.TotalQuestions,
+		"resolved_company_id":      result.ResolvedCompanyID,
+		"custom_questions_enabled": result.CustomQuestionsEnabled,
+		"ai_fallback":              result.AIFallback,
+		"company_reading":          result.CompanyReading,
+		"company_reading_resolved": result.CompanyReadingResolved,
+	}, result.Audio)
 }
 
 // StartTurn POST /api/interviews/:id/start-turn
@@ -587,13 +603,7 @@ func (c *InterviewController) StartTurn(ctx echo.Context) error {
 		return httpapi.InternalError(err)
 	}
 
-	return writeTurnMultipart(ctx, turnMeta(result, false), result.Audio)
-}
-
-// turnMeta は Turn / StartTurn の JSON メタを組み立てる。
-// includeUser が true のときだけ user_text を入れる（Turn）。
-func turnMeta(result *interviewsvc.TurnResult, includeUser bool) map[string]any {
-	meta := map[string]any{
+	return writeTurnMultipart(ctx, map[string]any{
 		"limit_reached":            result.LimitReached,
 		"limit_reason":             result.LimitReason,
 		"ai_text":                  result.AIText,
@@ -605,21 +615,9 @@ func turnMeta(result *interviewsvc.TurnResult, includeUser bool) map[string]any 
 		"resolved_company_id":      result.ResolvedCompanyID,
 		"custom_questions_enabled": result.CustomQuestionsEnabled,
 		"ai_fallback":              result.AIFallback,
-		"stt_failed":               result.STTFailed,
 		"company_reading":          result.CompanyReading,
 		"company_reading_resolved": result.CompanyReadingResolved,
-	}
-	if includeUser {
-		meta["user_text"] = result.UserText
-	}
-	// 3D 口パク用。空ならキーを省略して古いクライアントとの差分を小さくする。
-	if len(result.AIReading) > 0 {
-		meta["ai_reading"] = result.AIReading
-	}
-	if len(result.AIMouthCues) > 0 {
-		meta["ai_mouth_cues"] = result.AIMouthCues
-	}
-	return meta
+	}, result.Audio)
 }
 
 // writeTurnMultipart は Turn / StartTurn の応答を multipart/mixed で書く。
@@ -694,6 +692,20 @@ func sessionOpError(err error) error {
 	}
 }
 
+// createSessionError は面接の作成のエラーを HTTP に写す（SOCAIAGENT-840）。
+// 400: 月次の面接上限（本文は今までどおり）／404: 利用者が見つからない／500: それ以外（DB 障害など。本文に内部の文言を出さずログに残す）。
+// 以前はどのエラーも 400 にして、本文に内部のエラー文を出していた。
+func createSessionError(err error) error {
+	switch {
+	case errors.Is(err, interviewsvc.ErrInterviewBudgetExceeded):
+		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+	case errors.Is(err, interviewsvc.ErrUserNotFound):
+		return echo.NewHTTPError(http.StatusNotFound, err.Error())
+	default:
+		return httpapi.InternalError(err)
+	}
+}
+
 // Create POST /api/interviews
 func (c *InterviewController) Create(ctx echo.Context) error {
 	userID, ok := httpapi.UserID(ctx)
@@ -706,7 +718,7 @@ func (c *InterviewController) Create(ctx echo.Context) error {
 	}
 	resp, err := c.interviewService.CreateSession(userID, req.Language, req.InterviewerGender)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return createSessionError(err)
 	}
 	return ctx.JSON(http.StatusOK, resp)
 }

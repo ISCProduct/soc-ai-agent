@@ -42,6 +42,9 @@ var outcomeStatuses = []string{"rejected", "offered", "accepted"}
 // 引数（true, "student", false）も固定し、条件の値の取り違えでも落ちるようにする。
 const consentIDs = `\(SELECT tu\.id FROM users AS tu WHERE tu\.allow_training_use = \? AND tu\.withdrawn_at IS NULL AND tu\.role = \? AND tu\.is_guest = \?\)`
 
+// interview_sessions は Table() 参照のため GORM の論理削除が効かない。学習エクスポートは conversion_funnel / scorerexport と同様に明示する。
+const sessionNotDeleted = `s\.deleted_at IS NULL`
+
 var consentArgs = []driver.Value{true, "student", false}
 
 func withConsent(args ...driver.Value) []driver.Value {
@@ -62,7 +65,7 @@ func TestTrainingExportRepository_CountOutcomeApplications(t *testing.T) {
 
 func TestTrainingExportRepository_CountSessionsByStatus(t *testing.T) {
 	db, mock := newTrainingExportTestDB(t)
-	mock.ExpectQuery("COUNT\\(DISTINCT s.id\\) AS n.*JOIN interview_sessions AS s ON s.user_id = a.user_id AND s.company_id = a.company_id.*WHERE a.status IN \\(\\?,\\?,\\?\\) AND a.user_id IN " + consentIDs + " GROUP BY .a.\\..status.").
+	mock.ExpectQuery("COUNT\\(DISTINCT s.id\\) AS n.*JOIN interview_sessions AS s ON s.user_id = a.user_id AND s.company_id = a.company_id.*WHERE " + sessionNotDeleted + " AND a.status IN \\(\\?,\\?,\\?\\) AND a.user_id IN " + consentIDs + " GROUP BY .a.\\..status.").
 		WithArgs(withConsent("rejected", "offered", "accepted")...).
 		WillReturnRows(sqlmock.NewRows([]string{"status", "n"}).AddRow("offered", 2).AddRow("rejected", 3))
 
@@ -75,7 +78,7 @@ func TestTrainingExportRepository_CountSessionsByStatus(t *testing.T) {
 func TestTrainingExportRepository_CountExportableSessions_OnlyUserUtterances(t *testing.T) {
 	db, mock := newTrainingExportTestDB(t)
 	// JOIN の u.role = ? に "user" が先、その後ろの WHERE に statuses が来る
-	mock.ExpectQuery("JOIN interview_utterances AS u ON u.session_id = s.id AND u.role = \\?.*WHERE a.status IN \\(\\?,\\?,\\?\\) AND a.user_id IN " + consentIDs).
+	mock.ExpectQuery("JOIN interview_utterances AS u ON u.session_id = s.id AND u.role = \\?.*WHERE " + sessionNotDeleted + " AND a.status IN \\(\\?,\\?,\\?\\) AND a.user_id IN " + consentIDs).
 		WithArgs(withConsent("user", "rejected", "offered", "accepted")...).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(4))
 
@@ -87,7 +90,7 @@ func TestTrainingExportRepository_CountExportableSessions_OnlyUserUtterances(t *
 
 func TestTrainingExportRepository_CountUserUtterances_OnlyUserUtterances(t *testing.T) {
 	db, mock := newTrainingExportTestDB(t)
-	mock.ExpectQuery("WHERE \\(a.status IN \\(\\?,\\?,\\?\\) AND u.role = \\?\\) AND a.user_id IN " + consentIDs).
+	mock.ExpectQuery("WHERE " + sessionNotDeleted + " AND \\(a.status IN \\(\\?,\\?,\\?\\) AND u.role = \\?\\) AND a.user_id IN " + consentIDs).
 		WithArgs(withConsent("rejected", "offered", "accepted", "user")...).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(30))
 
@@ -100,7 +103,7 @@ func TestTrainingExportRepository_CountUserUtterances_OnlyUserUtterances(t *test
 func TestTrainingExportRepository_ListOutcomeSessions(t *testing.T) {
 	t.Run("limit なしは全件、id 順", func(t *testing.T) {
 		db, mock := newTrainingExportTestDB(t)
-		mock.ExpectQuery("SELECT s.id AS session_id, a.status AS status FROM .*JOIN user_application_statuses AS a ON s.user_id = a.user_id AND s.company_id = a.company_id WHERE a.status IN \\(\\?,\\?,\\?\\) AND a.user_id IN " + consentIDs + " ORDER BY s.id$").
+		mock.ExpectQuery("SELECT s.id AS session_id, a.status AS status FROM .*JOIN user_application_statuses AS a ON s.user_id = a.user_id AND s.company_id = a.company_id.*WHERE " + sessionNotDeleted + " AND a.status IN \\(\\?,\\?,\\?\\) AND a.user_id IN " + consentIDs + " ORDER BY s.id$").
 			WithArgs(withConsent("rejected", "offered", "accepted")...).
 			WillReturnRows(sqlmock.NewRows([]string{"session_id", "status"}).AddRow(1, "offered").AddRow(2, "rejected"))
 
@@ -111,7 +114,7 @@ func TestTrainingExportRepository_ListOutcomeSessions(t *testing.T) {
 	})
 	t.Run("limit つきは LIMIT を付ける", func(t *testing.T) {
 		db, mock := newTrainingExportTestDB(t)
-		mock.ExpectQuery("AND a.user_id IN " + consentIDs + " ORDER BY s.id LIMIT \\?").
+		mock.ExpectQuery("WHERE " + sessionNotDeleted + " AND a.status IN \\(\\?,\\?,\\?\\) AND a.user_id IN " + consentIDs + " ORDER BY s.id LIMIT \\?").
 			WithArgs(append(withConsent("rejected", "offered", "accepted"), 5)...).
 			WillReturnRows(sqlmock.NewRows([]string{"session_id", "status"}))
 
@@ -122,7 +125,7 @@ func TestTrainingExportRepository_ListOutcomeSessions(t *testing.T) {
 	})
 	t.Run("offset つきは OFFSET を付ける（ページング。SOCAIAGENT-694）", func(t *testing.T) {
 		db, mock := newTrainingExportTestDB(t)
-		mock.ExpectQuery("AND a.user_id IN " + consentIDs + " ORDER BY s.id LIMIT \\? OFFSET \\?").
+		mock.ExpectQuery("WHERE " + sessionNotDeleted + " AND a.status IN \\(\\?,\\?,\\?\\) AND a.user_id IN " + consentIDs + " ORDER BY s.id LIMIT \\? OFFSET \\?").
 			WithArgs(append(withConsent("rejected", "offered", "accepted"), 5, 10)...).
 			WillReturnRows(sqlmock.NewRows([]string{"session_id", "status"}))
 
@@ -135,7 +138,7 @@ func TestTrainingExportRepository_ListOutcomeSessions(t *testing.T) {
 
 func TestTrainingExportRepository_ListUserUtterances_OnlyUserRole(t *testing.T) {
 	db, mock := newTrainingExportTestDB(t)
-	mock.ExpectQuery("SELECT session_id, text FROM `interview_utterances` WHERE \\(session_id IN \\(\\?,\\?\\) AND role = \\?\\) AND session_id IN \\(SELECT s\\.id FROM interview_sessions AS s WHERE s\\.user_id IN " + consentIDs + "\\) ORDER BY session_id, created_at, id").
+	mock.ExpectQuery("SELECT session_id, text FROM `interview_utterances` WHERE \\(session_id IN \\(\\?,\\?\\) AND role = \\?\\) AND session_id IN \\(SELECT s\\.id FROM interview_sessions AS s WHERE " + sessionNotDeleted + " AND s\\.user_id IN " + consentIDs + "\\) ORDER BY session_id, created_at, id").
 		WithArgs(withConsent(uint(1), uint(2), "user")...).
 		WillReturnRows(sqlmock.NewRows([]string{"session_id", "text"}).AddRow(1, "志望動機は…").AddRow(2, "強みは…"))
 

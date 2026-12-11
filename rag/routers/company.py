@@ -88,9 +88,10 @@ def upsert_company_context(request: CompanyContextRequest) -> CompanyContextResp
     import main as m
 
     safe_company = _sanitize_company_name_for_query(request.company_name)
-    # jobs / persona は設計上の source=job_fetch に正規化
-    raw_type = (request.context_type or "general").strip().lower()
-    source = "job_fetch" if raw_type in {"jobs", "persona", "general", "job_fetch"} else raw_type
+    # source は常に job_fetch。文書の種類はモデルが揃えた値（空白・未知は general）を使う。
+    # jobs と persona は同じキーで後勝ちにならないよう残す（SOCAIAGENT-740）。
+    raw_type = request.context_type or "general"
+    source = "job_fetch"
 
     try:
         # トークン数で分割して chunk ごとに埋め込む（SOCAIAGENT-660）
