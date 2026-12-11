@@ -1,6 +1,7 @@
 package repositories_test
 
 import (
+	"context"
 	"testing"
 
 	sqlmock "github.com/DATA-DOG/go-sqlmock"
@@ -35,6 +36,23 @@ func TestListJobPositions_NoSchoolNoSuppression(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"id", "company_id"}))
 
 	if _, err := repo.ListJobPositions(&companyID, nil, 50); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestListJobPositionsPage_OrdersByCreatedAtThenID は、同じ作成日時の行が
+// offset をまたいでも並びが変わらないよう id まで使うことを検証する。
+func TestListJobPositionsPage_OrdersByCreatedAtThenID(t *testing.T) {
+	repo, mock := newCompanyRepoTestDB(t)
+
+	mock.ExpectQuery("ORDER BY company_job_positions.created_at DESC, company_job_positions.id DESC").
+		WithArgs(10, 20).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "company_id"}))
+
+	if _, err := repo.ListJobPositionsPage(context.Background(), nil, nil, 10, 20); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
