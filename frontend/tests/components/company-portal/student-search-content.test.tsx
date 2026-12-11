@@ -78,4 +78,33 @@ describe('StudentSearchContent', () => {
     await act(async () => resolvers[1]({ items: [], total: 0 }))
     expect(screen.getByRole('button', { name: '検索' })).toBeEnabled()
   })
+
+  it('一覧の取得に失敗したらサーバーの理由を出し、「条件に一致する学生がいない」は出さない', async () => {
+    search.mockRejectedValue(new Error('企業の審査が完了するまで学生情報の閲覧とスカウト送信はできません'))
+
+    render(<StudentSearchContent />)
+
+    expect(await screen.findByText('企業の審査が完了するまで学生情報の閲覧とスカウト送信はできません')).toBeInTheDocument()
+    expect(screen.queryByText('学生一覧の取得に失敗しました')).not.toBeInTheDocument()
+    expect(screen.queryByText('条件に一致する学生が見つかりませんでした。')).not.toBeInTheDocument()
+  })
+
+  it('審査前の企業には仮名で一覧を出し、案内を表示して詳細へは進まない（SOCAIAGENT-907）', async () => {
+    const { useRouter } = jest.requireMock('next/navigation') as { useRouter: () => { push: jest.Mock } }
+    const router = useRouter()
+    router.push.mockClear()
+    search.mockResolvedValue({
+      restricted: true,
+      total: 1,
+      items: [{ user_id: 0, name: '', school_name: '', target_level: 'IT', pseudonym: '学生 K7Q2M', tags: [] }],
+    })
+
+    render(<StudentSearchContent />)
+
+    const card = await screen.findByText('学生 K7Q2M')
+    expect(screen.getByText(/企業の審査が完了するまでは、学生を仮名で表示し/)).toBeInTheDocument()
+    expect(screen.getByLabelText('自然文で検索')).toBeDisabled()
+    fireEvent.click(card)
+    expect(router.push).not.toHaveBeenCalled()
+  })
 })
