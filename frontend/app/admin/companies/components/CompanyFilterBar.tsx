@@ -171,6 +171,8 @@ export function CompanyFilterBar({
               <ToggleButton value="all">すべて</ToggleButton>
               <ToggleButton value="missing">足りない</ToggleButton>
               <ToggleButton value="ready">そろっている</ToggleButton>
+              {/* 法人番号が未解決の企業は学生向けには基本情報のみ出る。番号は会社概要の編集で設定する（SOCAIAGENT-827） */}
+              <ToggleButton value="no_corporate_number">法人番号が未解決</ToggleButton>
             </ToggleButtonGroup>
           </Box>
           <FormControlLabel
