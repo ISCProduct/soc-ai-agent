@@ -18,11 +18,11 @@ G begin-create <ID> --payload <file>     # to_create に未作成分だけが返
 G resolve-issue --repo .                 # 使う /issue 手順書（project 優先 → global）
 ```
 
-| CLI | /issue の実行方法 |
-| --- | --- |
-| Claude Code | Skill ツールで `issue` を呼ぶ。引数に承認対象（タイトル・背景・範囲・受け入れ条件・関連資料・監査ID）を渡す |
-| Cursor | `resolve-issue` が返すファイルを読み、その手順どおりに実行する |
-| Codex | 同上（`~/.codex/prompts/issue.md` は `/prompts:issue` 用だが、モデルからは呼べないため手順書を読んで実行） |
+**どの CLI でも、`resolve-issue` が返すファイルを Read で読み、その手順どおりに実行する。** 承認対象（タイトル・背景・範囲・受け入れ条件・関連資料・監査ID）をその手順の入力として使う。
+
+- Claude Code の Skill ツールで `issue` を呼ばない。リポジトリ版（`.claude/commands/issue.md`）があってもグローバル版（`~/.claude/commands/issue.md`）が読まれることがあり、起票先が食い違う（2026-12-09 に実際に発生。グローバル版は `gh issue create`、リポジトリ版は Backlog）
+- Codex の `~/.codex/prompts/issue.md` はモデルからは呼べないため、同じく手順書を読んで実行する
+- 読み込んだ手順の起票先（GitHub / Backlog など）が、リポジトリの CLAUDE.md / AGENTS.md の規約と合っているかを実行前に確かめる
 
 /issue の手順に「承認を得てから作成」等の確認ステップがあっても、**本スキルの最終承認で同じ内容を承認済み**なので、内容が承認対象と一致する限り確認を重ねない。/issue 側で新たに決める項目（例: 採番、テンプレートの追加項目）が承認対象の範囲を超えるなら、そこで止めて再承認を求める。
 
@@ -35,6 +35,8 @@ G finish-create <ID> --result ok --created '[{"title":"…","key":"SOCAIAGENT-12
 ```
 
 検証: 正しいリポジトリ/プロジェクトか / 件数一致 / タイトル・本文が承認内容と一致 / 資料リンクが開ける / 受け入れ条件がある / 重複登録が無い（同タイトルで検索）/ 監査IDが本文にある。
+
+起票先と課題番号が別の追跡先に同期される構成（例: Backlog → GitHub Issue）では、同期先の番号が振られたかも確認する。振られていなければ、資料側（Notion の `GitHub` 欄など）に `未採番（同期待ち）` と理由を書き、報告にも「未採番」と明記する。空欄のまま完了扱いにしない。採番後に番号と URL を書き戻す。
 報告: 課題番号・タイトル・URL・作成結果。
 
 ## 失敗・結果不明のとき
