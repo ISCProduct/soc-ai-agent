@@ -1,4 +1,4 @@
-h1:0fPu7xYWC8TD5NvSEWeKn1an1F2L19V/rmC7yWfQ8L8=
+h1:L/kcdZXVpOE5V1cXniUGY7fuoBwBVUtX+IEAx2IWtYg=
 000001_init_schema.up.sql h1:7/a/jDWOYKJebsHYFwcxHFTwpMlrRtMNTUDw9MasZUk=
 000002_create_user_refresh_tokens.up.sql h1:TwVBfn19t4a8Ljhh3cdNHHBlYs8ohnAOKGPbYkyof6Y=
 000003_add_withdrawn_users.up.sql h1:/yGy9guVbBsBonDXe6n7eE167F0OKoSBsgBIqFGMIjs=
@@ -111,4 +111,8 @@ h1:0fPu7xYWC8TD5NvSEWeKn1an1F2L19V/rmC7yWfQ8L8=
 20261205120000_add_company_relation_import_ownership.up.sql h1:51fdbj1gs1iKAqayR70fL6+RaVR037dsYllCFTN9NA4=
 20261207072902_create_interview_hint_gaps.up.sql h1:nISpoFTATfNXk2HqV6idt+FRnlUFOuytOOVIC3IQN+8=
 20261209120000_add_user_token_not_before.up.sql h1:YWD13JhPduC604ASV0d7FqO0+Dvx35ApvKFmNSGl/BU=
-20261209210000_create_notification_settings.up.sql h1:rd2mvw59xfyEe2tPxP6mYgHwSljxu17L0bdNI134kos=
+20261212100000_create_calendar_sync_jobs.up.sql h1:P1Zdc7ASL8bdgQmnG54oNre0PS+OsRhJoER7UBEe0kU=
+20261212100100_add_field_sources_to_companies.up.sql h1:uAb6xRKCxdM0h2C3rIcswKGNmjlV/PoWLdia6EA64Wc=
+20261212100200_add_index_generation_to_company_documents.up.sql h1:sle/7KIBoN9oVhKG5y8IT7WCFHUsLMnpo+51oucHJZI=
+20261212100300_create_school_saml_configs.up.sql h1:ryz2Y58bZI5/l6B6k9w4PM81rilBDiphrXGiY3580ys=
+20261212212827_create_notification_settings.up.sql h1:395NXx2hcG/KAWAfljE/7PCqWHvGDKFxZi90QJnB82A=

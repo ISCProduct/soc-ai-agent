@@ -3,7 +3,7 @@ package models
 import "time"
 
 // NotificationSetting は学生ごとの予定の通知の設定（SOCAIAGENT-603）。
-// テーブルは migrations/20261209210000。行が無ければ DefaultNotificationSetting として扱う。
+// テーブルは migrations/20261212212827。行が無ければ DefaultNotificationSetting として扱う。
 type NotificationSetting struct {
 	UserID            uint      `gorm:"primaryKey;autoIncrement:false" json:"-"`
 	ScheduleDayBefore bool      `gorm:"not null;default:true" json:"schedule_day_before"`

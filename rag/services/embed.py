@@ -56,15 +56,14 @@ def _truncate_text(text: str, model: str) -> str:
 def embed_texts(texts: List[str]) -> List[List[float]]:
     import main as m
 
-    api_key = os.getenv("OPENAI_API_KEY")
-    if not api_key:
-        raise HTTPException(status_code=500, detail="OPENAI_API_KEY is required")
-
     embedding_model = os.getenv("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small")
     texts = [_truncate_text(t, embedding_model) for t in texts]
 
-    # get_embeddings は api_key 欠如で ValueError。上で既にチェック済み。
-    embeddings = get_embeddings(embedding_model)
+    # 接続先と認証方式は get_embeddings が選択する。
+    try:
+        embeddings = get_embeddings(embedding_model)
+    except ValueError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
 
     # #994: FastAPIの同期routeはStarletteのスレッドプール(既定サイズに上限あり)で
     # 実行されるため、ここのtime.sleepはイベントループ自体はブロックしないが、
