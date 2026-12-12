@@ -164,7 +164,7 @@ func (s *CompanyValidationService) ValidateFromDB(query string) (*CompanyValidat
 			return &result, nil
 		}
 
-		if names, err := s.companyRepo.FindAllActiveNames(q, companyNameValidateLimit); err == nil {
+		if names, ok := s.activeNames(q, companyNameValidateLimit); ok {
 			for _, n := range names {
 				if normalizeCompanyKey(n.Name) == key {
 					id := n.ID
@@ -201,6 +201,18 @@ func (s *CompanyValidationService) ValidateFromDB(query string) (*CompanyValidat
 	return nil, nil
 }
 
+// activeNames は DB の企業名を部分一致で引く。失敗しても呼び出し側は Web 確認へ進むが、
+// 黙って「DB に無い」扱いになると壊れていても気づけない（SOCAIAGENT-849）ためログに残す。
+// 入力の企業名はログに出さない。
+func (s *CompanyValidationService) activeNames(q string, limit int) ([]models.CompanyName, bool) {
+	names, err := s.companyRepo.FindAllActiveNames(q, limit)
+	if err != nil {
+		log.Printf("[CompanyValidation] db name search failed err=%v", err)
+		return nil, false
+	}
+	return names, true
+}
+
 // SearchCandidates は DB 候補を返し、必要なら WebSearch で実在候補を補完する。
 func (s *CompanyValidationService) SearchCandidates(ctx context.Context, query string, includeWebSearch bool) ([]CompanyValidationResult, error) {
 	q := strings.TrimSpace(query)
@@ -212,7 +224,7 @@ func (s *CompanyValidationService) SearchCandidates(ctx context.Context, query s
 	seen := map[string]struct{}{}
 
 	if s.companyRepo != nil {
-		if names, err := s.companyRepo.FindAllActiveNames(q, companyNameSuggestLimit); err == nil {
+		if names, ok := s.activeNames(q, companyNameSuggestLimit); ok {
 			limit := 5
 			if len(names) < limit {
 				limit = len(names)

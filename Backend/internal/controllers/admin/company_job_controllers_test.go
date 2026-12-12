@@ -268,7 +268,7 @@ func TestAdminJobController_JobCategories_Success(t *testing.T) {
 func TestAdminJobController_JobPositions_List_Success(t *testing.T) {
 	companyRepo := &mocks.CompanyRepositoryMock{}
 	positions := []models.CompanyJobPosition{{Title: "Software Engineer"}}
-	companyRepo.On("ListJobPositions", (*uint)(nil), (*uint)(nil), 50).Return(positions, nil)
+	companyRepo.On("ListJobPositionsPage", mock.Anything, (*uint)(nil), (*uint)(nil), 51, 0).Return(positions, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/admin/job-positions", nil)
 	rec := httptest.NewRecorder()
@@ -302,7 +302,7 @@ func TestAdminJobController_ListLimitClamped(t *testing.T) {
 	for _, tt := range tests {
 		t.Run("求人/"+tt.name, func(t *testing.T) {
 			companyRepo := &mocks.CompanyRepositoryMock{}
-			companyRepo.On("ListJobPositions", (*uint)(nil), (*uint)(nil), tt.wantLimit).Return([]models.CompanyJobPosition{}, nil)
+			companyRepo.On("ListJobPositionsPage", mock.Anything, (*uint)(nil), (*uint)(nil), tt.wantLimit+1, 0).Return([]models.CompanyJobPosition{}, nil)
 			req := httptest.NewRequest(http.MethodGet, "/api/admin/job-positions"+tt.query, nil)
 			testsupport.AssertStatus(t, newAdminJobController(companyRepo, nil, nil, nil).JobPositions, testsupport.NewCtx(req, httptest.NewRecorder()), http.StatusOK)
 			companyRepo.AssertExpectations(t)
@@ -315,6 +315,37 @@ func TestAdminJobController_ListLimitClamped(t *testing.T) {
 			gradRepo.AssertExpectations(t)
 		})
 	}
+}
+
+func TestAdminJobController_JobPositions_OffsetAndHasMore(t *testing.T) {
+	companyRepo := &mocks.CompanyRepositoryMock{}
+	rows := make([]models.CompanyJobPosition, httpapi.MaxListLimit+1)
+	companyRepo.On("ListJobPositionsPage", mock.Anything, (*uint)(nil), (*uint)(nil), httpapi.MaxListLimit+1, 100).Return(rows, nil)
+
+	// limit=200 は 100 に頭打ちされる。続きは offset で取り、1件多い取得で has_more を返す。
+	req := httptest.NewRequest(http.MethodGet, "/api/admin/job-positions?limit=200&offset=100", nil)
+	rec := httptest.NewRecorder()
+	testsupport.AssertStatus(t, newAdminJobController(companyRepo, nil, nil, nil).JobPositions, testsupport.NewCtx(req, rec), http.StatusOK)
+
+	var body struct {
+		Positions []models.CompanyJobPosition `json:"positions"`
+		HasMore   bool                        `json:"has_more"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if !body.HasMore || len(body.Positions) != httpapi.MaxListLimit {
+		t.Fatalf("has_more=%v len=%d", body.HasMore, len(body.Positions))
+	}
+	companyRepo.AssertExpectations(t)
+}
+
+func TestAdminJobController_JobPositions_OffsetTooLarge(t *testing.T) {
+	companyRepo := &mocks.CompanyRepositoryMock{}
+	req := httptest.NewRequest(http.MethodGet, "/api/admin/job-positions?offset=1000001", nil)
+	rec := httptest.NewRecorder()
+	testsupport.AssertStatus(t, newAdminJobController(companyRepo, nil, nil, nil).JobPositions, testsupport.NewCtx(req, rec), http.StatusBadRequest)
+	companyRepo.AssertNotCalled(t, "ListJobPositionsPage")
 }
 
 func TestAdminJobController_GraduateEmploymentSummary_NoNames(t *testing.T) {
