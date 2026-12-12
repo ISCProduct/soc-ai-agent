@@ -410,21 +410,31 @@ func applyGBizProfile(company *models.Company, profile *models.GBizCompanyProfil
 	if strings.TrimSpace(company.Name) == "" && profile.Name != "" {
 		company.Name = profile.Name
 	}
-	if strings.TrimSpace(company.Location) == "" && profile.Location != "" {
+	// gBiz は AI より優先。空欄に加え、AI が推定で入れた値(field_sources=ai)も公式値に置き換える（SOCAIAGENT-825）。
+	// 取得元不明の既存値は従来どおり上書きしない。
+	canSet := func(field string, empty bool) bool {
+		if empty || company.FieldSources[field] == companyfetch.FieldSrcAI {
+			if company.FieldSources == nil {
+				company.FieldSources = map[string]string{}
+			}
+			company.FieldSources[field] = companyfetch.FieldSrcGBiz
+			return true
+		}
+		return false
+	}
+	if profile.Location != "" && canSet(companyfetch.FieldLocation, strings.TrimSpace(company.Location) == "") {
 		company.Location = profile.Location
 	}
-	if company.EmployeeCount == 0 && profile.EmployeeNumber > 0 {
+	if profile.EmployeeNumber > 0 && canSet(companyfetch.FieldEmployeeCount, company.EmployeeCount == 0) {
 		company.EmployeeCount = profile.EmployeeNumber
-		if company.EmployeeCountBasis == "" {
-			company.EmployeeCountBasis = models.EmployeeCountBasisStandalone
-		}
+		company.EmployeeCountBasis = models.EmployeeCountBasisStandalone
 	}
-	if company.FoundedYear == 0 && len(profile.DateEstablished) >= 4 {
-		if year, err := strconv.Atoi(profile.DateEstablished[:4]); err == nil {
+	if len(profile.DateEstablished) >= 4 {
+		if year, err := strconv.Atoi(profile.DateEstablished[:4]); err == nil && canSet(companyfetch.FieldFoundedYear, company.FoundedYear == 0) {
 			company.FoundedYear = year
 		}
 	}
-	if strings.TrimSpace(company.WebsiteURL) == "" && profile.CompanyURL != "" {
+	if profile.CompanyURL != "" && canSet(companyfetch.FieldWebsiteURL, strings.TrimSpace(company.WebsiteURL) == "") {
 		company.WebsiteURL = profile.CompanyURL
 	}
 	if strings.TrimSpace(company.CorporateNumber) == "" && profile.CorporateNumber != "" {
@@ -432,7 +442,7 @@ func applyGBizProfile(company *models.Company, profile *models.GBizCompanyProfil
 	}
 	// 事業概要は企業の主要事業そのもの。ここが埋まると web_search を呼ばずに
 	// 済む企業が増える(#1124)。複数行で返ることがあるので1行に均す。
-	if strings.TrimSpace(company.MainBusiness) == "" && strings.TrimSpace(profile.BusinessSummary) != "" {
+	if strings.TrimSpace(profile.BusinessSummary) != "" && canSet(companyfetch.FieldMainBusiness, strings.TrimSpace(company.MainBusiness) == "") {
 		company.MainBusiness = flattenBusinessSummary(profile.BusinessSummary)
 	}
 	if company.SourceFetchedAt == nil {
