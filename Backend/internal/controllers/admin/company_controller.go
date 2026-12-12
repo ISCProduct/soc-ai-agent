@@ -496,31 +496,44 @@ func applyCompanyDefaults(company *models.Company) {
 }
 
 func mergeCompany(existing *models.Company, payload *models.Company) error {
+	// 管理者が値を変えた項目は取得元を消し、手入力として扱う（SOCAIAGENT-825）。取得元が無い既存値は
+	// gBiz 同期でも取得結果の保存でも上書きされない。ai のまま残すと次の同期で手修正が公式値に戻る。
+	manual := func(field string, changed bool) {
+		if changed {
+			delete(existing.FieldSources, field)
+		}
+	}
 	if strings.TrimSpace(payload.Name) != "" {
 		existing.Name = payload.Name
 	}
 	if strings.TrimSpace(payload.Description) != "" {
+		manual(companyfetch.FieldDescription, existing.Description != payload.Description)
 		existing.Description = payload.Description
 	}
 	if strings.TrimSpace(payload.Industry) != "" {
+		manual(companyfetch.FieldIndustry, existing.Industry != payload.Industry)
 		existing.Industry = payload.Industry
 	}
 	if strings.TrimSpace(payload.Location) != "" {
+		manual(companyfetch.FieldLocation, existing.Location != payload.Location)
 		existing.Location = payload.Location
 	}
 	if payload.EmployeeCount > 0 {
+		manual(companyfetch.FieldEmployeeCount, existing.EmployeeCount != payload.EmployeeCount)
 		existing.EmployeeCount = payload.EmployeeCount
 	}
 	if basis := models.NormalizeEmployeeCountBasis(payload.EmployeeCountBasis); basis != "" {
 		existing.EmployeeCountBasis = basis
 	}
 	if payload.FoundedYear > 0 {
+		manual(companyfetch.FieldFoundedYear, existing.FoundedYear != payload.FoundedYear)
 		existing.FoundedYear = payload.FoundedYear
 	}
 	if strings.TrimSpace(payload.WebsiteURL) != "" {
 		if !isHTTPURL(payload.WebsiteURL) {
 			return errors.New("website_url must be an http or https URL")
 		}
+		manual(companyfetch.FieldWebsiteURL, existing.WebsiteURL != payload.WebsiteURL)
 		existing.WebsiteURL = payload.WebsiteURL
 	}
 	if strings.TrimSpace(payload.LogoURL) != "" {
@@ -535,21 +548,27 @@ func mergeCompany(existing *models.Company, payload *models.Company) error {
 		if !houjinbangou.ValidateNumber(n) {
 			return errors.New("corporate_number must be a valid 13-digit corporate number")
 		}
+		manual(companyfetch.FieldCorporateNumber, existing.CorporateNumber != n)
 		existing.CorporateNumber = n
 	}
 	if strings.TrimSpace(payload.MainBusiness) != "" {
+		manual(companyfetch.FieldMainBusiness, existing.MainBusiness != payload.MainBusiness)
 		existing.MainBusiness = payload.MainBusiness
 	}
 	if strings.TrimSpace(payload.Culture) != "" {
+		manual(companyfetch.FieldCulture, existing.Culture != payload.Culture)
 		existing.Culture = payload.Culture
 	}
 	if strings.TrimSpace(payload.WorkStyle) != "" {
+		manual(companyfetch.FieldWorkStyle, existing.WorkStyle != payload.WorkStyle)
 		existing.WorkStyle = payload.WorkStyle
 	}
 	if strings.TrimSpace(payload.WelfareDetails) != "" {
+		manual(companyfetch.FieldWelfareDetails, existing.WelfareDetails != payload.WelfareDetails)
 		existing.WelfareDetails = payload.WelfareDetails
 	}
 	if strings.TrimSpace(payload.TechStack) != "" {
+		manual(companyfetch.FieldTechStack, existing.TechStack != payload.TechStack)
 		existing.TechStack = payload.TechStack
 	}
 	if strings.TrimSpace(payload.InfraStack) != "" {
