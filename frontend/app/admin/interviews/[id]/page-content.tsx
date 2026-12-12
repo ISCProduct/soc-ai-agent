@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { formatDateTime } from '@/lib/i18n/format'
 import { useParams } from 'next/navigation'
 import {
@@ -23,6 +23,7 @@ import {
 } from '@mui/material'
 import { authService } from '@/lib/auth'
 import { adminFetchJson, toAdminErrorMessage } from '@/lib/admin/fetch'
+import { UserFacingApiError } from '@/lib/user-facing-error'
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader'
 import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContainer'
 
@@ -48,6 +49,16 @@ const VIDEO_STATUS: Record<string, { label: string; color: 'default' | 'primary'
   error: { label: 'エラー', color: 'error' },
 }
 
+// Backend の英語の文言（"school access denied" など）を画面に出さないよう、ステータスで日本語にする。
+function videoErrorMessage(e: unknown): string {
+  if (!(e instanceof UserFacingApiError)) return toAdminErrorMessage(e)
+  if (e.status === 403) return 'この学校の録画を見る権限がありません。'
+  if (e.status === 404) return '録画が見つかりませんでした。'
+  if (e.status === 422) return '録画の準備がまだできていません。しばらくしてから再度お試しください。'
+  if (e.status >= 500) return '録画の URL を取得できませんでした。時間をおいて再度お試しください。'
+  return toAdminErrorMessage(e)
+}
+
 export default function PageContent() {
   const params = useParams()
   const sessionId = params.id as string
@@ -56,8 +67,10 @@ export default function PageContent() {
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const [playingURL, setPlayingURL] = useState<string | null>(null)
-  const [urlLoading, setUrlLoading] = useState<number | null>(null)
+  const [urlLoading, setUrlLoading] = useState<{ id: number; kind: 'play' | 'download' } | null>(null)
   const [urlError, setUrlError] = useState('')
+  // URL 取得の連番。最新以外の応答は捨て、後着で別の生徒の録画に入れ替わらないようにする。
+  const urlRequestSeq = useRef(0)
 
   useEffect(() => {
     const user = authService.getStoredUser()
@@ -78,7 +91,11 @@ export default function PageContent() {
         )
         setVideos(data?.videos || [])
       } catch (e) {
-        setError(toAdminErrorMessage(e))
+        setError(
+          e instanceof UserFacingApiError && e.status >= 500
+            ? '録画の一覧を取得できませんでした。時間をおいて再度お試しください。'
+            : videoErrorMessage(e),
+        )
       } finally {
         setLoading(false)
       }
@@ -86,23 +103,55 @@ export default function PageContent() {
     fetchVideos()
   }, [sessionId])
 
-  const handlePlayVideo = async (video: InterviewVideo) => {
-    if (video.status !== 'done') return
-    setUrlLoading(video.id)
+  // 再生も DL も署名付き URL を Backend から都度もらう（S3 の生 URL は非公開で 403 になる）。
+  const fetchVideoURL = async (video: InterviewVideo, download: boolean): Promise<string | null> => {
+    if (video.status !== 'done') return null
+    const seq = ++urlRequestSeq.current
+    const isLatest = () => seq === urlRequestSeq.current
+    setUrlLoading({ id: video.id, kind: download ? 'download' : 'play' })
     setUrlError('')
-    setPlayingURL(null)
     try {
-      const data = await adminFetchJson<{ url: string }>(
-        `/api/admin/interviews/${sessionId}/videos/${video.id}/url`,
+      const data = await adminFetchJson<{ url?: string }>(
+        `/api/admin/interviews/${sessionId}/videos/${video.id}/url${download ? '?download=1' : ''}`,
         { headers: authService.getAdminFetchHeaders() },
-        'URLの取得に失敗しました',
+        download ? 'ダウンロード用URLの取得に失敗しました' : '再生用URLの取得に失敗しました',
       )
-      setPlayingURL(data.url)
+      if (!isLatest()) return null
+      if (!data?.url) {
+        setUrlError('動画のURLを取得できませんでした。時間をおいて再度お試しください。')
+        return null
+      }
+      return data.url
     } catch (e) {
-      setUrlError(toAdminErrorMessage(e))
+      if (!isLatest()) return null
+      // 503 は共通処理だと「接続できません」になるが、DL の 503 は S3 未設定で待っても直らない。
+      setUrlError(
+        download && e instanceof UserFacingApiError && e.status === 503
+          ? '録画の保存先が設定されていないため、ダウンロードできません'
+          : videoErrorMessage(e),
+      )
+      return null
     } finally {
-      setUrlLoading(null)
+      if (isLatest()) setUrlLoading(null)
     }
+  }
+
+  const handlePlayVideo = async (video: InterviewVideo) => {
+    setPlayingURL(null)
+    const url = await fetchVideoURL(video, false)
+    if (url) setPlayingURL(url)
+  }
+
+  const handleDownloadVideo = async (video: InterviewVideo) => {
+    const url = await fetchVideoURL(video, true)
+    if (!url) return
+    // attachment 付きの署名付き URL を一時的な <a download> で開く。画面は遷移せずに保存される。
+    const a = document.createElement('a')
+    a.href = url
+    a.download = video.file_name
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
   }
 
   const formatBytes = (bytes: number) => {
@@ -139,6 +188,7 @@ export default function PageContent() {
               component="video"
               src={playingURL}
               controls
+              onError={() => setUrlError('再生用の URL の有効期限が切れたか、読み込めませんでした。もう一度「再生」を押してください')}
               sx={{ width: '100%', maxHeight: 480, borderRadius: 1, bgcolor: 'black' }}
             />
             <Button
@@ -213,25 +263,27 @@ export default function PageContent() {
                             <Button
                               size="small"
                               variant="contained"
-                              disabled={video.status !== 'done' || urlLoading === video.id}
+                              disabled={video.status !== 'done' || urlLoading !== null}
                               onClick={() => handlePlayVideo(video)}
                             >
-                              {urlLoading === video.id ? (
+                              {urlLoading?.id === video.id && urlLoading.kind === 'play' ? (
                                 <CircularProgress size={16} />
                               ) : (
                                 '再生'
                               )}
                             </Button>
-                            {video.drive_file_url && video.status === 'done' && (
+                            {video.status === 'done' && (
                               <Button
                                 size="small"
                                 variant="outlined"
-                                component="a"
-                                href={video.drive_file_url}
-                                target="_blank"
-                                rel="noopener noreferrer"
+                                disabled={urlLoading !== null}
+                                onClick={() => handleDownloadVideo(video)}
                               >
-                                DL
+                                {urlLoading?.id === video.id && urlLoading.kind === 'download' ? (
+                                  <CircularProgress size={16} />
+                                ) : (
+                                  'DL'
+                                )}
                               </Button>
                             )}
                           </Stack>
