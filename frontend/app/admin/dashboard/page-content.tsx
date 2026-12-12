@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { formatDate, formatDateTime } from '@/lib/i18n/format'
 import {
   Alert,
@@ -31,6 +31,7 @@ import FileDownloadIcon from '@mui/icons-material/FileDownload'
 import SearchIcon from '@mui/icons-material/Search'
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
 import { authService } from '@/lib/auth'
+import { adminFetchJson, toAdminErrorMessage } from '@/lib/admin/fetch'
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader'
 import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContainer'
 import { SchoolFilterSelect } from '@/components/admin/SchoolFilterSelect'
@@ -129,6 +130,9 @@ export default function PageContent() {
   const [detailUser, setDetailUser] = useState<UserSummary | null>(null)
   const [detailSessions, setDetailSessions] = useState<SessionEntry[]>([])
   const [detailLoading, setDetailLoading] = useState(false)
+  const [detailError, setDetailError] = useState('')
+  // 面接詳細の応答の順序を管理する連番。別の学生を開く・再試行・閉じるたびに +1 し、古い応答は捨てる
+  const detailSeq = useRef(0)
 
   useEffect(() => {
     const user = authService.getStoredUser()
@@ -202,21 +206,42 @@ export default function PageContent() {
     }
   }
 
-  const handleOpenDetail = async (user: UserSummary) => {
-    setDetailUser(user)
+  /** 面接履歴を取得して表示を更新する。応答が古くなっていれば何もしない。 */
+  const loadDetail = async (user: UserSummary) => {
+    const seq = ++detailSeq.current
     setDetailSessions([])
+    setDetailError('')
     setDetailLoading(true)
     try {
-      const res = await fetch(`/api/admin/dashboard/users/${user.user_id}/sessions`, {
-        headers: { 'X-Admin-Email': adminEmail },
-      })
-      const data = await res.json()
-      setDetailSessions(data.sessions ?? [])
-    } catch {
-      setDetailSessions([])
+      const data = await adminFetchJson<{ sessions?: SessionEntry[] }>(
+        `/api/admin/dashboard/users/${user.user_id}/sessions`,
+        { headers: { 'X-Admin-Email': adminEmail } },
+        '面接履歴の取得に失敗しました',
+      )
+      if (seq !== detailSeq.current) return
+      const sessions = data?.sessions
+      if (sessions != null && !Array.isArray(sessions)) {
+        setDetailError('面接履歴の取得に失敗しました')
+        return
+      }
+      setDetailSessions(sessions ?? [])
+    } catch (e) {
+      if (seq !== detailSeq.current) return
+      setDetailError(toAdminErrorMessage(e))
     } finally {
-      setDetailLoading(false)
+      if (seq === detailSeq.current) setDetailLoading(false)
     }
+  }
+
+  const handleOpenDetail = (user: UserSummary) => {
+    setDetailUser(user)
+    void loadDetail(user)
+  }
+
+  const handleCloseDetail = () => {
+    detailSeq.current += 1
+    setDetailLoading(false)
+    setDetailUser(null)
   }
 
   return (
@@ -375,13 +400,24 @@ export default function PageContent() {
       </Paper>
 
       {/* Session detail dialog */}
-      <Dialog open={!!detailUser} onClose={() => setDetailUser(null)} maxWidth="md" fullWidth aria-labelledby="admin-session-history-title">
+      <Dialog open={!!detailUser} onClose={handleCloseDetail} maxWidth="md" fullWidth aria-labelledby="admin-session-history-title">
         <DialogTitle id="admin-session-history-title">
           {detailUser?.name || detailUser?.email} — セッション履歴
         </DialogTitle>
         <DialogContent>
           {detailLoading ? (
             <ListSkeleton rows={2} label="セッション履歴を読み込み中" />
+          ) : detailError ? (
+            <Alert
+              severity="error"
+              action={
+                <Button color="inherit" size="small" onClick={() => detailUser && void loadDetail(detailUser)}>
+                  再試行
+                </Button>
+              }
+            >
+              {detailError}
+            </Alert>
           ) : detailSessions.length === 0 ? (
             <EmptyState title="この学生はまだAI面接を受けていません" description="面接を受けると、スコアの推移と各回の記録がここに表示されます。" />
           ) : (
