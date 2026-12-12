@@ -27,7 +27,14 @@ import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContaine
 import { CompanyAspectTabs } from '@/components/admin/CompanyAspectTabs'
 import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { adminFetchJson, toAdminErrorMessage } from '@/lib/admin/fetch'
-import { COMPANY_LOAD_ERROR, COMPANY_LOAD_ERROR_OPTIONS, loadErrorText } from '@/lib/admin/company-load-error'
+import {
+  COMPANY_LOAD_ERROR,
+  COMPANY_LOAD_ERROR_OPTIONS,
+  COMPANY_SAVE_ERROR,
+  COMPANY_SAVE_ERROR_OPTIONS,
+  COMPANY_SAVE_TIMEOUT_MS,
+  loadErrorText,
+} from '@/lib/admin/company-load-error'
 
 type CompanyTechResponse = {
   name?: string
@@ -220,7 +227,7 @@ export default function PageContent() {
     setSuccess('')
     setSaving(true)
     try {
-      const res = await fetch(`/api/admin/companies/${id}`, {
+      await adminFetchJson(`/api/admin/companies/${id}`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -232,13 +239,10 @@ export default function PageContent() {
           cicd_tools: JSON.stringify(cicdTools),
           development_style: devStyle,
         }),
-      })
-      if (!res.ok) {
-        const d = await res.json().catch(() => ({}))
-        setError(d?.error || '保存に失敗しました')
-        return
-      }
+      }, COMPANY_SAVE_ERROR, COMPANY_SAVE_TIMEOUT_MS)
       setSuccess('保存しました')
+    } catch (e: unknown) {
+      setError(toAdminErrorMessage(e, COMPANY_SAVE_ERROR_OPTIONS))
     } finally {
       setSaving(false)
     }
@@ -266,11 +270,14 @@ export default function PageContent() {
   return (
     <PageContainer maxWidth={ADMIN_PAGE_WIDTH.full}>
       <AdminPageHeader
-        title={`${name || '企業'}（${profile.techAspectLabel}）`}
+        // 初回の読み込み前・失敗中は、読めていない企業名・業種から作った見出しや案内を出さない（SOCAIAGENT-928）
+        title={loaded ? `${name || '企業'}（${profile.techAspectLabel}）` : '技術情報'}
         description={
-          profile.techAspectEnabled
-            ? `${profile.label}向けの項目を表示しています。業種を変えると入力できる内容も変わります。`
-            : 'この業界ではこの画面の登録は不要です。'
+          !loaded
+            ? undefined
+            : profile.techAspectEnabled
+              ? `${profile.label}向けの項目を表示しています。業種を変えると入力できる内容も変わります。`
+              : 'この業界ではこの画面の登録は不要です。'
         }
         backHref="/admin/companies"
         backAriaLabel="企業一覧に戻る"

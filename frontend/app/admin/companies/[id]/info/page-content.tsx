@@ -27,7 +27,14 @@ import {
 } from '@/lib/admin/company-info-form'
 import { CompanyUsersPanel } from '@/components/admin/CompanyUsersPanel'
 import { adminFetchJson, toAdminErrorMessage } from '@/lib/admin/fetch'
-import { COMPANY_LOAD_ERROR, COMPANY_LOAD_ERROR_OPTIONS, loadErrorText } from '@/lib/admin/company-load-error'
+import {
+  COMPANY_LOAD_ERROR,
+  COMPANY_LOAD_ERROR_OPTIONS,
+  COMPANY_SAVE_ERROR,
+  COMPANY_SAVE_ERROR_OPTIONS,
+  COMPANY_SAVE_TIMEOUT_MS,
+  loadErrorText,
+} from '@/lib/admin/company-load-error'
 
 export default function PageContent() {
   const params = useParams()
@@ -217,33 +224,33 @@ export default function PageContent() {
   const handleSave = async () => {
     setError('')
     setSuccess('')
-    const res = await fetch(`/api/admin/companies/${id}`, {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        ...authService.getAdminFetchHeaders(),
-      },
-      body: JSON.stringify({
-        name,
-        description,
-        industry,
-        location,
-        website_url: websiteUrl,
-        founded_year: foundedYear ? parseInt(foundedYear, 10) : undefined,
-        employee_count: employeeCount ? parseInt(employeeCount, 10) : undefined,
-        main_business: mainBusiness,
-        culture,
-        work_style: workStyle,
-        tech_stack: techStack,
-        welfare_details: welfareDetails,
-        source_type: sourceType,
-        source_url: sourceUrl,
-        ...(isPlatform ? { is_provisional: isProvisional, data_status: dataStatus } : {}),
-      }),
-    })
-    if (!res.ok) {
-      const d = await res.json().catch(() => ({}))
-      setError(d?.error || '保存に失敗しました')
+    try {
+      await adminFetchJson(`/api/admin/companies/${id}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          ...authService.getAdminFetchHeaders(),
+        },
+        body: JSON.stringify({
+          name,
+          description,
+          industry,
+          location,
+          website_url: websiteUrl,
+          founded_year: foundedYear ? parseInt(foundedYear, 10) : undefined,
+          employee_count: employeeCount ? parseInt(employeeCount, 10) : undefined,
+          main_business: mainBusiness,
+          culture,
+          work_style: workStyle,
+          tech_stack: techStack,
+          welfare_details: welfareDetails,
+          source_type: sourceType,
+          source_url: sourceUrl,
+          ...(isPlatform ? { is_provisional: isProvisional, data_status: dataStatus } : {}),
+        }),
+      }, COMPANY_SAVE_ERROR, COMPANY_SAVE_TIMEOUT_MS)
+    } catch (e: unknown) {
+      setError(toAdminErrorMessage(e, COMPANY_SAVE_ERROR_OPTIONS))
       return
     }
     setPreviewPending(false)
