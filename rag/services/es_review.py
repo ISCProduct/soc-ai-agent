@@ -21,9 +21,10 @@ import os
 import re
 import time
 import unicodedata
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from fastapi import HTTPException
+from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
 
 from models import ESReviewFeedbackItem, ESReviewModelUsage, ESReviewResponse, ESReviewUsage, ESStarBreakdown
 from services.sanitize import _sanitize_company_name_for_query, _wrap_untrusted_text
@@ -308,14 +309,113 @@ def _call_json_with_retry(
     )
 
 
-def _clamp_score(value: Any, default: int = 5) -> int:
-    """スコアを1-10に丸める。モデルが "8点"/"N/A" 等を返しても既定値で通す。"""
+def _score_or_none(value: Any) -> Optional[int]:
+    """スコアを1〜10の整数にする。数値として読めない値（"N/A"・空文字・欠落・真偽値）は None。
+
+    数値として読める値（8、8.0、"8"、" 8.0 "）は受け入れ、範囲外は1〜10に丸める。
+    以前は読めない値を5で補っていたので、「測れなかった」と「5点」が区別できなかった（SOCAIAGENT-662）。
+    """
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, str):
+        value = value.strip()
+        if not value:
+            return None
     try:
-        score = int(value if value is not None else default)
+        number = float(value)
     except (TypeError, ValueError):
-        logger.warning("es review invalid score value=%r; fallback=%d", value, default)
-        score = default
-    return max(1, min(10, score))
+        return None
+    if not math.isfinite(number):
+        return None
+    return max(1, min(10, int(number)))
+
+
+# 採点で数値が必須の項目。企業適合度（company_fit_score）は企業情報が無ければ null なので含めない
+_REQUIRED_SCORE_FIELDS = ("specificity_score", "star_score", "length_balance_score")
+
+
+class ESReviewLLMOutput(BaseModel):
+    """採点の呼び出しの出力（SOCAIAGENT-662）。
+
+    Structured Outputs（SOCAIAGENT-563）で形は強制しているが、JSON モードへの切り戻しや互換サーバでは
+    保証されないので、受け取り側でも検証する。スコアは読めなければ None にし、None の項目があれば
+    呼び出し側が1回だけやり直す。全体の講評（feedback）が空なら、添削結果として使えないので不正にする。
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    specificity_score: Optional[int] = None
+    star_score: Optional[int] = None
+    length_balance_score: Optional[int] = None
+    company_fit_score: Optional[int] = None
+    feedback: str
+
+    @field_validator("specificity_score", "star_score", "length_balance_score", "company_fit_score", mode="before")
+    @classmethod
+    def _score(cls, value: Any) -> Optional[int]:
+        return _score_or_none(value)
+
+    @field_validator("feedback", mode="before")
+    @classmethod
+    def _feedback(cls, value: Any) -> str:
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("feedback must be a non-empty string")
+        return value
+
+    def unmeasured(self) -> List[str]:
+        """数値にできなかった必須のスコアの項目名。"""
+        return [name for name in _REQUIRED_SCORE_FIELDS if getattr(self, name) is None]
+
+
+# 採点の出力が2回とも使えなかったときの応答（SOCAIAGENT-662）。出力切れと同じ 422 にする。
+# 502 は CloudFront・nginx・FE のプロキシがゲートウェイの障害として差し替え、この文言が利用者に届かない
+_INVALID_REVIEW_OUTPUT_MESSAGE = "ES添削の結果を生成できませんでした。文章を少し直してから、もう一度お試しください。"
+
+
+def _review_with_validation(
+        call: Callable[[int], Dict[str, Any]], tally: _UsageTally, retry_unmeasured: bool = True
+) -> Tuple[Dict[str, Any], ESReviewLLMOutput]:
+    """採点を呼び、出力を検証する。不正なら同じ入力で1回だけやり直す（SOCAIAGENT-662）。
+
+    call には何回目か（1 か 2）を渡す。2回目は seed と温度を変える（同じ条件では同じ出力になりやすい）。
+    retry_unmeasured=False（ES リライト。スコアを使わない）なら、読めないスコアはやり直しの理由にしない。
+
+    - JSON として読めない・講評が空: 2回目も同じなら 422（固定文言）
+    - スコアが読めない: 2回目も読めない項目は None（「測れなかった」）。5 で補わない
+    2回目が読めなかったときは、1回目に読めた結果（スコアの一部が None）を使う。
+    ログには項目名と回数だけを出し、値や ES の本文は出さない。
+    出力切れ（finish_reason=length）の再試行と 422 は _call_json_with_retry の中で別に扱う。
+    """
+    usable: Optional[Tuple[Dict[str, Any], ESReviewLLMOutput]] = None
+    for attempt in (1, 2):
+        try:
+            data = call(attempt)
+        except ValueError:
+            logger.warning("es review output invalid attempt=%d problem=invalid_json", attempt)
+            continue
+        try:
+            parsed = ESReviewLLMOutput.model_validate(data)
+        except ValidationError as exc:
+            fields = sorted({str(err["loc"][0]) for err in exc.errors() if err.get("loc")})
+            logger.warning("es review output invalid attempt=%d problem=schema fields=%s", attempt, fields)
+            continue
+        unmeasured = parsed.unmeasured()
+        if not unmeasured or not retry_unmeasured:
+            return data, parsed
+        logger.warning("es review output invalid attempt=%d problem=score fields=%s", attempt, unmeasured)
+        # 2回目の測れた項目が同じか多ければ、2回目を使う
+        if usable is None or len(unmeasured) <= len(usable[1].unmeasured()):
+            usable = (data, parsed)
+    if usable is None:
+        # 失敗した応答は Backend が使用量を記録しないので、数だけログに残す
+        used = tally.to_model()
+        logger.warning(
+            "es review output unusable calls=%d prompt_tokens=%d completion_tokens=%d",
+            used.calls, used.prompt_tokens, used.completion_tokens,
+        )
+        raise HTTPException(status_code=422, detail=_INVALID_REVIEW_OUTPUT_MESSAGE)
+    logger.warning("es review scores unmeasured fields=%s", usable[1].unmeasured())
+    return usable
 
 
 def _clamp_company_fit(value: Any) -> Optional[int]:
@@ -751,24 +851,29 @@ source_excerpt は【ES文章】内の連続した文章を正確に引用して
     started_at = time.monotonic()
 
     try:
-        review_data = _call_json_with_retry(
-            client,
-            model,
-            review_system_prompt,
-            review_user_prompt,
-            _estimate_max_tokens(
-                _REVIEW_TEXT_CHARS
-                if include_feedback_items
-                else _REVIEW_WITHOUT_FEEDBACK_ITEMS_CHARS
+        review_data, review = _review_with_validation(
+            lambda attempt: _call_json_with_retry(
+                client,
+                model,
+                review_system_prompt,
+                review_user_prompt,
+                _estimate_max_tokens(
+                    _REVIEW_TEXT_CHARS
+                    if include_feedback_items
+                    else _REVIEW_WITHOUT_FEEDBACK_ITEMS_CHARS
+                ),
+                label="review",
+                tally=tally,
+                schema=("es_review", ES_REVIEW_SCHEMA),
+                # 採点の呼び出しだけ温度を下げて seed を固定する（SOCAIAGENT-699）
+                # やり直し（2回目）は seed と温度を変えて、同じ不正な出力の繰り返しを避ける（SOCAIAGENT-662）
+                temperature=SCORING_TEMPERATURE if attempt == 1 else _DEFAULT_TEMPERATURE,
+                seed=SCORING_SEED if attempt == 1 else SCORING_SEED + 1,
             ),
-            label="review",
-            tally=tally,
-            schema=("es_review", ES_REVIEW_SCHEMA),
-            # 採点の呼び出しだけ温度を下げて seed を固定する（SOCAIAGENT-699）
-            temperature=SCORING_TEMPERATURE,
-            seed=SCORING_SEED,
+            tally,
+            retry_unmeasured=include_feedback_items,
         )
-        feedback = str(review_data.get("feedback", ""))
+        feedback = review.feedback
 
         improved_data = _call_json_with_retry(
             client,
@@ -887,10 +992,11 @@ source_excerpt は【ES文章】内の連続した文章を正確に引用して
             company_fit = None
             company_strategy = None
         return ESReviewResponse(
-            specificity_score=_clamp_score(review_data.get("specificity_score", 5)),
-            star_score=_clamp_score(review_data.get("star_score", 5)),
+            # 測れなかったスコアは null（5 で補わない。SOCAIAGENT-662）
+            specificity_score=review.specificity_score,
+            star_score=review.star_score,
             company_fit_score=_clamp_company_fit(company_fit),
-            length_balance_score=_clamp_score(review_data.get("length_balance_score", 5)),
+            length_balance_score=review.length_balance_score,
             feedback=feedback,
             feedback_items=(
                 _parse_feedback_items(

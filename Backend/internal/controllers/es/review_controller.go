@@ -165,7 +165,8 @@ func (c *ESReviewController) persist(ctx echo.Context, req esReviewRequest, body
 		log.Printf("[ESReview] 組織が解決できないため保存をスキップ user=%d", userID)
 		return body
 	}
-	// 評価が1つでも欠けた応答は履歴に残さない。差分もスコア連携も評価を前提にしており、
+	// 評価が1つでも欠けた応答は履歴に残さない（RAG は測れなかった評価を null で返す。SOCAIAGENT-662）。
+	// 差分もスコア連携も評価を前提にしており、
 	// 欠けた行を残すと「最低評価の回」として後から比較されてしまう。
 	if parsed.SpecificityScore == nil || parsed.StarScore == nil || parsed.LengthBalanceScore == nil {
 		log.Printf("[ESReview] RAG応答に評価が欠けているため保存をスキップ user=%d", userID)

@@ -570,3 +570,12 @@ func checkObservation(t *testing.T, got Observation, wantBroken bool, wantReason
 		}
 	}
 }
+
+// 採点の出力が使えなかったときの 422（SOCAIAGENT-662）は、呼び出しの失敗ではなく壊れた出力として数える。
+func TestEvaluateESResponse_UnusableOutputIsSchemaBroken(t *testing.T) {
+	body := []byte(`{"detail": "ES添削の結果を生成できませんでした。文章を少し直してから、もう一度お試しください。"}`)
+	got := evaluateESResponse(Observation{}, Case{}, http.StatusUnprocessableEntity, body)
+	if !got.Broken || got.BrokenReason != BrokenSchema {
+		t.Fatalf("broken=%v reason=%v, want BrokenSchema", got.Broken, got.BrokenReason)
+	}
+}

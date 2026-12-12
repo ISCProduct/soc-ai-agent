@@ -36,6 +36,9 @@ const SCORE_ITEMS: { key: ScoreKey; label: string; color: string }[] = [
   { key: 'length_balance_score', label: '文字数バランス', color: '#10b981' },
 ]
 
+// 企業適合性以外の項目。null なら「測定できませんでした」（SOCAIAGENT-662）
+const UNMEASURED_KEYS: ScoreKey[] = ['specificity_score', 'star_score', 'length_balance_score']
+
 // 添削スコア（前回との差分・企業適合性を評価できなかった理由の案内を含む）
 export default function ReviewScoreCard({
   reviewResult,
@@ -55,10 +58,21 @@ export default function ReviewScoreCard({
       <Stack spacing={2}>
         {SCORE_ITEMS.map(({ key, label, color }) => {
           const score = reviewResult[key]
-          // 未評価（企業情報なし）の項目は行ごと出さない。空のバーは 0/10 に見え、
-          // 「低く評価された」と誤解させるため(#1524)。理由はスコアの下でまとめて案内する。
-          // null だけでなく undefined も弾く（値が欠けたレスポンスで NaN のバーを出さない）
-          if (score == null) return null
+          if (score == null) {
+            // 企業適合性の未評価（企業情報なし）は行ごと出さない。空のバーは 0/10 に見え、
+            // 「低く評価された」と誤解させるため(#1524)。理由はスコアの下でまとめて案内する。
+            if (key === 'company_fit_score') return null
+            // ほかの項目の null は AI の採点を数値にできなかった（SOCAIAGENT-662）。
+            // バーも差分も出さず、測れなかったことだけを示す（undefined も同じ扱い）
+            return (
+              <Box key={key} data-testid={`score-unmeasured-${key}`}>
+                <Stack direction="row" justifyContent="space-between">
+                  <Typography sx={{ fontSize: 13, fontWeight: 600, color: UI.inkSoft }}>{label}</Typography>
+                  <Typography sx={{ fontSize: 13, fontWeight: 600, color: UI.inkFaint }}>測定できませんでした</Typography>
+                </Stack>
+              </Box>
+            )
+          }
           const pct = (score / 10) * 100
           return (
             <Box key={key}>
@@ -78,6 +92,11 @@ export default function ReviewScoreCard({
           )
         })}
       </Stack>
+      {UNMEASURED_KEYS.some((key) => reviewResult[key] == null) && (
+        <Typography role="status" sx={{ mt: 2, fontSize: 13, color: UI.inkFaint, lineHeight: 1.8 }}>
+          一部の項目は今回うまく採点できませんでした。フィードバックと改善文は利用できます。点数も知りたい場合は、文章を少し直してからもう一度添削してください。
+        </Typography>
+      )}
       {reviewResult.company_fit_score == null && (
         !reviewedCompany ? (
           <Typography sx={{ mt: 2, fontSize: 13, color: UI.inkFaint, lineHeight: 1.8 }}>

@@ -215,10 +215,11 @@ class ESReviewFeedbackItem(BaseModel):
 
 
 class ESReviewResponse(BaseModel):
-    specificity_score: int  # 1-10: 具体性
-    star_score: int  # 1-10: STAR法準拠
+    # 1-10。採点の出力を2回とも数値にできなかった項目は null（「測れなかった」。SOCAIAGENT-662）
+    specificity_score: Optional[int]  # 具体性
+    star_score: Optional[int]  # STAR法準拠
     company_fit_score: Optional[int]  # 1-10: 企業適合性（企業名なしは null）
-    length_balance_score: int  # 1-10: 文字数バランス（char_limit 指定時は指定字数に対する評価 / #1523）
+    length_balance_score: Optional[int]  # 文字数バランス（char_limit 指定時は指定字数に対する評価 / #1523）
     feedback: str  # 全体フィードバック文
     feedback_items: List[ESReviewFeedbackItem] = Field(default_factory=list)
     improved_text: str  # 改善後テキスト

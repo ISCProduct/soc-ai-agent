@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -214,5 +215,78 @@ func TestReview_PersistsOrganizationID(t *testing.T) {
 	}
 	if got := repo.created[0].OrganizationID; got != 9 {
 		t.Errorf("organization_id = %d, want 9", got)
+	}
+}
+
+// RAG が「測れなかった」評価を null で返したとき（SOCAIAGENT-662）、
+// 応答はそのまま返して画面で「測定できませんでした」と出せるようにし、履歴には残さない。
+// 欠けた行を残すと差分やスコア連携で「最低評価の回」として扱われてしまう。
+func TestReview_NullScoreIsReturnedButNotPersisted(t *testing.T) {
+	body := strings.Replace(ragOKBody, `"star_score": 6`, `"star_score": null`, 1)
+	if body == ragOKBody {
+		t.Fatal("ragOKBody の star_score を置き換えられなかった")
+	}
+	srv := ragStub(t, http.StatusOK, body, nil)
+	defer srv.Close()
+	t.Setenv("RAG_REVIEW_URL", srv.URL)
+
+	repo := &esRepoSpy{}
+	scores := &scoreSpy{}
+	c := NewESReviewController(nil)
+	c.SetReviewService(esreview.NewService(repo, scores))
+
+	ctx, rec := newReviewCtxWithUser(`{"es_text":"文章","question":"設問","question_type":"ガクチカ"}`, 42, 7)
+	if err := c.Review(ctx); err != nil {
+		t.Fatalf("Review が失敗: %v", err)
+	}
+	if rec.Code != http.StatusOK {
+		t.Fatalf("添削そのものは返すべき: %d", rec.Code)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("応答の解析に失敗: %v", err)
+	}
+	if v, ok := got["star_score"]; !ok || v != nil {
+		t.Errorf("star_score は null のまま返すべき: %v (ok=%v)", v, ok)
+	}
+	if got["specificity_score"] != float64(7) {
+		t.Errorf("測れた評価はそのまま: %v", got["specificity_score"])
+	}
+	if len(repo.created) != 0 {
+		t.Errorf("評価が欠けた応答を保存している: %d件", len(repo.created))
+	}
+	if scores.calls != 0 {
+		t.Errorf("評価が欠けた応答をスコアへ反映している: %d回", scores.calls)
+	}
+}
+
+// RAG が採点の出力を読めず 422 を返したとき（SOCAIAGENT-662）、状態と固定文言をそのまま返し、保存しない。
+func TestReview_RAGInvalidOutput422IsForwarded(t *testing.T) {
+	const msg = "ES添削の結果を生成できませんでした。文章を少し直してから、もう一度お試しください。"
+	srv := ragStub(t, http.StatusUnprocessableEntity, `{"detail": "`+msg+`"}`, nil)
+	defer srv.Close()
+	t.Setenv("RAG_REVIEW_URL", srv.URL)
+
+	repo := &esRepoSpy{}
+	scores := &scoreSpy{}
+	c := NewESReviewController(nil)
+	c.SetReviewService(esreview.NewService(repo, scores))
+
+	ctx, rec := newReviewCtxWithUser(`{"es_text":"文章","question":"設問","question_type":"ガクチカ"}`, 42, 7)
+	if err := c.Review(ctx); err != nil {
+		t.Fatalf("Review が失敗: %v", err)
+	}
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status=%d, want 422", rec.Code)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("応答の解析に失敗: %v", err)
+	}
+	if got["detail"] != msg {
+		t.Errorf("RAG の案内文が変わった: %v", got)
+	}
+	if len(repo.created) != 0 || scores.calls != 0 {
+		t.Errorf("失敗した添削を保存している: created=%d scores=%d", len(repo.created), scores.calls)
 	}
 }
