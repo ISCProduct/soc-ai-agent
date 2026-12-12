@@ -13,6 +13,17 @@ describe('visibleAdminNav', () => {
     expect(headings).toEqual(['学校運営', '教員業務'])
   })
 
+  it('SAML の設定は、学校の管理者に出して職員には出さない', () => {
+    const hrefs = (isPlatform: boolean | null, isAdmin: boolean | null) =>
+      visibleAdminNav(isPlatform, isAdmin).flatMap((g) => g.items.map((i) => i.href))
+    // 学校の管理者（担当校つき is_admin）も、システム管理者も設定できる
+    expect(hrefs(false, true)).toContain('/admin/school-saml')
+    expect(hrefs(true, true)).toContain('/admin/school-saml')
+    // 職員（is_admin でない）と、まだ分からないあいだは出さない
+    expect(hrefs(false, false)).not.toContain('/admin/school-saml')
+    expect(hrefs(false, null)).not.toContain('/admin/school-saml')
+  })
+
   it('権限が未確定のあいだはシステム管理を出さない', () => {
     // 読み込み中に出して直後に消すと、押そうとした項目が消える。
     expect(visibleAdminNav(null).map((g) => g.heading)).not.toContain('システム管理')

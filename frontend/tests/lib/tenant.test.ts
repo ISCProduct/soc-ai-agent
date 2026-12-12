@@ -1,4 +1,4 @@
-import { extractTenantSlug, isAdminHost, oauthStartUrl } from '@/lib/tenant'
+import { extractTenantSlug, isAdminHost, oauthStartUrl, samlStartUrl } from '@/lib/tenant'
 
 describe('tenant', () => {
   describe('extractTenantSlug', () => {
@@ -42,6 +42,15 @@ describe('tenant', () => {
     it('学園でないホストでは tenant を付けない', () => {
       expect(oauthStartUrl('google', 'shukatsu-ai.jp')).toBe('/api/auth/oauth/start?provider=google')
       expect(oauthStartUrl('github', 'localhost:3000')).toBe('/api/auth/oauth/start?provider=github')
+    })
+  })
+
+  describe('samlStartUrl（SOCAIAGENT-858）', () => {
+    it('学校の ID と学園を付ける', () => {
+      expect(samlStartUrl(7, 'my-school.shukatsu-ai.jp')).toBe('/api/auth/oauth/start?provider=saml&school=7&tenant=my-school')
+    })
+    it('学園の無いホストでは tenant を付けない。テストログインは test=1', () => {
+      expect(samlStartUrl(7, 'localhost', true)).toBe('/api/auth/oauth/start?provider=saml&school=7&test=1')
     })
   })
 })

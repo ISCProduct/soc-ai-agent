@@ -40,6 +40,8 @@ export function AdminShell({ children }: { children: ReactNode }) {
   const pathname = usePathname() || ''
   const router = useRouter()
   const [isPlatform, setIsPlatform] = useState<boolean | null>(null)
+  // 職員（staff）には is_admin が要る項目を出さない。localStorage を読むので描画後に決める
+  const [isAdmin, setIsAdmin] = useState<boolean | null>(null)
   const [drawerOpen, setDrawerOpen] = useState(false)
   // 期限が切れた管理者トークンのまま子画面を描くと、開いた瞬間に 403 になる。
   // 確認が終わるまで本文は出さない。
@@ -66,6 +68,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (adminTokenPhase !== 'ready') return
     let alive = true
+    setIsAdmin(authService.getStoredUser()?.is_admin === true)
     getAdminSchoolAccess()
       .then((access) => {
         if (alive) setIsPlatform(access.restricted === false)
@@ -86,7 +89,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
     setDrawerOpen(false)
   }, [pathname])
 
-  const groups = visibleAdminNav(isPlatform)
+  const groups = visibleAdminNav(isPlatform, isAdmin)
   const active = activeAdminNavItem(pathname)
 
   const nav = (

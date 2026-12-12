@@ -36,6 +36,30 @@ describe('GET /api/auth/oauth/start (SOCAIAGENT-683)', () => {
     )
   })
 
+  it('学校の SAML ログインは、学校の ID の経路へ bind を付けて送る（SOCAIAGENT-858）', async () => {
+    const response = await START(new NextRequest('http://localhost:3000/api/auth/oauth/start?provider=saml&school=7&tenant=acme'))
+    expect(response.status).toBe(307)
+    const verifier = cookieValue(response.headers.get('set-cookie') ?? '', 'oauth_verifier') ?? ''
+    const location = new URL(response.headers.get('location') ?? '')
+    expect(location.pathname).toBe('/api/auth/saml/7/login')
+    expect(location.searchParams.get('tenant')).toBe('acme')
+    expect(location.searchParams.get('bind')).toBe(createHash('sha256').update(verifier).digest('base64url'))
+    expect(location.searchParams.has('test')).toBe(false)
+  })
+
+  it('テストログインは test=1 を Backend へ渡す', async () => {
+    const response = await START(new NextRequest('http://localhost:3000/api/auth/oauth/start?provider=saml&school=7&test=1'))
+    expect(new URL(response.headers.get('location') ?? '').searchParams.get('test')).toBe('1')
+  })
+
+  it.each(['', 'abc', '0', '7/../../admin', '-1'])('学校の ID が数字でなければ 400（%s）', async (school) => {
+    const response = await START(
+      new NextRequest(`http://localhost:3000/api/auth/oauth/start?provider=saml&school=${encodeURIComponent(school)}`)
+    )
+    expect(response.status).toBe(400)
+    expect(response.headers.get('set-cookie')).toBeNull()
+  })
+
   it('知らないプロバイダは 400', async () => {
     const response = await START(new NextRequest('http://localhost:3000/api/auth/oauth/start?provider=evil'))
     expect(response.status).toBe(400)

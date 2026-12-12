@@ -22,6 +22,7 @@ import { GUEST_LIMITATIONS } from '@/lib/guest-limits'
 import { StudentThemeToggle } from '@/components/layout/StudentThemeToggle'
 import { oauthStartUrl } from '@/lib/tenant'
 import { TabPanel, tabA11yProps } from '@/components/common/TabPanel'
+import { SchoolLoginByEmail, SchoolLoginError, SchoolLoginPrimary } from '@/components/auth/SchoolLoginSection'
 
 const AUTH_TABS_ID = 'auth'
 
@@ -45,9 +46,14 @@ interface LoginPageProps {
   onAuthSuccess: (authResponse: AuthResponse) => void
   /** 0: ログイン, 1: 新規登録 */
   initialTab?: number
+  /** 学校の URL（?school=）から来たときの学校。学校のアカウントでのログインを一番上に出す（SOCAIAGENT-858） */
+  schoolId?: number
+  /** 学校のアカウントでのログインの失敗の理由（?error=）と問い合わせ番号（?ref=） */
+  loginErrorCode?: string | null
+  loginErrorRef?: string | null
 }
 
-export function LoginPage({ onAuthSuccess, initialTab = 0 }: LoginPageProps) {
+export function LoginPage({ onAuthSuccess, initialTab = 0, schoolId, loginErrorCode = null, loginErrorRef = null }: LoginPageProps) {
   const [tabValue, setTabValue] = useState(initialTab)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -160,6 +166,9 @@ export function LoginPage({ onAuthSuccess, initialTab = 0 }: LoginPageProps) {
             4万社から最適な企業を選定
           </Typography>
 
+          <SchoolLoginError code={loginErrorCode} refId={loginErrorRef} />
+          {schoolId && <SchoolLoginPrimary schoolId={schoolId} />}
+
           {error && (
             <Alert
               severity="error"
@@ -270,6 +279,7 @@ export function LoginPage({ onAuthSuccess, initialTab = 0 }: LoginPageProps) {
           <Divider sx={{ my: 3 }}>または</Divider>
 
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+            {!schoolId && <SchoolLoginByEmail />}
             <Button
               fullWidth
               variant="outlined"
