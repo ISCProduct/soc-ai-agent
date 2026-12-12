@@ -11,8 +11,8 @@ package jobpref
 import (
 	"os"
 	"slices"
-	"time"
 	"strings"
+	"time"
 )
 
 // Enabled は、希望の段で並べるか。MATCHING_PREFERENCE_TIER=off で従来の並び（志向の近さ＋職種の加点）に戻る。
