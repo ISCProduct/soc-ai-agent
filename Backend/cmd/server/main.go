@@ -346,6 +346,7 @@ func main() {
 	// 国税庁 法人番号システムで法人番号を特定できるようにする(未設定なら無効)。
 	houjinBangouClient := houjinbangou.NewClientFromEnv()
 	gbizInfoService.SetCorporateNumberFinder(houjinBangouClient)
+	infoFetcher.SetHoujinAddressFinder(houjinBangouClient) // gBiz に所在地が無い企業を法人番号APIで補う(#825)
 	relationsFetcher := company.NewCompanyRelationsFetcher(companyRepo, companyRelationRepo, aiClient, gbizInfoService)
 	relationsFetcher.SetSearchBudget(companySearchBudget)
 	relationsFetcher.SetSearchFlight(companySearchFlight)
