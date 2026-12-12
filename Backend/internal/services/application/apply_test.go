@@ -281,3 +281,7 @@ func TestApply_InsertFailureIsNotDuplicate(t *testing.T) {
 		t.Fatalf("got %v, 重複以外のエラーとして返すこと", err)
 	}
 }
+
+func (s *stubApplyMatchRepo) FindTopMatchesByScore(_ context.Context, userID uint, sessionID string, limit int) ([]*models.UserCompanyMatch, error) {
+	return s.FindTopMatchesByUserAndSession(userID, sessionID, limit)
+}

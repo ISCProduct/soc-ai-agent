@@ -18,13 +18,14 @@ import (
 // 式を ORDER BY に書くと索引の順で読めず、filesort に戻る。
 const OrderSQL = "preference_tier DESC, match_score DESC, match_tie_key ASC, company_id ASC, id ASC"
 
-// legacyOrderSQL は希望の段を入れる前の並び。MATCHING_PREFERENCE_TIER=off のときに使う。
-const legacyOrderSQL = "match_score DESC, match_tie_key ASC, company_id ASC, id ASC"
+// LegacyOrderSQL は希望の段を入れない並び（志向の近さだけ）。MATCHING_PREFERENCE_TIER=off のときと、
+// 推薦一覧以外で上位N社を読むとき（品質チェック・分析・メール）に使う。
+const LegacyOrderSQL = "match_score DESC, match_tie_key ASC, company_id ASC, id ASC"
 
 // Order は、いま使う並び。MATCHING_PREFERENCE_TIER=off なら、保存済みの段を無視して従来の並びにする（切り戻し）。
 func Order() string {
 	if !jobpref.Enabled() {
-		return legacyOrderSQL
+		return LegacyOrderSQL
 	}
 	return OrderSQL
 }

@@ -492,7 +492,12 @@ func CalculateCategoryMatch(userScore, companyWeight float64) float64 {
 	return math.Max(0.0, math.Min(100.0, 100.0-diff))
 }
 
-// GetTopMatches マッチング度の高い企業を取得
+// GetTopMatchesByScore は希望の段を入れない志向の近さの順の上位（メールのレポート用。SOCAIAGENT-850）。
+func (s *MatchingService) GetTopMatchesByScore(ctx context.Context, userID uint, sessionID string, limit int) ([]*models.UserCompanyMatch, error) {
+	return s.matchRepo.FindTopMatchesByScore(ctx, userID, sessionID, limit)
+}
+
+// GetTopMatches は推薦一覧の並び（希望の段 → 志向の近さ）の上位
 func (s *MatchingService) GetTopMatches(ctx context.Context, userID uint, sessionID string, limit int) ([]*models.UserCompanyMatch, error) {
 	return s.matchRepo.FindTopMatchesByUserAndSession(userID, sessionID, limit)
 }

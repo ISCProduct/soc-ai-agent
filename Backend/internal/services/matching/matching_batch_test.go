@@ -261,3 +261,7 @@ func TestLoadAllPublishedCompanies_FetchErrorDropsPartial(t *testing.T) {
 		t.Fatalf("partial result leaked: %d companies", len(got))
 	}
 }
+
+func (s *matchingMatchRepo) FindTopMatchesByScore(_ context.Context, userID uint, sessionID string, limit int) ([]*models.UserCompanyMatch, error) {
+	return s.FindTopMatchesByUserAndSession(userID, sessionID, limit)
+}

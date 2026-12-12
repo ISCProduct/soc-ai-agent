@@ -89,6 +89,14 @@ func (m *MatchingServiceMock) GetTopMatches(ctx context.Context, userID uint, se
 	return nil, args.Error(1)
 }
 
+func (m *MatchingServiceMock) GetTopMatchesByScore(ctx context.Context, userID uint, sessionID string, limit int) ([]*models.UserCompanyMatch, error) {
+	args := m.Called(ctx, userID, sessionID, limit)
+	if v := args.Get(0); v != nil {
+		return v.([]*models.UserCompanyMatch), args.Error(1)
+	}
+	return nil, args.Error(1)
+}
+
 func (m *MatchingServiceMock) ToggleFavorite(matchID uint, userID uint) error {
 	args := m.Called(matchID, userID)
 	return args.Error(0)

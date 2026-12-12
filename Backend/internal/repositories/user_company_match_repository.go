@@ -121,19 +121,33 @@ func PublishedCompanySQL(companyIDColumn string) string {
 		" AND c.deleted_at IS NULL)"
 }
 
-// FindTopMatchesByUserAndSession マッチング度の高い順に企業を取得
+// FindTopMatchesByUserAndSession は推薦一覧の並び（希望の段 → 志向の近さ。matchrank.Order）で企業を取得する。
 func (r *UserCompanyMatchRepository) FindTopMatchesByUserAndSession(
 	userID uint, sessionID string, limit int,
 ) ([]*models.UserCompanyMatch, error) {
+	return r.findTopMatches(context.Background(), userID, sessionID, limit, matchrank.Order())
+}
+
+// FindTopMatchesByScore は希望の段を入れない志向の近さの順で企業を取得する（SOCAIAGENT-850）。
+// 推薦一覧以外で上位N社を読むところ（品質チェック・分析・メールのレポート）はこちらを使う。
+func (r *UserCompanyMatchRepository) FindTopMatchesByScore(
+	ctx context.Context, userID uint, sessionID string, limit int,
+) ([]*models.UserCompanyMatch, error) {
+	return r.findTopMatches(ctx, userID, sessionID, limit, matchrank.LegacyOrderSQL)
+}
+
+func (r *UserCompanyMatchRepository) findTopMatches(
+	ctx context.Context, userID uint, sessionID string, limit int, order string,
+) ([]*models.UserCompanyMatch, error) {
 	var ms []*models.UserCompanyMatch
-	q := r.db.Where("user_id = ? AND session_id = ?", userID, sessionID).
+	q := r.db.WithContext(ctx).Where("user_id = ? AND session_id = ?", userID, sessionID).
 		Where(CompanyHasWeightProfileSQL("user_company_matches.company_id"))
 	if gate := registryGateExistsSQL("user_company_matches.company_id"); gate != "" {
 		// 登記照合のゲート（SOCAIAGENT-617）。ゲートを有効にする前に作られたマッチも出さない
 		q = q.Where(gate)
 	}
 	err := q.Where(PublishedCompanySQL("user_company_matches.company_id")).
-		Order(matchrank.Order()).
+		Order(order).
 		Limit(limit).
 		Preload("Company").
 		Preload("JobPosition").

@@ -41,6 +41,8 @@ type UserCompanyMatchRepository interface {
 	// CreateOrUpdateBatch は同一 user/session のマッチ結果を一括 upsert する（既存のお気に入り等フラグは保持）。
 	CreateOrUpdateBatch(matches []*models.UserCompanyMatch) (int, error)
 	FindTopMatchesByUserAndSession(userID uint, sessionID string, limit int) ([]*models.UserCompanyMatch, error)
+	// FindTopMatchesByScore は希望の段を入れない志向の近さの順（推薦一覧以外で上位N社を読むとき。SOCAIAGENT-850）。
+	FindTopMatchesByScore(ctx context.Context, userID uint, sessionID string, limit int) ([]*models.UserCompanyMatch, error)
 	// FindFavoritedByUser はユーザーがお気に入りにしたマッチを、更新が新しい順で返す。
 	// 同じ企業の行が診断ごとに複数ある。呼び出し側で1社にまとめる。
 	FindFavoritedByUser(ctx context.Context, userID uint) ([]*models.UserCompanyMatch, error)

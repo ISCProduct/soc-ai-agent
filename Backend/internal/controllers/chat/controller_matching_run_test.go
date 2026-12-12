@@ -45,6 +45,9 @@ func (s *stubMatchingService) CalculateMatching(ctx context.Context, userID uint
 	return nil
 }
 
+func (s *stubMatchingService) GetTopMatchesByScore(context.Context, uint, string, int) ([]*models.UserCompanyMatch, error) {
+	return nil, nil
+}
 func (s *stubMatchingService) GetTopMatches(context.Context, uint, string, int) ([]*models.UserCompanyMatch, error) {
 	return nil, nil
 }

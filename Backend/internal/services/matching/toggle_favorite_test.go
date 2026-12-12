@@ -154,3 +154,7 @@ func TestListFavoriteCompanies_OffsetReturnsLaterCompanies(t *testing.T) {
 		t.Fatalf("末尾を超えたページは空。total=%d len=%d", pastTotal, len(past))
 	}
 }
+
+func (s *stubToggleFavoriteMatchRepo) FindTopMatchesByScore(_ context.Context, userID uint, sessionID string, limit int) ([]*models.UserCompanyMatch, error) {
+	return s.FindTopMatchesByUserAndSession(userID, sessionID, limit)
+}

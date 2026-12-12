@@ -452,3 +452,26 @@ func TestGetMatchStatistics_ReturnsQueryError(t *testing.T) {
 		t.Fatal("DBエラーを握りつぶしている")
 	}
 }
+
+// 推薦一覧以外（品質チェック・分析・メール）は、希望の段を入れない志向の近さの順で読む（SOCAIAGENT-850）。
+// 推薦一覧（FindTopMatchesByUserAndSession）だけが段の順。
+func TestFindTopMatchesByScore_IgnoresPreferenceTier(t *testing.T) {
+	repo, mock, captured := newMatchRepoMock(t)
+	mock.ExpectQuery("SELECT \\* FROM `user_company_matches`").WillReturnRows(sqlmock.NewRows([]string{"id"}))
+	mock.ExpectQuery("SELECT \\* FROM `user_company_matches`").WillReturnRows(sqlmock.NewRows([]string{"id"}))
+	if _, err := repo.FindTopMatchesByScore(context.Background(), 1, "s1", 5); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.FindTopMatchesByUserAndSession(1, "s1", 5); err != nil {
+		t.Fatal(err)
+	}
+	if len(*captured) < 2 {
+		t.Fatalf("SQLが記録されていない: %v", *captured)
+	}
+	if byScore := (*captured)[0]; strings.Contains(byScore, "preference_tier") || !strings.Contains(byScore, "ORDER BY match_score DESC") || !strings.Contains(byScore, "data_status = 'published'") {
+		t.Errorf("段なしの並びでない:\n%s", byScore)
+	}
+	if !strings.Contains((*captured)[1], "ORDER BY preference_tier DESC") {
+		t.Errorf("推薦一覧は段の順:\n%s", (*captured)[1])
+	}
+}

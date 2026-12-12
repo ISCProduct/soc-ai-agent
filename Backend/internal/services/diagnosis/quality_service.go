@@ -139,7 +139,7 @@ func (s *QualityService) RunDiagnosisQuality(ctx context.Context, userID uint, s
 		log.Printf("[diagnosis.quality] history load failed user=%d session=%s err=%v", userID, sessionID, err)
 		messages = nil
 	}
-	matches, err := s.matchRepo.FindTopMatchesByUserAndSession(userID, sessionID, 5)
+	matches, err := s.matchRepo.FindTopMatchesByScore(ctx, userID, sessionID, 5)
 	if err != nil {
 		log.Printf("[diagnosis.quality] matches load failed user=%d session=%s err=%v", userID, sessionID, err)
 		matches = nil

@@ -648,8 +648,8 @@ func (c *ChatController) SendReport(ctx echo.Context) error {
 		return httpapi.InternalError(err)
 	}
 
-	// おすすめ企業取得（最大5件）
-	matches, _ := c.matchingService.GetTopMatches(ctx.Request().Context(), userID, req.SessionID, 5)
+	// おすすめ企業取得（最大5件）。メールは希望の段の見出しを出さないので、志向の近さの順（SOCAIAGENT-850）
+	matches, _ := c.matchingService.GetTopMatchesByScore(ctx.Request().Context(), userID, req.SessionID, 5)
 	userScores, _ := c.chatService.GetUserScores(userID, req.SessionID)
 	userScores = c.matchingService.ReasonScores(userID, userScores)
 
