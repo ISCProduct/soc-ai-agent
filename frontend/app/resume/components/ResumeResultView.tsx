@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react'
 import dynamic from 'next/dynamic'
 import { Box, Button, ButtonBase, Collapse, Stack, Typography, useMediaQuery, useTheme } from '@mui/material'
+import { Alert } from '@/components/common/Alert'
 import DownloadIcon from '@mui/icons-material/Download'
 import ScoreUpdateBanner, { type WeightScore } from '@/components/feedback/ScoreUpdateBanner'
 import { UI } from '@/lib/design/tokens'
@@ -145,7 +146,7 @@ export function ResumeResultView({ review, scoresBefore, scoresAfter, annotateEr
         review={review.review}
         counts={counts}
         annotatedAvailable={annotated}
-        annotateError={annotateError}
+        annotateError={compact && annotated ? '' : annotateError}
         onDownload={onDownload}
         showDownload={!compact}
       />
@@ -255,6 +256,11 @@ export function ResumeResultView({ review, scoresBefore, scoresAfter, annotateEr
             borderTop: `1px solid ${UI.rule}`,
           }}
         >
+          {annotateError && (
+            <Alert role="alert" severity="warning" sx={{ mb: 1 }}>
+              {annotateError}
+            </Alert>
+          )}
           <Button
             fullWidth
             variant="outlined"
