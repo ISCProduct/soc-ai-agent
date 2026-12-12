@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { extractUserAuthHeaders } from '@/lib/api-proxy'
+import { extractUserAuthHeaders, backendErrorMessage } from '@/lib/api-proxy'
 
 const BACKEND_URL = process.env.BACKEND_URL || 'http://app:8080'
 
@@ -19,13 +19,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     })
     const text = await response.text()
     if (!response.ok) {
-      // POST /api/applications と同じく、Backend の {"error":"..."} を二重に包まない（SOCAIAGENT-765）
-      let message = text || 'Failed to update status'
-      try {
-        const parsed: { error?: unknown } = JSON.parse(text)
-        if (typeof parsed.error === 'string' && parsed.error !== '') message = parsed.error
-      } catch { /* JSON でなければそのまま使う */ }
-      return NextResponse.json({ error: message }, { status: response.status })
+      return NextResponse.json({ error: backendErrorMessage(text, 'ステータスの更新に失敗しました') }, { status: response.status })
     }
     return NextResponse.json(JSON.parse(text))
   } catch (error) {

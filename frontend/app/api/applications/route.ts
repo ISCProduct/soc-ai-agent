@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { extractUserAuthHeaders } from '@/lib/api-proxy'
+import { extractUserAuthHeaders, backendErrorMessage } from '@/lib/api-proxy'
 
 const BACKEND_URL = process.env.BACKEND_URL || 'http://app:8080'
 
@@ -18,13 +18,7 @@ export async function POST(request: NextRequest) {
     })
     const text = await response.text()
     if (!response.ok) {
-      // Backend のエラーは {"error": "..."} 形式。そのまま包むと文字列が二重の JSON になり、画面に生の JSON が出る
-      let message = text || 'Failed to apply'
-      try {
-        const parsed: { error?: unknown } = JSON.parse(text)
-        if (typeof parsed.error === 'string' && parsed.error !== '') message = parsed.error
-      } catch { /* JSON でなければそのまま使う */ }
-      return NextResponse.json({ error: message }, { status: response.status })
+      return NextResponse.json({ error: backendErrorMessage(text, 'Failed to apply') }, { status: response.status })
     }
     return NextResponse.json(JSON.parse(text), { status: 201 })
   } catch (error) {
@@ -49,7 +43,7 @@ export async function GET(request: NextRequest) {
     })
     const text = await response.text()
     if (!response.ok) {
-      return NextResponse.json({ error: text }, { status: response.status })
+      return NextResponse.json({ error: backendErrorMessage(text, '応募データの取得に失敗しました') }, { status: response.status })
     }
     return NextResponse.json(JSON.parse(text))
   } catch (error) {
