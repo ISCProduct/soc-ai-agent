@@ -194,6 +194,10 @@ func buildCompanyContext(company *models.Company) string {
 	if company == nil {
 		return "事業内容や開発環境に合った適性が活かせる企業です。"
 	}
+	// 法人番号が未解決の企業は AI 補完の説明を推薦理由に使わない（SOCAIAGENT-827）
+	if !models.IsCorporateNumberResolved(company.CorporateNumber) {
+		return "事業内容や開発環境に合った適性が活かせる企業です。"
+	}
 	// DB に載っている事実のみ（Search / 都度 LLM 調査はしない）#588
 	parts := []string{}
 	if strings.TrimSpace(company.MainBusiness) != "" {

@@ -41,12 +41,18 @@ func EchoUserAuth(userSecret string, access auth.UserAccessGuard, orgs ...Organi
 			if token == "" {
 				return echo.NewHTTPError(http.StatusUnauthorized, "Unauthorized")
 			}
-			userID, _, err := middleware.ParseJWT(token, userSecret)
+			userID, _, issuedAt, err := middleware.ParseJWTWithIssuedAt(token, userSecret)
 			if err != nil {
 				return echo.NewHTTPError(http.StatusUnauthorized, "Unauthorized")
 			}
 			if access != nil {
 				if err := access.EnsureActiveUser(userID); err != nil {
+					if errors.Is(err, auth.ErrAccountWithdrawn) {
+						return echo.NewHTTPError(http.StatusForbidden, "account has been withdrawn")
+					}
+					return echo.NewHTTPError(http.StatusUnauthorized, "Unauthorized")
+				}
+				if err := access.EnsureUserJWTNotRevoked(userID, issuedAt); err != nil {
 					if errors.Is(err, auth.ErrAccountWithdrawn) {
 						return echo.NewHTTPError(http.StatusForbidden, "account has been withdrawn")
 					}
@@ -111,7 +117,7 @@ func EchoOptionalUserAuth(userSecret string, access auth.UserAccessGuard, orgs .
 			if userSecret == "" || token == "" {
 				return next(c)
 			}
-			userID, _, err := middleware.ParseJWT(token, userSecret)
+			userID, _, issuedAt, err := middleware.ParseJWTWithIssuedAt(token, userSecret)
 			// userID == 0 も弾く。ParseJWT は失敗時に 0 を返す約束だが、
 			// その内部規約に依存せずここで閉じる（依存すると、約束が変わったときに
 			// 誰のものか分からない実行者が載る）。
@@ -120,6 +126,9 @@ func EchoOptionalUserAuth(userSecret string, access auth.UserAccessGuard, orgs .
 			}
 			if access != nil {
 				if err := access.EnsureActiveUser(userID); err != nil {
+					return next(c)
+				}
+				if err := access.EnsureUserJWTNotRevoked(userID, issuedAt); err != nil {
 					return next(c)
 				}
 			}

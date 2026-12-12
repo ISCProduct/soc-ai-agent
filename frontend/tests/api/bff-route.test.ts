@@ -32,6 +32,12 @@ describe('/api/bff/[...path]', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
+  it.each([['..'], ['%2e%2e'], ['a%2Fb'], ['']])('不正なパス要素 %p は Backend へ行かず 404', async (bad) => {
+    const response = await GET(new NextRequest('http://localhost:3000/api/bff/interviews'), ctx(`interviews/${bad}`))
+    expect(response.status).toBe(404)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
   it('middleware が付けた X-User-Token とクエリを Backend に引き継ぐ', async () => {
     const request = new NextRequest('http://localhost:3000/api/bff/interviews/trend?limit=5', {
       headers: { 'X-User-ID': '7', 'X-User-Token': 'cookie-jwt', 'X-Request-ID': 'req-1' },

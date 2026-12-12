@@ -44,6 +44,19 @@
 
 Issue作成直後は空。`github-issue-to-backlog.yml` が Backlog 課題を作り、GitHub Issue のタイトルを `[SOCAIAGENT-N] ...` へ書き換えてから確定する。タイトルにプレフィックスが付いたのを確認して 3ページとも埋める。空欄のままだと Backlog と突き合わせられない。
 
+### `Issue番号` / `GitHub`
+
+GitHub Issue は Backlog から同期して作られるため、起票した直後は番号が無い。空欄のままにせず、`GitHub` 欄に未採番であることと理由を書く。
+
+| 状態 | `Issue番号` | `GitHub` | `Name` |
+| --- | --- | --- | --- |
+| 採番済み | Issue 番号 | Issue の URL | `#N ...` |
+| 同期待ち | 空 | `未採番（Backlog→GitHub 同期待ち）` | `[SOCAIAGENT-N] ...` |
+| Backlog に対応する Issue が無い | 空 | `未採番（GitHub Issue なし）` | そのまま |
+| Backlog キーなし／複数 | 空 | `未採番（Backlogキーなし）`／`未採番（Backlogキーが複数）` | そのまま |
+
+番号が振られたら、3ページとも採番済みの形に書き戻す。
+
 ### `ステータス` の遷移
 
 | 値 | いつ |
@@ -194,4 +207,4 @@ Issue作成直後は空。`github-issue-to-backlog.yml` が Backlog 課題を作
 2. **ユーザー承認後**、PRD → DesignDoc → **仕様書** の順で Notion に作成
 3. PRD ↔ DesignDoc を Relation で相互リンク。仕様書の参照に両方の URL を載せる
 4. GitHub Issue を作成（または既存 Issue を更新）し、`## PRD` / `## DesignDoc` / `## 仕様書` は **URL のみ**
-5. 3ページの `Issue番号` / `GitHub` / `Name` を書き戻す
+5. 3ページの `Issue番号` / `GitHub` / `Name` を書き戻す（未採番なら `GitHub` 欄に `未採番（理由）`。上の「`Issue番号` / `GitHub`」を参照）

@@ -48,6 +48,9 @@ func LoadConfig() (*Config, error) {
 	oauthStateSecret := os.Getenv("OAUTH_STATE_SECRET")
 
 	if env == "production" {
+		if err := ValidateProductionForbiddenSecrets(env, adminSecret, serviceSecret, userSecret, companyUserSecret, oauthStateSecret); err != nil {
+			log.Fatal(err)
+		}
 		// 本番環境: シークレット未設定・プレースホルダーのまま起動禁止
 		placeholders := map[string]string{
 			"ADMIN_SECRET":        "change-me-admin-secret",
