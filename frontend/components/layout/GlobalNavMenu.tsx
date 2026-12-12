@@ -6,14 +6,13 @@ import { usePathname } from 'next/navigation'
 import {
   Box,
   Drawer,
-  Fab,
   List,
   ListItem,
   ListItemButton,
   ListItemIcon,
   ListItemText,
+  Stack,
 } from '@mui/material'
-import MenuIcon from '@mui/icons-material/Menu'
 import BorderAllIcon from '@mui/icons-material/BorderAll'
 import HistoryIcon from '@mui/icons-material/History'
 import DescriptionIcon from '@mui/icons-material/Description'
@@ -40,6 +39,7 @@ import { getResultsPathOrChat } from '@/lib/results-navigation'
 import { useInterviewSessionActive } from '@/app/interview/sessionChrome'
 import { useTranslations } from '@/lib/i18n'
 import { useHasStoredUser } from './useHasStoredUser'
+import { StudentMenuButton } from './StudentMenuButton'
 
 type NavHref = (typeof SIDEBAR_NAV_ITEMS)[number]['href'] | (typeof GLOBAL_NAV_HOME_ITEMS)[number]['href']
 
@@ -68,10 +68,14 @@ const NAV_ICONS: Record<NavHref, React.ReactNode> = {
  * 到達するための共通メニュー。ホームは HomeSidebar が同等の導線を持つため表示しない。
  * チャット進捗などホーム固有の責務は持たせず、ナビ項目のみを共通化する。
  */
-export function GlobalNavMenu({ correlationSelection = false }: { correlationSelection?: boolean } = {}) {
+export function GlobalNavMenu({
+  placement = 'header',
+  correlationSelection = false,
+  notificationBell,
+}: { placement?: 'header' | 'inline'; correlationSelection?: boolean; notificationBell?: React.ReactNode } = {}) {
   const pathname = usePathname() || ''
   const [open, setOpen] = useState(false)
-  // AI面接のセッション画面表示中はFabが操作ボタンに重なるため隠す（StudentBottomNavと同じ理由、#1569）
+  // 面接本番では、画面を広く使えるよう学生ナビを隠す（#1569）。
   const interviewSessionActive = useInterviewSessionActive()
   const t = useTranslations('nav')
   // 未ログインの訪問者には出さない（下部ナビと同じ判定。#2222）。中の項目はどれも認証が要る画面
@@ -79,28 +83,30 @@ export function GlobalNavMenu({ correlationSelection = false }: { correlationSel
 
   if (pathname === '/correlation-diagram' && !correlationSelection) return null
   if (pathname === '/' || !shouldShowStudentBottomNav(pathname)) return null
+  if ((pathname === '/schedule') !== (placement === 'inline')) return null
   if (interviewSessionActive) return null
   if (!mounted || !hasStoredUser) return null
 
+  const trigger = <StudentMenuButton open={open} onClick={() => setOpen(true)} />
+
   return (
     <>
-      <Fab
-        size="medium"
-        color="primary"
-        aria-label={t('menu.open')}
-        onClick={() => setOpen(true)}
-        sx={{
-          position: 'fixed',
-          // 印刷（ポートフォリオの PDF など）に載せない
-          '@media print': { display: 'none' },
-          right: 16,
-          bottom: { xs: 'calc(72px + env(safe-area-inset-bottom))', md: 16 },
-          zIndex: (t) => t.zIndex.appBar,
-        }}
-      >
-        <MenuIcon />
-      </Fab>
-      <Drawer anchor="right" open={open} onClose={() => setOpen(false)}>
+      {placement === 'inline' ? trigger : (
+        <Stack
+          component="nav"
+          aria-label={t('menu.header')}
+          data-student-nav-header
+          direction="row"
+          spacing={1}
+          alignItems="center"
+          justifyContent="flex-end"
+          sx={{ height: 'var(--student-nav-header-height, 56px)', px: { xs: 2, sm: 3 }, bgcolor: 'background.paper' }}
+        >
+          {trigger}
+          {notificationBell}
+        </Stack>
+      )}
+      <Drawer anchor="left" open={open} onClose={() => setOpen(false)}>
         <Box sx={{ width: 280 }} role="presentation">
           <List component="nav" aria-label={t('menu.label')}>
             {[...GLOBAL_NAV_HOME_ITEMS, ...SIDEBAR_NAV_ITEMS].map((item) => {

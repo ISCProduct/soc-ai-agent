@@ -34,7 +34,7 @@ function isInitialState(messages: { id: string; role: string }[]): boolean {
 }
 
 /**
- * IT業界キャリアエージェントのチャット UI。
+ * キャリア相談のチャット UI。
  * 状態・副作用は useMuiChat、表示は各コンポーネントに委譲する。
  */
 export function MuiChat({ initialView }: MuiChatProps = {}) {
@@ -42,7 +42,7 @@ export function MuiChat({ initialView }: MuiChatProps = {}) {
 
   if (!chat.mounted) {
     return (
-      <PageLoading fullScreen={false} showBrand={false} message="チャットを準備しています..." />
+      <PageLoading fullScreen={false} message="チャットを準備しています..." />
     )
   }
 

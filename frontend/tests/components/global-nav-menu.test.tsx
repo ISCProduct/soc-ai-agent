@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { GlobalNavMenu } from '@/components/layout/GlobalNavMenu'
 
 let mockPathname = '/interview'
@@ -43,7 +43,7 @@ describe('GlobalNavMenu', () => {
     window.localStorage.setItem('user', JSON.stringify(STORED_USER)) // saveAuth
     mockPathname = '/results' // router.push
     rerender(<GlobalNavMenu />)
-    expect(screen.getByRole('button', { name: 'メニューを開く' })).toBeInTheDocument()
+    expect(within(screen.getByRole('navigation', { name: 'ページ上部の操作' })).getByRole('button', { name: 'メニューを開く' })).toBeInTheDocument()
   })
 
   it('ログアウトして別の画面へ移ると、同じマウントのままメニューボタンが消える', () => {
@@ -75,6 +75,13 @@ describe('GlobalNavMenu', () => {
     mockPathname = '/correlation-diagram'
     const { container } = render(<GlobalNavMenu />)
     expect(container).toBeEmptyDOMElement()
+  })
+
+  it('選考スケジュールでは画面のヘッダーに入れるメニューだけを表示する', () => {
+    mockPathname = '/schedule'
+    render(<><GlobalNavMenu /><GlobalNavMenu placement="inline" /></>)
+    expect(screen.queryByRole('navigation', { name: 'ページ上部の操作' })).not.toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'メニューを開く' })).toHaveLength(1)
   })
 
   it('従来の企業選択画面では共通メニューを表示する', () => {

@@ -18,6 +18,7 @@ async function mockHome(page: Page, opts: HomeMock = {}) {
     route.fulfill(json({ has_document: true, latest_score: 90, needs_attention: false })),
   )
   await page.route('**/api/notifications*', (route) => route.fulfill(json({ notifications: [], unread_count: 0 })))
+  await page.route('**/api/notifications/unread-count', (route) => route.fulfill(json({ unread_count: 0 })))
 }
 
 const OPTION = '就活の進め方がわからない'
@@ -160,6 +161,42 @@ test.describe('ホーム（相談中心・広い画面）', () => {
 })
 
 test.describe('ホーム（相談中心・狭い画面）', () => {
+  test('スマホではヘッダーの通知ベルを操作できる', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await setupAuth(page, TEST_USER)
+    await mockHome(page)
+    await page.goto('/')
+
+    const bell = page.getByRole('button', { name: '通知', exact: true })
+    await expect(bell).toHaveCount(1)
+    await expect(page.locator('header').getByRole('button', { name: '通知', exact: true })).toBeVisible()
+    await expect(heading(page)).toBeVisible()
+    await expect(page.getByText('IT業界キャリアエージェント', { exact: true })).toHaveCount(0)
+    await expect(bell).toHaveCSS('border-radius', '12px')
+    await expect(bell).toHaveCSS('width', '44px')
+
+    await bell.click()
+    const notifications = page.getByRole('dialog', { name: '通知一覧' })
+    await expect(notifications.getByText(/新しい通知はありません/)).toBeVisible()
+    await notifications.getByRole('button', { name: '通知を閉じる' }).click()
+    await expect(bell).toBeFocused()
+
+    await bell.click()
+    await expect(notifications).toBeVisible()
+    await page.setViewportSize({ width: 1024, height: 844 })
+    await expect(notifications).toBeHidden()
+    await expect(bell).toHaveCount(1)
+    await expect(bell).toHaveCSS('position', 'fixed')
+    await expect(bell).toHaveCSS('border-radius', '12px')
+    await expect(bell).toHaveCSS('border-top-width', '1px')
+    await expect(bell).toHaveCSS('width', '44px')
+    await bell.click()
+    await expect(notifications).toBeVisible()
+    await notifications.getByRole('button', { name: '通知を閉じる' }).click()
+    await page.setViewportSize({ width: 390, height: 844 })
+    await expect(page.locator('header').getByRole('button', { name: '通知', exact: true })).toBeVisible()
+  })
+
   test('右パネルは出さず、従来どおり上に「次にやること」を積む。メインの相談は同じ', async ({ page }) => {
     await page.setViewportSize({ width: 1100, height: 800 })
     await setupAuth(page, TEST_USER)

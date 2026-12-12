@@ -154,7 +154,7 @@ export function LoginPage({ onAuthSuccess, initialTab = 0 }: LoginPageProps) {
       <Card sx={{ maxWidth: 520, width: '100%' }}>
         <CardContent sx={{ p: { xs: 3, sm: 5 } }}>
           <Typography variant="h4" component="h1" align="center" gutterBottom fontWeight="bold">
-            IT業界キャリアエージェント
+            ログイン・新規登録
           </Typography>
           <Typography variant="body2" align="center" color="text.secondary" sx={{ mb: 3 }}>
             4万社から最適な企業を選定

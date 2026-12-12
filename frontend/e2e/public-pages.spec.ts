@@ -20,6 +20,7 @@ const PAGES_WITH_H1 = [
   '/reset-password',
   '/register/confirm',
   '/company-portal/sign-in',
+  '/company-portal/register',
   '/company-portal/forgot-password',
   '/company-portal/reset-password',
 ]
@@ -61,6 +62,7 @@ test.describe('主要な公開ページには h1 が1つある', () => {
       const h1 = page.getByRole('heading', { level: 1 })
       await expect(h1.first()).toBeVisible({ timeout: 10000 })
       await expect(h1).toHaveCount(1)
+      await expect(page.getByText('IT業界キャリアエージェント', { exact: true })).toHaveCount(0)
     })
   }
 })

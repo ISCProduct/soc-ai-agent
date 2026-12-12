@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { NotificationBell } from '@/components/layout/NotificationBell'
 import { safeNotificationLink } from '@/lib/notifications'
 
@@ -55,15 +55,18 @@ test('通知の遷移先はアプリ内のパスだけ', () => {
 })
 
 test('未読の件数をバッジに出し、開くと一覧を出す', async () => {
-  render(<NotificationBell />)
+  render(<NotificationBell placement="inline" />)
   const bell = await screen.findByRole('button', { name: '通知（未読 2 件）' })
   fireEvent.click(bell)
-  expect(await screen.findByText('内定の連絡がありました')).toBeInTheDocument()
-  expect(screen.getByText('企業からスカウトが届きました')).toBeInTheDocument()
+  const notifications = await screen.findByRole('dialog', { name: '通知一覧' })
+  expect(await within(notifications).findByText('内定の連絡がありました')).toBeInTheDocument()
+  expect(within(notifications).getByText('企業からスカウトが届きました')).toBeInTheDocument()
+  fireEvent.click(within(notifications).getByRole('button', { name: '通知を閉じる' }))
+  await waitFor(() => expect(notifications).not.toBeInTheDocument())
 })
 
 test('通知を開くと既読にして、アプリ内のリンク先へ移る', async () => {
-  render(<NotificationBell />)
+  render(<NotificationBell placement="inline" />)
   fireEvent.click(await screen.findByRole('button', { name: '通知（未読 2 件）' }))
   fireEvent.click(await screen.findByText('内定の連絡がありました'))
   await waitFor(() => expect(calls.some((c) => c.url === '/api/notifications/2/read' && c.method === 'POST')).toBe(true))
@@ -77,7 +80,7 @@ test('通知を開くと既読にして、アプリ内のリンク先へ移る',
 })
 
 test('すべて既読にすると未読のバッジが消える', async () => {
-  render(<NotificationBell />)
+  render(<NotificationBell placement="inline" />)
   fireEvent.click(await screen.findByRole('button', { name: '通知（未読 2 件）' }))
   await screen.findByText('内定の連絡がありました')
   fireEvent.click(screen.getByRole('button', { name: 'すべて既読にする' }))
@@ -88,7 +91,7 @@ test('すべて既読にすると未読のバッジが消える', async () => {
 
 test('管理者には出さない', () => {
   storedUser = { is_admin: true }
-  render(<NotificationBell />)
+  render(<NotificationBell placement="inline" />)
   expect(screen.queryByRole('button', { name: /通知/ })).not.toBeInTheDocument()
 })
 
@@ -104,7 +107,7 @@ test('20件を超える通知は「さらに読み込む」で古い分を続け
     return { ok: true, status: 200, json: async () => ({ unread_count: 25, notifications: page(40) }) }
   }) as unknown as typeof fetch
 
-  render(<NotificationBell />)
+  render(<NotificationBell placement="inline" />)
   fireEvent.click(await screen.findByRole('button', { name: '通知（未読 25 件）' }))
   await screen.findByText('予定21')
   fireEvent.click(screen.getByRole('button', { name: 'さらに読み込む' }))

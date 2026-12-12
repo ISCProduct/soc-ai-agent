@@ -61,6 +61,7 @@ describe('ルートごとの loading.tsx (#2084)', () => {
     render(<Loading />)
     expect(screen.getByText(message)).toBeInTheDocument()
     expect(screen.getByRole('progressbar')).toBeInTheDocument()
+    expect(screen.queryByText(BRAND)).not.toBeInTheDocument()
   })
 
   it.each(SKELETON_ROUTES)('学生画面の /%s は、スピナーではなく、画面と同じ見出しと Skeleton を出し、読み上げで「%s」を伝える', async (route, message, title) => {

@@ -50,9 +50,9 @@ export default function RootLayout({
         <MuiProvider>
           {/* キーボード利用者が最初の Tab で本文へ移れるようにする（#2215） */}
           <SkipToContentLink />
+          <GlobalNavMenu notificationBell={<NotificationBell placement="inline" />} />
           {children}
           <NotificationBell />
-          <GlobalNavMenu />
           <StudentBottomNav />
         </MuiProvider>
         <Analytics />

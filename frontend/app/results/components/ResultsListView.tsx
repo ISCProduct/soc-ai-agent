@@ -148,7 +148,7 @@ export default function ResultsListView({
 
   // SP はヘッダーと「次にやること」が長くなると画面を超えるので、画面全体をスクロールさせる。PC は一覧だけをスクロールする
   return (
-    <Box sx={{ height: '100vh', display: 'flex', flexDirection: 'column', overflowY: { xs: 'auto', md: 'hidden' }, backgroundColor: UI.paper }}>
+    <Box sx={{ height: 'calc(100dvh - var(--student-nav-header-height, 0px))', display: 'flex', flexDirection: 'column', overflowY: { xs: 'auto', md: 'hidden' }, backgroundColor: UI.paper }}>
       <ResultsHeader
         companyCount={
           favoritesOnly && (favoritesTotal > listedCompanies.length || favoritesOffset > 0)

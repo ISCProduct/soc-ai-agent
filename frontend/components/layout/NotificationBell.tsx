@@ -51,14 +51,21 @@ function formatTime(iso: string): string {
 
 /**
  * ヘッダのベルと未読バッジ（#2033）。締切・選考結果・スカウト・先生の案内を見落とさないようにする。
- * 学生の画面（下のナビと同じ範囲）で、ログイン中だけ右上に出す。AI 面接の本番中は操作の邪魔になるので隠す。
+ * 学生の画面（下のナビと同じ範囲）で、ログイン中だけ出す。AI 面接の本番中は操作の邪魔になるので隠す。
  */
 export function NotificationBell({ placement = 'global' }: { placement?: 'global' | 'inline' }) {
   const pathname = usePathname()
   const theme = useTheme()
   const mobile = useMediaQuery(theme.breakpoints.down('md'))
   const inline = placement === 'inline'
-  const mobileCorrelation = mobile && pathname === '/correlation-diagram'
+  const hasDesktopSidebar = pathname === '/' || pathname === '/correlation-diagram'
+  const usesInlineBell = mobile || !hasDesktopSidebar
+
+  if (inline !== usesInlineBell) return null
+  return <NotificationBellContent inline={inline} pathname={pathname} />
+}
+
+function NotificationBellContent({ inline, pathname }: { inline: boolean; pathname: string }) {
   const router = useRouter()
   const interviewSessionActive = useInterviewSessionActive()
   const [loggedIn, setLoggedIn] = useState(false)
@@ -71,7 +78,6 @@ export function NotificationBell({ placement = 'global' }: { placement?: 'global
   const [loadingMore, setLoadingMore] = useState(false)
 
   const visible = loggedIn && !interviewSessionActive && (pathname === '/' || shouldShowStudentBottomNav(pathname))
-    && (inline ? mobileCorrelation : !mobileCorrelation)
 
   useEffect(() => {
     const user = authService.getStoredUser()
@@ -194,8 +200,13 @@ export function NotificationBell({ placement = 'global' }: { placement?: 'global
             right: inline ? undefined : 8,
             zIndex: inline ? undefined : (theme) => theme.zIndex.appBar + 1,
             bgcolor: 'background.paper',
-            boxShadow: inline ? 0 : 1,
-            ...(inline ? { width: 44, height: 44, borderRadius: '12px', border: '1px solid', borderColor: 'divider', color: 'text.secondary', flexShrink: 0 } : {}),
+            width: 44,
+            height: 44,
+            flexShrink: 0,
+            borderRadius: '12px',
+            border: '1px solid',
+            borderColor: 'divider',
+            color: 'text.secondary',
             '&:hover': { bgcolor: 'background.paper' },
           }}
         >
@@ -210,12 +221,20 @@ export function NotificationBell({ placement = 'global' }: { placement?: 'global
         onClose={() => setAnchor(null)}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
         transformOrigin={{ vertical: 'top', horizontal: 'right' }}
-        slotProps={{ paper: { ...(inline ? { role: 'dialog', 'aria-label': '通知一覧' } : {}), sx: { width: { xs: 'calc(100vw - 32px)', sm: 360 }, maxHeight: inline ? 'calc(100dvh - 160px)' : 480, ...(inline ? { mt: 1, borderRadius: '12px' } : {}) } } }}
+        slotProps={{
+          paper: {
+            role: 'dialog',
+            'aria-label': '通知一覧',
+            sx: { width: { xs: 'calc(100vw - 32px)', sm: 360 }, maxHeight: 'min(480px, calc(100dvh - 160px))', mt: 1, borderRadius: '12px' },
+          },
+        }}
       >
         <Stack direction="row" sx={{ px: 2, py: 1.5, alignItems: 'center', justifyContent: 'space-between' }}>
           <Typography variant="subtitle1" component="h2" fontWeight={600}>通知</Typography>
-          <Button size="small" onClick={() => void readAll()} disabled={unread === 0} sx={inline ? { minHeight: 44, ml: 'auto' } : undefined}>すべて既読にする</Button>
-          {inline && <IconButton aria-label="通知を閉じる" onClick={() => setAnchor(null)} sx={{ width: 44, height: 44 }}><CloseIcon /></IconButton>}
+          <Button size="small" onClick={() => void readAll()} disabled={unread === 0} sx={{ minHeight: 44, ml: 'auto' }}>すべて既読にする</Button>
+          <IconButton aria-label="通知を閉じる" onClick={() => setAnchor(null)} sx={{ width: 44, height: 44, flexShrink: 0 }}>
+            <CloseIcon />
+          </IconButton>
         </Stack>
         {error && (
           <Alert
