@@ -11,6 +11,7 @@ from models import (
     CompanyHintsRequest,
     CompanyHintsResponse,
 )
+from services.chunking import split_and_embed
 from services.sanitize import _sanitize_company_name_for_query, _sanitize_job_title
 from vector_store import build_cache_key, upsert_by_doc_type
 
@@ -87,14 +88,14 @@ def upsert_company_context(request: CompanyContextRequest) -> CompanyContextResp
     import main as m
 
     safe_company = _sanitize_company_name_for_query(request.company_name)
-    docs = [request.content]
     # source は常に job_fetch。文書の種類はモデルが揃えた値（空白・未知は general）を使う。
     # jobs と persona は同じキーで後勝ちにならないよう残す（SOCAIAGENT-740）。
     raw_type = request.context_type or "general"
     source = "job_fetch"
 
     try:
-        embeddings = m.embed_texts(docs)
+        # トークン数で分割して chunk ごとに埋め込む（SOCAIAGENT-660）
+        chunked, embeddings = split_and_embed([request.content], m.embed_texts)
     except Exception as exc:
         logger.exception("company context embed failed company=%s error=%s", safe_company, exc)
         raise HTTPException(status_code=500, detail="embedding failed") from exc
@@ -106,14 +107,18 @@ def upsert_company_context(request: CompanyContextRequest) -> CompanyContextResp
         ("es_review", "general"),
         ("interview_hints", "一般職"),
     ]
+    # 空白だけの本文は書くものが無い。書いていないのに「更新した」と返さない
+    if not chunked.chunks:
+        targets = []
     keys_updated = 0
     for doc_type, role in targets:
         upsert_by_doc_type(
             company=safe_company,
             role=role,
             doc_type=doc_type,
-            docs=docs,
+            docs=chunked.chunks,
             embeddings=embeddings,
+            groups=chunked.groups,
             source=source,
             company_original=request.company_name,
             # jobs と persona が同じキーで後勝ちにならないよう種類ごとに別文書にする（SOCAIAGENT-740）
@@ -122,8 +127,8 @@ def upsert_company_context(request: CompanyContextRequest) -> CompanyContextResp
         keys_updated += 1
 
     logger.info(
-        "company context upserted company=%s type=%s source=%s keys=%d chars=%d",
-        safe_company, request.context_type, source, keys_updated, len(request.content),
+        "company context upserted company=%s type=%s source=%s keys=%d chars=%d chunks=%d",
+        safe_company, request.context_type, source, keys_updated, len(request.content), len(chunked.chunks),
     )
     return CompanyContextResponse(
         status="ok",

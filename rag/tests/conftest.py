@@ -41,6 +41,13 @@ sys.modules.setdefault("chromadb", _chromadb_mock)
 import main
 
 
+@pytest.fixture(autouse=True)
+def _clear_chunking_env(monkeypatch):
+    """分割と距離の閾値の設定は、開発者の環境変数に左右されないよう消す（SOCAIAGENT-660）。"""
+    for name in ("RAG_CHUNK_TOKENS", "RAG_CHUNK_OVERLAP_TOKENS", "RAG_MAX_DISTANCE"):
+        monkeypatch.delenv(name, raising=False)
+
+
 @pytest.fixture
 def client():
     """TestClient を返すフィクスチャ（内部認証トークン付き #615）"""

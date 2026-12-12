@@ -35,6 +35,11 @@ def _encoder_for(model: str) -> tiktoken.Encoding:
         return tiktoken.get_encoding("cl100k_base")
 
 
+def count_tokens(text: str, model: str) -> int:
+    """埋め込みモデルと同じ数え方のトークン数。特殊トークンの文字列も、ただの文字として数える。"""
+    return len(_encoder_for(model).encode(text, disallowed_special=()))
+
+
 def _truncate_text(text: str, model: str) -> str:
     """テキストが埋め込みモデルのトークン上限を超えている場合に切り詰める。"""
     import main as m
