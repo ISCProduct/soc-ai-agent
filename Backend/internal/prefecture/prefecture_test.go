@@ -21,4 +21,10 @@ func TestExtractHint(t *testing.T) {
 	if got := ExtractHint("興味はまだ決まっていない"); got != "" {
 		t.Fatalf("勤務地なしなのに %q", got)
 	}
+	if got := ExtractHint("東京都以外で働きたい"); got != "" {
+		t.Fatalf("否定の東京都を拾ってはいけない: %q", got)
+	}
+	if got := ExtractHint("大阪以外なら東京がいい"); got != "東京都" {
+		t.Fatalf("否定されていない東京を拾う: %q", got)
+	}
 }

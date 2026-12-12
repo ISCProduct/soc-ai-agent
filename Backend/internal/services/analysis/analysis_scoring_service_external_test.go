@@ -102,6 +102,12 @@ func (m *mockConversationContextRepo) SetDesiredLocation(context.Context, uint, 
 func (m *mockConversationContextRepo) GetDesiredLocation(context.Context, string) (string, error) {
 	return "", nil
 }
+func (m *mockConversationContextRepo) SetIndustryIDs(context.Context, uint, string, []uint) error {
+	return nil
+}
+func (m *mockConversationContextRepo) CapturePreferenceHints(context.Context, uint, string, string, uint) error {
+	return nil
+}
 func (m *mockConversationContextRepo) SetSessionSummary(userID uint, sessionID string, summary string) error {
 	m.saved = summary
 	return nil

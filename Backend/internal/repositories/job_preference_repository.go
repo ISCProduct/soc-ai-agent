@@ -1,6 +1,10 @@
 package repositories
 
-import "gorm.io/gorm"
+import (
+	"context"
+
+	"gorm.io/gorm"
+)
 
 // JobPreferenceRepository は、本人が選んだ職種と、その職種の募集がある企業を読む（SOCAIAGENT-670。読み取り専用）。
 type JobPreferenceRepository struct {
@@ -38,6 +42,34 @@ func (r *JobPreferenceRepository) CompanyIDsHiringCategory(companyIDs []uint, jo
 	}
 	for _, id := range ids {
 		out[id] = true
+	}
+	return out, nil
+}
+
+// WorkLocationsByCompany は公開中募集の勤務地を企業ごとに返す（SOCAIAGENT-850）。
+func (r *JobPreferenceRepository) WorkLocationsByCompany(ctx context.Context, companyIDs []uint) (map[uint][]string, error) {
+	out := map[uint][]string{}
+	if len(companyIDs) == 0 {
+		return out, nil
+	}
+	type row struct {
+		CompanyID    uint
+		WorkLocation string
+	}
+	var rows []row
+	err := r.db.WithContext(ctx).Raw(`SELECT company_id, work_location
+		FROM company_job_positions
+		WHERE company_id IN ?
+		  AND deleted_at IS NULL
+		  AND is_active = 1
+		  AND data_status = 'published'
+		  AND work_location IS NOT NULL
+		  AND work_location != ''`, companyIDs).Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		out[row.CompanyID] = append(out[row.CompanyID], row.WorkLocation)
 	}
 	return out, nil
 }

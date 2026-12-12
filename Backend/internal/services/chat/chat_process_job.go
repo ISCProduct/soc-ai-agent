@@ -3,7 +3,6 @@ package chat
 import (
 	"Backend/internal/logsafe"
 	"Backend/internal/models"
-	"Backend/internal/prefecture"
 	"context"
 	"fmt"
 	"log"
@@ -68,12 +67,6 @@ func (s *ChatService) resolveJobCategoryForChat(ctx context.Context, req ChatReq
 					if err := s.conversationContextRepo.SetJobCategoryID(req.UserID, req.SessionID, jobCategoryID); err != nil {
 						return nil, fmt.Errorf("failed to store resolved job category: %w", err)
 					}
-					// 自由記述に混ざった勤務地も拾い、推薦の候補優先に使う（SOCAIAGENT-850）。
-					if loc := prefecture.ExtractHint(req.Message); loc != "" {
-						if err := s.conversationContextRepo.SetDesiredLocation(ctx, req.UserID, req.SessionID, loc); err != nil {
-							log.Printf("[JobValidation] failed to store desired location: %v\n", err)
-						}
-					}
 				}
 			} else if jobValidation.NeedsClarification && jobValidation.SuggestedQuestion != "" {
 				log.Printf("[JobValidation] Needs clarification, presenting options\n")
@@ -108,6 +101,17 @@ func (s *ChatService) resolveJobCategoryForChat(ctx context.Context, req ChatReq
 
 	result.jobCategoryID = jobCategoryID
 	return result, nil
+}
+
+// capturePreferenceHints は自由記述の勤務地・分野をセッションへ初回保存する（SOCAIAGENT-850）。
+// 失敗しても会話は止めない（希望反映だけ落ちる）。
+func (s *ChatService) capturePreferenceHints(ctx context.Context, req ChatRequest) {
+	if s.conversationContextRepo == nil {
+		return
+	}
+	if err := s.conversationContextRepo.CapturePreferenceHints(ctx, req.UserID, req.SessionID, req.Message, req.IndustryID); err != nil {
+		log.Printf("[PreferenceHints] failed to capture: %v\n", err)
+	}
 }
 
 // handleConsultIntent は、セッションの最初の回答が相談の意図のときの応答を作る。

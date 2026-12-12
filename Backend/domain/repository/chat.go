@@ -59,6 +59,10 @@ type ConversationContextRepository interface {
 	SetDesiredLocation(ctx context.Context, userID uint, sessionID string, location string) error
 	// GetDesiredLocation はセッションの希望勤務地を返す（未設定は空）。
 	GetDesiredLocation(ctx context.Context, sessionID string) (string, error)
+	// SetIndustryIDs はチャットで伝えた希望分野（業界ID）を保存する（SOCAIAGENT-850。空は無視）。
+	SetIndustryIDs(ctx context.Context, userID uint, sessionID string, industryIDs []uint) error
+	// CapturePreferenceHints は自由記述と industry_id から勤務地・分野を初回だけ保存する（SOCAIAGENT-850）。
+	CapturePreferenceHints(ctx context.Context, userID uint, sessionID, message string, industryID uint) error
 	// SetConsultIntent は相談の意図をセッションに1回だけ保存する（既に保存済みなら上書きしない）。
 	SetConsultIntent(userID uint, sessionID string, intent string) error
 	// GetConsultIntent は保存した相談の意図を返す（未選択は空文字）。

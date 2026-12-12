@@ -1,6 +1,9 @@
 package matching
 
-import "os"
+import (
+	"context"
+	"os"
+)
 
 // 本人の希望（選んだ職種）の反映（SOCAIAGENT-670 / SOCAIAGENT-850）。
 //
@@ -15,6 +18,8 @@ type JobPreferenceReader interface {
 	SessionJobCategoryID(sessionID string) (uint, error)
 	// CompanyIDsHiringCategory は、companyIDs のうち、その職種（または親子の職種）の募集がある企業。
 	CompanyIDsHiringCategory(companyIDs []uint, jobCategoryID uint) (map[uint]bool, error)
+	// WorkLocationsByCompany は公開中募集の勤務地（本社所在地とは別。SOCAIAGENT-850）。
+	WorkLocationsByCompany(ctx context.Context, companyIDs []uint) (map[uint][]string, error)
 }
 
 // SetJobPreferenceReader は、選んだ職種の希望優先を有効にする。

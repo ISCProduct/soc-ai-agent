@@ -9,15 +9,20 @@ import (
 )
 
 type fakeJobPref struct {
-	categoryID uint
-	catErr     error
-	hiring     map[uint]bool
-	hiringErr  error
+	categoryID  uint
+	catErr      error
+	hiring      map[uint]bool
+	hiringErr   error
+	workLocs    map[uint][]string
+	workLocsErr error
 }
 
 func (f fakeJobPref) SessionJobCategoryID(string) (uint, error) { return f.categoryID, f.catErr }
 func (f fakeJobPref) CompanyIDsHiringCategory([]uint, uint) (map[uint]bool, error) {
 	return f.hiring, f.hiringErr
+}
+func (f fakeJobPref) WorkLocationsByCompany(context.Context, []uint) (map[uint][]string, error) {
+	return f.workLocs, f.workLocsErr
 }
 
 // 同じプロファイルの 2 社（A: 選んだ職種の募集あり、B: なし）で、A だけが希望優先になる。

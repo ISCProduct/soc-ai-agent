@@ -2,9 +2,11 @@ package repositories
 
 import (
 	"Backend/internal/models"
+	"Backend/internal/prefecture"
 	"context"
 	"encoding/json"
 	"errors"
+	"sort"
 	"strings"
 
 	"gorm.io/gorm"
@@ -127,6 +129,84 @@ func (r *ConversationContextRepository) SetIndustryIDs(ctx context.Context, user
 		return err
 	}
 	return r.db.WithContext(ctx).Model(row).Update("industry_ids", string(ids)).Error
+}
+
+// CapturePreferenceHints は自由記述と industry_id から勤務地・分野を初回だけ保存する（SOCAIAGENT-850）。
+// 職種が既に決まっているターンでも勤務地だけ後から書かれた場合に拾えるよう、呼び出し側は毎メッセージ呼ぶ。
+func (r *ConversationContextRepository) CapturePreferenceHints(ctx context.Context, userID uint, sessionID, message string, industryID uint) error {
+	if loc := prefecture.ExtractHint(message); loc != "" {
+		if err := r.SetDesiredLocation(ctx, userID, sessionID, loc); err != nil {
+			return err
+		}
+	}
+	ids := []uint{}
+	if industryID > 0 {
+		ids = []uint{industryID}
+	} else {
+		ids = r.matchIndustryIDsFromText(ctx, message)
+	}
+	return r.SetIndustryIDs(ctx, userID, sessionID, ids)
+}
+
+// matchIndustryIDsFromText は本文から業界マスタを緩く当てる。長いヒントを優先。
+func (r *ConversationContextRepository) matchIndustryIDsFromText(ctx context.Context, text string) []uint {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return nil
+	}
+	type row struct {
+		ID   uint
+		Name string
+	}
+	var rows []row
+	if err := r.db.WithContext(ctx).Table("industries").
+		Select("id, name").Where("is_active = ?", true).Scan(&rows).Error; err != nil {
+		return nil
+	}
+	// マスタ名そのものが本文にあれば最優先（長い名前から）。
+	sort.Slice(rows, func(i, j int) bool { return len(rows[i].Name) > len(rows[j].Name) })
+	for _, row := range rows {
+		if row.Name != "" && strings.Contains(text, row.Name) {
+			return []uint{row.ID}
+		}
+	}
+	type hint struct {
+		word string
+		id   uint
+	}
+	var hints []hint
+	for _, row := range rows {
+		for _, word := range industryHintWords(row.Name) {
+			if word != "" && strings.Contains(text, word) {
+				hints = append(hints, hint{word: word, id: row.ID})
+			}
+		}
+	}
+	if len(hints) == 0 {
+		return nil
+	}
+	sort.Slice(hints, func(i, j int) bool { return len(hints[i].word) > len(hints[j].word) })
+	return []uint{hints[0].id}
+}
+
+func industryHintWords(name string) []string {
+	name = strings.TrimSpace(name)
+	out := []string{name}
+	switch {
+	case strings.Contains(name, "情報通信"):
+		out = append(out, "IT", "ソフトウェア", "Web", "ウェブ")
+	case strings.Contains(name, "医療"):
+		out = append(out, "医療", "福祉", "ヘルスケア")
+	case strings.Contains(name, "金融"):
+		out = append(out, "金融", "保険", "銀行")
+	case strings.Contains(name, "製造"):
+		out = append(out, "製造", "メーカー")
+	case strings.Contains(name, "コンサル"):
+		out = append(out, "コンサル")
+	case strings.Contains(name, "教育"):
+		out = append(out, "教育")
+	}
+	return out
 }
 
 // SetSessionSummary はセッションに対する短い LLM 要約を保存します。既存レコードがなければ作成します。

@@ -208,6 +208,9 @@ func (s *ChatService) ProcessChat(ctx context.Context, req ChatRequest) (*ChatRe
 		return nil, fmt.Errorf("failed to get chat history: %w", err)
 	}
 
+	// 2-0. 自由記述の勤務地・分野希望を初回だけ保存（職種確定後の「大阪で働きたい」も拾う。SOCAIAGENT-850）
+	s.capturePreferenceHints(ctx, req)
+
 	// 2-1. 職種の解決（未設定なら判定し、セッションに保存）
 	jobResolution, err := s.resolveJobCategoryForChat(ctx, req, history)
 	if err != nil {

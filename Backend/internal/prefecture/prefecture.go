@@ -41,28 +41,49 @@ func Normalize(s string) string {
 }
 
 // ExtractHint は自由記述から都道府県っぽい勤務地を拾う。
+// 「東京都以外」など否定に続く地名は希望として採用しない。
 func ExtractHint(text string) string {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return ""
 	}
 	for _, full := range fullNames {
-		if strings.Contains(text, full) {
+		if i := strings.Index(text, full); i >= 0 && !negatedAt(text, i, len(full)) {
 			return full
 		}
 	}
 	for _, base := range bases {
 		if base == "京都" {
-			if strings.Contains(text, "京都") && !strings.Contains(text, "東京都") {
+			if i := strings.Index(text, "京都"); i >= 0 && !strings.Contains(text, "東京都") && !negatedAt(text, i, len("京都")) {
 				return "京都府"
 			}
 			continue
 		}
-		if strings.Contains(text, base) {
+		if i := strings.Index(text, base); i >= 0 && !negatedAt(text, i, len(base)) {
 			return baseToFull(base)
 		}
 	}
 	return ""
+}
+
+// negatedAt は地名の直後が「以外」「を除く」など、その地名を除外する言い方か。
+// 「東京」+「都」のように接尾辞が続く場合は、接尾辞のあとを見る。
+func negatedAt(text string, idx, nameLen int) bool {
+	end := idx + nameLen
+	rest := text[end:]
+	for _, suf := range []string{"都", "府", "県"} {
+		if strings.HasPrefix(rest, suf) {
+			end += len(suf)
+			rest = text[end:]
+			break
+		}
+	}
+	for _, neg := range []string{"以外", "を除く", "除く", "じゃなく", "ではなく", "でない"} {
+		if strings.HasPrefix(rest, neg) {
+			return true
+		}
+	}
+	return false
 }
 
 func baseToFull(base string) string {

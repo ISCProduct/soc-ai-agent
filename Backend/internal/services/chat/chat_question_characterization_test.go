@@ -143,6 +143,12 @@ func (r *charConversationRepo) SetDesiredLocation(context.Context, uint, string,
 func (r *charConversationRepo) GetDesiredLocation(context.Context, string) (string, error) {
 	return "", nil
 }
+func (r *charConversationRepo) SetIndustryIDs(context.Context, uint, string, []uint) error {
+	return nil
+}
+func (r *charConversationRepo) CapturePreferenceHints(context.Context, uint, string, string, uint) error {
+	return nil
+}
 
 func charPhase(id uint, name string, minQ, maxQ int) *models.AnalysisPhase {
 	return &models.AnalysisPhase{

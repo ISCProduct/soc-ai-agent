@@ -132,6 +132,8 @@ func (s *MatchingService) CalculateMatching(ctx context.Context, userID uint, se
 
 	// 本人が選んだ職種の募集がある企業（取得に失敗しても推薦は続ける）
 	hiring := s.companiesHiringSelectedJob(sessionID, companyIDs)
+	// 募集勤務地（本社所在地だけだと勤務地希望を見落とす。SOCAIAGENT-850）
+	workLocs := s.workLocationsByCompany(ctx, companyIDs)
 	// 分野・勤務地の希望（SOCAIAGENT-850）。無いときは空で、志向スコア順のまま。
 	chatPrefs := s.loadChatPreferences(ctx, userID, sessionID)
 
@@ -173,7 +175,7 @@ func (s *MatchingService) CalculateMatching(ctx context.Context, userID uint, se
 		// 希望一致は志向スコアに加点しない（SOCAIAGENT-850）。並びは PreferenceMatched で優先する。
 		// 職種の旧加点（JobMatchBonus）は、希望と志向を分けて見せるため使わない。
 		// MATCHING_JOB_BONUS=off のときは職種一致を並び優先に載せない（切り戻し。JobMatched 表示は残す）。
-		applyPreferenceFlags(match, company, hiring[company.ID], chatPrefs, jobBonusEnabled())
+		applyPreferenceFlags(match, company, hiring[company.ID], chatPrefs, jobBonusEnabled(), workLocs[company.ID])
 		if merged {
 			before = append(before, s.calculateMatchScoreFor(chatOnly, profile, axisWeights, &informative).MatchScore)
 			after = append(after, match.MatchScore)
@@ -249,6 +251,19 @@ func (s *MatchingService) companiesHiringSelectedJob(sessionID string, companyID
 		return nil
 	}
 	return hiring
+}
+
+// workLocationsByCompany は公開中の募集勤務地。未注入・失敗時は空（本社所在地だけで判定する）。
+func (s *MatchingService) workLocationsByCompany(ctx context.Context, companyIDs []uint) map[uint][]string {
+	if s.jobPref == nil || len(companyIDs) == 0 {
+		return nil
+	}
+	locs, err := s.jobPref.WorkLocationsByCompany(ctx, companyIDs)
+	if err != nil {
+		log.Printf("[CalculateMatching] work locations unavailable: %v\n", err)
+		return nil
+	}
+	return locs
 }
 
 // applyAIReasonsToTopMatches はマッチ度上位N件だけ AI 理由で上書きする（#1061）。

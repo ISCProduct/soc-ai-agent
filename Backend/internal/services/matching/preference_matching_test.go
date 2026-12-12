@@ -86,6 +86,38 @@ func TestPreferenceMatching_IndustryMarksPreferenceMatched(t *testing.T) {
 	}
 }
 
+// マスタ名「情報通信業」と企業表記「IT・ソフトウェア」も一致させる。
+func TestPreferenceMatching_IndustrySynonymMasterVsCompanyLabel(t *testing.T) {
+	got := runWithPrefs(t, nil, fakeChatPref{industryName: "情報通信業"}, []models.Company{
+		{ID: 1, Name: "製造", Location: "東京", Industry: "製造業"},
+		{ID: 2, Name: "IT", Location: "大阪", Industry: "IT・ソフトウェア"},
+	})
+	if !got[2].IndustryMatched {
+		t.Fatalf("情報通信業希望が IT・ソフトウェア企業に一致するべき: %+v", got[2])
+	}
+	if got[1].IndustryMatched {
+		t.Fatalf("製造は不一致: %+v", got[1])
+	}
+}
+
+// 本社が大阪でも、募集勤務地が東京なら東京希望に一致する。
+func TestPreferenceMatching_WorkLocationOverridesHQ(t *testing.T) {
+	got := runWithPrefs(t, fakeJobPref{
+		categoryID: 1,
+		hiring:     map[uint]bool{1: true},
+		workLocs:   map[uint][]string{1: {"東京都"}},
+	}, fakeChatPref{location: "東京"}, []models.Company{
+		{ID: 1, Name: "大阪本社・東京勤務", Location: "大阪府", Industry: "IT"},
+		{ID: 2, Name: "大阪のみ", Location: "大阪府", Industry: "IT"},
+	})
+	if !got[1].LocationMatched || !got[1].PreferenceMatched {
+		t.Fatalf("募集勤務地が東京なら一致: %+v", got[1])
+	}
+	if got[2].LocationMatched {
+		t.Fatalf("本社大阪のみは東京希望に不一致: %+v", got[2])
+	}
+}
+
 // 希望ありのとき、希望一致企業の MatchScore（志向）は加点で歪めない。並びは PreferenceMatched で決める。
 func TestPreferenceMatching_DoesNotDistortOrientationScore(t *testing.T) {
 	base := runWithPrefs(t, nil, nil, []models.Company{
