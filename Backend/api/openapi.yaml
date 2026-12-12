@@ -3337,9 +3337,19 @@ paths:
             default: 50
             maximum: 100
           description: 100 を超える値は 100 として扱う
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            default: 0
+            minimum: 0
+            maximum: 1000000
+          description: 先頭から飛ばす件数。続きはこの件数をずらして 100 件ずつ取る
       responses:
         "200":
-          description: 成功
+          description: |
+            成功。`positions` は最大 100 件。続きがあるとき `has_more` は true。
+        "400": { description: offset が上限を超えた }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "500": { description: DB などの内部エラー（データが無いときは 200 で空の配列） }
         "403": { $ref: "#/components/responses/Forbidden" }

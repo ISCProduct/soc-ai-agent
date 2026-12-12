@@ -14,6 +14,19 @@ const CompanyIDContextKey contextKey = "companyID"
 // 認証時に1度だけ引いた値を載せ、ハンドラごとに再取得しない。
 const CompanyUserRoleContextKey contextKey = "companyUserRole"
 
+// CompanyVerifiedContextKey は所属企業の審査が完了しているか（companies.is_verified）。
+// 審査前でも開ける画面（学生一覧の仮名表示）で、表示を絞るかどうかの判定に使う。
+const CompanyVerifiedContextKey contextKey = "companyVerified"
+
+// CompanyVerifiedFromContext は所属企業が審査済みかを返す。
+//
+// 値が載っていなければ false（未審査扱い）にする。判定できないときに
+// 審査済み扱いにすると、審査前の企業へ絞らない情報が出てしまう。
+func CompanyVerifiedFromContext(ctx context.Context) bool {
+	v, ok := ctx.Value(CompanyVerifiedContextKey).(bool)
+	return ok && v
+}
+
 // CompanyUserIDFromContext は企業ユーザーIDを返す。
 func CompanyUserIDFromContext(ctx context.Context) (uint, bool) {
 	v := ctx.Value(CompanyUserIDContextKey)

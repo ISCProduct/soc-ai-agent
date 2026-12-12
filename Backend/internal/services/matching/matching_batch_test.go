@@ -78,6 +78,9 @@ func (s *matchingCompanyRepo) FindJobPositionsByCompany(uint) ([]models.CompanyJ
 func (s *matchingCompanyRepo) ListJobPositions(*uint, *uint, int) ([]models.CompanyJobPosition, error) {
 	return nil, nil
 }
+func (s *matchingCompanyRepo) ListJobPositionsPage(context.Context, *uint, *uint, int, int) ([]models.CompanyJobPosition, error) {
+	return nil, nil
+}
 func (s *matchingCompanyRepo) CreateOrUpdateWeightProfile(*models.CompanyWeightProfile) error {
 	return nil
 }

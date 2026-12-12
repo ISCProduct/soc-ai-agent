@@ -30,8 +30,14 @@ const (
 	companyNameSuggestLimit  = 50
 )
 
+// companyNameLikeCond は企業名の部分一致条件。エスケープ文字に '!' を使う（SOCAIAGENT-849）。
+// バックスラッシュは MySQL の文字列リテラル内でそれ自体がエスケープになり、
+// ESCAPE に書くと閉じ引用符まで食って構文エラーになるため使わない。
+const companyNameLikeCond = "name LIKE ? ESCAPE '!'"
+
+// escapeCompanyNameLike は LIKE のワイルドカード（% と _）とエスケープ文字を文字どおりに扱う形にする。
 func escapeCompanyNameLike(s string) string {
-	r := strings.NewReplacer("\\", "\\\\", "%", "\\%", "_", "\\_")
+	r := strings.NewReplacer("!", "!!", "%", "!%", "_", "!_")
 	return r.Replace(s)
 }
 
@@ -126,7 +132,7 @@ func (r *CompanyRepository) FindAllActiveNames(q string, limit int) ([]models.Co
 		limit = companyNameSuggestLimit
 	}
 	if q = strings.TrimSpace(q); q != "" {
-		query = query.Where("name LIKE ? ESCAPE \"\\\"", "%"+escapeCompanyNameLike(q)+"%")
+		query = query.Where(companyNameLikeCond, "%"+escapeCompanyNameLike(q)+"%")
 	}
 	err := query.Order("name asc").Limit(limit).Find(&names).Error
 	return names, err
@@ -336,14 +342,21 @@ func (r *CompanyRepository) FindJobPositionsByCompany(companyID uint) ([]models.
 	return positions, err
 }
 
-// ListJobPositions 募集職種を一覧取得
 // ListJobPositions は求人一覧を返す。schoolID が非nilの場合は学校ごとの掲載承認リストで絞り込む。
 func (r *CompanyRepository) ListJobPositions(companyID, schoolID *uint, limit int) ([]models.CompanyJobPosition, error) {
+	return r.ListJobPositionsPage(context.Background(), companyID, schoolID, limit, 0)
+}
+
+// ListJobPositionsPage は offset 件目から limit 件を新しい順に返す。
+func (r *CompanyRepository) ListJobPositionsPage(ctx context.Context, companyID, schoolID *uint, limit, offset int) ([]models.CompanyJobPosition, error) {
 	if limit <= 0 {
 		limit = 50
 	}
+	if offset < 0 {
+		offset = 0
+	}
 	var positions []models.CompanyJobPosition
-	query := r.db.Preload("JobCategory").Preload("Company")
+	query := r.db.WithContext(ctx).Preload("JobCategory").Preload("Company")
 	if companyID != nil {
 		query = query.Where("company_id = ?", *companyID)
 	}
@@ -354,7 +367,8 @@ func (r *CompanyRepository) ListJobPositions(companyID, schoolID *uint, limit in
 			Joins("LEFT JOIN school_job_suppressions ON school_job_suppressions.job_position_id = company_job_positions.id AND school_job_suppressions.school_id = ?", *schoolID).
 			Where("school_job_suppressions.id IS NULL")
 	}
-	err := query.Order("created_at desc").Limit(limit).Find(&positions).Error
+	// 作成日時が同じ行が offset をまたぐと、id が無い並びでは重複や取りこぼしが起きる。
+	err := query.Order("company_job_positions.created_at DESC, company_job_positions.id DESC").Offset(offset).Limit(limit).Find(&positions).Error
 	return positions, err
 }
 
