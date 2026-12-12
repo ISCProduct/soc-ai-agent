@@ -184,6 +184,37 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
   schemas:
+    SAMLLoginOption:
+      type: object
+      description: ログイン画面に出す、学校の SAML ログインの案内（SOCAIAGENT-858）
+      properties:
+        school_id: { type: integer }
+        idp_display_name: { type: string, description: "ボタンの説明に出す IdP の名前（例：Microsoft アカウント）" }
+    SchoolSAMLConfigInput:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [disabled, testing, enabled] }
+        idp_metadata_xml: { type: string, description: 学校の IdP のメタデータ（XML） }
+        idp_display_name: { type: string, maxLength: 100 }
+        attr_email: { type: string, description: "メールアドレスの属性の名前。空ならよく使われる名前を順に探す" }
+        attr_name: { type: string }
+        attr_affiliation: { type: string, description: 区分（学生／教職員）の属性の名前 }
+        student_values: { type: string, description: "学生とみなす区分の値（カンマ区切り。既定 student）" }
+        allowed_email_domains: { type: string, description: "ログインを許すメールのドメイン（カンマ区切り）。空なら誰もログインできない" }
+    SchoolSAMLConfig:
+      allOf:
+        - $ref: "#/components/schemas/SchoolSAMLConfigInput"
+        - type: object
+          properties:
+            school_id: { type: integer }
+            sp:
+              type: object
+              description: 学校の情報システム担当に渡す SP の URL
+              properties:
+                entity_id: { type: string }
+                acs_url: { type: string }
+                metadata_url: { type: string }
     CompanyBusinessTags:
       type: object
       properties:
@@ -951,6 +982,110 @@ paths:
       security: []
       responses:
         "200": { description: ログアウトした }
+
+  /api/auth/saml/lookup:
+    get:
+      tags: [auth]
+      summary: メールアドレスから SAML ログインできる学校を探す
+      description: |
+        メールアドレスのドメインから、SAML ログインを有効にしている学校を探す（SOCAIAGENT-858）。
+        共通のログイン画面で「学校のアカウントでログイン」を押したときに使う。
+      security: []
+      parameters:
+        - in: query
+          name: email
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: 見つかった学校
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SAMLLoginOption" }
+        "404": { description: SAML ログインできる学校が無い }
+
+  /api/auth/saml/{school_id}:
+    get:
+      tags: [auth]
+      summary: 学校で SAML ログインを使えるか
+      description: 学校の URL から来たとき、ログイン画面に「学校のアカウントでログイン」を出すかを決める（SOCAIAGENT-858）。
+      security: []
+      parameters:
+        - { in: path, name: school_id, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: SAML ログインを使える
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SAMLLoginOption" }
+        "404": { description: 使えない（設定が無い・有効でない） }
+
+  /api/auth/saml/{school_id}/login:
+    get:
+      tags: [auth]
+      summary: 学校の IdP のログイン画面へ送る
+      description: |
+        SAML の AuthnRequest を作り、学校の IdP へリダイレクトする（SOCAIAGENT-858）。
+        ログイン要求はサーバー側に10分預け、RelayState には預け先の ID だけを載せる。
+        失敗したときはログイン画面（/login）へ `error`（saml_unavailable / saml_no_account / auth_failed）と `ref`（問い合わせ番号）を付けて戻す。
+      security: []
+      parameters:
+        - { in: path, name: school_id, required: true, schema: { type: integer } }
+        - in: query
+          name: bind
+          description: FE が作った照合値。コード交換時の verifier 検証に使う。テストログインでは要らない
+          schema: { type: string }
+        - in: query
+          name: tenant
+          description: 学園のサブドメイン。ログイン後の戻り先に使う
+          schema: { type: string }
+        - in: query
+          name: test
+          description: "1 ならテストログイン（属性の確認だけ。アカウントは作らない）"
+          schema: { type: string, enum: ["1"] }
+      responses:
+        "303": { description: IdP のログイン画面、または失敗の理由を付けたログイン画面へリダイレクト }
+
+  /api/auth/saml/{school_id}/acs:
+    post:
+      tags: [auth]
+      summary: SAML の ACS（IdP からの応答を受ける）
+      description: |
+        IdP が送る SAMLResponse を検証してログインさせる（SOCAIAGENT-858）。
+        成功したら FE の /auth/callback へ短命コードを付けて戻す（Google・GitHub と同じ）。
+        テストログインなら、受け取った属性を HTML で見せる。
+      security: []
+      parameters:
+        - { in: path, name: school_id, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [SAMLResponse, RelayState]
+              properties:
+                SAMLResponse: { type: string }
+                RelayState: { type: string }
+      responses:
+        "200": { description: テストログインの結果（HTML） }
+        "303": { description: FE の /auth/callback、または失敗の理由を付けたログイン画面へリダイレクト }
+
+  /api/auth/saml/{school_id}/metadata:
+    get:
+      tags: [auth]
+      summary: 学校の SP メタデータ
+      description: 学校の情報システム担当が IdP に登録する SP メタデータ（XML）。エンティティID もこの URL（SOCAIAGENT-858）。
+      security: []
+      parameters:
+        - { in: path, name: school_id, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: SP メタデータ
+          content:
+            application/samlmetadata+xml:
+              schema: { type: string }
+        "404": { description: 学校がいない }
 
   /api/auth/google:
     get:
@@ -5743,6 +5878,52 @@ paths:
                   days: { type: integer, nullable: true, description: 期限なしのときは null }
                   unlimited: { type: boolean }
         "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/admin/schools/{id}/saml:
+    get:
+      tags: [admin-schools]
+      summary: 学校の SAML ログインの設定を取得
+      description: |
+        システム管理者（全校）と、その学校を担当する学校の管理者（is_admin）。職員（staff）と担当でない学校は 403（SOCAIAGENT-858）。
+        設定が無ければ disabled の空の設定を返す。
+        `sp` は学校の情報システム担当に渡す SP の URL。
+      security: [{ adminAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: 設定
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SchoolSAMLConfig" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [admin-schools]
+      summary: 学校の SAML ログインの設定を保存
+      description: |
+        システム管理者（全校）と、その学校を担当する学校の管理者（is_admin）。職員（staff）と担当でない学校は 403（SOCAIAGENT-858）。
+        allowed_email_domains はシステム管理者だけが変えられる。学校の管理者が今の値と違うドメインを送ると 403。
+        変更は監査ログに残す。
+        testing・enabled にするには、読める IdP のメタデータ（HTTP-Redirect の SSO の宛先と署名の証明書を含む）と、
+        ログインを許すメールのドメインが1つ以上要る。
+      security: [{ adminAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SchoolSAMLConfigInput" }
+      responses:
+        "200":
+          description: 保存した設定
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SchoolSAMLConfig" }
+        "400": { description: 設定の誤り（error に理由） }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: 学校がいない }
   /api/admin/schools/{id}/interview-video-retention:
     put:
       tags: [admin-schools]
