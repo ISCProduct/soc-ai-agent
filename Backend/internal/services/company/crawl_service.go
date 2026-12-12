@@ -234,6 +234,11 @@ func validateCrawlSource(source *models.CrawlSource) error {
 	if urlRequiredTypes[source.TargetType] && strings.TrimSpace(source.SourceURL) == "" {
 		return fmt.Errorf("source_url is required for %s", source.TargetType)
 	}
+	if raw := strings.TrimSpace(source.SourceURL); raw != "" {
+		if err := checkFetchURL(raw); err != nil {
+			return err
+		}
+	}
 	if source.ScheduleType != "daily" && source.ScheduleType != "weekly" && source.ScheduleType != "monthly" {
 		return errors.New("schedule_type must be daily, weekly or monthly")
 	}

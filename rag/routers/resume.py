@@ -15,6 +15,8 @@ from models import ESReviewUsage, ReviewRequest, ReviewResponse
 from services import usage_meter
 from services.model_tiers import resume_review_model
 from services.resume_report import (
+    RESUME_REPORT_MAX_TOKENS,
+    RESUME_REPORT_TRUNCATED_NOTICE,
     RESUME_SYSTEM_PROMPT,
     build_resume_review_prompt,
     generate_resume_report,
@@ -59,23 +61,32 @@ def review_resume_stream(request: ReviewRequest) -> StreamingResponse:
                     {"role": "user", "content": prompt},
                 ],
                 stream=True,
-                max_tokens=1500,
+                max_tokens=RESUME_REPORT_MAX_TOKENS,
                 # 採点にあたる呼び出しなので温度を下げて seed を固定する（SOCAIAGENT-699）
                 temperature=SCORING_TEMPERATURE,
                 seed=SCORING_SEED,
                 # 最後のチャンクに使用量を付けてもらう（choices が空のチャンク。SOCAIAGENT-555）
                 stream_options={"include_usage": True},
             )
+            finish_reason = None
             for chunk in stream:
                 if getattr(chunk, "usage", None) is not None:
                     usage_meter.record_to(meter, chunk.usage, resume_review_model())
                 if not chunk.choices:
                     continue
-                delta = chunk.choices[0].delta
+                choice = chunk.choices[0]
+                finish_reason = getattr(choice, "finish_reason", None) or finish_reason
+                delta = choice.delta
                 if delta.content:
                     yield "data: {}\n\n".format(
                         json.dumps({"type": "chunk", "text": delta.content}, ensure_ascii=False)
                     )
+            if finish_reason == "length":
+                # stream は作り直さず、切れたことだけ本文の末尾で示す（SOCAIAGENT-702）
+                logger.warning("resume review stream truncated max_tokens=%d", RESUME_REPORT_MAX_TOKENS)
+                yield "data: {}\n\n".format(
+                    json.dumps({"type": "chunk", "text": RESUME_REPORT_TRUNCATED_NOTICE}, ensure_ascii=False)
+                )
             done: dict = {"type": "done"}
             usage = usage_meter.usage_payload(meter)
             if usage:

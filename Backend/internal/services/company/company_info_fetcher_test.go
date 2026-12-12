@@ -282,3 +282,58 @@ func TestCompanyInfoFetcher_FetchAndSave_PersistsTechAndWelfare(t *testing.T) {
 	assert.Equal(t, "Go, TypeScript", result.TechStack)
 	assert.Equal(t, "リモート可・住宅手当", result.WelfareDetails)
 }
+
+// gBiz が使えず AI 検索だけで取った結果も、取得元 ai として表に照らして保存する（SOCAIAGENT-825）。
+// 所在地は AI では入れず、gBiz 由来の従業員数は AI で置き換えない。合成データのみ。
+func TestCompanyInfoFetcher_FetchAndSave_AIOnlyFollowsSourcePolicy(t *testing.T) {
+	tests := []struct {
+		name       string
+		stored     models.Company
+		wantLoc    string
+		wantEmp    int
+		wantEmpSrc string
+		wantDesc   string
+	}{
+		{
+			name:       "空の企業 -> 所在地は入れず、他は ai として入る",
+			stored:     models.Company{ID: 1, Name: "テスト株式会社"},
+			wantLoc:    "",
+			wantEmp:    500,
+			wantEmpSrc: companyfetch.FieldSrcAI,
+			wantDesc:   companyfetch.FieldSrcAI,
+		},
+		{
+			name: "gBiz 由来の従業員数・所在地は AI で置き換えない",
+			stored: models.Company{ID: 1, Name: "テスト株式会社", Location: "大阪府（公式）", EmployeeCount: 100,
+				FieldSources: map[string]string{companyfetch.FieldLocation: companyfetch.FieldSrcGBiz, companyfetch.FieldEmployeeCount: companyfetch.FieldSrcGBiz}},
+			wantLoc:    "大阪府（公式）",
+			wantEmp:    100,
+			wantEmpSrc: companyfetch.FieldSrcGBiz,
+			wantDesc:   companyfetch.FieldSrcAI,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := makeChatCompletionsServer(t, validCompanyInfoJSON())
+			defer srv.Close()
+
+			repo := &mocks.CompanyRepositoryMock{}
+			stored := tt.stored
+			repo.On("FindByID", uint(1)).Return(&stored, nil)
+			var saved *models.Company
+			repo.On("Update", mock.AnythingOfType("*models.Company")).Return(nil).Run(func(args mock.Arguments) {
+				saved = args.Get(0).(*models.Company)
+			})
+
+			fetcher := company.NewCompanyInfoFetcher(repo, openai.NewWithBaseURL(srv.URL, "gpt-4o-mini")) // gBiz なし
+			_, err := fetcher.FetchAndSave(context.Background(), 1, true)
+			require.NoError(t, err)
+			require.NotNil(t, saved)
+			assert.Equal(t, tt.wantLoc, saved.Location)
+			assert.Equal(t, tt.wantEmp, saved.EmployeeCount)
+			assert.Equal(t, tt.wantEmpSrc, saved.FieldSources[companyfetch.FieldEmployeeCount])
+			assert.Equal(t, tt.wantDesc, saved.FieldSources[companyfetch.FieldDescription])
+			assert.NotEqual(t, companyfetch.FieldSrcAI, saved.FieldSources[companyfetch.FieldLocation])
+		})
+	}
+}
