@@ -106,3 +106,39 @@ func TestFormatBacklogWebhook_EscapesMarkdown(t *testing.T) {
 		t.Fatalf("課題リンクは残すべき: %s", got)
 	}
 }
+
+// Backlog の Webhook は状態・優先度・完了理由を ID で送る。数値のまま出さず名前にする（SOCAIAGENT-846）
+func TestFormatBacklogWebhook_ChangeValueNames(t *testing.T) {
+	tests := []struct {
+		name  string
+		field string
+		old   string
+		new   string
+		want  string
+	}{
+		{"状態の ID は名前にする", "status", "1", "2", "・状態: 未対応 → 処理中"},
+		{"独自の状態も名前にする", "status", "416375", "437943", "・状態: PR確認待ち → ステージング環境反映"},
+		{"優先度の ID は名前にする", "priority", "3", "2", "・優先度: 中 → 高"},
+		{"完了理由の 0 も名前にする", "resolution", "", "0", "・完了理由: （なし） → 対応済み"},
+		{"知らない ID は数値のまま出す", "status", "4", "999999", "・状態: 完了 → 999999"},
+		{"名前で届いたらそのまま出す", "status", "未対応", "処理中", "・状態: 未対応 → 処理中"},
+		{"ID を使わない項目は変えない", "summary", "1", "2", "・件名: 1 → 2"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var ev backlogWebhookEvent
+			ev.Type = 2
+			ev.Project.ProjectKey = "SOCAIAGENT"
+			ev.Content.KeyID = 1
+			ev.Content.Changes = append(ev.Content.Changes, struct {
+				Field    string `json:"field"`
+				NewValue string `json:"new_value"`
+				OldValue string `json:"old_value"`
+			}{Field: tt.field, NewValue: tt.new, OldValue: tt.old})
+			got := FormatBacklogWebhook(ev, "https://example.backlog.com")
+			if !strings.Contains(got, tt.want) {
+				t.Errorf("got %q, want to contain %q", got, tt.want)
+			}
+		})
+	}
+}
