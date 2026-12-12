@@ -47,10 +47,19 @@ export default function PageContent() {
   const [page, setPage] = useState(0)
   const [statusFilter, setStatusFilter] = useState('')
   const [error, setError] = useState('')
+  /** 行の保存失敗。別の行を保存しても、ほかの行の失敗は残す */
+  const [rowErrors, setRowErrors] = useState<Record<number, string>>({})
   const [loading, setLoading] = useState(true)
   /** 絞り込みを素早く切り替えたとき、後着の古い応答で一覧を上書きしないための番号 */
   const loadSeq = useRef(0)
+  /**
+   * 保存成功時点の loadSeq。それ以前に始まった一覧応答は、保存した行だけ上書きしない。
+   * 保存時に loadSeq は進めない。進めると、先行取得の finally が loading を戻せなくなる。
+   */
+  const savedRows = useRef<Map<number, { status: string; notes: string; loadSeqAtSave: number }>>(new Map())
   const [pending, setPending] = useState<Record<number, { status: string; notes: string }>>({})
+  /** 保存中の応募ID。同じ行の「更新」の連打を防ぐ（行ごと。ほかの行は押せる） */
+  const [savingIds, setSavingIds] = useState<Set<number>>(new Set())
   // 担当校を持つ管理者(先生)は school_id が必須（未指定は 400）。
   // 解決前に一覧を取ると必ず失敗するため、scopeReady で初回ロードを待たせる(#1157)
   const [schoolId, setSchoolId] = useState<number | undefined>(undefined)
@@ -90,7 +99,16 @@ export default function PageContent() {
         setError(data?.error || '応募一覧の取得に失敗しました')
         return
       }
-      const list: AdminApplication[] = data?.applications || []
+      const list: AdminApplication[] = (data?.applications || []).map((row: AdminApplication) => {
+        const saved = savedRows.current.get(row.id)
+        if (!saved) return row
+        // この取得は保存より後に始まっている。サーバの値を使い、保護は捨てる
+        if (seq > saved.loadSeqAtSave) {
+          savedRows.current.delete(row.id)
+          return row
+        }
+        return { ...row, status: saved.status, notes: saved.notes }
+      })
       const nextTotal = typeof data?.total === 'number' ? data.total : list.length
       // 更新で総件数が減り、今のページが最終ページを超えたら有効な最終ページで取り直す（page 変更で effect が再取得する）
       const lastPage = Math.max(0, Math.ceil(nextTotal / PAGE_SIZE) - 1)
@@ -112,31 +130,78 @@ export default function PageContent() {
     void load()
   }, [statusFilter, schoolId, scopeReady, page])
 
+  const clearRowError = (id: number) => {
+    setRowErrors((prev) => {
+      if (!prev[id]) return prev
+      const copy = { ...prev }
+      delete copy[id]
+      return copy
+    })
+  }
+
   const save = async (app: AdminApplication) => {
+    if (savingIds.has(app.id)) return
     const next = pending[app.id] ?? { status: app.status, notes: app.notes || '' }
     const body: { status: string; notes?: string } = { status: next.status }
     if (next.notes !== (app.notes || '')) {
       body.notes = next.notes
     }
-    const res = await fetch(`/api/admin/applications/${app.id}/status`, {
-      method: 'PATCH',
-      headers: {
-        'Content-Type': 'application/json',
-        ...authService.getAdminFetchHeaders(),
-      },
-      body: JSON.stringify(body),
-    })
-    const data = await res.json().catch(() => null)
-    if (!res.ok) {
-      setError(data?.error || data?.message || 'ステータスの更新に失敗しました')
-      return
+    const who = app.company_name || `応募ID ${app.id}`
+    clearRowError(app.id)
+    setSavingIds((prev) => new Set(prev).add(app.id))
+    try {
+      const res = await fetch(`/api/admin/applications/${app.id}/status`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          ...authService.getAdminFetchHeaders(),
+        },
+        body: JSON.stringify(body),
+      })
+      const data: { status?: string; notes?: string; error?: string; message?: string } | null =
+        await res.json().catch(() => null)
+      if (!res.ok) {
+        const detail = data?.error || data?.message || 'もう一度お試しください'
+        setRowErrors((prev) => ({
+          ...prev,
+          [app.id]: `${who}のステータスを更新できませんでした。${detail}`,
+        }))
+        return
+      }
+      clearRowError(app.id)
+      setPending((prev) => {
+        const copy = { ...prev }
+        delete copy[app.id]
+        return copy
+      })
+      const savedStatus = data?.status ?? next.status
+      const savedNotes = data?.notes ?? next.notes
+      savedRows.current.set(app.id, {
+        status: savedStatus,
+        notes: savedNotes,
+        loadSeqAtSave: loadSeq.current,
+      })
+      // 一覧を取り直さず、保存した行だけ差し替える（全体のスケルトンに戻さない）。
+      // 絞り込みに合わなくなった行はその場に残り、次の読み込みで消える。
+      setApplications((prev) =>
+        prev.map((a) =>
+          a.id === app.id
+            ? { ...a, status: savedStatus, notes: savedNotes }
+            : a,
+        ),
+      )
+    } catch {
+      setRowErrors((prev) => ({
+        ...prev,
+        [app.id]: `${who}のステータスを更新できませんでした。通信状況を確認して、もう一度お試しください`,
+      }))
+    } finally {
+      setSavingIds((prev) => {
+        const copy = new Set(prev)
+        copy.delete(app.id)
+        return copy
+      })
     }
-    setPending((prev) => {
-      const copy = { ...prev }
-      delete copy[app.id]
-      return copy
-    })
-    await load()
   }
 
   return (
@@ -210,6 +275,8 @@ export default function PageContent() {
                   {applications.map((app) => {
                     const edit = pending[app.id] ?? { status: app.status, notes: app.notes || '' }
                     const nexts = adminNextStatuses(app.status)
+                    const saving = savingIds.has(app.id)
+                    const rowError = rowErrors[app.id]
                     return (
                       <TableRow key={app.id}>
                         <TableCell>{app.id}</TableCell>
@@ -221,6 +288,7 @@ export default function PageContent() {
                           ) : (
                             <Select
                               size="small"
+                              disabled={saving}
                               inputProps={{ 'aria-label': `応募 ${app.id} のステータス` }}
                               value={edit.status}
                               onChange={(e) =>
@@ -242,6 +310,8 @@ export default function PageContent() {
                         <TableCell>
                           <TextField
                             size="small"
+                            disabled={saving}
+                            slotProps={{ htmlInput: { 'aria-label': `応募 ${app.id} のメモ` } }}
                             value={edit.notes}
                             onChange={(e) =>
                               setPending((prev) => ({
@@ -252,9 +322,19 @@ export default function PageContent() {
                           />
                         </TableCell>
                         <TableCell>
-                          <Button size="small" variant="contained" onClick={() => void save(app)}>
+                          <Button
+                            size="small"
+                            variant="contained"
+                            disabled={saving}
+                            onClick={() => void save(app)}
+                          >
                             更新
                           </Button>
+                          {rowError ? (
+                            <Typography role="alert" color="error" variant="body2" sx={{ mt: 1 }}>
+                              {rowError}
+                            </Typography>
+                          ) : null}
                         </TableCell>
                       </TableRow>
                     )
