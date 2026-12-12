@@ -49,6 +49,16 @@ const VIDEO_STATUS: Record<string, { label: string; color: 'default' | 'primary'
   error: { label: 'エラー', color: 'error' },
 }
 
+// Backend の英語の文言（"school access denied" など）を画面に出さないよう、ステータスで日本語にする。
+function videoErrorMessage(e: unknown): string {
+  if (!(e instanceof UserFacingApiError)) return toAdminErrorMessage(e)
+  if (e.status === 403) return 'この学校の録画を見る権限がありません。'
+  if (e.status === 404) return '録画が見つかりませんでした。'
+  if (e.status === 422) return '録画の準備がまだできていません。しばらくしてから再度お試しください。'
+  if (e.status >= 500) return '録画の URL を取得できませんでした。時間をおいて再度お試しください。'
+  return toAdminErrorMessage(e)
+}
+
 export default function PageContent() {
   const params = useParams()
   const sessionId = params.id as string
@@ -57,7 +67,7 @@ export default function PageContent() {
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const [playingURL, setPlayingURL] = useState<string | null>(null)
-  const [urlLoading, setUrlLoading] = useState<number | null>(null)
+  const [urlLoading, setUrlLoading] = useState<{ id: number; kind: 'play' | 'download' } | null>(null)
   const [urlError, setUrlError] = useState('')
   // URL 取得の連番。最新以外の応答は捨て、後着で別の生徒の録画に入れ替わらないようにする。
   const urlRequestSeq = useRef(0)
@@ -81,7 +91,11 @@ export default function PageContent() {
         )
         setVideos(data?.videos || [])
       } catch (e) {
-        setError(toAdminErrorMessage(e))
+        setError(
+          e instanceof UserFacingApiError && e.status >= 500
+            ? '録画の一覧を取得できませんでした。時間をおいて再度お試しください。'
+            : videoErrorMessage(e),
+        )
       } finally {
         setLoading(false)
       }
@@ -94,7 +108,7 @@ export default function PageContent() {
     if (video.status !== 'done') return null
     const seq = ++urlRequestSeq.current
     const isLatest = () => seq === urlRequestSeq.current
-    setUrlLoading(video.id)
+    setUrlLoading({ id: video.id, kind: download ? 'download' : 'play' })
     setUrlError('')
     try {
       const data = await adminFetchJson<{ url?: string }>(
@@ -114,7 +128,7 @@ export default function PageContent() {
       setUrlError(
         download && e instanceof UserFacingApiError && e.status === 503
           ? '録画の保存先が設定されていないため、ダウンロードできません'
-          : toAdminErrorMessage(e),
+          : videoErrorMessage(e),
       )
       return null
     } finally {
@@ -252,7 +266,7 @@ export default function PageContent() {
                               disabled={video.status !== 'done' || urlLoading !== null}
                               onClick={() => handlePlayVideo(video)}
                             >
-                              {urlLoading === video.id ? (
+                              {urlLoading?.id === video.id && urlLoading.kind === 'play' ? (
                                 <CircularProgress size={16} />
                               ) : (
                                 '再生'
@@ -265,7 +279,11 @@ export default function PageContent() {
                                 disabled={urlLoading !== null}
                                 onClick={() => handleDownloadVideo(video)}
                               >
-                                DL
+                                {urlLoading?.id === video.id && urlLoading.kind === 'download' ? (
+                                  <CircularProgress size={16} />
+                                ) : (
+                                  'DL'
+                                )}
                               </Button>
                             )}
                           </Stack>

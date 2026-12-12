@@ -136,3 +136,48 @@ test('再生中に署名付き URL が切れて読み込めなくなったら、
     '再生用の URL の有効期限が切れたか、読み込めませんでした。もう一度「再生」を押してください',
   )
 })
+
+test.each([
+  [403, 'school access denied', 'この学校の録画を見る権限がありません。'],
+  [404, 'Video not found', '録画が見つかりませんでした。'],
+  [422, 'Video is not available yet', '録画の準備がまだできていません。しばらくしてから再度お試しください。'],
+  [500, 'Internal Server Error', '録画の URL を取得できませんでした。時間をおいて再度お試しください。'],
+])('URL 取得が %i のときは Backend の英語でなく日本語で理由を出す', async (status, backendMessage, expected) => {
+  const pending = setupFetch()
+  render(<PageContent />)
+  await screen.findByText('a.webm')
+
+  fireEvent.click(row('a.webm').getByRole('button', { name: '再生' }))
+  await pending[0].resolve(status, { error: backendMessage })
+
+  expect(screen.getByRole('alert')).toHaveTextContent(expected)
+  expect(screen.getByRole('alert')).not.toHaveTextContent(backendMessage)
+})
+
+test('録画一覧が 403 のときも、Backend の英語でなく日本語で理由を出す', async () => {
+  global.fetch = jest.fn(async () => ({
+    ok: false,
+    status: 403,
+    text: async () => JSON.stringify({ error: 'school access denied' }),
+  })) as unknown as typeof fetch
+  render(<PageContent />)
+
+  expect(await screen.findByRole('alert')).toHaveTextContent('この学校の録画を見る権限がありません。')
+  expect(screen.getByRole('alert')).not.toHaveTextContent('school access denied')
+})
+
+test('DL を押したときは DL 側にだけ取得中の表示を出し、同じ行の「再生」はそのまま', async () => {
+  const pending = setupFetch()
+  render(<PageContent />)
+  await screen.findByText('a.webm')
+  const play = row('a.webm').getByRole('button', { name: '再生' })
+  const dl = row('a.webm').getByRole('button', { name: 'DL' })
+
+  fireEvent.click(dl)
+
+  expect(within(dl).getByRole('progressbar')).toBeInTheDocument()
+  expect(within(play).queryByRole('progressbar')).toBeNull()
+  expect(play).toHaveTextContent('再生')
+  expect(play).toBeDisabled()
+  await pending[0].resolve(200, { url: 'https://s3.example/a?download' })
+})
