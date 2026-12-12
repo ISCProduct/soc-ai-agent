@@ -160,6 +160,16 @@ describe('管理画面 企業一覧', () => {
     expect(screen.getByText(/公開 3 社 \/ 会社情報 50% \/ マッチング情報 25%/)).toBeInTheDocument()
   })
 
+  it('「法人番号が未解決」で絞り込むと readiness=no_corporate_number で取得する（SOCAIAGENT-827）', async () => {
+    mockFetch()
+    await renderPage()
+
+    fireEvent.click(screen.getByRole('button', { name: '法人番号が未解決' }))
+    await waitFor(() =>
+      expect(listCalls()).toContain('/api/admin/companies?limit=50&offset=0&readiness=no_corporate_number'),
+    )
+  })
+
   it('絞り込みと検索が一覧取得のパラメータに反映される', async () => {
     mockFetch()
     await renderPage()
