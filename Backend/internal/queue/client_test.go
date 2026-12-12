@@ -247,3 +247,54 @@ func TestNewClientNilRedis(t *testing.T) {
 		t.Fatal("expected nil client")
 	}
 }
+
+// rediss:// の TLS 設定が asynq 側へ引き継がれること（SOCAIAGENT-820）。
+func TestRedisOptFromClientKeepsTLS(t *testing.T) {
+	opt, err := redis.ParseURL("rediss://example.invalid:6379/0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rdb := redis.NewClient(opt)
+	defer rdb.Close()
+	if queue.RedisOptFromClient(rdb).TLSConfig == nil {
+		t.Fatal("rediss:// の TLSConfig が asynq へ渡っていない")
+	}
+
+	plain := redis.NewClient(&redis.Options{Addr: "example.invalid:6379"})
+	defer plain.Close()
+	if queue.RedisOptFromClient(plain).TLSConfig != nil {
+		t.Fatal("redis:// では TLSConfig は nil のはず")
+	}
+}
+
+// rediss://:password@host の Password / Username が asynq へ引き継がれること（SOCAIAGENT-820 AUTH）。
+// 落とすと asynq だけ認証に失敗する。
+func TestRedisOptFromClientKeepsPassword(t *testing.T) {
+	opt, err := redis.ParseURL("rediss://:s3cretToken123@example.invalid:6379/0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rdb := redis.NewClient(opt)
+	defer rdb.Close()
+	got := queue.RedisOptFromClient(rdb)
+	if got.Password != "s3cretToken123" {
+		t.Fatalf("Password が asynq へ渡っていない: %q", got.Password)
+	}
+	if got.TLSConfig == nil {
+		t.Fatal("TLSConfig が asynq へ渡っていない")
+	}
+	if got.Addr != "example.invalid:6379" {
+		t.Fatalf("Addr = %q", got.Addr)
+	}
+}
+
+// Redis 無応答時に投入が長く塞がらないよう、asynq の接続タイムアウトを既定より短くしていること。
+func TestRedisOptFromClientShortTimeouts(t *testing.T) {
+	opt := queue.RedisOptFromClient(redis.NewClient(&redis.Options{Addr: "127.0.0.1:1"}))
+	if opt.DialTimeout <= 0 || opt.DialTimeout > time.Second {
+		t.Fatalf("DialTimeout = %v, want (0, 1s]", opt.DialTimeout)
+	}
+	if opt.ReadTimeout <= 0 || opt.ReadTimeout > 2*time.Second || opt.WriteTimeout <= 0 || opt.WriteTimeout > 2*time.Second {
+		t.Fatalf("Read/WriteTimeout = %v/%v, want (0, 2s]", opt.ReadTimeout, opt.WriteTimeout)
+	}
+}

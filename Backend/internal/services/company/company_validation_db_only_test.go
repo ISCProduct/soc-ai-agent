@@ -99,3 +99,28 @@ func TestValidateFromDB_UsesCache(t *testing.T) {
 		t.Fatalf("expected cache hit: %+v", got)
 	}
 }
+
+// SOCAIAGENT-827: 法人番号が未解決の企業は、実在確認の結果にも AI 補完の説明を載せない。
+func TestValidateFromDB_法人番号ゲート(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		corporateNumber string
+		wantDescription string
+	}{
+		{name: "未解決は説明を返さない", corporateNumber: "", wantDescription: ""},
+		{name: "解決済みは説明を返す", corporateNumber: "1234567890123", wantDescription: "AI説明"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &fakeCompanyLookup{exact: map[string]*models.Company{
+				"株式会社実在": {ID: 10, Name: "株式会社実在", CorporateNumber: tc.corporateNumber, Description: "AI説明"},
+			}}
+			got, err := NewCompanyValidationService(repo, nil).ValidateFromDB("株式会社実在")
+			if err != nil || got == nil {
+				t.Fatalf("got=%v err=%v", got, err)
+			}
+			if got.Description != tc.wantDescription {
+				t.Errorf("Description = %q, want %q", got.Description, tc.wantDescription)
+			}
+		})
+	}
+}
