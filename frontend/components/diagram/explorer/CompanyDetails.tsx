@@ -155,8 +155,8 @@ export function CompanyDetails({ node, map, mode, onClose, onFocus }: {
               {relationshipParty(parent, subsidiary ? '親会社' : undefined)}
               {relationshipParty(child, subsidiary ? '子会社' : undefined)}
             </ul>
-            <p>{edge.description_known && edge.description.trim() ? edge.description : '事業上の役割や協力内容はまだ登録されていません。'}</p>
             <p>{edge.verification_status === 'verified' ? '公開資料で確認済み' : '根拠未確認'}</p>
+            <p>{edge.description_known && edge.description.trim() ? edge.description : '事業上の役割や協力内容はまだ登録されていません。'}</p>
             {edge.source_excerpt && <blockquote className={styles.evidenceExcerpt}>{edge.source_excerpt}</blockquote>}
             {sourceURL && <MuiLink href={sourceURL} target="_blank" rel="noopener noreferrer">出典: {edge.source_title || edge.source_url}{edge.source_locator ? ` / ${edge.source_locator}` : ''}{edge.source_as_of ? `（${edge.source_as_of}時点）` : ''}</MuiLink>}
           </div>
@@ -169,8 +169,8 @@ export function CompanyDetails({ node, map, mode, onClose, onFocus }: {
               {relationshipParty(node)}
               {relationshipParty(other)}
             </ul>
-            <p>{edge.description_known && edge.description.trim() ? edge.description : '取引・協力内容はまだ登録されていません。'}</p>
             <p>{edge.verification_status === 'verified' ? '公開資料で確認済み' : '根拠未確認'}</p>
+            <p>{edge.description_known && edge.description.trim() ? edge.description : '取引・協力内容はまだ登録されていません。'}</p>
             {edge.source_excerpt && <blockquote className={styles.evidenceExcerpt}>{edge.source_excerpt}</blockquote>}
             {sourceURL && <MuiLink href={sourceURL} target="_blank" rel="noopener noreferrer">出典: {edge.source_title || edge.source_url}{edge.source_locator ? ` / ${edge.source_locator}` : ''}{edge.source_as_of ? `（${edge.source_as_of}時点）` : ''}</MuiLink>}
           </div>
