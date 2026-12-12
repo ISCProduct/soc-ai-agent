@@ -5,6 +5,7 @@ import (
 	"Backend/domain/valueobject"
 	"Backend/internal/logsafe"
 	"Backend/internal/models"
+	"Backend/internal/services/shared"
 	"context"
 	"errors"
 	"fmt"
@@ -268,7 +269,7 @@ func (s *ChatService) RecalculateChatSession(ctx context.Context, userID uint, s
 		}
 		question, category := lastQuestionForScoring(messages[:i+1])
 		// 希望（分野・勤務地）への答えは診断の回答ではないので採点しない（SOCAIAGENT-850）
-		if strings.TrimSpace(question) == "" || isPreferenceQuestion(question) || (category == "" && s.isJobSelectionQuestion(question)) {
+		if strings.TrimSpace(question) == "" || shared.IsPreferenceQuestion(question) || (category == "" && s.isJobSelectionQuestion(question)) {
 			continue
 		}
 		if category == "" {

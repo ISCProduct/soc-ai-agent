@@ -140,7 +140,7 @@ func (s *QualityService) RunDiagnosisQuality(ctx context.Context, userID uint, s
 		messages = nil
 	}
 	// 希望（分野・勤務地）の質問と答えは診断の材料ではないので、フラグにも LLM の評価にも使わない（SOCAIAGENT-850）
-	messages = chat.DiagnosisMessages(messages)
+	messages = shared.DiagnosisMessages(messages)
 	matches, err := s.matchRepo.FindTopMatchesByScore(ctx, userID, sessionID, 5)
 	if err != nil {
 		log.Printf("[diagnosis.quality] matches load failed user=%d session=%s err=%v", userID, sessionID, err)
@@ -260,7 +260,7 @@ func chatEvidenceFlags(messages []models.ChatMessage) (flags []string, stats map
 		"free_text":     0,
 		"thin_free":     0,
 	}
-	for _, msg := range chat.DiagnosisMessages(messages) {
+	for _, msg := range shared.DiagnosisMessages(messages) {
 		if msg.Role != "user" {
 			continue
 		}

@@ -2,10 +2,10 @@ package chat
 
 import (
 	"Backend/internal/models"
+	"Backend/internal/services/shared"
 	"context"
 	"fmt"
 	"log/slog"
-	"strings"
 	"time"
 )
 
@@ -221,44 +221,10 @@ func countTextQuestionsInPhase(history []models.ChatMessage, phaseQuestionsAsked
 
 func countUserAnswers(history []models.ChatMessage) int {
 	count := 0
-	for _, msg := range DiagnosisMessages(history) {
+	for _, msg := range shared.DiagnosisMessages(history) {
 		if msg.Role == "user" {
 			count++
 		}
 	}
 	return count
-}
-
-// DiagnosisMessages は、会話から希望（分野・勤務地）の質問とその答えを除いたもの（SOCAIAGENT-850）。
-// 希望への答えは診断の回答ではないので、回答数・品質チェック・要約・質問生成の材料にしない。
-// 答えは「直前の assistant が希望の質問か」で見分ける（相談の最初の自由入力や職種の答えは残る）。
-func DiagnosisMessages(history []models.ChatMessage) []models.ChatMessage {
-	out := make([]models.ChatMessage, 0, len(history))
-	lastAssistant := ""
-	for _, msg := range history {
-		switch msg.Role {
-		case "assistant":
-			lastAssistant = msg.Content
-			if isPreferenceQuestion(msg.Content) {
-				continue
-			}
-		case "user":
-			if isPreferenceQuestion(lastAssistant) {
-				continue
-			}
-		}
-		out = append(out, msg)
-	}
-	return out
-}
-
-// DiagnosisUserTexts は、要約の LLM に渡す本人の発言（希望への答えと空の発言を除く）。
-func DiagnosisUserTexts(history []models.ChatMessage) []string {
-	var texts []string
-	for _, m := range DiagnosisMessages(history) {
-		if m.Role == "user" && strings.TrimSpace(m.Content) != "" {
-			texts = append(texts, m.Content)
-		}
-	}
-	return texts
 }

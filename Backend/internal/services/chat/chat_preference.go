@@ -3,6 +3,7 @@ package chat
 import (
 	"Backend/internal/jobpref"
 	"Backend/internal/models"
+	"Backend/internal/services/shared"
 	"context"
 	"fmt"
 	"log"
@@ -51,28 +52,16 @@ var (
 	locationChoices = []string{"東京都", "神奈川県", "大阪府", "愛知県", "福岡県"}
 )
 
-// 希望の質問の書き出し。これで始まる質問への答えは、診断の回答として数えない（countUserAnswers・再計算）。
+// 希望の質問の書き出し。これで始まる質問への答えは、診断の回答として数えない（shared.DiagnosisMessages・再計算）。
 const (
-	leadConfirm       = "最初の内容から、希望をこう受け取りました。"
-	leadConfirmAnswer = "回答から、希望をこう受け取りました。"
-	leadConfirmAgain  = "「合っている」か「直す」で答えてください。"
-	leadIndustry      = "事業の分野で希望はありますか？"
-	leadLocation      = "働きたい地域の希望はありますか？"
-	leadRetry         = "読み取れませんでした。"
+	leadConfirm       = shared.PreferenceLeadConfirm
+	leadConfirmAnswer = shared.PreferenceLeadConfirmAnswer
+	leadConfirmAgain  = shared.PreferenceLeadConfirmAgain
+	leadIndustry      = shared.PreferenceLeadIndustry
+	leadLocation      = shared.PreferenceLeadLocation
+	leadRetry         = shared.PreferenceLeadRetry
 	leadJobAgain      = "わかりました。職種から聞き直します。"
 )
-
-var preferenceQuestionLeads = []string{leadConfirm, leadConfirmAnswer, leadConfirmAgain, leadIndustry, leadLocation, leadRetry}
-
-// isPreferenceQuestion は、希望の聞き取りの質問か（職種の聞き直しは職種の質問なので含めない）。
-func isPreferenceQuestion(content string) bool {
-	for _, lead := range preferenceQuestionLeads {
-		if strings.HasPrefix(content, lead) {
-			return true
-		}
-	}
-	return false
-}
 
 // handlePreferenceStep は希望の聞き取りを1ターン進める。
 // resp を返したら、そのターンの応答にする。consumed は、この回答が希望への答えだったか

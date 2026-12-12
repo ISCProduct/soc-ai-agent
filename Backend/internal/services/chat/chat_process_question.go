@@ -4,6 +4,7 @@ import (
 	"Backend/internal/models"
 	"Backend/internal/services/growth"
 	"Backend/internal/services/judgment"
+	"Backend/internal/services/shared"
 	"context"
 	"fmt"
 	"log"
@@ -242,7 +243,7 @@ func (s *ChatService) selectNextQuestion(ctx context.Context, input processQuest
 // promptHistory は質問生成の LLM に渡す履歴。希望の質問と答えを除いてから最新10件にする
 // （先に切ると、質問が窓の外で答えだけが残ることがある。SOCAIAGENT-850）。
 func promptHistory(history []models.ChatMessage) []models.ChatMessage {
-	h := DiagnosisMessages(history)
+	h := shared.DiagnosisMessages(history)
 	if len(h) > 10 {
 		h = h[len(h)-10:]
 	}
@@ -340,7 +341,7 @@ func (s *ChatService) collectAskedTexts(userID uint, sessionID string, history [
 	}
 
 	// 4-2. チャット履歴からもアシスタントの質問を収集（希望の質問は診断の質問ではないので除く）
-	for _, msg := range DiagnosisMessages(history) {
+	for _, msg := range shared.DiagnosisMessages(history) {
 		if msg.Role == "assistant" {
 			questionText := normalizeQuestionText(msg.Content)
 			if questionText != "" {

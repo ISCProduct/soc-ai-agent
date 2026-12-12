@@ -9,6 +9,7 @@ import (
 	"Backend/domain/repository"
 	"Backend/internal/jobpref"
 	"Backend/internal/models"
+	"Backend/internal/services/shared"
 )
 
 type memPrefStore struct {
@@ -489,14 +490,14 @@ func TestDiagnosisMessages_ExcludesPreferencePairs(t *testing.T) {
 		assistant("チームで働くのは好きですか？"), user("はい、好きです"),
 	}
 	var got []string
-	for _, m := range DiagnosisMessages(history) {
+	for _, m := range shared.DiagnosisMessages(history) {
 		got = append(got, m.Content)
 	}
 	want := []string{"こんにちは。どんなことを相談したいですか？", "東京でWebの仕事がしたい", "どの職種に興味がありますか？", "エンジニア", "チームで働くのは好きですか？", "はい、好きです"}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("got %q\nwant %q", got, want)
 	}
-	if texts := DiagnosisUserTexts(history); strings.Join(texts, "|") != "東京でWebの仕事がしたい|エンジニア|はい、好きです" {
+	if texts := shared.DiagnosisUserTexts(history); strings.Join(texts, "|") != "東京でWebの仕事がしたい|エンジニア|はい、好きです" {
 		t.Fatalf("要約に渡す発言: %q", texts)
 	}
 }

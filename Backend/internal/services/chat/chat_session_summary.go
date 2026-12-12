@@ -2,6 +2,7 @@ package chat
 
 import (
 	"Backend/internal/aimodel"
+	"Backend/internal/services/shared"
 	"Backend/internal/usagectx"
 	"context"
 	"encoding/json"
@@ -32,7 +33,7 @@ func (s *ChatService) buildAndSaveSessionSummary(ctx context.Context, userID uin
 		return nil, err
 	}
 	// 希望（分野・勤務地）への答えは診断の材料ではないので入れない（SOCAIAGENT-850）
-	userContext := strings.Join(DiagnosisUserTexts(msgs), "\n---\n")
+	userContext := strings.Join(shared.DiagnosisUserTexts(msgs), "\n---\n")
 
 	// スコア要約
 	scores, _ := s.userWeightScoreRepo.FindByUserAndSession(userID, sessionID)
