@@ -7,11 +7,13 @@ import { useRouter } from 'next/navigation'
 import {
   Box,
   Button,
+  Checkbox,
   Chip,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
+  FormControlLabel,
   IconButton,
   Paper,
   Stack,
@@ -48,6 +50,10 @@ export default function PageContent() {
   const [opened, setOpened] = useState<StudentScout | null>(null)
   const [blockTarget, setBlockTarget] = useState<StudentScout | null>(null)
   const [pendingId, setPendingId] = useState<number | null>(null)
+  const [contactShareEnabled, setContactShareEnabled] = useState(false)
+  const [acceptTarget, setAcceptTarget] = useState<StudentScout | null>(null)
+  const [shareEmail, setShareEmail] = useState(false)
+  const [notice, setNotice] = useState('')
   const loadSeq = useRef(0)
   const actionSeq = useRef<Record<number, number>>({})
 
@@ -60,6 +66,7 @@ export default function PageContent() {
       setItems(data.items)
       setTotal(data.total)
       setBlockedIds(data.blocked_company_ids || [])
+      setContactShareEnabled(data.contact_share_enabled === true)
       setOffset(nextOffset)
     } catch (e) {
       if (seq !== loadSeq.current) return
@@ -104,18 +111,46 @@ export default function PageContent() {
     }
   }
 
-  const accept = async (id: number) => {
+  // shareEmail は開示同意の機能が有効なときだけ渡す（無効なら従来どおり本文なしで承諾）
+  const accept = async (id: number, shareEmail?: boolean) => {
     const seq = beginAction(id)
+    setNotice('')
     try {
-      const res = await studentScoutService.accept(id)
+      const res = await (shareEmail === undefined
+        ? studentScoutService.accept(id)
+        : studentScoutService.accept(id, shareEmail))
       if (!isCurrentAction(id, seq)) return
-      setItems((prev) => prev.map((x) => (x.id === id ? { ...x, status: res.status } : x)))
+      setItems((prev) =>
+        prev.map((x) =>
+          x.id === id ? { ...x, status: res.status, contact_shared_at: res.contact_shared_at ?? null } : x,
+        ),
+      )
+      if (shareEmail && !res.contact_shared_at) {
+        setNotice('承諾しました。メールアドレスは開示されませんでした（開示できるメールアドレスが登録されていないため）。')
+      }
     } catch (e) {
       if (!isCurrentAction(id, seq)) return
       setError(e instanceof Error ? e.message : '承諾に失敗しました')
     } finally {
       if (isCurrentAction(id, seq)) setPendingId((cur) => (cur === id ? null : cur))
     }
+  }
+
+  const openAccept = (s: StudentScout) => {
+    if (!contactShareEnabled) {
+      void accept(s.id)
+      return
+    }
+    setShareEmail(false)
+    setAcceptTarget(s)
+  }
+
+  const confirmAccept = () => {
+    if (!acceptTarget) return
+    const id = acceptTarget.id
+    const share = shareEmail
+    setAcceptTarget(null)
+    void accept(id, share)
   }
 
   const decline = async (id: number) => {
@@ -175,6 +210,12 @@ export default function PageContent() {
         </Alert>
       )}
 
+      {notice && (
+        <Alert severity="info" sx={{ mb: 2 }} onClose={() => setNotice('')}>
+          {notice}
+        </Alert>
+      )}
+
       {blockedIds.length > 0 && (
         <Alert severity="info" sx={{ mb: 2 }}>
           ブロック中の企業があります（ID: {blockedIds.join('、')}）。新しいスカウトは届きません。
@@ -213,12 +254,17 @@ export default function PageContent() {
                 </Box>
                 <Chip size="small" label={SCOUT_STATUS_LABEL[s.status]} />
               </Stack>
+              {s.contact_shared_at && (
+                <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+                  この企業にメールアドレスを開示済み（{formatWhen(s.contact_shared_at)}）
+                </Typography>
+              )}
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ mt: 1.5 }}>
                 <Button variant="contained" size="small" disabled={pendingId === s.id} onClick={() => void openScout(s)}>
                   内容を確認
                 </Button>
                 {(s.status === 'sent' || s.status === 'viewed') && (
-                  <Button size="small" disabled={pendingId === s.id} onClick={() => void accept(s.id)}>
+                  <Button size="small" disabled={pendingId === s.id} onClick={() => openAccept(s)}>
                     このスカウトを承諾
                   </Button>
                 )}
@@ -267,6 +313,34 @@ export default function PageContent() {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setOpened(null)}>閉じる</Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(acceptTarget)}
+        onClose={() => setAcceptTarget(null)}
+        fullWidth
+        maxWidth="sm"
+        aria-labelledby="scout-accept-title"
+      >
+        <DialogTitle id="scout-accept-title">このスカウトを承諾しますか</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" sx={{ mb: 2 }}>
+            承諾すると、{acceptTarget?.company_name}に氏名・学校・写真が見えるようになります。
+          </Typography>
+          <FormControlLabel
+            control={<Checkbox checked={shareEmail} onChange={(e) => setShareEmail(e.target.checked)} />}
+            label={`${acceptTarget?.company_name ?? 'この企業'}にメールアドレスを開示する（選考の連絡を受けるため）`}
+          />
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+            開示するのはこの企業だけです。開示した後は取り消せません。チェックしなくても承諾はできます。
+          </Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setAcceptTarget(null)}>キャンセル</Button>
+          <Button variant="contained" onClick={confirmAccept}>
+            承諾する
+          </Button>
         </DialogActions>
       </Dialog>
 

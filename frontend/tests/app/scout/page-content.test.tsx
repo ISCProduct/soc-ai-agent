@@ -179,4 +179,56 @@ describe('学生のスカウト受信箱', () => {
     expect(await screen.findByText('デモ株式会社')).toBeInTheDocument()
     expect(screen.queryByRole('status', { name: 'スカウトを読み込み中...' })).not.toBeInTheDocument()
   })
+
+  describe('メールアドレス開示の同意（SOCAIAGENT-897）', () => {
+    beforeEach(() => {
+      list.mockResolvedValue({
+        items: [{ ...scout(1, 'デモ株式会社'), contact_shared_at: null }],
+        total: 1,
+        blocked_company_ids: [],
+        contact_share_enabled: true,
+      })
+    })
+
+    it('同意欄は既定でオフ。チェックして承諾すると share_email=true で送り、開示済みを表示する', async () => {
+      accept.mockResolvedValue({ id: 1, status: 'accepted', contact_shared_at: '2026-12-12T10:00:00Z' })
+      render(<PageContent />)
+      expect(await screen.findByText('デモ株式会社')).toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: 'このスカウトを承諾' }))
+      const dialog = await screen.findByRole('dialog', { name: 'このスカウトを承諾しますか' })
+      expect(dialog).toHaveTextContent('開示した後は取り消せません')
+      const checkbox = screen.getByRole('checkbox', { name: /デモ株式会社にメールアドレスを開示する/ })
+      expect(checkbox).not.toBeChecked()
+      expect(accept).not.toHaveBeenCalled()
+
+      fireEvent.click(checkbox)
+      fireEvent.click(screen.getByRole('button', { name: '承諾する' }))
+      await waitFor(() => expect(accept).toHaveBeenCalledWith(1, true))
+      expect(await screen.findByText(/メールアドレスを開示済み/)).toBeInTheDocument()
+    })
+
+    it('チェックしないで承諾すると share_email=false で送り、開示済みとは出さない', async () => {
+      accept.mockResolvedValue({ id: 1, status: 'accepted', contact_shared_at: null })
+      render(<PageContent />)
+      expect(await screen.findByText('デモ株式会社')).toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: 'このスカウトを承諾' }))
+      fireEvent.click(await screen.findByRole('button', { name: '承諾する' }))
+      await waitFor(() => expect(accept).toHaveBeenCalledWith(1, false))
+      expect(await screen.findByText('承諾', { selector: '.MuiChip-label' })).toBeInTheDocument()
+      expect(screen.queryByText(/メールアドレスを開示済み/)).not.toBeInTheDocument()
+    })
+
+    it('同意したのに開示されなかったときは、開示していないことを伝える', async () => {
+      accept.mockResolvedValue({ id: 1, status: 'accepted', contact_shared_at: null })
+      render(<PageContent />)
+      expect(await screen.findByText('デモ株式会社')).toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: 'このスカウトを承諾' }))
+      fireEvent.click(await screen.findByRole('checkbox', { name: /メールアドレスを開示する/ }))
+      fireEvent.click(screen.getByRole('button', { name: '承諾する' }))
+      expect(await screen.findByText(/メールアドレスは開示されませんでした/)).toBeInTheDocument()
+    })
+  })
 })

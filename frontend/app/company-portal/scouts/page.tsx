@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { formatDateTime } from '@/lib/i18n/format'
 import { useRouter } from 'next/navigation'
-import { Alert, Box, Button, Paper, Stack, Typography } from '@mui/material'
+import { Alert, Box, Button, Link, Paper, Stack, Typography } from '@mui/material'
 import { MarkLabel } from '@/components/company-portal/MarkLabel'
 import { scoutMark } from '@/lib/company/marks'
 import { PageContainer } from '@/components/admin/PageContainer'
@@ -81,7 +81,7 @@ export default function CompanyPortalScoutsPage() {
         </Button>
       </Stack>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-        自社から送ったスカウトの状態を確認できます。
+        自社から送ったスカウトの状態を確認できます。承諾時に学生が同意した場合だけ、連絡先メールが表示されます。
       </Typography>
 
       {error && (
@@ -116,6 +116,12 @@ export default function CompanyPortalScoutsPage() {
               <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1 }}>
                 {formatWhen(s.created_at)}
               </Typography>
+              {s.student_email && (
+                <Typography variant="body2" sx={{ mb: 1 }}>
+                  連絡先メール:{' '}
+                  <Link href={`mailto:${s.student_email}`}>{s.student_email}</Link>
+                </Typography>
+              )}
               <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>
                 {s.message}
               </Typography>
