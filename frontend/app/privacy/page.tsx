@@ -1,3 +1,4 @@
+import NextLink from 'next/link'
 import { Box, Container, Typography, Divider } from '@mui/material'
 import { BackButton } from '@/components/common/BackButton'
 
@@ -87,7 +88,11 @@ export default function PrivacyPage() {
           7. お問い合わせ
         </Typography>
         <Typography variant="body1">
-          プライバシーに関するお問い合わせは、サービス内のお問い合わせフォームよりご連絡ください。
+          プライバシーに関するお問い合わせ（個人データの開示請求・削除依頼を含む）は、
+          <NextLink href="/contact" style={{ color: 'inherit', textDecoration: 'underline' }}>
+            お問い合わせフォーム
+          </NextLink>
+          よりご連絡ください。ログインしていなくても送信できます。
         </Typography>
       </Box>
     </Container>

@@ -241,6 +241,10 @@ func envPositiveInt(key string, def int) int {
 // IP単位: 1時間に5回まで
 var CompanyEntryRateLimiter KeyRateLimiter = NewRateLimiter(time.Hour, 5)
 
+// ContactRateLimiter はお問い合わせフォーム（未ログインで送れる）の IP 単位の制限器（SOCAIAGENT-895）。
+// 送るたびに運営へメールが飛ぶので、連打で通知を溢れさせないための上限。
+var ContactRateLimiter KeyRateLimiter = NewRateLimiter(time.Hour, envPositiveInt("CONTACT_RATE_LIMIT_PER_IP", 10))
+
 // LoginRateLimit はログインエンドポイントのレート制限ミドルウェア
 func LoginRateLimit(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {

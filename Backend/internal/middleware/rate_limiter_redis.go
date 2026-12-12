@@ -91,6 +91,7 @@ func UseRedisRateLimiters(rdb *redis.Client) {
 		"guest_ai_global":        &GuestAIGlobalRateLimiter,
 		"correlation_map":        &CorrelationMapRateLimiter,
 		"company_entry":          &CompanyEntryRateLimiter,
+		"contact":                &ContactRateLimiter,
 	} {
 		if mem, ok := (*target).(*RateLimiter); ok {
 			r := NewRedisRateLimiter(rdb, prefix, mem.window, mem.maxReqs)

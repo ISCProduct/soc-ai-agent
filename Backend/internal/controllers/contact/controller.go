@@ -1,0 +1,96 @@
+// Package contact はお問い合わせフォームの HTTP ハンドラ（SOCAIAGENT-895）。
+package contact
+
+import (
+	"net/http"
+	"net/mail"
+	"strings"
+	"unicode/utf8"
+
+	"Backend/internal/middleware"
+	"Backend/internal/models"
+	contactsvc "Backend/internal/services/contact"
+
+	"github.com/labstack/echo/v4"
+)
+
+// 入力の上限。DB の列幅（contact_inquiries）と揃える。
+const (
+	maxNameRunes  = 100
+	maxEmailBytes = 254 // RFC 5321 のアドレス長の上限
+	maxBodyRunes  = 5000
+)
+
+type Controller struct {
+	service *contactsvc.Service
+}
+
+func NewController(service *contactsvc.Service) *Controller {
+	return &Controller{service: service}
+}
+
+type submitRequest struct {
+	Category string `json:"category"`
+	Name     string `json:"name"`
+	Email    string `json:"email"`
+	Body     string `json:"body"`
+}
+
+// Submit POST /api/contact
+// 未ログインでも送れる。ログイン中（EchoOptionalUserAuth が実行者を載せたとき）はユーザー ID を紐づける。
+func (c *Controller) Submit(ctx echo.Context) error {
+	var req submitRequest
+	if err := ctx.Bind(&req); err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, "入力を読み取れませんでした")
+	}
+	in := contactsvc.Input{
+		Category: strings.TrimSpace(req.Category),
+		Name:     strings.TrimSpace(req.Name),
+		Email:    strings.TrimSpace(req.Email),
+		Body:     strings.TrimSpace(req.Body),
+	}
+	if msg := validate(in); msg != "" {
+		return echo.NewHTTPError(http.StatusBadRequest, msg)
+	}
+	if uid, ok := middleware.UserIDFromContext(ctx.Request().Context()); ok {
+		in.UserID = &uid
+	}
+
+	q, err := c.service.Submit(ctx.Request().Context(), in)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusInternalServerError, "送信に失敗しました。時間をおいて再度お試しください。")
+	}
+	return ctx.JSON(http.StatusCreated, map[string]any{"id": q.ID, "message": "お問い合わせを受け付けました。"})
+}
+
+// validate は入力の問題を利用者向けの文で返す。問題が無ければ空文字列。
+func validate(in contactsvc.Input) string {
+	if _, ok := models.ContactCategoryLabels[in.Category]; !ok {
+		return "お問い合わせの種別を選んでください"
+	}
+	if in.Name == "" {
+		return "お名前を入力してください"
+	}
+	if utf8.RuneCountInString(in.Name) > maxNameRunes {
+		return "お名前は100文字以内で入力してください"
+	}
+	if in.Email == "" {
+		return "返信先のメールアドレスを入力してください"
+	}
+	if len(in.Email) > maxEmailBytes || !isPlainEmail(in.Email) {
+		return "メールアドレスの形式が正しくありません"
+	}
+	if in.Body == "" {
+		return "お問い合わせ内容を入力してください"
+	}
+	if utf8.RuneCountInString(in.Body) > maxBodyRunes {
+		return "お問い合わせ内容は5000文字以内で入力してください"
+	}
+	return ""
+}
+
+// isPlainEmail は表示名や改行を含まない、アドレスだけの形式か。
+func isPlainEmail(s string) bool {
+	addr, err := mail.ParseAddress(s)
+	return err == nil && addr.Address == s && strings.Contains(s[strings.LastIndex(s, "@")+1:], ".")
+}

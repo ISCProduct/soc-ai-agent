@@ -1,4 +1,4 @@
-h1:SqsaExKweLDXGozxb4HJU2WvfJxjwzYo3hbtyZCK264=
+h1:J9BrOQAi4TWuzi8XP8VhhA0gnC+ccR3VcXJp2fhxcV8=
 000001_init_schema.up.sql h1:7/a/jDWOYKJebsHYFwcxHFTwpMlrRtMNTUDw9MasZUk=
 000002_create_user_refresh_tokens.up.sql h1:TwVBfn19t4a8Ljhh3cdNHHBlYs8ohnAOKGPbYkyof6Y=
 000003_add_withdrawn_users.up.sql h1:/yGy9guVbBsBonDXe6n7eE167F0OKoSBsgBIqFGMIjs=
@@ -111,3 +111,4 @@ h1:SqsaExKweLDXGozxb4HJU2WvfJxjwzYo3hbtyZCK264=
 20261205120000_add_company_relation_import_ownership.up.sql h1:51fdbj1gs1iKAqayR70fL6+RaVR037dsYllCFTN9NA4=
 20261207072902_create_interview_hint_gaps.up.sql h1:nISpoFTATfNXk2HqV6idt+FRnlUFOuytOOVIC3IQN+8=
 20261209120000_add_user_token_not_before.up.sql h1:YWD13JhPduC604ASV0d7FqO0+Dvx35ApvKFmNSGl/BU=
+20261212150000_create_contact_inquiries.up.sql h1:qpXaPnjz7G/CKb0U/joMPH92pksPyhZFasME0WdRQgI=

@@ -99,6 +99,8 @@ tags:
     description: リリースノート
   - name: companies
     description: 企業情報の投稿
+  - name: contact
+    description: お問い合わせフォーム（一般・開示請求・削除依頼）
   - name: ops
     description: 監視用（認証なし、またはトークン）
   - name: user
@@ -5091,6 +5093,44 @@ paths:
       responses:
         "200":
           description: 受け付けた
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /api/contact:
+    post:
+      tags: [contact]
+      summary: お問い合わせを受け付ける
+      description: |
+        プライバシーポリシー第7項が案内する窓口（SOCAIAGENT-895）。未ログインでも送れる。
+        `X-User-Token` があればユーザー ID を紐づける（無効なトークンは未ログイン扱い）。
+        DB に保存し、`CONTACT_NOTIFY_EMAILS` が設定されていれば運営へメールで知らせる。
+        IP単位のレート制限が掛かる。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [category, name, email, body]
+              properties:
+                category:
+                  type: string
+                  enum: [general, disclosure, deletion, other]
+                name:
+                  type: string
+                  maxLength: 100
+                email:
+                  type: string
+                  format: email
+                  maxLength: 254
+                body:
+                  type: string
+                  maxLength: 5000
+      responses:
+        "201":
+          description: 受け付けた
+        "400":
+          description: 入力が不正
         "429": { $ref: "#/components/responses/TooManyRequests" }
 
   /api/whats-new:

@@ -1,7 +1,7 @@
 # 実装に登録されている全エンドポイント。
 # 手で編集しない。次のコマンドで生成する:
 #   cd Backend && go test ./internal/routes/ -run TestRouteCatalog -update
-# 合計 348 本
+# 合計 349 本
 GET /api/ability-assessments
 POST /api/ability-assessments/:templateId/sessions
 GET /api/ability-assessments/sessions/:sessionId
@@ -266,6 +266,7 @@ POST /api/company-portal/students/:userID/tags
 DELETE /api/company-portal/students/:userID/tags/:tagID
 POST /api/company-portal/students/semantic-search
 GET /api/company-portal/tags
+POST /api/contact
 GET /api/entitlements
 POST /api/es/review
 POST /api/es/rewrite
