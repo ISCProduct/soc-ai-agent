@@ -1,0 +1,6 @@
+interface:
+  display_name: "issue-gate"
+  short_description: "Issue 作成前の開発ガバナンス監査（合格＋承認で /issue を実行）"
+  default_prompt: "Use $issue-gate to audit this request before creating an issue."
+policy:
+  allow_implicit_invocation: false
