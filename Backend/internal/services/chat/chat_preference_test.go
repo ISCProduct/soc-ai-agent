@@ -386,3 +386,26 @@ func TestRecalculateChatSession_SkipsPreferenceAnswers(t *testing.T) {
 		t.Fatalf("希望への答えは採点しない: %v %v", scores, err)
 	}
 }
+
+// 希望の質問と答えのペアは、診断の材料（品質チェック・要約・質問生成）から除く。
+// 相談の最初の自由入力・職種の答え・診断の答えは残す。
+func TestDiagnosisMessages_ExcludesPreferencePairs(t *testing.T) {
+	history := []models.ChatMessage{
+		assistant("こんにちは。どんなことを相談したいですか？"), user("東京でWebの仕事がしたい"),
+		assistant("どの職種に興味がありますか？"), user("エンジニア"),
+		assistant(leadConfirm + "合っていますか？\n\n勤務地: 東京都\n\n1. 合っている\n2. 直す"), user("合っている"),
+		assistant(leadIndustry + "近いものを選んでください。\n1. IT"), user("1"),
+		assistant("チームで働くのは好きですか？"), user("はい、好きです"),
+	}
+	var got []string
+	for _, m := range DiagnosisMessages(history) {
+		got = append(got, m.Content)
+	}
+	want := []string{"こんにちは。どんなことを相談したいですか？", "東京でWebの仕事がしたい", "どの職種に興味がありますか？", "エンジニア", "チームで働くのは好きですか？", "はい、好きです"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("got %q\nwant %q", got, want)
+	}
+	if texts := DiagnosisUserTexts(history); strings.Join(texts, "|") != "東京でWebの仕事がしたい|エンジニア|はい、好きです" {
+		t.Fatalf("要約に渡す発言: %q", texts)
+	}
+}

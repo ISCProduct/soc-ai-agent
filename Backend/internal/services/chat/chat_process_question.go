@@ -214,7 +214,7 @@ func (s *ChatService) selectNextQuestion(ctx context.Context, input processQuest
 		// targetCategory とは一致しないことがある。実際に狙った軸を受け取って
 		// 質問メッセージに残す(#1333)。
 		var usedCategory string
-		aiResponse, _, usedCategory, err = s.generateStrategicQuestion(ctx, recentHistory, req.UserID, req.SessionID, scoreMap, allCategories, askedTexts, req.IndustryID, jobCategoryID, targetLevel, currentPhase, askedCategoryCounts(history))
+		aiResponse, _, usedCategory, err = s.generateStrategicQuestion(ctx, promptHistory(history), req.UserID, req.SessionID, scoreMap, allCategories, askedTexts, req.IndustryID, jobCategoryID, targetLevel, currentPhase, askedCategoryCounts(history))
 		if usedCategory != "" {
 			targetCategory = usedCategory
 		}
@@ -237,6 +237,16 @@ func (s *ChatService) selectNextQuestion(ctx context.Context, input processQuest
 		}
 	}
 	return aiResponse, questionWeightID, targetCategory
+}
+
+// promptHistory は質問生成の LLM に渡す履歴。希望の質問と答えを除いてから最新10件にする
+// （先に切ると、質問が窓の外で答えだけが残ることがある。SOCAIAGENT-850）。
+func promptHistory(history []models.ChatMessage) []models.ChatMessage {
+	h := DiagnosisMessages(history)
+	if len(h) > 10 {
+		h = h[len(h)-10:]
+	}
+	return h
 }
 
 // countCompletedPhases は完了条件を満たしたフェーズの数（進捗ログ用）。
@@ -329,8 +339,8 @@ func (s *ChatService) collectAskedTexts(userID uint, sessionID string, history [
 		}
 	}
 
-	// 4-2. チャット履歴からもアシスタントの質問を収集
-	for _, msg := range history {
+	// 4-2. チャット履歴からもアシスタントの質問を収集（希望の質問は診断の質問ではないので除く）
+	for _, msg := range DiagnosisMessages(history) {
 		if msg.Role == "assistant" {
 			questionText := normalizeQuestionText(msg.Content)
 			if questionText != "" {

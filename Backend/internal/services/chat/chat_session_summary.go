@@ -31,13 +31,8 @@ func (s *ChatService) buildAndSaveSessionSummary(ctx context.Context, userID uin
 	if err != nil {
 		return nil, err
 	}
-	var lastUserTexts []string
-	for _, m := range msgs {
-		if m.Role == "user" && strings.TrimSpace(m.Content) != "" {
-			lastUserTexts = append(lastUserTexts, m.Content)
-		}
-	}
-	userContext := strings.Join(lastUserTexts, "\n---\n")
+	// 希望（分野・勤務地）への答えは診断の材料ではないので入れない（SOCAIAGENT-850）
+	userContext := strings.Join(DiagnosisUserTexts(msgs), "\n---\n")
 
 	// スコア要約
 	scores, _ := s.userWeightScoreRepo.FindByUserAndSession(userID, sessionID)

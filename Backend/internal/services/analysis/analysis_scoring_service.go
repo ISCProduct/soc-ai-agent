@@ -4,6 +4,7 @@ import (
 	"Backend/domain/repository"
 	"Backend/internal/models"
 	"Backend/internal/openai"
+	"Backend/internal/services/chat"
 	"Backend/internal/services/piimask"
 	"Backend/internal/services/shared"
 	"Backend/internal/usagectx"
@@ -243,12 +244,8 @@ func (s *AnalysisScoringService) BuildAnalysisSummary(ctx context.Context, userI
 				"progress":        summary.Progress,
 				"recommendations": summary.Recommendations,
 			})
-			var lastUserTexts []string
-			for _, m := range msgs {
-				if m.Role == "user" && strings.TrimSpace(m.Content) != "" {
-					lastUserTexts = append(lastUserTexts, m.Content)
-				}
-			}
+			// 希望（分野・勤務地）への答えは診断の材料ではないので入れない（SOCAIAGENT-850）
+			lastUserTexts := chat.DiagnosisUserTexts(msgs)
 			// 学生の発言は区切りで囲み、中の指示文に従わせない（SOCAIAGENT-700）
 			userContext := shared.WrapUntrustedText(strings.Join(lastUserTexts, "\n---\n"), "学生の発言")
 
