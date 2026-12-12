@@ -2,7 +2,7 @@
 # ローカルの compose は target: dev（Go と air がある）。デプロイの docker build は
 # ターゲット未指定なので runtime だけがイメージになる。
 
-FROM golang:1.26-bookworm AS builder
+FROM golang:1.27-bookworm AS builder
 
 WORKDIR /app
 
@@ -68,7 +68,7 @@ RUN if [ -d /tmp/ocr-scripts/wheels ] && [ "$(ls -A /tmp/ocr-scripts/wheels)" ];
  && rm -rf /tmp/ocr-scripts
 
 # ローカル compose 用。ソースはマウントされ、entrypoint が go run と air を使う。
-FROM golang:1.26-bookworm AS dev
+FROM golang:1.27-bookworm AS dev
 
 WORKDIR /app
 

@@ -125,3 +125,24 @@ func TestIsPrefecture(t *testing.T) {
 		t.Fatal("都道府県の判定")
 	}
 }
+
+// SOCAIAGENT-827: 法人番号が未解決の企業は検索結果でも基本情報のみ。解決済みはそのまま。
+func TestCompanySearchRepository_Search_法人番号未解決は基本情報のみ(t *testing.T) {
+	repo, mock := newCompanySearchMock(t)
+	mock.ExpectQuery("SELECT count(*)|" + visibleCompanySQL).WithArgs(true).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(2))
+	mock.ExpectQuery(visibleCompanySQL+"|AS corporate_number").WithArgs(true, 20).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "name", "description", "last_fetch_confidence", "last_model_used", "corporate_number"}).
+			AddRow(1, "未特定社", "AIが補完した説明", "low", "model-x", "").
+			AddRow(2, "特定済み社", "確認済みの説明", "high", "model-x", "1234567890123"))
+	rows, _, err := repo.Search(context.Background(), CompanySearchFilter{Limit: 20})
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("rows=%+v err=%v", rows, err)
+	}
+	if !rows[0].BasicOnly || rows[0].Description != "" || rows[0].LastFetchConfidence != "" || rows[0].LastModelUsed != "" || rows[0].Name != "未特定社" {
+		t.Fatalf("未解決は基本情報のみのはず: %+v", rows[0])
+	}
+	if rows[1].BasicOnly || rows[1].Description != "確認済みの説明" {
+		t.Fatalf("解決済みは変えない: %+v", rows[1])
+	}
+}
