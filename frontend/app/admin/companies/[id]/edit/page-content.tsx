@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { formatDateTime } from '@/lib/i18n/format'
 import Link from 'next/link'
 import { useParams } from 'next/navigation'
@@ -26,10 +26,8 @@ import { AdminPanel } from '@/components/admin/AdminPanel'
 import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContainer'
 import { CompanyAspectTabs } from '@/components/admin/CompanyAspectTabs'
 import { ErrorAlert } from '@/components/common/ErrorAlert'
-import { adminFetchJson, toAdminLoadErrorMessage } from '@/lib/admin/fetch'
-
-const COMPANY_LOAD_ERROR = '企業情報の取得に失敗しました'
-const COMPANY_FORBIDDEN = 'この企業情報を見る権限がありません。'
+import { adminFetchJson, toAdminErrorMessage } from '@/lib/admin/fetch'
+import { COMPANY_LOAD_ERROR, COMPANY_LOAD_ERROR_OPTIONS, loadErrorText } from '@/lib/admin/company-load-error'
 
 type CompanyTechResponse = {
   name?: string
@@ -141,15 +139,24 @@ export default function PageContent() {
 
   // 読み込みに失敗している間は保存させない（空のまま保存すると技術情報を空で上書きする。SOCAIAGENT-928）
   const [loadError, setLoadError] = useState('')
+  // 一度でも読み込めたか。初回の読み込みが終わる前に保存すると、空の技術情報で上書きする
+  const [loaded, setLoaded] = useState(false)
+  // 後から届いた古い応答で上書きしないよう、最新の呼び出しだけ反映する（id 変更時も）
+  const loadSeqRef = useRef(0)
 
   const loadCompany = () => {
-    adminFetchJson<CompanyTechResponse>(
+    const seq = ++loadSeqRef.current
+    adminFetchJson<CompanyTechResponse | null>(
       `/api/admin/companies/${id}`,
       { headers: authService.getAdminFetchHeaders() },
       COMPANY_LOAD_ERROR,
     )
       .then((data) => {
+        if (seq !== loadSeqRef.current) return
+        // 200 でも本文が空・null なら企業データとして扱わない
+        if (!data || typeof data !== 'object') throw new Error('empty company response')
         setLoadError('')
+        setLoaded(true)
         setName(data.name || '')
         setIndustry(data.industry || '')
         setTechStack(parseJsonArray(data.tech_stack || ''))
@@ -158,14 +165,20 @@ export default function PageContent() {
         setDevStyle(data.development_style || '')
         setTechFetchedAt(data.tech_fetched_at || null)
       })
-      .catch((e: unknown) => setLoadError(toAdminLoadErrorMessage(e, COMPANY_FORBIDDEN, COMPANY_LOAD_ERROR)))
+      .catch((e: unknown) => {
+        if (seq === loadSeqRef.current) setLoadError(toAdminErrorMessage(e, COMPANY_LOAD_ERROR_OPTIONS))
+      })
   }
 
   useEffect(() => {
+    setLoaded(false)
+    setLoadError('')
     loadCompany()
   }, [id])
 
   const handleAiFetch = async (force = false) => {
+    // 読み直し失敗中は保存を伴う取得をさせない（SOCAIAGENT-928）
+    if (loadError) return
     setFetchLoading(true)
     setError('')
     setSuccess('')
@@ -238,7 +251,7 @@ export default function PageContent() {
   }
 
   const busy = fetchLoading || saving
-  const saveDisabled = busy || Boolean(loadError)
+  const saveDisabled = busy || !loaded || Boolean(loadError)
   const chipValues: Record<Exclude<TechFieldKey, 'development_style'>, string[]> = {
     tech_stack: techStack,
     infra_stack: infraStack,
@@ -271,7 +284,10 @@ export default function PageContent() {
       />
 
       <CompanyAspectTabs companyId={id} active="tech" industry={industry} />
-      <ErrorAlert error={loadError} />
+      <ErrorAlert
+        error={loadErrorText(loadError, loaded)}
+        action={<Button color="inherit" size="small" onClick={loadCompany}>再読み込み</Button>}
+      />
       <ErrorAlert error={error} />
       {!isPlatform && (
         <Alert severity="info" sx={{ mb: 2 }}>
@@ -284,7 +300,9 @@ export default function PageContent() {
         </Alert>
       )}
 
-      {!profile.techAspectEnabled ? (
+      {!loaded ? (
+        !loadError && <CircularProgress aria-label="企業情報を読み込み中" sx={{ display: 'block', mx: 'auto', my: 4 }} />
+      ) : !profile.techAspectEnabled ? (
         <Alert severity="info" sx={{ mb: 2 }}>
           {profile.techDisabledMessage || 'この業界では技術情報の登録は不要です。'}
           <Box sx={{ mt: 1.5 }}>
@@ -324,12 +342,16 @@ export default function PageContent() {
                   variant="outlined"
                   color="secondary"
                   onClick={() => handleAiFetch(false)}
-                  disabled={busy}
+                  disabled={busy || Boolean(loadError)}
                   startIcon={fetchLoading ? <CircularProgress size={16} color="inherit" /> : null}
                 >
                   {fetchLoading ? '取得中…' : `${profile.techAspectLabel}を取得`}
                 </Button>
-                <Button variant="outlined" onClick={() => handleAiFetch(true)} disabled={busy}>
+                <Button
+                  variant="outlined"
+                  onClick={() => handleAiFetch(true)}
+                  disabled={busy || Boolean(loadError)}
+                >
                   最新の情報に更新
                 </Button>
                 {isPlatform && (

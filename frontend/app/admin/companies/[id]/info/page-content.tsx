@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useReducer, useState } from 'react'
+import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { useParams } from 'next/navigation'
 import {
   Alert,
@@ -26,10 +26,8 @@ import {
   type CompanyInfoForm,
 } from '@/lib/admin/company-info-form'
 import { CompanyUsersPanel } from '@/components/admin/CompanyUsersPanel'
-import { adminFetchJson, toAdminLoadErrorMessage } from '@/lib/admin/fetch'
-
-const COMPANY_LOAD_ERROR = '企業情報の取得に失敗しました'
-const COMPANY_FORBIDDEN = 'この企業情報を見る権限がありません。'
+import { adminFetchJson, toAdminErrorMessage } from '@/lib/admin/fetch'
+import { COMPANY_LOAD_ERROR, COMPANY_LOAD_ERROR_OPTIONS, loadErrorText } from '@/lib/admin/company-load-error'
 
 export default function PageContent() {
   const params = useParams()
@@ -69,22 +67,35 @@ export default function PageContent() {
 
   // 読み込みに失敗している間は保存させない（空の入力欄のまま保存すると企業データを空で上書きする。SOCAIAGENT-928）
   const [loadError, setLoadError] = useState('')
+  // 一度でも読み込めたか。初回の読み込みが終わるまでは入力欄を出さない
+  const [loaded, setLoaded] = useState(false)
+  // 後から届いた古い応答で上書きしないよう、最新の呼び出しだけ反映する（id 変更時も）
+  const loadSeqRef = useRef(0)
 
   const loadCompany = () => {
-    adminFetchJson<Record<string, unknown>>(
+    const seq = ++loadSeqRef.current
+    adminFetchJson<Record<string, unknown> | null>(
       `/api/admin/companies/${id}`,
       { headers: authService.getAdminFetchHeaders() },
       COMPANY_LOAD_ERROR,
     )
       .then((data) => {
+        if (seq !== loadSeqRef.current) return
+        // 200 でも本文が空・null なら企業データとして扱わない
+        if (!data || typeof data !== 'object') throw new Error('empty company response')
         dispatch({ type: 'loaded', data })
         setPreviewPending(false)
         setLoadError('')
+        setLoaded(true)
       })
-      .catch((e: unknown) => setLoadError(toAdminLoadErrorMessage(e, COMPANY_FORBIDDEN, COMPANY_LOAD_ERROR)))
+      .catch((e: unknown) => {
+        if (seq === loadSeqRef.current) setLoadError(toAdminErrorMessage(e, COMPANY_LOAD_ERROR_OPTIONS))
+      })
   }
 
   useEffect(() => {
+    setLoaded(false)
+    setLoadError('')
     loadCompany()
   }, [id])
 
@@ -121,6 +132,8 @@ export default function PageContent() {
   }
 
   const handleForceFetchAndSave = async () => {
+    // 読み直し失敗中は DB 更新付きの再取得をさせない（SOCAIAGENT-928）
+    if (loadError) return
     setForceLoading(true)
     setError('')
     setSuccess('')
@@ -261,7 +274,10 @@ export default function PageContent() {
       backHref="/admin/companies"
     >
       <CompanyAspectTabs companyId={id} active="info" industry={industry} />
-      <ErrorAlert error={loadError} />
+      <ErrorAlert
+        error={loadErrorText(loadError, loaded)}
+        action={<Button color="inherit" size="small" onClick={loadCompany}>再読み込み</Button>}
+      />
       <ErrorAlert error={error} />
       {success && <Alert severity="success" sx={{ mb: 2 }}>{success}</Alert>}
       {isLowTrust && (
@@ -285,6 +301,8 @@ export default function PageContent() {
         </Alert>
       )}
 
+      {!loaded && !loadError && <CircularProgress aria-label="企業情報を読み込み中" sx={{ display: 'block', mx: 'auto', my: 4 }} />}
+      {loaded && (
       <Stack spacing={2}>
         <TextField label="企業名" value={name} onChange={(e) => setField('name', e.target.value)} required />
 
@@ -311,7 +329,7 @@ export default function PageContent() {
           <Button
             variant="outlined"
             onClick={handleForceFetchAndSave}
-            disabled={forceLoading || aiLoading}
+            disabled={forceLoading || aiLoading || Boolean(loadError)}
             startIcon={forceLoading ? <CircularProgress size={14} color="inherit" /> : null}
           >
             {forceLoading ? '再取得中...' : '強制再取得して保存'}
@@ -464,6 +482,7 @@ export default function PageContent() {
           </Alert>
         )}
       </Stack>
+      )}
       {isPlatform ? (
         <CompanyUsersPanel companyId={id} />
       ) : (
