@@ -116,7 +116,9 @@ rag-rebuild:
 rag-smoke:
 	@echo "Chroma:" && curl -sf http://127.0.0.1:8000/api/v2/heartbeat && echo
 	@echo "RAG health:" && curl -sf http://127.0.0.1:9000/health && echo
-	@echo "RAG vector/status:" && curl -sf http://127.0.0.1:9000/vector/status && echo
+	@# /vector/status は内部認証が要る。トークンを読めない(終了コード3)ときだけ警告してスキップする。
+	@echo "RAG vector/status:"; ./scripts/rag-internal-curl.sh /vector/status; rc=$$?; \
+		if [ $$rc -eq 0 ]; then echo; elif [ $$rc -ne 3 ]; then exit $$rc; fi
 	@curl -sf http://127.0.0.1:9000/health | grep -q '"vector_store"' || (echo "旧イメージの可能性: make rag-rebuild" && exit 1)
 
 # ── Live2D面接官の資産 ──────────────────────────────────────────

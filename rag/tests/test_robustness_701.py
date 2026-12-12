@@ -155,7 +155,8 @@ def test_index_status_hides_collection_error_text(monkeypatch):
         ("/es/review", {"es_text": "x", "company_name": "あ" * 201}),
         ("/es/review", {"es_text": "x", "tech_stack": "あ" * 2001}),
         ("/company/context", {"company_name": "あ" * 201, "content": "x"}),
-        ("/company/context", {"company_name": "架空商事", "content": "x", "context_type": "other"}),
+        # 未知の短い context_type は 422 にしない（SOCAIAGENT-773）。長すぎる値だけ拒否する。
+        ("/company/context", {"company_name": "架空商事", "content": "x", "context_type": "x" * 33}),
         ("/vector/reembed", {"company_name": "あ" * 201}),
         ("/student-search/index", {"user_id": 1, "text": "あ" * 20001}),
     ],

@@ -8,6 +8,8 @@ package routes
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -16,6 +18,7 @@ import (
 	companycontrollers "Backend/internal/controllers/company"
 	"Backend/internal/middleware"
 	"Backend/internal/repositories"
+	hrsvc "Backend/internal/services/hr"
 
 	sqlmock "github.com/DATA-DOG/go-sqlmock"
 	"github.com/labstack/echo/v4"
@@ -225,7 +228,7 @@ func TestUnverifiedCompanyCannotReachStudentOrScoutAPIs(t *testing.T) {
 		method string
 		path   string
 	}{
-		{http.MethodGet, "/api/company-portal/students"},
+		// 学生一覧（GET /students）は審査前でも仮名で開く（SOCAIAGENT-907）。下の別テストで確認する。
 		{http.MethodPost, "/api/company-portal/students/semantic-search"},
 		{http.MethodGet, "/api/company-portal/students/5"},
 		{http.MethodPost, "/api/company-portal/scouts"},
@@ -248,4 +251,118 @@ func TestUnverifiedCompanyCannotReachStudentOrScoutAPIs(t *testing.T) {
 			assert.Contains(t, rec.Body.String(), "審査が完了するまで")
 		})
 	}
+}
+
+// ── EchoMarkCompanyVerified（学生一覧の仮名表示, SOCAIAGENT-907） ─────────
+
+func runMarkVerified(t *testing.T, repo *repositories.CompanyRepository, companyID uint) (reached bool, verified bool, status int) {
+	t.Helper()
+	e := echo.New()
+	req := httptest.NewRequest(http.MethodGet, "/api/company-portal/students", nil)
+	req = req.WithContext(context.WithValue(req.Context(), middleware.CompanyIDContextKey, companyID))
+	rec := httptest.NewRecorder()
+	c := e.NewContext(req, rec)
+	handler := EchoMarkCompanyVerified(repo)(func(c echo.Context) error {
+		reached = true
+		verified = middleware.CompanyVerifiedFromContext(c.Request().Context())
+		return c.NoContent(http.StatusOK)
+	})
+	if err := handler(c); err != nil {
+		e.HTTPErrorHandler(err, c)
+	}
+	return reached, verified, rec.Code
+}
+
+func TestEchoMarkCompanyVerified(t *testing.T) {
+	tests := []struct {
+		name         string
+		setup        func(sqlmock.Sqlmock)
+		wantReached  bool
+		wantVerified bool
+		wantStatus   int
+	}{
+		{"未審査は通して未審査として載せる", func(m sqlmock.Sqlmock) {
+			m.ExpectQuery("SELECT \\* FROM `companies`").WillReturnRows(sqlmock.NewRows([]string{"id", "is_verified"}).AddRow(10, false))
+		}, true, false, http.StatusOK},
+		{"審査済みは審査済みとして載せる", func(m sqlmock.Sqlmock) {
+			m.ExpectQuery("SELECT \\* FROM `companies`").WillReturnRows(sqlmock.NewRows([]string{"id", "is_verified"}).AddRow(10, true))
+		}, true, true, http.StatusOK},
+		{"企業が無ければ未審査として扱う", func(m sqlmock.Sqlmock) {
+			m.ExpectQuery("SELECT \\* FROM `companies`").WillReturnError(gorm.ErrRecordNotFound)
+		}, true, false, http.StatusOK},
+		{"DBエラーは判定できないので500", func(m sqlmock.Sqlmock) {
+			m.ExpectQuery("SELECT \\* FROM `companies`").WillReturnError(errors.New("db down"))
+		}, false, false, http.StatusInternalServerError},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo, mock := newCompanyRepoMock(t)
+			tt.setup(mock)
+			reached, verified, status := runMarkVerified(t, repo, 10)
+			assert.Equal(t, tt.wantReached, reached)
+			assert.Equal(t, tt.wantVerified, verified)
+			assert.Equal(t, tt.wantStatus, status)
+		})
+	}
+}
+
+// unverifiedListSearchStub は学生一覧のルート確認用。一覧以外は呼ばれない想定。
+type unverifiedListSearchStub struct{}
+
+func (unverifiedListSearchStub) Search(uint, repositories.StudentSearchFilters) (*hrsvc.StudentSearchResult, error) {
+	return &hrsvc.StudentSearchResult{Items: []hrsvc.StudentListItem{
+		{StudentSearchRow: repositories.StudentSearchRow{UserID: 11, Name: "山田 太郎", SchoolName: "テスト専門学校", TargetLevel: "IT"}},
+	}, Total: 1}, nil
+}
+func (unverifiedListSearchStub) SemanticSearch(context.Context, uint, string, repositories.StudentSearchFilters) (*hrsvc.StudentSearchResult, error) {
+	return nil, errors.New("not expected")
+}
+func (unverifiedListSearchStub) AddTag(uint, uint, uint, string) error {
+	return errors.New("not expected")
+}
+func (unverifiedListSearchStub) RemoveTag(uint, uint) error          { return errors.New("not expected") }
+func (unverifiedListSearchStub) ListTagNames(uint) ([]string, error) { return nil, nil }
+func (unverifiedListSearchStub) ListTagsForUser(uint, uint) ([]hrsvc.StudentTagView, error) {
+	return nil, nil
+}
+func (unverifiedListSearchStub) IdentityRevealed(uint, uint) (bool, error) { return false, nil }
+
+// 審査前の企業でも、ルート経由で学生一覧が仮名つき・絞った内容で返る（SOCAIAGENT-907）。
+func TestUnverifiedCompanyGetsRestrictedStudentList(t *testing.T) {
+	users, userMock := newCompanyUserRepoMock(t)
+	companies, companyMock := newCompanyRepoMock(t)
+	students := companycontrollers.NewCompanyStudentController(unverifiedListSearchStub{}, nil, nil)
+	students.SetPseudonymKey("test-secret")
+	e := echo.New()
+	SetupCompanyAuthRoutes(
+		e.Group("/api"),
+		&companycontrollers.CompanyAuthController{},
+		&companycontrollers.CompanyPortalController{},
+		nil,
+		students,
+		nil, nil, nil, nil,
+		&companycontrollers.CompanyPortalScoutController{},
+		testCompanySecret,
+		users,
+		companies,
+	)
+	userMock.ExpectQuery("SELECT \\* FROM `company_users`").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "company_id", "email", "password"}).AddRow(1, 10, "hr@example.com", "hashed"))
+	companyMock.ExpectQuery("SELECT \\* FROM `companies`").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "is_verified"}).AddRow(10, false))
+
+	req := httptest.NewRequest(http.MethodGet, "/api/company-portal/students", nil)
+	req.Header.Set("X-Company-User-Token", validCompanyToken(t))
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var got hrsvc.StudentSearchResult
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	assert.True(t, got.Restricted)
+	require.Len(t, got.Items, 1)
+	assert.Zero(t, got.Items[0].UserID)
+	assert.Empty(t, got.Items[0].Name)
+	assert.Empty(t, got.Items[0].SchoolName)
+	assert.NotEmpty(t, got.Items[0].Pseudonym)
 }

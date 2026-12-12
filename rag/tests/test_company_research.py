@@ -6,6 +6,14 @@ from unittest.mock import MagicMock, patch
 import company_research_store as store
 
 
+class ChromaCollectionName(str):
+    """Chroma 0.6.x の list_collections() が返す文字列サブクラス。"""
+
+    @property
+    def name(self):
+        raise NotImplementedError
+
+
 def test_split_text_respects_size_and_overlap():
     text = "当社は合成データの会社です。" * 100  # 1400字
     chunks = store.split_text(text, size=300, overlap=50)
@@ -49,6 +57,53 @@ def test_index_replaces_document_chunks(client):
     assert meta["company_id"] == 5 and meta["document_id"] == 11 and meta["source_type"] == "edinet"
 
 
+def test_index_embeds_outside_lock(client):
+    """埋め込み（外部サービス待ち）の間は、他の企業の操作を止めない。"""
+    import threading
+
+    col, chroma = _collection()
+    acquired: list[bool] = []
+
+    def embed(ts):
+        def try_lock():
+            ok = store._COMPANY_RESEARCH_INDEX_LOCK.acquire(blocking=False)
+            if ok:
+                store._COMPANY_RESEARCH_INDEX_LOCK.release()
+            acquired.append(ok)
+        t = threading.Thread(target=try_lock)
+        t.start()
+        t.join()
+        return [[0.1, 0.2] for _ in ts]
+
+    with patch.object(store, "get_chroma_client", return_value=chroma), \
+         patch("routers.company_research.embed_texts", side_effect=embed):
+        res = client.post("/company-research/index", json={
+            "company_id": 5,
+            "documents": [{"document_id": 11, "source_type": "edinet", "body": "合成の事業説明です。"}],
+        })
+    assert res.status_code == 200, res.text
+    assert acquired == [True]
+
+
+def test_index_rejects_stale_vectors_after_reset_during_embedding(client):
+    """埋め込み中にリセット・削除が走ったら、古いベクトルを書き込まない（Backend は次回また送る）。"""
+    col, chroma = _collection()
+    chroma.list_collections.return_value = []
+
+    def embed(ts):
+        store.reset_collection()
+        return [[0.1, 0.2] for _ in ts]
+
+    with patch.object(store, "get_chroma_client", return_value=chroma), \
+         patch("routers.company_research.embed_texts", side_effect=embed):
+        res = client.post("/company-research/index", json={
+            "company_id": 5,
+            "documents": [{"document_id": 11, "source_type": "edinet", "body": "合成の事業説明です。"}],
+        })
+    assert res.status_code == 409, res.text
+    col.upsert.assert_not_called()
+
+
 def test_query_filters_by_company(client):
     col, chroma = _collection()
     col.query.return_value = {
@@ -76,11 +131,69 @@ def test_query_two_companies_uses_in(client):
     assert col.query.call_args.kwargs["where"] == {"company_id": {"$in": [5, 6]}}
 
 
+def test_similar_companies_ranks_by_company_document_vectors(client):
+    col, chroma = _collection()
+    col.get.return_value = {"embeddings": [[1.0, 0.0], [1.0, 0.0]]}
+    col.query.side_effect = [
+        {"metadatas": [[{"company_id": 8}]], "distances": [[0.1]]},
+        {"metadatas": [[{"company_id": 9}]], "distances": [[0.9]]},
+    ]
+    with patch.object(store, "get_chroma_client", return_value=chroma):
+        res = client.post("/company-research/similar", json={"company_id": 5, "limit": 2})
+    assert res.status_code == 200, res.text
+    results = res.json()["companies"]
+    assert [row["company_id"] for row in results] == [8, 9]
+    assert results[0]["score"] > results[1]["score"]
+    assert col.get.call_args.kwargs["where"] == {"company_id": 5}
+    assert [call.kwargs["where"] for call in col.query.call_args_list] == [
+        {"company_id": {"$nin": [5]}},
+        {"company_id": {"$nin": [5, 8]}},
+    ]
+
+
+def test_similar_companies_finds_distinct_companies_beyond_many_chunks(client):
+    col, chroma = _collection()
+    col.get.return_value = {"embeddings": [[1.0, 0.0]]}
+    # 先頭100件が同一企業でも、企業除外フィルターで次の企業を検索できる。
+    col.query.side_effect = [
+        {"metadatas": [[{"company_id": 8}]], "distances": [[0.1]]},
+        {"metadatas": [[{"company_id": 9}]], "distances": [[0.2]]},
+    ]
+    with patch.object(store, "get_chroma_client", return_value=chroma):
+        res = client.post("/company-research/similar", json={"company_id": 5, "limit": 2})
+    assert res.status_code == 200, res.text
+    assert [row["company_id"] for row in res.json()["companies"]] == [8, 9]
+
+
+def test_similar_companies_returns_empty_when_source_has_no_vectors(client):
+    col, chroma = _collection()
+    col.get.return_value = {"embeddings": [], "metadatas": []}
+    with patch.object(store, "get_chroma_client", return_value=chroma):
+        res = client.post("/company-research/similar", json={"company_id": 5})
+    assert res.status_code == 200, res.text
+    assert res.json()["companies"] == []
+
+
+def test_reset_collection_deletes_only_company_research_collection(client):
+    col, chroma = _collection()
+    chroma.list_collections.return_value = [
+        ChromaCollectionName(store.physical_collection_name("company_research")),
+        ChromaCollectionName("es_review"),
+    ]
+    with patch.object(store, "get_chroma_client", return_value=chroma):
+        res = client.post("/company-research/reset")
+    assert res.status_code == 200, res.text
+    chroma.delete_collection.assert_called_once_with(store.physical_collection_name("company_research"))
+
+
 def test_requires_internal_token():
     from fastapi.testclient import TestClient
     import main
-    res = TestClient(main.app).post("/company-research/query", json={"company_ids": [5], "question": "x"})
-    assert res.status_code in (401, 403)
+    client = TestClient(main.app)
+    query_res = client.post("/company-research/query", json={"company_ids": [5], "question": "x"})
+    reset_res = client.post("/company-research/reset")
+    assert query_res.status_code in (401, 403)
+    assert reset_res.status_code in (401, 403)
 
 
 def test_split_text_overlap_never_exceeds_size():

@@ -1,14 +1,17 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Box, ButtonBase, Stack, Typography } from '@mui/material'
 import CheckIcon from '@mui/icons-material/Check'
 import { UI } from '@/lib/design/tokens'
 import type { ReviewProgress } from '../types'
+import { nextDisplayPercent } from '../utils'
 
 /** Backend の progress.stage（0〜3）と同じ並び */
 export const REVIEW_STAGES = ['書類を読み取る', '内容を確認する', 'レポートを書く', '仕上げをする'] as const
 const HEADLINES = ['書類を読み取っています', '内容を確認しています', 'レポートを書いています', '仕上げをしています'] as const
+
+const PERCENT_TICK_MS = 500
 
 /** 通常かかる時間の目安（秒）。これを超えたら「お知らせ」を出す */
 export const EXPECTED_SECONDS = { min: 30, max: 60 } as const
@@ -69,9 +72,18 @@ export function ResumeRunningCard({ progress, fileName, targetLabel, candidateLa
     return () => clearInterval(timer)
   }, [])
 
+  // ％は節目ごとの固定値で届くので、表示は 0.5 秒ごとに少しずつ進める（SOCAIAGENT-844）
+  const progressRef = useRef(progress)
+  progressRef.current = progress
+  const [display, setDisplay] = useState(progress?.percent ?? 0)
+  useEffect(() => {
+    const timer = setInterval(() => setDisplay((d) => nextDisplayPercent(d, progressRef.current, PERCENT_TICK_MS / 1000)), PERCENT_TICK_MS)
+    return () => clearInterval(timer)
+  }, [])
+
   // 想定外の段階番号が来ても表示が崩れないよう 0〜最終段階に収める
   const stage = Math.min(Math.max(progress?.stage ?? 0, 0), REVIEW_STAGES.length - 1)
-  const percent = progress?.percent ?? 0
+  const percent = Math.floor(display)
   const over = elapsed > EXPECTED_SECONDS.max
   const rows = [
     ['書類', fileName],

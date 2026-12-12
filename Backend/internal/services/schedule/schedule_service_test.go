@@ -111,7 +111,9 @@ func TestScheduleService_Create_MissingCompanyName(t *testing.T) {
 
 	_, err := svc.Create(1, "  ", "es", "ES提出", time.Now().Add(24*time.Hour), "")
 	assert.Error(t, err, "company_nameが空の場合はエラー")
-	assert.Contains(t, err.Error(), "company_name")
+	// controller は型で 400 にする。文言は API の本文にそのまま出るので変えない（SOCAIAGENT-840）
+	assert.ErrorIs(t, err, schedule.ErrCompanyNameRequired)
+	assert.Equal(t, "company_name is required", err.Error())
 }
 
 func TestScheduleService_Create_MissingScheduledAt(t *testing.T) {
@@ -120,7 +122,8 @@ func TestScheduleService_Create_MissingScheduledAt(t *testing.T) {
 
 	_, err := svc.Create(1, "テスト", "es", "ES提出", time.Time{}, "")
 	assert.Error(t, err, "scheduled_atがゼロの場合はエラー")
-	assert.Contains(t, err.Error(), "scheduled_at")
+	assert.ErrorIs(t, err, schedule.ErrScheduledAtRequired)
+	assert.Equal(t, "scheduled_at is required", err.Error())
 }
 
 func TestScheduleService_Get_ForbiddenForOtherUser(t *testing.T) {

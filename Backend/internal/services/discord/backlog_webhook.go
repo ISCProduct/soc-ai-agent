@@ -133,6 +133,25 @@ var backlogFieldLabels = map[string]string{
 	"resolution": "完了理由",
 }
 
+// backlogValueNames は、Backlog の Webhook が ID で送ってくる項目の ID → 表示名（SOCAIAGENT-846）。
+// 載っていない ID・名前で届いた値はそのまま出す。
+// ponytail: 状態は SOCAIAGENT プロジェクトの値を固定で持つ。状態を増やしたらここにも足す（API で引くなら Lambda に Backlog の API キーが要る）
+var backlogValueNames = map[string]map[string]string{
+	"status": {
+		"1": "未対応", "2": "処理中", "416375": "PR確認待ち", "416451": "保留",
+		"3": "処理済み", "437943": "ステージング環境反映", "437944": "リリース待ち", "4": "完了",
+	},
+	"priority":   {"2": "高", "3": "中", "4": "低"},
+	"resolution": {"0": "対応済み", "1": "対応しない", "2": "無効", "3": "重複", "4": "再現しない"},
+}
+
+func changeValueName(field, value string) string {
+	if name, ok := backlogValueNames[field][strings.TrimSpace(value)]; ok {
+		return name
+	}
+	return value
+}
+
 // maxCommentRunes はコメント本文を通知に載せる最大文字数。
 const maxCommentRunes = 300
 
@@ -158,7 +177,7 @@ func FormatBacklogWebhook(ev backlogWebhookEvent, issueBase string) string {
 		if name == "" {
 			name = escapeMarkdown(oneLine(c.Field))
 		}
-		fmt.Fprintf(&b, "\n・%s: %s → %s", name, escapeMarkdown(orDash(c.OldValue)), escapeMarkdown(orDash(c.NewValue)))
+		fmt.Fprintf(&b, "\n・%s: %s → %s", name, escapeMarkdown(orDash(changeValueName(c.Field, c.OldValue))), escapeMarkdown(orDash(changeValueName(c.Field, c.NewValue))))
 	}
 	if ev.Content.Comment != nil {
 		if text := strings.TrimSpace(ev.Content.Comment.Content); text != "" {
