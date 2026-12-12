@@ -32,6 +32,7 @@ import (
 	"Backend/internal/ragclient"
 	"Backend/internal/repositories"
 	"Backend/internal/routes"
+	"Backend/internal/safego"
 	"Backend/internal/scraper"
 	abilitysvc "Backend/internal/services/ability"
 	"Backend/internal/services/admin"
@@ -85,6 +86,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/labstack/echo/v4"
 )
@@ -345,6 +347,7 @@ func main() {
 	// 国税庁 法人番号システムで法人番号を特定できるようにする(未設定なら無効)。
 	houjinBangouClient := houjinbangou.NewClientFromEnv()
 	gbizInfoService.SetCorporateNumberFinder(houjinBangouClient)
+	infoFetcher.SetHoujinAddressFinder(houjinBangouClient) // gBiz に所在地が無い企業を法人番号APIで補う(#825)
 	relationsFetcher := company.NewCompanyRelationsFetcher(companyRepo, companyRelationRepo, aiClient, gbizInfoService)
 	relationsFetcher.SetSearchBudget(companySearchBudget)
 	relationsFetcher.SetSearchFlight(companySearchFlight)
@@ -579,6 +582,7 @@ func main() {
 	adminAIBudgetController := admincontrollers.NewAIBudgetController(aiBudgetService, auditLogService)
 	userAIBudgetController := usercontrollers.NewAIBudgetController(aiBudgetService)
 	adminVectorService := admin.NewAdminVectorService()
+	adminVectorService.SetCompanyResearchRepository(companyResearchRepo)
 	adminVectorService.SetUsageReporter(aiClient) // 再埋め込みの Web Search・要約の使用量（SOCAIAGENT-555）
 	adminVectorController := admincontrollers.NewAdminVectorController(adminVectorService)
 	profileRecalcService := flywheel.NewProfileRecalculationService(profileRecalcRepo, companyRepo)
@@ -608,7 +612,11 @@ func main() {
 	// Googleカレンダー連携
 	googleTokenRepo := repositories.NewUserGoogleTokenRepository(db)
 	calendarSyncService := schedule.NewCalendarSyncService(googleTokenRepo, scheduleRepo, oauthConfig)
+	// 同期の送信待ちは DB に残し、保存直後と定期処理の両方から送る（SOCAIAGENT-830）。
+	calendarSyncService.SetOutbox(repositories.NewCalendarSyncJobRepository(db), scheduleRepo)
 	scheduleService.SetCalendarSyncService(calendarSyncService)
+	// 取りこぼし（保存直後の送信の失敗・デプロイや OOM でのプロセス停止）を拾い直す。
+	safego.Every(30*time.Second, false, calendarSyncService.RunPending)
 	googleCalendarController := schedulecontrollers.NewGoogleCalendarController(calendarSyncService)
 	scheduleController := schedulecontrollers.NewScheduleController(scheduleService)
 	esReviewController := escontrollers.NewESReviewController(aiClient)
@@ -642,6 +650,7 @@ func main() {
 	studentSearchService := hr.NewStudentSearchService(studentSearchRepo, companyStudentTagRepo, studentSemanticClient)
 	industryRepo := repositories.NewIndustryRepository(db)
 	companyStudentController := companycontrollers.NewCompanyStudentController(studentSearchService, hrStudentAnalysisService, industryRepo)
+	companyStudentController.SetPseudonymKey(cfg.CompanyUserSecret)
 	userPreferenceRepo := repositories.NewUserPreferenceRepository(db)
 	// 希望条件の保存とプロフィール更新の両方から同じ同期処理を呼ぶ (#1094)
 	scoutIndexSyncer := hr.NewStudentIndexSyncer(userPreferenceRepo, studentSemanticClient)
@@ -685,7 +694,7 @@ func main() {
 		ondemandFill.SetSearchBudget(companySearchBudget)
 		researchChatService.SetOnDemandFiller(ondemandFill)
 	}
-	routes.SetupCompanyResearchRoutes(api, companycontrollers.NewResearchChatController(researchChatService, subjectReader), cfg.UserSecret, userDeletionService, organizationService, aiBudgetGuards)
+	routes.SetupCompanyResearchRoutes(api, companycontrollers.NewResearchChatController(researchChatService, subjectReader), companycontrollers.NewSimilarController(companyRepo, researchRAG), cfg.UserSecret, userDeletionService, organizationService, aiBudgetGuards)
 	// 学生向けの企業検索（SOCAIAGENT-612）。業界・地域・職種で絞り込み、企業名順で返す
 	routes.SetupCompanySearchRoutes(api, companysearchcontrollers.NewController(repositories.NewCompanySearchRepository(db)), cfg.UserSecret, userDeletionService, organizationService)
 	industryWeightProfileRepo := repositories.NewIndustryWeightProfileRepository(db)

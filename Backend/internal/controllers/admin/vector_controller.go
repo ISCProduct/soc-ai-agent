@@ -1,7 +1,9 @@
 package admin
 
 import (
+	"Backend/internal/controllers/httpapi"
 	"Backend/internal/services/admin"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -46,6 +48,27 @@ func (c *AdminVectorController) Reembed(ctx echo.Context) error {
 	result, err := c.svc.Reembed(ctx.Request().Context(), body)
 	if err != nil {
 		return echo.NewHTTPError(http.StatusBadGateway, err.Error())
+	}
+	return ctx.JSON(result.StatusCode, result.Payload)
+}
+
+// ReindexCompanyResearch handles POST /api/admin/vector/company-research/reindex.
+func (c *AdminVectorController) ReindexCompanyResearch(ctx echo.Context) error {
+	if !c.svc.Configured() {
+		return echo.NewHTTPError(http.StatusServiceUnavailable, "RAG_REVIEW_URL is not configured")
+	}
+	result, err := c.svc.QueueCompanyResearchReindex(ctx.Request().Context())
+	if err != nil {
+		loggedErr := httpapi.InternalError(err)
+		if errors.Is(err, admin.ErrCompanyResearchReindexQueue) {
+			return echo.NewHTTPError(http.StatusInternalServerError,
+				"RAG索引を削除しましたが再登録を予約できませんでした。DB復旧後にこのAPIを再実行してください。").SetInternal(loggedErr)
+		}
+		if errors.Is(err, admin.ErrCompanyResearchResetUnknown) {
+			return echo.NewHTTPError(http.StatusInternalServerError,
+				"RAG索引の削除結果を確認できませんでした。削除済みの可能性があるため、このAPIを再実行してください。").SetInternal(loggedErr)
+		}
+		return loggedErr
 	}
 	return ctx.JSON(result.StatusCode, result.Payload)
 }
