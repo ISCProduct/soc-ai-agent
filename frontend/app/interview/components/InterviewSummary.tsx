@@ -22,6 +22,7 @@ import { parseJsonSafe } from '@/lib/interview/utils'
 import QuestionCategoryBreakdown from './QuestionCategoryBreakdown'
 
 import { UI } from '@/lib/design/tokens'
+import { NIGHT_SURFACE_ATTR } from '@/lib/student-theme'
 
 const SCORE_LABELS: Record<string, string> = {
   logic: '論理性',
@@ -53,6 +54,7 @@ export default function InterviewSummary({ report, utterances, userId, theme = '
   const [suggestionsLoading, setSuggestionsLoading] = useState(false)
   const [suggestionsError, setSuggestionsError] = useState<string | null>(null)
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null)
+  const [copyError, setCopyError] = useState(false)
   const [sourceUtterances, setSourceUtterances] = useState<InterviewUtterance[] | null>(utterances ?? null)
   const [sourceLoading, setSourceLoading] = useState(false)
   const [sourceError, setSourceError] = useState<string | null>(null)
@@ -110,7 +112,15 @@ export default function InterviewSummary({ report, utterances, userId, theme = '
   }
 
   const handleCopy = async (text: string, idx: number) => {
-    await navigator.clipboard.writeText(text)
+    try {
+      await navigator.clipboard.writeText(text)
+    } catch {
+      // 権限拒否・非 HTTPS など。コピー済みの表示は出さず、手でコピーできることを伝える
+      setCopyError(true)
+      setTimeout(() => setCopyError(false), 4000)
+      return
+    }
+    setCopyError(false)
     setCopiedIdx(idx)
     setTimeout(() => setCopiedIdx(null), 2000)
   }
@@ -132,7 +142,7 @@ export default function InterviewSummary({ report, utterances, userId, theme = '
     // AIの生成文に空白を含まない長い文字列（URLなど）が混じると、既定の
     // overflow-wrap では折り返さずページ全体が横にはみ出す（#1863）。
     // overflow-wrap は継承するので、根で一度指定すれば配下の文に効く。
-    <Stack spacing={2} sx={{ overflowWrap: 'anywhere' }}>
+    <Stack spacing={2} sx={{ overflowWrap: 'anywhere' }} {...(isDark ? NIGHT_SURFACE_ATTR : {})}>
       {/* Summary text */}
       <Paper sx={{ bgcolor: paperBg, border: paperBorder, p: 3, borderRadius: 2 }}>
         <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1.5 }}>
@@ -359,6 +369,12 @@ export default function InterviewSummary({ report, utterances, userId, theme = '
           ) : suggestionsError ? (
             <Alert severity="error">{suggestionsError}</Alert>
           ) : suggestions && suggestions.length > 0 ? (
+            <>
+            {copyError && (
+              <Alert severity="warning" role="alert" sx={{ mb: 1.5 }}>
+                コピーできませんでした。文章を選択して、手でコピーしてください。
+              </Alert>
+            )}
             <Stack spacing={2}>
               {suggestions.map((item, i) => (
                 <Box key={i}>
@@ -420,6 +436,7 @@ export default function InterviewSummary({ report, utterances, userId, theme = '
                 </Box>
               ))}
             </Stack>
+            </>
           ) : suggestions !== null ? (
             <Typography variant="body2" sx={{ color: textMuted }}>提案はありません。</Typography>
           ) : null}

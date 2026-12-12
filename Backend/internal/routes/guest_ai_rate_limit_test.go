@@ -1,6 +1,10 @@
 package routes
 
 import (
+	"time"
+
+	"github.com/alicebob/miniredis/v2"
+	"github.com/redis/go-redis/v9"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -73,5 +77,47 @@ func TestEchoGuestAIRateLimit(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// 共有Redisに切替後、2タスク相当（別クライアント・別制限器）から交互に打っても合算で上限になり、
+// 超過時は従来と同じ 429 + 同じ本文を返す（SOCAIAGENT-822）。
+func TestEchoGuestAIRateLimit_SharedRedisTwoInstances(t *testing.T) {
+	origIP, origGlobal := middleware.GuestAIRateLimiter, middleware.GuestAIGlobalRateLimiter
+	t.Cleanup(func() {
+		middleware.GuestAIRateLimiter, middleware.GuestAIGlobalRateLimiter = origIP, origGlobal
+	})
+
+	mr, err := miniredis.Run()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mr.Close()
+	newTask := func() *middleware.RedisRateLimiter {
+		rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+		t.Cleanup(func() { _ = rdb.Close() })
+		return middleware.NewRedisRateLimiter(rdb, "guest_ai_global", time.Hour, 4)
+	}
+	tasks := []*middleware.RedisRateLimiter{newTask(), newTask()}
+	middleware.GuestAIRateLimiter = &stubLimiter{remaining: 1000}
+
+	h := echoGuestAIRateLimit()(func(c echo.Context) error { return c.NoContent(http.StatusOK) })
+	e := echo.New()
+	for i := range 6 {
+		middleware.GuestAIGlobalRateLimiter = tasks[i%2] // 交互に別タスクへ届く
+		req := httptest.NewRequest(http.MethodPost, "/api/es/review", nil)
+		rec := httptest.NewRecorder()
+		err := h(e.NewContext(req, rec))
+		if i < 4 {
+			if err != nil || rec.Code != http.StatusOK {
+				t.Fatalf("%d 回目は通るはず: err=%v code=%d", i+1, err, rec.Code)
+			}
+			continue
+		}
+		he, ok := err.(*echo.HTTPError)
+		if !ok || he.Code != http.StatusTooManyRequests ||
+			he.Message != "Too Many Requests: リクエスト上限に達しました。しばらく待ってから再試行してください。" {
+			t.Fatalf("%d 回目は既存契約の429のはず: %v", i+1, err)
+		}
 	}
 }

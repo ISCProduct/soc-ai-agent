@@ -174,7 +174,12 @@ docs/avatar/live2d-interviewers/cubism-wip/
 !frontend/public/live2d/shaders/
 !frontend/public/live2d/shaders/*
 
+# 否定パターン(上の live2d/shaders)より後に置く。前に置くと shaders 配下のバックアップ .env が再び追跡対象になる
+.env*.bak*
+*.freellmapi.env
+
 # ローカル用の大きな候補リストと、l1enrich の結果キャッシュ（コミットしない）
 Backend/config/l1_it_candidates.csv
 Backend/l1_enrich_cache.jsonl
 l1_enrich_cache.jsonl
+automation/company_dataset/import-company-dataset-linux-amd64

@@ -44,7 +44,8 @@ var applicationErrorStatus = map[string]int{
 }
 
 // mapApplicationError はサービス層エラー（"コード: 詳細" 形式）を、JSONの code フィールドが
-// 一致する echo.HTTPError に変換する。未知のエラーは 400 Bad Request にフォールバックする。
+// 一致する echo.HTTPError に変換する。無効なステータス（invalid_status）は入力エラーとして 400、
+// それ以外のコードの無いエラーは想定外（DB 障害など）として 500 にする（SOCAIAGENT-776）。
 func mapApplicationError(err error) error {
 	msg := err.Error()
 	for code, status := range applicationErrorStatus {
@@ -52,7 +53,12 @@ func mapApplicationError(err error) error {
 			return httpapi.NewAPIError(status, code, msg)
 		}
 	}
-	return echo.NewHTTPError(http.StatusBadRequest, msg)
+	// 無効なステータスの送信は入力エラー（今までどおり 400。本文の形も変えない）
+	if strings.HasPrefix(msg, "invalid_status:") {
+		return echo.NewHTTPError(http.StatusBadRequest, msg)
+	}
+	// 以前は未知のエラーも 400 にして、本文に DB の文言を出していた。本文に出さずログに残して 500 にする
+	return httpapi.InternalError(err)
 }
 
 // Apply POST /api/applications - 企業への応募登録
@@ -249,11 +255,11 @@ func (c *ApplicationController) AdminList(ctx echo.Context) error {
 		return err
 	}
 
-	apps, err := c.appService.ListForAdmin(userID, companyID, status, schoolID)
+	apps, total, err := c.appService.ListForAdmin(userID, companyID, status, schoolID, applicationListLimit(ctx), httpapi.IntQuery(ctx, "offset", 0))
 	if err != nil {
 		return httpapi.InternalError(err)
 	}
-	return jsonAdminApplicationList(ctx, apps)
+	return jsonAdminApplicationList(ctx, apps, total)
 }
 
 // HRList GET /api/hr/applications?company_id= - 企業オーナー向け応募一覧（#1083）
@@ -267,14 +273,14 @@ func (c *ApplicationController) HRList(ctx echo.Context) error {
 		return err
 	}
 	status := ctx.QueryParam("status")
-	apps, err := c.appService.ListForOwner(userID, companyID, status)
+	apps, total, err := c.appService.ListForOwner(userID, companyID, status, applicationListLimit(ctx), httpapi.IntQuery(ctx, "offset", 0))
 	if err != nil {
 		if errors.Is(err, shared.ErrForbidden) {
 			return echo.NewHTTPError(http.StatusForbidden, "企業の所有権がありません")
 		}
 		return httpapi.InternalError(err)
 	}
-	return jsonAdminApplicationList(ctx, apps)
+	return jsonAdminApplicationList(ctx, apps, total)
 }
 
 // HRUpdateStatus PATCH /api/hr/applications/:id/status - 企業オーナーによる選考ステータス更新（#1083）
@@ -311,7 +317,13 @@ func (c *ApplicationController) HRUpdateStatus(ctx echo.Context) error {
 	})
 }
 
-func jsonAdminApplicationList(ctx echo.Context, apps []*models.UserApplicationStatus) error {
+// applicationListLimit は応募一覧(admin/hr)の取得件数。既定50、上限は MaxListLimit（SOCAIAGENT-739）。
+func applicationListLimit(ctx echo.Context) int {
+	return httpapi.LimitQuery(ctx, "limit", 50)
+}
+
+// jsonAdminApplicationList の total は条件に合う総件数（返した件数ではない）。
+func jsonAdminApplicationList(ctx echo.Context, apps []*models.UserApplicationStatus, total int64) error {
 	type AdminAppResponse struct {
 		ID          uint   `json:"id"`
 		UserID      uint   `json:"user_id"`
@@ -338,7 +350,7 @@ func jsonAdminApplicationList(ctx echo.Context, apps []*models.UserApplicationSt
 
 	return ctx.JSON(http.StatusOK, map[string]any{
 		"applications": resp,
-		"total":        len(resp),
+		"total":        total,
 	})
 }
 

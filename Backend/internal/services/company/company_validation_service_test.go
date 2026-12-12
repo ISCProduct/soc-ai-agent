@@ -10,12 +10,17 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
 type fakeCompanyLookup struct {
-	exact   map[string]*models.Company
-	partial []models.CompanyName
+	exact        map[string]*models.Company
+	partial      []models.CompanyName
+	lastQuery    string
+	lastLimit    int
+	findAllCalls int
+	findAllErr   error
 }
 
 func (f *fakeCompanyLookup) FindByName(name string) (*models.Company, error) {
@@ -25,7 +30,13 @@ func (f *fakeCompanyLookup) FindByName(name string) (*models.Company, error) {
 	return nil, errors.New("not found")
 }
 
-func (f *fakeCompanyLookup) FindAllActiveNames(q string) ([]models.CompanyName, error) {
+func (f *fakeCompanyLookup) FindAllActiveNames(q string, limit int) ([]models.CompanyName, error) {
+	f.lastQuery = q
+	f.lastLimit = limit
+	f.findAllCalls++
+	if f.findAllErr != nil {
+		return nil, f.findAllErr
+	}
 	qKey := normalizeCompanyKey(q)
 	var out []models.CompanyName
 	for _, n := range f.partial {
@@ -105,6 +116,9 @@ func TestCompanyValidationService_PartialSingleDBHit(t *testing.T) {
 	if !result.Exists || result.Source != "db" || result.CanonicalName != "株式会社ユニーク" {
 		t.Fatalf("unexpected result: %+v", result)
 	}
+	if repo.lastLimit != companyNameValidateLimit {
+		t.Fatalf("FindAllActiveNames limit = %d, want %d", repo.lastLimit, companyNameValidateLimit)
+	}
 }
 
 func TestCompanyValidationService_RejectsEmpty(t *testing.T) {
@@ -174,6 +188,7 @@ func TestCompanyValidationService_SearchCandidatesBudgetExceeded(t *testing.T) {
 }
 
 func TestCompanyValidationService_SearchCandidatesSkipsWebWhenDBHits(t *testing.T) {
+	repo := &fakeCompanyLookup{partial: []models.CompanyName{{ID: 1, Name: "登録済み株式会社"}}}
 	hits := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits++
@@ -182,7 +197,7 @@ func TestCompanyValidationService_SearchCandidatesSkipsWebWhenDBHits(t *testing.
 	t.Cleanup(srv.Close)
 
 	svc := NewCompanyValidationService(
-		&fakeCompanyLookup{partial: []models.CompanyName{{ID: 1, Name: "登録済み株式会社"}}},
+		repo,
 		openai.NewWithBaseURL(srv.URL, "gpt-4o-mini"),
 	)
 	out, err := svc.SearchCandidates(context.Background(), "登録済み", true)
@@ -194,6 +209,9 @@ func TestCompanyValidationService_SearchCandidatesSkipsWebWhenDBHits(t *testing.
 	}
 	if hits != 0 {
 		t.Fatalf("DBに当たっているのに web_search を %d 回呼んだ", hits)
+	}
+	if repo.lastLimit != companyNameSuggestLimit {
+		t.Fatalf("FindAllActiveNames limit = %d, want %d", repo.lastLimit, companyNameSuggestLimit)
 	}
 }
 
@@ -239,5 +257,54 @@ func TestCompanyValidationService_ParseFailureIsErrorAndNotRetriedImmediately(t 
 	}
 	if hits != 1 {
 		t.Fatalf("失敗の直後に web_search を再課金した: hits=%d", hits)
+	}
+}
+
+// SOCAIAGENT-849: DB の企業名検索が失敗したら、Web 確認へ進みつつログに残す（入力の企業名は出さない）。
+func TestCompanyValidationService_LogsDBNameSearchFailure(t *testing.T) {
+	const secret = "架空秘密商事"
+
+	tests := []struct {
+		name string
+		// call は対象を呼び、Web 確認のサーバーへの呼び出し回数を受け取って、続きの振る舞いを確かめる。
+		call func(t *testing.T, svc *CompanyValidationService, webHits func() int)
+	}{
+		{"候補検索はエラーにせず空で返す", func(t *testing.T, svc *CompanyValidationService, _ func() int) {
+			out, err := svc.SearchCandidates(context.Background(), secret, false)
+			if err != nil || len(out) != 0 {
+				t.Fatalf("SearchCandidates = %+v, %v; want 空, nil", out, err)
+			}
+		}},
+		{"実在チェックは Web 確認へ進む", func(t *testing.T, svc *CompanyValidationService, webHits func() int) {
+			_, _ = svc.Validate(context.Background(), secret)
+			if webHits() == 0 {
+				t.Fatal("DB 検索の失敗後に Web 確認へ進んでいない")
+			}
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var hits atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				hits.Add(1)
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			}))
+			t.Cleanup(srv.Close)
+
+			buf := captureCompanyEntryLog(t)
+			repo := &fakeCompanyLookup{findAllErr: errors.New("Error 1064: syntax error")}
+			svc := NewCompanyValidationService(repo, openai.NewWithBaseURL(srv.URL, "gpt-4o-mini"))
+			tt.call(t, svc, func() int { return int(hits.Load()) })
+
+			got := buf.String()
+			if !strings.Contains(got, "db name search failed err=Error 1064") {
+				t.Fatalf("DB検索の失敗がログに出ていない: %q", got)
+			}
+			for _, line := range strings.Split(got, "\n") {
+				if strings.Contains(line, "db name search failed") && strings.Contains(line, secret) {
+					t.Fatalf("入力の企業名をログに出している: %q", line)
+				}
+			}
+		})
 	}
 }

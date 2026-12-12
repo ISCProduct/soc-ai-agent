@@ -79,7 +79,7 @@ type ResearchOnDemandFiller interface {
 }
 
 type ResearchChatService struct {
-	companies repository.CompanyRepository
+	companies researchChatCompanies
 	research  repository.CompanyResearchRepository
 	rag       researchQuerier
 	llm       researchLLM
@@ -87,7 +87,13 @@ type ResearchChatService struct {
 	ondemand  ResearchOnDemandFiller
 }
 
-func NewResearchChatService(companies repository.CompanyRepository, research repository.CompanyResearchRepository, rag researchQuerier, llm researchLLM, quota researchQuota) *ResearchChatService {
+// researchChatCompanies は企業研究 AI チャットが使う企業の取得。学生向けの公開 API なので、
+// ゲスト投稿のガードと登記照合のゲート（SOCAIAGENT-617）の掛かった repositories.CompanyPublicRepository を渡す。
+type researchChatCompanies interface {
+	FindByID(id uint) (*models.Company, error)
+}
+
+func NewResearchChatService(companies researchChatCompanies, research repository.CompanyResearchRepository, rag researchQuerier, llm researchLLM, quota researchQuota) *ResearchChatService {
 	return &ResearchChatService{companies: companies, research: research, rag: rag, llm: llm, quota: quota}
 }
 
@@ -325,6 +331,9 @@ func buildResearchUserPrompt(companies []*models.Company, mats []researchMateria
 }
 
 func registeredProfileText(c *models.Company) string {
+	// 法人番号が未解決の企業は AI 補完の項目を材料にしない（SOCAIAGENT-827）
+	view := models.PublicView(*c)
+	c = &view
 	var parts []string
 	addf := func(label, v string) {
 		if v = strings.TrimSpace(v); v != "" {

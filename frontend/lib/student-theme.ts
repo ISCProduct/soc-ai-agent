@@ -24,6 +24,10 @@ const CHECK_CONTROL_ICON = 24
 /** Checkbox・Radio の余白（px）。アイコンと合わせて TOUCH_TARGET_MIN にする。 */
 export const CHECK_CONTROL_PADDING = (TOUCH_TARGET_MIN - CHECK_CONTROL_ICON) / 2
 
+/** info の塗り（MUI の既定の色）と、黒文字で 4.5:1 を保つホバー中の色。 */
+const INFO_MAIN = '#0288d1'
+const INFO_DARK = '#0183ca'
+
 /** パターン3 既定: Wong に近い色覚セーフ青 */
 export const COMFORTABLE_PRIMARY = '#0072B2'
 
@@ -32,6 +36,9 @@ const COMFORTABLE = {
   success: '#009E73',
   warning: '#E69F00',
   error: '#000000',
+  // 黒文字の塗り（success・warning）のホバー中の色。createStudentMuiTheme の palette の dark を参照。
+  successDark: '#008e67',
+  warningDark: '#b87f00',
   background: '#f4f7fb',
   paper: '#ffffff',
 }
@@ -40,8 +47,12 @@ const COMFORTABLE = {
 const HIGH_CONTRAST = {
   primary: '#0B3D91',
   success: '#006400',
-  warning: '#B36B00',
+  // 白文字で 5.38:1。以前の #B36B00 は白文字 4.18:1 で黒文字に切り替わり、ホバー中（暗くした塗り）に 2.70:1 まで下がっていた（#2219 のレビュー）。
+  warning: '#9A5C00',
   error: '#8B0000',
+  // 白文字の塗りはホバーで暗くなるほど比が上がるので、MUI の既定（main を 30% 暗くした色）のままでよい。
+  successDark: undefined,
+  warningDark: undefined,
   background: '#ffffff',
   paper: '#ffffff',
 }
@@ -83,8 +94,10 @@ export const STUDENT_SURFACES: Record<StudentThemeMode, StudentSurface> = {
     tint: '#f1f5f9',
     ink: '#0f172a',
     inkSoft: '#475569',
-    // 旧 #94a3b8 は白地で 2.6:1 しかなく本文に使えない。4.5:1 を満たす #64748b に寄せた。
-    inkFaint: '#64748b',
+    // 旧 #94a3b8 は白地で 2.6:1 しかなく本文に使えない。#64748b も paper で 4.43:1・tint で 4.34:1 と
+    // わずかに届かなかった（#2219）。field・paper・tint のどれの上でも 4.5:1 を満たす #5f6b7f にした
+    // （tint で 4.92:1）。比は tests/lib/student-theme-contrast.test.ts で固定している。
+    inkFaint: '#5f6b7f',
     rule: '#d0d7de',
     ruleSoft: '#e2e8f0',
     mark: COMFORTABLE.primary,
@@ -123,15 +136,79 @@ export const STUDENT_SURFACES: Record<StudentThemeMode, StudentSurface> = {
   },
 }
 
+/**
+ * 選考の段階の色（#2219）。予定画面の札とカレンダーの帯の塗りで、文字は白を載せる。
+ * 白文字で 4.5:1 以上になる濃さにしてある（2次面接 #0288d1・最終面接 #e65100・内定 #388e3c は届いていなかった）。
+ * 高コントラストの表示では、さらに濃い色にする。比は tests/lib/student-theme-contrast.test.ts で固定している。
+ */
+export const SCHEDULE_STAGES = ['書類選考', '1次面接', '2次面接', '最終面接', '内定', 'その他'] as const
+export type ScheduleStage = (typeof SCHEDULE_STAGES)[number]
+
+export const SCHEDULE_STAGE_COLORS: Record<StudentThemeMode, Record<ScheduleStage, string>> = {
+  comfortable: {
+    書類選考: '#9c27b0',
+    '1次面接': '#1976d2',
+    '2次面接': '#01579b',
+    最終面接: '#bf360c',
+    内定: '#2e7d32',
+    その他: '#757575',
+  },
+  'high-contrast': {
+    書類選考: '#6a1b9a',
+    '1次面接': '#0d47a1',
+    '2次面接': '#005a70',
+    最終面接: '#8a2c00',
+    内定: '#1b5e20',
+    その他: '#424242',
+  },
+}
+
+/** 段階の札・帯に載せる文字の色。 */
+export const SCHEDULE_STAGE_TEXT = '#ffffff'
+
+/** 段階の色の CSS 変数名。テーマ（:root）が表示設定に応じて差し替える。 */
+export function scheduleStageVar(stage: ScheduleStage): string {
+  // 型にない文字列が来ても --ui-stage--1 にならないよう、「その他」の番号に寄せる
+  const i = SCHEDULE_STAGES.indexOf(stage)
+  return `--ui-stage-${i >= 0 ? i : SCHEDULE_STAGES.indexOf('その他')}`
+}
+
+/**
+ * フォーカスの枠の太さ（px）。高コントラストでは太くする。
+ * 個別の部品で枠を書くときも、固定値ではなく CSS 変数（FOCUS_WIDTH_VAR）を使い、表示設定に追従させる（#2219）。
+ */
+export const FOCUS_WIDTH: Record<StudentThemeMode, number> = { comfortable: 2, 'high-contrast': 3 }
+export const FOCUS_WIDTH_VAR = '--ui-focus-width'
+/**
+ * フォーカスの枠の色の CSS 変数名。:root では primary、暗い面（NIGHT_SURFACE_SELECTOR）の中では nightInk に差し替える。
+ * 変数は継承されるので、暗い面の中のどの部品でも、ポータルの外側でも、同じ規則で色が決まる（#2219）。
+ */
+export const FOCUS_COLOR_VAR = '--ui-focus-color'
+
+/**
+ * 暗い面（面接中の画面・カメラの枠など）に付ける印。この中では、フォーカスの枠を明るい色（nightInk）にする。
+ * primary の青は暗い面の上で 3:1 に届かない（nightPanel 上で 2.62:1）ため（#2219）。
+ */
+export const NIGHT_SURFACE_ATTR = { 'data-surface': 'night' } as const
+/** NIGHT_SURFACE_ATTR を付けた要素を選ぶセレクタ。 */
+export const NIGHT_SURFACE_SELECTOR = '[data-surface="night"]'
+
+/** テーマが配るフォーカスの枠。太さと色は CSS 変数なので、表示設定と暗い面に追従する。 */
+const FOCUS_OUTLINE = `var(${FOCUS_WIDTH_VAR}) solid var(${FOCUS_COLOR_VAR})`
+
 /** UI トークンが参照する CSS 変数名。 */
 export function surfaceVar(key: keyof StudentSurface): string {
   return `--ui-${key.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase())}`
 }
 
 function surfaceCssVars(mode: StudentThemeMode): Record<string, string> {
-  return Object.fromEntries(
-    Object.entries(STUDENT_SURFACES[mode]).map(([k, v]) => [surfaceVar(k as keyof StudentSurface), v]),
-  )
+  return {
+    ...Object.fromEntries(
+      Object.entries(STUDENT_SURFACES[mode]).map(([k, v]) => [surfaceVar(k as keyof StudentSurface), v]),
+    ),
+    ...Object.fromEntries(SCHEDULE_STAGES.map((stage) => [scheduleStageVar(stage), SCHEDULE_STAGE_COLORS[mode][stage]])),
+    [FOCUS_WIDTH_VAR]: `${FOCUS_WIDTH[mode]}px`,
+  }
 }
 
 export function isStudentThemeMode(value: string | null | undefined): value is StudentThemeMode {
@@ -152,16 +229,23 @@ export function writeStudentThemeMode(
 
 export function createStudentMuiTheme(mode: StudentThemeMode) {
   const p = mode === 'high-contrast' ? HIGH_CONTRAST : COMFORTABLE
-  const focusWidth = mode === 'high-contrast' ? 3 : 2
 
   return createTheme({
     palette: {
       mode: 'light',
+      // 塗りの部品（Chip・Button など）の文字色を、塗りとの比が 4.5:1 以上になる側に選ばせる（#2219）。
+      // MUI の既定は 3 で、success #009E73（白文字 3.42:1）や info #0288d1（同 3.86:1）にも白文字を載せていた。
+      contrastThreshold: 4.5,
+      // contained の Button は、ホバー中に塗りを dark に変え、文字は contrastText のまま。MUI の既定の dark
+      // （main を 30% 暗くした色）だと、黒文字の塗りではホバー中に 4.5:1 を割る（#2219 のレビュー）。
+      // 黒文字の塗りは、4.5:1 を保てるところまで暗くした色を dark に明示する。
       primary: { main: p.primary },
-      secondary: { main: p.warning },
-      success: { main: p.success },
-      warning: { main: p.warning },
+      secondary: { main: p.warning, ...(p.warningDark && { dark: p.warningDark }) },
+      success: { main: p.success, ...(p.successDark && { dark: p.successDark }) },
+      warning: { main: p.warning, ...(p.warningDark && { dark: p.warningDark }) },
       error: { main: p.error },
+      // info は MUI の既定の色のまま（黒文字で 4.95:1）。暗くできる幅が小さいので、ホバー中は 3% だけ暗くする（4.66:1）。
+      info: { main: INFO_MAIN, dark: INFO_DARK },
       background: { default: p.background, paper: p.paper },
       text: { primary: '#111111', secondary: '#333333' },
     },
@@ -194,17 +278,26 @@ export function createStudentMuiTheme(mode: StudentThemeMode) {
     components: {
       MuiCssBaseline: {
         styleOverrides: {
-          ':root': { ...surfaceCssVars(mode), '--ui-focus-width': `${focusWidth}px` },
+          ':root': { ...surfaceCssVars(mode), [FOCUS_COLOR_VAR]: p.primary },
+          [NIGHT_SURFACE_SELECTOR]: { [FOCUS_COLOR_VAR]: STUDENT_SURFACES[mode].nightInk },
           body: { fontFamily: FONT_FAMILY },
-          '*:focus-visible': {
-            outline: `${focusWidth}px solid ${p.primary}`,
-            outlineOffset: 2,
-          },
+          '*:focus-visible': { outline: FOCUS_OUTLINE, outlineOffset: 2 },
         },
       },
-      MuiButton: {
+      // MUI のボタン類（ButtonBase）は自分で `outline: 0` を持ち、上の `*:focus-visible` と詳細度が同じで後から入るため、
+      // 枠が消える（#2219 のレビュー。暗い面のカメラ・マイクのボタンも枠が出ていなかった）。
+      // ButtonBase がキーボードのフォーカスで付ける .Mui-focusVisible に、同じ枠を直接付ける。
+      MuiButtonBase: {
         styleOverrides: {
-          root: { textTransform: 'none', fontWeight: 700, minHeight: 44 },
+          root: {
+            '&.Mui-focusVisible': {
+              outline: FOCUS_OUTLINE,
+              outlineOffset: 2,
+              // メニュー・リスト・タブの項目は、はみ出しを隠す親（Menu の Paper・Tabs のスクロール枠）の中にあり、外側の枠は切れる。
+              // 枠を内側に描く。MuiMenuItem などの側で上書きすると、ButtonBase のこの規則が後に入って負けるので、ここに書く。
+              '&.MuiMenuItem-root, &.MuiListItemButton-root, &.MuiTab-root': { outlineOffset: -FOCUS_WIDTH[mode] },
+            },
+          },
         },
       },
       // #2214: アイコンだけのボタン・切り替えボタンの押せる範囲を縦横 44px 以上にする。

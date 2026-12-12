@@ -3,19 +3,26 @@ package company
 import (
 	"Backend/domain/repository"
 	"Backend/internal/companyfetch"
+	"Backend/internal/config"
 	"Backend/internal/controllers/httpapi"
+	"Backend/internal/middleware"
+	"Backend/internal/models"
 	"Backend/internal/openai"
+	"Backend/internal/ragclient"
 	"Backend/internal/services/company"
 	"Backend/internal/services/shared"
 	"Backend/internal/usagectx"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/labstack/echo/v4"
 )
@@ -25,6 +32,27 @@ type CompanyRelationController struct {
 	openaiClient   *openai.Client
 	validator      *company.CompanyValidationService
 	correlationMap *company.CompanyCorrelationMapService
+	hintGaps       hintGapRecorder
+}
+
+// maxHintGapNameRunes は記録する企業名の最大文字数。実在の企業名はこれより短い。
+const maxHintGapNameRunes = 100
+
+// hintGapRecorder は面接傾向を出せなかった企業を記録する（管理画面の一覧に出す）。
+type hintGapRecorder interface {
+	Record(ctx context.Context, companyName string, companyID *uint, position string, reporterUserID uint, at time.Time) error
+	ResolveByName(ctx context.Context, companyName string, at time.Time) error
+}
+
+type interviewHintsRequest struct {
+	CompanyName string `json:"company_name"`
+	Position    string `json:"position"`
+}
+
+type interviewHintsResponse struct {
+	StyleTags    []string `json:"style_tags"`
+	TopQuestions []string `json:"top_questions"`
+	CompanyBrief string   `json:"company_brief"`
 }
 
 func NewCompanyRelationController(repo repository.CompanyRelationQueryRepository, openaiClient *openai.Client) *CompanyRelationController {
@@ -33,6 +61,11 @@ func NewCompanyRelationController(repo repository.CompanyRelationQueryRepository
 
 func (ctrl *CompanyRelationController) SetCompanyValidator(v *company.CompanyValidationService) {
 	ctrl.validator = v
+}
+
+// SetHintGapRecorder は、面接傾向を出せなかった企業の記録を有効にする。
+func (ctrl *CompanyRelationController) SetHintGapRecorder(r hintGapRecorder) {
+	ctrl.hintGaps = r
 }
 
 // SetCorrelationMapService は学生向け企業相関図APIを有効にする。
@@ -53,7 +86,7 @@ func (ctrl *CompanyRelationController) GetCompanyRelations(ctx echo.Context) err
 		return echo.NewHTTPError(http.StatusInternalServerError, "Failed to fetch relations")
 	}
 
-	return ctx.JSON(http.StatusOK, relations)
+	return ctx.JSON(http.StatusOK, publicRelations(relations))
 }
 
 // GetCompanyCorrelationMap 企業相関図（学生向け）用データを返す。
@@ -104,6 +137,25 @@ func (ctrl *CompanyRelationController) CompareCompanyBusiness(ctx echo.Context) 
 	return ctx.JSON(http.StatusOK, view)
 }
 
+// publicCompany は Preload された企業に PublicView を適用した複製を返す（nil はそのまま）。
+// 関係・市場情報は企業を丸ごと埋め込むため、ここで外さないと詳細で隠した説明が隣から読める（SOCAIAGENT-827）。
+func publicCompany(c *models.Company) *models.Company {
+	if c == nil {
+		return nil
+	}
+	v := models.PublicView(*c)
+	return &v
+}
+
+// publicRelations は関係の両端の企業に PublicView を適用する。
+func publicRelations(relations []models.CompanyRelation) []models.CompanyRelation {
+	for i := range relations {
+		r := &relations[i]
+		r.Parent, r.Child, r.From, r.To = publicCompany(r.Parent), publicCompany(r.Child), publicCompany(r.From), publicCompany(r.To)
+	}
+	return relations
+}
+
 // GetCompanyMarketInfo 企業の市場情報を取得
 // GET /api/companies/:id/market-info
 func (ctrl *CompanyRelationController) GetCompanyMarketInfo(ctx echo.Context) error {
@@ -119,6 +171,7 @@ func (ctrl *CompanyRelationController) GetCompanyMarketInfo(ctx echo.Context) er
 	if marketInfo == nil {
 		return echo.NewHTTPError(http.StatusNotFound, "Market info not found")
 	}
+	marketInfo.Company = publicCompany(marketInfo.Company)
 
 	return ctx.JSON(http.StatusOK, marketInfo)
 }
@@ -131,7 +184,7 @@ func (ctrl *CompanyRelationController) GetAllCompanyRelations(ctx echo.Context) 
 		return echo.NewHTTPError(http.StatusInternalServerError, "Failed to fetch relations")
 	}
 
-	return ctx.JSON(http.StatusOK, relations)
+	return ctx.JSON(http.StatusOK, publicRelations(relations))
 }
 
 // GetAllMarketInfo 全企業の市場情報を取得
@@ -140,6 +193,9 @@ func (ctrl *CompanyRelationController) GetAllMarketInfo(ctx echo.Context) error 
 	marketInfos, err := ctrl.repo.GetAllMarketInfo()
 	if err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, "Failed to fetch market info")
+	}
+	for i := range marketInfos {
+		marketInfos[i].Company = publicCompany(marketInfos[i].Company)
 	}
 
 	return ctx.JSON(http.StatusOK, marketInfos)
@@ -158,7 +214,8 @@ func (ctrl *CompanyRelationController) GetCompanyByID(ctx echo.Context) error {
 		return echo.NewHTTPError(http.StatusNotFound, "Company not found")
 	}
 
-	return ctx.JSON(http.StatusOK, company)
+	// 法人番号が未解決の企業は AI 補完の項目を返さない（SOCAIAGENT-827）
+	return ctx.JSON(http.StatusOK, models.PublicView(*company))
 }
 
 // GetCompanyJobPositions 企業の公開済み求人一覧を取得
@@ -209,13 +266,34 @@ func (ctrl *CompanyRelationController) GetCompanies(ctx echo.Context) error {
 	}
 
 	response := CompanyResponse{
-		Companies: companies,
+		Companies: models.PublicViews(companies),
 		Total:     total,
 		Limit:     limit,
 		Offset:    offset,
 	}
 
 	return ctx.JSON(http.StatusOK, response)
+}
+
+// GetCorrelationCompanies は企業相関図の起点選択に使える企業を検索する。
+// GET /api/companies/correlation-options
+func (ctrl *CompanyRelationController) GetCorrelationCompanies(ctx echo.Context) error {
+	limit := httpapi.LimitQuery(ctx, "limit", 10)
+	offset := 0
+	if value, err := strconv.Atoi(ctx.QueryParam("offset")); err == nil && value >= 0 {
+		offset = value
+	}
+	name := strings.TrimSpace(ctx.QueryParam("name"))
+	companies, total, err := ctrl.repo.GetCorrelationCompaniesFiltered(ctx.Request().Context(), limit, offset, name)
+	if err != nil {
+		return httpapi.InternalError(err)
+	}
+	return ctx.JSON(http.StatusOK, map[string]any{
+		"companies": models.PublicViews(companies), // SOCAIAGENT-827
+		"total":     total,
+		"limit":     limit,
+		"offset":    offset,
+	})
 }
 
 // GetCompanyBrief 共有キャッシュから壁打ち/面接用スナップショットを返す（Search なし）
@@ -235,13 +313,163 @@ func (ctrl *CompanyRelationController) GetCompanyBrief(ctx echo.Context) error {
 			"found": false,
 		})
 	}
-	c := companies[0]
+	c := models.PublicView(companies[0])
 	return ctx.JSON(http.StatusOK, map[string]any{
 		"brief":      company.BuildCompanyBrief(&c, nil),
 		"found":      true,
 		"company_id": c.ID,
 		"name":       c.Name,
+		"basic_only": c.BasicOnly, // 法人番号が未解決なら基本情報のみ（SOCAIAGENT-827）
 	})
+}
+
+// GetInterviewHints は企業別の面接ヒントを Backend 経由で返す。
+// POST /api/companies/interview-hints
+func (ctrl *CompanyRelationController) GetInterviewHints(ctx echo.Context) error {
+	var req interviewHintsRequest
+	if err := ctx.Bind(&req); err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, "invalid request body")
+	}
+	req.CompanyName = strings.TrimSpace(req.CompanyName)
+	req.Position = strings.TrimSpace(req.Position)
+	if req.CompanyName == "" {
+		return echo.NewHTTPError(http.StatusBadRequest, "company_name is required")
+	}
+
+	brief, _, exact, err := ctrl.companyBriefByName(req.CompanyName)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusInternalServerError, "Failed to fetch company")
+	}
+	if err := usagectx.CheckAIBudget(ctx.Request().Context()); err != nil {
+		if errors.Is(err, usagectx.ErrAIBudgetExceeded) {
+			return httpapi.AIBudgetExceeded(ctx)
+		}
+		httpapi.LogError(err)
+		return httpapi.AIBudgetUnavailable()
+	}
+	out, status, err := postInterviewHints(ctx.Request().Context(), req.CompanyName, req.Position, brief)
+	if err != nil {
+		return err
+	}
+	ctrl.resolveHintGap(ctx.Request().Context(), req.CompanyName, exact, out)
+	return ctx.JSON(status, out)
+}
+
+// resolveHintGap は、面接傾向か（その企業自身の）企業情報を出せた企業を、管理画面の
+// 「面接傾向の情報が無い企業」から外す。記録は面接開始時の ReportInterviewHintGap が行う
+// （ここで記録すると、入力途中の企業名まで載ってしまうため）。失敗しても応答は止めない。
+func (ctrl *CompanyRelationController) resolveHintGap(ctx context.Context, companyName string, exact bool, out *interviewHintsResponse) {
+	if ctrl.hintGaps == nil {
+		return
+	}
+	// 部分一致で見つかった別企業の情報は、この企業の情報ではないので解消に使わない
+	if len(out.StyleTags) == 0 && len(out.TopQuestions) == 0 && (out.CompanyBrief == "" || !exact) {
+		return
+	}
+	if err := ctrl.hintGaps.ResolveByName(ctx, companyName, time.Now()); err != nil {
+		httpapi.LogError(err)
+	}
+}
+
+// ReportInterviewHintGap は、面接傾向が出ないまま面接を始めた企業を管理画面の一覧に載せる。
+// POST /api/companies/interview-hints/missing（ログイン必須）
+//
+// 企業名は学生の入力なので、偽の名前で一覧を埋められないよう、ログイン中の学生の要求だけを、
+// 100文字までの名前に限って受け付ける（1人が新しく足せる件数にも上限がある）。
+// 企業DBにその企業自身の情報があれば記録しない。
+func (ctrl *CompanyRelationController) ReportInterviewHintGap(ctx echo.Context) error {
+	userID, ok := middleware.UserIDFromContext(ctx.Request().Context())
+	if !ok {
+		return echo.NewHTTPError(http.StatusUnauthorized, "login required")
+	}
+	var req interviewHintsRequest
+	if err := ctx.Bind(&req); err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, "invalid request body")
+	}
+	req.CompanyName = strings.TrimSpace(req.CompanyName)
+	req.Position = strings.TrimSpace(req.Position)
+	if req.CompanyName == "" || utf8.RuneCountInString(req.CompanyName) > maxHintGapNameRunes {
+		return echo.NewHTTPError(http.StatusBadRequest, "company_name is invalid")
+	}
+	if ctrl.hintGaps == nil {
+		return ctx.NoContent(http.StatusNoContent)
+	}
+	brief, companyID, exact, err := ctrl.companyBriefByName(req.CompanyName)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusInternalServerError, "Failed to fetch company")
+	}
+	if exact && brief != "" {
+		return ctx.NoContent(http.StatusNoContent)
+	}
+	var id *uint
+	if exact && companyID > 0 {
+		id = &companyID
+	}
+	if err := ctrl.hintGaps.Record(ctx.Request().Context(), req.CompanyName, id, req.Position, userID, time.Now()); err != nil {
+		return httpapi.InternalError(err)
+	}
+	return ctx.NoContent(http.StatusNoContent)
+}
+
+// companyBriefByName は企業名で企業を探し、その概要とIDを返す。exact は名前が完全一致する企業が
+// 見つかったか（検索は部分一致なので、完全一致が無ければ1件目の別企業を返す）。
+func (ctrl *CompanyRelationController) companyBriefByName(name string) (string, uint, bool, error) {
+	companies, _, err := ctrl.repo.GetCompaniesFiltered(companyBriefCandidates, 0, "", name, "")
+	if err != nil || len(companies) == 0 {
+		return "", 0, false, err
+	}
+	// 部分一致の候補の中に、名前が完全一致する企業があればそれを使う（1件目とは限らない）
+	for i := range companies {
+		if strings.TrimSpace(companies[i].Name) == name {
+			return company.BuildCompanyBrief(&companies[i], nil), companies[i].ID, true, nil
+		}
+	}
+	return company.BuildCompanyBrief(&companies[0], nil), companies[0].ID, false, nil
+}
+
+// companyBriefCandidates は企業名で探すときに見る候補数（完全一致の企業を見落とさないため）。
+const companyBriefCandidates = 20
+
+func postInterviewHints(ctx context.Context, companyName, position, companyBrief string) (*interviewHintsResponse, int, error) {
+	ragURL := config.RAGReviewURL()
+	if ragURL == "" {
+		return nil, 0, echo.NewHTTPError(http.StatusServiceUnavailable, "RAG_REVIEW_URL is not configured")
+	}
+	body, err := json.Marshal(map[string]string{
+		"company_name":    companyName,
+		"position":        position,
+		"company_context": companyBrief,
+	})
+	if err != nil {
+		return nil, 0, echo.NewHTTPError(http.StatusInternalServerError, "Failed to encode request")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(ragURL, "/")+"/company/hints", bytes.NewReader(body))
+	if err != nil {
+		return nil, 0, echo.NewHTTPError(http.StatusInternalServerError, "Failed to create RAG request")
+	}
+	req.Header.Set("Content-Type", "application/json")
+	ragclient.SetAuthHeader(req)
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	if err != nil {
+		return nil, 0, echo.NewHTTPError(http.StatusBadGateway, "RAG service unavailable")
+	}
+	defer resp.Body.Close()
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, 0, echo.NewHTTPError(http.StatusInternalServerError, "Failed to read RAG response")
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, http.StatusBadGateway, echo.NewHTTPError(http.StatusBadGateway, "企業の面接傾向を取得できませんでした")
+	}
+	var out interviewHintsResponse
+	if err := json.Unmarshal(respBody, &out); err != nil {
+		return nil, 0, echo.NewHTTPError(http.StatusBadGateway, "企業の面接傾向を正しく読み取れませんでした")
+	}
+	if out.StyleTags == nil || out.TopQuestions == nil {
+		return nil, 0, echo.NewHTTPError(http.StatusBadGateway, "企業の面接傾向を正しく読み取れませんでした")
+	}
+	out.CompanyBrief = companyBrief
+	return &out, http.StatusOK, nil
 }
 
 // WebSearchCompanies OpenAI Web Searchを使用して企業をWEB検索

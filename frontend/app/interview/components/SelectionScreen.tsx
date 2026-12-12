@@ -26,7 +26,7 @@ import { interviewLimits } from '@/lib/interview'
 import { POSITIONS } from '../constants'
 import type { InterviewCompany, Position } from '../types'
 import { resolveCompanyByName, mergeResolvedCompany } from '../utils'
-import { UI } from '@/lib/design/tokens'
+import { focusRingSx, UI } from '@/lib/design/tokens'
 import { withStableKeys } from '@/lib/list-keys'
 
 const COMPANY_RESOLVE_DEBOUNCE_MS = 400
@@ -40,6 +40,34 @@ function activateOnEnterOrSpace(event: KeyboardEvent, action: () => void) {
     event.preventDefault()
     action()
   }
+}
+
+/**
+ * 矢印キー・Home・End で移る先の位置（#2215）。端から先は反対の端へ回る。移るキーでなければ null。
+ * 職種（radiogroup）と検索結果（listbox）で使う（WAI-ARIA の Radio Group / Listbox の操作に合わせる）。
+ */
+export function arrowKeyTarget(key: string, index: number, count: number): number | null {
+  if (count <= 0) return null
+  switch (key) {
+    case 'ArrowDown':
+    case 'ArrowRight':
+      return (index + 1) % count
+    case 'ArrowUp':
+    case 'ArrowLeft':
+      return (index - 1 + count) % count
+    case 'Home':
+      return 0
+    case 'End':
+      return count - 1
+    default:
+      return null
+  }
+}
+
+/** 同じ親の中で、同じ role の index 番目の要素へフォーカスを移す。 */
+function focusSiblingByRole(event: KeyboardEvent<HTMLElement>, role: string, index: number) {
+  const items = event.currentTarget.parentElement?.querySelectorAll<HTMLElement>(`[role="${role}"]`)
+  items?.[index]?.focus()
 }
 
 export interface CompanyHints {
@@ -125,10 +153,9 @@ export default function SelectionScreen({
     if (local) {
       setInterviewCompany((prev) => {
         if (prev?.id === local.id && prev.name === local.name) return prev
-        if (!prev || prev.name !== trimmed || prev.id === 0 || prev.id !== local.id) {
-          return local
-        }
-        return prev
+        // 検索語と違う登録企業をボタンで選んでいるときは、一覧の再取得で検索語側へ戻さない
+        if (prev && prev.id > 0 && prev.name !== trimmed) return prev
+        return local
       })
       return
     }
@@ -249,10 +276,13 @@ export default function SelectionScreen({
                   <Box
                     component="input"
                     value={companySearch}
+                    aria-label="企業名"
                     onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
                       const value = e.target.value
+                      const previous = companySearch.trim()
                       setCompanySearch(value)
-                      if (companySourceTab === 'db' && value.trim()) {
+                      if (companySourceTab !== 'db') return
+                      if (value.trim()) {
                         const local = allCompanies.find((c) => c.name === value.trim())
                         if (local) {
                           setInterviewCompany(local)
@@ -260,15 +290,21 @@ export default function SelectionScreen({
                           // 即時は id=0 の仮選択。DB 解決は上記 useEffect でデバウンス
                           setInterviewCompany({ id: 0, name: value.trim() })
                         }
+                        return
                       }
+                      // 空にしたら、入力から作られた選択（id:0 の仮選択、または名前が直前の検索語と同じもの）を外す。
+                      // ボタンで選んだ企業（名前が検索語と違う）は残す。
+                      setInterviewCompany((prev) => (prev && (prev.id === 0 || prev.name === previous) ? null : prev))
                     }}
                     placeholder={companySourceTab === 'web' ? '企業名を入力して検索' : '企業名を入力、または下のリストから選択'}
                     sx={{
                       width: '100%', pl: '40px', pr: 2, py: 1.5,
                       bgcolor: UI.tint, border: `1px solid ${UI.ruleSoft}`,
                       borderRadius: 2, fontSize: 14, color: UI.ink,
-                      outline: 'none', boxSizing: 'border-box',
-                      '&:focus': { borderColor: UI.mark, boxShadow: `0 0 0 2px color-mix(in srgb, ${UI.mark} 13%, transparent)` },
+                      boxSizing: 'border-box',
+                      // 以前は outline を消し、薄い影（青 13%）だけを出していたため、フォーカスが見えにくかった（#2219）。
+                      '&:focus': { borderColor: UI.mark },
+                      '&:focus-visible': focusRingSx(),
                       fontFamily: 'inherit',
                     }}
                   />
@@ -312,7 +348,8 @@ export default function SelectionScreen({
                             <Button
                               key={c.id}
                               size="small"
-                              onClick={() => { setInterviewCompany(c); setCompanySearch(c.name) }}
+                              aria-pressed={isSelected}
+                              onClick={() => setInterviewCompany(c)}
                               startIcon={isSelected ? <CheckCircleIcon sx={{ fontSize: '16px !important' }} /> : undefined}
                               sx={{
                                 px: 2, py: 0.8, borderRadius: 2, fontWeight: 500, fontSize: 13,
@@ -351,7 +388,7 @@ export default function SelectionScreen({
                       <LinearProgress sx={{ borderRadius: 1 }} />
                     ) : (
                       <Stack spacing={1} role="listbox" aria-label="検索結果">
-                        {withStableKeys(webSearchResults, (r) => r.name).map(({ key, item: result }) => {
+                        {withStableKeys(webSearchResults, (r) => r.name).map(({ key, item: result }, resultIndex) => {
                           const isSelected = interviewCompany?.name === result.name
                           const selectResult = () => {
                             setCompanySearch(result.name)
@@ -374,14 +411,23 @@ export default function SelectionScreen({
                               aria-selected={isSelected}
                               tabIndex={0}
                               onClick={selectResult}
-                              onKeyDown={(e) => activateOnEnterOrSpace(e, selectResult)}
+                              onKeyDown={(e) => {
+                                // 上下の矢印・Home・End でほかの結果へフォーカスを移す。選ぶのは Enter / Space（#2215）
+                                const next = arrowKeyTarget(e.key, resultIndex, webSearchResults.length)
+                                if (next !== null && e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') {
+                                  e.preventDefault()
+                                  focusSiblingByRole(e, 'option', next)
+                                  return
+                                }
+                                activateOnEnterOrSpace(e, selectResult)
+                              }}
                               sx={{
                                 p: 1.5, borderRadius: 2, cursor: 'pointer',
                                 border: `2px solid ${isSelected ? UI.mark : UI.ruleSoft}`,
                                 bgcolor: isSelected ? `color-mix(in srgb, ${UI.mark} 3%, transparent)` : UI.tint,
-                                transition: 'all 0.15s',
+                                transition: 'border-color 0.15s, background-color 0.15s',
                                 '&:hover': { borderColor: UI.mark, bgcolor: `color-mix(in srgb, ${UI.mark} 2%, transparent)` },
-                                '&:focus-visible': { outline: `2px solid ${UI.mark}`, outlineOffset: 2 },
+                                '&:focus-visible': focusRingSx(),
                               }}
                             >
                               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
@@ -458,24 +504,37 @@ export default function SelectionScreen({
                   aria-label="応募職種"
                   sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 1.5 }}
                 >
-                  {POSITIONS.filter(p => p.category === positionCategory).map(pos => {
+                  {POSITIONS.filter(p => p.category === positionCategory).map((pos, posIndex, categoryPositions) => {
                     const isSelected = selectedPosition.id === pos.id
+                    // Tab で入るのは選んでいる職種だけ。選んでいる職種がこの分類に無ければ先頭（#2215）
+                    const hasSelectedInCategory = categoryPositions.some((p) => p.id === selectedPosition.id)
+                    const isTabStop = isSelected || (!hasSelectedInCategory && posIndex === 0)
                     return (
                       <Box
                         key={pos.id}
                         role="radio"
                         aria-checked={isSelected}
-                        tabIndex={0}
+                        tabIndex={isTabStop ? 0 : -1}
                         onClick={() => setSelectedPosition(pos)}
-                        onKeyDown={(e) => activateOnEnterOrSpace(e, () => setSelectedPosition(pos))}
+                        onKeyDown={(e) => {
+                          // 矢印キー・Home・End で次の職種へ移り、そのまま選ぶ（#2215）
+                          const next = arrowKeyTarget(e.key, posIndex, categoryPositions.length)
+                          if (next !== null) {
+                            e.preventDefault()
+                            setSelectedPosition(categoryPositions[next])
+                            focusSiblingByRole(e, 'radio', next)
+                            return
+                          }
+                          activateOnEnterOrSpace(e, () => setSelectedPosition(pos))
+                        }}
                         sx={{
                           position: 'relative', display: 'flex', alignItems: 'center', gap: 1.5,
                           p: 2, borderRadius: 2, cursor: 'pointer',
                           border: `2px solid ${isSelected ? UI.mark : 'transparent'}`,
                           bgcolor: isSelected ? `color-mix(in srgb, ${UI.mark} 3%, transparent)` : UI.tint,
-                          transition: 'all 0.15s',
+                          transition: 'border-color 0.15s, background-color 0.15s',
                           '&:hover': { borderColor: isSelected ? UI.mark : UI.rule },
-                          '&:focus-visible': { outline: `2px solid ${UI.mark}`, outlineOffset: 2 },
+                          '&:focus-visible': focusRingSx(),
                         }}
                       >
                         <Typography sx={{ fontSize: 22 }}>{pos.icon}</Typography>
@@ -594,7 +653,7 @@ export default function SelectionScreen({
                     </Stack>
                   ) : (
                     <Typography sx={{ fontSize: 12, color: '#92400e' }}>
-                      企業情報が登録されていると、面接の傾向をここに表示します。
+                      この企業の面接傾向はまだありません。面接を始めると、管理者に情報の取得を依頼します。
                     </Typography>
                   )}
                 </Paper>

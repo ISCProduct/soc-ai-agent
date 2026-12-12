@@ -6,6 +6,13 @@ import (
 	"gorm.io/gorm"
 )
 
+// 登記照合の状態（Company.RegistryStatus。SOCAIAGENT-617）。
+const (
+	RegistryStatusVerified   = "verified"   // 法人番号から登記を引け、商号が一致し、閉鎖されていない
+	RegistryStatusForeign    = "foreign"    // 外国会社等（法人種別 401）。裏の取り方が決まるまで verified にしない
+	RegistryStatusUnverified = "unverified" // それ以外（未照合を含む）
+)
+
 // Company 企業情報
 type Company struct {
 	ID          uint   `gorm:"primaryKey" json:"id"`
@@ -28,10 +35,13 @@ type Company struct {
 	CorporateKind     string     `gorm:"type:varchar(3);not null;default:''" json:"-"` // 法人種別コード。空は未確認
 	RegistryClosedOn  *time.Time `gorm:"type:date" json:"-"`                           // 登記記録の閉鎖等年月日。nil は閉鎖なし or 未確認
 	RegistryCheckedAt *time.Time `json:"-"`                                            // 国税庁で確認した日時。nil は未確認
-	SourceType        string     `gorm:"type:varchar(50)" json:"source_type"`          // official, job_site, manual, scrape, web_search
-	SourceURL         string     `gorm:"type:varchar(500)" json:"source_url"`
-	SourceFetchedAt   *time.Time `json:"source_fetched_at,omitempty"`
-	IsProvisional     bool       `gorm:"default:true" json:"is_provisional"`
+	// RegistryStatus は登記照合の状態（verified / foreign / unverified。SOCAIAGENT-617）。
+	// 照合の日次ジョブ（verify_registry）が更新し、COMPANY_REGISTRY_GATE を有効にすると学生向けは verified だけになる。
+	RegistryStatus  string     `gorm:"type:varchar(16);not null;default:'unverified';index:idx_companies_registry_status" json:"-"`
+	SourceType      string     `gorm:"type:varchar(50)" json:"source_type"` // official, job_site, manual, scrape, web_search
+	SourceURL       string     `gorm:"type:varchar(500)" json:"source_url"`
+	SourceFetchedAt *time.Time `json:"source_fetched_at,omitempty"`
+	IsProvisional   bool       `gorm:"default:true" json:"is_provisional"`
 	// IsGuestEntry はゲスト投稿(/company-entry)由来かどうか。表示可否の判断に使う(#1409)。
 	// 以前は company_entry_submissions に行があるかで判定していたが、
 	// その行が消えると審査前の企業が公開APIへ出た(fail-open)。監査用テーブルではなく
@@ -50,6 +60,9 @@ type Company struct {
 	LastModelUsed       string     `gorm:"type:varchar(64)" json:"last_model_used,omitempty"`
 	LastFetchConfidence string     `gorm:"type:varchar(16)" json:"last_fetch_confidence,omitempty"` // high|medium|low
 	InfoPromptVersion   string     `gorm:"type:varchar(64);not null;default:''" json:"info_prompt_version,omitempty"`
+	// フィールド→取得元(gbizinfo|houjin_bangou|edinet|website|ai)。ai は公式値が無い項目への推定(SOCAIAGENT-825)。
+	// 許可ソースと優先順位は companyfetch.fieldSourcePolicy。値が無いキーは取得元不明。
+	FieldSources map[string]string `gorm:"type:json;serializer:json" json:"field_sources,omitempty"`
 
 	// 企業の特徴・文化
 	Culture        string `gorm:"type:text" json:"culture"`            // 企業文化の説明
@@ -70,6 +83,9 @@ type Company struct {
 	// 評価・ステータス
 	IsActive   bool `gorm:"default:true;index:idx_companies_active_status_industry,priority:1;index:idx_companies_active_status_id,priority:1" json:"is_active"`
 	IsVerified bool `gorm:"default:false" json:"is_verified"` // 認証済み企業フラグ
+
+	// BasicOnly は公開 API で法人番号が未解決のため基本情報のみ返していること（DBの列ではない。PublicView が立てる）。
+	BasicOnly bool `gorm:"-" json:"basic_only,omitempty"`
 
 	CreatedAt time.Time      `json:"created_at"`
 	UpdatedAt time.Time      `json:"updated_at"`

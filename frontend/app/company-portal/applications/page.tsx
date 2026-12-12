@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { formatDate as formatLocaleDate } from '@/lib/i18n/format'
 import { useRouter } from 'next/navigation'
 import {
@@ -51,6 +51,7 @@ export default function CompanyPortalApplicationsPage() {
   const [counts, setCounts] = useState<Record<string, number>>({})
   const [error, setError] = useState('')
   const [updatingId, setUpdatingId] = useState<number | null>(null)
+  const requestSeq = useRef(0)
 
   const loadCounts = useCallback(async () => {
     try {
@@ -62,16 +63,19 @@ export default function CompanyPortalApplicationsPage() {
   }, [])
 
   const load = useCallback(async (nextOffset: number, nextStatus: string) => {
+    const seq = ++requestSeq.current
     try {
       const res = await companyApplicationService.list({
         status: nextStatus || undefined,
         limit: PAGE_SIZE,
         offset: nextOffset,
       })
+      if (seq !== requestSeq.current) return
       setItems(res.applications ?? [])
       setTotal(res.total)
       setError('')
     } catch (e) {
+      if (seq !== requestSeq.current) return
       setError(e instanceof Error ? e.message : '応募者を取得できませんでした')
     }
   }, [])
@@ -104,7 +108,6 @@ export default function CompanyPortalApplicationsPage() {
     try {
       await companyApplicationService.updateStatus(id, next)
       await Promise.all([load(offset, status), loadCounts()])
-      setError('')
     } catch (e) {
       setError(e instanceof Error ? e.message : '更新できませんでした')
     } finally {

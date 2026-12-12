@@ -1,0 +1,410 @@
+name: Import company dataset
+
+run-name: Company dataset ${{ inputs.mode }} (${{ inputs.target }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 対象環境
+        required: true
+        type: choice
+        options:
+          - staging
+          - production
+      mode:
+        description: dry-run を先に実行し、計画を確認してから apply を選んでください
+        required: true
+        type: choice
+        default: dry-run
+        options:
+          - dry-run
+          - apply
+          - restore
+      release_id:
+        description: automation/company_dataset/releases/<release_id>/ に置いたデータ版
+        required: false
+        type: string
+      backup_s3_key:
+        description: restore 時に使う company-data-import-backups/<target>/...json
+        required: false
+        type: string
+      confirm_production_write:
+        description: production apply/restore の書き込みを明示確認する
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: company-data-import-${{ inputs.target }}
+  cancel-in-progress: false
+
+jobs:
+  import:
+    name: ${{ inputs.mode }} company dataset on ${{ inputs.target }}
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.target }}
+    permissions:
+      contents: read
+      actions: read
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION || 'ap-northeast-1' }}
+      PROJECT_NAME: ${{ vars.PROJECT_NAME || (inputs.target == 'staging' && 'soc-stg' || 'soc-app') }}
+      MODE: ${{ inputs.mode }}
+      TARGET: ${{ inputs.target }}
+      RELEASE_ID: ${{ inputs.release_id }}
+      RESTORE_KEY: ${{ inputs.backup_s3_key }}
+      CONFIRM_PRODUCTION_WRITE: ${{ inputs.confirm_production_write }}
+      DATA_DIR: automation/company_dataset/releases/${{ inputs.release_id }}
+      BACKUP_KEY: company-data-import-backups/${{ inputs.target }}/${{ inputs.release_id }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}.json
+
+    steps:
+      - name: Check target branch and inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$TARGET" == "staging" && "$GITHUB_REF" != "refs/heads/develop" ]]; then
+            echo "staging は develop ブランチからのみ実行できます" >&2
+            exit 1
+          fi
+          if [[ "$TARGET" == "production" && "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "production は main ブランチからのみ実行できます" >&2
+            exit 1
+          fi
+          if [[ "$TARGET" == "production" && "$MODE" != "dry-run" && "$CONFIRM_PRODUCTION_WRITE" != "true" ]]; then
+            echo "production apply/restore は confirm_production_write=true が必要です" >&2
+            exit 1
+          fi
+          if [[ "$MODE" == "restore" ]]; then
+            [[ "$RESTORE_KEY" =~ ^company-data-import-backups/${TARGET}/[A-Za-z0-9][A-Za-z0-9._-]*\.json$ ]] || {
+              echo "backup_s3_key は指定環境の company-data-import-backups/<target>/...json にしてください" >&2
+              exit 1
+            }
+          else
+            [[ "$RELEASE_ID" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$ ]] || {
+              echo "release_id は英数字・ドット・ハイフン・アンダースコアで指定してください" >&2
+              exit 1
+            }
+          fi
+
+      - name: Ensure target deployment is not queued or running
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          active=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/deployment.yml/runs?branch=${GITHUB_REF_NAME}&per_page=100" \
+            --jq '[.workflow_runs[] | select(.status != "completed")] | length')
+          if [[ "$active" != "0" ]]; then
+            echo "通常デプロイが待機中または実行中です。完了後に取込を再実行してください。" >&2
+            exit 1
+          fi
+
+      - name: Checkout selected release
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Check release files
+        if: inputs.mode != 'restore'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f "$DATA_DIR/companies.csv"
+          test -f "$DATA_DIR/relations.csv"
+
+      - name: Confirm application deployment is complete
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          run=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/deployment.yml/runs?branch=${GITHUB_REF_NAME}&status=completed&per_page=100" \
+            --jq '[.workflow_runs[]][0] | [.id, .head_sha, .conclusion] | @tsv')
+          read -r run_id deployed_sha conclusion <<< "$run"
+          if [[ -z "${run_id:-}" || "$conclusion" != "success" || "$deployed_sha" != "$GITHUB_SHA" ]]; then
+            echo "対象ブランチの最新デプロイがこのcommitで成功していません。通常の staging/production デプロイを完了してください。" >&2
+            exit 1
+          fi
+          expected_job="Deploy to staging"
+          if [[ "$TARGET" == "production" ]]; then expected_job="Deploy to production"; fi
+          job_conclusion=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/jobs?per_page=100" \
+            --jq "[.jobs[] | select(.name | startswith(\"${expected_job} / \"))][0].conclusion // \"\"")
+          if [[ "$job_conclusion" != "success" ]]; then
+            echo "${expected_job} job の成功を確認できません" >&2
+            exit 1
+          fi
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: Backend/go.mod
+          cache-dependency-path: Backend/go.sum
+
+      - name: Validate release CSVs
+        if: inputs.mode != 'restore'
+        working-directory: Backend
+        run: |
+          set -euo pipefail
+          go run ./cmd/import-company-dataset \
+            --companies "../$DATA_DIR/companies.csv" \
+            --relations "../$DATA_DIR/relations.csv" \
+            --validate-only
+
+      - name: Build staging importer
+        if: inputs.target == 'staging'
+        working-directory: Backend
+        env:
+          GOOS: linux
+          GOARCH: amd64
+          CGO_ENABLED: '0'
+        run: go build -trimpath -ldflags='-s -w' -o ../automation/company_dataset/import-company-dataset-linux-amd64 ./cmd/import-company-dataset
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Resolve staging instance and allow runner SSH
+        if: inputs.target == 'staging'
+        id: staging
+        shell: bash
+        run: |
+          set -euo pipefail
+          read -r INSTANCE_ID HOST < <(aws ec2 describe-instances \
+            --filters "Name=tag:Name,Values=${PROJECT_NAME}-app" "Name=instance-state-name,Values=running" \
+            --query 'Reservations[].Instances[].[InstanceId,PublicIpAddress]' \
+            --output text | head -1)
+          if [[ -z "${INSTANCE_ID:-}" || -z "${HOST:-}" || "$HOST" == "None" ]]; then
+            echo "稼働中の staging EC2 を特定できません" >&2
+            exit 1
+          fi
+          SG_ID=$(aws ec2 describe-security-groups \
+            --filters "Name=group-name,Values=${PROJECT_NAME}-ecs-sg" \
+            --query 'SecurityGroups[0].GroupId' --output text)
+          if [[ -z "$SG_ID" || "$SG_ID" == "None" ]]; then
+            echo "staging EC2 の security group を特定できません" >&2
+            exit 1
+          fi
+          RUNNER_IP=$(curl --fail --silent --show-error https://checkip.amazonaws.com | tr -d '\n')
+          RULE_ID=$(aws ec2 authorize-security-group-ingress \
+            --group-id "$SG_ID" \
+            --ip-permissions "IpProtocol=tcp,FromPort=22,ToPort=22,IpRanges=[{CidrIp=${RUNNER_IP}/32,Description=company-data-import-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}}]" \
+            --query 'SecurityGroupRules[0].SecurityGroupRuleId' --output text)
+          echo "instance_id=$INSTANCE_ID" >> "$GITHUB_OUTPUT"
+          echo "host=$HOST" >> "$GITHUB_OUTPUT"
+          echo "sg_id=$SG_ID" >> "$GITHUB_OUTPUT"
+          echo "rule_id=$RULE_ID" >> "$GITHUB_OUTPUT"
+
+      - name: Copy staging release files
+        if: inputs.target == 'staging' && inputs.mode != 'restore'
+        uses: appleboy/scp-action@ff85246acaad7bdce478db94a363cd2bf7c90345 # v1
+        with:
+          host: ${{ steps.staging.outputs.host }}
+          username: ubuntu
+          key: ${{ secrets.STAGING_SSH_PRIVATE_KEY }}
+          source: "${{ env.DATA_DIR }}/companies.csv,${{ env.DATA_DIR }}/relations.csv"
+          target: "/home/ubuntu/company-data-import-${{ github.run_id }}-${{ github.run_attempt }}"
+          strip_components: 4
+
+      - name: Copy staging importer binary
+        if: inputs.target == 'staging'
+        uses: appleboy/scp-action@ff85246acaad7bdce478db94a363cd2bf7c90345 # v1
+        with:
+          host: ${{ steps.staging.outputs.host }}
+          username: ubuntu
+          key: ${{ secrets.STAGING_SSH_PRIVATE_KEY }}
+          source: automation/company_dataset/import-company-dataset-linux-amd64
+          target: "/home/ubuntu/company-data-import-${{ github.run_id }}-${{ github.run_attempt }}"
+          strip_components: 2
+
+      - name: Run importer on staging
+        if: inputs.target == 'staging'
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1
+        env:
+          MODE: ${{ inputs.mode }}
+          RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+          BACKUP_KEY: ${{ env.BACKUP_KEY }}
+          RESTORE_KEY: ${{ inputs.backup_s3_key }}
+        with:
+          host: ${{ steps.staging.outputs.host }}
+          username: ubuntu
+          key: ${{ secrets.STAGING_SSH_PRIVATE_KEY }}
+          envs: MODE,RUN_ID,BACKUP_KEY,RESTORE_KEY
+          script_stop: true
+          script: |
+            set -eu
+            UPLOAD_DIR="/home/ubuntu/company-data-import-${RUN_ID}"
+            RUN_DIR="/opt/app/.company-data-import-${RUN_ID}"
+            sudo test ! -e "$RUN_DIR"
+            trap 'sudo rm -rf "$RUN_DIR"; rm -rf "$UPLOAD_DIR"' EXIT
+            sudo install -d -m 700 "$RUN_DIR"
+            sudo cp "$UPLOAD_DIR"/* "$RUN_DIR/"
+            sudo chown -R root:root "$RUN_DIR"
+            sudo chmod 700 "$RUN_DIR/import-company-dataset-linux-amd64"
+            BACKUP_PATH="$RUN_DIR/backup.json"
+            if [ "$MODE" = restore ]; then
+              sudo env APP_ENV=staging "$RUN_DIR/import-company-dataset-linux-amd64" \
+                --env-file /opt/app/.env --target staging --allow-remote --restore-s3-key "$RESTORE_KEY"
+            elif [ "$MODE" = apply ]; then
+              sudo env APP_ENV=staging "$RUN_DIR/import-company-dataset-linux-amd64" \
+                --env-file /opt/app/.env --target staging --allow-remote \
+                --companies "$RUN_DIR/companies.csv" --relations "$RUN_DIR/relations.csv" \
+                --apply --backup "$BACKUP_PATH" --backup-s3-key "$BACKUP_KEY"
+            else
+              sudo env APP_ENV=staging "$RUN_DIR/import-company-dataset-linux-amd64" \
+                --env-file /opt/app/.env --target staging --allow-remote \
+                --companies "$RUN_DIR/companies.csv" --relations "$RUN_DIR/relations.csv"
+            fi
+
+      - name: Clean up staging upload directory
+        if: always() && inputs.target == 'staging' && steps.staging.outputs.host != ''
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1
+        env:
+          RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+        with:
+          host: ${{ steps.staging.outputs.host }}
+          username: ubuntu
+          key: ${{ secrets.STAGING_SSH_PRIVATE_KEY }}
+          envs: RUN_ID
+          script_stop: true
+          script: rm -rf "/home/ubuntu/company-data-import-${RUN_ID}"
+
+      - name: Read production task network and log settings
+        if: inputs.target == 'production'
+        id: production
+        shell: bash
+        run: |
+          set -euo pipefail
+          aws ecs describe-services --cluster "$PROJECT_NAME" --services backend --query 'services[0]' --output json > /tmp/service.json
+          aws ecs describe-task-definition --task-definition "$(jq -r '.taskDefinition' /tmp/service.json)" --query taskDefinition --output json > /tmp/task-definition.json
+          jq -e '.networkConfiguration.awsvpcConfiguration.subnets | length > 0' /tmp/service.json >/dev/null
+          jq -e '.networkConfiguration.awsvpcConfiguration.assignPublicIp == "ENABLED"' /tmp/service.json >/dev/null || {
+            echo "本番 importer task に public IP が割り当てられません。CSV取得の外向きHTTPS経路を確保してください。" >&2
+            exit 1
+          }
+          echo "task_definition=$(jq -r '.taskDefinition' /tmp/service.json)" >> "$GITHUB_OUTPUT"
+          echo "network=$(jq -c '.networkConfiguration' /tmp/service.json)" >> "$GITHUB_OUTPUT"
+          echo "container_name=$(jq -r '.containerDefinitions[0].name' /tmp/task-definition.json)" >> "$GITHUB_OUTPUT"
+          echo "log_group=$(jq -r '.containerDefinitions[0].logConfiguration.options["awslogs-group"]' /tmp/task-definition.json)" >> "$GITHUB_OUTPUT"
+          echo "log_prefix=$(jq -r '.containerDefinitions[0].logConfiguration.options["awslogs-stream-prefix"]' /tmp/task-definition.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Confirm production RDS is available
+        if: inputs.target == 'production'
+        shell: bash
+        run: |
+          set -euo pipefail
+          DB_STATUS=$(aws rds describe-db-instances \
+            --db-instance-identifier "${PROJECT_NAME}-mysql" \
+            --query 'DBInstances[0].DBInstanceStatus' --output text)
+          if [[ "$DB_STATUS" != "available" ]]; then
+            echo "本番RDSが available ではありません (status=$DB_STATUS)。本番稼働中に実行してください。停止中のRDSはこのworkflowでは起動しません。" >&2
+            exit 1
+          fi
+
+      - name: Run importer task in production VPC
+        if: inputs.target == 'production'
+        id: importer
+        shell: bash
+        env:
+          TASK_DEFINITION: ${{ steps.production.outputs.task_definition }}
+          NETWORK_CONFIGURATION: ${{ steps.production.outputs.network }}
+          CONTAINER_NAME: ${{ steps.production.outputs.container_name }}
+        run: |
+          set -euo pipefail
+          if [[ "$MODE" == restore ]]; then
+            TASK_COMMAND="exec /bin/import-company-dataset --target production --allow-remote --confirm-production --restore-s3-key '$RESTORE_KEY'"
+          else
+            TASK_COMMAND="mkdir -p /tmp/company-import && python3 -c 'import os,pathlib,urllib.request; base=os.environ[\"DATA_URL\"]; [(pathlib.Path(\"/tmp/company-import/\"+n).write_bytes(urllib.request.urlopen(base+\"/\"+n, timeout=30).read())) for n in (\"companies.csv\",\"relations.csv\")]' && /bin/import-company-dataset --target production --allow-remote --companies /tmp/company-import/companies.csv --relations /tmp/company-import/relations.csv"
+            if [[ "$MODE" == apply ]]; then
+              TASK_COMMAND+=" --apply --confirm-production --backup /tmp/company-backup.json --backup-s3-key '$BACKUP_KEY'"
+            fi
+          fi
+          OVERRIDES=$(jq -cn \
+            --arg name "$CONTAINER_NAME" \
+            --arg command "$TASK_COMMAND" \
+            --arg data_url "https://raw.githubusercontent.com/ISCProduct/soc-ai-agent/$GITHUB_SHA/$DATA_DIR" \
+            '{containerOverrides:[{name:$name,command:["/bin/sh","-c",$command],environment:[{name:"DATA_URL",value:$data_url}]}]}')
+          TASK_ARN=$(aws ecs run-task \
+            --cluster "$PROJECT_NAME" \
+            --task-definition "$TASK_DEFINITION" \
+            --launch-type FARGATE \
+            --count 1 \
+            --network-configuration "$NETWORK_CONFIGURATION" \
+            --overrides "$OVERRIDES" \
+            --started-by "company-import-${GITHUB_RUN_ID}" \
+            --query 'tasks[0].taskArn' --output text)
+          if [[ -z "$TASK_ARN" || "$TASK_ARN" == "None" ]]; then
+            echo "Fargate importer task の起動に失敗しました" >&2
+            exit 1
+          fi
+          echo "task_arn=$TASK_ARN" >> "$GITHUB_OUTPUT"
+
+      - name: Wait for production importer and show logs
+        if: inputs.target == 'production'
+        shell: bash
+        env:
+          TASK_ARN: ${{ steps.importer.outputs.task_arn }}
+          CONTAINER_NAME: ${{ steps.production.outputs.container_name }}
+          LOG_GROUP: ${{ steps.production.outputs.log_group }}
+          LOG_PREFIX: ${{ steps.production.outputs.log_prefix }}
+        run: |
+          set -euo pipefail
+          test -n "$TASK_ARN"
+          deadline=$((SECONDS + 5400))
+          status=""
+          while (( SECONDS < deadline )); do
+            status=$(aws ecs describe-tasks --cluster "$PROJECT_NAME" --tasks "$TASK_ARN" \
+              --query 'tasks[0].lastStatus' --output text)
+            if [[ "$status" == "STOPPED" ]]; then break; fi
+            sleep 15
+          done
+          if [[ "$status" != "STOPPED" ]]; then
+            echo "Fargate importer が90分以内に終了しませんでした。cleanup stepで停止します。" >&2
+            exit 1
+          fi
+          TASK_ID=${TASK_ARN##*/}
+          STREAM="${LOG_PREFIX}/${CONTAINER_NAME}/${TASK_ID}"
+          LOGS=""
+          for attempt in {1..20}; do
+            if LOGS=$(aws logs get-log-events --log-group-name "$LOG_GROUP" --log-stream-name "$STREAM" \
+              --query 'events[].message' --output text 2>/tmp/company-import-logs-error); then
+              if [[ -n "$LOGS" && "$LOGS" != "None" ]]; then break; fi
+            fi
+            sleep 3
+          done
+          if [[ -z "$LOGS" || "$LOGS" == "None" ]]; then
+            cat /tmp/company-import-logs-error >&2 || true
+            echo "Fargate importer のログを取得できませんでした" >&2
+            exit 1
+          fi
+          printf '%s\n' "$LOGS"
+          EXIT_CODE=$(aws ecs describe-tasks --cluster "$PROJECT_NAME" --tasks "$TASK_ARN" \
+            --query 'tasks[0].containers[?name==`'"$CONTAINER_NAME"'`].exitCode | [0]' --output text)
+          if [[ "$EXIT_CODE" != "0" ]]; then
+            echo "importer task failed; exit code: $EXIT_CODE" >&2
+            exit 1
+          fi
+
+      - name: Stop production importer task if still running
+        if: always() && inputs.target == 'production' && steps.importer.outputs.task_arn != ''
+        shell: bash
+        env:
+          TASK_ARN: ${{ steps.importer.outputs.task_arn }}
+        run: |
+          set -euo pipefail
+          STATUS=$(aws ecs describe-tasks --cluster "$PROJECT_NAME" --tasks "$TASK_ARN" --query 'tasks[0].lastStatus' --output text)
+          if [[ "$STATUS" != "STOPPED" ]]; then
+            aws ecs stop-task --cluster "$PROJECT_NAME" --task "$TASK_ARN" --reason "company dataset import workflow cleanup" >/dev/null
+            aws ecs wait tasks-stopped --cluster "$PROJECT_NAME" --tasks "$TASK_ARN"
+          fi
+
+      - name: Revoke temporary staging SSH access
+        if: always() && inputs.target == 'staging' && steps.staging.outputs.rule_id != ''
+        run: |
+          aws ec2 revoke-security-group-ingress \
+            --group-id "${{ steps.staging.outputs.sg_id }}" \
+            --security-group-rule-ids "${{ steps.staging.outputs.rule_id }}"

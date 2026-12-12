@@ -10,7 +10,7 @@ export function company(id: number, name: string, overrides: Partial<Correlation
   }
 }
 export function subsidiary(parent: number, child: number, overrides: Partial<CapitalEdge> = {}): CapitalEdge {
-  return { id: parent * 100 + child, parent_id: parent, child_id: child, relation_type: 'capital_subsidiary', relation_label: '子会社', description: '', description_known: false, ...overrides }
+  return { id: parent * 100 + child, parent_id: parent, child_id: child, relation_type: 'capital_subsidiary', relation_label: '子会社', description: '', description_known: false, verification_status: 'legacy', ...overrides }
 }
 export function sampleMap(): CorrelationMap {
   return {

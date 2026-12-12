@@ -23,6 +23,10 @@ import (
 var companyValidationCacheTTL = 30 * time.Minute
 
 const companyValidationMaxTok = 200
+const (
+	companyNameValidateLimit = 20
+	companyNameSuggestLimit  = 50
+)
 
 // 失敗を「存在しない」として30分キャッシュすると、実在企業を不存在に見せる（#1447）。
 // 失敗そのものは短時間だけ覚え、同じクエリの web_search を連打しない。
@@ -35,7 +39,7 @@ func init() {
 // companyLookup は企業実在確認に必要な最小の参照インターフェース。
 type companyLookup interface {
 	FindByName(name string) (*models.Company, error)
-	FindAllActiveNames(q string) ([]models.CompanyName, error)
+	FindAllActiveNames(q string, limit int) ([]models.CompanyName, error)
 }
 
 // CompanyValidationResult は企業実在確認の結果。
@@ -153,14 +157,14 @@ func (s *CompanyValidationService) ValidateFromDB(query string) (*CompanyValidat
 				EvidenceURLs:  nonEmptyURLs(company.WebsiteURL),
 				Source:        "db",
 				Confidence:    "high",
-				Description:   truncateRunes(company.Description, 80),
+				Description:   truncateRunes(models.PublicView(*company).Description, 80), // SOCAIAGENT-827
 				Query:         q,
 			}
 			s.putCache(key, result)
 			return &result, nil
 		}
 
-		if names, err := s.companyRepo.FindAllActiveNames(q); err == nil {
+		if names, ok := s.activeNames(q, companyNameValidateLimit); ok {
 			for _, n := range names {
 				if normalizeCompanyKey(n.Name) == key {
 					id := n.ID
@@ -197,6 +201,18 @@ func (s *CompanyValidationService) ValidateFromDB(query string) (*CompanyValidat
 	return nil, nil
 }
 
+// activeNames は DB の企業名を部分一致で引く。失敗しても呼び出し側は Web 確認へ進むが、
+// 黙って「DB に無い」扱いになると壊れていても気づけない（SOCAIAGENT-849）ためログに残す。
+// 入力の企業名はログに出さない。
+func (s *CompanyValidationService) activeNames(q string, limit int) ([]models.CompanyName, bool) {
+	names, err := s.companyRepo.FindAllActiveNames(q, limit)
+	if err != nil {
+		log.Printf("[CompanyValidation] db name search failed err=%v", err)
+		return nil, false
+	}
+	return names, true
+}
+
 // SearchCandidates は DB 候補を返し、必要なら WebSearch で実在候補を補完する。
 func (s *CompanyValidationService) SearchCandidates(ctx context.Context, query string, includeWebSearch bool) ([]CompanyValidationResult, error) {
 	q := strings.TrimSpace(query)
@@ -208,7 +224,7 @@ func (s *CompanyValidationService) SearchCandidates(ctx context.Context, query s
 	seen := map[string]struct{}{}
 
 	if s.companyRepo != nil {
-		if names, err := s.companyRepo.FindAllActiveNames(q); err == nil {
+		if names, ok := s.activeNames(q, companyNameSuggestLimit); ok {
 			limit := 5
 			if len(names) < limit {
 				limit = len(names)

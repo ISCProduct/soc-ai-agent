@@ -7,8 +7,9 @@
 
 | メンバー | 担当 |
 |---------|------|
-| 大橋 和幸 | 全体統括 |
-| 原 拓哉 | フロントエンド |
+| 大橋 和幸 | 開発責任者兼全体統括 |
+| 原 拓哉 |全体統括兼PRレビュー担当|
+| 霞流華恋 | フロントエンド |
 | 田中 優希 | AI・LLM |
 | 亀川 英地 | インフラ / バックエンド |
 | 江坂 広樹 | インフラ / バックエンド |
@@ -339,10 +340,11 @@ make rag-smoke
 curl -s http://localhost:8000/api/v2/heartbeat
 curl -s http://localhost:9000/health
 # → {"status":"ok","vector_store":{"ok":true,"detail":"chromadb http://chroma:8000"}}
-curl -s http://localhost:9000/vector/status
+scripts/rag-internal-curl.sh /vector/status   # 内部認証(X-Internal-Token)が要るので、素の curl ではなくこちら
 ```
 
 `/health` に `vector_store` が無い・`/vector/status` が 404 のときは **旧 RAG イメージ**です。
+`/vector/status` が 401 のときは、9000番で応答しているのが rag-review コンテナではありません（別の compose プロジェクトや、コンテナを使わない直接起動）。トークンはコンテナの `RAG_INTERNAL_TOKEN` から読むので、ホストの `Backend/.env` と値が違っても、同じコンテナに対する 401 にはなりません。
 
 ```sh
 make rag-rebuild
@@ -604,7 +606,7 @@ cpr "123"
 | Go | `cd Backend && go vet ./... && go test ./internal/... ./migrations/...` | Go Unit Tests |
 | Frontend | `cd frontend && npm run lint && npx jest` | Frontend Unit Tests |
 | E2E | `cd frontend && npx playwright test` | Frontend E2E Tests |
-| RAG | `cd rag && python -m pytest tests` | test（`rag/**` の変更時のみ） |
+| RAG | `cd rag && pip install -r requirements-dev.txt -c constraints.txt && python -m pytest tests` | test（`rag/**` の変更時のみ） |
 | ワークフロー | `./automation/test/*.sh` | Workflow Scripts |
 
 - **ブランチフロー**: `feature/* → develop → release → main`（各段でPRレビュー必須）

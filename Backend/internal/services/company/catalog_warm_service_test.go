@@ -26,7 +26,7 @@ func (s *warmRepoStub) CountL1Coverage(_ time.Duration) (*models.L1CoverageStats
 
 // 以下は CatalogWarmService が repository.CompanyRepository 全体を要求するため最小スタブ
 func (s *warmRepoStub) FindAllActive(int, int) ([]models.Company, error) { return nil, nil }
-func (s *warmRepoStub) FindAllActiveNames(string) ([]models.CompanyName, error) {
+func (s *warmRepoStub) FindAllActiveNames(string, int) ([]models.CompanyName, error) {
 	return nil, nil
 }
 func (s *warmRepoStub) ListActiveFiltered(int, int, string, string, string, string, string, *uint) ([]models.Company, int64, error) {
@@ -57,6 +57,9 @@ func (s *warmRepoStub) FindJobPositionsByCompany(uint) ([]models.CompanyJobPosit
 	return nil, nil
 }
 func (s *warmRepoStub) ListJobPositions(*uint, *uint, int) ([]models.CompanyJobPosition, error) {
+	return nil, nil
+}
+func (s *warmRepoStub) ListJobPositionsPage(context.Context, *uint, *uint, int, int) ([]models.CompanyJobPosition, error) {
 	return nil, nil
 }
 func (s *warmRepoStub) CreateOrUpdateWeightProfile(*models.CompanyWeightProfile) error { return nil }

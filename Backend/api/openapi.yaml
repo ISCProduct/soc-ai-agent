@@ -184,6 +184,37 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
   schemas:
+    SAMLLoginOption:
+      type: object
+      description: ログイン画面に出す、学校の SAML ログインの案内（SOCAIAGENT-858）
+      properties:
+        school_id: { type: integer }
+        idp_display_name: { type: string, description: "ボタンの説明に出す IdP の名前（例：Microsoft アカウント）" }
+    SchoolSAMLConfigInput:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [disabled, testing, enabled] }
+        idp_metadata_xml: { type: string, description: 学校の IdP のメタデータ（XML） }
+        idp_display_name: { type: string, maxLength: 100 }
+        attr_email: { type: string, description: "メールアドレスの属性の名前。空ならよく使われる名前を順に探す" }
+        attr_name: { type: string }
+        attr_affiliation: { type: string, description: 区分（学生／教職員）の属性の名前 }
+        student_values: { type: string, description: "学生とみなす区分の値（カンマ区切り。既定 student）" }
+        allowed_email_domains: { type: string, description: "ログインを許すメールのドメイン（カンマ区切り）。空なら誰もログインできない" }
+    SchoolSAMLConfig:
+      allOf:
+        - $ref: "#/components/schemas/SchoolSAMLConfigInput"
+        - type: object
+          properties:
+            school_id: { type: integer }
+            sp:
+              type: object
+              description: 学校の情報システム担当に渡す SP の URL
+              properties:
+                entity_id: { type: string }
+                acs_url: { type: string }
+                metadata_url: { type: string }
     CompanyBusinessTags:
       type: object
       properties:
@@ -696,6 +727,13 @@ components:
         female_ratio: { type: number, format: double, description: 女性比率（%） }
         is_active: { type: boolean, default: true }
         is_verified: { type: boolean, default: false }
+        basic_only:
+          type: boolean
+          description: |
+            学生・教員向けの公開 API（`/api/companies`・`/api/companies/{id}`・`/api/companies/search`）で、
+            法人番号が未解決（13桁の数字でない）のため基本情報のみ返していることを示す。true のとき説明文・文化・
+            技術・数値・取得メタ（`description` / `culture` / `tech_stack` / `employee_count` / `last_model_used` など）は空。
+            管理画面・企業ポータルのレスポンスには付かない。
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         deleted_at: { type: string, format: date-time }
@@ -952,6 +990,110 @@ paths:
       responses:
         "200": { description: ログアウトした }
 
+  /api/auth/saml/lookup:
+    get:
+      tags: [auth]
+      summary: メールアドレスから SAML ログインできる学校を探す
+      description: |
+        メールアドレスのドメインから、SAML ログインを有効にしている学校を探す（SOCAIAGENT-858）。
+        共通のログイン画面で「学校のアカウントでログイン」を押したときに使う。
+      security: []
+      parameters:
+        - in: query
+          name: email
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: 見つかった学校
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SAMLLoginOption" }
+        "404": { description: SAML ログインできる学校が無い }
+
+  /api/auth/saml/{school_id}:
+    get:
+      tags: [auth]
+      summary: 学校で SAML ログインを使えるか
+      description: 学校の URL から来たとき、ログイン画面に「学校のアカウントでログイン」を出すかを決める（SOCAIAGENT-858）。
+      security: []
+      parameters:
+        - { in: path, name: school_id, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: SAML ログインを使える
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SAMLLoginOption" }
+        "404": { description: 使えない（設定が無い・有効でない） }
+
+  /api/auth/saml/{school_id}/login:
+    get:
+      tags: [auth]
+      summary: 学校の IdP のログイン画面へ送る
+      description: |
+        SAML の AuthnRequest を作り、学校の IdP へリダイレクトする（SOCAIAGENT-858）。
+        ログイン要求はサーバー側に10分預け、RelayState には預け先の ID だけを載せる。
+        失敗したときはログイン画面（/login）へ `error`（saml_unavailable / saml_no_account / auth_failed）と `ref`（問い合わせ番号）を付けて戻す。
+      security: []
+      parameters:
+        - { in: path, name: school_id, required: true, schema: { type: integer } }
+        - in: query
+          name: bind
+          description: FE が作った照合値。コード交換時の verifier 検証に使う。テストログインでは要らない
+          schema: { type: string }
+        - in: query
+          name: tenant
+          description: 学園のサブドメイン。ログイン後の戻り先に使う
+          schema: { type: string }
+        - in: query
+          name: test
+          description: "1 ならテストログイン（属性の確認だけ。アカウントは作らない）"
+          schema: { type: string, enum: ["1"] }
+      responses:
+        "303": { description: IdP のログイン画面、または失敗の理由を付けたログイン画面へリダイレクト }
+
+  /api/auth/saml/{school_id}/acs:
+    post:
+      tags: [auth]
+      summary: SAML の ACS（IdP からの応答を受ける）
+      description: |
+        IdP が送る SAMLResponse を検証してログインさせる（SOCAIAGENT-858）。
+        成功したら FE の /auth/callback へ短命コードを付けて戻す（Google・GitHub と同じ）。
+        テストログインなら、受け取った属性を HTML で見せる。
+      security: []
+      parameters:
+        - { in: path, name: school_id, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [SAMLResponse, RelayState]
+              properties:
+                SAMLResponse: { type: string }
+                RelayState: { type: string }
+      responses:
+        "200": { description: テストログインの結果（HTML） }
+        "303": { description: FE の /auth/callback、または失敗の理由を付けたログイン画面へリダイレクト }
+
+  /api/auth/saml/{school_id}/metadata:
+    get:
+      tags: [auth]
+      summary: 学校の SP メタデータ
+      description: 学校の情報システム担当が IdP に登録する SP メタデータ（XML）。エンティティID もこの URL（SOCAIAGENT-858）。
+      security: []
+      parameters:
+        - { in: path, name: school_id, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: SP メタデータ
+          content:
+            application/samlmetadata+xml:
+              schema: { type: string }
+        "404": { description: 学校がいない }
+
   /api/auth/google:
     get:
       tags: [auth]
@@ -985,8 +1127,7 @@ paths:
       tags: [auth]
       summary: OAuth 完了時の短命コードを認証情報と交換する
       description: |
-        OAUTH_CODE_EXCHANGE=true のとき、OAuth コールバックはトークンを URL に載せず
-        `/auth/callback?code=...` へ戻す。FE の Route Handler がこの API をサーバー間で呼び、
+        OAuth コールバックはトークンを URL に載せず `/auth/callback?code=...` へ戻す。FE の Route Handler がこの API をサーバー間で呼び、
         結果を httpOnly Cookie にする。コードは60秒・1回限り。verifier はログインを始めた
         ブラウザだけが持つ値で、開始時の `bind`（base64url の SHA-256）と合わなければ拒否する。
       security: []
@@ -1001,7 +1142,7 @@ paths:
                 code: { type: string }
                 verifier: { type: string }
       responses:
-        "200": { description: 認証情報（OAuth コールバックで従来 user= に載せていた内容） }
+        "200": { description: 認証情報（AuthResponse） }
         "400": { description: リクエスト不正、またはコードが無効・使用済み・期限切れ・照合値不一致 }
 
   /api/auth/github:
@@ -1422,7 +1563,10 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/InterviewSession" }
+        "400": { description: 月次の面接上限に達した（interview monthly budget exceeded） }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: 利用者が見つからない }
+        "500": { description: DB などの内部エラー（本文に内部の文言は出さない。SOCAIAGENT-840） }
 
   /api/interviews/trend:
     get:
@@ -1484,7 +1628,13 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/InterviewSession" }
+        "429":
+          description: 面接の同時数が上限。全体（INTERVIEW_MAX_CONCURRENT_SESSIONS）または学校単位（INTERVIEW_MAX_CONCURRENT_SESSIONS_PER_ORG）。code=INTERVIEW_CAPACITY_FULL、detail は満員の範囲（global=全体 / organization=学校）。Retry-After（秒）に待機の目安を返す。
+          headers:
+            Retry-After: { schema: { type: integer }, description: 再試行までの目安（秒） }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: 存在しない }
 
   /api/interviews/{id}/finish:
     post:
@@ -1495,6 +1645,8 @@ paths:
       responses:
         "200": { description: 終了した }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: 存在しない }
 
   /api/interviews/{id}/start-turn:
     post:
@@ -1610,6 +1762,52 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { description: セッションが無い }
 
+  /api/interviews/{id}/videos/uploads:
+    post:
+      tags: [interviews]
+      summary: 面接録画を S3 へ直接送るための署名付き URL を発行する
+      description: |
+        録画レコードを uploading で作り、ブラウザが PUT する署名付き URL を返す（有効期限1時間）。
+        サイズと形式は署名に含まれ、申告と違うファイルは保存先が受け付けない。送り終えたら complete を呼ぶ。
+      security: [{ userToken: [] }]
+      parameters: [{ in: path, name: id, required: true, schema: { type: integer } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [size_bytes, mime_type]
+              properties:
+                size_bytes: { type: integer, minimum: 1, maximum: 524288000 }
+                mime_type: { type: string, enum: [video/webm, video/mp4] }
+      responses:
+        "201": { description: "video_id・upload_url・content_type・expires_at" }
+        "400": { description: サイズまたは形式が正しくない }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: セッションが無い }
+        "413": { description: 上限（500MB）を超えている }
+        "503": { description: 録画の保存先が設定されていない }
+
+  /api/interviews/{id}/videos/{video_id}/complete:
+    post:
+      tags: [interviews]
+      summary: 直接アップロードした面接録画を完了にする
+      description: 保存先に届いていてサイズが一致すれば done にする。done 済みならそのまま 200。
+      security: [{ userToken: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: integer } }
+        - { in: path, name: video_id, required: true, schema: { type: integer } }
+      responses:
+        "200": { description: "video_id と status" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: 録画が無い、または本人のものではない }
+        "409": { description: まだ保存先に届いていない }
+        "422": { description: サイズが一致しない、または完了にできない録画 }
+        "503": { description: 録画の保存先が設定されていない }
+
   /api/interviews/{id}/videos/{video_id}/url:
     get:
       tags: [interviews]
@@ -1666,6 +1864,10 @@ paths:
                 type: object
                 properties:
                   client_secret: { type: string }
+        "429":
+          description: 面接の全体同時数が上限（INTERVIEW_MAX_CONCURRENT_SESSIONS）。code=INTERVIEW_CAPACITY_FULL。Retry-After（秒）に待機の目安を返す。
+          headers:
+            Retry-After: { schema: { type: integer }, description: 再試行までの目安（秒） }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
@@ -2373,8 +2575,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ScheduleEvent" }
-        "400": { description: 入力が不正 }
+        "400": { description: 入力が不正（company_name・scheduled_at が無い、scheduled_at が RFC3339 でない） }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { description: DB などの内部エラー（本文に内部の文言は出さない。SOCAIAGENT-840） }
 
   /api/schedule/{id}:
     get:
@@ -2389,10 +2592,14 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ScheduleEvent" }
         "401": { $ref: "#/components/responses/Unauthorized" }
-        "404": { description: 存在しない（他人の予定も 404 で伏せる） }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: 存在しない }
     put:
       tags: [schedule]
       summary: 予定を更新する
+      description: >-
+        送った項目だけを変える。company_name・stage・scheduled_at は空なら変えない。
+        title・notes は、キーを送らない（または null）なら変えず、空文字を送ったときだけ空にする（SOCAIAGENT-777）。
       security: [{ userToken: [] }]
       parameters: [{ in: path, name: id, required: true, schema: { type: integer } }]
       requestBody:
@@ -2407,6 +2614,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ScheduleEvent" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { description: 存在しない }
     delete:
       tags: [schedule]
@@ -2416,6 +2624,7 @@ paths:
       responses:
         "200": { description: 削除した }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { description: 存在しない }
 
   /api/schedule/export/ics:
@@ -2508,6 +2717,7 @@ paths:
             type: string
         - in: query
           name: readiness
+          description: "ready / missing / no_corporate_number（法人番号が未解決の企業のみ）"
           schema:
             type: string
         - in: query
@@ -2600,6 +2810,39 @@ paths:
           description: 成功
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/admin/interview-hint-gaps:
+    get:
+      tags: [admin-companies]
+      summary: 面接傾向を出せなかった企業の一覧
+      description: |
+        面接練習で、企業DBの情報もキャッシュも無く面接傾向を出せなかった企業（未対応のもの）を、
+        回数の多い順に最大100件返す。記録するのはログイン中の学生の要求だけ。管理者が企業情報を取りに行くために使う。システム管理者専用。
+      security: [{ adminAuth: [] }]
+      responses:
+        "200":
+          description: 一覧（gaps）
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/PlatformAdminOnly" }
+
+  /api/admin/interview-hint-gaps/{id}/resolve:
+    patch:
+      tags: [admin-companies]
+      summary: 面接傾向を出せなかった企業を対応済みにする
+      security: [{ adminAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      responses:
+        "204":
+          description: 対応済みにした
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/PlatformAdminOnly" }
+        "404":
+          description: 対象が無い（対応済みを含む）
 
   /api/admin/business-tags:
     get:
@@ -3124,6 +3367,45 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/PlatformAdminOnly" }
 
+  /api/admin/companies/{id}/corporate-number-candidates:
+    get:
+      tags: [admin-companies]
+      summary: 法人番号の候補を探す
+      description: |
+        企業名で国税庁 法人番号 API を1回だけ検索し、候補（法人番号・商号・所在地）を最大10件返す。
+        登録済みの所在地と一致する候補を先に並べ、閉鎖済みは除く。自動確定はしない。
+        運営が候補を選び、企業更新 API（PUT `/api/admin/companies/{id}` の `corporate_number`、検査用数字を検証）で保存する。
+      security: [{ adminAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: 候補（0件なら空配列）
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  candidates:
+                    type: array
+                    maxItems: 10
+                    items:
+                      type: object
+                      properties:
+                        corporate_number: { type: string }
+                        name: { type: string }
+                        address: { type: string }
+                        post_code: { type: string }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/PlatformAdminOnly" }
+        "404": { description: 企業が無い }
+        "502": { description: 法人番号 API の呼び出しに失敗 }
+        "503": { description: 法人番号 API のアプリケーションIDが未設定 }
+
   /api/admin/companies/{id}/gbiz-sync:
     post:
       tags: [admin-companies]
@@ -3229,10 +3511,29 @@ paths:
       tags: [admin-companies]
       summary: 求人一覧
       security: [{ adminAuth: [] }]
+      parameters:
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 50
+            maximum: 100
+          description: 100 を超える値は 100 として扱う
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            default: 0
+            minimum: 0
+            maximum: 1000000
+          description: 先頭から飛ばす件数。続きはこの件数をずらして 100 件ずつ取る
       responses:
         "200":
-          description: 成功
+          description: |
+            成功。`positions` は最大 100 件。続きがあるとき `has_more` は true。
+        "400": { description: offset が上限を超えた }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { description: DB などの内部エラー（データが無いときは 200 で空の配列） }
         "403": { $ref: "#/components/responses/Forbidden" }
     post:
       tags: [admin-companies]
@@ -3429,6 +3730,22 @@ paths:
       responses:
         "200":
           description: 成功
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/PlatformAdminOnly" }
+
+  /api/admin/vector/company-research/reindex:
+    post:
+      tags: [admin-vector]
+      summary: 保存済み企業文章を再ベクトル化キューへ戻す
+      description: 現在の RAG 埋め込みモデルで再生成するため、登録済みフラグを戻す。次回の企業研究インデックスジョブが保存本文から再登録する。
+      security: [{ adminAuth: [] }]
+      responses:
+        "202":
+          description: 再登録キューへ追加した件数
+        "500":
+          description: DB 更新または RAG 索引の初期化に失敗
+        "503":
+          description: RAG が未設定
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/PlatformAdminOnly" }
 
@@ -3985,6 +4302,7 @@ paths:
       summary: ダッシュボードをCSVで書き出す
       description: |
         担当校スコープが掛かる。`EchoAdminSchoolScope` が未適用のルートからは fail-closed で拒否する（#1157）。学園側管理者・教員は自分の担当校の範囲しか見えない。
+        登録日・最終練習日は日本時間（JST）で出力する（SOCAIAGENT-779）。
       security: [{ adminAuth: [] }]
       responses:
         "200":
@@ -4121,9 +4439,21 @@ paths:
           name: status
           schema:
             type: string
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 50
+            maximum: 100
+          description: 100 を超える値は 100 として扱う
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            default: 0
       responses:
         "200":
-          description: 成功
+          description: 成功。新しい順に `limit` 件まで返し、`total` は条件に合う総件数
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
@@ -4257,6 +4587,7 @@ paths:
       responses:
         "200":
           description: 成功
+        "400": { description: "company_id が無い、または hired_at が YYYY-MM-DD として読めない（空欄は未設定として受け付ける）" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
@@ -4308,6 +4639,7 @@ paths:
       responses:
         "200":
           description: 成功
+        "400": { description: "hired_at が YYYY-MM-DD として読めない（空欄は未設定に戻す）" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
@@ -4697,6 +5029,7 @@ paths:
     get:
       tags: [admin-costs]
       summary: コストの概況
+      description: "interview_capacity に面接の全体同時数（active。取得失敗は -1）と上限（limit。0 以下は無制限）、学校単位の上限（org_limit。0 は学校単位では制限しない）、学校別の現在数の上位校（orgs: organization_id / organization_name / active。多い順）を含む。"
       security: [{ adminAuth: [] }]
       responses:
         "200":
@@ -5029,6 +5362,21 @@ paths:
         "200":
           description: 成功
 
+  /api/companies/correlation-options:
+    get:
+      tags: [companies]
+      summary: 企業相関図の起点企業を検索
+      description: |
+        相関図の表示対象となるアクティブ企業を名前検索し、ページングして返す。
+        国の機関・地方公共団体と、相関図の対象外となる閉鎖企業は除外する。関係未登録企業も候補に含む。
+      security: []
+      parameters:
+        - { in: query, name: name, description: 企業名の部分一致, schema: { type: string } }
+        - { in: query, name: limit, description: 既定10・上限100, schema: { type: integer } }
+        - { in: query, name: offset, schema: { type: integer } }
+      responses:
+        "200": { description: "`companies`・`total`・`limit`・`offset`" }
+
   /api/companies/search:
     get:
       tags: [companies]
@@ -5081,6 +5429,78 @@ paths:
       responses:
         "200":
           description: 成功
+
+  /api/companies/interview-hints:
+    post:
+      tags: [companies]
+      summary: 企業別の面接ヒントを取得
+      description: Backend 経由で RAG の面接ヒントを返す。フロントから RAG を直接呼ばない。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [company_name]
+              properties:
+                company_name:
+                  type: string
+                position:
+                  type: string
+      responses:
+        "200":
+          description: 面接ヒント
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  style_tags:
+                    type: array
+                    items:
+                      type: string
+                  top_questions:
+                    type: array
+                    items:
+                      type: string
+                  company_brief:
+                    type: string
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "502":
+          description: RAG 取得失敗
+        "503":
+          description: RAG 未設定
+
+  /api/companies/interview-hints/missing:
+    post:
+      tags: [companies]
+      summary: 面接傾向が出なかった企業を管理者へ知らせる
+      description: |
+        面接傾向が出ないまま面接を始めた企業を、管理画面の「面接傾向の情報が無い企業」に載せる。
+        企業名は学生の入力なので、ログイン中の学生の要求だけを、100文字までの名前に限って受け付ける。
+        企業DBにその企業自身の情報があれば記録しない。
+      security: [{ userToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [company_name]
+              properties:
+                company_name:
+                  type: string
+                  maxLength: 100
+                position:
+                  type: string
+      responses:
+        "204":
+          description: 受け付けた（記録が要らない場合も含む）
+        "400":
+          description: 企業名が空、または長すぎる
+        "401": { $ref: "#/components/responses/Unauthorized" }
 
   /api/companies/relations:
     get:
@@ -5311,6 +5731,44 @@ paths:
           description: 1日の質問回数の上限、またはAI予算の上限
         "503":
           description: 回答を作れなかった（時間をおいて再試行）
+  /api/companies/{id}/similar:
+    get:
+      tags: [companies]
+      summary: 企業文章のベクトルから類似企業を検索する
+      description: 保存済み企業文章のベクトルを使い、公開対象の類似企業を上位5件まで返す（SOCAIAGENT-727）。COMPANY_SIMILAR_SEARCH_ENABLED=true の環境のみ有効。
+      security: [{ userToken: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+          description: 類似企業を探す基準企業のID
+      responses:
+        "200":
+          description: 類似企業一覧（文章未登録時は空配列）
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  companies:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        name:
+                          type: string
+                        score:
+                          type: number
+        "401":
+          description: 未ログイン
+        "404":
+          description: 企業が見つからない、公開対象外、または機能が無効
+        "503":
+          description: RAG が利用できない
   /api/companies/web-search:
     get:
       tags: [companies]
@@ -5467,6 +5925,52 @@ paths:
                   days: { type: integer, nullable: true, description: 期限なしのときは null }
                   unlimited: { type: boolean }
         "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/admin/schools/{id}/saml:
+    get:
+      tags: [admin-schools]
+      summary: 学校の SAML ログインの設定を取得
+      description: |
+        システム管理者（全校）と、その学校を担当する学校の管理者（is_admin）。職員（staff）と担当でない学校は 403（SOCAIAGENT-858）。
+        設定が無ければ disabled の空の設定を返す。
+        `sp` は学校の情報システム担当に渡す SP の URL。
+      security: [{ adminAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: 設定
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SchoolSAMLConfig" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [admin-schools]
+      summary: 学校の SAML ログインの設定を保存
+      description: |
+        システム管理者（全校）と、その学校を担当する学校の管理者（is_admin）。職員（staff）と担当でない学校は 403（SOCAIAGENT-858）。
+        allowed_email_domains はシステム管理者だけが変えられる。学校の管理者が今の値と違うドメインを送ると 403。
+        変更は監査ログに残す。
+        testing・enabled にするには、読める IdP のメタデータ（HTTP-Redirect の SSO の宛先と署名の証明書を含む）と、
+        ログインを許すメールのドメインが1つ以上要る。
+      security: [{ adminAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SchoolSAMLConfigInput" }
+      responses:
+        "200":
+          description: 保存した設定
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SchoolSAMLConfig" }
+        "400": { description: 設定の誤り（error に理由） }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: 学校がいない }
   /api/admin/schools/{id}/interview-video-retention:
     put:
       tags: [admin-schools]
@@ -5785,7 +6289,21 @@ paths:
     get:
       tags: [hr]
       summary: 自社への応募一覧
+      description: 新しい順に `limit` 件まで返す。`total` は条件に合う総件数。
       security: [{ userToken: [] }]
+      parameters:
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 50
+            maximum: 100
+          description: 100 を超える値は 100 として扱う
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            default: 0
       responses:
         "200":
           description: 成功
@@ -5845,12 +6363,21 @@ paths:
         "200":
           description: 成功
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { description: DB などの内部エラー（データが無いときは 200 で空の配列） }
 
   /api/collective-insights/top-companies:
     get:
       tags: [collective-insights]
       summary: 通過率の高い企業
       security: [{ userToken: [] }]
+      parameters:
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 10
+            maximum: 100
+          description: 100 を超える値は 100 として扱う
       responses:
         "200":
           description: 成功

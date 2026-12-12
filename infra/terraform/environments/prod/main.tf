@@ -8,7 +8,7 @@ locals {
   backend_domain  = "api.${var.domain_name}"
 
   backend_secret_arns = compact(concat(
-    [module.secrets.db_secret_arn, aws_secretsmanager_secret.oauth.arn, aws_secretsmanager_secret.email.arn, aws_secretsmanager_secret.admin.arn, aws_secretsmanager_secret.openai.arn, aws_secretsmanager_secret.rag_internal.arn, aws_secretsmanager_secret.bff_internal.arn, aws_secretsmanager_secret.service_secret.arn],
+    [module.secrets.db_secret_arn, aws_secretsmanager_secret.oauth.arn, aws_secretsmanager_secret.email.arn, aws_secretsmanager_secret.admin.arn, aws_secretsmanager_secret.openai.arn, aws_secretsmanager_secret.rag_internal.arn, aws_secretsmanager_secret.bff_internal.arn, aws_secretsmanager_secret.service_secret.arn, aws_secretsmanager_secret.redis_url.arn],
     # 法人番号API / gBizINFO(#1360)。AWS 側には既にあったがコードに無く、
     # apply すると実行ロールからこの2つの取得許可が外れ、次のタスク起動が失敗する状態だった。
     [aws_secretsmanager_secret.houjin_bangou.arn, aws_secretsmanager_secret.gbizinfo.arn],
@@ -115,6 +115,11 @@ locals {
         # 未設定でも起動はする（その場合はIP単位の制限が従来どおりBFFの出口IPで集計される）。
         name      = "BFF_INTERNAL_TOKEN"
         valueFrom = "${aws_secretsmanager_secret.bff_internal.arn}:bff_internal_token::"
+      },
+      {
+        # 共有 ElastiCache(TLS + AUTH)。トークン入りの URL なので secrets で渡す(SOCAIAGENT-820)
+        name      = "REDIS_URL"
+        valueFrom = "${aws_secretsmanager_secret.redis_url.arn}:redis_url::"
       }
     ],
     [
@@ -318,7 +323,9 @@ module "s3" {
 
   project_name  = var.project_name
   force_destroy = false
-  tags          = local.tags
+  # 面接録画をブラウザから直接 PUT する（SOCAIAGENT-830）。backend の ALLOWED_ORIGINS と同じ範囲
+  cors_allowed_origins = ["https://${local.frontend_domain}", "https://*.${var.domain_name}"]
+  tags                 = local.tags
 }
 
 module "rds" {
@@ -731,9 +738,7 @@ module "backend" {
     APP_URL  = "https://${local.frontend_domain}"
     # 学園マルチテナントサブドメイン・admin.shukatsu-ai.jpからの直接アクセスを許可
     ALLOWED_ORIGINS = "https://${local.frontend_domain},https://*.${var.domain_name}"
-    # 同一タスク内のredisサイドカーへlocalhost経由で接続(awsvpcモードはコンテナ間で
-    # ネットワーク名前空間を共有するため)
-    REDIS_URL = "redis://localhost:6379/0"
+    # REDIS_URL は AUTH トークンを含むため environment ではなく secrets(redis_url)で渡す(SOCAIAGENT-820)
     # 本番だけ Sentry が未設定で、エラーがどこにも残っていなかった(stagingにはある)。
     # 空文字なら InitSentry が no-op になるので、未設定のままでも起動はする。
     SENTRY_DSN         = var.sentry_dsn
@@ -751,20 +756,6 @@ module "backend" {
     for stage, arms in var.prompt_ab :
     "PROMPT_AB_${upper(stage)}" => arms
   })
-  extra_container_definitions = [
-    {
-      name      = "redis"
-      image     = "redis:7-alpine"
-      essential = false
-      memory    = 64
-      # コンテナのメモリハードリミット(64MiB)を超えるとOOM Killされるため、Redis自体の
-      # maxmemoryはプロセスオーバーヘッド分の余裕を見て低めに設定する。noevictionにして、
-      # 上限到達時はデータ(asynqのキュー・レートリミット用キー)を黙って捨てず書き込みエラーに
-      # する(キュー済みジョブの消失より、書き込み失敗で気づける方を優先)。
-      command      = ["redis-server", "--maxmemory", "48mb", "--maxmemory-policy", "noeviction"]
-      portMappings = []
-    }
-  ]
   tags = local.tags
 }
 
@@ -896,8 +887,8 @@ module "chroma" {
   container_name                 = "chroma"
   container_image                = "chromadb/chroma:0.6.3"
   container_port                 = 8000
-  cpu                            = 512
-  memory                         = 1024
+  cpu                            = var.chroma_cpu
+  memory                         = var.chroma_memory
   desired_count                  = var.rag_review_desired_count
   service_discovery_registry_arn = aws_service_discovery_service.chroma.arn
   enable_execute_command         = true
@@ -933,14 +924,14 @@ module "chroma" {
   depends_on = [aws_efs_mount_target.chroma]
 }
 
-# backend/frontendのCPU使用率に応じたオートスケーリング(0〜2タスク)。
+# backend/frontend/rag-reviewのCPU使用率に応じたオートスケーリング(上限は *_max_capacity、容量計画は docs/wiki/capacity-plan.md)。
 # min_capacityの実値はuptimeスケジューラ(prod-uptime-scheduler.yml)が稼働日に応じて
 # 0/1へ更新するため、desired_countと同様にignore_changesで実態を尊重する。
 # ここをignoreしないと、稼働日にスケジューラがdesired_count=1にしても
 # min_capacity=0のままCPUターゲット追跡が0まで縮退させ、しかもタスク0では
 # CPUメトリクスが出ないため自力復帰できない(本番APIが断続的に503になる)。
 resource "aws_appautoscaling_target" "backend" {
-  max_capacity       = 2
+  max_capacity       = var.backend_max_capacity
   min_capacity       = var.backend_desired_count
   resource_id        = "service/${var.project_name}/backend"
   scalable_dimension = "ecs:service:DesiredCount"
@@ -970,8 +961,50 @@ resource "aws_appautoscaling_policy" "backend_cpu" {
   }
 }
 
+# rag-review もCPUで水平スケールさせる(SOCAIAGENT-821)。chroma は EFS 上の単一書き込み主体
+# (IS_PERSISTENT) のため水平に増やさない。サイズ(chroma_cpu/chroma_memory)で受ける。
+# min_capacity は backend/frontend と同じくuptimeスケジューラが 0/1 に更新するので ignore する。
+# スケジューラは「スケーラブルターゲット登録済み」なら min を desired に合わせて max を引き継ぐ。
+# 初期 min は 0 固定。rag_review_desired_count(既定1)を使うと、停止日に apply したとき
+# min=1 の下限へ引き上げられて rag-review が起動したまま残るため。
+# サービスの desired_count は module 側で ignore_changes なので、min=0 の登録は既存タスクを起動も停止もしない。
+# 稼働日の min はスケジューラ(prod-uptime-scheduler.yml / prod-scale.sh)が desired に合わせる。
+# min=0 のまま通常の CPU 追跡を掛けると、スケジューラが min を合わせるまでの間に 0 台へ縮退し復帰できない。
+# rag-review は scale-in を止め、apply 直後も既存タスクをポリシーで 0 に落とさない（SOCAIAGENT-821）。
+resource "aws_appautoscaling_target" "rag_review" {
+  max_capacity       = var.rag_review_max_capacity
+  min_capacity       = 0
+  resource_id        = "service/${var.project_name}/rag-review"
+  scalable_dimension = "ecs:service:DesiredCount"
+  service_namespace  = "ecs"
+
+  lifecycle {
+    ignore_changes = [min_capacity]
+  }
+
+  depends_on = [module.rag_review]
+}
+
+resource "aws_appautoscaling_policy" "rag_review_cpu" {
+  name               = "${var.project_name}-rag-review-cpu"
+  policy_type        = "TargetTrackingScaling"
+  resource_id        = aws_appautoscaling_target.rag_review.resource_id
+  scalable_dimension = aws_appautoscaling_target.rag_review.scalable_dimension
+  service_namespace  = aws_appautoscaling_target.rag_review.service_namespace
+
+  target_tracking_scaling_policy_configuration {
+    predefined_metric_specification {
+      predefined_metric_type = "ECSServiceAverageCPUUtilization"
+    }
+    target_value       = 70
+    scale_in_cooldown  = 300
+    scale_out_cooldown = 60
+    disable_scale_in   = true
+  }
+}
+
 resource "aws_appautoscaling_target" "frontend" {
-  max_capacity       = 2
+  max_capacity       = var.frontend_max_capacity
   min_capacity       = var.frontend_desired_count
   resource_id        = "service/${var.project_name}/frontend"
   scalable_dimension = "ecs:service:DesiredCount"

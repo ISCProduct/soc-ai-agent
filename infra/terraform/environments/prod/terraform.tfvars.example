@@ -53,8 +53,8 @@ frontend_image = "ACCOUNT_ID.dkr.ecr.ap-northeast-1.amazonaws.com/soc-frontend:l
 # frontend_desired_count = 1
 
 # タスクサイズ（Fargateの有効な組み合わせに従うこと）
-# backend_cpu    = 256
-# backend_memory = 512
+# backend_cpu    = 512
+# backend_memory = 2048
 # frontend_cpu    = 256
 # frontend_memory = 512
 
@@ -67,3 +67,7 @@ frontend_image = "ACCOUNT_ID.dkr.ecr.ap-northeast-1.amazonaws.com/soc-frontend:l
 # discord_allowed_role_id = "<ロールID>"
 # backlog_api_key = "<Backlog Bot ユーザーの API キー>"
 # discord_reminder_webhook_url = "https://discord.com/api/webhooks/<id>/<token>"
+
+# --- 一斉利用日だけ上げる値(SOCAIAGENT-821 / docs/wiki/capacity-plan.md) ---
+# 常時値は variables.tf の既定。一斉利用日の前日に `terraform apply -var-file=peak.tfvars.example`
+# 相当の値で上げ、終わったら既定へ戻す。RDS クラス変更は再起動を伴う(停止日に行う)。

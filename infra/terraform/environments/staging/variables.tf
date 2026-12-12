@@ -300,7 +300,7 @@ variable "discord_allowed_role_id" {
 variable "github_dispatch_token" {
   type        = string
   sensitive   = true
-  description = "Discordの /prod から prod-uptime-scheduler.yml を即時起動するためのGitHubトークン(actions:write)。未設定でも機能は動くが、反映は次の毎時実行まで待つことになる"
+  description = "Discord Lambda 専用。/prod から prod-uptime-scheduler.yml を即時起動する GitHub トークン(actions:write)。staging EC2 には配布しない。未設定でも機能は動くが、反映は次の毎時実行まで待つことになる"
   default     = ""
 }
 
@@ -477,5 +477,19 @@ variable "ai_failover_local_tts_speaker" {
 variable "alarm_email" {
   type        = string
   description = "CloudWatchアラームの通知先メールアドレス。空ならアラームは状態を持つだけで誰にも届かない。購読はメール側でConfirmするまで有効にならない"
+  default     = ""
+}
+
+variable "backlog_webhook_token" {
+  type        = string
+  sensitive   = true
+  description = "Backlog の Webhook を Discord へ転送する口の照合トークン（24文字以上）。Backlog の Webhook URL に ?backlog_token= で付ける。未設定なら転送しない"
+  default     = ""
+}
+
+variable "discord_backlog_webhook_url" {
+  type        = string
+  sensitive   = true
+  description = "Backlog の更新を投稿する Discord Webhook URL。未設定なら転送しない"
   default     = ""
 }

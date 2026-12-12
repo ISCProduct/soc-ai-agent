@@ -5,10 +5,12 @@ package company_test
 // 実行: cd Backend && go test ./internal/controllers/company/... -run CompanyRelation -v
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -19,6 +21,7 @@ import (
 	"Backend/internal/models"
 	"Backend/internal/openai"
 	companysvc "Backend/internal/services/company"
+	"Backend/internal/usagectx"
 )
 
 func newCompanyRelationController(repo *mocks.CompanyRelationQueryRepositoryMock) *companycontrollers.CompanyRelationController {
@@ -268,6 +271,38 @@ func TestCompanyRelationController_WebSearchCompanies_NoCandidates(t *testing.T)
 	}
 }
 
+func TestCompanyRelationController_GetInterviewHints_Success(t *testing.T) {
+	repo := &mocks.CompanyRelationQueryRepositoryMock{}
+	repo.On("GetCompaniesFiltered", 20, 0, "", "テスト株式会社", "").Return([]models.Company{
+		{ID: 1, Name: "テスト株式会社", Description: "会社概要", WebsiteURL: "https://example.com"},
+	}, int64(1), nil)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/company/hints" {
+			t.Fatalf("unexpected path: %s", r.URL.Path)
+		}
+		_, _ = w.Write([]byte(`{"style_tags":["論理重視"],"top_questions":["志望動機は？"]}`))
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("RAG_REVIEW_URL", srv.URL)
+	_ = os.Unsetenv("RAG_REVIEW_TOKEN")
+
+	req := httptest.NewRequest(http.MethodPost, "/api/companies/interview-hints", strings.NewReader(`{"company_name":"テスト株式会社","position":"エンジニア"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+
+	testsupport.AssertStatus(t, newCompanyRelationController(repo).GetInterviewHints, testsupport.NewCtx(req, rec), http.StatusOK)
+
+	var payload map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := payload["company_brief"]; !ok {
+		t.Fatalf("company_brief が無い: %s", rec.Body.String())
+	}
+	repo.AssertExpectations(t)
+}
+
 func TestCompanyRelationController_ValidateCompany_BudgetExceededHidesSentinel(t *testing.T) {
 	ctrl := newValidatedRelationController(openai.NewWithBaseURL("http://127.0.0.1:1", "gpt-4o-mini"), denyRelationSearchBudget{})
 	req := httptest.NewRequest(http.MethodPost, "/api/companies/validate", strings.NewReader(`{"query":"架空電機"}`))
@@ -276,5 +311,93 @@ func TestCompanyRelationController_ValidateCompany_BudgetExceededHidesSentinel(t
 	testsupport.AssertStatus(t, ctrl.ValidateCompany, testsupport.NewCtx(req, rec), http.StatusTooManyRequests)
 	if strings.Contains(rec.Body.String(), "budget exceeded") || strings.Contains(rec.Body.String(), "127.0.0.1") {
 		t.Fatalf("内部情報を返した: %s", rec.Body.String())
+	}
+}
+
+// SOCAIAGENT-827: 法人番号が未解決の企業は公開 API で AI 由来の項目を返さない。
+func TestCompanyRelationController_GetCompanyByID_法人番号未解決は基本情報のみ(t *testing.T) {
+	repo := &mocks.CompanyRelationQueryRepositoryMock{}
+	repo.On("GetCompanyByID", uint(1)).Return(&models.Company{Name: "未特定社", Location: "東京都", Description: "AI説明", Culture: "AI文化", IsVerified: true}, nil)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/companies/1", nil)
+	rec := httptest.NewRecorder()
+	ctx := testsupport.NewCtx(req, rec)
+	ctx.SetParamNames("id")
+	ctx.SetParamValues("1")
+	testsupport.AssertStatus(t, newCompanyRelationController(repo).GetCompanyByID, ctx, http.StatusOK)
+	var got map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["basic_only"] != true || got["name"] != "未特定社" || got["location"] != "東京都" || got["description"] != "" || got["culture"] != "" {
+		t.Fatalf("basic-only になっていない: %v", got)
+	}
+}
+
+func TestCompanyRelationController_GetCompanyByID_法人番号解決済みは全項目(t *testing.T) {
+	repo := &mocks.CompanyRelationQueryRepositoryMock{}
+	repo.On("GetCompanyByID", uint(1)).Return(&models.Company{Name: "特定済み社", CorporateNumber: "1234567890123", Description: "説明"}, nil)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/companies/1", nil)
+	rec := httptest.NewRecorder()
+	ctx := testsupport.NewCtx(req, rec)
+	ctx.SetParamNames("id")
+	ctx.SetParamValues("1")
+	testsupport.AssertStatus(t, newCompanyRelationController(repo).GetCompanyByID, ctx, http.StatusOK)
+	var got map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := got["basic_only"]; ok || got["description"] != "説明" {
+		t.Fatalf("解決済みは変えない: %v", got)
+	}
+}
+
+func TestCompanyRelationController_GetCompanies_法人番号未解決は基本情報のみ(t *testing.T) {
+	repo := &mocks.CompanyRelationQueryRepositoryMock{}
+	repo.On("GetCompaniesFiltered", 10, 0, "", "", "").Return([]models.Company{
+		{Name: "未特定社", Description: "AI説明"},
+		{Name: "特定済み社", CorporateNumber: "1234567890123", Description: "説明"},
+	}, int64(2), nil)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/companies", nil)
+	rec := httptest.NewRecorder()
+	testsupport.AssertStatus(t, newCompanyRelationController(repo).GetCompanies, testsupport.NewCtx(req, rec), http.StatusOK)
+	var got struct {
+		Companies []map[string]any `json:"companies"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || len(got.Companies) != 2 {
+		t.Fatalf("err=%v body=%s", err, rec.Body.String())
+	}
+	if got.Companies[0]["description"] != "" || got.Companies[0]["basic_only"] != true || got.Companies[1]["description"] != "説明" {
+		t.Fatalf("%v", got.Companies)
+	}
+}
+
+func TestCompanyRelationController_GetInterviewHints_ChecksBudgetBeforeRAG(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		err    error
+		status int
+	}{
+		{"上限超過", usagectx.ErrAIBudgetExceeded, http.StatusTooManyRequests},
+		{"予算取得失敗", usagectx.ErrAIBudgetUnavailable, http.StatusServiceUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &mocks.CompanyRelationQueryRepositoryMock{}
+			repo.On("GetCompaniesFiltered", 20, 0, "", "テスト株式会社", "").Return(nil, int64(0), nil).Maybe()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				t.Error("予算判定に失敗した場合はRAGを呼び出さない")
+				w.WriteHeader(http.StatusInternalServerError)
+			}))
+			t.Cleanup(srv.Close)
+			t.Setenv("RAG_REVIEW_URL", srv.URL)
+			req := httptest.NewRequest(http.MethodPost, "/api/companies/interview-hints", strings.NewReader(`{"company_name":"テスト株式会社"}`))
+			req.Header.Set("Content-Type", "application/json")
+			req = req.WithContext(usagectx.WithAIBudgetCheck(req.Context(), func(context.Context) error {
+				return tc.err
+			}))
+			testsupport.AssertStatus(t, newCompanyRelationController(repo).GetInterviewHints, testsupport.NewCtx(req, httptest.NewRecorder()), tc.status)
+		})
 	}
 }

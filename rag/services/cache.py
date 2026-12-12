@@ -11,6 +11,7 @@ import threading
 from collections import OrderedDict
 from typing import List, Optional, Tuple
 
+from services.langchain_runtime import embedding_cache_fingerprint
 from vector_store import get_cached_documents, set_cached_documents
 
 logger = logging.getLogger("main")
@@ -33,8 +34,8 @@ _query_embeddings_lock = threading.Lock()
 
 
 def _query_key(query: str) -> Tuple[str, str]:
-    """(モデル名, クエリの SHA-256)。文の長さによらずキーの大きさを一定にする。"""
-    digest = hashlib.sha256(query.encode("utf-8")).hexdigest()
+    """(モデル名, 接続先とクエリの SHA-256)。文の長さによらずキーを一定にする。"""
+    digest = hashlib.sha256(f"{embedding_cache_fingerprint()}:{query}".encode("utf-8")).hexdigest()
     return (os.getenv("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small"), digest)
 
 
@@ -64,12 +65,17 @@ def clear_query_embedding_cache() -> None:
 
 
 def get_cached_context(
-        cache_key: str, query: str = "採用 価値観 求める人物像"
+        cache_key: str, query: str = "採用 価値観 求める人物像", allow_company_fallback: bool = True
 ) -> List[str]:
-    """ベクトルDBからキャッシュ済みドキュメントを類似度順で最大 5 件取得する。"""
+    """ベクトルDBからキャッシュ済みドキュメントを類似度順で最大 5 件取得する。
+
+    allow_company_fallback=False なら、職種（役割）が一致しないときに同じ企業の別の役割の文書で代用しない。
+    """
     try:
         query_emb = _query_embedding(query)
-        return get_cached_documents(cache_key, query_emb, n_results=5)
+        return get_cached_documents(
+            cache_key, query_emb, n_results=5, allow_company_fallback=allow_company_fallback
+        )
     except Exception as exc:
         logger.exception("chromadb get failed key=%s error=%s", cache_key, exc)
         return []
