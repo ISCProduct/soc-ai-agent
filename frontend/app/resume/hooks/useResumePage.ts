@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { authService } from '@/lib/auth'
+import { userFacingApiMessage } from '@/lib/user-facing-error'
 import type { WeightScore } from '@/components/feedback/ScoreUpdateBanner'
 import type { CompanyCandidate, ReviewProgress, ReviewResult } from '../types'
 import {
@@ -12,11 +13,26 @@ import {
   parseApiErrorMessage,
 } from '../utils'
 
-const REVIEW_FAILED_MESSAGE = 'レビューに失敗しました。時間をおいてもう一度お試しください。'
+// BE が本文を返さないときの既定の文言（画面にそのまま出る）
+const MSG_UPLOAD_FAILED = '書類のアップロードに失敗しました'
+const MSG_REVIEW_FAILED = 'レビューに失敗しました。時間をおいてもう一度お試しください。'
+const MSG_DOWNLOAD_FAILED = '注釈つきPDFのダウンロードに失敗しました'
 
 function userFacingMessage(message: unknown): string {
   const text = typeof message === 'string' ? message.trim() : ''
-  return text !== '' && text.length <= 200 ? text : REVIEW_FAILED_MESSAGE
+  return text !== '' && text.length <= 200 ? text : MSG_REVIEW_FAILED
+}
+
+const CONNECTION_FAILURE = /Failed to (fetch|connect to backend)/
+
+/** ブラウザやプロキシの英語（Failed to fetch / Failed to connect to backend）は出さない。 */
+function messageFromFailure(err: unknown, fallback: string): string {
+  if (err instanceof TypeError) return fallback
+  if (err instanceof Error) {
+    if (CONNECTION_FAILURE.test(err.message)) return fallback
+    return err.message || fallback
+  }
+  return fallback
 }
 
 /**
@@ -238,12 +254,17 @@ export function useResumePage() {
       })
       if (!response.ok) {
         const errText = await response.text()
-        throw new Error(parseApiErrorMessage(errText, 'Upload failed'))
+        const status = response.status
+        if (status === 401 || status === 403) {
+          throw new Error(userFacingApiMessage(status, errText))
+        }
+        const parsed = parseApiErrorMessage(errText, MSG_UPLOAD_FAILED)
+        throw new Error(CONNECTION_FAILURE.test(parsed) ? MSG_UPLOAD_FAILED : parsed)
       }
       const data = await response.json()
       setDocumentId(data?.document?.id ?? null)
     } catch (err) {
-      setUploadError(err instanceof Error ? err.message : 'Upload failed')
+      setUploadError(messageFromFailure(err, MSG_UPLOAD_FAILED))
     } finally {
       setLoading(false)
     }
@@ -357,7 +378,16 @@ export function useResumePage() {
 
       if (!response.ok || !response.body) {
         const errText = await response.text()
-        throw new Error(errText || 'Review failed')
+        const status = response.status
+        // 401/403 はログイン案内。それ以外の 4xx 本文（forbidden など）は出さず既定文言にする
+        if (status === 401 || status === 403) {
+          throw new Error(userFacingApiMessage(status, errText))
+        }
+        if (status >= 400 && status < 500) {
+          throw new Error(MSG_REVIEW_FAILED)
+        }
+        const parsed = parseApiErrorMessage(errText, MSG_REVIEW_FAILED)
+        throw new Error(CONNECTION_FAILURE.test(parsed) ? MSG_REVIEW_FAILED : parsed)
       }
 
       const reader = response.body.getReader()
@@ -450,7 +480,7 @@ export function useResumePage() {
       if (err instanceof DOMException && err.name === 'AbortError') {
         return
       }
-      setReviewError(err instanceof Error ? err.message : 'Review failed')
+      setReviewError(messageFromFailure(err, MSG_REVIEW_FAILED))
     } finally {
       if (!abortController.signal.aborted) {
         setReviewLoading(false)
@@ -460,25 +490,31 @@ export function useResumePage() {
 
   const handleDownload = () => {
     if (!documentId) {
-      setReviewError('document_id が未設定です')
+      // 結果画面でも見えるよう annotateError に入れる（reviewError は入力画面にしか出ない）
+      setAnnotateError('書類が見つかりません。もう一度アップロードしてください')
       return
     }
     void (async () => {
       try {
-        setReviewError('')
+        setAnnotateError('')
         const response = await fetch(`/api/resume/annotated?document_id=${documentId}`, {
           headers: authService.getUserFetchHeaders(),
         })
         if (!response.ok) {
           const errText = await response.text()
-          throw new Error(errText || 'Download failed')
+          const status = response.status
+          if (status === 401 || status === 403) {
+            throw new Error(userFacingApiMessage(status, errText))
+          }
+          const parsed = parseApiErrorMessage(errText, MSG_DOWNLOAD_FAILED)
+          throw new Error(CONNECTION_FAILURE.test(parsed) ? MSG_DOWNLOAD_FAILED : parsed)
         }
         const blob = await response.blob()
         const url = URL.createObjectURL(blob)
         window.open(url, '_blank')
         setTimeout(() => URL.revokeObjectURL(url), 60_000)
       } catch (err) {
-        setReviewError(err instanceof Error ? err.message : 'Download failed')
+        setAnnotateError(messageFromFailure(err, MSG_DOWNLOAD_FAILED))
       }
     })()
   }
