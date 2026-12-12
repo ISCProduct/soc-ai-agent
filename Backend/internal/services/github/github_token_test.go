@@ -7,6 +7,15 @@ import (
 )
 
 // StoreAccessToken と同じ方式で保存したトークンを、要約・同期の両経路が読めること
+func TestStoreAccessToken_本番で暗号化鍵未設定は拒否(t *testing.T) {
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("TOKEN_ENCRYPTION_KEY", "")
+	s := &GitHubService{}
+	if err := s.StoreAccessToken(1, "login", "gho_example"); err == nil {
+		t.Fatal("本番で鍵未設定の平文保存は拒否するはず")
+	}
+}
+
 func TestLoadAccessToken(t *testing.T) {
 	const plain = "gho_example"
 	encrypted, err := crypto.EncryptToken(plain, "test-key")

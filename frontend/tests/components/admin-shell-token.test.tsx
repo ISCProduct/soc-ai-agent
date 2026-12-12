@@ -8,6 +8,7 @@ import { getAdminSchoolAccess } from '@/lib/admin/school-access'
 let mockPathname = '/admin'
 jest.mock('next/navigation', () => ({
   usePathname: () => mockPathname,
+  useRouter: () => ({ push: jest.fn() }),
 }))
 
 jest.mock('@/lib/admin/school-access', () => ({

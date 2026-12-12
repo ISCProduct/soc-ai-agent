@@ -158,6 +158,14 @@ func (m *CompanyRepositoryMock) ListJobPositions(companyID, schoolID *uint, limi
 	return nil, args.Error(1)
 }
 
+func (m *CompanyRepositoryMock) ListJobPositionsPage(ctx context.Context, companyID, schoolID *uint, limit, offset int) ([]models.CompanyJobPosition, error) {
+	args := m.Called(ctx, companyID, schoolID, limit, offset)
+	if v := args.Get(0); v != nil {
+		return v.([]models.CompanyJobPosition), args.Error(1)
+	}
+	return nil, args.Error(1)
+}
+
 func (m *CompanyRepositoryMock) CreateOrUpdateWeightProfile(profile *models.CompanyWeightProfile) error {
 	args := m.Called(profile)
 	return args.Error(0)
