@@ -11,7 +11,8 @@ import {
   TextField,
 } from '@mui/material'
 import { authService } from '@/lib/auth'
-import { adminFetchJson, toAdminErrorMessage, toAdminLoadErrorMessage } from '@/lib/admin/fetch'
+import { adminFetchJson, toAdminErrorMessage } from '@/lib/admin/fetch'
+import { GRADUATE_EMPLOYMENT_ERROR_OPTIONS, GRADUATE_EMPLOYMENT_SAVE_TIMEOUT_MS } from '../../error-options'
 import { AdminFormContainer } from '@/components/admin/AdminFormContainer'
 import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContainer'
 import { ErrorAlert } from '@/components/common/ErrorAlert'
@@ -87,7 +88,7 @@ export default function PageContent() {
         setNote(entry.note || '')
       })
       .catch((e: unknown) => {
-        if (!cancelled) setLoadError(toAdminLoadErrorMessage(e))
+        if (!cancelled) setLoadError(toAdminErrorMessage(e, GRADUATE_EMPLOYMENT_ERROR_OPTIONS))
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
@@ -114,10 +115,10 @@ export default function PageContent() {
           hired_at: hiredAt,
           note,
         }),
-      }, '更新に失敗しました')
+      }, '更新に失敗しました', GRADUATE_EMPLOYMENT_SAVE_TIMEOUT_MS)
       router.push('/admin/graduate-employments')
     } catch (e: unknown) {
-      setError(toAdminErrorMessage(e))
+      setError(toAdminErrorMessage(e, GRADUATE_EMPLOYMENT_ERROR_OPTIONS))
     } finally {
       setSaving(false)
     }

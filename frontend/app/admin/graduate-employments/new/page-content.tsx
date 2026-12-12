@@ -4,12 +4,14 @@ import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   Button,
+  LinearProgress,
   MenuItem,
   Stack,
   TextField,
 } from '@mui/material'
 import { authService } from '@/lib/auth'
-import { adminFetchJson, toAdminErrorMessage, toAdminLoadErrorMessage } from '@/lib/admin/fetch'
+import { adminFetchJson, toAdminErrorMessage } from '@/lib/admin/fetch'
+import { GRADUATE_EMPLOYMENT_ERROR_OPTIONS, GRADUATE_EMPLOYMENT_SAVE_TIMEOUT_MS } from '../error-options'
 import { AdminFormContainer } from '@/components/admin/AdminFormContainer'
 import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { SchoolFilterSelect } from '@/components/admin/SchoolFilterSelect'
@@ -52,21 +54,18 @@ export default function PageContent() {
     const headers = authService.getAdminFetchHeaders()
     setLoading(true)
     setLoadError('')
-    Promise.all([
+    // 片方が失敗しても取れた選択肢は反映し、失敗した理由を出して登録だけ止める
+    Promise.allSettled([
       adminFetchJson<Company[] | null>('/api/admin/companies/names', { headers }, '企業名を読み込めませんでした'),
       adminFetchJson<{ positions?: JobPosition[] } | null>('/api/admin/job-positions?limit=100', { headers }, '職種を読み込めませんでした'),
-    ])
-      .then(([companiesData, positionsData]) => {
-        if (cancelled) return
-        setCompanies(companiesData || [])
-        setJobPositions(positionsData?.positions || [])
-      })
-      .catch((e: unknown) => {
-        if (!cancelled) setLoadError(toAdminLoadErrorMessage(e))
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
+    ]).then(([companiesResult, positionsResult]) => {
+      if (cancelled) return
+      if (companiesResult.status === 'fulfilled') setCompanies(companiesResult.value || [])
+      if (positionsResult.status === 'fulfilled') setJobPositions(positionsResult.value?.positions || [])
+      const failed = [companiesResult, positionsResult].find((r) => r.status === 'rejected')
+      if (failed?.status === 'rejected') setLoadError(toAdminErrorMessage(failed.reason, GRADUATE_EMPLOYMENT_ERROR_OPTIONS))
+      setLoading(false)
+    })
     return () => {
       cancelled = true
     }
@@ -90,10 +89,10 @@ export default function PageContent() {
           hired_at: hiredAt,
           note,
         }),
-      }, '就職情報の登録に失敗しました')
+      }, '就職情報の登録に失敗しました', GRADUATE_EMPLOYMENT_SAVE_TIMEOUT_MS)
       router.push('/admin/graduate-employments')
     } catch (e: unknown) {
-      setError(toAdminErrorMessage(e))
+      setError(toAdminErrorMessage(e, GRADUATE_EMPLOYMENT_ERROR_OPTIONS))
     } finally {
       setSaving(false)
     }
@@ -111,6 +110,12 @@ export default function PageContent() {
         action={<Button color="inherit" size="small" onClick={() => setReloadKey((k) => k + 1)}>再読み込み</Button>}
       />
       <ErrorAlert error={error} />
+      {loading && (
+        <Stack spacing={1} sx={{ mb: 2 }} role="status">
+          <LinearProgress aria-label="選択肢を読み込み中" />
+          <span>選択肢を読み込み中…</span>
+        </Stack>
+      )}
       <Stack spacing={2}>
         <TextField select label="企業" value={companyId} onChange={(e) => setCompanyId(e.target.value)} required>
           {companies.map((c) => (

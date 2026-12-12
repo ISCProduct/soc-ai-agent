@@ -36,13 +36,15 @@ function serverErrorMessage(raw: string): string {
  * `fallbackMessage` はサーバーがエラー文言を返さなかった場合の表示文言
  * （例: '権限更新に失敗しました'）。502/503/504 や HTML エラーページの場合は
  * fallback より優先してゲートウェイ向けの文言を出す。
+ * `timeoutMs` を省くと一覧系と同じ LIST_FETCH_TIMEOUT_MS（15秒）。保存など時間のかかる書き込みは長めに渡す。
  */
 export async function adminFetchJson<T>(
   input: RequestInfo | URL,
   init: RequestInit | undefined,
   fallbackMessage: string,
+  timeoutMs?: number,
 ): Promise<T> {
-  const res = await fetchWithTimeout(input, init)
+  const res = await fetchWithTimeout(input, init, timeoutMs)
   // res.json() は ALB/nginx の HTML エラーページで throw するため text で受ける
   const raw = await res.text()
 
@@ -62,25 +64,27 @@ export async function adminFetchJson<T>(
   }
 }
 
-/**
- * catch 節で受けた値を、そのまま画面に出せる日本語メッセージへ変換する。
- * UserFacingApiError / FetchTimeoutError は日本語文言を持っているのでそのまま使う。
- */
-export function toAdminErrorMessage(error: unknown): string {
-  if (error instanceof UserFacingApiError || error instanceof FetchTimeoutError) {
-    return error.message
-  }
-  return UNKNOWN_ERROR_MESSAGE
+/** toAdminErrorMessage の表示文言の差し替え */
+export type AdminErrorMessageOptions = {
+  /** 原因を特定できない例外（通信断・予期しない例外）に出す文言。既定は「通信エラーが発生しました…」 */
+  fallback?: string
+  /**
+   * ステータス別に差し替える文言。サーバーの文言より優先する。
+   * 403 のサーバー文言は英語や「ログイン切れ」と紛らわしいことがあるため、権限不足と分かる文言に揃えるのに使う
+   * （SOCAIAGENT-927 / SOCAIAGENT-928）。
+   */
+  byStatus?: Partial<Record<number, string>>
 }
 
-/** 403 で出す文言。サーバーの文言は英語のこともあるため、権限不足はこちらに揃える */
-export const ADMIN_FORBIDDEN_MESSAGE = 'この操作を行う権限がありません。担当の管理者に確認してください。'
-
 /**
- * 画面の初期読み込みに失敗したときの表示文言。403 は権限不足と分かる文言にし、
- * それ以外は toAdminErrorMessage と同じ（SOCAIAGENT-927）。
+ * catch 節で受けた値を、そのまま画面に出せる日本語メッセージへ変換する。
+ * UserFacingApiError / FetchTimeoutError は日本語文言を持っているのでそのまま使う
+ * （UserFacingApiError は `byStatus` に該当ステータスがあればそちらを優先）。
  */
-export function toAdminLoadErrorMessage(error: unknown): string {
-  if (error instanceof UserFacingApiError && error.status === 403) return ADMIN_FORBIDDEN_MESSAGE
-  return toAdminErrorMessage(error)
+export function toAdminErrorMessage(error: unknown, opts: AdminErrorMessageOptions = {}): string {
+  if (error instanceof UserFacingApiError) {
+    return opts.byStatus?.[error.status] ?? error.message
+  }
+  if (error instanceof FetchTimeoutError) return error.message
+  return opts.fallback ?? UNKNOWN_ERROR_MESSAGE
 }
