@@ -17,7 +17,7 @@ import (
 // （確認＋1項目、または分野＋勤務地）。次のときだけ確認や聞き直しが増える。
 //   - 自由入力から拾った職種は必ず確認に含め、「直す」なら職種から聞き直す
 //   - 選択肢の質問に文章で答えたら、受け取った内容を確認する
-//   - 読み取れなかったら1回だけ聞き直す。確認に「合っている」「直す」以外で答えたら確認し直す
+//   - 読み取れなかったら1回だけ聞き直す。確認に「合っている」「直す」以外で答えたら確認し直し、2回続いたら「直す」にする
 // 抽出は辞書とルールだけで、外部 LLM には送らない。ログに本文を出さない。
 // 希望への答えは診断の回答ではないので、採点・妥当性判定・回答数に入れない。
 
@@ -100,7 +100,7 @@ func (s *ChatService) handlePreferenceStep(ctx context.Context, req ChatRequest,
 		pref.Asking = nextPreferenceQuestion(pref)
 	case pref != nil && pref.Asking != "":
 		before := *pref
-		prefix = s.applyPreferenceAnswer(pref, req)
+		prefix = applyPreferenceAnswer(pref, req.Message, askedConfirmAgain(history))
 		consumed = true
 		if err := s.storePreferenceAnswer(ctx, req, &before, pref); err != nil {
 			// 状態は進んでいない。診断へ進むと答えが宙に浮くので、同じ質問をもう一度聞く
@@ -215,11 +215,26 @@ func firstUserMessage(history []models.ChatMessage) string {
 	return ""
 }
 
+// askedConfirmAgain は、直前の質問が確認の聞き直し（1回目の答えが読み取れなかった）か。
+func askedConfirmAgain(history []models.ChatMessage) bool {
+	for i := len(history) - 1; i >= 0; i-- {
+		if history[i].Role == "assistant" {
+			return strings.HasPrefix(history[i].Content, leadConfirmAgain)
+		}
+	}
+	return false
+}
+
 // applyPreferenceAnswer は答えを反映し、次に聞くことを決める。返す文字列は次の質問の前に添える一言。
-func (s *ChatService) applyPreferenceAnswer(pref *models.ChatSessionPreference, req ChatRequest) string {
+// 確認への答えが2回続けて読み取れなければ「直す」として聞き直す（確認を繰り返さない）。
+func applyPreferenceAnswer(pref *models.ChatSessionPreference, answer string, askedAgain bool) string {
 	switch pref.Asking {
 	case askConfirm, askConfirmJob, askConfirmIndustry, askConfirmLocation:
-		switch confirmAnswer(req.Message) {
+		result := confirmAnswer(answer)
+		if result == confirmUnclear && askedAgain {
+			result = confirmNo
+		}
+		switch result {
 		case confirmYes:
 			pref.Asking = nextPreferenceQuestion(pref)
 		case confirmNo:
@@ -239,9 +254,9 @@ func (s *ChatService) applyPreferenceAnswer(pref *models.ChatSessionPreference, 
 			return leadConfirmAgain + "\n\n"
 		}
 	case askIndustry, askIndustryRetry:
-		return applyItemAnswer(pref, req.Message, &pref.Industries, industryChoices, jobpref.ExtractIndustries, askIndustryRetry, askConfirmIndustry)
+		return applyItemAnswer(pref, answer, &pref.Industries, industryChoices, jobpref.ExtractIndustries, askIndustryRetry, askConfirmIndustry)
 	case askLocation, askLocationRetry:
-		return applyItemAnswer(pref, req.Message, &pref.Prefectures, locationChoices, jobpref.ExtractPrefectures, askLocationRetry, askConfirmLocation)
+		return applyItemAnswer(pref, answer, &pref.Prefectures, locationChoices, jobpref.ExtractPrefectures, askLocationRetry, askConfirmLocation)
 	}
 	return ""
 }
@@ -287,6 +302,7 @@ const (
 )
 
 // confirmAnswer は確認への答え。番号（1/2）か、「合っている」「直す」などで始まる答えだけを受け取る。
+// 否定の語を含む答え（「はい、違います」「大丈夫じゃない」）は「合っている」にしない。
 func confirmAnswer(answer string) confirmResult {
 	a := strings.TrimSpace(answer)
 	switch choiceNumber(a) {
@@ -295,13 +311,19 @@ func confirmAnswer(answer string) confirmResult {
 	case 2:
 		return confirmNo
 	}
-	for _, p := range []string{"直す", "直し", "違う", "違い", "ちがう"} {
+	for _, p := range []string{"直す", "直し", "違う", "違い", "ちがう", "ちがい", "いいえ"} {
 		if strings.HasPrefix(a, p) {
 			return confirmNo
 		}
 	}
-	for _, p := range []string{"合っている", "合ってる", "あっている", "あってる", "はい"} {
-		if strings.HasPrefix(a, p) {
+	for _, n := range []string{"違", "ちが", "直", "いいえ", "じゃな", "ではな", "くない"} {
+		if strings.Contains(a, n) {
+			return confirmUnclear
+		}
+	}
+	lower := strings.ToLower(a)
+	for _, p := range []string{"合っている", "合ってる", "あっている", "あってる", "はい", "ok", "大丈夫"} {
+		if strings.HasPrefix(lower, p) {
 			return confirmYes
 		}
 	}

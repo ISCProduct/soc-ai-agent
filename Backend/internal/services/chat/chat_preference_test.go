@@ -292,6 +292,22 @@ func TestPreferenceStep_Flows(t *testing.T) {
 			t.Fatalf("%+v", got)
 		}
 	})
+	t.Run("確認に読み取れない答えが2回続いたら、直すとして聞き直す", func(t *testing.T) {
+		got, _, _ := runPreference(t, prefScenario{
+			consultIntent: ConsultIntentFree,
+			history:       []models.ChatMessage{user("東京のSaaSの会社で働きたい"), jobQuestion, user("1")},
+			first:         resolvedByAnswer, firstAsk: leadConfirm,
+			turns: []prefTurn{
+				{"はい、違います", nil, true, leadConfirmAgain},
+				{"うーん", nil, true, leadIndustry},
+				{"2", nil, true, leadLocation},
+				{"2", nil, true, ""},
+			},
+		})
+		if got.Industries != "金融・保険" || got.Prefectures != "神奈川県" {
+			t.Fatalf("%+v", got)
+		}
+	})
 	t.Run("確認に合っている・直す以外で答えたら、もう一度確認する", func(t *testing.T) {
 		got, _, _ := runPreference(t, prefScenario{
 			consultIntent: ConsultIntentFree,
@@ -390,6 +406,25 @@ func TestPreferenceStep_LeavesAskJobWhenJobNotResolved(t *testing.T) {
 		}
 		if s.awaitingJobAnswer(context.Background(), req) {
 			t.Fatal("次のターンは画面の職種を使う")
+		}
+	}
+}
+
+// 確認への答え: 否定語を含む答えは「合っている」にしない。OK・大丈夫は合っている、いいえは直す。
+func TestConfirmAnswer(t *testing.T) {
+	cases := []struct {
+		in   string
+		want confirmResult
+	}{
+		{"1", confirmYes}, {"2", confirmNo},
+		{"合っている", confirmYes}, {"はい", confirmYes}, {"OK", confirmYes}, {"ok です", confirmYes}, {"大丈夫です", confirmYes},
+		{"直す", confirmNo}, {"違います", confirmNo}, {"いいえ", confirmNo}, {"いいえ、違います", confirmNo},
+		{"はい、違います", confirmUnclear}, {"はい、直したい", confirmUnclear}, {"大丈夫じゃない", confirmUnclear},
+		{"大丈夫だと思うけど直すかも", confirmUnclear}, {"たぶん", confirmUnclear},
+	}
+	for _, tt := range cases {
+		if got := confirmAnswer(tt.in); got != tt.want {
+			t.Errorf("confirmAnswer(%q)=%v want %v", tt.in, got, tt.want)
 		}
 	}
 }
