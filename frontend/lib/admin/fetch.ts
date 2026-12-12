@@ -30,28 +30,36 @@ function serverErrorMessage(raw: string): string {
   return ''
 }
 
+/** adminFetchJson が投げる失敗。表示文言のうちサーバーが返した部分を持つ（fallback で埋めた場合は空） */
+class AdminApiError extends UserFacingApiError {
+  constructor(message: string, status: number, readonly serverMessage: string) {
+    super(message, status)
+  }
+}
+
 /**
  * 管理APIを呼び出して JSON を返す。失敗時は必ず throw する。
  *
  * `fallbackMessage` はサーバーがエラー文言を返さなかった場合の表示文言
  * （例: '権限更新に失敗しました'）。502/503/504 や HTML エラーページの場合は
  * fallback より優先してゲートウェイ向けの文言を出す。
+ * `timeoutMs` を省くと一覧系と同じ LIST_FETCH_TIMEOUT_MS（15秒）。保存など時間のかかる書き込みは長めに渡す。
  */
 export async function adminFetchJson<T>(
   input: RequestInfo | URL,
   init: RequestInit | undefined,
   fallbackMessage: string,
+  timeoutMs?: number,
 ): Promise<T> {
-  const res = await fetchWithTimeout(input, init)
+  const res = await fetchWithTimeout(input, init, timeoutMs)
   // res.json() は ALB/nginx の HTML エラーページで throw するため text で受ける
   const raw = await res.text()
 
   if (!res.ok) {
     const gatewayLike = looksLikeHtml(raw) || res.status === 502 || res.status === 503 || res.status === 504
-    const message = gatewayLike
-      ? userFacingApiMessage(res.status, raw)
-      : serverErrorMessage(raw) || fallbackMessage
-    throw new UserFacingApiError(message, res.status)
+    const serverMessage = gatewayLike ? '' : serverErrorMessage(raw)
+    const message = gatewayLike ? userFacingApiMessage(res.status, raw) : serverMessage || fallbackMessage
+    throw new AdminApiError(message, res.status, serverMessage)
   }
 
   if (!raw.trim()) return undefined as T
@@ -62,13 +70,33 @@ export async function adminFetchJson<T>(
   }
 }
 
+/** toAdminErrorMessage の表示文言の差し替え */
+export type AdminErrorMessageOptions = {
+  /** 原因を特定できない例外（通信断・予期しない例外）に出す文言。既定は「通信エラーが発生しました…」 */
+  fallback?: string
+  /**
+   * ステータス別に差し替える文言。サーバーの文言が英語（または空）のときだけ使う。
+   * 403 のサーバー文言は英語のことがあるため、権限不足と分かる文言に揃えるのに使う（SOCAIAGENT-927 / SOCAIAGENT-928）。
+   * サーバーが日本語で理由を返したとき（例: 管理者トークンの期限切れ）はそちらを優先する。
+   */
+  byStatus?: Partial<Record<number, string>>
+}
+
+/** ひらがな・カタカナ・漢字を含むか。サーバー文言が利用者向けの日本語かどうかの判定に使う */
+const JAPANESE_TEXT = /[\u3040-\u30ff\u3400-\u9fff]/
+
 /**
  * catch 節で受けた値を、そのまま画面に出せる日本語メッセージへ変換する。
- * UserFacingApiError / FetchTimeoutError は日本語文言を持っているのでそのまま使う。
+ * UserFacingApiError / FetchTimeoutError は日本語文言を持っているのでそのまま使う
+ * （UserFacingApiError は文言が日本語でなく、`byStatus` に該当ステータスがあればそちらを使う）。
  */
-export function toAdminErrorMessage(error: unknown): string {
-  if (error instanceof UserFacingApiError || error instanceof FetchTimeoutError) {
-    return error.message
+export function toAdminErrorMessage(error: unknown, opts: AdminErrorMessageOptions = {}): string {
+  if (error instanceof UserFacingApiError) {
+    // fallback で埋めた文言は日本語でも「サーバーの理由」ではないので、byStatus を優先させる
+    const serverMessage = error instanceof AdminApiError ? error.serverMessage : error.message
+    if (JAPANESE_TEXT.test(serverMessage)) return error.message
+    return opts.byStatus?.[error.status] ?? error.message
   }
-  return UNKNOWN_ERROR_MESSAGE
+  if (error instanceof FetchTimeoutError) return error.message
+  return opts.fallback ?? UNKNOWN_ERROR_MESSAGE
 }

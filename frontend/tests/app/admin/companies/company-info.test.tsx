@@ -73,7 +73,12 @@ function mockFetch(routes: Routes = {}) {
     else throw new Error(`想定外の呼び出し: ${method} ${url}`)
     if (reply.pending) await reply.pending
     if (reply.status === 0) throw new TypeError('Failed to fetch')
-    return { ok: reply.status >= 200 && reply.status < 300, status: reply.status, json: async () => reply.body }
+    return {
+      ok: reply.status >= 200 && reply.status < 300,
+      status: reply.status,
+      json: async () => reply.body,
+      text: async () => (reply.body === undefined ? '' : JSON.stringify(reply.body)),
+    }
   })
   global.fetch = fetchMock as unknown as typeof fetch
   return fetchMock
@@ -128,6 +133,84 @@ describe('企業の会社概要の画面', () => {
     expect(await screen.findByText('企業情報の取得に失敗しました')).toBeInTheDocument()
   })
 
+  // 再読み込みボタンのクリックイベントが「入力中の法人番号を残す」引数として渡らないこと（develop との統合で入る経路）
+  it('初回の読み込みに失敗したあと、再読み込みで法人番号を含む企業情報が入る', async () => {
+    mockFetch({ get: [
+      { status: 500, body: { error: 'internal server error' } },
+      { status: 200, body: { ...COMPANY, corporate_number: '1234567890123' } },
+    ] })
+    render(<PageContent />)
+    fireEvent.click(await screen.findByRole('button', { name: '再読み込み' }))
+    expect(await screen.findByLabelText('法人番号（13桁）')).toHaveValue('1234567890123')
+  })
+
+  // SOCAIAGENT-928: 403/500 の応答を企業データとして読み込むと、空の企業として表示され、保存で空に上書きしうる
+  // 500 の本文は本番どおり英語。英語のまま出さず日本語の文言にする（T1-1）
+  it.each([
+    [403, { error: 'forbidden' }, 'この企業情報を見る権限がありません。'],
+    [500, { error: 'internal server error' }, '企業情報の取得に失敗しました。時間をおいて再度お試しください。'],
+    [500, { error: 'データベースに接続できませんでした' }, 'データベースに接続できませんでした'],
+  ])('初回の読み込みが %d のときは理由と再読み込みを出し、入力欄と保存を出さない', async (status, body, message) => {
+    const fetchMock = mockFetch({ get: { status, body } })
+    render(<PageContent />)
+    expect(await screen.findByText(message)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '再読み込み' })).toBeInTheDocument()
+    expect(screen.queryByLabelText(/企業名/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '手入力のみ保存（メタデータ更新なし）' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '確定して保存' })).not.toBeInTheDocument()
+    expect(fetchMock.mock.calls.some((c) => c[1]?.method === 'PUT')).toBe(false)
+  })
+
+  it('初回の読み込みに失敗したら、読めていない企業名・業種から作った見出しや案内を出さない', async () => {
+    mockFetch({ get: { status: 500, body: { error: 'internal server error' } } })
+    render(<PageContent />)
+    expect(await screen.findByText('企業情報の取得に失敗しました。時間をおいて再度お試しください。')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '会社概要' })).toBeInTheDocument()
+    expect(screen.queryByText('企業（会社概要）')).not.toBeInTheDocument()
+    expect(screen.queryByText(/業種「/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/「技術情報」の登録は不要です/)).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['空', undefined],
+    ['null', null],
+  ])('200 でも本文が%sなら描画を壊さず読み込み失敗を出す', async (_label, body) => {
+    mockFetch({ get: { status: 200, body } })
+    render(<PageContent />)
+    expect(await screen.findByText('企業情報の取得に失敗しました')).toBeInTheDocument()
+    expect(screen.queryByLabelText(/企業名/)).not.toBeInTheDocument()
+  })
+
+  it('読み直しに失敗したら入力欄は残し、最新でない可能性を添えて、企業名を入力しても保存を押せない', async () => {
+    const fetchMock = mockFetch({ get: [{ status: 200, body: COMPANY }, { status: 500, body: { error: 'internal server error' } }] })
+    await renderLoaded()
+    // 強制再取得のあとの読み直しが 500
+    fireEvent.click(screen.getByRole('button', { name: '強制再取得して保存' }))
+    expect(await screen.findByText('企業情報の取得に失敗しました。時間をおいて再度お試しください。 表示中の内容は最新でない可能性があります。')).toBeInTheDocument()
+
+    // 読み込めていた内容は残す
+    expect(screen.getByLabelText('所在地')).toHaveValue('東京都')
+    // 企業名を入れても（!name.trim() で無効になっているだけではない）保存できない
+    fireEvent.change(screen.getByLabelText(/企業名/), { target: { value: '別の名前株式会社' } })
+    expect(screen.getByLabelText(/企業名/)).toHaveValue('別の名前株式会社')
+    const save = screen.getByRole('button', { name: '手入力のみ保存（メタデータ更新なし）' })
+    expect(save).toBeDisabled()
+    fireEvent.click(save)
+    expect(fetchMock.mock.calls.some((c) => c[1]?.method === 'PUT')).toBe(false)
+
+    // 保存を伴う強制再取得も押せない（読み直し失敗後に FetchAndSave へ到達しない）
+    const force = screen.getByRole('button', { name: '強制再取得して保存' })
+    expect(force).toBeDisabled()
+    const forcePostsBefore = fetchMock.mock.calls.filter(
+      (c) => String(c[0]).includes('fetch-info?force=true') && c[1]?.method === 'POST',
+    ).length
+    fireEvent.click(force)
+    const forcePostsAfter = fetchMock.mock.calls.filter(
+      (c) => String(c[0]).includes('fetch-info?force=true') && c[1]?.method === 'POST',
+    ).length
+    expect(forcePostsAfter).toBe(forcePostsBefore)
+  })
+
   it('システム管理者は、編集した内容を手入力で保存できる（掲載状態・暫定も送る）', async () => {
     const fetchMock = mockFetch()
     await renderLoaded()
@@ -162,6 +245,14 @@ describe('企業の会社概要の画面', () => {
     await renderLoaded()
     fireEvent.click(await screen.findByRole('button', { name: '手入力のみ保存（メタデータ更新なし）' }))
     expect(await screen.findByText('権限がありません')).toBeInTheDocument()
+  })
+
+  it('手入力の保存が英語の 500 なら、英語を出さず保存の失敗を日本語で出す', async () => {
+    mockFetch({ put: { status: 500, body: { error: 'internal server error' } } })
+    await renderLoaded()
+    fireEvent.click(await screen.findByRole('button', { name: '手入力のみ保存（メタデータ更新なし）' }))
+    expect(await screen.findByText('企業情報の保存に失敗しました。時間をおいて再度お試しください。')).toBeInTheDocument()
+    expect(screen.queryByText('internal server error')).not.toBeInTheDocument()
   })
 
   it('担当校つきの管理者には、手入力の保存・掲載状態・暫定を出さず、システム管理者に頼むよう案内する', async () => {
