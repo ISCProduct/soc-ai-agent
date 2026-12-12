@@ -134,7 +134,7 @@ func (s *MatchingService) CalculateMatching(ctx context.Context, userID uint, se
 	// 本人が選んだ職種の募集がある企業（加点のみ。取得に失敗しても推薦は続ける）
 	hiring := s.companiesHiringSelectedJob(sessionID, companyIDs)
 	// 希望（分野・勤務地）があれば段で並べる。職種の加点は段に吸収する（SOCAIAGENT-850）
-	pref, tiered := s.SessionPreference(ctx, sessionID)
+	pref, tiered := s.SessionPreference(ctx, userID, sessionID)
 
 	axisWeights := s.loadCalibrationAxisWeights()
 	if len(axisWeights) > 0 {

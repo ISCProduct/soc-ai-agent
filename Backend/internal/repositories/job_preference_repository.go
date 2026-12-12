@@ -49,14 +49,15 @@ func (r *JobPreferenceRepository) CompanyIDsHiringCategory(companyIDs []uint, jo
 
 // SessionPreference は、推薦に使う本人の希望（SOCAIAGENT-850）。
 // 分野・勤務地は chat_session_preferences、職種は会話コンテキスト。希望の行が無ければ空（段で並べない）。
-func (r *JobPreferenceRepository) SessionPreference(ctx context.Context, sessionID string) (jobpref.Preference, error) {
-	row, err := NewChatSessionPreferenceRepository(r.db).Find(ctx, sessionID)
+func (r *JobPreferenceRepository) SessionPreference(ctx context.Context, userID uint, sessionID string) (jobpref.Preference, error) {
+	row, err := NewChatSessionPreferenceRepository(r.db).Find(ctx, userID, sessionID)
 	if err != nil || row == nil {
 		return jobpref.Preference{}, err
 	}
 	pref := jobpref.Preference{
 		Industries:  jobpref.SplitStored(row.Industries),
 		Prefectures: jobpref.SplitStored(row.Prefectures),
+		UpdatedAt:   row.UpdatedAt,
 	}
 	jobID, err := NewConversationContextRepository(r.db.WithContext(ctx)).GetJobCategoryID(sessionID)
 	if err != nil {

@@ -16,7 +16,7 @@ type fakePreference struct {
 	err  error
 }
 
-func (f fakePreference) SessionPreference(context.Context, string) (jobpref.Preference, error) {
+func (f fakePreference) SessionPreference(context.Context, uint, string) (jobpref.Preference, error) {
 	return f.pref, f.err
 }
 

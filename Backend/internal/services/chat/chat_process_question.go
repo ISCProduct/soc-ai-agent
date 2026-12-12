@@ -99,7 +99,8 @@ func (s *ChatService) processAnswerAndNextQuestion(ctx context.Context, input pr
 	// 診断完了時のメッセージは追加しない（次の回答時に完了判定する）
 
 	// 6. AIの応答を保存
-	aiResponse = s.saveNextQuestion(ctx, req, aiResponse, questionWeightID, targetCategory, jobCategoryID, jobJustResolved, targetLevel, askedTexts)
+	// 希望の聞き取りを終えたターンも、診断の始まりなので導入文を付ける
+	aiResponse = s.saveNextQuestion(ctx, req, aiResponse, questionWeightID, targetCategory, jobCategoryID, jobJustResolved || input.skipScoring, targetLevel, askedTexts)
 
 	if isComplete {
 		if err := s.ensureEmbeddings(ctx, req.UserID, req.SessionID, jobCategoryID); err != nil {

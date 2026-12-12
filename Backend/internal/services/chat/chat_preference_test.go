@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"Backend/domain/repository"
 	"Backend/internal/jobpref"
 	"Backend/internal/models"
 )
@@ -13,13 +14,18 @@ import (
 type memPrefStore struct {
 	rows    map[string]*models.ChatSessionPreference
 	findErr error
+	saveErr error
 }
 
-func (m *memPrefStore) Find(_ context.Context, sessionID string) (*models.ChatSessionPreference, error) {
+func newMemPrefStore() *memPrefStore {
+	return &memPrefStore{rows: map[string]*models.ChatSessionPreference{}}
+}
+
+func (m *memPrefStore) Find(_ context.Context, userID uint, sessionID string) (*models.ChatSessionPreference, error) {
 	if m.findErr != nil {
 		return nil, m.findErr
 	}
-	if p, ok := m.rows[sessionID]; ok {
+	if p, ok := m.rows[sessionID]; ok && p.UserID == userID {
 		cp := *p
 		return &cp, nil
 	}
@@ -27,6 +33,9 @@ func (m *memPrefStore) Find(_ context.Context, sessionID string) (*models.ChatSe
 }
 
 func (m *memPrefStore) Save(_ context.Context, p *models.ChatSessionPreference) error {
+	if m.saveErr != nil {
+		return m.saveErr
+	}
 	cp := *p
 	m.rows[p.SessionID] = &cp
 	return nil
@@ -45,18 +54,39 @@ func (prefJobRepo) FindByID(_ context.Context, id uint) (*models.JobCategory, er
 	return nil, errors.New("not found")
 }
 
-func newPrefService(store *memPrefStore) (*ChatService, *intentCtxRepo, *intentMsgRepo) {
-	ctxRepo, msgs := &intentCtxRepo{}, &intentMsgRepo{}
-	s := newIntentService(ctxRepo, msgs)
-	s.jobCategoryRepo = prefJobRepo{}
-	s.jobValidator = &JobCategoryValidator{jobCategoryRepo: prefJobRepo{}}
+// prefCtxRepo は、保存した職種を覚える会話コンテキスト。
+type prefCtxRepo struct {
+	intentCtxRepo
+	jobIDs []uint
+}
+
+func (r *prefCtxRepo) GetJobCategoryID(string) (uint, error) {
+	if len(r.jobIDs) == 0 {
+		return 0, nil
+	}
+	return r.jobIDs[len(r.jobIDs)-1], nil
+}
+
+func (r *prefCtxRepo) SetJobCategoryID(_ uint, _ string, id uint) error {
+	r.jobIDs = append(r.jobIDs, id)
+	return nil
+}
+
+func newPrefService(store *memPrefStore, consultIntent string) (*ChatService, *prefCtxRepo, *intentMsgRepo) {
+	ctxRepo, msgs := &prefCtxRepo{intentCtxRepo: intentCtxRepo{intent: consultIntent}}, &intentMsgRepo{}
+	s := &ChatService{
+		conversationContextRepo: ctxRepo,
+		chatMessageRepo:         msgs,
+		jobCategoryRepo:         prefJobRepo{},
+		jobValidator:            &JobCategoryValidator{jobCategoryRepo: prefJobRepo{}},
+	}
 	s.SetPreferenceStore(store)
 	return s, ctxRepo, msgs
 }
 
-// 受け入れ条件1: 最初の自由入力に「バックエンド」「東京」があれば、職種を一から聞き直さない。
+// 受け入れ条件1: 最初の自由入力に「バックエンド」「東京」があれば、職種を一から聞き直さない（確認はする）。
 func TestResolveJobCategory_ConsultFreeTextWithJob(t *testing.T) {
-	s, ctxRepo, _ := newPrefService(&memPrefStore{rows: map[string]*models.ChatSessionPreference{}})
+	s, ctxRepo, _ := newPrefService(newMemPrefStore(), "")
 	req := ChatRequest{UserID: 1, SessionID: "s1", Message: "バックエンドの仕事がしたいです。東京で働きたいです。", ConsultIntent: ConsultIntentFree}
 	got, err := s.resolveJobCategoryForChat(context.Background(), req, []models.ChatMessage{{Role: "user", Content: req.Message}})
 	if err != nil {
@@ -65,31 +95,34 @@ func TestResolveJobCategory_ConsultFreeTextWithJob(t *testing.T) {
 	if got.earlyResponse != nil {
 		t.Fatalf("職種を聞き直さない: %q", got.earlyResponse.Response)
 	}
-	if !ctxRepo.jobSet || got.jobCategoryID != 3 || !got.jobJustResolved {
-		t.Fatalf("自由入力の職種を保存する: %+v jobSet=%v", got, ctxRepo.jobSet)
+	if got.jobCategoryID != 3 || !got.jobJustResolved || !got.jobFromFreeText {
+		t.Fatalf("自由入力の職種を使う: %+v", got)
 	}
-	if len(ctxRepo.intentSet) != 1 || ctxRepo.intentSet[0] != ConsultIntentFree {
-		t.Fatalf("意図も保存する: %v", ctxRepo.intentSet)
+	if len(ctxRepo.jobIDs) != 1 || ctxRepo.jobIDs[0] != 3 || len(ctxRepo.intentSet) != 1 || ctxRepo.intentSet[0] != ConsultIntentFree {
+		t.Fatalf("職種と意図を保存する: jobs=%v intents=%v", ctxRepo.jobIDs, ctxRepo.intentSet)
 	}
 }
 
-// 職種が拾えない自由入力・切り戻し中は、従来どおり職種を聞く。
+// 職種が拾えない・否定・系統が割れる自由入力と、切り戻し中は、従来どおり職種を聞く。
 func TestResolveJobCategory_ConsultFreeTextWithoutJob(t *testing.T) {
-	for name, env := range map[string]string{"職種が拾えない": "", "切り戻し中": "off"} {
-		t.Run(name, func(t *testing.T) {
-			t.Setenv("MATCHING_PREFERENCE_TIER", env)
-			s, ctxRepo, _ := newPrefService(&memPrefStore{rows: map[string]*models.ChatSessionPreference{}})
-			msg := "就活の進め方がわからない"
-			if env == "off" {
-				msg = "バックエンドの仕事がしたい"
-			}
-			req := ChatRequest{UserID: 1, SessionID: "s1", Message: msg, ConsultIntent: ConsultIntentFree}
-			got, err := s.resolveJobCategoryForChat(context.Background(), req, []models.ChatMessage{{Role: "user", Content: msg}})
+	cases := []struct{ name, env, msg string }{
+		{"職種が拾えない", "", "就活の進め方がわからない"},
+		{"否定", "", "エンジニアにはなりたくない"},
+		{"向いていない", "", "営業は向いていない。事務がいい"},
+		{"系統が割れる", "", "商品開発の営業"},
+		{"切り戻し中", "off", "バックエンドの仕事がしたい"},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("MATCHING_PREFERENCE_TIER", tt.env)
+			s, ctxRepo, _ := newPrefService(newMemPrefStore(), "")
+			req := ChatRequest{UserID: 1, SessionID: "s1", Message: tt.msg, ConsultIntent: ConsultIntentFree}
+			got, err := s.resolveJobCategoryForChat(context.Background(), req, []models.ChatMessage{{Role: "user", Content: tt.msg}})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got.earlyResponse == nil || ctxRepo.jobSet {
-				t.Fatalf("職種を聞くはず: %+v", got)
+			if got.earlyResponse == nil || len(ctxRepo.jobIDs) != 0 {
+				t.Fatalf("職種を聞くはず: %+v jobs=%v", got, ctxRepo.jobIDs)
 			}
 		})
 	}
@@ -97,31 +130,44 @@ func TestResolveJobCategory_ConsultFreeTextWithoutJob(t *testing.T) {
 
 type prefTurn struct {
 	msg          string
+	job          *jobCategoryResolutionResult // nil なら職種は決まったまま（jobCategoryID=3）
 	wantConsumed bool
 	wantAsk      string // 返した質問に含まれる語。空なら質問を返さない（診断に進む）
 }
 
-func runPreferenceTurns(t *testing.T, first string, turns []prefTurn) (*models.ChatSessionPreference, int) {
-	t.Helper()
-	store := &memPrefStore{rows: map[string]*models.ChatSessionPreference{}}
-	s, _, msgs := newPrefService(store)
-	ctx := context.Background()
-	history := []models.ChatMessage{{Role: "user", Content: first}}
-	asked := 0
+type prefScenario struct {
+	consultIntent string
+	history       []models.ChatMessage // 聞き取りを始めるまでの会話
+	first         *jobCategoryResolutionResult
+	firstAsk      string
+	turns         []prefTurn
+}
 
-	resp, consumed, err := s.handlePreferenceStep(ctx, ChatRequest{UserID: 1, SessionID: "s1", Message: first}, history, &jobCategoryResolutionResult{jobCategoryID: 3, jobJustResolved: true})
-	if err != nil || consumed || resp == nil {
-		t.Fatalf("職種が決まったら希望を聞き始める: %v %v %v", resp, consumed, err)
+func runPreference(t *testing.T, sc prefScenario) (*models.ChatSessionPreference, *prefCtxRepo, []models.ChatMessage) {
+	t.Helper()
+	store := newMemPrefStore()
+	s, ctxRepo, msgs := newPrefService(store, sc.consultIntent)
+	ctx := context.Background()
+	history := append([]models.ChatMessage(nil), sc.history...)
+	last := history[len(history)-1].Content
+
+	resp, consumed, err := s.handlePreferenceStep(ctx, ChatRequest{UserID: 1, SessionID: "s1", Message: last}, history, sc.first)
+	if err != nil || consumed || resp == nil || !strings.Contains(resp.Response, sc.firstAsk) {
+		t.Fatalf("職種が決まったら希望を聞き始める（%q）: %+v %v %v", sc.firstAsk, resp, consumed, err)
 	}
-	asked++
-	for i, turn := range turns {
+	history = append(history, models.ChatMessage{Role: "assistant", Content: resp.Response})
+	for i, turn := range sc.turns {
+		job := turn.job
+		if job == nil {
+			job = &jobCategoryResolutionResult{jobCategoryID: 3}
+		}
 		history = append(history, models.ChatMessage{Role: "user", Content: turn.msg})
-		resp, consumed, err = s.handlePreferenceStep(ctx, ChatRequest{UserID: 1, SessionID: "s1", Message: turn.msg}, history, &jobCategoryResolutionResult{jobCategoryID: 3})
+		resp, consumed, err = s.handlePreferenceStep(ctx, ChatRequest{UserID: 1, SessionID: "s1", Message: turn.msg}, history, job)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if consumed != turn.wantConsumed {
-			t.Fatalf("turn %d consumed=%v", i, consumed)
+			t.Fatalf("turn %d (%q): consumed=%v", i, turn.msg, consumed)
 		}
 		if turn.wantAsk == "" {
 			if resp != nil {
@@ -130,91 +176,213 @@ func runPreferenceTurns(t *testing.T, first string, turns []prefTurn) (*models.C
 			continue
 		}
 		if resp == nil || !strings.Contains(resp.Response, turn.wantAsk) {
-			t.Fatalf("turn %d: %q を聞くはず: %+v", i, turn.wantAsk, resp)
+			t.Fatalf("turn %d (%q): %q を聞くはず: %+v", i, turn.msg, turn.wantAsk, resp)
 		}
-		asked++
+		history = append(history, models.ChatMessage{Role: "assistant", Content: resp.Response})
 	}
-	if len(msgs.created) != asked {
-		t.Fatalf("聞いた質問を会話に保存する: %d 件 want %d", len(msgs.created), asked)
+	assistant := 0
+	for _, m := range history {
+		if m.Role == "assistant" {
+			assistant++
+		}
 	}
-	return store.rows["s1"], asked
+	if want := assistant - countAssistant(sc.history); len(msgs.created) != want {
+		t.Fatalf("聞いた質問を会話に保存する: %d 件 want %d", len(msgs.created), want)
+	}
+	return store.rows["s1"], ctxRepo, history
 }
 
+func countAssistant(h []models.ChatMessage) int {
+	n := 0
+	for _, m := range h {
+		if m.Role == "assistant" {
+			n++
+		}
+	}
+	return n
+}
+
+var (
+	resolvedFromFree = &jobCategoryResolutionResult{jobCategoryID: 3, jobJustResolved: true, jobFromFreeText: true}
+	resolvedByAnswer = &jobCategoryResolutionResult{jobCategoryID: 3, jobJustResolved: true}
+	user             = func(s string) models.ChatMessage { return models.ChatMessage{Role: "user", Content: s} }
+	assistant        = func(s string) models.ChatMessage { return models.ChatMessage{Role: "assistant", Content: s} }
+	jobQuestion      = assistant("どの職種に興味がありますか？\n1. エンジニア\n2. 営業")
+)
+
 func TestPreferenceStep_Flows(t *testing.T) {
-	t.Run("勤務地を拾えたら確認し、分野だけ聞く（増える質問は2問まで）", func(t *testing.T) {
-		got, asked := runPreferenceTurns(t, "バックエンドの仕事がしたいです。東京で働きたいです。", []prefTurn{
-			{"1", true, "事業の分野"},
-			{"1", true, ""},
+	t.Run("自由入力の職種と勤務地を確認し、分野だけ聞く（増える質問は2問）", func(t *testing.T) {
+		got, _, _ := runPreference(t, prefScenario{
+			history: []models.ChatMessage{user("バックエンドの仕事がしたいです。東京で働きたいです。")},
+			first:   resolvedFromFree, firstAsk: "職種: Webエンジニア",
+			turns: []prefTurn{{"1", nil, true, leadIndustry}, {"1", nil, true, ""}},
 		})
-		if asked != 2 || got.Industries != "IT・ソフトウェア" || got.Prefectures != "東京都" || got.Asking != "" {
-			t.Fatalf("asked=%d %+v", asked, got)
+		if got.Industries != "IT・ソフトウェア" || got.Prefectures != "東京都" || got.Asking != "" {
+			t.Fatalf("%+v", got)
 		}
 	})
-	t.Run("何も拾えなければ分野と勤務地を聞く（2問）", func(t *testing.T) {
-		got, asked := runPreferenceTurns(t, "エンジニア", []prefTurn{
-			{"こだわらない", true, "働きたい地域"},
-			{"大阪か兵庫で働きたい", true, ""},
+	t.Run("職種の回答（Webエンジニア）は分野の抽出に使わない", func(t *testing.T) {
+		got, _, _ := runPreference(t, prefScenario{
+			history: []models.ChatMessage{jobQuestion, user("Webエンジニア")},
+			first:   resolvedByAnswer, firstAsk: leadIndustry,
+			turns: []prefTurn{
+				{"こだわらない", nil, true, leadLocation},
+				{"大阪か兵庫で働きたい", nil, true, "勤務地: 大阪府、兵庫県"}, // 文章の答えは確認する
+				{"合っている", nil, true, ""},
+			},
 		})
-		if asked != 2 || got.Industries != jobpref.Any || got.Prefectures != "大阪府,兵庫県" {
-			t.Fatalf("asked=%d %+v", asked, got)
+		if got.Industries != jobpref.Any || got.Prefectures != "大阪府,兵庫県" {
+			t.Fatalf("%+v", got)
 		}
 	})
-	t.Run("両方拾えたら確認の1問だけ", func(t *testing.T) {
-		got, asked := runPreferenceTurns(t, "東京のSaaSの会社でバックエンド", []prefTurn{
-			{"合っている", true, ""},
+	t.Run("相談の自由入力から拾った分野・勤務地を、職種を選んだあとに確認する（1問）", func(t *testing.T) {
+		got, _, _ := runPreference(t, prefScenario{
+			consultIntent: ConsultIntentFree,
+			history:       []models.ChatMessage{user("東京のSaaSの会社で働きたい"), jobQuestion, user("1")},
+			first:         resolvedByAnswer, firstAsk: "分野: IT・ソフトウェア",
+			turns: []prefTurn{{"合っている", nil, true, ""}},
 		})
-		if asked != 1 || got.Industries != "IT・ソフトウェア" || got.Prefectures != "東京都" {
-			t.Fatalf("asked=%d %+v", asked, got)
+		if got.Industries != "IT・ソフトウェア" || got.Prefectures != "東京都" {
+			t.Fatalf("%+v", got)
 		}
 	})
-	t.Run("直すと分野と勤務地を聞き直す", func(t *testing.T) {
-		got, _ := runPreferenceTurns(t, "東京のSaaSの会社でバックエンド", []prefTurn{
-			{"2", true, "事業の分野"},
-			{"2", true, "働きたい地域"},
-			{"6", true, ""},
+	t.Run("自由入力の職種を直すと、職種も消して職種の質問に戻る", func(t *testing.T) {
+		got, ctxRepo, _ := runPreference(t, prefScenario{
+			history: []models.ChatMessage{user("バックエンドで東京")},
+			first:   resolvedFromFree, firstAsk: "職種: Webエンジニア",
+			turns: []prefTurn{
+				{"2", nil, true, "どの職種"},
+				// 職種の答えを待つあいだに職種が決まらなければ、何もしない
+				{"うーん", &jobCategoryResolutionResult{}, false, ""},
+				{"エンジニア", &jobCategoryResolutionResult{jobCategoryID: 1, jobJustResolved: true}, false, leadIndustry},
+				{"2", nil, true, leadLocation},
+				{"6", nil, true, ""},
+			},
 		})
+		if ctxRepo.jobIDs[len(ctxRepo.jobIDs)-1] != 0 {
+			t.Fatalf("職種を消す: %v", ctxRepo.jobIDs)
+		}
 		if got.Industries != "金融・保険" || got.Prefectures != jobpref.Any {
+			t.Fatalf("%+v", got)
+		}
+	})
+	t.Run("抽出を先に見る（東京ならどこでも → 東京都）", func(t *testing.T) {
+		got, _, _ := runPreference(t, prefScenario{
+			history: []models.ChatMessage{jobQuestion, user("Webエンジニア")},
+			first:   resolvedByAnswer, firstAsk: leadIndustry,
+			turns: []prefTurn{{"6", nil, true, leadLocation}, {"東京ならどこでも", nil, true, "勤務地: 東京都"}, {"1", nil, true, ""}},
+		})
+		if got.Prefectures != "東京都" {
+			t.Fatalf("%+v", got)
+		}
+	})
+	t.Run("読み取れなければ1回だけ聞き直し、2回目はこだわらない", func(t *testing.T) {
+		got, _, _ := runPreference(t, prefScenario{
+			history: []models.ChatMessage{jobQuestion, user("Webエンジニア")},
+			first:   resolvedByAnswer, firstAsk: leadIndustry,
+			turns: []prefTurn{
+				{"ふつうの会社", nil, true, leadRetry},
+				{"よくわからない会社", nil, true, leadLocation},
+				{"6", nil, true, ""},
+			},
+		})
+		if got.Industries != jobpref.Any {
+			t.Fatalf("%+v", got)
+		}
+	})
+	t.Run("確認に合っている・直す以外で答えたら、もう一度確認する", func(t *testing.T) {
+		got, _, _ := runPreference(t, prefScenario{
+			consultIntent: ConsultIntentFree,
+			history:       []models.ChatMessage{user("東京のSaaSの会社で働きたい"), jobQuestion, user("1")},
+			first:         resolvedByAnswer, firstAsk: leadConfirm,
+			turns: []prefTurn{
+				{"大丈夫だと思うけど直すかも", nil, true, leadConfirmAgain},
+				{"直す", nil, true, leadIndustry},
+				{"1", nil, true, leadLocation},
+				{"1", nil, true, ""},
+			},
+		})
+		if got.Industries != "IT・ソフトウェア" || got.Prefectures != "東京都" {
 			t.Fatalf("%+v", got)
 		}
 	})
 }
 
-func TestPreferenceStep_ConfirmShowsWhatWasHeard(t *testing.T) {
-	store := &memPrefStore{rows: map[string]*models.ChatSessionPreference{}}
-	s, _, _ := newPrefService(store)
-	msg := "バックエンドの仕事がしたいです。東京で働きたいです。"
-	resp, _, _ := s.handlePreferenceStep(context.Background(), ChatRequest{UserID: 1, SessionID: "s1", Message: msg},
-		[]models.ChatMessage{{Role: "user", Content: msg}}, &jobCategoryResolutionResult{jobCategoryID: 3, jobJustResolved: true})
-	for _, want := range []string{"職種: Webエンジニア", "勤務地: 東京都", "1. 合っている", "2. 直す"} {
-		if !strings.Contains(resp.Response, want) {
-			t.Errorf("確認に %q が無い: %q", want, resp.Response)
-		}
-	}
-}
-
-// 聞かない場合: 職種が決まった直後でない・聞き終わった・切り戻し中・読めない。
+// 聞かない場合: 職種が決まった直後でない・聞き終わった・切り戻し中・読めない・保存できない（診断は続ける）。
 func TestPreferenceStep_Skips(t *testing.T) {
-	justResolved := &jobCategoryResolutionResult{jobCategoryID: 3, jobJustResolved: true}
 	cases := []struct {
-		name  string
-		env   string
-		store *memPrefStore
-		job   *jobCategoryResolutionResult
+		name         string
+		env          string
+		store        *memPrefStore
+		job          *jobCategoryResolutionResult
+		wantConsumed bool
 	}{
-		{"職種が決まった直後でない", "", &memPrefStore{rows: map[string]*models.ChatSessionPreference{}}, &jobCategoryResolutionResult{jobCategoryID: 3}},
-		{"聞き終わった", "", &memPrefStore{rows: map[string]*models.ChatSessionPreference{"s1": {SessionID: "s1", Industries: "*", Prefectures: "*"}}}, justResolved},
-		{"切り戻し中", "off", &memPrefStore{rows: map[string]*models.ChatSessionPreference{}}, justResolved},
-		{"読めない", "", &memPrefStore{findErr: errors.New("db")}, justResolved},
+		{"職種が決まった直後でない", "", newMemPrefStore(), &jobCategoryResolutionResult{jobCategoryID: 3}, false},
+		{"聞き終わった", "", &memPrefStore{rows: map[string]*models.ChatSessionPreference{"s1": {SessionID: "s1", UserID: 1, Industries: "*", Prefectures: "*"}}}, resolvedByAnswer, false},
+		{"切り戻し中", "off", newMemPrefStore(), resolvedByAnswer, false},
+		{"読めない", "", &memPrefStore{findErr: errors.New("db")}, resolvedByAnswer, false},
+		{"保存できない", "", &memPrefStore{rows: map[string]*models.ChatSessionPreference{}, saveErr: errors.New("db")}, resolvedByAnswer, false},
+		{"答えを保存できない（答えは診断に回さない）", "", &memPrefStore{rows: map[string]*models.ChatSessionPreference{"s1": {SessionID: "s1", UserID: 1, Asking: askIndustry}}, saveErr: errors.New("db")}, &jobCategoryResolutionResult{jobCategoryID: 3}, true},
+		{"他人のセッションの行は読まない", "", &memPrefStore{rows: map[string]*models.ChatSessionPreference{"s1": {SessionID: "s1", UserID: 2, Asking: askIndustry}}}, &jobCategoryResolutionResult{jobCategoryID: 3}, false},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("MATCHING_PREFERENCE_TIER", tt.env)
-			s, _, msgs := newPrefService(tt.store)
-			resp, consumed, err := s.handlePreferenceStep(context.Background(), ChatRequest{UserID: 1, SessionID: "s1", Message: "東京"},
-				[]models.ChatMessage{{Role: "user", Content: "東京"}}, tt.job)
-			if err != nil || resp != nil || consumed || len(msgs.created) != 0 {
-				t.Fatalf("聞かないはず: %v %v %v", resp, consumed, err)
+			s, _, msgs := newPrefService(tt.store, "")
+			resp, consumed, err := s.handlePreferenceStep(context.Background(), ChatRequest{UserID: 1, SessionID: "s1", Message: "1"},
+				[]models.ChatMessage{user("1")}, tt.job)
+			if err != nil || resp != nil || consumed != tt.wantConsumed || len(msgs.created) != 0 {
+				t.Fatalf("聞かないはず: %v consumed=%v %v", resp, consumed, err)
 			}
 		})
+	}
+}
+
+// 職種の聞き直しを待つあいだは、画面が覚えている古い職種を使わない。
+func TestResolveJobCategory_IgnoresClientJobWhileReasking(t *testing.T) {
+	store := &memPrefStore{rows: map[string]*models.ChatSessionPreference{"s1": {SessionID: "s1", UserID: 1, Asking: askJob}}}
+	s, ctxRepo, _ := newPrefService(store, "")
+	s.jobValidator = nil // 職種の判定には入らない（直前の質問が職種の質問でない）
+	got, err := s.resolveJobCategoryForChat(context.Background(), ChatRequest{UserID: 1, SessionID: "s1", Message: "x", JobCategoryID: 3},
+		[]models.ChatMessage{assistant("ほかの話"), user("x")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.jobCategoryID != 0 || len(ctxRepo.jobIDs) != 0 {
+		t.Fatalf("古い職種を使わない: %+v jobs=%v", got, ctxRepo.jobIDs)
+	}
+}
+
+// 希望への答えは、診断の回答数（進捗・目安の回答数）に数えない。
+func TestCountUserAnswers_ExcludesPreferenceAnswers(t *testing.T) {
+	history := []models.ChatMessage{
+		assistant("どの職種に興味がありますか？"), user("エンジニア"),
+		assistant(leadIndustry + "近いものを選んでください。\n1. IT"), user("1"),
+		assistant(leadRetry + "一覧から選ぶか…\n\n" + leadLocation), user("x"),
+		assistant("チームで働くのは好きですか？"), user("はい"),
+	}
+	if got := countUserAnswers(history); got != 2 {
+		t.Fatalf("回答数=%d want 2", got)
+	}
+}
+
+type recalcMsgRepo struct {
+	repository.ChatMessageRepository
+	msgs []models.ChatMessage
+}
+
+func (r recalcMsgRepo) FindBySessionIDForUser(string, uint) ([]models.ChatMessage, error) {
+	return r.msgs, nil
+}
+
+// 再計算は希望への答えを採点しない（軸が無いので、以前はセッションごと再計算できなくなった）。
+func TestRecalculateChatSession_SkipsPreferenceAnswers(t *testing.T) {
+	s := &ChatService{chatMessageRepo: recalcMsgRepo{msgs: []models.ChatMessage{
+		assistant(leadIndustry + "近いものを選んでください。\n\n1. IT・ソフトウェア\n2. 金融・保険"), user("1"),
+		assistant(leadConfirm + "合っていますか？\n\n勤務地: 東京都\n\n1. 合っている\n2. 直す"), user("1"),
+	}}}
+	scores, err := s.RecalculateChatSession(context.Background(), 1, "s1")
+	if err != nil || len(scores) != 0 {
+		t.Fatalf("希望への答えは採点しない: %v %v", scores, err)
 	}
 }

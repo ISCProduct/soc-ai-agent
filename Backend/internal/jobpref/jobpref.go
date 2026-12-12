@@ -11,6 +11,7 @@ package jobpref
 import (
 	"os"
 	"slices"
+	"time"
 	"strings"
 )
 
@@ -42,6 +43,8 @@ type Preference struct {
 	JobName       string
 	Industries    []string
 	Prefectures   []string
+	// UpdatedAt は希望を最後に保存した時刻。推薦の計算より新しければ、保存済みの判定は古い希望のもの。
+	UpdatedAt time.Time
 }
 
 // Specified は、段で並べるか。分野か勤務地を指定したときだけ。

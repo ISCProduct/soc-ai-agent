@@ -16,18 +16,18 @@ import (
 
 // PreferenceReader は、セッションで本人が伝えた希望を返す。任意の依存（未注入なら段で並べない）。
 type PreferenceReader interface {
-	SessionPreference(ctx context.Context, sessionID string) (jobpref.Preference, error)
+	SessionPreference(ctx context.Context, userID uint, sessionID string) (jobpref.Preference, error)
 }
 
 // SetPreferenceReader は、希望の段で並べることを有効にする。
 func (s *MatchingService) SetPreferenceReader(r PreferenceReader) { s.preference = r }
 
 // SessionPreference は、段で並べるときの希望。段で並べない（無効・未注入・読めない・こだわらない）ときは ok=false。
-func (s *MatchingService) SessionPreference(ctx context.Context, sessionID string) (jobpref.Preference, bool) {
+func (s *MatchingService) SessionPreference(ctx context.Context, userID uint, sessionID string) (jobpref.Preference, bool) {
 	if s.preference == nil || !jobpref.Enabled() {
 		return jobpref.Preference{}, false
 	}
-	pref, err := s.preference.SessionPreference(ctx, sessionID)
+	pref, err := s.preference.SessionPreference(ctx, userID, sessionID)
 	if err != nil {
 		log.Printf("[CalculateMatching] preference unavailable: %v\n", err)
 		return jobpref.Preference{}, false
@@ -70,6 +70,17 @@ func PreferenceSummaryOf(p jobpref.Preference) *PreferenceSummary {
 		return nil
 	}
 	return &PreferenceSummary{Job: p.JobName, Industries: p.Industries, Prefectures: p.Prefectures}
+}
+
+// PreferenceIsCurrent は、保存済みの判定がいまの希望で計算されたものか。
+// 推薦を計算したあとに希望を保存し直していたら、判定は古い希望のものなので、いまの希望の文言を付けない。
+func PreferenceIsCurrent(p jobpref.Preference, matches []*models.UserCompanyMatch) bool {
+	for _, m := range matches {
+		if m.UpdatedAt.Before(p.UpdatedAt) {
+			return false
+		}
+	}
+	return true
 }
 
 // AttachPreference は、推薦に段と「希望に合う理由」を付ける。recs と matches は同じ順（BuildRecommendations の入出力）。

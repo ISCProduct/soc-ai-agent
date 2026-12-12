@@ -220,8 +220,14 @@ func countTextQuestionsInPhase(history []models.ChatMessage, phaseQuestionsAsked
 
 func countUserAnswers(history []models.ChatMessage) int {
 	count := 0
+	lastAssistant := ""
 	for _, msg := range history {
-		if msg.Role == "user" {
+		if msg.Role == "assistant" {
+			lastAssistant = msg.Content
+			continue
+		}
+		// 希望（分野・勤務地）への答えは診断の回答ではない（SOCAIAGENT-850）
+		if msg.Role == "user" && !isPreferenceQuestion(lastAssistant) {
 			count++
 		}
 	}

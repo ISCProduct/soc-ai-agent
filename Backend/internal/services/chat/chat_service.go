@@ -225,6 +225,10 @@ func (s *ChatService) ProcessChat(ctx context.Context, req ChatRequest) (*ChatRe
 		return nil, err
 	}
 	if prefResp != nil {
+		if jobResolution.jobJustResolved {
+			// 職種を決めた回答は、聞き取りを挟んでも成長の記録に残す（従来は次の質問の生成時に記録していた）
+			s.recordGrowth(req.UserID, growth.SourceChat, req.SessionID)
+		}
 		return prefResp, nil
 	}
 

@@ -36,7 +36,7 @@ type MatchingService interface {
 	// GetMyAxisScores は本人の診断の10軸のスコア（内訳と同じく適性検査を合流させた値。SOCAIAGENT-611）。
 	GetMyAxisScores(userID uint, sessionID string) ([]matching.MyAxisScore, error)
 	// SessionPreference は、推薦を段で並べるときの本人の希望（SOCAIAGENT-850）。段で並べないときは ok=false。
-	SessionPreference(ctx context.Context, sessionID string) (jobpref.Preference, bool)
+	SessionPreference(ctx context.Context, userID uint, sessionID string) (jobpref.Preference, bool)
 }
 
 // AnalysisScoringService 分析・スコアリングサービスのインターフェース

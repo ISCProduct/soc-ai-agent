@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"Backend/internal/controllers/mocks"
 	"Backend/internal/controllers/testsupport"
@@ -13,6 +14,8 @@ import (
 
 	"github.com/stretchr/testify/mock"
 )
+
+var calculatedAt = time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
 
 type preferenceBody struct {
 	Recommendations []struct {
@@ -34,6 +37,7 @@ func getPreferenceRecs(t *testing.T, pref *jobpref.Preference) preferenceBody {
 		ID: 11, UserID: 1, SessionID: "s1", CompanyID: 7, MatchScore: 70,
 		Company:        models.Company{ID: 7, Name: "株式会社テスト", Location: "大阪府大阪市"},
 		PreferenceTier: int(jobpref.TierUnmet), PreferenceChecks: "location=unmet",
+		UpdatedAt: calculatedAt,
 	}}
 	chatSvc := &mocks.ChatServiceMock{}
 	chatSvc.On("GetUserScores", uint(1), "s1").Return([]models.UserWeightScore{}, nil)
@@ -52,7 +56,7 @@ func getPreferenceRecs(t *testing.T, pref *jobpref.Preference) preferenceBody {
 
 // 希望で並べたときは、段・「希望に合う理由」・本人の希望の要約を返す（SOCAIAGENT-850）。
 func TestGetRecommendations_PreferenceChecks(t *testing.T) {
-	body := getPreferenceRecs(t, &jobpref.Preference{JobName: "Webエンジニア", Prefectures: []string{"東京都"}})
+	body := getPreferenceRecs(t, &jobpref.Preference{JobName: "Webエンジニア", Prefectures: []string{"東京都"}, UpdatedAt: calculatedAt.Add(-time.Minute)})
 	if body.Preference == nil || body.Preference.Prefectures[0] != "東京都" {
 		t.Fatalf("希望の要約が無い: %+v", body.Preference)
 	}
@@ -67,5 +71,13 @@ func TestGetRecommendations_NoPreference(t *testing.T) {
 	body := getPreferenceRecs(t, nil)
 	if body.Preference != nil || body.Recommendations[0].PreferenceChecks != nil {
 		t.Fatalf("希望の表示は出さない: %+v", body)
+	}
+}
+
+// 推薦を計算したあとに希望が変わったら、保存済みの判定は古い希望のもの。新しい希望の文言を付けない。
+func TestGetRecommendations_StalePreferenceIsNotShown(t *testing.T) {
+	body := getPreferenceRecs(t, &jobpref.Preference{Prefectures: []string{"大阪府"}, UpdatedAt: calculatedAt.Add(time.Minute)})
+	if body.Preference != nil || body.Recommendations[0].PreferenceChecks != nil {
+		t.Fatalf("計算より新しい希望は表示に使わない: %+v", body)
 	}
 }

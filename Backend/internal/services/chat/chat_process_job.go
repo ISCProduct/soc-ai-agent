@@ -12,6 +12,8 @@ import (
 type jobCategoryResolutionResult struct {
 	jobCategoryID   uint
 	jobJustResolved bool
+	// jobFromFreeText は、相談の自由入力から辞書で職種を拾ったか（希望の確認に必ず含める。SOCAIAGENT-850）。
+	jobFromFreeText bool
 	earlyResponse   *ChatResponse
 }
 
@@ -19,6 +21,10 @@ func (s *ChatService) resolveJobCategoryForChat(ctx context.Context, req ChatReq
 	result := &jobCategoryResolutionResult{}
 
 	jobCategoryID := req.JobCategoryID
+	if s.awaitingJobAnswer(ctx, req) {
+		// 自由入力の職種を「直す」と言われた。画面が覚えている古い職種で上書きしない
+		jobCategoryID = 0
+	}
 	storedJobCategoryID := uint(0)
 	if s.conversationContextRepo != nil {
 		if id, err := s.conversationContextRepo.GetJobCategoryID(req.SessionID); err == nil {
@@ -52,6 +58,7 @@ func (s *ChatService) resolveJobCategoryForChat(ctx context.Context, req ChatReq
 			}
 			jobCategoryID = id
 			result.jobJustResolved = true
+			result.jobFromFreeText = true
 		}
 	}
 

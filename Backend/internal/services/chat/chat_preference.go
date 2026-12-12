@@ -12,14 +12,18 @@ import (
 
 // 本人の希望（分野・勤務地）の聞き取り（SOCAIAGENT-850。Figma 案A）。
 //
-// 職種が決まった直後に1回だけ始める。それまでの自由入力から辞書で拾えた希望は確認だけにし、
-// 拾えなかった項目だけを選択式（「こだわらない」付き）で聞く。増える質問は最大 2 問
-// （確認＋1項目、または分野＋勤務地）。「直す」と答えたときだけ、分野と勤務地を聞き直す。
+// 職種が決まった直後に1回だけ始める。相談の自由入力（職種を聞く前に書いたもの）から辞書で拾えた希望は
+// 確認だけにし、拾えなかった項目だけを選択式（「こだわらない」付き）で聞く。増える質問は最大 2 問
+// （確認＋1項目、または分野＋勤務地）。次のときだけ確認や聞き直しが増える。
+//   - 自由入力から拾った職種は必ず確認に含め、「直す」なら職種から聞き直す
+//   - 選択肢の質問に文章で答えたら、受け取った内容を確認する
+//   - 読み取れなかったら1回だけ聞き直す。確認に「合っている」「直す」以外で答えたら確認し直す
 // 抽出は辞書とルールだけで、外部 LLM には送らない。ログに本文を出さない。
+// 希望への答えは診断の回答ではないので、採点・妥当性判定・回答数に入れない。
 
 // preferenceStore は希望の保存先（repositories.ChatSessionPreferenceRepository）。未設定なら聞かない。
 type preferenceStore interface {
-	Find(ctx context.Context, sessionID string) (*models.ChatSessionPreference, error)
+	Find(ctx context.Context, userID uint, sessionID string) (*models.ChatSessionPreference, error)
 	Save(ctx context.Context, p *models.ChatSessionPreference) error
 }
 
@@ -28,10 +32,17 @@ func (s *ChatService) SetPreferenceStore(p preferenceStore) { s.prefStore = p }
 
 func (s *ChatService) preferenceEnabled() bool { return s.prefStore != nil && jobpref.Enabled() }
 
+// いま聞いている質問（chat_session_preferences.asking）。
 const (
-	askConfirm  = "confirm"
-	askIndustry = "industry"
-	askLocation = "location"
+	askConfirm         = "confirm"          // 自由入力から拾った分野・勤務地の確認
+	askConfirmJob      = "confirm_job"      // 自由入力から拾った職種（と分野・勤務地）の確認。「直す」で職種から聞き直す
+	askConfirmIndustry = "confirm_industry" // 文章で答えた分野の確認
+	askConfirmLocation = "confirm_location" // 文章で答えた勤務地の確認
+	askIndustry        = "industry"
+	askIndustryRetry   = "industry_retry"
+	askLocation        = "location"
+	askLocationRetry   = "location_retry"
+	askJob             = "job" // 職種の聞き直しの答え待ち
 )
 
 // 選択肢に出す分野と地域。ほかは文章で答えてもらい、辞書で拾う。
@@ -40,31 +51,60 @@ var (
 	locationChoices = []string{"東京都", "神奈川県", "大阪府", "愛知県", "福岡県"}
 )
 
+// 希望の質問の書き出し。これで始まる質問への答えは、診断の回答として数えない（countUserAnswers・再計算）。
+const (
+	leadConfirm       = "最初の内容から、希望をこう受け取りました。"
+	leadConfirmAnswer = "回答から、希望をこう受け取りました。"
+	leadConfirmAgain  = "「合っている」か「直す」で答えてください。"
+	leadIndustry      = "事業の分野で希望はありますか？"
+	leadLocation      = "働きたい地域の希望はありますか？"
+	leadRetry         = "読み取れませんでした。"
+	leadJobAgain      = "わかりました。職種から聞き直します。"
+)
+
+var preferenceQuestionLeads = []string{leadConfirm, leadConfirmAnswer, leadConfirmAgain, leadIndustry, leadLocation, leadRetry}
+
+// isPreferenceQuestion は、希望の聞き取りの質問か（職種の聞き直しは職種の質問なので含めない）。
+func isPreferenceQuestion(content string) bool {
+	for _, lead := range preferenceQuestionLeads {
+		if strings.HasPrefix(content, lead) {
+			return true
+		}
+	}
+	return false
+}
+
 // handlePreferenceStep は希望の聞き取りを1ターン進める。
 // resp を返したら、そのターンの応答にする。consumed は、この回答が希望への答えだったか
-// （診断の回答として採点・妥当性判定しない）。
+// （診断の回答として採点・妥当性判定しない）。読み書きに失敗しても診断は続ける（推薦は従来の並びになる）。
 func (s *ChatService) handlePreferenceStep(ctx context.Context, req ChatRequest, history []models.ChatMessage, job *jobCategoryResolutionResult) (*ChatResponse, bool, error) {
 	if !s.preferenceEnabled() {
 		return nil, false, nil
 	}
-	pref, err := s.prefStore.Find(ctx, req.SessionID)
+	pref, err := s.prefStore.Find(ctx, req.UserID, req.SessionID)
 	if err != nil {
-		// 聞き取りができなくても診断は続ける（推薦は従来の並びになる）
 		log.Printf("[Preference] load failed: %v\n", err)
 		return nil, false, nil
 	}
 	consumed := false
+	prefix := ""
 	switch {
 	case pref == nil && job.jobJustResolved:
-		pref = startPreference(req, history)
+		pref = s.startPreference(ctx, req, history, job.jobFromFreeText)
+	case pref != nil && pref.Asking == askJob:
+		if !job.jobJustResolved {
+			return nil, false, nil
+		}
+		pref.Asking = nextPreferenceQuestion(pref)
 	case pref != nil && pref.Asking != "":
-		applyPreferenceAnswer(pref, req.Message)
+		prefix = s.applyPreferenceAnswer(pref, req)
 		consumed = true
 	default:
 		return nil, false, nil
 	}
 	if err := s.prefStore.Save(ctx, pref); err != nil {
-		return nil, false, fmt.Errorf("failed to save preference: %w", err)
+		log.Printf("[Preference] save failed: %v\n", err)
+		return nil, consumed, nil
 	}
 	log.Printf("[Preference] session=%s asking=%s industries_set=%v prefectures_set=%v\n",
 		req.SessionID, pref.Asking, pref.Industries != "", pref.Prefectures != "")
@@ -72,7 +112,14 @@ func (s *ChatService) handlePreferenceStep(ctx context.Context, req ChatRequest,
 		return nil, consumed, nil
 	}
 
-	text := s.preferenceQuestion(ctx, pref, job.jobCategoryID)
+	jobCategoryID := job.jobCategoryID
+	var text string
+	if pref.Asking == askJob {
+		jobCategoryID = 0
+		text = leadJobAgain + "\n\n" + s.jobSelectionQuestion(ctx)
+	} else {
+		text = prefix + s.preferenceQuestion(ctx, pref, jobCategoryID)
+	}
 	if err := s.chatMessageRepo.Create(&models.ChatMessage{SessionID: req.SessionID, UserID: req.UserID, Role: "assistant", Content: text}); err != nil {
 		return nil, false, fmt.Errorf("failed to save preference question: %w", err)
 	}
@@ -80,19 +127,19 @@ func (s *ChatService) handlePreferenceStep(ctx context.Context, req ChatRequest,
 		Response:          text,
 		TotalQuestions:    defaultTargetQuestions,
 		AnsweredQuestions: countUserAnswers(history),
-		JobCategoryID:     job.jobCategoryID,
+		JobCategoryID:     jobCategoryID,
 	}, consumed, nil
 }
 
-// startPreference は、それまでの自由入力から希望を拾って始める。拾えたものがあれば確認から。
-func startPreference(req ChatRequest, history []models.ChatMessage) *models.ChatSessionPreference {
-	var said []string
-	for _, m := range history {
-		if m.Role == "user" {
-			said = append(said, m.Content)
-		}
+// startPreference は、相談の自由入力（職種を聞く前に書いたもの）から希望を拾って始める。
+// 職種の回答（「Webエンジニア」など）は分野の抽出に使わない。自由入力から職種を拾ったときは必ず確認する。
+func (s *ChatService) startPreference(ctx context.Context, req ChatRequest, history []models.ChatMessage, jobFromFreeText bool) *models.ChatSessionPreference {
+	text := ""
+	if jobFromFreeText {
+		text = req.Message
+	} else if s.consultIntentIsFree(req.SessionID) {
+		text = firstUserMessage(history)
 	}
-	text := strings.Join(said, "\n")
 	pref := &models.ChatSessionPreference{SessionID: req.SessionID, UserID: req.UserID}
 	if v := jobpref.ExtractIndustries(text); len(v) > 0 {
 		pref.Industries = jobpref.JoinStored(v)
@@ -100,26 +147,92 @@ func startPreference(req ChatRequest, history []models.ChatMessage) *models.Chat
 	if v := jobpref.ExtractPrefectures(text); len(v) > 0 {
 		pref.Prefectures = jobpref.JoinStored(v)
 	}
-	if pref.Industries != "" || pref.Prefectures != "" {
+	switch {
+	case jobFromFreeText:
+		pref.Asking = askConfirmJob
+	case pref.Industries != "" || pref.Prefectures != "":
 		pref.Asking = askConfirm
-	} else {
+	default:
 		pref.Asking = nextPreferenceQuestion(pref)
 	}
 	return pref
 }
 
-func applyPreferenceAnswer(pref *models.ChatSessionPreference, answer string) {
-	switch pref.Asking {
-	case askConfirm:
-		if isCorrection(answer) {
-			pref.Industries, pref.Prefectures = "", ""
-		}
-	case askIndustry:
-		pref.Industries = jobpref.JoinStored(parseChoiceAnswer(answer, industryChoices, jobpref.ExtractIndustries))
-	case askLocation:
-		pref.Prefectures = jobpref.JoinStored(parseChoiceAnswer(answer, locationChoices, jobpref.ExtractPrefectures))
+func (s *ChatService) consultIntentIsFree(sessionID string) bool {
+	if s.conversationContextRepo == nil {
+		return false
 	}
-	pref.Asking = nextPreferenceQuestion(pref)
+	intent, err := s.conversationContextRepo.GetConsultIntent(sessionID)
+	if err != nil {
+		log.Printf("[Preference] consult intent unavailable: %v\n", err)
+		return false
+	}
+	return intent == ConsultIntentFree
+}
+
+func firstUserMessage(history []models.ChatMessage) string {
+	for _, m := range history {
+		if m.Role == "user" {
+			return m.Content
+		}
+	}
+	return ""
+}
+
+// applyPreferenceAnswer は答えを反映し、次に聞くことを決める。返す文字列は次の質問の前に添える一言。
+func (s *ChatService) applyPreferenceAnswer(pref *models.ChatSessionPreference, req ChatRequest) string {
+	switch pref.Asking {
+	case askConfirm, askConfirmJob, askConfirmIndustry, askConfirmLocation:
+		switch confirmAnswer(req.Message) {
+		case confirmYes:
+			pref.Asking = nextPreferenceQuestion(pref)
+		case confirmNo:
+			switch pref.Asking {
+			case askConfirmIndustry:
+				pref.Industries, pref.Asking = "", askIndustry
+			case askConfirmLocation:
+				pref.Prefectures, pref.Asking = "", askLocation
+			case askConfirmJob:
+				pref.Industries, pref.Prefectures, pref.Asking = "", "", askJob
+				if s.conversationContextRepo != nil {
+					if err := s.conversationContextRepo.SetJobCategoryID(req.UserID, req.SessionID, 0); err != nil {
+						log.Printf("[Preference] failed to clear job category: %v\n", err)
+					}
+				}
+			default:
+				pref.Industries, pref.Prefectures = "", ""
+				pref.Asking = nextPreferenceQuestion(pref)
+			}
+		default:
+			return leadConfirmAgain + "\n\n"
+		}
+	case askIndustry, askIndustryRetry:
+		return applyItemAnswer(pref, req.Message, &pref.Industries, industryChoices, jobpref.ExtractIndustries, askIndustryRetry, askConfirmIndustry)
+	case askLocation, askLocationRetry:
+		return applyItemAnswer(pref, req.Message, &pref.Prefectures, locationChoices, jobpref.ExtractPrefectures, askLocationRetry, askConfirmLocation)
+	}
+	return ""
+}
+
+// applyItemAnswer は分野・勤務地の答えを反映する。
+// 番号・「こだわらない」はそのまま決める。文章から拾えたら確認する。読み取れなければ1回だけ聞き直し、2回目は「こだわらない」。
+func applyItemAnswer(pref *models.ChatSessionPreference, answer string, field *string, choices []string, extract func(string) []string, retry, confirm string) string {
+	values, chosen := parseChoiceAnswer(answer, choices, extract)
+	switch {
+	case chosen:
+		*field = jobpref.JoinStored(values)
+		pref.Asking = nextPreferenceQuestion(pref)
+	case len(values) > 0:
+		*field = jobpref.JoinStored(values)
+		pref.Asking = confirm
+	case pref.Asking != retry:
+		pref.Asking = retry
+		return leadRetry + "一覧から選ぶか、「こだわらない」と答えてください。\n\n"
+	default:
+		*field = jobpref.Any
+		pref.Asking = nextPreferenceQuestion(pref)
+	}
+	return ""
 }
 
 // nextPreferenceQuestion は、まだ聞いていない項目。聞き終わりなら空。
@@ -133,24 +246,52 @@ func nextPreferenceQuestion(pref *models.ChatSessionPreference) string {
 	return ""
 }
 
-// isCorrection は、確認に「直す」と答えたか。
-func isCorrection(answer string) bool {
+type confirmResult int
+
+const (
+	confirmUnclear confirmResult = iota
+	confirmYes
+	confirmNo
+)
+
+// confirmAnswer は確認への答え。番号（1/2）か、「合っている」「直す」などで始まる答えだけを受け取る。
+func confirmAnswer(answer string) confirmResult {
 	a := strings.TrimSpace(answer)
-	return choiceNumber(a) == 2 || strings.Contains(a, "直") || strings.Contains(a, "違")
+	switch choiceNumber(a) {
+	case 1:
+		return confirmYes
+	case 2:
+		return confirmNo
+	}
+	for _, p := range []string{"直す", "直し", "違う", "違い", "ちがう"} {
+		if strings.HasPrefix(a, p) {
+			return confirmNo
+		}
+	}
+	for _, p := range []string{"合っている", "合ってる", "あっている", "あってる", "はい"} {
+		if strings.HasPrefix(a, p) {
+			return confirmYes
+		}
+	}
+	return confirmUnclear
 }
 
-// parseChoiceAnswer は選択肢の番号か文章を希望にする。「こだわらない」（最後の番号）や読めない答えは nil（こだわらない）。
-func parseChoiceAnswer(answer string, choices []string, extract func(string) []string) []string {
+// parseChoiceAnswer は答えを希望にする。chosen は番号か「こだわらない」で決まったか（確認しない）。
+// 文章は先に抽出し、何も拾えなかったときだけ「こだわらない」かを見る（「東京ならどこでも」→ 東京都）。
+func parseChoiceAnswer(answer string, choices []string, extract func(string) []string) (values []string, chosen bool) {
 	a := strings.TrimSpace(answer)
 	if n := choiceNumber(a); n >= 1 && n <= len(choices) {
-		return []string{choices[n-1]}
+		return []string{choices[n-1]}, true
 	} else if n == len(choices)+1 {
-		return nil
+		return nil, true
+	}
+	if v := extract(a); len(v) > 0 {
+		return v, false
 	}
 	if jobpref.IsNoPreference(a) {
-		return nil
+		return nil, true
 	}
-	return extract(a)
+	return nil, false
 }
 
 // choiceNumber は「2」「2: 理由」の番号。番号でなければ 0。
@@ -163,26 +304,36 @@ func choiceNumber(a string) int {
 	return n
 }
 
+func confirmLines(lines ...string) string {
+	return strings.Join(lines, "\n") + "\n\n1. 合っている\n2. 直す"
+}
+
 func (s *ChatService) preferenceQuestion(ctx context.Context, pref *models.ChatSessionPreference, jobCategoryID uint) string {
+	industries := strings.Join(jobpref.SplitStored(pref.Industries), "、")
+	prefectures := strings.Join(jobpref.SplitStored(pref.Prefectures), "、")
 	switch pref.Asking {
-	case askConfirm:
+	case askConfirm, askConfirmJob:
 		var lines []string
-		if jobCategoryID != 0 {
+		if pref.Asking == askConfirmJob && jobCategoryID != 0 {
 			lines = append(lines, "職種: "+s.getJobCategoryName(ctx, jobCategoryID))
 		}
-		if v := jobpref.SplitStored(pref.Industries); len(v) > 0 {
-			lines = append(lines, "分野: "+strings.Join(v, "、"))
+		if industries != "" {
+			lines = append(lines, "分野: "+industries)
 		}
-		if v := jobpref.SplitStored(pref.Prefectures); len(v) > 0 {
-			lines = append(lines, "勤務地: "+strings.Join(v, "、"))
+		if prefectures != "" {
+			lines = append(lines, "勤務地: "+prefectures)
 		}
-		return "最初の内容から、希望をこう受け取りました。合っていますか？\n\n" + strings.Join(lines, "\n") + "\n\n1. 合っている\n2. 直す"
-	case askIndustry:
-		return "事業の分野で希望はありますか？近いものを選んでください。\n\n" + numbered(industryChoices) +
+		return leadConfirm + "合っていますか？\n\n" + confirmLines(lines...)
+	case askConfirmIndustry:
+		return leadConfirmAnswer + "合っていますか？\n\n" + confirmLines("分野: "+industries)
+	case askConfirmLocation:
+		return leadConfirmAnswer + "合っていますか？\n\n" + confirmLines("勤務地: "+prefectures)
+	case askIndustry, askIndustryRetry:
+		return leadIndustry + "近いものを選んでください。\n\n" + numbered(industryChoices) +
 			"\n\n選んだ分野に合う企業を先に並べます。合わない企業も、下に分けて表示します。ほかの分野や複数の分野は、文章で答えても構いません。"
 	default:
-		return "働きたい地域の希望はありますか？\n\n" + numbered(locationChoices) +
-			"\n\n選んだ地域の企業を先に並べます。合わない企業も、下に分けて表示します。ほかの都道府県や複数の地域は、文章で答えても構いません。"
+		return leadLocation + "\n\n" + numbered(locationChoices) +
+			"\n\n選んだ地域に本社がある企業を先に並べます。合わない企業も、下に分けて表示します。ほかの都道府県や複数の地域は、文章で答えても構いません。"
 	}
 }
 
@@ -194,6 +345,16 @@ func numbered(choices []string) string {
 	}
 	lines = append(lines, fmt.Sprintf("%d. こだわらない", len(choices)+1))
 	return strings.Join(lines, "\n")
+}
+
+// jobSelectionQuestion は職種の質問（聞き直し用）。作れなければ固定の文。
+func (s *ChatService) jobSelectionQuestion(ctx context.Context) string {
+	if s.jobValidator != nil {
+		if q, err := s.jobValidator.GenerateJobSelectionQuestion(ctx); err == nil {
+			return q
+		}
+	}
+	return "どの職種に興味がありますか？職種名で答えても構いません。まだ決めていない場合は、そう答えてください。"
 }
 
 // jobCategoryIDByCode は職種マスタのコードから ID を引く。無ければ 0。
@@ -212,4 +373,14 @@ func (s *ChatService) jobCategoryIDByCode(ctx context.Context, code string) uint
 		}
 	}
 	return 0
+}
+
+// awaitingJobAnswer は、自由入力の職種を「直す」と言われ、職種の聞き直しの答えを待っているか。
+// このあいだは画面が覚えている古い職種（job_category_id）を使わない。
+func (s *ChatService) awaitingJobAnswer(ctx context.Context, req ChatRequest) bool {
+	if !s.preferenceEnabled() {
+		return false
+	}
+	pref, err := s.prefStore.Find(ctx, req.UserID, req.SessionID)
+	return err == nil && pref != nil && pref.Asking == askJob
 }

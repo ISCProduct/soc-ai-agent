@@ -69,7 +69,7 @@ type MatchingServiceMock struct {
 	Preference *jobpref.Preference
 }
 
-func (m *MatchingServiceMock) SessionPreference(context.Context, string) (jobpref.Preference, bool) {
+func (m *MatchingServiceMock) SessionPreference(context.Context, uint, string) (jobpref.Preference, bool) {
 	if m.Preference == nil {
 		return jobpref.Preference{}, false
 	}

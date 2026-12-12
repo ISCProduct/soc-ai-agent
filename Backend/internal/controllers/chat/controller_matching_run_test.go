@@ -67,7 +67,7 @@ func (s *stubMatchingService) GetAxisBreakdown(uint, uint) (*matching.AxisBreakd
 func (s *stubMatchingService) GetMyAxisScores(uint, string) ([]matching.MyAxisScore, error) {
 	return nil, nil
 }
-func (s *stubMatchingService) SessionPreference(context.Context, string) (jobpref.Preference, bool) {
+func (s *stubMatchingService) SessionPreference(context.Context, uint, string) (jobpref.Preference, bool) {
 	return jobpref.Preference{}, false
 }
 

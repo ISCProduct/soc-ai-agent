@@ -398,7 +398,7 @@ func (c *ChatController) GetRecommendations(ctx echo.Context) error {
 	c.attachFeedback(userID, recs)
 	// 希望で並べたときは「希望に合う理由」と本人の希望を付ける（SOCAIAGENT-850）
 	var preference *matching.PreferenceSummary
-	if pref, ok := c.matchingService.SessionPreference(ctx.Request().Context(), sessionID); ok {
+	if pref, ok := c.matchingService.SessionPreference(ctx.Request().Context(), userID, sessionID); ok && matching.PreferenceIsCurrent(pref, displayed) {
 		matching.AttachPreference(recs, displayed, pref)
 		preference = matching.PreferenceSummaryOf(pref)
 	}
