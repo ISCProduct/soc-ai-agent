@@ -9,6 +9,7 @@ package company
 // detail 平均99/標準偏差4.5 という状態になっていた。
 
 import (
+	"reflect"
 	"testing"
 
 	"Backend/internal/models"
@@ -112,7 +113,7 @@ func TestNormalizeProfileSpread_十分な幅なら触らない(t *testing.T) {
 	if normalizeProfileSpread(p) {
 		t.Error("十分な幅があるのに正規化された")
 	}
-	if *p != want {
+	if !reflect.DeepEqual(*p, want) {
 		t.Errorf("値が変わっている: %+v", p)
 	}
 }
