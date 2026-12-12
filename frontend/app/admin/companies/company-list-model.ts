@@ -32,7 +32,7 @@ export type Company = {
 }
 
 export type FilterStatus = 'all' | 'draft' | 'published'
-export type FilterReadiness = 'all' | 'ready' | 'missing'
+export type FilterReadiness = 'all' | 'ready' | 'missing' | 'no_corporate_number'
 
 export type L1Coverage = {
   published_total: number
