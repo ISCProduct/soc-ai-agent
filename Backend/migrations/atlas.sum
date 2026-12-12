@@ -1,4 +1,4 @@
-h1:YmmXVxprFpoGCawYloYoyaHI9O9XngRLq3dqxsuY6fA=
+h1:l7fyDrJOYKHtltc3sd4D7orZQ3Dmzyp74Bmsf+XtRlw=
 000001_init_schema.up.sql h1:7/a/jDWOYKJebsHYFwcxHFTwpMlrRtMNTUDw9MasZUk=
 000002_create_user_refresh_tokens.up.sql h1:TwVBfn19t4a8Ljhh3cdNHHBlYs8ohnAOKGPbYkyof6Y=
 000003_add_withdrawn_users.up.sql h1:/yGy9guVbBsBonDXe6n7eE167F0OKoSBsgBIqFGMIjs=
@@ -110,3 +110,6 @@ h1:YmmXVxprFpoGCawYloYoyaHI9O9XngRLq3dqxsuY6fA=
 20261203130000_add_company_relation_evidence_excerpt.up.sql h1:Qm/Wr6LUSsyfac5KiZKBexFbcIyPshiai1YH/JrwHHg=
 20261205120000_add_company_relation_import_ownership.up.sql h1:51fdbj1gs1iKAqayR70fL6+RaVR037dsYllCFTN9NA4=
 20261207072902_create_interview_hint_gaps.up.sql h1:nISpoFTATfNXk2HqV6idt+FRnlUFOuytOOVIC3IQN+8=
+20261209120000_add_user_token_not_before.up.sql h1:YWD13JhPduC604ASV0d7FqO0+Dvx35ApvKFmNSGl/BU=
+20261212100000_create_calendar_sync_jobs.up.sql h1:P1Zdc7ASL8bdgQmnG54oNre0PS+OsRhJoER7UBEe0kU=
+20261212100100_add_field_sources_to_companies.up.sql h1:uAb6xRKCxdM0h2C3rIcswKGNmjlV/PoWLdia6EA64Wc=

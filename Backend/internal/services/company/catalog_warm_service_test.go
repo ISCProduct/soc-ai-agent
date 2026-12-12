@@ -59,6 +59,9 @@ func (s *warmRepoStub) FindJobPositionsByCompany(uint) ([]models.CompanyJobPosit
 func (s *warmRepoStub) ListJobPositions(*uint, *uint, int) ([]models.CompanyJobPosition, error) {
 	return nil, nil
 }
+func (s *warmRepoStub) ListJobPositionsPage(context.Context, *uint, *uint, int, int) ([]models.CompanyJobPosition, error) {
+	return nil, nil
+}
 func (s *warmRepoStub) CreateOrUpdateWeightProfile(*models.CompanyWeightProfile) error { return nil }
 func (s *warmRepoStub) CountWeightProfiles() (int64, error)                            { return 0, nil }
 func (s *warmRepoStub) CountPublishedWithoutWeightProfile() (int64, error)             { return 0, nil }
