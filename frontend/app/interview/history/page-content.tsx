@@ -67,6 +67,9 @@ export default function PageContent() {
   const [playbackRetry, setPlaybackRetry] = useState(0)
   const [seek, setSeek] = useState<{ id: number; nonce: number } | null>(null)
   const playbackGen = useRef(0)
+  // 一覧・詳細の取得の世代番号。新しい要求が出たら古い応答は捨てる（応答の到着順は要求順と限らない）
+  const sessionsGen = useRef(0)
+  const detailGen = useRef(0)
 
   const limit = 10
 
@@ -78,18 +81,21 @@ export default function PageContent() {
 
   const loadSessions = useCallback(async () => {
     if (!user) return
+    const gen = ++sessionsGen.current
     setLoading(true)
     setListError(null)
     try {
       const data = await interviewApi.listSessions(user.user_id, page, limit)
+      if (sessionsGen.current !== gen) return
       setSessions(data.sessions)
       setTotal(data.total)
     } catch {
+      if (sessionsGen.current !== gen) return
       setListError('面接履歴の取得に失敗しました')
       setSessions([])
       setTotal(0)
     } finally {
-      setLoading(false)
+      if (sessionsGen.current === gen) setLoading(false)
     }
   }, [user, page])
 
@@ -142,15 +148,20 @@ export default function PageContent() {
 
   const handleSelectSession = async (session: InterviewSession) => {
     if (!user) return
+    const gen = ++detailGen.current
     setDetailLoading(true)
     setSelectedDetail(null)
     setDetailError(null)
     try {
       const detail = await interviewApi.getDetail(session.id, user.user_id)
+      if (detailGen.current !== gen) return
       setSelectedDetail(detail)
     } catch {
+      if (detailGen.current !== gen) return
       setDetailError('面接詳細の取得に失敗しました')
-    } finally { setDetailLoading(false) }
+    } finally {
+      if (detailGen.current === gen) setDetailLoading(false)
+    }
   }
 
   const totalPages = Math.ceil(total / limit)
