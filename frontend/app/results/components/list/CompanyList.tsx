@@ -65,7 +65,8 @@ export function CompanyList({ companies, ctx, preference = null }: { companies: 
       </Box>
       {groups.map((g, gi) => {
         const heading = g.tier === null ? null : TIER_HEADINGS[g.tier]
-        const rows = <Rows companies={g.companies} start={start} ctx={ctx} nameHeading="h3" />
+        // 見出しの無い組（段の無い行）の企業名は h2。h3 にすると見出しのレベルが飛ぶ
+        const rows = <Rows companies={g.companies} start={start} ctx={ctx} nameHeading={heading ? 'h3' : 'h2'} />
         start += g.companies.length
         return (
           <Box key={`${g.tier ?? 'none'}-${gi}`} sx={{ display: 'grid', gap: 1 }}>

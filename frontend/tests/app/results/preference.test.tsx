@@ -84,6 +84,12 @@ describe('結果一覧（案A: 段ごとの見出し、理由と志向の近さ�
     expect(screen.queryByText(/社）/)).toBeNull()
   })
 
+  it('見出しの無い組（段の無い行）の企業名は h2 にし、見出しのレベルを飛ばさない', () => {
+    renderList([company(1, 0), company(2, 3)])
+    expect(screen.getByRole('heading', { level: 2, name: 'サンプル1社' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 3, name: 'サンプル2社' })).toBeInTheDocument()
+  })
+
   it('「希望に合う理由」と「志向の近さ」を別の欄にし、状態を記号と文で示す（色だけにしない）', () => {
     renderList([company(3, 1, [{ item: 'location', status: 'unmet', text: '勤務地: 大阪府（希望は東京都）' }])])
     const reasons = screen.getByRole('list', { name: '希望に合う理由' })
