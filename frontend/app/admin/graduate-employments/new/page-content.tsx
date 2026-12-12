@@ -9,6 +9,7 @@ import {
   TextField,
 } from '@mui/material'
 import { authService } from '@/lib/auth'
+import { adminFetchJson, toAdminErrorMessage, toAdminLoadErrorMessage } from '@/lib/admin/fetch'
 import { AdminFormContainer } from '@/components/admin/AdminFormContainer'
 import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { SchoolFilterSelect } from '@/components/admin/SchoolFilterSelect'
@@ -40,35 +41,62 @@ export default function PageContent() {
   const [hiredAt, setHiredAt] = useState('')
   const [note, setNote] = useState('')
 
+  // 選択肢の読み込み。失敗時は理由を出して登録させない（空の選択肢のまま登録させないため。SOCAIAGENT-927）
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
+  const [reloadKey, setReloadKey] = useState(0)
+  const [saving, setSaving] = useState(false)
+
   useEffect(() => {
+    let cancelled = false
     const headers = authService.getAdminFetchHeaders()
-    fetch('/api/admin/companies/names', { headers }).then((r) => r.json()).then((d) => setCompanies(d || []))
-    fetch('/api/admin/job-positions?limit=100', { headers }).then((r) => r.json()).then((d) => setJobPositions(d?.positions || []))
-  }, [])
+    setLoading(true)
+    setLoadError('')
+    Promise.all([
+      adminFetchJson<Company[] | null>('/api/admin/companies/names', { headers }, '企業名を読み込めませんでした'),
+      adminFetchJson<{ positions?: JobPosition[] } | null>('/api/admin/job-positions?limit=100', { headers }, '職種を読み込めませんでした'),
+    ])
+      .then(([companiesData, positionsData]) => {
+        if (cancelled) return
+        setCompanies(companiesData || [])
+        setJobPositions(positionsData?.positions || [])
+      })
+      .catch((e: unknown) => {
+        if (!cancelled) setLoadError(toAdminLoadErrorMessage(e))
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [reloadKey])
 
   const handleCreate = async () => {
     setError('')
-    const res = await fetch('/api/admin/graduate-employments', {
-      method: 'POST',
-      headers: { ...authService.getAdminFetchHeaders(), 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        company_id: Number(companyId),
-        job_position_id: jobPositionId ? Number(jobPositionId) : undefined,
-        graduate_name: graduateName,
-        graduation_year: graduationYear ? Number(graduationYear) : 0,
-        school_name: schoolName,
-        school_id: schoolId,
-        department,
-        hired_at: hiredAt,
-        note,
-      }),
-    })
-    const data = await res.json()
-    if (!res.ok) {
-      setError(data?.error || '就職情報の登録に失敗しました')
-      return
+    setSaving(true)
+    try {
+      await adminFetchJson('/api/admin/graduate-employments', {
+        method: 'POST',
+        headers: { ...authService.getAdminFetchHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          company_id: Number(companyId),
+          job_position_id: jobPositionId ? Number(jobPositionId) : undefined,
+          graduate_name: graduateName,
+          graduation_year: graduationYear ? Number(graduationYear) : 0,
+          school_name: schoolName,
+          school_id: schoolId,
+          department,
+          hired_at: hiredAt,
+          note,
+        }),
+      }, '就職情報の登録に失敗しました')
+      router.push('/admin/graduate-employments')
+    } catch (e: unknown) {
+      setError(toAdminErrorMessage(e))
+    } finally {
+      setSaving(false)
     }
-    router.push('/admin/graduate-employments')
   }
 
   return (
@@ -78,6 +106,10 @@ export default function PageContent() {
       backHref="/admin/graduate-employments"
       backLabel="一覧に戻る"
     >
+      <ErrorAlert
+        error={loadError}
+        action={<Button color="inherit" size="small" onClick={() => setReloadKey((k) => k + 1)}>再読み込み</Button>}
+      />
       <ErrorAlert error={error} />
       <Stack spacing={2}>
         <TextField select label="企業" value={companyId} onChange={(e) => setCompanyId(e.target.value)} required>
@@ -99,7 +131,7 @@ export default function PageContent() {
         <TextField label="学科/専攻" value={department} onChange={(e) => setDepartment(e.target.value)} />
         <TextField label="就職日 (YYYY-MM-DD)" value={hiredAt} onChange={(e) => setHiredAt(e.target.value)} />
         <TextField label="メモ" value={note} onChange={(e) => setNote(e.target.value)} multiline minRows={2} />
-        <Button variant="contained" onClick={handleCreate} disabled={!companyId}>
+        <Button variant="contained" onClick={handleCreate} disabled={!companyId || loading || !!loadError || saving}>
           登録する
         </Button>
       </Stack>

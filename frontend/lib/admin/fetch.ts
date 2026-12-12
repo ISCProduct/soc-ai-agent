@@ -72,3 +72,15 @@ export function toAdminErrorMessage(error: unknown): string {
   }
   return UNKNOWN_ERROR_MESSAGE
 }
+
+/** 403 で出す文言。サーバーの文言は英語のこともあるため、権限不足はこちらに揃える */
+export const ADMIN_FORBIDDEN_MESSAGE = 'この操作を行う権限がありません。担当の管理者に確認してください。'
+
+/**
+ * 画面の初期読み込みに失敗したときの表示文言。403 は権限不足と分かる文言にし、
+ * それ以外は toAdminErrorMessage と同じ（SOCAIAGENT-927）。
+ */
+export function toAdminLoadErrorMessage(error: unknown): string {
+  if (error instanceof UserFacingApiError && error.status === 403) return ADMIN_FORBIDDEN_MESSAGE
+  return toAdminErrorMessage(error)
+}
