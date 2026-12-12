@@ -28,6 +28,22 @@ def test_different_query_or_model_is_embedded_again(monkeypatch):
     assert embed.call_count == 3
 
 
+def test_changed_embedding_endpoint_invalidates_cached_query(monkeypatch):
+    import main
+
+    cache.clear_query_embedding_cache()
+    embed = MagicMock(return_value=[[0.1]])
+    monkeypatch.setattr(main, "embed_texts", embed)
+    monkeypatch.setenv("RAG_EMBEDDING_PROVIDER", "openai")
+    monkeypatch.delenv("RAG_EMBEDDING_BASE_URL", raising=False)
+    with patch.object(cache, "get_cached_documents", return_value=[]):
+        cache.get_cached_context("key", query="同じ質問")
+        monkeypatch.setenv("RAG_EMBEDDING_PROVIDER", "local")
+        monkeypatch.setenv("RAG_EMBEDDING_BASE_URL", "http://ollama:11434/v1")
+        cache.get_cached_context("key", query="同じ質問")
+    assert embed.call_count == 2
+
+
 def test_failure_is_not_cached(monkeypatch):
     import main
 

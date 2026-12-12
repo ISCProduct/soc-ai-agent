@@ -435,3 +435,9 @@ variable "backlog_reviewer_ids" {
   description = "PR確認待ちの課題でレビューを促す Backlog ユーザー ID（カンマ区切り）"
   default     = "2505302"
 }
+
+variable "redis_node_type" {
+  description = "共有 Redis(ElastiCache)のノードタイプ"
+  type        = string
+  default     = "cache.t4g.micro"
+}

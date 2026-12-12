@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -21,6 +22,7 @@ import (
 	schedulecontrollers "Backend/internal/controllers/schedule"
 	"Backend/internal/controllers/testsupport"
 	"Backend/internal/models"
+	schedulesvc "Backend/internal/services/schedule"
 	"Backend/internal/services/shared"
 
 	"github.com/labstack/echo/v4"
@@ -75,23 +77,44 @@ func TestScheduleController_Create_InvalidScheduledAt(t *testing.T) {
 	testsupport.AssertStatus(t, schedulecontrollers.NewScheduleController(nil).Create, testsupport.NewCtx(req, rec), http.StatusBadRequest)
 }
 
+// SOCAIAGENT-840: 予定の作成のエラーは、入力エラー（型で判定）だけを 400 にし、
+// それ以外（DB 障害など）は本文に内部の文言を出さずに 500 にする。以前はどれも 400 で、本文にエラー文が出ていた
 func TestScheduleController_Create_ServiceError(t *testing.T) {
-	svc := &mocks.ScheduleServiceMock{}
-	scheduledAt, _ := time.Parse(time.RFC3339, "2025-01-01T10:00:00Z")
-	svc.On("Create", uint(1), "Test Co", "書類選考", "面接", scheduledAt, "").
-		Return(nil, errors.New("company_name is required"))
+	cases := []struct {
+		name       string
+		err        error
+		wantStatus int
+		wantBody   string
+	}{
+		{name: "企業名が無いは400", err: schedulesvc.ErrCompanyNameRequired, wantStatus: http.StatusBadRequest, wantBody: "company_name is required"},
+		{name: "日時が無いは400", err: schedulesvc.ErrScheduledAtRequired, wantStatus: http.StatusBadRequest, wantBody: "scheduled_at is required"},
+		{name: "包んだ入力エラーも400", err: fmt.Errorf("create: %w", schedulesvc.ErrCompanyNameRequired), wantStatus: http.StatusBadRequest, wantBody: "company_name is required"},
+		{name: "DB障害は500", err: errors.New("dial tcp 10.0.0.1:3306: connection refused"), wantStatus: http.StatusInternalServerError},
+		{name: "文言が同じでも型でなければ500", err: errors.New("company_name is required"), wantStatus: http.StatusInternalServerError},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &mocks.ScheduleServiceMock{}
+			scheduledAt, _ := time.Parse(time.RFC3339, "2025-01-01T10:00:00Z")
+			svc.On("Create", uint(1), "Test Co", "書類選考", "面接", scheduledAt, "").Return(nil, tc.err)
 
-	body, _ := json.Marshal(map[string]string{
-		"company_name": "Test Co",
-		"stage":        "書類選考",
-		"title":        "面接",
-		"scheduled_at": "2025-01-01T10:00:00Z",
-	})
-	req := testsupport.WithUserID(httptest.NewRequest(http.MethodPost, "/api/schedule", bytes.NewReader(body)), 1)
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	testsupport.AssertStatus(t, newScheduleController(svc).Create, testsupport.NewCtx(req, rec), http.StatusBadRequest)
-	svc.AssertExpectations(t)
+			body, _ := json.Marshal(map[string]string{
+				"company_name": "Test Co",
+				"stage":        "書類選考",
+				"title":        "面接",
+				"scheduled_at": "2025-01-01T10:00:00Z",
+			})
+			req := testsupport.WithUserID(httptest.NewRequest(http.MethodPost, "/api/schedule", bytes.NewReader(body)), 1)
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			testsupport.AssertStatus(t, newScheduleController(svc).Create, testsupport.NewCtx(req, rec), tc.wantStatus)
+			assert.NotContains(t, rec.Body.String(), "dial tcp")
+			if tc.wantBody != "" {
+				assert.Contains(t, rec.Body.String(), tc.wantBody)
+			}
+			svc.AssertExpectations(t)
+		})
+	}
 }
 
 func TestScheduleController_Create_Success(t *testing.T) {

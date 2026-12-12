@@ -20,11 +20,19 @@ done
 echo "==> Smoke checks"
 CHROMA_HB="$(curl -sf "http://127.0.0.1:8000/api/v2/heartbeat" || true)"
 HEALTH="$(curl -sf "http://127.0.0.1:9000/health" || true)"
-STATUS="$(curl -sf "http://127.0.0.1:9000/vector/status" || true)"
+# 内部認証つきで読む。トークンを読めないとき(3)はスキップ、それ以外の失敗は止める。
+STATUS_RC=0
+STATUS="$("${ROOT}/scripts/rag-internal-curl.sh" /vector/status)" || STATUS_RC=$?
 
 echo "Chroma heartbeat: ${CHROMA_HB:-FAILED}"
 echo "RAG /health:      ${HEALTH:-FAILED}"
-echo "RAG /vector/status: ${STATUS:-FAILED}"
+if [[ ${STATUS_RC} -eq 3 ]]; then
+  echo "RAG /vector/status: SKIPPED（RAG_INTERNAL_TOKEN を読めませんでした）"
+elif [[ ${STATUS_RC} -ne 0 ]]; then
+  echo "RAG /vector/status: FAILED"
+else
+  echo "RAG /vector/status: ${STATUS}"
+fi
 
 if ! echo "${HEALTH}" | grep -q '"vector_store"'; then
   echo ""
@@ -41,9 +49,9 @@ if ! echo "${HEALTH}" | grep -q '"ok":true'; then
   exit 1
 fi
 
-if [[ -z "${STATUS}" ]]; then
+if [[ ${STATUS_RC} -ne 0 && ${STATUS_RC} -ne 3 ]]; then
   echo ""
-  echo "ERROR: /vector/status が応答しません。"
+  echo "ERROR: /vector/status の確認に失敗しました（上のメッセージを確認してください）。"
   exit 1
 fi
 

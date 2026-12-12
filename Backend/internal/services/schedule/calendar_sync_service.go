@@ -10,8 +10,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"time"
 
 	"golang.org/x/oauth2"
@@ -22,6 +24,27 @@ type CalendarSyncService struct {
 	tokenRepo    repository.UserGoogleTokenRepository
 	scheduleRepo repository.ScheduleRepository
 	oauthConfig  *oauth2.Config
+	jobs         calendarJobStore
+	eventIDs     googleEventIDWriter
+	// apiBase は Google Calendar API の接続先。テストで差し替える。
+	apiBase string
+}
+
+// calendarJobStore は同期の送信待ち（*repositories.CalendarSyncJobRepository が満たす）。
+type calendarJobStore interface {
+	ClaimDue(ctx context.Context, now time.Time, limit int, lease time.Duration) ([]models.CalendarSyncJob, error)
+	ClaimBySchedule(ctx context.Context, scheduleID uint, now time.Time, lease time.Duration) (*models.CalendarSyncJob, error)
+	Done(ctx context.Context, job models.CalendarSyncJob) error
+	Retry(ctx context.Context, job models.CalendarSyncJob, next time.Time, lastError string) error
+	Fail(ctx context.Context, job models.CalendarSyncJob, at time.Time, lastError string) error
+	RetryFailedForUser(ctx context.Context, userID uint, now time.Time) error
+	PurgeFailed(ctx context.Context, before time.Time) error
+}
+
+// googleEventIDWriter は Google に作った予定の ID だけを予定に書く（*repositories.ScheduleRepository が満たす）。
+// 予定全体を Save すると、同期の間に学生が編集した内容を古い値で上書きしてしまう。
+type googleEventIDWriter interface {
+	SetGoogleEventID(ctx context.Context, id uint, googleEventID string) error
 }
 
 func NewCalendarSyncService(tokenRepo repository.UserGoogleTokenRepository, scheduleRepo repository.ScheduleRepository, oauthCfg *config.OAuthConfig) *CalendarSyncService {
@@ -29,7 +52,14 @@ func NewCalendarSyncService(tokenRepo repository.UserGoogleTokenRepository, sche
 		tokenRepo:    tokenRepo,
 		scheduleRepo: scheduleRepo,
 		oauthConfig:  oauthCfg.GoogleCalendar,
+		apiBase:      "https://www.googleapis.com/calendar/v3",
 	}
+}
+
+// SetOutbox は同期の送信待ちと、予定 ID の書き込み先を注入する（SOCAIAGENT-830）。
+func (s *CalendarSyncService) SetOutbox(jobs calendarJobStore, eventIDs googleEventIDWriter) {
+	s.jobs = jobs
+	s.eventIDs = eventIDs
 }
 
 // GetAuthURL はカレンダー連携用OAuth認証URLを返す。
@@ -70,7 +100,18 @@ func (s *CalendarSyncService) ExchangeAndSave(ctx context.Context, userID uint, 
 		Expiry:                expiry,
 		CalendarID:            "primary",
 	}
-	return s.tokenRepo.Upsert(rec)
+	if err := s.tokenRepo.Upsert(rec); err != nil {
+		return err
+	}
+	// 連携が切れてあきらめていた同期を、連携し直したので拾い直す。
+	// 失敗したら連携の失敗として返す（画面で連携し直すと、新しい認可コードでここをもう一度通る）。
+	// ログだけにすると、あきらめた行は二度と拾われない。
+	if s.jobs != nil {
+		if err := s.jobs.RetryFailedForUser(ctx, userID, time.Now()); err != nil {
+			return fmt.Errorf("failed to retry calendar sync jobs: %w", err)
+		}
+	}
+	return nil
 }
 
 // IsConnected はユーザーがGoogleカレンダーを連携済みかどうかを返す。
@@ -89,9 +130,10 @@ func (s *CalendarSyncService) getOAuthClient(ctx context.Context, userID uint) (
 	rec, err := s.tokenRepo.FindByUserID(userID)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
-			return nil, "", errors.New("google calendar not connected")
+			return nil, "", errCalendarNotConnected
 		}
-		return nil, "", fmt.Errorf("failed to get token: %w", err)
+		// DB の一時的な障害。あきらめずにやり直す（ShouldSync が残した送信待ちを、ここで捨てない）。
+		return nil, "", &retryableCalendarError{msg: fmt.Sprintf("failed to get token: %v", err)}
 	}
 
 	encKey := config.TokenEncryptionKey()
@@ -180,114 +222,105 @@ func calendarStatusError(status int) error {
 	return errors.New(msg)
 }
 
-// CreateEvent はGoogleカレンダーにイベントを作成し、スケジュールのGoogleCalendarEventIDを更新する。
-func (s *CalendarSyncService) CreateEvent(ctx context.Context, userID uint, ev *models.ScheduleEvent) error {
-	client, calID, err := s.getOAuthClient(ctx, userID)
+// errEventGone は、更新しようとした予定が Google 側に無い（学生がカレンダーで消した等）こと。
+var errEventGone = errors.New("google calendar event not found")
+
+// errCalendarNotConnected は利用者が連携していない（解除した）こと。同期は捨てる。
+var errCalendarNotConnected = errors.New("google calendar not connected")
+
+// insertEvent は id を指定して予定を作る。同じ id で2回目を送ると Google は 409 を返すので、
+// 409 は「作成済み」として内容を更新する。やり直しても予定が二重にできない。
+func (s *CalendarSyncService) insertEvent(ctx context.Context, userID uint, id string, ev *models.ScheduleEvent) error {
+	body := struct {
+		ID string `json:"id"`
+		calendarEventBody
+	}{ID: id, calendarEventBody: buildEventBody(ev)}
+	status, err := s.send(ctx, userID, http.MethodPost, "/events", body)
 	if err != nil {
-		return fmt.Errorf("user=%d %w", userID, err)
+		return err
 	}
-
-	body := buildEventBody(ev)
-	payload, err := json.Marshal(body)
-	if err != nil {
-		return fmt.Errorf("marshal error: %w", err)
+	if status == http.StatusConflict {
+		return s.putEvent(ctx, userID, id, ev)
 	}
-
-	url := fmt.Sprintf("https://www.googleapis.com/calendar/v3/calendars/%s/events", calID)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payload))
-	if err != nil {
-		return fmt.Errorf("build request error: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return &retryableCalendarError{msg: fmt.Sprintf("http error: %v", err)}
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return calendarStatusError(resp.StatusCode)
-	}
-
-	var result calendarEventResponse
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil || result.ID == "" {
-		return fmt.Errorf("decode response error: %w", err)
-	}
-
-	ev.GoogleCalendarEventID = result.ID
-	if err := s.scheduleRepo.UpdateGoogleCalendarEventID(ctx, ev.ID, result.ID); err != nil {
-		// 作成自体は成功している。やり直すとカレンダー側が二重になるので、再試行しない。
-		return fmt.Errorf("failed to save event id for schedule %d: %w", ev.ID, err)
+	if status < 200 || status >= 300 {
+		return calendarStatusError(status)
 	}
 	return nil
 }
 
-// UpdateEvent はGoogleカレンダーのイベントを更新する。
-func (s *CalendarSyncService) UpdateEvent(ctx context.Context, userID uint, ev *models.ScheduleEvent) error {
-	if ev.GoogleCalendarEventID == "" {
-		// カレンダーイベントIDがない場合は新規作成
-		return s.CreateEvent(ctx, userID, ev)
-	}
-
-	client, calID, err := s.getOAuthClient(ctx, userID)
+// putEvent は予定を更新する。Google 側に無ければ errEventGone。
+func (s *CalendarSyncService) putEvent(ctx context.Context, userID uint, id string, ev *models.ScheduleEvent) error {
+	status, err := s.send(ctx, userID, http.MethodPut, "/events/"+url.PathEscape(id), buildEventBody(ev))
 	if err != nil {
-		return fmt.Errorf("user=%d %w", userID, err)
+		return err
 	}
-
-	body := buildEventBody(ev)
-	payload, err := json.Marshal(body)
-	if err != nil {
-		return fmt.Errorf("marshal error: %w", err)
+	if status == http.StatusNotFound || status == http.StatusGone {
+		return errEventGone
 	}
-
-	url := fmt.Sprintf("https://www.googleapis.com/calendar/v3/calendars/%s/events/%s", calID, ev.GoogleCalendarEventID)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, url, bytes.NewReader(payload))
-	if err != nil {
-		return fmt.Errorf("build request error: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return &retryableCalendarError{msg: fmt.Sprintf("http error: %v", err)}
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return calendarStatusError(resp.StatusCode)
+	if status < 200 || status >= 300 {
+		return calendarStatusError(status)
 	}
 	return nil
 }
 
-// DeleteEvent はGoogleカレンダーのイベントを削除する。
+// send は利用者のカレンダーへリクエストを送り、状態コードを返す。通信の失敗はやり直せる失敗にする。
+func (s *CalendarSyncService) send(ctx context.Context, userID uint, method, path string, body any) (int, error) {
+	client, calID, err := s.getOAuthClient(ctx, userID)
+	if err != nil {
+		return 0, err
+	}
+	var payload io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return 0, fmt.Errorf("marshal error: %w", err)
+		}
+		payload = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, s.apiBase+"/calendars/"+url.PathEscape(calID)+path, payload)
+	if err != nil {
+		return 0, fmt.Errorf("build request error: %w", err)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, classifyHTTPError(err)
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	return resp.StatusCode, nil
+}
+
+// classifyHTTPError は送信の失敗を、やり直せるかで分ける。
+// トークン更新の失敗（RetrieveError）は、429/5xx ならやり直し、それ以外（invalid_grant 等の失効）はやり直さない。
+// 通信の失敗・期限切れはやり直す。
+func classifyHTTPError(err error) error {
+	var rerr *oauth2.RetrieveError
+	if errors.As(err, &rerr) {
+		if rerr.Response != nil && (rerr.Response.StatusCode == http.StatusTooManyRequests || rerr.Response.StatusCode >= 500) {
+			return &retryableCalendarError{msg: fmt.Sprintf("token refresh failed: status %d", rerr.Response.StatusCode)}
+		}
+		return fmt.Errorf("token refresh failed: %s", rerr.ErrorCode)
+	}
+	return &retryableCalendarError{msg: fmt.Sprintf("http error: %v", err)}
+}
+
+// DeleteEvent はGoogleカレンダーのイベントを削除する。無ければ成功とする。
 func (s *CalendarSyncService) DeleteEvent(ctx context.Context, userID uint, googleEventID string) error {
 	if googleEventID == "" {
 		return nil
 	}
-
-	client, calID, err := s.getOAuthClient(ctx, userID)
+	status, err := s.send(ctx, userID, http.MethodDelete, "/events/"+url.PathEscape(googleEventID), nil)
 	if err != nil {
-		return fmt.Errorf("user=%d %w", userID, err)
+		return err
 	}
-
-	url := fmt.Sprintf("https://www.googleapis.com/calendar/v3/calendars/%s/events/%s", calID, googleEventID)
-	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, url, nil)
-	if err != nil {
-		return fmt.Errorf("build request error: %w", err)
-	}
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return &retryableCalendarError{msg: fmt.Sprintf("http error: %v", err)}
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone {
+	if status == http.StatusNotFound || status == http.StatusGone {
 		return nil
 	}
-	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
-		return calendarStatusError(resp.StatusCode)
+	if status != http.StatusNoContent && status != http.StatusOK {
+		return calendarStatusError(status)
 	}
 	return nil
 }
