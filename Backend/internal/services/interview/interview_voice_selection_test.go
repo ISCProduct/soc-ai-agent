@@ -59,7 +59,7 @@ func TestTTSVoiceForInterviewer(t *testing.T) {
 		{name: "女性モデルは英語でも同じ声", gender: "female", lang: "en", want: "sage"},
 		{name: "男性モデルは割り当てた声", gender: "male", lang: "ja", want: "onyx"},
 		{name: "男性モデルは英語でも同じ声", gender: "male", lang: "en", want: "onyx"},
-		{name: "モデルが決まらない性別は現行の声", gender: "", lang: "ja", want: "shimmer"},
+		{name: "性別の無い旧セッションは女性モデルの声", gender: "", lang: "ja", want: "sage"},
 		{name: "未登録の値は現行の声", gender: "other", lang: "en", want: "shimmer"},
 	}
 	for _, tt := range tests {

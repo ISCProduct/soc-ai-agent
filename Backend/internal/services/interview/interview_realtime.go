@@ -263,7 +263,12 @@ var interviewerTTSVoices = map[string]string{
 // ttsVoiceForInterviewer は面接官モデルの声を返す。割り当てが無ければ性別・言語の声に戻る。
 // モデルは性別から決まる（frontend の live2d-loader.ts modelUrlForGender と同じ命名）。
 // Live2D が無効で 2D イラストを出す環境でも、同じ性別なら同じ声になる。
+// NEXT_PUBLIC_LIVE2D_MODEL_URL で単一モデルに固定した環境は除く（声は性別で決まる）。
+// Realtime 経路（realtimeVoiceForLangAndGender）は本番で使っていないため対象外。
 func ttsVoiceForInterviewer(gender, lang string) string {
+	if gender == "" {
+		gender = "female" // toSessionResponse と同じく、性別の無い旧セッションは女性モデルで表示される
+	}
 	if v, ok := interviewerTTSVoices[gender+"-interviewer"]; ok {
 		return v
 	}

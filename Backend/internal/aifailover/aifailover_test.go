@@ -439,10 +439,36 @@ func TestLocalTTS_声ごとの話者を使う(t *testing.T) {
 }
 
 func TestConfigFromEnv_声ごとの話者(t *testing.T) {
-	t.Setenv("AI_FAILOVER_LOCAL_TTS_SPEAKERS", " sage=14, onyx = 13 ,broken,=5,ash=")
+	t.Setenv("AI_FAILOVER_LOCAL_TTS_SPEAKERS", " Sage=14, onyx = 13 ,broken,=5,ash=,coral=abc,,")
 	got := ConfigFromEnv().TTSSpeakers
 	want := map[string]string{"sage": "14", "onyx": "13"}
 	if !maps.Equal(got, want) {
 		t.Fatalf("TTSSpeakers = %v, want %v", got, want)
+	}
+}
+
+// 障害で予備に落ちたとき、Config の声ごとの話者が Speech.Speak 経由で VOICEVOX まで届くこと。
+func TestSpeech_縮退時に声ごとの話者を使う(t *testing.T) {
+	var speakers []string
+	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		speakers = append(speakers, r.URL.Query().Get("speaker"))
+		if r.URL.Path == "/audio_query" {
+			_, _ = w.Write([]byte(`{"accent_phrases":[]}`))
+			return
+		}
+		_, _ = w.Write(testWAV)
+	}))
+	t.Cleanup(local.Close)
+	primary := &fakePrimary{err: &openai.StatusError{Format: "error %d: %s", StatusCode: 503}}
+	s := New(primary, Config{
+		TTSURL: local.URL, TTSSpeaker: "3", TTSSpeakers: map[string]string{"onyx": "13"},
+		BreakerThreshold: 2, BreakerCooldown: time.Minute,
+		PrimaryTimeout: 5 * time.Second, LocalTimeout: 5 * time.Second,
+	})
+	if _, out, err := s.Speak(context.Background(), "次の質問です", "onyx"); err != nil || !out.Local {
+		t.Fatalf("TTS: fallback=%v err=%v", out.Local, err)
+	}
+	if strings.Join(speakers, ",") != "13,13" {
+		t.Fatalf("話者 = %v, want 13,13", speakers)
 	}
 }

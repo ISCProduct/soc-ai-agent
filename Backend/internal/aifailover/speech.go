@@ -215,15 +215,20 @@ func envOr(name, def string) string {
 	return def
 }
 
-// parseSpeakers は "voice=id,voice=id" を読む。形の崩れた組は捨てる。
+// parseSpeakers は "voice=id,voice=id" を読む。声は小文字に揃える。形の崩れた組・数値でない話者 ID は捨てて警告する。
 func parseSpeakers(v string) map[string]string {
 	out := map[string]string{}
 	for pair := range strings.SplitSeq(v, ",") {
-		voice, id, ok := strings.Cut(pair, "=")
-		voice, id = strings.TrimSpace(voice), strings.TrimSpace(id)
-		if ok && voice != "" && id != "" {
-			out[voice] = id
+		if strings.TrimSpace(pair) == "" {
+			continue
 		}
+		voice, id, ok := strings.Cut(pair, "=")
+		voice, id = strings.ToLower(strings.TrimSpace(voice)), strings.TrimSpace(id)
+		if _, err := strconv.Atoi(id); !ok || voice == "" || err != nil {
+			log.Printf("[aifailover] AI_FAILOVER_LOCAL_TTS_SPEAKERS の不正な組を無視します（声=%q）", voice)
+			continue
+		}
+		out[voice] = id
 	}
 	return out
 }
