@@ -67,6 +67,23 @@ describe('/api/bff/[...path]', () => {
     await expect(response.text()).resolves.toBe('--b\r\naudio')
   })
 
+  // SOCAIAGENT-917: プロフィールの「以前と比べた伸び」。画面が Backend を直接呼ぶと X-User-Token が載らず 401 になっていた
+  it('user/growth-history は middleware が付けた X-User-Token を付けて Backend に中継する', async () => {
+    const request = new NextRequest('http://localhost:3000/api/bff/user/growth-history', { headers: { 'X-User-Token': 'cookie-jwt' } })
+    const response = await GET(request, ctx('user/growth-history'))
+    expect(response.status).toBe(200)
+    const { url, headers } = backendCall()
+    expect(url).toMatch(/\/api\/user\/growth-history$/)
+    expect(headers['X-User-Token']).toBe('cookie-jwt')
+  })
+
+  it('user/growth-history で Backend が 401 を返したら、そのまま 401 を返す', async () => {
+    fetchMock.mockResolvedValue(Response.json({ message: 'Unauthorized' }, { status: 401 }))
+    const response = await GET(new NextRequest('http://localhost:3000/api/bff/user/growth-history'), ctx('user/growth-history'))
+    expect(response.status).toBe(401)
+    expect(backendCall().headers['X-User-Token']).toBeUndefined()
+  })
+
   it('auth/user の応答からトークンを取り除く', async () => {
     fetchMock.mockResolvedValue(Response.json({ user_id: 7, email: 'a@example.com', token: 'admin-jwt', user_token: 'jwt' }))
     const response = await GET(new NextRequest('http://localhost:3000/api/bff/auth/user', { headers: { 'X-User-Token': 'cookie-jwt' } }), ctx('auth/user'))

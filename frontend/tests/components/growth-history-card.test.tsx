@@ -12,13 +12,13 @@ jest.mock('@/lib/auth', () => ({
 
 const originalFetch = global.fetch
 
-function mockFetch(body: unknown, ok = true) {
+function mockFetch(body: unknown, ok = true, status = ok ? 200 : 500) {
   global.fetch = jest.fn().mockImplementation(async (input: RequestInfo | URL) => {
-    expect(String(input)).toContain('/api/user/growth-history')
-    expect(String(input)).not.toContain('user_id=')
+    // Backend を直接呼ぶと httpOnly Cookie のトークンが載らず 401 になる（SOCAIAGENT-917）。同一オリジンの中継を通す
+    expect(String(input)).toBe('/api/bff/user/growth-history')
     return {
       ok,
-      status: ok ? 200 : 500,
+      status,
       json: async () => body,
     } as Response
   })
@@ -73,5 +73,17 @@ describe('GrowthHistoryCard', () => {
     await waitFor(() => {
       expect(screen.queryByText('成長の記録を読み込めませんでした')).not.toBeInTheDocument()
     })
+  })
+
+  it('401 のときは、ログインし直すよう理由を出す', async () => {
+    mockFetch({}, false, 401)
+    render(<GrowthHistoryCard />)
+    expect(await screen.findByText(/ログインの有効期限が切れました。再度ログインしてください。/)).toBeInTheDocument()
+  })
+
+  it('500 のときは、時間をおいて再試行するよう理由を出す', async () => {
+    mockFetch({}, false, 500)
+    render(<GrowthHistoryCard />)
+    expect(await screen.findByText(/しばらくしてから再試行してください。/)).toBeInTheDocument()
   })
 })
