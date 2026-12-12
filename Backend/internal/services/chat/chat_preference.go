@@ -93,7 +93,9 @@ func (s *ChatService) handlePreferenceStep(ctx context.Context, req ChatRequest,
 		pref = s.startPreference(ctx, req, history, job.jobFromFreeText)
 	case pref != nil && pref.Asking == askJob:
 		if !job.jobJustResolved {
-			return nil, false, nil
+			// 職種が決まらないまま診断の質問へ進む。聞き直しを終えないと、画面の職種を無視し続ける
+			pref.Asking = ""
+			break
 		}
 		pref.Asking = nextPreferenceQuestion(pref)
 	case pref != nil && pref.Asking != "":

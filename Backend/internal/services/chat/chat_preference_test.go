@@ -256,8 +256,6 @@ func TestPreferenceStep_Flows(t *testing.T) {
 			first:   resolvedFromFree, firstAsk: "職種: Webエンジニア",
 			turns: []prefTurn{
 				{"2", nil, true, "どの職種"},
-				// 職種の答えを待つあいだに職種が決まらなければ、何もしない
-				{"うーん", &jobCategoryResolutionResult{}, false, ""},
 				{"エンジニア", &jobCategoryResolutionResult{jobCategoryID: 1, jobJustResolved: true}, false, leadIndustry},
 				{"2", nil, true, leadLocation},
 				{"6", nil, true, ""},
@@ -374,6 +372,25 @@ func TestPreferenceStep_ReasksWhenAnswerNotStored(t *testing.T) {
 				t.Fatalf("状態を進めない: %+v", got)
 			}
 		})
+	}
+}
+
+// 職種の聞き直しに職種が決まらないまま診断の質問へ進んだら、聞き直しを終える（古い職種の無視を続けない）。
+func TestPreferenceStep_LeavesAskJobWhenJobNotResolved(t *testing.T) {
+	for _, job := range []*jobCategoryResolutionResult{{}, {jobCategoryID: 1}} {
+		store := &memPrefStore{rows: map[string]*models.ChatSessionPreference{"s1": {SessionID: "s1", UserID: 1, Asking: askJob}}}
+		s, _, msgs := newPrefService(store, "")
+		req := ChatRequest{UserID: 1, SessionID: "s1", Message: "うーん", JobCategoryID: 3}
+		resp, consumed, err := s.handlePreferenceStep(context.Background(), req, []models.ChatMessage{user("うーん")}, job)
+		if err != nil || resp != nil || consumed || len(msgs.created) != 0 {
+			t.Fatalf("診断へ進む: %+v consumed=%v err=%v", resp, consumed, err)
+		}
+		if got := store.rows["s1"].Asking; got != "" {
+			t.Fatalf("聞き直しを終えるはず: asking=%q", got)
+		}
+		if s.awaitingJobAnswer(context.Background(), req) {
+			t.Fatal("次のターンは画面の職種を使う")
+		}
 	}
 }
 
