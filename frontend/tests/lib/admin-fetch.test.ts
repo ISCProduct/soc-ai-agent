@@ -120,9 +120,33 @@ describe('toAdminErrorMessage (#1066)', () => {
 describe('toAdminErrorMessage のオプション (SOCAIAGENT-927 / SOCAIAGENT-928)', () => {
   const opts = { fallback: '企業情報の取得に失敗しました', byStatus: { 403: 'この企業情報を見る権限がありません。' } }
 
-  it('byStatus に該当するステータスはサーバー文言より優先する', () => {
+  it('byStatus に該当するステータスでサーバー文言が英語なら byStatus を出す', () => {
     expect(toAdminErrorMessage(new UserFacingApiError('forbidden', 403), opts))
       .toBe('この企業情報を見る権限がありません。')
+  })
+
+  it('byStatus に該当するステータスでもサーバー文言が日本語ならそのまま出す（トークン期限切れの 403 等）', () => {
+    const message = '管理者トークンの有効期限が切れました。再ログインしてください。'
+    expect(toAdminErrorMessage(new UserFacingApiError(message, 403), opts)).toBe(message)
+  })
+
+  it('adminFetchJson が投げた英語・空の 403 は byStatus、日本語の 403 はサーバー文言になる', async () => {
+    try {
+      mockResponse(403, JSON.stringify({ error: 'forbidden' }))
+      const en = await adminFetchJson('/api/admin/companies/1', undefined, '取得に失敗しました').catch((e: unknown) => e)
+      expect(toAdminErrorMessage(en, opts)).toBe('この企業情報を見る権限がありません。')
+
+      // 本文が空なら fallbackMessage（日本語）で埋まるが、サーバーの理由ではないので byStatus を出す
+      mockResponse(403, '')
+      const empty = await adminFetchJson('/api/admin/companies/1', undefined, '取得に失敗しました').catch((e: unknown) => e)
+      expect(toAdminErrorMessage(empty, opts)).toBe('この企業情報を見る権限がありません。')
+
+      mockResponse(403, JSON.stringify({ error: '管理者トークンの有効期限が切れました。再ログインしてください。' }))
+      const ja = await adminFetchJson('/api/admin/companies/1', undefined, '取得に失敗しました').catch((e: unknown) => e)
+      expect(toAdminErrorMessage(ja, opts)).toBe('管理者トークンの有効期限が切れました。再ログインしてください。')
+    } finally {
+      global.fetch = originalFetch
+    }
   })
 
   it('byStatus に無いステータスはサーバー文言をそのまま使う', () => {

@@ -11,7 +11,12 @@ import {
 } from '@mui/material'
 import { authService } from '@/lib/auth'
 import { adminFetchJson, toAdminErrorMessage } from '@/lib/admin/fetch'
-import { GRADUATE_EMPLOYMENT_ERROR_OPTIONS, GRADUATE_EMPLOYMENT_SAVE_TIMEOUT_MS } from '../error-options'
+import { getAdminSchoolAccess } from '@/lib/admin/school-access'
+import {
+  GRADUATE_EMPLOYMENT_ERROR_OPTIONS,
+  GRADUATE_EMPLOYMENT_SAVE_TIMEOUT_MS,
+  NO_ASSIGNED_SCHOOL_MESSAGE,
+} from '../error-options'
 import { AdminFormContainer } from '@/components/admin/AdminFormContainer'
 import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { SchoolFilterSelect } from '@/components/admin/SchoolFilterSelect'
@@ -48,21 +53,28 @@ export default function PageContent() {
   const [loadError, setLoadError] = useState('')
   const [reloadKey, setReloadKey] = useState(0)
   const [saving, setSaving] = useState(false)
+  // 担当校の制限がある職員で担当校が0件だと school_id を決められず必ず 400 になるため、開いた時点で止める
+  const [noAssignedSchool, setNoAssignedSchool] = useState(false)
 
   useEffect(() => {
     let cancelled = false
     const headers = authService.getAdminFetchHeaders()
     setLoading(true)
     setLoadError('')
+    setNoAssignedSchool(false)
     // 片方が失敗しても取れた選択肢は反映し、失敗した理由を出して登録だけ止める
     Promise.allSettled([
       adminFetchJson<Company[] | null>('/api/admin/companies/names', { headers }, '企業名を読み込めませんでした'),
       adminFetchJson<{ positions?: JobPosition[] } | null>('/api/admin/job-positions?limit=100', { headers }, '職種を読み込めませんでした'),
-    ]).then(([companiesResult, positionsResult]) => {
+      getAdminSchoolAccess(),
+    ]).then(([companiesResult, positionsResult, accessResult]) => {
       if (cancelled) return
       if (companiesResult.status === 'fulfilled') setCompanies(companiesResult.value || [])
       if (positionsResult.status === 'fulfilled') setJobPositions(positionsResult.value?.positions || [])
-      const failed = [companiesResult, positionsResult].find((r) => r.status === 'rejected')
+      if (accessResult.status === 'fulfilled') {
+        setNoAssignedSchool(accessResult.value.restricted && accessResult.value.schools.length === 0)
+      }
+      const failed = [companiesResult, positionsResult, accessResult].find((r) => r.status === 'rejected')
       if (failed?.status === 'rejected') setLoadError(toAdminErrorMessage(failed.reason, GRADUATE_EMPLOYMENT_ERROR_OPTIONS))
       setLoading(false)
     })
@@ -110,36 +122,39 @@ export default function PageContent() {
         action={<Button color="inherit" size="small" onClick={() => setReloadKey((k) => k + 1)}>再読み込み</Button>}
       />
       <ErrorAlert error={error} />
+      {noAssignedSchool && <ErrorAlert error={NO_ASSIGNED_SCHOOL_MESSAGE} />}
       {loading && (
         <Stack spacing={1} sx={{ mb: 2 }} role="status">
           <LinearProgress aria-label="選択肢を読み込み中" />
           <span>選択肢を読み込み中…</span>
         </Stack>
       )}
-      <Stack spacing={2}>
-        <TextField select label="企業" value={companyId} onChange={(e) => setCompanyId(e.target.value)} required>
-          {companies.map((c) => (
-            <MenuItem key={c.id} value={c.id}>{c.name}</MenuItem>
-          ))}
-        </TextField>
-        <TextField select label="応募職種" value={jobPositionId} onChange={(e) => setJobPositionId(e.target.value)}>
-          <MenuItem value="">未設定</MenuItem>
-          {jobPositions.map((p) => (
-            <MenuItem key={p.id} value={p.id}>{p.title} ({p.company?.name || '企業未設定'})</MenuItem>
-          ))}
-        </TextField>
-        <TextField label="卒業生氏名" value={graduateName} onChange={(e) => setGraduateName(e.target.value)} />
-        <TextField label="卒業年度" value={graduationYear} onChange={(e) => setGraduationYear(e.target.value)} type="number" />
-        <TextField label="学校名" value={schoolName} onChange={(e) => setSchoolName(e.target.value)} />
-        {/* 担当校が複数ある管理者のみ表示される（1校なら Backend が自動で紐付ける） */}
-        <SchoolFilterSelect value={schoolId} onChange={setSchoolId} />
-        <TextField label="学科/専攻" value={department} onChange={(e) => setDepartment(e.target.value)} />
-        <TextField label="就職日 (YYYY-MM-DD)" value={hiredAt} onChange={(e) => setHiredAt(e.target.value)} />
-        <TextField label="メモ" value={note} onChange={(e) => setNote(e.target.value)} multiline minRows={2} />
-        <Button variant="contained" onClick={handleCreate} disabled={!companyId || loading || !!loadError || saving}>
-          登録する
-        </Button>
-      </Stack>
+      {!noAssignedSchool && (
+        <Stack spacing={2}>
+          <TextField select label="企業" value={companyId} onChange={(e) => setCompanyId(e.target.value)} required>
+            {companies.map((c) => (
+              <MenuItem key={c.id} value={c.id}>{c.name}</MenuItem>
+            ))}
+          </TextField>
+          <TextField select label="応募職種" value={jobPositionId} onChange={(e) => setJobPositionId(e.target.value)}>
+            <MenuItem value="">未設定</MenuItem>
+            {jobPositions.map((p) => (
+              <MenuItem key={p.id} value={p.id}>{p.title} ({p.company?.name || '企業未設定'})</MenuItem>
+            ))}
+          </TextField>
+          <TextField label="卒業生氏名" value={graduateName} onChange={(e) => setGraduateName(e.target.value)} />
+          <TextField label="卒業年度" value={graduationYear} onChange={(e) => setGraduationYear(e.target.value)} type="number" />
+          <TextField label="学校名" value={schoolName} onChange={(e) => setSchoolName(e.target.value)} />
+          {/* 担当校が複数ある管理者のみ表示される（1校なら Backend が自動で紐付ける） */}
+          <SchoolFilterSelect value={schoolId} onChange={setSchoolId} />
+          <TextField label="学科/専攻" value={department} onChange={(e) => setDepartment(e.target.value)} />
+          <TextField label="就職日 (YYYY-MM-DD)" value={hiredAt} onChange={(e) => setHiredAt(e.target.value)} />
+          <TextField label="メモ" value={note} onChange={(e) => setNote(e.target.value)} multiline minRows={2} />
+          <Button variant="contained" onClick={handleCreate} disabled={!companyId || loading || !!loadError || saving}>
+            登録する
+          </Button>
+        </Stack>
+      )}
     </AdminFormContainer>
   )
 }

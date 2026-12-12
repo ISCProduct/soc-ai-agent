@@ -23,9 +23,14 @@ jest.mock('@/lib/auth', () => ({
   },
 }))
 
+const mockGetAdminSchoolAccess = jest.fn()
+
 jest.mock('@/lib/admin/school-access', () => ({
-  getAdminSchoolAccess: async () => ({ restricted: false, schools: [] }),
+  getAdminSchoolAccess: () => mockGetAdminSchoolAccess(),
 }))
+
+/** システム管理者（担当校の制限なし） */
+const UNRESTRICTED_ACCESS = { restricted: false, schools: [] }
 
 const originalFetch = global.fetch
 
@@ -63,6 +68,10 @@ function mockEditFetch(onPut: Handler) {
 }
 
 describe('卒業生の就職実績 読み込み失敗', () => {
+  beforeEach(() => {
+    mockGetAdminSchoolAccess.mockResolvedValue(UNRESTRICTED_ACCESS)
+  })
+
   afterEach(() => {
     global.fetch = originalFetch
     mockPush.mockReset()
@@ -157,5 +166,50 @@ describe('卒業生の就職実績 読み込み失敗', () => {
 
     expect(screen.getByText('職種を読み込めませんでした')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '登録する' })).toBeDisabled()
+  })
+
+  it('登録: 担当校の制限がある職員で担当校が0件なら、開いた時点で理由を出し、フォームと登録ボタンを出さない', async () => {
+    mockGetAdminSchoolAccess.mockResolvedValue({ restricted: true, schools: [] })
+    mockFetch((url) => {
+      if (url.startsWith('/api/admin/job-positions')) return res({ positions: [] })
+      return res([{ id: 1, name: 'A社' }])
+    })
+    render(<NewPageContent />)
+    expect(
+      await screen.findByText('担当校が設定されていないため登録できません。管理者に担当校の設定を依頼してください。'),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '登録する' })).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('卒業生氏名')).not.toBeInTheDocument()
+  })
+
+  it('登録: 担当校が1校ある職員にはフォームを出す', async () => {
+    mockGetAdminSchoolAccess.mockResolvedValue({
+      restricted: true,
+      schools: [{ id: 3, organization_id: 1, name: 'テスト専門学校', status: 'active' }],
+    })
+    mockFetch((url) => {
+      if (url.startsWith('/api/admin/job-positions')) return res({ positions: [] })
+      return res([{ id: 1, name: 'A社' }])
+    })
+    render(<NewPageContent />)
+    expect(await screen.findByRole('button', { name: '登録する' })).toBeInTheDocument()
+    expect(screen.queryByText(/担当校が設定されていない/)).not.toBeInTheDocument()
+  })
+
+  it('登録: 保存が英語の 400（school_id is required）なら日本語の理由を出し、英語を出さない', async () => {
+    mockFetch((url, init) => {
+      if (init?.method === 'POST') return res({ error: 'school_id is required' }, 400)
+      if (url.startsWith('/api/admin/job-positions')) return res({ positions: [] })
+      return res([{ id: 1, name: 'A社' }])
+    })
+    render(<NewPageContent />)
+    await waitFor(() => expect(screen.queryByText('選択肢を読み込み中…')).not.toBeInTheDocument())
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: /企業/ }))
+    fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: 'A社' }))
+    fireEvent.click(await screen.findByRole('button', { name: '登録する' }))
+
+    expect(await screen.findByText(/入力内容に不足があるため保存できませんでした/)).toBeInTheDocument()
+    expect(screen.queryByText('school_id is required')).not.toBeInTheDocument()
+    expect(mockPush).not.toHaveBeenCalled()
   })
 })

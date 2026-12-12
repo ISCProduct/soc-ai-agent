@@ -30,6 +30,13 @@ function serverErrorMessage(raw: string): string {
   return ''
 }
 
+/** adminFetchJson が投げる失敗。表示文言のうちサーバーが返した部分を持つ（fallback で埋めた場合は空） */
+class AdminApiError extends UserFacingApiError {
+  constructor(message: string, status: number, readonly serverMessage: string) {
+    super(message, status)
+  }
+}
+
 /**
  * 管理APIを呼び出して JSON を返す。失敗時は必ず throw する。
  *
@@ -50,10 +57,9 @@ export async function adminFetchJson<T>(
 
   if (!res.ok) {
     const gatewayLike = looksLikeHtml(raw) || res.status === 502 || res.status === 503 || res.status === 504
-    const message = gatewayLike
-      ? userFacingApiMessage(res.status, raw)
-      : serverErrorMessage(raw) || fallbackMessage
-    throw new UserFacingApiError(message, res.status)
+    const serverMessage = gatewayLike ? '' : serverErrorMessage(raw)
+    const message = gatewayLike ? userFacingApiMessage(res.status, raw) : serverMessage || fallbackMessage
+    throw new AdminApiError(message, res.status, serverMessage)
   }
 
   if (!raw.trim()) return undefined as T
@@ -69,20 +75,26 @@ export type AdminErrorMessageOptions = {
   /** 原因を特定できない例外（通信断・予期しない例外）に出す文言。既定は「通信エラーが発生しました…」 */
   fallback?: string
   /**
-   * ステータス別に差し替える文言。サーバーの文言より優先する。
-   * 403 のサーバー文言は英語や「ログイン切れ」と紛らわしいことがあるため、権限不足と分かる文言に揃えるのに使う
-   * （SOCAIAGENT-927 / SOCAIAGENT-928）。
+   * ステータス別に差し替える文言。サーバーの文言が英語（または空）のときだけ使う。
+   * 403 のサーバー文言は英語のことがあるため、権限不足と分かる文言に揃えるのに使う（SOCAIAGENT-927 / SOCAIAGENT-928）。
+   * サーバーが日本語で理由を返したとき（例: 管理者トークンの期限切れ）はそちらを優先する。
    */
   byStatus?: Partial<Record<number, string>>
 }
 
+/** ひらがな・カタカナ・漢字を含むか。サーバー文言が利用者向けの日本語かどうかの判定に使う */
+const JAPANESE_TEXT = /[\u3040-\u30ff\u3400-\u9fff]/
+
 /**
  * catch 節で受けた値を、そのまま画面に出せる日本語メッセージへ変換する。
  * UserFacingApiError / FetchTimeoutError は日本語文言を持っているのでそのまま使う
- * （UserFacingApiError は `byStatus` に該当ステータスがあればそちらを優先）。
+ * （UserFacingApiError は文言が日本語でなく、`byStatus` に該当ステータスがあればそちらを使う）。
  */
 export function toAdminErrorMessage(error: unknown, opts: AdminErrorMessageOptions = {}): string {
   if (error instanceof UserFacingApiError) {
+    // fallback で埋めた文言は日本語でも「サーバーの理由」ではないので、byStatus を優先させる
+    const serverMessage = error instanceof AdminApiError ? error.serverMessage : error.message
+    if (JAPANESE_TEXT.test(serverMessage)) return error.message
     return opts.byStatus?.[error.status] ?? error.message
   }
   if (error instanceof FetchTimeoutError) return error.message
