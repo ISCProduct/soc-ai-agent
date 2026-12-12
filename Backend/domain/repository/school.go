@@ -1,6 +1,10 @@
 package repository
 
-import "Backend/internal/models"
+import (
+	"context"
+
+	"Backend/internal/models"
+)
 
 // SchoolRepository は個別校・担当管理者・企業掲載承認リストの永続化インターフェース。
 type SchoolRepository interface {
@@ -18,4 +22,14 @@ type SchoolRepository interface {
 	RemoveCompanyApproval(schoolID, companyID uint) error
 	IsCompanyApproved(schoolID, companyID uint) (bool, error)
 	ListApprovedCompanyIDs(schoolID uint) ([]uint, error)
+}
+
+// SchoolSAMLConfigRepository は学校ごとの SAML ログインの設定を扱う（SOCAIAGENT-858）。
+type SchoolSAMLConfigRepository interface {
+	// FindBySchoolID は設定が無ければ nil, nil を返す。
+	FindBySchoolID(ctx context.Context, schoolID uint) (*models.SchoolSAMLConfig, error)
+	// Save は学校の設定を作るか上書きする。
+	Save(ctx context.Context, cfg *models.SchoolSAMLConfig) error
+	// ListEnabled はログインに使える（status=enabled）設定を返す。メールのドメインから学校を探すのに使う。
+	ListEnabled(ctx context.Context) ([]models.SchoolSAMLConfig, error)
 }
