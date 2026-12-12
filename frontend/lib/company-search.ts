@@ -27,6 +27,8 @@ export type CompanySearchItem = {
   source_url?: string
   last_fetch_confidence?: string
   last_model_used?: string
+  /** 法人番号が未解決で基本情報のみ（説明文は空）。SOCAIAGENT-827 */
+  basic_only?: boolean
 }
 
 export type CompanySearchResult = { companies: CompanySearchItem[]; total: number }

@@ -29,6 +29,7 @@ type OAuthService struct {
 	oauthConfig   *config.OAuthConfig
 	githubService *github.GitHubService
 	refreshTokens *refreshtoken.RefreshTokenService
+	adminSchools  AdminSchoolLister
 }
 
 // SetRefreshTokenService はリフレッシュトークン管理サービスを注入する (#616)
@@ -220,33 +221,7 @@ func (s *OAuthService) HandleGoogleCallback(ctx context.Context, code string, te
 		return nil, errors.New("tenant mismatch")
 	}
 
-	authResp := &auth.AuthResponse{
-		UserID:                   user.ID,
-		Email:                    user.Email,
-		Name:                     user.Name,
-		IsGuest:                  user.IsGuest,
-		TargetLevel:              user.TargetLevel,
-		SchoolName:               user.SchoolName,
-		IsAdmin:                  user.IsAdmin,
-		IsStaff:                  user.HasStaffRole(),
-		CertificationsAcquired:   user.CertificationsAcquired,
-		CertificationsInProgress: user.CertificationsInProgress,
-		AvatarURL:                user.AvatarURL,
-		OAuthProvider:            "google",
-	}
-	if userSecret := config.UserSecret(); userSecret != "" {
-		authResp.UserToken = middleware.GenerateUserToken(user.ID, user.Email, userSecret)
-		authResp.RefreshToken = s.issueRefreshToken(user.ID)
-	}
-	// 管理者・職員には管理者トークンを発行する（GitHub 側と揃える）。
-	// これが無いと Google ログインの管理者/職員は X-Admin-Token が空のまま
-	// 全管理APIが403になり、職員は /admin へ遷移しても何も操作できない。
-	if user.CanAccessAdminArea() {
-		if adminSecret := config.AdminSecret(); adminSecret != "" {
-			authResp.Token = middleware.GenerateAdminToken(user.ID, user.Email, adminSecret)
-		}
-	}
-	return authResp, nil
+	return s.loginResponse(user, "google"), nil
 }
 
 // HandleGitHubCallback GitHub OAuth認証後のコールバック処理
@@ -356,30 +331,7 @@ func (s *OAuthService) HandleGitHubCallback(ctx context.Context, code string, te
 		s.githubService.TriggerAsyncSync(user.ID, false)
 	}
 
-	authResp := &auth.AuthResponse{
-		UserID:                   user.ID,
-		Email:                    user.Email,
-		Name:                     user.Name,
-		IsGuest:                  user.IsGuest,
-		TargetLevel:              user.TargetLevel,
-		SchoolName:               user.SchoolName,
-		IsAdmin:                  user.IsAdmin,
-		IsStaff:                  user.HasStaffRole(),
-		CertificationsAcquired:   user.CertificationsAcquired,
-		CertificationsInProgress: user.CertificationsInProgress,
-		AvatarURL:                user.AvatarURL,
-		OAuthProvider:            "github",
-	}
-	if userSecret := config.UserSecret(); userSecret != "" {
-		authResp.UserToken = middleware.GenerateUserToken(user.ID, user.Email, userSecret)
-		authResp.RefreshToken = s.issueRefreshToken(user.ID)
-	}
-	if user.CanAccessAdminArea() {
-		if adminSecret := config.AdminSecret(); adminSecret != "" {
-			authResp.Token = middleware.GenerateAdminToken(user.ID, user.Email, adminSecret)
-		}
-	}
-	return authResp, nil
+	return s.loginResponse(user, "github"), nil
 }
 
 // getGitHubPrimaryEmail GitHubのプライマリメールアドレスを取得
@@ -418,4 +370,34 @@ func (s *OAuthService) getGitHubPrimaryEmail(ctx context.Context, client *http.C
 	}
 
 	return "", errors.New("no verified email found")
+}
+
+// loginResponse はログインした人に返す認証情報を組み立てる（Google・GitHub・SAML で共通）。
+// 管理者・職員には管理者トークンも発行する。これが無いと X-Admin-Token が空のまま
+// 全管理APIが403になり、職員は /admin へ遷移しても何も操作できない。
+func (s *OAuthService) loginResponse(user *models.User, provider string) *auth.AuthResponse {
+	authResp := &auth.AuthResponse{
+		UserID:                   user.ID,
+		Email:                    user.Email,
+		Name:                     user.Name,
+		IsGuest:                  user.IsGuest,
+		TargetLevel:              user.TargetLevel,
+		SchoolName:               user.SchoolName,
+		IsAdmin:                  user.IsAdmin,
+		IsStaff:                  user.HasStaffRole(),
+		CertificationsAcquired:   user.CertificationsAcquired,
+		CertificationsInProgress: user.CertificationsInProgress,
+		AvatarURL:                user.AvatarURL,
+		OAuthProvider:            provider,
+	}
+	if userSecret := config.UserSecret(); userSecret != "" {
+		authResp.UserToken = middleware.GenerateUserToken(user.ID, user.Email, userSecret)
+		authResp.RefreshToken = s.issueRefreshToken(user.ID)
+	}
+	if user.CanAccessAdminArea() {
+		if adminSecret := config.AdminSecret(); adminSecret != "" {
+			authResp.Token = middleware.GenerateAdminToken(user.ID, user.Email, adminSecret)
+		}
+	}
+	return authResp
 }
