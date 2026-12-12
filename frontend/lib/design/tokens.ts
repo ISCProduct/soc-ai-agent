@@ -25,6 +25,9 @@ export const UI = Object.fromEntries(
   Object.entries(STUDENT_SURFACES.comfortable).map(([k, v]) => [k, `var(${surfaceVar(k as keyof StudentSurface)}, ${v})`]),
 ) as Record<keyof StudentSurface, string>
 
+/** 個別の操作部品も、通常2px・高コントラスト3pxの共通フォーカスに追従する。 */
+export const STUDENT_FOCUS_OUTLINE = `var(--ui-focus-width, 2px) solid ${UI.mark}`
+
 /**
  * 個別の部品で書くフォーカスの枠（#2219）。太さは表示設定に追従する（既定 2px・高コントラスト 3px）。
  * 太さを固定値で書くと、高コントラストでも細いままになるので、こちらを使う。
