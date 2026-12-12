@@ -12,6 +12,7 @@ import {
 import { authService } from '@/lib/auth'
 import { adminFetchJson, toAdminErrorMessage } from '@/lib/admin/fetch'
 import type { AdminSchoolAccess } from '@/lib/admin/school-access'
+import { isListOrNull } from '../list-response'
 import {
   GRADUATE_EMPLOYMENT_ERROR_OPTIONS,
   GRADUATE_EMPLOYMENT_SAVE_TIMEOUT_MS,
@@ -77,14 +78,14 @@ export default function PageContent() {
       const errors: string[] = []
       const fail = (r: PromiseRejectedResult) => errors.push(toAdminErrorMessage(r.reason, GRADUATE_EMPLOYMENT_ERROR_OPTIONS))
       if (companiesResult.status === 'rejected') fail(companiesResult)
-      else if (Array.isArray(companiesResult.value)) setCompanies(companiesResult.value)
+      else if (isListOrNull(companiesResult.value)) setCompanies(companiesResult.value ?? [])
       else errors.push(companiesError)
       if (positionsResult.status === 'rejected') fail(positionsResult)
-      else if (Array.isArray(positionsResult.value?.positions)) setJobPositions(positionsResult.value.positions)
+      else if (positionsResult.value && isListOrNull(positionsResult.value.positions)) setJobPositions(positionsResult.value.positions ?? [])
       else errors.push(positionsError)
       if (accessResult.status === 'rejected') fail(accessResult)
-      else if (Array.isArray(accessResult.value?.schools)) {
-        setNoAssignedSchool(accessResult.value.restricted && accessResult.value.schools.length === 0)
+      else if (accessResult.value && isListOrNull(accessResult.value.schools)) {
+        setNoAssignedSchool(accessResult.value.restricted && (accessResult.value.schools ?? []).length === 0)
       } else errors.push(accessError)
       setLoadError(errors[0] ?? '')
       setLoading(false)

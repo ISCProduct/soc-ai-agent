@@ -263,4 +263,53 @@ describe('卒業生の就職実績 読み込み失敗', () => {
     expect(screen.queryByText('school_id is required')).not.toBeInTheDocument()
     expect(mockPush).not.toHaveBeenCalled()
   })
+  it('編集: 企業名・職種が 0 件で null が返っても、フォームを出して更新できる', async () => {
+    mockFetch((url) => {
+      if (url === '/api/admin/graduate-employments/5') return res(entry)
+      if (url.startsWith('/api/admin/job-positions')) return res({ positions: null })
+      return res(null)
+    })
+    render(<EditPageContent />)
+    expect(await screen.findByDisplayValue('山田 花子')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '更新する' })).toBeEnabled()
+    expect(screen.queryByText(/読み込めませんでした/)).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['企業名', '/api/admin/companies/names', '企業名を読み込めませんでした'],
+    ['職種', '/api/admin/job-positions', '職種を読み込めませんでした'],
+  ])('編集: %sが空本文の 200 なら読み込み失敗を出し、フォームを出さない', async (_label, prefix, message) => {
+    mockFetch((url) => {
+      if (url.startsWith(prefix)) return res(undefined, 200)
+      if (url === '/api/admin/graduate-employments/5') return res(entry)
+      if (url.startsWith('/api/admin/job-positions')) return res({ positions: [] })
+      return res([{ id: 1, name: 'A社' }])
+    })
+    render(<EditPageContent />)
+    expect(await screen.findByText(message)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '更新する' })).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('卒業生氏名')).not.toBeInTheDocument()
+  })
+
+  it('新規: 企業名・職種が 0 件で null が返っても、読み込み失敗にしない', async () => {
+    mockFetch((url) => {
+      if (url.startsWith('/api/admin/job-positions')) return res({ positions: null })
+      return res(null)
+    })
+    render(<NewPageContent />)
+    await waitFor(() => expect(screen.queryByText('選択肢を読み込み中…')).not.toBeInTheDocument())
+    expect(screen.queryByText(/読み込めませんでした/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '再読み込み' })).not.toBeInTheDocument()
+  })
+
+  it('新規: 担当校の制限がある職員で schools が null（0 件）なら、理由を出してフォームを出さない', async () => {
+    mockSchoolAccess({ restricted: true, schools: null })
+    mockFetch((url) => {
+      if (url.startsWith('/api/admin/job-positions')) return res({ positions: [] })
+      return res([{ id: 1, name: 'A社' }])
+    })
+    render(<NewPageContent />)
+    expect(await screen.findByText(/担当校が設定されていないため登録できません/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '登録する' })).not.toBeInTheDocument()
+  })
 })

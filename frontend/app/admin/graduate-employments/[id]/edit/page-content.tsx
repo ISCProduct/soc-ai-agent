@@ -13,6 +13,7 @@ import {
 import { authService } from '@/lib/auth'
 import { adminFetchJson, toAdminErrorMessage } from '@/lib/admin/fetch'
 import { GRADUATE_EMPLOYMENT_ERROR_OPTIONS, GRADUATE_EMPLOYMENT_SAVE_TIMEOUT_MS } from '../../error-options'
+import { isListOrNull } from '../../list-response'
 import { AdminFormContainer } from '@/components/admin/AdminFormContainer'
 import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContainer'
 import { ErrorAlert } from '@/components/common/ErrorAlert'
@@ -76,8 +77,17 @@ export default function PageContent() {
           setLoadError('就職情報を読み込めませんでした')
           return
         }
-        setCompanies(companiesData || [])
-        setJobPositions(positionsData?.positions || [])
+        // 空本文の 200（undefined）や想定外の形は失敗として扱う。0件の null は正常。
+        if (!isListOrNull(companiesData)) {
+          setLoadError('企業名を読み込めませんでした')
+          return
+        }
+        if (!positionsData || !isListOrNull(positionsData.positions)) {
+          setLoadError('職種を読み込めませんでした')
+          return
+        }
+        setCompanies(companiesData ?? [])
+        setJobPositions(positionsData.positions ?? [])
         setCompanyId(String(entry.company_id || ''))
         setJobPositionId(String(entry.job_position_id || ''))
         setGraduateName(entry.graduate_name || '')
