@@ -97,14 +97,22 @@ func (s *ChatService) handlePreferenceStep(ctx context.Context, req ChatRequest,
 		}
 		pref.Asking = nextPreferenceQuestion(pref)
 	case pref != nil && pref.Asking != "":
+		before := *pref
 		prefix = s.applyPreferenceAnswer(pref, req)
 		consumed = true
+		if err := s.storePreferenceAnswer(ctx, req, &before, pref); err != nil {
+			// 状態は進んでいない。診断へ進むと答えが宙に浮くので、同じ質問をもう一度聞く
+			log.Printf("[Preference] answer not stored: %v\n", err)
+			pref, prefix = &before, ""
+		}
 	default:
 		return nil, false, nil
 	}
-	if err := s.prefStore.Save(ctx, pref); err != nil {
-		log.Printf("[Preference] save failed: %v\n", err)
-		return nil, consumed, nil
+	if !consumed {
+		if err := s.prefStore.Save(ctx, pref); err != nil {
+			log.Printf("[Preference] save failed: %v\n", err)
+			return nil, false, nil
+		}
 	}
 	log.Printf("[Preference] session=%s asking=%s industries_set=%v prefectures_set=%v\n",
 		req.SessionID, pref.Asking, pref.Industries != "", pref.Prefectures != "")
@@ -129,6 +137,32 @@ func (s *ChatService) handlePreferenceStep(ctx context.Context, req ChatRequest,
 		AnsweredQuestions: countUserAnswers(history),
 		JobCategoryID:     jobCategoryID,
 	}, consumed, nil
+}
+
+// storePreferenceAnswer は、答えを反映した希望を保存する。自由入力の職種を「直す」なら、先に職種を消す
+// （消せないまま職種の聞き直しに入ると、保存済みの古い職種で診断が進む）。保存に失敗したら職種を戻す。
+func (s *ChatService) storePreferenceAnswer(ctx context.Context, req ChatRequest, before, pref *models.ChatSessionPreference) error {
+	clearJob := before.Asking == askConfirmJob && pref.Asking == askJob && s.conversationContextRepo != nil
+	var oldJobID uint
+	if clearJob {
+		id, err := s.conversationContextRepo.GetJobCategoryID(req.SessionID)
+		if err != nil {
+			return fmt.Errorf("load job category: %w", err)
+		}
+		oldJobID = id
+		if err := s.conversationContextRepo.SetJobCategoryID(req.UserID, req.SessionID, 0); err != nil {
+			return fmt.Errorf("clear job category: %w", err)
+		}
+	}
+	if err := s.prefStore.Save(ctx, pref); err != nil {
+		if clearJob {
+			if rerr := s.conversationContextRepo.SetJobCategoryID(req.UserID, req.SessionID, oldJobID); rerr != nil {
+				log.Printf("[Preference] failed to restore job category: %v\n", rerr)
+			}
+		}
+		return fmt.Errorf("save preference: %w", err)
+	}
+	return nil
 }
 
 // startPreference は、相談の自由入力（職種を聞く前に書いたもの）から希望を拾って始める。
@@ -193,12 +227,8 @@ func (s *ChatService) applyPreferenceAnswer(pref *models.ChatSessionPreference, 
 			case askConfirmLocation:
 				pref.Prefectures, pref.Asking = "", askLocation
 			case askConfirmJob:
+				// 職種は storePreferenceAnswer で消す（消せなければ状態を進めない）
 				pref.Industries, pref.Prefectures, pref.Asking = "", "", askJob
-				if s.conversationContextRepo != nil {
-					if err := s.conversationContextRepo.SetJobCategoryID(req.UserID, req.SessionID, 0); err != nil {
-						log.Printf("[Preference] failed to clear job category: %v\n", err)
-					}
-				}
 			default:
 				pref.Industries, pref.Prefectures = "", ""
 				pref.Asking = nextPreferenceQuestion(pref)

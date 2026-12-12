@@ -58,6 +58,7 @@ func (prefJobRepo) FindByID(_ context.Context, id uint) (*models.JobCategory, er
 type prefCtxRepo struct {
 	intentCtxRepo
 	jobIDs []uint
+	setErr error
 }
 
 func (r *prefCtxRepo) GetJobCategoryID(string) (uint, error) {
@@ -68,6 +69,9 @@ func (r *prefCtxRepo) GetJobCategoryID(string) (uint, error) {
 }
 
 func (r *prefCtxRepo) SetJobCategoryID(_ uint, _ string, id uint) error {
+	if r.setErr != nil {
+		return r.setErr
+	}
 	r.jobIDs = append(r.jobIDs, id)
 	return nil
 }
@@ -322,7 +326,6 @@ func TestPreferenceStep_Skips(t *testing.T) {
 		{"切り戻し中", "off", newMemPrefStore(), resolvedByAnswer, false},
 		{"読めない", "", &memPrefStore{findErr: errors.New("db")}, resolvedByAnswer, false},
 		{"保存できない", "", &memPrefStore{rows: map[string]*models.ChatSessionPreference{}, saveErr: errors.New("db")}, resolvedByAnswer, false},
-		{"答えを保存できない（答えは診断に回さない）", "", &memPrefStore{rows: map[string]*models.ChatSessionPreference{"s1": {SessionID: "s1", UserID: 1, Asking: askIndustry}}, saveErr: errors.New("db")}, &jobCategoryResolutionResult{jobCategoryID: 3}, true},
 		{"他人のセッションの行は読まない", "", &memPrefStore{rows: map[string]*models.ChatSessionPreference{"s1": {SessionID: "s1", UserID: 2, Asking: askIndustry}}}, &jobCategoryResolutionResult{jobCategoryID: 3}, false},
 	}
 	for _, tt := range cases {
@@ -333,6 +336,42 @@ func TestPreferenceStep_Skips(t *testing.T) {
 				[]models.ChatMessage{user("1")}, tt.job)
 			if err != nil || resp != nil || consumed != tt.wantConsumed || len(msgs.created) != 0 {
 				t.Fatalf("聞かないはず: %v consumed=%v %v", resp, consumed, err)
+			}
+		})
+	}
+}
+
+// 希望への答えを保存できなかったら、状態は進んでいないので同じ質問をもう一度聞く（診断へ進まない）。
+// 自由入力の職種を「直す」のに職種を消せなかったときも、同じ確認をもう一度聞く。
+func TestPreferenceStep_ReasksWhenAnswerNotStored(t *testing.T) {
+	cases := []struct {
+		name    string
+		asking  string
+		msg     string
+		saveErr error
+		setErr  error
+		wantAsk string
+	}{
+		{"答えを保存できない", askIndustry, "1", errors.New("db"), nil, leadIndustry},
+		{"確認の答えを保存できない", askConfirmLocation, "1", errors.New("db"), nil, "勤務地: 東京都"},
+		{"職種を消せない", askConfirmJob, "2", nil, errors.New("db"), "職種: Webエンジニア"},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			store := &memPrefStore{rows: map[string]*models.ChatSessionPreference{"s1": {SessionID: "s1", UserID: 1, Prefectures: "東京都", Asking: tt.asking}}}
+			s, ctxRepo, msgs := newPrefService(store, "")
+			ctxRepo.setErr = tt.setErr
+			store.saveErr = tt.saveErr
+			resp, consumed, err := s.handlePreferenceStep(context.Background(), ChatRequest{UserID: 1, SessionID: "s1", Message: tt.msg},
+				[]models.ChatMessage{user(tt.msg)}, &jobCategoryResolutionResult{jobCategoryID: 3})
+			if err != nil || !consumed {
+				t.Fatalf("答えは診断に回さない: consumed=%v err=%v", consumed, err)
+			}
+			if resp == nil || !strings.Contains(resp.Response, tt.wantAsk) || len(msgs.created) != 1 {
+				t.Fatalf("同じ質問をもう一度聞くはず（%q）: %+v", tt.wantAsk, resp)
+			}
+			if got := store.rows["s1"]; got.Asking != tt.asking || got.Prefectures != "東京都" {
+				t.Fatalf("状態を進めない: %+v", got)
 			}
 		})
 	}
