@@ -331,6 +331,9 @@ func buildResearchUserPrompt(companies []*models.Company, mats []researchMateria
 }
 
 func registeredProfileText(c *models.Company) string {
+	// 法人番号が未解決の企業は AI 補完の項目を材料にしない（SOCAIAGENT-827）
+	view := models.PublicView(*c)
+	c = &view
 	var parts []string
 	addf := func(label, v string) {
 		if v = strings.TrimSpace(v); v != "" {
