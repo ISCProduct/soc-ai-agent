@@ -35,7 +35,7 @@ func TestBuildCompanyBrief_GuestEntryVisibility(t *testing.T) {
 			name: "ゲスト投稿の未審査(draft)は出さない",
 			company: models.Company{
 				Name: "ゲスト投稿株式会社", MainBusiness: payload,
-				DataStatus: "draft", IsProvisional: true, IsGuestEntry: true, IsActive: true,
+				DataStatus: "draft", IsProvisional: true, IsGuestEntry: true, IsActive: true, CorporateNumber: "1234567890123",
 			},
 			wantPayload: false,
 		},
@@ -51,7 +51,7 @@ func TestBuildCompanyBrief_GuestEntryVisibility(t *testing.T) {
 			name: "ゲスト投稿でも管理者が公開したものは出す",
 			company: models.Company{
 				Name: "承認済み株式会社", MainBusiness: payload,
-				DataStatus: "published", IsGuestEntry: true, IsActive: true,
+				DataStatus: "published", IsGuestEntry: true, IsActive: true, CorporateNumber: "1234567890123",
 			},
 			wantPayload: true,
 		},
@@ -59,7 +59,7 @@ func TestBuildCompanyBrief_GuestEntryVisibility(t *testing.T) {
 			name: "自動収集の draft はゲスト投稿ではないので出す",
 			company: models.Company{
 				Name: "自動収集株式会社", MainBusiness: payload,
-				DataStatus: "draft", IsProvisional: true, IsGuestEntry: false, IsActive: true,
+				DataStatus: "draft", IsProvisional: true, IsGuestEntry: false, IsActive: true, CorporateNumber: "1234567890123",
 			},
 			wantPayload: true,
 		},

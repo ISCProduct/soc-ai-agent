@@ -6,6 +6,7 @@ import (
 	"Backend/internal/config"
 	"Backend/internal/controllers/httpapi"
 	"Backend/internal/middleware"
+	"Backend/internal/models"
 	"Backend/internal/openai"
 	"Backend/internal/ragclient"
 	"Backend/internal/services/company"
@@ -85,7 +86,7 @@ func (ctrl *CompanyRelationController) GetCompanyRelations(ctx echo.Context) err
 		return echo.NewHTTPError(http.StatusInternalServerError, "Failed to fetch relations")
 	}
 
-	return ctx.JSON(http.StatusOK, relations)
+	return ctx.JSON(http.StatusOK, publicRelations(relations))
 }
 
 // GetCompanyCorrelationMap 企業相関図（学生向け）用データを返す。
@@ -136,6 +137,25 @@ func (ctrl *CompanyRelationController) CompareCompanyBusiness(ctx echo.Context) 
 	return ctx.JSON(http.StatusOK, view)
 }
 
+// publicCompany は Preload された企業に PublicView を適用した複製を返す（nil はそのまま）。
+// 関係・市場情報は企業を丸ごと埋め込むため、ここで外さないと詳細で隠した説明が隣から読める（SOCAIAGENT-827）。
+func publicCompany(c *models.Company) *models.Company {
+	if c == nil {
+		return nil
+	}
+	v := models.PublicView(*c)
+	return &v
+}
+
+// publicRelations は関係の両端の企業に PublicView を適用する。
+func publicRelations(relations []models.CompanyRelation) []models.CompanyRelation {
+	for i := range relations {
+		r := &relations[i]
+		r.Parent, r.Child, r.From, r.To = publicCompany(r.Parent), publicCompany(r.Child), publicCompany(r.From), publicCompany(r.To)
+	}
+	return relations
+}
+
 // GetCompanyMarketInfo 企業の市場情報を取得
 // GET /api/companies/:id/market-info
 func (ctrl *CompanyRelationController) GetCompanyMarketInfo(ctx echo.Context) error {
@@ -151,6 +171,7 @@ func (ctrl *CompanyRelationController) GetCompanyMarketInfo(ctx echo.Context) er
 	if marketInfo == nil {
 		return echo.NewHTTPError(http.StatusNotFound, "Market info not found")
 	}
+	marketInfo.Company = publicCompany(marketInfo.Company)
 
 	return ctx.JSON(http.StatusOK, marketInfo)
 }
@@ -163,7 +184,7 @@ func (ctrl *CompanyRelationController) GetAllCompanyRelations(ctx echo.Context) 
 		return echo.NewHTTPError(http.StatusInternalServerError, "Failed to fetch relations")
 	}
 
-	return ctx.JSON(http.StatusOK, relations)
+	return ctx.JSON(http.StatusOK, publicRelations(relations))
 }
 
 // GetAllMarketInfo 全企業の市場情報を取得
@@ -172,6 +193,9 @@ func (ctrl *CompanyRelationController) GetAllMarketInfo(ctx echo.Context) error 
 	marketInfos, err := ctrl.repo.GetAllMarketInfo()
 	if err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, "Failed to fetch market info")
+	}
+	for i := range marketInfos {
+		marketInfos[i].Company = publicCompany(marketInfos[i].Company)
 	}
 
 	return ctx.JSON(http.StatusOK, marketInfos)
@@ -190,7 +214,8 @@ func (ctrl *CompanyRelationController) GetCompanyByID(ctx echo.Context) error {
 		return echo.NewHTTPError(http.StatusNotFound, "Company not found")
 	}
 
-	return ctx.JSON(http.StatusOK, company)
+	// 法人番号が未解決の企業は AI 補完の項目を返さない（SOCAIAGENT-827）
+	return ctx.JSON(http.StatusOK, models.PublicView(*company))
 }
 
 // GetCompanyJobPositions 企業の公開済み求人一覧を取得
@@ -241,7 +266,7 @@ func (ctrl *CompanyRelationController) GetCompanies(ctx echo.Context) error {
 	}
 
 	response := CompanyResponse{
-		Companies: companies,
+		Companies: models.PublicViews(companies),
 		Total:     total,
 		Limit:     limit,
 		Offset:    offset,
@@ -264,7 +289,7 @@ func (ctrl *CompanyRelationController) GetCorrelationCompanies(ctx echo.Context)
 		return httpapi.InternalError(err)
 	}
 	return ctx.JSON(http.StatusOK, map[string]any{
-		"companies": companies,
+		"companies": models.PublicViews(companies), // SOCAIAGENT-827
 		"total":     total,
 		"limit":     limit,
 		"offset":    offset,
@@ -288,12 +313,13 @@ func (ctrl *CompanyRelationController) GetCompanyBrief(ctx echo.Context) error {
 			"found": false,
 		})
 	}
-	c := companies[0]
+	c := models.PublicView(companies[0])
 	return ctx.JSON(http.StatusOK, map[string]any{
 		"brief":      company.BuildCompanyBrief(&c, nil),
 		"found":      true,
 		"company_id": c.ID,
 		"name":       c.Name,
+		"basic_only": c.BasicOnly, // 法人番号が未解決なら基本情報のみ（SOCAIAGENT-827）
 	})
 }
 
