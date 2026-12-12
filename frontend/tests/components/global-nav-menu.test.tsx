@@ -65,6 +65,26 @@ describe('GlobalNavMenu', () => {
     expect(screen.getByRole('button', { name: 'メニューを開く' })).toBeInTheDocument()
   })
 
+  it('PC幅ではログイン済みでも右下のメニューボタンを出さない', () => {
+    const originalMatchMedia = window.matchMedia
+    window.matchMedia = (query) => ({
+      matches: query === '(min-width:900px)',
+      media: query,
+      onchange: null,
+      addEventListener: jest.fn(),
+      removeEventListener: jest.fn(),
+      addListener: jest.fn(),
+      removeListener: jest.fn(),
+      dispatchEvent: jest.fn(),
+    })
+    try {
+      render(<GlobalNavMenu />)
+      expect(screen.queryByRole('button', { name: 'メニューを開く' })).not.toBeInTheDocument()
+    } finally {
+      window.matchMedia = originalMatchMedia
+    }
+  })
+
   it('ホーム画面では表示しない（HomeSidebar と重複させない）', () => {
     mockPathname = '/'
     const { container } = render(<GlobalNavMenu />)

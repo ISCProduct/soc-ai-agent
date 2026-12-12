@@ -26,6 +26,7 @@ test.describe('職務経歴書レビューフロー', () => {
   })
 
   test('PDFアップロードからレビュー完了まで', async ({ page }) => {
+    await page.setViewportSize({ width: 900, height: 800 })
     await page.route('**/api/resume/annotated*', async (route) => {
       await route.fulfill({ status: 404 })
     })
@@ -80,6 +81,9 @@ test.describe('職務経歴書レビューフロー', () => {
 
     // 結果: 書類の強調と、番号つきの指摘。選んだ指摘に書き換え案がAIの提案として出る
     await expect(page.getByRole('heading', { name: 'レビュー結果' })).toBeVisible({ timeout: 10000 })
+    const findingsFilter = page.getByRole('group', { name: '重要度で絞り込む' })
+    await expect(findingsFilter.getByRole('button', { name: 'すべて 2' })).toBeInViewport()
+    expect((await findingsFilter.boundingBox())?.width).toBeGreaterThan(180)
     await expect(page.getByText('全体的にバランスの取れた経歴書です。')).toBeVisible()
     await expect(page.getByText('3名でWebの機能開発を1年担当しました').or(page.getByText('店舗売上を前年比10%伸ばしました'))).toBeVisible()
     await expect(page.getByText(/事実と違う内容になっていないか/)).toBeVisible()

@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { setupAuth, TEST_ADMIN, TEST_USER } from './fixtures/auth'
+import { HOME_LAYOUT } from '../lib/home-theme'
 import type { InterviewSession } from '../lib/interview'
 
 // 下部ナビが画面外へはみ出さないことの回帰テスト（UI監査 2026-09-21 / R1）。
@@ -23,6 +24,12 @@ import type { InterviewSession } from '../lib/interview'
 //                      実データのフィクスチャが要る（別途）。
 
 const PHONE_WIDTHS = [390, 375, 320]
+
+function expectHeaderToSpanStudentContent(band: { x: number; width: number }, viewportWidth: number, clientWidth: number) {
+  const sidebarWidth = viewportWidth >= 900 ? HOME_LAYOUT.sidebarWidth : 0
+  expect(Math.abs(band.x - sidebarWidth), `${viewportWidth}px: ヘッダー帯の左端が本文の左端に揃っていない`).toBeLessThanOrEqual(1)
+  expect(Math.abs(band.x + band.width - clientWidth), `${viewportWidth}px: ヘッダー帯が本文の右端に届いていない`).toBeLessThanOrEqual(1)
+}
 
 // CI ではバックエンドが起動していない。未モックの API を実サーバーへ流すと
 // 応答を待ち続けて画面が「読み込み中」のまま止まる。空応答で即座に返す。
@@ -437,7 +444,7 @@ test.describe('レスポンシブ: 面接履歴画面の列揃え', () => {
           clientWidth: document.documentElement.clientWidth,
         }))
         expect(scrollWidth, `${width}px: 横方向にはみ出している`).toBeLessThanOrEqual(clientWidth)
-        expect(Math.abs(bandBox!.width - clientWidth), `${width}px: ヘッダー帯が全幅ではない`).toBeLessThanOrEqual(1)
+        expectHeaderToSpanStudentContent(bandBox!, width, clientWidth)
         measurements.push(measurement)
       }
 
@@ -500,14 +507,14 @@ test.describe('レスポンシブ: 面接履歴画面の列揃え', () => {
         clientWidth: document.documentElement.clientWidth,
       }))
       expect(scrollWidth, `${width}px: 横方向にはみ出している`).toBeLessThanOrEqual(clientWidth)
-      expect(Math.abs(bandBox!.width - clientWidth), `${width}px: ヘッダー帯が全幅ではない`).toBeLessThanOrEqual(1)
+      expectHeaderToSpanStudentContent(bandBox!, width, clientWidth)
     }
   })
 })
 
 // ES添削画面の列ずれ（#1783）。
 // ヘッダーの帯は全幅の左寄せ、本文は maxWidth で中央寄せだったため、
-// 広い画面ほど見出しと入力欄の左端がずれる。帯は全幅のまま、中身だけ本文と同じ列に入れる。
+// 広い画面ほど見出しと入力欄の左端がずれる。帯は本文領域の幅いっぱいに広げ、中身を入力欄と同じ列に入れる。
 test.describe('レスポンシブ: ES添削画面の列揃え', () => {
   test('ヘッダーと本文の左端が揃い、戻るボタンは列の右端に揃う', async ({ page }) => {
     await setupAuth(page, TEST_USER)
@@ -516,15 +523,14 @@ test.describe('レスポンシブ: ES添削画面の列揃え', () => {
     for (const width of [2000, 1440, 1024, 768]) {
       await page.setViewportSize({ width, height: 900 })
       await page.goto('/es-rewrite')
-      await expect(page.getByText('ES添削・リライト', { exact: true })).toBeVisible({ timeout: 15000 })
 
-      const headerRow = page.getByTestId('es-rewrite-header-row')
+      const band = page.getByRole('banner').filter({ has: page.getByTestId('es-rewrite-header-row') })
+      const headerRow = band.getByTestId('es-rewrite-header-row')
       const modeButton = page.getByRole('button', { name: 'ES添削' })
-      const form = page.getByTestId('es-rewrite-form')
+      const form = page.getByTestId('es-rewrite-form').filter({ visible: true })
       const backButton = page.getByRole('button', { name: 'ホームへ戻る' })
-      const band = page.getByTestId('es-rewrite-header')
 
-      await expect(headerRow).toBeVisible()
+      await expect(headerRow.getByText('ES添削・リライト', { exact: true })).toBeVisible({ timeout: 15000 })
       await expect(form).toBeVisible()
 
       const headerRowBox = await headerRow.boundingBox()
@@ -560,7 +566,7 @@ test.describe('レスポンシブ: ES添削画面の列揃え', () => {
         clientWidth: document.documentElement.clientWidth,
       }))
       expect(scrollWidth, `${width}px: 横方向にはみ出している`).toBeLessThanOrEqual(clientWidth)
-      expect(Math.abs(bandBox!.width - clientWidth), `${width}px: ヘッダー帯が全幅ではない`).toBeLessThanOrEqual(1)
+      expectHeaderToSpanStudentContent(bandBox!, width, clientWidth)
     }
   })
 })

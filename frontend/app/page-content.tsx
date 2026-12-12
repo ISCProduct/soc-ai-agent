@@ -6,7 +6,7 @@ import { Box, Button, IconButton, AppBar, Toolbar, Typography, Link as MuiLink, 
 import { Alert } from '@/components/common/Alert'
 import NextLink from 'next/link'
 import { Menu as MenuIcon } from '@mui/icons-material'
-import { HomeSidebar } from '@/components/home/HomeSidebar'
+import { useStudentMobileMenu } from '@/components/layout/StudentSidebarLayout'
 import { ConsultHome } from '@/components/home/ConsultHome'
 import { HomeRightPanel } from '@/components/home/HomeRightPanel'
 import { MuiChat } from '@/components/mui-chat'
@@ -42,7 +42,7 @@ export default function PageContent() {
   const showRightPanel = useMediaQuery(theme.breakpoints.up('lg'))
   const [user, setUser] = useState<User | null>(null)
   const [loading, setLoading] = useState(true)
-  const [mobileOpen, setMobileOpen] = useState(false)
+  const { menuOpen, openMenu } = useStudentMobileMenu()
   const [whatsNewEntries, setWhatsNewEntries] = useState<WhatsNewEntry[]>([])
   const [showWhatsNewBanner, setShowWhatsNewBanner] = useState(false)
   const [resumeReminder, setResumeReminder] = useState<string | null>(null)
@@ -137,12 +137,6 @@ export default function PageContent() {
   const dismissWhatsNewBanner = () => {
     markWhatsNewAsSeen(whatsNewEntries)
     setShowWhatsNewBanner(false)
-  }
-
-  const handleLogout = () => {
-    authService.logout()
-    setUser(null)
-    router.push('/login')
   }
 
   if (loading || !user) {
@@ -301,12 +295,6 @@ export default function PageContent() {
 
   return (
     <Box sx={{ display: 'flex', height: '100dvh', maxHeight: '100dvh', overflow: 'hidden' }}>
-      <HomeSidebar
-        user={user}
-        onLogout={handleLogout}
-        mobileOpen={mobileOpen}
-        onMobileClose={() => setMobileOpen(false)}
-      />
       <main className={styles.mainContent}>
         {/* モバイル用ヘッダー（ハンバーガーメニュー） */}
         <AppBar
@@ -325,9 +313,10 @@ export default function PageContent() {
           <Toolbar variant="dense" sx={{ minHeight: 48 }}>
             <IconButton
               edge="start"
-              onClick={() => setMobileOpen(true)}
+              onClick={openMenu}
               sx={{ mr: 1, color: 'text.primary' }}
               aria-label="メニューを開く"
+              aria-expanded={menuOpen}
             >
               <MenuIcon />
             </IconButton>

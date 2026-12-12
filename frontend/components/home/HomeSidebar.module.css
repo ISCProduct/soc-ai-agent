@@ -7,11 +7,18 @@
 }
 
 /* デスクトップ(md: 900px以上): Permanent Drawer のみ表示 */
-@media (min-width: 900px) {
+@media screen and (min-width: 900px) {
     .drawerMobile {
         display: none;
     }
     .drawerDesktop {
         display: block;
+    }
+}
+
+@media print {
+    .drawerMobile,
+    .drawerDesktop {
+        display: none;
     }
 }
