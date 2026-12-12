@@ -2,7 +2,7 @@
  * @jest-environment jsdom
  */
 import { TextDecoder, TextEncoder } from 'util'
-import { act, renderHook } from '@testing-library/react'
+import { act, renderHook, waitFor } from '@testing-library/react'
 import { useResumePage } from '@/app/resume/hooks/useResumePage'
 
 // jsdom には TextEncoder / TextDecoder が無い（ストリームの解析で使う）
@@ -405,5 +405,177 @@ describe('useResumePage 企業検索の古い応答', () => {
       await slow
     })
     expect(result.current.companyCandidates.map((c) => c.name)).toEqual(['Bの会社'])
+  })
+})
+
+describe('useResumePage ダウンロードとエラー文言 (SOCAIAGENT-805)', () => {
+  const originalFetch = global.fetch
+
+  afterEach(() => {
+    global.fetch = originalFetch
+  })
+
+  const json = (body: unknown) => ({ ok: true, json: async () => body }) as unknown as Response
+
+  async function setupUploaded(onFetch: (url: string) => Response | Promise<Response>) {
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/api/resume/upload')) return json({ document: { id: 1 } })
+      return onFetch(url)
+    }) as unknown as typeof fetch
+
+    const { result } = renderHook(() => useResumePage())
+    await act(async () => {})
+    act(() => {
+      result.current.setSourceUrl('https://example.com/resume.pdf')
+      result.current.setJobTitle('エンジニア')
+    })
+    await act(async () => {
+      await result.current.handleUpload()
+    })
+    return result
+  }
+
+  it('書類が無いときのダウンロード失敗は結果画面の警告にし、レビュー失敗にはしない', async () => {
+    const { result } = renderHook(() => useResumePage())
+    await act(async () => {})
+
+    act(() => {
+      result.current.handleDownload()
+    })
+
+    expect(result.current.annotateError).toBe('書類が見つかりません。もう一度アップロードしてください')
+    expect(result.current.reviewError).toBe('')
+  })
+
+  it('ダウンロード失敗は annotateError に入れ、reviewError は変えない', async () => {
+    const result = await setupUploaded((url) => {
+      if (url.includes('/api/resume/annotated')) {
+        return { ok: false, text: async () => '{"error":"期限切れです"}' } as unknown as Response
+      }
+      return json({})
+    })
+
+    act(() => {
+      result.current.handleDownload()
+    })
+
+    await waitFor(() => {
+      expect(result.current.annotateError).toBe('期限切れです')
+    })
+    expect(result.current.reviewError).toBe('')
+  })
+
+  it('ダウンロード失敗で本文が空なら日本語の既定文言', async () => {
+    const result = await setupUploaded((url) => {
+      if (url.includes('/api/resume/annotated')) {
+        return { ok: false, text: async () => '' } as unknown as Response
+      }
+      return json({})
+    })
+
+    act(() => {
+      result.current.handleDownload()
+    })
+
+    await waitFor(() => {
+      expect(result.current.annotateError).toBe('注釈つきPDFのダウンロードに失敗しました')
+    })
+    expect(result.current.reviewError).toBe('')
+  })
+
+  it('ダウンロードで通信が失敗したら固定文言', async () => {
+    const result = await setupUploaded((url) => {
+      if (url.includes('/api/resume/annotated')) {
+        throw new TypeError('Failed to fetch')
+      }
+      return json({})
+    })
+
+    act(() => {
+      result.current.handleDownload()
+    })
+
+    await waitFor(() => {
+      expect(result.current.annotateError).toBe('注釈つきPDFのダウンロードに失敗しました')
+    })
+    expect(result.current.reviewError).toBe('')
+  })
+
+  it('レビューの 401 はログイン案内にする', async () => {
+    const result = await setupUploaded((url) => {
+      if (url.includes('/api/resume/review/stream')) {
+        return { ok: false, status: 401, text: async () => '{"message":"forbidden"}' } as unknown as Response
+      }
+      return json({})
+    })
+
+    await act(async () => {
+      await result.current.handleReview()
+    })
+
+    expect(result.current.reviewError).toBe('ログインの有効期限が切れました。再度ログインしてください。')
+    expect(result.current.reviewError).not.toContain('forbidden')
+  })
+
+  it('レビューのその他の 4xx は英語の本文を出さず既定文言にする', async () => {
+    const result = await setupUploaded((url) => {
+      if (url.includes('/api/resume/review/stream')) {
+        return { ok: false, status: 400, text: async () => '{"message":"user_id is required"}' } as unknown as Response
+      }
+      return json({})
+    })
+
+    await act(async () => {
+      await result.current.handleReview()
+    })
+
+    expect(result.current.reviewError).toBe('レビューに失敗しました。時間をおいてもう一度お試しください。')
+  })
+
+  it('レビューの接続失敗は英語を出さない', async () => {
+    const result = await setupUploaded((url) => {
+      if (url.includes('/api/resume/review/stream')) {
+        return { ok: false, status: 502, text: async () => '{"error":"Failed to connect to backend"}' } as unknown as Response
+      }
+      return json({})
+    })
+
+    await act(async () => {
+      await result.current.handleReview()
+    })
+
+    expect(result.current.reviewError).toBe('レビューに失敗しました。時間をおいてもう一度お試しください。')
+    expect(result.current.reviewError).not.toContain('Failed to connect')
+  })
+
+  it('レビューの通信断は固定文言', async () => {
+    const result = await setupUploaded((url) => {
+      if (url.includes('/api/resume/review/stream')) {
+        throw new TypeError('Failed to fetch')
+      }
+      return json({})
+    })
+
+    await act(async () => {
+      await result.current.handleReview()
+    })
+
+    expect(result.current.reviewError).toBe('レビューに失敗しました。時間をおいてもう一度お試しください。')
+  })
+
+  it('レビューの本文が空なら日本語の既定文言', async () => {
+    const result = await setupUploaded((url) => {
+      if (url.includes('/api/resume/review/stream')) {
+        return { ok: false, text: async () => '' } as unknown as Response
+      }
+      return json({})
+    })
+
+    await act(async () => {
+      await result.current.handleReview()
+    })
+
+    expect(result.current.reviewError).toBe('レビューに失敗しました。時間をおいてもう一度お試しください。')
   })
 })
