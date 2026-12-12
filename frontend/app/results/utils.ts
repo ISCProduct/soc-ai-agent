@@ -94,12 +94,15 @@ export function parsePreferenceSummary(raw: unknown): PreferenceSummary | null {
   }
 }
 
-/** 推薦を段ごとに分ける（並びは API のまま）。段の付いた推薦が無ければ null */
-export function groupByPreferenceTier(companies: Company[]): { tier: PreferenceTier; companies: Company[] }[] | null {
+/**
+ * 推薦を段ごとに分ける（並びは API のまま）。段の付いた推薦が無ければ null。
+ * 段の無い行（tier は null）は条件外に入れず、見出しの無い組にする。
+ */
+export function groupByPreferenceTier(companies: Company[]): { tier: PreferenceTier | null; companies: Company[] }[] | null {
   if (!companies.some((c) => c.preferenceTier !== undefined)) return null
-  const groups: { tier: PreferenceTier; companies: Company[] }[] = []
+  const groups: { tier: PreferenceTier | null; companies: Company[] }[] = []
   for (const c of companies) {
-    const tier = c.preferenceTier ?? 1
+    const tier = c.preferenceTier ?? null
     const last = groups[groups.length - 1]
     if (last && last.tier === tier) last.companies.push(c)
     else groups.push({ tier, companies: [c] })

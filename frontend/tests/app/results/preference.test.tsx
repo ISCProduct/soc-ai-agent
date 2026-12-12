@@ -40,6 +40,10 @@ describe('希望の段（API の形を画面の形に）', () => {
       [3, ['1', '2']], [2, ['3']], [1, ['4']],
     ])
     expect(groupByPreferenceTier([company(1, undefined)])).toBeNull()
+    // 段の無い行（計算が希望より前など）を条件外に入れない
+    expect(groupByPreferenceTier([company(1, 3), company(2, 0)])?.map((g) => [g.tier, g.companies.map((c) => c.id)])).toEqual([
+      [3, ['1']], [null, ['2']],
+    ])
   })
 })
 
@@ -71,10 +75,13 @@ describe('結果一覧（案A: 段ごとの見出し、理由と志向の近さ�
       company(3, 1, [{ item: 'location', status: 'unmet', text: '勤務地: 大阪府（希望は東京都）' }]),
     ])
     expect(screen.getByText(/あなたの希望: Webエンジニア ／ 東京都/)).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: '希望に合う企業（1 社）' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: '希望を確かめられない企業（1 社）' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'ここから下は希望の条件外（1 社）' })).toBeInTheDocument()
-    expect(screen.getByText('サンプル3社')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '希望に合う企業' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '希望を確かめられない企業' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'ここから下は希望の条件外' })).toBeInTheDocument()
+    // 段の見出し（h2）の下なので、企業名は h3
+    expect(screen.getByRole('heading', { level: 3, name: 'サンプル3社' })).toBeInTheDocument()
+    // 件数は表示件数（上位10社）と誤解されるので出さない
+    expect(screen.queryByText(/社）/)).toBeNull()
   })
 
   it('「希望に合う理由」と「志向の近さ」を別の欄にし、状態を記号と文で示す（色だけにしない）', () => {

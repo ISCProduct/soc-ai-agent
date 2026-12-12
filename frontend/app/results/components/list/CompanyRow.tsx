@@ -14,7 +14,8 @@ import type { CompanyRowContext } from './rowContext'
 import AxisBreakdownPanel from '../AxisBreakdownPanel'
 
 /** 企業1行。箱は作らず、罫線で区切る親（CompanyList）の中に置く。 */
-export function CompanyRow({ company, rank, ctx }: { company: Company; rank: number; ctx: CompanyRowContext }) {
+/** nameHeading: 企業名の見出しの階層。段の見出し（h2）の下に並べるときは h3 */
+export function CompanyRow({ company, rank, ctx, nameHeading = 'h2' }: { company: Company; rank: number; ctx: CompanyRowContext; nameHeading?: 'h2' | 'h3' }) {
   const { isDesktop } = ctx
   const axesOpen = company.matchId !== undefined && ctx.openAxes.has(company.matchId)
   const thin = isThinEvidence(company, ctx.maxAxisCount, ctx.isProvisional)
@@ -46,7 +47,7 @@ export function CompanyRow({ company, rank, ctx }: { company: Company; rank: num
             {rank}
           </Typography>
           <Box sx={{ minWidth: 0 }}>
-            <Typography component="h2" sx={{ fontSize: { xs: 18, md: 20 }, lineHeight: '30px', fontWeight: 700 }}>
+            <Typography component={nameHeading} sx={{ fontSize: { xs: 18, md: 20 }, lineHeight: '30px', fontWeight: 700 }}>
               <Box
                 component="button"
                 type="button"
