@@ -107,16 +107,32 @@ func TestOrderSQLPutsPreferenceTierFirst(t *testing.T) {
 	if !strings.HasPrefix(OrderSQL, "preference_tier DESC, match_score DESC") {
 		t.Fatalf("並びの先頭が希望の段でない: %s", OrderSQL)
 	}
-	matches, err := filepath.Glob("../../migrations/*_add_preference_tier_to_user_company_matches.up.sql")
+	matches, err := filepath.Glob("../../migrations/*_add_preference_rank_index_to_user_company_matches.up.sql")
 	if err != nil || len(matches) != 1 {
-		t.Fatalf("希望の段のマイグレーションが %d 件: %v %v", len(matches), matches, err)
+		t.Fatalf("希望の段の索引のマイグレーションが %d 件: %v %v", len(matches), matches, err)
 	}
 	body, err := os.ReadFile(matches[0])
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(body), "user_id, session_id, preference_tier DESC, match_score DESC, match_tie_key, company_id, id") {
+	sql := string(body)
+	if !strings.Contains(sql, "user_id, session_id, preference_tier DESC, match_score DESC, match_tie_key, company_id, id") {
 		t.Fatalf("索引が並びと同じ順でない")
+	}
+	// 切り戻し（LegacyOrderSQL）と推薦一覧以外の読み出しが使う旧索引は残す
+	if strings.Contains(sql, "DROP INDEX idx_ucm_user_session_rank") {
+		t.Fatalf("旧索引を消している")
+	}
+	colFiles, _ := filepath.Glob("../../migrations/*_add_preference_tier_to_user_company_matches.up.sql")
+	if len(colFiles) != 1 {
+		t.Fatalf("列のマイグレーションが %d 件", len(colFiles))
+	}
+	cols, err := os.ReadFile(colFiles[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body := stripSQLComments(string(cols)); strings.Contains(body, " AFTER ") || strings.Contains(body, "INDEX") {
+		t.Fatalf("列の追加は INSTANT にする（AFTER・索引を同じ文に入れない）")
 	}
 }
 
@@ -130,4 +146,14 @@ func TestOrderFollowsPreferenceSwitch(t *testing.T) {
 	if Order() != "match_score DESC, match_tie_key ASC, company_id ASC, id ASC" {
 		t.Fatalf("off は従来の並び: %s", Order())
 	}
+}
+
+func stripSQLComments(sql string) string {
+	var out []string
+	for _, line := range strings.Split(sql, "\n") {
+		if !strings.HasPrefix(strings.TrimSpace(line), "--") {
+			out = append(out, line)
+		}
+	}
+	return strings.Join(out, "\n")
 }

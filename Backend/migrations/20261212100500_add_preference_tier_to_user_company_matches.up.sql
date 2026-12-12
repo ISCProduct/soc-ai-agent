@@ -5,11 +5,8 @@
 -- preference_checks: 項目ごとの判定（例: job=met,industry=unknown,location=unmet）。表示用。
 -- 課金・プラン・掲載優先度は使わない。
 --
--- 並び（matchrank.OrderSQL）の先頭に preference_tier が入るので、索引も先頭に足して filesort を避ける。
+-- 末尾への列追加だけにして INSTANT で終わらせる（AFTER を付けると表の作り直しになる）。
+-- 並び用の索引は 20261212100600 で別に足す。
 ALTER TABLE user_company_matches
-  ADD COLUMN preference_tier TINYINT NOT NULL DEFAULT 0 AFTER job_matched,
-  ADD COLUMN preference_checks VARCHAR(64) NOT NULL DEFAULT '' AFTER preference_tier,
-  ADD INDEX idx_ucm_user_session_pref_rank (
-    user_id, session_id, preference_tier DESC, match_score DESC, match_tie_key, company_id, id
-  ),
-  DROP INDEX idx_ucm_user_session_rank;
+  ADD COLUMN preference_tier TINYINT NOT NULL DEFAULT 0,
+  ADD COLUMN preference_checks VARCHAR(64) NOT NULL DEFAULT '';
