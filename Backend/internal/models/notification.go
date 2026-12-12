@@ -7,7 +7,7 @@ const (
 	NotificationKindApplication = "application" // 選考ステータスの更新（学校・企業が更新したとき）
 	NotificationKindScout       = "scout"       // 企業からのスカウト
 	NotificationKindGuidance    = "guidance"    // 先生からの案内
-	NotificationKindDeadline    = "deadline"    // 予定（締切・面接など）の前日
+	NotificationKindDeadline    = "deadline"    // 予定（締切・面接など）の前日・当日の朝（SOCAIAGENT-603）
 )
 
 // Notification は個人宛のアプリ内通知（#2033）。テーブルは migrations/000070。

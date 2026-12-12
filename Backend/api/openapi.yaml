@@ -184,6 +184,14 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
   schemas:
+    NotificationSettings:
+      type: object
+      description: 予定（締切・面接など）の通知の設定（SOCAIAGENT-603）
+      required: [schedule_day_before, schedule_same_day, schedule_email]
+      properties:
+        schedule_day_before: { type: boolean, description: 前日の通知（明日の予定） }
+        schedule_same_day: { type: boolean, description: 当日の朝の通知（今日の予定。7時台に届く） }
+        schedule_email: { type: boolean, description: 通知をメールでも受け取る（メール認証済みのときだけ送る） }
     SAMLLoginOption:
       type: object
       description: ログイン画面に出す、学校の SAML ログインの案内（SOCAIAGENT-858）
@@ -2507,6 +2515,40 @@ paths:
         "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { description: 通知が見つからない }
+
+  /api/notification-settings:
+    get:
+      tags: [notifications]
+      summary: 自分の予定の通知の設定を取得する
+      description: 保存していなければ初期値（前日・当日の朝はオン、メールはオフ）を返す。SOCAIAGENT-603。
+      security: [{ userToken: [] }]
+      responses:
+        "200":
+          description: 予定の通知の設定
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NotificationSettings" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    put:
+      tags: [notifications]
+      summary: 自分の予定の通知の設定を保存する
+      description: |
+        3つとも必須（一部だけ送ると 400）。メールは、オンにしていてメール認証が済んでいるときだけ、
+        アプリ内の通知を新しく作ったときに送る。SOCAIAGENT-603。
+      security: [{ userToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NotificationSettings" }
+      responses:
+        "200":
+          description: 保存した設定
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NotificationSettings" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
 
   /api/graduate-outcomes:
     get:

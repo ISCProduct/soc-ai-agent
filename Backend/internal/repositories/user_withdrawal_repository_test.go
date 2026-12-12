@@ -117,6 +117,7 @@ var hardDeleteTargets = []string{
 	"AssessmentSession",
 	"ESReview",
 	"Notification",
+	"NotificationSetting", // SOCAIAGENT-603
 	"TrainingConsentEvent",
 	"CompanyResearchChatQuota",
 	"GuidanceMessage",

@@ -48,6 +48,7 @@ jest.mock('@/components/github-skills', () => ({ __esModule: true, default: () =
 jest.mock('@/components/profile/GrowthHistoryCard', () => ({ GrowthHistoryCard: () => null }))
 jest.mock('@/components/profile/ScoutPreferencesCard', () => ({ ScoutPreferencesCard: () => null }))
 jest.mock('@/components/profile/TrainingConsentCard', () => ({ TrainingConsentCard: () => null }))
+jest.mock('@/app/profile/components/NotificationSettingsCard', () => ({ NotificationSettingsCard: () => null }))
 jest.mock('@/components/layout/StudentThemeToggle', () => ({ StudentThemeToggle: () => null }))
 
 const USER: StoredUser = {

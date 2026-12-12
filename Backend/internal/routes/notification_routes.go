@@ -15,4 +15,9 @@ func SetupNotificationRoutes(api *echo.Group, c *notificationcontrollers.Control
 	g.GET("/unread-count", c.UnreadCount)
 	g.POST("/read-all", c.MarkAllRead)
 	g.POST("/:id/read", c.MarkRead)
+
+	// 予定の通知の設定（SOCAIAGENT-603）
+	settings := api.Group("/notification-settings", EchoUserAuth(userSecret, access, orgs))
+	settings.GET("", c.GetSettings)
+	settings.PUT("", c.UpdateSettings)
 }

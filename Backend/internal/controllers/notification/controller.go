@@ -5,6 +5,7 @@
 package notification
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -25,6 +26,8 @@ type Service interface {
 	UnreadCount(userID uint) (int64, error)
 	MarkRead(userID, id uint) error
 	MarkAllRead(userID uint) error
+	NotificationSettings(ctx context.Context, userID uint) (models.NotificationSetting, error)
+	SaveNotificationSettings(ctx context.Context, userID uint, dayBefore, sameDay, email bool) (models.NotificationSetting, error)
 }
 
 type Controller struct {
@@ -126,4 +129,55 @@ func (c *Controller) MarkAllRead(ctx echo.Context) error {
 		return httpapi.InternalError(err)
 	}
 	return ctx.NoContent(http.StatusNoContent)
+}
+
+// settingsResponse は予定の通知の設定（SOCAIAGENT-603）。
+type settingsResponse struct {
+	ScheduleDayBefore bool `json:"schedule_day_before"`
+	ScheduleSameDay   bool `json:"schedule_same_day"`
+	ScheduleEmail     bool `json:"schedule_email"`
+}
+
+// settingsRequest は設定の保存の本文。一部だけ送られて残りが黙って false になるのを防ぐため、3つとも必須にする。
+type settingsRequest struct {
+	ScheduleDayBefore *bool `json:"schedule_day_before"`
+	ScheduleSameDay   *bool `json:"schedule_same_day"`
+	ScheduleEmail     *bool `json:"schedule_email"`
+}
+
+func toSettingsResponse(s models.NotificationSetting) settingsResponse {
+	return settingsResponse{ScheduleDayBefore: s.ScheduleDayBefore, ScheduleSameDay: s.ScheduleSameDay, ScheduleEmail: s.ScheduleEmail}
+}
+
+// GetSettings は本人の予定の通知の設定を返す（保存していなければ初期値）。GET /api/notification-settings
+func (c *Controller) GetSettings(ctx echo.Context) error {
+	userID, err := currentUser(ctx)
+	if err != nil {
+		return err
+	}
+	s, err := c.svc.NotificationSettings(ctx.Request().Context(), userID)
+	if err != nil {
+		return httpapi.InternalError(err)
+	}
+	return ctx.JSON(http.StatusOK, toSettingsResponse(s))
+}
+
+// UpdateSettings は本人の予定の通知の設定を保存し、保存した値を返す。PUT /api/notification-settings
+func (c *Controller) UpdateSettings(ctx echo.Context) error {
+	userID, err := currentUser(ctx)
+	if err != nil {
+		return err
+	}
+	var req settingsRequest
+	if err := ctx.Bind(&req); err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, "リクエストが不正です")
+	}
+	if req.ScheduleDayBefore == nil || req.ScheduleSameDay == nil || req.ScheduleEmail == nil {
+		return echo.NewHTTPError(http.StatusBadRequest, "schedule_day_before・schedule_same_day・schedule_email をすべて指定してください")
+	}
+	s, err := c.svc.SaveNotificationSettings(ctx.Request().Context(), userID, *req.ScheduleDayBefore, *req.ScheduleSameDay, *req.ScheduleEmail)
+	if err != nil {
+		return httpapi.InternalError(err)
+	}
+	return ctx.JSON(http.StatusOK, toSettingsResponse(s))
 }
