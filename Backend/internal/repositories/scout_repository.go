@@ -1,6 +1,7 @@
 package repositories
 
 import (
+	"context"
 	"errors"
 	"time"
 
@@ -157,6 +158,57 @@ func (r *ScoutRepository) UpdateStatusForUser(userID, id uint, fromStatuses []st
 		return gorm.ErrRecordNotFound
 	}
 	return nil
+}
+
+// AcceptForUser は学生本人のスカウトを承諾にする。contactSharedAt を渡したときは、
+// メール開示の同意日時も同じ UPDATE で残す（承諾だけ通って同意が落ちる状態を作らない）（SOCAIAGENT-897）。
+func (r *ScoutRepository) AcceptForUser(ctx context.Context, userID, id uint, fromStatuses []string, contactSharedAt *time.Time) error {
+	updates := map[string]any{"status": models.ScoutStatusAccepted}
+	if contactSharedAt != nil {
+		updates["contact_shared_at"] = *contactSharedAt
+	}
+	res := r.db.WithContext(ctx).Model(&models.Scout{}).
+		Where("id = ? AND user_id = ? AND status IN ?", id, userID, fromStatuses).
+		Updates(updates)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
+}
+
+// SharedContactEmails は自社のスカウトのうち、学生がメール開示に同意したものだけ
+// scout_id → メールアドレスを返す（SOCAIAGENT-897）。
+// 開示の条件はここで強制する。呼び出し側で消す方式にすると、経路が増えたときに漏れる。
+// 条件: 自社のスカウト・承諾済み（辞退に変わったら出さない）・同意あり・ゲストでない・退会していない。
+func (r *ScoutRepository) SharedContactEmails(ctx context.Context, companyID uint, scoutIDs []uint) (map[uint]string, error) {
+	out := map[uint]string{}
+	if companyID == 0 || len(scoutIDs) == 0 {
+		return out, nil
+	}
+	type row struct {
+		ScoutID uint
+		Email   string
+	}
+	var rows []row
+	err := r.db.WithContext(ctx).Table("scouts AS s").
+		Select("s.id AS scout_id, u.email AS email").
+		Joins("JOIN users u ON u.id = s.user_id").
+		Where("s.company_id = ? AND s.id IN ? AND s.status = ? AND s.contact_shared_at IS NOT NULL",
+			companyID, scoutIDs, models.ScoutStatusAccepted).
+		Where("u.withdrawn_at IS NULL AND u.is_guest = ?", false).
+		Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, x := range rows {
+		if x.Email != "" {
+			out[x.ScoutID] = x.Email
+		}
+	}
+	return out, nil
 }
 
 // LatestBetween は同一企業→同一学生の直近スカウトを返す（クールダウン判定用）。

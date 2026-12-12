@@ -2,9 +2,11 @@ package companyportal
 
 import (
 	"Backend/domain/repository"
+	"Backend/internal/config"
 	"Backend/internal/models"
 	"Backend/internal/services/notification"
 	"Backend/internal/services/shared"
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -36,6 +38,10 @@ type scoutStore interface {
 	ListByUser(userID uint, limit, offset int) ([]models.Scout, int64, error)
 	FindByIDForUser(userID, id uint) (*models.Scout, error)
 	UpdateStatusForUser(userID, id uint, fromStatuses []string, toStatus string) error
+	// AcceptForUser は承諾と、contactSharedAt が非 nil ならメール開示の同意日時を同時に保存する。
+	AcceptForUser(ctx context.Context, userID, id uint, fromStatuses []string, contactSharedAt *time.Time) error
+	// SharedContactEmails は自社スカウトのうち開示条件を満たすものだけ scout_id → メールを返す。
+	SharedContactEmails(ctx context.Context, companyID uint, scoutIDs []uint) (map[uint]string, error)
 	LatestBetween(companyID, userID uint) (*models.Scout, error)
 	IsBlocked(userID, companyID uint) (bool, error)
 	BlockCompany(userID, companyID uint) error
@@ -70,6 +76,8 @@ type ScoutService struct {
 	now       func() time.Time
 	appURL    string
 	notifier  notification.Notifier
+	// contactShareEnabled はメール開示同意の機能が有効か（SOCAIAGENT-897、既定は環境変数）。
+	contactShareEnabled func() bool
 }
 
 // SetNotifier はスカウトの受信を学生へ知らせる通知を設定する（#2033）。
@@ -93,6 +101,8 @@ func NewScoutService(
 		mailer:    mailer,
 		now:       time.Now,
 		appURL:    strings.TrimRight(strings.TrimSpace(appURL), "/"),
+
+		contactShareEnabled: config.ScoutContactShareEnabled,
 	}
 }
 
@@ -331,9 +341,16 @@ func (s *ScoutService) Send(companyID, companyUserID uint, in SendScoutInput) (*
 type CompanyScoutView struct {
 	models.Scout
 	StudentName string `json:"student_name"`
+	// StudentEmail は学生がこの企業へのメール開示に同意したスカウトだけ入る（SOCAIAGENT-897）。
+	StudentEmail string `json:"student_email,omitempty"`
 }
 
-func (s *ScoutService) ListCompanyScouts(companyID uint, limit, offset int) ([]CompanyScoutView, int64, error) {
+// ContactShareEnabled はメール開示同意の機能が有効か。画面で同意欄を出すかの判定に使う。
+func (s *ScoutService) ContactShareEnabled() bool {
+	return s.contactShareEnabled != nil && s.contactShareEnabled()
+}
+
+func (s *ScoutService) ListCompanyScouts(ctx context.Context, companyID uint, limit, offset int) ([]CompanyScoutView, int64, error) {
 	if companyID == 0 {
 		return nil, 0, shared.ErrForbidden
 	}
@@ -375,6 +392,17 @@ func (s *ScoutService) ListCompanyScouts(companyID uint, limit, offset int) ([]C
 			return nil, 0, err
 		}
 	}
+	emails := map[uint]string{}
+	if s.ContactShareEnabled() && len(rows) > 0 {
+		scoutIDs := make([]uint, len(rows))
+		for i := range rows {
+			scoutIDs[i] = rows[i].ID
+		}
+		emails, err = s.store.SharedContactEmails(ctx, companyID, scoutIDs)
+		if err != nil {
+			return nil, 0, err
+		}
+	}
 	out := make([]CompanyScoutView, 0, len(rows))
 	for i := range rows {
 		name := ""
@@ -382,8 +410,9 @@ func (s *ScoutService) ListCompanyScouts(companyID uint, limit, offset int) ([]C
 			name = names[rows[i].UserID]
 		}
 		out = append(out, CompanyScoutView{
-			Scout:       rows[i],
-			StudentName: name,
+			Scout:        rows[i],
+			StudentName:  name,
+			StudentEmail: emails[rows[i].ID],
 		})
 	}
 	return out, total, nil
@@ -440,8 +469,10 @@ func (s *ScoutService) MarkViewed(userID, scoutID uint) (*models.Scout, error) {
 }
 
 // Accept は学生がスカウトを承諾する。承諾した企業にだけ氏名を公開する。
-// 辞退済みは戻せない。既に承諾済みならそのまま返す。
-func (s *ScoutService) Accept(userID, scoutID uint) (*models.Scout, error) {
+// 辞退済みは戻せない。既に承諾済みならそのまま返す（承諾済みに後から開示同意は付けない）。
+// shareEmail が true のときは、その企業へメールアドレスを開示する同意日時も同じ更新で残す（SOCAIAGENT-897）。
+// ゲスト・機能無効のときは同意を記録しない。
+func (s *ScoutService) Accept(ctx context.Context, userID, scoutID uint, shareEmail bool) (*models.Scout, error) {
 	scout, err := s.store.FindByIDForUser(userID, scoutID)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
@@ -455,17 +486,33 @@ func (s *ScoutService) Accept(userID, scoutID uint) (*models.Scout, error) {
 	if scout.Status == models.ScoutStatusAccepted {
 		return scout, nil
 	}
-	if err := s.store.UpdateStatusForUser(
-		userID, scoutID,
+	var sharedAt *time.Time
+	if shareEmail && s.canShareContact(userID) {
+		now := s.now()
+		sharedAt = &now
+	}
+	if err := s.store.AcceptForUser(
+		ctx, userID, scoutID,
 		[]string{models.ScoutStatusSent, models.ScoutStatusViewed},
-		models.ScoutStatusAccepted,
+		sharedAt,
 	); err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			return nil, ErrScoutNotFound
 		}
 		return nil, err
 	}
+	// 件数を数えるための記録。メールアドレスは出さない。
+	log.Printf("[ScoutService] スカウト承諾 scout_id=%d contact_shared=%t", scoutID, sharedAt != nil)
 	return s.store.FindByIDForUser(userID, scoutID)
+}
+
+// canShareContact は学生がメール開示に同意できる状態か。ゲストは開示するメールが無いので記録しない。
+func (s *ScoutService) canShareContact(userID uint) bool {
+	if !s.ContactShareEnabled() || s.users == nil {
+		return false
+	}
+	u, err := s.users.GetUserByID(userID)
+	return err == nil && u != nil && !u.IsGuest && !u.IsWithdrawn() && strings.TrimSpace(u.Email) != ""
 }
 
 func (s *ScoutService) Decline(userID, scoutID uint) (*models.Scout, error) {
