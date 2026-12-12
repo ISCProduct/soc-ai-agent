@@ -197,8 +197,10 @@ jobs:
           # Closes/Fixes/Resolves に加えて Refs/Related/See も拾う。
           # このリポジトリでは「Refs #1158」「Refs #1332」という書き方が実際に使われており、
           # キーワードを絞っていたせいで同期が漏れていた。
+          # 直前が英字のときは語の途中（foresee #12 / prefs #3 など）なので拾わない。
+          # \b だと日本語の直後（「対応Refs #9」）も語の途中と見なされて拾えないので、英字だけを見る。
           ISSUE_REF_RE = re.compile(
-              r'(?:closes?|fixes?|resolves?|refs?|related(?:\s+to)?|see|issues?)\s*[:：]?\s*#(\d+)',
+              r'(?<![A-Za-z])(?:closes?|fixes?|resolves?|refs?|related(?:\s+to)?|see|issues?)\s*[:：]?\s*#(\d+)',
               re.IGNORECASE,
           )
 
@@ -208,7 +210,12 @@ jobs:
           # 本文への記述は書き忘れるが、ブランチ名の番号は普段から入れているので
           # 追加の手間なく拾える経路として持っておく。2桁以上に限るのは
           # chore/repo-cleanup-phase1 のような「番号ではない数字」を避けるため。
-          BRANCH_NUM_RE = re.compile(r'(?:^|/)(?:issue[-_]?)?(\d{2,6})(?:[-_/]|$)')
+          # 日付の形（2026-q4-plan / 2026-12-plan）は番号ではないので拾わない。
+          # 2000〜2099 は実在の Issue 番号でもあるため、年号を一律には除かず、
+          # 直後に「月（1〜2桁）」か「四半期（q1〜q4）」が続く形だけを除く。
+          BRANCH_NUM_RE = re.compile(
+              r'(?:^|/)(?!20\d\d-(?:\d{1,2}|[qQ][1-4])(?:[-_/]|$))(?:issue[-_]?)?(\d{2,6})(?:[-_/]|$)'
+          )
 
           def candidate_issue_numbers(title, body, head_ref):
               """Backlog キーの解決元になりうる GitHub の番号を、確度の高い順に返す"""
