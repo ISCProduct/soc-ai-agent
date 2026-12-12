@@ -202,6 +202,7 @@ export function useCompanyList() {
   else if (filterIndustry) filterSummaryParts.push(filterIndustry)
   if (filterReadiness === 'ready') filterSummaryParts.push('情報がそろっている')
   if (filterReadiness === 'missing') filterSummaryParts.push('情報が足りない')
+  if (filterReadiness === 'no_corporate_number') filterSummaryParts.push('法人番号が未解決')
   if (groupByIndustry) filterSummaryParts.push('業界別に表示')
   const filterSummary = filterSummaryParts.join(' / ')
 
