@@ -223,7 +223,7 @@ OAuth コールバックはトークンを URL に載せず、`/auth/callback?co
 | POST | `/api/interviews` | セッション作成 |
 | GET | `/api/interviews?page=&limit=` | セッション一覧 |
 | POST | `/api/interviews/{id}/start` | 開始（チャットスコアをAIプロンプトに注入） |
-| POST | `/api/interviews/{id}/turn` | 1ターン実行（音声→テキスト→AI→音声）。`/start-turn` とともに任意の `stage`（`first` / `second` / `final`）で面接の段階を指定でき、質問の重点をその段階に合わせる。不明な値・未指定は従来どおり（SOCAIAGENT-853） |
+| POST | `/api/interviews/{id}/turn` | 1ターン実行（音声→テキスト→AI→音声）。`/start-turn` とともに任意の `stage`（`first` / `second` / `final`）で面接の段階を指定でき、質問の重点をその段階に合わせる。不明な値・未指定は従来どおり（SOCAIAGENT-853）。学生の画面では、企業選択画面で段階を選ぶ。予定に同じ企業名（前後の空白を除いた完全一致。予定の会社名は自由入力なので表記ゆれは一致しない）の今日以降の1次・2次・最終面接があれば、その段階を初めから選ぶ。マッチング結果から企業を指定してロビーへ直行した場合は段階を選ぶ画面を通らないため、段階は指定なしになる |
 | POST | `/api/interviews/{id}/finish` | 終了・レポート生成キュー |
 | POST | `/api/interviews/{id}/utterances` | 学生の発話保存（保存するのは `role=user` のみ。`role=ai` は保存せず 204）。面接官の発話は `/start-turn`・`/turn` の中でサーバーが保存する（#1969）。`client_utterance_id` を付けると再送が冪等になる（#1476） |
 | GET | `/api/interviews/{id}/report` | レポート取得 |

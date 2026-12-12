@@ -25,6 +25,11 @@ describe('stageFromSchedule', () => {
     expect(stageFromSchedule(events, 'A社', now)).toBe('second')
   })
 
+  it('当日の面接は時刻が過ぎていても使う（今日の0時以降）。前日は使わない', () => {
+    expect(stageFromSchedule([ev('A社', '最終面接', '2026-12-12T08:00:00+09:00')], 'A社', now)).toBe('final')
+    expect(stageFromSchedule([ev('A社', '最終面接', '2026-12-11T23:59:00+09:00')], 'A社', now)).toBe('')
+  })
+
   it('過去の予定・別の会社・面接以外の段階は使わない', () => {
     const events = [
       ev('A社', '1次面接', '2026-12-01T10:00:00+09:00'),

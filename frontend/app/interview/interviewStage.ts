@@ -19,17 +19,22 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 
 /**
  * 予定（/api/schedule の応答）から、その会社の次の面接の段階を返す。無ければ ''（指定なし）。
- * 過去の予定・書類選考や内定など面接以外の段階は使わない。
+ * 対象は今日（ローカル時刻の0時）以降の予定。当日の面接は、時刻を過ぎていても使う。
+ * 書類選考や内定など面接以外の段階は使わない。
+ * 会社名は前後の空白を除いた完全一致だけで照合する。予定の会社名は学生の自由入力なので、
+ * 「株式会社」の有無や表記ゆれがあると一致せず、その場合は指定なし（学生が選ぶ）になる。
  */
 export function stageFromSchedule(events: unknown, companyName: string, now: Date = new Date()): InterviewStage | '' {
   const name = companyName.trim()
   if (!name || !Array.isArray(events)) return ''
+  const startOfToday = new Date(now)
+  startOfToday.setHours(0, 0, 0, 0)
   let best: { at: number; stage: InterviewStage } | null = null
   for (const ev of events) {
     if (!isRecord(ev) || typeof ev.company_name !== 'string' || ev.company_name.trim() !== name) continue
     const stage = INTERVIEW_STAGES.find((s) => s.scheduleStage === ev.stage)?.id
     const at = typeof ev.scheduled_at === 'string' ? Date.parse(ev.scheduled_at) : NaN
-    if (!stage || !Number.isFinite(at) || at < now.getTime()) continue
+    if (!stage || !Number.isFinite(at) || at < startOfToday.getTime()) continue
     if (!best || at < best.at) best = { at, stage }
   }
   return best?.stage ?? ''

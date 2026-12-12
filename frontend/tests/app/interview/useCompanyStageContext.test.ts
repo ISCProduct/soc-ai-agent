@@ -23,7 +23,7 @@ describe('useCompanyStageContext', () => {
     const { result } = renderHook(() => useCompanyStageContext(3, 'A社'))
     await waitFor(() => {
       expect(result.current.positions).toEqual([{ id: 1, title: '組込みエンジニア' }])
-      expect(result.current.scheduledStage).toBe('second')
+      expect(result.current.scheduled).toEqual({ companyName: 'A社', stage: 'second' })
     })
   })
 
@@ -32,7 +32,32 @@ describe('useCompanyStageContext', () => {
     const { result } = renderHook(() => useCompanyStageContext(3, 'A社'))
     await waitFor(() => expect(global.fetch).toHaveBeenCalledTimes(2))
     expect(result.current.positions).toEqual([])
-    expect(result.current.scheduledStage).toBe('')
+    // 予定が読めなくても「取り終えた」として指定なしを返す（学生が選ぶ）
+    await waitFor(() => expect(result.current.scheduled).toEqual({ companyName: 'A社', stage: '' }))
+  })
+
+  it('予定は最初に1回だけ取り、企業名が変わったら手元の予定から段階を出し直す', async () => {
+    global.fetch = jest.fn((input: RequestInfo | URL) => {
+      if (String(input).includes('/api/schedule')) {
+        return json([
+          { company_name: 'A社', stage: '2次面接', scheduled_at: future },
+          { company_name: 'B社', stage: '最終面接', scheduled_at: future },
+        ])
+      }
+      return json({ positions: [] })
+    }) as unknown as typeof fetch
+    const { result, rerender } = renderHook(({ name }) => useCompanyStageContext(0, name), { initialProps: { name: 'A社' } })
+    await waitFor(() => expect(result.current.scheduled).toEqual({ companyName: 'A社', stage: 'second' }))
+    rerender({ name: 'B社' })
+    expect(result.current.scheduled).toEqual({ companyName: 'B社', stage: 'final' })
+    const scheduleCalls = (global.fetch as jest.Mock).mock.calls.filter((c) => String(c[0]).includes('/api/schedule'))
+    expect(scheduleCalls).toHaveLength(1)
+  })
+
+  it('予定を取り終えるまでは null（初期選択をまだ適用しない）', () => {
+    global.fetch = jest.fn(() => new Promise(() => {})) as unknown as typeof fetch
+    const { result } = renderHook(() => useCompanyStageContext(0, 'A社'))
+    expect(result.current.scheduled).toBeNull()
   })
 
   it('DB 未登録の企業（id=0）は募集職種を取りに行かない', async () => {

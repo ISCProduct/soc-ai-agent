@@ -115,19 +115,37 @@ function InterviewContent() {
     }
   }, [loading, searchParams])
 
-  // 予定に次の面接があれば、その段階を初めから選んでおく（SOCAIAGENT-853）。
-  // 選択画面のときだけ。下書きから復元したロビーの段階は上書きしない。学生はあとから変えられる
-  useEffect(() => {
-    if (status !== 'selection') return
-    setInterviewStage(companyStage.scheduledStage)
-    // status は依存に入れない（ロビーから戻ったときに、学生が選び直した段階を戻さないため）
-  }, [companyStage.scheduledStage])
+  // 面接の段階の初期選択（SOCAIAGENT-853）。
+  // 予定に次の面接があれば、その企業の予定を取り終えた時点で1回だけ、その段階を選んでおく。
+  // 学生が手で選んだあとは適用しない（遅れて届いた予定で上書きしない）。選択画面のときだけ動かし、
+  // 下書きから復元したロビーの段階は上書きしない。
+  const stageTouchedRef = useRef(false)
+  const stageAppliedForRef = useRef<string | null>(null)
+  const chooseInterviewStage = useCallback((stage: InterviewStage | '') => {
+    stageTouchedRef.current = true
+    setInterviewStage(stage)
+  }, [])
 
-  // 企業を切り替えたら、前の企業の募集職種を選んだままにしない
+  // 企業（id か名前）が変わったら、段階を指定なしに戻し、前の企業の募集職種も選んだままにしない。
+  // この effect は下の初期選択より先に置く（同じ描画で両方動くとき、戻してから選ぶ）
   useEffect(() => {
     if (status !== 'selection') return
+    stageTouchedRef.current = false
+    stageAppliedForRef.current = null
+    setInterviewStage('')
     setSelectedPosition((prev) => (prev.id.startsWith('job-') ? POSITIONS[0] : prev))
-  }, [interviewCompany?.id])
+    // status は依存に入れない（ロビーから戻っただけで、学生が選び直した段階を戻さないため）
+  }, [interviewCompany?.id, interviewCompany?.name])
+
+  const scheduledStage = companyStage.scheduled
+  useEffect(() => {
+    if (status !== 'selection' || !scheduledStage || stageTouchedRef.current) return
+    const name = (interviewCompany?.name ?? '').trim()
+    // 別の企業名に対する結果や、すでに適用した企業には使わない
+    if (!name || scheduledStage.companyName !== name || stageAppliedForRef.current === name) return
+    stageAppliedForRef.current = name
+    setInterviewStage(scheduledStage.stage)
+  }, [scheduledStage])
 
   // リロード時: sessionStorage の下書きからロビー（企業・職種）を復元する
   useEffect(() => {
@@ -379,7 +397,7 @@ function InterviewContent() {
         questionDurationSeconds={questionDurationSeconds}
         companyPositions={companyStage.positions}
         interviewStage={interviewStage}
-        setInterviewStage={setInterviewStage}
+        setInterviewStage={chooseInterviewStage}
         onStartInterview={() => {
           if (interviewCompany?.name) {
             saveInterviewLobbyDraft({
