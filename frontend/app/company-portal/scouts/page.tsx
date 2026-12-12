@@ -119,7 +119,7 @@ export default function CompanyPortalScoutsPage() {
               {s.student_email && (
                 <Typography variant="body2" sx={{ mb: 1 }}>
                   連絡先メール:{' '}
-                  <Link href={`mailto:${encodeURI(s.student_email)}`}>{s.student_email}</Link>
+                  <Link href={mailtoHref(s.student_email)}>{s.student_email}</Link>
                 </Typography>
               )}
               <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>
@@ -168,4 +168,11 @@ export default function CompanyPortalScoutsPage() {
       )}
     </PageContainer>
   )
+}
+
+// mailto のアドレスは ? や & が宛先以外のヘッダーとして解釈されないよう、@ の前後を別々にエンコードする。
+function mailtoHref(email: string): string {
+  const at = email.lastIndexOf('@')
+  if (at < 0) return `mailto:${encodeURIComponent(email)}`
+  return `mailto:${encodeURIComponent(email.slice(0, at))}@${encodeURIComponent(email.slice(at + 1))}`
 }
