@@ -35,5 +35,45 @@
       "SimpleRBACAuthorizationProvider",
       "chroma_server_authz"
     ]
+  },
+  {
+    "id": "PYSEC-2026-4403",
+    "package": "orjson",
+    "reason": "orjson.loads() でハッシュが衝突すると、別のキーが入れ替わる問題。rag は orjson を直接呼ばず、chromadb・langsmith が内部で使う間接依存。最新の 3.13.0 まで影響を受け、修正版は未リリース。修正版が出たら constraints.txt で固定して例外を外す。",
+    "expires": "2026-12-31",
+    "forbidden_patterns": [
+      "import\\s+[^\\n]*\\borjson\\b",
+      "from\\s+orjson\\s+import"
+    ]
+  },
+  {
+    "id": "PYSEC-2026-4404",
+    "package": "orjson",
+    "reason": "orjson.dumps() で、文字列の直後に数値が続くとヒープバッファがあふれる問題。rag は orjson を直接呼ばず、chromadb・langsmith が内部で使う間接依存。最新の 3.13.0 まで影響を受け、修正版は未リリース。修正版が出たら constraints.txt で固定して例外を外す。",
+    "expires": "2026-12-31",
+    "forbidden_patterns": [
+      "import\\s+[^\\n]*\\borjson\\b",
+      "from\\s+orjson\\s+import"
+    ]
+  },
+  {
+    "id": "PYSEC-2026-4405",
+    "package": "orjson",
+    "reason": "orjson.loads() で解放済みの memoryview を渡すと use-after-free になる問題。rag は orjson を直接呼ばず、chromadb・langsmith が内部で使う間接依存。最新の 3.13.0 まで影響を受け、修正版は未リリース。修正版が出たら constraints.txt で固定して例外を外す。",
+    "expires": "2026-12-31",
+    "forbidden_patterns": [
+      "import\\s+[^\\n]*\\borjson\\b",
+      "from\\s+orjson\\s+import"
+    ]
+  },
+  {
+    "id": "PYSEC-2026-4406",
+    "package": "orjson",
+    "reason": "orjson.dumps() でネストした配列を閉じるときにヒープバッファがあふれる問題。rag は orjson を直接呼ばず、chromadb・langsmith が内部で使う間接依存。最新の 3.13.0 まで影響を受け、修正版は未リリース。修正版が出たら constraints.txt で固定して例外を外す。",
+    "expires": "2026-12-31",
+    "forbidden_patterns": [
+      "import\\s+[^\\n]*\\borjson\\b",
+      "from\\s+orjson\\s+import"
+    ]
   }
 ]
