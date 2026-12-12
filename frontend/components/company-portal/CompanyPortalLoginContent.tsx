@@ -32,7 +32,7 @@ export function CompanyPortalLoginContent() {
     } catch (err) {
       // 理由（パスワード違い・無効化・回数制限・期限切れなど）は companyAuthService が日本語にしている
       setError(err instanceof Error ? err.message : 'ログインに失敗しました。時間をおいて再度お試しください。')
-    } finally {
+      // 成功時は遷移するまで無効のままにして二重送信させない
       setLoading(false)
     }
   }

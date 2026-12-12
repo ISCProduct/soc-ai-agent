@@ -42,7 +42,7 @@ function ResetPasswordContent() {
     } catch (err) {
       // 理由（パスワード違い・無効化・回数制限・期限切れなど）は companyAuthService が日本語にしている
       setError(err instanceof Error ? err.message : 'パスワードの再設定に失敗しました。リンクの有効期限を確認してください')
-    } finally {
+      // 成功時は遷移するまで無効のままにして二重送信させない
       setLoading(false)
     }
   }
