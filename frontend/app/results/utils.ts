@@ -39,9 +39,10 @@ export function mapRecommendationToCompany(
     id: String(rec.id || rec.ID || index + 1),
     matchId: rec.match_id || undefined,
     name: rec.category_name || rec.name || `企業 ${index + 1}`,
-    industry: rec.industry || 'IT・ソフトウェア',
+    // 業種・所在地が無い企業を既定値で埋めない。埋めると希望の条件を満たすように見える（SOCAIAGENT-850）
+    industry: rec.industry || '',
     jobTitle: rec.job_title || undefined,
-    location: rec.location || '東京都',
+    location: rec.location || '',
     employees: rec.employees || '未定',
     description: rec.reason || '詳細情報は準備中です',
     matchScore: rec.score || 0,
@@ -59,6 +60,16 @@ export function mapRecommendationToCompany(
     isApplied: rec.is_applied || false,
     applicationId: rec.application_id || undefined,
   }
+}
+
+/** 業種の表示。無ければ「業種の情報なし」（既定値で埋めない） */
+export function industryLabel(company: Pick<Company, 'industry'>): string {
+  return company.industry || '業種の情報なし'
+}
+
+/** 所在地の表示。無ければ「所在地の情報なし」（既定値で埋めない） */
+export function locationLabel(company: Pick<Company, 'location'>): string {
+  return company.location || '所在地の情報なし'
 }
 
 function toPreferenceTier(raw: unknown): PreferenceTier | undefined {

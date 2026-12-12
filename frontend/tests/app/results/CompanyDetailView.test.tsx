@@ -95,3 +95,24 @@ describe('CompanyDetailView のタブと中身の対応', () => {
     expect(screen.getAllByTestId('relation-diagram')).toHaveLength(1)
   })
 })
+
+describe('CompanyDetailView の業種・所在地', () => {
+  it('業種・所在地が無い企業は「情報なし」と書き、既定値で埋めない（SOCAIAGENT-850）', () => {
+    render(
+      <CompanyDetailView
+        company={{ ...sampleCompany, industry: '', location: '' }}
+        detailTab={0}
+        onDetailTabChange={() => {}}
+        onBack={() => {}}
+        relations={[]}
+        marketInfo={[]}
+        diagramLoading={false}
+        diagramError={null}
+      />,
+    )
+    expect(screen.getAllByText(/業種の情報なし/).length).toBeGreaterThan(0)
+    expect(screen.getByText(/所在地の情報なし/)).toBeInTheDocument()
+    expect(screen.queryByText(/IT・ソフトウェア/)).toBeNull()
+    expect(screen.queryByText(/東京都/)).toBeNull()
+  })
+})
