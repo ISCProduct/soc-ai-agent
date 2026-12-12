@@ -232,6 +232,7 @@ func SetupAdminRoutes(
 	admin.POST("/companies/web-search", adminCompanyController.WebSearchCompanyInfo, platform)
 	admin.POST("/companies/web-search-relations", adminCompanyController.WebSearchCompanyRelations, platform)
 	admin.GET("/companies/:id/gbiz-search", adminCompanyController.SearchGBiz, platform)
+	admin.GET("/companies/:id/corporate-number-candidates", adminCompanyController.CorporateNumberCandidates, platform)
 	admin.POST("/companies/:id/gbiz-sync", adminCompanyController.SyncGBiz, platform)
 	admin.POST("/companies/:id/fetch-relations", adminCompanyController.FetchCompanyRelations, platform)
 	admin.POST("/companies/:id/confirm-relations", adminCompanyController.ConfirmCompanyRelations, platform)

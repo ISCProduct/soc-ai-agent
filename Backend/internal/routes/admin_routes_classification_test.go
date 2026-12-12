@@ -180,6 +180,7 @@ var expectedAdminRouteClasses = mergeRouteClasses(
 		"POST /companies/web-search":                           classPlatform,
 		"POST /companies/web-search-relations":                 classPlatform,
 		"GET /companies/:id/gbiz-search":                       classPlatform,
+		"GET /companies/:id/corporate-number-candidates":       classPlatform,
 		"POST /companies/:id/gbiz-sync":                        classPlatform,
 		"POST /companies/:id/fetch-relations":                  classPlatform,
 		"POST /companies/:id/confirm-relations":                classPlatform,
