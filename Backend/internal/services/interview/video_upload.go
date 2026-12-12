@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"log/slog"
 	"time"
 )
 
@@ -58,6 +59,7 @@ func (s *VideoUploadService) Start(ctx context.Context, sessionID, userID uint, 
 		bg := context.Background()
 		fileID, url, err := s.store.UploadReader(bg, s3Key, video.MimeType, file)
 		if err != nil {
+			slog.Warn("interview video upload failed", "stage", "legacy_s3", "video_id", video.ID, "session_id", video.SessionID, "error", err)
 			if uerr := s.repo.UpdateStatus(bg, video.ID, "error", fmt.Sprintf("S3へのアップロードに失敗しました: %v", err), "", "", nil); uerr != nil {
 				log.Printf("[VideoUpload] UpdateStatus(error) failed video_id=%d: %v", video.ID, uerr)
 			}
@@ -213,6 +215,8 @@ func (s *VideoUploadService) settle(ctx context.Context, ds VideoDirectStore, vi
 }
 
 func (s *VideoUploadService) markError(ctx context.Context, video *models.InterviewVideo, msg string) {
+	// 録画が残らなかった件数を本番ログで数えられるようにする（SOCAIAGENT-843）。保存先のキーやURLは出さない
+	slog.Warn("interview video upload failed", "video_id", video.ID, "session_id", video.SessionID, "reason", msg)
 	if err := s.repo.UpdateStatus(ctx, video.ID, "error", msg, video.DriveFileID, "", nil); err != nil {
 		log.Printf("[VideoUpload] UpdateStatus(error) failed video_id=%d: %v", video.ID, err)
 		return

@@ -133,11 +133,12 @@ func TestResolveCompanyInfo_PrefersDBBrief(t *testing.T) {
 	repo := &briefRepoStub{
 		byID: map[uint]*models.Company{
 			42: {
-				ID:           42,
-				IsActive:     true,
-				Name:         "中小SIテスト株式会社",
-				MainBusiness: "受託開発・SES",
-				Culture:      "チームワーク重視",
+				ID:              42,
+				IsActive:        true,
+				CorporateNumber: "1234567890123",
+				Name:            "中小SIテスト株式会社",
+				MainBusiness:    "受託開発・SES",
+				Culture:         "チームワーク重視",
 			},
 		},
 	}

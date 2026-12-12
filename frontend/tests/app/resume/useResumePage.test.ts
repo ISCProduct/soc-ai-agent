@@ -171,6 +171,48 @@ describe('useResumePage handleUpload バリデーション (#1055)', () => {
   })
 })
 
+describe('useResumePage handleUpload のサイズ上限 (SOCAIAGENT-844)', () => {
+  const originalFetch = global.fetch
+  afterEach(() => {
+    global.fetch = originalFetch
+  })
+
+  it('30MB を超えるファイルは送らず、日本語で上限を伝える', async () => {
+    const fetchMock = jest.fn()
+    global.fetch = fetchMock as unknown as typeof fetch
+    const { result } = renderHook(() => useResumePage())
+    const big = new File(['x'], 'resume.pdf', { type: 'application/pdf' })
+    Object.defineProperty(big, 'size', { value: 30 * 1024 * 1024 + 1 })
+
+    act(() => {
+      result.current.setFile(big)
+    })
+    await act(async () => {
+      await result.current.handleUpload()
+    })
+
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(result.current.uploadError).toBe('ファイルが大きすぎます（上限 30MB）。ページ数を減らすか、画質を下げて保存し直してください')
+  })
+
+  it('ちょうど 30MB は送る', async () => {
+    const fetchMock = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ document: { id: 3 } }) } as unknown as Response)
+    global.fetch = fetchMock as unknown as typeof fetch
+    const { result } = renderHook(() => useResumePage())
+    const edge = new File(['x'], 'resume.pdf', { type: 'application/pdf' })
+    Object.defineProperty(edge, 'size', { value: 30 * 1024 * 1024 })
+
+    act(() => {
+      result.current.setFile(edge)
+    })
+    await act(async () => {
+      await result.current.handleUpload()
+    })
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('useResumePage handleReview のストリーム中断 (SOCAIAGENT-664)', () => {
   const originalFetch = global.fetch
 

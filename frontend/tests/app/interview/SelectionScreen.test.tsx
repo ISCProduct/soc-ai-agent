@@ -57,6 +57,114 @@ describe('SelectionScreen', () => {
     return { setSelectedPosition }
   }
 
+  it('登録企業のボタンは検索語を変えず、選択状態を読み上げる', () => {
+    const setInterviewCompany = jest.fn()
+    const setCompanySearch = jest.fn()
+    const companies = [
+      { id: 1, name: 'A社' },
+      { id: 2, name: 'B社' },
+    ]
+    const { rerender } = render(
+      <SelectionScreen
+        user={user}
+        onBack={noop}
+        interviewCompany={null}
+        setInterviewCompany={setInterviewCompany}
+        companySourceTab="db"
+        setCompanySourceTab={noop}
+        companySearch=""
+        setCompanySearch={setCompanySearch}
+        allCompanies={companies}
+        setAllCompanies={noop}
+        companiesLoading={false}
+        companiesLoadError={null}
+        onRetryCompaniesLoad={noop}
+        webSearchResults={[]}
+        setWebSearchResults={noop}
+        webSearchLoading={false}
+        webSearchError={null}
+        onRetryWebSearch={noop}
+        positionCategory="general"
+        setPositionCategory={noop}
+        selectedPosition={POSITIONS[0]}
+        setSelectedPosition={jest.fn()}
+        companyHints={null}
+        hintsLoading={false}
+        hintsError={null}
+        onRetryHints={noop}
+        questionDurationSeconds={180}
+        onStartInterview={noop}
+      />,
+    )
+    expect(screen.getByLabelText('企業名')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'A社' }))
+    expect(setInterviewCompany).toHaveBeenCalledWith({ id: 1, name: 'A社' })
+    expect(setCompanySearch).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'B社' })).toHaveAttribute('aria-pressed', 'false')
+
+    rerender(
+      <SelectionScreen
+        user={user}
+        onBack={noop}
+        interviewCompany={{ id: 1, name: 'A社' }}
+        setInterviewCompany={setInterviewCompany}
+        companySourceTab="db"
+        setCompanySourceTab={noop}
+        companySearch=""
+        setCompanySearch={setCompanySearch}
+        allCompanies={companies}
+        setAllCompanies={noop}
+        companiesLoading={false}
+        companiesLoadError={null}
+        onRetryCompaniesLoad={noop}
+        webSearchResults={[]}
+        setWebSearchResults={noop}
+        webSearchLoading={false}
+        webSearchError={null}
+        onRetryWebSearch={noop}
+        positionCategory="general"
+        setPositionCategory={noop}
+        selectedPosition={POSITIONS[0]}
+        setSelectedPosition={jest.fn()}
+        companyHints={null}
+        hintsLoading={false}
+        hintsError={null}
+        onRetryHints={noop}
+        questionDurationSeconds={180}
+        onStartInterview={noop}
+      />,
+    )
+    expect(screen.getByRole('button', { name: 'A社' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('検索欄を空にすると、入力から作った選択だけ外す', () => {
+    const setInterviewCompany = jest.fn()
+    renderScreen({
+      companySearch: 'abc',
+      interviewCompany: { id: 0, name: 'abc' },
+      setInterviewCompany,
+      allCompanies: [{ id: 2, name: 'B社' }],
+    })
+    fireEvent.change(screen.getByLabelText('企業名'), { target: { value: '' } })
+    const updater = setInterviewCompany.mock.calls.at(-1)?.[0] as (prev: { id: number; name: string } | null) => unknown
+    expect(updater({ id: 0, name: 'abc' })).toBeNull()
+    expect(updater({ id: 0, name: '別名' })).toBeNull()
+    expect(updater({ id: 5, name: 'abc' })).toBeNull()
+    expect(updater({ id: 2, name: 'B社' })).toEqual({ id: 2, name: 'B社' })
+  })
+
+  it('検索語と違う企業を選んだあと、一覧が更新されても選択を検索語へ戻さない', () => {
+    const setInterviewCompany = jest.fn()
+    renderScreen({
+      companySearch: 'abc',
+      interviewCompany: { id: 2, name: 'B社' },
+      setInterviewCompany,
+      allCompanies: [{ id: 5, name: 'abc' }, { id: 2, name: 'B社' }],
+    })
+    const updater = setInterviewCompany.mock.calls.at(-1)?.[0] as (prev: { id: number; name: string } | null) => unknown
+    expect(updater({ id: 2, name: 'B社' })).toEqual({ id: 2, name: 'B社' })
+  })
+
   it('最小限の props でステップタイトルと企業名を表示する', () => {
     renderScreen()
 

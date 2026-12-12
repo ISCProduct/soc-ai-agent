@@ -174,7 +174,7 @@ func (r *UserWithdrawalRepository) ListStaleGuestIDs(ctx context.Context, cutoff
 
 func (r *UserWithdrawalRepository) FindWithdrawalState(userID uint) (*models.User, bool, error) {
 	var user models.User
-	if err := r.db.Select("id", "withdrawn_at").First(&user, userID).Error; err != nil {
+	if err := r.db.Select("id", "withdrawn_at", "user_token_not_before").First(&user, userID).Error; err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			return nil, false, nil
 		}

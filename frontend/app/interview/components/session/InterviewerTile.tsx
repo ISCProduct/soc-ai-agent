@@ -43,7 +43,6 @@ export default function InterviewerTile(p: Props) {
           active={p.isConnected}
           pending={p.turnPending}
           acknowledgeSignal={p.studentPauseCount}
-          listening={p.recording}
         />
         <Typography
           component="span"

@@ -14,20 +14,10 @@ import { act, render } from '@testing-library/react'
 import InterviewerAvatar from '@/app/interview/components/InterviewerAvatar'
 
 type Live2DProps = { onUnavailable?: () => void }
-type ThreeProps = Live2DProps
 
 // 差し替え可能にしておき、テストごとに「正常 / 例外 / onUnavailable」を切り替える。
 let live2dImpl: ComponentType<Live2DProps> = () => <div data-testid="live2d" />
 let live2dCalls = 0
-let threeImpl: ComponentType<ThreeProps> = () => <div data-testid="three" />
-
-jest.mock('@/app/interview/components/ThreeAvatar', () => ({
-  __esModule: true,
-  default: (props: ThreeProps) => {
-    const Impl = threeImpl
-    return <Impl {...props} />
-  },
-}))
 
 jest.mock('@/app/interview/components/Live2DAvatar', () => ({
   __esModule: true,
@@ -52,23 +42,18 @@ async function renderAvatar() {
 
 describe('InterviewerAvatar', () => {
   const origFlag = process.env.NEXT_PUBLIC_LIVE2D_ENABLED
-  const origRenderer = process.env.NEXT_PUBLIC_AVATAR_RENDERER
   let consoleError: jest.SpyInstance
 
   beforeEach(() => {
     live2dCalls = 0
     live2dImpl = () => <div data-testid="live2d" />
-    threeImpl = () => <div data-testid="three" />
     // React は境界で捕まえた例外も console.error に出すため、出力を抑える。
     consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
     process.env.NEXT_PUBLIC_LIVE2D_ENABLED = 'true'
-    delete process.env.NEXT_PUBLIC_AVATAR_RENDERER
   })
   afterEach(() => {
     consoleError.mockRestore()
     process.env.NEXT_PUBLIC_LIVE2D_ENABLED = origFlag
-    if (origRenderer === undefined) delete process.env.NEXT_PUBLIC_AVATAR_RENDERER
-    else process.env.NEXT_PUBLIC_AVATAR_RENDERER = origRenderer
   })
 
   it('フラグが無ければ Live2D を読み込まず Avatar2D を出す', async () => {
@@ -98,16 +83,6 @@ describe('InterviewerAvatar', () => {
     }
     const container = await renderAvatar()
     expect(container.querySelector(EYE)).not.toBeNull()
-  })
-
-  it('three の描画で例外が出たら Live2D を出す', async () => {
-    process.env.NEXT_PUBLIC_AVATAR_RENDERER = 'three'
-    threeImpl = () => {
-      throw new Error('WebGL コンテキストを取得できない')
-    }
-    const container = await renderAvatar()
-    expect(container.querySelector('[data-testid="live2d"]')).not.toBeNull()
-    expect(container.querySelector('[data-testid="three"]')).toBeNull()
   })
 
   it('Live2D が onUnavailable を呼んだら Avatar2D へ切り替える', async () => {
