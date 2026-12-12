@@ -1,6 +1,8 @@
 package repositories
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -9,6 +11,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"Backend/domain/repository"
 	"Backend/internal/models"
 )
 
@@ -32,8 +35,27 @@ func newScoutRepoTestDB(t *testing.T) (*ScoutRepository, sqlmock.Sqlmock) {
 	return NewScoutRepository(db), mock
 }
 
-func expectScoutSendLock(mock sqlmock.Sqlmock) {
+// testScoutQuotas は日次・月次の上限（件数は十分に余っている想定）。
+var testScoutQuotas = []repository.ScoutQuota{
+	{Since: time.Date(2026, 10, 2, 0, 0, 0, 0, time.UTC), Limit: 50},
+	{Since: time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC), Limit: 500},
+}
+
+// expectCompanyLockAndCounts は companies 行の排他ロックのあとに、上限ごとの件数を数えることを期待する。
+func expectCompanyLockAndCounts(mock sqlmock.Sqlmock, counts ...int) {
 	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT id FROM companies WHERE id = \\? FOR UPDATE").
+		WithArgs(1).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
+	for i, n := range counts {
+		mock.ExpectQuery("SELECT count\\(\\*\\) FROM `scouts` WHERE company_id = \\? AND created_at >= \\?").
+			WithArgs(1, testScoutQuotas[i].Since).
+			WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(n))
+	}
+}
+
+func expectScoutSendLock(mock sqlmock.Sqlmock) {
+	expectCompanyLockAndCounts(mock, 0, 0)
 	mock.ExpectExec("INSERT INTO `scout_send_locks`").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectQuery("SELECT \\* FROM `scout_send_locks`.*FOR UPDATE").
@@ -60,7 +82,7 @@ func TestCreateScoutWithinCooldown_直列化してから保存する(t *testing.
 		Message:   "本文",
 		Status:    models.ScoutStatusSent,
 	}
-	remaining, err := repo.CreateScoutWithinCooldown(scout, 24*time.Hour, now)
+	remaining, err := repo.CreateScoutWithinCooldown(context.Background(), scout, 24*time.Hour, now, testScoutQuotas)
 	if err != nil {
 		t.Fatalf("保存に失敗: %v", err)
 	}
@@ -95,7 +117,7 @@ func TestCreateScoutWithinCooldown_クールダウン中は保存しない(t *te
 		Message:   "本文",
 		Status:    models.ScoutStatusSent,
 	}
-	remaining, err := repo.CreateScoutWithinCooldown(scout, 24*time.Hour, now)
+	remaining, err := repo.CreateScoutWithinCooldown(context.Background(), scout, 24*time.Hour, now, testScoutQuotas)
 	if err != nil {
 		t.Fatalf("クールダウン判定に失敗: %v", err)
 	}
@@ -107,5 +129,38 @@ func TestCreateScoutWithinCooldown_クールダウン中は保存しない(t *te
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("クールダウン中に INSERT した: %v", err)
+	}
+}
+
+// TestCreateScoutWithinCooldown_上限に達していれば保存しない は、企業ごとの送信上限（SOCAIAGENT-694）を
+// companies 行の排他ロックを取ったあと、同じトランザクションで数えて判定することを固定する。
+// 判定をトランザクションの外に出すと、別々の学生への同時送信が全部上限未満と見て保存される。
+func TestCreateScoutWithinCooldown_上限に達していれば保存しない(t *testing.T) {
+	tests := []struct {
+		name   string
+		counts []int
+	}{
+		{"日次の上限", []int{50}},
+		{"月次の上限", []int{10, 500}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo, mock := newScoutRepoTestDB(t)
+			expectCompanyLockAndCounts(mock, tt.counts...)
+			mock.ExpectRollback()
+
+			scout := &models.Scout{CompanyID: 1, UserID: 101, SentBy: 9, Message: "本文", Status: models.ScoutStatusSent}
+			now := time.Date(2026, 10, 2, 12, 0, 0, 0, time.UTC)
+			_, err := repo.CreateScoutWithinCooldown(context.Background(), scout, 24*time.Hour, now, testScoutQuotas)
+			if !errors.Is(err, repository.ErrScoutQuotaExceeded) {
+				t.Fatalf("want ErrScoutQuotaExceeded got %v", err)
+			}
+			if scout.ID != 0 {
+				t.Fatalf("保存されている id=%d", scout.ID)
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatalf("上限超過なのにロック行・INSERT へ進んだ: %v", err)
+			}
+		})
 	}
 }
