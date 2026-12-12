@@ -37,6 +37,7 @@ import {
 } from './companyDetailUtils'
 import { fetchWithTimeout } from '@/lib/fetch-timeout'
 import { ProvenanceBadge } from '@/components/company/ProvenanceBadge'
+import { BasicOnlyNotice } from '@/components/company/BasicOnlyNotice'
 import { BottomNavSpacer } from '@/components/common/BottomNavSpacer'
 
 type RelationTab = 'capital' | 'business'
@@ -222,15 +223,17 @@ export default function PageContent() {
                   <ProvenanceBadge provenance={company.provenance.basic} target="基本情報" />
                 </Stack>
               </Box>
-              <Box sx={{ textAlign: { xs: 'left', sm: 'right' } }}>
-                <Stack direction="row" spacing={0.75} alignItems="center" justifyContent={{ sm: 'flex-end' }}>
-                  <StarIcon sx={{ color: '#f59e0b' }} />
-                  <Typography variant="h5" fontWeight={700} color="primary.main">
-                    {company.matchScore}%
-                  </Typography>
-                </Stack>
-                <Typography variant="body2" color="text.secondary">マッチ度</Typography>
-              </Box>
+              {company.matchScore !== null && (
+                <Box sx={{ textAlign: { xs: 'left', sm: 'right' } }}>
+                  <Stack direction="row" spacing={0.75} alignItems="center" justifyContent={{ sm: 'flex-end' }}>
+                    <StarIcon sx={{ color: '#f59e0b' }} />
+                    <Typography variant="h5" fontWeight={700} color="primary.main">
+                      {company.matchScore}%
+                    </Typography>
+                  </Stack>
+                  <Typography variant="body2" color="text.secondary">マッチ度</Typography>
+                </Box>
+              )}
             </Stack>
 
             <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} sx={{ mb: 2.5 }}>
@@ -294,13 +297,16 @@ export default function PageContent() {
         >
           <Card sx={{ borderRadius: 2 }}>
             <CardContent>
+              {company.basicOnly && <BasicOnlyNotice />}
               <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.5 }}>
                 <BusinessIcon fontSize="small" />
                 <Typography fontWeight={700}>企業概要</Typography>
               </Stack>
-              <Typography variant="body2" sx={{ lineHeight: 1.8, whiteSpace: 'pre-wrap' }}>
-                {company.description || '概要未登録'}
-              </Typography>
+              {!company.basicOnly && (
+                <Typography variant="body2" sx={{ lineHeight: 1.8, whiteSpace: 'pre-wrap' }}>
+                  {company.description || '概要未登録'}
+                </Typography>
+              )}
             </CardContent>
           </Card>
 

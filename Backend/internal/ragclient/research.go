@@ -43,6 +43,12 @@ type ResearchHit struct {
 	AsOf       string  `json:"as_of"`
 }
 
+// SimilarCompany は企業文章ベクトルから求めた類似企業。
+type SimilarCompany struct {
+	CompanyID uint    `json:"company_id"`
+	Score     float64 `json:"score"`
+}
+
 // ResearchClient は RAG の企業研究エンドポイントを呼ぶ。baseURL が空なら呼ばない。
 type ResearchClient struct {
 	baseURL string
@@ -72,6 +78,15 @@ func (c *ResearchClient) Query(ctx context.Context, companyIDs []uint, question 
 	}
 	err := c.post(ctx, "/company-research/query", map[string]any{"company_ids": companyIDs, "question": question, "top_k": topK}, &resp)
 	return resp.Hits, resp.Usage, err
+}
+
+// Similar は保存済みの企業文章ベクトルから類似企業を探す。
+func (c *ResearchClient) Similar(ctx context.Context, companyID uint, limit int) ([]SimilarCompany, error) {
+	var resp struct {
+		Companies []SimilarCompany `json:"companies"`
+	}
+	err := c.post(ctx, "/company-research/similar", map[string]any{"company_id": companyID, "limit": limit}, &resp)
+	return resp.Companies, err
 }
 
 func (c *ResearchClient) post(ctx context.Context, path string, payload any, out any) error {

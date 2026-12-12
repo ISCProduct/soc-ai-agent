@@ -108,7 +108,6 @@ export default function CompanyPortalApplicationsPage() {
     try {
       await companyApplicationService.updateStatus(id, next)
       await Promise.all([load(offset, status), loadCounts()])
-      setError('')
     } catch (e) {
       setError(e instanceof Error ? e.message : '更新できませんでした')
     } finally {

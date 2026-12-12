@@ -47,6 +47,8 @@ export function StudentSearchContent() {
   const [error, setError] = useState('')
   // セマンティック検索中は関連度順のためページングを無効化する
   const [isSemantic, setIsSemantic] = useState(false)
+  // 審査前の企業向けの一覧（仮名表示）。詳細・AI 検索へは進めない（SOCAIAGENT-907）
+  const [restricted, setRestricted] = useState(false)
   // 検索の応答が前後したとき、最後に出した検索の結果だけを反映するための連番
   const searchSeq = useRef(0)
 
@@ -77,6 +79,7 @@ export function StudentSearchContent() {
         if (!isLatest()) return
         setItems(result.items)
         setTotal(result.total)
+        setRestricted(Boolean(result.restricted))
         setIsSemantic(Boolean(query))
         setPage(query ? 0 : nextPage)
       } catch (e) {
@@ -111,9 +114,11 @@ export function StudentSearchContent() {
         if (!isLatest()) return
         setItems(result.items)
         setTotal(result.total)
+        setRestricted(Boolean(result.restricted))
       })
-      .catch(() => {
-        if (isLatest()) setError('学生一覧の取得に失敗しました')
+      .catch((e: unknown) => {
+        // サーバーの理由を捨てずに出す。理由が無いときだけ決まり文句にする
+        if (isLatest()) setError(e instanceof Error && e.message ? e.message : '学生一覧の取得に失敗しました')
       })
       .finally(() => {
         if (isLatest()) setLoading(false)
@@ -155,7 +160,12 @@ export function StudentSearchContent() {
             placeholder="例: リーダーシップ経験があってReactができる学生"
             value={semanticQuery}
             onChange={(e) => setSemanticQuery(e.target.value)}
-            helperText="入力すると意味の近い学生を関連度順で表示します（下のフィルタと併用できます）"
+            disabled={restricted}
+            helperText={
+              restricted
+                ? '自然文での検索は、企業の審査が完了すると使えます'
+                : '入力すると意味の近い学生を関連度順で表示します（下のフィルタと併用できます）'
+            }
             sx={{ mb: 2 }}
           />
           <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} sx={{ mb: 2 }}>
@@ -217,6 +227,12 @@ export function StudentSearchContent() {
         </Alert>
       )}
 
+      {restricted && !error && (
+        <Alert severity="info" sx={{ mb: 2 }}>
+          企業の審査が完了するまでは、学生を仮名で表示し、氏名・学校名などは表示しません。学生の詳細の閲覧とスカウトの送信は、審査完了後に使えます。
+        </Alert>
+      )}
+
       {loading ? (
         <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}>
           <CircularProgress />
@@ -227,24 +243,24 @@ export function StudentSearchContent() {
             {isSemantic ? `関連度順 ${items.length} 件` : `${total} 件`}
           </Typography>
 
-          {items.length === 0 ? (
+          {error ? null : items.length === 0 ? (
             <Alert severity="info">条件に一致する学生が見つかりませんでした。</Alert>
           ) : (
             <Stack spacing={2}>
-              {items.map((student) => (
+              {items.map((student, index) => (
                 <Card
-                  key={student.user_id}
+                  key={student.user_id || student.pseudonym || index}
                   elevation={0}
                   sx={{
                     border: '1px solid',
                     borderColor: 'divider',
                     borderRadius: '4px',
-                    cursor: 'pointer',
+                    cursor: restricted ? 'default' : 'pointer',
                   }}
-                  onClick={() => router.push(`/company-portal/students/${student.user_id}`)}
+                  onClick={restricted ? undefined : () => router.push(`/company-portal/students/${student.user_id}`)}
                 >
                   <CardContent>
-                    <Typography variant="h6">{student.name || '氏名非公開'}</Typography>
+                    <Typography variant="h6">{student.name || student.pseudonym || '氏名非公開'}</Typography>
                     <Typography variant="body2" color="text.secondary">
                       {[student.school_name, student.target_level].filter(Boolean).join(' / ')}
                     </Typography>

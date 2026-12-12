@@ -1,7 +1,7 @@
 # 実装に登録されている全エンドポイント。
 # 手で編集しない。次のコマンドで生成する:
 #   cd Backend && go test ./internal/routes/ -run TestRouteCatalog -update
-# 合計 348 本
+# 合計 358 本
 GET /api/ability-assessments
 POST /api/ability-assessments/:templateId/sessions
 GET /api/ability-assessments/sessions/:sessionId
@@ -30,6 +30,7 @@ POST /api/admin/companies/:id/company-users
 PATCH /api/admin/companies/:id/company-users/:userID
 POST /api/admin/companies/:id/confirm-info
 POST /api/admin/companies/:id/confirm-relations
+GET /api/admin/companies/:id/corporate-number-candidates
 POST /api/admin/companies/:id/fetch-all
 POST /api/admin/companies/:id/fetch-info
 POST /api/admin/companies/:id/fetch-jobs
@@ -117,6 +118,8 @@ POST /api/admin/schools/:id/job-suppressions
 DELETE /api/admin/schools/:id/job-suppressions/:jobId
 POST /api/admin/schools/:id/members
 DELETE /api/admin/schools/:id/members/:user_id
+GET /api/admin/schools/:id/saml
+PUT /api/admin/schools/:id/saml
 GET /api/admin/score-validation/calibration
 GET /api/admin/score-validation/calibration/history
 POST /api/admin/score-validation/calibration/run
@@ -150,6 +153,7 @@ GET /api/admin/users
 DELETE /api/admin/users/:id
 PUT /api/admin/users/:id
 POST /api/admin/users/purge-expired
+POST /api/admin/vector/company-research/reindex
 POST /api/admin/vector/reembed
 GET /api/admin/vector/status
 POST /api/admin/whats-new/ingest
@@ -183,6 +187,11 @@ POST /api/auth/register
 POST /api/auth/request-registration
 POST /api/auth/resend-verification
 POST /api/auth/reset-password
+GET /api/auth/saml/:school_id
+POST /api/auth/saml/:school_id/acs
+GET /api/auth/saml/:school_id/login
+GET /api/auth/saml/:school_id/metadata
+GET /api/auth/saml/lookup
 GET /api/auth/user
 GET /api/auth/verify-email
 POST /api/auth/verify-registration
@@ -211,6 +220,7 @@ GET /api/companies/:id/job-positions
 GET /api/companies/:id/market-info
 GET /api/companies/:id/relations
 POST /api/companies/:id/research-chat
+GET /api/companies/:id/similar
 GET /api/companies/brief
 GET /api/companies/correlation-options
 POST /api/companies/interview-hints

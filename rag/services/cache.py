@@ -11,6 +11,7 @@ import threading
 from collections import OrderedDict
 from typing import List, Optional, Tuple
 
+from services.langchain_runtime import embedding_cache_fingerprint
 from vector_store import get_cached_documents, set_cached_documents
 
 logger = logging.getLogger("main")
@@ -33,8 +34,8 @@ _query_embeddings_lock = threading.Lock()
 
 
 def _query_key(query: str) -> Tuple[str, str]:
-    """(モデル名, クエリの SHA-256)。文の長さによらずキーの大きさを一定にする。"""
-    digest = hashlib.sha256(query.encode("utf-8")).hexdigest()
+    """(モデル名, 接続先とクエリの SHA-256)。文の長さによらずキーを一定にする。"""
+    digest = hashlib.sha256(f"{embedding_cache_fingerprint()}:{query}".encode("utf-8")).hexdigest()
     return (os.getenv("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small"), digest)
 
 
