@@ -377,7 +377,7 @@ docker compose down              # 停止 + 削除（named volume は残る）
 | `frontend` | Next.js | 3000 | |
 | `chroma` | ベクトル DB | 8000 | 永続 volume `chroma_data` |
 | `rag-review` | 職務経歴書 / hints RAG | 9000 | Chroma 依存 |
-| `company-graph` | 企業スクレイピング | 9100 | |
+| `company-graph` | 企業スクレイピング | 9100 | ローカルの compose.yml のみ。staging / 本番には載せない |
 | `migrate` | DBマイグレーション適用 | - | **profile `tools`**。`docker compose --profile tools run --rm migrate` |
 
 ---

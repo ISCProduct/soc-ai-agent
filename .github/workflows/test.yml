@@ -305,6 +305,11 @@ jobs:
       - name: Dockerfile の非root実行の検査
         run: ./automation/test/dockerfile-nonroot-test.sh
 
+      # company-graph はローカルの compose.yml だけ。staging 用の定義へ戻すと
+      # 載せ忘れに見え、本番へ広げる入口になる（SOCAIAGENT-570）。
+      - name: company-graph をローカル専用にする検査
+        run: ./automation/test/company-graph-local-only-test.sh
+
       # 静的エラーページの文言と OGP。terraform が file() で読んで S3 へ配るので、
       # ここが崩れると本番の停止中案内がそのまま崩れる。検査自体は前からあったが
       # どこからも呼ばれておらず、文言を変えても誰も気づけなかった。
