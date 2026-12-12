@@ -252,6 +252,24 @@ func ttsVoiceForGenderAndLang(gender, lang string) string {
 	}
 }
 
+// interviewerTTSVoices は面接官モデル（Live2D の識別子）ごとの tts-1 の声（SOCAIAGENT-922）。
+// どちらも落ち着いた成人の面接官（スーツ姿）なので、明るく若い印象の shimmer から落ち着いた声に寄せる。
+// 言語で声を変えない（同じ人物が話しているように聞こえるようにする）。試聴して変えるときはここだけ直す。
+var interviewerTTSVoices = map[string]string{
+	"female-interviewer": "sage",
+	"male-interviewer":   "onyx",
+}
+
+// ttsVoiceForInterviewer は面接官モデルの声を返す。割り当てが無ければ性別・言語の声に戻る。
+// モデルは性別から決まる（frontend の live2d-loader.ts modelUrlForGender と同じ命名）。
+// Live2D が無効で 2D イラストを出す環境でも、同じ性別なら同じ声になる。
+func ttsVoiceForInterviewer(gender, lang string) string {
+	if v, ok := interviewerTTSVoices[gender+"-interviewer"]; ok {
+		return v
+	}
+	return ttsVoiceForGenderAndLang(gender, lang)
+}
+
 // TTSVoiceForGenderAndLang is an exported wrapper for ttsVoiceForGenderAndLang for external tests.
 func TTSVoiceForGenderAndLang(gender, lang string) string {
 	return ttsVoiceForGenderAndLang(gender, lang)

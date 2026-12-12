@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -293,7 +294,7 @@ func TestLocalTTS_WAVでなければエラー(t *testing.T) {
 		_, _ = w.Write([]byte(`{}`))
 	}))
 	defer server.Close()
-	if _, err := (&LocalTTS{URL: server.URL, Speaker: "1"}).Speak(context.Background(), "こんにちは"); err == nil {
+	if _, err := (&LocalTTS{URL: server.URL, Speaker: "1"}).Speak(context.Background(), "こんにちは", ""); err == nil {
 		t.Fatal("WAV でない応答をエラーにしない")
 	}
 }
@@ -401,5 +402,47 @@ func TestLocalLLM_thinkだけの応答はエラー(t *testing.T) {
 		if err == nil {
 			t.Fatalf("%q を成功にした", content)
 		}
+	}
+}
+
+// 予備の VOICEVOX も OpenAI の声ごとの話者を使い、対応が無ければ既定の話者に戻る（SOCAIAGENT-922）。
+func TestLocalTTS_声ごとの話者を使う(t *testing.T) {
+	var speakers []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		speakers = append(speakers, r.URL.Query().Get("speaker"))
+		if r.URL.Path == "/synthesis" {
+			_, _ = w.Write([]byte("RIFF\x00\x00\x00\x00WAVEfmt "))
+			return
+		}
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer server.Close()
+	tts := &LocalTTS{URL: server.URL, Speaker: "1", Speakers: map[string]string{"onyx": "13"}}
+
+	tests := []struct {
+		voice string
+		want  string
+	}{
+		{voice: "onyx", want: "13,13"},
+		{voice: "sage", want: "1,1"},
+		{voice: "", want: "1,1"},
+	}
+	for _, tt := range tests {
+		speakers = nil
+		if _, err := tts.Speak(context.Background(), "次の質問です", tt.voice); err != nil {
+			t.Fatalf("voice=%q: %v", tt.voice, err)
+		}
+		if got := strings.Join(speakers, ","); got != tt.want {
+			t.Fatalf("voice=%q の話者 = %s, want %s", tt.voice, got, tt.want)
+		}
+	}
+}
+
+func TestConfigFromEnv_声ごとの話者(t *testing.T) {
+	t.Setenv("AI_FAILOVER_LOCAL_TTS_SPEAKERS", " sage=14, onyx = 13 ,broken,=5,ash=")
+	got := ConfigFromEnv().TTSSpeakers
+	want := map[string]string{"sage": "14", "onyx": "13"}
+	if !maps.Equal(got, want) {
+		t.Fatalf("TTSSpeakers = %v, want %v", got, want)
 	}
 }
