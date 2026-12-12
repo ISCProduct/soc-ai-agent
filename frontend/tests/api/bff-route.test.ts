@@ -20,7 +20,7 @@ describe('/api/bff/[...path]', () => {
     return { url: String(url), init: init as RequestInit, headers: (init as RequestInit).headers as Record<string, string> }
   }
 
-  it.each(['admin/users', 'user/profile-secret', 'interviewsX', 'auth/refresh'])('許可リストに無いパス %s は 404 で、Backend に送らない', async (path) => {
+  it.each(['admin/users', 'user/profile-secret', 'interviewsX', 'auth/refresh', 'user/growth-historyX', 'user/growth-history/extra'])('許可リストに無いパス %s は 404 で、Backend に送らない', async (path) => {
     const response = await GET(new NextRequest(`http://localhost:3000/api/bff/${path}`), ctx(path))
     expect(response.status).toBe(404)
     expect(fetchMock).not.toHaveBeenCalled()
@@ -77,11 +77,18 @@ describe('/api/bff/[...path]', () => {
     expect(headers['X-User-Token']).toBe('cookie-jwt')
   })
 
-  it('user/growth-history で Backend が 401 を返したら、そのまま 401 を返す', async () => {
-    fetchMock.mockResolvedValue(Response.json({ message: 'Unauthorized' }, { status: 401 }))
+  it('user/growth-history で Backend が 401 を返したら、その状態と本文をそのまま返す', async () => {
+    fetchMock.mockResolvedValue(Response.json({ error: 'ログインが必要です' }, { status: 401 }))
     const response = await GET(new NextRequest('http://localhost:3000/api/bff/user/growth-history'), ctx('user/growth-history'))
     expect(response.status).toBe(401)
-    expect(backendCall().headers['X-User-Token']).toBeUndefined()
+    expect(await response.json()).toEqual({ error: 'ログインが必要です' })
+  })
+
+  it('user/growth-history は GET だけ中継し、POST は 404 で Backend に送らない', async () => {
+    const request = new NextRequest('http://localhost:3000/api/bff/user/growth-history', { method: 'POST', body: '{}' })
+    const response = await POST(request, ctx('user/growth-history'))
+    expect(response.status).toBe(404)
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it('auth/user の応答からトークンを取り除く', async () => {

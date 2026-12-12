@@ -10,11 +10,15 @@ import { measureTransfer } from '@/lib/transfer-timing'
  * X-User-Token は middleware が httpOnly Cookie から付ける（extractUserAuthHeaders で引き継ぐ）ので、
  * 画面は JWT を持たなくてよい。中継するのは下の許可リストに合うパスだけ。
  */
+const GROWTH_HISTORY = /^user\/growth-history$/
+
 const ALLOWED_PATHS = [
   // ログイン・本登録・ゲスト作成。応答のトークンはここで Cookie にし、画面へは渡さない
   /^auth\/(login|register|guest)$/,
   /^interviews(\/|$)/,
-  /^user\/(preferences|industries|guidances|training-consent|scouts|scout-blocks|interview-video-retention|growth-history)(\/|$)/,
+  /^user\/(preferences|industries|guidances|training-consent|scouts|scout-blocks|interview-video-retention)(\/|$)/,
+  // 成長履歴は読み取り1本だけ（配下パス・GET 以外は中継しない）(SOCAIAGENT-917)
+  GROWTH_HISTORY,
   /^auth\/user$/,
   /^realtime\/token$/,
 ]
@@ -44,6 +48,9 @@ async function proxy(request: NextRequest, path: string[]): Promise<NextResponse
   }
   const joined = path.join('/')
   if (!ALLOWED_PATHS.some((re) => re.test(joined))) {
+    return NextResponse.json({ error: 'not found' }, { status: 404 })
+  }
+  if (GROWTH_HISTORY.test(joined) && request.method !== 'GET') {
     return NextResponse.json({ error: 'not found' }, { status: 404 })
   }
 
