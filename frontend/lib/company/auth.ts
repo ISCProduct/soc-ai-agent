@@ -61,42 +61,80 @@ export function validateNewPassword(password: string, confirmPassword: string): 
   return null
 }
 
-/** Backend の企業認証エラーを、画面に出せる日本語メッセージへ変換する */
-async function readCompanyAuthError(res: Response, fallback: string): Promise<string> {
-  try {
-    const body = (await res.json()) as {
-      message?: string
-      error?: string
-      code?: string
-      detail?: string
-    }
-    const raw = (body.message ?? body.error ?? '').trim()
-    const detail = (body.detail ?? '').trim()
+const NETWORK_ERROR_MESSAGE = 'サーバーに接続できませんでした。通信状態を確認して、もう一度お試しください。'
+const JAPANESE_TEXT = /[\u3040-\u30ff\u4e00-\u9fff]/
+// 400 の本文を画面に出す上限。Backend の理由（期限切れ・無効・パスワード長など）はこれより短い
+const MAX_REASON_LENGTH = 120
 
-    if (res.status === 409 || body.code === 'CONFLICT') {
-      return 'このメールアドレスは既に登録されています。ログインするか、別のメールアドレスを使ってください。'
-    }
-    if (res.status === 429 || body.code === 'TOO_MANY_REQUESTS') {
-      return '短時間に何度も試行されたため制限されています。しばらく時間をおいて再度お試しください。'
-    }
-    if (res.status === 503 || body.code === 'SERVICE_UNAVAILABLE') {
-      return raw || '現在アカウント作成を利用できません。時間をおいて再度お試しください。'
-    }
-    if (res.status >= 500) {
-      return raw && raw !== 'Internal Server Error'
-        ? `${raw}${detail ? `（${detail}）` : ''}`
-        : 'サーバー側でエラーが発生しました。時間をおいて再度お試しください。'
-    }
-    if (raw) {
-      return detail ? `${raw}（${detail}）` : raw
-    }
+/**
+ * ログイン・企業登録・招待の受諾・パスワード再設定の失敗を、理由ごとの日本語にする (SOCAIAGENT-913)。
+ * 未登録とパスワード違いは Backend がどちらも 401 を返すので、同じ文言になる（アカウントの有無を漏らさない）。
+ * 5xx は設定値や接続先を含みうるので Backend の文言を出さない。本文を出すのは 400 の VALIDATION_ERROR で、
+ * 日本語の、内部エラーの連結（`:`）や改行を含まない短い理由（リンクの期限切れ・パスワード長など）だけ。
+ */
+async function companyAuthFailureMessage(res: Response, fallback: string): Promise<string> {
+  let body: { error?: string; code?: string } = {}
+  try {
+    body = (await res.json()) as { error?: string; code?: string }
   } catch {
-    // JSON でない場合はステータスから案内する
+    // JSON でなければステータスだけで判断する
+  }
+  if (res.status === 429) {
+    return '試行回数の上限に達しました。しばらく時間をおいて再度お試しください。'
+  }
+  if (res.status === 503) {
+    return '現在この機能を利用できません。時間をおいて再度お試しください。'
   }
   if (res.status >= 500) {
     return 'サーバー側でエラーが発生しました。時間をおいて再度お試しください。'
   }
+  if (res.status === 401) {
+    return 'メールアドレスまたはパスワードが正しくありません。'
+  }
+  // 画面側の送信元チェックも 403 を返すので、Backend の FORBIDDEN のときだけ無効化と伝える
+  if (res.status === 403 && body.code === 'FORBIDDEN') {
+    return 'このアカウントは無効化されています。企業の管理者に連絡してください。'
+  }
+  // 企業登録で既に使われているメールアドレス
+  if (res.status === 409) {
+    return 'このメールアドレスは既に登録されています。ログインするか、別のメールアドレスを使ってください。'
+  }
+  const raw = (body.error ?? '').trim()
+  if (
+    res.status === 400 &&
+    body.code === 'VALIDATION_ERROR' &&
+    JAPANESE_TEXT.test(raw) &&
+    raw.length <= MAX_REASON_LENGTH &&
+    !/[:\r\n]/.test(raw)
+  ) {
+    return raw
+  }
   return fallback
+}
+
+/** 企業認証の POST。通信エラーと失敗応答は、画面にそのまま出せる日本語の Error にする */
+async function postCompanyAuth(path: string, payload: unknown, fallback: string): Promise<CompanyAuthResponse> {
+  let res: Response
+  try {
+    res = await fetch(`/api/company-auth/${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+  } catch {
+    throw new Error(NETWORK_ERROR_MESSAGE)
+  }
+  if (!res.ok) {
+    throw new Error(await companyAuthFailureMessage(res, fallback))
+  }
+  // HTML の 200 や sessionStorage の例外（容量超過など）の英語の生メッセージを画面に出さない
+  try {
+    const data = (await res.json()) as CompanyAuthResponse
+    persistCompanyAuth(data)
+    return data
+  } catch {
+    throw new Error(fallback)
+  }
 }
 
 export const companyAuthService = {
@@ -123,17 +161,7 @@ export const companyAuthService = {
   },
 
   async login(email: string, password: string): Promise<CompanyAuthResponse> {
-    const res = await fetch('/api/company-auth/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password }),
-    })
-    if (!res.ok) {
-      throw new Error('ログインに失敗しました')
-    }
-    const data = (await res.json()) as CompanyAuthResponse
-    persistCompanyAuth(data)
-    return data
+    return postCompanyAuth('login', { email, password }, 'ログインに失敗しました。時間をおいて再度お試しください。')
   },
 
   async register(input: {
@@ -142,42 +170,20 @@ export const companyAuthService = {
     email: string
     password: string
   }): Promise<CompanyAuthResponse> {
-    let res: Response
-    try {
-      res = await fetch('/api/company-auth/register', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          company_name: input.companyName,
-          name: input.name,
-          email: input.email,
-          password: input.password,
-        }),
-      })
-    } catch {
-      throw new Error('サーバーに接続できませんでした。通信状態を確認して、もう一度お試しください。')
-    }
-
-    if (!res.ok) {
-      throw new Error(await readCompanyAuthError(res, 'アカウントの作成に失敗しました'))
-    }
-    const data = (await res.json()) as CompanyAuthResponse
-    persistCompanyAuth(data)
-    return data
+    return postCompanyAuth(
+      'register',
+      {
+        company_name: input.companyName,
+        name: input.name,
+        email: input.email,
+        password: input.password,
+      },
+      'アカウントの作成に失敗しました。時間をおいて再度お試しください。',
+    )
   },
 
   async acceptInvite(token: string, password: string, name?: string): Promise<CompanyAuthResponse> {
-    const res = await fetch('/api/company-auth/accept-invite', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token, password, name }),
-    })
-    if (!res.ok) {
-      throw new Error('招待の受諾に失敗しました')
-    }
-    const data = (await res.json()) as CompanyAuthResponse
-    persistCompanyAuth(data)
-    return data
+    return postCompanyAuth('accept-invite', { token, password, name }, '招待の受諾に失敗しました。招待メールのリンクから開き直してください。')
   },
 
   // パスワード再設定メールを要求する。アカウントの存在有無を漏らさないため
@@ -199,17 +205,7 @@ export const companyAuthService = {
 
   // パスワードを再設定する。成功するとAcceptInviteと同じ認証情報が返るためログイン状態にする (#1196)
   async resetPassword(token: string, password: string): Promise<CompanyAuthResponse> {
-    const res = await fetch('/api/company-auth/reset-password', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token, password }),
-    })
-    if (!res.ok) {
-      throw new Error('パスワードの再設定に失敗しました')
-    }
-    const data = (await res.json()) as CompanyAuthResponse
-    persistCompanyAuth(data)
-    return data
+    return postCompanyAuth('reset-password', { token, password }, 'パスワードの再設定に失敗しました。再設定メールのリンクから開き直してください。')
   },
 
   async fetchMe(): Promise<CompanyAuthResponse> {
