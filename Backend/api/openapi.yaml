@@ -1305,6 +1305,11 @@ paths:
     get:
       tags: [chat]
       summary: スコアに基づく推薦企業を取得する
+      description: |
+        並びは「本人の希望（職種・分野・勤務地）への適合の段 → 志向の近さ」（SOCAIAGENT-850）。
+        希望で並べたときは、各推薦に `preference_tier`（3=希望に合う、2=確かめられない、1=希望の条件外）と
+        `preference_checks`（項目ごとの判定 `item` / `status` / `text`）が付き、応答に本人の希望 `preference` が付く。
+        希望の条件外の企業も除外しない。`MATCHING_PREFERENCE_TIER=off` で従来の並びに戻る。
       security: [{ userToken: [] }]
       parameters:
         - in: query

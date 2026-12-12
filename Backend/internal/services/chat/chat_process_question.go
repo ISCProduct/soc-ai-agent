@@ -21,6 +21,9 @@ type processQuestionInput struct {
 	phaseByID           map[uint]*models.AnalysisPhase
 	// extraRound は、全フェーズを終えても判定できず、最後のフェーズの枠で続けている質問。
 	extraRound bool
+	// skipScoring は、この回答が希望（分野・勤務地）への答えで、診断の回答ではないとき（SOCAIAGENT-850）。
+	// 採点も進捗も進めず、次の診断の質問だけを出す。
+	skipScoring bool
 }
 
 func (s *ChatService) processAnswerAndNextQuestion(ctx context.Context, input processQuestionInput) (*ChatResponse, error) {
@@ -35,7 +38,10 @@ func (s *ChatService) processAnswerAndNextQuestion(ctx context.Context, input pr
 
 	// 3. ユーザーの回答から重み係数を判定・更新し、回答品質に応じてフェーズ進捗を更新
 	// isQualityAnswer: スキップフレーズ・極短回答・スコア0でなければ true（進捗カウント対象）
-	isQualityAnswer := s.scoreAnswer(ctx, req.UserID, req.SessionID, req.Message, jobCategoryID, history)
+	isQualityAnswer := false
+	if !input.skipScoring {
+		isQualityAnswer = s.scoreAnswer(ctx, req.UserID, req.SessionID, req.Message, jobCategoryID, history)
+	}
 
 	// 品質回答のみ valid_answers をインクリメントして進捗を進める。
 	// 職種選択に答えたこの回答は resolveJobCategoryForChat 内の
@@ -43,7 +49,7 @@ func (s *ChatService) processAnswerAndNextQuestion(ctx context.Context, input pr
 	// 消費されている。ここで currentPhase（次のフェーズ）にも数えると、
 	// 同じ1回の回答が job_analysis 完了分＋次フェーズの1問分で二重に
 	// カウントされ、進捗表示が実際の回答数より多く見える。
-	if !jobJustResolved {
+	if !jobJustResolved && !input.skipScoring {
 		if err := s.updatePhaseProgress(currentPhase, isQualityAnswer); err != nil {
 			log.Printf("Warning: failed to update phase progress: %v\n", err)
 		}

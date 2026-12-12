@@ -29,6 +29,8 @@ type ChatService struct {
 	jobValidator            *JobCategoryValidator
 	growthRecorder          growth.Recorder
 	questionEmb             questionEmbCache
+	// prefStore は本人の希望（分野・勤務地。SOCAIAGENT-850）の保存先。未設定なら聞かない。
+	prefStore preferenceStore
 }
 
 // SetGrowthRecorder は、スコアが動いたあとに履歴を1行残す。未設定なら何もしない。
@@ -217,13 +219,24 @@ func (s *ChatService) ProcessChat(ctx context.Context, req ChatRequest) (*ChatRe
 		return jobResolution.earlyResponse, nil
 	}
 
-	// 2.5. 回答の妥当性チェック（保存後のhistoryを使用）
-	handled, response, err := s.checkAnswerValidity(ctx, history, req.Message, req.UserID, req.SessionID)
+	// 2-2. 本人の希望（分野・勤務地）の聞き取り（SOCAIAGENT-850）。希望への答えは診断の回答として扱わない。
+	prefResp, prefAnswered, err := s.handlePreferenceStep(ctx, req, history, jobResolution)
 	if err != nil {
 		return nil, err
 	}
-	if handled {
-		return s.handleInvalidAnswerFlow(ctx, req, history, response)
+	if prefResp != nil {
+		return prefResp, nil
+	}
+
+	// 2.5. 回答の妥当性チェック（保存後のhistoryを使用）
+	if !prefAnswered {
+		handled, response, err := s.checkAnswerValidity(ctx, history, req.Message, req.UserID, req.SessionID)
+		if err != nil {
+			return nil, err
+		}
+		if handled {
+			return s.handleInvalidAnswerFlow(ctx, req, history, response)
+		}
 	}
 
 	// 有効な回答の場合のみ、以降の処理を実行
@@ -264,6 +277,7 @@ func (s *ChatService) ProcessChat(ctx context.Context, req ChatRequest) (*ChatRe
 		history:             history,
 		jobCategoryID:       jobResolution.jobCategoryID,
 		jobJustResolved:     jobResolution.jobJustResolved,
+		skipScoring:         prefAnswered,
 		currentPhase:        currentPhase,
 		allPhases:           allPhases,
 		completedProgresses: completedProgresses,

@@ -1,0 +1,71 @@
+package chat_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"Backend/internal/controllers/mocks"
+	"Backend/internal/controllers/testsupport"
+	"Backend/internal/jobpref"
+	"Backend/internal/models"
+
+	"github.com/stretchr/testify/mock"
+)
+
+type preferenceBody struct {
+	Recommendations []struct {
+		PreferenceTier   int `json:"preference_tier"`
+		PreferenceChecks []struct {
+			Status string `json:"status"`
+			Text   string `json:"text"`
+		} `json:"preference_checks"`
+	} `json:"recommendations"`
+	Preference *struct {
+		Job         string   `json:"job"`
+		Prefectures []string `json:"prefectures"`
+	} `json:"preference"`
+}
+
+func getPreferenceRecs(t *testing.T, pref *jobpref.Preference) preferenceBody {
+	t.Helper()
+	matches := []*models.UserCompanyMatch{{
+		ID: 11, UserID: 1, SessionID: "s1", CompanyID: 7, MatchScore: 70,
+		Company:        models.Company{ID: 7, Name: "株式会社テスト", Location: "大阪府大阪市"},
+		PreferenceTier: int(jobpref.TierUnmet), PreferenceChecks: "location=unmet",
+	}}
+	chatSvc := &mocks.ChatServiceMock{}
+	chatSvc.On("GetUserScores", uint(1), "s1").Return([]models.UserWeightScore{}, nil)
+	matchSvc := &mocks.MatchingServiceMock{Preference: pref}
+	matchSvc.On("GetTopMatches", mock.Anything, uint(1), "s1", 10).Return(matches, nil)
+
+	req := testsupport.WithUserID(httptest.NewRequest(http.MethodGet, "/api/chat/recommendations?session_id=s1", nil), 1)
+	rec := httptest.NewRecorder()
+	testsupport.AssertStatus(t, newChatController(chatSvc, matchSvc, nil, nil, nil).GetRecommendations, testsupport.NewCtx(req, rec), http.StatusOK)
+	var body preferenceBody
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	return body
+}
+
+// 希望で並べたときは、段・「希望に合う理由」・本人の希望の要約を返す（SOCAIAGENT-850）。
+func TestGetRecommendations_PreferenceChecks(t *testing.T) {
+	body := getPreferenceRecs(t, &jobpref.Preference{JobName: "Webエンジニア", Prefectures: []string{"東京都"}})
+	if body.Preference == nil || body.Preference.Prefectures[0] != "東京都" {
+		t.Fatalf("希望の要約が無い: %+v", body.Preference)
+	}
+	r := body.Recommendations[0]
+	if r.PreferenceTier != 1 || len(r.PreferenceChecks) != 1 || r.PreferenceChecks[0].Text != "勤務地: 大阪府（希望は東京都）" {
+		t.Fatalf("%+v", r)
+	}
+}
+
+// 希望で並べない（こだわらない・切り戻し中）ときは、保存済みの段があっても理由を出さない。
+func TestGetRecommendations_NoPreference(t *testing.T) {
+	body := getPreferenceRecs(t, nil)
+	if body.Preference != nil || body.Recommendations[0].PreferenceChecks != nil {
+		t.Fatalf("希望の表示は出さない: %+v", body)
+	}
+}

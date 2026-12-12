@@ -396,7 +396,14 @@ func (c *ChatController) GetRecommendations(ctx echo.Context) error {
 	minAxes := matching.MinMatchedAxisCount(displayed)
 	recs := matching.BuildRecommendations(displayed, reasonScores)
 	c.attachFeedback(userID, recs)
+	// 希望で並べたときは「希望に合う理由」と本人の希望を付ける（SOCAIAGENT-850）
+	var preference *matching.PreferenceSummary
+	if pref, ok := c.matchingService.SessionPreference(ctx.Request().Context(), sessionID); ok {
+		matching.AttachPreference(recs, displayed, pref)
+		preference = matching.PreferenceSummaryOf(pref)
+	}
 	return ctx.JSON(http.StatusOK, matching.RecommendationResponse{
+		Preference:          preference,
 		Recommendations:     recs,
 		EvaluatedCategories: evaluatedCategories,
 		IsProvisional:       matching.IsRecommendationProvisional(evaluatedCategories, diagConf, diagFlags, minAxes),

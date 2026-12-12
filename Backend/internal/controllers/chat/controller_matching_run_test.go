@@ -4,6 +4,7 @@ package chat
 // 実行: cd Backend && go test ./internal/controllers/... -run TestRunBackgroundMatching -v
 
 import (
+	"Backend/internal/jobpref"
 	"Backend/internal/models"
 	"context"
 	"errors"
@@ -65,6 +66,9 @@ func (s *stubMatchingService) GetAxisBreakdown(uint, uint) (*matching.AxisBreakd
 }
 func (s *stubMatchingService) GetMyAxisScores(uint, string) ([]matching.MyAxisScore, error) {
 	return nil, nil
+}
+func (s *stubMatchingService) SessionPreference(context.Context, string) (jobpref.Preference, bool) {
+	return jobpref.Preference{}, false
 }
 
 // TestRunBackgroundMatching_SkipsWhileRunning は実行中の同一セッションが

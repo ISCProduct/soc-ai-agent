@@ -100,3 +100,34 @@ func TestLessIsTotalAndIgnoresInput(t *testing.T) {
 		t.Fatal("同じ企業の行で id の小さい方が前になっていない")
 	}
 }
+
+// 希望への適合の段（SOCAIAGENT-850）が志向の近さより先。段が同じなら従来の並び。
+// 索引も同じ順に先頭から並べる（並びの先頭が索引に無いと filesort に戻る）。
+func TestOrderSQLPutsPreferenceTierFirst(t *testing.T) {
+	if !strings.HasPrefix(OrderSQL, "preference_tier DESC, match_score DESC") {
+		t.Fatalf("並びの先頭が希望の段でない: %s", OrderSQL)
+	}
+	matches, err := filepath.Glob("../../migrations/*_add_preference_tier_to_user_company_matches.up.sql")
+	if err != nil || len(matches) != 1 {
+		t.Fatalf("希望の段のマイグレーションが %d 件: %v %v", len(matches), matches, err)
+	}
+	body, err := os.ReadFile(matches[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), "user_id, session_id, preference_tier DESC, match_score DESC, match_tie_key, company_id, id") {
+		t.Fatalf("索引が並びと同じ順でない")
+	}
+}
+
+// MATCHING_PREFERENCE_TIER=off で、保存済みの段があっても従来の並びに戻る（切り戻し）。
+func TestOrderFollowsPreferenceSwitch(t *testing.T) {
+	t.Setenv("MATCHING_PREFERENCE_TIER", "")
+	if Order() != OrderSQL {
+		t.Fatalf("既定は段つき: %s", Order())
+	}
+	t.Setenv("MATCHING_PREFERENCE_TIER", "off")
+	if Order() != "match_score DESC, match_tie_key ASC, company_id ASC, id ASC" {
+		t.Fatalf("off は従来の並び: %s", Order())
+	}
+}

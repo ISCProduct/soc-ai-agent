@@ -1,6 +1,11 @@
 package repositories
 
-import "gorm.io/gorm"
+import (
+	"Backend/internal/jobpref"
+	"context"
+
+	"gorm.io/gorm"
+)
 
 // JobPreferenceRepository は、本人が選んだ職種と、その職種の募集がある企業を読む（SOCAIAGENT-670。読み取り専用）。
 type JobPreferenceRepository struct {
@@ -40,4 +45,30 @@ func (r *JobPreferenceRepository) CompanyIDsHiringCategory(companyIDs []uint, jo
 		out[id] = true
 	}
 	return out, nil
+}
+
+// SessionPreference は、推薦に使う本人の希望（SOCAIAGENT-850）。
+// 分野・勤務地は chat_session_preferences、職種は会話コンテキスト。希望の行が無ければ空（段で並べない）。
+func (r *JobPreferenceRepository) SessionPreference(ctx context.Context, sessionID string) (jobpref.Preference, error) {
+	row, err := NewChatSessionPreferenceRepository(r.db).Find(ctx, sessionID)
+	if err != nil || row == nil {
+		return jobpref.Preference{}, err
+	}
+	pref := jobpref.Preference{
+		Industries:  jobpref.SplitStored(row.Industries),
+		Prefectures: jobpref.SplitStored(row.Prefectures),
+	}
+	jobID, err := NewConversationContextRepository(r.db.WithContext(ctx)).GetJobCategoryID(sessionID)
+	if err != nil {
+		return jobpref.Preference{}, err
+	}
+	if jobID != 0 {
+		pref.JobCategoryID = jobID
+		var name string
+		if err := r.db.WithContext(ctx).Table("job_categories").Select("name").Where("id = ?", jobID).Limit(1).Scan(&name).Error; err != nil {
+			return jobpref.Preference{}, err
+		}
+		pref.JobName = name
+	}
+	return pref, nil
 }

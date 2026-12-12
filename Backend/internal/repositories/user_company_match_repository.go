@@ -35,6 +35,8 @@ var upsertAssignments = clause.AssignmentColumns([]string{
 	"matched_axis_count",
 	"fit_mismatch_axes",
 	"job_matched",
+	"preference_tier",
+	"preference_checks",
 	"match_reason",
 	// 理由と一緒に更新する。AI理由を作らない再計算では空になり、
 	// 存在しないAI理由を古い版が生成したことにならない。
@@ -131,7 +133,7 @@ func (r *UserCompanyMatchRepository) FindTopMatchesByUserAndSession(
 		q = q.Where(gate)
 	}
 	err := q.Where(PublishedCompanySQL("user_company_matches.company_id")).
-		Order(matchrank.OrderSQL).
+		Order(matchrank.Order()).
 		Limit(limit).
 		Preload("Company").
 		Preload("JobPosition").

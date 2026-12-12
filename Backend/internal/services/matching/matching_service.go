@@ -5,6 +5,7 @@ import (
 	"Backend/domain/valueobject"
 	"Backend/internal/aimodel"
 	"Backend/internal/config"
+	"Backend/internal/jobpref"
 	"Backend/internal/matchrank"
 	"Backend/internal/models"
 	"Backend/internal/openai"
@@ -32,6 +33,8 @@ type MatchingService struct {
 	calibration CalibrationWeightReader
 	// 本人が選んだ職種の希望（SOCAIAGENT-670）。未注入なら加点しない。
 	jobPref JobPreferenceReader
+	// 本人の希望（分野・勤務地。SOCAIAGENT-850）。未注入なら段で並べない。
+	preference PreferenceReader
 }
 
 // AssessmentScoreReader は最新の標準適性検査のカテゴリ別スコアを返す。未受検なら nil。
@@ -130,6 +133,8 @@ func (s *MatchingService) CalculateMatching(ctx context.Context, userID uint, se
 
 	// 本人が選んだ職種の募集がある企業（加点のみ。取得に失敗しても推薦は続ける）
 	hiring := s.companiesHiringSelectedJob(sessionID, companyIDs)
+	// 希望（分野・勤務地）があれば段で並べる。職種の加点は段に吸収する（SOCAIAGENT-850）
+	pref, tiered := s.SessionPreference(ctx, sessionID)
 
 	axisWeights := s.loadCalibrationAxisWeights()
 	if len(axisWeights) > 0 {
@@ -168,9 +173,14 @@ func (s *MatchingService) CalculateMatching(ctx context.Context, userID uint, se
 		match := s.calculateMatchScoreFor(scoreMap, profile, axisWeights, &informative)
 		if hiring[company.ID] {
 			match.JobMatched = true
-			if jobBonusEnabled() {
+			if jobBonusEnabled() && !tiered {
 				match.MatchScore = applyJobBonus(match.MatchScore)
 			}
+		}
+		if tiered {
+			tier, checks := jobpref.Evaluate(pref, company.Industry, company.Location, hiring[company.ID])
+			match.PreferenceTier = int(tier)
+			match.PreferenceChecks = jobpref.EncodeChecks(checks)
 		}
 		if merged {
 			before = append(before, s.calculateMatchScoreFor(chatOnly, profile, axisWeights, &informative).MatchScore)
@@ -201,6 +211,8 @@ func (s *MatchingService) CalculateMatching(ctx context.Context, userID uint, se
 		log.Printf("[CalculateMatching] assessment merge user=%d companies=%d before(mean=%.1f p50=%.1f) after(mean=%.1f p50=%.1f)\n",
 			userID, len(after), meanOf(before), medianOf(before), meanOf(after), medianOf(after))
 	}
+
+	logPreferenceTiers(userID, tiered, pending)
 
 	if skippedNoProfile > 0 {
 		log.Printf("[CalculateMatching] Skipped %d of %d published companies without weight profile\n",
@@ -291,7 +303,7 @@ func (s *MatchingService) applyAIReasonsToTopMatches(
 
 // topMatchesByScore は MatchScore 降順の上位 limit 件を返す。
 // pending の並び順は保存順に影響するため変更せず、スライスだけ複製して並べ替える。
-// 同点は DB の FindTopMatchesByUserAndSession と同じ副キー（matchrank）で決める。
+// 希望の段（SOCAIAGENT-850）が先で、同じ段の中は DB の FindTopMatchesByUserAndSession と同じ並び（matchrank）。
 func topMatchesByScore(pending []*models.UserCompanyMatch, limit int) []*models.UserCompanyMatch {
 	if limit <= 0 || len(pending) == 0 {
 		return nil
@@ -300,6 +312,9 @@ func topMatchesByScore(pending []*models.UserCompanyMatch, limit int) []*models.
 	copy(sorted, pending)
 	sort.Slice(sorted, func(i, j int) bool {
 		a, b := sorted[i], sorted[j]
+		if a.PreferenceTier != b.PreferenceTier {
+			return a.PreferenceTier > b.PreferenceTier
+		}
 		return matchrank.Less(a.MatchScore, a.UserID, a.CompanyID, a.ID, b.MatchScore, b.UserID, b.CompanyID, b.ID)
 	})
 	if limit > len(sorted) {

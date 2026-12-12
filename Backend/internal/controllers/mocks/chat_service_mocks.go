@@ -1,6 +1,7 @@
 package mocks
 
 import (
+	"Backend/internal/jobpref"
 	"Backend/internal/models"
 	"Backend/internal/services/analysis"
 	"Backend/internal/services/chat"
@@ -64,6 +65,15 @@ func (m *ChatServiceMock) GetUserChatSessions(userID uint) ([]models.ChatSession
 // MatchingServiceMock MatchingServiceのモック実装
 type MatchingServiceMock struct {
 	mock.Mock
+	// Preference は SessionPreference が返す希望。nil なら段で並べない（SOCAIAGENT-850）。
+	Preference *jobpref.Preference
+}
+
+func (m *MatchingServiceMock) SessionPreference(context.Context, string) (jobpref.Preference, bool) {
+	if m.Preference == nil {
+		return jobpref.Preference{}, false
+	}
+	return *m.Preference, m.Preference.Specified()
 }
 
 func (m *MatchingServiceMock) CalculateMatching(ctx context.Context, userID uint, sessionID string) error {

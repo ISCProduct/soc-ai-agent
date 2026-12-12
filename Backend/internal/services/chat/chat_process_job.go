@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"Backend/internal/jobpref"
 	"Backend/internal/logsafe"
 	"Backend/internal/models"
 	"context"
@@ -36,6 +37,22 @@ func (s *ChatService) resolveJobCategoryForChat(ctx context.Context, req ChatReq
 			return nil, fmt.Errorf("failed to store job category: %w", err)
 		}
 		storedJobCategoryID = jobCategoryID
+	}
+
+	// 相談の自由入力に職種が書いてあれば、聞き直さずにその職種にする（SOCAIAGENT-850。辞書だけで判定）。
+	if jobCategoryID == 0 && req.ConsultIntent == ConsultIntentFree && s.preferenceEnabled() && s.shouldValidateJobCategory(history) {
+		if id := s.jobCategoryIDByCode(ctx, jobpref.ExtractJobCode(req.Message)); id != 0 {
+			if err := s.saveConsultIntentOnce(req); err != nil {
+				return nil, err
+			}
+			if s.conversationContextRepo != nil {
+				if err := s.conversationContextRepo.SetJobCategoryID(req.UserID, req.SessionID, id); err != nil {
+					return nil, fmt.Errorf("failed to store job category from free text: %w", err)
+				}
+			}
+			jobCategoryID = id
+			result.jobJustResolved = true
+		}
 	}
 
 	// 最初の回答が相談の意図なら、職種の判定（AI 呼び出し）を飛ばす。意図を保存し、次の質問で職種を聞く。
@@ -105,6 +122,24 @@ func (s *ChatService) resolveJobCategoryForChat(ctx context.Context, req ChatReq
 
 // handleConsultIntent は、セッションの最初の回答が相談の意図のときの応答を作る。
 // 意図を保存し、職種を聞く質問を返す。既に意図が保存されているセッションでは何もしない（最初の選択を正とする）。
+// saveConsultIntentOnce は、まだ保存していなければ相談の意図を保存する（最初の選択を正とする）。
+func (s *ChatService) saveConsultIntentOnce(req ChatRequest) error {
+	if s.conversationContextRepo == nil {
+		return nil
+	}
+	stored, err := s.conversationContextRepo.GetConsultIntent(req.SessionID)
+	if err != nil {
+		return fmt.Errorf("failed to load consult intent: %w", err)
+	}
+	if stored != "" {
+		return nil
+	}
+	if err := s.conversationContextRepo.SetConsultIntent(req.UserID, req.SessionID, req.ConsultIntent); err != nil {
+		return fmt.Errorf("failed to store consult intent: %w", err)
+	}
+	return nil
+}
+
 func (s *ChatService) handleConsultIntent(ctx context.Context, req ChatRequest) (*ChatResponse, bool, error) {
 	if s.conversationContextRepo != nil {
 		stored, err := s.conversationContextRepo.GetConsultIntent(req.SessionID)
