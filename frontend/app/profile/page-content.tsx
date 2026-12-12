@@ -58,15 +58,18 @@ function ProfilePageContent() {
     }
     setUser(storedUser)
     loadFrom(storedUser)
-
-    // Googleカレンダー連携状態を取得
     fetchStatus()
-
-    // コールバック後のメッセージ処理
-    applyCallbackParams(searchParams)
-
     setAuthLoading(false)
-  }, [router, searchParams, loadFrom, fetchStatus, applyCallbackParams])
+  }, [router, loadFrom, fetchStatus])
+
+  // クエリの掃除は別の effect にする。同じ effect に入れると searchParams の変化で
+  // フォームの初期化とカレンダー状態の取得がもう一度走り、入力途中の値を上書きする。
+  useEffect(() => {
+    applyCallbackParams(searchParams)
+    if (searchParams.get('calendar_connected') === '1' || searchParams.get('calendar_error')) {
+      router.replace('/profile')
+    }
+  }, [router, searchParams, applyCallbackParams])
 
   const handleSubmit = () => {
     if (!user) return

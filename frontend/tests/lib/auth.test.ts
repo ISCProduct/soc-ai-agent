@@ -85,6 +85,26 @@ describe('authService.logout', () => {
     expect(localStorage.getItem('user')).toBeNull()
   })
 
+  // Cookie の削除が終わる前に次のログインが済むと、遅れて届いた削除の応答が新しい Cookie を消す。
+  // 呼び出し側が終わりを待てるようにする（SOCAIAGENT-845）
+  it('Cookie の削除が終わってから解決する', async () => {
+    let finish: (r: Response) => void = () => {}
+    global.fetch = jest.fn(() => new Promise<Response>((resolve) => { finish = resolve })) as typeof fetch
+    let done = false
+    const pending = authService.logout().then(() => { done = true })
+    await Promise.resolve()
+    expect(done).toBe(false)
+    finish({ ok: true } as Response)
+    await pending
+    expect(done).toBe(true)
+    expect(global.fetch).toHaveBeenCalledWith('/api/auth/session', expect.objectContaining({ method: 'DELETE' }))
+  })
+
+  it('削除に失敗しても解決する（ログアウトの操作を止めない）', async () => {
+    global.fetch = jest.fn().mockRejectedValue(new Error('down'))
+    await expect(authService.logout()).resolves.toBeUndefined()
+  })
+
   it('接続エラーで送れなかったチャットの文章も消す（共用 PC で次の利用者の入力欄に出さない。#2213 のレビュー）', () => {
     sessionStorage.setItem('chatUnsentDraft', JSON.stringify({ text: '前の学生の文章', userId: 1 }))
 

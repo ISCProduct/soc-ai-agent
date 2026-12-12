@@ -41,6 +41,7 @@ type BudgetListResponse = {
 }
 type BudgetActionResponse = { error?: string }
 const PAGE_LIMIT = 50
+const DELETE_RETRY_HINT = '時間をおいて、もう一度解除してください。'
 
 async function readBudgetResponse<T extends BudgetListResponse | BudgetActionResponse>(
   response: Response,
@@ -89,6 +90,10 @@ export function AIBudgetSettings() {
   // 解除した行は一覧の取り直しで消えるので、フォーカスを結果のメッセージ（role="status"）へ移す
   const statusRef = useRef<HTMLDivElement>(null)
   const focusStatusAfterDelete = useRef(false)
+  // 解除に失敗したら、エラーのメッセージへフォーカスを移す。メッセージはカードの一番上に出るので、
+  // 表の下のほうで操作していると画面の外になるため（SOCAIAGENT-841）
+  const errorRef = useRef<HTMLDivElement>(null)
+  const focusErrorAfterDelete = useRef(false)
 
   const fetchSettings = useCallback(async (requestedOffset = 0) => {
     const currentRequestID = ++requestID.current
@@ -124,6 +129,20 @@ export function AIBudgetSettings() {
     focusStatusAfterDelete.current = false
     statusRef.current?.focus()
   }, [deleteTarget, loading])
+
+  useEffect(() => {
+    if (!focusErrorAfterDelete.current || deleteTarget !== null) return
+    focusErrorAfterDelete.current = false
+    errorRef.current?.focus()
+  }, [deleteTarget])
+
+  // 「解除」を押してダイアログを開くときは、前回の解除の後に残ったフォーカスの印を消す。
+  // 一覧の読み直しの途中で開いてキャンセルすると、「解除」ボタンではなく前回のメッセージへフォーカスが移っていた（SOCAIAGENT-841）
+  const openDeleteDialog = (setting: BudgetSetting) => {
+    focusStatusAfterDelete.current = false
+    focusErrorAfterDelete.current = false
+    setDeleteTarget(setting)
+  }
 
   const saveSetting = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -180,10 +199,12 @@ export function AIBudgetSettings() {
       })
       await readBudgetResponse<BudgetActionResponse>(response)
     } catch (err: unknown) {
-      // どの対象の解除に失敗したかが分かるよう、対象を先に書く
-      setError(`${scopeLabel(setting)}：${err instanceof Error ? err.message : 'AI利用上限を解除できませんでした'}`)
+      // どの対象の解除に失敗したかが分かるよう、対象を先に書き、次にすることを添える（SOCAIAGENT-841）
+      setError(`${scopeLabel(setting)}：${err instanceof Error ? err.message : 'AI利用上限を解除できませんでした'} ${DELETE_RETRY_HINT}`)
+      focusErrorAfterDelete.current = true
       return
     }
+    // 無い設定の解除も 204（成功）になる。ほかの管理者が先に解除していても、ここへ来て一覧を読み直し、行が消える
     setMessage('AI利用上限を解除しました')
     focusStatusAfterDelete.current = true
     // 一覧の取り直しは待たない（ダイアログは解除の API が終わった時点で閉じる）
@@ -202,7 +223,7 @@ export function AIBudgetSettings() {
             0ドルは上限なしです。日次は毎日0時、月次は毎月1日0時（日本時間）に戻ります。同時に実行された分だけ上限を少し超えることがあります。利用額が日次または月次上限に達すると、新しいAIリクエストを停止します。
           </Typography>
         </Box>
-        {error && <Alert severity="error">{error}</Alert>}
+        {error && <Alert ref={errorRef} tabIndex={-1} severity="error">{error}</Alert>}
         {message && (
           <Alert ref={statusRef} tabIndex={-1} role="status" severity="success">
             {message}
@@ -275,7 +296,7 @@ export function AIBudgetSettings() {
                 <TableCell>{limitLabel(setting.daily_limit_usd, setting.daily_used_usd)}</TableCell>
                 <TableCell>{limitLabel(setting.monthly_limit_usd, setting.monthly_used_usd)}</TableCell>
                 <TableCell>
-                  <Button size="small" color="error" onClick={() => setDeleteTarget(setting)}>
+                  <Button size="small" color="error" onClick={() => openDeleteDialog(setting)}>
                     解除
                   </Button>
                 </TableCell>

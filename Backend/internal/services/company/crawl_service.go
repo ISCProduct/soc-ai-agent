@@ -165,7 +165,7 @@ func (s *CrawlService) RunSource(id uint) (*models.CrawlRun, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.runSource(source)
+	return s.runSource(source, false)
 }
 
 // EnsureL1WarmCrawlSource は日次 L1 温存ジョブが無ければ作成する（#586）。
@@ -233,6 +233,11 @@ func validateCrawlSource(source *models.CrawlSource) error {
 	}
 	if urlRequiredTypes[source.TargetType] && strings.TrimSpace(source.SourceURL) == "" {
 		return fmt.Errorf("source_url is required for %s", source.TargetType)
+	}
+	if raw := strings.TrimSpace(source.SourceURL); raw != "" {
+		if err := checkFetchURL(raw); err != nil {
+			return err
+		}
 	}
 	if source.ScheduleType != "daily" && source.ScheduleType != "weekly" && source.ScheduleType != "monthly" {
 		return errors.New("schedule_type must be daily, weekly or monthly")
