@@ -205,11 +205,9 @@ export function mapAnalysisScores(
  * 面接練習ページへのクエリ文字列を組み立てる。
  */
 export function buildInterviewQuery(company: Pick<Company, 'id' | 'name' | 'industry'>): string {
-  const params = new URLSearchParams({
-    company_id: company.id,
-    company_name: company.name,
-    industry: company.industry,
-  })
+  const params = new URLSearchParams({ company_id: company.id, company_name: company.name })
+  // 業種が無い企業は付けない（企業詳細からの導線と揃える）
+  if (company.industry) params.set('industry', company.industry)
   return params.toString()
 }
 

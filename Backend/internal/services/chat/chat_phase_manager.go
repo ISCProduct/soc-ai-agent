@@ -180,7 +180,7 @@ func shouldForceTextQuestion(history []models.ChatMessage, currentPhase *models.
 	if currentPhase.QuestionsAsked == 0 {
 		return true
 	}
-	textCount := countTextQuestionsInPhase(history, currentPhase.QuestionsAsked)
+	textCount := countTextQuestionsInPhase(shared.DiagnosisMessages(history), currentPhase.QuestionsAsked)
 	return textCount < minText
 }
 

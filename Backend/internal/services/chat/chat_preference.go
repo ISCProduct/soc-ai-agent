@@ -221,7 +221,12 @@ func applyPreferenceAnswer(pref *models.ChatSessionPreference, answer string, as
 	case askConfirm, askConfirmJob, askConfirmIndustry, askConfirmLocation:
 		result := confirmAnswer(answer)
 		if result == confirmUnclear && askedAgain {
-			result = confirmNo
+			// 職種の確認は、読み取れないだけで確かめた職種を消さない（職種以外は聞き直しに倒す）
+			if pref.Asking == askConfirmJob {
+				result = confirmYes
+			} else {
+				result = confirmNo
+			}
 		}
 		switch result {
 		case confirmYes:
@@ -300,7 +305,13 @@ func confirmAnswer(answer string) confirmResult {
 	case 2:
 		return confirmNo
 	}
-	for _, p := range []string{"直す", "直し", "違う", "違い", "ちがう", "ちがい", "いいえ"} {
+	// 肯定の意味の言い回し（「違いはない」「間違いありません」）は、否定語の部分一致より先に見る
+	for _, p := range []string{"違いはな", "違いな", "ちがいな", "間違いな", "間違いあり", "まちがいな", "問題な", "問題あり", "相違な"} {
+		if strings.Contains(a, p) {
+			return confirmYes
+		}
+	}
+	for _, p := range []string{"直す", "直し", "違う", "違います", "ちがう", "ちがいます", "いいえ"} {
 		if strings.HasPrefix(a, p) {
 			return confirmNo
 		}
@@ -311,7 +322,7 @@ func confirmAnswer(answer string) confirmResult {
 		}
 	}
 	lower := strings.ToLower(a)
-	for _, p := range []string{"合っている", "合ってる", "あっている", "あってる", "はい", "ok", "大丈夫"} {
+	for _, p := range []string{"合っている", "合ってる", "あっている", "あってる", "はい", "ok", "ｏｋ", "大丈夫"} {
 		if strings.HasPrefix(lower, p) {
 			return confirmYes
 		}

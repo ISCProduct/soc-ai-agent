@@ -24,7 +24,7 @@ describe('mapRecommendationToCompany', () => {
     expect(company.location).toBe('')
     expect(industryLabel(company)).toBe('業種の情報なし')
     expect(locationLabel(company)).toBe('所在地の情報なし')
-    expect(new URLSearchParams(buildInterviewQuery(company)).get('industry')).toBe('')
+    expect(new URLSearchParams(buildInterviewQuery(company)).has('industry')).toBe(false)
     const known = mapRecommendationToCompany({ id: 2, category_name: 'B社', industry: '製造業', location: '愛知県' }, 1)
     expect(industryLabel(known)).toBe('製造業')
     expect(locationLabel(known)).toBe('愛知県')

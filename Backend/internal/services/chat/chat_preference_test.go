@@ -422,6 +422,9 @@ func TestConfirmAnswer(t *testing.T) {
 		{"直す", confirmNo}, {"違います", confirmNo}, {"いいえ", confirmNo}, {"いいえ、違います", confirmNo},
 		{"はい、違います", confirmUnclear}, {"はい、直したい", confirmUnclear}, {"大丈夫じゃない", confirmUnclear},
 		{"大丈夫だと思うけど直すかも", confirmUnclear}, {"たぶん", confirmUnclear},
+		// 肯定の意味の言い回しは「合っている」にする（否定語の部分一致で落とさない）
+		{"違いはない", confirmYes}, {"違いないです", confirmYes}, {"間違いありません", confirmYes}, {"間違いないです", confirmYes},
+		{"問題ないです", confirmYes}, {"問題ありません", confirmYes}, {"ＯＫ", confirmYes},
 	}
 	for _, tt := range cases {
 		if got := confirmAnswer(tt.in); got != tt.want {
@@ -499,5 +502,26 @@ func TestDiagnosisMessages_ExcludesPreferencePairs(t *testing.T) {
 	}
 	if texts := shared.DiagnosisUserTexts(history); strings.Join(texts, "|") != "東京でWebの仕事がしたい|エンジニア|はい、好きです" {
 		t.Fatalf("要約に渡す発言: %q", texts)
+	}
+}
+
+// 自由入力の職種の確認で答えが2回読み取れなくても、確かめた職種は消さずに進む（2回目を「直す」に倒すのは職種以外の確認だけ）。
+func TestApplyPreferenceAnswer_ConfirmJobUnclearTwiceKeepsJob(t *testing.T) {
+	pref := &models.ChatSessionPreference{Asking: askConfirmJob, Industries: "IT・ソフトウェア", Prefectures: "東京都"}
+	applyPreferenceAnswer(pref, "うーん", true)
+	if pref.Asking == askJob {
+		t.Fatalf("職種の聞き直しに入らない: asking=%q", pref.Asking)
+	}
+}
+
+// 文章で答えるべき質問の数え方に、希望の質問を入れない（診断の文章質問が窓から押し出されない）。
+func TestShouldForceTextQuestion_IgnoresPreferenceQuestions(t *testing.T) {
+	phase := &models.UserAnalysisProgress{QuestionsAsked: 1, Phase: &models.AnalysisPhase{PhaseName: "job_analysis"}}
+	history := []models.ChatMessage{
+		assistant("あなたが仕事で一番大切にしたいことを、具体的な経験とあわせて教えてください。"), user("人の役に立つこと"),
+		assistant(leadIndustry + "\n1. IT・ソフトウェア\n2. 製造業"), user("1"),
+	}
+	if shouldForceTextQuestion(history, phase) {
+		t.Fatal("直近の診断の質問は文章の質問なので、強制しない")
 	}
 }
