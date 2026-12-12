@@ -42,6 +42,9 @@ async function mockDiagram(page: Page, map = sampleMap()) {
   await page.route('**/api/notifications?*', (route) => route.fulfill({ json: { notifications: [], unread_count: 0 } }))
   await page.route('**/api/bff/auth/user', (route) => route.fulfill({ json: TEST_USER }))
   await page.route('**/api/companies/*/correlation-map', (route) => route.fulfill({ json: map }))
+  await page.route('**/api/companies/correlation-options?*', (route) => route.fulfill({
+    json: { companies: map.nodes.map(({ id, name }) => ({ id, name })), total: map.nodes.length, limit: 50, offset: 0 },
+  }))
   await page.route('**/api/companies/*/correlation-map/compare?*', (route) => {
     const selected = Number(new URL(route.request().url()).searchParams.get('with'))
     return route.fulfill({ json: { focus_company_id: 1, selected_company_id: selected, focus: map.nodes[0], selected: map.nodes.find((node) => node.id === selected), compare_text_available: false } })
@@ -307,26 +310,15 @@ test('29 companies stay readable and a company can be selected from the entry sc
   map.capital_edges = [subsidiary(2, 1), subsidiary(28, 1), subsidiary(29, 1), ...map.nodes.slice(2, -2).map((node) => subsidiary(1, node.id))]
   map.business_edges = []
   await page.route('**/api/companies/1/correlation-map', (route) => route.fulfill({ json: map }))
-  await page.route('**/api/companies/relations', (route) => route.fulfill({ json: map.nodes.slice(1).map((node) => ({
-    id: node.id, parent_id: 1, child_id: node.id, parent: map.nodes[0], child: node, relation_type: 'capital_subsidiary', description: '',
-  })) }))
+  await page.route('**/api/companies/relations', (route) => route.fulfill({ json: [{ id: 1, parent_id: 1, child_id: 3, parent: map.nodes[0], child: map.nodes[2], relation_type: 'capital_subsidiary', description: '' }] }))
   await page.route('**/api/companies/market-info', (route) => route.fulfill({ json: [] }))
   await page.goto('/correlation-diagram')
   await expect(page.getByRole('navigation', { name: 'メニュー' })).toBeVisible()
-  const picker = page.getByRole('region', { name: '気になる企業から探す' })
-  const main = page.getByRole('main')
-  await expect(picker.getByText('29社', { exact: true })).toBeVisible()
-  await picker.getByText('子会社28社', { exact: true }).click()
-  await expect(main).toHaveCSS('scrollbar-width', 'none')
-  await expect(picker).toHaveCSS('overflow-y', 'visible')
-  const pickerBox = (await picker.boundingBox())!
-  await page.mouse.move(pickerBox.x - 24, pickerBox.y + 200)
-  await page.mouse.wheel(0, 480)
-  await expect.poll(() => main.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
+  await expect(page.getByRole('heading', { name: '気になる企業から探す' })).toBeVisible()
+  await page.getByRole('textbox', { name: '企業名で検索' }).fill('青葉テクノロジー')
   await page.getByRole('button', { name: /青葉テクノロジー/ }).click()
   const panel = page.getByRole('tabpanel')
   await expect(panel.getByRole('button', { name: /情報を見る/ })).toHaveCount(8)
-  await expect.poll(() => main.evaluate((element) => element.scrollTop)).toBe(0)
   const first = panel.getByRole('button', { name: '関連企業1の情報を見る' })
   const font = await first.evaluate((element) => getComputedStyle(element).fontSize)
   await page.getByRole('button', { name: '残り21社を見る' }).click()
@@ -352,64 +344,6 @@ test('29 companies stay readable and a company can be selected from the entry sc
   await expect(page.getByRole('tab', { name: '親会社・子会社' })).toBeVisible()
 })
 
-test('picker groups direct subsidiaries and searches by name or reading', async ({ page }, testInfo) => {
-  await page.setViewportSize({ width: 1920, height: 900 })
-  await mockDiagram(page)
-  const map = sampleMap()
-  const [parent, otherParent, child, sibling, sharedChild] = map.nodes
-  const affiliate = map.nodes[7]
-  const relations = [
-    { parent: { ...parent, name_reading: 'アオバテクノロジー' }, child: { ...child, name_reading: '' } },
-    { parent, child: sibling },
-    { parent, child: sharedChild },
-    { parent: otherParent, child: sharedChild },
-    { parent, child: affiliate, relation_type: 'capital_affiliate' },
-  ].map((row, index) => ({ id: index + 1, relation_type: 'capital_subsidiary', description: '', ...row }))
-  await page.route('**/api/companies/relations', (route) => route.fulfill({ json: relations }))
-  await page.route(`**/api/companies/${child.id}/correlation-map`, (route) =>
-    route.fulfill({ json: { ...map, focus_company_id: child.id } }))
-  await page.goto('/correlation-diagram')
-  const picker = page.getByRole('region', { name: '気になる企業から探す' })
-  const companies = picker.getByRole('list').first()
-  await expect(companies).toHaveCSS('grid-template-columns', /^\S+px \S+px$/)
-  await expect(companies).toHaveCSS('column-gap', '20px')
-  const heading = page.getByRole('heading', { name: '企業相関図', level: 1 })
-  expect((await heading.boundingBox())!.x).toBeCloseTo((await picker.boundingBox())!.x)
-  await page.screenshot({ path: testInfo.outputPath('picker-desktop.png') })
-  await page.setViewportSize({ width: 390, height: 844 })
-  await expect(companies).toHaveCSS('grid-template-columns', /^\S+px$/)
-  await expect(companies).toHaveCSS('row-gap', '16px')
-  await expect(picker.getByRole('status')).toHaveCSS('margin-bottom', '16px')
-  await expect(companies.getByRole('button').first()).toHaveCSS('padding-top', '18px')
-  await page.screenshot({ path: testInfo.outputPath('picker-mobile.png') })
-  const groupToggle = picker.getByText('子会社2社', { exact: true })
-  const childRow = picker.getByRole('button', { name: new RegExp(child.name) })
-  await expect(groupToggle).toBeVisible()
-  await expect(groupToggle).toHaveCSS('min-height', '48px')
-  await expect(childRow).toHaveCount(0)
-  await expect(picker.getByRole('button', { name: new RegExp(sharedChild.name) })).toBeVisible()
-  await expect(picker.getByRole('button', { name: new RegExp(affiliate.name) })).toBeVisible()
-  await groupToggle.click()
-  await expect(childRow).toBeVisible()
-  await expect(picker.getByRole('button', { name: new RegExp(sibling.name) })).toBeVisible()
-  await groupToggle.click()
-  const search = picker.getByRole('textbox', { name: '企業名で検索' })
-  await search.fill('あおばてく')
-  await expect(picker.getByRole('status')).toHaveText('1社')
-  await expect(picker.getByRole('button', { name: new RegExp(parent.name) })).toBeVisible()
-  await search.fill('あぷ')
-  await expect(childRow).toBeVisible()
-  await search.fill('ｱﾌﾟ')
-  await expect(childRow).toBeVisible()
-  await search.fill(child.name)
-  await expect(childRow).toContainText(`親会社：${parent.name}`)
-  await expect(groupToggle).toHaveCount(0)
-  await childRow.click()
-  await expect(page).toHaveURL(new RegExp(`company_id=${child.id}&diagram_type=capital`))
-  await expect(page.getByRole('button', { name: `${child.name}の情報を見る（起点）`, exact: true })).toBeVisible()
-  await expect(page.getByText(`${child.name}から探す`, { exact: true })).toHaveCount(0)
-})
-
 test('back goes from a directly opened diagram to the picker, then home without returning to the diagram', async ({ page }) => {
   await mockDiagram(page)
   await page.route('**/api/companies/relations', (route) => route.fulfill({ json: [] }))
@@ -422,48 +356,6 @@ test('back goes from a directly opened diagram to the picker, then home without 
   await expect(page.getByRole('heading', { name: '気になる企業から探す' })).toBeVisible()
   await page.getByRole('button', { name: '戻る', exact: true }).click()
   await expect(page).toHaveURL(/\/$/, { timeout: 30000 })
-})
-
-test('picker and both tabs match direct company IDs with ten business partners', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 })
-  const focus = company(1, '起点工業株式会社')
-  const parent = company(2, '親会社')
-  const grandchild = company(3, '孫会社')
-  const partners = Array.from({ length: 10 }, (_, index) => company(index + 10, `取引先${index + 1}`))
-  const child = partners[0]
-  const capital = [subsidiary(parent.id, focus.id), subsidiary(focus.id, child.id), subsidiary(child.id, grandchild.id)]
-  const business = partners.map((partner, index) => ({
-    id: 1000 + index,
-    from_id: index % 2 ? partner.id : focus.id,
-    to_id: index % 2 ? focus.id : partner.id,
-    direction_known: false,
-    relation_type: 'business_partner',
-    relation_label: '取引・協力関係',
-    description: '',
-    description_known: false,
-  }))
-  business.push({ ...business[0], id: 2000, relation_type: 'business_subsidy', relation_label: '補助金' })
-  const nodes = [focus, parent, grandchild, ...partners]
-  await mockDiagram(page, { ...sampleMap(), nodes, capital_edges: capital, business_edges: business })
-  const companyById = new Map(nodes.map((node) => [node.id, node]))
-  const capitalRows = capital.map((edge) => ({ ...edge, parent: companyById.get(edge.parent_id), child: companyById.get(edge.child_id) }))
-  const businessRows = business.map((edge) => ({ ...edge, from: companyById.get(edge.from_id), to: companyById.get(edge.to_id) }))
-  await page.route('**/api/companies/relations', (route) => route.fulfill({ json: [...capitalRows, ...businessRows] }))
-  await page.goto('/correlation-diagram')
-  await page.getByRole('textbox', { name: '企業名で検索' }).fill(focus.name)
-  const row = page.getByRole('button', { name: new RegExp(focus.name) })
-  await expect(row).toContainText('つながりのある企業：11社')
-  await row.click()
-
-  const panel = page.getByRole('tabpanel')
-  const companyIds = () => panel.locator('[data-company-id]').evaluateAll((cards) =>
-    cards.map((card) => Number(card.getAttribute('data-company-id'))).sort((a, b) => a - b),
-  )
-  await expect.poll(companyIds).toEqual([focus.id, parent.id, child.id])
-  await page.getByRole('tab', { name: '取引・協力関係' }).click()
-  await expect(panel.locator('[data-company-id]')).toHaveCount(5)
-  await page.getByRole('button', { name: '残り6社を見る' }).click()
-  await expect.poll(companyIds).toEqual([focus.id, ...partners.map((partner) => partner.id)])
 })
 
 test('a company with only business relations opens its business graph', async ({ page }) => {

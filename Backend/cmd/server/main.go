@@ -32,6 +32,7 @@ import (
 	"Backend/internal/ragclient"
 	"Backend/internal/repositories"
 	"Backend/internal/routes"
+	"Backend/internal/safego"
 	"Backend/internal/scraper"
 	abilitysvc "Backend/internal/services/ability"
 	"Backend/internal/services/admin"
@@ -66,6 +67,7 @@ import (
 	"Backend/internal/services/refreshtoken"
 	"Backend/internal/services/release"
 	"Backend/internal/services/resume"
+	"Backend/internal/services/samlsso"
 	"Backend/internal/services/schedule"
 	"Backend/internal/services/school"
 	"Backend/internal/services/schoolapproval"
@@ -77,6 +79,7 @@ import (
 	"Backend/internal/services/training/scorerexport"
 	"Backend/internal/services/userpreference"
 	"Backend/internal/services/videoretention"
+	"Backend/internal/usagectx"
 	"context"
 	"log"
 	"log/slog"
@@ -274,15 +277,14 @@ func main() {
 	// Redis（#617）: レート制限共有 + 永続ジョブキュー。未設定時はインメモリ/go func フォールバック。
 	rdb := redisx.NewFromEnv()
 	if rdb != nil {
-		middleware.ConfigureRateLimiters(
-			middleware.NewRedisRateLimiter(rdb, "login", time.Minute, 20),
-			middleware.NewRedisRateLimiter(rdb, "password_reset", time.Hour, 5),
-		)
+		// 全てのIP/利用者単位の制限器を共有Redisへ（複数タスクでも上限が二重にならない）
+		middleware.UseRedisRateLimiters(rdb)
 	}
 	var jobEnqueuer shared.JobEnqueuer
 	var queueServer *queue.Server
+	var qClient *queue.Client
 	if rdb != nil {
-		qClient := queue.NewClient(rdb)
+		qClient = queue.NewClient(rdb)
 		jobEnqueuer = &queue.EnqueuerAdapter{Client: qClient}
 	}
 
@@ -345,6 +347,7 @@ func main() {
 	// 国税庁 法人番号システムで法人番号を特定できるようにする(未設定なら無効)。
 	houjinBangouClient := houjinbangou.NewClientFromEnv()
 	gbizInfoService.SetCorporateNumberFinder(houjinBangouClient)
+	infoFetcher.SetHoujinAddressFinder(houjinBangouClient) // gBiz に所在地が無い企業を法人番号APIで補う(#825)
 	relationsFetcher := company.NewCompanyRelationsFetcher(companyRepo, companyRelationRepo, aiClient, gbizInfoService)
 	relationsFetcher.SetSearchBudget(companySearchBudget)
 	relationsFetcher.SetSearchFlight(companySearchFlight)
@@ -407,6 +410,13 @@ func main() {
 	if rdb != nil {
 		queueServer = queue.NewServer(rdb)
 		queueServer.RegisterHandlers(emailService, interviewService, diagnosisQualityService)
+		// 再マッチング（SOCAIAGENT-824）。直接実行と同じく、費用の配賦先と予算判定を載せた context で呼ぶ。
+		queueServer.RegisterMatchingHandler(queue.MatchingRecalculatorFunc(
+			func(ctx context.Context, userID, orgID uint, sessionID string) error {
+				ctx = usagectx.WithActor(ctx, userID, orgID)
+				ctx = costs.WithUserAIBudgetCheck(ctx, aiBudgetService, userID)
+				return matchingService.CalculateMatching(ctx, userID, sessionID)
+			}), qClient)
 		if err := queueServer.Start(); err != nil {
 			log.Printf("[queue] failed to start worker: %v", err)
 		}
@@ -416,6 +426,13 @@ func main() {
 	crossFeatureService := flywheel.NewCrossFeatureIntegrationService(userWeightScoreRepo)
 	crossFeatureService.SetGrowthRecorder(growthRecorder)
 	interviewService.SetCrossFeatureService(crossFeatureService)
+	// 面接の全体同時数の上限（SOCAIAGENT-823）。0 以下で無制限。Redis があれば複数タスクで共有する。
+	interviewCapacityGate := interview.NewCapacityGate(rdb,
+		int64(shared.GetIntEnv("INTERVIEW_MAX_CONCURRENT_SESSIONS", 30)),
+		interview.SlotTTLMinutes(shared.GetIntEnv("INTERVIEW_SLOT_TTL_MINUTES", 45)))
+	// 学校（組織）単位の上限。1 校が全体枠を食い尽くさないための設定。0 以下は学校単位では制限しない。
+	interviewCapacityGate.SetOrgLimit(int64(shared.GetIntEnv("INTERVIEW_MAX_CONCURRENT_SESSIONS_PER_ORG", 0)))
+	interviewService.SetCapacityGate(interviewCapacityGate)
 	interviewService.SetMatchingRunner(matchingService)
 	interviewService.SetAIBudget(aiBudgetService)
 	interviewService.SetCompanyQuestionRepo(interviewCompanyQuestionRepo)
@@ -429,6 +446,9 @@ func main() {
 	})
 	resumeService.SetCrossFeatureService(crossFeatureService)
 	resumeService.SetMatchingRunner(matchingService)
+	if jobEnqueuer != nil {
+		resumeService.SetJobEnqueuer(jobEnqueuer)
+	}
 	resumeService.SetAIBudget(aiBudgetService)
 
 	// コントローラー層の初期化
@@ -436,6 +456,17 @@ func main() {
 	organizationService := organization.NewOrganizationService(organizationRepo)
 	authController := authcontrollers.NewAuthController(authService, cfg.UserSecret)
 	oauthController := authcontrollers.NewOAuthController(oauthService, organizationService, auth.NewOAuthCodeStore(rdb))
+	// 学校ごとの SAML ログイン（SOCAIAGENT-858）。ログイン要求は IdP での入力を待つ間だけ預ける
+	samlService := samlsso.NewService(repositories.NewSchoolSAMLConfigRepository(db), schoolRepo, auth.NewOAuthCodeStoreWithTTL(rdb, samlsso.LoginRequestTTL), config.OAuthBaseURL)
+	if spKey, spCert, err := samlsso.LoadSPKeyFromEnv(); err != nil {
+		slog.Error("SAML の SP の鍵を読めません。鍵なしで動かします", "error", err)
+	} else if spKey != nil {
+		samlService.SetSPKey(spKey, spCert)
+	}
+	samlController := authcontrollers.NewSAMLController(oauthController, samlService, oauthService, auditLogService)
+	samlController.SetSchoolAccess(schoolService)
+	// 教職員のアカウントは、担当校の IdP からだけ SAML でログインさせる
+	oauthService.SetAdminSchools(schoolRepo)
 	chatController := chatcontrollers.NewChatController(chatService, matchingService, analysisService, userRepo, emailService)
 	// 推薦への「合う／合わない」（SOCAIAGENT-670）
 	chatController.SetMatchFeedback(matching.NewMatchFeedbackService(repositories.NewUserMatchFeedbackRepository(db)))
@@ -449,6 +480,8 @@ func main() {
 	correlationMapService := company.NewCompanyCorrelationMapService(companyRepo, companyRelationRepo)
 	correlationMapService.SetBusinessTagRepository(businessTagRepo)
 	relationController.SetCorrelationMapService(correlationMapService)
+	interviewHintGapRepo := repositories.NewInterviewHintGapRepository(db)
+	relationController.SetHintGapRecorder(interviewHintGapRepo)
 	companyValidator := company.NewCompanyValidationService(companyPublicRepo, aiClient)
 	companyValidator.SetSearchBudget(companySearchBudget)
 	companyValidator.SetSearchFlight(companySearchFlight)
@@ -462,7 +495,9 @@ func main() {
 	// 企業検索・マッチング・面接ヒントからも参照できるようになる（#1124）。
 	resumeService.SetCompanyProvisioner(infoFetcher)
 	adminCompanyController := admincontrollers.NewAdminCompanyController(companyRepo, auditLogService, gbizInfoService, aiClient)
+	adminCompanyController.SetHintGapStore(interviewHintGapRepo)
 	adminCompanyController.SetBusinessTagRepository(businessTagRepo)
+	adminCompanyController.SetCorporateNumberSearcher(houjinBangouClient)
 	adminCompanyController.SetCompanySearchGuards(companySearchBudget, companySearchFlight)
 	adminCompanyController.SetSchoolRestrictionChecker(func(adminUserID uint) (bool, error) {
 		restricted, _, err := schoolService.ResolveAdminAccess(adminUserID)
@@ -543,9 +578,12 @@ func main() {
 	adminDashboardController.SetOrganizationService(organizationService)
 	adminDashboardController.SetFunnelSource(repositories.NewConversionFunnelRepository(db))
 	adminCostsController := admincontrollers.NewAdminCostsController(apiCostService, realtimeUsageService, companySearchBudget)
+	adminCostsController.SetInterviewCapacity(interviewCapacityGate)
+	adminCostsController.SetOrganizationNames(repositories.NewOrganizationRepository(db))
 	adminAIBudgetController := admincontrollers.NewAIBudgetController(aiBudgetService, auditLogService)
 	userAIBudgetController := usercontrollers.NewAIBudgetController(aiBudgetService)
 	adminVectorService := admin.NewAdminVectorService()
+	adminVectorService.SetCompanyResearchRepository(companyResearchRepo)
 	adminVectorService.SetUsageReporter(aiClient) // 再埋め込みの Web Search・要約の使用量（SOCAIAGENT-555）
 	adminVectorController := admincontrollers.NewAdminVectorController(adminVectorService)
 	profileRecalcService := flywheel.NewProfileRecalculationService(profileRecalcRepo, companyRepo)
@@ -575,7 +613,11 @@ func main() {
 	// Googleカレンダー連携
 	googleTokenRepo := repositories.NewUserGoogleTokenRepository(db)
 	calendarSyncService := schedule.NewCalendarSyncService(googleTokenRepo, scheduleRepo, oauthConfig)
+	// 同期の送信待ちは DB に残し、保存直後と定期処理の両方から送る（SOCAIAGENT-830）。
+	calendarSyncService.SetOutbox(repositories.NewCalendarSyncJobRepository(db), scheduleRepo)
 	scheduleService.SetCalendarSyncService(calendarSyncService)
+	// 取りこぼし（保存直後の送信の失敗・デプロイや OOM でのプロセス停止）を拾い直す。
+	safego.Every(30*time.Second, false, calendarSyncService.RunPending)
 	googleCalendarController := schedulecontrollers.NewGoogleCalendarController(calendarSyncService)
 	scheduleController := schedulecontrollers.NewScheduleController(scheduleService)
 	esReviewController := escontrollers.NewESReviewController(aiClient)
@@ -609,6 +651,7 @@ func main() {
 	studentSearchService := hr.NewStudentSearchService(studentSearchRepo, companyStudentTagRepo, studentSemanticClient)
 	industryRepo := repositories.NewIndustryRepository(db)
 	companyStudentController := companycontrollers.NewCompanyStudentController(studentSearchService, hrStudentAnalysisService, industryRepo)
+	companyStudentController.SetPseudonymKey(cfg.CompanyUserSecret)
 	userPreferenceRepo := repositories.NewUserPreferenceRepository(db)
 	// 希望条件の保存とプロフィール更新の両方から同じ同期処理を呼ぶ (#1094)
 	scoutIndexSyncer := hr.NewStudentIndexSyncer(userPreferenceRepo, studentSemanticClient)
@@ -640,17 +683,19 @@ func main() {
 
 	// ルーティング設定
 	routes.SetupAuthRoutes(api, authController, oauthController, cfg.UserSecret, userDeletionService, organizationService)
+	routes.SetupSAMLRoutes(api, samlController, userRepo, cfg.AdminSecret)
 	aiBudgetGuards := routes.NewAIBudgetGuards(aiBudgetService)
 	routes.SetupChatRoutes(api, chatController, cfg.UserSecret, userDeletionService, organizationService, aiBudgetGuards)
 	routes.SetupCompanyRoutes(api, relationController, cfg.UserSecret, userDeletionService, organizationService, aiBudgetGuards)
-	researchChatService := company.NewResearchChatService(companyRepo, companyResearchRepo, researchRAG, aiClient, repositories.NewResearchChatQuotaRepository(db))
+	// 学生向けの公開 API なので、登記照合のゲート（SOCAIAGENT-617）の掛かった取得を渡す
+	researchChatService := company.NewResearchChatService(companyPublicRepo, companyResearchRepo, researchRAG, aiClient, repositories.NewResearchChatQuotaRepository(db))
 	{
 		ondemandLLM := companyfetch.NewLLM(aiClient)
 		ondemandFill := company.NewResearchOnDemandFillService(companyResearchRepo, ondemandLLM, researchRAG, aiClient)
 		ondemandFill.SetSearchBudget(companySearchBudget)
 		researchChatService.SetOnDemandFiller(ondemandFill)
 	}
-	routes.SetupCompanyResearchRoutes(api, companycontrollers.NewResearchChatController(researchChatService, subjectReader), cfg.UserSecret, userDeletionService, organizationService, aiBudgetGuards)
+	routes.SetupCompanyResearchRoutes(api, companycontrollers.NewResearchChatController(researchChatService, subjectReader), companycontrollers.NewSimilarController(companyRepo, researchRAG), cfg.UserSecret, userDeletionService, organizationService, aiBudgetGuards)
 	// 学生向けの企業検索（SOCAIAGENT-612）。業界・地域・職種で絞り込み、企業名順で返す
 	routes.SetupCompanySearchRoutes(api, companysearchcontrollers.NewController(repositories.NewCompanySearchRepository(db)), cfg.UserSecret, userDeletionService, organizationService)
 	industryWeightProfileRepo := repositories.NewIndustryWeightProfileRepository(db)
@@ -757,7 +802,7 @@ func main() {
 	// 共有シークレットのみで認証する(#861)
 	api.POST("/admin/whats-new/ingest", releaseNoteController.Ingest, routes.EchoStaticSecretAuth(cfg.ServiceSecret))
 
-	startMaintenanceJobs(crawlService, userDeletionService, notificationService, pendingRegistrationRepo, refreshTokenRepo, companyUserRefreshRepo, scoreValidationService, apiCallLogRepo, videoretention.NewPurger(videoRepo, s3UploadService))
+	startMaintenanceJobs(crawlService, userDeletionService, notificationService, pendingRegistrationRepo, refreshTokenRepo, companyUserRefreshRepo, scoreValidationService, apiCallLogRepo, videoretention.NewPurger(videoRepo, s3UploadService), videoUploadSweeper(videoRepo, s3UploadService))
 
 	startServer(e, cfg.ServerPort, interviewService, queueServer, crawlService)
 }

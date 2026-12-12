@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import CompanyPortalApplicationsPage from '@/app/company-portal/applications/page'
 import { companyApplicationService } from '@/lib/company/applications'
 
@@ -22,7 +22,7 @@ jest.mock('@/lib/company/applications', () => ({
   ALLOWED_TRANSITIONS: {},
   statusLabel: (status: string) => status,
   companyApplicationService: {
-    fetchDashboard: jest.fn().mockResolvedValue({ status_counts: {} }),
+    fetchDashboard: jest.fn().mockResolvedValue({ status_counts: { applied: 1, document_screening: 1 } }),
     list: jest.fn(),
     updateStatus: jest.fn(),
   },
@@ -55,5 +55,78 @@ describe('応募管理', () => {
     expect(screen.getByText('別の段階を選ぶと一覧が切り替わります。')).toBeInTheDocument()
 
     window.history.pushState({}, '', initialUrl)
+  })
+
+  it('古い一覧応答が後から届いても、新しい段階の表示を上書きしない', async () => {
+    let resolveApplied: ((value: unknown) => void) | undefined
+    let resolveScreening: ((value: unknown) => void) | undefined
+    list.mockImplementation(({ status }: { status?: string }) => {
+      if (status === 'applied') {
+        return new Promise((resolve) => { resolveApplied = resolve })
+      }
+      if (status === 'document_screening') {
+        return new Promise((resolve) => { resolveScreening = resolve })
+      }
+      return Promise.resolve({ applications: [], total: 0 })
+    })
+
+    render(<CompanyPortalApplicationsPage />)
+
+    fireEvent.click(await screen.findByRole('button', { name: '応募済み 1' }))
+    fireEvent.click(screen.getByRole('button', { name: '書類選考中 1' }))
+
+    await act(async () => {
+      resolveScreening?.({
+        applications: [{ id: 2, user_id: 2, student_name: '新しい学生', status: 'document_screening', notes: '', created_at: '2026-11-01T00:00:00Z' }],
+        total: 1,
+        limit: 30,
+        offset: 0,
+      })
+    })
+    expect(await screen.findByText('新しい学生')).toBeInTheDocument()
+
+    await act(async () => {
+      resolveApplied?.({
+        applications: [{ id: 1, user_id: 1, student_name: '古い学生', status: 'applied', notes: '', created_at: '2026-11-01T00:00:00Z' }],
+        total: 1,
+        limit: 30,
+        offset: 0,
+      })
+    })
+    expect(screen.queryByText('古い学生')).not.toBeInTheDocument()
+    expect(screen.getByText('新しい学生')).toBeInTheDocument()
+  })
+
+  it('ステータス変更後の再取得に失敗してもエラーを残す', async () => {
+    const mod = jest.requireMock('@/lib/company/applications') as {
+      ALLOWED_TRANSITIONS: Record<string, string[]>
+    }
+    mod.ALLOWED_TRANSITIONS.applied = ['document_screening']
+    const updateStatus = companyApplicationService.updateStatus as jest.Mock
+    updateStatus.mockResolvedValue(undefined)
+    list.mockReset()
+    list
+      .mockResolvedValueOnce({
+        applications: [{
+          id: 1,
+          user_id: 1,
+          student_name: '応募者',
+          status: 'applied',
+          notes: '',
+          created_at: '2026-11-01T00:00:00Z',
+          applied_at: '2026-11-01T00:00:00Z',
+          status_updated_at: '2026-11-01T00:00:00Z',
+        }],
+        total: 1,
+      })
+      .mockRejectedValueOnce(new Error('取得失敗（テスト）'))
+
+    try {
+      render(<CompanyPortalApplicationsPage />)
+      fireEvent.click(await screen.findByRole('button', { name: 'document_screening' }))
+      expect(await screen.findByText('取得失敗（テスト）')).toBeInTheDocument()
+    } finally {
+      delete mod.ALLOWED_TRANSITIONS.applied
+    }
   })
 })

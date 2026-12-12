@@ -37,7 +37,14 @@ test.each([true, false])('details limit relationships and reveal comparisons on 
     addListener: jest.fn(), removeListener: jest.fn(), addEventListener: jest.fn(), removeEventListener: jest.fn(), dispatchEvent: jest.fn() }))
   try {
     const map = sampleMap()
-    map.capital_edges.push(subsidiary(4, 7))
+    map.capital_edges.push(subsidiary(4, 7, {
+      verification_status: 'verified',
+      source_url: 'https://example.com/evidence',
+      source_title: '企業公式資料',
+      source_locator: '会社概要',
+      source_excerpt: '青葉クラウドは青葉保守を子会社として紹介しています。',
+      source_as_of: '2026-12-01',
+    }))
     mockFetchCompare.mockResolvedValue({ focus_company_id: 1, selected_company_id: 4, focus: map.nodes[0], selected: map.nodes[3], compare_text_available: true })
     const onClose = jest.fn()
     render(<CompanyDetails node={map.nodes[3]} map={map} mode="capital" onClose={onClose} onFocus={jest.fn()} />)
@@ -51,6 +58,11 @@ test.each([true, false])('details limit relationships and reveal comparisons on 
     expect(relationships.queryByText('あおば保守')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '残りのつながりを見る（1件）' }))
     expect(relationships.getByText('あおば保守')).toBeInTheDocument()
+    // develop（根拠の確認状態と出典）の表示が、一覧の形でも残ること
+    expect(relationships.getAllByText('根拠未確認').length).toBeGreaterThan(0)
+    expect(relationships.getByText('公開資料で確認済み')).toBeInTheDocument()
+    expect(relationships.getByText('青葉クラウドは青葉保守を子会社として紹介しています。')).toBeInTheDocument()
+    expect(relationships.getByRole('link', { name: '出典: 企業公式資料 / 会社概要（2026-12-01時点）' })).toHaveAttribute('href', 'https://example.com/evidence')
     fireEvent.click(screen.getByRole('button', { name: 'つながりを折りたたむ' }))
     expect(relationships.queryByText('あおば保守')).not.toBeInTheDocument()
     const toggle = screen.getByRole('button', { name: '起点の企業と比較する' })

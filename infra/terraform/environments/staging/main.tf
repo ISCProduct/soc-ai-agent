@@ -79,7 +79,9 @@ module "s3" {
 
   project_name  = var.project_name
   force_destroy = true
-  tags          = local.tags
+  # 面接録画をブラウザから直接 PUT する（SOCAIAGENT-830）。backend の ALLOWED_ORIGINS と同じ範囲
+  cors_allowed_origins = ["https://${local.frontend_domain}"]
+  tags                 = local.tags
 }
 
 module "rds" {
@@ -223,23 +225,6 @@ resource "aws_iam_role_policy" "app" {
         Resource = [module.s3.bucket_arn, "${module.s3.bucket_arn}/*"]
       },
       {
-        # Discord連携(/api/discord/interactions)から本番の「指定日終日起動」日付リストと、
-        # /prod による手動オーバーライドを読み書きするための権限。
-        # 対象パラメータは本番プロジェクト名(soc-app)固定。
-        Sid    = "ProdUptimeSsmAccess"
-        Effect = "Allow"
-        Action = [
-          "ssm:GetParameter",
-          "ssm:PutParameter",
-        ]
-        Resource = [
-          "arn:aws:ssm:${var.region}:${data.aws_caller_identity.current.account_id}:parameter/soc-app/prod-uptime-dates",
-          "arn:aws:ssm:${var.region}:${data.aws_caller_identity.current.account_id}:parameter/soc-app/prod-uptime-override",
-          # /staging state:on|off の書き込み先（#1249）
-          "arn:aws:ssm:${var.region}:${data.aws_caller_identity.current.account_id}:parameter/soc-app/staging-uptime",
-        ]
-      },
-      {
         # デプロイ手順(deployment.yml)が稼働中インスタンスの /opt/app/.env を
         # 全台同じ値へ更新するために読む(#1407 の BFF_INTERNAL_TOKEN、#1158 の SERVICE_SECRET)。
         # user_data は新規インスタンスでしか走らないため、この経路が無いと
@@ -369,13 +354,12 @@ resource "aws_secretsmanager_secret_version" "app_env" {
   secret_id = aws_secretsmanager_secret.app_env.id
   secret_string = jsonencode({
     # --- 外部サービス由来（tfvars から渡すしかない値） ---
-    openai_api_key        = var.openai_api_key_plain
-    resend_api_key        = var.resend_api_key_plain
-    google_client_secret  = var.google_client_secret
-    github_client_secret  = var.github_client_secret
-    github_dispatch_token = var.github_dispatch_token
-    houjin_bangou_app_id  = var.houjin_bangou_app_id
-    gbizinfo_api_key      = var.gbizinfo_api_key
+    openai_api_key       = var.openai_api_key_plain
+    resend_api_key       = var.resend_api_key_plain
+    google_client_secret = var.google_client_secret
+    github_client_secret = var.github_client_secret
+    houjin_bangou_app_id = var.houjin_bangou_app_id
+    gbizinfo_api_key     = var.gbizinfo_api_key
     # 空なら Backend の observability.InitSentry / RAG の sentry_sdk は初期化しない(#1185)
     sentry_dsn = var.sentry_dsn
 
@@ -486,7 +470,6 @@ resource "aws_launch_template" "app" {
     openai_whisper_model          = var.openai_whisper_model
     discord_public_key            = var.discord_public_key
     discord_allowed_role_id       = var.discord_allowed_role_id
-    github_dispatch_repo          = var.github_dispatch_repo
     trusted_proxy_hops            = "2"
 
     # シークレットは値ではなく「取得先」だけを渡す(#1158)。

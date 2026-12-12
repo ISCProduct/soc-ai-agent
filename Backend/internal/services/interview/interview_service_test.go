@@ -6,6 +6,7 @@ import (
 	"Backend/internal/services/interview"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -101,7 +102,11 @@ func (m *mockUserRepo) ListUsersPaged(l, o int, q string, schoolID *uint) ([]mod
 	return args.Get(0).([]models.User), args.Get(1).(int64), args.Error(2)
 }
 func (m *mockUserRepo) UpdateUser(u *models.User) error { return m.Called(u).Error(0) }
-func (m *mockUserRepo) DeleteUser(id uint) error        { return m.Called(id).Error(0) }
+func (m *mockUserRepo) PromoteGuestUser(_ context.Context, u *models.User) (bool, error) {
+	args := m.Called(u)
+	return args.Bool(0), args.Error(1)
+}
+func (m *mockUserRepo) DeleteUser(id uint) error { return m.Called(id).Error(0) }
 func (m *mockUserRepo) RenewEmailVerification(id uint, token string, expires time.Time) (bool, error) {
 	args := m.Called(id, token, expires)
 	return args.Bool(0), args.Error(1)
@@ -148,6 +153,27 @@ func TestInterviewService_CreateSession(t *testing.T) {
 		assert.NoError(t, err)
 		assert.Equal(t, "male", resp.InterviewerGender)
 	})
+
+	// SOCAIAGENT-840: 利用者がいないことと、利用者の取得の DB 障害を分ける（以前はどちらも "user not found"）
+	t.Run("利用者がいなければ ErrUserNotFound で、面接を作らない", func(t *testing.T) {
+		uRepo.On("GetUserByID", uint(2)).Return((*models.User)(nil), nil).Once()
+
+		resp, err := svc.CreateSession(2, "ja", "male")
+		assert.ErrorIs(t, err, interview.ErrUserNotFound)
+		assert.Nil(t, resp)
+	})
+
+	t.Run("利用者の取得の DB 障害は ErrUserNotFound にせず、元のエラーを包んで返す", func(t *testing.T) {
+		dbErr := errors.New("dial tcp 10.0.0.1:3306: connection refused")
+		uRepo.On("GetUserByID", uint(3)).Return((*models.User)(nil), dbErr).Once()
+
+		resp, err := svc.CreateSession(3, "ja", "male")
+		assert.ErrorIs(t, err, dbErr)
+		assert.NotErrorIs(t, err, interview.ErrUserNotFound)
+		assert.Nil(t, resp)
+	})
+
+	sRepo.AssertNumberOfCalls(t, "Create", 2)
 }
 
 func TestInterviewService_TTSVoiceSelection(t *testing.T) {
@@ -255,9 +281,76 @@ func TestInterviewService_TurnDegradesGracefullyOnAPIFailure(t *testing.T) {
 		sRepo.On("FindByID", uint(200)).Return(session, nil)
 		uRepo.On("GetUserByID", uint(1)).Return(&models.User{ID: 1, Name: "テスト太郎"}, nil)
 
-		result, err := svc.Turn(context.Background(), 1, 200, []byte("dummy-audio"), "", "", false, "", "", "", 0, 1, 0, 1, 1, 0, 0)
+		result, err := svc.Turn(context.Background(), 1, 200, []byte("dummy-audio"), "", "", "", false, "", "", "", 0, 1, 0, 1, 1, 0, 0)
 		assert.NoError(t, err)
 		assert.Equal(t, "（聞き取れませんでした）", result.UserText)
+		assert.True(t, result.STTFailed)
+	})
+
+	t.Run("テキスト回答があればSTTを使わず継続する", func(t *testing.T) {
+		transcribeCalled := false
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/audio/transcriptions":
+				transcribeCalled = true
+				w.WriteHeader(http.StatusInternalServerError)
+			case "/audio/speech":
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte("audio"))
+			default:
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"具体的には？"}}],"text":"具体的には？"}`))
+			}
+		}))
+		defer server.Close()
+
+		sRepo := new(mockSessionRepo)
+		uRepo := new(mockUserRepo)
+		client := openai.NewWithBaseURL(server.URL, "gpt-4o-mini")
+		svc := interview.NewInterviewService(sRepo, nil, nil, uRepo, nil, client, nil)
+
+		session := newSession(205)
+		sRepo.On("FindByID", uint(205)).Return(session, nil)
+		uRepo.On("GetUserByID", uint(1)).Return(&models.User{ID: 1, Name: "テスト太郎"}, nil)
+
+		result, err := svc.Turn(context.Background(), 1, 205, nil, "チームで開発しました", "", "", false, "", "", "", 0, 1, 0, 1, 1, 0, 0)
+		assert.NoError(t, err)
+		assert.Equal(t, "チームで開発しました", result.UserText)
+		assert.False(t, transcribeCalled)
+		assert.False(t, result.STTFailed)
+	})
+
+	t.Run("テキスト回答が聞き取れなかった文言でもSTTFailedはfalse", func(t *testing.T) {
+		transcribeCalled := false
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/audio/transcriptions":
+				transcribeCalled = true
+				w.WriteHeader(http.StatusInternalServerError)
+			case "/audio/speech":
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte("audio"))
+			default:
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"もう一度お願いします"}}],"text":"もう一度お願いします"}`))
+			}
+		}))
+		defer server.Close()
+
+		sRepo := new(mockSessionRepo)
+		uRepo := new(mockUserRepo)
+		client := openai.NewWithBaseURL(server.URL, "gpt-4o-mini")
+		svc := interview.NewInterviewService(sRepo, nil, nil, uRepo, nil, client, nil)
+
+		session := newSession(206)
+		sRepo.On("FindByID", uint(206)).Return(session, nil)
+		uRepo.On("GetUserByID", uint(1)).Return(&models.User{ID: 1, Name: "テスト太郎"}, nil)
+
+		result, err := svc.Turn(context.Background(), 1, 206, nil, "（聞き取れませんでした）", "", "", false, "", "", "", 0, 1, 0, 1, 1, 0, 0)
+		assert.NoError(t, err)
+		assert.Equal(t, "（聞き取れませんでした）", result.UserText)
+		assert.False(t, transcribeCalled)
+		assert.False(t, result.STTFailed)
 	})
 
 	t.Run("Chat失敗時は言い換え応答にフォールバックする", func(t *testing.T) {
@@ -284,7 +377,7 @@ func TestInterviewService_TurnDegradesGracefullyOnAPIFailure(t *testing.T) {
 		sRepo.On("FindByID", uint(201)).Return(session, nil)
 		uRepo.On("GetUserByID", uint(1)).Return(&models.User{ID: 1, Name: "テスト太郎"}, nil)
 
-		result, err := svc.Turn(context.Background(), 1, 201, []byte("dummy-audio"), "", "", false, "", "", "", 0, 1, 0, 1, 1, 0, 0)
+		result, err := svc.Turn(context.Background(), 1, 201, []byte("dummy-audio"), "", "", "", false, "", "", "", 0, 1, 0, 1, 1, 0, 0)
 		assert.NoError(t, err)
 		assert.NotEmpty(t, result.AIText)
 		assert.NotContains(t, result.AIText, "chat error")
@@ -314,7 +407,7 @@ func TestInterviewService_TurnDegradesGracefullyOnAPIFailure(t *testing.T) {
 		sRepo.On("FindByID", uint(202)).Return(session, nil)
 		uRepo.On("GetUserByID", uint(1)).Return(&models.User{ID: 1, Name: "テスト太郎"}, nil)
 
-		result, err := svc.Turn(context.Background(), 1, 202, []byte("dummy-audio"), "", "", false, "", "", "", 0, 1, 0, 1, 1, 0, 0)
+		result, err := svc.Turn(context.Background(), 1, 202, []byte("dummy-audio"), "", "", "", false, "", "", "", 0, 1, 0, 1, 1, 0, 0)
 		assert.NoError(t, err)
 		assert.Empty(t, result.Audio)
 	})

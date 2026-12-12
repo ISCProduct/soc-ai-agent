@@ -123,6 +123,9 @@ func SetupAdminRoutes(
 	admin.POST("/companies/:id/fetch-tech-stack", adminCompanyController.FetchTechStack)
 	admin.POST("/companies/:id/fetch-info", adminCompanyController.FetchCompanyInfo)
 	admin.POST("/companies/:id/confirm-info", adminCompanyController.ConfirmCompanyInfo)
+	// 面接練習で面接傾向を出せなかった企業（管理者が企業情報を取りに行くための一覧）
+	admin.GET("/interview-hint-gaps", adminCompanyController.ListInterviewHintGaps, platform)
+	admin.PATCH("/interview-hint-gaps/:id/resolve", adminCompanyController.ResolveInterviewHintGap, platform)
 	admin.GET("/companies/:id/relation-graph", adminCompanyGraphController.RelationGraph)
 	// 事業タグ（SOCAIAGENT-717）。タグ一覧は全校共有のため、書き込みはシステム管理者専用。
 	admin.GET("/business-tags", adminCompanyController.ListBusinessTags)
@@ -206,6 +209,7 @@ func SetupAdminRoutes(
 
 	admin.GET("/vector/status", adminVectorController.Status, platform)
 	admin.POST("/vector/reembed", adminVectorController.Reembed, platform)
+	admin.POST("/vector/company-research/reindex", adminVectorController.ReindexCompanyResearch, platform)
 
 	admin.GET("/crawl-sources", adminCrawlController.ListSources, platform)
 	admin.POST("/crawl-sources", adminCrawlController.CreateSource, platform)
@@ -228,6 +232,7 @@ func SetupAdminRoutes(
 	admin.POST("/companies/web-search", adminCompanyController.WebSearchCompanyInfo, platform)
 	admin.POST("/companies/web-search-relations", adminCompanyController.WebSearchCompanyRelations, platform)
 	admin.GET("/companies/:id/gbiz-search", adminCompanyController.SearchGBiz, platform)
+	admin.GET("/companies/:id/corporate-number-candidates", adminCompanyController.CorporateNumberCandidates, platform)
 	admin.POST("/companies/:id/gbiz-sync", adminCompanyController.SyncGBiz, platform)
 	admin.POST("/companies/:id/fetch-relations", adminCompanyController.FetchCompanyRelations, platform)
 	admin.POST("/companies/:id/confirm-relations", adminCompanyController.ConfirmCompanyRelations, platform)

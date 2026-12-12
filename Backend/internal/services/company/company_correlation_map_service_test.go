@@ -34,10 +34,10 @@ func TestDeriveShortBusiness_EmptyWhenMissing(t *testing.T) {
 func TestCompanyCorrelationMapService_Build_DistinguishesSubsidiaryAndAffiliate(t *testing.T) {
 	companyRepo := &mocks.CompanyRepositoryMock{}
 	companyRepo.On("FindByID", uint(1)).Return(&models.Company{
-		ID: 1, IsActive: true, Name: "起点", NameReading: "きてん", MainBusiness: "業務システムを企画・開発する。",
+		ID: 1, IsActive: true, CorporateNumber: "1234567890123", Name: "起点", NameReading: "きてん", MainBusiness: "業務システムを企画・開発する。",
 	}, nil)
 	companyRepo.On("FindByIDs", mock.Anything).Return([]models.Company{
-		{ID: 1, IsActive: true, Name: "起点", NameReading: "きてん", MainBusiness: "業務システムを企画・開発する。"},
+		{ID: 1, IsActive: true, CorporateNumber: "1234567890123", Name: "起点", NameReading: "きてん", MainBusiness: "業務システムを企画・開発する。"},
 		{ID: 2, IsActive: true, Name: "子会社A", NameReading: "あ"},
 		{ID: 3, IsActive: true, Name: "関連会社B", NameReading: "い"},
 		{ID: 4, IsActive: true, Name: "親会社", NameReading: "おや"},
@@ -124,8 +124,8 @@ func TestCompanyCorrelationMapService_Build_InitialChildLimit(t *testing.T) {
 func TestCompanyCorrelationMapService_CompareBusiness(t *testing.T) {
 	companyRepo := &mocks.CompanyRepositoryMock{}
 	companyRepo.On("FindByIDs", mock.Anything).Return([]models.Company{
-		{ID: 1, IsActive: true, Name: "A", MainBusiness: "業務システム全体を企画・開発する。"},
-		{ID: 2, IsActive: true, Name: "B", MainBusiness: "システムを動かすクラウド環境を構築する。"},
+		{ID: 1, IsActive: true, CorporateNumber: "1234567890123", Name: "A", MainBusiness: "業務システム全体を企画・開発する。"},
+		{ID: 2, IsActive: true, CorporateNumber: "1234567890123", Name: "B", MainBusiness: "システムを動かすクラウド環境を構築する。"},
 	}, nil)
 
 	svc := company.NewCompanyCorrelationMapService(companyRepo, &relationRepoMock{})

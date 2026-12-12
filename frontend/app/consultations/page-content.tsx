@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useRouter } from 'next/navigation'
 import {
   Badge,
   Box,
@@ -37,6 +38,7 @@ import { ConsultationThread } from '@/components/consultation/ConsultationThread
  * 担当校の先生だけが読める。一覧は相談専用の API から取り、閉じた案内や古い相談も「さらに読み込む」で辿れる。
  */
 export default function ConsultationsPage() {
+  const router = useRouter()
   const [threads, setThreads] = useState<StudentConsultationItem[]>([])
   const [nextCursor, setNextCursor] = useState('')
   const [unread, setUnread] = useState<Record<string, number>>({})
@@ -106,6 +108,15 @@ export default function ConsultationsPage() {
     const id = Number(new URLSearchParams(window.location.search).get('thread'))
     if (Number.isSafeInteger(id) && id > 0) setOpenId(id)
   }, [load])
+
+  // ホームの「返信する」から ?thread=ID で開いた場合、閉じても URL に残ると再読み込みで開き直す。
+  // 履歴は増やさず、thread があるときだけ消す（質問を送って開いた場合は URL に無い）。
+  const closeThread = () => {
+    setOpenId(null)
+    if (new URLSearchParams(window.location.search).has('thread')) {
+      router.replace('/consultations', { scroll: false })
+    }
+  }
 
   const ask = async () => {
     const body = question.trim()
@@ -206,10 +217,10 @@ export default function ConsultationsPage() {
         )}
       </Container>
 
-      <Dialog open={openId !== null} onClose={() => setOpenId(null)} fullWidth maxWidth="sm" aria-labelledby="student-consultation-dialog-title">
+      <Dialog open={openId !== null} onClose={closeThread} fullWidth maxWidth="sm" aria-labelledby="student-consultation-dialog-title">
         <DialogTitle id="student-consultation-dialog-title" sx={{ pr: 6 }}>
           相談のやり取り
-          <IconButton aria-label="閉じる" onClick={() => setOpenId(null)} sx={{ position: 'absolute', right: 8, top: 8 }}>
+          <IconButton aria-label="閉じる" onClick={closeThread} sx={{ position: 'absolute', right: 8, top: 8 }}>
             <CloseIcon />
           </IconButton>
         </DialogTitle>

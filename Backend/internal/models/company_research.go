@@ -26,8 +26,10 @@ type CompanyDocument struct {
 	Body        string     `gorm:"type:mediumtext;not null" json:"body"`
 	// IndexedAt は RAG に登録した日時。本文が変わると nil に戻り、登録ジョブが拾い直す。
 	IndexedAt *time.Time `json:"indexed_at,omitempty"`
-	CreatedAt time.Time  `json:"created_at"`
-	UpdatedAt time.Time  `json:"updated_at"`
+	// IndexGeneration は再インデックス開始時に増やし、古いジョブの完了記録を無効化する。
+	IndexGeneration uint64    `gorm:"not null;default:0" json:"-"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
 }
 
 // CompanyFact は数字1項目。出典と対象年度を必ず持つ。

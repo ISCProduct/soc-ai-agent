@@ -31,6 +31,25 @@ jobs:
       run:
         working-directory: ./Backend
 
+    # 実 MySQL で SQL を流す回帰テスト（TEST_MYSQL_DSN を読むテスト）用。
+    # sqlmock は SQL を解釈しないため、方言の誤りはここでしか見つからない（SOCAIAGENT-849）。
+    # 各テストは使い捨てのデータベースを作って消すので、スキーマは用意しない。
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -ptest --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+
+    env:
+      TEST_MYSQL_DSN: root:test@tcp(127.0.0.1:3306)/?parseTime=true
+
     steps:
       - uses: actions/checkout@v7
 
@@ -72,10 +91,12 @@ jobs:
       # 全PRのCIが落ちる。実際 v1.8.0 が go>=1.26 を要求するようになり、
       # go 1.25 + GOTOOLCHAIN=local の本CIでインストール自体が失敗した(2026-09-09)。
       #
-      # Go を 1.26.11 へ上げたので v1.8.0 を使う。
+      # Go を 1.26.12 へ上げたので v1.8.0 を使う。
       # GO-2026-6610〜6617 の fixed は 1.26.9 / 1.27.2 で、1.25 系には入らない。
       # 1.26.9 の crypto/x509 は GO-2026-6809 が残り、fixed は 1.26.10。
       # 1.26.10 の net/http は GO-2026-6859（2026-11-11 公開）が残り、fixed は 1.26.11。
+      # 1.26.11 の net/http・mime/multipart は GO-2026-7037/7039/7049/7051/7052（2026-12-10 公開）が残り、fixed は 1.26.12。
+      # GO-2026-7052 は golang.org/x/net にもあり、fixed は v0.64.0。
       # Go を動かすときはここの対応バージョンも合わせて見直すこと。
       #
       # 修正版のない脆弱性は .github/govulncheck-allowlist.json に理由と期限を付けて載せる。
@@ -122,6 +143,9 @@ jobs:
       - name: ワークフロー埋め込み Python の構文検査
         run: ./automation/test/workflow-embedded-python-test.sh
 
+      - name: 元PR番号の抽出(マージコミット/squash)の検査
+        run: ./automation/test/deployed-pr-numbers-test.sh
+
       # govulncheck の例外判定。例外が広がると本物の脆弱性を見逃したまま CI が通る。
       - name: govulncheck の例外判定
         run: ./automation/test/govulncheck-filter-test.sh
@@ -129,6 +153,10 @@ jobs:
       # pip-audit（RAG）の例外判定。考え方は govulncheck と同じ（SOCAIAGENT-578）。
       - name: pip-audit の例外判定
         run: ./automation/test/pip-audit-filter-test.sh
+
+      # terraform apply 事前確認スクリプト（aws / gh をフェイクに差し替えて検証）。
+      - name: tf-preflight の自己チェック
+        run: ./infra/scripts/test/tf-preflight-test.sh
 
       # 版番号の比較対象。checkout の既定は fetch-depth=1 で origin/develop を
       # 持たないため、ここで取得する。
@@ -287,6 +315,11 @@ jobs:
       # 再検査ワークフローが落ちると、同じ番号の先行マージに気づけない。
       - name: develop 最新との版番号再検査
         run: ./automation/test/migration-vs-develop-test.sh
+
+      # ローカル RAG スモークが /vector/status を内部認証つきで呼ぶこと。
+      # トークン無しのままだと、RAG が正常でも確認コマンドが失敗する（SOCAIAGENT-770）。
+      - name: RAG スモークの内部認証テスト
+        run: ./automation/test/rag-internal-curl-test.sh
 
       # automation/test のスクリプトがワークフローから呼ばれていること。
       # 手で並べているため、足して登録を忘れると CI で一度も走らない。

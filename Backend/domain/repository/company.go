@@ -15,13 +15,14 @@ type CompanyRelationQueryRepository interface {
 	GetAllMarketInfo() ([]models.CompanyMarketInfo, error)
 	GetJobPositionsByCompany(companyID uint) ([]models.CompanyJobPosition, error)
 	GetCompaniesFiltered(limit, offset int, industry, name, tech string) ([]models.Company, int64, error)
+	GetCorrelationCompaniesFiltered(ctx context.Context, limit, offset int, name string) ([]models.Company, int64, error)
 	GetCompanyByID(id uint) (*models.Company, error)
 }
 
 // CompanyRepository は企業情報の永続化インターフェース。
 type CompanyRepository interface {
 	FindAllActive(limit, offset int) ([]models.Company, error)
-	FindAllActiveNames(q string) ([]models.CompanyName, error)
+	FindAllActiveNames(q string, limit int) ([]models.CompanyName, error)
 	// ListActiveFiltered は名前・公開ステータス・業界・情報充足で絞り込んだアクティブ企業一覧と総件数を返す。
 	// industry が "__unset__" のときは業界未設定のみ。readiness は "ready" / "missing" / ""。
 	// orderBy は "industry" のとき業界順、それ以外は id desc。
@@ -47,6 +48,8 @@ type CompanyRepository interface {
 	FindJobPositionsByCompany(companyID uint) ([]models.CompanyJobPosition, error)
 	// schoolID が非nilの場合は学校ごとの掲載承認リスト(school_company_approvals)で絞り込む。
 	ListJobPositions(companyID, schoolID *uint, limit int) ([]models.CompanyJobPosition, error)
+	// ListJobPositionsPage は offset 件目から limit 件。並びは ListJobPositions と同じ（新しい順）。
+	ListJobPositionsPage(ctx context.Context, companyID, schoolID *uint, limit, offset int) ([]models.CompanyJobPosition, error)
 	CreateOrUpdateWeightProfile(profile *models.CompanyWeightProfile) error
 	CountWeightProfiles() (int64, error)
 	// CountPublishedWithoutWeightProfile は公開中で会社単位プロファイルを持たない企業数を返す（#1380）。

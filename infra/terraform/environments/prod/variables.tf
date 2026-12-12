@@ -84,6 +84,35 @@ variable "rag_review_memory" {
   default = 512
 }
 
+# 水平スケールの上限(SOCAIAGENT-821)。上限を上げても平常時の課金は増えない
+# (CPU 70% 超でだけ増える)。算出根拠は docs/wiki/capacity-plan.md。
+variable "backend_max_capacity" {
+  type    = number
+  default = 6
+}
+
+variable "frontend_max_capacity" {
+  type    = number
+  default = 4
+}
+
+variable "rag_review_max_capacity" {
+  type    = number
+  default = 3
+}
+
+# chroma は単一書き込み主体のため台数ではなくサイズで受ける。
+# 反映にはサービスの強制再デプロイが要る(サービス側で task_definition を ignore している)。
+variable "chroma_cpu" {
+  type    = number
+  default = 512
+}
+
+variable "chroma_memory" {
+  type    = number
+  default = 1024
+}
+
 variable "db_instance_class" {
   type    = string
   default = "db.t4g.micro"
@@ -405,4 +434,10 @@ variable "backlog_reviewer_ids" {
   type        = string
   description = "PR確認待ちの課題でレビューを促す Backlog ユーザー ID（カンマ区切り）"
   default     = "2505302"
+}
+
+variable "redis_node_type" {
+  description = "共有 Redis(ElastiCache)のノードタイプ"
+  type        = string
+  default     = "cache.t4g.micro"
 }

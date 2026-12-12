@@ -154,13 +154,15 @@ describe('企業詳細の画面の状態', () => {
     const links = screen.getAllByRole('link', { name: /公式サイト/ })
     expect(links).toHaveLength(2)
     for (const link of links) {
-      expect(link).toHaveAttribute('href', 'https://example.com')
+      expect(link).toHaveAttribute('href', 'https://example.com/')
       expect(link).toHaveAttribute('target', '_blank')
       expect(link).toHaveAttribute('rel', 'noopener noreferrer')
     }
 
     fireEvent.click(screen.getByRole('button', { name: 'この企業で面接練習' }))
-    expect(mockPush).toHaveBeenCalledWith('/interview?company_id=1')
+    // 面接ページは company_name が無いと企業を事前選択しないので、企業名と業種も引き継ぐ
+    const query = new URLSearchParams({ company_id: '1', company_name: 'サンプル株式会社', industry: '情報通信業' })
+    expect(mockPush).toHaveBeenCalledWith(`/interview?${query.toString()}`)
   })
 
   it.each([

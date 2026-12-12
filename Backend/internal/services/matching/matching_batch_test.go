@@ -40,7 +40,7 @@ func (s *matchingCompanyRepo) GetWeightProfilesByCompanyIDs([]uint) (map[uint]*m
 	return s.profiles, nil
 }
 func (s *matchingCompanyRepo) FindAllActive(int, int) ([]models.Company, error) { return nil, nil }
-func (s *matchingCompanyRepo) FindAllActiveNames(string) ([]models.CompanyName, error) {
+func (s *matchingCompanyRepo) FindAllActiveNames(string, int) ([]models.CompanyName, error) {
 	return nil, nil
 }
 func (s *matchingCompanyRepo) ListActiveFiltered(int, int, string, string, string, string, string, *uint) ([]models.Company, int64, error) {
@@ -76,6 +76,9 @@ func (s *matchingCompanyRepo) FindJobPositionsByCompany(uint) ([]models.CompanyJ
 	return nil, nil
 }
 func (s *matchingCompanyRepo) ListJobPositions(*uint, *uint, int) ([]models.CompanyJobPosition, error) {
+	return nil, nil
+}
+func (s *matchingCompanyRepo) ListJobPositionsPage(context.Context, *uint, *uint, int, int) ([]models.CompanyJobPosition, error) {
 	return nil, nil
 }
 func (s *matchingCompanyRepo) CreateOrUpdateWeightProfile(*models.CompanyWeightProfile) error {

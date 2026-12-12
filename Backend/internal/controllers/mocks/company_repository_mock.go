@@ -21,8 +21,8 @@ func (m *CompanyRepositoryMock) FindAllActive(limit, offset int) ([]models.Compa
 	return nil, args.Error(1)
 }
 
-func (m *CompanyRepositoryMock) FindAllActiveNames(q string) ([]models.CompanyName, error) {
-	args := m.Called(q)
+func (m *CompanyRepositoryMock) FindAllActiveNames(q string, limit int) ([]models.CompanyName, error) {
+	args := m.Called(q, limit)
 	if v := args.Get(0); v != nil {
 		return v.([]models.CompanyName), args.Error(1)
 	}
@@ -152,6 +152,14 @@ func (m *CompanyRepositoryMock) FindJobPositionsByCompany(companyID uint) ([]mod
 
 func (m *CompanyRepositoryMock) ListJobPositions(companyID, schoolID *uint, limit int) ([]models.CompanyJobPosition, error) {
 	args := m.Called(companyID, schoolID, limit)
+	if v := args.Get(0); v != nil {
+		return v.([]models.CompanyJobPosition), args.Error(1)
+	}
+	return nil, args.Error(1)
+}
+
+func (m *CompanyRepositoryMock) ListJobPositionsPage(ctx context.Context, companyID, schoolID *uint, limit, offset int) ([]models.CompanyJobPosition, error) {
+	args := m.Called(ctx, companyID, schoolID, limit, offset)
 	if v := args.Get(0); v != nil {
 		return v.([]models.CompanyJobPosition), args.Error(1)
 	}

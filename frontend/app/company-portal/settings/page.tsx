@@ -135,7 +135,6 @@ export default function CompanyPortalSettingsPage() {
       setInviteRole('member')
       await load()
       setNotice('招待メールを送信しました')
-      setError('')
     } catch (e) {
       setInviteError(e instanceof Error ? e.message : '招待できませんでした')
     } finally {
@@ -148,7 +147,6 @@ export default function CompanyPortalSettingsPage() {
     try {
       await companyProfileService.setDisabled(member.id, !member.disabled)
       await load()
-      setError('')
     } catch (e) {
       setError(e instanceof Error ? e.message : '変更できませんでした')
     } finally {
@@ -242,7 +240,7 @@ export default function CompanyPortalSettingsPage() {
               type="number"
               fullWidth
               disabled={!isOwner}
-              value={form.founded_year ?? 0}
+              value={form.founded_year ? form.founded_year : ''}
               onChange={(e) => setForm({ ...form, founded_year: Number(e.target.value) })}
             />
             <TextField
@@ -250,7 +248,7 @@ export default function CompanyPortalSettingsPage() {
               type="number"
               fullWidth
               disabled={!isOwner}
-              value={form.employee_count ?? 0}
+              value={form.employee_count ? form.employee_count : ''}
               onChange={(e) => setForm({ ...form, employee_count: Number(e.target.value) })}
             />
           </Stack>

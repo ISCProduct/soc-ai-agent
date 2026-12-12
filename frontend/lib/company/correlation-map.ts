@@ -14,10 +14,12 @@ export const correlationNodeSchema = z.object({
 const capitalEdgeSchema = z.object({
   id, parent_id: id, child_id: id, relation_type: z.string(), relation_label: z.string(),
   description: z.string(), description_known: z.boolean(), ratio: z.number().nullish(),
+  source_type: z.string().optional(), source_url: z.string().optional(), source_title: z.string().optional(), source_locator: z.string().optional(), source_excerpt: z.string().optional(), source_as_of: z.string().optional(), verification_status: z.string().optional(),
 })
 const businessEdgeSchema = z.object({
   id, from_id: id, to_id: id, direction_known: z.boolean(), relation_type: z.string(),
   relation_label: z.string(), description: z.string(), description_known: z.boolean(),
+  source_type: z.string().optional(), source_url: z.string().optional(), source_title: z.string().optional(), source_locator: z.string().optional(), source_excerpt: z.string().optional(), source_as_of: z.string().optional(), verification_status: z.string().optional(),
 })
 export const correlationMapSchema = z.object({
   focus_company_id: id, nodes: z.array(correlationNodeSchema),

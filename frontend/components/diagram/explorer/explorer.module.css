@@ -221,6 +221,10 @@
 @media (prefers-reduced-motion: reduce) {
   .comparisonChevron, .comparisonDisclosure, .comparisonDisclosure[aria-hidden='true'] { transition:none; }
 }
+.evidenceExcerpt { margin:8px 0; padding-left:12px; border-left:2px solid var(--ui-rule,#d0d7de); color:var(--ui-text-muted,#57606a); }
+.comparison { padding:4px 0; }
+.hint { margin:16px 0; }
+.hint summary { cursor:pointer; min-height:44px; font-size:14px; color:var(--ui-ink-soft,#475569); }
 .detailFooter { display:flex; flex-direction:column; gap:16px; padding:16px 24px 24px; flex-shrink:0; }
 .detailFooter a,.detailFooter button { min-height:48px; border-radius:12px; box-shadow:none; }
 .detailPanel .details { height:auto; min-height:100%; }

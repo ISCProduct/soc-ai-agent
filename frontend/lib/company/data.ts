@@ -1,4 +1,5 @@
 import { formatNumber } from '@/lib/i18n/format'
+import { classifyProvenance } from '@/lib/company/provenance'
 
 export type MarketType = 'prime' | 'standard' | 'growth' | 'unlisted'
 export type RelationType = 'subsidiary' | 'affiliate' // 子会社 or 関連会社
@@ -148,6 +149,14 @@ export async function fetchCompanySummary(companyId: number): Promise<CompanySum
     const data = raw as Record<string, unknown>
     const id = typeof data.id === 'number' ? data.id : companyId
     const name = typeof data.name === 'string' ? data.name : `企業 ${companyId}`
+    // AI 取得の人数に付いた「連結/単体」は根拠が不確かなため、公的DB・手入力由来のときだけ区分を残す（企業詳細と同じ規則）
+    const str = (k: string) => (typeof data[k] === 'string' ? (data[k] as string) : undefined)
+    const aiDerived =
+      classifyProvenance({
+        source_type: str('source_type'),
+        last_fetch_confidence: str('last_fetch_confidence'),
+        gbiz_last_synced_at: str('gbiz_last_synced_at'),
+      })?.kind === 'ai'
     return {
       id,
       name,
@@ -157,7 +166,8 @@ export async function fetchCompanySummary(companyId: number): Promise<CompanySum
       main_business: typeof data.main_business === 'string' ? data.main_business : undefined,
       employee_count: typeof data.employee_count === 'number' ? data.employee_count : undefined,
       employee_count_basis:
-        data.employee_count_basis === 'consolidated' || data.employee_count_basis === 'standalone'
+        !aiDerived &&
+        (data.employee_count_basis === 'consolidated' || data.employee_count_basis === 'standalone')
           ? data.employee_count_basis
           : undefined,
       founded_year: typeof data.founded_year === 'number' ? data.founded_year : undefined,

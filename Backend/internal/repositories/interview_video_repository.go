@@ -49,6 +49,15 @@ func (r *InterviewVideoRepository) FindByID(ctx context.Context, id uint) (*mode
 	return &video, nil
 }
 
+// ponytail: status に索引が無いので全件走査。録画が数万件を超えたら (status, created_at) の索引を足す。
+func (r *InterviewVideoRepository) ListStaleUploading(ctx context.Context, before time.Time, limit int) ([]models.InterviewVideo, error) {
+	var videos []models.InterviewVideo
+	err := r.db.WithContext(ctx).
+		Where("status = ? AND created_at < ?", "uploading", before).
+		Order("id ASC").Limit(limit).Find(&videos).Error
+	return videos, err
+}
+
 // RetentionDueVideo は保持期間を過ぎた録画。ObjectKey は S3 のキー（空ならファイルが無い）。
 type RetentionDueVideo struct {
 	ID        uint   `gorm:"column:id"`

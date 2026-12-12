@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -691,4 +692,45 @@ func TestApplicationController_HRUpdateStatus_Unauthorized(t *testing.T) {
 	c.SetParamNames("id")
 	c.SetParamValues("5")
 	testsupport.AssertStatus(t, applicationcontrollers.NewApplicationController(nil).HRUpdateStatus, c, http.StatusUnauthorized)
+}
+
+// SOCAIAGENT-776: コードの無いエラー（DB 障害など）は 500 にし、本文に内部の文言を出さない。
+// invalid_status は入力エラーなので 400 のまま。コード付きは今までどおり。
+func TestApplicationController_MapError(t *testing.T) {
+	tests := []struct {
+		name       string
+		err        error
+		wantStatus int
+		wantCode   string
+	}{
+		{name: "無効なステータスは400", err: errors.New("invalid_status: 無効なステータス x"), wantStatus: http.StatusBadRequest},
+		{name: "コードの無いエラーは500", err: errors.New("ステータス更新エラー: dial tcp 10.0.0.1:3306: connection refused"), wantStatus: http.StatusInternalServerError, wantCode: "INTERNAL_ERROR"},
+		{name: "応募が無いは404", err: errors.New("application_not_found: 応募データが見つかりません: record not found"), wantStatus: http.StatusNotFound, wantCode: "application_not_found"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			svc := &mocks.ApplicationServiceMock{}
+			svc.On("UpdateStatus", uint(1), uint(1), "interview_in_progress", (*string)(nil), false).Return(nil, tt.err)
+
+			body, _ := json.Marshal(map[string]any{"status": "interview_in_progress"})
+			req := httptest.NewRequest(http.MethodPut, "/api/applications/1", bytes.NewBuffer(body))
+			req.Header.Set("Content-Type", "application/json")
+			req = testsupport.WithUserID(req, 1)
+			c := testsupport.NewCtx(req, httptest.NewRecorder())
+			c.SetParamNames("id")
+			c.SetParamValues("1")
+
+			err := newApplicationController(svc).UpdateStatus(c)
+			var he *echo.HTTPError
+			require.ErrorAs(t, err, &he)
+			assert.Equal(t, tt.wantStatus, he.Code)
+			if tt.wantCode != "" {
+				assert.Equal(t, tt.wantCode, apiErrorCode(t, err))
+			} else {
+				// invalid_status の本文は今までどおり文字列
+				assert.Equal(t, tt.err.Error(), he.Message)
+			}
+			assert.NotContains(t, fmt.Sprint(he.Message), "dial tcp")
+		})
+	}
 }

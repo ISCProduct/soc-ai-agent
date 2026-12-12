@@ -163,6 +163,22 @@ describe('nodAngleY', () => {
     expect(mid).toBeGreaterThan(-30)
   })
 
+  it('底でモデルの変形の端(-30)まで使い、超えない', () => {
+    const samples = Array.from({ length: 101 }, (_, i) => nodAngleY(i / 100))
+    expect(Math.min(...samples)).toBeCloseTo(-30, 1)
+    expect(samples.every((v) => v >= -30 && v <= 0)).toBe(true)
+  })
+
+  it('深い頷きのあとに浅い頷きが続く（うん、うん）', () => {
+    const samples = Array.from({ length: 1001 }, (_, i) => nodAngleY(i / 1000))
+    const first = Math.min(...samples.slice(0, 550))
+    const second = Math.min(...samples.slice(560))
+    expect(first).toBeCloseTo(-30, 1)
+    expect(second).toBeLessThan(-10)
+    expect(second).toBeGreaterThan(first)
+    expect(nodAngleY(0.55)).toBeCloseTo(0, 5) // 2回の間で一度正面に戻る
+  })
+
   it('範囲外・NaNは0に倒す', () => {
     expect(nodAngleY(1.5)).toBe(0)
     expect(nodAngleY(Number.NaN)).toBe(0)

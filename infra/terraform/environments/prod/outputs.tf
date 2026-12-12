@@ -45,3 +45,7 @@ output "rag_review_service_name" {
 output "chroma_service_name" {
   value = module.chroma.service_name
 }
+
+output "redis_endpoint" {
+  value = aws_elasticache_replication_group.redis.primary_endpoint_address
+}

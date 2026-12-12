@@ -10,6 +10,7 @@ import {
   FormControlLabel,
   Typography,
 } from '@mui/material'
+import Link from 'next/link'
 import { useVideoRetentionSentence } from '@/components/interview/VideoRetentionNote'
 
 export interface ConsentDialogProps {
@@ -50,8 +51,7 @@ export default function ConsentDialog({ open, consentGiven, onConsentChange, onC
         <Typography variant="body2" sx={{ mb: 2 }}>
           {retentionSentence}
           AI の学習に使うかどうかは、プロフィールの設定で、いつでも選べます（同意しない場合は学習に使いません）。
-          詳細は<Button size="small" sx={{ p: 0, minWidth: 0, textDecoration: 'underline', fontSize: 'inherit' }}
-            onClick={() => window.open('/privacy', '_blank')}>プライバシーポリシー</Button>をご確認ください。
+          詳細は<Link href="/privacy" target="_blank" rel="noopener" style={{ color: 'inherit', textDecoration: 'underline' }}>プライバシーポリシー</Link>をご確認ください。
         </Typography>
         <FormControlLabel
           control={

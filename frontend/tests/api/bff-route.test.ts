@@ -7,10 +7,13 @@ const ctx = (path: string) => ({ params: Promise.resolve({ path: path.split('/')
 
 describe('/api/bff/[...path]', () => {
   let fetchMock: jest.Mock
+  let warn: jest.SpyInstance
   beforeEach(() => {
+    warn = jest.spyOn(console, 'warn').mockImplementation(() => {})
     fetchMock = jest.fn().mockResolvedValue(new Response('{"ok":true}', { status: 200, headers: { 'Content-Type': 'application/json' } }))
     global.fetch = fetchMock
   })
+  afterEach(() => warn.mockRestore())
 
   function backendCall() {
     const [url, init] = fetchMock.mock.calls[0]
@@ -25,6 +28,12 @@ describe('/api/bff/[...path]', () => {
 
   it('.. を含むパスは 404', async () => {
     const response = await GET(new NextRequest('http://localhost:3000/api/bff/interviews'), ctx('interviews/../admin/users'))
+    expect(response.status).toBe(404)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it.each([['..'], ['%2e%2e'], ['a%2Fb'], ['']])('不正なパス要素 %p は Backend へ行かず 404', async (bad) => {
+    const response = await GET(new NextRequest('http://localhost:3000/api/bff/interviews'), ctx(`interviews/${bad}`))
     expect(response.status).toBe(404)
     expect(fetchMock).not.toHaveBeenCalled()
   })
@@ -144,5 +153,72 @@ describe('/api/bff/[...path]', () => {
     expect(response.status).toBe(200)
     expect(backendCall().url).toMatch(/\/api\/user\/interview-video-retention$/)
     expect(backendCall().headers['X-User-Token']).toBe('cookie-jwt')
+  })
+  describe('面接のターン転送の計測ログ (SOCAIAGENT-718)', () => {
+    const multipart = (init: ResponseInit = { status: 200 }) =>
+      new Response('--b\r\naudio', { ...init, headers: { 'Content-Type': 'multipart/mixed; boundary=b' } })
+    const turnRequest = (path: string) =>
+      new NextRequest(`http://localhost:3000/api/bff/${path}`, { method: 'POST', body: 'x', headers: { 'X-User-Token': 'cookie-jwt' } })
+
+    it.each([
+      ['interviews/5/turn', 'interviews/:id/turn'],
+      ['interviews/12/start-turn', 'interviews/:id/start-turn'],
+    ])('%s は本文・ステータス・Content-Type を変えず、流し終わったあとにログを1行出す', async (path, logged) => {
+      fetchMock.mockResolvedValue(multipart())
+      const response = await POST(turnRequest(path), ctx(path))
+      expect(response.status).toBe(200)
+      expect(response.headers.get('Content-Type')).toBe('multipart/mixed; boundary=b')
+      expect(warn).not.toHaveBeenCalled() // 流し終わるまでは出さない
+      await expect(response.text()).resolves.toBe('--b\r\naudio')
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(warn.mock.calls[0][0]).toMatch(
+        new RegExp(`^\\[interview_turn_transfer\\] path=${logged} bytes=10 waited_ms=\\d+ stream_ms=\\d+$`),
+      )
+    })
+
+    it('ログに実際の面接IDを含めない', async () => {
+      fetchMock.mockResolvedValue(multipart())
+      const response = await POST(turnRequest('interviews/987654/turn'), ctx('interviews/987654/turn'))
+      await response.text()
+      expect(String(warn.mock.calls[0][0])).not.toContain('987654')
+    })
+
+    it.each(['interviews/trend', 'interviews/5', 'interviews/abc/turn', 'interviews/5/turns', 'interviews/5/turn/x'])(
+      '対象外の %s は測らず、ログを出さない',
+      async (path) => {
+        fetchMock.mockResolvedValue(multipart())
+        const response = await POST(turnRequest(path), ctx(path))
+        await response.text()
+        expect(warn).not.toHaveBeenCalled()
+      },
+    )
+
+    it('Backend が 500 を返したときも、そのステータスと本文で返す', async () => {
+      fetchMock.mockResolvedValue(new Response('{"error":"boom"}', { status: 500, headers: { 'Content-Type': 'application/json' } }))
+      const response = await POST(turnRequest('interviews/5/turn'), ctx('interviews/5/turn'))
+      expect(response.status).toBe(500)
+      await expect(response.text()).resolves.toBe('{"error":"boom"}')
+    })
+
+    it('本文のない応答（204）はそのまま返し、ログを出さない', async () => {
+      fetchMock.mockResolvedValue(new Response(null, { status: 204 }))
+      const response = await POST(turnRequest('interviews/5/turn'), ctx('interviews/5/turn'))
+      expect(response.status).toBe(204)
+      await response.text()
+      expect(warn).not.toHaveBeenCalled()
+    })
+
+    it('途中で切れた応答ではログを出さない', async () => {
+      const broken = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('partial'))
+          controller.error(new Error('reset'))
+        },
+      })
+      fetchMock.mockResolvedValue(new Response(broken, { status: 200, headers: { 'Content-Type': 'multipart/mixed; boundary=b' } }))
+      const response = await POST(turnRequest('interviews/5/turn'), ctx('interviews/5/turn'))
+      await expect(response.text()).rejects.toThrow()
+      expect(warn).not.toHaveBeenCalled()
+    })
   })
 })

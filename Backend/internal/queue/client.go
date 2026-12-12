@@ -1,11 +1,14 @@
 package queue
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"time"
+
+	"Backend/internal/safego"
 
 	"github.com/hibiken/asynq"
 	"github.com/redis/go-redis/v9"
@@ -18,6 +21,7 @@ const (
 	TaskEmailPasswordReset  = "email:password_reset"
 	TaskInterviewReport     = "interview:report"
 	TaskDiagnosisQuality    = "diagnosis:quality"
+	TaskMatchingRecalc      = "matching:recalculate"
 
 	QueueDefault  = "default"
 	QueueCritical = "critical"
@@ -28,6 +32,7 @@ type Client struct {
 	client *asynq.Client
 	// inspector は TaskID で重複排除したジョブの状態確認・削除に使う（EnqueueInterviewReport 参照）。
 	inspector *asynq.Inspector
+	rdb       *redis.Client
 }
 
 // NewClient は Redis クライアントから asynq Client を生成する。redis が nil なら nil。
@@ -35,13 +40,8 @@ func NewClient(rdb *redis.Client) *Client {
 	if rdb == nil {
 		return nil
 	}
-	opt := asynq.RedisClientOpt{
-		Addr:     rdb.Options().Addr,
-		Password: rdb.Options().Password,
-		DB:       rdb.Options().DB,
-		Username: rdb.Options().Username,
-	}
-	return &Client{client: asynq.NewClient(opt), inspector: asynq.NewInspector(opt)}
+	opt := RedisOptFromClient(rdb)
+	return &Client{client: asynq.NewClient(opt), inspector: asynq.NewInspector(opt), rdb: rdb}
 }
 
 // Close はクライアントを閉じる。
@@ -86,6 +86,13 @@ type InterviewReportPayload struct {
 type DiagnosisQualityPayload struct {
 	UserID    uint   `json:"user_id"`
 	SessionID string `json:"session_id"`
+}
+
+// MatchingRecalcPayload は再マッチングジョブのペイロード。ID だけを持ち、スコアは worker が DB から読む。
+type MatchingRecalcPayload struct {
+	UserID         uint   `json:"user_id"`
+	OrganizationID uint   `json:"organization_id"`
+	SessionID      string `json:"session_id"`
 }
 
 func (c *Client) enqueue(taskType, queueName string, payload any, maxRetry int, timeout time.Duration, extra ...asynq.Option) error {
@@ -212,6 +219,153 @@ func (c *Client) EnqueueDiagnosisQuality(userID uint, sessionID string) error {
 	return c.enqueue(TaskDiagnosisQuality, QueueDefault, DiagnosisQualityPayload{UserID: userID, SessionID: sessionID}, 3, 5*time.Minute)
 }
 
+// matchingRecalcDelay は再マッチングの実行を遅らせる時間。この間（scheduled）に来た同一対象の
+// 要求は1件に束ねる。worker は実行時点の最新スコアを読むので、待機中の重複は捨てて安全。
+const matchingRecalcDelay = 10 * time.Second
+
+const matchingRecalcPendingTTL = time.Hour
+
+// MatchingRecalcTaskID は再マッチングジョブの ID（ユーザー×組織×セッションで1件に束ねる）。
+func MatchingRecalcTaskID(userID, orgID uint, sessionID string) string {
+	return fmt.Sprintf("matching-recalc-%d-%d-%s", userID, orgID, sessionID)
+}
+
+func matchingRecalcPendingKey(userID, orgID uint, sessionID string) string {
+	return fmt.Sprintf("matching:recalc:pending:%d:%d:%s", userID, orgID, sessionID)
+}
+
+func (c *Client) markMatchingRecalcPending(userID, orgID uint, sessionID string) error {
+	if c == nil || c.rdb == nil {
+		return fmt.Errorf("queue client redis is not configured")
+	}
+	return c.rdb.Set(context.Background(), matchingRecalcPendingKey(userID, orgID, sessionID), "1", matchingRecalcPendingTTL).Err()
+}
+
+// ConsumeMatchingRecalcPending は実行中に溜めた後続フラグを取り出す。あれば true。
+// scheduleMatchingRecalcAfterActive は実行中ジョブのハンドラ末尾から後続を投入する。
+// ハンドラが返る前は TaskID が active のままなので、この goroutine で完了遷移を待ってから入れる。
+func (c *Client) scheduleMatchingRecalcAfterActive(userID, orgID uint, sessionID string) {
+	if c == nil {
+		return
+	}
+	id := MatchingRecalcTaskID(userID, orgID, sessionID)
+	enqueueFollowUp := func() bool {
+		if err := c.EnqueueMatchingRecalc(userID, orgID, sessionID); err != nil {
+			log.Printf("[queue] matching recalc follow-up enqueue failed user=%d session=%s: %v", userID, sessionID, err)
+			return false
+		}
+		return true
+	}
+	restorePending := func() {
+		if err := c.markMatchingRecalcPending(userID, orgID, sessionID); err != nil {
+			log.Printf("[queue] matching recalc follow-up restore pending failed user=%d session=%s: %v", userID, sessionID, err)
+		}
+	}
+	safego.Go(func() {
+		for range 50 {
+			if c.inspector == nil {
+				restorePending()
+				return
+			}
+			info, err := c.inspector.GetTaskInfo(QueueDefault, id)
+			switch {
+			case errors.Is(err, asynq.ErrTaskNotFound):
+				if !enqueueFollowUp() {
+					restorePending()
+				}
+				return
+			case err != nil:
+				log.Printf("[queue] matching recalc follow-up inspect failed id=%s: %v", id, err)
+				time.Sleep(100 * time.Millisecond)
+				continue
+			case info.State == asynq.TaskStateActive:
+				time.Sleep(100 * time.Millisecond)
+				continue
+			default:
+				if !enqueueFollowUp() {
+					restorePending()
+				}
+				return
+			}
+		}
+		log.Printf("[queue] matching recalc follow-up timed out user=%d session=%s", userID, sessionID)
+		restorePending()
+	})
+}
+
+func (c *Client) ConsumeMatchingRecalcPending(userID, orgID uint, sessionID string) (bool, error) {
+	if c == nil || c.rdb == nil {
+		return false, fmt.Errorf("queue client redis is not configured")
+	}
+	n, err := c.rdb.Del(context.Background(), matchingRecalcPendingKey(userID, orgID, sessionID)).Result()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
+// EnqueueMatchingRecalc は面接レポート・履歴書レビュー後の再マッチングを永続化する（SOCAIAGENT-824）。
+// 再計算は DB の最新スコアから作り直す冪等処理なので、リトライや二重実行で壊れない。
+//
+// asynq.Unique は使わない。Unique のロックは active 中も保持されるため、実行中（スコアを読み終えた後）に
+// 来た更新の投入が捨てられ、最新スコアが反映されない取りこぼしになる。
+// 代わりに TaskID で束ね、衝突時に既存ジョブの状態で分岐する。
+//   - pending/scheduled/retry/aggregating: これから最新を読むので捨てる（成功扱い）
+//   - completed/archived: 終わったものを消して入れ直す
+//   - active: 並走させず Redis に後続フラグだけ残し、終了後にワーカーが1件だけ再投入する
+func (c *Client) EnqueueMatchingRecalc(userID, orgID uint, sessionID string) error {
+	id := MatchingRecalcTaskID(userID, orgID, sessionID)
+	done, err := c.enqueueMatchingRecalcSlot(userID, orgID, sessionID, id)
+	if err != nil {
+		return err
+	}
+	if !done {
+		return fmt.Errorf("matching recalc: enqueue incomplete user=%d session=%s", userID, sessionID)
+	}
+	return nil
+}
+
+// enqueueMatchingRecalcSlot は TaskID 枠へ投入する。done は「待機側で完了（成功扱いでよい）」。
+func (c *Client) enqueueMatchingRecalcSlot(userID, orgID uint, sessionID, id string) (done bool, err error) {
+	put := func() error {
+		return c.enqueue(TaskMatchingRecalc, QueueDefault,
+			MatchingRecalcPayload{UserID: userID, OrganizationID: orgID, SessionID: sessionID},
+			5, 5*time.Minute, asynq.TaskID(id), asynq.ProcessIn(matchingRecalcDelay))
+	}
+	err = put()
+	if !errors.Is(err, asynq.ErrTaskIDConflict) {
+		return err == nil, err
+	}
+	if c.inspector == nil {
+		return false, err
+	}
+	info, gerr := c.inspector.GetTaskInfo(QueueDefault, id)
+	switch {
+	case errors.Is(gerr, asynq.ErrTaskNotFound):
+		// 衝突判定との間に消えた。入れ直す。
+	case gerr != nil:
+		return false, gerr
+	case info.State == asynq.TaskStateActive:
+		if err := c.markMatchingRecalcPending(userID, orgID, sessionID); err != nil {
+			return false, err
+		}
+		return true, nil
+	case info.State == asynq.TaskStateArchived || info.State == asynq.TaskStateCompleted:
+		if derr := c.inspector.DeleteTask(QueueDefault, id); derr != nil && !errors.Is(derr, asynq.ErrTaskNotFound) {
+			return false, derr
+		}
+	default:
+		// pending/scheduled/retry/aggregating: 待機中。これから最新を読むので捨ててよい。
+		return true, nil
+	}
+	err = put()
+	if errors.Is(err, asynq.ErrTaskIDConflict) {
+		// 消した直後に別要求が入れ直した。待機中なら望む状態。
+		return true, nil
+	}
+	return err == nil, err
+}
+
 // RedisOptFromClient は go-redis Client から asynq の RedisConnOpt を作る。
 func RedisOptFromClient(rdb *redis.Client) asynq.RedisClientOpt {
 	return asynq.RedisClientOpt{
@@ -219,5 +373,11 @@ func RedisOptFromClient(rdb *redis.Client) asynq.RedisClientOpt {
 		Password: rdb.Options().Password,
 		DB:       rdb.Options().DB,
 		Username: rdb.Options().Username,
+		// rediss://（ElastiCache の転送中暗号化）のとき TLS を引き継ぐ。落とすと asynq だけ平文で接続して失敗する。
+		TLSConfig: rdb.Options().TLSConfig,
+		// Redis が無応答のとき、メール等の投入が既定（dial 5秒・read 3秒）で HTTP を塞がないよう短くする。
+		DialTimeout:  time.Second,
+		ReadTimeout:  2 * time.Second,
+		WriteTimeout: 2 * time.Second,
 	}
 }
