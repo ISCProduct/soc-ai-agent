@@ -3,6 +3,7 @@ package matching
 import (
 	"Backend/internal/models"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -182,5 +183,39 @@ func TestDedupedFavorites_TieKeepsHigherIDAndRespectsLimit(t *testing.T) {
 	// 同点は企業IDの昇順。5 の行は ID が大きい方。limit で 6 は落ちる。
 	if got[0].CompanyID != 5 || got[0].ID != 8 {
 		t.Fatalf("got company %d id %d, want company 5 id 8", got[0].CompanyID, got[0].ID)
+	}
+}
+
+// SOCAIAGENT-827: 法人番号が未解決の企業は、推薦一覧の技術スタック・人数と AI 理由のプロンプトに
+// AI 補完の項目を使わない。企業情報は合成データ。
+func TestRecommendation_法人番号ゲート(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		corporateNumber string
+		wantAI          bool
+	}{
+		{name: "未解決は使わない", corporateNumber: "", wantAI: false},
+		{name: "解決済みは使う", corporateNumber: "1234567890123", wantAI: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			match := &models.UserCompanyMatch{Company: models.Company{
+				ID: 1, Name: "合成社", CorporateNumber: tc.corporateNumber,
+				TechStack: "Go,AI補完技術", EmployeeCount: 300, MainBusiness: "AI補完の事業", Culture: "AI補完の文化",
+			}}
+			got := BuildRecommendations([]*models.UserCompanyMatch{match}, nil)
+			if len(got) != 1 {
+				t.Fatalf("len = %d", len(got))
+			}
+			if hasAI := len(got[0].TechStack) > 0 || got[0].Employees != "未定"; hasAI != tc.wantAI {
+				t.Errorf("TechStack=%v Employees=%q, want AI項目あり=%v", got[0].TechStack, got[0].Employees, tc.wantAI)
+			}
+			prompt := buildMatchingReasonUserPrompt(match, nil)
+			if !strings.Contains(prompt, "合成社") {
+				t.Fatalf("社名はプロンプトに入れる: %s", prompt)
+			}
+			if hasAI := strings.Contains(prompt, "AI補完"); hasAI != tc.wantAI {
+				t.Errorf("プロンプトの AI 項目あり=%v, want %v: %s", hasAI, tc.wantAI, prompt)
+			}
+		})
 	}
 }

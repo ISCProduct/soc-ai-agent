@@ -45,6 +45,7 @@ SOC AI Agent: 採用支援SaaS (Go + Next.js + Python RAG)
 ## スキルルーティング
 ユーザーの依頼がこのプロジェクトのスキルに合致する場合は、それを呼び出す。該当がなければ直接対応する。
 
+- 起票する前に「今やるべきか」を監査したい（必要性・フェーズ・資料/図の整合・CS影響。合格＋承認で `/issue` を実行） → `/issue-gate`（Codex は `$issue-gate`。明示呼び出しのみ）
 - 機能/バグ修正のIssue起票＋Notion PRD/DesignDoc作成 → `/issue`
 - PRD/Design Doc/仕様書を個別に作成・更新したい → `product-docs-writer` スキル
 - Issue確認→実装チーム→クロスレビュー2名→ロール別テスター→報告 → `/issue-team`（事前に `.claude/issue-team.config.md` 必須）
