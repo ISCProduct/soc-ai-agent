@@ -29,6 +29,7 @@ export const correlationMapSchema = z.object({
     direct_parent_ids: ids, direct_child_ids: ids, direct_child_total: z.number(),
     initial_child_limit: z.number(), initial_child_ids: ids, remaining_child_count: z.number(),
     truncated: z.boolean(), max_depth: z.number(), max_nodes: z.number(),
+    has_registered_business_partners: z.boolean().optional(),
   }),
 })
 const comparedCompany = correlationNodeSchema.pick({

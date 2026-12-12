@@ -134,15 +134,16 @@ type CorrelationMapBusinessEdge struct {
 
 // CorrelationMapMeta は初期表示・追加表示・並び用の補助情報。
 type CorrelationMapMeta struct {
-	DirectParentIDs     []uint `json:"direct_parent_ids"`
-	DirectChildIDs      []uint `json:"direct_child_ids"` // 読み仮名順
-	DirectChildTotal    int    `json:"direct_child_total"`
-	InitialChildLimit   int    `json:"initial_child_limit"`
-	InitialChildIDs     []uint `json:"initial_child_ids"`
-	RemainingChildCount int    `json:"remaining_child_count"`
-	Truncated           bool   `json:"truncated"`
-	MaxDepth            int    `json:"max_depth"`
-	MaxNodes            int    `json:"max_nodes"`
+	DirectParentIDs               []uint `json:"direct_parent_ids"`
+	DirectChildIDs                []uint `json:"direct_child_ids"` // 読み仮名順
+	DirectChildTotal              int    `json:"direct_child_total"`
+	InitialChildLimit             int    `json:"initial_child_limit"`
+	InitialChildIDs               []uint `json:"initial_child_ids"`
+	RemainingChildCount           int    `json:"remaining_child_count"`
+	Truncated                     bool   `json:"truncated"`
+	MaxDepth                      int    `json:"max_depth"`
+	MaxNodes                      int    `json:"max_nodes"`
+	HasRegisteredBusinessPartners bool   `json:"has_registered_business_partners"`
 }
 
 // CompanyCorrelationMap は学生向け企業相関図の1レスポンス。
@@ -168,7 +169,9 @@ func NewCompanyCorrelationMapService(
 ) *CompanyCorrelationMapService {
 	graph := NewCompanyRelationGraphService(companyRepo, relationRepo)
 	// 国の機関・閉鎖企業は枠を埋める前に除き、経由にも使わない（レビュー指摘）。
-	graph.SetExcludeNode(correlationExcluded)
+	graph.SetExcludeNode(func(c *models.Company, market *models.CompanyMarketInfo) bool {
+		return !briefVisible(c) || correlationExcluded(c, market)
+	})
 	return &CompanyCorrelationMapService{
 		companyRepo:  companyRepo,
 		relationRepo: relationRepo,
@@ -183,7 +186,7 @@ func (s *CompanyCorrelationMapService) SetBusinessTagRepository(r repository.Com
 
 // Build は起点企業の相関図データを返す。
 func (s *CompanyCorrelationMapService) Build(ctx context.Context, focusID uint) (*CompanyCorrelationMap, error) {
-	base, err := s.graph.BuildGraph(focusID)
+	base, err := s.graph.buildGraph(focusID, true)
 	if err != nil {
 		return nil, err
 	}
@@ -313,7 +316,7 @@ func (s *CompanyCorrelationMapService) Build(ctx context.Context, focusID uint) 
 		}
 
 		edge, ok := buildCorrelationBusinessEdge(rel, nodeSet)
-		if !ok {
+		if !ok || edge.FromID == edge.ToID || (edge.FromID != focusID && edge.ToID != focusID) {
 			continue
 		}
 		key := undirectedPairKey(edge.FromID, edge.ToID, edge.RelationType)
@@ -361,15 +364,16 @@ func (s *CompanyCorrelationMapService) Build(ctx context.Context, focusID uint) 
 	}
 
 	out.Meta = CorrelationMapMeta{
-		DirectParentIDs:     directParents,
-		DirectChildIDs:      directChildren,
-		DirectChildTotal:    len(directChildren),
-		InitialChildLimit:   CorrelationMapInitialChildLimit,
-		InitialChildIDs:     initial,
-		RemainingChildCount: max(0, len(directChildren)-len(initial)),
-		Truncated:           base.Truncated,
-		MaxDepth:            RelationGraphMaxDepth,
-		MaxNodes:            RelationGraphMaxNodes,
+		DirectParentIDs:               directParents,
+		DirectChildIDs:                directChildren,
+		DirectChildTotal:              len(directChildren),
+		InitialChildLimit:             CorrelationMapInitialChildLimit,
+		InitialChildIDs:               initial,
+		RemainingChildCount:           max(0, len(directChildren)-len(initial)),
+		Truncated:                     base.Truncated,
+		MaxDepth:                      RelationGraphMaxDepth,
+		MaxNodes:                      RelationGraphMaxNodes,
+		HasRegisteredBusinessPartners: base.hasRegisteredBusinessPartners,
 	}
 	return out, nil
 }

@@ -7,6 +7,7 @@ export type RelationType = 'subsidiary' | 'affiliate' // 子会社 or 関連会�
 export interface Company {
   id: number
   name: string
+  name_reading?: string
   website_url?: string
   corporate_number?: string
   source_type?: string

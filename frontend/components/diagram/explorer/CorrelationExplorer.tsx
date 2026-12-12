@@ -98,6 +98,9 @@ function FocusedExplorer({ companyId, onFocus, initialMode }: { companyId: numbe
     if (returnFocus.current?.isConnected) returnFocus.current.focus()
     graphRef.current?.querySelector<HTMLElement>(`[data-company-id="${selectedId}"]`)?.focus()
   }
+  function getModalContainer() {
+    return graphRef.current?.closest('main')?.parentElement ?? document.body
+  }
   function toggleExpanded(id: number) {
     setExpandedIds((old) => {
       const next = new Set(old)
@@ -107,7 +110,6 @@ function FocusedExplorer({ companyId, onFocus, initialMode }: { companyId: numbe
   }
   if (error) return <Alert severity="error" action={<Button onClick={() => setRetry((value) => value + 1)}>再試行</Button>}>{error}<Button onClick={() => onFocus(null)}>企業を選び直す</Button></Alert>
   if (!map) return <PageLoading message="企業のつながりを読み込んでいます…" />
-  const focus = map.nodes.find((node) => node.id === companyId)!
   const selected = map.nodes.find((node) => node.id === selectedId)
   // Search all fetched nodes, including folded descendants. Do not infer tags from industry.
   const modeIds = new Set(mode === 'capital' ? map.capital_edges.flatMap((edge) => [edge.parent_id, edge.child_id]) : map.business_edges.flatMap((edge) => [edge.from_id, edge.to_id]))
@@ -124,12 +126,22 @@ function FocusedExplorer({ companyId, onFocus, initialMode }: { companyId: numbe
   const graph = <CompanyGraph map={map} mode={mode} selectedId={selectedId} onSelect={select} onFocus={focusRelatedCompany} all={mobile || all} filtered={filtered} expandedIds={expandedIds} onToggle={toggleExpanded} />
 
   return <div className={`${styles.explorer} ${!selected && !expandedView ? styles.pageScroll : ''}`}>
-    <div className={styles.toolbar}><strong>{focus.name}から探す</strong><Button onClick={() => onFocus(null)}>企業を変更</Button></div>
     <div className={styles.filters}>
-      <Tabs value={mode} onChange={(_, value: CorrelationMode) => { setMode(value); setSelectedId(null); setTag(null); setAll(false); setExpandedIds(new Set()); graphRef.current?.scrollTo({ top: 0 }) }} aria-label="会社の関係" variant="fullWidth" className={styles.tabs}>
-        <Tab value="capital" label="親会社・子会社" id="capital-tab" aria-controls="correlation-panel" />
-        <Tab value="business" label="取引・協力関係" id="business-tab" aria-controls="correlation-panel" />
-      </Tabs>
+      <div className={styles.relationshipControls}>
+        <Tabs value={mode} onChange={(_, value: CorrelationMode) => { setMode(value); setSelectedId(null); setTag(null); setAll(false); setExpandedIds(new Set()); graphRef.current?.scrollTo({ top: 0 }) }} aria-label="会社の関係" variant="fullWidth" className={styles.tabs}>
+          <Tab value="capital" label="親会社・子会社" id="capital-tab" aria-controls="correlation-panel" />
+          <Tab value="business" label="取引・協力関係" id="business-tab" aria-controls="correlation-panel" />
+        </Tabs>
+        <div className={styles.relationshipActions}>
+          <details className={styles.relationshipHelp}>
+            <summary>相関図の見方</summary>
+            <p>{mode === 'capital'
+              ? '矢印の先にある会社が子会社です。たとえば「A社 → B社」なら、A社が親会社で、B社が子会社です。最新の関係は各社の公式サイトで確認してください。'
+              : '線でつながった会社同士には、商品やサービスの取引、または仕事で協力した記録があります。この図では、どちらの会社が商品やサービスを提供したかは分かりません。'}</p>
+          </details>
+          <Button className={styles.changeCompany} onClick={() => onFocus(null)}>企業を変更</Button>
+        </div>
+      </div>
       {tags.length > 0 && <div className={styles.tagFilters} role="group" aria-label="事業分野で絞り込む">
         <Chip label="すべて" onClick={() => setTag(null)} aria-pressed={tag === null} variant={tag === null ? 'filled' : 'outlined'} />
         {tags.map((value) => <Chip key={value} label={value} onClick={() => setTag(tag === value ? null : value)} aria-pressed={tag === value} color={tag === value ? 'primary' : 'default'} variant={tag === value ? 'filled' : 'outlined'} />)}
@@ -154,10 +166,11 @@ function FocusedExplorer({ companyId, onFocus, initialMode }: { companyId: numbe
     </div>
     <ExpandedGraph open={expandedView} onClose={() => setExpandedView(false)} focusId={companyId} countControl={countControl} selectedId={selectedId}
       details={expandedView ? details : null} onCloseDetails={close}
-      container={() => graphRef.current?.closest('main')?.parentElement ?? document.body}>
+      container={getModalContainer}>
       {expandedView && graph}
     </ExpandedGraph>
     <SwipeableDrawer anchor="bottom" open={!!selected && !desktopDetails && !expandedView} onClose={close} onOpen={() => undefined} disableSwipeToOpen
+      container={getModalContainer}
       transitionDuration={reducedMotion ? 0 : undefined}
       slotProps={{ paper: { className: styles.sheet, role: 'dialog', 'aria-modal': true, 'aria-labelledby': 'company-details-title', sx: { height: '94dvh', maxHeight: 'calc(100dvh - env(safe-area-inset-top) - 8px)', overflow: 'hidden' } } }}>
       <div className={styles.handle} aria-hidden />{!desktopDetails && !expandedView && details}
