@@ -29,8 +29,9 @@ export function CompanyPortalLoginContent() {
     try {
       await companyAuthService.login(email, password)
       router.push('/company-portal')
-    } catch {
-      setError('メールアドレスまたはパスワードが正しくありません')
+    } catch (err) {
+      // 理由（パスワード違い・無効化・回数制限・期限切れなど）は companyAuthService が日本語にしている
+      setError(err instanceof Error ? err.message : 'ログインに失敗しました。時間をおいて再度お試しください。')
     } finally {
       setLoading(false)
     }

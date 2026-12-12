@@ -39,8 +39,9 @@ function ResetPasswordContent() {
       await companyAuthService.resetPassword(token, password)
       // 成功時はそのままログイン状態になるためダッシュボードへ遷移する (#1196)
       router.push('/company-portal')
-    } catch {
-      setError('パスワードの再設定に失敗しました。リンクの有効期限を確認してください')
+    } catch (err) {
+      // 理由（パスワード違い・無効化・回数制限・期限切れなど）は companyAuthService が日本語にしている
+      setError(err instanceof Error ? err.message : 'パスワードの再設定に失敗しました。リンクの有効期限を確認してください')
     } finally {
       setLoading(false)
     }
