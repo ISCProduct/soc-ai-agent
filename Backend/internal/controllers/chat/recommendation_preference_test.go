@@ -57,7 +57,7 @@ func TestGetRecommendations_PreferenceChecks(t *testing.T) {
 		t.Fatalf("希望の要約が無い: %+v", body.Preference)
 	}
 	r := body.Recommendations[0]
-	if r.PreferenceTier != 1 || len(r.PreferenceChecks) != 1 || r.PreferenceChecks[0].Text != "勤務地: 大阪府（希望は東京都）" {
+	if r.PreferenceTier != 1 || len(r.PreferenceChecks) != 1 || r.PreferenceChecks[0].Text != "本社所在地: 大阪府（希望の勤務地は東京都）" {
 		t.Fatalf("%+v", r)
 	}
 }

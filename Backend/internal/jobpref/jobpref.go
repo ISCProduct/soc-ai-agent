@@ -10,6 +10,7 @@ package jobpref
 
 import (
 	"os"
+	"slices"
 	"strings"
 )
 
@@ -86,7 +87,8 @@ const (
 // Evaluate は企業1社の適合を判定する。
 //
 // 職種は、募集が見つかれば「満たす」、見つからなければ「不明」（募集データが無いだけかもしれないので条件外にしない）。
-// 分野・勤務地は、企業側のデータが無ければ「不明」、あって違えば「満たさない」。
+// 分野は、企業側の業種が選択肢の値でなければ「不明」、選択肢の値で違えば「満たさない」。
+// 勤務地は企業の本社所在地（companies.location）で判定し、都道府県が読めなければ「不明」。
 // 1項目でも満たさなければ条件外、満たさない項目が無く不明があれば「確かめられない」。
 func Evaluate(p Preference, industry, location string, hiring bool) (Tier, []Check) {
 	if !p.Specified() {
@@ -118,15 +120,15 @@ func Evaluate(p Preference, industry, location string, hiring bool) (Tier, []Che
 	return tier, checks
 }
 
+// industryStatus は分野の判定。企業側の業種が選択肢（Industries）の値でなければ、
+// 正規化されていない古いデータかもしれないので「違う」と断定せず「確かめられない」にする。
 func industryStatus(wanted []string, industry string) Status {
 	industry = strings.TrimSpace(industry)
-	if industry == "" || industry == "その他" {
+	if !slices.Contains(Industries, industry) {
 		return Unknown
 	}
-	for _, w := range wanted {
-		if industry == w || strings.Contains(industry, w) {
-			return Met
-		}
+	if slices.Contains(wanted, industry) {
+		return Met
 	}
 	return Unmet
 }

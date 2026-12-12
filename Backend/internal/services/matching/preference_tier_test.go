@@ -159,9 +159,9 @@ func TestAttachPreference_ReasonLines(t *testing.T) {
 		return strings.Join(s, " / ")
 	}
 	want := []string{
-		"met:職種: Webエンジニアの募集あり / met:分野: IT・ソフトウェア / met:勤務地: 東京都",
-		"unknown:職種: Webエンジニアの募集は確かめられない / unknown:分野: 企業の情報がないため確かめられない / met:勤務地: 東京都",
-		"unmet:勤務地: 大阪府（希望は東京都）",
+		"met:職種: Webエンジニアの募集あり / met:分野: IT・ソフトウェア / met:本社所在地: 東京都",
+		"unknown:職種: Webエンジニアの募集は確かめられない / unknown:分野: 企業の情報がないため確かめられない / met:本社所在地: 東京都",
+		"unmet:本社所在地: 大阪府（希望の勤務地は東京都）",
 		"",
 	}
 	for i, w := range want {

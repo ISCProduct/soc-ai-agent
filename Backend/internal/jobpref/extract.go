@@ -78,11 +78,56 @@ func IsNoPreference(text string) bool {
 	return false
 }
 
-// ExtractPrefectures は文中の都道府県を出てきた順に返す。「東京」のように都府県を省いた書き方も拾う。
+// negationWords は、語の後ろに付くと「それは希望しない」になる語。
+var negationWords = []string{"以外", "ではなく", "でなく", "じゃなく", "たくない", "向いていない", "向いてない", "興味がない", "興味はない", "嫌", "避け", "苦手", "除く", "除いて", "不要", "いらない"}
+
+// clauseEnd は、否定を探す範囲の終わり（句読点・改行）。
+const clauseEnd = "。．.、，,！!？?\n "
+
+// negatedAfter は、text[end:] の同じ句の中に否定の語があるか。
+func negatedAfter(text string, end int) bool {
+	rest := text[end:]
+	if i := strings.IndexAny(rest, clauseEnd); i >= 0 {
+		rest = rest[:i]
+	}
+	if utf8.RuneCountInString(rest) > 15 {
+		rest = string([]rune(rest)[:15])
+	}
+	for _, w := range negationWords {
+		if strings.Contains(rest, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// findWord は、text に word が「否定されずに」出てくる最初の位置。無ければ -1。
+// reject は、出てきた位置ごとに捨てるかを決める（大学名・名字など）。
+func findWord(text, word string, reject func(at, end int) bool) int {
+	from := 0
+	for {
+		i := strings.Index(text[from:], word)
+		if i < 0 {
+			return -1
+		}
+		at := from + i
+		end := at + len(word)
+		if !negatedAfter(text, end) && (reject == nil || !reject(at, end)) {
+			return at
+		}
+		from = end
+	}
+}
+
+// notPlaceSuffixes は、都道府県の名前（都府県を省いた形）の直後に来ると、地名ではなく大学名・人の名前になる語。
+var notPlaceSuffixes = []string{"大学", "大生", "先生", "さん", "くん", "君", "様", "氏"}
+
+// ExtractPrefectures は文中の都道府県を返す（都道府県の一覧の順）。「東京」のように都府県を省いた書き方も拾う。
+// 否定された語（「東京以外」）と、大学名・人の名前（「千葉大学」「山口先生」）は拾わない。
 func ExtractPrefectures(text string) []string {
 	var out []string
 	for _, p := range Prefectures {
-		if containsPrefecture(text, p) {
+		if prefectureIndex(text, p, true) >= 0 {
 			out = append(out, p)
 		}
 	}
@@ -93,18 +138,16 @@ func ExtractPrefectures(text string) []string {
 func PrefectureOf(location string) string {
 	best, bestAt := "", -1
 	for _, p := range Prefectures {
-		if at := prefectureIndex(location, p); at >= 0 && (bestAt < 0 || at < bestAt) {
+		if at := prefectureIndex(location, p, false); at >= 0 && (bestAt < 0 || at < bestAt) {
 			best, bestAt = p, at
 		}
 	}
 	return best
 }
 
-func containsPrefecture(text, pref string) bool { return prefectureIndex(text, pref) >= 0 }
-
 // prefectureIndex は文中で pref（または都府県を省いた形）が最初に出てくる位置。無ければ -1。
-// 「東京都」の中の「京都」は京都府と読まない。
-func prefectureIndex(text, pref string) int {
+// 「東京都」の中の「京都」は京都府と読まない。checkNegation なら否定された語を捨てる（本人の入力）。
+func prefectureIndex(text, pref string, checkNegation bool) int {
 	stem := pref
 	if pref != "北海道" {
 		for _, suffix := range []string{"都", "府", "県"} {
@@ -114,22 +157,49 @@ func prefectureIndex(text, pref string) int {
 			stem = pref
 		}
 	}
-	from := 0
-	for {
-		i := strings.Index(text[from:], stem)
-		if i < 0 {
-			return -1
+	reject := func(at, end int) bool {
+		if stem == "京都" && strings.HasSuffix(text[:at], "東") {
+			return true
 		}
-		at := from + i
-		if !(stem == "京都" && strings.HasSuffix(text[:at], "東")) {
-			return at
+		if stem == pref {
+			return false
 		}
-		from = at + len(stem)
+		rest := text[end:]
+		if strings.HasPrefix(rest, pref[len(stem):]) {
+			return false // 「千葉県」のように都府県まで書いてあれば地名
+		}
+		for _, suf := range notPlaceSuffixes {
+			if strings.HasPrefix(rest, suf) {
+				return true
+			}
+		}
+		return false
 	}
+	if !checkNegation {
+		from := 0
+		for {
+			i := strings.Index(text[from:], stem)
+			if i < 0 {
+				return -1
+			}
+			at := from + i
+			if !reject(at, at+len(stem)) {
+				return at
+			}
+			from = at + len(stem)
+		}
+	}
+	return findWord(text, stem, reject)
 }
 
-// ExtractIndustries は文中の語から分野を返す（重複なし、出てきた語の順）。
+// notIndustryPhrases は、分野の語を含むが分野の話ではない言い回し（福利厚生・社内制度など）。抽出の前に取り除く。
+var notIndustryPhrases = []string{"社会保険", "健康保険", "保険証", "雇用保険", "人材育成", "人材開発", "社員教育", "教育制度", "教育研修", "研修制度", "通信教育", "通信制"}
+
+// ExtractIndustries は文中の語から分野を返す（重複なし、出てきた語の順）。否定された語は拾わない。
 func ExtractIndustries(text string) []string {
+	for _, p := range notIndustryPhrases {
+		text = strings.ReplaceAll(text, p, "　")
+	}
 	lower := strings.ToLower(text)
 	var out []string
 	add := func(v string) {
@@ -141,7 +211,7 @@ func ExtractIndustries(text string) []string {
 		out = append(out, v)
 	}
 	for _, ind := range Industries {
-		if strings.Contains(text, ind) {
+		if findWord(text, ind, nil) >= 0 {
 			add(ind)
 		}
 	}
@@ -153,24 +223,15 @@ func ExtractIndustries(text string) []string {
 	return out
 }
 
-// containsWord は語を含むか。英字の語（it, web, saas）は、英単語の一部に当たらないよう前後が英字でないときだけ当てる。
+// containsWord は語を否定されずに含むか。英字の語（it, web, saas）は、英単語の一部に当たらないよう前後が英字でないときだけ当てる。
 func containsWord(lower, word string) bool {
-	if !isASCIIWord(word) {
-		return strings.Contains(lower, word)
-	}
-	from := 0
-	for {
-		i := strings.Index(lower[from:], word)
-		if i < 0 {
-			return false
+	var reject func(at, end int) bool
+	if isASCIIWord(word) {
+		reject = func(at, end int) bool {
+			return (at > 0 && isASCIILetter(lower[at-1])) || (end < len(lower) && isASCIILetter(lower[end]))
 		}
-		at := from + i
-		end := at + len(word)
-		if (at == 0 || !isASCIILetter(lower[at-1])) && (end == len(lower) || !isASCIILetter(lower[end])) {
-			return true
-		}
-		from = end
 	}
+	return findWord(lower, word, reject) >= 0
 }
 
 func isASCIIWord(s string) bool {
@@ -185,12 +246,29 @@ func isASCIIWord(s string) bool {
 func isASCIILetter(b byte) bool { return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' }
 
 // ExtractJobCode は文中の語から職種マスタのコードを返す。見つからなければ空。
+// 当たった語の中で最も具体的なもの（小分類）を返す。系統の違う職種（例: 開発と営業）に当たったら、
+// どちらか決められないので空を返す（従来の職種の質問に回す）。
 func ExtractJobCode(text string) string {
 	lower := strings.ToLower(text)
+	best := ""
 	for _, k := range jobKeywords {
-		if containsWord(lower, k.word) {
-			return k.code
+		if !containsWord(lower, k.word) {
+			continue
+		}
+		switch {
+		case best == "":
+			best = k.code
+		case jobFamily(best) != jobFamily(k.code):
+			return ""
+		case !strings.Contains(best, "-") && strings.Contains(k.code, "-"):
+			best = k.code // 大分類より小分類
 		}
 	}
-	return ""
+	return best
+}
+
+// jobFamily は職種コードの系統（ENG-WEB → ENG）。
+func jobFamily(code string) string {
+	family, _, _ := strings.Cut(code, "-")
+	return family
 }

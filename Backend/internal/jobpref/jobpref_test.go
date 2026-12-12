@@ -18,6 +18,16 @@ func TestExtractPrefectures(t *testing.T) {
 		{"複数", "大阪か兵庫県が希望", []string{"大阪府", "兵庫県"}},
 		{"北海道", "北海道に戻りたい", []string{"北海道"}},
 		{"なし", "まだ決めていない", nil},
+		// 否定の後ろ文脈が付いた語は拾わない（レビュー指摘）
+		{"以外", "東京以外", nil},
+		{"嫌", "大阪は嫌、東京がいい", []string{"東京都"}},
+		{"ではなく", "東京ではなく大阪", []string{"大阪府"}},
+		// 大学名・名字は勤務地ではない
+		{"大学名", "千葉大学に通っています", nil},
+		{"京都大学", "京都大学の学生です", nil},
+		{"先生", "山口先生に相談した", nil},
+		{"さん", "石川さんの紹介", nil},
+		{"県名ありは拾う", "千葉県で働きたい", []string{"千葉県"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -39,6 +49,10 @@ func TestExtractIndustries(t *testing.T) {
 		{"Web", "Webサービスの会社", []string{"IT・ソフトウェア"}},
 		{"金融", "銀行や証券に興味", []string{"金融・保険"}},
 		{"なし", "バックエンドの仕事", nil},
+		{"福利厚生の社会保険は分野でない", "社会保険が手厚い会社", nil},
+		{"人材育成は分野でない", "人材育成に興味", nil},
+		{"否定", "金融以外", nil},
+		{"職種の回答の Web は分野にしない（呼び出し側で除く）", "金融は苦手、ゲームがいい", []string{"IT・ソフトウェア"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -61,6 +75,12 @@ func TestExtractJobCode(t *testing.T) {
 		{"法人営業", "SALES-B2B"},
 		{"営業職", "SALES"},
 		{"就活の進め方がわからない", ""},
+		{"バックエンドエンジニアになりたい", "ENG-WEB"},
+		// 否定の後ろ文脈
+		{"営業は向いていない。事務がいい", ""},
+		{"エンジニアにはなりたくない", ""},
+		// 複数の職種の系統に当たるものは確定させない（従来の職種の質問に回す）
+		{"商品開発の営業", ""},
 	}
 	for _, tt := range tests {
 		if got := ExtractJobCode(tt.text); got != tt.want {
@@ -74,6 +94,9 @@ func TestIsNoPreference(t *testing.T) {
 		if !IsNoPreference(s) {
 			t.Errorf("IsNoPreference(%q)=false", s)
 		}
+	}
+	if IsNoPreference("東京ならどこでも") && len(ExtractPrefectures("東京ならどこでも")) == 0 {
+		t.Error("前提: 抽出できる語がある")
 	}
 	if IsNoPreference("東京都") {
 		t.Error("東京都 をこだわらないと読んだ")
@@ -112,6 +135,9 @@ func TestEvaluate(t *testing.T) {
 		{"その他は不明", want, "その他", "東京都港区", true, TierUnknown, "job=met,industry=unknown,location=met"},
 		{"勤務地が違えば条件外（不明より優先）", want, "", "大阪府大阪市", true, TierUnmet, "job=met,industry=unknown,location=unmet"},
 		{"業界が違えば条件外", want, "製造業", "東京都", true, TierUnmet, "job=met,industry=unmet,location=met"},
+		// 選択肢にない表記（正規化されていない古いデータ）は、違うと断定せず「確かめられない」
+		{"選択肢にない業種は不明", want, "情報・通信業", "東京都", true, TierUnknown, "job=met,industry=unknown,location=met"},
+		{"選択肢にない業種は不明（部分一致もしない）", want, "IT・ソフトウェア開発", "東京都", true, TierUnknown, "job=met,industry=unknown,location=met"},
 		{"希望なしは段を付けない", Preference{}, "製造業", "大阪府", false, TierNone, ""},
 		// 分野・勤務地が「こだわらない」なら、職種だけでは段を付けない（従来の志向の近さ＋職種の加点）
 		{"職種だけの希望は段を付けない", Preference{JobCategoryID: 3}, "製造業", "大阪府", true, TierNone, ""},

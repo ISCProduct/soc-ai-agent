@@ -109,13 +109,14 @@ func preferenceText(c jobpref.Check, p jobpref.Preference, company models.Compan
 		}
 		return "分野: " + unknown
 	default:
+		// 勤務地は企業の本社所在地（companies.location）で判定している。求人ごとの勤務地ではないことを文言で示す。
 		pref := jobpref.PrefectureOf(company.Location)
 		switch c.Status {
 		case jobpref.Met:
-			return "勤務地: " + pref
+			return "本社所在地: " + pref
 		case jobpref.Unmet:
-			return "勤務地: " + pref + "（希望は" + strings.Join(p.Prefectures, "、") + "）"
+			return "本社所在地: " + pref + "（希望の勤務地は" + strings.Join(p.Prefectures, "、") + "）"
 		}
-		return "勤務地: " + unknown
+		return "本社所在地: " + unknown
 	}
 }
