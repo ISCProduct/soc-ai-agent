@@ -107,6 +107,44 @@ func TestPresignGetURL(t *testing.T) {
 	}
 }
 
+// DL ボタン用の署名付き URL は attachment で、ファイル名を付けて保存させる（SOCAIAGENT-916）。
+func TestPresignDownloadURL(t *testing.T) {
+	isolateAWSEnv(t)
+	t.Setenv("AWS_S3_BUCKET", "videos-bucket")
+	t.Setenv("S3_BUCKET", "")
+	t.Setenv("AWS_REGION", "ap-northeast-1")
+	svc, err := NewS3UploadService()
+	if err != nil {
+		t.Fatalf("NewS3UploadService: %v", err)
+	}
+
+	tests := []struct {
+		name, fileName, want string
+	}{
+		{"ASCII のファイル名", "a.webm", `attachment; filename=a.webm`},
+		{"日本語のファイル名は RFC 2231 で符号化", "面接.webm", `attachment; filename*=utf-8''%E9%9D%A2%E6%8E%A5.webm`},
+		{"ファイル名なし", "", "attachment"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, err := svc.PresignDownloadURL(context.Background(), "interview-videos/1/a.webm", tc.fileName, 15*time.Minute)
+			if err != nil {
+				t.Fatalf("PresignDownloadURL: %v", err)
+			}
+			u, err := url.Parse(raw)
+			if err != nil {
+				t.Fatalf("url: %v", err)
+			}
+			if got := u.Query().Get("response-content-disposition"); got != tc.want {
+				t.Errorf("response-content-disposition = %q, want %q", got, tc.want)
+			}
+			if u.Query().Get("X-Amz-Signature") == "" {
+				t.Errorf("署名が無い: %s", raw)
+			}
+		})
+	}
+}
+
 func TestDeleteObject_NotConfigured(t *testing.T) {
 	var nilSvc *S3UploadService
 	for name, svc := range map[string]*S3UploadService{"nil": nilSvc, "client 無し": {bucket: "b"}} {

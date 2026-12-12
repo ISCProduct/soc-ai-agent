@@ -86,23 +86,40 @@ export default function PageContent() {
     fetchVideos()
   }, [sessionId])
 
-  const handlePlayVideo = async (video: InterviewVideo) => {
-    if (video.status !== 'done') return
+  // 再生も DL も署名付き URL を Backend から都度もらう（S3 の生 URL は非公開で 403 になる）。
+  const fetchVideoURL = async (video: InterviewVideo, download: boolean): Promise<string | null> => {
+    if (video.status !== 'done') return null
     setUrlLoading(video.id)
     setUrlError('')
-    setPlayingURL(null)
     try {
-      const data = await adminFetchJson<{ url: string }>(
-        `/api/admin/interviews/${sessionId}/videos/${video.id}/url`,
+      const data = await adminFetchJson<{ url?: string }>(
+        `/api/admin/interviews/${sessionId}/videos/${video.id}/url${download ? '?download=1' : ''}`,
         { headers: authService.getAdminFetchHeaders() },
-        'URLの取得に失敗しました',
+        download ? 'ダウンロード用URLの取得に失敗しました' : '再生用URLの取得に失敗しました',
       )
-      setPlayingURL(data.url)
+      if (!data?.url) {
+        setUrlError('動画のURLを取得できませんでした。時間をおいて再度お試しください。')
+        return null
+      }
+      return data.url
     } catch (e) {
       setUrlError(toAdminErrorMessage(e))
+      return null
     } finally {
       setUrlLoading(null)
     }
+  }
+
+  const handlePlayVideo = async (video: InterviewVideo) => {
+    setPlayingURL(null)
+    const url = await fetchVideoURL(video, false)
+    if (url) setPlayingURL(url)
+  }
+
+  const handleDownloadVideo = async (video: InterviewVideo) => {
+    const url = await fetchVideoURL(video, true)
+    // attachment 付きの署名付き URL なので、画面遷移せずに保存される
+    if (url) window.location.assign(url)
   }
 
   const formatBytes = (bytes: number) => {
@@ -222,14 +239,12 @@ export default function PageContent() {
                                 '再生'
                               )}
                             </Button>
-                            {video.drive_file_url && video.status === 'done' && (
+                            {video.status === 'done' && (
                               <Button
                                 size="small"
                                 variant="outlined"
-                                component="a"
-                                href={video.drive_file_url}
-                                target="_blank"
-                                rel="noopener noreferrer"
+                                disabled={urlLoading === video.id}
+                                onClick={() => handleDownloadVideo(video)}
                               >
                                 DL
                               </Button>

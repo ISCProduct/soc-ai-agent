@@ -534,8 +534,9 @@ func (c *AdminInterviewController) ShadowScore(ctx echo.Context) error {
 	return ctx.JSON(http.StatusOK, view)
 }
 
-// VideoURL handles GET /api/admin/interviews/:id/videos/:video_id/url
+// VideoURL handles GET /api/admin/interviews/videos/:video_id/url
 // Returns a presigned S3 URL valid for 15 minutes.
+// download=1 のときは保存用（attachment）の URL を返す（SOCAIAGENT-916）。
 func (c *AdminInterviewController) VideoURL(ctx echo.Context) error {
 	videoID, err := strconv.ParseUint(ctx.Param("video_id"), 10, 32)
 	if err != nil {
@@ -573,7 +574,12 @@ func (c *AdminInterviewController) VideoURL(ctx echo.Context) error {
 	}
 
 	expires := 15 * time.Minute
-	presignedURL, err := c.s3Service.PresignGetURL(ctx.Request().Context(), video.DriveFileID, expires)
+	var presignedURL string
+	if ctx.QueryParam("download") == "1" {
+		presignedURL, err = c.s3Service.PresignDownloadURL(ctx.Request().Context(), video.DriveFileID, video.FileName, expires)
+	} else {
+		presignedURL, err = c.s3Service.PresignGetURL(ctx.Request().Context(), video.DriveFileID, expires)
+	}
 	if err != nil {
 		return httpapi.InternalError(err)
 	}
