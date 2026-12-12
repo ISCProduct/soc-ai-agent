@@ -116,3 +116,77 @@ describe('toAdminErrorMessage (#1066)', () => {
     expect(toAdminErrorMessage('boom')).toBe('通信エラーが発生しました。しばらくしてから再試行してください。')
   })
 })
+
+describe('toAdminErrorMessage のオプション (SOCAIAGENT-927 / SOCAIAGENT-928)', () => {
+  const opts = { fallback: '企業情報の取得に失敗しました', byStatus: { 403: 'この企業情報を見る権限がありません。' } }
+
+  it('byStatus に該当するステータスでサーバー文言が英語なら byStatus を出す', () => {
+    expect(toAdminErrorMessage(new UserFacingApiError('forbidden', 403), opts))
+      .toBe('この企業情報を見る権限がありません。')
+  })
+
+  it('byStatus に該当するステータスでもサーバー文言が日本語ならそのまま出す（トークン期限切れの 403 等）', () => {
+    const message = '管理者トークンの有効期限が切れました。再ログインしてください。'
+    expect(toAdminErrorMessage(new UserFacingApiError(message, 403), opts)).toBe(message)
+  })
+
+  it('adminFetchJson が投げた英語・空の 403 は byStatus、日本語の 403 はサーバー文言になる', async () => {
+    try {
+      mockResponse(403, JSON.stringify({ error: 'forbidden' }))
+      const en = await adminFetchJson('/api/admin/companies/1', undefined, '取得に失敗しました').catch((e: unknown) => e)
+      expect(toAdminErrorMessage(en, opts)).toBe('この企業情報を見る権限がありません。')
+
+      // 本文が空なら fallbackMessage（日本語）で埋まるが、サーバーの理由ではないので byStatus を出す
+      mockResponse(403, '')
+      const empty = await adminFetchJson('/api/admin/companies/1', undefined, '取得に失敗しました').catch((e: unknown) => e)
+      expect(toAdminErrorMessage(empty, opts)).toBe('この企業情報を見る権限がありません。')
+
+      mockResponse(403, JSON.stringify({ error: '管理者トークンの有効期限が切れました。再ログインしてください。' }))
+      const ja = await adminFetchJson('/api/admin/companies/1', undefined, '取得に失敗しました').catch((e: unknown) => e)
+      expect(toAdminErrorMessage(ja, opts)).toBe('管理者トークンの有効期限が切れました。再ログインしてください。')
+    } finally {
+      global.fetch = originalFetch
+    }
+  })
+
+  it('byStatus に無いステータスはサーバー文言をそのまま使う', () => {
+    expect(toAdminErrorMessage(new UserFacingApiError('internal server error', 500), opts))
+      .toBe('internal server error')
+  })
+
+  it('原因を特定できない例外は fallback を出す', () => {
+    expect(toAdminErrorMessage(new TypeError('Failed to fetch'), opts)).toBe('企業情報の取得に失敗しました')
+  })
+
+  it('FetchTimeoutError は fallback より自身の文言を優先する', () => {
+    expect(toAdminErrorMessage(new FetchTimeoutError(), opts)).toBe('通信がタイムアウトしました。再試行してください。')
+  })
+})
+
+describe('adminFetchJson のタイムアウト指定 (SOCAIAGENT-927)', () => {
+  afterEach(() => {
+    global.fetch = originalFetch
+    jest.useRealTimers()
+  })
+
+  /** 中断されるまで応答しない fetch */
+  function mockHangingFetch() {
+    global.fetch = jest.fn().mockImplementation((_input: unknown, init?: RequestInit) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+    }))
+  }
+
+  it('timeoutMs を渡すと一覧用の15秒では打ち切らず、指定時間で打ち切る', async () => {
+    jest.useFakeTimers()
+    mockHangingFetch()
+    let settled = false
+    const promise = adminFetchJson('/api/admin/graduate-employments', { method: 'POST' }, '登録に失敗しました', 60_000)
+    promise.catch(() => {}).finally(() => { settled = true })
+
+    await jest.advanceTimersByTimeAsync(15_001)
+    expect(settled).toBe(false)
+
+    await jest.advanceTimersByTimeAsync(45_000)
+    await expect(promise).rejects.toBeInstanceOf(FetchTimeoutError)
+  })
+})

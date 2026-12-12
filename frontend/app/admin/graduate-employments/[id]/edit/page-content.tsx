@@ -11,12 +11,26 @@ import {
   TextField,
 } from '@mui/material'
 import { authService } from '@/lib/auth'
+import { adminFetchJson, toAdminErrorMessage } from '@/lib/admin/fetch'
+import { GRADUATE_EMPLOYMENT_ERROR_OPTIONS, GRADUATE_EMPLOYMENT_SAVE_TIMEOUT_MS } from '../../error-options'
+import { isListOrNull } from '../../list-response'
 import { AdminFormContainer } from '@/components/admin/AdminFormContainer'
 import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContainer'
 import { ErrorAlert } from '@/components/common/ErrorAlert'
 
 type Company = { id: number; name: string }
 type JobPosition = { id: number; title: string; company?: Company }
+type GraduateEmployment = {
+  id: number
+  company_id?: number
+  job_position_id?: number | null
+  graduate_name?: string
+  graduation_year?: number
+  school_name?: string
+  department?: string
+  hired_at?: string | null
+  note?: string
+}
 
 export default function PageContent() {
   const router = useRouter()
@@ -41,17 +55,39 @@ export default function PageContent() {
   const [hiredAt, setHiredAt] = useState('')
   const [note, setNote] = useState('')
 
+  // 読み込みに失敗したらフォームを出さない。空のフォームのまま更新して登録内容を消さないため（SOCAIAGENT-927）
+  const [loadError, setLoadError] = useState('')
+  const [reloadKey, setReloadKey] = useState(0)
+  const [saving, setSaving] = useState(false)
+
   useEffect(() => {
     if (!id) return
+    let cancelled = false
     const headers = authService.getAdminFetchHeaders()
+    setLoading(true)
+    setLoadError('')
     Promise.all([
-      fetch('/api/admin/companies/names', { headers }).then((r) => r.json()),
-      fetch('/api/admin/job-positions?limit=100', { headers }).then((r) => r.json()),
-      fetch(`/api/admin/graduate-employments/${id}`, { headers }).then((r) => r.json()),
-    ]).then(([companiesData, positionsData, entry]) => {
-      setCompanies(companiesData || [])
-      setJobPositions(positionsData?.positions || [])
-      if (entry?.id) {
+      adminFetchJson<Company[] | null>('/api/admin/companies/names', { headers }, '企業名を読み込めませんでした'),
+      adminFetchJson<{ positions?: JobPosition[] } | null>('/api/admin/job-positions?limit=100', { headers }, '職種を読み込めませんでした'),
+      adminFetchJson<GraduateEmployment | null>(`/api/admin/graduate-employments/${id}`, { headers }, '就職情報を読み込めませんでした'),
+    ])
+      .then(([companiesData, positionsData, entry]) => {
+        if (cancelled) return
+        if (!entry?.id) {
+          setLoadError('就職情報を読み込めませんでした')
+          return
+        }
+        // 空本文の 200（undefined）や想定外の形は失敗として扱う。0件の null は正常。
+        if (!isListOrNull(companiesData)) {
+          setLoadError('企業名を読み込めませんでした')
+          return
+        }
+        if (!positionsData || !isListOrNull(positionsData.positions)) {
+          setLoadError('職種を読み込めませんでした')
+          return
+        }
+        setCompanies(companiesData ?? [])
+        setJobPositions(positionsData.positions ?? [])
         setCompanyId(String(entry.company_id || ''))
         setJobPositionId(String(entry.job_position_id || ''))
         setGraduateName(entry.graduate_name || '')
@@ -60,33 +96,42 @@ export default function PageContent() {
         setDepartment(entry.department || '')
         setHiredAt(entry.hired_at ? entry.hired_at.slice(0, 10) : '')
         setNote(entry.note || '')
-      }
-      setLoading(false)
-    }).catch(() => setLoading(false))
-  }, [id])
+      })
+      .catch((e: unknown) => {
+        if (!cancelled) setLoadError(toAdminErrorMessage(e, GRADUATE_EMPLOYMENT_ERROR_OPTIONS))
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [id, reloadKey])
 
   const handleUpdate = async () => {
     setError('')
-    const res = await fetch(`/api/admin/graduate-employments/${id}`, {
-      method: 'PUT',
-      headers: { ...authService.getAdminFetchHeaders(), 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        company_id: Number(companyId),
-        job_position_id: jobPositionId ? Number(jobPositionId) : undefined,
-        graduate_name: graduateName,
-        graduation_year: graduationYear ? Number(graduationYear) : 0,
-        school_name: schoolName,
-        department,
-        hired_at: hiredAt,
-        note,
-      }),
-    })
-    const data = await res.json()
-    if (!res.ok) {
-      setError(data?.error || '更新に失敗しました')
-      return
+    setSaving(true)
+    try {
+      await adminFetchJson(`/api/admin/graduate-employments/${id}`, {
+        method: 'PUT',
+        headers: { ...authService.getAdminFetchHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          company_id: Number(companyId),
+          job_position_id: jobPositionId ? Number(jobPositionId) : undefined,
+          graduate_name: graduateName,
+          graduation_year: graduationYear ? Number(graduationYear) : 0,
+          school_name: schoolName,
+          department,
+          hired_at: hiredAt,
+          note,
+        }),
+      }, '更新に失敗しました', GRADUATE_EMPLOYMENT_SAVE_TIMEOUT_MS)
+      router.push('/admin/graduate-employments')
+    } catch (e: unknown) {
+      setError(toAdminErrorMessage(e, GRADUATE_EMPLOYMENT_ERROR_OPTIONS))
+    } finally {
+      setSaving(false)
     }
-    router.push('/admin/graduate-employments')
   }
 
   if (loading) {
@@ -96,6 +141,22 @@ export default function PageContent() {
           <CircularProgress />
         </Box>
       </PageContainer>
+    )
+  }
+
+  if (loadError) {
+    return (
+      <AdminFormContainer
+        title="就職情報の編集"
+        maxWidth={ADMIN_PAGE_WIDTH.form}
+        backHref="/admin/graduate-employments"
+        backLabel="一覧に戻る"
+      >
+        <ErrorAlert
+          error={loadError}
+          action={<Button color="inherit" size="small" onClick={() => setReloadKey((k) => k + 1)}>再読み込み</Button>}
+        />
+      </AdminFormContainer>
     )
   }
 
@@ -125,7 +186,7 @@ export default function PageContent() {
         <TextField label="学科/専攻" value={department} onChange={(e) => setDepartment(e.target.value)} />
         <TextField label="就職日 (YYYY-MM-DD)" value={hiredAt} onChange={(e) => setHiredAt(e.target.value)} />
         <TextField label="メモ" value={note} onChange={(e) => setNote(e.target.value)} multiline minRows={2} />
-        <Button variant="contained" onClick={handleUpdate} disabled={!companyId}>
+        <Button variant="contained" onClick={handleUpdate} disabled={!companyId || saving}>
           更新する
         </Button>
       </Stack>
