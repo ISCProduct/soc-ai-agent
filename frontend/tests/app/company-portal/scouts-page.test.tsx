@@ -70,4 +70,16 @@ describe('企業のスカウト送信履歴', () => {
     expect(link).toHaveAttribute('href', 'mailto:student-a@example.test')
     expect(screen.getAllByRole('link')).toHaveLength(1)
   })
+
+  it('mailto のリンクはアドレスをエンコードする', async () => {
+    listScouts.mockResolvedValueOnce({
+      items: [
+        { id: 1, user_id: 9, student_name: '山田', student_email: '学生@example.test', message: '本文', status: 'accepted', created_at: '2026-10-02T00:00:00Z' },
+      ],
+      total: 1,
+    })
+    render(<CompanyPortalScoutsPage />)
+    const link = await screen.findByRole('link', { name: '学生@example.test' })
+    expect(link).toHaveAttribute('href', 'mailto:%E5%AD%A6%E7%94%9F@example.test')
+  })
 })

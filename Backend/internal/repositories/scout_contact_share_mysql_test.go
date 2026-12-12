@@ -22,6 +22,8 @@ func TestScoutRepository_SharedContactEmails_MySQL(t *testing.T) {
 		`CREATE TABLE users (
 			id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
 			email VARCHAR(255) NOT NULL,
+			role VARCHAR(32) NOT NULL DEFAULT 'student',
+			allow_scout_visibility TINYINT(1) NOT NULL DEFAULT 1,
 			is_guest TINYINT(1) NOT NULL DEFAULT 0,
 			withdrawn_at DATETIME(3) NULL
 		)`,
@@ -37,17 +39,29 @@ func TestScoutRepository_SharedContactEmails_MySQL(t *testing.T) {
 			created_at DATETIME(3) NULL,
 			updated_at DATETIME(3) NULL
 		)`,
+		`CREATE TABLE scout_company_blocks (
+			id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+			user_id BIGINT UNSIGNED NOT NULL,
+			company_id BIGINT UNSIGNED NOT NULL,
+			created_at DATETIME(3) NULL
+		)`,
 	} {
 		if err := db.Exec(stmt).Error; err != nil {
 			t.Fatalf("テーブル作成に失敗: %v", err)
 		}
 	}
 	now := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
-	// 合成データ。1=通常の学生, 2=退会済み, 3=ゲスト
-	if err := db.Exec(`INSERT INTO users (id, email, is_guest, withdrawn_at) VALUES
-		(1, 'student-1@example.test', 0, NULL),
-		(2, 'student-2@example.test', 0, ?),
-		(3, 'guest-3@example.test', 1, NULL)`, now).Error; err != nil {
+	// 合成データ。1=通常の学生, 2=退会済み, 3=ゲスト, 4=公開オフ, 5=自社をブロック, 6=学生以外
+	if err := db.Exec(`INSERT INTO users (id, email, role, allow_scout_visibility, is_guest, withdrawn_at) VALUES
+		(1, 'student-1@example.test', 'student', 1, 0, NULL),
+		(2, 'student-2@example.test', 'student', 1, 0, ?),
+		(3, 'guest-3@example.test', 'student', 1, 1, NULL),
+		(4, 'student-4@example.test', 'student', 0, 0, NULL),
+		(5, 'student-5@example.test', 'student', 1, 0, NULL),
+		(6, 'teacher-6@example.test', 'teacher', 1, 0, NULL)`, now).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`INSERT INTO scout_company_blocks (user_id, company_id) VALUES (5, 10)`).Error; err != nil {
 		t.Fatal(err)
 	}
 	repo := NewScoutRepository(db)
@@ -67,6 +81,10 @@ func TestScoutRepository_SharedContactEmails_MySQL(t *testing.T) {
 		{105, otherCompany, 1, models.ScoutStatusAccepted, true}, // 他社が同意を得たスカウト
 		{106, ownCompany, 2, models.ScoutStatusAccepted, true},   // 退会済み
 		{107, ownCompany, 3, models.ScoutStatusAccepted, true},   // ゲスト
+		{108, ownCompany, 4, models.ScoutStatusAccepted, true},   // 公開オフ
+		{109, ownCompany, 5, models.ScoutStatusAccepted, true},   // 自社をブロック
+		{110, ownCompany, 6, models.ScoutStatusAccepted, true},   // 学生以外
+		{111, otherCompany, 5, models.ScoutStatusAccepted, true}, // ブロックしていない他社には出る
 	}
 	ids := make([]uint, 0, len(seeds))
 	for _, s := range seeds {
@@ -92,7 +110,7 @@ func TestScoutRepository_SharedContactEmails_MySQL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(other) != 1 || other[105] == "" {
+	if len(other) != 2 || other[105] == "" || other[111] == "" {
 		t.Fatalf("他社から見えるのは自社分だけ: %v", other)
 	}
 	empty, err := repo.SharedContactEmails(context.Background(), ownCompany, nil)

@@ -126,7 +126,7 @@ export default function PageContent() {
         ),
       )
       if (shareEmail && !res.contact_shared_at) {
-        setNotice('承諾しました。メールアドレスは開示されませんでした（開示できるメールアドレスが登録されていないため）。')
+        setNotice('承諾しました。メールアドレスは開示されていません。')
       }
     } catch (e) {
       if (!isCurrentAction(id, seq)) return
@@ -254,9 +254,12 @@ export default function PageContent() {
                 </Box>
                 <Chip size="small" label={SCOUT_STATUS_LABEL[s.status]} />
               </Stack>
+              {/* 企業に実際に出るのは承諾のまま・機能有効のときだけ。それ以外は「開示中」と言わない */}
               {s.contact_shared_at && (
                 <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-                  この企業にメールアドレスを開示済み（{formatWhen(s.contact_shared_at)}）
+                  {s.status === 'accepted' && contactShareEnabled
+                    ? `この企業にメールアドレスを開示中（${formatWhen(s.contact_shared_at)}に同意）`
+                    : '過去にメールアドレスを開示した記録があります（現在はこの企業に表示されません）'}
                 </Typography>
               )}
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ mt: 1.5 }}>
@@ -333,7 +336,7 @@ export default function PageContent() {
             label={`${acceptTarget?.company_name ?? 'この企業'}にメールアドレスを開示する（選考の連絡を受けるため）`}
           />
           <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-            開示するのはこの企業だけです。開示した後は取り消せません。チェックしなくても承諾はできます。
+            開示するのはこの企業だけです。開示した後は取り消せません（企業が控えた連絡先は消せません）。辞退・ブロック・公開設定をオフにすると、この企業の画面には表示されなくなります。チェックしなくても承諾はできます。
           </Typography>
         </DialogContent>
         <DialogActions>
@@ -355,6 +358,7 @@ export default function PageContent() {
           <Typography id="scout-block-description">
             {blockTarget?.company_name}
             からの新しいスカウトは届かなくなります。すでに届いている文面は履歴に残ります。
+            {blockTarget?.contact_shared_at && '開示したメールアドレスも、この企業の画面には表示されなくなります。'}
           </Typography>
         </DialogContent>
         <DialogActions>

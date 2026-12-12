@@ -21,6 +21,8 @@ type fakeScoutStore struct {
 	// contactEmails は SharedContactEmails が返すメール（scout_id → email）。開示条件の判定はリポジトリの結合テストで見る。
 	contactEmails       map[uint]string
 	contactEmailsCalled bool
+	// beforeAccept は AcceptForUser の直前に呼ぶ（同時承諾の再現用）。
+	beforeAccept func()
 }
 
 func newFakeScoutStore() *fakeScoutStore {
@@ -142,6 +144,9 @@ func (f *fakeScoutStore) UpdateStatusForUser(userID, id uint, fromStatuses []str
 }
 
 func (f *fakeScoutStore) AcceptForUser(_ context.Context, userID, id uint, fromStatuses []string, contactSharedAt *time.Time) error {
+	if f.beforeAccept != nil {
+		f.beforeAccept()
+	}
 	if err := f.UpdateStatusForUser(userID, id, fromStatuses, models.ScoutStatusAccepted); err != nil {
 		return err
 	}
@@ -239,9 +244,12 @@ func (n namedVisible) IdentityRevealed(_ uint, userID uint) (bool, error) {
 	return n.revealed[userID], nil
 }
 
-type fakeUserReader struct{ user *models.User }
+type fakeUserReader struct {
+	user *models.User
+	err  error
+}
 
-func (f fakeUserReader) GetUserByID(uint) (*models.User, error) { return f.user, nil }
+func (f fakeUserReader) GetUserByID(uint) (*models.User, error) { return f.user, f.err }
 
 type fakeCompanyReader struct{ company *models.Company }
 

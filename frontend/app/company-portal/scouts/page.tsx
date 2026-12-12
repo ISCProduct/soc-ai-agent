@@ -119,7 +119,7 @@ export default function CompanyPortalScoutsPage() {
               {s.student_email && (
                 <Typography variant="body2" sx={{ mb: 1 }}>
                   連絡先メール:{' '}
-                  <Link href={`mailto:${s.student_email}`}>{s.student_email}</Link>
+                  <Link href={`mailto:${encodeURI(s.student_email)}`}>{s.student_email}</Link>
                 </Typography>
               )}
               <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>

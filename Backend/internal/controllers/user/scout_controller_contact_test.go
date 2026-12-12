@@ -40,7 +40,7 @@ func (f *fakeStudentScoutService) BlockCompany(uint, uint) error             { r
 func (f *fakeStudentScoutService) ListBlockedCompanyIDs(uint) ([]uint, error) {
 	return []uint{}, nil
 }
-func (f *fakeStudentScoutService) ContactShareEnabled() bool { return true }
+func (f *fakeStudentScoutService) ContactShareEnabledFor(uint) bool { return true }
 
 // SOCAIAGENT-897: 承諾 API は share_email を受け取り、本文なし（従来の画面）は同意なしとして扱う。
 func TestStudentScoutController_Accept_share_email(t *testing.T) {

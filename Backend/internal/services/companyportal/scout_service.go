@@ -487,32 +487,54 @@ func (s *ScoutService) Accept(ctx context.Context, userID, scoutID uint, shareEm
 		return scout, nil
 	}
 	var sharedAt *time.Time
-	if shareEmail && s.canShareContact(userID) {
-		now := s.now()
-		sharedAt = &now
+	if shareEmail {
+		// 同意の可否を確かめられないときは、同意なしで承諾を通さず止める（本人の意思と違う結果にしない）。
+		ok, err := s.canShareContact(userID)
+		if err != nil {
+			return nil, fmt.Errorf("contact share check: %w", err)
+		}
+		if ok {
+			now := s.now()
+			sharedAt = &now
+		}
 	}
 	if err := s.store.AcceptForUser(
 		ctx, userID, scoutID,
 		[]string{models.ScoutStatusSent, models.ScoutStatusViewed},
 		sharedAt,
 	); err != nil {
-		if errors.Is(err, repository.ErrNotFound) {
-			return nil, ErrScoutNotFound
+		if !errors.Is(err, repository.ErrNotFound) {
+			return nil, err
 		}
-		return nil, err
+		// 同時に承諾された（二重送信など）なら、後着も成功として返す。
+		cur, ferr := s.store.FindByIDForUser(userID, scoutID)
+		if ferr == nil && cur.Status == models.ScoutStatusAccepted {
+			return cur, nil
+		}
+		return nil, ErrScoutNotFound
 	}
 	// 件数を数えるための記録。メールアドレスは出さない。
 	log.Printf("[ScoutService] スカウト承諾 scout_id=%d contact_shared=%t", scoutID, sharedAt != nil)
 	return s.store.FindByIDForUser(userID, scoutID)
 }
 
-// canShareContact は学生がメール開示に同意できる状態か。ゲストは開示するメールが無いので記録しない。
-func (s *ScoutService) canShareContact(userID uint) bool {
+// canShareContact は学生がメール開示に同意できる状態か。
+// ゲスト・退会済み・メール未登録は「記録しない」で続ける。学生を取得できないときはエラーを返す。
+func (s *ScoutService) canShareContact(userID uint) (bool, error) {
 	if !s.ContactShareEnabled() || s.users == nil {
-		return false
+		return false, nil
 	}
 	u, err := s.users.GetUserByID(userID)
-	return err == nil && u != nil && !u.IsGuest && !u.IsWithdrawn() && strings.TrimSpace(u.Email) != ""
+	if err != nil {
+		return false, err
+	}
+	return u != nil && !u.IsGuest && !u.IsWithdrawn() && strings.TrimSpace(u.Email) != "", nil
+}
+
+// ContactShareEnabledFor はこの学生に承諾時の開示同意欄を出すか。ゲストや取得失敗では出さない。
+func (s *ScoutService) ContactShareEnabledFor(userID uint) bool {
+	ok, err := s.canShareContact(userID)
+	return err == nil && ok
 }
 
 func (s *ScoutService) Decline(userID, scoutID uint) (*models.Scout, error) {

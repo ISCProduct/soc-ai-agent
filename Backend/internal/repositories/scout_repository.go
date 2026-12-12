@@ -182,7 +182,9 @@ func (r *ScoutRepository) AcceptForUser(ctx context.Context, userID, id uint, fr
 // SharedContactEmails は自社のスカウトのうち、学生がメール開示に同意したものだけ
 // scout_id → メールアドレスを返す（SOCAIAGENT-897）。
 // 開示の条件はここで強制する。呼び出し側で消す方式にすると、経路が増えたときに漏れる。
-// 条件: 自社のスカウト・承諾済み（辞退に変わったら出さない）・同意あり・ゲストでない・退会していない。
+// 条件: 自社のスカウト・承諾済み（辞退に変わったら出さない）・同意あり・ゲストでない・退会していない・
+// スカウト公開がオン（氏名の判定 IsVisible / visibleStudents と同じ）・学生ロール・その企業をブロックしていない。
+// 公開オフやブロックで企業に出なくなるのは、見せない側に倒すため（同意の記録自体は残る）。
 func (r *ScoutRepository) SharedContactEmails(ctx context.Context, companyID uint, scoutIDs []uint) (map[uint]string, error) {
 	out := map[uint]string{}
 	if companyID == 0 || len(scoutIDs) == 0 {
@@ -198,7 +200,8 @@ func (r *ScoutRepository) SharedContactEmails(ctx context.Context, companyID uin
 		Joins("JOIN users u ON u.id = s.user_id").
 		Where("s.company_id = ? AND s.id IN ? AND s.status = ? AND s.contact_shared_at IS NOT NULL",
 			companyID, scoutIDs, models.ScoutStatusAccepted).
-		Where("u.withdrawn_at IS NULL AND u.is_guest = ?", false).
+		Where("u.withdrawn_at IS NULL AND u.is_guest = ? AND u.allow_scout_visibility = ? AND u.role = ?", false, true, "student").
+		Where("NOT EXISTS (SELECT 1 FROM scout_company_blocks b WHERE b.user_id = s.user_id AND b.company_id = s.company_id)").
 		Scan(&rows).Error
 	if err != nil {
 		return nil, err
