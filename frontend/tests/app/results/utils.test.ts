@@ -32,9 +32,16 @@ describe('mapRecommendationToCompany', () => {
     expect(ref.fitNote).toContain('参考: 技術志向')
     const hiring = mapRecommendationToCompany({ id: 3, category_name: 'C社', score: 70, job_matched: true }, 2)
     expect(hiring.jobMatched).toBe(true)
+    const pref = mapRecommendationToCompany(
+      { id: 4, category_name: 'D社', score: 55, preference_matched: true, preference_note: 'あなたの希望: 希望の勤務地に合う。' },
+      3,
+    )
+    expect(pref.preferenceMatched).toBe(true)
+    expect(pref.preferenceNote).toContain('勤務地')
     const normal = mapRecommendationToCompany({ id: 2, category_name: 'B社', score: 80 }, 1)
     expect(normal.isReference).toBe(false)
     expect(normal.fitNote).toBeUndefined()
+    expect(normal.preferenceNote).toBeUndefined()
   })
 
   it('API フィールドを画面用 Company にマッピングする', () => {
@@ -70,6 +77,8 @@ describe('mapRecommendationToCompany', () => {
       isReference: false,
       fitNote: undefined,
       jobMatched: false,
+      preferenceMatched: false,
+      preferenceNote: undefined,
       feedback: undefined,
       tags: ['成長'],
       techStack: ['Go'],

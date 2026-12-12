@@ -50,6 +50,8 @@ func (r *intentCtxRepo) SetJobCategoryID(uint, string, uint) error {
 	r.jobSet = true
 	return nil
 }
+func (r *intentCtxRepo) SetDesiredLocation(context.Context, uint, string, string) error { return nil }
+func (r *intentCtxRepo) GetDesiredLocation(context.Context, string) (string, error)     { return "", nil }
 func (r *intentCtxRepo) GetConsultIntent(string) (string, error) { return r.intent, nil }
 func (r *intentCtxRepo) SetConsultIntent(_ uint, _ string, v string) error {
 	r.intentSet = append(r.intentSet, v)

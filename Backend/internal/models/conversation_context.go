@@ -8,6 +8,8 @@ type ConversationContext struct {
 	SessionID      string `gorm:"size:100;not null;index"`
 	IndustryIDs    string `gorm:"type:json"`
 	JobCategoryIDs string `gorm:"type:json"`
+	// DesiredLocation はチャット診断の自由記述などから拾った希望勤務地（SOCAIAGENT-850）。空は未設定。
+	DesiredLocation string `gorm:"size:100;not null;default:''"`
 	AnswerHistory  string `gorm:"type:text"`
 	CurrentPhase   string `gorm:"size:50"`
 	// ConsultIntent はホームの「キャリア相談」で選んだ意図（空は未選択）。値は chat.ConsultIntent* を参照。

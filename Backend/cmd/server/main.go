@@ -697,8 +697,10 @@ func main() {
 	// 適性検査 第1段（#1678）。結果は source=assessment で user_weight_scores へ入り、マッチングへ合流する
 	assessmentRepo := repositories.NewAssessmentRepository(db)
 	matchingService.SetAssessmentScoreReader(assessmentRepo)
-	// 本人が選んだ職種の募集がある企業を加点する（SOCAIAGENT-670。加点のみ・除外なし）
+	// 本人が選んだ職種の募集がある企業を希望優先する（SOCAIAGENT-670 / 850。除外なし）
 	matchingService.SetJobPreferenceReader(repositories.NewJobPreferenceRepository(db))
+	// チャット診断／プロフィールの分野・勤務地希望を候補優先に載せる（SOCAIAGENT-850）
+	matchingService.SetChatPreferenceReader(repositories.NewChatPreferenceRepository(db))
 	assessmentService := assessmentsvc.NewService(assessmentRepo, matchingService, userWeightScoreRepo)
 	assessmentService.SetGrowthRecorder(growthRecorder)
 	routes.SetupAssessmentRoutes(api, assessmentcontrollers.NewController(assessmentService), cfg.UserSecret, userDeletionService, organizationService, aiBudgetGuards)

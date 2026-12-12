@@ -96,6 +96,12 @@ func (m *mockConversationContextRepo) SetJobCategoryID(userID uint, sessionID st
 	return nil
 }
 func (m *mockConversationContextRepo) GetJobCategoryID(sessionID string) (uint, error) { return 0, nil }
+func (m *mockConversationContextRepo) SetDesiredLocation(context.Context, uint, string, string) error {
+	return nil
+}
+func (m *mockConversationContextRepo) GetDesiredLocation(context.Context, string) (string, error) {
+	return "", nil
+}
 func (m *mockConversationContextRepo) SetSessionSummary(userID uint, sessionID string, summary string) error {
 	m.saved = summary
 	return nil

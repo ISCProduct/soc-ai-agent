@@ -66,7 +66,11 @@ export function CompanyRow({ company, rank, ctx }: { company: Company; rank: num
 
       <Box sx={{ pl: { xs: 5, md: 5.25 }, display: 'grid', gap: 1.25, mt: { xs: 0.5, md: 1.25 } }}>
         {!isDesktop && <FitScore score={company.matchScore} />}
-        {company.jobMatched && (
+        {/* 希望に合う理由と志向の近さは分けて出す（SOCAIAGENT-850）。色だけで伝えない */}
+        {company.preferenceNote && (
+          <Typography sx={{ fontSize: 14, lineHeight: '22px', color: UI.inkSoft }}>{company.preferenceNote}</Typography>
+        )}
+        {!company.preferenceNote && company.jobMatched && (
           <Typography sx={{ fontSize: 14, lineHeight: '22px', color: UI.inkSoft }}>選んだ職種の募集があります。</Typography>
         )}
         {/* 参考の印は文字で出す（色だけで伝えない）。理由は文頭の「参考:」から続けて読める */}

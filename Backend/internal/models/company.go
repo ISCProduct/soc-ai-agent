@@ -197,8 +197,14 @@ type UserCompanyMatch struct {
 	// 企業間でばらつきのある軸だけで数える。空は「ずれる軸なし」。
 	FitMismatchAxes string `gorm:"size:120;not null;default:''" json:"-"`
 
-	// JobMatched は、本人が選んだ職種の募集がある企業か（SOCAIAGENT-670）。加点だけで、除外はしない。
+	// JobMatched は、本人が選んだ職種の募集がある企業か（SOCAIAGENT-670）。除外はしない。
 	JobMatched bool `gorm:"not null;default:false" json:"-"`
+	// PreferenceMatched は希望（職種・分野・勤務地）のいずれかに合う企業（SOCAIAGENT-850）。並びの第一キー。
+	PreferenceMatched bool `gorm:"not null;default:false" json:"-"`
+	// IndustryMatched は希望の分野（業界）に合う企業か（SOCAIAGENT-850）。
+	IndustryMatched bool `gorm:"not null;default:false" json:"-"`
+	// LocationMatched は希望の勤務地に合う企業か（SOCAIAGENT-850）。
+	LocationMatched bool `gorm:"not null;default:false" json:"-"`
 
 	// マッチング理由・推薦文
 	MatchReason              string `gorm:"type:text"` // AIが生成したマッチング理由

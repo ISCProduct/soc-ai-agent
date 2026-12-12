@@ -20,7 +20,7 @@ func (f fakeJobPref) CompanyIDsHiringCategory([]uint, uint) (map[uint]bool, erro
 	return f.hiring, f.hiringErr
 }
 
-// 同じプロファイルの 2 社（A: 選んだ職種の募集あり、B: なし）で、A だけが加点される。
+// 同じプロファイルの 2 社（A: 選んだ職種の募集あり、B: なし）で、A だけが希望優先になる。
 func runJobPref(t *testing.T, pref JobPreferenceReader) map[uint]*models.UserCompanyMatch {
 	t.Helper()
 	profile := func(id uint) *models.CompanyWeightProfile {
@@ -46,18 +46,19 @@ func runJobPref(t *testing.T, pref JobPreferenceReader) map[uint]*models.UserCom
 	return out
 }
 
-func TestJobPreference_BonusOnlyForHiringCompany(t *testing.T) {
+func TestJobPreference_PreferenceMatchedOnlyForHiringCompany(t *testing.T) {
 	got := runJobPref(t, fakeJobPref{categoryID: 3, hiring: map[uint]bool{1: true}})
 	a, b := got[1], got[2]
-	if !a.JobMatched || b.JobMatched {
-		t.Fatalf("募集がある A だけが JobMatched: A=%v B=%v", a.JobMatched, b.JobMatched)
+	if !a.JobMatched || !a.PreferenceMatched || b.JobMatched || b.PreferenceMatched {
+		t.Fatalf("募集がある A だけが希望優先: A=%+v B=%+v", a, b)
 	}
-	if want := b.MatchScore + JobMatchBonus; a.MatchScore != want {
-		t.Fatalf("A=%.1f、B + 加点 = %.1f のはず", a.MatchScore, want)
+	// 志向スコアは歪めない（SOCAIAGENT-850）
+	if a.MatchScore != b.MatchScore {
+		t.Fatalf("同じプロファイルなら志向スコアは同じ: A=%.1f B=%.1f", a.MatchScore, b.MatchScore)
 	}
 }
 
-// 加点だけで、除外はしない。募集データが無い企業は、従来どおりの適合度で残る。
+// 除外はしない。募集データが無い企業は、従来どおりの適合度で残る。
 func TestJobPreference_NeverExcludes(t *testing.T) {
 	base := runJobPref(t, nil)
 	with := runJobPref(t, fakeJobPref{categoryID: 3, hiring: map[uint]bool{1: true}})
@@ -80,7 +81,7 @@ func TestJobPreference_NoChangeWhenUnavailable(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			got := runJobPref(t, pref)
 			for id, m := range got {
-				if m.JobMatched || m.MatchScore != base[id].MatchScore {
+				if m.JobMatched || m.PreferenceMatched || m.MatchScore != base[id].MatchScore {
 					t.Fatalf("企業%d: 変わらないはず: %+v", id, m)
 				}
 			}
@@ -93,10 +94,13 @@ func TestJobPreference_CanBeSwitchedOff(t *testing.T) {
 	base := runJobPref(t, nil)
 	got := runJobPref(t, fakeJobPref{categoryID: 3, hiring: map[uint]bool{1: true}})
 	if got[1].MatchScore != base[1].MatchScore {
-		t.Fatalf("off のときは加点しない: %.1f → %.1f", base[1].MatchScore, got[1].MatchScore)
+		t.Fatalf("off のときはスコアを変えない: %.1f → %.1f", base[1].MatchScore, got[1].MatchScore)
 	}
 	if !got[1].JobMatched {
 		t.Fatalf("加点しなくても、募集の有無は保存する")
+	}
+	if got[1].PreferenceMatched {
+		t.Fatalf("off のときは並び優先に載せない")
 	}
 }
 
@@ -110,8 +114,11 @@ func TestApplyJobBonus_CapsAt100(t *testing.T) {
 }
 
 func TestBuildRecommendations_JobMatched(t *testing.T) {
-	rec := BuildRecommendations([]*models.UserCompanyMatch{{Company: models.Company{ID: 1}, JobMatched: true}, {Company: models.Company{ID: 2}}}, nil)
+	rec := BuildRecommendations([]*models.UserCompanyMatch{{Company: models.Company{ID: 1}, JobMatched: true, PreferenceMatched: true}, {Company: models.Company{ID: 2}}}, nil)
 	if len(rec) != 2 || !rec[0].JobMatched || rec[1].JobMatched {
 		t.Fatalf("%+v", rec)
+	}
+	if rec[0].PreferenceNote == "" {
+		t.Fatal("希望一致の注記があるべき")
 	}
 }

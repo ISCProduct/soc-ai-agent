@@ -3,6 +3,7 @@ package chat
 import (
 	"Backend/internal/logsafe"
 	"Backend/internal/models"
+	"Backend/internal/prefecture"
 	"context"
 	"fmt"
 	"log"
@@ -66,6 +67,12 @@ func (s *ChatService) resolveJobCategoryForChat(ctx context.Context, req ChatReq
 				if s.conversationContextRepo != nil {
 					if err := s.conversationContextRepo.SetJobCategoryID(req.UserID, req.SessionID, jobCategoryID); err != nil {
 						return nil, fmt.Errorf("failed to store resolved job category: %w", err)
+					}
+					// 自由記述に混ざった勤務地も拾い、推薦の候補優先に使う（SOCAIAGENT-850）。
+					if loc := prefecture.ExtractHint(req.Message); loc != "" {
+						if err := s.conversationContextRepo.SetDesiredLocation(ctx, req.UserID, req.SessionID, loc); err != nil {
+							log.Printf("[JobValidation] failed to store desired location: %v\n", err)
+						}
 					}
 				}
 			} else if jobValidation.NeedsClarification && jobValidation.SuggestedQuestion != "" {

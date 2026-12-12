@@ -137,6 +137,12 @@ type charConversationRepo struct {
 }
 
 func (r *charConversationRepo) GetConsultIntent(string) (string, error) { return r.intent, nil }
+func (r *charConversationRepo) SetDesiredLocation(context.Context, uint, string, string) error {
+	return nil
+}
+func (r *charConversationRepo) GetDesiredLocation(context.Context, string) (string, error) {
+	return "", nil
+}
 
 func charPhase(id uint, name string, minQ, maxQ int) *models.AnalysisPhase {
 	return &models.AnalysisPhase{

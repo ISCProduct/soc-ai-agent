@@ -30,8 +30,10 @@ type MatchingService struct {
 	assessmentScores AssessmentScoreReader
 	// キャリブレーション重み（#203）。未注入・未アクティブなら全軸 1.0。
 	calibration CalibrationWeightReader
-	// 本人が選んだ職種の希望（SOCAIAGENT-670）。未注入なら加点しない。
+	// 本人が選んだ職種の希望（SOCAIAGENT-670）。未注入なら職種一致を見ない。
 	jobPref JobPreferenceReader
+	// チャット診断／プロフィールの分野・勤務地希望（SOCAIAGENT-850）。未注入なら見ない。
+	chatPref ChatPreferenceReader
 }
 
 // AssessmentScoreReader は最新の標準適性検査のカテゴリ別スコアを返す。未受検なら nil。
@@ -128,8 +130,10 @@ func (s *MatchingService) CalculateMatching(ctx context.Context, userID uint, se
 	}
 	informative := InformativeAxes(profileList)
 
-	// 本人が選んだ職種の募集がある企業（加点のみ。取得に失敗しても推薦は続ける）
+	// 本人が選んだ職種の募集がある企業（取得に失敗しても推薦は続ける）
 	hiring := s.companiesHiringSelectedJob(sessionID, companyIDs)
+	// 分野・勤務地の希望（SOCAIAGENT-850）。無いときは空で、志向スコア順のまま。
+	chatPrefs := s.loadChatPreferences(ctx, userID, sessionID)
 
 	axisWeights := s.loadCalibrationAxisWeights()
 	if len(axisWeights) > 0 {
@@ -166,12 +170,10 @@ func (s *MatchingService) CalculateMatching(ctx context.Context, userID uint, se
 		}
 
 		match := s.calculateMatchScoreFor(scoreMap, profile, axisWeights, &informative)
-		if hiring[company.ID] {
-			match.JobMatched = true
-			if jobBonusEnabled() {
-				match.MatchScore = applyJobBonus(match.MatchScore)
-			}
-		}
+		// 希望一致は志向スコアに加点しない（SOCAIAGENT-850）。並びは PreferenceMatched で優先する。
+		// 職種の旧加点（JobMatchBonus）は、希望と志向を分けて見せるため使わない。
+		// MATCHING_JOB_BONUS=off のときは職種一致を並び優先に載せない（切り戻し。JobMatched 表示は残す）。
+		applyPreferenceFlags(match, company, hiring[company.ID], chatPrefs, jobBonusEnabled())
 		if merged {
 			before = append(before, s.calculateMatchScoreFor(chatOnly, profile, axisWeights, &informative).MatchScore)
 			after = append(after, match.MatchScore)
@@ -289,7 +291,7 @@ func (s *MatchingService) applyAIReasonsToTopMatches(
 	}
 }
 
-// topMatchesByScore は MatchScore 降順の上位 limit 件を返す。
+// topMatchesByScore は希望一致を優先したうえで MatchScore 降順の上位 limit 件を返す。
 // pending の並び順は保存順に影響するため変更せず、スライスだけ複製して並べ替える。
 // 同点は DB の FindTopMatchesByUserAndSession と同じ副キー（matchrank）で決める。
 func topMatchesByScore(pending []*models.UserCompanyMatch, limit int) []*models.UserCompanyMatch {
@@ -300,7 +302,7 @@ func topMatchesByScore(pending []*models.UserCompanyMatch, limit int) []*models.
 	copy(sorted, pending)
 	sort.Slice(sorted, func(i, j int) bool {
 		a, b := sorted[i], sorted[j]
-		return matchrank.Less(a.MatchScore, a.UserID, a.CompanyID, a.ID, b.MatchScore, b.UserID, b.CompanyID, b.ID)
+		return matchrank.Less(a.PreferenceMatched, a.MatchScore, a.UserID, a.CompanyID, a.ID, b.PreferenceMatched, b.MatchScore, b.UserID, b.CompanyID, b.ID)
 	})
 	if limit > len(sorted) {
 		limit = len(sorted)

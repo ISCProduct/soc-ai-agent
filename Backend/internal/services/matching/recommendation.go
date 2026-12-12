@@ -49,8 +49,12 @@ type Recommendation struct {
 	// 適合度は下げてあり、画面は「参考」として理由（FitNote）を添える。
 	IsReference bool   `json:"is_reference"`
 	FitNote     string `json:"fit_note,omitempty"`
-	// JobMatched は、本人が選んだ職種の募集がある企業（適合度は加点してある）。
+	// JobMatched は、本人が選んだ職種の募集がある企業。
 	JobMatched bool `json:"job_matched"`
+	// PreferenceMatched は希望（職種・分野・勤務地）のいずれかに合う企業（SOCAIAGENT-850）。
+	PreferenceMatched bool `json:"preference_matched"`
+	// PreferenceNote は希望に合う理由（志向の近さの Reason とは別）。
+	PreferenceNote string `json:"preference_note,omitempty"`
 	// Feedback は、本人の「合う／合わない」（fit / unfit）。未回答は空。
 	Feedback string `json:"feedback,omitempty"`
 }
@@ -269,8 +273,10 @@ func BuildRecommendations(displayed []*models.UserCompanyMatch, reasonScores []m
 			IsApplied:        match.IsApplied,
 			MatchedAxisCount: match.MatchedAxisCount,
 			IsReference:      FitNote(match) != "",
-			FitNote:          FitNote(match),
-			JobMatched:       match.JobMatched,
+			FitNote:            FitNote(match),
+			JobMatched:         match.JobMatched,
+			PreferenceMatched:  match.PreferenceMatched,
+			PreferenceNote:     BuildPreferenceNote(match),
 			CategoryScores: CategoryScores{
 				Technical:     match.TechnicalMatch,
 				Teamwork:      match.TeamworkMatch,

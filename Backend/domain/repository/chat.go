@@ -1,6 +1,10 @@
 package repository
 
-import "Backend/internal/models"
+import (
+	"context"
+
+	"Backend/internal/models"
+)
 
 // ChatMessageRepository はチャットメッセージの永続化インターフェース。
 type ChatMessageRepository interface {
@@ -51,6 +55,10 @@ type ConversationContextRepository interface {
 	GetOrCreate(userID uint, sessionID string) (*models.ConversationContext, error)
 	SetJobCategoryID(userID uint, sessionID string, jobCategoryID uint) error
 	GetJobCategoryID(sessionID string) (uint, error)
+	// SetDesiredLocation はチャットで伝えた希望勤務地を保存する（SOCAIAGENT-850。空は無視）。
+	SetDesiredLocation(ctx context.Context, userID uint, sessionID string, location string) error
+	// GetDesiredLocation はセッションの希望勤務地を返す（未設定は空）。
+	GetDesiredLocation(ctx context.Context, sessionID string) (string, error)
 	// SetConsultIntent は相談の意図をセッションに1回だけ保存する（既に保存済みなら上書きしない）。
 	SetConsultIntent(userID uint, sessionID string, intent string) error
 	// GetConsultIntent は保存した相談の意図を返す（未選択は空文字）。

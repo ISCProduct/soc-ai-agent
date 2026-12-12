@@ -35,6 +35,7 @@ func TestTieKeyMatchesZlibCRC32(t *testing.T) {
 func TestOrderSQLUsesNeutralTieBreak(t *testing.T) {
 	sql := OrderSQL
 	for _, want := range []string{
+		"preference_matched DESC",
 		"match_score DESC",
 		"match_tie_key ASC",
 		"company_id ASC",
@@ -48,7 +49,7 @@ func TestOrderSQLUsesNeutralTieBreak(t *testing.T) {
 		t.Fatalf("ORDER BY に CRC32 を書くと索引順にならない: %s", sql)
 	}
 	lower := strings.ToLower(sql)
-	for _, banned := range []string{"plan", "paid", "priority", "advert", "billing", "boost"} {
+	for _, banned := range []string{"plan", "paid", "advert", "billing", "boost"} {
 		if strings.Contains(lower, banned) {
 			t.Errorf("副キーに %q が入っている: %s", banned, sql)
 		}
@@ -87,16 +88,20 @@ func TestTieKeyColumnUsesTheSameCRC32(t *testing.T) {
 
 func TestLessIsTotalAndIgnoresInput(t *testing.T) {
 	// 同点なら CRC の小さい企業 2 が、入力順に関係なく企業 4 より前。
-	if !Less(50, 1, 2, 9, 50, 1, 4, 1) {
+	if !Less(false, 50, 1, 2, 9, false, 50, 1, 4, 1) {
 		t.Fatal("企業2が企業4より前になっていない")
 	}
-	if Less(50, 1, 4, 1, 50, 1, 2, 9) {
+	if Less(false, 50, 1, 4, 1, false, 50, 1, 2, 9) {
 		t.Fatal("企業4が企業2より前になっている")
 	}
-	if !Less(80, 1, 4, 1, 50, 1, 2, 9) {
+	if !Less(false, 80, 1, 4, 1, false, 50, 1, 2, 9) {
 		t.Fatal("高スコアが負けている")
 	}
-	if !Less(50, 1, 3, 1, 50, 1, 3, 2) {
+	if !Less(false, 50, 1, 3, 1, false, 50, 1, 3, 2) {
 		t.Fatal("同じ企業の行で id の小さい方が前になっていない")
+	}
+	// 希望一致が志向スコアより優先（SOCAIAGENT-850）
+	if !Less(true, 40, 1, 9, 1, false, 90, 1, 2, 1) {
+		t.Fatal("希望一致の低スコアが、希望外の高スコアより前になっていない")
 	}
 }

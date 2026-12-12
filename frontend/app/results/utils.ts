@@ -46,6 +46,8 @@ export function mapRecommendationToCompany(
     isReference: rec.is_reference === true,
     fitNote: rec.fit_note || undefined,
     jobMatched: rec.job_matched === true,
+    preferenceMatched: rec.preference_matched === true,
+    preferenceNote: typeof rec.preference_note === 'string' && rec.preference_note ? rec.preference_note : undefined,
     feedback: rec.feedback === 'fit' || rec.feedback === 'unfit' ? rec.feedback : undefined,
     tags: rec.tags || [],
     techStack: rec.tech_stack || [],

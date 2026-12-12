@@ -35,6 +35,9 @@ var upsertAssignments = clause.AssignmentColumns([]string{
 	"matched_axis_count",
 	"fit_mismatch_axes",
 	"job_matched",
+	"preference_matched",
+	"industry_matched",
+	"location_matched",
 	"match_reason",
 	// 理由と一緒に更新する。AI理由を作らない再計算では空になり、
 	// 存在しないAI理由を古い版が生成したことにならない。

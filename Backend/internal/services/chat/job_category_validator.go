@@ -90,9 +90,13 @@ func (v *JobCategoryValidator) ValidateJobCategoryWithQuestion(
 - matched_ids: [該当する職種のID（最大3つまで）]
 - needs_clarification: false
 
+勤務地・事業分野・年収など他の希望が同じ文に混ざっていても、職種が読み取れるなら明確に該当とする。
+職種以外の希望を確認し直すために needs_clarification にしない。
+
 例:
 回答「エンジニア」→ エンジニア関連の職種にマッチ
 回答「営業」→ 営業関連の職種にマッチ
+回答「東京でWebエンジニアとして働きたい」→ Webエンジニア等にマッチ（勤務地が混ざっていても聞き直さない）
 
 ### 2. 曖昧または複数の可能性がある場合
 ユーザーの回答が複数の職種に該当しうる、または曖昧な場合：
