@@ -3,6 +3,7 @@ package email
 import (
 	"Backend/internal/logsafe"
 	"context"
+	"crypto/tls"
 	"fmt"
 	"log"
 	"net"
@@ -104,8 +105,14 @@ func (t *smtpMailTransport) SendCtx(ctx context.Context, msg mailMessage) error 
 		return fmt.Errorf("smtp client failed: %w", err)
 	}
 	defer client.Close()
-	auth := smtp.PlainAuth("", t.user, t.password, t.host)
+	// smtp.SendMail と同様: 対応していれば認証前に STARTTLS する
+	if ok, _ := client.Extension("STARTTLS"); ok {
+		if err := client.StartTLS(&tls.Config{ServerName: host}); err != nil {
+			return fmt.Errorf("smtp starttls failed: %w", err)
+		}
+	}
 	if t.user != "" {
+		auth := smtp.PlainAuth("", t.user, t.password, t.host)
 		if err := client.Auth(auth); err != nil {
 			return fmt.Errorf("smtp auth failed: %w", err)
 		}
@@ -168,7 +175,7 @@ func (t *resendMailTransport) SendCtx(ctx context.Context, msg mailMessage) erro
 	if params.Html == "" && params.Text == "" {
 		params.Text = "(empty)"
 	}
-	sent, err := t.client.Emails.Send(params)
+	sent, err := t.client.Emails.SendWithContext(ctx, params)
 	if err != nil {
 		return fmt.Errorf("resend send failed: %w", err)
 	}
