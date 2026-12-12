@@ -3,7 +3,8 @@
 import type { MouseEvent } from 'react'
 import { Box, Button, IconButton, Tooltip, Typography } from '@mui/material'
 import { Favorite, FavoriteBorder } from '@mui/icons-material'
-import type { Company } from '../../types'
+import { visuallyHidden } from '@mui/utils'
+import type { Company, PreferenceCheck } from '../../types'
 import { focusRingSx, leadSentences, UI } from '@/lib/design/tokens'
 import { buildMetaLine, isThinEvidence } from './companyRules'
 import { CompanyActions } from './CompanyActions'
@@ -66,7 +67,9 @@ export function CompanyRow({ company, rank, ctx }: { company: Company; rank: num
 
       <Box sx={{ pl: { xs: 5, md: 5.25 }, display: 'grid', gap: 1.25, mt: { xs: 0.5, md: 1.25 } }}>
         {!isDesktop && <FitScore score={company.matchScore} />}
-        {company.jobMatched && (
+        {/* 希望で並べたときは「希望に合う理由」を別の欄に出す（SOCAIAGENT-850）。職種の募集もこの中に入る */}
+        {company.preferenceChecks && <PreferenceReasons checks={company.preferenceChecks} />}
+        {company.jobMatched && !company.preferenceChecks && (
           <Typography sx={{ fontSize: 14, lineHeight: '22px', color: UI.inkSoft }}>選んだ職種の募集があります。</Typography>
         )}
         {/* 参考の印は文字で出す（色だけで伝えない）。理由は文頭の「参考:」から続けて読める */}
@@ -85,6 +88,9 @@ export function CompanyRow({ company, rank, ctx }: { company: Company; rank: num
           内訳を開いた行では隠す。一覧の値は推薦を計算した時点のもので、内訳は今のスコアから計算するので、
           推薦のあとに適性検査を受けるなどすると、同じ軸が別の値で並ぶ。
         */}
+        {company.preferenceChecks && (
+          <Typography sx={{ fontSize: 13, lineHeight: '22px', fontWeight: 700, color: UI.inkSoft }}>志向の近さ</Typography>
+        )}
         {!axesOpen && <MatchedAxisLine categoryScores={company.categoryScores} />}
         {/* 軸ごとの内訳（SOCAIAGENT-611）。行全体が企業詳細を開くので、この中のクリック・キー操作は行へ伝えない。 */}
         {company.matchId !== undefined && (
@@ -125,6 +131,31 @@ export function CompanyRow({ company, rank, ctx }: { company: Company; rank: num
           </Box>
         )}
         <CompanyActions company={company} ctx={ctx} />
+      </Box>
+    </Box>
+  )
+}
+
+/** 状態は記号と文で示す（色だけにしない）。読み上げでは記号の代わりに言葉を読む */
+const CHECK_MARK: Record<PreferenceCheck['status'], { mark: string; label: string }> = {
+  met: { mark: '✓', label: '合う' },
+  unknown: { mark: '？', label: '確かめられない' },
+  unmet: { mark: '✕', label: '合わない' },
+}
+
+/** 「希望に合う理由」。項目ごとに ✓／？／✕ と文 */
+function PreferenceReasons({ checks }: { checks: PreferenceCheck[] }) {
+  return (
+    <Box>
+      <Typography sx={{ fontSize: 13, lineHeight: '22px', fontWeight: 700, color: UI.inkSoft }}>希望に合う理由</Typography>
+      <Box component="ul" aria-label="希望に合う理由" sx={{ listStyle: 'none', m: 0, p: 0 }}>
+        {checks.map((c) => (
+          <Box component="li" key={c.item} sx={{ display: 'flex', gap: 0.75, fontSize: 14, lineHeight: '24px', color: c.status === 'unmet' ? UI.flag : UI.ink }}>
+            <Box component="span" aria-hidden sx={{ fontWeight: 700, flexShrink: 0 }}>{CHECK_MARK[c.status].mark}</Box>
+            <Box component="span" sx={visuallyHidden}>{CHECK_MARK[c.status].label}: </Box>
+            <span>{c.text}</span>
+          </Box>
+        ))}
       </Box>
     </Box>
   )

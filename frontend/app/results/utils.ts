@@ -6,6 +6,9 @@ import type {
   AnalysisScores,
   CategoryScores,
   Company,
+  PreferenceCheck,
+  PreferenceSummary,
+  PreferenceTier,
   RecommendationsDiagnostics,
 } from './types'
 
@@ -46,6 +49,8 @@ export function mapRecommendationToCompany(
     isReference: rec.is_reference === true,
     fitNote: rec.fit_note || undefined,
     jobMatched: rec.job_matched === true,
+    preferenceTier: toPreferenceTier(rec.preference_tier),
+    preferenceChecks: toPreferenceChecks(rec.preference_checks),
     feedback: rec.feedback === 'fit' || rec.feedback === 'unfit' ? rec.feedback : undefined,
     tags: rec.tags || [],
     techStack: rec.tech_stack || [],
@@ -54,6 +59,52 @@ export function mapRecommendationToCompany(
     isApplied: rec.is_applied || false,
     applicationId: rec.application_id || undefined,
   }
+}
+
+function toPreferenceTier(raw: unknown): PreferenceTier | undefined {
+  return raw === 1 || raw === 2 || raw === 3 ? raw : undefined
+}
+
+const PREFERENCE_ITEMS: readonly PreferenceCheck['item'][] = ['job', 'industry', 'location']
+const PREFERENCE_STATUSES: readonly PreferenceCheck['status'][] = ['met', 'unknown', 'unmet']
+
+/** 「希望に合う理由」。知っている項目・状態で、文があるものだけ持つ */
+function toPreferenceChecks(raw: unknown): PreferenceCheck[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const checks: PreferenceCheck[] = []
+  for (const c of raw as Array<Record<string, unknown>>) {
+    const item = PREFERENCE_ITEMS.find((v) => v === c?.item)
+    const status = PREFERENCE_STATUSES.find((v) => v === c?.status)
+    if (item && status && typeof c.text === 'string' && c.text) checks.push({ item, status, text: c.text })
+  }
+  return checks.length > 0 ? checks : undefined
+}
+
+const stringList = (raw: unknown): string[] =>
+  Array.isArray(raw) ? raw.filter((v): v is string => typeof v === 'string' && v !== '') : []
+
+/** recommendations API の preference（本人の希望）。無ければ null（希望で並べていない） */
+export function parsePreferenceSummary(raw: unknown): PreferenceSummary | null {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as Record<string, unknown>
+  return {
+    ...(typeof r.job === 'string' && r.job ? { job: r.job } : {}),
+    industries: stringList(r.industries),
+    prefectures: stringList(r.prefectures),
+  }
+}
+
+/** 推薦を段ごとに分ける（並びは API のまま）。段の付いた推薦が無ければ null */
+export function groupByPreferenceTier(companies: Company[]): { tier: PreferenceTier; companies: Company[] }[] | null {
+  if (!companies.some((c) => c.preferenceTier !== undefined)) return null
+  const groups: { tier: PreferenceTier; companies: Company[] }[] = []
+  for (const c of companies) {
+    const tier = c.preferenceTier ?? 1
+    const last = groups[groups.length - 1]
+    if (last && last.tier === tier) last.companies.push(c)
+    else groups.push({ tier, companies: [c] })
+  }
+  return groups
 }
 
 /** 部分オブジェクトの category_scores を 0 埋めする */
