@@ -13,6 +13,10 @@ func BuildCompanyBrief(company *models.Company, profile *models.CompanyWeightPro
 	if company == nil || !briefVisible(company) {
 		return ""
 	}
+	// 法人番号が未解決の企業は AI 補完の説明を brief に入れない（SOCAIAGENT-827）。
+	// 面接ヒント・面接・職務経歴書レビューの3経路がすべてここを通る。
+	view := models.PublicView(*company)
+	company = &view
 	var b strings.Builder
 	name := strings.TrimSpace(company.Name)
 	if name != "" {

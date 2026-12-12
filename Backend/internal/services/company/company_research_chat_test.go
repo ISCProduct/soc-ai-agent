@@ -87,7 +87,7 @@ func TestResearchChat_IncludesCompanyProfileNumbers(t *testing.T) {
 	t.Setenv("COMPANY_RESEARCH_CHAT_ENABLED", "true")
 	repo := &mocks.CompanyRepositoryMock{}
 	repo.On("FindByID", uint(10)).Return(&models.Company{
-		ID: 10, Name: "合成信託", IsActive: true, Industry: "金融",
+		ID: 10, Name: "合成信託", IsActive: true, Industry: "金融", CorporateNumber: "1234567890123",
 		EmployeeCount: 6431, EmployeeCountBasis: "consolidated",
 		AverageAge: 41.5, FemaleRatio: 32, Culture: "お客さま本位",
 	}, nil)

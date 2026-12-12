@@ -65,7 +65,7 @@ func TestGenerateMatchReason_DefaultSkipsAI(t *testing.T) {
 	match := &models.UserCompanyMatch{
 		MatchScore: 70,
 		Company: models.Company{
-			ID: 2, Name: "DBのみ株式会社", Industry: "SI", MainBusiness: "受託開発",
+			ID: 2, Name: "DBのみ株式会社", Industry: "SI", MainBusiness: "受託開発", CorporateNumber: "1234567890123",
 		},
 	}
 	got, err := svc.GenerateMatchReason(t.Context(), match, nil)
@@ -77,5 +77,22 @@ func TestGenerateMatchReason_DefaultSkipsAI(t *testing.T) {
 	}
 	if !strings.Contains(got, "受託開発") {
 		t.Fatalf("expected DB business fact, got %q", got)
+	}
+}
+
+// SOCAIAGENT-827: 法人番号が未解決の企業は AI 補完の事業内容を推薦理由に使わない。
+func TestGenerateMatchReason_法人番号未解決は事業内容を使わない(t *testing.T) {
+	t.Setenv("MATCHING_REASON_USE_AI", "")
+	svc := &MatchingService{aiClient: nil}
+	match := &models.UserCompanyMatch{
+		MatchScore: 70,
+		Company:    models.Company{ID: 2, Name: "未特定社", MainBusiness: "受託開発", Culture: "挑戦"},
+	}
+	got, err := svc.GenerateMatchReason(t.Context(), match, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(got, "受託開発") || strings.Contains(got, "挑戦") {
+		t.Fatalf("AI 補完の内容が理由に出ている: %q", got)
 	}
 }
