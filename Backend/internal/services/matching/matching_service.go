@@ -653,7 +653,7 @@ func buildMatchingReasonUserPrompt(match *models.UserCompanyMatch, userScores []
 }
 
 func buildMatchingReasonUserPromptWithVersion(match *models.UserCompanyMatch, userScores []models.UserWeightScore, version string) string {
-	company := match.Company
+	company := models.PublicView(match.Company) // 法人番号が未解決なら AI 補完の項目を渡さない（SOCAIAGENT-827）
 	companyInfo := fmt.Sprintf(
 		"- 企業名: %s\n- 業界: %s\n- 主事業: %s\n- 文化: %s\n- 働き方: %s\n- 開発スタイル: %s\n- 技術スタック: %s",
 		company.Name,

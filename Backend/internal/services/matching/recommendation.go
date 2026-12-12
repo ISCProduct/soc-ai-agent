@@ -244,8 +244,10 @@ func PageFavorites(matches []*models.UserCompanyMatch, offset, limit int) (page 
 func BuildRecommendations(displayed []*models.UserCompanyMatch, reasonScores []models.UserWeightScore) []Recommendation {
 	var items []Recommendation
 	for _, match := range displayed {
+		// 法人番号が未解決の企業は AI 補完の人数・技術を出さない（SOCAIAGENT-827）
+		company := models.PublicView(match.Company)
 		employeeCount := "未定"
-		if label := models.FormatEmployeeCount(match.Company.EmployeeCount, match.Company.EmployeeCountBasis); label != "" {
+		if label := models.FormatEmployeeCount(company.EmployeeCount, company.EmployeeCountBasis); label != "" {
 			employeeCount = label
 		}
 
@@ -264,7 +266,7 @@ func BuildRecommendations(displayed []*models.UserCompanyMatch, reasonScores []m
 			JobTitle:         jobTitle,
 			Location:         match.Company.Location,
 			Employees:        employeeCount,
-			TechStack:        SplitTechStack(match.Company.TechStack),
+			TechStack:        SplitTechStack(company.TechStack),
 			IsFavorited:      match.IsFavorited,
 			IsApplied:        match.IsApplied,
 			MatchedAxisCount: match.MatchedAxisCount,
