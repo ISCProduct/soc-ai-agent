@@ -145,6 +145,16 @@ describe('企業の会社概要の画面', () => {
     expect(fetchMock.mock.calls.some((c) => c[1]?.method === 'PUT')).toBe(false)
   })
 
+  it('初回の読み込みに失敗したら、読めていない企業名・業種から作った見出しや案内を出さない', async () => {
+    mockFetch({ get: { status: 500, body: { error: 'internal server error' } } })
+    render(<PageContent />)
+    expect(await screen.findByText('internal server error')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '会社概要' })).toBeInTheDocument()
+    expect(screen.queryByText('企業（会社概要）')).not.toBeInTheDocument()
+    expect(screen.queryByText(/業種「/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/「技術情報」の登録は不要です/)).not.toBeInTheDocument()
+  })
+
   it.each([
     ['空', undefined],
     ['null', null],

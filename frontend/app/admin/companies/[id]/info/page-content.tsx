@@ -267,8 +267,13 @@ export default function PageContent() {
 
   return (
     <AdminFormContainer
-      title={`${name || '企業'}（会社概要）`}
-      description={`会社の基本情報を確認・編集します。業種「${profile.label}」に合わせて、関連する入力画面が変わります。`}
+      // 初回の読み込み前・失敗中は、読めていない企業名・業種から作った見出しや案内を出さない（SOCAIAGENT-928）
+      title={loaded ? `${name || '企業'}（会社概要）` : '会社概要'}
+      description={
+        loaded
+          ? `会社の基本情報を確認・編集します。業種「${profile.label}」に合わせて、関連する入力画面が変わります。`
+          : '会社の基本情報を確認・編集します。'
+      }
       maxWidth={900}
       backLabel="企業一覧に戻る"
       backHref="/admin/companies"
@@ -295,7 +300,7 @@ export default function PageContent() {
           この企業は公開中です。公開したまま情報を更新できます。
         </Alert>
       )}
-      {!profile.techAspectEnabled && (
+      {loaded && !profile.techAspectEnabled && (
         <Alert severity="info" sx={{ mb: 2 }}>
           この業種では「技術情報」の登録は不要です。会社概要と関連企業を確認すれば公開準備ができます。
         </Alert>
