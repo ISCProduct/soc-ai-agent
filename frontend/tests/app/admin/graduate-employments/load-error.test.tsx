@@ -23,16 +23,12 @@ jest.mock('@/lib/auth', () => ({
   },
 }))
 
-const mockGetAdminSchoolAccess = jest.fn()
-
-jest.mock('@/lib/admin/school-access', () => ({
-  getAdminSchoolAccess: () => mockGetAdminSchoolAccess(),
-}))
-
 /** システム管理者（担当校の制限なし） */
 const UNRESTRICTED_ACCESS = { restricted: false, schools: [] }
 
 const originalFetch = global.fetch
+
+const SERVER_ERROR = 'サーバーでエラーが発生しました。時間をおいて再度お試しください。'
 
 function res(body: unknown, status = 200) {
   const raw = body === undefined ? '' : JSON.stringify(body)
@@ -41,8 +37,19 @@ function res(body: unknown, status = 200) {
 
 type Handler = (url: string, init?: RequestInit) => unknown
 
+/** /api/admin/me/school-access の応答（画面と学校選択の両方がこの API を fetch で呼ぶ） */
+let schoolAccessResponse: () => unknown
+
 function mockFetch(handler: Handler) {
-  global.fetch = jest.fn().mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => handler(String(input), init)) as unknown as typeof fetch
+  global.fetch = jest.fn().mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    if (url === '/api/admin/me/school-access') return schoolAccessResponse()
+    return handler(url, init)
+  }) as unknown as typeof fetch
+}
+
+function mockSchoolAccess(access: unknown) {
+  schoolAccessResponse = () => res(access)
 }
 
 const entry = {
@@ -69,7 +76,7 @@ function mockEditFetch(onPut: Handler) {
 
 describe('卒業生の就職実績 読み込み失敗', () => {
   beforeEach(() => {
-    mockGetAdminSchoolAccess.mockResolvedValue(UNRESTRICTED_ACCESS)
+    mockSchoolAccess(UNRESTRICTED_ACCESS)
   })
 
   afterEach(() => {
@@ -151,25 +158,69 @@ describe('卒業生の就職実績 読み込み失敗', () => {
     expect(screen.getByRole('button', { name: '登録する' })).toBeDisabled()
   })
 
-  it('登録: 職種の取得だけ失敗すると、企業を選んでも理由を出したまま登録ボタンを押せない', async () => {
+  // 職種の 500（本文なし）・200 の空本文（T1-2）のどちらでも、理由を出して登録させない
+  it.each([
+    ['500', () => res(undefined, 500), SERVER_ERROR],
+    ['200 の空本文', () => res(undefined, 200), '職種を読み込めませんでした'],
+  ])('登録: 職種の取得だけ失敗（%s）すると、企業を選んでも理由を出したまま登録ボタンを押せない', async (_label, positions, message) => {
     mockFetch((url) => {
-      if (url.startsWith('/api/admin/job-positions')) return res(undefined, 500)
+      if (url.startsWith('/api/admin/job-positions')) return positions()
       return res([{ id: 1, name: 'A社' }])
     })
     render(<NewPageContent />)
-    expect(await screen.findByText('職種を読み込めませんでした')).toBeInTheDocument()
+    expect(await screen.findByText(message)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '再読み込み' })).toBeInTheDocument()
 
     // 企業を選ぶ（!companyId で無効になっているだけではないことを確かめるため）
     fireEvent.mouseDown(screen.getByRole('combobox', { name: /企業/ }))
     fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: 'A社' }))
     await waitFor(() => expect(screen.getByRole('combobox', { name: /企業/ })).toHaveTextContent('A社'))
 
-    expect(screen.getByText('職種を読み込めませんでした')).toBeInTheDocument()
+    expect(screen.getByText(message)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '登録する' })).toBeDisabled()
+  })
+
+  it('登録: 企業名の取得が 200 の空本文なら理由と再読み込みを出し、登録ボタンを押せない', async () => {
+    mockFetch((url) => {
+      if (url.startsWith('/api/admin/job-positions')) return res({ positions: [] })
+      return res(undefined, 200)
+    })
+    render(<NewPageContent />)
+    expect(await screen.findByText('企業名を読み込めませんでした')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '再読み込み' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '登録する' })).toBeDisabled()
+  })
+
+  // T1-1: 本番の 500 は英語。英語のまま出さず日本語にする。日本語の理由はそのまま出す
+  it.each([
+    [{ message: 'failed to fetch company names' }, SERVER_ERROR],
+    [{ error: '企業名の取得中に障害が発生しました' }, '企業名の取得中に障害が発生しました'],
+  ])('登録: 企業名の取得が 500（%j）なら英語を出さず、日本語の理由を出す', async (body, message) => {
+    mockFetch((url) => {
+      if (url.startsWith('/api/admin/job-positions')) return res({ positions: [] })
+      return res(body, 500)
+    })
+    render(<NewPageContent />)
+    expect(await screen.findByText(message)).toBeInTheDocument()
+    expect(screen.queryByText('failed to fetch company names')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '登録する' })).toBeDisabled()
+  })
+
+  // T1-4: 担当校の情報の取得で、サーバーの日本語の理由を「通信エラー」に置き換えない
+  it('登録: 担当校の情報が日本語の 403 なら、サーバーの理由を出して登録させない', async () => {
+    schoolAccessResponse = () => res({ error: '管理者トークンの有効期限が切れています。再度ログインしてください。' }, 403)
+    mockFetch((url) => {
+      if (url.startsWith('/api/admin/job-positions')) return res({ positions: [] })
+      return res([{ id: 1, name: 'A社' }])
+    })
+    render(<NewPageContent />)
+    expect(await screen.findByText('管理者トークンの有効期限が切れています。再度ログインしてください。')).toBeInTheDocument()
+    expect(screen.queryByText(/通信エラー/)).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '登録する' })).toBeDisabled()
   })
 
   it('登録: 担当校の制限がある職員で担当校が0件なら、開いた時点で理由を出し、フォームと登録ボタンを出さない', async () => {
-    mockGetAdminSchoolAccess.mockResolvedValue({ restricted: true, schools: [] })
+    mockSchoolAccess({ restricted: true, schools: [] })
     mockFetch((url) => {
       if (url.startsWith('/api/admin/job-positions')) return res({ positions: [] })
       return res([{ id: 1, name: 'A社' }])
@@ -183,7 +234,7 @@ describe('卒業生の就職実績 読み込み失敗', () => {
   })
 
   it('登録: 担当校が1校ある職員にはフォームを出す', async () => {
-    mockGetAdminSchoolAccess.mockResolvedValue({
+    mockSchoolAccess({
       restricted: true,
       schools: [{ id: 3, organization_id: 1, name: 'テスト専門学校', status: 'active' }],
     })

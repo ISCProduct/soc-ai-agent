@@ -11,7 +11,7 @@ import {
 } from '@mui/material'
 import { authService } from '@/lib/auth'
 import { adminFetchJson, toAdminErrorMessage } from '@/lib/admin/fetch'
-import { getAdminSchoolAccess } from '@/lib/admin/school-access'
+import type { AdminSchoolAccess } from '@/lib/admin/school-access'
 import {
   GRADUATE_EMPLOYMENT_ERROR_OPTIONS,
   GRADUATE_EMPLOYMENT_SAVE_TIMEOUT_MS,
@@ -62,20 +62,31 @@ export default function PageContent() {
     setLoading(true)
     setLoadError('')
     setNoAssignedSchool(false)
-    // 片方が失敗しても取れた選択肢は反映し、失敗した理由を出して登録だけ止める
+    // 片方が失敗しても取れた選択肢は反映し、失敗した理由を出して登録だけ止める。
+    // 200 でも本文が空・形が違う応答は空の選択肢として受け入れず、読み込み失敗にする（SOCAIAGENT-927）
+    const companiesError = '企業名を読み込めませんでした'
+    const positionsError = '職種を読み込めませんでした'
+    const accessError = '担当校の情報を読み込めませんでした'
     Promise.allSettled([
-      adminFetchJson<Company[] | null>('/api/admin/companies/names', { headers }, '企業名を読み込めませんでした'),
-      adminFetchJson<{ positions?: JobPosition[] } | null>('/api/admin/job-positions?limit=100', { headers }, '職種を読み込めませんでした'),
-      getAdminSchoolAccess(),
+      adminFetchJson<Company[] | undefined>('/api/admin/companies/names', { headers }, companiesError),
+      adminFetchJson<{ positions?: JobPosition[] } | undefined>('/api/admin/job-positions?limit=100', { headers }, positionsError),
+      // getAdminSchoolAccess は失敗理由を捨てるため、サーバーの理由を出せるよう adminFetchJson で取る
+      adminFetchJson<AdminSchoolAccess | undefined>('/api/admin/me/school-access', { headers }, accessError),
     ]).then(([companiesResult, positionsResult, accessResult]) => {
       if (cancelled) return
-      if (companiesResult.status === 'fulfilled') setCompanies(companiesResult.value || [])
-      if (positionsResult.status === 'fulfilled') setJobPositions(positionsResult.value?.positions || [])
-      if (accessResult.status === 'fulfilled') {
+      const errors: string[] = []
+      const fail = (r: PromiseRejectedResult) => errors.push(toAdminErrorMessage(r.reason, GRADUATE_EMPLOYMENT_ERROR_OPTIONS))
+      if (companiesResult.status === 'rejected') fail(companiesResult)
+      else if (Array.isArray(companiesResult.value)) setCompanies(companiesResult.value)
+      else errors.push(companiesError)
+      if (positionsResult.status === 'rejected') fail(positionsResult)
+      else if (Array.isArray(positionsResult.value?.positions)) setJobPositions(positionsResult.value.positions)
+      else errors.push(positionsError)
+      if (accessResult.status === 'rejected') fail(accessResult)
+      else if (Array.isArray(accessResult.value?.schools)) {
         setNoAssignedSchool(accessResult.value.restricted && accessResult.value.schools.length === 0)
-      }
-      const failed = [companiesResult, positionsResult, accessResult].find((r) => r.status === 'rejected')
-      if (failed?.status === 'rejected') setLoadError(toAdminErrorMessage(failed.reason, GRADUATE_EMPLOYMENT_ERROR_OPTIONS))
+      } else errors.push(accessError)
+      setLoadError(errors[0] ?? '')
       setLoading(false)
     })
     return () => {
