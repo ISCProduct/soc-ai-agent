@@ -14,9 +14,10 @@ import (
 
 // SetupContactRoutes はお問い合わせフォームの経路（SOCAIAGENT-895）。
 // 未ログインでも送れる。ログイン中ならユーザー ID を紐づけるため任意認証を掛ける。
+// 組織解決は掛けない（所属なし・無効組織でも本人識別だけ残す。90日削除の対象から外すため）。
 // 送るたびに運営へメールが飛ぶので、IP 単位で制限する。
-func SetupContactRoutes(api *echo.Group, controller *contactcontrollers.Controller, userSecret string, access auth.UserAccessGuard, orgs OrganizationIDResolver) {
-	api.POST("/contact", controller.Submit, echoContactRateLimit(), echomw.BodyLimit("64K"), EchoOptionalUserAuth(userSecret, access, orgs))
+func SetupContactRoutes(api *echo.Group, controller *contactcontrollers.Controller, userSecret string, access auth.UserAccessGuard) {
+	api.POST("/contact", controller.Submit, echoContactRateLimit(), echomw.BodyLimit("64K"), EchoOptionalUserAuth(userSecret, access))
 }
 
 func echoContactRateLimit() echo.MiddlewareFunc {

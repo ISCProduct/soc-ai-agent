@@ -36,9 +36,13 @@ type fakeNotifier struct {
 	block      chan struct{}
 }
 
-func (f *fakeNotifier) SendSystemAlertEmail(recipients []string, subject, body string) error {
+func (f *fakeNotifier) SendSystemAlertEmail(ctx context.Context, recipients []string, subject, body string) error {
 	if f.block != nil {
-		<-f.block
+		select {
+		case <-f.block:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 	f.calls++
 	f.recipients, f.subject, f.body = recipients, subject, body

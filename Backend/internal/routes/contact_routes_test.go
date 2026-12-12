@@ -37,9 +37,12 @@ func contactEcho(t *testing.T, perIP int) (*echo.Echo, *contactMemStore) {
 	e := echo.New()
 	e.HTTPErrorHandler = middleware.CustomHTTPErrorHandler
 	controller := contactcontrollers.NewController(contactsvc.NewService(store, nil, nil, nil, nil))
-	routes.SetupContactRoutes(e.Group("/api"), controller, testUserSecret, stubAccessGuard{}, stubOrgResolver{orgID: 7})
+	// 組織解決は渡さない（所属なしでも user_id を紐づける。SOCAIAGENT-895）
+	routes.SetupContactRoutes(e.Group("/api"), controller, testUserSecret, stubAccessGuard{})
 	return e, store
 }
+
+func uintPtr(v uint) *uint { return &v }
 
 func postContact(e *echo.Echo, remoteAddr, token string) *httptest.ResponseRecorder {
 	body, _ := json.Marshal(map[string]string{"category": "general", "name": "合成 太郎", "email": "taro@example.com", "body": "質問です"})
@@ -61,7 +64,7 @@ func TestContactRoutes_OptionalAuth(t *testing.T) {
 		token   string
 		wantUID *uint
 	}{
-		{name: "有効なトークンなら user_id を紐づける", token: middleware.GenerateUserToken(42, "u@example.com", testUserSecret), wantUID: new(uint(42))},
+		{name: "有効なトークンなら user_id を紐づける（組織解決なしでも）", token: middleware.GenerateUserToken(42, "u@example.com", testUserSecret), wantUID: uintPtr(42)},
 		{name: "無効なトークンでも 401 にせず未ログインとして受け付ける", token: "not-a-jwt"},
 		{name: "別の鍵で署名されたトークンは紐づけない", token: middleware.GenerateUserToken(42, "u@example.com", "another-secret")},
 		{name: "トークンなしは未ログイン", token: ""},

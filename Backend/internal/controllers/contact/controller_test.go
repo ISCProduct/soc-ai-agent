@@ -35,7 +35,7 @@ func (m *memStore) Create(_ context.Context, q *models.ContactInquiry) error {
 
 type nopNotifier struct{}
 
-func (nopNotifier) SendSystemAlertEmail([]string, string, string) error { return nil }
+func (nopNotifier) SendSystemAlertEmail(context.Context, []string, string, string) error { return nil }
 
 func newTestController(store *memStore) *Controller {
 	return NewController(contactsvc.NewService(store, nopNotifier{}, nil, nil, nil))
@@ -176,9 +176,13 @@ func TestSubmit_StoreFailureLogsTypeOnly(t *testing.T) {
 // blockingNotifier は閉じられるまで戻らない（SMTP が応答しない状態）。
 type blockingNotifier struct{ release chan struct{} }
 
-func (b blockingNotifier) SendSystemAlertEmail([]string, string, string) error {
-	<-b.release
-	return nil
+func (b blockingNotifier) SendSystemAlertEmail(ctx context.Context, _ []string, _, _ string) error {
+	select {
+	case <-b.release:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // 通知が応答しなくても、保存できたら即 201 を返す（P2）。

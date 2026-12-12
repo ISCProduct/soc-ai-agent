@@ -4,6 +4,7 @@ package contact
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -19,9 +20,26 @@ type Store interface {
 	Create(ctx context.Context, q *models.ContactInquiry) error
 }
 
-// Notifier は運営への通知手段。email.EmailService が満たす。
+// Notifier は運営への通知手段。ctx の期限で Dial / 送信を打ち切れること。
 type Notifier interface {
-	SendSystemAlertEmail(recipients []string, subject, body string) error
+	SendSystemAlertEmail(ctx context.Context, recipients []string, subject, body string) error
+}
+
+// SystemAlerter は EmailService.SendSystemAlertEmailContext が満たす最小面。
+type SystemAlerter interface {
+	SendSystemAlertEmailContext(ctx context.Context, recipients []string, subject, body string) error
+}
+
+// AlertMailer は SystemAlerter を Notifier に載せる薄いアダプタ（main の配線用）。
+type AlertMailer struct {
+	Email SystemAlerter
+}
+
+func (a AlertMailer) SendSystemAlertEmail(ctx context.Context, recipients []string, subject, body string) error {
+	if a.Email == nil {
+		return fmt.Errorf("email alerter is nil")
+	}
+	return a.Email.SendSystemAlertEmailContext(ctx, recipients, subject, body)
 }
 
 // UserLookup はログイン中の利用者の登録メールアドレスを引く。UserRepository が満たす。
@@ -104,17 +122,13 @@ func (s *Service) notify(q *models.ContactInquiry) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), s.notifyTimeout)
 	defer cancel()
-	done := make(chan error, 1)
-	// ponytail: Notifier は ctx を受けないので、期限切れでも送信の goroutine は SMTP が返るまで残る。
-	safego.Go(func() { done <- s.notifier.SendSystemAlertEmail(s.recipients, subject, body) })
-	select {
-	case err := <-done:
-		if err != nil {
-			// エラー文には宛先などが混ざりうるので、型だけ残す
-			slog.Error("contact inquiry notification failed", "inquiry_id", q.ID, "category", q.Category, "error_type", fmt.Sprintf("%T", err))
+	if err := s.notifier.SendSystemAlertEmail(ctx, s.recipients, subject, body); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			slog.Error("contact inquiry notification timed out", "inquiry_id", q.ID, "category", q.Category)
+			return
 		}
-	case <-ctx.Done():
-		slog.Error("contact inquiry notification timed out", "inquiry_id", q.ID, "category", q.Category)
+		// エラー文には宛先などが混ざりうるので、型だけ残す
+		slog.Error("contact inquiry notification failed", "inquiry_id", q.ID, "category", q.Category, "error_type", fmt.Sprintf("%T", err))
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"Backend/internal/models"
 	"Backend/internal/services/analysis"
 	"bytes"
+	"context"
 	"fmt"
 	"html/template"
 	"log"
@@ -108,8 +109,15 @@ func (s *EmailService) sendText(to []string, subject, textBody string) error {
 }
 
 func (s *EmailService) dispatch(msg mailMessage) error {
+	return s.dispatchCtx(context.Background(), msg)
+}
+
+func (s *EmailService) dispatchCtx(ctx context.Context, msg mailMessage) error {
 	if s == nil {
 		return fmt.Errorf("email service is nil")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if s.transport == nil {
 		s.transport = &logMailTransport{}
@@ -120,6 +128,9 @@ func (s *EmailService) dispatch(msg mailMessage) error {
 	}
 	if len(msg.To) == 0 {
 		return nil
+	}
+	if ct, ok := s.transport.(contextMailTransport); ok {
+		return ct.SendCtx(ctx, msg)
 	}
 	return s.transport.Send(msg)
 }
@@ -479,10 +490,15 @@ func (s *EmailService) SendInterviewReport(user *models.User, data InterviewRepo
 
 // SendSystemAlertEmail sends a plain-text operational alert email to multiple recipients.
 func (s *EmailService) SendSystemAlertEmail(recipients []string, subject, body string) error {
+	return s.SendSystemAlertEmailContext(context.Background(), recipients, subject, body)
+}
+
+// SendSystemAlertEmailContext は ctx の期限で Dial / 送信を打ち切れる運営向け通知（SOCAIAGENT-895）。
+func (s *EmailService) SendSystemAlertEmailContext(ctx context.Context, recipients []string, subject, body string) error {
 	if len(recipients) == 0 {
 		return nil
 	}
-	return s.sendText(recipients, subject, body)
+	return s.dispatchCtx(ctx, mailMessage{From: s.from, To: recipients, Subject: subject, Text: body})
 }
 
 // SendCompanyEntryThankYouAndInvite 企業情報投稿への感謝と本登録依頼メール（#754）

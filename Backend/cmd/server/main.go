@@ -768,8 +768,8 @@ func main() {
 	}
 	// 問い合わせ全体の通知の上限。Redis への差し替え（UseRedisRateLimiters）後の値を毎回読む。
 	allowContactNotify := func() bool { return middleware.ContactGlobalRateLimiter.Allow("global") }
-	contactController := contactcontrollers.NewController(contactsvc.NewService(contactInquiryRepo, emailService, contactNotifyEmails, userRepo, allowContactNotify))
-	routes.SetupContactRoutes(api, contactController, cfg.UserSecret, userDeletionService, organizationService)
+	contactController := contactcontrollers.NewController(contactsvc.NewService(contactInquiryRepo, contactsvc.AlertMailer{Email: emailService}, contactNotifyEmails, userRepo, allowContactNotify))
+	routes.SetupContactRoutes(api, contactController, cfg.UserSecret, userDeletionService)
 	api.GET("/whats-new", releaseNoteController.List, routes.EchoUserAuth(cfg.UserSecret, userDeletionService))
 	// 企業応募メールの再送は従来の管理者権限を維持する。
 	api.POST("/admin/company-entry-submissions/:id/resend-email", companyEntryController.ResendEmail, routes.EchoAdminAuth(userRepo, cfg.AdminSecret), routes.EchoRequireAdmin())
