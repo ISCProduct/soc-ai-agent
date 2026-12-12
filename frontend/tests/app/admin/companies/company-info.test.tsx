@@ -69,7 +69,12 @@ function mockFetch(routes: Routes = {}) {
     else if (url === '/api/admin/companies/7/fetch-info?force=true') reply = next('force', { status: 200, body: {} })
     else if (url === '/api/admin/companies/7/confirm-info') reply = next('confirm', { status: 200, body: {} })
     else throw new Error(`想定外の呼び出し: ${method} ${url}`)
-    return { ok: reply.status >= 200 && reply.status < 300, status: reply.status, json: async () => reply.body }
+    return {
+      ok: reply.status >= 200 && reply.status < 300,
+      status: reply.status,
+      json: async () => reply.body,
+      text: async () => (reply.body === undefined ? '' : JSON.stringify(reply.body)),
+    }
   })
   global.fetch = fetchMock as unknown as typeof fetch
   return fetchMock
@@ -122,6 +127,20 @@ describe('企業の会社概要の画面', () => {
     fetchMock.mockImplementationOnce(async () => { throw new Error('down') })
     render(<PageContent />)
     expect(await screen.findByText('企業情報の取得に失敗しました')).toBeInTheDocument()
+  })
+
+  // SOCAIAGENT-928: 403/500 の応答を企業データとして読み込むと、空の企業として表示され、保存で空に上書きしうる
+  it.each([
+    [403, { error: 'forbidden' }, 'この企業情報を見る権限がありません。'],
+    [500, { error: 'DBに接続できませんでした' }, 'DBに接続できませんでした'],
+  ])('読み込みが %d のときは企業データとして扱わず理由を出し、保存を押せない', async (status, body, message) => {
+    const fetchMock = mockFetch({ get: { status, body } })
+    render(<PageContent />)
+    expect(await screen.findByText(message)).toBeInTheDocument()
+    expect(screen.getByLabelText(/企業名/)).toHaveValue('')
+    expect(await screen.findByRole('button', { name: '手入力のみ保存（メタデータ更新なし）' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '確定して保存' })).toBeDisabled()
+    expect(fetchMock.mock.calls.some((c) => c[1]?.method === 'PUT')).toBe(false)
   })
 
   it('システム管理者は、編集した内容を手入力で保存できる（掲載状態・暫定も送る）', async () => {

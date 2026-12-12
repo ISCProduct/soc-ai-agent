@@ -72,3 +72,14 @@ export function toAdminErrorMessage(error: unknown): string {
   }
   return UNKNOWN_ERROR_MESSAGE
 }
+
+/**
+ * 画面の初回読み込みに失敗したときの理由（SOCAIAGENT-928）。
+ * 403 は権限不足と分かる文言にする（サーバーの英語の文言や「ログイン切れ」と取り違えないため）。
+ * それ以外は toAdminErrorMessage と同じで、原因を特定できない例外は `fallback` を出す。
+ */
+export function toAdminLoadErrorMessage(error: unknown, forbiddenMessage: string, fallback: string): string {
+  if (error instanceof UserFacingApiError && error.status === 403) return forbiddenMessage
+  if (error instanceof UserFacingApiError || error instanceof FetchTimeoutError) return error.message
+  return fallback
+}

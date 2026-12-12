@@ -26,6 +26,10 @@ import {
   type CompanyInfoForm,
 } from '@/lib/admin/company-info-form'
 import { CompanyUsersPanel } from '@/components/admin/CompanyUsersPanel'
+import { adminFetchJson, toAdminLoadErrorMessage } from '@/lib/admin/fetch'
+
+const COMPANY_LOAD_ERROR = '企業情報の取得に失敗しました'
+const COMPANY_FORBIDDEN = 'この企業情報を見る権限がありません。'
 
 export default function PageContent() {
   const params = useParams()
@@ -63,16 +67,21 @@ export default function PageContent() {
     lastModelUsed, promptVersion, lastFetchConfidence,
   } = form
 
+  // 読み込みに失敗している間は保存させない（空の入力欄のまま保存すると企業データを空で上書きする。SOCAIAGENT-928）
+  const [loadError, setLoadError] = useState('')
+
   const loadCompany = () => {
-    fetch(`/api/admin/companies/${id}`, {
-      headers: authService.getAdminFetchHeaders(),
-    })
-      .then((r) => r.json())
+    adminFetchJson<Record<string, unknown>>(
+      `/api/admin/companies/${id}`,
+      { headers: authService.getAdminFetchHeaders() },
+      COMPANY_LOAD_ERROR,
+    )
       .then((data) => {
         dispatch({ type: 'loaded', data })
         setPreviewPending(false)
+        setLoadError('')
       })
-      .catch(() => setError('企業情報の取得に失敗しました'))
+      .catch((e: unknown) => setLoadError(toAdminLoadErrorMessage(e, COMPANY_FORBIDDEN, COMPANY_LOAD_ERROR)))
   }
 
   useEffect(() => {
@@ -252,6 +261,7 @@ export default function PageContent() {
       backHref="/admin/companies"
     >
       <CompanyAspectTabs companyId={id} active="info" industry={industry} />
+      <ErrorAlert error={loadError} />
       <ErrorAlert error={error} />
       {success && <Alert severity="success" sx={{ mb: 2 }}>{success}</Alert>}
       {isLowTrust && (
@@ -293,7 +303,7 @@ export default function PageContent() {
             color="primary"
             size="small"
             onClick={handleConfirmSave}
-            disabled={!previewPending || confirmLoading || !name.trim()}
+            disabled={!previewPending || confirmLoading || !name.trim() || Boolean(loadError)}
             startIcon={confirmLoading ? <CircularProgress size={14} color="inherit" /> : null}
           >
             {confirmLoading ? '確定中...' : '確定して保存'}
@@ -445,7 +455,7 @@ export default function PageContent() {
         )}
 
         {isPlatform ? (
-          <Button variant="outlined" onClick={handleSave} disabled={!name.trim()}>
+          <Button variant="outlined" onClick={handleSave} disabled={!name.trim() || Boolean(loadError)}>
             手入力のみ保存（メタデータ更新なし）
           </Button>
         ) : (

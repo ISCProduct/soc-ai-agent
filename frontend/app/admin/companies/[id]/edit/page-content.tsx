@@ -26,6 +26,20 @@ import { AdminPanel } from '@/components/admin/AdminPanel'
 import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContainer'
 import { CompanyAspectTabs } from '@/components/admin/CompanyAspectTabs'
 import { ErrorAlert } from '@/components/common/ErrorAlert'
+import { adminFetchJson, toAdminLoadErrorMessage } from '@/lib/admin/fetch'
+
+const COMPANY_LOAD_ERROR = '企業情報の取得に失敗しました'
+const COMPANY_FORBIDDEN = 'この企業情報を見る権限がありません。'
+
+type CompanyTechResponse = {
+  name?: string
+  industry?: string
+  tech_stack?: string
+  infra_stack?: string
+  cicd_tools?: string
+  development_style?: string
+  tech_fetched_at?: string | null
+}
 
 export function ChipEditor({
   label,
@@ -125,12 +139,17 @@ export default function PageContent() {
 
   const profile = useMemo(() => resolveIndustryFieldProfile(industry), [industry])
 
+  // 読み込みに失敗している間は保存させない（空のまま保存すると技術情報を空で上書きする。SOCAIAGENT-928）
+  const [loadError, setLoadError] = useState('')
+
   const loadCompany = () => {
-    fetch(`/api/admin/companies/${id}`, {
-      headers: authService.getAdminFetchHeaders(),
-    })
-      .then((r) => r.json())
+    adminFetchJson<CompanyTechResponse>(
+      `/api/admin/companies/${id}`,
+      { headers: authService.getAdminFetchHeaders() },
+      COMPANY_LOAD_ERROR,
+    )
       .then((data) => {
+        setLoadError('')
         setName(data.name || '')
         setIndustry(data.industry || '')
         setTechStack(parseJsonArray(data.tech_stack || ''))
@@ -139,7 +158,7 @@ export default function PageContent() {
         setDevStyle(data.development_style || '')
         setTechFetchedAt(data.tech_fetched_at || null)
       })
-      .catch(() => setError('企業情報の取得に失敗しました'))
+      .catch((e: unknown) => setLoadError(toAdminLoadErrorMessage(e, COMPANY_FORBIDDEN, COMPANY_LOAD_ERROR)))
   }
 
   useEffect(() => {
@@ -219,6 +238,7 @@ export default function PageContent() {
   }
 
   const busy = fetchLoading || saving
+  const saveDisabled = busy || Boolean(loadError)
   const chipValues: Record<Exclude<TechFieldKey, 'development_style'>, string[]> = {
     tech_stack: techStack,
     infra_stack: infraStack,
@@ -243,7 +263,7 @@ export default function PageContent() {
         backAriaLabel="企業一覧に戻る"
         actions={
           profile.techAspectEnabled && isPlatform ? (
-            <Button variant="contained" onClick={handleSave} disabled={busy} disableElevation>
+            <Button variant="contained" onClick={handleSave} disabled={saveDisabled} disableElevation>
               {saving ? '保存中…' : '保存'}
             </Button>
           ) : null
@@ -251,6 +271,7 @@ export default function PageContent() {
       />
 
       <CompanyAspectTabs companyId={id} active="tech" industry={industry} />
+      <ErrorAlert error={loadError} />
       <ErrorAlert error={error} />
       {!isPlatform && (
         <Alert severity="info" sx={{ mb: 2 }}>
@@ -312,7 +333,7 @@ export default function PageContent() {
                   最新の情報に更新
                 </Button>
                 {isPlatform && (
-                  <Button variant="contained" onClick={handleSave} disabled={busy} disableElevation>
+                  <Button variant="contained" onClick={handleSave} disabled={saveDisabled} disableElevation>
                     {saving ? '保存中…' : '保存'}
                   </Button>
                 )}
