@@ -30,4 +30,6 @@ func NewGuestContactInquiryPurger(deleter ExpiredDeleter, logger *slog.Logger) *
 // ExpiredDeleterFunc は関数を ExpiredDeleter として使う（context を受けるリポジトリのメソッドを渡すため）。
 type ExpiredDeleterFunc func(cutoff time.Time, limit int) (int64, error)
 
-func (f ExpiredDeleterFunc) DeleteExpired(cutoff time.Time, limit int) (int64, error) { return f(cutoff, limit) }
+func (f ExpiredDeleterFunc) DeleteExpired(cutoff time.Time, limit int) (int64, error) {
+	return f(cutoff, limit)
+}
