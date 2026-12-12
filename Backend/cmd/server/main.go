@@ -761,7 +761,14 @@ func main() {
 	routes.SetupCollectiveInsightRoutes(api, collectiveInsightController, cfg.UserSecret, userDeletionService, organizationService)
 	api.POST("/company-entry", companyEntryController.Submit, echoCompanyEntryRateLimit())
 	// お問い合わせフォーム（SOCAIAGENT-895）。未ログインでも送れ、ログイン中ならユーザー ID を紐づける。
-	contactController := contactcontrollers.NewController(contactsvc.NewService(repositories.NewContactInquiryRepository(db), emailService, config.ContactNotifyEmails()))
+	contactInquiryRepo := repositories.NewContactInquiryRepository(db)
+	contactNotifyEmails := config.ContactNotifyEmails()
+	if config.IsProduction() && len(contactNotifyEmails) == 0 {
+		slog.Error("CONTACT_NOTIFY_EMAILS is not set: contact inquiries will be saved without notifying the operators")
+	}
+	// 問い合わせ全体の通知の上限。Redis への差し替え（UseRedisRateLimiters）後の値を毎回読む。
+	allowContactNotify := func() bool { return middleware.ContactGlobalRateLimiter.Allow("global") }
+	contactController := contactcontrollers.NewController(contactsvc.NewService(contactInquiryRepo, emailService, contactNotifyEmails, userRepo, allowContactNotify))
 	routes.SetupContactRoutes(api, contactController, cfg.UserSecret, userDeletionService, organizationService)
 	api.GET("/whats-new", releaseNoteController.List, routes.EchoUserAuth(cfg.UserSecret, userDeletionService))
 	// 企業応募メールの再送は従来の管理者権限を維持する。
@@ -785,7 +792,7 @@ func main() {
 	// 共有シークレットのみで認証する(#861)
 	api.POST("/admin/whats-new/ingest", releaseNoteController.Ingest, routes.EchoStaticSecretAuth(cfg.ServiceSecret))
 
-	startMaintenanceJobs(crawlService, userDeletionService, notificationService, pendingRegistrationRepo, refreshTokenRepo, companyUserRefreshRepo, scoreValidationService, apiCallLogRepo, videoretention.NewPurger(videoRepo, s3UploadService), videoUploadSweeper(videoRepo, s3UploadService))
+	startMaintenanceJobs(crawlService, userDeletionService, notificationService, pendingRegistrationRepo, refreshTokenRepo, companyUserRefreshRepo, scoreValidationService, apiCallLogRepo, contactInquiryRepo, videoretention.NewPurger(videoRepo, s3UploadService), videoUploadSweeper(videoRepo, s3UploadService))
 
 	startServer(e, cfg.ServerPort, interviewService, queueServer, crawlService)
 }

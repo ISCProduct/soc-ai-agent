@@ -2,6 +2,7 @@ package routes
 
 import (
 	"net/http"
+	"net/netip"
 
 	contactcontrollers "Backend/internal/controllers/contact"
 	"Backend/internal/middleware"
@@ -21,10 +22,24 @@ func SetupContactRoutes(api *echo.Group, controller *contactcontrollers.Controll
 func echoContactRateLimit() echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
-			if !middleware.ContactRateLimiter.Allow(middleware.GetClientIP(c.Request())) {
+			if !middleware.ContactRateLimiter.Allow(contactRateKey(middleware.GetClientIP(c.Request()))) {
 				return echo.NewHTTPError(http.StatusTooManyRequests, "Too Many Requests: 送信回数の上限に達しました。しばらく待ってから再試行してください。")
 			}
 			return next(c)
 		}
 	}
+}
+
+// contactRateKey は IP 上限のキー。IPv6 は利用者1人が /64 を持つのが普通なので /64 に丸める
+// （末尾を変えるだけで枠が増えないように）。IPv4・読めない値はそのまま。
+func contactRateKey(ip string) string {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil || !addr.Is6() || addr.Is4In6() {
+		return ip
+	}
+	p, err := addr.WithZone("").Prefix(64)
+	if err != nil {
+		return ip
+	}
+	return p.String()
 }

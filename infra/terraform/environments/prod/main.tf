@@ -746,6 +746,8 @@ module "backend" {
     COMPANY_RESEARCH_INGEST_ENABLED = "true"
     COMPANY_RESEARCH_CHAT_ENABLED   = "true"
     COMPANY_RESEARCH_ONDEMAND_FILL  = "true"
+    # お問い合わせ（SOCAIAGENT-895）の通知先。未設定だと受付は保存されるが運営に届かない
+    CONTACT_NOTIFY_EMAILS = var.contact_notify_emails
     }, {
     for stage, version in var.prompt_versions :
     "PROMPT_VERSION_${upper(stage)}" => version

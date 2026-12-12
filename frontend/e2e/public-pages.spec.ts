@@ -10,6 +10,7 @@ const PUBLIC_PAGES = [
   { path: '/company-entry', mustSee: '企業情報登録フォーム' },
   { path: '/login', mustSee: 'ログイン' },
   { path: '/privacy', mustSee: 'プライバシー' },
+  { path: '/contact', mustSee: 'お問い合わせ' },
 ]
 
 // h1 を1つ持つべき公開ページ。スクリーンリーダーと検索エンジンは h1 で

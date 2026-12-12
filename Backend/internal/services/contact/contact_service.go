@@ -6,8 +6,12 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
+	"sync"
+	"time"
 
 	"Backend/internal/models"
+	"Backend/internal/safego"
 )
 
 // Store は問い合わせの保存先。
@@ -20,6 +24,11 @@ type Notifier interface {
 	SendSystemAlertEmail(recipients []string, subject, body string) error
 }
 
+// UserLookup はログイン中の利用者の登録メールアドレスを引く。UserRepository が満たす。
+type UserLookup interface {
+	GetUserByID(id uint) (*models.User, error)
+}
+
 // Input は検証済みの入力（検証は信頼境界のハンドラで行う）。
 type Input struct {
 	Category string
@@ -29,19 +38,35 @@ type Input struct {
 	UserID   *uint // 未ログインなら nil
 }
 
+// notifyTimeout は通知 1 件を待つ上限。超えたらログに残して諦める（受付は DB に残っている）。
+const notifyTimeout = 30 * time.Second
+
+// identityNote は本人確認が要る種別の通知に必ず入れる固定文。
+const identityNote = "本人確認未済。登録アカウントのメールアドレスと照合のうえ対応してください。"
+
 type Service struct {
-	store      Store
-	notifier   Notifier
-	recipients []string
+	store       Store
+	notifier    Notifier
+	recipients  []string
+	users       UserLookup
+	allowNotify func() bool
+
+	notifyTimeout time.Duration
+	wg            sync.WaitGroup
 }
 
 // NewService の recipients は運営の通知先。空なら通知せず保存だけする。
-func NewService(store Store, notifier Notifier, recipients []string) *Service {
-	return &Service{store: store, notifier: notifier, recipients: recipients}
+// users は返信先と登録メールアドレスの照合に使う（nil なら照合しない）。
+// allowNotify は問い合わせ全体の送信枠。false を返したら通知を止める（nil なら常に通知）。
+func NewService(store Store, notifier Notifier, recipients []string, users UserLookup, allowNotify func() bool) *Service {
+	return &Service{store: store, notifier: notifier, recipients: recipients, users: users, allowNotify: allowNotify, notifyTimeout: notifyTimeout}
 }
 
-// Submit は問い合わせを保存し、運営へメールで知らせる。
-// 保存できれば成功とする。通知の失敗・未設定はログに残すだけ（受付そのものは DB に残っている）。
+// Wait は送信中の通知が終わるまで待つ（テスト・停止処理用）。
+func (s *Service) Wait() { s.wg.Wait() }
+
+// Submit は問い合わせを保存し、運営へのメール通知をリクエストから切り離して始める。
+// 保存できれば成功とする。通知の失敗・未設定・打ち切りはログに残すだけ（受付そのものは DB に残っている）。
 // ログには受付番号と種別だけを出し、名前・メールアドレス・本文は出さない。
 func (s *Service) Submit(ctx context.Context, in Input) (*models.ContactInquiry, error) {
 	q := &models.ContactInquiry{
@@ -59,17 +84,66 @@ func (s *Service) Submit(ctx context.Context, in Input) (*models.ContactInquiry,
 		slog.Warn("contact inquiry saved without notification: CONTACT_NOTIFY_EMAILS is not set", "inquiry_id", q.ID, "category", q.Category)
 		return q, nil
 	}
+	s.wg.Add(1)
+	safego.Go(func() {
+		defer s.wg.Done()
+		s.notify(q)
+	})
+	return q, nil
+}
+
+func (s *Service) notify(q *models.ContactInquiry) {
+	if s.allowNotify != nil && !s.allowNotify() {
+		slog.Warn("contact inquiry notification suppressed: global limit reached", "inquiry_id", q.ID, "category", q.Category)
+		return
+	}
 	label := models.ContactCategoryLabels[q.Category]
 	// 件名には利用者の入力を入れない（ヘッダーインジェクションを避ける）
 	subject := fmt.Sprintf("【AI就活エージェント】お問い合わせ（%s） #%d", label, q.ID)
-	user := "未ログイン"
-	if q.UserID != nil {
-		user = fmt.Sprintf("user_id: %d", *q.UserID)
+	body := s.notificationBody(q, label)
+
+	ctx, cancel := context.WithTimeout(context.Background(), s.notifyTimeout)
+	defer cancel()
+	done := make(chan error, 1)
+	// ponytail: Notifier は ctx を受けないので、期限切れでも送信の goroutine は SMTP が返るまで残る。
+	safego.Go(func() { done <- s.notifier.SendSystemAlertEmail(s.recipients, subject, body) })
+	select {
+	case err := <-done:
+		if err != nil {
+			// エラー文には宛先などが混ざりうるので、型だけ残す
+			slog.Error("contact inquiry notification failed", "inquiry_id", q.ID, "category", q.Category, "error_type", fmt.Sprintf("%T", err))
+		}
+	case <-ctx.Done():
+		slog.Error("contact inquiry notification timed out", "inquiry_id", q.ID, "category", q.Category)
 	}
-	body := fmt.Sprintf("お問い合わせを受け付けました。\n\n受付番号: %d\n種別: %s\n利用者: %s\nお名前: %s\n返信先: %s\n\n--- 本文 ---\n%s\n",
-		q.ID, label, user, q.Name, q.Email, q.Body)
-	if err := s.notifier.SendSystemAlertEmail(s.recipients, subject, body); err != nil {
-		slog.Error("contact inquiry notification failed", "inquiry_id", q.ID, "category", q.Category, "error", err)
+}
+
+// notificationBody は運営向けの本文。利用者の入力は区切りの内側に置き、運営の文と見分けられるようにする。
+func (s *Service) notificationBody(q *models.ContactInquiry, label string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "お問い合わせを受け付けました。\n\n受付番号: %d\n種別: %s\n", q.ID, label)
+	if q.UserID == nil {
+		b.WriteString("利用者: 未ログイン\n")
+	} else {
+		fmt.Fprintf(&b, "利用者: user_id: %d\n返信先と登録メールアドレス: %s\n", *q.UserID, s.emailMatch(*q.UserID, q.Email))
 	}
-	return q, nil
+	if q.Category == models.ContactCategoryDisclosure || q.Category == models.ContactCategoryDeletion {
+		fmt.Fprintf(&b, "【本人確認】%s\n", identityNote)
+	}
+	fmt.Fprintf(&b, "\n--- 本文（利用者の入力・未検証） ---\nお名前: %s\n返信先: %s\n\n%s\n--- 本文ここまで ---\n", q.Name, q.Email, q.Body)
+	return b.String()
+}
+
+func (s *Service) emailMatch(userID uint, email string) string {
+	if s.users == nil {
+		return "照合できず"
+	}
+	u, err := s.users.GetUserByID(userID)
+	if err != nil || u == nil {
+		return "照合できず"
+	}
+	if strings.EqualFold(u.Email, email) {
+		return "一致"
+	}
+	return "不一致"
 }

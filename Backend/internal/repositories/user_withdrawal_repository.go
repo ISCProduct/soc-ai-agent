@@ -294,6 +294,8 @@ func hardDeleteUserData(tx *gorm.DB, userID uint, collectiveAnonymousID string) 
 		&models.TrainingConsentEvent{},
 		// 企業研究AIチャットの1日の質問回数（SOCAIAGENT-724）。users への FK CASCADE でも落ちるが、依存を暗黙にしない。
 		&models.CompanyResearchChatQuota{},
+		// お問い合わせ（SOCAIAGENT-895）。名前・メール・本文を持つ。users への FK CASCADE でも落ちるが、依存を暗黙にしない。
+		&models.ContactInquiry{},
 	}
 	for _, m := range deletes {
 		if err := tx.Where("user_id = ?", userID).Delete(m).Error; err != nil {

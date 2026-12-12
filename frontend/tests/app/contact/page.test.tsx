@@ -3,6 +3,7 @@
  */
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import ContactPageContent from '@/app/contact/page-content'
+import { CONTACT_BFF_400_BODY } from '@/tests/fixtures/contact'
 
 // お問い合わせフォーム（SOCAIAGENT-895）。プライバシーポリシー第7項が案内する窓口。
 jest.mock('next/navigation', () => ({
@@ -77,16 +78,39 @@ describe('お問い合わせフォーム', () => {
     expect(screen.getByRole('button', { name: '送信する' })).toBeEnabled()
   })
 
-  it('サーバーの入力エラー（400）は理由を出す', async () => {
+  it('サーバーの入力エラー（400）は、BFF が返す本文から理由だけを出す（生の JSON を出さない）', async () => {
     ;(global.fetch as jest.Mock).mockResolvedValue({
       ok: false,
       status: 400,
-      json: async () => ({ error: '処理に失敗しました。', status: 400, detail: 'メールアドレスの形式が正しくありません' }),
+      // Backend の実際の 400 を /api/contact（BFF）に通した出力（tests/api/contact-route.test.ts で確認）
+      json: async () => CONTACT_BFF_400_BODY,
     })
     render(<ContactPageContent />)
     fillForm()
     fireEvent.click(screen.getByRole('button', { name: '送信する' }))
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('メールアドレスの形式が正しくありません')
+    expect(await screen.findByRole('alert')).toHaveTextContent(/^メールアドレスの形式が正しくありません$/)
+  })
+
+  it('文字数は絵文字も1文字として数える（Backend のコードポイント数と揃える）', () => {
+    render(<ContactPageContent />)
+    fireEvent.change(screen.getByLabelText(/お名前/), { target: { value: '😀'.repeat(100) } })
+    fireEvent.change(screen.getByLabelText(/お問い合わせ内容/), { target: { value: '😀😀' } })
+
+    expect(screen.getByText('2 / 5000文字')).toBeInTheDocument()
+    // 100文字ちょうどの名前は通す（UTF-16 では 200 になる）
+    fireEvent.click(screen.getByRole('button', { name: '送信する' }))
+    expect(screen.queryByText('お名前は100文字以内で入力してください')).not.toBeInTheDocument()
+    // 入力欄の maxLength（UTF-16 で数える）で途中を切らない
+    expect(screen.getByLabelText(/お名前/)).not.toHaveAttribute('maxlength')
+  })
+
+  it('絵文字で上限を超えたら案内を出して送らない', () => {
+    render(<ContactPageContent />)
+    fireEvent.change(screen.getByLabelText(/お名前/), { target: { value: '😀'.repeat(101) } })
+    fireEvent.click(screen.getByRole('button', { name: '送信する' }))
+
+    expect(screen.getByText('お名前は100文字以内で入力してください')).toBeInTheDocument()
+    expect(global.fetch).not.toHaveBeenCalled()
   })
 })

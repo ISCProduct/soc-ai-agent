@@ -18,6 +18,10 @@ const NAME_MAX = 100
 const BODY_MAX = 5000
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
+// 文字数はコードポイントで数える（Backend の utf8.RuneCountInString と同じ。絵文字も1文字）。
+// string.length（UTF-16）や maxLength 属性だと、絵文字1つを2文字と数えてしまう。
+const charCount = (s: string) => Array.from(s).length
+
 type Form = { category: string; name: string; email: string; body: string }
 type Field = keyof Form
 type FieldErrors = Partial<Record<Field, string>>
@@ -27,13 +31,13 @@ function validate(form: Form): FieldErrors {
   if (!CATEGORIES.some((c) => c.value === form.category)) errors.category = 'お問い合わせの種別を選んでください'
   const name = form.name.trim()
   if (!name) errors.name = 'お名前を入力してください'
-  else if (name.length > NAME_MAX) errors.name = `お名前は${NAME_MAX}文字以内で入力してください`
+  else if (charCount(name) > NAME_MAX) errors.name = `お名前は${NAME_MAX}文字以内で入力してください`
   const email = form.email.trim()
   if (!email) errors.email = '返信先のメールアドレスを入力してください'
   else if (!EMAIL_PATTERN.test(email)) errors.email = 'メールアドレスの形式を確認してください'
   const body = form.body.trim()
   if (!body) errors.body = 'お問い合わせ内容を入力してください'
-  else if (body.length > BODY_MAX) errors.body = `お問い合わせ内容は${BODY_MAX}文字以内で入力してください`
+  else if (charCount(body) > BODY_MAX) errors.body = `お問い合わせ内容は${BODY_MAX}文字以内で入力してください`
   return errors
 }
 
@@ -148,7 +152,6 @@ export default function ContactPageContent() {
                 onChange={update('name')}
                 error={Boolean(fieldErrors.name)}
                 helperText={fieldErrors.name}
-                slotProps={{ htmlInput: { maxLength: NAME_MAX } }}
               />
               <TextField
                 required
@@ -168,8 +171,7 @@ export default function ContactPageContent() {
                 value={form.body}
                 onChange={update('body')}
                 error={Boolean(fieldErrors.body)}
-                helperText={fieldErrors.body ?? `${form.body.length} / ${BODY_MAX}文字`}
-                slotProps={{ htmlInput: { maxLength: BODY_MAX } }}
+                helperText={fieldErrors.body ?? `${charCount(form.body)} / ${BODY_MAX}文字`}
               />
 
               {submitError && (

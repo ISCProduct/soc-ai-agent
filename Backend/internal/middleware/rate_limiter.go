@@ -245,6 +245,10 @@ var CompanyEntryRateLimiter KeyRateLimiter = NewRateLimiter(time.Hour, 5)
 // 送るたびに運営へメールが飛ぶので、連打で通知を溢れさせないための上限。
 var ContactRateLimiter KeyRateLimiter = NewRateLimiter(time.Hour, envPositiveInt("CONTACT_RATE_LIMIT_PER_IP", 10))
 
+// ContactGlobalRateLimiter はお問い合わせ全体の通知の上限（SOCAIAGENT-895。GuestAIGlobalRateLimiter と同じ形）。
+// IP を変えながら送られても運営への通知が溢れないよう、超えた分は保存だけして通知しない。キーは "global" 固定。
+var ContactGlobalRateLimiter KeyRateLimiter = NewRateLimiter(time.Hour, envPositiveInt("CONTACT_RATE_LIMIT_GLOBAL", 100))
+
 // LoginRateLimit はログインエンドポイントのレート制限ミドルウェア
 func LoginRateLimit(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {

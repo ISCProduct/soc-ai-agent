@@ -65,7 +65,6 @@ func CompanySearchAlertDiscordWebhookURL() string {
 
 // --- 月次上限の強制 ---
 
-// CompanySearchBudgetEnforce は企業検索の月次上限を強制するか(既定 true)。
 // ContactNotifyEmails はお問い合わせを知らせる運営のアドレス（カンマ区切り）。未設定なら空（SOCAIAGENT-895）。
 func ContactNotifyEmails() []string {
 	var out []string
@@ -77,6 +76,7 @@ func ContactNotifyEmails() []string {
 	return out
 }
 
+// CompanySearchBudgetEnforce は企業検索の月次上限を強制するか(既定 true)。
 func CompanySearchBudgetEnforce() bool { return boolEnv("COMPANY_SEARCH_BUDGET_ENFORCE", true) }
 
 // InterviewBudgetEnforce は面接の月次上限を強制するか(既定 false = 監視のみ)。

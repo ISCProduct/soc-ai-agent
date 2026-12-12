@@ -191,7 +191,7 @@ func videoUploadSweeper(repo *repositories.InterviewVideoRepository, s3 *storage
 }
 
 // startMaintenanceJobs は定期実行ジョブを safego 経由で起動する。
-func startMaintenanceJobs(crawlService *company.CrawlService, userDeletionService *auth.UserDeletionService, notificationService *notificationsvc.Service, pendingRegistrationRepo *repositories.PendingRegistrationRepository, refreshTokenRepo *repositories.UserRefreshTokenRepository, companyUserRefreshRepo *repositories.CompanyUserRefreshTokenRepository, scoreValidationService *admin.ScoreValidationService, apiCallLogRepo *repositories.APICallLogRepository, videoRetention *videoretention.Purger, videoUploads *interview.VideoUploadService) {
+func startMaintenanceJobs(crawlService *company.CrawlService, userDeletionService *auth.UserDeletionService, notificationService *notificationsvc.Service, pendingRegistrationRepo *repositories.PendingRegistrationRepository, refreshTokenRepo *repositories.UserRefreshTokenRepository, companyUserRefreshRepo *repositories.CompanyUserRefreshTokenRepository, scoreValidationService *admin.ScoreValidationService, apiCallLogRepo *repositories.APICallLogRepository, contactInquiryRepo *repositories.ContactInquiryRepository, videoRetention *videoretention.Purger, videoUploads *interview.VideoUploadService) {
 	// 以下の定期実行は safego 経由で起動する。素の go だと 1 回の panic で
 	// Backend プロセスが丸ごと落ち、全ユーザーが 502 になる(#1405, #1446)。
 	// Every は各回を個別に recover するので、1 回落ちても次の回は走る。
@@ -277,6 +277,15 @@ func startMaintenanceJobs(crawlService *company.CrawlService, userDeletionServic
 	apiCallLogRetainer := maintenance.NewAPICallLogRetainer(apiCallLogRepo, slog.Default())
 	safego.Every(24*time.Hour, true, func() {
 		apiCallLogRetainer.Run(context.Background(), time.Now().UTC())
+	})
+
+	// 未ログインの問い合わせは作成から90日で消す（SOCAIAGENT-895）。ログイン中の分は退会の物理削除で消える。
+	// ログには件数と失敗だけを出す（名前・メール・本文は出さない）。
+	guestContactPurger := maintenance.NewGuestContactInquiryPurger(maintenance.ExpiredDeleterFunc(func(cutoff time.Time, limit int) (int64, error) {
+		return contactInquiryRepo.DeleteExpired(context.Background(), cutoff, limit)
+	}), slog.Default())
+	safego.Every(24*time.Hour, true, func() {
+		guestContactPurger.Run(time.Now().UTC())
 	})
 
 	// #203 スコアキャリブレーション自動適用（1日1回）。

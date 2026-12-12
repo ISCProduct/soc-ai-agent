@@ -362,6 +362,8 @@ resource "aws_secretsmanager_secret_version" "app_env" {
     gbizinfo_api_key     = var.gbizinfo_api_key
     # 空なら Backend の observability.InitSentry / RAG の sentry_sdk は初期化しない(#1185)
     sentry_dsn = var.sentry_dsn
+    # お問い合わせ（SOCAIAGENT-895）の通知先。デプロイ時の継ぎ足しで稼働中インスタンスの .env にも届く
+    contact_notify_emails = var.contact_notify_emails
 
     # 管理者トークン(X-Admin-Token)のHMAC鍵。CI には渡さない(#1158)。
     admin_secret = var.admin_secret_plain

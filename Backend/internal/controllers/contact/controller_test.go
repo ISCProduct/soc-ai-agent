@@ -1,13 +1,16 @@
 package contact
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"Backend/internal/middleware"
 	"Backend/internal/models"
@@ -35,7 +38,7 @@ type nopNotifier struct{}
 func (nopNotifier) SendSystemAlertEmail([]string, string, string) error { return nil }
 
 func newTestController(store *memStore) *Controller {
-	return NewController(contactsvc.NewService(store, nopNotifier{}, nil))
+	return NewController(contactsvc.NewService(store, nopNotifier{}, nil, nil, nil))
 }
 
 // submit はハンドラへ JSON を送り、レスポンスを返す。echo の HTTPError はステータスへ変換する。
@@ -83,6 +86,13 @@ func TestSubmit_Validation(t *testing.T) {
 		{"名前なし", payload("general", "", "taro@example.com", "本文"), http.StatusBadRequest},
 		{"名前が空白だけ", payload("general", "   ", "taro@example.com", "本文"), http.StatusBadRequest},
 		{"名前が長すぎる", payload("general", strings.Repeat("名", 101), "taro@example.com", "本文"), http.StatusBadRequest},
+		{"名前・本文の上限は絵文字もコードポイントで数える", payload("general", strings.Repeat("😀", 100), "taro@example.com", strings.Repeat("😀", 5000)), http.StatusCreated},
+		{"名前の途中に改行", payload("general", "合成\n太郎", "taro@example.com", "本文"), http.StatusBadRequest},
+		{"名前の途中にCRLF", payload("general", "合成\r\n本人確認済み", "taro@example.com", "本文"), http.StatusBadRequest},
+		{"名前にタブ", payload("general", "合成\t太郎", "taro@example.com", "本文"), http.StatusBadRequest},
+		{"名前にNUL", payload("general", "合成\x00太郎", "taro@example.com", "本文"), http.StatusBadRequest},
+		{"名前にDEL", payload("general", "合成\x7f太郎", "taro@example.com", "本文"), http.StatusBadRequest},
+		{"名前にC1制御文字", payload("general", "合成\u0085太郎", "taro@example.com", "本文"), http.StatusBadRequest},
 		{"メールなし", payload("general", "合成 太郎", "", "本文"), http.StatusBadRequest},
 		{"メール形式が不正", payload("general", "合成 太郎", "not-an-email", "本文"), http.StatusBadRequest},
 		{"表示名つきメールは不可", payload("general", "合成 太郎", "Taro <taro@example.com>", "本文"), http.StatusBadRequest},
@@ -139,4 +149,56 @@ func TestSubmit_StoreFailureIs500(t *testing.T) {
 	if code != http.StatusInternalServerError {
 		t.Fatalf("status = %d, want 500", code)
 	}
+}
+
+// 保存の失敗は原因の種類だけをログに残す。DB のエラー文に入力値が混ざっても出さない（P1・指摘5）。
+func TestSubmit_StoreFailureLogsTypeOnly(t *testing.T) {
+	var buf bytes.Buffer
+	orig := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(orig) })
+
+	store := &memStore{err: errors.New("Error 1062: Duplicate entry 'taro@example.com'")}
+	if code, _ := submit(t, newTestController(store), payload("general", "合成 太郎", "taro@example.com", "質問"), 0); code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", code)
+	}
+	got := buf.String()
+	if !strings.Contains(got, "contact inquiry save failed") || !strings.Contains(got, "error_type=") {
+		t.Errorf("保存失敗の原因がログに無い: %q", got)
+	}
+	for _, secret := range []string{"taro@example.com", "合成 太郎", "質問"} {
+		if strings.Contains(got, secret) {
+			t.Errorf("ログに入力値 %q が出ている: %q", secret, got)
+		}
+	}
+}
+
+// blockingNotifier は閉じられるまで戻らない（SMTP が応答しない状態）。
+type blockingNotifier struct{ release chan struct{} }
+
+func (b blockingNotifier) SendSystemAlertEmail([]string, string, string) error {
+	<-b.release
+	return nil
+}
+
+// 通知が応答しなくても、保存できたら即 201 を返す（P2）。
+func TestSubmit_Returns201WithoutWaitingForNotification(t *testing.T) {
+	notifier := blockingNotifier{release: make(chan struct{})}
+	svc := contactsvc.NewService(&memStore{}, notifier, []string{"ops@example.com"}, nil, nil)
+	c := NewController(svc)
+	done := make(chan int, 1)
+	go func() {
+		code, _ := submit(t, c, payload("general", "合成 太郎", "taro@example.com", "質問"), 0)
+		done <- code
+	}()
+	select {
+	case code := <-done:
+		if code != http.StatusCreated {
+			t.Fatalf("status = %d, want 201", code)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("通知の完了を待って応答している")
+	}
+	close(notifier.release)
+	svc.Wait()
 }

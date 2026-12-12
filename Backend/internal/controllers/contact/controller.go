@@ -2,15 +2,20 @@
 package contact
 
 import (
+	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"net/mail"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"Backend/internal/middleware"
 	"Backend/internal/models"
 	contactsvc "Backend/internal/services/contact"
 
+	"github.com/go-sql-driver/mysql"
 	"github.com/labstack/echo/v4"
 )
 
@@ -58,6 +63,8 @@ func (c *Controller) Submit(ctx echo.Context) error {
 
 	q, err := c.service.Submit(ctx.Request().Context(), in)
 	if err != nil {
+		// DB のエラー文には入力値が混ざりうるので、原因の型とエラー番号だけ残す
+		slog.Error("contact inquiry save failed", errorKind(err)...)
 		return echo.NewHTTPError(http.StatusInternalServerError, "送信に失敗しました。時間をおいて再度お試しください。")
 	}
 	return ctx.JSON(http.StatusCreated, map[string]any{"id": q.ID, "message": "お問い合わせを受け付けました。"})
@@ -70,6 +77,10 @@ func validate(in contactsvc.Input) string {
 	}
 	if in.Name == "" {
 		return "お名前を入力してください"
+	}
+	// 名前は通知の本文に1行で載るので、改行などで運営の文に見せかけさせない
+	if strings.ContainsFunc(in.Name, unicode.IsControl) {
+		return "お名前に改行や制御文字は使えません"
 	}
 	if utf8.RuneCountInString(in.Name) > maxNameRunes {
 		return "お名前は100文字以内で入力してください"
@@ -93,4 +104,18 @@ func validate(in contactsvc.Input) string {
 func isPlainEmail(s string) bool {
 	addr, err := mail.ParseAddress(s)
 	return err == nil && addr.Address == s && strings.Contains(s[strings.LastIndex(s, "@")+1:], ".")
+}
+
+// errorKind はログに出してよい原因の情報（いちばん内側のエラーの型と、MySQL のエラー番号）。
+func errorKind(err error) []any {
+	inner := err
+	for u := errors.Unwrap(inner); u != nil; u = errors.Unwrap(inner) {
+		inner = u
+	}
+	attrs := []any{"error_type", fmt.Sprintf("%T", inner)}
+	var me *mysql.MySQLError
+	if errors.As(err, &me) {
+		attrs = append(attrs, "mysql_code", me.Number)
+	}
+	return attrs
 }
