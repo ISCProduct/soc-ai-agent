@@ -114,9 +114,9 @@ func TestUserDeletionService_EnsureActiveUser(t *testing.T) {
 
 	svc := NewUserDeletionService(repositories.NewUserWithdrawalRepository(db), nil, nil)
 	now := time.Now().UTC()
-	mock.ExpectQuery("SELECT `id`,`withdrawn_at` FROM `users` WHERE `users`.`id` = \\? ORDER BY `users`.`id` LIMIT \\?").
+	mock.ExpectQuery("SELECT `id`,`withdrawn_at`,`user_token_not_before` FROM `users` WHERE `users`.`id` = \\? ORDER BY `users`.`id` LIMIT \\?").
 		WithArgs(uint(3), 1).
-		WillReturnRows(sqlmock.NewRows([]string{"id", "withdrawn_at"}).AddRow(3, now))
+		WillReturnRows(sqlmock.NewRows([]string{"id", "withdrawn_at", "user_token_not_before"}).AddRow(3, now, nil))
 
 	if err := svc.EnsureActiveUser(3); err != ErrAccountWithdrawn {
 		t.Fatalf("expected ErrAccountWithdrawn, got %v", err)
@@ -140,9 +140,9 @@ func TestUserDeletionService_PurgedUserIsTreatedAsWithdrawn(t *testing.T) {
 	}
 	svc := NewUserDeletionService(repositories.NewUserWithdrawalRepository(db), nil, nil)
 
-	mock.ExpectQuery("SELECT `id`,`withdrawn_at` FROM `users` WHERE `users`.`id` = \\? ORDER BY `users`.`id` LIMIT \\?").
+	mock.ExpectQuery("SELECT `id`,`withdrawn_at`,`user_token_not_before` FROM `users` WHERE `users`.`id` = \\? ORDER BY `users`.`id` LIMIT \\?").
 		WithArgs(uint(4), 1).
-		WillReturnRows(sqlmock.NewRows([]string{"id", "withdrawn_at"}))
+		WillReturnRows(sqlmock.NewRows([]string{"id", "withdrawn_at", "user_token_not_before"}))
 
 	withdrawn, err := svc.IsUserWithdrawn(4)
 	if err != nil || !withdrawn {
@@ -163,8 +163,8 @@ func TestUserDeletionService_ActiveUserPasses(t *testing.T) {
 	}
 	svc := NewUserDeletionService(repositories.NewUserWithdrawalRepository(db), nil, nil)
 
-	mock.ExpectQuery("SELECT `id`,`withdrawn_at` FROM `users`").
-		WillReturnRows(sqlmock.NewRows([]string{"id", "withdrawn_at"}).AddRow(5, nil))
+	mock.ExpectQuery("SELECT `id`,`withdrawn_at`,`user_token_not_before` FROM `users`").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "withdrawn_at", "user_token_not_before"}).AddRow(5, nil, nil))
 	if err := svc.EnsureActiveUser(5); err != nil {
 		t.Fatalf("退会していないユーザーは通す: %v", err)
 	}

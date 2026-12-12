@@ -3,6 +3,7 @@ package auth
 import (
 	"Backend/domain/repository"
 	"Backend/internal/logsafe"
+	"Backend/internal/middleware"
 	"Backend/internal/models"
 	"Backend/internal/services/shared"
 	"context"
@@ -89,11 +90,14 @@ var (
 	// ErrAlreadyWithdrawn は repository.ErrAlreadyWithdrawn と同じ値。errors.Is / == どちらでも判定できる。
 	ErrAlreadyWithdrawn = repository.ErrAlreadyWithdrawn
 	ErrAccountWithdrawn = errors.New("account has been withdrawn")
+	// ErrUserJWTRevoked はパスワード再設定などで個別失効された JWT であることを表す。
+	ErrUserJWTRevoked = errors.New("user jwt revoked")
 )
 
 // UserAccessGuard は退会済みユーザーの API 利用を遮断するためのインターフェース。
 type UserAccessGuard interface {
 	EnsureActiveUser(userID uint) error
+	EnsureUserJWTNotRevoked(userID uint, jwtIssuedAt time.Time) error
 }
 
 // DeleteUser は退会処理（論理削除）。S3・関連行は残し、閲覧・ログインを不可にする。
@@ -234,6 +238,24 @@ func (s *UserDeletionService) EnsureActiveUser(userID uint) error {
 	}
 	if withdrawn {
 		return ErrAccountWithdrawn
+	}
+	return nil
+}
+
+// EnsureUserJWTNotRevoked はパスワード再設定後に発行された JWT かを DB の失効境界で検証する。
+func (s *UserDeletionService) EnsureUserJWTNotRevoked(userID uint, jwtIssuedAt time.Time) error {
+	if s.repo == nil {
+		return errors.New("database not configured")
+	}
+	user, found, err := s.repo.FindWithdrawalState(userID)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return ErrAccountWithdrawn
+	}
+	if !middleware.UserJWTNotBeforeOK(jwtIssuedAt, user) {
+		return ErrUserJWTRevoked
 	}
 	return nil
 }

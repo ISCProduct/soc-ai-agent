@@ -300,7 +300,7 @@ variable "discord_allowed_role_id" {
 variable "github_dispatch_token" {
   type        = string
   sensitive   = true
-  description = "Discordの /prod から prod-uptime-scheduler.yml を即時起動するためのGitHubトークン(actions:write)。未設定でも機能は動くが、反映は次の毎時実行まで待つことになる"
+  description = "Discord Lambda 専用。/prod から prod-uptime-scheduler.yml を即時起動する GitHub トークン(actions:write)。staging EC2 には配布しない。未設定でも機能は動くが、反映は次の毎時実行まで待つことになる"
   default     = ""
 }
 

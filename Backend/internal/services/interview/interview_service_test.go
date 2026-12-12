@@ -6,6 +6,7 @@ import (
 	"Backend/internal/services/interview"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -152,6 +153,27 @@ func TestInterviewService_CreateSession(t *testing.T) {
 		assert.NoError(t, err)
 		assert.Equal(t, "male", resp.InterviewerGender)
 	})
+
+	// SOCAIAGENT-840: 利用者がいないことと、利用者の取得の DB 障害を分ける（以前はどちらも "user not found"）
+	t.Run("利用者がいなければ ErrUserNotFound で、面接を作らない", func(t *testing.T) {
+		uRepo.On("GetUserByID", uint(2)).Return((*models.User)(nil), nil).Once()
+
+		resp, err := svc.CreateSession(2, "ja", "male")
+		assert.ErrorIs(t, err, interview.ErrUserNotFound)
+		assert.Nil(t, resp)
+	})
+
+	t.Run("利用者の取得の DB 障害は ErrUserNotFound にせず、元のエラーを包んで返す", func(t *testing.T) {
+		dbErr := errors.New("dial tcp 10.0.0.1:3306: connection refused")
+		uRepo.On("GetUserByID", uint(3)).Return((*models.User)(nil), dbErr).Once()
+
+		resp, err := svc.CreateSession(3, "ja", "male")
+		assert.ErrorIs(t, err, dbErr)
+		assert.NotErrorIs(t, err, interview.ErrUserNotFound)
+		assert.Nil(t, resp)
+	})
+
+	sRepo.AssertNumberOfCalls(t, "Create", 2)
 }
 
 func TestInterviewService_TTSVoiceSelection(t *testing.T) {
