@@ -87,12 +87,15 @@ test.describe('一覧の Loading / Empty', () => {
   test('スケジュール: 読み込み前に「予定なし」を出さない', async ({ page }) => {
     const release = holdThenFulfill(page, '**/api/schedule', [])
     await page.goto('/schedule')
-    await expect(page.getByRole('status', { name: '予定を読み込み中' })).toBeVisible({ timeout: 15000 })
+    const upcoming = page.getByRole('region', { name: '次の予定' })
+    await expect(upcoming.getByRole('status', { name: '予定を読み込み中' })).toBeVisible({ timeout: 15000 })
+    await expect(upcoming.getByText('今後の予定はありません')).toHaveCount(0)
     await expect(page.getByText('この月の予定はまだありません')).toHaveCount(0)
     release()
-    await expect(page.getByText('この月の予定はまだありません')).toBeVisible()
-    // カレンダーの日付のボタン（「2026年11月13日、予定を追加」。#2215）にも当たらないよう、名前は完全一致で探す
-    await expect(page.getByRole('button', { name: '予定を追加', exact: true })).toBeVisible()
+    await expect(upcoming.getByText('今後の予定はありません')).toBeVisible()
+    const monthEvents = page.getByRole('region', { name: /月の予定$/ })
+    await expect(monthEvents.getByText('この月の予定はまだありません')).toBeVisible()
+    await expect(monthEvents.getByRole('button', { name: '予定を追加', exact: true })).toBeVisible()
   })
 
   test('面接履歴: 空ならAI面接を始める導線を出す', async ({ page }) => {
