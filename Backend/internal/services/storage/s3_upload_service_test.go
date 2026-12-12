@@ -124,6 +124,8 @@ func TestPresignDownloadURL(t *testing.T) {
 		{"ASCII のファイル名", "a.webm", `attachment; filename=a.webm`},
 		{"日本語のファイル名は RFC 2231 で符号化", "面接.webm", `attachment; filename*=utf-8''%E9%9D%A2%E6%8E%A5.webm`},
 		{"ファイル名なし", "", "attachment"},
+		// 改行でヘッダーを割ったり、引用符で filename を閉じたりできないよう、どちらも % 符号化される。
+		{"改行と引用符は符号化", "a\"b\r\n.webm", `attachment; filename*=utf-8''a%22b%0D%0A.webm`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

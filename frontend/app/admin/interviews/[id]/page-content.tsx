@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { formatDateTime } from '@/lib/i18n/format'
 import { useParams } from 'next/navigation'
 import {
@@ -23,6 +23,7 @@ import {
 } from '@mui/material'
 import { authService } from '@/lib/auth'
 import { adminFetchJson, toAdminErrorMessage } from '@/lib/admin/fetch'
+import { UserFacingApiError } from '@/lib/user-facing-error'
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader'
 import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContainer'
 
@@ -58,6 +59,8 @@ export default function PageContent() {
   const [playingURL, setPlayingURL] = useState<string | null>(null)
   const [urlLoading, setUrlLoading] = useState<number | null>(null)
   const [urlError, setUrlError] = useState('')
+  // URL 取得の連番。最新以外の応答は捨て、後着で別の生徒の録画に入れ替わらないようにする。
+  const urlRequestSeq = useRef(0)
 
   useEffect(() => {
     const user = authService.getStoredUser()
@@ -89,6 +92,8 @@ export default function PageContent() {
   // 再生も DL も署名付き URL を Backend から都度もらう（S3 の生 URL は非公開で 403 になる）。
   const fetchVideoURL = async (video: InterviewVideo, download: boolean): Promise<string | null> => {
     if (video.status !== 'done') return null
+    const seq = ++urlRequestSeq.current
+    const isLatest = () => seq === urlRequestSeq.current
     setUrlLoading(video.id)
     setUrlError('')
     try {
@@ -97,16 +102,23 @@ export default function PageContent() {
         { headers: authService.getAdminFetchHeaders() },
         download ? 'ダウンロード用URLの取得に失敗しました' : '再生用URLの取得に失敗しました',
       )
+      if (!isLatest()) return null
       if (!data?.url) {
         setUrlError('動画のURLを取得できませんでした。時間をおいて再度お試しください。')
         return null
       }
       return data.url
     } catch (e) {
-      setUrlError(toAdminErrorMessage(e))
+      if (!isLatest()) return null
+      // 503 は共通処理だと「接続できません」になるが、DL の 503 は S3 未設定で待っても直らない。
+      setUrlError(
+        download && e instanceof UserFacingApiError && e.status === 503
+          ? '録画の保存先が設定されていないため、ダウンロードできません'
+          : toAdminErrorMessage(e),
+      )
       return null
     } finally {
-      setUrlLoading(null)
+      if (isLatest()) setUrlLoading(null)
     }
   }
 
@@ -118,8 +130,14 @@ export default function PageContent() {
 
   const handleDownloadVideo = async (video: InterviewVideo) => {
     const url = await fetchVideoURL(video, true)
-    // attachment 付きの署名付き URL なので、画面遷移せずに保存される
-    if (url) window.location.assign(url)
+    if (!url) return
+    // attachment 付きの署名付き URL を一時的な <a download> で開く。画面は遷移せずに保存される。
+    const a = document.createElement('a')
+    a.href = url
+    a.download = video.file_name
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
   }
 
   const formatBytes = (bytes: number) => {
@@ -156,6 +174,7 @@ export default function PageContent() {
               component="video"
               src={playingURL}
               controls
+              onError={() => setUrlError('再生用の URL の有効期限が切れたか、読み込めませんでした。もう一度「再生」を押してください')}
               sx={{ width: '100%', maxHeight: 480, borderRadius: 1, bgcolor: 'black' }}
             />
             <Button
@@ -230,7 +249,7 @@ export default function PageContent() {
                             <Button
                               size="small"
                               variant="contained"
-                              disabled={video.status !== 'done' || urlLoading === video.id}
+                              disabled={video.status !== 'done' || urlLoading !== null}
                               onClick={() => handlePlayVideo(video)}
                             >
                               {urlLoading === video.id ? (
@@ -243,7 +262,7 @@ export default function PageContent() {
                               <Button
                                 size="small"
                                 variant="outlined"
-                                disabled={urlLoading === video.id}
+                                disabled={urlLoading !== null}
                                 onClick={() => handleDownloadVideo(video)}
                               >
                                 DL
