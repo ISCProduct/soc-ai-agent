@@ -12,6 +12,7 @@ import (
 	"Backend/internal/config"
 	"Backend/internal/middleware"
 	"Backend/internal/models"
+	"Backend/internal/services/github"
 
 	"golang.org/x/oauth2"
 )
@@ -213,54 +214,13 @@ func TestHandleGoogleCallback(t *testing.T) {
 			}},
 		},
 		{
-			name:      "メールが一致する既存ユーザーに紐付け、名前は空のときだけ補う",
+			name:      "メールが一致する既存ユーザーには自動紐付けしない",
 			responses: map[string]fakeResponse{fakeTokenURL: okToken, googleUserInfoURL: {200, verified}},
 			repo: &oauthUserRepoStub{byEmail: map[string]*models.User{
 				"new@example.com": {ID: 5, Email: "new@example.com", Name: "", OrganizationID: 7},
 			}},
-			tenant: 7,
-			want: wantLogin{userID: 5, email: "new@example.com", linked: &models.User{
-				ID: 5, OAuthProvider: "google", OAuthID: "g-1", AvatarURL: "https://img/p.png", Name: "新規",
-			}},
-		},
-		{
-			name:      "紐付けでは、既存ユーザーの名前を上書きしない",
-			responses: map[string]fakeResponse{fakeTokenURL: okToken, googleUserInfoURL: {200, verified}},
-			repo: &oauthUserRepoStub{byEmail: map[string]*models.User{
-				"new@example.com": {ID: 5, Email: "new@example.com", Name: "元の名前"},
-			}},
-			want: wantLogin{userID: 5, email: "new@example.com", linked: &models.User{
-				ID: 5, OAuthProvider: "google", OAuthID: "g-1", AvatarURL: "https://img/p.png", Name: "元の名前",
-			}},
-		},
-		{
-			name:      "テナント指定なし（0）なら、別組織の既存ユーザーにも紐付ける",
-			responses: map[string]fakeResponse{fakeTokenURL: okToken, googleUserInfoURL: {200, verified}},
-			repo: &oauthUserRepoStub{byEmail: map[string]*models.User{
-				"new@example.com": {ID: 5, Email: "new@example.com", Name: "元の名前", OrganizationID: 2},
-			}},
-			tenant: 0,
-			want: wantLogin{userID: 5, email: "new@example.com", linked: &models.User{
-				ID: 5, OAuthProvider: "google", OAuthID: "g-1", AvatarURL: "https://img/p.png", Name: "元の名前",
-			}},
-		},
-		{
-			name:      "管理者は別テナントの既存ユーザーでも紐付ける（テナント制約の例外）",
-			responses: map[string]fakeResponse{fakeTokenURL: okToken, googleUserInfoURL: {200, verified}},
-			repo: &oauthUserRepoStub{byEmail: map[string]*models.User{
-				"new@example.com": {ID: 5, Email: "new@example.com", Name: "管理者", OrganizationID: 2, IsAdmin: true},
-			}},
-			tenant: 7,
-			want: wantLogin{userID: 5, email: "new@example.com", wantAdmin: true, linked: &models.User{
-				ID: 5, OAuthProvider: "google", OAuthID: "g-1", AvatarURL: "https://img/p.png", Name: "管理者",
-			}},
-		},
-		{
-			name:      "別テナントの既存ユーザー（非管理者）には紐付けない",
-			responses: map[string]fakeResponse{fakeTokenURL: okToken, googleUserInfoURL: {200, verified}},
-			repo:      &oauthUserRepoStub{byEmail: map[string]*models.User{"new@example.com": {ID: 5, Email: "new@example.com", OrganizationID: 2}}},
-			tenant:    7,
-			wantErr:   "tenant mismatch",
+			tenant:  7,
+			wantErr: ErrOAuthEmailAccountExists.Error(),
 		},
 		{
 			name:      "既存の OAuth ユーザーが別テナント（非管理者）ならログインさせない",
@@ -464,26 +424,13 @@ func TestHandleGitHubCallback(t *testing.T) {
 			}},
 		},
 		{
-			name:      "メールが一致する既存ユーザーに紐付け、名前が空なら name → login の順で補う",
+			name:      "メールが一致する既存ユーザーには自動紐付けしない",
 			responses: map[string]fakeResponse{fakeTokenURL: okToken, githubUserURL: {200, publicEmail}},
 			repo: &oauthUserRepoStub{byEmail: map[string]*models.User{
 				"octo@example.com": {ID: 5, Email: "octo@example.com", Name: "", OrganizationID: 7},
 			}},
-			tenant: 7,
-			want: wantLogin{userID: 5, email: "octo@example.com", linked: &models.User{
-				ID: 5, OAuthProvider: "github", OAuthID: "42", AvatarURL: "https://img/octo.png", Name: "octo",
-			}},
-		},
-		{
-			name:      "管理者は別テナントの既存ユーザーでも紐付ける（テナント制約の例外）",
-			responses: map[string]fakeResponse{fakeTokenURL: okToken, githubUserURL: {200, publicEmail}},
-			repo: &oauthUserRepoStub{byEmail: map[string]*models.User{
-				"octo@example.com": {ID: 5, Email: "octo@example.com", Name: "管理者", OrganizationID: 2, IsAdmin: true},
-			}},
-			tenant: 7,
-			want: wantLogin{userID: 5, email: "octo@example.com", wantAdmin: true, linked: &models.User{
-				ID: 5, OAuthProvider: "github", OAuthID: "42", AvatarURL: "https://img/octo.png", Name: "管理者",
-			}},
+			tenant:  7,
+			wantErr: ErrOAuthEmailAccountExists.Error(),
 		},
 		{
 			name:      "既存の管理者の OAuth ユーザーは別テナントでもログインできる",
@@ -500,11 +447,11 @@ func TestHandleGitHubCallback(t *testing.T) {
 			wantErr:   "tenant mismatch",
 		},
 		{
-			name:      "別テナントの既存ユーザー（非管理者）にはメールで紐付けない",
+			name:      "別テナントの既存ユーザーにもメール一致では自動紐付けしない",
 			responses: map[string]fakeResponse{fakeTokenURL: okToken, githubUserURL: {200, publicEmail}},
 			repo:      &oauthUserRepoStub{byEmail: map[string]*models.User{"octo@example.com": {ID: 5, Email: "octo@example.com", OrganizationID: 2}}},
 			tenant:    7,
-			wantErr:   "tenant mismatch",
+			wantErr:   ErrOAuthEmailAccountExists.Error(),
 		},
 		{
 			name: "確認済みのメールが無ければ拒否する",
@@ -670,6 +617,31 @@ func TestHandleGitHubCallback(t *testing.T) {
 			}
 			checkLogin(t, "github", resp.UserToken, resp.Token, resp.UserID, resp.OAuthProvider, tc.repo, tc.want)
 		})
+	}
+}
+
+// 本番で TOKEN_ENCRYPTION_KEY が無いと GitHub トークンを保存できない。その失敗はログインを成功させず、エラーで返す（SOCAIAGENT-903）。
+func TestHandleGitHubCallback_本番で鍵未設定ならログインを失敗させる(t *testing.T) {
+	t.Setenv("USER_SECRET", userSecret)
+	t.Setenv("ADMIN_SECRET", adminSecret)
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("TOKEN_ENCRYPTION_KEY", "")
+	fake := &fakeProvider{t: t, responses: map[string]fakeResponse{
+		fakeTokenURL:  okToken,
+		githubUserURL: {200, `{"id":42,"login":"octo","name":"Octo","email":"octo@example.com"}`},
+	}}
+	repo := &oauthUserRepoStub{}
+	s := newOAuthTestService(repo)
+	s.githubService = &github.GitHubService{}
+
+	_, err := s.HandleGitHubCallback(fake.ctx(), "code", 0)
+	fake.checkBodies(t)
+	if err == nil || !strings.Contains(err.Error(), "TOKEN_ENCRYPTION_KEY") {
+		t.Fatalf("err = %v, want TOKEN_ENCRYPTION_KEY の設定エラー", err)
+	}
+	// 失敗したら、ユーザー（と組織所属）を作ってはいけない（後から残らないようにする）
+	if len(repo.created) != 0 {
+		t.Fatalf("失敗したのにユーザーを作成した: %+v", repo.created)
 	}
 }
 

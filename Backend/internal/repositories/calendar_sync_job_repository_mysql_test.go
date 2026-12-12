@@ -312,7 +312,7 @@ func newCalendarSyncMySQLTestDB(t *testing.T, dsn string) *gorm.DB {
 			_ = sqlDB.Close()
 		}
 	})
-	up, err := os.ReadFile("../../migrations/20261208100000_create_calendar_sync_jobs.up.sql")
+	up, err := os.ReadFile("../../migrations/20261212100000_create_calendar_sync_jobs.up.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

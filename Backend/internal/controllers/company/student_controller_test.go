@@ -368,3 +368,84 @@ func TestCompanyStudentController_ListTags(t *testing.T) {
 	assert.Equal(t, uint(7), search.lastCompany)
 	assert.Contains(t, rec.Body.String(), "即戦力")
 }
+
+// ── 審査前の企業の学生一覧（仮名表示, SOCAIAGENT-907） ─────────────────
+
+func listForCompany(t *testing.T, ctrl *companycontrollers.CompanyStudentController, companyID uint, verified bool) hrsvc.StudentSearchResult {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/api/company-portal/students", nil)
+	req = withCompanyContext(req, 42, companyID)
+	req = req.WithContext(context.WithValue(req.Context(), middleware.CompanyVerifiedContextKey, verified))
+	rec := httptest.NewRecorder()
+	testsupport.AssertStatus(t, ctrl.List, testsupport.NewCtx(req, rec), http.StatusOK)
+	var got hrsvc.StudentSearchResult
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	return got
+}
+
+func studentRows() []hrsvc.StudentListItem {
+	return []hrsvc.StudentListItem{
+		{StudentSearchRow: repositories.StudentSearchRow{UserID: 11, Name: "山田 太郎", SchoolName: "テスト専門学校", AvatarURL: "https://example.com/a.png", TargetLevel: "IT"}, Tags: []hrsvc.StudentTagView{{ID: 1, TagName: "候補"}}},
+		{StudentSearchRow: repositories.StudentSearchRow{UserID: 12, TargetLevel: "IT"}},
+	}
+}
+
+func TestCompanyStudentController_List_審査前は仮名で個人を特定できる値を返さない(t *testing.T) {
+	ctrl := newCompanyStudentController(&companyStudentSearchStub{result: &hrsvc.StudentSearchResult{Items: studentRows(), Total: 2}}, nil)
+	ctrl.SetPseudonymKey("test-secret")
+
+	got := listForCompany(t, ctrl, 7, false)
+
+	assert.True(t, got.Restricted)
+	require.Len(t, got.Items, 2)
+	for _, it := range got.Items {
+		assert.Zero(t, it.UserID, "学生IDが漏れている")
+		assert.Empty(t, it.Name)
+		assert.Empty(t, it.SchoolName)
+		assert.Empty(t, it.AvatarURL)
+		assert.Empty(t, it.Tags)
+		assert.Regexp(t, `^学生 [A-Z2-7]{5}$`, it.Pseudonym)
+		assert.Equal(t, "IT", it.TargetLevel, "絞らない項目まで消えている")
+	}
+	assert.NotEqual(t, got.Items[0].Pseudonym, got.Items[1].Pseudonym, "別の学生が同じ仮名になっている")
+}
+
+func TestCompanyStudentController_List_仮名は同じ企業で安定し企業ごとに異なる(t *testing.T) {
+	newCtrl := func() *companycontrollers.CompanyStudentController {
+		c := newCompanyStudentController(&companyStudentSearchStub{result: &hrsvc.StudentSearchResult{Items: studentRows()}}, nil)
+		c.SetPseudonymKey("test-secret")
+		return c
+	}
+	first := listForCompany(t, newCtrl(), 7, false)
+	again := listForCompany(t, newCtrl(), 7, false)
+	other := listForCompany(t, newCtrl(), 8, false)
+
+	assert.Equal(t, first.Items[0].Pseudonym, again.Items[0].Pseudonym, "同じ企業・同じ学生で仮名が変わる")
+	assert.NotEqual(t, first.Items[0].Pseudonym, other.Items[0].Pseudonym, "企業をまたいで同じ仮名になり突き合わせられる")
+}
+
+func TestCompanyStudentController_List_審査済みは従来どおり(t *testing.T) {
+	ctrl := newCompanyStudentController(&companyStudentSearchStub{result: &hrsvc.StudentSearchResult{Items: studentRows()}}, nil)
+	ctrl.SetPseudonymKey("test-secret")
+
+	got := listForCompany(t, ctrl, 7, true)
+
+	assert.False(t, got.Restricted)
+	assert.Equal(t, uint(11), got.Items[0].UserID)
+	assert.Equal(t, "山田 太郎", got.Items[0].Name)
+	assert.Empty(t, got.Items[0].Pseudonym)
+	assert.Len(t, got.Items[0].Tags, 1)
+}
+
+func TestCompanyStudentController_List_審査状態が不明なら絞る(t *testing.T) {
+	ctrl := newCompanyStudentController(&companyStudentSearchStub{result: &hrsvc.StudentSearchResult{Items: studentRows()}}, nil)
+	req := withCompanyContext(httptest.NewRequest(http.MethodGet, "/api/company-portal/students", nil), 42, 7)
+	rec := httptest.NewRecorder()
+	testsupport.AssertStatus(t, ctrl.List, testsupport.NewCtx(req, rec), http.StatusOK)
+
+	var got hrsvc.StudentSearchResult
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	assert.True(t, got.Restricted, "審査状態が載っていないのに絞っていない")
+	assert.Zero(t, got.Items[0].UserID)
+	assert.Empty(t, got.Items[0].Pseudonym, "鍵が無いのに仮名を作っている")
+}
