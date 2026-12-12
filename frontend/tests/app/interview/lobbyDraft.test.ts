@@ -67,4 +67,18 @@ describe('lobbyDraft', () => {
     expect(pos.category).toBe('general')
     expect(POSITIONS.some((p) => p.id === pos.id)).toBe(true)
   })
+
+  // SOCAIAGENT-853: リロードしても、選んだ段階と企業の募集職種を戻す
+  it('段階と企業の募集職種を復元する。不明な段階は指定なし', () => {
+    const draft = parseInterviewLobbyDraft(JSON.stringify({
+      company: { id: 3, name: 'A社' }, positionId: 'job-11', positionCategory: 'general',
+      positionTitle: '組込みエンジニア', stage: 'final',
+    }))
+    expect(draft?.stage).toBe('final')
+    const pos = resolvePositionFromDraft(draft!.positionId, draft!.positionCategory, draft!.positionTitle)
+    expect(pos).toEqual(expect.objectContaining({ id: 'job-11', title: '組込みエンジニア' }))
+
+    const bad = parseInterviewLobbyDraft(JSON.stringify({ company: { id: 3, name: 'A社' }, stage: 'third' }))
+    expect(bad?.stage).toBe('')
+  })
 })

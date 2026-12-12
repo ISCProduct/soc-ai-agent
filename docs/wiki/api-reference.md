@@ -223,7 +223,7 @@ OAuth コールバックはトークンを URL に載せず、`/auth/callback?co
 | POST | `/api/interviews` | セッション作成 |
 | GET | `/api/interviews?page=&limit=` | セッション一覧 |
 | POST | `/api/interviews/{id}/start` | 開始（チャットスコアをAIプロンプトに注入） |
-| POST | `/api/interviews/{id}/turn` | 1ターン実行（音声→テキスト→AI→音声） |
+| POST | `/api/interviews/{id}/turn` | 1ターン実行（音声→テキスト→AI→音声）。`/start-turn` とともに任意の `stage`（`first` / `second` / `final`）で面接の段階を指定でき、質問の重点をその段階に合わせる。不明な値・未指定は従来どおり（SOCAIAGENT-853） |
 | POST | `/api/interviews/{id}/finish` | 終了・レポート生成キュー |
 | POST | `/api/interviews/{id}/utterances` | 学生の発話保存（保存するのは `role=user` のみ。`role=ai` は保存せず 204）。面接官の発話は `/start-turn`・`/turn` の中でサーバーが保存する（#1969）。`client_utterance_id` を付けると再送が冪等になる（#1476） |
 | GET | `/api/interviews/{id}/report` | レポート取得 |

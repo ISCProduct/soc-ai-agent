@@ -25,6 +25,8 @@ import {
 } from './lobbyDraft'
 import { useInterviewMedia } from './hooks/useInterviewMedia'
 import { useInterviewSession } from './hooks/useInterviewSession'
+import { useCompanyStageContext } from './hooks/useCompanyStageContext'
+import type { InterviewStage } from './interviewStage'
 
 /** three.js 依存の SessionScreen は選択/ロビーでは不要のため遅延ロード */
 const SessionScreen = dynamic(() => import('./components/SessionScreen'), {
@@ -41,6 +43,8 @@ function InterviewContent() {
   const [status, setStatus] = useState<InterviewStatus>('selection')
   const [interviewCompany, setInterviewCompany] = useState<InterviewCompany | null>(null)
   const [selectedPosition, setSelectedPosition] = useState<Position>(POSITIONS[0])
+  // 面接の段階（SOCAIAGENT-853）。'' は指定なし（従来どおりの質問）
+  const [interviewStage, setInterviewStage] = useState<InterviewStage | ''>('')
 
   // Selection screen state
   const [allCompanies, setAllCompanies] = useState<InterviewCompany[]>([])
@@ -62,11 +66,13 @@ function InterviewContent() {
   const [hintsRefreshKey, setHintsRefreshKey] = useState(0)
 
   const media = useInterviewMedia({ loading, status })
+  const companyStage = useCompanyStageContext(interviewCompany?.id ?? 0, interviewCompany?.name ?? '')
   const session = useInterviewSession({
     user,
     interviewCompany,
     companyQuestionHints: companyHints?.top_questions ?? [],
     selectedPosition,
+    interviewStage,
     media,
     status,
     setStatus,
@@ -109,6 +115,20 @@ function InterviewContent() {
     }
   }, [loading, searchParams])
 
+  // 予定に次の面接があれば、その段階を初めから選んでおく（SOCAIAGENT-853）。
+  // 選択画面のときだけ。下書きから復元したロビーの段階は上書きしない。学生はあとから変えられる
+  useEffect(() => {
+    if (status !== 'selection') return
+    setInterviewStage(companyStage.scheduledStage)
+    // status は依存に入れない（ロビーから戻ったときに、学生が選び直した段階を戻さないため）
+  }, [companyStage.scheduledStage])
+
+  // 企業を切り替えたら、前の企業の募集職種を選んだままにしない
+  useEffect(() => {
+    if (status !== 'selection') return
+    setSelectedPosition((prev) => (prev.id.startsWith('job-') ? POSITIONS[0] : prev))
+  }, [interviewCompany?.id])
+
   // リロード時: sessionStorage の下書きからロビー（企業・職種）を復元する
   useEffect(() => {
     if (loading) return
@@ -116,8 +136,9 @@ function InterviewContent() {
     const draft = loadInterviewLobbyDraft()
     if (!draft) return
     setInterviewCompany(draft.company)
-    setSelectedPosition(resolvePositionFromDraft(draft.positionId, draft.positionCategory))
+    setSelectedPosition(resolvePositionFromDraft(draft.positionId, draft.positionCategory, draft.positionTitle))
     setPositionCategory(draft.positionCategory)
+    setInterviewStage(draft.stage ?? '')
     setStatus('lobby')
   }, [loading, searchParams])
 
@@ -129,8 +150,10 @@ function InterviewContent() {
       company: interviewCompany,
       positionId: selectedPosition.id,
       positionCategory,
+      positionTitle: selectedPosition.title,
+      stage: interviewStage,
     })
-  }, [status, interviewCompany, selectedPosition.id, positionCategory])
+  }, [status, interviewCompany, selectedPosition.id, selectedPosition.title, positionCategory, interviewStage])
 
   // 面接完了後は下書きを破棄（次回は選択画面から）
   useEffect(() => {
@@ -354,12 +377,17 @@ function InterviewContent() {
         hintsError={hintsError}
         onRetryHints={retryHints}
         questionDurationSeconds={questionDurationSeconds}
+        companyPositions={companyStage.positions}
+        interviewStage={interviewStage}
+        setInterviewStage={setInterviewStage}
         onStartInterview={() => {
           if (interviewCompany?.name) {
             saveInterviewLobbyDraft({
               company: interviewCompany,
               positionId: selectedPosition.id,
               positionCategory,
+              positionTitle: selectedPosition.title,
+              stage: interviewStage,
             })
           }
           setStatus('lobby')

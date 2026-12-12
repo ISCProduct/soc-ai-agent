@@ -1652,7 +1652,7 @@ paths:
     post:
       tags: [interviews]
       summary: 1ターンを開始する
-      description: "発話数・StartedAt からの経過時間・（フラグ有効時）予算の上限に達すると、AI を呼ばずに固定の締め文と limit_reached=true（limit_reason: utterances / duration / budget）を返す。クライアントは /finish で面接を終える。"
+      description: "発話数・StartedAt からの経過時間・（フラグ有効時）予算の上限に達すると、AI を呼ばずに固定の締め文と limit_reached=true（limit_reason: utterances / duration / budget）を返す。クライアントは /finish で面接を終える。任意の stage（first / second / final）で面接の段階を指定すると、質問の重点をその段階に合わせる。不明な値・未指定は指定なしとして従来どおりの質問になる（SOCAIAGENT-853）。"
       security: [{ userToken: [] }]
       parameters: [{ in: path, name: id, required: true, schema: { type: integer } }]
       responses:
@@ -1664,7 +1664,7 @@ paths:
     post:
       tags: [interviews]
       summary: 1ターンの応答を処理する
-      description: "発話数・StartedAt からの経過時間・（フラグ有効時）予算の上限に達すると、AI を呼ばずに固定の締め文と limit_reached=true（limit_reason: utterances / duration / budget）を返す。クライアントは /finish で面接を終える。"
+      description: "発話数・StartedAt からの経過時間・（フラグ有効時）予算の上限に達すると、AI を呼ばずに固定の締め文と limit_reached=true（limit_reason: utterances / duration / budget）を返す。クライアントは /finish で面接を終える。任意の stage（first / second / final）で面接の段階を指定すると、質問の重点をその段階に合わせる。不明な値・未指定は指定なしとして従来どおりの質問になる（SOCAIAGENT-853）。"
       security: [{ userToken: [] }]
       parameters: [{ in: path, name: id, required: true, schema: { type: integer } }]
       responses:
