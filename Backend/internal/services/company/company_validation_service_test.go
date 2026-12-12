@@ -5,6 +5,7 @@ import (
 	"Backend/internal/models"
 	"Backend/internal/openai"
 	"Backend/internal/services/shared"
+	"Backend/internal/usagectx"
 	"context"
 	"errors"
 	"net/http"
@@ -304,6 +305,40 @@ func TestCompanyValidationService_LogsDBNameSearchFailure(t *testing.T) {
 				if strings.Contains(line, "db name search failed") && strings.Contains(line, secret) {
 					t.Fatalf("入力の企業名をログに出している: %q", line)
 				}
+			}
+		})
+	}
+}
+
+// SOCAIAGENT-894: 実在確認の Web 検索は、AI 費用の記録で feature=company_search になる。
+// 呼び出し元が付けた機能名は保つ。本番と同じ openai.Client の記録（OnUsage）を通して確かめる
+func TestCompanyValidationService_WebSearchRecordsCompanySearchFeature(t *testing.T) {
+	const body = `{"output_text":"{\"exists\":true,\"canonical_name\":\"架空電機\",\"evidence_urls\":[\"https://example.com\"],\"confidence\":\"high\",\"description\":\"電機\"}","usage":{"input_tokens":10,"output_tokens":5}}`
+	cases := []struct {
+		name string
+		ctx  context.Context
+		want string
+	}{
+		{name: "機能名が無ければ company_search", ctx: context.Background(), want: usagectx.FeatureCompanySearch},
+		{name: "呼び出し元の機能名は保つ", ctx: usagectx.WithFeature(context.Background(), usagectx.FeatureResumeReview), want: usagectx.FeatureResumeReview},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte(body))
+			}))
+			t.Cleanup(srv.Close)
+
+			client := openai.NewWithBaseURL(srv.URL, "gpt-4o-mini")
+			var features []string
+			client.OnUsage = func(u openai.Usage) { features = append(features, u.Feature) }
+			svc := NewCompanyValidationService(&fakeCompanyLookup{exact: map[string]*models.Company{}}, client)
+
+			if _, err := svc.Validate(tc.ctx, "架空電機"); err != nil {
+				t.Fatal(err)
+			}
+			if len(features) != 1 || features[0] != tc.want {
+				t.Fatalf("記録された機能名 = %v, want [%s]", features, tc.want)
 			}
 		})
 	}

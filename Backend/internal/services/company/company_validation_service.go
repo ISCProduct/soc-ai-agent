@@ -296,7 +296,8 @@ func (s *CompanyValidationService) validateWithWebSearch(ctx context.Context, qu
 
 exists=false の場合は canonical_name を空文字、evidence_urls を空配列にしてください。`, shared.InlinePromptName(query))
 
-		text, err := s.openaiClient.WebSearchJSON(ctx, prompt, companyValidationMaxTok)
+		// 実在確認の Web 検索も企業検索の原価として company_search で記録する。呼び出し元の機能名は保つ（SOCAIAGENT-894）
+		text, err := s.openaiClient.WebSearchJSON(usagectx.WithDefaultFeature(ctx, usagectx.FeatureCompanySearch), prompt, companyValidationMaxTok)
 		if err != nil {
 			log.Printf("[CompanyValidation] web search failed query=%q err=%s", query, truncateRunes(err.Error(), 300))
 			return nil, err
