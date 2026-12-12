@@ -401,6 +401,8 @@ func (s *CompanyCorrelationMapService) CompareBusiness(focusID, selectedID uint)
 	if correlationExcluded(&focus, marketByID[focusID]) || correlationExcluded(&selected, marketByID[selectedID]) {
 		return nil, fmt.Errorf("company not found: %w", repository.ErrNotFound)
 	}
+	// 除外判定（従業員数を見る）の後で、法人番号が未解決の企業の説明を外す（SOCAIAGENT-827）
+	focus, selected = models.PublicView(focus), models.PublicView(selected)
 	fs, fsrc, fKnown := DeriveShortBusiness(focus.MainBusiness, focus.Description)
 	ss, ssrc, sKnown := DeriveShortBusiness(selected.MainBusiness, selected.Description)
 	return map[string]any{
@@ -429,6 +431,7 @@ func (s *CompanyCorrelationMapService) CompareBusiness(focusID, selectedID uint)
 }
 
 func buildCorrelationNode(c models.Company, market *models.CompanyMarketInfo, tags []string, isFocus bool) CorrelationMapNode {
+	c = models.PublicView(c) // 法人番号が未解決の企業は説明を出さない（SOCAIAGENT-827）
 	reading := strings.TrimSpace(c.NameReading)
 	short, src, known := DeriveShortBusiness(c.MainBusiness, c.Description)
 	n := CorrelationMapNode{

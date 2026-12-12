@@ -1,6 +1,7 @@
 package repositories
 
 import (
+	domainrepo "Backend/domain/repository"
 	"Backend/internal/companyfetch"
 	"Backend/internal/companyfields"
 	"Backend/internal/models"
@@ -54,12 +55,12 @@ func (r *CompanyRepository) FindAllActive(limit, offset int) ([]models.Company, 
 // description / tech_stack は不足判定に必要なため残す。
 const companyListSelectColumns = "id, name, industry, location, source_type, is_provisional, data_status, " +
 	"info_fetched_at, jobs_fetched_at, tech_fetched_at, relations_fetched_at, " +
-	"website_url, description, tech_stack, created_at, updated_at"
+	"website_url, description, tech_stack, corporate_number, created_at, updated_at"
 
 // ListActiveFiltered は名前・公開ステータス・業界・情報充足で絞り込んだアクティブ企業を返す。
 // status は "draft" / "published" / ""（指定なし=すべて）。
 // industry が "__unset__" のときは業界未設定のみ。
-// readiness は "ready"（主3種そろい）/ "missing"（主3種不足）/ ""。
+// readiness は "ready"（主3種そろい）/ "missing"（主3種不足）/ "no_corporate_number"（法人番号未解決）/ ""。
 // orderBy が "industry" のときは業界順、それ以外は id desc。
 func (r *CompanyRepository) ListActiveFiltered(limit, offset int, name, status, industry, readiness, orderBy string, schoolID *uint) ([]models.Company, int64, error) {
 	q := r.db.Model(&models.Company{}).Where("is_active = ?", true).Session(&gorm.Session{})
@@ -94,6 +95,9 @@ func (r *CompanyRepository) ListActiveFiltered(limit, offset int, name, status, 
 		q = q.Where(primaryReady, techRequiredArgs...)
 	case "missing":
 		q = q.Where("NOT "+primaryReady, techRequiredArgs...)
+	case "no_corporate_number":
+		// 法人番号が未解決（公開APIでは基本情報のみになる）企業。運営が番号を設定するための絞り込み（SOCAIAGENT-827）
+		q = q.Where("(corporate_number IS NULL OR corporate_number = '' OR CHAR_LENGTH(corporate_number) <> 13 OR corporate_number NOT REGEXP '^[0-9]{13}$')")
 	}
 
 	var total int64
@@ -165,6 +169,9 @@ func (r *CompanyRepository) FindByID(id uint) (*models.Company, error) {
 	var company models.Company
 	err := r.db.First(&company, id).Error
 	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, domainrepo.ErrNotFound
+		}
 		return nil, err
 	}
 	return &company, nil
@@ -338,14 +345,21 @@ func (r *CompanyRepository) FindJobPositionsByCompany(companyID uint) ([]models.
 	return positions, err
 }
 
-// ListJobPositions 募集職種を一覧取得
 // ListJobPositions は求人一覧を返す。schoolID が非nilの場合は学校ごとの掲載承認リストで絞り込む。
 func (r *CompanyRepository) ListJobPositions(companyID, schoolID *uint, limit int) ([]models.CompanyJobPosition, error) {
+	return r.ListJobPositionsPage(context.Background(), companyID, schoolID, limit, 0)
+}
+
+// ListJobPositionsPage は offset 件目から limit 件を新しい順に返す。
+func (r *CompanyRepository) ListJobPositionsPage(ctx context.Context, companyID, schoolID *uint, limit, offset int) ([]models.CompanyJobPosition, error) {
 	if limit <= 0 {
 		limit = 50
 	}
+	if offset < 0 {
+		offset = 0
+	}
 	var positions []models.CompanyJobPosition
-	query := r.db.Preload("JobCategory").Preload("Company")
+	query := r.db.WithContext(ctx).Preload("JobCategory").Preload("Company")
 	if companyID != nil {
 		query = query.Where("company_id = ?", *companyID)
 	}
@@ -356,7 +370,8 @@ func (r *CompanyRepository) ListJobPositions(companyID, schoolID *uint, limit in
 			Joins("LEFT JOIN school_job_suppressions ON school_job_suppressions.job_position_id = company_job_positions.id AND school_job_suppressions.school_id = ?", *schoolID).
 			Where("school_job_suppressions.id IS NULL")
 	}
-	err := query.Order("created_at desc").Limit(limit).Find(&positions).Error
+	// 作成日時が同じ行が offset をまたぐと、id が無い並びでは重複や取りこぼしが起きる。
+	err := query.Order("company_job_positions.created_at DESC, company_job_positions.id DESC").Offset(offset).Limit(limit).Find(&positions).Error
 	return positions, err
 }
 
