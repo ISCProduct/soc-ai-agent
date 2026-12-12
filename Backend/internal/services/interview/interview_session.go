@@ -20,6 +20,10 @@ import (
 // 既定では上限に達しても止めない（監視のみ）。costs.InterviewBudgetService を参照。
 var ErrInterviewBudgetExceeded = errors.New("interview monthly budget exceeded")
 
+// ErrUserNotFound は面接を作る利用者が見つからないことを表す（SOCAIAGENT-840）。
+// 以前は利用者の取得の DB 障害も同じ "user not found" にしていたので、障害が 400 になっていた。
+var ErrUserNotFound = errors.New("user not found")
+
 // maxClientUtteranceIDLen は client_utterance_id の上限。DBの VARCHAR(64) と揃える。
 const maxClientUtteranceIDLen = 64
 
@@ -58,8 +62,11 @@ func (s *InterviewService) CreateSession(userID uint, language string, interview
 		}
 	}
 	user, err := s.userRepo.GetUserByID(userID)
-	if err != nil || user == nil {
-		return nil, errors.New("user not found")
+	if err != nil {
+		return nil, fmt.Errorf("get user %d: %w", userID, err)
+	}
+	if user == nil {
+		return nil, ErrUserNotFound
 	}
 	// 対応言語のホワイトリスト。以前は空文字しか弾いておらず、未知の値が
 	// 採点プロンプトへ生で入った（normalizeLanguage のコメント参照、#1600）。

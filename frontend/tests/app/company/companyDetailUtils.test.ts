@@ -55,7 +55,7 @@ describe('mapCompanyApiToViewModel', () => {
       employees: '100名',
       size: '100名規模',
       founded: '2000年',
-      website: 'https://example.com',
+      website: 'https://example.com/',
       techStack: ['Go'],
       culture: ['風通しが良い'],
     })
@@ -69,6 +69,14 @@ describe('mapCompanyApiToViewModel', () => {
       employee_count_basis: 'consolidated',
     })
     expect(vm?.employees).toBe('101,800名（連結）')
+  })
+
+  it('matchScore が数値のときだけ残し、無い・不正な値は null', () => {
+    expect(mapCompanyApiToViewModel({ id: 1, name: 'A', matchScore: 87 })?.matchScore).toBe(87)
+    expect(mapCompanyApiToViewModel({ id: 1, name: 'A' })?.matchScore).toBeNull()
+    expect(mapCompanyApiToViewModel({ id: 1, name: 'A', matchScore: '87' })?.matchScore).toBeNull()
+    expect(mapCompanyApiToViewModel({ id: 1, name: 'A', matchScore: null })?.matchScore).toBeNull()
+    expect(mapCompanyApiToViewModel({ id: 1, name: 'A', matchScore: Number.NaN })?.matchScore).toBeNull()
   })
 
   it('AI取得の従業員数には連結/単体を付けない（過去の決め打ち対策）', () => {
@@ -91,6 +99,13 @@ describe('mapCompanyApiToViewModel', () => {
       source_type: 'gbizinfo',
     })
     expect(vm?.employees).toBe('101,800名（連結）')
+  })
+
+  it('公式サイト URL は http/https のみ残す', () => {
+    expect(mapCompanyApiToViewModel({ id: 1, name: 'A', website_url: 'javascript:alert(1)' })?.website).toBe('')
+    expect(mapCompanyApiToViewModel({ id: 1, name: 'A', website_url: 'https://example.com' })?.website).toBe(
+      'https://example.com/',
+    )
   })
 
   it('ラップされたレスポンスも扱える', () => {

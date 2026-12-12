@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 	"time"
 
@@ -14,17 +13,24 @@ import (
 	"Backend/internal/services/shared"
 )
 
-// CalendarSyncer は予定の作成・更新・削除を Google カレンダーへ伝える。
-// 失敗は error で返す。呼び出し側がログと再試行を持つ。
+// CalendarSyncer は予定の変更を Google カレンダーへ伝える（*CalendarSyncService が満たす）。
+// 送信待ちは予定の保存と同じトランザクションで DB に残るので、SyncNow が失敗しても定期処理が拾い直す。
 type CalendarSyncer interface {
-	CreateEvent(ctx context.Context, userID uint, ev *models.ScheduleEvent) error
-	UpdateEvent(ctx context.Context, userID uint, ev *models.ScheduleEvent) error
-	DeleteEvent(ctx context.Context, userID uint, googleEventID string) error
+	ShouldSync(userID uint) bool
+	SyncNow(scheduleID uint)
+}
+
+// calendarSyncStore は予定の保存と同期の送信待ちを同じトランザクションで書く（*repositories.ScheduleRepository が満たす）。
+type calendarSyncStore interface {
+	CreateWithCalendarSync(ctx context.Context, event *models.ScheduleEvent, eventID string) error
+	UpdateWithCalendarSync(ctx context.Context, event *models.ScheduleEvent, eventID string) error
+	DeleteWithCalendarSync(ctx context.Context, id, userID uint) error
 }
 
 type ScheduleService struct {
 	repo         repository.ScheduleRepository
 	calendarSync CalendarSyncer
+	syncStore    calendarSyncStore
 }
 
 func NewScheduleService(repo repository.ScheduleRepository) *ScheduleService {
@@ -32,16 +38,39 @@ func NewScheduleService(repo repository.ScheduleRepository) *ScheduleService {
 }
 
 // SetCalendarSyncService はGoogleカレンダー同期サービスを注入する（オプション）。
+// repo が送信待ちを書けない（テストの偽物など）ときは同期しない。
 func (s *ScheduleService) SetCalendarSyncService(svc CalendarSyncer) {
+	store, ok := s.repo.(calendarSyncStore)
+	if !ok {
+		return
+	}
 	s.calendarSync = svc
+	s.syncStore = store
 }
+
+// syncing は、この利用者の予定を Google へ同期するか。連携していない利用者には送信待ちを作らない。
+func (s *ScheduleService) syncing(userID uint) bool {
+	return s.calendarSync != nil && s.calendarSync.ShouldSync(userID)
+}
+
+// syncSoon は送信待ちをすぐ処理する。失敗・プロセス停止でも、送信待ちが残るので定期処理が拾い直す。
+func (s *ScheduleService) syncSoon(scheduleID uint) {
+	safego.Go(func() { s.calendarSync.SyncNow(scheduleID) })
+}
+
+// 予定の作成の入力エラー。controller は errors.Is で 400 にし、それ以外（DB 障害など）は 500 にする（SOCAIAGENT-840）。
+// 文言は API の本文にそのまま出るので、以前の errors.New の文言と同じにしている。
+var (
+	ErrCompanyNameRequired = errors.New("company_name is required")
+	ErrScheduledAtRequired = errors.New("scheduled_at is required")
+)
 
 func (s *ScheduleService) Create(userID uint, companyName, stage, title string, scheduledAt time.Time, notes string) (*models.ScheduleEvent, error) {
 	if strings.TrimSpace(companyName) == "" {
-		return nil, errors.New("company_name is required")
+		return nil, ErrCompanyNameRequired
 	}
 	if scheduledAt.IsZero() {
-		return nil, errors.New("scheduled_at is required")
+		return nil, ErrScheduledAtRequired
 	}
 	event := &models.ScheduleEvent{
 		UserID:      userID,
@@ -51,20 +80,16 @@ func (s *ScheduleService) Create(userID uint, companyName, stage, title string, 
 		ScheduledAt: scheduledAt,
 		Notes:       notes,
 	}
-	if err := s.repo.Create(event); err != nil {
+	if !s.syncing(userID) {
+		if err := s.repo.Create(event); err != nil {
+			return nil, err
+		}
+		return event, nil
+	}
+	if err := s.syncStore.CreateWithCalendarSync(context.Background(), event, NewCalendarEventID()); err != nil {
 		return nil, err
 	}
-	// Googleカレンダーへの同期は非同期で実行（スケジュール登録の成否には影響しない）
-	if s.calendarSync != nil {
-		// カレンダー同期は投げっぱなし。panic でプロセスを落とさない(#1446)。
-		// 一時的な失敗は数回やり直す。黙って捨てると DB とカレンダーがずれたままになる。
-		ev := event
-		safego.Go(func() {
-			syncCalendar("CreateEvent", userID, func() error {
-				return s.calendarSync.CreateEvent(context.Background(), userID, ev)
-			})
-		})
-	}
+	s.syncSoon(event.ID)
 	return event, nil
 }
 
@@ -103,17 +128,16 @@ func (s *ScheduleService) Update(userID, eventID uint, companyName, stage string
 	if notes != nil {
 		event.Notes = *notes
 	}
-	if err := s.repo.Update(event); err != nil {
+	if !s.syncing(userID) {
+		if err := s.repo.Update(event); err != nil {
+			return nil, err
+		}
+		return event, nil
+	}
+	if err := s.syncStore.UpdateWithCalendarSync(context.Background(), event, NewCalendarEventID()); err != nil {
 		return nil, err
 	}
-	if s.calendarSync != nil {
-		ev := event
-		safego.Go(func() {
-			syncCalendar("UpdateEvent", userID, func() error {
-				return s.calendarSync.UpdateEvent(context.Background(), userID, ev)
-			})
-		})
-	}
+	s.syncSoon(event.ID)
 	return event, nil
 }
 
@@ -125,17 +149,13 @@ func (s *ScheduleService) Delete(userID, eventID uint) error {
 	if event.UserID != userID {
 		return shared.ErrForbidden
 	}
-	googleEventID := event.GoogleCalendarEventID
-	if err := s.repo.Delete(eventID); err != nil {
+	if !s.syncing(userID) {
+		return s.repo.Delete(eventID)
+	}
+	if err := s.syncStore.DeleteWithCalendarSync(context.Background(), eventID, userID); err != nil {
 		return err
 	}
-	if s.calendarSync != nil && googleEventID != "" {
-		safego.Go(func() {
-			syncCalendar("DeleteEvent", userID, func() error {
-				return s.calendarSync.DeleteEvent(context.Background(), userID, googleEventID)
-			})
-		})
-	}
+	s.syncSoon(eventID)
 	return nil
 }
 
@@ -202,30 +222,6 @@ func foldICSLine(line string) string {
 	}
 	b.WriteString("\r\n")
 	return b.String()
-}
-
-const calendarSyncAttempts = 3
-
-// calendarSyncPause は再試行の待ち。テストはここを差し替える。
-var calendarSyncPause = func(attempt int) {
-	time.Sleep(time.Duration(attempt) * 200 * time.Millisecond)
-}
-
-// syncCalendar は一時的な失敗だけやり直す。連携していない等の恒久的な失敗は1回で止める。
-func syncCalendar(op string, userID uint, fn func() error) {
-	var err error
-	for attempt := 1; attempt <= calendarSyncAttempts; attempt++ {
-		err = fn()
-		if err == nil {
-			return
-		}
-		if !isRetryableCalendar(err) || attempt == calendarSyncAttempts {
-			log.Printf("[CalendarSync] %s: user=%d failed (attempt %d/%d): %v", op, userID, attempt, calendarSyncAttempts, err)
-			return
-		}
-		log.Printf("[CalendarSync] %s: user=%d will retry (attempt %d/%d): %v", op, userID, attempt, calendarSyncAttempts, err)
-		calendarSyncPause(attempt)
-	}
 }
 
 func escapeICS(s string) string {

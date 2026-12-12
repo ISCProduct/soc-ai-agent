@@ -214,6 +214,22 @@ describe('プロフィールの画面', () => {
       mockFetch({ status: { status: 200, body: { connected: true } } })
       render(<PageContent />)
       expect(await screen.findByText('Googleカレンダーと連携しました')).toBeInTheDocument()
+      expect(mockReplace).toHaveBeenCalledWith('/profile')
+    })
+
+    it('連携のクエリを消しても、メッセージは残り、入力と取得はやり直さない', async () => {
+      mockSearchParams = new URLSearchParams('calendar_connected=1')
+      const fetchMock = mockFetch({ status: { status: 200, body: { connected: true } } })
+      const { rerender } = render(<PageContent />)
+      expect(await screen.findByText('Googleカレンダーと連携しました')).toBeInTheDocument()
+      const statusCalls = calls(fetchMock, '/api/google-calendar/status').length
+      fireEvent.change(screen.getByLabelText(/名前/), { target: { value: '入力途中' } })
+
+      mockSearchParams = new URLSearchParams()
+      rerender(<PageContent />)
+      expect(screen.getByText('Googleカレンダーと連携しました')).toBeInTheDocument()
+      expect(screen.getByLabelText(/名前/)).toHaveValue('入力途中')
+      expect(calls(fetchMock, '/api/google-calendar/status')).toHaveLength(statusCalls)
     })
 
     it('連携に失敗して戻ってきたとき（calendar_error）は、失敗を知らせる', async () => {
@@ -221,6 +237,7 @@ describe('プロフィールの画面', () => {
       mockFetch()
       render(<PageContent />)
       expect(await screen.findByText('Googleカレンダーの連携に失敗しました')).toBeInTheDocument()
+      expect(mockReplace).toHaveBeenCalledWith('/profile')
     })
 
     it('連携の開始で、Google 以外の URL が返ってきたら移らず、失敗を知らせる', async () => {
@@ -310,6 +327,41 @@ describe('プロフィールの画面', () => {
 
       await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/'))
       expect(mockUpdateProfile).toHaveBeenCalledWith(1, '新入 生', '新卒', '架空の専門学校', '', '')
+    })
+
+    it('全角空白だけの名前は送らない', async () => {
+      mockFetch()
+      render(<PageContent />)
+      fireEvent.change(await screen.findByLabelText(/名前/), { target: { value: '　' } })
+      fireEvent.click(screen.getByRole('button', { name: '保存する' }))
+      expect(await screen.findByText('名前を入力してください')).toBeInTheDocument()
+      expect(mockUpdateProfile).not.toHaveBeenCalled()
+    })
+
+    it('空白だけの名前は送らず、前後の空白は除いて送る', async () => {
+      mockFetch()
+      mockUpdateProfile.mockResolvedValue({ token: 't' })
+      render(<PageContent />)
+      fireEvent.change(await screen.findByLabelText(/名前/), { target: { value: '   ' } })
+      fireEvent.click(screen.getByRole('button', { name: '保存する' }))
+      expect(await screen.findByText('名前を入力してください')).toBeInTheDocument()
+      expect(mockUpdateProfile).not.toHaveBeenCalled()
+
+      fireEvent.change(screen.getByLabelText(/名前/), { target: { value: '  山田 太郎  ' } })
+      fireEvent.click(screen.getByRole('button', { name: '保存する' }))
+      await waitFor(() =>
+        expect(mockUpdateProfile).toHaveBeenCalledWith(1, '山田 太郎', '新卒', '横浜デジタルアーツ専門学校', '基本情報技術者', '応用情報技術者'),
+      )
+    })
+
+    it('その他の学校名が空白だけなら送らない', async () => {
+      mockStoredUser = { ...USER, school_name: '架空の専門学校' }
+      mockFetch()
+      render(<PageContent />)
+      fireEvent.change(await screen.findByLabelText(/学校名（その他）/), { target: { value: '   ' } })
+      fireEvent.click(screen.getByRole('button', { name: '保存する' }))
+      expect(await screen.findByText('学校名を入力してください')).toBeInTheDocument()
+      expect(mockUpdateProfile).not.toHaveBeenCalled()
     })
   })
 })
