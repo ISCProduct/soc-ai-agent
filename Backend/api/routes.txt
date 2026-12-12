@@ -150,6 +150,7 @@ GET /api/admin/users
 DELETE /api/admin/users/:id
 PUT /api/admin/users/:id
 POST /api/admin/users/purge-expired
+POST /api/admin/vector/company-research/reindex
 POST /api/admin/vector/reembed
 GET /api/admin/vector/status
 POST /api/admin/whats-new/ingest
@@ -211,6 +212,7 @@ GET /api/companies/:id/job-positions
 GET /api/companies/:id/market-info
 GET /api/companies/:id/relations
 POST /api/companies/:id/research-chat
+GET /api/companies/:id/similar
 GET /api/companies/brief
 GET /api/companies/correlation-options
 POST /api/companies/interview-hints
