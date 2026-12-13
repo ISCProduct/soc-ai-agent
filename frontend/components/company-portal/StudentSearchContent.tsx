@@ -198,7 +198,8 @@ export function StudentSearchContent() {
   }
 
   const renderStudentCard = (student: StudentListItem, index: number) => {
-    const statusLabel = student.scout_status ? (
+    // 審査前はスカウトを送れないので、状態は出さない（サーバーも scout_status を返さない）
+    const statusLabel = restricted ? null : student.scout_status ? (
       <MarkLabel {...scoutMark(student.scout_status)} />
     ) : (
       <Typography component="span" variant="body2" color="text.secondary">

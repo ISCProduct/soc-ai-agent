@@ -385,7 +385,7 @@ func listForCompany(t *testing.T, ctrl *companycontrollers.CompanyStudentControl
 
 func studentRows() []hrsvc.StudentListItem {
 	return []hrsvc.StudentListItem{
-		{StudentSearchRow: repositories.StudentSearchRow{UserID: 11, Name: "山田 太郎", SchoolName: "テスト専門学校", AvatarURL: "https://example.com/a.png", TargetLevel: "IT"}, Tags: []hrsvc.StudentTagView{{ID: 1, TagName: "候補"}}},
+		{StudentSearchRow: repositories.StudentSearchRow{UserID: 11, Name: "山田 太郎", SchoolName: "テスト専門学校", AvatarURL: "https://example.com/a.png", TargetLevel: "IT"}, Tags: []hrsvc.StudentTagView{{ID: 1, TagName: "候補"}}, ScoutStatus: "accepted"},
 		{StudentSearchRow: repositories.StudentSearchRow{UserID: 12, TargetLevel: "IT"}},
 	}
 }
@@ -404,6 +404,7 @@ func TestCompanyStudentController_List_審査前は仮名で個人を特定で�
 		assert.Empty(t, it.SchoolName)
 		assert.Empty(t, it.AvatarURL)
 		assert.Empty(t, it.Tags)
+		assert.Empty(t, it.ScoutStatus, "審査前に自社スカウトの状態が漏れている（SOCAIAGENT-918）")
 		assert.Regexp(t, `^学生 [A-Z2-7]{5}$`, it.Pseudonym)
 		assert.Equal(t, "IT", it.TargetLevel, "絞らない項目まで消えている")
 	}

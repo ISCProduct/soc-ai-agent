@@ -35,6 +35,8 @@ export function ScoutHistoryContent() {
       if (seq !== loadSeq.current) return
       setItems(res.items)
       setTotal(res.total)
+      // 表示中のページに合わせる。失敗したときは前のページの位置のまま
+      setOffset(nextOffset)
       setError('')
     } catch (e) {
       if (seq !== loadSeq.current) return
@@ -75,22 +77,22 @@ export function ScoutHistoryContent() {
         </Alert>
       )}
 
+      {/* 取得に失敗したときは「送ったことがない」と誤解させない */}
       {items.length === 0 && total === 0 ? (
-        <Paper variant="outlined">
-          <EmptyState
-            title="まだ送信したスカウトはありません"
-            description="学生カードの「スカウトを送る」から送れます。"
-            titleComponent="h2"
-            action={
-              <Button
-                variant="contained"
-                onClick={() => router.replace('/company-portal/students')}
-              >
-                学生を探す
-              </Button>
-            }
-          />
-        </Paper>
+        error ? null : (
+          <Paper variant="outlined">
+            <EmptyState
+              title="まだ送信したスカウトはありません"
+              description="学生カードの「スカウトを送る」から送れます。"
+              titleComponent="h2"
+              action={
+                <Button variant="contained" onClick={() => router.replace('/company-portal/students')}>
+                  学生を探す
+                </Button>
+              }
+            />
+          </Paper>
+        )
       ) : (
         <Stack spacing={1.5}>
           {items.map((s) => (
@@ -125,9 +127,7 @@ export function ScoutHistoryContent() {
             size="small"
             disabled={offset === 0}
             onClick={() => {
-              const next = Math.max(offset - PAGE_SIZE, 0)
-              setOffset(next)
-              void load(next)
+              void load(Math.max(offset - PAGE_SIZE, 0))
             }}
           >
             前へ
@@ -139,9 +139,7 @@ export function ScoutHistoryContent() {
             size="small"
             disabled={offset + PAGE_SIZE >= total}
             onClick={() => {
-              const next = offset + PAGE_SIZE
-              setOffset(next)
-              void load(next)
+              void load(offset + PAGE_SIZE)
             }}
           >
             次へ

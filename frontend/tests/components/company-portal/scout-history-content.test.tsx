@@ -49,4 +49,24 @@ describe('送信履歴タブ', () => {
     expect(await screen.findByText('佐藤さん')).toBeInTheDocument()
     expect(listScouts).toHaveBeenLastCalledWith({ limit: 30, offset: 30 })
   })
+
+  it('初回の取得に失敗したら、空の案内ではなくエラーを出す', async () => {
+    listScouts.mockReset()
+    listScouts.mockRejectedValue(new Error('通信に失敗しました'))
+    render(<ScoutHistoryContent />)
+
+    expect(await screen.findByText('通信に失敗しました')).toBeInTheDocument()
+    expect(screen.queryByText('まだ送信したスカウトはありません')).not.toBeInTheDocument()
+  })
+
+  it('次ページの取得に失敗したら、件数表示は前のページのまま', async () => {
+    render(<ScoutHistoryContent />)
+    expect(await screen.findByText('1–30 / 31件')).toBeInTheDocument()
+
+    listScouts.mockRejectedValueOnce(new Error('通信に失敗しました'))
+    fireEvent.click(screen.getByRole('button', { name: '次へ' }))
+
+    expect(await screen.findByText('通信に失敗しました')).toBeInTheDocument()
+    expect(screen.getByText('1–30 / 31件')).toBeInTheDocument()
+  })
 })

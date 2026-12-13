@@ -83,6 +83,7 @@ func (c *CompanyStudentController) restrictForUnverified(companyID uint, result 
 		item.SchoolName = ""
 		item.AvatarURL = ""
 		item.Tags = []hrsvc.StudentTagView{}
+		item.ScoutStatus = ""
 	}
 }
 

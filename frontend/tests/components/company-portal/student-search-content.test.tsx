@@ -348,4 +348,12 @@ describe('StudentSearchContent', () => {
     fireEvent.click(await screen.findByRole('tab', { name: '送信履歴' }))
     expect(router.replace).toHaveBeenCalledWith('/company-portal/students?tab=history')
   })
+
+  it('審査前（restricted）の一覧ではスカウト状態の表示を出さない', async () => {
+    search.mockResolvedValue({ items: [{ user_id: 0, pseudonym: '学生 ABCDE', tags: [] }], total: 1, restricted: true })
+    render(<StudentSearchContent />)
+
+    expect(await screen.findByText('学生 ABCDE')).toBeInTheDocument()
+    expect(screen.queryByText('未送信')).not.toBeInTheDocument()
+  })
 })
