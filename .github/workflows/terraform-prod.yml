@@ -1,0 +1,243 @@
+# 本番の Terraform を GitHub Actions で plan / apply する(SOCAIAGENT-979)。
+#
+#   PR(同じリポジトリから) : plan → 値を含まない要約を PR にコメント。止める対象の作り直し・削除があれば失敗
+#   main への push          : plan → 要約 → Environment `production` の承認待ち → 同じ変更一覧か照合して apply
+#
+# 公開リポジトリなので plan / apply の出力はログに出さない(要約だけ)。tfvars の値はマスクする。
+# 設定(tfvars と backend.hcl)は Secrets Manager の soc-app/terraform-prod(キー tfvars / backend_hcl)から読む。
+# ロールは infra/terraform/environments/prod/ci_terraform.tf。手順は docs/wiki/terraform-apply-runbook.md。
+name: Terraform (prod)
+
+on:
+  pull_request:
+    paths:
+      - 'infra/terraform/environments/prod/**'
+      - 'infra/terraform/modules/**'
+      - 'infra/scripts/tf-*.sh'
+      - '.github/workflows/terraform-prod.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'infra/terraform/environments/prod/**'
+      - 'infra/terraform/modules/**'
+      - 'infra/scripts/tf-*.sh'
+      - '.github/workflows/terraform-prod.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: terraform-prod-${{ github.event_name == 'pull_request' && github.event.pull_request.number || 'main' }}
+  cancel-in-progress: false
+
+env:
+  TF_DIR: infra/terraform/environments/prod
+  TF_VERSION: 1.15.8
+  AWS_REGION: ap-northeast-1
+  TF_CONFIG_SECRET: soc-app/terraform-prod
+
+jobs:
+  # 初回の準備(ロールの作成と Secrets の登録)が済むまでは何もしない。フォークの PR も secrets が無いのでここで止まる
+  ready:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ok: ${{ steps.check.outputs.ok }}
+    steps:
+      - id: check
+        env:
+          PLAN_ROLE: ${{ secrets.TF_PLAN_ROLE_ARN }}
+        run: |
+          if [ -n "$PLAN_ROLE" ]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::TF_PLAN_ROLE_ARN が未設定のため plan をスキップします（terraform-apply-runbook.md の「初回の準備」）"
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  plan:
+    needs: ready
+    # フォークからの PR には AWS の権限を渡さない
+    if: needs.ready.outputs.ok == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+      actions: read
+    outputs:
+      count: ${{ steps.summary.outputs.count }}
+      digest: ${{ steps.summary.outputs.digest }}
+      danger: ${{ steps.summary.outputs.danger }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: AWS 認証（plan ロール）
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6
+        with:
+          role-to-assume: ${{ secrets.TF_PLAN_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: 設定を読み込む
+        run: .github/scripts/tf-load-config.sh
+
+      # main への push と同時に本番デプロイが走る。デプロイが image を書き換え終えてから比べる
+      - name: Deploy の完了を待つ
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/tf-wait-deploy.sh
+
+      - name: 稼働中の image / desiredCount に合わせる
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # 1回目で tfvars のコピーを稼働中の値へ直し、2回目でそれ以外の NG が無いことを確かめる
+          infra/scripts/tf-preflight.sh prod --tfvars "$TF_DIR/terraform.tfvars" --write >/dev/null || true
+          infra/scripts/tf-preflight.sh prod --tfvars "$TF_DIR/terraform.tfvars"
+
+      - name: plan
+        working-directory: ${{ env.TF_DIR }}
+        run: |
+          set -euo pipefail
+          terraform init -input=false -backend-config=backend.hcl >/dev/null
+          # PR の plan は state をロックしない(読み取りロールで lock ファイルを書けない・apply を塞がない)
+          if ! terraform plan -input=false -lock=false -no-color -out=tf.plan >/dev/null 2>plan.err; then
+            echo "::error::terraform plan に失敗しました（末尾のみ。12桁の数字は伏字）"
+            tail -20 plan.err | sed -E 's/[0-9]{12}/************/g'
+            exit 1
+          fi
+          terraform show -json tf.plan > plan.json
+
+      - name: 要約
+        id: summary
+        run: |
+          set -uo pipefail
+          infra/scripts/tf-plan-summary.sh "$TF_DIR/plan.json" > summary.md; rc=$?
+          [ "$rc" = 0 ] || [ "$rc" = 3 ] || exit "$rc"
+          cat summary.md >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "count=$(infra/scripts/tf-plan-summary.sh --count "$TF_DIR/plan.json")"
+            echo "digest=$(infra/scripts/tf-plan-summary.sh --digest "$TF_DIR/plan.json")"
+            echo "danger=$([ "$rc" = 3 ] && echo true || echo false)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: PR にコメント
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          marker='<!-- terraform-prod-plan -->'
+          { echo "$marker"; cat summary.md; echo; echo "対象コミット: ${{ github.event.pull_request.head.sha }}"; } > body.md
+          id=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" --paginate \
+            --jq ".[] | select(.body | startswith(\"$marker\")) | .id" | tail -1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${id}" -F body=@body.md >/dev/null
+          else
+            gh pr comment "$PR" --body-file body.md >/dev/null
+          fi
+
+      - name: 止める対象があれば失敗にする
+        if: steps.summary.outputs.danger == 'true'
+        run: |
+          echo "::error::RDS・ECS サービス・ALB・CloudFront・シークレット・S3 バケットの作り直し／削除が含まれます。自動の apply はしません"
+          exit 1
+
+  apply:
+    needs: plan
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.plan.outputs.count != '0' && needs.plan.outputs.danger == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # 承認者(required reviewers)の承認後に始まる
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+      actions: read
+    steps:
+      # 承認者が未設定だと承認なしで始まってしまう。その状態では apply しない
+      - name: 承認者が設定されているか確かめる
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          n=$(gh api "repos/${GITHUB_REPOSITORY}/environments/production" \
+            --jq '[.protection_rules[]? | select(.type == "required_reviewers")] | length')
+          if [ "${n:-0}" -lt 1 ]; then
+            echo "::error::Environment production に承認者(required reviewers)が設定されていません。設定するまで apply しません"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: AWS 認証（apply ロール）
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6
+        with:
+          role-to-assume: ${{ secrets.TF_APPLY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: 設定を読み込む
+        run: .github/scripts/tf-load-config.sh
+
+      - name: Deploy の完了を待つ
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/tf-wait-deploy.sh
+
+      - name: 稼働中の image / desiredCount に合わせる
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          infra/scripts/tf-preflight.sh prod --tfvars "$TF_DIR/terraform.tfvars" --write >/dev/null || true
+          infra/scripts/tf-preflight.sh prod --tfvars "$TF_DIR/terraform.tfvars"
+
+      - name: plan（承認した変更一覧と照合）
+        working-directory: ${{ env.TF_DIR }}
+        env:
+          APPROVED_DIGEST: ${{ needs.plan.outputs.digest }}
+        run: |
+          set -euo pipefail
+          terraform init -input=false -backend-config=backend.hcl >/dev/null
+          if ! terraform plan -input=false -lock-timeout=120s -no-color -out=tf.plan >/dev/null 2>plan.err; then
+            echo "::error::terraform plan に失敗しました（末尾のみ。12桁の数字は伏字）"
+            tail -20 plan.err | sed -E 's/[0-9]{12}/************/g'
+            exit 1
+          fi
+          terraform show -json tf.plan > plan.json
+          cd "$GITHUB_WORKSPACE"
+          set +e; infra/scripts/tf-plan-summary.sh "$TF_DIR/plan.json" >> "$GITHUB_STEP_SUMMARY"; rc=$?; set -e
+          [ "$rc" = 0 ] || { echo "::error::止める対象の作り直し・削除が含まれます"; exit 1; }
+          now=$(infra/scripts/tf-plan-summary.sh --digest "$TF_DIR/plan.json")
+          if [ "$now" != "$APPROVED_DIGEST" ]; then
+            echo "::error::承認したときと変更一覧が違います。ワークフローをやり直して、新しい要約で承認してください"
+            exit 1
+          fi
+
+      - name: apply
+        working-directory: ${{ env.TF_DIR }}
+        run: |
+          set -euo pipefail
+          if ! terraform apply -input=false -no-color tf.plan >apply.out 2>apply.err; then
+            echo "::error::terraform apply に失敗しました（末尾のみ。12桁の数字は伏字）"
+            tail -20 apply.err | sed -E 's/[0-9]{12}/************/g'
+            exit 1
+          fi
+          grep -E '^Apply complete!' apply.out | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: apply 後の確認
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: infra/scripts/tf-preflight.sh prod --post
