@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"Backend/internal/jobpref"
 	"Backend/internal/models"
@@ -64,16 +65,17 @@ func TestPreferenceTier_JudgesEachCompany(t *testing.T) {
 	want := map[uint]struct {
 		tier   jobpref.Tier
 		checks string
+		basis  string // 判定に使った職種 ID・業種・都道府県（SOCAIAGENT-977）
 	}{
-		1: {jobpref.TierMet, "job=met,industry=met,location=met"},
-		2: {jobpref.TierUnknown, "job=met,industry=unknown,location=met"},
-		3: {jobpref.TierUnmet, "job=met,industry=met,location=unmet"},
-		4: {jobpref.TierUnknown, "job=unknown,industry=met,location=met"},
+		1: {jobpref.TierMet, "job=met,industry=met,location=met", "job=3,industry=IT・ソフトウェア,location=東京都"},
+		2: {jobpref.TierUnknown, "job=met,industry=unknown,location=met", "job=3,industry=,location=東京都"},
+		3: {jobpref.TierUnmet, "job=met,industry=met,location=unmet", "job=3,industry=IT・ソフトウェア,location=大阪府"},
+		4: {jobpref.TierUnknown, "job=unknown,industry=met,location=met", "job=3,industry=IT・ソフトウェア,location=東京都"},
 	}
 	for id, w := range want {
 		m := got[id]
-		if jobpref.Tier(m.PreferenceTier) != w.tier || m.PreferenceChecks != w.checks {
-			t.Errorf("企業%d: tier=%d checks=%q want %d %q", id, m.PreferenceTier, m.PreferenceChecks, w.tier, w.checks)
+		if jobpref.Tier(m.PreferenceTier) != w.tier || m.PreferenceChecks != w.checks || m.PreferenceBasis != w.basis {
+			t.Errorf("企業%d: tier=%d checks=%q basis=%q want %d %q %q", id, m.PreferenceTier, m.PreferenceChecks, m.PreferenceBasis, w.tier, w.checks, w.basis)
 		}
 	}
 }
@@ -94,7 +96,7 @@ func TestPreferenceTier_AbsorbsJobBonus(t *testing.T) {
 		t.Fatalf("段で並べるときは加点しない: %.1f（加点なし %.1f）", got[1].MatchScore, noBonus[1].MatchScore)
 	}
 	for _, m := range base {
-		if m.PreferenceTier != 0 || m.PreferenceChecks != "" {
+		if m.PreferenceTier != 0 || m.PreferenceChecks != "" || m.PreferenceBasis != "" {
 			t.Fatalf("希望が読めないときは段を付けない: %+v", m)
 		}
 	}
@@ -124,7 +126,7 @@ func TestPreferenceTier_FallsBackToLegacy(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			got := runTiered(t, pref)
 			for id, m := range got {
-				if m.PreferenceTier != 0 || m.MatchScore != base[id].MatchScore {
+				if m.PreferenceTier != 0 || m.PreferenceBasis != "" || m.MatchScore != base[id].MatchScore {
 					t.Fatalf("企業%d: 従来どおりのはず: tier=%d score=%.1f want %.1f", id, m.PreferenceTier, m.MatchScore, base[id].MatchScore)
 				}
 			}
@@ -134,7 +136,7 @@ func TestPreferenceTier_FallsBackToLegacy(t *testing.T) {
 		t.Setenv("MATCHING_PREFERENCE_TIER", "off")
 		got := runTiered(t, tokyoIT)
 		for id, m := range got {
-			if m.PreferenceTier != 0 || m.MatchScore != base[id].MatchScore {
+			if m.PreferenceTier != 0 || m.PreferenceBasis != "" || m.MatchScore != base[id].MatchScore {
 				t.Fatalf("企業%d: off は従来どおり: %+v", id, m)
 			}
 		}
@@ -143,9 +145,9 @@ func TestPreferenceTier_FallsBackToLegacy(t *testing.T) {
 
 func TestAttachPreference_ReasonLines(t *testing.T) {
 	matches := []*models.UserCompanyMatch{
-		{Company: models.Company{ID: 1, Industry: "IT・ソフトウェア", Location: "東京都港区"}, PreferenceTier: 3, PreferenceChecks: "job=met,industry=met,location=met"},
-		{Company: models.Company{ID: 2, Location: "東京都"}, PreferenceTier: 2, PreferenceChecks: "job=unknown,industry=unknown,location=met"},
-		{Company: models.Company{ID: 3, Industry: "IT・ソフトウェア", Location: "大阪府大阪市"}, PreferenceTier: 1, PreferenceChecks: "location=unmet"},
+		{Company: models.Company{ID: 1, Industry: "IT・ソフトウェア", Location: "東京都港区"}, PreferenceTier: 3, PreferenceChecks: "job=met,industry=met,location=met", PreferenceBasis: "job=3,industry=IT・ソフトウェア,location=東京都"},
+		{Company: models.Company{ID: 2, Location: "東京都"}, PreferenceTier: 2, PreferenceChecks: "job=unknown,industry=unknown,location=met", PreferenceBasis: "job=3,industry=,location=東京都"},
+		{Company: models.Company{ID: 3, Industry: "IT・ソフトウェア", Location: "大阪府大阪市"}, PreferenceTier: 1, PreferenceChecks: "location=unmet", PreferenceBasis: "job=3,location=大阪府"},
 		{Company: models.Company{ID: 4}},
 	}
 	recs := BuildRecommendations(matches, nil)
@@ -181,5 +183,62 @@ func TestPreferenceSummaryOf(t *testing.T) {
 	s := PreferenceSummaryOf(tokyoIT.pref)
 	if s == nil || s.Job != "Webエンジニア" || !slices.Equal(s.Industries, []string{"IT・ソフトウェア"}) || !slices.Equal(s.Prefectures, []string{"東京都"}) {
 		t.Fatalf("%+v", s)
+	}
+}
+
+// 理由文は判定に使った企業情報で作る。判定のあとに企業の業種・所在地が変わっても、判定と理由を食い違わせない（SOCAIAGENT-977）。
+func TestAttachPreference_UsesJudgedCompanyInfo(t *testing.T) {
+	matches := []*models.UserCompanyMatch{
+		// 判定時は東京都・IT。いまは大阪府・金融に変わっている
+		{Company: models.Company{ID: 1, Industry: "金融・保険", Location: "大阪府大阪市"}, PreferenceTier: 3,
+			PreferenceChecks: "industry=met,location=met", PreferenceBasis: "job=3,industry=IT・ソフトウェア,location=東京都"},
+		// 判定時は金融（条件外）。いまは IT に変わっている
+		{Company: models.Company{ID: 2, Industry: "IT・ソフトウェア", Location: "東京都"}, PreferenceTier: 1,
+			PreferenceChecks: "industry=unmet,location=met", PreferenceBasis: "job=3,industry=金融・保険,location=東京都"},
+	}
+	recs := BuildRecommendations(matches, nil)
+	AttachPreference(recs, matches, tokyoIT.pref)
+	want := [][]string{
+		{"分野: IT・ソフトウェア", "本社所在地: 東京都"},
+		{"分野: 金融・保険（希望はIT・ソフトウェア）", "本社所在地: 東京都"},
+	}
+	for i, w := range want {
+		var got []string
+		for _, c := range recs[i].PreferenceChecks {
+			got = append(got, c.Text)
+		}
+		if !slices.Equal(got, w) {
+			t.Errorf("%d: %q want %q", i, got, w)
+		}
+	}
+}
+
+// 保存済みの判定が、いまの希望（更新時刻と職種）で計算されたものか（SOCAIAGENT-977）。
+func TestPreferenceIsCurrent(t *testing.T) {
+	at := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	pref := jobpref.Preference{JobCategoryID: 3, Prefectures: []string{"東京都"}, UpdatedAt: at.Add(-time.Minute)}
+	row := func(tier int, basis string) *models.UserCompanyMatch {
+		return &models.UserCompanyMatch{PreferenceTier: tier, PreferenceChecks: "location=met", PreferenceBasis: basis, UpdatedAt: at}
+	}
+	tests := []struct {
+		name    string
+		pref    jobpref.Preference
+		matches []*models.UserCompanyMatch
+		want    bool
+	}{
+		{"同じ職種で判定", pref, []*models.UserCompanyMatch{row(3, "job=3,location=東京都"), row(1, "job=3,location=大阪府")}, true},
+		{"判定のあとに職種だけ変わった", jobpref.Preference{JobCategoryID: 5, Prefectures: []string{"東京都"}, UpdatedAt: pref.UpdatedAt}, []*models.UserCompanyMatch{row(3, "job=3,location=東京都")}, false},
+		{"職種を選ばずに判定・いまも未選択", jobpref.Preference{Prefectures: []string{"東京都"}, UpdatedAt: pref.UpdatedAt}, []*models.UserCompanyMatch{row(3, "job=0,location=東京都")}, true},
+		{"職種を選ばずに判定・あとで選んだ", pref, []*models.UserCompanyMatch{row(3, "job=0,location=東京都")}, false},
+		{"判定に使った値が無い（修正前に計算）", pref, []*models.UserCompanyMatch{row(3, "")}, false},
+		{"段の無い行は値が無くてよい", pref, []*models.UserCompanyMatch{row(0, "")}, true},
+		{"判定より新しい希望", jobpref.Preference{JobCategoryID: 3, Prefectures: []string{"東京都"}, UpdatedAt: at.Add(time.Minute)}, []*models.UserCompanyMatch{row(3, "job=3,location=東京都")}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := PreferenceIsCurrent(tt.pref, tt.matches); got != tt.want {
+				t.Fatalf("got %v want %v", got, tt.want)
+			}
+		})
 	}
 }

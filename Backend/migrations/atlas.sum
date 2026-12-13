@@ -1,4 +1,4 @@
-h1:p6nHHBN1H2rMSVaPWol/tHsfh6s6tqwR1bcS0lkj+D8=
+h1:4k3V9jhrmIxjcLHzufefzETDvTI3YHSW0/dDP6kv5J4=
 000001_init_schema.up.sql h1:7/a/jDWOYKJebsHYFwcxHFTwpMlrRtMNTUDw9MasZUk=
 000002_create_user_refresh_tokens.up.sql h1:TwVBfn19t4a8Ljhh3cdNHHBlYs8ohnAOKGPbYkyof6Y=
 000003_add_withdrawn_users.up.sql h1:/yGy9guVbBsBonDXe6n7eE167F0OKoSBsgBIqFGMIjs=
@@ -119,3 +119,4 @@ h1:p6nHHBN1H2rMSVaPWol/tHsfh6s6tqwR1bcS0lkj+D8=
 20261213140000_create_chat_session_preferences.up.sql h1:z9/hxaM4yJ9+IkjlbNeUrtlyC4z/eCpAI0VUzA+BtWE=
 20261213140100_add_preference_tier_to_user_company_matches.up.sql h1:jTRp6UmqGm4zxKknnGapTn6OZ5L/GGMBr3MVS60+3Xo=
 20261213140200_add_preference_rank_index_to_user_company_matches.up.sql h1:gMWgq26f34cmyAvG9vl+37pxGaLZh9Md0IWkFHMaP8Q=
+20261213220000_add_preference_basis_to_user_company_matches.up.sql h1:73YsA6BSJmE7AFMVy3tFRRMy4sehwNA1Cjs8GPvMEVc=

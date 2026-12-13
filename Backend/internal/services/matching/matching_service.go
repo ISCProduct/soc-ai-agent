@@ -186,6 +186,7 @@ func (s *MatchingService) CalculateMatching(ctx context.Context, userID uint, se
 			tier, checks := jobpref.Evaluate(pref, company.Industry, company.Location, hiring[company.ID])
 			match.PreferenceTier = int(tier)
 			match.PreferenceChecks = jobpref.EncodeChecks(checks)
+			match.PreferenceBasis = jobpref.EncodeBasis(pref, checks)
 		}
 		if merged {
 			before = append(before, s.calculateMatchScoreFor(chatOnly, profile, axisWeights, &informative).MatchScore)
