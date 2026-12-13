@@ -24,8 +24,7 @@ compose の `backend` サービスは `redis` に依存し、既定で `REDIS_UR
 - ユーザーグループは `app`（全コマンド・全キー・全チャンネル）と、無効にした `default` の2人。パスワードは `random_password.valkey_app`（英数字48文字）で、tfstate に平文で残るため state のアクセス権で守る
 - パラメータグループが無く noeviction は置けない。保存容量の上限（1GB）に達すると TTL 付きのキーだけを LRU で消し、消せなければ書き込みを OOM で拒否する。asynq のキューは TTL を持たないので黙って消えない。上限の75%で CloudWatch アラーム（`valkey-storage` / `valkey-ecpu`）が SNS に通知する
 - Serverless では `KEYS`・`CLIENT LIST`・`MEMORY` などが使えない。asynq の `Inspector.GetQueueInfo`（内部で `MEMORY USAGE`）は使わないこと。今使っているのは `GetTaskInfo` / `DeleteTask` だけ
-- 本番の同一タスク内 redis サイドカーは廃止済み。サイドカーはタスクごとに別の Redis になり、
-  2タスク時にレート制限のカウンタとジョブキューが分裂するため
+- 本番の同一タスク内 redis サイドカーは、下の切替で廃止する（全タスクで共有 Redis を正にするため）
 - SG は backend タスクの SG からの 6379 のみ
 - #2809（SOCAIAGENT-820）のノード型（replication group）は本番に一度も apply されないまま Serverless に置き換え、定義も消した。本番はサイドカーから直接 Serverless へ移る
 - staging はこの対象外（別構成）
@@ -46,9 +45,12 @@ compose の `backend` サービスは `redis` に依存し、既定で `REDIS_UR
 
 1. plan の要約で、Serverless キャッシュ・ElastiCache ユーザー2件とユーザーグループ・SG・パスワード・`soc-app/redis-url` secret・アラーム2件の追加と、backend タスク定義（`REDIS_URL` を `secrets` へ移動・redis コンテナ削除）・実行ロールの secret 読み取り権限の変更だけであることを確認して承認する
 2. タスク定義は secret の値（Serverless の接続先）ができてから作られる（`main.tf` は `aws_secretsmanager_secret_version.redis_url` を参照）。Serverless の作成で数分かかる
-3. 確認: backend のログに `[redis] connected (rediss://...)` が出ること。
+3. **apply だけでは稼働中の backend は入れ替わらない**（ECS サービスは `task_definition` を `ignore_changes` している）。
+   CD の apply は同じ push の本番デプロイの後に走るので、切替が起きるのは次の本番デプロイか、
+   [operations.md](./operations.md)「本番タスク定義へ反映する」の手順で backend を新リビジョンへ切り替えたとき。これを利用の少ない時間帯に行う
+4. 確認: backend のログに `[redis] connected (rediss://...)` が出ること。
    **`起動時に Redis に繋がらない` が出たら、そのタスクは起動時点で接続できていない**（アプリは止まらずメモリで動き続けるので気づきにくい）。復旧すれば再起動なしで自動的に Redis へ切り替わる
-4. 2タスクとも上記ログが出ていること、新規登録メール・面接レポートのジョブが処理されることを確認してから完了とする
+5. 2タスクとも上記ログが出ていること、新規登録メール・面接レポートのジョブが処理されることを確認してから完了とする
 
 ### パスワードのローテーション
 
@@ -58,7 +60,7 @@ compose の `backend` サービスは `redis` に依存し、既定で `REDIS_UR
 
 ロールバック（問題があれば）:
 
-- backend のタスク定義を `REDIS_URL=redis://localhost:6379/0` と redis サイドカーに戻す変更を apply すれば、切替前に戻る
+- backend のタスク定義を `REDIS_URL=redis://localhost:6379/0` と redis サイドカーに戻す変更を apply し、上の手順3と同じく backend を新リビジョンへ切り替えれば、切替前に戻る
 - 戻した時点で Serverless 上のキューは使われなくなり、未処理ジョブは消える。レポートは再生成 API で、メールは利用者の再要求で回復する（上の「切替で失われるもの」参照）
 - 切替後に Redis が不通でもアプリは止まらない（レート制限は各タスクのメモリで判定、ジョブは channel にフォールバック）
 

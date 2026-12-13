@@ -123,7 +123,7 @@ terraform plan -lock-timeout=60s            # 差分が出ないこと
 
 - `REDIS_URL` は環境変数ではなく Secrets Manager の secret `soc-app/redis-url`（キー `redis_url`）から backend の `secrets`（valueFrom）で渡る。パスワードは `random_password.valkey_app`。
 - plan の差分は、Serverless キャッシュ・ElastiCache ユーザー2件とユーザーグループ・SG・パスワード・`soc-app/redis-url` secret・アラーム2件の追加と、backend タスク定義（`REDIS_URL` を secrets へ移動・redis サイドカー削除）・実行ロールの secret 読み取り権限の変更だけであること。
-- apply は CD の全体 apply 1回でよい（タスク定義は secret の値ができるまで待つ）。利用の少ない時間帯に main へ上げる。
+- apply は CD の全体 apply 1回でよい（タスク定義は secret の値ができるまで待つ）。apply だけでは稼働中の backend は入れ替わらず、次の本番デプロイか [operations.md](./operations.md)「本番タスク定義へ反映する」の手順で切り替わる。その切替を利用の少ない時間帯に行う。
 - 確認: backend 2 タスクとも `[redis] connected (rediss://` が出ること。`インメモリフォールバック` / `ping 失敗` なら未接続（フェイルオープンで動き続けるため見落としやすい）。戻す場合は redis-jobs.md のロールバック。
 - 失われるもの: 旧サイドカー上の未処理 asynq ジョブとレート制限カウンタ（再生成 API で回復可）。
 

@@ -117,7 +117,7 @@ locals {
         valueFrom = "${aws_secretsmanager_secret.bff_internal.arn}:bff_internal_token::"
       },
       {
-        # 共有 ElastiCache(TLS + AUTH)。トークン入りの URL なので secrets で渡す(SOCAIAGENT-820)
+        # 共有 ElastiCache Serverless(TLS + RBAC)。パスワード入りの URL なので secrets で渡す(SOCAIAGENT-820 / 978)
         name = "REDIS_URL"
         # version 経由で参照し、値(Serverless の接続先)ができてからタスク定義を作る(一度の apply で起動が先行しないように)
         valueFrom = "${aws_secretsmanager_secret_version.redis_url.arn}:redis_url::"
