@@ -127,8 +127,9 @@ function InterviewContent() {
     setInterviewStage(stage)
   }, [])
 
-  // 企業（id か名前）が変わったら、段階を指定なしに戻し、前の企業の募集職種も選んだままにしない。
-  // ただし同じ企業名のまま id だけ 0 から登録 ID に変わったとき（仮選択の解決）は同じ企業なので、選んだ段階を残す。
+  // 企業（id か名前）が変わったら、段階を指定なしに戻し、前の企業の募集職種も選んだままにしない（今の分類の先頭に戻す）。
+  // ただし同じ企業名のまま id だけ 0 と登録 ID のあいだで変わったとき（仮選択の解決や入力し直し。どちらの向きも）は
+  // 同じ企業なので、選んだ段階を残す。
   // この effect は下の初期選択より先に置く（同じ描画で両方動くとき、戻してから選ぶ）
   const prevCompanyRef = useRef<{ id: number; name: string } | null>(null)
   useEffect(() => {
@@ -137,11 +138,12 @@ function InterviewContent() {
     const name = interviewCompany?.name ?? ''
     prevCompanyRef.current = interviewCompany ? { id, name } : null
     if (status !== 'selection') return
-    if (prev && prev.id === 0 && id > 0 && prev.name === name) return
+    // 企業固有の職種の分類は選んだときの分類なので、その分類の先頭に戻す
+    setSelectedPosition((p) => (p.id.startsWith('job-') ? POSITIONS.find((x) => x.category === p.category) ?? POSITIONS[0] : p))
+    if (prev && prev.name === name && (prev.id === 0 || id === 0)) return
     stageTouchedRef.current = false
     stageAppliedForRef.current = null
     setInterviewStage('')
-    setSelectedPosition((prev) => (prev.id.startsWith('job-') ? POSITIONS[0] : prev))
     // status は依存に入れない（ロビーから戻っただけで、学生が選び直した段階を戻さないため）
   }, [interviewCompany?.id, interviewCompany?.name])
 

@@ -117,4 +117,27 @@ describe('useCompanyStageContext', () => {
     await new Promise((r) => setTimeout(r, 0))
     expect(result.current.positions).toEqual([{ id: 9, title: '新しい会社の職種' }])
   })
+  // CodeRabbit: 応答本文の読み取り中もタイムアウトを効かせ、止まったらエラーにして再試行できるようにする
+  it('本文の読み取りが止まっても、タイムアウトでエラーを返す', async () => {
+    jest.useFakeTimers()
+    try {
+      // 本文は返らず、中断（abort）されたときだけ失敗する（実際の fetch と同じ）
+      global.fetch = jest.fn((_input: RequestInfo | URL, init?: RequestInit) => Promise.resolve({
+        ok: true,
+        status: 200,
+        json: () => new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
+        }),
+      } as Response)) as unknown as typeof fetch
+      const { result } = renderHook(() => useCompanyStageContext(3, 'A社'))
+      // ヘッダーを受け取り、本文の読み取りに入るまで進めてから、タイムアウトの時間を過ぎさせる
+      await act(async () => { await Promise.resolve() })
+      await act(async () => { jest.advanceTimersByTime(16_000) })
+      await act(async () => { await Promise.resolve() })
+      expect(result.current.positionsError).toBe(true)
+      expect(result.current.scheduleError).toBe(true)
+    } finally {
+      jest.useRealTimers()
+    }
+  })
 })

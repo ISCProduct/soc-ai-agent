@@ -2,13 +2,19 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { authService } from '@/lib/auth'
-import { fetchWithTimeout } from '@/lib/fetch-timeout'
+import { fetchAndReadWithTimeout, LIST_FETCH_TIMEOUT_MS } from '@/lib/fetch-timeout'
 import {
   parseCompanyJobPositions,
   stageFromSchedule,
   type CompanyJobPosition,
   type InterviewStage,
 } from '../interviewStage'
+
+/** 失敗の応答はエラーにし、成功なら本文を JSON で読む（タイムアウトの内側で呼ぶ） */
+async function readJson(res: Response): Promise<unknown> {
+  if (!res.ok) throw new Error(`${res.url} ${res.status}`)
+  return res.json()
+}
 
 /** 予定から決めた段階と、それがどの企業名に対するものか。予定を取り終えるまでは null */
 export type ScheduledStage = { companyName: string; stage: InterviewStage | '' }
@@ -18,6 +24,7 @@ export type ScheduledStage = { companyName: string; stage: InterviewStage | '' }
  * どちらも付加情報なので、取得中・失敗でも手で選べる。失敗は正常な0件と区別して取得ごとに返し、再試行できる。
  * 予定が読めないあいだは scheduled を null のままにする（取り直せたら、その時点で段階を選べるように）。
  * 企業を切り替えたら前の企業の募集職種は消し、遅れて返った前の応答は捨てる。
+ * 本文の読み取りまでタイムアウトを効かせる（本文が止まってもエラーにして再試行できるように）。
  * 予定の一覧は最初に1回（と再試行のとき）だけ取り、企業名が変わったら手元の一覧から段階を出し直す（入力1文字ごとに取らない）。
  */
 export function useCompanyStageContext(companyId: number, companyName: string) {
@@ -33,12 +40,8 @@ export function useCompanyStageContext(companyId: number, companyName: string) {
     setPositionsError(false)
     if (companyId <= 0) return
     let cancelled = false
-    void fetchWithTimeout(`/api/companies/${companyId}/job-positions`, { cache: 'no-store' })
-      .then(async (res) => {
-        if (!res.ok) throw new Error(`job-positions ${res.status}`)
-        const raw: unknown = await res.json()
-        if (!cancelled) setPositions(parseCompanyJobPositions(raw))
-      })
+    void fetchAndReadWithTimeout(`/api/companies/${companyId}/job-positions`, { cache: 'no-store' }, LIST_FETCH_TIMEOUT_MS, readJson)
+      .then((raw) => { if (!cancelled) setPositions(parseCompanyJobPositions(raw)) })
       .catch(() => { if (!cancelled) setPositionsError(true) })
     return () => { cancelled = true }
   }, [companyId, positionsKey])
@@ -46,12 +49,8 @@ export function useCompanyStageContext(companyId: number, companyName: string) {
   useEffect(() => {
     let cancelled = false
     setScheduleError(false)
-    void fetchWithTimeout('/api/schedule', { headers: authService.getUserFetchHeaders(), cache: 'no-store' })
-      .then(async (res) => {
-        if (!res.ok) throw new Error(`schedule ${res.status}`)
-        const raw: unknown = await res.json()
-        if (!cancelled) setEvents(Array.isArray(raw) ? raw : [])
-      })
+    void fetchAndReadWithTimeout('/api/schedule', { headers: authService.getUserFetchHeaders(), cache: 'no-store' }, LIST_FETCH_TIMEOUT_MS, readJson)
+      .then((raw) => { if (!cancelled) setEvents(Array.isArray(raw) ? raw : []) })
       .catch(() => { if (!cancelled) setScheduleError(true) })
     return () => { cancelled = true }
   }, [scheduleKey])

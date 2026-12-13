@@ -249,4 +249,31 @@ describe('面接ページ: 段階と募集職種の配線', () => {
     await act(async () => { await new Promise((r) => setTimeout(r, 20)) })
     expect(stageRadio('一次面接')).toBeChecked()
   })
+  // CodeRabbit: 逆方向（登録 ID → 仮 ID 0）でも、同じ企業名なら選んだ段階を消さない
+  it('同じ企業名のまま登録 ID から仮 ID 0 に戻っても、手で選んだ段階を消さない', async () => {
+    mockFetch({ holdResolve: true })
+    render(<PageContent />)
+    await typeUnresolvedCompany('A社')
+    await act(async () => { releaseResolve?.() })
+    await screen.findByRole('radio', { name: 'A社の組込みエンジニア' })
+    fireEvent.click(stageRadio('最終面接'))
+    // 同じ名前を入力し直すと、解決されるまで id:0 の仮選択になる
+    fireEvent.change(screen.getByRole('textbox', { name: '企業名' }), { target: { value: 'A社 ' } })
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)) })
+    expect(stageRadio('最終面接')).toBeChecked()
+    expect(sessionStages.at(-1)).toBe('final')
+  })
+
+  // CodeRabbit: 企業固有の職種を外すときは、今の分類（SIer）の先頭に戻す（一般職種の先頭にしない）
+  it('SIer 分類で企業固有の職種を選んだまま企業を切り替えたら、SIer の先頭の職種に戻す', async () => {
+    mockFetch()
+    render(<PageContent />)
+    await selectCompany('A社')
+    fireEvent.click(screen.getByRole('button', { name: /SIer職種/ }))
+    fireEvent.click(await screen.findByRole('radio', { name: 'A社の組込みエンジニア' }))
+    await selectCompany('C社')
+    await waitFor(() => expect(screen.queryByRole('radio', { name: 'A社の組込みエンジニア' })).not.toBeInTheDocument())
+    const positions = screen.getByRole('radiogroup', { name: '応募職種' })
+    expect(within(positions).getAllByRole('radio')[0]).toHaveAttribute('aria-checked', 'true')
+  })
 })
