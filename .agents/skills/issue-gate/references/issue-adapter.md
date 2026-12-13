@@ -38,10 +38,9 @@ G finish-create <ID> --result ok --created '[{"title":"…","key":"SOCAIAGENT-12
 
 起票先と課題番号が別の追跡先に同期される構成（例: Backlog → GitHub Issue）では、同期先の番号が振られたかも確認する。振られていなければ、資料側（Notion の `GitHub` 欄など）に `未採番（同期待ち）` と理由を書き、報告にも「未採番」と明記する。空欄のまま完了扱いにしない。
 書き戻しは起票したエージェントが担当する。同期ワークフロー（`.github/workflows/backlog-to-github-issue.yml`）は GitHub Issue を作るだけで Notion は更新しないため、自動では埋まらない。
-1. 同期は15分ごとに走る。待てるセッションなら同期後に `gh issue list --search "<課題キー> in:title" --state all` で Issue を探す
+1. 同期は15分ごとに走る。待てるセッションなら同期後に `gh issue list --search "<課題キー> in:title" --state all` で Issue を探す。検索は部分一致なので、タイトルが `[<課題キー>] ` で始まるものだけを採る
 2. 見つかったら番号と URL を資料側の欄へ書き戻し、報告の「未採番」を番号に置き換える
 3. セッション内で採番されなかったときは、報告の末尾に「未採番: <課題キー>（同期後に番号と URL を <資料URL> へ書き戻す）」を残し、次に作業するエージェントか報告を受けたユーザーが 1〜2 を行う
-
 
 報告: 課題番号・タイトル・URL・作成結果。
 
