@@ -51,7 +51,7 @@ func (f *fakeNotifier) SendSystemAlertEmail(ctx context.Context, recipients []st
 
 type fakeUsers map[uint]string
 
-func (f fakeUsers) GetUserByID(id uint) (*models.User, error) {
+func (f fakeUsers) GetUserByIDContext(_ context.Context, id uint) (*models.User, error) {
 	email, ok := f[id]
 	if !ok {
 		return nil, errors.New("not found")
@@ -187,6 +187,34 @@ func TestSubmit_DoesNotWaitForNotification(t *testing.T) {
 	}
 	close(notifier.block)
 	s.Wait()
+}
+
+// blockingUsers は DB が応答しない状態を模す。ctx が切れるまで戻らない。
+type blockingUsers struct{}
+
+func (blockingUsers) GetUserByIDContext(ctx context.Context, _ uint) (*models.User, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// 登録メールアドレスの照合（DB 参照）にも通知の期限を掛ける。DB が止まっても通知の goroutine は戻る。
+func TestSubmit_UserLookupRespectsNotificationTimeout(t *testing.T) {
+	notifier := &fakeNotifier{}
+	s := NewService(&fakeStore{}, notifier, []string{"ops@example.com"}, blockingUsers{}, nil)
+	s.notifyTimeout = 10 * time.Millisecond
+	if _, err := s.Submit(context.Background(), validInput()); err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+	done := make(chan struct{})
+	go func() { s.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("利用者の参照が通知の期限で打ち切られていない")
+	}
+	if !strings.Contains(notifier.body, "照合できず") {
+		t.Errorf("期限切れの参照は「照合できず」になるはず: %q", notifier.body)
+	}
 }
 
 // 通知が期限内に終わらなければ、受付番号と種別だけをログに残して諦める。

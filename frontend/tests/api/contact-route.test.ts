@@ -83,4 +83,42 @@ describe('POST /api/contact', () => {
     expect(res.status).toBe(201)
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
+
+  it('Content-Length が無い大きな本文は、64KB を超えた時点で読むのをやめて 413 を返す', async () => {
+    const fetchMock = jest.spyOn(global, 'fetch')
+    const chunk = new Uint8Array(16 * 1024).fill(97)
+    const total = 1024 * 1024
+    let pulled = 0
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (pulled >= total) return controller.close()
+        pulled += chunk.byteLength
+        controller.enqueue(chunk)
+      },
+    })
+    const req = new NextRequest('http://localhost:3000/api/contact', {
+      method: 'POST',
+      body: stream,
+      duplex: 'half',
+    })
+
+    const res = await POST(req)
+    expect(res.status).toBe(413)
+    expect(fetchMock).not.toHaveBeenCalled()
+    // 全量（1MB）を読み切っていない
+    expect(pulled).toBeLessThan(total)
+  })
+
+  it('Backend の応答本文の読み取りに失敗したら、reject せずにエラー応答を返す', async () => {
+    const broken = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.error(new Error('connection reset'))
+      },
+    })
+    jest.spyOn(global, 'fetch').mockResolvedValue(new Response(broken, { status: 201 }))
+    jest.spyOn(console, 'error').mockImplementation(() => {})
+
+    const res = await POST(new NextRequest('http://localhost:3000/api/contact', { method: 'POST', body: '{}' }))
+    expect(res.status).toBe(500)
+  })
 })

@@ -133,11 +133,9 @@ func (t *smtpMailTransport) SendCtx(ctx context.Context, msg mailMessage) error 
 		_ = w.Close()
 		return fmt.Errorf("smtp write failed: %w", err)
 	}
+	// Close が成功した＝サーバーが 250 で受理した。その後に ctx が切れても送信済みとして扱う
 	if err := w.Close(); err != nil {
 		return fmt.Errorf("smtp close failed: %w", err)
-	}
-	if err := ctx.Err(); err != nil {
-		return err
 	}
 	log.Printf("[EmailService] provider=smtp sent to %v subject=%q\n", logsafe.MaskEmails(msg.To), msg.Subject)
 	return nil

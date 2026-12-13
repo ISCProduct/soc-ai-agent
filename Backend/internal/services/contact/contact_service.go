@@ -43,8 +43,9 @@ func (a AlertMailer) SendSystemAlertEmail(ctx context.Context, recipients []stri
 }
 
 // UserLookup はログイン中の利用者の登録メールアドレスを引く。UserRepository が満たす。
+// 通知の期限で打ち切れるよう ctx を受け取る。
 type UserLookup interface {
-	GetUserByID(id uint) (*models.User, error)
+	GetUserByIDContext(ctx context.Context, id uint) (*models.User, error)
 }
 
 // Input は検証済みの入力（検証は信頼境界のハンドラで行う）。
@@ -118,10 +119,11 @@ func (s *Service) notify(q *models.ContactInquiry) {
 	label := models.ContactCategoryLabels[q.Category]
 	// 件名には利用者の入力を入れない（ヘッダーインジェクションを避ける）
 	subject := fmt.Sprintf("【AI就活エージェント】お問い合わせ（%s） #%d", label, q.ID)
-	body := s.notificationBody(q, label)
 
+	// 期限は本文づくり（登録メールアドレスの DB 照合）から掛ける
 	ctx, cancel := context.WithTimeout(context.Background(), s.notifyTimeout)
 	defer cancel()
+	body := s.notificationBody(ctx, q, label)
 	if err := s.notifier.SendSystemAlertEmail(ctx, s.recipients, subject, body); err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 			slog.Error("contact inquiry notification timed out", "inquiry_id", q.ID, "category", q.Category)
@@ -133,13 +135,13 @@ func (s *Service) notify(q *models.ContactInquiry) {
 }
 
 // notificationBody は運営向けの本文。利用者の入力は区切りの内側に置き、運営の文と見分けられるようにする。
-func (s *Service) notificationBody(q *models.ContactInquiry, label string) string {
+func (s *Service) notificationBody(ctx context.Context, q *models.ContactInquiry, label string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "お問い合わせを受け付けました。\n\n受付番号: %d\n種別: %s\n", q.ID, label)
 	if q.UserID == nil {
 		b.WriteString("利用者: 未ログイン\n")
 	} else {
-		fmt.Fprintf(&b, "利用者: user_id: %d\n返信先と登録メールアドレス: %s\n", *q.UserID, s.emailMatch(*q.UserID, q.Email))
+		fmt.Fprintf(&b, "利用者: user_id: %d\n返信先と登録メールアドレス: %s\n", *q.UserID, s.emailMatch(ctx, *q.UserID, q.Email))
 	}
 	if q.Category == models.ContactCategoryDisclosure || q.Category == models.ContactCategoryDeletion {
 		fmt.Fprintf(&b, "【本人確認】%s\n", identityNote)
@@ -148,11 +150,11 @@ func (s *Service) notificationBody(q *models.ContactInquiry, label string) strin
 	return b.String()
 }
 
-func (s *Service) emailMatch(userID uint, email string) string {
+func (s *Service) emailMatch(ctx context.Context, userID uint, email string) string {
 	if s.users == nil {
 		return "照合できず"
 	}
-	u, err := s.users.GetUserByID(userID)
+	u, err := s.users.GetUserByIDContext(ctx, userID)
 	if err != nil || u == nil {
 		return "照合できず"
 	}

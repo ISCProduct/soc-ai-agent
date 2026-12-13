@@ -38,6 +38,8 @@ describe('お問い合わせフォーム', () => {
     fireEvent.click(screen.getByRole('button', { name: '送信する' }))
 
     expect(await screen.findByText(/受付番号: 12/)).toBeInTheDocument()
+    // 送信の結果として後から差し込む通知なので、読み上げられるよう role="alert" で出す（#2217）
+    expect(screen.getByRole('alert')).toHaveTextContent('お問い合わせを受け付けました。')
     expect((global.fetch as jest.Mock).mock.calls).toHaveLength(1)
     const [url, init] = (global.fetch as jest.Mock).mock.calls[0] as [string, { method: string; body: string }]
     expect(url).toBe('/api/contact')
