@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation'
 import {
   Box,
   Button,
+  CardActionArea,
   Chip,
   CircularProgress,
   IconButton,
@@ -67,6 +68,9 @@ export default function PageContent() {
   const [playbackRetry, setPlaybackRetry] = useState(0)
   const [seek, setSeek] = useState<{ id: number; nonce: number } | null>(null)
   const playbackGen = useRef(0)
+  // 一覧・詳細の取得の世代番号。新しい要求が出たら古い応答は捨てる（応答の到着順は要求順と限らない）
+  const sessionsGen = useRef(0)
+  const detailGen = useRef(0)
 
   const limit = 10
 
@@ -78,18 +82,21 @@ export default function PageContent() {
 
   const loadSessions = useCallback(async () => {
     if (!user) return
+    const gen = ++sessionsGen.current
     setLoading(true)
     setListError(null)
     try {
       const data = await interviewApi.listSessions(user.user_id, page, limit)
+      if (sessionsGen.current !== gen) return
       setSessions(data.sessions)
       setTotal(data.total)
     } catch {
+      if (sessionsGen.current !== gen) return
       setListError('面接履歴の取得に失敗しました')
       setSessions([])
       setTotal(0)
     } finally {
-      setLoading(false)
+      if (sessionsGen.current === gen) setLoading(false)
     }
   }, [user, page])
 
@@ -142,15 +149,20 @@ export default function PageContent() {
 
   const handleSelectSession = async (session: InterviewSession) => {
     if (!user) return
+    const gen = ++detailGen.current
     setDetailLoading(true)
     setSelectedDetail(null)
     setDetailError(null)
     try {
       const detail = await interviewApi.getDetail(session.id, user.user_id)
+      if (detailGen.current !== gen) return
       setSelectedDetail(detail)
     } catch {
+      if (detailGen.current !== gen) return
       setDetailError('面接詳細の取得に失敗しました')
-    } finally { setDetailLoading(false) }
+    } finally {
+      if (detailGen.current === gen) setDetailLoading(false)
+    }
   }
 
   const totalPages = Math.ceil(total / limit)
@@ -241,36 +253,42 @@ export default function PageContent() {
                 <Paper
                   key={s.id}
                   elevation={0}
-                  onClick={() => handleSelectSession(s)}
                   sx={{
-                    p: 2.5, borderRadius: 2, border: `1px solid ${UI.ruleSoft}`, cursor: 'pointer',
+                    borderRadius: 2, border: `1px solid ${UI.ruleSoft}`, overflow: 'hidden',
                     borderColor: selectedDetail?.session.id === s.id ? UI.mark : UI.ruleSoft,
                     bgcolor: selectedDetail?.session.id === s.id ? `color-mix(in srgb, ${UI.mark} 2%, transparent)` : UI.field,
                     '&:hover': { borderColor: UI.mark, bgcolor: `color-mix(in srgb, ${UI.mark} 2%, transparent)` },
                     transition: 'all 0.15s',
                   }}
                 >
-                  <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
-                    <Box>
-                      <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 0.5 }}>
-                        <Typography sx={{ fontWeight: 600, fontSize: 15 }}>
-                          面接セッション #{s.id}
+                  {/* 余白はボタン側に置く。波紋が角丸からはみ出さないよう Paper で切る。フォーカスの枠はテーマ側で内側に描く */}
+                  <CardActionArea
+                    onClick={() => handleSelectSession(s)}
+                    aria-current={selectedDetail?.session.id === s.id ? 'true' : undefined}
+                    sx={{ p: 2.5 }}
+                  >
+                    <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
+                      <Box>
+                        <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 0.5 }}>
+                          <Typography sx={{ fontWeight: 600, fontSize: 15 }}>
+                            面接セッション #{s.id}
+                          </Typography>
+                          {statusLabel(s.status)}
+                        </Stack>
+                        <Typography variant="body2" color="text.secondary">
+                          {s.started_at
+                            ? formatDateTime(s.started_at, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Tokyo' })
+                            : formatDateTime(s.created_at, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Tokyo' })}
                         </Typography>
-                        {statusLabel(s.status)}
-                      </Stack>
-                      <Typography variant="body2" color="text.secondary">
-                        {s.started_at
-                          ? formatDateTime(s.started_at, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Tokyo' })
-                          : formatDateTime(s.created_at, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Tokyo' })}
-                      </Typography>
-                    </Box>
-                    <Box sx={{ textAlign: 'right' }}>
-                      <Typography sx={{ fontSize: 13, fontWeight: 600, color: UI.inkSoft }}>
-                        ${s.estimated_cost_usd.toFixed(3)}
-                      </Typography>
-                      <Typography variant="caption" color="text.secondary">推定コスト</Typography>
-                    </Box>
-                  </Stack>
+                      </Box>
+                      <Box sx={{ textAlign: 'right' }}>
+                        <Typography sx={{ fontSize: 13, fontWeight: 600, color: UI.inkSoft }}>
+                          ${s.estimated_cost_usd.toFixed(3)}
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary">推定コスト</Typography>
+                      </Box>
+                    </Stack>
+                  </CardActionArea>
                 </Paper>
               ))}
             </Stack>
