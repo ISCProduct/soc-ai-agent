@@ -49,11 +49,23 @@ const scheduleEvents = [
 const ok = (body: unknown) => Promise.resolve({ ok: true, status: 200, json: async () => body } as Response)
 
 let releaseSchedule: (() => void) | null = null
+let releaseResolve: (() => void) | null = null
 let scheduleCalls = 0
 
-function mockFetch({ holdSchedule = false } = {}) {
+/**
+ * holdResolve: 入力した企業名の解決（/api/companies?limit=20&name=...）を止め、releaseResolve で A社(id:1) を返す。
+ * 一覧には A社 を出さず（名前つきの一覧は空）、入力直後は id:0 の仮選択のままにする。
+ */
+function mockFetch({ holdSchedule = false, holdResolve = false } = {}) {
   global.fetch = jest.fn((input: RequestInfo | URL) => {
     const url = String(input)
+    if (holdResolve && url.startsWith('/api/companies?')) {
+      if (!url.includes('name=')) return ok({ companies: companies.filter((c) => c.name !== 'A社') })
+      if (!url.includes('limit=20')) return ok({ companies: [] })
+      return new Promise<Response>((resolve) => {
+        releaseResolve = () => resolve({ ok: true, status: 200, json: async () => ({ companies: [companies[0]] }) } as Response)
+      })
+    }
     if (url.startsWith('/api/schedule')) {
       scheduleCalls++
       if (!holdSchedule) return ok(scheduleEvents)
@@ -82,6 +94,7 @@ describe('面接ページ: 段階と募集職種の配線', () => {
     mockSearchParams = new URLSearchParams()
     sessionStages.length = 0
     releaseSchedule = null
+    releaseResolve = null
     scheduleCalls = 0
     window.sessionStorage.clear()
   })
@@ -149,6 +162,53 @@ describe('面接ページ: 段階と募集職種の配線', () => {
     await selectCompany('B社')
     await waitFor(() => expect(stageRadio('最終面接')).toBeChecked())
     expect(scheduleCalls).toBe(1)
+  })
+
+  /** 企業名を入力して id:0 の仮選択にし、登録企業の解決（id の付与）を止めたままにする */
+  async function typeUnresolvedCompany(name: string) {
+    await screen.findByRole('button', { name: 'B社' })
+    fireEvent.change(screen.getByRole('textbox', { name: '企業名' }), { target: { value: name } })
+    // デバウンス後に解決の要求が出るまで待つ
+    await waitFor(() => expect(releaseResolve).not.toBeNull(), { timeout: 2000 })
+  }
+
+  it('同じ企業名のまま id だけ後から付いても、手で選んだ段階を消さない', async () => {
+    mockFetch({ holdResolve: true })
+    render(<PageContent />)
+    await typeUnresolvedCompany('A社')
+    await waitFor(() => expect(stageRadio('二次面接')).toBeChecked())
+    fireEvent.click(stageRadio('最終面接'))
+    await act(async () => { releaseResolve?.() })
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)) })
+    // id が付いた（A社の募集職種が出る）あとも、選んだ段階のまま
+    await screen.findByRole('radio', { name: 'A社の組込みエンジニア' })
+    expect(stageRadio('最終面接')).toBeChecked()
+    expect(sessionStages.at(-1)).toBe('final')
+  })
+
+  it('同じ企業名のまま id だけ後から付いても、予定から入れた段階を消さない', async () => {
+    mockFetch({ holdResolve: true })
+    render(<PageContent />)
+    await typeUnresolvedCompany('A社')
+    await waitFor(() => expect(stageRadio('二次面接')).toBeChecked())
+    await act(async () => { releaseResolve?.() })
+    await screen.findByRole('radio', { name: 'A社の組込みエンジニア' })
+    expect(stageRadio('二次面接')).toBeChecked()
+  })
+
+  it('id が付いたあとに別の企業へ切り替えたら、従来どおり段階を戻し、その企業の予定を入れる', async () => {
+    mockFetch({ holdResolve: true })
+    render(<PageContent />)
+    await typeUnresolvedCompany('A社')
+    fireEvent.click(stageRadio('最終面接'))
+    await act(async () => { releaseResolve?.() })
+    await screen.findByRole('radio', { name: 'A社の組込みエンジニア' })
+    // 入力を消して一覧に戻し、別の企業を選ぶ
+    fireEvent.change(screen.getByRole('textbox', { name: '企業名' }), { target: { value: '' } })
+    await selectCompany('C社')
+    await waitFor(() => expect(stageRadio('指定しない')).toBeChecked())
+    await selectCompany('B社')
+    await waitFor(() => expect(stageRadio('最終面接')).toBeChecked())
   })
 
   it('ロビーを下書きから復元したときは、予定の段階で上書きしない', async () => {

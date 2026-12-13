@@ -127,9 +127,16 @@ function InterviewContent() {
   }, [])
 
   // 企業（id か名前）が変わったら、段階を指定なしに戻し、前の企業の募集職種も選んだままにしない。
+  // ただし同じ企業名のまま id だけ 0 から登録 ID に変わったとき（仮選択の解決）は同じ企業なので、選んだ段階を残す。
   // この effect は下の初期選択より先に置く（同じ描画で両方動くとき、戻してから選ぶ）
+  const prevCompanyRef = useRef<{ id: number; name: string } | null>(null)
   useEffect(() => {
+    const prev = prevCompanyRef.current
+    const id = interviewCompany?.id ?? 0
+    const name = interviewCompany?.name ?? ''
+    prevCompanyRef.current = interviewCompany ? { id, name } : null
     if (status !== 'selection') return
+    if (prev && prev.id === 0 && id > 0 && prev.name === name) return
     stageTouchedRef.current = false
     stageAppliedForRef.current = null
     setInterviewStage('')
