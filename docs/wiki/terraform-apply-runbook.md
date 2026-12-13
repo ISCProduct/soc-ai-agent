@@ -99,6 +99,15 @@ terraform plan -lock-timeout=60s            # 差分が出ないこと
 - トークンのローテーション（ROTATE → secret 更新 → backend 再デプロイ → SET で旧トークン失効）は redis-jobs.md の手順に従う。secret を更新しただけでは稼働中タスクに反映されない。
 - 失われるもの: 旧サイドカー上の未処理 asynq ジョブとレート制限カウンタ（再生成 API で回復可）。
 
+### SOCAIAGENT-978 Serverless（Valkey）切替
+
+構成・切替・ロールバックの詳細は [redis-jobs.md](./redis-jobs.md) が正。ここには apply 側の要点だけ書く。
+
+- plan の差分は、Serverless キャッシュ・ElastiCache ユーザー2件とユーザーグループ・`random_password.valkey_app`・CloudWatch アラーム2件の追加と、`soc-app/redis-url` の secret version の更新だけであること。旧ノード（replication group）の削除が出ていたら止める。
+- apply 順: 全体 apply（Serverless の作成で数分）→ backend を再デプロイ（利用の少ない時間帯）。secret を更新しただけでは稼働中タスクに反映されない。
+- 確認: backend 2 タスクとも `[redis] connected (rediss://` が出ること。`インメモリフォールバック` / `ping 失敗` なら未接続。戻す場合は redis-jobs.md のロールバック（旧ノードを消すまでは可能）。
+- 旧ノードの削除は、確認が済んでから別の PR で行う。
+
 ### SOCAIAGENT-821 キャパ変更
 
 - 常時値（`max_capacity` の引き上げ、rag-review のオートスケーリング新設）: 既定値のまま apply。負荷時のみ課金。rag-review のスケーラブルターゲットは初期 min=`rag_review_desired_count`。停止日に apply すると 1 台起動して残るので、稼働日に行うか apply 後に実態へ合わせる。
