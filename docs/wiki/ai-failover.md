@@ -37,6 +37,7 @@ OpenAI の障害時に、音声面接（`/start-turn`・`/turn`）の STT・LLM�
 | `AI_FAILOVER_LOCAL_LLM_MODEL` | `qwen3:1.7b` | ローカルの LLM のモデル |
 | `AI_FAILOVER_LOCAL_TTS_URL` | （なし） | VOICEVOX エンジン（例 `http://10.0.0.5:50021`） |
 | `AI_FAILOVER_LOCAL_TTS_SPEAKER` | `1` | VOICEVOX の話者 ID |
+| `AI_FAILOVER_LOCAL_TTS_SPEAKERS` | （なし） | OpenAI の声ごとの話者 ID（例 `sage=14,onyx=13`）。面接官ごとの声（女性 `sage`・男性 `onyx`）に合わせて予備でも話者を変える。対応が無い声は `AI_FAILOVER_LOCAL_TTS_SPEAKER` |
 | `AI_FAILOVER_BREAKER_THRESHOLD` | `3` | 続けて失敗したら開く回数 |
 | `AI_FAILOVER_BREAKER_COOLDOWN_SECONDS` | `30` | 開いている時間 |
 | `AI_FAILOVER_PRIMARY_TIMEOUT_SECONDS` | `20` | 縮退できる工程で OpenAI を待つ上限 |
