@@ -129,4 +129,4 @@ AI面接の質問は、セッション開始時に作る「質問キュー」（
 
 - 面接中に Web 検索・企業調査の LLM 呼び出しを足さない（追加の LLM 呼び出しは、差別質問に当たったときの面接官の返答の再生成1回だけ）。
 - start-turn / turn / report のレスポンス形は変えない。リクエストに足したのは任意の `resume_reference` だけ。
-- スキーマ変更は `Backend/migrations/20261214120000_add_interview_question_target_axis` の up/down。
+- スキーマ変更は `Backend/migrations/20261214150000_add_interview_question_target_axis` の up/down。
