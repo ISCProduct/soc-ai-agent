@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useReducer, useState } from 'react'
+import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { useParams } from 'next/navigation'
 import {
   Alert,
@@ -26,6 +26,15 @@ import {
   type CompanyInfoForm,
 } from '@/lib/admin/company-info-form'
 import { CompanyUsersPanel } from '@/components/admin/CompanyUsersPanel'
+import { adminFetchJson, toAdminErrorMessage } from '@/lib/admin/fetch'
+import {
+  COMPANY_LOAD_ERROR,
+  COMPANY_LOAD_ERROR_OPTIONS,
+  COMPANY_SAVE_ERROR,
+  COMPANY_SAVE_ERROR_OPTIONS,
+  COMPANY_SAVE_TIMEOUT_MS,
+  loadErrorText,
+} from '@/lib/admin/company-load-error'
 
 type CorporateNumberCandidate = {
   corporate_number: string
@@ -78,22 +87,41 @@ export default function PageContent() {
     lastModelUsed, promptVersion, lastFetchConfidence,
   } = form
 
+  // 読み込みに失敗している間は保存させない（空の入力欄のまま保存すると企業データを空で上書きする。SOCAIAGENT-928）
+  const [loadError, setLoadError] = useState('')
+  // 一度でも読み込めたか。初回の読み込みが終わるまでは入力欄を出さない
+  const [loaded, setLoaded] = useState(false)
+  // 後から届いた古い応答で上書きしないよう、最新の呼び出しだけ反映する（id 変更時も）
+  const loadSeqRef = useRef(0)
+
   // keepCorporateNumber: 読み直しても入力中（未保存）の法人番号は残す
   const loadCompany = (keepCorporateNumber = false) => {
-    fetch(`/api/admin/companies/${id}`, {
-      headers: authService.getAdminFetchHeaders(),
-    })
-      .then((r) => r.json())
+    const seq = ++loadSeqRef.current
+    adminFetchJson<Record<string, unknown> | null>(
+      `/api/admin/companies/${id}`,
+      { headers: authService.getAdminFetchHeaders() },
+      COMPANY_LOAD_ERROR,
+    )
       .then((data) => {
+        if (seq !== loadSeqRef.current) return
+        // 200 でも本文が空・null なら企業データとして扱わない
+        if (!data || typeof data !== 'object') throw new Error('empty company response')
         dispatch({ type: 'loaded', data })
-        setSavedCorporateNumber(data.corporate_number || '')
-        if (!keepCorporateNumber) setCorporateNumber(data.corporate_number || '')
+        const loadedNumber = typeof data.corporate_number === 'string' ? data.corporate_number : ''
+        setSavedCorporateNumber(loadedNumber)
+        if (!keepCorporateNumber) setCorporateNumber(loadedNumber)
         setPreviewPending(false)
+        setLoadError('')
+        setLoaded(true)
       })
-      .catch(() => setError('企業情報の取得に失敗しました'))
+      .catch((e: unknown) => {
+        if (seq === loadSeqRef.current) setLoadError(toAdminErrorMessage(e, COMPANY_LOAD_ERROR_OPTIONS))
+      })
   }
 
   useEffect(() => {
+    setLoaded(false)
+    setLoadError('')
     loadCompany()
   }, [id])
 
@@ -130,6 +158,8 @@ export default function PageContent() {
   }
 
   const handleForceFetchAndSave = async () => {
+    // 読み直し失敗中は DB 更新付きの再取得をさせない（SOCAIAGENT-928）
+    if (loadError) return
     setForceLoading(true)
     setError('')
     setSuccess('')
@@ -268,37 +298,37 @@ export default function PageContent() {
   const handleSave = async () => {
     setError('')
     setSuccess('')
-    const res = await fetch(`/api/admin/companies/${id}`, {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        ...authService.getAdminFetchHeaders(),
-      },
-      body: JSON.stringify({
-        name,
-        description,
-        industry,
-        location,
-        website_url: websiteUrl,
-        // 変えたときだけ送る（API は未指定を変更なしとして扱う。保存済みの番号を検査し直さない）
-        ...(corporateNumber.trim() && corporateNumber.trim() !== savedCorporateNumber
-          ? { corporate_number: corporateNumber.trim() }
-          : {}),
-        founded_year: foundedYear ? parseInt(foundedYear, 10) : undefined,
-        employee_count: employeeCount ? parseInt(employeeCount, 10) : undefined,
-        main_business: mainBusiness,
-        culture,
-        work_style: workStyle,
-        tech_stack: techStack,
-        welfare_details: welfareDetails,
-        source_type: sourceType,
-        source_url: sourceUrl,
-        ...(isPlatform ? { is_provisional: isProvisional, data_status: dataStatus } : {}),
-      }),
-    })
-    if (!res.ok) {
-      const d = await res.json().catch(() => ({}))
-      setError(d?.error || '保存に失敗しました')
+    try {
+      await adminFetchJson(`/api/admin/companies/${id}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          ...authService.getAdminFetchHeaders(),
+        },
+        body: JSON.stringify({
+          name,
+          description,
+          industry,
+          location,
+          website_url: websiteUrl,
+          // 変えたときだけ送る（API は未指定を変更なしとして扱う。保存済みの番号を検査し直さない）
+          ...(corporateNumber.trim() && corporateNumber.trim() !== savedCorporateNumber
+            ? { corporate_number: corporateNumber.trim() }
+            : {}),
+          founded_year: foundedYear ? parseInt(foundedYear, 10) : undefined,
+          employee_count: employeeCount ? parseInt(employeeCount, 10) : undefined,
+          main_business: mainBusiness,
+          culture,
+          work_style: workStyle,
+          tech_stack: techStack,
+          welfare_details: welfareDetails,
+          source_type: sourceType,
+          source_url: sourceUrl,
+          ...(isPlatform ? { is_provisional: isProvisional, data_status: dataStatus } : {}),
+        }),
+      }, COMPANY_SAVE_ERROR, COMPANY_SAVE_TIMEOUT_MS)
+    } catch (e: unknown) {
+      setError(toAdminErrorMessage(e, COMPANY_SAVE_ERROR_OPTIONS))
       return
     }
     setPreviewPending(false)
@@ -323,13 +353,22 @@ export default function PageContent() {
 
   return (
     <AdminFormContainer
-      title={`${name || '企業'}（会社概要）`}
-      description={`会社の基本情報を確認・編集します。業種「${profile.label}」に合わせて、関連する入力画面が変わります。`}
+      // 初回の読み込み前・失敗中は、読めていない企業名・業種から作った見出しや案内を出さない（SOCAIAGENT-928）
+      title={loaded ? `${name || '企業'}（会社概要）` : '会社概要'}
+      description={
+        loaded
+          ? `会社の基本情報を確認・編集します。業種「${profile.label}」に合わせて、関連する入力画面が変わります。`
+          : '会社の基本情報を確認・編集します。'
+      }
       maxWidth={900}
       backLabel="企業一覧に戻る"
       backHref="/admin/companies"
     >
       <CompanyAspectTabs companyId={id} active="info" industry={industry} />
+      <ErrorAlert
+        error={loadErrorText(loadError, loaded)}
+        action={<Button color="inherit" size="small" onClick={() => loadCompany()}>再読み込み</Button>}
+      />
       <ErrorAlert error={error} />
       {success && <Alert severity="success" sx={{ mb: 2 }}>{success}</Alert>}
       {isLowTrust && (
@@ -347,12 +386,14 @@ export default function PageContent() {
           この企業は公開中です。公開したまま情報を更新できます。
         </Alert>
       )}
-      {!profile.techAspectEnabled && (
+      {loaded && !profile.techAspectEnabled && (
         <Alert severity="info" sx={{ mb: 2 }}>
           この業種では「技術情報」の登録は不要です。会社概要と関連企業を確認すれば公開準備ができます。
         </Alert>
       )}
 
+      {!loaded && !loadError && <CircularProgress aria-label="企業情報を読み込み中" sx={{ display: 'block', mx: 'auto', my: 4 }} />}
+      {loaded && (
       <Stack spacing={2}>
         <TextField label="企業名" value={name} onChange={(e) => setField('name', e.target.value)} required />
 
@@ -371,7 +412,7 @@ export default function PageContent() {
             color="primary"
             size="small"
             onClick={handleConfirmSave}
-            disabled={!previewPending || confirmLoading || !name.trim()}
+            disabled={!previewPending || confirmLoading || !name.trim() || Boolean(loadError)}
             startIcon={confirmLoading ? <CircularProgress size={14} color="inherit" /> : null}
           >
             {confirmLoading ? '確定中...' : '確定して保存'}
@@ -379,7 +420,7 @@ export default function PageContent() {
           <Button
             variant="outlined"
             onClick={handleForceFetchAndSave}
-            disabled={forceLoading || aiLoading}
+            disabled={forceLoading || aiLoading || Boolean(loadError)}
             startIcon={forceLoading ? <CircularProgress size={14} color="inherit" /> : null}
           >
             {forceLoading ? '再取得中...' : '強制再取得して保存'}
@@ -564,7 +605,7 @@ export default function PageContent() {
         )}
 
         {isPlatform ? (
-          <Button variant="outlined" onClick={handleSave} disabled={!name.trim() || candidateSaving}>
+          <Button variant="outlined" onClick={handleSave} disabled={!name.trim() || candidateSaving || Boolean(loadError)}>
             手入力のみ保存（メタデータ更新なし）
           </Button>
         ) : (
@@ -573,6 +614,7 @@ export default function PageContent() {
           </Alert>
         )}
       </Stack>
+      )}
       {isPlatform ? (
         <CompanyUsersPanel companyId={id} />
       ) : (
