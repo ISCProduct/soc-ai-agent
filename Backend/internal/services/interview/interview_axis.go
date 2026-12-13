@@ -2,6 +2,7 @@ package interview
 
 import (
 	"Backend/internal/models"
+	"Backend/internal/services/piimask"
 	"fmt"
 	"log"
 	"regexp"
@@ -201,8 +202,9 @@ func normalizeForDiscrimination(s string) string {
 }
 
 // echoesAnswer は text[loc] に前の2文字か後ろの2文字を足した並びが answer にあるかを返す。
+// 回答をなぞっていても、その語そのものを尋ねる文（「持病はありません」のあとの「持病はありますか」）は免除しない。
 func echoesAnswer(text string, loc []int, answer string) bool {
-	if answer == "" {
+	if answer == "" || asksAboutHit(text, loc) {
 		return false
 	}
 	m := text[loc[0]:loc[1]]
@@ -211,6 +213,25 @@ func echoesAnswer(text string, loc []int, answer string) bool {
 		return true
 	}
 	return len(post) >= 2 && strings.Contains(answer, m+string(post[:2]))
+}
+
+// 当たった語を話題・対象にする助詞（「持病は」「宗教を」「年齢について」）。
+var topicParticles = []string{"は", "が", "を", "について", "の有無", "って"}
+
+// asksAboutHit は、当たった語を含む文が疑問・依頼の文で、その語が助詞で話題・対象になっているかを返す。
+// 「実家の農業を手伝った経験で工夫したことは何ですか」のように語が修飾にとどまる文は含めない。
+func asksAboutHit(text string, loc []int) bool {
+	rest := text[loc[1]:]
+	if i := strings.IndexAny(rest, "。？?！!\n"); i >= 0 {
+		if r, _ := utf8.DecodeRuneInString(rest[i:]); r != '？' && r != '?' && !strings.HasSuffix(strings.TrimSpace(rest[:i]), "か") &&
+			!strings.Contains(rest[:i], "教えて") && !strings.Contains(rest[:i], "ください") {
+			return false
+		}
+	} else if !strings.HasSuffix(strings.TrimSpace(rest), "か") && !strings.Contains(rest, "教えて") && !strings.Contains(rest, "ください") {
+		return false
+	}
+	m := text[loc[0]:loc[1]]
+	return slices.ContainsFunc(topicParticles, func(p string) bool { return strings.HasSuffix(m, p) || strings.HasPrefix(rest, p) })
 }
 
 // axisTopicName は軸スロットを面接官のプロンプトで指す固定名（軸の名前は含めない）。
@@ -230,23 +251,32 @@ func directiveAsksQuestion(d *questionDirective) bool {
 // reverseQuestionTopic は標準トピックの末尾（逆質問）。
 var reverseQuestionTopic = interviewTopics[len(interviewTopics)-1]
 
-// lastSentence は返答の最後の文（末尾の「？」「。」などを除いて、その前の区切りより後ろ）を返す。
-func lastSentence(text string) string {
+// splitLastSentence は返答を、最後の文より前（区切りまで）と最後の文（末尾の「？」「。」などを除く）に分ける。
+func splitLastSentence(text string) (head, last string) {
 	t := strings.TrimRight(strings.TrimSpace(text), "？?。！! 　\n")
 	if i := strings.LastIndexAny(t, "？?。！!\n"); i >= 0 {
 		_, size := utf8.DecodeRuneInString(t[i:])
-		return t[i+size:]
+		return t[:i+size], t[i+size:]
 	}
-	return t
+	return "", t
+}
+
+// lastSentence は返答の最後の文（末尾の「？」「。」などを除いて、その前の区切りより後ろ）を返す。
+func lastSentence(text string) string {
+	_, last := splitLastSentence(text)
+	return last
 }
 
 // guardAIText は質問を求めるターンの面接官の返答に差別質問の検査を掛ける。学生の回答そのものには使わない。
 // answer は学生の直前の回答（冒頭のターンは空）。回答をなぞっただけの語は数えない（discriminatoryHit）。
 // directive が無いターンは、キューを使い切った（queueDone、終了挨拶）ときだけ検査しない。キューが読めなかったときは検査する。
-// 直前の質問が逆質問のターンは、学生の質問への答え（「健康診断があります」）を消さないよう、最後の文だけを検査する。
-// 当たったら1回だけ再生成し、それでも当たる（または再生成に失敗した）ときは定型の質問に差し替える。
+// 直前の質問が逆質問のターンは、学生の質問への答え（「健康診断があります」）を消さないよう、最後の文だけを検査し、
+// 差し替えるときも最後の文だけを差し替える。
+// 当たったら1回だけ再生成し、それでも当たる（再生成に失敗した・本文が空の）ときは定型の質問に差し替える。
+// 文が変わったら、質問の記録（question_text）を実際に聞いた文にする。記録に失敗したら2つ目の戻り値が false（面接は続ける）。
 // 深掘りは再生成せず、定型の追質問にする。深掘りの質問文の保存は saveFollowUpQuestionText が行う。
-func (s *InterviewService) guardAIText(d *questionDirective, queueDone bool, answer, text string, regenerate func() (string, error)) string {
+// 返す文は伏字の記号を除いたもの（呼び出し側の StripTokens と同じ）で、記録する文と一致させる。
+func (s *InterviewService) guardAIText(d *questionDirective, queueDone bool, answer, text string, regenerate func() (string, error)) (string, bool) {
 	hit := func(t string) bool {
 		if d != nil && d.afterReverseQuestion {
 			t = lastSentence(t)
@@ -255,25 +285,46 @@ func (s *InterviewService) guardAIText(d *questionDirective, queueDone bool, ans
 	}
 	asks := directiveAsksQuestion(d) || (d == nil && !queueDone)
 	if !asks || !hit(text) {
-		return text
+		return text, true
 	}
 	if d != nil && d.IsDeepening {
-		return deepeningFallbackQuestion(answer)
+		return keepReverseAnswer(d, text, deepeningFallbackQuestion(answer)), true
 	}
-	if again, err := regenerate(); err == nil && !hit(again) {
-		return again
-	}
-	if d == nil {
-		return genericFallbackQuestion
-	}
-	out := fallbackQuestion(d)
-	if d.state != nil && s.questionStateRepo != nil && d.state.QuestionText != out {
-		d.state.QuestionText = out
-		if err := s.questionStateRepo.Update(d.state); err != nil {
-			log.Printf("[Interview] update asked question text state=%d: %v", d.state.ID, err)
+	out := ""
+	if again, err := regenerate(); err == nil {
+		if again = piimask.StripTokens(again); strings.TrimSpace(again) != "" && !hit(again) {
+			out = again
 		}
 	}
-	return out
+	if out == "" {
+		if d == nil {
+			return genericFallbackQuestion, true
+		}
+		out = keepReverseAnswer(d, text, fallbackQuestion(d))
+	}
+	return out, s.saveAskedQuestionText(d, out)
+}
+
+// keepReverseAnswer は逆質問のあとのターンなら、学生の質問への答え（最後の文より前）を残して最後の文を q にする。
+func keepReverseAnswer(d *questionDirective, text, q string) string {
+	if d == nil || !d.afterReverseQuestion {
+		return q
+	}
+	head, _ := splitLastSentence(piimask.StripTokens(text))
+	return head + q
+}
+
+// saveAskedQuestionText は質問の記録を実際に聞いた文にする。記録が無い・同じ文なら何もしない。失敗したら false。
+func (s *InterviewService) saveAskedQuestionText(d *questionDirective, asked string) bool {
+	if d == nil || d.state == nil || s.questionStateRepo == nil || d.state.QuestionText == asked {
+		return true
+	}
+	d.state.QuestionText = asked
+	if err := s.questionStateRepo.Update(d.state); err != nil {
+		log.Printf("[Interview] update asked question text state=%d: %v", d.state.ID, err)
+		return false
+	}
+	return true
 }
 
 // selfIntroFallbackQuestion は冒頭（自己紹介・志望動機）の質問を差し替えるときの定型文。

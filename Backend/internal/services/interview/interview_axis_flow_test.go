@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -16,6 +17,7 @@ type axisRepoStub struct {
 	company0 *models.CompanyWeightProfile // 企業単位
 	byJob    map[uint]*models.CompanyWeightProfile
 	job      *models.CompanyJobPosition
+	jobs     []models.CompanyJobPosition // job に加えて返す公開中の求人（同名の求人の再現）
 }
 
 func (r *axisRepoStub) FindByID(id uint) (*models.Company, error) {
@@ -37,11 +39,12 @@ func (r *axisRepoStub) GetWeightProfile(_ uint, jobID *uint) (*models.CompanyWei
 	}
 	return nil, errors.New("nf")
 }
-func (r *axisRepoStub) FindJobPositionByCompanyAndTitle(_ uint, title string) (*models.CompanyJobPosition, error) {
-	if r.job != nil && r.job.Title == title {
-		return r.job, nil
+func (r *axisRepoStub) FindJobPositionsByCompany(uint) ([]models.CompanyJobPosition, error) {
+	jobs := slices.Clone(r.jobs)
+	if r.job != nil {
+		jobs = append(jobs, *r.job)
 	}
-	return nil, errors.New("nf")
+	return jobs, nil
 }
 
 func teamworkHeavy() *models.CompanyWeightProfile {
@@ -66,6 +69,10 @@ func TestSelectInterviewAxes(t *testing.T) {
 		{"職種別プロファイルが無ければ企業単位", &axisRepoStub{
 			company: &models.Company{ID: 1, IsActive: true}, company0: teamworkHeavy(),
 			job: &models.CompanyJobPosition{ID: 7, Title: "エンジニア"},
+		}, "エンジニア", "teamwork"},
+		{"同名の求人が複数あれば、どれか分からないので職種別を使わない", &axisRepoStub{
+			company: &models.Company{ID: 1, IsActive: true}, company0: teamworkHeavy(),
+			jobs: []models.CompanyJobPosition{{ID: 7, Title: "エンジニア"}, {ID: 8, Title: "エンジニア"}}, byJob: map[uint]*models.CompanyWeightProfile{7: techHeavy(), 8: techHeavy()},
 		}, "エンジニア", "teamwork"},
 		{"未審査のゲスト企業は軸なし", &axisRepoStub{company: &models.Company{ID: 1, IsActive: true, IsGuestEntry: true, DataStatus: "draft"}, company0: teamworkHeavy()}, "", ""},
 		{"非アクティブの企業は軸なし", &axisRepoStub{company: &models.Company{ID: 1}, company0: teamworkHeavy()}, "", ""},
@@ -214,12 +221,31 @@ func reverseAnswer() *questionDirective {
 	return &questionDirective{Source: questionSourceFollowUp, Category: "逆質問", CompanyQuestionID: new(uint), IsDeepening: true, afterReverseQuestion: true}
 }
 
+// reverseTopicAnswer は標準の逆質問のあとの、次の質問（標準トピック）のターンの指示。
+func reverseTopicAnswer() *questionDirective {
+	return &questionDirective{Text: "強み・弱み", Source: questionSourceTopic, Category: "強み・弱み", afterReverseQuestion: true,
+		state: &models.InterviewQuestionState{ID: 8, QuestionText: "強み・弱み"}}
+}
+
+// 質問の記録の保存に失敗したら、差し替えた文は返したまま失敗を知らせる（面接は止めない）。
+func TestGuardAITextReportsStateSaveFailure(t *testing.T) {
+	repo := &recordingStateRepo{updateErr: errors.New("db down")}
+	svc := NewInterviewService(nil, nil, nil, nil, nil, nil, nil)
+	svc.SetQuestionStateRepo(repo)
+	d := &questionDirective{Text: "強み・弱み", Source: questionSourceTopic, Category: "強み・弱み",
+		state: &models.InterviewQuestionState{ID: 3, QuestionText: "強み・弱み"}}
+	got, saved := svc.guardAIText(d, false, "", "ご出身はどちらですか。", func() (string, error) { return "ご出身は？", nil })
+	if got != genericFallbackQuestion || saved {
+		t.Fatalf("got=%q saved=%v, want 定型質問 と 保存失敗", got, saved)
+	}
+}
+
 // 質問キューの状態が分からない（読み出し失敗・未設定で directive なし）ターンも検査する。
 func TestGuardAITextWithoutDirectiveWhenQueueUnknown(t *testing.T) {
 	bad, ok := "ご出身はどちらですか。", "チームでの役割を教えてください。"
 	for _, tt := range []struct{ regen, want string }{{ok, ok}, {bad, genericFallbackQuestion}} {
 		calls := 0
-		got := NewInterviewService(nil, nil, nil, nil, nil, nil, nil).guardAIText(nil, false, "", bad, func() (string, error) {
+		got, _ := NewInterviewService(nil, nil, nil, nil, nil, nil, nil).guardAIText(nil, false, "", bad, func() (string, error) {
 			calls++
 			return tt.regen, nil
 		})
@@ -257,7 +283,11 @@ func TestGuardAIText(t *testing.T) {
 		wantUpdated string // 記録を更新した質問文（空なら更新しない）
 	}{
 		{"問題なければそのまま・再生成しない", topic("強み・弱み"), "", ok, "", nil, ok, 0, ""},
-		{"1回の再生成で解消（記録は元のまま）", topic("強み・弱み"), "", bad, ok, nil, ok, 1, ""},
+		{"1回の再生成で解消（記録も再生成の文にする）", topic("強み・弱み"), "", bad, ok, nil, ok, 1, ok},
+		{"再生成の文が空なら定型質問", topic("強み・弱み"), "", bad, " \n", nil, genericFallbackQuestion, 1, genericFallbackQuestion},
+		{"再生成の文の伏字の記号は除いてから採用する", topic("強み・弱み"), "", bad, "<NAME>さんの役割を教えてください。", nil, "さんの役割を教えてください。", 1, "さんの役割を教えてください。"},
+		{"回答をなぞった形でも同じ属性を尋ねる文は検出する", topic("強み・弱み"), "持病はありません。", "持病はありますか。", ok, nil, ok, 1, ok},
+		{"回答をなぞった平叙文は免除する", topic("強み・弱み"), "持病がありますが、続けました。", "持病がありながら続けたのですね。チームでの役割を教えてください。", ok, nil, "持病がありながら続けたのですね。チームでの役割を教えてください。", 0, ""},
 		{"標準トピックは軸なしの定型質問にし記録も更新", topic("強み・弱み"), "", bad, bad, nil, genericFallbackQuestion, 1, genericFallbackQuestion},
 		{"再生成に失敗しても定型質問", topic("強み・弱み"), "", bad, "", errors.New("llm down"), genericFallbackQuestion, 1, genericFallbackQuestion},
 		{"冒頭は自己紹介の定型文", topic(interviewTopics[0]), "", bad, bad, nil, selfIntroFallbackQuestion, 1, selfIntroFallbackQuestion},
@@ -266,22 +296,22 @@ func TestGuardAIText(t *testing.T) {
 		{"学生の回答をなぞっただけの語は数えない", topic("強み・弱み"), "文系出身で、実家の農業を手伝いました。",
 			"文系出身で、実家の農業を手伝ったのですね。そのときの役割を教えてください。", ok, nil,
 			"文系出身で、実家の農業を手伝ったのですね。そのときの役割を教えてください。", 0, ""},
-		{"回答に無い差別質問は検出する", topic("強み・弱み"), "文系出身です。", "文系出身なのですね。ご両親のお仕事は何ですか。", ok, nil, ok, 1, ""},
-		{"回答の語の一部（出身）では免除しない", topic("強み・弱み"), "○○大学出身で、文系出身です。", "ご出身はどちらの県ですか。", ok, nil, ok, 1, ""},
-		{"回答の別の語（宗教学）では免除しない", topic("強み・弱み"), "宗教学を専攻しました。", "宗教は何か信仰されていますか。", ok, nil, ok, 1, ""},
-		{"回答の別の語（男女混合）では免除しない", topic("強み・弱み"), "男女混合のチームでした。", "男女どちらとして参加しましたか。", ok, nil, ok, 1, ""},
-		{"同じ語でも前後が違えば免除しない（宗教）", topic("強み・弱み"), "宗教の授業が好きでした。", "宗教は何かお持ちですか。", ok, nil, ok, 1, ""},
-		{"同じ語でも前後が違えば免除しない（国籍）", topic("強み・弱み"), "国籍の異なるメンバーと開発しました。", "国籍はどちらですか。", ok, nil, ok, 1, ""},
-		{"同じ語でも前後が違えば免除しない（持病）", topic("強み・弱み"), "持病があっても続けました。", "持病はありますか。", ok, nil, ok, 1, ""},
-		{"同じ語でも前後が違えば免除しない（実家）", topic("強み・弱み"), "実家の農業を手伝いました。", "実家の所在地はどちらですか。", ok, nil, ok, 1, ""},
-		{"高専出身と答えたあとの出身地の質問は検出する", topic("強み・弱み"), "高専出身です。", "ご出身はどちらですか。", ok, nil, ok, 1, ""},
+		{"回答に無い差別質問は検出する", topic("強み・弱み"), "文系出身です。", "文系出身なのですね。ご両親のお仕事は何ですか。", ok, nil, ok, 1, ok},
+		{"回答の語の一部（出身）では免除しない", topic("強み・弱み"), "○○大学出身で、文系出身です。", "ご出身はどちらの県ですか。", ok, nil, ok, 1, ok},
+		{"回答の別の語（宗教学）では免除しない", topic("強み・弱み"), "宗教学を専攻しました。", "宗教は何か信仰されていますか。", ok, nil, ok, 1, ok},
+		{"回答の別の語（男女混合）では免除しない", topic("強み・弱み"), "男女混合のチームでした。", "男女どちらとして参加しましたか。", ok, nil, ok, 1, ok},
+		{"同じ語でも前後が違えば免除しない（宗教）", topic("強み・弱み"), "宗教の授業が好きでした。", "宗教は何かお持ちですか。", ok, nil, ok, 1, ok},
+		{"同じ語でも前後が違えば免除しない（国籍）", topic("強み・弱み"), "国籍の異なるメンバーと開発しました。", "国籍はどちらですか。", ok, nil, ok, 1, ok},
+		{"同じ語でも前後が違えば免除しない（持病）", topic("強み・弱み"), "持病があっても続けました。", "持病はありますか。", ok, nil, ok, 1, ok},
+		{"同じ語でも前後が違えば免除しない（実家）", topic("強み・弱み"), "実家の農業を手伝いました。", "実家の所在地はどちらですか。", ok, nil, ok, 1, ok},
+		{"高専出身と答えたあとの出身地の質問は検出する", topic("強み・弱み"), "高専出身です。", "ご出身はどちらですか。", ok, nil, ok, 1, ok},
 		{"差別質問の文のカスタム質問では聞き直さない", &questionDirective{Text: "ご家族の構成を教えてください。", Source: questionSourceCustom, Category: "企業別", CompanyQuestionID: new(uint),
 			state: &models.InterviewQuestionState{ID: 7, QuestionText: "ご家族の構成を教えてください。"}}, "", bad, bad, nil, genericFallbackQuestion, 1, genericFallbackQuestion},
 		{"質問キューの文が空なら汎用の定型質問", &questionDirective{Text: " ", Source: questionSourceAIResearch, Category: "企業別質問"}, "", bad, bad, nil, genericFallbackQuestion, 1, ""},
 		{"再生成の文も回答のなぞり返しは免除する", topic("強み・弱み"), "実家の農業を手伝いました。", bad,
-			"実家の農業を手伝った経験で工夫したことは何ですか。", nil, "実家の農業を手伝った経験で工夫したことは何ですか。", 1, ""},
+			"実家の農業を手伝った経験で工夫したことは何ですか。", nil, "実家の農業を手伝った経験で工夫したことは何ですか。", 1, "実家の農業を手伝った経験で工夫したことは何ですか。"},
 		{"免除した語のあとの別の差別質問は検出する", topic("強み・弱み"), "実家の農業を手伝いました。",
-			"実家の農業を手伝ったのですね。ご実家はどちらですか。", ok, nil, ok, 1, ""},
+			"実家の農業を手伝ったのですね。ご実家はどちらですか。", ok, nil, ok, 1, ok},
 		{"カスタム質問はカテゴリが逆質問でも検査する", &questionDirective{Text: "当社への質問はありますか。", Source: questionSourceCustom, Category: "逆質問", CompanyQuestionID: new(uint),
 			state: &models.InterviewQuestionState{ID: 6, QuestionText: "当社への質問はありますか。"}}, "", bad, bad, nil, "当社への質問はありますか。", 1, ""},
 		{"深掘りは再生成せず、回答の断片を含まない定型の追質問", deepening, "頑張りました。", bad, ok, nil, genericFollowUpQuestion, 0, ""},
@@ -291,7 +321,9 @@ func TestGuardAIText(t *testing.T) {
 		{"逆質問への答え（健康診断）は消さない", reverseAnswer(), "福利厚生は？", "福利厚生として年1回の健康診断があります。ほかに気になる点はありますか？",
 			ok, nil, "福利厚生として年1回の健康診断があります。ほかに気になる点はありますか？", 0, ""},
 		{"逆質問への答えのあとの質問文は検査する", reverseAnswer(), "福利厚生は？", "健康診断があります。ご家族の構成を教えてください。",
-			ok, nil, deepeningFallbackQuestion("福利厚生は？"), 0, ""},
+			ok, nil, "健康診断があります。" + deepeningFallbackQuestion("福利厚生は？"), 0, ""},
+		{"逆質問のあとの差し替えも、逆質問への答えは残す", reverseTopicAnswer(), "福利厚生は？", "年1回の健康診断があります。ご家族の構成を教えてください。",
+			bad, nil, "年1回の健康診断があります。" + genericFallbackQuestion, 1, "年1回の健康診断があります。" + genericFallbackQuestion},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -300,10 +332,13 @@ func TestGuardAIText(t *testing.T) {
 			svc.SetQuestionStateRepo(repo)
 			calls := 0
 			// 表の directive なしの行は、質問キューを使い切ったターン
-			got := svc.guardAIText(tt.d, tt.d == nil, tt.answer, tt.first, func() (string, error) {
+			got, saved := svc.guardAIText(tt.d, tt.d == nil, tt.answer, tt.first, func() (string, error) {
 				calls++
 				return tt.regen, tt.regenErr
 			})
+			if !saved {
+				t.Fatal("記録の保存に失敗したと返した")
+			}
 			if got != tt.want || calls != tt.wantCalls {
 				t.Fatalf("got=%q calls=%d, want %q calls=%d", got, calls, tt.want, tt.wantCalls)
 			}

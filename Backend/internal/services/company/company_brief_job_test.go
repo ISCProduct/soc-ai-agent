@@ -41,8 +41,8 @@ func TestBuildCompanyBriefForJob(t *testing.T) {
 			}
 		})
 	}
-	// 未審査のゲスト企業は求人があっても空（briefVisible）
-	guest := &models.Company{Name: "x", IsGuestEntry: true, DataStatus: "draft"}
+	// 未審査のゲスト企業は、有効（IsActive）で求人が公開済みでも空（briefVisible）
+	guest := &models.Company{Name: "x", IsActive: true, IsGuestEntry: true, DataStatus: "draft"}
 	if got := BuildCompanyBriefForJob(guest, nil, &models.CompanyJobPosition{DataStatus: "published", IsActive: true, RequiredSkills: `["Java"]`}); got != "" {
 		t.Errorf("ゲスト企業は空のはず: %q", got)
 	}

@@ -97,6 +97,30 @@ func TestFormatResumeContextDropsAttributes(t *testing.T) {
 			dropped: []string{"架空県立第一高等学校", "架空学園"},
 		},
 		{
+			name:    "値が同じ行にある要配慮の見出しも、次の見出しまで節ごと落とす",
+			text:    "自己PR\n開発経験があります。\n宗教：架空教\n礼拝に毎週参加しています。\n資格\n基本情報技術者",
+			keep:    []string{"開発経験", "基本情報技術者"},
+			dropped: []string{"架空教", "礼拝"},
+		},
+		{
+			name:    "値が同じ行にある学歴の見出しも、次の見出しまで節ごと落とす",
+			text:    "自己PR\n開発経験があります。\n学歴：架空県立第一高等学校 卒業\n架空工科 入学\n資格\n基本情報技術者",
+			keep:    []string{"開発経験", "基本情報技術者"},
+			dropped: []string{"架空県立", "架空工科"},
+		},
+		{
+			name:    "見出しの無い履歴書で、括弧付きの属性ラベルだけの行の次の値も送らない",
+			text:    "生年月日（西暦）\n2000/01/02\nゼミで開発リーダーを務めた。",
+			keep:    []string{"開発リーダー"},
+			dropped: []string{"2000/01/02", "生年月日"},
+		},
+		{
+			name:    "残す節の中の、属性ラベルだけの行の次の値も送らない",
+			text:    "自己PR\nゼミで発表した。\n生年月日（西暦）\n2000/01/02\n性別\n男\n資格\n基本情報技術者",
+			keep:    []string{"ゼミで発表", "基本情報技術者"},
+			dropped: []string{"2000/01/02", "男"},
+		},
+		{
 			name: "属性除去のあとで切り詰める（属性が長くても職歴が残る）",
 			text: strings.Repeat("住所 東京都渋谷区神南1-2-3\n", 200) + "職歴の本文ここ",
 			keep: []string{"職歴の本文ここ"},
@@ -329,9 +353,15 @@ type recordingStateRepo struct {
 	created []models.InterviewQuestionState
 	// countErr は質問キューの読み出しの失敗（DB エラー）を再現する
 	countErr error
+	// updateErr は質問の記録の更新の失敗を再現する。updateErrText があればその文の更新だけ失敗させる
+	updateErr     error
+	updateErrText string
 }
 
 func (r *recordingStateRepo) Update(s *models.InterviewQuestionState) error {
+	if r.updateErr != nil || (r.updateErrText != "" && s.QuestionText == r.updateErrText) {
+		return errors.New("update failed")
+	}
 	r.updates = append(r.updates, *s)
 	return nil
 }
@@ -377,6 +407,8 @@ type turnFixture struct {
 	result      *TurnResult
 	startTrn    bool
 	stateErr    bool // 質問キューの読み出しに失敗するターン
+	// stateUpdateErr は差し替えた質問文の記録だけ失敗するターン（質問キューの進行は通す）
+	stateUpdateErr bool
 }
 
 func (f *turnFixture) run() {
@@ -409,6 +441,9 @@ func (f *turnFixture) run() {
 	)
 	if f.stateErr {
 		f.states.countErr = errors.New("db down")
+	}
+	if f.stateUpdateErr {
+		f.states.updateErrText = genericFallbackQuestion
 	}
 	svc.SetQuestionStateRepo(f.states)
 	svc.SetResumeTextReader(f.reader)
@@ -519,8 +554,17 @@ func TestTurnReplacesDiscriminatoryReplyAndRecordsAskedText(t *testing.T) {
 	// 1回目だけ差別質問 -> 再生成の文を採用
 	g := &turnFixture{t: t, replies: []string{"〇〇県のご出身ですね。", "チームでの役割を教えてください。"}}
 	g.run()
-	if g.result.AIText != "チームでの役割を教えてください。" {
-		t.Fatalf("AIText = %q", g.result.AIText)
+	if g.result.AIText != "チームでの役割を教えてください。" || g.states.lastQuestionText() != "チームでの役割を教えてください。" {
+		t.Fatalf("AIText = %q 記録 = %q, want 再生成の文を返して記録する", g.result.AIText, g.states.lastQuestionText())
+	}
+
+	// 質問の記録の保存に失敗したら、面接は続けて保存の失敗を知らせる
+	for _, start := range []bool{false, true} {
+		e := &turnFixture{t: t, replies: []string{"ご出身はどちらですか？"}, stateUpdateErr: true, startTrn: start}
+		e.run()
+		if e.result.AIText != genericFallbackQuestion || !e.result.UtteranceSaveFailed {
+			t.Fatalf("start=%v: AIText = %q UtteranceSaveFailed = %v", start, e.result.AIText, e.result.UtteranceSaveFailed)
+		}
 	}
 }
 
@@ -535,6 +579,16 @@ func TestTurnPromptCarriesJobSkillsForPosition(t *testing.T) {
 		f.run()
 		if !strings.Contains(f.lastSystem(), "求人の必須スキル: Go") {
 			t.Errorf("start=%v: 求人スキルがプロンプトに届いていない", start)
+		}
+	}
+	// 同名の求人が複数あると、選んだ求人が分からないので求人スキルを入れない
+	dup := &axisRepoStub{company: repo.company, jobs: []models.CompanyJobPosition{*repo.job,
+		{ID: 8, Title: "エンジニア", DataStatus: "published", IsActive: true, RequiredSkills: `["Java"]`}}}
+	for _, start := range []bool{false, true} {
+		f := &turnFixture{t: t, replies: []string{"役割を教えてください。"}, companyRepo: dup, companyID: 1, position: "エンジニア", startTrn: start}
+		f.run()
+		if strings.Contains(f.lastSystem(), "求人の必須スキル") {
+			t.Errorf("start=%v: 同名の求人のどちらかのスキルが入っている", start)
 		}
 	}
 }
@@ -566,9 +620,14 @@ func TestAdvanceQuestionPlanMarksAfterReverseQuestion(t *testing.T) {
 		name     string
 		category string
 		want     bool
-	}{{"逆質問のあと", "逆質問", true}, {"通常の質問のあと", "強み・弱み", false}} {
+		company  bool // 企業のカスタム質問（カテゴリは企業が自由に付ける）
+	}{{"逆質問のあと", "逆質問", true, false}, {"通常の質問のあと", "強み・弱み", false, false},
+		{"カテゴリが逆質問の企業の質問のあとは対象外", "逆質問", false, true}} {
 		t.Run(tt.name, func(t *testing.T) {
 			asked := models.InterviewQuestionState{ID: 1, SessionID: 1, Source: questionSourceTopic, Category: tt.category, QuestionText: tt.category, Status: questionStatusAsked}
+			if tt.company {
+				asked.Source, asked.CompanyQuestionID = questionSourceCustom, new(uint)
+			}
 			repo := &recordingStateRepo{asked: &asked}
 			repo.states = []models.InterviewQuestionState{asked,
 				{ID: 2, SessionID: 1, Source: questionSourceCustom, Category: "企業別", QuestionText: "当社で挑戦したいことは何ですか。", Status: questionStatusPending}}
@@ -646,7 +705,10 @@ func TestStripInferredTendencyLine(t *testing.T) {
 
 // ---- 型アサーションの適合 ----
 
-var _ jobPositionFinder = (*repositories.CompanyRepository)(nil)
+var (
+	_ jobPositionFinder = (*repositories.CompanyRepository)(nil)
+	_ jobPositionFinder = (*repositories.CompanyPublicRepository)(nil) // 本番で注入する型
+)
 
 // ---- #2123: 軸あり/なしで採点（レポート生成）の入力が変わらない ----
 

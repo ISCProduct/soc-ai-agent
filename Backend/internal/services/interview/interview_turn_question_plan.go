@@ -47,7 +47,8 @@ func (s *InterviewService) advanceQuestionPlan(
 		if asked, err := s.questionStateRepo.FindLatestAsked(session.ID); err != nil {
 			return nil, err
 		} else if asked != nil {
-			afterReverse = asked.Category == reverseQuestionTopic
+			// 標準トピックの逆質問とその深掘りだけ。企業の質問はカテゴリを自由に付けられるので含めない（directiveAsksQuestion と同じ）
+			afterReverse = asked.Category == reverseQuestionTopic && asked.CompanyQuestionID == nil
 			asked.Status = questionStatusAnswered
 			if err := s.questionStateRepo.Update(asked); err != nil {
 				return nil, err

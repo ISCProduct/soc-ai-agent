@@ -118,16 +118,21 @@ func (s *InterviewService) Turn(
 	))
 	// Chat失敗時も面接官としての言い換え応答にフォールバックし、ターンを中断させない（#910）
 	aiText, llmOutcome, err := s.chatInterview(ctx, systemPrompt, history)
+	questionSaved := true
 	if err != nil {
 		log.Printf("[Interview] chat error: %v", err)
 		aiText = interviewFallbackReplyText
 	} else {
 		// 質問を求めるターンだけ、就職差別につながる質問が生成されたら1回だけ再生成し、
 		// それでも含まれるなら定型質問にする（#2274）
-		aiText = s.guardAIText(plan.directive, plan.queueDone, userText, aiText, func() (string, error) {
-			text, _, regenErr := s.chatInterview(ctx, systemPrompt, history)
+		var regenOutcome aifailover.Outcome
+		aiText, questionSaved = s.guardAIText(plan.directive, plan.queueDone, userText, aiText, func() (string, error) {
+			text, outcome, regenErr := s.chatInterview(ctx, systemPrompt, history)
+			regenOutcome = outcome
 			return text, regenErr
 		})
+		// 再生成だけがローカルへ縮退したときも ai_fallback に返す
+		llmOutcome.Local = llmOutcome.Local || regenOutcome.Local
 	}
 	aiText = piimask.StripTokens(aiText)
 	followUpSaveFailed := err == nil && !s.saveFollowUpQuestionText(sessionID, plan.directive, aiText)
@@ -161,7 +166,7 @@ func (s *InterviewService) Turn(
 		CustomQuestionsEnabled: companyID > 0 && s.questionStateRepo != nil,
 		AIFallback:             fallbackStages(sttOutcome, llmOutcome, ttsOutcome),
 		STTFailed:              sttFailed,
-		UtteranceSaveFailed:    utteranceSaveFailed || followUpSaveFailed,
+		UtteranceSaveFailed:    utteranceSaveFailed || followUpSaveFailed || !questionSaved,
 	}
 	applyDirectiveToResult(result, plan.directive)
 	return result, nil
@@ -544,14 +549,18 @@ func (s *InterviewService) StartTurn(
 		{"role": "user", "content": "面接を開始してください。最初の自己紹介・志望動機の質問からお願いします。"},
 	}
 	aiText, llmOutcome, err := s.chatInterview(ctx, systemPromptStart, startHistory)
+	questionSaved := true
 	if err != nil {
 		log.Printf("[Interview] chat error: %v", err)
 		aiText = "本日はよろしくお願いします。早速ですが、簡単に自己紹介をお願いできますか？"
 	} else {
-		aiText = s.guardAIText(plan.directive, plan.queueDone, "", aiText, func() (string, error) {
-			text, _, regenErr := s.chatInterview(ctx, systemPromptStart, startHistory)
+		var regenOutcome aifailover.Outcome
+		aiText, questionSaved = s.guardAIText(plan.directive, plan.queueDone, "", aiText, func() (string, error) {
+			text, outcome, regenErr := s.chatInterview(ctx, systemPromptStart, startHistory)
+			regenOutcome = outcome
 			return text, regenErr
 		})
+		llmOutcome.Local = llmOutcome.Local || regenOutcome.Local
 	}
 	aiText = piimask.StripTokens(aiText)
 
@@ -576,7 +585,7 @@ func (s *InterviewService) StartTurn(
 		ResolvedCompanyID:      companyID,
 		CustomQuestionsEnabled: companyID > 0 && s.questionStateRepo != nil,
 		AIFallback:             fallbackStages(aifailover.Outcome{}, llmOutcome, ttsOutcome),
-		UtteranceSaveFailed:    utteranceSaveFailed,
+		UtteranceSaveFailed:    utteranceSaveFailed || !questionSaved,
 	}
 	applyDirectiveToResult(result, plan.directive)
 	return result, nil

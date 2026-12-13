@@ -246,8 +246,8 @@ func EndsWithAt(text string) bool {
 	return strings.HasSuffix(t, "@") || strings.HasSuffix(t, "＠")
 }
 
-// trailingLocalPart は、行末で割れたメールのローカル部と「@」。
-var trailingLocalPart = regexp.MustCompile(`[A-Za-z0-9._%+\-]*[@＠][ 　]*$`)
+// trailingLocalPart は、行末で割れたメールのローカル部と「@」。ローカル部の文字は通常のメール（masking の emailPattern）と同じ。
+var trailingLocalPart = regexp.MustCompile(`[A-Za-z0-9Ａ-Ｚａ-ｚ０-９.!#$%&'*+/=?^_{|}~\-．＿－` + "`" + `]*[@＠][ 　]*$`)
 
 // MaskLeadingDomain は、行頭のドメイン（メールの続き）を伏字にする。EndsWithAt の次のブロックに使う。
 func MaskLeadingDomain(text string) string {

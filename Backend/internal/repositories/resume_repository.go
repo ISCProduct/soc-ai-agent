@@ -164,13 +164,16 @@ WHERE d.rn = 1`
 const maxResumeTextCandidates = 10
 
 // FindLatestResumeText は本人の最新の履歴書の本文（テキストブロックを頁・行順に改行で結合）を返す（#2274）。
-// テキストブロックがあるドキュメントのうち最新を選ぶ（最新が本文空なら古いものにフォールバック）。
+// 空でないテキストブロックがあるドキュメントのうち最新を選ぶ（空白だけなら古いものにフォールバック）。
 // user_id と organization_id の両方で絞り、他人・他組織の履歴書は読めない。
 // 履歴書が無い、またはテキストが無いときは空文字。
 func (r *ResumeRepository) FindLatestResumeText(ctx context.Context, userID, organizationID uint) (string, error) {
 	var docs []models.ResumeDocument
 	db := r.db.WithContext(ctx)
+	// 本文の無い文書（レビュー前のアップロード）が新しい順に並んでも本文のある文書に届くよう、先に絞ってから件数を切る。
+	// TRIM で落ちない空白（全角・改行）だけのブロックは、下のループで飛ばす
 	if err := db.Where("user_id = ? AND organization_id = ?", userID, organizationID).
+		Where("EXISTS (SELECT 1 FROM resume_text_blocks b WHERE b.document_id = resume_documents.id AND TRIM(b.text) <> '')").
 		Order("created_at DESC, id DESC").
 		Limit(maxResumeTextCandidates).
 		Find(&docs).Error; err != nil {

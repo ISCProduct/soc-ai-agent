@@ -113,7 +113,22 @@ var (
 		`|0\d{1,4}-\d{1,4}-\d{3,4}|[A-Za-z0-9._+-]+@[A-Za-z0-9-]+\.[A-Za-z0-9.-]+|^\s*(男|女|男性|女性)\s*$|[都道府県].{1,8}[市区町村郡].{0,12}\d`)
 	// 先頭行の氏名らしき行（姓と名を空白で区切った短い行）
 	resumeNameLike = regexp.MustCompile(`^[\p{Han}\p{Hiragana}\p{Katakana}ー]{1,5}[\s　]+[\p{Han}\p{Hiragana}\p{Katakana}ー]{1,5}$`)
+	// 1行で値が完結する属性の見出しの語。「性別: 男」はその行だけ落とし、節は切り替えない。
+	// これ以外の落とす見出し（宗教・学歴・家族など）は、値が同じ行にあっても次の見出しまで節ごと落とす。
+	resumeSingleLineAttributeWords = []string{"氏名", "ふりがな", "フリガナ", "名前", "性別", "生年", "年齢", "住所", "連絡先", "電話", "携帯",
+		"メール", "国籍", "本籍", "出身", "最寄", "通勤", "配偶", "扶養", "写真", "血液型"}
+	// 値が次の行にある属性の見出しだけの行（「生年月日（西暦）」「性別：」）。次の短い行は値なので送らない
+	resumeBareAttributeLabel = regexp.MustCompile(`^(氏名|ふりがな|フリガナ|名前|生年月日|年齢|性別|住所|現住所|電話|TEL|Tel|tel|携帯|メール|E-?mail|e-?mail|mail|本籍|国籍|配偶者|扶養|連絡先|血液型|出身地|最寄駅?)` +
+		`[\s　]*([（(][^）)]*[）)])?[\s　]*[:：]?$`)
 )
+
+// maxResumeAttributeValueRunes は、属性の見出しだけの行の次の行を値とみなす長さの上限（piimask と同じ）。
+const maxResumeAttributeValueRunes = 40
+
+// isSingleLineAttribute は、値が同じ行で完結する属性の見出しかを返す。
+func isSingleLineAttribute(label string) bool {
+	return slices.ContainsFunc(resumeSingleLineAttributeWords, func(w string) bool { return strings.Contains(label, w) })
+}
 
 // resumeHeadingKind は行が節の見出しなら "keep"/"drop"・見出し名・見出しの後ろに続く本文（「自己PR: …」）を返す。
 // 見出しでなければ kind は空。
@@ -177,22 +192,26 @@ func isSensitiveHeading(label string) bool {
 
 // sanitizeResume は履歴書本文から、職歴・資格・自己PR・志望動機の節だけを残し、残した行の学校名を伏字にする。
 // 見出しが1つも取れないときは、属性らしい行（生年月日・住所・電話・メール・性別・氏名らしき先頭行）を
-// 除外した残りを返す。どちらの場合も、節の中の属性行は落とす。切り詰めは呼び出し側が属性除去のあとに行う。
+// 除外した残りを返す。どちらの場合も、節の中の属性行と、属性の見出しだけの行の次の値の行は落とす。
+// 落とす見出しは、1行で値が完結する属性（isSingleLineAttribute）ならその行だけ、それ以外（宗教・学歴など）は
+// 値が同じ行にあっても次の見出しまで節ごと落とす。切り詰めは呼び出し側が属性除去のあとに行う。
 // 見出し・属性は定型パターンで照合する。様式の追加はパターンで行う。
 func sanitizeResume(text string) string {
 	lines := strings.Split(text, "\n")
 	hasKeep := slices.ContainsFunc(lines, func(l string) bool { k, _, _ := resumeHeadingKind(l); return k == "keep" })
 	var out []string
-	section := "" // 見出しのない先頭部分は ""
-	content := 0  // 見出し以外の行の通し番号（氏名らしき行は先頭3行だけ見る）
+	section := ""           // 見出しのない先頭部分は ""
+	content := 0            // 見出し以外の行の通し番号（氏名らしき行は先頭3行だけ見る）
+	afterBareLabel := false // 直前が属性の見出しだけの行（次の行は値）
 	for _, raw := range lines {
 		line := strings.TrimSpace(raw)
 		if line == "" {
 			continue
 		}
 		if kind, label, rest := resumeHeadingKind(line); kind != "" {
-			if kind == "drop" && rest != "" {
-				continue // 「性別: 男」のように値が同じ行にある項目は、その行だけ落として節は切り替えない
+			afterBareLabel = false
+			if kind == "drop" && rest != "" && isSingleLineAttribute(label) {
+				continue // 「性別: 男」のように1行で完結する項目は、その行だけ落として節は切り替えない
 			}
 			section = kind
 			if kind == "keep" {
@@ -204,6 +223,16 @@ func sanitizeResume(text string) string {
 			continue
 		}
 		content++
+		if afterBareLabel {
+			afterBareLabel = false
+			if len([]rune(line)) <= maxResumeAttributeValueRunes {
+				continue
+			}
+		}
+		if resumeBareAttributeLabel.MatchString(line) {
+			afterBareLabel = true
+			continue
+		}
 		if (hasKeep && section != "keep") || section == "drop" {
 			continue
 		}

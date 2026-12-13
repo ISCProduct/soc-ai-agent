@@ -136,7 +136,8 @@ func TestFindLatestResumeText_ScopesByUserAndOrganization(t *testing.T) {
 	db, mock := newResumeMockDB(t)
 	repo := NewResumeRepository(db)
 
-	mock.ExpectQuery("SELECT.*resume_documents.*user_id = \\? AND organization_id = \\?.*ORDER BY created_at DESC, id DESC.*LIMIT").
+	// 本文の無い新しいアップロードが多くても古い本文に届くよう、本文のある文書に絞ってから件数を切る
+	mock.ExpectQuery("SELECT.*resume_documents.*user_id = \\? AND organization_id = \\?.*EXISTS.*resume_text_blocks.*ORDER BY created_at DESC, id DESC.*LIMIT").
 		WithArgs(uint(7), uint(3), maxResumeTextCandidates).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "organization_id"}).AddRow(21, 7, 3).AddRow(20, 7, 3))
 	// 最新(21)は本文が空 -> 古い(20)にフォールバック

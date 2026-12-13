@@ -100,13 +100,15 @@ func (s *InterviewService) resolveCompanyInfoForPosition(companyID uint, company
 	return strings.TrimSpace(clientInfo)
 }
 
-// jobPositionFinder は職種名から募集職種を引く面。CompanyBriefReader に足さず、
+// jobPositionFinder は企業の公開中の募集職種を引く面。CompanyBriefReader に足さず、
 // 実装（CompanyRepository）が持っていれば使う任意の面にして、既存の注入先を壊さない。
 type jobPositionFinder interface {
-	FindJobPositionByCompanyAndTitle(companyID uint, title string) (*models.CompanyJobPosition, error)
+	FindJobPositionsByCompany(companyID uint) ([]models.CompanyJobPosition, error)
 }
 
-// findJobPosition は応募職種名に一致する募集職種を返す。一致しない・引けないときは nil。
+// findJobPosition は応募職種名に一致する、公開中の募集職種を返す。一致しない・引けないときは nil。
+// 面接画面は求人ではなく職種名（固定の一覧）を送るので、職種名で引く。同じ企業に同名の求人が
+// 複数あると学生がどれを想定しているか分からないので、1件に決まるときだけ使う。
 func (s *InterviewService) findJobPosition(companyID uint, position string) *models.CompanyJobPosition {
 	position = strings.TrimSpace(position)
 	if companyID == 0 || position == "" || s.companyRepo == nil {
@@ -118,11 +120,21 @@ func (s *InterviewService) findJobPosition(companyID uint, position string) *mod
 		log.Printf("[Interview] company repo does not implement jobPositionFinder: %T", s.companyRepo)
 		return nil
 	}
-	job, err := finder.FindJobPositionByCompanyAndTitle(companyID, position)
-	if err != nil || job == nil {
+	jobs, err := finder.FindJobPositionsByCompany(companyID)
+	if err != nil {
 		return nil
 	}
-	return job
+	var found *models.CompanyJobPosition
+	for i := range jobs {
+		if strings.TrimSpace(jobs[i].Title) != position {
+			continue
+		}
+		if found != nil {
+			return nil
+		}
+		found = &jobs[i]
+	}
+	return found
 }
 
 // lookupCompanyProfile は共有キャッシュ（companies）から企業スナップショットを読む。
