@@ -493,7 +493,7 @@ func (c *InterviewController) Turn(ctx echo.Context) error {
 	}
 
 	result, err := c.interviewService.Turn(
-		interviewsvc.WithCompanyQuestionHints(r.Context(), questionHints),
+		interviewsvc.WithInterviewStage(interviewsvc.WithCompanyQuestionHints(r.Context(), questionHints), interviewsvc.ParseInterviewStage(r.FormValue("stage"))),
 		userID,
 		sessionID,
 		audioData,
@@ -567,6 +567,8 @@ func (c *InterviewController) StartTurn(ctx echo.Context) error {
 		TotalQuestions          int      `json:"total_questions"`
 		QuestionElapsedSeconds  int      `json:"question_elapsed_seconds"`
 		QuestionDurationSeconds int      `json:"question_duration_seconds"`
+		// 面接の段階（first/second/final。SOCAIAGENT-853）。不明な値は指定なしとして扱う
+		Stage string `json:"stage"`
 	}
 	if err := ctx.Bind(&req); err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, "invalid request body")
@@ -576,7 +578,7 @@ func (c *InterviewController) StartTurn(ctx echo.Context) error {
 	}
 
 	result, err := c.interviewService.StartTurn(
-		interviewsvc.WithCompanyQuestionHints(ctx.Request().Context(), req.QuestionHints),
+		interviewsvc.WithInterviewStage(interviewsvc.WithCompanyQuestionHints(ctx.Request().Context(), req.QuestionHints), interviewsvc.ParseInterviewStage(req.Stage)),
 		userID,
 		sessionID,
 		req.CompanyName,
