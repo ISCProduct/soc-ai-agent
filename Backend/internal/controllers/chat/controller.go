@@ -4,6 +4,7 @@ import (
 	"Backend/domain/repository"
 	"Backend/internal/controllers/httpapi"
 	"Backend/internal/models"
+	"Backend/internal/safego"
 	"Backend/internal/services/chat"
 	"Backend/internal/services/costs"
 	"Backend/internal/services/diagnosis"
@@ -37,7 +38,8 @@ type ChatController struct {
 	jobs            shared.JobEnqueuer
 	quality         *diagnosis.QualityService
 	matchingTimers  sync.Map // key: sessionID, value: *time.Timer（デバウンス用）
-	matchingRunning sync.Map // key: sessionID, value: struct{}（実行中の多重起動防止, #1167）
+	matchingMu      sync.Mutex
+	matchingRunning map[string]bool // key: sessionID, value: 実行中に捨てた要求があるか（多重起動防止 #1167、完了後に1回だけ再実行）
 	aiBudget        costs.AIBudgetStatusProvider
 }
 
@@ -132,15 +134,16 @@ func (c *ChatController) runBackgroundMatching(userID uint, sessionID string) {
 	// 同一セッションの計算が走っている間は捨てる（#1167）。
 	// デバウンスは「まだ発火していないタイマー」しか止められないため、計算が数分かかると
 	// 前の計算中に次が始まり、同じ user_company_matches 行への UPDATE が競合する。
-	//
-	// ponytail: 捨てた分の最新メッセージは、次のメッセージでの再スケジュールまで反映されない。
-	// 反映漏れが問題になるなら、実行中フラグに「保留」を持たせて完了後に1回だけ再実行する
-	// (coalescing) へ広げる。
-	if _, running := c.matchingRunning.LoadOrStore(sessionID, struct{}{}); running {
-		log.Printf("[Chat] Background matching already running, skipped: user=%d session=%s", userID, sessionID)
+	// 捨てた要求があれば、完了後に1回だけ再実行して最新のメッセージを反映する（何回捨てても1回）。
+	if !c.startMatchingRun(sessionID) {
+		log.Printf("[Chat] Background matching already running, rerun after completion: user=%d session=%s", userID, sessionID)
 		return
 	}
-	defer c.matchingRunning.Delete(sessionID)
+	defer func() {
+		if c.finishMatchingRun(sessionID) {
+			safego.Go(func() { c.runBackgroundMatching(userID, sessionID) })
+		}
+	}()
 
 	// バックグラウンドには actor が届かない。載せないと AI 理由の費用が誰の予算にも入らない。
 	// 予算判定もリクエストの context にしか載らないので、ここで載せ直す。
@@ -184,6 +187,30 @@ retryLoop:
 
 	log.Printf("[Chat] ALERT: background matching permanently failed: user=%d session=%s attempts=%d err=%v", userID, sessionID, matchingRetryMaxAttempts, lastErr)
 	c.notifyMatchingFailure(userID, sessionID, lastErr)
+}
+
+// startMatchingRun は実行中の印を付ける。すでに実行中なら、捨てた要求として記録して false を返す。
+func (c *ChatController) startMatchingRun(sessionID string) bool {
+	c.matchingMu.Lock()
+	defer c.matchingMu.Unlock()
+	if _, running := c.matchingRunning[sessionID]; running {
+		c.matchingRunning[sessionID] = true
+		return false
+	}
+	if c.matchingRunning == nil {
+		c.matchingRunning = map[string]bool{}
+	}
+	c.matchingRunning[sessionID] = false
+	return true
+}
+
+// finishMatchingRun は実行中の印を外し、実行中に捨てた要求があったかを返す。
+func (c *ChatController) finishMatchingRun(sessionID string) bool {
+	c.matchingMu.Lock()
+	defer c.matchingMu.Unlock()
+	skipped := c.matchingRunning[sessionID]
+	delete(c.matchingRunning, sessionID)
+	return skipped
 }
 
 func (c *ChatController) enqueueDiagnosisQuality(userID uint, sessionID string) {
@@ -400,7 +427,14 @@ func (c *ChatController) GetRecommendations(ctx echo.Context) error {
 	minAxes := matching.MinMatchedAxisCount(displayed)
 	recs := matching.BuildRecommendations(displayed, reasonScores)
 	c.attachFeedback(userID, recs)
+	// 希望で並べたときは「希望に合う理由」と本人の希望を付ける（SOCAIAGENT-850）
+	var preference *matching.PreferenceSummary
+	if pref, ok := c.matchingService.SessionPreference(ctx.Request().Context(), userID, sessionID); ok && matching.PreferenceIsCurrent(pref, displayed) {
+		matching.AttachPreference(recs, displayed, pref)
+		preference = matching.PreferenceSummaryOf(pref)
+	}
 	return ctx.JSON(http.StatusOK, matching.RecommendationResponse{
+		Preference:          preference,
 		Recommendations:     recs,
 		EvaluatedCategories: evaluatedCategories,
 		IsProvisional:       matching.IsRecommendationProvisional(evaluatedCategories, diagConf, diagFlags, minAxes),
@@ -645,8 +679,8 @@ func (c *ChatController) SendReport(ctx echo.Context) error {
 		return httpapi.InternalError(err)
 	}
 
-	// おすすめ企業取得（最大5件）
-	matches, _ := c.matchingService.GetTopMatches(ctx.Request().Context(), userID, req.SessionID, 5)
+	// おすすめ企業取得（最大5件）。メールは希望の段の見出しを出さないので、志向の近さの順（SOCAIAGENT-850）
+	matches, _ := c.matchingService.GetTopMatchesByScore(ctx.Request().Context(), userID, req.SessionID, 5)
 	userScores, _ := c.chatService.GetUserScores(userID, req.SessionID)
 	userScores = c.matchingService.ReasonScores(userID, userScores)
 

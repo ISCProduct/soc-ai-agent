@@ -447,3 +447,8 @@ variable "github_repository" {
   type        = string
   default     = "ISCProduct/soc-ai-agent"
 }
+
+variable "contact_notify_emails" {
+  type        = string
+  description = "お問い合わせフォーム（SOCAIAGENT-895）の受付を知らせる運営のメールアドレス（カンマ区切り）。開示請求・削除依頼もここに届く。既定は置かない（決めずに apply させない）"
+}
