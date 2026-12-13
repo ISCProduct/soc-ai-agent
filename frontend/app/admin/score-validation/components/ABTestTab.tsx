@@ -24,7 +24,7 @@ import {
   Typography,
 } from '@mui/material'
 import AddIcon from '@mui/icons-material/Add'
-import { formatPercent, formatRate } from '@/lib/admin/score-validation'
+import { formatPercent, formatRate, parseTrafficRatio } from '@/lib/admin/score-validation'
 import { ErrorState } from '@/components/common/ErrorState'
 import type { Variant, VariantResult } from '../types'
 
@@ -37,9 +37,10 @@ export function ABTestTab({ headers }: { headers: Record<string, string> }) {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [createOpen, setCreateOpen] = useState(false)
-  const [createError, setCreateError] = useState('')
   const [form, setForm] = useState({ experiment_name: '', variant_name: '', description: '', traffic_ratio: '0.5' })
   const [submitting, setSubmitting] = useState(false)
+  const [dialogError, setDialogError] = useState('')
+  const [ratioError, setRatioError] = useState('')
 
   const fetchVariants = useCallback(() => {
     setLoading(true)
@@ -77,26 +78,51 @@ export function ABTestTab({ headers }: { headers: Record<string, string> }) {
     return () => { stale = true }
   }, [selectedExp, resultsAttempt, headers])
 
+  const closeCreate = () => {
+    setCreateOpen(false)
+    setForm({ experiment_name: '', variant_name: '', description: '', traffic_ratio: '0.5' })
+    setDialogError('')
+    setRatioError('')
+  }
+
   const openCreate = () => {
-    setCreateError('')
+    setDialogError('')
+    setRatioError('')
     setCreateOpen(true)
   }
 
   const handleCreate = async () => {
+    const ratio = parseTrafficRatio(form.traffic_ratio)
+    if (ratio === null) {
+      setRatioError('0 より大きく 1 以下の数を入れてください')
+      return
+    }
+    setRatioError('')
+    setDialogError('')
     setSubmitting(true)
-    setCreateError('')
     try {
       const res = await fetch('/api/admin/score-validation/variants', {
         method: 'POST',
         headers: { ...headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...form, traffic_ratio: parseFloat(form.traffic_ratio) }),
+        body: JSON.stringify({ ...form, traffic_ratio: ratio }),
       })
-      if (!res.ok) throw new Error('作成に失敗しました')
-      setCreateOpen(false)
-      setForm({ experiment_name: '', variant_name: '', description: '', traffic_ratio: '0.5' })
+      if (!res.ok) {
+        const data: unknown = await res.json().catch(() => null)
+        const message =
+          typeof data === 'object' &&
+          data !== null &&
+          'error' in data &&
+          typeof data.error === 'string' &&
+          data.error !== ''
+            ? data.error
+            : '作成に失敗しました'
+        setDialogError(message)
+        return
+      }
+      closeCreate()
       fetchVariants()
-    } catch (e: unknown) {
-      setCreateError(e instanceof Error ? e.message : '作成に失敗しました')
+    } catch {
+      setDialogError('作成に失敗しました。通信状況を確認して、もう一度お試しください')
     } finally {
       setSubmitting(false)
     }
@@ -206,11 +232,11 @@ export function ABTestTab({ headers }: { headers: Record<string, string> }) {
         </Box>
       )}
 
-      <Dialog open={createOpen} onClose={() => { if (!submitting) setCreateOpen(false) }} maxWidth="sm" fullWidth aria-labelledby="variant-create-title">
+      <Dialog open={createOpen} onClose={() => { if (!submitting) closeCreate() }} maxWidth="sm" fullWidth aria-labelledby="variant-create-title">
         <DialogTitle id="variant-create-title">バリアント作成</DialogTitle>
         <DialogContent>
-          {createError && <Alert severity="error" sx={{ mt: 1 }}>{createError}</Alert>}
           <Stack spacing={2} mt={1}>
+            {dialogError && <Alert severity="error" role="alert">{dialogError}</Alert>}
             <TextField
               label="実験名"
               value={form.experiment_name}
@@ -234,17 +260,22 @@ export function ABTestTab({ headers }: { headers: Record<string, string> }) {
               rows={2}
             />
             <TextField
-              label="トラフィック比率 (0〜1)"
+              label="トラフィック比率 (0より大きく1以下)"
               type="number"
               value={form.traffic_ratio}
-              onChange={e => setForm(f => ({ ...f, traffic_ratio: e.target.value }))}
-              inputProps={{ min: 0.01, max: 1, step: 0.05 }}
+              onChange={e => {
+                setForm(f => ({ ...f, traffic_ratio: e.target.value }))
+                setRatioError('')
+              }}
+              inputProps={{ min: 0, max: 1, step: 0.05 }}
+              error={!!ratioError}
+              helperText={ratioError}
               fullWidth
             />
           </Stack>
         </DialogContent>
         <DialogActions>
-          <Button disabled={submitting} onClick={() => { if (!submitting) setCreateOpen(false) }}>キャンセル</Button>
+          <Button disabled={submitting} onClick={closeCreate}>キャンセル</Button>
           <Button
             variant="contained"
             onClick={handleCreate}

@@ -72,7 +72,7 @@ test.describe('ホームの次にやること（狭い画面）', () => {
 
 test.describe('全画面メニュー', () => {
   test('ホーム以外からホームとマッチング結果へ戻れ、現在地が分かる', async ({ page }) => {
-    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.setViewportSize({ width: 375, height: 800 })
     await setupAuth(page, TEST_USER)
     await page.route('**/api/schedule', (route) => route.fulfill(json([])))
 
