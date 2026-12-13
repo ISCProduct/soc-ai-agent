@@ -3,6 +3,7 @@ package companyauth
 import (
 	"Backend/internal/safego"
 	"Backend/internal/services/shared"
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -53,20 +54,49 @@ func (s *CompanyUserService) RequestPasswordReset(req ForgotPasswordRequest) err
 		return err
 	}
 
-	if s.email != nil {
-		// メール送信をリクエストパスから外す。
+	if s.jobs != nil || s.email != nil {
+		// メール送信（キュー投入を含む）をリクエストパスから外す。
 		// 同期送信だと「未登録=SELECTのみ(〜1ms)」と「登録済み=外部API往復(数百ms)」で
 		// 応答時間が2〜3桁変わり、本文とステータスを揃えてもタイミングで存在が漏れる。
 		//
 		// 送信失敗はログのみ。エラーを返すと送信可否から存在が漏れる。
 		addr, userID := user.Email, user.ID
 		safego.Go(func() {
+			if s.jobs != nil {
+				err := s.jobs.EnqueueCompanyPasswordReset(userID, token)
+				if err == nil {
+					return
+				}
+				log.Printf("[CompanyUserService] enqueue password reset email failed, fallback sync company_user_id=%d error=%v", userID, err)
+			}
+			if s.email == nil {
+				return
+			}
 			if err := s.email.SendCompanyUserPasswordReset(addr, token); err != nil {
 				log.Printf("[CompanyUserService] password reset email failed company_user_id=%d error=%v", userID, err)
 			}
 		})
 	}
 	return nil
+}
+
+// DeliverCompanyPasswordReset はキューのワーカーから再設定メールを送る（SOCAIAGENT-953）。
+// 宛先は ID で引き直し、トークンが今も有効な再設定と一致するときだけ送る
+// （再発行・使用済み・期限切れ・無効化で使えなくなったリンクは送らない）。
+func (s *CompanyUserService) DeliverCompanyPasswordReset(_ context.Context, companyUserID uint, token string) error {
+	if s.email == nil {
+		return nil
+	}
+	user, err := s.users.FindByID(companyUserID)
+	if err != nil {
+		return err
+	}
+	if user == nil || user.Disabled() || user.PasswordResetTokenHash == nil || *user.PasswordResetTokenHash != hashToken(token) ||
+		user.PasswordResetExpiresAt == nil || s.now().After(*user.PasswordResetExpiresAt) {
+		log.Printf("[CompanyUserService] password reset email skipped (no longer valid) company_user_id=%d", companyUserID)
+		return nil
+	}
+	return s.email.SendCompanyUserPasswordReset(user.Email, token)
 }
 
 // ResetPassword はトークンを検証してパスワードを再設定し、そのままログインさせる。
