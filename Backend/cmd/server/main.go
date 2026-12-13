@@ -12,6 +12,7 @@ import (
 	companycontrollers "Backend/internal/controllers/company"
 	companysearchcontrollers "Backend/internal/controllers/companysearch"
 	consultationcontrollers "Backend/internal/controllers/consultation"
+	contactcontrollers "Backend/internal/controllers/contact"
 	escontrollers "Backend/internal/controllers/es"
 	githubcontrollers "Backend/internal/controllers/github"
 	graduateoutcomecontrollers "Backend/internal/controllers/graduateoutcome"
@@ -44,6 +45,7 @@ import (
 	"Backend/internal/services/company"
 	"Backend/internal/services/companyauth"
 	"Backend/internal/services/companyportal"
+	contactsvc "Backend/internal/services/contact"
 	"Backend/internal/services/costs"
 	"Backend/internal/services/diagnosis"
 	"Backend/internal/services/edinet"
@@ -317,6 +319,8 @@ func main() {
 	oauthService.SetRefreshTokenService(refreshTokenService)
 	chatService := chat.NewChatService(aiClient, questionWeightRepo, chatMessageRepo, userWeightScoreRepo, aiGeneratedQuestionRepo, predefinedQuestionRepo, jobCategoryRepo, userRepo, userEmbeddingRepo, jobEmbeddingRepo, phaseRepo, progressRepo, sessionValidationRepo, conversationContextRepo)
 	chatService.SetGrowthRecorder(growthRecorder)
+	// 本人の希望（分野・勤務地）を聞き取る（SOCAIAGENT-850。MATCHING_PREFERENCE_TIER=off で聞かない）
+	chatService.SetPreferenceStore(repositories.NewChatSessionPreferenceRepository(db))
 	matchingService := matching.NewMatchingService(userWeightScoreRepo, companyRepo, matchRepo, aiClient)
 	resumeService := resume.NewResumeService(resumeRepo, "storage/resumes", aiClient)
 	// 履歴書を外部の LLM へ送る前の伏字の辞書に、その学生の氏名・メール・学校名を使う。読めないときは送らない
@@ -723,7 +727,10 @@ func main() {
 	assessmentRepo := repositories.NewAssessmentRepository(db)
 	matchingService.SetAssessmentScoreReader(assessmentRepo)
 	// 本人が選んだ職種の募集がある企業を加点する（SOCAIAGENT-670。加点のみ・除外なし）
-	matchingService.SetJobPreferenceReader(repositories.NewJobPreferenceRepository(db))
+	jobPreferenceRepo := repositories.NewJobPreferenceRepository(db)
+	matchingService.SetJobPreferenceReader(jobPreferenceRepo)
+	// 希望（職種・分野・勤務地）への適合の段 → 志向の近さで並べる（SOCAIAGENT-850。MATCHING_PREFERENCE_TIER=off で従来の並び）
+	matchingService.SetPreferenceReader(jobPreferenceRepo)
 	assessmentService := assessmentsvc.NewService(assessmentRepo, matchingService, userWeightScoreRepo)
 	assessmentService.SetGrowthRecorder(growthRecorder)
 	routes.SetupAssessmentRoutes(api, assessmentcontrollers.NewController(assessmentService), cfg.UserSecret, userDeletionService, organizationService, aiBudgetGuards)
@@ -784,6 +791,18 @@ func main() {
 	routes.SetupUserRoutes(api, integratedProfileController, entitlementController, userPreferenceController, studentGuidanceController, studentScoutController, cfg.UserSecret, userDeletionService, organizationService, userAIBudgetController, growthController, videoRetentionController)
 	routes.SetupCollectiveInsightRoutes(api, collectiveInsightController, cfg.UserSecret, userDeletionService, organizationService)
 	api.POST("/company-entry", companyEntryController.Submit, echoCompanyEntryRateLimit())
+	// お問い合わせフォーム（SOCAIAGENT-895）。未ログインでも送れ、ログイン中ならユーザー ID を紐づける。
+	contactInquiryRepo := repositories.NewContactInquiryRepository(db)
+	contactNotifyEmails := config.ContactNotifyEmails()
+	// 通知先が無い・送信手段が log なら、受け付けても誰にも届かないので 503 で断る（送ったふりをしない）
+	if !emailService.CanDeliver() {
+		contactNotifyEmails = nil
+	}
+	if len(contactNotifyEmails) == 0 {
+		slog.Error("contact form disabled: CONTACT_NOTIFY_EMAILS is not set or mail transport is log")
+	}
+	contactController := contactcontrollers.NewController(contactsvc.NewService(contactInquiryRepo, contactsvc.AlertMailer{Email: emailService}, contactNotifyEmails, userRepo))
+	routes.SetupContactRoutes(api, contactController, cfg.UserSecret, userDeletionService)
 	api.GET("/whats-new", releaseNoteController.List, routes.EchoUserAuth(cfg.UserSecret, userDeletionService))
 	// 企業応募メールの再送は従来の管理者権限を維持する。
 	api.POST("/admin/company-entry-submissions/:id/resend-email", companyEntryController.ResendEmail, routes.EchoAdminAuth(userRepo, cfg.AdminSecret), routes.EchoRequireAdmin())
@@ -806,7 +825,7 @@ func main() {
 	// 共有シークレットのみで認証する(#861)
 	api.POST("/admin/whats-new/ingest", releaseNoteController.Ingest, routes.EchoStaticSecretAuth(cfg.ServiceSecret))
 
-	startMaintenanceJobs(crawlService, userDeletionService, notificationService, pendingRegistrationRepo, refreshTokenRepo, companyUserRefreshRepo, scoreValidationService, apiCallLogRepo, videoretention.NewPurger(videoRepo, s3UploadService), videoUploadSweeper(videoRepo, s3UploadService))
+	startMaintenanceJobs(crawlService, userDeletionService, notificationService, pendingRegistrationRepo, refreshTokenRepo, companyUserRefreshRepo, scoreValidationService, apiCallLogRepo, contactInquiryRepo, videoretention.NewPurger(videoRepo, s3UploadService), videoUploadSweeper(videoRepo, s3UploadService))
 
 	startServer(e, cfg.ServerPort, interviewService, queueServer, crawlService)
 }

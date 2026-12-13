@@ -31,6 +31,38 @@ describe('resolveChatOutgoingMessage', () => {
     )
   })
 
+  it('否定や複数の希望を含む文章は、選択肢の部分一致で番号にしない', () => {
+    const industries: ChatChoiceOption[] = [
+      { value: '1', label: '1', text: 'IT・ソフトウェア' },
+      { value: '2', label: '2', text: '金融・保険' },
+    ]
+    const places: ChatChoiceOption[] = [{ value: '2', label: '2', text: '神奈川県' }]
+    expect(resolveChatOutgoingMessage('IT・ソフトウェア以外がいい', industries, false)).toBe('IT・ソフトウェア以外がいい')
+    expect(resolveChatOutgoingMessage('IT・ソフトウェアと金融・保険', industries, false)).toBe('IT・ソフトウェアと金融・保険')
+    expect(resolveChatOutgoingMessage('神奈川県以外がいい', places, false)).toBe('神奈川県以外がいい')
+    expect(resolveChatOutgoingMessage('IT・ソフトウェアがいい', industries, false)).toBe('1')
+  })
+
+  it('理由の中の「ない」だけでは否定にせず、選択肢に解決する', () => {
+    expect(resolveChatOutgoingMessage('新しい技術やツールに触れるを選びます。人に頼らないので', choices, false)).toBe('1')
+  })
+
+  it('選択肢の全文と完全一致する候補があれば、それを優先する', () => {
+    const skills: ChatChoiceOption[] = [
+      { value: '1', label: '1', text: 'データ分析' },
+      { value: '2', label: '2', text: 'データ分析・可視化' },
+    ]
+    expect(resolveChatOutgoingMessage('データ分析', skills, false)).toBe('1')
+    expect(resolveChatOutgoingMessage('データ分析・可視化', skills, false)).toBe('2')
+  })
+
+  it('否定の言い回しを含む文章は原文のまま', () => {
+    const industries: ChatChoiceOption[] = [{ value: '1', label: '1', text: 'IT・ソフトウェア' }]
+    for (const text of ['IT・ソフトウェアではない', 'IT・ソフトウェアじゃないところ', 'IT・ソフトウェアはやりたくない', 'IT・ソフトウェアは希望しない', 'IT・ソフトウェアではなく営業']) {
+      expect(resolveChatOutgoingMessage(text, industries, false)).toBe(text)
+    }
+  })
+
   it('選択肢が無いときは原文のまま', () => {
     expect(resolveChatOutgoingMessage('こんにちは', [], false)).toBe('こんにちは')
   })

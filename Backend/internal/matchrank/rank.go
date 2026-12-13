@@ -7,14 +7,28 @@
 package matchrank
 
 import (
+	"Backend/internal/jobpref"
 	"hash/crc32"
 	"strconv"
 )
 
 // OrderSQL は user_company_matches の並び。GORM の Order にそのまま渡す。
+// 先頭は本人の希望（職種・分野・勤務地）への適合の段（SOCAIAGENT-850）。希望なしのセッションは全行 0 なので従来の並び。
 // match_tie_key は生成列で、式は TieKey と同じ CRC32(CONCAT(user_id, ':', company_id))。
 // 式を ORDER BY に書くと索引の順で読めず、filesort に戻る。
-const OrderSQL = "match_score DESC, match_tie_key ASC, company_id ASC, id ASC"
+const OrderSQL = "preference_tier DESC, match_score DESC, match_tie_key ASC, company_id ASC, id ASC"
+
+// LegacyOrderSQL は希望の段を入れない並び（志向の近さだけ）。MATCHING_PREFERENCE_TIER=off のときと、
+// 推薦一覧以外で上位N社を読むとき（品質チェック・分析・メール）に使う。
+const LegacyOrderSQL = "match_score DESC, match_tie_key ASC, company_id ASC, id ASC"
+
+// Order は、いま使う並び。MATCHING_PREFERENCE_TIER=off なら、保存済みの段を無視して従来の並びにする（切り戻し）。
+func Order() string {
+	if !jobpref.Enabled() {
+		return LegacyOrderSQL
+	}
+	return OrderSQL
+}
 
 // TieKey は MySQL の CRC32(CONCAT(user_id, ':', company_id)) と同じ値。
 // hash/crc32 の IEEE は zlib と同じ多項式で、MySQL の CRC32 と一致する。

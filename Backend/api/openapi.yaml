@@ -99,6 +99,8 @@ tags:
     description: リリースノート
   - name: companies
     description: 企業情報の投稿
+  - name: contact
+    description: お問い合わせフォーム（一般・開示請求・削除依頼）
   - name: ops
     description: 監視用（認証なし、またはトークン）
   - name: user
@@ -1322,6 +1324,11 @@ paths:
     get:
       tags: [chat]
       summary: スコアに基づく推薦企業を取得する
+      description: |
+        並びは「本人の希望（職種・分野・勤務地）への適合の段 → 志向の近さ」（SOCAIAGENT-850）。
+        希望で並べたときは、各推薦に `preference_tier`（3=希望に合う、2=確かめられない、1=希望の条件外）と
+        `preference_checks`（項目ごとの判定 `item` / `status` / `text`）が付き、応答に本人の希望 `preference` が付く。
+        希望の条件外の企業も除外しない。`MATCHING_PREFERENCE_TIER=off` で従来の並びに戻る。
       security: [{ userToken: [] }]
       parameters:
         - in: query
@@ -1669,7 +1676,7 @@ paths:
     post:
       tags: [interviews]
       summary: 1ターンを開始する
-      description: "発話数・StartedAt からの経過時間・（フラグ有効時）予算の上限に達すると、AI を呼ばずに固定の締め文と limit_reached=true（limit_reason: utterances / duration / budget）を返す。クライアントは /finish で面接を終える。"
+      description: "発話数・StartedAt からの経過時間・（フラグ有効時）予算の上限に達すると、AI を呼ばずに固定の締め文と limit_reached=true（limit_reason: utterances / duration / budget）を返す。クライアントは /finish で面接を終える。任意の stage（first / second / final）で面接の段階を指定すると、質問の重点をその段階に合わせる。不明な値・未指定は指定なしとして従来どおりの質問になる（SOCAIAGENT-853）。"
       security: [{ userToken: [] }]
       parameters: [{ in: path, name: id, required: true, schema: { type: integer } }]
       responses:
@@ -1681,7 +1688,7 @@ paths:
     post:
       tags: [interviews]
       summary: 1ターンの応答を処理する
-      description: "発話数・StartedAt からの経過時間・（フラグ有効時）予算の上限に達すると、AI を呼ばずに固定の締め文と limit_reached=true（limit_reason: utterances / duration / budget）を返す。クライアントは /finish で面接を終える。"
+      description: "発話数・StartedAt からの経過時間・（フラグ有効時）予算の上限に達すると、AI を呼ばずに固定の締め文と limit_reached=true（limit_reason: utterances / duration / budget）を返す。クライアントは /finish で面接を終える。任意の stage（first / second / final）で面接の段階を指定すると、質問の重点をその段階に合わせる。不明な値・未指定は指定なしとして従来どおりの質問になる（SOCAIAGENT-853）。"
       security: [{ userToken: [] }]
       parameters: [{ in: path, name: id, required: true, schema: { type: integer } }]
       responses:
@@ -5309,6 +5316,47 @@ paths:
         "200":
           description: 受け付けた
         "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /api/contact:
+    post:
+      tags: [contact]
+      summary: お問い合わせを受け付ける
+      description: |
+        プライバシーポリシー第7項が案内する窓口（SOCAIAGENT-895）。未ログインでも送れる。
+        `X-User-Token` があればユーザー ID を紐づける（無効なトークンは未ログイン扱い）。
+        DB に保存し、`CONTACT_NOTIFY_EMAILS` の運営へメールで知らせる。
+        通知先が未設定・送信手段が log のときは受け付けず 503 を返す。
+        IP単位と全体のレート制限が掛かる。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [category, name, email, body]
+              properties:
+                category:
+                  type: string
+                  enum: [general, disclosure, deletion, other]
+                name:
+                  type: string
+                  maxLength: 100
+                email:
+                  type: string
+                  format: email
+                  maxLength: 254
+                body:
+                  type: string
+                  maxLength: 5000
+      responses:
+        "201":
+          description: 受け付けた
+        "400":
+          description: 入力が不正
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "503":
+          description: 通知先・メール送信手段が未設定のため受け付けられない
 
   /api/whats-new:
     get:
