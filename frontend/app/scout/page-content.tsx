@@ -254,11 +254,12 @@ export default function PageContent() {
                 </Box>
                 <Chip size="small" label={SCOUT_STATUS_LABEL[s.status]} />
               </Stack>
-              {/* 企業に実際に出るのは承諾のまま・機能有効のときだけ。それ以外は「開示中」と言わない */}
+              {/* 企業に出るのは承諾のまま・機能有効・公開設定オン・ブロックなしのときだけ。
+                  公開設定とブロックの今の状態はこの一覧では持たないので、「開示中」と断定せず条件付きで伝える */}
               {s.contact_shared_at && (
                 <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
                   {s.status === 'accepted' && contactShareEnabled
-                    ? `この企業にメールアドレスを開示中（${formatWhen(s.contact_shared_at)}に同意）`
+                    ? `この企業へのメールアドレスの開示に同意済み（${formatWhen(s.contact_shared_at)}）。公開設定がオンで、この企業をブロックしていない間だけ、企業の画面に表示されます`
                     : '過去にメールアドレスを開示した記録があります（現在はこの企業に表示されません）'}
                 </Typography>
               )}

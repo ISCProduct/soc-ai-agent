@@ -101,7 +101,8 @@ func TestScoutService_ListCompanyScouts_開示済みのメールだけ付ける(
 			{ID: 1, CompanyID: 1, UserID: 10, Status: models.ScoutStatusAccepted},
 			{ID: 2, CompanyID: 1, UserID: 11, Status: models.ScoutStatusSent},
 		}
-		store.contactEmails = map[uint]string{1: "student-a@example.test"}
+		// 2 は一覧を読んだ後に同意付きで承諾された行（SQL はメールを返すが、返す行の状態はまだ sent）。
+		store.contactEmails = map[uint]string{1: "student-a@example.test", 2: "late@example.test"}
 		svc := NewScoutService(store, fakeVisible{ok: true}, nil, nil, nil, "")
 		svc.contactShareEnabled = func() bool { return enabled }
 
@@ -115,7 +116,7 @@ func TestScoutService_ListCompanyScouts_開示済みのメールだけ付ける(
 		}
 		if enabled {
 			if got[1] != "student-a@example.test" || got[2] != "" {
-				t.Fatalf("有効時のメール: %v", got)
+				t.Fatalf("有効時のメール（承諾済みの行だけに付ける）: %v", got)
 			}
 		} else {
 			if got[1] != "" || store.contactEmailsCalled {
@@ -143,6 +144,7 @@ func TestScoutService_Accept_同時承諾の後着も成功として返す(t *te
 }
 
 // ゲストには同意欄を出さない（機能が有効でも false）。
+// 学生の取得失敗は「機能無効」と区別してエラーで返す（同意欄が消えたまま承諾させない）。
 func TestScoutService_ContactShareEnabledFor(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -150,17 +152,23 @@ func TestScoutService_ContactShareEnabledFor(t *testing.T) {
 		err     error
 		enabled bool
 		want    bool
+		wantErr bool
 	}{
 		{name: "学生で有効", user: &models.User{ID: 10, Email: "a@example.test"}, enabled: true, want: true},
 		{name: "機能無効", user: &models.User{ID: 10, Email: "a@example.test"}, enabled: false},
+		{name: "機能無効なら取得失敗でもエラーにしない", err: errors.New("db down"), enabled: false},
 		{name: "ゲスト", user: &models.User{ID: 10, Email: "g@example.test", IsGuest: true}, enabled: true},
-		{name: "取得失敗は出さない", err: errors.New("db down"), enabled: true},
+		{name: "取得失敗はエラーで返す", err: errors.New("db down"), enabled: true, wantErr: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			svc := NewScoutService(newFakeScoutStore(), fakeVisible{ok: true}, fakeUserReader{user: tc.user, err: tc.err}, nil, nil, "")
 			svc.contactShareEnabled = func() bool { return tc.enabled }
-			if got := svc.ContactShareEnabledFor(10); got != tc.want {
+			got, err := svc.ContactShareEnabledFor(10)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err=%v wantErr=%v", err, tc.wantErr)
+			}
+			if got != tc.want {
 				t.Fatalf("got=%v want=%v", got, tc.want)
 			}
 		})

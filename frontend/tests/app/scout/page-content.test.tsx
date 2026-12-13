@@ -206,7 +206,13 @@ describe('学生のスカウト受信箱', () => {
       fireEvent.click(checkbox)
       fireEvent.click(screen.getByRole('button', { name: '承諾する' }))
       await waitFor(() => expect(accept).toHaveBeenCalledWith(1, true))
-      expect(await screen.findByText(/この企業にメールアドレスを開示中/)).toBeInTheDocument()
+      // 公開設定オフ・ブロックで企業に出なくなるため、「開示中」と断定せず条件付きで伝える
+      expect(
+        await screen.findByText(
+          /メールアドレスの開示に同意済み.*公開設定がオンで、この企業をブロックしていない間だけ、企業の画面に表示されます/,
+        ),
+      ).toBeInTheDocument()
+      expect(screen.queryByText(/開示中/)).not.toBeInTheDocument()
     })
 
     it('チェックしないで承諾すると share_email=false で送り、開示済みとは出さない', async () => {

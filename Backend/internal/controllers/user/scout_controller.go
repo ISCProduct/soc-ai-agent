@@ -21,7 +21,7 @@ type studentScoutService interface {
 	Decline(userID, scoutID uint) (*models.Scout, error)
 	BlockCompany(userID, companyID uint) error
 	ListBlockedCompanyIDs(userID uint) ([]uint, error)
-	ContactShareEnabledFor(userID uint) bool
+	ContactShareEnabledFor(userID uint) (bool, error)
 }
 
 // StudentScoutController は学生側のスカウト受信・辞退・ブロック（#1095）。
@@ -87,12 +87,16 @@ func (c *StudentScoutController) List(ctx echo.Context) error {
 	if err != nil {
 		return mapStudentScoutError(err)
 	}
+	shareEnabled, err := c.scouts.ContactShareEnabledFor(userID)
+	if err != nil {
+		return mapStudentScoutError(err)
+	}
 	return ctx.JSON(http.StatusOK, map[string]any{
 		"items":               out,
 		"total":               total,
 		"blocked_company_ids": blocked,
 		// 承諾時にメール開示の同意欄を出すか（SOCAIAGENT-897）。ゲストには出さない。
-		"contact_share_enabled": c.scouts.ContactShareEnabledFor(userID),
+		"contact_share_enabled": shareEnabled,
 	})
 }
 

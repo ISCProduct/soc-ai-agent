@@ -446,10 +446,15 @@ func (s *ScoutService) ListCompanyScouts(ctx context.Context, companyID uint, li
 		if revealed[rows[i].UserID] {
 			name = names[rows[i].UserID]
 		}
+		// 一覧取得後に承諾された行は、返す状態が未承諾のままなのでメールを付けない（状態と表示を揃える）。
+		email := ""
+		if rows[i].Status == models.ScoutStatusAccepted {
+			email = emails[rows[i].ID]
+		}
 		out = append(out, CompanyScoutView{
 			Scout:        rows[i],
 			StudentName:  name,
-			StudentEmail: emails[rows[i].ID],
+			StudentEmail: email,
 		})
 	}
 	return out, total, nil
@@ -568,10 +573,10 @@ func (s *ScoutService) canShareContact(userID uint) (bool, error) {
 	return u != nil && !u.IsGuest && !u.IsWithdrawn() && strings.TrimSpace(u.Email) != "", nil
 }
 
-// ContactShareEnabledFor はこの学生に承諾時の開示同意欄を出すか。ゲストや取得失敗では出さない。
-func (s *ScoutService) ContactShareEnabledFor(userID uint) bool {
-	ok, err := s.canShareContact(userID)
-	return err == nil && ok
+// ContactShareEnabledFor はこの学生に承諾時の開示同意欄を出すか。ゲスト・機能無効は false。
+// 学生の取得失敗は「機能無効」と区別してエラーで返す（同意欄が消えたまま承諾させない）。
+func (s *ScoutService) ContactShareEnabledFor(userID uint) (bool, error) {
+	return s.canShareContact(userID)
 }
 
 func (s *ScoutService) Decline(userID, scoutID uint) (*models.Scout, error) {

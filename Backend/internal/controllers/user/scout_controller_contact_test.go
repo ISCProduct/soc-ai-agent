@@ -3,6 +3,7 @@ package user
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -19,6 +20,7 @@ import (
 type fakeStudentScoutService struct {
 	gotShare bool
 	called   bool
+	shareErr error
 }
 
 func (f *fakeStudentScoutService) ListStudentScouts(uint, int, int) ([]companyportal.StudentScoutView, int64, error) {
@@ -40,7 +42,28 @@ func (f *fakeStudentScoutService) BlockCompany(uint, uint) error             { r
 func (f *fakeStudentScoutService) ListBlockedCompanyIDs(uint) ([]uint, error) {
 	return []uint{}, nil
 }
-func (f *fakeStudentScoutService) ContactShareEnabledFor(uint) bool { return true }
+func (f *fakeStudentScoutService) ContactShareEnabledFor(uint) (bool, error) {
+	if f.shareErr != nil {
+		return false, f.shareErr
+	}
+	return true, nil
+}
+
+// 同意欄を出すかの判定に失敗したら、一覧を成功（同意欄なし）で返さずエラーにする。
+func TestStudentScoutController_List_同意可否の取得失敗はエラー(t *testing.T) {
+	e := echo.New()
+	req := httptest.NewRequest(http.MethodGet, "/api/user/scouts", nil)
+	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDContextKey, uint(10)))
+	rec := httptest.NewRecorder()
+	ctx := e.NewContext(req, rec)
+	svc := &fakeStudentScoutService{shareErr: errors.New("db down")}
+	if err := NewStudentScoutController(svc).List(ctx); err != nil {
+		e.HTTPErrorHandler(err, ctx)
+	}
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
 
 // SOCAIAGENT-897: 承諾 API は share_email を受け取り、本文なし（従来の画面）は同意なしとして扱う。
 func TestStudentScoutController_Accept_share_email(t *testing.T) {
