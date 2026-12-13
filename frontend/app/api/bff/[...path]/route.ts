@@ -17,6 +17,9 @@ const ALLOWED_PATHS = [
   /^user\/(preferences|industries|guidances|training-consent|scouts|scout-blocks|interview-video-retention)(\/|$)/,
   /^auth\/user$/,
   /^realtime\/token$/,
+  // 技術のマスター検索と、本人の技術の3段階自己評価（SOCAIAGENT-920）
+  /^technologies$/,
+  /^users\/me\/technologies$/,
 ]
 
 const SESSION_ISSUING = /^auth\/(login|register|guest)$/

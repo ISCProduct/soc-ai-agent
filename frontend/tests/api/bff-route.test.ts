@@ -26,6 +26,18 @@ describe('/api/bff/[...path]', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
+  it.each(['technologies', 'users/me/technologies'])('技術の登録で使う %s は Backend へ中継する（SOCAIAGENT-920）', async (path) => {
+    const response = await GET(new NextRequest(`http://localhost:3000/api/bff/${path}?q=go`, { headers: { 'X-User-Token': 'cookie-jwt' } }), ctx(path))
+    expect(response.status).toBe(200)
+    expect(backendCall().url).toMatch(new RegExp(`/api/${path}\\?q=go$`))
+  })
+
+  it.each(['technologies/1', 'users/me/technologies/1', 'users/1/technologies'])('技術のパスに似た %s は 404', async (path) => {
+    const response = await GET(new NextRequest(`http://localhost:3000/api/bff/${path}`), ctx(path))
+    expect(response.status).toBe(404)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
   it('.. を含むパスは 404', async () => {
     const response = await GET(new NextRequest('http://localhost:3000/api/bff/interviews'), ctx('interviews/../admin/users'))
     expect(response.status).toBe(404)
