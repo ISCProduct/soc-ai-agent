@@ -72,6 +72,16 @@ describe('学生の面接の予定', () => {
     expect(screen.queryByRole('link', { name: /参加する/ })).not.toBeInTheDocument()
   })
 
+  it('開始から少し過ぎた面接（面接中）にも参加できる', async () => {
+    const started = new Date(Date.now() - 10 * 60 * 1000).toISOString()
+    mockApplications([
+      app([{ id: 1, application_id: 3, stage: 'final', scheduled_at: started, meeting_provider: 'meet', meeting_url: 'https://meet.google.com/abc-defg-hij', created_at: past }]),
+    ])
+    render(<ApplicationsPage />)
+
+    expect(await screen.findByRole('link', { name: /株式会社サンプルの最終面接に参加する/ })).toBeInTheDocument()
+  })
+
   it('終わった面接は終了と表示し、参加ボタンは出さない', async () => {
     mockApplications([
       app([{ id: 1, application_id: 3, stage: 'second', scheduled_at: past, meeting_provider: 'meet', meeting_url: 'https://meet.google.com/abc-defg-hij', created_at: past }]),

@@ -14,4 +14,4 @@ CREATE TABLE application_stages (
         REFERENCES user_application_statuses (id) ON DELETE CASCADE,
     CONSTRAINT chk_application_stages_stage CHECK (stage IN ('screening', 'first', 'second', 'final', 'offer')),
     CONSTRAINT chk_application_stages_result CHECK (result IN ('pending', 'passed', 'rejected'))
-);
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

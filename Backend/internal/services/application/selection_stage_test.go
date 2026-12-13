@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -72,6 +73,8 @@ func (f *fakeSelectionStore) ListInterviews(_ context.Context, ids []uint) ([]mo
 	}
 	return out, nil
 }
+
+var errDBDown = errors.New("db down")
 
 func stageRow(id, appID uint, stage, result string) models.ApplicationStage {
 	return models.ApplicationStage{ID: id, ApplicationID: appID, Stage: stage, Result: result}
@@ -202,6 +205,10 @@ func TestMoveStage(t *testing.T) {
 			name: "同時更新で先を越されたら409", companyID: 3, appID: 5, status: "applied",
 			next: "first", saveErr: repositories.ErrStageConflict, wantErr: ErrSelectionConflict,
 		},
+		{
+			name: "DB障害は409にしない", companyID: 3, appID: 5, status: "applied",
+			next: "first", saveErr: errDBDown, wantErr: errDBDown,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -252,6 +259,9 @@ func TestValidMeetingURL(t *testing.T) {
 		{"zoom", "https://us02web.zoom.us/j/1234567890?pwd=abc", true},
 		{"zoom", "HTTPS://Zoom.US/j/1", true},
 		{"meet", "https://meet.google.com/abc-defg-hij", true},
+		{"meet", "https://meet.google.com/abc-defg-hij?authuser=0", true},
+		{"zoom", "https://zoom.us/my/sample.room", true},
+		{"zoom", "https://zoom.us/w/123", true},
 		// プロバイダとホストが合わない
 		{"meet", "https://zoom.us/j/1", false},
 		{"zoom", "https://meet.google.com/abc-defg-hij", false},
@@ -273,7 +283,14 @@ func TestValidMeetingURL(t *testing.T) {
 		{"meet", "https://meet.google.com/", false},
 		{"zoom", "", false},
 		{"teams", "https://teams.microsoft.com/l/meetup-join/1", false},
-		{"zoom", "https://zoom.us/j/" + string(make([]byte, 600)), false},
+		{"zoom", "https://zoom.us/j/" + strings.Repeat("1", 600), false},
+		// 全角記号でホストを偽る・正規ホスト上の転送ページ・会議以外のパス
+		{"zoom", "https://evil.com／.zoom.us/j/1", false},
+		{"zoom", "https://evil.com%ef%bc%8f.zoom.us/j/1", false},
+		{"meet", "https://meet.google.com/linkredirect?dest=https://example.com/", false},
+		{"meet", "https://meet.google.com/abc-defg-hij/x", false},
+		{"zoom", "https://zoom.us/s/1", false},
+		{"zoom", "https://zoom.us/j/1%2F..%2Fx", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.provider+" "+tt.url, func(t *testing.T) {
@@ -297,6 +314,10 @@ func TestCreateInterview(t *testing.T) {
 		wantErr   error
 	}{
 		{name: "設定できる", companyID: 3, appID: 5, status: "document_passed"},
+		{name: "最終面接を Meet で設定できる", companyID: 3, appID: 5, status: "interview_in_progress",
+			mutate: func(in *InterviewInput) {
+				in.Stage, in.MeetingProvider, in.MeetingURL = "final", "meet", "https://meet.google.com/abc-defg-hij"
+			}},
 		{name: "他社の応募は403", companyID: 4, appID: 5, status: "applied", wantErr: shared.ErrForbidden},
 		{name: "存在しない応募は403", companyID: 3, appID: 99, status: "applied", wantErr: shared.ErrForbidden},
 		{name: "URLがプロバイダのホストでなければ422", companyID: 3, appID: 5, status: "applied",
@@ -333,7 +354,8 @@ func TestCreateInterview(t *testing.T) {
 			if err != nil {
 				t.Fatalf("unexpected err: %v", err)
 			}
-			if iv.ApplicationID != 5 || store.createdFor != 7 || iv.MeetingURL != valid.MeetingURL || !iv.ScheduledAt.Equal(at) {
+			if iv.ApplicationID != 5 || store.createdFor != 7 || iv.MeetingURL != in.MeetingURL || !iv.ScheduledAt.Equal(at) ||
+				iv.Stage != in.Stage || iv.MeetingProvider != in.MeetingProvider {
 				t.Fatalf("保存内容が違う: %+v for=%d", iv, store.createdFor)
 			}
 		})

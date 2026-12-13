@@ -1,4 +1,5 @@
 import { formatDateTime } from '@/lib/i18n/format'
+import { isTerminalStatus, normalizeApplicationStatus } from '@/lib/application-status'
 
 // 本選考の選考ステップと面接の予定（SOCAIAGENT-911）。企業ポータルと学生画面で共有する。
 // 値と遷移ルールは Backend の services/application/selection_stage.go と揃えること。
@@ -36,6 +37,20 @@ export const MEETING_PROVIDER_LABELS: Record<MeetingProvider, string> = {
   meet: 'Google Meet',
 }
 
+// 会議に入るパスだけを許す（正規ホスト上の転送ページを経由させない）。Backend の meetingPathPatterns と揃える。
+const MEETING_PATH_PATTERNS: Record<MeetingProvider, RegExp> = {
+  zoom: /^\/(j|w|my)\/[A-Za-z0-9._-]+$/,
+  meet: /^\/[a-z]{3}-[a-z]{4}-[a-z]{3}$/,
+}
+
+/**
+ * 選考ステータスが進行中か（終了状態・未応募は false）。
+ * 選考ステップは進行中の応募でしか動かせない（Backend の isOpenApplication と同じ）。
+ */
+export function isOpenApplicationStatus(status: string): boolean {
+  return normalizeApplicationStatus(status) !== 'not_applied' && !isTerminalStatus(status)
+}
+
 const PROGRESS: SelectionStage[] = ['screening', 'first', 'second', 'final', 'offer']
 
 /** 既知の段階へ寄せる。未設定・未知の値は書類として扱う（Backend と同じ）。 */
@@ -68,8 +83,9 @@ export function isAllowedMeetingUrl(provider: MeetingProvider, raw: string): boo
     return false
   }
   if (u.protocol !== 'https:' || u.username || u.password || u.port) return false
-  if (u.pathname === '' || u.pathname === '/') return false
+  if (!MEETING_PATH_PATTERNS[provider].test(u.pathname)) return false
   const host = u.hostname.toLowerCase()
+  if (!/^[a-z0-9.-]+$/.test(host)) return false
   if (provider === 'zoom') return host === 'zoom.us' || host.endsWith('.zoom.us')
   return host === 'meet.google.com'
 }

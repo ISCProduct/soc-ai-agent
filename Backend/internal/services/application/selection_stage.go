@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -37,6 +38,17 @@ const (
 
 // selectionStageOrder は進む順。逆行・段飛ばしはしない（FR-1 の順のとおり）。
 var selectionStageOrder = []string{StageScreening, "first", "second", "final", StageOffer}
+
+// meetingPathPatterns は面接リンクとして受け付けるパス。正規ホスト上の転送ページ
+// （例: Meet の linkredirect）を経由して外部へ誘導されないよう、会議に入るパスだけを許す。
+// frontend/lib/selection-interview.ts と揃えること。
+var meetingPathPatterns = map[string]*regexp.Regexp{
+	"zoom": regexp.MustCompile(`^/(j|w|my)/[A-Za-z0-9._-]+$`),
+	"meet": regexp.MustCompile(`^/[a-z]{3}-[a-z]{4}-[a-z]{3}$`),
+}
+
+// asciiHost はホスト名が英小文字・数字・ハイフン・ドットだけか（全角記号などで見た目を偽らせない）。
+var asciiHost = regexp.MustCompile(`^[a-z0-9.-]+$`)
 
 // interviewStages は面接を設定できる段階。
 var interviewStages = []string{"first", "second", "final"}
@@ -179,6 +191,9 @@ func (s *SelectionService) MoveStage(ctx context.Context, companyID, application
 	if !CanMoveStage(current, next) {
 		return nil, "", fmt.Errorf("%w: 今の選考ステップからは、その段階へ変更できません", ErrSelectionConflict)
 	}
+	// ponytail: ステータスの確認と保存は同じトランザクションではない。確認直後に学生が辞退すると、
+	// 辞退した応募のステップが1つ進みうる（ステップの二重更新は Repository の条件付き UPDATE と UNIQUE で防ぐ）。
+	// 影響はボードの表示だけなので許容する。厳密にするなら応募行を FOR UPDATE で読む。
 	now := s.now()
 	closeID, closeResult, inserts := planStageMove(app.ID, row, next, now)
 	if err := s.store.SaveStageMove(ctx, app.ID, closeID, closeResult, inserts, now); err != nil {
@@ -200,17 +215,18 @@ func validMeetingURL(provider, raw string) bool {
 	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" || u.Opaque != "" {
 		return false
 	}
-	if u.Path == "" || u.Path == "/" {
+	pathOK, ok := meetingPathPatterns[provider]
+	if !ok || !pathOK.MatchString(u.Path) {
 		return false
 	}
 	host := strings.ToLower(u.Hostname())
-	switch provider {
-	case "zoom":
-		return host == "zoom.us" || strings.HasSuffix(host, ".zoom.us")
-	case "meet":
-		return host == "meet.google.com"
+	if !asciiHost.MatchString(host) {
+		return false
 	}
-	return false
+	if provider == "zoom" {
+		return host == "zoom.us" || strings.HasSuffix(host, ".zoom.us")
+	}
+	return host == "meet.google.com"
 }
 
 // CreateInterview は応募に面接の予定と面接リンクを設定する。
@@ -239,6 +255,8 @@ func (s *SelectionService) CreateInterview(ctx context.Context, companyID, appli
 	if current == StageRejected || current == StageOffer {
 		return nil, fmt.Errorf("%w: 選考が終わった応募には面接を設定できません", ErrSelectionConflict)
 	}
+	// ponytail: 判定と保存の間に不合格になると、不合格の応募に面接が付きうる。
+	// 学生側は不合格の応募の面接を返さないので、参加リンクは表に出ない。
 	iv := &models.SelectionInterview{
 		ApplicationID:   app.ID,
 		Stage:           in.Stage,

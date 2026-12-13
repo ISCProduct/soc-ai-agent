@@ -142,11 +142,12 @@ export default function CompanyPortalApplicationsPage() {
   const onMoveStage = async (item: ApplicationListItem, next: SelectionStage) => {
     setUpdatingId(item.id)
     setNotice('')
+    setError('')
     try {
       await companyApplicationService.updateStage(item.id, next)
-      await load(offset, status)
       setNotice(`${item.student_name || '非公開の学生'}を${SELECTION_STAGE_LABELS[next]}にしました`)
-      setError('')
+      // load は失敗しても例外を投げず、自分でエラーを出す。その表示を後から消さない。
+      await load(offset, status)
     } catch (e) {
       setError(e instanceof Error ? e.message : '更新できませんでした')
     } finally {
@@ -244,6 +245,10 @@ export default function CompanyPortalApplicationsPage() {
             }
           />
         </Paper>
+      ) : view === 'board' && items.some((item) => item.selection_stage === undefined) ? (
+        <Alert severity="error">
+          選考ステップを取得できませんでした。時間をおいて再読み込みしてください。一覧表示は使えます。
+        </Alert>
       ) : view === 'board' ? (
         <SelectionBoard
           items={items}
@@ -291,7 +296,9 @@ export default function CompanyPortalApplicationsPage() {
                     <TableCell>
                       <MarkLabel {...applicationMark(item.status)} />
                     </TableCell>
-                    <TableCell>{SELECTION_STAGE_LABELS[toSelectionStage(item.selection_stage)]}</TableCell>
+                    <TableCell>
+                      {item.selection_stage === undefined ? '—' : SELECTION_STAGE_LABELS[toSelectionStage(item.selection_stage)]}
+                    </TableCell>
                     <TableCell>{formatDate(item.applied_at)}</TableCell>
                     <TableCell>{formatDate(item.status_updated_at)}</TableCell>
                     {isOwner && (

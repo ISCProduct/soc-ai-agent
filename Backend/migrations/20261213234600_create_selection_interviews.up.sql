@@ -18,4 +18,4 @@ CREATE TABLE selection_interviews (
         REFERENCES user_application_statuses (id) ON DELETE CASCADE,
     CONSTRAINT chk_selection_interviews_stage CHECK (stage IN ('first', 'second', 'final')),
     CONSTRAINT chk_selection_interviews_provider CHECK (meeting_provider IN ('zoom', 'meet'))
-);
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

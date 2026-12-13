@@ -2,13 +2,14 @@
 
 import { useId } from 'react'
 import { Box, Button, Paper, Stack, Typography } from '@mui/material'
-import type { ApplicationListItem } from '@/lib/company/applications'
+import { statusLabel, type ApplicationListItem } from '@/lib/company/applications'
 import {
   MEETING_PROVIDER_LABELS,
   SELECTION_STAGES,
   SELECTION_STAGE_LABELS,
   canRejectStage,
   formatInterviewAt,
+  isOpenApplicationStatus,
   nextSelectionStage,
   toSelectionStage,
   type SelectionStage,
@@ -73,6 +74,7 @@ function StageColumn({
             const next = nextSelectionStage(stage)
             const iv = nextInterview(item)
             const busy = busyId === item.id
+            const open = isOpenApplicationStatus(item.status)
             return (
               <Paper component="li" key={item.id} sx={{ border: '1px solid', borderColor: 'divider', p: 1.5 }}>
                 <Typography variant="body1" fontWeight={700}>
@@ -92,7 +94,12 @@ function StageColumn({
                     </Typography>
                   )
                 )}
-                {isOwner && (next || canRejectStage(stage)) && (
+                {!open && (
+                  <Typography variant="caption" component="p" color="text.secondary">
+                    選考終了（{statusLabel(item.status)}）
+                  </Typography>
+                )}
+                {isOwner && open && (next || canRejectStage(stage)) && (
                   <Stack direction="row" flexWrap="wrap" gap={1} sx={{ mt: 1 }}>
                     {next && (
                       <Button

@@ -255,9 +255,8 @@ func hardDeleteUserData(tx *gorm.DB, userID uint, collectiveAnonymousID string) 
 
 	// 本選考の面接と選考ステップ（SOCAIAGENT-911）。応募への FK CASCADE でも消えるが、依存を暗黙にしない。
 	// 面接リンクと面接日時を持つので、応募より先に消す。
-	applicationIDs := tx.Model(&models.UserApplicationStatus{}).Select("id").Where("user_id = ?", userID)
 	for _, m := range []any{&models.SelectionInterview{}, &models.ApplicationStage{}} {
-		if err := tx.Where("application_id IN (?)", applicationIDs).Delete(m).Error; err != nil {
+		if err := deleteByUserApplications(tx, userID, m); err != nil {
 			return err
 		}
 	}
@@ -441,4 +440,10 @@ func collectResumeReviewIDs(tx *gorm.DB, documentIDs []uint) ([]uint, error) {
 		return nil, err
 	}
 	return reviewIDs, nil
+}
+
+// deleteByUserApplications は userID の応募にぶら下がる行（application_id を持つテーブル）を消す。
+func deleteByUserApplications(tx *gorm.DB, userID uint, model any) error {
+	applicationIDs := tx.Model(&models.UserApplicationStatus{}).Select("id").Where("user_id = ?", userID)
+	return tx.Where("application_id IN (?)", applicationIDs).Delete(model).Error
 }

@@ -88,7 +88,6 @@ var hardDeleteTargets = []string{
 	"ResumeReviewItem",
 	"ResumeTextBlock",
 	"ResumeReview",
-	"UserApplicationStatus",
 	"SelectionInterview",
 	"ApplicationStage",
 	"ChatMessage",

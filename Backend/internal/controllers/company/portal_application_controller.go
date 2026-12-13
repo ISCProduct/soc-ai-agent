@@ -196,7 +196,10 @@ func (c *CompanyPortalApplicationController) List(ctx echo.Context) error {
 	if c.selection != nil {
 		stages, interviews, err = c.selection.ForCompanyApplications(ctx.Request().Context(), companyID, apps)
 		if err != nil {
-			return mapSelectionError(err)
+			// 選考ステップは後から足した情報なので、取れなくても応募一覧は返す。
+			// selection_stage が無いことで、画面はボードの代わりにエラーを出す。
+			httpapi.LogError(err)
+			stages, interviews = nil, nil
 		}
 	}
 

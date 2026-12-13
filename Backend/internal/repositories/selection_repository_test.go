@@ -95,3 +95,63 @@ func TestCreateInterview_所属学園が分からなければ保存しない(t *
 		t.Fatal(err)
 	}
 }
+
+// 行が無い応募（既存の応募）を初めて進めるときは UPDATE を出さず INSERT だけにする。
+func TestSaveStageMove_行が無い応募はINSERTだけ(t *testing.T) {
+	repo, mock := newSelectionRepo(t)
+	mock.ExpectBegin()
+	mock.ExpectExec("INSERT INTO `application_stages`").WillReturnResult(sqlmock.NewResult(1, 2))
+	mock.ExpectCommit()
+
+	err := repo.SaveStageMove(context.Background(), 5, 0, "passed", []models.ApplicationStage{
+		{ApplicationID: 5, Stage: "screening", Result: "passed"},
+		{ApplicationID: 5, Stage: "first", Result: "pending"},
+	}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// 行がある応募を不合格にするときは UPDATE だけにする（空の INSERT を出さない）。
+func TestSaveStageMove_不合格はUPDATEだけ(t *testing.T) {
+	repo, mock := newSelectionRepo(t)
+	mock.ExpectBegin()
+	mock.ExpectExec("UPDATE `application_stages` SET").
+		WithArgs(sqlmock.AnyArg(), "rejected", uint(3), uint(5), "pending").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+
+	if err := repo.SaveStageMove(context.Background(), 5, 3, "rejected", nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// 学生の所属学園をその時点の値で写して保存する。
+func TestCreateInterview_所属学園を写す(t *testing.T) {
+	repo, mock := newSelectionRepo(t)
+	mock.ExpectQuery("SELECT `organization_id` FROM `users` WHERE id = \\?").
+		WithArgs(uint(7)).
+		WillReturnRows(sqlmock.NewRows([]string{"organization_id"}).AddRow(4))
+	mock.ExpectBegin()
+	mock.ExpectExec("INSERT INTO `selection_interviews`").
+		WithArgs(uint(4), uint(5), "first", sqlmock.AnyArg(), "zoom", "https://zoom.us/j/1", sqlmock.AnyArg(), sqlmock.AnyArg()).
+		WillReturnResult(sqlmock.NewResult(9, 1))
+	mock.ExpectCommit()
+
+	iv := &models.SelectionInterview{ApplicationID: 5, Stage: "first", ScheduledAt: time.Now(), MeetingProvider: "zoom", MeetingURL: "https://zoom.us/j/1"}
+	if err := repo.CreateInterview(context.Background(), iv, 7); err != nil {
+		t.Fatal(err)
+	}
+	if iv.OrganizationID != 4 {
+		t.Errorf("organization_id = %d", iv.OrganizationID)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}

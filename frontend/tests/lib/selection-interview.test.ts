@@ -1,6 +1,7 @@
 import {
   canRejectStage,
   isAllowedMeetingUrl,
+  isOpenApplicationStatus,
   nextSelectionStage,
   toSelectionStage,
   type MeetingProvider,
@@ -43,7 +44,29 @@ describe('面接リンクの検証', () => {
     ['zoom', 'https://zoom.us', false],
     ['meet', 'https://x.meet.google.com/abc', false],
     ['zoom', '', false],
+    ['zoom', 'https://user@zoom.us/j/1', false],
+    ['zoom', 'https://ZOOM.US/j/1', true],
+    ['zoom', 'https://zoom.us/my/sample.room', true],
+    ['zoom', 'https://zoom.us/s/1', false],
+    ['meet', 'https://meet.google.com/linkredirect?dest=https://example.com/', false],
+    ['zoom', 'https://zoom.us/j/' + '1'.repeat(600), false],
   ])('%s %s → %s', (provider, url, want) => {
     expect(isAllowedMeetingUrl(provider, url)).toBe(want)
+  })
+})
+
+describe('選考が進行中か', () => {
+  it.each([
+    ['applied', true],
+    ['interview_scheduled', true],
+    ['interview', true],
+    ['offered', true],
+    ['not_applied', false],
+    ['withdrawn', false],
+    ['declined', false],
+    ['rejected', false],
+    ['accepted', false],
+  ])('%s → %s', (status, want) => {
+    expect(isOpenApplicationStatus(status)).toBe(want)
   })
 })

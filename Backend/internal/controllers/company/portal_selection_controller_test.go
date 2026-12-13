@@ -7,6 +7,7 @@ package company
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"testing"
@@ -182,4 +183,22 @@ func TestCompanyPortalSelection_未設定なら503(t *testing.T) {
 	c.SetParamNames("id")
 	c.SetParamValues("7")
 	assertAPIStatus(t, ctrl.UpdateStage(c), http.StatusServiceUnavailable)
+}
+
+// 選考ステップが取れなくても応募一覧は返す（selection_stage を付けない）。
+func TestCompanyPortalSelection_List_ステップ取得失敗でも一覧は返す(t *testing.T) {
+	apps := &fakePortalApps{apps: []*models.UserApplicationStatus{{ID: 7, UserID: 2, CompanyID: 5}}, total: 1}
+	ctrl := NewCompanyPortalApplicationController(apps, &fakePortalJobs{}, &fakePortalStudents{})
+	ctrl.SetSelection(&fakePortalSelection{err: errors.New("db down")})
+	c, rec := portalRequest(t, http.MethodGet, "/applications", "", 5, "member")
+	if err := ctrl.List(c); err != nil {
+		t.Fatal(err)
+	}
+	var got applicationListResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Applications) != 1 || got.Applications[0].SelectionStage != "" {
+		t.Errorf("got = %+v", got.Applications)
+	}
 }

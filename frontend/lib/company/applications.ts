@@ -115,7 +115,9 @@ async function request<T>(path: string, init?: RequestInit, conflictMessage?: st
     }
     if (res.status === 409) {
       // 遷移表に無い変更。画面の選択肢が古い可能性がある。
-      throw new Error(conflictMessage ?? 'この選考ステータスへは変更できません。画面を再読み込みしてください。')
+      // 選考ステップ・面接はサーバーが理由（不正な遷移／選考終了／同時更新）を返すので、それを優先する。
+      if (conflictMessage) throw new Error((await errorMessageFrom(res)) ?? conflictMessage)
+      throw new Error('この選考ステータスへは変更できません。画面を再読み込みしてください。')
     }
     if (res.status === 422) {
       // 入力の誤り。サーバーの文言（日本語）をそのまま見せる。

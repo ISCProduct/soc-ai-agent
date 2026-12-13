@@ -55,3 +55,10 @@ describe('選考ボード', () => {
     expect(screen.queryByRole('button', { name: /非公開の学生/ })).not.toBeInTheDocument()
   })
 })
+
+it('選考が終わった応募は操作させず、文字で選考終了と示す', () => {
+  const closed = { ...item(5, '学生D', 'first'), status: 'withdrawn' }
+  render(<SelectionBoard items={[closed]} isOwner busyId={null} onMove={jest.fn()} onReject={jest.fn()} onSchedule={jest.fn()} />)
+  expect(screen.getByText(/選考終了/)).toBeInTheDocument()
+  expect(screen.queryByRole('button')).not.toBeInTheDocument()
+})
