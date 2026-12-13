@@ -39,6 +39,16 @@ describe('ResumeResultView', () => {
     Element.prototype.scrollIntoView = jest.fn()
   })
 
+  const originalMatchMedia = window.matchMedia
+
+  afterEach(() => {
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      configurable: true,
+      value: originalMatchMedia,
+    })
+  })
+
   // スコア無しのとき BE は user_weight_scores へ何も書かない（#1529）。
   // 画面が「反映されました」と出すと、既存スコア行があるユーザーに虚偽の主張をすることになる。
   it('スコア無しならプロフィール反映バナーを出さず、指摘は届ける', () => {
@@ -217,5 +227,70 @@ describe('ResumeResultView', () => {
 
     expect(screen.queryByTestId('pdf-page')).not.toBeInTheDocument()
     expect(screen.getByText(/実際の書類のレイアウトとは異なります/)).toBeInTheDocument()
+  })
+
+  function setCompact(compact: boolean) {
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      configurable: true,
+      value: (query: string) => ({
+        matches: compact,
+        media: query,
+        onchange: null,
+        addListener: () => undefined,
+        removeListener: () => undefined,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+        dispatchEvent: () => false,
+      }),
+    })
+  }
+
+  it('スマホ幅で絞り込み0件なら空メッセージを出す', () => {
+    setCompact(true)
+    const review = buildReview()
+    review.items = [{ id: 1, page_number: 1, severity: 'info', message: '情報の指摘です' }]
+    renderView(review)
+
+    fireEvent.click(screen.getByRole('button', { name: '重大 0' }))
+
+    expect(screen.getAllByText('該当する指摘はありません')).toHaveLength(1)
+  })
+
+  it('PC 幅で絞り込み0件でも空メッセージは1つだけ', () => {
+    setCompact(false)
+    const review = buildReview()
+    review.items = [{ id: 1, page_number: 1, severity: 'info', message: '情報の指摘です' }]
+    renderView(review)
+
+    fireEvent.click(screen.getByRole('button', { name: '重大 0' }))
+
+    expect(screen.getAllByText('該当する指摘はありません')).toHaveLength(1)
+  })
+
+  it('注釈の失敗が結果画面に出る', () => {
+    renderView(buildReview(), { annotateError: '注釈つきPDFのダウンロードに失敗しました' })
+
+    expect(screen.getByRole('alert')).toHaveTextContent('注釈つきPDFのダウンロードに失敗しました')
+  })
+
+  it('PDF を描画できないときの見出し', async () => {
+    const review = buildReview()
+    review.items = [
+      { id: 1, page_number: 1, severity: 'info', message: '1ページの指摘' },
+      { id: 2, page_number: 2, severity: 'info', message: '2ページの指摘' },
+      { id: 3, page_number: 3, severity: 'info', message: '3ページの指摘' },
+    ]
+    renderView(review, { documentId: 42 })
+    await screen.findByTestId('pdf-page')
+
+    act(() => lastPdfProps?.onError())
+
+    expect(screen.getByText('書類')).toBeInTheDocument()
+    expect(screen.queryByText('履　歴　書')).not.toBeInTheDocument()
+    expect(screen.queryByText(/履歴書（/)).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '次のページ' }))
+    expect(screen.getByText('書類（2/3 ページ）')).toBeInTheDocument()
   })
 })
