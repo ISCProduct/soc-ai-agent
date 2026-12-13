@@ -124,7 +124,7 @@ func (s *InterviewService) Turn(
 	} else {
 		// 質問を求めるターンだけ、就職差別につながる質問が生成されたら1回だけ再生成し、
 		// それでも含まれるなら定型質問にする（#2274）
-		aiText = s.guardAIText(plan.directive, aiText, func() (string, error) {
+		aiText = s.guardAIText(plan.directive, userText, aiText, func() (string, error) {
 			text, _, regenErr := s.chatInterview(ctx, systemPrompt, history)
 			return text, regenErr
 		})
@@ -390,7 +390,8 @@ func (s *InterviewService) interviewerSystemPrompt(ctx context.Context, session 
 	systemPrompt += interviewStageSection(InterviewStageFromContext(ctx))
 	// 経歴型の面接（#2274）: 軸スロットの質問（とその深掘り）のときだけ、本人の履歴書を材料として渡す。
 	// 軸なしの面接・標準トピック・カスタム質問のターンには入れない。
-	if axisKeyOf(directive) != "" {
+	// 参照を選べるのは本人だけ。担当校の管理者などが本人のセッションを動かしたときは使わない
+	if axisKeyOf(directive) != "" && session != nil && userID == session.UserID {
 		if resumeCtx := s.buildResumeContext(ctx, session); resumeCtx != "" {
 			systemPrompt = resumeCtx + "\n" + systemPrompt
 		}
@@ -542,7 +543,7 @@ func (s *InterviewService) StartTurn(
 		log.Printf("[Interview] chat error: %v", err)
 		aiText = "本日はよろしくお願いします。早速ですが、簡単に自己紹介をお願いできますか？"
 	} else {
-		aiText = s.guardAIText(plan.directive, aiText, func() (string, error) {
+		aiText = s.guardAIText(plan.directive, "", aiText, func() (string, error) {
 			text, _, regenErr := s.chatInterview(ctx, systemPromptStart, startHistory)
 			return text, regenErr
 		})

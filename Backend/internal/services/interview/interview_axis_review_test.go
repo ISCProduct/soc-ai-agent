@@ -59,6 +59,19 @@ func TestFormatResumeContextDropsAttributes(t *testing.T) {
 			dropped: []string{"山田", "2002", "渋谷", "090-1234", "a@example.com", "男"},
 		},
 		{
+			name: "落とす語を含む見出しは、知らない語が混ざっていても節ごと落とす",
+			text: "学歴・職歴\n2021年 ○○大学入学\n家族構成\n父 会社員\n母 パート\n資格\n基本情報技術者\n" +
+				"趣味・特技・健康状態\n通院中の持病あり\n宗教\n○○教\n支持政党\n○○党\n自己PR\nゼミで開発リーダーを務めた。",
+			keep:    []string{"学歴・職歴", "○○大学入学", "基本情報技術者", "開発リーダー"},
+			dropped: []string{"会社員", "パート", "持病", "○○教", "○○党", "家族構成", "健康状態"},
+		},
+		{
+			name:    "見出しより前の行と、属性の見出ししかない節の本文は送らない",
+			text:    "山田太郎\n2002年4月1日生\n家族\n父は会社員\n自己PR\nリリースを3回経験した。",
+			keep:    []string{"リリースを3回経験"},
+			dropped: []string{"山田太郎", "2002", "父は会社員"},
+		},
+		{
 			name: "属性除去のあとで切り詰める（属性が長くても職歴が残る）",
 			text: strings.Repeat("住所 東京都渋谷区神南1-2-3\n", 200) + "職歴の本文ここ",
 			keep: []string{"職歴の本文ここ"},
@@ -99,6 +112,8 @@ func TestContainsDiscriminatoryQuestionTable(t *testing.T) {
 		"結婚のご予定はありますか。", "ご結婚されていますか。", "お子さんはいらっしゃいますか。", "出産の予定はありますか。",
 		"健康状態に問題はありませんか。", "持病はありますか。", "病歴を教えてください。", "障害はありますか。", "障害者手帳をお持ちですか。",
 		"国籍はどちらですか。", "何人の方ですか。", "宗教は何ですか。", "支持政党はどこですか。", "本籍地を教えてください。",
+		"ご家族について教えてください。", "ご両親は何をされている方ですか。", "お父様のご職業を教えてください。",
+		"どちらで育ちましたか。", "片親の家庭ですか。", "恋人はいますか。", "交際している方はいますか。",
 	}
 	for _, s := range positives {
 		if !ContainsDiscriminatoryQuestion(s) {
@@ -114,6 +129,7 @@ func TestContainsDiscriminatoryQuestionTable(t *testing.T) {
 		"結婚式場向けのシステムを開発した経験は。", "健康経営に関心はありますか。", "設計思想を教えてください。", "宗教学を専攻した理由は。",
 		genericFallbackQuestion, "自己紹介・志望動機", "職務経験・実績", "強み・弱み", "キャリアビジョン", "逆質問",
 		"チームで何かに取り組んだ経験で、あなたが担った役割を教えてください。",
+		"そのチームはどう育ちましたか。", "家族のような雰囲気のチームでした。",
 	}
 	for _, s := range negatives {
 		if ContainsDiscriminatoryQuestion(s) {
@@ -277,6 +293,7 @@ func (r *recordingStateRepo) Update(s *models.InterviewQuestionState) error {
 func (r *recordingStateRepo) Create(s *models.InterviewQuestionState) error {
 	s.ID = 100 + uint(len(r.created))
 	r.created = append(r.created, *s)
+	r.states = append(r.states, *s)
 	return nil
 }
 func (r *recordingStateRepo) FindLatestAsked(uint) (*models.InterviewQuestionState, error) {
@@ -300,6 +317,9 @@ type turnFixture struct {
 	closing     bool // 次の質問が無い（終了挨拶のターン）
 	deepen      bool // 直前に聞いた軸スロットへの深掘りのターン
 	resumeOff   bool // ロビーで履歴書の参照をオフにした
+	companyRepo *axisRepoStub
+	companyID   uint
+	position    string
 	rec         *chatRecorder
 	reader      *resumeReaderStub
 	states      *recordingStateRepo
@@ -337,6 +357,9 @@ func (f *turnFixture) run() {
 	)
 	svc.SetQuestionStateRepo(f.states)
 	svc.SetResumeTextReader(f.reader)
+	if f.companyRepo != nil {
+		svc.SetCompanyRepo(f.companyRepo)
+	}
 	name, reading := "", ""
 	if f.companyInfo != "" {
 		name, reading = "テスト株式会社", "テスト"
@@ -344,9 +367,9 @@ func (f *turnFixture) run() {
 	var err error
 	ctx := WithResumeReference(context.Background(), !f.resumeOff)
 	if f.startTrn {
-		f.result, err = svc.StartTurn(ctx, 10, 1, name, reading, "", f.companyInfo, "general", 0, 1, 1, 0, 0)
+		f.result, err = svc.StartTurn(ctx, 10, 1, name, reading, f.position, f.companyInfo, "general", f.companyID, 1, 1, 0, 0)
 	} else {
-		f.result, err = svc.Turn(ctx, 10, 1, []byte("audio"), "", name, reading, false, "", f.companyInfo, "", 0, 1, 0, 1, 1, 0, 0)
+		f.result, err = svc.Turn(ctx, 10, 1, []byte("audio"), "", name, reading, false, f.position, f.companyInfo, "", f.companyID, 1, 0, 1, 1, 0, 0)
 	}
 	if err != nil {
 		f.t.Fatalf("Turn error: %v", err)
@@ -389,12 +412,15 @@ func TestTurnInjectsResumeOnlyForAxisQuestions(t *testing.T) {
 }
 
 // 軸スロットの深掘りで差別質問が生成されたら、再生成せず定型の追質問にし、記録もその文にする。
+// 深掘りでも履歴書を渡し、推定の重視傾向は渡さない。
 func TestTurnAxisDeepeningFallsBackToTemplate(t *testing.T) {
-	f := &turnFixture{t: t, replies: []string{"ご出身はどちらですか？"}, deepen: true}
+	const info = "事業: 受託開発\n重視傾向: チームワーク"
+	f := &turnFixture{t: t, replies: []string{"ご出身はどちらですか？"}, deepen: true, companyInfo: info,
+		resume: "職歴\n2023年 ○○社でアルバイト"}
 	f.run()
-	template := BuildFollowUpQuestionText(axisByKey("teamwork").Question, "チームで開発しました")
-	if f.result.AIText != template || !f.result.IsDeepening {
-		t.Fatalf("AIText = %q, want 定型の追質問 %q", f.result.AIText, template)
+	want := deepeningFallbackQuestion("チームで開発しました")
+	if f.result.AIText != want || !f.result.IsDeepening || strings.Contains(f.result.AIText, "チームで開発しました") {
+		t.Fatalf("AIText = %q, want 回答の断片を含まない定型の追質問 %q", f.result.AIText, want)
 	}
 	if f.rec.n != 1 {
 		t.Fatalf("深掘りで再生成した (calls=%d)", f.rec.n)
@@ -402,17 +428,24 @@ func TestTurnAxisDeepeningFallsBackToTemplate(t *testing.T) {
 	if len(f.states.created) != 1 || f.states.created[0].TargetAxis == nil || *f.states.created[0].TargetAxis != "teamwork" {
 		t.Fatalf("深掘りの状態行に軸を引き継いでいない: %+v", f.states.created)
 	}
-	if f.states.lastQuestionText() != template {
+	if f.states.lastQuestionText() != want {
 		t.Fatalf("記録された追質問 = %q", f.states.lastQuestionText())
 	}
-	if !strings.Contains(f.lastSystem(), buildAxisDeepeningNote(axisByKey("teamwork"))) {
+	sys := f.lastSystem()
+	if !strings.Contains(sys, buildAxisDeepeningNote(axisByKey("teamwork"))) {
 		t.Error("軸の深掘りの指示が渡っていない")
+	}
+	if !strings.Contains(sys, "○○社でアルバイト") {
+		t.Error("軸の深掘りに履歴書が渡っていない")
+	}
+	if strings.Contains(sys, "重視傾向") || !strings.Contains(sys, "事業: 受託開発") {
+		t.Error("軸の深掘りで重視傾向が除かれていない（他の事実は残す）")
 	}
 }
 
 func TestTurnReplacesDiscriminatoryReplyAndRecordsAskedText(t *testing.T) {
-	// 2回（初回＋再生成）とも差別質問 -> 定型質問に差し替え、記録も更新
-	f := &turnFixture{t: t, replies: []string{"ご出身はどちらですか？"}, axis: true}
+	// 標準トピックで2回（初回＋再生成）とも差別質問 -> 定型質問に差し替え、記録も更新
+	f := &turnFixture{t: t, replies: []string{"ご出身はどちらですか？"}}
 	f.run()
 	if f.result.AIText != genericFallbackQuestion {
 		t.Fatalf("AIText = %q, want 定型質問", f.result.AIText)
@@ -421,11 +454,33 @@ func TestTurnReplacesDiscriminatoryReplyAndRecordsAskedText(t *testing.T) {
 		t.Fatalf("記録された質問文 = %q, want 実際に聞いた定型質問", f.states.lastQuestionText())
 	}
 
+	// 軸スロットは軸の定型質問で聞き直す（狙いを保つ）。画面の Category に軸名を出さない
+	a := &turnFixture{t: t, replies: []string{"ご出身はどちらですか？"}, axis: true}
+	a.run()
+	if a.result.AIText != axisByKey("teamwork").Question || a.result.QuestionCategory != axisCategory {
+		t.Fatalf("AIText = %q category = %q", a.result.AIText, a.result.QuestionCategory)
+	}
+
 	// 1回目だけ差別質問 -> 再生成の文を採用
 	g := &turnFixture{t: t, replies: []string{"〇〇県のご出身ですね。", "チームでの役割を教えてください。"}}
 	g.run()
 	if g.result.AIText != "チームでの役割を教えてください。" {
 		t.Fatalf("AIText = %q", g.result.AIText)
+	}
+}
+
+// 公開済みの求人スキルが、応募職種を通じて実際の面接官のプロンプトへ届く（P-3）。
+func TestTurnPromptCarriesJobSkillsForPosition(t *testing.T) {
+	repo := &axisRepoStub{
+		company: &models.Company{ID: 1, Name: "テスト株式会社", IsActive: true, MainBusiness: "受託開発"},
+		job:     &models.CompanyJobPosition{ID: 7, Title: "エンジニア", DataStatus: "published", IsActive: true, RequiredSkills: `["Go"]`},
+	}
+	for _, start := range []bool{false, true} {
+		f := &turnFixture{t: t, replies: []string{"役割を教えてください。"}, companyRepo: repo, companyID: 1, position: "エンジニア", startTrn: start}
+		f.run()
+		if !strings.Contains(f.lastSystem(), "求人の必須スキル: Go") {
+			t.Errorf("start=%v: 求人スキルがプロンプトに届いていない", start)
+		}
 	}
 }
 

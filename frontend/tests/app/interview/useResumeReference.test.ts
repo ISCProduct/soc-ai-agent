@@ -53,6 +53,16 @@ describe('useResumeReference', () => {
     expect(result.current.visible).toBe(true)
   })
 
+  it('ロビーを出たあとに取得が終わっても、参照を有効にしない', async () => {
+    let resolve: (v: ReturnType<typeof status>) => void = () => {}
+    mockFetch.mockImplementation(() => new Promise((r) => { resolve = r }))
+    const { result, rerender } = renderHook(({ active }) => useResumeReference(active), { initialProps: { active: true } })
+    rerender({ active: false })
+    await act(async () => { resolve(status(true)) })
+    expect(result.current.visible).toBe(false)
+    expect(result.current.resumeReference).toBe(false)
+  })
+
   it('チェックを外したら参照を送らない', async () => {
     mockFetch.mockResolvedValue(status(true))
     const { result } = renderHook(() => useResumeReference(true))

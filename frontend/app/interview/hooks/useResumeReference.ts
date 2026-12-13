@@ -9,12 +9,15 @@ export type ResumeAvailability = 'loading' | 'has' | 'none' | 'error'
  * - 履歴書がある、または有無を取得できなかったとき（安全側）は、参照の表示と「参照しない」選択を出す
  * - 取得中・未登録のときは出さない。出していない間は参照しない（サーバーへ true を送らない）
  * active が true になったとき（ロビーに入ったとき）に1回だけ取得する。
+ * ロビーを出たあと（面接中）に取得が終わっても反映しない。学生が表示を見ないまま参照が有効にならないようにする。
  */
 export function useResumeReference(active: boolean) {
   const [availability, setAvailability] = useState<ResumeAvailability>('loading')
   const [enabled, setEnabled] = useState(true)
   const requestedRef = useRef(false)
   const mountedRef = useRef(true)
+  const activeRef = useRef(active)
+  activeRef.current = active
 
   useEffect(() => {
     mountedRef.current = true
@@ -24,8 +27,8 @@ export function useResumeReference(active: boolean) {
     if (!active || requestedRef.current) return
     requestedRef.current = true
     fetchResumeStatus()
-      .then((s) => { if (mountedRef.current) setAvailability(s.has_document ? 'has' : 'none') })
-      .catch(() => { if (mountedRef.current) setAvailability('error') })
+      .then((s) => { if (mountedRef.current && activeRef.current) setAvailability(s.has_document ? 'has' : 'none') })
+      .catch(() => { if (mountedRef.current && activeRef.current) setAvailability('error') })
   }, [active])
 
   const visible = availability === 'has' || availability === 'error'

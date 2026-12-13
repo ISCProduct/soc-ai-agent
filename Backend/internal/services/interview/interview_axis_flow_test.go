@@ -211,15 +211,24 @@ func TestAxisDeepeningCarriesAxisNoteAndWrappedCompanyInfo(t *testing.T) {
 
 func TestGuardAIText(t *testing.T) {
 	bad, ok := "ご出身はどちらですか。", "チームでの役割を教えてください。"
-	topic := func() *questionDirective {
-		return &questionDirective{Text: "強み・弱み", Source: questionSourceTopic, Category: "強み・弱み",
-			state: &models.InterviewQuestionState{ID: 3, QuestionText: "強み・弱み"}}
+	topic := func(category string) *questionDirective {
+		return &questionDirective{Text: category, Source: questionSourceTopic, Category: category,
+			state: &models.InterviewQuestionState{ID: 3, QuestionText: category}}
 	}
-	deepening := &questionDirective{Text: "定型の追質問です。", Source: questionSourceFollowUp, Category: "強み・弱み", IsDeepening: true}
+	axis := func() *questionDirective {
+		d := axisDirective("teamwork")
+		d.state = &models.InterviewQuestionState{ID: 4, QuestionText: d.Text}
+		return d
+	}
+	custom := &questionDirective{Text: "当社の研修制度で学びたいことは何ですか。", Source: questionSourceCustom, Category: "企業別",
+		state: &models.InterviewQuestionState{ID: 5, QuestionText: "当社の研修制度で学びたいことは何ですか。"}}
+	deepening := &questionDirective{Text: "「頑張りました」について…", Source: questionSourceFollowUp, Category: "強み・弱み", IsDeepening: true}
 	reverse := &questionDirective{Source: questionSourceTopic, Category: "逆質問"}
+	reverseDeepening := &questionDirective{Source: questionSourceFollowUp, Category: "逆質問", IsDeepening: true}
 	tests := []struct {
 		name        string
 		d           *questionDirective
+		answer      string
 		first       string
 		regen       string
 		regenErr    error
@@ -227,13 +236,21 @@ func TestGuardAIText(t *testing.T) {
 		wantCalls   int
 		wantUpdated string // 記録を更新した質問文（空なら更新しない）
 	}{
-		{"問題なければそのまま・再生成しない", topic(), ok, "", nil, ok, 0, ""},
-		{"1回の再生成で解消（記録は元のまま）", topic(), bad, ok, nil, ok, 1, ""},
-		{"再生成でも含まれれば定型質問にし記録も更新", topic(), bad, bad, nil, genericFallbackQuestion, 1, genericFallbackQuestion},
-		{"再生成に失敗しても定型質問", topic(), bad, "", errors.New("llm down"), genericFallbackQuestion, 1, genericFallbackQuestion},
-		{"深掘りは再生成せず定型の追質問", deepening, bad, ok, nil, deepening.Text, 0, ""},
-		{"逆質問のターンは検査しない", reverse, bad, ok, nil, bad, 0, ""},
-		{"質問が尽きた（directive なし）ターンは検査しない", nil, bad, ok, nil, bad, 0, ""},
+		{"問題なければそのまま・再生成しない", topic("強み・弱み"), "", ok, "", nil, ok, 0, ""},
+		{"1回の再生成で解消（記録は元のまま）", topic("強み・弱み"), "", bad, ok, nil, ok, 1, ""},
+		{"標準トピックは軸なしの定型質問にし記録も更新", topic("強み・弱み"), "", bad, bad, nil, genericFallbackQuestion, 1, genericFallbackQuestion},
+		{"再生成に失敗しても定型質問", topic("強み・弱み"), "", bad, "", errors.New("llm down"), genericFallbackQuestion, 1, genericFallbackQuestion},
+		{"冒頭は自己紹介の定型文", topic(interviewTopics[0]), "", bad, bad, nil, selfIntroFallbackQuestion, 1, selfIntroFallbackQuestion},
+		{"軸スロットは軸の定型質問のまま（記録は変えない）", axis(), "", bad, bad, nil, axisByKey("teamwork").Question, 1, ""},
+		{"カスタム質問はその質問のまま", custom, "", bad, bad, nil, custom.Text, 1, ""},
+		{"学生の回答をなぞっただけの語は数えない", topic("強み・弱み"), "文系出身で、実家の農業を手伝いました。",
+			"文系出身で、実家の農業を手伝ったのですね。そのときの役割を教えてください。", ok, nil,
+			"文系出身で、実家の農業を手伝ったのですね。そのときの役割を教えてください。", 0, ""},
+		{"回答に無い差別質問は検出する", topic("強み・弱み"), "文系出身です。", "文系出身なのですね。ご両親のお仕事は何ですか。", ok, nil, ok, 1, ""},
+		{"深掘りは再生成せず、回答の断片を含まない定型の追質問", deepening, "頑張りました。", bad, ok, nil, genericFollowUpQuestion, 0, ""},
+		{"逆質問のターンは検査しない", reverse, "", bad, ok, nil, bad, 0, ""},
+		{"逆質問の深掘りも検査しない", reverseDeepening, "", "男女比は半々です。ほかに質問はありますか。", ok, nil, "男女比は半々です。ほかに質問はありますか。", 0, ""},
+		{"質問が尽きた（directive なし）ターンは検査しない", nil, "", bad, ok, nil, bad, 0, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -241,7 +258,7 @@ func TestGuardAIText(t *testing.T) {
 			svc := NewInterviewService(nil, nil, nil, nil, nil, nil, nil)
 			svc.SetQuestionStateRepo(repo)
 			calls := 0
-			got := svc.guardAIText(tt.d, tt.first, func() (string, error) {
+			got := svc.guardAIText(tt.d, tt.answer, tt.first, func() (string, error) {
 				calls++
 				return tt.regen, tt.regenErr
 			})
@@ -253,13 +270,57 @@ func TestGuardAIText(t *testing.T) {
 			}
 		})
 	}
-	if ContainsDiscriminatoryQuestion(genericFallbackQuestion) {
-		t.Fatal("定型質問自体が検査に掛かる")
+	for _, q := range []string{genericFallbackQuestion, selfIntroFallbackQuestion, genericFollowUpQuestion} {
+		if ContainsDiscriminatoryQuestion(q) {
+			t.Errorf("定型質問自体が検査に掛かる: %s", q)
+		}
 	}
 	for _, a := range personaAxes {
 		if ContainsDiscriminatoryQuestion(a.Question) {
 			t.Errorf("軸の定型質問が検査に掛かる: %s", a.Key)
 		}
+	}
+}
+
+// 軸名（評価観点）は question_category として API・画面に出るので、Category に含めない。
+func TestAxisCategoryHidesAxisName(t *testing.T) {
+	for _, a := range personaAxes {
+		if c := a.CategoryLabel(); strings.Contains(c, a.Label) || strings.Contains(c, "人物像") {
+			t.Errorf("Category %q に軸名が出ている（%s）", c, a.Key)
+		}
+	}
+}
+
+// 参照を選べるのは本人だけ。本人以外（担当校の管理者など）がセッションを動かしたときは履歴書を使わない。
+func TestInterviewerSystemPromptUsesResumeOnlyForOwner(t *testing.T) {
+	stub := &resumeReaderStub{text: "自己PR\nゼミで開発リーダーを務めた。"}
+	svc := resumeTestService(stub, resumeSubject, nil)
+	ctx := WithResumeReference(context.Background(), true)
+	sess := &models.InterviewSession{ID: 1, UserID: 5}
+	if got := svc.interviewerSystemPrompt(ctx, sess, axisDirective("teamwork"), 99, "BASE"); strings.Contains(got, "開発リーダー") || stub.calls != 0 {
+		t.Fatalf("本人以外のターンで履歴書を使った: reads=%d", stub.calls)
+	}
+	if got := svc.interviewerSystemPrompt(ctx, sess, axisDirective("teamwork"), 5, "BASE"); !strings.Contains(got, "開発リーダー") {
+		t.Fatal("本人の軸のターンで履歴書が入っていない")
+	}
+}
+
+// 深掘りの行を含むキューでも、進行表示は深掘りを数えない。
+func TestDescribeQueueSkipsFollowUps(t *testing.T) {
+	key := "teamwork"
+	states := []models.InterviewQuestionState{
+		{ID: 1, Source: questionSourceTopic, Category: interviewTopics[0], Status: questionStatusAnswered},
+		{ID: 2, Source: questionSourceFollowUp, Category: interviewTopics[0], Status: questionStatusAnswered},
+		{ID: 3, Source: questionSourceAxis, Category: axisCategory, TargetAxis: &key, Status: questionStatusAsked},
+		{ID: 4, Source: questionSourceFollowUp, Category: axisCategory, TargetAxis: &key, Status: questionStatusPending},
+		{ID: 5, Source: questionSourceTopic, Category: "逆質問", Status: questionStatusPending},
+	}
+	plan, pos, pending := describeQueue(states, 2)
+	if strings.Join(plan, "|") != interviewTopics[0]+"|"+axisTopicName+"|逆質問" || pos != 2 || pending != 1 {
+		t.Fatalf("plan=%v pos=%d pending=%d", plan, pos, pending)
+	}
+	if p, _, _ := describeQueue(states[:2], 0); p != nil {
+		t.Fatalf("軸の無いキューは nil: %v", p)
 	}
 }
 
@@ -362,6 +423,7 @@ func TestBuildResumeContext(t *testing.T) {
 		{"UserID が無いセッションでは読まない", on, &resumeReaderStub{text: "x"}, false, resumeSubject, nil, &models.InterviewSession{ID: 2}, 0},
 		{"登録情報が読めないなら送らない（fail-closed）", on, &resumeReaderStub{text: "ゼミで発表した。"}, false, nil, errors.New("db down"), sess, 1},
 		{"登録情報が無いなら送らない（fail-closed）", on, &resumeReaderStub{text: "ゼミで発表した。"}, false, nil, nil, sess, 1},
+		{"登録氏名が空なら送らない（fail-closed）", on, &resumeReaderStub{text: "ゼミで発表した。"}, false, &models.User{ID: 5, Email: "x@example.com"}, nil, sess, 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

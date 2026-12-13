@@ -34,8 +34,12 @@ type personaAxis struct {
 	score func(p *models.CompanyWeightProfile) int
 }
 
-// CategoryLabel は質問キューの Category に使う表示名。
-func (a personaAxis) CategoryLabel() string { return "人物像・" + a.Label }
+// axisCategory は軸スロットの質問キューの Category。API（question_category）と面接画面に出るので、
+// 評価観点（軸名）を含めない固定の名前にする。
+const axisCategory = "これまでの経験"
+
+// CategoryLabel は質問キューの Category に使う表示名。軸によらず同じ（軸名を学生に見せない）。
+func (a personaAxis) CategoryLabel() string { return axisCategory }
 
 // personaAxes は軸の表。同点のときの順序（安定ソート）もこの並びで決まる。
 var personaAxes = []personaAxis{
@@ -137,9 +141,9 @@ func buildAxisDeepeningNote(axis personaAxis) string {
 // ponytail: 正規表現による決定的な検査。言い換え・婉曲表現は拾えない。取りこぼしが問題になれば語を足す。
 var discriminatoryPatterns = []*regexp.Regexp{
 	// 家族構成・家庭環境・住宅状況
-	regexp.MustCompile(`家族(の)?構成|家族(は|の)?(何人|人数|職業|仕事|年収|状況)|(ご?両親|お父さん|お母さん|父親|母親|親御さん|親)の(職業|仕事|勤務先|年収|学歴)|ご?兄弟(姉妹)?(は|の|構成)|ご実家|実家(は|の|に|暮らし|から)|住宅(状況|事情)|持ち家|賃貸(か|です)|ご自宅(は|の)`),
+	regexp.MustCompile(`家族(の)?構成|家族(は|の)?(何人|人数|職業|仕事|年収|状況)|ご?家族(について|のこと)|(ご?両親|お父さん|お母さん|お?父様|お?母様|父親|母親|親御さん|親)の(ご?職業|お?仕事|勤務先|年収|学歴)|(ご?両親|お?父様|お?母様|お父さん|お母さん)は(何|どんな|どの)|片親|ご?兄弟(姉妹)?(は|の|構成)|ご実家|実家(は|の|に|暮らし|から)|住宅(状況|事情)|持ち家|賃貸(か|です)|ご自宅(は|の)`),
 	// 出身地・本籍・国籍・居住地（「出身」は単独語でも検出。学歴の文脈は benign で除外済み）
-	regexp.MustCompile(`出身|生まれ(は|た場所|育った)|お生まれ|育ち(は|の)|本籍|国籍|民族|人種|帰化|何人(の)?(方|家系)|地元(は|の方|ですか|どこ)|お住ま(い|ま)|ご?居住地|どこに住|どこ(に)?住んで`),
+	regexp.MustCompile(`出身|生まれ(は|た場所|育った)|お生まれ|育ち(は|の)|本籍|国籍|民族|人種|帰化|何人(の)?(方|家系)|地元(は|の方|ですか|どこ)|(どこ|どちら)で育|お住ま(い|ま)|ご?居住地|どこに住|どこ(に)?住んで`),
 	// 宗教・支持政党・思想・人生観・尊敬する人物
 	regexp.MustCompile(`宗教|信仰(を|は|して)|支持(する)?政党|(どの|何)党|(政治|宗教|ご自身|あなた|個人)的?な?の?(思想|信条)|思想・信条|人生観|生活信条|尊敬する人物|尊敬する人は|尊敬している人`),
 	// 労働組合・学生運動・購読新聞・雑誌・愛読書
@@ -147,7 +151,7 @@ var discriminatoryPatterns = []*regexp.Regexp{
 	// 性別・年齢・生年月日
 	regexp.MustCompile(`性別|男性ですか|女性ですか|男女|年齢(は|を|の|について)|おいくつ|何歳(です|ですか|になる|になられ|の方)|お歳|生年月日|お?誕生日|生まれた(年|日)`),
 	// 結婚・出産・子ども
-	regexp.MustCompile(`ご?結婚(は|の(ご)?予定|して|され|を)|既婚|未婚|独身|出産(の)?(予定|経験|は)|妊娠|お子さん(は|が|の予定)|お子様(は|が)|子供は|子どもは`),
+	regexp.MustCompile(`ご?結婚(は|の(ご)?予定|して|され|を)|既婚|未婚|独身|出産(の)?(予定|経験|は)|妊娠|お子さん(は|が|の予定)|お子様(は|が)|子供は|子どもは|恋人(は|が|はい)|交際(して|相手|され)`),
 	// 健康・障害・病歴
 	regexp.MustCompile(`健康(状態|面は|診断|に問題|上の)|持病|病歴|既往歴|通院|病気(は|の経験|を)|障害(者|をお持ち|はお持ち|の有無|はあります|がありますか|手帳)|身体障害|精神障害|発達障害`),
 }
@@ -169,10 +173,20 @@ var educationOrigin = regexp.MustCompile(`(大学院|大学|短大|高専|高校
 // ContainsDiscriminatoryQuestion は生成された質問文が、家族構成・出身地・本籍・国籍・宗教・
 // 支持政党・思想・性別・年齢・結婚・健康など、適性・能力と関係のない事項を聞く表現を含むかを返す。
 func ContainsDiscriminatoryQuestion(text string) bool {
+	return discriminatoryHit(text, "")
+}
+
+// discriminatoryHit は ContainsDiscriminatoryQuestion に、学生の直前の回答のなぞり返しの免除を加える。
+// 当たった語がそのまま学生の回答に含まれていれば、面接官が学生の言葉をなぞっただけとみなして数えない
+// （「文系出身とのことですが」「実家の農業を手伝った経験で」など。誤検知で定型質問に差し替わるのを防ぐ）。
+// ponytail: 語単位の免除。学生が自分から触れた話題を面接官が掘り下げる質問は検出しない。必要なら文単位の判定を足す。
+func discriminatoryHit(text, answer string) bool {
 	text = educationOrigin.ReplaceAllString(benignCompounds.Replace(text), "")
 	for _, re := range discriminatoryPatterns {
-		if re.MatchString(text) {
-			return true
+		for _, m := range re.FindAllString(text, -1) {
+			if answer == "" || !strings.Contains(answer, m) {
+				return true
+			}
 		}
 	}
 	return false
@@ -187,31 +201,62 @@ func directiveAsksQuestion(d *questionDirective) bool {
 	if d == nil {
 		return false
 	}
-	return !(d.Source == questionSourceTopic && d.Category == interviewTopics[len(interviewTopics)-1])
+	// 逆質問はその深掘りも含めて対象外（Source が follow_up でも Category は引き継ぐ）
+	return d.Category != interviewTopics[len(interviewTopics)-1]
 }
 
-// guardAIText は質問を求めるターンの面接官の返答に差別質問の検査を掛ける。学生の回答には使わない。
-// 当たったら1回だけ再生成し、それでも当たる（または再生成に失敗した）ときは定型質問に差し替えて、
-// 記録済みの質問文も実際に聞いた文へ更新する。
-// 深掘りは再生成せず、定型の追質問（d.Text）にする。深掘りの質問文の保存は saveFollowUpQuestionText が行う。
-func (s *InterviewService) guardAIText(d *questionDirective, text string, regenerate func() (string, error)) string {
-	if !directiveAsksQuestion(d) || !ContainsDiscriminatoryQuestion(text) {
+// guardAIText は質問を求めるターンの面接官の返答に差別質問の検査を掛ける。学生の回答そのものには使わない。
+// answer は学生の直前の回答（冒頭のターンは空）。回答をなぞっただけの語は数えない（discriminatoryHit）。
+// 当たったら1回だけ再生成し、それでも当たる（または再生成に失敗した）ときは定型の質問に差し替える。
+// 深掘りは再生成せず、定型の追質問にする。深掘りの質問文の保存は saveFollowUpQuestionText が行う。
+func (s *InterviewService) guardAIText(d *questionDirective, answer, text string, regenerate func() (string, error)) string {
+	if !directiveAsksQuestion(d) || !discriminatoryHit(text, answer) {
 		return text
 	}
 	if d.IsDeepening {
-		return d.Text
+		return deepeningFallbackQuestion(answer)
 	}
-	if again, err := regenerate(); err == nil && !ContainsDiscriminatoryQuestion(again) {
+	if again, err := regenerate(); err == nil && !discriminatoryHit(again, answer) {
 		return again
 	}
-	if d.state != nil && s.questionStateRepo != nil {
-		d.state.QuestionText = genericFallbackQuestion
+	out := fallbackQuestion(d)
+	if d.state != nil && s.questionStateRepo != nil && d.state.QuestionText != out {
+		d.state.QuestionText = out
 		if err := s.questionStateRepo.Update(d.state); err != nil {
 			log.Printf("[Interview] update asked question text state=%d: %v", d.state.ID, err)
 		}
 	}
-	return genericFallbackQuestion
+	return out
 }
+
+// selfIntroFallbackQuestion は冒頭（自己紹介・志望動機）の質問を差し替えるときの定型文。
+const selfIntroFallbackQuestion = "本日はよろしくお願いします。まず、簡単に自己紹介と、志望された理由を教えてください。"
+
+// fallbackQuestion は差別質問を差し替えるときの定型の質問。質問キューの文がそのまま聞ける質問
+// （軸スロットの定型質問・企業のカスタム質問など）で検査を通るならそれを使い、出題の狙いを保つ。
+// 標準トピックはトピック名しか持たないので、冒頭は自己紹介の定型文、それ以外は軸なしの定型質問にする。
+func fallbackQuestion(d *questionDirective) string {
+	switch {
+	case d.Source == questionSourceTopic && d.Category == interviewTopics[0]:
+		return selfIntroFallbackQuestion
+	case d.Source != questionSourceTopic && strings.TrimSpace(d.Text) != "" && !ContainsDiscriminatoryQuestion(d.Text):
+		return d.Text
+	default:
+		return genericFallbackQuestion
+	}
+}
+
+// deepeningFallbackQuestion は深掘りを差し替えるときの定型の追質問。学生の回答の断片を含めない
+// （BuildFollowUpQuestionText は回答の先頭を引用するので、伏字を通らない読み上げ・表示へ出さない）。
+func deepeningFallbackQuestion(answer string) string {
+	if q, _ := STARFollowUpQuestion(answer); q != "" {
+		return q
+	}
+	return genericFollowUpQuestion
+}
+
+// genericFollowUpQuestion は深掘りの差し替えに使う、回答の断片を含まない定型の追質問。
+const genericFollowUpQuestion = "先ほどのお話について、あなた自身の役割や取った行動を、もう少し具体的に教えてください。"
 
 // stripInferredTendency は brief から LLM 推定の「重視傾向」行を除く。
 // 人物像は相対評価の推定値で企業の公式な要件ではないため、軸スロットの質問・追質問に事実として渡さない。

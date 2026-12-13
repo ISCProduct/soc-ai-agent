@@ -78,8 +78,9 @@ func (s *InterviewService) resumeMasker(userID uint) (*piimask.Masker, error) {
 	if err != nil {
 		return nil, err
 	}
-	if u == nil {
-		return nil, errors.New("user not found")
+	if u == nil || strings.TrimSpace(u.Name) == "" {
+		// 氏名の辞書が作れないと本文中の氏名を伏字にできない
+		return nil, errors.New("user name unavailable for masking")
 	}
 	return piimask.ForLLM(piimask.Subject{Name: u.Name, Email: u.Email, SchoolName: u.SchoolName})
 }
@@ -87,15 +88,18 @@ func (s *InterviewService) resumeMasker(userID uint) (*piimask.Masker, error) {
 // 履歴書の節（見出し）。学歴・職歴・資格・自己PR・志望動機だけを面接官へ渡し、属性欄は送らない。
 var (
 	resumeKeepHeadings = []string{"学歴", "職歴", "職務経歴", "職務経験", "資格", "免許", "自己PR", "志望動機", "スキル"}
-	resumeDropHeadings = []string{"氏名", "基本情報", "個人情報", "連絡先", "住所", "現住所", "趣味", "特技", "本人希望", "本人希望記入",
-		"通勤時間", "扶養家族", "配偶者", "家族", "健康", "写真", "履歴書", "職務経歴書"}
+	resumeDropHeadings = []string{"氏名", "基本情報", "個人情報", "連絡先", "写真", "本人希望", "本人希望記入", "履歴書", "職務経歴書"}
+	// 要配慮の語。見出しらしい行のどこに含まれていても、その節を丸ごと落とす（「家族構成」「趣味・特技・健康状態」など）
+	resumeSensitiveHeadingWords = []string{"家族", "健康", "宗教", "政党", "思想", "信条", "通勤", "扶養", "配偶", "住所", "趣味", "特技"}
+	// 見出しらしくない行（空白・数字・句点を含む本文）は、要配慮の語を含んでも見出しとみなさない
+	resumeNotHeadingLike = regexp.MustCompile(`[\s　0-9０-９。]`)
 	// 見出しの区切り（「学歴・職歴」「資格／免許」）
 	resumeHeadingSplit = regexp.MustCompile(`[・/／＆&、]`)
 	headingTrim        = "【】[]■□●◆◇▼▽★☆:： 　"
 	pr                 = strings.NewReplacer("ＰＲ", "PR", "Ｐ Ｒ", "PR")
 
 	// 属性の行（定型パターン）。見出しが取れない履歴書でも、これらの行は送らない。
-	resumeAttributeLine = regexp.MustCompile(`^\s*(氏名|ふりがな|フリガナ|名前|生年月日|年齢|性別|住所|現住所|電話|TEL|Tel|tel|携帯|メール|E-?mail|e-?mail|mail|本籍|国籍|配偶者|扶養|連絡先|血液型)` +
+	resumeAttributeLine = regexp.MustCompile(`^\s*(氏名|ふりがな|フリガナ|名前|生年月日|年齢|性別|住所|現住所|電話|TEL|Tel|tel|携帯|メール|E-?mail|e-?mail|mail|本籍|国籍|配偶者|扶養|連絡先|血液型|家族|健康|宗教|支持政党|通勤)` +
 		`|生年月日|\d{4}年\s*\d{1,2}月\s*\d{1,2}日\s*生|満\s*\d{1,2}\s*歳|〒\s*\d{3}-?\d{4}|\d{1,5}丁目` +
 		`|0\d{1,4}-\d{1,4}-\d{3,4}|[A-Za-z0-9._+-]+@[A-Za-z0-9-]+\.[A-Za-z0-9.-]+|^\s*(男|女|男性|女性)\s*$|[都道府県].{1,8}[市区町村郡].{0,12}\d`)
 	// 先頭行の氏名らしき行（姓と名を空白で区切った短い行）
@@ -115,21 +119,21 @@ func resumeHeadingKind(line string) (kind, label, rest string) {
 	if label == "" || len([]rune(label)) > 16 {
 		return "", "", ""
 	}
+	// 要配慮の語を含む見出しらしい行は、知らない語が混ざっていても落とす（落とす側を優先）。
+	// ponytail: 「家族経営の店」のような短い本文行も見出しとみなして次の見出しまで落とし得る。送りすぎより落としすぎを選ぶ
+	if !resumeNotHeadingLike.MatchString(label) && slices.ContainsFunc(resumeSensitiveHeadingWords, func(w string) bool { return strings.Contains(label, w) }) {
+		return "drop", label, ""
+	}
 	for _, part := range resumeHeadingSplit.Split(label, -1) {
 		part = strings.TrimSuffix(strings.TrimSpace(part), "欄")
 		switch {
-		case slices.Contains(resumeKeepHeadings, part):
-			if kind == "" {
-				kind = "keep"
-			}
 		case slices.Contains(resumeDropHeadings, part):
-			kind = "drop"
+			return "drop", label, ""
+		case slices.Contains(resumeKeepHeadings, part):
+			kind = "keep"
 		default:
 			return "", "", ""
 		}
-	}
-	if kind == "drop" {
-		rest = "" // 属性欄の本文は送らない
 	}
 	return kind, label, rest
 }

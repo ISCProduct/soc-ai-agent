@@ -83,11 +83,9 @@ func (s *InterviewService) advanceQuestionPlan(
 					DeepeningOf:       asked.QuestionText,
 					followUpState:     followUp,
 				}
-				if d.TargetAxis != "" {
-					// 軸の深掘りでもプロンプトの進行表示を実キューに合わせる
-					if all, err := s.questionStateRepo.FindBySessionID(session.ID); err == nil {
-						d.Plan, d.PlanPosition, d.PendingQuestions = describeQueue(all, slices.IndexFunc(all, func(st models.InterviewQuestionState) bool { return st.ID == asked.ID }))
-					}
+				// 軸を含むキューでは、深掘りでもプロンプトの進行表示を実キューに合わせる（軸の無いキューは nil のまま）
+				if all, err := s.questionStateRepo.FindBySessionID(session.ID); err == nil {
+					d.Plan, d.PlanPosition, d.PendingQuestions = describeQueue(all, slices.IndexFunc(all, func(st models.InterviewQuestionState) bool { return st.ID == asked.ID }))
 				}
 				return d, nil
 			}
