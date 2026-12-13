@@ -5,11 +5,9 @@
 # 手順は docs/wiki/terraform-apply-runbook.md の「CD（GitHub Actions）」。
 #
 # 信頼の範囲:
-#   - plan ロール: 同じリポジトリの PR と main。読み取りのみ(ReadOnlyAccess)と、
-#     state・設定のシークレット・リソースのシークレット値の読み取り(refresh に要る)。
-#     PR のワークフローは PR 側の内容で動くため、書き込み権限のある共同編集者は
-#     このロールの権限(=state に入っている秘密を含む読み取り)を使える。既存の
-#     AWS_ACCESS_KEY_ID(デプロイ用)と同じ信頼の範囲として扱う。
+#   - plan ロール: 同じリポジトリの PR と main。読み取りのみ(ReadOnlyAccess)で、
+#     読み取りも plan に要るもの(リソースの設定・state・設定のシークレット・
+#     refresh するシークレット値)に限る(SOCAIAGENT-980)。plan はロックを取らない。
 #   - apply ロール: Environment `production-terraform` のジョブだけ(承認者の承認後に動く。
 #     デプロイブランチを main に制限する)。Deploy・定期ジョブが使う `production` とは分け、
 #     AdministratorAccess を引き受けられるジョブを terraform-prod.yml の apply だけに絞る。
@@ -56,11 +54,33 @@ resource "aws_iam_role_policy_attachment" "tf_plan_readonly" {
   policy_arn = "arn:aws:iam::aws:policy/ReadOnlyAccess"
 }
 
+locals {
+  # plan が値を読むシークレット: 設定(tfvars・backend.hcl)と、secret_version を持つもの。
+  # secret_version を増やしたらここにも足す(足さないと plan の refresh が AccessDenied になる)。
+  tf_plan_secret_names = [
+    "terraform-prod",
+    "db",
+    "oauth",
+    "email",
+    "admin",
+    "openai",
+    "rag-internal",
+    "service-secret",
+    "bff-internal",
+    "redis-url",
+  ]
+  # 末尾の6文字は Secrets Manager が付けるランダムな接尾辞。
+  tf_plan_secret_arns = [
+    for n in local.tf_plan_secret_names :
+    "arn:aws:secretsmanager:${var.region}:${data.aws_caller_identity.current.account_id}:secret:${var.project_name}/${n}-??????"
+  ]
+}
+
 # ReadOnlyAccess に含まれないもの: シークレットの値(secret_version の refresh と、tfvars の読み込み)。
 data "aws_iam_policy_document" "tf_plan_secrets" {
   statement {
     actions   = ["secretsmanager:GetSecretValue"]
-    resources = ["arn:aws:secretsmanager:${var.region}:${data.aws_caller_identity.current.account_id}:secret:${var.project_name}/*"]
+    resources = local.tf_plan_secret_arns
   }
 }
 
@@ -68,6 +88,59 @@ resource "aws_iam_role_policy" "tf_plan_secrets" {
   name   = "read-project-secrets"
   role   = aws_iam_role.tf_plan.id
   policy = data.aws_iam_policy_document.tf_plan_secrets.json
+}
+
+# plan に要らないデータ本体の読み取りを明示的に拒否する。ReadOnlyAccess が今後広がっても
+# ここで止まる。S3 は許可するキーを列挙する(state と、refresh するエラーページだけ)。
+# state バケット名は backend.hcl にしか無いので接頭辞で書く。
+data "aws_iam_policy_document" "tf_plan_deny_data" {
+  statement {
+    sid    = "DenyObjectReadsExceptPlanInputs"
+    effect = "Deny"
+    actions = [
+      "s3:GetObject",
+      "s3:GetObjectVersion",
+      "s3:GetObjectAttributes",
+      "s3:GetObjectTorrent",
+    ]
+    not_resources = [
+      "arn:aws:s3:::${var.project_name}-tfstate-*/prod/terraform.tfstate",
+      "arn:aws:s3:::${var.project_name}-errors-*/*",
+    ]
+  }
+  statement {
+    sid    = "DenyDataContentReads"
+    effect = "Deny"
+    actions = [
+      "logs:GetLogEvents",
+      "logs:FilterLogEvents",
+      "logs:StartQuery",
+      "logs:GetQueryResults",
+      "logs:GetLogRecord",
+      "logs:StartLiveTail",
+      "dynamodb:GetItem",
+      "dynamodb:BatchGetItem",
+      "dynamodb:Query",
+      "dynamodb:Scan",
+      "rds:DownloadDBLogFilePortion",
+      "rds:DownloadCompleteDBLogFile",
+      "ecr:BatchGetImage",
+      "ecr:GetDownloadUrlForLayer",
+    ]
+    resources = ["*"]
+  }
+  statement {
+    sid           = "DenySecretValuesExceptPlanInputs"
+    effect        = "Deny"
+    actions       = ["secretsmanager:GetSecretValue"]
+    not_resources = local.tf_plan_secret_arns
+  }
+}
+
+resource "aws_iam_role_policy" "tf_plan_deny_data" {
+  name   = "deny-data-reads"
+  role   = aws_iam_role.tf_plan.id
+  policy = data.aws_iam_policy_document.tf_plan_deny_data.json
 }
 
 data "aws_iam_policy_document" "tf_apply_trust" {
