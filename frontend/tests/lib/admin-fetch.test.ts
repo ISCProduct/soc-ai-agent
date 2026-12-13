@@ -189,4 +189,21 @@ describe('adminFetchJson のタイムアウト指定 (SOCAIAGENT-927)', () => {
     await jest.advanceTimersByTimeAsync(45_000)
     await expect(promise).rejects.toBeInstanceOf(FetchTimeoutError)
   })
+
+  it('ヘッダー受信後に本文の受信が止まっても、既定の15秒で打ち切る', async () => {
+    jest.useFakeTimers()
+    // ヘッダーは返すが、本文は中断されるまで届かない
+    global.fetch = jest.fn().mockImplementation((_input: unknown, init?: RequestInit) => Promise.resolve({
+      ok: true,
+      status: 200,
+      text: () => new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+      }),
+    }))
+    const promise = adminFetchJson('/api/admin/companies/names', undefined, '取得に失敗しました')
+    promise.catch(() => {})
+
+    await jest.advanceTimersByTimeAsync(15_001)
+    await expect(promise).rejects.toBeInstanceOf(FetchTimeoutError)
+  })
 })
