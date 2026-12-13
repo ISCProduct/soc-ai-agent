@@ -15,13 +15,19 @@ function isOtherChoice(text: string): boolean {
   return text.includes('その他')
 }
 
+// 選択肢の語を含んでいても、その選択肢を選んだとは言えない語（「〜以外」「〜ではなく」など）
+const NEGATION_WORDS = ['以外', 'ない', 'なく', '嫌', '苦手', '除']
+
 function choiceTextsMatch(answer: string, option: string): boolean {
   const a = normalizeChoiceKey(answer)
   const o = normalizeChoiceKey(option)
   if (!a || !o) return false
   if (a === o) return true
   if ([...a].length >= 4 && [...o].length >= 4) {
-    return a.includes(o) || o.includes(a)
+    if (a.includes(o)) {
+      return !NEGATION_WORDS.some((w) => a.replace(o, '').includes(w))
+    }
+    return o.includes(a)
   }
   return false
 }
@@ -43,14 +49,9 @@ export function resolveChatOutgoingMessage(
   if (/^[A-E]$/.test(upper)) return upper
   if (/^[1-5]$/.test(trimmed)) return trimmed
 
-  for (const choice of choices) {
-    if (isOtherChoice(choice.text)) continue
-    if (choiceTextsMatch(trimmed, choice.text)) {
-      return choice.value
-    }
-  }
-
-  return trimmed
+  // 複数の選択肢に当たる文章（「AとB」）は、どれか1つにせず原文のまま送る
+  const matched = choices.filter((c) => !isOtherChoice(c.text) && choiceTextsMatch(trimmed, c.text))
+  return matched.length === 1 ? matched[0].value : trimmed
 }
 
 /**

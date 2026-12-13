@@ -45,6 +45,48 @@ func TestBuildAnalysisSummary_ExcludesPreferenceAnswers(t *testing.T) {
 	}
 }
 
+// windowChatRepo は、会話全体から直近 limit 件を返す（本番の FindRecentBySessionIDForUser と同じ切り方）。
+type windowChatRepo struct {
+	mockChatMessageRepo
+	all []models.ChatMessage
+}
+
+func (r *windowChatRepo) FindRecentBySessionIDForUser(_ string, _ uint, limit int) ([]models.ChatMessage, error) {
+	if len(r.all) > limit {
+		return r.all[len(r.all)-limit:], nil
+	}
+	return r.all, nil
+}
+
+// 直近30件の先頭が希望への答えでも（質問は窓の外）、要約の LLM 入力に入れない（SOCAIAGENT-850）。
+func TestBuildAnalysisSummary_ExcludesPreferenceAnswerAtWindowStart(t *testing.T) {
+	all := []models.ChatMessage{
+		{Role: "assistant", Content: "働きたい地域の希望はありますか？\n\n1. 東京都"},
+		{Role: "user", Content: "神奈川で働きたいです"},
+	}
+	for range 14 {
+		all = append(all, models.ChatMessage{Role: "assistant", Content: "チームで取り組んだことを教えてください。"},
+			models.ChatMessage{Role: "user", Content: "新しい技術に挑戦したいです。"})
+	}
+	all = append(all, models.ChatMessage{Role: "assistant", Content: "最後の質問です。"}) // 直近30件の先頭が希望への答えになる
+	_, aiClient, bodies := newOpenAITestServerForAnalysis(t, `{"strengths":[],"concerns":[],"recommended_working_style":""}`)
+	svc := analysis.NewAnalysisScoringService(&mockUserWeightScoreRepo{}, &windowChatRepo{all: all}, nil, &mockConversationContextRepo{}, nil, nil, nil, aiClient, nil)
+	if _, err := svc.BuildAnalysisSummary(context.Background(), 1, "s1"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case b := <-bodies:
+		if strings.Contains(string(b), "神奈川で働きたいです") {
+			t.Fatalf("希望への答えが入っている: %s", b)
+		}
+		if !strings.Contains(string(b), "新しい技術に挑戦したいです。") {
+			t.Fatalf("診断の答えが消えた: %s", b)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("リクエストが送られなかった")
+	}
+}
+
 // orderStubMatchRepo は、希望の段の並び（推薦一覧）と段なしの並びで別の企業を返す。
 type orderStubMatchRepo struct {
 	repository.UserCompanyMatchRepository

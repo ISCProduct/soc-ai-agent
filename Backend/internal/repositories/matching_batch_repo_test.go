@@ -86,6 +86,10 @@ func TestCreateOrUpdateBatch_SingleUpsert(t *testing.T) {
 	mock.ExpectExec("INSERT INTO `user_company_matches` .* ON DUPLICATE KEY UPDATE").
 		WillReturnResult(sqlmock.NewResult(100, 3))
 	mock.ExpectCommit()
+	mock.ExpectBegin()
+	mock.ExpectExec("UPDATE `user_company_matches` SET `preference_checks`=\\?,`preference_tier`=\\? WHERE \\(user_id = \\? AND session_id = \\? AND preference_tier <> 0\\) AND company_id NOT IN").
+		WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectCommit()
 
 	saved, err := repo.CreateOrUpdateBatch([]*models.UserCompanyMatch{
 		{UserID: 1, SessionID: "s1", CompanyID: 1, MatchScore: 80},
@@ -101,8 +105,9 @@ func TestCreateOrUpdateBatch_SingleUpsert(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if len(*captured) != 1 {
-		t.Fatalf("発行クエリ数=%d want 1: %v", len(*captured), *captured)
+	// upsert 1回 + 計算しなかった企業の古い段を戻す1回（どちらも件数分にならない）
+	if len(*captured) != 2 {
+		t.Fatalf("発行クエリ数=%d want 2: %v", len(*captured), *captured)
 	}
 	sql := (*captured)[0]
 	if strings.Contains(sql, "UPDATE `user_company_matches` SET") {
@@ -156,6 +161,10 @@ func TestCreateOrUpdateBatch_SplitsIntoBatches(t *testing.T) {
 			WillReturnResult(sqlmock.NewResult(1, 100))
 	}
 	mock.ExpectCommit()
+	mock.ExpectBegin()
+	mock.ExpectExec("UPDATE `user_company_matches` SET `preference_checks`=\\?,`preference_tier`=\\? WHERE \\(user_id = \\? AND session_id = \\? AND preference_tier <> 0\\) AND company_id NOT IN").
+		WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectCommit()
 
 	matches := make([]*models.UserCompanyMatch, 0, 250)
 	for i := range 250 {
@@ -174,8 +183,8 @@ func TestCreateOrUpdateBatch_SplitsIntoBatches(t *testing.T) {
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
 	}
-	if len(*captured) != 3 {
-		t.Fatalf("発行クエリ数=%d want 3（250件が100件刻みで分割される）", len(*captured))
+	if len(*captured) != 4 {
+		t.Fatalf("発行クエリ数=%d want 4（250件が100件刻みで分割される＋古い段を戻す1回）", len(*captured))
 	}
 }
 
@@ -210,6 +219,10 @@ func TestCreateOrUpdateBatch_SkipsOtherUserSession(t *testing.T) {
 	mock.ExpectExec("INSERT INTO `user_company_matches`").
 		WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectCommit()
+	mock.ExpectBegin()
+	mock.ExpectExec("UPDATE `user_company_matches` SET `preference_checks`=\\?,`preference_tier`=\\? WHERE \\(user_id = \\? AND session_id = \\? AND preference_tier <> 0\\) AND company_id NOT IN").
+		WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectCommit()
 
 	saved, err := repo.CreateOrUpdateBatch([]*models.UserCompanyMatch{
 		{UserID: 1, SessionID: "s1", CompanyID: 1, MatchScore: 80},
@@ -225,8 +238,38 @@ func TestCreateOrUpdateBatch_SkipsOtherUserSession(t *testing.T) {
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
 	}
-	if len(*captured) != 1 {
-		t.Fatalf("発行クエリ数=%d want 1: %v", len(*captured), *captured)
+	if len(*captured) != 2 {
+		t.Fatalf("発行クエリ数=%d want 2: %v", len(*captured), *captured)
+	}
+}
+
+// 計算し直さなかった企業（未検証で外した企業など）の古い段を残さない。段で並べない再計算でも上に残り続ける（SOCAIAGENT-850）。
+// 閲覧・お気に入り・応募は触らない。対象はそのセッションで、今回保存した企業以外。
+func TestCreateOrUpdateBatch_ResetsStalePreferenceTier(t *testing.T) {
+	repo, mock, captured := newMatchRepoMock(t)
+	mock.ExpectBegin()
+	mock.ExpectExec("INSERT INTO `user_company_matches`").WillReturnResult(sqlmock.NewResult(1, 2))
+	mock.ExpectCommit()
+	mock.ExpectBegin()
+	mock.ExpectExec("UPDATE `user_company_matches` SET `preference_checks`=\\?,`preference_tier`=\\? WHERE \\(user_id = \\? AND session_id = \\? AND preference_tier <> 0\\) AND company_id NOT IN").
+		WithArgs("", 0, 1, "s1", 1, 2).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+
+	if _, err := repo.CreateOrUpdateBatch([]*models.UserCompanyMatch{
+		{UserID: 1, SessionID: "s1", CompanyID: 1},
+		{UserID: 1, SessionID: "s1", CompanyID: 2},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+	reset := (*captured)[len(*captured)-1]
+	for _, col := range []string{"is_viewed", "is_favorited", "is_applied", "updated_at"} {
+		if strings.Contains(reset, col) {
+			t.Errorf("%s を書き換えている: %s", col, reset)
+		}
 	}
 }
 
@@ -397,6 +440,10 @@ func TestCreateOrUpdateBatch_OnlyWritesMatchRows(t *testing.T) {
 	mock.ExpectBegin()
 	mock.ExpectExec("INSERT INTO `user_company_matches` .* ON DUPLICATE KEY UPDATE").
 		WillReturnResult(sqlmock.NewResult(100, 1))
+	mock.ExpectCommit()
+	mock.ExpectBegin()
+	mock.ExpectExec("UPDATE `user_company_matches` SET `preference_checks`=\\?,`preference_tier`=\\? WHERE \\(user_id = \\? AND session_id = \\? AND preference_tier <> 0\\) AND company_id NOT IN").
+		WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectCommit()
 
 	match := &models.UserCompanyMatch{

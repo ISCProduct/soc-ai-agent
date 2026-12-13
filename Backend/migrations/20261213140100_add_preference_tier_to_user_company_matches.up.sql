@@ -6,7 +6,7 @@
 -- 課金・プラン・掲載優先度は使わない。
 --
 -- 末尾への列追加だけにして INSTANT で終わらせる（AFTER を付けると表の作り直しになる）。
--- 並び用の索引は 20261212100600 で別に足す。
+-- 並び用の索引は 20261213140200 で別に足す。
 ALTER TABLE user_company_matches
   ADD COLUMN preference_tier TINYINT NOT NULL DEFAULT 0,
   ADD COLUMN preference_checks VARCHAR(64) NOT NULL DEFAULT '';

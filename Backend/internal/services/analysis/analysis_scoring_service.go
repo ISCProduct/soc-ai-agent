@@ -235,7 +235,8 @@ func (s *AnalysisScoringService) BuildAnalysisSummary(ctx context.Context, userI
 	// LLMによる簡易サマリ（利用可能な場合）
 	if s.aiClient != nil && s.chatMessageRepo != nil && s.conversationContextRepo != nil {
 		// 直近のユーザーメッセージを収集
-		msgs, err := s.chatMessageRepo.FindRecentBySessionIDForUser(sessionID, userID, 30)
+		// 1件多く読む: 窓の先頭が希望への答えでも、直前の質問を見て除ける
+		msgs, err := s.chatMessageRepo.FindRecentBySessionIDForUser(sessionID, userID, 30+1)
 		if err == nil {
 			// プロンプト構築：スコア要約 + 最近メッセージ
 			contextBytes, _ := json.Marshal(map[string]any{
@@ -244,7 +245,7 @@ func (s *AnalysisScoringService) BuildAnalysisSummary(ctx context.Context, userI
 				"recommendations": summary.Recommendations,
 			})
 			// 希望（分野・勤務地）への答えは診断の材料ではないので入れない（SOCAIAGENT-850）
-			lastUserTexts := shared.DiagnosisUserTexts(msgs)
+			lastUserTexts := shared.DiagnosisUserTexts(msgs, 30)
 			// 学生の発言は区切りで囲み、中の指示文に従わせない（SOCAIAGENT-700）
 			userContext := shared.WrapUntrustedText(strings.Join(lastUserTexts, "\n---\n"), "学生の発言")
 

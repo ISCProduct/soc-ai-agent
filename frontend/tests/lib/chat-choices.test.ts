@@ -31,6 +31,18 @@ describe('resolveChatOutgoingMessage', () => {
     )
   })
 
+  it('否定や複数の希望を含む文章は、選択肢の部分一致で番号にしない', () => {
+    const industries: ChatChoiceOption[] = [
+      { value: '1', label: '1', text: 'IT・ソフトウェア' },
+      { value: '2', label: '2', text: '金融・保険' },
+    ]
+    const places: ChatChoiceOption[] = [{ value: '2', label: '2', text: '神奈川県' }]
+    expect(resolveChatOutgoingMessage('IT・ソフトウェア以外がいい', industries, false)).toBe('IT・ソフトウェア以外がいい')
+    expect(resolveChatOutgoingMessage('IT・ソフトウェアと金融・保険', industries, false)).toBe('IT・ソフトウェアと金融・保険')
+    expect(resolveChatOutgoingMessage('神奈川県以外がいい', places, false)).toBe('神奈川県以外がいい')
+    expect(resolveChatOutgoingMessage('IT・ソフトウェアがいい', industries, false)).toBe('1')
+  })
+
   it('選択肢が無いときは原文のまま', () => {
     expect(resolveChatOutgoingMessage('こんにちは', [], false)).toBe('こんにちは')
   })

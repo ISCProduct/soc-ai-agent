@@ -65,18 +65,22 @@ const (
 
 // handlePreferenceStep は希望の聞き取りを1ターン進める。
 // resp を返したら、そのターンの応答にする。consumed は、この回答が希望への答えだったか
-// （診断の回答として採点・妥当性判定しない）。読み書きに失敗しても診断は続ける（推薦は従来の並びになる）。
+// （診断の回答として採点・妥当性判定しない。希望を読めないときも会話の直前の質問で決める）。
+// 読み書きに失敗しても診断は続ける（推薦は従来の並びになる）。
 func (s *ChatService) handlePreferenceStep(ctx context.Context, req ChatRequest, history []models.ChatMessage, job *jobCategoryResolutionResult) (*ChatResponse, bool, error) {
+	// 希望の質問への答えかは会話で決める。希望を読めない・質問のあとに切り戻した場合も採点しない（診断へは進む）
+	answeredPreference := shared.IsPreferenceQuestion(lastAssistantContent(history))
 	if !s.preferenceEnabled() {
-		return nil, false, nil
+		return nil, answeredPreference, nil
 	}
 	pref, err := s.prefStore.Find(ctx, req.UserID, req.SessionID)
 	if err != nil {
 		log.Printf("[Preference] load failed: %v\n", err)
-		return nil, false, nil
+		return nil, answeredPreference, nil
 	}
 	consumed := false
 	prefix := ""
+	var undo func()
 	switch {
 	case pref == nil && job.jobJustResolved:
 		pref = s.startPreference(ctx, req, history, job.jobFromFreeText)
@@ -91,10 +95,10 @@ func (s *ChatService) handlePreferenceStep(ctx context.Context, req ChatRequest,
 		before := *pref
 		prefix = applyPreferenceAnswer(pref, req.Message, askedConfirmAgain(history))
 		consumed = true
-		if err := s.storePreferenceAnswer(ctx, req, &before, pref); err != nil {
+		if undo, err = s.storePreferenceAnswer(ctx, req, &before, pref); err != nil {
 			// 状態は進んでいない。診断へ進むと答えが宙に浮くので、同じ質問をもう一度聞く
 			log.Printf("[Preference] answer not stored: %v\n", err)
-			pref, prefix = &before, ""
+			pref, prefix, undo = &before, "", nil
 		}
 	default:
 		return nil, false, nil
@@ -120,6 +124,10 @@ func (s *ChatService) handlePreferenceStep(ctx context.Context, req ChatRequest,
 		text = prefix + s.preferenceQuestion(ctx, pref, jobCategoryID)
 	}
 	if err := s.chatMessageRepo.Create(&models.ChatMessage{SessionID: req.SessionID, UserID: req.UserID, Role: "assistant", Content: text}); err != nil {
+		if undo != nil {
+			// 次の質問を出せないのに状態だけ進めると、再送した答えを次の項目に当ててしまう
+			undo()
+		}
 		return nil, false, fmt.Errorf("failed to save preference question: %w", err)
 	}
 	return &ChatResponse{
@@ -132,28 +140,48 @@ func (s *ChatService) handlePreferenceStep(ctx context.Context, req ChatRequest,
 
 // storePreferenceAnswer は、答えを反映した希望を保存する。自由入力の職種を「直す」なら、先に職種を消す
 // （消せないまま職種の聞き直しに入ると、保存済みの古い職種で診断が進む）。保存に失敗したら職種を戻す。
-func (s *ChatService) storePreferenceAnswer(ctx context.Context, req ChatRequest, before, pref *models.ChatSessionPreference) error {
+// 返す undo は、保存したあとで次の質問を出せなかったときに、答える前の状態へ戻す。
+func (s *ChatService) storePreferenceAnswer(ctx context.Context, req ChatRequest, before, pref *models.ChatSessionPreference) (func(), error) {
 	clearJob := before.Asking == askConfirmJob && pref.Asking == askJob && s.conversationContextRepo != nil
 	var oldJobID uint
+	restoreJob := func() {
+		if !clearJob {
+			return
+		}
+		if err := s.conversationContextRepo.SetJobCategoryID(req.UserID, req.SessionID, oldJobID); err != nil {
+			log.Printf("[Preference] failed to restore job category: %v\n", err)
+		}
+	}
 	if clearJob {
 		id, err := s.conversationContextRepo.GetJobCategoryID(req.SessionID)
 		if err != nil {
-			return fmt.Errorf("load job category: %w", err)
+			return nil, fmt.Errorf("load job category: %w", err)
 		}
 		oldJobID = id
 		if err := s.conversationContextRepo.SetJobCategoryID(req.UserID, req.SessionID, 0); err != nil {
-			return fmt.Errorf("clear job category: %w", err)
+			return nil, fmt.Errorf("clear job category: %w", err)
 		}
 	}
 	if err := s.prefStore.Save(ctx, pref); err != nil {
-		if clearJob {
-			if rerr := s.conversationContextRepo.SetJobCategoryID(req.UserID, req.SessionID, oldJobID); rerr != nil {
-				log.Printf("[Preference] failed to restore job category: %v\n", rerr)
-			}
-		}
-		return fmt.Errorf("save preference: %w", err)
+		restoreJob()
+		return nil, fmt.Errorf("save preference: %w", err)
 	}
-	return nil
+	return func() {
+		if err := s.prefStore.Save(ctx, before); err != nil {
+			log.Printf("[Preference] failed to restore preference: %v\n", err)
+		}
+		restoreJob()
+	}, nil
+}
+
+// lastAssistantContent は、会話で最後の assistant の発言。
+func lastAssistantContent(history []models.ChatMessage) string {
+	for i := len(history) - 1; i >= 0; i-- {
+		if history[i].Role == "assistant" {
+			return history[i].Content
+		}
+	}
+	return ""
 }
 
 // startPreference は、相談の自由入力（職種を聞く前に書いたもの）から希望を拾って始める。
@@ -206,12 +234,7 @@ func firstUserMessage(history []models.ChatMessage) string {
 
 // askedConfirmAgain は、直前の質問が確認の聞き直し（1回目の答えが読み取れなかった）か。
 func askedConfirmAgain(history []models.ChatMessage) bool {
-	for i := len(history) - 1; i >= 0; i-- {
-		if history[i].Role == "assistant" {
-			return strings.HasPrefix(history[i].Content, leadConfirmAgain)
-		}
-	}
-	return false
+	return strings.HasPrefix(lastAssistantContent(history), leadConfirmAgain)
 }
 
 // applyPreferenceAnswer は答えを反映し、次に聞くことを決める。返す文字列は次の質問の前に添える一言。
@@ -305,21 +328,28 @@ func confirmAnswer(answer string) confirmResult {
 	case 2:
 		return confirmNo
 	}
-	// 肯定の意味の言い回し（「違いはない」「間違いありません」）は、否定語の部分一致より先に見る
-	for _, p := range []string{"違いはな", "違いな", "ちがいな", "間違いな", "間違いあり", "まちがいな", "問題な", "問題あり", "相違な"} {
-		if strings.Contains(a, p) {
-			return confirmYes
+	// 肯定の意味の言い回し（「違いはない」「間違いありません」）は、否定語の部分一致より先に見る。
+	// 言い回しを除いた残りに否定・訂正の語があれば（「違いはないけど勤務地は違います」）確定しない
+	rest, positive := a, false
+	for _, p := range []string{"違いはな", "違いな", "ちがいな", "間違いな", "間違いありませ", "まちがいな", "問題な", "問題ありませ", "相違な"} {
+		if strings.Contains(rest, p) {
+			positive = true
+			rest = strings.ReplaceAll(rest, p, "")
 		}
+	}
+	if positive {
+		if containsAny(rest, confirmNegations) {
+			return confirmUnclear
+		}
+		return confirmYes
 	}
 	for _, p := range []string{"直す", "直し", "違う", "違います", "ちがう", "ちがいます", "いいえ"} {
 		if strings.HasPrefix(a, p) {
 			return confirmNo
 		}
 	}
-	for _, n := range []string{"違", "ちが", "直", "いいえ", "じゃな", "ではな", "くない"} {
-		if strings.Contains(a, n) {
-			return confirmUnclear
-		}
+	if containsAny(a, confirmNegations) {
+		return confirmUnclear
 	}
 	lower := strings.ToLower(a)
 	for _, p := range []string{"合っている", "合ってる", "あっている", "あってる", "はい", "ok", "ｏｋ", "大丈夫"} {
@@ -328,6 +358,18 @@ func confirmAnswer(answer string) confirmResult {
 		}
 	}
 	return confirmUnclear
+}
+
+// confirmNegations は、確認への答えに含まれると「合っている」にしない語。
+var confirmNegations = []string{"違", "ちが", "直", "いいえ", "じゃな", "ではな", "くない", "あります"}
+
+func containsAny(s string, words []string) bool {
+	for _, w := range words {
+		if strings.Contains(s, w) {
+			return true
+		}
+	}
+	return false
 }
 
 // parseChoiceAnswer は答えを希望にする。chosen は番号か「こだわらない」で決まったか（確認しない）。
@@ -436,5 +478,10 @@ func (s *ChatService) awaitingJobAnswer(ctx context.Context, req ChatRequest) bo
 		return false
 	}
 	pref, err := s.prefStore.Find(ctx, req.UserID, req.SessionID)
-	return err == nil && pref != nil && pref.Asking == askJob
+	if err != nil {
+		// 聞き直し中か分からない。画面の職種で上書きせず、セッションに保存済みの職種を使う
+		log.Printf("[Preference] load failed: %v\n", err)
+		return true
+	}
+	return pref != nil && pref.Asking == askJob
 }

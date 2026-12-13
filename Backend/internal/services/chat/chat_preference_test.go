@@ -425,6 +425,9 @@ func TestConfirmAnswer(t *testing.T) {
 		// 肯定の意味の言い回しは「合っている」にする（否定語の部分一致で落とさない）
 		{"違いはない", confirmYes}, {"違いないです", confirmYes}, {"間違いありません", confirmYes}, {"間違いないです", confirmYes},
 		{"問題ないです", confirmYes}, {"問題ありません", confirmYes}, {"ＯＫ", confirmYes},
+		// 肯定の言い回しの一部だけ・訂正の併記では確定しない
+		{"問題あります", confirmUnclear}, {"間違いがあります", confirmUnclear}, {"間違いあります", confirmUnclear},
+		{"違いはないけど勤務地は違います", confirmUnclear}, {"問題ないけど直したい", confirmUnclear},
 	}
 	for _, tt := range cases {
 		if got := confirmAnswer(tt.in); got != tt.want {
@@ -500,7 +503,7 @@ func TestDiagnosisMessages_ExcludesPreferencePairs(t *testing.T) {
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("got %q\nwant %q", got, want)
 	}
-	if texts := shared.DiagnosisUserTexts(history); strings.Join(texts, "|") != "東京でWebの仕事がしたい|エンジニア|はい、好きです" {
+	if texts := shared.DiagnosisUserTexts(history, len(history)); strings.Join(texts, "|") != "東京でWebの仕事がしたい|エンジニア|はい、好きです" {
 		t.Fatalf("要約に渡す発言: %q", texts)
 	}
 }
@@ -523,5 +526,122 @@ func TestShouldForceTextQuestion_IgnoresPreferenceQuestions(t *testing.T) {
 	}
 	if shouldForceTextQuestion(history, phase) {
 		t.Fatal("直近の診断の質問は文章の質問なので、強制しない")
+	}
+}
+
+// 希望の質問への答えは、希望を読めない・切り戻し中でも診断の回答として採点しない（診断へは進む）。
+func TestPreferenceStep_AnswerToPreferenceQuestionNotScoredWhenStoreUnavailable(t *testing.T) {
+	cases := []struct {
+		name  string
+		env   string
+		store *memPrefStore
+	}{
+		{"読めない", "", &memPrefStore{findErr: errors.New("db")}},
+		{"質問のあとに切り戻した", "off", newMemPrefStore()},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("MATCHING_PREFERENCE_TIER", tt.env)
+			s, _, msgs := newPrefService(tt.store, "")
+			history := []models.ChatMessage{assistant(leadLocation + "\n\n1. 東京都"), user("1")}
+			resp, consumed, err := s.handlePreferenceStep(context.Background(), ChatRequest{UserID: 1, SessionID: "s1", Message: "1"}, history, &jobCategoryResolutionResult{jobCategoryID: 3})
+			if err != nil || resp != nil || !consumed || len(msgs.created) != 0 {
+				t.Fatalf("採点せず診断へ進むはず: %+v consumed=%v err=%v", resp, consumed, err)
+			}
+		})
+	}
+}
+
+type failingMsgRepo struct{ intentMsgRepo }
+
+func (failingMsgRepo) Create(*models.ChatMessage) error { return errors.New("db") }
+
+// 次の質問を保存できなかったら、希望の状態と職種を答える前に戻す（再送した答えを次の項目に当てない）。
+func TestPreferenceStep_RestoresStateWhenQuestionNotSaved(t *testing.T) {
+	cases := []struct{ name, asking, msg string }{
+		{"勤務地の答え（次は分野を聞く）", askLocation, "2"},
+		{"自由入力の職種を直す", askConfirmJob, "2"},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			store := &memPrefStore{rows: map[string]*models.ChatSessionPreference{"s1": {SessionID: "s1", UserID: 1, Prefectures: "東京都", Asking: tt.asking}}}
+			s, ctxRepo, _ := newPrefService(store, "")
+			ctxRepo.jobIDs = []uint{3}
+			s.chatMessageRepo = &failingMsgRepo{}
+			_, _, err := s.handlePreferenceStep(context.Background(), ChatRequest{UserID: 1, SessionID: "s1", Message: tt.msg},
+				[]models.ChatMessage{user(tt.msg)}, &jobCategoryResolutionResult{jobCategoryID: 3})
+			if err == nil {
+				t.Fatal("質問を保存できなければエラーにする")
+			}
+			if got := store.rows["s1"]; got.Asking != tt.asking || got.Industries != "" || got.Prefectures != "東京都" {
+				t.Fatalf("状態を戻すはず: %+v", got)
+			}
+			if id, _ := ctxRepo.GetJobCategoryID("s1"); id != 3 {
+				t.Fatalf("職種を戻すはず: %v", ctxRepo.jobIDs)
+			}
+		})
+	}
+}
+
+// 希望を読めないときは、画面が覚えている職種でセッションの職種を上書きしない（職種の聞き直し中かもしれない）。
+func TestResolveJobCategory_IgnoresClientJobWhenPreferenceUnreadable(t *testing.T) {
+	s, ctxRepo, _ := newPrefService(&memPrefStore{findErr: errors.New("db")}, "")
+	s.jobValidator = nil
+	got, err := s.resolveJobCategoryForChat(context.Background(), ChatRequest{UserID: 1, SessionID: "s1", Message: "x", JobCategoryID: 3},
+		[]models.ChatMessage{assistant("ほかの話"), user("x")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.jobCategoryID != 0 || len(ctxRepo.jobIDs) != 0 {
+		t.Fatalf("古い職種を保存しない: %+v jobs=%v", got, ctxRepo.jobIDs)
+	}
+}
+
+// 直近N件の窓の先頭が希望への答えでも、窓の外の質問を見て除く（SOCAIAGENT-850）。
+func TestDiagnosisWindow_ExcludesAnswerAtWindowStart(t *testing.T) {
+	recent := []models.ChatMessage{
+		assistant(leadLocation + "\n\n1. 東京都"), user("神奈川がいい"),
+		assistant("チームで働くのは好きですか？"), user("はい、好きです"),
+	}
+	var got []string
+	for _, m := range shared.DiagnosisWindow(recent, 3) {
+		got = append(got, m.Content)
+	}
+	if strings.Join(got, "|") != "チームで働くのは好きですか？|はい、好きです" {
+		t.Fatalf("got %q", got)
+	}
+	if n := len(shared.DiagnosisWindow(recent[2:], 3)); n != 2 {
+		t.Fatalf("件数が窓より少なければそのまま: %d", n)
+	}
+}
+
+type noValidationRepo struct {
+	repository.SessionValidationRepository
+}
+
+func (noValidationRepo) GetOrCreate(string) (*models.SessionValidation, error) {
+	return nil, errors.New("db")
+}
+
+// 無効回答への応答の回答数も、希望への答えを数えない（通常の応答と同じ countUserAnswers）。
+func TestHandleInvalidAnswerFlow_AnsweredQuestionsExcludesPreferenceAnswers(t *testing.T) {
+	phases := []models.AnalysisPhase{*charPhase(1, "interest_analysis", 3, 0)}
+	s := &ChatService{
+		sessionValidationRepo: noValidationRepo{},
+		phaseRepo:             &charPhaseRepo{phases: phases},
+		progressRepo:          &charProgressRepo{progresses: []models.UserAnalysisProgress{{ID: 10, PhaseID: 1, Phase: charPhase(1, "interest_analysis", 3, 0)}}},
+	}
+	history := []models.ChatMessage{
+		jobQuestion, user("1"),
+		assistant(leadIndustry + "\n1. IT"), user("1"),
+		assistant(leadLocation + "\n1. 東京都"), user("1"),
+		assistant("チームで働くのは好きですか？"), user("あ"),
+	}
+	resp, err := s.handleInvalidAnswerFlow(context.Background(), ChatRequest{UserID: 1, SessionID: "s1"}, history, "もう少し詳しく")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.AnsweredQuestions != 2 {
+		t.Fatalf("AnsweredQuestions=%d want 2", resp.AnsweredQuestions)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"Backend/internal/matchrank"
 	"Backend/internal/models"
 	"context"
+	"fmt"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -44,18 +45,46 @@ var upsertAssignments = clause.AssignmentColumns([]string{
 	"updated_at",
 })
 
-// CreateOrUpdate マッチング結果を作成または更新
+// CreateOrUpdate マッチング結果を作成または更新（1社だけ。ほかの企業の段は触らない）
 func (r *UserCompanyMatchRepository) CreateOrUpdate(match *models.UserCompanyMatch) error {
-	_, err := r.CreateOrUpdateBatch([]*models.UserCompanyMatch{match})
+	_, err := upsertMatches(r.db, []*models.UserCompanyMatch{match})
 	return err
 }
 
-// CreateOrUpdateBatch は同一 user/session のマッチを一括 upsert する。
+// CreateOrUpdateBatch はセッションの再計算結果を保存する。
+//
+// 渡さなかった企業（プロファイルが無い・未検証で今回は計算しなかった企業）の行は消さないが、
+// 希望の段（preference_tier / preference_checks）だけは 0 に戻す（SOCAIAGENT-850）。古い段が残ると、
+// 段で並べない再計算（希望なし・cmd/amplify-profiles）でも推薦一覧の上に残り続ける。
+// 閲覧・お気に入り・応募のフラグと更新時刻は触らない。
+func (r *UserCompanyMatchRepository) CreateOrUpdateBatch(matches []*models.UserCompanyMatch) (int, error) {
+	n, err := upsertMatches(r.db, matches)
+	if err != nil || n == 0 {
+		return n, err
+	}
+	m := matches[0]
+	companyIDs := make([]uint, 0, len(matches))
+	for _, x := range matches {
+		if x != nil && x.UserID == m.UserID && x.SessionID == m.SessionID {
+			companyIDs = append(companyIDs, x.CompanyID)
+		}
+	}
+	err = r.db.Model(&models.UserCompanyMatch{}).
+		Where("user_id = ? AND session_id = ? AND preference_tier <> 0", m.UserID, m.SessionID).
+		Where("company_id NOT IN ?", companyIDs).
+		UpdateColumns(map[string]any{"preference_tier": 0, "preference_checks": ""}).Error
+	if err != nil {
+		return n, fmt.Errorf("reset stale preference tiers: %w", err)
+	}
+	return n, nil
+}
+
+// upsertMatches は同一 user/session のマッチを一括 upsert する。
 //
 // 一意キー uniq_user_session_company で衝突を検出し、1回の INSERT ... ON DUPLICATE KEY UPDATE
 // で作成と更新をまとめる（#1166）。既存の閲覧/お気に入り/応募フラグは upsertAssignments に
 // 含めないことで保持される。保存に失敗した場合はエラーを呼び出し元へ返す。
-func (r *UserCompanyMatchRepository) CreateOrUpdateBatch(matches []*models.UserCompanyMatch) (int, error) {
+func upsertMatches(db *gorm.DB, matches []*models.UserCompanyMatch) (int, error) {
 	if len(matches) == 0 {
 		return 0, nil
 	}
@@ -81,7 +110,7 @@ func (r *UserCompanyMatchRepository) CreateOrUpdateBatch(matches []*models.UserC
 	// 衝突検出は一意キー uniq_user_session_company（migration 000023）に依存する。
 	// 将来この表に別の一意キーを足すと、そちらでも衝突して同じ列が更新される点に注意。
 	// Company/User/JobPosition は関連の書き込みを避けるため、保存対象から外す。
-	err := r.db.Omit(clause.Associations).
+	err := db.Omit(clause.Associations).
 		Clauses(clause.OnConflict{DoUpdates: upsertAssignments}).
 		CreateInBatches(rows, 100).Error
 	if err != nil {
