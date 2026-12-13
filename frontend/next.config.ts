@@ -33,7 +33,9 @@ function cspValue({ wasm }: { wasm: boolean }): string {
     "font-src 'self' https://fonts.gstatic.com",
     "img-src 'self' data: https:",
     // blob: URL の音声/動画再生を許可（AI面接の TTS は blob: 経由で再生。connect-src の blob: では不足）
-    "media-src 'self' blob:",
+    // 録画の再生は同じバケットの署名付き URL を <video> に入れるので、そのバケットも許可する（SOCAIAGENT-842）
+    // 変数を設定していない環境では許可が入らず、録画は再生できない（直接アップロードと同じ変数で有効になる）
+    `media-src 'self' blob:${videoUploadSrc}`,
     // 開発モードの HMR の WebSocket 接続を許可
     isDev
       ? `connect-src 'self' blob: http://localhost:* https://*.sentry.io ws://localhost:* wss://localhost:*${videoUploadSrc}`
@@ -73,6 +75,13 @@ const interviewCspHeader = {
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  experimental: {
+    // ミドルウェア（middleware.ts）は全パスに掛かり、通る本文を既定 10MB で切り詰める。
+    // 切り詰められた multipart は Backend で壊れたフォームになり 400 になる（SOCAIAGENT-844）。
+    // 履歴書の上限（Backend の BodyLimit 32M）に揃える。録画（最大 500MB）は、
+    // NEXT_PUBLIC_VIDEO_UPLOAD_ORIGIN を設定した環境ではここを通さず S3 へ直接送る（未設定の旧経路は 32MB で切られる）
+    proxyClientMaxBodySize: '32mb',
+  },
   // zod v4 は ESM-first ("type":"module") のため Webpack が解決できない場合がある
   transpilePackages: ['zod'],
   // MUI emotion CSS-in-JS のSSR対応

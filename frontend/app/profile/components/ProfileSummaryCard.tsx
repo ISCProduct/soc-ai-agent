@@ -15,7 +15,7 @@ type Props = {
 
 /** プロフィールの見出しのカード（アバター・名前・連携・区分・メール・学校） */
 export function ProfileSummaryCard({ user, name, targetLevel, schoolName, displaySchoolName }: Props) {
-  const avatarLetter = name ? name[0].toUpperCase() : user.email[0].toUpperCase()
+  const avatarLetter = name.trim() ? name.trim()[0].toUpperCase() : user.email[0].toUpperCase()
   const isGitHubUser = user.oauth_provider === 'github'
 
   return (

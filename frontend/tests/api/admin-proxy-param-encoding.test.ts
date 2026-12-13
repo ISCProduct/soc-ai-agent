@@ -35,10 +35,22 @@ describe('admin 系プロキシのパラメータエンコード', () => {
     expect(proxiedPath()).toMatch(/\/api\/admin\/users\/\.\.%2Fschools$/)
   })
 
-  it('interviews/[id]/videos/[video_id]/url は両方の id をエンコードする', async () => {
+  // Backend のルートは GET /api/admin/interviews/videos/:video_id/url（admin_routes.go）。
+  // セッション id 入りのパスへ送ると 404 になり再生できなかった（SOCAIAGENT-916）。
+  it('interviews/[id]/videos/[video_id]/url は Backend の実ルートへ video_id をエンコードして送る', async () => {
     const req = new NextRequest('http://localhost/api/admin/interviews/x', { headers: adminHeaders })
     await videoUrl.GET(req, { params: Promise.resolve({ id: 'a/b', video_id: 'c?d' }) })
-    expect(proxiedPath()).toMatch(/\/api\/admin\/interviews\/a%2Fb\/videos\/c%3Fd\/url$/)
+    expect(proxiedPath()).toBe('/api/admin/interviews/videos/c%3Fd/url')
+  })
+
+  it('interviews/[id]/videos/[video_id]/url は download=1 だけを Backend へ引き継ぐ', async () => {
+    const req = new NextRequest(`http://localhost/api/admin/interviews/1/videos/2/url?download=${encodeURIComponent(injected)}`, { headers: adminHeaders })
+    await videoUrl.GET(req, { params: Promise.resolve({ id: '1', video_id: '2' }) })
+    expect(proxiedPath()).toBe('/api/admin/interviews/videos/2/url')
+
+    jest.mocked(proxyAdminBackend).mockClear()
+    await videoUrl.GET(new NextRequest('http://localhost/api/admin/interviews/1/videos/2/url?download=1', { headers: adminHeaders }), { params: Promise.resolve({ id: '1', video_id: '2' }) })
+    expect(proxiedPath()).toBe('/api/admin/interviews/videos/2/url?download=1')
   })
 
   it.each([

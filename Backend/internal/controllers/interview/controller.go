@@ -692,6 +692,20 @@ func sessionOpError(err error) error {
 	}
 }
 
+// createSessionError は面接の作成のエラーを HTTP に写す（SOCAIAGENT-840）。
+// 400: 月次の面接上限（本文は今までどおり）／404: 利用者が見つからない／500: それ以外（DB 障害など。本文に内部の文言を出さずログに残す）。
+// 以前はどのエラーも 400 にして、本文に内部のエラー文を出していた。
+func createSessionError(err error) error {
+	switch {
+	case errors.Is(err, interviewsvc.ErrInterviewBudgetExceeded):
+		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+	case errors.Is(err, interviewsvc.ErrUserNotFound):
+		return echo.NewHTTPError(http.StatusNotFound, err.Error())
+	default:
+		return httpapi.InternalError(err)
+	}
+}
+
 // Create POST /api/interviews
 func (c *InterviewController) Create(ctx echo.Context) error {
 	userID, ok := httpapi.UserID(ctx)
@@ -704,7 +718,7 @@ func (c *InterviewController) Create(ctx echo.Context) error {
 	}
 	resp, err := c.interviewService.CreateSession(userID, req.Language, req.InterviewerGender)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return createSessionError(err)
 	}
 	return ctx.JSON(http.StatusOK, resp)
 }
