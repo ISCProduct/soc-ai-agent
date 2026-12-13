@@ -43,7 +43,8 @@ compose の `backend` サービスは `redis` に依存し、既定で `REDIS_UR
 
 切替は面接の少ない時間帯に行う。apply は CD（`.github/workflows/terraform-prod.yml`）が main への push で行う。
 
-1. plan の要約で、Serverless キャッシュ・ElastiCache ユーザー2件とユーザーグループ・SG・パスワード・`soc-app/redis-url` secret・アラーム2件の追加と、backend タスク定義（`REDIS_URL` を `secrets` へ移動・redis コンテナ削除）・実行ロールの secret 読み取り権限の変更だけであることを確認して承認する
+1. plan の要約で、**この PR 由来の差分**が、Serverless キャッシュ・ElastiCache ユーザー2件とユーザーグループ・SG・パスワード・`soc-app/redis-url` secret・アラーム2件の追加と、backend タスク定義（`REDIS_URL` を `secrets` へ移動・redis コンテナ削除）・実行ロールの secret 読み取り権限の変更だけであることを確認して承認する。
+   同じ apply には develop に先に入った別課題の差分も乗る（frontend・rag-review などのタスク定義の置換が出ることがある）。それらは [terraform-apply-runbook.md](./terraform-apply-runbook.md) §5 のとおり、対象と理由を確かめてから承認する
 2. タスク定義は secret の値（Serverless の接続先）ができてから作られる（`main.tf` は `aws_secretsmanager_secret_version.redis_url` を参照）。Serverless の作成で数分かかる
 3. **apply だけでは稼働中の backend は入れ替わらない**（ECS サービスは `task_definition` を `ignore_changes` している）。
    CD の apply は同じ push の本番デプロイの後に走るので、切替が起きるのは次の本番デプロイか、
@@ -55,6 +56,12 @@ compose の `backend` サービスは `redis` に依存し、既定で `REDIS_UR
 ### パスワードのローテーション
 
 `terraform apply -replace=random_password.valkey_app` で ElastiCache ユーザー `app` のパスワードと `soc-app/redis-url` が同時に替わる。
+このとき plan には `aws_secretsmanager_secret_version.redis_url` の置換（destroy → create）が出ることがある。これは新しい値の version を作り直すもので、ローテーションでは想定内とする。
+ただし Secrets Manager の置換・削除は CD が止める対象なので、ローテーションは手元で次の順に行う:
+
+1. `terraform plan -replace=random_password.valkey_app -out=tf.plan` で、差分が `random_password.valkey_app` の置換・ElastiCache ユーザー `app` の変更・`aws_secretsmanager_secret_version.redis_url` の置換（とそれを参照する backend タスク定義の置換）だけで、`aws_secretsmanager_secret`（secret 本体）の destroy / replace が無いことを確かめる
+2. 承認者がその plan の要約を見て承認してから `terraform apply tf.plan` する（[terraform-apply-runbook.md](./terraform-apply-runbook.md) §3「止める条件」の例外）
+
 稼働中のタスクは起動時の secret を持ち続けるので、apply の後に backend を再デプロイする。再デプロイまでの新しい接続は認証に失敗する
 （アプリはメモリ／channel にフォールバックして動き続ける）。利用の少ない時間帯に行う。
 

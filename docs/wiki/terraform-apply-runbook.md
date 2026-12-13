@@ -59,6 +59,7 @@ terraform plan -lock-timeout=60s -out=tf.plan
 - `aws_ecs_service` / `aws_ecs_cluster` の destroy や replace
 - `aws_lb` / `aws_lb_target_group` / `aws_cloudfront_distribution` の destroy や replace
 - Secrets Manager の secret や version の destroy（値の消失）
+  - 例外: 課題の手順書が想定内と明記した version の置換（例: [redis-jobs.md](./redis-jobs.md)「パスワードのローテーション」の `soc-app/redis-url`）。secret 本体の destroy / replace が無く、置換がその手順書の対象だけであることを承認者が plan で確かめてから、手元で apply する
 - image が プレースホルダ、または ECR に存在しない
 - 変数ファイル由来で `desired_count` / `min_capacity` が実態と違う値へ変わる
 - 手元の PR にない、想定外の変更が出ている（先に原因を調べる。tfvars の乖離が典型）
@@ -122,7 +123,8 @@ terraform plan -lock-timeout=60s            # 差分が出ないこと
 #2809（820）のノード型は本番に apply されないまま 978 で Serverless に置き換えたので、本番はサイドカーから直接 Serverless に移る。
 
 - `REDIS_URL` は環境変数ではなく Secrets Manager の secret `soc-app/redis-url`（キー `redis_url`）から backend の `secrets`（valueFrom）で渡る。パスワードは `random_password.valkey_app`。
-- plan の差分は、Serverless キャッシュ・ElastiCache ユーザー2件とユーザーグループ・SG・パスワード・`soc-app/redis-url` secret・アラーム2件の追加と、backend タスク定義（`REDIS_URL` を secrets へ移動・redis サイドカー削除）・実行ロールの secret 読み取り権限の変更だけであること。
+- **この PR 由来の**差分は、Serverless キャッシュ・ElastiCache ユーザー2件とユーザーグループ・SG・パスワード・`soc-app/redis-url` secret・アラーム2件の追加と、backend タスク定義（`REDIS_URL` を secrets へ移動・redis サイドカー削除）・実行ロールの secret 読み取り権限の変更だけであること。
+- 同じ apply には develop に先に入った別課題の差分も乗る。frontend・rag-review などのタスク定義の置換が出たら、この PR 由来ではないので、どの課題の変更か（または image 変数と稼働中の実態のずれか。§2）を確かめる。説明がつくものだけ承認し、つかないものは §3 の「想定外の変更」として止める。
 - apply は CD の全体 apply 1回でよい（タスク定義は secret の値ができるまで待つ）。apply だけでは稼働中の backend は入れ替わらず、次の本番デプロイか [operations.md](./operations.md)「本番タスク定義へ反映する」の手順で切り替わる。その切替を利用の少ない時間帯に行う。
 - 確認: backend 2 タスクとも `[redis] connected (rediss://` が出ること。`インメモリフォールバック` / `ping 失敗` なら未接続（フェイルオープンで動き続けるため見落としやすい）。戻す場合は redis-jobs.md のロールバック。
 - 失われるもの: 旧サイドカー上の未処理 asynq ジョブとレート制限カウンタ（再生成 API で回復可）。
