@@ -21,7 +21,7 @@ type capturingMatchRepo struct {
 	captured []*models.UserCompanyMatch
 }
 
-func (s *capturingMatchRepo) CreateOrUpdateBatch(matches []*models.UserCompanyMatch) (int, error) {
+func (s *capturingMatchRepo) CreateOrUpdateBatch(_ uint, _ string, matches []*models.UserCompanyMatch) (int, error) {
 	s.captured = matches
 	return len(matches), nil
 }

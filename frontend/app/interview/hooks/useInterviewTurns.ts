@@ -17,6 +17,7 @@ import {
   type VoiceDegradeReason,
 } from '../lib/aiFallback'
 import type { Utterance, InterviewCompany, Position } from '../types'
+import type { InterviewStage } from '../interviewStage'
 
 /**
  * ターン(/turn, /start-turn)のタイムアウト(#1476)。
@@ -37,6 +38,8 @@ type UseInterviewTurnsArgs = {
   interviewCompany: InterviewCompany | null
   companyQuestionHints: string[]
   selectedPosition: Position
+  /** 面接の段階（SOCAIAGENT-853）。'' は指定なし */
+  interviewStage: InterviewStage | ''
   remainingSeconds: number
   currentQuestionIndex: number
   totalQuestionCount: number
@@ -76,6 +79,7 @@ export function useInterviewTurns({
   interviewCompany,
   companyQuestionHints,
   selectedPosition,
+  interviewStage,
   remainingSeconds,
   currentQuestionIndex,
   totalQuestionCount,
@@ -188,6 +192,7 @@ export function useInterviewTurns({
           question_elapsed_seconds: 0,
           question_duration_seconds: Math.max(60, interviewLimits.questionDurationSeconds || 180),
           question_hints: companyQuestionHints.slice(0, 5).map((question) => question.slice(0, 300)),
+          stage: interviewStage,
         }),
       }, TURN_FETCH_TIMEOUT_MS, async res => {
         if (!res.ok) throw new Error(extractApiErrorMessage(await res.text()))
@@ -248,6 +253,7 @@ export function useInterviewTurns({
     formData.append('company_info', buildCompanyInfo(interviewCompany))
     formData.append('company_type', selectedPosition?.category || 'general')
     formData.append('company_id', String(interviewCompany?.id || 0))
+    formData.append('stage', interviewStage)
     formData.append(
       'question_hints',
       JSON.stringify(companyQuestionHints.slice(0, 5).map((question) => question.slice(0, 300))),

@@ -65,6 +65,17 @@ func CompanySearchAlertDiscordWebhookURL() string {
 
 // --- 月次上限の強制 ---
 
+// ContactNotifyEmails はお問い合わせを知らせる運営のアドレス（カンマ区切り）。未設定なら空（SOCAIAGENT-895）。
+func ContactNotifyEmails() []string {
+	var out []string
+	for _, p := range strings.Split(os.Getenv("CONTACT_NOTIFY_EMAILS"), ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 // CompanySearchBudgetEnforce は企業検索の月次上限を強制するか(既定 true)。
 func CompanySearchBudgetEnforce() bool { return boolEnv("COMPANY_SEARCH_BUDGET_ENFORCE", true) }
 

@@ -5,6 +5,23 @@
 /** 推薦への「合う／合わない」の判定 */
 export type MatchFeedbackVerdict = 'fit' | 'unfit'
 
+/** 希望への適合の段（SOCAIAGENT-850）。値が大きいほど上に並ぶ */
+export type PreferenceTier = 1 | 2 | 3
+
+/** 希望の1項目の判定。met=合う、unknown=企業の情報がなく確かめられない、unmet=合わない */
+export interface PreferenceCheck {
+  item: 'job' | 'industry' | 'location'
+  status: 'met' | 'unknown' | 'unmet'
+  text: string
+}
+
+/** 推薦を希望で並べたときの、本人の希望 */
+export interface PreferenceSummary {
+  job?: string
+  industries: string[]
+  prefectures: string[]
+}
+
 export interface CategoryScores {
   technical: number
   teamwork: number
@@ -37,6 +54,10 @@ export interface Company {
   fitNote?: string
   /** 本人が選んだ職種の募集がある企業（SOCAIAGENT-670）。適合度は加点してある */
   jobMatched?: boolean
+  /** 本人の希望への適合の段（SOCAIAGENT-850）。3=希望に合う、2=確かめられない、1=条件外。希望で並べていなければ無い */
+  preferenceTier?: PreferenceTier
+  /** 「希望に合う理由」（項目ごとの判定と文）。希望で並べていなければ無い */
+  preferenceChecks?: PreferenceCheck[]
   /** 本人の「合う／合わない」（SOCAIAGENT-670）。未回答は無い */
   feedback?: MatchFeedbackVerdict
   tags: string[]
