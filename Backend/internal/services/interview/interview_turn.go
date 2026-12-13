@@ -75,7 +75,7 @@ func (s *InterviewService) Turn(
 		return limited, err
 	}
 
-	companyContextCh := s.prefetchCompanyContext(ctx, companyID, companyName, companyReading, companyReadingResolved, companyInfo)
+	companyContextCh := s.prefetchCompanyContext(ctx, companyID, companyName, companyReading, companyReadingResolved, position, companyInfo)
 
 	usedAnswerText := strings.TrimSpace(answerText) != ""
 	userText, sttOutcome := s.resolveTurnAnswer(ctx, sessionID, turnCount, audioData, answerText, companyID, companyName, companyInfo)
@@ -100,11 +100,11 @@ func (s *InterviewService) Turn(
 	history, turnKey := s.turnHistory(sessionID, userText)
 
 	// Chat: 面接官として返答生成
-	systemPrompt := s.interviewerSystemPrompt(ctx, userID, buildInterviewSystemPrompt(
+	systemPrompt := s.interviewerSystemPrompt(ctx, session, plan.directive, userID, buildInterviewSystemPrompt(
 		companyName,
 		companyReading,
 		position,
-		companyInfo,
+		companyInfoForDirective(companyInfo, plan.directive),
 		companyType,
 		plan.customQuestions,
 		plan.skillScores,
@@ -121,6 +121,13 @@ func (s *InterviewService) Turn(
 	if err != nil {
 		log.Printf("[Interview] chat error: %v", err)
 		aiText = interviewFallbackReplyText
+	} else {
+		// 質問を求めるターンだけ、就職差別につながる質問が生成されたら1回だけ再生成し、
+		// それでも含まれるなら定型質問にする（#2274）
+		aiText = s.guardAIText(plan.directive, aiText, func() (string, error) {
+			text, _, regenErr := s.chatInterview(ctx, systemPrompt, history)
+			return text, regenErr
+		})
 	}
 	aiText = piimask.StripTokens(aiText)
 	followUpSaveFailed := err == nil && !s.saveFollowUpQuestionText(sessionID, plan.directive, aiText)
@@ -189,7 +196,7 @@ func (s *InterviewService) prefetchCompanyContext(
 	companyID uint,
 	companyName, companyReading string,
 	companyReadingResolved bool,
-	companyInfo string,
+	position, companyInfo string,
 ) <-chan companyContextResult {
 	companyContextCh := make(chan companyContextResult, 1)
 	go func() {
@@ -210,7 +217,7 @@ func (s *InterviewService) prefetchCompanyContext(
 			result.reading = s.resolveCompanyReading(ctx, result.id, companyName)
 			result.readingResolved = true
 		}
-		result.info = s.resolveCompanyInfo(result.id, companyName, companyInfo)
+		result.info = s.resolveCompanyInfoForPosition(result.id, companyName, position, companyInfo)
 	}()
 	return companyContextCh
 }
@@ -377,10 +384,17 @@ func (s *InterviewService) turnHistory(sessionID uint, userText string) ([]map[s
 	return history, turnKey
 }
 
-// interviewerSystemPrompt はプロフィール由来の文脈と氏名の扱いの指示を前に、面接の段階の方針を後ろに足す。
-func (s *InterviewService) interviewerSystemPrompt(ctx context.Context, userID uint, systemPrompt string) string {
+// interviewerSystemPrompt はプロフィール由来の文脈・履歴書と氏名の扱いの指示を前に、面接の段階の方針を後ろに足す。
+func (s *InterviewService) interviewerSystemPrompt(ctx context.Context, session *models.InterviewSession, directive *questionDirective, userID uint, systemPrompt string) string {
 	// 面接の段階（SOCAIAGENT-853）。指定なしなら何も足さない
 	systemPrompt += interviewStageSection(InterviewStageFromContext(ctx))
+	// 経歴型の面接（#2274）: 軸スロットの質問（とその深掘り）のときだけ、本人の履歴書を材料として渡す。
+	// 軸なしの面接・標準トピック・カスタム質問のターンには入れない。
+	if axisKeyOf(directive) != "" {
+		if resumeCtx := s.buildResumeContext(ctx, session); resumeCtx != "" {
+			systemPrompt = resumeCtx + "\n" + systemPrompt
+		}
+	}
 	if s.crossFeature != nil {
 		if profileCtx := s.crossFeature.BuildInterviewContextFromUser(userID); profileCtx != "" {
 			systemPrompt = profileCtx + "\n" + systemPrompt
@@ -427,6 +441,15 @@ func (s *InterviewService) speakReply(
 		audio = nil
 	}
 	return audio, ttsOutcome
+}
+
+// companyInfoForDirective は軸スロットの質問・深掘りのとき、LLM 推定の「重視傾向」行を企業情報から除く（#2274）。
+// 人物像は相対評価の推定値で、企業の事実として面接官へ渡さない。
+func companyInfoForDirective(companyInfo string, directive *questionDirective) string {
+	if axisKeyOf(directive) == "" {
+		return companyInfo
+	}
+	return stripInferredTendency(companyInfo)
 }
 
 // applyDirectiveToResult は質問キューの指示（出所・カテゴリ・深掘りか・総数）を結果へ写す。
@@ -490,15 +513,15 @@ func (s *InterviewService) StartTurn(
 	}
 
 	// 企業情報: 共有キャッシュ優先（general/sier 問わず）。無ければクライアント文面をフォールバック
-	companyInfo = s.resolveCompanyInfo(companyID, companyName, companyInfo)
+	companyInfo = s.resolveCompanyInfoForPosition(companyID, companyName, position, companyInfo)
 
 	plan := s.planTurnQuestion(ctx, session, userID, companyID, position, companyName, "", true, totalQuestions)
 
-	systemPromptStart := s.interviewerSystemPrompt(ctx, userID, buildInterviewSystemPrompt(
+	systemPromptStart := s.interviewerSystemPrompt(ctx, session, plan.directive, userID, buildInterviewSystemPrompt(
 		companyName,
 		companyReading,
 		position,
-		companyInfo,
+		companyInfoForDirective(companyInfo, plan.directive),
 		companyType,
 		plan.customQuestions,
 		plan.skillScores,
@@ -511,12 +534,18 @@ func (s *InterviewService) StartTurn(
 		plan.directive,
 	))
 	// Chat失敗時も面接開始を中断させず、定型の冒頭挨拶にフォールバックする（#910）
-	aiText, llmOutcome, err := s.chatInterview(ctx, systemPromptStart, []map[string]string{
+	startHistory := []map[string]string{
 		{"role": "user", "content": "面接を開始してください。最初の自己紹介・志望動機の質問からお願いします。"},
-	})
+	}
+	aiText, llmOutcome, err := s.chatInterview(ctx, systemPromptStart, startHistory)
 	if err != nil {
 		log.Printf("[Interview] chat error: %v", err)
 		aiText = "本日はよろしくお願いします。早速ですが、簡単に自己紹介をお願いできますか？"
+	} else {
+		aiText = s.guardAIText(plan.directive, aiText, func() (string, error) {
+			text, _, regenErr := s.chatInterview(ctx, systemPromptStart, startHistory)
+			return text, regenErr
+		})
 	}
 	aiText = piimask.StripTokens(aiText)
 

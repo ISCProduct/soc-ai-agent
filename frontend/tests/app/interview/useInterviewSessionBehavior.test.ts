@@ -237,6 +237,37 @@ describe('useInterviewSession の挙動', () => {
     unmount()
   })
 
+  // #2274: 履歴書の参照は /start-turn（JSON の boolean）と /turn（フォームの "true"）の両方に渡す。未指定は false。
+  it.each([
+    [true, true, 'true'],
+    [undefined, false, 'false'],
+  ] as const)('履歴書の参照 %s を /start-turn・/turn に渡す', async (resumeReference, wantJson, wantForm) => {
+    const startBodies: string[] = []
+    route = (url, init) => {
+      if (url.includes('/start-turn')) startBodies.push(String(init?.body))
+      return undefined
+    }
+    const { result, unmount } = renderHook(() => useInterviewSession({
+      user,
+      interviewCompany,
+      companyQuestionHints: [],
+      selectedPosition,
+      resumeReference,
+      media: fakeMedia(),
+      status: 'connected',
+      setStatus,
+    }))
+    await act(async () => { await result.current.handleJoin() })
+    act(() => { result.current.startRecording() })
+    act(() => { result.current.stopRecording() })
+    await flush()
+    await flush()
+
+    expect(JSON.parse(startBodies[0]).resume_reference).toBe(wantJson)
+    expect(turnBodies[0].get('resume_reference')).toBe(wantForm)
+    unmount()
+  })
+
   it('参加に失敗したら error にしてメッセージを出し、メディアを止める', async () => {
     const media = fakeMedia()
     ;(media.ensureStream as jest.Mock).mockRejectedValue(new Error('NotAllowedError'))

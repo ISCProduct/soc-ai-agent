@@ -4,6 +4,7 @@ import (
 	"Backend/internal/models"
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -33,7 +34,8 @@ func (s *InterviewService) advanceQuestionPlan(
 		customQuestions := s.fetchCustomQuestions(companyID, position)
 		// 調査結果の読み取りに失敗しても質問キューは作る（候補なしか、今回のセッション限りの候補で続ける）。
 		hints := s.confirmedResearchQuestions(ctx, companyName, position, companyQuestionHintsFromContext(ctx))
-		queue := BuildQuestionQueue(session.ID, customQuestions, questionSourceAIResearch, hints...)
+		axes := s.selectInterviewAxes(companyID, position)
+		queue := BuildQuestionQueueWithAxes(session.ID, customQuestions, axes, questionSourceAIResearch, hints)
 		totalQuestions = len(queue)
 		if err := s.questionStateRepo.CreateBatch(queue); err != nil {
 			return nil, err
@@ -59,6 +61,7 @@ func (s *InterviewService) advanceQuestionPlan(
 					Source:            questionSourceFollowUp,
 					Category:          asked.Category,
 					CompanyQuestionID: asked.CompanyQuestionID,
+					TargetAxis:        asked.TargetAxis,
 					QuestionText:      followUpText,
 					Status:            questionStatusAsked,
 					ParentStateID:     &parentID,
@@ -68,17 +71,25 @@ func (s *InterviewService) advanceQuestionPlan(
 				if err := s.questionStateRepo.Create(followUp); err != nil {
 					return nil, err
 				}
-				return &questionDirective{
+				d := &questionDirective{
 					Text:              followUpText,
 					Source:            questionSourceFollowUp,
 					Category:          asked.Category,
 					CompanyQuestionID: asked.CompanyQuestionID,
+					TargetAxis:        derefAxis(asked.TargetAxis),
 					IsDeepening:       true,
 					TotalQuestions:    totalQuestions + 1,
 					DeepeningFocus:    deepeningFocus(userAnswer),
 					DeepeningOf:       asked.QuestionText,
 					followUpState:     followUp,
-				}, nil
+				}
+				if d.TargetAxis != "" {
+					// 軸の深掘りでもプロンプトの進行表示を実キューに合わせる
+					if all, err := s.questionStateRepo.FindBySessionID(session.ID); err == nil {
+						d.Plan, d.PlanPosition, d.PendingQuestions = describeQueue(all, slices.IndexFunc(all, func(st models.InterviewQuestionState) bool { return st.ID == asked.ID }))
+					}
+				}
+				return d, nil
 			}
 		}
 	}
@@ -88,21 +99,62 @@ func (s *InterviewService) advanceQuestionPlan(
 		return nil, err
 	}
 	totalQuestions = len(states)
-	next := selectNextPending(states)
-	if next == nil {
+	nextIdx := slices.IndexFunc(states, func(st models.InterviewQuestionState) bool { return st.Status == questionStatusPending })
+	if nextIdx < 0 {
 		return nil, nil
 	}
+	next := &states[nextIdx]
 	next.Status = questionStatusAsked
 	if err := s.questionStateRepo.Update(next); err != nil {
 		return nil, err
 	}
-	return &questionDirective{
+	d := &questionDirective{
 		Text:              next.QuestionText,
 		Source:            next.Source,
 		Category:          next.Category,
 		CompanyQuestionID: next.CompanyQuestionID,
+		TargetAxis:        derefAxis(next.TargetAxis),
 		TotalQuestions:    totalQuestions,
-	}, nil
+		state:             next,
+	}
+	d.Plan, d.PlanPosition, d.PendingQuestions = describeQueue(states, nextIdx)
+	return d, nil
+}
+
+func derefAxis(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+// describeQueue は軸スロットを含むキューについて、実際の出題順のトピック名・現在位置（1始まり）・
+// 残りの未実施数を返す。軸スロットが無いキューは標準5トピックのままなので nil を返す。
+// 深掘り（follow_up）は数えない。
+func describeQueue(states []models.InterviewQuestionState, current int) (plan []string, position, pending int) {
+	if !slices.ContainsFunc(states, func(st models.InterviewQuestionState) bool { return st.Source == questionSourceAxis }) {
+		return nil, 0, 0
+	}
+	for i, st := range states {
+		if st.Source == questionSourceFollowUp {
+			continue
+		}
+		switch st.Source {
+		case questionSourceAxis:
+			plan = append(plan, axisTopicName)
+		case questionSourceTopic:
+			plan = append(plan, st.Category)
+		default:
+			plan = append(plan, "企業別質問")
+		}
+		if i == current {
+			position = len(plan)
+		}
+		if st.Status == questionStatusPending && i != current {
+			pending++
+		}
+	}
+	return plan, position, pending
 }
 
 func (s *InterviewService) persistInterviewContext(session *models.InterviewSession, companyID uint, position, companyName string) error {
