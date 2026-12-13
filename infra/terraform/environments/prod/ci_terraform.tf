@@ -131,8 +131,28 @@ data "aws_iam_policy_document" "tf_plan_deny_data" {
       "rds:DownloadCompleteDBLogFile",
       "ecr:BatchGetImage",
       "ecr:GetDownloadUrlForLayer",
+      "ssm:GetParameter",
+      "ssm:GetParameters",
+      "ssm:GetParametersByPath",
+      "ssm:GetParameterHistory",
+      # 本番は EC2 を Terraform で持たない(Fargate)ので、起動設定の中身は plan に要らない
+      "ec2:DescribeLaunchTemplateVersions",
+      "ec2:GetLaunchTemplateData",
+      "ec2:DescribeInstanceAttribute",
+      "ec2:GetConsoleOutput",
+      "ec2:GetConsoleScreenshot",
     ]
     resources = ["*"]
+  }
+  # Lambda の設定(環境変数を含む)は本番の関数だけ読める(refresh に要る)
+  statement {
+    sid     = "DenyFunctionConfigExceptProd"
+    effect  = "Deny"
+    actions = ["lambda:GetFunction", "lambda:GetFunctionConfiguration"]
+    not_resources = [
+      "arn:aws:lambda:${var.region}:${data.aws_caller_identity.current.account_id}:function:${var.project_name}-discord",
+      "arn:aws:lambda:${var.region}:${data.aws_caller_identity.current.account_id}:function:${var.project_name}-discord:*",
+    ]
   }
   statement {
     sid           = "DenySecretValuesExceptPlanInputs"

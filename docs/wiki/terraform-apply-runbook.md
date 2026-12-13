@@ -99,7 +99,7 @@ terraform plan -lock-timeout=60s            # 差分が出ないこと
 - 公開リポジトリなので、plan / apply の出力はログにもコメントにも出さない。失敗時のエラーだけ末尾20行を、12桁の数字を伏字にして出す。
 - 照合は「操作とアドレスの一覧」の sha256。値だけが変わった場合（image の更新など）は照合で止まらない。
 - Environment `production-terraform` に承認者（required reviewers）とデプロイブランチの制限が無ければ、apply ジョブは何もせず失敗する。
-- plan ロールの権限は plan に必要な読み取りに絞っている（SOCAIAGENT-980）。PR の plan は Environment `terraform-plan-pr` の承認後に始まる。承認者は PR の `.github/` と `infra/` の差分を見てから承認する。`terraform-plan-pr` に承認者と「作成者本人の承認不可」が無ければ、PR の plan ジョブは AWS の認証に進まず失敗する。
+- plan ロールの権限は plan に必要な読み取りに絞っている（SOCAIAGENT-980）。PR の plan は Environment `terraform-plan-pr` の承認後に始まる。承認者は PR の差分全体（`.github/`・`infra/` と、そこから呼ばれるスクリプト）を見てから、承認する run がその PR の pull_request で、head のコミットが見た差分と同じことを確かめて承認する。`terraform-plan-pr` に承認者・「作成者本人の承認不可」・管理者の迂回不可が無ければ、PR の plan ジョブは AWS の認証に進まず失敗する。
 - plan が `AccessDenied` で失敗したら、エラー末尾の操作名を見て `ci_terraform.tf` の plan ロールのポリシー（値を読むシークレットの一覧・データ読み取りの Deny）を見直す。`aws_secretsmanager_secret_version` を足したときは、その secret を一覧に足す。
 
 ### 初回の準備（1回だけ・手元で）
@@ -110,14 +110,16 @@ terraform plan -lock-timeout=60s            # 差分が出ないこと
    `aws secretsmanager create-secret --name soc-app/terraform-prod --secret-string "$(jq -n --rawfile t terraform.tfvars --rawfile b backend.hcl '{tfvars:$t, backend_hcl:$b}')" >/dev/null`
 3. GitHub の Secrets に `TF_PLAN_ROLE_ARN` / `TF_APPLY_ROLE_ARN` を登録する（値は `terraform output gha_terraform_plan_role_arn` / `gha_terraform_apply_role_arn`）。
 4. Environment `production-terraform` を作り、承認者（required reviewers）と、デプロイブランチを `main` だけに制限する設定を入れる。`TF_APPLY_ROLE_ARN` はリポジトリではなくこの Environment の secret にする。Deploy などが使う `production` には承認者を付けない（通常のデプロイ・定期ジョブが承認待ちで止まる）。
-5. Environment `terraform-plan-pr` を作り、承認者（required reviewers）と「作成者本人の承認不可」（prevent self-review）を入れる。PR の ref で動くので、デプロイブランチの制限は付けない。
+5. Environment `terraform-plan-pr` を作り、承認者（required reviewers）と「作成者本人の承認不可」（prevent self-review）を入れ、管理者の迂回（Allow administrators to bypass）を外す。PR の ref で動くので、デプロイブランチの制限は付けない。
 
 準備が済んだ環境で SOCAIAGENT-980 を入れるときの順序:
 
 1. 上の5の Environment `terraform-plan-pr` を、980 の PR をマージする前に作る（無いまま PR の plan が走ると、GitHub が保護なしの Environment を自動で作る。その場合も承認者を足せばよい）。
-2. 980 の PR を develop → release → main。main の CD で承認して apply する。apply が済むまでの間、PR の plan は AWS の認証で失敗する（想定どおり。信頼条件の切り替えが main の apply で入るため）。
-3. apply 後に IAM ポリシーシミュレーター（`aws iam simulate-principal-policy`、読み取りのみ）で、plan ロールの許可と拒否が意図どおりかを確かめる。
-4. apply 後に開いた本番 Terraform の PR で、承認待ち → 承認後に plan が通り要約がコメントされることを確かめる。
+2. main へ入れる前に、新しいポリシーで plan に要る読み取りが拒否されないことを IAM ポリシーシミュレーター（`aws iam simulate-custom-policy`、読み取りのみ）で確かめる。
+3. 980 の PR を develop → release → main。main の CD で承認して apply する。apply が済むまでの間、PR の plan は AWS の認証で失敗する（想定どおり。信頼条件の切り替えが main の apply で入るため）。
+4. apply 後に IAM ポリシーシミュレーター（`aws iam simulate-principal-policy`、読み取りのみ）で、plan ロールの許可と拒否が意図どおりかを確かめる。
+5. apply 後に開いた本番 Terraform の PR で、承認待ち → 承認後に plan が通り要約がコメントされることを確かめる。
+6. apply 後に main の plan が `AccessDenied` で止まったら（CD では直せない）、980 を revert した内容を §2〜§4 の手順で手元から apply して戻す。
 
 ### 準備後に変わること
 
