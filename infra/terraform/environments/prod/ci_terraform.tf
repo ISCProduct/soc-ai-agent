@@ -131,6 +131,7 @@ data "aws_iam_policy_document" "tf_plan_deny_data" {
       "rds:DownloadCompleteDBLogFile",
       "ecr:BatchGetImage",
       "ecr:GetDownloadUrlForLayer",
+      "lambda:ListFunctions",
       "ssm:GetParameter",
       "ssm:GetParameters",
       "ssm:GetParametersByPath",
@@ -148,7 +149,7 @@ data "aws_iam_policy_document" "tf_plan_deny_data" {
   statement {
     sid     = "DenyFunctionConfigExceptProd"
     effect  = "Deny"
-    actions = ["lambda:GetFunction", "lambda:GetFunctionConfiguration"]
+    actions = ["lambda:GetFunction", "lambda:GetFunctionConfiguration", "lambda:ListVersionsByFunction"]
     not_resources = [
       "arn:aws:lambda:${var.region}:${data.aws_caller_identity.current.account_id}:function:${var.project_name}-discord",
       "arn:aws:lambda:${var.region}:${data.aws_caller_identity.current.account_id}:function:${var.project_name}-discord:*",
