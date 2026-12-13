@@ -8,8 +8,6 @@ import (
 	"log"
 	"time"
 
-	"Backend/internal/config"
-	"Backend/internal/crypto"
 	"Backend/internal/safego"
 
 	"github.com/hibiken/asynq"
@@ -156,25 +154,6 @@ func (c *Client) EnqueueEmailPasswordReset(p EmailPasswordResetPayload) error {
 	return c.enqueue(TaskEmailPasswordReset, QueueCritical, p, 5, 2*time.Minute)
 }
 
-// errNoSealKey は暗号鍵が無いこと。鍵無しの暗号化は誰でも復号できるので投入しない（呼び出し側が直接送る）。
-var errNoSealKey = errors.New("queue: TOKEN_ENCRYPTION_KEY is not set")
-
-func seal(plain string) (string, error) {
-	key := config.TokenEncryptionKey()
-	if key == "" {
-		return "", errNoSealKey
-	}
-	return crypto.EncryptToken(plain, key)
-}
-
-func unseal(sealed string) (string, error) {
-	key := config.TokenEncryptionKey()
-	if key == "" {
-		return "", errNoSealKey
-	}
-	return crypto.DecryptToken(sealed, key)
-}
-
 // enqueueSealedEmail は企業向けメールを学生向けと同じ条件（critical・5回再試行・2分）で投入する。
 // 完了したジョブは残さない（Retention は後勝ちで 0 に上書きする）。
 func (c *Client) enqueueSealedEmail(taskType string, payload any) error {
@@ -183,7 +162,7 @@ func (c *Client) enqueueSealedEmail(taskType string, payload any) error {
 
 // EnqueueCompanyInvite は企業担当者の招待メールを投入する（SOCAIAGENT-953）。
 func (c *Client) EnqueueCompanyInvite(companyUserID uint, token string) error {
-	sealed, err := seal(token)
+	sealed, err := seal(token, companyEmailAAD(TaskEmailCompanyInvite, companyUserID))
 	if err != nil {
 		return err
 	}
@@ -192,7 +171,7 @@ func (c *Client) EnqueueCompanyInvite(companyUserID uint, token string) error {
 
 // EnqueueCompanyPasswordReset は企業担当者のパスワード再設定メールを投入する（SOCAIAGENT-953）。
 func (c *Client) EnqueueCompanyPasswordReset(companyUserID uint, token string) error {
-	sealed, err := seal(token)
+	sealed, err := seal(token, companyEmailAAD(TaskEmailCompanyPasswordReset, companyUserID))
 	if err != nil {
 		return err
 	}
@@ -201,7 +180,7 @@ func (c *Client) EnqueueCompanyPasswordReset(companyUserID uint, token string) e
 
 // EnqueueScoutOffer はスカウト通知メールを投入する（SOCAIAGENT-953）。
 func (c *Client) EnqueueScoutOffer(scoutID, userID uint, message string) error {
-	sealed, err := seal(message)
+	sealed, err := seal(message, scoutOfferAAD(scoutID, userID))
 	if err != nil {
 		return err
 	}

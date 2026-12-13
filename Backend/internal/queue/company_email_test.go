@@ -2,6 +2,7 @@ package queue_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"strings"
@@ -295,5 +296,122 @@ func TestCompanyEmailHandlers_壊れたペイロードは再試行しない(t *t
 	}
 	if calls := stub.snapshot(); len(calls) != 0 {
 		t.Fatalf("壊れたペイロードで送信が呼ばれた: %+v", calls)
+	}
+}
+
+// pendingPayload は投入済みジョブのペイロードを取り出す（sealed の付け替えを試すため）。
+func pendingPayload(t *testing.T, rdb *redis.Client, taskType string) []byte {
+	t.Helper()
+	inspector := asynq.NewInspector(queue.RedisOptFromClient(rdb))
+	defer inspector.Close()
+	tasks, err := inspector.ListPendingTasks(queue.QueueCritical)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tk := range tasks {
+		if tk.Type == taskType {
+			return tk.Payload
+		}
+	}
+	t.Fatalf("%s が見つからない", taskType)
+	return nil
+}
+
+func TestCompanyEmailHandlers_sealedを別のIDや種別へ付け替えると復号できない(t *testing.T) {
+	rdb := companyEmailRedis(t)
+	c := queue.NewClient(rdb)
+	t.Cleanup(func() { _ = c.Close() })
+	enqueueAllCompanyEmails(t, c)
+
+	var invite queue.CompanyEmailPayload
+	if err := json.Unmarshal(pendingPayload(t, rdb, queue.TaskEmailCompanyInvite), &invite); err != nil {
+		t.Fatal(err)
+	}
+	var scout queue.ScoutOfferPayload
+	if err := json.Unmarshal(pendingPayload(t, rdb, queue.TaskEmailScoutOffer), &scout); err != nil {
+		t.Fatal(err)
+	}
+	mustJSON := func(v any) []byte {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+
+	stub := &stubCompanyEmail{}
+	cases := []struct {
+		name    string
+		typ     string
+		payload []byte
+	}{
+		{"招待を別の担当者IDへ", queue.TaskEmailCompanyInvite, mustJSON(queue.CompanyEmailPayload{CompanyUserID: 99, Sealed: invite.Sealed})},
+		{"招待を再設定の種別へ", queue.TaskEmailCompanyPasswordReset, mustJSON(invite)},
+		{"スカウトを別のスカウトIDへ", queue.TaskEmailScoutOffer, mustJSON(queue.ScoutOfferPayload{ScoutID: 99, UserID: scout.UserID, Sealed: scout.Sealed})},
+		{"スカウトを別の学生IDへ", queue.TaskEmailScoutOffer, mustJSON(queue.ScoutOfferPayload{ScoutID: scout.ScoutID, UserID: 99, Sealed: scout.Sealed})},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := queue.CompanyEmailHandlerForTest(tc.typ, stub, stub)
+			err := h.ProcessTask(context.Background(), asynq.NewTask(tc.typ, tc.payload))
+			if !errors.Is(err, asynq.SkipRetry) {
+				t.Fatalf("err=%v, want SkipRetry", err)
+			}
+		})
+	}
+	if calls := stub.snapshot(); len(calls) != 0 {
+		t.Fatalf("付け替えたペイロードで送信が呼ばれた: %+v", calls)
+	}
+
+	// 元のペイロードはそのまま送れる（付け替えだけが弾かれる）。
+	h := queue.CompanyEmailHandlerForTest(queue.TaskEmailCompanyInvite, stub, stub)
+	if err := h.ProcessTask(context.Background(), asynq.NewTask(queue.TaskEmailCompanyInvite, mustJSON(invite))); err != nil {
+		t.Fatalf("元のペイロード: %v", err)
+	}
+}
+
+// failingTransport は宛先入りのエラー文を返すメール基盤を真似る。
+type failingTransport struct{}
+
+func (failingTransport) DeliverCompanyInvite(context.Context, uint, string) error {
+	return errors.New("550 mailbox unavailable: taro.yamada@example.com")
+}
+
+func (failingTransport) DeliverCompanyPasswordReset(context.Context, uint, string) error {
+	return errors.New("resend send failed: invalid `to` field hanako@example.co.jp")
+}
+
+func (failingTransport) DeliverScoutOffer(context.Context, uint, uint, string) error {
+	return errors.New("smtp send failed: 550 <student+tag@example.ac.jp> rejected")
+}
+
+func TestCompanyEmailHandlers_送信エラーに宛先を残さない(t *testing.T) {
+	rdb := companyEmailRedis(t)
+	c := queue.NewClient(rdb)
+	t.Cleanup(func() { _ = c.Close() })
+	enqueueAllCompanyEmails(t, c)
+
+	cases := []struct {
+		typ  string
+		addr string
+	}{
+		{queue.TaskEmailCompanyInvite, "taro.yamada@example.com"},
+		{queue.TaskEmailCompanyPasswordReset, "hanako@example.co.jp"},
+		{queue.TaskEmailScoutOffer, "student+tag@example.ac.jp"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.typ, func(t *testing.T) {
+			h := queue.CompanyEmailHandlerForTest(tc.typ, failingTransport{}, failingTransport{})
+			err := h.ProcessTask(context.Background(), asynq.NewTask(tc.typ, pendingPayload(t, rdb, tc.typ)))
+			if err == nil {
+				t.Fatal("送信失敗なのに nil（再試行されない）")
+			}
+			if errors.Is(err, asynq.SkipRetry) {
+				t.Fatal("送信失敗は再試行させる")
+			}
+			if strings.Contains(err.Error(), tc.addr) {
+				t.Fatalf("エラー文に宛先が残る（Redis の ErrorMsg とログに出る）: %q", err.Error())
+			}
+		})
 	}
 }

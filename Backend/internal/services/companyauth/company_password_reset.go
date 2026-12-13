@@ -83,7 +83,7 @@ func (s *CompanyUserService) RequestPasswordReset(req ForgotPasswordRequest) err
 // DeliverCompanyPasswordReset はキューのワーカーから再設定メールを送る（SOCAIAGENT-953）。
 // 宛先は ID で引き直し、トークンが今も有効な再設定と一致するときだけ送る
 // （再発行・使用済み・期限切れ・無効化で使えなくなったリンクは送らない）。
-func (s *CompanyUserService) DeliverCompanyPasswordReset(_ context.Context, companyUserID uint, token string) error {
+func (s *CompanyUserService) DeliverCompanyPasswordReset(ctx context.Context, companyUserID uint, token string) error {
 	if s.email == nil {
 		return nil
 	}
@@ -95,6 +95,10 @@ func (s *CompanyUserService) DeliverCompanyPasswordReset(_ context.Context, comp
 		user.PasswordResetExpiresAt == nil || s.now().After(*user.PasswordResetExpiresAt) {
 		log.Printf("[CompanyUserService] password reset email skipped (no longer valid) company_user_id=%d", companyUserID)
 		return nil
+	}
+	// メール送信は ctx を受けないので、打ち切られたジョブ（asynq の Timeout・停止）は送る前に止める。
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	return s.email.SendCompanyUserPasswordReset(user.Email, token)
 }

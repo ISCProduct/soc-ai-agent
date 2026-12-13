@@ -11,9 +11,9 @@ func HandleMatchingRecalcForTest(m MatchingRecalculator) asynq.HandlerFunc {
 func CompanyEmailHandlerForTest(taskType string, company CompanyEmailDeliverer, scout ScoutOfferDeliverer) asynq.HandlerFunc {
 	switch taskType {
 	case TaskEmailCompanyInvite:
-		return handleCompanyEmail(company.DeliverCompanyInvite)
+		return handleCompanyEmail(taskType, company.DeliverCompanyInvite)
 	case TaskEmailCompanyPasswordReset:
-		return handleCompanyEmail(company.DeliverCompanyPasswordReset)
+		return handleCompanyEmail(taskType, company.DeliverCompanyPasswordReset)
 	default:
 		return handleScoutOffer(scout)
 	}

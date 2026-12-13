@@ -176,3 +176,33 @@ func TestScoutService_DeliverScoutOffer_送信失敗はエラーを返して再�
 		t.Fatal("送信失敗を握りつぶすと asynq が再試行しない")
 	}
 }
+
+func TestScoutService_DeliverScoutOffer_送信前に公開オフにしたら送らない(t *testing.T) {
+	mailer := &fakeMailer{}
+	svc, store := newScoutServiceForQueue(mailer, &models.User{ID: 101, Name: "山田", Email: "a@example.com"})
+	store.scouts = []models.Scout{{ID: 1, CompanyID: 1, UserID: 101, Status: models.ScoutStatusSent}}
+	// 投入後に学生が公開をやめた（退会・ゲスト化も IsVisible が false になる）。
+	svc.visible = fakeVisible{ok: false}
+
+	if err := svc.DeliverScoutOffer(context.Background(), 1, 101, "山田 さん / デモ株式会社"); err != nil {
+		t.Fatalf("deliver: %v", err)
+	}
+	if mailer.sent != 0 {
+		t.Fatalf("公開をやめた学生へ送った: sent=%d", mailer.sent)
+	}
+}
+
+func TestScoutService_DeliverScoutOffer_打ち切られたctxでは送らない(t *testing.T) {
+	mailer := &fakeMailer{}
+	svc, store := newScoutServiceForQueue(mailer, &models.User{ID: 101, Name: "山田", Email: "a@example.com"})
+	store.scouts = []models.Scout{{ID: 1, CompanyID: 1, UserID: 101, Status: models.ScoutStatusSent}}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if err := svc.DeliverScoutOffer(ctx, 1, 101, "本文"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err=%v, want context.Canceled", err)
+	}
+	if mailer.sent != 0 {
+		t.Fatalf("打ち切り後に送った: sent=%d", mailer.sent)
+	}
+}

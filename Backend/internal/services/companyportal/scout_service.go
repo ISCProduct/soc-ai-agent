@@ -398,9 +398,9 @@ func (s *ScoutService) mailAppURL() string {
 }
 
 // DeliverScoutOffer はキューのワーカーからスカウト通知メールを送る（SOCAIAGENT-953）。
-// 宛先は ID で引き直す。スカウト・学生が消えた、ゲスト、送信前にブロックされた場合は送らない。
+// 宛先は ID で引き直す。スカウト・学生が消えた、ゲスト、送信前にブロック・非公開にされた場合は送らない。
 // 送信失敗は error を返し、asynq に再試行させる。
-func (s *ScoutService) DeliverScoutOffer(_ context.Context, scoutID, userID uint, message string) error {
+func (s *ScoutService) DeliverScoutOffer(ctx context.Context, scoutID, userID uint, message string) error {
 	if s.mailer == nil {
 		return nil
 	}
@@ -428,12 +428,25 @@ func (s *ScoutService) DeliverScoutOffer(_ context.Context, scoutID, userID uint
 		log.Printf("[ScoutService] メール送信を中止（ブロック済み） scout_id=%d", scoutID)
 		return nil
 	}
+	// 投入後に公開をやめた（退会・ゲスト化を含む）学生には送らない。
+	visible, err := s.visible.IsVisible(userID)
+	if err != nil {
+		return err
+	}
+	if !visible {
+		log.Printf("[ScoutService] メール送信を中止（非公開） scout_id=%d", scoutID)
+		return nil
+	}
 	company, err := s.companies.FindByID(scout.CompanyID)
 	if errors.Is(err, repository.ErrNotFound) || (err == nil && company == nil) {
 		log.Printf("[ScoutService] メール送信を中止（企業なし） scout_id=%d", scoutID)
 		return nil
 	}
 	if err != nil {
+		return err
+	}
+	// メール送信は ctx を受けないので、打ち切られたジョブ（asynq の Timeout・停止）は送る前に止める。
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	return s.mailer.SendScoutOfferEmail(student.Email, student.Name, company.Name, message, s.mailAppURL())

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 
+	"Backend/internal/logsafe"
 	"Backend/internal/models"
 
 	"github.com/hibiken/asynq"
@@ -97,8 +98,8 @@ func (s *Server) RegisterCompanyEmailHandlers(company CompanyEmailDeliverer, sco
 	if s == nil {
 		return
 	}
-	s.mux.HandleFunc(TaskEmailCompanyInvite, handleCompanyEmail(company.DeliverCompanyInvite))
-	s.mux.HandleFunc(TaskEmailCompanyPasswordReset, handleCompanyEmail(company.DeliverCompanyPasswordReset))
+	s.mux.HandleFunc(TaskEmailCompanyInvite, handleCompanyEmail(TaskEmailCompanyInvite, company.DeliverCompanyInvite))
+	s.mux.HandleFunc(TaskEmailCompanyPasswordReset, handleCompanyEmail(TaskEmailCompanyPasswordReset, company.DeliverCompanyPasswordReset))
 	s.mux.HandleFunc(TaskEmailScoutOffer, handleScoutOffer(scout))
 }
 
@@ -178,20 +179,20 @@ func handleEmailPasswordReset(email EmailSender) asynq.HandlerFunc {
 	}
 }
 
-// handleCompanyEmail は壊れた・復号できないペイロードを再試行しない（何度やっても直らない）。
-// エラーには ID だけを載せ、宛先・トークンを出さない。
-func handleCompanyEmail(deliver func(ctx context.Context, companyUserID uint, token string) error) asynq.HandlerFunc {
+// handleCompanyEmail は壊れた・復号できない（別のジョブから付け替えた）ペイロードを再試行しない（何度やっても直らない）。
+// 返すエラーは asynq の ErrorMsg（Redis）とログに残るので、ID だけを載せ、送信エラー文中のメールアドレスは伏せる。
+func handleCompanyEmail(taskType string, deliver func(ctx context.Context, companyUserID uint, token string) error) asynq.HandlerFunc {
 	return func(ctx context.Context, t *asynq.Task) error {
 		var p CompanyEmailPayload
 		if err := json.Unmarshal(t.Payload(), &p); err != nil {
 			return fmt.Errorf("decode payload: %v: %w", err, asynq.SkipRetry)
 		}
-		token, err := unseal(p.Sealed)
+		token, err := unseal(p.Sealed, companyEmailAAD(taskType, p.CompanyUserID))
 		if err != nil {
 			return fmt.Errorf("unseal company_user_id=%d: %v: %w", p.CompanyUserID, err, asynq.SkipRetry)
 		}
 		if err := deliver(ctx, p.CompanyUserID, token); err != nil {
-			return fmt.Errorf("send company_user_id=%d: %w", p.CompanyUserID, err)
+			return fmt.Errorf("send company_user_id=%d: %s", p.CompanyUserID, logsafe.RedactEmails(err.Error()))
 		}
 		return nil
 	}
@@ -203,12 +204,12 @@ func handleScoutOffer(scout ScoutOfferDeliverer) asynq.HandlerFunc {
 		if err := json.Unmarshal(t.Payload(), &p); err != nil {
 			return fmt.Errorf("decode payload: %v: %w", err, asynq.SkipRetry)
 		}
-		message, err := unseal(p.Sealed)
+		message, err := unseal(p.Sealed, scoutOfferAAD(p.ScoutID, p.UserID))
 		if err != nil {
 			return fmt.Errorf("unseal scout_id=%d: %v: %w", p.ScoutID, err, asynq.SkipRetry)
 		}
 		if err := scout.DeliverScoutOffer(ctx, p.ScoutID, p.UserID, message); err != nil {
-			return fmt.Errorf("send scout_id=%d: %w", p.ScoutID, err)
+			return fmt.Errorf("send scout_id=%d: %s", p.ScoutID, logsafe.RedactEmails(err.Error()))
 		}
 		return nil
 	}

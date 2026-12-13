@@ -2,6 +2,7 @@ package companyauth
 
 import (
 	"context"
+	"database/sql/driver"
 	"errors"
 	"sync"
 	"testing"
@@ -308,3 +309,48 @@ func TestDeliverCompanyPasswordReset(t *testing.T) {
 		})
 	}
 }
+
+func TestDeliverCompanyEmail_打ち切られたctxでは送らない(t *testing.T) {
+	now := fixedNow()
+	valid := hashToken("tok")
+	future := now.Add(time.Hour)
+	cases := []struct {
+		name    string
+		cols    []string
+		row     []driverValue
+		deliver func(*CompanyUserService, context.Context) error
+	}{
+		{"招待", []string{"id", "company_id", "email", "invite_token_hash", "invite_expires_at"},
+			[]driverValue{11, 10, "hr@example.com", valid, future},
+			func(s *CompanyUserService, ctx context.Context) error { return s.DeliverCompanyInvite(ctx, 11, "tok") }},
+		{"再設定", []string{"id", "company_id", "email", "password", "password_reset_token_hash", "password_reset_expires_at"},
+			[]driverValue{11, 10, "hr@example.com", "hashed", valid, future},
+			func(s *CompanyUserService, ctx context.Context) error {
+				return s.DeliverCompanyPasswordReset(ctx, 11, "tok")
+			}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			db, mock := newCompanyAuthTestDB(t)
+			svc := newTestService(t, db)
+			svc.now = fixedNow
+			mailer := &fakeCompanyMailer{}
+			svc.email = mailer
+			mock.ExpectQuery("SELECT \\* FROM `company_users`").
+				WillReturnRows(sqlmock.NewRows(tc.cols).AddRow(tc.row...))
+			mock.ExpectQuery("SELECT \\* FROM `companies`").
+				WillReturnRows(sqlmock.NewRows([]string{"id", "name"}).AddRow(10, "デモ株式会社"))
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			if err := tc.deliver(svc, ctx); !errors.Is(err, context.Canceled) {
+				t.Fatalf("err=%v, want context.Canceled", err)
+			}
+			if invites, resets := mailer.counts(); invites+resets != 0 {
+				t.Fatalf("打ち切り後に送った: invites=%d resets=%d", invites, resets)
+			}
+		})
+	}
+}
+
+type driverValue = driver.Value

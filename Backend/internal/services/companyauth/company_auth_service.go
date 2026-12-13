@@ -226,7 +226,7 @@ func (s *CompanyUserService) Invite(companyID uint, req InviteRequest) (*models.
 // DeliverCompanyInvite はキューのワーカーから招待メールを送る（SOCAIAGENT-953）。
 // 宛先は ID で引き直し、トークンが今も有効な招待と一致するときだけ送る
 // （再招待・受諾・期限切れ・無効化で使えなくなったリンクは送らない）。
-func (s *CompanyUserService) DeliverCompanyInvite(_ context.Context, companyUserID uint, token string) error {
+func (s *CompanyUserService) DeliverCompanyInvite(ctx context.Context, companyUserID uint, token string) error {
 	if s.email == nil {
 		return nil
 	}
@@ -245,6 +245,10 @@ func (s *CompanyUserService) DeliverCompanyInvite(_ context.Context, companyUser
 		return nil
 	}
 	if err != nil {
+		return err
+	}
+	// メール送信は ctx を受けないので、打ち切られたジョブ（asynq の Timeout・停止）は送る前に止める。
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	return s.email.SendCompanyUserInvite(user.Email, company.Name, token)
