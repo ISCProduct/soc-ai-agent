@@ -205,7 +205,10 @@ test.describe('AI 面接の本編フロー', () => {
     // 3回続けて失敗するとエラー（REPORT_POLL_MAX_CONSECUTIVE_FAILURES）。4回目以降は成功する
     await mockInterviewApis(page, { failedPolls: 3 })
     await joinInterview(page)
+    const sidebar = page.getByRole('navigation', { name: 'メニュー', exact: true })
+    await expect(sidebar).toBeHidden()
     await endInterview(page)
+    await expect(sidebar).toBeVisible()
 
     await expect(page.getByText('レポート生成に失敗しました。')).toBeVisible({ timeout: 30000 })
     await page.getByRole('button', { name: '再試行' }).click()
