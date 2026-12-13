@@ -98,6 +98,28 @@ describe('卒業生の就職実績 読み込み失敗', () => {
     expect(screen.getByRole('button', { name: '再読み込み' })).toBeInTheDocument()
   })
 
+  // 削除済み・存在しない ID は Backend が英語の 404（not found）を返す。英語のまま出さない
+  it('編集: 登録内容が英語の 404 なら日本語の理由を出し、フォームを出さない', async () => {
+    mockFetch((url) => {
+      if (url === '/api/admin/graduate-employments/5') return res({ error: 'not found' }, 404)
+      if (url.startsWith('/api/admin/job-positions')) return res({ positions: [] })
+      return res([{ id: 1, name: 'A社' }])
+    })
+    render(<EditPageContent />)
+    expect(await screen.findByText(/就職情報が見つかりませんでした/)).toBeInTheDocument()
+    expect(screen.queryByText('not found')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '更新する' })).not.toBeInTheDocument()
+  })
+
+  it('編集: 保存が英語の 404 なら日本語の理由を出し、一覧へ戻らない', async () => {
+    mockEditFetch(() => res({ error: 'not found' }, 404))
+    render(<EditPageContent />)
+    fireEvent.click(await screen.findByRole('button', { name: '更新する' }))
+    expect(await screen.findByText(/就職情報が見つかりませんでした/)).toBeInTheDocument()
+    expect(screen.queryByText('not found')).not.toBeInTheDocument()
+    expect(mockPush).not.toHaveBeenCalled()
+  })
+
   it('編集: 200 でも本文が空なら読み込み失敗を出し、フォームを出さない', async () => {
     mockFetch((url) => {
       if (url === '/api/admin/graduate-employments/5') return res(undefined, 200)
