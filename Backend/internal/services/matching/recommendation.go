@@ -51,6 +51,10 @@ type Recommendation struct {
 	FitNote     string `json:"fit_note,omitempty"`
 	// JobMatched は、本人が選んだ職種の募集がある企業（適合度は加点してある）。
 	JobMatched bool `json:"job_matched"`
+	// PreferenceTier は、本人の希望への適合の段（SOCAIAGENT-850）。3=希望に合う、2=確かめられない、1=条件外、0=希望なし。
+	PreferenceTier int `json:"preference_tier"`
+	// PreferenceChecks は「希望に合う理由」（項目ごとの判定と文）。希望なしは無い。
+	PreferenceChecks []PreferenceCheck `json:"preference_checks,omitempty"`
 	// Feedback は、本人の「合う／合わない」（fit / unfit）。未回答は空。
 	Feedback string `json:"feedback,omitempty"`
 }
@@ -73,6 +77,8 @@ type RecommendationResponse struct {
 	// FavoriteCompanyIDs はお気に入りの全企業ID（適合度の高い順）。
 	// 1ページに載らない企業のハートを、結果画面で付けるために返す。
 	FavoriteCompanyIDs []uint `json:"favorite_company_ids,omitempty"`
+	// Preference は、推薦を段で並べたときの本人の希望（SOCAIAGENT-850）。段で並べないときは無い。
+	Preference *PreferenceSummary `json:"preference,omitempty"`
 }
 
 // CountEvaluatedCategories はスコアが0でないカテゴリの数を返す。

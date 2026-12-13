@@ -22,6 +22,7 @@ import {
 } from '../lib/aiFallback'
 import { getNextAvatarGender } from '../utils'
 import type { Utterance, InterviewCompany, Position, InterviewStatus } from '../types'
+import type { InterviewStage } from '../interviewStage'
 
 export { REPORT_RETRY_FAILED_MESSAGE, type ReportStatus } from './useInterviewReport'
 
@@ -30,6 +31,8 @@ type UseInterviewSessionArgs = {
   interviewCompany: InterviewCompany | null
   companyQuestionHints: string[]
   selectedPosition: Position
+  /** 面接の段階（SOCAIAGENT-853）。未選択は従来どおりの質問 */
+  interviewStage?: InterviewStage | ''
   media: InterviewMedia
   status: InterviewStatus
   setStatus: (status: InterviewStatus) => void
@@ -44,6 +47,7 @@ export function useInterviewSession({
   interviewCompany,
   companyQuestionHints,
   selectedPosition,
+  interviewStage = '',
   media,
   status,
   setStatus,
@@ -128,6 +132,7 @@ export function useInterviewSession({
     interviewCompany,
     companyQuestionHints,
     selectedPosition,
+    interviewStage,
     remainingSeconds,
     currentQuestionIndex,
     totalQuestionCount,

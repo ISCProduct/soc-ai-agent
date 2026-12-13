@@ -23,7 +23,7 @@ type stubToggleFavoriteMatchRepo struct {
 }
 
 func (s *stubToggleFavoriteMatchRepo) CreateOrUpdate(*models.UserCompanyMatch) error { return nil }
-func (s *stubToggleFavoriteMatchRepo) CreateOrUpdateBatch([]*models.UserCompanyMatch) (int, error) {
+func (s *stubToggleFavoriteMatchRepo) CreateOrUpdateBatch(uint, string, []*models.UserCompanyMatch) (int, error) {
 	return 0, nil
 }
 func (s *stubToggleFavoriteMatchRepo) FindTopMatchesByUserAndSession(uint, string, int) ([]*models.UserCompanyMatch, error) {
@@ -153,4 +153,8 @@ func TestListFavoriteCompanies_OffsetReturnsLaterCompanies(t *testing.T) {
 	if pastTotal != 3 || len(past) != 0 {
 		t.Fatalf("末尾を超えたページは空。total=%d len=%d", pastTotal, len(past))
 	}
+}
+
+func (s *stubToggleFavoriteMatchRepo) FindTopMatchesByScore(_ context.Context, userID uint, sessionID string, limit int) ([]*models.UserCompanyMatch, error) {
+	return s.FindTopMatchesByUserAndSession(userID, sessionID, limit)
 }
