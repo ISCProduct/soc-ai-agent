@@ -56,6 +56,7 @@ type Config struct {
 	LLMModel         string
 	TTSURL           string
 	TTSSpeaker       string
+	TTSSpeakers      map[string]string // OpenAI の声 → VOICEVOX の話者 ID（無い声は TTSSpeaker）
 	BreakerThreshold int
 	BreakerCooldown  time.Duration
 	// PrimaryTimeout は縮退できる工程で OpenAI を待つ上限。障害中に OpenAI の既定の待ち時間
@@ -73,6 +74,7 @@ type Config struct {
 //	AI_FAILOVER_LOCAL_LLM_MODEL   既定 qwen3:1.7b
 //	AI_FAILOVER_LOCAL_TTS_URL     VOICEVOX エンジン（例 http://10.0.0.5:50021）
 //	AI_FAILOVER_LOCAL_TTS_SPEAKER 既定 1
+//	AI_FAILOVER_LOCAL_TTS_SPEAKERS 声ごとの話者（例 sage=14,onyx=13）。既定は空（全員 TTS_SPEAKER）
 //	AI_FAILOVER_BREAKER_THRESHOLD 既定 3（連続失敗で開く回数）
 //	AI_FAILOVER_BREAKER_COOLDOWN_SECONDS 既定 30
 //	AI_FAILOVER_PRIMARY_TIMEOUT_SECONDS 既定 20（縮退できる工程で OpenAI を待つ上限）
@@ -84,6 +86,7 @@ func ConfigFromEnv() Config {
 		LLMModel:         envOr("AI_FAILOVER_LOCAL_LLM_MODEL", "qwen3:1.7b"),
 		TTSURL:           strings.TrimSpace(os.Getenv("AI_FAILOVER_LOCAL_TTS_URL")),
 		TTSSpeaker:       envOr("AI_FAILOVER_LOCAL_TTS_SPEAKER", "1"),
+		TTSSpeakers:      parseSpeakers(os.Getenv("AI_FAILOVER_LOCAL_TTS_SPEAKERS")),
 		BreakerThreshold: envInt("AI_FAILOVER_BREAKER_THRESHOLD", 3),
 		BreakerCooldown:  time.Duration(envInt("AI_FAILOVER_BREAKER_COOLDOWN_SECONDS", 30)) * time.Second,
 		PrimaryTimeout:   time.Duration(envInt("AI_FAILOVER_PRIMARY_TIMEOUT_SECONDS", 20)) * time.Second,
@@ -113,7 +116,7 @@ func New(primary Primary, cfg Config) *Speech {
 		s.llm = &LocalLLM{BaseURL: cfg.LLMBaseURL, Model: cfg.LLMModel, HTTP: httpClient}
 	}
 	if cfg.TTSURL != "" {
-		s.tts = &LocalTTS{URL: cfg.TTSURL, Speaker: cfg.TTSSpeaker, HTTP: httpClient}
+		s.tts = &LocalTTS{URL: cfg.TTSURL, Speaker: cfg.TTSSpeaker, Speakers: cfg.TTSSpeakers, HTTP: httpClient}
 	}
 	return s
 }
@@ -149,7 +152,7 @@ func (s *Speech) Chat(ctx context.Context, systemPrompt string, history []map[st
 func (s *Speech) Speak(ctx context.Context, text, voice string) ([]byte, Outcome, error) {
 	var local func(context.Context) ([]byte, error)
 	if s.tts != nil {
-		local = func(c context.Context) ([]byte, error) { return s.tts.Speak(c, text) }
+		local = func(c context.Context) ([]byte, error) { return s.tts.Speak(c, text, voice) }
 	}
 	return run(ctx, s, StageTTS, s.ttsBreaker, func(c context.Context) ([]byte, error) {
 		return s.primary.TTS(c, text, voice)
@@ -210,6 +213,24 @@ func envOr(name, def string) string {
 		return v
 	}
 	return def
+}
+
+// parseSpeakers は "voice=id,voice=id" を読む。声は小文字に揃える。形の崩れた組・数値でない話者 ID は捨てて警告する。
+func parseSpeakers(v string) map[string]string {
+	out := map[string]string{}
+	for pair := range strings.SplitSeq(v, ",") {
+		if strings.TrimSpace(pair) == "" {
+			continue
+		}
+		voice, id, ok := strings.Cut(pair, "=")
+		voice, id = strings.ToLower(strings.TrimSpace(voice)), strings.TrimSpace(id)
+		if _, err := strconv.Atoi(id); !ok || voice == "" || err != nil {
+			log.Printf("[aifailover] AI_FAILOVER_LOCAL_TTS_SPEAKERS の不正な組を無視します（声=%q）", voice)
+			continue
+		}
+		out[voice] = id
+	}
+	return out
 }
 
 func envInt(name string, def int) int {
