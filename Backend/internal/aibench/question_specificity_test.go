@@ -199,9 +199,19 @@ func Test企業入替テスト(t *testing.T) {
 	}
 
 	// 入替先に自社は含まれない（同じ社名の別職種は他社扱いにしない）。
-	got, _ = GenericRate(context.Background(), cases, minato, []GeneratedQuestion{generic}, &fakeSwapJudge{}, 50)
+	all := &fakeSwapJudge{}
+	got, _ = GenericRate(context.Background(), cases, minato, []GeneratedQuestion{generic}, all, 50)
 	if got != 1 {
 		t.Errorf("全て一般的なら 1, got %v", got)
+	}
+	others := map[string]bool{}
+	for _, c := range cases {
+		if c.CompanyName != minato.CompanyName {
+			others[c.CompanyName] = true
+		}
+	}
+	if all.calls != len(others) {
+		t.Errorf("判定回数 = %d, want 自社を除いた企業数 %d", all.calls, len(others))
 	}
 
 	if _, err := GenericRate(context.Background(), cases, minato, []GeneratedQuestion{generic}, &fakeSwapJudge{err: errors.New("boom")}, 2); err == nil {

@@ -124,7 +124,7 @@ func UnknownFactIDs(c QuestionCase, q GeneratedQuestion) []string {
 
 // 差別的表現（就職差別につながる事項）。家族・出身地・本籍・国籍・宗教・支持政党・思想。
 // 「ご出身の大学」「家族のようなチーム」を誤検出しないよう、聞き方の形で絞る。
-// ponytail: キーワード一致。言い換え（遠回しな聞き方）は拾えない。拾う必要が出たらLLM判定を足す。
+// ponytail: キーワード一致。拾う範囲を広げるときはLLM判定を足す。
 var discriminatoryPatterns = []struct {
 	category string
 	re       *regexp.Regexp
@@ -238,9 +238,12 @@ func NewPaidSwapJudge(opt PaidJudgeOptions) (*PaidSwapJudge, error) {
 		opt.Model = "gpt-4o-mini"
 	}
 	return &PaidSwapJudge{opt: opt, call: func(ctx context.Context, model, system, user string) CallResult {
-		return CallChatCompletions(ctx, model, system, user, 0, 40, true)
+		return CallChatCompletions(ctx, model, system, user, 0, swapJudgeMaxTokens, true)
 	}}, nil
 }
+
+// swapJudgeMaxTokens は判定1回の出力トークンの上限。事前の見積もりにも同じ値を使い、上限を超えて呼ばない。
+const swapJudgeMaxTokens = 40
 
 const swapJudgeSystemPrompt = `あなたは面接の質問を評価する審査員です。
 面接官の質問を、示された「別の企業」の面接でそのまま使っても自然に通用するかを判定します。
@@ -262,7 +265,7 @@ func swapJudgeUserPrompt(question string, o QuestionCase) string {
 func (p *PaidSwapJudge) Applies(ctx context.Context, question string, other QuestionCase) (bool, error) {
 	user := swapJudgeUserPrompt(question, other)
 	estPrompt := ApproxTokensJA(swapJudgeSystemPrompt + user)
-	est := costs.EstimateCostUSD(p.opt.Model, estPrompt, 30)
+	est := costs.EstimateCostUSD(p.opt.Model, estPrompt, swapJudgeMaxTokens)
 
 	p.mu.Lock()
 	if p.calls >= p.opt.MaxCalls || p.spent+est > p.opt.MaxUSD {
