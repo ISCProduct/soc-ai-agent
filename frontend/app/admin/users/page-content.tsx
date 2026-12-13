@@ -20,10 +20,12 @@ import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContaine
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader'
 import { AdminPanel, AdminPanelBody } from '@/components/admin/AdminPanel'
 import { ErrorAlert } from '@/components/common/ErrorAlert'
+import { ListSkeleton } from '@/components/common/ListSkeleton'
 import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { AdminTableWrapper } from '@/components/admin/AdminTableWrapper'
 import { SchoolFilterSelect } from '@/components/admin/SchoolFilterSelect'
 import { getAdminSchoolAccess } from '@/lib/admin/school-access'
+import { formatAdminTimestamp } from '@/lib/admin/format-timestamp'
 
 type AdminUser = {
   id: number
@@ -47,7 +49,11 @@ export default function PageContent() {
   const [query, setQuery] = useState('')
   const [page, setPage] = useState(0)
   const [rowsPerPage, setRowsPerPage] = useState(25)
+  // 削除のあとなど、同じ条件で一覧を取得し直したいときに進める
+  const [reloadKey, setReloadKey] = useState(0)
   const [loading, setLoading] = useState(false)
+  // 削除のあと一覧を取り直している間。古い行を残さず、空表示も挟まない
+  const [reloading, setReloading] = useState(false)
   // 完全削除の確認ダイアログで確認中のユーザー。null なら閉じている
   const [deleteTarget, setDeleteTarget] = useState<AdminUser | null>(null)
   const [schoolId, setSchoolId] = useState<number | undefined>(undefined)
@@ -101,15 +107,25 @@ export default function PageContent() {
           'ユーザー一覧の取得に失敗しました',
         )
         if (cancelled) return
-        setUsers(data?.users || [])
-        setTotal(data?.total ?? 0)
+        const nextUsers = data?.users || []
+        const nextTotal = data?.total ?? 0
+        // 他の管理者が先に消した場合も含め、今のページが範囲外なら最終ページで取り直す
+        const lastPage = Math.max(0, Math.ceil(nextTotal / rowsPerPage) - 1)
+        if (page > lastPage) {
+          setPage(lastPage)
+          return
+        }
+        setUsers(nextUsers)
+        setTotal(nextTotal)
+        setReloading(false)
       } catch (e) {
         if (cancelled) return
         setError(toAdminErrorMessage(e))
+        setReloading(false)
       }
     }, query ? 400 : 0)
     return () => { cancelled = true; clearTimeout(timer) }
-  }, [page, rowsPerPage, query, schoolId])
+  }, [page, rowsPerPage, query, schoolId, reloadKey])
 
   const patchUser = async (user: AdminUser, body: Record<string, unknown>) => {
     const admin = authService.getStoredUser()
@@ -147,8 +163,9 @@ export default function PageContent() {
         { method: 'DELETE', headers: authService.getAdminFetchHeaders() },
         'ユーザー削除に失敗しました',
       )
-      setUsers((prev) => prev.filter((item) => item.id !== user.id))
-      setTotal((prev) => Math.max(0, prev - 1))
+      // 取り直しの結果が範囲外なら、取得側が最終ページへ戻す。削除した行は出さない
+      setReloading(true)
+      setReloadKey((k) => k + 1)
     } catch (e) {
       setError(toAdminErrorMessage(e))
     } finally {
@@ -207,7 +224,9 @@ export default function PageContent() {
 
       <AdminPanel title="ユーザー一覧">
         <AdminPanelBody>
-          {users.length === 0 ? (
+          {reloading ? (
+            <ListSkeleton rows={3} label="ユーザーを読み込み中" />
+          ) : users.length === 0 ? (
             <Typography variant="body2" color="text.secondary">
               該当するユーザーがいません。
             </Typography>
@@ -244,7 +263,7 @@ export default function PageContent() {
                             color={user.is_admin ? 'success' : user.is_staff ? 'info' : 'default'}
                           />
                         </TableCell>
-                        <TableCell>{user.updated_at}</TableCell>
+                        <TableCell>{formatAdminTimestamp(user.updated_at)}</TableCell>
                         <TableCell align="right">
                           <Stack direction="row" spacing={1} justifyContent="flex-end">
                             {/* 担当校を持つ管理者(先生)は is_admin を変更できない(#1157)。

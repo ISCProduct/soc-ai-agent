@@ -96,4 +96,37 @@ describe('応募管理', () => {
     expect(screen.queryByText('古い学生')).not.toBeInTheDocument()
     expect(screen.getByText('新しい学生')).toBeInTheDocument()
   })
+
+  it('ステータス変更後の再取得に失敗してもエラーを残す', async () => {
+    const mod = jest.requireMock('@/lib/company/applications') as {
+      ALLOWED_TRANSITIONS: Record<string, string[]>
+    }
+    mod.ALLOWED_TRANSITIONS.applied = ['document_screening']
+    const updateStatus = companyApplicationService.updateStatus as jest.Mock
+    updateStatus.mockResolvedValue(undefined)
+    list.mockReset()
+    list
+      .mockResolvedValueOnce({
+        applications: [{
+          id: 1,
+          user_id: 1,
+          student_name: '応募者',
+          status: 'applied',
+          notes: '',
+          created_at: '2026-11-01T00:00:00Z',
+          applied_at: '2026-11-01T00:00:00Z',
+          status_updated_at: '2026-11-01T00:00:00Z',
+        }],
+        total: 1,
+      })
+      .mockRejectedValueOnce(new Error('取得失敗（テスト）'))
+
+    try {
+      render(<CompanyPortalApplicationsPage />)
+      fireEvent.click(await screen.findByRole('button', { name: 'document_screening' }))
+      expect(await screen.findByText('取得失敗（テスト）')).toBeInTheDocument()
+    } finally {
+      delete mod.ALLOWED_TRANSITIONS.applied
+    }
+  })
 })

@@ -232,7 +232,7 @@ export function ABTestTab({ headers }: { headers: Record<string, string> }) {
         </Box>
       )}
 
-      <Dialog open={createOpen} onClose={closeCreate} maxWidth="sm" fullWidth aria-labelledby="variant-create-title">
+      <Dialog open={createOpen} onClose={() => { if (!submitting) closeCreate() }} maxWidth="sm" fullWidth aria-labelledby="variant-create-title">
         <DialogTitle id="variant-create-title">バリアント作成</DialogTitle>
         <DialogContent>
           <Stack spacing={2} mt={1}>
@@ -275,7 +275,7 @@ export function ABTestTab({ headers }: { headers: Record<string, string> }) {
           </Stack>
         </DialogContent>
         <DialogActions>
-          <Button onClick={closeCreate}>キャンセル</Button>
+          <Button disabled={submitting} onClick={closeCreate}>キャンセル</Button>
           <Button
             variant="contained"
             onClick={handleCreate}

@@ -486,6 +486,7 @@ function InterviewContent() {
       isRecording={session.isRecording}
       turnPending={session.turnPending}
       errorMessage={session.errorMessage}
+      turnFailed={session.turnFailed}
       utteranceSaveFailed={session.utteranceSaveFailed}
       voiceDegradeText={session.voiceDegradeText}
       textContinueMode={session.textContinueMode}

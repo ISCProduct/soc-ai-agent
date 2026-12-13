@@ -160,10 +160,125 @@ test('0件・読み込みの失敗・選択肢の失敗を出し分ける', asyn
   expect(await screen.findByText('A社')).toBeInTheDocument()
 })
 
+const originalMatchMedia = window.matchMedia
+const originalScrollIntoView = Element.prototype.scrollIntoView
+
+function installMatchMedia(matches: boolean) {
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    configurable: true,
+    value: (query: string) => ({
+      matches,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false,
+    }),
+  })
+}
+
+beforeAll(() => {
+  installMatchMedia(false)
+})
+
+afterAll(() => {
+  window.matchMedia = originalMatchMedia
+  Element.prototype.scrollIntoView = originalScrollIntoView
+})
+
+test('ページを切り替えたあと、結果が届いてから一覧の先頭へ戻る', async () => {
+  const scrollIntoView = jest.fn()
+  Element.prototype.scrollIntoView = scrollIntoView
+  let releasePage2: (value: [number, unknown]) => void = () => {}
+  let searches = 0
+  mockFetch((url, init) => {
+    if (!url.startsWith('/api/companies/search?')) return defaultRoutes(url, init)
+    searches += 1
+    if (searches === 1) return [200, { companies: [company(1, 'A社')], total: 45 }]
+    return new Promise((resolve) => { releasePage2 = resolve })
+  })
+  render(<CompanySearchPage />)
+  await screen.findByText('A社')
+  expect(scrollIntoView).not.toHaveBeenCalled()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Go to page 2' }))
+  await waitFor(() => expect(searches).toBe(2))
+  // 読み込み中は戻さない。loading の判定を外すと、ここで scrollIntoView が呼ばれる。
+  expect(scrollIntoView).not.toHaveBeenCalled()
+
+  await act(async () => {
+    releasePage2([200, { companies: [company(3, '2ページ目')], total: 45 }])
+  })
+  await waitFor(() => expect(scrollIntoView).toHaveBeenCalled())
+  expect(scrollIntoView.mock.calls.at(-1)?.[0]?.behavior).toBe('smooth')
+})
+
+test('ページ送りの読み込み中に条件を変えても、結果が届いても先頭へ戻らない', async () => {
+  const scrollIntoView = jest.fn()
+  Element.prototype.scrollIntoView = scrollIntoView
+  const pending: ((value: [number, unknown]) => void)[] = []
+  let searches = 0
+  mockFetch((url, init) => {
+    if (!url.startsWith('/api/companies/search?')) return defaultRoutes(url, init)
+    searches += 1
+    if (searches === 1) return [200, { companies: [company(1, 'A社')], total: 45 }]
+    return new Promise((resolve) => pending.push(resolve))
+  })
+  render(<CompanySearchPage />)
+  await screen.findByText('A社')
+
+  fireEvent.click(screen.getByRole('button', { name: 'Go to page 2' }))
+  await waitFor(() => expect(pending).toHaveLength(1))
+  fireEvent.change(screen.getByLabelText('企業名'), { target: { value: 'A社' } })
+  fireEvent.click(screen.getByRole('button', { name: '検索' }))
+  await waitFor(() => expect(pending.length).toBeGreaterThanOrEqual(2))
+
+  scrollIntoView.mockClear()
+  await act(async () => {
+    pending[0]([200, { companies: [company(3, '2ページ目')], total: 45 }])
+    pending[1]([200, { companies: [company(1, 'A社')], total: 45 }])
+  })
+  expect(await screen.findByText('A社')).toBeInTheDocument()
+  expect(scrollIntoView).not.toHaveBeenCalled()
+})
+
+test('動きを減らす設定では、一覧の先頭へ瞬間移動する', async () => {
+  installMatchMedia(true)
+  const scrollIntoView = jest.fn()
+  Element.prototype.scrollIntoView = scrollIntoView
+  mockFetch((url, init) => (url.startsWith('/api/companies/search?') ? [200, { companies: [company(1, 'A社')], total: 45 }] : defaultRoutes(url, init)))
+  render(<CompanySearchPage />)
+  await screen.findByText('A社')
+  fireEvent.click(screen.getByRole('button', { name: 'Go to page 2' }))
+  await waitFor(() => expect(scrollIntoView).toHaveBeenCalled())
+  expect(scrollIntoView.mock.calls.at(-1)?.[0]?.behavior).toBe('auto')
+  installMatchMedia(false)
+})
+
 test('21社以上ならページを切り替えられる', async () => {
   const calls = mockFetch((url, init) => (url.startsWith('/api/companies/search?') ? [200, { companies: [company(1, 'A社')], total: 45 }] : defaultRoutes(url, init)))
   render(<CompanySearchPage />)
   await screen.findByText('A社')
   fireEvent.click(screen.getByRole('button', { name: 'Go to page 3' }))
   await waitFor(() => expect(calls.some((c) => c.url.includes('offset=40'))).toBe(true))
+})
+
+// SOCAIAGENT-827: 法人番号が未解決の企業は基本情報のみ（説明文は空）で、案内を出す。
+test('basic_only の企業にだけ「基本情報のみ表示」の案内を出す', async () => {
+  mockFetch((url) => {
+    if (url.startsWith('/api/companies/search-options')) return [200, OPTIONS]
+    return [200, {
+      companies: [
+        { ...company(1, 'A社'), description: '', basic_only: true },
+        company(2, 'B社'),
+      ],
+      total: 2,
+    }]
+  })
+  render(<CompanySearchPage />)
+  const items = await screen.findAllByRole('listitem')
+  expect(within(items[0]).getByTestId('basic-only-caption')).toHaveTextContent('公式情報の確認中のため基本情報のみ表示しています')
+  expect(within(items[1]).queryByTestId('basic-only-caption')).not.toBeInTheDocument()
 })

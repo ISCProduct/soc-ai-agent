@@ -183,6 +183,7 @@ func (s *AuthService) ResetPassword(token, newPassword string) error {
 	// Go から書き、Go から読む（loc=Local と MySQL の session TZ の差に依存しない）
 	now := time.Now()
 	user.AdminTokenNotBefore = &now
+	user.UserTokenNotBefore = &now
 
 	if err := s.userRepo.UpdateUser(user); err != nil {
 		return err
