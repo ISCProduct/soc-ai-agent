@@ -38,8 +38,10 @@ env:
   TF_CONFIG_SECRET: soc-app/terraform-prod
 
 jobs:
-  # 初回の準備(ロールの作成と Secrets の登録)が済むまでは何もしない。フォークの PR も secrets が無いのでここで止まる
+  # 初回の準備(ロールの作成と Secrets の登録)が済むまでは何もしない。フォークの PR も secrets が無いのでここで止まる。
+  # Dependabot の PR には secrets が渡らない(Dependabot secrets は別管理)ので最初から動かさない
   ready:
+    if: github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
