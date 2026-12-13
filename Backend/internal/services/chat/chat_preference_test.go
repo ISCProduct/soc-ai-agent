@@ -512,6 +512,18 @@ func TestApplyPreferenceAnswer_ConfirmJobUnclearTwiceKeepsJob(t *testing.T) {
 	}
 }
 
+// 職種の確認に2回読み取れなかったら、職種は残し、確かめていない分野・勤務地は消して分野から聞く（推薦に未確認の値を使わない）。
+func TestApplyPreferenceAnswer_ConfirmJobUnclearTwiceClearsUnconfirmedItems(t *testing.T) {
+	pref := &models.ChatSessionPreference{Asking: askConfirmJob, Industries: "IT・ソフトウェア", Prefectures: "東京都"}
+	if lead := applyPreferenceAnswer(pref, "うーん", false); lead != leadConfirmAgain+"\n\n" || pref.Asking != askConfirmJob {
+		t.Fatalf("1回目は聞き直す: lead=%q asking=%q", lead, pref.Asking)
+	}
+	applyPreferenceAnswer(pref, "わからない", true)
+	if pref.Asking != askIndustry || pref.Industries != "" || pref.Prefectures != "" {
+		t.Fatalf("職種は残して分野から聞く: %+v", pref)
+	}
+}
+
 // 職種の確認に否定・訂正で言い切ったら、1回で職種から聞き直す（「職種が違うんです」を2回書かせない）。
 func TestApplyPreferenceAnswer_ConfirmJobNegatedReasksJob(t *testing.T) {
 	pref := &models.ChatSessionPreference{Asking: askConfirmJob, Industries: "IT・ソフトウェア", Prefectures: "東京都"}

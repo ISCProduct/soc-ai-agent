@@ -256,13 +256,14 @@ func applyPreferenceAnswer(pref *models.ChatSessionPreference, answer string, as
 	case askConfirm, askConfirmJob, askConfirmIndustry, askConfirmLocation:
 		result := confirmAnswer(answer)
 		if result == confirmUnclear && askedAgain {
-			// 職種の確認は、読み取れないだけで確かめた職種を消さない（職種以外は聞き直しに倒す）。
-			// ただし否定の語があれば（「職種が違うんです」）職種から聞き直す
+			// 職種の確認は、読み取れないだけで確かめた職種を消さない。確かめていない分野・勤務地は消して聞き直す
+			// （推薦に未確認の値を使わない。古い asking の扱いと同じ）。否定の語があれば（「職種が違うんです」）職種から聞き直す
 			if pref.Asking == askConfirmJob && !confirmNegated(answer) {
-				result = confirmYes
-			} else {
-				result = confirmNo
+				pref.Industries, pref.Prefectures = "", ""
+				pref.Asking = nextPreferenceQuestion(pref)
+				return ""
 			}
+			result = confirmNo
 		}
 		switch result {
 		case confirmYes:
