@@ -127,7 +127,7 @@ func TestStudentSearchService_Search_AttachesOwnCompanyTags(t *testing.T) {
 	tags := &stubTagStore{byUser: map[uint][]models.CompanyStudentTag{
 		1: {{ID: 10, TagName: "即戦力"}},
 	}}
-	svc := NewStudentSearchService(students, tags, &stubSemantic{})
+	svc := NewStudentSearchService(students, tags, &stubSemantic{}, nil)
 
 	got, err := svc.Search(7, repositories.StudentSearchFilters{Limit: 30})
 	require.NoError(t, err)
@@ -188,7 +188,7 @@ func TestStudentSearchService_SemanticSearch(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			students := &stubStudentSearcher{rows: tt.dbRows}
 			semantic := &stubSemantic{ids: tt.semanticIDs, err: tt.semanticErr}
-			svc := NewStudentSearchService(students, &stubTagStore{}, semantic)
+			svc := NewStudentSearchService(students, &stubTagStore{}, semantic, nil)
 
 			got, err := svc.SemanticSearch(context.Background(), 7, tt.query, repositories.StudentSearchFilters{})
 
@@ -210,7 +210,7 @@ func TestStudentSearchService_SemanticSearch(t *testing.T) {
 func TestStudentSearchService_SemanticSearch_KeepsFiltersForAndCondition(t *testing.T) {
 	students := &stubStudentSearcher{rows: rows(3)}
 	semantic := &stubSemantic{ids: []uint{3}}
-	svc := NewStudentSearchService(students, &stubTagStore{}, semantic)
+	svc := NewStudentSearchService(students, &stubTagStore{}, semantic, nil)
 
 	_, err := svc.SemanticSearch(context.Background(), 7, "React", repositories.StudentSearchFilters{
 		IndustryID: 4, Location: "東京", Skill: "基本情報", Tag: "候補A",
@@ -226,7 +226,7 @@ func TestStudentSearchService_SemanticSearch_KeepsFiltersForAndCondition(t *test
 }
 
 func TestStudentSearchService_SemanticSearch_UnconfiguredClient(t *testing.T) {
-	svc := NewStudentSearchService(&stubStudentSearcher{}, &stubTagStore{}, nil)
+	svc := NewStudentSearchService(&stubStudentSearcher{}, &stubTagStore{}, nil, nil)
 	_, err := svc.SemanticSearch(context.Background(), 7, "React", repositories.StudentSearchFilters{})
 	assert.ErrorIs(t, err, ErrSemanticSearchUnavailable)
 }
@@ -249,7 +249,7 @@ func TestStudentSearchService_AddTag(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			students := &stubStudentSearcher{visible: tt.visible}
 			tags := &stubTagStore{}
-			svc := NewStudentSearchService(students, tags, &stubSemantic{})
+			svc := NewStudentSearchService(students, tags, &stubSemantic{}, nil)
 
 			err := svc.AddTag(7, 42, 100, tt.tagName)
 
@@ -270,7 +270,7 @@ func TestStudentSearchService_AddTag(t *testing.T) {
 
 func TestStudentSearchService_RemoveTag_ScopedToOwnCompany(t *testing.T) {
 	tags := &stubTagStore{}
-	svc := NewStudentSearchService(&stubStudentSearcher{}, tags, &stubSemantic{})
+	svc := NewStudentSearchService(&stubStudentSearcher{}, tags, &stubSemantic{}, nil)
 
 	require.NoError(t, svc.RemoveTag(7, 55))
 	// 削除は必ず company_id 付きで行われ、他社のタグIDを渡しても消えない。
@@ -280,8 +280,49 @@ func TestStudentSearchService_RemoveTag_ScopedToOwnCompany(t *testing.T) {
 func TestStudentSearchService_AddTag_PropagatesStoreError(t *testing.T) {
 	students := &stubStudentSearcher{visible: true}
 	tags := &stubTagStore{addErr: errors.New("db down")}
-	svc := NewStudentSearchService(students, tags, &stubSemantic{})
+	svc := NewStudentSearchService(students, tags, &stubSemantic{}, nil)
 
 	err := svc.AddTag(7, 42, 100, "即戦力")
 	assert.Error(t, err)
+}
+
+type stubScoutStatuses struct {
+	byUser map[uint]string
+	err    error
+	called bool
+	ids    []uint
+}
+
+func (s *stubScoutStatuses) LatestStatusByUsers(_ context.Context, _ uint, userIDs []uint) (map[uint]string, error) {
+	s.called = true
+	s.ids = append([]uint(nil), userIDs...)
+	if s.err != nil {
+		return nil, s.err
+	}
+	out := map[uint]string{}
+	for _, id := range userIDs {
+		if st, ok := s.byUser[id]; ok {
+			out[id] = st
+		}
+	}
+	return out, nil
+}
+
+func TestStudentSearchService_Search_AttachesLatestScoutStatus(t *testing.T) {
+	students := &stubStudentSearcher{rows: rows(1, 2, 3), total: 3}
+	tags := &stubTagStore{}
+	scouts := &stubScoutStatuses{byUser: map[uint]string{
+		1: models.ScoutStatusSent,
+		3: models.ScoutStatusAccepted,
+	}}
+	svc := NewStudentSearchService(students, tags, &stubSemantic{}, scouts)
+
+	got, err := svc.Search(7, repositories.StudentSearchFilters{Limit: 30})
+	require.NoError(t, err)
+	require.True(t, scouts.called)
+	assert.Equal(t, []uint{1, 2, 3}, scouts.ids)
+	require.Len(t, got.Items, 3)
+	assert.Equal(t, models.ScoutStatusSent, got.Items[0].ScoutStatus)
+	assert.Empty(t, got.Items[1].ScoutStatus, "未送信は空")
+	assert.Equal(t, models.ScoutStatusAccepted, got.Items[2].ScoutStatus)
 }

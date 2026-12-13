@@ -1,0 +1,153 @@
+'use client'
+
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { formatDateTime } from '@/lib/i18n/format'
+import { useRouter } from 'next/navigation'
+import { Alert, Box, Button, Paper, Stack, Typography } from '@mui/material'
+import { MarkLabel } from '@/components/company-portal/MarkLabel'
+import { scoutMark } from '@/lib/company/marks'
+import { EmptyState } from '@/components/common/EmptyState'
+import { ListSkeleton } from '@/components/common/ListSkeleton'
+import { companyScoutService, type CompanyScout } from '@/lib/company/scouts'
+
+const PAGE_SIZE = 30
+
+function formatWhen(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return '—'
+  return formatDateTime(d)
+}
+
+/** 学生を探す画面の「送信履歴」タブ。旧 /scouts の一覧本体（SOCAIAGENT-918）。 */
+export function ScoutHistoryContent() {
+  const router = useRouter()
+  const [loading, setLoading] = useState(true)
+  const [items, setItems] = useState<CompanyScout[]>([])
+  const [total, setTotal] = useState(0)
+  const [offset, setOffset] = useState(0)
+  const [error, setError] = useState('')
+  const loadSeq = useRef(0)
+
+  const load = useCallback(async (nextOffset: number) => {
+    const seq = ++loadSeq.current
+    try {
+      const res = await companyScoutService.listScouts({ limit: PAGE_SIZE, offset: nextOffset })
+      if (seq !== loadSeq.current) return
+      setItems(res.items)
+      setTotal(res.total)
+      setError('')
+    } catch (e) {
+      if (seq !== loadSeq.current) return
+      setError(e instanceof Error ? e.message : '送信履歴を取得できませんでした')
+    }
+  }, [])
+
+  useEffect(() => {
+    load(0).finally(() => setLoading(false))
+  }, [load])
+
+  if (loading) {
+    return <ListSkeleton rows={3} label="送信履歴を読み込み中" />
+  }
+
+  return (
+    <>
+      <Stack
+        direction="row"
+        alignItems="center"
+        justifyContent="space-between"
+        flexWrap="wrap"
+        useFlexGap
+        spacing={1}
+        sx={{ mb: 2 }}
+      >
+        <Typography variant="body2" color="text.secondary">
+          自社から送ったスカウトの状態を確認できます。
+        </Typography>
+        <Button variant="outlined" onClick={() => router.push('/company-portal/scout-templates')}>
+          テンプレートを編集
+        </Button>
+      </Stack>
+
+      {error && (
+        <Alert severity="error" sx={{ mb: 2 }} action={<Button onClick={() => void load(offset)}>再読み込み</Button>}>
+          {error}
+        </Alert>
+      )}
+
+      {items.length === 0 && total === 0 ? (
+        <Paper variant="outlined">
+          <EmptyState
+            title="まだ送信したスカウトはありません"
+            description="学生カードの「スカウトを送る」から送れます。"
+            titleComponent="h2"
+            action={
+              <Button
+                variant="contained"
+                onClick={() => router.replace('/company-portal/students')}
+              >
+                学生を探す
+              </Button>
+            }
+          />
+        </Paper>
+      ) : (
+        <Stack spacing={1.5}>
+          {items.map((s) => (
+            <Paper key={s.id} variant="outlined" sx={{ p: 2 }}>
+              <Stack direction="row" justifyContent="space-between" alignItems="flex-start" gap={1} flexWrap="wrap">
+                <Typography fontWeight="bold">
+                  {s.status === 'accepted' && s.student_name ? `${s.student_name}さん` : '氏名非公開'}
+                </Typography>
+                <MarkLabel {...scoutMark(s.status)} />
+              </Stack>
+              <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1 }}>
+                {formatWhen(s.created_at)}
+              </Typography>
+              <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>
+                {s.message}
+              </Typography>
+              <Button
+                size="small"
+                sx={{ mt: 1 }}
+                onClick={() => router.push(`/company-portal/students/${s.user_id}`)}
+              >
+                学生詳細を見る
+              </Button>
+            </Paper>
+          ))}
+        </Stack>
+      )}
+
+      {total > PAGE_SIZE && (
+        <Box sx={{ mt: 2, display: 'flex', gap: 1, alignItems: 'center' }}>
+          <Button
+            size="small"
+            disabled={offset === 0}
+            onClick={() => {
+              const next = Math.max(offset - PAGE_SIZE, 0)
+              setOffset(next)
+              void load(next)
+            }}
+          >
+            前へ
+          </Button>
+          <Typography variant="body2" color="text.secondary">
+            {offset + 1}–{Math.min(offset + PAGE_SIZE, total)} / {total}件
+          </Typography>
+          <Button
+            size="small"
+            disabled={offset + PAGE_SIZE >= total}
+            onClick={() => {
+              const next = offset + PAGE_SIZE
+              setOffset(next)
+              void load(next)
+            }}
+          >
+            次へ
+          </Button>
+        </Box>
+      )}
+    </>
+  )
+}

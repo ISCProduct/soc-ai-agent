@@ -5,10 +5,23 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { StudentSearchContent } from '@/components/company-portal/StudentSearchContent'
 import { companyStudentService } from '@/lib/company/students'
 
+const searchParamsStore = { tab: '' as string }
+
 jest.mock('next/navigation', () => {
   const router = { replace: jest.fn(), push: jest.fn() }
-  return { useRouter: () => router }
+  return {
+    useRouter: () => router,
+    useSearchParams: () => new URLSearchParams(searchParamsStore.tab ? `tab=${searchParamsStore.tab}` : ''),
+  }
 })
+
+jest.mock('@/components/company-portal/SendScoutDialog', () => ({
+  SendScoutDialog: () => null,
+}))
+
+jest.mock('@/components/company-portal/ScoutHistoryContent', () => ({
+  ScoutHistoryContent: () => <div>送信履歴の中身</div>,
+}))
 
 jest.mock('@/lib/company/auth', () => ({
   companyAuthService: {
@@ -44,6 +57,7 @@ function studentPage(name: string, total = 1) {
 
 describe('StudentSearchContent', () => {
   beforeEach(() => {
+    searchParamsStore.tab = ''
     search.mockReset()
     search.mockResolvedValue({ items: [], total: 0 })
     semanticSearch.mockReset()
@@ -292,5 +306,46 @@ describe('StudentSearchContent', () => {
     expect(screen.getByLabelText('自然文で検索')).toBeDisabled()
     fireEvent.click(card)
     expect(router.push).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: 'スカウトを送る' })).not.toBeInTheDocument()
+  })
+
+  it('スカウト送信済みの学生はカードに送信済み状態を文字で表示する（SOCAIAGENT-918）', async () => {
+    search.mockResolvedValue({
+      items: [{ user_id: 7, name: '山田太郎', tags: [], scout_status: 'sent' }],
+      total: 1,
+    })
+    render(<StudentSearchContent />)
+
+    expect(await screen.findByText('山田太郎')).toBeInTheDocument()
+    expect(screen.getByText('未読')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'スカウトを送る' })).toBeInTheDocument()
+  })
+
+  it('未送信の学生は未送信と表示する', async () => {
+    search.mockResolvedValue(studentPage('佐藤花子', 1))
+    render(<StudentSearchContent />)
+
+    expect(await screen.findByText('佐藤花子')).toBeInTheDocument()
+    expect(screen.getByText('未送信')).toBeInTheDocument()
+  })
+
+  it('送信履歴タブを開くと履歴コンテンツを出す', async () => {
+    searchParamsStore.tab = 'history'
+    render(<StudentSearchContent />)
+
+    expect(await screen.findByText('送信履歴の中身')).toBeInTheDocument()
+    expect(screen.queryByLabelText('希望勤務地')).not.toBeInTheDocument()
+  })
+
+  it('送信履歴タブをクリックすると URL を置き換える', async () => {
+    const { useRouter } = jest.requireMock('next/navigation') as {
+      useRouter: () => { replace: jest.Mock }
+    }
+    const router = useRouter()
+    router.replace.mockClear()
+    render(<StudentSearchContent />)
+
+    fireEvent.click(await screen.findByRole('tab', { name: '送信履歴' }))
+    expect(router.replace).toHaveBeenCalledWith('/company-portal/students?tab=history')
   })
 })

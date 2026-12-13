@@ -31,6 +31,8 @@ type StudentListItem struct {
 	Tags []StudentTagView `json:"tags"`
 	// Pseudonym は審査前の企業に見せる仮名（企業ごとに異なる）。審査済みの企業には付けない（SOCAIAGENT-907）。
 	Pseudonym string `json:"pseudonym,omitempty"`
+	// ScoutStatus は自社からその学生への直近スカウトの状態。未送信は空（SOCAIAGENT-918）。
+	ScoutStatus string `json:"scout_status,omitempty"`
 }
 
 // StudentSearchResult は一覧APIのレスポンス。
@@ -61,6 +63,11 @@ type studentTagStore interface {
 	ListTagNames(companyID uint) ([]string, error)
 }
 
+// scoutStatusLookup は一覧の学生IDに対する直近スカウト状態を一括で返す（N+1回避）。
+type scoutStatusLookup interface {
+	LatestStatusByUsers(ctx context.Context, companyID uint, userIDs []uint) (map[uint]string, error)
+}
+
 // StudentSearchService は企業向けの学生検索・タグ管理（#1094）。
 // 公開範囲の判定は StudentSearchRepository に集約され、
 // タグは company_id で完全に分離される。
@@ -68,14 +75,16 @@ type StudentSearchService struct {
 	students studentSearcher
 	tags     studentTagStore
 	semantic semanticSearcher
+	scouts   scoutStatusLookup
 }
 
 func NewStudentSearchService(
 	students studentSearcher,
 	tags studentTagStore,
 	semantic semanticSearcher,
+	scouts scoutStatusLookup,
 ) *StudentSearchService {
-	return &StudentSearchService{students: students, tags: tags, semantic: semantic}
+	return &StudentSearchService{students: students, tags: tags, semantic: semantic, scouts: scouts}
 }
 
 // IdentityRevealed は、その学生が自社のスカウトを承諾済みか。
@@ -205,10 +214,19 @@ func (s *StudentSearchService) attachTags(companyID uint, rows []repositories.St
 	if err != nil {
 		return nil, err
 	}
+	statusByUser := map[uint]string{}
+	if s.scouts != nil {
+		// ponytail: Search 経路に ctx が無いので Background。Search に ctx を足したら差し替える。
+		statusByUser, err = s.scouts.LatestStatusByUsers(context.Background(), companyID, ids)
+		if err != nil {
+			return nil, err
+		}
+	}
 	for _, r := range rows {
 		items = append(items, StudentListItem{
 			StudentSearchRow: r,
 			Tags:             toTagViews(tagsByUser[r.UserID]),
+			ScoutStatus:      statusByUser[r.UserID],
 		})
 	}
 	return items, nil
