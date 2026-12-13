@@ -87,7 +87,8 @@ export default function PageContent() {
       else if (accessResult.value && isListOrNull(accessResult.value.schools)) {
         setNoAssignedSchool(accessResult.value.restricted && (accessResult.value.schools ?? []).length === 0)
       } else errors.push(accessError)
-      setLoadError(errors[0] ?? '')
+      // 複数失敗したときは理由をすべて出す（同じ文言は1回だけ）
+      setLoadError([...new Set(errors)].join(' / '))
       setLoading(false)
     })
     return () => {

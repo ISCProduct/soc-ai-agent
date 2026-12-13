@@ -213,6 +213,17 @@ describe('卒業生の就職実績 読み込み失敗', () => {
     expect(screen.getByRole('button', { name: '登録する' })).toBeDisabled()
   })
 
+  it('登録: 企業名と職種の取得がどちらも失敗したら、両方の理由を出す', async () => {
+    mockFetch((url) => {
+      if (url.startsWith('/api/admin/job-positions')) return res(undefined, 200)
+      return res({ error: '企業名の取得中に障害が発生しました' }, 500)
+    })
+    render(<NewPageContent />)
+    expect(await screen.findByText(/企業名の取得中に障害が発生しました/)).toBeInTheDocument()
+    expect(screen.getByText(/職種を読み込めませんでした/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '登録する' })).toBeDisabled()
+  })
+
   // T1-1: 本番の 500 は英語。英語のまま出さず日本語にする。日本語の理由はそのまま出す
   it.each([
     [{ message: 'failed to fetch company names' }, SERVER_ERROR],

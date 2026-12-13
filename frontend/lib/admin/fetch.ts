@@ -8,7 +8,7 @@
  *
  * 状態管理は既存流儀のまま各コンポーネントの useState + <ErrorAlert /> に任せる。
  */
-import { fetchWithTimeout, FetchTimeoutError } from '../fetch-timeout'
+import { fetchAndReadWithTimeout, FetchTimeoutError, LIST_FETCH_TIMEOUT_MS } from '../fetch-timeout'
 import { UserFacingApiError, looksLikeHtml, userFacingApiMessage } from '../user-facing-error'
 
 /** 原因を特定できない例外に出す既定文言。英語の生メッセージを画面に出さないため */
@@ -51,9 +51,12 @@ export async function adminFetchJson<T>(
   fallbackMessage: string,
   timeoutMs?: number,
 ): Promise<T> {
-  const res = await fetchWithTimeout(input, init, timeoutMs)
+  // 本文の受信まで期限を効かせる（ヘッダー後に止まると保存ボタンが固着するため）。
   // res.json() は ALB/nginx の HTML エラーページで throw するため text で受ける
-  const raw = await res.text()
+  const { res, raw } = await fetchAndReadWithTimeout(
+    input, init, timeoutMs ?? LIST_FETCH_TIMEOUT_MS,
+    async (r) => ({ res: r, raw: await r.text() }),
+  )
 
   if (!res.ok) {
     const gatewayLike = looksLikeHtml(raw) || res.status === 502 || res.status === 503 || res.status === 504
