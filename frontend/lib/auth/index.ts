@@ -9,7 +9,8 @@ function getTenantHeaders(): Record<string, string> {
   const slug = extractTenantSlug(window.location.hostname)
   return slug ? { 'X-Tenant-Slug': slug } : {}
 }
-const AUTH_USER_KEY = 'user'
+export const AUTH_USER_KEY = 'user'
+export const AUTH_USER_CHANGED_EVENT = 'auth-user-changed'
 
 function fixMojibake(s: string): string {
   // Detect common mojibake patterns (Ã, å followed by other Latin-1 chars)
@@ -402,6 +403,7 @@ export const authService = {
     // sessionStorage（タブ内）と localStorage（タブ間・再起動後）の両方に保存する
     session?.setItem(AUTH_USER_KEY, userJson)
     local?.setItem(AUTH_USER_KEY, userJson)
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event(AUTH_USER_CHANGED_EVENT))
     // トークンはストレージに置かず、httpOnly Cookie にだけ入れる（SOCAIAGENT-683）
     adminTokenCheckedAt = 0
 
@@ -444,11 +446,16 @@ export const authService = {
     return Boolean(this.getStoredUser()?.is_guest)
   },
 
-  getStoredUser(): User | null {
+  getStoredUser({ rejectStaleTab = false } = {}): User | null {
     const user = migrateAuthValue(AUTH_USER_KEY)
     if (!user) return null
     try {
       const parsed: User = JSON.parse(user)
+      if (rejectStaleTab) {
+        // Cookie はタブ間で共有される。ほかのタブで別の利用者に切り替わったら、古い氏名はナビに出さない。
+        const shared = getLocalStorage()?.getItem(AUTH_USER_KEY)
+        if (shared && Number(JSON.parse(shared).user_id) !== Number(parsed.user_id)) return null
+      }
       // Repair potential mojibake stored earlier
       return { ...parsed, name: fixMojibake(parsed.name) }
     } catch {
@@ -487,7 +494,11 @@ export const authService = {
     }
   },
 
-  logout() {
+  /**
+   * 終わりを待てるように Promise を返す。Cookie の削除が終わる前に次のログインが済むと、
+   * 遅れて届いた削除の応答が新しい Cookie を消すため（SOCAIAGENT-845）。失敗しても解決する。
+   */
+  logout(): Promise<void> {
     adminTokenCheckedAt = 0
     // ユーザー情報を削除（トークンは httpOnly Cookie にしか無く、下の DELETE で消す）
     getSessionStorage()?.removeItem(AUTH_USER_KEY)
@@ -501,9 +512,13 @@ export const authService = {
       window.localStorage.removeItem('chat_session_id')
       clearChatSessionOnEnd({ sessionStorage: window.sessionStorage, localStorage: window.localStorage })
       window.localStorage.removeItem('currentSessionId')
+      window.dispatchEvent(new Event(AUTH_USER_CHANGED_EVENT))
     }
 
-    // httpOnly Cookieを削除
-    fetch('/api/auth/session', { method: 'DELETE' }).catch(() => {})
+    // httpOnly Cookieを削除。通信が止まってもログアウトの操作を止めないよう、5秒で諦める
+    return fetch('/api/auth/session', { method: 'DELETE', signal: AbortSignal.timeout(5_000) }).then(
+      () => undefined,
+      () => undefined,
+    )
   },
 }

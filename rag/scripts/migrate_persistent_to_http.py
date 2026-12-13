@@ -52,7 +52,7 @@ def map_target_collection(src_name: str) -> str:
 
 
 def sanitize_company(company_name: str) -> str:
-    """rag/main.py の _sanitize_company_name_for_query と同等。"""
+    """旧仕様の _sanitize_company_name_for_query と同等（移行元の既存データを読むため）。"""
     sanitized = re.sub(r"[^0-9A-Za-zぁ-んァ-ン一-龥ー々〆ヵヶ・\s]", "", company_name)
     sanitized = re.sub(r"\s+", " ", sanitized).strip()
     return sanitized or "unknown"

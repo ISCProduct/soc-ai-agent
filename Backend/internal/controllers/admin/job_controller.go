@@ -60,6 +60,11 @@ func (c *AdminJobController) JobPositions(ctx echo.Context) error {
 		}
 	}
 	limit := httpapi.LimitQuery(ctx, "limit", 50)
+	// 1リクエストの上限は 100（SOCAIAGENT-739）。続きは offset で取る。
+	offset := httpapi.IntQuery(ctx, "offset", 0)
+	if offset > httpapi.MaxListPage*httpapi.MaxListLimit {
+		return echo.NewHTTPError(http.StatusBadRequest, "invalid offset")
+	}
 	// 求人カタログは共有のため school_id は「承認済み企業の求人だけ見る」任意の絞り込み(閲覧制限ではない)。
 	var jobSchoolID *uint
 	if raw := strings.TrimSpace(ctx.QueryParam("school_id")); raw != "" {
@@ -68,12 +73,18 @@ func (c *AdminJobController) JobPositions(ctx echo.Context) error {
 			jobSchoolID = &v
 		}
 	}
-	positions, err := c.companyRepo.ListJobPositions(companyID, jobSchoolID, limit)
+	// 1件多く取り、続きの有無を返す。画面は limit を増やしても上限で切れるため、件数比較では続きが分からない。
+	rows, err := c.companyRepo.ListJobPositionsPage(ctx.Request().Context(), companyID, jobSchoolID, limit+1, offset)
 	if err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, "failed to fetch job positions")
 	}
+	hasMore := len(rows) > limit
+	if hasMore {
+		rows = rows[:limit]
+	}
 	return ctx.JSON(http.StatusOK, map[string]any{
-		"positions": positions,
+		"positions": rows,
+		"has_more":  hasMore,
 	})
 }
 
