@@ -27,10 +27,10 @@ compose の `backend` サービスは `redis` に依存し、既定で `REDIS_UR
 - 本番の同一タスク内 redis サイドカーは廃止済み。サイドカーはタスクごとに別の Redis になり、
   2タスク時にレート制限のカウンタとジョブキューが分裂するため
 - SG は backend タスクの SG からの 6379 のみ
-- 旧ノード（`aws_elasticache_replication_group.redis`、Redis OSS 7.1・`cache.t4g.micro`）は切替の確認後に削除する
+- #2809（SOCAIAGENT-820）のノード型（replication group）は本番に一度も apply されないまま Serverless に置き換え、定義も消した。本番はサイドカーから直接 Serverless へ移る
 - staging はこの対象外（別構成）
 
-## 本番切替・ロールバック（SOCAIAGENT-820）
+## 本番切替・ロールバック（サイドカー → Serverless。SOCAIAGENT-820 / 978）
 
 切替で失われるもの: 旧サイドカー上の未処理 asynq ジョブ（`interview:report` / メール等）とレート制限カウンタ。
 どちらも再構築可能。ただし回復の仕方はジョブの種類で異なる:
@@ -42,89 +42,24 @@ compose の `backend` サービスは `redis` に依存し、既定で `REDIS_UR
   - `email:password_reset`: パスワード再設定をもう一度要求する（`POST /api/auth/forgot-password`）
 - レート制限カウンタ: 窓が過ぎれば元に戻る
 
-切替は面接の少ない時間帯に行う。
+切替は面接の少ない時間帯に行う。apply は CD（`.github/workflows/terraform-prod.yml`）が main への push で行う。
 
-1. `terraform plan` で ElastiCache 一式・AUTH トークン・`soc-app/redis-url` secret の追加と、backend タスク定義（`REDIS_URL` を `secrets` へ移動・redis コンテナ削除）・実行ロールの secret 読み取り権限だけが差分になっていることを確認
-2. ElastiCache と secret を先に作る: `terraform apply -target=aws_secretsmanager_secret_version.redis_url`（依存で ElastiCache・トークンも作られる。数分〜十数分）
-3. 残りを apply し、backend サービスをローリング更新
-4. 確認: backend のログに `[redis] connected (rediss://...)` が出ること。
+1. plan の要約で、Serverless キャッシュ・ElastiCache ユーザー2件とユーザーグループ・SG・パスワード・`soc-app/redis-url` secret・アラーム2件の追加と、backend タスク定義（`REDIS_URL` を `secrets` へ移動・redis コンテナ削除）・実行ロールの secret 読み取り権限の変更だけであることを確認して承認する
+2. タスク定義は secret の値（Serverless の接続先）ができてから作られる（`main.tf` は `aws_secretsmanager_secret_version.redis_url` を参照）。Serverless の作成で数分かかる
+3. 確認: backend のログに `[redis] connected (rediss://...)` が出ること。
    **`起動時に Redis に繋がらない` が出たら、そのタスクは起動時点で接続できていない**（アプリは止まらずメモリで動き続けるので気づきにくい）。復旧すれば再起動なしで自動的に Redis へ切り替わる
-5. 2タスクとも上記ログが出ていることを確認してから完了とする
+4. 2タスクとも上記ログが出ていること、新規登録メール・面接レポートのジョブが処理されることを確認してから完了とする
 
-### AUTH トークンのローテーション
+### パスワードのローテーション
 
-ElastiCache の `auth_token_update_strategy` の意味（AWS 公式ドキュメント
-[Authenticating with the Valkey and Redis OSS AUTH command](https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/auth.html#auth-modifyng-token)）:
-
-| 値 | 動き |
-|----|------|
-| `ROTATE` | 新トークンを**足す**。旧トークンも残り、新旧どちらでも接続できる（最大2つ。3つ目を足すと最も古いものが消える） |
-| `SET` | 指定した1つ（最後に足したトークン）**だけ**を通す。旧トークンが消える。ROTATE の後でしか使えない |
-| `DELETE` | RBAC へ移るときだけ使う（ここでは使わない） |
-
-Terraform 上は常に `ROTATE`。aws provider（>= 6.73）はトークンの変更を `apply_immediately` に関係なく
-即時適用で送り、反映が終わる（replication group が `available` に戻る）まで apply を返さない。
-メンテナンス枠を待って再デプロイ後のタスクが AUTH に失敗する、ということは起きない。
-それでも下の手順では、secret を変える前に ElastiCache 側の反映を自分の目で確かめる。
-
-守ること: **secret が新トークンで ElastiCache が旧トークンだけ、という時間を作らない**。
-ElastiCache に新トークンが入ったのを確かめてから secret を変え、全タスクが新トークンになってから旧トークンを消す。
-
-#### 初回作成
-
-`terraform apply`（上の「本番切替」のステップ2）でトークン1つの ElastiCache が作られる（作成時は strategy は使われない）。
-secret は ElastiCache の endpoint を参照しているので、ElastiCache の作成が終わってから同じトークンで作られる。
-タスクは secret を作った後（ステップ3）に起動するので、不一致の時間は無い。
-
-#### 新トークンへの切替（新旧を重ねる）
-
-1. ElastiCache に新トークンを足す（ROTATE。旧トークンはまだ通る。secret はまだ旧トークン）:
-
-   ```bash
-   terraform apply -replace=random_password.redis_auth -target=aws_elasticache_replication_group.redis
-   ```
-
-   plan で `aws_elasticache_replication_group.redis` の `auth_token` だけが変わり、secret が対象外であることを確認してから yes。
-2. ElastiCache の反映を確認する。`Status` が `available`、`AuthTokenStatus` が空（`null`）、`AuthTokenLastModifiedDate` が今の時刻であること:
-
-   ```bash
-   aws elasticache describe-replication-groups --replication-group-id soc-app-redis \
-     --query 'ReplicationGroups[0].{Status:Status,AuthTokenStatus:PendingModifiedValues.AuthTokenStatus,AuthTokenLastModifiedDate:AuthTokenLastModifiedDate}'
-   ```
-
-   `AuthTokenStatus` が `ROTATING` の間は次へ進まない。
-3. secret を新トークンへ: `terraform apply -target=aws_secretsmanager_secret_version.redis_url`
-   （稼働中のタスクは起動時に読んだ旧トークンのまま。旧トークンはまだ通るので影響なし）
-4. backend サービスを強制再デプロイ: `aws ecs update-service --cluster soc-app --service backend --force-new-deployment`。
-   入れ替え中は旧タスク（旧トークン）と新タスク（新トークン）が混在するが、どちらも通る。
-   デプロイ完了（`aws ecs describe-services --cluster soc-app --services backend --query 'services[0].deployments'` が1件だけで `rolloutState` が `COMPLETED`）と、
-   全タスクのログに `[redis] connected` が出ていることを確認する
-
-secret の更新だけでは稼働中のタスクに反映されない（起動時に注入される）。ステップ4を忘れないこと。
-
-#### 旧トークンの失効（SET）
-
-ステップ4の確認が終わってから行う。終わる前に行うと、旧トークンのまま動いているタスクが AUTH に失敗する。
-
-SET は Terraform ではなく CLI で行う。Terraform の `auth_token_update_strategy` を `SET` に変えると、
-次に `ROTATE` へ戻したときの apply で同じトークンへの ROTATE が送られてしまうため。CLI なら state は変わらず、次の plan に差分は出ない。
-トークンは今の secret（= ステップ1で足したトークン）から取り、画面やシェル履歴に出さない:
-
-```bash
-TOKEN=$(aws secretsmanager get-secret-value --secret-id soc-app/redis-url --query SecretString --output text \
-  | jq -r .redis_url | sed -E 's#^rediss://:([^@]+)@.*#\1#')
-aws elasticache modify-replication-group --replication-group-id soc-app-redis \
-  --auth-token "$TOKEN" --auth-token-update-strategy SET --apply-immediately >/dev/null
-unset TOKEN
-```
-
-ステップ2と同じコマンドで `AuthTokenStatus`（`SETTING`）が空に戻るまで待ち、backend のログに AUTH 失敗が出ていないことを確認する。
-SET を行わなくても動作は続く（旧トークンが残るだけ）。次の ROTATE で最も古いトークンは消える。
+`terraform apply -replace=random_password.valkey_app` で ElastiCache ユーザー `app` のパスワードと `soc-app/redis-url` が同時に替わる。
+稼働中のタスクは起動時の secret を持ち続けるので、apply の後に backend を再デプロイする。再デプロイまでの新しい接続は認証に失敗する
+（アプリはメモリ／channel にフォールバックして動き続ける）。利用の少ない時間帯に行う。
 
 ロールバック（問題があれば）:
 
-- 当該 PR を revert して apply すれば、`REDIS_URL=redis://localhost:6379/0` とサイドカーが戻る（ElastiCache・トークン・`soc-app/redis-url` secret は削除される）
-- 戻した時点で ElastiCache 上のキューは使われなくなり、未処理ジョブは消える。レポートは再生成 API で、メールは利用者の再要求で回復する（上の「切替で失われるもの」参照）
+- backend のタスク定義を `REDIS_URL=redis://localhost:6379/0` と redis サイドカーに戻す変更を apply すれば、切替前に戻る
+- 戻した時点で Serverless 上のキューは使われなくなり、未処理ジョブは消える。レポートは再生成 API で、メールは利用者の再要求で回復する（上の「切替で失われるもの」参照）
 - 切替後に Redis が不通でもアプリは止まらない（レート制限は各タスクのメモリで判定、ジョブは channel にフォールバック）
 
 ## ジョブ
@@ -245,13 +180,3 @@ Redis（ElastiCache）が復旧すれば**タスクを再起動しなくても**
 - 不通の間は asynq のワーカーも `Dequeue error` を出し続ける（復旧すれば自動で動き出す。ジョブはエンキュー側が channel にフォールバック済み）
 - 復旧後に Redis が空なら、不通中にメモリで数えた分は持ち越さない（レート制限は窓が短いので実害は小さい）
 - 接続先・認証・TLS の設定ミスでも同じログになる。復旧しないときは URL・SG・証明書を確認する
-
-## Serverless（Valkey）への切替（SOCAIAGENT-978）
-
-1. `terraform apply`（Serverless キャッシュ・ユーザー・アラームの作成と、`soc-app/redis-url` の切替）
-2. backend を再デプロイする（タスクは起動時にシークレットを読む）。起動ログに Redis のフォールバックが出ないことを確かめる
-3. 新規登録メール・面接レポートのジョブが処理され、レート制限が2タスクで共有されることを確かめる
-4. 旧ノードを削除する変更を別に出す
-
-失われるもの・回復の仕方は上の「本番切替・ロールバック」と同じ（切替の間に旧ノードへ投入されたジョブ）。
-ロールバックは切替の変更（`redis_url` の値）を元に戻して apply し、再デプロイする（旧ノードを消すまでは可能）。

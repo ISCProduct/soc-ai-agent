@@ -436,12 +436,6 @@ variable "backlog_reviewer_ids" {
   default     = "2505302"
 }
 
-variable "redis_node_type" {
-  description = "共有 Redis(ElastiCache)のノードタイプ"
-  type        = string
-  default     = "cache.t4g.micro"
-}
-
 variable "github_repository" {
   description = "Terraform の CD を動かす GitHub リポジトリ(owner/name)。OIDC ロールの信頼条件に使う(SOCAIAGENT-979)"
   type        = string
