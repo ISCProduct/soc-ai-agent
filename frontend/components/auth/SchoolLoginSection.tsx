@@ -20,8 +20,11 @@ const SAML_ERROR_MESSAGES: Record<string, string> = {
 }
 
 export function samlErrorMessage(code: string | null): string | null {
-  return code ? (SAML_ERROR_MESSAGES[code] ?? null) : null
+  return code && Object.hasOwn(SAML_ERROR_MESSAGES, code) ? SAML_ERROR_MESSAGES[code] : null
 }
+
+/** Backend のリクエスト ID（X-Request-ID）と同じ形だけを問い合わせ番号として出す。 */
+const REF_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
 
 /** 失敗の理由と、先生に伝える問い合わせ番号を出す。 */
 export function SchoolLoginError({ code, refId }: { code: string | null; refId: string | null }) {
@@ -30,7 +33,7 @@ export function SchoolLoginError({ code, refId }: { code: string | null; refId: 
   return (
     <Alert severity="error" sx={{ mb: 2 }}>
       {message}
-      {refId && (
+      {refId && REF_ID_PATTERN.test(refId) && (
         <Box component="span" sx={{ display: 'block', mt: 1 }}>
           問い合わせ番号：{refId}（先生に伝えると、原因を調べられます）
         </Box>
@@ -50,15 +53,43 @@ function goToSchoolLogin(schoolId: number) {
  */
 export function SchoolLoginPrimary({ schoolId }: { schoolId: number }) {
   const [option, setOption] = useState<SAMLLoginOption | null>(null)
+  const [failed, setFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     const controller = new AbortController()
+    // 学校が変わったら、前の学校のボタンを先に消す
+    setOption(null)
+    setFailed(false)
     fetch(`/api/auth/saml/${schoolId}`, { cache: 'no-store', signal: controller.signal })
-      .then(async (res) => (res.ok ? setOption((await res.json()) as SAMLLoginOption) : setOption(null)))
-      .catch(() => {})
+      .then(async (res) => {
+        if (res.status === 404) return
+        if (!res.ok) throw new Error(`status ${res.status}`)
+        const data = (await res.json()) as SAMLLoginOption
+        if (!controller.signal.aborted) setOption(data)
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setFailed(true)
+      })
     return () => controller.abort()
-  }, [schoolId])
+  }, [schoolId, attempt])
 
+  if (failed) {
+    return (
+      <Alert
+        severity="warning"
+        role="alert"
+        sx={{ mb: 3 }}
+        action={
+          <Button color="inherit" size="small" onClick={() => setAttempt((n) => n + 1)}>
+            もう一度試す
+          </Button>
+        }
+      >
+        学校のアカウントでのログインを確かめられませんでした。もう一度試すか、下のメールアドレスでログインしてください。
+      </Alert>
+    )
+  }
   if (!option) return null
   return (
     <Box sx={{ mb: 3 }}>

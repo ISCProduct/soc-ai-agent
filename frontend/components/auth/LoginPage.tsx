@@ -167,7 +167,7 @@ export function LoginPage({ onAuthSuccess, initialTab = 0, schoolId, loginErrorC
           </Typography>
 
           <SchoolLoginError code={loginErrorCode} refId={loginErrorRef} />
-          {schoolId && <SchoolLoginPrimary schoolId={schoolId} />}
+          {schoolId && <SchoolLoginPrimary key={schoolId} schoolId={schoolId} />}
 
           {error && (
             <Alert

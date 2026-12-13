@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Alert, Box, Button, MenuItem, Stack, TextField, Typography } from '@mui/material'
 import { authService } from '@/lib/auth'
@@ -102,6 +102,9 @@ export default function PageContent() {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [saved, setSaved] = useState('')
+  // 非同期の結果（ファイルの読み取り）を、始めたときの学校のまま反映するために持つ
+  const schoolIdRef = useRef<number | null>(null)
+  schoolIdRef.current = schoolId
 
   useEffect(() => {
     // 職員（is_admin でない）は設定できない。API も 403 を返す
@@ -138,6 +141,9 @@ export default function PageContent() {
     setLoading(true)
     setError('')
     setSaved('')
+    // 読み込みに失敗しても前の学校の設定を表示・保存しないよう、取得済みの値を捨てる
+    setForm(EMPTY_FORM)
+    setSp(null)
     fetch(`/api/admin/schools/${schoolId}/saml`, { headers: authService.getAdminFetchHeaders() })
       .then(async (res) => {
         if (!res.ok) throw new Error('failed')
@@ -162,8 +168,11 @@ export default function PageContent() {
     setForm((prev) => ({ ...prev, [key]: e.target.value }))
 
   const loadMetadataFile = async (file: File | undefined) => {
-    if (!file) return
+    if (!file || schoolId == null) return
+    const startedFor = schoolId
     const text = await file.text()
+    // 読み取り中に学校を切り替えたら、別の学校の欄に入れない
+    if (schoolIdRef.current !== startedFor) return
     setForm((prev) => ({ ...prev, idp_metadata_xml: text }))
   }
 
@@ -218,6 +227,8 @@ export default function PageContent() {
           label="学校"
           value={schoolId ?? ''}
           onChange={(e) => setSchoolId(Number(e.target.value))}
+          // 保存の応答が別の学校の欄を上書きしないよう、保存中は切り替えさせない
+          disabled={saving}
           sx={{ mb: 3, minWidth: 280 }}
         >
           {schools.map((s) => (
