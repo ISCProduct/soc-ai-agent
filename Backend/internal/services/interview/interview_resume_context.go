@@ -125,9 +125,15 @@ var (
 // maxResumeAttributeValueRunes は、属性の見出しだけの行の次の行を値とみなす長さの上限（piimask と同じ）。
 const maxResumeAttributeValueRunes = 40
 
+// resumeHeadingNote は見出しの括弧の注記（「家族構成（同居）」の「（同居）」）。
+var resumeHeadingNote = regexp.MustCompile(`[（(][^）)]*[）)]`)
+
 // isSingleLineAttribute は、値が同じ行で完結する属性の見出しかを返す。
+// 区切った部分のすべてが1行の属性の語を含むときだけ。「健康状態・通勤時間」のように他の語が混ざれば節ごと落とす。
 func isSingleLineAttribute(label string) bool {
-	return slices.ContainsFunc(resumeSingleLineAttributeWords, func(w string) bool { return strings.Contains(label, w) })
+	return !slices.ContainsFunc(resumeHeadingSplit.Split(label, -1), func(part string) bool {
+		return !slices.ContainsFunc(resumeSingleLineAttributeWords, func(w string) bool { return strings.Contains(part, w) })
+	})
 }
 
 // resumeHeadingKind は行が節の見出しなら "keep"/"drop"・見出し名・見出しの後ろに続く本文（「自己PR: …」）を返す。
@@ -146,6 +152,11 @@ func resumeHeadingKind(line string) (kind, label, rest string) {
 	// 要配慮の語を含む見出しらしい行（「家族構成」「趣味・特技・健康状態」）は、知らない語が混ざっていても節ごと落とす。
 	// 見出しらしくない本文行は節を切り替えない（その行は resumeAttributeLine で落ちることがある）。
 	if isSensitiveHeading(label) {
+		return "drop", label, rest
+	}
+	// 括弧の注記が付いた要配慮の見出し（「健康状態（持病など）」）も節ごと落とす。
+	// 1行の属性（「生年月日（西暦）」）は見出しにせず、値の行だけを落とす（resumeBareAttributeLabel）
+	if base := resumeHeadingNote.ReplaceAllString(label, ""); base != label && isSensitiveHeading(base) && !isSingleLineAttribute(base) {
 		return "drop", label, rest
 	}
 	for _, part := range resumeHeadingSplit.Split(label, -1) {
@@ -225,7 +236,8 @@ func sanitizeResume(text string) string {
 		content++
 		if afterBareLabel {
 			afterBareLabel = false
-			if len([]rune(line)) <= maxResumeAttributeValueRunes {
+			// 長くても住所（伏字済み）を含む行は、番地・建物名まで続く住所の値
+			if len([]rune(line)) <= maxResumeAttributeValueRunes || strings.Contains(line, masking.TokenAddress) {
 				continue
 			}
 		}

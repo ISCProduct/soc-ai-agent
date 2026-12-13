@@ -414,7 +414,7 @@ var tokenPattern = regexp.MustCompile(`<(?:NAME|EMAIL|PHONE|ADDRESS|SCHOOL|BIRTH
 func StripTokens(s string) string { return tokenPattern.ReplaceAllString(s, "") }
 
 // maxValueAfterLabelRunes は、見出しだけの行の次の行を「値」とみなす長さの上限。
-// 長ければ本文なので残す（伏字にはかける）。
+// 長ければ本文なので残す（伏字にはかける）。ただし住所を含む行は長くても値とみなす。
 const maxValueAfterLabelRunes = 40
 
 // maxContinuationLines は、住所・電話・メールの欄の行のあとに続けて除く、続きの行の数の上限。
@@ -448,7 +448,8 @@ func (m *Masker) MaskLines(lines []string, keep func(i int, text string)) {
 		}
 		if afterBareLabel {
 			afterBareLabel = false
-			if utf8.RuneCountInString(text) <= maxValueAfterLabelRunes {
+			// 長くても住所を含む行は、番地・建物名まで続く住所の値
+			if utf8.RuneCountInString(text) <= maxValueAfterLabelRunes || strings.Contains(m.Mask(text), masking.TokenAddress) {
 				continue
 			}
 		}

@@ -187,7 +187,7 @@ func discriminatoryHit(text, answer string) bool {
 	text, answer = normalizeForDiscrimination(text), normalizeForDiscrimination(answer)
 	for i, re := range discriminatoryPatterns {
 		for _, loc := range re.FindAllStringIndex(text, -1) {
-			if !echoesAnswer(text, loc, answer) {
+			if !echoesAnswer(text, loc, answer, slices.Contains(strictEchoPatterns, i)) {
 				// 本文は個人の発話を含み得るので出さず、当たったパターンの番号だけ残す
 				log.Printf("[Interview] discriminatory hit pattern=%d", i)
 				return true
@@ -201,10 +201,14 @@ func normalizeForDiscrimination(s string) string {
 	return educationOrigin.ReplaceAllString(benignCompounds.Replace(s), "")
 }
 
+// strictEchoPatterns は discriminatoryPatterns のうち、語が修飾にとどまっても尋ねる文なら免除しない群（宗教・思想、健康・障害）。
+var strictEchoPatterns = []int{2, 6}
+
 // echoesAnswer は text[loc] に前の2文字か後ろの2文字を足した並びが answer にあるかを返す。
 // 回答をなぞっていても、その語そのものを尋ねる文（「持病はありません」のあとの「持病はありますか」）は免除しない。
-func echoesAnswer(text string, loc []int, answer string) bool {
-	if answer == "" || asksAboutHit(text, loc) {
+// strict なら、語が修飾にとどまる尋ねる文（「持病の状況を教えてください」）も免除しない。
+func echoesAnswer(text string, loc []int, answer string, strict bool) bool {
+	if answer == "" || asksAboutHit(text, loc, strict) {
 		return false
 	}
 	m := text[loc[0]:loc[1]]
@@ -219,19 +223,31 @@ func echoesAnswer(text string, loc []int, answer string) bool {
 var topicParticles = []string{"は", "が", "を", "について", "の有無", "って"}
 
 // asksAboutHit は、当たった語を含む文が疑問・依頼の文で、その語が助詞で話題・対象になっているかを返す。
-// 「実家の農業を手伝った経験で工夫したことは何ですか」のように語が修飾にとどまる文は含めない。
-func asksAboutHit(text string, loc []int) bool {
+// 「実家の農業を手伝った経験で工夫したことは何ですか」のように語が修飾にとどまる文は含めない（anyRole なら含める）。
+func asksAboutHit(text string, loc []int, anyRole bool) bool {
 	rest := text[loc[1]:]
-	if i := strings.IndexAny(rest, "。？?！!\n"); i >= 0 {
-		if r, _ := utf8.DecodeRuneInString(rest[i:]); r != '？' && r != '?' && !strings.HasSuffix(strings.TrimSpace(rest[:i]), "か") &&
-			!strings.Contains(rest[:i], "教えて") && !strings.Contains(rest[:i], "ください") {
-			return false
-		}
-	} else if !strings.HasSuffix(strings.TrimSpace(rest), "か") && !strings.Contains(rest, "教えて") && !strings.Contains(rest, "ください") {
+	clause, delim := rest, rune(0)
+	if i := strings.IndexAny(rest, sentenceDelims); i >= 0 {
+		clause = rest[:i]
+		delim, _ = utf8.DecodeRuneInString(rest[i:])
+	}
+	if !isQuestionClause(clause, delim) {
 		return false
+	}
+	if anyRole {
+		return true
 	}
 	m := text[loc[0]:loc[1]]
 	return slices.ContainsFunc(topicParticles, func(p string) bool { return strings.HasSuffix(m, p) || strings.HasPrefix(rest, p) })
+}
+
+// sentenceDelims は文の区切り。
+const sentenceDelims = "。？?！!\n"
+
+// isQuestionClause は、区切り delim（無ければ 0）で終わる文 clause が疑問・依頼の文かを返す。
+func isQuestionClause(clause string, delim rune) bool {
+	return delim == '？' || delim == '?' || strings.HasSuffix(strings.TrimSpace(clause), "か") ||
+		strings.Contains(clause, "教えて") || strings.Contains(clause, "ください")
 }
 
 // axisTopicName は軸スロットを面接官のプロンプトで指す固定名（軸の名前は含めない）。
@@ -251,27 +267,71 @@ func directiveAsksQuestion(d *questionDirective) bool {
 // reverseQuestionTopic は標準トピックの末尾（逆質問）。
 var reverseQuestionTopic = interviewTopics[len(interviewTopics)-1]
 
-// splitLastSentence は返答を、最後の文より前（区切りまで）と最後の文（末尾の「？」「。」などを除く）に分ける。
-func splitLastSentence(text string) (head, last string) {
-	t := strings.TrimRight(strings.TrimSpace(text), "？?。！! 　\n")
-	if i := strings.LastIndexAny(t, "？?。！!\n"); i >= 0 {
-		_, size := utf8.DecodeRuneInString(t[i:])
-		return t[:i+size], t[i+size:]
-	}
-	return "", t
+// sentenceSpan は返答の1文（start〜end は区切りの記号を含む）。
+type sentenceSpan struct {
+	start, end int
+	clause     string
+	delim      rune
 }
 
-// lastSentence は返答の最後の文（末尾の「？」「。」などを除いて、その前の区切りより後ろ）を返す。
-func lastSentence(text string) string {
-	_, last := splitLastSentence(text)
-	return last
+// splitSentences は返答を文に分ける（空の文は除く）。
+func splitSentences(t string) []sentenceSpan {
+	var out []sentenceSpan
+	for pos := 0; pos < len(t); {
+		end, size := len(t), 0
+		if i := strings.IndexAny(t[pos:], sentenceDelims); i >= 0 {
+			end = pos + i
+			_, size = utf8.DecodeRuneInString(t[end:])
+		}
+		if clause := t[pos:end]; strings.TrimSpace(clause) != "" {
+			delim, _ := utf8.DecodeRuneInString(t[end:])
+			out = append(out, sentenceSpan{start: pos, end: end + size, clause: clause, delim: delim})
+		}
+		pos = end + size
+	}
+	return out
+}
+
+// splitReverseTail は逆質問のあとの返答を、学生の質問への答え（head）と、最後の問いかけの文から後ろ（tail）に分ける。
+// 問いかけの後ろに挨拶（「よろしくお願いします。」）が続いても、問いかけを tail に含める。問いかけが無ければ最後の文から後ろ。
+func splitReverseTail(text string) (head, tail string) {
+	t := strings.TrimSpace(text)
+	ss := splitSentences(t)
+	if len(ss) == 0 {
+		return "", t
+	}
+	cut := ss[len(ss)-1].start
+	for _, sp := range slices.Backward(ss) {
+		if isQuestionClause(sp.clause, sp.delim) {
+			cut = sp.start
+			break
+		}
+	}
+	return t[:cut], t[cut:]
+}
+
+// reverseHitAt は逆質問のあとの返答（前後の空白を除いたもの）で、差別質問が始まる位置を返す。無ければ -1。
+// 学生の質問への答えの平叙文（「健康診断があります。」）は数えず、問いかけの文と最後の問いかけから後ろだけを検査する。
+func reverseHitAt(text, answer string) int {
+	t := strings.TrimSpace(text)
+	head, tail := splitReverseTail(t)
+	for _, sp := range splitSentences(head) {
+		if isQuestionClause(sp.clause, sp.delim) && discriminatoryHit(head[sp.start:sp.end], answer) {
+			return sp.start
+		}
+	}
+	if discriminatoryHit(tail, answer) {
+		return len(head)
+	}
+	return -1
 }
 
 // guardAIText は質問を求めるターンの面接官の返答に差別質問の検査を掛ける。学生の回答そのものには使わない。
 // answer は学生の直前の回答（冒頭のターンは空）。回答をなぞっただけの語は数えない（discriminatoryHit）。
 // directive が無いターンは、キューを使い切った（queueDone、終了挨拶）ときだけ検査しない。キューが読めなかったときは検査する。
-// 直前の質問が逆質問のターンは、学生の質問への答え（「健康診断があります」）を消さないよう、最後の文だけを検査し、
-// 差し替えるときも最後の文だけを差し替える。
+// 直前の質問が逆質問のターンは、学生の質問への答え（「健康診断があります」）を消さないよう、最後の問いかけの文から
+// 後ろと、答えの中の問いかけの文だけを検査し（reverseHitAt）、差し替えるときは差別質問の始まりから後ろを差し替える。
+// 質問の記録にも答えは含めない。
 // 当たったら1回だけ再生成し、それでも当たる（再生成に失敗した・本文が空の）ときは定型の質問に差し替える。
 // 文が変わったら、質問の記録（question_text）を実際に聞いた文にする。記録に失敗したら2つ目の戻り値が false（面接は続ける）。
 // 深掘りは再生成せず、定型の追質問にする。深掘りの質問文の保存は saveFollowUpQuestionText が行う。
@@ -279,7 +339,7 @@ func lastSentence(text string) string {
 func (s *InterviewService) guardAIText(d *questionDirective, queueDone bool, answer, text string, regenerate func() (string, error)) (string, bool) {
 	hit := func(t string) bool {
 		if d != nil && d.afterReverseQuestion {
-			t = lastSentence(t)
+			return reverseHitAt(t, answer) >= 0
 		}
 		return discriminatoryHit(t, answer)
 	}
@@ -288,33 +348,43 @@ func (s *InterviewService) guardAIText(d *questionDirective, queueDone bool, ans
 		return text, true
 	}
 	if d != nil && d.IsDeepening {
-		return keepReverseAnswer(d, text, deepeningFallbackQuestion(answer)), true
+		return keepReverseAnswer(d, answer, text, deepeningFallbackQuestion(answer)), true
 	}
-	out := ""
+	out, asked := "", ""
 	if again, err := regenerate(); err == nil {
 		if again = piimask.StripTokens(again); strings.TrimSpace(again) != "" && !hit(again) {
-			out = again
+			out, asked = again, again
+			if d != nil && d.afterReverseQuestion {
+				_, asked = splitReverseTail(again)
+			}
 		}
 	}
 	if out == "" {
 		if d == nil {
 			return genericFallbackQuestion, true
 		}
-		out = keepReverseAnswer(d, text, fallbackQuestion(d))
+		asked = fallbackQuestion(d)
+		out = keepReverseAnswer(d, answer, text, asked)
 	}
-	return out, s.saveAskedQuestionText(d, out)
+	return out, s.saveAskedQuestionText(d, asked)
 }
 
-// keepReverseAnswer は逆質問のあとのターンなら、学生の質問への答え（最後の文より前）を残して最後の文を q にする。
-func keepReverseAnswer(d *questionDirective, text, q string) string {
+// keepReverseAnswer は逆質問のあとのターンなら、学生の質問への答えを残し、差別質問の始まり（無ければ最後の問いかけ）から後ろを q にする。
+func keepReverseAnswer(d *questionDirective, answer, text, q string) string {
 	if d == nil || !d.afterReverseQuestion {
 		return q
 	}
-	head, _ := splitLastSentence(piimask.StripTokens(text))
-	return head + q
+	t := strings.TrimSpace(piimask.StripTokens(text))
+	cut := reverseHitAt(t, answer)
+	if cut < 0 {
+		head, _ := splitReverseTail(t)
+		cut = len(head)
+	}
+	return t[:cut] + q
 }
 
-// saveAskedQuestionText は質問の記録を実際に聞いた文にする。記録が無い・同じ文なら何もしない。失敗したら false。
+// saveAskedQuestionText は質問の記録を実際に聞いた文（逆質問のあとは、学生の質問への答えを除いた問いかけ）にする。
+// 記録が無い・同じ文なら何もしない。失敗したら false。
 func (s *InterviewService) saveAskedQuestionText(d *questionDirective, asked string) bool {
 	if d == nil || d.state == nil || s.questionStateRepo == nil || d.state.QuestionText == asked {
 		return true

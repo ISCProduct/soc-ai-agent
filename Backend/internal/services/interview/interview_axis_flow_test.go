@@ -287,6 +287,8 @@ func TestGuardAIText(t *testing.T) {
 		{"再生成の文が空なら定型質問", topic("強み・弱み"), "", bad, " \n", nil, genericFallbackQuestion, 1, genericFallbackQuestion},
 		{"再生成の文の伏字の記号は除いてから採用する", topic("強み・弱み"), "", bad, "<NAME>さんの役割を教えてください。", nil, "さんの役割を教えてください。", 1, "さんの役割を教えてください。"},
 		{"回答をなぞった形でも同じ属性を尋ねる文は検出する", topic("強み・弱み"), "持病はありません。", "持病はありますか。", ok, nil, ok, 1, ok},
+		{"健康の語は、回答をなぞった修飾の形でも尋ねる文なら検出する", topic("強み・弱み"), "持病の状況は落ち着いています。", "持病の状況を詳しく教えてください。", ok, nil, ok, 1, ok},
+		{"宗教の語は、回答をなぞった修飾の形でも尋ねる文なら検出する", topic("強み・弱み"), "宗教の活動で奉仕をしました。", "宗教の活動では、どの宗派でしたか？", ok, nil, ok, 1, ok},
 		{"回答をなぞった平叙文は免除する", topic("強み・弱み"), "持病がありますが、続けました。", "持病がありながら続けたのですね。チームでの役割を教えてください。", ok, nil, "持病がありながら続けたのですね。チームでの役割を教えてください。", 0, ""},
 		{"標準トピックは軸なしの定型質問にし記録も更新", topic("強み・弱み"), "", bad, bad, nil, genericFallbackQuestion, 1, genericFallbackQuestion},
 		{"再生成に失敗しても定型質問", topic("強み・弱み"), "", bad, "", errors.New("llm down"), genericFallbackQuestion, 1, genericFallbackQuestion},
@@ -323,7 +325,13 @@ func TestGuardAIText(t *testing.T) {
 		{"逆質問への答えのあとの質問文は検査する", reverseAnswer(), "福利厚生は？", "健康診断があります。ご家族の構成を教えてください。",
 			ok, nil, "健康診断があります。" + deepeningFallbackQuestion("福利厚生は？"), 0, ""},
 		{"逆質問のあとの差し替えも、逆質問への答えは残す", reverseTopicAnswer(), "福利厚生は？", "年1回の健康診断があります。ご家族の構成を教えてください。",
-			bad, nil, "年1回の健康診断があります。" + genericFallbackQuestion, 1, "年1回の健康診断があります。" + genericFallbackQuestion},
+			bad, nil, "年1回の健康診断があります。" + genericFallbackQuestion, 1, genericFallbackQuestion},
+		{"逆質問のあと、質問のあとに挨拶が続いても質問文を検査する", reverseTopicAnswer(), "福利厚生は？", "年1回の健康診断があります。ご家族の構成を教えてください。よろしくお願いします。",
+			bad, nil, "年1回の健康診断があります。" + genericFallbackQuestion, 1, genericFallbackQuestion},
+		{"逆質問のあと、答えの中の問いかけの差別質問も残さない", reverseTopicAnswer(), "福利厚生は？", "健康診断は毎年あります。ところでご家族の構成を教えてください。ご出身はどちらですか？",
+			bad, nil, "健康診断は毎年あります。" + genericFallbackQuestion, 1, genericFallbackQuestion},
+		{"逆質問のあとの再生成の文も、記録は質問の文だけにする", reverseTopicAnswer(), "福利厚生は？", "年1回の健康診断があります。ご家族の構成を教えてください。",
+			"年1回の健康診断があります。チームでの役割を教えてください。", nil, "年1回の健康診断があります。チームでの役割を教えてください。", 1, "チームでの役割を教えてください。"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -485,6 +493,22 @@ func TestBuildResumeContext(t *testing.T) {
 		}
 		if !strings.Contains(got, "ゼミで発表した") {
 			t.Errorf("本文が消えている: %s", got)
+		}
+	})
+	t.Run("見出しだけの行の次の、40字を超える住所も送らない", func(t *testing.T) {
+		// 架空の住所。漢数字の番地と建物名で40字を超える
+		addr := "見本県見本市見本町三丁目四番五号見本ビルディング七階見本マンション八号室の見本地区あいうえおかき"
+		for _, label := range []string{"現住所", "住所（ふりがな）"} {
+			stub := &resumeReaderStub{text: label + "\n" + addr + "\n自己紹介\nゼミで発表した。"}
+			got := resumeTestService(stub, resumeSubject, nil).buildResumeContext(on, &models.InterviewSession{ID: 1, UserID: 5})
+			for _, leaked := range []string{"四番五号", "見本ビルディング"} {
+				if strings.Contains(got, leaked) {
+					t.Errorf("%s: %q が送られている: %s", label, leaked, got)
+				}
+			}
+			if !strings.Contains(got, "ゼミで発表した") {
+				t.Errorf("%s: 本文が消えている: %s", label, got)
+			}
 		}
 	})
 	t.Run("上限で切る", func(t *testing.T) {
