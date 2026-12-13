@@ -24,10 +24,12 @@ import type {
   SnackbarState,
   SuggestedRole,
   MatchFeedbackVerdict,
+  PreferenceSummary,
 } from '../types'
 import {
   mapAnalysisScores,
   mapRecommendationToCompany,
+  parsePreferenceSummary,
 } from '../utils'
 import {
   FAVORITES_PAGE_SIZE,
@@ -60,6 +62,8 @@ export function useResultsData() {
   const [evaluatedCategories, setEvaluatedCategories] = useState<number | null>(null)
   const [minMatchedAxisCount, setMinMatchedAxisCount] = useState<number | null>(null)
   const [diagnosisConfidence, setDiagnosisConfidence] = useState<number | null>(null)
+  // 推薦を希望で並べたときの本人の希望（SOCAIAGENT-850）。並べていなければ null
+  const [preference, setPreference] = useState<PreferenceSummary | null>(null)
   const [jobSuitabilityComment, setJobSuitabilityComment] = useState('')
   const [suggestedRoles, setSuggestedRoles] = useState<SuggestedRole[]>([])
   const [scoreComment, setScoreComment] = useState('')
@@ -181,6 +185,7 @@ export function useResultsData() {
         if (ignore) return
 
         setIsProvisional(Boolean(data?.is_provisional))
+        setPreference(parsePreferenceSummary(data?.preference))
         setDiagnosisSummary(
           typeof data?.diagnosis_summary === 'string' && data.diagnosis_summary.trim()
             ? data.diagnosis_summary.trim()
@@ -548,6 +553,7 @@ export function useResultsData() {
     evaluatedCategories,
     minMatchedAxisCount,
     diagnosisConfidence,
+    preference,
     jobSuitabilityComment,
     suggestedRoles,
     scoreComment,

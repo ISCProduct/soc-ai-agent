@@ -26,7 +26,7 @@ func (s *ChatService) handleInvalidAnswerFlow(ctx context.Context, req ChatReque
 		Response:          response,
 		IsComplete:        false,
 		TotalQuestions:    defaultTargetQuestions,
-		AnsweredQuestions: len(history) / 2,
+		AnsweredQuestions: countUserAnswers(history),
 		AllPhases:         allPhases,
 		CurrentPhase:      currentPhaseInfo,
 	}

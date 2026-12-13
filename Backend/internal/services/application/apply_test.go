@@ -27,7 +27,7 @@ type stubApplyMatchRepo struct {
 }
 
 func (s *stubApplyMatchRepo) CreateOrUpdate(*models.UserCompanyMatch) error { return nil }
-func (s *stubApplyMatchRepo) CreateOrUpdateBatch([]*models.UserCompanyMatch) (int, error) {
+func (s *stubApplyMatchRepo) CreateOrUpdateBatch(uint, string, []*models.UserCompanyMatch) (int, error) {
 	return 0, nil
 }
 func (s *stubApplyMatchRepo) FindTopMatchesByUserAndSession(uint, string, int) ([]*models.UserCompanyMatch, error) {
@@ -280,4 +280,8 @@ func TestApply_InsertFailureIsNotDuplicate(t *testing.T) {
 	if err == nil || errors.Is(err, shared.ErrDuplicateActiveApplication) {
 		t.Fatalf("got %v, 重複以外のエラーとして返すこと", err)
 	}
+}
+
+func (s *stubApplyMatchRepo) FindTopMatchesByScore(_ context.Context, userID uint, sessionID string, limit int) ([]*models.UserCompanyMatch, error) {
+	return s.FindTopMatchesByUserAndSession(userID, sessionID, limit)
 }

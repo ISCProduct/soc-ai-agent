@@ -1,6 +1,7 @@
 package interfaces
 
 import (
+	"Backend/internal/jobpref"
 	"Backend/internal/models"
 	"Backend/internal/services/analysis"
 	"Backend/internal/services/chat"
@@ -25,6 +26,8 @@ type ChatService interface {
 type MatchingService interface {
 	CalculateMatching(ctx context.Context, userID uint, sessionID string) error
 	GetTopMatches(ctx context.Context, userID uint, sessionID string, limit int) ([]*models.UserCompanyMatch, error)
+	// GetTopMatchesByScore は希望の段を入れない志向の近さの順（メールのレポート用。SOCAIAGENT-850）。
+	GetTopMatchesByScore(ctx context.Context, userID uint, sessionID string, limit int) ([]*models.UserCompanyMatch, error)
 	ToggleFavorite(matchID uint, userID uint) error
 	ListFavoriteCompanies(ctx context.Context, userID uint, offset, limit int) ([]*models.UserCompanyMatch, int, []uint, error)
 	UnfavoriteCompany(ctx context.Context, userID uint, companyID uint) error
@@ -34,6 +37,8 @@ type MatchingService interface {
 	GetAxisBreakdown(matchID, userID uint) (*matching.AxisBreakdown, error)
 	// GetMyAxisScores は本人の診断の10軸のスコア（内訳と同じく適性検査を合流させた値。SOCAIAGENT-611）。
 	GetMyAxisScores(userID uint, sessionID string) ([]matching.MyAxisScore, error)
+	// SessionPreference は、推薦を段で並べるときの本人の希望（SOCAIAGENT-850）。段で並べないときは ok=false。
+	SessionPreference(ctx context.Context, userID uint, sessionID string) (jobpref.Preference, bool)
 }
 
 // AnalysisScoringService 分析・スコアリングサービスのインターフェース
