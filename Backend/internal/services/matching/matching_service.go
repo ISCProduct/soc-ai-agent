@@ -237,7 +237,7 @@ func (s *MatchingService) CalculateMatching(ctx context.Context, userID uint, se
 	}
 	s.applyAIReasonsToTopMatches(ctx, pending, reasonScores)
 
-	matchCount, err := s.matchRepo.CreateOrUpdateBatch(pending)
+	matchCount, err := s.matchRepo.CreateOrUpdateBatch(userID, sessionID, pending)
 	if err != nil {
 		return fmt.Errorf("failed to save matches: %w", err)
 	}

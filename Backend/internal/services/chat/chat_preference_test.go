@@ -428,6 +428,9 @@ func TestConfirmAnswer(t *testing.T) {
 		// 肯定の言い回しの一部だけ・訂正の併記では確定しない
 		{"問題あります", confirmUnclear}, {"間違いがあります", confirmUnclear}, {"間違いあります", confirmUnclear},
 		{"違いはないけど勤務地は違います", confirmUnclear}, {"問題ないけど直したい", confirmUnclear},
+		// 「問題な」「違いな」で始まるだけの言い回しは肯定にしない（「問題なのは勤務地です」）
+		{"問題なのは勤務地です", confirmUnclear}, {"間違いなのは職種です", confirmUnclear}, {"違いなんて分からない", confirmUnclear},
+		{"問題なく合っています", confirmYes}, {"問題なし", confirmYes}, {"違いありません", confirmYes}, {"相違ありません", confirmYes},
 	}
 	for _, tt := range cases {
 		if got := confirmAnswer(tt.in); got != tt.want {
@@ -514,6 +517,18 @@ func TestApplyPreferenceAnswer_ConfirmJobUnclearTwiceKeepsJob(t *testing.T) {
 	applyPreferenceAnswer(pref, "うーん", true)
 	if pref.Asking == askJob {
 		t.Fatalf("職種の聞き直しに入らない: asking=%q", pref.Asking)
+	}
+}
+
+// 自由入力の職種の確認で、2回目の答えにも否定の語があれば職種から聞き直す（確かめた職種で確定しない）。
+func TestApplyPreferenceAnswer_ConfirmJobNegatedTwiceReasksJob(t *testing.T) {
+	pref := &models.ChatSessionPreference{Asking: askConfirmJob, Industries: "IT・ソフトウェア", Prefectures: "東京都"}
+	if lead := applyPreferenceAnswer(pref, "職種が違います", false); lead != leadConfirmAgain+"\n\n" || pref.Asking != askConfirmJob {
+		t.Fatalf("1回目は聞き直す: lead=%q asking=%q", lead, pref.Asking)
+	}
+	applyPreferenceAnswer(pref, "職種が違うんです", true)
+	if pref.Asking != askJob {
+		t.Fatalf("職種の聞き直しに入る: asking=%q", pref.Asking)
 	}
 }
 

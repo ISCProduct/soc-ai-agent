@@ -244,8 +244,9 @@ func applyPreferenceAnswer(pref *models.ChatSessionPreference, answer string, as
 	case askConfirm, askConfirmJob, askConfirmIndustry, askConfirmLocation:
 		result := confirmAnswer(answer)
 		if result == confirmUnclear && askedAgain {
-			// 職種の確認は、読み取れないだけで確かめた職種を消さない（職種以外は聞き直しに倒す）
-			if pref.Asking == askConfirmJob {
+			// 職種の確認は、読み取れないだけで確かめた職種を消さない（職種以外は聞き直しに倒す）。
+			// ただし否定の語があれば（「職種が違うんです」）職種から聞き直す
+			if pref.Asking == askConfirmJob && !containsAny(answer, confirmNegations) {
 				result = confirmYes
 			} else {
 				result = confirmNo
@@ -331,7 +332,16 @@ func confirmAnswer(answer string) confirmResult {
 	// 肯定の意味の言い回し（「違いはない」「間違いありません」）は、否定語の部分一致より先に見る。
 	// 言い回しを除いた残りに否定・訂正の語があれば（「違いはないけど勤務地は違います」）確定しない
 	rest, positive := a, false
-	for _, p := range []string{"違いはな", "違いな", "ちがいな", "間違いな", "間違いありませ", "まちがいな", "問題な", "問題ありませ", "相違な"} {
+	// 「問題な」だけで見ると「問題なのは勤務地です」に当たるので、否定形（〜ない・〜なく・〜なし・〜ありません）まで含めて照合する。
+	// 長い言い回しを先に消す（「間違いない」を「違いない」で先に消すと「間」が残るが、否定語ではないので結果は同じ）
+	for _, p := range []string{
+		"違いはない", "違いはなく", "違いはありません",
+		"間違いない", "間違いなく", "間違いなし", "間違いありません",
+		"まちがいない", "まちがいなく", "まちがいありません",
+		"違いない", "違いなく", "違いありません", "ちがいない", "ちがいありません",
+		"問題ない", "問題なく", "問題なし", "問題ありません",
+		"相違ない", "相違なく", "相違ありません",
+	} {
 		if strings.Contains(rest, p) {
 			positive = true
 			rest = strings.ReplaceAll(rest, p, "")

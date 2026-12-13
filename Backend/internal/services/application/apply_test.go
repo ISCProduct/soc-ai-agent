@@ -27,7 +27,7 @@ type stubApplyMatchRepo struct {
 }
 
 func (s *stubApplyMatchRepo) CreateOrUpdate(*models.UserCompanyMatch) error { return nil }
-func (s *stubApplyMatchRepo) CreateOrUpdateBatch([]*models.UserCompanyMatch) (int, error) {
+func (s *stubApplyMatchRepo) CreateOrUpdateBatch(uint, string, []*models.UserCompanyMatch) (int, error) {
 	return 0, nil
 }
 func (s *stubApplyMatchRepo) FindTopMatchesByUserAndSession(uint, string, int) ([]*models.UserCompanyMatch, error) {

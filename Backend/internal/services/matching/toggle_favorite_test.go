@@ -23,7 +23,7 @@ type stubToggleFavoriteMatchRepo struct {
 }
 
 func (s *stubToggleFavoriteMatchRepo) CreateOrUpdate(*models.UserCompanyMatch) error { return nil }
-func (s *stubToggleFavoriteMatchRepo) CreateOrUpdateBatch([]*models.UserCompanyMatch) (int, error) {
+func (s *stubToggleFavoriteMatchRepo) CreateOrUpdateBatch(uint, string, []*models.UserCompanyMatch) (int, error) {
 	return 0, nil
 }
 func (s *stubToggleFavoriteMatchRepo) FindTopMatchesByUserAndSession(uint, string, int) ([]*models.UserCompanyMatch, error) {

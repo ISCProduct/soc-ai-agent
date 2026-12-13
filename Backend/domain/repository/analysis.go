@@ -38,8 +38,9 @@ type UserAnalysisProgressRepository interface {
 // UserCompanyMatchRepository はユーザーと企業のマッチング結果の永続化インターフェース。
 type UserCompanyMatchRepository interface {
 	CreateOrUpdate(match *models.UserCompanyMatch) error
-	// CreateOrUpdateBatch は同一 user/session のマッチ結果を一括 upsert する（既存のお気に入り等フラグは保持）。
-	CreateOrUpdateBatch(matches []*models.UserCompanyMatch) (int, error)
+	// CreateOrUpdateBatch は user/session のマッチ結果を一括 upsert する（既存のお気に入り等フラグは保持）。
+	// 渡さなかった企業の希望の段は 0 に戻す（matches が空でも戻す）。
+	CreateOrUpdateBatch(userID uint, sessionID string, matches []*models.UserCompanyMatch) (int, error)
 	FindTopMatchesByUserAndSession(userID uint, sessionID string, limit int) ([]*models.UserCompanyMatch, error)
 	// FindTopMatchesByScore は希望の段を入れない志向の近さの順（推薦一覧以外で上位N社を読むとき。SOCAIAGENT-850）。
 	FindTopMatchesByScore(ctx context.Context, userID uint, sessionID string, limit int) ([]*models.UserCompanyMatch, error)

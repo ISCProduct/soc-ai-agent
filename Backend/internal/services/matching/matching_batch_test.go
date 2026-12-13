@@ -139,7 +139,7 @@ type matchingMatchRepo struct {
 }
 
 func (s *matchingMatchRepo) CreateOrUpdate(*models.UserCompanyMatch) error { return nil }
-func (s *matchingMatchRepo) CreateOrUpdateBatch(matches []*models.UserCompanyMatch) (int, error) {
+func (s *matchingMatchRepo) CreateOrUpdateBatch(_ uint, _ string, matches []*models.UserCompanyMatch) (int, error) {
 	s.batchCalls++
 	s.saved = len(matches)
 	s.savedMatches = matches

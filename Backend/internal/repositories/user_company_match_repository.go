@@ -47,7 +47,10 @@ var upsertAssignments = clause.AssignmentColumns([]string{
 
 // CreateOrUpdate マッチング結果を作成または更新（1社だけ。ほかの企業の段は触らない）
 func (r *UserCompanyMatchRepository) CreateOrUpdate(match *models.UserCompanyMatch) error {
-	_, err := upsertMatches(r.db, []*models.UserCompanyMatch{match})
+	if match == nil {
+		return nil
+	}
+	_, err := upsertMatches(r.db, match.UserID, match.SessionID, []*models.UserCompanyMatch{match})
 	return err
 }
 
@@ -57,24 +60,33 @@ func (r *UserCompanyMatchRepository) CreateOrUpdate(match *models.UserCompanyMat
 // 希望の段（preference_tier / preference_checks）だけは 0 に戻す（SOCAIAGENT-850）。古い段が残ると、
 // 段で並べない再計算（希望なし・cmd/amplify-profiles）でも推薦一覧の上に残り続ける。
 // 閲覧・お気に入り・応募のフラグと更新時刻は触らない。
-func (r *UserCompanyMatchRepository) CreateOrUpdateBatch(matches []*models.UserCompanyMatch) (int, error) {
-	n, err := upsertMatches(r.db, matches)
-	if err != nil || n == 0 {
-		return n, err
-	}
-	m := matches[0]
-	companyIDs := make([]uint, 0, len(matches))
-	for _, x := range matches {
-		if x != nil && x.UserID == m.UserID && x.SessionID == m.SessionID {
-			companyIDs = append(companyIDs, x.CompanyID)
+func (r *UserCompanyMatchRepository) CreateOrUpdateBatch(userID uint, sessionID string, matches []*models.UserCompanyMatch) (int, error) {
+	// upsert と段のリセットは一緒に反映する（片方だけ残ると、新しいスコアに古い段が混ざる）。
+	// 計算対象が0社でもリセットは行う（全社が対象外になったセッションの段を残さない）。
+	var n int
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		var err error
+		if n, err = upsertMatches(tx, userID, sessionID, matches); err != nil {
+			return err
 		}
-	}
-	err = r.db.Model(&models.UserCompanyMatch{}).
-		Where("user_id = ? AND session_id = ? AND preference_tier <> 0", m.UserID, m.SessionID).
-		Where("company_id NOT IN ?", companyIDs).
-		UpdateColumns(map[string]any{"preference_tier": 0, "preference_checks": ""}).Error
+		companyIDs := make([]uint, 0, len(matches))
+		for _, x := range matches {
+			if x != nil && x.UserID == userID && x.SessionID == sessionID {
+				companyIDs = append(companyIDs, x.CompanyID)
+			}
+		}
+		q := tx.Model(&models.UserCompanyMatch{}).
+			Where("user_id = ? AND session_id = ? AND preference_tier <> 0", userID, sessionID)
+		if len(companyIDs) > 0 {
+			q = q.Where("company_id NOT IN ?", companyIDs)
+		}
+		if err := q.UpdateColumns(map[string]any{"preference_tier": 0, "preference_checks": ""}).Error; err != nil {
+			return fmt.Errorf("reset stale preference tiers: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
-		return n, fmt.Errorf("reset stale preference tiers: %w", err)
+		return 0, err
 	}
 	return n, nil
 }
@@ -84,12 +96,10 @@ func (r *UserCompanyMatchRepository) CreateOrUpdateBatch(matches []*models.UserC
 // 一意キー uniq_user_session_company で衝突を検出し、1回の INSERT ... ON DUPLICATE KEY UPDATE
 // で作成と更新をまとめる（#1166）。既存の閲覧/お気に入り/応募フラグは upsertAssignments に
 // 含めないことで保持される。保存に失敗した場合はエラーを呼び出し元へ返す。
-func upsertMatches(db *gorm.DB, matches []*models.UserCompanyMatch) (int, error) {
+func upsertMatches(db *gorm.DB, userID uint, sessionID string, matches []*models.UserCompanyMatch) (int, error) {
 	if len(matches) == 0 {
 		return 0, nil
 	}
-	userID := matches[0].UserID
-	sessionID := matches[0].SessionID
 
 	rows := make([]*models.UserCompanyMatch, 0, len(matches))
 	for _, match := range matches {
