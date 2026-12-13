@@ -79,3 +79,22 @@ func TestChatSessionPreferenceSave_本人の行だけ更新する(t *testing.T) 
 		t.Fatal(err)
 	}
 }
+
+// 確認する前の希望（自由入力「東京のIT企業」から拾っただけ）は、推薦の段に使わない（職種も含めて空）。
+func TestJobPreferenceSessionPreference_確認前は空(t *testing.T) {
+	for _, asking := range []string{"confirm", "confirm_job", "confirm_industry", "confirm_location"} {
+		t.Run(asking, func(t *testing.T) {
+			db, mock := newExpiredDeleteTestDB(t)
+			mock.ExpectQuery("SELECT \\* FROM `chat_session_preferences` WHERE session_id = \\? AND user_id = \\?").
+				WithArgs("s1", 7, 1).
+				WillReturnRows(sqlmock.NewRows(chatPrefCols).AddRow("s1", 7, "IT・ソフトウェア", "東京都", asking, nil, nil))
+			got, err := NewJobPreferenceRepository(db).SessionPreference(context.Background(), 7, "s1")
+			if err != nil || got.Specified() || got.JobCategoryID != 0 {
+				t.Fatalf("確認前は段にしない: %+v %v", got, err)
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

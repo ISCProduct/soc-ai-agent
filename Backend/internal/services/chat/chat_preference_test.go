@@ -197,6 +197,14 @@ func runPreference(t *testing.T, sc prefScenario) (*models.ChatSessionPreference
 	return store.rows["s1"], ctxRepo, history
 }
 
+// prefQuestionFor は、asking の状態で直前に出している希望の質問（答えは必ず質問のあとに来る）。
+func prefQuestionFor(asking string) models.ChatMessage {
+	if strings.HasPrefix(asking, "confirm") {
+		return assistant(leadConfirm + "合っていますか？")
+	}
+	return assistant(leadIndustry)
+}
+
 func countAssistant(h []models.ChatMessage) int {
 	n := 0
 	for _, m := range h {
@@ -293,6 +301,17 @@ func TestPreferenceStep_Flows(t *testing.T) {
 			t.Fatalf("%+v", got)
 		}
 	})
+	t.Run("質問文どおり「合っています」と答えたら1回で確定する", func(t *testing.T) {
+		got, _, _ := runPreference(t, prefScenario{
+			consultIntent: ConsultIntentFree,
+			history:       []models.ChatMessage{user("東京のIT企業"), jobQuestion, user("1")},
+			first:         resolvedByAnswer, firstAsk: leadConfirm,
+			turns: []prefTurn{{"合っています", nil, true, ""}},
+		})
+		if got.Industries != "IT・ソフトウェア" || got.Prefectures != "東京都" || got.Asking != "" {
+			t.Fatalf("%+v", got)
+		}
+	})
 	t.Run("確認に読み取れない答えが2回続いたら、直すとして聞き直す", func(t *testing.T) {
 		got, _, _ := runPreference(t, prefScenario{
 			consultIntent: ConsultIntentFree,
@@ -378,7 +397,7 @@ func TestPreferenceStep_ReasksWhenAnswerNotStored(t *testing.T) {
 			ctxRepo.setErr = tt.setErr
 			store.saveErr = tt.saveErr
 			resp, consumed, err := s.handlePreferenceStep(context.Background(), ChatRequest{UserID: 1, SessionID: "s1", Message: tt.msg},
-				[]models.ChatMessage{user(tt.msg)}, &jobCategoryResolutionResult{jobCategoryID: 3})
+				[]models.ChatMessage{prefQuestionFor(tt.asking), user(tt.msg)}, &jobCategoryResolutionResult{jobCategoryID: 3})
 			if err != nil || !consumed {
 				t.Fatalf("答えは診断に回さない: consumed=%v err=%v", consumed, err)
 			}
@@ -430,6 +449,10 @@ func TestConfirmAnswer(t *testing.T) {
 		{"違いはないけど勤務地は違います", confirmUnclear}, {"問題ないけど直したい", confirmUnclear},
 		// 「問題な」「違いな」で始まるだけの言い回しは肯定にしない（「問題なのは勤務地です」）
 		{"問題なのは勤務地です", confirmUnclear}, {"間違いなのは職種です", confirmUnclear}, {"違いなんて分からない", confirmUnclear},
+		// 質問文どおりの言い回しは1回で「合っている」（SOCAIAGENT-850 原さんの指摘）。否定形は肯定にしない
+		{"合っています", confirmYes}, {"合ってます", confirmYes}, {"合ってる", confirmYes}, {"合っております", confirmYes},
+		{"あっています", confirmYes}, {"あってます", confirmYes},
+		{"合っていません", confirmUnclear}, {"合ってません", confirmUnclear}, {"合っていない", confirmUnclear}, {"合っておりません", confirmUnclear},
 		{"問題なく合っています", confirmYes}, {"問題なし", confirmYes}, {"違いありません", confirmYes}, {"相違ありません", confirmYes},
 	}
 	for _, tt := range cases {
@@ -584,7 +607,7 @@ func TestPreferenceStep_RestoresStateWhenQuestionNotSaved(t *testing.T) {
 			ctxRepo.jobIDs = []uint{3}
 			s.chatMessageRepo = &failingMsgRepo{}
 			_, _, err := s.handlePreferenceStep(context.Background(), ChatRequest{UserID: 1, SessionID: "s1", Message: tt.msg},
-				[]models.ChatMessage{user(tt.msg)}, &jobCategoryResolutionResult{jobCategoryID: 3})
+				[]models.ChatMessage{prefQuestionFor(tt.asking), user(tt.msg)}, &jobCategoryResolutionResult{jobCategoryID: 3})
 			if err == nil {
 				t.Fatal("質問を保存できなければエラーにする")
 			}
@@ -658,5 +681,60 @@ func TestHandleInvalidAnswerFlow_AnsweredQuestionsExcludesPreferenceAnswers(t *t
 	}
 	if resp.AnsweredQuestions != 2 {
 		t.Fatalf("AnsweredQuestions=%d want 2", resp.AnsweredQuestions)
+	}
+}
+
+// 希望を読めなかったターンは診断へ進む。次の発言（診断の質問への答え）を、残っていた希望の質問の答えにしない。
+// 確認前に拾っただけの分野・勤務地も、確かめられないので段に使わない（空に戻す）。
+func TestPreferenceStep_StaleAskingAfterLoadFailure(t *testing.T) {
+	cases := []struct {
+		name   string
+		row    models.ChatSessionPreference
+		ask    string
+		wantIn string
+		wantPf string
+	}{
+		{"勤務地の質問", models.ChatSessionPreference{Industries: "IT・ソフトウェア", Asking: askLocation}, leadLocation + "\n\n1. 東京都", "IT・ソフトウェア", ""},
+		{"確認（東京のIT企業）", models.ChatSessionPreference{Industries: "IT・ソフトウェア", Prefectures: "東京都", Asking: askConfirm}, leadConfirm + "合っていますか？", "", ""},
+		{"文章で答えた勤務地の確認", models.ChatSessionPreference{Industries: "*", Prefectures: "東京都", Asking: askConfirmLocation}, leadConfirmAnswer + "合っていますか？", "*", ""},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			row := tt.row
+			row.SessionID, row.UserID = "s1", 1
+			store := &memPrefStore{rows: map[string]*models.ChatSessionPreference{"s1": &row}, findErr: errors.New("db")}
+			s, _, msgs := newPrefService(store, "")
+			job := &jobCategoryResolutionResult{jobCategoryID: 3}
+			history := []models.ChatMessage{assistant(tt.ask), user("2")}
+			// 1ターン目: 希望を読めない。答えは採点しないが、診断へ進む
+			if resp, consumed, err := s.handlePreferenceStep(context.Background(), ChatRequest{UserID: 1, SessionID: "s1", Message: "2"}, history, job); err != nil || resp != nil || !consumed {
+				t.Fatalf("1ターン目: %+v consumed=%v err=%v", resp, consumed, err)
+			}
+			// 2ターン目: 診断の質問への答え。希望の答えにしない
+			store.findErr = nil
+			history = append(history, assistant("チームで働くのと一人で働くのと、どちらが好きですか？\n1. チーム\n2. 一人"), user("2"))
+			resp, consumed, err := s.handlePreferenceStep(context.Background(), ChatRequest{UserID: 1, SessionID: "s1", Message: "2"}, history, job)
+			if err != nil || resp != nil || consumed || len(msgs.created) != 0 {
+				t.Fatalf("診断の答えとして扱うはず: %+v consumed=%v err=%v", resp, consumed, err)
+			}
+			got := store.rows["s1"]
+			if got.Asking != "" || got.Industries != tt.wantIn || got.Prefectures != tt.wantPf {
+				t.Fatalf("残っていた質問を終え、診断の答えを希望にしない: %+v", got)
+			}
+		})
+	}
+}
+
+// 確認の状態はすべて「確認中」（推薦の段に使わない）。ほかの状態は確認中にしない。
+func TestPreferenceAsking_Confirming(t *testing.T) {
+	for _, a := range []string{askConfirm, askConfirmJob, askConfirmIndustry, askConfirmLocation} {
+		if !(&models.ChatSessionPreference{Asking: a}).Confirming() {
+			t.Errorf("%s は確認中", a)
+		}
+	}
+	for _, a := range []string{"", askIndustry, askIndustryRetry, askLocation, askLocationRetry, askJob} {
+		if (&models.ChatSessionPreference{Asking: a}).Confirming() {
+			t.Errorf("%s は確認中ではない", a)
+		}
 	}
 }

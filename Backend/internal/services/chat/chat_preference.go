@@ -91,6 +91,18 @@ func (s *ChatService) handlePreferenceStep(ctx context.Context, req ChatRequest,
 			break
 		}
 		pref.Asking = nextPreferenceQuestion(pref)
+	case pref != nil && pref.Asking != "" && !answeredPreference:
+		// 希望を読めなかったターンに診断へ進んでいた。この発言は診断の答えなので、残っていた質問を終える。
+		// 確認前に拾っただけの値は確かめられないので消す（推薦の段に使わない）
+		switch pref.Asking {
+		case askConfirm, askConfirmJob:
+			pref.Industries, pref.Prefectures = "", ""
+		case askConfirmIndustry:
+			pref.Industries = ""
+		case askConfirmLocation:
+			pref.Prefectures = ""
+		}
+		pref.Asking = ""
 	case pref != nil && pref.Asking != "":
 		before := *pref
 		prefix = applyPreferenceAnswer(pref, req.Message, askedConfirmAgain(history))
@@ -362,7 +374,12 @@ func confirmAnswer(answer string) confirmResult {
 		return confirmUnclear
 	}
 	lower := strings.ToLower(a)
-	for _, p := range []string{"合っている", "合ってる", "あっている", "あってる", "はい", "ok", "ｏｋ", "大丈夫"} {
+	// 「合っていません」「合ってない」は前方一致しない（〜ます／〜る で区切る）
+	for _, p := range []string{
+		"合っている", "合ってる", "合っています", "合ってます", "合っております",
+		"あっている", "あってる", "あっています", "あってます", "あっております",
+		"はい", "ok", "ｏｋ", "大丈夫",
+	} {
 		if strings.HasPrefix(lower, p) {
 			return confirmYes
 		}

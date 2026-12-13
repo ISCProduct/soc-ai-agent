@@ -1,6 +1,9 @@
 package models
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // ChatSessionPreference は、チャット診断で本人が伝えた希望（分野・勤務地。SOCAIAGENT-850）。
 // 職種は ConversationContext.JobCategoryIDs を使う。
@@ -15,3 +18,6 @@ type ChatSessionPreference struct {
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
+
+// Confirming は、拾った希望の確認（asking が confirm*）の答え待ちか。確認前の希望は推薦の段に使わない。
+func (p *ChatSessionPreference) Confirming() bool { return strings.HasPrefix(p.Asking, "confirm") }
