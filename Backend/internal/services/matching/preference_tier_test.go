@@ -242,3 +242,51 @@ func TestPreferenceIsCurrent(t *testing.T) {
 		})
 	}
 }
+
+// racyJobPref は、職種を読むたびに値が変わる（計算の途中で職種が 3→5 に変わった）読み手。
+// 募集は職種ごとに返し、問い合わせに使われた職種 ID を記録する。
+type racyJobPref struct {
+	ids     []uint
+	hiring  map[uint]map[uint]bool
+	queried []uint
+}
+
+func (f *racyJobPref) SessionJobCategoryID(string) (uint, error) {
+	id := f.ids[0]
+	if len(f.ids) > 1 {
+		f.ids = f.ids[1:]
+	}
+	return id, nil
+}
+
+func (f *racyJobPref) CompanyIDsHiringCategory(_ []uint, jobCategoryID uint) (map[uint]bool, error) {
+	f.queried = append(f.queried, jobCategoryID)
+	return f.hiring[jobCategoryID], nil
+}
+
+// 募集の検索・判定・basis の保存は、同じ時点で読んだ職種 ID を使う（SOCAIAGENT-977 のレビュー指摘）。
+// 職種3で募集を引き、basis に職種5を保存すると、表示時に職種5なら PreferenceIsCurrent を通り、
+// 職種3しか募集していない企業に「職種5の募集あり」と出る。
+func TestPreferenceTier_HiringUsesSameJobAsBasis(t *testing.T) {
+	jobs := &racyJobPref{ids: []uint{3, 5}, hiring: map[uint]map[uint]bool{3: {1: true}}}
+	companyRepo := &matchingCompanyRepo{
+		companies: []models.Company{{ID: 1, Name: "A社", Industry: "IT・ソフトウェア", Location: "東京都"}},
+		profiles:  map[uint]*models.CompanyWeightProfile{1: {CompanyID: 1, TechnicalOrientation: 70, TeamworkOrientation: 50}},
+	}
+	scoreRepo := &matchingScoreRepo{scores: []models.UserWeightScore{{WeightCategory: "技術志向", Score: 80}, {WeightCategory: "チームワーク志向", Score: 50}}}
+	matchRepo := &matchingMatchRepo{}
+	svc := NewMatchingService(scoreRepo, companyRepo, matchRepo, nil)
+	svc.SetJobPreferenceReader(jobs)
+	// 希望の読み手は職種5（募集を引いたあとに職種が変わった）
+	svc.SetPreferenceReader(fakePreference{pref: jobpref.Preference{JobCategoryID: 5, Industries: []string{"IT・ソフトウェア"}}})
+	if err := svc.CalculateMatching(context.Background(), 1, "s1"); err != nil {
+		t.Fatal(err)
+	}
+	m := matchRepo.savedMatches[0]
+	if !slices.Equal(jobs.queried, []uint{5}) {
+		t.Fatalf("募集の検索に使った職種=%v、basis=%q（同じ職種で判定していない）", jobs.queried, m.PreferenceBasis)
+	}
+	if m.PreferenceBasis != "job=5,industry=IT・ソフトウェア" || m.PreferenceChecks != "job=unknown,industry=met" {
+		t.Fatalf("basis=%q checks=%q", m.PreferenceBasis, m.PreferenceChecks)
+	}
+}

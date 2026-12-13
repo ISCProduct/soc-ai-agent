@@ -136,10 +136,17 @@ func (s *MatchingService) CalculateMatching(ctx context.Context, userID uint, se
 	}
 	informative := InformativeAxes(profileList)
 
-	// 本人が選んだ職種の募集がある企業（加点のみ。取得に失敗しても推薦は続ける）
-	hiring := s.companiesHiringSelectedJob(sessionID, companyIDs)
 	// 希望（分野・勤務地）があれば段で並べる。職種の加点は段に吸収する（SOCAIAGENT-850）
 	pref, tiered := s.SessionPreference(ctx, userID, sessionID)
+	// 本人が選んだ職種の募集がある企業（取得に失敗しても推薦は続ける）。
+	// 段で並べるときは、希望と一緒に読んだ職種 ID で引く。職種を読み直すと、その間に職種が変わったとき
+	// 募集の判定と basis（保存する職種 ID）が別の職種になる（SOCAIAGENT-977）。
+	var hiring map[uint]bool
+	if tiered {
+		hiring = s.companiesHiring(companyIDs, pref.JobCategoryID)
+	} else {
+		hiring = s.companiesHiringSelectedJob(sessionID, companyIDs)
+	}
 
 	axisWeights := s.loadCalibrationAxisWeights()
 	if len(axisWeights) > 0 {
@@ -253,10 +260,16 @@ func (s *MatchingService) companiesHiringSelectedJob(sessionID string, companyID
 		return nil
 	}
 	jobCategoryID, err := s.jobPref.SessionJobCategoryID(sessionID)
-	if err != nil || jobCategoryID == 0 {
-		if err != nil {
-			log.Printf("[CalculateMatching] job preference unavailable: %v\n", err)
-		}
+	if err != nil {
+		log.Printf("[CalculateMatching] job preference unavailable: %v\n", err)
+		return nil
+	}
+	return s.companiesHiring(companyIDs, jobCategoryID)
+}
+
+// companiesHiring は、その職種の募集がある企業。職種が 0（未選択）・読み手が未注入・取得失敗のときは空。
+func (s *MatchingService) companiesHiring(companyIDs []uint, jobCategoryID uint) map[uint]bool {
+	if s.jobPref == nil || jobCategoryID == 0 {
 		return nil
 	}
 	hiring, err := s.jobPref.CompanyIDsHiringCategory(companyIDs, jobCategoryID)
