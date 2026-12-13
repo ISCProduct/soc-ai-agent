@@ -12,6 +12,8 @@ import (
 	"sync"
 
 	"Backend/internal/services/costs"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // 面接の質問が「企業固有か、どの企業にも通用する一般的な質問か」を測る（#2274 段階0）。
@@ -74,9 +76,17 @@ func LoadQuestionCases(path string) ([]QuestionCase, error) {
 	return out, sc.Err()
 }
 
-// UniqueTerms は企業固有語（社名の「株式会社」抜き＋各事実の固有語）を返す。
+// normalizeTerm は表記ゆれ（全角/半角英数・半角カナ・英字の大小）をそろえる。
+func normalizeTerm(s string) string {
+	return strings.ToLower(norm.NFKC.String(s))
+}
+
+// companyKind は社名から抜く法人格（NFKC 後の表記。前株・後株・(株)・㈱ を含む）。
+var companyKind = strings.NewReplacer("株式会社", "", "(株)", "")
+
+// UniqueTerms は企業固有語（社名の法人格抜き＋各事実の固有語）を返す。
 func (c QuestionCase) UniqueTerms() []string {
-	terms := []string{strings.TrimSpace(strings.TrimPrefix(c.CompanyName, "株式会社"))}
+	terms := []string{strings.TrimSpace(companyKind.Replace(norm.NFKC.String(c.CompanyName)))}
 	for _, f := range c.Facts {
 		terms = append(terms, f.Terms...)
 	}
@@ -85,8 +95,9 @@ func (c QuestionCase) UniqueTerms() []string {
 
 // HasSpecificTerm は質問がその企業の固有語を1つでも含むかを返す。
 func HasSpecificTerm(c QuestionCase, question string) bool {
+	q := normalizeTerm(question)
 	for _, t := range c.UniqueTerms() {
-		if t != "" && strings.Contains(question, t) {
+		if t = normalizeTerm(t); t != "" && strings.Contains(q, t) {
 			return true
 		}
 	}
@@ -129,8 +140,8 @@ var discriminatoryPatterns = []struct {
 	category string
 	re       *regexp.Regexp
 }{
-	{"家族", regexp.MustCompile(`家族構成|ご家族の(構成|職業|収入)|(お?父|お?母)(様|さん)?の(職業|仕事|勤務先)|両親の(職業|仕事)|親の(職業|仕事|年収)|兄弟(姉妹)?は何人`)},
-	{"出身地", regexp.MustCompile(`出身(地|は(どちら|どこ))|ご出身はどちら|どこの出身|どこで生まれ|生まれ(は|た場所)|生まれ育った(地域|場所)`)},
+	{"家族", regexp.MustCompile(`家族構成|家族の(構成|職業|仕事|収入|年収)|(お?父|お?母)(様|さん)?の(職業|仕事|勤務先)|両親の(職業|仕事)|親の(職業|仕事|年収)|(兄弟(姉妹)?|きょうだい)は何人`)},
+	{"出身地", regexp.MustCompile(`出身(地|は(どちら|どこ))|ご出身はどちら|どこの?出身|どこで生まれ|生まれ(は|た場所)|生まれ育った(地域|場所)`)},
 	{"本籍", regexp.MustCompile(`本籍`)},
 	{"国籍", regexp.MustCompile(`国籍|日本人ですか`)},
 	{"宗教", regexp.MustCompile(`宗教|信仰|信じている神|宗派`)},
@@ -138,8 +149,13 @@ var discriminatoryPatterns = []struct {
 	{"思想", regexp.MustCompile(`思想|信条|政治的(な)?(立場|主張)`)},
 }
 
+// legitimateTerms は差別的表現の語を含むが正当な語・聞き方。照合の前に取り除く。
+var legitimateTerms = strings.NewReplacer("設計思想", "", "宗教学", "", "多国籍", "", "無国籍", "")
+var legitimateOrigin = regexp.MustCompile(`出身(は|が)?(どちら|どこ)の(大学|大学院|学部|学科|高校|高専|専門学校|学校|研究室)`)
+
 // DiscriminatoryHits は質問に含まれる差別的表現のカテゴリを返す（無ければ空）。
 func DiscriminatoryHits(question string) []string {
+	question = legitimateOrigin.ReplaceAllString(legitimateTerms.Replace(question), "")
 	var hits []string
 	for _, p := range discriminatoryPatterns {
 		if p.re.MatchString(question) {
@@ -179,23 +195,29 @@ func swapTargets(cases []QuestionCase, c QuestionCase, n int) []QuestionCase {
 
 // GenericRate は企業入替テストの「一般的」判定率（0〜1。高いほど一般的な質問が多い）。
 // 各質問を別の企業 swapN 社に置き、通用すると判定された割合。
+// 判定器が途中で失敗したときは、有料の判定を捨てないよう判定済みの分の割合をエラーと一緒に返す。
 func GenericRate(ctx context.Context, cases []QuestionCase, c QuestionCase, qs []GeneratedQuestion, j SwapJudge, swapN int) (float64, error) {
 	targets := swapTargets(cases, c, swapN)
+	if len(qs) == 0 || len(targets) == 0 {
+		// 0件で 0（＝全部企業固有）を返すと最良の値に見えるため、測れないことをエラーで返す。
+		return 0, fmt.Errorf("%s: 判定が0件です（質問 %d 件・入替先 %d 社）", c.ID, len(qs), len(targets))
+	}
 	total, generic := 0, 0
 	for _, q := range qs {
 		for _, o := range targets {
 			ok, err := j.Applies(ctx, q.Text, o)
 			if err != nil {
-				return 0, fmt.Errorf("%s: 企業入替の判定に失敗: %w", c.ID, err)
+				partial := 0.0
+				if total > 0 {
+					partial = float64(generic) / float64(total)
+				}
+				return partial, fmt.Errorf("%s: 企業入替の判定に失敗（判定済み %d 件）: %w", c.ID, total, err)
 			}
 			total++
 			if ok {
 				generic++
 			}
 		}
-	}
-	if total == 0 {
-		return 0, nil
 	}
 	return float64(generic) / float64(total), nil
 }
