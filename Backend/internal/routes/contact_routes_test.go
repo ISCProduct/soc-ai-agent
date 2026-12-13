@@ -18,6 +18,12 @@ import (
 	"github.com/labstack/echo/v4"
 )
 
+type contactNopNotifier struct{}
+
+func (contactNopNotifier) SendSystemAlertEmail(context.Context, []string, string, string) error {
+	return nil
+}
+
 type contactMemStore struct{ saved []*models.ContactInquiry }
 
 func (m *contactMemStore) Create(_ context.Context, q *models.ContactInquiry) error {
@@ -36,7 +42,7 @@ func contactEcho(t *testing.T, perIP int) (*echo.Echo, *contactMemStore) {
 	store := &contactMemStore{}
 	e := echo.New()
 	e.HTTPErrorHandler = middleware.CustomHTTPErrorHandler
-	controller := contactcontrollers.NewController(contactsvc.NewService(store, nil, nil, nil, nil))
+	controller := contactcontrollers.NewController(contactsvc.NewService(store, contactNopNotifier{}, []string{"ops@example.com"}, nil))
 	// 組織解決は渡さない（所属なしでも user_id を紐づける。SOCAIAGENT-895）
 	routes.SetupContactRoutes(e.Group("/api"), controller, testUserSecret, stubAccessGuard{})
 	return e, store
@@ -124,5 +130,23 @@ func TestContactRoutes_IPRateLimit(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// IP を変えながら送られても、全体の上限を超えたら 429 にして保存しない（DB と通知を溢れさせない）。
+func TestContactRoutes_GlobalRateLimit(t *testing.T) {
+	e, store := contactEcho(t, 100)
+	orig := middleware.ContactGlobalRateLimiter
+	middleware.ContactGlobalRateLimiter = middleware.NewRateLimiter(time.Hour, 2)
+	t.Cleanup(func() { middleware.ContactGlobalRateLimiter = orig })
+
+	want := []int{http.StatusCreated, http.StatusCreated, http.StatusTooManyRequests}
+	for i, addr := range []string{"198.51.100.1:1", "198.51.100.2:1", "198.51.100.3:1"} {
+		if rec := postContact(e, addr, ""); rec.Code != want[i] {
+			t.Fatalf("%d件目: status = %d, want %d", i+1, rec.Code, want[i])
+		}
+	}
+	if len(store.saved) != 2 {
+		t.Errorf("保存 %d 件、want 2", len(store.saved))
 	}
 }

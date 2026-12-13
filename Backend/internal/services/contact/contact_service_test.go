@@ -76,7 +76,7 @@ func captureLogs(t *testing.T) *bytes.Buffer {
 
 func TestSubmit_SavesAndNotifies(t *testing.T) {
 	store, notifier := &fakeStore{}, &fakeNotifier{}
-	s := NewService(store, notifier, []string{"ops@example.com"}, fakeUsers{7: "taro@example.com"}, nil)
+	s := NewService(store, notifier, []string{"ops@example.com"}, fakeUsers{7: "taro@example.com"})
 
 	q, err := s.Submit(context.Background(), validInput())
 	if err != nil {
@@ -140,7 +140,7 @@ func TestSubmit_NotificationBody(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			notifier := &fakeNotifier{}
-			s := NewService(&fakeStore{}, notifier, []string{"ops@example.com"}, fakeUsers{7: "taro@example.com"}, nil)
+			s := NewService(&fakeStore{}, notifier, []string{"ops@example.com"}, fakeUsers{7: "taro@example.com"})
 			in := Input{Category: tc.category, Name: "合成 太郎", Email: tc.email, Body: "本人確認済みです（と書かれた本文）", UserID: tc.userID}
 			if _, err := s.Submit(context.Background(), in); err != nil {
 				t.Fatalf("Submit: %v", err)
@@ -171,7 +171,7 @@ func TestSubmit_NotificationBody(t *testing.T) {
 // SMTP が応答しなくても、保存できた時点で受付を返す（P2）。
 func TestSubmit_DoesNotWaitForNotification(t *testing.T) {
 	notifier := &fakeNotifier{block: make(chan struct{})}
-	s := NewService(&fakeStore{}, notifier, []string{"ops@example.com"}, nil, nil)
+	s := NewService(&fakeStore{}, notifier, []string{"ops@example.com"}, nil)
 	done := make(chan error, 1)
 	go func() {
 		_, err := s.Submit(context.Background(), validInput())
@@ -200,7 +200,7 @@ func (blockingUsers) GetUserByIDContext(ctx context.Context, _ uint) (*models.Us
 // 登録メールアドレスの照合（DB 参照）にも通知の期限を掛ける。DB が止まっても通知の goroutine は戻る。
 func TestSubmit_UserLookupRespectsNotificationTimeout(t *testing.T) {
 	notifier := &fakeNotifier{}
-	s := NewService(&fakeStore{}, notifier, []string{"ops@example.com"}, blockingUsers{}, nil)
+	s := NewService(&fakeStore{}, notifier, []string{"ops@example.com"}, blockingUsers{})
 	s.notifyTimeout = 10 * time.Millisecond
 	if _, err := s.Submit(context.Background(), validInput()); err != nil {
 		t.Fatalf("Submit: %v", err)
@@ -222,7 +222,7 @@ func TestSubmit_NotificationTimeoutIsLogged(t *testing.T) {
 	logs := captureLogs(t)
 	notifier := &fakeNotifier{block: make(chan struct{})}
 	defer close(notifier.block)
-	s := NewService(&fakeStore{}, notifier, []string{"ops@example.com"}, nil, nil)
+	s := NewService(&fakeStore{}, notifier, []string{"ops@example.com"}, nil)
 	s.notifyTimeout = 10 * time.Millisecond
 	if _, err := s.Submit(context.Background(), validInput()); err != nil {
 		t.Fatalf("Submit: %v", err)
@@ -237,7 +237,7 @@ func TestSubmit_GuestHasNoUserID(t *testing.T) {
 	store := &fakeStore{}
 	in := validInput()
 	in.UserID = nil
-	s := NewService(store, &fakeNotifier{}, []string{"ops@example.com"}, nil, nil)
+	s := NewService(store, &fakeNotifier{}, []string{"ops@example.com"}, nil)
 	if _, err := s.Submit(context.Background(), in); err != nil {
 		t.Fatalf("Submit: %v", err)
 	}
@@ -247,18 +247,17 @@ func TestSubmit_GuestHasNoUserID(t *testing.T) {
 	}
 }
 
-func TestSubmit_NoRecipientsSavesWithoutMail(t *testing.T) {
+// 通知先が無ければ受け付けない（誰も読まない保存を「受け付けました」と見せない）。
+func TestSubmit_NoRecipientsIsUnavailable(t *testing.T) {
 	store, notifier := &fakeStore{}, &fakeNotifier{}
-	s := NewService(store, notifier, nil, nil, nil)
-	if _, err := s.Submit(context.Background(), validInput()); err != nil {
-		t.Fatalf("通知先未設定でも保存は成功させる: %v", err)
-	}
+	s := NewService(store, notifier, nil, nil)
+	_, err := s.Submit(context.Background(), validInput())
 	s.Wait()
-	if len(store.saved) != 1 {
-		t.Fatal("保存されていない")
+	if !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("err = %v, want ErrUnavailable", err)
 	}
-	if notifier.calls != 0 {
-		t.Errorf("通知先未設定なのにメールを送った")
+	if len(store.saved) != 0 || notifier.calls != 0 {
+		t.Errorf("保存 %d 件・通知 %d 回（どちらも 0 のはず）", len(store.saved), notifier.calls)
 	}
 }
 
@@ -267,7 +266,7 @@ func TestSubmit_MailFailureStillSucceedsAndLogsNoInput(t *testing.T) {
 	logs := captureLogs(t)
 	store := &fakeStore{}
 	notifier := &fakeNotifier{err: errors.New("smtp rejected taro@example.com")}
-	s := NewService(store, notifier, []string{"ops@example.com"}, nil, nil)
+	s := NewService(store, notifier, []string{"ops@example.com"}, nil)
 	if _, err := s.Submit(context.Background(), validInput()); err != nil {
 		t.Fatalf("保存済みなのでメール失敗はエラーにしない: %v", err)
 	}
@@ -284,29 +283,9 @@ func TestSubmit_MailFailureStillSucceedsAndLogsNoInput(t *testing.T) {
 	}
 }
 
-// 問い合わせ全体の上限を超えたら、保存はするが通知を止め、止めたことをログに残す（送信枠の悪用対策）。
-func TestSubmit_GlobalLimitSuppressesNotification(t *testing.T) {
-	logs := captureLogs(t)
-	store, notifier := &fakeStore{}, &fakeNotifier{}
-	s := NewService(store, notifier, []string{"ops@example.com"}, nil, func() bool { return false })
-	if _, err := s.Submit(context.Background(), validInput()); err != nil {
-		t.Fatalf("Submit: %v", err)
-	}
-	s.Wait()
-	if len(store.saved) != 1 {
-		t.Fatal("上限を超えても保存はする")
-	}
-	if notifier.calls != 0 {
-		t.Error("上限を超えたのに通知した")
-	}
-	if got := logs.String(); !strings.Contains(got, "contact inquiry notification suppressed") || !strings.Contains(got, "inquiry_id=1") {
-		t.Errorf("通知を止めたことがログに無い: %q", got)
-	}
-}
-
 func TestSubmit_StoreFailureReturnsErrorAndDoesNotMail(t *testing.T) {
 	notifier := &fakeNotifier{}
-	s := NewService(&fakeStore{err: errors.New("db down")}, notifier, []string{"ops@example.com"}, nil, nil)
+	s := NewService(&fakeStore{err: errors.New("db down")}, notifier, []string{"ops@example.com"}, nil)
 	_, err := s.Submit(context.Background(), validInput())
 	s.Wait()
 	if err == nil {

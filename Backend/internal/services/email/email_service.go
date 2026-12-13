@@ -93,6 +93,15 @@ func firstNonEmptyEnv(values ...string) string {
 }
 
 // Provider は現在の送信バックエンド名を返す（テスト・診断用）。
+// CanDeliver は実際にメールを送れる送信手段か。log（開発用。送ったふりをするだけ）なら false（SOCAIAGENT-895）。
+func (s *EmailService) CanDeliver() bool {
+	if s == nil || s.transport == nil {
+		return false
+	}
+	_, isLog := s.transport.(*logMailTransport)
+	return !isLog
+}
+
 func (s *EmailService) Provider() string {
 	if s == nil || s.provider == "" {
 		return "log"

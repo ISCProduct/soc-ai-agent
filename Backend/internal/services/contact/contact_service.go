@@ -63,31 +63,36 @@ const notifyTimeout = 30 * time.Second
 // identityNote は本人確認が要る種別の通知に必ず入れる固定文。
 const identityNote = "本人確認未済。登録アカウントのメールアドレスと照合のうえ対応してください。"
 
+// ErrUnavailable は通知先が無く、受け付けても誰にも届かないこと。ハンドラは 503 にする。
+var ErrUnavailable = errors.New("contact inquiry notification is not configured")
+
 type Service struct {
-	store       Store
-	notifier    Notifier
-	recipients  []string
-	users       UserLookup
-	allowNotify func() bool
+	store      Store
+	notifier   Notifier
+	recipients []string
+	users      UserLookup
 
 	notifyTimeout time.Duration
 	wg            sync.WaitGroup
 }
 
-// NewService の recipients は運営の通知先。空なら通知せず保存だけする。
+// NewService の recipients は運営の通知先。空（または notifier が nil）なら受け付けない（ErrUnavailable）。
 // users は返信先と登録メールアドレスの照合に使う（nil なら照合しない）。
-// allowNotify は問い合わせ全体の送信枠。false を返したら通知を止める（nil なら常に通知）。
-func NewService(store Store, notifier Notifier, recipients []string, users UserLookup, allowNotify func() bool) *Service {
-	return &Service{store: store, notifier: notifier, recipients: recipients, users: users, allowNotify: allowNotify, notifyTimeout: notifyTimeout}
+func NewService(store Store, notifier Notifier, recipients []string, users UserLookup) *Service {
+	return &Service{store: store, notifier: notifier, recipients: recipients, users: users, notifyTimeout: notifyTimeout}
 }
 
 // Wait は送信中の通知が終わるまで待つ（テスト・停止処理用）。
 func (s *Service) Wait() { s.wg.Wait() }
 
 // Submit は問い合わせを保存し、運営へのメール通知をリクエストから切り離して始める。
-// 保存できれば成功とする。通知の失敗・未設定・打ち切りはログに残すだけ（受付そのものは DB に残っている）。
+// 通知先が無ければ保存せず ErrUnavailable を返す（誰も読まない受付を成功に見せない）。
+// 保存できれば成功とする。通知の失敗・打ち切りはログに残すだけ（受付そのものは DB に残っている）。
 // ログには受付番号と種別だけを出し、名前・メールアドレス・本文は出さない。
 func (s *Service) Submit(ctx context.Context, in Input) (*models.ContactInquiry, error) {
+	if len(s.recipients) == 0 || s.notifier == nil {
+		return nil, ErrUnavailable
+	}
 	q := &models.ContactInquiry{
 		UserID:   in.UserID,
 		Category: in.Category,
@@ -99,10 +104,6 @@ func (s *Service) Submit(ctx context.Context, in Input) (*models.ContactInquiry,
 		return nil, fmt.Errorf("save contact inquiry: %w", err)
 	}
 
-	if len(s.recipients) == 0 || s.notifier == nil {
-		slog.Warn("contact inquiry saved without notification: CONTACT_NOTIFY_EMAILS is not set", "inquiry_id", q.ID, "category", q.Category)
-		return q, nil
-	}
 	s.wg.Add(1)
 	safego.Go(func() {
 		defer s.wg.Done()
@@ -112,10 +113,6 @@ func (s *Service) Submit(ctx context.Context, in Input) (*models.ContactInquiry,
 }
 
 func (s *Service) notify(q *models.ContactInquiry) {
-	if s.allowNotify != nil && !s.allowNotify() {
-		slog.Warn("contact inquiry notification suppressed: global limit reached", "inquiry_id", q.ID, "category", q.Category)
-		return
-	}
 	label := models.ContactCategoryLabels[q.Category]
 	// 件名には利用者の入力を入れない（ヘッダーインジェクションを避ける）
 	subject := fmt.Sprintf("【AI就活エージェント】お問い合わせ（%s） #%d", label, q.ID)

@@ -785,12 +785,14 @@ func main() {
 	// お問い合わせフォーム（SOCAIAGENT-895）。未ログインでも送れ、ログイン中ならユーザー ID を紐づける。
 	contactInquiryRepo := repositories.NewContactInquiryRepository(db)
 	contactNotifyEmails := config.ContactNotifyEmails()
-	if config.IsProduction() && len(contactNotifyEmails) == 0 {
-		slog.Error("CONTACT_NOTIFY_EMAILS is not set: contact inquiries will be saved without notifying the operators")
+	// 通知先が無い・送信手段が log なら、受け付けても誰にも届かないので 503 で断る（送ったふりをしない）
+	if !emailService.CanDeliver() {
+		contactNotifyEmails = nil
 	}
-	// 問い合わせ全体の通知の上限。Redis への差し替え（UseRedisRateLimiters）後の値を毎回読む。
-	allowContactNotify := func() bool { return middleware.ContactGlobalRateLimiter.Allow("global") }
-	contactController := contactcontrollers.NewController(contactsvc.NewService(contactInquiryRepo, contactsvc.AlertMailer{Email: emailService}, contactNotifyEmails, userRepo, allowContactNotify))
+	if len(contactNotifyEmails) == 0 {
+		slog.Error("contact form disabled: CONTACT_NOTIFY_EMAILS is not set or mail transport is log")
+	}
+	contactController := contactcontrollers.NewController(contactsvc.NewService(contactInquiryRepo, contactsvc.AlertMailer{Email: emailService}, contactNotifyEmails, userRepo))
 	routes.SetupContactRoutes(api, contactController, cfg.UserSecret, userDeletionService)
 	api.GET("/whats-new", releaseNoteController.List, routes.EchoUserAuth(cfg.UserSecret, userDeletionService))
 	// 企業応募メールの再送は従来の管理者権限を維持する。

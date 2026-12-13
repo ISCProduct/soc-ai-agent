@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { buildProxyJsonResponse, buildProxyNetworkErrorResponse, extractUserAuthHeaders } from '@/lib/api-proxy'
+import { rejectCrossSiteSessionPost } from '@/lib/auth/session-request'
 
 const BACKEND_URL = process.env.BACKEND_URL || 'http://app:8080'
 
@@ -55,6 +56,9 @@ async function readBodyWithinLimit(request: NextRequest): Promise<string | null>
 // ログイン中なら認証ヘッダーを転送し、Backend が user_id を紐づける。
 // IP単位の制限を利用者ごとに効かせるため、実クライアントIPも引き継ぐ（extractUserAuthHeaders が付ける）。
 export async function POST(request: NextRequest) {
+  // 別サイトのページから（text/plain のフォーム等で）ログイン中の Cookie ごと送らせる経路を塞ぐ
+  const rejected = rejectCrossSiteSessionPost(request, 'contact')
+  if (rejected) return rejected
   if (Number(request.headers.get('content-length') ?? 0) > MAX_BODY_BYTES) return tooLarge()
   try {
     const body = await readBodyWithinLimit(request)

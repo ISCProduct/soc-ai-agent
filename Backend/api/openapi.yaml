@@ -5302,8 +5302,9 @@ paths:
       description: |
         プライバシーポリシー第7項が案内する窓口（SOCAIAGENT-895）。未ログインでも送れる。
         `X-User-Token` があればユーザー ID を紐づける（無効なトークンは未ログイン扱い）。
-        DB に保存し、`CONTACT_NOTIFY_EMAILS` が設定されていれば運営へメールで知らせる。
-        IP単位のレート制限が掛かる。
+        DB に保存し、`CONTACT_NOTIFY_EMAILS` の運営へメールで知らせる。
+        通知先が未設定・送信手段が log のときは受け付けず 503 を返す。
+        IP単位と全体のレート制限が掛かる。
       security: []
       requestBody:
         required: true
@@ -5332,6 +5333,8 @@ paths:
         "400":
           description: 入力が不正
         "429": { $ref: "#/components/responses/TooManyRequests" }
+        "503":
+          description: 通知先・メール送信手段が未設定のため受け付けられない
 
   /api/whats-new:
     get:

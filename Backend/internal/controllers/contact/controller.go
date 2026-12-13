@@ -62,6 +62,11 @@ func (c *Controller) Submit(ctx echo.Context) error {
 	}
 
 	q, err := c.service.Submit(ctx.Request().Context(), in)
+	if errors.Is(err, contactsvc.ErrUnavailable) {
+		// 通知先・送信手段が無い。受け付けたふりをしない
+		slog.Error("contact inquiry rejected: CONTACT_NOTIFY_EMAILS or mail transport is not configured")
+		return echo.NewHTTPError(http.StatusServiceUnavailable, "現在お問い合わせを受け付けられません。時間をおいて再度お試しください。")
+	}
 	if err != nil {
 		// DB のエラー文には入力値が混ざりうるので、原因の型とエラー番号だけ残す
 		slog.Error("contact inquiry save failed", errorKind(err)...)
@@ -79,7 +84,7 @@ func validate(in contactsvc.Input) string {
 		return "お名前を入力してください"
 	}
 	// 名前は通知の本文に1行で載るので、改行などで運営の文に見せかけさせない
-	if strings.ContainsFunc(in.Name, unicode.IsControl) {
+	if strings.ContainsFunc(in.Name, isLineBreakOrControl) {
 		return "お名前に改行や制御文字は使えません"
 	}
 	if utf8.RuneCountInString(in.Name) > maxNameRunes {
@@ -88,7 +93,7 @@ func validate(in contactsvc.Input) string {
 	if in.Email == "" {
 		return "返信先のメールアドレスを入力してください"
 	}
-	if len(in.Email) > maxEmailBytes || !isPlainEmail(in.Email) {
+	if len(in.Email) > maxEmailBytes || strings.ContainsFunc(in.Email, isLineBreakOrControl) || !isPlainEmail(in.Email) {
 		return "メールアドレスの形式が正しくありません"
 	}
 	if in.Body == "" {
@@ -98,6 +103,11 @@ func validate(in contactsvc.Input) string {
 		return "お問い合わせ内容は5000文字以内で入力してください"
 	}
 	return ""
+}
+
+// isLineBreakOrControl は制御文字（改行を含む）と、Unicode の行区切り・段落区切り（U+2028/U+2029。メーラーによっては改行として表示する）。
+func isLineBreakOrControl(r rune) bool {
+	return unicode.IsControl(r) || r == '\u2028' || r == '\u2029'
 }
 
 // isPlainEmail は表示名や改行を含まない、アドレスだけの形式か。

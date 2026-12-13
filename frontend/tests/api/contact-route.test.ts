@@ -4,6 +4,9 @@ import { CONTACT_BACKEND_400_BODY, CONTACT_BFF_400_BODY } from '@/tests/fixtures
 
 // お問い合わせの BFF（SOCAIAGENT-895）。本文をそのまま Backend へ渡し、
 // ログイン中なら認証ヘッダーも転送する（Backend が user_id を紐づける）。
+// 自サイトの fetch と同じヘッダー（Origin 一致・JSON）。別サイトからの送信は BFF で止める。
+const SAME_SITE = { Origin: 'http://localhost:3000', 'Content-Type': 'application/json' }
+
 describe('POST /api/contact', () => {
   afterEach(() => {
     jest.restoreAllMocks()
@@ -18,7 +21,7 @@ describe('POST /api/contact', () => {
     const res = await POST(
       new NextRequest('http://localhost:3000/api/contact', {
         method: 'POST',
-        headers: { 'X-User-ID': 'u1', 'X-User-Token': 'tok' },
+        headers: { ...SAME_SITE, 'X-User-ID': 'u1', 'X-User-Token': 'tok' },
         body,
       }),
     )
@@ -41,7 +44,7 @@ describe('POST /api/contact', () => {
       .mockResolvedValue(new Response(JSON.stringify(CONTACT_BACKEND_400_BODY), { status: 400 }))
 
     const res = await POST(
-      new NextRequest('http://localhost:3000/api/contact', { method: 'POST', body: '{}' }),
+      new NextRequest('http://localhost:3000/api/contact', { method: 'POST', headers: SAME_SITE, body: '{}' }),
     )
 
     expect(res.status).toBe(400)
@@ -54,7 +57,7 @@ describe('POST /api/contact', () => {
     const res = await POST(
       new NextRequest('http://localhost:3000/api/contact', {
         method: 'POST',
-        headers: { 'Content-Length': String(64 * 1024 + 1) },
+        headers: { ...SAME_SITE, 'Content-Length': String(64 * 1024 + 1) },
         body: '{}',
       }),
     )
@@ -65,7 +68,7 @@ describe('POST /api/contact', () => {
   it('Content-Length が無くても、読んだ本文が 64KB を超えたら 413 を返す（マルチバイトはバイト数で数える）', async () => {
     const fetchMock = jest.spyOn(global, 'fetch')
     // 1文字3バイト × 22,000 = 66,000 バイト（文字数では 64K 未満）
-    const req = new NextRequest('http://localhost:3000/api/contact', { method: 'POST', body: 'あ'.repeat(22000) })
+    const req = new NextRequest('http://localhost:3000/api/contact', { method: 'POST', headers: SAME_SITE, body: 'あ'.repeat(22000) })
     expect(req.headers.get('content-length')).toBeNull()
 
     const res = await POST(req)
@@ -78,7 +81,7 @@ describe('POST /api/contact', () => {
       .spyOn(global, 'fetch')
       .mockResolvedValue(new Response(JSON.stringify({ id: 1 }), { status: 201 }))
     const res = await POST(
-      new NextRequest('http://localhost:3000/api/contact', { method: 'POST', body: 'a'.repeat(64 * 1024) }),
+      new NextRequest('http://localhost:3000/api/contact', { method: 'POST', headers: SAME_SITE, body: 'a'.repeat(64 * 1024) }),
     )
     expect(res.status).toBe(201)
     expect(fetchMock).toHaveBeenCalledTimes(1)
@@ -98,6 +101,7 @@ describe('POST /api/contact', () => {
     })
     const req = new NextRequest('http://localhost:3000/api/contact', {
       method: 'POST',
+      headers: SAME_SITE,
       body: stream,
       duplex: 'half',
     })
@@ -118,7 +122,21 @@ describe('POST /api/contact', () => {
     jest.spyOn(global, 'fetch').mockResolvedValue(new Response(broken, { status: 201 }))
     jest.spyOn(console, 'error').mockImplementation(() => {})
 
-    const res = await POST(new NextRequest('http://localhost:3000/api/contact', { method: 'POST', body: '{}' }))
+    const res = await POST(new NextRequest('http://localhost:3000/api/contact', { method: 'POST', headers: SAME_SITE, body: '{}' }))
     expect(res.status).toBe(500)
+  })
+
+  it.each([
+    ['別サイトの Origin', { Origin: 'https://evil.example', 'Content-Type': 'application/json' }, 403],
+    ['Origin なし', { 'Content-Type': 'application/json' }, 403],
+    ['text/plain のフォーム送信', { Origin: 'http://localhost:3000', 'Content-Type': 'text/plain' }, 415],
+  ])('%s は Backend へ届けない（ログイン中の Cookie で送らせない）', async (_name, headers, status) => {
+    const fetchMock = jest.spyOn(global, 'fetch')
+    jest.spyOn(console, 'warn').mockImplementation(() => {})
+    const res = await POST(
+      new NextRequest('http://localhost:3000/api/contact', { method: 'POST', headers, body: '{}' }),
+    )
+    expect(res.status).toBe(status)
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 })

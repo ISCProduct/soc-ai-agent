@@ -38,7 +38,7 @@ type nopNotifier struct{}
 func (nopNotifier) SendSystemAlertEmail(context.Context, []string, string, string) error { return nil }
 
 func newTestController(store *memStore) *Controller {
-	return NewController(contactsvc.NewService(store, nopNotifier{}, nil, nil, nil))
+	return NewController(contactsvc.NewService(store, nopNotifier{}, []string{"ops@example.com"}, nil))
 }
 
 // submit はハンドラへ JSON を送り、レスポンスを返す。echo の HTTPError はステータスへ変換する。
@@ -93,6 +93,10 @@ func TestSubmit_Validation(t *testing.T) {
 		{"名前にNUL", payload("general", "合成\x00太郎", "taro@example.com", "本文"), http.StatusBadRequest},
 		{"名前にDEL", payload("general", "合成\x7f太郎", "taro@example.com", "本文"), http.StatusBadRequest},
 		{"名前にC1制御文字", payload("general", "合成\u0085太郎", "taro@example.com", "本文"), http.StatusBadRequest},
+		{"名前に行区切り(U+2028)", payload("general", "合成\u2028返信先: x@example.net", "taro@example.com", "本文"), http.StatusBadRequest},
+		{"名前に段落区切り(U+2029)", payload("general", "合成\u2029太郎", "taro@example.com", "本文"), http.StatusBadRequest},
+		{"メールに行区切り(U+2028)", payload("general", "合成 太郎", "taro\u2028@example.com", "本文"), http.StatusBadRequest},
+		{"メールに段落区切り(U+2029)", payload("general", "合成 太郎", "taro\u2029@example.com", "本文"), http.StatusBadRequest},
 		{"メールなし", payload("general", "合成 太郎", "", "本文"), http.StatusBadRequest},
 		{"メール形式が不正", payload("general", "合成 太郎", "not-an-email", "本文"), http.StatusBadRequest},
 		{"表示名つきメールは不可", payload("general", "合成 太郎", "Taro <taro@example.com>", "本文"), http.StatusBadRequest},
@@ -188,7 +192,7 @@ func (b blockingNotifier) SendSystemAlertEmail(ctx context.Context, _ []string, 
 // 通知が応答しなくても、保存できたら即 201 を返す（P2）。
 func TestSubmit_Returns201WithoutWaitingForNotification(t *testing.T) {
 	notifier := blockingNotifier{release: make(chan struct{})}
-	svc := contactsvc.NewService(&memStore{}, notifier, []string{"ops@example.com"}, nil, nil)
+	svc := contactsvc.NewService(&memStore{}, notifier, []string{"ops@example.com"}, nil)
 	c := NewController(svc)
 	done := make(chan int, 1)
 	go func() {
@@ -205,4 +209,17 @@ func TestSubmit_Returns201WithoutWaitingForNotification(t *testing.T) {
 	}
 	close(notifier.release)
 	svc.Wait()
+}
+
+// 通知先が無い（未設定・送信手段が log）なら、受け付けたふりをせず 503 で断り、保存もしない。
+func TestSubmit_NotifyUnavailableIs503(t *testing.T) {
+	store := &memStore{}
+	c := NewController(contactsvc.NewService(store, nopNotifier{}, nil, nil))
+	code, _ := submit(t, c, payload("general", "合成 太郎", "taro@example.com", "質問です"), 0)
+	if code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503", code)
+	}
+	if len(store.saved) != 0 {
+		t.Errorf("受け付けられないのに保存した: %d 件", len(store.saved))
+	}
 }
