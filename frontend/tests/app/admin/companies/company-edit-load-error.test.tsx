@@ -181,6 +181,7 @@ describe('企業の技術情報の編集画面（読み込み失敗）', () => {
     [500, { error: 'internal server error' }, '企業情報の取得に失敗しました。時間をおいて再度お試しください。'],
     [502, {}, '企業情報の取得に失敗しました。時間をおいて再度お試しください。'],
     [500, { error: 'データベースに接続できませんでした' }, 'データベースに接続できませんでした'],
+    [404, { error: 'company not found' }, 'この企業は見つかりませんでした。企業一覧から選び直してください。'],
   ])('初回の読み込みが %d（%j）なら英語を出さず、日本語の理由を出す', async (status, body, message) => {
     mockGets(() => reply(status, body))
     render(<PageContent />)
@@ -188,19 +189,22 @@ describe('企業の技術情報の編集画面（読み込み失敗）', () => {
     expect(screen.queryByText(/internal server error/)).not.toBeInTheDocument()
   })
 
-  it('保存が英語の 500 なら保存の失敗を日本語で出す', async () => {
+  it.each([
+    [500, { error: 'internal server error' }, '企業情報の保存に失敗しました。時間をおいて再度お試しください。'],
+    [403, { error: 'platform admin only' }, 'この企業情報を保存する権限がありません。'],
+  ])('保存が英語の %d なら保存の失敗を日本語で出す', async (status, body, message) => {
     const fetchMock = jest.fn().mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url === '/api/admin/companies/7' && !init?.method) return reply(200, COMPANY)
-      if (url === '/api/admin/companies/7' && init?.method === 'PUT') return reply(500, { error: 'internal server error' })
+      if (url === '/api/admin/companies/7' && init?.method === 'PUT') return reply(status, body)
       throw new Error(`想定外の呼び出し: ${init?.method || 'GET'} ${url}`)
     })
     global.fetch = fetchMock as unknown as typeof fetch
     render(<PageContent />)
     expect(await screen.findByText('Go')).toBeInTheDocument()
     fireEvent.click(screen.getAllByRole('button', { name: '保存' })[0])
-    expect(await screen.findByText('企業情報の保存に失敗しました。時間をおいて再度お試しください。')).toBeInTheDocument()
-    expect(screen.queryByText('internal server error')).not.toBeInTheDocument()
+    expect(await screen.findByText(message)).toBeInTheDocument()
+    expect(screen.queryByText(body.error)).not.toBeInTheDocument()
   })
 
   // T1-3: 読めていない業種から作った見出し・案内（「この業界ではこの画面の登録は不要です。」）を出さない
