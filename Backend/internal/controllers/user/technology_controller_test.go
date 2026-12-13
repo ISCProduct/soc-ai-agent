@@ -5,8 +5,10 @@ package user_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"regexp"
 	"strings"
 	"testing"
@@ -72,6 +74,8 @@ func TestTechnologyList(t *testing.T) {
 		{"limit は上限に丸める", "?limit=1000", func(r *http.Request) *http.Request { return testsupport.WithUserID(r, 1) }, technology.MaxSearchLimit, http.StatusOK},
 		{"limit が数でなければ400", "?limit=abc", func(r *http.Request) *http.Request { return testsupport.WithUserID(r, 1) }, 0, http.StatusBadRequest},
 		{"検索語が長すぎれば400", "?q=" + strings.Repeat("a", 51), func(r *http.Request) *http.Request { return testsupport.WithUserID(r, 1) }, 0, http.StatusBadRequest},
+		{"全角50文字は通す（バイトでなく文字で数える）", "?q=" + url.QueryEscape(strings.Repeat("あ", 50)), func(r *http.Request) *http.Request { return testsupport.WithUserID(r, 1) }, technology.DefaultSearchLimit, http.StatusOK},
+		{"前後の空白は数えない", "?q=" + url.QueryEscape(" "+strings.Repeat("a", 50)+" "), func(r *http.Request) *http.Request { return testsupport.WithUserID(r, 1) }, technology.DefaultSearchLimit, http.StatusOK},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -156,7 +160,10 @@ func TestPutMyTechnologiesReplaces(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(2))
 	mock.ExpectBegin()
 	mock.ExpectExec(deleteUserTechnology).WithArgs(uint(9)).WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectExec(insertUserTechnology).WillReturnResult(sqlmock.NewResult(1, 2))
+	// 保存する行の中身（本人のID・技術ID・選んだレベル）を確かめる。応答はモックの SELECT なので、それだけでは見えない。
+	mock.ExpectExec(insertUserTechnology).
+		WithArgs(uint(9), uint(7), 2, sqlmock.AnyArg(), sqlmock.AnyArg(), uint(9), uint(8), 3, sqlmock.AnyArg(), sqlmock.AnyArg()).
+		WillReturnResult(sqlmock.NewResult(1, 2))
 	mock.ExpectCommit()
 	mock.ExpectQuery(selectUserTechnologys).WithArgs(uint(9)).
 		WillReturnRows(sqlmock.NewRows([]string{"technology_id", "name", "category", "level"}).
@@ -203,4 +210,39 @@ func TestGetMyTechnologies(t *testing.T) {
 		assert.NoError(t, mock.ExpectationsWereMet())
 		assert.JSONEq(t, `{"items":[{"technology_id":7,"name":"Go","category":"language","level":1}]}`, rec.Body.String())
 	})
+}
+
+// 検索語は前後の空白を除いて LIKE に渡し、limit を指定しなければ既定の件数で引く。
+func TestTechnologyListPassesQueryAndDefaultLimit(t *testing.T) {
+	c, mock := newTechnologyController(t)
+	mock.ExpectQuery(selectTechnologies).WithArgs("%go%", "%go%", "go", "go%", technology.DefaultSearchLimit).WillReturnRows(techRows())
+	req := testsupport.WithUserID(httptest.NewRequest(http.MethodGet, "/api/technologies?q=%20go%20", nil), 1)
+	testsupport.AssertStatus(t, c.List, testsupport.NewCtx(req, httptest.NewRecorder()), http.StatusOK)
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// 422 は画面にそのまま出す文言なので、本文の error に入れる。
+func TestPutMyTechnologies422Body(t *testing.T) {
+	c, mock := newTechnologyController(t)
+	rec := httptest.NewRecorder()
+	ctx := testsupport.NewCtx(putTechRequest(`[{"technology_id":7,"level":4}]`, 9), rec)
+	// 本番と同じエラーハンドラで本文を作る（テスト用の echo は既定のハンドラ）。
+	middleware.CustomHTTPErrorHandler(c.PutMine(ctx), ctx)
+	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code)
+	assert.NoError(t, mock.ExpectationsWereMet())
+	var body map[string]any
+	assert.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	assert.Equal(t, "レベルは1〜3で指定してください", body["error"])
+}
+
+// DB の失敗は 422 ではなく 500 にし、生のエラーを本文に出さない（画面は 422 の文言をそのまま出すため）。
+func TestPutMyTechnologiesDBErrorIs500(t *testing.T) {
+	c, mock := newTechnologyController(t)
+	mock.ExpectQuery(countTechnologies).WillReturnError(errors.New("secret db detail"))
+	rec := httptest.NewRecorder()
+	ctx := testsupport.NewCtx(putTechRequest(`[{"technology_id":7,"level":1}]`, 9), rec)
+	middleware.CustomHTTPErrorHandler(c.PutMine(ctx), ctx)
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+	assert.NotContains(t, rec.Body.String(), "secret db detail")
+	assert.NoError(t, mock.ExpectationsWereMet())
 }

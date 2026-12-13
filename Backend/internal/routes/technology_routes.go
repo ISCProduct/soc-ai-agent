@@ -6,6 +6,7 @@ import (
 	"Backend/internal/services/auth"
 
 	"github.com/labstack/echo/v4"
+	echomw "github.com/labstack/echo/v4/middleware"
 )
 
 // SetupTechnologyRoutes は技術のマスターと学生の技術登録（SOCAIAGENT-920）。
@@ -14,7 +15,8 @@ func SetupTechnologyRoutes(api *echo.Group, ctrl *usercontrollers.TechnologyCont
 	userAuth := EchoUserAuth(userSecret, access, orgs)
 	api.GET("/technologies", ctrl.List, echoUserOrCompanyAuth(userAuth, EchoCompanyAuth(companySecret, companyUsers)))
 	api.GET("/users/me/technologies", ctrl.GetMine, userAuth)
-	api.PUT("/users/me/technologies", ctrl.PutMine, userAuth)
+	// 50件の本文は 2KB ほど。上限チェックの前に巨大な配列を読み込まないよう、本文の大きさを絞る。
+	api.PUT("/users/me/technologies", ctrl.PutMine, userAuth, echomw.BodyLimit("8K"))
 }
 
 // echoUserOrCompanyAuth は X-User-Token があれば学生として、無ければ企業として認証する。

@@ -296,6 +296,8 @@ func hardDeleteUserData(tx *gorm.DB, userID uint, collectiveAnonymousID string) 
 		&models.CompanyResearchChatQuota{},
 		// お問い合わせ（SOCAIAGENT-895）。名前・メール・本文を持つ。users への FK CASCADE でも落ちるが、依存を暗黙にしない。
 		&models.ContactInquiry{},
+		// 技術の自己評価（SOCAIAGENT-920）。users への FK CASCADE でも落ちるが、依存を暗黙にしない。
+		&models.UserTechnology{},
 	}
 	for _, m := range deletes {
 		if err := tx.Where("user_id = ?", userID).Delete(m).Error; err != nil {

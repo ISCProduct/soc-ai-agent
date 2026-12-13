@@ -18,6 +18,7 @@ let mineReplies: Reply[]
 let putReply: Reply
 let putBodies: unknown[]
 let searchQueries: string[]
+let searchFails: (q: string) => boolean
 
 function respond(reply: Reply): Response {
   return {
@@ -32,10 +33,13 @@ beforeEach(() => {
   putReply = { ok: true, body: { items: [] } }
   putBodies = []
   searchQueries = []
+  searchFails = () => false
   global.fetch = jest.fn().mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     if (url.startsWith('/api/bff/technologies?')) {
-      searchQueries.push(new URL(url, 'http://x').searchParams.get('q') ?? '')
+      const q = new URL(url, 'http://x').searchParams.get('q') ?? ''
+      searchQueries.push(q)
+      if (searchFails(q)) return respond({ ok: false, status: 500 })
       return respond({
         ok: true,
         body: {
@@ -149,5 +153,42 @@ describe('TechnologySkillsCard', () => {
     fireEvent.click(await screen.findByRole('button', { name: '技術を保存' }))
     await waitFor(() => expect(screen.getByText(/保存できませんでした/)).toBeInTheDocument())
     expect(screen.queryByText('internal detail')).not.toBeInTheDocument()
+  })
+
+  it('候補の取得に失敗したら、前の候補を残さず失敗を伝える', async () => {
+    searchFails = (q) => q === 'Py'
+    render(<TechnologySkillsCard />)
+    const input = await screen.findByRole('combobox', { name: '技術を追加' })
+    fireEvent.change(input, { target: { value: 'Go' } })
+    expect(await screen.findByRole('option', { name: /^Go/ })).toBeInTheDocument()
+    fireEvent.change(input, { target: { value: 'Py' } })
+    expect(await screen.findByText(/候補を取得できませんでした/)).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /^Go/ })).not.toBeInTheDocument()
+  })
+
+  it('保存中は一覧を変えられない（応答で上書きされて消えるため）', async () => {
+    mineReplies = [{ ok: true, body: { items: [{ technology_id: 7, name: 'Go', category: 'language', level: 1 }] } }]
+    let finish: (r: Response) => void = () => {}
+    render(<TechnologySkillsCard />)
+    await screen.findByRole('radiogroup', { name: 'Goのレベル' })
+    ;(global.fetch as jest.Mock).mockImplementationOnce(() => new Promise<Response>((resolve) => { finish = resolve }))
+    fireEvent.click(screen.getByRole('button', { name: '技術を保存' }))
+
+    expect(await screen.findByRole('button', { name: '保存中...' })).toBeDisabled()
+    expect(screen.getByRole('radio', { name: '2: 自分で作品を作れる' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Goを一覧から外す' })).toBeDisabled()
+    expect(screen.getByRole('combobox', { name: '技術を追加' })).toBeDisabled()
+
+    finish(respond({ ok: true, body: { items: [{ technology_id: 7, name: 'Go', category: 'language', level: 1 }] } }))
+    expect(await screen.findByText('技術を保存しました')).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: '2: 自分で作品を作れる' })).not.toBeDisabled()
+  })
+
+  it('別名で見つけた候補（golang → Go）も消さずに出す', async () => {
+    render(<TechnologySkillsCard />)
+    const input = await screen.findByRole('combobox', { name: '技術を追加' })
+    fireEvent.change(input, { target: { value: 'golang' } })
+    expect(await screen.findByRole('option', { name: /^Go/ })).toBeInTheDocument()
+    expect(searchQueries).toContain('golang')
   })
 })

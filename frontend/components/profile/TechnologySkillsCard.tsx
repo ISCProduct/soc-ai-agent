@@ -83,7 +83,10 @@ export function TechnologySkillsCard() {
           setSearchFailed(false)
         })
         .catch(() => {
-          if (!controller.signal.aborted) setSearchFailed(true)
+          if (controller.signal.aborted) return
+          // 前の検索の候補を残すと、入力と関係ない候補が並び、失敗の文言も出ない
+          setOptions([])
+          setSearchFailed(true)
         })
         .finally(() => {
           if (!controller.signal.aborted) setSearching(false)
@@ -190,6 +193,8 @@ export function TechnologySkillsCard() {
         )}
 
         <Autocomplete<Technology>
+          // 保存中に変えた内容は、保存の応答で上書きされて消えるので、保存中は操作させない
+          disabled={saving}
           options={selectable}
           value={null}
           inputValue={input}
@@ -246,6 +251,7 @@ export function TechnologySkillsCard() {
                     </FormLabel>
                     <RadioGroup
                       row
+                      aria-disabled={saving}
                       aria-label={`${row.name}のレベル`}
                       value={row.level === null ? '' : String(row.level)}
                       onChange={(e) => {
@@ -254,12 +260,13 @@ export function TechnologySkillsCard() {
                       }}
                     >
                       {TECHNOLOGY_LEVELS.map((l) => (
-                        <FormControlLabel key={l.level} value={String(l.level)} control={<Radio />} label={`${l.level}: ${l.label}`} />
+                        <FormControlLabel key={l.level} value={String(l.level)} control={<Radio disabled={saving} />} label={`${l.level}: ${l.label}`} />
                       ))}
                     </RadioGroup>
                     {missing && <FormHelperText>レベルを選んでください</FormHelperText>}
                   </FormControl>
                   <IconButton
+                    disabled={saving}
                     aria-label={`${row.name}を一覧から外す`}
                     onClick={() => change(rows.filter((r) => r.technology_id !== row.technology_id))}
                   >

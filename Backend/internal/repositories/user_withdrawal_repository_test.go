@@ -120,6 +120,7 @@ var hardDeleteTargets = []string{
 	"TrainingConsentEvent",
 	"CompanyResearchChatQuota",
 	"ContactInquiry",
+	"UserTechnology",
 	"GuidanceMessage",
 	"TeacherStudentGuidance",
 	"OrganizationMembership",

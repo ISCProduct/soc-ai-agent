@@ -3,6 +3,7 @@ package repositories
 import (
 	"context"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -52,13 +53,23 @@ func TestTechnologyRepositoryMySQL(t *testing.T) {
 		return out
 	}
 
-	t.Run("完全一致を先頭に出す", func(t *testing.T) {
+	t.Run("完全一致 → 前方一致 → 部分一致の順に並べる", func(t *testing.T) {
 		got, err := repo.Search(ctx, "go", 10)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(got) == 0 || got[0].Name != "Go" {
-			t.Fatalf("先頭が Go でない: %v", names(got))
+		want := []string{"Go", "Google Cloud", "Django", "MongoDB"}
+		if !slices.Equal(names(got), want) {
+			t.Fatalf("並び = %v, want %v", names(got), want)
+		}
+	})
+	t.Run("完全一致は名前順より先に出す", func(t *testing.T) {
+		got, err := repo.Search(ctx, "C", 3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) == 0 || got[0].Name != "C" {
+			t.Fatalf("先頭が C でない: %v", names(got))
 		}
 	})
 	t.Run("別名でも見つかる", func(t *testing.T) {

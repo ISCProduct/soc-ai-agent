@@ -11,6 +11,9 @@ import { measureTransfer } from '@/lib/transfer-timing'
  * 画面は JWT を持たなくてよい。中継するのは下の許可リストに合うパスだけ。
  */
 const GROWTH_HISTORY = /^user\/growth-history$/
+// 技術のマスター検索は GET だけ、本人の技術は GET と PUT だけを中継する (SOCAIAGENT-920)
+const TECHNOLOGIES = /^technologies$/
+const MY_TECHNOLOGIES = /^users\/me\/technologies$/
 
 const ALLOWED_PATHS = [
   // ログイン・本登録・ゲスト作成。応答のトークンはここで Cookie にし、画面へは渡さない
@@ -21,9 +24,8 @@ const ALLOWED_PATHS = [
   GROWTH_HISTORY,
   /^auth\/user$/,
   /^realtime\/token$/,
-  // 技術のマスター検索と、本人の技術の3段階自己評価（SOCAIAGENT-920）
-  /^technologies$/,
-  /^users\/me\/technologies$/,
+  TECHNOLOGIES,
+  MY_TECHNOLOGIES,
 ]
 
 const SESSION_ISSUING = /^auth\/(login|register|guest)$/
@@ -53,7 +55,10 @@ async function proxy(request: NextRequest, path: string[]): Promise<NextResponse
   if (!ALLOWED_PATHS.some((re) => re.test(joined))) {
     return NextResponse.json({ error: 'not found' }, { status: 404 })
   }
-  if (GROWTH_HISTORY.test(joined) && request.method !== 'GET') {
+  if ((GROWTH_HISTORY.test(joined) || TECHNOLOGIES.test(joined)) && request.method !== 'GET') {
+    return NextResponse.json({ error: 'not found' }, { status: 404 })
+  }
+  if (MY_TECHNOLOGIES.test(joined) && request.method !== 'GET' && request.method !== 'PUT') {
     return NextResponse.json({ error: 'not found' }, { status: 404 })
   }
 
