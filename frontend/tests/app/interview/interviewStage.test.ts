@@ -6,7 +6,9 @@ import {
 
 // SOCAIAGENT-853: 予定に次の面接があれば、その段階を初めから選んでおく。無ければ指定なし。
 describe('stageFromSchedule', () => {
-  const now = new Date('2026-12-12T09:00:00+09:00')
+  // 判定はローカル日付の0時基準なので、境界のテストは実行環境の TZ に合わせてローカル時刻で組み立てる
+  const local = (h: number, m: number, day = 12) => new Date(2026, 11, day, h, m)
+  const now = local(9, 0)
   const ev = (company_name: string, stage: string, scheduled_at: string) => ({ company_name, stage, scheduled_at })
 
   it.each([
@@ -26,8 +28,8 @@ describe('stageFromSchedule', () => {
   })
 
   it('当日の面接は時刻が過ぎていても使う（今日の0時以降）。前日は使わない', () => {
-    expect(stageFromSchedule([ev('A社', '最終面接', '2026-12-12T08:00:00+09:00')], 'A社', now)).toBe('final')
-    expect(stageFromSchedule([ev('A社', '最終面接', '2026-12-11T23:59:00+09:00')], 'A社', now)).toBe('')
+    expect(stageFromSchedule([ev('A社', '最終面接', local(0, 0).toISOString())], 'A社', now)).toBe('final')
+    expect(stageFromSchedule([ev('A社', '最終面接', local(23, 59, 11).toISOString())], 'A社', now)).toBe('')
   })
 
   it('過去の予定・別の会社・面接以外の段階は使わない', () => {
