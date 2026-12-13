@@ -2,6 +2,7 @@
  * 企業一覧の判定ロジック（React 非依存の純関数）。
  */
 import type { Company } from '../../types'
+import { industryLabel, locationLabel } from '../../utils'
 
 /** 一覧の中で最も多い根拠軸数。未設定は 0 とみなす。 */
 export function maxMatchedAxisCount(companies: Pick<Company, 'matchedAxisCount'>[]): number {
@@ -19,7 +20,7 @@ export function isThinEvidence(
   return !isProvisional && typeof company.matchedAxisCount === 'number' && company.matchedAxisCount < maxCount
 }
 
-/** 業種・勤務地・従業員を全角スペースでつなぐ。 */
+/** 業種・勤務地・従業員を全角スペースでつなぐ。業種・勤務地が無ければ「情報なし」と書く。 */
 export function buildMetaLine(company: Pick<Company, 'industry' | 'location' | 'employees'>): string {
-  return [company.industry, company.location, company.employees].filter(Boolean).join('　')
+  return [industryLabel(company), locationLabel(company), company.employees].filter(Boolean).join('　')
 }

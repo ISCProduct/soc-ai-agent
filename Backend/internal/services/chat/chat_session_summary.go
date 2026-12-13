@@ -2,6 +2,7 @@ package chat
 
 import (
 	"Backend/internal/aimodel"
+	"Backend/internal/services/shared"
 	"Backend/internal/usagectx"
 	"context"
 	"encoding/json"
@@ -20,6 +21,9 @@ func (s *ChatService) sessionSummaryForResponse(ctx context.Context, userID uint
 	return summary
 }
 
+// summaryWindow は要約に使う直近の発言の件数。
+const summaryWindow = 30
+
 // buildAndSaveSessionSummary チャットセッションの要約（強み・注意点・おすすめの働き方）を生成し、DBに保存します。
 func (s *ChatService) buildAndSaveSessionSummary(ctx context.Context, userID uint, sessionID string) (*SessionSummary, error) {
 	if s.aiClient == nil || s.chatMessageRepo == nil || s.userWeightScoreRepo == nil || s.conversationContextRepo == nil {
@@ -27,17 +31,13 @@ func (s *ChatService) buildAndSaveSessionSummary(ctx context.Context, userID uin
 	}
 
 	// 直近のユーザーメッセージを収集
-	msgs, err := s.chatMessageRepo.FindRecentBySessionIDForUser(sessionID, userID, 30)
+	// 1件多く読む: 窓の先頭が希望への答えでも、直前の質問を見て除ける
+	msgs, err := s.chatMessageRepo.FindRecentBySessionIDForUser(sessionID, userID, summaryWindow+1)
 	if err != nil {
 		return nil, err
 	}
-	var lastUserTexts []string
-	for _, m := range msgs {
-		if m.Role == "user" && strings.TrimSpace(m.Content) != "" {
-			lastUserTexts = append(lastUserTexts, m.Content)
-		}
-	}
-	userContext := strings.Join(lastUserTexts, "\n---\n")
+	// 希望（分野・勤務地）への答えは診断の材料ではないので入れない（SOCAIAGENT-850）
+	userContext := strings.Join(shared.DiagnosisUserTexts(msgs, summaryWindow), "\n---\n")
 
 	// スコア要約
 	scores, _ := s.userWeightScoreRepo.FindByUserAndSession(userID, sessionID)

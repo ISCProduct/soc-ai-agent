@@ -66,6 +66,7 @@ function ResultsContent() {
     evaluatedCategories,
     minMatchedAxisCount,
     diagnosisConfidence,
+    preference,
     jobSuitabilityComment,
     suggestedRoles,
     scoreComment,
@@ -192,6 +193,7 @@ function ResultsContent() {
       evaluatedCategories={evaluatedCategories}
       minMatchedAxisCount={minMatchedAxisCount}
       diagnosisConfidence={diagnosisConfidence}
+      preference={preference}
       analysisScores={analysisScores}
       scoreComment={scoreComment}
       analysisError={analysisError}
