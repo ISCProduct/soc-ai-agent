@@ -139,7 +139,7 @@ type matchingMatchRepo struct {
 }
 
 func (s *matchingMatchRepo) CreateOrUpdate(*models.UserCompanyMatch) error { return nil }
-func (s *matchingMatchRepo) CreateOrUpdateBatch(matches []*models.UserCompanyMatch) (int, error) {
+func (s *matchingMatchRepo) CreateOrUpdateBatch(_ uint, _ string, matches []*models.UserCompanyMatch) (int, error) {
 	s.batchCalls++
 	s.saved = len(matches)
 	s.savedMatches = matches
@@ -260,4 +260,8 @@ func TestLoadAllPublishedCompanies_FetchErrorDropsPartial(t *testing.T) {
 	if got != nil {
 		t.Fatalf("partial result leaked: %d companies", len(got))
 	}
+}
+
+func (s *matchingMatchRepo) FindTopMatchesByScore(_ context.Context, userID uint, sessionID string, limit int) ([]*models.UserCompanyMatch, error) {
+	return s.FindTopMatchesByUserAndSession(userID, sessionID, limit)
 }

@@ -206,6 +206,12 @@ type UserCompanyMatch struct {
 	// JobMatched は、本人が選んだ職種の募集がある企業か（SOCAIAGENT-670）。加点だけで、除外はしない。
 	JobMatched bool `gorm:"not null;default:false" json:"-"`
 
+	// PreferenceTier は、本人の希望（職種・分野・勤務地）への適合の段（SOCAIAGENT-850。jobpref.Tier）。
+	// 3=希望に合う、2=確かめられない、1=条件外、0=希望なし。並びは段 → 志向の近さ（matchrank.OrderSQL）。
+	PreferenceTier int `gorm:"type:tinyint;not null;default:0" json:"-"`
+	// PreferenceChecks は項目ごとの判定（jobpref.EncodeChecks。例: job=met,location=unmet）。
+	PreferenceChecks string `gorm:"size:64;not null;default:''" json:"-"`
+
 	// マッチング理由・推薦文
 	MatchReason              string `gorm:"type:text"` // AIが生成したマッチング理由
 	MatchReasonPromptVersion string `gorm:"size:64;not null;default:''" json:"match_reason_prompt_version,omitempty"`

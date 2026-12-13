@@ -4,6 +4,7 @@ import (
 	"Backend/internal/matchrank"
 	"Backend/internal/models"
 	"context"
+	"fmt"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -35,6 +36,8 @@ var upsertAssignments = clause.AssignmentColumns([]string{
 	"matched_axis_count",
 	"fit_mismatch_axes",
 	"job_matched",
+	"preference_tier",
+	"preference_checks",
 	"match_reason",
 	// 理由と一緒に更新する。AI理由を作らない再計算では空になり、
 	// 存在しないAI理由を古い版が生成したことにならない。
@@ -42,23 +45,61 @@ var upsertAssignments = clause.AssignmentColumns([]string{
 	"updated_at",
 })
 
-// CreateOrUpdate マッチング結果を作成または更新
+// CreateOrUpdate マッチング結果を作成または更新（1社だけ。ほかの企業の段は触らない）
 func (r *UserCompanyMatchRepository) CreateOrUpdate(match *models.UserCompanyMatch) error {
-	_, err := r.CreateOrUpdateBatch([]*models.UserCompanyMatch{match})
+	if match == nil {
+		return nil
+	}
+	_, err := upsertMatches(r.db, match.UserID, match.SessionID, []*models.UserCompanyMatch{match})
 	return err
 }
 
-// CreateOrUpdateBatch は同一 user/session のマッチを一括 upsert する。
+// CreateOrUpdateBatch はセッションの再計算結果を保存する。
+//
+// 渡さなかった企業（プロファイルが無い・未検証で今回は計算しなかった企業）の行は消さないが、
+// 希望の段（preference_tier / preference_checks）だけは 0 に戻す（SOCAIAGENT-850）。古い段が残ると、
+// 段で並べない再計算（希望なし・cmd/amplify-profiles）でも推薦一覧の上に残り続ける。
+// 閲覧・お気に入り・応募のフラグと更新時刻は触らない。
+func (r *UserCompanyMatchRepository) CreateOrUpdateBatch(userID uint, sessionID string, matches []*models.UserCompanyMatch) (int, error) {
+	// upsert と段のリセットは一緒に反映する（片方だけ残ると、新しいスコアに古い段が混ざる）。
+	// 計算対象が0社でもリセットは行う（全社が対象外になったセッションの段を残さない）。
+	var n int
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		var err error
+		if n, err = upsertMatches(tx, userID, sessionID, matches); err != nil {
+			return err
+		}
+		companyIDs := make([]uint, 0, len(matches))
+		for _, x := range matches {
+			if x != nil && x.UserID == userID && x.SessionID == sessionID {
+				companyIDs = append(companyIDs, x.CompanyID)
+			}
+		}
+		q := tx.Model(&models.UserCompanyMatch{}).
+			Where("user_id = ? AND session_id = ? AND preference_tier <> 0", userID, sessionID)
+		if len(companyIDs) > 0 {
+			q = q.Where("company_id NOT IN ?", companyIDs)
+		}
+		if err := q.UpdateColumns(map[string]any{"preference_tier": 0, "preference_checks": ""}).Error; err != nil {
+			return fmt.Errorf("reset stale preference tiers: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
+// upsertMatches は同一 user/session のマッチを一括 upsert する。
 //
 // 一意キー uniq_user_session_company で衝突を検出し、1回の INSERT ... ON DUPLICATE KEY UPDATE
 // で作成と更新をまとめる（#1166）。既存の閲覧/お気に入り/応募フラグは upsertAssignments に
 // 含めないことで保持される。保存に失敗した場合はエラーを呼び出し元へ返す。
-func (r *UserCompanyMatchRepository) CreateOrUpdateBatch(matches []*models.UserCompanyMatch) (int, error) {
+func upsertMatches(db *gorm.DB, userID uint, sessionID string, matches []*models.UserCompanyMatch) (int, error) {
 	if len(matches) == 0 {
 		return 0, nil
 	}
-	userID := matches[0].UserID
-	sessionID := matches[0].SessionID
 
 	rows := make([]*models.UserCompanyMatch, 0, len(matches))
 	for _, match := range matches {
@@ -79,7 +120,7 @@ func (r *UserCompanyMatchRepository) CreateOrUpdateBatch(matches []*models.UserC
 	// 衝突検出は一意キー uniq_user_session_company（migration 000023）に依存する。
 	// 将来この表に別の一意キーを足すと、そちらでも衝突して同じ列が更新される点に注意。
 	// Company/User/JobPosition は関連の書き込みを避けるため、保存対象から外す。
-	err := r.db.Omit(clause.Associations).
+	err := db.Omit(clause.Associations).
 		Clauses(clause.OnConflict{DoUpdates: upsertAssignments}).
 		CreateInBatches(rows, 100).Error
 	if err != nil {
@@ -119,19 +160,33 @@ func PublishedCompanySQL(companyIDColumn string) string {
 		" AND c.deleted_at IS NULL)"
 }
 
-// FindTopMatchesByUserAndSession マッチング度の高い順に企業を取得
+// FindTopMatchesByUserAndSession は推薦一覧の並び（希望の段 → 志向の近さ。matchrank.Order）で企業を取得する。
 func (r *UserCompanyMatchRepository) FindTopMatchesByUserAndSession(
 	userID uint, sessionID string, limit int,
 ) ([]*models.UserCompanyMatch, error) {
+	return r.findTopMatches(context.Background(), userID, sessionID, limit, matchrank.Order())
+}
+
+// FindTopMatchesByScore は希望の段を入れない志向の近さの順で企業を取得する（SOCAIAGENT-850）。
+// 推薦一覧以外で上位N社を読むところ（品質チェック・分析・メールのレポート）はこちらを使う。
+func (r *UserCompanyMatchRepository) FindTopMatchesByScore(
+	ctx context.Context, userID uint, sessionID string, limit int,
+) ([]*models.UserCompanyMatch, error) {
+	return r.findTopMatches(ctx, userID, sessionID, limit, matchrank.LegacyOrderSQL)
+}
+
+func (r *UserCompanyMatchRepository) findTopMatches(
+	ctx context.Context, userID uint, sessionID string, limit int, order string,
+) ([]*models.UserCompanyMatch, error) {
 	var ms []*models.UserCompanyMatch
-	q := r.db.Where("user_id = ? AND session_id = ?", userID, sessionID).
+	q := r.db.WithContext(ctx).Where("user_id = ? AND session_id = ?", userID, sessionID).
 		Where(CompanyHasWeightProfileSQL("user_company_matches.company_id"))
 	if gate := registryGateExistsSQL("user_company_matches.company_id"); gate != "" {
 		// 登記照合のゲート（SOCAIAGENT-617）。ゲートを有効にする前に作られたマッチも出さない
 		q = q.Where(gate)
 	}
 	err := q.Where(PublishedCompanySQL("user_company_matches.company_id")).
-		Order(matchrank.OrderSQL).
+		Order(order).
 		Limit(limit).
 		Preload("Company").
 		Preload("JobPosition").
