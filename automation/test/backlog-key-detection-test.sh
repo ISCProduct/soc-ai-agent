@@ -59,6 +59,25 @@ cases = [
     # 「番号ではない数字」を誤って拾わない
     ("chore/repo-cleanup-phase1", "", "chore: ...", []),
     ("feat/v2-redesign", "", "feat: ...", []),
+    # 語の途中の参照は拾わない（foresee / prefs / reissue / unrelated）（SOCAIAGENT-775）
+    ("chore/ops-doc-followup", "foresee #12", "chore: ...", []),
+    ("chore/ops-doc-followup", "prefs #3", "chore: ...", []),
+    ("chore/ops-doc-followup", "reissue #5", "chore: ...", []),
+    ("chore/ops-doc-followup", "unrelated #7", "chore: ...", []),
+    # 語として書かれた参照は拾い続ける（記号・日本語の直後を含む）
+    ("chore/ops-doc-followup", "Closes: #3", "chore: ...", ["3"]),
+    ("chore/ops-doc-followup", "Related to #8", "chore: ...", ["8"]),
+    ("chore/ops-doc-followup", "(see #4)", "chore: ...", ["4"]),
+    ("chore/ops-doc-followup", "対応Refs #9", "chore: ...", ["9"]),
+    # 日付の形のブランチ名は番号ではない。年号そのものは Issue 番号でもあるので残す
+    ("feature/2026-q4-plan", "", "docs: ...", []),
+    ("docs/2026-12-plan", "", "docs: ...", []),
+    ("feature/2026-Q4-plan", "", "docs: ...", []),
+    ("docs/2026-3-plan", "", "docs: ...", []),
+    ("feature/issue-2084-route-loading", "", "feat: ...", ["2084"]),
+    ("fix/2026-login-bug", "", "fix: ...", ["2026"]),
+    # 日付以外で番号に見える名前は、番号だけのブランチと同じなので拾う
+    ("fix/404-page", "", "fix: ...", ["404"]),
 ]
 
 failures = 0
