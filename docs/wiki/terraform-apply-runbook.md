@@ -86,6 +86,34 @@ terraform plan -lock-timeout=60s            # 差分が出ないこと
 - スモーク: `automation/deploy-smoke/` の既存手順、`make rag-smoke`（RAG）
 - `container_definitions` の変更は、反映時にタスクの入れ替えが走る（`minimumHealthyPercent=0` / `maximumPercent=100` のため短時間停止あり）。ALB の `deregistration_delay` は別途確認する。利用の少ない時間に行う
 
+## 4.5 CD（GitHub Actions）（SOCAIAGENT-979）
+
+本番（`infra/terraform/environments/prod`）は `.github/workflows/terraform-prod.yml` で plan / apply する。手元での apply は、CD が止めた変更（下の「止める対象」）と初回の準備だけにする。
+
+| きっかけ | 動き |
+| --- | --- |
+| 本番の Terraform を触る PR（同じリポジトリから） | plan ロールで plan → 値を含まない要約（操作とリソースのアドレスだけ）を PR にコメント。止める対象があれば失敗 |
+| main への push | Deploy の完了を待つ → `tf-preflight.sh --write` で稼働中の image / desiredCount に合わせる → plan → 要約 → Environment `production-terraform` の承認待ち → 同じ変更一覧か照合して apply → `tf-preflight.sh --post` |
+
+- 止める対象（自動の apply をしない）: RDS・ECS サービス／クラスタ・ALB／ターゲットグループ・CloudFront・Secrets Manager のシークレット／version・S3 バケット・EFS（chroma）の作り直し／削除（`infra/scripts/tf-plan-summary.sh` の `DANGER_TYPES`）。手元でこの手順書どおりに行う。
+- 公開リポジトリなので、plan / apply の出力はログにもコメントにも出さない。失敗時のエラーだけ末尾20行を、12桁の数字を伏字にして出す。
+- 照合は「操作とアドレスの一覧」の sha256。値だけが変わった場合（image の更新など）は照合で止まらない。
+- Environment `production-terraform` に承認者（required reviewers）とデプロイブランチの制限が無ければ、apply ジョブは何もせず失敗する。
+
+### 初回の準備（1回だけ・手元で）
+
+1. ロールを作る（この apply が済むまで CD は動かない）。§2 の preflight の後に:
+   `terraform apply -target=aws_iam_openid_connect_provider.github -target=aws_iam_role.tf_plan -target=aws_iam_role_policy_attachment.tf_plan_readonly -target=aws_iam_role_policy.tf_plan_secrets -target=aws_iam_role.tf_apply -target=aws_iam_role_policy_attachment.tf_apply_admin`
+2. 設定のシークレットを作る（tfvars と backend.hcl をそのまま入れる。値は表示しない）:
+   `aws secretsmanager create-secret --name soc-app/terraform-prod --secret-string "$(jq -n --rawfile t terraform.tfvars --rawfile b backend.hcl '{tfvars:$t, backend_hcl:$b}')" >/dev/null`
+3. GitHub の Secrets に `TF_PLAN_ROLE_ARN` / `TF_APPLY_ROLE_ARN` を登録する（値は `terraform output gha_terraform_plan_role_arn` / `gha_terraform_apply_role_arn`）。
+4. Environment `production-terraform` を作り、承認者（required reviewers）と、デプロイブランチを `main` だけに制限する設定を入れる。`TF_APPLY_ROLE_ARN` はリポジトリではなくこの Environment の secret にする。Deploy などが使う `production` には承認者を付けない（通常のデプロイ・定期ジョブが承認待ちで止まる）。
+
+### 準備後に変わること
+
+- tfvars の正は Secrets Manager の `soc-app/terraform-prod` になる。変数を足したり値を変えたりしたら、手元の tfvars ではなくこのシークレットを更新する（`aws secretsmanager put-secret-value`）。
+- 新しい変数を足す PR は、マージ前にシークレットへ値を入れておく（入っていないと main の plan が「変数が無い」で失敗する）。
+
 ## 5. 課題別
 
 ### SOCAIAGENT-820 ElastiCache 切替（共有 Redis）
