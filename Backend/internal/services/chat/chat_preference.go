@@ -258,7 +258,7 @@ func applyPreferenceAnswer(pref *models.ChatSessionPreference, answer string, as
 		if result == confirmUnclear && askedAgain {
 			// 職種の確認は、読み取れないだけで確かめた職種を消さない（職種以外は聞き直しに倒す）。
 			// ただし否定の語があれば（「職種が違うんです」）職種から聞き直す
-			if pref.Asking == askConfirmJob && !containsAny(answer, confirmNegations) {
+			if pref.Asking == askConfirmJob && !confirmNegated(answer) {
 				result = confirmYes
 			} else {
 				result = confirmNo
@@ -322,73 +322,6 @@ func nextPreferenceQuestion(pref *models.ChatSessionPreference) string {
 	}
 	return ""
 }
-
-type confirmResult int
-
-const (
-	confirmUnclear confirmResult = iota
-	confirmYes
-	confirmNo
-)
-
-// confirmAnswer は確認への答え。番号（1/2）か、「合っている」「直す」などで始まる答えだけを受け取る。
-// 否定の語を含む答え（「はい、違います」「大丈夫じゃない」）は「合っている」にしない。
-func confirmAnswer(answer string) confirmResult {
-	a := strings.TrimSpace(answer)
-	switch choiceNumber(a) {
-	case 1:
-		return confirmYes
-	case 2:
-		return confirmNo
-	}
-	// 肯定の意味の言い回し（「違いはない」「間違いありません」）は、否定語の部分一致より先に見る。
-	// 言い回しを除いた残りに否定・訂正の語があれば（「違いはないけど勤務地は違います」）確定しない
-	rest, positive := a, false
-	// 「問題な」だけで見ると「問題なのは勤務地です」に当たるので、否定形（〜ない・〜なく・〜なし・〜ありません）まで含めて照合する。
-	// 長い言い回しを先に消す（「間違いない」を「違いない」で先に消すと「間」が残るが、否定語ではないので結果は同じ）
-	for _, p := range []string{
-		"違いはない", "違いはなく", "違いはありません",
-		"間違いない", "間違いなく", "間違いなし", "間違いありません",
-		"まちがいない", "まちがいなく", "まちがいありません",
-		"違いない", "違いなく", "違いありません", "ちがいない", "ちがいありません",
-		"問題ない", "問題なく", "問題なし", "問題ありません",
-		"相違ない", "相違なく", "相違ありません",
-	} {
-		if strings.Contains(rest, p) {
-			positive = true
-			rest = strings.ReplaceAll(rest, p, "")
-		}
-	}
-	if positive {
-		if containsAny(rest, confirmNegations) {
-			return confirmUnclear
-		}
-		return confirmYes
-	}
-	for _, p := range []string{"直す", "直し", "違う", "違います", "ちがう", "ちがいます", "いいえ"} {
-		if strings.HasPrefix(a, p) {
-			return confirmNo
-		}
-	}
-	if containsAny(a, confirmNegations) {
-		return confirmUnclear
-	}
-	lower := strings.ToLower(a)
-	// 「合っていません」「合ってない」は前方一致しない（〜ます／〜る で区切る）
-	for _, p := range []string{
-		"合っている", "合ってる", "合っています", "合ってます", "合っております",
-		"あっている", "あってる", "あっています", "あってます", "あっております",
-		"はい", "ok", "ｏｋ", "大丈夫",
-	} {
-		if strings.HasPrefix(lower, p) {
-			return confirmYes
-		}
-	}
-	return confirmUnclear
-}
-
-// confirmNegations は、確認への答えに含まれると「合っている」にしない語。
-var confirmNegations = []string{"違", "ちが", "直", "いいえ", "じゃな", "ではな", "くない", "あります"}
 
 func containsAny(s string, words []string) bool {
 	for _, w := range words {

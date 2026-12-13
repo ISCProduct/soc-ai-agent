@@ -318,7 +318,7 @@ func TestPreferenceStep_Flows(t *testing.T) {
 			history:       []models.ChatMessage{user("東京のSaaSの会社で働きたい"), jobQuestion, user("1")},
 			first:         resolvedByAnswer, firstAsk: leadConfirm,
 			turns: []prefTurn{
-				{"はい、違います", nil, true, leadConfirmAgain},
+				{"どっちでも", nil, true, leadConfirmAgain},
 				{"うーん", nil, true, leadIndustry},
 				{"2", nil, true, leadLocation},
 				{"2", nil, true, ""},
@@ -431,37 +431,6 @@ func TestPreferenceStep_LeavesAskJobWhenJobNotResolved(t *testing.T) {
 }
 
 // 確認への答え: 否定語を含む答えは「合っている」にしない。OK・大丈夫は合っている、いいえは直す。
-func TestConfirmAnswer(t *testing.T) {
-	cases := []struct {
-		in   string
-		want confirmResult
-	}{
-		{"1", confirmYes}, {"2", confirmNo},
-		{"合っている", confirmYes}, {"はい", confirmYes}, {"OK", confirmYes}, {"ok です", confirmYes}, {"大丈夫です", confirmYes},
-		{"直す", confirmNo}, {"違います", confirmNo}, {"いいえ", confirmNo}, {"いいえ、違います", confirmNo},
-		{"はい、違います", confirmUnclear}, {"はい、直したい", confirmUnclear}, {"大丈夫じゃない", confirmUnclear},
-		{"大丈夫だと思うけど直すかも", confirmUnclear}, {"たぶん", confirmUnclear},
-		// 肯定の意味の言い回しは「合っている」にする（否定語の部分一致で落とさない）
-		{"違いはない", confirmYes}, {"違いないです", confirmYes}, {"間違いありません", confirmYes}, {"間違いないです", confirmYes},
-		{"問題ないです", confirmYes}, {"問題ありません", confirmYes}, {"ＯＫ", confirmYes},
-		// 肯定の言い回しの一部だけ・訂正の併記では確定しない
-		{"問題あります", confirmUnclear}, {"間違いがあります", confirmUnclear}, {"間違いあります", confirmUnclear},
-		{"違いはないけど勤務地は違います", confirmUnclear}, {"問題ないけど直したい", confirmUnclear},
-		// 「問題な」「違いな」で始まるだけの言い回しは肯定にしない（「問題なのは勤務地です」）
-		{"問題なのは勤務地です", confirmUnclear}, {"間違いなのは職種です", confirmUnclear}, {"違いなんて分からない", confirmUnclear},
-		// 質問文どおりの言い回しは1回で「合っている」（SOCAIAGENT-850 原さんの指摘）。否定形は肯定にしない
-		{"合っています", confirmYes}, {"合ってます", confirmYes}, {"合ってる", confirmYes}, {"合っております", confirmYes},
-		{"あっています", confirmYes}, {"あってます", confirmYes},
-		{"合っていません", confirmUnclear}, {"合ってません", confirmUnclear}, {"合っていない", confirmUnclear}, {"合っておりません", confirmUnclear},
-		{"問題なく合っています", confirmYes}, {"問題なし", confirmYes}, {"違いありません", confirmYes}, {"相違ありません", confirmYes},
-	}
-	for _, tt := range cases {
-		if got := confirmAnswer(tt.in); got != tt.want {
-			t.Errorf("confirmAnswer(%q)=%v want %v", tt.in, got, tt.want)
-		}
-	}
-}
-
 // 職種の聞き直しを待つあいだは、画面が覚えている古い職種を使わない。
 func TestResolveJobCategory_IgnoresClientJobWhileReasking(t *testing.T) {
 	store := &memPrefStore{rows: map[string]*models.ChatSessionPreference{"s1": {SessionID: "s1", UserID: 1, Asking: askJob}}}
@@ -543,13 +512,21 @@ func TestApplyPreferenceAnswer_ConfirmJobUnclearTwiceKeepsJob(t *testing.T) {
 	}
 }
 
-// 自由入力の職種の確認で、2回目の答えにも否定の語があれば職種から聞き直す（確かめた職種で確定しない）。
-func TestApplyPreferenceAnswer_ConfirmJobNegatedTwiceReasksJob(t *testing.T) {
+// 職種の確認に否定・訂正で言い切ったら、1回で職種から聞き直す（「職種が違うんです」を2回書かせない）。
+func TestApplyPreferenceAnswer_ConfirmJobNegatedReasksJob(t *testing.T) {
 	pref := &models.ChatSessionPreference{Asking: askConfirmJob, Industries: "IT・ソフトウェア", Prefectures: "東京都"}
-	if lead := applyPreferenceAnswer(pref, "職種が違います", false); lead != leadConfirmAgain+"\n\n" || pref.Asking != askConfirmJob {
+	if lead := applyPreferenceAnswer(pref, "職種が違うんです", false); lead != "" || pref.Asking != askJob {
+		t.Fatalf("職種の聞き直しに入る: lead=%q asking=%q", lead, pref.Asking)
+	}
+}
+
+// 職種の確認に読み取れない答えが2回続いても、否定の語があれば職種から聞き直す（確かめた職種で確定しない）。
+func TestApplyPreferenceAnswer_ConfirmJobUnclearNegationTwiceReasksJob(t *testing.T) {
+	pref := &models.ChatSessionPreference{Asking: askConfirmJob, Industries: "IT・ソフトウェア", Prefectures: "東京都"}
+	if lead := applyPreferenceAnswer(pref, "違いなんて分からない", false); lead != leadConfirmAgain+"\n\n" || pref.Asking != askConfirmJob {
 		t.Fatalf("1回目は聞き直す: lead=%q asking=%q", lead, pref.Asking)
 	}
-	applyPreferenceAnswer(pref, "職種が違うんです", true)
+	applyPreferenceAnswer(pref, "違いなんて分からない", true)
 	if pref.Asking != askJob {
 		t.Fatalf("職種の聞き直しに入る: asking=%q", pref.Asking)
 	}
