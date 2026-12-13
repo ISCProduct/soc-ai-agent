@@ -411,7 +411,7 @@ func (s *InterviewService) speakReply(
 	session *models.InterviewSession,
 	aiText, companyName, companyReading string,
 ) ([]byte, aifailover.Outcome) {
-	voice := ttsVoiceForGenderAndLang(session.InterviewerGender, session.Language)
+	voice := ttsVoiceForInterviewer(session.InterviewerGender, session.Language)
 	ttsText := applyCompanyReadingForTTS(aiText, companyName, companyReading)
 	ttsStart := time.Now()
 	audio, ttsOutcome, err := s.speak(ctx, ttsText, voice)
