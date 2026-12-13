@@ -12,7 +12,7 @@ import { INTERVIEW_LOBBY_DRAFT_KEY } from '@/app/interview/lobbyDraft'
 let mockSearchParams = new URLSearchParams()
 const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn() }
 const mockUser = { user_id: 1, name: 'テスト' }
-const mockMedia = {}
+const mockMedia = { stopStream: jest.fn() }
 jest.mock('next/navigation', () => ({
   useRouter: () => mockRouter,
   useSearchParams: () => mockSearchParams,
@@ -36,7 +36,9 @@ jest.mock('@/app/interview/hooks/useInterviewSession', () => ({
 }))
 jest.mock('@/app/interview/components/LobbyScreen', () => ({
   __esModule: true,
-  default: () => <div data-testid="lobby" />,
+  default: ({ onBack }: { onBack: () => void }) => (
+    <div data-testid="lobby"><button type="button" onClick={onBack}>選択に戻る</button></div>
+  ),
 }))
 
 const future = '2099-01-01T10:00:00+09:00'
@@ -220,5 +222,31 @@ describe('面接ページ: 段階と募集職種の配線', () => {
     await screen.findByTestId('lobby')
     await act(async () => { await new Promise((r) => setTimeout(r, 20)) })
     expect(sessionStages.at(-1)).toBe('first')
+  })
+
+  // CodeRabbit 4903475489: 段階を選ぶ前にロビーへ進み、その間に予定が届いても、選択画面へ戻ったら予定の段階を入れる
+  it('ロビーにいる間に予定が届いたら、選択画面へ戻ったときにその段階を選ぶ', async () => {
+    mockFetch({ holdSchedule: true })
+    render(<PageContent />)
+    await selectCompany('A社')
+    fireEvent.click(screen.getByRole('button', { name: '面接を開始する' }))
+    await screen.findByTestId('lobby')
+    await act(async () => { releaseSchedule?.() })
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)) })
+    fireEvent.click(screen.getByRole('button', { name: '選択に戻る' }))
+    await waitFor(() => expect(stageRadio('二次面接')).toBeChecked())
+  })
+
+  it('下書きから復元したロビーから選択画面へ戻っても、復元した段階を予定で上書きしない', async () => {
+    mockFetch()
+    window.sessionStorage.setItem(INTERVIEW_LOBBY_DRAFT_KEY, JSON.stringify({
+      company: { id: 1, name: 'A社' }, positionId: 'engineer', positionCategory: 'general', stage: 'first',
+    }))
+    render(<PageContent />)
+    await screen.findByTestId('lobby')
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)) })
+    fireEvent.click(screen.getByRole('button', { name: '選択に戻る' }))
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)) })
+    expect(stageRadio('一次面接')).toBeChecked()
   })
 })

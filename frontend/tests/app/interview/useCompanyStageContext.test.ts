@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { renderHook, waitFor } from '@testing-library/react'
+import { act, renderHook, waitFor } from '@testing-library/react'
 import { useCompanyStageContext } from '@/app/interview/hooks/useCompanyStageContext'
 
 // SOCAIAGENT-853: 企業の募集職種と、予定にある次の面接の段階を取る。失敗しても選択を止めない。
@@ -27,13 +27,45 @@ describe('useCompanyStageContext', () => {
     })
   })
 
-  it('取得に失敗したら、募集職種なし・段階は指定なし（従来どおり）', async () => {
-    global.fetch = jest.fn(() => json({ error: 'x' }, false)) as unknown as typeof fetch
+  // CodeRabbit 4903475485: 失敗を正常な0件と区別し、取得ごとのエラーと再試行を返す
+  it('取得に失敗したら、0件とは区別してエラーを返し、再試行で取り直せる', async () => {
+    let fail = true
+    global.fetch = jest.fn((input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/job-positions')) return fail ? json({ error: 'x' }, false) : json({ positions: [{ id: 1, title: '組込み' }] })
+      if (fail) return Promise.reject(new TypeError('network'))
+      return json([{ company_name: 'A社', stage: '2次面接', scheduled_at: future }])
+    }) as unknown as typeof fetch
     const { result } = renderHook(() => useCompanyStageContext(3, 'A社'))
-    await waitFor(() => expect(global.fetch).toHaveBeenCalledTimes(2))
+    await waitFor(() => {
+      expect(result.current.positionsError).toBe(true)
+      expect(result.current.scheduleError).toBe(true)
+    })
     expect(result.current.positions).toEqual([])
-    // 予定が読めなくても「取り終えた」として指定なしを返す（学生が選ぶ）
+    // 予定が読めないあいだは段階を決めない（取り直せたら選べるように）
+    expect(result.current.scheduled).toBeNull()
+
+    fail = false
+    act(() => {
+      result.current.retryPositions()
+      result.current.retrySchedule()
+    })
+    await waitFor(() => {
+      expect(result.current.positions).toEqual([{ id: 1, title: '組込み' }])
+      expect(result.current.scheduled).toEqual({ companyName: 'A社', stage: 'second' })
+    })
+    expect(result.current.positionsError).toBe(false)
+    expect(result.current.scheduleError).toBe(false)
+  })
+
+  it('正常に0件なら、エラーにしない', async () => {
+    global.fetch = jest.fn((input: RequestInfo | URL) =>
+      String(input).includes('/job-positions') ? json({ positions: [] }) : json([])) as unknown as typeof fetch
+    const { result } = renderHook(() => useCompanyStageContext(3, 'A社'))
     await waitFor(() => expect(result.current.scheduled).toEqual({ companyName: 'A社', stage: '' }))
+    await waitFor(() => expect(global.fetch).toHaveBeenCalledTimes(2))
+    expect(result.current.positionsError).toBe(false)
+    expect(result.current.scheduleError).toBe(false)
   })
 
   it('予定は最初に1回だけ取り、企業名が変わったら手元の予定から段階を出し直す', async () => {

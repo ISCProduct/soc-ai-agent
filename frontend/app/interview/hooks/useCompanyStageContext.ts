@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { authService } from '@/lib/auth'
 import { fetchWithTimeout } from '@/lib/fetch-timeout'
 import {
@@ -15,39 +15,49 @@ export type ScheduledStage = { companyName: string; stage: InterviewStage | '' }
 
 /**
  * 選んだ企業の募集職種と、予定にあるその企業の次の面接の段階を取る（SOCAIAGENT-853）。
- * どちらも付加情報なので、取得中・失敗は「無し」として扱い、選択を止めない。
+ * どちらも付加情報なので、取得中・失敗でも手で選べる。失敗は正常な0件と区別して取得ごとに返し、再試行できる。
+ * 予定が読めないあいだは scheduled を null のままにする（取り直せたら、その時点で段階を選べるように）。
  * 企業を切り替えたら前の企業の募集職種は消し、遅れて返った前の応答は捨てる。
- * 予定の一覧は最初に1回だけ取り、企業名が変わったら手元の一覧から段階を出し直す（入力1文字ごとに取らない）。
+ * 予定の一覧は最初に1回（と再試行のとき）だけ取り、企業名が変わったら手元の一覧から段階を出し直す（入力1文字ごとに取らない）。
  */
 export function useCompanyStageContext(companyId: number, companyName: string) {
   const [positions, setPositions] = useState<CompanyJobPosition[]>([])
+  const [positionsError, setPositionsError] = useState(false)
+  const [positionsKey, setPositionsKey] = useState(0)
   const [events, setEvents] = useState<unknown[] | null>(null)
+  const [scheduleError, setScheduleError] = useState(false)
+  const [scheduleKey, setScheduleKey] = useState(0)
 
   useEffect(() => {
     setPositions([])
+    setPositionsError(false)
     if (companyId <= 0) return
     let cancelled = false
     void fetchWithTimeout(`/api/companies/${companyId}/job-positions`, { cache: 'no-store' })
       .then(async (res) => {
-        if (!res.ok) return
+        if (!res.ok) throw new Error(`job-positions ${res.status}`)
         const raw: unknown = await res.json()
         if (!cancelled) setPositions(parseCompanyJobPositions(raw))
       })
-      .catch(() => { /* 募集職種は無くても従来の候補で選べる */ })
+      .catch(() => { if (!cancelled) setPositionsError(true) })
     return () => { cancelled = true }
-  }, [companyId])
+  }, [companyId, positionsKey])
 
   useEffect(() => {
     let cancelled = false
+    setScheduleError(false)
     void fetchWithTimeout('/api/schedule', { headers: authService.getUserFetchHeaders(), cache: 'no-store' })
       .then(async (res) => {
-        const raw: unknown = res.ok ? await res.json() : []
+        if (!res.ok) throw new Error(`schedule ${res.status}`)
+        const raw: unknown = await res.json()
         if (!cancelled) setEvents(Array.isArray(raw) ? raw : [])
       })
-      // 予定が読めなければ学生が選ぶ（取り終えた扱いにして、指定なしを返す）
-      .catch(() => { if (!cancelled) setEvents([]) })
+      .catch(() => { if (!cancelled) setScheduleError(true) })
     return () => { cancelled = true }
-  }, [])
+  }, [scheduleKey])
+
+  const retryPositions = useCallback(() => setPositionsKey((k) => k + 1), [])
+  const retrySchedule = useCallback(() => setScheduleKey((k) => k + 1), [])
 
   const name = companyName.trim()
   const scheduled = useMemo<ScheduledStage | null>(
@@ -55,5 +65,5 @@ export function useCompanyStageContext(companyId: number, companyName: string) {
     [events, name],
   )
 
-  return { positions, scheduled }
+  return { positions, positionsError, retryPositions, scheduled, scheduleError, retrySchedule }
 }

@@ -81,4 +81,13 @@ describe('lobbyDraft', () => {
     const bad = parseInterviewLobbyDraft(JSON.stringify({ company: { id: 3, name: 'A社' }, stage: 'third' }))
     expect(bad?.stage).toBe('')
   })
+
+  // CodeRabbit 4903475486: Backend は Unicode 文字数で 255 まで許すので、サロゲートペアを途中で切らない
+  it('職種名は文字数で 255 までに切り、サロゲートペアを分割しない', () => {
+    const title = 'A'.repeat(254) + '𠮷'
+    const draft = parseInterviewLobbyDraft(JSON.stringify({ company: { id: 3, name: 'A社' }, positionTitle: title }))
+    expect(draft?.positionTitle).toBe(title)
+    const long = parseInterviewLobbyDraft(JSON.stringify({ company: { id: 3, name: 'A社' }, positionTitle: '𠮷'.repeat(300) }))
+    expect(long?.positionTitle).toBe('𠮷'.repeat(255))
+  })
 })

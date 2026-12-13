@@ -117,8 +117,9 @@ function InterviewContent() {
 
   // 面接の段階の初期選択（SOCAIAGENT-853）。
   // 予定に次の面接があれば、その企業の予定を取り終えた時点で1回だけ、その段階を選んでおく。
-  // 学生が手で選んだあとは適用しない（遅れて届いた予定で上書きしない）。選択画面のときだけ動かし、
-  // 下書きから復元したロビーの段階は上書きしない。
+  // 学生が手で選んだあとは適用しない（遅れて届いた予定で上書きしない）。選択画面のときだけ動かす。
+  // ロビーにいる間に予定が届いたら、選択画面へ戻ったときに適用する（status を依存に入れる）。
+  // 下書きから復元した段階は、適用済みとして記録して上書きしない。
   const stageTouchedRef = useRef(false)
   const stageAppliedForRef = useRef<string | null>(null)
   const chooseInterviewStage = useCallback((stage: InterviewStage | '') => {
@@ -152,7 +153,7 @@ function InterviewContent() {
     if (!name || scheduledStage.companyName !== name || stageAppliedForRef.current === name) return
     stageAppliedForRef.current = name
     setInterviewStage(scheduledStage.stage)
-  }, [scheduledStage])
+  }, [status, scheduledStage])
 
   // リロード時: sessionStorage の下書きからロビー（企業・職種）を復元する
   useEffect(() => {
@@ -164,6 +165,7 @@ function InterviewContent() {
     setSelectedPosition(resolvePositionFromDraft(draft.positionId, draft.positionCategory, draft.positionTitle))
     setPositionCategory(draft.positionCategory)
     setInterviewStage(draft.stage ?? '')
+    stageAppliedForRef.current = draft.company.name.trim()
     setStatus('lobby')
   }, [loading, searchParams])
 
@@ -403,6 +405,10 @@ function InterviewContent() {
         onRetryHints={retryHints}
         questionDurationSeconds={questionDurationSeconds}
         companyPositions={companyStage.positions}
+        companyPositionsError={companyStage.positionsError}
+        onRetryCompanyPositions={companyStage.retryPositions}
+        scheduleError={companyStage.scheduleError}
+        onRetrySchedule={companyStage.retrySchedule}
         interviewStage={interviewStage}
         setInterviewStage={chooseInterviewStage}
         onStartInterview={() => {

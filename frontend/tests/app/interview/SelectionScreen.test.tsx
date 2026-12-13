@@ -433,4 +433,29 @@ describe('SelectionScreen', () => {
     const group = screen.getByRole('radiogroup', { name: '面接の段階' })
     expect(within(group).getByRole('radio', { name: '最終面接' })).toBeChecked()
   })
+
+  // CodeRabbit 4903475485: 募集職種・予定の取得失敗を見せ、手で選べるまま再試行できる
+  it('募集職種と予定の取得失敗を表示し、それぞれ再試行できる。手で選ぶこともできる', () => {
+    const onRetryCompanyPositions = jest.fn()
+    const onRetrySchedule = jest.fn()
+    const setInterviewStage = jest.fn()
+    renderScreen({
+      interviewCompany: { id: 3, name: 'A社' },
+      companyPositionsError: true,
+      onRetryCompanyPositions,
+      scheduleError: true,
+      onRetrySchedule,
+      setInterviewStage,
+    })
+    const alerts = screen.getAllByRole('alert')
+    const positionsAlert = alerts.find((a) => a.textContent?.includes('募集職種を読み込めませんでした'))!
+    const scheduleAlert = alerts.find((a) => a.textContent?.includes('予定を読み込めませんでした'))!
+    fireEvent.click(within(positionsAlert).getByRole('button', { name: '再試行' }))
+    fireEvent.click(within(scheduleAlert).getByRole('button', { name: '再試行' }))
+    expect(onRetryCompanyPositions).toHaveBeenCalledTimes(1)
+    expect(onRetrySchedule).toHaveBeenCalledTimes(1)
+    fireEvent.click(within(screen.getByRole('radiogroup', { name: '面接の段階' })).getByRole('radio', { name: '一次面接' }))
+    expect(setInterviewStage).toHaveBeenCalledWith('first')
+    expect(screen.getByRole('radiogroup', { name: '応募職種' })).toBeInTheDocument()
+  })
 })

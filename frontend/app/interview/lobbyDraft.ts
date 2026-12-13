@@ -49,7 +49,8 @@ export function parseInterviewLobbyDraft(raw: string | null): InterviewLobbyDraf
       },
       positionId,
       positionCategory,
-      positionTitle: typeof data.positionTitle === 'string' ? data.positionTitle.trim().slice(0, 255) : undefined,
+      // Backend（JobInput.Validate）と同じく文字数で切る。slice だとサロゲートペアを分割する
+      positionTitle: typeof data.positionTitle === 'string' ? Array.from(data.positionTitle.trim()).slice(0, 255).join('') : undefined,
       stage: INTERVIEW_STAGES.find((s) => s.id === data.stage)?.id ?? '',
       savedAt: typeof data.savedAt === 'number' ? data.savedAt : Date.now(),
     }

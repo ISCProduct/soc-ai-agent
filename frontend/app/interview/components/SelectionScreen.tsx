@@ -114,6 +114,11 @@ export interface SelectionScreenProps {
   /** 面接の段階。'' は指定なし（従来どおりの質問） */
   interviewStage?: InterviewStage | ''
   setInterviewStage?: (stage: InterviewStage | '') => void
+  /** 募集職種・予定の取得に失敗したか（正常な0件とは別）。失敗しても手で選べる */
+  companyPositionsError?: boolean
+  onRetryCompanyPositions?: () => void
+  scheduleError?: boolean
+  onRetrySchedule?: () => void
 }
 
 /**
@@ -153,6 +158,10 @@ export default function SelectionScreen({
   companyPositions = [],
   interviewStage = '',
   setInterviewStage = () => {},
+  companyPositionsError = false,
+  onRetryCompanyPositions = () => {},
+  scheduleError = false,
+  onRetrySchedule = () => {},
 }: SelectionScreenProps) {
   // 入力中の企業名解決は親の一覧取得と同様にデバウンスし、1文字ごとの API 連打を避ける。
   // allCompanies に名前一致がある場合は API を呼ばず、id:0 の仮選択を登録企業へ昇格させる。
@@ -474,6 +483,17 @@ export default function SelectionScreen({
               <Paper elevation={0} sx={{ p: 3, borderRadius: 2, border: `1px solid ${UI.ruleSoft}` }}>
                 <Typography sx={{ fontWeight: 700, fontSize: 17, mb: 2 }}>応募職種</Typography>
 
+                {companyPositionsError && (
+                  <Alert
+                    severity="warning"
+                    role="alert"
+                    sx={{ mb: 2 }}
+                    action={<Button color="inherit" size="small" onClick={onRetryCompanyPositions}>再試行</Button>}
+                  >
+                    この企業の募集職種を読み込めませんでした。下の一覧から選んで練習できます。
+                  </Alert>
+                )}
+
                 {companyPositions.length > 0 && (
                   <Box sx={{ mb: 2.5 }}>
                     <Typography id="company-positions-label" sx={{ fontWeight: 700, fontSize: 13, color: UI.inkSoft, mb: 0.5 }}>
@@ -595,6 +615,16 @@ export default function SelectionScreen({
                 <Typography sx={{ fontSize: 13, color: UI.inkFaint, mb: 1.5 }}>
                   選ぶと、その段階でよく聞かれる内容を重点に練習します。予定に次の面接があれば、その段階を選んであります。
                 </Typography>
+                {scheduleError && (
+                  <Alert
+                    severity="warning"
+                    role="alert"
+                    sx={{ mb: 1.5 }}
+                    action={<Button color="inherit" size="small" onClick={onRetrySchedule}>再試行</Button>}
+                  >
+                    予定を読み込めませんでした。段階は手で選べます。
+                  </Alert>
+                )}
                 <RadioGroup
                   row
                   aria-labelledby="interview-stage-label"
