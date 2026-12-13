@@ -20,6 +20,7 @@ const ensureFreshAdminToken = authService.ensureFreshAdminToken as jest.Mock
 jest.mock('@/lib/auth', () => ({
   authService: {
     ensureFreshAdminToken: jest.fn(),
+    getStoredUser: () => ({ is_admin: true }),
   },
 }))
 
