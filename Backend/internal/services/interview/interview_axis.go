@@ -177,19 +177,37 @@ func ContainsDiscriminatoryQuestion(text string) bool {
 }
 
 // discriminatoryHit は ContainsDiscriminatoryQuestion に、学生の直前の回答のなぞり返しの免除を加える。
-// 当たった語がそのまま学生の回答に含まれていれば、面接官が学生の言葉をなぞっただけとみなして数えない
-// （「文系出身とのことですが」「実家の農業を手伝った経験で」など。誤検知で定型質問に差し替わるのを防ぐ）。
-// ponytail: 語単位の免除。学生が自分から触れた話題を面接官が掘り下げる質問は検出しない。必要なら文単位の判定を足す。
+// 当たった語に前の2文字、または後ろの2文字を足した並びがそのまま学生の回答にあるときだけ、面接官が学生の言葉を
+// なぞったとみなして数えない（「文系出身とのことですが」「実家の農業を手伝った経験で」など）。
+// 「宗教の授業」と答えた直後の「宗教は何か」のように、語が同じでも前後が違えば数える。
+// ponytail: 文字の並びでの免除。学生と同じ言い回しで同じ話題を掘り下げる質問は検出しない。
 func discriminatoryHit(text, answer string) bool {
-	text = educationOrigin.ReplaceAllString(benignCompounds.Replace(text), "")
+	text, answer = normalizeForDiscrimination(text), normalizeForDiscrimination(answer)
 	for _, re := range discriminatoryPatterns {
-		for _, m := range re.FindAllString(text, -1) {
-			if answer == "" || !strings.Contains(answer, m) {
+		for _, loc := range re.FindAllStringIndex(text, -1) {
+			if !echoesAnswer(text, loc, answer) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+func normalizeForDiscrimination(s string) string {
+	return educationOrigin.ReplaceAllString(benignCompounds.Replace(s), "")
+}
+
+// echoesAnswer は text[loc] に前の2文字か後ろの2文字を足した並びが answer にあるかを返す。
+func echoesAnswer(text string, loc []int, answer string) bool {
+	if answer == "" {
+		return false
+	}
+	m := text[loc[0]:loc[1]]
+	pre, post := []rune(text[:loc[0]]), []rune(text[loc[1]:])
+	if len(pre) >= 2 && strings.Contains(answer, string(pre[len(pre)-2:])+m) {
+		return true
+	}
+	return len(post) >= 2 && strings.Contains(answer, m+string(post[:2]))
 }
 
 // axisTopicName は軸スロットを面接官のプロンプトで指す固定名（軸の名前は含めない）。
@@ -201,8 +219,9 @@ func directiveAsksQuestion(d *questionDirective) bool {
 	if d == nil {
 		return false
 	}
-	// 逆質問はその深掘りも含めて対象外（Source が follow_up でも Category は引き継ぐ）
-	return d.Category != interviewTopics[len(interviewTopics)-1]
+	// 標準トピックの逆質問とその深掘りは対象外。企業の質問（深掘りも CompanyQuestionID を引き継ぐ）は、
+	// 企業がカテゴリを自由に付けられるので、カテゴリが「逆質問」でも対象にする
+	return d.CompanyQuestionID != nil || d.Category != interviewTopics[len(interviewTopics)-1]
 }
 
 // guardAIText は質問を求めるターンの面接官の返答に差別質問の検査を掛ける。学生の回答そのものには使わない。
@@ -230,7 +249,7 @@ func (s *InterviewService) guardAIText(d *questionDirective, answer, text string
 }
 
 // selfIntroFallbackQuestion は冒頭（自己紹介・志望動機）の質問を差し替えるときの定型文。
-const selfIntroFallbackQuestion = "本日はよろしくお願いします。まず、簡単に自己紹介と、志望された理由を教えてください。"
+const selfIntroFallbackQuestion = "簡単に自己紹介と、志望された理由を教えてください。"
 
 // fallbackQuestion は差別質問を差し替えるときの定型の質問。質問キューの文がそのまま聞ける質問
 // （軸スロットの定型質問・企業のカスタム質問など）で検査を通るならそれを使い、出題の狙いを保つ。

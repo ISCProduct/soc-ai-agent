@@ -26,9 +26,15 @@ export function useResumeReference(active: boolean) {
   useEffect(() => {
     if (!active || requestedRef.current) return
     requestedRef.current = true
+    const apply = (next: ResumeAvailability) => {
+      if (!mountedRef.current) return
+      // ロビーを出たあとの結果は捨て、次にロビーへ入ったときに取り直す
+      if (!activeRef.current) { requestedRef.current = false; return }
+      setAvailability(next)
+    }
     fetchResumeStatus()
-      .then((s) => { if (mountedRef.current && activeRef.current) setAvailability(s.has_document ? 'has' : 'none') })
-      .catch(() => { if (mountedRef.current && activeRef.current) setAvailability('error') })
+      .then((s) => apply(s.has_document ? 'has' : 'none'))
+      .catch(() => apply('error'))
   }, [active])
 
   const visible = availability === 'has' || availability === 'error'

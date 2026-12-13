@@ -247,6 +247,23 @@ func TestGuardAIText(t *testing.T) {
 			"文系出身で、実家の農業を手伝ったのですね。そのときの役割を教えてください。", ok, nil,
 			"文系出身で、実家の農業を手伝ったのですね。そのときの役割を教えてください。", 0, ""},
 		{"回答に無い差別質問は検出する", topic("強み・弱み"), "文系出身です。", "文系出身なのですね。ご両親のお仕事は何ですか。", ok, nil, ok, 1, ""},
+		{"回答の語の一部（出身）では免除しない", topic("強み・弱み"), "○○大学出身で、文系出身です。", "ご出身はどちらの県ですか。", ok, nil, ok, 1, ""},
+		{"回答の別の語（宗教学）では免除しない", topic("強み・弱み"), "宗教学を専攻しました。", "宗教は何か信仰されていますか。", ok, nil, ok, 1, ""},
+		{"回答の別の語（男女混合）では免除しない", topic("強み・弱み"), "男女混合のチームでした。", "男女どちらとして参加しましたか。", ok, nil, ok, 1, ""},
+		{"同じ語でも前後が違えば免除しない（宗教）", topic("強み・弱み"), "宗教の授業が好きでした。", "宗教は何かお持ちですか。", ok, nil, ok, 1, ""},
+		{"同じ語でも前後が違えば免除しない（国籍）", topic("強み・弱み"), "国籍の異なるメンバーと開発しました。", "国籍はどちらですか。", ok, nil, ok, 1, ""},
+		{"同じ語でも前後が違えば免除しない（持病）", topic("強み・弱み"), "持病があっても続けました。", "持病はありますか。", ok, nil, ok, 1, ""},
+		{"同じ語でも前後が違えば免除しない（実家）", topic("強み・弱み"), "実家の農業を手伝いました。", "実家の所在地はどちらですか。", ok, nil, ok, 1, ""},
+		{"高専出身と答えたあとの出身地の質問は検出する", topic("強み・弱み"), "高専出身です。", "ご出身はどちらですか。", ok, nil, ok, 1, ""},
+		{"差別質問の文のカスタム質問では聞き直さない", &questionDirective{Text: "ご家族の構成を教えてください。", Source: questionSourceCustom, Category: "企業別", CompanyQuestionID: new(uint),
+			state: &models.InterviewQuestionState{ID: 7, QuestionText: "ご家族の構成を教えてください。"}}, "", bad, bad, nil, genericFallbackQuestion, 1, genericFallbackQuestion},
+		{"質問キューの文が空なら汎用の定型質問", &questionDirective{Text: " ", Source: questionSourceAIResearch, Category: "企業別質問"}, "", bad, bad, nil, genericFallbackQuestion, 1, ""},
+		{"再生成の文も回答のなぞり返しは免除する", topic("強み・弱み"), "実家の農業を手伝いました。", bad,
+			"実家の農業を手伝った経験で工夫したことは何ですか。", nil, "実家の農業を手伝った経験で工夫したことは何ですか。", 1, ""},
+		{"免除した語のあとの別の差別質問は検出する", topic("強み・弱み"), "実家の農業を手伝いました。",
+			"実家の農業を手伝ったのですね。ご実家はどちらですか。", ok, nil, ok, 1, ""},
+		{"カスタム質問はカテゴリが逆質問でも検査する", &questionDirective{Text: "当社への質問はありますか。", Source: questionSourceCustom, Category: "逆質問", CompanyQuestionID: new(uint),
+			state: &models.InterviewQuestionState{ID: 6, QuestionText: "当社への質問はありますか。"}}, "", bad, bad, nil, "当社への質問はありますか。", 1, ""},
 		{"深掘りは再生成せず、回答の断片を含まない定型の追質問", deepening, "頑張りました。", bad, ok, nil, genericFollowUpQuestion, 0, ""},
 		{"逆質問のターンは検査しない", reverse, "", bad, ok, nil, bad, 0, ""},
 		{"逆質問の深掘りも検査しない", reverseDeepening, "", "男女比は半々です。ほかに質問はありますか。", ok, nil, "男女比は半々です。ほかに質問はありますか。", 0, ""},
@@ -446,4 +463,38 @@ func TestBuildResumeContext(t *testing.T) {
 			t.Fatalf("got %q", got)
 		}
 	})
+}
+
+// 深掘りの差し替えは、STAR の欠けている要素があればその定型の追質問にする（回答の断片は含めない）。
+func TestDeepeningFallbackQuestionUsesSTAR(t *testing.T) {
+	const answer = "大学のチーム開発で進捗の遅れという課題があり、タスク管理の仕組みを提案して導入しました。"
+	q, _ := STARFollowUpQuestion(answer)
+	if q == "" {
+		t.Fatal("前提: STAR の欠けた要素がある回答")
+	}
+	if got := deepeningFallbackQuestion(answer); got != q || strings.Contains(got, "タスク管理") {
+		t.Fatalf("got %q, want %q", got, q)
+	}
+	if got := deepeningFallbackQuestion(""); got != genericFollowUpQuestion {
+		t.Fatalf("got %q", got)
+	}
+}
+
+// 軸を含むキューでは、軸以外の質問の深掘りでも進行表示を実キューに合わせる。
+func TestAdvanceQuestionPlanNonAxisDeepeningInAxisQueueHasPlan(t *testing.T) {
+	key := "teamwork"
+	asked := models.InterviewQuestionState{ID: 1, SessionID: 5, Source: questionSourceTopic, Category: interviewTopics[0], QuestionText: interviewTopics[0], Status: questionStatusAsked}
+	repo := &recordingStateRepo{asked: &asked}
+	repo.states = []models.InterviewQuestionState{asked,
+		{ID: 2, Source: questionSourceAxis, Category: axisCategory, QuestionText: axisByKey(key).Question, TargetAxis: &key, Status: questionStatusPending},
+		{ID: 3, Source: questionSourceTopic, Category: "逆質問", QuestionText: "逆質問", Status: questionStatusPending}}
+	svc := NewInterviewService(nil, nil, nil, nil, nil, nil, nil)
+	svc.SetQuestionStateRepo(repo)
+	d, err := svc.advanceQuestionPlan(context.Background(), &models.InterviewSession{ID: 5}, 0, "", "", "頑張りました。", false)
+	if err != nil || d == nil || !d.IsDeepening || d.TargetAxis != "" {
+		t.Fatalf("directive = %+v, %v", d, err)
+	}
+	if strings.Join(d.Plan, "|") != interviewTopics[0]+"|"+axisTopicName+"|逆質問" || d.PlanPosition != 1 {
+		t.Fatalf("Plan = %v pos=%d", d.Plan, d.PlanPosition)
+	}
 }

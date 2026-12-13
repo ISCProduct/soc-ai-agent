@@ -90,16 +90,19 @@ var (
 	resumeKeepHeadings = []string{"学歴", "職歴", "職務経歴", "職務経験", "資格", "免許", "自己PR", "志望動機", "スキル"}
 	resumeDropHeadings = []string{"氏名", "基本情報", "個人情報", "連絡先", "写真", "本人希望", "本人希望記入", "履歴書", "職務経歴書"}
 	// 要配慮の語。見出しらしい行のどこに含まれていても、その節を丸ごと落とす（「家族構成」「趣味・特技・健康状態」など）
-	resumeSensitiveHeadingWords = []string{"家族", "健康", "宗教", "政党", "思想", "信条", "通勤", "扶養", "配偶", "住所", "趣味", "特技"}
-	// 見出しらしくない行（空白・数字・句点を含む本文）は、要配慮の語を含んでも見出しとみなさない
-	resumeNotHeadingLike = regexp.MustCompile(`[\s　0-9０-９。]`)
+	resumeSensitiveHeadingWords = []string{"家族", "健康", "宗教", "政党", "思想", "信条", "通勤", "扶養", "配偶", "住所", "趣味", "特技",
+		"障害", "障がい", "病", "通院", "配慮", "国籍", "本籍", "出身", "賞罰", "最寄", "生年", "性別"}
+	// 見出しらしくない行（数字・句点を含む本文）は、要配慮の語を含んでも見出しとみなさない
+	resumeNotHeadingLike = regexp.MustCompile(`[0-9０-９。]`)
+	// resumeMaxHeadingPartRunes は見出しの区切った各部分の長さの上限。「健康管理アプリを開発」のような本文行を見出しにしない
+	resumeMaxHeadingPartRunes = 6
 	// 見出しの区切り（「学歴・職歴」「資格／免許」）
 	resumeHeadingSplit = regexp.MustCompile(`[・/／＆&、]`)
 	headingTrim        = "【】[]■□●◆◇▼▽★☆:： 　"
 	pr                 = strings.NewReplacer("ＰＲ", "PR", "Ｐ Ｒ", "PR")
 
 	// 属性の行（定型パターン）。見出しが取れない履歴書でも、これらの行は送らない。
-	resumeAttributeLine = regexp.MustCompile(`^\s*(氏名|ふりがな|フリガナ|名前|生年月日|年齢|性別|住所|現住所|電話|TEL|Tel|tel|携帯|メール|E-?mail|e-?mail|mail|本籍|国籍|配偶者|扶養|連絡先|血液型|家族|健康|宗教|支持政党|通勤)` +
+	resumeAttributeLine = regexp.MustCompile(`^\s*(氏名|ふりがな|フリガナ|名前|生年月日|年齢|性別|住所|現住所|電話|TEL|Tel|tel|携帯|メール|E-?mail|e-?mail|mail|本籍|国籍|配偶者|扶養|連絡先|血液型|家族|健康|宗教|支持政党|通勤|出身地|障害|持病|賞罰|最寄)` +
 		`|生年月日|\d{4}年\s*\d{1,2}月\s*\d{1,2}日\s*生|満\s*\d{1,2}\s*歳|〒\s*\d{3}-?\d{4}|\d{1,5}丁目` +
 		`|0\d{1,4}-\d{1,4}-\d{3,4}|[A-Za-z0-9._+-]+@[A-Za-z0-9-]+\.[A-Za-z0-9.-]+|^\s*(男|女|男性|女性)\s*$|[都道府県].{1,8}[市区町村郡].{0,12}\d`)
 	// 先頭行の氏名らしき行（姓と名を空白で区切った短い行）
@@ -119,16 +122,16 @@ func resumeHeadingKind(line string) (kind, label, rest string) {
 	if label == "" || len([]rune(label)) > 16 {
 		return "", "", ""
 	}
-	// 要配慮の語を含む見出しらしい行は、知らない語が混ざっていても落とす（落とす側を優先）。
-	// ponytail: 「家族経営の店」のような短い本文行も見出しとみなして次の見出しまで落とし得る。送りすぎより落としすぎを選ぶ
-	if !resumeNotHeadingLike.MatchString(label) && slices.ContainsFunc(resumeSensitiveHeadingWords, func(w string) bool { return strings.Contains(label, w) }) {
-		return "drop", label, ""
+	// 要配慮の語を含む見出しらしい行（「家族構成」「趣味・特技・健康状態」）は、知らない語が混ざっていても節ごと落とす。
+	// 見出しらしくない本文行は節を切り替えない（その行は resumeAttributeLine で落ちることがある）。
+	if isSensitiveHeading(label) {
+		return "drop", label, rest
 	}
 	for _, part := range resumeHeadingSplit.Split(label, -1) {
 		part = strings.TrimSuffix(strings.TrimSpace(part), "欄")
 		switch {
 		case slices.Contains(resumeDropHeadings, part):
-			return "drop", label, ""
+			return "drop", label, rest
 		case slices.Contains(resumeKeepHeadings, part):
 			kind = "keep"
 		default:
@@ -136,6 +139,34 @@ func resumeHeadingKind(line string) (kind, label, rest string) {
 		}
 	}
 	return kind, label, rest
+}
+
+// isSensitiveHeading は、区切った各部分が短く（resumeMaxHeadingPartRunes 以下）、既知の見出しか要配慮の語を含み、
+// 1つ以上が要配慮の語を含む行かを返す。
+func isSensitiveHeading(label string) bool {
+	// 「趣　味」のように1文字ずつ空けた見出しは詰めて見る。それ以外で空白を含む行（「家族 父 母」）は本文
+	if fields := strings.Fields(label); len(fields) > 1 {
+		if slices.ContainsFunc(fields, func(f string) bool { return len([]rune(f)) > 1 }) {
+			return false
+		}
+		label = strings.Join(fields, "")
+	}
+	if resumeNotHeadingLike.MatchString(label) {
+		return false
+	}
+	sensitive := false
+	for _, part := range resumeHeadingSplit.Split(label, -1) {
+		part = strings.TrimSuffix(strings.TrimSpace(part), "欄")
+		if part == "" || len([]rune(part)) > resumeMaxHeadingPartRunes {
+			return false
+		}
+		has := slices.ContainsFunc(resumeSensitiveHeadingWords, func(w string) bool { return strings.Contains(part, w) })
+		if !has && !slices.Contains(resumeKeepHeadings, part) && !slices.Contains(resumeDropHeadings, part) {
+			return false
+		}
+		sensitive = sensitive || has
+	}
+	return sensitive
 }
 
 // sanitizeResume は履歴書本文から、学歴・職歴・資格・自己PR・志望動機の節だけを残す。
@@ -154,6 +185,9 @@ func sanitizeResume(text string) string {
 			continue
 		}
 		if kind, label, rest := resumeHeadingKind(line); kind != "" {
+			if kind == "drop" && rest != "" {
+				continue // 「性別: 男」のように値が同じ行にある項目は、その行だけ落として節は切り替えない
+			}
 			section = kind
 			if kind == "keep" {
 				out = append(out, label)
