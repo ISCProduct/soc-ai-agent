@@ -14,6 +14,8 @@ import {
   TableCell,
   TableHead,
   TableRow,
+  ToggleButton,
+  ToggleButtonGroup,
   Typography,
 } from '@mui/material'
 import { PageContainer } from '@/components/admin/PageContainer'
@@ -30,8 +32,25 @@ import {
 import { applicationMark } from '@/lib/company/marks'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ListSkeleton } from '@/components/common/ListSkeleton'
+import { ConfirmDialog } from '@/components/common/ConfirmDialog'
+import { SelectionBoard } from '@/components/company-portal/SelectionBoard'
+import { InterviewDialog } from '@/components/company-portal/InterviewDialog'
+import {
+  INTERVIEW_STAGES,
+  SELECTION_STAGE_LABELS,
+  toSelectionStage,
+  type InterviewStage,
+  type SelectionStage,
+} from '@/lib/selection-interview'
 
 const PAGE_SIZE = 30
+
+type View = 'list' | 'board'
+
+function defaultInterviewStage(item: ApplicationListItem): InterviewStage {
+  const stage = toSelectionStage(item.selection_stage)
+  return INTERVIEW_STAGES.find((s) => s === stage) ?? 'first'
+}
 
 function formatDate(value?: string): string {
   if (!value) return '—'
@@ -51,6 +70,10 @@ export default function CompanyPortalApplicationsPage() {
   const [counts, setCounts] = useState<Record<string, number>>({})
   const [error, setError] = useState('')
   const [updatingId, setUpdatingId] = useState<number | null>(null)
+  const [view, setView] = useState<View>('list')
+  const [rejecting, setRejecting] = useState<ApplicationListItem | null>(null)
+  const [scheduling, setScheduling] = useState<ApplicationListItem | null>(null)
+  const [notice, setNotice] = useState('')
   const requestSeq = useRef(0)
 
   const loadCounts = useCallback(async () => {
@@ -115,6 +138,22 @@ export default function CompanyPortalApplicationsPage() {
     }
   }
 
+  // 選考ステップの変更（SOCAIAGENT-911）。選考ステータスは書き換えない。
+  const onMoveStage = async (item: ApplicationListItem, next: SelectionStage) => {
+    setUpdatingId(item.id)
+    setNotice('')
+    try {
+      await companyApplicationService.updateStage(item.id, next)
+      await load(offset, status)
+      setNotice(`${item.student_name || '非公開の学生'}を${SELECTION_STAGE_LABELS[next]}にしました`)
+      setError('')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '更新できませんでした')
+    } finally {
+      setUpdatingId(null)
+    }
+  }
+
   if (loading) {
     return (
       <PageContainer maxWidth={1080}>
@@ -140,6 +179,26 @@ export default function CompanyPortalApplicationsPage() {
           {error}
         </Alert>
       )}
+      {notice && (
+        <Alert severity="success" sx={{ mb: 2 }} role="status">
+          {notice}
+        </Alert>
+      )}
+
+      <ToggleButtonGroup
+        exclusive
+        value={view}
+        onChange={(_, next: View | null) => next && setView(next)}
+        aria-label="表示の切り替え"
+        sx={{ mb: 2 }}
+      >
+        <ToggleButton value="list" sx={{ minHeight: 44, px: 2 }}>
+          一覧
+        </ToggleButton>
+        <ToggleButton value="board" sx={{ minHeight: 44, px: 2 }}>
+          選考ボード
+        </ToggleButton>
+      </ToggleButtonGroup>
 
       {(pipelineTotal(counts) > 0 || status) && (
         <PipelineBand
@@ -185,6 +244,15 @@ export default function CompanyPortalApplicationsPage() {
             }
           />
         </Paper>
+      ) : view === 'board' ? (
+        <SelectionBoard
+          items={items}
+          isOwner={isOwner}
+          busyId={updatingId}
+          onMove={(item, next) => void onMoveStage(item, next)}
+          onReject={setRejecting}
+          onSchedule={setScheduling}
+        />
       ) : (
         <Paper
           elevation={0}
@@ -195,6 +263,7 @@ export default function CompanyPortalApplicationsPage() {
               <TableRow>
                 <TableCell>応募者</TableCell>
                 <TableCell>ステータス</TableCell>
+                <TableCell>選考ステップ</TableCell>
                 <TableCell>応募日</TableCell>
                 <TableCell>最終更新</TableCell>
                 {isOwner && <TableCell>次の操作</TableCell>}
@@ -222,6 +291,7 @@ export default function CompanyPortalApplicationsPage() {
                     <TableCell>
                       <MarkLabel {...applicationMark(item.status)} />
                     </TableCell>
+                    <TableCell>{SELECTION_STAGE_LABELS[toSelectionStage(item.selection_stage)]}</TableCell>
                     <TableCell>{formatDate(item.applied_at)}</TableCell>
                     <TableCell>{formatDate(item.status_updated_at)}</TableCell>
                     {isOwner && (
@@ -283,6 +353,34 @@ export default function CompanyPortalApplicationsPage() {
             次へ
           </Button>
         </Box>
+      )}
+
+      <ConfirmDialog
+        open={rejecting !== null}
+        title="不合格にしますか"
+        message={`${rejecting?.student_name || '非公開の学生'}の選考ステップを不合格にします。この操作は取り消せません。学生に見える選考ステータスは変わらないため、必要なら一覧から選考ステータスも更新してください。`}
+        confirmLabel="不合格にする"
+        destructive
+        onConfirm={async () => {
+          if (rejecting) await onMoveStage(rejecting, 'rejected')
+          setRejecting(null)
+        }}
+        onCancel={() => setRejecting(null)}
+      />
+      {scheduling && (
+        <InterviewDialog
+          key={scheduling.id}
+          open
+          studentLabel={scheduling.student_name || '非公開の学生'}
+          defaultStage={defaultInterviewStage(scheduling)}
+          onClose={() => setScheduling(null)}
+          onSubmit={async (input) => {
+            await companyApplicationService.createInterview(scheduling.id, input)
+            setScheduling(null)
+            setNotice('面接を設定しました。学生の選考管理画面に参加ボタンが表示されます。')
+            await load(offset, status)
+          }}
+        />
       )}
     </PageContainer>
   )

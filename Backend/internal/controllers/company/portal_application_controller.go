@@ -44,9 +44,10 @@ type portalStudentCounter interface {
 }
 
 type CompanyPortalApplicationController struct {
-	apps     portalApplicationLister
-	jobs     portalJobCounter
-	students portalStudentCounter
+	apps      portalApplicationLister
+	jobs      portalJobCounter
+	students  portalStudentCounter
+	selection portalSelection
 }
 
 func NewCompanyPortalApplicationController(
@@ -130,6 +131,10 @@ type applicationItem struct {
 	AppliedAt       *time.Time `json:"applied_at"`
 	StatusUpdatedAt *time.Time `json:"status_updated_at"`
 	CreatedAt       time.Time  `json:"created_at"`
+	// SelectionStage は本選考の選考ステップ（SOCAIAGENT-911）。ステップ未設定の応募は screening。
+	SelectionStage string `json:"selection_stage,omitempty"`
+	// Interviews はこの応募に設定した面接の予定（日時順）。
+	Interviews []models.SelectionInterview `json:"interviews,omitempty"`
 }
 
 func toApplicationItem(a *models.UserApplicationStatus, studentName string) applicationItem {
@@ -186,9 +191,20 @@ func (c *CompanyPortalApplicationController) List(ctx echo.Context) error {
 		return httpapi.InternalError(err)
 	}
 
+	var stages map[uint]string
+	var interviews map[uint][]models.SelectionInterview
+	if c.selection != nil {
+		stages, interviews, err = c.selection.ForCompanyApplications(ctx.Request().Context(), companyID, apps)
+		if err != nil {
+			return mapSelectionError(err)
+		}
+	}
+
 	items := make([]applicationItem, len(apps))
 	for i, a := range apps {
 		items[i] = toApplicationItem(a, names[a.UserID])
+		items[i].SelectionStage = stages[a.ID]
+		items[i].Interviews = interviews[a.ID]
 	}
 
 	return ctx.JSON(http.StatusOK, applicationListResponse{

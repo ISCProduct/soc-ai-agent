@@ -1,4 +1,5 @@
 import { companyAuthService } from '@/lib/company/auth'
+import type { InterviewStage, MeetingProvider, SelectionInterview, SelectionStage } from '@/lib/selection-interview'
 
 // 企業ポータルのダッシュボードと応募者管理（#1320）。
 //
@@ -25,6 +26,18 @@ export interface ApplicationListItem {
   applied_at?: string
   status_updated_at?: string
   created_at: string
+  // 本選考の選考ステップ（SOCAIAGENT-911）。未設定の応募は screening。
+  selection_stage?: SelectionStage
+  // この応募に設定した面接の予定（日時順）。
+  interviews?: SelectionInterview[]
+}
+
+export interface CreateInterviewInput {
+  stage: InterviewStage
+  // ISO 8601（タイムゾーン付き）
+  scheduled_at: string
+  meeting_provider: MeetingProvider
+  meeting_url: string
 }
 
 export interface ApplicationListResult {
@@ -75,7 +88,19 @@ export function statusLabel(status: string): string {
   return APPLICATION_STATUS_LABELS[status] ?? status
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function errorMessageFrom(res: Response): Promise<string | null> {
+  try {
+    const body: unknown = await res.json()
+    if (body && typeof body === 'object' && 'error' in body && typeof body.error === 'string') {
+      return body.error
+    }
+  } catch {
+    // 本文が JSON でなければ既定の文言を使う。
+  }
+  return null
+}
+
+async function request<T>(path: string, init?: RequestInit, conflictMessage?: string): Promise<T> {
   const res = await fetch(`/api/company-portal${path}`, {
     ...init,
     headers: {
@@ -90,7 +115,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     }
     if (res.status === 409) {
       // 遷移表に無い変更。画面の選択肢が古い可能性がある。
-      throw new Error('この選考ステータスへは変更できません。画面を再読み込みしてください。')
+      throw new Error(conflictMessage ?? 'この選考ステータスへは変更できません。画面を再読み込みしてください。')
+    }
+    if (res.status === 422) {
+      // 入力の誤り。サーバーの文言（日本語）をそのまま見せる。
+      throw new Error((await errorMessageFrom(res)) ?? '入力内容を確認してください。')
     }
     throw new Error('リクエストに失敗しました')
   }
@@ -117,5 +146,23 @@ export const companyApplicationService = {
       method: 'PATCH',
       body: JSON.stringify({ status, ...(notes !== undefined ? { notes } : {}) }),
     })
+  },
+
+  // 選考ステップを1つ進める、または不合格にする（SOCAIAGENT-911）。owner のみ。
+  async updateStage(applicationId: number, selectionStage: SelectionStage): Promise<ApplicationListItem> {
+    return request<ApplicationListItem>(
+      `/applications/${applicationId}/stage`,
+      { method: 'PATCH', body: JSON.stringify({ selection_stage: selectionStage }) },
+      'この選考ステップへは変更できません。画面を再読み込みしてください。',
+    )
+  },
+
+  // 面接の予定と Zoom/Meet の面接リンクを設定する（SOCAIAGENT-911）。owner のみ。
+  async createInterview(applicationId: number, input: CreateInterviewInput): Promise<SelectionInterview> {
+    return request<SelectionInterview>(
+      `/applications/${applicationId}/interviews`,
+      { method: 'POST', body: JSON.stringify(input) },
+      '選考が終わった応募には面接を設定できません。画面を再読み込みしてください。',
+    )
   },
 }

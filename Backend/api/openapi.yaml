@@ -776,6 +776,23 @@ components:
         notes: { type: string }
         applied_at: { type: string, format: date-time, nullable: true }
         status_updated_at: { type: string, format: date-time, nullable: true }
+        interviews:
+          type: array
+          description: 本選考の面接の予定と参加リンク（SOCAIAGENT-911）。選考が終わった応募の分は含まない。
+          items: { $ref: "#/components/schemas/SelectionInterview" }
+    SelectionInterview:
+      type: object
+      description: 本選考の面接の予定（SOCAIAGENT-911）。
+      properties:
+        id: { type: integer }
+        application_id: { type: integer }
+        stage: { type: string, enum: [first, second, final] }
+        scheduled_at: { type: string, format: date-time }
+        meeting_provider: { type: string, enum: [zoom, meet] }
+        meeting_url:
+          type: string
+          description: https かつプロバイダの正規ホスト（zoom.us とそのサブドメイン / meet.google.com）の URL だけを保存する。
+        created_at: { type: string, format: date-time }
 paths:
   # ── auth（認証不要）────────────────────────────────
   /api/auth/request-registration:
@@ -6726,6 +6743,88 @@ paths:
           description: 成功
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/CompanyOwnerOnly" }
+
+  /api/company-portal/applications/{id}/stage:
+    patch:
+      tags: [company-portal]
+      summary: 応募の選考ステップを進める（SOCAIAGENT-911）
+      description: |
+        **owner のみ実行できる。** 選考ステップは screening（書類）→ first → second → final → offer の順に1つずつ進む。
+        offer より前の各段階から rejected（不合格）にできる。逆行・段飛ばし・終わった選考の変更は 409。
+        ステップ未設定の応募は screening として扱う。選考ステータス（`/status`）は書き換えない。
+        選考ステータスが終了状態（内定承諾・辞退・不採用）または未応募の応募は 409。
+
+        他社の応募IDを指定された場合は 403。
+      security: [{ companyCookie: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [selection_stage]
+              properties:
+                selection_stage: { type: string, enum: [first, second, final, offer, rejected] }
+      responses:
+        "200":
+          description: 更新後の応募（selection_stage を含む）
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/CompanyOwnerOnly" }
+        "409":
+          description: 不正な遷移、終わった選考、または他の更新と競合した
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /api/company-portal/applications/{id}/interviews:
+    post:
+      tags: [company-portal]
+      summary: 応募に面接の予定と Zoom/Meet の面接リンクを設定する（SOCAIAGENT-911）
+      description: |
+        **owner のみ実行できる。** meeting_url は https かつ meeting_provider の正規ホストだけを受け付け、それ以外は 422。
+        選考が終わった応募（終了状態・ステップが不合格/内定）は 409。他社の応募IDを指定された場合は 403。
+      security: [{ companyCookie: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [stage, scheduled_at, meeting_provider, meeting_url]
+              properties:
+                stage: { type: string, enum: [first, second, final] }
+                scheduled_at: { type: string, format: date-time }
+                meeting_provider: { type: string, enum: [zoom, meet] }
+                meeting_url: { type: string, maxLength: 512 }
+      responses:
+        "201":
+          description: 作成した面接
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SelectionInterview" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/CompanyOwnerOnly" }
+        "409":
+          description: 選考が終わった応募
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationError" }
 
   /api/company-portal/interview-questions:
     get:
