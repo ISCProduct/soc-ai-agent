@@ -86,4 +86,15 @@ describe('GrowthHistoryCard', () => {
     render(<GrowthHistoryCard />)
     expect(await screen.findByText(/しばらくしてから再試行してください。/)).toBeInTheDocument()
   })
+
+  it('200 でも本文が JSON でないときは、解析エラーの生の文言を出さない', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => JSON.parse(''),
+    } as Response)
+    render(<GrowthHistoryCard />)
+    expect(await screen.findByText('記録の形式が想定と違いました。しばらくしてから再試行してください。')).toBeInTheDocument()
+    expect(screen.queryByText(/JSON/)).not.toBeInTheDocument()
+  })
 })

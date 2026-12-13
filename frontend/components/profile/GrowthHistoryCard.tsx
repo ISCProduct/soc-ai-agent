@@ -74,7 +74,7 @@ export function GrowthHistoryCard() {
       try {
         const response = await fetch(ENDPOINT, { headers: authService.getUserFetchHeaders() })
         if (!response.ok) throw new Error(userFacingApiMessage(response.status))
-        const data: unknown = await response.json()
+        const data: unknown = await response.json().catch(() => null)
         if (!isHistory(data)) throw new Error('記録の形式が想定と違いました。しばらくしてから再試行してください。')
         if (cancelled || generation !== retryToken) return
         setHistory(data)
