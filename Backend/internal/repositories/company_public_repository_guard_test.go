@@ -26,7 +26,7 @@ var promotedWithoutGuard = map[string]bool{
 	// 管理画面・バッチ向けの一覧（学生向けは CompanyQueryRepository / CompanySearchRepository / FindAllPublished のゲート付きの経路を使う）
 	"DB": true, "FindAllActive": true, "FindAllPublished": true, "FindJobPositionByCompanyAndTitle": true,
 	"FindJobPositionsByCompany": true, "ListActiveFiltered": true, "ListActiveIndustries": true,
-	"ListActiveMissingFetchCandidates": true, "ListJobPositions": true, "ListPublishedL1WarmCandidates": true,
+	"ListActiveMissingFetchCandidates": true, "ListJobPositions": true, "ListJobPositionsPage": true, "ListPublishedL1WarmCandidates": true,
 }
 
 // overriddenWithGuard は、ゲスト投稿のガードと登記照合のゲートの両方を掛けて上書きしているメソッド。

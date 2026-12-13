@@ -1,6 +1,7 @@
 /**
  * 企業詳細ページ用のユーティリティ。
  */
+import { safeSourceURL } from '@/lib/company/correlation-map'
 import { classifyProvenance, type CompanyProvenanceInput } from '@/lib/company/provenance'
 
 export function parseJsonArray(s?: string): string[] {
@@ -33,6 +34,8 @@ export type CompanyDetailViewModel = {
   location: string
   employees: string
   description: string
+  /** 法人番号が未解決で基本情報のみ返されている（SOCAIAGENT-827） */
+  basicOnly: boolean
   matchScore: number | null
   tags: string[]
   tech_stack?: string
@@ -118,6 +121,7 @@ export function mapCompanyApiToViewModel(raw: unknown): CompanyDetailViewModel |
     industry: typeof data.industry === 'string' ? data.industry : '',
     location: typeof data.location === 'string' ? data.location : '',
     description: typeof data.description === 'string' ? data.description : '',
+    basicOnly: data.basic_only === true,
     tech_stack: typeof data.tech_stack === 'string' ? data.tech_stack : undefined,
     infra_stack: typeof data.infra_stack === 'string' ? data.infra_stack : undefined,
     cicd_tools: typeof data.cicd_tools === 'string' ? data.cicd_tools : undefined,
@@ -131,7 +135,7 @@ export function mapCompanyApiToViewModel(raw: unknown): CompanyDetailViewModel |
     benefits: Array.isArray(data.benefits) ? data.benefits.map(String) : [],
     culture,
     founded: foundedYear ? `${foundedYear}年` : '',
-    website: typeof data.website_url === 'string' ? data.website_url : '',
+    website: safeSourceURL(typeof data.website_url === 'string' ? data.website_url : undefined) ?? '',
     employees,
     size: employees ? `${employees}規模` : '',
     parentCompany: typeof data.parentCompany === 'string' ? data.parentCompany : undefined,

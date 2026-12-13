@@ -17,11 +17,15 @@ export interface StudentListItem {
   desired_industry_id?: number
   desired_industry_name: string
   tags: StudentTag[]
+  /** 審査前の企業に見せる仮名（企業ごとに異なる）。審査済みの企業には付かない。 */
+  pseudonym?: string
 }
 
 export interface StudentSearchResult {
   items: StudentListItem[]
   total: number
+  /** 審査前の企業向けに絞った一覧。詳細・タグ・AI 検索・スカウトは使えない。 */
+  restricted?: boolean
 }
 
 export interface StudentFilters {
@@ -65,6 +69,17 @@ function toQuery(filters: StudentFilters): string {
   return q ? `?${q}` : ''
 }
 
+// readServerMessage は Echo の HTTPError（message）と API エラー（error）の両方から理由を読む。
+async function readServerMessage(res: Response): Promise<string> {
+  try {
+    const body = (await res.json()) as { message?: unknown; error?: unknown }
+    const raw = typeof body.message === 'string' ? body.message : typeof body.error === 'string' ? body.error : ''
+    return raw.trim()
+  } catch {
+    return ''
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`/api/company-portal${path}`, {
     ...init,
@@ -81,7 +96,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     if (res.status === 404) {
       throw new Error('対象の学生が見つかりません（公開されていない可能性があります）。')
     }
-    throw new Error('リクエストに失敗しました')
+    // サーバーが理由を返していればそれを出す（例: 403 の「審査が完了するまで…」）。
+    throw new Error((await readServerMessage(res)) || `リクエストに失敗しました（HTTP ${res.status}）`)
   }
   if (res.status === 204) return undefined as T
   return (await res.json()) as T

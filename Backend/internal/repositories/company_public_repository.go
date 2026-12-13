@@ -72,7 +72,7 @@ func (r *CompanyPublicRepository) FindAllActiveNames(q string, limit int) ([]mod
 		limit = companyNameSuggestLimit
 	}
 	if q = strings.TrimSpace(q); q != "" {
-		query = query.Where("name LIKE ? ESCAPE \"\\\"", "%"+escapeCompanyNameLike(q)+"%")
+		query = query.Where(companyNameLikeCond, "%"+escapeCompanyNameLike(q)+"%")
 	}
 	err := query.Order("name asc").Limit(limit).Find(&names).Error
 	return names, err
