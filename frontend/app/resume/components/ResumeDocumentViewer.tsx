@@ -90,7 +90,7 @@ export function ResumeDocumentViewer({ page, pageCount, findings, selectedNo, on
                 py: 4,
               }}
             >
-              <Typography sx={{ fontSize: 18, fontWeight: 700, color: UI.ink, mb: 2.5 }}>{page === 1 ? '履　歴　書' : `履歴書（${page}/${pageCount}）`}</Typography>
+              <Typography sx={{ fontSize: 18, fontWeight: 700, color: UI.ink, mb: 2.5 }}>{page === 1 ? '書類' : `書類（${page}/${pageCount} ページ）`}</Typography>
               <Stack spacing={1.25} sx={{ mb: 3 }} aria-hidden>
                 <Bar w={200} />
                 <Bar w={320} />
