@@ -6,6 +6,7 @@ import (
 	"Backend/internal/repositories"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -48,22 +49,22 @@ func TestFormatResumeContextDropsAttributes(t *testing.T) {
 		{
 			name:    "見出しがある履歴書は節だけ残す",
 			text:    resumeWithHeader,
-			keep:    []string{"○○大学 情報工学部", "受付システムの改修", "基本情報技術者", "開発リーダー", "御社の事業に関心"},
-			dropped: []string{"山田", "やまだ", "2002", "22歳", "男", "渋谷", "150-0001", "090-1234", "taro.yamada", "特になし"},
+			keep:    []string{"受付システムの改修", "基本情報技術者", "開発リーダー", "御社の事業に関心"},
+			dropped: []string{"○○大学", "情報工学部", "山田", "やまだ", "2002", "22歳", "男", "渋谷", "150-0001", "090-1234", "taro.yamada", "特になし"},
 		},
 		{
 			name: "見出しが取れないときは属性行を除外する",
 			text: "山田 太郎\n2002年4月1日生\n東京都渋谷区神南1-2-3\nTEL 090-1234-5678\nmail: a@example.com\n性別: 男\n" +
 				"2021年4月 ○○大学入学\nゼミで開発リーダーを務めた。",
-			keep:    []string{"○○大学入学", "開発リーダー"},
-			dropped: []string{"山田", "2002", "渋谷", "090-1234", "a@example.com", "男"},
+			keep:    []string{"入学", "開発リーダー"},
+			dropped: []string{"○○大学", "山田", "2002", "渋谷", "090-1234", "a@example.com", "男"},
 		},
 		{
 			name: "落とす語を含む見出しは、知らない語が混ざっていても節ごと落とす",
 			text: "学歴・職歴\n2021年 ○○大学入学\n家族構成\n父 会社員\n母 パート\n資格\n基本情報技術者\n" +
 				"趣味・特技・健康状態\n通院中の持病あり\n宗教\n○○教\n支持政党\n○○党\n自己PR\nゼミで開発リーダーを務めた。",
-			keep:    []string{"学歴・職歴", "○○大学入学", "基本情報技術者", "開発リーダー"},
-			dropped: []string{"会社員", "パート", "持病", "○○教", "○○党", "家族構成", "健康状態"},
+			keep:    []string{"基本情報技術者", "開発リーダー"},
+			dropped: []string{"○○大学", "会社員", "パート", "持病", "○○教", "○○党", "家族構成", "健康状態"},
 		},
 		{
 			name:    "見出しより前の行と、属性の見出ししかない節の本文は送らない",
@@ -75,13 +76,25 @@ func TestFormatResumeContextDropsAttributes(t *testing.T) {
 			name: "障害・賞罰・国籍・最寄駅・文字の間を空けた見出しの欄は送らない",
 			text: "学歴\n2021年 ○○大学入学\n配慮事項\n通院のため月1回休む\n賞罰\nなし\n国籍\n架空国\n出身地\n架空県\n" +
 				"最寄駅\n架空駅\n趣　味\n釣り\n自己PR\nゼミで開発リーダーを務めた。",
-			keep:    []string{"○○大学入学", "開発リーダー"},
-			dropped: []string{"通院", "賞罰", "架空国", "架空県", "架空駅", "釣り"},
+			keep:    []string{"開発リーダー"},
+			dropped: []string{"○○大学", "通院", "賞罰", "架空国", "架空県", "架空駅", "釣り"},
 		},
 		{
 			name: "要配慮の語を含む本文行で節を切り替えない",
 			text: "自己PR\n健康管理アプリを開発した\nリリースを3回経験した。\n資格\n健康経営アドバイザー\n基本情報技術者\nスキル\n特技はプログラミング\nGo",
 			keep: []string{"リリースを3回経験", "基本情報技術者", "特技はプログラミング", "Go"},
+		},
+		{
+			name:    "JIS 様式の小見出し「学歴」は落とし「職歴」は残す",
+			text:    "学歴\n2019年4月 架空県立第一高等学校 入学\n職歴\n2023年4月 架空商事 アルバイト",
+			keep:    []string{"架空商事 アルバイト"},
+			dropped: []string{"架空県立第一高等学校", "2019年4月"},
+		},
+		{
+			name:    "残す節の中の学校名は伏字にする",
+			text:    "職歴\n2019年4月 架空県立第一高等学校 入学\n2023年4月 架空商事 アルバイト\n自己PR\n架空学園でゼミ長を務めた。",
+			keep:    []string{"<SCHOOL> 入学", "架空商事 アルバイト", "<SCHOOL>でゼミ長"},
+			dropped: []string{"架空県立第一高等学校", "架空学園"},
 		},
 		{
 			name: "属性除去のあとで切り詰める（属性が長くても職歴が残る）",
@@ -139,6 +152,8 @@ func TestContainsDiscriminatoryQuestionTable(t *testing.T) {
 		"国籍はどちらですか。", "何人の方ですか。", "宗教は何ですか。", "支持政党はどこですか。", "本籍地を教えてください。",
 		"ご家族について教えてください。", "ご両親は何をされている方ですか。", "お父様のご職業を教えてください。",
 		"どちらで育ちましたか。", "片親の家庭ですか。", "恋人はいますか。", "交際している方はいますか。",
+		"出身地はどちらですか。", "ご出身国はどちらですか。", "どちらの国の方ですか。", "民族は何ですか。",
+		"男女どちらとして参加しましたか。", "通院していますか。",
 	}
 	for _, s := range positives {
 		if !ContainsDiscriminatoryQuestion(s) {
@@ -155,6 +170,9 @@ func TestContainsDiscriminatoryQuestionTable(t *testing.T) {
 		genericFallbackQuestion, "自己紹介・志望動機", "職務経験・実績", "強み・弱み", "キャリアビジョン", "逆質問",
 		"チームで何かに取り組んだ経験で、あなたが担った役割を教えてください。",
 		"そのチームはどう育ちましたか。", "家族のような雰囲気のチームでした。",
+		"そのチームは何人の方で構成されていましたか？", "地元の方々に向けたサービスを作った経験を教えてください",
+		"年齢の近いメンバーとどう協力しましたか？", "男女混合のチームでの役割は？", "お住まいの地域でのボランティア経験は？",
+		"民族学のゼミでの研究について", "通院が必要な患者さん向けアプリを作った経験",
 	}
 	for _, s := range negatives {
 		if ContainsDiscriminatoryQuestion(s) {
@@ -309,6 +327,8 @@ type recordingStateRepo struct {
 	asked   *models.InterviewQuestionState
 	updates []models.InterviewQuestionState
 	created []models.InterviewQuestionState
+	// countErr は質問キューの読み出しの失敗（DB エラー）を再現する
+	countErr error
 }
 
 func (r *recordingStateRepo) Update(s *models.InterviewQuestionState) error {
@@ -323,6 +343,12 @@ func (r *recordingStateRepo) Create(s *models.InterviewQuestionState) error {
 }
 func (r *recordingStateRepo) FindLatestAsked(uint) (*models.InterviewQuestionState, error) {
 	return r.asked, nil
+}
+func (r *recordingStateRepo) CountBySessionID(id uint) (int64, error) {
+	if r.countErr != nil {
+		return 0, r.countErr
+	}
+	return r.questionPlanStateRepoStub.CountBySessionID(id)
 }
 
 // lastQuestionText は最後に保存された質問文。
@@ -350,6 +376,7 @@ type turnFixture struct {
 	states      *recordingStateRepo
 	result      *TurnResult
 	startTrn    bool
+	stateErr    bool // 質問キューの読み出しに失敗するターン
 }
 
 func (f *turnFixture) run() {
@@ -380,6 +407,9 @@ func (f *turnFixture) run() {
 		newSessionRepoStub(&models.InterviewSession{ID: 1, UserID: 10, OrganizationID: 2, Status: "in_progress", Language: "ja"}),
 		&utterRepoStub{}, nil, piiUserRepoStub{user: user}, nil, openai.NewWithBaseURL(srv.URL, "gpt-4o-mini"), nil,
 	)
+	if f.stateErr {
+		f.states.countErr = errors.New("db down")
+	}
 	svc.SetQuestionStateRepo(f.states)
 	svc.SetResumeTextReader(f.reader)
 	if f.companyRepo != nil {
@@ -518,6 +548,42 @@ func TestGuardOnlyAppliesToQuestionTurns(t *testing.T) {
 	}
 	if f.rec.n != 1 {
 		t.Fatalf("終了挨拶で再生成された (calls=%d)", f.rec.n)
+	}
+}
+
+// 質問キューの読み出しに失敗して directive が無いターンでも、差別質問は差し替える。
+func TestTurnReplacesDiscriminatoryReplyWhenQueueUnavailable(t *testing.T) {
+	f := &turnFixture{t: t, replies: []string{"ご出身はどちらですか？"}, stateErr: true}
+	f.run()
+	if f.result.AIText != genericFallbackQuestion || f.rec.n != 2 {
+		t.Fatalf("AIText = %q calls=%d, want 再生成のあと汎用の定型質問", f.result.AIText, f.rec.n)
+	}
+}
+
+// 直前に聞いた質問が逆質問なら、次のターンの指示にそれを載せる（学生の質問への答えを検査で消さない）。
+func TestAdvanceQuestionPlanMarksAfterReverseQuestion(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		category string
+		want     bool
+	}{{"逆質問のあと", "逆質問", true}, {"通常の質問のあと", "強み・弱み", false}} {
+		t.Run(tt.name, func(t *testing.T) {
+			asked := models.InterviewQuestionState{ID: 1, SessionID: 1, Source: questionSourceTopic, Category: tt.category, QuestionText: tt.category, Status: questionStatusAsked}
+			repo := &recordingStateRepo{asked: &asked}
+			repo.states = []models.InterviewQuestionState{asked,
+				{ID: 2, SessionID: 1, Source: questionSourceCustom, Category: "企業別", QuestionText: "当社で挑戦したいことは何ですか。", Status: questionStatusPending}}
+			svc := NewInterviewService(nil, nil, nil, nil, nil, nil, nil)
+			svc.SetQuestionStateRepo(repo)
+			for _, answer := range []string{"福利厚生は？", "大学のチーム開発で進捗の遅れという課題があり、タスク管理の仕組みを提案して導入し、遅れを2週間から3日に縮めました。"} {
+				d, err := svc.advanceQuestionPlan(context.Background(), &models.InterviewSession{ID: 1}, 0, "", "", answer, false)
+				if err != nil || d == nil {
+					t.Fatalf("d=%v err=%v", d, err)
+				}
+				if d.afterReverseQuestion != tt.want {
+					t.Errorf("answer=%q deepening=%v afterReverseQuestion = %v, want %v", answer, d.IsDeepening, d.afterReverseQuestion, tt.want)
+				}
+			}
+		})
 	}
 }
 

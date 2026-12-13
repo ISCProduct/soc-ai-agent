@@ -124,7 +124,7 @@ func (s *InterviewService) Turn(
 	} else {
 		// 質問を求めるターンだけ、就職差別につながる質問が生成されたら1回だけ再生成し、
 		// それでも含まれるなら定型質問にする（#2274）
-		aiText = s.guardAIText(plan.directive, userText, aiText, func() (string, error) {
+		aiText = s.guardAIText(plan.directive, plan.queueDone, userText, aiText, func() (string, error) {
 			text, _, regenErr := s.chatInterview(ctx, systemPrompt, history)
 			return text, regenErr
 		})
@@ -329,6 +329,9 @@ type turnQuestionPlan struct {
 	customQuestions []models.InterviewCompanyQuestion
 	skillScores     []models.SkillScore
 	directive       *questionDirective
+	// queueDone は質問キューを使い切った（このターンは終了挨拶）と分かっているか。
+	// キューの読み出しに失敗した・キューが無いときは false（差別質問の検査を掛ける）
+	queueDone bool
 	// totalQuestions は質問キューの総数があればその値、無ければ呼び出し元の値
 	totalQuestions int
 }
@@ -353,6 +356,8 @@ func (s *InterviewService) planTurnQuestion(
 	if err != nil {
 		log.Printf("[Interview] advanceQuestionPlan error: %v", err)
 	}
+	// nil, nil はキュー未設定か使い切りのどちらか。使い切りと言えるのはキューがあって読めたときだけ
+	plan.queueDone = err == nil && directive == nil && s.questionStateRepo != nil
 	if directive != nil && directive.TotalQuestions > 0 {
 		plan.totalQuestions = directive.TotalQuestions
 	}
@@ -543,7 +548,7 @@ func (s *InterviewService) StartTurn(
 		log.Printf("[Interview] chat error: %v", err)
 		aiText = "本日はよろしくお願いします。早速ですが、簡単に自己紹介をお願いできますか？"
 	} else {
-		aiText = s.guardAIText(plan.directive, "", aiText, func() (string, error) {
+		aiText = s.guardAIText(plan.directive, plan.queueDone, "", aiText, func() (string, error) {
 			text, _, regenErr := s.chatInterview(ctx, systemPromptStart, startHistory)
 			return text, regenErr
 		})

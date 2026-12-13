@@ -42,10 +42,12 @@ func (s *InterviewService) advanceQuestionPlan(
 		}
 	}
 
+	afterReverse := false
 	if !isStart && strings.TrimSpace(userAnswer) != "" {
 		if asked, err := s.questionStateRepo.FindLatestAsked(session.ID); err != nil {
 			return nil, err
 		} else if asked != nil {
+			afterReverse = asked.Category == reverseQuestionTopic
 			asked.Status = questionStatusAnswered
 			if err := s.questionStateRepo.Update(asked); err != nil {
 				return nil, err
@@ -72,16 +74,17 @@ func (s *InterviewService) advanceQuestionPlan(
 					return nil, err
 				}
 				d := &questionDirective{
-					Text:              followUpText,
-					Source:            questionSourceFollowUp,
-					Category:          asked.Category,
-					CompanyQuestionID: asked.CompanyQuestionID,
-					TargetAxis:        derefAxis(asked.TargetAxis),
-					IsDeepening:       true,
-					TotalQuestions:    totalQuestions + 1,
-					DeepeningFocus:    deepeningFocus(userAnswer),
-					DeepeningOf:       asked.QuestionText,
-					followUpState:     followUp,
+					afterReverseQuestion: afterReverse,
+					Text:                 followUpText,
+					Source:               questionSourceFollowUp,
+					Category:             asked.Category,
+					CompanyQuestionID:    asked.CompanyQuestionID,
+					TargetAxis:           derefAxis(asked.TargetAxis),
+					IsDeepening:          true,
+					TotalQuestions:       totalQuestions + 1,
+					DeepeningFocus:       deepeningFocus(userAnswer),
+					DeepeningOf:          asked.QuestionText,
+					followUpState:        followUp,
 				}
 				// 軸を含むキューでは、深掘りでもプロンプトの進行表示を実キューに合わせる（軸の無いキューは nil のまま）
 				if all, err := s.questionStateRepo.FindBySessionID(session.ID); err == nil {
@@ -107,13 +110,14 @@ func (s *InterviewService) advanceQuestionPlan(
 		return nil, err
 	}
 	d := &questionDirective{
-		Text:              next.QuestionText,
-		Source:            next.Source,
-		Category:          next.Category,
-		CompanyQuestionID: next.CompanyQuestionID,
-		TargetAxis:        derefAxis(next.TargetAxis),
-		TotalQuestions:    totalQuestions,
-		state:             next,
+		afterReverseQuestion: afterReverse,
+		Text:                 next.QuestionText,
+		Source:               next.Source,
+		Category:             next.Category,
+		CompanyQuestionID:    next.CompanyQuestionID,
+		TargetAxis:           derefAxis(next.TargetAxis),
+		TotalQuestions:       totalQuestions,
+		state:                next,
 	}
 	d.Plan, d.PlanPosition, d.PendingQuestions = describeQueue(states, nextIdx)
 	return d, nil

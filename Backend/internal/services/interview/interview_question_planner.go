@@ -67,6 +67,8 @@ type questionDirective struct {
 	PendingQuestions int
 	// state は今回出す質問の状態行（深掘り以外）。差別質問の差し替えで実際に聞いた文へ更新する
 	state *models.InterviewQuestionState
+	// afterReverseQuestion は直前に聞いた質問が逆質問か（このターンの返答は学生の質問への答えを含む）
+	afterReverseQuestion bool
 }
 
 type companyQuestionHintsContextKey struct{}

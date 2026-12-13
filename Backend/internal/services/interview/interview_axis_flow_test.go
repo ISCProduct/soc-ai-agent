@@ -209,6 +209,26 @@ func TestAxisDeepeningCarriesAxisNoteAndWrappedCompanyInfo(t *testing.T) {
 	}
 }
 
+// reverseAnswer は企業の逆質問（カテゴリ「逆質問」）への学生の質問に答えるターンの深掘りの指示。
+func reverseAnswer() *questionDirective {
+	return &questionDirective{Source: questionSourceFollowUp, Category: "逆質問", CompanyQuestionID: new(uint), IsDeepening: true, afterReverseQuestion: true}
+}
+
+// 質問キューの状態が分からない（読み出し失敗・未設定で directive なし）ターンも検査する。
+func TestGuardAITextWithoutDirectiveWhenQueueUnknown(t *testing.T) {
+	bad, ok := "ご出身はどちらですか。", "チームでの役割を教えてください。"
+	for _, tt := range []struct{ regen, want string }{{ok, ok}, {bad, genericFallbackQuestion}} {
+		calls := 0
+		got := NewInterviewService(nil, nil, nil, nil, nil, nil, nil).guardAIText(nil, false, "", bad, func() (string, error) {
+			calls++
+			return tt.regen, nil
+		})
+		if got != tt.want || calls != 1 {
+			t.Errorf("regen=%q: got=%q calls=%d, want %q calls=1", tt.regen, got, calls, tt.want)
+		}
+	}
+}
+
 func TestGuardAIText(t *testing.T) {
 	bad, ok := "ご出身はどちらですか。", "チームでの役割を教えてください。"
 	topic := func(category string) *questionDirective {
@@ -268,6 +288,10 @@ func TestGuardAIText(t *testing.T) {
 		{"逆質問のターンは検査しない", reverse, "", bad, ok, nil, bad, 0, ""},
 		{"逆質問の深掘りも検査しない", reverseDeepening, "", "男女比は半々です。ほかに質問はありますか。", ok, nil, "男女比は半々です。ほかに質問はありますか。", 0, ""},
 		{"質問が尽きた（directive なし）ターンは検査しない", nil, "", bad, ok, nil, bad, 0, ""},
+		{"逆質問への答え（健康診断）は消さない", reverseAnswer(), "福利厚生は？", "福利厚生として年1回の健康診断があります。ほかに気になる点はありますか？",
+			ok, nil, "福利厚生として年1回の健康診断があります。ほかに気になる点はありますか？", 0, ""},
+		{"逆質問への答えのあとの質問文は検査する", reverseAnswer(), "福利厚生は？", "健康診断があります。ご家族の構成を教えてください。",
+			ok, nil, deepeningFallbackQuestion("福利厚生は？"), 0, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -275,7 +299,8 @@ func TestGuardAIText(t *testing.T) {
 			svc := NewInterviewService(nil, nil, nil, nil, nil, nil, nil)
 			svc.SetQuestionStateRepo(repo)
 			calls := 0
-			got := svc.guardAIText(tt.d, tt.answer, tt.first, func() (string, error) {
+			// 表の directive なしの行は、質問キューを使い切ったターン
+			got := svc.guardAIText(tt.d, tt.d == nil, tt.answer, tt.first, func() (string, error) {
 				calls++
 				return tt.regen, tt.regenErr
 			})
@@ -412,6 +437,18 @@ func TestBuildResumeContext(t *testing.T) {
 			}
 		}
 		if !strings.Contains(got, "ゼミ") {
+			t.Errorf("本文が消えている: %s", got)
+		}
+	})
+	t.Run("OCR で2行に割れたメールのローカル部を送らない", func(t *testing.T) {
+		stub := &resumeReaderStub{text: "自己PR\nゼミで発表した。連絡は personal.name@\ngmail.com までお願いします。"}
+		got := resumeTestService(stub, resumeSubject, nil).buildResumeContext(on, &models.InterviewSession{ID: 1, UserID: 5})
+		for _, leaked := range []string{"personal.name", "gmail.com"} {
+			if strings.Contains(got, leaked) {
+				t.Errorf("%q が送られている: %s", leaked, got)
+			}
+		}
+		if !strings.Contains(got, "ゼミで発表した") {
 			t.Errorf("本文が消えている: %s", got)
 		}
 	})

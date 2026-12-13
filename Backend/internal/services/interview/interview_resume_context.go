@@ -4,6 +4,7 @@ import (
 	"Backend/internal/models"
 	"Backend/internal/services/piimask"
 	"Backend/internal/services/shared"
+	"Backend/internal/services/training/masking"
 	"context"
 	"errors"
 	"log"
@@ -56,8 +57,7 @@ func (s *InterviewService) buildResumeContext(ctx context.Context, session *mode
 		log.Printf("[Interview] load resume text session=%d: %v", session.ID, err)
 		return ""
 	}
-	text = strings.TrimSpace(sanitizeResume(text))
-	if text == "" {
+	if strings.TrimSpace(text) == "" {
 		return ""
 	}
 	masker, err := s.resumeMasker(session.UserID)
@@ -66,7 +66,10 @@ func (s *InterviewService) buildResumeContext(ctx context.Context, session *mode
 		log.Printf("[Interview] resume not sent (mask unavailable) session=%d: %v", session.ID, err)
 		return ""
 	}
-	return formatResumeContext(masker.Mask(text))
+	// 結合前の行（ブロック）単位で、履歴書レビューと同じ伏字を掛ける（連絡先の欄・行をまたぐ値・割れたメール）
+	var masked []string
+	masker.MaskLines(strings.Split(text, "\n"), func(_ int, line string) { masked = append(masked, line) })
+	return formatResumeContext(sanitizeResume(strings.Join(masked, "\n")))
 }
 
 // resumeMasker は本人の登録情報（氏名・メール・学校名）で伏字の辞書を作る。登録情報が読めなければエラー。
@@ -85,10 +88,13 @@ func (s *InterviewService) resumeMasker(userID uint) (*piimask.Masker, error) {
 	return piimask.ForLLM(piimask.Subject{Name: u.Name, Email: u.Email, SchoolName: u.SchoolName})
 }
 
-// 履歴書の節（見出し）。学歴・職歴・資格・自己PR・志望動機だけを面接官へ渡し、属性欄は送らない。
+// 履歴書の節（見出し）。職歴・資格・自己PR・志望動機だけを面接官へ渡し、属性欄は送らない。
+// 学歴は学校名（登録校以外は辞書で伏字にできない）が並ぶ欄なので送らない。
 var (
-	resumeKeepHeadings = []string{"学歴", "職歴", "職務経歴", "職務経験", "資格", "免許", "自己PR", "志望動機", "スキル"}
-	resumeDropHeadings = []string{"氏名", "基本情報", "個人情報", "連絡先", "写真", "本人希望", "本人希望記入", "履歴書", "職務経歴書"}
+	resumeKeepHeadings = []string{"職歴", "職務経歴", "職務経験", "資格", "免許", "自己PR", "志望動機", "スキル"}
+	resumeDropHeadings = []string{"学歴", "氏名", "基本情報", "個人情報", "連絡先", "写真", "本人希望", "本人希望記入", "履歴書", "職務経歴書"}
+	// 残す節の中の学校名（「架空県立第一高等学校」）。語の切れ目まで含めて伏字にする
+	resumeSchoolName = regexp.MustCompile(`[^\s　、。,，()（）「」]*(大学院|大学|短期大学|高等専門学校|高等学校|高校|専門学校|中学校|小学校|学園|学院)`)
 	// 要配慮の語。見出しらしい行のどこに含まれていても、その節を丸ごと落とす（「家族構成」「趣味・特技・健康状態」など）
 	resumeSensitiveHeadingWords = []string{"家族", "健康", "宗教", "政党", "思想", "信条", "通勤", "扶養", "配偶", "住所", "趣味", "特技",
 		"障害", "障がい", "病", "通院", "配慮", "国籍", "本籍", "出身", "賞罰", "最寄", "生年", "性別"}
@@ -169,10 +175,10 @@ func isSensitiveHeading(label string) bool {
 	return sensitive
 }
 
-// sanitizeResume は履歴書本文から、学歴・職歴・資格・自己PR・志望動機の節だけを残す。
+// sanitizeResume は履歴書本文から、職歴・資格・自己PR・志望動機の節だけを残し、残した行の学校名を伏字にする。
 // 見出しが1つも取れないときは、属性らしい行（生年月日・住所・電話・メール・性別・氏名らしき先頭行）を
 // 除外した残りを返す。どちらの場合も、節の中の属性行は落とす。切り詰めは呼び出し側が属性除去のあとに行う。
-// ponytail: 見出し・属性は定型パターンの照合。独自様式の履歴書は取りこぼし得る。取りこぼしが出たらパターンを足す。
+// 見出し・属性は定型パターンで照合する。様式の追加はパターンで行う。
 func sanitizeResume(text string) string {
 	lines := strings.Split(text, "\n")
 	hasKeep := slices.ContainsFunc(lines, func(l string) bool { k, _, _ := resumeHeadingKind(l); return k == "keep" })
@@ -206,7 +212,7 @@ func sanitizeResume(text string) string {
 		}
 		out = append(out, line)
 	}
-	return strings.Join(out, "\n")
+	return resumeSchoolName.ReplaceAllString(strings.Join(out, "\n"), masking.TokenSchool)
 }
 
 // formatResumeContext は属性欄を除いて伏字にした本文を上限で切り、囲んで案内文を付ける。空なら空文字。

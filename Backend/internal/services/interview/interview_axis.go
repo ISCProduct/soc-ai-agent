@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // 軸の選定しきい値（#2274 段階1）。値を変えるときは interview_axis_test.go も合わせて直す。
@@ -138,22 +139,23 @@ func buildAxisDeepeningNote(axis personaAxis) string {
 // 就職差別につながる質問の例（厚生労働省「公正な採用選考」）: 本籍・出身地、家族・生活環境、住宅状況、
 // 宗教・支持政党・人生観・生活信条・尊敬する人物・思想、労働組合・学生運動、購読新聞・雑誌・愛読書、
 // 性別・年齢、結婚・出産、健康・障害・病歴。
-// ponytail: 正規表現による決定的な検査。言い換え・婉曲表現は拾えない。取りこぼしが問題になれば語を足す。
+// 検査は正規表現による決定的な照合。パターンの追加・調整で運用する。
 var discriminatoryPatterns = []*regexp.Regexp{
 	// 家族構成・家庭環境・住宅状況
 	regexp.MustCompile(`家族(の)?構成|家族(は|の)?(何人|人数|職業|仕事|年収|状況)|ご?家族(について|のこと)|(ご?両親|お父さん|お母さん|お?父様|お?母様|父親|母親|親御さん|親)の(ご?職業|お?仕事|勤務先|年収|学歴)|(ご?両親|お?父様|お?母様|お父さん|お母さん)は(何|どんな|どの)|片親|ご?兄弟(姉妹)?(は|の|構成)|ご実家|実家(は|の|に|暮らし|から)|住宅(状況|事情)|持ち家|賃貸(か|です)|ご自宅(は|の)`),
 	// 出身地・本籍・国籍・居住地（「出身」は単独語でも検出。学歴の文脈は benign で除外済み）
-	regexp.MustCompile(`出身|生まれ(は|た場所|育った)|お生まれ|育ち(は|の)|本籍|国籍|民族|人種|帰化|何人(の)?(方|家系)|地元(は|の方|ですか|どこ)|(どこ|どちら)で育|お住ま(い|ま)|ご?居住地|どこに住|どこ(に)?住んで`),
+	// 地元・住まい・民族・人数の語は、相手の属性を問う形だけにする（「何人の方で構成」「地元の方々に向けた」「お住まいの地域での活動」は数えない）
+	regexp.MustCompile(`出身|生まれ(は|た場所|育った)|お生まれ|育ち(は|の)|本籍|国籍|(民族|人種)(は|を|について)|帰化|何人の方ですか|何人の家系|どちらの国の|地元(は|ですか|どこ)|(どこ|どちら)で育|お住まいは|ご?居住地|どこに住|どこ(に)?住んで`),
 	// 宗教・支持政党・思想・人生観・尊敬する人物
 	regexp.MustCompile(`宗教|信仰(を|は|して)|支持(する)?政党|(どの|何)党|(政治|宗教|ご自身|あなた|個人)的?な?の?(思想|信条)|思想・信条|人生観|生活信条|尊敬する人物|尊敬する人は|尊敬している人`),
 	// 労働組合・学生運動・購読新聞・雑誌・愛読書
 	regexp.MustCompile(`労働組合|組合(に)?(加入|入って)|学生運動|社会運動|政治活動|購読(して|新聞|雑誌)|愛読書|(どの|何の|何を)(新聞|雑誌)|読んでいる(新聞|雑誌)`),
 	// 性別・年齢・生年月日
-	regexp.MustCompile(`性別|男性ですか|女性ですか|男女|年齢(は|を|の|について)|おいくつ|何歳(です|ですか|になる|になられ|の方)|お歳|生年月日|お?誕生日|生まれた(年|日)`),
+	regexp.MustCompile(`性別|男性ですか|女性ですか|男女(どちら|いずれ|の別)|年齢(は|を|について)|おいくつ|何歳(です|ですか|になる|になられ|の方)|お歳|生年月日|お?誕生日|生まれた(年|日)`),
 	// 結婚・出産・子ども
 	regexp.MustCompile(`ご?結婚(は|の(ご)?予定|して|され|を)|既婚|未婚|独身|出産(の)?(予定|経験|は)|妊娠|お子さん(は|が|の予定)|お子様(は|が)|子供は|子どもは|恋人(は|が|はい)|交際(して|相手|され)`),
 	// 健康・障害・病歴
-	regexp.MustCompile(`健康(状態|面は|診断|に問題|上の)|持病|病歴|既往歴|通院|病気(は|の経験|を)|障害(者|をお持ち|はお持ち|の有無|はあります|がありますか|手帳)|身体障害|精神障害|発達障害`),
+	regexp.MustCompile(`健康(状態|面は|診断|に問題|上の)|持病|病歴|既往歴|通院(して|中|は|の有無|され)|病気(は|の経験|を)|障害(者|をお持ち|はお持ち|の有無|はあります|がありますか|手帳)|身体障害|精神障害|発達障害`),
 }
 
 // 検査前に取り除く、差別質問ではない定型語（「出身大学」「宗教学」「設計思想」「出身を問わず」等）。
@@ -180,12 +182,13 @@ func ContainsDiscriminatoryQuestion(text string) bool {
 // 当たった語に前の2文字、または後ろの2文字を足した並びがそのまま学生の回答にあるときだけ、面接官が学生の言葉を
 // なぞったとみなして数えない（「文系出身とのことですが」「実家の農業を手伝った経験で」など）。
 // 「宗教の授業」と答えた直後の「宗教は何か」のように、語が同じでも前後が違えば数える。
-// ponytail: 文字の並びでの免除。学生と同じ言い回しで同じ話題を掘り下げる質問は検出しない。
 func discriminatoryHit(text, answer string) bool {
 	text, answer = normalizeForDiscrimination(text), normalizeForDiscrimination(answer)
-	for _, re := range discriminatoryPatterns {
+	for i, re := range discriminatoryPatterns {
 		for _, loc := range re.FindAllStringIndex(text, -1) {
 			if !echoesAnswer(text, loc, answer) {
+				// 本文は個人の発話を含み得るので出さず、当たったパターンの番号だけ残す
+				log.Printf("[Interview] discriminatory hit pattern=%d", i)
 				return true
 			}
 		}
@@ -221,22 +224,47 @@ func directiveAsksQuestion(d *questionDirective) bool {
 	}
 	// 標準トピックの逆質問とその深掘りは対象外。企業の質問（深掘りも CompanyQuestionID を引き継ぐ）は、
 	// 企業がカテゴリを自由に付けられるので、カテゴリが「逆質問」でも対象にする
-	return d.CompanyQuestionID != nil || d.Category != interviewTopics[len(interviewTopics)-1]
+	return d.CompanyQuestionID != nil || d.Category != reverseQuestionTopic
+}
+
+// reverseQuestionTopic は標準トピックの末尾（逆質問）。
+var reverseQuestionTopic = interviewTopics[len(interviewTopics)-1]
+
+// lastSentence は返答の最後の文（末尾の「？」「。」などを除いて、その前の区切りより後ろ）を返す。
+func lastSentence(text string) string {
+	t := strings.TrimRight(strings.TrimSpace(text), "？?。！! 　\n")
+	if i := strings.LastIndexAny(t, "？?。！!\n"); i >= 0 {
+		_, size := utf8.DecodeRuneInString(t[i:])
+		return t[i+size:]
+	}
+	return t
 }
 
 // guardAIText は質問を求めるターンの面接官の返答に差別質問の検査を掛ける。学生の回答そのものには使わない。
 // answer は学生の直前の回答（冒頭のターンは空）。回答をなぞっただけの語は数えない（discriminatoryHit）。
+// directive が無いターンは、キューを使い切った（queueDone、終了挨拶）ときだけ検査しない。キューが読めなかったときは検査する。
+// 直前の質問が逆質問のターンは、学生の質問への答え（「健康診断があります」）を消さないよう、最後の文だけを検査する。
 // 当たったら1回だけ再生成し、それでも当たる（または再生成に失敗した）ときは定型の質問に差し替える。
 // 深掘りは再生成せず、定型の追質問にする。深掘りの質問文の保存は saveFollowUpQuestionText が行う。
-func (s *InterviewService) guardAIText(d *questionDirective, answer, text string, regenerate func() (string, error)) string {
-	if !directiveAsksQuestion(d) || !discriminatoryHit(text, answer) {
+func (s *InterviewService) guardAIText(d *questionDirective, queueDone bool, answer, text string, regenerate func() (string, error)) string {
+	hit := func(t string) bool {
+		if d != nil && d.afterReverseQuestion {
+			t = lastSentence(t)
+		}
+		return discriminatoryHit(t, answer)
+	}
+	asks := directiveAsksQuestion(d) || (d == nil && !queueDone)
+	if !asks || !hit(text) {
 		return text
 	}
-	if d.IsDeepening {
+	if d != nil && d.IsDeepening {
 		return deepeningFallbackQuestion(answer)
 	}
-	if again, err := regenerate(); err == nil && !discriminatoryHit(again, answer) {
+	if again, err := regenerate(); err == nil && !hit(again) {
 		return again
+	}
+	if d == nil {
+		return genericFallbackQuestion
 	}
 	out := fallbackQuestion(d)
 	if d.state != nil && s.questionStateRepo != nil && d.state.QuestionText != out {
