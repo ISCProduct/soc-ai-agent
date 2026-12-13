@@ -92,7 +92,8 @@ resource "aws_iam_role_policy" "tf_plan_secrets" {
 
 # plan に要らないデータ本体の読み取りを明示的に拒否する。ReadOnlyAccess が今後広がっても
 # ここで止まる。S3 は許可するキーを列挙する(state と、refresh するエラーページだけ)。
-# state バケット名は backend.hcl にしか無いので接頭辞で書く。
+# state バケット名は backend.hcl にしか無いので形で書く。bootstrap は prod とは別の
+# project_name で作るため、var.project_name を接頭辞に使わない(使うと state が読めない)。
 data "aws_iam_policy_document" "tf_plan_deny_data" {
   statement {
     sid    = "DenyObjectReadsExceptPlanInputs"
@@ -104,7 +105,7 @@ data "aws_iam_policy_document" "tf_plan_deny_data" {
       "s3:GetObjectTorrent",
     ]
     not_resources = [
-      "arn:aws:s3:::${var.project_name}-tfstate-*/prod/terraform.tfstate",
+      "arn:aws:s3:::*-tfstate-*/prod/terraform.tfstate",
       "arn:aws:s3:::${var.project_name}-errors-*/*",
     ]
   }
