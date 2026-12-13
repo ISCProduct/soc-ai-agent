@@ -129,7 +129,7 @@ export function StudentDetailContent({ userId }: { userId: number }) {
         </Button>
       </Stack>
 
-      <Typography variant="h4" fontWeight="bold">
+      <Typography variant="h4" component="h1" fontWeight="bold">
         {studentName}
       </Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
