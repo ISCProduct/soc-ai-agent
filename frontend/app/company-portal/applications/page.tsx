@@ -32,12 +32,14 @@ import {
 import { applicationMark } from '@/lib/company/marks'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ListSkeleton } from '@/components/common/ListSkeleton'
-import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { SelectionBoard } from '@/components/company-portal/SelectionBoard'
 import { InterviewDialog } from '@/components/company-portal/InterviewDialog'
+import { RejectDialog } from '@/components/company-portal/RejectDialog'
 import {
   INTERVIEW_STAGES,
   SELECTION_STAGE_LABELS,
+  formatInterviewAt,
+  isResultUndisclosed,
   toSelectionStage,
   type InterviewStage,
   type SelectionStage,
@@ -46,6 +48,10 @@ import {
 const PAGE_SIZE = 30
 
 type View = 'list' | 'board'
+
+// 不合格の操作は、ボードの「不合格」（選考ステップ）と一覧の「不採用」（選考ステータス）の2つの入口がある。
+// どちらも選考ステータスが不採用になり、公開日時のルールは同じ（SOCAIAGENT-911）。
+type Rejecting = { item: ApplicationListItem; via: 'stage' | 'status' }
 
 function defaultInterviewStage(item: ApplicationListItem): InterviewStage {
   const stage = toSelectionStage(item.selection_stage)
@@ -71,7 +77,7 @@ export default function CompanyPortalApplicationsPage() {
   const [error, setError] = useState('')
   const [updatingId, setUpdatingId] = useState<number | null>(null)
   const [view, setView] = useState<View>('list')
-  const [rejecting, setRejecting] = useState<ApplicationListItem | null>(null)
+  const [rejecting, setRejecting] = useState<Rejecting | null>(null)
   const [scheduling, setScheduling] = useState<ApplicationListItem | null>(null)
   const [notice, setNotice] = useState('')
   const requestSeq = useRef(0)
@@ -126,10 +132,14 @@ export default function CompanyPortalApplicationsPage() {
       .finally(() => setLoading(false))
   }, [router, load, loadCounts])
 
-  const onChangeStatus = async (id: number, next: string) => {
-    setUpdatingId(id)
+  const onChangeStatus = async (item: ApplicationListItem, next: string) => {
+    if (next === 'rejected') {
+      setRejecting({ item, via: 'status' })
+      return
+    }
+    setUpdatingId(item.id)
     try {
-      await companyApplicationService.updateStatus(id, next)
+      await companyApplicationService.updateStatus(item.id, next)
       await Promise.all([load(offset, status), loadCounts()])
     } catch (e) {
       setError(e instanceof Error ? e.message : '更新できませんでした')
@@ -138,7 +148,25 @@ export default function CompanyPortalApplicationsPage() {
     }
   }
 
-  // 選考ステップの変更（SOCAIAGENT-911）。選考ステータスは書き換えない。
+  // 不合格にする。失敗はダイアログの中に出すので、ここでは投げ直す。
+  const onReject = async ({ item, via }: Rejecting, resultDiscloseAt: string) => {
+    if (via === 'stage') {
+      await companyApplicationService.updateStage(item.id, 'rejected', resultDiscloseAt)
+    } else {
+      await companyApplicationService.updateStatus(item.id, 'rejected', { resultDiscloseAt })
+    }
+    setRejecting(null)
+    setError('')
+    const label = item.student_name || '非公開の学生'
+    setNotice(
+      isResultUndisclosed(resultDiscloseAt, new Date())
+        ? `${label}を不合格にしました。学生には公開日時に結果が届きます。`
+        : `${label}を不合格にし、学生に結果を通知しました。`,
+    )
+    await Promise.all([load(offset, status), loadCounts()])
+  }
+
+  // 選考ステップを進める（SOCAIAGENT-911）。進めるときは選考ステータスを書き換えない。
   const onMoveStage = async (item: ApplicationListItem, next: SelectionStage) => {
     setUpdatingId(item.id)
     setNotice('')
@@ -255,7 +283,7 @@ export default function CompanyPortalApplicationsPage() {
           isOwner={isOwner}
           busyId={updatingId}
           onMove={(item, next) => void onMoveStage(item, next)}
-          onReject={setRejecting}
+          onReject={(item) => setRejecting({ item, via: 'stage' })}
           onSchedule={setScheduling}
         />
       ) : (
@@ -295,6 +323,11 @@ export default function CompanyPortalApplicationsPage() {
                     </TableCell>
                     <TableCell>
                       <MarkLabel {...applicationMark(item.status)} />
+                      {item.status === 'rejected' && isResultUndisclosed(item.result_disclose_at, new Date()) && (
+                        <Typography variant="caption" component="p" color="text.secondary">
+                          学生への公開：{formatInterviewAt(item.result_disclose_at ?? '')}
+                        </Typography>
+                      )}
                     </TableCell>
                     <TableCell>
                       {item.selection_stage === undefined ? '—' : SELECTION_STAGE_LABELS[toSelectionStage(item.selection_stage)]}
@@ -315,7 +348,7 @@ export default function CompanyPortalApplicationsPage() {
                                 size="small"
                                 variant="outlined"
                                 disabled={updatingId === item.id}
-                                onClick={() => void onChangeStatus(item.id, next)}
+                                onClick={() => void onChangeStatus(item, next)}
                               >
                                 {statusLabel(next)}
                               </Button>
@@ -362,18 +395,15 @@ export default function CompanyPortalApplicationsPage() {
         </Box>
       )}
 
-      <ConfirmDialog
-        open={rejecting !== null}
-        title="不合格にしますか"
-        message={`${rejecting?.student_name || '非公開の学生'}の選考ステップを不合格にします。この操作は取り消せません。学生に見える選考ステータスは変わらないため、必要なら一覧から選考ステータスも更新してください。`}
-        confirmLabel="不合格にする"
-        destructive
-        onConfirm={async () => {
-          if (rejecting) await onMoveStage(rejecting, 'rejected')
-          setRejecting(null)
-        }}
-        onCancel={() => setRejecting(null)}
-      />
+      {rejecting && (
+        <RejectDialog
+          key={rejecting.item.id}
+          open
+          studentLabel={rejecting.item.student_name || '非公開の学生'}
+          onClose={() => setRejecting(null)}
+          onConfirm={(at) => onReject(rejecting, at)}
+        />
+      )}
       {scheduling && (
         <InterviewDialog
           key={scheduling.id}

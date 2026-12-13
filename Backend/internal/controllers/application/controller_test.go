@@ -780,3 +780,38 @@ func TestApplicationController_List_面接の予定を添える(t *testing.T) {
 	rec = httptest.NewRecorder()
 	testsupport.AssertStatus(t, ctrl.List, testsupport.NewCtx(req, rec), http.StatusInternalServerError)
 }
+
+// 公開日時前の不採用は、学生の一覧に不合格前の状態で返す（SOCAIAGENT-911）。
+func TestApplicationController_List_公開日時前の不採用を見せない(t *testing.T) {
+	later := time.Now().Add(time.Hour)
+	earlier := time.Now().Add(-time.Hour)
+	prevUpdated := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	rejectedAt := time.Date(2027, 1, 5, 0, 0, 0, 0, time.UTC)
+	before := "interview_scheduled"
+	svc := &mocks.ApplicationServiceMock{}
+	apps := []*models.UserApplicationStatus{
+		{ID: 3, UserID: 1, Status: "rejected", StatusUpdatedAt: &rejectedAt, ResultDiscloseAt: &later, StatusBeforeResult: &before, StatusUpdatedAtBeforeResult: &prevUpdated},
+		{ID: 4, UserID: 1, Status: "rejected", StatusUpdatedAt: &rejectedAt, ResultDiscloseAt: &earlier},
+	}
+	svc.On("GetApplicationsByUser", uint(1)).Return(apps, nil)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/applications", nil)
+	req = testsupport.WithUserID(req, 1)
+	rec := httptest.NewRecorder()
+	testsupport.AssertStatus(t, newApplicationController(svc).List, testsupport.NewCtx(req, rec), http.StatusOK)
+
+	body := rec.Body.String()
+	var resp struct {
+		Applications []struct {
+			Status          string     `json:"status"`
+			StatusUpdatedAt *time.Time `json:"status_updated_at"`
+		} `json:"applications"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &resp))
+	require.Len(t, resp.Applications, 2)
+	assert.Equal(t, "interview_scheduled", resp.Applications[0].Status)
+	assert.True(t, resp.Applications[0].StatusUpdatedAt.Equal(prevUpdated))
+	assert.Equal(t, "rejected", resp.Applications[1].Status)
+	assert.NotContains(t, body, "result_disclose_at")
+	assert.NotContains(t, body, "status_before_result")
+}

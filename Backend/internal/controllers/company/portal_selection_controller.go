@@ -22,7 +22,7 @@ import (
 )
 
 type portalSelection interface {
-	MoveStage(ctx context.Context, companyID, applicationID uint, next string) (*models.UserApplicationStatus, string, error)
+	MoveStage(ctx context.Context, companyID, applicationID uint, next string, discloseAt *time.Time) (*models.UserApplicationStatus, string, error)
 	CreateInterview(ctx context.Context, companyID, applicationID uint, in application.InterviewInput) (*models.SelectionInterview, error)
 	ForCompanyApplications(ctx context.Context, companyID uint, apps []*models.UserApplicationStatus) (map[uint]string, map[uint][]models.SelectionInterview, error)
 }
@@ -53,11 +53,14 @@ func (c *CompanyPortalApplicationController) selectionReady(ctx echo.Context, ow
 
 type updateStageBody struct {
 	SelectionStage string `json:"selection_stage"`
+	// ResultDiscloseAt は不合格の結果を学生に見せ始める日時。不合格のときだけ使う。省略すると即時。
+	ResultDiscloseAt *time.Time `json:"result_disclose_at"`
 }
 
 // UpdateStage PATCH /api/company-portal/applications/:id/stage
 //
 // 選考ステップを1つ進める、または不合格にする。選考ステータスと同じく owner のみ。
+// 不合格にすると選考ステータスも不採用になる（学生には result_disclose_at まで前の状態が見える）。
 func (c *CompanyPortalApplicationController) UpdateStage(ctx echo.Context) error {
 	companyID, id, err := c.selectionReady(ctx, "選考ステップの変更は管理者のみ行えます")
 	if err != nil {
@@ -71,7 +74,7 @@ func (c *CompanyPortalApplicationController) UpdateStage(ctx echo.Context) error
 	if stage == "" {
 		return httpapi.NewAPIError(http.StatusBadRequest, httpapi.ErrCodeValidationError, "selection_stage は必須です")
 	}
-	app, next, err := c.selection.MoveStage(ctx.Request().Context(), companyID, id, stage)
+	app, next, err := c.selection.MoveStage(ctx.Request().Context(), companyID, id, stage, body.ResultDiscloseAt)
 	if err != nil {
 		return mapSelectionError(err)
 	}

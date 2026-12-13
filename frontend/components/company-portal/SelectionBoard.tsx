@@ -10,6 +10,7 @@ import {
   canRejectStage,
   formatInterviewAt,
   isOpenApplicationStatus,
+  isResultUndisclosed,
   nextSelectionStage,
   toSelectionStage,
   type SelectionStage,
@@ -97,6 +98,11 @@ function StageColumn({
                 {!open && (
                   <Typography variant="caption" component="p" color="text.secondary">
                     選考終了（{statusLabel(item.status)}）
+                  </Typography>
+                )}
+                {item.status === 'rejected' && isResultUndisclosed(item.result_disclose_at, new Date()) && (
+                  <Typography variant="caption" component="p" color="text.secondary">
+                    学生への公開：{formatInterviewAt(item.result_disclose_at ?? '')}
                   </Typography>
                 )}
                 {isOwner && open && (next || canRejectStage(stage)) && (

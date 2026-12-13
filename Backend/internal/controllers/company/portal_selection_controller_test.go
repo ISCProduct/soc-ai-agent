@@ -23,6 +23,7 @@ type fakePortalSelection struct {
 
 	movedCompanyID, movedAppID uint
 	movedStage                 string
+	movedDiscloseAt            *time.Time
 	created                    *application.InterviewInput
 	createdCompanyID           uint
 
@@ -30,8 +31,8 @@ type fakePortalSelection struct {
 	interviews map[uint][]models.SelectionInterview
 }
 
-func (f *fakePortalSelection) MoveStage(_ context.Context, companyID, applicationID uint, next string) (*models.UserApplicationStatus, string, error) {
-	f.movedCompanyID, f.movedAppID, f.movedStage = companyID, applicationID, next
+func (f *fakePortalSelection) MoveStage(_ context.Context, companyID, applicationID uint, next string, discloseAt *time.Time) (*models.UserApplicationStatus, string, error) {
+	f.movedCompanyID, f.movedAppID, f.movedStage, f.movedDiscloseAt = companyID, applicationID, next, discloseAt
 	if f.err != nil {
 		return nil, "", f.err
 	}
@@ -67,6 +68,7 @@ func TestCompanyPortalSelection_UpdateStage(t *testing.T) {
 		wantCalled bool
 	}{
 		{"owner は進められる", models.CompanyUserRoleOwner, `{"selection_stage":"second"}`, nil, http.StatusOK, true},
+		{"公開日時の誤りは422", models.CompanyUserRoleOwner, `{"selection_stage":"rejected","result_disclose_at":"2020-01-01T00:00:00Z"}`, fmt.Errorf("%w: x", application.ErrSelectionInvalid), http.StatusUnprocessableEntity, true},
 		{"member は403", "member", `{"selection_stage":"second"}`, nil, http.StatusForbidden, false},
 		{"他社の応募は403", models.CompanyUserRoleOwner, `{"selection_stage":"second"}`, shared.ErrForbidden, http.StatusForbidden, true},
 		{"不正な遷移は409", models.CompanyUserRoleOwner, `{"selection_stage":"final"}`, fmt.Errorf("%w: x", application.ErrSelectionConflict), http.StatusConflict, true},
@@ -200,5 +202,21 @@ func TestCompanyPortalSelection_List_ステップ取得失敗でも一覧は返�
 	}
 	if len(got.Applications) != 1 || got.Applications[0].SelectionStage != "" {
 		t.Errorf("got = %+v", got.Applications)
+	}
+}
+
+// 不合格の公開日時をサービスへ渡す（SOCAIAGENT-911）。
+func TestCompanyPortalSelection_UpdateStage_公開日時を渡す(t *testing.T) {
+	sel := &fakePortalSelection{}
+	ctrl := newSelectionCtrl(sel)
+	c, rec := portalRequest(t, http.MethodPatch, "/applications/7/stage", `{"selection_stage":"rejected","result_disclose_at":"2027-01-12T10:00:00+09:00"}`, 5, models.CompanyUserRoleOwner)
+	c.SetParamNames("id")
+	c.SetParamValues("7")
+	if err := ctrl.UpdateStage(c); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("err=%v status=%d", err, rec.Code)
+	}
+	want := time.Date(2027, 1, 12, 1, 0, 0, 0, time.UTC)
+	if sel.movedDiscloseAt == nil || !sel.movedDiscloseAt.Equal(want) {
+		t.Errorf("公開日時 = %v, want %v", sel.movedDiscloseAt, want)
 	}
 }

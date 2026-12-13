@@ -30,6 +30,8 @@ export interface ApplicationListItem {
   selection_stage?: SelectionStage
   // この応募に設定した面接の予定（日時順）。
   interviews?: SelectionInterview[]
+  // 不採用の結果を学生に見せ始める日時（SOCAIAGENT-911）。不採用の応募にだけ付く。
+  result_disclose_at?: string
 }
 
 export interface CreateInterviewInput {
@@ -78,8 +80,8 @@ export const PENDING_STATUSES = [
 export const ALLOWED_TRANSITIONS: Record<string, string[]> = {
   applied: ['document_screening', 'rejected'],
   document_screening: ['document_passed', 'rejected'],
-  document_passed: ['interview_scheduled'],
-  interview_scheduled: ['interview_in_progress'],
+  document_passed: ['interview_scheduled', 'rejected'],
+  interview_scheduled: ['interview_in_progress', 'rejected'],
   interview_in_progress: ['offered', 'rejected'],
   offered: [],
 }
@@ -143,18 +145,38 @@ export const companyApplicationService = {
     return request<ApplicationListResult>(`/applications${suffix}`)
   },
 
-  async updateStatus(applicationId: number, status: string, notes?: string): Promise<ApplicationListItem> {
+  // resultDiscloseAt は不採用の結果を学生に見せ始める日時（UTC の ISO 8601。SOCAIAGENT-911）。
+  async updateStatus(
+    applicationId: number,
+    status: string,
+    opts: { notes?: string; resultDiscloseAt?: string } = {},
+  ): Promise<ApplicationListItem> {
     return request<ApplicationListItem>(`/applications/${applicationId}/status`, {
       method: 'PATCH',
-      body: JSON.stringify({ status, ...(notes !== undefined ? { notes } : {}) }),
+      body: JSON.stringify({
+        status,
+        ...(opts.notes !== undefined ? { notes: opts.notes } : {}),
+        ...(opts.resultDiscloseAt !== undefined ? { result_disclose_at: opts.resultDiscloseAt } : {}),
+      }),
     })
   },
 
   // 選考ステップを1つ進める、または不合格にする（SOCAIAGENT-911）。owner のみ。
-  async updateStage(applicationId: number, selectionStage: SelectionStage): Promise<ApplicationListItem> {
+  // 不合格のときは resultDiscloseAt（公開日時）も送る。
+  async updateStage(
+    applicationId: number,
+    selectionStage: SelectionStage,
+    resultDiscloseAt?: string,
+  ): Promise<ApplicationListItem> {
     return request<ApplicationListItem>(
       `/applications/${applicationId}/stage`,
-      { method: 'PATCH', body: JSON.stringify({ selection_stage: selectionStage }) },
+      {
+        method: 'PATCH',
+        body: JSON.stringify({
+          selection_stage: selectionStage,
+          ...(resultDiscloseAt !== undefined ? { result_disclose_at: resultDiscloseAt } : {}),
+        }),
+      },
       'この選考ステップへは変更できません。画面を再読み込みしてください。',
     )
   },

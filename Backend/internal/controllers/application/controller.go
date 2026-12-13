@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/labstack/echo/v4"
 )
@@ -400,20 +401,23 @@ func (c *ApplicationController) List(ctx echo.Context) error {
 		}
 	}
 
+	now := time.Now()
 	resp := make([]AppResponse, len(apps))
 	for i, app := range apps {
 		name := app.Company.Name
 		industry := app.Company.Industry
+		// 公開日時前の不採用は、不合格にする前の状態を見せる（SOCAIAGENT-911）
+		status, statusUpdatedAt := app.StatusForStudent(now)
 		resp[i] = AppResponse{
 			ID:              app.ID,
 			CompanyID:       app.CompanyID,
 			CompanyName:     name,
 			CompanyIndustry: industry,
 			MatchID:         app.MatchID,
-			Status:          app.Status,
+			Status:          status,
 			Notes:           app.Notes,
 			AppliedAt:       app.AppliedAt,
-			StatusUpdatedAt: app.StatusUpdatedAt,
+			StatusUpdatedAt: statusUpdatedAt,
 			Interviews:      interviews[app.ID],
 		}
 		if resp[i].Interviews == nil {

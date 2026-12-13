@@ -4,14 +4,15 @@ package application
 //
 // 選考ステップ（書類・一次・二次・最終・内定・不合格）は、既存の選考ステータス
 // （user_application_statuses.status）とは別の軸として application_stages に持つ。
-// ステップを動かしてもステータスは書き換えない。書き換えると既存の遷移表
-// （例: 面接予定から不採用へは直接遷移しない）や学生への通知の動きが変わるため。
-// ただしステータスが終わった応募（内定承諾・辞退・不採用・未応募）のステップは動かさない。
+// 進めるときはステータスを書き換えない。不合格にしたときだけステータスも不採用にし、
+// 結果の公開日時までは学生に不合格前の状態を見せる（ApplicationService.updateStatus）。
+// ステータスが終わった応募（内定承諾・辞退・不採用・未応募）のステップは動かさない。
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net/url"
 	"regexp"
 	"slices"
@@ -72,15 +73,21 @@ type selectionApplicationFinder interface {
 	FindByID(id uint) (*models.UserApplicationStatus, error)
 }
 
-// SelectionService は選考ステップの遷移ルールと面接の予定をまとめる。
-type SelectionService struct {
-	apps  selectionApplicationFinder
-	store SelectionStore
-	now   func() time.Time
+// selectionRejecter は不合格にしたときに選考ステータスも不採用にする（ApplicationService が満たす）。
+type selectionRejecter interface {
+	UpdateStatusForCompanyPortal(applicationID, companyID uint, status string, notes *string, discloseAt *time.Time) (*models.UserApplicationStatus, error)
 }
 
-func NewSelectionService(apps selectionApplicationFinder, store SelectionStore) *SelectionService {
-	return &SelectionService{apps: apps, store: store, now: time.Now}
+// SelectionService は選考ステップの遷移ルールと面接の予定をまとめる。
+type SelectionService struct {
+	apps   selectionApplicationFinder
+	store  SelectionStore
+	reject selectionRejecter
+	now    func() time.Time
+}
+
+func NewSelectionService(apps selectionApplicationFinder, store SelectionStore, reject selectionRejecter) *SelectionService {
+	return &SelectionService{apps: apps, store: store, reject: reject, now: time.Now}
 }
 
 // InterviewInput は面接の設定内容。
@@ -159,7 +166,11 @@ func (s *SelectionService) companyApplication(companyID, applicationID uint) (*m
 
 // isOpenApplication は選考ステータスが進行中か。終了状態と未応募は false。
 func isOpenApplication(app *models.UserApplicationStatus) bool {
-	status := normalizeLegacyStatus(app.Status)
+	return isOpenStatus(app.Status)
+}
+
+func isOpenStatus(status string) bool {
+	status = normalizeLegacyStatus(status)
 	return status != "not_applied" && !terminalStatuses[status]
 }
 
@@ -173,7 +184,8 @@ func (s *SelectionService) stageOf(ctx context.Context, applicationID uint) (str
 }
 
 // MoveStage は企業ポータルから選考ステップを1つ進める、または不合格にする。
-func (s *SelectionService) MoveStage(ctx context.Context, companyID, applicationID uint, next string) (*models.UserApplicationStatus, string, error) {
+// discloseAt は不合格の結果を学生に見せ始める日時（nil は即時）。不合格以外では使わない。
+func (s *SelectionService) MoveStage(ctx context.Context, companyID, applicationID uint, next string, discloseAt *time.Time) (*models.UserApplicationStatus, string, error) {
 	app, err := s.companyApplication(companyID, applicationID)
 	if err != nil {
 		return nil, "", err
@@ -191,6 +203,9 @@ func (s *SelectionService) MoveStage(ctx context.Context, companyID, application
 	if !CanMoveStage(current, next) {
 		return nil, "", fmt.Errorf("%w: 今の選考ステップからは、その段階へ変更できません", ErrSelectionConflict)
 	}
+	if next == StageRejected {
+		return s.rejectStage(ctx, companyID, app, row, discloseAt)
+	}
 	// ponytail: ステータスの確認と保存は同じトランザクションではない。確認直後に学生が辞退すると、
 	// 辞退した応募のステップが1つ進みうる（ステップの二重更新は Repository の条件付き UPDATE と UNIQUE で防ぐ）。
 	// 影響はボードの表示だけなので許容する。厳密にするなら応募行を FOR UPDATE で読む。
@@ -203,6 +218,36 @@ func (s *SelectionService) MoveStage(ctx context.Context, companyID, application
 		return nil, "", fmt.Errorf("選考ステップ更新エラー: %w", err)
 	}
 	return app, next, nil
+}
+
+// rejectStage は選考ステータスを不採用にしてから、ステップの明細に不合格を残す。
+// ステータスが正（学生への見え方・通知・遷移表はステータス側で決まる）なので先に書く。
+// 明細の保存に失敗しても、一覧はステータスから不合格を出す（ForCompanyApplications）ので成功として返す。
+func (s *SelectionService) rejectStage(ctx context.Context, companyID uint, app *models.UserApplicationStatus, row *models.ApplicationStage, discloseAt *time.Time) (*models.UserApplicationStatus, string, error) {
+	if s.reject == nil {
+		return nil, "", errors.New("選考ステータスの更新が設定されていません")
+	}
+	updated, err := s.reject.UpdateStatusForCompanyPortal(app.ID, companyID, "rejected", nil, discloseAt)
+	if err != nil {
+		msg := err.Error()
+		switch {
+		case errors.Is(err, shared.ErrForbidden):
+			return nil, "", err
+		case errors.Is(err, ErrInvalidResultDiscloseAt):
+			return nil, "", fmt.Errorf("%w: %s", ErrSelectionInvalid, strings.TrimPrefix(msg, ErrInvalidResultDiscloseAt.Error()+": "))
+		case strings.HasPrefix(msg, "invalid_status_transition:"), strings.HasPrefix(msg, "application_already_closed:"):
+			return nil, "", fmt.Errorf("%w: 今の選考ステータスからは不合格にできません", ErrSelectionConflict)
+		case strings.HasPrefix(msg, "application_status_conflict:"):
+			return nil, "", fmt.Errorf("%w: 他の人が先に選考ステータスを更新しました。画面を再読み込みしてください", ErrSelectionConflict)
+		}
+		return nil, "", fmt.Errorf("選考ステータス更新エラー: %w", err)
+	}
+	now := s.now()
+	closeID, closeResult, inserts := planStageMove(app.ID, row, StageRejected, now)
+	if err := s.store.SaveStageMove(ctx, app.ID, closeID, closeResult, inserts, now); err != nil {
+		log.Printf("[Selection] stage history save failed after rejection application=%d: %v\n", app.ID, err)
+	}
+	return updated, StageRejected, nil
 }
 
 // validMeetingURL は面接リンクがプロバイダの正規ホストの https URL かを返す。
@@ -256,7 +301,7 @@ func (s *SelectionService) CreateInterview(ctx context.Context, companyID, appli
 		return nil, fmt.Errorf("%w: 選考が終わった応募には面接を設定できません", ErrSelectionConflict)
 	}
 	// ponytail: 判定と保存の間に不合格になると、不合格の応募に面接が付きうる。
-	// 学生側は不合格の応募の面接を返さないので、参加リンクは表に出ない。
+	// 学生側は、不合格にした後に作られた面接を返さない（InterviewsForStudent）ので、参加リンクは表に出ない。
 	iv := &models.SelectionInterview{
 		ApplicationID:   app.ID,
 		Stage:           in.Stage,
@@ -295,8 +340,18 @@ func (s *SelectionService) ForCompanyApplications(ctx context.Context, companyID
 	for _, r := range rows {
 		byApp[r.ApplicationID] = append(byApp[r.ApplicationID], r)
 	}
+	rejected := map[uint]bool{}
+	for _, a := range apps {
+		if normalizeLegacyStatus(a.Status) == "rejected" {
+			rejected[a.ID] = true
+		}
+	}
 	for _, id := range ids {
 		stages[id], _ = currentStage(byApp[id])
+		// 選考ステータスで不採用にした応募も不合格の列に出す（ステータスとステップを連動させる）。
+		if rejected[id] {
+			stages[id] = StageRejected
+		}
 	}
 	ivs, err := s.store.ListInterviews(ctx, ids)
 	if err != nil {
@@ -311,41 +366,42 @@ func (s *SelectionService) ForCompanyApplications(ctx context.Context, companyID
 }
 
 // InterviewsForStudent は学生本人の応募に付いた面接の予定を返す。
-// 選考が終わった応募（終了状態・ステップ不合格）の面接は返さない。参加リンクを踏ませないため。
+// 学生に見える選考ステータスが終わった応募の面接は返さない。参加リンクを踏ませないため。
+// 公開日時前の不採用は進行中に見えているので返す。消すと面接が消えたことで結果が分かってしまう。
+// 不合格はステータスと連動するので、ステップの明細は見ない。
 func (s *SelectionService) InterviewsForStudent(ctx context.Context, userID uint, apps []*models.UserApplicationStatus) (map[uint][]models.SelectionInterview, error) {
 	out := map[uint][]models.SelectionInterview{}
+	now := s.now()
 	ids := make([]uint, 0, len(apps))
 	for _, a := range apps {
-		if a.UserID == userID && isOpenApplication(a) {
+		visible, _ := a.StatusForStudent(now)
+		if a.UserID == userID && isOpenStatus(visible) {
 			ids = append(ids, a.ID)
 		}
 	}
 	if userID == 0 || len(ids) == 0 {
 		return out, nil
 	}
-	rows, err := s.store.ListStages(ctx, ids)
-	if err != nil {
-		return nil, fmt.Errorf("選考ステップ取得エラー: %w", err)
-	}
-	byApp := map[uint][]models.ApplicationStage{}
-	for _, r := range rows {
-		byApp[r.ApplicationID] = append(byApp[r.ApplicationID], r)
-	}
-	ids = slices.DeleteFunc(ids, func(id uint) bool {
-		stage, _ := currentStage(byApp[id])
-		return stage == StageRejected
-	})
-	if len(ids) == 0 {
-		return out, nil
-	}
 	ivs, err := s.store.ListInterviews(ctx, ids)
 	if err != nil {
 		return nil, fmt.Errorf("面接取得エラー: %w", err)
 	}
-	for _, iv := range ivs {
-		if slices.Contains(ids, iv.ApplicationID) {
-			out[iv.ApplicationID] = append(out[iv.ApplicationID], iv)
+	// 公開日時前の不採用は、不合格にした時刻（status_updated_at）より後に作られた面接を返さない。
+	// 不合格と面接の設定が競合したときに付いた面接で、学生には元から無かったものなので、消しても何も変わって見えない。
+	rejectedAt := map[uint]time.Time{}
+	for _, a := range apps {
+		if a.ResultHiddenFromStudent(now) && a.StatusUpdatedAt != nil {
+			rejectedAt[a.ID] = *a.StatusUpdatedAt
 		}
+	}
+	for _, iv := range ivs {
+		if !slices.Contains(ids, iv.ApplicationID) {
+			continue
+		}
+		if at, ok := rejectedAt[iv.ApplicationID]; ok && iv.CreatedAt.After(at) {
+			continue
+		}
+		out[iv.ApplicationID] = append(out[iv.ApplicationID], iv)
 	}
 	return out, nil
 }

@@ -6,6 +6,7 @@ package application
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -76,6 +77,25 @@ func (f *fakeSelectionStore) ListInterviews(_ context.Context, ids []uint) ([]mo
 
 var errDBDown = errors.New("db down")
 
+// fakeRejecter は ApplicationService.UpdateStatusForCompanyPortal の代わり。
+type fakeRejecter struct {
+	err        error
+	calls      int
+	gotApp     uint
+	gotCompany uint
+	gotStatus  string
+	gotAt      *time.Time
+}
+
+func (f *fakeRejecter) UpdateStatusForCompanyPortal(appID, companyID uint, status string, _ *string, at *time.Time) (*models.UserApplicationStatus, error) {
+	f.calls++
+	f.gotApp, f.gotCompany, f.gotStatus, f.gotAt = appID, companyID, status, at
+	if f.err != nil {
+		return nil, f.err
+	}
+	return &models.UserApplicationStatus{ID: appID, CompanyID: companyID, Status: status, ResultDiscloseAt: at}, nil
+}
+
 func stageRow(id, appID uint, stage, result string) models.ApplicationStage {
 	return models.ApplicationStage{ID: id, ApplicationID: appID, Stage: stage, Result: result}
 }
@@ -138,11 +158,17 @@ func TestCurrentStage(t *testing.T) {
 }
 
 func newSelectionFixture(status string, stages ...models.ApplicationStage) (*SelectionService, *fakeSelectionStore) {
+	s, store, _ := newSelectionFixtureWithRejecter(status, stages...)
+	return s, store
+}
+
+func newSelectionFixtureWithRejecter(status string, stages ...models.ApplicationStage) (*SelectionService, *fakeSelectionStore, *fakeRejecter) {
 	apps := &fakeSelectionApps{apps: map[uint]*models.UserApplicationStatus{
 		5: {ID: 5, UserID: 7, CompanyID: 3, Status: status},
 	}}
 	store := &fakeSelectionStore{stages: stages}
-	return NewSelectionService(apps, store), store
+	rejecter := &fakeRejecter{}
+	return NewSelectionService(apps, store, rejecter), store, rejecter
 }
 
 func TestMoveStage(t *testing.T) {
@@ -154,6 +180,7 @@ func TestMoveStage(t *testing.T) {
 		stages      []models.ApplicationStage
 		next        string
 		saveErr     error
+		rejectErr   error
 		wantErr     error
 		wantClose   uint
 		wantResult  string
@@ -209,12 +236,44 @@ func TestMoveStage(t *testing.T) {
 			name: "DB障害は409にしない", companyID: 3, appID: 5, status: "applied",
 			next: "first", saveErr: errDBDown, wantErr: errDBDown,
 		},
+		// 不合格はステータスも不採用にする（SOCAIAGENT-911）
+		{
+			name: "公開日時の誤りは422でステップも残さない", companyID: 3, appID: 5, status: "applied",
+			next: "rejected", rejectErr: fmt.Errorf("%w: 14日以内", ErrInvalidResultDiscloseAt), wantErr: ErrSelectionInvalid,
+		},
+		{
+			name: "ステータスの遷移表で不採用にできなければ409", companyID: 3, appID: 5, status: "offered",
+			stages: []models.ApplicationStage{stageRow(4, 5, "final", "pending")},
+			next:   "rejected", rejectErr: errors.New("invalid_status_transition: offered から rejected"), wantErr: ErrSelectionConflict,
+		},
+		{
+			name: "ステータスの同時更新は409", companyID: 3, appID: 5, status: "applied",
+			next: "rejected", rejectErr: errors.New("application_status_conflict: 先に更新"), wantErr: ErrSelectionConflict,
+		},
+		{
+			name: "ステータス更新のDB障害は409にしない", companyID: 3, appID: 5, status: "applied",
+			next: "rejected", rejectErr: errDBDown, wantErr: errDBDown,
+		},
+		{
+			name: "ステータスを不採用にした後の明細の保存失敗は成功のまま", companyID: 3, appID: 5, status: "applied",
+			next: "rejected", saveErr: errDBDown, wantInserts: []string{"screening:rejected"},
+		},
 	}
+	discloseAt := time.Date(2027, 1, 12, 1, 0, 0, 0, time.UTC)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			s, store := newSelectionFixture(tt.status, tt.stages...)
+			s, store, rejecter := newSelectionFixtureWithRejecter(tt.status, tt.stages...)
 			store.saveErr = tt.saveErr
-			app, got, err := s.MoveStage(context.Background(), tt.companyID, tt.appID, tt.next)
+			rejecter.err = tt.rejectErr
+			app, got, err := s.MoveStage(context.Background(), tt.companyID, tt.appID, tt.next, &discloseAt)
+			if tt.next == StageRejected && (tt.wantErr == nil || tt.rejectErr != nil) {
+				if rejecter.calls != 1 || rejecter.gotApp != tt.appID || rejecter.gotCompany != tt.companyID ||
+					rejecter.gotStatus != "rejected" || rejecter.gotAt == nil || !rejecter.gotAt.Equal(discloseAt) {
+					t.Fatalf("ステータスを不採用にしていない: %+v", rejecter)
+				}
+			} else if rejecter.calls != 0 {
+				t.Fatal("不合格以外でステータスを書き換えた")
+			}
 			if tt.wantErr != nil {
 				if !errors.Is(err, tt.wantErr) {
 					t.Fatalf("err = %v, want %v", err, tt.wantErr)
@@ -229,6 +288,9 @@ func TestMoveStage(t *testing.T) {
 			}
 			if got != tt.next || app == nil || app.ID != tt.appID {
 				t.Fatalf("got stage=%q app=%v", got, app)
+			}
+			if tt.next == StageRejected && app.Status != "rejected" {
+				t.Fatalf("不採用にした応募を返していない: %+v", app)
 			}
 			if store.savedCloseID != tt.wantClose || (tt.wantClose != 0 && store.savedCloseResult != tt.wantResult) {
 				t.Errorf("close = %d/%q, want %d/%q", store.savedCloseID, store.savedCloseResult, tt.wantClose, tt.wantResult)
@@ -363,6 +425,8 @@ func TestCreateInterview(t *testing.T) {
 }
 
 func TestForCompanyApplications(t *testing.T) {
+	future := time.Now().Add(time.Hour)
+	beforeStatus := "interview_scheduled"
 	s, store := newSelectionFixture("applied",
 		stageRow(1, 5, "screening", "passed"), stageRow(2, 5, "first", "pending"),
 		stageRow(3, 8, "first", "pending"),
@@ -374,13 +438,16 @@ func TestForCompanyApplications(t *testing.T) {
 	apps := []*models.UserApplicationStatus{
 		{ID: 5, CompanyID: 3},
 		{ID: 6, CompanyID: 3},
-		{ID: 8, CompanyID: 4}, // 他社の応募が混ざっても返さない
+		{ID: 8, CompanyID: 4},                      // 他社の応募が混ざっても返さない
+		{ID: 10, CompanyID: 3, Status: "rejected"}, // ステータスで不採用にした応募は不合格の列
+		// 公開日時前でも企業側は不合格の列
+		{ID: 11, CompanyID: 3, Status: "rejected", ResultDiscloseAt: &future, StatusBeforeResult: &beforeStatus},
 	}
 	stages, interviews, err := s.ForCompanyApplications(context.Background(), 3, apps)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stages[5] != "first" || stages[6] != "screening" {
+	if stages[5] != "first" || stages[6] != "screening" || stages[10] != "rejected" || stages[11] != "rejected" {
 		t.Errorf("stages = %v", stages)
 	}
 	if _, ok := stages[8]; ok {
@@ -395,26 +462,35 @@ func TestForCompanyApplications(t *testing.T) {
 }
 
 func TestInterviewsForStudent(t *testing.T) {
+	now := time.Date(2027, 1, 10, 0, 0, 0, 0, time.UTC)
+	later, earlier := now.Add(time.Hour), now.Add(-time.Hour)
+	before := "interview_scheduled"
+	rejectedAt := now.Add(-time.Minute)
 	s, store := newSelectionFixture("applied",
 		stageRow(1, 6, "first", "rejected"),
 	)
+	s.now = func() time.Time { return now }
 	store.interviews = []models.SelectionInterview{
-		{ID: 1, ApplicationID: 5}, // 進行中 → 出す
-		{ID: 2, ApplicationID: 6}, // ステップ不合格 → 出さない
-		{ID: 3, ApplicationID: 7}, // 辞退 → 出さない
-		{ID: 4, ApplicationID: 9}, // 他人の応募 → 出さない
+		{ID: 1, ApplicationID: 5},  // 進行中 → 出す
+		{ID: 2, ApplicationID: 6},  // 公開日時前の不採用 → 進行中に見えているので出す（消すと結果が分かる）
+		{ID: 3, ApplicationID: 7},  // 辞退 → 出さない
+		{ID: 4, ApplicationID: 9},  // 他人の応募 → 出さない
+		{ID: 5, ApplicationID: 10}, // 公開日時を過ぎた不採用 → 出さない
+		// 公開日時前の不採用で、不合格にした後に作られた面接（競合）→ 出さない
+		{ID: 6, ApplicationID: 6, CreatedAt: rejectedAt.Add(time.Second)},
 	}
 	apps := []*models.UserApplicationStatus{
 		{ID: 5, UserID: 7, Status: "interview_scheduled"},
-		{ID: 6, UserID: 7, Status: "interview_scheduled"},
+		{ID: 6, UserID: 7, Status: "rejected", ResultDiscloseAt: &later, StatusBeforeResult: &before, StatusUpdatedAt: &rejectedAt},
 		{ID: 7, UserID: 7, Status: "withdrawn"},
 		{ID: 9, UserID: 8, Status: "interview_scheduled"},
+		{ID: 10, UserID: 7, Status: "rejected", ResultDiscloseAt: &earlier},
 	}
 	got, err := s.InterviewsForStudent(context.Background(), 7, apps)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got[5]) != 1 || len(got[6]) != 0 || len(got[7]) != 0 || len(got[9]) != 0 {
+	if len(got[5]) != 1 || len(got[6]) != 1 || got[6][0].ID != 2 || len(got[7]) != 0 || len(got[9]) != 0 || len(got[10]) != 0 {
 		t.Errorf("got = %v", got)
 	}
 }

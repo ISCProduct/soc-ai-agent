@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -18,6 +19,7 @@ import (
 
 	"Backend/internal/middleware"
 	"Backend/internal/models"
+	"Backend/internal/services/application"
 	"Backend/internal/services/shared"
 
 	"github.com/labstack/echo/v4"
@@ -58,6 +60,8 @@ type fakePortalApps struct {
 	updatedID        uint
 	updatedCompanyID uint
 	updateErr        error
+	// updatedDiscloseAt は不採用の公開日時（SOCAIAGENT-911）。
+	updatedDiscloseAt *time.Time
 }
 
 func (f *fakePortalApps) ListForCompanyPortal(companyID uint, status string, limit, offset int) ([]*models.UserApplicationStatus, int64, error) {
@@ -78,8 +82,8 @@ func (f *fakePortalApps) CountStatusesForCompanyPortal(companyID uint) (map[stri
 	return f.counts, nil
 }
 
-func (f *fakePortalApps) UpdateStatusForCompanyPortal(applicationID, companyID uint, status string, notes *string) (*models.UserApplicationStatus, error) {
-	f.updatedID, f.updatedCompanyID = applicationID, companyID
+func (f *fakePortalApps) UpdateStatusForCompanyPortal(applicationID, companyID uint, status string, notes *string, discloseAt *time.Time) (*models.UserApplicationStatus, error) {
+	f.updatedID, f.updatedCompanyID, f.updatedDiscloseAt = applicationID, companyID, discloseAt
 	if f.updateErr != nil {
 		return nil, f.updateErr
 	}
@@ -372,4 +376,64 @@ func portalRequestAs(t *testing.T, method, path, body string, companyID, company
 	ctx := withValue(c.Request().Context(), middleware.CompanyUserIDContextKey, companyUserID)
 	c.SetRequest(c.Request().WithContext(ctx))
 	return c, rec
+}
+
+// 不採用の公開日時をサービスへ渡し、公開日時の誤りは422にする（SOCAIAGENT-911）。
+func TestCompanyPortalApplication_UpdateStatus_不採用の公開日時(t *testing.T) {
+	tests := []struct {
+		name       string
+		body       string
+		svcErr     error
+		wantStatus int
+		wantAt     string
+	}{
+		{"公開日時を渡す", `{"status":"rejected","result_disclose_at":"2027-01-12T10:00:00+09:00"}`, nil, http.StatusOK, "2027-01-12T01:00:00Z"},
+		{"省略は nil（即時）", `{"status":"rejected"}`, nil, http.StatusOK, ""},
+		{"公開日時の誤りは422", `{"status":"rejected","result_disclose_at":"2020-01-01T00:00:00Z"}`,
+			fmt.Errorf("%w: 過去の日時", application.ErrInvalidResultDiscloseAt), http.StatusUnprocessableEntity, "2020-01-01T00:00:00Z"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			apps := &fakePortalApps{updateErr: tt.svcErr}
+			ctrl := NewCompanyPortalApplicationController(apps, &fakePortalJobs{}, &fakePortalStudents{})
+			c, rec := portalRequest(t, http.MethodPatch, "/applications/7/status", tt.body, 5, models.CompanyUserRoleOwner)
+			c.SetParamNames("id")
+			c.SetParamValues("7")
+
+			err := ctrl.UpdateStatus(c)
+			if tt.wantStatus == http.StatusOK {
+				if err != nil || rec.Code != http.StatusOK {
+					t.Fatalf("err=%v status=%d", err, rec.Code)
+				}
+			} else {
+				assertAPIStatus(t, err, tt.wantStatus)
+			}
+			if tt.wantAt == "" {
+				if apps.updatedDiscloseAt != nil {
+					t.Errorf("公開日時 = %v, want nil", apps.updatedDiscloseAt)
+				}
+				return
+			}
+			if apps.updatedDiscloseAt == nil || apps.updatedDiscloseAt.UTC().Format(time.RFC3339) != tt.wantAt {
+				t.Errorf("公開日時 = %v, want %s", apps.updatedDiscloseAt, tt.wantAt)
+			}
+		})
+	}
+}
+
+// 企業側の一覧には不採用の公開日時を出す。不採用以外では出さない。
+func TestToApplicationItem_公開日時は不採用だけ(t *testing.T) {
+	at := time.Date(2027, 1, 12, 1, 0, 0, 0, time.UTC)
+	before := "interview_scheduled"
+	// 企業側は公開日時前でも不採用が見える（学生向けの前の状態は出さない）
+	future := time.Now().Add(time.Hour)
+	if got := toApplicationItem(&models.UserApplicationStatus{Status: "rejected", ResultDiscloseAt: &future, StatusBeforeResult: &before}, ""); got.ResultDiscloseAt == nil || got.Status != "rejected" {
+		t.Errorf("企業側の見え方 = %+v", got)
+	}
+	if got := toApplicationItem(&models.UserApplicationStatus{Status: "rejected", ResultDiscloseAt: &at}, ""); got.ResultDiscloseAt == nil {
+		t.Error("不採用の公開日時を出していない")
+	}
+	if got := toApplicationItem(&models.UserApplicationStatus{Status: "withdrawn", ResultDiscloseAt: &at}, ""); got.ResultDiscloseAt != nil {
+		t.Error("不採用以外で公開日時を出した")
+	}
 }

@@ -102,3 +102,43 @@ export function formatInterviewAt(value: string): string {
     minute: '2-digit',
   })
 }
+
+// 不合格の結果の公開日時（SOCAIAGENT-911）。Backend の maxResultDiscloseDelay / resultDisclosePastTolerance と揃える。
+export const RESULT_DISCLOSE_MAX_DAYS = 14
+const RESULT_DISCLOSE_PAST_TOLERANCE_MS = 5 * 60 * 1000
+
+function toDateTimeLocal(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+/** 公開日時の既定値（datetime-local 形式）。翌日の10時。面接の当日中に結果が届かないようにする。 */
+export function defaultResultDiscloseAt(now: Date): string {
+  const d = new Date(now)
+  d.setDate(d.getDate() + 1)
+  d.setHours(10, 0, 0, 0)
+  return toDateTimeLocal(d)
+}
+
+/** 公開日時の入力の上限（datetime-local 形式）。 */
+export function maxResultDiscloseAt(now: Date): string {
+  return toDateTimeLocal(new Date(now.getTime() + RESULT_DISCLOSE_MAX_DAYS * 24 * 60 * 60 * 1000))
+}
+
+/** 公開日時の入力の誤り。問題が無ければ null。今以前（5分以内の過去）は即時の公開として受け付ける。 */
+export function resultDiscloseError(value: string, now: Date): string | null {
+  const d = new Date(value)
+  if (!value || Number.isNaN(d.getTime())) return '公開日時を入力してください'
+  if (d.getTime() < now.getTime() - RESULT_DISCLOSE_PAST_TOLERANCE_MS) return '過去の日時は指定できません'
+  if (d.getTime() > now.getTime() + RESULT_DISCLOSE_MAX_DAYS * 24 * 60 * 60 * 1000) {
+    return `公開日時は${RESULT_DISCLOSE_MAX_DAYS}日以内にしてください`
+  }
+  return null
+}
+
+/** 公開日時がまだ来ていないか（企業側の表示用）。 */
+export function isResultUndisclosed(value: string | undefined, now: Date): boolean {
+  if (!value) return false
+  const d = new Date(value)
+  return !Number.isNaN(d.getTime()) && d.getTime() > now.getTime()
+}
