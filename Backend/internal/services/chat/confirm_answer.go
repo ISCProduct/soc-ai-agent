@@ -76,7 +76,7 @@ var (
 	confirmYesWords    = []string{confirmPositiveMark, "あってい", "あってる", "あってま", "あってお", "だいじょうぶ", "そのとおり", "おねがい", "ただしい", "わかりました"}
 	confirmEndings     = []string{"ですね", "ですよ", "です", "よ", "ね"}          // 短い語のあとに付いてよい語尾。これだけの節は数えない
 	confirmValueWith   = regexp.MustCompile(`で(?:いい|よい|だいじょうぶ|おねがい|ok)`) // 「大阪でお願いします」: 値の言い直し
-	confirmAdversative = strings.NewReplacer("けれども", "けど\x00", "けれど", "けど\x00", "けど", "\x00", "ますが", "ます\x00", "ですが", "です\x00", "ませんが", "ません\x00")
+	confirmAdversative = strings.NewReplacer("けれども", "\x00", "けれど", "\x00", "けど", "\x00", "ますが", "ます\x00", "ですが", "です\x00", "ませんが", "ません\x00")
 )
 
 // confirmAnswer は確認への答えを肯定・否定・不明瞭に分ける。
