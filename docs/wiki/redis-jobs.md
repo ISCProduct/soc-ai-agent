@@ -21,7 +21,7 @@ compose の `backend` サービスは `redis` に依存し、既定で `REDIS_UR
 - 本番は共有 ElastiCache Serverless（Valkey 8。`infra/terraform/environments/prod/elasticache.tf` の `aws_elasticache_serverless_cache.valkey`）が正（SOCAIAGENT-978）。
   `REDIS_URL` は `rediss://app:<パスワード>@<serverless endpoint>:6379/0`。Serverless は AUTH トークンが使えず RBAC 必須なので、URL にユーザー名（`app`）が入る。go-redis / asynq ともユーザー名・パスワード・TLS を引き継いで接続する
   パスワード入りなので ECS タスク定義では `environment` ではなく `secrets`（Secrets Manager `soc-app/redis-url` の `redis_url` キー）で渡す
-- ユーザーグループは `app`（全コマンド・全キー・全チャンネル）と、無効にした `default` の2人。パスワードは `random_password.valkey_app`（英数字48文字）で、tfstate に平文で残るため state のアクセス権で守る
+- ユーザーグループは `app`（全コマンド・全キー・全チャンネル）と、無効にした `default` の2人。パスワードは `random_password.valkey_app_a` / `_b`（英数字48文字、ユーザーは両方を受け付け、URL には `valkey_app_active` の側を入れる）で、tfstate に平文で残るため state のアクセス権で守る
 - パラメータグループが無く noeviction は置けない。保存容量の上限（1GB）に達すると TTL 付きのキーだけを LRU で消し、消せなければ書き込みを OOM で拒否する。asynq のキューは TTL を持たないので黙って消えない。上限の75%で CloudWatch アラーム（`valkey-storage` / `valkey-ecpu`）が SNS に通知する
 - Serverless では `KEYS`・`CLIENT LIST`・`MEMORY` などが使えない。asynq の `Inspector.GetQueueInfo`（内部で `MEMORY USAGE`）は使わないこと。今使っているのは `GetTaskInfo` / `DeleteTask` だけ
 - 本番の同一タスク内 redis サイドカーは、下の切替で廃止する（全タスクで共有 Redis を正にするため）
@@ -55,15 +55,21 @@ compose の `backend` サービスは `redis` に依存し、既定で `REDIS_UR
 
 ### パスワードのローテーション
 
-`terraform apply -replace=random_password.valkey_app` で ElastiCache ユーザー `app` のパスワードと `soc-app/redis-url` が同時に替わる。
-このとき plan には `aws_secretsmanager_secret_version.redis_url` の置換（destroy → create）が出ることがある。これは新しい値の version を作り直すもので、ローテーションでは想定内とする。
-ただし Secrets Manager の置換・削除は CD が止める対象なので、ローテーションは手元で次の順に行う:
+ElastiCache ユーザー `app` は2つのパスワード（`random_password.valkey_app_a` / `_b`）を同時に受け付ける。
+`soc-app/redis-url` に入るのは変数 `valkey_app_active`（既定 `a`）の側だけ。新旧を重ねて切り替えるので、切替中も認証は失敗しない。
 
-1. `terraform plan -replace=random_password.valkey_app -out=tf.plan` で、差分が `random_password.valkey_app` の置換・ElastiCache ユーザー `app` の変更・`aws_secretsmanager_secret_version.redis_url` の置換（とそれを参照する backend タスク定義の置換）だけで、`aws_secretsmanager_secret`（secret 本体）の destroy / replace が無いことを確かめる
-2. 承認者がその plan の要約を見て承認してから `terraform apply tf.plan` する（[terraform-apply-runbook.md](./terraform-apply-runbook.md) §3「止める条件」の例外）
+Secrets Manager の version の置換は CD が止める対象なので、手元で次の順に行う（以下は現行が `a` の例。`b` のときは a/b を読み替える）:
 
-稼働中のタスクは起動時の secret を持ち続けるので、apply の後に backend を再デプロイする。再デプロイまでの新しい接続は認証に失敗する
-（アプリはメモリ／channel にフォールバックして動き続ける）。利用の少ない時間帯に行う。
+1. **非現行側だけ**を作り直す: `terraform plan -replace=random_password.valkey_app_b -out=tf.plan`。
+   差分が `random_password.valkey_app_b` の置換と ElastiCache ユーザー `app` の変更だけで、`soc-app/redis-url` に差分が無いことを確かめて apply する。
+   ユーザーは旧（a）と新（b）の両方を受け付けるので、稼働中のタスクはそのまま動く。**現行側（a）を -replace しない**（稼働中のタスクが認証に失敗する）
+2. 現行を切り替える: `valkey_app_active = "b"` にして `terraform plan -out=tf.plan`。
+   差分が `aws_secretsmanager_secret_version.redis_url` の置換（または変更）と、それを参照する backend タスク定義の置換だけで、
+   `aws_secretsmanager_secret`（secret 本体）の destroy / replace が無いことを承認者が確かめてから apply する（[terraform-apply-runbook.md](./terraform-apply-runbook.md) §3「止める条件」の例外）
+3. 変数の正（Secrets Manager `soc-app/terraform-prod` の tfvars）の `valkey_app_active` も同じ値に更新する。更新しないと次の CD の apply で元の側へ戻る
+4. backend を新リビジョンへ切り替える（[operations.md](./operations.md)「本番タスク定義へ反映する」）。切替前後のどちらのタスクも認証できる
+
+旧パスワード（a）は次のローテーションで作り直されるまで有効のまま残る。漏えいなどですぐ無効にしたいときは、手順4の後に手順1と同じ要領で a を -replace する。
 
 ロールバック（問題があれば）:
 
@@ -170,22 +176,8 @@ Redis 障害中に Redis ロックは使えないので、ここでは正しさ�
 
 ## フォールバック
 
-Redis 不通時（起動時から不通でも、起動後に不通になっても同じ）:
+Redis に繋がらないとき（起動時・起動後とも）、アプリは止まらずインメモリで動作する（レート制限・OAuth コードはタスク内メモリ、ジョブは従来の `go func` / channel）。
+Redis が復旧すれば、タスクを再起動しなくても Redis の利用に戻る。
 
-- レート制限: 同じ窓・上限のタスク内メモリで判定する（上限は外さない。ただしタスクごとに数える）
-- OAuth コード: タスク内メモリに置く（別タスクで引き換えると失敗。再ログインで回復）
-- ジョブ: エンキュー失敗時は従来の `go func` / channel にフォールバック
-
-### 起動時に Redis が落ちていた場合
-
-`REDIS_URL` が設定されていて URL が正しければ、起動時の PING に失敗しても Redis クライアントは作る
-（URL が不正なときだけ従来どおりメモリ固定）。go-redis は呼び出しごとに接続を試みるので、
-Redis（ElastiCache）が復旧すれば**タスクを再起動しなくても**共有レート制限・面接上限・asynq が Redis に戻る。
-起動時に nil にすると、復旧後もそのタスクはタスクの寿命中ずっとメモリのままで、タスクごとにバラバラに数えてしまう。
-
-運用上の注意:
-
-- 起動ログに `起動時に Redis に繋がらない` が出たタスクは、接続できるまで共有されない。`[redis] connected` が出ているタスクと混在しうる
-- 不通の間は asynq のワーカーも `Dequeue error` を出し続ける（復旧すれば自動で動き出す。ジョブはエンキュー側が channel にフォールバック済み）
-- 復旧後に Redis が空なら、不通中にメモリで数えた分は持ち越さない（レート制限は窓が短いので実害は小さい）
-- 接続先・認証・TLS の設定ミスでも同じログになる。復旧しないときは URL・SG・証明書を確認する
+- 起動ログの `[redis] connected` で接続を、`起動時に Redis に繋がらない` で未接続を確認できる
+- 復旧しないときは URL・SG・証明書を確認する

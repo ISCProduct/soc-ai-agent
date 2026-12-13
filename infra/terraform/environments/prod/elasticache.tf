@@ -39,7 +39,7 @@ resource "aws_secretsmanager_secret_version" "redis_url" {
   secret_id = aws_secretsmanager_secret.redis_url.id
   secret_string = jsonencode({
     # Serverless(Valkey)へ切替済み(SOCAIAGENT-978)。RBAC なので URL にユーザー名が入る。
-    redis_url = "rediss://${aws_elasticache_user.valkey_app.user_name}:${random_password.valkey_app.result}@${aws_elasticache_serverless_cache.valkey.endpoint[0].address}:${aws_elasticache_serverless_cache.valkey.endpoint[0].port}/0"
+    redis_url = "rediss://${aws_elasticache_user.valkey_app.user_name}:${local.valkey_app_password}@${aws_elasticache_serverless_cache.valkey.endpoint[0].address}:${aws_elasticache_serverless_cache.valkey.endpoint[0].port}/0"
   })
 }
 
@@ -68,16 +68,28 @@ resource "aws_elasticache_user" "valkey_app" {
   engine        = "valkey"
   access_string = "on ~* &* +@all"
   authentication_mode {
-    type      = "password"
-    passwords = [random_password.valkey_app.result]
+    type = "password"
+    # 新旧2つを同時に受け付ける(ElastiCache は1ユーザー最大2つ)。ローテーションで切替中の認証失敗を起こさないため。
+    passwords = [random_password.valkey_app_a.result, random_password.valkey_app_b.result]
   }
   tags = local.tags
 }
 
 # ElastiCache のパスワードは 16〜128 文字。英数字のみで URL エンコード不要。
-resource "random_password" "valkey_app" {
+# a/b の2つをユーザーに持たせ、REDIS_URL には var.valkey_app_active の側だけを入れる。
+# ローテーションは非現行側を -replace → 現行を切り替え、の順(docs/wiki/redis-jobs.md)。
+resource "random_password" "valkey_app_a" {
   length  = 48
   special = false
+}
+
+resource "random_password" "valkey_app_b" {
+  length  = 48
+  special = false
+}
+
+locals {
+  valkey_app_password = var.valkey_app_active == "a" ? random_password.valkey_app_a.result : random_password.valkey_app_b.result
 }
 
 resource "aws_elasticache_user_group" "valkey" {
