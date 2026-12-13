@@ -28,8 +28,8 @@ changes() {
     | [$op, .address, .type] | @tsv' "$PLAN" | LC_ALL=C sort
 }
 
-# 作り直し・削除で止める種別
-DANGER_TYPES='^(aws_db_instance|aws_rds_cluster|aws_ecs_service|aws_ecs_cluster|aws_lb|aws_alb|aws_cloudfront_distribution|aws_secretsmanager_secret|aws_s3_bucket)$'
+# 作り直し・削除で止める種別(手順書の「止める条件」＋ chroma のデータを持つ EFS)
+DANGER_TYPES='^(aws_db_instance|aws_rds_cluster|aws_ecs_service|aws_ecs_cluster|aws_lb|aws_alb|aws_lb_target_group|aws_cloudfront_distribution|aws_secretsmanager_secret|aws_secretsmanager_secret_version|aws_s3_bucket|aws_efs_file_system)$'
 
 LIST="$(changes)"
 DANGER="$(printf '%s\n' "$LIST" | awk -F'\t' -v re="$DANGER_TYPES" '($1=="delete" || $1=="replace") && $3 ~ re')"

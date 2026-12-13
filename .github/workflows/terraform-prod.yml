@@ -1,7 +1,10 @@
 # 本番の Terraform を GitHub Actions で plan / apply する(SOCAIAGENT-979)。
 #
 #   PR(同じリポジトリから) : plan → 値を含まない要約を PR にコメント。止める対象の作り直し・削除があれば失敗
-#   main への push          : plan → 要約 → Environment `production` の承認待ち → 同じ変更一覧か照合して apply
+#   main への push          : plan → 要約 → Environment `production-terraform` の承認待ち → 同じ変更一覧か照合して apply
+#
+# apply は Deploy などが使う `production` とは別の Environment にする。`production` に承認者を付けると
+# 通常のデプロイ・定期ジョブまで承認待ちになり、apply ロールの信頼も `production` を使う全ジョブへ広がるため
 #
 # 公開リポジトリなので plan / apply の出力はログに出さない(要約だけ)。tfvars の値はマスクする。
 # 設定(tfvars と backend.hcl)は Secrets Manager の soc-app/terraform-prod(キー tfvars / backend_hcl)から読む。
@@ -151,7 +154,7 @@ jobs:
       - name: 止める対象があれば失敗にする
         if: steps.summary.outputs.danger == 'true'
         run: |
-          echo "::error::RDS・ECS サービス・ALB・CloudFront・シークレット・S3 バケットの作り直し／削除が含まれます。自動の apply はしません"
+          echo "::error::RDS・ECS サービス・ALB・CloudFront・シークレット・S3 バケット・EFS などの作り直し／削除が含まれます。自動の apply はしません"
           exit 1
 
   apply:
@@ -159,22 +162,24 @@ jobs:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.plan.outputs.count != '0' && needs.plan.outputs.danger == 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    # 承認者(required reviewers)の承認後に始まる
-    environment: production
+    # 承認者(required reviewers)の承認後に始まる。main だけがこの Environment を使える(デプロイブランチの制限)
+    environment: production-terraform
     permissions:
       contents: read
       id-token: write
       actions: read
     steps:
-      # 承認者が未設定だと承認なしで始まってしまう。その状態では apply しない
-      - name: 承認者が設定されているか確かめる
+      # 承認者・デプロイブランチの制限が未設定だと、承認なし・main 以外からでも始まってしまう。その状態では apply しない
+      - name: 承認者とブランチの制限が設定されているか確かめる
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          n=$(gh api "repos/${GITHUB_REPOSITORY}/environments/production" \
-            --jq '[.protection_rules[]? | select(.type == "required_reviewers")] | length')
-          if [ "${n:-0}" -lt 1 ]; then
-            echo "::error::Environment production に承認者(required reviewers)が設定されていません。設定するまで apply しません"
+          set -euo pipefail
+          env_json=$(gh api "repos/${GITHUB_REPOSITORY}/environments/production-terraform")
+          n=$(jq '[.protection_rules[]? | select(.type == "required_reviewers")] | length' <<<"$env_json")
+          b=$(jq '.deployment_branch_policy != null' <<<"$env_json")
+          if [ "${n:-0}" -lt 1 ] || [ "$b" != true ]; then
+            echo "::error::Environment production-terraform に承認者(required reviewers)とデプロイブランチの制限(main のみ)が設定されていません。設定するまで apply しません"
             exit 1
           fi
 

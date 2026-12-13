@@ -10,7 +10,9 @@
 #     PR のワークフローは PR 側の内容で動くため、書き込み権限のある共同編集者は
 #     このロールの権限(=state に入っている秘密を含む読み取り)を使える。既存の
 #     AWS_ACCESS_KEY_ID(デプロイ用)と同じ信頼の範囲として扱う。
-#   - apply ロール: Environment `production` のジョブだけ(承認者の承認後に動く)。
+#   - apply ロール: Environment `production-terraform` のジョブだけ(承認者の承認後に動く。
+#     デプロイブランチを main に制限する)。Deploy・定期ジョブが使う `production` とは分け、
+#     AdministratorAccess を引き受けられるジョブを terraform-prod.yml の apply だけに絞る。
 #     Terraform は IAM も含めて全リソースを作り替えるので AdministratorAccess を付ける。
 
 resource "aws_iam_openid_connect_provider" "github" {
@@ -83,7 +85,7 @@ data "aws_iam_policy_document" "tf_apply_trust" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_repository}:environment:production"]
+      values   = ["repo:${var.github_repository}:environment:production-terraform"]
     }
   }
 }

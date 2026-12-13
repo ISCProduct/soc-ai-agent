@@ -33,6 +33,13 @@ out=$("$S" "$T/danger.json"); rc=$?
 check "RDS の作り直し・シークレットの削除は 3" '[ $rc = 3 ]'
 check "止める対象を列挙する" 'printf "%s" "$out" | grep -q "replace: \`module.rds.aws_db_instance.this\`" && printf "%s" "$out" | grep -q "delete: \`aws_secretsmanager_secret.redis_url\`"'
 
+# 手順書の「止める条件」にあるもの(ターゲットグループ・シークレットの version)と、chroma のデータを持つ EFS
+for t in aws_lb_target_group aws_secretsmanager_secret_version aws_efs_file_system; do
+  echo "{\"resource_changes\":[{\"address\":\"$t.x\",\"type\":\"$t\",\"change\":{\"actions\":[\"delete\"]}}]}" > "$T/d-$t.json"
+  "$S" "$T/d-$t.json" >/dev/null; rc=$?
+  check "$t の削除は 3" '[ $rc = 3 ]'
+done
+
 echo '{"resource_changes":[]}' > "$T/empty.json"
 check "差分なし" '"$S" "$T/empty.json" | grep -q "差分なし" && [ "$("$S" --count "$T/empty.json")" = 0 ]'
 
