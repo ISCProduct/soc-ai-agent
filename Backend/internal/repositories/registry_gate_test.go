@@ -83,6 +83,13 @@ func TestRegistryGate_StudentFacingQueries(t *testing.T) {
 		{name: "企業検索の選択肢（業界・職種）", queries: 2, want: []string{gateCond("companies")}, call: func(db *gorm.DB) {
 			_, _, _ = repositories.NewCompanySearchRepository(db).SearchOptions(context.Background())
 		}},
+		// SOCAIAGENT-963 で企業詳細と同じ条件に揃えた経路
+		{name: "企業の市場情報", queries: 1, want: []string{gateCond("c")}, call: func(db *gorm.DB) {
+			_, _ = repositories.NewCompanyQueryRepository(db).GetMarketInfoByCompanyID(1)
+		}},
+		{name: "全企業の市場情報", queries: 1, want: []string{gateCond("c")}, call: func(db *gorm.DB) {
+			_, _ = repositories.NewCompanyQueryRepository(db).GetAllMarketInfo()
+		}},
 		{name: "企業の求人一覧", queries: 1, want: []string{gateCond("c")}, call: func(db *gorm.DB) {
 			_, _ = repositories.NewCompanyQueryRepository(db).GetJobPositionsByCompany(1)
 		}},
