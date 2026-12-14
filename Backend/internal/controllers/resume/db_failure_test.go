@@ -8,6 +8,7 @@ import (
 	resumecontrollers "Backend/internal/controllers/resume"
 	"Backend/internal/controllers/testsupport"
 	"Backend/internal/repositories"
+	"Backend/internal/repositories/repotest"
 	"Backend/internal/services/resume"
 
 	"github.com/labstack/echo/v4"
@@ -15,7 +16,7 @@ import (
 
 // 書類のファイルの取得で DB が落ちたら 500（以前は 404 で DB の文言を返していた。SOCAIAGENT-967）。
 func TestResumeController_ファイルの取得でDB障害は500(t *testing.T) {
-	db := testsupport.ClosedDB(t)
+	db := repotest.ClosedDB(t)
 	ctrl := resumecontrollers.NewResumeController(resume.NewResumeService(repositories.NewResumeRepository(db), t.TempDir(), nil))
 	for _, tc := range []struct {
 		name    string

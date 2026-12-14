@@ -9,11 +9,12 @@ import (
 	"Backend/internal/controllers/testsupport"
 	"Backend/internal/models"
 	"Backend/internal/repositories"
+	"Backend/internal/repositories/repotest"
 )
 
 // 管理画面で利用者・面接セッションの取得中に DB が落ちたら 500（以前は 404 user not found / session not found。SOCAIAGENT-967）。
 func TestAdmin_利用者の取得でDB障害は500(t *testing.T) {
-	db := testsupport.ClosedDB(t)
+	db := repotest.ClosedDB(t)
 	userRepo := repositories.NewUserRepository(db)
 
 	t.Run("ダッシュボードの利用者のセッション", func(t *testing.T) {

@@ -6,6 +6,7 @@ import (
 
 	"Backend/internal/controllers/testsupport"
 	"Backend/internal/repositories"
+	"Backend/internal/repositories/repotest"
 	applicationsvc "Backend/internal/services/application"
 	"Backend/internal/services/companyportal"
 
@@ -15,7 +16,7 @@ import (
 // 企業ポータルで DB が落ちたら 500（SOCAIAGENT-967）。
 // 存在しない ID と他社の ID を 403 にまとめる方針は変えないが、以前は DB 障害まで 403 にしていた。
 func TestCompanyPortal_DB障害は500(t *testing.T) {
-	db := testsupport.ClosedDB(t)
+	db := repotest.ClosedDB(t)
 	companyRepo := repositories.NewCompanyRepository(db)
 	appCtrl := NewCompanyPortalApplicationController(
 		applicationsvc.NewApplicationService(repositories.NewUserApplicationStatusRepository(db), repositories.NewUserCompanyMatchRepository(db), nil), nil, nil)
