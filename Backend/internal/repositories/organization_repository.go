@@ -63,6 +63,45 @@ func (r *OrganizationRepository) FindBySlug(slug string) (*models.Organization, 
 	return &org, nil
 }
 
+// ListWithEmailDomains はメールのドメインを設定した学園を返す（SOCAIAGENT-987）。学園の数は少ないので全件を返す。
+func (r *OrganizationRepository) ListWithEmailDomains(ctx context.Context) ([]models.Organization, error) {
+	return findOrgsWithEmailDomains(r.db.WithContext(ctx))
+}
+
+func findOrgsWithEmailDomains(db *gorm.DB) ([]models.Organization, error) {
+	var orgs []models.Organization
+	err := db.Where("email_domains <> ''").Order("id ASC").Find(&orgs).Error
+	return orgs, err
+}
+
+// lockEmailDomains は学園のメールのドメインを変える保存を直列にする（SOCAIAGENT-987）。
+// 学園の全行を FOR UPDATE で取り、トランザクションが終わるまで、同じロックを取る別の保存を待たせる。
+// 学校のドメイン（SOCAIAGENT-989）を足すときも、同じロックを先頭で取ってから学校を読む。
+// ponytail: 学園の全行を取るので、ドメインの保存どうしは学園をまたいで1件ずつになる（システム管理者の操作だけで頻度は低い）。
+func lockEmailDomains(tx *gorm.DB) error {
+	var ids []uint
+	return tx.Raw("SELECT id FROM organizations ORDER BY id FOR UPDATE").Scan(&ids).Error
+}
+
+// UpdateWithEmailDomainCheck は、ロックを取ってから学園のドメインを読み、check で重複を確かめ、
+// 通れば学園を保存する。確認から保存までを1つのトランザクションにし、同時の保存が両方通らないようにする。
+func (r *OrganizationRepository) UpdateWithEmailDomainCheck(ctx context.Context, org *models.Organization,
+	check func(orgs []models.Organization) error) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockEmailDomains(tx); err != nil {
+			return err
+		}
+		orgs, err := findOrgsWithEmailDomains(tx)
+		if err != nil {
+			return err
+		}
+		if err := check(orgs); err != nil {
+			return err
+		}
+		return tx.Save(org).Error
+	})
+}
+
 func (r *OrganizationRepository) List(limit, offset int) ([]models.Organization, int64, error) {
 	if limit <= 0 {
 		limit = 25

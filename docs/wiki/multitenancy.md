@@ -44,11 +44,20 @@ SaaS 向けに契約組織（テナント）単位でデータを分離するた
 | 一覧 | `GET /api/admin/organizations` |
 | 作成 | `POST /api/admin/organizations` `{ "name", "slug" }` |
 | 取得 | `GET /api/admin/organizations/:id` |
-| 更新 | `PUT /api/admin/organizations/:id` `{ "name?", "status?" }` |
+| 更新 | `PUT /api/admin/organizations/:id` `{ "name?", "status?", "plan?", "contract_start_date?", "contract_end_date?", "email_domains?" }` |
 | メンバー一覧 | `GET /api/admin/organizations/:id/members` |
 | メンバー追加 | `POST /api/admin/organizations/:id/members` `{ "user_id", "role?" }` |
 | ロール変更 | `PUT /api/admin/organizations/:id/members/:user_id` `{ "role" }` |
 | メンバー削除 | `DELETE /api/admin/organizations/:id/members/:user_id` |
+
+## 学園のメールのドメイン（SOCAIAGENT-987）
+
+学園ごとにメールのドメイン（複数）を設定する（`organizations.email_domains`。カンマ区切り・小文字）。システム管理者だけが学園の編集画面で変えられる。
+
+- 保存時に小文字・前後の空白なし・重複なしにそろえ、形（`example.ac.jp` の形）と長さ（合わせて1000文字まで）を確かめる。誤りは 400。
+- 1つのドメインは1つの学園にだけ属する。別の学園と重なると 409。カンマ区切りのため DB では一意にできないので、学園の全行を `FOR UPDATE` で取ってから、同じトランザクションで重複を確かめて保存する（同時の保存は片方だけ通る）。
+- サブドメインは別のドメインとして扱う（`x.example.ac.jp` は `example.ac.jp` に一致しない）。
+- ドメインが空なら、学園の判別は今と同じくホスト名の slug だけで行う。
 
 ## スコープ強制
 

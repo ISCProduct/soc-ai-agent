@@ -1,6 +1,10 @@
 package repository
 
-import "Backend/internal/models"
+import (
+	"context"
+
+	"Backend/internal/models"
+)
 
 // OrganizationRepository はテナント（組織）とメンバーシップの永続化インターフェース。
 type OrganizationRepository interface {
@@ -9,6 +13,11 @@ type OrganizationRepository interface {
 	FindByID(id uint) (*models.Organization, error)
 	FindBySlug(slug string) (*models.Organization, error)
 	List(limit, offset int) ([]models.Organization, int64, error)
+	// ListWithEmailDomains はメールのドメインを設定した学園を返す（SOCAIAGENT-987）。
+	ListWithEmailDomains(ctx context.Context) ([]models.Organization, error)
+	// UpdateWithEmailDomainCheck は、ドメインの保存のロックを取ってから学園のドメインを読み、
+	// check が通れば学園を保存する。確認と保存は1つのトランザクション（同時の保存で重複が両方通らない）。
+	UpdateWithEmailDomainCheck(ctx context.Context, org *models.Organization, check func(orgs []models.Organization) error) error
 
 	UpdateMembership(m *models.OrganizationMembership) error
 	FindMembership(organizationID, userID uint) (*models.OrganizationMembership, error)

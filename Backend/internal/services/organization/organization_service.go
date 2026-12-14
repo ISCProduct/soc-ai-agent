@@ -1,6 +1,9 @@
 package organization
 
 import (
+	"context"
+	"slices"
+
 	"Backend/domain/repository"
 	"Backend/internal/models"
 	"Backend/internal/repositories"
@@ -25,7 +28,15 @@ var (
 	ErrInvalidOrgPlan       = errors.New("plan must be free, standard, or pro")
 	ErrInvalidContractDate  = errors.New("contract dates must be in YYYY-MM-DD format")
 	ErrContractDateRange    = errors.New("contract_end_date must not be before contract_start_date")
+
+	// 学園のメールのドメイン（SOCAIAGENT-987）。管理画面にそのまま見せる。
+	ErrInvalidEmailDomain  = errors.New("メールのドメインの形が正しくありません（例: example.ac.jp）")
+	ErrEmailDomainsTooLong = errors.New("メールのドメインが多すぎます（合わせて1000文字まで）")
+	ErrEmailDomainTaken    = errors.New("このドメインは別の学園で使われています")
 )
+
+// emailDomainPattern はメールのドメイン（小文字）。ラベルを1つ以上の「.」でつなぐ。
+var emailDomainPattern = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}$`)
 
 var slugPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,98}[a-z0-9])?$`)
 
@@ -52,6 +63,8 @@ type UpdateOrganizationInput struct {
 	Plan              *string
 	ContractStartDate *string
 	ContractEndDate   *string
+	// EmailDomains は学園のメールのドメイン（SOCAIAGENT-987）。nil は変えない。空の配列で消す。
+	EmailDomains *[]string
 }
 
 type AddMemberInput struct {
@@ -108,7 +121,7 @@ func (s *OrganizationService) Create(input CreateOrganizationInput) (*models.Org
 	return org, nil
 }
 
-func (s *OrganizationService) Update(id uint, input UpdateOrganizationInput) (*models.Organization, error) {
+func (s *OrganizationService) Update(ctx context.Context, id uint, input UpdateOrganizationInput) (*models.Organization, error) {
 	org, err := s.repo.FindByID(id)
 	if err != nil {
 		return nil, err
@@ -158,10 +171,74 @@ func (s *OrganizationService) Update(id uint, input UpdateOrganizationInput) (*m
 	}
 	org.ContractStartDate = startDate
 	org.ContractEndDate = endDate
+	if input.EmailDomains != nil {
+		domains, err := normalizeEmailDomains(*input.EmailDomains)
+		if err != nil {
+			return nil, err
+		}
+		org.EmailDomains = domains
+		// 重複の確認と保存は、ロックを取った1つのトランザクションの中で行う（同時の保存で両方通らない）
+		if err := s.repo.UpdateWithEmailDomainCheck(ctx, org, func(orgs []models.Organization) error {
+			return checkEmailDomainConflicts(org, orgs)
+		}); err != nil {
+			return nil, err
+		}
+		return org, nil
+	}
 	if err := s.repo.Update(org); err != nil {
 		return nil, err
 	}
 	return org, nil
+}
+
+// normalizeEmailDomains はドメインを小文字・重複なしにそろえ、形と長さを確かめてカンマ区切りにする。
+func normalizeEmailDomains(in []string) (string, error) {
+	domains := models.SplitEmailDomains(strings.Join(in, ","))
+	for _, d := range domains {
+		if !emailDomainPattern.MatchString(d) {
+			return "", fmt.Errorf("%w: %s", ErrInvalidEmailDomain, d)
+		}
+	}
+	joined := strings.Join(domains, ",")
+	if len(joined) > 1000 {
+		return "", ErrEmailDomainsTooLong
+	}
+	return joined, nil
+}
+
+// checkEmailDomainConflicts は、1つのドメインが1つの学園にだけ属することを確かめる。別の学園と重なれば 409。
+func checkEmailDomainConflicts(org *models.Organization, orgs []models.Organization) error {
+	domains := org.EmailDomainList()
+	for _, o := range orgs {
+		if o.ID == org.ID {
+			continue
+		}
+		for _, d := range domains {
+			if slices.Contains(o.EmailDomainList(), d) {
+				return fmt.Errorf("%w: %s", ErrEmailDomainTaken, d)
+			}
+		}
+	}
+	return nil
+}
+
+// FindByEmailDomain はメールのドメインを email_domains に持つ学園を返す。無ければ nil（SOCAIAGENT-987）。
+// 学園の状態（disabled）は見ないので、呼び出し側で確かめる。
+func (s *OrganizationService) FindByEmailDomain(ctx context.Context, domain string) (*models.Organization, error) {
+	domain = strings.ToLower(strings.TrimSpace(domain))
+	if domain == "" {
+		return nil, nil
+	}
+	orgs, err := s.repo.ListWithEmailDomains(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range orgs {
+		if slices.Contains(orgs[i].EmailDomainList(), domain) {
+			return &orgs[i], nil
+		}
+	}
+	return nil, nil
 }
 
 func (s *OrganizationService) Get(id uint) (*models.Organization, error) {
