@@ -66,7 +66,7 @@ func openListLimitMySQL(t *testing.T) *gorm.DB {
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	// テスト用の使い捨てデータベースにだけ、モデルどおりの表を作る（本番のスキーマ変更ではない）
 	if err := db.AutoMigrate(&models.User{}, &models.Organization{}, &models.OrganizationMembership{}, &models.School{},
-		&models.AdminSchoolMembership{}, &models.SchoolSAMLConfig{}, &models.AuditLog{}, &models.ScoreCalibrationWeight{}); err != nil {
+		&models.AdminSchoolMembership{}, &models.AuditLog{}, &models.ScoreCalibrationWeight{}); err != nil {
 		t.Fatalf("表の作成: %v", err)
 	}
 	return db
