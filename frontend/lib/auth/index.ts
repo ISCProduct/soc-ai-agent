@@ -74,6 +74,7 @@ const ERROR_MESSAGE_JA: Record<string, string> = {
   'invalid email or password': 'メールアドレスまたはパスワードが正しくありません。',
   'guest users cannot login': 'ゲストアカウントではログインできません。',
   'tenant mismatch': TENANT_MISMATCH_MESSAGE,
+  'tenant email not verified': 'このメールアドレスは確認が済んでいないため、学校のアカウントとして登録できません。メールアドレスを確認してからもう一度お試しください。',
   'email already exists': 'このメールアドレスは既に登録されています。',
   'Registration failed': '登録に失敗しました。時間をおいて再度お試しください。',
   'Invalid request body': '入力内容を確認してください。',

@@ -32,6 +32,9 @@ type Input struct {
 	DomainOrgID uint
 	// EmailVerified はメールが確認済みか。結び付ける（作成・移す）のは確認済みのときだけ。
 	EmailVerified bool
+	// Deferrable は、未確認でも作ってよく、メール認証の完了時に結び付けられる経路か（パスワードの新規登録）。
+	// この経路はセッションを出さないので、未確認なら既定組織で作り、認証の完了時に学園へ移す。
+	Deferrable bool
 }
 
 // Decision は判定の結果。
@@ -42,6 +45,8 @@ type Decision struct {
 	OrgID uint
 	// Move は既存の利用者を既定組織から OrgID へ移すか。
 	Move bool
+	// Unverified は、メールが未確認のため学園に入れずに拒否したか（Reject のときだけ）。
+	Unverified bool
 }
 
 const defaultOrg = models.DefaultOrganizationID
@@ -57,6 +62,13 @@ func Decide(in Input) Decision {
 			case d == 0 && in.HostHasDomains:
 				// J6: ドメインを設定した学園のサブドメインでは、そのドメイン以外の人は新規に登録できない
 				return Decision{Outcome: Reject}
+			case d == t && !in.EmailVerified:
+				// ドメインを根拠に学園へ入れるのは確認済みのメールだけ（学園のホストでも同じ）。
+				// パスワードの新規登録は既定組織で作って認証の完了時に移し、セッションを出す経路は拒否する
+				if in.Deferrable {
+					return Decision{Outcome: Proceed}
+				}
+				return Decision{Outcome: Reject, Unverified: true}
 			}
 			return Decision{Outcome: Proceed, OrgID: t}
 		}

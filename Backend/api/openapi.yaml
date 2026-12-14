@@ -1156,6 +1156,7 @@ paths:
         学園の判別（SOCAIAGENT-988）。確認済みのメールのドメインから学園に結び付ける。このホストでセッションを出さないときはコードを発行せず、
         学園のサブドメインへ移すなら `<学園>/login?reason=tenant_redirect`、別の学園のサブドメインなら
         `<所属の学園>/login?reason=tenant_mismatch`（案内先が無ければ今のホストの /login）へ戻す。
+        学園のサブドメインで、学園のドメインの未確認のメールでは学園に入れず `<今のホスト>/login?reason=email_unverified` へ戻す。
       parameters:
         - in: query
           name: code
@@ -1211,6 +1212,7 @@ paths:
         学園の判別（SOCAIAGENT-988）。確認済みのメールのドメインから学園に結び付ける。このホストでセッションを出さないときはコードを発行せず、
         学園のサブドメインへ移すなら `<学園>/login?reason=tenant_redirect`、別の学園のサブドメインなら
         `<所属の学園>/login?reason=tenant_mismatch`（案内先が無ければ今のホストの /login）へ戻す。
+        学園のサブドメインで、学園のドメインの未確認のメールでは学園に入れず `<今のホスト>/login?reason=email_unverified` へ戻す。
       parameters:
         - in: query
           name: code

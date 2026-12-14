@@ -17,6 +17,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"golang.org/x/oauth2"
@@ -210,7 +211,7 @@ func (s *OAuthService) HandleGoogleCallback(ctx context.Context, code string, te
 			return nil, ErrOAuthEmailAccountExists
 		}
 		// 学園の判別（SOCAIAGENT-988）。Google が確認したメールなので、ドメインの学園で作る
-		decision, err := s.binder.ForNew(ctx, userInfo.Email, userInfo.VerifiedEmail, tenantOrgID)
+		decision, err := s.binder.ForNew(ctx, userInfo.Email, userInfo.VerifiedEmail, false, tenantOrgID)
 		if err != nil {
 			return nil, err
 		}
@@ -320,7 +321,7 @@ func (s *OAuthService) HandleGitHubCallback(ctx context.Context, code string, te
 			return nil, ErrOAuthEmailAccountExists
 		}
 		// 学園の判別（SOCAIAGENT-988）
-		decision, err := s.binder.ForNew(ctx, email, emailVerified, tenantOrgID)
+		decision, err := s.binder.ForNew(ctx, email, emailVerified, false, tenantOrgID)
 		if err != nil {
 			return nil, err
 		}
@@ -365,9 +366,18 @@ func (s *OAuthService) HandleGitHubCallback(ctx context.Context, code string, te
 	return s.loginResponse(user, "github"), nil
 }
 
-// getGitHubEmails は GitHub のメールアドレスの一覧を取得する。
-func (s *OAuthService) getGitHubEmails(client *http.Client) ([]GitHubEmail, error) {
-	resp, err := client.Get("https://api.github.com/user/emails")
+// githubEmailsTimeout は GitHub のメール一覧の取得を打ち切る時間。返ってこなければ未確認として扱う。
+var githubEmailsTimeout = 5 * time.Second
+
+// getGitHubEmails は GitHub のメールアドレスの一覧を取得する。githubEmailsTimeout で打ち切る。
+func (s *OAuthService) getGitHubEmails(ctx context.Context, client *http.Client) ([]GitHubEmail, error) {
+	ctx, cancel := context.WithTimeout(ctx, githubEmailsTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/user/emails", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -389,8 +399,8 @@ func (s *OAuthService) getGitHubEmails(client *http.Client) ([]GitHubEmail, erro
 }
 
 // isGitHubEmailVerified は email が GitHub で確認済みか。一覧を取れなければ false（未確認として扱う）。
-func (s *OAuthService) isGitHubEmailVerified(_ context.Context, client *http.Client, email string) bool {
-	emails, err := s.getGitHubEmails(client)
+func (s *OAuthService) isGitHubEmailVerified(ctx context.Context, client *http.Client, email string) bool {
+	emails, err := s.getGitHubEmails(ctx, client)
 	if err != nil {
 		log.Printf("[OAuth] GitHub callback: could not check email verification: %v", err)
 		return false
@@ -404,8 +414,8 @@ func (s *OAuthService) isGitHubEmailVerified(_ context.Context, client *http.Cli
 }
 
 // getGitHubPrimaryEmail GitHubのプライマリメールアドレスを取得
-func (s *OAuthService) getGitHubPrimaryEmail(_ context.Context, client *http.Client) (string, error) {
-	emails, err := s.getGitHubEmails(client)
+func (s *OAuthService) getGitHubPrimaryEmail(ctx context.Context, client *http.Client) (string, error) {
+	emails, err := s.getGitHubEmails(ctx, client)
 	if err != nil {
 		return "", err
 	}

@@ -58,6 +58,10 @@ interface LoginPageProps {
 /** 学園の判別で移ってきたときの案内（SOCAIAGENT-988）。色だけに頼らず文で伝える */
 const REASON_NOTICES: Record<string, { severity: 'info' | 'warning'; text: string }> = {
   tenant_redirect: { severity: 'info', text: '所属の学校のページでもう一度ログインしてください。' },
+  email_unverified: {
+    severity: 'warning',
+    text: 'このメールアドレスは確認が済んでいないため、学校のアカウントとして登録できません。GitHub などでメールアドレスを確認してからもう一度ログインするか、「新規登録」からメールアドレスで登録してください。',
+  },
   tenant_mismatch: {
     severity: 'warning',
     text: 'このアカウントは、このページではご利用いただけません。所属の学校のページ、または学校のメールアドレスでログインしてください。',

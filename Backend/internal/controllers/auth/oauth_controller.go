@@ -75,6 +75,7 @@ func (c *OAuthController) ExchangeCode(ctx echo.Context) error {
 // oauthFailureURL は OAuth のコールバックの失敗の戻り先（SOCAIAGENT-988）。コードは発行しない。
 //   - 学園のサブドメインへ移す: <学園>/login?reason=tenant_redirect（そこで改めてログインしてもらう）
 //   - 別の学園のサブドメインで拒否: <利用者の学園>/login?reason=tenant_mismatch（案内先が無ければ今のホスト）
+//   - 学園のドメインのメールが未確認で拒否: <今のホスト>/login?reason=email_unverified
 //   - それ以外: <今のホスト>?error=auth_failed（今まで通り）
 //
 // URL は DB で確かめた slug からだけ作る。
@@ -82,6 +83,10 @@ func oauthFailureURL(redirectBase string, err error) string {
 	var redirect *tenantbinding.RedirectError
 	if !errors.As(err, &redirect) {
 		return redirectBase + "?error=auth_failed"
+	}
+	if redirect.Unverified {
+		// 学園のドメインのメールが未確認。学園に入れずに、今のホストのログイン画面で理由と次にすることを出す
+		return redirectBase + "/login?reason=email_unverified"
 	}
 	base := redirectBase
 	if redirect.Slug != "" || !redirect.Mismatch {

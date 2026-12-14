@@ -29,6 +29,9 @@ func tenantOrgID(ctx echo.Context) uint {
 //
 // URL は DB で確かめた slug から作る（リクエストの値は使わない）。メールアドレスは URL に載せない。
 func tenantBindingResponse(ctx echo.Context, e *tenantbinding.RedirectError) error {
+	if e.Unverified {
+		return ctx.JSON(http.StatusForbidden, map[string]string{"error": "tenant email not verified", "code": httpapi.ErrCodeForbidden})
+	}
 	if !e.Mismatch {
 		return ctx.JSON(http.StatusConflict, map[string]string{
 			"error":        "tenant_redirect",

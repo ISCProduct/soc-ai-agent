@@ -105,7 +105,7 @@ func TestAuthServiceRegister_TenantBinding(t *testing.T) {
 		wantOrg uint
 	}{
 		{name: "ルート・A のドメイン → 未確認なので既定組織で作る（認証完了時に移す）", email: "new@a.example.ac.jp", wantOrg: 0},
-		{name: "学園A・A のドメイン → A で作る", email: "new@a.example.ac.jp", host: bindingtest.OrgA, wantOrg: bindingtest.OrgA},
+		{name: "学園A・A のドメイン → 未確認なので既定組織で作る（認証完了時に A へ移す）", email: "new@a.example.ac.jp", host: bindingtest.OrgA, wantOrg: 0},
 		{name: "学園B・A のドメイン → 拒否", email: "new@a.example.ac.jp", host: bindingtest.OrgB, wantErr: "tenant mismatch"},
 		{name: "学園A（ドメインあり）・ドメイン外 → 拒否（J6）", email: "new@gmail.com", host: bindingtest.OrgA, wantErr: "tenant mismatch"},
 		{name: "学園C（ドメインなし）・ドメイン外 → C で作る", email: "new@gmail.com", host: bindingtest.OrgC, wantOrg: bindingtest.OrgC},

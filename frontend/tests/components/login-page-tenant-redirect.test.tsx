@@ -59,6 +59,12 @@ describe('LoginPage の学園の判別', () => {
     expect(screen.getByText(/所属の学校のページでもう一度ログインしてください/)).toBeInTheDocument()
   })
 
+  it('?reason=email_unverified なら、未確認で学校に登録できないことと次にすることを出す', () => {
+    render(<LoginPage onAuthSuccess={jest.fn()} reason="email_unverified" />)
+    expect(screen.getByText(/確認が済んでいないため/)).toBeInTheDocument()
+    expect(screen.getByText(/「新規登録」からメールアドレスで登録してください/)).toBeInTheDocument()
+  })
+
   it('?reason=tenant_mismatch なら、このページでは使えないことを出す', () => {
     render(<LoginPage onAuthSuccess={jest.fn()} reason="tenant_mismatch" />)
     expect(screen.getByText(/このページではご利用いただけません/)).toBeInTheDocument()

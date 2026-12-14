@@ -45,6 +45,9 @@ func runBindingCases(t *testing.T, provider string, cases []bindingCase) {
 			if tt.wantErr != "" && (err == nil || err.Error() != tt.wantErr) {
 				t.Fatalf("err = %v, want %q", err, tt.wantErr)
 			}
+			if tt.wantErr != "" && tt.wantCreated == 0 && len(tt.repo.created) != 0 {
+				t.Fatalf("拒否したのに作った: %+v", tt.repo.created[0])
+			}
 			var re *tenantbinding.RedirectError
 			if errors.As(err, &re) && re.Slug != tt.wantSlug {
 				t.Fatalf("slug = %q, want %q", re.Slug, tt.wantSlug)
@@ -122,6 +125,18 @@ func TestHandleGitHubCallback_TenantBinding(t *testing.T) {
 			responses: map[string]fakeResponse{fakeTokenURL: okToken, githubUserURL: user,
 				githubEmailsURL: {500, `{}`}},
 			repo: &oauthUserRepoStub{},
+		},
+		{
+			name: "新規・公開のメールが未確認・学園A → 学園に入れず拒否（未確認）",
+			responses: map[string]fakeResponse{fakeTokenURL: okToken, githubUserURL: user,
+				githubEmailsURL: {200, `[{"email":"s@a.example.ac.jp","primary":true,"verified":false}]`}},
+			repo: &oauthUserRepoStub{}, host: bindingtest.OrgA, wantErr: "tenant email not verified",
+		},
+		{
+			name: "新規・メールの一覧を取れない・学園A → 学園に入れず拒否（未確認）",
+			responses: map[string]fakeResponse{fakeTokenURL: okToken, githubUserURL: user,
+				githubEmailsURL: {500, `{}`}},
+			repo: &oauthUserRepoStub{}, host: bindingtest.OrgA, wantErr: "tenant email not verified",
 		},
 		{
 			name: "既存・既定組織・未確認 → 移さない",

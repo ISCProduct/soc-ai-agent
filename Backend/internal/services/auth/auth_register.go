@@ -95,9 +95,12 @@ func (s *AuthService) Register(req RegisterRequest, tenantOrgID uint, promoteGue
 	}
 	// 学園の判別（SOCAIAGENT-988）。登録の時点ではメールが未確認なので、ここでは結び付けない（メール認証の完了時に移す）。
 	// 別の学園のドメイン・ドメインを設定した学園のサブドメインでドメイン外（J6）なら、仮登録のトークンを使う前に拒否する。
-	if _, err := s.binder.ForNew(context.Background(), req.Email, false, tenantOrgID); err != nil {
+	decision, err := s.binder.ForNew(context.Background(), req.Email, false, true, tenantOrgID)
+	if err != nil {
 		return nil, err
 	}
+	// 学園のホストでも、未確認のメールでは学園に入れない（既定組織で作り、メール認証の完了時に移す）
+	tenantOrgID = decision.OrgID
 
 	// トークン検証
 	var claimCompanyID, claimSubmissionID *uint

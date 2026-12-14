@@ -17,12 +17,17 @@ import (
 //   - Mismatch=true:  別の学園のサブドメインなので拒否する（tenant mismatch）。Slug は案内する学園
 //
 // Slug は DB で確かめた学園の slug だけ。空はルート（案内なし）。
+//   - Unverified=true: 学園のドメインのメールが未確認なので、学園に入れずに拒否する（Mismatch も true）
 type RedirectError struct {
-	Slug     string
-	Mismatch bool
+	Slug       string
+	Mismatch   bool
+	Unverified bool
 }
 
 func (e *RedirectError) Error() string {
+	if e.Unverified {
+		return "tenant email not verified"
+	}
 	if e.Mismatch {
 		return "tenant mismatch"
 	}
@@ -45,11 +50,12 @@ func NewBinder(orgs *organization.OrganizationService, schools repository.School
 
 // ForNew は新規作成（ゲストの本登録を含む）の判定。Reject は *RedirectError で返す。
 // Proceed・Redirect のときは d.OrgID の学園で作り（0 は呼び出し側の既定どおり）、作ったあとに AfterCreate を呼ぶ。
-func (b *Binder) ForNew(ctx context.Context, email string, verified bool, hostOrgID uint) (Decision, error) {
+// deferrable は、未確認でも既定組織で作ってメール認証の完了時に移せる経路（パスワードの新規登録）か。
+func (b *Binder) ForNew(ctx context.Context, email string, verified, deferrable bool, hostOrgID uint) (Decision, error) {
 	if b == nil {
 		return Decision{Outcome: Proceed, OrgID: hostOrgID}, nil
 	}
-	in := Input{HostOrgID: hostOrgID, EmailVerified: verified}
+	in := Input{HostOrgID: hostOrgID, EmailVerified: verified, Deferrable: deferrable}
 	domainOrg, err := b.orgs.ResolveByEmail(ctx, email)
 	if err != nil {
 		return Decision{}, err
@@ -66,6 +72,10 @@ func (b *Binder) ForNew(ctx context.Context, email string, verified bool, hostOr
 	}
 	d := Decide(in)
 	if d.Outcome == Reject {
+		if d.Unverified {
+			logResult("unverified", in.DomainOrgID, nil)
+			return d, &RedirectError{Mismatch: true, Unverified: true}
+		}
 		logResult("mismatch", d.OrgID, nil)
 		return d, b.redirectError(d.OrgID, true)
 	}

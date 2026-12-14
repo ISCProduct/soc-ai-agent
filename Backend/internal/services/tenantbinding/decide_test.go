@@ -25,6 +25,11 @@ func TestDecide(t *testing.T) {
 		{"新規・A のドメイン・確認済み・ルート → A で作成して A へ移す", Input{DomainOrgID: a, EmailVerified: true}, Decision{Outcome: Redirect, OrgID: a}},
 		{"新規・A のドメイン・未確認・ルート → 結び付けない（既定組織）", Input{DomainOrgID: a}, Decision{Outcome: Proceed}},
 		{"新規・A のドメイン・確認済み・学園A → A で作成", Input{DomainOrgID: a, EmailVerified: true, HostOrgID: a, HostHasDomains: true}, Decision{Outcome: Proceed, OrgID: a}},
+		// Codex レビュー Major: ドメインを根拠に学園へ入れるのは、学園のホストでも確認済みのメールだけ
+		{"新規・A のドメイン・未確認・学園A（セッションを出す経路）→ 拒否（未確認）", Input{DomainOrgID: a, HostOrgID: a, HostHasDomains: true},
+			Decision{Outcome: Reject, Unverified: true}},
+		{"新規・A のドメイン・未確認・学園A（パスワードの新規登録）→ 既定組織で作り、メール認証の完了時に移す", Input{DomainOrgID: a, HostOrgID: a, HostHasDomains: true, Deferrable: true},
+			Decision{Outcome: Proceed}},
 		{"新規・A のドメイン・学園B → 拒否して A を案内", Input{DomainOrgID: a, EmailVerified: true, HostOrgID: b}, Decision{Outcome: Reject, OrgID: a}},
 		{"新規・A のドメイン・未確認・学園B → 拒否して A を案内", Input{DomainOrgID: a, HostOrgID: b, HostHasDomains: true}, Decision{Outcome: Reject, OrgID: a}},
 
