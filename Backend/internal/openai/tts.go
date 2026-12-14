@@ -272,6 +272,7 @@ func (cli *Client) ChatInterview(ctx context.Context, systemPrompt string, histo
 	req.Header.Set("Content-Type", "application/json")
 
 	client := cli.httpClientFor("text", 60*time.Second)
+	start := time.Now()
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", err
@@ -287,15 +288,32 @@ func (cli *Client) ChatInterview(ctx context.Context, systemPrompt string, histo
 	}
 
 	var result struct {
+		Model   string `json:"model"`
 		Choices []struct {
 			Message struct {
 				Content string `json:"content"`
 			} `json:"message"`
 		} `json:"choices"`
+		Usage struct {
+			PromptTokens     int `json:"prompt_tokens"`
+			CompletionTokens int `json:"completion_tokens"`
+		} `json:"usage"`
 	}
 	if err := json.Unmarshal(respBody, &result); err != nil {
 		return "", err
 	}
+	// 応答が届いたら（中身が空でも）課金されているので、ほかの呼び出しと同じく使用量を記録する（SOCAIAGENT-993）
+	usedModel := result.Model
+	if usedModel == "" {
+		usedModel = model
+	}
+	cli.reportUsage(ctx, usageReport{
+		provider:         cli.textProvider,
+		model:            usedModel,
+		promptTokens:     result.Usage.PromptTokens,
+		completionTokens: result.Usage.CompletionTokens,
+		latency:          time.Since(start),
+	})
 	if len(result.Choices) == 0 {
 		return "", errors.New("no choices returned from chat API")
 	}
