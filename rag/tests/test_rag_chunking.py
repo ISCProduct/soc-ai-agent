@@ -425,6 +425,49 @@ def test_index_status_counts_documents_and_chunks(store, monkeypatch):
     assert info["company_chunk_count"] == info["count"] > 2  # chunk の数
 
 
+@pytest.mark.parametrize("limit_supported", [True, False])
+def test_index_status_counts_documents_beyond_sample(store, monkeypatch, limit_supported):
+    """chunk が出典の取得件数（20件）以上でも、company_count は chunk 数ではなく文書の数。"""
+    monkeypatch.setenv("RAG_CHUNK_TOKENS", "64")
+    other = "福利厚生: 社員寮と住宅手当があり、育児休業の取得実績もある。"
+    cache.set_cached_context(
+        KEY, [LONG_TEXT + "\n\n" + LONG_TEXT, other], source="web_search", doc_type="company_research"
+    )
+    if not limit_supported:
+        collection = store.get_collection(vs.physical_collection_name(vs.COLLECTION_COMPANY_CONTEXT))
+        real_get = collection.get
+
+        def get_without_limit(where=None, include=None):
+            return real_get(where=where, include=include)
+
+        monkeypatch.setattr(collection, "get", get_without_limit)
+
+    status = vs.get_index_status(company="ハヤテ物流", company_original="ハヤテ物流")
+
+    info = next(c for c in status["collections"] if c["name"] == vs.COLLECTION_COMPANY_CONTEXT)
+    assert info["company_chunk_count"] >= vs._STATUS_SAMPLE_LIMIT
+    assert info["company_count"] == 2
+
+
+def test_parent_of_another_cache_key_is_not_returned(store, monkeypatch):
+    """親の cache_key が子と違うときは、その全文を返さず落とす。"""
+    monkeypatch.setenv("RAG_CHUNK_TOKENS", "120")
+    cache.set_cached_context(KEY, [LONG_TEXT], source="web_search", doc_type="company_research")
+    collection = store.get_collection(vs.physical_collection_name(vs.COLLECTION_COMPANY_CONTEXT))
+    got = collection.get()
+    parent_id = next(i for i, m in zip(got["ids"], got["metadatas"]) if m.get("parent_text") == LONG_TEXT)
+    collection.update(ids=[parent_id], metadatas=[{"cache_key": "another-key"}])
+    # 検索で親の行そのものは当たらなかった場合を作る（子の chunk 1件だけを渡す）
+    # _id は検索の経路が付ける値なので、ここでも付ける
+    children = [
+        (d, dict(m, _id=i))
+        for i, d, m in zip(got["ids"], got["documents"], got["metadatas"])
+        if i != parent_id
+    ]
+
+    assert children and vs._full_texts(collection, children[:1]) == []
+
+
 # ── 再取得（/vector/reembed） ─────────────────────────
 
 
@@ -442,6 +485,20 @@ def test_reembed_embeds_each_chunk(client, monkeypatch):
     assert [row["document"] for row in rows] == chunking.split_text(LONG_TEXT)
     for row in rows:
         assert row["embedding"] == pytest.approx(EMBED([row["document"]])[0])
+
+
+def test_reembed_single_chunk_keeps_original_whitespace(client, monkeypatch):
+    """再取得でも、1件の chunk で前後の空白や改行が落ちるなら、返す全文は分割する前の本文のまま。"""
+    original = "  採用情報: 新卒は毎年20名を採用する。\n"
+    memory = MemoryClient()
+    with use_chroma_client(memory), patch("main.embed_texts", side_effect=EMBED), \
+            patch("main._run_async", return_value=original):
+        res = client.post(
+            "/vector/reembed", json={"company_name": "ハヤテ物流", "doc_type": "company_research"}
+        )
+    assert res.status_code == 200, res.text
+    rows = memory.get_collection(vs.physical_collection_name(vs.COLLECTION_COMPANY_CONTEXT))._rows.values()
+    assert [row["metadata"]["parent_text"] for row in rows] == [original]
 
 
 def test_company_context_with_blank_content_writes_nothing(client):

@@ -933,7 +933,7 @@ def replace_documents(
                     # chunk の番号と元の文書（SOCAIAGENT-660。set_cached_documents と同じ）
                     **chunk,
                 }
-                for chunk in _chunk_metadata(ids, groups)
+                for chunk in _chunk_metadata(ids, groups, docs)
             ],
         )
         written = collection.get(ids=ids, include=[]).get("ids") or []
