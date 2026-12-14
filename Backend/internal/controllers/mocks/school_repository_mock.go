@@ -1,6 +1,9 @@
 package mocks
 
 import (
+	"context"
+
+	"Backend/domain/repository"
 	"Backend/internal/models"
 
 	"github.com/stretchr/testify/mock"
@@ -37,12 +40,36 @@ func (m *SchoolRepositoryMock) FindByName(name string, organizationID uint) (*mo
 	return nil, args.Error(1)
 }
 
-func (m *SchoolRepositoryMock) List(limit, offset int) ([]models.School, int64, error) {
-	args := m.Called(limit, offset)
+func (m *SchoolRepositoryMock) List(organizationID *uint, limit, offset int) ([]models.School, int64, error) {
+	args := m.Called(organizationID, limit, offset)
 	if v := args.Get(0); v != nil {
 		return v.([]models.School), args.Get(1).(int64), args.Error(2)
 	}
 	return nil, 0, args.Error(2)
+}
+
+func (m *SchoolRepositoryMock) SAMLStatuses(_ context.Context, schoolIDs []uint) (map[uint]string, error) {
+	args := m.Called(schoolIDs)
+	if v := args.Get(0); v != nil {
+		return v.(map[uint]string), args.Error(1)
+	}
+	return nil, args.Error(1)
+}
+
+// WithOrganizationLock は Return(nil) なら fn を自分自身で呼ぶ（トランザクションは無い）。エラーを返すと fn を呼ばない。
+func (m *SchoolRepositoryMock) WithOrganizationLock(_ context.Context, organizationID uint, fn func(tx repository.SchoolRepository) error) error {
+	if err := m.Called(organizationID).Error(0); err != nil {
+		return err
+	}
+	return fn(m)
+}
+
+func (m *SchoolRepositoryMock) ListNamesByOrganization(_ context.Context, organizationID uint) ([]models.School, error) {
+	args := m.Called(organizationID)
+	if v := args.Get(0); v != nil {
+		return v.([]models.School), args.Error(1)
+	}
+	return nil, args.Error(1)
 }
 
 func (m *SchoolRepositoryMock) AddMember(mem *models.AdminSchoolMembership) error {

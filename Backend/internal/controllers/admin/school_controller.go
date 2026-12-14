@@ -28,6 +28,12 @@ type createSchoolRequest struct {
 	Name           string `json:"name"`
 }
 
+// updateSchoolRequest は名前だけを受け付ける。organization_id・status などは読まない
+// （学園をまたぐ付け替えや状態変更をこの API でさせない, SOCAIAGENT-984）。
+type updateSchoolRequest struct {
+	Name string `json:"name"`
+}
+
 type addSchoolMemberRequest struct {
 	UserID uint `json:"user_id"`
 }
@@ -36,8 +42,17 @@ type addCompanyApprovalRequest struct {
 	CompanyID uint `json:"company_id"`
 }
 
-// List GET /api/admin/schools
+// List GET /api/admin/schools?organization_id=&limit=&offset=
 func (c *AdminSchoolController) List(ctx echo.Context) error {
+	var organizationID *uint
+	if raw := ctx.QueryParam("organization_id"); raw != "" {
+		id, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil || id == 0 {
+			return echo.NewHTTPError(http.StatusBadRequest, "organization_id は正の整数で指定してください")
+		}
+		v := uint(id)
+		organizationID = &v
+	}
 	limit := 25
 	offset := 0
 	if l, err := strconv.Atoi(ctx.QueryParam("limit")); err == nil && l > 0 && l <= 100 {
@@ -46,7 +61,7 @@ func (c *AdminSchoolController) List(ctx echo.Context) error {
 	if o, err := strconv.Atoi(ctx.QueryParam("offset")); err == nil && o >= 0 {
 		offset = o
 	}
-	schools, total, err := c.schools.List(limit, offset)
+	schools, total, err := c.schools.ListWithSAMLStatus(ctx.Request().Context(), organizationID, limit, offset)
 	if err != nil {
 		return httpapi.InternalError(err)
 	}
@@ -64,11 +79,29 @@ func (c *AdminSchoolController) Create(ctx echo.Context) error {
 	if err := ctx.Bind(&req); err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, "invalid request body")
 	}
-	created, err := c.schools.Create(school.CreateSchoolInput{OrganizationID: req.OrganizationID, Name: req.Name})
+	created, err := c.schools.Create(ctx.Request().Context(), school.CreateSchoolInput{OrganizationID: req.OrganizationID, Name: req.Name})
 	if err != nil {
 		return mapSchoolError(err)
 	}
 	return ctx.JSON(http.StatusCreated, created)
+}
+
+// Update PUT /api/admin/schools/:id
+// 名前の変更だけ。ルートで platform（システム管理者）に限る。
+func (c *AdminSchoolController) Update(ctx echo.Context) error {
+	id, err := httpapi.UintParam(ctx, "id")
+	if err != nil {
+		return err
+	}
+	var req updateSchoolRequest
+	if err := json.NewDecoder(ctx.Request().Body).Decode(&req); err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, "invalid request body")
+	}
+	updated, err := c.schools.UpdateName(ctx.Request().Context(), id, req.Name)
+	if err != nil {
+		return mapSchoolError(err)
+	}
+	return ctx.JSON(http.StatusOK, updated)
 }
 
 // Get GET /api/admin/schools/:id
@@ -320,9 +353,12 @@ func mapSchoolError(err error) error {
 	switch {
 	case errors.Is(err, school.ErrSchoolNotFound):
 		return echo.NewHTTPError(http.StatusNotFound, err.Error())
-	case errors.Is(err, school.ErrSchoolAlreadyAssigned), errors.Is(err, school.ErrCompanyAlreadyApproved):
+	case errors.Is(err, school.ErrOrganizationNotFound):
+		return echo.NewHTTPError(http.StatusNotFound, err.Error())
+	case errors.Is(err, school.ErrSchoolAlreadyAssigned), errors.Is(err, school.ErrCompanyAlreadyApproved), errors.Is(err, school.ErrSchoolNameDuplicate):
 		return echo.NewHTTPError(http.StatusConflict, err.Error())
-	case errors.Is(err, school.ErrSchoolNameRequired), errors.Is(err, school.ErrSchoolOrgRequired), errors.Is(err, school.ErrInvalidVideoRetention):
+	case errors.Is(err, school.ErrSchoolNameRequired), errors.Is(err, school.ErrSchoolNameTooLong),
+		errors.Is(err, school.ErrSchoolOrgRequired), errors.Is(err, school.ErrInvalidVideoRetention):
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	case errors.Is(err, school.ErrMemberNotFound), errors.Is(err, school.ErrMemberOrganizationMismatch):
 		// 「存在しない」と「他学園に存在する」を同じ応答にする。打ち分けると、担当校を持つ
