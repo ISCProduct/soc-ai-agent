@@ -47,6 +47,7 @@ export default function ReviewScoreCard({
   reviewResult: ReviewResult
   reviewedCompany: string
 }) {
+  const hasUnmeasured = UNMEASURED_KEYS.some((key) => reviewResult[key] == null)
   return (
     <Paper elevation={0} sx={{ p: 3, borderRadius: 2, border: `2px solid ${UI.mark}`, bgcolor: `color-mix(in srgb, ${UI.mark} 2%, transparent)` }}>
       <Typography sx={{ fontWeight: 700, fontSize: 17, color: UI.mark, mb: reviewResult.previous ? 1 : 2.5 }}>添削スコア</Typography>
@@ -92,9 +93,9 @@ export default function ReviewScoreCard({
           )
         })}
       </Stack>
-      {UNMEASURED_KEYS.some((key) => reviewResult[key] == null) && (
+      {hasUnmeasured && (
         <Typography role="status" sx={{ mt: 2, fontSize: 13, color: UI.inkFaint, lineHeight: 1.8 }}>
-          一部の項目は今回うまく採点できませんでした。フィードバックと改善文は利用できます。点数も知りたい場合は、文章を少し直してからもう一度添削してください。
+          一部の項目は今回うまく採点できませんでした。フィードバックと改善文は利用できます。点数が揃わなかったため、今回の結果は履歴に残らず、前回との差分にも反映されません。点数も知りたい場合は、文章を少し直してからもう一度添削してください。
         </Typography>
       )}
       {reviewResult.company_fit_score == null && (
@@ -118,8 +119,8 @@ export default function ReviewScoreCard({
             </Typography>
             <Typography sx={{ fontSize: 13, lineHeight: 1.8 }}>
               {(reviewResult.company_context_source ?? 'none') === 'none'
-                ? `「${reviewedCompany}」の公開情報が見つかりませんでした。根拠のない点数は出さないようにしています。上の項目とフィードバックは通常どおり評価済みです。企業名を正式名称（例: 株式会社◯◯）で入力し直すと、企業適合性も評価できる場合があります。`
-                : `「${reviewedCompany}」の情報は参照できましたが、点数としてまとめられませんでした。上の項目とフィードバック、企業ごとの対策アドバイスは通常どおり利用できます。点数も知りたい場合は、もう一度「添削する」を押してください。`}
+                ? `「${reviewedCompany}」の公開情報が見つかりませんでした。根拠のない点数は出さないようにしています。${hasUnmeasured ? '' : '上の項目とフィードバックは通常どおり評価済みです。'}企業名を正式名称（例: 株式会社◯◯）で入力し直すと、企業適合性も評価できる場合があります。`
+                : `「${reviewedCompany}」の情報は参照できましたが、点数としてまとめられませんでした。${hasUnmeasured ? 'フィードバックと企業ごとの対策アドバイスは利用できます。' : '上の項目とフィードバック、企業ごとの対策アドバイスは通常どおり利用できます。'}点数も知りたい場合は、もう一度「添削する」を押してください。`}
             </Typography>
           </Alert>
         )

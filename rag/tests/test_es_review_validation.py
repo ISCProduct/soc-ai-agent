@@ -46,6 +46,8 @@ def _client(reviews: list) -> MagicMock:
         if "【添削フィードバック】" in user:
             return _response(json.dumps(IMPROVED, ensure_ascii=False))
         item = queue.pop(0)
+        if isinstance(item, Exception):
+            raise item
         return _response(item if isinstance(item, str) else json.dumps(item, ensure_ascii=False))
 
     client = MagicMock()
@@ -80,6 +82,7 @@ def _key(monkeypatch):
         (8, 8), (8.0, 8), ("8", 8), (" 8.0 ", 8), (15, 10), (0, 1), (-3, 1),
         ("N/A", None), ("", None), ("  ", None), ("8点", None), (None, None), (True, None),
         (float("nan"), None), (float("inf"), None), ([8], None),
+        (7.9, 8), (7.4, 7),  # 小数は四捨五入する（切り捨てない）
     ],
 )
 def test_score_or_none(value, want):
@@ -217,6 +220,101 @@ def test_rewrite_does_not_retry_for_unreadable_score():
         )
     assert result.star_score is None
     assert _review_calls(client) == 1
+
+
+def test_error_message_is_pinned_for_aibench():
+    """Backend の aibench（isESOutputUnusable）が「使える形で受け取れませんでした」で照合する。文言を変えるときは Go 側も合わせる。"""
+    assert _INVALID_REVIEW_OUTPUT_MESSAGE == "AIの結果を使える形で受け取れませんでした。文章を少し直してから、もう一度お試しください。"
+
+
+@pytest.mark.parametrize(
+    "error",
+    [HTTPException(status_code=422, detail="出力切れ"), RuntimeError("rate limited")],
+    ids=["2回目が出力切れの422", "2回目がタイムアウトなどの例外"],
+)
+def test_failed_retry_keeps_first_partial_result(error):
+    """2回目の呼び出しが例外になっても、1回目に使えた結果を捨てない。"""
+    client = _client([{**GOOD_REVIEW, "star_score": "N/A"}, error])
+    result = _run(client)
+    assert result.star_score is None and result.specificity_score == 7
+    assert result.feedback == "具体性を高めましょう"
+
+
+def test_exception_on_first_call_is_not_swallowed():
+    """1回目の例外はこれまでどおり伝える（使える結果が無い。外側で 500 になる）。"""
+    client = _client([RuntimeError("down")])
+    with pytest.raises(HTTPException) as exc_info:
+        _run(client)
+    assert exc_info.value.status_code == 500
+    assert _review_calls(client) == 1  # 例外ではやり直さない
+
+
+def test_second_result_is_used_when_first_json_is_broken_and_second_is_partial():
+    client = _client(["{broken", {**GOOD_REVIEW, "star_score": "N/A"}])
+    result = _run(client)
+    assert result.star_score is None and result.specificity_score == 7
+
+
+def test_all_required_scores_null_twice_still_returns_feedback():
+    bad = {**GOOD_REVIEW, "specificity_score": None, "star_score": None, "length_balance_score": None}
+    result = _run(_client([bad, bad]))
+    assert (result.specificity_score, result.star_score, result.length_balance_score) == (None, None, None)
+    assert result.feedback == "具体性を高めましょう"
+
+
+def _fake_monotonic():
+    """最初の呼び出し（started_at）だけ 0 秒、あとは 100 秒（期限を過ぎた状態）を返す。"""
+    calls = {"n": 0}
+
+    def monotonic() -> float:
+        calls["n"] += 1
+        return 0.0 if calls["n"] == 1 else 100.0
+
+    return monotonic
+
+
+def test_score_retry_is_skipped_after_deadline():
+    """1回目の結果が使えるのに、期限を過ぎたらやり直さない（スコアは null のまま返す）。"""
+    client = _client([{**GOOD_REVIEW, "star_score": "N/A"}])
+    with patch("services.es_review.time.monotonic", _fake_monotonic()):
+        result = _run(client)
+    assert result.star_score is None
+    assert _review_calls(client) == 1
+
+
+def test_broken_json_is_still_retried_after_deadline():
+    """JSON が読めないときは、期限を過ぎてもやり直す（使える結果が無いため）。"""
+    client = _client(["{broken", GOOD_REVIEW])
+    with patch("services.es_review.time.monotonic", _fake_monotonic()):
+        result = _run(client)
+    assert result.star_score == 6
+    assert _review_calls(client) == 2
+
+
+def test_company_fit_uses_validated_value():
+    """企業適合度も検証済みの値を使う。"8.0" は 8、読めない値や Infinity は null（500 にしない）。"""
+    docs = ["企業の情報です。"]
+
+    def run(value: str):
+        raw = json.dumps({**GOOD_REVIEW, "company_fit_score": "__V__"}, ensure_ascii=False).replace('"__V__"', value)
+        with patch("main.OpenAI", return_value=_client([raw])):
+            return _run_es_review(es_text=SECRET_ES, question_type="自己PR", company_name="株式会社サンプル", context_docs=docs)
+
+    assert run('"8.0"').company_fit_score == 8
+    assert run("Infinity").company_fit_score is None
+    assert run("true").company_fit_score is None
+
+
+def test_rewrite_with_empty_feedback_twice_is_422():
+    """ES リライトでも、講評が2回とも空なら 422（develop では改善文へ進んでいた。SOCAIAGENT-662 の意図した変更）。"""
+    empty = {**GOOD_REVIEW, "feedback": ""}
+    with patch("main.OpenAI", return_value=_client([empty, empty])):
+        with pytest.raises(HTTPException) as exc_info:
+            _run_es_review(
+                es_text=SECRET_ES, question_type="自己PR", company_name="", context_docs=[],
+                include_feedback_items=False,
+            )
+    assert exc_info.value.status_code == 422
 
 
 def test_unusable_output_logs_usage_numbers(caplog):

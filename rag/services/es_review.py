@@ -327,7 +327,7 @@ def _score_or_none(value: Any) -> Optional[int]:
         return None
     if not math.isfinite(number):
         return None
-    return max(1, min(10, int(number)))
+    return max(1, min(10, int(round(number))))
 
 
 # 採点で数値が必須の項目。企業適合度（company_fit_score）は企業情報が無ければ null なので含めない
@@ -369,20 +369,31 @@ class ESReviewLLMOutput(BaseModel):
 
 # 採点の出力が2回とも使えなかったときの応答（SOCAIAGENT-662）。出力切れと同じ 422 にする。
 # 502 は CloudFront・nginx・FE のプロキシがゲートウェイの障害として差し替え、この文言が利用者に届かない
-_INVALID_REVIEW_OUTPUT_MESSAGE = "ES添削の結果を生成できませんでした。文章を少し直してから、もう一度お試しください。"
+# 添削とリライトの両方の経路で出るので、どちらの画面でも合う文言にする。
+# Backend/internal/aibench/target_es.go の isESOutputUnusable が「使える形で受け取れませんでした」で照合する
+_INVALID_REVIEW_OUTPUT_MESSAGE = "AIの結果を使える形で受け取れませんでした。文章を少し直してから、もう一度お試しください。"
+
+# 「スコアが読めない」だけの理由でやり直す期限（経過秒）。字数超過の作り直しの期限の半分にして、
+# 1回目の結果が使えるのにやり直して Backend の打ち切りに掛かる（結果が全く届かない）ことを避ける
+_SCORE_RETRY_DEADLINE_SEC = _CHAR_LIMIT_RETRY_DEADLINE_SEC / 2
 
 
 def _review_with_validation(
-        call: Callable[[int], Dict[str, Any]], tally: _UsageTally, retry_unmeasured: bool = True
+        call: Callable[[int], Dict[str, Any]],
+        tally: _UsageTally,
+        retry_unmeasured: bool = True,
+        started_at: Optional[float] = None,
 ) -> Tuple[Dict[str, Any], ESReviewLLMOutput]:
     """採点を呼び、出力を検証する。不正なら同じ入力で1回だけやり直す（SOCAIAGENT-662）。
 
     call には何回目か（1 か 2）を渡す。2回目は seed と温度を変える（同じ条件では同じ出力になりやすい）。
     retry_unmeasured=False（ES リライト。スコアを使わない）なら、読めないスコアはやり直しの理由にしない。
+    started_at（time.monotonic()）を渡すと、スコアが読めないだけのときは経過時間が
+    _SCORE_RETRY_DEADLINE_SEC を過ぎていればやり直さず、1回目の結果を返す。
 
-    - JSON として読めない・講評が空: 2回目も同じなら 422（固定文言）
+    - JSON として読めない・講評が空: 2回目も同じなら 422（固定文言）。リライトでも講評が空なら 422
     - スコアが読めない: 2回目も読めない項目は None（「測れなかった」）。5 で補わない
-    2回目が読めなかったときは、1回目に読めた結果（スコアの一部が None）を使う。
+    2回目が読めなかった・例外になったときは、1回目に読めた結果（スコアの一部が None）を使う。
     ログには項目名と回数だけを出し、値や ES の本文は出さない。
     出力切れ（finish_reason=length）の再試行と 422 は _call_json_with_retry の中で別に扱う。
     """
@@ -390,9 +401,20 @@ def _review_with_validation(
     for attempt in (1, 2):
         try:
             data = call(attempt)
-        except ValueError:
-            logger.warning("es review output invalid attempt=%d problem=invalid_json", attempt)
+        except ValueError as exc:
+            # JSON として読めない出力は ValueError（_parse_json_object）。原因を残すため例外の型と要旨を出す
+            logger.warning(
+                "es review output invalid attempt=%d problem=invalid_json error=%s", attempt, _brief_error(exc)
+            )
             continue
+        except Exception as exc:
+            # 2回目の失敗（出力切れの 422・タイムアウト・レート制限）で、1回目の使える結果を捨てない
+            if attempt == 2 and usable is not None:
+                logger.warning(
+                    "es review retry failed; keeping first result error=%s", _brief_error(exc)
+                )
+                break
+            raise
         try:
             parsed = ESReviewLLMOutput.model_validate(data)
         except ValidationError as exc:
@@ -403,6 +425,12 @@ def _review_with_validation(
         if not unmeasured or not retry_unmeasured:
             return data, parsed
         logger.warning("es review output invalid attempt=%d problem=score fields=%s", attempt, unmeasured)
+        if attempt == 1 and started_at is not None:
+            elapsed = time.monotonic() - started_at
+            if elapsed >= _SCORE_RETRY_DEADLINE_SEC:
+                # 1回目の結果は使える。やり直して Backend の打ち切りに掛かると、結果が全く届かない
+                logger.warning("es review score retry skipped by deadline elapsed=%.1fs", elapsed)
+                return data, parsed
         # 2回目の測れた項目が同じか多ければ、2回目を使う
         if usable is None or len(unmeasured) <= len(usable[1].unmeasured()):
             usable = (data, parsed)
@@ -416,21 +444,6 @@ def _review_with_validation(
         raise HTTPException(status_code=422, detail=_INVALID_REVIEW_OUTPUT_MESSAGE)
     logger.warning("es review scores unmeasured fields=%s", usable[1].unmeasured())
     return usable
-
-
-def _clamp_company_fit(value: Any) -> Optional[int]:
-    """企業適合度は数値化できなければ null にする。
-
-    #1524 の方針（根拠の無い企業評価を出さない）に従い、他スコアのように既定値5へ
-    倒さない。「5」も企業分析の結果として画面に出てしまうため。
-    """
-    if value is None:
-        return None
-    try:
-        return max(1, min(10, int(value)))
-    except (TypeError, ValueError):
-        logger.warning("es review invalid company_fit_score value=%r; fallback=None", value)
-        return None
 
 
 _FEEDBACK_SCORE_KEYS = {
@@ -872,6 +885,7 @@ source_excerpt は【ES文章】内の連続した文章を正確に引用して
             ),
             tally,
             retry_unmeasured=include_feedback_items,
+            started_at=started_at,
         )
         feedback = review.feedback
 
@@ -985,7 +999,8 @@ source_excerpt は【ES文章】内の連続した文章を正確に引用して
             else:
                 improved_length_satisfied = True
 
-        company_fit = review_data.get("company_fit_score")
+        # 検証済みの値を使う（数値にできなければ null。5 で補わない。#1524、SOCAIAGENT-662）
+        company_fit = review.company_fit_score
         company_strategy = review_data.get("company_strategy")
         if not has_company_context:
             # #1524: 企業情報が無いときはモデルが値を返しても必ず null にする
@@ -995,7 +1010,7 @@ source_excerpt は【ES文章】内の連続した文章を正確に引用して
             # 測れなかったスコアは null（5 で補わない。SOCAIAGENT-662）
             specificity_score=review.specificity_score,
             star_score=review.star_score,
-            company_fit_score=_clamp_company_fit(company_fit),
+            company_fit_score=company_fit,
             length_balance_score=review.length_balance_score,
             feedback=feedback,
             feedback_items=(

@@ -115,6 +115,16 @@ describe('ESRewritePage 企業適合性の表示 (#1524)', () => {
     expect(screen.getByText('具体性')).toBeInTheDocument()
   })
 
+  it('点数が揃わないときは、企業情報の案内で「通常どおり評価済み」と言わない（SOCAIAGENT-662）', async () => {
+    await review(
+      { ...REVIEW_BASE, star_score: null, company_fit_score: null, company_strategy: null, company_context_source: 'none' },
+      '株式会社サンプル',
+    )
+
+    expect(screen.getByText(/公開情報が見つかりませんでした/)).toBeInTheDocument()
+    expect(screen.queryByText(/通常どおり評価済み/)).not.toBeInTheDocument()
+  })
+
   it('企業名未入力のときは入力を促す', async () => {
     await review(
       { ...REVIEW_BASE, company_fit_score: null, company_strategy: null, company_context_source: 'none' },
@@ -148,7 +158,7 @@ describe('ESRewritePage 企業適合性の表示 (#1524)', () => {
   })
 
   it('企業情報は取得できたが点数だけ出せないときは「見つかりませんでした」と言わない (H-2)', async () => {
-    // _clamp_company_fit がモデルの非数値回答を null にするため、
+    // RAG の検証（ESReviewLLMOutput）がモデルの非数値回答を null にするため、
     // company_context_source が none 以外でも fit が null になるレスポンスが実在する
     await review(
       {
@@ -787,6 +797,12 @@ describe('ESRewritePage 測定できなかった評価 (SOCAIAGENT-662)', () => 
     const row = screen.getByTestId('score-unmeasured-specificity_score')
     expect(row).not.toHaveTextContent('▲')
     expect(row).not.toHaveTextContent('▼')
+  })
+
+  it('点数が揃わなかったときは、履歴に残らないことを案内する', async () => {
+    await reviewWith({ ...baseResult, star_score: null })
+
+    expect(screen.getByText(/今回の結果は履歴に残らず、前回との差分にも反映されません/)).toBeInTheDocument()
   })
 
   it('すべて測れたときは案内を出さない', async () => {

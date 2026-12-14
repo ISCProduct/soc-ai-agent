@@ -152,15 +152,22 @@ func (t *esTarget) Run(ctx context.Context, c Case) Observation {
 
 // isESOutputUnusable は、採点の出力が2回とも使えなかったときの 422（SOCAIAGENT-662）かを返す。
 // 呼び出しの失敗ではなくモデルの出力の問題なので、壊れた出力として数える。
-// 文言は rag/services/es_review.py の _INVALID_REVIEW_OUTPUT_MESSAGE の先頭と合わせる。
+// detail を読んでから、rag/services/es_review.py の _INVALID_REVIEW_OUTPUT_MESSAGE の一部で照合する
+// （isESOutputTruncated と同じ書き方）。文言を変えるときは、Python 側と target_eval_test.go の両方を合わせる。
 func isESOutputUnusable(body []byte) bool {
-	return strings.Contains(string(body), "ES添削の結果を生成できませんでした")
+	var response struct {
+		Detail string `json:"detail"`
+	}
+	if err := json.Unmarshal(body, &response); err != nil {
+		return false
+	}
+	return strings.Contains(response.Detail, "使える形で受け取れませんでした")
 }
 
 // evaluateESResponse は /es/review のレスポンスを指標へ落とす（純粋関数）。
 //
-// ステータスコードで破損理由を分けている。es_review.py は出力上限に到達した
-// ときだけ 422 を返し（再試行しても上限に届いた場合）、それ以外の失敗は 500 を返す。
+// ステータスコードで破損理由を分けている。es_review.py は 422 を、入力の検証エラー、出力上限への到達
+// （再試行しても届いた場合）、採点の出力が2回とも使えなかったときに返し、それ以外の失敗は 500 を返す。
 func evaluateESResponse(o Observation, c Case, status int, body []byte) Observation {
 	switch {
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:

@@ -262,7 +262,7 @@ func TestReview_NullScoreIsReturnedButNotPersisted(t *testing.T) {
 
 // RAG が採点の出力を読めず 422 を返したとき（SOCAIAGENT-662）、状態と固定文言をそのまま返し、保存しない。
 func TestReview_RAGInvalidOutput422IsForwarded(t *testing.T) {
-	const msg = "ES添削の結果を生成できませんでした。文章を少し直してから、もう一度お試しください。"
+	const msg = "AIの結果を使える形で受け取れませんでした。文章を少し直してから、もう一度お試しください。"
 	srv := ragStub(t, http.StatusUnprocessableEntity, `{"detail": "`+msg+`"}`, nil)
 	defer srv.Close()
 	t.Setenv("RAG_REVIEW_URL", srv.URL)
