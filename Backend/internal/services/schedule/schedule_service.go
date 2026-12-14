@@ -74,10 +74,11 @@ var (
 type fieldTooLongError struct {
 	field string
 	max   int
+	unit  string // characters / bytes
 }
 
 func (e *fieldTooLongError) Error() string {
-	return fmt.Sprintf("%s must be at most %d characters", e.field, e.max)
+	return fmt.Sprintf("%s must be at most %d %s", e.field, e.max, e.unit)
 }
 
 func (e *fieldTooLongError) Is(target error) bool { return target == ErrScheduleFieldTooLong }
@@ -85,7 +86,15 @@ func (e *fieldTooLongError) Is(target error) bool { return target == ErrSchedule
 // checkLen は文字数（rune 数。MySQL の varchar の長さと同じ数え方）で上限を確かめる。
 func checkLen(field, value string, max int) error {
 	if utf8.RuneCountInString(value) > max {
-		return &fieldTooLongError{field: field, max: max}
+		return &fieldTooLongError{field: field, max: max, unit: "characters"}
+	}
+	return nil
+}
+
+// checkBytes はバイト数で上限を確かめる（MySQL の TEXT 列はバイト数で決まる）。
+func checkBytes(field, value string, max int) error {
+	if len(value) > max {
+		return &fieldTooLongError{field: field, max: max, unit: "bytes"}
 	}
 	return nil
 }
@@ -113,6 +122,9 @@ func (s *ScheduleService) Create(userID uint, companyName, stage, title string, 
 		return nil, err
 	}
 	if err := checkLen("title", title, models.ScheduleTitleMaxLen); err != nil {
+		return nil, err
+	}
+	if err := checkBytes("notes", notes, models.ScheduleNotesMaxBytes); err != nil {
 		return nil, err
 	}
 	event := &models.ScheduleEvent{
@@ -153,13 +165,13 @@ func (s *ScheduleService) Update(userID, eventID uint, companyName, stage string
 	if err := checkLen("company_name", companyName, models.ScheduleCompanyNameMaxLen); err != nil {
 		return nil, err
 	}
-	if stage != "" {
-		if err := checkStage(stage); err != nil {
+	if title != nil {
+		if err := checkLen("title", *title, models.ScheduleTitleMaxLen); err != nil {
 			return nil, err
 		}
 	}
-	if title != nil {
-		if err := checkLen("title", *title, models.ScheduleTitleMaxLen); err != nil {
+	if notes != nil {
+		if err := checkBytes("notes", *notes, models.ScheduleNotesMaxBytes); err != nil {
 			return nil, err
 		}
 	}
@@ -169,6 +181,13 @@ func (s *ScheduleService) Update(userID, eventID uint, companyName, stage string
 	}
 	if event.UserID != userID {
 		return nil, shared.ErrForbidden
+	}
+	// 段階は、今の値から変えるときだけ一覧で検査する。編集画面はフォーム全体（今の段階を含む）を送るので、
+	// 一覧外の古い段階の予定でも、段階を変えずにタイトルなどを直して保存できるようにする。
+	if stage != "" && stage != string(event.Stage) {
+		if err := checkStage(stage); err != nil {
+			return nil, err
+		}
 	}
 	if companyName != "" {
 		event.CompanyName = companyName

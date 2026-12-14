@@ -120,6 +120,9 @@ var scheduleInputCases = []struct {
 	{"一覧にある段階は保存できる", "stage", "最終面接", true},
 	{"一覧に無い段階は 400", "stage", "es", false},
 	{"段階 51 文字は 400", "stage", strings.Repeat("段", 51), false},
+	// メモは TEXT 列なのでバイト数で数える（全角は 3 バイト）
+	{"メモ 65535 バイトは保存できる", "notes", strings.Repeat("a", 65535), true},
+	{"メモ 65536 バイト（全角 21845 文字＋半角 1 文字）は 400", "notes", strings.Repeat("メ", 21845) + "a", false},
 }
 
 func TestScheduleCreate_ValidatesInputMySQL(t *testing.T) {
@@ -177,6 +180,15 @@ func TestScheduleUpdate_ValidatesInputMySQL(t *testing.T) {
 				if rec.Code != http.StatusOK {
 					t.Fatalf("status = %d, want 200（本文: %s）", rec.Code, rec.Body.String())
 				}
+				// 送った値が保存されている（会社名は前後の空白を除いて）
+				saved := map[string]string{"company_name": got.CompanyName, "title": got.Title, "stage": string(got.Stage), "notes": got.Notes}[tc.field]
+				want := tc.value
+				if tc.field == "company_name" {
+					want = strings.TrimSpace(tc.value)
+				}
+				if saved != want {
+					t.Errorf("%s が保存されていない: got %d 文字, want %d 文字（先頭: %.20q）", tc.field, len([]rune(saved)), len([]rune(want)), saved)
+				}
 				return
 			}
 			if rec.Code != http.StatusBadRequest {
@@ -198,6 +210,39 @@ func TestScheduleUpdate_ValidatesInputMySQL(t *testing.T) {
 		rec := sendSchedule(t, e, http.MethodPut, fmt.Sprintf("/api/schedule/%d", old.ID), map[string]any{"title": "新しいタイトル"})
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200（本文: %s）", rec.Code, rec.Body.String())
+		}
+	})
+
+	// 編集画面はフォーム全体（今の段階を含む）を送る。段階を変えていなければ、一覧外でも保存できる。
+	t.Run("一覧に無い段階のまま、フォーム全体を送ってタイトルを直せる", func(t *testing.T) {
+		db.Exec("DELETE FROM schedule_events")
+		old := models.ScheduleEvent{UserID: 1, CompanyName: "古い会社", Stage: "es", Title: "古いタイトル", ScheduledAt: time.Now()}
+		if err := db.Create(&old).Error; err != nil {
+			t.Fatal(err)
+		}
+		rec := sendSchedule(t, e, http.MethodPut, fmt.Sprintf("/api/schedule/%d", old.ID), map[string]any{
+			"company_name": "古い会社", "stage": "es", "title": "新しいタイトル", "notes": "",
+			"scheduled_at": time.Now().Add(time.Hour).UTC().Format(time.RFC3339),
+		})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200（本文: %s）", rec.Code, rec.Body.String())
+		}
+		var got models.ScheduleEvent
+		db.First(&got, old.ID)
+		if got.Title != "新しいタイトル" || got.Stage != "es" {
+			t.Errorf("保存された値が想定と違う: title=%q stage=%q", got.Title, got.Stage)
+		}
+	})
+
+	t.Run("一覧に無い段階から、別の一覧に無い段階へは変えられない", func(t *testing.T) {
+		db.Exec("DELETE FROM schedule_events")
+		old := models.ScheduleEvent{UserID: 1, CompanyName: "古い会社", Stage: "es", ScheduledAt: time.Now()}
+		if err := db.Create(&old).Error; err != nil {
+			t.Fatal(err)
+		}
+		rec := sendSchedule(t, e, http.MethodPut, fmt.Sprintf("/api/schedule/%d", old.ID), map[string]any{"stage": "web_test"})
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want 400（本文: %s）", rec.Code, rec.Body.String())
 		}
 	})
 }

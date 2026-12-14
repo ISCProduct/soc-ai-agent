@@ -27,6 +27,8 @@ func (s ScheduleStage) Valid() bool { return slices.Contains(ScheduleStages, s) 
 const (
 	ScheduleCompanyNameMaxLen = 255
 	ScheduleTitleMaxLen       = 255
+	// ScheduleNotesMaxBytes はメモ（TEXT 列）の上限。TEXT はバイト数で決まる（全角は 3 バイト）。
+	ScheduleNotesMaxBytes = 65535
 )
 
 // ScheduleEvent 選考スケジュールイベント
