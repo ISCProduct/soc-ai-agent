@@ -103,3 +103,43 @@ func TestEmailDomains_ConcurrentSaveOnlyOneWins_MySQL(t *testing.T) {
 		}
 	}
 }
+
+// 同じ学園の「名前だけの更新」と「ドメインの保存」を同時に行っても、両方の変更が残る（Codex レビュー Major）。
+func TestEmailDomains_ConcurrentNameUpdateKeepsDomains_MySQL(t *testing.T) {
+	db := openEmailDomainRaceMySQL(t)
+	ctx := context.Background()
+	orgs := organization.NewOrganizationService(repositories.NewOrganizationRepository(db))
+
+	const rounds = 20
+	for i := range rounds {
+		a := models.Organization{Name: "学園A", Slug: fmt.Sprintf("n-%d", i), Status: models.OrgStatusActive, Plan: models.OrgPlanFree}
+		if err := db.Create(&a).Error; err != nil {
+			t.Fatal(err)
+		}
+		domain := fmt.Sprintf("name-%d.example.ac.jp", i)
+		newName := fmt.Sprintf("学園A-%d", i)
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		errs := make([]error, 2)
+		wg.Go(func() {
+			<-start
+			_, errs[0] = orgs.Update(ctx, a.ID, organization.UpdateOrganizationInput{EmailDomains: ptr([]string{domain})})
+		})
+		wg.Go(func() {
+			<-start
+			_, errs[1] = orgs.Update(ctx, a.ID, organization.UpdateOrganizationInput{Name: ptr(newName)})
+		})
+		close(start)
+		wg.Wait()
+		if errs[0] != nil || errs[1] != nil {
+			t.Fatalf("round %d: errs=%v", i, errs)
+		}
+		var got models.Organization
+		if err := db.First(&got, a.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if got.Name != newName || got.EmailDomains != domain {
+			t.Fatalf("round %d: name=%q domains=%q, want %q / %q", i, got.Name, got.EmailDomains, newName, domain)
+		}
+	}
+}

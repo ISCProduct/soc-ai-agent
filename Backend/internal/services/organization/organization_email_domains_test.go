@@ -17,6 +17,15 @@ import (
 type emailDomainOrgRepo struct {
 	repository.OrganizationRepository
 	orgs map[uint]*models.Organization
+	// beforeRead は学園を読む直前に1回だけ呼ぶ。読んでから保存するまでの間に入る別の保存を再現する。
+	beforeRead func()
+}
+
+func (r *emailDomainOrgRepo) fireBeforeRead() {
+	if f := r.beforeRead; f != nil {
+		r.beforeRead = nil
+		f()
+	}
 }
 
 func (r *emailDomainOrgRepo) FindByID(id uint) (*models.Organization, error) {
@@ -25,6 +34,7 @@ func (r *emailDomainOrgRepo) FindByID(id uint) (*models.Organization, error) {
 		return nil, nil
 	}
 	cp := *o
+	r.fireBeforeRead() // 読んだあと（保存の前）に別の保存が入る
 	return &cp, nil
 }
 
@@ -44,14 +54,21 @@ func (r *emailDomainOrgRepo) ListWithEmailDomains(context.Context) ([]models.Org
 	return out, nil
 }
 
-// UpdateWithEmailDomainCheck は本物と同じく、今の学園を check に渡し、通れば保存する。
-func (r *emailDomainOrgRepo) UpdateWithEmailDomainCheck(ctx context.Context, org *models.Organization,
-	check func([]models.Organization) error) error {
-	orgs, _ := r.ListWithEmailDomains(ctx)
-	if err := check(orgs); err != nil {
-		return err
+// UpdateLocked は本物と同じく、ロックを取ったあと（＝先に入った保存が終わったあと）の最新の学園を読み、
+// apply が通れば保存する。
+func (r *emailDomainOrgRepo) UpdateLocked(ctx context.Context, id uint,
+	apply func(org *models.Organization, orgsWithDomains []models.Organization) error) (*models.Organization, error) {
+	r.fireBeforeRead() // ロックを取る前に終わった別の保存
+	o, ok := r.orgs[id]
+	if !ok {
+		return nil, nil
 	}
-	return r.Update(org)
+	org := *o
+	orgs, _ := r.ListWithEmailDomains(ctx)
+	if err := apply(&org, orgs); err != nil {
+		return nil, err
+	}
+	return &org, r.Update(&org)
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -128,6 +145,18 @@ func TestOrganizationService_UpdateEmailDomains_OwnValuesAreNotConflicts(t *test
 	// 学園 B 自身のドメインを保存し直しても、自分とは重複にしない
 	if _, err := svc.Update(context.Background(), 2, UpdateOrganizationInput{EmailDomains: ptr([]string{"b.example.ac.jp"})}); err != nil {
 		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+// 名前だけの更新の途中に、別の要求がドメインを保存しても、そのドメインを古い値で消さない（Codex レビュー Major）。
+func TestOrganizationService_UpdateNameDoesNotDropConcurrentDomains(t *testing.T) {
+	svc, repo := newEmailDomainService()
+	repo.beforeRead = func() { repo.orgs[1].EmailDomains = "a.example.ac.jp" }
+	if _, err := svc.Update(context.Background(), 1, UpdateOrganizationInput{Name: ptr("学園A2")}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got := repo.orgs[1]; got.Name != "学園A2" || got.EmailDomains != "a.example.ac.jp" {
+		t.Fatalf("保存の値 = name %q domains %q, want 学園A2 / a.example.ac.jp", got.Name, got.EmailDomains)
 	}
 }
 

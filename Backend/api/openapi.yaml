@@ -4168,7 +4168,7 @@ paths:
       tags: [admin-organizations]
       summary: 組織を更新
       description: |
-        学園のメールのドメイン（SOCAIAGENT-987）も変えられる。小文字・重複なしにそろえて保存し、応答では配列で返す。
+        学園のメールのドメイン（SOCAIAGENT-987）も変えられる。末尾のドットを除き、日本語ドメインは Punycode・英字は小文字にそろえ、重複を除いて保存し、応答では配列で返す。
         同じドメインは1つの学園にしか設定できない（別の学園と重なると 409）。
       security: [{ adminAuth: [] }]
       parameters:

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type OrganizationRepository struct {
@@ -74,32 +75,49 @@ func findOrgsWithEmailDomains(db *gorm.DB) ([]models.Organization, error) {
 	return orgs, err
 }
 
-// lockEmailDomains は学園のメールのドメインを変える保存を直列にする（SOCAIAGENT-987）。
-// 学園の全行を FOR UPDATE で取り、トランザクションが終わるまで、同じロックを取る別の保存を待たせる。
+// lockOrganizations は学園の更新を直列にする（SOCAIAGENT-987）。
+// 学園の全行を FOR UPDATE で取り、トランザクションが終わるまで、同じロックを取る別の更新を待たせる。
 // 学校のドメイン（SOCAIAGENT-989）を足すときも、同じロックを先頭で取ってから学校を読む。
-// ponytail: 学園の全行を取るので、ドメインの保存どうしは学園をまたいで1件ずつになる（システム管理者の操作だけで頻度は低い）。
-func lockEmailDomains(tx *gorm.DB) error {
+// ponytail: 学園の全行を取るので、学園の更新どうしは学園をまたいで1件ずつになる（システム管理者の操作だけで頻度は低い）。
+func lockOrganizations(tx *gorm.DB) error {
 	var ids []uint
 	return tx.Raw("SELECT id FROM organizations ORDER BY id FOR UPDATE").Scan(&ids).Error
 }
 
-// UpdateWithEmailDomainCheck は、ロックを取ってから学園のドメインを読み、check で重複を確かめ、
-// 通れば学園を保存する。確認から保存までを1つのトランザクションにし、同時の保存が両方通らないようにする。
-func (r *OrganizationRepository) UpdateWithEmailDomainCheck(ctx context.Context, org *models.Organization,
-	check func(orgs []models.Organization) error) error {
-	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := lockEmailDomains(tx); err != nil {
+// UpdateLocked は学園 id を更新する。ロックを取ってから最新の行とドメインを設定した学園を読み、apply で値を変えて
+// 重複を確かめ、通れば保存する。ドメインを含まない更新も同じ道を通す。先に読んだ古い行で保存すると、
+// 間に入った別の保存（ドメインや名前）を古い値で消してしまうため。学園が無ければ nil, nil。
+func (r *OrganizationRepository) UpdateLocked(ctx context.Context, id uint,
+	apply func(org *models.Organization, orgsWithDomains []models.Organization) error) (*models.Organization, error) {
+	var org *models.Organization
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockOrganizations(tx); err != nil {
+			return err
+		}
+		var row models.Organization
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&row, id).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
 			return err
 		}
 		orgs, err := findOrgsWithEmailDomains(tx)
 		if err != nil {
 			return err
 		}
-		if err := check(orgs); err != nil {
+		if err := apply(&row, orgs); err != nil {
 			return err
 		}
-		return tx.Save(org).Error
+		if err := tx.Save(&row).Error; err != nil {
+			return err
+		}
+		org = &row
+		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	return org, nil
 }
 
 func (r *OrganizationRepository) List(limit, offset int) ([]models.Organization, int64, error) {

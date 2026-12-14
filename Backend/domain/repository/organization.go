@@ -15,9 +15,9 @@ type OrganizationRepository interface {
 	List(limit, offset int) ([]models.Organization, int64, error)
 	// ListWithEmailDomains はメールのドメインを設定した学園を返す（SOCAIAGENT-987）。
 	ListWithEmailDomains(ctx context.Context) ([]models.Organization, error)
-	// UpdateWithEmailDomainCheck は、ドメインの保存のロックを取ってから学園のドメインを読み、
-	// check が通れば学園を保存する。確認と保存は1つのトランザクション（同時の保存で重複が両方通らない）。
-	UpdateWithEmailDomainCheck(ctx context.Context, org *models.Organization, check func(orgs []models.Organization) error) error
+	// UpdateLocked は学園の更新のロックを取ってから、最新の学園の行とドメインを設定した学園を読み、apply が通れば保存する。
+	// 確認と保存は1つのトランザクション（同時の保存で重複が両方通らず、間に入った保存を古い値で消さない）。学園が無ければ nil, nil。
+	UpdateLocked(ctx context.Context, id uint, apply func(org *models.Organization, orgsWithDomains []models.Organization) error) (*models.Organization, error)
 
 	UpdateMembership(m *models.OrganizationMembership) error
 	FindMembership(organizationID, userID uint) (*models.OrganizationMembership, error)
