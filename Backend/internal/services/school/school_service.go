@@ -3,9 +3,12 @@ package school
 import (
 	"Backend/domain/repository"
 	"Backend/internal/models"
+	"Backend/internal/util"
+	"context"
 	"errors"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/go-sql-driver/mysql"
 )
@@ -18,10 +21,15 @@ var (
 	// ErrUserReaderNotConfigured は学園一致チェック用のユーザー参照が注入されていない状態。
 	// errors.Is で判定できるようにして、テストが「別の理由のエラー」で緑にならないようにする。
 	ErrUserReaderNotConfigured = errors.New("school service is not configured with a user reader")
-	ErrSchoolNameRequired      = errors.New("name is required")
-	ErrSchoolOrgRequired       = errors.New("organization_id is required")
-	ErrSchoolAlreadyAssigned   = errors.New("admin already assigned to this school")
-	ErrCompanyAlreadyApproved  = errors.New("company already approved for this school")
+	ErrSchoolNameRequired      = errors.New("学校名を入力してください")
+	ErrSchoolNameTooLong       = errors.New("学校名は255文字以内で入力してください")
+	// ErrSchoolNameDuplicate は idx_schools_org_name（学園内で名前が一意）の違反（SOCAIAGENT-984）。
+	ErrSchoolNameDuplicate = errors.New("この学園には同じ名前の学校がすでにあります")
+	// ErrOrganizationNotFound は存在しない学園への登録（学園の行が無い、または fk_schools_organization の違反）。
+	ErrOrganizationNotFound   = repository.ErrOrganizationNotFound
+	ErrSchoolOrgRequired      = errors.New("学園を指定してください")
+	ErrSchoolAlreadyAssigned  = errors.New("admin already assigned to this school")
+	ErrCompanyAlreadyApproved = errors.New("company already approved for this school")
 	// ErrInvalidVideoRetention は 30/90/180/期限なし 以外を拒否する。
 	ErrInvalidVideoRetention = errors.New("interview video retention must be 30, 90, 180, or unlimited")
 )
@@ -52,10 +60,59 @@ type CreateSchoolInput struct {
 	Name           string
 }
 
-func (s *SchoolService) Create(input CreateSchoolInput) (*models.School, error) {
-	name := strings.TrimSpace(input.Name)
+// normalizeSchoolName は前後の空白を除き、必須と長さ（DB の size:255）を検証する。
+func normalizeSchoolName(raw string) (string, error) {
+	name := strings.TrimSpace(raw)
 	if name == "" {
-		return nil, ErrSchoolNameRequired
+		return "", ErrSchoolNameRequired
+	}
+	if utf8.RuneCountInString(name) > 255 {
+		return "", ErrSchoolNameTooLong
+	}
+	return name, nil
+}
+
+// mapSchoolWriteErr は schools への書き込みの制約違反を業務エラーに変える。
+// 事前の SELECT ではなく DB の制約で判定するので、同時登録でも 500 にならない。
+func mapSchoolWriteErr(err error) error {
+	var mysqlErr *mysql.MySQLError
+	if !errors.As(err, &mysqlErr) {
+		return err
+	}
+	switch mysqlErr.Number {
+	case 1062:
+		return ErrSchoolNameDuplicate
+	case 1452:
+		return ErrOrganizationNotFound
+	}
+	return err
+}
+
+// ensureNameAvailable は、同じ学園に正規化（util.NormalizeSchoolName）して同じ名前の学校が
+// あれば ErrSchoolNameDuplicate を返す。exceptID は名前変更で自分自身を除くため（登録は 0）。
+// DB の一意制約は完全一致しか見ないので、空白や「学校法人」の有無だけ違う同名校をここで止める。
+// repo は WithOrganizationLock の中のもの（学園の行をロックしたトランザクション）を渡すこと。
+// ロックの外で確かめると、同時の登録・名前変更が両方通る。
+func ensureNameAvailable(ctx context.Context, repo repository.SchoolRepository, organizationID uint, name string, exceptID uint) error {
+	schools, err := repo.ListNamesByOrganization(ctx, organizationID)
+	if err != nil {
+		return err
+	}
+	normalized := util.NormalizeSchoolName(name)
+	for _, sc := range schools {
+		if sc.ID != exceptID && util.NormalizeSchoolName(sc.Name) == normalized {
+			return ErrSchoolNameDuplicate
+		}
+	}
+	return nil
+}
+
+// Create は学校を登録する。同じ学園への登録・名前変更は学園の行のロックで直列にし、
+// その中で正規化した重複を確かめてから書く。学園が無ければ ErrOrganizationNotFound。
+func (s *SchoolService) Create(ctx context.Context, input CreateSchoolInput) (*models.School, error) {
+	name, err := normalizeSchoolName(input.Name)
+	if err != nil {
+		return nil, err
 	}
 	if input.OrganizationID == 0 {
 		return nil, ErrSchoolOrgRequired
@@ -67,10 +124,53 @@ func (s *SchoolService) Create(input CreateSchoolInput) (*models.School, error) 
 		Status:                      models.SchoolStatusActive,
 		InterviewVideoRetentionDays: &days,
 	}
-	if err := s.repo.Create(school); err != nil {
-		return nil, err
+	err = s.repo.WithOrganizationLock(ctx, input.OrganizationID, func(tx repository.SchoolRepository) error {
+		if err := ensureNameAvailable(ctx, tx, input.OrganizationID, name, 0); err != nil {
+			return err
+		}
+		return tx.Create(school)
+	})
+	if err != nil {
+		// 完全一致の同名（1062）・学園の外部キー違反（1452）も 4xx にする
+		return nil, mapSchoolWriteErr(err)
 	}
 	return school, nil
+}
+
+// UpdateName は学校の名前だけを変える。学園・状態は変えない（学園をまたぐ付け替えを防ぐ）。
+func (s *SchoolService) UpdateName(ctx context.Context, id uint, rawName string) (*models.School, error) {
+	name, err := normalizeSchoolName(rawName)
+	if err != nil {
+		return nil, err
+	}
+	found, err := s.Get(id)
+	if err != nil {
+		return nil, err
+	}
+	var updated *models.School
+	err = s.repo.WithOrganizationLock(ctx, found.OrganizationID, func(tx repository.SchoolRepository) error {
+		// ロックを取ってから読み直す。ロック前に読んだ値で保存すると、その間の変更を上書きする
+		current, err := tx.FindByID(id)
+		if err != nil {
+			return err
+		}
+		if current == nil {
+			return ErrSchoolNotFound
+		}
+		if err := ensureNameAvailable(ctx, tx, current.OrganizationID, name, current.ID); err != nil {
+			return err
+		}
+		current.Name = name
+		if err := tx.Update(current); err != nil {
+			return err
+		}
+		updated = current
+		return nil
+	})
+	if err != nil {
+		return nil, mapSchoolWriteErr(err)
+	}
+	return updated, nil
 }
 
 func (s *SchoolService) Get(id uint) (*models.School, error) {
@@ -113,8 +213,44 @@ func (s *SchoolService) UpdateInterviewVideoRetention(id uint, days *int) (*mode
 	return found, nil
 }
 
-func (s *SchoolService) List(limit, offset int) ([]models.School, int64, error) {
-	return s.repo.List(limit, offset)
+// List は学校の一覧。organizationID が nil なら全学園。
+func (s *SchoolService) List(organizationID *uint, limit, offset int) ([]models.School, int64, error) {
+	return s.repo.List(organizationID, limit, offset)
+}
+
+// SchoolListItem は一覧の1行。SAMLStatus は disabled / testing / enabled（設定が無ければ disabled）。
+type SchoolListItem struct {
+	models.School
+	SAMLStatus string `json:"saml_status"`
+}
+
+// ListWithSAMLStatus は List に各学校の SAML の状態を付ける（SOCAIAGENT-984）。
+// 状態は1回のクエリでまとめて取る（学校ごとに引かない）。
+func (s *SchoolService) ListWithSAMLStatus(ctx context.Context, organizationID *uint, limit, offset int) ([]SchoolListItem, int64, error) {
+	schools, total, err := s.repo.List(organizationID, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	items := make([]SchoolListItem, len(schools))
+	if len(schools) == 0 {
+		return items, total, nil
+	}
+	ids := make([]uint, len(schools))
+	for i, sc := range schools {
+		ids[i] = sc.ID
+	}
+	statuses, err := s.repo.SAMLStatuses(ctx, ids)
+	if err != nil {
+		return nil, 0, err
+	}
+	for i, sc := range schools {
+		status := statuses[sc.ID]
+		if status == "" {
+			status = models.SAMLStatusDisabled
+		}
+		items[i] = SchoolListItem{School: sc, SAMLStatus: status}
+	}
+	return items, total, nil
 }
 
 // AddMember は管理者(先生)を学校の担当として割り当てる。
@@ -276,7 +412,7 @@ func (s *SchoolService) ListAccessibleSchools(isAdmin bool, userID uint) (restri
 	if !isAdmin {
 		return true, []models.School{}, nil // 職員で担当校なし＝何も見えない
 	}
-	all, _, err := s.repo.List(1000, 0)
+	all, _, err := s.repo.List(nil, 1000, 0)
 	if err != nil {
 		return false, nil, err
 	}
