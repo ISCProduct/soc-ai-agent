@@ -298,5 +298,8 @@ func reassignUserScopedOrganizationID(tx *gorm.DB, userID, organizationID uint) 
 			return err
 		}
 	}
-	return nil
+	// 本選考の面接（SOCAIAGENT-911）は user_id を持たないので、応募経由で付け替える。
+	return tx.Model(&models.SelectionInterview{}).
+		Where("application_id IN (?)", tx.Model(&models.UserApplicationStatus{}).Select("id").Where("user_id = ?", userID)).
+		Update("organization_id", organizationID).Error
 }
