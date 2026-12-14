@@ -272,6 +272,7 @@ func (c *AdminCompanyGraphController) syncRelationsFromNodes(nodes map[string]*s
 				}
 				if toCompany == nil {
 					toCompany = &models.Company{
+						IsActive:        true,
 						Name:            name,
 						SourceType:      "scraping",
 						SourceFetchedAt: &now,
@@ -329,6 +330,7 @@ func (c *AdminCompanyGraphController) upsertNodes(nodes map[string]*scraper.Comp
 
 		if existing == nil || errors.Is(err, repository.ErrNotFound) {
 			company := &models.Company{
+				IsActive:         true,
 				Name:             node.OfficialName,
 				CorporateNumber:  node.CorporateNumber,
 				Industry:         node.BusinessCategory,
@@ -459,6 +461,7 @@ func (c *AdminCompanyGraphController) EnrichRelations(ctx echo.Context) error {
 			}
 			if toCompany == nil {
 				toCompany = &models.Company{
+					IsActive:        true,
 					Name:            name,
 					SourceType:      "llm_web_search",
 					SourceFetchedAt: &now,
