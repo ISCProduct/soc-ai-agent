@@ -99,6 +99,8 @@ tags:
     description: リリースノート
   - name: companies
     description: 企業情報の投稿
+  - name: contact
+    description: お問い合わせフォーム（一般・開示請求・削除依頼）
   - name: ops
     description: 監視用（認証なし、またはトークン）
   - name: user
@@ -429,7 +431,7 @@ components:
       properties:
         user_id: { type: integer, description: サーバ側で X-User-Token から決まるため省略可 }
         session_id: { type: string }
-        message: { type: string }
+        message: { type: string, maxLength: 2000, description: 2000 文字（ルーン）を超えると 400「文字数が上限を超えています」 }
         industry_id: { type: integer }
         job_category_id: { type: integer }
         consult_intent:
@@ -1305,6 +1307,11 @@ paths:
     get:
       tags: [chat]
       summary: スコアに基づく推薦企業を取得する
+      description: |
+        並びは「本人の希望（職種・分野・勤務地）への適合の段 → 志向の近さ」（SOCAIAGENT-850）。
+        希望で並べたときは、各推薦に `preference_tier`（3=希望に合う、2=確かめられない、1=希望の条件外）と
+        `preference_checks`（項目ごとの判定 `item` / `status` / `text`）が付き、応答に本人の希望 `preference` が付く。
+        希望の条件外の企業も除外しない。`MATCHING_PREFERENCE_TIER=off` で従来の並びに戻る。
       security: [{ userToken: [] }]
       parameters:
         - in: query
@@ -1652,7 +1659,7 @@ paths:
     post:
       tags: [interviews]
       summary: 1ターンを開始する
-      description: "発話数・StartedAt からの経過時間・（フラグ有効時）予算の上限に達すると、AI を呼ばずに固定の締め文と limit_reached=true（limit_reason: utterances / duration / budget）を返す。クライアントは /finish で面接を終える。"
+      description: "発話数・StartedAt からの経過時間・（フラグ有効時）予算の上限に達すると、AI を呼ばずに固定の締め文と limit_reached=true（limit_reason: utterances / duration / budget）を返す。クライアントは /finish で面接を終える。任意の stage（first / second / final）で面接の段階を指定すると、質問の重点をその段階に合わせる。不明な値・未指定は指定なしとして従来どおりの質問になる（SOCAIAGENT-853）。"
       security: [{ userToken: [] }]
       parameters: [{ in: path, name: id, required: true, schema: { type: integer } }]
       responses:
@@ -1664,7 +1671,7 @@ paths:
     post:
       tags: [interviews]
       summary: 1ターンの応答を処理する
-      description: "発話数・StartedAt からの経過時間・（フラグ有効時）予算の上限に達すると、AI を呼ばずに固定の締め文と limit_reached=true（limit_reason: utterances / duration / budget）を返す。クライアントは /finish で面接を終える。"
+      description: "発話数・StartedAt からの経過時間・（フラグ有効時）予算の上限に達すると、AI を呼ばずに固定の締め文と limit_reached=true（limit_reason: utterances / duration / budget）を返す。クライアントは /finish で面接を終える。任意の stage（first / second / final）で面接の段階を指定すると、質問の重点をその段階に合わせる。不明な値・未指定は指定なしとして従来どおりの質問になる（SOCAIAGENT-853）。"
       security: [{ userToken: [] }]
       parameters: [{ in: path, name: id, required: true, schema: { type: integer } }]
       responses:
@@ -3658,6 +3665,8 @@ paths:
       responses:
         "200":
           description: 成功
+        "409":
+          description: 他の実行体が実行中（確保中）のため実行しなかった
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/PlatformAdminOnly" }
 
@@ -3754,13 +3763,19 @@ paths:
     get:
       tags: [admin-schools]
       summary: 学校一覧
+      description: システム管理者のみ。`organization_id` で学園の学校だけに絞れる（SOCAIAGENT-984）。
       security: [{ adminAuth: [] }]
       parameters:
+        - in: query
+          name: organization_id
+          schema:
+            type: integer
+            minimum: 1
         - in: query
           name: limit
           schema:
             type: integer
-            default: 50
+            default: 25
             maximum: 100
         - in: query
           name: offset
@@ -3769,18 +3784,35 @@ paths:
             default: 0
       responses:
         "200":
-          description: 成功
+          description: |
+            成功（`{schools, total, limit, offset}`）。各学校に `saml_status`（disabled / testing / enabled）を付ける。
+            SAML の設定が無い学校は disabled。状態はまとめて1回で取る。
+        "400": { description: organization_id が正の整数でない }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/PlatformAdminOnly" }
     post:
       tags: [admin-schools]
       summary: 学校を作る
+      description: システム管理者のみ。名前は前後の空白を除いて1〜255文字。
       security: [{ adminAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [organization_id, name]
+              properties:
+                organization_id: { type: integer }
+                name: { type: string, maxLength: 255 }
       responses:
-        "200":
-          description: 成功
+        "201":
+          description: 作った学校
+        "400": { description: 名前が空・長すぎ、または organization_id が無い }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/PlatformAdminOnly" }
+        "404": { description: 学園が見つからない }
+        "409": { description: 同じ学園に同じ名前の学校がある（空白・「学校法人」などの違いは同じとみなす） }
 
   /api/admin/schools/{id}:
     get:
@@ -3798,6 +3830,37 @@ paths:
           description: 成功
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [admin-schools]
+      summary: 学校の名前を変える
+      description: |
+        システム管理者のみ（担当校のある学校の管理者・職員は自校でも 403）。SOCAIAGENT-984。
+        変えられるのは名前だけで、`organization_id`・`status` などは送っても無視する。
+        名前は前後の空白を除いて1〜255文字。
+      security: [{ adminAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, maxLength: 255 }
+      responses:
+        "200":
+          description: 更新した学校
+        "400": { description: 名前が空・長すぎ、または本文が不正 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/PlatformAdminOnly" }
+        "404": { description: 学校が見つからない }
+        "409": { description: 同じ学園に同じ名前の学校がある（空白・「学校法人」などの違いは同じとみなす） }
 
   /api/admin/schools/{id}/members:
     post:
@@ -5290,6 +5353,47 @@ paths:
         "200":
           description: 受け付けた
         "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /api/contact:
+    post:
+      tags: [contact]
+      summary: お問い合わせを受け付ける
+      description: |
+        プライバシーポリシー第7項が案内する窓口（SOCAIAGENT-895）。未ログインでも送れる。
+        `X-User-Token` があればユーザー ID を紐づける（無効なトークンは未ログイン扱い）。
+        DB に保存し、`CONTACT_NOTIFY_EMAILS` の運営へメールで知らせる。
+        通知先が未設定・送信手段が log のときは受け付けず 503 を返す。
+        IP単位と全体のレート制限が掛かる。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [category, name, email, body]
+              properties:
+                category:
+                  type: string
+                  enum: [general, disclosure, deletion, other]
+                name:
+                  type: string
+                  maxLength: 100
+                email:
+                  type: string
+                  format: email
+                  maxLength: 254
+                body:
+                  type: string
+                  maxLength: 5000
+      responses:
+        "201":
+          description: 受け付けた
+        "400":
+          description: 入力が不正
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "503":
+          description: 通知先・メール送信手段が未設定のため受け付けられない
 
   /api/whats-new:
     get:
@@ -6967,6 +7071,8 @@ paths:
       summary: 学生へスカウトを送る
       description: |
         審査完了（`is_verified`）まで 403。同一学生へは 24 時間のクールダウンがある。
+        企業ごとの送信上限（日本時間の暦日・暦月。既定 50通/日・500通/月、
+        `SCOUT_DAILY_LIMIT_PER_COMPANY` / `SCOUT_MONTHLY_LIMIT_PER_COMPANY`）に達すると 429（`remaining_ms` なし）。
       security: [{ companyCookie: [] }]
       responses:
         "201":

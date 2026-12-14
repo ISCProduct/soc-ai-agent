@@ -206,3 +206,26 @@ func TestHeuristicFlags_ThinMatchUsesMinimum(t *testing.T) {
 		})
 	}
 }
+
+// 希望（分野・勤務地）への答えは診断の回答ではないので、品質チェックの発言に数えない（SOCAIAGENT-850）。
+func TestChatEvidenceFlags_IgnoresPreferenceAnswers(t *testing.T) {
+	msgs := []models.ChatMessage{
+		{Role: "assistant", Content: "最初の内容から、希望をこう受け取りました。合っていますか？\n\n勤務地: 東京都\n\n1. 合っている\n2. 直す"},
+		{Role: "user", Content: "合っている"},
+		{Role: "assistant", Content: "事業の分野で希望はありますか？近いものを選んでください。\n\n1. IT・ソフトウェア"},
+		{Role: "user", Content: "1"},
+		{Role: "assistant", Content: "働きたい地域の希望はありますか？\n\n1. 東京都"},
+		{Role: "user", Content: "東京都"},
+		{Role: "assistant", Content: "チームで取り組んだことを教えてください。"},
+		{Role: "user", Content: "インターンで要件定義から実装まで担当し、締切前に品質を担保しました"},
+	}
+	flags, stats := chatEvidenceFlags(msgs)
+	if stats["user_messages"] != 1 {
+		t.Fatalf("希望への答えを数えている: stats=%v", stats)
+	}
+	for _, f := range flags {
+		if f == "mostly_choice_only" || f == "thin_chat_evidence" {
+			t.Fatalf("希望への答えでフラグが立った: %v", flags)
+		}
+	}
+}

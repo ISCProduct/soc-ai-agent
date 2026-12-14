@@ -963,6 +963,53 @@ def replace_documents(
     return {"collection": logical, "replaced": len(ids), "deleted": len(stale)}
 
 
+# /vector/status の表示用に取る件数。実件数はこの件数に達したときだけ別に数える(#774)
+_STATUS_SAMPLE_LIMIT = 20
+_STATUS_COUNT_BATCH = 500
+
+
+def _count_where(collection: Any, where: Dict[str, Any], sample_size: int) -> int:
+    """where に合う文書数。先頭 _STATUS_SAMPLE_LIMIT 件で足りたとき（未満）は追加の問い合わせをしない。
+
+    include=[] で ids だけをページングで数える（本文・埋め込み・メタデータは取らない）。
+    """
+    if sample_size < _STATUS_SAMPLE_LIMIT:
+        return sample_size
+    total = 0
+    while True:
+        ids = collection.get(
+            where=where, include=[], limit=_STATUS_COUNT_BATCH, offset=total
+        ).get("ids") or []
+        total += len(ids)
+        if len(ids) < _STATUS_COUNT_BATCH:
+            return total
+
+
+def _distinct_parents(metas: List[Any], seen: Optional[set] = None) -> int:
+    """metadata から文書（parent_id）の数を数える。parent_id が無い行は1行1文書とみなす。"""
+    keys = seen if seen is not None else set()
+    for m in metas:
+        pid = (m or {}).get("parent_id")
+        keys.add(pid if pid else object())
+    return len(keys)
+
+
+def _count_parents(collection: Any, where: Dict[str, Any], first: List[Any]) -> int:
+    """where に合う文書数。先頭で足りたとき（未満）は追加の問い合わせをしない。"""
+    if len(first) < _STATUS_SAMPLE_LIMIT:
+        return _distinct_parents(first)
+    parents: set = set()
+    offset = 0
+    while True:
+        metas = collection.get(
+            where=where, include=["metadatas"], limit=_STATUS_COUNT_BATCH, offset=offset
+        ).get("metadatas") or []
+        _distinct_parents(metas, parents)
+        offset += len(metas)
+        if len(metas) < _STATUS_COUNT_BATCH:
+            return len(parents)
+
+
 def get_index_status(
     company: Optional[str] = None,
     company_original: Optional[str] = None,
@@ -985,13 +1032,30 @@ def get_index_status(
                 _company_filter({"company": company, "company_hash": _company_hash(company_original)})
             )
             try:
-                got = collection.get(where=where, include=["metadatas"])
-                metas = got.get("metadatas") or []
-                # company_count は文書の数（同じ parent_id の chunk は1件）。chunk の数は別の項目にする（SOCAIAGENT-660）
-                info["company_chunk_count"] = len(metas)
-                info["company_count"] = len({
-                    (m or {}).get("parent_id") or f"row-{i}" for i, m in enumerate(metas)
-                })
+                limited = True
+                try:
+                    got = collection.get(
+                        where=where,
+                        include=["metadatas"],
+                        limit=_STATUS_SAMPLE_LIMIT,
+                    )
+                except TypeError:
+                    # limit 非対応の実装は、ここで全件取れている。同じ get を limit 付きで
+                    # 呼び直すとまた TypeError になり、件数も出典も消える。
+                    limited = False
+                    got = collection.get(
+                        where=where,
+                        include=["metadatas"],
+                    )
+                fetched = got.get("metadatas") or []
+                metas = fetched[:_STATUS_SAMPLE_LIMIT]
+                # company_chunk_count は chunk の数、company_count は文書の数（同じ parent_id は1件）（SOCAIAGENT-660）
+                if limited:
+                    info["company_chunk_count"] = _count_where(collection, where, len(fetched))
+                    info["company_count"] = _count_parents(collection, where, fetched)
+                else:
+                    info["company_chunk_count"] = len(fetched)
+                    info["company_count"] = _distinct_parents(fetched)
                 sources = sorted({
                     str((m or {}).get("source") or "")
                     for m in metas
@@ -1027,15 +1091,19 @@ def get_index_status(
 
 
 def ping_chroma() -> Tuple[bool, str]:
-    """Chroma 接続確認。"""
+    """Chroma 接続確認。
+
+    戻り値の文字列は認証なしの /health・/healthz に載せる固定値（ok / unavailable）だけ。
+    接続先（ホスト・ポート・データのパス）や例外の型・本文は返さない（SOCAIAGENT-772）。
+    詳しい原因はログで見る。
+    """
     try:
         client = get_chroma_client()
         client.list_collections()
-        return True, describe_backend()
+        return True, "ok"
     except Exception as exc:
-        # 例外の本文は接続先などを含みうるので、種類だけを返す（SOCAIAGENT-701）
-        logger.warning("chroma ping failed err=%s", type(exc).__name__)
-        return False, type(exc).__name__
+        logger.warning("chroma ping failed type=%s error=%s", type(exc).__name__, exc)
+        return False, "unavailable"
 
 
 def describe_backend() -> str:
