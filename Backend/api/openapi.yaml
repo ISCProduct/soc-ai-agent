@@ -3763,13 +3763,19 @@ paths:
     get:
       tags: [admin-schools]
       summary: 学校一覧
+      description: システム管理者のみ。`organization_id` で学園の学校だけに絞れる（SOCAIAGENT-984）。
       security: [{ adminAuth: [] }]
       parameters:
+        - in: query
+          name: organization_id
+          schema:
+            type: integer
+            minimum: 1
         - in: query
           name: limit
           schema:
             type: integer
-            default: 50
+            default: 25
             maximum: 100
         - in: query
           name: offset
@@ -3778,18 +3784,33 @@ paths:
             default: 0
       responses:
         "200":
-          description: 成功
+          description: "成功（`{schools, total, limit, offset}`）"
+        "400": { description: organization_id が正の整数でない }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/PlatformAdminOnly" }
     post:
       tags: [admin-schools]
       summary: 学校を作る
+      description: システム管理者のみ。名前は前後の空白を除いて1〜255文字。
       security: [{ adminAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [organization_id, name]
+              properties:
+                organization_id: { type: integer }
+                name: { type: string, maxLength: 255 }
       responses:
-        "200":
-          description: 成功
+        "201":
+          description: 作った学校
+        "400": { description: 名前が空・長すぎ、または organization_id が無い }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/PlatformAdminOnly" }
+        "404": { description: 学園が見つからない }
+        "409": { description: 同じ学園に同じ名前の学校がある }
 
   /api/admin/schools/{id}:
     get:
@@ -3807,6 +3828,37 @@ paths:
           description: 成功
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [admin-schools]
+      summary: 学校の名前を変える
+      description: |
+        システム管理者のみ（担当校のある学校の管理者・職員は自校でも 403）。SOCAIAGENT-984。
+        変えられるのは名前だけで、`organization_id`・`status` などは送っても無視する。
+        名前は前後の空白を除いて1〜255文字。
+      security: [{ adminAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, maxLength: 255 }
+      responses:
+        "200":
+          description: 更新した学校
+        "400": { description: 名前が空・長すぎ、または本文が不正 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/PlatformAdminOnly" }
+        "404": { description: 学校が見つからない }
+        "409": { description: 同じ学園に同じ名前の学校がある }
 
   /api/admin/schools/{id}/members:
     post:

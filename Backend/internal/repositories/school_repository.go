@@ -70,16 +70,21 @@ func (r *SchoolRepository) FindByName(name string, organizationID uint) (*models
 	return nil, nil
 }
 
-func (r *SchoolRepository) List(limit, offset int) ([]models.School, int64, error) {
+// List は学校の一覧。organizationID が nil なら全学園。
+func (r *SchoolRepository) List(organizationID *uint, limit, offset int) ([]models.School, int64, error) {
 	if limit <= 0 {
 		limit = 25
 	}
+	query := r.db.Model(&models.School{})
+	if organizationID != nil {
+		query = query.Where("organization_id = ?", *organizationID)
+	}
 	var total int64
-	if err := r.db.Model(&models.School{}).Count(&total).Error; err != nil {
+	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
 	var schools []models.School
-	if err := r.db.Order("id ASC").Limit(limit).Offset(offset).Find(&schools).Error; err != nil {
+	if err := query.Order("id ASC").Limit(limit).Offset(offset).Find(&schools).Error; err != nil {
 		return nil, 0, err
 	}
 	return schools, total, nil

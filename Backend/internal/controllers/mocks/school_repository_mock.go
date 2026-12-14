@@ -37,8 +37,8 @@ func (m *SchoolRepositoryMock) FindByName(name string, organizationID uint) (*mo
 	return nil, args.Error(1)
 }
 
-func (m *SchoolRepositoryMock) List(limit, offset int) ([]models.School, int64, error) {
-	args := m.Called(limit, offset)
+func (m *SchoolRepositoryMock) List(organizationID *uint, limit, offset int) ([]models.School, int64, error) {
+	args := m.Called(organizationID, limit, offset)
 	if v := args.Get(0); v != nil {
 		return v.([]models.School), args.Get(1).(int64), args.Error(2)
 	}

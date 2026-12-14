@@ -6,6 +6,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/go-sql-driver/mysql"
 )
@@ -18,10 +19,15 @@ var (
 	// ErrUserReaderNotConfigured は学園一致チェック用のユーザー参照が注入されていない状態。
 	// errors.Is で判定できるようにして、テストが「別の理由のエラー」で緑にならないようにする。
 	ErrUserReaderNotConfigured = errors.New("school service is not configured with a user reader")
-	ErrSchoolNameRequired      = errors.New("name is required")
-	ErrSchoolOrgRequired       = errors.New("organization_id is required")
-	ErrSchoolAlreadyAssigned   = errors.New("admin already assigned to this school")
-	ErrCompanyAlreadyApproved  = errors.New("company already approved for this school")
+	ErrSchoolNameRequired      = errors.New("学校名を入力してください")
+	ErrSchoolNameTooLong       = errors.New("学校名は255文字以内で入力してください")
+	// ErrSchoolNameDuplicate は idx_schools_org_name（学園内で名前が一意）の違反（SOCAIAGENT-984）。
+	ErrSchoolNameDuplicate = errors.New("この学園には同じ名前の学校がすでにあります")
+	// ErrOrganizationNotFound は fk_schools_organization の違反＝存在しない学園への登録。
+	ErrOrganizationNotFound   = errors.New("学園が見つかりません")
+	ErrSchoolOrgRequired      = errors.New("organization_id is required")
+	ErrSchoolAlreadyAssigned  = errors.New("admin already assigned to this school")
+	ErrCompanyAlreadyApproved = errors.New("company already approved for this school")
 	// ErrInvalidVideoRetention は 30/90/180/期限なし 以外を拒否する。
 	ErrInvalidVideoRetention = errors.New("interview video retention must be 30, 90, 180, or unlimited")
 )
@@ -52,10 +58,38 @@ type CreateSchoolInput struct {
 	Name           string
 }
 
-func (s *SchoolService) Create(input CreateSchoolInput) (*models.School, error) {
-	name := strings.TrimSpace(input.Name)
+// normalizeSchoolName は前後の空白を除き、必須と長さ（DB の size:255）を検証する。
+func normalizeSchoolName(raw string) (string, error) {
+	name := strings.TrimSpace(raw)
 	if name == "" {
-		return nil, ErrSchoolNameRequired
+		return "", ErrSchoolNameRequired
+	}
+	if utf8.RuneCountInString(name) > 255 {
+		return "", ErrSchoolNameTooLong
+	}
+	return name, nil
+}
+
+// mapSchoolWriteErr は schools への書き込みの制約違反を業務エラーに変える。
+// 事前の SELECT ではなく DB の制約で判定するので、同時登録でも 500 にならない。
+func mapSchoolWriteErr(err error) error {
+	var mysqlErr *mysql.MySQLError
+	if !errors.As(err, &mysqlErr) {
+		return err
+	}
+	switch mysqlErr.Number {
+	case 1062:
+		return ErrSchoolNameDuplicate
+	case 1452:
+		return ErrOrganizationNotFound
+	}
+	return err
+}
+
+func (s *SchoolService) Create(input CreateSchoolInput) (*models.School, error) {
+	name, err := normalizeSchoolName(input.Name)
+	if err != nil {
+		return nil, err
 	}
 	if input.OrganizationID == 0 {
 		return nil, ErrSchoolOrgRequired
@@ -68,9 +102,26 @@ func (s *SchoolService) Create(input CreateSchoolInput) (*models.School, error) 
 		InterviewVideoRetentionDays: &days,
 	}
 	if err := s.repo.Create(school); err != nil {
-		return nil, err
+		return nil, mapSchoolWriteErr(err)
 	}
 	return school, nil
+}
+
+// UpdateName は学校の名前だけを変える。学園・状態は変えない（学園をまたぐ付け替えを防ぐ）。
+func (s *SchoolService) UpdateName(id uint, rawName string) (*models.School, error) {
+	name, err := normalizeSchoolName(rawName)
+	if err != nil {
+		return nil, err
+	}
+	found, err := s.Get(id)
+	if err != nil {
+		return nil, err
+	}
+	found.Name = name
+	if err := s.repo.Update(found); err != nil {
+		return nil, mapSchoolWriteErr(err)
+	}
+	return found, nil
 }
 
 func (s *SchoolService) Get(id uint) (*models.School, error) {
@@ -113,8 +164,9 @@ func (s *SchoolService) UpdateInterviewVideoRetention(id uint, days *int) (*mode
 	return found, nil
 }
 
-func (s *SchoolService) List(limit, offset int) ([]models.School, int64, error) {
-	return s.repo.List(limit, offset)
+// List は学校の一覧。organizationID が nil なら全学園。
+func (s *SchoolService) List(organizationID *uint, limit, offset int) ([]models.School, int64, error) {
+	return s.repo.List(organizationID, limit, offset)
 }
 
 // AddMember は管理者(先生)を学校の担当として割り当てる。
@@ -276,7 +328,7 @@ func (s *SchoolService) ListAccessibleSchools(isAdmin bool, userID uint) (restri
 	if !isAdmin {
 		return true, []models.School{}, nil // 職員で担当校なし＝何も見えない
 	}
-	all, _, err := s.repo.List(1000, 0)
+	all, _, err := s.repo.List(nil, 1000, 0)
 	if err != nil {
 		return false, nil, err
 	}

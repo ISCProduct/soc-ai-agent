@@ -12,7 +12,8 @@ type SchoolRepository interface {
 	Update(school *models.School) error
 	FindByID(id uint) (*models.School, error)
 	FindByName(name string, organizationID uint) (*models.School, error)
-	List(limit, offset int) ([]models.School, int64, error)
+	// List は organizationID が nil なら全学園を返す。
+	List(organizationID *uint, limit, offset int) ([]models.School, int64, error)
 
 	AddMember(m *models.AdminSchoolMembership) error
 	RemoveMember(userID, schoolID uint) error
