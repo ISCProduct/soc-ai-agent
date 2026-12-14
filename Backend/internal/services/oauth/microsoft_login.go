@@ -133,7 +133,12 @@ func (s *OAuthService) microsoftVerifier(ctx context.Context) (*oidc.IDTokenVeri
 	if err != nil {
 		return nil, fmt.Errorf("microsoft discovery: %w", err)
 	}
-	s.msVerifier = provider.Verifier(&oidc.Config{ClientID: s.oauthConfig.Microsoft.ClientID, SkipIssuerCheck: true})
+	// 署名方式は discovery の値に任せず RS256 に固定する（Entra の ID トークンは RS256。none・HS256 は受け入れない）
+	s.msVerifier = provider.Verifier(&oidc.Config{
+		ClientID:             s.oauthConfig.Microsoft.ClientID,
+		SupportedSigningAlgs: []string{oidc.RS256},
+		SkipIssuerCheck:      true,
+	})
 	return s.msVerifier, nil
 }
 

@@ -42,24 +42,11 @@ var (
 // emailDomainPattern はメールのドメイン（小文字）。ラベルを1つ以上の「.」でつなぐ。
 var emailDomainPattern = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}$`)
 
-// SAMLDomainLister は学校の SAML の設定のうち、許すメールのドメインがあるものを返す
-// （repositories.SchoolSAMLConfigRepository.ListWithDomains）。
-type SAMLDomainLister interface {
-	ListWithDomains(ctx context.Context) ([]models.SchoolSAMLConfig, error)
-}
-
 var slugPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,98}[a-z0-9])?$`)
 
 // OrganizationService はテナント（組織）とメンバーシップを管理する。
 type OrganizationService struct {
 	repo repository.OrganizationRepository
-	saml SAMLDomainLister
-}
-
-// SetSAMLConfigs は学校の SAML のドメインとの重複を確かめるために注入する。
-// 未注入なら、ログイン方式を Microsoft にする保存は通さない（fail-closed）。
-func (s *OrganizationService) SetSAMLConfigs(l SAMLDomainLister) {
-	s.saml = l
 }
 
 func NewOrganizationService(repo repository.OrganizationRepository) *OrganizationService {
@@ -191,9 +178,16 @@ func (s *OrganizationService) Update(ctx context.Context, id uint, input UpdateO
 	org.ContractStartDate = startDate
 	org.ContractEndDate = endDate
 	if input.LoginMethod != nil || input.EmailDomains != nil || input.EntraTenantID != nil {
-		if err := s.applyLoginSettings(ctx, org, input); err != nil {
+		if err := applyLoginSettings(org, input); err != nil {
 			return nil, err
 		}
+		// 重複の確認と保存は、ロックを取った1つのトランザクションの中で行う（同時の保存で両方通らない）
+		if err := s.repo.UpdateWithLoginSettingsCheck(ctx, org, func(orgs []models.Organization, samlConfigs []models.SchoolSAMLConfig) error {
+			return checkLoginSettingsConflicts(org, orgs, samlConfigs)
+		}); err != nil {
+			return nil, err
+		}
+		return org, nil
 	}
 	if err := s.repo.Update(org); err != nil {
 		return nil, err
@@ -424,11 +418,9 @@ func (s *OrganizationService) AssignUserToDefaultOrganization(userID uint, asAdm
 	return err
 }
 
-// applyLoginSettings はログインの設定を確かめてから org に入れる（SOCAIAGENT-985）。
-// 同じドメインは1つの方式にしか設定できない: 別の学園のドメイン・テナントと重なれば 409、
-// 方式が Microsoft なら学校の SAML の許すドメインと重なっても 409。方式が SAML の学園は、
-// 学校の SAML のドメインと重なってよい（それが振り分け先）。
-func (s *OrganizationService) applyLoginSettings(ctx context.Context, org *models.Organization, input UpdateOrganizationInput) error {
+// applyLoginSettings はログインの設定の形を確かめてから org に入れる（SOCAIAGENT-985）。
+// 他の学園・学校の SAML との重複は、保存のトランザクションの中で checkLoginSettingsConflicts が確かめる。
+func applyLoginSettings(org *models.Organization, input UpdateOrganizationInput) error {
 	method := org.LoginMethod
 	if input.LoginMethod != nil {
 		method = strings.TrimSpace(*input.LoginMethod)
@@ -464,39 +456,35 @@ func (s *OrganizationService) applyLoginSettings(ctx context.Context, org *model
 	if method == models.OrgLoginMicrosoft && (len(domains) == 0 || tenant == nil) {
 		return ErrMicrosoftLoginIncomplete
 	}
+	org.LoginMethod = method
+	org.EmailDomains = joined
+	org.EntraTenantID = tenant
+	return nil
+}
 
-	others, err := s.repo.ListWithLoginSettings(ctx)
-	if err != nil {
-		return err
-	}
-	for _, o := range others {
+// checkLoginSettingsConflicts は、同じドメインを1つの方式にしか設定できないことを確かめる:
+// 別の学園のドメイン・テナントと重なれば 409、方式が Microsoft なら学校の SAML の許すドメインと重なっても 409。
+// 方式が SAML の学園は、学校の SAML のドメインと重なってよい（それが振り分け先）。
+func checkLoginSettingsConflicts(org *models.Organization, orgs []models.Organization, samlConfigs []models.SchoolSAMLConfig) error {
+	domains := org.EmailDomainList()
+	for _, o := range orgs {
 		if o.ID == org.ID {
 			continue
 		}
 		if d, ok := firstOverlap(domains, o.EmailDomainList()); ok {
 			return fmt.Errorf("%w: %s", ErrEmailDomainTaken, d)
 		}
-		if tenant != nil && o.EntraTenantID != nil && *o.EntraTenantID == *tenant {
+		if org.EntraTenantID != nil && o.EntraTenantID != nil && *o.EntraTenantID == *org.EntraTenantID {
 			return ErrEntraTenantTaken
 		}
 	}
-	if method == models.OrgLoginMicrosoft {
-		if s.saml == nil {
-			return errors.New("organization: saml config lister is not configured")
-		}
-		cfgs, err := s.saml.ListWithDomains(ctx)
-		if err != nil {
-			return err
-		}
-		for _, c := range cfgs {
+	if org.LoginMethod == models.OrgLoginMicrosoft {
+		for _, c := range samlConfigs {
 			if d, ok := firstOverlap(domains, models.SplitEmailDomains(c.AllowedEmailDomains)); ok {
 				return fmt.Errorf("%w: %s", ErrEmailDomainTaken, d)
 			}
 		}
 	}
-	org.LoginMethod = method
-	org.EmailDomains = joined
-	org.EntraTenantID = tenant
 	return nil
 }
 

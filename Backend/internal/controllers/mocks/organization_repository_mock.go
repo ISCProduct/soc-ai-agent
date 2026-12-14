@@ -54,6 +54,12 @@ func (m *OrganizationRepositoryMock) ListWithLoginSettings(ctx context.Context) 
 	return nil, args.Error(1)
 }
 
+func (m *OrganizationRepositoryMock) UpdateWithLoginSettingsCheck(ctx context.Context, org *models.Organization,
+	check func([]models.Organization, []models.SchoolSAMLConfig) error) error {
+	args := m.Called(ctx, org, check)
+	return args.Error(0)
+}
+
 func (m *OrganizationRepositoryMock) UpdateMembership(mem *models.OrganizationMembership) error {
 	return m.Called(mem).Error(0)
 }

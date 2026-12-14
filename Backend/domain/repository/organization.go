@@ -16,6 +16,10 @@ type OrganizationRepository interface {
 	// ListWithLoginSettings はメールのドメインか Entra のテナント ID を設定した学園を返す（SOCAIAGENT-985）。
 	// ドメインから学園を引く・ドメインとテナントの重複を確かめるのに使う。学園の数は少ないので全件を返す。
 	ListWithLoginSettings(ctx context.Context) ([]models.Organization, error)
+	// UpdateWithLoginSettingsCheck は、ログインの設定のロックを取ってから学園と学校の SAML のドメインを読み、
+	// check が通れば学園を保存する。確認と保存は1つのトランザクション（同時の保存で重複が両方通らない）。
+	UpdateWithLoginSettingsCheck(ctx context.Context, org *models.Organization,
+		check func(orgs []models.Organization, samlConfigs []models.SchoolSAMLConfig) error) error
 
 	UpdateMembership(m *models.OrganizationMembership) error
 	FindMembership(organizationID, userID uint) (*models.OrganizationMembership, error)

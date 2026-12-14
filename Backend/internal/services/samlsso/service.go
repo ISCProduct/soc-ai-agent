@@ -77,19 +77,6 @@ type Service struct {
 	// SP の鍵（任意）。設定すると AuthnRequest に署名し、暗号化された応答も読める。
 	spKey  crypto.Signer
 	spCert *x509.Certificate
-	// orgs はログインの設定をした学園。Microsoft の学園のドメインとの重複を確かめる（SOCAIAGENT-985）。
-	orgs LoginOrganizationLister
-}
-
-// LoginOrganizationLister はメールのドメインかテナントを設定した学園を返す（repositories.OrganizationRepository）。
-type LoginOrganizationLister interface {
-	ListWithLoginSettings(ctx context.Context) ([]models.Organization, error)
-}
-
-// SetOrganizations は学園のドメインとの重複を確かめるために注入する。
-// 未注入なら、許すドメインを入れた設定は保存しない（fail-closed）。
-func (s *Service) SetOrganizations(l LoginOrganizationLister) {
-	s.orgs = l
 }
 
 func NewService(configs repository.SchoolSAMLConfigRepository, schools repository.SchoolRepository, relay *auth.OAuthCodeStore, baseURL func() string) *Service {
@@ -329,26 +316,20 @@ func (s *Service) SaveConfig(ctx context.Context, cfg *models.SchoolSAMLConfig) 
 	if err := ValidateConfig(cfg); err != nil {
 		return err
 	}
-	if err := s.checkDomainsNotUsedByMicrosoft(ctx, cfg); err != nil {
-		return err
+	// 許すドメインがあれば、学園の保存と同じロックを取ったトランザクションの中で、
+	// Microsoft の学園のドメインと重ならないか確かめてから保存する（同時の保存で両方通らない）
+	if len(splitList(cfg.AllowedEmailDomains)) == 0 {
+		return s.configs.Save(ctx, cfg)
 	}
-	return s.configs.Save(ctx, cfg)
+	return s.configs.SaveWithDomainCheck(ctx, cfg, func(orgs []models.Organization) error {
+		return checkDomainsNotUsedByMicrosoft(cfg, orgs)
+	})
 }
 
-// checkDomainsNotUsedByMicrosoft は許すドメインが、方式が Microsoft の学園のドメインと重ならないか確かめる。
+// checkDomainsNotUsedByMicrosoft は許すドメインが、方式が Microsoft の学園のドメインと重ならないか確かめる（SOCAIAGENT-985）。
 // 方式が SAML の学園のドメインとは重なってよい（その学園の学校の SAML が振り分け先）。
-func (s *Service) checkDomainsNotUsedByMicrosoft(ctx context.Context, cfg *models.SchoolSAMLConfig) error {
+func checkDomainsNotUsedByMicrosoft(cfg *models.SchoolSAMLConfig, orgs []models.Organization) error {
 	domains := splitList(cfg.AllowedEmailDomains)
-	if len(domains) == 0 {
-		return nil
-	}
-	if s.orgs == nil {
-		return errors.New("saml: organization lister is not configured")
-	}
-	orgs, err := s.orgs.ListWithLoginSettings(ctx)
-	if err != nil {
-		return err
-	}
 	for _, o := range orgs {
 		if o.LoginMethod != models.OrgLoginMicrosoft {
 			continue

@@ -463,9 +463,6 @@ func main() {
 	// 学校ごとの SAML ログイン（SOCAIAGENT-858）。ログイン要求は IdP での入力を待つ間だけ預ける
 	schoolSAMLConfigRepo := repositories.NewSchoolSAMLConfigRepository(db)
 	samlService := samlsso.NewService(schoolSAMLConfigRepo, schoolRepo, auth.NewOAuthCodeStoreWithTTL(rdb, samlsso.LoginRequestTTL), config.OAuthBaseURL)
-	// 学園のログインの設定（SOCAIAGENT-985）。同じドメインは1つの方式にしか設定できないよう、互いに重複を確かめる
-	samlService.SetOrganizations(organizationRepo)
-	organizationService.SetSAMLConfigs(schoolSAMLConfigRepo)
 	// Microsoft（Entra ID）でのログイン。設定（MICROSOFT_*）が無ければ使えない（入口で microsoft_unavailable）
 	oauthService.SetMicrosoftOrganizations(organizationService)
 	oauthController.SetMicrosoft(oauthService)

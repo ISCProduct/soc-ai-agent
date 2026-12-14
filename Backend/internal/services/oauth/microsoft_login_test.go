@@ -56,11 +56,12 @@ func newFakeEntra(t *testing.T) *fakeEntra {
 	mux.HandleFunc("/organizations/v2.0/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
 		// organizations のメタデータの issuer は {tenantid} のテンプレート（本物と同じ）
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"issuer":                                "https://login.microsoftonline.com/{tenantid}/v2.0",
-			"authorization_endpoint":                f.srv.URL + "/organizations/oauth2/v2.0/authorize",
-			"token_endpoint":                        f.srv.URL + "/organizations/oauth2/v2.0/token",
-			"jwks_uri":                              f.srv.URL + "/organizations/discovery/v2.0/keys",
-			"id_token_signing_alg_values_supported": []string{"RS256"},
+			"issuer":                 "https://login.microsoftonline.com/{tenantid}/v2.0",
+			"authorization_endpoint": f.srv.URL + "/organizations/oauth2/v2.0/authorize",
+			"token_endpoint":         f.srv.URL + "/organizations/oauth2/v2.0/token",
+			"jwks_uri":               f.srv.URL + "/organizations/discovery/v2.0/keys",
+			// 弱い方式を並べても、検証は RS256 だけを受け入れる
+			"id_token_signing_alg_values_supported": []string{"RS256", "HS256", "none"},
 		})
 	})
 	mux.HandleFunc("/organizations/discovery/v2.0/keys", func(w http.ResponseWriter, _ *http.Request) {
@@ -213,6 +214,41 @@ func TestVerifyMicrosoftIDToken(t *testing.T) {
 			}
 			if claims.TenantID != msTenantA || claims.ObjectID != msOID {
 				t.Fatalf("claims = %+v", claims)
+			}
+		})
+	}
+}
+
+// 署名方式は RS256 に固定する。HS256（公開鍵などを共有鍵にした偽造）と none は受け入れない。
+func TestVerifyMicrosoftIDToken_RejectsOtherAlgorithms(t *testing.T) {
+	f := newFakeEntra(t)
+	svc := newMicrosoftTestService(t, f, &oauthUserRepoStub{})
+	tests := []struct {
+		name string
+		sign func() string
+	}{
+		{"HS256", func() string {
+			tok := jwt.NewWithClaims(jwt.SigningMethodHS256, validClaims())
+			tok.Header["kid"] = "test-kid"
+			s, err := tok.SignedString(f.key.PublicKey.N.Bytes())
+			if err != nil {
+				t.Fatal(err)
+			}
+			return s
+		}},
+		{"none", func() string {
+			tok := jwt.NewWithClaims(jwt.SigningMethodNone, validClaims())
+			s, err := tok.SignedString(jwt.UnsafeAllowNoneSignatureType)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return s
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := svc.verifyMicrosoftIDToken(context.Background(), tt.sign(), msNonce); !errors.Is(err, ErrMicrosoftInvalidIDToken) {
+				t.Fatalf("err = %v, want ErrMicrosoftInvalidIDToken", err)
 			}
 		})
 	}

@@ -58,11 +58,15 @@ func (r *samlCfgRepoStub) ListEnabled(context.Context) ([]models.SchoolSAMLConfi
 	}
 	return []models.SchoolSAMLConfig{*r.saved}, nil
 }
-func (r *samlCfgRepoStub) ListWithDomains(context.Context) ([]models.SchoolSAMLConfig, error) {
-	return nil, nil
+func (r *samlCfgRepoStub) SaveWithDomainCheck(ctx context.Context, c *models.SchoolSAMLConfig, check func([]models.Organization) error) error {
+	orgs, _ := loginOrgsStub{}.ListWithLoginSettings(ctx)
+	if err := check(orgs); err != nil {
+		return err
+	}
+	return r.Save(ctx, c)
 }
 
-// loginOrgsStub はログインの設定をした学園。学園 5 は ms.example.ac.jp を Microsoft に、学園 6 は SAML に振り分ける。
+// loginOrgsStub はロックの中で読む学園。学園 5 は ms.example.ac.jp を Microsoft に、学園 6 は SAML に振り分ける。
 type loginOrgsStub struct{}
 
 func (loginOrgsStub) ListWithLoginSettings(context.Context) ([]models.Organization, error) {
@@ -83,7 +87,6 @@ func (samlSchoolRepoStub) FindByID(id uint) (*models.School, error) {
 
 func newSAMLTestController(cfgs *samlCfgRepoStub) *SAMLController {
 	svc := samlsso.NewService(cfgs, samlSchoolRepoStub{}, authsvc.NewOAuthCodeStore(nil), func() string { return "https://sp.test" })
-	svc.SetOrganizations(loginOrgsStub{})
 	c := NewSAMLController(NewOAuthController(nil, nil, authsvc.NewOAuthCodeStore(nil)), svc, nil, nil)
 	c.SetSchoolAccess(schoolAccessStub{})
 	return c

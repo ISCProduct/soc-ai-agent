@@ -65,9 +65,45 @@ func (r *OrganizationRepository) FindBySlug(slug string) (*models.Organization, 
 
 // ListWithLoginSettings はメールのドメインか Entra のテナント ID を設定した学園を返す（SOCAIAGENT-985）。
 func (r *OrganizationRepository) ListWithLoginSettings(ctx context.Context) ([]models.Organization, error) {
+	return findOrgsWithLoginSettings(r.db.WithContext(ctx))
+}
+
+func findOrgsWithLoginSettings(db *gorm.DB) ([]models.Organization, error) {
 	var orgs []models.Organization
-	err := r.db.WithContext(ctx).Where("email_domains <> '' OR entra_tenant_id IS NOT NULL").Order("id ASC").Find(&orgs).Error
+	err := db.Where("email_domains <> '' OR entra_tenant_id IS NOT NULL").Order("id ASC").Find(&orgs).Error
 	return orgs, err
+}
+
+// lockLoginSettings は学園のログインの設定（メールのドメイン・テナント）を変える保存を直列にする（SOCAIAGENT-985）。
+// 学園の全行を FOR UPDATE で取り、トランザクションが終わるまで、同じロックを取る別の保存を待たせる。
+// 学園の保存と学校の SAML の保存の両方がこれを先頭で取るので、どちら向きの同時保存でも重複の確認が割り込まれない。
+// ponytail: 学園の全行を取るので、ログインの設定の保存どうしは学園をまたいで1件ずつになる（システム管理者の操作だけで頻度は低い）。
+func lockLoginSettings(tx *gorm.DB) error {
+	var ids []uint
+	return tx.Raw("SELECT id FROM organizations ORDER BY id FOR UPDATE").Scan(&ids).Error
+}
+
+// UpdateWithLoginSettingsCheck は、ロックを取ってから学園と学校の SAML のドメインを読み、check で重複を確かめ、
+// 通れば学園を保存する。確認から保存までを1つのトランザクションにし、同時の保存が両方通らないようにする（SOCAIAGENT-985）。
+func (r *OrganizationRepository) UpdateWithLoginSettingsCheck(ctx context.Context, org *models.Organization,
+	check func(orgs []models.Organization, samlConfigs []models.SchoolSAMLConfig) error) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockLoginSettings(tx); err != nil {
+			return err
+		}
+		orgs, err := findOrgsWithLoginSettings(tx)
+		if err != nil {
+			return err
+		}
+		var cfgs []models.SchoolSAMLConfig
+		if err := tx.Where("allowed_email_domains <> ''").Order("school_id").Find(&cfgs).Error; err != nil {
+			return err
+		}
+		if err := check(orgs, cfgs); err != nil {
+			return err
+		}
+		return tx.Save(org).Error
+	})
 }
 
 func (r *OrganizationRepository) List(limit, offset int) ([]models.Organization, int64, error) {

@@ -35,14 +35,11 @@ func (r *configRepoStub) Save(_ context.Context, cfg *models.SchoolSAMLConfig) e
 	r.cfgs[cfg.SchoolID] = cfg
 	return nil
 }
-func (r *configRepoStub) ListWithDomains(context.Context) ([]models.SchoolSAMLConfig, error) {
-	var out []models.SchoolSAMLConfig
-	for _, c := range r.cfgs {
-		if c.AllowedEmailDomains != "" {
-			out = append(out, *c)
-		}
+func (r *configRepoStub) SaveWithDomainCheck(ctx context.Context, cfg *models.SchoolSAMLConfig, check func([]models.Organization) error) error {
+	if err := check(nil); err != nil {
+		return err
 	}
-	return out, nil
+	return r.Save(ctx, cfg)
 }
 func (r *configRepoStub) ListEnabled(context.Context) ([]models.SchoolSAMLConfig, error) {
 	var out []models.SchoolSAMLConfig

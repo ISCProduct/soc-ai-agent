@@ -13,7 +13,8 @@ import (
 // loginOrgRepo は学園のログインの設定のテスト用。使うメソッドだけを実装する。
 type loginOrgRepo struct {
 	repository.OrganizationRepository
-	orgs map[uint]*models.Organization
+	orgs     map[uint]*models.Organization
+	samlCfgs []models.SchoolSAMLConfig
 }
 
 func (r *loginOrgRepo) FindByID(id uint) (*models.Organization, error) {
@@ -41,10 +42,14 @@ func (r *loginOrgRepo) ListWithLoginSettings(context.Context) ([]models.Organiza
 	return out, nil
 }
 
-type samlDomainsStub struct{ cfgs []models.SchoolSAMLConfig }
-
-func (s samlDomainsStub) ListWithDomains(context.Context) ([]models.SchoolSAMLConfig, error) {
-	return s.cfgs, nil
+// UpdateWithLoginSettingsCheck は本物と同じく、今の学園と学校の SAML を check に渡し、通れば保存する。
+func (r *loginOrgRepo) UpdateWithLoginSettingsCheck(ctx context.Context, org *models.Organization,
+	check func([]models.Organization, []models.SchoolSAMLConfig) error) error {
+	orgs, _ := r.ListWithLoginSettings(ctx)
+	if err := check(orgs, r.samlCfgs); err != nil {
+		return err
+	}
+	return r.Update(org)
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -59,12 +64,10 @@ func newLoginSettingsService() (*OrganizationService, *loginOrgRepo) {
 		1: {ID: 1, Name: "学園A", Slug: "a", Status: models.OrgStatusActive, LoginMethod: models.OrgLoginNone},
 		2: {ID: 2, Name: "学園B", Slug: "b", Status: models.OrgStatusActive, LoginMethod: models.OrgLoginMicrosoft,
 			EmailDomains: "b.example.ac.jp", EntraTenantID: ptr(tenantB)},
-	}}
-	svc := NewOrganizationService(repo)
-	svc.SetSAMLConfigs(samlDomainsStub{cfgs: []models.SchoolSAMLConfig{
-		{SchoolID: 10, AllowedEmailDomains: "saml.example.ac.jp, other.example.ac.jp"},
-	}})
-	return svc, repo
+	},
+		samlCfgs: []models.SchoolSAMLConfig{{SchoolID: 10, AllowedEmailDomains: "saml.example.ac.jp, other.example.ac.jp"}},
+	}
+	return NewOrganizationService(repo), repo
 }
 
 func TestOrganizationService_UpdateLoginSettings(t *testing.T) {
@@ -171,17 +174,6 @@ func TestOrganizationService_UpdateLoginSettings_OwnValuesAreNotConflicts(t *tes
 		EmailDomains: ptr([]string{"b.example.ac.jp"}), EntraTenantID: ptr(tenantB),
 	}); err != nil {
 		t.Fatalf("unexpected error: %v", err)
-	}
-}
-
-func TestOrganizationService_UpdateMicrosoftWithoutSAMLListerFailsClosed(t *testing.T) {
-	repo := &loginOrgRepo{orgs: map[uint]*models.Organization{1: {ID: 1, Name: "学園A", LoginMethod: models.OrgLoginNone}}}
-	svc := NewOrganizationService(repo)
-	_, err := svc.Update(context.Background(), 1, UpdateOrganizationInput{
-		LoginMethod: ptr("microsoft"), EmailDomains: ptr([]string{"a.example.ac.jp"}), EntraTenantID: ptr(tenantA),
-	})
-	if err == nil {
-		t.Fatal("SAML の設定を確かめられないのに保存できた")
 	}
 }
 
