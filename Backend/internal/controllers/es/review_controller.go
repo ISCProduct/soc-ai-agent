@@ -165,7 +165,8 @@ func (c *ESReviewController) persist(ctx echo.Context, req esReviewRequest, body
 		log.Printf("[ESReview] 組織が解決できないため保存をスキップ user=%d", userID)
 		return body
 	}
-	// 評価が1つでも欠けた応答は履歴に残さない。差分もスコア連携も評価を前提にしており、
+	// 評価が1つでも欠けた応答は履歴に残さない（RAG は測れなかった評価を null で返す。SOCAIAGENT-662）。
+	// 差分もスコア連携も評価を前提にしており、
 	// 欠けた行を残すと「最低評価の回」として後から比較されてしまう。
 	if parsed.SpecificityScore == nil || parsed.StarScore == nil || parsed.LengthBalanceScore == nil {
 		log.Printf("[ESReview] RAG応答に評価が欠けているため保存をスキップ user=%d", userID)
@@ -322,8 +323,9 @@ func postESReview(ctx echo.Context, payload esReviewRAGRequest, cli *openai.Clie
 	ragclient.SetAuthHeader(ragReq)
 
 	// RAG側は評価と改善文で直列にOpenAIを呼ぶ。各段が出力上限到達時に1回再試行し、
-	// さらに改善文は字数超過で最大2回作り直すため、LLM呼び出しは最悪8回直列になる
-	// （評価2 + 改善文 3回 × 各1回再試行 / #1521, #1523）。1回あたり最大
+	// さらに改善文は字数超過で最大2回作り直し、採点は出力が使えないとき1回やり直す
+	// （SOCAIAGENT-662）ため、LLM呼び出しは最悪10回直列になる
+	// （採点 2回 × 各1回再試行 + 改善文 3回 × 各1回再試行 / #1521, #1523）。1回あたり最大
 	// RAG_OPENAI_TIMEOUT_SEC(既定60秒)で、さらに企業名指定時は前段のWeb Searchも直列。
 	// 手前の経路(CloudFront origin_read_timeout / ALB idle_timeout / stagingのedge nginx
 	// proxy_read_timeout)は #1556 で90秒へ揃えた。ここを上流より1段短い85秒にするのは、
