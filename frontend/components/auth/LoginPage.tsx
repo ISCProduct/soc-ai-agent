@@ -22,11 +22,15 @@ import { GUEST_LIMITATIONS } from '@/lib/guest-limits'
 import { StudentThemeToggle } from '@/components/layout/StudentThemeToggle'
 import { goToTenantUrl, oauthStartUrl } from '@/lib/tenant'
 import { TabPanel, tabA11yProps } from '@/components/common/TabPanel'
-import { SchoolLoginByEmail, SchoolLoginError, SchoolLoginPrimary } from '@/components/auth/SchoolLoginSection'
 
 const AUTH_TABS_ID = 'auth'
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+/** Backend が Google・GitHub のログインの失敗で /login?error= に付けて戻す理由。知らない値は出さない。 */
+const LOGIN_ERROR_MESSAGES: Record<string, string> = {
+  auth_failed: 'ログインできませんでした。もう一度お試しください。',
+}
 
 /**
  * メールの形式の誤りの文（#2218）。何が起きたか＋次にすることの形にし、先頭に字形を付ける
@@ -46,11 +50,8 @@ interface LoginPageProps {
   onAuthSuccess: (authResponse: AuthResponse) => void
   /** 0: ログイン, 1: 新規登録 */
   initialTab?: number
-  /** 学校の URL（?school=）から来たときの学校。学校のアカウントでのログインを一番上に出す（SOCAIAGENT-858） */
-  schoolId?: number
-  /** 学校のアカウントでのログインの失敗の理由（?error=）と問い合わせ番号（?ref=） */
+  /** Google・GitHub のログインの失敗の理由（?error=） */
   loginErrorCode?: string | null
-  loginErrorRef?: string | null
   /** 学園の判別で移ってきた理由（?reason=。SOCAIAGENT-988） */
   reason?: string | null
 }
@@ -76,7 +77,8 @@ const REASON_NOTICES: Record<string, { severity: 'info' | 'warning'; text: strin
   },
 }
 
-export function LoginPage({ onAuthSuccess, initialTab = 0, schoolId, loginErrorCode = null, loginErrorRef = null, reason = null }: LoginPageProps) {
+export function LoginPage({ onAuthSuccess, initialTab = 0, loginErrorCode = null, reason = null }: LoginPageProps) {
+  const loginErrorMessage = loginErrorCode && Object.hasOwn(LOGIN_ERROR_MESSAGES, loginErrorCode) ? LOGIN_ERROR_MESSAGES[loginErrorCode] : null
   const [tabValue, setTabValue] = useState(initialTab)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -201,7 +203,11 @@ export function LoginPage({ onAuthSuccess, initialTab = 0, schoolId, loginErrorC
             4万社から最適な企業を選定
           </Typography>
 
-          <SchoolLoginError code={loginErrorCode} refId={loginErrorRef} />
+          {loginErrorMessage && (
+            <Alert severity="error" sx={{ mb: 2 }}>
+              {loginErrorMessage}
+            </Alert>
+          )}
           {reasonNotice && (
             <Alert severity={reasonNotice.severity} sx={{ mb: 2 }}>
               {reasonNotice.text}
@@ -212,7 +218,6 @@ export function LoginPage({ onAuthSuccess, initialTab = 0, schoolId, loginErrorC
               所属の学校のページへ移ります。移った先で、もう一度ログインしてください。
             </Alert>
           )}
-          {schoolId && <SchoolLoginPrimary key={schoolId} schoolId={schoolId} />}
 
           {error && (
             <Alert
@@ -331,7 +336,6 @@ export function LoginPage({ onAuthSuccess, initialTab = 0, schoolId, loginErrorC
           <Divider sx={{ my: 3 }}>または</Divider>
 
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-            {!schoolId && <SchoolLoginByEmail />}
             <Button
               fullWidth
               variant="outlined"

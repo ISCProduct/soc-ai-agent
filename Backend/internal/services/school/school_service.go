@@ -218,41 +218,6 @@ func (s *SchoolService) List(organizationID *uint, limit, offset int) ([]models.
 	return s.repo.List(organizationID, limit, offset)
 }
 
-// SchoolListItem は一覧の1行。SAMLStatus は disabled / testing / enabled（設定が無ければ disabled）。
-type SchoolListItem struct {
-	models.School
-	SAMLStatus string `json:"saml_status"`
-}
-
-// ListWithSAMLStatus は List に各学校の SAML の状態を付ける（SOCAIAGENT-984）。
-// 状態は1回のクエリでまとめて取る（学校ごとに引かない）。
-func (s *SchoolService) ListWithSAMLStatus(ctx context.Context, organizationID *uint, limit, offset int) ([]SchoolListItem, int64, error) {
-	schools, total, err := s.repo.List(organizationID, limit, offset)
-	if err != nil {
-		return nil, 0, err
-	}
-	items := make([]SchoolListItem, len(schools))
-	if len(schools) == 0 {
-		return items, total, nil
-	}
-	ids := make([]uint, len(schools))
-	for i, sc := range schools {
-		ids[i] = sc.ID
-	}
-	statuses, err := s.repo.SAMLStatuses(ctx, ids)
-	if err != nil {
-		return nil, 0, err
-	}
-	for i, sc := range schools {
-		status := statuses[sc.ID]
-		if status == "" {
-			status = models.SAMLStatusDisabled
-		}
-		items[i] = SchoolListItem{School: sc, SAMLStatus: status}
-	}
-	return items, total, nil
-}
-
 // AddMember は管理者(先生)を学校の担当として割り当てる。
 func (s *SchoolService) AddMember(userID, schoolID uint) error {
 	school, err := s.repo.FindByID(schoolID)

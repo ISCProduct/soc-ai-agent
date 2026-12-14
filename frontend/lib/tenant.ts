@@ -27,13 +27,6 @@ export function oauthStartUrl(provider: 'google' | 'github', host: string): stri
   return `/api/auth/oauth/start?provider=${provider}${tenantParam}`
 }
 
-// 学校の SAML ログインの開始ルートの URL（SOCAIAGENT-858）。test=true はテストログイン（属性の確認だけ）。
-export function samlStartUrl(schoolId: number, host: string, test = false): string {
-  const slug = extractTenantSlug(host)
-  const tenantParam = slug ? `&tenant=${encodeURIComponent(slug)}` : ''
-  return `/api/auth/oauth/start?provider=saml&school=${schoolId}${tenantParam}${test ? '&test=1' : ''}`
-}
-
 /**
  * 学園の判別（SOCAIAGENT-988）で Backend が返した移動先が、このサイトの URL か。
  * 今のホストの親（学園のサブドメインなら slug を除いたもの）か、そのサブドメインで、http(s) のときだけ true。
