@@ -485,8 +485,7 @@ type APICostService struct {
 	repo              *repositories.APICallLogRepository
 	alertThresholdUSD float64 // 月次閾値（既定 $40）
 
-	mu               sync.Mutex
-	lastAlertMonthID string // "2006-01" UTC。同一月は1回のみ通知
+	alerts monthlyAlertDedup // 同じ月は1回だけ通知する（タスク・デプロイをまたいで。SOCAIAGENT-965）
 
 	// テスト用フック（nil なら本番実装を使う）
 	totalCostFn      func() (float64, error)
@@ -501,7 +500,7 @@ func NewAPICostService(repo *repositories.APICallLogRepository) *APICostService 
 	if threshold <= 0 {
 		threshold = shared.GetFloatEnv("API_COST_ALERT_THRESHOLD_USD", 40)
 	}
-	return &APICostService{repo: repo, alertThresholdUSD: threshold}
+	return &APICostService{repo: repo, alertThresholdUSD: threshold, alerts: monthlyAlertDedup{kind: alertKindOpenAICost}}
 }
 
 // usageCostUSD は1コールぶんの課金額を返す。
@@ -603,13 +602,9 @@ func (s *APICostService) NotifyIfMonthCostExceeded(total float64, monthID string
 		return false
 	}
 
-	s.mu.Lock()
-	if s.lastAlertMonthID == monthID {
-		s.mu.Unlock()
+	if !s.alerts.claim(monthID) {
 		return false
 	}
-	s.lastAlertMonthID = monthID
-	s.mu.Unlock()
 
 	subject := fmt.Sprintf("[SOC AI] OpenAI API月次コスト閾値超過 (%s)", monthID)
 	body := fmt.Sprintf(

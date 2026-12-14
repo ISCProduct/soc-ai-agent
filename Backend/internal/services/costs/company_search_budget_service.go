@@ -12,7 +12,6 @@ import (
 	"log"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -35,8 +34,7 @@ type CompanySearchBudgetService struct {
 	enforce        bool
 	now            func() time.Time
 
-	mu               sync.Mutex
-	lastAlertMonthID string
+	alerts monthlyAlertDedup // 同じ月は1回だけ通知する（SOCAIAGENT-965）
 }
 
 func NewCompanySearchBudgetService(repo *repositories.APICallLogRepository, emailService *email.EmailService) *CompanySearchBudgetService {
@@ -50,6 +48,7 @@ func NewCompanySearchBudgetService(repo *repositories.APICallLogRepository, emai
 	}
 	enforce := config.CompanySearchBudgetEnforce()
 	return &CompanySearchBudgetService{
+		alerts:         monthlyAlertDedup{kind: alertKindCompanySearch},
 		repo:           repo,
 		emailService:   emailService,
 		limit:          limit,
@@ -103,13 +102,9 @@ func (s *CompanySearchBudgetService) Status() (CompanySearchBudgetStatus, error)
 }
 
 func (s *CompanySearchBudgetService) notifyIfNeeded(status CompanySearchBudgetStatus) {
-	s.mu.Lock()
-	if s.lastAlertMonthID == status.Month {
-		s.mu.Unlock()
+	if !s.alerts.claim(status.Month) {
 		return
 	}
-	s.lastAlertMonthID = status.Month
-	s.mu.Unlock()
 
 	subject := fmt.Sprintf("[SOC AI] 企業Search月次予算閾値超過 (%s)", status.Month)
 	body := fmt.Sprintf(

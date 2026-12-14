@@ -15,7 +15,6 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"sync"
 	"time"
 
 	"Backend/internal/safego"
@@ -111,8 +110,7 @@ type RealtimeUsageService struct {
 	sessionDurationMinutes int
 	tokenRates             realtimeTokenRates
 
-	mu               sync.Mutex
-	lastAlertMonthID string
+	alerts monthlyAlertDedup // 同じ月は1回だけ通知する（SOCAIAGENT-965）
 }
 
 func NewRealtimeUsageService(repo *repositories.RealtimeUsageRepository, emailService *email.EmailService) *RealtimeUsageService {
@@ -127,6 +125,7 @@ func NewRealtimeUsageService(repo *repositories.RealtimeUsageRepository, emailSe
 		sessionMinutes = 10
 	}
 	return &RealtimeUsageService{
+		alerts:                 monthlyAlertDedup{kind: alertKindRealtime},
 		repo:                   repo,
 		emailService:           emailService,
 		alertThresholdUSD:      threshold,
@@ -294,13 +293,9 @@ func (s *RealtimeUsageService) checkAndNotifyThreshold() {
 		return
 	}
 	monthID := time.Now().UTC().Format("2006-01")
-	s.mu.Lock()
-	if s.lastAlertMonthID == monthID {
-		s.mu.Unlock()
+	if !s.alerts.claim(monthID) {
 		return
 	}
-	s.lastAlertMonthID = monthID
-	s.mu.Unlock()
 
 	subject := fmt.Sprintf("[SOC AI] Realtime月額コスト閾値超過 (%s)", monthID)
 	body := fmt.Sprintf(

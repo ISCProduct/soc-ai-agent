@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"sync"
 	"time"
 
 	"Backend/internal/services/shared"
@@ -46,8 +45,7 @@ type InterviewBudgetService struct {
 	notify         func(InterviewBudgetStatus)
 	now            func() time.Time
 
-	mu               sync.Mutex
-	lastAlertMonthID string
+	alerts monthlyAlertDedup // 同じ月は1回だけ通知する（SOCAIAGENT-965）
 }
 
 var jst = time.FixedZone("JST", 9*60*60)
@@ -71,6 +69,7 @@ func NewInterviewBudgetService(repo interviewSessionCounter, notify func(Intervi
 	}
 	enforce := config.InterviewBudgetEnforce()
 	return &InterviewBudgetService{
+		alerts:         monthlyAlertDedup{kind: alertKindInterview},
 		repo:           repo,
 		limit:          limit,
 		alertThreshold: alert,
@@ -135,13 +134,7 @@ func (s *InterviewBudgetService) notifyIfNeeded(status InterviewBudgetStatus) {
 	if s.notify == nil {
 		return
 	}
-	s.mu.Lock()
-	already := s.lastAlertMonthID == status.Month
-	if !already {
-		s.lastAlertMonthID = status.Month
-	}
-	s.mu.Unlock()
-	if already {
+	if !s.alerts.claim(status.Month) {
 		return
 	}
 	s.notify(status)

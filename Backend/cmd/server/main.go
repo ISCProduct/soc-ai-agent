@@ -282,6 +282,8 @@ func main() {
 		// 全てのIP/利用者単位の制限器を共有Redisへ（複数タスクでも上限が二重にならない）
 		middleware.UseRedisRateLimiters(rdb)
 	}
+	// 月次の費用アラートの「今月は通知済み」も共有 Redis で見る（タスク・デプロイをまたいで月1回。SOCAIAGENT-965）
+	costs.UseRedisForAlerts(rdb)
 	var jobEnqueuer shared.JobEnqueuer
 	var queueServer *queue.Server
 	var qClient *queue.Client
