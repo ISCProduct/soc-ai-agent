@@ -153,7 +153,11 @@ func (p JobPatch) mergeInto(in *JobInput) {
 	setIf(&in.Title, p.Title)
 	setIf(&in.Description, p.Description)
 	setIf(&in.JobURL, p.JobURL)
-	setIf(&in.JobCategoryID, p.JobCategoryID)
+	// 職種カテゴリは 0 を送っても今の値を残す。保存（UpdateJobPosition）が 0 を「未設定のまま」として
+	// 書き込まないので、ここで 0 を反映すると応答だけ 0 になり DB と食い違う。
+	if p.JobCategoryID != nil && *p.JobCategoryID != 0 {
+		in.JobCategoryID = *p.JobCategoryID
+	}
 	setIf(&in.MinSalary, p.MinSalary)
 	setIf(&in.MaxSalary, p.MaxSalary)
 	setIf(&in.EmploymentType, p.EmploymentType)

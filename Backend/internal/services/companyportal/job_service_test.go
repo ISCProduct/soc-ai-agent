@@ -351,6 +351,31 @@ func TestUpdate_送った空の値は反映する(t *testing.T) {
 	}
 }
 
+// 職種カテゴリは 0 を送っても今の値を残す（保存側が 0 を書き込まないので、応答と DB を揃える）。
+func TestUpdate_職種カテゴリの0は今の値を残す(t *testing.T) {
+	repo := newFakeJobRepo()
+	repo.jobs[1] = &models.CompanyJobPosition{ID: 1, CompanyID: 5, Title: "職種", JobCategoryID: 7}
+	s := NewJobService(repo)
+
+	zero := uint(0)
+	job, err := s.Update(1, 5, JobPatch{JobCategoryID: &zero})
+	if err != nil {
+		t.Fatalf("更新に失敗: %v", err)
+	}
+	if job.JobCategoryID != 7 || repo.updated == nil || repo.updated.JobCategoryID != 7 {
+		t.Errorf("職種カテゴリ = %d, want 7（0 では変えない）", job.JobCategoryID)
+	}
+
+	nine := uint(9)
+	job, err = s.Update(1, 5, JobPatch{JobCategoryID: &nine})
+	if err != nil {
+		t.Fatalf("更新に失敗: %v", err)
+	}
+	if job.JobCategoryID != 9 {
+		t.Errorf("職種カテゴリ = %d, want 9（0 以外は反映する）", job.JobCategoryID)
+	}
+}
+
 // 検査は今の値に重ねたあとの内容で行う。
 func TestUpdate_重ねたあとの内容で検査する(t *testing.T) {
 	tests := []struct {
