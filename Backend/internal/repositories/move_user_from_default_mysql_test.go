@@ -8,7 +8,9 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"Backend/internal/models"
 	"Backend/migrations"
@@ -23,11 +25,8 @@ import (
 // 本番と同じマイグレーションで作った表を information_schema から列挙するので、表が増えたらこのテストが気付く。
 // TEST_MYSQL_DSN が無ければスキップ。
 
-// notMovedTables は移さない表と理由。
-var notMovedTables = map[string]string{
-	// 費用の記録。呼んだ時点の学園に付けたままにする（日次の集計 api_call_log_daily と食い違わないように）
-	"api_call_logs": "cost",
-}
+// notMovedTables は移さない表と理由。今は無い（api_call_logs も移す。ユーザーの判断・案B）。
+var notMovedTables = map[string]string{}
 
 func openMigratedMySQL(t *testing.T) (*gorm.DB, string) {
 	t.Helper()
@@ -155,5 +154,117 @@ func TestOrganizationRepository_MoveUserFromDefault_MySQL(t *testing.T) {
 	db.First(&adminAfter, admin.ID)
 	if adminAfter.OrganizationID != models.DefaultOrganizationID {
 		t.Fatalf("システム管理者が移った: %d", adminAfter.OrganizationID)
+	}
+}
+
+// api_call_logs の付け替えで費用の合計が変わらないこと（ユーザーの判断・案B）。
+// api_call_log_daily は24ヶ月より古い明細を畳んで明細を消した合計で、利用者の ID を持たない。
+// 残っている明細だけを移し、畳んだ分はそのまま残す。集計の定義は既存の RollupBatch だけを使う。
+func TestOrganizationRepository_MoveUserFromDefault_APICallLogCost_MySQL(t *testing.T) {
+	db, _ := openMigratedMySQL(t)
+	ctx := context.Background()
+	org := models.Organization{Name: "学園A", Slug: "a", Status: models.OrgStatusActive, Plan: models.OrgPlanFree}
+	if err := db.Create(&org).Error; err != nil {
+		t.Fatal(err)
+	}
+	var students []models.User
+	for i := range 6 {
+		u := models.User{Email: fmt.Sprintf("s%d@a.example.ac.jp", i), Name: "学生", OrganizationID: models.DefaultOrganizationID}
+		if err := NewUserRepository(db).CreateUser(&u); err != nil {
+			t.Fatal(err)
+		}
+		students = append(students, u)
+	}
+	other := models.User{Email: "o@gmail.com", Name: "別の学生", OrganizationID: models.DefaultOrganizationID}
+	if err := NewUserRepository(db).CreateUser(&other); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	old := now.AddDate(-3, 0, 0) // 保持期間（24ヶ月）より古い
+	logs := NewAPICallLogRepository(db)
+	add := func(uid uint, at time.Time, cost float64) {
+		t.Helper()
+		def := models.DefaultOrganizationID
+		if err := logs.Create(&models.APICallLog{Model: "m", Feature: "chat", Provider: "openai", TotalTokens: 10,
+			CostUSD: cost, CalledAt: at, UserID: &uid, OrganizationID: &def}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, u := range students {
+		add(u.ID, old, 1)
+		add(u.ID, now.AddDate(0, -1, 0), 2)
+		add(u.ID, now, 3)
+	}
+	add(other.ID, old, 10)
+	add(other.ID, now, 20)
+
+	// 合計（明細＋日次）。組織ごと
+	total := func(orgID uint) float64 {
+		var raw, daily float64
+		db.Raw("SELECT IFNULL(SUM(cost_usd),0) FROM api_call_logs WHERE organization_id = ?", orgID).Scan(&raw)
+		db.Raw("SELECT IFNULL(SUM(cost_usd),0) FROM api_call_log_daily WHERE organization_id = ?", orgID).Scan(&daily)
+		return raw + daily
+	}
+	// 古い明細を先に畳む（本番の定期処理と同じ関数）
+	cutoff := now.AddDate(-2, 0, 0)
+	if _, ran, err := logs.RollupBatch(ctx, cutoff, 1000); err != nil || !ran {
+		t.Fatalf("rollup ran=%v err=%v", ran, err)
+	}
+	before := total(models.DefaultOrganizationID) + total(org.ID)
+
+	repo := NewOrganizationRepository(db)
+	if moved, err := repo.MoveUserFromDefault(ctx, students[0].ID, org.ID, nil); err != nil || !moved {
+		t.Fatalf("moved=%v err=%v", moved, err)
+	}
+	// 移し先には、移した学生の残っている明細だけが付く（畳んだ3年前の分は既定組織の日次に残る）
+	if got := total(org.ID); got != 5 {
+		t.Fatalf("移し先の合計 = %v, want 5", got)
+	}
+	if after := total(models.DefaultOrganizationID) + total(org.ID); after != before {
+		t.Fatalf("元の組織＋移し先の合計が変わった: before=%v after=%v", before, after)
+	}
+	// 残りの学生は、日次へ畳む定期処理と同時に移す（二重に数えない・取りこぼさない）
+	var wg sync.WaitGroup
+	for _, u := range students[1:] {
+		wg.Go(func() {
+			if _, err := repo.MoveUserFromDefault(ctx, u.ID, org.ID, nil); err != nil {
+				t.Errorf("move: %v", err)
+			}
+		})
+	}
+	wg.Go(func() {
+		if _, _, err := logs.RollupBatch(ctx, now.AddDate(0, 0, -7), 2); err != nil {
+			t.Errorf("rollup: %v", err)
+		}
+	})
+	wg.Wait()
+
+	if after := total(models.DefaultOrganizationID) + total(org.ID); after != before {
+		t.Fatalf("元の組織＋移し先の合計が変わった: before=%v after=%v", before, after)
+	}
+	// 同時に畳まれた明細は、畳まれた時点の組織の日次に入る。どちらかに1回だけ数えられていればよい
+	var movedRaw int64
+	db.Raw("SELECT COUNT(*) FROM api_call_logs a JOIN users u ON u.id = a.user_id WHERE u.organization_id = ? AND a.organization_id <> ?", org.ID, org.ID).Scan(&movedRaw)
+	if movedRaw != 0 {
+		t.Fatalf("移した学生の明細が %d 件、移し先に付いていない", movedRaw)
+	}
+	// 別の学生の明細は既定組織のまま
+	var otherOrg []uint
+	db.Raw("SELECT DISTINCT organization_id FROM api_call_logs WHERE user_id = ?", other.ID).Scan(&otherOrg)
+	if len(otherOrg) != 1 || otherOrg[0] != models.DefaultOrganizationID {
+		t.Fatalf("別の学生の明細の組織 = %v", otherOrg)
+	}
+	// 移し先の明細を全部畳むと、日次の合計が明細と一致する
+	var rawA float64
+	db.Raw("SELECT IFNULL(SUM(cost_usd),0) FROM api_call_logs WHERE organization_id = ?", org.ID).Scan(&rawA)
+	var dailyBefore float64
+	db.Raw("SELECT IFNULL(SUM(cost_usd),0) FROM api_call_log_daily WHERE organization_id = ?", org.ID).Scan(&dailyBefore)
+	if _, ran, err := logs.RollupBatch(ctx, now.Add(time.Hour), 1000); err != nil || !ran {
+		t.Fatalf("rollup ran=%v err=%v", ran, err)
+	}
+	var dailyA float64
+	db.Raw("SELECT IFNULL(SUM(cost_usd),0) FROM api_call_log_daily WHERE organization_id = ?", org.ID).Scan(&dailyA)
+	if dailyA != dailyBefore+rawA {
+		t.Fatalf("移し先の日次 = %v, want 明細 %v + 既存の日次 %v", dailyA, rawA, dailyBefore)
 	}
 }

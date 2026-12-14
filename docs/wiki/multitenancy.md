@@ -78,9 +78,10 @@ SaaS 向けに契約組織（テナント）単位でデータを分離するた
 - ドメインを設定した学園のサブドメインでは、そのドメイン以外のメールアドレスで新規に登録できない（J6）。先生・職員は、ルートで登録してから管理画面で学園に加える。
 - ログインの Cookie はホスト限定のまま。学園のサブドメインへ移ったら、そこで改めてログインする（J4）。
 - 応答: パスワードは 409 `{"error":"tenant_redirect","redirect_url":"<学園>/login?reason=tenant_redirect"}`（トークンなし）、拒否は 403 `{"error":"tenant mismatch","redirect_url":"<所属の学園>/login"}`。OAuth はコードを発行せず、同じ URL（拒否は `?reason=tenant_mismatch`）へ戻す。URL は DB の slug から `buildTenantURL` で作る。メールアドレスは URL・ログに出さない（ログは `[TenantBinding] result=… org=… school=…`）。
-- 移すときに付け替える表: users・organization_memberships・chat_messages・user_weight_scores・interview_sessions・interview_videos・resume_documents・es_reviews。api_call_logs は費用の記録なので、呼んだときの学園のままにする。
+- 移すときに付け替える表: users・organization_memberships・chat_messages・user_weight_scores・interview_sessions・interview_videos・resume_documents・es_reviews・api_call_logs（費用の明細）。すべて1つのトランザクションで、途中で失敗すれば全部戻る。
+- 費用の日次合計 `api_call_log_daily` は、24ヶ月より古い明細を畳んで明細を消した合計で、利用者の ID を持たない。付け替えでは触らず、畳んだ分は元の組織のまま残る（作り直す日次合計は無い）。残っている明細は行ロックを取って付け替えるので、畳む定期処理（`RollupBatch`）と同時に走っても、1行は「明細のまま移る」か「先に畳まれて元の組織の日次に入る」のどちらか一方になり、二重に数えない。
 - プロフィールの学校の選択肢は `GET /api/user/schools`（本人の学園の有効な学校）から出す。決まらなければ学校は未設定のまま（J2）。
-- 既存の利用者の一括の移し替え（J7）: `go run ./cmd/bind-org-email-domains` で件数を確認し（dry-run。何も変えない）、`-apply` で移す。対象は既定組織・メール確認済み・学園のドメインに一致・システム管理者でない利用者。
+- 既存の利用者の一括の移し替え（J7）: `go run ./cmd/bind-org-email-domains` で学園ごとの件数と付け替える費用の明細の件数を確認し（dry-run。何も変えない）、`-apply` で移す。対象は既定組織・メール確認済み・学園のドメインに一致・システム管理者でない利用者。
 - ロールバック: 学園のドメインを空にすれば判別は止まる。移した利用者は戻さない。
 
 ## スコープ強制

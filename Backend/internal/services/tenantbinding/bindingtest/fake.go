@@ -24,10 +24,16 @@ type OrgRepo struct {
 	Moves []Move
 	// DefaultUsers は ListBindableDefaultUsers が返す利用者（一括の移し替えの候補）。
 	DefaultUsers []models.User
+	// APICallLogs は利用者ごとの費用の明細の件数。
+	APICallLogs map[uint]int64
 }
 
 func (r *OrgRepo) ListBindableDefaultUsers(context.Context) ([]models.User, error) {
 	return r.DefaultUsers, nil
+}
+
+func (r *OrgRepo) CountAPICallLogsByUser(_ context.Context, userID uint) (int64, error) {
+	return r.APICallLogs[userID], nil
 }
 
 func (r *OrgRepo) FindByID(id uint) (*models.Organization, error) {

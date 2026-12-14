@@ -26,12 +26,16 @@ func TestBinder_BindDefaultUsers(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			binder, repo := bindingtest.New()
 			repo.DefaultUsers = users
+			repo.APICallLogs = map[uint]int64{1: 3, 3: 2, 4: 9} // 4 は対象外なので数えない
 			summary, err := binder.BindDefaultUsers(context.Background(), dryRun)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if !maps.Equal(summary.BySlug, wantCounts) {
 				t.Fatalf("件数 = %v, want %v", summary.BySlug, wantCounts)
+			}
+			if summary.APICallLogs != 5 {
+				t.Fatalf("付け替える明細 = %d, want 5", summary.APICallLogs)
 			}
 			if summary.Skipped != 1 {
 				t.Fatalf("対象外 = %d, want 1", summary.Skipped)

@@ -285,7 +285,7 @@ func (r *OrganizationRepository) RemoveMemberTransactional(organizationID, userI
 }
 
 // MoveUserFromDefault は既定組織にいる利用者（システム管理者を除く）を学園 organizationID へ移す（SOCAIAGENT-988）。
-// users・organization_memberships・利用者のデータの organization_id と、学校（schoolID。nil は未設定）を
+// users・organization_memberships・利用者のデータ・費用の明細（api_call_logs）の organization_id と、学校（schoolID。nil は未設定）を
 // 1つのトランザクションで付け替える。既定組織にいない・システム管理者なら何もせず false を返す。
 func (r *OrganizationRepository) MoveUserFromDefault(ctx context.Context, userID, organizationID uint, schoolID *uint) (bool, error) {
 	moved := false
@@ -301,7 +301,15 @@ func (r *OrganizationRepository) MoveUserFromDefault(ctx context.Context, userID
 			return err
 		}
 		moved = true
-		return reassignUserScopedOrganizationID(tx, userID, organizationID)
+		if err := reassignUserScopedOrganizationID(tx, userID, organizationID); err != nil {
+			return err
+		}
+		// 費用の明細も学園へ付け替える（ユーザーの判断・案B）。api_call_log_daily は24ヶ月より古い明細を畳んで
+		// 明細を消した合計で、利用者の ID を持たないので、畳んだ分は付け替えられず元の組織に残る（作り直す日次は無い）。
+		// 残っている明細は行ロックを取って付け替えるので、日次へ畳む定期処理（RollupBatch）と同時に走っても、
+		// 1行は「明細のまま移る」か「先に畳まれて元の組織の日次に入る」のどちらか一方になり、二重に数えない。
+		return tx.Model(&models.APICallLog{}).Where("user_id = ?", userID).
+			Update("organization_id", organizationID).Error
 	})
 	if err != nil {
 		return false, err
@@ -322,6 +330,13 @@ func (r *OrganizationRepository) ListBindableDefaultUsers(ctx context.Context) (
 	return users, err
 }
 
+// CountAPICallLogsByUser は利用者の費用の明細（api_call_logs）の件数（SOCAIAGENT-988）。
+func (r *OrganizationRepository) CountAPICallLogsByUser(ctx context.Context, userID uint) (int64, error) {
+	var n int64
+	err := r.db.WithContext(ctx).Model(&models.APICallLog{}).Where("user_id = ?", userID).Count(&n).Error
+	return n, err
+}
+
 func reassignUserScopedOrganizationID(tx *gorm.DB, userID, organizationID uint) error {
 	tables := []any{
 		&models.ChatMessage{},
@@ -329,7 +344,8 @@ func reassignUserScopedOrganizationID(tx *gorm.DB, userID, organizationID uint) 
 		&models.InterviewSession{},
 		&models.InterviewVideo{},
 		&models.ResumeDocument{},
-		// ES の添削も学園の先生が見るので移す（SOCAIAGENT-988）。api_call_logs は費用の記録なので移さない
+		// ES の添削も学園の先生が見るので移す（SOCAIAGENT-988）。費用の明細（api_call_logs）は
+		// 既定組織からの移し替え（MoveUserFromDefault）でだけ付け替える
 		&models.ESReview{},
 	}
 	for _, m := range tables {
