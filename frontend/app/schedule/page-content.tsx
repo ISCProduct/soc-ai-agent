@@ -23,7 +23,7 @@ import {
 import { Alert } from '@/components/common/Alert'
 import { scheduleStageColor } from '@/lib/design/tokens'
 import { SCHEDULE_STAGES, SCHEDULE_STAGE_TEXT, type ScheduleStage } from '@/lib/student-theme'
-import ArrowBackIcon from '@mui/icons-material/ArrowBack'
+import { BackButton } from '@/components/common/BackButton'
 import ArrowBackIosIcon from '@mui/icons-material/ArrowBackIos'
 import ArrowForwardIosIcon from '@mui/icons-material/ArrowForwardIos'
 import AddIcon from '@mui/icons-material/Add'
@@ -297,9 +297,7 @@ export default function PageContent() {
         {/* Header */}
         <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, mb: 3 }}>
           {/* size="small" のままだと34x34でモバイルのタップ領域が足りない（#1481） */}
-          <IconButton onClick={() => router.back()} size="small" aria-label="前のページに戻る" sx={{ width: 44, height: 44 }}>
-            <ArrowBackIcon />
-          </IconButton>
+          <BackButton iconOnly />
           <Typography variant="h5" component="h1" fontWeight={700} sx={{ flex: 1, minWidth: 0, fontSize: { xs: '1.1rem', sm: '1.5rem' } }}>
             選考スケジュール
           </Typography>

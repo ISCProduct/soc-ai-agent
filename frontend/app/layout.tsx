@@ -3,7 +3,6 @@ import type { Metadata } from 'next'
 import { MuiProvider } from '@/components/providers/MuiProvider'
 import { StudentBottomNav } from '@/components/layout/StudentBottomNav'
 import { StudentSidebarLayout } from '@/components/layout/StudentSidebarLayout'
-import { GlobalNavMenu } from '@/components/layout/GlobalNavMenu'
 import { NotificationBell } from '@/components/layout/NotificationBell'
 import { SkipToContentLink } from '@/components/layout/SkipToContentLink'
 import { Analytics } from '@vercel/analytics/react'
@@ -53,7 +52,6 @@ export default function RootLayout({
           <SkipToContentLink />
           <StudentSidebarLayout>{children}</StudentSidebarLayout>
           <NotificationBell />
-          <GlobalNavMenu />
           <StudentBottomNav />
         </MuiProvider>
         <Analytics />

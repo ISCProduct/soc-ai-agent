@@ -56,9 +56,8 @@ function formatTime(iso: string): string {
 export function NotificationBell({ placement = 'global' }: { placement?: 'global' | 'inline' }) {
   const pathname = usePathname()
   const theme = useTheme()
-  const mobile = useMediaQuery(theme.breakpoints.down('md'))
+  const desktop = useMediaQuery(theme.breakpoints.up('md'), { defaultMatches: true })
   const inline = placement === 'inline'
-  const mobileCorrelation = mobile && pathname === '/correlation-diagram'
   const router = useRouter()
   const interviewSessionActive = useInterviewSessionActive()
   const [loggedIn, setLoggedIn] = useState(false)
@@ -71,7 +70,7 @@ export function NotificationBell({ placement = 'global' }: { placement?: 'global
   const [loadingMore, setLoadingMore] = useState(false)
 
   const visible = loggedIn && !interviewSessionActive && (pathname === '/' || shouldShowStudentBottomNav(pathname))
-    && (inline ? mobileCorrelation : !mobileCorrelation)
+    && (inline ? !desktop : desktop)
 
   useEffect(() => {
     const user = authService.getStoredUser()

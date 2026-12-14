@@ -39,7 +39,7 @@ export function StudentBottomNav() {
   //
   // 残差: セッションが切れてストレージだけ残った状態では LP でもナビが出る。
   // ここは従来と同じ挙動で、押しても /login へ落ちるだけなので許容する。
-  // 判定は GlobalNavMenu（メニューボタン）と共有する（#2222）。
+  // 判定は StudentSidebarLayout（メニューボタン）と共有する（#2222）。
   const { mounted, hasStoredUser } = useHasStoredUser()
 
   // AI面接のセッション画面（/interview の内部 status）表示中は隠す。

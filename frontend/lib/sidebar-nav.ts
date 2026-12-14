@@ -84,16 +84,6 @@ export const STUDENT_BOTTOM_NAV_ITEMS = [
   { href: '/profile', label: t('bottom.profile') },
 ] as const
 
-/**
- * ホーム以外の画面のメニュー先頭に置く項目（#1576）。
- * SIDEBAR_NAV_ITEMS はホームのサイドバーと共用で、ホーム自身と結果画面を含まない。
- * そのままだと PC で /schedule などからホームにもマッチング結果にも戻れなかった。
- */
-export const GLOBAL_NAV_HOME_ITEMS = [
-  { href: '/', label: t('home.home') },
-  { href: '/results', label: t('home.results') },
-] as const
-
 /** 今いる画面がナビ項目に当たるか。/ は完全一致、それ以外は配下も含める。 */
 export function isCurrentNav(pathname: string, href: string): boolean {
   return href === '/' ? pathname === '/' : pathname === href || pathname.startsWith(`${href}/`)
@@ -101,7 +91,7 @@ export function isCurrentNav(pathname: string, href: string): boolean {
 
 /**
  * `allHrefs` の中に前方一致が重なる項目があるとき（例: /interview と /interview/history）、
- * 最も長く一致する項目だけを現在地とする。GlobalNavMenu / HomeSidebar で共通利用（#403）。
+ * 最も長く一致する項目だけを現在地とする（#403）。
  */
 export function isCurrentNavExclusive(pathname: string, href: string, allHrefs: readonly string[]): boolean {
   return isCurrentNav(pathname, href) && !allHrefs.some((o) => o.length > href.length && isCurrentNav(pathname, o))

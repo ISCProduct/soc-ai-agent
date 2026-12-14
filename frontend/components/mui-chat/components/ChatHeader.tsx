@@ -38,7 +38,7 @@ export function ChatHeader({
         */}
         {/*
           チャット画面の見出し（#1479）。
-          このタイトルはモバイルでは display:none で、代わりに app/page-content.tsx の
+          このタイトルはモバイルでは display:none で、代わりに StudentSidebarLayout の
           モバイルヘッダー側が h1 を担う。両方が同時に見えることはない。
         */}
         <Typography variant="h5" component="h1" className={styles.chatTitle}>

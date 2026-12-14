@@ -135,7 +135,8 @@ describe('辞書', () => {
 // 辞書化を広げたら、ここにファイルを足す。
 const DICTIONARY_ONLY_FILES = [
   'lib/sidebar-nav.ts',
-  'components/layout/GlobalNavMenu.tsx',
+  'components/layout/StudentHomeLink.tsx',
+  'components/layout/StudentSidebarLayout.tsx',
   'components/layout/StudentBottomNav.tsx',
   'app/layout.tsx',
 ]

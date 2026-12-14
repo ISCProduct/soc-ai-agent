@@ -12,13 +12,12 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   Paper,
   Stack,
   Typography,
 } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
-import { ArrowBack } from '@mui/icons-material'
+import { BackButton } from '@/components/common/BackButton'
 import { authService } from '@/lib/auth'
 import { BottomNavSpacer } from '@/components/common/BottomNavSpacer'
 import { EmptyState } from '@/components/common/EmptyState'
@@ -150,9 +149,7 @@ export default function PageContent() {
   return (
     <Box sx={{ maxWidth: 800, mx: 'auto', p: { xs: 2, sm: 3 } }}>
       <Stack direction="row" alignItems="center" spacing={1} mb={1}>
-        <IconButton onClick={() => router.back()} aria-label="戻る">
-          <ArrowBack />
-        </IconButton>
+        <BackButton iconOnly />
         <Typography variant="h5" component="h1" fontWeight="bold">
           受け取ったスカウト
         </Typography>

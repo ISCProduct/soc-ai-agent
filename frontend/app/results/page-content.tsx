@@ -236,7 +236,7 @@ export default function PageContent() {
   return (
     <Suspense fallback={
       <Box sx={{
-        height: '100vh',
+        height: 'var(--student-content-height, 100dvh)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',

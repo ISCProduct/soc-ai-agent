@@ -1,14 +1,25 @@
 'use client'
 
-import { Button } from '@mui/material'
+import { Button, IconButton, Tooltip } from '@mui/material'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
-import { useRouter } from 'next/navigation'
+import Link from 'next/link'
 
-export function BackButton() {
-  const router = useRouter()
+export function BackButton({ iconOnly = false }: { iconOnly?: boolean } = {}) {
+  const label = 'ホームへ戻る'
+
+  if (iconOnly) {
+    return (
+      <Tooltip title={label}>
+        <IconButton component={Link} href="/" aria-label={label} sx={{ width: 44, height: 44 }}>
+          <ArrowBackIcon />
+        </IconButton>
+      </Tooltip>
+    )
+  }
+
   return (
-    <Button startIcon={<ArrowBackIcon />} onClick={() => router.back()} sx={{ mb: 3 }}>
-      戻る
+    <Button component={Link} href="/" startIcon={<ArrowBackIcon />} sx={{ minHeight: 44, mb: 3 }}>
+      {label}
     </Button>
   )
 }

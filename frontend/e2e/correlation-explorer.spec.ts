@@ -162,10 +162,11 @@ test('mobile: outside trunk, nested expansion, drawer details and menu', async (
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await mockDiagram(page)
   await page.goto('/correlation-diagram?company_id=1')
-  await expect(page.getByRole('button', { name: 'メニュー', exact: true })).toBeVisible()
+  const menu = page.getByRole('button', { name: 'メニューを開く', exact: true })
+  await expect(menu).toBeVisible()
   const bell = page.getByRole('button', { name: '通知', exact: true })
   await expect(bell).toHaveCount(1)
-  const menuBox = (await page.getByRole('button', { name: 'メニュー', exact: true }).boundingBox())!
+  const menuBox = (await menu.boundingBox())!
   const bellBox = (await bell.boundingBox())!
   expect(bellBox.height).toBeGreaterThanOrEqual(44)
   expect(Math.abs(menuBox.y - bellBox.y)).toBeLessThan(1)
@@ -203,7 +204,7 @@ test('mobile: outside trunk, nested expansion, drawer details and menu', async (
   await expect(page.getByRole('dialog')).toHaveCount(1)
   await aiNotice.getByRole('button', { name: '閉じる' }).click()
   await expect(sheet).not.toBeVisible()
-  await page.getByRole('button', { name: 'メニュー', exact: true }).click()
+  await menu.click()
   await expect(page.getByRole('navigation', { name: 'メニュー' })).toBeVisible()
   await expect(page.getByRole('navigation', { name: 'メニュー' }).getByRole('link', { name: '企業を探す', exact: true })).toBeVisible()
 })
@@ -268,11 +269,11 @@ test('back goes from a directly opened diagram to the picker, then home without 
   await page.goto('/correlation-diagram?company_id=1&diagram_type=business')
   await expect(page.getByRole('tab', { name: '取引・協力関係' })).toBeVisible()
   const historyLength = await page.evaluate(() => history.length)
-  await page.getByRole('button', { name: '戻る', exact: true }).click()
+  await page.getByRole('button', { name: '企業の選択へ戻る', exact: true }).click()
   await expect(page).toHaveURL(/\/correlation-diagram$/)
   expect(await page.evaluate(() => history.length)).toBe(historyLength)
   await expect(page.getByRole('heading', { name: '気になる企業から探す' })).toBeVisible()
-  await page.getByRole('button', { name: '戻る', exact: true }).click()
+  await page.getByRole('link', { name: 'ホームへ戻る', exact: true }).click()
   await expect(page).toHaveURL(/\/$/, { timeout: 30000 })
 })
 

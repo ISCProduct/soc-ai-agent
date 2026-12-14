@@ -1,15 +1,18 @@
 import { test, expect, type Page } from '@playwright/test'
 import { setupAuth, TEST_USER } from './fixtures/auth'
+import { mockChatHistory, mockEmptyChatAuxRoutes } from './fixtures/chat'
 
 function json(body: unknown) {
   return { status: 200, contentType: 'application/json', body: JSON.stringify(body) }
 }
 
 async function mockHome(page: Page, opts: { schedule: unknown[]; applications: unknown[]; guidances: unknown[] }) {
+  await mockChatHistory(page, [])
+  await mockEmptyChatAuxRoutes(page)
+  await page.route('**/api/user/ai-budget', (route) => route.fulfill(json({ limit_configured: false })))
   await page.route('**/api/schedule', (route) => route.fulfill(json(opts.schedule)))
   await page.route('**/api/applications', (route) => route.fulfill(json({ applications: opts.applications })))
   await page.route('**/api/bff/user/guidances', (route) => route.fulfill(json({ guidances: opts.guidances })))
-  await page.route('**/api/whats-new', (route) => route.fulfill(json([])))
   await page.route('**/api/resume/status', (route) =>
     route.fulfill(json({ has_document: false, latest_score: null, needs_attention: true })),
   )
@@ -71,21 +74,51 @@ test.describe('ホームの次にやること（狭い画面）', () => {
 })
 
 test.describe('全画面メニュー', () => {
-  test('ホーム以外からホームとマッチング結果へ戻れ、現在地が分かる', async ({ page }) => {
+  for (const width of [375, 768]) {
+    test(`${width}pxでホームと選考スケジュールの左上から同じメニューを使える`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 })
+      await setupAuth(page, TEST_USER)
+      await mockHome(page, { schedule: [], applications: [], guidances: [] })
+
+      const trigger = page.getByRole('button', { name: 'メニューを開く', exact: true })
+      const menu = page.getByRole('navigation', { name: 'メニュー', exact: true })
+      await page.goto('/')
+      await expect(trigger).toBeVisible()
+      const homePosition = (await trigger.boundingBox())!
+      expect(homePosition.x).toBeLessThan(24)
+      expect(homePosition.y).toBeLessThan(24)
+      await trigger.click()
+      await expect(menu.getByRole('link', { name: 'ホーム', exact: true })).toHaveAttribute('aria-current', 'page')
+      await menu.getByRole('link', { name: '選考スケジュール', exact: true }).click()
+      await expect(page).toHaveURL(/\/schedule$/)
+      await expect(trigger).toHaveAttribute('aria-expanded', 'false')
+      expect(await trigger.boundingBox()).toMatchObject({ x: homePosition.x, y: homePosition.y })
+
+      await trigger.click()
+      await expect(menu.getByRole('link', { name: 'マッチング結果', exact: true })).toBeVisible()
+      await expect(menu.locator('[aria-current="page"]')).toHaveText('選考スケジュール')
+    })
+  }
+
+  test('直リンクした機能ページでもロゴと戻るリンクでホームへ遷移する', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 800 })
     await setupAuth(page, TEST_USER)
-    await page.route('**/api/schedule', (route) => route.fulfill(json([])))
+    await mockHome(page, { schedule: [], applications: [], guidances: [] })
 
     await page.goto('/schedule')
-    await page.getByRole('button', { name: /メニュー/ }).first().click()
-    const nav = page.getByRole('navigation', { name: '画面の切り替え' })
-    await expect(nav.getByRole('link', { name: /ホーム（AI相談）/ })).toHaveAttribute('href', '/')
-    await expect(nav.getByRole('link', { name: /マッチング結果/ })).toBeVisible()
-    const current = nav.locator('[aria-current="page"]')
-    await expect(current).toHaveCount(1)
-    await expect(current).toContainText('表示中')
+    await page.getByRole('link', { name: 'IT業界キャリアエージェントのホームへ', exact: true }).click()
+    await expect(page).toHaveURL('/')
 
-    await nav.getByRole('link', { name: /ホーム（AI相談）/ }).click()
-    await expect(page).toHaveURL(/\/$/)
+    await page.goto('/privacy')
+    await page.goto('/schedule')
+    await page.getByRole('link', { name: 'ホームへ戻る', exact: true }).click()
+    await expect(page).toHaveURL('/')
+
+    await page.goto('/schedule')
+    for (const width of [1024, 1440]) {
+      await page.setViewportSize({ width, height: 800 })
+      await expect(page.getByRole('link', { name: 'IT業界キャリアエージェントのホームへ', exact: true })).toHaveAttribute('href', '/')
+      await expect(page.getByRole('button', { name: 'メニューを開く', exact: true })).toBeHidden()
+    }
   })
 })

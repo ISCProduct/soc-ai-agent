@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { Box, Button, Card, CardContent, IconButton, Paper, Stack, Typography } from '@mui/material'
+import { Box, Button, Card, CardContent, Paper, Stack, Typography } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
-import ArrowBack from '@mui/icons-material/ArrowBack'
+import { BackButton } from '@/components/common/BackButton'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ListSkeleton } from '@/components/common/ListSkeleton'
 import { BottomNavSpacer } from '@/components/common/BottomNavSpacer'
@@ -55,9 +55,7 @@ export default function PageContent() {
   return (
     <Box sx={{ maxWidth: 800, mx: 'auto', p: { xs: 2, sm: 3 } }}>
       <Stack direction="row" alignItems="center" spacing={1} mb={1}>
-        <IconButton onClick={() => router.back()} aria-label="前の画面へ戻る" sx={{ width: 44, height: 44 }}>
-          <ArrowBack />
-        </IconButton>
+        <BackButton iconOnly />
         <Typography variant="h5" component="h1" fontWeight="bold">
           能力検査
         </Typography>

@@ -380,7 +380,6 @@ function InterviewContent() {
     return (
       <SelectionScreen
         user={user}
-        onBack={() => router.push('/')}
         interviewCompany={interviewCompany}
         setInterviewCompany={setInterviewCompany}
         companySourceTab={companySourceTab}
