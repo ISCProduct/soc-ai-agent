@@ -69,7 +69,6 @@ import (
 	"Backend/internal/services/refreshtoken"
 	"Backend/internal/services/release"
 	"Backend/internal/services/resume"
-	"Backend/internal/services/samlsso"
 	"Backend/internal/services/schedule"
 	"Backend/internal/services/school"
 	"Backend/internal/services/schoolapproval"
@@ -421,9 +420,7 @@ func main() {
 				ctx = costs.WithUserAIBudgetCheck(ctx, aiBudgetService, userID)
 				return matchingService.CalculateMatching(ctx, userID, sessionID)
 			}), qClient)
-		if err := queueServer.Start(); err != nil {
-			log.Printf("[queue] failed to start worker: %v", err)
-		}
+		// ワーカーの起動は企業向けメールのハンドラ登録（スカウトの初期化後）まで待つ。
 	}
 
 	// クロス機能連携サービス（チャットスコア↔面接/職務経歴書レビュー）
@@ -460,17 +457,6 @@ func main() {
 	organizationService := organization.NewOrganizationService(organizationRepo)
 	authController := authcontrollers.NewAuthController(authService, cfg.UserSecret)
 	oauthController := authcontrollers.NewOAuthController(oauthService, organizationService, auth.NewOAuthCodeStore(rdb))
-	// 学校ごとの SAML ログイン（SOCAIAGENT-858）。ログイン要求は IdP での入力を待つ間だけ預ける
-	samlService := samlsso.NewService(repositories.NewSchoolSAMLConfigRepository(db), schoolRepo, auth.NewOAuthCodeStoreWithTTL(rdb, samlsso.LoginRequestTTL), config.OAuthBaseURL)
-	if spKey, spCert, err := samlsso.LoadSPKeyFromEnv(); err != nil {
-		slog.Error("SAML の SP の鍵を読めません。鍵なしで動かします", "error", err)
-	} else if spKey != nil {
-		samlService.SetSPKey(spKey, spCert)
-	}
-	samlController := authcontrollers.NewSAMLController(oauthController, samlService, oauthService, auditLogService)
-	samlController.SetSchoolAccess(schoolService)
-	// 教職員のアカウントは、担当校の IdP からだけ SAML でログインさせる
-	oauthService.SetAdminSchools(schoolRepo)
 	chatController := chatcontrollers.NewChatController(chatService, matchingService, analysisService, userRepo, emailService)
 	// 推薦への「合う／合わない」（SOCAIAGENT-670）
 	chatController.SetMatchFeedback(matching.NewMatchFeedbackService(repositories.NewUserMatchFeedbackRepository(db)))
@@ -605,6 +591,9 @@ func main() {
 	companyUserRepo := repositories.NewCompanyUserRepository(db)
 	companyUserRefreshRepo := repositories.NewCompanyUserRefreshTokenRepository(db)
 	companyUserService := companyauth.NewCompanyUserService(companyRepo, companyUserRepo, companyUserRefreshRepo, emailService, cfg.CompanyUserSecret)
+	if qClient != nil {
+		companyUserService.SetJobEnqueuer(qClient)
+	}
 	companyAuthController := companycontrollers.NewCompanyAuthController(companyUserService)
 	companyPortalController := companycontrollers.NewCompanyPortalController(companyUserService)
 	adminCompanyUserController := companycontrollers.NewAdminCompanyUserController(companyUserService)
@@ -687,7 +676,6 @@ func main() {
 
 	// ルーティング設定
 	routes.SetupAuthRoutes(api, authController, oauthController, cfg.UserSecret, userDeletionService, organizationService)
-	routes.SetupSAMLRoutes(api, samlController, userRepo, cfg.AdminSecret)
 	aiBudgetGuards := routes.NewAIBudgetGuards(aiBudgetService)
 	routes.SetupChatRoutes(api, chatController, cfg.UserSecret, userDeletionService, organizationService, aiBudgetGuards)
 	routes.SetupCompanyRoutes(api, relationController, cfg.UserSecret, userDeletionService, organizationService, aiBudgetGuards)
@@ -780,6 +768,16 @@ func main() {
 	// FRONTEND_URL は staging / production に無く、未設定だと localhost になる。
 	scoutService := companyportal.NewScoutService(scoutRepo, studentSearchRepo, userRepo, companyRepo, emailService, config.AppURL())
 	scoutService.SetNotifier(notificationService)
+	if qClient != nil {
+		scoutService.SetJobEnqueuer(qClient)
+	}
+	if queueServer != nil {
+		// 企業担当者の招待・再設定、スカウト通知のメール（SOCAIAGENT-953）
+		queueServer.RegisterCompanyEmailHandlers(companyUserService, scoutService)
+		if err := queueServer.Start(); err != nil {
+			log.Printf("[queue] failed to start worker: %v", err)
+		}
+	}
 	companyPortalScoutController := companycontrollers.NewCompanyPortalScoutController(scoutService)
 	studentScoutController := usercontrollers.NewStudentScoutController(scoutService)
 	routes.SetupCompanyAuthRoutes(api, companyAuthController, companyPortalController, companyPortalInterviewQuestionController, companyStudentController, companyPortalApplicationController, companyPortalJobController, companyPortalProfileController, companyPortalSchoolApplicationController, companyPortalScoutController, cfg.CompanyUserSecret, companyUserRepo, companyRepo)

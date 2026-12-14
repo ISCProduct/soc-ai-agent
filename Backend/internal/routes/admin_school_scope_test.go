@@ -33,9 +33,6 @@ func (f *fakeSchoolRepo) WithOrganizationLock(_ context.Context, _ uint, fn func
 func (f *fakeSchoolRepo) ListNamesByOrganization(context.Context, uint) ([]models.School, error) {
 	return nil, nil
 }
-func (f *fakeSchoolRepo) SAMLStatuses(context.Context, []uint) (map[uint]string, error) {
-	return nil, nil
-}
 func (f *fakeSchoolRepo) AddMember(*models.AdminSchoolMembership) error { return nil }
 func (f *fakeSchoolRepo) RemoveMember(uint, uint) error                 { return nil }
 func (f *fakeSchoolRepo) ListSchoolsForAdmin(userID uint) ([]models.School, error) {

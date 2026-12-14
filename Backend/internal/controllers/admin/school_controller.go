@@ -59,7 +59,7 @@ func (c *AdminSchoolController) List(ctx echo.Context) error {
 	if o, err := strconv.Atoi(ctx.QueryParam("offset")); err == nil && o >= 0 {
 		offset = o
 	}
-	schools, total, err := c.schools.ListWithSAMLStatus(ctx.Request().Context(), organizationID, limit, offset)
+	schools, total, err := c.schools.List(organizationID, limit, offset)
 	if err != nil {
 		return httpapi.InternalError(err)
 	}
