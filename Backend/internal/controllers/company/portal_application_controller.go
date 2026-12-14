@@ -162,10 +162,8 @@ func (c *CompanyPortalApplicationController) List(ctx echo.Context) error {
 		return httpapi.NewAPIError(http.StatusUnauthorized, httpapi.ErrCodeUnauthorized, "Unauthorized")
 	}
 
-	limit := httpapi.IntQuery(ctx, "limit", 30)
-	if limit <= 0 || limit > 100 {
-		limit = 30
-	}
+	// limit は 100 で頭打ち（未指定・0・数値以外は既定値）。100 を超えたら既定値に戻していたのを他の一覧と揃えた（SOCAIAGENT-973）
+	limit := httpapi.LimitQuery(ctx, "limit", 30)
 	offset := max(httpapi.IntQuery(ctx, "offset", 0), 0)
 
 	status := strings.TrimSpace(ctx.QueryParam("status"))
