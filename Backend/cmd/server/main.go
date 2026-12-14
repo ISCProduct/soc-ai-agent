@@ -628,8 +628,16 @@ func main() {
 	appService.SetNotifier(notificationService)
 	appService.SetScoreSnapshotReader(userWeightScoreRepo)
 	appService.SetStatusEventRecorder(appStatusRepo)
+	// 公開日時を過ぎた不採用を学生へ知らせる（SOCAIAGENT-911）。条件付き UPDATE で取るので、
+	// 複数タスクで同時に走っても1件は1回だけ。予定の前日通知と同じ safego の定期実行を使う。
+	safego.Every(time.Minute, false, func() { appService.NotifyDisclosedResults(time.Now()) })
 	appController := applicationcontrollers.NewApplicationController(appService)
 	appController.SetSchoolAccess(schoolService)
+	// 本選考の選考ステップと面接の予定（SOCAIAGENT-911）。企業ポータルと学生の応募一覧で共有する。
+	selectionRepo := repositories.NewSelectionRepository(db)
+	appService.SetInterviewLister(selectionRepo)
+	selectionService := application.NewSelectionService(appStatusRepo, selectionRepo, appService)
+	appController.SetSelectionInterviews(selectionService)
 	hrStudentAnalysisService := hr.NewStudentAnalysisService(
 		companyAccessRepo,
 		userRepo,
@@ -751,6 +759,7 @@ func main() {
 	companyPortalApplicationController := companycontrollers.NewCompanyPortalApplicationController(
 		appService, companyRepo, studentSearchRepo,
 	)
+	companyPortalApplicationController.SetSelection(selectionService)
 	// 企業ポータルの求人管理 (#1321)。既存の CompanyRepository を使い、新しいテーブルは作らない。
 	companyPortalJobController := companycontrollers.NewCompanyPortalJobController(
 		companyportal.NewJobService(companyRepo),

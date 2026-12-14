@@ -116,6 +116,17 @@ func TestOrganizationRepository_MoveUserFromDefault_MySQL(t *testing.T) {
 		}
 	}
 
+	// 本選考の面接（SOCAIAGENT-911）は user_id を持たず、応募経由で移す
+	for i, uid := range []uint{student.ID, other.ID} {
+		appID := 9100 + i
+		if err := db.Exec("INSERT INTO user_application_statuses (id, user_id) VALUES (?, ?)", appID, uid).Error; err != nil {
+			t.Fatalf("応募を入れられない: %v", err)
+		}
+		if err := db.Exec("INSERT INTO selection_interviews (application_id, organization_id, stage, meeting_provider) VALUES (?, ?, 'first', 'zoom')", appID, models.DefaultOrganizationID).Error; err != nil {
+			t.Fatalf("本選考の面接を入れられない: %v", err)
+		}
+	}
+
 	repo := NewOrganizationRepository(db)
 	// 一括コマンドの dry-run の件数は、移し替えで動く表を全部数える（organization_memberships は利用者ごとに1行なので除く）
 	counts, err := repo.CountUserScopedRows(ctx, student.ID)
@@ -126,6 +137,9 @@ func TestOrganizationRepository_MoveUserFromDefault_MySQL(t *testing.T) {
 		if table != "organization_memberships" && counts[table] != 1 {
 			t.Errorf("dry-run の件数 %s = %d, want 1（数えていない表がある）", table, counts[table])
 		}
+	}
+	if counts["selection_interviews"] != 1 {
+		t.Errorf("dry-run の件数 selection_interviews = %d, want 1", counts["selection_interviews"])
 	}
 	moved, err := repo.MoveUserFromDefault(ctx, student.ID, org.ID, &school.ID)
 	if err != nil || !moved {
@@ -146,6 +160,11 @@ func TestOrganizationRepository_MoveUserFromDefault_MySQL(t *testing.T) {
 		if slices.ContainsFunc(otherGot, func(v uint) bool { return v != models.DefaultOrganizationID }) {
 			t.Errorf("%s: 別の学生の行まで移った: %v", table, otherGot)
 		}
+	}
+	var siOrgs []uint
+	db.Raw("SELECT organization_id FROM selection_interviews ORDER BY application_id").Scan(&siOrgs)
+	if len(siOrgs) != 2 || siOrgs[0] != org.ID || siOrgs[1] != models.DefaultOrganizationID {
+		t.Errorf("本選考の面接の organization_id = %v, want [%d %d]", siOrgs, org.ID, models.DefaultOrganizationID)
 	}
 	var after models.User
 	db.First(&after, student.ID)

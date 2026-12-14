@@ -17,6 +17,7 @@ func TestOrganizationRepository_MoveUserFromDefault_RollsBackOnFailure(t *testin
 	for _, table := range []string{"chat_messages", "user_weight_scores", "interview_sessions", "interview_videos", "resume_documents", "es_reviews"} {
 		mock.ExpectExec("UPDATE `" + table + "` SET").WillReturnResult(sqlmock.NewResult(0, 1))
 	}
+	mock.ExpectExec("UPDATE `selection_interviews` SET").WillReturnResult(sqlmock.NewResult(0, 1))
 	boom := errors.New("boom")
 	mock.ExpectExec("UPDATE `api_call_logs` SET").WillReturnError(boom)
 	mock.ExpectRollback()

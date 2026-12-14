@@ -343,6 +343,14 @@ func (r *OrganizationRepository) CountUserScopedRows(ctx context.Context, userID
 		}
 		out[t.name] = n
 	}
+	// 本選考の面接（SOCAIAGENT-911）は user_id を持たないので、移し替えと同じく応募経由で数える
+	var si int64
+	if err := db.Model(&models.SelectionInterview{}).
+		Where("application_id IN (?)", db.Model(&models.UserApplicationStatus{}).Select("id").Where("user_id = ?", userID)).
+		Count(&si).Error; err != nil {
+		return nil, err
+	}
+	out["selection_interviews"] = si
 	var n int64
 	if err := db.Model(&models.APICallLog{}).Where("user_id = ?", userID).Count(&n).Error; err != nil {
 		return nil, err
@@ -375,5 +383,8 @@ func reassignUserScopedOrganizationID(tx *gorm.DB, userID, organizationID uint) 
 			return err
 		}
 	}
-	return nil
+	// 本選考の面接（SOCAIAGENT-911）は user_id を持たないので、応募経由で付け替える。
+	return tx.Model(&models.SelectionInterview{}).
+		Where("application_id IN (?)", tx.Model(&models.UserApplicationStatus{}).Select("id").Where("user_id = ?", userID)).
+		Update("organization_id", organizationID).Error
 }
