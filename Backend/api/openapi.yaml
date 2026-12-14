@@ -4047,6 +4047,9 @@ paths:
     put:
       tags: [admin-organizations]
       summary: 組織を更新
+      description: |
+        学園のメールのドメイン（SOCAIAGENT-987）も変えられる。末尾のドットを除き、日本語ドメインは Punycode・英字は小文字にそろえ、重複を除いて保存し、応答では配列で返す。
+        同じドメインは1つの学園にしか設定できない（別の学園と重なると 409）。
       security: [{ adminAuth: [] }]
       parameters:
         - in: path
@@ -4054,11 +4057,25 @@ paths:
           required: true
           schema:
             type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                status: { type: string, enum: [active, disabled] }
+                plan: { type: string, enum: [free, standard, pro] }
+                contract_start_date: { type: string, description: YYYY-MM-DD。空で解除 }
+                contract_end_date: { type: string, description: YYYY-MM-DD。空で解除 }
+                email_domains: { type: array, items: { type: string }, description: 学園のメールのドメイン。省略すると変えない。空の配列で消す }
       responses:
         "200":
           description: 成功
+        "400": { description: 入力の誤り（ドメインの形・合わせて1000文字を超える など） }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/PlatformAdminOnly" }
+        "409": { description: ドメインが別の学園で使われている }
 
   /api/admin/organizations/{id}/members:
     get:
