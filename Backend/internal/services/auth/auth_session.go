@@ -4,6 +4,7 @@ import (
 	"Backend/internal/config"
 	"Backend/internal/models"
 	"Backend/internal/services/refreshtoken"
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
@@ -35,9 +36,6 @@ func (s *AuthService) Login(req LoginRequest, tenantOrgID uint) (*AuthResponse, 
 	if user.IsWithdrawn() {
 		return nil, errors.New("account has been withdrawn")
 	}
-	if tenantOrgID != 0 && !user.IsAdmin && user.OrganizationID != tenantOrgID {
-		return nil, errors.New("tenant mismatch")
-	}
 
 	// ゲストユーザーはログイン不可
 	if user.IsGuest {
@@ -47,6 +45,13 @@ func (s *AuthService) Login(req LoginRequest, tenantOrgID uint) (*AuthResponse, 
 	// パスワード検証
 	if err := bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(req.Password)); err != nil {
 		return nil, errors.New("invalid email or password")
+	}
+
+	// 学園の判別（SOCAIAGENT-988）。パスワードを確かめたあとに行い、別の学園のサブドメインなら拒否、
+	// 学園の利用者がこのホストの学園でなければセッションを出さずに学園のサブドメインへ移す。
+	// 既定組織にいる確認済みのメールの利用者は、ドメインの学園へここで移す。
+	if err := s.binder.ForExisting(context.Background(), user, user.EmailVerifiedAt != nil, tenantOrgID); err != nil {
+		return nil, err
 	}
 
 	// コストが古い場合は再ハッシュ（#328: bcryptCost=12 への移行）

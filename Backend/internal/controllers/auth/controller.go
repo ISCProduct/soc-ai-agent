@@ -8,6 +8,7 @@ import (
 	"Backend/internal/services/interfaces"
 	"Backend/internal/services/refreshtoken"
 	"Backend/internal/services/shared"
+	"Backend/internal/services/tenantbinding"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -20,6 +21,28 @@ import (
 func tenantOrgID(ctx echo.Context) uint {
 	id, _ := middleware.TenantOrganizationIDFromContext(ctx.Request().Context())
 	return id
+}
+
+// tenantBindingResponse は学園の判別でセッションを出さないときの応答（SOCAIAGENT-988）。
+//   - 学園のサブドメインへ移す: 409 {"error":"tenant_redirect","redirect_url":"<学園>/login?reason=tenant_redirect"}
+//   - 拒否: 403 {"error":"tenant mismatch","reason":"<理由>","redirect_url":"<利用者の学園>/login"}（案内先が無ければ redirect_url なし。
+//     未確認のメールは error が "tenant email not verified"）
+//
+// URL は DB で確かめた slug から作る（リクエストの値は使わない）。メールアドレスは URL に載せない。
+func tenantBindingResponse(ctx echo.Context, e *tenantbinding.RedirectError) error {
+	if !e.Mismatch {
+		return ctx.JSON(http.StatusConflict, map[string]string{
+			"error":        "tenant_redirect",
+			"code":         "TENANT_REDIRECT",
+			"redirect_url": buildTenantURL(config.AppURL(), e.Slug) + "/login?reason=tenant_redirect",
+		})
+	}
+	// reason で拒否の理由を区別する（other_school / email_unverified / outside_domain / not_member）。画面はこれで文を選ぶ
+	body := map[string]string{"error": e.Error(), "code": httpapi.ErrCodeForbidden, "reason": e.Reason}
+	if e.Slug != "" {
+		body["redirect_url"] = buildTenantURL(config.AppURL(), e.Slug) + "/login"
+	}
+	return ctx.JSON(http.StatusForbidden, body)
 }
 
 // isProduction は APP_ENV=production のときのみ true を返す。
@@ -75,6 +98,10 @@ func (c *AuthController) Register(ctx echo.Context) error {
 
 	resp, err := c.authService.Register(req, tenantOrgID(ctx), promoteGuestUserID)
 	if err != nil {
+		var redirect *tenantbinding.RedirectError
+		if errors.As(err, &redirect) {
+			return tenantBindingResponse(ctx, redirect)
+		}
 		if apiErr := passwordValidationError(err); apiErr != nil {
 			return apiErr
 		}
@@ -111,6 +138,10 @@ func (c *AuthController) Login(ctx echo.Context) error {
 
 	resp, err := c.authService.Login(req, tenantOrgID(ctx))
 	if err != nil {
+		var redirect *tenantbinding.RedirectError
+		if errors.As(err, &redirect) {
+			return tenantBindingResponse(ctx, redirect)
+		}
 		msg := err.Error()
 		if msg == "invalid email or password" || msg == "guest users cannot login" {
 			return httpapi.NewAPIError(http.StatusUnauthorized, httpapi.ErrCodeUnauthorized, msg)
