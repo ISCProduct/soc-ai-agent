@@ -1,6 +1,9 @@
 package organization
 
 import (
+	"context"
+	"slices"
+
 	"Backend/domain/repository"
 	"Backend/internal/models"
 	"Backend/internal/repositories"
@@ -25,13 +28,38 @@ var (
 	ErrInvalidOrgPlan       = errors.New("plan must be free, standard, or pro")
 	ErrInvalidContractDate  = errors.New("contract dates must be in YYYY-MM-DD format")
 	ErrContractDateRange    = errors.New("contract_end_date must not be before contract_start_date")
+
+	// 学園のログインの設定（SOCAIAGENT-985）。管理画面にそのまま見せる。
+	ErrInvalidLoginMethod       = errors.New("ログイン方式は none・microsoft・saml のどれかにしてください")
+	ErrInvalidEmailDomain       = errors.New("メールのドメインの形が正しくありません（例: example.ac.jp）")
+	ErrEmailDomainsTooLong      = errors.New("メールのドメインが多すぎます（合わせて1000文字まで）")
+	ErrInvalidEntraTenantID     = errors.New("Entra のテナント ID は GUID（例: 00000000-0000-0000-0000-000000000000）で入れてください")
+	ErrMicrosoftLoginIncomplete = errors.New("ログイン方式を Microsoft にするときは、メールのドメインとテナント ID を入れてください")
+	ErrEmailDomainTaken         = errors.New("このドメインは別の学園（または学校の SAML）で使われています")
+	ErrEntraTenantTaken         = errors.New("このテナント ID は別の学園で使われています")
 )
+
+// emailDomainPattern はメールのドメイン（小文字）。ラベルを1つ以上の「.」でつなぐ。
+var emailDomainPattern = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}$`)
+
+// SAMLDomainLister は学校の SAML の設定のうち、許すメールのドメインがあるものを返す
+// （repositories.SchoolSAMLConfigRepository.ListWithDomains）。
+type SAMLDomainLister interface {
+	ListWithDomains(ctx context.Context) ([]models.SchoolSAMLConfig, error)
+}
 
 var slugPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,98}[a-z0-9])?$`)
 
 // OrganizationService はテナント（組織）とメンバーシップを管理する。
 type OrganizationService struct {
 	repo repository.OrganizationRepository
+	saml SAMLDomainLister
+}
+
+// SetSAMLConfigs は学校の SAML のドメインとの重複を確かめるために注入する。
+// 未注入なら、ログイン方式を Microsoft にする保存は通さない（fail-closed）。
+func (s *OrganizationService) SetSAMLConfigs(l SAMLDomainLister) {
+	s.saml = l
 }
 
 func NewOrganizationService(repo repository.OrganizationRepository) *OrganizationService {
@@ -52,6 +80,10 @@ type UpdateOrganizationInput struct {
 	Plan              *string
 	ContractStartDate *string
 	ContractEndDate   *string
+	// ログインの設定（SOCAIAGENT-985）。nil は変えない。
+	LoginMethod   *string
+	EmailDomains  *[]string
+	EntraTenantID *string
 }
 
 type AddMemberInput struct {
@@ -108,7 +140,7 @@ func (s *OrganizationService) Create(input CreateOrganizationInput) (*models.Org
 	return org, nil
 }
 
-func (s *OrganizationService) Update(id uint, input UpdateOrganizationInput) (*models.Organization, error) {
+func (s *OrganizationService) Update(ctx context.Context, id uint, input UpdateOrganizationInput) (*models.Organization, error) {
 	org, err := s.repo.FindByID(id)
 	if err != nil {
 		return nil, err
@@ -158,6 +190,11 @@ func (s *OrganizationService) Update(id uint, input UpdateOrganizationInput) (*m
 	}
 	org.ContractStartDate = startDate
 	org.ContractEndDate = endDate
+	if input.LoginMethod != nil || input.EmailDomains != nil || input.EntraTenantID != nil {
+		if err := s.applyLoginSettings(ctx, org, input); err != nil {
+			return nil, err
+		}
+	}
 	if err := s.repo.Update(org); err != nil {
 		return nil, err
 	}
@@ -385,6 +422,110 @@ func (s *OrganizationService) AssignUserToDefaultOrganization(userID uint, asAdm
 		return nil
 	}
 	return err
+}
+
+// applyLoginSettings はログインの設定を確かめてから org に入れる（SOCAIAGENT-985）。
+// 同じドメインは1つの方式にしか設定できない: 別の学園のドメイン・テナントと重なれば 409、
+// 方式が Microsoft なら学校の SAML の許すドメインと重なっても 409。方式が SAML の学園は、
+// 学校の SAML のドメインと重なってよい（それが振り分け先）。
+func (s *OrganizationService) applyLoginSettings(ctx context.Context, org *models.Organization, input UpdateOrganizationInput) error {
+	method := org.LoginMethod
+	if input.LoginMethod != nil {
+		method = strings.TrimSpace(*input.LoginMethod)
+	}
+	switch method {
+	case models.OrgLoginNone, models.OrgLoginMicrosoft, models.OrgLoginSAML:
+	default:
+		return ErrInvalidLoginMethod
+	}
+	domains := org.EmailDomainList()
+	if input.EmailDomains != nil {
+		domains = models.SplitEmailDomains(strings.Join(*input.EmailDomains, ","))
+		for _, d := range domains {
+			if !emailDomainPattern.MatchString(d) {
+				return fmt.Errorf("%w: %s", ErrInvalidEmailDomain, d)
+			}
+		}
+	}
+	joined := strings.Join(domains, ",")
+	if len(joined) > 1000 {
+		return ErrEmailDomainsTooLong
+	}
+	tenant := org.EntraTenantID
+	if input.EntraTenantID != nil {
+		tenant = nil
+		if v := strings.ToLower(strings.TrimSpace(*input.EntraTenantID)); v != "" {
+			if !models.IsLowerGUID(v) {
+				return ErrInvalidEntraTenantID
+			}
+			tenant = &v
+		}
+	}
+	if method == models.OrgLoginMicrosoft && (len(domains) == 0 || tenant == nil) {
+		return ErrMicrosoftLoginIncomplete
+	}
+
+	others, err := s.repo.ListWithLoginSettings(ctx)
+	if err != nil {
+		return err
+	}
+	for _, o := range others {
+		if o.ID == org.ID {
+			continue
+		}
+		if d, ok := firstOverlap(domains, o.EmailDomainList()); ok {
+			return fmt.Errorf("%w: %s", ErrEmailDomainTaken, d)
+		}
+		if tenant != nil && o.EntraTenantID != nil && *o.EntraTenantID == *tenant {
+			return ErrEntraTenantTaken
+		}
+	}
+	if method == models.OrgLoginMicrosoft {
+		if s.saml == nil {
+			return errors.New("organization: saml config lister is not configured")
+		}
+		cfgs, err := s.saml.ListWithDomains(ctx)
+		if err != nil {
+			return err
+		}
+		for _, c := range cfgs {
+			if d, ok := firstOverlap(domains, models.SplitEmailDomains(c.AllowedEmailDomains)); ok {
+				return fmt.Errorf("%w: %s", ErrEmailDomainTaken, d)
+			}
+		}
+	}
+	org.LoginMethod = method
+	org.EmailDomains = joined
+	org.EntraTenantID = tenant
+	return nil
+}
+
+func firstOverlap(a, b []string) (string, bool) {
+	for _, d := range a {
+		if slices.Contains(b, d) {
+			return d, true
+		}
+	}
+	return "", false
+}
+
+// FindByEmailDomain はメールのドメインを email_domains に持つ学園を返す。無ければ nil（SOCAIAGENT-985）。
+// 状態・方式は見ないので、呼び出し側で確かめる。
+func (s *OrganizationService) FindByEmailDomain(ctx context.Context, domain string) (*models.Organization, error) {
+	domain = strings.ToLower(strings.TrimSpace(domain))
+	if domain == "" {
+		return nil, nil
+	}
+	orgs, err := s.repo.ListWithLoginSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range orgs {
+		if slices.Contains(orgs[i].EmailDomainList(), domain) {
+			return &orgs[i], nil
+		}
+	}
+	return nil, nil
 }
 
 func validOrgPlan(plan string) bool {

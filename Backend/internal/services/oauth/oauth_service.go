@@ -16,8 +16,10 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
+	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
 )
 
@@ -30,6 +32,12 @@ type OAuthService struct {
 	githubService *github.GitHubService
 	refreshTokens *refreshtoken.RefreshTokenService
 	adminSchools  AdminSchoolLister
+
+	// Microsoft（Entra ID）でのログイン（SOCAIAGENT-985）
+	msOrgs      MicrosoftOrganizationFinder
+	msAuthority string // discovery の取得先。テストで偽の IdP に向ける
+	msMu        sync.Mutex
+	msVerifier  *oidc.IDTokenVerifier
 }
 
 // SetRefreshTokenService はリフレッシュトークン管理サービスを注入する (#616)
@@ -55,6 +63,7 @@ func NewOAuthService(userRepo repository.UserRepository, oauthConfig *config.OAu
 		userRepo:      userRepo,
 		oauthConfig:   oauthConfig,
 		githubService: githubService,
+		msAuthority:   config.MicrosoftAuthority,
 	}
 }
 

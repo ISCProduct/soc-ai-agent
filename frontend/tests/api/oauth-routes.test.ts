@@ -60,6 +60,27 @@ describe('GET /api/auth/oauth/start (SOCAIAGENT-683)', () => {
     expect(response.headers.get('set-cookie')).toBeNull()
   })
 
+  it('Microsoft のログインは、入力したアドレスを Backend へ渡す（SOCAIAGENT-985）', async () => {
+    const response = await START(
+      new NextRequest('http://localhost:3000/api/auth/oauth/start?provider=microsoft&email=s1%40a.example.ac.jp&tenant=acme')
+    )
+    expect(response.status).toBe(307)
+    const verifier = cookieValue(response.headers.get('set-cookie') ?? '', 'oauth_verifier') ?? ''
+    const location = new URL(response.headers.get('location') ?? '')
+    expect(location.pathname).toBe('/api/auth/microsoft')
+    expect(location.searchParams.get('email')).toBe('s1@a.example.ac.jp')
+    expect(location.searchParams.get('tenant')).toBe('acme')
+    expect(location.searchParams.get('bind')).toBe(createHash('sha256').update(verifier).digest('base64url'))
+  })
+
+  it.each(['', 'not-an-email', `${'a'.repeat(250)}@example.ac.jp`])('Microsoft のログインはアドレスの形でなければ 400（%s）', async (email) => {
+    const response = await START(
+      new NextRequest(`http://localhost:3000/api/auth/oauth/start?provider=microsoft&email=${encodeURIComponent(email)}`)
+    )
+    expect(response.status).toBe(400)
+    expect(response.headers.get('set-cookie')).toBeNull()
+  })
+
   it('知らないプロバイダは 400', async () => {
     const response = await START(new NextRequest('http://localhost:3000/api/auth/oauth/start?provider=evil'))
     expect(response.status).toBe(400)

@@ -1,4 +1,4 @@
-import { extractTenantSlug, isAdminHost, oauthStartUrl, samlStartUrl } from '@/lib/tenant'
+import { extractTenantSlug, isAdminHost, microsoftStartUrl, oauthStartUrl, samlStartUrl } from '@/lib/tenant'
 
 describe('tenant', () => {
   describe('extractTenantSlug', () => {
@@ -51,6 +51,17 @@ describe('tenant', () => {
     })
     it('学園の無いホストでは tenant を付けない。テストログインは test=1', () => {
       expect(samlStartUrl(7, 'localhost', true)).toBe('/api/auth/oauth/start?provider=saml&school=7&test=1')
+    })
+  })
+
+  describe('microsoftStartUrl（SOCAIAGENT-985）', () => {
+    it('入力したアドレスと学園を付ける', () => {
+      expect(microsoftStartUrl('s1@a.example.ac.jp', 'my-school.shukatsu-ai.jp')).toBe(
+        '/api/auth/oauth/start?provider=microsoft&email=s1%40a.example.ac.jp&tenant=my-school'
+      )
+    })
+    it('学園の無いホストでは tenant を付けない', () => {
+      expect(microsoftStartUrl('s1@a.example.ac.jp', 'localhost')).toBe('/api/auth/oauth/start?provider=microsoft&email=s1%40a.example.ac.jp')
     })
   })
 })

@@ -2,6 +2,7 @@ package admin
 
 import (
 	"Backend/internal/controllers/httpapi"
+	"Backend/internal/models"
 	"Backend/internal/services/organization"
 	"errors"
 	"net/http"
@@ -13,6 +14,22 @@ import (
 // AdminOrganizationController はプラットフォーム管理者向け組織 CRUD。
 type AdminOrganizationController struct {
 	orgs *organization.OrganizationService
+	// consentURL は Entra のテナント ID から「組織全体の同意」の URL を作る（SOCAIAGENT-985）。
+	// nil（Microsoft の設定が無い環境）なら URL を付けない。
+	consentURL func(tenantID string) string
+}
+
+// SetMicrosoftAdminConsentURL は学校の管理者に渡す同意の URL の作り方を注入する。
+func (c *AdminOrganizationController) SetMicrosoftAdminConsentURL(f func(tenantID string) string) {
+	c.consentURL = f
+}
+
+// withConsentURL は方式が Microsoft でテナント ID がある学園に、管理者の同意の URL を付ける。
+func (c *AdminOrganizationController) withConsentURL(org *models.Organization) {
+	if c.consentURL == nil || org.LoginMethod != models.OrgLoginMicrosoft || org.EntraTenantID == nil {
+		return
+	}
+	org.MicrosoftAdminConsentURL = c.consentURL(*org.EntraTenantID)
 }
 
 func NewAdminOrganizationController(orgs *organization.OrganizationService) *AdminOrganizationController {
@@ -33,6 +50,10 @@ type updateOrganizationRequest struct {
 	Plan              *string `json:"plan"`
 	ContractStartDate *string `json:"contract_start_date"`
 	ContractEndDate   *string `json:"contract_end_date"`
+	// ログインの設定（SOCAIAGENT-985）
+	LoginMethod   *string   `json:"login_method"`
+	EmailDomains  *[]string `json:"email_domains"`
+	EntraTenantID *string   `json:"entra_tenant_id"`
 }
 
 type addMemberRequest struct {
@@ -95,6 +116,7 @@ func (c *AdminOrganizationController) Get(ctx echo.Context) error {
 	if err != nil {
 		return mapOrgError(err)
 	}
+	c.withConsentURL(org)
 	return ctx.JSON(http.StatusOK, org)
 }
 
@@ -108,16 +130,20 @@ func (c *AdminOrganizationController) Update(ctx echo.Context) error {
 	if err := ctx.Bind(&req); err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, "invalid request body")
 	}
-	org, err := c.orgs.Update(id, organization.UpdateOrganizationInput{
+	org, err := c.orgs.Update(ctx.Request().Context(), id, organization.UpdateOrganizationInput{
 		Name:              req.Name,
 		Status:            req.Status,
 		Plan:              req.Plan,
 		ContractStartDate: req.ContractStartDate,
 		ContractEndDate:   req.ContractEndDate,
+		LoginMethod:       req.LoginMethod,
+		EmailDomains:      req.EmailDomains,
+		EntraTenantID:     req.EntraTenantID,
 	})
 	if err != nil {
 		return mapOrgError(err)
 	}
+	c.withConsentURL(org)
 	return ctx.JSON(http.StatusOK, org)
 }
 
@@ -199,7 +225,8 @@ func mapOrgError(err error) error {
 	switch {
 	case errors.Is(err, organization.ErrOrganizationNotFound), errors.Is(err, organization.ErrMembershipNotFound):
 		return echo.NewHTTPError(http.StatusNotFound, err.Error())
-	case errors.Is(err, organization.ErrOrgSlugTaken), errors.Is(err, organization.ErrUserAlreadyInOrg):
+	case errors.Is(err, organization.ErrOrgSlugTaken), errors.Is(err, organization.ErrUserAlreadyInOrg),
+		errors.Is(err, organization.ErrEmailDomainTaken), errors.Is(err, organization.ErrEntraTenantTaken):
 		return echo.NewHTTPError(http.StatusConflict, err.Error())
 	case errors.Is(err, organization.ErrInvalidOrgSlug),
 		errors.Is(err, organization.ErrInvalidOrgRole),
@@ -207,7 +234,12 @@ func mapOrgError(err error) error {
 		errors.Is(err, organization.ErrInvalidOrgStatus),
 		errors.Is(err, organization.ErrInvalidOrgPlan),
 		errors.Is(err, organization.ErrInvalidContractDate),
-		errors.Is(err, organization.ErrContractDateRange):
+		errors.Is(err, organization.ErrContractDateRange),
+		errors.Is(err, organization.ErrInvalidLoginMethod),
+		errors.Is(err, organization.ErrInvalidEmailDomain),
+		errors.Is(err, organization.ErrEmailDomainsTooLong),
+		errors.Is(err, organization.ErrInvalidEntraTenantID),
+		errors.Is(err, organization.ErrMicrosoftLoginIncomplete):
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	case errors.Is(err, organization.ErrCrossOrganization), errors.Is(err, organization.ErrOrganizationDisabled):
 		return echo.NewHTTPError(http.StatusForbidden, err.Error())

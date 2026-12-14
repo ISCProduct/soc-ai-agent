@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"time"
 	"unicode/utf8"
 
@@ -42,6 +43,9 @@ var (
 	ErrNotConfigured = errors.New("saml: not configured for this school")
 	// ErrSchoolNotFound は学校が無いとき。
 	ErrSchoolNotFound = errors.New("saml: school not found")
+	// ErrDomainUsedByMicrosoft は許すドメインが、ログイン方式を Microsoft にした学園のドメインと重なるとき（SOCAIAGENT-985）。
+	// 同じドメインは1つの方式にしか設定できない。
+	ErrDomainUsedByMicrosoft = errors.New("このドメインは Microsoft でログインする学園で使われています")
 	// ErrInvalidRelayState は RelayState が無い・期限切れ・使用済み・別の学校のものとき。
 	ErrInvalidRelayState = errors.New("saml: invalid relay state")
 )
@@ -73,6 +77,19 @@ type Service struct {
 	// SP の鍵（任意）。設定すると AuthnRequest に署名し、暗号化された応答も読める。
 	spKey  crypto.Signer
 	spCert *x509.Certificate
+	// orgs はログインの設定をした学園。Microsoft の学園のドメインとの重複を確かめる（SOCAIAGENT-985）。
+	orgs LoginOrganizationLister
+}
+
+// LoginOrganizationLister はメールのドメインかテナントを設定した学園を返す（repositories.OrganizationRepository）。
+type LoginOrganizationLister interface {
+	ListWithLoginSettings(ctx context.Context) ([]models.Organization, error)
+}
+
+// SetOrganizations は学園のドメインとの重複を確かめるために注入する。
+// 未注入なら、許すドメインを入れた設定は保存しない（fail-closed）。
+func (s *Service) SetOrganizations(l LoginOrganizationLister) {
+	s.orgs = l
 }
 
 func NewService(configs repository.SchoolSAMLConfigRepository, schools repository.SchoolRepository, relay *auth.OAuthCodeStore, baseURL func() string) *Service {
@@ -312,7 +329,38 @@ func (s *Service) SaveConfig(ctx context.Context, cfg *models.SchoolSAMLConfig) 
 	if err := ValidateConfig(cfg); err != nil {
 		return err
 	}
+	if err := s.checkDomainsNotUsedByMicrosoft(ctx, cfg); err != nil {
+		return err
+	}
 	return s.configs.Save(ctx, cfg)
+}
+
+// checkDomainsNotUsedByMicrosoft は許すドメインが、方式が Microsoft の学園のドメインと重ならないか確かめる。
+// 方式が SAML の学園のドメインとは重なってよい（その学園の学校の SAML が振り分け先）。
+func (s *Service) checkDomainsNotUsedByMicrosoft(ctx context.Context, cfg *models.SchoolSAMLConfig) error {
+	domains := splitList(cfg.AllowedEmailDomains)
+	if len(domains) == 0 {
+		return nil
+	}
+	if s.orgs == nil {
+		return errors.New("saml: organization lister is not configured")
+	}
+	orgs, err := s.orgs.ListWithLoginSettings(ctx)
+	if err != nil {
+		return err
+	}
+	for _, o := range orgs {
+		if o.LoginMethod != models.OrgLoginMicrosoft {
+			continue
+		}
+		orgDomains := o.EmailDomainList()
+		for _, d := range domains {
+			if slices.Contains(orgDomains, d) {
+				return fmt.Errorf("%w: %s", ErrDomainUsedByMicrosoft, d)
+			}
+		}
+	}
+	return nil
 }
 
 // ValidationError は設定の誤り。管理画面にそのまま見せてよい文言を持つ。

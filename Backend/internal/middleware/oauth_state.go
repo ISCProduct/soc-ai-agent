@@ -23,6 +23,9 @@ const (
 	oauthStateTTL         = 10 * time.Minute // OAuth フローは10分以内に完了すべき
 	oauthTenantCookieName = "oauth_tenant_slug"
 	oauthBindCookieName   = "oauth_bind"
+	// Microsoft でのログインの PKCE の verifier と nonce（SOCAIAGENT-985）
+	oauthPKCEVerifierCookieName = "oauth_pkce_verifier"
+	oauthNonceCookieName        = "oauth_nonce"
 )
 
 var oauthBindPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
@@ -105,6 +108,36 @@ func ConsumeOAuthBind(w http.ResponseWriter, r *http.Request) string {
 		return ""
 	}
 	return bind
+}
+
+// SetOAuthPKCEVerifier は PKCE の verifier（base64url の32バイト、43文字）を使い捨て Cookie に入れる。
+func SetOAuthPKCEVerifier(w http.ResponseWriter, verifier string) {
+	if oauthBindPattern.MatchString(verifier) {
+		setOneShotCookie(w, oauthPKCEVerifierCookieName, verifier)
+	}
+}
+
+// ConsumeOAuthPKCEVerifier はコールバックで verifier を取り出して消す。無い・形が違えば空。
+func ConsumeOAuthPKCEVerifier(w http.ResponseWriter, r *http.Request) string {
+	if v := consumeOneShotCookie(w, r, oauthPKCEVerifierCookieName); oauthBindPattern.MatchString(v) {
+		return v
+	}
+	return ""
+}
+
+// SetOAuthNonce は ID トークンの nonce（base64url の32バイト、43文字）を使い捨て Cookie に入れる。
+func SetOAuthNonce(w http.ResponseWriter, nonce string) {
+	if oauthBindPattern.MatchString(nonce) {
+		setOneShotCookie(w, oauthNonceCookieName, nonce)
+	}
+}
+
+// ConsumeOAuthNonce はコールバックで nonce を取り出して消す。無い・形が違えば空。
+func ConsumeOAuthNonce(w http.ResponseWriter, r *http.Request) string {
+	if v := consumeOneShotCookie(w, r, oauthNonceCookieName); oauthBindPattern.MatchString(v) {
+		return v
+	}
+	return ""
 }
 
 func setOneShotCookie(w http.ResponseWriter, name, value string) {

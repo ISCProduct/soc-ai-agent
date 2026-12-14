@@ -4,12 +4,21 @@ import { useEffect, useState } from 'react'
 import { Box, Button, Divider, TextField, Typography } from '@mui/material'
 import SchoolOutlinedIcon from '@mui/icons-material/SchoolOutlined'
 import { Alert } from '@/components/common/Alert'
-import { samlStartUrl } from '@/lib/tenant'
+import { microsoftStartUrl, samlStartUrl } from '@/lib/tenant'
+import { navigateTo } from '@/lib/navigation'
 
 interface SAMLLoginOption {
   school_id: number
   idp_display_name: string
 }
+
+/** 「学校のメールアドレス」欄の振り分け先（GET /api/auth/school-login/lookup。SOCAIAGENT-985）。 */
+type SchoolLoginLookup =
+  | { method: 'microsoft'; available: boolean }
+  | { method: 'saml'; school_id: number; idp_display_name?: string }
+
+const MICROSOFT_UNAVAILABLE_MESSAGE =
+  'この学校のアカウントでのログインは、いまは使えません。メールアドレスとパスワードでログインしてください。'
 
 /** Backend が /login?error= に付けて戻す、学校のアカウントでのログインの失敗の理由（SOCAIAGENT-858）。 */
 const SAML_ERROR_MESSAGES: Record<string, string> = {
@@ -17,7 +26,21 @@ const SAML_ERROR_MESSAGES: Record<string, string> = {
   saml_no_account:
     '学校のアカウントでのログインはできましたが、このアカウントには、このシステムを使う登録がありません。別の学校のアカウントでログインしていないか確かめてください。まだ登録されていない場合は、先生に伝えてください。先生の場合、先生の権限は学校の管理者が承認してから使えます。',
   auth_failed: 'ログインできませんでした。もう一度お試しください。',
+  // Microsoft（Entra ID）でのログイン（SOCAIAGENT-985）
+  microsoft_unavailable: MICROSOFT_UNAVAILABLE_MESSAGE,
+  microsoft_tenant_not_allowed:
+    'この Microsoft アカウントの組織は、この学校の利用に登録されていません。学校のアカウントでサインインしているか確かめてください。',
+  microsoft_domain_not_allowed:
+    '学校のメールアドレスのアカウントでサインインしてください。個人の Microsoft アカウントや、学校の別のアドレスでは使えません。',
+  microsoft_account_exists:
+    'このメールアドレスは既に登録されています。いつもの方法（メールアドレスとパスワードなど）でログインしてください。',
+  microsoft_tenant_mismatch: '別の学園のアカウントです。所属する学園のページからログインしてください。',
+  microsoft_admin_consent_done:
+    '学校の Microsoft アカウントでの利用について、組織全体の同意が済みました。学生は「学校のアカウントでログイン」から、学校のメールアドレスでログインできます。',
 }
+
+/** 失敗ではなく完了を知らせるコード。 */
+const SUCCESS_CODES = new Set(['microsoft_admin_consent_done'])
 
 export function samlErrorMessage(code: string | null): string | null {
   return code && Object.hasOwn(SAML_ERROR_MESSAGES, code) ? SAML_ERROR_MESSAGES[code] : null
@@ -31,7 +54,7 @@ export function SchoolLoginError({ code, refId }: { code: string | null; refId: 
   const message = samlErrorMessage(code)
   if (!message) return null
   return (
-    <Alert severity="error" sx={{ mb: 2 }}>
+    <Alert severity={code && SUCCESS_CODES.has(code) ? 'success' : 'error'} sx={{ mb: 2 }}>
       {message}
       {refId && REF_ID_PATTERN.test(refId) && (
         <Box component="span" sx={{ display: 'block', mt: 1 }}>
@@ -44,7 +67,7 @@ export function SchoolLoginError({ code, refId }: { code: string | null; refId: 
 
 function goToSchoolLogin(schoolId: number) {
   // 照合値を httpOnly Cookie に入れる自サイトの開始ルートを通してから、学校の IdP へ進む
-  window.location.href = samlStartUrl(schoolId, window.location.hostname)
+  navigateTo(samlStartUrl(schoolId, window.location.hostname))
 }
 
 /**
@@ -107,6 +130,7 @@ export function SchoolLoginPrimary({ schoolId }: { schoolId: number }) {
 
 /**
  * 共通の入口で、学校のメールアドレスから学校を探して、学校のアカウントでのログインへ進む。
+ * 学園の方式が Microsoft なら Microsoft のサインインへ、学校の SAML なら学校の IdP へ振り分ける（SOCAIAGENT-985）。
  */
 export function SchoolLoginByEmail() {
   const [open, setOpen] = useState(false)
@@ -118,10 +142,20 @@ export function SchoolLoginByEmail() {
     e.preventDefault()
     setMessage('')
     setSearching(true)
+    const address = email.trim()
     try {
-      const res = await fetch(`/api/auth/saml/lookup?email=${encodeURIComponent(email.trim())}`, { cache: 'no-store' })
+      const res = await fetch(`/api/auth/school-login/lookup?email=${encodeURIComponent(address)}`, { cache: 'no-store' })
       if (res.ok) {
-        const option = (await res.json()) as SAMLLoginOption
+        const option = (await res.json()) as SchoolLoginLookup
+        if (option.method === 'microsoft') {
+          if (!option.available) {
+            setMessage(MICROSOFT_UNAVAILABLE_MESSAGE)
+            return
+          }
+          // 照合値を httpOnly Cookie に入れる自サイトの開始ルートを通してから、Microsoft のサインインへ進む
+          navigateTo(microsoftStartUrl(address, window.location.hostname))
+          return
+        }
         goToSchoolLogin(option.school_id)
         return
       }

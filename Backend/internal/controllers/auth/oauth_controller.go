@@ -19,6 +19,7 @@ type OAuthController struct {
 	oauthService  ifaces.OAuthService
 	organizations *organization.OrganizationService
 	codes         *authsvc.OAuthCodeStore
+	microsoft     MicrosoftLoginer
 }
 
 func NewOAuthController(oauthService ifaces.OAuthService, organizations *organization.OrganizationService, codes *authsvc.OAuthCodeStore) *OAuthController {

@@ -1,6 +1,8 @@
 package mocks
 
 import (
+	"context"
+
 	"Backend/internal/models"
 
 	"github.com/stretchr/testify/mock"
@@ -42,6 +44,14 @@ func (m *OrganizationRepositoryMock) List(limit, offset int) ([]models.Organizat
 		return v.([]models.Organization), args.Get(1).(int64), args.Error(2)
 	}
 	return nil, 0, args.Error(2)
+}
+
+func (m *OrganizationRepositoryMock) ListWithLoginSettings(ctx context.Context) ([]models.Organization, error) {
+	args := m.Called(ctx)
+	if v := args.Get(0); v != nil {
+		return v.([]models.Organization), args.Error(1)
+	}
+	return nil, args.Error(1)
 }
 
 func (m *OrganizationRepositoryMock) UpdateMembership(mem *models.OrganizationMembership) error {

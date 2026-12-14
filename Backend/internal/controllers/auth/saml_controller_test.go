@@ -53,7 +53,23 @@ func (r *samlCfgRepoStub) Save(_ context.Context, c *models.SchoolSAMLConfig) er
 	return nil
 }
 func (r *samlCfgRepoStub) ListEnabled(context.Context) ([]models.SchoolSAMLConfig, error) {
+	if r.saved == nil || r.saved.Status != models.SAMLStatusEnabled {
+		return nil, nil
+	}
+	return []models.SchoolSAMLConfig{*r.saved}, nil
+}
+func (r *samlCfgRepoStub) ListWithDomains(context.Context) ([]models.SchoolSAMLConfig, error) {
 	return nil, nil
+}
+
+// loginOrgsStub はログインの設定をした学園。学園 5 は ms.example.ac.jp を Microsoft に、学園 6 は SAML に振り分ける。
+type loginOrgsStub struct{}
+
+func (loginOrgsStub) ListWithLoginSettings(context.Context) ([]models.Organization, error) {
+	return []models.Organization{
+		{ID: 5, Status: models.OrgStatusActive, LoginMethod: models.OrgLoginMicrosoft, EmailDomains: "ms.example.ac.jp"},
+		{ID: 6, Status: models.OrgStatusActive, LoginMethod: models.OrgLoginSAML, EmailDomains: "st.example.ac.jp"},
+	}, nil
 }
 
 type samlSchoolRepoStub struct{ repository.SchoolRepository }
@@ -67,6 +83,7 @@ func (samlSchoolRepoStub) FindByID(id uint) (*models.School, error) {
 
 func newSAMLTestController(cfgs *samlCfgRepoStub) *SAMLController {
 	svc := samlsso.NewService(cfgs, samlSchoolRepoStub{}, authsvc.NewOAuthCodeStore(nil), func() string { return "https://sp.test" })
+	svc.SetOrganizations(loginOrgsStub{})
 	c := NewSAMLController(NewOAuthController(nil, nil, authsvc.NewOAuthCodeStore(nil)), svc, nil, nil)
 	c.SetSchoolAccess(schoolAccessStub{})
 	return c
@@ -136,6 +153,9 @@ func TestSAMLPutConfigValidation(t *testing.T) {
 		{"知らない状態は 400", "7", `{"status":"on"}`, http.StatusBadRequest},
 		{"いない学校は 404", "99", `{"status":"disabled"}`, http.StatusNotFound},
 		{"使わない状態なら空でも保存できる", "7", `{"status":"disabled"}`, http.StatusOK},
+		// 同じドメインは1つの方式にしか設定できない（SOCAIAGENT-985）
+		{"Microsoft の学園のドメインは 409", "7", `{"status":"disabled","allowed_email_domains":"st.example.ac.jp, MS.example.ac.jp"}`, http.StatusConflict},
+		{"SAML の学園のドメインとは重なってよい", "7", `{"status":"disabled","allowed_email_domains":"st.example.ac.jp"}`, http.StatusOK},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

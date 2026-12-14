@@ -351,6 +351,8 @@ func (c *SAMLController) PutConfig(ctx echo.Context) error {
 		return ctx.JSON(http.StatusBadRequest, map[string]string{"error": ve.Msg})
 	case errors.Is(err, samlsso.ErrSchoolNotFound):
 		return ctx.JSON(http.StatusNotFound, map[string]string{"error": "school not found"})
+	case errors.Is(err, samlsso.ErrDomainUsedByMicrosoft):
+		return ctx.JSON(http.StatusConflict, map[string]string{"error": err.Error()})
 	case err != nil:
 		return httpapi.InternalError(err)
 	}

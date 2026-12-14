@@ -33,3 +33,11 @@ export function samlStartUrl(schoolId: number, host: string, test = false): stri
   const tenantParam = slug ? `&tenant=${encodeURIComponent(slug)}` : ''
   return `/api/auth/oauth/start?provider=saml&school=${schoolId}${tenantParam}${test ? '&test=1' : ''}`
 }
+
+// 学校の Microsoft（Entra ID）でのログインの開始ルートの URL（SOCAIAGENT-985）。
+// 入力したアドレスを渡し、Backend が学園を確かめて Entra のサインイン画面へアドレス入りで送る。
+export function microsoftStartUrl(email: string, host: string): string {
+  const slug = extractTenantSlug(host)
+  const tenantParam = slug ? `&tenant=${encodeURIComponent(slug)}` : ''
+  return `/api/auth/oauth/start?provider=microsoft&email=${encodeURIComponent(email)}${tenantParam}`
+}

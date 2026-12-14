@@ -992,6 +992,35 @@ paths:
       responses:
         "200": { description: ログアウトした }
 
+  /api/auth/school-login/lookup:
+    get:
+      tags: [auth]
+      summary: 学校のメールアドレスから、学校のアカウントでのログイン方式を探す
+      description: |
+        「学校のメールアドレス」欄の振り分け（SOCAIAGENT-985）。メールのドメインが、ログイン方式を Microsoft にした
+        有効な学園のドメインなら microsoft（Microsoft の設定が無い環境では available=false）、
+        それ以外で学校の SAML の有効な設定のドメインなら saml、どちらでもなければ 404。
+      security: []
+      parameters:
+        - in: query
+          name: email
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: 振り分け先
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [method]
+                properties:
+                  method: { type: string, enum: [microsoft, saml] }
+                  available: { type: boolean, description: method=microsoft のときだけ。false は Microsoft の設定が無い環境 }
+                  school_id: { type: integer, description: method=saml のときだけ }
+                  idp_display_name: { type: string, description: method=saml のときだけ }
+        "404": { description: 学校のアカウントでログインできない }
+
   /api/auth/saml/lookup:
     get:
       tags: [auth]
@@ -1123,6 +1152,56 @@ paths:
       security: []
       responses:
         "302": { description: フロントエンドへリダイレクト }
+
+  /api/auth/microsoft:
+    get:
+      tags: [auth]
+      summary: Microsoft（Entra ID）でのログインを開始する
+      description: |
+        学校の Microsoft アカウントでのログイン（SOCAIAGENT-985）。メールのドメインが方式 Microsoft の有効な学園のときだけ、
+        state・PKCE（S256）・nonce を使い捨て Cookie に入れて Entra の認可画面へ送る（login_hint・domain_hint 付き）。
+        Microsoft の設定が無い、または学園が対象でなければ /login?error=microsoft_unavailable へ戻す。
+      parameters:
+        - in: query
+          name: email
+          required: true
+          description: 「学校のメールアドレス」欄に入れたアドレス
+          schema: { type: string }
+        - in: query
+          name: bind
+          description: FE が作った照合値（base64url の SHA-256、43文字）。コード交換時の verifier 検証に使う
+          schema: { type: string }
+        - in: query
+          name: tenant
+          description: 学園のサブドメイン（slug）
+          schema: { type: string }
+      security: []
+      responses:
+        "307": { description: Entra の認可画面、または理由付きでログイン画面へリダイレクト }
+
+  /api/auth/microsoft/callback:
+    get:
+      tags: [auth]
+      summary: Microsoft（Entra ID）でのログインのコールバック
+      description: |
+        コードを交換し、ID トークン（署名・aud・exp・nonce・tid が GUID で iss が https://login.microsoftonline.com/{tid}/v2.0）を検証する。
+        メールのドメインの学園の方式が Microsoft で、tid がその学園の許可テナントのときだけ通す。本人は tid＋oid で識別する。
+        失敗は /login?error= に理由のコード（microsoft_unavailable・microsoft_tenant_not_allowed・microsoft_domain_not_allowed・
+        microsoft_account_exists・microsoft_tenant_mismatch・auth_failed）を付けて戻す。
+        学校の管理者の「組織全体の同意」の戻り（admin_consent=True）は /login?error=microsoft_admin_consent_done へ戻す（tenant は使わない）。
+      parameters:
+        - in: query
+          name: code
+          schema: { type: string }
+        - in: query
+          name: state
+          schema: { type: string }
+        - in: query
+          name: admin_consent
+          schema: { type: string }
+      security: []
+      responses:
+        "303": { description: フロントエンド（/auth/callback またはログイン画面）へリダイレクト }
 
   /api/auth/oauth/exchange:
     post:
@@ -4142,6 +4221,10 @@ paths:
     put:
       tags: [admin-organizations]
       summary: 組織を更新
+      description: |
+        ログインの設定（SOCAIAGENT-985）も変えられる。同じドメインは1つの方式にしか設定できない:
+        別の学園のドメイン・テナント ID と重なる、または方式が microsoft で学校の SAML の許すドメインと重なると 409。
+        応答の microsoft_admin_consent_url は、方式が microsoft でテナント ID がある学園に付く（学校の管理者に渡す同意の URL）。
       security: [{ adminAuth: [] }]
       parameters:
         - in: path
@@ -4149,11 +4232,27 @@ paths:
           required: true
           schema:
             type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                status: { type: string, enum: [active, disabled] }
+                plan: { type: string, enum: [free, standard, pro] }
+                contract_start_date: { type: string, description: YYYY-MM-DD。空で解除 }
+                contract_end_date: { type: string, description: YYYY-MM-DD。空で解除 }
+                login_method: { type: string, enum: [none, microsoft, saml] }
+                email_domains: { type: array, items: { type: string }, description: 学園のメールのドメイン（小文字にそろえる） }
+                entra_tenant_id: { type: string, description: 許可する Entra のテナント ID（GUID）。空で解除 }
       responses:
         "200":
           description: 成功
+        "400": { description: 入力の誤り（方式・ドメインの形・GUID でないテナント ID・microsoft なのにドメインかテナント ID が空） }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/PlatformAdminOnly" }
+        "409": { description: ドメインまたはテナント ID が別の学園・学校の SAML で使われている }
 
   /api/admin/organizations/{id}/members:
     get:
@@ -6057,6 +6156,7 @@ paths:
         変更は監査ログに残す。
         testing・enabled にするには、読める IdP のメタデータ（HTTP-Redirect の SSO の宛先と署名の証明書を含む）と、
         ログインを許すメールのドメインが1つ以上要る。
+        同じドメインは1つの方式にしか設定できない（SOCAIAGENT-985）。ログイン方式を Microsoft にした学園のドメインは 409。
       security: [{ adminAuth: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: integer } }
@@ -6075,6 +6175,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { description: 学校がいない }
+        "409": { description: 許すドメインが、ログイン方式を Microsoft にした学園のドメインと重なる（SOCAIAGENT-985） }
   /api/admin/schools/{id}/interview-video-retention:
     put:
       tags: [admin-schools]

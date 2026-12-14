@@ -33,6 +33,9 @@ func SetupAuthRoutes(api *echo.Group, authController *authcontrollers.AuthContro
 	auth.GET("/google/callback", oauthController.GoogleCallback)
 	auth.GET("/github", oauthController.GitHubLogin)
 	auth.GET("/github/callback", oauthController.GitHubCallback)
+	// 学校の Microsoft（Entra ID）でのログイン（SOCAIAGENT-985）。入口は「学校のメールアドレス」欄だけ
+	auth.GET("/microsoft", oauthController.MicrosoftLogin)
+	auth.GET("/microsoft/callback", oauthController.MicrosoftCallback)
 	// OAuth 完了時の短命コードの交換。FE の Route Handler からサーバー間で呼ぶ (SOCAIAGENT-683)
 	auth.POST("/oauth/exchange", oauthController.ExchangeCode, echomw.BodyLimit("4K"))
 

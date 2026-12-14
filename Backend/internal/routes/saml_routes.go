@@ -10,6 +10,10 @@ import (
 
 // SetupSAMLRoutes は学校ごとの SAML ログインの経路（SOCAIAGENT-858）。
 func SetupSAMLRoutes(api *echo.Group, c *authcontrollers.SAMLController, userRepo *repositories.UserRepository, adminSecret string) {
+	// 「学校のメールアドレス」欄の振り分け（Microsoft / SAML。SOCAIAGENT-985）。認証不要。
+	// 学園・学校の有無を探れる性質は既存の /auth/saml/lookup と同じなので、扱いもそろえる
+	api.GET("/auth/school-login/lookup", c.SchoolLoginLookup)
+
 	saml := api.Group("/auth/saml")
 	saml.GET("/lookup", c.Lookup)
 	saml.GET("/:school_id", c.SchoolOption)

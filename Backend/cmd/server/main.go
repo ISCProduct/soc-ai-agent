@@ -461,7 +461,14 @@ func main() {
 	authController := authcontrollers.NewAuthController(authService, cfg.UserSecret)
 	oauthController := authcontrollers.NewOAuthController(oauthService, organizationService, auth.NewOAuthCodeStore(rdb))
 	// 学校ごとの SAML ログイン（SOCAIAGENT-858）。ログイン要求は IdP での入力を待つ間だけ預ける
-	samlService := samlsso.NewService(repositories.NewSchoolSAMLConfigRepository(db), schoolRepo, auth.NewOAuthCodeStoreWithTTL(rdb, samlsso.LoginRequestTTL), config.OAuthBaseURL)
+	schoolSAMLConfigRepo := repositories.NewSchoolSAMLConfigRepository(db)
+	samlService := samlsso.NewService(schoolSAMLConfigRepo, schoolRepo, auth.NewOAuthCodeStoreWithTTL(rdb, samlsso.LoginRequestTTL), config.OAuthBaseURL)
+	// 学園のログインの設定（SOCAIAGENT-985）。同じドメインは1つの方式にしか設定できないよう、互いに重複を確かめる
+	samlService.SetOrganizations(organizationRepo)
+	organizationService.SetSAMLConfigs(schoolSAMLConfigRepo)
+	// Microsoft（Entra ID）でのログイン。設定（MICROSOFT_*）が無ければ使えない（入口で microsoft_unavailable）
+	oauthService.SetMicrosoftOrganizations(organizationService)
+	oauthController.SetMicrosoft(oauthService)
 	if spKey, spCert, err := samlsso.LoadSPKeyFromEnv(); err != nil {
 		slog.Error("SAML の SP の鍵を読めません。鍵なしで動かします", "error", err)
 	} else if spKey != nil {
@@ -553,6 +560,9 @@ func main() {
 	// 本人退会も、管理者による退会・日次のパージ・アクセス遮断と同じインスタンスを使う。
 	authService.SetDeletionService(userDeletionService)
 	adminOrganizationController := admincontrollers.NewAdminOrganizationController(organizationService)
+	if oauthConfig.Microsoft != nil {
+		adminOrganizationController.SetMicrosoftAdminConsentURL(oauthConfig.MicrosoftAdminConsentURL)
+	}
 	adminSchoolController := admincontrollers.NewAdminSchoolController(schoolService)
 	// 掲載申請の審査キュー (#1507)。申請テーブルと承認リスト(school_company_approvals)を束ねる。
 	adminSchoolAppController := admincontrollers.NewAdminSchoolApplicationController(

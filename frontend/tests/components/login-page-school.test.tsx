@@ -4,8 +4,11 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { LoginPage } from '@/components/auth/LoginPage'
 import { samlErrorMessage } from '@/components/auth/SchoolLoginSection'
+import { navigateTo } from '@/lib/navigation'
 
 jest.mock('@/components/layout/StudentThemeToggle', () => ({ StudentThemeToggle: () => null }))
+jest.mock('@/lib/navigation', () => ({ navigateTo: jest.fn() }))
+const navigateToMock = navigateTo as jest.MockedFunction<typeof navigateTo>
 
 function jsonResponse(status: number, body: unknown) {
   return { ok: status >= 200 && status < 300, status, json: async () => body }
@@ -52,7 +55,7 @@ describe('LoginPage の学校のアカウントでのログイン（SOCAIAGENT-8
     fireEvent.change(screen.getByLabelText(/学校のメールアドレス/), { target: { value: 'taro@other.example.com' } })
     fireEvent.click(screen.getByRole('button', { name: '次へ' }))
     expect(await screen.findByText(/学校のアカウントでのログインに対応していません/)).toBeInTheDocument()
-    expect(fetchMock.mock.calls[0][0]).toBe('/api/auth/saml/lookup?email=taro%40other.example.com')
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/auth/school-login/lookup?email=taro%40other.example.com')
   })
   it('Object の組み込みの名前を理由のコードにしても出さない', () => {
     expect(samlErrorMessage('__proto__')).toBeNull()
@@ -92,5 +95,57 @@ describe('LoginPage の学校のアカウントでのログイン（SOCAIAGENT-8
     fireEvent.click(screen.getByRole('button', { name: 'もう一度試す' }))
     expect(await screen.findByText(/学校のログイン画面に移ります/)).toBeInTheDocument()
     expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('LoginPage の学校のメールアドレス欄の振り分け（SOCAIAGENT-985）', () => {
+  beforeEach(() => navigateToMock.mockClear())
+  afterEach(() => jest.restoreAllMocks())
+
+  async function submitSchoolEmail(email: string) {
+    render(<LoginPage onAuthSuccess={jest.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: '学校のアカウントでログイン' }))
+    fireEvent.change(screen.getByLabelText(/学校のメールアドレス/), { target: { value: email } })
+    fireEvent.click(screen.getByRole('button', { name: '次へ' }))
+  }
+
+  it('Microsoft の学園なら、アドレスを付けて Microsoft のログインへ進む', async () => {
+    global.fetch = jest.fn().mockResolvedValue(jsonResponse(200, { method: 'microsoft', available: true })) as unknown as typeof fetch
+    const go = navigateToMock
+    await submitSchoolEmail(' S1@a.example.ac.jp ')
+    await waitFor(() => expect(go).toHaveBeenCalledWith('/api/auth/oauth/start?provider=microsoft&email=S1%40a.example.ac.jp'))
+  })
+
+  it('SAML の学校なら、従来どおり学校の SAML のログインへ進む', async () => {
+    global.fetch = jest.fn().mockResolvedValue(jsonResponse(200, { method: 'saml', school_id: 7, idp_display_name: '' })) as unknown as typeof fetch
+    const go = navigateToMock
+    await submitSchoolEmail('s1@st.example.ac.jp')
+    await waitFor(() => expect(go).toHaveBeenCalledWith('/api/auth/oauth/start?provider=saml&school=7'))
+  })
+
+  it('Microsoft の設定が無い環境では進まず、いまは使えないと出す', async () => {
+    global.fetch = jest.fn().mockResolvedValue(jsonResponse(200, { method: 'microsoft', available: false })) as unknown as typeof fetch
+    const go = navigateToMock
+    await submitSchoolEmail('s1@a.example.ac.jp')
+    expect(await screen.findByText(/いまは使えません/)).toBeInTheDocument()
+    expect(go).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['microsoft_unavailable', /いまは使えません/],
+    ['microsoft_tenant_not_allowed', /この学校の利用に登録されていません/],
+    ['microsoft_domain_not_allowed', /学校のメールアドレスのアカウントでサインインしてください/],
+    ['microsoft_account_exists', /既に登録されています/],
+    ['microsoft_tenant_mismatch', /別の学園のアカウントです/],
+  ])('Microsoft の拒否の理由（%s）を日本語で出す', (code, text) => {
+    global.fetch = jest.fn() as unknown as typeof fetch
+    render(<LoginPage onAuthSuccess={jest.fn()} loginErrorCode={code} />)
+    expect(screen.getByRole('alert')).toHaveTextContent(text)
+  })
+
+  it('学校の管理者の同意の完了は、失敗ではなく完了として出す', () => {
+    global.fetch = jest.fn() as unknown as typeof fetch
+    render(<LoginPage onAuthSuccess={jest.fn()} loginErrorCode="microsoft_admin_consent_done" />)
+    expect(screen.getByText(/組織全体の同意が済みました/)).toBeInTheDocument()
   })
 })

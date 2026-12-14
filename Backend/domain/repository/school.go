@@ -47,4 +47,7 @@ type SchoolSAMLConfigRepository interface {
 	Save(ctx context.Context, cfg *models.SchoolSAMLConfig) error
 	// ListEnabled はログインに使える（status=enabled）設定を返す。メールのドメインから学校を探すのに使う。
 	ListEnabled(ctx context.Context) ([]models.SchoolSAMLConfig, error)
+	// ListWithDomains は状態を問わず、許すメールのドメインを設定した学校の設定を返す（SOCAIAGENT-985）。
+	// 学園のドメインとの重複を確かめるのに使う。
+	ListWithDomains(ctx context.Context) ([]models.SchoolSAMLConfig, error)
 }

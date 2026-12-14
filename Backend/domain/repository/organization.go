@@ -1,6 +1,10 @@
 package repository
 
-import "Backend/internal/models"
+import (
+	"context"
+
+	"Backend/internal/models"
+)
 
 // OrganizationRepository はテナント（組織）とメンバーシップの永続化インターフェース。
 type OrganizationRepository interface {
@@ -9,6 +13,9 @@ type OrganizationRepository interface {
 	FindByID(id uint) (*models.Organization, error)
 	FindBySlug(slug string) (*models.Organization, error)
 	List(limit, offset int) ([]models.Organization, int64, error)
+	// ListWithLoginSettings はメールのドメインか Entra のテナント ID を設定した学園を返す（SOCAIAGENT-985）。
+	// ドメインから学園を引く・ドメインとテナントの重複を確かめるのに使う。学園の数は少ないので全件を返す。
+	ListWithLoginSettings(ctx context.Context) ([]models.Organization, error)
 
 	UpdateMembership(m *models.OrganizationMembership) error
 	FindMembership(organizationID, userID uint) (*models.OrganizationMembership, error)

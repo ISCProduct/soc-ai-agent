@@ -63,6 +63,13 @@ func (r *OrganizationRepository) FindBySlug(slug string) (*models.Organization, 
 	return &org, nil
 }
 
+// ListWithLoginSettings はメールのドメインか Entra のテナント ID を設定した学園を返す（SOCAIAGENT-985）。
+func (r *OrganizationRepository) ListWithLoginSettings(ctx context.Context) ([]models.Organization, error) {
+	var orgs []models.Organization
+	err := r.db.WithContext(ctx).Where("email_domains <> '' OR entra_tenant_id IS NOT NULL").Order("id ASC").Find(&orgs).Error
+	return orgs, err
+}
+
 func (r *OrganizationRepository) List(limit, offset int) ([]models.Organization, int64, error) {
 	if limit <= 0 {
 		limit = 25

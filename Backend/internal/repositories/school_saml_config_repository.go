@@ -43,3 +43,9 @@ func (r *SchoolSAMLConfigRepository) ListEnabled(ctx context.Context) ([]models.
 	err := r.db.WithContext(ctx).Where("status = ?", models.SAMLStatusEnabled).Order("school_id").Find(&cfgs).Error
 	return cfgs, err
 }
+
+func (r *SchoolSAMLConfigRepository) ListWithDomains(ctx context.Context) ([]models.SchoolSAMLConfig, error) {
+	var cfgs []models.SchoolSAMLConfig
+	err := r.db.WithContext(ctx).Where("allowed_email_domains <> ''").Order("school_id").Find(&cfgs).Error
+	return cfgs, err
+}
