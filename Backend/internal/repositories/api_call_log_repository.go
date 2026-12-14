@@ -2,6 +2,7 @@ package repositories
 
 import (
 	"Backend/internal/models"
+	"Backend/internal/usagectx"
 	"context"
 	"errors"
 	"fmt"
@@ -245,13 +246,25 @@ func (r *APICallLogRepository) TotalCostSince(since time.Time) (float64, error) 
 // 今の Web 検索は Responses API の web_search ツールで、行のモデル名は gpt-4o-mini などになり、
 // 回数は web_search_calls に入る（SOCAIAGENT-555）。それを数える。web_search_calls が無かった以前の行
 // （モデル名に search を含む検索モデルの行）は、今までどおり 1 行を 1 回と数える（SOCAIAGENT-992）。
+//
+// web_search_calls は機能をまたいで記録される（職務経歴書レビューの RAG なども入る）ので、
+// 企業の検索・取得の機能（companySearchBudgetFeatures）の行だけを数える。
 func (r *APICallLogRepository) CountSearchCallsSince(since time.Time) (int64, error) {
 	var count int64
 	err := r.db.Model(&models.APICallLog{}).
 		Select("COALESCE(SUM(CASE WHEN web_search_calls > 0 THEN web_search_calls ELSE 1 END), 0)").
-		Where("called_at >= ? AND (web_search_calls > 0 OR LOWER(model) LIKE ?)", since, "%search%").
+		Where("called_at >= ? AND feature IN ? AND (web_search_calls > 0 OR LOWER(model) LIKE ?)",
+			since, companySearchBudgetFeatures, "%search%").
 		Scan(&count).Error
 	return count, err
+}
+
+// companySearchBudgetFeatures は企業 Search の月次予算（#587）で数える機能。企業の検索・解析・巡回・求人の取得。
+var companySearchBudgetFeatures = []string{
+	usagectx.FeatureCompanySearch,
+	usagectx.FeatureCompanyParse,
+	usagectx.FeatureCompanyCrawl,
+	usagectx.FeatureCompanyJobFetch,
 }
 
 const apiCallLogRetentionLock = "api_call_log_retention"

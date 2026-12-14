@@ -33,6 +33,20 @@ func TestCountSearchCallsSince_CountsWebSearchCallsMySQL(t *testing.T) {
 	}
 	for i := range rows {
 		rows[i].Feature = "company_search"
+	}
+	// 企業の検索・取得の、ほかの機能の行も数える
+	rows = append(rows,
+		models.APICallLog{Model: "gpt-4o-mini", WebSearchCalls: 1, Feature: "company_job_fetch", CalledAt: inMonth},
+		models.APICallLog{Model: "gpt-4o-mini", WebSearchCalls: 1, Feature: "company_crawl", CalledAt: inMonth},
+		models.APICallLog{Model: "gpt-4o-mini", WebSearchCalls: 1, Feature: "company_parse", CalledAt: inMonth},
+	)
+	// 予算の対象外の機能の検索は数えない（職務経歴書レビューの RAG・機能名の無い行）
+	rows = append(rows,
+		models.APICallLog{Model: "gpt-4o-mini", WebSearchCalls: 3, Feature: "resume_review", CalledAt: inMonth},
+		models.APICallLog{Model: "gpt-4o-mini-search-preview", WebSearchCalls: 0, Feature: "es_review", CalledAt: inMonth},
+		models.APICallLog{Model: "gpt-4o-mini", WebSearchCalls: 1, Feature: "unknown", CalledAt: inMonth},
+	)
+	for i := range rows {
 		if err := db.Create(&rows[i]).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -42,7 +56,7 @@ func TestCountSearchCallsSince_CountsWebSearchCallsMySQL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != 4 {
-		t.Fatalf("当月の Web 検索の回数 = %d, want 4（1 + 2 + 以前の検索モデルの行 1）", got)
+	if got != 7 {
+		t.Fatalf("当月の企業 Search の回数 = %d, want 7（company_search の 1 + 2 + 以前の検索モデルの行 1、求人・巡回・解析の 1 ずつ。対象外の機能は除く）", got)
 	}
 }

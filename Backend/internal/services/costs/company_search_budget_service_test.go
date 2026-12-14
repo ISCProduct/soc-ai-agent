@@ -85,8 +85,9 @@ func TestCompanySearchBudgetService_StatusUsesJSTMonthBoundary(t *testing.T) {
 
 	wantSince := time.Date(2026, 3, 1, 0, 0, 0, 0, jst)
 	// 回数は web_search_calls の合計（以前の検索モデルの行は 1 回）で数える（SOCAIAGENT-992）
-	mock.ExpectQuery("SELECT COALESCE\\(SUM\\(CASE WHEN web_search_calls > 0 THEN web_search_calls ELSE 1 END\\), 0\\) FROM `api_call_logs` WHERE called_at >= \\? AND \\(web_search_calls > 0 OR LOWER\\(model\\) LIKE \\?\\)").
-		WithArgs(wantSince, "%search%").
+	// 企業の検索・取得の機能の行だけを数える（職務経歴書レビューの RAG などは除く）
+	mock.ExpectQuery("SELECT COALESCE\\(SUM\\(CASE WHEN web_search_calls > 0 THEN web_search_calls ELSE 1 END\\), 0\\) FROM `api_call_logs` WHERE called_at >= \\? AND feature IN \\(\\?,\\?,\\?,\\?\\) AND \\(web_search_calls > 0 OR LOWER\\(model\\) LIKE \\?\\)").
+		WithArgs(wantSince, "company_search", "company_parse", "company_crawl", "company_job_fetch", "%search%").
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(3))
 
 	svc := NewCompanySearchBudgetService(repositories.NewAPICallLogRepository(db), nil)
