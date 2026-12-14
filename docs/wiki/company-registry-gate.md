@@ -37,11 +37,12 @@ Notion の PRD・DesignDoc（#2165 / SOCAIAGENT-356）の3段の公開のうち�
 | マッチング結果 | `UserCompanyMatchRepository.FindTopMatchesByUserAndSession` |
 | お気に入り | `UserCompanyMatchRepository.FindFavoritedByUser` |
 | 企業検索（`GET /api/companies/search`）と検索の選択肢（業界・職種） | `CompanySearchRepository.visible` / `SearchOptions` |
+| 企業の市場情報（`GET /api/companies/:id/market-info`・`GET /api/companies/market-info`） | `activeCompanyExists`（`GetMarketInfoByCompanyID`・`GetAllMarketInfo`。企業詳細と同じく非公開・削除済みも除く） |
 | 企業の求人一覧・職種での絞り込み | `publishedCompanyExists`（`GetJobPositionsByCompany`・企業検索の職種の条件） |
 | 面接・履歴書の企業情報、企業研究AIチャット、企業名の候補、企業名のバリデーションの候補 | `CompanyPublicRepository` の `FindByID` / `FindByName` / `FindAllActiveNames` / `FindByIDs` / `FindByCorporateNumber` / `FindJobPositionByID`（基底から引き継ぐほかのメソッドにはゲートが掛からない。`company_public_repository_guard_test.go` が許可リストで管理する） |
 
 管理画面の一覧・集計は絞らない（照合できていない企業を把握して是正するため）。
-企業の関係・相関図・市場情報は、この段では絞っていない（相関図には登記の状態による別の除外がある。
+企業の関係・相関図は、この段では絞っていない（相関図には登記の状態による別の除外がある。
 一覧・詳細と同じ条件に揃えるかは後続の段で決める）。
 
 ### 有効にする手順
