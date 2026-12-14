@@ -29,12 +29,16 @@ type StudentTagView struct {
 type StudentListItem struct {
 	repositories.StudentSearchRow
 	Tags []StudentTagView `json:"tags"`
+	// Pseudonym は審査前の企業に見せる仮名（企業ごとに異なる）。審査済みの企業には付けない（SOCAIAGENT-907）。
+	Pseudonym string `json:"pseudonym,omitempty"`
 }
 
 // StudentSearchResult は一覧APIのレスポンス。
 type StudentSearchResult struct {
 	Items []StudentListItem `json:"items"`
 	Total int64             `json:"total"`
+	// Restricted は審査前の企業向けに絞った一覧であること。詳細・タグ・AI 検索・スカウトは使えない。
+	Restricted bool `json:"restricted"`
 }
 
 type semanticSearcher interface {

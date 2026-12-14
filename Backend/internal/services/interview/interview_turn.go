@@ -100,7 +100,7 @@ func (s *InterviewService) Turn(
 	history, turnKey := s.turnHistory(sessionID, userText)
 
 	// Chat: 面接官として返答生成
-	systemPrompt := s.interviewerSystemPrompt(userID, buildInterviewSystemPrompt(
+	systemPrompt := s.interviewerSystemPrompt(ctx, userID, buildInterviewSystemPrompt(
 		companyName,
 		companyReading,
 		position,
@@ -377,8 +377,10 @@ func (s *InterviewService) turnHistory(sessionID uint, userText string) ([]map[s
 	return history, turnKey
 }
 
-// interviewerSystemPrompt はプロフィール由来の文脈と氏名の扱いの指示を、システムプロンプトの前に足す。
-func (s *InterviewService) interviewerSystemPrompt(userID uint, systemPrompt string) string {
+// interviewerSystemPrompt はプロフィール由来の文脈と氏名の扱いの指示を前に、面接の段階の方針を後ろに足す。
+func (s *InterviewService) interviewerSystemPrompt(ctx context.Context, userID uint, systemPrompt string) string {
+	// 面接の段階（SOCAIAGENT-853）。指定なしなら何も足さない
+	systemPrompt += interviewStageSection(InterviewStageFromContext(ctx))
 	if s.crossFeature != nil {
 		if profileCtx := s.crossFeature.BuildInterviewContextFromUser(userID); profileCtx != "" {
 			systemPrompt = profileCtx + "\n" + systemPrompt
@@ -411,7 +413,7 @@ func (s *InterviewService) speakReply(
 	session *models.InterviewSession,
 	aiText, companyName, companyReading string,
 ) ([]byte, aifailover.Outcome) {
-	voice := ttsVoiceForGenderAndLang(session.InterviewerGender, session.Language)
+	voice := ttsVoiceForInterviewer(session.InterviewerGender, session.Language)
 	ttsText := applyCompanyReadingForTTS(aiText, companyName, companyReading)
 	ttsStart := time.Now()
 	audio, ttsOutcome, err := s.speak(ctx, ttsText, voice)
@@ -492,7 +494,7 @@ func (s *InterviewService) StartTurn(
 
 	plan := s.planTurnQuestion(ctx, session, userID, companyID, position, companyName, "", true, totalQuestions)
 
-	systemPromptStart := s.interviewerSystemPrompt(userID, buildInterviewSystemPrompt(
+	systemPromptStart := s.interviewerSystemPrompt(ctx, userID, buildInterviewSystemPrompt(
 		companyName,
 		companyReading,
 		position,

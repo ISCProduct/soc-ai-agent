@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { SERVER_BACKEND_URL } from '@/lib/auth/session-cookies'
 import { respondWithStudentSession } from '@/lib/auth/issue-session'
 import { rejectCrossSiteSessionPost } from '@/lib/auth/session-request'
-import { buildProxyNetworkErrorResponse, extractUserAuthHeaders } from '@/lib/api-proxy'
+import { buildProxyNetworkErrorResponse, encodePathSegments, extractUserAuthHeaders } from '@/lib/api-proxy'
 import { measureTransfer } from '@/lib/transfer-timing'
 
 /**
@@ -10,11 +10,15 @@ import { measureTransfer } from '@/lib/transfer-timing'
  * X-User-Token は middleware が httpOnly Cookie から付ける（extractUserAuthHeaders で引き継ぐ）ので、
  * 画面は JWT を持たなくてよい。中継するのは下の許可リストに合うパスだけ。
  */
+const GROWTH_HISTORY = /^user\/growth-history$/
+
 const ALLOWED_PATHS = [
   // ログイン・本登録・ゲスト作成。応答のトークンはここで Cookie にし、画面へは渡さない
   /^auth\/(login|register|guest)$/,
   /^interviews(\/|$)/,
   /^user\/(preferences|industries|guidances|training-consent|scouts|scout-blocks|interview-video-retention)(\/|$)/,
+  // 成長履歴は読み取り1本だけ（配下パス・GET 以外は中継しない）(SOCAIAGENT-917)
+  GROWTH_HISTORY,
   /^auth\/user$/,
   /^realtime\/token$/,
 ]
@@ -38,8 +42,15 @@ function wantsGuestPromotion(body: ArrayBuffer | undefined): boolean {
 }
 
 async function proxy(request: NextRequest, path: string[]): Promise<NextResponse> {
+  const encodedPath = encodePathSegments(path)
+  if (encodedPath === null) {
+    return NextResponse.json({ error: 'not found' }, { status: 404 })
+  }
   const joined = path.join('/')
-  if (path.some((seg) => seg === '' || seg === '.' || seg === '..') || !ALLOWED_PATHS.some((re) => re.test(joined))) {
+  if (!ALLOWED_PATHS.some((re) => re.test(joined))) {
+    return NextResponse.json({ error: 'not found' }, { status: 404 })
+  }
+  if (GROWTH_HISTORY.test(joined) && request.method !== 'GET') {
     return NextResponse.json({ error: 'not found' }, { status: 404 })
   }
 
@@ -68,7 +79,7 @@ async function proxy(request: NextRequest, path: string[]): Promise<NextResponse
   let res: Response
   const requestedAt = Date.now()
   try {
-    res = await fetch(`${SERVER_BACKEND_URL}/api/${joined}${request.nextUrl.search}`, {
+    res = await fetch(`${SERVER_BACKEND_URL}/api/${encodedPath}${request.nextUrl.search}`, {
       method: request.method,
       headers,
       body,

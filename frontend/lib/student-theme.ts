@@ -293,9 +293,12 @@ export function createStudentMuiTheme(mode: StudentThemeMode) {
             '&.Mui-focusVisible': {
               outline: FOCUS_OUTLINE,
               outlineOffset: 2,
-              // メニュー・リスト・タブの項目は、はみ出しを隠す親（Menu の Paper・Tabs のスクロール枠）の中にあり、外側の枠は切れる。
-              // 枠を内側に描く。MuiMenuItem などの側で上書きすると、ButtonBase のこの規則が後に入って負けるので、ここに書く。
-              '&.MuiMenuItem-root, &.MuiListItemButton-root, &.MuiTab-root': { outlineOffset: -FOCUS_WIDTH[mode] },
+              // メニュー・リスト・タブ・カードの項目は、はみ出しを隠す親（Menu の Paper・Tabs のスクロール枠・
+              // 面接履歴カードの overflow:hidden）の中にあり、外側の枠は切れる。枠を内側に描く。
+              // MuiMenuItem などの側で上書きすると、ButtonBase のこの規則が後に入って負けるので、ここに書く。
+              '&.MuiMenuItem-root, &.MuiListItemButton-root, &.MuiTab-root, &.MuiCardActionArea-root': {
+                outlineOffset: -FOCUS_WIDTH[mode],
+              },
             },
           },
         },

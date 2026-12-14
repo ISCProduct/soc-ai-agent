@@ -78,6 +78,9 @@ func (s *matchingCompanyRepo) FindJobPositionsByCompany(uint) ([]models.CompanyJ
 func (s *matchingCompanyRepo) ListJobPositions(*uint, *uint, int) ([]models.CompanyJobPosition, error) {
 	return nil, nil
 }
+func (s *matchingCompanyRepo) ListJobPositionsPage(context.Context, *uint, *uint, int, int) ([]models.CompanyJobPosition, error) {
+	return nil, nil
+}
 func (s *matchingCompanyRepo) CreateOrUpdateWeightProfile(*models.CompanyWeightProfile) error {
 	return nil
 }
@@ -136,7 +139,7 @@ type matchingMatchRepo struct {
 }
 
 func (s *matchingMatchRepo) CreateOrUpdate(*models.UserCompanyMatch) error { return nil }
-func (s *matchingMatchRepo) CreateOrUpdateBatch(matches []*models.UserCompanyMatch) (int, error) {
+func (s *matchingMatchRepo) CreateOrUpdateBatch(_ uint, _ string, matches []*models.UserCompanyMatch) (int, error) {
 	s.batchCalls++
 	s.saved = len(matches)
 	s.savedMatches = matches
@@ -257,4 +260,8 @@ func TestLoadAllPublishedCompanies_FetchErrorDropsPartial(t *testing.T) {
 	if got != nil {
 		t.Fatalf("partial result leaked: %d companies", len(got))
 	}
+}
+
+func (s *matchingMatchRepo) FindTopMatchesByScore(_ context.Context, userID uint, sessionID string, limit int) ([]*models.UserCompanyMatch, error) {
+	return s.FindTopMatchesByUserAndSession(userID, sessionID, limit)
 }

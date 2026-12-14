@@ -98,6 +98,12 @@ argument-hint: <実装したい機能やバグの概要>
 10. **書き戻し** … 3ページとも `Issue番号` / `GitHub` / `Name`（`#N ` 先頭）/ `Backlogキー` を更新。`ステータス` がある DB（PRD / DesignDoc）は `承認済み`
 
     - **`Backlogキー`**: 手順4で得た `SOCAIAGENT-N` をそのまま入れる。
+    - **GitHub の Issue 番号がまだ振られていないとき**（同期は15分ごとの設定だが、実際には1日に数回しか動かないことがある）は、空欄のまま終えない。
+      - `GitHub` 欄に `未採番（Backlog→GitHub 同期待ち）` と書く。`Issue番号` は数値欄なので空のままにする。
+      - `Name` は `[SOCAIAGENT-N] ...` のままにする。`#N` は番号が振られてから付ける。
+      - 完了報告にも「GitHub Issue は未採番」と書き、採番されたら `Issue番号` / `GitHub`（Issue の URL）/ `Name`（`#N ` 先頭）を書き戻す。
+      - 急ぐときは `gh workflow run backlog-to-github-issue.yml --ref main` で同期を手動で動かしてよい。
+      - Backlog キーが無い、または複数ある場合も、`GitHub` 欄に `未採番（Backlogキーなし）`・`未採番（Backlogキーが複数）` と理由を書く。
     - **`ステータス` は `承認済み`**。`レビュー中` にしない。起票まで進んだ時点で内容は合意済みであり、`レビュー中` のまま誰も動かさないため、実際に全件が止まっていた。
     - `完了` にするのは **main へ昇格した後**。`/pr` は `develop` 宛てなので、
       develop へ入っただけでは release / main のレビューと本番反映が残っている。
