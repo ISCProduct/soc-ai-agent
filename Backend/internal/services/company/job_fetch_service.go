@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"strings"
@@ -226,6 +227,13 @@ func (s *JobFetchService) pushContextToRAG(requestID, companyName, contextType, 
 		return
 	}
 	defer resp.Body.Close()
+	// 接続を使い回せるよう本文を読み捨てる（RAG のエラー文には登録した内容が入りうるので、ログには出さない）
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64*1024))
+	// RAG 側の失敗（2xx 以外）を成功として記録しない（SOCAIAGENT-966）
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		log.Printf("rag push failed company=%q type=%s status=%d", companyName, contextType, resp.StatusCode)
+		return
+	}
 	log.Printf("rag push ok company=%q type=%s status=%d", companyName, contextType, resp.StatusCode)
 }
 

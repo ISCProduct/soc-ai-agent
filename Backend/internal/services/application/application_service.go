@@ -31,6 +31,11 @@ type StatusEventRecorder interface {
 	RecordStatusEvent(ctx context.Context, ev *models.ApplicationStatusEvent) error
 }
 
+// InterviewLister は応募に付いた本選考の面接の予定（SOCAIAGENT-911。repositories.SelectionRepository が満たす）。
+type InterviewLister interface {
+	ListInterviews(ctx context.Context, applicationIDs []uint) ([]models.SelectionInterview, error)
+}
+
 // ApplicationService 応募・選考ステータス管理サービス
 type ApplicationService struct {
 	appRepo    *repositories.UserApplicationStatusRepository
@@ -40,6 +45,12 @@ type ApplicationService struct {
 	collective CollectiveActionRecorder
 	scores     ScoreSnapshotReader
 	events     StatusEventRecorder
+	interviews InterviewLister
+}
+
+// SetInterviewLister は、公開日時を先にした不採用で面接の予定と重ならないかを見る読み口を設定する。
+func (s *ApplicationService) SetInterviewLister(l InterviewLister) {
+	s.interviews = l
 }
 
 // SetNotifier は選考ステータスの更新を学生へ知らせる通知を設定する（#2033）。
@@ -106,13 +117,44 @@ var userAllowedTransitions = map[string][]string{
 
 // adminAllowedTransitions 管理者が実行できる遷移（ユーザー遷移 + 選考進捗更新）
 var adminAllowedTransitions = map[string][]string{
-	"not_applied":           {"applied"},
-	"applied":               {"document_screening", "rejected", "withdrawn"},
-	"document_screening":    {"document_passed", "rejected", "withdrawn"},
-	"document_passed":       {"interview_scheduled", "withdrawn"},
-	"interview_scheduled":   {"interview_in_progress", "withdrawn"},
+	"not_applied":        {"applied"},
+	"applied":            {"document_screening", "rejected", "withdrawn"},
+	"document_screening": {"document_passed", "rejected", "withdrawn"},
+	// 書類通過・面接予定からの不採用は、選考ステップの不合格と連動させるために足した（SOCAIAGENT-911）。
+	"document_passed":       {"interview_scheduled", "rejected", "withdrawn"},
+	"interview_scheduled":   {"interview_in_progress", "rejected", "withdrawn"},
 	"interview_in_progress": {"offered", "rejected", "withdrawn"},
 	"offered":               {"accepted", "withdrawn"},
+}
+
+const (
+	// maxResultDiscloseDelay は不採用の公開日時を先に延ばせる上限。学生を長く待たせないため。
+	maxResultDiscloseDelay = 14 * 24 * time.Hour
+	// resultDisclosePastTolerance は公開日時に過去を指定したとき、時計のずれとして即時公開に寄せる幅。
+	resultDisclosePastTolerance = 5 * time.Minute
+)
+
+// ErrInvalidResultDiscloseAt は不採用の公開日時の誤り（422）。
+var ErrInvalidResultDiscloseAt = errors.New("invalid_result_disclose_at")
+
+// resultDisclosure は不採用にするときの公開日時を検証し、同じ UPDATE で書く列を返す（SOCAIAGENT-911）。
+// deferred が true なら公開日時まで学生へ見せず、通知もしない（前の状態を残す）。
+// discloseAt が nil か今以前なら即時に公開する。
+func resultDisclosure(app *models.UserApplicationStatus, discloseAt *time.Time, now time.Time) (map[string]any, bool, error) {
+	if discloseAt == nil || !discloseAt.After(now) {
+		if discloseAt != nil && discloseAt.Before(now.Add(-resultDisclosePastTolerance)) {
+			return nil, false, fmt.Errorf("%w: 結果の公開日時に過去の日時は指定できません", ErrInvalidResultDiscloseAt)
+		}
+		return map[string]any{"result_disclose_at": now}, false, nil
+	}
+	if discloseAt.After(now.Add(maxResultDiscloseDelay)) {
+		return nil, false, fmt.Errorf("%w: 結果の公開日時は14日以内にしてください", ErrInvalidResultDiscloseAt)
+	}
+	return map[string]any{
+		"result_disclose_at":              discloseAt.UTC(),
+		"status_before_result":            normalizeLegacyStatus(app.Status),
+		"status_updated_at_before_result": app.StatusUpdatedAt,
+	}, true, nil
 }
 
 func isValidStatus(status string) bool {
@@ -244,10 +286,11 @@ func (s *ApplicationService) UpdateStatus(applicationID uint, userID uint, statu
 	if isAdmin {
 		role = "staff"
 	}
-	return s.updateStatus(applicationID, userID, status, notes, isAdmin, role)
+	return s.updateStatus(applicationID, userID, status, notes, isAdmin, role, nil)
 }
 
-func (s *ApplicationService) updateStatus(applicationID uint, userID uint, status string, notes *string, isAdmin bool, actorRole string) (*models.UserApplicationStatus, error) {
+// updateStatus の discloseAt は不採用の公開日時（企業だけが渡す）。不採用以外では使わない。
+func (s *ApplicationService) updateStatus(applicationID uint, userID uint, status string, notes *string, isAdmin bool, actorRole string, discloseAt *time.Time) (*models.UserApplicationStatus, error) {
 	if !isValidStatus(status) {
 		return nil, fmt.Errorf("invalid_status: 無効なステータス %s", status)
 	}
@@ -262,6 +305,10 @@ func (s *ApplicationService) updateStatus(applicationID uint, userID uint, statu
 	if !isAdmin {
 		notes = nil
 	}
+	now := time.Now()
+	if !isAdmin && app.ResultHiddenFromStudent(now) {
+		return s.updateHiddenRejectionByStudent(app, status, now)
+	}
 
 	current := normalizeLegacyStatus(app.Status)
 	if terminalStatuses[current] {
@@ -271,8 +318,26 @@ func (s *ApplicationService) updateStatus(applicationID uint, userID uint, statu
 		return nil, fmt.Errorf("invalid_status_transition: %s から %s への遷移は許可されていません", app.Status, status)
 	}
 
+	var extra map[string]any
+	deferred := false
+	if status == "rejected" {
+		extra, deferred, err = resultDisclosure(app, discloseAt, now)
+		if err != nil {
+			return nil, err
+		}
+		// メモは学生にも見える。公開日時前に書き換えると、それで結果が分かってしまう。
+		if deferred && notes != nil && *notes != app.Notes {
+			return nil, fmt.Errorf("%w: 公開日時を先にした不合格では、メモを同時に変更できません", ErrInvalidResultDiscloseAt)
+		}
+		if deferred {
+			if err := s.ensureNoInterviewBefore(app.ID, now, *discloseAt); err != nil {
+				return nil, err
+			}
+		}
+	}
+
 	// 読んだときの状態を条件に更新する。確認後に辞退などで状態が変わっていれば上書きしない。
-	if err := s.appRepo.UpdateStatus(applicationID, app.Status, status, notes); err != nil {
+	if err := s.appRepo.UpdateStatusWith(context.Background(), applicationID, app.Status, status, notes, extra); err != nil {
 		if errors.Is(err, repositories.ErrStatusConflict) {
 			return nil, fmt.Errorf("application_status_conflict: 他の人が先にステータスを更新しました。画面を再読み込みしてください")
 		}
@@ -284,8 +349,12 @@ func (s *ApplicationService) updateStatus(applicationID uint, userID uint, statu
 	if notes != nil {
 		app.Notes = *notes
 	}
+	if at, ok := extra["result_disclose_at"].(time.Time); ok {
+		app.ResultDiscloseAt = &at
+	}
 	// 学校・企業が更新したときだけ学生へ知らせる（学生が自分で変えたときは知らせない）（#2033）
-	if isAdmin && s.notifier != nil {
+	// 公開日時を先にした不採用は、公開日時に NotifyDisclosedResults が知らせる。
+	if isAdmin && !deferred && s.notifier != nil {
 		companyName := app.Company.Name
 		if n, ok := notification.ApplicationStatusNotice(app.UserID, app.ID, status, companyName); ok {
 			s.notifier.Notify(n)
@@ -303,6 +372,63 @@ func (s *ApplicationService) updateStatus(applicationID uint, userID uint, statu
 	return app, nil
 }
 
+// ensureNoInterviewBefore は、今から公開日時までの間に面接の予定が無いかを見る（SOCAIAGENT-911）。
+// 公開日時前の面接は学生に見えたまま残る（消すとそれで結果が分かる）ので、学生が参加して
+// 誰も来ないことで結果が分かってしまう。その場合は公開日時を面接より前にしてもらう。
+func (s *ApplicationService) ensureNoInterviewBefore(applicationID uint, now, discloseAt time.Time) error {
+	if s.interviews == nil {
+		return nil
+	}
+	ivs, err := s.interviews.ListInterviews(context.Background(), []uint{applicationID})
+	if err != nil {
+		return fmt.Errorf("面接の予定の取得エラー: %w", err)
+	}
+	for _, iv := range ivs {
+		if !iv.ScheduledAt.Before(now) && iv.ScheduledAt.Before(discloseAt) {
+			return fmt.Errorf("%w: 公開日時までの間に面接の予定があります。公開日時を面接より前にするか、すぐに公開してください", ErrInvalidResultDiscloseAt)
+		}
+	}
+	return nil
+}
+
+// updateHiddenRejectionByStudent は、公開日時前の不採用に学生が操作したときの処理（SOCAIAGENT-911）。
+// 学生には不合格前の状態が見えているので、その状態からの遷移として扱う（エラーの文言からも不採用を漏らさない）。
+// 辞退は受け付け、不採用を辞退で置き換える。学生は結果を知る前に辞退したことになり、通知も出さない。
+func (s *ApplicationService) updateHiddenRejectionByStudent(app *models.UserApplicationStatus, status string, now time.Time) (*models.UserApplicationStatus, error) {
+	visible, _ := app.StatusForStudent(now)
+	if !CanTransition(visible, status, false) {
+		return nil, fmt.Errorf("invalid_status_transition: %s から %s への遷移は許可されていません", visible, status)
+	}
+	if err := s.appRepo.ReplaceHiddenRejection(context.Background(), app.ID, status, now); err != nil {
+		if errors.Is(err, repositories.ErrStatusConflict) {
+			return nil, fmt.Errorf("application_status_conflict: 他の人が先にステータスを更新しました。画面を再読み込みしてください")
+		}
+		return nil, fmt.Errorf("ステータス更新エラー: %w", err)
+	}
+	s.recordStatusEvent(app.ID, app.UserID, app.Status, status, "student")
+	app.Status = status
+	app.StatusBeforeResult, app.StatusUpdatedAtBeforeResult = nil, nil
+	return app, nil
+}
+
+// NotifyDisclosedResults は公開日時を過ぎた不採用を学生へ知らせる（SOCAIAGENT-911。定期実行）。
+// 1回で扱う件数を絞り、残りは次の回に回す。
+func (s *ApplicationService) NotifyDisclosedResults(now time.Time) {
+	// 通知先が無いまま取ると、通知済みとして消費してしまう
+	if s.notifier == nil {
+		return
+	}
+	apps, err := s.appRepo.ClaimDisclosedRejections(context.Background(), now, 200)
+	if err != nil {
+		log.Printf("[Application] disclosed results claim failed: %v\n", err)
+	}
+	for _, app := range apps {
+		if n, ok := notification.ApplicationStatusNotice(app.UserID, app.ID, "rejected", app.Company.Name); ok {
+			s.notifier.Notify(n)
+		}
+	}
+}
+
 func (s *ApplicationService) Withdraw(applicationID, userID uint, isAdmin bool) (*models.UserApplicationStatus, error) {
 	return s.UpdateStatus(applicationID, userID, "withdrawn", nil, isAdmin)
 }
@@ -317,7 +443,12 @@ func (s *ApplicationService) Accept(applicationID, userID uint, isAdmin bool) (*
 		return nil, fmt.Errorf("forbidden: 権限がありません")
 	}
 	if app.Status != "offered" {
-		return nil, fmt.Errorf("application_not_offered: 内定状態でないため承諾できません（現在: %s）", app.Status)
+		shown := app.Status
+		if !isAdmin {
+			// 公開日時前の不採用を文言で漏らさない（SOCAIAGENT-911）
+			shown, _ = app.StatusForStudent(time.Now())
+		}
+		return nil, fmt.Errorf("application_not_offered: 内定状態でないため承諾できません（現在: %s）", shown)
 	}
 	return s.UpdateStatus(applicationID, userID, "accepted", nil, isAdmin)
 }
