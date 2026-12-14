@@ -226,7 +226,7 @@ func TestCompanyPortalApplication_List_limitの範囲を丸める(t *testing.T) 
 		query string
 		want  int
 	}{
-		{"上限超えは既定に戻す", "?limit=1000", 30},
+		{"上限超えは 100 で頭打ち（SOCAIAGENT-973）", "?limit=1000", 100},
 		{"0以下は既定に戻す", "?limit=0", 30},
 		{"負値は既定に戻す", "?limit=-5", 30},
 		{"範囲内はそのまま", "?limit=50", 50},
