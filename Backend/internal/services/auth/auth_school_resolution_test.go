@@ -2,6 +2,7 @@ package auth
 
 import (
 	"Backend/internal/models"
+	"context"
 	"testing"
 	"time"
 )
@@ -35,6 +36,9 @@ func (r *orgScopedSchoolRepo) List(*uint, int, int) ([]models.School, int64, err
 }
 func (r *orgScopedSchoolRepo) AddMember(*models.AdminSchoolMembership) error { return nil }
 func (r *orgScopedSchoolRepo) RemoveMember(uint, uint) error                 { return nil }
+func (r *orgScopedSchoolRepo) SAMLStatuses(context.Context, []uint) (map[uint]string, error) {
+	return nil, nil
+}
 func (r *orgScopedSchoolRepo) ListSchoolsForAdmin(uint) ([]models.School, error) {
 	return nil, nil
 }

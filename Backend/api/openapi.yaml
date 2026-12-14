@@ -3784,7 +3784,9 @@ paths:
             default: 0
       responses:
         "200":
-          description: "成功（`{schools, total, limit, offset}`）"
+          description: |
+            成功（`{schools, total, limit, offset}`）。各学校に `saml_status`（disabled / testing / enabled）を付ける。
+            SAML の設定が無い学校は disabled。状態はまとめて1回で取る。
         "400": { description: organization_id が正の整数でない }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/PlatformAdminOnly" }
@@ -3810,7 +3812,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/PlatformAdminOnly" }
         "404": { description: 学園が見つからない }
-        "409": { description: 同じ学園に同じ名前の学校がある }
+        "409": { description: 同じ学園に同じ名前の学校がある（空白・「学校法人」などの違いは同じとみなす） }
 
   /api/admin/schools/{id}:
     get:
@@ -3858,7 +3860,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/PlatformAdminOnly" }
         "404": { description: 学校が見つからない }
-        "409": { description: 同じ学園に同じ名前の学校がある }
+        "409": { description: 同じ学園に同じ名前の学校がある（空白・「学校法人」などの違いは同じとみなす） }
 
   /api/admin/schools/{id}/members:
     post:

@@ -14,6 +14,9 @@ type SchoolRepository interface {
 	FindByName(name string, organizationID uint) (*models.School, error)
 	// List は organizationID が nil なら全学園を返す。
 	List(organizationID *uint, limit, offset int) ([]models.School, int64, error)
+	// SAMLStatuses は学校ID → SAML の状態（school_saml_configs.status）。設定の無い学校は含まない。
+	// 一覧に状態を付けるのに使う。1回のクエリで取り、学校ごとに引かない（N+1 にしない）。
+	SAMLStatuses(ctx context.Context, schoolIDs []uint) (map[uint]string, error)
 
 	AddMember(m *models.AdminSchoolMembership) error
 	RemoveMember(userID, schoolID uint) error

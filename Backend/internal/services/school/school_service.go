@@ -3,6 +3,8 @@ package school
 import (
 	"Backend/domain/repository"
 	"Backend/internal/models"
+	"Backend/internal/util"
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -86,6 +88,25 @@ func mapSchoolWriteErr(err error) error {
 	return err
 }
 
+// ensureNameAvailable は、同じ学園に正規化（util.NormalizeSchoolName）して同じ名前の学校が
+// あれば ErrSchoolNameDuplicate を返す。exceptID は名前変更で自分自身を除くため（登録は 0）。
+// DB の一意制約は完全一致しか見ないので、空白や「学校法人」の有無だけ違う同名校をここで止める。
+// 完全一致の同時登録は、この確認をすり抜けても一意制約違反（1062）→ 409 になる。
+func (s *SchoolService) ensureNameAvailable(organizationID uint, name string, exceptID uint) error {
+	// ponytail: 学園内の学校を最大1000件まで見る。1学園の学校はふつう数校〜数十校。
+	schools, _, err := s.repo.List(&organizationID, 1000, 0)
+	if err != nil {
+		return err
+	}
+	normalized := util.NormalizeSchoolName(name)
+	for _, sc := range schools {
+		if sc.ID != exceptID && util.NormalizeSchoolName(sc.Name) == normalized {
+			return ErrSchoolNameDuplicate
+		}
+	}
+	return nil
+}
+
 func (s *SchoolService) Create(input CreateSchoolInput) (*models.School, error) {
 	name, err := normalizeSchoolName(input.Name)
 	if err != nil {
@@ -93,6 +114,9 @@ func (s *SchoolService) Create(input CreateSchoolInput) (*models.School, error) 
 	}
 	if input.OrganizationID == 0 {
 		return nil, ErrSchoolOrgRequired
+	}
+	if err := s.ensureNameAvailable(input.OrganizationID, name, 0); err != nil {
+		return nil, err
 	}
 	days := models.DefaultInterviewVideoRetentionDays
 	school := &models.School{
@@ -115,6 +139,9 @@ func (s *SchoolService) UpdateName(id uint, rawName string) (*models.School, err
 	}
 	found, err := s.Get(id)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.ensureNameAvailable(found.OrganizationID, name, found.ID); err != nil {
 		return nil, err
 	}
 	found.Name = name
@@ -167,6 +194,41 @@ func (s *SchoolService) UpdateInterviewVideoRetention(id uint, days *int) (*mode
 // List は学校の一覧。organizationID が nil なら全学園。
 func (s *SchoolService) List(organizationID *uint, limit, offset int) ([]models.School, int64, error) {
 	return s.repo.List(organizationID, limit, offset)
+}
+
+// SchoolListItem は一覧の1行。SAMLStatus は disabled / testing / enabled（設定が無ければ disabled）。
+type SchoolListItem struct {
+	models.School
+	SAMLStatus string `json:"saml_status"`
+}
+
+// ListWithSAMLStatus は List に各学校の SAML の状態を付ける（SOCAIAGENT-984）。
+// 状態は1回のクエリでまとめて取る（学校ごとに引かない）。
+func (s *SchoolService) ListWithSAMLStatus(ctx context.Context, organizationID *uint, limit, offset int) ([]SchoolListItem, int64, error) {
+	schools, total, err := s.repo.List(organizationID, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	items := make([]SchoolListItem, len(schools))
+	if len(schools) == 0 {
+		return items, total, nil
+	}
+	ids := make([]uint, len(schools))
+	for i, sc := range schools {
+		ids[i] = sc.ID
+	}
+	statuses, err := s.repo.SAMLStatuses(ctx, ids)
+	if err != nil {
+		return nil, 0, err
+	}
+	for i, sc := range schools {
+		status := statuses[sc.ID]
+		if status == "" {
+			status = models.SAMLStatusDisabled
+		}
+		items[i] = SchoolListItem{School: sc, SAMLStatus: status}
+	}
+	return items, total, nil
 }
 
 // AddMember は管理者(先生)を学校の担当として割り当てる。

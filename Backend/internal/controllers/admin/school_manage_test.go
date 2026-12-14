@@ -59,6 +59,7 @@ func TestAdminSchoolController_Update(t *testing.T) {
 			repo := &mocks.SchoolRepositoryMock{}
 			repo.On("FindByID", uint(3)).Return(tc.found, nil).Maybe()
 			repo.On("Update", mock.Anything).Return(tc.updateErr).Maybe()
+			repo.On("List", mock.Anything, mock.Anything, mock.Anything).Return([]models.School{}, int64(0), nil).Maybe()
 			ctrl := admincontrollers.NewAdminSchoolController(school.NewSchoolService(repo, nil))
 			ctx, rec := newSchoolJSONCtx(http.MethodPut, "/api/admin/schools/"+tc.id, tc.body, tc.id)
 
@@ -99,6 +100,7 @@ func TestAdminSchoolController_Create_Errors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := &mocks.SchoolRepositoryMock{}
 			repo.On("Create", mock.Anything).Return(tc.createErr).Maybe()
+			repo.On("List", mock.Anything, mock.Anything, mock.Anything).Return([]models.School{}, int64(0), nil).Maybe()
 			ctrl := admincontrollers.NewAdminSchoolController(school.NewSchoolService(repo, nil))
 			ctx, rec := newSchoolJSONCtx(http.MethodPost, "/api/admin/schools", tc.body, "")
 
@@ -130,15 +132,20 @@ func TestAdminSchoolController_List_OrganizationFilter(t *testing.T) {
 			repo := &mocks.SchoolRepositoryMock{}
 			if tc.orgArg != nil {
 				repo.On("List", tc.orgArg, mock.Anything, 0).Return([]models.School{{ID: 3, OrganizationID: 7}}, int64(1), nil)
+				repo.On("SAMLStatuses", []uint{3}).Return(map[uint]string{3: models.SAMLStatusTesting}, nil)
 			}
 			ctrl := admincontrollers.NewAdminSchoolController(school.NewSchoolService(repo, nil))
-			ctx, _ := newSchoolJSONCtx(http.MethodGet, "/api/admin/schools"+tc.query, "", "")
+			ctx, rec := newSchoolJSONCtx(http.MethodGet, "/api/admin/schools"+tc.query, "", "")
 
 			testsupport.AssertStatus(t, ctrl.List, ctx, tc.wantCode)
 			if tc.orgArg == nil {
 				repo.AssertNotCalled(t, "List", mock.Anything, mock.Anything, mock.Anything)
-			} else {
-				repo.AssertExpectations(t)
+				return
+			}
+			repo.AssertExpectations(t)
+			// D3: 各学校に SAML の状態を付ける
+			if !strings.Contains(rec.Body.String(), `"saml_status":"testing"`) {
+				t.Errorf("body = %s, want saml_status=testing", rec.Body.String())
 			}
 		})
 	}

@@ -26,8 +26,11 @@ func (f *fakeSchoolRepo) FindByID(id uint) (*models.School, error) {
 }
 func (f *fakeSchoolRepo) FindByName(string, uint) (*models.School, error)      { return nil, nil }
 func (f *fakeSchoolRepo) List(*uint, int, int) ([]models.School, int64, error) { return nil, 0, nil }
-func (f *fakeSchoolRepo) AddMember(*models.AdminSchoolMembership) error        { return nil }
-func (f *fakeSchoolRepo) RemoveMember(uint, uint) error                        { return nil }
+func (f *fakeSchoolRepo) SAMLStatuses(context.Context, []uint) (map[uint]string, error) {
+	return nil, nil
+}
+func (f *fakeSchoolRepo) AddMember(*models.AdminSchoolMembership) error { return nil }
+func (f *fakeSchoolRepo) RemoveMember(uint, uint) error                 { return nil }
 func (f *fakeSchoolRepo) ListSchoolsForAdmin(userID uint) ([]models.School, error) {
 	return f.assigned[userID], nil
 }

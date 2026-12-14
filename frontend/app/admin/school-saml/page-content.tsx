@@ -1,8 +1,9 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import NextLink from 'next/link'
 import { useRouter } from 'next/navigation'
-import { Alert, Box, Button, MenuItem, Stack, TextField, Typography } from '@mui/material'
+import { Alert, Box, Button, Link, MenuItem, Stack, TextField, Typography } from '@mui/material'
 import { authService } from '@/lib/auth'
 import { getAdminSchoolAccess, type AdminSchool } from '@/lib/admin/school-access'
 import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContainer'
@@ -82,6 +83,110 @@ function CopyRow({ label, value }: { label: string; value: string }) {
   )
 }
 
+/** URL の ?school_id= を読む。選べる学校（担当校）に無い ID は無視する（SOCAIAGENT-984）。 */
+function requestedSchoolId(schools: AdminSchool[]): number | null {
+  const raw = new URLSearchParams(window.location.search).get('school_id')
+  const id = raw ? Number(raw) : NaN
+  return schools.some((s) => s.id === id) ? id : null
+}
+
+type OrganizationsSummary = { kind: 'loading' } | { kind: 'error' } | { kind: 'ready'; total: number; first?: { id: number; name: string } }
+
+/**
+ * 学校が0件のときのシステム管理者向けの案内（SOCAIAGENT-984, Figma S9）。
+ * 学園が1つならその学園の編集画面の「学校」欄へ、複数なら学園の一覧へ、0件なら学園の登録へ進める。
+ */
+function PlatformNoSchools() {
+  const [orgs, setOrgs] = useState<OrganizationsSummary>({ kind: 'loading' })
+
+  useEffect(() => {
+    let cancelled = false
+    fetch('/api/admin/organizations?limit=1', { headers: authService.getAdminFetchHeaders() })
+      .then(async (res) => {
+        if (!res.ok) throw new Error('failed')
+        const data = (await res.json()) as { organizations?: { id: number; name: string }[]; total?: number }
+        if (!cancelled) setOrgs({ kind: 'ready', total: data.total ?? 0, first: data.organizations?.[0] })
+      })
+      .catch(() => {
+        if (!cancelled) setOrgs({ kind: 'error' })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const noOrg = orgs.kind === 'ready' && orgs.total === 0
+  // 読み込み中・失敗のときは学園の一覧へ（どの学園でも、そこから学校を追加できる）
+  const action =
+    noOrg
+      ? { href: '/admin/organizations/new', label: '学園を登録する' }
+      : orgs.kind === 'ready' && orgs.total === 1 && orgs.first
+        ? { href: `/admin/organizations/${orgs.first.id}/edit#schools`, label: `学校を登録する（${orgs.first.name}）` }
+        : { href: '/admin/organizations', label: '学校を登録する' }
+  const steps = [
+    { label: '学園を登録する', done: orgs.kind === 'ready' && orgs.total > 0 },
+    { label: '学園の画面で「学校を追加」する', done: false },
+    { label: 'この画面に戻り、学校を選んで設定する', done: false },
+  ]
+
+  return (
+    <AdminPanel title="まだ学校が登録されていません">
+      <AdminPanelBody>
+        <Stack spacing={2}>
+          <Typography variant="body2">
+            SAML は学校ごとに設定します。学園の画面で学校を追加してから、この画面に戻って学校を選んでください。
+          </Typography>
+          <Box component="ol" sx={{ m: 0, pl: 3 }}>
+            {steps.map((step) => (
+              <Typography component="li" variant="body2" key={step.label}>
+                {/* 色だけで伝えないよう、済みは文言で示す */}
+                {step.done ? `✓ ${step.label}（済み）` : step.label}
+              </Typography>
+            ))}
+          </Box>
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems={{ sm: 'center' }}>
+            <Button variant="contained" component={NextLink} href={action.href} disabled={orgs.kind === 'loading'}>
+              {action.label}
+            </Button>
+            {!noOrg && (
+              <Link component={NextLink} href="/admin/organizations" variant="body2">
+                学園の一覧を開く
+              </Link>
+            )}
+          </Stack>
+        </Stack>
+      </AdminPanelBody>
+    </AdminPanel>
+  )
+}
+
+/** 担当校が無い学校の管理者向けの案内（Figma S10）。学校の登録・割り当てはできないのでボタンは出さない。 */
+function RestrictedNoSchools() {
+  const email = authService.getStoredUser()?.email
+  return (
+    <AdminPanel title="担当している学校がありません">
+      <AdminPanelBody>
+        <Stack spacing={2}>
+          <Typography variant="body2">
+            学校の登録と担当校の割り当ては、システム管理者が行います。システム管理者に依頼してください。
+          </Typography>
+          <Box sx={{ bgcolor: 'action.hover', borderRadius: 1, p: 2 }}>
+            <Typography variant="subtitle2">依頼するときに伝えること</Typography>
+            <Box component="ul" sx={{ m: 0, pl: 3 }}>
+              <Typography component="li" variant="body2">
+                あなたのメールアドレス{email ? `（${email}）` : ''}
+              </Typography>
+              <Typography component="li" variant="body2">
+                担当する学校の名前
+              </Typography>
+            </Box>
+          </Box>
+        </Stack>
+      </AdminPanelBody>
+    </AdminPanel>
+  )
+}
+
 /**
  * 学校のアカウントでのログイン（SAML）の設定（SOCAIAGENT-858）。
  * システム管理者は全校、学校の管理者（is_admin）は担当校だけを設定できる。職員（staff）は /admin へ戻す。
@@ -119,7 +224,8 @@ export default function PageContent() {
         setRestricted(access.restricted)
         setReady(true)
         setSchools(access.schools)
-        setSchoolId(access.schools[0]?.id ?? null)
+        // 学園の編集画面の「設定を開く →」から来たら、その学校を選んだ状態で開く
+        setSchoolId(requestedSchoolId(access.schools) ?? access.schools[0]?.id ?? null)
         if (access.schools.length === 0) setLoading(false)
       })
       .catch(() => {
@@ -241,13 +347,7 @@ export default function PageContent() {
 
       <ErrorAlert error={error} />
       {loading && <ListSkeleton rows={3} label="学校の設定を読み込み中" />}
-      {!loading && schools.length === 0 && !error && (
-        <Typography variant="body2">
-          {restricted
-            ? '担当している学校がありません。システム管理者に、担当校の割り当てを依頼してください。'
-            : '学校がまだ登録されていません。先に学園と学校を登録してください。'}
-        </Typography>
-      )}
+      {!loading && schools.length === 0 && !error && (restricted ? <RestrictedNoSchools /> : <PlatformNoSchools />)}
 
       {!loading && schoolId != null && sp && (
         <Stack spacing={3}>

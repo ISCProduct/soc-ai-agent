@@ -1,6 +1,8 @@
 package mocks
 
 import (
+	"context"
+
 	"Backend/internal/models"
 
 	"github.com/stretchr/testify/mock"
@@ -43,6 +45,14 @@ func (m *SchoolRepositoryMock) List(organizationID *uint, limit, offset int) ([]
 		return v.([]models.School), args.Get(1).(int64), args.Error(2)
 	}
 	return nil, 0, args.Error(2)
+}
+
+func (m *SchoolRepositoryMock) SAMLStatuses(_ context.Context, schoolIDs []uint) (map[uint]string, error) {
+	args := m.Called(schoolIDs)
+	if v := args.Get(0); v != nil {
+		return v.(map[uint]string), args.Error(1)
+	}
+	return nil, args.Error(1)
 }
 
 func (m *SchoolRepositoryMock) AddMember(mem *models.AdminSchoolMembership) error {
