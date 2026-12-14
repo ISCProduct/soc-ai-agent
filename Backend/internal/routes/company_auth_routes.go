@@ -169,6 +169,9 @@ func SetupCompanyAuthRoutes(
 		portal.GET("/applications", applicationController.List)
 		// 選考ステータスの変更は破壊的操作なので owner のみ（コントローラ側で判定）。
 		portal.PATCH("/applications/:id/status", applicationController.UpdateStatus)
+		// 本選考の選考ステップと面接の予定（SOCAIAGENT-911）。owner のみ（コントローラ側で判定）。
+		portal.PATCH("/applications/:id/stage", applicationController.UpdateStage)
+		portal.POST("/applications/:id/interviews", applicationController.CreateInterview)
 	}
 
 	// 求人管理 (#1321)。一覧は全員、作成・編集・公開・削除は owner のみ
