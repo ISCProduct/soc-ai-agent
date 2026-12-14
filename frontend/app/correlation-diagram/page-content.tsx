@@ -5,7 +5,10 @@ import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import dynamic from 'next/dynamic'
 import { Box, Button, Typography } from '@mui/material'
+import Menu from '@mui/icons-material/Menu'
 import ArrowBack from '@mui/icons-material/ArrowBack'
+import { useStudentMobileMenu } from '@/components/layout/StudentSidebarLayout'
+import { NotificationBell } from '@/components/layout/NotificationBell'
 import { useStudentTheme } from '@/components/providers/MuiProvider'
 import { CompanyPicker } from '@/components/diagram/explorer/CompanyPicker'
 import { BottomNavSpacer } from '@/components/common/BottomNavSpacer'
@@ -21,6 +24,7 @@ function CorrelationDiagramContent() {
   const searchParams = useSearchParams()
   const rawId = searchParams.get('company_id')
   const companyId = rawId && /^[1-9]\d*$/.test(rawId) && Number.isSafeInteger(Number(rawId)) ? Number(rawId) : null
+  const { menuAvailable, menuOpen, openMenu } = useStudentMobileMenu()
   const { mode: displayMode } = useStudentTheme()
   function focusCompany(id: number | null, mode?: 'capital' | 'business') {
     const params = new URLSearchParams(searchParams.toString())
@@ -32,18 +36,22 @@ function CorrelationDiagramContent() {
     if (id === null) router.replace(href, { scroll: false })
     else router.push(href, { scroll: false })
   }
-  return <Box sx={{ height: 'var(--student-content-height, 100dvh)', display: 'flex', bgcolor: UI.field, color: UI.ink, overflow: 'hidden',
+  return <Box sx={{ height: '100dvh', display: 'flex', bgcolor: UI.field, color: UI.ink, overflow: 'hidden',
     ...(displayMode === 'comfortable' ? { '--ui-mark': '#0077ad', '--ui-paper': '#f5f8fb', '--ui-rule': '#cbd5e1', '--correlation-origin-bg': '#fff7de', '--correlation-origin-border': '#a66a00' } : {}),
     '& main .MuiButton-root': { color: UI.mark, borderRadius: '12px' }, '& main .MuiButton-contained': { bgcolor: UI.mark, color: '#fff' },
     '& main .MuiTabs-indicator': { bgcolor: UI.mark }, '& main .MuiTab-root.Mui-selected': { color: UI.mark },
   }}>
     <Box component="main" sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', overflowY: 'auto', px: { xs: 2, md: 4 }, pt: 1, pb: { xs: 0, md: 3 }, '& button': { minHeight: 44 } }}>
-      <Box sx={{ display: 'flex', alignItems: 'center', mb: 1, minHeight: 48, flexShrink: 0 }}>
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, mb: 1, minHeight: 48, flexShrink: 0 }}>
         {companyId === null ? (
-          <Button component={Link} href="/" startIcon={<ArrowBack />}>ホームへ戻る</Button>
+          <Button component={Link} href="/" startIcon={<ArrowBack />} sx={{ minHeight: 44 }}>ホームへ戻る</Button>
         ) : (
           <Button startIcon={<ArrowBack />} onClick={() => focusCompany(null)}>企業の選択へ戻る</Button>
         )}
+        <Box sx={{ display: { xs: 'flex', md: 'none' }, alignItems: 'center', gap: 1, ml: 'auto' }}>
+          {menuAvailable && <Button variant="outlined" startIcon={<Menu />} onClick={openMenu} aria-expanded={menuOpen} sx={{ height: 44, px: 1.5, whiteSpace: 'nowrap' }}>メニュー</Button>}
+          <NotificationBell placement="inline" />
+        </Box>
       </Box>
       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, mb: 1, flexShrink: 0 }}>
         <Typography component="h1" sx={{ fontSize: { xs: 24, md: 28 }, fontWeight: 700, lineHeight: 1.5 }}>企業相関図</Typography>

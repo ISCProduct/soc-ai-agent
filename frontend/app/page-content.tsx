@@ -2,9 +2,12 @@
 
 import { useState, useEffect, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
-import { Box, Button, Link as MuiLink, useMediaQuery, useTheme } from '@mui/material'
+import { Box, Button, IconButton, AppBar, Toolbar, Tooltip, Typography, Link as MuiLink, useMediaQuery, useTheme } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
 import NextLink from 'next/link'
+import { Menu as MenuIcon } from '@mui/icons-material'
+import { useStudentMobileMenu } from '@/components/layout/StudentSidebarLayout'
+import { NotificationBell } from '@/components/layout/NotificationBell'
 import { ConsultHome } from '@/components/home/ConsultHome'
 import { HomeRightPanel } from '@/components/home/HomeRightPanel'
 import { MuiChat } from '@/components/mui-chat'
@@ -40,6 +43,7 @@ export default function PageContent() {
   const showRightPanel = useMediaQuery(theme.breakpoints.up('lg'))
   const [user, setUser] = useState<User | null>(null)
   const [loading, setLoading] = useState(true)
+  const { menuAvailable, menuOpen, openMenu } = useStudentMobileMenu()
   const [whatsNewEntries, setWhatsNewEntries] = useState<WhatsNewEntry[]>([])
   const [showWhatsNewBanner, setShowWhatsNewBanner] = useState(false)
   const [resumeReminder, setResumeReminder] = useState<string | null>(null)
@@ -291,8 +295,41 @@ export default function PageContent() {
   const notices: Notice[] = [...guidanceNotices, ...otherNotices]
 
   return (
-    <Box sx={{ display: 'flex', height: 'var(--student-content-height, 100dvh)', overflow: 'hidden' }}>
+    <Box sx={{ display: 'flex', height: '100dvh', maxHeight: '100dvh', overflow: 'hidden' }}>
       <main className={styles.mainContent}>
+        {/* モバイル用ヘッダー（ハンバーガーメニュー） */}
+        <AppBar
+          position="static"
+          elevation={0}
+          // 表示条件は sx に一本化する。
+          // CSS Modules の `@media (min-width:900px){ display:none }` は
+          // MUI が AppBar へ当てる `display:flex` に負けており、PCでも
+          // 高さ49pxのモバイルヘッダーが残ってチャット内のタイトルと重複していた。
+          sx={{
+            display: { xs: 'flex', md: 'none' },
+            backgroundColor: '#fff',
+            borderBottom: '1px solid #e0e0e0',
+          }}
+        >
+            <Toolbar variant="dense" sx={{ minHeight: 48, gap: 1 }}>
+            {/* モバイル専用の見出し（#1479）。PCでは AppBar ごと非表示になり、
+                代わりに ChatHeader 側のタイトルが h1 として見える。 */}
+              <Typography variant="subtitle1" component="h1" noWrap sx={{ flex: 1, minWidth: 0, fontWeight: 600, color: 'text.primary' }}>
+                <MuiLink component={NextLink} href="/" color="inherit" underline="hover">
+                  IT業界キャリアエージェント
+                </MuiLink>
+            </Typography>
+              <NotificationBell placement="inline" />
+              {menuAvailable && (
+                <Tooltip title="メニューを開く">
+                  <IconButton edge="end" onClick={openMenu} aria-label="メニューを開く" aria-expanded={menuOpen}
+                    sx={{ width: 44, height: 44, flexShrink: 0, color: 'text.primary' }}>
+                    <MenuIcon />
+                  </IconButton>
+                </Tooltip>
+              )}
+          </Toolbar>
+        </AppBar>
         {/* 狭い画面（lg 未満）は右パネルが無いので、従来どおり上に積む */}
         {!showRightPanel && (
           <>

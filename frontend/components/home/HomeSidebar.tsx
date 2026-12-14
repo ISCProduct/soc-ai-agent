@@ -34,7 +34,6 @@ import {
   isCurrentNavExclusive,
 } from '@/lib/sidebar-nav'
 import { useTranslations } from '@/lib/i18n'
-import { StudentHomeLink } from '@/components/layout/StudentHomeLink'
 import { computeProgressTotals } from '../mui-chat/utils'
 import styles from './HomeSidebar.module.css'
 
@@ -185,9 +184,6 @@ export function HomeSidebar({ user, onLogout, logoutPending = false, mobileOpen 
 
   const content = (
     <Box sx={{ display: 'flex', flexDirection: 'column', minHeight: '100%', p: 2, bgcolor: HOME_COLORS.white }}>
-      <Box sx={{ px: 1.5, mb: 1 }}>
-        <StudentHomeLink onClick={onMobileClose} />
-      </Box>
       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', px: 1.5, gap: 1 }}>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
           <Avatar sx={{ width: 32, height: 32, bgcolor: HOME_COLORS.link, fontSize: 16 }}>{user.name.charAt(0).toUpperCase()}</Avatar>
@@ -293,7 +289,7 @@ export function HomeSidebar({ user, onLogout, logoutPending = false, mobileOpen 
   return (
     <>
       {/* モバイル用: Temporary Drawer */}
-      <Drawer variant="temporary" open={mobileOpen} onClose={onMobileClose} ModalProps={{ keepMounted: true }} className={styles.drawerMobile} sx={drawerSx}>
+      <Drawer anchor="right" variant="temporary" open={mobileOpen} onClose={onMobileClose} ModalProps={{ keepMounted: true }} className={styles.drawerMobile} sx={drawerSx}>
         {content}
       </Drawer>
       {/* デスクトップ用: Permanent Drawer */}

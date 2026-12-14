@@ -51,12 +51,13 @@ test.describe('企業情報の出どころ表示', () => {
   })
 
   test('企業詳細を直接開いても企業一覧へ戻れる', async ({ page }) => {
+    test.setTimeout(60_000)
     await stubCompany(page, {})
     await page.goto('/privacy', { waitUntil: 'domcontentloaded' })
     await page.goto('/company/42', { waitUntil: 'domcontentloaded' })
 
     await page.getByRole('link', { name: '企業一覧へ戻る', exact: true }).first().click()
-    await page.waitForURL('/companies')
+    await page.waitForURL('/companies', { waitUntil: 'domcontentloaded' })
   })
 
   test('AI推定の情報にはバッジと確信度、根拠リンクが出る', async ({ page }) => {

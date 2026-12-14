@@ -1,6 +1,10 @@
+/* モバイル用ヘッダーの表示条件は app/page-content.tsx の sx に移した。
+   MUI の AppBar が当てる display:flex に CSS Modules が負けていたため。 */
+
 .mainContent {
     flex-grow: 1;
-    height: 100%;
+    height: 100dvh;
+    max-height: 100dvh;
     display: flex;
     flex-direction: column;
     min-width: 0;

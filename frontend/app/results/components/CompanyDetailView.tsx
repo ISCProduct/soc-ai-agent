@@ -58,7 +58,7 @@ export default function CompanyDetailView({
 }: CompanyDetailViewProps) {
   return (
     <Box sx={{
-      height: 'var(--student-content-height, 100dvh)',
+      height: '100vh',
       display: 'flex',
       flexDirection: 'column',
       overflow: 'hidden',

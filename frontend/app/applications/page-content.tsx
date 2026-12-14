@@ -144,12 +144,10 @@ function ApplicationsContent() {
 
   return (
     <Box sx={{ maxWidth: 800, mx: 'auto', p: { xs: 2, sm: 3 } }}>
-      <Stack direction="row" alignItems="center" spacing={1} mb={3}>
-        <BackButton iconOnly />
-        <Typography variant="h5" component="h1" fontWeight="bold">
-          選考管理
-        </Typography>
-      </Stack>
+      <BackButton marginBottom={1} />
+      <Typography variant="h5" component="h1" fontWeight="bold" mb={3}>
+        選考管理
+      </Typography>
 
       {loading ? (
         <ListSkeleton rows={3} label="応募を読み込み中" />

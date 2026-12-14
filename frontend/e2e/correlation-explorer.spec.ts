@@ -162,7 +162,7 @@ test('mobile: outside trunk, nested expansion, drawer details and menu', async (
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await mockDiagram(page)
   await page.goto('/correlation-diagram?company_id=1')
-  const menu = page.getByRole('button', { name: 'メニューを開く', exact: true })
+  const menu = page.getByRole('button', { name: 'メニュー', exact: true })
   await expect(menu).toBeVisible()
   const bell = page.getByRole('button', { name: '通知', exact: true })
   await expect(bell).toHaveCount(1)

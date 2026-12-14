@@ -95,7 +95,7 @@ test.describe('選考スケジュール管理フロー', () => {
     await expect(page.getByRole('button', { name: '診断', exact: true })).toBeVisible()
     await expect(page.getByRole('navigation', { name: 'メニュー', exact: true })).toBeHidden()
     await menuButton.click()
-    await expect(page.getByRole('navigation', { name: 'メニュー', exact: true }).getByRole('link', { name: '選考スケジュール' })).toBeVisible()
+    await expect(page.getByRole('navigation', { name: '画面の切り替え' }).getByRole('link', { name: /選考スケジュール/ })).toBeVisible()
 
     await page.setViewportSize({ width: 900, height: 800 })
     const sidebar = page.getByRole('navigation', { name: 'メニュー', exact: true })

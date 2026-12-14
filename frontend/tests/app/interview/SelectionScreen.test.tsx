@@ -166,6 +166,7 @@ describe('SelectionScreen', () => {
     renderScreen()
 
     expect(screen.getByRole('link', { name: 'ホームへ戻る' })).toHaveAttribute('href', '/')
+    expect(screen.getByRole('link', { name: 'IT業界キャリアエージェントのホームへ' })).toHaveAttribute('href', '/')
     expect(screen.getByText('企業未選択')).toBeInTheDocument()
     expect(screen.getAllByText(POSITIONS[0].title).length).toBeGreaterThan(0)
   })

@@ -295,9 +295,8 @@ export default function PageContent() {
     <Box sx={{ minHeight: '100vh', bgcolor: 'background.default', p: { xs: 1.5, sm: 3 } }}>
       <Box sx={{ maxWidth: 900, mx: 'auto' }}>
         {/* Header */}
+        <BackButton marginBottom={1} />
         <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, mb: 3 }}>
-          {/* size="small" のままだと34x34でモバイルのタップ領域が足りない（#1481） */}
-          <BackButton iconOnly />
           <Typography variant="h5" component="h1" fontWeight={700} sx={{ flex: 1, minWidth: 0, fontSize: { xs: '1.1rem', sm: '1.5rem' } }}>
             選考スケジュール
           </Typography>
