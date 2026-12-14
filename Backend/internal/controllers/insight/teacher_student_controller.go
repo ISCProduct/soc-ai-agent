@@ -34,10 +34,8 @@ func NewTeacherStudentInsightController(svc *teacher.StudentInsightService) *Tea
 func (c *TeacherStudentInsightController) TendencyAnalysis(ctx echo.Context) error {
 	const maxOffset = 10000 // DoS対策: 巨大オフセットのフルスキャンを防ぐ（admin_user_controller と同じ）
 
-	limit := 25
-	if l, err := strconv.Atoi(ctx.QueryParam("limit")); err == nil && l > 0 && l <= 100 {
-		limit = l
-	}
+	// limit は 100 で頭打ち（未指定・0・数値以外は既定値）。100 を超えたら既定値に戻していたのを他の一覧と揃えた（SOCAIAGENT-973）
+	limit := httpapi.LimitQuery(ctx, "limit", 25)
 	offset := 0
 	if o, err := strconv.Atoi(ctx.QueryParam("offset")); err == nil && o >= 0 {
 		if o > maxOffset {

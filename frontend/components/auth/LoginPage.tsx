@@ -22,11 +22,15 @@ import { GUEST_LIMITATIONS } from '@/lib/guest-limits'
 import { StudentThemeToggle } from '@/components/layout/StudentThemeToggle'
 import { oauthStartUrl } from '@/lib/tenant'
 import { TabPanel, tabA11yProps } from '@/components/common/TabPanel'
-import { SchoolLoginByEmail, SchoolLoginError, SchoolLoginPrimary } from '@/components/auth/SchoolLoginSection'
 
 const AUTH_TABS_ID = 'auth'
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+/** Backend が Google・GitHub のログインの失敗で /login?error= に付けて戻す理由。知らない値は出さない。 */
+const LOGIN_ERROR_MESSAGES: Record<string, string> = {
+  auth_failed: 'ログインできませんでした。もう一度お試しください。',
+}
 
 /**
  * メールの形式の誤りの文（#2218）。何が起きたか＋次にすることの形にし、先頭に字形を付ける
@@ -46,14 +50,12 @@ interface LoginPageProps {
   onAuthSuccess: (authResponse: AuthResponse) => void
   /** 0: ログイン, 1: 新規登録 */
   initialTab?: number
-  /** 学校の URL（?school=）から来たときの学校。学校のアカウントでのログインを一番上に出す（SOCAIAGENT-858） */
-  schoolId?: number
-  /** 学校のアカウントでのログインの失敗の理由（?error=）と問い合わせ番号（?ref=） */
+  /** Google・GitHub のログインの失敗の理由（?error=） */
   loginErrorCode?: string | null
-  loginErrorRef?: string | null
 }
 
-export function LoginPage({ onAuthSuccess, initialTab = 0, schoolId, loginErrorCode = null, loginErrorRef = null }: LoginPageProps) {
+export function LoginPage({ onAuthSuccess, initialTab = 0, loginErrorCode = null }: LoginPageProps) {
+  const loginErrorMessage = loginErrorCode && Object.hasOwn(LOGIN_ERROR_MESSAGES, loginErrorCode) ? LOGIN_ERROR_MESSAGES[loginErrorCode] : null
   const [tabValue, setTabValue] = useState(initialTab)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -166,8 +168,11 @@ export function LoginPage({ onAuthSuccess, initialTab = 0, schoolId, loginErrorC
             4万社から最適な企業を選定
           </Typography>
 
-          <SchoolLoginError code={loginErrorCode} refId={loginErrorRef} />
-          {schoolId && <SchoolLoginPrimary key={schoolId} schoolId={schoolId} />}
+          {loginErrorMessage && (
+            <Alert severity="error" sx={{ mb: 2 }}>
+              {loginErrorMessage}
+            </Alert>
+          )}
 
           {error && (
             <Alert
@@ -279,7 +284,6 @@ export function LoginPage({ onAuthSuccess, initialTab = 0, schoolId, loginErrorC
           <Divider sx={{ my: 3 }}>または</Divider>
 
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-            {!schoolId && <SchoolLoginByEmail />}
             <Button
               fullWidth
               variant="outlined"
