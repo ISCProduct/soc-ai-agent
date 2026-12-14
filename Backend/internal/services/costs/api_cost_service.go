@@ -617,8 +617,14 @@ func (s *APICostService) NotifyIfMonthCostExceeded(total float64, monthID string
 	log.Printf("[APICost] ALERT %s", strings.ReplaceAll(body, "\n", " ")) // logpolicy:ok 利用料金のアラート本文で、個人情報を含まない
 
 	text := subject + "\n" + body
-	s.sendSlackAlert(text)
-	s.sendDiscordAlert(text)
+	var d alertDelivery
+	s.sendSlackAlert(text, &d)
+	s.sendDiscordAlert(text, &d)
+	if d.allFailed() {
+		// 1つも届かなかったら印を外し、次の判定でもう一度送る（SOCAIAGENT-965）
+		s.alerts.release(monthID)
+		return false
+	}
 	return true
 }
 
@@ -648,9 +654,11 @@ func (s *APICostService) formatModelBreakdown(monthID string) string {
 	return b.String()
 }
 
-func (s *APICostService) sendSlackAlert(text string) {
+func (s *APICostService) sendSlackAlert(text string, d *alertDelivery) {
 	if s.notifySlackFn != nil {
-		if err := s.notifySlackFn(text); err != nil {
+		err := s.notifySlackFn(text)
+		d.record(err)
+		if err != nil {
 			log.Printf("[APICost] slack alert failed: %v", err)
 		}
 		return
@@ -659,14 +667,18 @@ func (s *APICostService) sendSlackAlert(text string) {
 	if webhook == "" {
 		return
 	}
-	if err := postSlackAlert(webhook, text); err != nil {
+	err := postSlackAlert(webhook, text)
+	d.record(err)
+	if err != nil {
 		log.Printf("[APICost] slack alert failed: %v", err)
 	}
 }
 
-func (s *APICostService) sendDiscordAlert(content string) {
+func (s *APICostService) sendDiscordAlert(content string, d *alertDelivery) {
 	if s.notifyDiscordFn != nil {
-		if err := s.notifyDiscordFn(content); err != nil {
+		err := s.notifyDiscordFn(content)
+		d.record(err)
+		if err != nil {
 			log.Printf("[APICost] discord alert failed: %v", err)
 		}
 		return
@@ -675,7 +687,9 @@ func (s *APICostService) sendDiscordAlert(content string) {
 	if webhook == "" {
 		return
 	}
-	if err := postDiscordAlert(webhook, content); err != nil {
+	err := postDiscordAlert(webhook, content)
+	d.record(err)
+	if err != nil {
 		log.Printf("[APICost] discord alert failed: %v", err)
 	}
 }

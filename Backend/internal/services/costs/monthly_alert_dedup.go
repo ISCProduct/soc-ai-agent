@@ -16,6 +16,7 @@ import (
 // デプロイのたびにまた通知されていた。共有 Redis があれば alert:<種別>:<YYYY-MM> を SETNX し、
 // 最初に置けたプロセスだけが通知する。Redis が無い・その場で使えないときは、今までどおりプロセス内で判定する
 // （通知が重なることはあっても、落とすことはない側に倒す）。
+// 送信先がすべて失敗したときは印を外し（release）、次の判定でこのプロセスかほかのタスクがもう一度送る。
 
 const (
 	alertKindOpenAICost    = "openai_cost"
@@ -66,4 +67,41 @@ func (d *monthlyAlertDedup) claim(month string) bool {
 	}
 	d.last = month
 	return true
+}
+
+// release は claim で置いた month の印を外す。通知先への送信がすべて失敗したときに呼び、
+// 次の判定で（このプロセスでも、ほかのタスクでも）もう一度送れるようにする。
+func (d *monthlyAlertDedup) release(month string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.last == month {
+		d.last = ""
+	}
+	if rdb := alertRedis.Load(); rdb != nil && d.kind != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), alertRedisTimeout)
+		defer cancel()
+		if err := rdb.Del(ctx, "alert:"+d.kind+":"+month).Err(); err != nil {
+			log.Printf("[CostAlert] 送信に失敗した通知の印を Redis から外せませんでした kind=%s: %v", d.kind, err)
+		}
+	}
+}
+
+// alertDelivery は1回の通知で、送信を試みた数と成功した数を数える。
+type alertDelivery struct {
+	attempted int
+	succeeded int
+}
+
+// record は1つの送信先の結果を記録する。
+func (r *alertDelivery) record(err error) {
+	r.attempted++
+	if err == nil {
+		r.succeeded++
+	}
+}
+
+// allFailed は送信を試みた先がありながら、1つも届かなかったときに true。
+// 送信先が1つも設定されていない（ログだけ）ときは false にする。外すと判定のたびにログが出続けるため。
+func (r alertDelivery) allFailed() bool {
+	return r.attempted > 0 && r.succeeded == 0
 }

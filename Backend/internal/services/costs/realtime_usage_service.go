@@ -304,8 +304,11 @@ func (s *RealtimeUsageService) checkAndNotifyThreshold() {
 	)
 	log.Printf("[RealtimeUsage] ALERT %s", strings.ReplaceAll(body, "\n", " ")) // logpolicy:ok 利用量のアラート本文で、個人情報を含まない
 
+	var d alertDelivery
 	if webhook := config.RealtimeAlertSlackWebhookURL(); webhook != "" {
-		if err := postSlackAlert(webhook, subject+"\n"+body); err != nil {
+		err := postSlackAlert(webhook, subject+"\n"+body)
+		d.record(err)
+		if err != nil {
 			log.Printf("[RealtimeUsage] slack alert failed: %v", err)
 		}
 	}
@@ -313,10 +316,16 @@ func (s *RealtimeUsageService) checkAndNotifyThreshold() {
 	if s.emailService != nil {
 		recipients := parseEmailsEnv("REALTIME_ALERT_EMAILS")
 		if len(recipients) > 0 {
-			if err := s.emailService.SendSystemAlertEmail(recipients, subject, body); err != nil {
+			err := s.emailService.SendSystemAlertEmail(recipients, subject, body)
+			d.record(err)
+			if err != nil {
 				log.Printf("[RealtimeUsage] email alert failed: %v", err)
 			}
 		}
+	}
+	if d.allFailed() {
+		// 1つも届かなかったら印を外し、次の判定でもう一度送る（SOCAIAGENT-965）
+		s.alerts.release(monthID)
 	}
 }
 

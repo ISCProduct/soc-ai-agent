@@ -1,7 +1,11 @@
 package costs
 
 import (
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/alicebob/miniredis/v2"
@@ -130,5 +134,138 @@ func TestAPICostService_2タスクでも月1回通知(t *testing.T) {
 	}
 	if taskB.NotifyIfMonthCostExceeded(over, "2026-12") {
 		t.Error("別のタスクが同じ月にまた通知する")
+	}
+}
+
+// 送信先がすべて失敗したら印を外し、次の判定で（別のタスク・デプロイ後のプロセスでも）もう一度送る。
+// 1 つでも届けば印は残し、同じ月にはもう送らない（SOCAIAGENT-965 のレビュー指摘）。
+func TestAPICostService_送信に失敗したら次の判定で別のタスクが送る(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+	useAlertRedis(t, rdb)
+
+	fail := func(string) error { return errors.New("webhook 503") }
+	var delivered atomic.Int32
+	ok := func(string) error { delivered.Add(1); return nil }
+	over := 41.0
+
+	taskA := NewAPICostService(nil)
+	taskA.SetAlertHooksForTest(40, fail, fail)
+	if taskA.NotifyIfMonthCostExceeded(over, "2026-12") {
+		t.Error("1 つも届いていないのに、通知したことにしている")
+	}
+	if mr.Exists("alert:openai_cost:2026-12") {
+		t.Error("送信に失敗したのに、通知済みの印が残っている")
+	}
+	// 失敗した同じタスクも、次の判定でもう一度送ろうとする
+	if taskA.NotifyIfMonthCostExceeded(over, "2026-12") {
+		t.Error("まだ失敗する送信先なのに、通知したことにしている")
+	}
+
+	// デプロイ後の新しいプロセス（送信先が戻っている）が送る
+	redeployed := NewAPICostService(nil)
+	redeployed.SetAlertHooksForTest(40, ok, ok)
+	if !redeployed.NotifyIfMonthCostExceeded(over, "2026-12") {
+		t.Fatal("前の送信が失敗したのに、次のプロセスが送らない")
+	}
+	if delivered.Load() != 2 {
+		t.Errorf("届いた数 = %d, want 2（Slack と Discord）", delivered.Load())
+	}
+	// 届いたあとは、ほかのタスクは送らない
+	taskB := NewAPICostService(nil)
+	taskB.SetAlertHooksForTest(40, ok, ok)
+	if taskB.NotifyIfMonthCostExceeded(over, "2026-12") {
+		t.Error("届いたあとに、別のタスクがまた通知する")
+	}
+}
+
+func TestAPICostService_一部でも届けば印は残す(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+	useAlertRedis(t, rdb)
+
+	taskA := NewAPICostService(nil)
+	taskA.SetAlertHooksForTest(40, func(string) error { return errors.New("slack 500") }, func(string) error { return nil })
+	if !taskA.NotifyIfMonthCostExceeded(41, "2026-12") {
+		t.Fatal("Discord には届いたので、通知したことにすべき")
+	}
+	taskB := NewAPICostService(nil)
+	taskB.SetAlertHooksForTest(40, func(string) error { return nil }, func(string) error { return nil })
+	if taskB.NotifyIfMonthCostExceeded(41, "2026-12") {
+		t.Error("一部が届いたあとに、別のタスクがまた通知する")
+	}
+}
+
+// 面接の予算通知も、送れなかったら次の判定でもう一度送る。
+func TestInterviewBudget_送信に失敗したら次の判定でもう一度送る(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+	useAlertRedis(t, rdb)
+	t.Setenv("INTERVIEW_MONTHLY_LIMIT", "10")
+
+	calls := 0
+	failFirst := func(InterviewBudgetStatus) error {
+		calls++
+		if calls == 1 {
+			return errors.New("discord 502")
+		}
+		return nil
+	}
+	svc := NewInterviewBudgetService(&stubCounter{count: 100}, failFirst)
+	for range 4 {
+		_ = svc.AllowStart()
+	}
+	if calls != 2 {
+		t.Errorf("送信を試みた数 = %d, want 2（失敗した 1 回目と、届いた 2 回目）", calls)
+	}
+	other := NewInterviewBudgetService(&stubCounter{count: 100}, failFirst)
+	_ = other.AllowStart()
+	if calls != 2 {
+		t.Errorf("届いたあとに、別のタスクがまた通知する（calls=%d）", calls)
+	}
+}
+
+// 企業検索の予算通知: 実際の webhook（テスト用の HTTP サーバー）が 5xx を返したら、次の判定で送り直す。
+func TestCompanySearchBudget_webhookが失敗したら次の判定で送り直す(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+	useAlertRedis(t, rdb)
+
+	var hits atomic.Int32
+	var failing atomic.Bool
+	failing.Store(true)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		if failing.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("COMPANY_SEARCH_ALERT_SLACK_WEBHOOK_URL", srv.URL)
+	t.Setenv("COMPANY_SEARCH_ALERT_DISCORD_WEBHOOK_URL", "")
+	t.Setenv("OPENAI_COST_ALERT_DISCORD_WEBHOOK_URL", "")
+
+	status := CompanySearchBudgetStatus{Month: "2026-12", Count: 90}
+	newTask := func() *CompanySearchBudgetService {
+		return &CompanySearchBudgetService{limit: 100, alertThreshold: 80, alerts: monthlyAlertDedup{kind: alertKindCompanySearch}}
+	}
+	newTask().notifyIfNeeded(status)
+	if hits.Load() != 1 {
+		t.Fatalf("webhook への送信 = %d, want 1", hits.Load())
+	}
+	failing.Store(false)
+	newTask().notifyIfNeeded(status) // 別のタスク
+	if hits.Load() != 2 {
+		t.Fatalf("失敗のあと、別のタスクが送り直していない（送信 = %d）", hits.Load())
+	}
+	newTask().notifyIfNeeded(status)
+	if hits.Load() != 2 {
+		t.Errorf("届いたあとに、また送っている（送信 = %d）", hits.Load())
 	}
 }
