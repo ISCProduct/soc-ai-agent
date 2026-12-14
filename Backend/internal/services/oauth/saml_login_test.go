@@ -240,8 +240,29 @@ func TestLoginWithSAML(t *testing.T) {
 				if tc.wantRevoked && u.PasswordResetTokenHash != nil {
 					t.Fatalf("結びつけた結果が違う: %+v", u)
 				}
+				// 認証情報を消すのは未確認だったアカウントだけ（その条件で書くよう渡す / SOCAIAGENT-968）
+				if repo.resetCredentials[0] != tc.wantRevoked {
+					t.Fatalf("resetCredentials = %v, want %v", repo.resetCredentials[0], tc.wantRevoked)
+				}
 			}
 		})
+	}
+}
+
+// 結びつける書き込みが 0 件（読んだ後に別の処理が行を変えた）なら、ログインさせない（SOCAIAGENT-968）。
+func TestLoginWithSAML_LinkNotAppliedFailsLogin(t *testing.T) {
+	school := &models.School{ID: 7, OrganizationID: 3}
+	id := samlsso.Identity{SubjectKey: "7:abc", Email: "s@example.ac.jp", Name: "学生"}
+	repo := &oauthUserRepoStub{
+		byEmail:   map[string]*models.User{id.Email: {ID: 4, Email: id.Email, OrganizationID: 3, Password: "hash"}},
+		linkStale: true,
+	}
+	svc := newOAuthTestService(repo)
+	svc.SetRefreshTokenService(refreshtoken.NewRefreshTokenService(&refreshStoreStub{}))
+
+	resp, err := svc.LoginWithSAML(id, school)
+	if err == nil || resp != nil {
+		t.Fatalf("結びつけられなかったのにログインさせた: resp=%+v err=%v", resp, err)
 	}
 }
 

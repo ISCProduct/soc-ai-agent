@@ -80,8 +80,12 @@ func (s *AuthService) UpdateProfile(req UpdateProfileRequest) (*AuthResponse, er
 	user.CertificationsAcquired = req.CertificationsAcquired
 	user.CertificationsInProgress = req.CertificationsInProgress
 
-	if err := s.userRepo.UpdateUser(user); err != nil {
+	saved, err := s.userRepo.UpdateProfile(context.Background(), user)
+	if err != nil {
 		return nil, fmt.Errorf("failed to update user: %w", err)
+	}
+	if !saved {
+		return nil, errors.New("user not found")
 	}
 
 	// 資格情報はスカウト検索のベクトル化対象に含まれるため、
@@ -130,8 +134,13 @@ func (s *AuthService) RequestPasswordReset(email string) error {
 	user.PasswordResetTokenHash = &tokenHash
 	user.PasswordResetExpiresAt = &expiresAt
 
-	if err := s.userRepo.UpdateUser(user); err != nil {
+	saved, err := s.userRepo.SetPasswordResetToken(context.Background(), user.ID, tokenHash, expiresAt)
+	if err != nil {
 		return fmt.Errorf("failed to update user: %w", err)
+	}
+	if !saved {
+		// 読んだ後に退会した。存在しないときと同じく成功を返し、メールは送らない
+		return nil
 	}
 
 	appURL := config.AppURL()
@@ -175,18 +184,18 @@ func (s *AuthService) ResetPassword(token, newPassword string) error {
 		return fmt.Errorf("failed to hash password: %w", err)
 	}
 
-	user.Password = string(hashedPassword)
-	user.PasswordResetTokenHash = nil
-	user.PasswordResetExpiresAt = nil
 	// 管理者トークンも失効させる(#1155)。リフレッシュトークンだけ失効させても、
 	// 管理者トークンは TTL 切れまで使えてしまい「漏洩に気づいてパスワードを変えた」が効かない。
 	// Go から書き、Go から読む（loc=Local と MySQL の session TZ の差に依存しない）
+	// トークンが一致し期限内の行に限って書く。読んだ後に使われた・替わったトークンでは確定しない（SOCAIAGENT-968）
 	now := time.Now()
-	user.AdminTokenNotBefore = &now
-	user.UserTokenNotBefore = &now
-
-	if err := s.userRepo.UpdateUser(user); err != nil {
+	completed, err := s.userRepo.CompletePasswordReset(context.Background(), user.ID,
+		hashPasswordResetToken(token), string(hashedPassword), now)
+	if err != nil {
 		return err
+	}
+	if !completed {
+		return ErrPasswordResetTokenInvalid
 	}
 
 	// パスワード変更時は全端末のリフレッシュトークンを失効させる (#616)

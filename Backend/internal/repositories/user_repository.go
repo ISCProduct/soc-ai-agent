@@ -117,14 +117,141 @@ func (r *UserRepository) ListUsersPaged(limit, offset int, query string, schoolI
 	return ms, total, nil
 }
 
-// UpdateUser ユーザー情報更新
-//
-// 学習利用の同意（allow_training_use）は書かない（#2168）。UpdateUser は読み込んだ時点の値で全カラムを
-// 保存するので、その間に本人が同意を変えると、古い値で書き戻して取り消しを無効にしてしまう。
-// 同意は PUT /api/user/training-consent（UserPreferenceRepository.SetTrainingUse）で、履歴と一緒にだけ変える。
-func (r *UserRepository) UpdateUser(user *models.User) error {
-	m := *user
-	return r.db.Omit("allow_training_use").Save(&m).Error
+// users の更新は、用途ごとに書く列を決めて Updates(map) で書く（SOCAIAGENT-968）。
+// 読み込んだ行を丸ごと Save すると、読んでから書くまでの間に別の処理が書いた列を、読んだ時点の値で
+// 上書きしてしまう。構造体での Updates はゼロ値（nil・空文字・false）を飛ばすので使わない。
+// どのメソッドも学習利用の同意（allow_training_use）は書かない（#2168。SetTrainingUse で履歴と一緒にだけ変える）。
+
+// TouchLastLogin は最終ログイン時刻だけを書く。
+func (r *UserRepository) TouchLastLogin(ctx context.Context, userID uint, at time.Time) error {
+	return r.db.WithContext(ctx).Model(&models.User{}).Where("id = ?", userID).
+		Updates(map[string]any{"last_login_at": at}).Error
+}
+
+// UpdatePasswordHash はパスワードのハッシュを、今のハッシュが oldHash のままの行に限って newHash へ替える。
+// 読んだ後にパスワードが変わっていれば書かずに false を返す（エラーではない）。
+func (r *UserRepository) UpdatePasswordHash(ctx context.Context, userID uint, oldHash, newHash string) (bool, error) {
+	res := r.db.WithContext(ctx).Model(&models.User{}).
+		Where("id = ? AND password = ? AND withdrawn_at IS NULL", userID, oldHash).
+		Updates(map[string]any{"password": newHash})
+	return res.RowsAffected > 0, res.Error
+}
+
+// RequireEmailReVerification はメールの確認をやり直させる。認証済みの印を外し、新しいトークンと期限を書く。
+// 退会済みの行には書かず false を返す。
+func (r *UserRepository) RequireEmailReVerification(ctx context.Context, userID uint, token string, expires time.Time) (bool, error) {
+	res := r.db.WithContext(ctx).Model(&models.User{}).
+		Where("id = ? AND withdrawn_at IS NULL", userID).
+		Updates(map[string]any{
+			"email_verified_at":          nil,
+			"email_verification_token":   token,
+			"email_verification_expires": expires,
+		})
+	return res.RowsAffected > 0, res.Error
+}
+
+// MarkEmailVerified はメールを認証済みにし、トークンを消す。トークンがまだ token のままの行に限る。
+// 読んだ後にトークンが替わった・消えた（退会を含む）ときは書かずに false を返す。
+func (r *UserRepository) MarkEmailVerified(ctx context.Context, userID uint, token string, at time.Time) (bool, error) {
+	if token == "" {
+		return false, nil
+	}
+	res := r.db.WithContext(ctx).Model(&models.User{}).
+		Where("id = ? AND email_verification_token = ? AND withdrawn_at IS NULL", userID, token).
+		Updates(map[string]any{
+			"email_verified_at":          at,
+			"email_verification_token":   "",
+			"email_verification_expires": nil,
+		})
+	return res.RowsAffected > 0, res.Error
+}
+
+// SetPasswordResetToken はパスワード再設定トークンのハッシュと期限だけを書く。退会済みの行には書かず false を返す。
+func (r *UserRepository) SetPasswordResetToken(ctx context.Context, userID uint, tokenHash string, expires time.Time) (bool, error) {
+	res := r.db.WithContext(ctx).Model(&models.User{}).
+		Where("id = ? AND withdrawn_at IS NULL", userID).
+		Updates(map[string]any{
+			"password_reset_token_hash": tokenHash,
+			"password_reset_expires_at": expires,
+		})
+	return res.RowsAffected > 0, res.Error
+}
+
+// CompletePasswordReset は再設定を確定する。トークンのハッシュが一致し、期限内（expires_at > now）の行に限って、
+// パスワードを替え、トークンを消し、それより前に出したトークンを無効にする時刻を書く。
+// 使い終わった・期限切れ・別のトークンに替わったときは 0 件になり false を返す（エラーではない）。
+func (r *UserRepository) CompletePasswordReset(ctx context.Context, userID uint, tokenHash, newPasswordHash string, now time.Time) (bool, error) {
+	if tokenHash == "" {
+		return false, nil
+	}
+	res := r.db.WithContext(ctx).Model(&models.User{}).
+		Where("id = ? AND password_reset_token_hash = ? AND password_reset_expires_at > ? AND withdrawn_at IS NULL",
+			userID, tokenHash, now).
+		Updates(map[string]any{
+			"password":                  newPasswordHash,
+			"password_reset_token_hash": nil,
+			"password_reset_expires_at": nil,
+			"admin_token_not_before":    now,
+			"user_token_not_before":     now,
+		})
+	return res.RowsAffected > 0, res.Error
+}
+
+// UpdateProfile は本人が編集するプロフィールの列だけを書く。退会済みの行には書かず false を返す。
+func (r *UserRepository) UpdateProfile(ctx context.Context, user *models.User) (bool, error) {
+	res := r.db.WithContext(ctx).Model(&models.User{}).
+		Where("id = ? AND withdrawn_at IS NULL", user.ID).
+		Updates(map[string]any{
+			"name":                       user.Name,
+			"target_level":               user.TargetLevel,
+			"school_name":                user.SchoolName,
+			"school_id":                  user.SchoolID,
+			"certifications_acquired":    user.CertificationsAcquired,
+			"certifications_in_progress": user.CertificationsInProgress,
+		})
+	return res.RowsAffected > 0, res.Error
+}
+
+// AdminUpdateUser は管理画面のユーザー編集で変えられる列（権限・ロール・名前・志望区分・学校名）だけを書く。
+// 未退会の行に限る。読んだ後に退会した行へ、読んだ時点の is_admin を書き戻さない（退会は is_admin を外す）。
+func (r *UserRepository) AdminUpdateUser(ctx context.Context, user *models.User) (bool, error) {
+	res := r.db.WithContext(ctx).Model(&models.User{}).Where("id = ? AND withdrawn_at IS NULL", user.ID).
+		Updates(map[string]any{
+			"is_admin":     user.IsAdmin,
+			"role":         user.Role,
+			"name":         user.Name,
+			"target_level": user.TargetLevel,
+			"school_name":  user.SchoolName,
+		})
+	return res.RowsAffected > 0, res.Error
+}
+
+// LinkSAMLIdentity は既存アカウントに SAML の本人（oauth_provider / oauth_id）を結びつける。
+// school_id・name は値があるときだけ書く。resetCredentials のときは、メール未確認の行に限って
+// 認証済みにし、パスワード・確認トークン・再設定トークンを消す。読んだ後に確認済みになっていれば false を返す。
+func (r *UserRepository) LinkSAMLIdentity(ctx context.Context, user *models.User, resetCredentials bool) (bool, error) {
+	fields := map[string]any{
+		"oauth_provider": user.OAuthProvider,
+		"oauth_id":       user.OAuthID,
+	}
+	if user.SchoolID != nil {
+		fields["school_id"] = user.SchoolID
+	}
+	if user.Name != "" {
+		fields["name"] = user.Name
+	}
+	q := r.db.WithContext(ctx).Model(&models.User{}).Where("id = ? AND withdrawn_at IS NULL", user.ID)
+	if resetCredentials {
+		q = q.Where("email_verified_at IS NULL")
+		fields["email_verified_at"] = user.EmailVerifiedAt
+		fields["password"] = ""
+		fields["email_verification_token"] = ""
+		fields["email_verification_expires"] = nil
+		fields["password_reset_token_hash"] = nil
+		fields["password_reset_expires_at"] = nil
+	}
+	res := q.Updates(fields)
+	return res.RowsAffected > 0, res.Error
 }
 
 // PromoteGuestUser はゲストの本登録を、まだゲスト・非管理者・未退会の行に限って書く（SOCAIAGENT-721）。
@@ -171,7 +298,7 @@ func (r *UserRepository) GetUserByVerificationToken(token string) (*models.User,
 }
 
 // RenewEmailVerification はメール認証トークンと期限だけを、未認証の行に限って更新する。
-// 行を丸ごと保存(UpdateUser)しないので、他の処理が同時に書いた列(認証済みの印など)を巻き戻さない。
+// 行を丸ごと保存しないので、他の処理が同時に書いた列(認証済みの印など)を巻き戻さない。
 func (r *UserRepository) RenewEmailVerification(userID uint, token string, expires time.Time) (bool, error) {
 	res := r.db.Model(&models.User{}).
 		Where("id = ? AND email_verified_at IS NULL", userID).

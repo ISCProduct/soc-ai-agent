@@ -370,7 +370,7 @@ func TestAdminUserController_Update_Success(t *testing.T) {
 	audit := &mocks.AuditLogServiceMock{}
 	user := &models.User{Email: "user@example.com"}
 	repo.On("GetUserByID", uint(1)).Return(user, nil)
-	repo.On("UpdateUser", mock.Anything).Return(nil)
+	repo.On("AdminUpdateUser", mock.Anything, mock.Anything).Return(true, nil)
 	audit.On("Record", "", "user.update", "user", uint(0), mock.Anything).Return()
 
 	isAdmin := true

@@ -21,7 +21,10 @@ func (r *userRepoAuthStub) CreateUser(user *models.User) error {
 }
 func (r *userRepoAuthStub) GetUserByEmail(email string) (*models.User, error) {
 	if r.user != nil && r.user.Email == email {
-		return r.user, nil
+		// DB から読むのと同じくコピーを返す。同じポインタだと、サービスがメモリ上で書き換えた値が
+		// 「DB の今の値」になり、用途ごとの更新の条件（今のハッシュが読んだときのままか等）を確かめられない。
+		u := *r.user
+		return &u, nil
 	}
 	return nil, nil
 }
@@ -37,15 +40,81 @@ func (r *userRepoAuthStub) GetUserByID(id uint) (*models.User, error) {
 func (r *userRepoAuthStub) ListUsersPaged(limit, offset int, query string, schoolID *uint) ([]models.User, int64, error) {
 	return nil, 0, nil
 }
-func (r *userRepoAuthStub) UpdateUser(user *models.User) error {
-	// GetUserByID はコピーを返すので、呼び出し側が持つ元ポインタへ中身を書き戻す。
-	if r.user != nil && r.user.ID == user.ID {
-		*r.user = *user
-		return nil
+
+// 以下の用途ごとの更新は、実装と同じく決まった列だけを、条件に合うときだけ書く（SOCAIAGENT-968）。
+// GetUserByID はコピーを返すので、元ポインタ（r.user）の列を書き換える。
+func (r *userRepoAuthStub) live(id uint) *models.User {
+	if r.user != nil && r.user.ID == id && r.user.WithdrawnAt == nil {
+		return r.user
 	}
-	r.user = user
 	return nil
 }
+func (r *userRepoAuthStub) TouchLastLogin(_ context.Context, userID uint, at time.Time) error {
+	if r.user != nil && r.user.ID == userID {
+		r.user.LastLoginAt = &at
+	}
+	return nil
+}
+func (r *userRepoAuthStub) UpdatePasswordHash(_ context.Context, userID uint, oldHash, newHash string) (bool, error) {
+	u := r.live(userID)
+	if u == nil || u.Password != oldHash {
+		return false, nil
+	}
+	u.Password = newHash
+	return true, nil
+}
+func (r *userRepoAuthStub) RequireEmailReVerification(_ context.Context, userID uint, token string, expires time.Time) (bool, error) {
+	u := r.live(userID)
+	if u == nil {
+		return false, nil
+	}
+	u.EmailVerifiedAt, u.EmailVerificationToken, u.EmailVerificationExpires = nil, token, &expires
+	return true, nil
+}
+func (r *userRepoAuthStub) MarkEmailVerified(_ context.Context, userID uint, token string, at time.Time) (bool, error) {
+	u := r.live(userID)
+	if u == nil || token == "" || u.EmailVerificationToken != token {
+		return false, nil
+	}
+	u.EmailVerifiedAt, u.EmailVerificationToken, u.EmailVerificationExpires = &at, "", nil
+	return true, nil
+}
+func (r *userRepoAuthStub) SetPasswordResetToken(_ context.Context, userID uint, tokenHash string, expires time.Time) (bool, error) {
+	u := r.live(userID)
+	if u == nil {
+		return false, nil
+	}
+	u.PasswordResetTokenHash, u.PasswordResetExpiresAt = &tokenHash, &expires
+	return true, nil
+}
+func (r *userRepoAuthStub) CompletePasswordReset(_ context.Context, userID uint, tokenHash, newPasswordHash string, now time.Time) (bool, error) {
+	u := r.live(userID)
+	if u == nil || u.PasswordResetTokenHash == nil || *u.PasswordResetTokenHash != tokenHash ||
+		u.PasswordResetExpiresAt == nil || !u.PasswordResetExpiresAt.After(now) {
+		return false, nil
+	}
+	u.Password, u.PasswordResetTokenHash, u.PasswordResetExpiresAt = newPasswordHash, nil, nil
+	u.AdminTokenNotBefore, u.UserTokenNotBefore = &now, &now
+	return true, nil
+}
+func (r *userRepoAuthStub) UpdateProfile(_ context.Context, user *models.User) (bool, error) {
+	u := r.live(user.ID)
+	if u == nil {
+		return false, nil
+	}
+	u.Name, u.TargetLevel, u.SchoolName, u.SchoolID = user.Name, user.TargetLevel, user.SchoolName, user.SchoolID
+	u.CertificationsAcquired, u.CertificationsInProgress = user.CertificationsAcquired, user.CertificationsInProgress
+	return true, nil
+}
+func (r *userRepoAuthStub) AdminUpdateUser(_ context.Context, user *models.User) (bool, error) {
+	u := r.live(user.ID)
+	if u == nil {
+		return false, nil
+	}
+	u.IsAdmin, u.Role, u.Name, u.TargetLevel, u.SchoolName = user.IsAdmin, user.Role, user.Name, user.TargetLevel, user.SchoolName
+	return true, nil
+}
+func (r *userRepoAuthStub) LinkSAMLIdentity(context.Context, *models.User, bool) (bool, error) { return false, nil }
 func (r *userRepoAuthStub) PromoteGuestUser(_ context.Context, user *models.User) (bool, error) {
 	// 呼び出し時点の DB 相当（昇格前の行）がまだゲスト・非管理者・未退会か見る。
 	if r.user == nil || r.user.ID != user.ID || !r.user.IsGuest || r.user.IsAdmin || r.user.WithdrawnAt != nil {

@@ -1,6 +1,7 @@
 package oauth
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -157,8 +158,13 @@ func (s *OAuthService) linkSAML(user *models.User, id samlsso.Identity, school *
 			return fmt.Errorf("failed to revoke sessions of unverified account: %w", err)
 		}
 	}
-	if err := s.userRepo.UpdateUser(user); err != nil {
+	// 結びつけに要る列だけを書く。未確認だったアカウントは、読んだ後に確認済みになっていれば書かない（SOCAIAGENT-968）
+	linked, err := s.userRepo.LinkSAMLIdentity(context.Background(), user, unverified)
+	if err != nil {
 		return fmt.Errorf("failed to update user: %w", err)
+	}
+	if !linked {
+		return errors.New("account changed during SAML link; retry login")
 	}
 	return nil
 }

@@ -249,7 +249,7 @@ func (r *verifiedAfterReadRepo) GetUserByEmail(email string) (*models.User, erro
 	}
 	snapshot := *u // 読んだ時点のコピー(未認証)
 	now := time.Now()
-	u.EmailVerifiedAt = &now // その直後に認証が完了した
+	r.user.EmailVerifiedAt = &now // その直後に、保存先(元の行)で認証が完了した
 	return &snapshot, nil
 }
 

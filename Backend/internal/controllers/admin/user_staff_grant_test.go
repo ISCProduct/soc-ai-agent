@@ -8,6 +8,7 @@ import (
 	"Backend/internal/services/school"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -44,10 +45,10 @@ func TestUpdate_GrantStaff_Unrestricted(t *testing.T) {
 	userRepo := &mocks.UserRepositoryMock{}
 	userRepo.On("GetUserByID", uint(2)).Return(&models.User{ID: 2, Email: "s@example.com", SchoolID: &schoolID, Role: models.UserRoleStudent}, nil)
 	var saved *models.User
-	userRepo.On("UpdateUser", mock.MatchedBy(func(u *models.User) bool {
+	userRepo.On("AdminUpdateUser", mock.Anything, mock.MatchedBy(func(u *models.User) bool {
 		saved = u
 		return u.ID == 2 && u.Role == models.UserRoleStaff
-	})).Return(nil)
+	})).Return(true, nil)
 
 	schoolRepo := &mocks.SchoolRepositoryMock{}
 	// 担当校0件 = 無制限管理者(platform)。
@@ -90,5 +91,24 @@ func TestUpdate_GrantStaff_RestrictedDenied(t *testing.T) {
 	ctrl := newAdminUserController(userRepo, schoolRepo)
 	ctx, _ := newUpdateCtx(t, "2", map[string]any{"is_staff": true}, 1)
 	testsupport.AssertStatus(t, ctrl.Update, ctx, http.StatusForbidden)
-	userRepo.AssertNotCalled(t, "UpdateUser", mock.Anything)
+	userRepo.AssertNotCalled(t, "AdminUpdateUser", mock.Anything, mock.Anything)
+}
+
+// 読んだ後に退会したユーザーは書き換えず、409 を返す（SOCAIAGENT-968）。
+// 退会で外した管理者権限などを、読んだ時点の値で書き戻さない。
+func TestAdminUserUpdate_WithdrawnAfterReadReturnsConflict(t *testing.T) {
+	schoolID := uint(10)
+	userRepo := &mocks.UserRepositoryMock{}
+	userRepo.On("GetUserByID", uint(2)).Return(&models.User{ID: 2, Email: "s@example.com", SchoolID: &schoolID, Role: models.UserRoleStudent}, nil)
+	userRepo.On("AdminUpdateUser", mock.Anything, mock.Anything).Return(false, nil)
+	schoolRepo := &mocks.SchoolRepositoryMock{}
+	schoolRepo.On("ListSchoolsForAdmin", uint(1)).Return([]models.School{}, nil)
+
+	ctrl := newAdminUserController(userRepo, schoolRepo)
+	ctx, _ := newUpdateCtx(t, "2", map[string]any{"name": "新しい名前"}, 1)
+	err := ctrl.Update(ctx)
+	var he *echo.HTTPError
+	if !errors.As(err, &he) || he.Code != http.StatusConflict {
+		t.Fatalf("err = %v, want 409", err)
+	}
 }

@@ -1,6 +1,7 @@
 package interview_test
 
 import (
+	"Backend/domain/repository"
 	"Backend/internal/models"
 	"Backend/internal/openai"
 	"Backend/internal/services/interview"
@@ -81,7 +82,11 @@ func (m *mockReportRepo) FindBySessionIDs(ids []uint) ([]models.InterviewReport,
 }
 func (m *mockReportRepo) Upsert(r *models.InterviewReport) error { return m.Called(r).Error(0) }
 
-type mockUserRepo struct{ mock.Mock }
+// mockUserRepo は面接サービスが使う読み取りだけを持つ。用途ごとの更新（SOCAIAGENT-968）は使わないので埋め込みに任せる。
+type mockUserRepo struct {
+	mock.Mock
+	repository.UserRepository
+}
 
 func (m *mockUserRepo) CreateUser(u *models.User) error { return m.Called(u).Error(0) }
 func (m *mockUserRepo) GetUserByEmail(e string) (*models.User, error) {
@@ -102,7 +107,6 @@ func (m *mockUserRepo) ListUsersPaged(l, o int, q string, schoolID *uint) ([]mod
 	args := m.Called(l, o, q, schoolID)
 	return args.Get(0).([]models.User), args.Get(1).(int64), args.Error(2)
 }
-func (m *mockUserRepo) UpdateUser(u *models.User) error { return m.Called(u).Error(0) }
 func (m *mockUserRepo) PromoteGuestUser(_ context.Context, u *models.User) (bool, error) {
 	args := m.Called(u)
 	return args.Bool(0), args.Error(1)

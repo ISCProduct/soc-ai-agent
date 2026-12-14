@@ -270,9 +270,13 @@ func (s *AuthService) VerifyEmail(token string) error {
 	if user.EmailVerificationExpires != nil && time.Now().After(*user.EmailVerificationExpires) {
 		return errors.New("invalid or expired token")
 	}
-	now := time.Now()
-	user.EmailVerifiedAt = &now
-	user.EmailVerificationToken = ""
-	user.EmailVerificationExpires = nil
-	return s.userRepo.UpdateUser(user)
+	// 認証済みの印とトークンの列だけを、トークンがまだ同じ行に限って書く（SOCAIAGENT-968）
+	verified, err := s.userRepo.MarkEmailVerified(context.Background(), user.ID, token, time.Now())
+	if err != nil {
+		return err
+	}
+	if !verified {
+		return errors.New("invalid or expired token")
+	}
+	return nil
 }

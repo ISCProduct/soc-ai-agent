@@ -1,6 +1,7 @@
 package interview_test
 
 import (
+	"Backend/domain/repository"
 	"Backend/internal/models"
 	openaiPkg "Backend/internal/openai"
 	"Backend/internal/services/interview"
@@ -55,8 +56,9 @@ func (m *mockInterviewUtterRepo) FindBySessionID(sessionID uint) ([]models.Inter
 
 // mockUserRepo は repository.UserRepository の最小モック実装。
 type mockUserRepo2 struct {
-	user *models.User
-	err  error
+	repository.UserRepository // 用途ごとの更新（SOCAIAGENT-968）は使わない
+	user                      *models.User
+	err                       error
 }
 
 func (m *mockUserRepo2) GetUserByID(id uint) (*models.User, error)         { return m.user, m.err }
@@ -65,7 +67,6 @@ func (m *mockUserRepo2) GetUserByEmail(email string) (*models.User, error) { ret
 func (m *mockUserRepo2) ListUsersPaged(limit, offset int, query string, schoolID *uint) ([]models.User, int64, error) {
 	return nil, 0, nil
 }
-func (m *mockUserRepo2) UpdateUser(u *models.User) error { return nil }
 func (m *mockUserRepo2) PromoteGuestUser(context.Context, *models.User) (bool, error) {
 	return true, nil
 }

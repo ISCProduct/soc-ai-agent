@@ -16,7 +16,27 @@ type UserRepository interface {
 	GetUserByID(id uint) (*models.User, error)
 	// schoolID が非nilの場合は個別校で絞り込む。
 	ListUsersPaged(limit, offset int, query string, schoolID *uint) ([]models.User, int64, error)
-	UpdateUser(user *models.User) error
+	// 以下の更新は、用途ごとに決めた列だけを書く（SOCAIAGENT-968）。行を丸ごと保存するメソッドは置かない。
+	// (bool, error) を返すものは、条件に合う行が無ければ false（エラーではない）。
+
+	// TouchLastLogin は最終ログイン時刻だけを書く。
+	TouchLastLogin(ctx context.Context, userID uint, at time.Time) error
+	// UpdatePasswordHash は今のハッシュが oldHash のままの行に限って newHash へ替える（再ハッシュ用）。
+	UpdatePasswordHash(ctx context.Context, userID uint, oldHash, newHash string) (bool, error)
+	// RequireEmailReVerification は認証済みの印を外し、確認トークンと期限を書く（未退会の行に限る）。
+	RequireEmailReVerification(ctx context.Context, userID uint, token string, expires time.Time) (bool, error)
+	// MarkEmailVerified は確認トークンが token のままの行に限って認証済みにし、トークンを消す。
+	MarkEmailVerified(ctx context.Context, userID uint, token string, at time.Time) (bool, error)
+	// SetPasswordResetToken は再設定トークンのハッシュと期限だけを書く（未退会の行に限る）。
+	SetPasswordResetToken(ctx context.Context, userID uint, tokenHash string, expires time.Time) (bool, error)
+	// CompletePasswordReset はトークンのハッシュが一致し期限内の行に限って、パスワードを替えトークンを消す。
+	CompletePasswordReset(ctx context.Context, userID uint, tokenHash, newPasswordHash string, now time.Time) (bool, error)
+	// UpdateProfile は本人が編集するプロフィールの列だけを書く（未退会の行に限る）。
+	UpdateProfile(ctx context.Context, user *models.User) (bool, error)
+	// AdminUpdateUser は管理画面で変えられる列（is_admin・role・name・target_level・school_name）だけを書く（未退会の行に限る）。
+	AdminUpdateUser(ctx context.Context, user *models.User) (bool, error)
+	// LinkSAMLIdentity は SAML の本人を結びつける。resetCredentials ならメール未確認の行に限り、認証情報も消す。
+	LinkSAMLIdentity(ctx context.Context, user *models.User, resetCredentials bool) (bool, error)
 	// PromoteGuestUser はゲスト行を本登録内容で条件付き更新する（SOCAIAGENT-721）。
 	// WHERE id=? AND is_guest=1 AND is_admin=0 AND withdrawn_at IS NULL。更新できたら true。
 	// 日次掃除の退会と重なってゲストでなくなっていれば false（エラーではない）。

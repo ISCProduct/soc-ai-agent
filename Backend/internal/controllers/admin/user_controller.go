@@ -195,8 +195,13 @@ func (c *AdminUserController) Update(ctx echo.Context) error {
 	if payload.SchoolName != nil {
 		user.SchoolName = strings.TrimSpace(*payload.SchoolName)
 	}
-	if err := c.repo.UpdateUser(user); err != nil {
+	updated, err := c.repo.AdminUpdateUser(ctx.Request().Context(), user)
+	if err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, "failed to update user")
+	}
+	if !updated {
+		// 読んだ後に退会した。退会した行は書き換えない（SOCAIAGENT-968）
+		return echo.NewHTTPError(http.StatusConflict, "user has been withdrawn")
 	}
 	actor := ctx.Request().Header.Get("X-Admin-Email")
 	c.audit.Record(actor, "user.update", "user", user.ID, map[string]any{
