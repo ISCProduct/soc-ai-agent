@@ -250,3 +250,13 @@ func TestAllRouteRegistrationsAreCovered(t *testing.T) {
 			lines, len(mainGoRoutes), want, got)
 	}
 }
+
+// TestInventory_NoSAMLRoutes 学校ごとの SAML ログインは提供しない（SOCAIAGENT-990）。
+// /api/auth/saml/* と /api/admin/schools/:id/saml を登録しない（登録されなければ 404）。
+func TestInventory_NoSAMLRoutes(t *testing.T) {
+	for _, r := range Inventory() {
+		if strings.Contains(strings.ToLower(r.Path), "saml") {
+			t.Errorf("SAML の経路が残っている: %s %s", r.Method, r.Path)
+		}
+	}
+}

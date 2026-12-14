@@ -29,7 +29,6 @@ type OAuthService struct {
 	oauthConfig   *config.OAuthConfig
 	githubService *github.GitHubService
 	refreshTokens *refreshtoken.RefreshTokenService
-	adminSchools  AdminSchoolLister
 }
 
 // SetRefreshTokenService はリフレッシュトークン管理サービスを注入する (#616)
@@ -372,7 +371,7 @@ func (s *OAuthService) getGitHubPrimaryEmail(ctx context.Context, client *http.C
 	return "", errors.New("no verified email found")
 }
 
-// loginResponse はログインした人に返す認証情報を組み立てる（Google・GitHub・SAML で共通）。
+// loginResponse はログインした人に返す認証情報を組み立てる（Google・GitHub で共通）。
 // 管理者・職員には管理者トークンも発行する。これが無いと X-Admin-Token が空のまま
 // 全管理APIが403になり、職員は /admin へ遷移しても何も操作できない。
 func (s *OAuthService) loginResponse(user *models.User, provider string) *auth.AuthResponse {
