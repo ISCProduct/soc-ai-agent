@@ -10,6 +10,7 @@ import (
 	"Backend/internal/models"
 	"Backend/internal/repositories"
 	"Backend/internal/repositories/repotest"
+	"Backend/internal/services/interview"
 )
 
 // 管理画面で利用者・面接セッションの取得中に DB が落ちたら 500（以前は 404 user not found / session not found。SOCAIAGENT-967）。
@@ -36,5 +37,12 @@ func TestAdmin_利用者の取得でDB障害は500(t *testing.T) {
 		ctrl.SetSchoolAccess(userRepo, repositories.NewInterviewSessionRepository(db), testsupport.NewUnrestrictedSchoolService(1))
 		ctx, _ := adminCtx(http.MethodGet, "/api/admin/interviews/1/videos", "")
 		testsupport.AssertInternalError(t, ctrl.ListVideos, ctx)
+	})
+
+	t.Run("面接のシャドー採点（セッションを引く）", func(t *testing.T) {
+		ctrl := admincontrollers.NewAdminInterviewController(&interview.InterviewService{}, nil, nil)
+		ctrl.SetSchoolAccess(userRepo, repositories.NewInterviewSessionRepository(db), testsupport.NewUnrestrictedSchoolService(1))
+		ctx, _ := adminCtx(http.MethodGet, "/api/admin/interviews/1/shadow-score", "")
+		testsupport.AssertInternalError(t, ctrl.ShadowScore, ctx)
 	})
 }

@@ -15,6 +15,8 @@ import (
 
 	"Backend/internal/models"
 	"Backend/internal/services/shared"
+
+	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 )
 
 // ErrDocumentFileNotReady は、書類のファイル（注釈PDF・PDFに揃えた元の書類）がまだ無いこと。
@@ -87,6 +89,11 @@ func (s *ResumeService) openStoredPDF(path string) (*AnnotatedFile, error) {
 	}
 	resp, err := s.s3.getObject(context.Background(), key)
 	if err != nil {
+		// S3 にファイルが無いときも、手元のファイルが無いときと同じ 404 にする（SOCAIAGENT-967）
+		var nsk *types.NoSuchKey
+		if errors.As(err, &nsk) {
+			return nil, fmt.Errorf("%w: %v", ErrDocumentFileNotReady, err)
+		}
 		return nil, err
 	}
 	contentType := "application/pdf"
