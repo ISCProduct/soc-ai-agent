@@ -2,9 +2,13 @@ package repository
 
 import (
 	"context"
+	"errors"
 
 	"Backend/internal/models"
 )
+
+// ErrOrganizationNotFound は WithOrganizationLock で学園の行が見つからないとき。
+var ErrOrganizationNotFound = errors.New("学園が見つかりません")
 
 // SchoolRepository は個別校・担当管理者・企業掲載承認リストの永続化インターフェース。
 type SchoolRepository interface {
@@ -17,6 +21,13 @@ type SchoolRepository interface {
 	// SAMLStatuses は学校ID → SAML の状態（school_saml_configs.status）。設定の無い学校は含まない。
 	// 一覧に状態を付けるのに使う。1回のクエリで取り、学校ごとに引かない（N+1 にしない）。
 	SAMLStatuses(ctx context.Context, schoolIDs []uint) (map[uint]string, error)
+	// WithOrganizationLock は organizations の該当行を SELECT ... FOR UPDATE でロックした
+	// 1つのトランザクションで fn を実行する。fn に渡す tx はそのトランザクションの中で動く。
+	// 同じ学園への学校の登録・名前変更を直列にし、確認と書き込みの間に割り込ませないために使う。
+	// 学園が無ければ ErrOrganizationNotFound。fn がエラーを返せばロールバックする。
+	WithOrganizationLock(ctx context.Context, organizationID uint, fn func(tx SchoolRepository) error) error
+	// ListNamesByOrganization は学園の全校の id と name だけを返す（件数で打ち切らない）。
+	ListNamesByOrganization(ctx context.Context, organizationID uint) ([]models.School, error)
 
 	AddMember(m *models.AdminSchoolMembership) error
 	RemoveMember(userID, schoolID uint) error

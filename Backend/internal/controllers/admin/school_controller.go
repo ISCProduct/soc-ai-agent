@@ -79,7 +79,7 @@ func (c *AdminSchoolController) Create(ctx echo.Context) error {
 	if err := ctx.Bind(&req); err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, "invalid request body")
 	}
-	created, err := c.schools.Create(school.CreateSchoolInput{OrganizationID: req.OrganizationID, Name: req.Name})
+	created, err := c.schools.Create(ctx.Request().Context(), school.CreateSchoolInput{OrganizationID: req.OrganizationID, Name: req.Name})
 	if err != nil {
 		return mapSchoolError(err)
 	}
@@ -97,7 +97,7 @@ func (c *AdminSchoolController) Update(ctx echo.Context) error {
 	if err := json.NewDecoder(ctx.Request().Body).Decode(&req); err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, "invalid request body")
 	}
-	updated, err := c.schools.UpdateName(id, req.Name)
+	updated, err := c.schools.UpdateName(ctx.Request().Context(), id, req.Name)
 	if err != nil {
 		return mapSchoolError(err)
 	}

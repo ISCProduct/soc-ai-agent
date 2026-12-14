@@ -3,6 +3,7 @@ package mocks
 import (
 	"context"
 
+	"Backend/domain/repository"
 	"Backend/internal/models"
 
 	"github.com/stretchr/testify/mock"
@@ -51,6 +52,22 @@ func (m *SchoolRepositoryMock) SAMLStatuses(_ context.Context, schoolIDs []uint)
 	args := m.Called(schoolIDs)
 	if v := args.Get(0); v != nil {
 		return v.(map[uint]string), args.Error(1)
+	}
+	return nil, args.Error(1)
+}
+
+// WithOrganizationLock は Return(nil) なら fn を自分自身で呼ぶ（トランザクションは無い）。エラーを返すと fn を呼ばない。
+func (m *SchoolRepositoryMock) WithOrganizationLock(_ context.Context, organizationID uint, fn func(tx repository.SchoolRepository) error) error {
+	if err := m.Called(organizationID).Error(0); err != nil {
+		return err
+	}
+	return fn(m)
+}
+
+func (m *SchoolRepositoryMock) ListNamesByOrganization(_ context.Context, organizationID uint) ([]models.School, error) {
+	args := m.Called(organizationID)
+	if v := args.Get(0); v != nil {
+		return v.([]models.School), args.Error(1)
 	}
 	return nil, args.Error(1)
 }

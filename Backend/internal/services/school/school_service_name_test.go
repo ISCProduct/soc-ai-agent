@@ -23,6 +23,12 @@ var (
 	errNoOrgFK   = &mysql.MySQLError{Number: 1452, Message: "Cannot add or update a child row"}
 )
 
+// allowOrganizationLock は学園のロック（モックでは fn をそのまま呼ぶ）と、学園の学校名の一覧を許す。
+func allowOrganizationLock(repo *mocks.SchoolRepositoryMock, names []models.School) {
+	repo.On("WithOrganizationLock", mock.Anything).Return(nil).Maybe()
+	repo.On("ListNamesByOrganization", mock.Anything).Return(names, nil).Maybe()
+}
+
 func TestSchoolService_UpdateName(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -45,10 +51,10 @@ func TestSchoolService_UpdateName(t *testing.T) {
 			repo := &mocks.SchoolRepositoryMock{}
 			repo.On("FindByID", uint(3)).Return(tc.found, nil).Maybe()
 			repo.On("Update", mock.Anything).Return(tc.updateErr).Maybe()
-			repo.On("List", mock.Anything, mock.Anything, mock.Anything).Return([]models.School{}, int64(0), nil).Maybe()
+			allowOrganizationLock(repo, nil)
 			svc := school.NewSchoolService(repo, nil)
 
-			got, err := svc.UpdateName(3, tc.input)
+			got, err := svc.UpdateName(context.Background(), 3, tc.input)
 			if tc.wantErr != nil {
 				if !errors.Is(err, tc.wantErr) {
 					t.Fatalf("err = %v, want %v", err, tc.wantErr)
@@ -82,9 +88,9 @@ func TestSchoolService_Create_Errors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := &mocks.SchoolRepositoryMock{}
 			repo.On("Create", mock.Anything).Return(tc.createErr).Maybe()
-			repo.On("List", mock.Anything, mock.Anything, mock.Anything).Return([]models.School{}, int64(0), nil).Maybe()
+			allowOrganizationLock(repo, nil)
 			svc := school.NewSchoolService(repo, nil)
-			if _, err := svc.Create(school.CreateSchoolInput{OrganizationID: 7, Name: tc.input}); !errors.Is(err, tc.wantErr) {
+			if _, err := svc.Create(context.Background(), school.CreateSchoolInput{OrganizationID: 7, Name: tc.input}); !errors.Is(err, tc.wantErr) {
 				t.Fatalf("err = %v, want %v", err, tc.wantErr)
 			}
 		})
@@ -122,37 +128,36 @@ func TestSchoolService_NormalizedDuplicate(t *testing.T) {
 		{ID: 3, OrganizationID: 7, Name: "情報科学 専門学校"},
 		{ID: 4, OrganizationID: 7, Name: "横浜デジタルアーツ専門学校"},
 	}
-	inOrg7 := mock.MatchedBy(func(p *uint) bool { return p != nil && *p == 7 })
 	cases := []struct {
 		name    string
 		run     func(svc *school.SchoolService) error
 		wantErr error
 	}{
 		{name: "登録: 空白だけ違う名前は重複", wantErr: school.ErrSchoolNameDuplicate, run: func(svc *school.SchoolService) error {
-			_, err := svc.Create(school.CreateSchoolInput{OrganizationID: 7, Name: "情報科学専門学校"})
+			_, err := svc.Create(context.Background(), school.CreateSchoolInput{OrganizationID: 7, Name: "情報科学専門学校"})
 			return err
 		}},
 		{name: "登録: 学校法人を付けても重複", wantErr: school.ErrSchoolNameDuplicate, run: func(svc *school.SchoolService) error {
-			_, err := svc.Create(school.CreateSchoolInput{OrganizationID: 7, Name: "学校法人横浜デジタルアーツ専門学校"})
+			_, err := svc.Create(context.Background(), school.CreateSchoolInput{OrganizationID: 7, Name: "学校法人横浜デジタルアーツ専門学校"})
 			return err
 		}},
 		{name: "登録: 別の名前は通る", run: func(svc *school.SchoolService) error {
-			_, err := svc.Create(school.CreateSchoolInput{OrganizationID: 7, Name: "新しい専門学校"})
+			_, err := svc.Create(context.Background(), school.CreateSchoolInput{OrganizationID: 7, Name: "新しい専門学校"})
 			return err
 		}},
 		{name: "名前変更: 他の学校と正規化して同じなら重複", wantErr: school.ErrSchoolNameDuplicate, run: func(svc *school.SchoolService) error {
-			_, err := svc.UpdateName(4, "情報科学　専門学校")
+			_, err := svc.UpdateName(context.Background(), 4, "情報科学　専門学校")
 			return err
 		}},
 		{name: "名前変更: 自分自身の表記ゆれは通る", run: func(svc *school.SchoolService) error {
-			_, err := svc.UpdateName(3, "情報科学専門学校")
+			_, err := svc.UpdateName(context.Background(), 3, "情報科学専門学校")
 			return err
 		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := &mocks.SchoolRepositoryMock{}
-			repo.On("List", inOrg7, mock.Anything, 0).Return(existing, int64(len(existing)), nil)
+			allowOrganizationLock(repo, existing)
 			repo.On("FindByID", uint(3)).Return(&models.School{ID: 3, OrganizationID: 7, Name: existing[0].Name}, nil).Maybe()
 			repo.On("FindByID", uint(4)).Return(&models.School{ID: 4, OrganizationID: 7, Name: existing[1].Name}, nil).Maybe()
 			repo.On("Create", mock.Anything).Return(nil).Maybe()

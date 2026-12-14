@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"Backend/domain/repository"
 	"Backend/internal/middleware"
 	"Backend/internal/models"
 	"Backend/internal/routes"
@@ -26,6 +27,12 @@ func (f *fakeSchoolRepo) FindByID(id uint) (*models.School, error) {
 }
 func (f *fakeSchoolRepo) FindByName(string, uint) (*models.School, error)      { return nil, nil }
 func (f *fakeSchoolRepo) List(*uint, int, int) ([]models.School, int64, error) { return nil, 0, nil }
+func (f *fakeSchoolRepo) WithOrganizationLock(_ context.Context, _ uint, fn func(repository.SchoolRepository) error) error {
+	return fn(f)
+}
+func (f *fakeSchoolRepo) ListNamesByOrganization(context.Context, uint) ([]models.School, error) {
+	return nil, nil
+}
 func (f *fakeSchoolRepo) SAMLStatuses(context.Context, []uint) (map[uint]string, error) {
 	return nil, nil
 }

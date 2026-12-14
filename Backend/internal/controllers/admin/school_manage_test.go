@@ -59,7 +59,8 @@ func TestAdminSchoolController_Update(t *testing.T) {
 			repo := &mocks.SchoolRepositoryMock{}
 			repo.On("FindByID", uint(3)).Return(tc.found, nil).Maybe()
 			repo.On("Update", mock.Anything).Return(tc.updateErr).Maybe()
-			repo.On("List", mock.Anything, mock.Anything, mock.Anything).Return([]models.School{}, int64(0), nil).Maybe()
+			repo.On("WithOrganizationLock", mock.Anything).Return(nil).Maybe()
+			repo.On("ListNamesByOrganization", mock.Anything).Return([]models.School{}, nil).Maybe()
 			ctrl := admincontrollers.NewAdminSchoolController(school.NewSchoolService(repo, nil))
 			ctx, rec := newSchoolJSONCtx(http.MethodPut, "/api/admin/schools/"+tc.id, tc.body, tc.id)
 
@@ -100,7 +101,8 @@ func TestAdminSchoolController_Create_Errors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := &mocks.SchoolRepositoryMock{}
 			repo.On("Create", mock.Anything).Return(tc.createErr).Maybe()
-			repo.On("List", mock.Anything, mock.Anything, mock.Anything).Return([]models.School{}, int64(0), nil).Maybe()
+			repo.On("WithOrganizationLock", mock.Anything).Return(nil).Maybe()
+			repo.On("ListNamesByOrganization", mock.Anything).Return([]models.School{}, nil).Maybe()
 			ctrl := admincontrollers.NewAdminSchoolController(school.NewSchoolService(repo, nil))
 			ctx, rec := newSchoolJSONCtx(http.MethodPost, "/api/admin/schools", tc.body, "")
 

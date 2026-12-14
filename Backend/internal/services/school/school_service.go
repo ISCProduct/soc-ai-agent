@@ -25,8 +25,8 @@ var (
 	ErrSchoolNameTooLong       = errors.New("学校名は255文字以内で入力してください")
 	// ErrSchoolNameDuplicate は idx_schools_org_name（学園内で名前が一意）の違反（SOCAIAGENT-984）。
 	ErrSchoolNameDuplicate = errors.New("この学園には同じ名前の学校がすでにあります")
-	// ErrOrganizationNotFound は fk_schools_organization の違反＝存在しない学園への登録。
-	ErrOrganizationNotFound   = errors.New("学園が見つかりません")
+	// ErrOrganizationNotFound は存在しない学園への登録（学園の行が無い、または fk_schools_organization の違反）。
+	ErrOrganizationNotFound   = repository.ErrOrganizationNotFound
 	ErrSchoolOrgRequired      = errors.New("organization_id is required")
 	ErrSchoolAlreadyAssigned  = errors.New("admin already assigned to this school")
 	ErrCompanyAlreadyApproved = errors.New("company already approved for this school")
@@ -91,10 +91,10 @@ func mapSchoolWriteErr(err error) error {
 // ensureNameAvailable は、同じ学園に正規化（util.NormalizeSchoolName）して同じ名前の学校が
 // あれば ErrSchoolNameDuplicate を返す。exceptID は名前変更で自分自身を除くため（登録は 0）。
 // DB の一意制約は完全一致しか見ないので、空白や「学校法人」の有無だけ違う同名校をここで止める。
-// 完全一致の同時登録は、この確認をすり抜けても一意制約違反（1062）→ 409 になる。
-func (s *SchoolService) ensureNameAvailable(organizationID uint, name string, exceptID uint) error {
-	// ponytail: 学園内の学校を最大1000件まで見る。1学園の学校はふつう数校〜数十校。
-	schools, _, err := s.repo.List(&organizationID, 1000, 0)
+// repo は WithOrganizationLock の中のもの（学園の行をロックしたトランザクション）を渡すこと。
+// ロックの外で確かめると、同時の登録・名前変更が両方通る。
+func ensureNameAvailable(ctx context.Context, repo repository.SchoolRepository, organizationID uint, name string, exceptID uint) error {
+	schools, err := repo.ListNamesByOrganization(ctx, organizationID)
 	if err != nil {
 		return err
 	}
@@ -107,16 +107,15 @@ func (s *SchoolService) ensureNameAvailable(organizationID uint, name string, ex
 	return nil
 }
 
-func (s *SchoolService) Create(input CreateSchoolInput) (*models.School, error) {
+// Create は学校を登録する。同じ学園への登録・名前変更は学園の行のロックで直列にし、
+// その中で正規化した重複を確かめてから書く。学園が無ければ ErrOrganizationNotFound。
+func (s *SchoolService) Create(ctx context.Context, input CreateSchoolInput) (*models.School, error) {
 	name, err := normalizeSchoolName(input.Name)
 	if err != nil {
 		return nil, err
 	}
 	if input.OrganizationID == 0 {
 		return nil, ErrSchoolOrgRequired
-	}
-	if err := s.ensureNameAvailable(input.OrganizationID, name, 0); err != nil {
-		return nil, err
 	}
 	days := models.DefaultInterviewVideoRetentionDays
 	school := &models.School{
@@ -125,14 +124,21 @@ func (s *SchoolService) Create(input CreateSchoolInput) (*models.School, error) 
 		Status:                      models.SchoolStatusActive,
 		InterviewVideoRetentionDays: &days,
 	}
-	if err := s.repo.Create(school); err != nil {
+	err = s.repo.WithOrganizationLock(ctx, input.OrganizationID, func(tx repository.SchoolRepository) error {
+		if err := ensureNameAvailable(ctx, tx, input.OrganizationID, name, 0); err != nil {
+			return err
+		}
+		return tx.Create(school)
+	})
+	if err != nil {
+		// 完全一致の同名（1062）・学園の外部キー違反（1452）も 4xx にする
 		return nil, mapSchoolWriteErr(err)
 	}
 	return school, nil
 }
 
 // UpdateName は学校の名前だけを変える。学園・状態は変えない（学園をまたぐ付け替えを防ぐ）。
-func (s *SchoolService) UpdateName(id uint, rawName string) (*models.School, error) {
+func (s *SchoolService) UpdateName(ctx context.Context, id uint, rawName string) (*models.School, error) {
 	name, err := normalizeSchoolName(rawName)
 	if err != nil {
 		return nil, err
@@ -141,14 +147,30 @@ func (s *SchoolService) UpdateName(id uint, rawName string) (*models.School, err
 	if err != nil {
 		return nil, err
 	}
-	if err := s.ensureNameAvailable(found.OrganizationID, name, found.ID); err != nil {
-		return nil, err
-	}
-	found.Name = name
-	if err := s.repo.Update(found); err != nil {
+	var updated *models.School
+	err = s.repo.WithOrganizationLock(ctx, found.OrganizationID, func(tx repository.SchoolRepository) error {
+		// ロックを取ってから読み直す。ロック前に読んだ値で保存すると、その間の変更を上書きする
+		current, err := tx.FindByID(id)
+		if err != nil {
+			return err
+		}
+		if current == nil {
+			return ErrSchoolNotFound
+		}
+		if err := ensureNameAvailable(ctx, tx, current.OrganizationID, name, current.ID); err != nil {
+			return err
+		}
+		current.Name = name
+		if err := tx.Update(current); err != nil {
+			return err
+		}
+		updated = current
+		return nil
+	})
+	if err != nil {
 		return nil, mapSchoolWriteErr(err)
 	}
-	return found, nil
+	return updated, nil
 }
 
 func (s *SchoolService) Get(id uint) (*models.School, error) {

@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 
+	"Backend/domain/repository"
 	"Backend/internal/models"
 	"Backend/internal/util"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type SchoolRepository struct {
@@ -104,6 +106,26 @@ func (r *SchoolRepository) SAMLStatuses(ctx context.Context, schoolIDs []uint) (
 		out[row.SchoolID] = row.Status
 	}
 	return out, nil
+}
+
+func (r *SchoolRepository) WithOrganizationLock(ctx context.Context, organizationID uint, fn func(tx repository.SchoolRepository) error) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var org models.Organization
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").First(&org, organizationID).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return repository.ErrOrganizationNotFound
+		}
+		if err != nil {
+			return err
+		}
+		return fn(&SchoolRepository{db: tx})
+	})
+}
+
+func (r *SchoolRepository) ListNamesByOrganization(ctx context.Context, organizationID uint) ([]models.School, error) {
+	var schools []models.School
+	err := r.db.WithContext(ctx).Select("id", "name").Where("organization_id = ?", organizationID).Find(&schools).Error
+	return schools, err
 }
 
 func (r *SchoolRepository) AddMember(m *models.AdminSchoolMembership) error {
