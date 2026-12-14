@@ -86,6 +86,33 @@ func TestLLM_RecordsCompanyFeatures(t *testing.T) {
 				}
 			})
 
+			// スキーマ無しも、スキーマ付きと同じく呼び出し元の機能名を保つ（#3063 のレビュー）
+			t.Run("ExtractJSON は company_parse", func(t *testing.T) {
+				client := fakeOpenAI(t)
+				var got []string
+				client.OnUsage = func(u openai.Usage) { got = append(got, u.Feature) }
+				if _, _, err := companyfetch.NewLLM(client).ExtractJSON(c.ctx, "system", "user", 100); err != nil {
+					t.Fatal(err)
+				}
+				if len(got) != 1 || got[0] != c.wantParse {
+					t.Fatalf("記録された機能名 = %v, want [%s]", got, c.wantParse)
+				}
+			})
+
+			t.Run("SearchLiteThenParse は検索が company_search、パースが company_parse", func(t *testing.T) {
+				client := fakeOpenAI(t)
+				var got []string
+				client.OnUsage = func(u openai.Usage) { got = append(got, u.Feature) }
+				llm := companyfetch.NewLLM(client)
+				llm.Search = nil
+				if _, _, err := llm.SearchLiteThenParse(c.ctx, "架空電機", "system", "prefix", 100); err != nil {
+					t.Fatal(err)
+				}
+				if len(got) != 2 || got[0] != c.wantSearch || got[1] != c.wantParse {
+					t.Fatalf("記録された機能名 = %v, want [%s %s]", got, c.wantSearch, c.wantParse)
+				}
+			})
+
 			t.Run("SearchLiteThenParseWithSchema は検索が company_search、パースが company_parse", func(t *testing.T) {
 				client := fakeOpenAI(t)
 				var got []string
