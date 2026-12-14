@@ -213,15 +213,61 @@ func TestAdminFetchAPIs_MapAIErrors(t *testing.T) {
 	}
 }
 
-// 会社が無いときは、これまでどおり 404。
+// relationsWithoutFetcherRoute は、取得サービスを付けずに AI を直に呼ぶ経路の企業関係の取得
+// （会社は companyRepo.FindByID で読む）。
+func relationsWithoutFetcherRoute() fetchErrorRoute {
+	return fetchErrorRoute{name: "企業関係の取得（AI 直呼び）", method: http.MethodPost, target: "/api/admin/company-graph/enrich-relations", body: `{"company_id":1}`,
+		register: func(api *echo.Group, userRepo *repositories.UserRepository, schools *school.SchoolService, err error) {
+			ctrl := admincontrollers.NewAdminCompanyGraphController(nil, &failingCompanyRepo{err: err}, nil, nil, unusedAIClient())
+			setupAdminRoutesWith(api, userRepo, schools, nil, ctrl, nil)
+		}}
+}
+
+// routeNamed は fetchErrorRoutes から名前で1つ選ぶ（並びが変わっても対象がずれないように）。
+func routeNamed(t *testing.T, name string) fetchErrorRoute {
+	t.Helper()
+	for _, r := range fetchErrorRoutes() {
+		if r.name == name {
+			return r
+		}
+	}
+	t.Fatalf("ルート %q が無い", name)
+	return fetchErrorRoute{}
+}
+
+// 会社が無いときは 404（企業関係の取得は、この PR で 500 から 404 に変わった）。
 func TestAdminFetchAPIs_CompanyNotFoundIs404(t *testing.T) {
-	for _, route := range fetchErrorRoutes()[:2] {
+	targets := []fetchErrorRoute{
+		routeNamed(t, "求人の取得"),
+		routeNamed(t, "ペルソナの取得"),
+		routeNamed(t, "企業関係の取得（取得サービス経由）"),
+		relationsWithoutFetcherRoute(),
+	}
+	for _, route := range targets {
 		t.Run(route.name, func(t *testing.T) {
 			e, mock := newFetchErrorEcho(t, route, fmt.Errorf("会社が見つかりません: %w", repository.ErrNotFound))
 			if rec := doAsPlatformAdmin(t, e, mock, route.method, route.target, route.body); rec.Code != http.StatusNotFound {
 				t.Fatalf("status = %d, want 404（本文: %s）", rec.Code, rec.Body.String())
 			}
 		})
+	}
+}
+
+// AI 直呼びの企業関係の取得で、会社を読むときの DB 障害は 500（この PR で 404 から 500 に変わった）。
+// 本文は日本語の固定文言で、DB のエラー文は出さない。
+func TestAdminEnrichRelationsWithoutFetcher_DBFailureIs500(t *testing.T) {
+	route := relationsWithoutFetcherRoute()
+	e, mock := newFetchErrorEcho(t, route, errors.New(internalDetail))
+	rec := doAsPlatformAdmin(t, e, mock, route.method, route.target, route.body)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500（本文: %s）", rec.Code, rec.Body.String())
+	}
+	var got errorBody
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("本文が JSON でない: %s", rec.Body.String())
+	}
+	if got.Code != httpapi.ErrCodeInternalError || !containsJapanese(got.Error) || strings.Contains(rec.Body.String(), "secret-internal-detail") {
+		t.Errorf("本文が想定と違う: %s", rec.Body.String())
 	}
 }
 
