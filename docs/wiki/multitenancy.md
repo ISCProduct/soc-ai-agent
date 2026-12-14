@@ -44,11 +44,20 @@ SaaS 向けに契約組織（テナント）単位でデータを分離するた
 | 一覧 | `GET /api/admin/organizations` |
 | 作成 | `POST /api/admin/organizations` `{ "name", "slug" }` |
 | 取得 | `GET /api/admin/organizations/:id` |
-| 更新 | `PUT /api/admin/organizations/:id` `{ "name?", "status?" }` |
+| 更新 | `PUT /api/admin/organizations/:id` `{ "name?", "status?", "plan?", "contract_start_date?", "contract_end_date?", "email_domains?" }` |
 | メンバー一覧 | `GET /api/admin/organizations/:id/members` |
 | メンバー追加 | `POST /api/admin/organizations/:id/members` `{ "user_id", "role?" }` |
 | ロール変更 | `PUT /api/admin/organizations/:id/members/:user_id` `{ "role" }` |
 | メンバー削除 | `DELETE /api/admin/organizations/:id/members/:user_id` |
+
+## 学園のメールのドメイン（SOCAIAGENT-987）
+
+学園ごとにメールのドメイン（複数）を設定する（`organizations.email_domains`。カンマ区切り・小文字）。システム管理者だけが学園の編集画面で変えられる。
+
+- 保存時に前後の空白と末尾のドットを除き、日本語ドメイン（IDN）は Punycode（`xn--…`）に、英字は小文字にそろえて重複を除く。形（`example.ac.jp` の形）と長さ（合わせて1000文字まで）を確かめる。誤りは 400。ログイン時にメールから取り出したドメインも同じ形にそろえてから照合する。
+- 1つのドメインは1つの学園にだけ属する。別の学園と重なると 409。カンマ区切りのため DB では一意にできないので、学園の全行を `FOR UPDATE` で取ってから、同じトランザクションで重複を確かめて保存する（同時の保存は片方だけ通る）。学園の更新はドメインを含まないもの（名前だけなど）も同じロックを取り、ロックの中で読み直した最新の行に変更を当てて保存する（間に入った別の保存を古い値で消さない）。
+- サブドメインは別のドメインとして扱う（`x.example.ac.jp` は `example.ac.jp` に一致しない）。
+- ドメインが空なら、学園の判別は今と同じくホスト名の slug だけで行う。
 
 ## スコープ強制
 

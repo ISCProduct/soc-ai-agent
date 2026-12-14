@@ -39,10 +39,11 @@ export type RewriteResult = CharLimitResult & {
 }
 
 export type ReviewResult = CharLimitResult & {
-  specificity_score: number
-  star_score: number
+  // null は AI の採点を1回やり直しても数値にできなかった（測定できなかった）評価（SOCAIAGENT-662）
+  specificity_score: number | null
+  star_score: number | null
   company_fit_score: number | null
-  length_balance_score: number
+  length_balance_score: number | null
   feedback: string
   improved_text: string
   company_strategy?: string | null

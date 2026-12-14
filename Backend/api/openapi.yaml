@@ -186,37 +186,6 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
   schemas:
-    SAMLLoginOption:
-      type: object
-      description: ログイン画面に出す、学校の SAML ログインの案内（SOCAIAGENT-858）
-      properties:
-        school_id: { type: integer }
-        idp_display_name: { type: string, description: "ボタンの説明に出す IdP の名前（例：Microsoft アカウント）" }
-    SchoolSAMLConfigInput:
-      type: object
-      required: [status]
-      properties:
-        status: { type: string, enum: [disabled, testing, enabled] }
-        idp_metadata_xml: { type: string, description: 学校の IdP のメタデータ（XML） }
-        idp_display_name: { type: string, maxLength: 100 }
-        attr_email: { type: string, description: "メールアドレスの属性の名前。空ならよく使われる名前を順に探す" }
-        attr_name: { type: string }
-        attr_affiliation: { type: string, description: 区分（学生／教職員）の属性の名前 }
-        student_values: { type: string, description: "学生とみなす区分の値（カンマ区切り。既定 student）" }
-        allowed_email_domains: { type: string, description: "ログインを許すメールのドメイン（カンマ区切り）。空なら誰もログインできない" }
-    SchoolSAMLConfig:
-      allOf:
-        - $ref: "#/components/schemas/SchoolSAMLConfigInput"
-        - type: object
-          properties:
-            school_id: { type: integer }
-            sp:
-              type: object
-              description: 学校の情報システム担当に渡す SP の URL
-              properties:
-                entity_id: { type: string }
-                acs_url: { type: string }
-                metadata_url: { type: string }
     CompanyBusinessTags:
       type: object
       properties:
@@ -624,6 +593,31 @@ components:
     ESReviewResponse:
       type: object
       properties:
+        specificity_score:
+          type: integer
+          minimum: 1
+          maximum: 10
+          nullable: true
+          description: "具体性（1-10）。採点の出力を1回やり直しても数値にできなかったときは null（測定できなかった。SOCAIAGENT-662）"
+        star_score:
+          type: integer
+          minimum: 1
+          maximum: 10
+          nullable: true
+          description: "STAR法の準拠度（1-10）。測定できなかったときは null（SOCAIAGENT-662）"
+        company_fit_score:
+          type: integer
+          minimum: 1
+          maximum: 10
+          nullable: true
+          description: "企業適合性（1-10）。企業名が無いときは null"
+        length_balance_score:
+          type: integer
+          minimum: 1
+          maximum: 10
+          nullable: true
+          description: "文字数バランス（1-10）。測定できなかったときは null（SOCAIAGENT-662）。評価が1つでも null の添削は履歴に保存しない"
+        feedback: { type: string }
         improved_text: { type: string }
         improved_text_length: { type: integer }
         char_limit_satisfied: { type: boolean, nullable: true }
@@ -778,6 +772,23 @@ components:
         notes: { type: string }
         applied_at: { type: string, format: date-time, nullable: true }
         status_updated_at: { type: string, format: date-time, nullable: true }
+        interviews:
+          type: array
+          description: 本選考の面接の予定と参加リンク（SOCAIAGENT-911）。選考が終わった応募の分は含まない。
+          items: { $ref: "#/components/schemas/SelectionInterview" }
+    SelectionInterview:
+      type: object
+      description: 本選考の面接の予定（SOCAIAGENT-911）。
+      properties:
+        id: { type: integer }
+        application_id: { type: integer }
+        stage: { type: string, enum: [first, second, final] }
+        scheduled_at: { type: string, format: date-time }
+        meeting_provider: { type: string, enum: [zoom, meet] }
+        meeting_url:
+          type: string
+          description: https かつプロバイダの正規ホスト（zoom.us とそのサブドメイン / meet.google.com）の URL だけを保存する。
+        created_at: { type: string, format: date-time }
 paths:
   # ── auth（認証不要）────────────────────────────────
   /api/auth/request-registration:
@@ -991,110 +1002,6 @@ paths:
       security: []
       responses:
         "200": { description: ログアウトした }
-
-  /api/auth/saml/lookup:
-    get:
-      tags: [auth]
-      summary: メールアドレスから SAML ログインできる学校を探す
-      description: |
-        メールアドレスのドメインから、SAML ログインを有効にしている学校を探す（SOCAIAGENT-858）。
-        共通のログイン画面で「学校のアカウントでログイン」を押したときに使う。
-      security: []
-      parameters:
-        - in: query
-          name: email
-          required: true
-          schema: { type: string }
-      responses:
-        "200":
-          description: 見つかった学校
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/SAMLLoginOption" }
-        "404": { description: SAML ログインできる学校が無い }
-
-  /api/auth/saml/{school_id}:
-    get:
-      tags: [auth]
-      summary: 学校で SAML ログインを使えるか
-      description: 学校の URL から来たとき、ログイン画面に「学校のアカウントでログイン」を出すかを決める（SOCAIAGENT-858）。
-      security: []
-      parameters:
-        - { in: path, name: school_id, required: true, schema: { type: integer } }
-      responses:
-        "200":
-          description: SAML ログインを使える
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/SAMLLoginOption" }
-        "404": { description: 使えない（設定が無い・有効でない） }
-
-  /api/auth/saml/{school_id}/login:
-    get:
-      tags: [auth]
-      summary: 学校の IdP のログイン画面へ送る
-      description: |
-        SAML の AuthnRequest を作り、学校の IdP へリダイレクトする（SOCAIAGENT-858）。
-        ログイン要求はサーバー側に10分預け、RelayState には預け先の ID だけを載せる。
-        失敗したときはログイン画面（/login）へ `error`（saml_unavailable / saml_no_account / auth_failed）と `ref`（問い合わせ番号）を付けて戻す。
-      security: []
-      parameters:
-        - { in: path, name: school_id, required: true, schema: { type: integer } }
-        - in: query
-          name: bind
-          description: FE が作った照合値。コード交換時の verifier 検証に使う。テストログインでは要らない
-          schema: { type: string }
-        - in: query
-          name: tenant
-          description: 学園のサブドメイン。ログイン後の戻り先に使う
-          schema: { type: string }
-        - in: query
-          name: test
-          description: "1 ならテストログイン（属性の確認だけ。アカウントは作らない）"
-          schema: { type: string, enum: ["1"] }
-      responses:
-        "303": { description: IdP のログイン画面、または失敗の理由を付けたログイン画面へリダイレクト }
-
-  /api/auth/saml/{school_id}/acs:
-    post:
-      tags: [auth]
-      summary: SAML の ACS（IdP からの応答を受ける）
-      description: |
-        IdP が送る SAMLResponse を検証してログインさせる（SOCAIAGENT-858）。
-        成功したら FE の /auth/callback へ短命コードを付けて戻す（Google・GitHub と同じ）。
-        テストログインなら、受け取った属性を HTML で見せる。
-      security: []
-      parameters:
-        - { in: path, name: school_id, required: true, schema: { type: integer } }
-      requestBody:
-        required: true
-        content:
-          application/x-www-form-urlencoded:
-            schema:
-              type: object
-              required: [SAMLResponse, RelayState]
-              properties:
-                SAMLResponse: { type: string }
-                RelayState: { type: string }
-      responses:
-        "200": { description: テストログインの結果（HTML） }
-        "303": { description: FE の /auth/callback、または失敗の理由を付けたログイン画面へリダイレクト }
-
-  /api/auth/saml/{school_id}/metadata:
-    get:
-      tags: [auth]
-      summary: 学校の SP メタデータ
-      description: 学校の情報システム担当が IdP に登録する SP メタデータ（XML）。エンティティID もこの URL（SOCAIAGENT-858）。
-      security: []
-      parameters:
-        - { in: path, name: school_id, required: true, schema: { type: integer } }
-      responses:
-        "200":
-          description: SP メタデータ
-          content:
-            application/samlmetadata+xml:
-              schema: { type: string }
-        "404": { description: 学校がいない }
 
   /api/auth/google:
     get:
@@ -3784,9 +3691,7 @@ paths:
             default: 0
       responses:
         "200":
-          description: |
-            成功（`{schools, total, limit, offset}`）。各学校に `saml_status`（disabled / testing / enabled）を付ける。
-            SAML の設定が無い学校は disabled。状態はまとめて1回で取る。
+          description: "成功（`{schools, total, limit, offset}`）"
         "400": { description: organization_id が正の整数でない }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/PlatformAdminOnly" }
@@ -4142,6 +4047,9 @@ paths:
     put:
       tags: [admin-organizations]
       summary: 組織を更新
+      description: |
+        学園のメールのドメイン（SOCAIAGENT-987）も変えられる。末尾のドットを除き、日本語ドメインは Punycode・英字は小文字にそろえ、重複を除いて保存し、応答では配列で返す。
+        同じドメインは1つの学園にしか設定できない（別の学園と重なると 409）。
       security: [{ adminAuth: [] }]
       parameters:
         - in: path
@@ -4149,11 +4057,25 @@ paths:
           required: true
           schema:
             type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                status: { type: string, enum: [active, disabled] }
+                plan: { type: string, enum: [free, standard, pro] }
+                contract_start_date: { type: string, description: YYYY-MM-DD。空で解除 }
+                contract_end_date: { type: string, description: YYYY-MM-DD。空で解除 }
+                email_domains: { type: array, items: { type: string }, description: 学園のメールのドメイン。省略すると変えない。空の配列で消す }
       responses:
         "200":
           description: 成功
+        "400": { description: 入力の誤り（ドメインの形・合わせて1000文字を超える など） }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/PlatformAdminOnly" }
+        "409": { description: ドメインが別の学園で使われている }
 
   /api/admin/organizations/{id}/members:
     get:
@@ -6029,52 +5951,6 @@ paths:
                   days: { type: integer, nullable: true, description: 期限なしのときは null }
                   unlimited: { type: boolean }
         "401": { $ref: "#/components/responses/Unauthorized" }
-  /api/admin/schools/{id}/saml:
-    get:
-      tags: [admin-schools]
-      summary: 学校の SAML ログインの設定を取得
-      description: |
-        システム管理者（全校）と、その学校を担当する学校の管理者（is_admin）。職員（staff）と担当でない学校は 403（SOCAIAGENT-858）。
-        設定が無ければ disabled の空の設定を返す。
-        `sp` は学校の情報システム担当に渡す SP の URL。
-      security: [{ adminAuth: [] }]
-      parameters:
-        - { name: id, in: path, required: true, schema: { type: integer } }
-      responses:
-        "200":
-          description: 設定
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/SchoolSAMLConfig" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-    put:
-      tags: [admin-schools]
-      summary: 学校の SAML ログインの設定を保存
-      description: |
-        システム管理者（全校）と、その学校を担当する学校の管理者（is_admin）。職員（staff）と担当でない学校は 403（SOCAIAGENT-858）。
-        allowed_email_domains はシステム管理者だけが変えられる。学校の管理者が今の値と違うドメインを送ると 403。
-        変更は監査ログに残す。
-        testing・enabled にするには、読める IdP のメタデータ（HTTP-Redirect の SSO の宛先と署名の証明書を含む）と、
-        ログインを許すメールのドメインが1つ以上要る。
-      security: [{ adminAuth: [] }]
-      parameters:
-        - { name: id, in: path, required: true, schema: { type: integer } }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/SchoolSAMLConfigInput" }
-      responses:
-        "200":
-          description: 保存した設定
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/SchoolSAMLConfig" }
-        "400": { description: 設定の誤り（error に理由） }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { description: 学校がいない }
   /api/admin/schools/{id}/interview-video-retention:
     put:
       tags: [admin-schools]
@@ -6299,6 +6175,9 @@ paths:
     get:
       tags: [applications]
       summary: 自分の応募一覧
+      description: |
+        企業が結果の公開日時を先にして不採用にした応募は、公開日時まで不合格にする前の
+        `status` / `status_updated_at` を返し、面接の予定も残す（SOCAIAGENT-911）。公開日時そのものは返さない。
       security: [{ userToken: [] }]
       responses:
         "200":
@@ -6802,6 +6681,8 @@ paths:
       summary: 自社への応募一覧
       description: |
         対象企業は Cookie の JWT から決まる。**他社データへ越境するクエリパラメータは受け付けない**（#1094）。
+
+        不採用の応募には `result_disclose_at`（学生に結果を見せ始める日時）を添える（SOCAIAGENT-911）。
       security: [{ companyCookie: [] }]
       responses:
         "200":
@@ -6816,6 +6697,12 @@ paths:
         破壊的操作なので owner のみ。**owner のみ実行できる。** `member` は 403（コントローラ側で判定）。
 
         他社の応募IDを指定された場合は 403。
+
+        `rejected` にするときは `result_disclose_at` で結果の公開日時を指定できる（SOCAIAGENT-911）。
+        公開日時までは学生に不合格にする前のステータスを見せ、学生への通知も公開日時に出す。
+        省略・今以前（5分以内の過去を含む）は即時に公開する。5分より前の過去・14日より先は 422。
+        公開日時を先にした不採用では `notes` を同時に変更できない（学生に見えるため。422）。
+        今から公開日時までの間に面接の予定がある応募も 422（公開日時を面接より前にするか、すぐ公開する）。
       security: [{ companyCookie: [] }]
       parameters:
         - in: path
@@ -6823,11 +6710,108 @@ paths:
           required: true
           schema:
             type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string }
+                notes: { type: string }
+                result_disclose_at: { type: string, format: date-time, description: 不採用の結果を学生に見せ始める日時 }
       responses:
         "200":
           description: 成功
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/CompanyOwnerOnly" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /api/company-portal/applications/{id}/stage:
+    patch:
+      tags: [company-portal]
+      summary: 応募の選考ステップを進める（SOCAIAGENT-911）
+      description: |
+        **owner のみ実行できる。** 選考ステップは screening（書類）→ first → second → final → offer の順に1つずつ進む。
+        offer より前の各段階から rejected（不合格）にできる。逆行・段飛ばし・終わった選考の変更は 409。
+        ステップ未設定の応募は screening として扱う。進めるときは選考ステータス（`/status`）を書き換えない。
+        rejected にすると選考ステータスも rejected になる。`result_disclose_at` の扱いは `/status` と同じ
+        （公開日時まで学生には不合格前のステータスを見せる。誤りは 422）。選考ステータスが内定の応募は 409。
+        選考ステータスが終了状態（内定承諾・辞退・不採用）または未応募の応募は 409。
+
+        他社の応募IDを指定された場合は 403。
+      security: [{ companyCookie: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [selection_stage]
+              properties:
+                selection_stage: { type: string, enum: [first, second, final, offer, rejected] }
+                result_disclose_at: { type: string, format: date-time, description: rejected のときだけ使う。省略は即時 }
+      responses:
+        "200":
+          description: 更新後の応募（selection_stage を含む）
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/CompanyOwnerOnly" }
+        "409":
+          description: 不正な遷移、終わった選考、または他の更新と競合した
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /api/company-portal/applications/{id}/interviews:
+    post:
+      tags: [company-portal]
+      summary: 応募に面接の予定と Zoom/Meet の面接リンクを設定する（SOCAIAGENT-911）
+      description: |
+        **owner のみ実行できる。** meeting_url は https かつ meeting_provider の正規ホストだけを受け付け、それ以外は 422。
+        選考が終わった応募（終了状態・ステップが不合格/内定）は 409。他社の応募IDを指定された場合は 403。
+      security: [{ companyCookie: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [stage, scheduled_at, meeting_provider, meeting_url]
+              properties:
+                stage: { type: string, enum: [first, second, final] }
+                scheduled_at: { type: string, format: date-time }
+                meeting_provider: { type: string, enum: [zoom, meet] }
+                meeting_url: { type: string, maxLength: 512 }
+      responses:
+        "201":
+          description: 作成した面接
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SelectionInterview" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/CompanyOwnerOnly" }
+        "409":
+          description: 選考が終わった応募
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationError" }
 
   /api/company-portal/interview-questions:
     get:

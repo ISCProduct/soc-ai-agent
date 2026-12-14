@@ -1,11 +1,16 @@
 package organization
 
 import (
+	"context"
+	"slices"
+
 	"Backend/domain/repository"
 	"Backend/internal/models"
 	"Backend/internal/repositories"
+
 	"errors"
 	"fmt"
+	"golang.org/x/net/idna"
 	"regexp"
 	"strings"
 	"time"
@@ -25,7 +30,15 @@ var (
 	ErrInvalidOrgPlan       = errors.New("plan must be free, standard, or pro")
 	ErrInvalidContractDate  = errors.New("contract dates must be in YYYY-MM-DD format")
 	ErrContractDateRange    = errors.New("contract_end_date must not be before contract_start_date")
+
+	// 学園のメールのドメイン（SOCAIAGENT-987）。管理画面にそのまま見せる。
+	ErrInvalidEmailDomain  = errors.New("メールのドメインの形が正しくありません（例: example.ac.jp）")
+	ErrEmailDomainsTooLong = errors.New("メールのドメインが多すぎます（合わせて1000文字まで）")
+	ErrEmailDomainTaken    = errors.New("このドメインは別の学園で使われています")
 )
+
+// emailDomainPattern はメールのドメイン（小文字）。ラベルを1つ以上の「.」でつなぐ。
+var emailDomainPattern = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}$`)
 
 var slugPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,98}[a-z0-9])?$`)
 
@@ -52,6 +65,8 @@ type UpdateOrganizationInput struct {
 	Plan              *string
 	ContractStartDate *string
 	ContractEndDate   *string
+	// EmailDomains は学園のメールのドメイン（SOCAIAGENT-987）。nil は変えない。空の配列で消す。
+	EmailDomains *[]string
 }
 
 type AddMemberInput struct {
@@ -108,32 +123,57 @@ func (s *OrganizationService) Create(input CreateOrganizationInput) (*models.Org
 	return org, nil
 }
 
-func (s *OrganizationService) Update(id uint, input UpdateOrganizationInput) (*models.Organization, error) {
-	org, err := s.repo.FindByID(id)
+func (s *OrganizationService) Update(ctx context.Context, id uint, input UpdateOrganizationInput) (*models.Organization, error) {
+	// ドメインの形はロックの前に確かめる（誤りなら DB に触れない）
+	var domains *string
+	if input.EmailDomains != nil {
+		d, err := normalizeEmailDomains(*input.EmailDomains)
+		if err != nil {
+			return nil, err
+		}
+		domains = &d
+	}
+	// 値の確認・重複の確認・保存は、ロックを取って読み直した最新の行に対して1つのトランザクションで行う。
+	// ドメインを含まない更新も同じ道を通す（先に読んだ古い行で保存すると、間に入った別の保存を消すため）
+	org, err := s.repo.UpdateLocked(ctx, id, func(org *models.Organization, orgsWithDomains []models.Organization) error {
+		if err := applyOrganizationUpdate(org, input); err != nil {
+			return err
+		}
+		if domains == nil {
+			return nil
+		}
+		org.EmailDomains = *domains
+		return checkEmailDomainConflicts(org, orgsWithDomains)
+	})
 	if err != nil {
 		return nil, err
 	}
 	if org == nil {
 		return nil, ErrOrganizationNotFound
 	}
+	return org, nil
+}
+
+// applyOrganizationUpdate は名前・状態・プラン・契約日を確かめて org に入れる。
+func applyOrganizationUpdate(org *models.Organization, input UpdateOrganizationInput) error {
 	if input.Name != nil {
 		name := strings.TrimSpace(*input.Name)
 		if name == "" {
-			return nil, ErrNameRequired
+			return ErrNameRequired
 		}
 		org.Name = name
 	}
 	if input.Status != nil {
 		status := strings.TrimSpace(*input.Status)
 		if status != models.OrgStatusActive && status != models.OrgStatusDisabled {
-			return nil, ErrInvalidOrgStatus
+			return ErrInvalidOrgStatus
 		}
 		org.Status = status
 	}
 	if input.Plan != nil {
 		plan := strings.TrimSpace(*input.Plan)
 		if !validOrgPlan(plan) {
-			return nil, ErrInvalidOrgPlan
+			return ErrInvalidOrgPlan
 		}
 		org.Plan = plan
 	}
@@ -141,7 +181,7 @@ func (s *OrganizationService) Update(id uint, input UpdateOrganizationInput) (*m
 	if input.ContractStartDate != nil {
 		d, err := parseContractDate(*input.ContractStartDate)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		startDate = d
 	}
@@ -149,19 +189,85 @@ func (s *OrganizationService) Update(id uint, input UpdateOrganizationInput) (*m
 	if input.ContractEndDate != nil {
 		d, err := parseContractDate(*input.ContractEndDate)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		endDate = d
 	}
 	if err := validateContractDateRange(startDate, endDate); err != nil {
-		return nil, err
+		return err
 	}
 	org.ContractStartDate = startDate
 	org.ContractEndDate = endDate
-	if err := s.repo.Update(org); err != nil {
+	return nil
+}
+
+// normalizeEmailDomain は1つのドメインを保存・照合の形にそろえる。前後の空白と末尾のドットを除き、
+// 日本語ドメイン（IDN）は Punycode に、英字は小文字（全角は半角）にする。形が正しくなければ ErrInvalidEmailDomain。
+func normalizeEmailDomain(raw string) (string, error) {
+	v := strings.TrimSuffix(strings.TrimSpace(raw), ".")
+	ascii, err := idna.Lookup.ToASCII(v)
+	if err != nil || !emailDomainPattern.MatchString(ascii) {
+		return "", fmt.Errorf("%w: %s", ErrInvalidEmailDomain, strings.TrimSpace(raw))
+	}
+	return ascii, nil
+}
+
+// normalizeEmailDomains はドメインをそろえて重複を除き、形と長さを確かめてカンマ区切りにする。空の要素は捨てる。
+func normalizeEmailDomains(in []string) (string, error) {
+	domains := []string{}
+	for _, raw := range strings.Split(strings.Join(in, ","), ",") {
+		if strings.TrimSpace(raw) == "" {
+			continue
+		}
+		d, err := normalizeEmailDomain(raw)
+		if err != nil {
+			return "", err
+		}
+		if !slices.Contains(domains, d) {
+			domains = append(domains, d)
+		}
+	}
+	joined := strings.Join(domains, ",")
+	if len(joined) > 1000 {
+		return "", ErrEmailDomainsTooLong
+	}
+	return joined, nil
+}
+
+// checkEmailDomainConflicts は、1つのドメインが1つの学園にだけ属することを確かめる。別の学園と重なれば 409。
+func checkEmailDomainConflicts(org *models.Organization, orgs []models.Organization) error {
+	domains := org.EmailDomainList()
+	for _, o := range orgs {
+		if o.ID == org.ID {
+			continue
+		}
+		for _, d := range domains {
+			if slices.Contains(o.EmailDomainList(), d) {
+				return fmt.Errorf("%w: %s", ErrEmailDomainTaken, d)
+			}
+		}
+	}
+	return nil
+}
+
+// FindByEmailDomain はメールのドメインを email_domains に持つ学園を返す。無ければ nil（SOCAIAGENT-987）。
+// 学園の状態（disabled）は見ないので、呼び出し側で確かめる。
+// メールから取り出したドメインも保存と同じ形（末尾のドットなし・Punycode・小文字）にそろえてから照合する。
+func (s *OrganizationService) FindByEmailDomain(ctx context.Context, domain string) (*models.Organization, error) {
+	domain, err := normalizeEmailDomain(domain)
+	if err != nil {
+		return nil, nil // ドメインの形でなければ、どの学園にも一致しない
+	}
+	orgs, err := s.repo.ListWithEmailDomains(ctx)
+	if err != nil {
 		return nil, err
 	}
-	return org, nil
+	for i := range orgs {
+		if slices.Contains(orgs[i].EmailDomainList(), domain) {
+			return &orgs[i], nil
+		}
+	}
+	return nil, nil
 }
 
 func (s *OrganizationService) Get(id uint) (*models.Organization, error) {
