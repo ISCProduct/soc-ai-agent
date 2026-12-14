@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import logging
 from unittest.mock import patch
 
 import pytest
@@ -284,11 +285,28 @@ def test_documents_beyond_threshold_are_not_returned(store, monkeypatch):
     assert _query() == [TAIL]
 
 
-def test_nothing_within_threshold_is_cache_miss(store, monkeypatch):
-    """閾値を通る文書が無ければ何も返さない（呼び出し元はキャッシュミスとして Web 検索へ）。"""
+def test_nothing_within_threshold_still_returns_nearest_document(store, monkeypatch, caplog):
+    """全件が閾値を超えても、TTL 内の文書があればいちばん近い1件を返す（毎回 Web 検索へ進まないため）。"""
+    caplog.set_level(logging.INFO)
     _seed(store)
     monkeypatch.setenv("RAG_MAX_DISTANCE", "0.0001")
-    assert _query(text="まったく関係のない質問 天気 料理") == []
+
+    got = _query(text="まったく関係のない質問 天気 料理")
+
+    assert len(got) == 1
+    assert "returning nearest document" in caplog.text
+
+
+def test_threshold_boundary_is_inclusive(store, monkeypatch, caplog):
+    """閾値ちょうどの距離の文書は残す（> で比べ、>= にしない）。"""
+    caplog.set_level(logging.INFO)
+    _seed(store)
+    near = min(_distances(store, "資格取得支援 受験料 報奨金").values())
+    monkeypatch.setenv("RAG_MAX_DISTANCE", repr(near))
+
+    assert _query() == [TAIL]
+    # 近い文書を残し、遠い文書だけを落とす（>= なら近い文書も落ちて dropped=2 になる）
+    assert "dropped=1 documents=1" in caplog.text
 
 
 def test_threshold_applies_to_company_fallback(store, monkeypatch):
@@ -301,8 +319,9 @@ def test_threshold_applies_to_company_fallback(store, monkeypatch):
     assert _query(role="営業") == [TAIL]
 
 
-def test_threshold_is_cosine_distance_on_l2_collection(monkeypatch):
+def test_threshold_is_cosine_distance_on_l2_collection(monkeypatch, caplog):
     """l2 のコレクション（距離は 2 × cosine 距離）でも、閾値は cosine 距離として比べる。"""
+    caplog.set_level(logging.INFO)
     client = MemoryClient()
     name = vs.physical_collection_name(vs.COLLECTION_COMPANY_CONTEXT)
     client.get_or_create_collection(name)  # 距離関数の指定なし = l2
@@ -314,8 +333,13 @@ def test_threshold_is_cosine_distance_on_l2_collection(monkeypatch):
         near_cos = min(l2.values()) / 2
         monkeypatch.setenv("RAG_MAX_DISTANCE", str(near_cos * 1.01))
         assert _query() == [TAIL]
+        # cosine 距離に直して比べるので、近い文書は残り、遠い1件だけが落ちる
+        assert "dropped=1 documents=1" in caplog.text
+        caplog.clear()
         monkeypatch.setenv("RAG_MAX_DISTANCE", str(near_cos * 0.99))
-        assert _query() == []
+        # 近い文書も閾値を超えるが、キャッシュはあるので最も近い1件を返す
+        assert _query() == [TAIL]
+        assert "dropped=2 documents=0" in caplog.text
 
 
 def test_missing_distances_are_dropped_when_threshold_is_set(monkeypatch):
@@ -342,6 +366,63 @@ def test_invalid_threshold_disables_filter(monkeypatch, raw):
 def test_threshold_value(monkeypatch):
     monkeypatch.setenv("RAG_MAX_DISTANCE", " 0.42 ")
     assert vs.max_cosine_distance() == pytest.approx(0.42)
+
+
+# ── 書き込みのメタデータ・親の確認 ───────────────────────
+
+
+def test_chunk_index_and_count_are_per_document(store, monkeypatch):
+    """chunk_index / chunk_count は文書ごと。長い文書と短い文書を1回で書いても、短い文書は 0 / 1 になる。"""
+    monkeypatch.setenv("RAG_CHUNK_TOKENS", "120")
+    other = "福利厚生: 社員寮と住宅手当があり、育児休業の取得実績もある。"
+    cache.set_cached_context(KEY, [LONG_TEXT, other], source="web_search", doc_type="company_research")
+    got = store.get_collection(vs.physical_collection_name(vs.COLLECTION_COMPANY_CONTEXT)).get()
+
+    short = [m for doc, m in zip(got["documents"], got["metadatas"]) if doc == other]
+    assert [(m["chunk_index"], m["chunk_count"]) for m in short] == [(0, 1)]
+    long_rows = [m for doc, m in zip(got["documents"], got["metadatas"]) if doc != other]
+    assert sorted(m["chunk_index"] for m in long_rows) == list(range(len(long_rows)))
+    assert {m["chunk_count"] for m in long_rows} == {len(long_rows)}
+
+
+def test_single_chunk_document_keeps_original_whitespace(store):
+    """chunk が1件でも、分割で前後の空白や改行が落ちるなら、返す全文は分割する前の本文のまま。"""
+    original = "  採用情報: 新卒は毎年20名を採用する。\n"
+    cache.set_cached_context(KEY, [original], source="web_search", doc_type="company_research")
+
+    assert cache.get_cached_context(KEY, query="採用情報 新卒") == [original]
+
+
+def test_parent_from_another_write_is_not_returned(store, monkeypatch):
+    """別の書き込みの先頭 chunk（write_id が違う）が親になっているときは、別の文書の全文を返さず落とす。"""
+    monkeypatch.setenv("RAG_CHUNK_TOKENS", "120")
+    cache.set_cached_context(KEY, [LONG_TEXT], source="web_search", doc_type="company_research")
+    collection = store.get_collection(vs.physical_collection_name(vs.COLLECTION_COMPANY_CONTEXT))
+    got = collection.get()
+    parent_id = next(i for i, m in zip(got["ids"], got["metadatas"]) if m.get("parent_text") == LONG_TEXT)
+    collection.update(ids=[parent_id], metadatas=[{"write_id": "another-write"}])
+
+    assert cache.get_cached_context(KEY, query="資格取得支援 受験料 報奨金") == []
+
+
+def test_chunk_groups_mismatch_is_logged_and_written_unsplit(caplog):
+    caplog.set_level(logging.WARNING)
+    rows = vs._chunk_metadata(["a_0", "a_1"], [("全文", 5)])
+
+    assert [r["parent_text"] for r in rows] == ["", ""]
+    assert "chunk groups do not match" in caplog.text
+
+
+def test_index_status_counts_documents_and_chunks(store, monkeypatch):
+    monkeypatch.setenv("RAG_CHUNK_TOKENS", "120")
+    other = "福利厚生: 社員寮と住宅手当があり、育児休業の取得実績もある。"
+    cache.set_cached_context(KEY, [LONG_TEXT, other], source="web_search", doc_type="company_research")
+
+    status = vs.get_index_status(company="ハヤテ物流", company_original="ハヤテ物流")
+
+    info = next(c for c in status["collections"] if c["name"] == vs.COLLECTION_COMPANY_CONTEXT)
+    assert info["company_count"] == 2  # 文書の数
+    assert info["company_chunk_count"] == info["count"] > 2  # chunk の数
 
 
 # ── 再取得（/vector/reembed） ─────────────────────────

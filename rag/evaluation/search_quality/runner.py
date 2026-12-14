@@ -7,10 +7,10 @@ set_cached_documents / get_cached_documents）を通し、Chroma のクライア
 from __future__ import annotations
 
 import contextlib
-from typing import Any, Dict, Iterator, List, Sequence
+from typing import Any, Dict, Iterator, List, Sequence, Tuple
 
 import vector_store
-from services.chunking import chunk_documents, split_text
+from services.chunking import ChunkedDocs, chunk_documents
 from student_profile_store import query_students, upsert_student
 
 from .dataset import Dataset
@@ -67,9 +67,19 @@ def _cache_key(company: str, role: str, company_original: str) -> str:
     return vector_store.build_cache_key("company_research", company, role, company_original=company_original or None)
 
 
-def _chunks_of(docs: List) -> List[tuple]:
-    """本番の書き込み口（services/cache.set_cached_context）と同じ分割を通し、(chunk, 元の文書) を並べる（SOCAIAGENT-660）。"""
-    return [(chunk, doc) for doc in docs for chunk in split_text(doc.text)]
+def _chunks_of(docs: List) -> Tuple[List[tuple], ChunkedDocs]:
+    """本番の書き込み口（services/cache.set_cached_context）と同じ分割を1回だけ通す（SOCAIAGENT-660）。
+
+    (chunk, 元の文書) の並びと、書き込みに渡す分割の結果（chunks と groups）を返す。空の本文は落ちる。
+    """
+    kept = [doc for doc in docs if doc.text and doc.text.strip()]
+    grouped = chunk_documents(doc.text for doc in kept)
+    pairs: List[tuple] = []
+    start = 0
+    for doc, (_, count) in zip(kept, grouped.groups):
+        pairs.extend((chunk, doc) for chunk in grouped.chunks[start:start + count])
+        start += count
+    return pairs, grouped
 
 
 def _mark_stale(client: Any, cache_key: str, chunks: List[tuple], embeddings: List[List[float]]) -> None:
@@ -125,13 +135,12 @@ def evaluate_company_research(dataset: Dataset, embed: Embedder, client: Any, ks
     per_query: List[Dict[str, Any]] = []
     foreign = stale = over_limit = 0
     with use_chroma_client(client):
-        for (company, role, company_original), chunks in chunked.items():
+        for (company, role, company_original), (chunks, grouped) in chunked.items():
             cache_key = _cache_key(company, role, company_original)
-            texts = [chunk for chunk, _ in chunks]
+            texts = grouped.chunks
             embeddings = embed(texts)
             vector_store.set_cached_documents(
-                cache_key, texts, embeddings, source="search_quality_eval",
-                groups=chunk_documents(doc.text for doc in groups[(company, role, company_original)]).groups,
+                cache_key, texts, embeddings, source="search_quality_eval", groups=grouped.groups,
             )
             chunk_counts.append(len(texts))
             if any(doc.stale for _, doc in chunks):

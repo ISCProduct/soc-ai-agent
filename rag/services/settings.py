@@ -6,6 +6,11 @@ import os
 from typing import Optional
 
 
+def env_str(name: str) -> str:
+    """文字列の環境変数。未設定は空文字。前後の空白は落とす。"""
+    return os.getenv(name, "").strip()
+
+
 def env_int(name: str, default: int, minimum: Optional[int] = None) -> int:
     """整数の環境変数。未設定・数値でない値は default。minimum より小さければ minimum にして警告する。"""
     raw = os.getenv(name, "").strip()

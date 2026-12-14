@@ -10,10 +10,13 @@ import os
 import re
 import threading
 import unicodedata
+import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import chromadb
+
+from services import settings
 
 logger = logging.getLogger("rag-review")
 
@@ -344,25 +347,42 @@ def _doc_ids(cache_key: str, count: int, doc_type: str = "", context_type: Optio
 CHUNK_FETCH_FACTOR = 40
 
 
-def _chunk_metadata(ids: List[str], groups: Optional[Sequence[Tuple[str, int]]]) -> List[Dict[str, Any]]:
-    """chunk ごとのメタデータ。groups は元の文書ごとの (全文, chunk の数)。
+def _chunk_metadata(
+    ids: List[str],
+    groups: Optional[Sequence[Tuple[str, int]]],
+    docs: Optional[Sequence[str]] = None,
+) -> List[Dict[str, Any]]:
+    """chunk ごとのメタデータ。groups は元の文書ごとの (全文, chunk の数)、docs は chunk の本文。
 
     parent_id は文書の先頭の chunk の ID で、全文（parent_text）はその先頭の chunk にだけ持たせる。
-    chunk が1件の文書は本文がそのまま全文なので持たせない。
+    chunk が1件で本文が全文と同じ文書は、本文がそのまま全文なので持たせない。分割で前後の空白や改行が
+    落ちて全文と違うときは、1件でも全文を持たせる（返す全文を分割の前と変えないため）。
+    chunk_index / chunk_count は文書ごとの番号と件数。write_id は1回の書き込みで同じ値にし、
+    親と子が同じ書き込みのものかを検索で確かめる（別のプロセスの同時の書き込みで混ざらないように）。
     Chroma の upsert はメタデータを項目ごとにマージするので、前の書き込みの全文が残らないよう
-    すべての chunk に必ず両方の項目を書く。
+    すべての chunk に必ず parent_id と parent_text を書く。
     """
     if not groups or sum(count for _, count in groups) != len(ids):
+        if groups:
+            logger.warning(
+                "chunk groups do not match the chunks; written as unsplit groups=%d chunks=%d",
+                sum(count for _, count in groups), len(ids),
+            )
         groups = [("", 1)] * len(ids)
+    write_id = uuid.uuid4().hex
     out: List[Dict[str, Any]] = []
     for original, count in groups:
         start = len(out)
         for offset in range(count):
+            parent_text = ""
+            if offset == 0 and original and (count > 1 or (docs is not None and docs[start] != original)):
+                parent_text = original
             out.append({
-                "chunk_index": start + offset,
-                "chunk_count": len(ids),
+                "chunk_index": offset,
+                "chunk_count": count,
                 "parent_id": ids[start],
-                "parent_text": original if offset == 0 and count > 1 else "",
+                "parent_text": parent_text,
+                "write_id": write_id,
             })
     return out
 
@@ -542,6 +562,8 @@ def _query_with_where(
     seen: set = set()
     cosines: List[float] = []
     too_far = 0
+    # 閾値を超えた chunk の中で、いちばん近い（先に並ぶ）もの。全件が閾値を超えたときの代わりに使う
+    nearest: Optional[Tuple[str, Dict[str, Any]]] = None
     for index, (doc, md, distance, doc_id) in enumerate(zip(documents, metadatas, distances, ids)):
         md = md or {}
         if not doc or not _doc_is_fresh(md):
@@ -553,6 +575,8 @@ def _query_with_where(
         # 距離が返らないときは、関連の薄い文書を返さないよう外す
         if max_distance is not None and (cosine is None or cosine > max_distance):
             too_far += 1
+            if nearest is None and cosine is not None:
+                nearest = (doc, dict(md, _id=doc_id))
             continue
         parent = md.get("parent_id") or doc_id or index
         if parent in seen or len(hits) >= n_results:
@@ -568,10 +592,14 @@ def _query_with_where(
             "chromadb dropped chunks beyond max distance dropped=%d documents=%d max_distance=%s",
             too_far, len(hits), max_distance,
         )
-        if not hits:
+        if not hits and nearest is not None:
+            # 閾値は返す文書を選ぶためだけに使い、キャッシュがあるかの判定には使わない。
+            # 質問が固定文のときに全件が閾値を超えると、キャッシュがあるのに毎回 Web 検索へ進んでしまう。
+            # TTL 内の文書があるので、いちばん近い1件を返す
             logger.warning(
-                "chromadb all chunks beyond max distance; treated as cache miss max_distance=%s", max_distance
+                "chromadb all chunks beyond max distance; returning nearest document max_distance=%s", max_distance
             )
+            hits.append(nearest)
     return _full_texts(collection, hits)
 
 
@@ -592,12 +620,12 @@ def _full_texts(collection: Any, hits: List[Tuple[str, Dict[str, Any]]]) -> List
         md["parent_id"] for _, md in hits
         if _needs_parent(md)
     ]
-    parents: Dict[str, str] = {}
+    parents: Dict[str, Dict[str, Any]] = {}
     if missing:
         try:
             got = collection.get(ids=missing, include=["metadatas"])
             parents = {
-                doc_id: (md or {}).get("parent_text") or ""
+                doc_id: dict(md or {})
                 for doc_id, md in zip(got.get("ids") or [], got.get("metadatas") or [])
             }
         except Exception as exc:
@@ -611,8 +639,14 @@ def _full_texts(collection: Any, hits: List[Tuple[str, Dict[str, Any]]]) -> List
         if md.get("parent_text"):
             full = md["parent_text"]
         elif _needs_parent(md):
-            full = parents.get(parent_id) or ""
-            if not full:
+            parent = parents.get(parent_id) or {}
+            full = parent.get("parent_text") or ""
+            # 親と子が同じ書き込み（write_id）・同じキーのものでなければ、別の文書の全文になりうるので捨てる。
+            # 別のプロセスが同じキーへ同時に書くと、先頭側と後ろ側で書き込みが混ざることがある
+            same_write = (
+                parent.get("write_id") == md.get("write_id") and parent.get("cache_key") == md.get("cache_key")
+            )
+            if not full or not same_write:
                 dropped += 1
                 continue
         else:
@@ -628,9 +662,10 @@ def max_cosine_distance() -> Optional[float]:
     """企業コンテキストの検索で返す文書の cosine 距離（1 - 類似度）の上限。RAG_MAX_DISTANCE（SOCAIAGENT-660）。
 
     未設定・空・数値でない値なら None（距離で絞らない。既定）。評価で数値を決めてから有効にする。
-    閾値を超える文書しかないときは何も返らず、呼び出し元はキャッシュミスとして扱う（従来の Web 検索へ）。
+    閾値は返す文書を選ぶためだけに使う。TTL 内の文書があるのに全件が閾値を超えたときは、いちばん近い1件を返す
+    （キャッシュがあるかの判定には使わない。固定の質問で毎回 Web 検索に進まないようにする）。
     """
-    raw = os.getenv("RAG_MAX_DISTANCE", "").strip()
+    raw = settings.env_str("RAG_MAX_DISTANCE")
     if not raw:
         return None
     try:
@@ -703,7 +738,7 @@ def set_cached_documents(
         if context_type:
             metadata["context_type"] = context_type
         # chunk の番号と元の文書（SOCAIAGENT-660）。書き込み口（services/chunking）で分割した順に並ぶ
-        metadatas = [dict(metadata, **chunk) for chunk in _chunk_metadata(ids, groups)]
+        metadatas = [dict(metadata, **chunk) for chunk in _chunk_metadata(ids, groups, docs)]
         # 書き込みと余りの掃除を同じロックの中で続けて行う。掃除の候補を読んでから消すまでの間に、
         # 別の更新が同じ ID へ新しいチャンクを書くと、その新しいチャンクまで消してしまうため（SOCAIAGENT-659）
         with _write_lock:
@@ -952,7 +987,11 @@ def get_index_status(
             try:
                 got = collection.get(where=where, include=["metadatas"])
                 metas = got.get("metadatas") or []
-                info["company_count"] = len(metas)
+                # company_count は文書の数（同じ parent_id の chunk は1件）。chunk の数は別の項目にする（SOCAIAGENT-660）
+                info["company_chunk_count"] = len(metas)
+                info["company_count"] = len({
+                    (m or {}).get("parent_id") or f"row-{i}" for i, m in enumerate(metas)
+                })
                 sources = sorted({
                     str((m or {}).get("source") or "")
                     for m in metas
