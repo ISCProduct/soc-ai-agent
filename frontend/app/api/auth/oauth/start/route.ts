@@ -7,21 +7,33 @@ import {
   oauthBindOf,
 } from '@/lib/auth/oauth-verifier'
 
-const PROVIDERS = new Set(['google', 'github'])
+const PROVIDERS = new Set(['google', 'github', 'saml'])
+
+// 学校の ID は数字だけ（Backend の経路にそのまま入れるため）
+const SCHOOL_ID = /^[1-9][0-9]{0,9}$/
 
 // OAuth ログインの開始 (SOCAIAGENT-683)。verifier を httpOnly Cookie に入れ、
 // そのハッシュ（bind）を付けて Backend の OAuth 開始へ送る。
 // GET /api/auth/oauth/start?provider=google&tenant=<slug>
+// 学校の SAML ログインは provider=saml&school=<学校のID>（テストログインは &test=1）(SOCAIAGENT-858)
 export async function GET(request: NextRequest) {
-  const provider = request.nextUrl.searchParams.get('provider') ?? ''
+  const params = request.nextUrl.searchParams
+  const provider = params.get('provider') ?? ''
   if (!PROVIDERS.has(provider)) {
     return NextResponse.json({ error: 'unknown provider' }, { status: 400 })
   }
+  const school = params.get('school') ?? ''
+  if (provider === 'saml' && !SCHOOL_ID.test(school)) {
+    return NextResponse.json({ error: 'invalid school' }, { status: 400 })
+  }
 
   const verifier = createOAuthVerifier()
-  const target = new URL(`${BACKEND_URL}/api/auth/${provider}`)
-  const tenant = request.nextUrl.searchParams.get('tenant')
+  const target = new URL(
+    provider === 'saml' ? `${BACKEND_URL}/api/auth/saml/${school}/login` : `${BACKEND_URL}/api/auth/${provider}`
+  )
+  const tenant = params.get('tenant')
   if (tenant) target.searchParams.set('tenant', tenant)
+  if (provider === 'saml' && params.get('test') === '1') target.searchParams.set('test', '1')
   target.searchParams.set('bind', oauthBindOf(verifier))
 
   const response = NextResponse.redirect(target, 307)

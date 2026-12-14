@@ -162,6 +162,8 @@ func SetupAdminRoutes(
 
 	admin.GET("/schools", adminSchoolController.List, platform)
 	admin.POST("/schools", adminSchoolController.Create, platform)
+	// 名前の変更（SOCAIAGENT-984）。GET /schools/:id と違い担当校の管理者・職員は通さない。
+	admin.PUT("/schools/:id", adminSchoolController.Update, platform)
 
 	admin.GET("/audit-logs", adminAuditController.List, platform)
 
@@ -209,6 +211,7 @@ func SetupAdminRoutes(
 
 	admin.GET("/vector/status", adminVectorController.Status, platform)
 	admin.POST("/vector/reembed", adminVectorController.Reembed, platform)
+	admin.POST("/vector/company-research/reindex", adminVectorController.ReindexCompanyResearch, platform)
 
 	admin.GET("/crawl-sources", adminCrawlController.ListSources, platform)
 	admin.POST("/crawl-sources", adminCrawlController.CreateSource, platform)
@@ -231,6 +234,7 @@ func SetupAdminRoutes(
 	admin.POST("/companies/web-search", adminCompanyController.WebSearchCompanyInfo, platform)
 	admin.POST("/companies/web-search-relations", adminCompanyController.WebSearchCompanyRelations, platform)
 	admin.GET("/companies/:id/gbiz-search", adminCompanyController.SearchGBiz, platform)
+	admin.GET("/companies/:id/corporate-number-candidates", adminCompanyController.CorporateNumberCandidates, platform)
 	admin.POST("/companies/:id/gbiz-sync", adminCompanyController.SyncGBiz, platform)
 	admin.POST("/companies/:id/fetch-relations", adminCompanyController.FetchCompanyRelations, platform)
 	admin.POST("/companies/:id/confirm-relations", adminCompanyController.ConfirmCompanyRelations, platform)

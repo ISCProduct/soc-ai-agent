@@ -17,6 +17,7 @@ jest.mock('@/lib/admin/school-access', () => ({
 jest.mock('@/lib/auth', () => ({
   authService: {
     ensureFreshAdminToken: jest.fn(),
+    getStoredUser: () => ({ is_admin: true }),
     logout: jest.fn().mockResolvedValue(undefined),
   },
 }))

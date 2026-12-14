@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	"Backend/internal/jobpref"
 	"Backend/internal/models"
 
 	"gorm.io/gorm"
@@ -25,15 +26,7 @@ func NewCompanySearchRepository(db *gorm.DB) *CompanySearchRepository {
 
 // Prefectures は地域の絞り込みで使う都道府県。companies.location（自由記述の所在地）に名前が含まれるかで絞る。
 // 一覧の外の値は受け付けない（LIKE に任意の文字列を渡さない）。
-var Prefectures = []string{
-	"北海道", "青森県", "岩手県", "宮城県", "秋田県", "山形県", "福島県",
-	"茨城県", "栃木県", "群馬県", "埼玉県", "千葉県", "東京都", "神奈川県",
-	"新潟県", "富山県", "石川県", "福井県", "山梨県", "長野県", "岐阜県", "静岡県", "愛知県",
-	"三重県", "滋賀県", "京都府", "大阪府", "兵庫県", "奈良県", "和歌山県",
-	"鳥取県", "島根県", "岡山県", "広島県", "山口県",
-	"徳島県", "香川県", "愛媛県", "高知県",
-	"福岡県", "佐賀県", "長崎県", "熊本県", "大分県", "宮崎県", "鹿児島県", "沖縄県",
-}
+var Prefectures = jobpref.Prefectures
 
 // IsPrefecture は都道府県の一覧にある名前か。
 func IsPrefecture(name string) bool {
@@ -68,6 +61,22 @@ type CompanySearchRow struct {
 	SourceURL           string `json:"source_url"`
 	LastFetchConfidence string `json:"last_fetch_confidence"`
 	LastModelUsed       string `json:"last_model_used"`
+	// 法人番号が未解決なら基本情報のみ（SOCAIAGENT-827）。番号そのものは返さない。
+	CorporateNumber string `json:"-"`
+	BasicOnly       bool   `json:"basic_only,omitempty"`
+}
+
+// applyBasicOnly は法人番号が未解決の行から AI 補完の項目を外す。
+func applyBasicOnly(rows []CompanySearchRow) {
+	for i := range rows {
+		if models.IsCorporateNumberResolved(rows[i].CorporateNumber) {
+			continue
+		}
+		rows[i].BasicOnly = true
+		rows[i].Description = ""
+		rows[i].LastFetchConfidence = ""
+		rows[i].LastModelUsed = ""
+	}
 }
 
 // visibleCompanyForSearch は学生に見せてよい企業（applyCompanyFilters と同じ判定）。
@@ -117,13 +126,14 @@ func (r *CompanySearchRepository) Search(ctx context.Context, f CompanySearchFil
 	err := q.Session(&gorm.Session{}).
 		Select("companies.id, companies.name, COALESCE(companies.industry, '') AS industry, COALESCE(companies.location, '') AS location, COALESCE(companies.description, '') AS description, COALESCE(companies.logo_url, '') AS logo_url, " +
 			"COALESCE(companies.source_type, '') AS source_type, COALESCE(companies.source_url, '') AS source_url, " +
-			"COALESCE(companies.last_fetch_confidence, '') AS last_fetch_confidence, COALESCE(companies.last_model_used, '') AS last_model_used").
+			"COALESCE(companies.last_fetch_confidence, '') AS last_fetch_confidence, COALESCE(companies.last_model_used, '') AS last_model_used, COALESCE(companies.corporate_number, '') AS corporate_number").
 		Order("companies.name ASC, companies.id ASC").
 		Limit(f.Limit).Offset(f.Offset).
 		Scan(&rows).Error
 	if err != nil {
 		return nil, 0, err
 	}
+	applyBasicOnly(rows)
 	return rows, total, nil
 }
 

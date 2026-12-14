@@ -78,7 +78,7 @@ describe('StudentDetailContent', () => {
     visibleStudent('山田太郎')
     render(<StudentDetailContent userId={5} />)
 
-    expect(await screen.findByRole('heading', { name: '山田太郎' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: '山田太郎' })).toBeInTheDocument()
     expect(screen.queryByText(/学生 #/)).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'スカウトする' }))

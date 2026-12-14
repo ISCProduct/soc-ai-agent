@@ -528,3 +528,94 @@ def test_get_index_status_scopes_by_company_hash():
     assert info["sources"] == ["web_search"]
     assert hash_dotted != hash_plain
 
+
+class _CountingCollection:
+    """limit / offset / include を守って文書を返す、件数確認用のコレクション。"""
+
+    def __init__(self, size: int) -> None:
+        self.docs = [
+            {
+                "id": f"id-{i}",
+                "metadata": {
+                    "source": "first-page" if i < 20 else "later-page",
+                    "doc_type": "company_research",
+                    "fetched_at": "2026-01-01T00:00:00+00:00",
+                },
+            }
+            for i in range(size)
+        ]
+        self.gets: list[Dict[str, Any]] = []
+
+    def count(self) -> int:
+        return len(self.docs)
+
+    def get(self, where: Optional[Dict[str, Any]] = None, include: Optional[list[str]] = None, limit: Optional[int] = None, offset: Optional[int] = None) -> Dict[str, Any]:
+        self.gets.append({"where": where, "include": include, "limit": limit, "offset": offset})
+        start = offset or 0
+        page = self.docs[start:] if limit is None else self.docs[start:start + limit]
+        out: Dict[str, Any] = {"ids": [doc["id"] for doc in page]}
+        if include is None or "metadatas" in include:
+            out["metadatas"] = [doc["metadata"] for doc in page]
+        return out
+
+
+def _company_status(size: int) -> tuple[Dict[str, Any], _CountingCollection]:
+    collection = _CountingCollection(size)
+    client = MagicMock()
+    client.list_collections.return_value = [vs.physical_collection_name(vs.COLLECTION_COMPANY_CONTEXT)]
+    client.get_collection.return_value = collection
+    with patch.object(vs, "get_chroma_client", return_value=client):
+        status = vs.get_index_status("Acme")
+    info = next(item for item in status["collections"] if item["name"] == vs.COLLECTION_COMPANY_CONTEXT)
+    return info, collection
+
+
+def test_status_company_count_over_sample_limit():
+    info, _collection = _company_status(45)
+    assert info["company_count"] == 45
+    assert info["sources"] == ["first-page"]
+
+
+def test_status_company_count_exact_batch_boundary():
+    info, collection = _company_status(vs._STATUS_COUNT_BATCH)
+    assert info["company_count"] == vs._STATUS_COUNT_BATCH
+    id_pages = [call for call in collection.gets if call["include"] == []]
+    assert id_pages[-1]["offset"] == vs._STATUS_COUNT_BATCH
+
+
+def test_status_company_count_under_sample_limit():
+    info, collection = _company_status(3)
+    assert info["company_count"] == 3
+    assert len(collection.gets) == 1
+
+
+class _NoLimitCollection(_CountingCollection):
+    """limit / offset を受け付けない古い get。全件だけ返す。"""
+
+    def get(self, where: Optional[Dict[str, Any]] = None, include: Optional[list[str]] = None, limit: Optional[int] = None, offset: Optional[int] = None) -> Dict[str, Any]:
+        self.gets.append({"where": where, "include": include, "limit": limit, "offset": offset})
+        if limit is not None or offset not in (None, 0):
+            raise TypeError("limit is not supported")
+        return super().get(where=where, include=include)
+
+
+def test_status_company_count_when_limit_unsupported():
+    collection = _NoLimitCollection(25)
+    client = MagicMock()
+    client.list_collections.return_value = [vs.physical_collection_name(vs.COLLECTION_COMPANY_CONTEXT)]
+    client.get_collection.return_value = collection
+    with patch.object(vs, "get_chroma_client", return_value=client):
+        status = vs.get_index_status("Acme")
+    info = next(item for item in status["collections"] if item["name"] == vs.COLLECTION_COMPANY_CONTEXT)
+    assert info["company_count"] == 25
+    assert info.get("error") is None
+    assert info["sources"] == ["first-page"]
+    # limit 付きは最初の1回だけ。全件取れたあとに数え直して TypeError にしない
+    assert [call["limit"] for call in collection.gets].count(vs._STATUS_SAMPLE_LIMIT) == 1
+
+
+def test_status_count_fetches_ids_only():
+    _info, collection = _company_status(45)
+    assert len(collection.gets) >= 2
+    assert all(call["include"] == [] for call in collection.gets[1:])
+
