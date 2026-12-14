@@ -21,6 +21,7 @@ type bindingCase struct {
 	wantSlug    string
 	wantCreated uint // 新規に作った利用者の学園（0 は作らない）
 	wantMoveTo  uint
+	teacherID   uint // 担当校を持たせる管理者（0 はなし）
 }
 
 func runBindingCases(t *testing.T, provider string, cases []bindingCase) {
@@ -30,6 +31,9 @@ func runBindingCases(t *testing.T, provider string, cases []bindingCase) {
 		t.Run(tt.name, func(t *testing.T) {
 			fake := &fakeProvider{t: t, responses: tt.responses}
 			binder, orgRepo := bindingtest.New()
+			if tt.teacherID != 0 {
+				orgRepo.Schools.AdminSchools[tt.teacherID] = []models.School{{ID: bindingtest.SchoolA, OrganizationID: bindingtest.OrgA}}
+			}
 			svc := newOAuthTestService(tt.repo)
 			svc.SetTenantBinder(binder)
 
@@ -100,6 +104,12 @@ func TestHandleGoogleCallback_TenantBinding(t *testing.T) {
 			repo: existing(bindingtest.OrgA, "s@a.example.ac.jp"), host: bindingtest.OrgB, wantErr: "tenant mismatch", wantSlug: "a"},
 		{name: "既存・学園A・学園A → そのままログイン", responses: resp("s@a.example.ac.jp"),
 			repo: existing(bindingtest.OrgA, "s@a.example.ac.jp"), host: bindingtest.OrgA},
+		{name: "教員（is_admin・担当校あり）・学園A・学園B → 拒否して A を案内", responses: resp("t@a.example.ac.jp"),
+			repo: &oauthUserRepoStub{byOAuth: map[string]*models.User{"google:g-1": {ID: 6, Email: "t@a.example.ac.jp", OrganizationID: bindingtest.OrgA, IsAdmin: true}}},
+			host: bindingtest.OrgB, wantErr: "tenant mismatch", wantSlug: "a", teacherID: 6},
+		{name: "システム管理者（is_admin・担当校なし）・学園B → そのままログイン", responses: resp("t@a.example.ac.jp"),
+			repo: &oauthUserRepoStub{byOAuth: map[string]*models.User{"google:g-1": {ID: 6, Email: "t@a.example.ac.jp", OrganizationID: bindingtest.OrgA, IsAdmin: true}}},
+			host: bindingtest.OrgB},
 		{name: "既存・ドメイン外・ルート → 今と同じ", responses: resp("s@gmail.com"),
 			repo: existing(models.DefaultOrganizationID, "s@gmail.com")},
 	})

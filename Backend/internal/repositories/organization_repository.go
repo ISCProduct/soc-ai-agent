@@ -330,26 +330,47 @@ func (r *OrganizationRepository) ListBindableDefaultUsers(ctx context.Context) (
 	return users, err
 }
 
-// CountAPICallLogsByUser は利用者の費用の明細（api_call_logs）の件数（SOCAIAGENT-988）。
-func (r *OrganizationRepository) CountAPICallLogsByUser(ctx context.Context, userID uint) (int64, error) {
+// CountUserScopedRows は、既定組織からの移し替えで付け替える行の件数を表ごとに返す（SOCAIAGENT-988）。
+// 一括の移し替えの dry-run で出す。表は MoveUserFromDefault が付け替えるものと同じ（費用の明細を含む）。
+// ponytail: 利用者1人ごとに表の数だけ数える。一回きりのコマンドで、対象が数千人までなら十分。
+func (r *OrganizationRepository) CountUserScopedRows(ctx context.Context, userID uint) (map[string]int64, error) {
+	db := r.db.WithContext(ctx)
+	out := map[string]int64{}
+	for _, t := range userScopedTables {
+		var n int64
+		if err := db.Model(t.model).Where("user_id = ?", userID).Count(&n).Error; err != nil {
+			return nil, err
+		}
+		out[t.name] = n
+	}
 	var n int64
-	err := r.db.WithContext(ctx).Model(&models.APICallLog{}).Where("user_id = ?", userID).Count(&n).Error
-	return n, err
+	if err := db.Model(&models.APICallLog{}).Where("user_id = ?", userID).Count(&n).Error; err != nil {
+		return nil, err
+	}
+	out[apiCallLogsTable] = n
+	return out, nil
 }
 
+// userScopedTables は、利用者が学園を移るときに organization_id を付け替える利用者のデータの表。
+var userScopedTables = []struct {
+	name  string
+	model any
+}{
+	{"chat_messages", &models.ChatMessage{}},
+	{"user_weight_scores", &models.UserWeightScore{}},
+	{"interview_sessions", &models.InterviewSession{}},
+	{"interview_videos", &models.InterviewVideo{}},
+	{"resume_documents", &models.ResumeDocument{}},
+	// ES の添削も学園の先生が見るので移す（SOCAIAGENT-988）
+	{"es_reviews", &models.ESReview{}},
+}
+
+// apiCallLogsTable は費用の明細。既定組織からの移し替え（MoveUserFromDefault）でだけ付け替える。
+const apiCallLogsTable = "api_call_logs"
+
 func reassignUserScopedOrganizationID(tx *gorm.DB, userID, organizationID uint) error {
-	tables := []any{
-		&models.ChatMessage{},
-		&models.UserWeightScore{},
-		&models.InterviewSession{},
-		&models.InterviewVideo{},
-		&models.ResumeDocument{},
-		// ES の添削も学園の先生が見るので移す（SOCAIAGENT-988）。費用の明細（api_call_logs）は
-		// 既定組織からの移し替え（MoveUserFromDefault）でだけ付け替える
-		&models.ESReview{},
-	}
-	for _, m := range tables {
-		if err := tx.Model(m).Where("user_id = ?", userID).
+	for _, t := range userScopedTables {
+		if err := tx.Model(t.model).Where("user_id = ?", userID).
 			Update("organization_id", organizationID).Error; err != nil {
 			return err
 		}

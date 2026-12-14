@@ -54,6 +54,23 @@ describe('LoginPage の学園の判別', () => {
     expect(mockGoTo).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ['email_unverified', 'tenant email not verified', /メールアドレスの確認を済ませてから/],
+    ['not_member', 'tenant mismatch', /この学校のページでは使えません/],
+  ])('403 の拒否は理由（%s）に合った文を出し、別の学校の文にしない', async (reason, error, want) => {
+    submitLogin(jsonResponse(403, { error, reason }))
+    expect(await screen.findByText(want)).toBeInTheDocument()
+    expect(screen.queryByText(/別の学校のページで使います/)).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['outside_domain', /この学校のメールアドレスで登録してください/],
+    ['not_member', /この学校のページでは使えません/],
+  ])('?reason=%s なら、その理由の案内を出す', (reason, want) => {
+    render(<LoginPage onAuthSuccess={jest.fn()} reason={reason} />)
+    expect(screen.getByText(want)).toBeInTheDocument()
+  })
+
   it('?reason=tenant_redirect なら、もう一度ログインする案内を出す', () => {
     render(<LoginPage onAuthSuccess={jest.fn()} reason="tenant_redirect" />)
     expect(screen.getByText(/所属の学校のページでもう一度ログインしてください/)).toBeInTheDocument()

@@ -26,7 +26,12 @@ func TestBinder_BindDefaultUsers(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			binder, repo := bindingtest.New()
 			repo.DefaultUsers = users
-			repo.APICallLogs = map[uint]int64{1: 3, 3: 2, 4: 9} // 4 は対象外なので数えない
+			// 4 は対象外なので数えない
+			repo.Related = map[uint]map[string]int64{
+				1: {"chat_messages": 4, "api_call_logs": 3},
+				3: {"chat_messages": 1, "user_weight_scores": 40, "api_call_logs": 2},
+				4: {"chat_messages": 99, "api_call_logs": 9},
+			}
 			summary, err := binder.BindDefaultUsers(context.Background(), dryRun)
 			if err != nil {
 				t.Fatal(err)
@@ -34,8 +39,9 @@ func TestBinder_BindDefaultUsers(t *testing.T) {
 			if !maps.Equal(summary.BySlug, wantCounts) {
 				t.Fatalf("件数 = %v, want %v", summary.BySlug, wantCounts)
 			}
-			if summary.APICallLogs != 5 {
-				t.Fatalf("付け替える明細 = %d, want 5", summary.APICallLogs)
+			wantRelated := map[string]int64{"chat_messages": 5, "user_weight_scores": 40, "api_call_logs": 5}
+			if !maps.Equal(summary.Related, wantRelated) {
+				t.Fatalf("移す関連データ = %v, want %v", summary.Related, wantRelated)
 			}
 			if summary.Skipped != 1 {
 				t.Fatalf("対象外 = %d, want 1", summary.Skipped)

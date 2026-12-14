@@ -38,6 +38,7 @@ func TestAuthServiceLogin_TenantBinding(t *testing.T) {
 		orgID        uint
 		verified     bool
 		isAdmin      bool
+		teacher      bool // is_admin で担当校あり（システム管理者ではない）
 		host         uint
 		wantErr      string // "" は成功
 		wantSlug     string
@@ -53,6 +54,10 @@ func TestAuthServiceLogin_TenantBinding(t *testing.T) {
 		{name: "学園A の学生（先生も同じ）・ルート → A のサブドメインへ", email: "t@gmail.com", orgID: bindingtest.OrgA, verified: true,
 			wantErr: "tenant_redirect", wantSlug: "a"},
 		{name: "どの学園のドメインでもない・ルート → 今と同じ", email: "s@gmail.com", orgID: models.DefaultOrganizationID, verified: true},
+		{name: "教員（is_admin・担当校あり）・学園A・ルート → A のサブドメインへ（セッションを出さない）", email: "t@gmail.com", orgID: bindingtest.OrgA, verified: true, isAdmin: true, teacher: true,
+			wantErr: "tenant_redirect", wantSlug: "a"},
+		{name: "教員（is_admin・担当校あり）・学園A・学園B → 拒否して A を案内", email: "t@gmail.com", orgID: bindingtest.OrgA, verified: true, isAdmin: true, teacher: true, host: bindingtest.OrgB,
+			wantErr: "tenant mismatch", wantSlug: "a"},
 		{name: "システム管理者・既定組織・A のドメイン・ルート → 移さない", email: "admin@a.example.ac.jp", orgID: models.DefaultOrganizationID, verified: true, isAdmin: true},
 		{name: "システム管理者・学園B → 移さずにログイン", email: "admin@a.example.ac.jp", orgID: models.DefaultOrganizationID, verified: true, isAdmin: true, host: bindingtest.OrgB},
 		{name: "未確認のメール → 結び付けず、メール認証を求める", email: "s@a.example.ac.jp", orgID: models.DefaultOrganizationID,
@@ -63,6 +68,9 @@ func TestAuthServiceLogin_TenantBinding(t *testing.T) {
 			binder, orgRepo := bindingtest.New()
 			user := bindingTestUser(t, tt.email, tt.orgID, tt.verified)
 			user.IsAdmin = tt.isAdmin
+			if tt.teacher {
+				orgRepo.Schools.AdminSchools[user.ID] = []models.School{{ID: bindingtest.SchoolA, OrganizationID: bindingtest.OrgA}}
+			}
 			svc := NewAuthService(&userRepoAuthStub{user: user}, &pendingRepoAuthStub{}, nil)
 			svc.SetTenantBinder(binder)
 

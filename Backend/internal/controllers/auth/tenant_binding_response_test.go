@@ -26,16 +26,20 @@ func TestTenantBindingResponse(t *testing.T) {
 			wantBody: map[string]string{"error": "tenant_redirect", "code": "TENANT_REDIRECT", "redirect_url": "https://a.shukatsu-ai.jp/login?reason=tenant_redirect"},
 		},
 		{
-			name: "別の学園で拒否し、利用者の学園を案内", err: &tenantbinding.RedirectError{Slug: "a", Mismatch: true}, wantStatus: http.StatusForbidden,
-			wantBody: map[string]string{"error": "tenant mismatch", "code": "FORBIDDEN", "redirect_url": "https://a.shukatsu-ai.jp/login"},
+			name: "別の学園で拒否し、利用者の学園を案内", err: &tenantbinding.RedirectError{Slug: "a", Mismatch: true, Reason: tenantbinding.ReasonOtherSchool}, wantStatus: http.StatusForbidden,
+			wantBody: map[string]string{"error": "tenant mismatch", "code": "FORBIDDEN", "reason": "other_school", "redirect_url": "https://a.shukatsu-ai.jp/login"},
 		},
 		{
-			name: "学園のドメインのメールが未確認", err: &tenantbinding.RedirectError{Mismatch: true, Unverified: true}, wantStatus: http.StatusForbidden,
-			wantBody: map[string]string{"error": "tenant email not verified", "code": "FORBIDDEN"},
+			name: "学園のドメインのメールが未確認", err: &tenantbinding.RedirectError{Mismatch: true, Reason: tenantbinding.ReasonEmailUnverified}, wantStatus: http.StatusForbidden,
+			wantBody: map[string]string{"error": "tenant email not verified", "code": "FORBIDDEN", "reason": "email_unverified"},
 		},
 		{
-			name: "案内先が無い拒否", err: &tenantbinding.RedirectError{Mismatch: true}, wantStatus: http.StatusForbidden,
-			wantBody: map[string]string{"error": "tenant mismatch", "code": "FORBIDDEN"},
+			name: "ドメイン外の新規登録（J6）", err: &tenantbinding.RedirectError{Mismatch: true, Reason: tenantbinding.ReasonOutsideDomain}, wantStatus: http.StatusForbidden,
+			wantBody: map[string]string{"error": "tenant mismatch", "code": "FORBIDDEN", "reason": "outside_domain"},
+		},
+		{
+			name: "この学園の利用者でない（案内先なし）", err: &tenantbinding.RedirectError{Mismatch: true, Reason: tenantbinding.ReasonNotMember}, wantStatus: http.StatusForbidden,
+			wantBody: map[string]string{"error": "tenant mismatch", "code": "FORBIDDEN", "reason": "not_member"},
 		},
 	}
 	for _, tt := range tests {
@@ -73,9 +77,11 @@ func TestOAuthFailureURL(t *testing.T) {
 		want string
 	}{
 		{"学園のサブドメインへ移す（コードは出さない）", &tenantbinding.RedirectError{Slug: "a"}, "https://a.shukatsu-ai.jp/login?reason=tenant_redirect"},
-		{"別の学園で拒否し、利用者の学園へ案内", &tenantbinding.RedirectError{Slug: "a", Mismatch: true}, "https://a.shukatsu-ai.jp/login?reason=tenant_mismatch"},
-		{"案内先が無い拒否は今のホストのログイン画面", &tenantbinding.RedirectError{Mismatch: true}, base + "/login?reason=tenant_mismatch"},
-		{"学園のドメインのメールが未確認なら、今のホストで理由を出す", &tenantbinding.RedirectError{Mismatch: true, Unverified: true}, base + "/login?reason=email_unverified"},
+		{"別の学園で拒否し、利用者の学園へ案内", &tenantbinding.RedirectError{Slug: "a", Mismatch: true, Reason: tenantbinding.ReasonOtherSchool}, "https://a.shukatsu-ai.jp/login?reason=tenant_mismatch"},
+		{"案内先が無い別の学園の拒否は今のホストのログイン画面", &tenantbinding.RedirectError{Mismatch: true, Reason: tenantbinding.ReasonOtherSchool}, base + "/login?reason=tenant_mismatch"},
+		{"学園のドメインのメールが未確認なら、今のホストで理由を出す", &tenantbinding.RedirectError{Mismatch: true, Reason: tenantbinding.ReasonEmailUnverified}, base + "/login?reason=email_unverified"},
+		{"ドメイン外の新規登録（J6）なら、今のホストで理由を出す", &tenantbinding.RedirectError{Mismatch: true, Reason: tenantbinding.ReasonOutsideDomain}, base + "/login?reason=outside_domain"},
+		{"この学園の利用者でなければ、今のホストで理由を出す", &tenantbinding.RedirectError{Mismatch: true, Reason: tenantbinding.ReasonNotMember}, base + "/login?reason=not_member"},
 		{"それ以外の失敗は今まで通り", errors.New("boom"), base + "?error=auth_failed"},
 	}
 	for _, tt := range tests {

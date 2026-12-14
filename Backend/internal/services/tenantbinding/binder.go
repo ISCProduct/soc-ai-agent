@@ -17,15 +17,15 @@ import (
 //   - Mismatch=true:  別の学園のサブドメインなので拒否する（tenant mismatch）。Slug は案内する学園
 //
 // Slug は DB で確かめた学園の slug だけ。空はルート（案内なし）。
-//   - Unverified=true: 学園のドメインのメールが未確認なので、学園に入れずに拒否する（Mismatch も true）
+// Reason は拒否の理由（Reason* の定数。Mismatch のときだけ）。
 type RedirectError struct {
-	Slug       string
-	Mismatch   bool
-	Unverified bool
+	Slug     string
+	Mismatch bool
+	Reason   string
 }
 
 func (e *RedirectError) Error() string {
-	if e.Unverified {
+	if e.Reason == ReasonEmailUnverified {
 		return "tenant email not verified"
 	}
 	if e.Mismatch {
@@ -72,12 +72,8 @@ func (b *Binder) ForNew(ctx context.Context, email string, verified, deferrable 
 	}
 	d := Decide(in)
 	if d.Outcome == Reject {
-		if d.Unverified {
-			logResult("unverified", in.DomainOrgID, nil)
-			return d, &RedirectError{Mismatch: true, Unverified: true}
-		}
-		logResult("mismatch", d.OrgID, nil)
-		return d, b.redirectError(d.OrgID, true)
+		logResult("mismatch_"+d.Reason, d.OrgID, nil)
+		return d, b.redirectError(d.OrgID, d.Reason)
 	}
 	return d, nil
 }
@@ -89,7 +85,7 @@ func (b *Binder) AfterCreate(d Decision) error {
 	}
 	if d.Outcome == Redirect {
 		logResult("created", d.OrgID, nil)
-		return b.redirectError(d.OrgID, false)
+		return b.redirectError(d.OrgID, "")
 	}
 	return nil
 }
@@ -98,14 +94,19 @@ func (b *Binder) AfterCreate(d Decision) error {
 // このホストでセッションを出してよければ nil、出さないなら *RedirectError を返す。
 func (b *Binder) ForExisting(ctx context.Context, user *models.User, verified bool, hostOrgID uint) error {
 	if b == nil {
+		// Binder の無い構成（テストだけ。本番は main.go で必ず注入する）は、担当校を引けないので従来の判定のまま
 		if hostOrgID != 0 && !user.IsAdmin && user.OrganizationID != hostOrgID {
-			return &RedirectError{Mismatch: true}
+			return &RedirectError{Mismatch: true, Reason: ReasonOtherSchool}
 		}
 		return nil
 	}
-	in := Input{Existing: true, IsAdmin: user.IsAdmin, UserOrgID: user.OrganizationID, HostOrgID: hostOrgID, EmailVerified: verified}
+	platform, err := b.isPlatformAdmin(user)
+	if err != nil {
+		return err
+	}
+	in := Input{Existing: true, IsAdmin: user.IsAdmin, IsPlatformAdmin: platform, UserOrgID: user.OrganizationID, HostOrgID: hostOrgID, EmailVerified: verified}
 	// ドメインを引くのは既定組織の利用者だけ（それ以外は移さず、案内も利用者の学園にする）
-	if !user.IsAdmin && user.OrganizationID == defaultOrg {
+	if !platform && user.OrganizationID == defaultOrg {
 		domainOrg, err := b.orgs.ResolveByEmail(ctx, user.Email)
 		if err != nil {
 			return err
@@ -123,12 +124,28 @@ func (b *Binder) ForExisting(ctx context.Context, user *models.User, verified bo
 	switch d.Outcome {
 	case Redirect:
 		logResult("redirect", d.OrgID, user.SchoolID)
-		return b.redirectError(d.OrgID, false)
+		return b.redirectError(d.OrgID, "")
 	case Reject:
-		logResult("mismatch", d.OrgID, nil)
-		return b.redirectError(d.OrgID, true)
+		logResult("mismatch_"+d.Reason, d.OrgID, nil)
+		return b.redirectError(d.OrgID, d.Reason)
 	}
 	return nil
+}
+
+// isPlatformAdmin はシステム管理者（is_admin かつ担当校0件）か。SchoolService.ResolveAccess の「無制限」と同じ定義。
+// 担当校を持つ管理者（教員）は学生と同じく、学園のサブドメインへの案内・別の学園での拒否の対象にする。
+func (b *Binder) isPlatformAdmin(user *models.User) (bool, error) {
+	if !user.IsAdmin {
+		return false, nil
+	}
+	if b.schools == nil {
+		return false, nil // 担当校を確かめられなければ、素通りにしない
+	}
+	schools, err := b.schools.ListSchoolsForAdmin(user.ID)
+	if err != nil {
+		return false, err
+	}
+	return len(schools) == 0, nil
 }
 
 // Move は既定組織にいる利用者を学園 orgID へ移し、学校名から学園の学校を解決し直す。user も書き換える。
@@ -164,8 +181,9 @@ func (b *Binder) resolveSchoolID(name string, orgID uint) *uint {
 }
 
 // redirectError は案内する学園の slug を DB から引いて *RedirectError にする。既定組織・0 はルート。
-func (b *Binder) redirectError(orgID uint, mismatch bool) error {
-	e := &RedirectError{Mismatch: mismatch}
+// reason が空なら学園のサブドメインへの案内（tenant_redirect）、空でなければ拒否。
+func (b *Binder) redirectError(orgID uint, reason string) error {
+	e := &RedirectError{Mismatch: reason != "", Reason: reason}
 	if orgID == 0 || orgID == defaultOrg {
 		return e
 	}

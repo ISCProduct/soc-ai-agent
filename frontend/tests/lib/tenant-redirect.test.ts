@@ -20,6 +20,24 @@ describe('isSameSiteTenantUrl', () => {
   })
 })
 
+describe('authService.register の拒否の理由', () => {
+  const originalFetch = global.fetch
+  afterEach(() => {
+    global.fetch = originalFetch
+  })
+
+  it.each([
+    ['outside_domain', 'tenant mismatch', /この学校のメールアドレスで登録してください/],
+    ['email_unverified', 'tenant email not verified', /メールアドレスの確認を済ませてから/],
+    ['other_school', 'tenant mismatch', /別の学校のページで使います/],
+  ])('%s', async (reason, error, want) => {
+    global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 403, json: async () => ({ error, reason }) }) as unknown as typeof fetch
+    const err = await authService.register('s@x.example.ac.jp', 'password123', '学生', '新卒', '', '', 'tok').catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(TenantRedirectError)
+    expect((err as Error).message).toMatch(want)
+  })
+})
+
 describe('authService.register の学園の判別', () => {
   const originalFetch = global.fetch
   afterEach(() => {

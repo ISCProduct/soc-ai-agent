@@ -75,9 +75,12 @@ func (m *OrganizationRepositoryMock) ListBindableDefaultUsers(ctx context.Contex
 	return nil, args.Error(1)
 }
 
-func (m *OrganizationRepositoryMock) CountAPICallLogsByUser(ctx context.Context, userID uint) (int64, error) {
+func (m *OrganizationRepositoryMock) CountUserScopedRows(ctx context.Context, userID uint) (map[string]int64, error) {
 	args := m.Called(ctx, userID)
-	return args.Get(0).(int64), args.Error(1)
+	if v := args.Get(0); v != nil {
+		return v.(map[string]int64), args.Error(1)
+	}
+	return nil, args.Error(1)
 }
 
 func (m *OrganizationRepositoryMock) UpdateMembership(mem *models.OrganizationMembership) error {

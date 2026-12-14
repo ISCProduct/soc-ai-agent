@@ -24,8 +24,8 @@ type OrganizationRepository interface {
 	// ListBindableDefaultUsers は既定組織にいる、メール確認済みの利用者（システム管理者・ゲスト・退会済みを除く）を返す。
 	// 学園への一括の移し替え（cmd/bind-org-email-domains）の候補。
 	ListBindableDefaultUsers(ctx context.Context) ([]models.User, error)
-	// CountAPICallLogsByUser は利用者の費用の明細（api_call_logs）の件数。一括の移し替えの dry-run で出す。
-	CountAPICallLogsByUser(ctx context.Context, userID uint) (int64, error)
+	// CountUserScopedRows は既定組織からの移し替えで付け替える行の件数を表ごとに返す（一括の移し替えの dry-run で出す）。
+	CountUserScopedRows(ctx context.Context, userID uint) (map[string]int64, error)
 
 	UpdateMembership(m *models.OrganizationMembership) error
 	FindMembership(organizationID, userID uint) (*models.OrganizationMembership, error)

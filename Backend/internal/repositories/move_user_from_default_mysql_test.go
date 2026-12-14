@@ -117,6 +117,16 @@ func TestOrganizationRepository_MoveUserFromDefault_MySQL(t *testing.T) {
 	}
 
 	repo := NewOrganizationRepository(db)
+	// 一括コマンドの dry-run の件数は、移し替えで動く表を全部数える（organization_memberships は利用者ごとに1行なので除く）
+	counts, err := repo.CountUserScopedRows(ctx, student.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range tables {
+		if table != "organization_memberships" && counts[table] != 1 {
+			t.Errorf("dry-run の件数 %s = %d, want 1（数えていない表がある）", table, counts[table])
+		}
+	}
 	moved, err := repo.MoveUserFromDefault(ctx, student.ID, org.ID, &school.ID)
 	if err != nil || !moved {
 		t.Fatalf("moved=%v err=%v", moved, err)

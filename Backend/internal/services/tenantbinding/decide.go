@@ -21,7 +21,11 @@ const (
 type Input struct {
 	// Existing は既存の利用者か（false は新規作成・ゲストの本登録）。
 	Existing bool
-	IsAdmin  bool
+	// IsAdmin は is_admin。管理者・職員は既定組織から移さない（移し替えの対象外）。
+	IsAdmin bool
+	// IsPlatformAdmin はシステム管理者（is_admin かつ担当校0件。SchoolService.ResolveAccess の「無制限」と同じ定義）。
+	// システム管理者だけは、どのホストでも移さず・拒否せずに通す。担当校を持つ管理者（教員）は学生と同じく扱う。
+	IsPlatformAdmin bool
 	// UserOrgID は既存の利用者の今の学園。
 	UserOrgID uint
 	// HostOrgID はホスト名（サブドメイン）の学園。0 はルート。
@@ -45,9 +49,21 @@ type Decision struct {
 	OrgID uint
 	// Move は既存の利用者を既定組織から OrgID へ移すか。
 	Move bool
-	// Unverified は、メールが未確認のため学園に入れずに拒否したか（Reject のときだけ）。
-	Unverified bool
+	// Reason は拒否の理由（Reject のときだけ）。画面で理由に合った文を出すのに使う。
+	Reason string
 }
+
+// 拒否の理由。API の応答（reason）とログイン画面の ?reason= にそのまま使う。
+const (
+	// ReasonOtherSchool は、別の学園の利用者・別の学園のドメインのメールアドレス。OrgID があればその学園を案内する。
+	ReasonOtherSchool = "other_school"
+	// ReasonEmailUnverified は、この学園のドメインのメールだが確認が済んでいない。
+	ReasonEmailUnverified = "email_unverified"
+	// ReasonOutsideDomain は、ドメインを設定した学園のサブドメインで、この学園のドメインではないメールでの新規登録（J6）。
+	ReasonOutsideDomain = "outside_domain"
+	// ReasonNotMember は、この学園の利用者ではない（どの学園のドメインでもない既存の利用者など）。
+	ReasonNotMember = "not_member"
+)
 
 const defaultOrg = models.DefaultOrganizationID
 
@@ -58,17 +74,17 @@ func Decide(in Input) Decision {
 		if t != 0 {
 			switch {
 			case d != 0 && d != t:
-				return Decision{Outcome: Reject, OrgID: d}
+				return Decision{Outcome: Reject, OrgID: d, Reason: ReasonOtherSchool}
 			case d == 0 && in.HostHasDomains:
 				// J6: ドメインを設定した学園のサブドメインでは、そのドメイン以外の人は新規に登録できない
-				return Decision{Outcome: Reject}
+				return Decision{Outcome: Reject, Reason: ReasonOutsideDomain}
 			case d == t && !in.EmailVerified:
 				// ドメインを根拠に学園へ入れるのは確認済みのメールだけ（学園のホストでも同じ）。
 				// パスワードの新規登録は既定組織で作って認証の完了時に移し、セッションを出す経路は拒否する
 				if in.Deferrable {
 					return Decision{Outcome: Proceed}
 				}
-				return Decision{Outcome: Reject, Unverified: true}
+				return Decision{Outcome: Reject, Reason: ReasonEmailUnverified}
 			}
 			return Decision{Outcome: Proceed, OrgID: t}
 		}
@@ -79,23 +95,24 @@ func Decide(in Input) Decision {
 	}
 
 	u := in.UserOrgID
-	if in.IsAdmin {
+	if in.IsPlatformAdmin {
 		return Decision{Outcome: Proceed, OrgID: u}
 	}
 	move := false
-	// 既定組織にいる利用者だけを移す（手で別の学園に移した利用者は上書きしない）
-	if u == defaultOrg && d != 0 && in.EmailVerified && (t == 0 || t == d) {
+	// 既定組織にいる利用者だけを移す（手で別の学園に移した利用者は上書きしない。管理者・職員は移さない）
+	if !in.IsAdmin && u == defaultOrg && d != 0 && in.EmailVerified && (t == 0 || t == d) {
 		u, move = d, true
 	}
 	if t != 0 && u != t {
-		guide := uint(0)
 		switch {
 		case u != defaultOrg:
-			guide = u
-		case d != t:
-			guide = d
+			return Decision{Outcome: Reject, OrgID: u, Reason: ReasonOtherSchool}
+		case d != 0 && d != t:
+			return Decision{Outcome: Reject, OrgID: d, Reason: ReasonOtherSchool}
+		case d == t && !in.IsAdmin && !in.EmailVerified:
+			return Decision{Outcome: Reject, Reason: ReasonEmailUnverified}
 		}
-		return Decision{Outcome: Reject, OrgID: guide}
+		return Decision{Outcome: Reject, Reason: ReasonNotMember}
 	}
 	if t == 0 && u != defaultOrg {
 		// J4: 学園の利用者にはルートでセッションを出さず、学園のサブドメインで改めてログインしてもらう

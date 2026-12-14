@@ -56,7 +56,13 @@ func printSummary(sum tenantbinding.Summary, apply bool) {
 		fmt.Printf("  学園 %s: %d 件\n", s, sum.BySlug[s])
 	}
 	fmt.Printf("どの学園のドメインでもない: %d 件\n", sum.Skipped)
-	fmt.Printf("付け替える費用の明細（api_call_logs）: %d 件\n", sum.APICallLogs)
+	fmt.Println("付け替える関連データ（表ごと）:")
+	if len(sum.Related) == 0 {
+		fmt.Println("  なし")
+	}
+	for _, table := range slices.Sorted(maps.Keys(sum.Related)) {
+		fmt.Printf("  %s: %d 件\n", table, sum.Related[table])
+	}
 	// api_call_log_daily は24ヶ月より古い明細を畳んで消した合計で、利用者を持たない。付け替えでは触らない
 	fmt.Println("作り直す日次集計（api_call_log_daily）: 0 件（畳んだ分は利用者が分からないため元の組織のまま）")
 	if apply {

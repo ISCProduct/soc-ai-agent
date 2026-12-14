@@ -25,13 +25,11 @@ func tenantOrgID(ctx echo.Context) uint {
 
 // tenantBindingResponse は学園の判別でセッションを出さないときの応答（SOCAIAGENT-988）。
 //   - 学園のサブドメインへ移す: 409 {"error":"tenant_redirect","redirect_url":"<学園>/login?reason=tenant_redirect"}
-//   - 別の学園のサブドメインで拒否: 403 {"error":"tenant mismatch","redirect_url":"<利用者の学園>/login"}（案内先が無ければ redirect_url なし）
+//   - 拒否: 403 {"error":"tenant mismatch","reason":"<理由>","redirect_url":"<利用者の学園>/login"}（案内先が無ければ redirect_url なし。
+//     未確認のメールは error が "tenant email not verified"）
 //
 // URL は DB で確かめた slug から作る（リクエストの値は使わない）。メールアドレスは URL に載せない。
 func tenantBindingResponse(ctx echo.Context, e *tenantbinding.RedirectError) error {
-	if e.Unverified {
-		return ctx.JSON(http.StatusForbidden, map[string]string{"error": "tenant email not verified", "code": httpapi.ErrCodeForbidden})
-	}
 	if !e.Mismatch {
 		return ctx.JSON(http.StatusConflict, map[string]string{
 			"error":        "tenant_redirect",
@@ -39,7 +37,8 @@ func tenantBindingResponse(ctx echo.Context, e *tenantbinding.RedirectError) err
 			"redirect_url": buildTenantURL(config.AppURL(), e.Slug) + "/login?reason=tenant_redirect",
 		})
 	}
-	body := map[string]string{"error": "tenant mismatch", "code": httpapi.ErrCodeForbidden}
+	// reason で拒否の理由を区別する（other_school / email_unverified / outside_domain / not_member）。画面はこれで文を選ぶ
+	body := map[string]string{"error": e.Error(), "code": httpapi.ErrCodeForbidden, "reason": e.Reason}
 	if e.Slug != "" {
 		body["redirect_url"] = buildTenantURL(config.AppURL(), e.Slug) + "/login"
 	}

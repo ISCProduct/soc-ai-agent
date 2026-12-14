@@ -11,6 +11,14 @@ function getTenantHeaders(): Record<string, string> {
 }
 export const TENANT_MISMATCH_MESSAGE = 'このメールアドレスは別の学校のページで使います。'
 
+/** 学校のページでの拒否の理由（Backend の reason）ごとの文（SOCAIAGENT-988）。知らない理由は別の学校の文にする */
+const TENANT_REJECT_MESSAGES: Record<string, string> = {
+  other_school: TENANT_MISMATCH_MESSAGE,
+  email_unverified: 'このメールアドレスは確認が済んでいません。メールアドレスの確認を済ませてから、もう一度お試しください。',
+  outside_domain: 'この学校のページでは、この学校のメールアドレスで登録してください。',
+  not_member: 'このアカウントは、この学校のページでは使えません。所属の学校のページ、またはトップページからログインしてください。',
+}
+
 /**
  * 学園の判別でこのホストではログインできないとき（SOCAIAGENT-988）。
  * - mismatch=false: 所属の学校のページ（redirectUrl）で改めてログインしてもらう
@@ -34,14 +42,15 @@ export class TenantRedirectError extends Error {
 function tenantRedirectFrom(status: number, data: unknown): TenantRedirectError | null {
   if (status !== 409 && status !== 403) return null
   if (!data || typeof data !== 'object') return null
-  const { error, redirect_url: rawUrl } = data as { error?: unknown; redirect_url?: unknown }
+  const { error, reason, redirect_url: rawUrl } = data as { error?: unknown; reason?: unknown; redirect_url?: unknown }
   const host = typeof window === 'undefined' ? '' : window.location.host
   const url = typeof rawUrl === 'string' && isSameSiteTenantUrl(rawUrl, host) ? rawUrl : ''
   if (error === 'tenant_redirect' && url) {
     return new TenantRedirectError('所属の学校のページでもう一度ログインしてください。', url, false)
   }
-  if (error === 'tenant mismatch') {
-    return new TenantRedirectError(TENANT_MISMATCH_MESSAGE, url, true)
+  if (error === 'tenant mismatch' || error === 'tenant email not verified') {
+    const message = (typeof reason === 'string' && TENANT_REJECT_MESSAGES[reason]) || TENANT_MISMATCH_MESSAGE
+    return new TenantRedirectError(message, url, true)
   }
   return null
 }

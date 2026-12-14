@@ -863,7 +863,8 @@ paths:
           description: |
             学園の判別で拒否（SOCAIAGENT-988）。メールのドメインが別の学園のもの、または
             メールのドメインを設定した学園のサブドメインでドメイン外のメールアドレス。
-            `{"error":"tenant mismatch","redirect_url":"<所属の学園>/login"}`（案内先が無ければ redirect_url なし）
+            `{"error":"tenant mismatch","reason":"other_school|email_unverified|outside_domain|not_member","redirect_url":"<所属の学園>/login"}`
+            （案内先が無ければ redirect_url なし。未確認のメールは error が "tenant email not verified"）
         "409": { description: すでに登録済みのメールアドレス }
 
   /api/auth/login:
@@ -887,7 +888,8 @@ paths:
         "403":
           description: |
             メール未確認、または学園の判別で拒否（SOCAIAGENT-988。別の学園のサブドメイン）。
-            拒否のときは `{"error":"tenant mismatch","redirect_url":"<所属の学園>/login"}`（案内先が無ければ redirect_url なし）
+            拒否のときは `{"error":"tenant mismatch","reason":"other_school|email_unverified|outside_domain|not_member","redirect_url":"<所属の学園>/login"}`
+            （案内先が無ければ redirect_url なし。未確認のメールは error が "tenant email not verified"）
         "409":
           description: |
             学園のサブドメインで改めてログインしてもらう（SOCAIAGENT-988）。トークンは返さない。

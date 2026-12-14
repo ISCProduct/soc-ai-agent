@@ -62,6 +62,14 @@ const REASON_NOTICES: Record<string, { severity: 'info' | 'warning'; text: strin
     severity: 'warning',
     text: 'このメールアドレスは確認が済んでいないため、学校のアカウントとして登録できません。GitHub などでメールアドレスを確認してからもう一度ログインするか、「新規登録」からメールアドレスで登録してください。',
   },
+  outside_domain: {
+    severity: 'warning',
+    text: 'この学校のページでは、この学校のメールアドレスで登録してください。学校のメールアドレス以外で使う場合は、トップページから登録してください。',
+  },
+  not_member: {
+    severity: 'warning',
+    text: 'このアカウントは、この学校のページでは使えません。所属の学校のページ、またはトップページからログインしてください。',
+  },
   tenant_mismatch: {
     severity: 'warning',
     text: 'このアカウントは、このページではご利用いただけません。所属の学校のページ、または学校のメールアドレスでログインしてください。',

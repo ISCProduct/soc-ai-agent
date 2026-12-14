@@ -517,9 +517,9 @@ func (s *OrganizationService) ListBindableDefaultUsers(ctx context.Context) ([]m
 	return s.repo.ListBindableDefaultUsers(ctx)
 }
 
-// CountAPICallLogsByUser は利用者の費用の明細の件数（一括の移し替えの dry-run で出す）。
-func (s *OrganizationService) CountAPICallLogsByUser(ctx context.Context, userID uint) (int64, error) {
-	return s.repo.CountAPICallLogsByUser(ctx, userID)
+// CountUserScopedRows は移し替えで付け替える行の件数を表ごとに返す（一括の移し替えの dry-run で出す）。
+func (s *OrganizationService) CountUserScopedRows(ctx context.Context, userID uint) (map[string]int64, error) {
+	return s.repo.CountUserScopedRows(ctx, userID)
 }
 
 func validOrgPlan(plan string) bool {

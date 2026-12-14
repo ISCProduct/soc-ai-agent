@@ -24,16 +24,18 @@ type OrgRepo struct {
 	Moves []Move
 	// DefaultUsers は ListBindableDefaultUsers が返す利用者（一括の移し替えの候補）。
 	DefaultUsers []models.User
-	// APICallLogs は利用者ごとの費用の明細の件数。
-	APICallLogs map[uint]int64
+	// Related は利用者ごとの、移し替えで付け替える行の件数（表ごと）。
+	Related map[uint]map[string]int64
+	// Schools は同じ Binder が使う学校（担当校を足すのに使う）。
+	Schools *SchoolRepo
 }
 
 func (r *OrgRepo) ListBindableDefaultUsers(context.Context) ([]models.User, error) {
 	return r.DefaultUsers, nil
 }
 
-func (r *OrgRepo) CountAPICallLogsByUser(_ context.Context, userID uint) (int64, error) {
-	return r.APICallLogs[userID], nil
+func (r *OrgRepo) CountUserScopedRows(_ context.Context, userID uint) (map[string]int64, error) {
+	return r.Related[userID], nil
 }
 
 func (r *OrgRepo) FindByID(id uint) (*models.Organization, error) {
@@ -64,6 +66,12 @@ func (r *OrgRepo) MoveUserFromDefault(_ context.Context, userID, orgID uint, sch
 type SchoolRepo struct {
 	repository.SchoolRepository
 	Schools []models.School
+	// AdminSchools は管理者・職員の担当校（user_id → 学校）。
+	AdminSchools map[uint][]models.School
+}
+
+func (r *SchoolRepo) ListSchoolsForAdmin(userID uint) ([]models.School, error) {
+	return r.AdminSchools[userID], nil
 }
 
 func (r *SchoolRepo) FindByName(name string, orgID uint) (*models.School, error) {
@@ -92,6 +100,8 @@ func New() (*tenantbinding.Binder, *OrgRepo) {
 		OrgB:                         {ID: OrgB, Slug: "b", Status: models.OrgStatusActive, EmailDomains: "b.example.ac.jp"},
 		OrgC:                         {ID: OrgC, Slug: "c", Status: models.OrgStatusActive},
 	}}
-	schools := &SchoolRepo{Schools: []models.School{{ID: SchoolA, OrganizationID: OrgA, Name: "A1校", Status: models.SchoolStatusActive}}}
+	schools := &SchoolRepo{Schools: []models.School{{ID: SchoolA, OrganizationID: OrgA, Name: "A1校", Status: models.SchoolStatusActive}},
+		AdminSchools: map[uint][]models.School{}}
+	repo.Schools = schools
 	return tenantbinding.NewBinder(organization.NewOrganizationService(repo), schools), repo
 }
