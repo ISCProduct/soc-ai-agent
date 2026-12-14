@@ -1,6 +1,8 @@
 package email
 
 import (
+	"context"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -143,6 +145,21 @@ func TestEmailService_SendScheduleReminderEmail(t *testing.T) {
 
 	if err := svc.SendScheduleReminderEmail("  ", "x", "y", "z"); err != nil || len(rec.messages) != 1 {
 		t.Fatalf("宛先が空でも送った: err=%v count=%d", err, len(rec.messages))
+	}
+}
+
+// 期限が過ぎた ctx では送らずに戻る（通知の 1 通ごとの上限で、送信そのものを止めるため）。
+func TestEmailService_SendScheduleReminderEmailContext_期限切れなら送らない(t *testing.T) {
+	rec := &recordingMailTransport{}
+	svc := &EmailService{provider: "recording", from: "noreply@example.com", transport: rec}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := svc.SendScheduleReminderEmailContext(ctx, "student@example.com", "今日の予定", "2026年12月10日 15:30", "https://app.example.com/schedule")
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if len(rec.messages) != 0 {
+		t.Errorf("期限切れなのに送った: %d 通", len(rec.messages))
 	}
 }
 

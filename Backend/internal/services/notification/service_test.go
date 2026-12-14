@@ -72,20 +72,29 @@ func (m *memStore) ReminderEmail(_ context.Context, userID uint) (string, bool, 
 // memMailer は送ったメールを記録する。送信は別の goroutine から呼ばれるので、記録は mu で守る。
 // block を閉じるまで送信を戻さないようにもできる（応答しないメールサーバーの代わり）。
 type memMailer struct {
-	mu    sync.Mutex
-	sent  []sentMail
-	fail  error
-	block chan struct{}
+	mu       sync.Mutex
+	sent     []sentMail
+	fail     error
+	block    chan struct{}
+	canceled int // 期限で止めた送信の数
 }
 
 type sentMail struct{ to, heading, when, link string }
 
-func (m *memMailer) SendScheduleReminderEmail(to, heading, when, link string) error {
+func (m *memMailer) SendScheduleReminderEmailContext(ctx context.Context, to, heading, when, link string) error {
 	m.mu.Lock()
 	m.sent = append(m.sent, sentMail{to, heading, when, link})
 	m.mu.Unlock()
 	if m.block != nil {
-		<-m.block
+		// 応答しないメールサーバー。期限が来たら送信を止めて戻る（本物の送信と同じ）
+		select {
+		case <-m.block:
+		case <-ctx.Done():
+			m.mu.Lock()
+			m.canceled++
+			m.mu.Unlock()
+			return ctx.Err()
+		}
 	}
 	return m.fail
 }
@@ -514,6 +523,13 @@ func TestNotifyUpcomingSchedules_メールの送信が戻らなくても進む(t
 	}
 	if got := mailer.sentCount(); got != 2 {
 		t.Fatalf("送信を試みた数 = %d, want 2（1通目で止まらない）", got)
+	}
+	// 待つのをやめるだけでなく、送信そのものを期限で止めている（戻らない送信を残さない）
+	mailer.mu.Lock()
+	canceled := mailer.canceled
+	mailer.mu.Unlock()
+	if canceled != 2 {
+		t.Errorf("期限で止めた送信 = %d, want 2", canceled)
 	}
 }
 

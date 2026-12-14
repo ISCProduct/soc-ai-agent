@@ -628,6 +628,12 @@ func (s *EmailService) SendScoutOfferEmail(toEmail, studentName, companyName, me
 // SendScheduleReminderEmail は予定（締切・面接など）の通知をメールで送る（SOCAIAGENT-603）。
 // 本文は見出し・日時・予定表へのリンクだけにする（予定のメモは載せない）。
 func (s *EmailService) SendScheduleReminderEmail(to, heading, when, link string) error {
+	return s.SendScheduleReminderEmailContext(context.Background(), to, heading, when, link)
+}
+
+// SendScheduleReminderEmailContext は SendScheduleReminderEmail の ctx 付き版。ctx の期限が来たら、
+// 送信の途中でも接続を切って戻る（待つのをやめるだけでなく、送信も止める）。
+func (s *EmailService) SendScheduleReminderEmailContext(ctx context.Context, to, heading, when, link string) error {
 	if strings.TrimSpace(to) == "" {
 		return nil
 	}
@@ -646,5 +652,5 @@ func (s *EmailService) SendScheduleReminderEmail(to, heading, when, link string)
 <p style="color:#888;font-size:12px;">このメールはAI就活エージェントから自動送信されました。通知のメールはプロフィールの「通知の設定」で止められます。</p>
 </div>
 </body></html>`, safeHeading, safeHeading, safeWhen, safeLink)
-	return s.sendHTML([]string{to}, "【AI就活エージェント】"+heading, body)
+	return s.dispatchCtx(ctx, mailMessage{From: s.from, To: []string{to}, Subject: "【AI就活エージェント】" + heading, HTML: body})
 }

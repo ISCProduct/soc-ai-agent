@@ -15,7 +15,6 @@ import (
 	"unicode/utf8"
 
 	"Backend/internal/models"
-	"Backend/internal/safego"
 )
 
 // ErrNotFound は本人の通知が見つからない（他人の通知を含む）ことを表す。
@@ -54,7 +53,7 @@ type Store interface {
 
 // ReminderMailer は予定の通知のメールを送る（email.EmailService が満たす。SOCAIAGENT-603）。
 type ReminderMailer interface {
-	SendScheduleReminderEmail(to, heading, when, link string) error
+	SendScheduleReminderEmailContext(ctx context.Context, to, heading, when, link string) error
 }
 
 // Service はアプリ内通知のサービス。
@@ -290,19 +289,19 @@ func (s *Service) sendReminderEmail(ctx context.Context, m reminderEmail) {
 	}
 	link := strings.TrimRight(s.appURL, "/") + "/schedule"
 	when := m.at.Format("2006年1月2日 15:04")
-	done := make(chan error, 1)
-	safego.Go(func() {
-		done <- s.mailer.SendScheduleReminderEmail(to, m.heading, when, link)
-	})
-	select {
-	case err := <-done:
-		if err != nil {
-			// 宛先を伏せた文にしてから出す（ログの検査 logpolicy は宛先の変数をログの引数に置くこと自体を禁じている）
-			detail := strings.ReplaceAll(err.Error(), to, "<宛先>")
-			log.Printf("[Notification] 予定のメールの送信に失敗 user_id=%d: %s", m.userID, detail)
-		}
-	case <-time.After(s.emailTimeout):
-		log.Printf("[Notification] 予定のメールの送信が %s 以内に終わらなかったため、待たずに次へ進む user_id=%d", s.emailTimeout, m.userID)
+	// 1 通ごとの上限を ctx の期限で渡す。期限が来たら送信側が接続を切って戻るので、
+	// 応答しないメールサーバーに送信が残り続けない（SOCAIAGENT-895 の dispatchCtx と同じ経路）。
+	sendCtx, cancel := context.WithTimeout(ctx, s.emailTimeout)
+	defer cancel()
+	err = s.mailer.SendScheduleReminderEmailContext(sendCtx, to, m.heading, when, link)
+	switch {
+	case err == nil:
+	case sendCtx.Err() != nil:
+		log.Printf("[Notification] 予定のメールの送信が %s 以内に終わらなかったため、止めて次へ進む user_id=%d", s.emailTimeout, m.userID)
+	default:
+		// 宛先を伏せた文にしてから出す（ログの検査 logpolicy は宛先の変数をログの引数に置くこと自体を禁じている）
+		detail := strings.ReplaceAll(err.Error(), to, "<宛先>")
+		log.Printf("[Notification] 予定のメールの送信に失敗 user_id=%d: %s", m.userID, detail)
 	}
 }
 
