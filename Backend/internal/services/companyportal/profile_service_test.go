@@ -7,7 +7,9 @@ package companyportal
 // 「企業が変えてはいけない項目を変えられないこと」。
 
 import (
+	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"Backend/internal/models"
@@ -17,6 +19,7 @@ import (
 type fakeCompanyRepo struct {
 	company *models.Company
 	updated *models.Company
+	columns []string // 書いた列（SOCAIAGENT-957: 変わった列だけ）
 }
 
 func (r *fakeCompanyRepo) FindByID(id uint) (*models.Company, error) {
@@ -26,8 +29,9 @@ func (r *fakeCompanyRepo) FindByID(id uint) (*models.Company, error) {
 	return nil, errors.New("not found")
 }
 
-func (r *fakeCompanyRepo) Update(c *models.Company) error {
+func (r *fakeCompanyRepo) SaveSelfDeclaredProfile(_ context.Context, c *models.Company, columns []string) error {
 	r.updated = c
+	r.columns = columns
 	return nil
 }
 
@@ -48,7 +52,7 @@ func TestProfileUpdate_指定した項目だけ変える(t *testing.T) {
 	repo := &fakeCompanyRepo{company: baseCompany()}
 	s := NewProfileService(repo)
 
-	got, err := s.Update(5, ProfileInput{Description: strPtr("新しい概要")})
+	got, err := s.Update(context.Background(), 5, ProfileInput{Description: strPtr("新しい概要")})
 	if err != nil {
 		t.Fatalf("更新に失敗: %v", err)
 	}
@@ -70,7 +74,7 @@ func TestProfileUpdate_企業が変えられない項目は据え置き(t *testi
 	repo := &fakeCompanyRepo{company: baseCompany()}
 	s := NewProfileService(repo)
 
-	got, err := s.Update(5, ProfileInput{Description: strPtr("x")})
+	got, err := s.Update(context.Background(), 5, ProfileInput{Description: strPtr("x")})
 	if err != nil {
 		t.Fatalf("更新に失敗: %v", err)
 	}
@@ -92,7 +96,7 @@ func TestProfileUpdate_企業名を変える(t *testing.T) {
 	repo := &fakeCompanyRepo{company: baseCompany()}
 	s := NewProfileService(repo)
 
-	got, err := s.Update(5, ProfileInput{Name: strPtr("  新しい株式会社  ")})
+	got, err := s.Update(context.Background(), 5, ProfileInput{Name: strPtr("  新しい株式会社  ")})
 	if err != nil {
 		t.Fatalf("更新に失敗: %v", err)
 	}
@@ -105,7 +109,7 @@ func TestProfileUpdate_企業名を空にはできない(t *testing.T) {
 	repo := &fakeCompanyRepo{company: baseCompany()}
 	s := NewProfileService(repo)
 
-	_, err := s.Update(5, ProfileInput{Name: strPtr("   ")})
+	_, err := s.Update(context.Background(), 5, ProfileInput{Name: strPtr("   ")})
 	var ve *shared.ValidationError
 	if !errors.As(err, &ve) {
 		t.Fatalf("バリデーションエラーではない: %v", err)
@@ -117,7 +121,7 @@ func TestProfileUpdate_空文字で消せる(t *testing.T) {
 	repo := &fakeCompanyRepo{company: baseCompany()}
 	s := NewProfileService(repo)
 
-	got, err := s.Update(5, ProfileInput{Location: strPtr("")})
+	got, err := s.Update(context.Background(), 5, ProfileInput{Location: strPtr("")})
 	if err != nil {
 		t.Fatalf("更新に失敗: %v", err)
 	}
@@ -130,7 +134,7 @@ func TestProfileUpdate_前後の空白を落とす(t *testing.T) {
 	repo := &fakeCompanyRepo{company: baseCompany()}
 	s := NewProfileService(repo)
 
-	got, _ := s.Update(5, ProfileInput{Location: strPtr("  大阪府  ")})
+	got, _ := s.Update(context.Background(), 5, ProfileInput{Location: strPtr("  大阪府  ")})
 	if got.Location != "大阪府" {
 		t.Errorf("トリムされていない: %q", got.Location)
 	}
@@ -140,7 +144,7 @@ func TestProfileUpdate_他社は403(t *testing.T) {
 	repo := &fakeCompanyRepo{company: baseCompany()}
 	s := NewProfileService(repo)
 
-	_, err := s.Update(99, ProfileInput{Description: strPtr("x")})
+	_, err := s.Update(context.Background(), 99, ProfileInput{Description: strPtr("x")})
 	if !errors.Is(err, shared.ErrForbidden) {
 		t.Errorf("403 を返すべき: %v", err)
 	}
@@ -151,7 +155,7 @@ func TestProfileUpdate_他社は403(t *testing.T) {
 
 func TestProfileUpdate_companyIDが0なら403(t *testing.T) {
 	s := NewProfileService(&fakeCompanyRepo{company: baseCompany()})
-	_, err := s.Update(0, ProfileInput{})
+	_, err := s.Update(context.Background(), 0, ProfileInput{})
 	if !errors.Is(err, shared.ErrForbidden) {
 		t.Errorf("403 を返すべき: %v", err)
 	}
@@ -185,7 +189,7 @@ func TestProfileUpdate_入力の検査(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := &fakeCompanyRepo{company: baseCompany()}
 			s := NewProfileService(repo)
-			_, err := s.Update(5, tt.in)
+			_, err := s.Update(context.Background(), 5, tt.in)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("err = %v, wantErr = %v", err, tt.wantErr)
 			}
@@ -193,5 +197,23 @@ func TestProfileUpdate_入力の検査(t *testing.T) {
 				t.Error("検証に失敗したのに保存された")
 			}
 		})
+	}
+}
+
+// SOCAIAGENT-957: 書くのは値が変わった列だけ。送られても同じ値の項目は書かない。
+func TestProfileUpdate_変わった列だけ書く(t *testing.T) {
+	repo := &fakeCompanyRepo{company: baseCompany()}
+	s := NewProfileService(repo)
+	_, err := s.Update(context.Background(), 5, ProfileInput{
+		Description: strPtr("新しい概要"),
+		Industry:    strPtr("IT・ソフトウェア"), // 今と同じ
+		Location:    strPtr("  東京都  "),   // 空白を除くと今と同じ
+		FoundedYear: intPtr(2011),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"description", "founded_year"}; !slices.Equal(repo.columns, want) {
+		t.Errorf("書いた列 = %v, want %v", repo.columns, want)
 	}
 }

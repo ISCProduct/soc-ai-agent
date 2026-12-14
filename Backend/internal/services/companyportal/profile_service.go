@@ -6,6 +6,7 @@ package companyportal
 // 運営への依頼になっていた。導入社数が増えたときに真っ先に壊れる。
 
 import (
+	"context"
 	"strings"
 
 	"Backend/internal/models"
@@ -14,7 +15,8 @@ import (
 
 type companyRepository interface {
 	FindByID(id uint) (*models.Company, error)
-	Update(company *models.Company) error
+	// SaveSelfDeclaredProfile は変えた列だけを書き、取得元を企業の自己申告（company）にする（SOCAIAGENT-957）。
+	SaveSelfDeclaredProfile(ctx context.Context, company *models.Company, columns []string) error
 }
 
 type ProfileService struct {
@@ -107,7 +109,9 @@ func (s *ProfileService) Get(companyID uint) (*models.Company, error) {
 // Update は自社のプロフィールを更新する。
 //
 // companyID は JWT 由来の値のみを渡すこと。他社のIDを渡せば他社を書き換えられる。
-func (s *ProfileService) Update(companyID uint, in ProfileInput) (*models.Company, error) {
+// 書くのは値が変わった列だけで、その項目の取得元を企業の自己申告にする。企業情報の再取得（AI など）は
+// 企業の自己申告の項目を書かないので、企業が直した概要などが AI の推定文に戻らない（SOCAIAGENT-957）。
+func (s *ProfileService) Update(ctx context.Context, companyID uint, in ProfileInput) (*models.Company, error) {
 	company, err := s.Get(companyID)
 	if err != nil {
 		return nil, err
@@ -116,6 +120,7 @@ func (s *ProfileService) Update(companyID uint, in ProfileInput) (*models.Compan
 		return nil, err
 	}
 
+	before := *company
 	applyString(&company.Name, in.Name)
 	applyString(&company.Description, in.Description)
 	applyString(&company.Industry, in.Industry)
@@ -133,10 +138,39 @@ func (s *ProfileService) Update(companyID uint, in ProfileInput) (*models.Compan
 		company.EmployeeCount = *in.EmployeeCount
 	}
 
-	if err := s.repo.Update(company); err != nil {
+	if err := s.repo.SaveSelfDeclaredProfile(ctx, company, changedProfileColumns(&before, company)); err != nil {
 		return nil, err
 	}
 	return company, nil
+}
+
+// changedProfileColumns は自社プロフィールの保存で値が変わった列を返す。
+// 送られても値が同じ項目は書かない（取得元も企業の自己申告にしない）。画面が全項目を送り直すたびに、
+// 企業が見ただけの AI の推定文まで企業の自己申告として固定してしまわないため。
+func changedProfileColumns(before, after *models.Company) []string {
+	var cols []string
+	for _, c := range []struct {
+		col     string
+		changed bool
+	}{
+		{"name", before.Name != after.Name},
+		{"logo_url", before.LogoURL != after.LogoURL},
+		{"description", before.Description != after.Description},
+		{"industry", before.Industry != after.Industry},
+		{"location", before.Location != after.Location},
+		{"website_url", before.WebsiteURL != after.WebsiteURL},
+		{"founded_year", before.FoundedYear != after.FoundedYear},
+		{"employee_count", before.EmployeeCount != after.EmployeeCount},
+		{"main_business", before.MainBusiness != after.MainBusiness},
+		{"culture", before.Culture != after.Culture},
+		{"work_style", before.WorkStyle != after.WorkStyle},
+		{"welfare_details", before.WelfareDetails != after.WelfareDetails},
+	} {
+		if c.changed {
+			cols = append(cols, c.col)
+		}
+	}
+	return cols
 }
 
 func applyString(dst *string, src *string) {

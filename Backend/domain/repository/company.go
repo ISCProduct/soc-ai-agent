@@ -41,6 +41,9 @@ type CompanyRepository interface {
 	GetWeightProfilesByCompanyIDs(companyIDs []uint) (map[uint]*models.CompanyWeightProfile, error)
 	Create(company *models.Company) error
 	Update(company *models.Company) error
+	// SaveFetchedInfo は企業情報の取得結果のうち、変わった項目（fields: field_sources のキー）と取得の記録だけを書く。
+	// 書く時点で取得元が企業の自己申告（company）の項目は書かない（SOCAIAGENT-957）。
+	SaveFetchedInfo(ctx context.Context, company *models.Company, fields []string) error
 	FindJobPositionByCompanyAndTitle(companyID uint, title string) (*models.CompanyJobPosition, error)
 	FindJobPositionByID(id uint) (*models.CompanyJobPosition, error)
 	CreateJobPosition(position *models.CompanyJobPosition) error

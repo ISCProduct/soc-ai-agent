@@ -205,12 +205,15 @@ func TestCompanyRelationsFetcher_FetchAndSave_FillsNewRelatedCompanyDetails(t *t
 			repo.On("FindByID", uint(2)).Return(&models.Company{ID: 2, Name: "子会社A"}, nil)
 
 			childUpdated := false
-			repo.On("Update", mock.AnythingOfType("*models.Company")).Return(nil).Run(func(args mock.Arguments) {
-				c := args.Get(0).(*models.Company)
+			repo.On("Update", mock.AnythingOfType("*models.Company")).Return(nil)
+			// 子会社の基本情報は、変わった項目だけを保存する経路で書く（SOCAIAGENT-957）
+			repo.On("SaveFetchedInfo", mock.Anything, mock.AnythingOfType("*models.Company"), mock.Anything).Return(nil).Run(func(args mock.Arguments) {
+				c := args.Get(1).(*models.Company)
 				if c.ID == 2 {
 					childUpdated = true
 					assert.Equal(t, "テスト企業の概要", c.Description)
 					assert.Equal(t, "IT・ソフトウェア", c.Industry)
+					assert.Contains(t, args.Get(2).([]string), "description")
 				}
 			})
 

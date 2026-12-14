@@ -22,3 +22,14 @@ func TestApplyGBizProfile_ReplacesAIEstimate(t *testing.T) {
 		t.Errorf("取得元不明の値を上書きした: %q", legacy.Location)
 	}
 }
+
+// 企業が自社プロフィールで書いた項目は、空欄でも gBiz の値で埋めない（SOCAIAGENT-957）。
+func TestApplyGBizProfile_KeepsSelfDeclared(t *testing.T) {
+	profile := &models.GBizCompanyProfile{Location: "東京都（公式）", EmployeeNumber: 100}
+	c := &models.Company{Location: "", EmployeeCount: 30,
+		FieldSources: map[string]string{"location": "company", "employee_count": "company"}}
+	applyGBizProfile(c, profile)
+	if c.Location != "" || c.EmployeeCount != 30 || c.FieldSources["location"] != "company" || c.FieldSources["employee_count"] != "company" {
+		t.Errorf("企業の自己申告を gBiz で書き換えた: %+v", c)
+	}
+}
