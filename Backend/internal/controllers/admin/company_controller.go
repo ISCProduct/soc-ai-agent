@@ -122,14 +122,10 @@ func (c *AdminCompanyController) SetCompanySearchGuards(budget companyfetch.Sear
 
 // List GET /api/admin/companies
 func (c *AdminCompanyController) List(ctx echo.Context) error {
-	// 他の管理系コントローラー(user/school/organization)と同じ 100 で頭打ちにする。
+	// 他の一覧と同じ 100 で頭打ちにする。
 	// 上限が無いと limit=1000000 で DB と JSON 生成にタスクが詰まる(#1412)。
-	const maxListLimit = 100
-	limit := 50
+	limit := httpapi.LimitQuery(ctx, "limit", 50)
 	offset := 0
-	if v, err := strconv.Atoi(ctx.QueryParam("limit")); err == nil && v > 0 {
-		limit = min(v, maxListLimit)
-	}
 	if v, err := strconv.Atoi(ctx.QueryParam("offset")); err == nil && v >= 0 {
 		offset = v
 	}

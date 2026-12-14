@@ -34,7 +34,8 @@ func (l *LLM) ExtractJSON(ctx context.Context, systemPrompt, userPrompt string, 
 		maxTokens = 600
 	}
 	model = ExtractModel()
-	ctx = usagectx.WithFeature(ctx, usagectx.FeatureCompanyParse)
+	// スキーマ付きと同じく、機能名が無ければ company_parse を付け、呼び出し元の機能名は保つ（SOCAIAGENT-894、#3063 のレビュー）
+	ctx = usagectx.WithDefaultFeature(ctx, usagectx.FeatureCompanyParse)
 	text, err = l.Client.ChatCompletionJSON(ctx, systemPrompt, userPrompt, 0.2, maxTokens, model)
 	return text, model, err
 }
@@ -49,6 +50,8 @@ func (l *LLM) ExtractJSONWithSchema(ctx context.Context, systemPrompt, userPromp
 		maxTokens = 600
 	}
 	model = ExtractModel()
+	// AI 費用の記録で feature=unknown にならないよう、機能名が無ければ company_parse を付ける（SOCAIAGENT-894）
+	ctx = usagectx.WithDefaultFeature(ctx, usagectx.FeatureCompanyParse)
 	text, err = l.Client.ChatCompletionWithSchema(ctx, systemPrompt, userPrompt, 0.2, maxTokens, schema, model)
 	return text, model, err
 }
@@ -70,6 +73,8 @@ func (l *LLM) SearchLiteJSON(ctx context.Context, userPrompt string, maxTokens i
 	if provider == nil {
 		return "", "", fmt.Errorf("search provider is nil")
 	}
+	// 機能名が無ければ company_search を付ける。呼び出し元が付けた機能名（company_crawl など）は保つ（SOCAIAGENT-894）
+	ctx = usagectx.WithDefaultFeature(ctx, usagectx.FeatureCompanySearch)
 	return provider.Search(ctx, userPrompt, maxTokens)
 }
 
@@ -130,6 +135,8 @@ func (l *LLM) ParseJSONWithSchema(ctx context.Context, systemPrompt, userPrompt 
 		maxTokens = 600
 	}
 	model = ParseModel()
+	// スキーマ指定のパースも、機能名が無ければ company_parse を付ける（SOCAIAGENT-894）
+	ctx = usagectx.WithDefaultFeature(ctx, usagectx.FeatureCompanyParse)
 	text, err = l.Client.ChatCompletionWithSchema(ctx, systemPrompt, userPrompt, 0.2, maxTokens, schema, model)
 	return text, model, err
 }
@@ -142,7 +149,9 @@ func (l *LLM) ParseJSON(ctx context.Context, systemPrompt, userPrompt string, ma
 		maxTokens = 600
 	}
 	model = ParseModel()
-	ctx = usagectx.WithFeature(ctx, usagectx.FeatureCompanyParse)
+	// スキーマ付きと同じく、呼び出し元の機能名は保つ。上書きすると、検索は呼び出し元の機能名・パースは company_parse と
+	// 同じ処理の費用が2つに分かれる（オンデマンド補完で起きていた。#3063 のレビュー）
+	ctx = usagectx.WithDefaultFeature(ctx, usagectx.FeatureCompanyParse)
 	text, err = l.Client.ChatCompletionJSON(ctx, systemPrompt, userPrompt, 0.2, maxTokens, model)
 	return text, model, err
 }
