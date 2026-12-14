@@ -33,3 +33,28 @@ export function samlStartUrl(schoolId: number, host: string, test = false): stri
   const tenantParam = slug ? `&tenant=${encodeURIComponent(slug)}` : ''
   return `/api/auth/oauth/start?provider=saml&school=${schoolId}${tenantParam}${test ? '&test=1' : ''}`
 }
+
+/**
+ * 学園の判別（SOCAIAGENT-988）で Backend が返した移動先が、このサイトの URL か。
+ * 今のホストの親（学園のサブドメインなら slug を除いたもの）か、そのサブドメインで、http(s) のときだけ true。
+ * Backend は DB の slug から URL を作るが、画面でも外のサイトへ移らないことを確かめる。
+ */
+export function isSameSiteTenantUrl(url: string, currentHost: string): boolean {
+  let target: URL
+  try {
+    target = new URL(url)
+  } catch {
+    return false
+  }
+  if (target.protocol !== 'https:' && target.protocol !== 'http:') return false
+  const hostname = currentHost.split(':')[0]
+  if (!hostname) return false
+  const slug = extractTenantSlug(hostname)
+  const base = slug ? hostname.slice(slug.length + 1) : hostname
+  return target.hostname === base || target.hostname.endsWith(`.${base}`)
+}
+
+/** 学園のサブドメインへ移る（テストで差し替えられるよう関数にしておく）。 */
+export function goToTenantUrl(url: string): void {
+  window.location.assign(url)
+}

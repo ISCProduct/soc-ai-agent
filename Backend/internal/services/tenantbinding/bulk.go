@@ -1,0 +1,47 @@
+package tenantbinding
+
+import (
+	"context"
+	"fmt"
+)
+
+// Summary は一括の移し替えの結果。件数だけを持ち、メールアドレスは持たない。
+type Summary struct {
+	// BySlug は移す（dry-run では移す予定の）件数を学園の slug ごとに数えたもの。
+	BySlug map[string]int
+	// Skipped はどの学園のドメインにも一致しなかった件数。
+	Skipped int
+	// Moved は実際に移した件数（dry-run では 0）。
+	Moved int
+}
+
+// BindDefaultUsers は既定組織にいる、メール確認済みの利用者を、メールのドメインの学園へ移す（J7）。
+// dryRun なら件数だけを数えて何も変えない。対象はシステム管理者・ゲスト・退会済みを除く。
+// 1人ずつ別のトランザクションで移すので、途中で失敗しても、それまでに移した利用者はそのまま残る（もう一度走らせれば続きから移す）。
+func (b *Binder) BindDefaultUsers(ctx context.Context, dryRun bool) (Summary, error) {
+	sum := Summary{BySlug: map[string]int{}}
+	users, err := b.orgs.ListBindableDefaultUsers(ctx)
+	if err != nil {
+		return sum, err
+	}
+	for i := range users {
+		u := &users[i]
+		org, err := b.orgs.ResolveByEmail(ctx, u.Email)
+		if err != nil {
+			return sum, err
+		}
+		if org == nil {
+			sum.Skipped++
+			continue
+		}
+		sum.BySlug[org.Slug]++
+		if dryRun {
+			continue
+		}
+		if err := b.Move(ctx, u, org.ID); err != nil {
+			return sum, fmt.Errorf("user_id=%d: %w", u.ID, err)
+		}
+		sum.Moved++
+	}
+	return sum, nil
+}

@@ -62,6 +62,19 @@ func (m *OrganizationRepositoryMock) UpdateLocked(ctx context.Context, id uint, 
 	return nil, args.Error(1)
 }
 
+func (m *OrganizationRepositoryMock) MoveUserFromDefault(ctx context.Context, userID, organizationID uint, schoolID *uint) (bool, error) {
+	args := m.Called(ctx, userID, organizationID, schoolID)
+	return args.Bool(0), args.Error(1)
+}
+
+func (m *OrganizationRepositoryMock) ListBindableDefaultUsers(ctx context.Context) ([]models.User, error) {
+	args := m.Called(ctx)
+	if v := args.Get(0); v != nil {
+		return v.([]models.User), args.Error(1)
+	}
+	return nil, args.Error(1)
+}
+
 func (m *OrganizationRepositoryMock) UpdateMembership(mem *models.OrganizationMembership) error {
 	return m.Called(mem).Error(0)
 }

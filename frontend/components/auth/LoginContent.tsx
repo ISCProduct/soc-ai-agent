@@ -72,6 +72,7 @@ export function LoginContent() {
       schoolId={Number.isInteger(schoolParam) && schoolParam > 0 ? schoolParam : undefined}
       loginErrorCode={searchParams.get('error')}
       loginErrorRef={searchParams.get('ref')}
+      reason={searchParams.get('reason')}
     />
   )
 }

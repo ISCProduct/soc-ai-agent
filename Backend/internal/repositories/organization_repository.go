@@ -284,6 +284,44 @@ func (r *OrganizationRepository) RemoveMemberTransactional(organizationID, userI
 	})
 }
 
+// MoveUserFromDefault は既定組織にいる利用者（システム管理者を除く）を学園 organizationID へ移す（SOCAIAGENT-988）。
+// users・organization_memberships・利用者のデータの organization_id と、学校（schoolID。nil は未設定）を
+// 1つのトランザクションで付け替える。既定組織にいない・システム管理者なら何もせず false を返す。
+func (r *OrganizationRepository) MoveUserFromDefault(ctx context.Context, userID, organizationID uint, schoolID *uint) (bool, error) {
+	moved := false
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&models.User{}).
+			Where("id = ? AND organization_id = ? AND is_admin = ?", userID, models.DefaultOrganizationID, false).
+			Updates(map[string]any{"organization_id": organizationID, "school_id": schoolID})
+		if res.Error != nil || res.RowsAffected == 0 {
+			return res.Error
+		}
+		if err := tx.Model(&models.OrganizationMembership{}).Where("user_id = ?", userID).
+			Update("organization_id", organizationID).Error; err != nil {
+			return err
+		}
+		moved = true
+		return reassignUserScopedOrganizationID(tx, userID, organizationID)
+	})
+	if err != nil {
+		return false, err
+	}
+	return moved, nil
+}
+
+// ListBindableDefaultUsers は既定組織にいる、メール確認済みの利用者を返す（SOCAIAGENT-988）。
+// 確認済みは、パスワードの利用者なら email_verified_at、Google の利用者なら作成時に Google が確認している。
+// GitHub の利用者は作成時のメールが未確認のことがあるので、email_verified_at が無ければ除く（次のログインで判定する）。
+func (r *OrganizationRepository) ListBindableDefaultUsers(ctx context.Context) ([]models.User, error) {
+	var users []models.User
+	err := r.db.WithContext(ctx).
+		Select("id", "email", "school_name", "organization_id", "is_admin", "email_verified_at", "oauth_provider").
+		Where("organization_id = ? AND is_admin = ? AND is_guest = ? AND withdrawn_at IS NULL", models.DefaultOrganizationID, false, false).
+		Where("email_verified_at IS NOT NULL OR oauth_provider = ?", "google").
+		Order("id ASC").Find(&users).Error
+	return users, err
+}
+
 func reassignUserScopedOrganizationID(tx *gorm.DB, userID, organizationID uint) error {
 	tables := []any{
 		&models.ChatMessage{},
@@ -291,6 +329,8 @@ func reassignUserScopedOrganizationID(tx *gorm.DB, userID, organizationID uint) 
 		&models.InterviewSession{},
 		&models.InterviewVideo{},
 		&models.ResumeDocument{},
+		// ES の添削も学園の先生が見るので移す（SOCAIAGENT-988）。api_call_logs は費用の記録なので移さない
+		&models.ESReview{},
 	}
 	for _, m := range tables {
 		if err := tx.Model(m).Where("user_id = ?", userID).

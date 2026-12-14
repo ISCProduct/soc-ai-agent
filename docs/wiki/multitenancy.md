@@ -59,6 +59,30 @@ SaaS 向けに契約組織（テナント）単位でデータを分離するた
 - サブドメインは別のドメインとして扱う（`x.example.ac.jp` は `example.ac.jp` に一致しない）。
 - ドメインが空なら、学園の判別は今と同じくホスト名の slug だけで行う。
 
+## ログイン・新規登録での学園の判別（SOCAIAGENT-988）
+
+メール＋パスワードのログイン・新規登録・メール認証の完了・Google / GitHub のログインで、メールのドメインから学園に結び付け、学園のサブドメインで使ってもらう。判定は `internal/services/tenantbinding` の `Decide`（副作用なし）1か所にまとめ、全経路から呼ぶ。
+
+| ドメインの学園 D | 利用者の今の学園 U | ホストの学園 T | 結果 |
+| --- | --- | --- | --- |
+| なし | - | - | 今と同じ（T があれば T、無ければ既定組織） |
+| あり | 新規 | 0 | 確認済みなら D で作り、D のサブドメインへ移す。未確認なら既定組織で作る |
+| あり | 新規 | D | D で作る |
+| あり | 既定組織 | 0 または D | 確認済みなら D へ移す（関連データの organization_id・学校名からの学校も） |
+| あり | D 以外の学園 | - | 移さない（手で移した利用者を上書きしない） |
+| - | 学園の利用者 | 0 | セッションを出さず、利用者の学園のサブドメインへ移す |
+| - | - | U 以外 | 拒否（tenant mismatch）。利用者の学園の URL を案内する |
+
+- システム管理者（`is_admin`）は移さず、どのホストでもそのまま使える。
+- 結び付ける（作る・移す）のはメールが確認済みのときだけ。パスワードは `users.email_verified_at`、Google は `verified_email`、GitHub は確認済みのメールの一覧に入っているか。新規登録の時点では未確認なので、メール認証の完了時に移す。
+- ドメインを設定した学園のサブドメインでは、そのドメイン以外のメールアドレスで新規に登録できない（J6）。先生・職員は、ルートで登録してから管理画面で学園に加える。
+- ログインの Cookie はホスト限定のまま。学園のサブドメインへ移ったら、そこで改めてログインする（J4）。
+- 応答: パスワードは 409 `{"error":"tenant_redirect","redirect_url":"<学園>/login?reason=tenant_redirect"}`（トークンなし）、拒否は 403 `{"error":"tenant mismatch","redirect_url":"<所属の学園>/login"}`。OAuth はコードを発行せず、同じ URL（拒否は `?reason=tenant_mismatch`）へ戻す。URL は DB の slug から `buildTenantURL` で作る。メールアドレスは URL・ログに出さない（ログは `[TenantBinding] result=… org=… school=…`）。
+- 移すときに付け替える表: users・organization_memberships・chat_messages・user_weight_scores・interview_sessions・interview_videos・resume_documents・es_reviews。api_call_logs は費用の記録なので、呼んだときの学園のままにする。
+- プロフィールの学校の選択肢は `GET /api/user/schools`（本人の学園の有効な学校）から出す。決まらなければ学校は未設定のまま（J2）。
+- 既存の利用者の一括の移し替え（J7）: `go run ./cmd/bind-org-email-domains` で件数を確認し（dry-run。何も変えない）、`-apply` で移す。対象は既定組織・メール確認済み・学園のドメインに一致・システム管理者でない利用者。
+- ロールバック: 学園のドメインを空にすれば判別は止まる。移した利用者は戻さない。
+
 ## スコープ強制
 
 1. `EchoUserAuth` が JWT 検証後に `organization_id` をリクエストコンテキストへ載せる

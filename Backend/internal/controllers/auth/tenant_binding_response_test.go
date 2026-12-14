@@ -1,0 +1,83 @@
+package auth
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"Backend/internal/services/tenantbinding"
+
+	"github.com/labstack/echo/v4"
+)
+
+// SOCAIAGENT-988: 学園の判別でセッションを出さないときの応答。URL は DB の slug から作り、メールは載せない。
+func TestTenantBindingResponse(t *testing.T) {
+	t.Setenv("APP_URL", "https://shukatsu-ai.jp")
+	tests := []struct {
+		name       string
+		err        *tenantbinding.RedirectError
+		wantStatus int
+		wantBody   map[string]string
+	}{
+		{
+			name: "学園のサブドメインへ移す", err: &tenantbinding.RedirectError{Slug: "a"}, wantStatus: http.StatusConflict,
+			wantBody: map[string]string{"error": "tenant_redirect", "code": "TENANT_REDIRECT", "redirect_url": "https://a.shukatsu-ai.jp/login?reason=tenant_redirect"},
+		},
+		{
+			name: "別の学園で拒否し、利用者の学園を案内", err: &tenantbinding.RedirectError{Slug: "a", Mismatch: true}, wantStatus: http.StatusForbidden,
+			wantBody: map[string]string{"error": "tenant mismatch", "code": "FORBIDDEN", "redirect_url": "https://a.shukatsu-ai.jp/login"},
+		},
+		{
+			name: "案内先が無い拒否", err: &tenantbinding.RedirectError{Mismatch: true}, wantStatus: http.StatusForbidden,
+			wantBody: map[string]string{"error": "tenant mismatch", "code": "FORBIDDEN"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			ctx := echo.New().NewContext(httptest.NewRequest(http.MethodPost, "/api/auth/login", nil), rec)
+			if err := tenantBindingResponse(ctx, tt.err); err != nil {
+				t.Fatal(err)
+			}
+			if rec.Code != tt.wantStatus {
+				t.Fatalf("status = %d, want %d", rec.Code, tt.wantStatus)
+			}
+			var got map[string]string
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != len(tt.wantBody) {
+				t.Fatalf("body = %v, want %v", got, tt.wantBody)
+			}
+			for k, v := range tt.wantBody {
+				if got[k] != v {
+					t.Fatalf("body[%s] = %q, want %q", k, got[k], v)
+				}
+			}
+		})
+	}
+}
+
+func TestOAuthFailureURL(t *testing.T) {
+	t.Setenv("APP_URL", "https://shukatsu-ai.jp")
+	const base = "https://b.shukatsu-ai.jp"
+	tests := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"学園のサブドメインへ移す（コードは出さない）", &tenantbinding.RedirectError{Slug: "a"}, "https://a.shukatsu-ai.jp/login?reason=tenant_redirect"},
+		{"別の学園で拒否し、利用者の学園へ案内", &tenantbinding.RedirectError{Slug: "a", Mismatch: true}, "https://a.shukatsu-ai.jp/login?reason=tenant_mismatch"},
+		{"案内先が無い拒否は今のホストのログイン画面", &tenantbinding.RedirectError{Mismatch: true}, base + "/login?reason=tenant_mismatch"},
+		{"それ以外の失敗は今まで通り", errors.New("boom"), base + "?error=auth_failed"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := oauthFailureURL(base, tt.err); got != tt.want {
+				t.Fatalf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

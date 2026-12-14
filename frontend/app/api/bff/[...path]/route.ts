@@ -17,6 +17,8 @@ const ALLOWED_PATHS = [
   /^auth\/(login|register|guest)$/,
   /^interviews(\/|$)/,
   /^user\/(preferences|industries|guidances|training-consent|scouts|scout-blocks|interview-video-retention)(\/|$)/,
+  // プロフィールの学校の選択肢（本人の学園の学校。読み取り1本だけ。SOCAIAGENT-988）
+  /^user\/schools$/,
   // 成長履歴は読み取り1本だけ（配下パス・GET 以外は中継しない）(SOCAIAGENT-917)
   GROWTH_HISTORY,
   /^auth\/user$/,

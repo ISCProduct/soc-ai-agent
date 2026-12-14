@@ -859,6 +859,11 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AuthResponse" }
         "400": { description: 入力が不正 }
+        "403":
+          description: |
+            学園の判別で拒否（SOCAIAGENT-988）。メールのドメインが別の学園のもの、または
+            メールのドメインを設定した学園のサブドメインでドメイン外のメールアドレス。
+            `{"error":"tenant mismatch","redirect_url":"<所属の学園>/login"}`（案内先が無ければ redirect_url なし）
         "409": { description: すでに登録済みのメールアドレス }
 
   /api/auth/login:
@@ -879,6 +884,15 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AuthResponse" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: |
+            メール未確認、または学園の判別で拒否（SOCAIAGENT-988。別の学園のサブドメイン）。
+            拒否のときは `{"error":"tenant mismatch","redirect_url":"<所属の学園>/login"}`（案内先が無ければ redirect_url なし）
+        "409":
+          description: |
+            学園のサブドメインで改めてログインしてもらう（SOCAIAGENT-988）。トークンは返さない。
+            `{"error":"tenant_redirect","redirect_url":"<学園>/login?reason=tenant_redirect"}`。
+            既定組織にいる確認済みのメールの利用者は、ここで学園へ移される（関連データも）。
         "429": { $ref: "#/components/responses/TooManyRequests" }
 
   /api/auth/guest:
@@ -906,7 +920,7 @@ paths:
           schema: { type: string }
       security: []
       responses:
-        "200": { description: 確認した }
+        "200": { description: 確認した。既定組織にいれば、メールのドメインの学園へ移す（SOCAIAGENT-988） }
         "400": { description: トークンが無効か期限切れ }
 
   /api/auth/resend-verification:
@@ -1138,6 +1152,10 @@ paths:
     get:
       tags: [auth]
       summary: Google OAuth のコールバック
+      description: |
+        学園の判別（SOCAIAGENT-988）。確認済みのメールのドメインから学園に結び付ける。このホストでセッションを出さないときはコードを発行せず、
+        学園のサブドメインへ移すなら `<学園>/login?reason=tenant_redirect`、別の学園のサブドメインなら
+        `<所属の学園>/login?reason=tenant_mismatch`（案内先が無ければ今のホストの /login）へ戻す。
       parameters:
         - in: query
           name: code
@@ -1189,6 +1207,10 @@ paths:
     get:
       tags: [auth]
       summary: GitHub OAuth のコールバック
+      description: |
+        学園の判別（SOCAIAGENT-988）。確認済みのメールのドメインから学園に結び付ける。このホストでセッションを出さないときはコードを発行せず、
+        学園のサブドメインへ移すなら `<学園>/login?reason=tenant_redirect`、別の学園のサブドメインなら
+        `<所属の学園>/login?reason=tenant_mismatch`（案内先が無ければ今のホストの /login）へ戻す。
       parameters:
         - in: query
           name: code
@@ -6050,6 +6072,32 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { description: 学生がいない }
+  /api/user/schools:
+    get:
+      tags: [user]
+      summary: 自分の学園の学校の一覧を取得
+      description: |
+        プロフィールの学校の選択肢（SOCAIAGENT-988）。認証済みの利用者の学園の、有効な学校だけを返す（名前と ID）。
+        学園はトークンの利用者から決め、クエリの値は見ない。学校の無い学園は空の配列。
+      security: [{ userToken: [] }]
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [schools]
+                properties:
+                  schools:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name]
+                      properties:
+                        id: { type: integer }
+                        name: { type: string }
+        "401": { $ref: "#/components/responses/Unauthorized" }
   /api/user/interview-video-retention:
     get:
       tags: [user]
