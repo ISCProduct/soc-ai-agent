@@ -284,7 +284,11 @@ func (c *AdminDashboardController) UserSessions(ctx echo.Context) error {
 	}
 
 	target, err := c.userRepo.GetUserByID(userID)
-	if err != nil || target == nil {
+	if err != nil {
+		// 見つからないときは (nil, nil) が返るので、err は DB 障害。404 にせず 500 にする（SOCAIAGENT-967）
+		return httpapi.InternalError(err)
+	}
+	if target == nil {
 		return echo.NewHTTPError(http.StatusNotFound, "user not found")
 	}
 	if err := httpapi.EnsureAdminSchoolAccessForUser(ctx, c.schools, target.OrganizationID, target.SchoolID); err != nil {

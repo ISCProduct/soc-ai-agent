@@ -8,8 +8,11 @@ package companyportal
 import (
 	"strings"
 
+	"Backend/domain/repository"
 	"Backend/internal/models"
 	"Backend/internal/services/shared"
+	"errors"
+	"fmt"
 )
 
 type companyRepository interface {
@@ -98,6 +101,10 @@ func (s *ProfileService) Get(companyID uint) (*models.Company, error) {
 		return nil, shared.ErrForbidden
 	}
 	company, err := s.repo.FindByID(companyID)
+	if err != nil && !errors.Is(err, repository.ErrNotFound) {
+		// DB 障害は 403 にせず、呼び出し元で 500 にする（SOCAIAGENT-967）
+		return nil, fmt.Errorf("企業の取得に失敗: %w", err)
+	}
 	if err != nil || company == nil {
 		return nil, shared.ErrForbidden
 	}

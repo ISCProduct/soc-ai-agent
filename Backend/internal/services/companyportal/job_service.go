@@ -9,8 +9,10 @@ import (
 	"errors"
 	"strings"
 
+	"Backend/domain/repository"
 	"Backend/internal/models"
 	"Backend/internal/services/shared"
+	"fmt"
 )
 
 // 求人の公開状態。company_job_positions.data_status の値。
@@ -208,6 +210,10 @@ func (s *JobService) ownedJob(jobID, companyID uint) (*models.CompanyJobPosition
 		return nil, shared.ErrForbidden
 	}
 	job, err := s.repo.FindJobPositionByID(jobID)
+	if err != nil && !errors.Is(err, repository.ErrNotFound) {
+		// DB 障害は 403 にせず、呼び出し元で 500 にする（SOCAIAGENT-967）
+		return nil, fmt.Errorf("求人の取得に失敗: %w", err)
+	}
 	if err != nil || job == nil {
 		return nil, shared.ErrForbidden
 	}

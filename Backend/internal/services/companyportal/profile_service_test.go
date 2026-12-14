@@ -10,6 +10,7 @@ import (
 	"errors"
 	"testing"
 
+	"Backend/domain/repository"
 	"Backend/internal/models"
 	"Backend/internal/services/shared"
 )
@@ -23,7 +24,7 @@ func (r *fakeCompanyRepo) FindByID(id uint) (*models.Company, error) {
 	if r.company != nil && r.company.ID == id {
 		return r.company, nil
 	}
-	return nil, errors.New("not found")
+	return nil, repository.ErrNotFound // 実際のリポジトリと同じ（gorm.ErrRecordNotFound）
 }
 
 func (r *fakeCompanyRepo) Update(c *models.Company) error {

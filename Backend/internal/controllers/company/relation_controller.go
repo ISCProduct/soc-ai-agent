@@ -211,7 +211,8 @@ func (ctrl *CompanyRelationController) GetCompanyByID(ctx echo.Context) error {
 
 	company, err := ctrl.repo.GetCompanyByID(uint(companyID))
 	if err != nil {
-		return echo.NewHTTPError(http.StatusNotFound, "Company not found")
+		// 存在しない（非公開を含む）ときだけ 404。DB 障害は 500（SOCAIAGENT-967）
+		return httpapi.NotFoundOrInternal(err, "Company not found")
 	}
 
 	// 法人番号が未解決の企業は AI 補完の項目を返さない（SOCAIAGENT-827）

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"testing"
 
+	"Backend/domain/repository"
 	"Backend/internal/models"
 	"Backend/internal/services/shared"
 )
@@ -38,7 +39,7 @@ func (r *fakeJobRepo) FindByID(id uint) (*models.Company, error) {
 	if r.company != nil && r.company.ID == id {
 		return r.company, nil
 	}
-	return nil, errors.New("not found")
+	return nil, repository.ErrNotFound // 実際のリポジトリと同じ（gorm.ErrRecordNotFound）
 }
 
 func (r *fakeJobRepo) FindJobPositionByID(id uint) (*models.CompanyJobPosition, error) {
@@ -47,7 +48,7 @@ func (r *fakeJobRepo) FindJobPositionByID(id uint) (*models.CompanyJobPosition, 
 	}
 	j, ok := r.jobs[id]
 	if !ok {
-		return nil, errors.New("not found")
+		return nil, repository.ErrNotFound // 実際のリポジトリと同じ（gorm.ErrRecordNotFound）
 	}
 	return j, nil
 }

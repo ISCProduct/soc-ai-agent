@@ -157,7 +157,7 @@ func (s *ApplicationService) Apply(userID, companyID, matchID uint) (*models.Use
 		return nil, shared.ErrForbidden
 	}
 	if match.CompanyID != companyID {
-		return nil, fmt.Errorf("match_id と company_id が一致しません")
+		return nil, shared.ErrMatchCompanyMismatch
 	}
 
 	m, err := s.appRepo.CreateActive(userID, companyID, matchID, terminalStatusList, s.buildScoreSnapshot(userID, match))

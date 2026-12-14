@@ -17,6 +17,10 @@ import (
 	"Backend/internal/services/shared"
 )
 
+// ErrDocumentFileNotReady は、書類のファイル（注釈PDF・PDFに揃えた元の書類）がまだ無いこと。
+// 作成前・手元のファイルが消えたときに返す。controller で 404 にする（DB 障害の 500 と分ける。SOCAIAGENT-967）。
+var ErrDocumentFileNotReady = errors.New("document file not ready")
+
 func (s *ResumeService) OpenAnnotatedFile(documentID uint, requestingUserID uint) (*AnnotatedFile, error) {
 	doc, err := s.repo.FindDocumentByIDForUser(documentID, requestingUserID)
 	if err != nil {
@@ -26,7 +30,7 @@ func (s *ResumeService) OpenAnnotatedFile(documentID uint, requestingUserID uint
 		return nil, err
 	}
 	if strings.TrimSpace(doc.AnnotatedPath) == "" {
-		return nil, errors.New("annotated file not ready")
+		return nil, ErrDocumentFileNotReady
 	}
 	return s.openStoredPDF(doc.AnnotatedPath)
 }
@@ -43,7 +47,7 @@ func (s *ResumeService) OpenNormalizedFile(documentID uint, requestingUserID uin
 		return nil, err
 	}
 	if strings.TrimSpace(doc.NormalizedPath) == "" {
-		return nil, errors.New("document file not ready")
+		return nil, ErrDocumentFileNotReady
 	}
 	return s.openStoredPDF(doc.NormalizedPath)
 }
@@ -53,6 +57,9 @@ func (s *ResumeService) openStoredPDF(path string) (*AnnotatedFile, error) {
 	if !isS3URI(path) {
 		f, err := os.Open(path)
 		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil, fmt.Errorf("%w: %v", ErrDocumentFileNotReady, err)
+			}
 			return nil, err
 		}
 		stat, err := f.Stat()
