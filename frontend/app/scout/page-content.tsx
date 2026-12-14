@@ -12,13 +12,12 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   Paper,
   Stack,
   Typography,
 } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
-import { ArrowBack } from '@mui/icons-material'
+import { BackButton } from '@/components/common/BackButton'
 import { authService } from '@/lib/auth'
 import { BottomNavSpacer } from '@/components/common/BottomNavSpacer'
 import { EmptyState } from '@/components/common/EmptyState'
@@ -149,15 +148,11 @@ export default function PageContent() {
 
   return (
     <Box sx={{ maxWidth: 800, mx: 'auto', p: { xs: 2, sm: 3 } }}>
-      <Stack direction="row" alignItems="center" spacing={1} mb={1}>
-        <IconButton onClick={() => router.back()} aria-label="戻る">
-          <ArrowBack />
-        </IconButton>
-        <Typography variant="h5" component="h1" fontWeight="bold">
-          受け取ったスカウト
-        </Typography>
-      </Stack>
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 2, pl: 6 }}>
+      <BackButton marginBottom={1} />
+      <Typography variant="h5" component="h1" fontWeight="bold" mb={1}>
+        受け取ったスカウト
+      </Typography>
+      <Typography variant="body2" color="text.secondary" mb={2}>
         企業からのオファーを確認できます。承諾すると、その企業に氏名・学校・写真が見えるようになります。
       </Typography>
 

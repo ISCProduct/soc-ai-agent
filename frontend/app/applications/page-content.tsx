@@ -18,10 +18,10 @@ import {
   FormControl,
   InputLabel,
   Snackbar,
-  IconButton,
 } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
-import { ArrowBack, Edit, Check } from '@mui/icons-material'
+import { Edit, Check } from '@mui/icons-material'
+import { BackButton } from '@/components/common/BackButton'
 import { authService } from '@/lib/auth'
 import { getResultsPathOrChat } from '@/lib/results-navigation'
 import { fetchWithTimeout } from '@/lib/fetch-timeout'
@@ -144,14 +144,10 @@ function ApplicationsContent() {
 
   return (
     <Box sx={{ maxWidth: 800, mx: 'auto', p: { xs: 2, sm: 3 } }}>
-      <Stack direction="row" alignItems="center" spacing={1} mb={3}>
-        <IconButton onClick={() => router.back()} aria-label="前の画面へ戻る">
-          <ArrowBack />
-        </IconButton>
-        <Typography variant="h5" component="h1" fontWeight="bold">
-          選考管理
-        </Typography>
-      </Stack>
+      <BackButton marginBottom={1} />
+      <Typography variant="h5" component="h1" fontWeight="bold" mb={3}>
+        選考管理
+      </Typography>
 
       {loading ? (
         <ListSkeleton rows={3} label="応募を読み込み中" />

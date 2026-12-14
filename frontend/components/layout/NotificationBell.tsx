@@ -58,7 +58,7 @@ export function NotificationBell({ placement = 'global' }: { placement?: 'global
   const theme = useTheme()
   const mobile = useMediaQuery(theme.breakpoints.down('md'))
   const inline = placement === 'inline'
-  const mobileCorrelation = mobile && pathname === '/correlation-diagram'
+  const mobileInline = mobile && (pathname === '/' || pathname === '/correlation-diagram')
   const router = useRouter()
   const interviewSessionActive = useInterviewSessionActive()
   const [loggedIn, setLoggedIn] = useState(false)
@@ -71,7 +71,7 @@ export function NotificationBell({ placement = 'global' }: { placement?: 'global
   const [loadingMore, setLoadingMore] = useState(false)
 
   const visible = loggedIn && !interviewSessionActive && (pathname === '/' || shouldShowStudentBottomNav(pathname))
-    && (inline ? mobileCorrelation : !mobileCorrelation)
+    && (inline ? mobileInline : !mobileInline)
 
   useEffect(() => {
     const user = authService.getStoredUser()

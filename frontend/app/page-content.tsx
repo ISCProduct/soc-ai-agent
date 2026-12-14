@@ -2,11 +2,12 @@
 
 import { useState, useEffect, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
-import { Box, Button, IconButton, AppBar, Toolbar, Typography, Link as MuiLink, useMediaQuery, useTheme } from '@mui/material'
+import { Box, Button, IconButton, AppBar, Toolbar, Tooltip, Typography, Link as MuiLink, useMediaQuery, useTheme } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
 import NextLink from 'next/link'
 import { Menu as MenuIcon } from '@mui/icons-material'
 import { useStudentMobileMenu } from '@/components/layout/StudentSidebarLayout'
+import { NotificationBell } from '@/components/layout/NotificationBell'
 import { ConsultHome } from '@/components/home/ConsultHome'
 import { HomeRightPanel } from '@/components/home/HomeRightPanel'
 import { MuiChat } from '@/components/mui-chat'
@@ -42,7 +43,7 @@ export default function PageContent() {
   const showRightPanel = useMediaQuery(theme.breakpoints.up('lg'))
   const [user, setUser] = useState<User | null>(null)
   const [loading, setLoading] = useState(true)
-  const { menuOpen, openMenu } = useStudentMobileMenu()
+  const { menuAvailable, menuOpen, openMenu } = useStudentMobileMenu()
   const [whatsNewEntries, setWhatsNewEntries] = useState<WhatsNewEntry[]>([])
   const [showWhatsNewBanner, setShowWhatsNewBanner] = useState(false)
   const [resumeReminder, setResumeReminder] = useState<string | null>(null)
@@ -310,21 +311,23 @@ export default function PageContent() {
             borderBottom: '1px solid #e0e0e0',
           }}
         >
-          <Toolbar variant="dense" sx={{ minHeight: 48 }}>
-            <IconButton
-              edge="start"
-              onClick={openMenu}
-              sx={{ mr: 1, color: 'text.primary' }}
-              aria-label="メニューを開く"
-              aria-expanded={menuOpen}
-            >
-              <MenuIcon />
-            </IconButton>
+            <Toolbar variant="dense" sx={{ minHeight: 48, gap: 1 }}>
             {/* モバイル専用の見出し（#1479）。PCでは AppBar ごと非表示になり、
                 代わりに ChatHeader 側のタイトルが h1 として見える。 */}
-            <Typography variant="subtitle1" component="h1" sx={{ fontWeight: 600, color: 'text.primary' }}>
-              IT業界キャリアエージェント
+              <Typography variant="subtitle1" component="h1" noWrap sx={{ flex: 1, minWidth: 0, fontWeight: 600, color: 'text.primary' }}>
+                <MuiLink component={NextLink} href="/" color="inherit" underline="hover">
+                  IT業界キャリアエージェント
+                </MuiLink>
             </Typography>
+              <NotificationBell placement="inline" />
+              {menuAvailable && (
+                <Tooltip title="メニューを開く">
+                  <IconButton edge="end" onClick={openMenu} aria-label="メニューを開く" aria-expanded={menuOpen}
+                    sx={{ width: 44, height: 44, flexShrink: 0, color: 'text.primary' }}>
+                    <MenuIcon />
+                  </IconButton>
+                </Tooltip>
+              )}
           </Toolbar>
         </AppBar>
         {/* 狭い画面（lg 未満）は右パネルが無いので、従来どおり上に積む */}

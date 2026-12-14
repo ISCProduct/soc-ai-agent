@@ -1,6 +1,7 @@
 'use client'
 
-import { Box, Button, LinearProgress, Typography } from '@mui/material'
+import Link from 'next/link'
+import { Box, Button, LinearProgress, Link as MuiLink, Typography } from '@mui/material'
 import styles from '../MuiChat.module.css'
 import { CHAT_ACCENT, CHAT_BRAND } from '../utils'
 import type { ProgressTotals } from '../types'
@@ -42,7 +43,7 @@ export function ChatHeader({
           モバイルヘッダー側が h1 を担う。両方が同時に見えることはない。
         */}
         <Typography variant="h5" component="h1" className={styles.chatTitle}>
-          IT業界キャリアエージェント
+          <MuiLink component={Link} href="/" color="inherit" underline="hover">IT業界キャリアエージェント</MuiLink>
         </Typography>
         <Typography variant="body2" color="text.secondary" className={styles.chatProgress}>
           判定の進み具合 {percent}%

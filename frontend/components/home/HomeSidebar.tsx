@@ -289,7 +289,7 @@ export function HomeSidebar({ user, onLogout, logoutPending = false, mobileOpen 
   return (
     <>
       {/* モバイル用: Temporary Drawer */}
-      <Drawer variant="temporary" open={mobileOpen} onClose={onMobileClose} ModalProps={{ keepMounted: true }} className={styles.drawerMobile} sx={drawerSx}>
+      <Drawer anchor="right" variant="temporary" open={mobileOpen} onClose={onMobileClose} ModalProps={{ keepMounted: true }} className={styles.drawerMobile} sx={drawerSx}>
         {content}
       </Drawer>
       {/* デスクトップ用: Permanent Drawer */}
