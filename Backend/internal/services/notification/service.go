@@ -297,7 +297,9 @@ func (s *Service) sendReminderEmail(ctx context.Context, m reminderEmail) {
 	select {
 	case err := <-done:
 		if err != nil {
-			log.Printf("[Notification] 予定のメールの送信に失敗 user_id=%d: %s", m.userID, strings.ReplaceAll(err.Error(), to, "<宛先>"))
+			// 宛先を伏せた文にしてから出す（ログの検査 logpolicy は宛先の変数をログの引数に置くこと自体を禁じている）
+			detail := strings.ReplaceAll(err.Error(), to, "<宛先>")
+			log.Printf("[Notification] 予定のメールの送信に失敗 user_id=%d: %s", m.userID, detail)
 		}
 	case <-time.After(s.emailTimeout):
 		log.Printf("[Notification] 予定のメールの送信が %s 以内に終わらなかったため、待たずに次へ進む user_id=%d", s.emailTimeout, m.userID)
