@@ -39,7 +39,7 @@ type companyStudentSearchStub struct {
 	revealed     bool
 }
 
-func (s *companyStudentSearchStub) Search(companyID uint, f repositories.StudentSearchFilters) (*hrsvc.StudentSearchResult, error) {
+func (s *companyStudentSearchStub) Search(_ context.Context, companyID uint, f repositories.StudentSearchFilters) (*hrsvc.StudentSearchResult, error) {
 	s.lastCompany = companyID
 	s.lastFilters = f
 	return s.result, s.err

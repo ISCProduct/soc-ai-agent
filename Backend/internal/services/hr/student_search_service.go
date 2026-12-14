@@ -93,12 +93,12 @@ func (s *StudentSearchService) IdentityRevealed(companyID, userID uint) (bool, e
 }
 
 // Search はフィルタ条件で学生を絞り込み、自社タグを付けて返す。
-func (s *StudentSearchService) Search(companyID uint, f repositories.StudentSearchFilters) (*StudentSearchResult, error) {
+func (s *StudentSearchService) Search(ctx context.Context, companyID uint, f repositories.StudentSearchFilters) (*StudentSearchResult, error) {
 	rows, total, err := s.students.Search(companyID, f)
 	if err != nil {
 		return nil, err
 	}
-	items, err := s.attachTags(companyID, rows)
+	items, err := s.attachTags(ctx, companyID, rows)
 	if err != nil {
 		return nil, err
 	}
@@ -147,7 +147,7 @@ func (s *StudentSearchService) SemanticSearch(
 		}
 	}
 
-	items, err := s.attachTags(companyID, ordered)
+	items, err := s.attachTags(ctx, companyID, ordered)
 	if err != nil {
 		return nil, err
 	}
@@ -201,7 +201,7 @@ func (s *StudentSearchService) ListTagsForUser(companyID, userID uint) ([]Studen
 	return toTagViews(tags), nil
 }
 
-func (s *StudentSearchService) attachTags(companyID uint, rows []repositories.StudentSearchRow) ([]StudentListItem, error) {
+func (s *StudentSearchService) attachTags(ctx context.Context, companyID uint, rows []repositories.StudentSearchRow) ([]StudentListItem, error) {
 	items := make([]StudentListItem, 0, len(rows))
 	if len(rows) == 0 {
 		return items, nil
@@ -216,8 +216,7 @@ func (s *StudentSearchService) attachTags(companyID uint, rows []repositories.St
 	}
 	statusByUser := map[uint]string{}
 	if s.scouts != nil {
-		// ponytail: Search 経路に ctx が無いので Background。Search に ctx を足したら差し替える。
-		statusByUser, err = s.scouts.LatestStatusByUsers(context.Background(), companyID, ids)
+		statusByUser, err = s.scouts.LatestStatusByUsers(ctx, companyID, ids)
 		if err != nil {
 			return nil, err
 		}

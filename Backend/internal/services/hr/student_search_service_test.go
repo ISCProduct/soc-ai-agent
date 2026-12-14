@@ -129,7 +129,7 @@ func TestStudentSearchService_Search_AttachesOwnCompanyTags(t *testing.T) {
 	}}
 	svc := NewStudentSearchService(students, tags, &stubSemantic{}, nil)
 
-	got, err := svc.Search(7, repositories.StudentSearchFilters{Limit: 30})
+	got, err := svc.Search(context.Background(), 7, repositories.StudentSearchFilters{Limit: 30})
 	require.NoError(t, err)
 
 	assert.Equal(t, uint(7), students.lastCompany, "自社IDでスコープされる")
@@ -291,10 +291,12 @@ type stubScoutStatuses struct {
 	err    error
 	called bool
 	ids    []uint
+	ctx    context.Context
 }
 
-func (s *stubScoutStatuses) LatestStatusByUsers(_ context.Context, _ uint, userIDs []uint) (map[uint]string, error) {
+func (s *stubScoutStatuses) LatestStatusByUsers(ctx context.Context, _ uint, userIDs []uint) (map[uint]string, error) {
 	s.called = true
+	s.ctx = ctx
 	s.ids = append([]uint(nil), userIDs...)
 	if s.err != nil {
 		return nil, s.err
@@ -317,7 +319,7 @@ func TestStudentSearchService_Search_AttachesLatestScoutStatus(t *testing.T) {
 	}}
 	svc := NewStudentSearchService(students, tags, &stubSemantic{}, scouts)
 
-	got, err := svc.Search(7, repositories.StudentSearchFilters{Limit: 30})
+	got, err := svc.Search(context.Background(), 7, repositories.StudentSearchFilters{Limit: 30})
 	require.NoError(t, err)
 	require.True(t, scouts.called)
 	assert.Equal(t, []uint{1, 2, 3}, scouts.ids)
@@ -325,4 +327,38 @@ func TestStudentSearchService_Search_AttachesLatestScoutStatus(t *testing.T) {
 	assert.Equal(t, models.ScoutStatusSent, got.Items[0].ScoutStatus)
 	assert.Empty(t, got.Items[1].ScoutStatus, "未送信は空")
 	assert.Equal(t, models.ScoutStatusAccepted, got.Items[2].ScoutStatus)
+}
+
+type reqCtxKey struct{}
+
+// スカウト状態の取得はリクエストの ctx で行う（キャンセルで止められるように）。
+func TestStudentSearchService_ScoutStatusUsesRequestContext(t *testing.T) {
+	tests := []struct {
+		name string
+		run  func(svc *StudentSearchService, ctx context.Context) error
+	}{
+		{"通常検索", func(svc *StudentSearchService, ctx context.Context) error {
+			_, err := svc.Search(ctx, 7, repositories.StudentSearchFilters{Limit: 30})
+			return err
+		}},
+		{"意味検索", func(svc *StudentSearchService, ctx context.Context) error {
+			_, err := svc.SemanticSearch(ctx, 7, "React", repositories.StudentSearchFilters{})
+			return err
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			scouts := &stubScoutStatuses{}
+			svc := NewStudentSearchService(
+				&stubStudentSearcher{rows: rows(1, 2), total: 2},
+				&stubTagStore{},
+				&stubSemantic{ids: []uint{1, 2}},
+				scouts,
+			)
+			ctx := context.WithValue(context.Background(), reqCtxKey{}, "req")
+			require.NoError(t, tt.run(svc, ctx))
+			require.True(t, scouts.called)
+			assert.Equal(t, "req", scouts.ctx.Value(reqCtxKey{}))
+		})
+	}
 }
