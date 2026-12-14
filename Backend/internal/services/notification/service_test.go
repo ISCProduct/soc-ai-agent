@@ -1,10 +1,13 @@
 package notification
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -66,17 +69,31 @@ func (m *memStore) ReminderEmail(_ context.Context, userID uint) (string, bool, 
 	return e.addr, e.verified, nil
 }
 
-// memMailer は送ったメールを記録する。
+// memMailer は送ったメールを記録する。送信は別の goroutine から呼ばれるので、記録は mu で守る。
+// block を閉じるまで送信を戻さないようにもできる（応答しないメールサーバーの代わり）。
 type memMailer struct {
-	sent []sentMail
-	fail error
+	mu    sync.Mutex
+	sent  []sentMail
+	fail  error
+	block chan struct{}
 }
 
 type sentMail struct{ to, heading, when, link string }
 
 func (m *memMailer) SendScheduleReminderEmail(to, heading, when, link string) error {
+	m.mu.Lock()
 	m.sent = append(m.sent, sentMail{to, heading, when, link})
+	m.mu.Unlock()
+	if m.block != nil {
+		<-m.block
+	}
 	return m.fail
+}
+
+func (m *memMailer) sentCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.sent)
 }
 
 func (m *memStore) ListForUser(userID uint, limit int, beforeID uint) ([]models.Notification, error) {
@@ -241,6 +258,10 @@ func TestNotifyUpcomingSchedules_前日と当日の境目(t *testing.T) {
 		{"0:00 になったら今日（7時前なので出さない）", at(10, 0, 0), at(10, 9, 0), "", ""},
 		{"前日 0:00 の深夜の予定は明日（UTC では前日）", at(9, 8, 0), at(10, 0, 30), "schedule:", "明日の予定: "},
 		{"明後日の予定は24時間以内でも出さない", at(9, 23, 0), at(11, 0, 30), "", ""},
+		// 定期処理は起動した時刻を基準に毎時動く（例：毎時20分）。23時台の回で明日の残りの予定も拾う
+		{"23:20 の回で、明日 23:50 の予定（24時間より先）も前日の通知を出す", at(9, 23, 20), at(10, 23, 50), "schedule:", "明日の予定: "},
+		{"22:20 の回では、明日 23:50 の予定はまだ出さない（23時台の回で出す）", at(9, 22, 20), at(10, 23, 50), "", ""},
+		{"0:20 の回では、明日 23:50 の予定は出さない（夜中に前日の通知を出さない）", at(9, 0, 20), at(10, 23, 50), "", ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -456,5 +477,101 @@ func TestListUnread(t *testing.T) {
 	}
 	if len(got) != 1 || got[0].Title != "古い未読の選考結果" {
 		t.Fatalf("未読 = %+v", got)
+	}
+}
+
+// メールの送信が戻らなくても、後ろの学生のアプリ内通知は作り終え、メールは1通ごとの上限で見切って進む（#3064 のレビュー）。
+func TestNotifyUpcomingSchedules_メールの送信が戻らなくても進む(t *testing.T) {
+	now := time.Date(2026, 12, 10, 8, 0, 0, 0, jst)
+	store := &memStore{
+		events: []models.ScheduleEvent{
+			{ID: 1, UserID: 5, Title: "A社", ScheduledAt: time.Date(2026, 12, 10, 10, 0, 0, 0, jst)},
+			{ID: 2, UserID: 6, Title: "B社", ScheduledAt: time.Date(2026, 12, 10, 11, 0, 0, 0, jst)},
+		},
+		settings: map[uint]models.NotificationSetting{
+			5: {UserID: 5, ScheduleDayBefore: true, ScheduleSameDay: true, ScheduleEmail: true},
+			6: {UserID: 6, ScheduleDayBefore: true, ScheduleSameDay: true, ScheduleEmail: true},
+		},
+		emails: map[uint]memEmail{5: {addr: "a@example.com", verified: true}, 6: {addr: "b@example.com", verified: true}},
+	}
+	block := make(chan struct{})
+	defer close(block)
+	mailer := &memMailer{block: block}
+	s := NewService(store)
+	s.SetReminderMailer(mailer, "https://app.example.com")
+	s.now = func() time.Time { return now }
+	s.emailTimeout = 20 * time.Millisecond
+
+	done := make(chan struct{})
+	go func() { s.NotifyUpcomingSchedules(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("メールの送信が戻らないと、定期処理が終わらない")
+	}
+	if len(store.rows) != 2 {
+		t.Fatalf("通知 = %d, want 2（メールより先に全員分を作る）", len(store.rows))
+	}
+	if got := mailer.sentCount(); got != 2 {
+		t.Fatalf("送信を試みた数 = %d, want 2（1通目で止まらない）", got)
+	}
+}
+
+func TestNotifyUpcomingSchedules_メールの送信時間の上限を過ぎたら残りを送らない(t *testing.T) {
+	now := time.Date(2026, 12, 10, 8, 0, 0, 0, jst)
+	store := &memStore{
+		events: []models.ScheduleEvent{
+			{ID: 1, UserID: 5, Title: "A社", ScheduledAt: time.Date(2026, 12, 10, 10, 0, 0, 0, jst)},
+			{ID: 2, UserID: 6, Title: "B社", ScheduledAt: time.Date(2026, 12, 10, 11, 0, 0, 0, jst)},
+		},
+		settings: map[uint]models.NotificationSetting{
+			5: {UserID: 5, ScheduleSameDay: true, ScheduleEmail: true},
+			6: {UserID: 6, ScheduleSameDay: true, ScheduleEmail: true},
+		},
+		emails: map[uint]memEmail{5: {addr: "a@example.com", verified: true}, 6: {addr: "b@example.com", verified: true}},
+	}
+	block := make(chan struct{})
+	defer close(block)
+	mailer := &memMailer{block: block}
+	s := NewService(store)
+	s.SetReminderMailer(mailer, "https://app.example.com")
+	s.now = func() time.Time { return now }
+	s.emailTimeout = 50 * time.Millisecond
+	s.emailBudget = 10 * time.Millisecond
+
+	s.NotifyUpcomingSchedules()
+	if len(store.rows) != 2 {
+		t.Fatalf("通知 = %d, want 2", len(store.rows))
+	}
+	if got := mailer.sentCount(); got != 1 {
+		t.Fatalf("送信を試みた数 = %d, want 1（上限を過ぎた残りは送らない）", got)
+	}
+}
+
+// 送信のエラーの文に宛先が含まれても、ログにはメールアドレスを出さない。
+func TestNotifyUpcomingSchedules_送信失敗のログに宛先を出さない(t *testing.T) {
+	var buf bytes.Buffer
+	prev := log.Writer()
+	log.SetOutput(&buf)
+	defer log.SetOutput(prev)
+
+	now := time.Date(2026, 12, 10, 8, 0, 0, 0, jst)
+	store := &memStore{
+		events:   []models.ScheduleEvent{{ID: 1, UserID: 5, Title: "A社", ScheduledAt: time.Date(2026, 12, 10, 10, 0, 0, 0, jst)}},
+		settings: map[uint]models.NotificationSetting{5: {UserID: 5, ScheduleSameDay: true, ScheduleEmail: true}},
+		emails:   map[uint]memEmail{5: {addr: "student@example.com", verified: true}},
+	}
+	mailer := &memMailer{fail: errors.New("550 mailbox unavailable: student@example.com")}
+	s := NewService(store)
+	s.SetReminderMailer(mailer, "https://app.example.com")
+	s.now = func() time.Time { return now }
+	s.NotifyUpcomingSchedules()
+
+	out := buf.String()
+	if !strings.Contains(out, "予定のメールの送信に失敗") {
+		t.Fatalf("失敗のログが無い: %s", out)
+	}
+	if strings.Contains(out, "student@example.com") {
+		t.Fatalf("ログにメールアドレスが出ている: %s", out)
 	}
 }

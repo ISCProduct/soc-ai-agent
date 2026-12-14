@@ -64,6 +64,17 @@ describe('NotificationSettingsCard', () => {
     expect(await sw(/メールでも受け取る/)).toBeChecked()
   })
 
+  it('サーバーが返した値で表示する（送った値と違えば、サーバーの値に合わせる）', async () => {
+    // オフにして送ったが、サーバーはオンのまま返した（#3064 の不具合のような場合）
+    putReply = { ok: true, body: defaults }
+    render(<NotificationSettingsCard />)
+    fireEvent.click(await sw(/前日に知らせる/))
+
+    expect(await screen.findByText('前日の通知をオンにしました')).toBeInTheDocument()
+    expect(putBodies).toEqual([{ schedule_day_before: false, schedule_same_day: true, schedule_email: false }])
+    expect(await sw(/前日に知らせる/)).toBeChecked()
+  })
+
   it('オフにしたら、オフにしたことを表示する', async () => {
     putReply = { ok: true, body: { ...defaults, schedule_same_day: false } }
     render(<NotificationSettingsCard />)

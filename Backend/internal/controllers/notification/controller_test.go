@@ -184,9 +184,11 @@ func TestUpdateSettings(t *testing.T) {
 
 func TestUpdateSettings_不正な本文は400(t *testing.T) {
 	for name, body := range map[string]string{
-		"一部だけ":    `{"schedule_email":true}`,
-		"JSONでない": `{`,
-		"型が違う":    `{"schedule_day_before":"yes","schedule_same_day":true,"schedule_email":true}`,
+		"一部だけ":       `{"schedule_email":true}`,
+		"メールだけ欠けている": `{"schedule_day_before":true,"schedule_same_day":true}`,
+		"前日だけ欠けている":  `{"schedule_same_day":true,"schedule_email":true}`,
+		"JSONでない":    `{`,
+		"型が違う":       `{"schedule_day_before":"yes","schedule_same_day":true,"schedule_email":true}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			svc := &fakeService{}

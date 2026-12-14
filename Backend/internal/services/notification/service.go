@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"Backend/internal/models"
+	"Backend/internal/safego"
 )
 
 // ErrNotFound は本人の通知が見つからない（他人の通知を含む）ことを表す。
@@ -62,6 +63,11 @@ type Service struct {
 	mailer ReminderMailer
 	appURL string
 	now    func() time.Time
+
+	// メールの送信の時間制限（1通ごと）と、1回の定期処理でメールに使ってよい時間の合計。
+	// net/smtp には読み書きの期限が無く、応答しないサーバーで送信が戻らないことがあるため（#3064 のレビュー）。
+	emailTimeout time.Duration
+	emailBudget  time.Duration
 }
 
 // SetReminderMailer は予定の通知のメールの送り先と、メールに載せるリンクの基点（APP_URL）を設定する。
@@ -72,7 +78,7 @@ func (s *Service) SetReminderMailer(m ReminderMailer, appURL string) {
 }
 
 func NewService(store Store) *Service {
-	return &Service{store: store, now: time.Now}
+	return &Service{store: store, now: time.Now, emailTimeout: reminderEmailTimeout, emailBudget: reminderEmailBudget}
 }
 
 const (
@@ -167,32 +173,47 @@ func (s *Service) MarkAllRead(userID uint) error {
 // sameDayStartHour は当日の朝の通知を出し始める時刻（JST）。定期処理は1時間ごとなので、7時台のどこかで届く。
 const sameDayStartHour = 7
 
+// dayBeforeLastHour は、24時間より先でも明日の予定の前日の通知を出す時刻（JST）。
+// 定期処理は1時間ごとで、起動した時刻（例：毎時20分）を基準に動く。明日の 23:50 の予定は、今日 23:20 の回では
+// 24時間より先で、次の 0:20 の回では「今日」の予定になるので、ここで拾わないと前日の通知が抜ける（#3064 のレビュー）。
+const dayBeforeLastHour = 23
+
+const (
+	// reminderEmailTimeout はメール1通の送信を待つ上限。過ぎたら待たずに次へ進む。
+	reminderEmailTimeout = 30 * time.Second
+	// reminderEmailBudget は1回の定期処理でメールの送信に使う時間の合計の上限（定期処理の間隔の1時間より十分短く）。
+	reminderEmailBudget = 10 * time.Minute
+)
+
 // NotifyUpcomingSchedules は予定（締切・面接など）の通知を出す（#2033、SOCAIAGENT-603）。
-//   - 前日：予定の日が明日（JST）で、これから24時間以内。見出しは「明日の予定」
+//   - 前日：予定の日が明日（JST）で、これから24時間以内（23時台の回では、明日の残りの予定もすべて）。見出しは「明日の予定」
 //   - 当日の朝：予定の日が今日（JST）で、7時以降・予定の時刻より前。見出しは「今日の予定」
 //
 // それぞれ学生の設定（notification_settings）でオフにできる。定期処理から何度呼んでも、また複数のタスクで同時に
 // 動いても、予定ごと（日時を変えたら別）・種類ごとに1件だけになる（dedupe_key の一意制約）。
 // メールは、設定でオンにしていてメール認証が済んでいる学生に、通知を新しく作れたときだけ送る（二重に送らない）。
+// メールはアプリ内の通知をすべて作ってから送るので、メールの送信が遅くても後ろの学生の通知は遅れない。
 // 退会手続き中の学生の予定は、取得の時点で除く。
 func (s *Service) NotifyUpcomingSchedules() {
 	ctx := context.Background()
 	now := s.now()
-	events, err := s.store.ScheduleEventsBetween(now, now.Add(24*time.Hour))
+	nowJST := now.In(jst)
+	today := dateOf(nowJST)
+	tomorrow := today.AddDate(0, 0, 1)
+	events, err := s.store.ScheduleEventsBetween(now, tomorrow.AddDate(0, 0, 1))
 	if err != nil {
 		log.Printf("[Notification] 予定の取得に失敗: %v", err)
 		return
 	}
-	nowJST := now.In(jst)
-	today := dateOf(nowJST)
-	tomorrow := today.AddDate(0, 0, 1)
 	settings := map[uint]models.NotificationSetting{}
+	var emails []reminderEmail
 	for _, ev := range events {
 		at := ev.ScheduledAt.In(jst)
 		day := dateOf(at)
 		var notice Notice
+		sameDay := false
 		switch {
-		case day.Equal(tomorrow):
+		case day.Equal(tomorrow) && (ev.ScheduledAt.Sub(now) <= 24*time.Hour || nowJST.Hour() >= dayBeforeLastHour):
 			notice = Notice{
 				Title: fmt.Sprintf("明日の予定: %s", scheduleLabel(ev)),
 				Body:  fmt.Sprintf("明日 %s に予定があります。準備を確認しましょう。", at.Format("1月2日 15:04")),
@@ -200,6 +221,7 @@ func (s *Service) NotifyUpcomingSchedules() {
 				DedupeKey: fmt.Sprintf("schedule:%d:%d", ev.ID, ev.ScheduledAt.Unix()),
 			}
 		case day.Equal(today) && nowJST.Hour() >= sameDayStartHour && now.Before(ev.ScheduledAt):
+			sameDay = true
 			notice = Notice{
 				Title:     fmt.Sprintf("今日の予定: %s", scheduleLabel(ev)),
 				Body:      fmt.Sprintf("今日 %s に予定があります。", at.Format("15:04")),
@@ -217,7 +239,6 @@ func (s *Service) NotifyUpcomingSchedules() {
 			}
 			settings[ev.UserID] = setting
 		}
-		sameDay := strings.HasPrefix(notice.DedupeKey, "schedule-day:")
 		if (sameDay && !setting.ScheduleSameDay) || (!sameDay && !setting.ScheduleDayBefore) {
 			continue
 		}
@@ -225,29 +246,61 @@ func (s *Service) NotifyUpcomingSchedules() {
 		notice.Kind = models.NotificationKindDeadline
 		notice.Link = "/schedule"
 		if s.notify(notice) && setting.ScheduleEmail {
-			s.sendReminderEmail(ctx, ev.UserID, notice.Title, at)
+			emails = append(emails, reminderEmail{userID: ev.UserID, heading: notice.Title, at: at})
 		}
+	}
+	s.sendReminderEmails(ctx, emails)
+}
+
+// reminderEmail は、通知を作り終えてから送る予定のメール1通分。
+type reminderEmail struct {
+	userID  uint
+	heading string
+	at      time.Time
+}
+
+// sendReminderEmails は予定の通知のメールを順に送る。1通ごとに emailTimeout まで待ち、合計で emailBudget を
+// 過ぎたら残りは送らずにログだけ残す。メールの送信が戻らなくても、定期処理は先へ進み、次の回も始まる。
+// 送れなかったメールは再送しない（通知は作り済みなので、次の回では新しく作れず、メールの対象にならない）。
+func (s *Service) sendReminderEmails(ctx context.Context, emails []reminderEmail) {
+	if s.mailer == nil || len(emails) == 0 {
+		return
+	}
+	deadline := time.Now().Add(s.emailBudget)
+	for i, m := range emails {
+		if time.Now().After(deadline) {
+			log.Printf("[Notification] 予定のメールの送信時間の上限を過ぎたため、残り %d 通を送らなかった", len(emails)-i)
+			return
+		}
+		s.sendReminderEmail(ctx, m)
 	}
 }
 
 // sendReminderEmail は予定の通知のメールを1通送る。メール認証が済んでいない学生には送らない。
-// 本文は見出し・日時・リンクだけ（予定のメモは載せない）。失敗しても通知は作り済みのまま（再送しない）。
-// ログにメールアドレスは出さない。
-func (s *Service) sendReminderEmail(ctx context.Context, userID uint, heading string, at time.Time) {
-	if s.mailer == nil {
-		return
-	}
-	to, verified, err := s.store.ReminderEmail(ctx, userID)
+// 本文は見出し・日時・リンクだけ（予定のメモは載せない）。ログにメールアドレスは出さない
+// （送信のエラーの文に宛先が含まれることがあるので、伏せてから出す）。
+func (s *Service) sendReminderEmail(ctx context.Context, m reminderEmail) {
+	to, verified, err := s.store.ReminderEmail(ctx, m.userID)
 	if err != nil {
-		log.Printf("[Notification] 予定のメールの宛先の取得に失敗 user_id=%d: %v", userID, err)
+		log.Printf("[Notification] 予定のメールの宛先の取得に失敗 user_id=%d: %v", m.userID, err)
 		return
 	}
 	if !verified || strings.TrimSpace(to) == "" {
 		return
 	}
 	link := strings.TrimRight(s.appURL, "/") + "/schedule"
-	if err := s.mailer.SendScheduleReminderEmail(to, heading, at.Format("2006年1月2日 15:04"), link); err != nil {
-		log.Printf("[Notification] 予定のメールの送信に失敗 user_id=%d: %v", userID, err)
+	when := m.at.Format("2006年1月2日 15:04")
+	done := make(chan error, 1)
+	safego.Go(func() {
+		done <- s.mailer.SendScheduleReminderEmail(to, m.heading, when, link)
+	})
+	select {
+	case err := <-done:
+		if err != nil {
+			log.Printf("[Notification] 予定のメールの送信に失敗 user_id=%d: %s", m.userID, strings.ReplaceAll(err.Error(), to, "<宛先>"))
+		}
+	case <-time.After(s.emailTimeout):
+		log.Printf("[Notification] 予定のメールの送信が %s 以内に終わらなかったため、待たずに次へ進む user_id=%d", s.emailTimeout, m.userID)
 	}
 }
 

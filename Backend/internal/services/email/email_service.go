@@ -631,6 +631,8 @@ func (s *EmailService) SendScheduleReminderEmail(to, heading, when, link string)
 	if strings.TrimSpace(to) == "" {
 		return nil
 	}
+	// 見出しには学生が入力した予定のタイトルが入る。改行が混ざると件名（メールのヘッダー）が崩れるので空白にする
+	heading = strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ").Replace(heading)
 	safeHeading := template.HTMLEscapeString(heading)
 	safeWhen := template.HTMLEscapeString(when)
 	safeLink := template.HTMLEscapeString(link)

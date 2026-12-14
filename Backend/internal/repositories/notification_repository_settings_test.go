@@ -74,10 +74,16 @@ func TestNotificationRepository_SaveNotificationSettings_上書き(t *testing.T)
 	db, mock := newTestDB(t)
 	repo := repositories.NewNotificationRepository(db)
 	mock.ExpectBegin()
-	mock.ExpectExec(regexp.QuoteMeta("ON DUPLICATE KEY UPDATE `schedule_day_before`=VALUES(`schedule_day_before`),`schedule_same_day`=VALUES(`schedule_same_day`),`schedule_email`=VALUES(`schedule_email`),`updated_at`=VALUES(`updated_at`)")).
+	updatedAt := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	// 前日・当日をオフ（false）にしたら、false のまま書く（GORM の default タグで true に置き換わらない。#3064 のレビュー）
+	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO `notification_settings` (`user_id`,`schedule_day_before`,`schedule_same_day`,`schedule_email`,`updated_at`) VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE `schedule_day_before`=VALUES(`schedule_day_before`),`schedule_same_day`=VALUES(`schedule_same_day`),`schedule_email`=VALUES(`schedule_email`),`updated_at`=VALUES(`updated_at`)")).
+		WithArgs(5, false, false, true, updatedAt).
 		WillReturnResult(sqlmock.NewResult(0, 2))
 	mock.ExpectCommit()
-	require.NoError(t, repo.SaveNotificationSettings(context.Background(), &models.NotificationSetting{UserID: 5, ScheduleEmail: true, UpdatedAt: time.Now()}))
+	s := &models.NotificationSetting{UserID: 5, ScheduleDayBefore: false, ScheduleSameDay: false, ScheduleEmail: true, UpdatedAt: updatedAt}
+	require.NoError(t, repo.SaveNotificationSettings(context.Background(), s))
+	assert.False(t, s.ScheduleDayBefore, "保存のあとも false のまま（構造体を true に書き換えない）")
+	assert.False(t, s.ScheduleSameDay)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 

@@ -163,3 +163,19 @@ func TestCanDeliver(t *testing.T) {
 		t.Error("nil なのに CanDeliver = true")
 	}
 }
+
+// 件名には学生が入力した予定のタイトルが入る。改行でヘッダーが崩れないよう、空白にしてから使う（#3064 のレビュー）。
+func TestEmailService_SendScheduleReminderEmail_件名の改行を空白にする(t *testing.T) {
+	rec := &recordingMailTransport{}
+	svc := &EmailService{provider: "recording", from: "noreply@example.com", transport: rec}
+	if err := svc.SendScheduleReminderEmail("student@example.com", "今日の予定: A社\r\nBcc: x@example.com\n面接\r", "2026年12月10日 15:30", "https://app.example.com/schedule"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	subject := rec.messages[0].Subject
+	if strings.ContainsAny(subject, "\r\n") {
+		t.Fatalf("件名に改行が残っている: %q", subject)
+	}
+	if subject != "【AI就活エージェント】今日の予定: A社 Bcc: x@example.com 面接 " {
+		t.Fatalf("subject = %q", subject)
+	}
+}
