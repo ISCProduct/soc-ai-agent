@@ -240,13 +240,17 @@ func (r *APICallLogRepository) TotalCostSince(since time.Time) (float64, error) 
 	return total, err
 }
 
-// CountSearchCallsSince は指定日時以降の Web Search 系モデル呼び出し回数を返す。
-// company Search 予算（#587）のカウントに使う。model に "search" を含む行を対象とする。
+// CountSearchCallsSince は指定日時以降の Web 検索の回数を返す。company Search 予算（#587）のカウントに使う。
+//
+// 今の Web 検索は Responses API の web_search ツールで、行のモデル名は gpt-4o-mini などになり、
+// 回数は web_search_calls に入る（SOCAIAGENT-555）。それを数える。web_search_calls が無かった以前の行
+// （モデル名に search を含む検索モデルの行）は、今までどおり 1 行を 1 回と数える（SOCAIAGENT-992）。
 func (r *APICallLogRepository) CountSearchCallsSince(since time.Time) (int64, error) {
 	var count int64
 	err := r.db.Model(&models.APICallLog{}).
-		Where("called_at >= ? AND LOWER(model) LIKE ?", since, "%search%").
-		Count(&count).Error
+		Select("COALESCE(SUM(CASE WHEN web_search_calls > 0 THEN web_search_calls ELSE 1 END), 0)").
+		Where("called_at >= ? AND (web_search_calls > 0 OR LOWER(model) LIKE ?)", since, "%search%").
+		Scan(&count).Error
 	return count, err
 }
 
