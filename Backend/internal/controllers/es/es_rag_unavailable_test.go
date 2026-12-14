@@ -2,7 +2,9 @@ package es
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -48,7 +50,7 @@ func TestESReviewAndRewrite_RAG停止時は502と固定文言(t *testing.T) {
 			log.SetOutput(&logs)
 			t.Cleanup(func() { log.SetOutput(prev) })
 
-			ctx, _ := newCtx(http.MethodPost, tc.path, tc.body)
+			ctx, rec := newCtx(http.MethodPost, tc.path, tc.body)
 			err := tc.call(ctx)
 
 			var he *echo.HTTPError
@@ -75,6 +77,37 @@ func TestESReviewAndRewrite_RAG停止時は502と固定文言(t *testing.T) {
 			if !strings.Contains(logs.String(), "rag request failed") || !strings.Contains(logs.String(), host) {
 				t.Errorf("原因がログに残っていない: %q", logs.String())
 			}
+			// Sentry へ送る Error() には原因が入る（Internal）。応答の JSON には出ない。
+			if he.Internal == nil || !strings.Contains(err.Error(), host) {
+				t.Errorf("Sentry へ送る内容に原因が入っていない: internal=%v error=%q", he.Internal, err.Error())
+			}
+			middleware.CustomHTTPErrorHandler(err, ctx)
+			if rec.Code != http.StatusBadGateway {
+				t.Errorf("応答の status = %d, want 502", rec.Code)
+			}
+			if body := rec.Body.String(); strings.Contains(body, host) || !strings.Contains(body, httpapi.ErrCodeBadGateway) {
+				t.Errorf("応答の JSON が想定と違う（原因が出ている・共通形式でない）: %s", body)
+			}
 		})
+	}
+}
+
+// RAG が時間切れのときも 504 と固定文言を返し、原因は Sentry へ送る Error() にだけ入る。
+func TestESReviewRequestError_時間切れは504で原因を残す(t *testing.T) {
+	cause := fmt.Errorf("Post \"http://rag.internal:8000/review\": %w", context.DeadlineExceeded)
+	err := esReviewRequestError(cause)
+
+	var he *echo.HTTPError
+	if !errors.As(err, &he) {
+		t.Fatalf("err = %v (%T), want *echo.HTTPError", err, err)
+	}
+	if he.Code != http.StatusGatewayTimeout {
+		t.Fatalf("status = %d, want 504", he.Code)
+	}
+	if msg, ok := he.Message.(middleware.APIError); !ok || strings.Contains(msg.Msg, "rag.internal") {
+		t.Errorf("応答の形・文言が想定と違う: %#v", he.Message)
+	}
+	if !errors.Is(he.Internal, context.DeadlineExceeded) || !strings.Contains(err.Error(), "rag.internal") {
+		t.Errorf("Sentry へ送る内容に原因が入っていない: internal=%v", he.Internal)
 	}
 }

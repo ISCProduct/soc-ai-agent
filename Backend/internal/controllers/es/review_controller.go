@@ -354,13 +354,13 @@ func postESReview(ctx echo.Context, payload esReviewRAGRequest, cli *openai.Clie
 
 // esReviewRequestError は RAG へのリクエスト自体が失敗したとき（接続できない・時間切れ）の応答を作る。
 // 利用者へは共通のエラー形式と固定文言だけを返し、原因（宛先の URL や接続エラーの内容）は
-// サーバーログにだけ残す（SOCAIAGENT-970）。添削と書き換えのどちらもここを通る。
+// サーバーログと Sentry（応答に出ない Internal）にだけ残す（SOCAIAGENT-970）。添削と書き換えのどちらもここを通る。
 func esReviewRequestError(err error) error {
 	log.Printf("es_review: rag request failed: %v", err)
 	if errors.Is(err, context.DeadlineExceeded) {
-		return httpapi.NewAPIError(http.StatusGatewayTimeout, httpapi.ErrCodeGatewayTimeout, "ES添削に時間がかかっています。時間をおいて再度お試しください。")
+		return httpapi.NewAPIErrorWithCause(err, http.StatusGatewayTimeout, httpapi.ErrCodeGatewayTimeout, "ES添削に時間がかかっています。時間をおいて再度お試しください。")
 	}
-	return httpapi.NewAPIError(http.StatusBadGateway, httpapi.ErrCodeBadGateway, errESReviewRAGUnavailable)
+	return httpapi.NewAPIErrorWithCause(err, http.StatusBadGateway, httpapi.ErrCodeBadGateway, errESReviewRAGUnavailable)
 }
 
 // errESReviewRAGUnavailable は RAG に接続できなかったときに利用者へ返す文言。
