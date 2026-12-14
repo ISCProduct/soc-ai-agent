@@ -1,7 +1,9 @@
 package auth
 
 import (
+	"Backend/domain/repository"
 	"Backend/internal/models"
+	"context"
 	"testing"
 	"time"
 )
@@ -27,12 +29,23 @@ func (r *orgScopedSchoolRepo) FindByName(name string, organizationID uint) (*mod
 	return nil, nil
 }
 
-func (r *orgScopedSchoolRepo) Create(*models.School) error                   { return nil }
-func (r *orgScopedSchoolRepo) Update(*models.School) error                   { return nil }
-func (r *orgScopedSchoolRepo) FindByID(uint) (*models.School, error)         { return nil, nil }
-func (r *orgScopedSchoolRepo) List(int, int) ([]models.School, int64, error) { return nil, 0, nil }
+func (r *orgScopedSchoolRepo) Create(*models.School) error           { return nil }
+func (r *orgScopedSchoolRepo) Update(*models.School) error           { return nil }
+func (r *orgScopedSchoolRepo) FindByID(uint) (*models.School, error) { return nil, nil }
+func (r *orgScopedSchoolRepo) List(*uint, int, int) ([]models.School, int64, error) {
+	return nil, 0, nil
+}
 func (r *orgScopedSchoolRepo) AddMember(*models.AdminSchoolMembership) error { return nil }
 func (r *orgScopedSchoolRepo) RemoveMember(uint, uint) error                 { return nil }
+func (r *orgScopedSchoolRepo) WithOrganizationLock(_ context.Context, _ uint, fn func(repository.SchoolRepository) error) error {
+	return fn(r)
+}
+func (r *orgScopedSchoolRepo) ListNamesByOrganization(context.Context, uint) ([]models.School, error) {
+	return nil, nil
+}
+func (r *orgScopedSchoolRepo) SAMLStatuses(context.Context, []uint) (map[uint]string, error) {
+	return nil, nil
+}
 func (r *orgScopedSchoolRepo) ListSchoolsForAdmin(uint) ([]models.School, error) {
 	return nil, nil
 }
