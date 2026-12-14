@@ -6,6 +6,8 @@ import (
 	"Backend/internal/services/interview"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -152,79 +154,77 @@ func TestInterviewService_CreateSession(t *testing.T) {
 		assert.NoError(t, err)
 		assert.Equal(t, "male", resp.InterviewerGender)
 	})
+
+	// SOCAIAGENT-840: 利用者がいないことと、利用者の取得の DB 障害を分ける（以前はどちらも "user not found"）
+	t.Run("利用者がいなければ ErrUserNotFound で、面接を作らない", func(t *testing.T) {
+		uRepo.On("GetUserByID", uint(2)).Return((*models.User)(nil), nil).Once()
+
+		resp, err := svc.CreateSession(2, "ja", "male")
+		assert.ErrorIs(t, err, interview.ErrUserNotFound)
+		assert.Nil(t, resp)
+	})
+
+	t.Run("利用者の取得の DB 障害は ErrUserNotFound にせず、元のエラーを包んで返す", func(t *testing.T) {
+		dbErr := errors.New("dial tcp 10.0.0.1:3306: connection refused")
+		uRepo.On("GetUserByID", uint(3)).Return((*models.User)(nil), dbErr).Once()
+
+		resp, err := svc.CreateSession(3, "ja", "male")
+		assert.ErrorIs(t, err, dbErr)
+		assert.NotErrorIs(t, err, interview.ErrUserNotFound)
+		assert.Nil(t, resp)
+	})
+
+	sRepo.AssertNumberOfCalls(t, "Create", 2)
 }
 
+// 面接の読み上げが、面接官モデルに割り当てた tts-1 の声で API へ渡る（SOCAIAGENT-922）。
+// TTS の失敗はターンを止めないので、成否ではなく実際に送った声を見る。
 func TestInterviewService_TTSVoiceSelection(t *testing.T) {
-	sRepo := new(mockSessionRepo)
-	uRepo := new(mockUserRepo)
-
-	t.Run("Male voice onyx", func(t *testing.T) {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/audio/speech" {
-				var body map[string]any
-				_ = json.NewDecoder(r.Body).Decode(&body)
-				if body["voice"].(string) == "onyx" {
+	tests := []struct {
+		name      string
+		sessionID uint
+		gender    string
+		lang      string
+		want      string
+	}{
+		{name: "男性モデルは onyx", sessionID: 100, gender: "male", lang: "ja", want: "onyx"},
+		{name: "女性モデルは sage", sessionID: 101, gender: "female", lang: "ja", want: "sage"},
+		{name: "男性モデルは英語でも onyx", sessionID: 102, gender: "male", lang: "en", want: "onyx"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sRepo := new(mockSessionRepo)
+			uRepo := new(mockUserRepo)
+			var voices []string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/audio/speech" {
+					var body map[string]any
+					_ = json.NewDecoder(r.Body).Decode(&body)
+					voices = append(voices, fmt.Sprint(body["voice"]))
 					w.WriteHeader(http.StatusOK)
 					w.Write([]byte("audio"))
 					return
 				}
-				w.WriteHeader(http.StatusBadRequest)
-				return
-			}
-			w.WriteHeader(http.StatusOK)
-			w.Write([]byte(`{"choices":[{"message":{"content":"Hello"}}],"text":"hello"}`))
-		}))
-		defer server.Close()
+				w.WriteHeader(http.StatusOK)
+				w.Write([]byte(`{"choices":[{"message":{"content":"Hello"}}],"text":"hello"}`))
+			}))
+			defer server.Close()
 
-		client := openai.NewWithBaseURL(server.URL, "gpt-4o-mini")
-		svc := interview.NewInterviewService(sRepo, nil, nil, uRepo, nil, client, nil)
+			client := openai.NewWithBaseURL(server.URL, "gpt-4o-mini")
+			svc := interview.NewInterviewService(sRepo, nil, nil, uRepo, nil, client, nil)
+			session := &models.InterviewSession{ID: tt.sessionID, UserID: 1, InterviewerGender: tt.gender, Language: tt.lang}
+			sRepo.On("FindByID", tt.sessionID).Return(session, nil)
+			uRepo.On("GetUserByID", uint(1)).Return(&models.User{ID: 1, Name: "テスト太郎"}, nil)
 
-		session := &models.InterviewSession{
-			ID:                100,
-			UserID:            1,
-			InterviewerGender: "male",
-			Language:          "ja",
-		}
-		sRepo.On("FindByID", uint(100)).Return(session, nil)
-		uRepo.On("GetUserByID", uint(1)).Return(&models.User{ID: 1, Name: "テスト太郎"}, nil)
-
-		_, err := svc.StartTurn(context.Background(), 1, 100, "", "", "", "", "", 0, 0, 0, 0, 0)
-		assert.NoError(t, err)
-	})
-
-	t.Run("Female voice shimmer", func(t *testing.T) {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/audio/speech" {
-				var body map[string]any
-				_ = json.NewDecoder(r.Body).Decode(&body)
-				if body["voice"].(string) == "shimmer" {
-					w.WriteHeader(http.StatusOK)
-					w.Write([]byte("audio"))
-					return
+			_, err := svc.StartTurn(context.Background(), 1, tt.sessionID, "", "", "", "", "", 0, 0, 0, 0, 0)
+			assert.NoError(t, err)
+			if assert.NotEmpty(t, voices, "TTS が呼ばれていない") {
+				for _, v := range voices {
+					assert.Equal(t, tt.want, v)
 				}
-				w.WriteHeader(http.StatusBadRequest)
-				return
 			}
-			w.WriteHeader(http.StatusOK)
-			w.Write([]byte(`{"choices":[{"message":{"content":"Hello"}}],"text":"hello"}`))
-		}))
-		defer server.Close()
-
-		client := openai.NewWithBaseURL(server.URL, "gpt-4o-mini")
-		svc := interview.NewInterviewService(sRepo, nil, nil, uRepo, nil, client, nil)
-
-		session := &models.InterviewSession{
-			ID:                101,
-			UserID:            1,
-			InterviewerGender: "female",
-			Language:          "ja",
-		}
-		sRepo.On("FindByID", uint(101)).Return(session, nil)
-		uRepo.On("GetUserByID", uint(1)).Return(&models.User{ID: 1, Name: "テスト太郎"}, nil)
-
-		_, err := svc.StartTurn(context.Background(), 1, 101, "", "", "", "", "", 0, 0, 0, 0, 0)
-		assert.NoError(t, err)
-	})
+		})
+	}
 }
 
 // TestInterviewService_TurnDegradesGracefullyOnAPIFailure は #910 の回帰テスト。

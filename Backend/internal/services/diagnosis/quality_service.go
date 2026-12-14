@@ -134,12 +134,15 @@ func (s *QualityService) RunDiagnosisQuality(ctx context.Context, userID uint, s
 	if err != nil {
 		return fmt.Errorf("load scores: %w", err)
 	}
-	messages, err := s.chatRepo.FindRecentBySessionIDForUser(sessionID, userID, 40)
+	// 1件多く読む: 窓の先頭が希望への答えでも、直前の質問を見て除ける
+	messages, err := s.chatRepo.FindRecentBySessionIDForUser(sessionID, userID, 40+1)
 	if err != nil {
 		log.Printf("[diagnosis.quality] history load failed user=%d session=%s err=%v", userID, sessionID, err)
 		messages = nil
 	}
-	matches, err := s.matchRepo.FindTopMatchesByUserAndSession(userID, sessionID, 5)
+	// 希望（分野・勤務地）の質問と答えは診断の材料ではないので、フラグにも LLM の評価にも使わない（SOCAIAGENT-850）
+	messages = shared.DiagnosisWindow(messages, 40)
+	matches, err := s.matchRepo.FindTopMatchesByScore(ctx, userID, sessionID, 5)
 	if err != nil {
 		log.Printf("[diagnosis.quality] matches load failed user=%d session=%s err=%v", userID, sessionID, err)
 		matches = nil
@@ -258,7 +261,7 @@ func chatEvidenceFlags(messages []models.ChatMessage) (flags []string, stats map
 		"free_text":     0,
 		"thin_free":     0,
 	}
-	for _, msg := range messages {
+	for _, msg := range shared.DiagnosisMessages(messages) {
 		if msg.Role != "user" {
 			continue
 		}

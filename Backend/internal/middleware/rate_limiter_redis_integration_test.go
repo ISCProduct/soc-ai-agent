@@ -41,6 +41,7 @@ func newTaskLimiter(t *testing.T, rdb *redis.Client, window time.Duration, max i
 		&middleware.VerificationResendEmailRateLimiter, &middleware.GuestCreateRateLimiter, &middleware.RegistrationRequestRateLimiter,
 		&middleware.RegistrationRequestEmailRateLimiter, &middleware.GuestAIRateLimiter, &middleware.AuthenticatedAIRateLimiter,
 		&middleware.GuestAIGlobalRateLimiter, &middleware.CorrelationMapRateLimiter, &middleware.CompanyEntryRateLimiter,
+		&middleware.ContactRateLimiter, &middleware.ContactGlobalRateLimiter,
 	}
 	saved := make([]middleware.KeyRateLimiter, len(origs))
 	for i, p := range origs {

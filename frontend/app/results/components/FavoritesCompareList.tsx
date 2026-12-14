@@ -4,7 +4,7 @@ import type { MouseEvent } from 'react'
 import { Box, IconButton, Tooltip, Typography } from '@mui/material'
 import { Favorite } from '@mui/icons-material'
 import type { CategoryScores, Company } from '../types'
-import { CATEGORY_SCORE_LABELS } from '../utils'
+import { CATEGORY_SCORE_LABELS, industryLabel } from '../utils'
 import { focusRingSx, UI } from '@/lib/design/tokens'
 
 const AXIS_KEYS = Object.keys(CATEGORY_SCORE_LABELS) as (keyof CategoryScores)[]
@@ -149,7 +149,7 @@ export default function FavoritesCompareList({
               </Typography>
             </Box>
             <Box component="td" data-label="業界">
-              <Typography sx={{ fontSize: 14, color: UI.ink }}>{company.industry}</Typography>
+              <Typography sx={{ fontSize: 14, color: UI.ink }}>{industryLabel(company)}</Typography>
             </Box>
             <Box component="td" data-label="職種">
               <Typography sx={{ fontSize: 14, color: UI.ink }}>{jobTitleLabel(company)}</Typography>

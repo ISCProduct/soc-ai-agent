@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { formatDateTime } from '@/lib/i18n/format'
 import Link from 'next/link'
 import { useParams } from 'next/navigation'
@@ -26,6 +26,25 @@ import { AdminPanel } from '@/components/admin/AdminPanel'
 import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContainer'
 import { CompanyAspectTabs } from '@/components/admin/CompanyAspectTabs'
 import { ErrorAlert } from '@/components/common/ErrorAlert'
+import { adminFetchJson, toAdminErrorMessage } from '@/lib/admin/fetch'
+import {
+  COMPANY_LOAD_ERROR,
+  COMPANY_LOAD_ERROR_OPTIONS,
+  COMPANY_SAVE_ERROR,
+  COMPANY_SAVE_ERROR_OPTIONS,
+  COMPANY_SAVE_TIMEOUT_MS,
+  loadErrorText,
+} from '@/lib/admin/company-load-error'
+
+type CompanyTechResponse = {
+  name?: string
+  industry?: string
+  tech_stack?: string
+  infra_stack?: string
+  cicd_tools?: string
+  development_style?: string
+  tech_fetched_at?: string | null
+}
 
 export function ChipEditor({
   label,
@@ -125,12 +144,26 @@ export default function PageContent() {
 
   const profile = useMemo(() => resolveIndustryFieldProfile(industry), [industry])
 
+  // 読み込みに失敗している間は保存させない（空のまま保存すると技術情報を空で上書きする。SOCAIAGENT-928）
+  const [loadError, setLoadError] = useState('')
+  // 一度でも読み込めたか。初回の読み込みが終わる前に保存すると、空の技術情報で上書きする
+  const [loaded, setLoaded] = useState(false)
+  // 後から届いた古い応答で上書きしないよう、最新の呼び出しだけ反映する（id 変更時も）
+  const loadSeqRef = useRef(0)
+
   const loadCompany = () => {
-    fetch(`/api/admin/companies/${id}`, {
-      headers: authService.getAdminFetchHeaders(),
-    })
-      .then((r) => r.json())
+    const seq = ++loadSeqRef.current
+    adminFetchJson<CompanyTechResponse | null>(
+      `/api/admin/companies/${id}`,
+      { headers: authService.getAdminFetchHeaders() },
+      COMPANY_LOAD_ERROR,
+    )
       .then((data) => {
+        if (seq !== loadSeqRef.current) return
+        // 200 でも本文が空・null なら企業データとして扱わない
+        if (!data || typeof data !== 'object') throw new Error('empty company response')
+        setLoadError('')
+        setLoaded(true)
         setName(data.name || '')
         setIndustry(data.industry || '')
         setTechStack(parseJsonArray(data.tech_stack || ''))
@@ -139,14 +172,20 @@ export default function PageContent() {
         setDevStyle(data.development_style || '')
         setTechFetchedAt(data.tech_fetched_at || null)
       })
-      .catch(() => setError('企業情報の取得に失敗しました'))
+      .catch((e: unknown) => {
+        if (seq === loadSeqRef.current) setLoadError(toAdminErrorMessage(e, COMPANY_LOAD_ERROR_OPTIONS))
+      })
   }
 
   useEffect(() => {
+    setLoaded(false)
+    setLoadError('')
     loadCompany()
   }, [id])
 
   const handleAiFetch = async (force = false) => {
+    // 読み直し失敗中は保存を伴う取得をさせない（SOCAIAGENT-928）
+    if (loadError) return
     setFetchLoading(true)
     setError('')
     setSuccess('')
@@ -188,7 +227,7 @@ export default function PageContent() {
     setSuccess('')
     setSaving(true)
     try {
-      const res = await fetch(`/api/admin/companies/${id}`, {
+      await adminFetchJson(`/api/admin/companies/${id}`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -200,13 +239,10 @@ export default function PageContent() {
           cicd_tools: JSON.stringify(cicdTools),
           development_style: devStyle,
         }),
-      })
-      if (!res.ok) {
-        const d = await res.json().catch(() => ({}))
-        setError(d?.error || '保存に失敗しました')
-        return
-      }
+      }, COMPANY_SAVE_ERROR, COMPANY_SAVE_TIMEOUT_MS)
       setSuccess('保存しました')
+    } catch (e: unknown) {
+      setError(toAdminErrorMessage(e, COMPANY_SAVE_ERROR_OPTIONS))
     } finally {
       setSaving(false)
     }
@@ -219,6 +255,7 @@ export default function PageContent() {
   }
 
   const busy = fetchLoading || saving
+  const saveDisabled = busy || !loaded || Boolean(loadError)
   const chipValues: Record<Exclude<TechFieldKey, 'development_style'>, string[]> = {
     tech_stack: techStack,
     infra_stack: infraStack,
@@ -233,17 +270,20 @@ export default function PageContent() {
   return (
     <PageContainer maxWidth={ADMIN_PAGE_WIDTH.full}>
       <AdminPageHeader
-        title={`${name || '企業'}（${profile.techAspectLabel}）`}
+        // 初回の読み込み前・失敗中は、読めていない企業名・業種から作った見出しや案内を出さない（SOCAIAGENT-928）
+        title={loaded ? `${name || '企業'}（${profile.techAspectLabel}）` : '技術情報'}
         description={
-          profile.techAspectEnabled
-            ? `${profile.label}向けの項目を表示しています。業種を変えると入力できる内容も変わります。`
-            : 'この業界ではこの画面の登録は不要です。'
+          !loaded
+            ? undefined
+            : profile.techAspectEnabled
+              ? `${profile.label}向けの項目を表示しています。業種を変えると入力できる内容も変わります。`
+              : 'この業界ではこの画面の登録は不要です。'
         }
         backHref="/admin/companies"
         backAriaLabel="企業一覧に戻る"
         actions={
           profile.techAspectEnabled && isPlatform ? (
-            <Button variant="contained" onClick={handleSave} disabled={busy} disableElevation>
+            <Button variant="contained" onClick={handleSave} disabled={saveDisabled} disableElevation>
               {saving ? '保存中…' : '保存'}
             </Button>
           ) : null
@@ -251,6 +291,10 @@ export default function PageContent() {
       />
 
       <CompanyAspectTabs companyId={id} active="tech" industry={industry} />
+      <ErrorAlert
+        error={loadErrorText(loadError, loaded)}
+        action={<Button color="inherit" size="small" onClick={loadCompany}>再読み込み</Button>}
+      />
       <ErrorAlert error={error} />
       {!isPlatform && (
         <Alert severity="info" sx={{ mb: 2 }}>
@@ -263,7 +307,9 @@ export default function PageContent() {
         </Alert>
       )}
 
-      {!profile.techAspectEnabled ? (
+      {!loaded ? (
+        !loadError && <CircularProgress aria-label="企業情報を読み込み中" sx={{ display: 'block', mx: 'auto', my: 4 }} />
+      ) : !profile.techAspectEnabled ? (
         <Alert severity="info" sx={{ mb: 2 }}>
           {profile.techDisabledMessage || 'この業界では技術情報の登録は不要です。'}
           <Box sx={{ mt: 1.5 }}>
@@ -303,16 +349,20 @@ export default function PageContent() {
                   variant="outlined"
                   color="secondary"
                   onClick={() => handleAiFetch(false)}
-                  disabled={busy}
+                  disabled={busy || Boolean(loadError)}
                   startIcon={fetchLoading ? <CircularProgress size={16} color="inherit" /> : null}
                 >
                   {fetchLoading ? '取得中…' : `${profile.techAspectLabel}を取得`}
                 </Button>
-                <Button variant="outlined" onClick={() => handleAiFetch(true)} disabled={busy}>
+                <Button
+                  variant="outlined"
+                  onClick={() => handleAiFetch(true)}
+                  disabled={busy || Boolean(loadError)}
+                >
                   最新の情報に更新
                 </Button>
                 {isPlatform && (
-                  <Button variant="contained" onClick={handleSave} disabled={busy} disableElevation>
+                  <Button variant="contained" onClick={handleSave} disabled={saveDisabled} disableElevation>
                     {saving ? '保存中…' : '保存'}
                   </Button>
                 )}

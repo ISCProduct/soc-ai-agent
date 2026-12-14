@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import {
@@ -12,6 +12,8 @@ import {
   ListItemButton,
   ListItemIcon,
   ListItemText,
+  useMediaQuery,
+  useTheme,
 } from '@mui/material'
 import MenuIcon from '@mui/icons-material/Menu'
 import BorderAllIcon from '@mui/icons-material/BorderAll'
@@ -64,19 +66,23 @@ const NAV_ICONS: Record<NavHref, React.ReactNode> = {
 }
 
 /**
- * ホーム画面以外のページから主要機能（ES・スケジュール・選考管理・相関図・面接履歴など）へ
- * 到達するための共通メニュー。ホームは HomeSidebar が同等の導線を持つため表示しない。
- * チャット進捗などホーム固有の責務は持たせず、ナビ項目のみを共通化する。
+ * モバイルで主要機能へ移動するメニュー。ホームと企業相関図はヘッダーのメニューを使う。
  */
 export function GlobalNavMenu({ correlationSelection = false }: { correlationSelection?: boolean } = {}) {
   const pathname = usePathname() || ''
-  const [open, setOpen] = useState(false)
+  const desktop = useMediaQuery(useTheme().breakpoints.up('md'))
+  const [openPath, setOpenPath] = useState<string | null>(null)
   // AI面接のセッション画面表示中はFabが操作ボタンに重なるため隠す（StudentBottomNavと同じ理由、#1569）
   const interviewSessionActive = useInterviewSessionActive()
   const t = useTranslations('nav')
   // 未ログインの訪問者には出さない（下部ナビと同じ判定。#2222）。中の項目はどれも認証が要る画面
   const { mounted, hasStoredUser } = useHasStoredUser()
 
+  useEffect(() => {
+    setOpenPath(null)
+  }, [desktop, pathname, interviewSessionActive])
+
+  if (desktop) return null
   if (pathname === '/correlation-diagram' && !correlationSelection) return null
   if (pathname === '/' || !shouldShowStudentBottomNav(pathname)) return null
   if (interviewSessionActive) return null
@@ -88,19 +94,20 @@ export function GlobalNavMenu({ correlationSelection = false }: { correlationSel
         size="medium"
         color="primary"
         aria-label={t('menu.open')}
-        onClick={() => setOpen(true)}
+        onClick={() => setOpenPath(pathname)}
         sx={{
           position: 'fixed',
           // 印刷（ポートフォリオの PDF など）に載せない
           '@media print': { display: 'none' },
+          display: { xs: 'inline-flex', md: 'none' },
           right: 16,
-          bottom: { xs: 'calc(72px + env(safe-area-inset-bottom))', md: 16 },
+          bottom: 'calc(72px + env(safe-area-inset-bottom))',
           zIndex: (t) => t.zIndex.appBar,
         }}
       >
         <MenuIcon />
       </Fab>
-      <Drawer anchor="right" open={open} onClose={() => setOpen(false)}>
+      <Drawer anchor="right" open={openPath === pathname} onClose={() => setOpenPath(null)} sx={{ '@media print': { display: 'none' } }}>
         <Box sx={{ width: 280 }} role="presentation">
           <List component="nav" aria-label={t('menu.label')}>
             {[...GLOBAL_NAV_HOME_ITEMS, ...SIDEBAR_NAV_ITEMS].map((item) => {
@@ -115,7 +122,7 @@ export function GlobalNavMenu({ correlationSelection = false }: { correlationSel
                     prefetch
                     selected={current}
                     aria-current={current ? 'page' : undefined}
-                    onClick={() => setOpen(false)}
+                    onClick={() => setOpenPath(null)}
                   >
                     <ListItemIcon sx={{ minWidth: 36 }}>{NAV_ICONS[item.href]}</ListItemIcon>
                     <ListItemText

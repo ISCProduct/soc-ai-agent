@@ -504,7 +504,7 @@ func TestChatController_SendReport_Success(t *testing.T) {
 	summary := &analysis.AnalysisSummary{}
 	userRepo.On("GetUserByID", uint(1)).Return(user, nil)
 	analysisSvc.On("BuildAnalysisSummary", mock.Anything, uint(1), "s1").Return(summary, nil)
-	matchSvc.On("GetTopMatches", mock.Anything, uint(1), "s1", 5).Return([]*models.UserCompanyMatch{}, nil)
+	matchSvc.On("GetTopMatchesByScore", mock.Anything, uint(1), "s1", 5).Return([]*models.UserCompanyMatch{}, nil)
 	chatSvc.On("GetUserScores", uint(1), "s1").Return([]models.UserWeightScore{}, nil)
 	emailSvc.On("SendAnalysisReport", user, summary, mock.Anything, "s1").Return(nil)
 

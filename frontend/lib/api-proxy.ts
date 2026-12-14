@@ -157,6 +157,33 @@ export async function buildProxyJsonResponse(response: Response): Promise<NextRe
   return NextResponse.json(body, { status: response.status })
 }
 
+/**
+ * Backend の失敗応答の本文から、画面に出す文言を取り出す。
+ * Backend のエラーは {"error": "...", "code": "..."}（CustomHTTPErrorHandler）。
+ * - JSON で error が空でない文字列 → それ
+ * - JSON で message が空でない文字列 → それ
+ * - JSON だが文言が無い／HTML（ALB・nginx のエラーページ）／空 → fallback（生の JSON・HTML は返さない）
+ * - それ以外（平文）→ 前後の空白を除いた本文
+ */
+export function backendErrorMessage(text: string, fallback: string): string {
+  const raw = text.trim()
+  if (!raw || looksLikeHtml(raw)) return fallback
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return raw // JSON でなければ平文としてそのまま使う
+  }
+  if (parsed && typeof parsed === 'object') {
+    const { error, message } = parsed as { error?: unknown; message?: unknown }
+    for (const value of [error, message]) {
+      if (typeof value === 'string' && value.trim()) return value.trim()
+    }
+    return fallback
+  }
+  return raw // `"文字列"` や数値の JSON は、そのまま出して害は無い
+}
+
 export function buildProxyNetworkErrorResponse(error: unknown, message: string): NextResponse {
   const detail = error instanceof Error ? error.message : String(error)
   const body: ProxyErrorBody = {

@@ -300,7 +300,7 @@ variable "discord_allowed_role_id" {
 variable "github_dispatch_token" {
   type        = string
   sensitive   = true
-  description = "Discordの /prod から prod-uptime-scheduler.yml を即時起動するためのGitHubトークン(actions:write)。未設定でも機能は動くが、反映は次の毎時実行まで待つことになる"
+  description = "Discord Lambda 専用。/prod から prod-uptime-scheduler.yml を即時起動する GitHub トークン(actions:write)。staging EC2 には配布しない。未設定でも機能は動くが、反映は次の毎時実行まで待つことになる"
   default     = ""
 }
 
@@ -492,4 +492,9 @@ variable "discord_backlog_webhook_url" {
   sensitive   = true
   description = "Backlog の更新を投稿する Discord Webhook URL。未設定なら転送しない"
   default     = ""
+}
+
+variable "contact_notify_emails" {
+  type        = string
+  description = "お問い合わせフォーム（SOCAIAGENT-895）の受付を知らせる運営のメールアドレス（カンマ区切り）。開示請求・削除依頼もここに届く。既定は置かない（決めずに apply させない）"
 }

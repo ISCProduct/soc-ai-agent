@@ -26,11 +26,18 @@ import (
 	"github.com/labstack/echo/v4"
 )
 
+// VideoURLSigner は録画の署名付き URL を発行する。テストで fake を差し込めるよう、
+// VideoURL が使う2つだけに絞っている（SOCAIAGENT-916）。
+type VideoURLSigner interface {
+	PresignGetURL(ctx context.Context, key string, expires time.Duration) (string, error)
+	PresignDownloadURL(ctx context.Context, key, fileName string, expires time.Duration) (string, error)
+}
+
 // AdminInterviewController provides admin endpoints for viewing interview sessions and videos.
 type AdminInterviewController struct {
 	interviewService    *interview.InterviewService
 	videoRepo           repository.InterviewVideoRepository
-	s3Service           *storage.S3UploadService
+	s3Service           VideoURLSigner
 	companyQuestionRepo repository.InterviewCompanyQuestionRepository
 	companyRepo         repository.CompanyRepository
 	openaiClient        *openai.Client
@@ -46,11 +53,20 @@ func NewAdminInterviewController(
 	videoRepo repository.InterviewVideoRepository,
 	s3Service *storage.S3UploadService,
 ) *AdminInterviewController {
-	return &AdminInterviewController{
+	c := &AdminInterviewController{
 		interviewService: interviewService,
 		videoRepo:        videoRepo,
-		s3Service:        s3Service,
 	}
+	// nil のポインタをそのまま interface に入れると nil 判定をすり抜けるので、非 nil のときだけ入れる。
+	if s3Service != nil {
+		c.s3Service = s3Service
+	}
+	return c
+}
+
+// SetVideoURLSigner は署名付き URL の発行元を差し替える（テスト用）。
+func (c *AdminInterviewController) SetVideoURLSigner(s VideoURLSigner) {
+	c.s3Service = s
 }
 
 // SetCompanyQuestionRepo 企業別質問リポジトリを注入する
@@ -534,8 +550,9 @@ func (c *AdminInterviewController) ShadowScore(ctx echo.Context) error {
 	return ctx.JSON(http.StatusOK, view)
 }
 
-// VideoURL handles GET /api/admin/interviews/:id/videos/:video_id/url
+// VideoURL handles GET /api/admin/interviews/videos/:video_id/url
 // Returns a presigned S3 URL valid for 15 minutes.
+// download=1 のときは保存用（attachment）の URL を返す（SOCAIAGENT-916）。
 func (c *AdminInterviewController) VideoURL(ctx echo.Context) error {
 	videoID, err := strconv.ParseUint(ctx.Param("video_id"), 10, 32)
 	if err != nil {
@@ -564,8 +581,15 @@ func (c *AdminInterviewController) VideoURL(ctx echo.Context) error {
 		}
 	}
 
+	// 署名付き URL は期限付きで本人の権限に紐づくため、ブラウザ・中継にキャッシュさせない。
+	ctx.Response().Header().Set("Cache-Control", "no-store")
+	download := ctx.QueryParam("download") == "1"
 	if c.s3Service == nil {
-		// S3 not configured: return the stored URL directly
+		if download {
+			// 保存済みの生 URL は attachment にならず、非公開バケットでは 403 になるので DL には使わない。
+			return echo.NewHTTPError(http.StatusServiceUnavailable, "録画の保存先が設定されていないため、ダウンロードできません")
+		}
+		// S3 未設定のローカル開発用に、再生だけは保存済み URL をそのまま返す。
 		return ctx.JSON(http.StatusOK, map[string]string{
 			"url":        video.DriveFileURL,
 			"expires_at": "",
@@ -573,7 +597,12 @@ func (c *AdminInterviewController) VideoURL(ctx echo.Context) error {
 	}
 
 	expires := 15 * time.Minute
-	presignedURL, err := c.s3Service.PresignGetURL(ctx.Request().Context(), video.DriveFileID, expires)
+	var presignedURL string
+	if download {
+		presignedURL, err = c.s3Service.PresignDownloadURL(ctx.Request().Context(), video.DriveFileID, video.FileName, expires)
+	} else {
+		presignedURL, err = c.s3Service.PresignGetURL(ctx.Request().Context(), video.DriveFileID, expires)
+	}
 	if err != nil {
 		return httpapi.InternalError(err)
 	}

@@ -493,7 +493,7 @@ func (c *InterviewController) Turn(ctx echo.Context) error {
 	}
 
 	result, err := c.interviewService.Turn(
-		interviewsvc.WithCompanyQuestionHints(r.Context(), questionHints),
+		interviewsvc.WithInterviewStage(interviewsvc.WithCompanyQuestionHints(r.Context(), questionHints), interviewsvc.ParseInterviewStage(r.FormValue("stage"))),
 		userID,
 		sessionID,
 		audioData,
@@ -567,6 +567,8 @@ func (c *InterviewController) StartTurn(ctx echo.Context) error {
 		TotalQuestions          int      `json:"total_questions"`
 		QuestionElapsedSeconds  int      `json:"question_elapsed_seconds"`
 		QuestionDurationSeconds int      `json:"question_duration_seconds"`
+		// 面接の段階（first/second/final。SOCAIAGENT-853）。不明な値は指定なしとして扱う
+		Stage string `json:"stage"`
 	}
 	if err := ctx.Bind(&req); err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, "invalid request body")
@@ -576,7 +578,7 @@ func (c *InterviewController) StartTurn(ctx echo.Context) error {
 	}
 
 	result, err := c.interviewService.StartTurn(
-		interviewsvc.WithCompanyQuestionHints(ctx.Request().Context(), req.QuestionHints),
+		interviewsvc.WithInterviewStage(interviewsvc.WithCompanyQuestionHints(ctx.Request().Context(), req.QuestionHints), interviewsvc.ParseInterviewStage(req.Stage)),
 		userID,
 		sessionID,
 		req.CompanyName,
@@ -692,6 +694,20 @@ func sessionOpError(err error) error {
 	}
 }
 
+// createSessionError は面接の作成のエラーを HTTP に写す（SOCAIAGENT-840）。
+// 400: 月次の面接上限（本文は今までどおり）／404: 利用者が見つからない／500: それ以外（DB 障害など。本文に内部の文言を出さずログに残す）。
+// 以前はどのエラーも 400 にして、本文に内部のエラー文を出していた。
+func createSessionError(err error) error {
+	switch {
+	case errors.Is(err, interviewsvc.ErrInterviewBudgetExceeded):
+		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+	case errors.Is(err, interviewsvc.ErrUserNotFound):
+		return echo.NewHTTPError(http.StatusNotFound, err.Error())
+	default:
+		return httpapi.InternalError(err)
+	}
+}
+
 // Create POST /api/interviews
 func (c *InterviewController) Create(ctx echo.Context) error {
 	userID, ok := httpapi.UserID(ctx)
@@ -704,7 +720,7 @@ func (c *InterviewController) Create(ctx echo.Context) error {
 	}
 	resp, err := c.interviewService.CreateSession(userID, req.Language, req.InterviewerGender)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return createSessionError(err)
 	}
 	return ctx.JSON(http.StatusOK, resp)
 }
