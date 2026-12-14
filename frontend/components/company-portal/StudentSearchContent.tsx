@@ -70,6 +70,13 @@ function buildFilters(c: SearchConditions, offset: number): StudentFilters {
   }
 }
 
+/** この画面で送信を終えた学生を、状態の無い（未送信の）検索結果に「送信済み」として重ねる。 */
+function withSent(list: StudentListItem[], sentUserIds: Set<number>): StudentListItem[] {
+  return list.map((item) =>
+    !item.scout_status && sentUserIds.has(item.user_id) ? { ...item, scout_status: 'sent' } : item,
+  )
+}
+
 function tabFromParams(params: URLSearchParams | null): StudentsTab {
   return params?.get('tab') === 'history' ? 'history' : 'search'
 }
@@ -102,6 +109,8 @@ export function StudentSearchContent() {
   const [scoutTarget, setScoutTarget] = useState<StudentListItem | null>(null)
   // 検索の応答が前後したとき、最後に出した検索の結果だけを反映するための連番
   const searchSeq = useRef(0)
+  // この画面で送信を終えた学生。送信前に出した検索の応答が後から着いても「未送信」に戻さない
+  const sentUserIds = useRef(new Set<number>())
 
   const setTab = (next: StudentsTab) => {
     if (next === 'history') {
@@ -123,7 +132,7 @@ export function StudentSearchContent() {
         ? await companyStudentService.semanticSearch(query, { ...filters, offset: 0 })
         : await companyStudentService.search(filters)
       if (!isLatest()) return
-      setItems(result.items)
+      setItems(withSent(result.items, sentUserIds.current))
       setTotal(result.total)
       setRestricted(Boolean(result.restricted))
       setIsSemantic(Boolean(query))
@@ -158,7 +167,7 @@ export function StudentSearchContent() {
         setIndustries((industryRes.items as IndustryOption[]) || [])
         // 初回取得より後に検索が出ていれば、一覧はその結果を優先する
         if (!isLatest()) return
-        setItems(result.items)
+        setItems(withSent(result.items, sentUserIds.current))
         setTotal(result.total)
         setRestricted(Boolean(result.restricted))
       })
@@ -193,6 +202,7 @@ export function StudentSearchContent() {
   }
 
   const onScoutSent = (userId: number) => {
+    sentUserIds.current.add(userId)
     setItems((prev) =>
       prev.map((item) => (item.user_id === userId ? { ...item, scout_status: 'sent' } : item)),
     )

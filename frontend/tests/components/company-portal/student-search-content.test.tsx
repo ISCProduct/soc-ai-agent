@@ -401,4 +401,26 @@ describe('StudentSearchContent', () => {
 
     expect(screen.getByRole('dialog', { name: '佐藤花子へのスカウト' })).toBeInTheDocument()
   })
+
+  it('送信前に出した検索の応答が送信完了の後に着いても、送った学生を未送信に戻さない', async () => {
+    search.mockResolvedValue(studentPage('山田太郎', 1))
+    const { container } = render(<StudentSearchContent />)
+    await screen.findByText('山田太郎')
+
+    fireEvent.click(screen.getByRole('button', { name: 'スカウトを送る' }))
+    const sent = mockDialogProps[mockDialogProps.length - 1].onSent
+    fireEvent.click(screen.getByRole('button', { name: '閉じる' }))
+
+    // 送信中に検索を出す（応答は送信前の状態 = 未送信）
+    let resolveSearch: (v: unknown) => void = () => {}
+    search.mockImplementation(() => new Promise((resolve) => (resolveSearch = resolve)))
+    fireEvent.submit(container.querySelector('form') as HTMLFormElement)
+
+    await act(async () => sent?.())
+    await act(async () => resolveSearch(studentPage('山田太郎', 1)))
+
+    expect(await screen.findByText('山田太郎')).toBeInTheDocument()
+    expect(screen.getByText('未読')).toBeInTheDocument()
+    expect(screen.queryByText('未送信')).not.toBeInTheDocument()
+  })
 })

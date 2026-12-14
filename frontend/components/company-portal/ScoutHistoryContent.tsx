@@ -26,6 +26,8 @@ export function ScoutHistoryContent() {
   const [total, setTotal] = useState(0)
   const [offset, setOffset] = useState(0)
   const [error, setError] = useState('')
+  // 「再読み込み」で読み直すページ。失敗した要求の offset を表示中の offset とは別に持つ
+  const [failedOffset, setFailedOffset] = useState(0)
   const loadSeq = useRef(0)
 
   const load = useCallback(async (nextOffset: number) => {
@@ -40,6 +42,7 @@ export function ScoutHistoryContent() {
       setError('')
     } catch (e) {
       if (seq !== loadSeq.current) return
+      setFailedOffset(nextOffset)
       setError(e instanceof Error ? e.message : '送信履歴を取得できませんでした')
     }
   }, [])
@@ -72,7 +75,7 @@ export function ScoutHistoryContent() {
       </Stack>
 
       {error && (
-        <Alert severity="error" sx={{ mb: 2 }} action={<Button onClick={() => void load(offset)}>再読み込み</Button>}>
+        <Alert severity="error" sx={{ mb: 2 }} action={<Button onClick={() => void load(failedOffset)}>再読み込み</Button>}>
           {error}
         </Alert>
       )}

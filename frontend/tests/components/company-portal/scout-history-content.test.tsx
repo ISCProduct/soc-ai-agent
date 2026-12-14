@@ -69,4 +69,18 @@ describe('送信履歴タブ', () => {
     expect(await screen.findByText('通信に失敗しました')).toBeInTheDocument()
     expect(screen.getByText('1–30 / 31件')).toBeInTheDocument()
   })
+
+  it('次ページの取得に失敗したあとの「再読み込み」は、失敗した次ページを読み直す', async () => {
+    render(<ScoutHistoryContent />)
+    expect(await screen.findByText('1–30 / 31件')).toBeInTheDocument()
+
+    listScouts.mockRejectedValueOnce(new Error('通信に失敗しました'))
+    fireEvent.click(screen.getByRole('button', { name: '次へ' }))
+    expect(await screen.findByText('通信に失敗しました')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '再読み込み' }))
+
+    expect(await screen.findByText('31–31 / 31件')).toBeInTheDocument()
+    expect(listScouts).toHaveBeenLastCalledWith({ limit: 30, offset: 30 })
+  })
 })
