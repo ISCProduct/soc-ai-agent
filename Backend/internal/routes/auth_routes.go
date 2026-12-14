@@ -17,15 +17,17 @@ func SetupAuthRoutes(api *echo.Group, authController *authcontrollers.AuthContro
 
 	// 認証不要エンドポイント
 	auth.POST("/request-registration", authController.RequestRegistration, echoRegistrationRequestRateLimit(), echomw.BodyLimit("4K"))
-	auth.POST("/verify-registration", authController.VerifyRegistration)
-	auth.POST("/register", authController.Register)
+	// トークンを受け取る認証不要の API には、企業ポータル（register・accept-invite・reset-password）と同じく
+	// ログインと同じ IP 単位の制限を掛ける（SOCAIAGENT-991）。
+	auth.POST("/verify-registration", authController.VerifyRegistration, echoLoginRateLimit())
+	auth.POST("/register", authController.Register, echoLoginRateLimit())
 	// レート制限ミドルウェアはnet/httpベースのため echo.WrapMiddleware で変換して適用
 	auth.POST("/login", authController.Login, echoLoginRateLimit())
 	auth.POST("/guest", authController.CreateGuest, echoGuestCreateRateLimit())
 	auth.GET("/verify-email", authController.VerifyEmail)
 	auth.POST("/forgot-password", authController.RequestPasswordReset, echoPasswordResetRateLimit())
 	auth.POST("/resend-verification", authController.ResendVerification, echoResendVerificationRateLimit(), echomw.BodyLimit("4K"))
-	auth.POST("/reset-password", authController.ResetPassword)
+	auth.POST("/reset-password", authController.ResetPassword, echoLoginRateLimit())
 	// トークンリフレッシュ・ログアウト（リフレッシュトークン自体が認証情報 #616）
 	auth.POST("/refresh", authController.Refresh)
 	auth.POST("/logout", authController.Logout)
