@@ -17,6 +17,7 @@ import (
 	githubcontrollers "Backend/internal/controllers/github"
 	graduateoutcomecontrollers "Backend/internal/controllers/graduateoutcome"
 	insightcontrollers "Backend/internal/controllers/insight"
+	integrationcontrollers "Backend/internal/controllers/integration"
 	interviewcontrollers "Backend/internal/controllers/interview"
 	notificationcontrollers "Backend/internal/controllers/notification"
 	portfoliocontrollers "Backend/internal/controllers/portfolio"
@@ -58,6 +59,7 @@ import (
 	"Backend/internal/services/growth"
 	"Backend/internal/services/houjinbangou"
 	"Backend/internal/services/hr"
+	integrationsvc "Backend/internal/services/integration"
 	"Backend/internal/services/interview"
 	"Backend/internal/services/interview/shadowscorer"
 	"Backend/internal/services/matching"
@@ -797,6 +799,12 @@ func main() {
 	videoRetentionController := usercontrollers.NewInterviewVideoRetentionController(userRepo, schoolService)
 	routes.SetupUserRoutes(api, integratedProfileController, entitlementController, userPreferenceController, studentGuidanceController, studentScoutController, cfg.UserSecret, userDeletionService, organizationService, userAIBudgetController, growthController, videoRetentionController)
 	routes.SetupCollectiveInsightRoutes(api, collectiveInsightController, cfg.UserSecret, userDeletionService, organizationService)
+	// 学校向け外部 API（SOCAIAGENT-857）。INTEGRATION_API_ENABLED=true のときだけ /api/integrations/* を開く。
+	integrationService := integrationsvc.NewService(repositories.NewIntegrationClientRepository(db), config.IntegrationTokenSecret())
+	routes.SetupIntegrationRoutes(api, config.IntegrationAPIEnabled(), integrationService,
+		integrationcontrollers.NewController(integrationService),
+		admincontrollers.NewAdminIntegrationClientController(integrationService, schoolService, auditLogService),
+		userRepo, cfg.AdminSecret)
 	api.POST("/company-entry", companyEntryController.Submit, echoCompanyEntryRateLimit())
 	// お問い合わせフォーム（SOCAIAGENT-895）。未ログインでも送れ、ログイン中ならユーザー ID を紐づける。
 	contactInquiryRepo := repositories.NewContactInquiryRepository(db)

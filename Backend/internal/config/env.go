@@ -21,6 +21,22 @@ func UserSecret() string         { return os.Getenv("USER_SECRET") }
 func AdminSecret() string        { return os.Getenv("ADMIN_SECRET") }
 func TokenEncryptionKey() string { return os.Getenv("TOKEN_ENCRYPTION_KEY") }
 
+// IntegrationAPIEnabled は学校向け外部 API（/api/integrations/*）を開くか（SOCAIAGENT-857）。既定は閉じている（404）。
+func IntegrationAPIEnabled() bool { return boolEnv("INTEGRATION_API_ENABLED", false) }
+
+// IntegrationTokenSecret は外部 API のアクセストークンの署名鍵（SOCAIAGENT-857）。
+// 学生 JWT などと同じ値なら未設定として扱う（鍵を分けることが混用防止の本体のため）。
+// 未設定ならトークン発行と Bearer 認証は 503 で閉じる（API キーは使える）。
+func IntegrationTokenSecret() string {
+	v := os.Getenv("INTEGRATION_TOKEN_SECRET")
+	for _, other := range []string{"USER_SECRET", "ADMIN_SECRET", "COMPANY_USER_SECRET", "SERVICE_SECRET", "OAUTH_STATE_SECRET"} {
+		if v != "" && v == os.Getenv(other) {
+			return ""
+		}
+	}
+	return v
+}
+
 // FrontendURL はメール内リンクの組み立てにだけ使うので、前後の空白を除く。
 func FrontendURL() string { return strings.TrimSpace(os.Getenv("FRONTEND_URL")) }
 

@@ -117,6 +117,13 @@ tags:
     description: 企業ポータルの認証
   - name: company-portal
     description: 企業ポータル（自社の求人・応募・学生検索）
+  - name: integrations
+    description: |
+      学校向け外部 API（就職ポータルなどからの受け取り。SOCAIAGENT-857）。
+      認証情報は学校ごとに発行し、学校は認証情報からだけ決まる（パス・クエリ・本文の学校 ID は使わない）。
+      `INTEGRATION_API_ENABLED` が無効の間は全て 404。
+  - name: admin-integrations
+    description: 外部連携（API）の認証情報の管理（担当校のみ）
 components:
   securitySchemes:
     userToken:
@@ -146,6 +153,17 @@ components:
       type: http
       scheme: bearer
       description: "`Authorization: Bearer <token>`。トークン未設定なら公開しない。"
+    integrationBearer:
+      type: http
+      scheme: bearer
+      description: |
+        `POST /api/integrations/oauth/token`（client credentials）で発行した 15 分のアクセストークン。
+        学生用のトークンとは署名鍵も aud も別で、相互に使えない。停止した認証情報のトークンは期限内でも 401。
+    integrationApiKey:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: OAuth を実装できない送り手向けの固定 API キー。発行時に一度だけ表示される。
   responses:
     Unauthorized:
       description: 認証情報が無い、または無効
@@ -7257,3 +7275,151 @@ paths:
           description: 成功
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/CompanyOwnerOnly" }
+
+  /api/integrations/oauth/token:
+    post:
+      tags: [integrations]
+      summary: アクセストークンを発行する（OAuth 2.0 client credentials）
+      description: |
+        `grant_type=client_credentials`。クライアント認証は HTTP Basic か、本文の `client_id` / `client_secret`。
+        `scope` は空白区切りで任意（省略時は認証情報の全権限）。有効期間は 15 分（`expires_in`）。
+        エラーは RFC 6749 の形式（`error` / `error_description`）。client_id と送信元 IP ごとに流量制限がある。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [grant_type]
+              properties:
+                grant_type: { type: string, enum: [client_credentials] }
+                client_id: { type: string }
+                client_secret: { type: string }
+                scope: { type: string, example: "companies:read exam_reports:write" }
+      responses:
+        "200":
+          description: 発行した
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  access_token: { type: string }
+                  token_type: { type: string, enum: [Bearer] }
+                  expires_in: { type: integer, example: 900 }
+                  scope: { type: string }
+        "400":
+          description: invalid_request / unsupported_grant_type / invalid_scope
+        "401":
+          description: invalid_client（認証情報が無効・停止済み・API キー用の認証情報）
+        "429":
+          description: slow_down（流量制限）
+        "503":
+          description: temporarily_unavailable（署名鍵が未設定）
+
+  /api/integrations/v1/companies:
+    get:
+      tags: [integrations]
+      summary: 会社を特定する
+      description: |
+        `companies:read` 権限が要る。法人番号があればそれだけで引き、無ければ社名の完全一致で引く（最大 20 件）。
+        クライアントごとに毎分の流量制限がある（超えたら 429）。
+      security: [{ integrationBearer: [] }, { integrationApiKey: [] }]
+      parameters:
+        - in: query
+          name: corporate_number
+          schema: { type: string, pattern: "^[0-9]{13}$" }
+        - in: query
+          name: name
+          schema: { type: string, maxLength: 255 }
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  companies:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer }
+                        name: { type: string }
+                        corporate_number: { type: string }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /api/admin/integrations/clients:
+    get:
+      tags: [admin-integrations]
+      summary: 外部連携の認証情報の一覧
+      description: |
+        担当校の認証情報を新しい順に返す。秘密の値は返さない。担当校0件の職員は空。
+        `school_id` を付けるとその学校だけ（担当外は 403）。`scopes` は発行できる権限の一覧。
+      security: [{ adminAuth: [] }]
+      parameters:
+        - in: query
+          name: school_id
+          schema: { type: integer }
+      responses:
+        "200":
+          description: 成功
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [admin-integrations]
+      summary: 外部連携の認証情報を発行する
+      description: |
+        `kind` は `oauth`（client_id と client_secret）か `api_key`（固定 API キー）。
+        秘密の値（`client_secret` / `api_key`）はこの応答で一度だけ返し、保存しない（再表示できない）。
+        担当外の学校・担当校0件は 403。発行は監査ログに残る（秘密の値は含めない）。
+      security: [{ adminAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [school_id, name, kind, scopes]
+              properties:
+                school_id: { type: integer }
+                name: { type: string, maxLength: 100 }
+                kind: { type: string, enum: [oauth, api_key] }
+                scopes:
+                  type: array
+                  items:
+                    type: string
+                    enum: [companies:read, exam_reports:read, exam_reports:write, selection_flows:write, job_postings:write]
+      responses:
+        "201":
+          description: 発行した
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/admin/integrations/clients/{id}/revoke:
+    post:
+      tags: [admin-integrations]
+      summary: 外部連携の認証情報を停止する
+      description: |
+        即時に効く（発行済みのトークンも期限内でも 401 になる）。担当外の認証情報は 404。
+        停止は監査ログに残る。停止済みなら何もしない。
+      security: [{ adminAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: 成功
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404":
+          description: 無い、または担当外
