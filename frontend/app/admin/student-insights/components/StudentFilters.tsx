@@ -3,6 +3,7 @@
 import { Checkbox, FormControlLabel, InputAdornment, Stack, TextField } from '@mui/material'
 import SearchIcon from '@mui/icons-material/Search'
 import { SchoolFilterSelect } from '@/components/admin/SchoolFilterSelect'
+import type { AdminSchoolAccess } from '@/lib/admin/school-access'
 import { INACTIVE_DAYS } from '@/lib/admin/student-insights'
 import { LOW_MATCH_THRESHOLD } from '@/lib/low-match'
 
@@ -15,6 +16,7 @@ export function StudentFilters({
   onQueryChange,
   schoolId,
   onSchoolChange,
+  onSchoolResolved,
   inactiveOnly,
   onInactiveOnlyChange,
   lowMatchOnly,
@@ -26,6 +28,7 @@ export function StudentFilters({
   onQueryChange: (value: string) => void
   schoolId: number | undefined
   onSchoolChange: (id: number | undefined) => void
+  onSchoolResolved: (error?: string, access?: AdminSchoolAccess) => void
   inactiveOnly: boolean
   onInactiveOnlyChange: (checked: boolean) => void
   lowMatchOnly: boolean
@@ -44,7 +47,7 @@ export function StudentFilters({
           startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment>,
         }}
       />
-      <SchoolFilterSelect value={schoolId} onChange={onSchoolChange} />
+      <SchoolFilterSelect value={schoolId} onChange={onSchoolChange} onResolved={onSchoolResolved} />
       <FormControlLabel
         control={
           <Checkbox

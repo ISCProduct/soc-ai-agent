@@ -11,10 +11,6 @@ jest.mock('@/lib/auth', () => ({
   },
 }))
 
-jest.mock('@/lib/admin/school-access', () => ({
-  getAdminSchoolAccess: async () => ({ restricted: false, schools: [] }),
-}))
-
 const STUDENT = {
   user_id: 3,
   name: '生徒A',
@@ -28,6 +24,11 @@ const STUDENT = {
 }
 
 const originalFetch = global.fetch
+const schoolAccess = {
+  ok: true,
+  status: 200,
+  json: async () => ({ restricted: false, schools: [] }),
+}
 
 afterEach(() => {
   global.fetch = originalFetch
@@ -37,6 +38,9 @@ test('片方の案内を送っても、もう片方の案内は送信できる',
   const posts: string[] = []
   global.fetch = jest.fn().mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
+    if (url === '/api/admin/me/school-access') {
+      return schoolAccess
+    }
     if (url.includes('/guidances')) {
       posts.push(JSON.parse(String(init?.body)).kind)
       return { ok: true, status: 201, json: async () => ({}), text: async () => '{}' }
@@ -54,4 +58,46 @@ test('片方の案内を送っても、もう片方の案内は送信できる',
   fireEvent.click(resumeButton)
   await waitFor(() => expect(screen.getAllByRole('button', { name: '送信済（学生のホームに表示中）' })).toHaveLength(2))
   expect(posts).toEqual(['low_match', 'resume'])
+})
+
+test('傾向分析APIの失敗理由を表示し、該当生徒なしの案内は出さない', async () => {
+  global.fetch = jest.fn().mockImplementation(async (input: RequestInfo | URL) => {
+    if (String(input) === '/api/admin/me/school-access') {
+      return schoolAccess
+    }
+    return { ok: false, status: 403, text: async () => JSON.stringify({ message: '指定された学校のデータは閲覧できません' }) }
+  })
+
+  render(<PageContent />)
+  expect(await screen.findByText('指定された学校のデータは閲覧できません')).toBeInTheDocument()
+  expect(screen.queryByText('担当の生徒がまだいません')).not.toBeInTheDocument()
+})
+
+test('担当校がない職員には担当校の設定が必要なことを伝える', async () => {
+  global.fetch = jest.fn().mockResolvedValue({
+    ok: true,
+    status: 200,
+    json: async () => ({ restricted: true, schools: null }),
+  })
+
+  render(<PageContent />)
+
+  expect(await screen.findByText(/担当校が設定されていません/)).toBeInTheDocument()
+  expect(global.fetch).toHaveBeenCalledTimes(1)
+  expect(screen.queryByText('生徒の一覧を読み込み中')).not.toBeInTheDocument()
+})
+
+test('学校アクセスの取得に失敗したら、理由を表示して傾向分析APIの呼び出しを止める', async () => {
+  global.fetch = jest.fn().mockResolvedValue({
+    ok: false,
+    status: 403,
+    text: async () => JSON.stringify({ error: 'Forbidden' }),
+  })
+
+  render(<PageContent />)
+  expect(await screen.findByText(/学校アクセス情報を確認する権限がありません/)).toBeInTheDocument()
+  const urls = jest.mocked(global.fetch).mock.calls.map(([url]) => String(url))
+  expect(urls).toEqual(['/api/admin/me/school-access'])
+  expect(screen.queryByText('生徒の一覧を読み込み中')).not.toBeInTheDocument()
+  expect(screen.queryByText('担当の生徒がまだいません')).not.toBeInTheDocument()
 })

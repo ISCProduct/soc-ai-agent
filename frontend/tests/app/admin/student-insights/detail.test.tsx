@@ -42,11 +42,15 @@ describe('学生個別画面 (#1531)', () => {
   // エラーと「履歴なし」を同時に出すと、教員がどちらを信じるか分からない。
   it('取得エラーのときに「履歴はまだありません」を同時に出さない', async () => {
     mockSearchParams.value = new URLSearchParams('school_id=101')
-    ;(global.fetch as jest.Mock).mockResolvedValue({ ok: false })
+    jest.mocked(global.fetch).mockResolvedValue({
+      ok: false,
+      status: 403,
+      text: async () => JSON.stringify({ error: 'この学生は担当校の所属ではありません' }),
+    } as Response)
 
     render(<PageContent studentId="123" />)
 
-    expect(await screen.findByText(/ES添削の履歴を取得できませんでした/)).toBeInTheDocument()
+    expect(await screen.findByRole('alert')).toHaveTextContent('この学生は担当校の所属ではありません')
     expect(screen.queryByText(/履歴はまだありません/)).not.toBeInTheDocument()
   })
 

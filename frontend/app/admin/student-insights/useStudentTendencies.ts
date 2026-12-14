@@ -2,12 +2,14 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { authService } from '@/lib/auth'
-import { getAdminSchoolAccess } from '@/lib/admin/school-access'
+import { assertAdminResponseOk, toAdminErrorMessage } from '@/lib/admin/fetch'
+import type { AdminSchoolAccess } from '@/lib/admin/school-access'
 import { displayIndustries, INACTIVE_DAYS, type StudentTendency } from '@/lib/admin/student-insights'
 import { sendTeacherGuidance } from '@/lib/teacher-guidance'
 
-export type GuidanceKind = 'low_match' | 'resume'
+const TENDENCIES_ERROR = '傾向分析データの取得に失敗しました'
 
+export type GuidanceKind = 'low_match' | 'resume'
 export const guidanceKey = (userId: number, kind: GuidanceKind) => `${userId}:${kind}`
 
 /**
@@ -26,6 +28,7 @@ export function useStudentTendencies() {
   const [inactiveOnly, setInactiveOnly] = useState(false)
   // 初回取得前は Empty ではなく Skeleton を出す
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
   const [error, setError] = useState('')
   // 送信中・送信済は「生徒×案内種別」単位で持つ（同時送信や2種類目の案内を妨げない）
   const [sendingKeys, setSendingKeys] = useState<Set<string>>(() => new Set())
@@ -49,24 +52,25 @@ export function useStudentTendencies() {
     setAdminEmail(user.email)
   }, [])
 
-  useEffect(() => {
-    let cancelled = false
-    getAdminSchoolAccess()
-      .then((access) => {
-        if (!cancelled) setSchoolRequired(access.restricted)
-      })
-      .catch(() => {
-        if (!cancelled) setSchoolRequired(false)
-      })
-    return () => {
-      cancelled = true
+  const onSchoolResolved = (error?: string, access?: AdminSchoolAccess) => {
+    if (!access) {
+      setLoadError(error ?? '学校アクセス情報の取得に失敗しました')
+      setLoading(false)
+      return
     }
-  }, [])
+    if (access.restricted && access.schools.length === 0) {
+      setLoadError('担当校が設定されていません。担当の管理者に確認してください。')
+      setLoading(false)
+      return
+    }
+    setSchoolRequired(access.restricted)
+  }
 
   const fetchStudents = useCallback(async (isCancelled?: () => boolean) => {
     if (!adminEmail || schoolRequired === null) return
     if (schoolRequired && schoolId === undefined) return
     setLoading(true)
+    setLoadError('')
     setError('')
     try {
       const params = new URLSearchParams({
@@ -81,7 +85,7 @@ export function useStudentTendencies() {
       const res = await fetch(`/api/admin/teacher/students/tendency-analysis?${params}`, {
         headers: authService.getAdminFetchHeaders(),
       })
-      if (!res.ok) throw new Error('傾向分析データの取得に失敗しました')
+      await assertAdminResponseOk(res, TENDENCIES_ERROR)
       const data = await res.json()
       if (isCancelled?.()) return
       setStudents(data.students ?? [])
@@ -90,7 +94,10 @@ export function useStudentTendencies() {
       if (isCancelled?.()) return
       setStudents([])
       setTotal(0)
-      setError(e instanceof Error ? e.message : '傾向分析データの取得に失敗しました')
+      setLoadError(toAdminErrorMessage(e, {
+        fallback: TENDENCIES_ERROR,
+        byStatus: { 403: '生徒の傾向分析を閲覧する権限がありません。担当の管理者に確認してください。' },
+      }))
     } finally {
       if (!isCancelled?.()) setLoading(false)
     }
@@ -151,12 +158,14 @@ export function useStudentTendencies() {
     inactiveOnly,
     setInactiveOnly,
     loading,
+    loadError,
     error,
     setError,
     sendingKeys,
     sentKeys,
     schoolId,
     setSchoolId,
+    onSchoolResolved,
     filtered,
     clearFilters,
     sendGuidance,

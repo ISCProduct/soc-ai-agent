@@ -16,7 +16,10 @@ import {
   Typography,
 } from '@mui/material'
 import { authService } from '@/lib/auth'
-import { getAdminSchoolAccess } from '@/lib/admin/school-access'
+import { assertAdminResponseOk, toAdminErrorMessage } from '@/lib/admin/fetch'
+import { getAdminSchoolAccess, toSchoolAccessErrorMessage } from '@/lib/admin/school-access'
+
+const ES_HISTORY_ERROR = 'ES添削の履歴を取得できませんでした'
 
 // ES添削1件分。Backend の es_reviews をそのまま受ける（#1531）。
 type ESReview = {
@@ -76,8 +79,10 @@ function Content({ studentId }: { studentId: string }) {
       .then((access) => {
         if (!cancelled) setSchoolRequired(access.restricted)
       })
-      .catch(() => {
-        if (!cancelled) setSchoolRequired(true)
+      .catch((error: unknown) => {
+        if (cancelled) return
+        setError(toSchoolAccessErrorMessage(error))
+        setLoading(false)
       })
     return () => {
       cancelled = true
@@ -103,14 +108,17 @@ function Content({ studentId }: { studentId: string }) {
       const res = await fetch(`/api/admin/teacher/students/${studentId}/es-reviews?${params}`, {
         headers: authService.getAdminFetchHeaders(),
       })
-      if (!res.ok) throw new Error('ES添削の履歴を取得できませんでした')
+      await assertAdminResponseOk(res, ES_HISTORY_ERROR)
       const data = await res.json()
       if (isCancelled?.()) return
       setReviews(data.es_reviews ?? [])
     } catch (e: unknown) {
       if (isCancelled?.()) return
       setReviews([])
-      setError(e instanceof Error ? e.message : 'ES添削の履歴を取得できませんでした')
+      setError(toAdminErrorMessage(e, {
+        fallback: ES_HISTORY_ERROR,
+        byStatus: { 403: 'この学生のES添削履歴を閲覧する権限がありません。担当の管理者に確認してください。' },
+      }))
     } finally {
       if (!isCancelled?.()) setLoading(false)
     }

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { MenuItem, TextField } from '@mui/material'
-import { getAdminSchoolAccess, type AdminSchool } from '@/lib/admin/school-access'
+import { getAdminSchoolAccess, toSchoolAccessErrorMessage, type AdminSchoolAccess } from '@/lib/admin/school-access'
 
 interface SchoolFilterSelectProps {
   value: number | undefined
@@ -12,45 +12,39 @@ interface SchoolFilterSelectProps {
    * schoolScope が必須のAPIは、解決前に呼ぶと school_id 未指定で 400 になるため、
    * 呼び出し側が初回ロードを待たせるのに使う。error は取得に失敗した場合のみ。
    */
-  onResolved?: (error?: string) => void
+  onResolved?: (error?: string, access?: AdminSchoolAccess) => void
 }
 
 // 学校ごとの絞り込みUI(#798)。
 // 担当校が1校のみの管理者には表示せず自動適用、複数校ならドロップダウン、
 // システム管理者(未割当)には「全学校」を含むドロップダウンを表示する。
 export function SchoolFilterSelect({ value, onChange, onResolved }: SchoolFilterSelectProps) {
-  const [schools, setSchools] = useState<AdminSchool[]>([])
-  const [restricted, setRestricted] = useState(false)
-  const [loaded, setLoaded] = useState(false)
+  const [access, setAccess] = useState<AdminSchoolAccess | null>(null)
 
   useEffect(() => {
     let cancelled = false
-    let failure: string | undefined
-    getAdminSchoolAccess()
-      .then((access) => {
+    void getAdminSchoolAccess().then(
+      (result) => {
         if (cancelled) return
-        setSchools(access.schools)
-        setRestricted(access.restricted)
-        if (access.restricted && access.schools.length > 0) {
-          onChange(access.schools[0].id)
+        setAccess(result)
+        if (result.restricted && result.schools.length > 0) {
+          onChange(result.schools[0].id)
         }
-      })
-      .catch((e: unknown) => {
-        failure = e instanceof Error ? e.message : '学校アクセス情報の取得に失敗しました'
-      })
-      .finally(() => {
-        if (cancelled) return
-        setLoaded(true)
-        onResolved?.(failure)
-      })
+        onResolved?.(undefined, result)
+      },
+      (error: unknown) => {
+        if (!cancelled) onResolved?.(toSchoolAccessErrorMessage(error))
+      },
+    )
     return () => {
       cancelled = true
     }
   }, [])
 
-  if (!loaded || (restricted && schools.length <= 1)) {
+  if (!access || (access.restricted && access.schools.length <= 1)) {
     return null
   }
+  const { restricted, schools } = access
 
   return (
     <TextField

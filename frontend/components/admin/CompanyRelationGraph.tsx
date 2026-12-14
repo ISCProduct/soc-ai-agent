@@ -11,6 +11,7 @@ import ReactFlow, {
 import 'reactflow/dist/style.css'
 import { Alert, Box, Chip, CircularProgress, Stack, Typography } from '@mui/material'
 import { authService } from '@/lib/auth'
+import { assertAdminResponseOk, toAdminErrorMessage } from '@/lib/admin/fetch'
 import { marketColors, marketLabels, type MarketType } from '@/lib/company/data'
 import { layoutCapitalGraph, type CompanyRelationGraph as RelationGraphData } from '@/lib/relation-graph'
 import { sanitizeRelationDescription, displayRelationDescription, isRelationDescriptionFallback } from '@/lib/relation-labels'
@@ -25,6 +26,8 @@ const RELATION_TYPE_LABELS: Record<string, string> = {
   business_subsidy: '補助金（gBiz）',
 }
 
+const RELATION_GRAPH_ERROR = '相関図データの取得に失敗しました'
+
 export default function CompanyRelationGraph({ companyId }: CompanyRelationGraphProps) {
   const [graph, setGraph] = useState<RelationGraphData | null>(null)
   const [loading, setLoading] = useState(true)
@@ -37,15 +40,19 @@ export default function CompanyRelationGraph({ companyId }: CompanyRelationGraph
     fetch(`/api/admin/companies/${companyId}/relation-graph`, {
       headers: authService.getAdminFetchHeaders(),
     })
-      .then((res) => {
-        if (!res.ok) throw new Error('相関図データの取得に失敗しました')
+      .then(async (res) => {
+        await assertAdminResponseOk(res, RELATION_GRAPH_ERROR)
         return res.json()
       })
       .then((data: RelationGraphData) => {
         if (!cancelled) setGraph(data)
       })
-      .catch(() => {
-        if (!cancelled) setError('相関図データの取得に失敗しました')
+      .catch((error: unknown) => {
+        if (cancelled) return
+        setError(toAdminErrorMessage(error, {
+          fallback: RELATION_GRAPH_ERROR,
+          byStatus: { 403: '相関図を閲覧する権限がありません。担当の管理者に確認してください。' },
+        }))
       })
       .finally(() => {
         if (!cancelled) setLoading(false)

@@ -26,9 +26,9 @@ const QUESTION = {
   updated_at: '',
 }
 
-function jsonRes(body: unknown) {
+function jsonRes(body: unknown, status = 200) {
   const raw = JSON.stringify(body)
-  return { ok: true, status: 200, text: async () => raw, json: async () => JSON.parse(raw) }
+  return { ok: status >= 200 && status < 300, status, text: async () => raw, json: async () => JSON.parse(raw) }
 }
 
 type Sent = { method: string; url: string; body: Record<string, unknown> }
@@ -112,4 +112,26 @@ test('システム管理者には追加・生成・編集・削除の操作を�
   expect(await screen.findByRole('button', { name: /質問を追加/ })).toBeTruthy()
   expect(screen.getByRole('button', { name: /AIで自動生成/ })).toBeTruthy()
   expect(screen.getAllByRole('button', { name: '質問を編集' }).length).toBeGreaterThan(0)
+})
+
+test('削除の失敗理由を確認ダイアログに表示し、続けて削除を試せる', async () => {
+  const fetchMock = jest.mocked(global.fetch)
+  const respond = fetchMock.getMockImplementation()!
+  const deletes = jest.fn()
+    .mockResolvedValueOnce(jsonRes({ message: 'この質問の削除は許可されていません' }, 403))
+    .mockResolvedValueOnce({ ok: true, status: 204, text: async () => '' })
+  fetchMock.mockImplementation((input, init) => init?.method === 'DELETE' ? deletes(input) : respond(input, init))
+
+  render(<PageContent />)
+  fireEvent.click((await screen.findAllByRole('button', { name: '質問を削除' }))[0])
+  const dialog = within(screen.getByRole('dialog'))
+  fireEvent.click(dialog.getByRole('button', { name: '削除' }))
+
+  expect(await dialog.findByRole('alert')).toHaveTextContent('この質問の削除は許可されていません')
+  expect(screen.queryByText('質問を削除しました')).not.toBeInTheDocument()
+  fireEvent.click(dialog.getByRole('button', { name: '削除' }))
+
+  expect(await screen.findByText('質問を削除しました')).toBeInTheDocument()
+  expect(deletes).toHaveBeenCalledTimes(2)
+  expect(deletes).toHaveBeenCalledWith('/api/admin/companies/10/interview-questions/1')
 })

@@ -15,6 +15,7 @@ import { AdminPageHeader } from '@/components/admin/AdminPageHeader'
 import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContainer'
 import { AdminTableWrapper } from '@/components/admin/AdminTableWrapper'
 import { EmptyState } from '@/components/common/EmptyState'
+import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { TableSkeletonRows } from '@/components/common/ListSkeleton'
 import { useStudentTendencies } from './useStudentTendencies'
 import { StudentFilters } from './components/StudentFilters'
@@ -41,6 +42,7 @@ export default function PageContent() {
         生徒の適性や進路を断定するものではありません。面談のきっかけとしてご活用ください。
       </Alert>
 
+      <ErrorAlert error={t.loadError} />
       {t.error && (
         <Alert severity="error" onClose={() => t.setError('')} sx={{ mb: 2 }}>
           {t.error}
@@ -52,6 +54,7 @@ export default function PageContent() {
         onQueryChange={(value) => { t.setQuery(value); t.setPage(0) }}
         schoolId={t.schoolId}
         onSchoolChange={(id) => { t.setSchoolId(id); t.setPage(0) }}
+        onSchoolResolved={t.onSchoolResolved}
         inactiveOnly={t.inactiveOnly}
         onInactiveOnlyChange={(checked) => { t.setInactiveOnly(checked); t.setPage(0) }}
         lowMatchOnly={t.lowMatchOnly}
@@ -78,7 +81,7 @@ export default function PageContent() {
             ) : t.students.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={STUDENT_COLUMNS}>
-                  {t.error ? null : t.filtered ? (
+                  {t.loadError || t.error ? null : t.filtered ? (
                     <EmptyState
                       title="条件に合う生徒はいません"
                       description="絞り込みを外すと、担当の生徒全員を表示します。"

@@ -21,8 +21,9 @@ function serverErrorMessage(raw: string): string {
     const parsed: unknown = JSON.parse(raw)
     if (parsed && typeof parsed === 'object') {
       const { error, message } = parsed as { error?: unknown; message?: unknown }
-      if (typeof error === 'string' && error.trim()) return error
-      if (typeof message === 'string' && message.trim()) return message
+      for (const value of [error, message]) {
+        if (typeof value === 'string' && value.trim() && !looksLikeHtml(value)) return value
+      }
     }
   } catch {
     // JSON でないボディは表示に使わない（ALB の HTML 等が混ざるため）
@@ -34,6 +35,20 @@ function serverErrorMessage(raw: string): string {
 class AdminApiError extends UserFacingApiError {
   constructor(message: string, status: number, readonly serverMessage: string) {
     super(message, status)
+  }
+}
+
+function adminResponseError(status: number, raw: string, fallbackMessage: string): AdminApiError {
+  const gatewayLike = looksLikeHtml(raw) || status === 502 || status === 503 || status === 504
+  const serverMessage = gatewayLike ? '' : serverErrorMessage(raw)
+  const message = gatewayLike ? userFacingApiMessage(status, raw) : serverMessage || fallbackMessage
+  return new AdminApiError(message, status, serverMessage)
+}
+
+/** 成功時の本文を消費せず、管理APIの失敗だけを表示用のエラーに変換する。 */
+export async function assertAdminResponseOk(response: Response, fallbackMessage: string): Promise<void> {
+  if (!response.ok) {
+    throw adminResponseError(response.status, await response.text(), fallbackMessage)
   }
 }
 
@@ -59,10 +74,7 @@ export async function adminFetchJson<T>(
   )
 
   if (!res.ok) {
-    const gatewayLike = looksLikeHtml(raw) || res.status === 502 || res.status === 503 || res.status === 504
-    const serverMessage = gatewayLike ? '' : serverErrorMessage(raw)
-    const message = gatewayLike ? userFacingApiMessage(res.status, raw) : serverMessage || fallbackMessage
-    throw new AdminApiError(message, res.status, serverMessage)
+    throw adminResponseError(res.status, raw, fallbackMessage)
   }
 
   if (!raw.trim()) return undefined as T

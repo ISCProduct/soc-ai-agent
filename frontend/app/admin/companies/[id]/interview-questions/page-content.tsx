@@ -84,7 +84,7 @@ export default function PageContent() {
           <Typography color="text.secondary">{isPlatform ? '質問が登録されていません。「質問を追加」から登録してください。' : '質問が登録されていません。'}</Typography>
         </Paper>
       ) : (
-        <QuestionTable questions={q.questions} isPlatform={isPlatform} onEdit={q.openEdit} onDelete={q.setDeleteConfirmId} />
+        <QuestionTable questions={q.questions} isPlatform={isPlatform} onEdit={q.openEdit} onDelete={q.openDelete} />
       )}
 
       {/* 作成/編集ダイアログ */}
@@ -112,8 +112,10 @@ export default function PageContent() {
       {/* 削除確認ダイアログ */}
       <DeleteQuestionDialog
         open={q.deleteConfirmId !== null}
+        error={q.deleteError}
+        deleting={q.deleting}
         onClose={() => q.setDeleteConfirmId(null)}
-        onConfirm={() => q.deleteConfirmId && q.handleDelete(q.deleteConfirmId)}
+        onConfirm={q.handleDelete}
       />
     </AdminFormContainer>
   )
