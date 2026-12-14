@@ -25,6 +25,7 @@ import { PageContainer } from '@/components/admin/PageContainer'
 import { MarkLabel } from '@/components/company-portal/MarkLabel'
 import { ScoutHistoryContent } from '@/components/company-portal/ScoutHistoryContent'
 import { SendScoutDialog } from '@/components/company-portal/SendScoutDialog'
+import { TabPanel, tabA11yProps } from '@/components/common/TabPanel'
 import { companyAuthService } from '@/lib/company/auth'
 import { scoutMark } from '@/lib/company/marks'
 import {
@@ -36,6 +37,7 @@ import {
 type IndustryOption = { id: number; name: string; level: number }
 
 type StudentsTab = 'search' | 'history'
+const TAB_ID_PREFIX = 'company-students'
 
 const PAGE_SIZE = 20
 
@@ -194,7 +196,8 @@ export function StudentSearchContent() {
     setItems((prev) =>
       prev.map((item) => (item.user_id === userId ? { ...item, scout_status: 'sent' } : item)),
     )
-    setScoutTarget(null)
+    // 送信中に閉じて別の学生を開いていたら、そちらのダイアログは閉じない
+    setScoutTarget((current) => (current?.user_id === userId ? null : current))
   }
 
   const renderStudentCard = (student: StudentListItem, index: number) => {
@@ -282,13 +285,14 @@ export function StudentSearchContent() {
         sx={{ mb: 3, borderBottom: 1, borderColor: 'divider' }}
         aria-label="学生を探すと送信履歴"
       >
-        <Tab label="学生を探す" value="search" />
-        <Tab label="送信履歴" value="history" />
+        <Tab label="学生を探す" value="search" {...tabA11yProps(TAB_ID_PREFIX, 'search')} />
+        <Tab label="送信履歴" value="history" {...tabA11yProps(TAB_ID_PREFIX, 'history')} />
       </Tabs>
 
-      {tab === 'history' ? (
+      <TabPanel idPrefix={TAB_ID_PREFIX} value="history" selectedValue={tab}>
         <ScoutHistoryContent />
-      ) : (
+      </TabPanel>
+      <TabPanel idPrefix={TAB_ID_PREFIX} value="search" selectedValue={tab}>
         <>
           <Card
             component="form"
@@ -409,7 +413,7 @@ export function StudentSearchContent() {
             </>
           )}
         </>
-      )}
+      </TabPanel>
 
       {scoutTarget && (
         <SendScoutDialog

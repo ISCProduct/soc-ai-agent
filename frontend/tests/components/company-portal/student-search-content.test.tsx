@@ -15,8 +15,19 @@ jest.mock('next/navigation', () => {
   }
 })
 
+type MockDialogProps = { studentName: string; onClose: () => void; onSent?: () => void }
+// 描画されたダイアログの props（送信完了を後から呼ぶため）
+const mockDialogProps: MockDialogProps[] = []
+
 jest.mock('@/components/company-portal/SendScoutDialog', () => ({
-  SendScoutDialog: () => null,
+  SendScoutDialog: (props: MockDialogProps) => {
+    mockDialogProps.push(props)
+    return (
+      <div role="dialog" aria-label={`${props.studentName}へのスカウト`}>
+        <button onClick={props.onClose}>閉じる</button>
+      </div>
+    )
+  },
 }))
 
 jest.mock('@/components/company-portal/ScoutHistoryContent', () => ({
@@ -58,6 +69,7 @@ function studentPage(name: string, total = 1) {
 describe('StudentSearchContent', () => {
   beforeEach(() => {
     searchParamsStore.tab = ''
+    mockDialogProps.length = 0
     search.mockReset()
     search.mockResolvedValue({ items: [], total: 0 })
     semanticSearch.mockReset()
@@ -355,5 +367,38 @@ describe('StudentSearchContent', () => {
 
     expect(await screen.findByText('学生 ABCDE')).toBeInTheDocument()
     expect(screen.queryByText('未送信')).not.toBeInTheDocument()
+  })
+
+  it('タブと表示中の内容を ARIA で関連付ける', async () => {
+    render(<StudentSearchContent />)
+
+    const tab = await screen.findByRole('tab', { name: '学生を探す' })
+    const panel = screen.getByRole('tabpanel')
+    expect(tab).toHaveAttribute('aria-controls', panel.id)
+    expect(panel).toHaveAttribute('aria-labelledby', tab.id)
+  })
+
+  it('前の学生への送信が後から終わっても、開き直した別の学生のダイアログは閉じない', async () => {
+    search.mockResolvedValue({
+      items: [
+        { user_id: 7, name: '山田太郎', tags: [] },
+        { user_id: 8, name: '佐藤花子', tags: [] },
+      ],
+      total: 2,
+    })
+    render(<StudentSearchContent />)
+    await screen.findByText('山田太郎')
+    const [scoutA, scoutB] = screen.getAllByRole('button', { name: 'スカウトを送る' })
+
+    fireEvent.click(scoutA)
+    const sentA = mockDialogProps[mockDialogProps.length - 1].onSent
+    fireEvent.click(screen.getByRole('button', { name: '閉じる' }))
+    fireEvent.click(scoutB)
+    expect(screen.getByRole('dialog', { name: '佐藤花子へのスカウト' })).toBeInTheDocument()
+
+    // 山田さんへの送信がいま終わった
+    await act(async () => sentA?.())
+
+    expect(screen.getByRole('dialog', { name: '佐藤花子へのスカウト' })).toBeInTheDocument()
   })
 })
