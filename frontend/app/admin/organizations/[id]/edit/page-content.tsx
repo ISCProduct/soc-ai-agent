@@ -17,6 +17,7 @@ import { authService } from '@/lib/auth'
 import { useRequirePlatformAdmin } from '@/lib/admin/use-require-platform-admin'
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader'
 import { OrganizationSchoolsSection } from '@/components/admin/OrganizationSchoolsSection'
+import { OrganizationEmailDomainsSection } from '@/components/admin/OrganizationEmailDomainsSection'
 import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContainer'
 import { ErrorAlert } from '@/components/common/ErrorAlert'
 
@@ -41,6 +42,8 @@ export default function PageContent() {
   const [plan, setPlan] = useState('free')
   const [contractStartDate, setContractStartDate] = useState('')
   const [contractEndDate, setContractEndDate] = useState('')
+  // 学園のメールのドメイン（SOCAIAGENT-987）。読み込んだ値を欄の初期値にする
+  const [emailDomains, setEmailDomains] = useState<string[] | null>(null)
 
   useEffect(() => {
     if (!id || !platformReady) return
@@ -59,6 +62,7 @@ export default function PageContent() {
         setPlan(org.plan || 'free')
         setContractStartDate(org.contract_start_date ? org.contract_start_date.slice(0, 10) : '')
         setContractEndDate(org.contract_end_date ? org.contract_end_date.slice(0, 10) : '')
+        setEmailDomains(Array.isArray(org.email_domains) ? org.email_domains : [])
         setLoading(false)
       })
       .catch(() => {
@@ -158,6 +162,7 @@ export default function PageContent() {
             </Stack>
           </CardContent>
         </Card>
+        {emailDomains && <OrganizationEmailDomainsSection organizationId={id} initial={emailDomains} />}
         {/* 学園の読み込みに失敗したときは、学校の欄も出さない（学園が無い可能性がある） */}
         {savedName && <OrganizationSchoolsSection organizationId={id} organizationName={savedName} />}
       </Stack>

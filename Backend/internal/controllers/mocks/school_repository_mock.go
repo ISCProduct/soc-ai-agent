@@ -48,14 +48,6 @@ func (m *SchoolRepositoryMock) List(organizationID *uint, limit, offset int) ([]
 	return nil, 0, args.Error(2)
 }
 
-func (m *SchoolRepositoryMock) SAMLStatuses(_ context.Context, schoolIDs []uint) (map[uint]string, error) {
-	args := m.Called(schoolIDs)
-	if v := args.Get(0); v != nil {
-		return v.(map[uint]string), args.Error(1)
-	}
-	return nil, args.Error(1)
-}
-
 // WithOrganizationLock は Return(nil) なら fn を自分自身で呼ぶ（トランザクションは無い）。エラーを返すと fn を呼ばない。
 func (m *SchoolRepositoryMock) WithOrganizationLock(_ context.Context, organizationID uint, fn func(tx repository.SchoolRepository) error) error {
 	if err := m.Called(organizationID).Error(0); err != nil {
