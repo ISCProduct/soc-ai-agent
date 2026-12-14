@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"os"
 	"time"
 
@@ -79,11 +80,27 @@ func (s *S3UploadService) UploadReader(ctx context.Context, key, mimeType string
 // PresignGetURL returns a presigned GET URL valid for the given duration.
 // key is the S3 object key (DriveFileID stored in InterviewVideo).
 func (s *S3UploadService) PresignGetURL(ctx context.Context, key string, expires time.Duration) (string, error) {
+	return s.presignGet(ctx, key, "inline", expires)
+}
+
+// PresignDownloadURL は保存用（attachment）の署名付き GET URL を返す。
+// fileName は日本語でも崩れないよう mime.FormatMediaType で符号化する（SOCAIAGENT-916）。
+func (s *S3UploadService) PresignDownloadURL(ctx context.Context, key, fileName string, expires time.Duration) (string, error) {
+	disposition := "attachment"
+	if fileName != "" {
+		if v := mime.FormatMediaType("attachment", map[string]string{"filename": fileName}); v != "" {
+			disposition = v
+		}
+	}
+	return s.presignGet(ctx, key, disposition, expires)
+}
+
+func (s *S3UploadService) presignGet(ctx context.Context, key, disposition string, expires time.Duration) (string, error) {
 	presignClient := s3.NewPresignClient(s.client)
 	req, err := presignClient.PresignGetObject(ctx, &s3.GetObjectInput{
 		Bucket:                     aws.String(s.bucket),
 		Key:                        aws.String(key),
-		ResponseContentDisposition: aws.String("inline"),
+		ResponseContentDisposition: aws.String(disposition),
 	}, s3.WithPresignExpires(expires))
 	if err != nil {
 		return "", fmt.Errorf("presign: %w", err)

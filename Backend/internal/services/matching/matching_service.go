@@ -5,6 +5,7 @@ import (
 	"Backend/domain/valueobject"
 	"Backend/internal/aimodel"
 	"Backend/internal/config"
+	"Backend/internal/jobpref"
 	"Backend/internal/matchrank"
 	"Backend/internal/models"
 	"Backend/internal/openai"
@@ -17,8 +18,13 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
+	"unicode/utf8"
+
+	"golang.org/x/text/width"
 )
 
 type MatchingService struct {
@@ -32,6 +38,8 @@ type MatchingService struct {
 	calibration CalibrationWeightReader
 	// 本人が選んだ職種の希望（SOCAIAGENT-670）。未注入なら加点しない。
 	jobPref JobPreferenceReader
+	// 本人の希望（分野・勤務地。SOCAIAGENT-850）。未注入なら段で並べない。
+	preference PreferenceReader
 }
 
 // AssessmentScoreReader は最新の標準適性検査のカテゴリ別スコアを返す。未受検なら nil。
@@ -130,6 +138,8 @@ func (s *MatchingService) CalculateMatching(ctx context.Context, userID uint, se
 
 	// 本人が選んだ職種の募集がある企業（加点のみ。取得に失敗しても推薦は続ける）
 	hiring := s.companiesHiringSelectedJob(sessionID, companyIDs)
+	// 希望（分野・勤務地）があれば段で並べる。職種の加点は段に吸収する（SOCAIAGENT-850）
+	pref, tiered := s.SessionPreference(ctx, userID, sessionID)
 
 	axisWeights := s.loadCalibrationAxisWeights()
 	if len(axisWeights) > 0 {
@@ -168,9 +178,14 @@ func (s *MatchingService) CalculateMatching(ctx context.Context, userID uint, se
 		match := s.calculateMatchScoreFor(scoreMap, profile, axisWeights, &informative)
 		if hiring[company.ID] {
 			match.JobMatched = true
-			if jobBonusEnabled() {
+			if jobBonusEnabled() && !tiered {
 				match.MatchScore = applyJobBonus(match.MatchScore)
 			}
+		}
+		if tiered {
+			tier, checks := jobpref.Evaluate(pref, company.Industry, company.Location, hiring[company.ID])
+			match.PreferenceTier = int(tier)
+			match.PreferenceChecks = jobpref.EncodeChecks(checks)
 		}
 		if merged {
 			before = append(before, s.calculateMatchScoreFor(chatOnly, profile, axisWeights, &informative).MatchScore)
@@ -202,6 +217,8 @@ func (s *MatchingService) CalculateMatching(ctx context.Context, userID uint, se
 			userID, len(after), meanOf(before), medianOf(before), meanOf(after), medianOf(after))
 	}
 
+	logPreferenceTiers(userID, tiered, pending)
+
 	if skippedNoProfile > 0 {
 		log.Printf("[CalculateMatching] Skipped %d of %d published companies without weight profile\n",
 			skippedNoProfile, len(companies))
@@ -220,7 +237,7 @@ func (s *MatchingService) CalculateMatching(ctx context.Context, userID uint, se
 	}
 	s.applyAIReasonsToTopMatches(ctx, pending, reasonScores)
 
-	matchCount, err := s.matchRepo.CreateOrUpdateBatch(pending)
+	matchCount, err := s.matchRepo.CreateOrUpdateBatch(userID, sessionID, pending)
 	if err != nil {
 		return fmt.Errorf("failed to save matches: %w", err)
 	}
@@ -291,7 +308,7 @@ func (s *MatchingService) applyAIReasonsToTopMatches(
 
 // topMatchesByScore は MatchScore 降順の上位 limit 件を返す。
 // pending の並び順は保存順に影響するため変更せず、スライスだけ複製して並べ替える。
-// 同点は DB の FindTopMatchesByUserAndSession と同じ副キー（matchrank）で決める。
+// 希望の段（SOCAIAGENT-850）が先で、同じ段の中は DB の FindTopMatchesByUserAndSession と同じ並び（matchrank）。
 func topMatchesByScore(pending []*models.UserCompanyMatch, limit int) []*models.UserCompanyMatch {
 	if limit <= 0 || len(pending) == 0 {
 		return nil
@@ -300,6 +317,9 @@ func topMatchesByScore(pending []*models.UserCompanyMatch, limit int) []*models.
 	copy(sorted, pending)
 	sort.Slice(sorted, func(i, j int) bool {
 		a, b := sorted[i], sorted[j]
+		if a.PreferenceTier != b.PreferenceTier {
+			return a.PreferenceTier > b.PreferenceTier
+		}
 		return matchrank.Less(a.MatchScore, a.UserID, a.CompanyID, a.ID, b.MatchScore, b.UserID, b.CompanyID, b.ID)
 	})
 	if limit > len(sorted) {
@@ -477,7 +497,12 @@ func CalculateCategoryMatch(userScore, companyWeight float64) float64 {
 	return math.Max(0.0, math.Min(100.0, 100.0-diff))
 }
 
-// GetTopMatches マッチング度の高い企業を取得
+// GetTopMatchesByScore は希望の段を入れない志向の近さの順の上位（メールのレポート用。SOCAIAGENT-850）。
+func (s *MatchingService) GetTopMatchesByScore(ctx context.Context, userID uint, sessionID string, limit int) ([]*models.UserCompanyMatch, error) {
+	return s.matchRepo.FindTopMatchesByScore(ctx, userID, sessionID, limit)
+}
+
+// GetTopMatches は推薦一覧の並び（希望の段 → 志向の近さ）の上位
 func (s *MatchingService) GetTopMatches(ctx context.Context, userID uint, sessionID string, limit int) ([]*models.UserCompanyMatch, error) {
 	return s.matchRepo.FindTopMatchesByUserAndSession(userID, sessionID, limit)
 }
@@ -589,8 +614,38 @@ func (s *MatchingService) GenerateMatchReason(ctx context.Context, match *models
 	if reason == "" {
 		return BuildMatchReason(match, userScores), nil
 	}
+	if why := invalidMatchReason(reason, userPrompt); why != "" {
+		// 本文は出さない
+		log.Printf("[GenerateMatchReason] AI reason rejected (%s), fallback to template", why)
+		return BuildMatchReason(match, userScores), nil
+	}
 	match.MatchReasonPromptVersion = promptVersion
 	return reason, nil
+}
+
+// matchReasonMaxRunes は AI の理由文として使う上限。プロンプトの指定（120〜220字程度）に余裕を持たせた値（SOCAIAGENT-702）。
+const matchReasonMaxRunes = 300
+
+var reasonNumberPattern = regexp.MustCompile(`[0-9]+(?:\.[0-9]+)?`)
+
+// invalidMatchReason は AI の理由文を使えない理由を返す（使えるなら空）。
+// 長すぎる文と、入力（ユーザープロンプト）に無い数字を書いた文を弾く。年収・従業員数のように
+// 渡していない事実を数字付きで書く誤りを、学生に見せないため（SOCAIAGENT-702）。
+// ponytail: 事実の照合は数字だけ。数字を含まない創作（存在しない制度名など）は通る。必要になったら固有名詞の照合を足す。
+func invalidMatchReason(reason, userPrompt string) string {
+	if utf8.RuneCountInString(reason) > matchReasonMaxRunes {
+		return "too_long"
+	}
+	// 入力も同じパターンで数字に分け、数字として完全に一致したものだけ通す。
+	// 部分一致だと、入力の 82.5 を根拠に「従業員82名」「年収8万円」が通るため（PR #2517 のレビュー）。
+	// 桁区切りのカンマはパターンに含めないので、両側とも「1」「200」に分かれ、同じ書き方どうしで一致する。
+	inputNumbers := reasonNumberPattern.FindAllString(width.Narrow.String(userPrompt), -1)
+	for _, n := range reasonNumberPattern.FindAllString(width.Narrow.String(reason), -1) {
+		if !slices.Contains(inputNumbers, n) {
+			return "number_not_in_input"
+		}
+	}
+	return ""
 }
 
 // ReasonUsesAI はマッチング理由を AI で生成する設定かを返す。費用の見積もりに使う。

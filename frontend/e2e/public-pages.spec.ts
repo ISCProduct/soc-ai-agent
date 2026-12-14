@@ -10,6 +10,7 @@ const PUBLIC_PAGES = [
   { path: '/company-entry', mustSee: '企業情報登録フォーム' },
   { path: '/login', mustSee: 'ログイン' },
   { path: '/privacy', mustSee: 'プライバシー' },
+  { path: '/contact', mustSee: 'お問い合わせ' },
 ]
 
 // h1 を1つ持つべき公開ページ。スクリーンリーダーと検索エンジンは h1 で
@@ -44,8 +45,8 @@ test.describe('公開ページは未ログインで到達できる', () => {
     await page.goto('/company-entry')
 
     // 「ログイン不要」と書いてある以上、実際に入力できる必要がある。
-    await expect(page.getByText('ログイン不要でご利用いただけます')).toBeVisible()
-    const nameField = page.getByLabel('企業名 *')
+    await expect(page.getByRole('paragraph').filter({ hasText: 'ログイン不要でご利用いただけます' })).toBeVisible()
+    const nameField = page.getByRole('textbox', { name: /^企業名/ })
     await nameField.fill('テスト株式会社')
     await expect(nameField).toHaveValue('テスト株式会社')
   })

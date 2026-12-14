@@ -106,6 +106,7 @@ GET /api/admin/profile-recalculation/history
 GET /api/admin/schools
 POST /api/admin/schools
 GET /api/admin/schools/:id
+PUT /api/admin/schools/:id
 GET /api/admin/schools/:id/company-applications
 POST /api/admin/schools/:id/company-applications/:appId/approve
 POST /api/admin/schools/:id/company-applications/:appId/reject
@@ -276,6 +277,7 @@ POST /api/company-portal/students/:userID/tags
 DELETE /api/company-portal/students/:userID/tags/:tagID
 POST /api/company-portal/students/semantic-search
 GET /api/company-portal/tags
+POST /api/contact
 GET /api/entitlements
 POST /api/es/review
 POST /api/es/rewrite

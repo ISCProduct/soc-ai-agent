@@ -145,3 +145,21 @@ func TestEmailService_SendScheduleReminderEmail(t *testing.T) {
 		t.Fatalf("宛先が空でも送った: err=%v count=%d", err, len(rec.messages))
 	}
 }
+
+// log は送ったふりをするだけなので、送れる手段とは数えない（お問い合わせが 503 にする根拠。SOCAIAGENT-895）。
+func TestCanDeliver(t *testing.T) {
+	t.Setenv("EMAIL_PROVIDER", "")
+	t.Setenv("RESEND_API_KEY", "")
+	t.Setenv("SMTP_HOST", "")
+	if NewEmailService().CanDeliver() {
+		t.Error("log なのに CanDeliver = true")
+	}
+	t.Setenv("SMTP_HOST", "smtp.example.com")
+	if !NewEmailService().CanDeliver() {
+		t.Error("smtp なのに CanDeliver = false")
+	}
+	var nilSvc *EmailService
+	if nilSvc.CanDeliver() {
+		t.Error("nil なのに CanDeliver = true")
+	}
+}
