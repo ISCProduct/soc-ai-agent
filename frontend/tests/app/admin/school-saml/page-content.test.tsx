@@ -181,6 +181,14 @@ describe('?school_id= で学校を選んで開く', () => {
     expect(await screen.findByRole('combobox', { name: '学校' })).toHaveTextContent('B校')
   })
 
+  it('プルダウンで学校を切り替えたら、URL の school_id も今の学校に置き換える（履歴は増やさない）', async () => {
+    window.history.pushState({}, '', '/admin/school-saml?school_id=2')
+    render(<PageContent />)
+    await waitFor(() => expect(global.fetch).toHaveBeenCalledWith('/api/admin/schools/2/saml', expect.anything()))
+    await switchTo('A校')
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/admin/school-saml?school_id=1', { scroll: false }))
+  })
+
   it('担当外（選べない）学校の ID は無視して、先頭の学校を開く', async () => {
     window.history.pushState({}, '', '/admin/school-saml?school_id=99')
     render(<PageContent />)

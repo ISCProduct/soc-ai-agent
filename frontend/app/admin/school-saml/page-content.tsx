@@ -332,7 +332,12 @@ export default function PageContent() {
           select
           label="学校"
           value={schoolId ?? ''}
-          onChange={(e) => setSchoolId(Number(e.target.value))}
+          onChange={(e) => {
+            const id = Number(e.target.value)
+            setSchoolId(id)
+            // 再読み込み・共有で今の学校が開くよう URL も置き換える（履歴は増やさない）
+            router.replace(`/admin/school-saml?school_id=${id}`, { scroll: false })
+          }}
           // 保存の応答が別の学校の欄を上書きしないよう、保存中は切り替えさせない
           disabled={saving}
           sx={{ mb: 3, minWidth: 280 }}

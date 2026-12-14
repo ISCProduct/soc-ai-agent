@@ -95,7 +95,7 @@ func TestAdminSchoolController_Create_Errors(t *testing.T) {
 		{name: "同じ学園に同名校", body: `{"organization_id":7,"name":"学校"}`,
 			createErr: &mysql.MySQLError{Number: 1062}, wantCode: http.StatusConflict, wantMsg: "この学園には同じ名前の学校がすでにあります"},
 		{name: "名前が長すぎ", body: `{"organization_id":7,"name":"` + strings.Repeat("a", 256) + `"}`, wantCode: http.StatusBadRequest},
-		{name: "学園の指定なし", body: `{"name":"学校"}`, wantCode: http.StatusBadRequest},
+		{name: "学園の指定なし", body: `{"name":"学校"}`, wantCode: http.StatusBadRequest, wantMsg: "学園を指定してください"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

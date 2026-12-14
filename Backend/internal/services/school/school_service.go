@@ -27,7 +27,7 @@ var (
 	ErrSchoolNameDuplicate = errors.New("この学園には同じ名前の学校がすでにあります")
 	// ErrOrganizationNotFound は存在しない学園への登録（学園の行が無い、または fk_schools_organization の違反）。
 	ErrOrganizationNotFound   = repository.ErrOrganizationNotFound
-	ErrSchoolOrgRequired      = errors.New("organization_id is required")
+	ErrSchoolOrgRequired      = errors.New("学園を指定してください")
 	ErrSchoolAlreadyAssigned  = errors.New("admin already assigned to this school")
 	ErrCompanyAlreadyApproved = errors.New("company already approved for this school")
 	// ErrInvalidVideoRetention は 30/90/180/期限なし 以外を拒否する。
