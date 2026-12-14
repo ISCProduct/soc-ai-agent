@@ -151,7 +151,11 @@ baseline_unusable() {
 # 基準と比べる（定期実行。SOCAIAGENT-663）。劣化なら 1 を返す。
 compare_baseline() {
   local t="$1" baseline="$BASELINE_DIR/$1.json"
-  write_baseline_candidate "$OUT/head-$t.json" "$OUT/baseline-$t.json"
+  # 失敗した実行（1件も測れなかった・実行の失敗）の結果は基準の候補にしない。
+  # 手順どおりにコミットすると、壊れた結果が基準になる
+  if [ "$failed" -eq 0 ]; then
+    write_baseline_candidate "$OUT/head-$t.json" "$OUT/baseline-$t.json" || return 1
+  fi
   if [ ! -f "$baseline" ]; then
     baseline_unusable "$t" "基準（\`$baseline\`）が無い" \
       "アーティファクトの \`baseline-$t.json\` を基準としてコミットしてください。"
@@ -174,6 +178,15 @@ compare_baseline() {
     baseline_unusable "$t" "固定セットが基準を取ったときと違う" "基準を取り直してください。" || rc=$?
     summary '````' "$(head -60 "$OUT/diff-$t.txt")" '````'
     return "$rc"
+  fi
+  # 実行回数が違うと、σ・破損率・p95 の母数が変わって比べられない
+  local base_runs head_runs
+  base_runs="$(json_field "$baseline" runs_per_case 2>/dev/null || true)"
+  head_runs="$(json_field "$OUT/head-$t.json" runs_per_case 2>/dev/null || true)"
+  if [ "$base_runs" != "$head_runs" ]; then
+    baseline_unusable "$t" "実行回数が基準と違う（基準 ${base_runs:-不明} 回 / 今回 ${head_runs:-不明} 回）" \
+      "基準と同じ回数で測るか、基準を取り直してください。"
+    return $?
   fi
   local rc=0
   if "$OUT/aibench-head" -diff "$baseline,$OUT/head-$t.json" >"$OUT/diff-$t.txt" 2>&1; then

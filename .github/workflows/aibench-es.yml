@@ -6,26 +6,31 @@ name: AI Bench (ES)
 # aibench.yml（PR＋手動）とは分ける。あちらはフォークの PR のためにキー未設定を成功扱いにするが、
 # 定期実行で成功扱いにすると「未計測」と「劣化なし」が区別できない。
 #
-#   - 起動: 毎週月曜 03:00 JST（schedule）と手動実行（workflow_dispatch）。PR では走らせない
+#   - 起動: 手動実行（workflow_dispatch）。PR では走らせない。
+#           毎週月曜 03:00 JST の定期実行は、基準（baseline/es.json）が main に入ってから有効にする（下の schedule）
 #   - 比較: docs/research/ai-eval/baseline/es.json（集計値だけ。LLM の出力は含めない）
-#   - 費用: AIBENCH_MAX_COST_USD（既定 $1.00、概算の上限見積もり）を超えるなら API を呼ばずに失敗
+#   - 費用: AIBENCH_MAX_COST_USD（既定 $1.50、概算の上限見積もり）を超えるなら API を呼ばずに失敗。
+#           CI の RAG は既定の gpt-4o で測り、gpt-4o・42件×2回の概算が約 $1.20 になる（実費はもっと低い）
 #   - 通知: 失敗（劣化・未計測・RAG の起動失敗を含む）を Discord の既存 Webhook へ
 #
 # GitHub の schedule と workflow_dispatch は、既定ブランチ（main）にあるワークフローだけが対象になる。
 # develop に入れただけでは動かない。基準の取り直しは docs/research/ai-eval/README.md を参照。
+#
+# 定期実行を有効にするとき（基準を main に入れる PR で）、次の schedule のコメントを外す。
+# 定期実行（AIBENCH_REQUIRE_BASELINE=1）は、基準が無い・壊れている・固定セットや実行回数が違うときも失敗にする。
 
 on:
-  schedule:
-    # 月曜 03:00 JST = 日曜 18:00 UTC
-    - cron: '0 18 * * 0'
+  # schedule:
+  #   # 月曜 03:00 JST = 日曜 18:00 UTC
+  #   - cron: '0 18 * * 0'
   workflow_dispatch:
     inputs:
       runs:
         description: 同一入力の実行回数（基準と同じ回数で比べる）
         default: '2'
       max_cost_usd:
-        description: 1回の実行の上限（USD、概算の上限見積もり）
-        default: '1.00'
+        description: 1回の実行の上限（USD、概算の上限見積もり。gpt-4o・42件×2回で約 1.20）
+        default: '1.50'
 
 permissions:
   contents: read
@@ -37,12 +42,14 @@ concurrency:
 jobs:
   aibench-es:
     name: AI Bench (ES)
+    # フォークで schedule が有効になっても走らせない（キー未設定の失敗通知のノイズを避ける）
+    if: github.repository == 'ISCProduct/soc-ai-agent'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
       AIBENCH_TARGETS: es
       AIBENCH_RUNS: ${{ github.event.inputs.runs || '2' }}
-      AIBENCH_MAX_COST_USD: ${{ github.event.inputs.max_cost_usd || '1.00' }}
+      AIBENCH_MAX_COST_USD: ${{ github.event.inputs.max_cost_usd || '1.50' }}
       AIBENCH_BASE_REF: ''
       AIBENCH_BASELINE_DIR: docs/research/ai-eval/baseline
       AIBENCH_REQUIRE_KEY: '1'
@@ -148,7 +155,7 @@ jobs:
           DISCORD_RELEASE_WEBHOOK_URL: ${{ secrets.DISCORD_RELEASE_WEBHOOK_URL }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          ./automation/ops/notify-discord.sh "⚠️ AI 評価（ES 添削）の週次実行が失敗しました（劣化・未計測・RAG の起動失敗のいずれか）。サマリーを確認してください: $RUN_URL"
+          ./automation/ops/notify-discord.sh "⚠️ AI 評価（ES 添削）の実行が失敗しました（理由は実行のサマリーを確認してください）: $RUN_URL"
 
       - name: RAG を止める
         if: always()

@@ -56,7 +56,7 @@ if [ -n "$dry" ] && [ -z "$out" ]; then
   exit 0
 fi
 cat >"$out" <<JSON
-{"target": "es", "manifest_sha256": "${FAKE_SHA:-aaa}", "measured_runs": 4,
+{"target": "es", "manifest_sha256": "${FAKE_SHA:-aaa}", "measured_runs": ${FAKE_MEASURED:-4}, "runs_per_case": ${FAKE_RUNS:-2},
  "cases_detail": [{"case_id": "es-1"}], "observations": [{"case_id": "es-1", "error": "LLM の出力（基準に入れてはいけない）"}]}
 JSON
 echo "es / model=fake"
@@ -100,7 +100,7 @@ check "基準の候補に呼び出しごとの記録（LLM の出力）を含め
 grep -q '"cases_detail"' "$WORK/out/baseline-es.json"
 check "基準の候補に集計値は残す" $?
 
-printf '{"target": "es", "manifest_sha256": "aaa"}\n' >"$BASE/es.json"
+printf '{"target": "es", "manifest_sha256": "aaa", "runs_per_case": 2}\n' >"$BASE/es.json"
 run OPENAI_API_KEY=dummy AIBENCH_BASELINE_DIR="$BASE" FAKE_DIFF_RC=0
 rc=$?
 check "基準と比べて劣化が無ければ成功する" "$([ "$rc" = 0 ] && echo 0 || echo 1)"
@@ -157,7 +157,25 @@ printf '{"target": "es"}\n' >"$BASE/es.json"
 run "${REQ[@]}"
 rc=$?
 check "定期実行で基準に manifest_sha256 が無ければ失敗する" "$([ "$rc" = 1 ] && echo 0 || echo 1)"
-printf '{"target": "es", "manifest_sha256": "aaa"}\n' >"$BASE/es.json"
+printf '{"target": "es", "manifest_sha256": "aaa", "runs_per_case": 2}\n' >"$BASE/es.json"
+
+# 実行回数が基準と違うと、母数が変わるので比べられない
+run "${REQ[@]}" FAKE_DIFF_RC=0 FAKE_RUNS=3
+rc=$?
+check "定期実行で実行回数が基準と違えば失敗する" "$([ "$rc" = 1 ] && echo 0 || echo 1)"
+grep -q "実行回数が基準と違う" "$WORK/summary"
+check "実行回数の違いをサマリーに出す" $?
+run OPENAI_API_KEY=dummy AIBENCH_BASELINE_DIR="$BASE" FAKE_DIFF_RC=0 FAKE_RUNS=3
+rc=$?
+check "手動実行では実行回数が違っても成功する（警告のみ）" "$([ "$rc" = 0 ] && echo 0 || echo 1)"
+
+# 1件も測れなかった実行は失敗にし、その結果を基準の候補にしない
+run "${REQ[@]}" FAKE_DIFF_RC=0 FAKE_MEASURED=0
+rc=$?
+check "1件も計測できなければ失敗する" "$([ "$rc" = 1 ] && echo 0 || echo 1)"
+grep -q "1件も計測できませんでした" "$WORK/summary"
+check "計測できなかった理由をサマリーに出す" $?
+check "計測できなかった実行は基準の候補を出力しない" "$(test ! -f "$WORK/out/baseline-es.json" && echo 0 || echo 1)"
 
 # base と比べる従来の経路では基準を使わない（AIBENCH_BASELINE_DIR が空なら比べない）
 run OPENAI_API_KEY=dummy FAKE_DIFF_RC=1
