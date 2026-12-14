@@ -64,8 +64,8 @@ func TestApply_RecordsCollectiveApplied(t *testing.T) {
 	s := &ApplicationService{appRepo: repositories.NewUserApplicationStatusRepository(db), matchRepo: repo, collective: collective}
 
 	mock.ExpectBegin()
-	mock.ExpectQuery("SELECT \\* FROM `user_application_statuses` WHERE user_id = \\? AND company_id = \\? AND status NOT IN \\(\\?,\\?,\\?\\)").
-		WithArgs(uint(1), uint(10), "accepted", "withdrawn", "rejected", sqlmock.AnyArg()).
+	mock.ExpectQuery("SELECT \\* FROM `user_application_statuses` WHERE user_id = \\? AND company_id = \\? AND \\(status NOT IN \\(\\?,\\?,\\?\\)").
+		WithArgs(uint(1), uint(10), "accepted", "withdrawn", "rejected", "rejected", sqlmock.AnyArg(), sqlmock.AnyArg()).
 		WillReturnError(gorm.ErrRecordNotFound)
 	mock.ExpectExec("INSERT INTO `user_application_statuses`").
 		WillReturnResult(sqlmock.NewResult(100, 1))
