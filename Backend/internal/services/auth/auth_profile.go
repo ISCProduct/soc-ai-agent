@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"Backend/domain/repository"
 	"Backend/internal/config"
 	"Backend/internal/services/shared"
 	"context"
@@ -60,13 +61,21 @@ func (s *AuthService) UpdateProfile(req UpdateProfileRequest) (*AuthResponse, er
 		return nil, errors.New("user not found")
 	}
 
+	// 書くのは、このリクエストで決まった項目だけ（SOCAIAGENT-968）。空の名前・志望区分は「変えない」なので書かない。
+	// 読んだ時点の値で書き戻すと、その間に管理画面で直した名前などを消してしまう。
+	changes := repository.ProfileChanges{
+		SchoolName:               &req.SchoolName, // 空文字でも、送られた学校名をそのまま保存する
+		CertificationsAcquired:   &req.CertificationsAcquired,
+		CertificationsInProgress: &req.CertificationsInProgress,
+	}
 	if req.Name != "" {
 		user.Name = req.Name
+		changes.Name = &req.Name
 	}
 	if req.TargetLevel != "" {
 		user.TargetLevel = req.TargetLevel
+		changes.TargetLevel = &req.TargetLevel
 	}
-	// Always persist the provided school name, even when it is an empty string.
 	user.SchoolName = req.SchoolName
 	// 一時的な DB エラーで在学生の school_id を消さない。消すと担当校の教員の一覧から
 	// 黙って外れる。解決を試みられたときだけ反映する（ゲスト昇格と同じ方針 / #1675）。
@@ -76,11 +85,12 @@ func (s *AuthService) UpdateProfile(req UpdateProfileRequest) (*AuthResponse, er
 				user.ID, user.OrganizationID, req.SchoolName)
 		}
 		user.SchoolID = schoolID
+		changes.SetSchoolID, changes.SchoolID = true, schoolID
 	}
 	user.CertificationsAcquired = req.CertificationsAcquired
 	user.CertificationsInProgress = req.CertificationsInProgress
 
-	saved, err := s.userRepo.UpdateProfile(context.Background(), user)
+	saved, err := s.userRepo.UpdateProfile(context.Background(), user.ID, changes)
 	if err != nil {
 		return nil, fmt.Errorf("failed to update user: %w", err)
 	}

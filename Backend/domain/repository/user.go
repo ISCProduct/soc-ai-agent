@@ -31,10 +31,11 @@ type UserRepository interface {
 	SetPasswordResetToken(ctx context.Context, userID uint, tokenHash string, expires time.Time) (bool, error)
 	// CompletePasswordReset はトークンのハッシュが一致し期限内の行に限って、パスワードを替えトークンを消す。
 	CompletePasswordReset(ctx context.Context, userID uint, tokenHash, newPasswordHash string, now time.Time) (bool, error)
-	// UpdateProfile は本人が編集するプロフィールの列だけを書く（未退会の行に限る）。
-	UpdateProfile(ctx context.Context, user *models.User) (bool, error)
-	// AdminUpdateUser は管理画面で変えられる列（is_admin・role・name・target_level・school_name）だけを書く（未退会の行に限る）。
-	AdminUpdateUser(ctx context.Context, user *models.User) (bool, error)
+	// UpdateProfile は本人のプロフィール編集で、changes に入っている列だけを書く（未退会の行に限る）。
+	UpdateProfile(ctx context.Context, userID uint, changes ProfileChanges) (bool, error)
+	// AdminUpdateUser は管理画面のユーザー編集で、changes に入っている列だけを書く（未退会の行に限る）。
+	// 書く項目が無いときは書かず、未退会の行があるかだけを返す。
+	AdminUpdateUser(ctx context.Context, userID uint, changes AdminUserChanges) (bool, error)
 	// LinkSAMLIdentity は SAML の本人を結びつける。resetCredentials ならメール未確認の行に限り、認証情報も消す。
 	LinkSAMLIdentity(ctx context.Context, user *models.User, resetCredentials bool) (bool, error)
 	// PromoteGuestUser はゲスト行を本登録内容で条件付き更新する（SOCAIAGENT-721）。
@@ -58,4 +59,28 @@ type PendingRegistrationRepository interface {
 	DeleteByEmail(email string) error
 	// DeleteExpired は期限切れ（expires_at <= now）の仮登録を最大 limit 件だけ消し、消した件数を返す。
 	DeleteExpired(now time.Time, limit int) (int64, error)
+}
+
+// AdminUserChanges は管理画面のユーザー編集で、リクエストに含まれていた項目（SOCAIAGENT-968）。
+// nil の項目は書かない。リクエストに無い列を読んだ時点の値で書き戻すと、その間に別の管理者が
+// 変えた値（権限の取り消しなど）を戻してしまうため。
+type AdminUserChanges struct {
+	IsAdmin     *bool
+	Role        *string
+	Name        *string
+	TargetLevel *string
+	SchoolName  *string
+}
+
+// ProfileChanges は本人のプロフィール編集で書く項目（SOCAIAGENT-968）。nil の項目は書かない。
+type ProfileChanges struct {
+	Name                     *string
+	TargetLevel              *string
+	SchoolName               *string
+	CertificationsAcquired   *string
+	CertificationsInProgress *string
+	// SetSchoolID が true のときだけ school_id を書く（SchoolID が nil なら NULL にする）。
+	// 学校名から school_id を解決できなかったとき（DB の一時的な失敗など）は書かない。
+	SetSchoolID bool
+	SchoolID    *uint
 }

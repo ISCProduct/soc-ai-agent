@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"Backend/domain/repository"
 	"Backend/internal/models"
 
 	sqlmock "github.com/DATA-DOG/go-sqlmock"
@@ -106,6 +107,16 @@ func TestUserUpdates_WriteOnlyPurposeColumns(t *testing.T) {
 			AllowTrainingUse: true, AllowScoutVisibility: true, AllowCollectiveInsight: true,
 		}
 	}
+	allProfile := func() repository.ProfileChanges {
+		s := func(v string) *string { return &v }
+		return repository.ProfileChanges{Name: s("a"), TargetLevel: s("新卒"), SchoolName: s("学校"),
+			CertificationsAcquired: s("基本情報"), CertificationsInProgress: s("応用情報"), SetSchoolID: true, SchoolID: &school}
+	}
+	allAdmin := func() repository.AdminUserChanges {
+		s := func(v string) *string { return &v }
+		admin := true
+		return repository.AdminUserChanges{IsAdmin: &admin, Role: s(models.UserRoleStaff), Name: s("a"), TargetLevel: s("新卒"), SchoolName: s("学校")}
+	}
 	cases := []struct {
 		name string
 		call func(*UserRepository) error
@@ -135,10 +146,29 @@ func TestUserUpdates_WriteOnlyPurposeColumns(t *testing.T) {
 			_, err := r.CompletePasswordReset(context.Background(), 9, "h", "new", now)
 			return err
 		}, []string{"admin_token_not_before", "password", "password_reset_expires_at", "password_reset_token_hash", "user_token_not_before"}},
-		{"UpdateProfile", func(r *UserRepository) error { _, err := r.UpdateProfile(context.Background(), full()); return err },
+		{"UpdateProfile（全項目）", func(r *UserRepository) error {
+			_, err := r.UpdateProfile(context.Background(), 9, allProfile())
+			return err
+		},
 			[]string{"certifications_acquired", "certifications_in_progress", "name", "school_id", "school_name", "target_level"}},
-		{"AdminUpdateUser", func(r *UserRepository) error { _, err := r.AdminUpdateUser(context.Background(), full()); return err },
+		// 空の名前・志望区分と、解決できなかった school_id は書かない
+		{"UpdateProfile（学校名と資格だけ）", func(r *UserRepository) error {
+			ch := allProfile()
+			ch.Name, ch.TargetLevel, ch.SetSchoolID, ch.SchoolID = nil, nil, false, nil
+			_, err := r.UpdateProfile(context.Background(), 9, ch)
+			return err
+		}, []string{"certifications_acquired", "certifications_in_progress", "school_name"}},
+		{"AdminUpdateUser（全項目）", func(r *UserRepository) error {
+			_, err := r.AdminUpdateUser(context.Background(), 9, allAdmin())
+			return err
+		},
 			[]string{"is_admin", "name", "role", "school_name", "target_level"}},
+		// リクエストに名前しか無ければ、権限・ロールは書かない
+		{"AdminUpdateUser（名前だけ）", func(r *UserRepository) error {
+			name := "b"
+			_, err := r.AdminUpdateUser(context.Background(), 9, repository.AdminUserChanges{Name: &name})
+			return err
+		}, []string{"name"}},
 		{"LinkSAMLIdentity（確認済み）", func(r *UserRepository) error {
 			_, err := r.LinkSAMLIdentity(context.Background(), full(), false)
 			return err
@@ -197,4 +227,82 @@ func TestWithdraw_DoesNotWriteTrainingConsent(t *testing.T) {
 		t.Fatalf("Withdraw: %v", err)
 	}
 	assertUserUpdateOmitsTrainingConsent(t, rec)
+}
+
+// 管理画面の更新で、書く項目が1つも無いときは UPDATE を出さず、未退会の行があるかだけを見る（空の UPDATE は 0 件で、退会と区別できない）。
+func TestAdminUpdateUser_NoChangesChecksLiveRow(t *testing.T) {
+	db, mock, rec := newRecordingDB(t)
+	mock.ExpectQuery("SELECT").WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+	ok, err := NewUserRepository(db).AdminUpdateUser(context.Background(), 9, repository.AdminUserChanges{})
+	if err != nil || !ok {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	if got := rec.find("UPDATE"); len(got) != 0 {
+		t.Errorf("書く項目が無いのに UPDATE を出している: %v", got)
+	}
+	if got := rec.find("SELECT count(*) FROM `users` WHERE"); len(got) != 1 || !strings.Contains(got[0], "withdrawn_at IS NULL") {
+		t.Errorf("未退会の行を数えていない: %v", rec.sqls)
+	}
+}
+
+// SOCAIAGENT-968 のレビュー: 各メソッドの WHERE 条件（読んだ後に状態が変わっていたら書かないための条件）を、
+// 本番の SQL で固定する。スタブ側で同じ条件を書き直したテストでは、条件を外しても落ちないため。
+func TestUserUpdates_WhereConditions(t *testing.T) {
+	now := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
+	name := "a"
+	cases := []struct {
+		name string
+		call func(*UserRepository) error
+		want []string
+	}{
+		{"UpdatePasswordHash", func(r *UserRepository) error {
+			_, err := r.UpdatePasswordHash(context.Background(), 9, "old", "new")
+			return err
+		}, []string{"id = ?", "password = ?", "withdrawn_at IS NULL"}},
+		{"MarkEmailVerified", func(r *UserRepository) error {
+			_, err := r.MarkEmailVerified(context.Background(), 9, "tok", now)
+			return err
+		}, []string{"id = ?", "email_verification_token = ?", "withdrawn_at IS NULL"}},
+		{"SetPasswordResetToken", func(r *UserRepository) error {
+			_, err := r.SetPasswordResetToken(context.Background(), 9, "h", now)
+			return err
+		}, []string{"id = ?", "withdrawn_at IS NULL"}},
+		{"CompletePasswordReset", func(r *UserRepository) error {
+			_, err := r.CompletePasswordReset(context.Background(), 9, "h", "new", now)
+			return err
+		}, []string{"id = ?", "password_reset_token_hash = ?", "password_reset_expires_at > ?", "withdrawn_at IS NULL"}},
+		{"UpdateProfile", func(r *UserRepository) error {
+			_, err := r.UpdateProfile(context.Background(), 9, repository.ProfileChanges{Name: &name})
+			return err
+		}, []string{"id = ?", "withdrawn_at IS NULL"}},
+		{"AdminUpdateUser", func(r *UserRepository) error {
+			_, err := r.AdminUpdateUser(context.Background(), 9, repository.AdminUserChanges{Name: &name})
+			return err
+		}, []string{"id = ?", "withdrawn_at IS NULL"}},
+		{"LinkSAMLIdentity（未確認・認証情報を消す）", func(r *UserRepository) error {
+			_, err := r.LinkSAMLIdentity(context.Background(), &models.User{ID: 9, OAuthProvider: "saml", OAuthID: "3:x"}, true)
+			return err
+		}, []string{"id = ?", "email_verified_at IS NULL", "withdrawn_at IS NULL"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			db, mock, rec := newRecordingDB(t)
+			mock.ExpectBegin()
+			mock.ExpectExec("UPDATE").WillReturnResult(sqlmock.NewResult(0, 1))
+			mock.ExpectCommit()
+			if err := tc.call(NewUserRepository(db)); err != nil {
+				t.Fatalf("%s: %v", tc.name, err)
+			}
+			updates := rec.find("UPDATE `users` SET")
+			if len(updates) != 1 {
+				t.Fatalf("users の UPDATE が %d 本（1本のはず）: %v", len(updates), updates)
+			}
+			_, where, _ := strings.Cut(updates[0], " WHERE ")
+			for _, cond := range tc.want {
+				if !strings.Contains(where, cond) {
+					t.Errorf("WHERE に %q が無い: %s", cond, where)
+				}
+			}
+		})
+	}
 }

@@ -1,6 +1,7 @@
 package mocks
 
 import (
+	"Backend/domain/repository"
 	"Backend/internal/models"
 	"context"
 	"time"
@@ -71,13 +72,13 @@ func (m *UserRepositoryMock) CompletePasswordReset(ctx context.Context, userID u
 	return args.Bool(0), args.Error(1)
 }
 
-func (m *UserRepositoryMock) UpdateProfile(ctx context.Context, user *models.User) (bool, error) {
-	args := m.Called(ctx, user)
+func (m *UserRepositoryMock) UpdateProfile(ctx context.Context, userID uint, changes repository.ProfileChanges) (bool, error) {
+	args := m.Called(ctx, userID, changes)
 	return args.Bool(0), args.Error(1)
 }
 
-func (m *UserRepositoryMock) AdminUpdateUser(ctx context.Context, user *models.User) (bool, error) {
-	args := m.Called(ctx, user)
+func (m *UserRepositoryMock) AdminUpdateUser(ctx context.Context, userID uint, changes repository.AdminUserChanges) (bool, error) {
+	args := m.Called(ctx, userID, changes)
 	return args.Bool(0), args.Error(1)
 }
 

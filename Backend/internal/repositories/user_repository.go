@@ -1,6 +1,7 @@
 package repositories
 
 import (
+	"Backend/domain/repository"
 	"Backend/internal/models"
 	"context"
 	"errors"
@@ -197,32 +198,51 @@ func (r *UserRepository) CompletePasswordReset(ctx context.Context, userID uint,
 	return res.RowsAffected > 0, res.Error
 }
 
-// UpdateProfile は本人が編集するプロフィールの列だけを書く。退会済みの行には書かず false を返す。
-func (r *UserRepository) UpdateProfile(ctx context.Context, user *models.User) (bool, error) {
-	res := r.db.WithContext(ctx).Model(&models.User{}).
-		Where("id = ? AND withdrawn_at IS NULL", user.ID).
-		Updates(map[string]any{
-			"name":                       user.Name,
-			"target_level":               user.TargetLevel,
-			"school_name":                user.SchoolName,
-			"school_id":                  user.SchoolID,
-			"certifications_acquired":    user.CertificationsAcquired,
-			"certifications_in_progress": user.CertificationsInProgress,
-		})
-	return res.RowsAffected > 0, res.Error
+// UpdateProfile は本人のプロフィール編集で、changes に入っている列だけを書く。退会済みの行には書かず false を返す。
+func (r *UserRepository) UpdateProfile(ctx context.Context, userID uint, changes repository.ProfileChanges) (bool, error) {
+	fields := map[string]any{}
+	putIfSet(fields, "name", changes.Name)
+	putIfSet(fields, "target_level", changes.TargetLevel)
+	putIfSet(fields, "school_name", changes.SchoolName)
+	putIfSet(fields, "certifications_acquired", changes.CertificationsAcquired)
+	putIfSet(fields, "certifications_in_progress", changes.CertificationsInProgress)
+	if changes.SetSchoolID {
+		fields["school_id"] = changes.SchoolID
+	}
+	return r.updateLiveUser(ctx, userID, fields)
 }
 
-// AdminUpdateUser は管理画面のユーザー編集で変えられる列（権限・ロール・名前・志望区分・学校名）だけを書く。
+// AdminUpdateUser は管理画面のユーザー編集で、changes に入っている列（権限・ロール・名前・志望区分・学校名）だけを書く。
 // 未退会の行に限る。読んだ後に退会した行へ、読んだ時点の is_admin を書き戻さない（退会は is_admin を外す）。
-func (r *UserRepository) AdminUpdateUser(ctx context.Context, user *models.User) (bool, error) {
-	res := r.db.WithContext(ctx).Model(&models.User{}).Where("id = ? AND withdrawn_at IS NULL", user.ID).
-		Updates(map[string]any{
-			"is_admin":     user.IsAdmin,
-			"role":         user.Role,
-			"name":         user.Name,
-			"target_level": user.TargetLevel,
-			"school_name":  user.SchoolName,
-		})
+// リクエストに無い列は書かない（その間に別の管理者が外した権限を戻さない）。
+func (r *UserRepository) AdminUpdateUser(ctx context.Context, userID uint, changes repository.AdminUserChanges) (bool, error) {
+	fields := map[string]any{}
+	if changes.IsAdmin != nil {
+		fields["is_admin"] = *changes.IsAdmin
+	}
+	putIfSet(fields, "role", changes.Role)
+	putIfSet(fields, "name", changes.Name)
+	putIfSet(fields, "target_level", changes.TargetLevel)
+	putIfSet(fields, "school_name", changes.SchoolName)
+	return r.updateLiveUser(ctx, userID, fields)
+}
+
+func putIfSet(fields map[string]any, column string, v *string) {
+	if v != nil {
+		fields[column] = *v
+	}
+}
+
+// updateLiveUser は未退会の行に fields を書き、書けたら true を返す。
+// fields が空なら書かず、未退会の行があるかだけを返す（空の UPDATE は 0 件になり、退会と区別できないため）。
+func (r *UserRepository) updateLiveUser(ctx context.Context, userID uint, fields map[string]any) (bool, error) {
+	q := r.db.WithContext(ctx).Model(&models.User{}).Where("id = ? AND withdrawn_at IS NULL", userID)
+	if len(fields) == 0 {
+		var n int64
+		err := q.Count(&n).Error
+		return n > 0, err
+	}
+	res := q.Updates(fields)
 	return res.RowsAffected > 0, res.Error
 }
 

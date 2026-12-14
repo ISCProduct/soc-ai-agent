@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"Backend/domain/repository"
 	"Backend/internal/middleware"
 	"Backend/internal/models"
 	"context"
@@ -97,22 +98,39 @@ func (r *userRepoAuthStub) CompletePasswordReset(_ context.Context, userID uint,
 	u.AdminTokenNotBefore, u.UserTokenNotBefore = &now, &now
 	return true, nil
 }
-func (r *userRepoAuthStub) UpdateProfile(_ context.Context, user *models.User) (bool, error) {
-	u := r.live(user.ID)
+func (r *userRepoAuthStub) UpdateProfile(_ context.Context, userID uint, ch repository.ProfileChanges) (bool, error) {
+	u := r.live(userID)
 	if u == nil {
 		return false, nil
 	}
-	u.Name, u.TargetLevel, u.SchoolName, u.SchoolID = user.Name, user.TargetLevel, user.SchoolName, user.SchoolID
-	u.CertificationsAcquired, u.CertificationsInProgress = user.CertificationsAcquired, user.CertificationsInProgress
+	setIf(&u.Name, ch.Name)
+	setIf(&u.TargetLevel, ch.TargetLevel)
+	setIf(&u.SchoolName, ch.SchoolName)
+	setIf(&u.CertificationsAcquired, ch.CertificationsAcquired)
+	setIf(&u.CertificationsInProgress, ch.CertificationsInProgress)
+	if ch.SetSchoolID {
+		u.SchoolID = ch.SchoolID
+	}
 	return true, nil
 }
-func (r *userRepoAuthStub) AdminUpdateUser(_ context.Context, user *models.User) (bool, error) {
-	u := r.live(user.ID)
+func (r *userRepoAuthStub) AdminUpdateUser(_ context.Context, userID uint, ch repository.AdminUserChanges) (bool, error) {
+	u := r.live(userID)
 	if u == nil {
 		return false, nil
 	}
-	u.IsAdmin, u.Role, u.Name, u.TargetLevel, u.SchoolName = user.IsAdmin, user.Role, user.Name, user.TargetLevel, user.SchoolName
+	if ch.IsAdmin != nil {
+		u.IsAdmin = *ch.IsAdmin
+	}
+	setIf(&u.Role, ch.Role)
+	setIf(&u.Name, ch.Name)
+	setIf(&u.TargetLevel, ch.TargetLevel)
+	setIf(&u.SchoolName, ch.SchoolName)
 	return true, nil
+}
+func setIf(dst *string, v *string) {
+	if v != nil {
+		*dst = *v
+	}
 }
 func (r *userRepoAuthStub) LinkSAMLIdentity(context.Context, *models.User, bool) (bool, error) {
 	return false, nil

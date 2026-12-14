@@ -159,6 +159,9 @@ func (c *AdminUserController) Update(ctx echo.Context) error {
 	if err := c.ensureSchoolAccess(ctx, user); err != nil {
 		return err
 	}
+	// 書くのはリクエストに含まれていた項目だけ（SOCAIAGENT-968）。読んだ時点の値で書き戻すと、
+	// その間に別の管理者が外した権限・ロールが戻ってしまう。
+	var changes repository.AdminUserChanges
 	if payload.IsAdmin != nil {
 		// 担当校を持つ管理者(先生)が自校の生徒に is_admin を付けると、その生徒は
 		// admin_school_memberships が0件のため ResolveAdminAccess の仕様
@@ -168,6 +171,7 @@ func (c *AdminUserController) Update(ctx echo.Context) error {
 			return err
 		}
 		user.IsAdmin = *payload.IsAdmin
+		changes.IsAdmin = payload.IsAdmin
 	}
 	if payload.IsStaff != nil {
 		// 職員ロールの付与/剥奪は管理エリアへのアクセス権の変更そのもの。
@@ -181,9 +185,11 @@ func (c *AdminUserController) Update(ctx echo.Context) error {
 		} else {
 			user.Role = models.UserRoleStudent
 		}
+		changes.Role = &user.Role
 	}
 	if payload.Name != nil {
 		user.Name = strings.TrimSpace(*payload.Name)
+		changes.Name = &user.Name
 	}
 	if payload.TargetLevel != nil {
 		level := strings.TrimSpace(*payload.TargetLevel)
@@ -191,11 +197,13 @@ func (c *AdminUserController) Update(ctx echo.Context) error {
 			return echo.NewHTTPError(http.StatusBadRequest, "target_level must be 新卒 or 中途")
 		}
 		user.TargetLevel = level
+		changes.TargetLevel = &user.TargetLevel
 	}
 	if payload.SchoolName != nil {
 		user.SchoolName = strings.TrimSpace(*payload.SchoolName)
+		changes.SchoolName = &user.SchoolName
 	}
-	updated, err := c.repo.AdminUpdateUser(ctx.Request().Context(), user)
+	updated, err := c.repo.AdminUpdateUser(ctx.Request().Context(), user.ID, changes)
 	if err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, "failed to update user")
 	}
