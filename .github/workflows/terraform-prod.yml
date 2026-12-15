@@ -129,7 +129,8 @@ jobs:
         id: summary
         run: |
           set -uo pipefail
-          infra/scripts/tf-plan-summary.sh "$TF_DIR/plan.json" > summary.md; rc=$?
+          # 既定の shell は bash -e。止める対象がある(3)ときに要約を出す前に落ちないよう、|| で終了コードを受ける
+          rc=0; infra/scripts/tf-plan-summary.sh "$TF_DIR/plan.json" > summary.md || rc=$?
           [ "$rc" = 0 ] || [ "$rc" = 3 ] || exit "$rc"
           cat summary.md >> "$GITHUB_STEP_SUMMARY"
           {
