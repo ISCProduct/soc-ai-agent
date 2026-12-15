@@ -34,7 +34,7 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/hibiken/asynq v0.26.0
 	github.com/labstack/echo-contrib v0.50.1
-	github.com/redis/go-redis/v9 v9.23.0
+	github.com/redis/go-redis/v9 v9.24.1
 	github.com/resend/resend-go/v3 v3.17.0
 	golang.org/x/sync v0.25.0
 )
