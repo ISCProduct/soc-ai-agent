@@ -5,7 +5,7 @@ import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@te
 import { OrganizationSchoolsSection, useOrganizationSchools, type OrganizationSchool } from '@/components/admin/OrganizationSchoolsSection'
 import EditPage from '@/app/admin/organizations/[id]/edit/page-content'
 
-// SOCAIAGENT-984: 学園の編集画面の「学校」欄（一覧・追加・名前の変更・SAML 設定への導線）
+// SOCAIAGENT-984: 学園の編集画面の「学校」欄（一覧・追加・名前の変更）。SAML の列は SOCAIAGENT-990 で削除
 
 jest.mock('@/lib/auth', () => ({
   authService: {
@@ -30,7 +30,6 @@ const A: OrganizationSchool = {
   name: '情報科学専門学校',
   status: 'active',
   interview_video_retention_days: 90,
-  saml_status: 'testing',
 }
 const B: OrganizationSchool = {
   id: 4,
@@ -38,7 +37,6 @@ const B: OrganizationSchool = {
   name: '横浜デジタルアーツ専門学校',
   status: 'inactive',
   interview_video_retention_days: null,
-  saml_status: 'disabled',
 }
 
 type Reply = { ok: boolean; status: number; json: () => Promise<unknown> }
@@ -80,7 +78,7 @@ afterEach(() => {
 })
 
 describe('学校の一覧', () => {
-  it('学園で絞って読み、名前・状態・SAML の状態・保持期間を出し、SAML の設定へ学校を選んだ状態で開ける', async () => {
+  it('学園で絞って読み、名前・状態・保持期間を出す（SAML の列・設定への導線は出さない）', async () => {
     mockFetch(listWith([A, B]))
     renderSection()
     expect(await screen.findByRole('heading', { name: '学校（2校）' })).toBeInTheDocument()
@@ -88,16 +86,16 @@ describe('学校の一覧', () => {
 
     const rowA = screen.getByRole('row', { name: /情報科学専門学校/ })
     expect(within(rowA).getByText('● 有効')).toBeInTheDocument()
-    expect(within(rowA).getByText('テスト中')).toBeInTheDocument()
     expect(within(rowA).getByText('90日')).toBeInTheDocument()
-    expect(within(rowA).getByRole('link', { name: '情報科学専門学校 の SAML の設定を開く' })).toHaveAttribute(
-      'href',
-      '/admin/school-saml?school_id=3'
-    )
     const rowB = screen.getByRole('row', { name: /横浜デジタルアーツ専門学校/ })
     expect(within(rowB).getByText('停止中')).toBeInTheDocument()
-    expect(within(rowB).getByText('使わない')).toBeInTheDocument()
     expect(within(rowB).getByText('期限なし')).toBeInTheDocument()
+
+    // SOCAIAGENT-990: 学校のアカウントでのログイン（SAML）の列と導線は無い
+    expect(screen.queryByRole('columnheader', { name: '学校のアカウントでのログイン' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /SAML/ })).not.toBeInTheDocument()
+    expect(screen.queryByText(/SAML/)).not.toBeInTheDocument()
+    expect(screen.queryByText('設定を開く →')).not.toBeInTheDocument()
   })
 
   it('読み込み中は骨組みを出し、追加を押させない', async () => {
@@ -155,8 +153,9 @@ describe('学校の追加', () => {
     const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')
     expect(post?.[0]).toBe('/api/admin/schools')
     expect(JSON.parse(String(post?.[1]?.body))).toEqual({ organization_id: 7, name: '新しい専門学校' })
-    const row = screen.getByRole('row', { name: /新しい専門学校/ })
-    expect(within(row).getByText('使わない')).toBeInTheDocument()
+    expect(screen.getByRole('row', { name: /新しい専門学校/ })).toBeInTheDocument()
+    // 追加後の通知に SAML の案内を出さない（SOCAIAGENT-990）
+    expect(screen.queryByText(/SAML/)).not.toBeInTheDocument()
     expect(screen.getByRole('heading', { name: '学校（2校）' })).toBeInTheDocument()
   })
 
@@ -221,9 +220,9 @@ describe('学校の追加', () => {
 })
 
 describe('学校の名前の変更', () => {
-  it('編集ダイアログで名前を変えると PUT し、一覧の行を更新する（SAML の状態は保つ）', async () => {
+  it('編集ダイアログで名前を変えると PUT し、一覧の行を更新する', async () => {
     mockFetch((url, init) =>
-      init?.method === 'PUT' ? reply(200, { ...A, name: '情報科学専門学校 本校', saml_status: undefined }) : listWith([A])(url, init)
+      init?.method === 'PUT' ? reply(200, { ...A, name: '情報科学専門学校 本校' }) : listWith([A])(url, init)
     )
     renderSection()
     fireEvent.click(await screen.findByRole('button', { name: '情報科学専門学校 を編集' }))
@@ -237,8 +236,7 @@ describe('学校の名前の変更', () => {
     const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')
     expect(put?.[0]).toBe('/api/admin/schools/3')
     expect(JSON.parse(String(put?.[1]?.body))).toEqual({ name: '情報科学専門学校 本校' })
-    const row = screen.getByRole('row', { name: /情報科学専門学校 本校/ })
-    expect(within(row).getByText('テスト中')).toBeInTheDocument()
+    expect(screen.getByRole('row', { name: /情報科学専門学校 本校/ })).toBeInTheDocument()
   })
 
   it('名前変更の 409 も欄の下に出す', async () => {

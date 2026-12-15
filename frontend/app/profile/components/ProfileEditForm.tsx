@@ -7,7 +7,7 @@ import EmojiEventsIcon from '@mui/icons-material/EmojiEvents'
 import SaveIcon from '@mui/icons-material/Save'
 import { Alert } from '@/components/common/Alert'
 import { CERTIFICATION_OPTIONS } from '@/lib/profile'
-import { PREDEFINED_SCHOOLS, type ProfileForm } from '../useProfileForm'
+import { type ProfileForm } from '../useProfileForm'
 
 type Props = {
   form: ProfileForm
@@ -92,9 +92,16 @@ export function ProfileEditForm({ form, onSubmit }: Props) {
             value={values.schoolOption}
             onChange={(e) => form.setSchoolOption(e.target.value)}
             required
+            helperText={
+              form.schoolsStatus === 'loading'
+                ? '学校の一覧を読み込んでいます'
+                : form.schoolsStatus === 'error'
+                  ? '学校の一覧を読み込めませんでした。「その他」を選んで学校名を入力してください'
+                  : ' '
+            }
             sx={{ mb: 2 }}
           >
-            {PREDEFINED_SCHOOLS.map((school) => (
+            {form.schoolOptions.map((school) => (
               <MenuItem key={school} value={school}>
                 {school}
               </MenuItem>

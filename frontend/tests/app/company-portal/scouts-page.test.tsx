@@ -55,4 +55,43 @@ describe('企業のスカウト送信履歴', () => {
     expect(await screen.findByText('佐藤さん')).toBeInTheDocument()
     expect(listScouts).toHaveBeenLastCalledWith({ limit: 30, offset: 30 })
   })
+
+  // SOCAIAGENT-897: 学生がメール開示に同意したスカウトだけ連絡先を出す
+  it('student_email がある行だけメールアドレスを mailto で表示する', async () => {
+    listScouts.mockResolvedValueOnce({
+      items: [
+        { id: 1, user_id: 9, student_name: '山田', student_email: 'student-a@example.test', message: '本文', status: 'accepted', created_at: '2026-10-02T00:00:00Z' },
+        { id: 2, user_id: 10, student_name: '佐藤', message: '本文', status: 'accepted', created_at: '2026-10-02T00:00:00Z' },
+      ],
+      total: 2,
+    })
+    render(<CompanyPortalScoutsPage />)
+    const link = await screen.findByRole('link', { name: 'student-a@example.test' })
+    expect(link).toHaveAttribute('href', 'mailto:student-a@example.test')
+    expect(screen.getAllByRole('link')).toHaveLength(1)
+  })
+
+  it('mailto のリンクはアドレスをエンコードする', async () => {
+    listScouts.mockResolvedValueOnce({
+      items: [
+        { id: 1, user_id: 9, student_name: '山田', student_email: '学生@example.test', message: '本文', status: 'accepted', created_at: '2026-10-02T00:00:00Z' },
+      ],
+      total: 1,
+    })
+    render(<CompanyPortalScoutsPage />)
+    const link = await screen.findByRole('link', { name: '学生@example.test' })
+    expect(link).toHaveAttribute('href', 'mailto:%E5%AD%A6%E7%94%9F@example.test')
+  })
+
+  it('mailto のリンクは ? や & をヘッダーとして解釈させない', async () => {
+    listScouts.mockResolvedValueOnce({
+      items: [
+        { id: 1, user_id: 9, student_name: '山田', student_email: 'a?cc=x&b@example.test', message: '本文', status: 'accepted', created_at: '2026-10-02T00:00:00Z' },
+      ],
+      total: 1,
+    })
+    render(<CompanyPortalScoutsPage />)
+    const link = await screen.findByRole('link', { name: 'a?cc=x&b@example.test' })
+    expect(link).toHaveAttribute('href', 'mailto:a%3Fcc%3Dx%26b@example.test')
+  })
 })

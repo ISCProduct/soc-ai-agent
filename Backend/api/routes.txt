@@ -1,7 +1,7 @@
 # 実装に登録されている全エンドポイント。
 # 手で編集しない。次のコマンドで生成する:
 #   cd Backend && go test ./internal/routes/ -run TestRouteCatalog -update
-# 合計 360 本
+# 合計 359 本
 GET /api/ability-assessments
 POST /api/ability-assessments/:templateId/sessions
 GET /api/ability-assessments/sessions/:sessionId
@@ -119,8 +119,6 @@ POST /api/admin/schools/:id/job-suppressions
 DELETE /api/admin/schools/:id/job-suppressions/:jobId
 POST /api/admin/schools/:id/members
 DELETE /api/admin/schools/:id/members/:user_id
-GET /api/admin/schools/:id/saml
-PUT /api/admin/schools/:id/saml
 GET /api/admin/score-validation/calibration
 GET /api/admin/score-validation/calibration/history
 POST /api/admin/score-validation/calibration/run
@@ -188,11 +186,6 @@ POST /api/auth/register
 POST /api/auth/request-registration
 POST /api/auth/resend-verification
 POST /api/auth/reset-password
-GET /api/auth/saml/:school_id
-POST /api/auth/saml/:school_id/acs
-GET /api/auth/saml/:school_id/login
-GET /api/auth/saml/:school_id/metadata
-GET /api/auth/saml/lookup
 GET /api/auth/user
 GET /api/auth/verify-email
 POST /api/auth/verify-registration
@@ -243,6 +236,8 @@ POST /api/company-auth/register
 POST /api/company-auth/reset-password
 POST /api/company-entry
 GET /api/company-portal/applications
+POST /api/company-portal/applications/:id/interviews
+PATCH /api/company-portal/applications/:id/stage
 PATCH /api/company-portal/applications/:id/status
 GET /api/company-portal/companies/:id
 GET /api/company-portal/company
@@ -335,6 +330,7 @@ DELETE /api/schedule/:id
 GET /api/schedule/:id
 PUT /api/schedule/:id
 GET /api/schedule/export/ics
+GET /api/technologies
 GET /api/user/ai-budget
 GET /api/user/consultations
 POST /api/user/consultations
@@ -349,6 +345,7 @@ GET /api/user/interview-video-retention
 GET /api/user/preferences
 PUT /api/user/preferences
 GET /api/user/profile
+GET /api/user/schools
 POST /api/user/scout-blocks
 GET /api/user/scouts
 POST /api/user/scouts/:id/accept
@@ -357,6 +354,8 @@ POST /api/user/scouts/:id/view
 GET /api/user/training-consent
 PUT /api/user/training-consent
 DELETE /api/users/me
+GET /api/users/me/technologies
+PUT /api/users/me/technologies
 GET /api/whats-new
 GET /health
 GET /healthz

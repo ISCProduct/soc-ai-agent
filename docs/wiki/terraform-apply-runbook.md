@@ -59,6 +59,8 @@ terraform plan -lock-timeout=60s -out=tf.plan
 - `aws_ecs_service` / `aws_ecs_cluster` の destroy や replace
 - `aws_lb` / `aws_lb_target_group` / `aws_cloudfront_distribution` の destroy や replace
 - Secrets Manager の secret や version の destroy（値の消失）
+  - 例外: 課題の手順書が想定内と明記した version の置換（例: [redis-jobs.md](./redis-jobs.md)「パスワードのローテーション」手順2の `soc-app/redis-url`）。secret 本体の destroy / replace が無く、置換がその手順書の対象だけであることを承認者が plan で確かめてから、手元で apply する
+  - ローテーションでは、`random_password.valkey_app_a` / `_b` のうち **`valkey_app_active` で現行の側の置換**が plan に出ていたら止める（非現行側を作り直す手順1と取り違えている）
 - image が プレースホルダ、または ECR に存在しない
 - 変数ファイル由来で `desired_count` / `min_capacity` が実態と違う値へ変わる
 - 手元の PR にない、想定外の変更が出ている（先に原因を調べる。tfvars の乖離が典型）
@@ -116,25 +118,18 @@ terraform plan -lock-timeout=60s            # 差分が出ないこと
 
 ## 5. 課題別
 
-### SOCAIAGENT-820 ElastiCache 切替（共有 Redis）
-
-切替・ロールバック・AUTH トークンのローテーションの詳細は [redis-jobs.md](./redis-jobs.md)（#2809 のマージ後）が正。ここには apply 側の要点だけ書く。
-
-- `REDIS_URL` は環境変数ではなく Secrets Manager の secret `soc-app/redis-url`（キー `redis_url`）から backend の `secrets`（valueFrom）で渡る。AUTH トークンは `random_password` で生成される。
-- plan の差分は、ElastiCache 一式・AUTH トークン・`soc-app/redis-url` secret の追加と、backend タスク定義（`REDIS_URL` を secrets へ移動・redis サイドカー削除）・実行ロールの secret 読み取り権限だけであること。
-- apply 順: まず `terraform apply -target=aws_secretsmanager_secret_version.redis_url`（依存で ElastiCache とトークンも作られる。数分〜十数分）→ 残りを全体 apply → backend を再デプロイ（利用の少ない時間帯）。
-- 確認: backend 2 タスクとも `[redis] connected (rediss://` が出ること。`インメモリフォールバック` / `ping 失敗` なら未接続（フェイルオープンで動き続けるため見落としやすい）。戻す場合は redis-jobs.md のロールバック。
-- トークンのローテーション（ROTATE → secret 更新 → backend 再デプロイ → SET で旧トークン失効）は redis-jobs.md の手順に従う。secret を更新しただけでは稼働中タスクに反映されない。
-- 失われるもの: 旧サイドカー上の未処理 asynq ジョブとレート制限カウンタ（再生成 API で回復可）。
-
-### SOCAIAGENT-978 Serverless（Valkey）切替
+### SOCAIAGENT-820 / 978 共有 Redis（サイドカー → ElastiCache Serverless（Valkey））
 
 構成・切替・ロールバックの詳細は [redis-jobs.md](./redis-jobs.md) が正。ここには apply 側の要点だけ書く。
+#2809（820）のノード型は本番に apply されないまま 978 で Serverless に置き換えたので、本番はサイドカーから直接 Serverless に移る。
 
-- plan の差分は、Serverless キャッシュ・ElastiCache ユーザー2件とユーザーグループ・`random_password.valkey_app`・CloudWatch アラーム2件の追加と、`soc-app/redis-url` の secret version の更新だけであること。旧ノード（replication group）の削除が出ていたら止める。
-- apply 順: 全体 apply（Serverless の作成で数分）→ backend を再デプロイ（利用の少ない時間帯）。secret を更新しただけでは稼働中タスクに反映されない。
-- 確認: backend 2 タスクとも `[redis] connected (rediss://` が出ること。`インメモリフォールバック` / `ping 失敗` なら未接続。戻す場合は redis-jobs.md のロールバック（旧ノードを消すまでは可能）。
-- 旧ノードの削除は、確認が済んでから別の PR で行う。
+- `REDIS_URL` は環境変数ではなく Secrets Manager の secret `soc-app/redis-url`（キー `redis_url`）から backend の `secrets`（valueFrom）で渡る。パスワードは `random_password.valkey_app_a` / `_b` の2つで、URL には `valkey_app_active` の側が入る（ローテーションは redis-jobs.md）。
+- **この PR 由来の**差分は、Serverless キャッシュ・ElastiCache ユーザー2件とユーザーグループ・SG・パスワード・`soc-app/redis-url` secret・アラーム2件の追加と、backend タスク定義（`REDIS_URL` を secrets へ移動・redis サイドカー削除）・実行ロールの secret 読み取り権限の変更だけであること。
+- 同じ apply には develop に先に入った別課題の差分も乗る。frontend・rag-review などのタスク定義の置換が出たら、この PR 由来ではないので、どの課題の変更か（または image 変数と稼働中の実態のずれか。§2）を確かめる。説明がつくものだけ承認し、つかないものは §3 の「想定外の変更」として止める。
+  - 典型は、CD が登録した稼働中リビジョンの image タグと、state に残る前回 apply 時の image タグのずれ（環境変数・secrets のキーや CPU/メモリは同じ）。main の apply は preflight（`--write`）で image を稼働中に合わせるので、承認時はそのジョブの `tf-preflight.sh` が OK（image・desiredCount が稼働中と一致）であることを確かめる。PR の plan は preflight を通さないため置換が出やすい。
+- apply は CD の全体 apply 1回でよい（タスク定義は secret の値ができるまで待つ）。apply だけでは稼働中の backend は入れ替わらず、次の本番デプロイか [operations.md](./operations.md)「本番タスク定義へ反映する」の手順で切り替わる。その切替を利用の少ない時間帯に行う。
+- 確認: backend 2 タスクとも `[redis] connected (rediss://` が出ること。`インメモリフォールバック` / `ping 失敗` なら未接続（フェイルオープンで動き続けるため見落としやすい）。戻す場合は redis-jobs.md のロールバック。
+- 失われるもの: 旧サイドカー上の未処理 asynq ジョブとレート制限カウンタ（再生成 API で回復可）。
 
 ### SOCAIAGENT-821 キャパ変更
 
