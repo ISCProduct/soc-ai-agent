@@ -6,13 +6,18 @@ import {
 } from '@/lib/auth/session-cookies'
 import { parseSessionPost } from '@/lib/auth/session-request'
 import { clientIpHeaders } from '@/lib/api-proxy'
-import { OAUTH_VERIFIER_COOKIE } from '@/lib/auth/oauth-verifier'
+import {
+  OAUTH_VERIFIER_COOKIE,
+  TENANT_HANDOFF_COOKIE,
+  clearTenantHandoffCookie,
+  countTenantHandoffCookies,
+  requestHost,
+} from '@/lib/auth/oauth-verifier'
 
-function fail(reason: string, status: number): NextResponse {
-  // コード・verifier の値はログに出さない
-  console.warn(`[oauth] exchange rejected reason=${reason}`)
-  const response = NextResponse.json({ error: 'login_failed' }, { status })
+// verifier は使い捨て。成否にかかわらず、受け渡しの写し（親ドメインの Cookie）も消す
+function dropVerifiers(response: NextResponse, host: string): NextResponse {
   response.cookies.delete(OAUTH_VERIFIER_COOKIE)
+  clearTenantHandoffCookie(response, host)
   return response
 }
 
@@ -21,13 +26,28 @@ function fail(reason: string, status: number): NextResponse {
 // 別のブラウザで始まったログインのコードを開いても、verifier が合わず Backend が拒否する。
 // POST /api/auth/oauth/exchange  { code }
 export async function POST(request: NextRequest) {
+  const host = requestHost(request)
+  const fail = (reason: string, status: number): NextResponse => {
+    // コード・verifier の値はログに出さない
+    console.warn(`[oauth] exchange rejected reason=${reason}`)
+    return dropVerifiers(NextResponse.json({ error: 'login_failed' }, { status }), host)
+  }
   const parsed = await parseSessionPost(request, 'oauth-exchange')
   if (!parsed.ok) return parsed.response
   const { code } = parsed.body
   if (typeof code !== 'string' || code === '') return fail('code', 400)
 
-  const verifier = request.cookies.get(OAUTH_VERIFIER_COOKIE)?.value
-  if (!verifier) return fail('verifier', 400)
+  // このホストの verifier と、ルートで始めたログインの受け渡しの写しを両方 Backend に渡し、どちらかが合えば通す (SOCAIAGENT-988)。
+  // URL の印（handoff）では選ばない。印は書き換えられるが、照合は Backend で暗号学的に行うので候補を増やしても他人のコードは通らない
+  if (countTenantHandoffCookies(request.headers.get('cookie')) > 1) {
+    // 同名の Cookie が複数ある（別のドメインから差し込まれた可能性）。どれを使うか決められないので拒否する
+    return fail('duplicate_handoff_verifier', 400)
+  }
+  // 写しを先に送る。デプロイ中に verifiers を知らない旧 Backend が受けても、受け渡しは先頭の verifier で通る
+  const verifiers = [TENANT_HANDOFF_COOKIE, OAUTH_VERIFIER_COOKIE]
+    .map((name) => request.cookies.get(name)?.value)
+    .filter((v): v is string => typeof v === 'string' && v !== '')
+  if (verifiers.length === 0) return fail('verifier', 400)
 
   let res: Response
   try {
@@ -39,7 +59,7 @@ export async function POST(request: NextRequest) {
         ...clientIpHeaders(request),
         ...(request.headers.get('X-Request-ID') ? { 'X-Request-ID': request.headers.get('X-Request-ID') as string } : {}),
       },
-      body: JSON.stringify({ code, verifier }),
+      body: JSON.stringify({ code, verifier: verifiers[0], verifiers: verifiers.slice(1) }),
       cache: 'no-store',
     })
   } catch {
@@ -69,6 +89,5 @@ export async function POST(request: NextRequest) {
     // 前に同じブラウザで管理者が使っていた admin_token を残さない
     response.cookies.delete('admin_token')
   }
-  response.cookies.delete(OAUTH_VERIFIER_COOKIE)
-  return response
+  return dropVerifiers(response, host)
 }
