@@ -65,6 +65,18 @@ func publishedCompanyExists(col string) string {
 )`, col, registryGateAndSQL("c"))
 }
 
+// activeCompanyExists は col の企業が、企業詳細（GetCompanyByID）と同じ公開条件を満たすことの条件。
+// 有効（is_active）・削除されていない・登記照合のゲートが有効なら照合済み（SOCAIAGENT-963）。
+// 審査前のゲスト投稿は guestEntryVisibilityGuard で別に除く。col は呼び出し元がコード内のリテラルで渡す。
+func activeCompanyExists(col string) string {
+	return fmt.Sprintf(`EXISTS (
+	SELECT 1 FROM companies c
+	WHERE c.id = %s
+	  AND c.is_active = true
+	  AND c.deleted_at IS NULL%s
+)`, col, registryGateAndSQL("c"))
+}
+
 func guestEntryVisibilityGuard(cols ...string) string {
 	joined := strings.Join(cols, ", ")
 	// companies.is_guest_entry を主たる判定に使う(#1409)。
@@ -127,12 +139,14 @@ func (r *CompanyQueryRepository) GetAll() ([]models.CompanyRelation, error) {
 	return relations, err
 }
 
-// GetMarketInfoByCompanyID 指定企業の市場情報を取得
+// GetMarketInfoByCompanyID 指定企業の市場情報を取得。
+// 企業詳細と同じ公開条件を満たさない企業（非公開・削除済み・登記照合前・審査前のゲスト投稿）は返さない（SOCAIAGENT-963）。
 func (r *CompanyQueryRepository) GetMarketInfoByCompanyID(companyID uint) (*models.CompanyMarketInfo, error) {
 	var marketInfo models.CompanyMarketInfo
 	err := r.db.
 		Preload("Company").
 		Where("company_id = ?", companyID).
+		Where(activeCompanyExists("company_market_info.company_id")).
 		Where(guestEntryVisibilityGuard("company_id")).
 		First(&marketInfo).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -144,11 +158,12 @@ func (r *CompanyQueryRepository) GetMarketInfoByCompanyID(companyID uint) (*mode
 	return &marketInfo, nil
 }
 
-// GetAllMarketInfo 全企業の市場情報を取得
+// GetAllMarketInfo 全企業の市場情報を取得。公開条件は GetMarketInfoByCompanyID と同じ（SOCAIAGENT-963）。
 func (r *CompanyQueryRepository) GetAllMarketInfo() ([]models.CompanyMarketInfo, error) {
 	var marketInfos []models.CompanyMarketInfo
 	err := r.db.
 		Preload("Company").
+		Where(activeCompanyExists("company_market_info.company_id")).
 		Where(guestEntryVisibilityGuard("company_id")).
 		Find(&marketInfos).Error
 	return marketInfos, err
