@@ -2,6 +2,7 @@ package company_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"Backend/internal/controllers/mocks"
@@ -319,4 +320,51 @@ func TestCompanyCorrelationMapService_Build_InactiveFocusNotFound(t *testing.T) 
 	svc := company.NewCompanyCorrelationMapService(companyRepo, relRepo)
 	_, err := svc.Build(context.Background(), 98)
 	require.Error(t, err)
+}
+
+// SOCAIAGENT-1000: 比率が空の資本関係は、API の JSON で比率を返さない（数値を補わない）。
+// 比率がある関係は、その値をそのまま返す。
+func TestCompanyCorrelationMapService_Build_RatioJSON(t *testing.T) {
+	companyRepo := &mocks.CompanyRepositoryMock{}
+	companyRepo.On("FindByID", uint(1)).Return(&models.Company{ID: 1, IsActive: true, Name: "起点", NameReading: "きてん"}, nil)
+	companyRepo.On("FindByIDs", mock.Anything).Return([]models.Company{
+		{ID: 1, IsActive: true, Name: "起点", NameReading: "きてん"},
+		{ID: 2, IsActive: true, Name: "子会社A", NameReading: "あ"},
+		{ID: 3, IsActive: true, Name: "子会社B", NameReading: "い"},
+	}, nil)
+
+	known := 45.0
+	withRatio := capitalRel(1, 3, "capital_subsidiary")
+	withRatio.Ratio = &known
+	relRepo := &relationRepoMock{}
+	relRepo.On("GetMarketInfoByCompanyIDs", mock.Anything).Return(map[uint]*models.CompanyMarketInfo{}, nil)
+	relRepo.On("GetRelationsByCompanyIDs", mock.Anything).Return([]models.CompanyRelation{
+		capitalRel(1, 2, "capital_subsidiary"), // 比率が空
+		withRatio,
+	}, nil)
+
+	got, err := company.NewCompanyCorrelationMapService(companyRepo, relRepo).Build(context.Background(), 1)
+	require.NoError(t, err)
+	require.Len(t, got.CapitalEdges, 2)
+
+	tests := []struct {
+		childID uint
+		want    any
+	}{
+		{2, nil},  // 比率が空なら JSON に比率を出さない（キー無し＝null 扱い）
+		{3, 45.0}, // 比率があればその値
+	}
+	byChild := map[uint]company.CorrelationMapCapitalEdge{}
+	for _, edge := range got.CapitalEdges {
+		byChild[edge.ChildID] = edge
+	}
+	for _, tt := range tests {
+		edge, ok := byChild[tt.childID]
+		require.True(t, ok, "child_id=%d の辺が無い", tt.childID)
+		raw, err := json.Marshal(edge)
+		require.NoError(t, err)
+		var body map[string]any
+		require.NoError(t, json.Unmarshal(raw, &body))
+		assert.Equal(t, tt.want, body["ratio"], "child_id=%d", tt.childID)
+	}
 }

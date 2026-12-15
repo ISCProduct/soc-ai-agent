@@ -374,3 +374,42 @@ func TestCompanyRelationsFetcher_FetchAndSave_BudgetExceededUsesCache(t *testing
 }
 
 func ptrUint(v uint) *uint { return &v }
+
+// SOCAIAGENT-1000: 出資比率が分からない子会社に 100% を補わず、空（nil）のまま保存する。
+// 比率が分かっているときは、その値をそのまま渡す。
+func TestCompanyRelationsFetcher_ConfirmAndSave_KeepsUnknownRatioNil(t *testing.T) {
+	sixty := 60.0
+	tests := []struct {
+		name         string
+		relationType string
+		ratio        *float64
+		want         *float64
+	}{
+		{"比率の無い子会社は nil のまま", "capital_subsidiary", nil, nil},
+		{"比率の無い関連会社は nil のまま", "capital_affiliate", nil, nil},
+		{"比率のある子会社はその値", "capital_subsidiary", &sixty, &sixty},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := &mocks.CompanyRepositoryMock{}
+			repo.On("FindByID", uint(1)).Return(&models.Company{ID: 1, Name: "テスト株式会社"}, nil)
+			repo.On("FindByName", "子会社A").Return(&models.Company{ID: 2, Name: "子会社A"}, nil)
+			repo.On("Update", mock.AnythingOfType("*models.Company")).Return(nil)
+
+			var got *float64
+			relRepo := &relationRepoMock{}
+			relRepo.On("UpsertCapitalRelation", uint(1), uint(2), tt.relationType, mock.Anything, mock.Anything).
+				Return(nil).Run(func(args mock.Arguments) {
+				got = args.Get(3).(*float64)
+			})
+
+			fetcher := company.NewCompanyRelationsFetcher(repo, relRepo, nil)
+			_, err := fetcher.ConfirmAndSave(context.Background(), 1, &company.CompanyRelationsResult{
+				Relations: []company.RelationEntry{{Name: "子会社A", RelationType: tt.relationType, Ratio: tt.ratio}},
+			})
+			require.NoError(t, err)
+			relRepo.AssertNumberOfCalls(t, "UpsertCapitalRelation", 1)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}

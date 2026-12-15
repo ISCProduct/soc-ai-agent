@@ -472,12 +472,8 @@ func (c *AdminCompanyGraphController) EnrichRelations(ctx echo.Context) error {
 			desc := companyfetch.SanitizeRelationDescription("")
 			var upsertErr error
 			if models.IsCapitalRelationType(entry.relationType) {
-				var ratio *float64
-				if entry.relationType == "capital_subsidiary" {
-					r := 100.0
-					ratio = &r
-				}
-				upsertErr = c.relationRepo.UpsertCapitalRelation(company.ID, toCompany.ID, entry.relationType, ratio, desc)
+				// AI は名前だけを返し比率は分からないので、空のまま保存する（100% を補わない。SOCAIAGENT-1000）
+				upsertErr = c.relationRepo.UpsertCapitalRelation(company.ID, toCompany.ID, entry.relationType, nil, desc)
 			} else {
 				upsertErr = c.relationRepo.UpsertBusinessRelation(company.ID, toCompany.ID, entry.relationType, desc)
 			}
