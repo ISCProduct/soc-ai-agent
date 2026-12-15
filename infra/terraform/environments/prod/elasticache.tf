@@ -50,15 +50,23 @@ resource "aws_secretsmanager_secret_version" "redis_url" {
 # 消せなければ書き込みを OOM で拒否する(AWS 公式)。asynq のキューは TTL を持たないので黙って消えない。
 
 # 既定ユーザーは無効にしておく(認証なしで入れる口を残さない)。
+# Valkey のユーザーは no-password-required を作れない(InvalidParameterCombination)ので、
+# 使わないパスワードを付けたうえで off にする(AWS 公式の既定ユーザー差し替え手順と同じ)。
 resource "aws_elasticache_user" "valkey_default" {
   user_id       = "${var.project_name}-valkey-default"
   user_name     = "default"
   engine        = "valkey"
   access_string = "off -@all"
   authentication_mode {
-    type = "no-password-required"
+    type      = "password"
+    passwords = [random_password.valkey_default.result]
   }
   tags = local.tags
+}
+
+resource "random_password" "valkey_default" {
+  length  = 48
+  special = false
 }
 
 # backend が使うユーザー。asynq は Lua・pub/sub(キャンセル通知)を使うので全コマンド・全チャンネルを許す。

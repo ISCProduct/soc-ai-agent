@@ -5,6 +5,7 @@ import (
 	"Backend/internal/models"
 	"Backend/internal/safego"
 	"Backend/internal/services/shared"
+	"Backend/internal/services/tenantbinding"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -92,6 +93,14 @@ func (s *AuthService) Register(req RegisterRequest, tenantOrgID uint, promoteGue
 	if err := shared.ValidatePassword(req.Password); err != nil {
 		return nil, err
 	}
+	// 学園の判別（SOCAIAGENT-988）。登録の時点ではメールが未確認なので、ここでは結び付けない（メール認証の完了時に移す）。
+	// 別の学園のドメイン・ドメインを設定した学園のサブドメインでドメイン外（J6）なら、仮登録のトークンを使う前に拒否する。
+	decision, err := s.binder.ForNew(context.Background(), req.Email, false, true, tenantOrgID)
+	if err != nil {
+		return nil, err
+	}
+	// 学園のホストでも、未確認のメールでは学園に入れない（既定組織で作り、メール認証の完了時に移す）
+	tenantOrgID = decision.OrgID
 
 	// トークン検証
 	var claimCompanyID, claimSubmissionID *uint
@@ -274,5 +283,14 @@ func (s *AuthService) VerifyEmail(token string) error {
 	user.EmailVerifiedAt = &now
 	user.EmailVerificationToken = ""
 	user.EmailVerificationExpires = nil
-	return s.userRepo.UpdateUser(user)
+	if err := s.userRepo.UpdateUser(user); err != nil {
+		return err
+	}
+	// メールが確認できたので、既定組織にいればドメインの学園へ移す（SOCAIAGENT-988）。
+	// 移せなくても認証は済んでいる。次のログインでもう一度判定するので、ログに残して続ける。
+	var redirect *tenantbinding.RedirectError
+	if err := s.binder.ForExisting(context.Background(), user, true, 0); err != nil && !errors.As(err, &redirect) {
+		log.Printf("[AuthService] tenant binding after email verification failed user_id=%d: %v", user.ID, err)
+	}
+	return nil
 }
