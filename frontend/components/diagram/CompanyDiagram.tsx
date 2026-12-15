@@ -23,6 +23,7 @@ import {
     type MarketType,
 } from '@/lib/company/data';
 import { formatRelationLabel } from '@/lib/relation-labels';
+import { ratioDisclosure } from '@/lib/company/correlation-map';
 import { layoutBusinessGraph, layoutCapitalGraphFromEdges } from '@/lib/relation-graph';
 import { edgeTypes } from '@/components/diagram/RelationEdge';
 import { RelationTextList, type RelationEdgeData } from '@/components/diagram/RelationTextList';
@@ -177,7 +178,7 @@ export default function CompanyDiagram({ companyId, diagramType }: CompanyDiagra
                 source: String(rel.parent_id),
                 target: String(rel.child_id),
                 type: 'custom',
-                label: rel.ratio ? `${rel.ratio}%` : '',
+                label: ratioDisclosure(rel)?.short ?? '',
                 data: { kind: rel.relation_type === 'capital_affiliate' ? '関連会社' : '子会社' },
                 animated: false,
                 style: {
@@ -336,7 +337,7 @@ export default function CompanyDiagram({ companyId, diagramType }: CompanyDiagra
             <Box component="section" aria-label="凡例: 線と枠の意味" sx={{ display: 'flex', gap: 2, flexWrap: 'wrap', fontSize: '12px', mb: 1 }}>
                 {diagramType === 'capital' ? (
                     <>
-                        <span>実線: 子会社（矢印は親→子、数字は出資比率）</span>
+                        <span>実線: 子会社（矢印は親→子、数字は出典のある議決権所有割合）</span>
                         <span>破線: 関連会社</span>
                     </>
                 ) : (

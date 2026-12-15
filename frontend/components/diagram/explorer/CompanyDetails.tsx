@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { Button, CircularProgress, Link as MuiLink, TextField } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
 import OpenInNew from '@mui/icons-material/OpenInNew'
-import { businessText, companyTags, fetchCorrelationCompare, marketLabel, safeSourceURL, type CorrelationCompare, type CorrelationMap, type CorrelationMode, type CorrelationNode } from '@/lib/company/correlation-map'
+import { businessText, companyTags, fetchCorrelationCompare, marketLabel, ratioDisclosure, safeSourceURL, type CorrelationCompare, type CorrelationMap, type CorrelationMode, type CorrelationNode } from '@/lib/company/correlation-map'
 import { askResearchChat, MAX_RESEARCH_QUESTION_LENGTH, ResearchChatError, type ResearchChatAnswer } from '@/lib/company/research-chat'
 import styles from './explorer.module.css'
 
@@ -133,11 +133,13 @@ export function CompanyDetails({ node, map, mode, onClose, onFocus }: {
           const parent = map.nodes.find((company) => company.id === edge.parent_id)
           const child = map.nodes.find((company) => company.id === edge.child_id)
           const sourceURL = safeSourceURL(edge.source_url)
+          const ratio = ratioDisclosure(edge)
           if (!parent || !child) return null
           return <div className={styles.relationship} key={edge.id}>
             <p>{edge.verification_status === 'verified'
               ? (edge.relation_type === 'capital_subsidiary' ? `${child.name}は、${parent.name}の子会社として公開資料で確認されています。` : `${parent.name}と${child.name}の資本関係は公開資料で確認されています。`)
               : `${parent.name}と${child.name}の資本関係として登録されています（根拠未確認）。`}</p>
+            {ratio && <p className={styles.ratio}>{ratio.text}</p>}
             <p>{edge.description_known && edge.description.trim() ? edge.description : '事業上の役割や協力内容はまだ登録されていません。'}</p>
             <p>{edge.verification_status === 'verified' ? '公開資料で確認済み' : '根拠未確認'}</p>
             {edge.source_excerpt && <blockquote className={styles.evidenceExcerpt}>{edge.source_excerpt}</blockquote>}
@@ -164,7 +166,7 @@ export function CompanyDetails({ node, map, mode, onClose, onFocus }: {
       </section>}
       <details className={styles.hint}><summary>関係を読み解くヒント</summary>
         {mode === 'capital' ? <><p>子会社は、親会社が経営を支配する関係にある会社です。事業内容や仕事、働く条件は会社ごとに異なります。</p>
-          <p>出資比率は、その会社への出資の割合を表します。割合だけでは、事業での役割や働き方までは分かりません。</p>
+          <p>議決権所有割合は、その会社の議決権のうち親会社などが持っている割合です。出典のある値だけを、いつ時点か・どの資料かと一緒に表示しています。割合だけでは、事業での役割や働き方までは分かりません。</p>
           <p className={styles.context}>親子の向きは登録情報にもとづく表示です。実際の関係は企業の公式情報でも確認してください。</p>
         </> : <p>取引・協力関係は、会社同士が仕事や事業でつながっていることを表します。親会社・子会社とは異なる関係です。</p>}
       </details>

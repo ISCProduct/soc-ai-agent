@@ -196,3 +196,42 @@ test('cyclic data does not expand recursively into the origin', () => {
   expect(screen.getByRole('button', { name: '東日本クラウドの情報を見る' })).toBeInTheDocument()
   expect(screen.getAllByRole('button', { name: /青葉テクノロジーの情報を見る/ })).toHaveLength(1)
 })
+
+describe('議決権所有割合の表示（SOCAIAGENT-1003）', () => {
+  const evidence = { ratio: 100, source_type: 'edinet', source_title: '有価証券報告書', source_url: 'https://example.com/yuho', source_excerpt: '議決権の所有割合 100%', source_as_of: '2026-06-30', verification_status: 'verified' }
+  function mapWithRatios() {
+    const map = sampleMap()
+    map.capital_edges = map.capital_edges.map((edge) => {
+      if (edge.parent_id === 1 && edge.child_id === 3) return { ...edge, ...evidence }
+      if (edge.parent_id === 2 && edge.child_id === 1) return { ...edge, ...evidence, ratio: 60, verification_status: 'unverified' }
+      if (edge.parent_id === 1 && edge.child_id === 4) return { ...edge, ratio: 80 } // 出典なし
+      if (edge.parent_id === 1 && edge.child_id === 8) return { ...edge, ...evidence, ratio: 30, source_type: 'press_release' }
+      return edge
+    })
+    return map
+  }
+  test('相関図のつながりに、出典のある比率だけを基準日・出典つきで表示する', () => {
+    render(<CompanyGraph map={mapWithRatios()} mode="capital" selectedId={null} onSelect={jest.fn()} onFocus={jest.fn()} all={false} filtered={null} />)
+    expect(within(screen.getByRole('button', { name: 'あおばアプリの情報を見る' })).getByText('議決権所有割合 100%（2026年6月時点・有価証券報告書）')).toBeInTheDocument()
+    expect(within(screen.getByRole('button', { name: '青葉ホールディングスの情報を見る' })).getByText('議決権所有割合 60%（2026年6月時点・有価証券報告書・未確認）')).toBeInTheDocument()
+    expect(within(screen.getByRole('button', { name: 'あおば共同事業の情報を見る' })).getByText('議決権所有割合 30%（2026年6月時点・プレスリリース）')).toBeInTheDocument()
+    expect(screen.queryByText(/80%/)).not.toBeInTheDocument()
+  })
+  test('絞り込み表示でも、出典のある比率だけを表示する', () => {
+    const map = mapWithRatios()
+    render(<CompanyGraph map={map} mode="capital" selectedId={null} onSelect={jest.fn()} onFocus={jest.fn()} all={false} filtered={[map.nodes[2], map.nodes[3]]} />)
+    expect(screen.getByText('議決権所有割合 100%（2026年6月時点・有価証券報告書）')).toBeInTheDocument()
+    expect(screen.queryByText(/80%/)).not.toBeInTheDocument()
+  })
+  test('企業の詳細に比率と出典リンクを表示し、出典の無い比率は出さない', () => {
+    const map = mapWithRatios()
+    render(<CompanyDetails node={map.nodes[0]} map={map} mode="capital" onClose={jest.fn()} onFocus={jest.fn()} />)
+    expect(screen.getByText('議決権所有割合 60%（2026年6月時点・有価証券報告書・未確認）')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /残りのつながりを見る/ }))
+    expect(screen.getByText('議決権所有割合 100%（2026年6月時点・有価証券報告書）')).toBeInTheDocument()
+    const links = screen.getAllByRole('link', { name: /出典: 有価証券報告書/ })
+    expect(links[0]).toHaveAttribute('href', 'https://example.com/yuho')
+    expect(links[0]).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(screen.queryByText(/80%/)).not.toBeInTheDocument()
+  })
+})

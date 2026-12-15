@@ -14,6 +14,7 @@ import {
   type MarketType,
 } from '@/lib/company/data'
 import { formatRelationLabel } from '@/lib/relation-labels'
+import { ratioDisclosure } from '@/lib/company/correlation-map'
 import { layoutBusinessGraph, layoutCapitalGraphFromEdges } from '@/lib/relation-graph'
 import { collectRelatedCompanyIds, resolveCompanyNameFromRelations } from '../utils'
 
@@ -99,7 +100,7 @@ export function createDiagramData(
           source: String(rel.parent_id),
           target: String(rel.child_id),
           type: 'custom',
-          label: rel.ratio ? `${rel.ratio.toFixed(0)}%` : '',
+          label: ratioDisclosure(rel)?.short ?? '',
           style: {
             stroke: '#555',
             strokeWidth: 2,

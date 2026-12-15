@@ -44,6 +44,7 @@ import CorrelationCompanyDetailPanel, {
 import { edgeTypes } from '@/components/diagram/RelationEdge';
 import ClusterExplorer from '@/components/diagram/ClusterExplorer';
 import { RelationTextList, type RelationEdgeData } from '@/components/diagram/RelationTextList';
+import { ratioDisclosure } from '@/lib/company/correlation-map';
 import styles from './CorrelationDiagram.module.css';
 
 type DiagramType = 'capital' | 'business';
@@ -217,7 +218,7 @@ export default function CorrelationDiagram({ initialCompanyId = null }: Correlat
                     source: String(rel.parent_id),
                     target: String(rel.child_id),
                     type: 'custom',
-                    label: rel.ratio ? `${rel.ratio.toFixed(0)}%` : '',
+                    label: ratioDisclosure(rel)?.short ?? '',
                     data: { kind: rel.relation_type === 'capital_affiliate' ? '関連会社' : '子会社' },
                     style: {
                         stroke: '#555',
@@ -413,7 +414,7 @@ export default function CorrelationDiagram({ initialCompanyId = null }: Correlat
                         <>
                             <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
                                 <Box sx={{ width: 40, height: 2, bgcolor: '#555' }} />
-                                <span>子会社（実線・矢印は親→子、数字は出資比率）</span>
+                                <span>子会社（実線・矢印は親→子、数字は出典のある議決権所有割合）</span>
                             </Box>
                             <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
                                 <Box sx={{ width: 40, height: 2, borderTop: '2px dashed #555' }} />

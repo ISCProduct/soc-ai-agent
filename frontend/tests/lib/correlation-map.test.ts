@@ -1,4 +1,4 @@
-import { affiliatesOf, childrenOf, companyTags, correlationMapSchema, fetchCorrelationMap, marketLabel, parentsOf, partnersOf, safeSourceURL, sortCompanies, topBusinessTags } from '@/lib/company/correlation-map'
+import { affiliatesOf, childrenOf, companyTags, correlationMapSchema, fetchCorrelationMap, marketLabel, parentsOf, partnersOf, ratioDisclosure, safeSourceURL, sortCompanies, topBusinessTags } from '@/lib/company/correlation-map'
 import { company, sampleMap, subsidiary } from '../fixtures/correlation-map'
 
 afterEach(() => jest.restoreAllMocks())
@@ -52,4 +52,39 @@ test('map request rejects a different origin and propagates cancellation', async
   const controller = new AbortController()
   await expect(fetchCorrelationMap(20, controller.signal)).rejects.toThrow('企業情報を確認')
   expect(mocked).toHaveBeenCalledWith('/api/companies/20/correlation-map', expect.objectContaining({ signal: controller.signal, cache: 'no-store' }))
+})
+
+describe('ratioDisclosure: 出典のある議決権所有割合だけを表示する', () => {
+  const sourced = { ratio: 100, source_type: 'edinet', source_url: 'https://example.com/yuho', source_excerpt: '議決権の所有割合 100%', source_as_of: '2026-06-30', verification_status: 'verified' }
+  test.each([
+    ['有価証券報告書・確認済み', sourced, '議決権所有割合 100%（2026年6月時点・有価証券報告書）', '100%'],
+    ['抜粋だけでも出典あり', { ...sourced, source_url: '' }, '議決権所有割合 100%（2026年6月時点・有価証券報告書）', '100%'],
+    ['未確認は文字で添える', { ...sourced, verification_status: 'unverified' }, '議決権所有割合 100%（2026年6月時点・有価証券報告書・未確認）', '100%（未確認）'],
+    ['状態が無い値も未確認', { ...sourced, verification_status: undefined }, '議決権所有割合 100%（2026年6月時点・有価証券報告書・未確認）', '100%（未確認）'],
+    ['日時形式の基準日', { ...sourced, ratio: 33.333, source_as_of: '2026-03-31T00:00:00Z' }, '議決権所有割合 33.3%（2026年3月時点・有価証券報告書）', '33.3%'],
+    ['基準日なし', { ...sourced, source_as_of: '' }, '議決権所有割合 100%（基準日未確認・有価証券報告書）', '100%'],
+    ['企業のIR', { ...sourced, source_type: 'company_ir', ratio: 51 }, '議決権所有割合 51%（2026年6月時点・企業のIR）', '51%'],
+    ['プレスリリース', { ...sourced, source_type: 'Press_Release' }, '議決権所有割合 100%（2026年6月時点・プレスリリース）', '100%'],
+    ['手動確認', { ...sourced, source_type: 'manual' }, '議決権所有割合 100%（2026年6月時点・手動確認）', '100%'],
+  ])('%s', (_, edge, text, short) => {
+    expect(ratioDisclosure(edge)).toEqual({ text, short })
+  })
+  test.each([
+    ['比率なし', { ...sourced, ratio: undefined }],
+    ['比率null', { ...sourced, ratio: null }],
+    ['比率0', { ...sourced, ratio: 0 }],
+    ['比率が範囲外', { ...sourced, ratio: 150 }],
+    ['比率NaN', { ...sourced, ratio: Number.NaN }],
+    ['URLも抜粋も無い', { ...sourced, source_url: '', source_excerpt: '  ' }],
+    ['スクリプトURLだけ', { ...sourced, source_url: 'javascript:alert(1)', source_excerpt: '' }],
+    ['移行前のデータ', { ...sourced, source_type: 'legacy' }],
+    ['Web検索の推定', { ...sourced, source_type: 'web_search' }],
+    ['AI抽出の推定', { ...sourced, source_type: 'llm_extract' }],
+    ['推定を含む複合', { ...sourced, source_type: 'gbizinfo+web_search' }],
+    ['出典種別なし', { ...sourced, source_type: undefined }],
+    ['未知の出典種別', { ...sourced, source_type: 'blog' }],
+    ['出典項目の無い図（管理画面の形）', { ratio: 100 }],
+  ])('%s は表示しない', (_, edge) => {
+    expect(ratioDisclosure(edge)).toBeNull()
+  })
 })

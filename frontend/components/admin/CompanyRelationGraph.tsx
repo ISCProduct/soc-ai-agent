@@ -12,6 +12,7 @@ import 'reactflow/dist/style.css'
 import { Alert, Box, Chip, CircularProgress, Stack, Typography } from '@mui/material'
 import { authService } from '@/lib/auth'
 import { marketColors, marketLabels, type MarketType } from '@/lib/company/data'
+import { ratioDisclosure } from '@/lib/company/correlation-map'
 import { layoutCapitalGraph, type CompanyRelationGraph as RelationGraphData } from '@/lib/relation-graph'
 import { sanitizeRelationDescription, displayRelationDescription, isRelationDescriptionFallback } from '@/lib/relation-labels'
 
@@ -102,7 +103,8 @@ export default function CompanyRelationGraph({ companyId }: CompanyRelationGraph
       id: `capital-${idx}`,
       source: String(e.parent_id),
       target: String(e.child_id),
-      label: e.ratio ? `${e.ratio}%` : undefined,
+      // relation-graph API は出典を返さないため、今は常に比率を出さない（出典項目が来れば自動で出る）
+      label: ratioDisclosure(e)?.short,
       style: {
         stroke: '#555',
         strokeWidth: 2,
