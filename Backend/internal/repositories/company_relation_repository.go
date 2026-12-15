@@ -39,30 +39,62 @@ func (r *CompanyRelationRepository) UpsertBusinessRelation(fromID, toID uint, re
 	return r.db.Create(&relation).Error
 }
 
+func derefID(id *uint) uint {
+	if id == nil {
+		return 0
+	}
+	return *id
+}
+
 // UpsertCapitalRelation は資本関係を parent_id / child_id で保存する。
 // 資本図（CompanyDiagram）はこのカラムを参照するため、business の from/to には書かない。
+//
+// 出典を持たない値（AI 推定）の保存に使う。同じ2社の間に出典のある資本関係（SourceRank > 0）があれば、
+// 種別・向きが違っても何も書かない（EDINET・確認済み CSV・取り込み・シードの値を AI 推定で上書き・矛盾させない。SOCAIAGENT-1000/1001）。
+// ratio が nil（比率不明）なら既存の比率を消さない。
 func (r *CompanyRelationRepository) UpsertCapitalRelation(parentID, childID uint, relationType string, ratio *float64, description string) error {
 	if !models.IsCapitalRelationType(relationType) {
 		relationType = "capital_affiliate"
 	}
 
-	var existing models.CompanyRelation
-	err := r.db.Where("parent_id = ? AND child_id = ? AND relation_type = ?", parentID, childID, relationType).
-		First(&existing).Error
-	if err == nil {
-		// 根拠のある行は書き換えない。比率が分からない（nil）ときは既存の比率を消さない（SOCAIAGENT-1000）
-		if existing.HasConfirmedSource() {
+	var pair []models.CompanyRelation
+	if err := r.db.Where("((parent_id = ? AND child_id = ?) OR (parent_id = ? AND child_id = ?)) AND relation_type LIKE ?",
+		parentID, childID, childID, parentID, "capital%").Find(&pair).Error; err != nil {
+		return err
+	}
+	for _, p := range pair {
+		if p.SourceRank() > 0 {
 			return nil
 		}
+	}
+	// 説明が書き換わったシードの行は列では見分けられないので、親子の法人番号でも確かめる（SOCAIAGENT-1000 と同じ条件）。
+	corp := map[uint]string{}
+	if len(pair) > 0 {
+		var companies []models.Company
+		if err := r.db.Unscoped().Select("id", "corporate_number").Where("id IN ?", []uint{parentID, childID}).Find(&companies).Error; err != nil {
+			return err
+		}
+		for _, c := range companies {
+			corp[c.ID] = c.CorporateNumber
+		}
+	}
+	var existing *models.CompanyRelation
+	for i := range pair {
+		p := &pair[i]
+		if models.IsSeedCapitalPair(corp[derefID(p.ParentID)], corp[derefID(p.ChildID)]) {
+			return nil
+		}
+		if existing == nil && p.ParentID != nil && *p.ParentID == parentID && p.ChildID != nil && *p.ChildID == childID && p.RelationType == relationType {
+			existing = p
+		}
+	}
+	if existing != nil {
 		existing.Description = description
 		if ratio != nil {
 			existing.Ratio = ratio
 		}
 		existing.IsActive = true
-		return r.db.Save(&existing).Error
-	}
-	if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return err
+		return r.db.Save(existing).Error
 	}
 
 	relation := models.CompanyRelation{

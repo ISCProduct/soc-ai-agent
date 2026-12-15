@@ -5,6 +5,7 @@ package repositories_test
 
 import (
 	"testing"
+	"time"
 
 	sqlmock "github.com/DATA-DOG/go-sqlmock"
 	"gorm.io/driver/mysql"
@@ -38,8 +39,9 @@ func newRelationRepoTestDB(t *testing.T) (*repositories.CompanyRelationRepositor
 func TestUpsertCapitalRelation_CreatesWithParentChild(t *testing.T) {
 	repo, mock := newRelationRepoTestDB(t)
 
+	// 2社の間の資本関係を両方向でまとめて読む（verified の有無を見るため）。無ければ作る。
 	mock.ExpectQuery("SELECT .* FROM `company_relations`").
-		WillReturnError(gorm.ErrRecordNotFound)
+		WillReturnRows(sqlmock.NewRows([]string{"id"}))
 	mock.ExpectBegin()
 	mock.ExpectExec("INSERT INTO `company_relations`").
 		WillReturnResult(sqlmock.NewResult(1, 1))
@@ -78,6 +80,71 @@ func TestIsCapitalRelationType(t *testing.T) {
 	}
 	if models.IsCapitalRelationType("business_partner") {
 		t.Fatal("expected business_partner not to be capital")
+	}
+}
+
+// relRow は既存の関係1行（sqlmock 用）。
+type relRow struct {
+	id, parent, child uint
+	typ, status       string
+	desc, importID    string
+	sourceType        string
+	sourceURL         string
+	ratio             any
+	asOf              *time.Time
+}
+
+func relationRows(id, parentID, childID uint, relationType, status string, asOf *time.Time) *sqlmock.Rows {
+	return relationRow(relRow{id: id, parent: parentID, child: childID, typ: relationType, status: status, asOf: asOf, ratio: 60.0})
+}
+
+func relationRow(r relRow) *sqlmock.Rows {
+	if r.sourceType == "" {
+		r.sourceType = "legacy"
+	}
+	var a any
+	if r.asOf != nil {
+		a = *r.asOf
+	}
+	return sqlmock.NewRows([]string{"id", "parent_id", "child_id", "relation_type", "ratio", "description", "source_type", "source_url", "verification_status", "data_import_id", "source_as_of", "is_active"}).
+		AddRow(r.id, r.parent, r.child, r.typ, r.ratio, r.desc, r.sourceType, r.sourceURL, r.status, r.importID, a, true)
+}
+
+// 出典の確かな値（EDINET・確認済み CSV = verified）は、出典の無い AI 推定（UpsertCapitalRelation）で上書きしない（SOCAIAGENT-1001）。
+func TestUpsertCapitalRelation_KeepsVerified(t *testing.T) {
+	tests := []struct {
+		name       string
+		existing   *sqlmock.Rows
+		wantUpdate bool
+	}{
+		{"同じ種別の verified は上書きしない", relationRows(5, 1, 2, "capital_subsidiary", "verified", nil), false},
+		{"別の種別でも verified があれば足さない", relationRows(5, 1, 2, "capital_affiliate", "verified", nil), false},
+		{"向きが逆でも verified があれば足さない", relationRows(5, 2, 1, "capital_subsidiary", "verified", nil), false},
+		{"AI 推定・旧データ（legacy）は上書きしてよい", relationRows(5, 1, 2, "capital_subsidiary", "legacy", nil), true},
+		{"シードの（出所: 公開情報）行は上書きしない", relationRow(relRow{id: 5, parent: 1, child: 2, typ: "capital_subsidiary", status: "legacy", ratio: 45.0,
+			desc: "有価証券報告書に連結子会社として記載（議決権所有割合45%）（出所: 公開情報）"}), false},
+		{"データ取り込みの行は上書きしない", relationRow(relRow{id: 5, parent: 1, child: 2, typ: "capital_subsidiary", status: "legacy", importID: "import-1"}), false},
+		{"EDINET 由来の行は上書きしない", relationRow(relRow{id: 5, parent: 1, child: 2, typ: "capital_subsidiary", status: "legacy", sourceType: "edinet"}), false},
+		{"出典 URL だけある行も上書きしない", relationRow(relRow{id: 5, parent: 1, child: 2, typ: "capital_subsidiary", status: "legacy", sourceURL: "https://example.com/ir"}), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo, mock := newRelationRepoTestDB(t)
+			mock.ExpectQuery("SELECT .* FROM `company_relations`").WillReturnRows(tt.existing)
+			if tt.wantUpdate {
+				expectCorporateNumbers(mock, "1111111111111", "2222222222222")
+				mock.ExpectBegin()
+				mock.ExpectExec("UPDATE `company_relations`").WillReturnResult(sqlmock.NewResult(0, 1))
+				mock.ExpectCommit()
+			}
+			ratio := 100.0
+			if err := repo.UpsertCapitalRelation(1, 2, "capital_subsidiary", &ratio, "AI 推定"); err != nil {
+				t.Fatalf("UpsertCapitalRelation failed: %v", err)
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatalf("未充足の SQL 期待: %v", err)
+			}
+		})
 	}
 }
 
@@ -121,7 +188,7 @@ func ptrFloat(v float64) *float64 { return &v }
 // SOCAIAGENT-1000: 比率の分からない新しい関係は NULL のまま作る。
 func TestUpsertCapitalRelation_CreatesWithNilRatio(t *testing.T) {
 	repo, mock, written := newRelationRepoCaptureDB(t)
-	mock.ExpectQuery("SELECT .* FROM `company_relations`").WillReturnError(gorm.ErrRecordNotFound)
+	mock.ExpectQuery("SELECT .* FROM `company_relations`").WillReturnRows(sqlmock.NewRows([]string{"id"}))
 	mock.ExpectBegin()
 	mock.ExpectExec("INSERT INTO `company_relations`").WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectCommit()
@@ -151,6 +218,7 @@ func TestUpsertCapitalRelation_UpdatesLegacyRow(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			repo, mock, written := newRelationRepoCaptureDB(t)
 			mock.ExpectQuery("SELECT .* FROM `company_relations`").WillReturnRows(existingCapitalRow("", "legacy", "", "原文"))
+			expectCorporateNumbers(mock, "1111111111111", "2222222222222")
 			mock.ExpectBegin()
 			mock.ExpectExec("UPDATE `company_relations`").WillReturnResult(sqlmock.NewResult(0, 1))
 			mock.ExpectCommit()
@@ -205,5 +273,28 @@ func TestUpsertCapitalRelation_KeepsConfirmedRow(t *testing.T) {
 				t.Errorf("確認済みの行を書き換えた: %+v", *written)
 			}
 		})
+	}
+}
+
+// expectCorporateNumbers は推定行だけのときに読む親子（id 1, 2）の法人番号を返す。
+func expectCorporateNumbers(mock sqlmock.Sqlmock, parent, child string) {
+	mock.ExpectQuery("SELECT .* FROM `companies`").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "corporate_number"}).AddRow(1, parent).AddRow(2, child))
+}
+
+// SOCAIAGENT-1000/1001: 説明が書き換わって列では推定に見えるシードの行も、親子の法人番号がシード一覧にあれば書き換えない。
+func TestUpsertCapitalRelation_KeepsSeedPairByCorporateNumber(t *testing.T) {
+	seed := models.SeedCapitalRelationCorporateNumbers()[0]
+	repo, mock, written := newRelationRepoCaptureDB(t)
+	mock.ExpectQuery("SELECT .* FROM `company_relations`").WillReturnRows(existingCapitalRow("", "legacy", "", "AI が書き換えた説明"))
+	expectCorporateNumbers(mock, seed[0], seed[1])
+	if err := repo.UpsertCapitalRelation(1, 2, "capital_subsidiary", ptrFloat(100), "AIの説明"); err != nil {
+		t.Fatalf("UpsertCapitalRelation failed: %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("未充足の SQL 期待: %v", err)
+	}
+	if len(*written) != 0 {
+		t.Errorf("シードの行を書き換えた: %+v", *written)
 	}
 }

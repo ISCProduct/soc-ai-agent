@@ -1,6 +1,7 @@
 package models
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -91,13 +92,40 @@ func (r CompanyRelation) InvolvesCompany(id uint) bool {
 		(r.ToID != nil && *r.ToID == id)
 }
 
-// HasConfirmedSource は確認済み・出典つき・取込・シードの関係かどうかを返す。
+// SourceRank は関係の出典の確かさを返す（SOCAIAGENT-1001）。上書きの優先順位に使う。
+//   - 2: 出典を確かめた値（verification_status=verified。EDINET の有価証券報告書・確認済み CSV の取り込み）
+//   - 1: 出典の手がかりがある値（下の 0 の条件のどれかを外れる行。取り込み・シードの「（出所: 公開情報）」行を含む）
+//   - 0: 出典の無い値（AI 推定・旧データ）。source_type・verification_status が legacy（または空）で、
+//     出典の URL・題名・位置・抜き出し・基準日・取得日時・取り込み ID がすべて空、説明がシードの末尾でない行。
+//     SOCAIAGENT-1000 のデータ修正（20261216100000）が「推定」とみなす列の条件と同じ。
+//     法人番号でのシード除外は列だけでは判定できないので、呼び出し側で IsSeedCapitalPair を使う。
+func (r CompanyRelation) SourceRank() int {
+	if r.VerificationStatus == "verified" {
+		return 2
+	}
+	estimated := (r.SourceType == "" || r.SourceType == "legacy") &&
+		(r.VerificationStatus == "" || r.VerificationStatus == "legacy") &&
+		r.SourceURL == "" && r.SourceTitle == "" && r.SourceLocator == "" && r.SourceExcerpt == "" &&
+		r.SourceAsOf == nil && r.SourceFetchedAt == nil && r.DataImportID == "" &&
+		!strings.HasSuffix(r.Description, FactRelationDescSuffix)
+	if estimated {
+		return 0
+	}
+	return 1
+}
+
+// HasConfirmedSource は確認済み・出典つき・取込・シードの関係かどうか（SourceRank > 0）を返す。
 // これらの比率と説明は根拠があるので、AI 取得の保存で書き換えない（SOCAIAGENT-1000）。
 func (r CompanyRelation) HasConfirmedSource() bool {
-	return (r.VerificationStatus != "" && r.VerificationStatus != "legacy") ||
-		r.DataImportID != "" ||
-		r.SourceURL != "" ||
-		strings.HasSuffix(r.Description, FactRelationDescSuffix)
+	return r.SourceRank() > 0
+}
+
+// IsSeedCapitalPair は親子の法人番号の組がシードの資本関係かを返す。説明が書き換わったシードの行を見分ける（SOCAIAGENT-1000 と同じ条件）。
+func IsSeedCapitalPair(parentCorporateNumber, childCorporateNumber string) bool {
+	if parentCorporateNumber == "" || childCorporateNumber == "" {
+		return false
+	}
+	return slices.Contains(SeedCapitalRelationCorporateNumbers(), [2]string{parentCorporateNumber, childCorporateNumber})
 }
 
 // IsCapitalRelationType は資本関係（parent/child で保存・表示する）かどうかを返す。
