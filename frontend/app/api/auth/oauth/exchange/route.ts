@@ -43,7 +43,8 @@ export async function POST(request: NextRequest) {
     // 同名の Cookie が複数ある（別のドメインから差し込まれた可能性）。どれを使うか決められないので拒否する
     return fail('duplicate_handoff_verifier', 400)
   }
-  const verifiers = [OAUTH_VERIFIER_COOKIE, TENANT_HANDOFF_COOKIE]
+  // 写しを先に送る。デプロイ中に verifiers を知らない旧 Backend が受けても、受け渡しは先頭の verifier で通る
+  const verifiers = [TENANT_HANDOFF_COOKIE, OAUTH_VERIFIER_COOKIE]
     .map((name) => request.cookies.get(name)?.value)
     .filter((v): v is string => typeof v === 'string' && v !== '')
   if (verifiers.length === 0) return fail('verifier', 400)

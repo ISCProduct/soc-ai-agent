@@ -180,7 +180,7 @@ describe('POST /api/auth/oauth/exchange の受け渡し', () => {
   it('両方の verifier があれば両方を Backend に渡す（どちらが合うかは Backend が照合する）', async () => {
     fetchMock.mockResolvedValue({ ok: true, status: 200, json: async () => backendAuth })
     await exchange('oauth_verifier=host-verifier; tenant_handoff_verifier=root-verifier')
-    expect(sentBody()).toEqual({ code: 'short-code', verifier: 'host-verifier', verifiers: ['root-verifier'] })
+    expect(sentBody()).toEqual({ code: 'short-code', verifier: 'root-verifier', verifiers: ['host-verifier'] })
   })
 
   it('URL の印（handoff）があっても無くても、渡す verifier は変わらない', async () => {
