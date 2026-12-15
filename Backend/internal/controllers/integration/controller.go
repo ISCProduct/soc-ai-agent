@@ -45,13 +45,15 @@ func noStore(c echo.Context) {
 // Token POST /api/integrations/oauth/token
 //
 // OAuth 2.0 client credentials。クライアント認証は HTTP Basic か、本文の client_id / client_secret。
+// 秘密がアクセスログに残らないよう、URL のクエリは読まない（c.FormValue はクエリも見るため PostFormValue を使う）。
 func (h *Controller) Token(c echo.Context) error {
-	if c.FormValue("grant_type") != "client_credentials" {
+	form := c.Request().PostFormValue
+	if form("grant_type") != "client_credentials" {
 		return oauthError(c, http.StatusBadRequest, "unsupported_grant_type", "grant_type は client_credentials のみ使えます")
 	}
 	clientID, secret, basic := c.Request().BasicAuth()
 	if !basic {
-		clientID, secret = c.FormValue("client_id"), c.FormValue("client_secret")
+		clientID, secret = form("client_id"), form("client_secret")
 	}
 	if clientID == "" || secret == "" {
 		return oauthError(c, http.StatusBadRequest, "invalid_request", "client_id と client_secret が必要です")
@@ -62,7 +64,7 @@ func (h *Controller) Token(c echo.Context) error {
 		return oauthError(c, http.StatusTooManyRequests, "slow_down", "リクエストが多すぎます。しばらく待ってから再試行してください")
 	}
 
-	token, scopes, err := h.svc.IssueToken(c.Request().Context(), clientID, secret, c.FormValue("scope"))
+	token, scopes, err := h.svc.IssueToken(c.Request().Context(), clientID, secret, form("scope"))
 	switch {
 	case errors.Is(err, integration.ErrInvalidClient):
 		return oauthError(c, http.StatusUnauthorized, "invalid_client", "クライアント認証に失敗しました")

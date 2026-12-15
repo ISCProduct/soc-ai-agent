@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useId, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import {
   Alert,
   Box,
@@ -221,6 +221,8 @@ function IssueDialog({ open, schools, scopes, onClose, onIssued }: IssueDialogPr
   const [selected, setSelected] = useState<string[]>([])
   const [submitted, setSubmitted] = useState(false)
   const [busy, setBusy] = useState(false)
+  // busy の state は描画まで反映されないため、続けて押したときの2回目を同期的に止める
+  const submittingRef = useRef(false)
   const [error, setError] = useState('')
   const [issued, setIssued] = useState<IssuedIntegrationClient | null>(null)
 
@@ -243,7 +245,8 @@ function IssueDialog({ open, schools, scopes, onClose, onIssued }: IssueDialogPr
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
     setSubmitted(true)
-    if (name.trim() === '' || schoolId === '' || selected.length === 0 || busy) return
+    if (name.trim() === '' || schoolId === '' || selected.length === 0 || submittingRef.current) return
+    submittingRef.current = true
     setBusy(true)
     setError('')
     try {
@@ -253,6 +256,7 @@ function IssueDialog({ open, schools, scopes, onClose, onIssued }: IssueDialogPr
     } catch (err) {
       setError(toAdminErrorMessage(err, { fallback: '認証情報を発行できませんでした' }))
     } finally {
+      submittingRef.current = false
       setBusy(false)
     }
   }

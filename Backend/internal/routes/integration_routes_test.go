@@ -249,6 +249,18 @@ func TestIntegrationTokenEndpoint(t *testing.T) {
 		})
 	}
 
+	// 秘密がアクセスログに残らないよう、URL のクエリでは受け付けない
+	t.Run("クエリの client_id と client_secret は受け付けない", func(t *testing.T) {
+		q := url.Values{"grant_type": {"client_credentials"}, "client_id": {client.Client.ClientID}, "client_secret": {client.ClientSecret}}
+		req := httptest.NewRequest(http.MethodPost, "/api/integrations/oauth/token?"+q.Encode(), nil)
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		f.e.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want 400（body=%s）", rec.Code, rec.Body.String())
+		}
+	})
+
 	t.Run("Basic 認証でも発行できる", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/api/integrations/oauth/token", strings.NewReader("grant_type=client_credentials"))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")

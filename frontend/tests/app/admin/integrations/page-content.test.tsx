@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import PageContent from '@/app/admin/integrations/page-content'
 import type { AdminSchoolAccess } from '@/lib/admin/school-access'
 
@@ -76,6 +76,28 @@ test('担当校0件なら発行できないことを伝える', async () => {
   render(<PageContent />)
   expect(await screen.findByText('担当校が割り当てられていません')).toBeInTheDocument()
   expect(screen.getByRole('button', { name: '認証情報を発行する' })).toBeDisabled()
+})
+
+test('発行するを続けて押しても1件だけ発行する', async () => {
+  render(<PageContent />)
+  await screen.findByText('合成ポータル')
+  fireEvent.click(screen.getAllByRole('button', { name: '認証情報を発行する' })[0])
+  const dialog = await screen.findByRole('dialog')
+  fetchMock.mockResolvedValueOnce(jsonResponse(201, {
+    client: { ...CLIENT, id: 2, name: '新ポータル', client_id: 'ic_new' },
+    client_secret: 'synthetic-secret-value',
+  }))
+  fireEvent.change(within(dialog).getByLabelText(/名前/), { target: { value: '新ポータル' } })
+  fireEvent.click(within(dialog).getByLabelText('会社の照会（companies:read）'))
+  const submit = within(dialog).getByRole('button', { name: '発行する' })
+  // 描画が反映される前の2回目の押下（busy の state ではまだ止まらない）
+  act(() => {
+    submit.click()
+    submit.click()
+  })
+
+  expect(await screen.findByDisplayValue('synthetic-secret-value')).toBeInTheDocument()
+  expect(fetchMock).toHaveBeenCalledTimes(2)
 })
 
 test('発行すると秘密の値を一度だけ表示し、閉じたら再表示できない', async () => {
