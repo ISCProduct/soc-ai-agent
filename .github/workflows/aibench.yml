@@ -6,7 +6,7 @@ name: AI Bench
 #   - 手動実行（workflow_dispatch）
 #   - 「aibench」ラベルが付いた PR で、プロンプト・評価に関わるファイルを変えたとき
 # 1回の実行の費用は AIBENCH_MAX_COST_USD（既定 $1.00、概算の上限見積もり）で止める。
-# ES 添削は RAG の起動が要るので CI では測らない（docs/research/ai-eval/README.md）。
+# ES 添削は RAG の起動が要るので、ここでは測らず aibench-es.yml が週1回測る（SOCAIAGENT-663）。
 
 on:
   workflow_dispatch:
