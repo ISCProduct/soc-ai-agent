@@ -6236,6 +6236,8 @@ paths:
       summary: 受け取ったスカウト一覧
       description: |
         `limit` と `offset` でページを送る。
+        各項目の `contact_shared_at` はその企業へメールを開示した日時（未開示は null）。
+        `contact_share_enabled` が false（機能無効・ゲスト）の間は承諾時の開示同意を受け付けない。
       security: [{ userToken: [] }]
       responses:
         "200":
@@ -6265,6 +6267,10 @@ paths:
       description: |
         承諾すると、その企業の学生検索とスカウト一覧に氏名・学校・写真が見えるようになる。
         辞退済みは承諾できない。
+        `share_email: true` を送ると、その企業にだけメールアドレスを開示する同意を日時つきで残す（取り消せない）。
+        ゲスト・退会済み・メール未登録・機能が無効（`contact_share_enabled: false`）・すでに承諾済みのスカウトでは同意を記録しない。
+        `share_email: true` で学生情報を確認できないときは、承諾もせず 500 を返す。
+        応答の `contact_shared_at` が null なら開示していない。
       security: [{ userToken: [] }]
       parameters:
         - in: path
@@ -6272,6 +6278,17 @@ paths:
           required: true
           schema:
             type: integer
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                share_email:
+                  type: boolean
+                  default: false
+                  description: この企業へメールアドレスを開示することへの同意
       responses:
         "200":
           description: 成功
@@ -7218,6 +7235,9 @@ paths:
       summary: スカウト送信履歴
       description: |
         審査完了（`is_verified`）まで 403。`limit` と `offset` でページを送る。
+        `student_email` は、学生が承諾時に自社へのメール開示に同意し、承諾のまま・退会していない・
+        スカウト公開がオン・自社をブロックしていない場合だけ含まれる。
+        それ以外はキーごと返さない。
       security: [{ companyCookie: [] }]
       responses:
         "200":

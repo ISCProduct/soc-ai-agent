@@ -88,7 +88,8 @@ for res in $resources; do
   # app_env に入れて起動時に取得する(#1158)。app_env のキー(env 変数名の小文字)に
   # 無ければ、新規インスタンスの .env に入らない。
   key=$(printf '%s' "$param" | tr '-' '_')
-  if ! printf '%s\n' "$APP_ENV_BODY" | grep -qE "^[[:space:]]*${key}[[:space:]]*="; then
+  # パイプだと grep -q が先に終わったとき printf が SIGPIPE になり、pipefail で「無い」と誤判定するため here-string で渡す
+  if ! grep -qE "^[[:space:]]*${key}[[:space:]]*=" <<<"$APP_ENV_BODY"; then
     echo "FAIL $key が app_env シークレットに無い（新規インスタンスへ配られない）"
     fail=$((fail + 1))
   fi
