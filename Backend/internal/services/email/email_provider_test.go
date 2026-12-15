@@ -147,8 +147,12 @@ func TestEmailService_LinksUseAppURL(t *testing.T) {
 		want string
 	}{
 		{"会員登録の確認", func(s *EmailService) error { return s.SendRegistrationEmail("user@example.com", "tok") }, "https://app.example.test/register/confirm?token=tok"},
-		{"企業情報投稿の本登録依頼", func(s *EmailService) error { return s.SendCompanyEntryThankYouAndInvite("user@example.com", "合成株式会社", "inv") }, "https://app.example.test/register/confirm?token=inv"},
-		{"企業ポータルの招待", func(s *EmailService) error { return s.SendCompanyUserInvite("user@example.com", "合成株式会社", "inv") }, "https://app.example.test/company-portal/setup?token=inv"},
+		{"企業情報投稿の本登録依頼", func(s *EmailService) error {
+			return s.SendCompanyEntryThankYouAndInvite("user@example.com", "合成株式会社", "inv")
+		}, "https://app.example.test/register/confirm?token=inv"},
+		{"企業ポータルの招待", func(s *EmailService) error {
+			return s.SendCompanyUserInvite("user@example.com", "合成株式会社", "inv")
+		}, "https://app.example.test/company-portal/setup?token=inv"},
 		{"企業ポータルのパスワード再設定", func(s *EmailService) error { return s.SendCompanyUserPasswordReset("user@example.com", "rst") }, "https://app.example.test/company-portal/reset-password?token=rst"},
 	}
 	for _, tt := range tests {
