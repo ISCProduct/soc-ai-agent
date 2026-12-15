@@ -110,37 +110,3 @@ export function topBusinessTags(nodes: CorrelationNode[]): string[] {
 export function businessText(node: Pick<CorrelationNode, 'main_business' | 'description' | 'short_business' | 'short_business_known'>): string {
   return node.main_business.trim() || node.description.trim() || (node.short_business_known ? node.short_business.trim() : '') || '事業内容はまだ登録されていません。'
 }
-export function safeSourceURL(value?: string): string | null {
-  try { const url = new URL(value ?? ''); return ['http:', 'https:'].includes(url.protocol) ? url.href : null } catch { return null }
-}
-
-// 比率の根拠として認める出典種別と、画面での呼び方。推定（web_search・llm_extract・legacy など）や
-// 未知の種別はここに無いので表示しない（fail-closed）。新しい公開資料の種別を取り込むときはここに足す。
-const RATIO_SOURCE_LABELS: Record<string, string> = {
-  edinet: '有価証券報告書', securities_report: '有価証券報告書',
-  ir: '企業のIR', company_ir: '企業のIR', official: '企業の公式発表',
-  press_release: 'プレスリリース', tdnet: '適時開示',
-  public_registry: '公的登録情報', manual: '手動確認',
-}
-export type RatioEvidence = {
-  ratio?: number | null; source_type?: string; source_url?: string; source_excerpt?: string
-  source_as_of?: string; verification_status?: string
-}
-/**
- * 議決権所有割合の表示文言。出典（URL か抜粋）と認めた出典種別が無い比率は null（どの図にも出さない）。
- * text は詳細・カード用、short は線のラベル用。確認済みでない値は「未確認」を文字で添える。
- */
-export function ratioDisclosure(edge: RatioEvidence): { text: string; short: string } | null {
-  const { ratio } = edge
-  if (typeof ratio !== 'number' || !(ratio > 0 && ratio <= 100)) return null
-  const source = RATIO_SOURCE_LABELS[edge.source_type?.trim().toLowerCase() ?? '']
-  if (!source || (!safeSourceURL(edge.source_url) && !edge.source_excerpt?.trim())) return null
-  const date = /^(\d{4})-(\d{2})/.exec(edge.source_as_of ?? '')
-  const asOf = date ? `${date[1]}年${Number(date[2])}月時点` : '基準日未確認'
-  const percent = `${Math.round(ratio * 10) / 10}%`
-  const unverified = edge.verification_status !== 'verified'
-  return {
-    text: `議決権所有割合 ${percent}（${asOf}・${source}${unverified ? '・未確認' : ''}）`,
-    short: unverified ? `${percent}（未確認）` : percent,
-  }
-}

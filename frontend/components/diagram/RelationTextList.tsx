@@ -5,11 +5,12 @@ import type { Edge } from 'reactflow'
 import { Box, Button, Typography } from '@mui/material'
 
 /** 相関図の辺に載せる意味。文章での言い換えに使う（#1614）。 */
-export type RelationEdgeData = { kind: string }
+export type RelationEdgeData = { kind: string; ratioText?: string }
 
-/** 辺1本を「A → B：子会社（60%）」の1文にする。 */
+/** 辺1本を「A → B：子会社、Aの保有割合 60%（2026年6月30日時点・有価証券報告書）」の1文にする。 */
 export function describeRelationEdge(edge: Edge<RelationEdgeData>, getCompanyName: (id: number) => string): string {
-  const label = typeof edge.label === 'string' && edge.label ? `（${edge.label}）` : ''
+  // 比率は線のラベル（短い形）ではなく、基準日・出典まで含む文言で読ませる
+  const label = edge.data?.ratioText ? `、${edge.data.ratioText}` : typeof edge.label === 'string' && edge.label ? `（${edge.label}）` : ''
   return `${getCompanyName(Number(edge.source))} → ${getCompanyName(Number(edge.target))}：${edge.data?.kind ?? '関係'}${label}`
 }
 

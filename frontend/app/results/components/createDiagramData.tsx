@@ -14,7 +14,7 @@ import {
   type MarketType,
 } from '@/lib/company/data'
 import { formatRelationLabel } from '@/lib/relation-labels'
-import { ratioDisclosure } from '@/lib/company/correlation-map'
+import { ratioDisclosure } from '@/lib/company/ratio-disclosure'
 import { layoutBusinessGraph, layoutCapitalGraphFromEdges } from '@/lib/relation-graph'
 import { collectRelatedCompanyIds, resolveCompanyNameFromRelations } from '../utils'
 

@@ -44,7 +44,7 @@ import CorrelationCompanyDetailPanel, {
 import { edgeTypes } from '@/components/diagram/RelationEdge';
 import ClusterExplorer from '@/components/diagram/ClusterExplorer';
 import { RelationTextList, type RelationEdgeData } from '@/components/diagram/RelationTextList';
-import { ratioDisclosure } from '@/lib/company/correlation-map';
+import { ratioDisclosure } from '@/lib/company/ratio-disclosure';
 import styles from './CorrelationDiagram.module.css';
 
 type DiagramType = 'capital' | 'business';
@@ -219,7 +219,7 @@ export default function CorrelationDiagram({ initialCompanyId = null }: Correlat
                     target: String(rel.child_id),
                     type: 'custom',
                     label: ratioDisclosure(rel)?.short ?? '',
-                    data: { kind: rel.relation_type === 'capital_affiliate' ? '関連会社' : '子会社' },
+                    data: { kind: rel.relation_type === 'capital_affiliate' ? '関連会社' : '子会社', ratioText: ratioDisclosure(rel, { holder: getCompanyName(rel.parent_id) })?.text },
                     style: {
                         stroke: '#555',
                         strokeWidth: 2,
@@ -252,7 +252,7 @@ export default function CorrelationDiagram({ initialCompanyId = null }: Correlat
         });
 
         return edges;
-    }, [relations, reduceMotion]);
+    }, [relations, reduceMotion, getCompanyName]);
 
     const { nodes, edges } = useMemo(() => {
         if (loading || relations.length === 0) {
@@ -414,7 +414,7 @@ export default function CorrelationDiagram({ initialCompanyId = null }: Correlat
                         <>
                             <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
                                 <Box sx={{ width: 40, height: 2, bgcolor: '#555' }} />
-                                <span>子会社（実線・矢印は親→子、数字は出典のある議決権所有割合）</span>
+                                <span>子会社（実線・矢印は親→子、数字は出典のある保有割合）</span>
                             </Box>
                             <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
                                 <Box sx={{ width: 40, height: 2, borderTop: '2px dashed #555' }} />

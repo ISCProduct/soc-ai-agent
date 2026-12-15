@@ -2,7 +2,8 @@
 
 import { useState } from 'react'
 import { Button } from '@mui/material'
-import { affiliatesOf, childrenOf, parentsOf, partnersOf, ratioDisclosure, type CorrelationMap, type CorrelationMode, type CorrelationNode } from '@/lib/company/correlation-map'
+import { affiliatesOf, childrenOf, parentsOf, partnersOf, type CapitalEdge, type CorrelationMap, type CorrelationMode, type CorrelationNode } from '@/lib/company/correlation-map'
+import { ratioDisclosure } from '@/lib/company/ratio-disclosure'
 import { CompanyCard } from './CompanyCard'
 import styles from './explorer.module.css'
 
@@ -22,12 +23,12 @@ export function CompanyGraph({ map, mode, selectedId, onSelect, onFocus, all, fi
     if (next.has(id)) next.delete(id); else next.add(id)
     return next
   }))
-  // 資本関係の線に、出典のある議決権所有割合だけを添える（線は親子のどちら向きでも同じ1本）
-  const ratioBetween = (a: number, b: number) => mode !== 'capital' ? undefined : map.capital_edges
-    .filter((edge) => (edge.parent_id === a && edge.child_id === b) || (edge.parent_id === b && edge.child_id === a))
-    .map((edge) => ratioDisclosure(edge)?.text).find(Boolean)
-  const card = (node: CorrelationNode, context?: string, linkedTo?: number) => <CompanyCard node={node} context={context}
-    ratio={linkedTo === undefined ? undefined : ratioBetween(node.id, linkedTo)} origin={node.id === focus.id} selected={node.id === selectedId} onSelect={onSelect} />
+  // カードが表す資本関係の線そのもの（向きと種類が一致するもの）から、出典のある保有割合だけを添える
+  const ratioOf = (edge?: CapitalEdge) => edge && ratioDisclosure(edge, { holder: map.nodes.find((company) => company.id === edge.parent_id)?.name })?.text
+  const capitalEdge = (parentId: number, childId: number, subsidiary: boolean) => map.capital_edges.find((edge) =>
+    edge.parent_id === parentId && edge.child_id === childId && (edge.relation_type === 'capital_subsidiary') === subsidiary)
+  const card = (node: CorrelationNode, context?: string, edge?: CapitalEdge) => <CompanyCard node={node} context={context}
+    ratio={mode === 'capital' ? ratioOf(edge) : undefined} origin={node.id === focus.id} selected={node.id === selectedId} onSelect={onSelect} />
 
   function branch(node: CorrelationNode, path: number[], depth: number) {
     const descendants = childrenOf(map, node.id).filter((child) => !path.includes(child.id))
@@ -35,7 +36,7 @@ export function CompanyGraph({ map, mode, selectedId, onSelect, onFocus, all, fi
     const groupId = `company-children-${path.join('-')}-${node.id}`
     const parentName = map.nodes.find((company) => company.id === path[path.length - 1])?.name
     return <li key={node.id} className={styles.branch}>
-      {card(node, `${parentName}の子会社として登録`, path[path.length - 1])}
+      {card(node, `${parentName}の子会社として登録`, capitalEdge(path[path.length - 1], node.id, true))}
       {descendants.length > 0 && (depth >= 1 ?
         <Button onClick={() => onFocus(node.id)} className={styles.expand}>{node.name}のつながりを見る</Button> : <>
           <ul id={groupId} hidden={!opened} className={`${styles.branches} ${styles.nested}`}>
@@ -50,8 +51,8 @@ export function CompanyGraph({ map, mode, selectedId, onSelect, onFocus, all, fi
 
   const shown = all ? direct : direct.slice(0, 4)
   if (filtered) {
-    const edges = mode === 'capital'
-      ? map.capital_edges.map((edge) => ({ from: edge.parent_id, to: edge.child_id, directed: edge.relation_type === 'capital_subsidiary', label: edge.relation_label }))
+    const edges: { from: number; to: number; directed: boolean; label: string; capital?: CapitalEdge }[] = mode === 'capital'
+      ? map.capital_edges.map((edge) => ({ from: edge.parent_id, to: edge.child_id, directed: edge.relation_type === 'capital_subsidiary', label: edge.relation_label, capital: edge }))
       : map.business_edges.map((edge) => ({ from: edge.from_id, to: edge.to_id, directed: edge.direction_known, label: edge.relation_label }))
     const nodes = new Map(map.nodes.map((node) => [node.id, node]))
     const paths = new Map<number, { previous: number; edge: typeof edges[number] }>()
@@ -87,7 +88,7 @@ export function CompanyGraph({ map, mode, selectedId, onSelect, onFocus, all, fi
           const to = nodes.get(edge.to)!
           const context = mode === 'capital' && edge.directed ? `${to.name}は${from.name}の子会社` : `${from.name}と${to.name}：${edge.label || '取引・協力関係'}`
           return <li key={child} className={`${styles.branch} ${!edge.directed ? styles.undirected : edge.to === id ? styles.reverseArrow : ''}`} data-edge-from={edge.from} data-edge-to={edge.to}>
-            {card(nodes.get(child)!, context, id)}
+            {card(nodes.get(child)!, context, edge.capital)}
             {!matches.has(child) && <span className={styles.context}>つながりを示す企業</span>}
             {connections(child)}
           </li>
@@ -104,7 +105,7 @@ export function CompanyGraph({ map, mode, selectedId, onSelect, onFocus, all, fi
   }
   return <div className={`${styles.graph} ${mode === 'business' ? styles.businessGraph : ''}`}>
     {parents.length > 0 && <div className={`${styles.parents} ${parents.length === 1 ? styles.singleParent : styles.multipleParents}`}>
-      {parents.map((node) => <div key={node.id}>{card(node, '親会社として登録', focus.id)}</div>)}
+      {parents.map((node) => <div key={node.id}>{card(node, '親会社として登録', capitalEdge(node.id, focus.id, true))}</div>)}
     </div>}
     <div className={`${styles.focus} ${parents.length ? styles.hasParent : ''}`}>{card(focus)}</div>
     {direct.length > 0 && <>
@@ -116,7 +117,7 @@ export function CompanyGraph({ map, mode, selectedId, onSelect, onFocus, all, fi
     </>}
     {affiliates.length > 0 && <section className={styles.related}>
       <h3>その他の資本関係</h3>
-      <ul className={styles.results}>{affiliates.map((node) => <li key={node.id}>{card(node, '資本関係のある企業', focus.id)}</li>)}</ul>
+      <ul className={styles.results}>{affiliates.map((node) => <li key={node.id}>{card(node, '資本関係のある企業', capitalEdge(focus.id, node.id, false) ?? capitalEdge(node.id, focus.id, false))}</li>)}</ul>
     </section>}
   </div>
 }
