@@ -1,12 +1,15 @@
 package repositories
 
 import (
+	"context"
 	"errors"
 
+	"Backend/domain/repository"
 	"Backend/internal/models"
 	"Backend/internal/util"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type SchoolRepository struct {
@@ -70,19 +73,44 @@ func (r *SchoolRepository) FindByName(name string, organizationID uint) (*models
 	return nil, nil
 }
 
-func (r *SchoolRepository) List(limit, offset int) ([]models.School, int64, error) {
+// List は学校の一覧。organizationID が nil なら全学園。
+func (r *SchoolRepository) List(organizationID *uint, limit, offset int) ([]models.School, int64, error) {
 	if limit <= 0 {
 		limit = 25
 	}
+	query := r.db.Model(&models.School{})
+	if organizationID != nil {
+		query = query.Where("organization_id = ?", *organizationID)
+	}
 	var total int64
-	if err := r.db.Model(&models.School{}).Count(&total).Error; err != nil {
+	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
 	var schools []models.School
-	if err := r.db.Order("id ASC").Limit(limit).Offset(offset).Find(&schools).Error; err != nil {
+	if err := query.Order("id ASC").Limit(limit).Offset(offset).Find(&schools).Error; err != nil {
 		return nil, 0, err
 	}
 	return schools, total, nil
+}
+
+func (r *SchoolRepository) WithOrganizationLock(ctx context.Context, organizationID uint, fn func(tx repository.SchoolRepository) error) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var org models.Organization
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").First(&org, organizationID).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return repository.ErrOrganizationNotFound
+		}
+		if err != nil {
+			return err
+		}
+		return fn(&SchoolRepository{db: tx})
+	})
+}
+
+func (r *SchoolRepository) ListNamesByOrganization(ctx context.Context, organizationID uint) ([]models.School, error) {
+	var schools []models.School
+	err := r.db.WithContext(ctx).Select("id", "name").Where("organization_id = ?", organizationID).Find(&schools).Error
+	return schools, err
 }
 
 func (r *SchoolRepository) AddMember(m *models.AdminSchoolMembership) error {

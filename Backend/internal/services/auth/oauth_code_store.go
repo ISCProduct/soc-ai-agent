@@ -49,13 +49,7 @@ type oauthCodeEntry struct {
 
 // NewOAuthCodeStore は rdb が nil ならメモリに保管する。
 func NewOAuthCodeStore(rdb *redis.Client) *OAuthCodeStore {
-	return NewOAuthCodeStoreWithTTL(rdb, OAuthCodeTTL)
-}
-
-// NewOAuthCodeStoreWithTTL は有効期間を指定して作る。IdP での入力を待つ SAML のログイン要求など、
-// 60秒では足りない用途に使う（SOCAIAGENT-858）。
-func NewOAuthCodeStoreWithTTL(rdb *redis.Client, ttl time.Duration) *OAuthCodeStore {
-	return &OAuthCodeStore{rdb: rdb, now: time.Now, ttl: ttl, mem: map[string]oauthCodeEntry{}}
+	return &OAuthCodeStore{rdb: rdb, now: time.Now, ttl: OAuthCodeTTL, mem: map[string]oauthCodeEntry{}}
 }
 
 // Issue は payload を保管し、推測困難なコードを返す。bindHash は base64url(SHA-256(verifier))。

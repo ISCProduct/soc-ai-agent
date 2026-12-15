@@ -67,7 +67,7 @@ func TestPortalScope_companyIDが0なら403(t *testing.T) {
 		}
 	})
 	t.Run("ステータス更新", func(t *testing.T) {
-		_, err := s.UpdateStatusForCompanyPortal(1, 0, "applied", nil)
+		_, err := s.UpdateStatusForCompanyPortal(1, 0, "applied", nil, nil)
 		if !errors.Is(err, shared.ErrForbidden) {
 			t.Errorf("403 を返すべき: %v", err)
 		}
