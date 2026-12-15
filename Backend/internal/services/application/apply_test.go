@@ -107,10 +107,33 @@ func TestApply_DuplicateActiveApplication(t *testing.T) {
 	s := &ApplicationService{matchRepo: repo, appRepo: repositories.NewUserApplicationStatusRepository(db)}
 
 	mock.ExpectBegin()
-	mock.ExpectQuery("SELECT \\* FROM `user_application_statuses` WHERE user_id = \\? AND company_id = \\? AND status NOT IN \\(\\?,\\?,\\?\\)").
-		WithArgs(uint(1), uint(10), "accepted", "withdrawn", "rejected", sqlmock.AnyArg()).
+	mock.ExpectQuery("SELECT \\* FROM `user_application_statuses` WHERE user_id = \\? AND company_id = \\? AND \\(status NOT IN \\(\\?,\\?,\\?\\)").
+		WithArgs(uint(1), uint(10), "accepted", "withdrawn", "rejected", "rejected", sqlmock.AnyArg(), sqlmock.AnyArg()).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "company_id", "status"}).
 			AddRow(1, 1, 10, "document_screening"))
+	mock.ExpectRollback()
+
+	_, err := s.Apply(1, 10, 5)
+	if !errors.Is(err, shared.ErrDuplicateActiveApplication) {
+		t.Fatalf("got %v want shared.ErrDuplicateActiveApplication", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("sql: %v", err)
+	}
+}
+
+// TestApply_HiddenRejectionCountsAsActive は、公開日時前の不採用を進行中として数え、
+// 新しい応募を作らないことを検証する（SOCAIAGENT-911）。学生には進行中に見えているため。
+func TestApply_HiddenRejectionCountsAsActive(t *testing.T) {
+	db, mock := newSQLMockDB(t)
+	repo := &stubApplyMatchRepo{findByIDResult: &models.UserCompanyMatch{ID: 5, UserID: 1, CompanyID: 10}}
+	s := &ApplicationService{matchRepo: repo, appRepo: repositories.NewUserApplicationStatusRepository(db)}
+
+	mock.ExpectBegin()
+	mock.ExpectQuery("WHERE user_id = \\? AND company_id = \\? AND \\(status NOT IN \\(\\?,\\?,\\?\\) OR \\(status = \\? AND result_disclose_at > \\?\\)\\)").
+		WithArgs(uint(1), uint(10), "accepted", "withdrawn", "rejected", "rejected", sqlmock.AnyArg(), sqlmock.AnyArg()).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "company_id", "status"}).
+			AddRow(1, 1, 10, "rejected"))
 	mock.ExpectRollback()
 
 	_, err := s.Apply(1, 10, 5)
@@ -128,8 +151,8 @@ func TestApply_SucceedsAndMarksApplied(t *testing.T) {
 	s := &ApplicationService{matchRepo: repo, appRepo: repositories.NewUserApplicationStatusRepository(db)}
 
 	mock.ExpectBegin()
-	mock.ExpectQuery("SELECT \\* FROM `user_application_statuses` WHERE user_id = \\? AND company_id = \\? AND status NOT IN \\(\\?,\\?,\\?\\)").
-		WithArgs(uint(1), uint(10), "accepted", "withdrawn", "rejected", sqlmock.AnyArg()).
+	mock.ExpectQuery("SELECT \\* FROM `user_application_statuses` WHERE user_id = \\? AND company_id = \\? AND \\(status NOT IN \\(\\?,\\?,\\?\\)").
+		WithArgs(uint(1), uint(10), "accepted", "withdrawn", "rejected", "rejected", sqlmock.AnyArg(), sqlmock.AnyArg()).
 		WillReturnError(gorm.ErrRecordNotFound)
 	mock.ExpectExec("INSERT INTO `user_application_statuses`").
 		WillReturnResult(sqlmock.NewResult(100, 1))
@@ -164,8 +187,8 @@ func TestApply_StatusEventFailureDoesNotFailApply(t *testing.T) {
 	s := &ApplicationService{matchRepo: repo, appRepo: repositories.NewUserApplicationStatusRepository(db), events: events}
 
 	mock.ExpectBegin()
-	mock.ExpectQuery("SELECT \\* FROM `user_application_statuses` WHERE user_id = \\? AND company_id = \\? AND status NOT IN \\(\\?,\\?,\\?\\)").
-		WithArgs(uint(1), uint(10), "accepted", "withdrawn", "rejected", sqlmock.AnyArg()).
+	mock.ExpectQuery("SELECT \\* FROM `user_application_statuses` WHERE user_id = \\? AND company_id = \\? AND \\(status NOT IN \\(\\?,\\?,\\?\\)").
+		WithArgs(uint(1), uint(10), "accepted", "withdrawn", "rejected", "rejected", sqlmock.AnyArg(), sqlmock.AnyArg()).
 		WillReturnError(gorm.ErrRecordNotFound)
 	mock.ExpectExec("INSERT INTO `user_application_statuses`").
 		WillReturnResult(sqlmock.NewResult(100, 1))
@@ -193,8 +216,8 @@ func TestApply_RollsBackWhenMarkAppliedFails(t *testing.T) {
 	s := &ApplicationService{matchRepo: repo, appRepo: repositories.NewUserApplicationStatusRepository(db)}
 
 	mock.ExpectBegin()
-	mock.ExpectQuery("SELECT \\* FROM `user_application_statuses` WHERE user_id = \\? AND company_id = \\? AND status NOT IN \\(\\?,\\?,\\?\\)").
-		WithArgs(uint(1), uint(10), "accepted", "withdrawn", "rejected", sqlmock.AnyArg()).
+	mock.ExpectQuery("SELECT \\* FROM `user_application_statuses` WHERE user_id = \\? AND company_id = \\? AND \\(status NOT IN \\(\\?,\\?,\\?\\)").
+		WithArgs(uint(1), uint(10), "accepted", "withdrawn", "rejected", "rejected", sqlmock.AnyArg(), sqlmock.AnyArg()).
 		WillReturnError(gorm.ErrRecordNotFound)
 	mock.ExpectExec("INSERT INTO `user_application_statuses`").
 		WillReturnResult(sqlmock.NewResult(100, 1))
@@ -249,7 +272,7 @@ func TestApply_UniqueConstraintRaceIsDuplicate(t *testing.T) {
 	s := &ApplicationService{matchRepo: repo, appRepo: repositories.NewUserApplicationStatusRepository(db)}
 
 	mock.ExpectBegin()
-	mock.ExpectQuery("SELECT \\* FROM `user_application_statuses` WHERE user_id = \\? AND company_id = \\? AND status NOT IN").
+	mock.ExpectQuery("SELECT \\* FROM `user_application_statuses` WHERE user_id = \\? AND company_id = \\? AND \\(status NOT IN").
 		WillReturnError(gorm.ErrRecordNotFound)
 	mock.ExpectExec("INSERT INTO `user_application_statuses`").
 		WillReturnError(&mysqldriver.MySQLError{Number: 1062, Message: "Duplicate entry for key 'active_dedup_key'"})
