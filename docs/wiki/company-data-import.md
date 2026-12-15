@@ -99,6 +99,24 @@ APP_ENV=production go run ./cmd/import-company-dataset --restore /secure/path/pr
 APP_ENV=production go run ./cmd/import-company-dataset --restore-s3-key company-data-import-backups/production/replace-with-unique-id.json --target production --allow-remote --confirm-production
 ```
 
+## 6. 有価証券報告書の「関係会社の状況」からの自動取り込み（SOCAIAGENT-1001）
+
+EDINET の日次取り込み（クロールジョブ `edinet_daily`、`EDINET_API_KEY` が設定された環境だけ）が、有価証券報告書を取り込むときに「関係会社の状況」の表も読み、議決権の所有割合を資本関係として保存します。手動の実行手順はありません。
+
+- 読む資料: 書類取得 API の `type=1`（インライン XBRL）の `OverviewOfAffiliatedEntitiesTextBlock` の表。CSV（`type=5`）は表のセルの区切りを前提にできないため使いません。`xbrlFlag=1` の書類だけが対象です。
+- 比率: 「議決権の所有（又は被所有）割合」欄の合計値。`( )` の間接所有は内数なので足さず、`[ ]` の緊密者等は外数なので含めません。数字が1つに決まらない欄（`－`、内数だけ、数字が2つ、0以下・100超）の行は保存しません。
+- 関係の向き: 連結子会社・非連結子会社は提出会社が親（`capital_subsidiary`）、関連会社は `capital_affiliate`。親会社（被所有）は相手が親の `capital_subsidiary`、その他の関係会社（被所有）は相手が親の `capital_affiliate`。区分と欄の「被所有」が食い違う行は保存しません。
+- 相手の会社の突き合わせ: 表に法人番号は載らないため、社名の完全一致（全角・半角と空白の違いだけをそろえる）かつ、企業の所在地に表の住所欄の文字列を含む有効な企業が、ちょうど1社のときだけ結びます。決められない行（候補なし・2社以上・住所欄が空・所在地が空・提出会社自身）は保存しません。
+- 出典: `source_type=edinet`、`source_url` は書類の PDF（無ければ閲覧ページ）、`source_title` は「有価証券報告書（YYYY年M月期） 関係会社の状況」、`source_locator` は書類 ID、`source_excerpt` は該当行の抜き出し、`source_as_of` は事業年度末（文章・数字と同じ基準）、`verification_status=verified`。事業年度末の無い書類は取り込みません。
+- 上書きの優先順位: 関係の出典の確かさを3段階で扱います（`CompanyRelation.SourceRank`）。
+  - 2: `verification_status=verified`（EDINET の取り込み、確認済み CSV の取り込み）
+  - 1: 出典の手がかりがある行（`source_type` が `legacy` 以外、出典 URL・資料内の位置・抜粋・取り込み ID のどれかがある、シードの「（出所: 公開情報）」行）
+  - 0: 出典の無い行（AI 推定・旧データ）
+
+  段階が下の値では上書きしません。AI 推定の保存（`UpsertCapitalRelation`）は、同じ2社の間に段階1以上の資本関係があれば何も書かず、種別・向きの違う行も足しません。AI 推定で比率が分からない（NULL）ときは既存の比率を消しません。同じ段階どうしでは、基準日が古い値で新しい値を上書きしません。
+- 冪等性: 同じ書類を何度流しても、(親, 子, 種別) ごとに1行を更新するだけで行は増えません。過去の書類を取り込み直すときは、`edinet_daily` の `progress_cursor` を戻して再実行します（文章・数字は本文が同じなら書き直しません）。
+- 範囲外: 「大株主の状況」（この会社を誰が持っているか）は読みません。
+
 ## AIエージェント向けの運用規則
 
 - 課題キーや依頼だけを根拠に実データを本番へ書き込まない。まず候補と出典を作り、dry-run結果を提示する。
