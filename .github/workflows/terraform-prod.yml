@@ -1,6 +1,7 @@
 # 本番の Terraform を GitHub Actions で plan / apply する(SOCAIAGENT-979)。
 #
-#   PR(同じリポジトリから) : plan → 値を含まない要約を PR にコメント。止める対象の作り直し・削除があれば失敗
+#   PR(同じリポジトリから) : Environment `terraform-plan-pr` の承認待ち → plan → 値を含まない要約を PR にコメント。
+#                            止める対象の作り直し・削除があれば失敗
 #   main への push          : plan → 要約 → Environment `production-terraform` の承認待ち → 同じ変更一覧か照合して apply
 #
 # apply は Deploy などが使う `production` とは別の Environment にする。`production` に承認者を付けると
@@ -67,6 +68,9 @@ jobs:
     if: needs.ready.outputs.ok == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    # PR の plan は承認者の承認後に始まる(plan ロールは PR からはこの Environment のジョブしか引き受けられない)。
+    # main には付けない: Environment を付けると OIDC の sub が変わり、main の plan がロールを引き受けられなくなる
+    environment: ${{ github.event_name == 'pull_request' && 'terraform-plan-pr' || '' }}
     permissions:
       contents: read
       id-token: write

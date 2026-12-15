@@ -94,22 +94,34 @@ terraform plan -lock-timeout=60s            # 差分が出ないこと
 
 | きっかけ | 動き |
 | --- | --- |
-| 本番の Terraform を触る PR（同じリポジトリから） | plan ロールで plan → 値を含まない要約（操作とリソースのアドレスだけ）を PR にコメント。止める対象があれば失敗 |
+| 本番の Terraform を触る PR（同じリポジトリから） | Environment `terraform-plan-pr` の承認待ち → plan ロールで plan → 値を含まない要約（操作とリソースのアドレスだけ）を PR にコメント。止める対象があれば失敗 |
 | main への push | Deploy の完了を待つ → `tf-preflight.sh --write` で稼働中の image / desiredCount に合わせる → plan → 要約 → Environment `production-terraform` の承認待ち → 同じ変更一覧か照合して apply → `tf-preflight.sh --post` |
 
 - 止める対象（自動の apply をしない）: RDS・ECS サービス／クラスタ・ALB／ターゲットグループ・CloudFront・Secrets Manager のシークレット／version・S3 バケット・EFS（chroma）の作り直し／削除（`infra/scripts/tf-plan-summary.sh` の `DANGER_TYPES`）。手元でこの手順書どおりに行う。
 - 公開リポジトリなので、plan / apply の出力はログにもコメントにも出さない。失敗時のエラーだけ末尾20行を、12桁の数字を伏字にして出す。
 - 照合は「操作とアドレスの一覧」の sha256。値だけが変わった場合（image の更新など）は照合で止まらない。
 - Environment `production-terraform` に承認者（required reviewers）とデプロイブランチの制限が無ければ、apply ジョブは何もせず失敗する。
+- plan ロールの権限は plan に必要な読み取りに絞っている（SOCAIAGENT-980）。PR の plan は Environment `terraform-plan-pr` の承認後に始まる。承認者は PR の差分全体（`.github/`・`infra/` と、そこから呼ばれるスクリプト）を見てから、承認する run がその PR の pull_request で、head のコミットが見た差分と同じことを確かめて承認する。`terraform-plan-pr` に承認者・「作成者本人の承認不可」・管理者の迂回不可が無いと、PR の plan は承認なしで始まってしまう（ワークフロー側では確かめない）。下の「初回の準備」5 で必ず設定する。
+- plan が `AccessDenied` で失敗したら、エラー末尾の操作名を見て `ci_terraform.tf` の plan ロールのポリシー（値を読むシークレットの一覧・データ読み取りの Deny）を見直す。`aws_secretsmanager_secret_version` を足したときは、その secret を一覧に足す。
 
 ### 初回の準備（1回だけ・手元で）
 
 1. ロールを作る（この apply が済むまで CD は動かない）。§2 の preflight の後に:
-   `terraform apply -target=aws_iam_openid_connect_provider.github -target=aws_iam_role.tf_plan -target=aws_iam_role_policy_attachment.tf_plan_readonly -target=aws_iam_role_policy.tf_plan_secrets -target=aws_iam_role.tf_apply -target=aws_iam_role_policy_attachment.tf_apply_admin`
+   `terraform apply -target=aws_iam_openid_connect_provider.github -target=aws_iam_role.tf_plan -target=aws_iam_role_policy_attachment.tf_plan_readonly -target=aws_iam_role_policy.tf_plan_secrets -target=aws_iam_role_policy.tf_plan_deny_data -target=aws_iam_role.tf_apply -target=aws_iam_role_policy_attachment.tf_apply_admin`
 2. 設定のシークレットを作る（tfvars と backend.hcl をそのまま入れる。値は表示しない）:
    `aws secretsmanager create-secret --name soc-app/terraform-prod --secret-string "$(jq -n --rawfile t terraform.tfvars --rawfile b backend.hcl '{tfvars:$t, backend_hcl:$b}')" >/dev/null`
 3. GitHub の Secrets に `TF_PLAN_ROLE_ARN` / `TF_APPLY_ROLE_ARN` を登録する（値は `terraform output gha_terraform_plan_role_arn` / `gha_terraform_apply_role_arn`）。
 4. Environment `production-terraform` を作り、承認者（required reviewers）と、デプロイブランチを `main` だけに制限する設定を入れる。`TF_APPLY_ROLE_ARN` はリポジトリではなくこの Environment の secret にする。Deploy などが使う `production` には承認者を付けない（通常のデプロイ・定期ジョブが承認待ちで止まる）。
+5. Environment `terraform-plan-pr` を作り、承認者（required reviewers）と「作成者本人の承認不可」（prevent self-review）を入れ、管理者の迂回（Allow administrators to bypass）を外す。PR の ref で動くので、デプロイブランチの制限は付けない。
+
+準備が済んだ環境で SOCAIAGENT-980 を入れるときの順序:
+
+1. 上の5の Environment `terraform-plan-pr` を、980 の PR をマージする前に作る（無いまま PR の plan が走ると、GitHub が保護なしの Environment を自動で作る。その場合も承認者を足せばよい）。
+2. main へ入れる前に、新しいポリシーで plan に要る読み取りが拒否されないことを IAM ポリシーシミュレーター（`aws iam simulate-custom-policy`、読み取りのみ）で確かめる。
+3. 980 の PR を develop → release → main。main の CD で承認して apply する。apply が済むまでの間、PR の plan は AWS の認証で失敗する（想定どおり。信頼条件の切り替えが main の apply で入るため）。
+4. apply 後に IAM ポリシーシミュレーター（`aws iam simulate-principal-policy`、読み取りのみ）で、plan ロールの許可と拒否が意図どおりかを確かめる。
+5. apply 後に開いた本番 Terraform の PR で、承認待ち → 承認後に plan が通り要約がコメントされることを確かめる。
+6. apply 後に main の plan が `AccessDenied` で止まったら（CD では直せない）、980 を revert した内容を §2〜§4 の手順で手元から apply して戻す。
 
 ### 準備後に変わること
 
