@@ -92,7 +92,7 @@ export function LoginPage({ onAuthSuccess, initialTab = 0, loginErrorCode = null
   const [resendNotice, setResendNotice] = useState('')
   // 学園の判別: 所属の学校のページの URL（拒否のときの案内）と、学園のページへ移る途中か
   const [guideUrl, setGuideUrl] = useState('')
-  const [movingToTenant, setMovingToTenant] = useState(false)
+  const [movingToTenant, setMovingToTenant] = useState('')
   const reasonNotice = reason ? REASON_NOTICES[reason] : undefined
 
   const emailInvalid = emailTouched && email !== '' && !EMAIL_PATTERN.test(email)
@@ -116,7 +116,12 @@ export function LoginPage({ onAuthSuccess, initialTab = 0, loginErrorCode = null
       const msg = err instanceof Error ? err.message : String(err)
       if (err instanceof TenantRedirectError && !err.mismatch) {
         // 学園のページへ移る。このホストではログインしない（J4）。入力したメールアドレスは URL に載せない
-        setMovingToTenant(true)
+        // 学園の /auth/callback へはログインした状態で移る（SOCAIAGENT-988 の受け渡し）。それ以外は学園で改めてログイン
+        setMovingToTenant(
+          new URL(err.redirectUrl).pathname === '/auth/callback'
+            ? '学校のページへ移動しています。'
+            : '所属の学校のページへ移ります。移った先で、もう一度ログインしてください。'
+        )
         goToTenantUrl(err.redirectUrl)
       } else if (err instanceof TenantRedirectError) {
         setError(err.message)
@@ -215,7 +220,7 @@ export function LoginPage({ onAuthSuccess, initialTab = 0, loginErrorCode = null
           )}
           {movingToTenant && (
             <Alert role="status" severity="info" sx={{ mb: 2 }}>
-              所属の学校のページへ移ります。移った先で、もう一度ログインしてください。
+              {movingToTenant}
             </Alert>
           )}
 
