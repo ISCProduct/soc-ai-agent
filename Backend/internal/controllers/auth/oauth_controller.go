@@ -28,8 +28,9 @@ func NewOAuthController(oauthService ifaces.OAuthService, organizations *organiz
 
 // completeLogin は OAuth 完了後に FE の /auth/callback へ戻す。
 // トークンは URL に載せず、短命コードだけを渡す (SOCAIAGENT-683 / 707)。
-func (c *OAuthController) completeLogin(ctx echo.Context, provider, redirectBase, bind string, resp *authsvc.AuthResponse) error {
-	callback, err := c.issueCallbackURL(ctx, provider, redirectBase, bind, resp)
+// handoff は学園のサブドメインへの受け渡し（SOCAIAGENT-988）か。FE は印（handoff=1）を見て、親ドメインの照合値だけで交換する。
+func (c *OAuthController) completeLogin(ctx echo.Context, provider, redirectBase, bind string, resp *authsvc.AuthResponse, handoff bool) error {
+	callback, err := c.issueCallbackURL(ctx, provider, redirectBase, bind, resp, handoff)
 	if err != nil {
 		return ctx.Redirect(http.StatusTemporaryRedirect, redirectBase+"?error=auth_failed")
 	}
@@ -37,7 +38,7 @@ func (c *OAuthController) completeLogin(ctx echo.Context, provider, redirectBase
 }
 
 // issueCallbackURL は短命コードを発行し、FE の /auth/callback の URL を返す。失敗の理由はログにだけ出す。
-func (c *OAuthController) issueCallbackURL(ctx echo.Context, provider, redirectBase, bind string, resp *authsvc.AuthResponse) (string, error) {
+func (c *OAuthController) issueCallbackURL(ctx echo.Context, provider, redirectBase, bind string, resp *authsvc.AuthResponse, handoff bool) (string, error) {
 	userData, _ := json.Marshal(resp)
 	// ログインを始めたブラウザの照合値が無いと、交換時に本人のブラウザか確かめられない
 	if bind == "" {
@@ -49,7 +50,11 @@ func (c *OAuthController) issueCallbackURL(ctx echo.Context, provider, redirectB
 		log.Printf("[OAuth] %s callback: issue code: %v", provider, err)
 		return "", err
 	}
-	return redirectBase + "/auth/callback?provider=" + provider + "&code=" + url.QueryEscape(code), nil
+	callback := redirectBase + "/auth/callback?provider=" + provider + "&code=" + url.QueryEscape(code)
+	if handoff {
+		callback += "&handoff=1"
+	}
+	return callback, nil
 }
 
 // ExchangeCode は OAuth 完了時の短命コードを認証情報と交換する (SOCAIAGENT-683)。
@@ -198,7 +203,7 @@ func (c *OAuthController) GoogleCallback(ctx echo.Context) error {
 
 	resp, err := c.oauthService.HandleGoogleCallback(ctx.Request().Context(), code, c.resolveTenantOrgID(tenantSlug))
 	if base := handoffBase(err, resp, handoff, bind); base != "" {
-		return c.completeLogin(ctx, "google", base, bind, resp)
+		return c.completeLogin(ctx, "google", base, bind, resp, true)
 	}
 	if err != nil {
 		// エラー詳細はサーバーログにのみ記録し、クライアントには汎用コードを返す（#329）
@@ -206,7 +211,7 @@ func (c *OAuthController) GoogleCallback(ctx echo.Context) error {
 		return ctx.Redirect(http.StatusTemporaryRedirect, oauthFailureURL(redirectBase, err))
 	}
 
-	return c.completeLogin(ctx, "google", redirectBase, bind, resp)
+	return c.completeLogin(ctx, "google", redirectBase, bind, resp, false)
 }
 
 // GitHubLogin GitHub OAuth認証開始
@@ -261,7 +266,7 @@ func (c *OAuthController) GitHubCallback(ctx echo.Context) error {
 
 	resp, err := c.oauthService.HandleGitHubCallback(ctx.Request().Context(), code, c.resolveTenantOrgID(tenantSlug))
 	if base := handoffBase(err, resp, handoff, bind); base != "" {
-		return c.completeLogin(ctx, "github", base, bind, resp)
+		return c.completeLogin(ctx, "github", base, bind, resp, true)
 	}
 	if err != nil {
 		// エラー詳細はサーバーログにのみ記録し、クライアントには汎用コードを返す（#329）
@@ -269,5 +274,5 @@ func (c *OAuthController) GitHubCallback(ctx echo.Context) error {
 		return ctx.Redirect(http.StatusTemporaryRedirect, oauthFailureURL(redirectBase, err))
 	}
 
-	return c.completeLogin(ctx, "github", redirectBase, bind, resp)
+	return c.completeLogin(ctx, "github", redirectBase, bind, resp, false)
 }

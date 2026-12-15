@@ -10,6 +10,7 @@ import {
   OAUTH_VERIFIER_COOKIE,
   TENANT_HANDOFF_COOKIE,
   clearTenantHandoffCookie,
+  countTenantHandoffCookies,
   requestHost,
 } from '@/lib/auth/oauth-verifier'
 
@@ -36,9 +37,13 @@ export async function POST(request: NextRequest) {
   const { code } = parsed.body
   if (typeof code !== 'string' || code === '') return fail('code', 400)
 
-  // ルートで始めたログインを学園のサブドメインで受け取るときは、親ドメインの写しを使う (SOCAIAGENT-988)
-  const verifier =
-    request.cookies.get(OAUTH_VERIFIER_COOKIE)?.value || request.cookies.get(TENANT_HANDOFF_COOKIE)?.value
+  // ルートで始めたログインの受け渡し（印 handoff=true）は親ドメインの写しだけ、それ以外はこのホストの verifier だけを使う (SOCAIAGENT-988)
+  const handoff = parsed.body.handoff === true
+  if (handoff && countTenantHandoffCookies(request.headers.get('cookie')) > 1) {
+    // 同名の Cookie が複数ある（別のドメインから差し込まれた可能性）。どれを使うか決められないので拒否する
+    return fail('duplicate_handoff_verifier', 400)
+  }
+  const verifier = request.cookies.get(handoff ? TENANT_HANDOFF_COOKIE : OAUTH_VERIFIER_COOKIE)?.value
   if (!verifier) return fail('verifier', 400)
 
   let res: Response

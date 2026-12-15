@@ -68,7 +68,8 @@ function OAuthCallbackContent() {
         const res = await fetch('/api/auth/oauth/exchange', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ code }),
+          // 学園のサブドメインへの受け渡し（SOCAIAGENT-988）なら印を引き継ぐ。交換は親ドメインの照合値だけで行う
+          body: JSON.stringify(searchParams.get('handoff') === '1' ? { code, handoff: true } : { code }),
         })
         if (!res.ok) {
           setError(LOGIN_RETRY_MESSAGE)

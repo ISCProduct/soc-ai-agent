@@ -1,6 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
 import type { NextResponse } from 'next/server'
-import { extractTenantSlug } from '@/lib/tenant'
 
 // OAuth ログインを始めたブラウザだけが持つ値 (SOCAIAGENT-683)。
 // httpOnly Cookie に入れ、Backend へはハッシュ（bind）だけを渡す。完了時に Backend が照合する。
@@ -30,32 +29,46 @@ export function oauthBindOf(verifier: string): string {
 // 学園のサブドメインの交換で使う。本番の Cookie は staging（stg.<本番>）にも送られるので、oauth_verifier とは別名にする。
 export const TENANT_HANDOFF_COOKIE = 'tenant_handoff_verifier'
 
-// 学園でもルートでもないサブドメイン。ここで始めたログインは受け渡さない
-const NON_ROOT_LABELS = new Set(['www', 'api', 'api-stg', 'admin'])
+// 受け渡しの Cookie を置いてよいルートのホスト。ホスト名からは推測せず、ビルド時の環境（NEXT_PUBLIC_APP_ENV）で決める。
+// それ以外の環境（ローカル・テストなど）では置かない（従来どおり学園で再ログイン）。
+const HANDOFF_ROOT_HOSTS: Record<string, string> = {
+  production: 'shukatsu-ai.jp',
+  staging: 'stg.shukatsu-ai.jp',
+}
+
+function handoffRootHost(): string | undefined {
+  return HANDOFF_ROOT_HOSTS[process.env.NEXT_PUBLIC_APP_ENV ?? '']
+}
+
+function hostnameOf(host: string): string {
+  return host.split(':')[0].toLowerCase()
+}
 
 /**
- * 受け渡しの Cookie の Domain。ルートのホスト（学園の slug が無い本番・staging のドメイン）のときだけ返す。
- * 学園のサブドメイン・localhost・IP など親ドメインが取れないときは undefined（従来どおり学園で再ログイン）。
+ * 受け渡しの Cookie の Domain。今のホストが、この環境のルートのホストと一致するときだけ返す。
+ * 学園のサブドメイン・www・localhost など、一致しなければ undefined（Cookie を置かない）。
  */
 export function tenantHandoffCookieDomain(host: string): string | undefined {
-  const hostname = host.split(':')[0].toLowerCase()
-  const labels = hostname.split('.')
-  if (labels.length < 2 || hostname.endsWith('.localhost') || /^[\d.]+$/.test(hostname)) return undefined
-  if (extractTenantSlug(hostname) || NON_ROOT_LABELS.has(labels[0])) return undefined
-  return hostname
+  const root = handoffRootHost()
+  return root && hostnameOf(host) === root ? root : undefined
 }
 
 export function tenantHandoffCookieOptions(domain: string) {
   return { ...OAUTH_VERIFIER_COOKIE_OPTIONS, domain }
 }
 
-/** 受け渡しの Cookie を消す。置いたときと同じ Domain（今のホストから学園の slug を除いたもの）で消す。 */
+/** 受け渡しの Cookie を消す。今のホストがルートのホストかその学園のサブドメインなら、置いたときと同じ Domain で消す。 */
 export function clearTenantHandoffCookie(response: NextResponse, host: string): void {
-  const hostname = host.split(':')[0].toLowerCase()
-  const slug = extractTenantSlug(hostname)
-  const domain = tenantHandoffCookieDomain(slug ? hostname.slice(slug.length + 1) : hostname)
-  if (!domain) return
-  response.cookies.set(TENANT_HANDOFF_COOKIE, '', { ...tenantHandoffCookieOptions(domain), maxAge: 0 })
+  const root = handoffRootHost()
+  const hostname = hostnameOf(host)
+  if (!root || (hostname !== root && !hostname.endsWith(`.${root}`))) return
+  response.cookies.set(TENANT_HANDOFF_COOKIE, '', { ...tenantHandoffCookieOptions(root), maxAge: 0 })
+}
+
+/** 生の Cookie ヘッダーにある受け渡しの Cookie の数。同名の Cookie を差し込まれていないかを見る（cookies.get は1つしか返さない）。 */
+export function countTenantHandoffCookies(cookieHeader: string | null): number {
+  if (!cookieHeader) return 0
+  return cookieHeader.split(';').filter((part) => part.trim().startsWith(`${TENANT_HANDOFF_COOKIE}=`)).length
 }
 
 /** リクエストのホスト（Route Handler 用）。 */

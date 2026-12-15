@@ -69,22 +69,29 @@ func (c *AuthController) SetOAuthCodeStore(codes *auth.OAuthCodeStore) { c.codes
 // 認証情報を照合値に結び付けた使い捨てコードにし、409 tenant_redirect の redirect_url を学園の /auth/callback にする。
 // ルートではセッションを出さない。コードを出せなければ従来どおり学園で改めてログインしてもらう。
 func (c *AuthController) handoffResponse(ctx echo.Context, e *tenantbinding.RedirectError, bind string, resp *auth.AuthResponse) error {
-	if c.codes == nil || !middleware.IsOAuthBind(bind) {
+	// 受け渡せない理由はログで区別する（値は出さない）。応答は従来どおり学園で改めてログインする 409
+	if c.codes == nil {
+		slog.WarnContext(ctx.Request().Context(), "tenant handoff skipped", "reason", "code_store_not_configured")
+		return tenantBindingResponse(ctx, e)
+	}
+	if !middleware.IsOAuthBind(bind) {
+		slog.WarnContext(ctx.Request().Context(), "tenant handoff skipped", "reason", "invalid_bind")
 		return tenantBindingResponse(ctx, e)
 	}
 	userData, err := json.Marshal(resp)
 	if err != nil {
+		slog.WarnContext(ctx.Request().Context(), "tenant handoff skipped", "reason", "marshal_failed", "err", err)
 		return tenantBindingResponse(ctx, e)
 	}
 	code, err := c.codes.Issue(ctx.Request().Context(), userData, bind)
 	if err != nil {
-		slog.WarnContext(ctx.Request().Context(), "tenant handoff: issue code failed", "err", err)
+		slog.WarnContext(ctx.Request().Context(), "tenant handoff skipped", "reason", "issue_code_failed", "err", err)
 		return tenantBindingResponse(ctx, e)
 	}
 	return ctx.JSON(http.StatusConflict, map[string]string{
 		"error":        "tenant_redirect",
 		"code":         "TENANT_REDIRECT",
-		"redirect_url": buildTenantURL(config.AppURL(), e.Slug) + "/auth/callback?provider=password&code=" + url.QueryEscape(code),
+		"redirect_url": buildTenantURL(config.AppURL(), e.Slug) + "/auth/callback?provider=password&code=" + url.QueryEscape(code) + "&handoff=1",
 	})
 }
 

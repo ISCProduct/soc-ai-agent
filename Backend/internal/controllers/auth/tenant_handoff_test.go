@@ -77,6 +77,9 @@ func TestLogin_TenantHandoff(t *testing.T) {
 				return
 			}
 			u, _ := url.Parse(got["redirect_url"])
+			if u.Query().Get("handoff") != "1" {
+				t.Fatalf("受け渡しの印（handoff=1）が無い: %s", u)
+			}
 			code := u.Query().Get("code")
 			if _, err := codes.Redeem(context.Background(), code, "other-browser"); err == nil {
 				t.Fatal("別のブラウザの verifier で交換できてはいけない")
@@ -143,7 +146,7 @@ func TestOAuthCallback_TenantHandoff(t *testing.T) {
 		wantCode bool
 	}{
 		{name: "学園への案内・ルートで照合値の Cookie を置けた → 学園の /auth/callback へコード付きで", err: &tenantbinding.RedirectError{Slug: "a"}, handoff: true,
-			want: "https://a.app.example/auth/callback?provider=google", wantCode: true},
+			want: "https://a.app.example/auth/callback?handoff=1&provider=google", wantCode: true},
 		{name: "学園への案内・照合値の Cookie を置けなかった（localhost など）→ 従来どおり学園のログイン画面", err: &tenantbinding.RedirectError{Slug: "a"},
 			want: "https://a.app.example/login?reason=tenant_redirect"},
 		{name: "拒否（別の学園）は従来どおり", err: &tenantbinding.RedirectError{Slug: "a", Mismatch: true, Reason: tenantbinding.ReasonOtherSchool}, handoff: true,
