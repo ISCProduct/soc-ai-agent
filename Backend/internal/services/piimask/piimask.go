@@ -246,6 +246,9 @@ func EndsWithAt(text string) bool {
 	return strings.HasSuffix(t, "@") || strings.HasSuffix(t, "＠")
 }
 
+// trailingLocalPart は、行末で割れたメールのローカル部と「@」。ローカル部の文字は通常のメール（masking の emailPattern）と同じ。
+var trailingLocalPart = regexp.MustCompile(`[A-Za-z0-9Ａ-Ｚａ-ｚ０-９.!#$%&'*+/=?^_{|}~\-．＿－` + "`" + `]*[@＠][ 　]*$`)
+
 // MaskLeadingDomain は、行頭のドメイン（メールの続き）を伏字にする。EndsWithAt の次のブロックに使う。
 func MaskLeadingDomain(text string) string {
 	return leadingDomainPattern.ReplaceAllString(text, masking.TokenEmail)
@@ -409,3 +412,63 @@ var tokenPattern = regexp.MustCompile(`<(?:NAME|EMAIL|PHONE|ADDRESS|SCHOOL|BIRTH
 // StripTokens は、AI の応答に残った伏字の記号を取り除く。
 // 伏字にした発話を受けた AI が記号をそのまま返すと、画面表示や読み上げに出てしまう。
 func StripTokens(s string) string { return tokenPattern.ReplaceAllString(s, "") }
+
+// maxValueAfterLabelRunes は、見出しだけの行の次の行を「値」とみなす長さの上限。
+// 長ければ本文なので残す（伏字にはかける）。ただし住所を含む行は長くても値とみなす。
+const maxValueAfterLabelRunes = 40
+
+// maxContinuationLines は、住所・電話・メールの欄の行のあとに続けて除く、続きの行の数の上限。
+const maxContinuationLines = 2
+
+// MaskLines は、履歴書の行（OCR のブロック）を順に見て、連絡先の欄の行を除き、残りを伏字にする。
+// 残す行ごとに keep を元の添字と伏字にした文で呼ぶ（空の行は "" で呼び、見出し・続きの状態を変えない）。
+// OCR は行ごとにブロックを分けるので、1つの値が複数の行にまたがることがある。
+//   - 見出しだけの行（「氏名」）の次の行は値。辞書にない書き方（ふりがな・ローマ字）も残さず除く。
+//   - 住所・電話・メールの欄の行の次に、番地・建物名・電話やメールの続きが来たら、それも除く（最大2行）。
+//     見出しだけの行（「住所」）は、値の行に加えて、続きも最大2行除く（合計で最大3行）。
+//   - 「…@」で終わる行の次の先頭は、メールのドメインの続き。
+func (m *Masker) MaskLines(lines []string, keep func(i int, text string)) {
+	afterBareLabel := false
+	continuations := 0
+	prevEndsWithAt := false
+	for i, line := range lines {
+		text := strings.TrimSpace(line)
+		if text == "" {
+			keep(i, "")
+			continue
+		}
+		if IsContactFieldLine(text) {
+			afterBareLabel = IsBareContactLabel(text)
+			continuations = 0
+			if IsContinuationLabelLine(text) {
+				continuations = maxContinuationLines
+			}
+			prevEndsWithAt = false
+			continue
+		}
+		if afterBareLabel {
+			afterBareLabel = false
+			// 長くても住所を含む行は、番地・建物名まで続く住所の値
+			if utf8.RuneCountInString(text) <= maxValueAfterLabelRunes || strings.Contains(m.Mask(text), masking.TokenAddress) {
+				continue
+			}
+		}
+		if continuations > 0 {
+			if IsContactContinuation(text) {
+				continuations--
+				continue
+			}
+			continuations = 0
+		}
+		if prevEndsWithAt {
+			text = MaskLeadingDomain(text)
+		}
+		text = m.Mask(text)
+		prevEndsWithAt = EndsWithAt(text)
+		if prevEndsWithAt {
+			// 次の行へ割れたメールのローカル部（「personal.name@」）。登録のメールでなくても送らない
+			text = trailingLocalPart.ReplaceAllString(text, masking.TokenEmail)
+		}
+		keep(i, text)
+	}
+}
