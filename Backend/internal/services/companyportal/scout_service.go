@@ -87,6 +87,12 @@ type scoutMailer interface {
 	SendScoutOfferEmail(toEmail, studentName, companyName, message, appURL string) error
 }
 
+// scoutEmailJobs はスカウト通知メールの永続キュー（SOCAIAGENT-953）。
+// 未設定（Redis 無し）なら今までどおり直接送る。
+type scoutEmailJobs interface {
+	EnqueueScoutOffer(scoutID, userID uint, message string) error
+}
+
 // ScoutService は企業ポータルのスカウト送信と学生側の受信操作（#1095）。
 type ScoutService struct {
 	store     scoutStore
@@ -94,6 +100,7 @@ type ScoutService struct {
 	users     scoutUserReader
 	companies scoutCompanyReader
 	mailer    scoutMailer
+	jobs      scoutEmailJobs
 	now       func() time.Time
 	appURL    string
 	notifier  notification.Notifier
@@ -102,6 +109,11 @@ type ScoutService struct {
 	// 企業ごとの送信上限（JST の暦日・暦月で数える）
 	dailyLimit   int
 	monthlyLimit int
+}
+
+// SetJobEnqueuer はスカウト通知メールを永続キューで送るようにする（SOCAIAGENT-953）。
+func (s *ScoutService) SetJobEnqueuer(j scoutEmailJobs) {
+	s.jobs = j
 }
 
 // SetNotifier はスカウトの受信を学生へ知らせる通知を設定する（#2033）。
@@ -362,17 +374,91 @@ func (s *ScoutService) Send(ctx context.Context, companyID, companyUserID uint, 
 		})
 	}
 
-	if s.mailer != nil && student.Email != "" && !student.IsGuest {
-		appURL := s.appURL
-		if appURL == "" {
-			appURL = "http://localhost:3000"
-		}
-		if err := s.mailer.SendScoutOfferEmail(student.Email, student.Name, company.Name, emailMessage, appURL); err != nil {
-			log.Printf("[ScoutService] メール送信失敗 scout_id=%d: %v", scout.ID, err)
-		}
+	if student.Email != "" && !student.IsGuest {
+		s.sendOfferEmail(scout.ID, student, company.Name, emailMessage)
 	}
 
 	return &SendScoutResult{Scout: scout}, nil
+}
+
+// sendOfferEmail はキューがあれば投入だけして返る（メール基盤の遅さで API を止めない）。
+// キューが無い・投入に失敗したときは今までどおり直接送る。
+func (s *ScoutService) sendOfferEmail(scoutID uint, student *models.User, companyName, message string) {
+	if s.jobs != nil {
+		err := s.jobs.EnqueueScoutOffer(scoutID, student.ID, message)
+		if err == nil {
+			return
+		}
+		log.Printf("[ScoutService] メール投入失敗、直接送信へ scout_id=%d: %v", scoutID, err)
+	}
+	if s.mailer == nil {
+		return
+	}
+	if err := s.mailer.SendScoutOfferEmail(student.Email, student.Name, companyName, message, s.mailAppURL()); err != nil {
+		log.Printf("[ScoutService] メール送信失敗 scout_id=%d: %v", scoutID, err)
+	}
+}
+
+func (s *ScoutService) mailAppURL() string {
+	if s.appURL == "" {
+		return "http://localhost:3000"
+	}
+	return s.appURL
+}
+
+// DeliverScoutOffer はキューのワーカーからスカウト通知メールを送る（SOCAIAGENT-953）。
+// 宛先は ID で引き直す。スカウト・学生が消えた、ゲスト、送信前にブロック・非公開にされた場合は送らない。
+// 送信失敗は error を返し、asynq に再試行させる。
+func (s *ScoutService) DeliverScoutOffer(ctx context.Context, scoutID, userID uint, message string) error {
+	if s.mailer == nil {
+		return nil
+	}
+	scout, err := s.store.FindByIDForUser(userID, scoutID)
+	if errors.Is(err, repository.ErrNotFound) {
+		log.Printf("[ScoutService] メール送信を中止（スカウトなし） scout_id=%d", scoutID)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	student, err := s.users.GetUserByID(userID)
+	if err != nil {
+		return err
+	}
+	if student == nil || student.Email == "" || student.IsGuest {
+		log.Printf("[ScoutService] メール送信を中止（宛先なし） scout_id=%d", scoutID)
+		return nil
+	}
+	blocked, err := s.store.IsBlocked(userID, scout.CompanyID)
+	if err != nil {
+		return err
+	}
+	if blocked {
+		log.Printf("[ScoutService] メール送信を中止（ブロック済み） scout_id=%d", scoutID)
+		return nil
+	}
+	// 投入後に公開をやめた（退会・ゲスト化を含む）学生には送らない。
+	visible, err := s.visible.IsVisible(userID)
+	if err != nil {
+		return err
+	}
+	if !visible {
+		log.Printf("[ScoutService] メール送信を中止（非公開） scout_id=%d", scoutID)
+		return nil
+	}
+	company, err := s.companies.FindByID(scout.CompanyID)
+	if errors.Is(err, repository.ErrNotFound) || (err == nil && company == nil) {
+		log.Printf("[ScoutService] メール送信を中止（企業なし） scout_id=%d", scoutID)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	// メール送信は ctx を受けないので、打ち切られたジョブ（asynq の Timeout・停止）は送る前に止める。
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return s.mailer.SendScoutOfferEmail(student.Email, student.Name, company.Name, message, s.mailAppURL())
 }
 
 type CompanyScoutView struct {
