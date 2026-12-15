@@ -128,13 +128,6 @@ export const ADMIN_NAV: AdminNavGroup[] = [
         href: '/admin/users',
         cta: 'ユーザー管理へ',
       },
-      {
-        title: '学校のアカウントでのログイン（SAML）',
-        description: '担当校の利用者が、学校のアカウントでログインできるようにします。学校の情報システム担当と一緒に設定します。',
-        href: '/admin/school-saml',
-        cta: 'SAML の設定へ',
-        adminOnly: true,
-      },
     ],
   },
   {

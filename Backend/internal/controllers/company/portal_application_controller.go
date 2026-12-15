@@ -16,6 +16,7 @@ import (
 
 	"Backend/internal/controllers/httpapi"
 	"Backend/internal/middleware"
+	"Backend/internal/services/application"
 	"Backend/internal/services/shared"
 
 	"github.com/labstack/echo/v4"
@@ -29,7 +30,7 @@ type portalApplicationLister interface {
 	ListForCompanyPortal(companyID uint, status string, limit, offset int) ([]*models.UserApplicationStatus, int64, error)
 	CountPendingForCompanyPortal(companyID uint) (int64, error)
 	CountStatusesForCompanyPortal(companyID uint) (map[string]int64, error)
-	UpdateStatusForCompanyPortal(applicationID, companyID uint, status string, notes *string) (*models.UserApplicationStatus, error)
+	UpdateStatusForCompanyPortal(applicationID, companyID uint, status string, notes *string, discloseAt *time.Time) (*models.UserApplicationStatus, error)
 }
 
 type portalJobCounter interface {
@@ -44,9 +45,10 @@ type portalStudentCounter interface {
 }
 
 type CompanyPortalApplicationController struct {
-	apps     portalApplicationLister
-	jobs     portalJobCounter
-	students portalStudentCounter
+	apps      portalApplicationLister
+	jobs      portalJobCounter
+	students  portalStudentCounter
+	selection portalSelection
 }
 
 func NewCompanyPortalApplicationController(
@@ -130,10 +132,16 @@ type applicationItem struct {
 	AppliedAt       *time.Time `json:"applied_at"`
 	StatusUpdatedAt *time.Time `json:"status_updated_at"`
 	CreatedAt       time.Time  `json:"created_at"`
+	// SelectionStage は本選考の選考ステップ（SOCAIAGENT-911）。ステップ未設定の応募は screening。
+	SelectionStage string `json:"selection_stage,omitempty"`
+	// Interviews はこの応募に設定した面接の予定（日時順）。
+	Interviews []models.SelectionInterview `json:"interviews,omitempty"`
+	// ResultDiscloseAt は不採用を学生に見せ始める日時。それまで学生には不合格前の状態が見える。
+	ResultDiscloseAt *time.Time `json:"result_disclose_at,omitempty"`
 }
 
 func toApplicationItem(a *models.UserApplicationStatus, studentName string) applicationItem {
-	return applicationItem{
+	item := applicationItem{
 		ID:              a.ID,
 		UserID:          a.UserID,
 		StudentName:     studentName,
@@ -143,6 +151,11 @@ func toApplicationItem(a *models.UserApplicationStatus, studentName string) appl
 		StatusUpdatedAt: a.StatusUpdatedAt,
 		CreatedAt:       a.CreatedAt,
 	}
+	// 不採用以外では意味が無いので出さない。
+	if a.Status == "rejected" {
+		item.ResultDiscloseAt = a.ResultDiscloseAt
+	}
+	return item
 }
 
 type applicationListResponse struct {
@@ -162,10 +175,8 @@ func (c *CompanyPortalApplicationController) List(ctx echo.Context) error {
 		return httpapi.NewAPIError(http.StatusUnauthorized, httpapi.ErrCodeUnauthorized, "Unauthorized")
 	}
 
-	limit := httpapi.IntQuery(ctx, "limit", 30)
-	if limit <= 0 || limit > 100 {
-		limit = 30
-	}
+	// limit は 100 で頭打ち（未指定・0・数値以外は既定値）。100 を超えたら既定値に戻していたのを他の一覧と揃えた（SOCAIAGENT-973）
+	limit := httpapi.LimitQuery(ctx, "limit", 30)
 	offset := max(httpapi.IntQuery(ctx, "offset", 0), 0)
 
 	status := strings.TrimSpace(ctx.QueryParam("status"))
@@ -186,9 +197,23 @@ func (c *CompanyPortalApplicationController) List(ctx echo.Context) error {
 		return httpapi.InternalError(err)
 	}
 
+	var stages map[uint]string
+	var interviews map[uint][]models.SelectionInterview
+	if c.selection != nil {
+		stages, interviews, err = c.selection.ForCompanyApplications(ctx.Request().Context(), companyID, apps)
+		if err != nil {
+			// 選考ステップは後から足した情報なので、取れなくても応募一覧は返す。
+			// selection_stage が無いことで、画面はボードの代わりにエラーを出す。
+			httpapi.LogError(err)
+			stages, interviews = nil, nil
+		}
+	}
+
 	items := make([]applicationItem, len(apps))
 	for i, a := range apps {
 		items[i] = toApplicationItem(a, names[a.UserID])
+		items[i].SelectionStage = stages[a.ID]
+		items[i].Interviews = interviews[a.ID]
 	}
 
 	return ctx.JSON(http.StatusOK, applicationListResponse{
@@ -202,6 +227,8 @@ func (c *CompanyPortalApplicationController) List(ctx echo.Context) error {
 type updateApplicationStatusBody struct {
 	Status string  `json:"status"`
 	Notes  *string `json:"notes"`
+	// ResultDiscloseAt は不採用の公開日時（SOCAIAGENT-911）。省略すると即時に公開する。
+	ResultDiscloseAt *time.Time `json:"result_disclose_at"`
 }
 
 // UpdateStatus PATCH /api/company-portal/applications/:id/status
@@ -229,7 +256,7 @@ func (c *CompanyPortalApplicationController) UpdateStatus(ctx echo.Context) erro
 		return httpapi.NewAPIError(http.StatusBadRequest, httpapi.ErrCodeValidationError, "status は必須です")
 	}
 
-	app, err := c.apps.UpdateStatusForCompanyPortal(id, companyID, body.Status, body.Notes)
+	app, err := c.apps.UpdateStatusForCompanyPortal(id, companyID, body.Status, body.Notes, body.ResultDiscloseAt)
 	if err != nil {
 		return mapPortalApplicationError(err)
 	}
@@ -244,6 +271,10 @@ func (c *CompanyPortalApplicationController) UpdateStatus(ctx echo.Context) erro
 func mapPortalApplicationError(err error) error {
 	if errors.Is(err, shared.ErrForbidden) {
 		return httpapi.NewAPIError(http.StatusForbidden, httpapi.ErrCodeForbidden, "この応募を操作する権限がありません")
+	}
+	if errors.Is(err, application.ErrInvalidResultDiscloseAt) {
+		return httpapi.NewAPIError(http.StatusUnprocessableEntity, httpapi.ErrCodeValidationError,
+			strings.TrimPrefix(err.Error(), application.ErrInvalidResultDiscloseAt.Error()+": "))
 	}
 
 	msg := err.Error()
