@@ -99,7 +99,7 @@ terraform plan -lock-timeout=60s            # 差分が出ないこと
 - 公開リポジトリなので、plan / apply の出力はログにもコメントにも出さない。失敗時のエラーだけ末尾20行を、12桁の数字を伏字にして出す。
 - 照合は「操作とアドレスの一覧」の sha256。値だけが変わった場合（image の更新など）は照合で止まらない。
 - Environment `production-terraform` に承認者（required reviewers）とデプロイブランチの制限が無ければ、apply ジョブは何もせず失敗する。
-- plan ロールの権限は plan に必要な読み取りに絞っている（SOCAIAGENT-980）。PR の plan は Environment `terraform-plan-pr` の承認後に始まる。承認者は PR の差分全体（`.github/`・`infra/` と、そこから呼ばれるスクリプト）を見てから、承認する run がその PR の pull_request で、head のコミットが見た差分と同じことを確かめて承認する。`terraform-plan-pr` に承認者・「作成者本人の承認不可」・管理者の迂回不可が無ければ、PR の plan ジョブは AWS の認証に進まず失敗する。
+- plan ロールの権限は plan に必要な読み取りに絞っている（SOCAIAGENT-980）。PR の plan は Environment `terraform-plan-pr` の承認後に始まる。承認者は PR の差分全体（`.github/`・`infra/` と、そこから呼ばれるスクリプト）を見てから、承認する run がその PR の pull_request で、head のコミットが見た差分と同じことを確かめて承認する。`terraform-plan-pr` に承認者・「作成者本人の承認不可」・管理者の迂回不可が無いと、PR の plan は承認なしで始まってしまう（ワークフロー側では確かめない）。下の「初回の準備」5 で必ず設定する。
 - plan が `AccessDenied` で失敗したら、エラー末尾の操作名を見て `ci_terraform.tf` の plan ロールのポリシー（値を読むシークレットの一覧・データ読み取りの Deny）を見直す。`aws_secretsmanager_secret_version` を足したときは、その secret を一覧に足す。
 
 ### 初回の準備（1回だけ・手元で）
