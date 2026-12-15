@@ -191,7 +191,8 @@ OAuth コールバックはトークンを URL に載せず、`/auth/callback?co
 | POST | `/api/chat/match-feedback` | body: match_id, verdict（fit / unfit / none） | 推薦への「合う／合わない」を記録（SOCAIAGENT-670） |
 | POST | `/api/chat` | body: session_id, message, consult_intent（任意） | 発言・スコア更新・次の質問。応答に `judgment_percent`（判定の進み具合）・`suggest_provisional` |
 | GET | `/api/chat/history` | ?session_id | 履歴 |
-| GET | `/api/chat/scores` | ?session_id | 10カテゴリスコア取得 |
+| GET | `/api/chat/scores` | ?session_id | チャット由来の10カテゴリスコア（適性検査と合流する前の値） |
+| GET | `/api/chat/axis-scores` | ?session_id | 適性検査と合流した後の10軸スコア（整数に丸め、未計測の軸は null）。結果画面の「あなたの10の傾向」はこちらを使う |
 | GET | `/api/chat/recommendations` | ?session_id | マッチング企業一覧 |
 | GET | `/api/chat/analysis` | ?session_id | 診断結果サマリ |
 | GET | `/api/chat/sessions` | — | セッション一覧 |
