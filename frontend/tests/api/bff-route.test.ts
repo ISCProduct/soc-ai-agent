@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server'
-import { GET, POST } from '@/app/api/bff/[...path]/route'
+import { DELETE, GET, POST, PUT } from '@/app/api/bff/[...path]/route'
 
 // 画面が Backend を直接呼んでいた学生向けAPIの中継（SOCAIAGENT-683）。
 // X-User-Token は middleware が Cookie から付けたものを引き継ぎ、画面へはトークンを返さない。
@@ -21,6 +21,40 @@ describe('/api/bff/[...path]', () => {
   }
 
   it.each(['admin/users', 'user/profile-secret', 'interviewsX', 'auth/refresh', 'user/growth-historyX', 'user/growth-history/extra'])('許可リストに無いパス %s は 404 で、Backend に送らない', async (path) => {
+    const response = await GET(new NextRequest(`http://localhost:3000/api/bff/${path}`), ctx(path))
+    expect(response.status).toBe(404)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it.each(['technologies', 'users/me/technologies'])('技術の登録で使う %s は Backend へ中継する（SOCAIAGENT-920）', async (path) => {
+    const response = await GET(new NextRequest(`http://localhost:3000/api/bff/${path}?q=go`, { headers: { 'X-User-Token': 'cookie-jwt' } }), ctx(path))
+    expect(response.status).toBe(200)
+    expect(backendCall().url).toMatch(new RegExp(`/api/${path}\\?q=go$`))
+  })
+
+  it.each([
+    ['technologies', POST],
+    ['technologies', PUT],
+    ['users/me/technologies', POST],
+    ['users/me/technologies', DELETE],
+  ] as const)('技術の %s は決めたメソッド以外を中継しない', async (path, handler) => {
+    const response = await handler(new NextRequest(`http://localhost:3000/api/bff/${path}`, { method: handler === POST ? 'POST' : handler === PUT ? 'PUT' : 'DELETE' }), ctx(path))
+    expect(response.status).toBe(404)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('本人の技術は PUT で中継する', async () => {
+    const request = new NextRequest('http://localhost:3000/api/bff/users/me/technologies', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', 'X-User-Token': 'cookie-jwt' },
+      body: '[]',
+    })
+    const response = await PUT(request, ctx('users/me/technologies'))
+    expect(response.status).toBe(200)
+    expect(backendCall().init.method).toBe('PUT')
+  })
+
+  it.each(['technologies/1', 'users/me/technologies/1', 'users/1/technologies'])('技術のパスに似た %s は 404', async (path) => {
     const response = await GET(new NextRequest(`http://localhost:3000/api/bff/${path}`), ctx(path))
     expect(response.status).toBe(404)
     expect(fetchMock).not.toHaveBeenCalled()
