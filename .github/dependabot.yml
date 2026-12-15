@@ -127,6 +127,11 @@ updates:
     labels:
       - dependencies
       - docker
+    # RAG は Python 3.12 に揃えている（CLAUDE.md）。3.13 以降へのベースイメージ更新は
+    # 依存ライブラリの対応を確かめてから手動で上げる（#2938・#3197 を見送った）。
+    ignore:
+      - dependency-name: "python"
+        versions: [">=3.13"]
 
   # Terraform プロバイダ。モジュール単体ではなく、実際に apply するルートを見る。
   - package-ecosystem: terraform

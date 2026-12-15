@@ -211,6 +211,9 @@ type UserCompanyMatch struct {
 	PreferenceTier int `gorm:"type:tinyint;not null;default:0" json:"-"`
 	// PreferenceChecks は項目ごとの判定（jobpref.EncodeChecks。例: job=met,location=unmet）。
 	PreferenceChecks string `gorm:"size:64;not null;default:''" json:"-"`
+	// PreferenceBasis は判定に使った職種 ID・企業の業種・都道府県（jobpref.EncodeBasis。例: job=12,industry=IT・ソフトウェア,location=東京都）。
+	// 表示では、職種がいまと違う判定を出さず、理由文はこの値で作る（判定と理由を同じ時点に揃える。SOCAIAGENT-977）。
+	PreferenceBasis string `gorm:"size:255;not null;default:''" json:"-"`
 
 	// マッチング理由・推薦文
 	MatchReason              string `gorm:"type:text"` // AIが生成したマッチング理由
