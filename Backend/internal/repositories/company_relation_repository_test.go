@@ -4,6 +4,8 @@ package repositories_test
 // 実行: cd Backend && go test ./test/repositories/ -run TestCompanyRelation -v
 
 import (
+	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -296,5 +298,98 @@ func TestUpsertCapitalRelation_KeepsSeedPairByCorporateNumber(t *testing.T) {
 	}
 	if len(*written) != 0 {
 		t.Errorf("シードの行を書き換えた: %+v", *written)
+	}
+}
+
+// 確かな出典どうしなら、EDINET（verified）はシードの行を新しい値で置き換えてよい。
+func TestUpsertSourcedCapitalRelation_ReplacesSeed(t *testing.T) {
+	repo, mock, written := newRelationRepoCaptureDB(t)
+	mock.ExpectQuery("SELECT .* FROM `company_relations`").
+		WillReturnRows(existingCapitalRow("", "legacy", "", "記載"+models.FactRelationDescSuffix))
+	mock.ExpectBegin()
+	mock.ExpectExec("UPDATE `company_relations`").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+	parent, child := uint(1), uint(2)
+	if err := repo.UpsertSourcedCapitalRelation(context.Background(), &models.CompanyRelation{
+		ParentID: &parent, ChildID: &child, RelationType: "capital_subsidiary", Ratio: ptrFloat(46), SourceType: "edinet", VerificationStatus: "verified",
+	}); err != nil {
+		t.Fatalf("UpsertSourcedCapitalRelation failed: %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("未充足の SQL 期待: %v", err)
+	}
+	if len(*written) != 1 || (*written)[0].Ratio == nil || *(*written)[0].Ratio != 46 || (*written)[0].VerificationStatus != "verified" {
+		t.Errorf("EDINET の値で置き換える: %+v", *written)
+	}
+}
+
+// 出典つきの保存は、同じ確かさなら古い時点の値で新しい値を上書きしない。同じ書類を何度流しても行は増えない。
+func TestUpsertSourcedCapitalRelation(t *testing.T) {
+	d := func(y int) *time.Time {
+		v := time.Date(y, 3, 31, 0, 0, 0, 0, time.UTC)
+		return &v
+	}
+	tests := []struct {
+		name     string
+		existing *sqlmock.Rows // nil なら行なし
+		want     string        // "insert" / "update" / "none"
+	}{
+		{"無ければ作る", nil, "insert"},
+		{"AI 推定（legacy）は上書きする", relationRows(5, 1, 2, "capital_subsidiary", "legacy", nil), "update"},
+		{"同じ時点（再実行）は同じ行を更新し、増やさない", relationRows(5, 1, 2, "capital_subsidiary", "verified", d(2025)), "update"},
+		{"古い時点の verified は新しい時点で上書きする", relationRows(5, 1, 2, "capital_subsidiary", "verified", d(2024)), "update"},
+		{"新しい時点の verified は古い時点で上書きしない", relationRows(5, 1, 2, "capital_subsidiary", "verified", d(2026)), "none"},
+		{"出典の手がかりだけの値（IR など）は、時点が新しくても verified で置き換える", relationRow(relRow{id: 5, parent: 1, child: 2, typ: "capital_subsidiary", status: "candidate", sourceType: "press_release", sourceURL: "https://example.com/ir", asOf: d(2026)}), "update"},
+		{"verified でない値では verified を上書きしない", relationRows(5, 1, 2, "capital_subsidiary", "verified", d(2024)), "none:candidate"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo, mock := newRelationRepoTestDB(t)
+			q := mock.ExpectQuery("SELECT .* FROM `company_relations`")
+			if tt.existing == nil {
+				q.WillReturnError(gorm.ErrRecordNotFound)
+			} else {
+				q.WillReturnRows(tt.existing)
+			}
+			status, sourceType := "verified", "edinet"
+			if want, st, ok := strings.Cut(tt.want, ":"); ok {
+				// EDINET 以外（IR など）の未確認の値
+				tt.want, status, sourceType = want, st, "press_release"
+			}
+			switch tt.want {
+			case "insert":
+				mock.ExpectBegin()
+				mock.ExpectExec("INSERT INTO `company_relations`").WillReturnResult(sqlmock.NewResult(1, 1))
+				mock.ExpectCommit()
+			case "update":
+				mock.ExpectBegin()
+				mock.ExpectExec("UPDATE `company_relations` SET .*`source_type`=\\?.*`verification_status`=\\?").WillReturnResult(sqlmock.NewResult(0, 1))
+				mock.ExpectCommit()
+			}
+			parent, child, ratio := uint(1), uint(2), 51.0
+			rel := &models.CompanyRelation{
+				ParentID: &parent, ChildID: &child, RelationType: "capital_subsidiary", Ratio: &ratio,
+				SourceType: sourceType, SourceURL: "https://example.com/doc", SourceAsOf: d(2025), VerificationStatus: status, IsActive: true,
+			}
+			if err := repo.UpsertSourcedCapitalRelation(context.Background(), rel); err != nil {
+				t.Fatalf("UpsertSourcedCapitalRelation failed: %v", err)
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatalf("未充足の SQL 期待: %v", err)
+			}
+		})
+	}
+}
+
+func TestUpsertSourcedCapitalRelation_RejectsInvalid(t *testing.T) {
+	repo, _ := newRelationRepoTestDB(t)
+	one := uint(1)
+	for name, rel := range map[string]*models.CompanyRelation{
+		"親が無い":    {ChildID: &one, RelationType: "capital_subsidiary"},
+		"資本関係でない": {ParentID: &one, ChildID: &one, RelationType: "business_partner"},
+	} {
+		if err := repo.UpsertSourcedCapitalRelation(context.Background(), rel); err == nil {
+			t.Errorf("%s: エラーにする", name)
+		}
 	}
 }

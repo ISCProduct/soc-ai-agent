@@ -2,6 +2,7 @@ package repositories
 
 import (
 	"Backend/internal/models"
+	"context"
 	"errors"
 	"fmt"
 
@@ -44,6 +45,16 @@ func derefID(id *uint) uint {
 		return 0
 	}
 	return *id
+}
+
+// canOverwriteRelation は、既存の関係を新しい値で上書きしてよいかを返す（SOCAIAGENT-1001）。
+// 出典の確かさ（models.CompanyRelation.SourceRank）が下の値では上書きしない。
+// 同じ確かさなら、出典の時点（source_as_of）が古い値で新しい値を上書きしない。
+func canOverwriteRelation(old, next models.CompanyRelation) bool {
+	if o, n := old.SourceRank(), next.SourceRank(); o != n {
+		return n > o
+	}
+	return old.SourceAsOf == nil || next.SourceAsOf == nil || !next.SourceAsOf.Before(*old.SourceAsOf)
 }
 
 // UpsertCapitalRelation は資本関係を parent_id / child_id で保存する。
@@ -106,6 +117,48 @@ func (r *CompanyRelationRepository) UpsertCapitalRelation(parentID, childID uint
 		IsActive:     true,
 	}
 	return r.db.Create(&relation).Error
+}
+
+// UpsertSourcedCapitalRelation は出典つきの資本関係（EDINET の有価証券報告書など）を parent_id / child_id / relation_type で保存する。
+// 既存の行は canOverwriteRelation が許すときだけ、比率・説明・出典をまとめて置き換える。同じ値で何度呼んでも行は増えない。
+// ponytail: 読んでから書くので、同じ組を同時に書くと後勝ちになる。取り込みは日次ジョブ1本なので行ロックは入れない。
+func (r *CompanyRelationRepository) UpsertSourcedCapitalRelation(ctx context.Context, rel *models.CompanyRelation) error {
+	if rel == nil || rel.ParentID == nil || rel.ChildID == nil || !models.IsCapitalRelationType(rel.RelationType) {
+		return fmt.Errorf("出典つきの資本関係には parent_id・child_id・capital_ の種別が必要です")
+	}
+	db := r.db.WithContext(ctx)
+	var existing models.CompanyRelation
+	err := db.Where("parent_id = ? AND child_id = ? AND relation_type = ?", *rel.ParentID, *rel.ChildID, rel.RelationType).
+		First(&existing).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return db.Create(rel).Error
+	}
+	if err != nil {
+		return err
+	}
+	if !canOverwriteRelation(existing, *rel) {
+		return nil
+	}
+	existing.Ratio = rel.Ratio
+	existing.Description = rel.Description
+	existing.SourceType = rel.SourceType
+	existing.SourceURL = rel.SourceURL
+	existing.SourceTitle = rel.SourceTitle
+	existing.SourceLocator = rel.SourceLocator
+	existing.SourceExcerpt = rel.SourceExcerpt
+	existing.SourceAsOf = rel.SourceAsOf
+	existing.SourceFetchedAt = rel.SourceFetchedAt
+	existing.VerificationStatus = rel.VerificationStatus
+	existing.IsActive = true
+	return db.Save(&existing).Error
+}
+
+// FindActiveCompaniesByName は社名が一致する有効な企業を返す（EDINET の関係会社の突き合わせ用）。
+// 呼び出し側で表記・所在地を確かめ、1社に決まらなければ使わない。
+func (r *CompanyRelationRepository) FindActiveCompaniesByName(ctx context.Context, name string) ([]models.Company, error) {
+	var companies []models.Company
+	err := r.db.WithContext(ctx).Where("name = ? AND is_active = ?", name, true).Find(&companies).Error
+	return companies, err
 }
 
 // GetRelationsByCompanyID は指定企業に関連する関係を返す。
