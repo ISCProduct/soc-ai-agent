@@ -152,7 +152,7 @@ describe('POST /api/auth/oauth/exchange の受け渡し', () => {
   })
   afterEach(() => warn.mockRestore())
 
-  function exchange(cookie: string, body: Record<string, unknown> = { code: 'short-code', handoff: true }, base = TENANT) {
+  function exchange(cookie: string, body: Record<string, unknown> = { code: 'short-code' }, base = TENANT) {
     return EXCHANGE(
       new NextRequest(`${base}/api/auth/oauth/exchange`, {
         method: 'POST',
@@ -161,13 +161,13 @@ describe('POST /api/auth/oauth/exchange の受け渡し', () => {
       })
     )
   }
-  const sentVerifier = () => JSON.parse(fetchMock.mock.calls[0][1].body).verifier
+  const sentBody = () => JSON.parse(fetchMock.mock.calls[0][1].body)
 
-  it('受け渡し（handoff）なら写しで交換し、交換後に同じ Domain で消す', async () => {
+  it('写ししか無ければ写しで交換し、交換後に同じ Domain で消す', async () => {
     fetchMock.mockResolvedValue({ ok: true, status: 200, json: async () => backendAuth })
     const response = await exchange('tenant_handoff_verifier=root-verifier')
     expect(response.status).toBe(200)
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ code: 'short-code', verifier: 'root-verifier' })
+    expect(sentBody()).toEqual({ code: 'short-code', verifier: 'root-verifier', verifiers: [] })
     const setCookie = response.headers.get('set-cookie') ?? ''
     expect(setCookie).toContain('user_token=user-jwt')
     const cleared = handoffCookie(setCookie) ?? ''
@@ -177,26 +177,26 @@ describe('POST /api/auth/oauth/exchange の受け渡し', () => {
     expect(cleared).toMatch(/Max-Age=0|Expires=Thu, 01 Jan 1970/i)
   })
 
-  it('受け渡しで両方の verifier があっても、写しだけを使う', async () => {
+  it('両方の verifier があれば両方を Backend に渡す（どちらが合うかは Backend が照合する）', async () => {
     fetchMock.mockResolvedValue({ ok: true, status: 200, json: async () => backendAuth })
     await exchange('oauth_verifier=host-verifier; tenant_handoff_verifier=root-verifier')
-    expect(sentVerifier()).toBe('root-verifier')
+    expect(sentBody()).toEqual({ code: 'short-code', verifier: 'root-verifier', verifiers: ['host-verifier'] })
   })
 
-  it('印が無ければ oauth_verifier だけを使う（両方あっても写しは使わない）', async () => {
+  it('URL の印（handoff）があっても無くても、渡す verifier は変わらない', async () => {
     fetchMock.mockResolvedValue({ ok: true, status: 200, json: async () => backendAuth })
-    await exchange('oauth_verifier=host-verifier; tenant_handoff_verifier=root-verifier', { code: 'short-code' })
-    expect(sentVerifier()).toBe('host-verifier')
+    await exchange('oauth_verifier=host-verifier', { code: 'short-code', handoff: true })
+    expect(sentBody()).toEqual({ code: 'short-code', verifier: 'host-verifier', verifiers: [] })
   })
 
-  it('印が無く写ししか無ければ、写しに落ちず Backend に問い合わせない', async () => {
-    const response = await exchange('tenant_handoff_verifier=root-verifier', { code: 'short-code' })
+  it('verifier が1つも無ければ Backend に問い合わせない', async () => {
+    const response = await exchange('')
     expect(response.status).toBe(400)
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it('印があり写しが無ければ、oauth_verifier に落ちず Backend に問い合わせない', async () => {
-    const response = await exchange('oauth_verifier=host-verifier')
+  it('印が無くても、同名の写しが2つあれば拒否する', async () => {
+    const response = await exchange('tenant_handoff_verifier=a; tenant_handoff_verifier=b', { code: 'short-code' })
     expect(response.status).toBe(400)
     expect(fetchMock).not.toHaveBeenCalled()
   })
@@ -223,7 +223,7 @@ describe('POST /api/auth/oauth/exchange の受け渡し', () => {
 
   it('ルートのホストと関係ないホストでは、消すための Domain 付き Cookie も出さない', async () => {
     fetchMock.mockResolvedValue({ ok: false, status: 400, json: async () => ({ error: 'invalid' }) })
-    const response = await exchange('tenant_handoff_verifier=x', { code: 'short-code', handoff: true }, 'https://example.com')
+    const response = await exchange('tenant_handoff_verifier=x', { code: 'short-code' }, 'https://example.com')
     expect(handoffCookie(response.headers.get('set-cookie') ?? '')).toBeUndefined()
   })
 })

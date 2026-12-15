@@ -64,11 +64,14 @@ func (c *OAuthController) ExchangeCode(ctx echo.Context) error {
 	var req struct {
 		Code     string `json:"code"`
 		Verifier string `json:"verifier"`
+		// Verifiers は照合値の候補（このホストの分と受け渡しの写し）。どれか1つが合えば通す（SOCAIAGENT-988）
+		Verifiers []string `json:"verifiers"`
 	}
-	if err := ctx.Bind(&req); err != nil || req.Code == "" || req.Verifier == "" {
+	if err := ctx.Bind(&req); err != nil || req.Code == "" || (req.Verifier == "" && len(req.Verifiers) == 0) || len(req.Verifiers) > 1 {
 		return ctx.JSON(http.StatusBadRequest, map[string]string{"error": "invalid request"})
 	}
-	payload, err := c.codes.Redeem(ctx.Request().Context(), req.Code, req.Verifier)
+	verifiers := append([]string{req.Verifier}, req.Verifiers...)
+	payload, err := c.codes.Redeem(ctx.Request().Context(), req.Code, verifiers...)
 	if err != nil {
 		// コード・verifier の値はログに出さない
 		log.Printf("[OAuth] code exchange rejected: %v", err)
