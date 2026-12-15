@@ -1,4 +1,4 @@
-h1:zgRHt+NZicPP9WHTNsxrYNYHuADS+hV9Y0AawSe/mig=
+h1:7pO1jnCwGfbzXFsbHvNBjpFpMzQqV3Kdv6bGE2VoB3s=
 000001_init_schema.up.sql h1:7/a/jDWOYKJebsHYFwcxHFTwpMlrRtMNTUDw9MasZUk=
 000002_create_user_refresh_tokens.up.sql h1:TwVBfn19t4a8Ljhh3cdNHHBlYs8ohnAOKGPbYkyof6Y=
 000003_add_withdrawn_users.up.sql h1:/yGy9guVbBsBonDXe6n7eE167F0OKoSBsgBIqFGMIjs=
@@ -129,3 +129,4 @@ h1:zgRHt+NZicPP9WHTNsxrYNYHuADS+hV9Y0AawSe/mig=
 20261214140000_add_preference_basis_to_user_company_matches.up.sql h1:m28pMeW1t13/DxXahbRzzDmlRobKTw0s2/cU1Ta9NYQ=
 20261214150000_add_interview_question_target_axis.up.sql h1:7CT2bx5fh4Airfc0Jwv+YelqV4rgI/Q4ATnkGc3o5G0=
 20261214221734_create_integration_clients.up.sql h1:N98WEcwWdgjn9kHs9mqBv6dC8vAmyW0FzNZr7i8kZQc=
+20261215145342_drop_school_saml_configs.up.sql h1:v2UTWWKrHq6L9sTdK5LvLTQa8oG8e7E4faCVGAaJAjc=
