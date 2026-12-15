@@ -33,12 +33,20 @@ type preferenceBody struct {
 
 func getPreferenceRecs(t *testing.T, pref *jobpref.Preference) preferenceBody {
 	t.Helper()
+	return getPreferenceRecsWith(t, pref, func(*models.UserCompanyMatch) {})
+}
+
+func getPreferenceRecsWith(t *testing.T, pref *jobpref.Preference, edit func(*models.UserCompanyMatch)) preferenceBody {
+	t.Helper()
 	matches := []*models.UserCompanyMatch{{
 		ID: 11, UserID: 1, SessionID: "s1", CompanyID: 7, MatchScore: 70,
 		Company:        models.Company{ID: 7, Name: "株式会社テスト", Location: "大阪府大阪市"},
 		PreferenceTier: int(jobpref.TierUnmet), PreferenceChecks: "location=unmet",
-		UpdatedAt: calculatedAt,
+		// 職種を選ばず、本社所在地が大阪府のときに判定した（SOCAIAGENT-977）
+		PreferenceBasis: "job=0,location=大阪府",
+		UpdatedAt:       calculatedAt,
 	}}
+	edit(matches[0])
 	chatSvc := &mocks.ChatServiceMock{}
 	chatSvc.On("GetUserScores", uint(1), "s1").Return([]models.UserWeightScore{}, nil)
 	matchSvc := &mocks.MatchingServiceMock{Preference: pref}
@@ -79,5 +87,27 @@ func TestGetRecommendations_StalePreferenceIsNotShown(t *testing.T) {
 	body := getPreferenceRecs(t, &jobpref.Preference{Prefectures: []string{"大阪府"}, UpdatedAt: calculatedAt.Add(time.Minute)})
 	if body.Preference != nil || body.Recommendations[0].PreferenceChecks != nil {
 		t.Fatalf("計算より新しい希望は表示に使わない: %+v", body)
+	}
+}
+
+// 判定のあとに職種だけ変わったら、保存済みの判定は古い職種のもの。段・理由・希望の要約を付けない（SOCAIAGENT-977）。
+// PreferenceIsCurrent をモックで迂回せず、本番と同じ経路で確かめる。
+func TestGetRecommendations_JobChangedIsNotShown(t *testing.T) {
+	body := getPreferenceRecs(t, &jobpref.Preference{JobCategoryID: 5, JobName: "データサイエンティスト", Prefectures: []string{"東京都"}, UpdatedAt: calculatedAt.Add(-time.Minute)})
+	r := body.Recommendations[0]
+	if body.Preference != nil || r.PreferenceTier != 0 || r.PreferenceChecks != nil {
+		t.Fatalf("古い職種での判定を出した: %+v", body)
+	}
+}
+
+// 本社所在地が判定のあとに変わっても、理由文は判定時の所在地（SOCAIAGENT-977）。
+func TestGetRecommendations_ReasonUsesJudgedLocation(t *testing.T) {
+	// 判定時は大阪府（条件外）。その後、管理者が本社所在地を東京都に変えた。
+	body := getPreferenceRecsWith(t, &jobpref.Preference{Prefectures: []string{"東京都"}, UpdatedAt: calculatedAt.Add(-time.Minute)}, func(m *models.UserCompanyMatch) {
+		m.Company.Location = "東京都千代田区"
+	})
+	r := body.Recommendations[0]
+	if len(r.PreferenceChecks) != 1 || r.PreferenceChecks[0].Text != "本社所在地: 大阪府（希望の勤務地は東京都）" {
+		t.Fatalf("判定時の所在地で書いていない: %+v", r)
 	}
 }

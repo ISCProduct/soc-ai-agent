@@ -5,6 +5,7 @@ import type { InterviewCompany } from '../../types'
 import { CompanyInfo, MatchingBanner, UnregisteredWarning } from './CompanyNotices'
 import ConsentCheck from './ConsentCheck'
 import FocusGoalCard, { type FocusGoal } from './FocusGoalCard'
+import ResumeReferenceCheck from './ResumeReferenceCheck'
 import { MIN_TAP_SIZE, PANEL_WIDTH, textLinkSx } from './lobbyStyles'
 
 interface JoinPanelProps {
@@ -16,6 +17,10 @@ interface JoinPanelProps {
   focusGoal?: FocusGoal | null
   consentGiven: boolean
   onConsentChange: (checked: boolean) => void
+  /** 履歴書の参照の表示と選択を出すか（履歴書あり、または有無を取得できなかったとき） */
+  resumeReferenceVisible?: boolean
+  resumeReference?: boolean
+  onResumeReferenceChange?: (checked: boolean) => void
   onJoin: () => void
   onBack: () => void
 }
@@ -30,6 +35,9 @@ export default function JoinPanel({
   focusGoal,
   consentGiven,
   onConsentChange,
+  resumeReferenceVisible = false,
+  resumeReference = true,
+  onResumeReferenceChange = () => {},
   onJoin,
   onBack,
 }: JoinPanelProps) {
@@ -51,6 +59,7 @@ export default function JoinPanel({
       </Box>
       {isUnregistered && <UnregisteredWarning />}
       <FocusGoalCard goal={focusGoal} />
+      {resumeReferenceVisible && <ResumeReferenceCheck checked={resumeReference} onChange={onResumeReferenceChange} />}
       <ConsentCheck checked={consentGiven} onChange={onConsentChange} />
       <Button
         variant="contained"

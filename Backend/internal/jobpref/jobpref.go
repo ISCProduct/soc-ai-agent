@@ -11,6 +11,7 @@ package jobpref
 import (
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -75,6 +76,9 @@ const (
 type Check struct {
 	Item   Item
 	Status Status
+	// Value は判定に使った値（職種=職種 ID、分野=企業の業種、勤務地=本社所在地の都道府県）。確かめられないときは空。
+	// 保存（EncodeChecks）には含めない。EncodeBasis で別に保存する（SOCAIAGENT-977）。
+	Value string
 }
 
 // Tier は推薦の段。値が大きいほど上に並ぶ。希望が無いセッションは全社 TierNone（従来の並び）。
@@ -103,13 +107,18 @@ func Evaluate(p Preference, industry, location string, hiring bool) (Tier, []Che
 		if hiring {
 			st = Met
 		}
-		checks = append(checks, Check{ItemJob, st})
+		checks = append(checks, Check{ItemJob, st, strconv.FormatUint(uint64(p.JobCategoryID), 10)})
 	}
 	if len(p.Industries) > 0 {
-		checks = append(checks, Check{ItemIndustry, industryStatus(p.Industries, industry)})
+		c := Check{Item: ItemIndustry, Status: industryStatus(p.Industries, industry)}
+		if c.Status != Unknown {
+			c.Value = strings.TrimSpace(industry)
+		}
+		checks = append(checks, c)
 	}
 	if len(p.Prefectures) > 0 {
-		checks = append(checks, Check{ItemLocation, locationStatus(p.Prefectures, location)})
+		pref := PrefectureOf(location)
+		checks = append(checks, Check{ItemLocation, locationStatus(p.Prefectures, pref), pref})
 	}
 	tier := TierMet
 	for _, c := range checks {
@@ -136,8 +145,7 @@ func industryStatus(wanted []string, industry string) Status {
 	return Unmet
 }
 
-func locationStatus(wanted []string, location string) Status {
-	pref := PrefectureOf(location)
+func locationStatus(wanted []string, pref string) Status {
 	if pref == "" {
 		return Unknown
 	}
@@ -169,11 +177,42 @@ func DecodeChecks(s string) []Check {
 		if !ok {
 			continue
 		}
-		c := Check{Item(item), Status(status)}
+		c := Check{Item: Item(item), Status: Status(status)}
 		if !validItem(c.Item) || !validStatus(c.Status) {
 			continue
 		}
 		out = append(out, c)
+	}
+	return out
+}
+
+// EncodeBasis は、判定に使った値を保存用の文字列にする（例: job=12,industry=IT・ソフトウェア,location=東京都）。
+// 段で並べた判定は常に job= を持つ（職種を選んでいなければ job=0）。段で並べないときは空。
+// 業種は Industries の選択肢、都道府県は固定名なので「,」「=」を含まない（選択肢外の業種は確かめられないとして空）。
+func EncodeBasis(p Preference, checks []Check) string {
+	if len(checks) == 0 {
+		return ""
+	}
+	parts := []string{string(ItemJob) + "=" + strconv.FormatUint(uint64(p.JobCategoryID), 10)}
+	for _, c := range checks {
+		if c.Item != ItemJob {
+			parts = append(parts, string(c.Item)+"="+c.Value)
+		}
+	}
+	return strings.Join(parts, ",")
+}
+
+// DecodeBasis は EncodeBasis の逆。空（修正前に計算した行・段なし）は nil。読めない要素は捨てる。
+func DecodeBasis(s string) map[Item]string {
+	if s == "" {
+		return nil
+	}
+	out := map[Item]string{}
+	for _, part := range strings.Split(s, ",") {
+		item, value, ok := strings.Cut(part, "=")
+		if ok && validItem(Item(item)) {
+			out[Item(item)] = value
+		}
 	}
 	return out
 }
