@@ -96,6 +96,7 @@ func Inventory() []Route {
 	SetupConsultationRoutes(api, nil, "", nil, nil, nil, nil, "")
 	SetupAbilityRoutes(api, nil, "", nil, nil)
 	SetupContactRoutes(api, nil, "", nil)
+	SetupIntegrationRoutes(api, false, nil, nil, nil, nil, "")
 	SetupTechnologyRoutes(api, nil, "", nil, nil, "", nil)
 
 	out := make([]Route, 0, len(e.Routes())+len(mainGoRoutes))
