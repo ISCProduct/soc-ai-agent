@@ -68,7 +68,7 @@ export function clearTenantHandoffCookie(response: NextResponse, host: string): 
 /** 生の Cookie ヘッダーにある受け渡しの Cookie の数。同名の Cookie を差し込まれていないかを見る（cookies.get は1つしか返さない）。 */
 export function countTenantHandoffCookies(cookieHeader: string | null): number {
   if (!cookieHeader) return 0
-  return cookieHeader.split(';').filter((part) => part.trim().startsWith(`${TENANT_HANDOFF_COOKIE}=`)).length
+  return cookieHeader.split(';').filter((part) => part.split('=')[0].trim() === TENANT_HANDOFF_COOKIE).length
 }
 
 /** リクエストのホスト（Route Handler 用）。 */
