@@ -58,7 +58,6 @@ func Inventory() []Route {
 	api := e.Group("/api")
 
 	SetupAuthRoutes(api, nil, nil, "", nil, nil)
-	SetupSAMLRoutes(api, nil, nil, "")
 	budget := NewAIBudgetGuards(nil)
 	SetupChatRoutes(api, nil, "", nil, nil, budget)
 	SetupCompanyRoutes(api, nil, "", nil, nil, budget)
@@ -90,7 +89,7 @@ func Inventory() []Route {
 		"", nil, nil)
 	SetupUserRoutes(api, nil, nil, nil, nil,
 		&usercontrollers.StudentScoutController{},
-		"", nil, nil, &usercontrollers.AIBudgetController{}, nil, nil)
+		"", nil, nil, &usercontrollers.AIBudgetController{}, nil, nil, nil)
 	SetupCollectiveInsightRoutes(api, nil, "", nil, nil)
 	SetupAssessmentRoutes(api, nil, "", nil, nil, budget)
 	SetupAssessmentSchoolRoutes(api, nil, nil, nil, "")
