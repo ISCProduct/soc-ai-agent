@@ -112,7 +112,7 @@ func TestTeacherStudentInsight_ClampsPaging(t *testing.T) {
 		wantLimit, wantOff int
 	}{
 		{name: "既定", url: "/x", wantLimit: 25, wantOff: 0},
-		{name: "limit上限を超えたら既定", url: "/x?limit=500", wantLimit: 25, wantOff: 0},
+		{name: "limit上限を超えたら 100 で頭打ち（SOCAIAGENT-973）", url: "/x?limit=500", wantLimit: 100, wantOff: 0},
 		{name: "offset上限で丸める", url: "/x?offset=999999", wantLimit: 25, wantOff: 10000},
 		{name: "正常値", url: "/x?limit=50&offset=100", wantLimit: 50, wantOff: 100},
 	}

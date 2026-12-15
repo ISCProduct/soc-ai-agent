@@ -85,11 +85,9 @@ type adminUserUpdateRequest struct {
 // List GET /api/admin/users
 func (c *AdminUserController) List(ctx echo.Context) error {
 	const maxOffset = 10000 // DoS対策: 巨大オフセットによるフルスキャンを防ぐ（#332）
-	limit := 25
+	// limit は 100 で頭打ち（未指定・0・数値以外は既定値）。100 を超えたら既定値に戻していたのを他の一覧と揃えた（SOCAIAGENT-973）
+	limit := httpapi.LimitQuery(ctx, "limit", 25)
 	offset := 0
-	if l, err := strconv.Atoi(ctx.QueryParam("limit")); err == nil && l > 0 && l <= 100 {
-		limit = l
-	}
 	if o, err := strconv.Atoi(ctx.QueryParam("offset")); err == nil && o >= 0 {
 		if o > maxOffset {
 			o = maxOffset

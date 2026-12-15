@@ -1,6 +1,7 @@
 package school_test
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -78,10 +79,10 @@ func TestSchoolService_Create_Validation(t *testing.T) {
 	db, _ := newSchoolTestDB(t)
 	svc := school.NewSchoolService(repositories.NewSchoolRepository(db), nil)
 
-	if _, err := svc.Create(school.CreateSchoolInput{OrganizationID: 1, Name: ""}); !errors.Is(err, school.ErrSchoolNameRequired) {
+	if _, err := svc.Create(context.Background(), school.CreateSchoolInput{OrganizationID: 1, Name: ""}); !errors.Is(err, school.ErrSchoolNameRequired) {
 		t.Fatalf("got %v want ErrSchoolNameRequired", err)
 	}
-	if _, err := svc.Create(school.CreateSchoolInput{OrganizationID: 0, Name: "情報科学専門学校"}); !errors.Is(err, school.ErrSchoolOrgRequired) {
+	if _, err := svc.Create(context.Background(), school.CreateSchoolInput{OrganizationID: 0, Name: "情報科学専門学校"}); !errors.Is(err, school.ErrSchoolOrgRequired) {
 		t.Fatalf("got %v want ErrSchoolOrgRequired", err)
 	}
 }
