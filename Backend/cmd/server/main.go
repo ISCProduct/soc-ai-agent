@@ -460,8 +460,11 @@ func main() {
 	tenantBinder := tenantbinding.NewBinder(organizationService, schoolRepo)
 	authService.SetTenantBinder(tenantBinder)
 	oauthService.SetTenantBinder(tenantBinder)
+	// ルートでのログインを学園のサブドメインへ受け渡すコードも、OAuth と同じ保管先に置く（SOCAIAGENT-988）
+	oauthCodes := auth.NewOAuthCodeStore(rdb)
 	authController := authcontrollers.NewAuthController(authService, cfg.UserSecret)
-	oauthController := authcontrollers.NewOAuthController(oauthService, organizationService, auth.NewOAuthCodeStore(rdb))
+	authController.SetOAuthCodeStore(oauthCodes)
+	oauthController := authcontrollers.NewOAuthController(oauthService, organizationService, oauthCodes)
 	chatController := chatcontrollers.NewChatController(chatService, matchingService, analysisService, userRepo, emailService)
 	// 推薦への「合う／合わない」（SOCAIAGENT-670）
 	chatController.SetMatchFeedback(matching.NewMatchFeedbackService(repositories.NewUserMatchFeedbackRepository(db)))

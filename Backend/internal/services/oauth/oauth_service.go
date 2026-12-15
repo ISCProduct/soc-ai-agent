@@ -154,6 +154,7 @@ func (s *OAuthService) GetGitHubAuthURL(state string) string {
 
 // HandleGoogleCallback Google OAuth認証後のコールバック処理
 // tenantOrgID はHostサブドメインから解決された組織ID（0の場合はテナント制約なし）。
+// 学園のサブドメインへの案内のときは、認証情報と *tenantbinding.RedirectError を両方返す。
 func (s *OAuthService) HandleGoogleCallback(ctx context.Context, code string, tenantOrgID uint) (*auth.AuthResponse, error) {
 	token, err := s.oauthConfig.Google.Exchange(ctx, code)
 	if err != nil {
@@ -190,6 +191,9 @@ func (s *OAuthService) HandleGoogleCallback(ctx context.Context, code string, te
 	if userInfo.ID == "" {
 		return nil, errors.New("failed to get user info: missing user id")
 	}
+
+	// 学園のサブドメインへの案内（SOCAIAGENT-988）。認証情報と一緒に返し、コントローラが学園へ受け渡す
+	var handoff error
 
 	// 既存ユーザーチェック（OAuth）
 	user, err := s.userRepo.GetUserByOAuth("google", userInfo.ID)
@@ -231,17 +235,24 @@ func (s *OAuthService) HandleGoogleCallback(ctx context.Context, code string, te
 			return nil, fmt.Errorf("failed to create user: %w", err)
 		}
 		if err := s.binder.AfterCreate(decision); err != nil {
-			return nil, err
+			if !tenantbinding.IsHandoff(err) {
+				return nil, err
+			}
+			handoff = err
 		}
 	} else if err := s.binder.ForExisting(ctx, user, userInfo.VerifiedEmail, tenantOrgID); err != nil {
-		return nil, err
+		if !tenantbinding.IsHandoff(err) {
+			return nil, err
+		}
+		handoff = err
 	}
 
-	return s.loginResponse(user, "google"), nil
+	return s.loginResponse(user, "google"), handoff
 }
 
 // HandleGitHubCallback GitHub OAuth認証後のコールバック処理
 // tenantOrgID はHostサブドメインから解決された組織ID（0の場合はテナント制約なし）。
+// 学園のサブドメインへの案内のときは、認証情報と *tenantbinding.RedirectError を両方返す。
 func (s *OAuthService) HandleGitHubCallback(ctx context.Context, code string, tenantOrgID uint) (*auth.AuthResponse, error) {
 	token, err := s.oauthConfig.GitHub.Exchange(ctx, code)
 	if err != nil {
@@ -300,6 +311,9 @@ func (s *OAuthService) HandleGitHubCallback(ctx context.Context, code string, te
 		}
 	}
 
+	// 学園のサブドメインへの案内（SOCAIAGENT-988）。認証情報と一緒に返し、コントローラが学園へ受け渡す
+	var handoff error
+
 	// 既存ユーザーチェック（OAuth）
 	oauthID := fmt.Sprintf("%d", userInfo.ID)
 	user, err := s.userRepo.GetUserByOAuth("github", oauthID)
@@ -343,12 +357,17 @@ func (s *OAuthService) HandleGitHubCallback(ctx context.Context, code string, te
 		if err := s.userRepo.CreateUser(user); err != nil {
 			return nil, fmt.Errorf("failed to create user: %w", err)
 		}
-		// 学園のサブドメインへ移すときは、トークンの保存も移った先のログインで行う
 		if err := s.binder.AfterCreate(decision); err != nil {
-			return nil, err
+			if !tenantbinding.IsHandoff(err) {
+				return nil, err
+			}
+			handoff = err
 		}
 	} else if err := s.binder.ForExisting(ctx, user, emailVerified, tenantOrgID); err != nil {
-		return nil, err
+		if !tenantbinding.IsHandoff(err) {
+			return nil, err
+		}
+		handoff = err
 	}
 
 	// アクセストークン保存 & 非同期データ同期
@@ -362,7 +381,7 @@ func (s *OAuthService) HandleGitHubCallback(ctx context.Context, code string, te
 		s.githubService.TriggerAsyncSync(user.ID, false)
 	}
 
-	return s.loginResponse(user, "github"), nil
+	return s.loginResponse(user, "github"), handoff
 }
 
 // githubEmailsTimeout は GitHub のメール一覧の取得を打ち切る時間。返ってこなければ未確認として扱う。
