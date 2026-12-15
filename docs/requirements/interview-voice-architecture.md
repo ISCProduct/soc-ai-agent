@@ -256,6 +256,14 @@ Turn 経路の STT / TTS の単価は `Backend/internal/services/costs/api_cost_
 
 `gpt-4o-mini` はアプリ全体の既定モデル（企業情報抽出・履歴書レビュー・RAGのチャット/検索等。いずれも環境変数で上書き可能な設計）。1月までに全体の切替が必要。追跡は SOCAIAGENT-625。
 
+### 10.5 2026-12 追記: 読み上げは Amazon Polly にした（SOCAIAGENT-999）
+
+読み上げは 10.3 の B（Realtime 系モデル）ではなく、Amazon Polly のニューラル音声（$16 / 100万文字。`tts-1` とほぼ同じ単価）に切り替えた。Turn 方式はそのまま維持でき、音声の形式（mp3）も変わらないため、フロントの再生・口パクに手を入れずに済む。東京リージョン（ap-northeast-1）でニューラル音声が使えることを公式ドキュメントで確認した。
+
+- 声: 日本語は女性 Kazuha・男性 Takumi、英語は女性 Joanna・男性 Matthew（中国語・韓国語は従来の経路のまま）
+- 切り替え: `TTS_PROVIDER=polly`。Polly が失敗したら従来の経路（OpenAI → VOICEVOX）で読み上げる
+- 詳細は `docs/wiki/ai-failover.md` の「読み上げを Amazon Polly にするとき」
+
 ## 11. 参照
 
 - Design Doc: `docs/design/interview-voice-architecture.md`（2026-11-06 にリポジトリから削除済み。音声の単価は 7.4 を参照）
