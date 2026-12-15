@@ -21,3 +21,19 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     return proxyErrorResponse(err)
   }
 }
+
+// 学校の名前の変更。システム管理者専用（SOCAIAGENT-984）
+export async function PUT(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params
+  const body = await request.text()
+  try {
+    const result = await proxyAdminBackend('PUT', `/api/admin/schools/${encodeURIComponent(id)}`, {
+      headers: adminProxyHeaders(request.headers),
+      body,
+      timeoutMs: 30_000,
+    })
+    return jsonFromProxyResult(result)
+  } catch (err) {
+    return proxyErrorResponse(err)
+  }
+}
