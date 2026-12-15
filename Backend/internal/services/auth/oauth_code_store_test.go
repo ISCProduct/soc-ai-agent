@@ -34,12 +34,17 @@ func TestOAuthCodeStore_Redeem(t *testing.T) {
 	cases := []struct {
 		name     string
 		bindHash string
-		redeemAs string
+		redeemAs []string
 		wantErr  error
 	}{
-		{"照合値が合えば中身を返す", bindHashOf(verifier), verifier, nil},
-		{"照合値が違えば拒否する", bindHashOf(verifier), "another-browser", ErrOAuthBindMismatch},
-		{"照合値なしで発行されたコードは拒否する", "", verifier, ErrOAuthBindMismatch},
+		{"照合値が合えば中身を返す", bindHashOf(verifier), []string{verifier}, nil},
+		{"照合値が違えば拒否する", bindHashOf(verifier), []string{"another-browser"}, ErrOAuthBindMismatch},
+		{"照合値なしで発行されたコードは拒否する", "", []string{verifier}, ErrOAuthBindMismatch},
+		// 受け渡し（SOCAIAGENT-988）: このホストの古い照合値と受け渡しの写しの両方を送る
+		{"候補のどれかが合えば中身を返す", bindHashOf(verifier), []string{"stale-host-verifier", verifier}, nil},
+		{"空の候補は合わない", bindHashOf(""), []string{"", "x"}, ErrOAuthBindMismatch},
+		{"候補が全部違えば拒否する", bindHashOf(verifier), []string{"a", "b"}, ErrOAuthBindMismatch},
+		{"候補なしは拒否する", bindHashOf(verifier), nil, ErrOAuthBindMismatch},
 	}
 	for storeName, store := range codeStores(t) {
 		for _, tt := range cases {
@@ -49,7 +54,7 @@ func TestOAuthCodeStore_Redeem(t *testing.T) {
 				if err != nil {
 					t.Fatalf("Issue: %v", err)
 				}
-				payload, err := store.Redeem(ctx, code, tt.redeemAs)
+				payload, err := store.Redeem(ctx, code, tt.redeemAs...)
 				if !errors.Is(err, tt.wantErr) {
 					t.Fatalf("err = %v, want %v", err, tt.wantErr)
 				}

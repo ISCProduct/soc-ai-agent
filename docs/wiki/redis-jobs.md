@@ -132,10 +132,24 @@ SET を行わなくても動作は続く（旧トークンが残るだけ）。�
 | タスク | リトライ | 備考 |
 |--------|----------|------|
 | `email:*` | 5 | critical キュー |
+| `email:company_invite` / `email:company_password_reset` / `email:scout_offer` | 5 | critical キュー / 企業担当者の招待・企業パスワード再設定・スカウト通知（SOCAIAGENT-953）。下の「企業向けメール」参照 |
 | `interview:report` | 3 | default キュー / セッション単位で重複排除（`asynq.TaskID`） |
 | `matching:recalculate` | 5 | default キュー / 面接レポート・履歴書レビュー後の再マッチング（SOCAIAGENT-824）。`asynq.TaskID` + `ProcessIn(10秒)` で同一 (user, org, session) の待機中を束ね、実行中に来た更新は Redis の pending フラグに溜め、終了後に1件だけ再投入する（並走で古いスコアが上書きするのを防ぐ。`asynq.Unique` は active 中もロックを保持し更新を捨てるため不使用） |
 
 失敗はログ `[queue] task failed`。asynq の archive（DLQ）に保持。
+
+### 企業向けメール（SOCAIAGENT-953）
+
+企業担当者の招待・企業パスワード再設定・スカウト通知のメールは、API ではジョブを投入するだけにし、送信はワーカーが行う（API はメール送信を待たない）。
+
+- ペイロードは ID（`company_user_id`、スカウトは `scout_id` と `user_id`）と、暗号化した `sealed`（招待・再設定はトークン、スカウトは学生向けの本文）だけ。宛先・氏名はワーカーが DB から読む
+- 暗号鍵は `TOKEN_ENCRYPTION_KEY` から HKDF で用途専用に導出し、暗号文はジョブの種別と ID に結びつける（別のジョブへ付け替えると復号できない）
+- 送信エラーをジョブ・ログに残すときは、文中のメールアドレスを伏せる
+- 完了したジョブは残さない（`Retention` なし）
+- ワーカーは送る前に、トークンが今も有効か（再招待・再発行・使用済み・期限切れ・無効化でないか）、スカウト・学生が残っていてブロック・非公開にされていないかを確かめ、該当しなければ送らずに完了する
+- 送信失敗はエラーを返して再試行させる。壊れた・復号できないペイロードは `asynq.SkipRetry`
+- Redis が無い、投入に失敗した、`TOKEN_ENCRYPTION_KEY` が未設定のときは、従来どおり API から直接送る（企業パスワード再設定は従来どおりリクエストの外で送る）
+- `TOKEN_ENCRYPTION_KEY` を変えるときは、企業向けメールのジョブ（`email:company_*` / `email:scout_offer`）が critical キューに残っていないこと（pending・retry が空）を確かめてから変える
 
 ## 失敗時のリトライ / DLQ 方針（SOCAIAGENT-824）
 
