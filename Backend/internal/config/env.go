@@ -21,9 +21,6 @@ func UserSecret() string         { return os.Getenv("USER_SECRET") }
 func AdminSecret() string        { return os.Getenv("ADMIN_SECRET") }
 func TokenEncryptionKey() string { return os.Getenv("TOKEN_ENCRYPTION_KEY") }
 
-// FrontendURL はメール内リンクの組み立てにだけ使うので、前後の空白を除く。
-func FrontendURL() string { return strings.TrimSpace(os.Getenv("FRONTEND_URL")) }
-
 // firstEnv は最初に空でない(空白除去後の)値を返す。すべて空なら空文字。
 func firstEnv(keys ...string) string {
 	for _, k := range keys {

@@ -1,97 +1,26 @@
 /**
  * @jest-environment jsdom
  */
-import { fireEvent, render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import CompanyPortalScoutsPage from '@/app/company-portal/scouts/page'
-import { companyScoutService } from '@/lib/company/scouts'
 
-jest.mock('next/navigation', () => {
-  const router = { replace: jest.fn(), push: jest.fn() }
-  return { useRouter: () => router }
-})
+const replace = jest.fn()
 
-jest.mock('@/lib/company/auth', () => ({
-  companyAuthService: {
-    getStoredUser: () => ({ id: 1 }),
-  },
+jest.mock('next/navigation', () => ({
+  useRouter: () => ({ replace, push: jest.fn() }),
 }))
 
-jest.mock('@/lib/company/scouts', () => ({
-  SCOUT_STATUS_LABEL: { sent: '未読', viewed: '既読', accepted: '承諾', declined: '辞退' },
-  companyScoutService: {
-    listScouts: jest.fn(),
-  },
-}))
-
-const listScouts = companyScoutService.listScouts as jest.Mock
-
-describe('企業のスカウト送信履歴', () => {
+describe('旧スカウト画面の転送（SOCAIAGENT-918）', () => {
   beforeEach(() => {
-    listScouts.mockReset()
-    listScouts.mockImplementation(async (params?: { offset?: number }) => ({
-      items: [
-        {
-          id: (params?.offset ?? 0) + 1,
-          user_id: 9,
-          student_name: params?.offset ? '佐藤' : '山田',
-          message: '本文',
-          status: params?.offset ? 'accepted' : 'sent',
-          created_at: '2026-10-02T00:00:00Z',
-        },
-      ],
-      total: 31,
-    }))
+    replace.mockClear()
   })
 
-  it('31件目以降は offset を付けて次ページを読む', async () => {
+  it('開くと送信履歴タブへ移動する', async () => {
     render(<CompanyPortalScoutsPage />)
 
-    expect(await screen.findByText('氏名非公開')).toBeInTheDocument()
-    expect(screen.queryByText('山田さん')).not.toBeInTheDocument()
-    expect(listScouts).toHaveBeenCalledWith({ limit: 30, offset: 0 })
-
-    fireEvent.click(screen.getByRole('button', { name: '次へ' }))
-
-    expect(await screen.findByText('佐藤さん')).toBeInTheDocument()
-    expect(listScouts).toHaveBeenLastCalledWith({ limit: 30, offset: 30 })
-  })
-
-  // SOCAIAGENT-897: 学生がメール開示に同意したスカウトだけ連絡先を出す
-  it('student_email がある行だけメールアドレスを mailto で表示する', async () => {
-    listScouts.mockResolvedValueOnce({
-      items: [
-        { id: 1, user_id: 9, student_name: '山田', student_email: 'student-a@example.test', message: '本文', status: 'accepted', created_at: '2026-10-02T00:00:00Z' },
-        { id: 2, user_id: 10, student_name: '佐藤', message: '本文', status: 'accepted', created_at: '2026-10-02T00:00:00Z' },
-      ],
-      total: 2,
+    expect(screen.getByText('送信履歴へ移動中')).toBeInTheDocument()
+    await waitFor(() => {
+      expect(replace).toHaveBeenCalledWith('/company-portal/students?tab=history')
     })
-    render(<CompanyPortalScoutsPage />)
-    const link = await screen.findByRole('link', { name: 'student-a@example.test' })
-    expect(link).toHaveAttribute('href', 'mailto:student-a@example.test')
-    expect(screen.getAllByRole('link')).toHaveLength(1)
-  })
-
-  it('mailto のリンクはアドレスをエンコードする', async () => {
-    listScouts.mockResolvedValueOnce({
-      items: [
-        { id: 1, user_id: 9, student_name: '山田', student_email: '学生@example.test', message: '本文', status: 'accepted', created_at: '2026-10-02T00:00:00Z' },
-      ],
-      total: 1,
-    })
-    render(<CompanyPortalScoutsPage />)
-    const link = await screen.findByRole('link', { name: '学生@example.test' })
-    expect(link).toHaveAttribute('href', 'mailto:%E5%AD%A6%E7%94%9F@example.test')
-  })
-
-  it('mailto のリンクは ? や & をヘッダーとして解釈させない', async () => {
-    listScouts.mockResolvedValueOnce({
-      items: [
-        { id: 1, user_id: 9, student_name: '山田', student_email: 'a?cc=x&b@example.test', message: '本文', status: 'accepted', created_at: '2026-10-02T00:00:00Z' },
-      ],
-      total: 1,
-    })
-    render(<CompanyPortalScoutsPage />)
-    const link = await screen.findByRole('link', { name: 'a?cc=x&b@example.test' })
-    expect(link).toHaveAttribute('href', 'mailto:a%3Fcc%3Dx%26b@example.test')
   })
 })
