@@ -94,22 +94,29 @@ type relRow struct {
 	sourceURL         string
 	ratio             any
 	asOf              *time.Time
+	inactive, deleted bool
 }
 
 func relationRows(id, parentID, childID uint, relationType, status string, asOf *time.Time) *sqlmock.Rows {
 	return relationRow(relRow{id: id, parent: parentID, child: childID, typ: relationType, status: status, asOf: asOf, ratio: 60.0})
 }
 
-func relationRow(r relRow) *sqlmock.Rows {
-	if r.sourceType == "" {
-		r.sourceType = "legacy"
+func relationRow(rs ...relRow) *sqlmock.Rows {
+	rows := sqlmock.NewRows([]string{"id", "parent_id", "child_id", "relation_type", "ratio", "description", "source_type", "source_url", "verification_status", "data_import_id", "source_as_of", "is_active", "deleted_at"})
+	for _, r := range rs {
+		if r.sourceType == "" {
+			r.sourceType = "legacy"
+		}
+		var a, del any
+		if r.asOf != nil {
+			a = *r.asOf
+		}
+		if r.deleted {
+			del = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		}
+		rows.AddRow(r.id, r.parent, r.child, r.typ, r.ratio, r.desc, r.sourceType, r.sourceURL, r.status, r.importID, a, !r.inactive, del)
 	}
-	var a any
-	if r.asOf != nil {
-		a = *r.asOf
-	}
-	return sqlmock.NewRows([]string{"id", "parent_id", "child_id", "relation_type", "ratio", "description", "source_type", "source_url", "verification_status", "data_import_id", "source_as_of", "is_active"}).
-		AddRow(r.id, r.parent, r.child, r.typ, r.ratio, r.desc, r.sourceType, r.sourceURL, r.status, r.importID, a, true)
+	return rows
 }
 
 // 出典の確かな値（EDINET・確認済み CSV = verified）は、出典の無い AI 推定（UpsertCapitalRelation）で上書きしない（SOCAIAGENT-1001）。
@@ -304,9 +311,9 @@ func TestUpsertCapitalRelation_KeepsSeedPairByCorporateNumber(t *testing.T) {
 // 確かな出典どうしなら、EDINET（verified）はシードの行を新しい値で置き換えてよい。
 func TestUpsertSourcedCapitalRelation_ReplacesSeed(t *testing.T) {
 	repo, mock, written := newRelationRepoCaptureDB(t)
+	mock.ExpectBegin()
 	mock.ExpectQuery("SELECT .* FROM `company_relations`").
 		WillReturnRows(existingCapitalRow("", "legacy", "", "記載"+models.FactRelationDescSuffix))
-	mock.ExpectBegin()
 	mock.ExpectExec("UPDATE `company_relations`").WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 	parent, child := uint(1), uint(2)
@@ -323,49 +330,64 @@ func TestUpsertSourcedCapitalRelation_ReplacesSeed(t *testing.T) {
 	}
 }
 
-// 出典つきの保存は、同じ確かさなら古い時点の値で新しい値を上書きしない。同じ書類を何度流しても行は増えない。
+// 出典つきの保存（SOCAIAGENT-1001）。同じ確かさなら古い時点の値で新しい値を上書きしない。同じ書類を何度流しても行は増えない。
+// 書いたときは、同じ2社（両方向）の他の資本関係のうち、確かさが下、または同じ確かさで基準日が古い（無い）行を無効にする。
+// 論理削除・無効にされた同じ組は、人が外したものとして戻さない。
 func TestUpsertSourcedCapitalRelation(t *testing.T) {
 	d := func(y int) *time.Time {
 		v := time.Date(y, 3, 31, 0, 0, 0, 0, time.UTC)
 		return &v
 	}
+	target := func(r relRow) relRow { r.id, r.parent, r.child, r.typ = 5, 1, 2, "capital_subsidiary"; return r }
+	other := func(parent, child uint, typ string, r relRow) relRow {
+		r.id, r.parent, r.child, r.typ = 6, parent, child, typ
+		return r
+	}
 	tests := []struct {
-		name     string
-		existing *sqlmock.Rows // nil なら行なし
-		want     string        // "insert" / "update" / "none"
+		name       string
+		existing   []relRow
+		want       string // "insert" / "update" / "none"。":candidate" を付けると新しい値を未確認の IR 等にする
+		deactivate bool   // id 6 を無効にするか
 	}{
-		{"無ければ作る", nil, "insert"},
-		{"AI 推定（legacy）は上書きする", relationRows(5, 1, 2, "capital_subsidiary", "legacy", nil), "update"},
-		{"同じ時点（再実行）は同じ行を更新し、増やさない", relationRows(5, 1, 2, "capital_subsidiary", "verified", d(2025)), "update"},
-		{"古い時点の verified は新しい時点で上書きする", relationRows(5, 1, 2, "capital_subsidiary", "verified", d(2024)), "update"},
-		{"新しい時点の verified は古い時点で上書きしない", relationRows(5, 1, 2, "capital_subsidiary", "verified", d(2026)), "none"},
-		{"出典の手がかりだけの値（IR など）は、時点が新しくても verified で置き換える", relationRow(relRow{id: 5, parent: 1, child: 2, typ: "capital_subsidiary", status: "candidate", sourceType: "press_release", sourceURL: "https://example.com/ir", asOf: d(2026)}), "update"},
-		{"verified でない値では verified を上書きしない", relationRows(5, 1, 2, "capital_subsidiary", "verified", d(2024)), "none:candidate"},
+		{"無ければ作る", nil, "insert", false},
+		{"AI 推定（legacy）は上書きする", []relRow{target(relRow{status: "legacy"})}, "update", false},
+		{"同じ時点（再実行）は同じ行を更新し、増やさない", []relRow{target(relRow{status: "verified", asOf: d(2025)})}, "update", false},
+		{"古い時点の verified は新しい時点で上書きする", []relRow{target(relRow{status: "verified", asOf: d(2024)})}, "update", false},
+		{"新しい時点の verified は古い時点で上書きしない", []relRow{target(relRow{status: "verified", asOf: d(2026)})}, "none", false},
+		{"出典の手がかりだけの値（IR など）は、時点が新しくても verified で置き換える", []relRow{target(relRow{status: "candidate", sourceType: "press_release", sourceURL: "https://example.com/ir", asOf: d(2026)})}, "update", false},
+		{"verified でない値では verified を上書きしない", []relRow{target(relRow{status: "verified", asOf: d(2024)})}, "none:candidate", false},
+		{"(a) AI 推定の別種別は無効にする", []relRow{other(1, 2, "capital_affiliate", relRow{status: "legacy"})}, "insert", true},
+		{"(b) AI 推定の逆向きは無効にする", []relRow{other(2, 1, "capital_subsidiary", relRow{status: "legacy"})}, "insert", true},
+		{"(c) 前期の verified の別種別は無効にする", []relRow{other(1, 2, "capital_affiliate", relRow{status: "verified", asOf: d(2024)})}, "insert", true},
+		{"同じ確かさで基準日の無い別種別は無効にする", []relRow{other(1, 2, "capital_affiliate", relRow{status: "candidate", sourceURL: "https://example.com/ir"})}, "insert:candidate", true},
+		{"確かさが下の値で書いても、上の別種別は無効にしない", []relRow{other(1, 2, "capital_affiliate", relRow{status: "verified", asOf: d(2024)})}, "insert:candidate", false},
+		{"新しい期の verified の別種別は無効にしない", []relRow{other(1, 2, "capital_affiliate", relRow{status: "verified", asOf: d(2026)})}, "insert", false},
+		{"同じ期の verified の別種別は無効にしない", []relRow{other(1, 2, "capital_affiliate", relRow{status: "verified", asOf: d(2025)})}, "insert", false},
+		{"既に無効の行は書き直さない", []relRow{other(1, 2, "capital_affiliate", relRow{status: "legacy", inactive: true})}, "insert", false},
+		{"論理削除された同じ組は作り直さない", []relRow{target(relRow{status: "legacy", deleted: true})}, "none", false},
+		{"無効にされた同じ組は戻さない", []relRow{target(relRow{status: "verified", asOf: d(2024), inactive: true})}, "none", false},
+		{"上書きしないときは他の行も無効にしない", []relRow{target(relRow{status: "verified", asOf: d(2026)}), other(1, 2, "capital_affiliate", relRow{status: "legacy"})}, "none", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			repo, mock := newRelationRepoTestDB(t)
-			q := mock.ExpectQuery("SELECT .* FROM `company_relations`")
-			if tt.existing == nil {
-				q.WillReturnError(gorm.ErrRecordNotFound)
-			} else {
-				q.WillReturnRows(tt.existing)
-			}
 			status, sourceType := "verified", "edinet"
 			if want, st, ok := strings.Cut(tt.want, ":"); ok {
 				// EDINET 以外（IR など）の未確認の値
 				tt.want, status, sourceType = want, st, "press_release"
 			}
+			mock.ExpectBegin()
+			mock.ExpectQuery("SELECT .* FROM `company_relations`").WillReturnRows(relationRow(tt.existing...))
 			switch tt.want {
 			case "insert":
-				mock.ExpectBegin()
 				mock.ExpectExec("INSERT INTO `company_relations`").WillReturnResult(sqlmock.NewResult(1, 1))
-				mock.ExpectCommit()
 			case "update":
-				mock.ExpectBegin()
 				mock.ExpectExec("UPDATE `company_relations` SET .*`source_type`=\\?.*`verification_status`=\\?").WillReturnResult(sqlmock.NewResult(0, 1))
-				mock.ExpectCommit()
 			}
+			if tt.deactivate {
+				mock.ExpectExec("UPDATE `company_relations` SET `is_active`=\\?").WithArgs(false, sqlmock.AnyArg(), 6).WillReturnResult(sqlmock.NewResult(0, 1))
+			}
+			mock.ExpectCommit()
 			parent, child, ratio := uint(1), uint(2), 51.0
 			rel := &models.CompanyRelation{
 				ParentID: &parent, ChildID: &child, RelationType: "capital_subsidiary", Ratio: &ratio,

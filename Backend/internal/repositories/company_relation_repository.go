@@ -119,46 +119,75 @@ func (r *CompanyRelationRepository) UpsertCapitalRelation(parentID, childID uint
 	return r.db.Create(&relation).Error
 }
 
+// supersedes は、next を書いたときに同じ2社の他の資本関係 old を無効にしてよいかを返す（SOCAIAGENT-1001）。
+// 確かさが下の行、または同じ確かさで基準日が古い（無い）行が対象。基準日が同じか新しい行は残す。
+func supersedes(next, old models.CompanyRelation) bool {
+	if o, n := old.SourceRank(), next.SourceRank(); o != n {
+		return n > o
+	}
+	return next.SourceAsOf != nil && (old.SourceAsOf == nil || old.SourceAsOf.Before(*next.SourceAsOf))
+}
+
 // UpsertSourcedCapitalRelation は出典つきの資本関係（EDINET の有価証券報告書など）を parent_id / child_id / relation_type で保存する。
-// 既存の行は canOverwriteRelation が許すときだけ、比率・説明・出典をまとめて置き換える。同じ値で何度呼んでも行は増えない。
+//   - 既存の行は canOverwriteRelation が許すときだけ、比率・説明・出典をまとめて置き換える。同じ値で何度呼んでも行は増えない。
+//   - 同じ組の行が論理削除・無効（is_active=false）にされていれば、人が外したものとして何も書かない（作り直さない）。
+//   - 書いたときは、同じ2社（両方向）の他の資本関係のうち supersedes が許す行を同じトランザクションで無効にする
+//     （AI 推定の別種別・逆向き、前期の別種別が残って矛盾しないように）。
+//
 // ponytail: 読んでから書くので、同じ組を同時に書くと後勝ちになる。取り込みは日次ジョブ1本なので行ロックは入れない。
 func (r *CompanyRelationRepository) UpsertSourcedCapitalRelation(ctx context.Context, rel *models.CompanyRelation) error {
 	if rel == nil || rel.ParentID == nil || rel.ChildID == nil || !models.IsCapitalRelationType(rel.RelationType) {
 		return fmt.Errorf("出典つきの資本関係には parent_id・child_id・capital_ の種別が必要です")
 	}
-	db := r.db.WithContext(ctx)
-	var existing models.CompanyRelation
-	err := db.Where("parent_id = ? AND child_id = ? AND relation_type = ?", *rel.ParentID, *rel.ChildID, rel.RelationType).
-		First(&existing).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return db.Create(rel).Error
-	}
-	if err != nil {
-		return err
-	}
-	if !canOverwriteRelation(existing, *rel) {
-		return nil
-	}
-	existing.Ratio = rel.Ratio
-	existing.Description = rel.Description
-	existing.SourceType = rel.SourceType
-	existing.SourceURL = rel.SourceURL
-	existing.SourceTitle = rel.SourceTitle
-	existing.SourceLocator = rel.SourceLocator
-	existing.SourceExcerpt = rel.SourceExcerpt
-	existing.SourceAsOf = rel.SourceAsOf
-	existing.SourceFetchedAt = rel.SourceFetchedAt
-	existing.VerificationStatus = rel.VerificationStatus
-	existing.IsActive = true
-	return db.Save(&existing).Error
-}
-
-// FindActiveCompaniesByName は社名が一致する有効な企業を返す（EDINET の関係会社の突き合わせ用）。
-// 呼び出し側で表記・所在地を確かめ、1社に決まらなければ使わない。
-func (r *CompanyRelationRepository) FindActiveCompaniesByName(ctx context.Context, name string) ([]models.Company, error) {
-	var companies []models.Company
-	err := r.db.WithContext(ctx).Where("name = ? AND is_active = ?", name, true).Find(&companies).Error
-	return companies, err
+	parentID, childID := *rel.ParentID, *rel.ChildID
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var pair []models.CompanyRelation
+		if err := tx.Unscoped().Where("((parent_id = ? AND child_id = ?) OR (parent_id = ? AND child_id = ?)) AND relation_type LIKE ?",
+			parentID, childID, childID, parentID, "capital%").Find(&pair).Error; err != nil {
+			return err
+		}
+		var existing *models.CompanyRelation
+		for i := range pair {
+			if derefID(pair[i].ParentID) == parentID && derefID(pair[i].ChildID) == childID && pair[i].RelationType == rel.RelationType {
+				existing = &pair[i]
+				break
+			}
+		}
+		written := rel
+		switch {
+		case existing == nil:
+			if err := tx.Create(rel).Error; err != nil {
+				return err
+			}
+		case existing.DeletedAt.Valid || !existing.IsActive || !canOverwriteRelation(*existing, *rel):
+			return nil
+		default:
+			existing.Ratio = rel.Ratio
+			existing.Description = rel.Description
+			existing.SourceType = rel.SourceType
+			existing.SourceURL = rel.SourceURL
+			existing.SourceTitle = rel.SourceTitle
+			existing.SourceLocator = rel.SourceLocator
+			existing.SourceExcerpt = rel.SourceExcerpt
+			existing.SourceAsOf = rel.SourceAsOf
+			existing.SourceFetchedAt = rel.SourceFetchedAt
+			existing.VerificationStatus = rel.VerificationStatus
+			if err := tx.Save(existing).Error; err != nil {
+				return err
+			}
+			written = existing
+		}
+		var stale []uint
+		for _, p := range pair {
+			if p.ID != written.ID && !p.DeletedAt.Valid && p.IsActive && supersedes(*rel, p) {
+				stale = append(stale, p.ID)
+			}
+		}
+		if len(stale) == 0 {
+			return nil
+		}
+		return tx.Model(&models.CompanyRelation{}).Where("id IN ?", stale).Update("is_active", false).Error
+	})
 }
 
 // GetRelationsByCompanyID は指定企業に関連する関係を返す。
