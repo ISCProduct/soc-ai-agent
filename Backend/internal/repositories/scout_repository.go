@@ -252,6 +252,37 @@ func (r *ScoutRepository) LatestBetween(companyID, userID uint) (*models.Scout, 
 	return &s, nil
 }
 
+// LatestStatusByUsers は自社から指定学生への直近スカウト状態を一括で返す（SOCAIAGENT-918）。
+// 未送信の学生はマップに含めない。userIDs が空なら空マップを返す。
+func (r *ScoutRepository) LatestStatusByUsers(ctx context.Context, companyID uint, userIDs []uint) (map[uint]string, error) {
+	out := map[uint]string{}
+	if len(userIDs) == 0 {
+		return out, nil
+	}
+	type row struct {
+		UserID uint   `gorm:"column:user_id"`
+		Status string `gorm:"column:status"`
+	}
+	var rows []row
+	err := r.db.WithContext(ctx).Raw(`
+		SELECT s.user_id, s.status
+		FROM scouts AS s
+		INNER JOIN (
+			SELECT user_id, MAX(id) AS max_id
+			FROM scouts
+			WHERE company_id = ? AND user_id IN ?
+			GROUP BY user_id
+		) AS latest ON s.id = latest.max_id
+	`, companyID, userIDs).Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		out[row.UserID] = row.Status
+	}
+	return out, nil
+}
+
 func (r *ScoutRepository) IsBlocked(userID, companyID uint) (bool, error) {
 	var n int64
 	err := r.db.Model(&models.ScoutCompanyBlock{}).

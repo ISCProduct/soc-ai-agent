@@ -446,6 +446,7 @@ func main() {
 	interviewService.SetSkillScoreRepo(skillScoreRepo)
 	interviewService.SetCompanyRepo(companyPublicRepo)
 	interviewService.SetSchoolAccess(schoolService)
+	interviewService.SetResumeTextReader(resumeRepo)
 	interviewService.SetCompanyOwnerChecker(func(userID, companyID uint) (bool, error) {
 		return shared.UserOwnsCompany(companyAccessRepo, userID, companyID)
 	})
@@ -660,7 +661,9 @@ func main() {
 	companyStudentTagRepo := repositories.NewCompanyStudentTagRepository(db)
 	studentSemanticClient := hr.NewStudentSemanticClient()
 	hrStudentAnalysisService.SetIdentityRevealer(studentSearchRepo)
-	studentSearchService := hr.NewStudentSearchService(studentSearchRepo, companyStudentTagRepo, studentSemanticClient)
+	// スカウト状態の一括付与にも使う（送信・テンプレートは後段で同じ repo を使う）
+	scoutRepo := repositories.NewScoutRepository(db)
+	studentSearchService := hr.NewStudentSearchService(studentSearchRepo, companyStudentTagRepo, studentSemanticClient, scoutRepo)
 	industryRepo := repositories.NewIndustryRepository(db)
 	companyStudentController := companycontrollers.NewCompanyStudentController(studentSearchService, hrStudentAnalysisService, industryRepo)
 	companyStudentController.SetPseudonymKey(cfg.CompanyUserSecret)
@@ -782,8 +785,7 @@ func main() {
 	companyPortalSchoolApplicationController := companycontrollers.NewCompanyPortalSchoolApplicationController(
 		companyportal.NewSchoolApplicationService(repositories.NewSchoolCompanyApplicationRepository(db)),
 	)
-	// スカウト送信・テンプレート (#1095)
-	scoutRepo := repositories.NewScoutRepository(db)
+	// スカウト送信・テンプレート (#1095)。scoutRepo は学生検索の状態付与でも作成済み。
 	// 通知メールのリンクはデプロイが設定する APP_URL を使う。
 	// FRONTEND_URL は staging / production に無く、未設定だと localhost になる。
 	scoutService := companyportal.NewScoutService(scoutRepo, studentSearchRepo, userRepo, companyRepo, emailService, config.AppURL())
