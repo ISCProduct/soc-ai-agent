@@ -50,7 +50,7 @@ func TestEmailService_SendRegistrationEmail_UsesTransport(t *testing.T) {
 		from:      "noreply@example.com",
 		transport: rec,
 	}
-	t.Setenv("FRONTEND_URL", "http://localhost:3000")
+	t.Setenv("APP_URL", "http://localhost:3000")
 
 	if err := svc.SendRegistrationEmail("user@example.com", "tok123"); err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -133,5 +133,37 @@ func TestCanDeliver(t *testing.T) {
 	var nilSvc *EmailService
 	if nilSvc.CanDeliver() {
 		t.Error("nil なのに CanDeliver = true")
+	}
+}
+
+// 本番・staging には APP_URL しか無い。FRONTEND_URL を読むとリンクが localhost になっていた（SOCAIAGENT-998）
+func TestEmailService_LinksUseAppURL(t *testing.T) {
+	t.Setenv("APP_URL", "https://app.example.test")
+	t.Setenv("FRONTEND_URL", "")
+
+	tests := []struct {
+		name string
+		send func(*EmailService) error
+		want string
+	}{
+		{"会員登録の確認", func(s *EmailService) error { return s.SendRegistrationEmail("user@example.com", "tok") }, "https://app.example.test/register/confirm?token=tok"},
+		{"企業情報投稿の本登録依頼", func(s *EmailService) error { return s.SendCompanyEntryThankYouAndInvite("user@example.com", "合成株式会社", "inv") }, "https://app.example.test/register/confirm?token=inv"},
+		{"企業ポータルの招待", func(s *EmailService) error { return s.SendCompanyUserInvite("user@example.com", "合成株式会社", "inv") }, "https://app.example.test/company-portal/setup?token=inv"},
+		{"企業ポータルのパスワード再設定", func(s *EmailService) error { return s.SendCompanyUserPasswordReset("user@example.com", "rst") }, "https://app.example.test/company-portal/reset-password?token=rst"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := &recordingMailTransport{}
+			svc := &EmailService{provider: "recording", from: "noreply@example.com", transport: rec}
+			if err := tt.send(svc); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if len(rec.messages) != 1 {
+				t.Fatalf("expected 1 message, got %d", len(rec.messages))
+			}
+			if msg := rec.messages[0]; !strings.Contains(msg.HTML, tt.want) || strings.Contains(msg.HTML, "localhost") {
+				t.Errorf("link not %s: %s", tt.want, msg.HTML)
+			}
+		})
 	}
 }
