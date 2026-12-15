@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type OrganizationRepository struct {
@@ -61,6 +62,62 @@ func (r *OrganizationRepository) FindBySlug(slug string) (*models.Organization, 
 		return nil, err
 	}
 	return &org, nil
+}
+
+// ListWithEmailDomains はメールのドメインを設定した学園を返す（SOCAIAGENT-987）。学園の数は少ないので全件を返す。
+func (r *OrganizationRepository) ListWithEmailDomains(ctx context.Context) ([]models.Organization, error) {
+	return findOrgsWithEmailDomains(r.db.WithContext(ctx))
+}
+
+func findOrgsWithEmailDomains(db *gorm.DB) ([]models.Organization, error) {
+	var orgs []models.Organization
+	err := db.Where("email_domains <> ''").Order("id ASC").Find(&orgs).Error
+	return orgs, err
+}
+
+// lockOrganizations は学園の更新を直列にする（SOCAIAGENT-987）。
+// 学園の全行を FOR UPDATE で取り、トランザクションが終わるまで、同じロックを取る別の更新を待たせる。
+// 学校のドメイン（SOCAIAGENT-989）を足すときも、同じロックを先頭で取ってから学校を読む。
+// ponytail: 学園の全行を取るので、学園の更新どうしは学園をまたいで1件ずつになる（システム管理者の操作だけで頻度は低い）。
+func lockOrganizations(tx *gorm.DB) error {
+	var ids []uint
+	return tx.Raw("SELECT id FROM organizations ORDER BY id FOR UPDATE").Scan(&ids).Error
+}
+
+// UpdateLocked は学園 id を更新する。ロックを取ってから最新の行とドメインを設定した学園を読み、apply で値を変えて
+// 重複を確かめ、通れば保存する。ドメインを含まない更新も同じ道を通す。先に読んだ古い行で保存すると、
+// 間に入った別の保存（ドメインや名前）を古い値で消してしまうため。学園が無ければ nil, nil。
+func (r *OrganizationRepository) UpdateLocked(ctx context.Context, id uint,
+	apply func(org *models.Organization, orgsWithDomains []models.Organization) error) (*models.Organization, error) {
+	var org *models.Organization
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockOrganizations(tx); err != nil {
+			return err
+		}
+		var row models.Organization
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&row, id).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			return err
+		}
+		orgs, err := findOrgsWithEmailDomains(tx)
+		if err != nil {
+			return err
+		}
+		if err := apply(&row, orgs); err != nil {
+			return err
+		}
+		if err := tx.Save(&row).Error; err != nil {
+			return err
+		}
+		org = &row
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return org, nil
 }
 
 func (r *OrganizationRepository) List(limit, offset int) ([]models.Organization, int64, error) {
@@ -227,19 +284,107 @@ func (r *OrganizationRepository) RemoveMemberTransactional(organizationID, userI
 	})
 }
 
-func reassignUserScopedOrganizationID(tx *gorm.DB, userID, organizationID uint) error {
-	tables := []any{
-		&models.ChatMessage{},
-		&models.UserWeightScore{},
-		&models.InterviewSession{},
-		&models.InterviewVideo{},
-		&models.ResumeDocument{},
+// MoveUserFromDefault は既定組織にいる利用者（システム管理者を除く）を学園 organizationID へ移す（SOCAIAGENT-988）。
+// users・organization_memberships・利用者のデータ・費用の明細（api_call_logs）の organization_id と、学校（schoolID。nil は未設定）を
+// 1つのトランザクションで付け替える。既定組織にいない・システム管理者なら何もせず false を返す。
+func (r *OrganizationRepository) MoveUserFromDefault(ctx context.Context, userID, organizationID uint, schoolID *uint) (bool, error) {
+	moved := false
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&models.User{}).
+			Where("id = ? AND organization_id = ? AND is_admin = ?", userID, models.DefaultOrganizationID, false).
+			Updates(map[string]any{"organization_id": organizationID, "school_id": schoolID})
+		if res.Error != nil || res.RowsAffected == 0 {
+			return res.Error
+		}
+		if err := tx.Model(&models.OrganizationMembership{}).Where("user_id = ?", userID).
+			Update("organization_id", organizationID).Error; err != nil {
+			return err
+		}
+		moved = true
+		if err := reassignUserScopedOrganizationID(tx, userID, organizationID); err != nil {
+			return err
+		}
+		// 費用の明細も学園へ付け替える（ユーザーの判断・案B）。api_call_log_daily は24ヶ月より古い明細を畳んで
+		// 明細を消した合計で、利用者の ID を持たないので、畳んだ分は付け替えられず元の組織に残る（作り直す日次は無い）。
+		// 残っている明細は行ロックを取って付け替えるので、日次へ畳む定期処理（RollupBatch）と同時に走っても、
+		// 1行は「明細のまま移る」か「先に畳まれて元の組織の日次に入る」のどちらか一方になり、二重に数えない。
+		return tx.Model(&models.APICallLog{}).Where("user_id = ?", userID).
+			Update("organization_id", organizationID).Error
+	})
+	if err != nil {
+		return false, err
 	}
-	for _, m := range tables {
-		if err := tx.Model(m).Where("user_id = ?", userID).
+	return moved, nil
+}
+
+// ListBindableDefaultUsers は既定組織にいる、メール確認済みの利用者を返す（SOCAIAGENT-988）。
+// 確認済みは、パスワードの利用者なら email_verified_at、Google の利用者なら作成時に Google が確認している。
+// GitHub の利用者は作成時のメールが未確認のことがあるので、email_verified_at が無ければ除く（次のログインで判定する）。
+func (r *OrganizationRepository) ListBindableDefaultUsers(ctx context.Context) ([]models.User, error) {
+	var users []models.User
+	err := r.db.WithContext(ctx).
+		Select("id", "email", "school_name", "organization_id", "is_admin", "email_verified_at", "oauth_provider").
+		Where("organization_id = ? AND is_admin = ? AND is_guest = ? AND withdrawn_at IS NULL", models.DefaultOrganizationID, false, false).
+		Where("email_verified_at IS NOT NULL OR oauth_provider = ?", "google").
+		Order("id ASC").Find(&users).Error
+	return users, err
+}
+
+// CountUserScopedRows は、既定組織からの移し替えで付け替える行の件数を表ごとに返す（SOCAIAGENT-988）。
+// 一括の移し替えの dry-run で出す。表は MoveUserFromDefault が付け替えるものと同じ（費用の明細を含む）。
+// ponytail: 利用者1人ごとに表の数だけ数える。一回きりのコマンドで、対象が数千人までなら十分。
+func (r *OrganizationRepository) CountUserScopedRows(ctx context.Context, userID uint) (map[string]int64, error) {
+	db := r.db.WithContext(ctx)
+	out := map[string]int64{}
+	for _, t := range userScopedTables {
+		var n int64
+		if err := db.Model(t.model).Where("user_id = ?", userID).Count(&n).Error; err != nil {
+			return nil, err
+		}
+		out[t.name] = n
+	}
+	// 本選考の面接（SOCAIAGENT-911）は user_id を持たないので、移し替えと同じく応募経由で数える
+	var si int64
+	if err := db.Model(&models.SelectionInterview{}).
+		Where("application_id IN (?)", db.Model(&models.UserApplicationStatus{}).Select("id").Where("user_id = ?", userID)).
+		Count(&si).Error; err != nil {
+		return nil, err
+	}
+	out["selection_interviews"] = si
+	var n int64
+	if err := db.Model(&models.APICallLog{}).Where("user_id = ?", userID).Count(&n).Error; err != nil {
+		return nil, err
+	}
+	out[apiCallLogsTable] = n
+	return out, nil
+}
+
+// userScopedTables は、利用者が学園を移るときに organization_id を付け替える利用者のデータの表。
+var userScopedTables = []struct {
+	name  string
+	model any
+}{
+	{"chat_messages", &models.ChatMessage{}},
+	{"user_weight_scores", &models.UserWeightScore{}},
+	{"interview_sessions", &models.InterviewSession{}},
+	{"interview_videos", &models.InterviewVideo{}},
+	{"resume_documents", &models.ResumeDocument{}},
+	// ES の添削も学園の先生が見るので移す（SOCAIAGENT-988）
+	{"es_reviews", &models.ESReview{}},
+}
+
+// apiCallLogsTable は費用の明細。既定組織からの移し替え（MoveUserFromDefault）でだけ付け替える。
+const apiCallLogsTable = "api_call_logs"
+
+func reassignUserScopedOrganizationID(tx *gorm.DB, userID, organizationID uint) error {
+	for _, t := range userScopedTables {
+		if err := tx.Model(t.model).Where("user_id = ?", userID).
 			Update("organization_id", organizationID).Error; err != nil {
 			return err
 		}
 	}
-	return nil
+	// 本選考の面接（SOCAIAGENT-911）は user_id を持たないので、応募経由で付け替える。
+	return tx.Model(&models.SelectionInterview{}).
+		Where("application_id IN (?)", tx.Model(&models.UserApplicationStatus{}).Select("id").Where("user_id = ?", userID)).
+		Update("organization_id", organizationID).Error
 }
