@@ -76,6 +76,7 @@ import (
 	"Backend/internal/services/skillscore"
 	"Backend/internal/services/storage"
 	"Backend/internal/services/teacher"
+	"Backend/internal/services/technology"
 	"Backend/internal/services/tenantbinding"
 	"Backend/internal/services/training"
 	"Backend/internal/services/training/scorerexport"
@@ -802,6 +803,9 @@ func main() {
 	videoRetentionController := usercontrollers.NewInterviewVideoRetentionController(userRepo, schoolService)
 	routes.SetupUserRoutes(api, integratedProfileController, entitlementController, userPreferenceController, studentGuidanceController, studentScoutController, cfg.UserSecret, userDeletionService, organizationService, userAIBudgetController, growthController, videoRetentionController, usercontrollers.NewUserSchoolsController(schoolService))
 	routes.SetupCollectiveInsightRoutes(api, collectiveInsightController, cfg.UserSecret, userDeletionService, organizationService)
+	// 技術のマスターと学生の技術の3段階自己評価（SOCAIAGENT-920）。マッチングスコアには反映しない。
+	technologyController := usercontrollers.NewTechnologyController(technology.NewService(repositories.NewTechnologyRepository(db)))
+	routes.SetupTechnologyRoutes(api, technologyController, cfg.UserSecret, userDeletionService, organizationService, cfg.CompanyUserSecret, companyUserRepo)
 	api.POST("/company-entry", companyEntryController.Submit, echoCompanyEntryRateLimit())
 	// お問い合わせフォーム（SOCAIAGENT-895）。未ログインでも送れ、ログイン中ならユーザー ID を紐づける。
 	contactInquiryRepo := repositories.NewContactInquiryRepository(db)
