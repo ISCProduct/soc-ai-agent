@@ -33,15 +33,19 @@ func (ScoutTemplate) TableName() string { return "scout_templates" }
 
 // Scout は企業から学生へのスカウト送信履歴。
 type Scout struct {
-	ID         uint      `gorm:"primaryKey" json:"id"`
-	CompanyID  uint      `gorm:"not null;index" json:"company_id"`
-	UserID     uint      `gorm:"not null;index" json:"user_id"`
-	TemplateID *uint     `json:"template_id,omitempty"`
-	SentBy     uint      `gorm:"not null" json:"sent_by"`
-	Message    string    `gorm:"type:text;not null" json:"message"`
-	Status     string    `gorm:"type:varchar(16);not null;default:'sent'" json:"status"`
-	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	ID         uint   `gorm:"primaryKey" json:"id"`
+	CompanyID  uint   `gorm:"not null;index" json:"company_id"`
+	UserID     uint   `gorm:"not null;index" json:"user_id"`
+	TemplateID *uint  `json:"template_id,omitempty"`
+	SentBy     uint   `gorm:"not null" json:"sent_by"`
+	Message    string `gorm:"type:text;not null" json:"message"`
+	Status     string `gorm:"type:varchar(16);not null;default:'sent'" json:"status"`
+	// ContactSharedAt は学生が承諾時に「この企業へメールアドレスを開示する」と同意した日時（SOCAIAGENT-897）。
+	// NULL は未同意。開示は取り消せないため、一度入れたら戻さない。
+	// 応答へは各 DTO で明示して出す（モデルをそのまま返して企業側へ漏らさない）。
+	ContactSharedAt *time.Time `json:"-"`
+	CreatedAt       time.Time  `json:"created_at"`
+	UpdatedAt       time.Time  `json:"updated_at"`
 }
 
 func (Scout) TableName() string { return "scouts" }

@@ -51,6 +51,16 @@ if [ "$approve_hits" -gt 0 ]; then
   fail=$((fail + 1))
 fi
 
+# 人が Dependabot の PR を update branch すると actor が人になる。
+# 課題キーが無いと失敗する PR → Backlog 同期は、PR の作成者でも除外する。
+if grep -q "github.event.pull_request.user.login != 'dependabot\[bot\]'" "$WF_DIR/pr-to-backlog.yml"; then
+  echo "ok   pr-to-backlog.yml (PR の作成者でも dependabot を除外している)"
+else
+  echo "FAIL pr-to-backlog.yml は PR の作成者で dependabot[bot] を除外していません"
+  echo "     → 人が update branch すると「課題キーが見つかりません」で失敗します。"
+  fail=$((fail + 1))
+fi
+
 # 抽出条件が壊れると「検査したつもり」で素通りする
 MIN_SECRET_USERS=2
 if [ "$secret_users" -lt "$MIN_SECRET_USERS" ]; then

@@ -19,6 +19,11 @@ type fakeScoutStore struct {
 	scouts    []models.Scout
 	blocks    map[uint]map[uint]bool
 	nextID    uint
+	// contactEmails は SharedContactEmails が返すメール（scout_id → email）。開示条件の判定はリポジトリの結合テストで見る。
+	contactEmails       map[uint]string
+	contactEmailsCalled bool
+	// beforeAccept は AcceptForUser の直前に呼ぶ（同時承諾の再現用）。
+	beforeAccept func()
 }
 
 func newFakeScoutStore() *fakeScoutStore {
@@ -151,6 +156,33 @@ func (f *fakeScoutStore) UpdateStatusForUser(userID, id uint, fromStatuses []str
 	return gorm.ErrRecordNotFound
 }
 
+func (f *fakeScoutStore) AcceptForUser(_ context.Context, userID, id uint, fromStatuses []string, contactSharedAt *time.Time) error {
+	if f.beforeAccept != nil {
+		f.beforeAccept()
+	}
+	if err := f.UpdateStatusForUser(userID, id, fromStatuses, models.ScoutStatusAccepted); err != nil {
+		return err
+	}
+	for i := range f.scouts {
+		if f.scouts[i].ID == id && contactSharedAt != nil {
+			v := *contactSharedAt
+			f.scouts[i].ContactSharedAt = &v
+		}
+	}
+	return nil
+}
+
+func (f *fakeScoutStore) SharedContactEmails(_ context.Context, _ uint, scoutIDs []uint) (map[uint]string, error) {
+	f.contactEmailsCalled = true
+	out := map[uint]string{}
+	for _, id := range scoutIDs {
+		if e, ok := f.contactEmails[id]; ok {
+			out[id] = e
+		}
+	}
+	return out, nil
+}
+
 func (f *fakeScoutStore) LatestBetween(companyID, userID uint) (*models.Scout, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -225,9 +257,12 @@ func (n namedVisible) IdentityRevealed(_ uint, userID uint) (bool, error) {
 	return n.revealed[userID], nil
 }
 
-type fakeUserReader struct{ user *models.User }
+type fakeUserReader struct {
+	user *models.User
+	err  error
+}
 
-func (f fakeUserReader) GetUserByID(uint) (*models.User, error) { return f.user, nil }
+func (f fakeUserReader) GetUserByID(uint) (*models.User, error) { return f.user, f.err }
 
 type fakeCompanyReader struct{ company *models.Company }
 
@@ -365,7 +400,7 @@ func TestScoutService_ListCompanyScouts_承諾前は氏名を返さない(t *tes
 		revealed: map[uint]bool{11: true},
 	}, nil, nil, nil, "")
 
-	views, total, err := svc.ListCompanyScouts(1, 30, 0)
+	views, total, err := svc.ListCompanyScouts(context.Background(), 1, 30, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -395,7 +430,7 @@ func TestScoutService_ListCompanyScouts_同じ学生の未承諾履歴にも氏�
 		revealed: map[uint]bool{10: true},
 	}, nil, nil, nil, "")
 
-	views, _, err := svc.ListCompanyScouts(1, 30, 0)
+	views, _, err := svc.ListCompanyScouts(context.Background(), 1, 30, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -440,18 +475,18 @@ func TestScoutService_Accept_未読と既読を承諾でき辞退はできない
 	}
 	svc := NewScoutService(store, fakeVisible{ok: true}, nil, nil, nil, "")
 
-	got, err := svc.Accept(10, 1)
+	got, err := svc.Accept(context.Background(), 10, 1, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got.Status != models.ScoutStatusAccepted {
 		t.Fatalf("status=%s", got.Status)
 	}
-	again, err := svc.Accept(10, 1)
+	again, err := svc.Accept(context.Background(), 10, 1, false)
 	if err != nil || again.Status != models.ScoutStatusAccepted {
 		t.Fatalf("再承諾: %+v %v", again, err)
 	}
-	_, err = svc.Accept(10, 2)
+	_, err = svc.Accept(context.Background(), 10, 2, false)
 	if err == nil {
 		t.Fatal("辞退済みを承諾できてしまっている")
 	}

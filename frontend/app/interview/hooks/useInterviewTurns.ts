@@ -40,6 +40,8 @@ type UseInterviewTurnsArgs = {
   selectedPosition: Position
   /** 面接の段階（SOCAIAGENT-853）。'' は指定なし */
   interviewStage: InterviewStage | ''
+  /** 履歴書の参照（#2274）。true のときだけ軸の質問で履歴書を参照する */
+  resumeReference: boolean
   remainingSeconds: number
   currentQuestionIndex: number
   totalQuestionCount: number
@@ -80,6 +82,7 @@ export function useInterviewTurns({
   companyQuestionHints,
   selectedPosition,
   interviewStage,
+  resumeReference,
   remainingSeconds,
   currentQuestionIndex,
   totalQuestionCount,
@@ -193,6 +196,7 @@ export function useInterviewTurns({
           question_duration_seconds: Math.max(60, interviewLimits.questionDurationSeconds || 180),
           question_hints: companyQuestionHints.slice(0, 5).map((question) => question.slice(0, 300)),
           stage: interviewStage,
+          resume_reference: resumeReference,
         }),
       }, TURN_FETCH_TIMEOUT_MS, async res => {
         if (!res.ok) throw new Error(extractApiErrorMessage(await res.text()))
@@ -254,6 +258,7 @@ export function useInterviewTurns({
     formData.append('company_type', selectedPosition?.category || 'general')
     formData.append('company_id', String(interviewCompany?.id || 0))
     formData.append('stage', interviewStage)
+    formData.append('resume_reference', String(resumeReference))
     formData.append(
       'question_hints',
       JSON.stringify(companyQuestionHints.slice(0, 5).map((question) => question.slice(0, 300))),

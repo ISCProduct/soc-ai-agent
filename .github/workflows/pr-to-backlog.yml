@@ -92,11 +92,14 @@ jobs:
     # 「BACKLOG_API_KEY が未設定または空です」で必ず失敗する（GitHubの仕様）。
     # 同期する課題がそもそも無いのでスキップする。
     # workflow_dispatch（手動リカバリ）は actor が人間なので影響しない。
+    # 人が Dependabot の PR を update branch すると actor がその人になるため、
+    # PR の作成者でも除外する（push イベントでは pull_request が無く常に真）。
     #
     # fork の PR には secrets が渡らず必ず失敗するうえ、公開リポジトリなので書き込み権限の無い人の
     # PR で課題を動かさせない。このリポジトリ自身のブランチから出た PR だけを同期する。
     if: >-
       github.actor != 'dependabot[bot]'
+      && github.event.pull_request.user.login != 'dependabot[bot]'
       && (github.event_name != 'push' || github.event.created)
       && (github.event_name != 'pull_request'
           || github.event.pull_request.head.repo.full_name == github.repository)

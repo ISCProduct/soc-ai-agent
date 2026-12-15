@@ -186,6 +186,59 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
   schemas:
+    Technology:
+      type: object
+      description: 技術のマスター1件（SOCAIAGENT-920）
+      required: [id, name, category]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        category: { type: string, enum: [language, framework, database, cloud, tool] }
+    UserTechnologyList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [technology_id, name, category, level]
+            properties:
+              technology_id: { type: integer }
+              name: { type: string }
+              category: { type: string, enum: [language, framework, database, cloud, tool] }
+              level: { type: integer, minimum: 1, maximum: 3 }
+    SAMLLoginOption:
+      type: object
+      description: ログイン画面に出す、学校の SAML ログインの案内（SOCAIAGENT-858）
+      properties:
+        school_id: { type: integer }
+        idp_display_name: { type: string, description: "ボタンの説明に出す IdP の名前（例：Microsoft アカウント）" }
+    SchoolSAMLConfigInput:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [disabled, testing, enabled] }
+        idp_metadata_xml: { type: string, description: 学校の IdP のメタデータ（XML） }
+        idp_display_name: { type: string, maxLength: 100 }
+        attr_email: { type: string, description: "メールアドレスの属性の名前。空ならよく使われる名前を順に探す" }
+        attr_name: { type: string }
+        attr_affiliation: { type: string, description: 区分（学生／教職員）の属性の名前 }
+        student_values: { type: string, description: "学生とみなす区分の値（カンマ区切り。既定 student）" }
+        allowed_email_domains: { type: string, description: "ログインを許すメールのドメイン（カンマ区切り）。空なら誰もログインできない" }
+    SchoolSAMLConfig:
+      allOf:
+        - $ref: "#/components/schemas/SchoolSAMLConfigInput"
+        - type: object
+          properties:
+            school_id: { type: integer }
+            sp:
+              type: object
+              description: 学校の情報システム担当に渡す SP の URL
+              properties:
+                entity_id: { type: string }
+                acs_url: { type: string }
+                metadata_url: { type: string }
     CompanyBusinessTags:
       type: object
       properties:
@@ -1592,7 +1645,7 @@ paths:
     post:
       tags: [interviews]
       summary: 1ターンを開始する
-      description: "発話数・StartedAt からの経過時間・（フラグ有効時）予算の上限に達すると、AI を呼ばずに固定の締め文と limit_reached=true（limit_reason: utterances / duration / budget）を返す。クライアントは /finish で面接を終える。任意の stage（first / second / final）で面接の段階を指定すると、質問の重点をその段階に合わせる。不明な値・未指定は指定なしとして従来どおりの質問になる（SOCAIAGENT-853）。"
+      description: "発話数・StartedAt からの経過時間・（フラグ有効時）予算の上限に達すると、AI を呼ばずに固定の締め文と limit_reached=true（limit_reason: utterances / duration / budget）を返す。クライアントは /finish で面接を終える。任意の stage（first / second / final）で面接の段階を指定すると、質問の重点をその段階に合わせる。不明な値・未指定は指定なしとして従来どおりの質問になる（SOCAIAGENT-853）。企業の人物像の上位軸を狙った行動事象型の質問をキューに含めることがある。任意の resume_reference（start-turn は JSON の boolean、turn はフォームの \"true\"）が true のときだけ、軸の質問で本人の履歴書（属性欄を除き伏字済み）を参照することがある。未指定・その他の値は参照しない（#2274）。"
       security: [{ userToken: [] }]
       parameters: [{ in: path, name: id, required: true, schema: { type: integer } }]
       responses:
@@ -1604,7 +1657,7 @@ paths:
     post:
       tags: [interviews]
       summary: 1ターンの応答を処理する
-      description: "発話数・StartedAt からの経過時間・（フラグ有効時）予算の上限に達すると、AI を呼ばずに固定の締め文と limit_reached=true（limit_reason: utterances / duration / budget）を返す。クライアントは /finish で面接を終える。任意の stage（first / second / final）で面接の段階を指定すると、質問の重点をその段階に合わせる。不明な値・未指定は指定なしとして従来どおりの質問になる（SOCAIAGENT-853）。"
+      description: "発話数・StartedAt からの経過時間・（フラグ有効時）予算の上限に達すると、AI を呼ばずに固定の締め文と limit_reached=true（limit_reason: utterances / duration / budget）を返す。クライアントは /finish で面接を終える。任意の stage（first / second / final）で面接の段階を指定すると、質問の重点をその段階に合わせる。不明な値・未指定は指定なしとして従来どおりの質問になる（SOCAIAGENT-853）。企業の人物像の上位軸を狙った行動事象型の質問をキューに含めることがある。任意の resume_reference（start-turn は JSON の boolean、turn はフォームの \"true\"）が true のときだけ、軸の質問で本人の履歴書（属性欄を除き伏字済み）を参照することがある。未指定・その他の値は参照しない（#2274）。"
       security: [{ userToken: [] }]
       parameters: [{ in: path, name: id, required: true, schema: { type: integer } }]
       responses:
@@ -5917,6 +5970,75 @@ paths:
           description: 成功
         "401": { $ref: "#/components/responses/Unauthorized" }
 
+  /api/technologies:
+    get:
+      tags: [user]
+      summary: 技術のマスターを検索
+      description: |
+        技術名と別名の部分一致で返す（SOCAIAGENT-920）。名前の完全一致 → 前方一致 → それ以外の順、同順位は名前順。
+        学生（プロフィールの技術登録）と企業（必須技術の設定）の両方が使う。X-User-Token があれば学生として、無ければ企業として認証する。
+        技術は自由入力にせず、ここから選ぶ（表記ゆれを防ぐ）。
+      security: [{ userToken: [] }, { companyCookie: [] }]
+      parameters:
+        - { name: q, in: query, required: false, schema: { type: string, maxLength: 50 }, description: 検索語。空なら名前順に先頭から返す }
+        - { name: limit, in: query, required: false, schema: { type: integer, default: 20, maximum: 50 }, description: 件数。0 以下は 20、50 を超える値は 50 に丸める }
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Technology" } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/users/me/technologies:
+    get:
+      tags: [user]
+      summary: 自分の技術と自己評価を取得
+      description: 学生本人の技術と3段階の自己評価（SOCAIAGENT-920）。技術名の順。
+      security: [{ userToken: [] }]
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserTechnologyList" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    put:
+      tags: [user]
+      summary: 自分の技術と自己評価を保存
+      description: |
+        登録をまるごと置き換える（SOCAIAGENT-920）。`[]` なら全部消す。null・空の本文は 400。
+        level は 1=学習で触った / 2=自分で作品を作れる / 3=人に教えられる・実務で使った。
+        1〜3 以外・技術の重複・マスターに無い技術・51件以上は 422。マッチングスコアには反映しない。
+      security: [{ userToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              maxItems: 50
+              items:
+                type: object
+                required: [technology_id, level]
+                properties:
+                  technology_id: { type: integer }
+                  level: { type: integer, minimum: 1, maximum: 3 }
+      responses:
+        "200":
+          description: 保存後の一覧
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserTechnologyList" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
   /api/user/growth-history:
     get:
       tags: [user]
@@ -6114,6 +6236,8 @@ paths:
       summary: 受け取ったスカウト一覧
       description: |
         `limit` と `offset` でページを送る。
+        各項目の `contact_shared_at` はその企業へメールを開示した日時（未開示は null）。
+        `contact_share_enabled` が false（機能無効・ゲスト）の間は承諾時の開示同意を受け付けない。
       security: [{ userToken: [] }]
       responses:
         "200":
@@ -6143,6 +6267,10 @@ paths:
       description: |
         承諾すると、その企業の学生検索とスカウト一覧に氏名・学校・写真が見えるようになる。
         辞退済みは承諾できない。
+        `share_email: true` を送ると、その企業にだけメールアドレスを開示する同意を日時つきで残す（取り消せない）。
+        ゲスト・退会済み・メール未登録・機能が無効（`contact_share_enabled: false`）・すでに承諾済みのスカウトでは同意を記録しない。
+        `share_email: true` で学生情報を確認できないときは、承諾もせず 500 を返す。
+        応答の `contact_shared_at` が null なら開示していない。
       security: [{ userToken: [] }]
       parameters:
         - in: path
@@ -6150,6 +6278,17 @@ paths:
           required: true
           schema:
             type: integer
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                share_email:
+                  type: boolean
+                  default: false
+                  description: この企業へメールアドレスを開示することへの同意
       responses:
         "200":
           description: 成功
@@ -7096,6 +7235,9 @@ paths:
       summary: スカウト送信履歴
       description: |
         審査完了（`is_verified`）まで 403。`limit` と `offset` でページを送る。
+        `student_email` は、学生が承諾時に自社へのメール開示に同意し、承諾のまま・退会していない・
+        スカウト公開がオン・自社をブロックしていない場合だけ含まれる。
+        それ以外はキーごと返さない。
       security: [{ companyCookie: [] }]
       responses:
         "200":
