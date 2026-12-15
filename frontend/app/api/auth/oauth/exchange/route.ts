@@ -6,13 +6,17 @@ import {
 } from '@/lib/auth/session-cookies'
 import { parseSessionPost } from '@/lib/auth/session-request'
 import { clientIpHeaders } from '@/lib/api-proxy'
-import { OAUTH_VERIFIER_COOKIE } from '@/lib/auth/oauth-verifier'
+import {
+  OAUTH_VERIFIER_COOKIE,
+  TENANT_HANDOFF_COOKIE,
+  clearTenantHandoffCookie,
+  requestHost,
+} from '@/lib/auth/oauth-verifier'
 
-function fail(reason: string, status: number): NextResponse {
-  // コード・verifier の値はログに出さない
-  console.warn(`[oauth] exchange rejected reason=${reason}`)
-  const response = NextResponse.json({ error: 'login_failed' }, { status })
+// verifier は使い捨て。成否にかかわらず、受け渡しの写し（親ドメインの Cookie）も消す
+function dropVerifiers(response: NextResponse, host: string): NextResponse {
   response.cookies.delete(OAUTH_VERIFIER_COOKIE)
+  clearTenantHandoffCookie(response, host)
   return response
 }
 
@@ -21,12 +25,20 @@ function fail(reason: string, status: number): NextResponse {
 // 別のブラウザで始まったログインのコードを開いても、verifier が合わず Backend が拒否する。
 // POST /api/auth/oauth/exchange  { code }
 export async function POST(request: NextRequest) {
+  const host = requestHost(request)
+  const fail = (reason: string, status: number): NextResponse => {
+    // コード・verifier の値はログに出さない
+    console.warn(`[oauth] exchange rejected reason=${reason}`)
+    return dropVerifiers(NextResponse.json({ error: 'login_failed' }, { status }), host)
+  }
   const parsed = await parseSessionPost(request, 'oauth-exchange')
   if (!parsed.ok) return parsed.response
   const { code } = parsed.body
   if (typeof code !== 'string' || code === '') return fail('code', 400)
 
-  const verifier = request.cookies.get(OAUTH_VERIFIER_COOKIE)?.value
+  // ルートで始めたログインを学園のサブドメインで受け取るときは、親ドメインの写しを使う (SOCAIAGENT-988)
+  const verifier =
+    request.cookies.get(OAUTH_VERIFIER_COOKIE)?.value || request.cookies.get(TENANT_HANDOFF_COOKIE)?.value
   if (!verifier) return fail('verifier', 400)
 
   let res: Response
@@ -69,6 +81,5 @@ export async function POST(request: NextRequest) {
     // 前に同じブラウザで管理者が使っていた admin_token を残さない
     response.cookies.delete('admin_token')
   }
-  response.cookies.delete(OAUTH_VERIFIER_COOKIE)
-  return response
+  return dropVerifiers(response, host)
 }

@@ -9,9 +9,11 @@ import (
 	"Backend/internal/services/refreshtoken"
 	"Backend/internal/services/shared"
 	"Backend/internal/services/tenantbinding"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/labstack/echo/v4"
@@ -51,10 +53,39 @@ func isProduction() bool { return config.IsProduction() }
 type AuthController struct {
 	authService interfaces.AuthService
 	userSecret  string
+	// codes はルートでのログインを学園のサブドメインへ受け渡す使い捨てコード（OAuth と同じ保管先。SOCAIAGENT-988）。
+	// nil なら受け渡さず、学園のサブドメインで改めてログインしてもらう。
+	codes *auth.OAuthCodeStore
 }
 
 func NewAuthController(authService interfaces.AuthService, userSecret string) *AuthController {
 	return &AuthController{authService: authService, userSecret: userSecret}
+}
+
+// SetOAuthCodeStore は受け渡しの使い捨てコードの保管先を設定する。OAuthController と同じものを渡す。
+func (c *AuthController) SetOAuthCodeStore(codes *auth.OAuthCodeStore) { c.codes = codes }
+
+// handoffResponse はルートでのパスワードのログインを学園のサブドメインへ受け渡す（SOCAIAGENT-988）。
+// 認証情報を照合値に結び付けた使い捨てコードにし、409 tenant_redirect の redirect_url を学園の /auth/callback にする。
+// ルートではセッションを出さない。コードを出せなければ従来どおり学園で改めてログインしてもらう。
+func (c *AuthController) handoffResponse(ctx echo.Context, e *tenantbinding.RedirectError, bind string, resp *auth.AuthResponse) error {
+	if c.codes == nil || !middleware.IsOAuthBind(bind) {
+		return tenantBindingResponse(ctx, e)
+	}
+	userData, err := json.Marshal(resp)
+	if err != nil {
+		return tenantBindingResponse(ctx, e)
+	}
+	code, err := c.codes.Issue(ctx.Request().Context(), userData, bind)
+	if err != nil {
+		slog.WarnContext(ctx.Request().Context(), "tenant handoff: issue code failed", "err", err)
+		return tenantBindingResponse(ctx, e)
+	}
+	return ctx.JSON(http.StatusConflict, map[string]string{
+		"error":        "tenant_redirect",
+		"code":         "TENANT_REDIRECT",
+		"redirect_url": buildTenantURL(config.AppURL(), e.Slug) + "/auth/callback?provider=password&code=" + url.QueryEscape(code),
+	})
 }
 
 // guestUserIDForPromotion は昇格対象のゲストを X-User-Token から特定する。
@@ -140,6 +171,9 @@ func (c *AuthController) Login(ctx echo.Context) error {
 	if err != nil {
 		var redirect *tenantbinding.RedirectError
 		if errors.As(err, &redirect) {
+			if !redirect.Mismatch && resp != nil {
+				return c.handoffResponse(ctx, redirect, req.HandoffBind, resp)
+			}
 			return tenantBindingResponse(ctx, redirect)
 		}
 		msg := err.Error()

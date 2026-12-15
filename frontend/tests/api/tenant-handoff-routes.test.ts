@@ -1,0 +1,163 @@
+import { createHash } from 'node:crypto'
+import { NextRequest } from 'next/server'
+import { GET as START } from '@/app/api/auth/oauth/start/route'
+import { POST as EXCHANGE } from '@/app/api/auth/oauth/exchange/route'
+import { POST as BFF } from '@/app/api/bff/[...path]/route'
+import { tenantHandoffCookieDomain } from '@/lib/auth/oauth-verifier'
+
+// SOCAIAGENT-988: ルートのホストで始めたログインを、学園のサブドメインでログインした状態にする。
+// verifier の写しを親ドメインの Cookie（tenant_handoff_verifier）に置き、学園の交換で使って消す。
+
+const ROOT = 'https://shukatsu-ai.jp'
+const TENANT = 'https://iwasaki.shukatsu-ai.jp'
+const bindOf = (v: string) => createHash('sha256').update(v).digest('base64url')
+
+function handoffCookie(setCookie: string): string | undefined {
+  return setCookie.split(/,(?=\s*\w+=)/).find((c) => c.trim().startsWith('tenant_handoff_verifier='))
+}
+function cookieValue(cookie: string | undefined): string {
+  return cookie?.match(/tenant_handoff_verifier=([^;]*)/)?.[1] ?? ''
+}
+
+describe('tenantHandoffCookieDomain', () => {
+  it.each([
+    ['shukatsu-ai.jp', 'shukatsu-ai.jp'],
+    ['stg.shukatsu-ai.jp', 'stg.shukatsu-ai.jp'],
+    ['iwasaki.shukatsu-ai.jp', undefined],
+    ['iwasaki.stg.shukatsu-ai.jp', undefined],
+    ['www.shukatsu-ai.jp', undefined],
+    ['admin.shukatsu-ai.jp', undefined],
+    ['localhost:3000', undefined],
+    ['a.localhost:3000', undefined],
+    ['127.0.0.1:3000', undefined],
+  ])('%s → %s', (host, want) => {
+    expect(tenantHandoffCookieDomain(host)).toBe(want)
+  })
+})
+
+describe('GET /api/auth/oauth/start の受け渡し', () => {
+  it('ルートのホストでは同じ verifier を Domain 付きの Cookie にも置き、Backend に handoff=1 を渡す', async () => {
+    const response = await START(new NextRequest(`${ROOT}/api/auth/oauth/start?provider=google`))
+    const setCookie = response.headers.get('set-cookie') ?? ''
+    const cookie = handoffCookie(setCookie) ?? ''
+    expect(cookie).toMatch(/Domain=shukatsu-ai\.jp/i)
+    expect(cookie).toMatch(/HttpOnly/i)
+    expect(cookie).toMatch(/SameSite=lax/i)
+    expect(cookie).toMatch(/Path=\//)
+    expect(cookie).toMatch(/Max-Age=600/)
+    const verifier = setCookie.match(/oauth_verifier=([^;]*)/)?.[1]
+    expect(cookieValue(cookie)).toBe(verifier)
+    const location = new URL(response.headers.get('location') ?? '')
+    expect(location.searchParams.get('handoff')).toBe('1')
+    expect(location.searchParams.get('bind')).toBe(bindOf(cookieValue(cookie)))
+    expect(location.toString()).not.toContain(cookieValue(cookie))
+  })
+
+  it.each([
+    ['学園のサブドメイン', `${TENANT}/api/auth/oauth/start?provider=google&tenant=iwasaki`],
+    ['localhost', 'http://localhost:3000/api/auth/oauth/start?provider=google'],
+  ])('%s では置かず、handoff も渡さない', async (_name, url) => {
+    const response = await START(new NextRequest(url))
+    expect(handoffCookie(response.headers.get('set-cookie') ?? '')).toBeUndefined()
+    expect(new URL(response.headers.get('location') ?? '').searchParams.has('handoff')).toBe(false)
+  })
+})
+
+describe('POST /api/bff/auth/login の受け渡し', () => {
+  let fetchMock: jest.Mock
+  let warn: jest.SpyInstance
+  beforeEach(() => {
+    warn = jest.spyOn(console, 'warn').mockImplementation(() => {})
+    fetchMock = jest.fn()
+    global.fetch = fetchMock
+  })
+  afterEach(() => warn.mockRestore())
+
+  function login(base: string) {
+    return BFF(
+      new NextRequest(`${base}/api/bff/auth/login`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: base },
+        body: JSON.stringify({ email: 'a@example.com', password: 'x' }),
+      }),
+      { params: Promise.resolve({ path: ['auth', 'login'] }) }
+    )
+  }
+  const redirect = { error: 'tenant_redirect', redirect_url: `${TENANT}/auth/callback?provider=password&code=c` }
+
+  it('ルートのホストでは handoff_bind を Backend に渡し、409 なら verifier を Domain 付きの Cookie に置く', async () => {
+    fetchMock.mockResolvedValue(Response.json(redirect, { status: 409 }))
+    const response = await login(ROOT)
+    const sent = JSON.parse(fetchMock.mock.calls[0][1].body)
+    expect(sent.email).toBe('a@example.com')
+    const cookie = handoffCookie(response.headers.get('set-cookie') ?? '') ?? ''
+    expect(cookie).toMatch(/Domain=shukatsu-ai\.jp/i)
+    expect(cookie).toMatch(/HttpOnly/i)
+    expect(sent.handoff_bind).toBe(bindOf(cookieValue(cookie)))
+    expect(response.status).toBe(409)
+    expect(await response.json()).toEqual(redirect)
+  })
+
+  it('ルートでも 409 でなければ Cookie は置かない（セッションも出さない応答はそのまま）', async () => {
+    fetchMock.mockResolvedValue(Response.json({ error: 'email_not_verified' }, { status: 403 }))
+    const response = await login(ROOT)
+    expect(handoffCookie(response.headers.get('set-cookie') ?? '')).toBeUndefined()
+  })
+
+  it('学園のサブドメインでは handoff_bind を付けず、Cookie も置かない', async () => {
+    fetchMock.mockResolvedValue(Response.json(redirect, { status: 409 }))
+    const response = await login(TENANT)
+    // 学園のホストでは本文を読み替えず、そのまま中継する
+    expect(JSON.parse(new TextDecoder().decode(fetchMock.mock.calls[0][1].body))).not.toHaveProperty('handoff_bind')
+    expect(handoffCookie(response.headers.get('set-cookie') ?? '')).toBeUndefined()
+  })
+})
+
+describe('POST /api/auth/oauth/exchange の受け渡し', () => {
+  const backendAuth = { user_id: 7, email: 'a@example.com', name: '学生', user_token: 'user-jwt', refresh_token: 'refresh' }
+  let fetchMock: jest.Mock
+  let warn: jest.SpyInstance
+  beforeEach(() => {
+    fetchMock = jest.fn()
+    global.fetch = fetchMock
+    warn = jest.spyOn(console, 'warn').mockImplementation(() => {})
+  })
+  afterEach(() => warn.mockRestore())
+
+  function exchange(cookie: string) {
+    return EXCHANGE(
+      new NextRequest(`${TENANT}/api/auth/oauth/exchange`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: TENANT, cookie },
+        body: JSON.stringify({ code: 'short-code' }),
+      })
+    )
+  }
+
+  it('学園のサブドメインで oauth_verifier が無ければ写しを使い、交換後に同じ Domain で消す', async () => {
+    fetchMock.mockResolvedValue({ ok: true, status: 200, json: async () => backendAuth })
+    const response = await exchange('tenant_handoff_verifier=root-verifier')
+    expect(response.status).toBe(200)
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ code: 'short-code', verifier: 'root-verifier' })
+    const setCookie = response.headers.get('set-cookie') ?? ''
+    expect(setCookie).toContain('user_token=user-jwt')
+    const cleared = handoffCookie(setCookie) ?? ''
+    expect(cookieValue(cleared)).toBe('')
+    expect(cleared).toMatch(/Domain=shukatsu-ai\.jp/i)
+  })
+
+  it('oauth_verifier があればそちらを使う', async () => {
+    fetchMock.mockResolvedValue({ ok: true, status: 200, json: async () => backendAuth })
+    await exchange('oauth_verifier=host-verifier; tenant_handoff_verifier=root-verifier')
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).verifier).toBe('host-verifier')
+  })
+
+  it('Backend が拒否（verifier が合わない）しても写しを消し、セッションは張らない', async () => {
+    fetchMock.mockResolvedValue({ ok: false, status: 400, json: async () => ({ error: 'invalid' }) })
+    const response = await exchange('tenant_handoff_verifier=wrong')
+    expect(response.status).toBe(400)
+    const setCookie = response.headers.get('set-cookie') ?? ''
+    expect(setCookie).not.toContain('user_token=')
+    expect(cookieValue(handoffCookie(setCookie))).toBe('')
+  })
+})
