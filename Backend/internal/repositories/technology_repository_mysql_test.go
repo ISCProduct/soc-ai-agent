@@ -22,8 +22,8 @@ func TestTechnologyRepositoryMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, f := range []string{
-		"20261213160000_create_technologies.up.sql",
-		"20261213160100_create_user_technologies.up.sql",
+		"20261214130000_create_technologies.up.sql",
+		"20261214130100_create_user_technologies.up.sql",
 	} {
 		sql, err := os.ReadFile("../../migrations/" + f)
 		if err != nil {
