@@ -37,14 +37,17 @@ export async function POST(request: NextRequest) {
   const { code } = parsed.body
   if (typeof code !== 'string' || code === '') return fail('code', 400)
 
-  // ルートで始めたログインの受け渡し（印 handoff=true）は親ドメインの写しだけ、それ以外はこのホストの verifier だけを使う (SOCAIAGENT-988)
-  const handoff = parsed.body.handoff === true
-  if (handoff && countTenantHandoffCookies(request.headers.get('cookie')) > 1) {
+  // このホストの verifier と、ルートで始めたログインの受け渡しの写しを両方 Backend に渡し、どちらかが合えば通す (SOCAIAGENT-988)。
+  // URL の印（handoff）では選ばない。印は書き換えられるが、照合は Backend で暗号学的に行うので候補を増やしても他人のコードは通らない
+  if (countTenantHandoffCookies(request.headers.get('cookie')) > 1) {
     // 同名の Cookie が複数ある（別のドメインから差し込まれた可能性）。どれを使うか決められないので拒否する
     return fail('duplicate_handoff_verifier', 400)
   }
-  const verifier = request.cookies.get(handoff ? TENANT_HANDOFF_COOKIE : OAUTH_VERIFIER_COOKIE)?.value
-  if (!verifier) return fail('verifier', 400)
+  // 写しを先に送る。デプロイ中に verifiers を知らない旧 Backend が受けても、受け渡しは先頭の verifier で通る
+  const verifiers = [TENANT_HANDOFF_COOKIE, OAUTH_VERIFIER_COOKIE]
+    .map((name) => request.cookies.get(name)?.value)
+    .filter((v): v is string => typeof v === 'string' && v !== '')
+  if (verifiers.length === 0) return fail('verifier', 400)
 
   let res: Response
   try {
@@ -56,7 +59,7 @@ export async function POST(request: NextRequest) {
         ...clientIpHeaders(request),
         ...(request.headers.get('X-Request-ID') ? { 'X-Request-ID': request.headers.get('X-Request-ID') as string } : {}),
       },
-      body: JSON.stringify({ code, verifier }),
+      body: JSON.stringify({ code, verifier: verifiers[0], verifiers: verifiers.slice(1) }),
       cache: 'no-store',
     })
   } catch {
