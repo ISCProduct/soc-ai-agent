@@ -441,10 +441,7 @@ const interviewReportEmailTemplate = `<!DOCTYPE html>
 
 // SendRegistrationEmail 仮登録確認メールを送信（メールアドレスのみ、Userオブジェクト不要）
 func (s *EmailService) SendRegistrationEmail(email, token string) error {
-	appURL := config.FrontendURL()
-	if appURL == "" {
-		appURL = "http://localhost:3000"
-	}
+	appURL := config.AppURL()
 	registerURL := appURL + "/register/confirm?token=" + token
 	body := fmt.Sprintf(`<!DOCTYPE html>
 <html lang="ja"><head><meta charset="UTF-8"><title>会員登録の確認</title></head>
@@ -513,10 +510,7 @@ func (s *EmailService) SendSystemAlertEmailContext(ctx context.Context, recipien
 // SendCompanyEntryThankYouAndInvite 企業情報投稿への感謝と本登録依頼メール（#754）
 // inviteToken が空の場合はログイン案内のみ（既に会員の場合）。
 func (s *EmailService) SendCompanyEntryThankYouAndInvite(email, companyName, inviteToken string) error {
-	appURL := config.FrontendURL()
-	if appURL == "" {
-		appURL = "http://localhost:3000"
-	}
+	appURL := config.AppURL()
 	companyName = strings.TrimSpace(companyName)
 	if companyName == "" {
 		companyName = "貴社"
@@ -553,10 +547,7 @@ func (s *EmailService) SendCompanyEntryThankYouAndInvite(email, companyName, inv
 
 // SendCompanyUserInvite は企業ポータル招待メールを送る（#1091）。
 func (s *EmailService) SendCompanyUserInvite(email, companyName, inviteToken string) error {
-	appURL := config.FrontendURL()
-	if appURL == "" {
-		appURL = "http://localhost:3000"
-	}
+	appURL := config.AppURL()
 	companyName = strings.TrimSpace(companyName)
 	if companyName == "" {
 		companyName = "貴社"
@@ -579,10 +570,7 @@ func (s *EmailService) SendCompanyUserInvite(email, companyName, inviteToken str
 // SendCompanyUserPasswordReset は企業ポータルのパスワード再設定メールを送る（#1196）。
 // 企業ユーザーには再設定手段が無く、パスワードを忘れると復旧不能だった。
 func (s *EmailService) SendCompanyUserPasswordReset(email, resetToken string) error {
-	appURL := config.FrontendURL()
-	if appURL == "" {
-		appURL = "http://localhost:3000"
-	}
+	appURL := config.AppURL()
 	resetURL := appURL + "/company-portal/reset-password?token=" + resetToken
 	body := fmt.Sprintf(`<!DOCTYPE html>
 <html lang="ja"><head><meta charset="UTF-8"><title>パスワードの再設定</title></head>
