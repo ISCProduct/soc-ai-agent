@@ -53,3 +53,19 @@ func TestDocument_ViewerURL(t *testing.T) {
 		})
 	}
 }
+
+// 「関係会社の状況」の表は type=1（インライン XBRL）で取る。
+func TestClient_FetchXBRLZipRequestsType1(t *testing.T) {
+	var gotPath, gotType string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath, gotType = r.URL.Path, r.URL.Query().Get("type")
+		_, _ = w.Write([]byte("PK"))
+	}))
+	defer srv.Close()
+	if _, err := NewClient(srv.URL, "dummy-key").FetchXBRLZip(context.Background(), "S1"); err != nil {
+		t.Fatal(err)
+	}
+	if gotPath != "/documents/S1" || gotType != "1" {
+		t.Errorf("path=%q type=%q, want /documents/S1 type=1", gotPath, gotType)
+	}
+}

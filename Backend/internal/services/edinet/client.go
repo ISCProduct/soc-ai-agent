@@ -3,6 +3,7 @@
 // 仕様: EDINET API 仕様書（ESE140206.pdf）。使うのは次の2つだけ。
 //   - 書類一覧 API: GET /documents.json?date=YYYY-MM-DD&type=2 … その日に提出された書類の一覧
 //   - 書類取得 API: GET /documents/{docID}?type=5           … XBRL を CSV に変換した ZIP
+//   - 書類取得 API: GET /documents/{docID}?type=1           … インライン XBRL（関係会社の状況の表を読む。SOCAIAGENT-1001）
 //
 // API キーは Subscription-Key クエリで渡す。キーはログやエラー文に出さない。
 // 短時間に大量に呼ぶと 429 になるため、呼び出しの間隔を空ける（minInterval）。
@@ -41,6 +42,7 @@ type Document struct {
 	ParentDocID      string `json:"parentDocID"`
 	WithdrawalStatus string `json:"withdrawalStatus"`
 	CSVFlag          string `json:"csvFlag"`
+	XBRLFlag         string `json:"xbrlFlag"`
 	PDFFlag          string `json:"pdfFlag"`
 }
 
@@ -107,6 +109,11 @@ func (c *Client) ListDocuments(ctx context.Context, date time.Time) ([]Document,
 // FetchCSVZip は書類の CSV（ZIP）を返す。
 func (c *Client) FetchCSVZip(ctx context.Context, docID string) ([]byte, error) {
 	return c.get(ctx, "/documents/"+url.PathEscape(docID), url.Values{"type": {"5"}})
+}
+
+// FetchXBRLZip は書類の提出本文書（インライン XBRL を含む ZIP）を返す。xbrlFlag が "1" の書類だけ取れる。
+func (c *Client) FetchXBRLZip(ctx context.Context, docID string) ([]byte, error) {
+	return c.get(ctx, "/documents/"+url.PathEscape(docID), url.Values{"type": {"1"}})
 }
 
 func (c *Client) get(ctx context.Context, path string, q url.Values) ([]byte, error) {
