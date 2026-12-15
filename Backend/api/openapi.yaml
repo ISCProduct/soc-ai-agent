@@ -1645,7 +1645,7 @@ paths:
     post:
       tags: [interviews]
       summary: 1ターンを開始する
-      description: "発話数・StartedAt からの経過時間・（フラグ有効時）予算の上限に達すると、AI を呼ばずに固定の締め文と limit_reached=true（limit_reason: utterances / duration / budget）を返す。クライアントは /finish で面接を終える。任意の stage（first / second / final）で面接の段階を指定すると、質問の重点をその段階に合わせる。不明な値・未指定は指定なしとして従来どおりの質問になる（SOCAIAGENT-853）。"
+      description: "発話数・StartedAt からの経過時間・（フラグ有効時）予算の上限に達すると、AI を呼ばずに固定の締め文と limit_reached=true（limit_reason: utterances / duration / budget）を返す。クライアントは /finish で面接を終える。任意の stage（first / second / final）で面接の段階を指定すると、質問の重点をその段階に合わせる。不明な値・未指定は指定なしとして従来どおりの質問になる（SOCAIAGENT-853）。企業の人物像の上位軸を狙った行動事象型の質問をキューに含めることがある。任意の resume_reference（start-turn は JSON の boolean、turn はフォームの \"true\"）が true のときだけ、軸の質問で本人の履歴書（属性欄を除き伏字済み）を参照することがある。未指定・その他の値は参照しない（#2274）。"
       security: [{ userToken: [] }]
       parameters: [{ in: path, name: id, required: true, schema: { type: integer } }]
       responses:
@@ -1657,7 +1657,7 @@ paths:
     post:
       tags: [interviews]
       summary: 1ターンの応答を処理する
-      description: "発話数・StartedAt からの経過時間・（フラグ有効時）予算の上限に達すると、AI を呼ばずに固定の締め文と limit_reached=true（limit_reason: utterances / duration / budget）を返す。クライアントは /finish で面接を終える。任意の stage（first / second / final）で面接の段階を指定すると、質問の重点をその段階に合わせる。不明な値・未指定は指定なしとして従来どおりの質問になる（SOCAIAGENT-853）。"
+      description: "発話数・StartedAt からの経過時間・（フラグ有効時）予算の上限に達すると、AI を呼ばずに固定の締め文と limit_reached=true（limit_reason: utterances / duration / budget）を返す。クライアントは /finish で面接を終える。任意の stage（first / second / final）で面接の段階を指定すると、質問の重点をその段階に合わせる。不明な値・未指定は指定なしとして従来どおりの質問になる（SOCAIAGENT-853）。企業の人物像の上位軸を狙った行動事象型の質問をキューに含めることがある。任意の resume_reference（start-turn は JSON の boolean、turn はフォームの \"true\"）が true のときだけ、軸の質問で本人の履歴書（属性欄を除き伏字済み）を参照することがある。未指定・その他の値は参照しない（#2274）。"
       security: [{ userToken: [] }]
       parameters: [{ in: path, name: id, required: true, schema: { type: integer } }]
       responses:
