@@ -43,9 +43,6 @@ func (r *orgScopedSchoolRepo) WithOrganizationLock(_ context.Context, _ uint, fn
 func (r *orgScopedSchoolRepo) ListNamesByOrganization(context.Context, uint) ([]models.School, error) {
 	return nil, nil
 }
-func (r *orgScopedSchoolRepo) SAMLStatuses(context.Context, []uint) (map[uint]string, error) {
-	return nil, nil
-}
 func (r *orgScopedSchoolRepo) ListSchoolsForAdmin(uint) ([]models.School, error) {
 	return nil, nil
 }
