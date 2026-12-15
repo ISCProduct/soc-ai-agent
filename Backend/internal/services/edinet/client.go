@@ -25,6 +25,9 @@ import (
 // ErrRateLimited は 429（短時間に大量のリクエスト）を受けたことを表す。呼び出し側はその日の処理を打ち切る。
 var ErrRateLimited = errors.New("edinet: rate limited (429)")
 
+// ErrTransport は通信の失敗（接続できない・途中で切れたなど）を表す。取り直せば直り得る。
+var ErrTransport = errors.New("edinet: 通信に失敗")
+
 const minInterval = 1200 * time.Millisecond
 
 // Document は書類一覧 API の1件（使う項目だけ）。
@@ -134,9 +137,9 @@ func (c *Client) get(ctx context.Context, path string, q url.Values) ([]byte, er
 		// URL にキーが含まれるので、エラー文からは URL を落とす。
 		var uerr *url.Error
 		if errors.As(err, &uerr) {
-			return nil, fmt.Errorf("edinet: %s の取得に失敗: %w", path, uerr.Err)
+			return nil, fmt.Errorf("%w: %s: %w", ErrTransport, path, uerr.Err)
 		}
-		return nil, fmt.Errorf("edinet: %s の取得に失敗", path)
+		return nil, fmt.Errorf("%w: %s", ErrTransport, path)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusTooManyRequests {

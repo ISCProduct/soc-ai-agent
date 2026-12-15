@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -15,8 +16,6 @@ import (
 	"Backend/domain/repository"
 	"Backend/internal/models"
 	"Backend/internal/services/edinet"
-
-	"golang.org/x/text/width"
 )
 
 // EDINET の有価証券報告書の取り込み（SOCAIAGENT-726）。設計は DesignDoc SOCAIAGENT-722 §3.6。
@@ -50,13 +49,16 @@ type edinetFetcher interface {
 	FetchXBRLZip(ctx context.Context, docID string) ([]byte, error)
 }
 
-// edinetRelationStore は関係会社の突き合わせと保存に使う。repositories.CompanyRelationRepository が満たす。
+// edinetRelationStore は関係会社の保存に使う。repositories.CompanyRelationRepository が満たす。
 type edinetRelationStore interface {
-	FindActiveCompaniesByName(ctx context.Context, name string) ([]models.Company, error)
 	UpsertSourcedCapitalRelation(ctx context.Context, rel *models.CompanyRelation) error
 }
 
+// edinetAffiliateLookupMax は1書類で法人番号を引く行数の上限。国税庁 API（1件/秒）を1書類で使い切らない。
+const edinetAffiliateLookupMax = 30
+
 // SetEDINETRelationStore は「関係会社の状況」の取り込みに使う保存先を注入する。未設定なら関係会社は取り込まない。
+// 相手の会社は法人番号（SetCorporateNumberFinder の国税庁 API）で突き合わせるので、そちらが無効でも取り込まない。
 func (s *CrawlService) SetEDINETRelationStore(r edinetRelationStore) {
 	s.edinetRelations = r
 }
@@ -214,39 +216,62 @@ func (s *CrawlService) ingestEDINETDocument(ctx context.Context, c *models.Compa
 	if err := s.researchRepo.UpsertFacts(ctx, facts); err != nil {
 		return err
 	}
-	return s.ingestEDINETAffiliates(ctx, c, doc, asOf, label, now)
+	return s.ingestEDINETAffiliates(ctx, c, doc, label, now)
 }
 
 // ingestEDINETAffiliates は「関係会社の状況」の行のうち、相手が自社の企業と1社に決まるものを資本関係として保存する。
 // 比率は議決権の所有（被所有）割合。親会社・その他の関係会社（被所有）の行は、相手を親として保存する。
-// 基準日（source_as_of）は事業年度末。文章・数字と同じ基準にし、新しい期の値を古い期で上書きしない判定にも使う。
-// 基準日を付けられない書類（事業年度末が無い）は取り込まない。
-func (s *CrawlService) ingestEDINETAffiliates(ctx context.Context, c *models.Company, doc edinet.Document, asOf *time.Time, label string, now time.Time) error {
-	if s.edinetRelations == nil || doc.XBRLFlag != "1" || asOf == nil {
+// 基準日（source_as_of）は事業年度末。新しい期の値を古い期で上書きしない判定にも使う。
+// 次の書類は取り込まない: 基準日を付けられない（事業年度末が無い）、XBRL が無い、訂正有報（訂正前後の表が混ざり得る）、
+// 法人番号の API が使えない（相手を確かめられない）。
+func (s *CrawlService) ingestEDINETAffiliates(ctx context.Context, c *models.Company, doc edinet.Document, label string, now time.Time) error {
+	asOf := edinetDate(doc.PeriodEnd)
+	if s.edinetRelations == nil || doc.XBRLFlag != "1" || doc.DocTypeCode != "120" || asOf == nil {
+		return nil
+	}
+	if s.numberFinder == nil || !s.numberFinder.Enabled() {
+		log.Printf("%s: doc=%s: 法人番号の API キーが無いため関係会社の状況は取り込みません", edinetDailyTarget, doc.DocID)
 		return nil
 	}
 	zipBytes, err := s.edinet.FetchXBRLZip(ctx, doc.DocID)
-	if err != nil {
+	if errors.Is(err, edinet.ErrRateLimited) || errors.Is(err, edinet.ErrTransport) || ctx.Err() != nil {
 		// 429・通信の失敗は取り直せば直り得るので、この日を進めない（文章・数字は本文が同じなら書き直さない）。
 		return err
 	}
-	affiliates, err := edinet.ParseAffiliatesZip(zipBytes)
 	if err != nil {
-		// 表が読めないだけなら、保存済みの文章・数字を活かして先へ進む。
-		log.Printf("%s: company=%d doc=%s: 関係会社の状況を読めません: %v", edinetDailyTarget, c.ID, doc.DocID, err)
+		// 404・サイズ超過など、取り直しても直らない失敗は、保存済みの文章・数字を活かして先へ進む。
+		log.Printf("%s: doc=%s: 関係会社の状況（type=1）を取得できないため飛ばします", edinetDailyTarget, doc.DocID)
 		return nil
 	}
-	saved := 0
+	affiliates, dropped, err := edinet.ParseAffiliatesZip(zipBytes)
+	if err != nil {
+		// 表が読めないだけなら、保存済みの文章・数字を活かして先へ進む。
+		log.Printf("%s: doc=%s: 関係会社の状況を読めないため飛ばします", edinetDailyTarget, doc.DocID)
+		return nil
+	}
+	var saved, unmatched, skipped, lookups int
 	for _, a := range affiliates {
 		relType, owned, ok := edinetRelationType(a)
-		if !ok {
+		if !ok || !domesticCityAddress(a.Address) {
+			skipped++
 			continue
 		}
+		if lookups >= edinetAffiliateLookupMax {
+			skipped++
+			continue
+		}
+		lookups++
 		other, err := s.matchEDINETAffiliate(ctx, c, a)
 		if err != nil {
-			return err
+			if ctx.Err() != nil {
+				return err
+			}
+			// 法人番号の API の不調でこの書類を止め続けないよう、残りの行は飛ばして先へ進む。
+			log.Printf("%s: doc=%s: 法人番号の検索に失敗したため残りの関係会社を飛ばします", edinetDailyTarget, doc.DocID)
+			break
 		}
 		if other == nil {
+			unmatched++
 			continue
 		}
 		parentID, childID := c.ID, other.ID
@@ -274,8 +299,20 @@ func (s *CrawlService) ingestEDINETAffiliates(ctx context.Context, c *models.Com
 		}
 		saved++
 	}
-	log.Printf("%s: company=%d doc=%s affiliates=%d saved=%d", edinetDailyTarget, c.ID, doc.DocID, len(affiliates), saved)
+	// 件数と書類 ID だけを出す（社名・比率はログに出さない）。
+	log.Printf("%s: company=%d doc=%s affiliates=%d dropped_rows=%d skipped=%d unmatched=%d saved=%d",
+		edinetDailyTarget, c.ID, doc.DocID, len(affiliates), dropped, skipped, unmatched, saved)
 	return nil
+}
+
+// edinetDate は書類一覧の日付（YYYY-MM-DD）を、DATE の列にそのまま入る値にする。
+// DB 接続は loc=Local なので、Local の0時で作る（JST の0時で作ると、TZ が UTC の環境では前日として保存される）。
+func edinetDate(s string) *time.Time {
+	t, err := time.ParseInLocation("2006-01-02", s, time.Local)
+	if err != nil {
+		return nil
+	}
+	return &t
 }
 
 // edinetRelationType は表の区分から資本関係の種別と向きを決める。owned なら相手が親。
@@ -294,35 +331,34 @@ func edinetRelationType(a edinet.Affiliate) (relType string, owned, ok bool) {
 	return "", false, false
 }
 
-// matchEDINETAffiliate は表の行の相手を自社の企業から探す。表に法人番号は載らないので、
-// 社名の完全一致（全角・半角と空白の違いだけをそろえる）かつ所在地に住所欄の文字列を含む企業が
-// ちょうど1社のときだけ返す。決められなければ nil（その行は保存しない）。
+// prefecturePrefix は住所の先頭の都道府県。jobpref の一覧は、jobpref のテストがこのパッケージを読むため循環して使えない。
+var prefecturePrefix = regexp.MustCompile(`^(北海道|東京都|京都府|大阪府|[^都道府県]{2,3}県)`)
+
+// domesticCityAddress は住所欄が国内の市区町村まで書かれているかを返す。海外・都道府県だけの行は突き合わせない。
+func domesticCityAddress(addr string) bool {
+	pref := prefecturePrefix.FindString(addr)
+	return pref != "" && strings.ContainsAny(addr[len(pref):], "市区町村郡")
+}
+
+// matchEDINETAffiliate は表の行の相手を自社の企業から探す。表に法人番号は載らないので、国税庁の法人番号 API で
+// 社名＋住所から法人番号が1件に決まったときだけ、その法人番号を持つ有効で仮でない企業（提出会社自身を除く）を返す。
+// 決められなければ nil（その行は保存しない）。
 func (s *CrawlService) matchEDINETAffiliate(ctx context.Context, self *models.Company, a edinet.Affiliate) (*models.Company, error) {
-	addr := compactFold(a.Address)
-	if addr == "" {
+	corp, err := s.numberFinder.ResolveCorporateNumber(ctx, a.Name, a.Address)
+	if err != nil || corp == nil {
+		return nil, err
+	}
+	other, err := s.companyRepo.FindByCorporateNumber(corp.CorporateNumber)
+	if errors.Is(err, repository.ErrNotFound) {
 		return nil, nil
 	}
-	candidates, err := s.edinetRelations.FindActiveCompaniesByName(ctx, a.Name)
 	if err != nil {
 		return nil, err
 	}
-	var hit *models.Company
-	for i := range candidates {
-		cand := &candidates[i]
-		if cand.ID == self.ID || !cand.IsActive || compactFold(cand.Name) != compactFold(a.Name) || !strings.Contains(compactFold(cand.Location), addr) {
-			continue
-		}
-		if hit != nil {
-			return nil, nil
-		}
-		hit = cand
+	if other == nil || other.ID == self.ID || !other.IsActive || other.IsProvisional {
+		return nil, nil
 	}
-	return hit, nil
-}
-
-// compactFold は全角英数字を半角にそろえ、空白をすべて除く。
-func compactFold(s string) string {
-	return strings.Join(strings.Fields(width.Fold.String(s)), "")
+	return other, nil
 }
 
 // hasNewerEDINETReport は、この企業について asOf より新しい期の有報を既に持っているかを返す。

@@ -3,6 +3,10 @@ package edinet
 import (
 	"archive/zip"
 	"bytes"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -31,11 +35,18 @@ const affiliatesHTML = `<?xml version="1.0" encoding="utf-8"?>
 <tr><td colspan="6"><p>（その他の関係会社）</p></td></tr>
 <tr><td><p>架空商事株式会社</p></td><td><p>東京都中央区</p></td><td><p>500</p></td><td><p>商社</p></td><td><p>(被所有)</p><p>25.0</p><p>[1.0]</p></td><td></td></tr>
 <tr><td><p>株式会社テスト二値</p></td><td><p>東京都中央区</p></td><td><p>5</p></td><td><p>不明</p></td><td><p>40.0　10.0</p></td><td></td></tr>
+<tr><td colspan="6"><p>（その他）</p></td></tr>
+<tr><td><p>株式会社テストラムダ</p></td><td><p>東京都港区</p></td><td><p>5</p></td><td><p>不明</p></td><td><p>40.0</p></td><td></td></tr>
 </table>
 <p>（注）２　特定子会社に該当しております。</p>
 <table>
 <tr><td><p>（持分法適用関連会社）</p><p>株式会社テストイータ</p></td><td><p>愛知県名古屋市</p></td><td><p>20</p></td><td><p>物流</p></td><td><p>33.4</p></td><td></td></tr>
 <tr><td><p>列のずれた株式会社</p></td><td><p>33.4</p></td></tr>
+</table>
+<p>主要な損益情報等</p>
+<table>
+<tr><td><p>名称</p></td><td><p>売上高</p></td><td><p>経常利益</p></td><td><p>当期純利益</p></td><td><p>純資産額</p></td><td><p>総資産額</p></td></tr>
+<tr><td><p>株式会社テストアルファ</p></td><td><p>1,000</p></td><td><p>100</p></td><td><p>50</p></td><td><p>80</p></td><td><p>900</p></td></tr>
 </table>
 </ix:nonNumeric>
 </body>
@@ -45,12 +56,12 @@ func xbrlZip(t *testing.T, files map[string]string) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
-	for name, body := range files {
+	for _, name := range slices.Sorted(maps.Keys(files)) {
 		w, err := zw.Create(name)
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, _ = w.Write([]byte(body))
+		_, _ = w.Write([]byte(files[name]))
 	}
 	if err := zw.Close(); err != nil {
 		t.Fatal(err)
@@ -65,9 +76,13 @@ func TestParseAffiliatesZip(t *testing.T) {
 		"XBRL/AuditDoc/jpaud-aar-cn-001_E99999-000_2025-03-31_01_2025-06-25_ixbrl.htm":                    `<html/>`,
 		"XBRL/PublicDoc/jpcrp030000-asr-001_E99999-000_2025-03-31_01_2025-06-25.xbrl":                     `<xbrl/>`,
 	})
-	got, err := ParseAffiliatesZip(z)
+	got, dropped, err := ParseAffiliatesZip(z)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// 捨てた行: 比率が「－」・比率なし（その他3社）・数字が2つ・区分を読み損ねた後の行・列のずれた行・後続の表の行
+	if dropped != 6 {
+		t.Errorf("捨てた行数 = %d, want 6", dropped)
 	}
 
 	want := []struct {
@@ -87,7 +102,7 @@ func TestParseAffiliatesZip(t *testing.T) {
 		for _, a := range got {
 			t.Logf("got: %+v", a)
 		}
-		t.Fatalf("行数 = %d, want %d（比率の無い行・数字が2つある行・列のずれた行・別の表は除く）", len(got), len(want))
+		t.Fatalf("行数 = %d, want %d（比率の無い行・数字が2つある行・区分を読み損ねた後の行・列のずれた行・別の表・後続の損益の表は除く）", len(got), len(want))
 	}
 	for i, w := range want {
 		a := got[i]
@@ -104,7 +119,7 @@ func TestParseAffiliatesZip_NoSection(t *testing.T) {
 	z := xbrlZip(t, map[string]string{
 		"XBRL/PublicDoc/0101010_honbun_ixbrl.htm": `<html xmlns="http://www.w3.org/1999/xhtml"><body><p>関係会社はありません</p></body></html>`,
 	})
-	got, err := ParseAffiliatesZip(z)
+	got, _, err := ParseAffiliatesZip(z)
 	if err != nil || len(got) != 0 {
 		t.Errorf("「関係会社の状況」が無ければ空で返す: %v %v", got, err)
 	}
@@ -115,7 +130,7 @@ func TestParseAffiliatesZip_NotInlineXBRL(t *testing.T) {
 		"ZIPでない":    []byte("not a zip"),
 		"本文のhtmが無い": xbrlZip(t, map[string]string{"PublicDoc/0101010_honbun.htm": "<html/>"}),
 	} {
-		if _, err := ParseAffiliatesZip(z); err == nil {
+		if _, _, err := ParseAffiliatesZip(z); err == nil {
 			t.Errorf("%s: エラーにする", name)
 		}
 	}
@@ -148,5 +163,43 @@ func TestParseVotingRatio(t *testing.T) {
 		if r != c.ratio || owned != c.owned || ok != c.ok {
 			t.Errorf("parseVotingRatio(%q) = %v %v %v, want %v %v %v", c.in, r, owned, ok, c.ratio, c.owned, c.ok)
 		}
+	}
+}
+
+// 1ファイルが壊れていても、次のファイルを読む（レビュー指摘）。
+func TestParseAffiliatesZip_SkipsBrokenFile(t *testing.T) {
+	z := xbrlZip(t, map[string]string{
+		"XBRL/PublicDoc/0000000_header_ixbrl.htm": `<html><body><p`, // タグの途中で切れている
+		"XBRL/PublicDoc/0101010_honbun_ixbrl.htm": affiliatesHTML,
+	})
+	got, _, err := ParseAffiliatesZip(z)
+	if err != nil || len(got) == 0 {
+		t.Errorf("壊れたファイルを飛ばして表を読む: n=%d err=%v", len(got), err)
+	}
+	z = xbrlZip(t, map[string]string{"XBRL/PublicDoc/0000000_header_ixbrl.htm": `<html><body><p`})
+	if _, _, err := ParseAffiliatesZip(z); err == nil {
+		t.Error("読めたファイルが無ければエラーにする")
+	}
+}
+
+// ZIP のエントリ数・読む合計の大きさに上限を設ける（レビュー指摘）。
+func TestParseAffiliatesZip_Limits(t *testing.T) {
+	files := map[string]string{"XBRL/PublicDoc/0101010_honbun_ixbrl.htm": affiliatesHTML}
+	for i := range maxAffiliateZipEntries {
+		files[fmt.Sprintf("XBRL/PublicDoc/images/%05d.png", i)] = "x"
+	}
+	if _, _, err := ParseAffiliatesZip(xbrlZip(t, files)); err == nil {
+		t.Error("エントリ数が上限を超えたらエラーにする")
+	}
+
+	old := maxAffiliateReadBytes
+	t.Cleanup(func() { maxAffiliateReadBytes = old })
+	maxAffiliateReadBytes = int64(len(affiliatesHTML)) + 100
+	z := xbrlZip(t, map[string]string{
+		"XBRL/PublicDoc/0000000_header_ixbrl.htm": `<html xmlns="http://www.w3.org/1999/xhtml"><body>` + strings.Repeat("表紙", 100) + `</body></html>`,
+		"XBRL/PublicDoc/0101010_honbun_ixbrl.htm": affiliatesHTML,
+	})
+	if _, _, err := ParseAffiliatesZip(z); !errors.Is(err, errAffiliateTooLarge) {
+		t.Errorf("読む合計が上限を超えたら、途中までの表を返さずエラーにする: %v", err)
 	}
 }

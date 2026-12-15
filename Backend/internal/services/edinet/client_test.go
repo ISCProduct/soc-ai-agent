@@ -2,6 +2,7 @@ package edinet
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -67,5 +68,20 @@ func TestClient_FetchXBRLZipRequestsType1(t *testing.T) {
 	}
 	if gotPath != "/documents/S1" || gotType != "1" {
 		t.Errorf("path=%q type=%q, want /documents/S1 type=1", gotPath, gotType)
+	}
+}
+
+// 通信の失敗だけを ErrTransport にする（呼び出し側はこれと 429 のときだけその日を打ち切る）。
+func TestClient_TransportErrorIsDistinguished(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	c := NewClient(srv.URL, "dummy-key")
+	if _, err := c.FetchXBRLZip(context.Background(), "S1"); err == nil || errors.Is(err, ErrTransport) {
+		t.Errorf("404 は通信の失敗ではない: %v", err)
+	}
+	srv.Close()
+	if _, err := c.FetchXBRLZip(context.Background(), "S1"); !errors.Is(err, ErrTransport) {
+		t.Errorf("接続できないときは ErrTransport: %v", err)
 	}
 }

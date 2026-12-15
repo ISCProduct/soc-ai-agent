@@ -31,36 +31,81 @@ type Affiliate struct {
 
 const affiliatesElement = "OverviewOfAffiliatedEntitiesTextBlock"
 
-// ParseAffiliatesZip は書類取得 API（type=1）の ZIP から「関係会社の状況」の表を読む。
-// 表が無い書類は空で返す。インライン XBRL の本文が無い ZIP はエラーにする。
-func ParseAffiliatesZip(zipBytes []byte) ([]Affiliate, error) {
+// ZIP を読む上限。エントリ数と、本文の htm を読む合計バイト数（1ファイルは 20MB まで）。
+var (
+	maxAffiliateZipEntries       = 5000
+	maxAffiliateReadBytes  int64 = 100 * 1024 * 1024
+)
+
+const maxAffiliateFileBytes = 20 * 1024 * 1024
+
+// errAffiliateTooLarge は読む上限を超えたこと。途中で切れたファイルの表を一部だけ使わないためのエラー。
+var errAffiliateTooLarge = errors.New("edinet: 本文が読む上限を超えています")
+
+// ParseAffiliatesZip は書類取得 API（type=1）の ZIP から「関係会社の状況」の表を読み、関係会社の行と、
+// 見出しの後で捨てた行の数（比率が決まらない・列がずれた・区分が分からないなど）を返す。
+// 表が無い書類は空で返す。読めないファイルは飛ばして次を読むが、表が見つからず読めないファイルがあればエラーにする。
+// インライン XBRL の本文が無い ZIP・上限を超える ZIP もエラーにする。
+func ParseAffiliatesZip(zipBytes []byte) ([]Affiliate, int, error) {
 	zr, err := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
 	if err != nil {
-		return nil, fmt.Errorf("edinet: ZIP を開けません: %w", err)
+		return nil, 0, fmt.Errorf("edinet: ZIP を開けません: %w", err)
 	}
-	found := false
+	if len(zr.File) > maxAffiliateZipEntries {
+		return nil, 0, fmt.Errorf("edinet: ZIP のエントリが %d 件を超えています", maxAffiliateZipEntries)
+	}
+	var (
+		found   bool
+		readErr error
+		budget  = maxAffiliateReadBytes
+	)
 	for _, zf := range zr.File {
 		if !strings.HasPrefix(zf.Name, "XBRL/PublicDoc/") || !strings.HasSuffix(zf.Name, "_ixbrl.htm") {
 			continue
 		}
 		found = true
-		rc, err := zf.Open()
+		rows, ok, n, err := readAffiliateFile(zf, max(min(budget, maxAffiliateFileBytes), 0))
+		budget -= n
 		if err != nil {
-			return nil, err
-		}
-		rows, ok, err := affiliateTableRows(io.LimitReader(rc, 20*1024*1024))
-		rc.Close()
-		if err != nil {
-			return nil, fmt.Errorf("edinet: %s を読めません: %w", zf.Name, err)
+			readErr = fmt.Errorf("edinet: %s を読めません: %w", zf.Name, err)
+			continue
 		}
 		if ok {
-			return parseAffiliateRows(rows), nil
+			affiliates, dropped := parseAffiliateRows(rows)
+			return affiliates, dropped, nil
 		}
 	}
 	if !found {
-		return nil, errors.New("edinet: ZIP にインライン XBRL の本文がありません")
+		return nil, 0, errors.New("edinet: ZIP にインライン XBRL の本文がありません")
 	}
-	return nil, nil
+	return nil, 0, readErr
+}
+
+// readAffiliateFile は ZIP の1ファイルから表の行を読み、読んだバイト数も返す。
+// limit を超えて読もうとしたら errAffiliateTooLarge（途中で切れた表を使わない）。
+func readAffiliateFile(zf *zip.File, limit int64) ([][]string, bool, int64, error) {
+	rc, err := zf.Open()
+	if err != nil {
+		return nil, false, 0, err
+	}
+	defer rc.Close()
+	cr := &countingReader{r: io.LimitReader(rc, limit+1)}
+	rows, ok, err := affiliateTableRows(cr)
+	if cr.n > limit {
+		return nil, false, cr.n, errAffiliateTooLarge
+	}
+	return rows, ok, cr.n, err
+}
+
+type countingReader struct {
+	r io.Reader
+	n int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
 }
 
 // affiliateTableRows は「関係会社の状況」のテキストブロック内の表の行を、セルの文字列の並びで返す。
@@ -168,54 +213,108 @@ type affiliateColumns struct {
 	width, name, address, ratio int
 }
 
-// parseAffiliateRows は表の行から関係会社の行を取り出す。見出し（「名称」と「議決権」を含む行）で列を決め、
-// 区分の行（（連結子会社）など）で以降の行の区分を決める。比率を1つに決められない行・列数の合わない行は捨てる。
-func parseAffiliateRows(rows [][]string) []Affiliate {
+// parseAffiliateRows は表の行から関係会社の行を取り出し、見出しの後で捨てた行の数も返す。
+// 見出し（「名称」と「議決権」を含む行）で列を決め、区分の行（（連結子会社）など）で以降の行の区分を決める。
+// 見出しらしいのに議決権の列が無い行（後続の「主要な損益情報等」の表など）では列を捨て、続く行を読まない。
+// 区分と読めない括弧書きの行では区分を空にし、前の区分を引きずらない。
+// 比率を1つに決められない行・列数の合わない行は捨てる。
+func parseAffiliateRows(rows [][]string) ([]Affiliate, int) {
 	var (
-		cols     *affiliateColumns
-		category string
-		out      []Affiliate
+		cols       *affiliateColumns
+		seenHeader bool
+		category   string
+		dropped    int
+		out        []Affiliate
 	)
 	for _, row := range rows {
 		if c, ok := headerColumns(row); ok {
-			cols = &c
+			cols, seenHeader, category = &c, true, ""
 			continue
 		}
-		if c, ok := categoryRow(row); ok {
-			category = c
+		if headerLike(row) {
+			cols, category = nil, ""
 			continue
 		}
-		if cols == nil || len(row) != cols.width {
-			continue
-		}
-		// 区分が社名欄の先頭の行に書かれている形（「（連結子会社）\n株式会社…」）。
-		nameLines := strings.Split(row[cols.name], "\n")
-		for len(nameLines) > 1 {
-			c, ok := categoryText(nameLines[0])
-			if !ok {
-				break
+		if c, single := categoryRow(row); single {
+			if c != "" {
+				category = c
+				continue
 			}
-			category, nameLines = c, nameLines[1:]
+			if bracketedShort(row) {
+				// 区分と読めない括弧書き（（その他）など）。前の区分を引きずらない。
+				category = ""
+				continue
+			}
 		}
-		name := cleanName(strings.Join(nameLines, " "))
-		ratio, owned, ok := parseVotingRatio(row[cols.ratio])
-		if name == "" || category == "" || !ok {
+		if !seenHeader {
 			continue
 		}
-		addr := ""
-		if cols.address >= 0 {
-			addr = strings.ReplaceAll(row[cols.address], "\n", "")
+		a, ok := affiliateFromRow(cols, row, &category)
+		if !ok {
+			dropped++
+			continue
 		}
-		out = append(out, Affiliate{
-			Name:     name,
-			Address:  addr,
-			Category: category,
-			Ratio:    ratio,
-			Owned:    owned,
-			Excerpt:  excerpt(category, row),
-		})
+		out = append(out, a)
 	}
-	return out
+	return out, dropped
+}
+
+// affiliateFromRow はデータの行を1件にする。区分が社名欄の先頭の行に書かれている形（「（連結子会社）\n株式会社…」）なら category を更新する。
+func affiliateFromRow(cols *affiliateColumns, row []string, category *string) (Affiliate, bool) {
+	if cols == nil || len(row) != cols.width {
+		return Affiliate{}, false
+	}
+	nameLines := strings.Split(row[cols.name], "\n")
+	for len(nameLines) > 1 {
+		c, ok := categoryText(nameLines[0])
+		if !ok {
+			break
+		}
+		*category, nameLines = c, nameLines[1:]
+	}
+	name := cleanName(strings.Join(nameLines, " "))
+	ratio, owned, ok := parseVotingRatio(row[cols.ratio])
+	if name == "" || *category == "" || !ok {
+		return Affiliate{}, false
+	}
+	addr := ""
+	if cols.address >= 0 {
+		addr = strings.ReplaceAll(row[cols.address], "\n", "")
+	}
+	return Affiliate{
+		Name:     name,
+		Address:  addr,
+		Category: *category,
+		Ratio:    ratio,
+		Owned:    owned,
+		Excerpt:  excerpt(*category, row),
+	}, true
+}
+
+// headerWords は見出しの行に出る言葉。議決権の列が無ければ、関係会社の表ではない見出しとみなす。
+var headerWords = []string{"名称", "会社名", "売上高", "経常利益", "当期純利益", "純資産", "総資産", "主要な損益情報"}
+
+func headerLike(row []string) bool {
+	for _, cell := range row {
+		for _, w := range headerWords {
+			if strings.Contains(cell, w) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// bracketedShort は、空でないセルが1つだけで、短い括弧書きの行かを返す。
+func bracketedShort(row []string) bool {
+	for _, cell := range row {
+		if cell == "" {
+			continue
+		}
+		t := strings.Join(strings.Fields(cell), "")
+		return strings.HasPrefix(t, "(") && strings.HasSuffix(t, ")") && len([]rune(t)) <= 30
+	}
+	return false
 }
 
 func headerColumns(row []string) (affiliateColumns, bool) {
@@ -233,8 +332,8 @@ func headerColumns(row []string) (affiliateColumns, bool) {
 	return c, c.name >= 0 && c.ratio >= 0
 }
 
-// categoryRow は、空でないセルが区分の言葉1つだけの行かを返す。
-func categoryRow(row []string) (string, bool) {
+// categoryRow は、空でないセルが1つだけの行か（single）と、それが区分の言葉ならその区分名を返す。
+func categoryRow(row []string) (category string, single bool) {
 	text := ""
 	for _, cell := range row {
 		if cell == "" {
@@ -245,7 +344,11 @@ func categoryRow(row []string) (string, bool) {
 		}
 		text = cell
 	}
-	return categoryText(text)
+	if text == "" {
+		return "", false
+	}
+	c, _ := categoryText(text)
+	return c, true
 }
 
 var categoryWords = []string{"子会社", "関連会社", "親会社", "関係会社"}

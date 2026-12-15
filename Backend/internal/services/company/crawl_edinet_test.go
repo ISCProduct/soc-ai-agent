@@ -20,6 +20,7 @@ import (
 	"Backend/internal/models"
 	"Backend/internal/services/company"
 	"Backend/internal/services/edinet"
+	"Backend/internal/services/houjinbangou"
 )
 
 // fakeEDINET は日付ごとの書類一覧と、書類ごとの ZIP を返す。値は合成データ。
@@ -124,11 +125,14 @@ func day(offset int) string {
 	return time.Date(n.Year(), n.Month(), n.Day(), 0, 0, 0, 0, jst).AddDate(0, 0, offset).Format("2006-01-02")
 }
 
-func newEDINETService(t *testing.T, cursor string, fe *fakeEDINET, fr *fakeResearch) (*company.CrawlService, *fakeCrawlRepo) {
+func newEDINETService(t *testing.T, cursor string, fe *fakeEDINET, fr *fakeResearch, others ...models.Company) (*company.CrawlService, *fakeCrawlRepo) {
 	t.Helper()
 	repo := &mocks.CompanyRepositoryMock{}
-	repo.On("FindByCorporateNumber", "1000000000001").Return(&models.Company{ID: 1, IsActive: true}, nil)
+	repo.On("FindByCorporateNumber", "1000000000001").Return(&models.Company{ID: 1, IsActive: true, CorporateNumber: "1000000000001"}, nil)
 	repo.On("FindByCorporateNumber", "1000000000002").Return(&models.Company{ID: 2, IsActive: false}, nil)
+	for _, c := range others {
+		repo.On("FindByCorporateNumber", c.CorporateNumber).Return(&c, nil)
+	}
 	repo.On("FindByCorporateNumber", mock.Anything).Return(nil, gorm.ErrRecordNotFound)
 	cr := &fakeCrawlRepo{src: models.CrawlSource{ID: 9, TargetType: "edinet_daily", ScheduleType: "daily", ScheduleTime: "05:00", ProgressCursor: cursor}}
 	svc := company.NewCrawlService(cr, repo, nil, nil)
@@ -255,15 +259,10 @@ func TestCrawlService_EDINETDaily_FailureHandling(t *testing.T) {
 	})
 }
 
-// fakeRelations は社名での検索結果を返し、保存された資本関係を (親, 子, 種別) ごとに1行として覚える。
+// fakeRelations は保存された資本関係を (親, 子, 種別) ごとに1行として覚える。
 type fakeRelations struct {
-	byName map[string][]models.Company
-	saved  map[string]models.CompanyRelation
-	calls  int
-}
-
-func (f *fakeRelations) FindActiveCompaniesByName(_ context.Context, name string) ([]models.Company, error) {
-	return f.byName[name], nil
+	saved map[string]models.CompanyRelation
+	calls int
 }
 
 func (f *fakeRelations) UpsertSourcedCapitalRelation(_ context.Context, rel *models.CompanyRelation) error {
@@ -277,6 +276,26 @@ func (f *fakeRelations) UpsertSourcedCapitalRelation(_ context.Context, rel *mod
 
 func relKey(parent, child uint, typ string) string {
 	return fmt.Sprintf("%d>%d:%s", parent, child, typ)
+}
+
+// fakeNumberFinder は「社名|住所」ごとに法人番号の検索結果を返し、呼ばれた組を覚える。
+type fakeNumberFinder struct {
+	disabled bool
+	byKey    map[string]string // 値は法人番号。無ければ「決められない」（nil）
+	err      error
+	calls    []string
+}
+
+func (f *fakeNumberFinder) Enabled() bool { return !f.disabled }
+func (f *fakeNumberFinder) ResolveCorporateNumber(_ context.Context, name, hint string) (*houjinbangou.Corporation, error) {
+	f.calls = append(f.calls, name+"|"+hint)
+	if f.err != nil {
+		return nil, f.err
+	}
+	if n, ok := f.byKey[name+"|"+hint]; ok {
+		return &houjinbangou.Corporation{CorporateNumber: n, Name: name}, nil
+	}
+	return nil, nil
 }
 
 // affiliatesZip は type=1 の ZIP（インライン XBRL の「関係会社の状況」）を作る。社名・所在地はすべて架空。
@@ -301,7 +320,17 @@ func annualXBRL(docID string) edinet.Document {
 	return d
 }
 
-// 関係会社の状況から、自社 DB の会社と社名の完全一致＋所在地で1社に決まる行だけを、出典つきで保存する（SOCAIAGENT-1001）。
+// newAffiliatesService は1日分の書類 S1（type=1 の ZIP 付き）を処理するサービスを作る。
+func newAffiliatesService(t *testing.T, fe *fakeEDINET, finder *fakeNumberFinder, others ...models.Company) (*company.CrawlService, *fakeCrawlRepo, *fakeRelations) {
+	t.Helper()
+	svc, cr := newEDINETService(t, day(-3), fe, &fakeResearch{}, others...)
+	rel := &fakeRelations{}
+	svc.SetEDINETRelationStore(rel)
+	svc.SetCorporateNumberFinder(finder)
+	return svc, cr, rel
+}
+
+// 関係会社の状況から、社名＋住所で法人番号が1件に決まり、その法人番号の有効・非仮の会社がある行だけを、出典つきで保存する（SOCAIAGENT-1001）。
 func TestCrawlService_EDINETAffiliates_SavesOnlyMatchedRows(t *testing.T) {
 	rows := `<tr><td colspan="6">（親会社）</td></tr>
 <tr><td>架空持株会社株式会社</td><td>東京都千代田区</td><td>1,000</td><td>持株会社</td><td>被所有 52.3</td><td></td></tr>
@@ -310,43 +339,48 @@ func TestCrawlService_EDINETAffiliates_SavesOnlyMatchedRows(t *testing.T) {
 <tr><td>株式会社テストベータ</td><td>大阪府大阪市北区</td><td>50</td><td>開発</td><td><p>60.0</p><p>(10.0)</p></td><td></td></tr>
 <tr><td>株式会社テストガンマ</td><td>東京都港区</td><td>50</td><td>開発</td><td>70.0</td><td></td></tr>
 <tr><td>株式会社テストデルタ</td><td>福岡県福岡市</td><td>30</td><td>保守</td><td>80.0</td><td></td></tr>
-<tr><td>株式会社テストイプシロン</td><td>東京都渋谷区</td><td>10</td><td>研究</td><td>90.0</td><td></td></tr>
+<tr><td>株式会社テストイオタ</td><td>東京都港区</td><td>30</td><td>保守</td><td>80.0</td><td></td></tr>
+<tr><td>株式会社テストイプシロン</td><td>東京都</td><td>10</td><td>研究</td><td>90.0</td><td></td></tr>
 <tr><td>株式会社テストエータ</td><td>東京都港区</td><td>10</td><td>研究</td><td>被所有 30.0</td><td></td></tr>
 <tr><td>株式会社テストシータ</td><td></td><td>10</td><td>研究</td><td>100.0</td><td></td></tr>
+<tr><td>TEST GAMMA INC.</td><td>米国ニューヨーク州ニューヨーク市</td><td>10</td><td>販売</td><td>100.0</td><td></td></tr>
 <tr><td>架空本体株式会社</td><td>東京都品川区</td><td>10</td><td>研究</td><td>100.0</td><td></td></tr>
 <tr><td colspan="6">（持分法適用関連会社）</td></tr>
-<tr><td>株式会社テストゼータ</td><td>愛知県名古屋市</td><td>20</td><td>物流</td><td>33.4</td><td></td></tr>`
-	rel := &fakeRelations{byName: map[string][]models.Company{
-		"架空持株会社株式会社":  {{ID: 10, Name: "架空持株会社株式会社", Location: "東京都千代田区丸の内9-9-9", IsActive: true}},
-		"株式会社テストアルファ": {{ID: 11, Name: "株式会社テストアルファ", Location: "東京都港区芝浦9-9", IsActive: true}},
-		// 同じ社名でも所在地が違えば別の会社として扱う
-		"株式会社テストベータ": {{ID: 12, Name: "株式会社テストベータ", Location: "東京都新宿区", IsActive: true}},
-		// 社名も所在地も同じ会社が2社あれば決められない
-		"株式会社テストガンマ": {
-			{ID: 13, Name: "株式会社テストガンマ", Location: "東京都港区海岸", IsActive: true},
-			{ID: 14, Name: "株式会社テストガンマ", Location: "東京都港区芝", IsActive: true},
-		},
-		// 所在地が空なら確かめられない
-		"株式会社テストイプシロン": {{ID: 16, Name: "株式会社テストイプシロン", IsActive: true}},
-		// 子会社の区分なのに「被所有」と書かれた行は向きを決められない
-		"株式会社テストエータ": {{ID: 17, Name: "株式会社テストエータ", Location: "東京都港区", IsActive: true}},
-		// 住所欄が空なら所在地を確かめられない
-		"株式会社テストシータ": {{ID: 18, Name: "株式会社テストシータ", Location: "東京都港区", IsActive: true}},
-		// 提出会社自身には結ばない
-		"架空本体株式会社":   {{ID: 1, Name: "架空本体株式会社", Location: "東京都品川区", IsActive: true}},
-		"株式会社テストゼータ": {{ID: 15, Name: "株式会社テストゼータ", Location: "愛知県名古屋市中区", IsActive: true}},
+<tr><td>株式会社テストゼータ</td><td>愛知県名古屋市</td><td>20</td><td>物流</td><td>33.4</td><td></td></tr>
+<tr><td colspan="6">（親会社）</td></tr>
+<tr><td>株式会社テストカッパ</td><td>東京都中央区</td><td>20</td><td>物流</td><td>60.0</td><td></td></tr>`
+	finder := &fakeNumberFinder{byKey: map[string]string{
+		"架空持株会社株式会社|東京都千代田区": "2000000000010",
+		"株式会社テストアルファ|東京都港区":  "2000000000011",
+		// 株式会社テストベータ は法人番号が1件に決まらない
+		"株式会社テストガンマ|東京都港区":   "2000000000013", // 仮の会社
+		"株式会社テストデルタ|福岡県福岡市":  "2000000000014", // 自社の DB に無い
+		"株式会社テストイオタ|東京都港区":   "2000000000016", // 停止中の会社
+		"架空本体株式会社|東京都品川区":    "1000000000001", // 提出会社自身
+		"株式会社テストゼータ|愛知県名古屋市": "2000000000015",
 	}}
 	fe := &fakeEDINET{
 		docsByDate: map[string][]edinet.Document{day(-2): {annualXBRL("S1")}},
 		xbrl:       map[string][]byte{"S1": affiliatesZip(t, rows)},
 	}
-	svc, cr := newEDINETService(t, day(-3), fe, &fakeResearch{})
-	svc.SetEDINETRelationStore(rel)
+	svc, cr, rel := newAffiliatesService(t, fe, finder,
+		models.Company{ID: 10, CorporateNumber: "2000000000010", IsActive: true},
+		models.Company{ID: 11, CorporateNumber: "2000000000011", IsActive: true},
+		models.Company{ID: 13, CorporateNumber: "2000000000013", IsActive: true, IsProvisional: true},
+		models.Company{ID: 16, CorporateNumber: "2000000000016", IsActive: false},
+		models.Company{ID: 15, CorporateNumber: "2000000000015", IsActive: true},
+	)
 
 	_, err := svc.RunSource(9)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"S1"}, fe.xbrlFetched)
 	assert.Equal(t, day(-1), cr.src.ProgressCursor)
+	// 住所が市区町村まで無い行・空の行・海外の行・区分と被所有が食い違う行は、法人番号を引かない。
+	assert.Equal(t, []string{
+		"架空持株会社株式会社|東京都千代田区", "株式会社テストアルファ|東京都港区", "株式会社テストベータ|大阪府大阪市北区",
+		"株式会社テストガンマ|東京都港区", "株式会社テストデルタ|福岡県福岡市", "株式会社テストイオタ|東京都港区",
+		"架空本体株式会社|東京都品川区", "株式会社テストゼータ|愛知県名古屋市",
+	}, finder.calls)
 
 	keys := make([]string, 0, len(rel.saved))
 	for k := range rel.saved {
@@ -373,6 +407,9 @@ func TestCrawlService_EDINETAffiliates_SavesOnlyMatchedRows(t *testing.T) {
 	assert.Contains(t, sub.SourceExcerpt, "株式会社テストアルファ")
 	require.NotNil(t, sub.SourceAsOf)
 	assert.Equal(t, "2025-03-31", sub.SourceAsOf.Format("2006-01-02"), "基準日は事業年度末")
+	// DATE の列に入れる値は、DB 接続の loc（Local）の0時で作る（JST の0時だと UTC の環境で前日になる）。
+	assert.Equal(t, time.Local, sub.SourceAsOf.Location())
+	assert.Zero(t, sub.SourceAsOf.Hour())
 	assert.NotNil(t, sub.SourceFetchedAt)
 
 	// 同じ書類をもう一度流しても、同じ (親, 子, 種別) への保存になり行は増えない。
@@ -383,45 +420,68 @@ func TestCrawlService_EDINETAffiliates_SavesOnlyMatchedRows(t *testing.T) {
 	assert.Equal(t, 6, rel.calls)
 }
 
-// type=1 の取得・読み取りの失敗の扱い。
+// 1書類で法人番号を引く回数には上限がある（国税庁 API を1書類で使い切らない）。
+func TestCrawlService_EDINETAffiliates_LookupLimit(t *testing.T) {
+	var rows strings.Builder
+	rows.WriteString(`<tr><td colspan="6">（連結子会社）</td></tr>`)
+	for i := range 40 {
+		fmt.Fprintf(&rows, `<tr><td>株式会社テスト%03d</td><td>東京都港区</td><td>1</td><td>開発</td><td>100.0</td><td></td></tr>`, i)
+	}
+	finder := &fakeNumberFinder{}
+	fe := &fakeEDINET{
+		docsByDate: map[string][]edinet.Document{day(-2): {annualXBRL("S1")}},
+		xbrl:       map[string][]byte{"S1": affiliatesZip(t, rows.String())},
+	}
+	svc, cr, _ := newAffiliatesService(t, fe, finder)
+	_, err := svc.RunSource(9)
+	require.NoError(t, err)
+	assert.Len(t, finder.calls, 30)
+	assert.Equal(t, day(-1), cr.src.ProgressCursor)
+}
+
+// type=1 の取得・読み取り、法人番号の検索の失敗と、取り込まない書類の扱い。
 func TestCrawlService_EDINETAffiliates_Failures(t *testing.T) {
-	t.Run("type=1 の取得に失敗したら日を進めない", func(t *testing.T) {
-		fe := &fakeEDINET{
-			docsByDate: map[string][]edinet.Document{day(-2): {annualXBRL("S1")}},
-			xbrlErr:    map[string]error{"S1": edinet.ErrRateLimited},
+	doc := func(mod func(*edinet.Document)) map[string][]edinet.Document {
+		d := annualXBRL("S1")
+		if mod != nil {
+			mod(&d)
 		}
-		svc, cr := newEDINETService(t, day(-3), fe, &fakeResearch{})
-		svc.SetEDINETRelationStore(&fakeRelations{})
-		_, _ = svc.RunSource(9)
-		assert.Equal(t, day(-3), cr.src.ProgressCursor)
-	})
-	t.Run("type=1 が読めなければ関係は保存せず先へ進む", func(t *testing.T) {
-		fe := &fakeEDINET{
-			docsByDate: map[string][]edinet.Document{day(-2): {annualXBRL("S1")}},
-			xbrl:       map[string][]byte{"S1": []byte("not a zip")},
-		}
-		rel := &fakeRelations{}
-		svc, cr := newEDINETService(t, day(-3), fe, &fakeResearch{})
-		svc.SetEDINETRelationStore(rel)
+		return map[string][]edinet.Document{day(-2): {d}}
+	}
+	tests := []struct {
+		name        string
+		fe          *fakeEDINET
+		finder      *fakeNumberFinder
+		wantCursor  string
+		wantFetched bool
+	}{
+		{"429 は日を進めない", &fakeEDINET{docsByDate: doc(nil), xbrlErr: map[string]error{"S1": edinet.ErrRateLimited}}, &fakeNumberFinder{}, day(-3), true},
+		{"通信の失敗は日を進めない", &fakeEDINET{docsByDate: doc(nil), xbrlErr: map[string]error{"S1": fmt.Errorf("%w: reset", edinet.ErrTransport)}}, &fakeNumberFinder{}, day(-3), true},
+		{"404 などの失敗は飛ばして進める", &fakeEDINET{docsByDate: doc(nil), xbrlErr: map[string]error{"S1": errors.New("edinet: /documents/S1 がステータス 404 を返しました")}}, &fakeNumberFinder{}, day(-1), true},
+		{"type=1 が読めなければ先へ進む", &fakeEDINET{docsByDate: doc(nil), xbrl: map[string][]byte{"S1": []byte("not a zip")}}, &fakeNumberFinder{}, day(-1), true},
+		{"法人番号の API キーが無ければ type=1 を取らない", &fakeEDINET{docsByDate: doc(nil)}, &fakeNumberFinder{disabled: true}, day(-1), false},
+		{"事業年度末の無い書類は基準日を付けられないので取らない", &fakeEDINET{docsByDate: doc(func(d *edinet.Document) { d.PeriodEnd = "" })}, &fakeNumberFinder{}, day(-1), false},
+		{"XBRL の無い書類は type=1 を取らない", &fakeEDINET{docsByDate: doc(func(d *edinet.Document) { d.XBRLFlag = "0" })}, &fakeNumberFinder{}, day(-1), false},
+		{"訂正有報は取らない", &fakeEDINET{docsByDate: doc(func(d *edinet.Document) { d.DocTypeCode = "130" })}, &fakeNumberFinder{}, day(-1), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			svc, cr, rel := newAffiliatesService(t, tt.fe, tt.finder)
+			_, _ = svc.RunSource(9)
+			assert.Equal(t, tt.wantCursor, cr.src.ProgressCursor)
+			assert.Equal(t, tt.wantFetched, len(tt.fe.xbrlFetched) > 0)
+			assert.Zero(t, rel.calls)
+		})
+	}
+	t.Run("法人番号の検索に失敗したらその書類の関係会社は飛ばして進める", func(t *testing.T) {
+		rows := `<tr><td colspan="6">（連結子会社）</td></tr><tr><td>株式会社テストアルファ</td><td>東京都港区</td><td>1</td><td>開発</td><td>100.0</td><td></td></tr><tr><td>株式会社テストベータ</td><td>東京都港区</td><td>1</td><td>開発</td><td>100.0</td><td></td></tr>`
+		fe := &fakeEDINET{docsByDate: doc(nil), xbrl: map[string][]byte{"S1": affiliatesZip(t, rows)}}
+		finder := &fakeNumberFinder{err: errors.New("houjinbangou: 500")}
+		svc, cr, rel := newAffiliatesService(t, fe, finder)
 		_, err := svc.RunSource(9)
 		require.NoError(t, err)
 		assert.Equal(t, day(-1), cr.src.ProgressCursor)
+		assert.Len(t, finder.calls, 1)
 		assert.Zero(t, rel.calls)
-	})
-	t.Run("事業年度末の無い書類は基準日を付けられないので取らない", func(t *testing.T) {
-		d := annualXBRL("S1")
-		d.PeriodEnd = ""
-		fe := &fakeEDINET{docsByDate: map[string][]edinet.Document{day(-2): {d}}}
-		svc, _ := newEDINETService(t, day(-3), fe, &fakeResearch{})
-		svc.SetEDINETRelationStore(&fakeRelations{})
-		_, _ = svc.RunSource(9)
-		assert.Empty(t, fe.xbrlFetched)
-	})
-	t.Run("XBRL の無い書類は type=1 を取らない", func(t *testing.T) {
-		fe := &fakeEDINET{docsByDate: map[string][]edinet.Document{day(-2): {annual("S1", "1000000000001", "2025-03-31")}}}
-		svc, _ := newEDINETService(t, day(-3), fe, &fakeResearch{})
-		svc.SetEDINETRelationStore(&fakeRelations{})
-		_, _ = svc.RunSource(9)
-		assert.Empty(t, fe.xbrlFetched)
 	})
 }
