@@ -5,6 +5,7 @@ import (
 	"Backend/internal/services/email"
 	"Backend/internal/services/refreshtoken"
 	"Backend/internal/services/shared"
+	"Backend/internal/services/tenantbinding"
 	"context"
 	"log"
 )
@@ -24,6 +25,14 @@ type AuthService struct {
 	schoolRepo       repository.SchoolRepository
 	scoutIndexSyncer ScoutIndexSyncer
 	resendLimiter    ResendLimiter
+	// binder はメールのドメインから学園に結び付け、学園のサブドメインへ移すかを決める（SOCAIAGENT-988）。
+	// nil のときはドメインを見ず、別の学園のサブドメインなら拒否する従来の判定だけを行う。
+	binder *tenantbinding.Binder
+}
+
+// SetTenantBinder はメールのドメインでの学園の判別を注入する（SOCAIAGENT-988）。
+func (s *AuthService) SetTenantBinder(b *tenantbinding.Binder) {
+	s.binder = b
 }
 
 // CompanyOwnershipClaimer は本登録時に企業クレームを行う（#754）
@@ -134,6 +143,9 @@ type RegisterRequest struct {
 type LoginRequest struct {
 	Email    string `json:"email"    validate:"required"`
 	Password string `json:"password" validate:"required"`
+	// HandoffBind はルートのホストで始めたログインの照合値（base64url(SHA-256(verifier))）。
+	// あれば学園のサブドメインへの案内のときに、そこで交換する使い捨てコードを出す（SOCAIAGENT-988）。
+	HandoffBind string `json:"handoff_bind,omitempty"`
 }
 
 // UpdateProfileRequest プロフィール更新リクエスト
