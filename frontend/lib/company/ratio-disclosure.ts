@@ -38,18 +38,21 @@ export type RatioEvidence = {
 /**
  * 保有割合の表示文言。出典（URL か抜粋）と認めた出典種別が無い比率は null（どの図にも出さない）。
  * text は詳細・カード・文章の一覧用、short は線のラベル用。確認済みでない値は「未確認」を文字で添える。
+ * source は出典リンク（資料名か種別名と、安全な URL）。URL が無い・http(s) でないときは null。
  * holder は持つ側（親側）の社名。preferTitle は詳細向けで、資料名があれば種別名の代わりに使う。
  */
-export function ratioDisclosure(edge: RatioEvidence, { holder, preferTitle = false }: { holder?: string; preferTitle?: boolean } = {}): { text: string; short: string } | null {
+export function ratioDisclosure(edge: RatioEvidence, { holder, preferTitle = false }: { holder?: string; preferTitle?: boolean } = {}): { text: string; short: string; source: { label: string; url: string } | null } | null {
   const { ratio } = edge
   if (typeof ratio !== 'number' || !(ratio > 0 && ratio <= 100)) return null
   const label = RATIO_SOURCE_LABELS.get(edge.source_type?.trim().toLowerCase() ?? '')
-  if (!label || (!safeSourceURL(edge.source_url) && !edge.source_excerpt?.trim())) return null
+  const url = safeSourceURL(edge.source_url)
+  if (!label || (!url && !edge.source_excerpt?.trim())) return null
   const source = (preferTitle && edge.source_title?.trim()) || label
   const percent = formatPercent(ratio)
   const unverified = edge.verification_status !== 'verified'
   return {
     text: `${holder ? `${holder}の` : ''}保有割合 ${percent}（${formatAsOf(edge.source_as_of) ?? '基準日未確認'}・${source}${unverified ? '・未確認' : ''}）`,
     short: unverified ? `${percent}（未確認）` : percent,
+    source: url ? { label: edge.source_title?.trim() || label, url } : null,
   }
 }

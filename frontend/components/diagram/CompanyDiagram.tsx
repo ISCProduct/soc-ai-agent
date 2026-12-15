@@ -173,13 +173,15 @@ export default function CompanyDiagram({ companyId, diagramType }: CompanyDiagra
                 rel.parent_id && rel.child_id &&
                 relatedIds.has(rel.parent_id) && relatedIds.has(rel.child_id)
             )
-            .map((rel, idx) => ({
+            .map((rel, idx) => {
+                const ratio = ratioDisclosure(rel, { holder: getCompanyName(Number(rel.parent_id)) });
+                return {
                 id: `capital-${idx}`,
                 source: String(rel.parent_id),
                 target: String(rel.child_id),
                 type: 'custom',
-                label: ratioDisclosure(rel)?.short ?? '',
-                data: { kind: rel.relation_type === 'capital_affiliate' ? '関連会社' : '子会社', ratioText: ratioDisclosure(rel, { holder: getCompanyName(Number(rel.parent_id)) })?.text },
+                label: ratio?.short ?? '',
+                data: { kind: rel.relation_type === 'capital_affiliate' ? '関連会社' : '子会社', ratioText: ratio?.text, ratioSource: ratio?.source ?? undefined },
                 animated: false,
                 style: {
                     stroke: '#555',
@@ -190,7 +192,8 @@ export default function CompanyDiagram({ companyId, diagramType }: CompanyDiagra
                     type: MarkerType.ArrowClosed,
                     color: '#555',
                 },
-            }));
+                };
+            });
     }, [relations, getCompanyName]);
 
     const createBusinessNodes = useCallback((focusCompanyId: number): Node[] => {
@@ -374,6 +377,7 @@ export default function CompanyDiagram({ companyId, diagramType }: CompanyDiagra
                 companyCount={flowNodes.length}
                 getCompanyName={getCompanyName}
                 focusCompanyId={companyId}
+                listMaxHeight={400}
             />
         </Box>
     );

@@ -25,6 +25,8 @@ import {
 } from '@/lib/company/data'
 import { edgeTypes } from './CustomEdge'
 import { createDiagramData } from './createDiagramData'
+import { resolveCompanyNameFromRelations } from '../utils'
+import { RelationTextList, type RelationEdgeData } from '@/components/diagram/RelationTextList'
 
 export interface CompanyRelationDiagramProps {
   companyId: string
@@ -52,7 +54,7 @@ export default function CompanyRelationDiagram({
   )
 
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([])
-  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([])
+  const [edges, setEdges, onEdgesChange] = useEdgesState<RelationEdgeData>([])
 
   useEffect(() => {
     setNodes(diagram.nodes)
@@ -94,6 +96,7 @@ export default function CompanyRelationDiagram({
   }
 
   return (
+    <>
     <Box sx={{ height: { xs: 320, sm: 450, md: 600 } }}>
       {type === 'capital' ? (
         <Box sx={{ mb: 2, display: 'flex', gap: 3, fontSize: '12px', flexWrap: 'wrap' }}>
@@ -105,6 +108,7 @@ export default function CompanyRelationDiagram({
             <Box sx={{ width: 40, height: 2, borderTop: '2px dashed #555' }} />
             <span>関連会社（破線）</span>
           </Box>
+          <span>数字は出典のある保有割合（線の上の数字）</span>
           {Object.entries(marketLabels).map(([key, label]) => (
             <Box key={key} sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
               <Box sx={{ width: 16, height: 16, bgcolor: marketColors[key as MarketType], borderRadius: '50%' }} />
@@ -158,5 +162,14 @@ export default function CompanyRelationDiagram({
         </ReactFlow>
       </Box>
     </Box>
+    {/* 図と同じ内容の文章による代替（比率は基準日・出典リンクつき）。図の高さは変えず、その下に置く */}
+    <RelationTextList
+      edges={edges}
+      companyCount={diagram.nodes.length}
+      getCompanyName={(id) => resolveCompanyNameFromRelations(id, relations)}
+      focusCompanyId={Number(companyId)}
+      listMaxHeight={400}
+    />
+    </>
   )
 }

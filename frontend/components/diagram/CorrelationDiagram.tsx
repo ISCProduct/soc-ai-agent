@@ -213,13 +213,14 @@ export default function CorrelationDiagram({ initialCompanyId = null }: Correlat
 
         relations.forEach((rel, idx) => {
             if (type === 'capital' && rel.relation_type.startsWith('capital') && rel.parent_id && rel.child_id) {
+                const ratio = ratioDisclosure(rel, { holder: getCompanyName(rel.parent_id) });
                 edges.push({
                     id: `capital-${idx}`,
                     source: String(rel.parent_id),
                     target: String(rel.child_id),
                     type: 'custom',
-                    label: ratioDisclosure(rel)?.short ?? '',
-                    data: { kind: rel.relation_type === 'capital_affiliate' ? '関連会社' : '子会社', ratioText: ratioDisclosure(rel, { holder: getCompanyName(rel.parent_id) })?.text },
+                    label: ratio?.short ?? '',
+                    data: { kind: rel.relation_type === 'capital_affiliate' ? '関連会社' : '子会社', ratioText: ratio?.text, ratioSource: ratio?.source ?? undefined },
                     style: {
                         stroke: '#555',
                         strokeWidth: 2,

@@ -5,6 +5,7 @@ import type { Edge } from 'reactflow'
 import CompanyDiagram from '@/components/diagram/CompanyDiagram'
 import CorrelationDiagram from '@/components/diagram/CorrelationDiagram'
 import CompanyRelationGraph from '@/components/admin/CompanyRelationGraph'
+import CompanyRelationDiagram from '@/app/results/components/CompanyRelationDiagram'
 import { describeRelationEdge, type RelationEdgeData } from '@/components/diagram/RelationTextList'
 import { fetchCompanyMarketInfo, fetchCompanyRelations, type CapitalRelation } from '@/lib/company/data'
 
@@ -25,6 +26,8 @@ const evidence = { source_type: 'official_document', source_url: 'https://exampl
 const relations: CapitalRelation[] = [
   { id: 1, parent_id: 1, child_id: 2, relation_type: 'capital_subsidiary', ratio: 100, description: '', ...evidence, parent: { id: 1, name: '架空HD' }, child: { id: 2, name: '架空ソフト' } },
   { id: 2, parent_id: 1, child_id: 3, relation_type: 'capital_subsidiary', ratio: 80, description: '', parent: { id: 1, name: '架空HD' }, child: { id: 3, name: '架空データ' } },
+  // 抜粋があるので比率は出すが、URL がスクリプトなのでリンクは作らない
+  { id: 3, parent_id: 1, child_id: 4, relation_type: 'capital_subsidiary', ratio: 30, description: '', ...evidence, source_url: 'javascript:alert(1)', source_title: '架空 危険な資料', source_excerpt: '所有割合 30%', parent: { id: 1, name: '架空HD' }, child: { id: 4, name: '架空ネット' } },
 ]
 const sourcedText = '架空HD → 架空ソフト：子会社、架空HDの保有割合 100%（2026年6月30日時点・公式資料）'
 
@@ -43,11 +46,30 @@ async function expectRatioWiring() {
   fireEvent.click(screen.getByRole('button', { name: /関係を一覧で見る/ }))
   expect(screen.getByText(sourcedText)).toBeInTheDocument()
   expect(screen.queryByText(/80%/)).not.toBeInTheDocument()
+  // 出典をたどれる。スクリプトURLの出典はリンクにしない
+  const link = screen.getByRole('link', { name: /出典: 架空HD 招集通知/ })
+  expect(link).toHaveAttribute('href', 'https://example.com/report')
+  expect(link).toHaveAttribute('target', '_blank')
+  expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+  expect(screen.getByText(/架空HDの保有割合 30%/)).toBeInTheDocument()
+  expect(screen.queryByRole('link', { name: /危険な資料/ })).not.toBeInTheDocument()
+  expect(screen.getAllByRole('link')).toHaveLength(1)
 }
 
 test('企業詳細の資本関係図: 出典のある比率だけを線と文章の一覧に出す', async () => {
   render(<CompanyDiagram companyId={1} diagramType="capital" />)
   await expectRatioWiring()
+})
+test('企業詳細の図の一覧は、長くなった文が読めるよう高さの上限を広げる', async () => {
+  render(<CompanyDiagram companyId={1} diagramType="capital" />)
+  fireEvent.click(await screen.findByRole('button', { name: /関係を一覧で見る/ }))
+  expect(screen.getByRole('region', { name: /関係の一覧/ })).toHaveStyle({ maxHeight: '400px' })
+})
+test('結果画面の図: 凡例で数字の意味を示し、文章の一覧に比率と出典リンクを出す', async () => {
+  render(<CompanyRelationDiagram companyId="1" type="capital" relations={relations} marketInfo={[]} loading={false} error={null} />)
+  expect(screen.getByText('数字は出典のある保有割合（線の上の数字）')).toBeInTheDocument()
+  await expectRatioWiring()
+  expect(screen.getByRole('region', { name: /関係の一覧/ })).toHaveStyle({ maxHeight: '400px' })
 })
 test('相関図（一覧つき）: 出典のある比率だけを線と文章の一覧に出す', async () => {
   render(<CorrelationDiagram initialCompanyId={1} />)

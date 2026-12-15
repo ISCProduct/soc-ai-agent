@@ -24,7 +24,17 @@ describe('ratioDisclosure: 出典のある保有割合だけを表示する', ()
     ['年月だけ', { ...sourced, source_as_of: '2026-06' }, {}, '保有割合 100%（基準日未確認・有価証券報告書）', '100%'],
     ['大文字の種別', { ...sourced, source_type: ' Press_Release ' }, {}, '保有割合 100%（2026年6月30日時点・プレスリリース）', '100%'],
   ])('%s', (_, edge, options, text, short) => {
-    expect(ratioDisclosure(edge, options)).toEqual({ text, short })
+    expect(ratioDisclosure(edge, options)).toMatchObject({ text, short })
+  })
+  test.each([
+    ['資料名があれば資料名でリンク', sourced, { label: '架空HD 有価証券報告書', url: 'https://example.com/yuho' }],
+    ['資料名が無ければ種別名でリンク', { ...sourced, source_title: '' }, { label: '有価証券報告書', url: 'https://example.com/yuho' }],
+    ['URL が無ければリンクは作らない（抜粋で表示はする）', { ...sourced, source_url: '' }, null],
+    ['スクリプトURLではリンクを作らない（抜粋で表示はする）', { ...sourced, source_url: 'javascript:alert(1)' }, null],
+  ])('出典リンク: %s', (_, edge, source) => {
+    const disclosure = ratioDisclosure(edge)
+    expect(disclosure).not.toBeNull()
+    expect(disclosure?.source).toEqual(source)
   })
   test.each([
     [0.04, '0.1%未満'], [0.1, '0.1%'], [57.3, '57.3%'], [33.333, '33.3%'], [99.96, '99.9%'], [100, '100%'],
