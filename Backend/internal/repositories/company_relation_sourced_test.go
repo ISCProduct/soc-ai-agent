@@ -5,10 +5,12 @@ package repositories_test
 
 import (
 	"context"
+	"database/sql/driver"
 	"testing"
 	"time"
 
 	sqlmock "github.com/DATA-DOG/go-sqlmock"
+	mysqlDriver "github.com/go-sql-driver/mysql"
 
 	"Backend/internal/models"
 )
@@ -23,13 +25,24 @@ func unverifiedIRRelation() *models.CompanyRelation {
 		RelationType:    "capital_subsidiary",
 		Ratio:           &ratio,
 		SourceType:      "ir",
-		SourceURL:       "https://example.co.jp/ir/group/",
-		SourceExcerpt:   "株式会社サンプル子 東京都港区 60%",
+		SourceURL:       "https://kakuu.example.invalid/ir/group/",
+		SourceExcerpt:   "株式会社架空子会社 東京都港区 出資比率 60%",
 		SourceFetchedAt: &now,
 	}
 }
 
 var capitalRowColumns = []string{"id", "parent_id", "child_id", "relation_type", "ratio", "description", "source_type", "verification_status", "is_active"}
+
+// saveArgsWithID は gorm の Save（全21列の UPDATE）の引数。最後の WHERE id だけを確かめる。
+func saveArgsWithID(id int) []driver.Value {
+	args := make([]driver.Value, 0, 22)
+	for range 21 {
+		args = append(args, sqlmock.AnyArg())
+	}
+	return append(args, id)
+}
+
+const selectPairForUpdate = "SELECT .* FROM `company_relations` .*ORDER BY id.*FOR UPDATE"
 
 func TestSaveUnverifiedCapitalRelation(t *testing.T) {
 	tests := []struct {
@@ -42,22 +55,25 @@ func TestSaveUnverifiedCapitalRelation(t *testing.T) {
 			name: "確認済みの行があれば書かない",
 			rows: sqlmock.NewRows(capitalRowColumns).
 				AddRow(10, 1, 2, "capital_subsidiary", 100.0, "", "official_company", "verified", true),
-			expect:    func(m sqlmock.Sqlmock) { m.ExpectCommit() },
-			wantSaved: false,
+			expect: func(m sqlmock.Sqlmock) { m.ExpectCommit() },
 		},
 		{
 			name: "EDINET 由来の行があれば未確認でも書かない",
 			rows: sqlmock.NewRows(capitalRowColumns).
 				AddRow(11, 1, 2, "capital_affiliate", 40.0, "", "edinet", "unverified", true),
-			expect:    func(m sqlmock.Sqlmock) { m.ExpectCommit() },
-			wantSaved: false,
+			expect: func(m sqlmock.Sqlmock) { m.ExpectCommit() },
 		},
 		{
 			name: "逆向きでも確認済みの行があれば書かない",
 			rows: sqlmock.NewRows(capitalRowColumns).
 				AddRow(12, 2, 1, "capital_affiliate", 20.0, "", "edinet", "verified", true),
-			expect:    func(m sqlmock.Sqlmock) { m.ExpectCommit() },
-			wantSaved: false,
+			expect: func(m sqlmock.Sqlmock) { m.ExpectCommit() },
+		},
+		{
+			name: "管理者が無効にした同じ向きの行は復活させない",
+			rows: sqlmock.NewRows(capitalRowColumns).
+				AddRow(15, 1, 2, "capital_subsidiary", 100.0, "", "legacy", "legacy", false),
+			expect: func(m sqlmock.Sqlmock) { m.ExpectCommit() },
 		},
 		{
 			name: "行が無ければ作る",
@@ -69,11 +85,13 @@ func TestSaveUnverifiedCapitalRelation(t *testing.T) {
 			wantSaved: true,
 		},
 		{
-			name: "逆向きの推定の行は書き換えず新しく作る",
+			name: "逆向きの推定の行は無効にして新しく作る",
 			rows: sqlmock.NewRows(capitalRowColumns).
 				AddRow(14, 2, 1, "capital_subsidiary", 100.0, "", "legacy", "legacy", true),
 			expect: func(m sqlmock.Sqlmock) {
 				m.ExpectExec("INSERT INTO `company_relations`").WillReturnResult(sqlmock.NewResult(21, 1))
+				m.ExpectExec("UPDATE `company_relations` SET `is_active`=.*WHERE id IN").
+					WithArgs(false, sqlmock.AnyArg(), 14).WillReturnResult(sqlmock.NewResult(0, 1))
 				m.ExpectCommit()
 			},
 			wantSaved: true,
@@ -88,12 +106,25 @@ func TestSaveUnverifiedCapitalRelation(t *testing.T) {
 			},
 			wantSaved: true,
 		},
+		{
+			name: "同じ向きに複数あれば同じ種別の行を更新する",
+			rows: sqlmock.NewRows(capitalRowColumns).
+				AddRow(16, 1, 2, "capital_affiliate", 30.0, "", "legacy", "legacy", true).
+				AddRow(17, 1, 2, "capital_subsidiary", 100.0, "", "legacy", "legacy", true),
+			expect: func(m sqlmock.Sqlmock) {
+				m.ExpectExec("UPDATE `company_relations` SET .*WHERE `company_relations`.`deleted_at` IS NULL AND `id` = ").
+					WithArgs(saveArgsWithID(17)...).
+					WillReturnResult(sqlmock.NewResult(0, 1))
+				m.ExpectCommit()
+			},
+			wantSaved: true,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			repo, mock := newRelationRepoTestDB(t)
 			mock.ExpectBegin()
-			mock.ExpectQuery("SELECT .* FROM `company_relations` .*FOR UPDATE").WillReturnRows(tt.rows)
+			mock.ExpectQuery(selectPairForUpdate).WillReturnRows(tt.rows)
 			tt.expect(mock)
 
 			saved, err := repo.SaveUnverifiedCapitalRelation(context.Background(), unverifiedIRRelation())
@@ -108,6 +139,43 @@ func TestSaveUnverifiedCapitalRelation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSaveUnverifiedCapitalRelation_ロック待ちは1回だけ再試行(t *testing.T) {
+	for _, code := range []uint16{1213, 1205} {
+		t.Run("成功するまで", func(t *testing.T) {
+			repo, mock := newRelationRepoTestDB(t)
+			mock.ExpectBegin()
+			mock.ExpectQuery(selectPairForUpdate).WillReturnError(&mysqlDriver.MySQLError{Number: code})
+			mock.ExpectRollback()
+			mock.ExpectBegin()
+			mock.ExpectQuery(selectPairForUpdate).WillReturnRows(sqlmock.NewRows(capitalRowColumns))
+			mock.ExpectExec("INSERT INTO `company_relations`").WillReturnResult(sqlmock.NewResult(20, 1))
+			mock.ExpectCommit()
+
+			saved, err := repo.SaveUnverifiedCapitalRelation(context.Background(), unverifiedIRRelation())
+			if err != nil || !saved {
+				t.Fatalf("saved=%v err=%v", saved, err)
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatalf("未充足の SQL 期待: %v", err)
+			}
+		})
+	}
+	t.Run("2回続けば諦める", func(t *testing.T) {
+		repo, mock := newRelationRepoTestDB(t)
+		for range 2 {
+			mock.ExpectBegin()
+			mock.ExpectQuery(selectPairForUpdate).WillReturnError(&mysqlDriver.MySQLError{Number: 1213})
+			mock.ExpectRollback()
+		}
+		if _, err := repo.SaveUnverifiedCapitalRelation(context.Background(), unverifiedIRRelation()); err == nil {
+			t.Fatal("2回目も失敗ならエラーを返すべき")
+		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Fatalf("未充足の SQL 期待: %v", err)
+		}
+	})
 }
 
 func TestSaveUnverifiedCapitalRelation_資本関係以外は拒否(t *testing.T) {

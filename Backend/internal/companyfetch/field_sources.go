@@ -15,6 +15,9 @@ const (
 	FieldSrcEDINET = "edinet"
 	FieldSrcSite   = "website"
 	FieldSrcAI     = "ai" // web_search + LLM。公式値が無い項目に入れる「推定」
+	// FieldSrcPortal は企業が企業ポータルで自分で入れた値（SOCAIAGENT-1002）。
+	// 本人の申告なので他のソースでは置き換えないが、公的な裏付けにはならない（IR の取り込みは読まない）。
+	FieldSrcPortal = "portal"
 )
 
 // フィールド名(companies.field_sources のキー)。
@@ -40,7 +43,7 @@ var fieldSourcePolicy = map[string][]string{
 	FieldLocation:        {FieldSrcHoujin, FieldSrcGBiz},
 	FieldEmployeeCount:   {FieldSrcGBiz, FieldSrcEDINET, FieldSrcSite, FieldSrcAI},
 	FieldFoundedYear:     {FieldSrcGBiz, FieldSrcEDINET, FieldSrcSite, FieldSrcAI},
-	FieldWebsiteURL:      {FieldSrcGBiz, FieldSrcSite, FieldSrcAI},
+	FieldWebsiteURL:      {FieldSrcPortal, FieldSrcGBiz, FieldSrcSite, FieldSrcAI},
 	FieldDescription:     {FieldSrcGBiz, FieldSrcEDINET, FieldSrcSite, FieldSrcAI},
 	FieldIndustry:        {FieldSrcGBiz, FieldSrcEDINET, FieldSrcSite, FieldSrcAI},
 	FieldMainBusiness:    {FieldSrcGBiz, FieldSrcEDINET, FieldSrcSite, FieldSrcAI},
