@@ -206,6 +206,12 @@ type UserCompanyMatch struct {
 	// JobMatched は、本人が選んだ職種の募集がある企業か（SOCAIAGENT-670）。加点だけで、除外はしない。
 	JobMatched bool `gorm:"not null;default:false" json:"-"`
 
+	// PreferenceTier は、本人の希望（職種・分野・勤務地）への適合の段（SOCAIAGENT-850。jobpref.Tier）。
+	// 3=希望に合う、2=確かめられない、1=条件外、0=希望なし。並びは段 → 志向の近さ（matchrank.OrderSQL）。
+	PreferenceTier int `gorm:"type:tinyint;not null;default:0" json:"-"`
+	// PreferenceChecks は項目ごとの判定（jobpref.EncodeChecks。例: job=met,location=unmet）。
+	PreferenceChecks string `gorm:"size:64;not null;default:''" json:"-"`
+
 	// マッチング理由・推薦文
 	MatchReason              string `gorm:"type:text"` // AIが生成したマッチング理由
 	MatchReasonPromptVersion string `gorm:"size:64;not null;default:''" json:"match_reason_prompt_version,omitempty"`
@@ -246,8 +252,34 @@ type UserApplicationStatus struct {
 	// 読み取り専用（アプリ側から書き込まない）。
 	ActiveDedupKey *string `gorm:"column:active_dedup_key;->"`
 
+	// ResultDiscloseAt は不採用を学生に見せ始める日時（SOCAIAGENT-911）。NULL は即時（以前の応募を含む）。
+	ResultDiscloseAt *time.Time `gorm:"column:result_disclose_at"`
+	// StatusBeforeResult / StatusUpdatedAtBeforeResult は、公開日時まで学生に見せる不合格前の状態。
+	// 公開の通知を出したら空にする。
+	StatusBeforeResult          *string    `gorm:"column:status_before_result;type:varchar(50)"`
+	StatusUpdatedAtBeforeResult *time.Time `gorm:"column:status_updated_at_before_result"`
+
 	CreatedAt time.Time
 	UpdatedAt time.Time
+}
+
+// ResultHiddenFromStudent は、不採用だが公開日時前で学生にはまだ見せない応募か。
+func (a *UserApplicationStatus) ResultHiddenFromStudent(now time.Time) bool {
+	return a.Status == "rejected" && a.ResultDiscloseAt != nil && now.Before(*a.ResultDiscloseAt)
+}
+
+// StatusForStudent は学生に見せる選考ステータスと更新日時を返す（SOCAIAGENT-911）。
+// 公開日時前の不採用は、不合格にする前の状態を返す。学生向けの経路は必ずこれを通すこと。
+func (a *UserApplicationStatus) StatusForStudent(now time.Time) (string, *time.Time) {
+	if !a.ResultHiddenFromStudent(now) {
+		return a.Status, a.StatusUpdatedAt
+	}
+	// 前の状態が欠けていても不採用は出さない（fail-closed）。
+	before := "applied"
+	if a.StatusBeforeResult != nil && *a.StatusBeforeResult != "" {
+		before = *a.StatusBeforeResult
+	}
+	return before, a.StatusUpdatedAtBeforeResult
 }
 
 // ApplicationStatusEvent は選考ステータスの遷移1件。変更者はロールだけ（SOCAIAGENT-673）。

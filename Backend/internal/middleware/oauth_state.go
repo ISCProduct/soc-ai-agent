@@ -23,6 +23,7 @@ const (
 	oauthStateTTL         = 10 * time.Minute // OAuth フローは10分以内に完了すべき
 	oauthTenantCookieName = "oauth_tenant_slug"
 	oauthBindCookieName   = "oauth_bind"
+	oauthHandoffCookie    = "oauth_handoff"
 )
 
 var oauthBindPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
@@ -97,6 +98,22 @@ func SetOAuthBind(w http.ResponseWriter, bind string) {
 	}
 	setOneShotCookie(w, oauthBindCookieName, bind)
 }
+
+// SetOAuthHandoff は、FE がルートのホストでログインを始め、学園のサブドメインでも読める照合値の Cookie を
+// 置けたことを使い捨てCookieへ記録する（SOCAIAGENT-988）。記録が無ければ学園へ受け渡さない。
+func SetOAuthHandoff(w http.ResponseWriter, handoff bool) {
+	if handoff {
+		setOneShotCookie(w, oauthHandoffCookie, "1")
+	}
+}
+
+// ConsumeOAuthHandoff はOAuthコールバック時に受け渡しの記録を読み取り、削除する（使い捨て）。
+func ConsumeOAuthHandoff(w http.ResponseWriter, r *http.Request) bool {
+	return consumeOneShotCookie(w, r, oauthHandoffCookie) == "1"
+}
+
+// IsOAuthBind は照合値の形式（base64url の SHA-256、43文字）か。
+func IsOAuthBind(bind string) bool { return oauthBindPattern.MatchString(bind) }
 
 // ConsumeOAuthBind はOAuthコールバック時に照合値Cookieを読み取り、削除する（使い捨て）。
 func ConsumeOAuthBind(w http.ResponseWriter, r *http.Request) string {

@@ -59,8 +59,13 @@ func (r *UserRepository) GetUserByEmail(email string) (*models.User, error) {
 
 // GetUserByID IDでユーザー取得
 func (r *UserRepository) GetUserByID(id uint) (*models.User, error) {
+	return r.GetUserByIDContext(context.Background(), id)
+}
+
+// GetUserByIDContext は ctx の期限・キャンセルで DB 参照を打ち切れる GetUserByID。
+func (r *UserRepository) GetUserByIDContext(ctx context.Context, id uint) (*models.User, error) {
 	var m models.User
-	if err := r.db.First(&m, id).Error; err != nil {
+	if err := r.db.WithContext(ctx).First(&m, id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil
 		}

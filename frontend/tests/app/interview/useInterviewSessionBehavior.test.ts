@@ -206,6 +206,37 @@ describe('useInterviewSession の挙動', () => {
     unmount()
   })
 
+  // SOCAIAGENT-853: 選んだ面接の段階を /start-turn と /turn の両方に渡す。未選択なら空（従来どおり）。
+  it.each([
+    ['second', 'second'],
+    [undefined, ''],
+  ] as const)('面接の段階 %s を /start-turn・/turn に渡す', async (interviewStage, want) => {
+    const startBodies: string[] = []
+    route = (url, init) => {
+      if (url.includes('/start-turn')) startBodies.push(String(init?.body))
+      return undefined
+    }
+    const { result, unmount } = renderHook(() => useInterviewSession({
+      user,
+      interviewCompany,
+      companyQuestionHints: [],
+      selectedPosition,
+      interviewStage,
+      media: fakeMedia(),
+      status: 'connected',
+      setStatus,
+    }))
+    await act(async () => { await result.current.handleJoin() })
+    act(() => { result.current.startRecording() })
+    act(() => { result.current.stopRecording() })
+    await flush()
+    await flush()
+
+    expect(JSON.parse(startBodies[0]).stage).toBe(want)
+    expect(turnBodies[0].get('stage')).toBe(want)
+    unmount()
+  })
+
   it('参加に失敗したら error にしてメッセージを出し、メディアを止める', async () => {
     const media = fakeMedia()
     ;(media.ensureStream as jest.Mock).mockRejectedValue(new Error('NotAllowedError'))

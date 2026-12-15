@@ -75,3 +75,6 @@ service_secret_plain = "change-me-service-secret"
 # https://<backend_domain>/api/discord/interactions?backlog_token=<backlog_webhook_token>）
 # backlog_webhook_token       = "<openssl rand -hex 24 などで作る>"
 # discord_backlog_webhook_url = "https://discord.com/api/webhooks/<id>/<token>"
+
+# お問い合わせフォーム（SOCAIAGENT-895）の通知先。既定が無いので必ず指定する（カンマ区切り）
+contact_notify_emails = "<運営の受付アドレス>"

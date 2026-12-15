@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import path from 'node:path'
 import { NextRequest } from 'next/server'
 import { GET as START } from '@/app/api/auth/oauth/start/route'
 import { POST as EXCHANGE } from '@/app/api/auth/oauth/exchange/route'
@@ -36,10 +38,24 @@ describe('GET /api/auth/oauth/start (SOCAIAGENT-683)', () => {
     )
   })
 
+  it('学校の SAML ログインは受け付けず 400（SOCAIAGENT-990）', async () => {
+    const response = await START(new NextRequest('http://localhost:3000/api/auth/oauth/start?provider=saml&school=1'))
+    expect(response.status).toBe(400)
+    expect(response.headers.get('set-cookie')).toBeNull()
+    expect(response.headers.get('location')).toBeNull()
+  })
+
   it('知らないプロバイダは 400', async () => {
     const response = await START(new NextRequest('http://localhost:3000/api/auth/oauth/start?provider=evil'))
     expect(response.status).toBe(400)
     expect(response.headers.get('set-cookie')).toBeNull()
+  })
+})
+
+// 学校ごとの SAML ログインは提供しない（SOCAIAGENT-990）。画面と中継ルートを置かない（置かなければ 404）
+describe('SAML の画面と中継ルートが無い（SOCAIAGENT-990）', () => {
+  it.each(['app/admin/school-saml', 'app/api/auth/saml', 'app/api/admin/schools/[id]/saml'])('%s が無い', (dir) => {
+    expect(existsSync(path.join(__dirname, '../..', dir))).toBe(false)
   })
 })
 
@@ -70,7 +86,7 @@ describe('POST /api/auth/oauth/exchange (SOCAIAGENT-683)', () => {
     const response = await exchange({ ...SAME_SITE, cookie: 'oauth_verifier=my-verifier; admin_token=previous-admin' })
 
     expect(response.status).toBe(200)
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ code: 'short-code', verifier: 'my-verifier' })
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ code: 'short-code', verifier: 'my-verifier', verifiers: [] })
     // トークンは Cookie にだけ置き、画面へは返さない（SOCAIAGENT-683 PR3b）
     const body = await response.json()
     expect(body).not.toHaveProperty('user_token')
