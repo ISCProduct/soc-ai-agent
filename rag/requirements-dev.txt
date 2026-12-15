@@ -7,4 +7,4 @@
 # coverage・pytest-cov は結果に影響しないので範囲で指定する
 pytest==9.2.0
 coverage>=7.18.0,<8.0
-pytest-cov>=6.0.0,<8.0
+pytest-cov>=6.3.0,<8.0

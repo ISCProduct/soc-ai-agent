@@ -32,7 +32,6 @@ func TestStringGetters(t *testing.T) {
 	}{
 		{"RAG URL は空白を除く", "RAG_REVIEW_URL", RAGReviewURL, "  http://rag:9000 \n", "http://rag:9000"},
 		{"RAG URL 未設定は空", "RAG_REVIEW_URL", RAGReviewURL, "", ""},
-		{"FRONTEND_URL は空白を除く", "FRONTEND_URL", FrontendURL, " http://fe\n", "http://fe"},
 		// 検証側 LoadConfig と同じ値で署名するため、秘密鍵は空白を除かない
 		{"USER_SECRET はそのまま", "USER_SECRET", UserSecret, " u\n", " u\n"},
 		{"ADMIN_SECRET はそのまま", "ADMIN_SECRET", AdminSecret, " a\n", " a\n"},

@@ -20,7 +20,7 @@ type portalScoutService interface {
 	UpdateTemplate(companyID, id uint, in companyportal.ScoutTemplateInput) (*models.ScoutTemplate, error)
 	DeleteTemplate(companyID, id uint) error
 	Send(ctx context.Context, companyID, companyUserID uint, in companyportal.SendScoutInput) (*companyportal.SendScoutResult, error)
-	ListCompanyScouts(companyID uint, limit, offset int) ([]companyportal.CompanyScoutView, int64, error)
+	ListCompanyScouts(ctx context.Context, companyID uint, limit, offset int) ([]companyportal.CompanyScoutView, int64, error)
 	CooldownRemaining(companyID, userID uint) (time.Duration, error)
 }
 
@@ -60,10 +60,12 @@ type scoutResponse struct {
 	ID          uint   `json:"id"`
 	UserID      uint   `json:"user_id"`
 	StudentName string `json:"student_name,omitempty"`
-	TemplateID  *uint  `json:"template_id,omitempty"`
-	Message     string `json:"message"`
-	Status      string `json:"status"`
-	CreatedAt   string `json:"created_at"`
+	// StudentEmail は学生が自社へのメール開示に同意した承諾済みスカウトだけ入る。それ以外はキーごと出さない。
+	StudentEmail string `json:"student_email,omitempty"`
+	TemplateID   *uint  `json:"template_id,omitempty"`
+	Message      string `json:"message"`
+	Status       string `json:"status"`
+	CreatedAt    string `json:"created_at"`
 }
 
 func toScoutResponse(s *models.Scout) scoutResponse {
@@ -80,6 +82,7 @@ func toScoutResponse(s *models.Scout) scoutResponse {
 func toCompanyScoutResponse(v companyportal.CompanyScoutView) scoutResponse {
 	r := toScoutResponse(&v.Scout)
 	r.StudentName = v.StudentName
+	r.StudentEmail = v.StudentEmail
 	return r
 }
 
@@ -214,6 +217,7 @@ func (c *CompanyPortalScoutController) List(ctx echo.Context) error {
 		return httpapi.NewAPIError(http.StatusUnauthorized, httpapi.ErrCodeUnauthorized, "Unauthorized")
 	}
 	items, total, err := c.scouts.ListCompanyScouts(
+		ctx.Request().Context(),
 		companyID,
 		httpapi.LimitQuery(ctx, "limit", 30),
 		httpapi.IntQuery(ctx, "offset", 0),

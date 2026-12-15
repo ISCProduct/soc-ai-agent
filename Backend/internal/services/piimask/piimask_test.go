@@ -113,3 +113,19 @@ func TestIsContactFieldLine(t *testing.T) {
 		}
 	}
 }
+
+// 行末で割れたメールのローカル部は、通常のメールと同じ記号（RFC 5322 の atext）まで含めて伏字にする。
+func TestMaskLines_TrailingLocalPartWithSymbols(t *testing.T) {
+	m := mustMasker(t, subj)
+	var got []string
+	m.MaskLines([]string{"自己PR: 連絡は john!doe@", "example.com まで"}, func(_ int, s string) { got = append(got, s) })
+	joined := strings.Join(got, "\n")
+	for _, leaked := range []string{"john", "doe", "example.com"} {
+		if strings.Contains(joined, leaked) {
+			t.Errorf("%q が残っている: %q", leaked, joined)
+		}
+	}
+	if !strings.Contains(joined, "自己PR: 連絡は") {
+		t.Errorf("本文が消えている: %q", joined)
+	}
+}
