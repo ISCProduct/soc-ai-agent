@@ -6,6 +6,7 @@ import (
 	authsvc "Backend/internal/services/auth"
 	ifaces "Backend/internal/services/interfaces"
 	"Backend/internal/services/organization"
+	"Backend/internal/services/tenantbinding"
 	"encoding/json"
 	"errors"
 	"log"
@@ -69,6 +70,33 @@ func (c *OAuthController) ExchangeCode(ctx echo.Context) error {
 		return ctx.JSON(http.StatusBadRequest, map[string]string{"error": "invalid or expired code"})
 	}
 	return ctx.JSONBlob(http.StatusOK, payload)
+}
+
+// oauthFailureURL は OAuth のコールバックの失敗の戻り先（SOCAIAGENT-988）。コードは発行しない。
+//   - 学園のサブドメインへ移す: <学園>/login?reason=tenant_redirect（そこで改めてログインしてもらう）
+//   - 別の学園のサブドメインで拒否: <利用者の学園>/login?reason=tenant_mismatch（案内先が無ければ今のホスト）
+//   - それ以外の理由の拒否: <今のホスト>/login?reason=<email_unverified|outside_domain|not_member>
+//   - それ以外: <今のホスト>?error=auth_failed（今まで通り）
+//
+// URL は DB で確かめた slug からだけ作る。
+func oauthFailureURL(redirectBase string, err error) string {
+	var redirect *tenantbinding.RedirectError
+	if !errors.As(err, &redirect) {
+		return redirectBase + "?error=auth_failed"
+	}
+	if redirect.Mismatch && redirect.Reason != tenantbinding.ReasonOtherSchool && redirect.Reason != "" {
+		// 未確認・ドメイン外（J6）・この学園の利用者でない: 今のホストのログイン画面で理由と次にすることを出す。
+		// reason は tenantbinding の定数だけ（利用者の入力は入らない）
+		return redirectBase + "/login?reason=" + url.QueryEscape(redirect.Reason)
+	}
+	base := redirectBase
+	if redirect.Slug != "" || !redirect.Mismatch {
+		base = buildTenantURL(config.AppURL(), redirect.Slug)
+	}
+	if redirect.Mismatch {
+		return base + "/login?reason=tenant_mismatch"
+	}
+	return base + "/login?reason=tenant_redirect"
 }
 
 // resolveTenantOrgID はテナントslugからOrganizationIDを解決する。
@@ -159,7 +187,7 @@ func (c *OAuthController) GoogleCallback(ctx echo.Context) error {
 	if err != nil {
 		// エラー詳細はサーバーログにのみ記録し、クライアントには汎用コードを返す（#329）
 		log.Printf("[OAuth] Google callback error: %v", err)
-		return ctx.Redirect(http.StatusTemporaryRedirect, redirectBase+"?error=auth_failed")
+		return ctx.Redirect(http.StatusTemporaryRedirect, oauthFailureURL(redirectBase, err))
 	}
 
 	return c.completeLogin(ctx, "google", redirectBase, bind, resp)
@@ -217,7 +245,7 @@ func (c *OAuthController) GitHubCallback(ctx echo.Context) error {
 	if err != nil {
 		// エラー詳細はサーバーログにのみ記録し、クライアントには汎用コードを返す（#329）
 		log.Printf("[OAuth] GitHub callback error: %v", err)
-		return ctx.Redirect(http.StatusTemporaryRedirect, redirectBase+"?error=auth_failed")
+		return ctx.Redirect(http.StatusTemporaryRedirect, oauthFailureURL(redirectBase, err))
 	}
 
 	return c.completeLogin(ctx, "github", redirectBase, bind, resp)

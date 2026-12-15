@@ -90,8 +90,10 @@ stateDiagram-v2
     document_screening --> rejected: 書類不採用
     document_screening --> withdrawn: 辞退する
     document_passed --> interview_scheduled: 面接日程確定
+    document_passed --> rejected: 不採用（選考ステップの不合格）
     document_passed --> withdrawn: 辞退する
     interview_scheduled --> interview_in_progress: 面接開始
+    interview_scheduled --> rejected: 不採用（選考ステップの不合格）
     interview_scheduled --> withdrawn: 辞退する
     interview_in_progress --> offered: 内定
     interview_in_progress --> rejected: 面接不採用
@@ -109,6 +111,7 @@ stateDiagram-v2
 - 管理者のみ、業務上の訂正として終了状態から直前状態へ戻せる。ただし操作理由の入力を必須とする。
 - `not_applied` から `document_screening` 以降へ直接遷移してはならない。
 - `offered` から `rejected` へは直接遷移しない。内定後にユーザーが断る場合は `withdrawn` とする。
+- 企業が `rejected` にするときは結果の公開日時（`result_disclose_at`、最大14日先）を指定できる。公開日時まではユーザーに不合格にする前のステータスを見せ、通知も公開日時に出す（SOCAIAGENT-911）。
 - 同一ユーザー・同一企業に対して、同時に複数の進行中選考を作成してはならない。
 
 ## 7. 操作権限
