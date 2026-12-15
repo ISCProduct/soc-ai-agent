@@ -25,9 +25,9 @@ OpenAI の障害時に、音声面接（`/start-turn`・`/turn`）の STT・LLM�
 
 ### 読み上げを Amazon Polly にするとき（SOCAIAGENT-999）
 
-`TTS_PROVIDER=polly` のときは、上の TTS の前に Amazon Polly のニューラル音声で読み上げる。Polly が失敗したら（または Polly の声が無い言語なら）、上の TTS の経路（OpenAI → VOICEVOX）で読み上げる。
+`TTS_PROVIDER=polly` のときは、上の TTS の前に Amazon Polly のニューラル音声で読み上げる。Polly が失敗したら、上の TTS の経路（OpenAI → VOICEVOX）で読み上げる。
 
-- **声**: 面接の言語と面接官の性別で決める。日本語は女性 `Kazuha`・男性 `Takumi`、英語は女性 `Joanna`・男性 `Matthew`。中国語・韓国語は Polly を使わない
+- **声**: 面接の言語と面接官の性別で決める。日本語は女性 `Kazuha`・男性 `Takumi`、英語は女性 `Joanna`・男性 `Matthew`。中国語は `Zhiyu`、韓国語は `Seoyeon` で、Polly に男性のニューラル音声が無いため男性の面接官でも女性の声になる
 - **形式**: OpenAI と同じ mp3（`audio/mpeg`）。フロントの再生・口パクはそのまま
 - **待ち時間**: Polly は10秒で切って OpenAI へ回す
 - **利用量**: 成功したときだけ、提供元 `aws-polly`・モデル `polly-neural` として、Polly が返す課金の文字数を記録する。単価はニューラル音声の公開価格（$16 / 100万文字）で、`TTS_COST_PER_1M_CHARS_USD` は使わない

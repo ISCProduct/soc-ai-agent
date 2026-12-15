@@ -28,12 +28,17 @@ const pollyTimeout = 10 * time.Second
 
 // pollyVoices は面接の言語・面接官の性別ごとの Polly の声（ニューラル）。
 // 日本語の女性は Kazuha（Tomoko より落ち着いた印象で、面接官に合う）。試聴して変えるときはここだけ直す。
-// zh / ko は載せない（男性のニューラル音声が無い）。載っていない言語は今までの OpenAI の経路で読み上げる。
+// 中国語（cmn-CN）・韓国語（ko-KR）は男性のニューラル音声が無いため、男性の面接官でも女性の声
+// （中国語 Zhiyu、韓国語 Seoyeon）で読み上げる。載っていない言語は今までの OpenAI の経路で読み上げる。
 var pollyVoices = map[string]types.VoiceId{
 	"ja-female": types.VoiceIdKazuha,
 	"ja-male":   types.VoiceIdTakumi,
 	"en-female": types.VoiceIdJoanna,
 	"en-male":   types.VoiceIdMatthew,
+	"zh-female": types.VoiceIdZhiyu,
+	"zh-male":   types.VoiceIdZhiyu,
+	"ko-female": types.VoiceIdSeoyeon,
+	"ko-male":   types.VoiceIdSeoyeon,
 }
 
 // pollyVoiceFor は面接の言語と面接官の性別から Polly の声を返す。

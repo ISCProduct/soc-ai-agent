@@ -260,7 +260,7 @@ Turn 経路の STT / TTS の単価は `Backend/internal/services/costs/api_cost_
 
 読み上げは 10.3 の B（Realtime 系モデル）ではなく、Amazon Polly のニューラル音声（$16 / 100万文字。`tts-1` とほぼ同じ単価）に切り替えた。Turn 方式はそのまま維持でき、音声の形式（mp3）も変わらないため、フロントの再生・口パクに手を入れずに済む。東京リージョン（ap-northeast-1）でニューラル音声が使えることを公式ドキュメントで確認した。
 
-- 声: 日本語は女性 Kazuha・男性 Takumi、英語は女性 Joanna・男性 Matthew（中国語・韓国語は従来の経路のまま）
+- 声: 日本語は女性 Kazuha・男性 Takumi、英語は女性 Joanna・男性 Matthew、中国語は Zhiyu、韓国語は Seoyeon（中国語・韓国語は Polly に男性のニューラル音声が無いため、男性の面接官でも女性の声）
 - 切り替え: `TTS_PROVIDER=polly`。Polly が失敗したら従来の経路（OpenAI → VOICEVOX）で読み上げる
 - 詳細は `docs/wiki/ai-failover.md` の「読み上げを Amazon Polly にするとき」
 

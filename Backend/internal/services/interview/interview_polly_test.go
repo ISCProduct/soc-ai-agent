@@ -34,8 +34,12 @@ func TestPollyVoiceFor(t *testing.T) {
 		{name: "male 以外の性別は女性", gender: "other", lang: "ja", want: types.VoiceIdKazuha, wantOK: true},
 		{name: "英語・女性", gender: "female", lang: "en", want: types.VoiceIdJoanna, wantOK: true},
 		{name: "英語・男性", gender: "male", lang: "en", want: types.VoiceIdMatthew, wantOK: true},
-		{name: "中国語は Polly を使わない", gender: "female", lang: "zh", wantOK: false},
-		{name: "韓国語は Polly を使わない", gender: "male", lang: "ko", wantOK: false},
+		// 中国語・韓国語は男性のニューラル音声が無いので、男性の面接官でも女性の声
+		{name: "中国語・女性", gender: "female", lang: "zh", want: types.VoiceIdZhiyu, wantOK: true},
+		{name: "中国語・男性も女性の声", gender: "male", lang: "zh", want: types.VoiceIdZhiyu, wantOK: true},
+		{name: "韓国語・女性", gender: "female", lang: "ko", want: types.VoiceIdSeoyeon, wantOK: true},
+		{name: "韓国語・男性も女性の声", gender: "male", lang: "ko", want: types.VoiceIdSeoyeon, wantOK: true},
+		{name: "声の無い言語は Polly を使わない", gender: "female", lang: "fr", wantOK: false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -176,8 +180,13 @@ func TestSpeakReply_Polly(t *testing.T) {
 			wantUsage: openai.Usage{Provider: "openai", Model: openai.DefaultTTSModel, Characters: 6},
 		},
 		{
+			name: "韓国語は男性の面接官でも女性の声で読み上げる", pollyStatus: http.StatusOK, requestChars: "6",
+			gender: "male", lang: "ko", wantAudio: "ID3polly", wantVoice: "Seoyeon", wantOpenAI: 0,
+			wantUsage: openai.Usage{Provider: costs.PollyProvider, Model: costs.PollyNeuralModel, Characters: 6},
+		},
+		{
 			name: "Polly の声が無い言語は OpenAI で読み上げる", pollyStatus: http.StatusOK,
-			gender: "female", lang: "zh", wantAudio: "ID3openai", wantVoice: "", wantOpenAI: 1,
+			gender: "female", lang: "fr", wantAudio: "ID3openai", wantVoice: "", wantOpenAI: 1,
 			wantUsage: openai.Usage{Provider: "openai", Model: openai.DefaultTTSModel, Characters: 6},
 		},
 	}
@@ -231,7 +240,7 @@ func TestSpeakPolly_声が無い言語はエラーにしない(t *testing.T) {
 	svc := &InterviewService{}
 	pollyClient, pollyReqs := newPollyTestServer(t, http.StatusOK, "")
 	svc.polly = pollyClient
-	audio, used, err := svc.speakPolly(context.Background(), "你好", "female", "zh")
+	audio, used, err := svc.speakPolly(context.Background(), "Bonjour", "female", "fr")
 	if audio != nil || used || err != nil {
 		t.Fatalf("speakPolly = %q, %v, %v, want nil, false, nil", audio, used, err)
 	}
