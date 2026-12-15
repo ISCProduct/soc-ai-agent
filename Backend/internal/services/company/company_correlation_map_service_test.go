@@ -322,7 +322,7 @@ func TestCompanyCorrelationMapService_Build_InactiveFocusNotFound(t *testing.T) 
 	require.Error(t, err)
 }
 
-// SOCAIAGENT-1000: 比率が空の資本関係は、API の JSON で比率を返さない（数値を補わない）。
+// SOCAIAGENT-1000: 比率が空の資本関係は、API の JSON に ratio のキーを出さない（omitempty。数値を補わない）。
 // 比率がある関係は、その値をそのまま返す。
 func TestCompanyCorrelationMapService_Build_RatioJSON(t *testing.T) {
 	companyRepo := &mocks.CompanyRepositoryMock{}
@@ -349,10 +349,11 @@ func TestCompanyCorrelationMapService_Build_RatioJSON(t *testing.T) {
 
 	tests := []struct {
 		childID uint
+		wantKey bool
 		want    any
 	}{
-		{2, nil},  // 比率が空なら JSON に比率を出さない（キー無し＝null 扱い）
-		{3, 45.0}, // 比率があればその値
+		{2, false, nil}, // 比率が空なら ratio のキー自体を出さない
+		{3, true, 45.0}, // 比率があればその値
 	}
 	byChild := map[uint]company.CorrelationMapCapitalEdge{}
 	for _, edge := range got.CapitalEdges {
@@ -365,6 +366,8 @@ func TestCompanyCorrelationMapService_Build_RatioJSON(t *testing.T) {
 		require.NoError(t, err)
 		var body map[string]any
 		require.NoError(t, json.Unmarshal(raw, &body))
-		assert.Equal(t, tt.want, body["ratio"], "child_id=%d", tt.childID)
+		ratio, has := body["ratio"]
+		assert.Equal(t, tt.wantKey, has, "child_id=%d の ratio キーの有無", tt.childID)
+		assert.Equal(t, tt.want, ratio, "child_id=%d", tt.childID)
 	}
 }

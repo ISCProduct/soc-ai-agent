@@ -91,6 +91,15 @@ func (r CompanyRelation) InvolvesCompany(id uint) bool {
 		(r.ToID != nil && *r.ToID == id)
 }
 
+// HasConfirmedSource は確認済み・出典つき・取込・シードの関係かどうかを返す。
+// これらの比率と説明は根拠があるので、AI 取得の保存で書き換えない（SOCAIAGENT-1000）。
+func (r CompanyRelation) HasConfirmedSource() bool {
+	return (r.VerificationStatus != "" && r.VerificationStatus != "legacy") ||
+		r.DataImportID != "" ||
+		r.SourceURL != "" ||
+		strings.HasSuffix(r.Description, FactRelationDescSuffix)
+}
+
 // IsCapitalRelationType は資本関係（parent/child で保存・表示する）かどうかを返す。
 func IsCapitalRelationType(relationType string) bool {
 	return strings.HasPrefix(relationType, "capital_")

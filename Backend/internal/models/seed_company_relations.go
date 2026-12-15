@@ -3,11 +3,13 @@ package models
 import (
 	"errors"
 	"fmt"
+	"slices"
 
 	"gorm.io/gorm"
 )
 
-const factRelationDescSuffix = "（出所: 公開情報）"
+// FactRelationDescSuffix はシードの関係の説明の末尾。シードの行を見分けるのに使う（SOCAIAGENT-1000）。
+const FactRelationDescSuffix = "（出所: 公開情報）"
 
 type factCapitalRelationSpec struct {
 	parentCorpNum string
@@ -139,6 +141,16 @@ var supplementalFactCapitalRelations = []factCapitalRelationSpec{
 	},
 }
 
+// SeedCapitalRelationCorporateNumbers はシードの資本関係の親子の法人番号を返す。
+// 推定の比率を空に戻すマイグレーション（20261216100000）がシードの行を除外する条件と突き合わせる（SOCAIAGENT-1000）。
+func SeedCapitalRelationCorporateNumbers() [][2]string {
+	pairs := make([][2]string, 0, len(factCapitalRelations)+len(supplementalFactCapitalRelations))
+	for _, spec := range append(slices.Clone(factCapitalRelations), supplementalFactCapitalRelations...) {
+		pairs = append(pairs, [2]string{spec.parentCorpNum, spec.childCorpNum})
+	}
+	return pairs
+}
+
 // seedCompanyRelations は公開情報に基づく実在企業の関係を投入する（冪等）。
 func seedCompanyRelations(db *gorm.DB) error {
 	if err := db.Where("description LIKE ?", "%開発用シード%").Delete(&CompanyRelation{}).Error; err != nil {
@@ -147,7 +159,7 @@ func seedCompanyRelations(db *gorm.DB) error {
 
 	var factCount int64
 	if err := db.Model(&CompanyRelation{}).
-		Where("description LIKE ?", "%"+factRelationDescSuffix).
+		Where("description LIKE ?", "%"+FactRelationDescSuffix).
 		Count(&factCount).Error; err != nil {
 		return err
 	}
@@ -188,7 +200,7 @@ func upsertFactCapitalRelation(db *gorm.DB, spec factCapitalRelationSpec) error 
 		relationType = "capital_affiliate"
 	}
 
-	description := spec.note + factRelationDescSuffix
+	description := spec.note + FactRelationDescSuffix
 	ratio := spec.ratio
 
 	var existing CompanyRelation
@@ -224,7 +236,7 @@ func upsertFactBusinessRelation(db *gorm.DB, spec factBusinessRelationSpec) erro
 		return err
 	}
 
-	description := spec.note + factRelationDescSuffix
+	description := spec.note + FactRelationDescSuffix
 	relationType := spec.relationType
 	if relationType == "" {
 		relationType = "business_partner"

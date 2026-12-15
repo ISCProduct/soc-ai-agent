@@ -50,8 +50,14 @@ func (r *CompanyRelationRepository) UpsertCapitalRelation(parentID, childID uint
 	err := r.db.Where("parent_id = ? AND child_id = ? AND relation_type = ?", parentID, childID, relationType).
 		First(&existing).Error
 	if err == nil {
+		// 根拠のある行は書き換えない。比率が分からない（nil）ときは既存の比率を消さない（SOCAIAGENT-1000）
+		if existing.HasConfirmedSource() {
+			return nil
+		}
 		existing.Description = description
-		existing.Ratio = ratio
+		if ratio != nil {
+			existing.Ratio = ratio
+		}
 		existing.IsActive = true
 		return r.db.Save(&existing).Error
 	}
