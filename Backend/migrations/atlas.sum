@@ -1,4 +1,4 @@
-h1:oH6oa2vs7PEM/GBHxk7q4fazuTtD8rU0XbvC02Xf0Do=
+h1:SwHjc6RGKihovPC7cwvYOipa2pN+f1kOf0gvG1eY5pk=
 000001_init_schema.up.sql h1:7/a/jDWOYKJebsHYFwcxHFTwpMlrRtMNTUDw9MasZUk=
 000002_create_user_refresh_tokens.up.sql h1:TwVBfn19t4a8Ljhh3cdNHHBlYs8ohnAOKGPbYkyof6Y=
 000003_add_withdrawn_users.up.sql h1:/yGy9guVbBsBonDXe6n7eE167F0OKoSBsgBIqFGMIjs=
@@ -122,4 +122,5 @@ h1:oH6oa2vs7PEM/GBHxk7q4fazuTtD8rU0XbvC02Xf0Do=
 20261213234500_create_application_stages.up.sql h1:pVneyzWESnHJxbW/e+NZjhoEFQUyj1G8OaNh9xlw82k=
 20261213234600_create_selection_interviews.up.sql h1:6qxRVtcSr/pXiPL6WX8HkqM0qwwzZWXtKcqXD6d/Djs=
 20261214090000_add_result_disclosure_to_user_application_statuses.up.sql h1:WXLtKy836DXAVa9o+xzcepZ5yrA/jdXX0SG8xhgk/n0=
-20261214221734_create_integration_clients.up.sql h1:nPmj5IKKz0TvF0G8cAMiu5dy/T25m1LjFQ4MO4Pd+SE=
+20261214110000_add_email_domains_to_organizations.up.sql h1:7ZEN2sR4f4daMGG25RKcEx1BBXWXVJaebvlEst0MfH8=
+20261214221734_create_integration_clients.up.sql h1:vubnbhDVgY7C/7q/L6TrCX770f5Cf8bnoNhsosrHiNQ=

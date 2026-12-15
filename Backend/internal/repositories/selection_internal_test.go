@@ -59,7 +59,7 @@ func TestReassignUserScopedOrganizationID_面接も付け替える(t *testing.T)
 	db, mock := newInternalMockDB(t)
 	mock.MatchExpectationsInOrder(true)
 	mock.ExpectBegin()
-	for _, table := range []string{"chat_messages", "user_weight_scores", "interview_sessions", "interview_videos", "resume_documents"} {
+	for _, table := range []string{"chat_messages", "user_weight_scores", "interview_sessions", "interview_videos", "resume_documents", "es_reviews"} {
 		mock.ExpectExec("UPDATE `" + table + "` SET `organization_id`").WillReturnResult(sqlmock.NewResult(0, 0))
 	}
 	mock.ExpectExec("UPDATE `selection_interviews` SET `organization_id`=\\?,`updated_at`=\\? WHERE application_id IN \\(SELECT `id` FROM `user_application_statuses` WHERE user_id = \\?\\)").
