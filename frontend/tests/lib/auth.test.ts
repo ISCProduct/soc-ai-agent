@@ -1,5 +1,6 @@
 /** @jest-environment jsdom */
 
+import { TextDecoder, TextEncoder } from 'node:util'
 import { authService, extractErrorMessage } from '@/lib/auth'
 
 function jsonResponse(body: unknown): Response {
@@ -23,6 +24,28 @@ function createStorageMock(initial: Record<string, string> = {}): Storage {
     },
   }
 }
+
+describe('authService.getStoredUser の氏名補正', () => {
+  beforeEach(() => {
+    // 実際の UTF-8 デコーダーを使う。jsdom のグローバルには無い。
+    Object.defineProperty(globalThis, 'TextDecoder', { value: TextDecoder, configurable: true })
+  })
+
+  afterEach(() => {
+    sessionStorage.removeItem('user')
+    Reflect.deleteProperty(globalThis, 'TextDecoder')
+  })
+
+  it.each([
+    ['正常な日本語', '山田花子', '山田花子'],
+    ['UTF-8 を Latin-1 として読んだ氏名', String.fromCharCode(...new TextEncoder().encode('山田花子')), '山田花子'],
+    ['途中で切れた UTF-8', 'å\u00B1', '\uFFFD'],
+  ])('%s の表示を維持する', (_label, name, expected) => {
+    sessionStorage.setItem('user', JSON.stringify({ user_id: 1, name }))
+
+    expect(authService.getStoredUser()?.name).toBe(expected)
+  })
+})
 
 describe('extractErrorMessage', () => {
   it('既知の英語エラーを日本語に変換する', async () => {

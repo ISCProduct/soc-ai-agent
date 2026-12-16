@@ -59,22 +59,14 @@ export const AUTH_USER_KEY = 'user'
 export const AUTH_USER_CHANGED_EVENT = 'auth-user-changed'
 
 function fixMojibake(s: string): string {
-  // Detect common mojibake patterns (Ã, å followed by other Latin-1 chars)
-  return /[Ãå][^\s]/.test(s) ? (() => {
-    try {
-      // Interpret the current UTF-16 code units as Latin-1 bytes and decode as UTF-8
-      const bytes = new Uint8Array([...s].map(c => c.charCodeAt(0)))
-      return new TextDecoder('utf-8').decode(bytes)
-    } catch {
-      try {
-        // Fallback legacy method
-        // @ts-ignore
-        return decodeURIComponent(escape(s))
-      } catch {
-        return s
-      }
-    }
-  })() : s
+  if (!/[Ãå][^\s]/.test(s)) return s
+  try {
+    // Latin-1 として読まれた文字をバイトに戻し、UTF-8 として読み直す。
+    const bytes = new Uint8Array([...s].map((c) => c.charCodeAt(0)))
+    return new TextDecoder('utf-8').decode(bytes)
+  } catch {
+    return s
+  }
 }
 
 // バックエンドが返す既知の英語エラーメッセージ(error_response.go)を日本語に変換する。
