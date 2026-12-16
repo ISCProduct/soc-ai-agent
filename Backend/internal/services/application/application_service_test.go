@@ -116,6 +116,10 @@ func TestCanTransition_AdminTransitions(t *testing.T) {
 		{"interview_scheduled→interview_in_progress (admin)", "interview_scheduled", "interview_in_progress", true, true},
 		{"interview_in_progress→offered (admin)", "interview_in_progress", "offered", true, true},
 		{"interview_in_progress→rejected (admin)", "interview_in_progress", "rejected", true, true},
+		// 選考ステップの不合格と連動させるため足した（SOCAIAGENT-911）
+		{"document_passed→rejected (admin)", "document_passed", "rejected", true, true},
+		{"interview_scheduled→rejected (admin)", "interview_scheduled", "rejected", true, true},
+		{"document_passed→rejected (user)", "document_passed", "rejected", false, false},
 		// 許可: 管理者による辞退・承諾
 		{"applied→withdrawn (admin)", "applied", "withdrawn", true, true},
 		{"offered→accepted (admin)", "offered", "accepted", true, true},
