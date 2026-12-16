@@ -27,6 +27,8 @@ const relations: CapitalRelation[] = [
   { id: 1, parent_id: 1, child_id: 2, relation_type: 'capital_subsidiary', ratio: 100, description: '', ...evidence, parent: { id: 1, name: '架空HD' }, child: { id: 2, name: '架空ソフト' } },
   { id: 2, parent_id: 1, child_id: 3, relation_type: 'capital_subsidiary', ratio: 80, description: '', parent: { id: 1, name: '架空HD' }, child: { id: 3, name: '架空データ' } },
   // 抜粋があるので比率は出すが、URL がスクリプトなのでリンクは作らない
+  // 未確認の行の資料名は、種別名を先に付けないと別の資料を名乗れてしまう
+  { id: 4, parent_id: 1, child_id: 5, relation_type: 'capital_subsidiary', ratio: 40, description: '', ...evidence, source_type: 'company_ir', source_url: 'https://example.com/ir', source_title: '有価証券報告書（金融庁 EDINET）', verification_status: 'unverified', parent: { id: 1, name: '架空HD' }, child: { id: 5, name: '架空アプリ' } },
   { id: 3, parent_id: 1, child_id: 4, relation_type: 'capital_subsidiary', ratio: 30, description: '', ...evidence, source_url: 'javascript:alert(1)', source_title: '架空 危険な資料', source_excerpt: '所有割合 30%', parent: { id: 1, name: '架空HD' }, child: { id: 4, name: '架空ネット' } },
 ]
 const sourcedText = '架空HD → 架空ソフト：子会社、架空HDの保有割合 100%（2026年6月30日時点・公式資料）'
@@ -53,7 +55,8 @@ async function expectRatioWiring() {
   expect(link).toHaveAttribute('rel', 'noopener noreferrer')
   expect(screen.getByText(/架空HDの保有割合 30%/)).toBeInTheDocument()
   expect(screen.queryByRole('link', { name: /危険な資料/ })).not.toBeInTheDocument()
-  expect(screen.getAllByRole('link')).toHaveLength(1)
+  expect(screen.getByRole('link', { name: /^出典: 企業のIR『有価証券報告書（金融庁 EDINET）』/ })).toHaveAttribute('href', 'https://example.com/ir')
+  expect(screen.getAllByRole('link')).toHaveLength(2)
 }
 
 test('企業詳細の資本関係図: 出典のある比率だけを線と文章の一覧に出す', async () => {

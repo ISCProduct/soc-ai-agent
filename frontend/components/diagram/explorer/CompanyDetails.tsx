@@ -6,7 +6,7 @@ import { Button, CircularProgress, Link as MuiLink, TextField } from '@mui/mater
 import { Alert } from '@/components/common/Alert'
 import OpenInNew from '@mui/icons-material/OpenInNew'
 import { businessText, companyTags, fetchCorrelationCompare, marketLabel, type CorrelationCompare, type CorrelationMap, type CorrelationMode, type CorrelationNode } from '@/lib/company/correlation-map'
-import { formatAsOf, ratioDisclosure, safeSourceURL } from '@/lib/company/ratio-disclosure'
+import { formatAsOf, ratioDisclosure, safeSourceURL, sourceName } from '@/lib/company/ratio-disclosure'
 import { askResearchChat, MAX_RESEARCH_QUESTION_LENGTH, ResearchChatError, type ResearchChatAnswer } from '@/lib/company/research-chat'
 import styles from './explorer.module.css'
 
@@ -144,7 +144,7 @@ export function CompanyDetails({ node, map, mode, onClose, onFocus }: {
             <p>{edge.description_known && edge.description.trim() ? edge.description : '事業上の役割や協力内容はまだ登録されていません。'}</p>
             <p>{edge.verification_status === 'verified' ? '公開資料で確認済み' : '根拠未確認'}</p>
             {edge.source_excerpt && <blockquote className={styles.evidenceExcerpt}>{edge.source_excerpt}</blockquote>}
-            {sourceURL && <MuiLink href={sourceURL} target="_blank" rel="noopener noreferrer">出典: {edge.source_title || edge.source_url}{edge.source_locator ? ` / ${edge.source_locator}` : ''}{formatAsOf(edge.source_as_of) ? `（${formatAsOf(edge.source_as_of)}）` : ''}</MuiLink>}
+            {sourceURL && <MuiLink href={sourceURL} target="_blank" rel="noopener noreferrer">出典: {sourceName(edge)}{edge.source_locator ? ` / ${edge.source_locator}` : ''}{formatAsOf(edge.source_as_of) ? `（${formatAsOf(edge.source_as_of)}）` : ''}</MuiLink>}
           </div>
         }) : (!showAllRelations ? business.slice(0, 2) : business).map((edge) => {
           const other = map.nodes.find((company) => company.id === (edge.from_id === node.id ? edge.to_id : edge.from_id))
@@ -153,7 +153,7 @@ export function CompanyDetails({ node, map, mode, onClose, onFocus }: {
             <p>{edge.description_known && edge.description.trim() ? edge.description : '取引・協力内容はまだ登録されていません。'}</p>
             <p>{edge.verification_status === 'verified' ? '公開資料で確認済み' : '根拠未確認'}</p>
             {edge.source_excerpt && <blockquote className={styles.evidenceExcerpt}>{edge.source_excerpt}</blockquote>}
-            {sourceURL && <MuiLink href={sourceURL} target="_blank" rel="noopener noreferrer">出典: {edge.source_title || edge.source_url}{edge.source_locator ? ` / ${edge.source_locator}` : ''}{formatAsOf(edge.source_as_of) ? `（${formatAsOf(edge.source_as_of)}）` : ''}</MuiLink>}
+            {sourceURL && <MuiLink href={sourceURL} target="_blank" rel="noopener noreferrer">出典: {sourceName(edge)}{edge.source_locator ? ` / ${edge.source_locator}` : ''}{formatAsOf(edge.source_as_of) ? `（${formatAsOf(edge.source_as_of)}）` : ''}</MuiLink>}
           </div>
         })}
         {(mode === 'capital' ? capital.length : business.length) > 2 && <Button fullWidth aria-expanded={showAllRelations} onClick={() => setShowAllRelations((value) => !value)}>{showAllRelations ? 'つながりを折りたたむ' : "残りのつながりを見る（" + ((mode === 'capital' ? capital.length : business.length) - 2) + '件）'}</Button>}

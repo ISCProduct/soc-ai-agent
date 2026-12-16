@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync, existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { ratioDisclosure, safeSourceURL } from '@/lib/company/ratio-disclosure'
+import { ratioDisclosure, safeSourceURL, sourceName } from '@/lib/company/ratio-disclosure'
 
 test('source links cannot execute scripts', () => {
   expect(safeSourceURL('javascript:alert(1)')).toBeNull()
@@ -31,13 +31,15 @@ describe('ratioDisclosure: 出典のある保有割合だけを表示する', ()
     ['資料名が無ければ種別名でリンク', { ...sourced, source_title: '' }, { label: '有価証券報告書', url: 'https://example.com/yuho' }],
     ['URL が無ければリンクは作らない（抜粋で表示はする）', { ...sourced, source_url: '' }, null],
     ['スクリプトURLではリンクを作らない（抜粋で表示はする）', { ...sourced, source_url: 'javascript:alert(1)' }, null],
+    ['未確認の行は資料名の前に種別名を付ける', { ...sourced, source_type: 'company_ir', source_title: '有価証券報告書（金融庁 EDINET）', verification_status: 'unverified' }, { label: '企業のIR『有価証券報告書（金融庁 EDINET）』', url: 'https://example.com/yuho' }],
+    ['未確認で資料名が無ければ種別名だけ', { ...sourced, source_type: 'company_ir', source_title: '', verification_status: 'unverified' }, { label: '企業のIR', url: 'https://example.com/yuho' }],
   ])('出典リンク: %s', (_, edge, source) => {
     const disclosure = ratioDisclosure(edge)
     expect(disclosure).not.toBeNull()
     expect(disclosure?.source).toEqual(source)
   })
   test.each([
-    [0.04, '0.1%未満'], [0.1, '0.1%'], [57.3, '57.3%'], [33.333, '33.3%'], [99.96, '99.9%'], [100, '100%'],
+    [0.04, '0.1%未満'], [0.1, '0.1%'], [57.3, '57.3%'], [33.333, '33.3%'], [99.96, '99.9%'], [99.99999999, '99.9%'], [99.9999999999, '99.9%'], [100, '100%'],
   ])('比率 %p は小数1位で切り捨てて %s', (ratio, short) => {
     expect(ratioDisclosure({ ...sourced, ratio })?.short).toBe(short)
   })
@@ -104,4 +106,24 @@ test('取り込み用データの比率つき行は、すべて表示できる�
     source_as_of: row.as_of, verification_status: row.verification_status,
   })).map(({ file, row }) => `${file}: ${row.source_type} ${row.ratio}`)
   expect(hidden).toEqual([])
+})
+
+describe('sourceName: 出典の呼び方（未確認の行は資料名だけで名乗らせない）', () => {
+  const base = { source_type: 'company_ir', source_title: '有価証券報告書（金融庁 EDINET）', source_url: 'https://example.com/ir' }
+  test.each([
+    ['確認済みは資料名', { ...base, verification_status: 'verified' }, '有価証券報告書（金融庁 EDINET）'],
+    ['確認済みで資料名なしは種別名', { ...base, source_title: '', verification_status: 'verified' }, '企業のIR'],
+    ['確認済みで種別も資料名も無ければ URL', { ...base, source_type: 'gbizinfo', source_title: '', verification_status: 'verified' }, 'https://example.com/ir'],
+    ['未確認は種別名『資料名』', { ...base, verification_status: 'unverified' }, '企業のIR『有価証券報告書（金融庁 EDINET）』'],
+    ['状態なしも未確認扱い', base, '企業のIR『有価証券報告書（金融庁 EDINET）』'],
+    ['未確認で資料名なしは種別名', { ...base, source_title: ' ', verification_status: 'unverified' }, '企業のIR'],
+    ['未確認で種別が未知', { ...base, source_type: 'blog', verification_status: 'unverified' }, '種別不明の資料『有価証券報告書（金融庁 EDINET）』'],
+    ['未確認で種別が constructor', { ...base, source_type: 'constructor', verification_status: 'unverified' }, '種別不明の資料『有価証券報告書（金融庁 EDINET）』'],
+  ])('%s', (_, edge, name) => {
+    expect(sourceName(edge)).toBe(name)
+  })
+  test('詳細の文言でも、未確認の行は種別名を先に付ける', () => {
+    expect(ratioDisclosure({ ...base, ratio: 51, source_as_of: '2026-06-30', verification_status: 'unverified' }, { preferTitle: true })?.text)
+      .toBe('保有割合 51%（2026年6月30日時点・企業のIR『有価証券報告書（金融庁 EDINET）』・未確認）')
+  })
 })

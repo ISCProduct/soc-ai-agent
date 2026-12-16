@@ -26,8 +26,9 @@ export function formatAsOf(value?: string): string | null {
 }
 
 // 小数1位で切り捨てる（99.96 を 100% と見せない）。1e-9 は 57.3 などが浮動小数の誤差で 57.2 になるのを防ぐため。
+// その 1e-9 で 100 にごく近い値が 100 に繰り上がらないよう、100 未満は 99.9 で止める。
 function formatPercent(ratio: number): string {
-  const floored = Math.floor(ratio * 10 + 1e-9) / 10
+  const floored = Math.min(Math.floor(ratio * 10 + 1e-9) / 10, ratio < 100 ? 99.9 : 100)
   return floored === 0 ? '0.1%未満' : `${floored}%`
 }
 
@@ -35,11 +36,22 @@ export type RatioEvidence = {
   ratio?: number | null; source_type?: string; source_url?: string; source_title?: string; source_excerpt?: string
   source_as_of?: string; verification_status?: string
 }
+
+/**
+ * 出典の呼び方（リンクの文字・詳細の文言）。資料名（source_title）は取り込み元の文字列そのままなので、
+ * 確認済みでない行は「企業のIR『…』」のように出典種別名を先に付け、資料名だけで別の資料を名乗れないようにする。
+ */
+export function sourceName(edge: RatioEvidence): string {
+  const kind = RATIO_SOURCE_LABELS.get(edge.source_type?.trim().toLowerCase() ?? '')
+  const title = edge.source_title?.trim()
+  if (edge.verification_status === 'verified') return title || kind || edge.source_url || ''
+  return title ? `${kind ?? '種別不明の資料'}『${title}』` : kind || edge.source_url || ''
+}
 /**
  * 保有割合の表示文言。出典（URL か抜粋）と認めた出典種別が無い比率は null（どの図にも出さない）。
  * text は詳細・カード・文章の一覧用、short は線のラベル用。確認済みでない値は「未確認」を文字で添える。
  * source は出典リンク（資料名か種別名と、安全な URL）。URL が無い・http(s) でないときは null。
- * holder は持つ側（親側）の社名。preferTitle は詳細向けで、資料名があれば種別名の代わりに使う。
+ * holder は持つ側（親側）の社名。preferTitle は詳細向けで、種別名の代わりに sourceName（資料名つき）を使う。
  */
 export function ratioDisclosure(edge: RatioEvidence, { holder, preferTitle = false }: { holder?: string; preferTitle?: boolean } = {}): { text: string; short: string; source: { label: string; url: string } | null } | null {
   const { ratio } = edge
@@ -47,12 +59,12 @@ export function ratioDisclosure(edge: RatioEvidence, { holder, preferTitle = fal
   const label = RATIO_SOURCE_LABELS.get(edge.source_type?.trim().toLowerCase() ?? '')
   const url = safeSourceURL(edge.source_url)
   if (!label || (!url && !edge.source_excerpt?.trim())) return null
-  const source = (preferTitle && edge.source_title?.trim()) || label
+  const source = preferTitle ? sourceName(edge) : label
   const percent = formatPercent(ratio)
   const unverified = edge.verification_status !== 'verified'
   return {
     text: `${holder ? `${holder}の` : ''}保有割合 ${percent}（${formatAsOf(edge.source_as_of) ?? '基準日未確認'}・${source}${unverified ? '・未確認' : ''}）`,
     short: unverified ? `${percent}（未確認）` : percent,
-    source: url ? { label: edge.source_title?.trim() || label, url } : null,
+    source: url ? { label: sourceName(edge), url } : null,
   }
 }

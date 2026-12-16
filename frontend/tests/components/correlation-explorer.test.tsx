@@ -255,12 +255,22 @@ describe('保有割合の表示（SOCAIAGENT-1003）', () => {
   test('企業の詳細に保有割合（資料名つき）と出典リンクを表示し、出典の無い比率は出さない', () => {
     const map = mapWithRatios()
     render(<CompanyDetails node={map.nodes[0]} map={map} mode="capital" onClose={jest.fn()} onFocus={jest.fn()} />)
-    expect(screen.getByText('青葉ホールディングスの保有割合 60%（2026年6月30日時点・架空 有価証券報告書 第10期・未確認）')).toBeInTheDocument()
+    expect(screen.getByText('青葉ホールディングスの保有割合 60%（2026年6月30日時点・有価証券報告書『架空 有価証券報告書 第10期』・未確認）')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '出典: 有価証券報告書『架空 有価証券報告書 第10期』（2026年6月30日時点）' })).toHaveAttribute('rel', 'noopener noreferrer')
     fireEvent.click(screen.getByRole('button', { name: /残りのつながりを見る/ }))
     expect(screen.getByText('青葉テクノロジーの保有割合 100%（2026年6月30日時点・架空 有価証券報告書 第10期）')).toBeInTheDocument()
     const links = screen.getAllByRole('link', { name: '出典: 架空 有価証券報告書 第10期（2026年6月30日時点）' })
     expect(links[0]).toHaveAttribute('href', 'https://example.com/yuho')
     expect(links[0]).toHaveAttribute('rel', 'noopener noreferrer')
     expect(screen.queryByText(/80%/)).not.toBeInTheDocument()
+  })
+  test('取引関係の詳細でも、未確認の出典は種別名を先に付け、確認済みは資料名のまま', () => {
+    const map = sampleMap()
+    const link = { source_url: 'https://example.com/ir', source_title: '有価証券報告書（金融庁 EDINET）', source_as_of: '2026-06-30' }
+    map.business_edges = [{ ...map.business_edges[0], ...link, source_type: 'company_ir', verification_status: 'unverified' },
+      { ...map.business_edges[0], id: 2, ...link, source_type: 'company_ir', verification_status: 'verified' }]
+    render(<CompanyDetails node={map.nodes[0]} map={map} mode="business" onClose={jest.fn()} onFocus={jest.fn()} />)
+    expect(screen.getByRole('link', { name: '出典: 企業のIR『有価証券報告書（金融庁 EDINET）』（2026年6月30日時点）' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '出典: 有価証券報告書（金融庁 EDINET）（2026年6月30日時点）' })).toBeInTheDocument()
   })
 })
