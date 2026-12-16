@@ -147,11 +147,12 @@ func publicCompany(c *models.Company) *models.Company {
 	return &v
 }
 
-// publicRelations は関係の両端の企業に PublicView を適用する。
+// publicRelations は関係の両端の企業に PublicView を適用し、出典の無い比率を外す（SOCAIAGENT-1001）。
 func publicRelations(relations []models.CompanyRelation) []models.CompanyRelation {
 	for i := range relations {
 		r := &relations[i]
 		r.Parent, r.Child, r.From, r.To = publicCompany(r.Parent), publicCompany(r.Child), publicCompany(r.From), publicCompany(r.To)
+		r.Ratio = r.PublicRatio()
 	}
 	return relations
 }
