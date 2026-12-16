@@ -24,4 +24,4 @@ prometheus-fastapi-instrumentator==8.1.0
 sentry-sdk>=2.75.0,<3.0
 pydantic==2.14.4
 tiktoken==0.13.0
-uvicorn==0.53.0
+uvicorn==0.56.0
