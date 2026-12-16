@@ -3,11 +3,13 @@ package models
 import (
 	"errors"
 	"fmt"
+	"slices"
 
 	"gorm.io/gorm"
 )
 
-const factRelationDescSuffix = "（出所: 公開情報）"
+// FactRelationDescSuffix はシードの関係の説明の末尾。シードの行を見分けるのに使う（SOCAIAGENT-1000）。
+const FactRelationDescSuffix = "（出所: 公開情報）"
 
 type factCapitalRelationSpec struct {
 	parentCorpNum string
@@ -139,6 +141,46 @@ var supplementalFactCapitalRelations = []factCapitalRelationSpec{
 	},
 }
 
+// SeedCapitalRelationCorporateNumbers はシードの資本関係の親子の法人番号を返す。
+// 推定の比率を空に戻すマイグレーション（20261216100000）がシードの行を除外する条件と突き合わせる（SOCAIAGENT-1000）。
+func SeedCapitalRelationCorporateNumbers() [][2]string {
+	pairs := make([][2]string, 0, len(factCapitalRelations)+len(supplementalFactCapitalRelations))
+	for _, spec := range append(slices.Clone(factCapitalRelations), supplementalFactCapitalRelations...) {
+		pairs = append(pairs, [2]string{spec.parentCorpNum, spec.childCorpNum})
+	}
+	return pairs
+}
+
+// SeedCapitalRelation はシードの資本関係1件を、保存するときの値で表す。
+type SeedCapitalRelation struct {
+	ParentCorporateNumber string
+	ChildCorporateNumber  string
+	RelationType          string
+	Ratio                 float64
+	Description           string
+}
+
+// SeedCapitalRelations はシードの資本関係を、upsertFactCapitalRelation が保存する値（種別・比率・説明）で返す。
+// 説明が書き換わったシードの行を戻すマイグレーション（20261216100100）と突き合わせる（SOCAIAGENT-1001）。
+func SeedCapitalRelations() []SeedCapitalRelation {
+	specs := append(slices.Clone(factCapitalRelations), supplementalFactCapitalRelations...)
+	out := make([]SeedCapitalRelation, 0, len(specs))
+	for _, spec := range specs {
+		relationType := spec.relationType
+		if !IsCapitalRelationType(relationType) {
+			relationType = "capital_affiliate"
+		}
+		out = append(out, SeedCapitalRelation{
+			ParentCorporateNumber: spec.parentCorpNum,
+			ChildCorporateNumber:  spec.childCorpNum,
+			RelationType:          relationType,
+			Ratio:                 spec.ratio,
+			Description:           spec.note + FactRelationDescSuffix,
+		})
+	}
+	return out
+}
+
 // seedCompanyRelations は公開情報に基づく実在企業の関係を投入する（冪等）。
 func seedCompanyRelations(db *gorm.DB) error {
 	if err := db.Where("description LIKE ?", "%開発用シード%").Delete(&CompanyRelation{}).Error; err != nil {
@@ -147,7 +189,7 @@ func seedCompanyRelations(db *gorm.DB) error {
 
 	var factCount int64
 	if err := db.Model(&CompanyRelation{}).
-		Where("description LIKE ?", "%"+factRelationDescSuffix).
+		Where("description LIKE ?", "%"+FactRelationDescSuffix).
 		Count(&factCount).Error; err != nil {
 		return err
 	}
@@ -173,6 +215,13 @@ func seedCompanyRelations(db *gorm.DB) error {
 	return nil
 }
 
+// keepSeededRelation は、シードの投入で既存の行を書き換えないかを返す（SOCAIAGENT-1001）。
+// 出典を確かめた行（EDINET・確認済み CSV。SourceRank 2）と、より確かな値に無効にされた行（is_active=false。
+// EDINET の取り込みが付ける印）は、起動のたびのシードで書き戻さない・有効に戻さない。
+func keepSeededRelation(existing CompanyRelation) bool {
+	return existing.SourceRank() == 2 || !existing.IsActive
+}
+
 func upsertFactCapitalRelation(db *gorm.DB, spec factCapitalRelationSpec) error {
 	parentID, err := ensureCompanyByCorporateNumber(db, spec.parentCorpNum, spec.parentName)
 	if err != nil {
@@ -188,20 +237,34 @@ func upsertFactCapitalRelation(db *gorm.DB, spec factCapitalRelationSpec) error 
 		relationType = "capital_affiliate"
 	}
 
-	description := spec.note + factRelationDescSuffix
+	description := spec.note + FactRelationDescSuffix
 	ratio := spec.ratio
 
-	var existing CompanyRelation
-	err = db.Where("parent_id = ? AND child_id = ? AND relation_type = ?", parentID, childID, relationType).
-		First(&existing).Error
-	if err == nil {
+	// 同じ2社の資本関係を両方向・全種別で読む。どれかが確認済み（SourceRank 2。EDINET・確認済み CSV）なら、
+	// 種別・向きが違ってもシードは何も書かない（確認済みの関連会社の横に、シードの子会社が並ばないように。SOCAIAGENT-1001）。
+	var pair []CompanyRelation
+	if err := db.Where("((parent_id = ? AND child_id = ?) OR (parent_id = ? AND child_id = ?)) AND relation_type LIKE ?",
+		parentID, childID, childID, parentID, "capital%").Find(&pair).Error; err != nil {
+		return err
+	}
+	var existing *CompanyRelation
+	for i := range pair {
+		if pair[i].SourceRank() == 2 {
+			return nil
+		}
+		if existing == nil && pair[i].ParentID != nil && *pair[i].ParentID == parentID &&
+			pair[i].ChildID != nil && *pair[i].ChildID == childID && pair[i].RelationType == relationType {
+			existing = &pair[i]
+		}
+	}
+	if existing != nil {
+		if keepSeededRelation(*existing) {
+			return nil
+		}
 		existing.Description = description
 		existing.Ratio = &ratio
 		existing.IsActive = true
-		return db.Save(&existing).Error
-	}
-	if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return err
+		return db.Save(existing).Error
 	}
 
 	return db.Create(&CompanyRelation{
@@ -224,7 +287,7 @@ func upsertFactBusinessRelation(db *gorm.DB, spec factBusinessRelationSpec) erro
 		return err
 	}
 
-	description := spec.note + factRelationDescSuffix
+	description := spec.note + FactRelationDescSuffix
 	relationType := spec.relationType
 	if relationType == "" {
 		relationType = "business_partner"
@@ -234,6 +297,9 @@ func upsertFactBusinessRelation(db *gorm.DB, spec factBusinessRelationSpec) erro
 	err = db.Where("from_id = ? AND to_id = ? AND relation_type = ?", fromID, toID, relationType).
 		First(&existing).Error
 	if err == nil {
+		if keepSeededRelation(existing) {
+			return nil
+		}
 		existing.Description = description
 		existing.IsActive = true
 		return db.Save(&existing).Error

@@ -146,11 +146,23 @@ func collectWebsiteText(ctx context.Context, websiteURL string) (string, error) 
 // fetchText は Content-Type の charset を見ないため、Shift-JIS のサイトが文字化けする。
 // 同じホストへのリダイレクトは、追従する前に robots の規則と照合する。
 func fetchPageHTML(ctx context.Context, robots *robotsRules, pageURL string) (string, error) {
+	return fetchPageHTMLOn(ctx, robots, pageURL, false)
+}
+
+// errOffSiteRedirect は別ホストへの転送を追従しなかったことを表す（sameHostOnly のとき）。
+var errOffSiteRedirect = errors.New("公式サイト外へのリダイレクトです")
+
+// fetchPageHTMLOn は fetchPageHTML と同じ。sameHostOnly なら別ホストへの転送を追従しない
+// （公式サイトのドメインだけを読む経路用。SOCAIAGENT-1002）。
+func fetchPageHTMLOn(ctx context.Context, robots *robotsRules, pageURL string, sameHostOnly bool) (string, error) {
 	origin, err := url.Parse(pageURL)
 	if err != nil {
 		return "", err
 	}
 	client := newFetchClient(30*time.Second, func(req *http.Request) error {
+		if sameHostOnly && req.URL.Host != origin.Host {
+			return fmt.Errorf("%w: %s", errOffSiteRedirect, req.URL.Host)
+		}
 		if req.URL.Host == origin.Host && !robots.allows(req.URL.String()) {
 			return fmt.Errorf("%w: %s", errRobotsRedirect, req.URL)
 		}
@@ -198,13 +210,29 @@ func fetchPageHTML(ctx context.Context, robots *robotsRules, pageURL string) (st
 // 単純に「company を含む」で拾うと /company/books/ のような無関係なページを
 // 先に読んでしまう。ラベルの一致を最優先し、階層の深さで減点する。
 func rankAboutLinks(rawHTML, baseURL string) []string {
+	ranked := rankLinks(rawHTML, baseURL, scoreAboutLink)
+	out := make([]string, 0, len(ranked))
+	for _, l := range ranked {
+		out = append(out, l.url)
+	}
+	return out
+}
+
+// rankedLink は同じホスト内のリンクと、そのリンク文字列。
+type rankedLink struct {
+	url   string
+	label string
+}
+
+// rankLinks は score が 0 より大きい同じホストのリンクを、点数の高い順に返す。
+func rankLinks(rawHTML, baseURL string, score func(href, label string) int) []rankedLink {
 	base, err := url.Parse(baseURL)
 	if err != nil {
 		return nil
 	}
 
 	type candidate struct {
-		url   string
+		link  rankedLink
 		score int
 	}
 	seen := make(map[string]bool)
@@ -214,8 +242,8 @@ func rankAboutLinks(rawHTML, baseURL string) []string {
 		href := m[1]
 		label := strings.TrimSpace(normalizeHTMLText(m[2]))
 
-		score := scoreAboutLink(href, label)
-		if score == 0 {
+		pts := score(href, label)
+		if pts == 0 {
 			continue
 		}
 
@@ -237,16 +265,16 @@ func rankAboutLinks(rawHTML, baseURL string) []string {
 
 		// 階層が深いほど会社概要そのものから遠い(/company/ より /company/books/)。
 		depth := len(strings.Split(strings.Trim(u.Path, "/"), "/"))
-		candidates = append(candidates, candidate{url: s, score: score - depth*5})
+		candidates = append(candidates, candidate{link: rankedLink{url: s, label: label}, score: pts - depth*5})
 	}
 
 	sort.SliceStable(candidates, func(i, j int) bool {
 		return candidates[i].score > candidates[j].score
 	})
 
-	out := make([]string, 0, len(candidates))
+	out := make([]rankedLink, 0, len(candidates))
 	for _, c := range candidates {
-		out = append(out, c.url)
+		out = append(out, c.link)
 	}
 	return out
 }
