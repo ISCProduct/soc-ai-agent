@@ -50,7 +50,11 @@ func TestUpsertCapitalRelation_CreatesWithParentChild(t *testing.T) {
 	mock.ExpectCommit()
 
 	ratio := 100.0
-	if err := repo.UpsertCapitalRelation(1, 2, "capital_subsidiary", &ratio, "完全子会社"); err != nil {
+	wrote, err := repo.UpsertCapitalRelation(1, 2, "capital_subsidiary", &ratio, "完全子会社")
+	if wrote != true {
+		t.Errorf("書いたか = %v, want %v", wrote, true)
+	}
+	if err != nil {
 		t.Fatalf("UpsertCapitalRelation failed: %v", err)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
@@ -147,7 +151,11 @@ func TestUpsertCapitalRelation_KeepsVerified(t *testing.T) {
 				mock.ExpectCommit()
 			}
 			ratio := 100.0
-			if err := repo.UpsertCapitalRelation(1, 2, "capital_subsidiary", &ratio, "AI 推定"); err != nil {
+			wrote, err := repo.UpsertCapitalRelation(1, 2, "capital_subsidiary", &ratio, "AI 推定")
+			if wrote != tt.wantUpdate {
+				t.Errorf("書いたか = %v, want %v", wrote, tt.wantUpdate)
+			}
+			if err != nil {
 				t.Fatalf("UpsertCapitalRelation failed: %v", err)
 			}
 			if err := mock.ExpectationsWereMet(); err != nil {
@@ -202,7 +210,11 @@ func TestUpsertCapitalRelation_CreatesWithNilRatio(t *testing.T) {
 	mock.ExpectExec("INSERT INTO `company_relations`").WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectCommit()
 
-	if err := repo.UpsertCapitalRelation(1, 2, "capital_subsidiary", nil, ""); err != nil {
+	wrote, err := repo.UpsertCapitalRelation(1, 2, "capital_subsidiary", nil, "")
+	if wrote != true {
+		t.Errorf("書いたか = %v, want %v", wrote, true)
+	}
+	if err != nil {
 		t.Fatalf("UpsertCapitalRelation failed: %v", err)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
@@ -232,7 +244,11 @@ func TestUpsertCapitalRelation_UpdatesLegacyRow(t *testing.T) {
 			mock.ExpectExec("UPDATE `company_relations`").WillReturnResult(sqlmock.NewResult(0, 1))
 			mock.ExpectCommit()
 
-			if err := repo.UpsertCapitalRelation(1, 2, "capital_subsidiary", tt.ratio, "AIの説明"); err != nil {
+			wrote, err := repo.UpsertCapitalRelation(1, 2, "capital_subsidiary", tt.ratio, "AIの説明")
+			if wrote != true {
+				t.Errorf("書いたか = %v, want %v", wrote, true)
+			}
+			if err != nil {
 				t.Fatalf("UpsertCapitalRelation failed: %v", err)
 			}
 			if err := mock.ExpectationsWereMet(); err != nil {
@@ -272,7 +288,11 @@ func TestUpsertCapitalRelation_KeepsConfirmedRow(t *testing.T) {
 			mock.ExpectQuery("SELECT .* FROM `company_relations`").
 				WillReturnRows(existingCapitalRow(tt.sourceURL, tt.verificationStatus, tt.dataImportID, tt.description))
 
-			if err := repo.UpsertCapitalRelation(1, 2, "capital_subsidiary", ptrFloat(100), "AIの説明"); err != nil {
+			wrote, err := repo.UpsertCapitalRelation(1, 2, "capital_subsidiary", ptrFloat(100), "AIの説明")
+			if wrote != false {
+				t.Errorf("書いたか = %v, want %v", wrote, false)
+			}
+			if err != nil {
 				t.Fatalf("UpsertCapitalRelation failed: %v", err)
 			}
 			if err := mock.ExpectationsWereMet(); err != nil {
@@ -297,7 +317,11 @@ func TestUpsertCapitalRelation_KeepsSeedPairByCorporateNumber(t *testing.T) {
 	repo, mock, written := newRelationRepoCaptureDB(t)
 	mock.ExpectQuery("SELECT .* FROM `company_relations`").WillReturnRows(existingCapitalRow("", "legacy", "", "AI が書き換えた説明"))
 	expectCorporateNumbers(mock, seed[0], seed[1])
-	if err := repo.UpsertCapitalRelation(1, 2, "capital_subsidiary", ptrFloat(100), "AIの説明"); err != nil {
+	wrote, err := repo.UpsertCapitalRelation(1, 2, "capital_subsidiary", ptrFloat(100), "AIの説明")
+	if wrote != false {
+		t.Errorf("書いたか = %v, want %v", wrote, false)
+	}
+	if err != nil {
 		t.Fatalf("UpsertCapitalRelation failed: %v", err)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {

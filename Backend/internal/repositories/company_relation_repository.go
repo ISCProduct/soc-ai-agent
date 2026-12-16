@@ -62,8 +62,8 @@ func canOverwriteRelation(old, next models.CompanyRelation) bool {
 //
 // 出典を持たない値（AI 推定）の保存に使う。同じ2社の間に出典のある資本関係（SourceRank > 0）があれば、
 // 種別・向きが違っても何も書かない（EDINET・確認済み CSV・取り込み・シードの値を AI 推定で上書き・矛盾させない。SOCAIAGENT-1000/1001）。
-// ratio が nil（比率不明）なら既存の比率を消さない。
-func (r *CompanyRelationRepository) UpsertCapitalRelation(parentID, childID uint, relationType string, ratio *float64, description string) error {
+// ratio が nil（比率不明）なら既存の比率を消さない。実際に書いたかを返す（守られて書かなかった組を件数に数えないため）。
+func (r *CompanyRelationRepository) UpsertCapitalRelation(parentID, childID uint, relationType string, ratio *float64, description string) (bool, error) {
 	if !models.IsCapitalRelationType(relationType) {
 		relationType = "capital_affiliate"
 	}
@@ -71,11 +71,11 @@ func (r *CompanyRelationRepository) UpsertCapitalRelation(parentID, childID uint
 	var pair []models.CompanyRelation
 	if err := r.db.Where("((parent_id = ? AND child_id = ?) OR (parent_id = ? AND child_id = ?)) AND relation_type LIKE ?",
 		parentID, childID, childID, parentID, "capital%").Find(&pair).Error; err != nil {
-		return err
+		return false, err
 	}
 	for _, p := range pair {
 		if p.SourceRank() > 0 {
-			return nil
+			return false, nil
 		}
 	}
 	// 説明が書き換わったシードの行は列では見分けられないので、親子の法人番号でも確かめる（SOCAIAGENT-1000 と同じ条件）。
@@ -83,7 +83,7 @@ func (r *CompanyRelationRepository) UpsertCapitalRelation(parentID, childID uint
 	if len(pair) > 0 {
 		var companies []models.Company
 		if err := r.db.Unscoped().Select("id", "corporate_number").Where("id IN ?", []uint{parentID, childID}).Find(&companies).Error; err != nil {
-			return err
+			return false, err
 		}
 		for _, c := range companies {
 			corp[c.ID] = c.CorporateNumber
@@ -93,7 +93,7 @@ func (r *CompanyRelationRepository) UpsertCapitalRelation(parentID, childID uint
 	for i := range pair {
 		p := &pair[i]
 		if models.IsSeedCapitalPair(corp[derefID(p.ParentID)], corp[derefID(p.ChildID)]) {
-			return nil
+			return false, nil
 		}
 		if existing == nil && p.ParentID != nil && *p.ParentID == parentID && p.ChildID != nil && *p.ChildID == childID && p.RelationType == relationType {
 			existing = p
@@ -105,7 +105,7 @@ func (r *CompanyRelationRepository) UpsertCapitalRelation(parentID, childID uint
 			existing.Ratio = ratio
 		}
 		existing.IsActive = true
-		return r.db.Save(existing).Error
+		return true, r.db.Save(existing).Error
 	}
 
 	relation := models.CompanyRelation{
@@ -116,7 +116,7 @@ func (r *CompanyRelationRepository) UpsertCapitalRelation(parentID, childID uint
 		Description:  description,
 		IsActive:     true,
 	}
-	return r.db.Create(&relation).Error
+	return true, r.db.Create(&relation).Error
 }
 
 // supersedes は、next を書いたときに同じ2社の他の資本関係 old を無効にしてよいかを返す（SOCAIAGENT-1001）。
