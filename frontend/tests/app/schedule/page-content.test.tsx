@@ -76,6 +76,16 @@ describe('選考スケジュールの画面', () => {
     expect(await screen.findByText('この月の予定はまだありません')).toBeInTheDocument()
   })
 
+  it('空の月から予定を追加すると、日時が空の追加ダイアログを開く', async () => {
+    mockFetch([])
+    render(<PageContent />)
+
+    fireEvent.click(await screen.findByRole('button', { name: '予定を追加', exact: true }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'イベントを追加' })
+    expect(within(dialog).getByLabelText(/^日時/)).toHaveValue('')
+  })
+
   it('UTC では前日になる時刻の予定も、一覧には日本時間の日付と時刻で出す（#137）', async () => {
     mockFetch([event()])
     render(<PageContent />)

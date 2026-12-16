@@ -80,7 +80,7 @@ export function ScheduleEventList({
         <EmptyState
           title="この月の予定はまだありません"
           description="面接や締切を登録すると、日付ごとに確認できます。"
-          action={<Button variant="outlined" onClick={onCreate}>予定を追加</Button>}
+          action={<Button variant="outlined" onClick={() => onCreate()}>予定を追加</Button>}
         />
       )}
     </>
