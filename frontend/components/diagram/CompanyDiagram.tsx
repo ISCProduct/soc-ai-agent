@@ -23,6 +23,7 @@ import {
     type MarketType,
 } from '@/lib/company/data';
 import { formatRelationLabel } from '@/lib/relation-labels';
+import { ratioDisclosure } from '@/lib/company/ratio-disclosure';
 import { layoutBusinessGraph, layoutCapitalGraphFromEdges } from '@/lib/relation-graph';
 import { edgeTypes } from '@/components/diagram/RelationEdge';
 import { RelationTextList, type RelationEdgeData } from '@/components/diagram/RelationTextList';
@@ -172,13 +173,15 @@ export default function CompanyDiagram({ companyId, diagramType }: CompanyDiagra
                 rel.parent_id && rel.child_id &&
                 relatedIds.has(rel.parent_id) && relatedIds.has(rel.child_id)
             )
-            .map((rel, idx) => ({
+            .map((rel, idx) => {
+                const ratio = ratioDisclosure(rel, { holder: getCompanyName(Number(rel.parent_id)) });
+                return {
                 id: `capital-${idx}`,
                 source: String(rel.parent_id),
                 target: String(rel.child_id),
                 type: 'custom',
-                label: rel.ratio ? `${rel.ratio}%` : '',
-                data: { kind: rel.relation_type === 'capital_affiliate' ? '関連会社' : '子会社' },
+                label: ratio?.short ?? '',
+                data: { kind: rel.relation_type === 'capital_affiliate' ? '関連会社' : '子会社', ratioText: ratio?.text, ratioSource: ratio?.source ?? undefined },
                 animated: false,
                 style: {
                     stroke: '#555',
@@ -189,8 +192,9 @@ export default function CompanyDiagram({ companyId, diagramType }: CompanyDiagra
                     type: MarkerType.ArrowClosed,
                     color: '#555',
                 },
-            }));
-    }, [relations]);
+                };
+            });
+    }, [relations, getCompanyName]);
 
     const createBusinessNodes = useCallback((focusCompanyId: number): Node[] => {
         const relatedIds = new Set([focusCompanyId]);
@@ -336,7 +340,7 @@ export default function CompanyDiagram({ companyId, diagramType }: CompanyDiagra
             <Box component="section" aria-label="凡例: 線と枠の意味" sx={{ display: 'flex', gap: 2, flexWrap: 'wrap', fontSize: '12px', mb: 1 }}>
                 {diagramType === 'capital' ? (
                     <>
-                        <span>実線: 子会社（矢印は親→子、数字は出資比率）</span>
+                        <span>実線: 子会社（矢印は親→子、数字は出典のある保有割合）</span>
                         <span>破線: 関連会社</span>
                     </>
                 ) : (
@@ -373,6 +377,7 @@ export default function CompanyDiagram({ companyId, diagramType }: CompanyDiagra
                 companyCount={flowNodes.length}
                 getCompanyName={getCompanyName}
                 focusCompanyId={companyId}
+                listMaxHeight={400}
             />
         </Box>
     );

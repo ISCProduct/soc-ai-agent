@@ -13,7 +13,8 @@ import (
 )
 
 // RedirectError は「このホストではセッションを出さない」ことを表す。コントローラが応答に変える。
-//   - Mismatch=false: 利用者の学園のサブドメインで改めてログインしてもらう（tenant_redirect）
+//   - Mismatch=false: 利用者の学園のサブドメインへ移す（tenant_redirect）。ログインの経路は認証情報も返し、
+//     使い捨てコードで学園へ受け渡す。受け渡せなければ学園で改めてログインしてもらう
 //   - Mismatch=true:  別の学園のサブドメインなので拒否する（tenant mismatch）。Slug は案内する学園
 //
 // Slug は DB で確かめた学園の slug だけ。空はルート（案内なし）。
@@ -32,6 +33,13 @@ func (e *RedirectError) Error() string {
 		return "tenant mismatch"
 	}
 	return "tenant_redirect"
+}
+
+// IsHandoff は err が学園のサブドメインへの案内（Mismatch=false の *RedirectError）か。
+// ログインの経路は、このときも認証情報を作り、学園のサブドメインへ受け渡せるようにする（SOCAIAGENT-988）。
+func IsHandoff(err error) bool {
+	var e *RedirectError
+	return errors.As(err, &e) && !e.Mismatch
 }
 
 // ErrMovedConcurrently は、移そうとした利用者が判定のあとで別の学園に移っていたとき。もう一度ログインすれば通る。

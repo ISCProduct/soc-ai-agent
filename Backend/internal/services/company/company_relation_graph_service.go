@@ -226,7 +226,7 @@ func (s *CompanyRelationGraphService) BuildGraph(companyID uint) (*CompanyRelati
 							ParentID:     *rel.ParentID,
 							ChildID:      *rel.ChildID,
 							RelationType: rel.RelationType,
-							Ratio:        rel.Ratio,
+							Ratio:        rel.PublicRatio(), // 出典の無い比率は返さない（SOCAIAGENT-1001）
 						})
 					}
 					if item.depth >= RelationGraphMaxDepth {

@@ -41,6 +41,14 @@ describe('LoginPage の学園の判別', () => {
     expect(onAuthSuccess).not.toHaveBeenCalled()
   })
 
+  it('409 tenant_redirect の移動先が学園の /auth/callback なら、ログインした状態で移る文を出す', async () => {
+    const url = 'http://a.localhost/auth/callback?provider=password&code=c'
+    const onAuthSuccess = submitLogin(jsonResponse(409, { error: 'tenant_redirect', redirect_url: url }))
+    expect(await screen.findByText('学校のページへ移動しています。')).toBeInTheDocument()
+    expect(mockGoTo).toHaveBeenCalledWith(url)
+    expect(onAuthSuccess).not.toHaveBeenCalled()
+  })
+
   it('別のサイトの URL には移らない', async () => {
     submitLogin(jsonResponse(409, { error: 'tenant_redirect', redirect_url: 'https://evil.example.com/login' }))
     expect(await screen.findByText(/ログインに失敗しました/)).toBeInTheDocument()

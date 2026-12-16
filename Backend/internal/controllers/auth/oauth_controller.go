@@ -28,8 +28,9 @@ func NewOAuthController(oauthService ifaces.OAuthService, organizations *organiz
 
 // completeLogin は OAuth 完了後に FE の /auth/callback へ戻す。
 // トークンは URL に載せず、短命コードだけを渡す (SOCAIAGENT-683 / 707)。
-func (c *OAuthController) completeLogin(ctx echo.Context, provider, redirectBase, bind string, resp *authsvc.AuthResponse) error {
-	callback, err := c.issueCallbackURL(ctx, provider, redirectBase, bind, resp)
+// handoff は学園のサブドメインへの受け渡し（SOCAIAGENT-988）か。FE は印（handoff=1）を見て、親ドメインの照合値だけで交換する。
+func (c *OAuthController) completeLogin(ctx echo.Context, provider, redirectBase, bind string, resp *authsvc.AuthResponse, handoff bool) error {
+	callback, err := c.issueCallbackURL(ctx, provider, redirectBase, bind, resp, handoff)
 	if err != nil {
 		return ctx.Redirect(http.StatusTemporaryRedirect, redirectBase+"?error=auth_failed")
 	}
@@ -37,7 +38,7 @@ func (c *OAuthController) completeLogin(ctx echo.Context, provider, redirectBase
 }
 
 // issueCallbackURL は短命コードを発行し、FE の /auth/callback の URL を返す。失敗の理由はログにだけ出す。
-func (c *OAuthController) issueCallbackURL(ctx echo.Context, provider, redirectBase, bind string, resp *authsvc.AuthResponse) (string, error) {
+func (c *OAuthController) issueCallbackURL(ctx echo.Context, provider, redirectBase, bind string, resp *authsvc.AuthResponse, handoff bool) (string, error) {
 	userData, _ := json.Marshal(resp)
 	// ログインを始めたブラウザの照合値が無いと、交換時に本人のブラウザか確かめられない
 	if bind == "" {
@@ -49,7 +50,11 @@ func (c *OAuthController) issueCallbackURL(ctx echo.Context, provider, redirectB
 		log.Printf("[OAuth] %s callback: issue code: %v", provider, err)
 		return "", err
 	}
-	return redirectBase + "/auth/callback?provider=" + provider + "&code=" + url.QueryEscape(code), nil
+	callback := redirectBase + "/auth/callback?provider=" + provider + "&code=" + url.QueryEscape(code)
+	if handoff {
+		callback += "&handoff=1"
+	}
+	return callback, nil
 }
 
 // ExchangeCode は OAuth 完了時の短命コードを認証情報と交換する (SOCAIAGENT-683)。
@@ -59,11 +64,14 @@ func (c *OAuthController) ExchangeCode(ctx echo.Context) error {
 	var req struct {
 		Code     string `json:"code"`
 		Verifier string `json:"verifier"`
+		// Verifiers は照合値の候補（このホストの分と受け渡しの写し）。どれか1つが合えば通す（SOCAIAGENT-988）
+		Verifiers []string `json:"verifiers"`
 	}
-	if err := ctx.Bind(&req); err != nil || req.Code == "" || req.Verifier == "" {
+	if err := ctx.Bind(&req); err != nil || req.Code == "" || (req.Verifier == "" && len(req.Verifiers) == 0) || len(req.Verifiers) > 1 {
 		return ctx.JSON(http.StatusBadRequest, map[string]string{"error": "invalid request"})
 	}
-	payload, err := c.codes.Redeem(ctx.Request().Context(), req.Code, req.Verifier)
+	verifiers := append([]string{req.Verifier}, req.Verifiers...)
+	payload, err := c.codes.Redeem(ctx.Request().Context(), req.Code, verifiers...)
 	if err != nil {
 		// コード・verifier の値はログに出さない
 		log.Printf("[OAuth] code exchange rejected: %v", err)
@@ -97,6 +105,17 @@ func oauthFailureURL(redirectBase string, err error) string {
 		return base + "/login?reason=tenant_mismatch"
 	}
 	return base + "/login?reason=tenant_redirect"
+}
+
+// handoffBase は、ルートで始めたログインを学園のサブドメインへ受け渡すときの戻り先（学園の URL）を返す（SOCAIAGENT-988）。
+// 学園への案内（Mismatch=false）で、認証情報があり、FE が学園でも読める照合値の Cookie を置けた（handoff）ときだけ。
+// それ以外は空（従来どおり oauthFailureURL で学園のログイン画面へ送る）。URL は DB で確かめた slug からだけ作る。
+func handoffBase(err error, resp *authsvc.AuthResponse, handoff bool, bind string) string {
+	var redirect *tenantbinding.RedirectError
+	if !handoff || bind == "" || resp == nil || !errors.As(err, &redirect) || redirect.Mismatch || redirect.Slug == "" {
+		return ""
+	}
+	return buildTenantURL(config.AppURL(), redirect.Slug)
 }
 
 // resolveTenantOrgID はテナントslugからOrganizationIDを解決する。
@@ -153,6 +172,7 @@ func (c *OAuthController) GoogleLogin(ctx echo.Context) error {
 	// 学園サブドメインのテナントslugをCookieに保存し、コールバック時に引き継ぐ
 	middleware.SetOAuthTenantSlug(ctx.Response().Writer, ctx.QueryParam("tenant"))
 	middleware.SetOAuthBind(ctx.Response().Writer, ctx.QueryParam("bind"))
+	middleware.SetOAuthHandoff(ctx.Response().Writer, ctx.QueryParam("handoff") == "1")
 
 	url := c.oauthService.GetGoogleAuthURL(state)
 
@@ -168,6 +188,7 @@ func (c *OAuthController) GoogleCallback(ctx echo.Context) error {
 	// エラーリダイレクト先として使うため。両者は独立したCookieで管理されている)。
 	tenantSlug := middleware.ConsumeOAuthTenantSlug(ctx.Response().Writer, ctx.Request())
 	bind := middleware.ConsumeOAuthBind(ctx.Response().Writer, ctx.Request())
+	handoff := middleware.ConsumeOAuthHandoff(ctx.Response().Writer, ctx.Request())
 	redirectBase := c.tenantRedirectBase(tenantSlug)
 
 	// state 検証（CSRF 対策 #324）
@@ -184,13 +205,16 @@ func (c *OAuthController) GoogleCallback(ctx echo.Context) error {
 	}
 
 	resp, err := c.oauthService.HandleGoogleCallback(ctx.Request().Context(), code, c.resolveTenantOrgID(tenantSlug))
+	if base := handoffBase(err, resp, handoff, bind); base != "" {
+		return c.completeLogin(ctx, "google", base, bind, resp, true)
+	}
 	if err != nil {
 		// エラー詳細はサーバーログにのみ記録し、クライアントには汎用コードを返す（#329）
 		log.Printf("[OAuth] Google callback error: %v", err)
 		return ctx.Redirect(http.StatusTemporaryRedirect, oauthFailureURL(redirectBase, err))
 	}
 
-	return c.completeLogin(ctx, "google", redirectBase, bind, resp)
+	return c.completeLogin(ctx, "google", redirectBase, bind, resp, false)
 }
 
 // GitHubLogin GitHub OAuth認証開始
@@ -204,6 +228,7 @@ func (c *OAuthController) GitHubLogin(ctx echo.Context) error {
 	// 学園サブドメインのテナントslugをCookieに保存し、コールバック時に引き継ぐ
 	middleware.SetOAuthTenantSlug(ctx.Response().Writer, ctx.QueryParam("tenant"))
 	middleware.SetOAuthBind(ctx.Response().Writer, ctx.QueryParam("bind"))
+	middleware.SetOAuthHandoff(ctx.Response().Writer, ctx.QueryParam("handoff") == "1")
 
 	url := c.oauthService.GetGitHubAuthURL(state)
 
@@ -226,6 +251,7 @@ func (c *OAuthController) GitHubCallback(ctx echo.Context) error {
 	// エラーリダイレクト先として使うため。両者は独立したCookieで管理されている)。
 	tenantSlug := middleware.ConsumeOAuthTenantSlug(ctx.Response().Writer, ctx.Request())
 	bind := middleware.ConsumeOAuthBind(ctx.Response().Writer, ctx.Request())
+	handoff := middleware.ConsumeOAuthHandoff(ctx.Response().Writer, ctx.Request())
 	redirectBase := c.tenantRedirectBase(tenantSlug)
 
 	// state 検証（CSRF 対策 #324）
@@ -242,11 +268,14 @@ func (c *OAuthController) GitHubCallback(ctx echo.Context) error {
 	}
 
 	resp, err := c.oauthService.HandleGitHubCallback(ctx.Request().Context(), code, c.resolveTenantOrgID(tenantSlug))
+	if base := handoffBase(err, resp, handoff, bind); base != "" {
+		return c.completeLogin(ctx, "github", base, bind, resp, true)
+	}
 	if err != nil {
 		// エラー詳細はサーバーログにのみ記録し、クライアントには汎用コードを返す（#329）
 		log.Printf("[OAuth] GitHub callback error: %v", err)
 		return ctx.Redirect(http.StatusTemporaryRedirect, oauthFailureURL(redirectBase, err))
 	}
 
-	return c.completeLogin(ctx, "github", redirectBase, bind, resp)
+	return c.completeLogin(ctx, "github", redirectBase, bind, resp, false)
 }
