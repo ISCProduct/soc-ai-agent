@@ -145,8 +145,8 @@ func TestCompanyInfoFetcher_FetchAndSave_AISearchFallback(t *testing.T) {
 		ID:   1,
 		Name: "テスト株式会社",
 	}, nil)
-	repo.On("Update", mock.AnythingOfType("*models.Company")).Return(nil).Run(func(args mock.Arguments) {
-		c := args.Get(0).(*models.Company)
+	repo.On("SaveFetchedInfo", mock.Anything, mock.AnythingOfType("*models.Company"), mock.Anything).Return(nil).Run(func(args mock.Arguments) {
+		c := args.Get(1).(*models.Company)
 		assert.Equal(t, "web_search", c.SourceType)
 		assert.NotNil(t, c.InfoFetchedAt)
 		assert.Equal(t, "medium", c.LastFetchConfidence)
@@ -175,7 +175,7 @@ func TestCompanyInfoFetcher_FetchAndSave_UpdateError(t *testing.T) {
 
 	repo := &mocks.CompanyRepositoryMock{}
 	repo.On("FindByID", uint(1)).Return(&models.Company{ID: 1, Name: "テスト株式会社"}, nil)
-	repo.On("Update", mock.AnythingOfType("*models.Company")).Return(errors.New("db error"))
+	repo.On("SaveFetchedInfo", mock.Anything, mock.AnythingOfType("*models.Company"), mock.Anything).Return(errors.New("db error"))
 
 	client := openai.NewWithBaseURL(srv.URL, "gpt-4o-mini")
 	fetcher := company.NewCompanyInfoFetcher(repo, client)
@@ -267,8 +267,8 @@ func TestCompanyInfoFetcher_FetchAndSave_PersistsTechAndWelfare(t *testing.T) {
 
 	repo := &mocks.CompanyRepositoryMock{}
 	repo.On("FindByID", uint(1)).Return(&models.Company{ID: 1, Name: "テスト株式会社"}, nil)
-	repo.On("Update", mock.AnythingOfType("*models.Company")).Return(nil).Run(func(args mock.Arguments) {
-		c := args.Get(0).(*models.Company)
+	repo.On("SaveFetchedInfo", mock.Anything, mock.AnythingOfType("*models.Company"), mock.Anything).Return(nil).Run(func(args mock.Arguments) {
+		c := args.Get(1).(*models.Company)
 		assert.Equal(t, "Go, TypeScript", c.TechStack)
 		assert.Equal(t, "リモート可・住宅手当", c.WelfareDetails)
 		assert.NotNil(t, c.InfoFetchedAt)
@@ -321,8 +321,8 @@ func TestCompanyInfoFetcher_FetchAndSave_AIOnlyFollowsSourcePolicy(t *testing.T)
 			stored := tt.stored
 			repo.On("FindByID", uint(1)).Return(&stored, nil)
 			var saved *models.Company
-			repo.On("Update", mock.AnythingOfType("*models.Company")).Return(nil).Run(func(args mock.Arguments) {
-				saved = args.Get(0).(*models.Company)
+			repo.On("SaveFetchedInfo", mock.Anything, mock.AnythingOfType("*models.Company"), mock.Anything).Return(nil).Run(func(args mock.Arguments) {
+				saved = args.Get(1).(*models.Company)
 			})
 
 			fetcher := company.NewCompanyInfoFetcher(repo, openai.NewWithBaseURL(srv.URL, "gpt-4o-mini")) // gBiz なし

@@ -9,8 +9,10 @@ import (
 	"errors"
 	"strings"
 
+	"Backend/domain/repository"
 	"Backend/internal/models"
 	"Backend/internal/services/shared"
+	"fmt"
 )
 
 // 求人の公開状態。company_job_positions.data_status の値。
@@ -123,23 +125,86 @@ func (s *JobService) Create(companyID uint, in JobInput) (*models.CompanyJobPosi
 	}
 
 	job := &models.CompanyJobPosition{CompanyID: companyID, IsActive: true, DataStatus: JobStatusDraft}
-	applyJobInput(job, in)
+	in.ApplyTo(job)
 	if err := s.repo.CreateJobPosition(job); err != nil {
 		return nil, err
 	}
 	return job, nil
 }
 
-// Update は求人の内容を更新する。公開状態はここでは変えない。
-func (s *JobService) Update(jobID, companyID uint, in JobInput) (*models.CompanyJobPosition, error) {
+// JobPatch は求人の部分更新の入力。nil の項目は「送られていない」ので今の値を残す（SOCAIAGENT-958）。
+//
+// 全項目を代入すると、編集画面が送らない項目（必須スキル・歓迎スキル・職種カテゴリ）が
+// 空の値で上書きされ、クロールで入った内容が消える。
+type JobPatch struct {
+	Title           *string
+	Description     *string
+	JobURL          *string
+	JobCategoryID   *uint
+	MinSalary       *int
+	MaxSalary       *int
+	EmploymentType  *string
+	WorkLocation    *string
+	RemoteOption    *bool
+	RequiredSkills  *string
+	PreferredSkills *string
+}
+
+// mergeInto は送られた項目だけを in に重ねる。
+func (p JobPatch) mergeInto(in *JobInput) {
+	setIf(&in.Title, p.Title)
+	setIf(&in.Description, p.Description)
+	setIf(&in.JobURL, p.JobURL)
+	// 職種カテゴリは 0 を送っても今の値を残す。保存（UpdateJobPosition）が 0 を「未設定のまま」として
+	// 書き込まないので、ここで 0 を反映すると応答だけ 0 になり DB と食い違う。
+	if p.JobCategoryID != nil && *p.JobCategoryID != 0 {
+		in.JobCategoryID = *p.JobCategoryID
+	}
+	setIf(&in.MinSalary, p.MinSalary)
+	setIf(&in.MaxSalary, p.MaxSalary)
+	setIf(&in.EmploymentType, p.EmploymentType)
+	setIf(&in.WorkLocation, p.WorkLocation)
+	setIf(&in.RemoteOption, p.RemoteOption)
+	setIf(&in.RequiredSkills, p.RequiredSkills)
+	setIf(&in.PreferredSkills, p.PreferredSkills)
+}
+
+func setIf[T any](dst *T, v *T) {
+	if v != nil {
+		*dst = *v
+	}
+}
+
+// jobInputOf は保存済みの求人の値を入力の形にする（部分更新の土台）。
+func jobInputOf(job *models.CompanyJobPosition) JobInput {
+	return JobInput{
+		Title:           job.Title,
+		Description:     job.Description,
+		JobURL:          job.JobURL,
+		JobCategoryID:   job.JobCategoryID,
+		MinSalary:       job.MinSalary,
+		MaxSalary:       job.MaxSalary,
+		EmploymentType:  job.EmploymentType,
+		WorkLocation:    job.WorkLocation,
+		RemoteOption:    job.RemoteOption,
+		RequiredSkills:  job.RequiredSkills,
+		PreferredSkills: job.PreferredSkills,
+	}
+}
+
+// Update は求人の内容のうち、送られた項目だけを更新する。公開状態はここでは変えない。
+// 検査は今の値に重ねたあとの内容で行う（最低年収だけ送って最高年収を下回るか、なども見る）。
+func (s *JobService) Update(jobID, companyID uint, patch JobPatch) (*models.CompanyJobPosition, error) {
 	job, err := s.ownedJob(jobID, companyID)
 	if err != nil {
 		return nil, err
 	}
+	in := jobInputOf(job)
+	patch.mergeInto(&in)
 	if err := in.Validate(); err != nil {
 		return nil, err
 	}
-	applyJobInput(job, in)
+	in.ApplyTo(job)
 	if err := s.repo.UpdateJobPosition(job); err != nil {
 		return nil, err
 	}
@@ -208,6 +273,10 @@ func (s *JobService) ownedJob(jobID, companyID uint) (*models.CompanyJobPosition
 		return nil, shared.ErrForbidden
 	}
 	job, err := s.repo.FindJobPositionByID(jobID)
+	if err != nil && !errors.Is(err, repository.ErrNotFound) {
+		// DB 障害は 403 にせず、呼び出し元で 500 にする（SOCAIAGENT-967）
+		return nil, fmt.Errorf("求人の取得に失敗: %w", err)
+	}
 	if err != nil || job == nil {
 		return nil, shared.ErrForbidden
 	}
@@ -217,7 +286,8 @@ func (s *JobService) ownedJob(jobID, companyID uint) (*models.CompanyJobPosition
 	return job, nil
 }
 
-func applyJobInput(job *models.CompanyJobPosition, in JobInput) {
+// ApplyTo は入力の値を求人へ写す。管理画面の求人作成（SOCAIAGENT-956）でも同じ写し方にする。
+func (in JobInput) ApplyTo(job *models.CompanyJobPosition) {
 	job.Title = strings.TrimSpace(in.Title)
 	job.Description = in.Description
 	job.JobURL = strings.TrimSpace(in.JobURL)

@@ -174,12 +174,29 @@ func (c *AdminCompanyController) Industries(ctx echo.Context) error {
 
 // Create POST /api/admin/companies
 func (c *AdminCompanyController) Create(ctx echo.Context) error {
+	// 送られなかった項目と「false で送られた項目」を分けるため、キーの有無も見る（SOCAIAGENT-960）。
+	body, err := io.ReadAll(http.MaxBytesReader(ctx.Response(), ctx.Request().Body, maxCompanyUpdateBody))
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, "invalid payload")
+	}
 	var payload models.Company
-	if err := ctx.Bind(&payload); err != nil {
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, "invalid payload")
+	}
+	var sentFields map[string]json.RawMessage
+	if err := json.Unmarshal(body, &sentFields); err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, "invalid payload")
 	}
 	if strings.TrimSpace(payload.Name) == "" {
 		return echo.NewHTTPError(http.StatusBadRequest, "name is required")
+	}
+	// is_active・is_provisional は送られなければ従来どおり true（以前は GORM の default タグで入っていた）。
+	// 送られたときは false もそのまま保存する。
+	if _, ok := sentFields["is_active"]; !ok {
+		payload.IsActive = true
+	}
+	if _, ok := sentFields["is_provisional"]; !ok {
+		payload.IsProvisional = true
 	}
 	applyCompanyDefaults(&payload)
 	// AI プレビュー経由で作成した場合は取得メタを残し、公開後も再取得判断できるようにする
