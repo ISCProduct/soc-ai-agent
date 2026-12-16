@@ -1,5 +1,4 @@
 import { Box, Button, LinearProgress, Typography } from '@mui/material'
-import { alpha } from '@mui/material/styles'
 import RefreshIcon from '@mui/icons-material/Refresh'
 
 import { CALL } from '../../callTokens'
@@ -16,7 +15,7 @@ export default function StatusOverlay({ status, errorMessage, onReconnect }: Pro
   return (
     <Box
       sx={{
-        position: 'absolute', inset: 0, zIndex: 3, bgcolor: alpha(CALL.stage, 0.88),
+        position: 'absolute', inset: 0, zIndex: 3, bgcolor: CALL.overlay,
         display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 2, px: 3, textAlign: 'center',
       }}
     >
@@ -28,7 +27,7 @@ export default function StatusOverlay({ status, errorMessage, onReconnect }: Pro
       ) : (
         <>
           <Typography role="alert" sx={{ color: CALL.ink }}>{errorMessage}</Typography>
-          <Button variant="contained" startIcon={<RefreshIcon />} onClick={onReconnect} sx={{ minHeight: 44, borderRadius: 999, bgcolor: CALL.accent }}>
+          <Button variant="contained" startIcon={<RefreshIcon />} onClick={onReconnect} sx={{ minHeight: 44, borderRadius: 999, bgcolor: CALL.accent, color: CALL.onStatus }}>
             再接続する
           </Button>
         </>

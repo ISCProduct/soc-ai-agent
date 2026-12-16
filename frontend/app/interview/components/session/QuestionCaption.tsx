@@ -9,8 +9,8 @@ import type { Urgency } from './sessionDerive'
 /** 質問タイマーの緊急度の色。色だけに頼らず、残り時間の文言も常に出す。 */
 const URGENCY_COLOR: Record<Urgency, string> = {
   safe: CALL.ok,
-  warning: 'warning.main',
-  critical: CALL.rec,
+  warning: CALL.warningText,
+  critical: CALL.recText,
 }
 
 interface Props {
