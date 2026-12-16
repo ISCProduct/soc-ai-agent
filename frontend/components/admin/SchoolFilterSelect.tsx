@@ -25,11 +25,14 @@ interface SchoolFilterSelectProps {
 // システム管理者(未割当)には「全学校」を含むドロップダウンを表示する。
 export function SchoolFilterSelect({ value, onChange, onResolved }: SchoolFilterSelectProps) {
   const [access, setAccess] = useState<AdminSchoolAccess | null>(null)
-  const notifyResolved = useEffectEvent((result: SchoolAccessResolution) => {
-    if (result.ok && result.access.restricted && result.access.schools.length > 0) {
-      onChange(result.access.schools[0].id)
+  const notifyResolved = useEffectEvent((access: AdminSchoolAccess) => {
+    if (access.restricted && access.schools.length > 0) {
+      onChange(access.schools[0].id)
     }
-    onResolved?.(result)
+    onResolved?.({ ok: true, access })
+  })
+  const notifyFailed = useEffectEvent((error: unknown) => {
+    onResolved?.({ ok: false, error: toSchoolAccessErrorMessage(error) })
   })
 
   useEffect(() => {
@@ -38,10 +41,10 @@ export function SchoolFilterSelect({ value, onChange, onResolved }: SchoolFilter
       (result) => {
         if (cancelled) return
         setAccess(result)
-        notifyResolved({ ok: true, access: result })
+        notifyResolved(result)
       },
       (error: unknown) => {
-        if (!cancelled) notifyResolved({ ok: false, error: toSchoolAccessErrorMessage(error) })
+        if (!cancelled) notifyFailed(error)
       },
     )
     return () => {

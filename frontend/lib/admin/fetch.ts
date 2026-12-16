@@ -54,7 +54,8 @@ function adminResponseError(status: number, raw: string, fallbackMessage: string
   if (isGatewayStatus(status)) return new AdminApiError(GATEWAY_USER_MESSAGE, status)
   if (status >= 500) return new AdminApiError(fallbackMessage, status)
 
-  const serverMessage = (status === 403 ? messages.find((message) => JAPANESE_TEXT.test(message)) : messages[0]) ?? ''
+  const japaneseMessage = status === 403 ? messages.find((message) => JAPANESE_TEXT.test(message)) : undefined
+  const serverMessage = japaneseMessage ?? messages[0] ?? ''
   return new AdminApiError(serverMessage || fallbackMessage, status, serverMessage)
 }
 
