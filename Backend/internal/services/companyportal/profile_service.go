@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"Backend/domain/repository"
+	"Backend/internal/companyfetch"
 	"Backend/internal/models"
 	"Backend/internal/services/shared"
 	"errors"
@@ -127,7 +128,15 @@ func (s *ProfileService) Update(companyID uint, in ProfileInput) (*models.Compan
 	applyString(&company.Description, in.Description)
 	applyString(&company.Industry, in.Industry)
 	applyString(&company.Location, in.Location)
+	oldURL := company.WebsiteURL
 	applyString(&company.WebsiteURL, in.WebsiteURL)
+	if company.WebsiteURL != oldURL {
+		// 本人が変えたURLに公的ソースの出所を残さない（IR の取り込みが他社との資本関係の根拠として読むため。SOCAIAGENT-1002）
+		if company.FieldSources == nil {
+			company.FieldSources = map[string]string{}
+		}
+		company.FieldSources[companyfetch.FieldWebsiteURL] = companyfetch.FieldSrcPortal
+	}
 	applyString(&company.LogoURL, in.LogoURL)
 	applyString(&company.Culture, in.Culture)
 	applyString(&company.WorkStyle, in.WorkStyle)

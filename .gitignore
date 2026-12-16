@@ -183,3 +183,4 @@ Backend/config/l1_it_candidates.csv
 Backend/l1_enrich_cache.jsonl
 l1_enrich_cache.jsonl
 automation/company_dataset/import-company-dataset-linux-amd64
+automation/company_dataset/import-market-info-linux-amd64
