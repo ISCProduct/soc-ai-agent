@@ -38,6 +38,7 @@ var upsertAssignments = clause.AssignmentColumns([]string{
 	"job_matched",
 	"preference_tier",
 	"preference_checks",
+	"preference_basis",
 	"match_reason",
 	// 理由と一緒に更新する。AI理由を作らない再計算では空になり、
 	// 存在しないAI理由を古い版が生成したことにならない。
@@ -57,7 +58,7 @@ func (r *UserCompanyMatchRepository) CreateOrUpdate(match *models.UserCompanyMat
 // CreateOrUpdateBatch はセッションの再計算結果を保存する。
 //
 // 渡さなかった企業（プロファイルが無い・未検証で今回は計算しなかった企業）の行は消さないが、
-// 希望の段（preference_tier / preference_checks）だけは 0 に戻す（SOCAIAGENT-850）。古い段が残ると、
+// 希望の段（preference_tier / preference_checks / preference_basis）だけは 0 に戻す（SOCAIAGENT-850）。古い段が残ると、
 // 段で並べない再計算（希望なし・cmd/amplify-profiles）でも推薦一覧の上に残り続ける。
 // 閲覧・お気に入り・応募のフラグと更新時刻は触らない。
 func (r *UserCompanyMatchRepository) CreateOrUpdateBatch(userID uint, sessionID string, matches []*models.UserCompanyMatch) (int, error) {
@@ -80,7 +81,7 @@ func (r *UserCompanyMatchRepository) CreateOrUpdateBatch(userID uint, sessionID 
 		if len(companyIDs) > 0 {
 			q = q.Where("company_id NOT IN ?", companyIDs)
 		}
-		if err := q.UpdateColumns(map[string]any{"preference_tier": 0, "preference_checks": ""}).Error; err != nil {
+		if err := q.UpdateColumns(map[string]any{"preference_tier": 0, "preference_checks": "", "preference_basis": ""}).Error; err != nil {
 			return fmt.Errorf("reset stale preference tiers: %w", err)
 		}
 		return nil

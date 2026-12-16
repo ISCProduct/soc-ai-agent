@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 
+	"Backend/internal/logsafe"
 	"Backend/internal/models"
 
 	"github.com/hibiken/asynq"
@@ -41,6 +42,18 @@ type MatchingRecalculatorFunc func(ctx context.Context, userID, orgID uint, sess
 
 func (f MatchingRecalculatorFunc) RecalculateMatching(ctx context.Context, userID, orgID uint, sessionID string) error {
 	return f(ctx, userID, orgID, sessionID)
+}
+
+// CompanyEmailDeliverer は企業担当者の招待・パスワード再設定メールを送る面（SOCAIAGENT-953）。
+// 宛先は ID で DB から引き直す。送信失敗は error を返し、asynq に再試行させる。
+type CompanyEmailDeliverer interface {
+	DeliverCompanyInvite(ctx context.Context, companyUserID uint, token string) error
+	DeliverCompanyPasswordReset(ctx context.Context, companyUserID uint, token string) error
+}
+
+// ScoutOfferDeliverer はスカウト通知メールを送る面（SOCAIAGENT-953）。
+type ScoutOfferDeliverer interface {
+	DeliverScoutOffer(ctx context.Context, scoutID, userID uint, message string) error
 }
 
 // Server は asynq ワーカーを起動する（#617）。
@@ -78,6 +91,16 @@ func (s *Server) RegisterHandlers(email EmailSender, interview InterviewReportGe
 	s.mux.HandleFunc(TaskEmailPasswordReset, handleEmailPasswordReset(email))
 	s.mux.HandleFunc(TaskInterviewReport, handleInterviewReport(interview))
 	s.mux.HandleFunc(TaskDiagnosisQuality, handleDiagnosisQuality(diagnosis))
+}
+
+// RegisterCompanyEmailHandlers は企業向けメールのハンドラを登録する。Start より前に呼ぶこと。
+func (s *Server) RegisterCompanyEmailHandlers(company CompanyEmailDeliverer, scout ScoutOfferDeliverer) {
+	if s == nil {
+		return
+	}
+	s.mux.HandleFunc(TaskEmailCompanyInvite, handleCompanyEmail(TaskEmailCompanyInvite, company.DeliverCompanyInvite))
+	s.mux.HandleFunc(TaskEmailCompanyPasswordReset, handleCompanyEmail(TaskEmailCompanyPasswordReset, company.DeliverCompanyPasswordReset))
+	s.mux.HandleFunc(TaskEmailScoutOffer, handleScoutOffer(scout))
 }
 
 // RegisterMatchingHandler は再マッチングのハンドラを登録する。Start より前に呼ぶこと。
@@ -153,6 +176,42 @@ func handleEmailPasswordReset(email EmailSender) asynq.HandlerFunc {
 			return fmt.Errorf("decode payload: %w", err)
 		}
 		return email.SendPasswordResetEmail(p.Email, p.Token, p.AppURL)
+	}
+}
+
+// handleCompanyEmail は壊れた・復号できない（別のジョブから付け替えた）ペイロードを再試行しない（何度やっても直らない）。
+// 返すエラーは asynq の ErrorMsg（Redis）とログに残るので、ID だけを載せ、送信エラー文中のメールアドレスは伏せる。
+func handleCompanyEmail(taskType string, deliver func(ctx context.Context, companyUserID uint, token string) error) asynq.HandlerFunc {
+	return func(ctx context.Context, t *asynq.Task) error {
+		var p CompanyEmailPayload
+		if err := json.Unmarshal(t.Payload(), &p); err != nil {
+			return fmt.Errorf("decode payload: %v: %w", err, asynq.SkipRetry)
+		}
+		token, err := unseal(p.Sealed, companyEmailAAD(taskType, p.CompanyUserID))
+		if err != nil {
+			return fmt.Errorf("unseal company_user_id=%d: %v: %w", p.CompanyUserID, err, asynq.SkipRetry)
+		}
+		if err := deliver(ctx, p.CompanyUserID, token); err != nil {
+			return fmt.Errorf("send company_user_id=%d: %s", p.CompanyUserID, logsafe.RedactEmails(err.Error()))
+		}
+		return nil
+	}
+}
+
+func handleScoutOffer(scout ScoutOfferDeliverer) asynq.HandlerFunc {
+	return func(ctx context.Context, t *asynq.Task) error {
+		var p ScoutOfferPayload
+		if err := json.Unmarshal(t.Payload(), &p); err != nil {
+			return fmt.Errorf("decode payload: %v: %w", err, asynq.SkipRetry)
+		}
+		message, err := unseal(p.Sealed, scoutOfferAAD(p.ScoutID, p.UserID))
+		if err != nil {
+			return fmt.Errorf("unseal scout_id=%d: %v: %w", p.ScoutID, err, asynq.SkipRetry)
+		}
+		if err := scout.DeliverScoutOffer(ctx, p.ScoutID, p.UserID, message); err != nil {
+			return fmt.Errorf("send scout_id=%d: %s", p.ScoutID, logsafe.RedactEmails(err.Error()))
+		}
+		return nil
 	}
 }
 

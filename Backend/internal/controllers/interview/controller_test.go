@@ -1196,3 +1196,85 @@ func TestInterviewController_PassesInterviewStage(t *testing.T) {
 		})
 	}
 }
+
+// #2274: 履歴書の参照は、学生がロビーで有効のまま始めたとき（resume_reference=true）だけ context で渡す。
+// 未指定・不明な値は参照しない。
+func TestInterviewController_PassesResumeReference(t *testing.T) {
+	refIs := func(want bool) any {
+		return mock.MatchedBy(func(ctx context.Context) bool { return interview.ResumeReferenceFromContext(ctx) == want })
+	}
+	cases := []struct {
+		name string
+		json any
+		form string
+		want bool
+	}{
+		{name: "有効", json: true, form: "true", want: true},
+		{name: "オフ", json: false, form: "false", want: false},
+		{name: "未指定", json: nil, form: "", want: false},
+		{name: "不明な値", json: nil, form: "yes", want: false},
+	}
+	for _, tc := range cases {
+		t.Run("start-turn/"+tc.name, func(t *testing.T) {
+			payload := map[string]any{"company_name": "Example"}
+			if tc.json != nil {
+				payload["resume_reference"] = tc.json
+			}
+			body, _ := json.Marshal(payload)
+			req := httptest.NewRequest(http.MethodPost, "/api/interviews/10/start-turn", bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			req = testsupport.WithUserID(req, 1)
+			rec := httptest.NewRecorder()
+			ctx := testsupport.NewCtx(req, rec)
+			ctx.SetParamNames("id")
+			ctx.SetParamValues("10")
+
+			svc := &mocks.InterviewServiceMock{}
+			svc.On("StartTurn",
+				refIs(tc.want), uint(1), uint(10),
+				"Example", "", "", "", "", uint(0),
+				0, 0, 0, 0,
+			).Return(&interview.TurnResult{AIText: "ok"}, nil)
+			if err := newInterviewController(svc).StartTurn(ctx); err != nil {
+				t.Fatal(err)
+			}
+			assert.Equal(t, http.StatusOK, rec.Code)
+			svc.AssertExpectations(t)
+		})
+		t.Run("turn/"+tc.name, func(t *testing.T) {
+			var body bytes.Buffer
+			form := multipart.NewWriter(&body)
+			fields := map[string]string{"answer_text": "はい"}
+			if tc.form != "" {
+				fields["resume_reference"] = tc.form
+			}
+			for key, value := range fields {
+				if err := form.WriteField(key, value); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := form.Close(); err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(http.MethodPost, "/api/interviews/10/turn", &body)
+			req.Header.Set("Content-Type", form.FormDataContentType())
+			req = testsupport.WithUserID(req, 1)
+			rec := httptest.NewRecorder()
+			ctx := testsupport.NewCtx(req, rec)
+			ctx.SetParamNames("id")
+			ctx.SetParamValues("10")
+
+			svc := &mocks.InterviewServiceMock{}
+			svc.On("Turn",
+				refIs(tc.want), uint(1), uint(10), mock.Anything, "はい",
+				"", "", false, "", "", "", uint(0),
+				0, 0, 0, 0, 0, 0,
+			).Return(&interview.TurnResult{AIText: "ok"}, nil)
+			if err := newInterviewController(svc).Turn(ctx); err != nil {
+				t.Fatal(err)
+			}
+			assert.Equal(t, http.StatusOK, rec.Code)
+			svc.AssertExpectations(t)
+		})
+	}
+}

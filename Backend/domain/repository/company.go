@@ -65,7 +65,8 @@ type CompanyRepository interface {
 type CompanyRelationRepository interface {
 	UpsertBusinessRelation(fromID, toID uint, relationType, description string) error
 	// UpsertCapitalRelation は資本関係を parent_id/child_id で保存する（資本図表示用）。
-	UpsertCapitalRelation(parentID, childID uint, relationType string, ratio *float64, description string) error
+	// 出典のある行に守られて書かなかったときは false を返す（件数に数えない。SOCAIAGENT-1001）。
+	UpsertCapitalRelation(parentID, childID uint, relationType string, ratio *float64, description string) (bool, error)
 	GetRelationsByCompanyID(companyID uint) ([]models.CompanyRelation, error)
 	GetRelationsByCompanyIDs(companyIDs []uint) ([]models.CompanyRelation, error)
 	GetMarketInfoByCompanyID(companyID uint) (*models.CompanyMarketInfo, error)

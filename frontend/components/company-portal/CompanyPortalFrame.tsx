@@ -22,8 +22,8 @@ const NAV = [
   { href: '/company-portal/jobs', label: '求人' },
   { href: '/company-portal/applications', label: '応募者' },
   { href: '/company-portal/interview-questions', label: '面接質問' },
+  // スカウト送信・履歴は「学生を探す」に統合（SOCAIAGENT-918）
   { href: '/company-portal/students', label: '学生を探す' },
-  { href: '/company-portal/scouts', label: 'スカウト' },
 ] as const
 
 function showNav(pathname: string): boolean {
@@ -33,8 +33,14 @@ function showNav(pathname: string): boolean {
 
 function isActive(pathname: string, href: string): boolean {
   if (href === '/company-portal') return pathname === href
-  if (href === '/company-portal/scouts') {
-    return pathname === href || pathname.startsWith('/company-portal/scout')
+  // 旧 /scouts やテンプレート編集中も「学生を探す」をアクティブにする
+  if (href === '/company-portal/students') {
+    return (
+      pathname === href ||
+      pathname.startsWith(`${href}/`) ||
+      pathname === '/company-portal/scouts' ||
+      pathname.startsWith('/company-portal/scout')
+    )
   }
   return pathname === href || pathname.startsWith(`${href}/`)
 }
