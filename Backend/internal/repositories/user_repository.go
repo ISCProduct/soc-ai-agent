@@ -125,6 +125,7 @@ func (r *UserRepository) ListUsersPaged(limit, offset int, query string, schoolI
 // 学習利用の同意（allow_training_use）は書かない（#2168）。UpdateUser は読み込んだ時点の値で全カラムを
 // 保存するので、その間に本人が同意を変えると、古い値で書き戻して取り消しを無効にしてしまう。
 // 同意は PUT /api/user/training-consent（UserPreferenceRepository.SetTrainingUse）で、履歴と一緒にだけ変える。
+// OAuth初回同意の状態も、同意履歴を記録したトランザクション以外から書き戻さない。
 func (r *UserRepository) UpdateUser(user *models.User) error {
 	m := *user
 	return r.db.Omit("allow_training_use", "terms_initial_pending").Save(&m).Error
