@@ -27,6 +27,8 @@ type CrawlService struct {
 	// edinet / researchRepo は EDINET の取り込みに使う（未設定なら取り込みジョブは作らない）
 	edinet       edinetFetcher
 	researchRepo repository.CompanyResearchRepository
+	// edinetRelations は有報の「関係会社の状況」の保存に使う（未設定なら関係会社は取り込まない。SOCAIAGENT-1001）
+	edinetRelations edinetRelationStore
 	// indexer は企業研究AIの文章を RAG に登録する
 	indexer researchIndexer
 	// registryFinder は登記照合（verify_registry。SOCAIAGENT-617）に使う（未設定なら照合ジョブは作らない）

@@ -59,9 +59,11 @@ func (f *CompanyRelationsFetcher) persistResult(ctx context.Context, company *mo
 		// 種別ラベル（主要取引先など）は保存せず、具体的な取引内容のみ残す
 		desc := companyfetch.SanitizeRelationDescription(entry.Description)
 		var upsertErr error
+		wrote := true
 		if models.IsCapitalRelationType(entry.RelationType) {
 			// 比率が分からない子会社に 100% を補わない。確かめていない値を図に出さないため空のまま保存する（SOCAIAGENT-1000）
-			upsertErr = f.relationRepo.UpsertCapitalRelation(company.ID, toCompany.ID, entry.RelationType, entry.Ratio, desc)
+			// 出典のある行に守られて書かなかった組は数えない（SOCAIAGENT-1001）
+			wrote, upsertErr = f.relationRepo.UpsertCapitalRelation(company.ID, toCompany.ID, entry.RelationType, entry.Ratio, desc)
 		} else {
 			relationType := entry.RelationType
 			if relationType == "" {
@@ -69,7 +71,7 @@ func (f *CompanyRelationsFetcher) persistResult(ctx context.Context, company *mo
 			}
 			upsertErr = f.relationRepo.UpsertBusinessRelation(company.ID, toCompany.ID, relationType, desc)
 		}
-		if upsertErr != nil {
+		if upsertErr != nil || !wrote {
 			continue
 		}
 		saved++

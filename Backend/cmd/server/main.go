@@ -370,6 +370,7 @@ func main() {
 	companyResearchRepo := repositories.NewCompanyResearchRepository(db)
 	researchRAG := ragclient.NewResearchClient(config.RAGReviewURL())
 	crawlService.SetEDINETIngest(edinet.NewClient(cfg.EDINETBaseURL, cfg.EDINETAPIKey), companyResearchRepo)
+	crawlService.SetEDINETRelationStore(companyRelationRepo) // 有報の関係会社の状況（SOCAIAGENT-1001）
 	crawlService.SetResearchIndexer(researchRAG)
 	// 企業クロールのバッチの費用の上限（CRAWL_BATCH_MAX_COST_USD。既定は上限なし）の集計元（SOCAIAGENT-656）
 	crawlService.SetBatchCostReader(apiCallLogRepo)

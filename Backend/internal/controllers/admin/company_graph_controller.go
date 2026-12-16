@@ -284,13 +284,14 @@ func (c *AdminCompanyGraphController) syncRelationsFromNodes(nodes map[string]*s
 				}
 				desc := companyfetch.SanitizeRelationDescription("")
 				var upsertErr error
+				wrote := true
 				if models.IsCapitalRelationType(entry.relationType) {
 					// 資本関係は parent/child で保存（資本図表示用）
-					upsertErr = c.relationRepo.UpsertCapitalRelation(fromCompany.ID, toCompany.ID, entry.relationType, nil, desc)
+					wrote, upsertErr = c.relationRepo.UpsertCapitalRelation(fromCompany.ID, toCompany.ID, entry.relationType, nil, desc) // 守られて書かなかった組は数えない（SOCAIAGENT-1001）
 				} else {
 					upsertErr = c.relationRepo.UpsertBusinessRelation(fromCompany.ID, toCompany.ID, entry.relationType, desc)
 				}
-				if upsertErr != nil {
+				if upsertErr != nil || !wrote {
 					continue
 				}
 				synced++
@@ -471,13 +472,14 @@ func (c *AdminCompanyGraphController) EnrichRelations(ctx echo.Context) error {
 			}
 			desc := companyfetch.SanitizeRelationDescription("")
 			var upsertErr error
+			wrote := true
 			if models.IsCapitalRelationType(entry.relationType) {
 				// AI は名前だけを返し比率は分からないので、空のまま保存する（100% を補わない。SOCAIAGENT-1000）
-				upsertErr = c.relationRepo.UpsertCapitalRelation(company.ID, toCompany.ID, entry.relationType, nil, desc)
+				wrote, upsertErr = c.relationRepo.UpsertCapitalRelation(company.ID, toCompany.ID, entry.relationType, nil, desc) // 守られて書かなかった組は数えない（SOCAIAGENT-1001）
 			} else {
 				upsertErr = c.relationRepo.UpsertBusinessRelation(company.ID, toCompany.ID, entry.relationType, desc)
 			}
-			if upsertErr != nil {
+			if upsertErr != nil || !wrote {
 				continue
 			}
 			saved++
