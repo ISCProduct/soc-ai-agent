@@ -21,6 +21,8 @@ var promotedWithoutGuard = map[string]bool{
 	"Create": true, "CreateJobPosition": true, "CreateOrUpdateWeightProfile": true, "DeleteJobPosition": true,
 	"FillCorporateNumberIfEmpty": true, "ResetRegistryStatus": true, "SaveRegistryCheck": true,
 	"Update": true, "UpdateJobPosition": true,
+	// 企業情報の取得結果・企業の自己申告の保存（SOCAIAGENT-957。取得処理と企業ポータルから呼ぶ）
+	"SaveFetchedInfo": true, "SaveSelfDeclaredProfile": true,
 	// 重視度のプロファイル（企業の行は返さない。マッチングの計算に使う）
 	"GetWeightProfile": true, "GetWeightProfilesByCompanyIDs": true,
 	// 管理画面・バッチ向けの一覧（学生向けは CompanyQueryRepository / CompanySearchRepository / FindAllPublished のゲート付きの経路を使う）
