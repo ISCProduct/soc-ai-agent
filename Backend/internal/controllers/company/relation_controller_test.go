@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/labstack/echo/v4"
+
 	"Backend/internal/companyfetch"
 	companycontrollers "Backend/internal/controllers/company"
 	"Backend/internal/controllers/mocks"
@@ -119,6 +121,65 @@ func TestCompanyRelationController_GetAllCompanyRelations_ServiceError(t *testin
 	rec := httptest.NewRecorder()
 	testsupport.AssertStatus(t, newCompanyRelationController(repo).GetAllCompanyRelations, testsupport.NewCtx(req, rec), http.StatusInternalServerError)
 	repo.AssertExpectations(t)
+}
+
+// 出典の無い比率（AI 推定・旧データ）は、関係の API の JSON に出さない。出典つきの比率（EDINET・確認済み CSV・
+// 未確認の IR・取り込み・シード）は今までどおり返す（SOCAIAGENT-1001）。/relations と /:id/relations の両方。
+func TestCompanyRelationController_Relations_HideUnsourcedRatio(t *testing.T) {
+	ratio := func(v float64) *float64 { return &v }
+	rows := func() []models.CompanyRelation {
+		return []models.CompanyRelation{
+			{ID: 1, RelationType: "capital_subsidiary", Ratio: ratio(100), SourceType: "legacy", VerificationStatus: "legacy"},
+			{ID: 2, RelationType: "capital_subsidiary", Ratio: ratio(51), SourceType: "edinet", VerificationStatus: "verified"},
+			{ID: 3, RelationType: "capital_affiliate", Ratio: ratio(30), SourceType: "press_release", SourceURL: "https://example.com/ir", VerificationStatus: "candidate"},
+			{ID: 4, RelationType: "capital_subsidiary", Ratio: ratio(45), SourceType: "legacy", VerificationStatus: "legacy", Description: "記載" + models.FactRelationDescSuffix},
+			{ID: 5, RelationType: "capital_subsidiary", Ratio: ratio(60), SourceType: "official_document", VerificationStatus: "verified", DataImportID: "imp-1"},
+		}
+	}
+	want := map[float64]any{1: nil, 2: 51.0, 3: 30.0, 4: 45.0, 5: 60.0}
+	tests := []struct {
+		name  string
+		setup func(repo *mocks.CompanyRelationQueryRepositoryMock)
+		call  func(ctrl *companycontrollers.CompanyRelationController, ctx echo.Context) error
+		param string
+	}{
+		{"全件", func(repo *mocks.CompanyRelationQueryRepositoryMock) { repo.On("GetAll").Return(rows(), nil) },
+			(*companycontrollers.CompanyRelationController).GetAllCompanyRelations, ""},
+		{"企業ごと", func(repo *mocks.CompanyRelationQueryRepositoryMock) {
+			repo.On("GetByCompanyID", uint(9)).Return(rows(), nil)
+		},
+			(*companycontrollers.CompanyRelationController).GetCompanyRelations, "9"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := &mocks.CompanyRelationQueryRepositoryMock{}
+			tt.setup(repo)
+			rec := httptest.NewRecorder()
+			ctx := testsupport.NewCtx(httptest.NewRequest(http.MethodGet, "/api/companies/relations", nil), rec)
+			if tt.param != "" {
+				ctx.SetParamNames("id")
+				ctx.SetParamValues(tt.param)
+			}
+			if err := tt.call(newCompanyRelationController(repo), ctx); err != nil {
+				t.Fatal(err)
+			}
+			var body []map[string]any
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range body {
+				id := r["id"].(float64)
+				got, has := r["ratio"]
+				if w := want[id]; w == nil {
+					if has {
+						t.Errorf("id=%v: 出典の無い比率を返した: %v", id, got)
+					}
+				} else if got != w {
+					t.Errorf("id=%v: ratio = %v, want %v", id, got, w)
+				}
+			}
+		})
+	}
 }
 
 // ---- GetAllMarketInfo ----

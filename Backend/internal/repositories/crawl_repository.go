@@ -30,8 +30,20 @@ func (r *CrawlRepository) GetSource(id uint) (*models.CrawlSource, error) {
 	return &source, nil
 }
 
+// CreateSource はクロール対象を作る。モデルの gorm:"default:..." のある列（is_active・schedule_day）は、gorm が作成時に
+// ゼロ値（false・0）を既定値（true・1）に置き換える（Select("*") でも同じ）。止めたまま作ったつもりの取り込みが自動実行され
+// AI の費用がかかるので、同じトランザクションで指定した値に書き直す（SOCAIAGENT-1002）。
 func (r *CrawlRepository) CreateSource(source *models.CrawlSource) error {
-	return r.db.Create(source).Error
+	isActive, scheduleDay := source.IsActive, source.ScheduleDay
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(source).Error; err != nil {
+			return err
+		}
+		if isActive && scheduleDay != 0 {
+			return nil
+		}
+		return tx.Model(source).UpdateColumns(map[string]any{"is_active": isActive, "schedule_day": scheduleDay}).Error
+	})
 }
 
 func (r *CrawlRepository) UpdateSource(source *models.CrawlSource) error {

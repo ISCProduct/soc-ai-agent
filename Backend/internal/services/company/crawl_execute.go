@@ -159,6 +159,8 @@ func (s *CrawlService) executeCrawl(source *models.CrawlSource) error {
 		return s.executeResearchIndex()
 	case registryVerifyTarget:
 		return s.executeVerifyRegistry(source)
+	case irCapitalTarget:
+		return s.executeIRCapitalRelations(source)
 	default:
 		return fmt.Errorf("unsupported target_type: %s", source.TargetType)
 	}
