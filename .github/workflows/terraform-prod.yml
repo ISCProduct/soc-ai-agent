@@ -1,6 +1,7 @@
 # 本番の Terraform を GitHub Actions で plan / apply する(SOCAIAGENT-979)。
 #
-#   PR(同じリポジトリから) : plan → 値を含まない要約を PR にコメント。止める対象の作り直し・削除があれば失敗
+#   PR(同じリポジトリから) : plan → 値を含まない要約を PR にコメント。
+#                            止める対象の作り直し・削除があれば失敗
 #   main への push          : plan → 要約 → Environment `production-terraform` の承認待ち → 同じ変更一覧か照合して apply
 #
 # apply は Deploy などが使う `production` とは別の Environment にする。`production` に承認者を付けると
@@ -125,7 +126,8 @@ jobs:
         id: summary
         run: |
           set -uo pipefail
-          infra/scripts/tf-plan-summary.sh "$TF_DIR/plan.json" > summary.md; rc=$?
+          # 既定の shell は bash -e。止める対象がある(3)ときに要約を出す前に落ちないよう、|| で終了コードを受ける
+          rc=0; infra/scripts/tf-plan-summary.sh "$TF_DIR/plan.json" > summary.md || rc=$?
           [ "$rc" = 0 ] || [ "$rc" = 3 ] || exit "$rc"
           cat summary.md >> "$GITHUB_STEP_SUMMARY"
           {

@@ -285,13 +285,14 @@ func (c *AdminCompanyGraphController) syncRelationsFromNodes(nodes map[string]*s
 				}
 				desc := companyfetch.SanitizeRelationDescription("")
 				var upsertErr error
+				wrote := true
 				if models.IsCapitalRelationType(entry.relationType) {
 					// 資本関係は parent/child で保存（資本図表示用）
-					upsertErr = c.relationRepo.UpsertCapitalRelation(fromCompany.ID, toCompany.ID, entry.relationType, nil, desc)
+					wrote, upsertErr = c.relationRepo.UpsertCapitalRelation(fromCompany.ID, toCompany.ID, entry.relationType, nil, desc) // 守られて書かなかった組は数えない（SOCAIAGENT-1001）
 				} else {
 					upsertErr = c.relationRepo.UpsertBusinessRelation(fromCompany.ID, toCompany.ID, entry.relationType, desc)
 				}
-				if upsertErr != nil {
+				if upsertErr != nil || !wrote {
 					continue
 				}
 				synced++
@@ -336,6 +337,7 @@ func (c *AdminCompanyGraphController) upsertNodes(nodes map[string]*scraper.Comp
 				Industry:         node.BusinessCategory,
 				Location:         node.Address,
 				WebsiteURL:       node.Website,
+				FieldSources:     companyfetch.FieldSourcesFor(companyfetch.FieldWebsiteURL, companyfetch.FieldSrcJobSite, node.Website),
 				SourceType:       "job_site",
 				SourceURL:        sourceURL,
 				SourceFetchedAt:  &now,
@@ -355,8 +357,11 @@ func (c *AdminCompanyGraphController) upsertNodes(nodes map[string]*scraper.Comp
 			if node.Address != "" {
 				existing.Location = node.Address
 			}
-			if node.Website != "" {
-				existing.WebsiteURL = node.Website
+			// 求人サイトから集めたURL。公的ソース・ポータル・手入力のURLは置き換えず、置き換えたら出所を求人サイトにする（SOCAIAGENT-1002）
+			if node.Website != "" && node.Website != existing.WebsiteURL {
+				if fs, ok := companyfetch.TakeFieldSource(existing.FieldSources, companyfetch.FieldWebsiteURL, companyfetch.FieldSrcJobSite, existing.WebsiteURL == ""); ok {
+					existing.FieldSources, existing.WebsiteURL = fs, node.Website
+				}
 			}
 			if sourceURL != "" {
 				existing.SourceURL = sourceURL
@@ -474,17 +479,14 @@ func (c *AdminCompanyGraphController) EnrichRelations(ctx echo.Context) error {
 			}
 			desc := companyfetch.SanitizeRelationDescription("")
 			var upsertErr error
+			wrote := true
 			if models.IsCapitalRelationType(entry.relationType) {
-				var ratio *float64
-				if entry.relationType == "capital_subsidiary" {
-					r := 100.0
-					ratio = &r
-				}
-				upsertErr = c.relationRepo.UpsertCapitalRelation(company.ID, toCompany.ID, entry.relationType, ratio, desc)
+				// AI は名前だけを返し比率は分からないので、空のまま保存する（100% を補わない。SOCAIAGENT-1000）
+				wrote, upsertErr = c.relationRepo.UpsertCapitalRelation(company.ID, toCompany.ID, entry.relationType, nil, desc) // 守られて書かなかった組は数えない（SOCAIAGENT-1001）
 			} else {
 				upsertErr = c.relationRepo.UpsertBusinessRelation(company.ID, toCompany.ID, entry.relationType, desc)
 			}
-			if upsertErr != nil {
+			if upsertErr != nil || !wrote {
 				continue
 			}
 			saved++

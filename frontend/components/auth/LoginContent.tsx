@@ -68,6 +68,7 @@ export function LoginContent() {
       onAuthSuccess={handleAuthSuccess}
       initialTab={wantRegister ? 1 : 0}
       loginErrorCode={searchParams.get('error')}
+      reason={searchParams.get('reason')}
     />
   )
 }

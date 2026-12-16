@@ -6,5 +6,5 @@
 # pytest は以前 requirements.txt で == に固定していた版をそのまま移した（テストの結果が版で変わらないように）。
 # coverage・pytest-cov は結果に影響しないので範囲で指定する
 pytest==9.2.0
-coverage>=7.6.0,<8.0
-pytest-cov>=6.0.0,<8.0
+coverage>=7.18.0,<8.0
+pytest-cov>=6.3.0,<8.0
