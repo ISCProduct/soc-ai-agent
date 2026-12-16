@@ -35,6 +35,7 @@ export default function PrivacyPage() {
         <Typography variant="body1" component="ul" sx={{ pl: 3 }}>
           <li>就職軸の分析・企業マッチング機能の提供</li>
           <li>面接練習のフィードバック生成</li>
+          <li>本人が共有に同意した履歴書PDFを、応募先または承諾したスカウトの企業へ提供</li>
           <li>同意いただいた場合に限り、面接の記録（発話・スコア・録画した動画）を面接の採点モデルの学習に使用（プロフィールの設定でいつでも変更できます）</li>
           <li>サービスの改善・不具合対応</li>
           <li>利用状況の集計（個人を特定しない統計情報として）</li>
@@ -56,7 +57,11 @@ export default function PrivacyPage() {
           面接の音声は、文字起こしのために外部のAI事業者へ送信します。音声は伏字にできないため、面接中にお名前や連絡先を話された場合、その内容が送信先に渡ります。
         </Typography>
         <Typography variant="body1" color="error.main" fontWeight="bold">
-          ※ 面接動画・職務経歴書は企業に提供しません。当サービス内での分析にのみ使用します。
+          ※ 面接動画やAI添削の結果は、当サービス内で利用します。
+        </Typography>
+
+        <Typography variant="body1">
+          履歴書PDFは、応募またはスカウト承諾時に本人が版を選んで共有に同意した場合に、その企業だけに提供します。共有は任意です。選考管理から共有を取り消すと、企業はその共有から履歴書を開けなくなります。
         </Typography>
 
         <Typography variant="h6" component="h2" fontWeight="bold">
