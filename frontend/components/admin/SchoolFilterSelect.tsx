@@ -1,8 +1,13 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useEffectEvent, useState } from 'react'
 import { MenuItem, TextField } from '@mui/material'
-import { getAdminSchoolAccess, toSchoolAccessErrorMessage, type AdminSchoolAccess } from '@/lib/admin/school-access'
+import {
+  getAdminSchoolAccess,
+  toSchoolAccessErrorMessage,
+  type AdminSchoolAccess,
+  type SchoolAccessResolution,
+} from '@/lib/admin/school-access'
 
 interface SchoolFilterSelectProps {
   value: number | undefined
@@ -10,9 +15,9 @@ interface SchoolFilterSelectProps {
   /**
    * 学校アクセスの解決が終わったときに一度だけ呼ばれる(#1157)。
    * schoolScope が必須のAPIは、解決前に呼ぶと school_id 未指定で 400 になるため、
-   * 呼び出し側が初回ロードを待たせるのに使う。error は取得に失敗した場合のみ。
+   * 呼び出し側が初回ロードを待たせるのに使う。
    */
-  onResolved?: (error?: string, access?: AdminSchoolAccess) => void
+  onResolved?: (result: SchoolAccessResolution) => void
 }
 
 // 学校ごとの絞り込みUI(#798)。
@@ -20,6 +25,12 @@ interface SchoolFilterSelectProps {
 // システム管理者(未割当)には「全学校」を含むドロップダウンを表示する。
 export function SchoolFilterSelect({ value, onChange, onResolved }: SchoolFilterSelectProps) {
   const [access, setAccess] = useState<AdminSchoolAccess | null>(null)
+  const notifyResolved = useEffectEvent((result: SchoolAccessResolution) => {
+    if (result.ok && result.access.restricted && result.access.schools.length > 0) {
+      onChange(result.access.schools[0].id)
+    }
+    onResolved?.(result)
+  })
 
   useEffect(() => {
     let cancelled = false
@@ -27,13 +38,10 @@ export function SchoolFilterSelect({ value, onChange, onResolved }: SchoolFilter
       (result) => {
         if (cancelled) return
         setAccess(result)
-        if (result.restricted && result.schools.length > 0) {
-          onChange(result.schools[0].id)
-        }
-        onResolved?.(undefined, result)
+        notifyResolved({ ok: true, access: result })
       },
       (error: unknown) => {
-        if (!cancelled) onResolved?.(toSchoolAccessErrorMessage(error))
+        if (!cancelled) notifyResolved({ ok: false, error: toSchoolAccessErrorMessage(error) })
       },
     )
     return () => {

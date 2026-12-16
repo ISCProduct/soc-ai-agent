@@ -19,11 +19,15 @@ jest.mock('@/lib/auth', () => ({
 }))
 
 // 学校の解決は、テストから終わらせる
-let resolveScope: ((failure?: string) => void) | null = null
+type SchoolAccessResolution = import('@/lib/admin/school-access').SchoolAccessResolution
+let scopeCallback: ((result: SchoolAccessResolution) => void) | null = null
+const resolveScope = (failure?: string) => scopeCallback?.(failure
+  ? { ok: false, error: failure }
+  : { ok: true, access: { restricted: false, schools: [] } })
 let changeSchool: ((id: number | undefined) => void) | null = null
 jest.mock('@/components/admin/SchoolFilterSelect', () => ({
-  SchoolFilterSelect: ({ onChange, onResolved }: { onChange: (id: number | undefined) => void; onResolved?: (error?: string) => void }) => {
-    resolveScope = onResolved ?? null
+  SchoolFilterSelect: ({ onChange, onResolved }: { onChange: (id: number | undefined) => void; onResolved?: (result: SchoolAccessResolution) => void }) => {
+    scopeCallback = onResolved ?? null
     changeSchool = onChange
     return null
   },

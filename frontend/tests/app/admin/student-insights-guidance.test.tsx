@@ -27,7 +27,7 @@ const originalFetch = global.fetch
 const schoolAccess = {
   ok: true,
   status: 200,
-  json: async () => ({ restricted: false, schools: [] }),
+  text: async () => JSON.stringify({ restricted: false, schools: [] }),
 }
 
 afterEach(() => {
@@ -45,7 +45,7 @@ test('片方の案内を送っても、もう片方の案内は送信できる',
       posts.push(JSON.parse(String(init?.body)).kind)
       return { ok: true, status: 201, json: async () => ({}), text: async () => '{}' }
     }
-    return { ok: true, status: 200, json: async () => ({ students: [STUDENT], total: 1 }) }
+    return { ok: true, status: 200, text: async () => JSON.stringify({ students: [STUDENT], total: 1 }) }
   })
 
   render(<PageContent />)
@@ -60,16 +60,19 @@ test('片方の案内を送っても、もう片方の案内は送信できる',
   expect(posts).toEqual(['low_match', 'resume'])
 })
 
-test('傾向分析APIの失敗理由を表示し、該当生徒なしの案内は出さない', async () => {
+test.each([
+  [{ message: '指定された学校のデータは閲覧できません' }, '指定された学校のデータは閲覧できません'],
+  [{ error: 'Forbidden' }, '生徒の傾向分析を閲覧する権限がありません。担当の管理者に確認してください。'],
+])('傾向分析APIの403を表示し、該当生徒なしの案内は出さない (%j)', async (body, message) => {
   global.fetch = jest.fn().mockImplementation(async (input: RequestInfo | URL) => {
     if (String(input) === '/api/admin/me/school-access') {
       return schoolAccess
     }
-    return { ok: false, status: 403, text: async () => JSON.stringify({ message: '指定された学校のデータは閲覧できません' }) }
+    return { ok: false, status: 403, text: async () => JSON.stringify(body) }
   })
 
   render(<PageContent />)
-  expect(await screen.findByText('指定された学校のデータは閲覧できません')).toBeInTheDocument()
+  expect(await screen.findByText(message)).toBeInTheDocument()
   expect(screen.queryByText('担当の生徒がまだいません')).not.toBeInTheDocument()
 })
 
@@ -77,7 +80,7 @@ test('担当校がない職員には担当校の設定が必要なことを伝�
   global.fetch = jest.fn().mockResolvedValue({
     ok: true,
     status: 200,
-    json: async () => ({ restricted: true, schools: null }),
+    text: async () => JSON.stringify({ restricted: true, schools: null }),
   })
 
   render(<PageContent />)

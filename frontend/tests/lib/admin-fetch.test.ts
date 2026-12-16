@@ -149,9 +149,9 @@ describe('toAdminErrorMessage のオプション (SOCAIAGENT-927 / SOCAIAGENT-92
     }
   })
 
-  it('byStatus に無いステータスはサーバー文言をそのまま使う', () => {
-    expect(toAdminErrorMessage(new UserFacingApiError('internal server error', 500), opts))
-      .toBe('internal server error')
+  it('5xxの内部情報はUserFacingApiErrorからも画面に出さない', () => {
+    expect(toAdminErrorMessage(new UserFacingApiError('接続先 internal.example:8080', 500), opts))
+      .toBe(opts.fallback)
   })
 
   it('原因を特定できない例外は fallback を出す', () => {
@@ -160,6 +160,34 @@ describe('toAdminErrorMessage のオプション (SOCAIAGENT-927 / SOCAIAGENT-92
 
   it('FetchTimeoutError は fallback より自身の文言を優先する', () => {
     expect(toAdminErrorMessage(new FetchTimeoutError(), opts)).toBe('通信がタイムアウトしました。再試行してください。')
+  })
+})
+
+describe('管理APIのエラー種別と表示文言', () => {
+  const fallback = '取得に失敗しました'
+  const forbidden = '閲覧する権限がありません。'
+  const opts = { fallback, byStatus: { 403: forbidden } }
+
+  afterEach(() => {
+    global.fetch = originalFetch
+  })
+
+  it.each([
+    [403, '<!DOCTYPE html><html><body>Forbidden</body></html>', GATEWAY_USER_MESSAGE],
+    [403, '<!-- upstream --><BODY class="error">Forbidden</BODY>', GATEWAY_USER_MESSAGE],
+    [403, JSON.stringify({ error: '<h1>Forbidden</h1>' }), GATEWAY_USER_MESSAGE],
+    [403, JSON.stringify({ error: 'Forbidden', message: '担当校が異なります' }), '担当校が異なります'],
+    [403, JSON.stringify({ error: '担当校が異なります', message: '閲覧できません' }), '担当校が異なります'],
+    [500, JSON.stringify({ error: '接続先 internal.example:8080 に接続できません' }), fallback],
+    [501, JSON.stringify({ message: '処理失敗: internal.example:8080' }), fallback],
+    [502, JSON.stringify({ error: '接続先 internal.example:8080' }), GATEWAY_USER_MESSAGE],
+    [503, JSON.stringify({ error: '接続先 internal.example:8080' }), GATEWAY_USER_MESSAGE],
+    [504, JSON.stringify({ error: '接続先 internal.example:8080' }), GATEWAY_USER_MESSAGE],
+  ])('HTTP %i の本文 %s から画面に出す文言を選ぶ', async (status, body, message) => {
+    mockResponse(status, body)
+    const error = await adminFetchJson('/api/admin/example', undefined, fallback).catch((e: unknown) => e)
+    expect(error).toMatchObject({ status })
+    expect(toAdminErrorMessage(error, opts)).toBe(message)
   })
 })
 

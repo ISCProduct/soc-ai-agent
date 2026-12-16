@@ -2,10 +2,13 @@
 
 import { useEffect, useState } from 'react'
 import { authService } from '@/lib/auth'
-import { adminFetchJson, toAdminErrorMessage } from '@/lib/admin/fetch'
+import { adminFetchJson, adminPermissionErrorOptions, toAdminErrorMessage } from '@/lib/admin/fetch'
 import { EMPTY_FORM, questionToForm, type GeneratedQuestion, type Question, type QuestionForm } from './types'
 
 const DELETE_ERROR = '質問を削除できませんでした'
+const DELETE_ERROR_OPTIONS = adminPermissionErrorOptions(
+  DELETE_ERROR, 'この質問を削除する権限がありません。',
+)
 
 /**
  * 企業の面接質問の取得・追加・編集・削除・AI 生成（SOCAIAGENT-552 で page-content から分けた）。
@@ -169,10 +172,7 @@ export function useInterviewQuestions(id: string) {
       setDeleteConfirmId(null)
       fetchQuestions()
     } catch (e) {
-      setDeleteError(toAdminErrorMessage(e, {
-        fallback: DELETE_ERROR,
-        byStatus: { 403: 'この質問を削除する権限がありません。担当の管理者に確認してください。' },
-      }))
+      setDeleteError(toAdminErrorMessage(e, DELETE_ERROR_OPTIONS))
     } finally {
       setDeleting(false)
     }

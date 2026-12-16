@@ -43,11 +43,7 @@ export default function PageContent() {
       </Alert>
 
       <ErrorAlert error={t.loadError} />
-      {t.error && (
-        <Alert severity="error" onClose={() => t.setError('')} sx={{ mb: 2 }}>
-          {t.error}
-        </Alert>
-      )}
+      <ErrorAlert error={t.error} onClose={() => t.setError('')} />
 
       <StudentFilters
         query={t.query}

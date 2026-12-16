@@ -9,47 +9,53 @@
  * 状態管理は既存流儀のまま各コンポーネントの useState + <ErrorAlert /> に任せる。
  */
 import { fetchAndReadWithTimeout, FetchTimeoutError, LIST_FETCH_TIMEOUT_MS } from '../fetch-timeout'
-import { UserFacingApiError, looksLikeHtml, userFacingApiMessage } from '../user-facing-error'
+import { GATEWAY_USER_MESSAGE, UserFacingApiError, isGatewayStatus, looksLikeHtml } from '../user-facing-error'
 
 /** 原因を特定できない例外に出す既定文言。英語の生メッセージを画面に出さないため */
 const UNKNOWN_ERROR_MESSAGE = '通信エラーが発生しました。しばらくしてから再試行してください。'
 
-/** サーバーが返した JSON から表示可能なエラー文言を取り出す。無ければ空文字列 */
-function serverErrorMessage(raw: string): string {
-  if (!raw.trim() || looksLikeHtml(raw)) return ''
+const JAPANESE_TEXT = /[\u3040-\u30ff\u3400-\u9fff]/
+
+/** サーバーが返した JSON から error、message の順で文言を取り出す。 */
+function serverErrorMessages(raw: string): string[] {
   try {
     const parsed: unknown = JSON.parse(raw)
     if (parsed && typeof parsed === 'object') {
       const { error, message } = parsed as { error?: unknown; message?: unknown }
-      for (const value of [error, message]) {
-        if (typeof value === 'string' && value.trim() && !looksLikeHtml(value)) return value
-      }
+      return [error, message].filter((value): value is string => typeof value === 'string' && Boolean(value.trim()))
     }
   } catch {
     // JSON でないボディは表示に使わない（ALB の HTML 等が混ざるため）
   }
-  return ''
+  return []
 }
 
 /** adminFetchJson が投げる失敗。表示文言のうちサーバーが返した部分を持つ（fallback で埋めた場合は空） */
 class AdminApiError extends UserFacingApiError {
-  constructor(message: string, status: number, readonly serverMessage: string) {
+  constructor(
+    message: string,
+    status: number,
+    readonly serverMessage = '',
+    readonly html = false,
+  ) {
     super(message, status)
   }
 }
 
-function adminResponseError(status: number, raw: string, fallbackMessage: string): AdminApiError {
-  const gatewayLike = looksLikeHtml(raw) || status === 502 || status === 503 || status === 504
-  const serverMessage = gatewayLike ? '' : serverErrorMessage(raw)
-  const message = gatewayLike ? userFacingApiMessage(status, raw) : serverMessage || fallbackMessage
-  return new AdminApiError(message, status, serverMessage)
-}
-
-/** 成功時の本文を消費せず、管理APIの失敗だけを表示用のエラーに変換する。 */
-export async function assertAdminResponseOk(response: Response, fallbackMessage: string): Promise<void> {
-  if (!response.ok) {
-    throw adminResponseError(response.status, await response.text(), fallbackMessage)
+function adminResponseError(status: number, raw: string, fallbackMessage: string, contentType: string): AdminApiError {
+  if (contentType.split(';', 1)[0].trim().toLowerCase() === 'text/html' || looksLikeHtml(raw)) {
+    return new AdminApiError(GATEWAY_USER_MESSAGE, status, '', true)
   }
+  const messages = serverErrorMessages(raw)
+  // BFF は上流の非 JSON 応答を error フィールドに包むことがある。
+  if (messages.some(looksLikeHtml)) {
+    return new AdminApiError(GATEWAY_USER_MESSAGE, status, '', true)
+  }
+  if (isGatewayStatus(status)) return new AdminApiError(GATEWAY_USER_MESSAGE, status)
+  if (status >= 500) return new AdminApiError(fallbackMessage, status)
+
+  const serverMessage = (status === 403 ? messages.find((message) => JAPANESE_TEXT.test(message)) : messages[0]) ?? ''
+  return new AdminApiError(serverMessage || fallbackMessage, status, serverMessage)
 }
 
 /**
@@ -74,7 +80,7 @@ export async function adminFetchJson<T>(
   )
 
   if (!res.ok) {
-    throw adminResponseError(res.status, raw, fallbackMessage)
+    throw adminResponseError(res.status, raw, fallbackMessage, res.headers?.get('content-type') ?? '')
   }
 
   if (!raw.trim()) return undefined as T
@@ -97,8 +103,9 @@ export type AdminErrorMessageOptions = {
   byStatus?: Partial<Record<number, string>>
 }
 
-/** ひらがな・カタカナ・漢字を含むか。サーバー文言が利用者向けの日本語かどうかの判定に使う */
-const JAPANESE_TEXT = /[\u3040-\u30ff\u3400-\u9fff]/
+export function adminPermissionErrorOptions(fallback: string, reason: string): AdminErrorMessageOptions {
+  return { fallback, byStatus: { 403: `${reason}担当の管理者に確認してください。` } }
+}
 
 /**
  * catch 節で受けた値を、そのまま画面に出せる日本語メッセージへ変換する。
@@ -107,6 +114,12 @@ const JAPANESE_TEXT = /[\u3040-\u30ff\u3400-\u9fff]/
  */
 export function toAdminErrorMessage(error: unknown, opts: AdminErrorMessageOptions = {}): string {
   if (error instanceof UserFacingApiError) {
+    if (error instanceof AdminApiError && error.html) return GATEWAY_USER_MESSAGE
+    if (error.status >= 500) {
+      return opts.byStatus?.[error.status] ?? (error.gateway
+        ? GATEWAY_USER_MESSAGE
+        : opts.fallback ?? (error instanceof AdminApiError ? error.message : UNKNOWN_ERROR_MESSAGE))
+    }
     // fallback で埋めた文言は日本語でも「サーバーの理由」ではないので、byStatus を優先させる
     const serverMessage = error instanceof AdminApiError ? error.serverMessage : error.message
     if (JAPANESE_TEXT.test(serverMessage)) return error.message

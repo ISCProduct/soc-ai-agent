@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import PageContent from '@/app/admin/companies/[id]/interview-questions/page-content'
 
 jest.mock('next/navigation', () => ({ useParams: () => ({ id: '10' }) }))
@@ -40,6 +40,7 @@ beforeEach(() => {
   global.fetch = jest.fn().mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     const method = init?.method ?? 'GET'
+    if (url === '/api/admin/me/school-access') return jsonRes({ restricted: false, schools: [] })
     if (method !== 'GET') {
       sent.push({ method, url, body: init?.body ? JSON.parse(String(init.body)) : {} })
       return jsonRes({ ...QUESTION })
@@ -134,4 +135,37 @@ test('削除の失敗理由を確認ダイアログに表示し、続けて削�
   expect(await screen.findByText('質問を削除しました')).toBeInTheDocument()
   expect(deletes).toHaveBeenCalledTimes(2)
   expect(deletes).toHaveBeenCalledWith('/api/admin/companies/10/interview-questions/1')
+})
+
+test('削除処理中は重複送信とダイアログの閉鎖を防ぎ、失敗後は権限案内を出す', async () => {
+  const fetchMock = jest.mocked(global.fetch)
+  const respond = fetchMock.getMockImplementation()!
+  let finishDelete!: (response: ReturnType<typeof jsonRes>) => void
+  const deleting = new Promise<ReturnType<typeof jsonRes>>((resolve) => { finishDelete = resolve })
+  const deleteRequest = jest.fn(() => deleting)
+  fetchMock.mockImplementation((input, init) =>
+    init?.method === 'DELETE' ? deleteRequest() as Promise<Response> : respond(input, init))
+
+  render(<PageContent />)
+  fireEvent.click((await screen.findAllByRole('button', { name: '質問を削除' }))[0])
+  const dialog = screen.getByRole('dialog')
+  const confirm = within(dialog).getByRole('button', { name: '削除' })
+  const cancel = within(dialog).getByRole('button', { name: 'キャンセル' })
+  fireEvent.click(confirm)
+  expect(confirm).toBeDisabled()
+  expect(cancel).toBeDisabled()
+  fireEvent.click(confirm)
+  fireEvent.click(cancel)
+  fireEvent.keyDown(dialog, { key: 'Escape' })
+  const backdrop = dialog.closest('.MuiDialog-root')?.querySelector('.MuiDialog-container')
+  expect(backdrop).toBeInTheDocument()
+  fireEvent.mouseDown(backdrop!)
+  fireEvent.click(backdrop!)
+  expect(dialog).toBeInTheDocument()
+  expect(deleteRequest).toHaveBeenCalledTimes(1)
+
+  await act(async () => finishDelete(jsonRes({ error: 'Forbidden' }, 403)))
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent('この質問を削除する権限がありません。担当の管理者に確認してください。')
+  expect(confirm).toBeEnabled()
+  expect(cancel).toBeEnabled()
 })
