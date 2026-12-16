@@ -547,6 +547,12 @@ function InterviewContent() {
       cameraEnabled={media.cameraEnabled}
       captionsVisible={session.captionsVisible}
       handsFreeMode={session.handsFreeMode}
+      canBargeIn={session.questionPlaying && session.bargeInEnabled && session.bargeInStatus === 'ready' && media.micEnabled}
+      bargeIn={{
+        enabled: session.bargeInEnabled,
+        status: session.bargeInStatus,
+        onToggle: () => session.setBargeInEnabled(p => !p),
+      }}
       utterances={session.utterances}
       partialAi={partialAi}
       partialUser={session.partialUser}
@@ -559,7 +565,6 @@ function InterviewContent() {
       textContinueMode={session.textContinueMode}
       sessionVideoCallbackRef={media.sessionVideoCallbackRef}
       transcriptEndRef={session.transcriptEndRef}
-      aiAudioRef={session.aiAudioRef}
       consentDialog={consentDialog}
       onToggleCamera={media.toggleCamera}
       onToggleCaptions={() => session.setCaptionsVisible(p => !p)}

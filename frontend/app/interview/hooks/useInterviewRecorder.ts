@@ -3,6 +3,7 @@
 import { useRef, useState } from 'react'
 import type { InterviewMedia } from './useInterviewMedia'
 import { pickRecorderFormat, type RecorderFormat } from '../lib/recorderFormat'
+import type { BargeInRecording } from '../lib/bargeInAudio'
 
 type UseInterviewRecorderArgs = {
   media: InterviewMedia
@@ -27,6 +28,7 @@ export function useInterviewRecorder({ media, sendTurn }: UseInterviewRecorderAr
   // 停止要求の時点でどちらの意図か記録しておく必要がある。
   const discardTurnRef = useRef(false)
   const audioChunksRef = useRef<Blob[]>([])
+  const bufferedAnswerRef = useRef<BargeInRecording | null>(null)
   const isRecordingRef = useRef(false)
   const turnPendingRef = useRef(false)
   // VAD effect は hooks 順序のため先に登録し、実装は ref 経由で呼ぶ
@@ -70,7 +72,33 @@ export function useInterviewRecorder({ media, sendTurn }: UseInterviewRecorderAr
   }
   startRecordingRef.current = startRecording
 
+  const startBargeInRecording = (recording: BargeInRecording) => {
+    if (isRecordingRef.current || turnPendingRef.current) return false
+    bufferedAnswerRef.current = recording
+    setIsRecording(true)
+    return true
+  }
+
+  const discardBargeInRecording = () => {
+    const answer = bufferedAnswerRef.current
+    if (!answer) return false
+    bufferedAnswerRef.current = null
+    answer.discard()
+    setIsRecording(false)
+    return true
+  }
+
   const stopRecording = () => {
+    const answer = bufferedAnswerRef.current
+    if (answer) {
+      bufferedAnswerRef.current = null
+      audioChunksRef.current = [answer.finish()]
+      recorderFormatRef.current = { mimeType: 'audio/wav', ext: 'wav' }
+      setIsRecording(false)
+      setTurnPending(true)
+      void sendTurn()
+      return
+    }
     if (!mediaRecorderRef.current || mediaRecorderRef.current.state === 'inactive') return
     mediaRecorderRef.current.stop()
     setIsRecording(false)
@@ -109,5 +137,7 @@ export function useInterviewRecorder({ media, sendTurn }: UseInterviewRecorderAr
     discardRecordingRef,
     startRecording,
     stopRecording,
+    startBargeInRecording,
+    discardBargeInRecording,
   }
 }

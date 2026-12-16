@@ -42,6 +42,8 @@ export interface SessionScreenProps {
   cameraEnabled: boolean
   captionsVisible: boolean
   handsFreeMode: boolean
+  canBargeIn?: boolean
+  bargeIn?: React.ComponentProps<typeof QuestionCaption>['bargeIn']
   utterances: Utterance[]
   partialAi: string
   partialUser: string
@@ -58,7 +60,6 @@ export interface SessionScreenProps {
   /** video 要素がマウントした瞬間にストリームをアタッチするための callback ref（page.tsx 側で理由を解説） */
   sessionVideoCallbackRef: RefCallback<HTMLVideoElement>
   transcriptEndRef: RefObject<HTMLDivElement | null>
-  aiAudioRef: RefObject<HTMLAudioElement | null>
   /** 親コンポーネントが保持する ConsentDialog インスタンス（LOBBY / SESSION 画面で共有） */
   consentDialog: ReactNode
   onToggleCamera: () => void
@@ -127,6 +128,7 @@ export default function SessionScreen(props: SessionScreenProps) {
             questionProgress={props.questionProgress}
             questionRemainingLabel={props.questionRemainingLabel}
             urgency={urgencyOf(props.questionRemainingSeconds)}
+            bargeIn={isConnected ? props.bargeIn : undefined}
             anchorRef={props.transcriptEndRef}
           />
           <StatusOverlay status={status} errorMessage={props.errorMessage} onReconnect={props.onJoin} />
@@ -170,7 +172,6 @@ export default function SessionScreen(props: SessionScreenProps) {
           props.onStop(false)
         }}
       />
-      <audio ref={props.aiAudioRef} />
       {props.consentDialog}
     </Box>
   )
