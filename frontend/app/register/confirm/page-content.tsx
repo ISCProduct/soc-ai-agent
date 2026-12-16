@@ -13,6 +13,8 @@ import {
 } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
 import { authService, TenantRedirectError } from '@/lib/auth'
+import { TermsConsentField, useTermsConsent } from '@/components/auth/TermsConsentField'
+import { TermsVersionError } from '@/lib/terms'
 
 function RegisterConfirmForm() {
   const router = useRouter()
@@ -31,6 +33,7 @@ function RegisterConfirmForm() {
   // 別の学校のページで登録しようとしたときの、所属の学校のページ（SOCAIAGENT-988）
   const [guideUrl, setGuideUrl] = useState('')
   const [tokenError, setTokenError] = useState('')
+  const consent = useTermsConsent()
 
   const passwordTooShort = passwordTouched && password !== '' && password.length < 8
   const passwordMismatch = confirmTouched && confirmPassword !== '' && password !== confirmPassword
@@ -54,6 +57,7 @@ function RegisterConfirmForm() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (!consent.canSubmit || submitting) return
     setError('')
 
     if (password.length < 8) {
@@ -67,10 +71,11 @@ function RegisterConfirmForm() {
 
     setSubmitting(true)
     try {
-      const response = await authService.register(email, password, name, '新卒', '', '', token)
+      const response = await authService.register(email, password, name, '新卒', '', '', token, consent.versions)
       await authService.saveAuth(response)
       router.push('/')
     } catch (err: unknown) {
+      if (err instanceof TermsVersionError) consent.reload()
       const message = err instanceof Error ? err.message : String(err)
       setError(message || '登録に失敗しました。')
       setGuideUrl(err instanceof TenantRedirectError ? err.redirectUrl : '')
@@ -156,12 +161,13 @@ function RegisterConfirmForm() {
                   helperText={passwordMismatch ? 'パスワードが一致しません' : ' '}
                   sx={{ mb: 3 }}
                 />
+                <TermsConsentField consent={consent} disabled={submitting} />
                 <Button
                   type="submit"
                   fullWidth
                   variant="contained"
                   size="large"
-                  disabled={submitting || password.length < 8 || password !== confirmPassword}
+                  disabled={submitting || !consent.canSubmit || password.length < 8 || password !== confirmPassword}
                 >
                   登録を完了する
                 </Button>

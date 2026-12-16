@@ -10,6 +10,7 @@ import (
 
 	"Backend/domain/repository"
 	"Backend/internal/models"
+	"Backend/internal/terms"
 
 	sqlmock "github.com/DATA-DOG/go-sqlmock"
 	mysqldriver "github.com/go-sql-driver/mysql"
@@ -42,10 +43,15 @@ func newOwnerFixtures() (*models.Company, *models.CompanyUser) {
 func TestCreateOwnerWithCompany_LinksUserToCreatedCompany(t *testing.T) {
 	db, mock := newCompanyOwnerTestDB(t)
 	company, user := newOwnerFixtures()
+	user.RegistrationConsent = terms.Versions{Terms: "2026-12-16", Privacy: terms.PrivacyVersion}
 
 	mock.ExpectBegin()
 	mock.ExpectExec("INSERT INTO `companies`").WillReturnResult(sqlmock.NewResult(77, 1))
 	mock.ExpectExec("INSERT INTO `company_users`").WillReturnResult(sqlmock.NewResult(5, 1))
+	mock.ExpectExec("INSERT INTO `terms_consents`").WithArgs(
+		models.TermsSubjectCompanyUser, uint(5), "terms", user.RegistrationConsent.Terms, sqlmock.AnyArg(),
+		models.TermsSubjectCompanyUser, uint(5), "privacy", user.RegistrationConsent.Privacy, sqlmock.AnyArg(),
+	).WillReturnResult(sqlmock.NewResult(8, 2))
 	mock.ExpectCommit()
 
 	if err := NewCompanyUserRepository(db).CreateOwnerWithCompany(company, user); err != nil {
@@ -59,6 +65,24 @@ func TestCreateOwnerWithCompany_LinksUserToCreatedCompany(t *testing.T) {
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("sql: %v", err)
+	}
+}
+
+func TestCreateOwnerWithCompany_RollsBackIfConsentCannotBeSaved(t *testing.T) {
+	db, mock := newCompanyOwnerTestDB(t)
+	company, user := newOwnerFixtures()
+	user.RegistrationConsent = terms.Versions{Terms: "2026-12-16", Privacy: terms.PrivacyVersion}
+	writeErr := errors.New("consent database write failed")
+	mock.ExpectBegin()
+	mock.ExpectExec("INSERT INTO `companies`").WillReturnResult(sqlmock.NewResult(77, 1))
+	mock.ExpectExec("INSERT INTO `company_users`").WillReturnResult(sqlmock.NewResult(5, 1))
+	mock.ExpectExec("INSERT INTO `terms_consents`").WillReturnError(writeErr)
+	mock.ExpectRollback()
+	if err := NewCompanyUserRepository(db).CreateOwnerWithCompany(company, user); !errors.Is(err, writeErr) {
+		t.Fatalf("CreateOwnerWithCompany: got %v, want %v", err, writeErr)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }
 

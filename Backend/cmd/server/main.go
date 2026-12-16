@@ -84,6 +84,7 @@ import (
 	"Backend/internal/services/training/scorerexport"
 	"Backend/internal/services/userpreference"
 	"Backend/internal/services/videoretention"
+	"Backend/internal/terms"
 	"Backend/internal/usagectx"
 	"context"
 	"log"
@@ -698,6 +699,8 @@ func main() {
 
 	// APIルートグループ
 	api := e.Group("/api")
+	routes.SetupTermsRoutes(api, terms.FromEnvironment(), repositories.NewTermsConsentRepository(db),
+		cfg.UserSecret, userDeletionService, organizationService, cfg.CompanyUserSecret, companyUserRepo)
 
 	// ルーティング設定
 	routes.SetupAuthRoutes(api, authController, oauthController, cfg.UserSecret, userDeletionService, organizationService)

@@ -112,6 +112,7 @@ const HIDE_BOTTOM_NAV = [
   '/forgot-password',
   '/reset-password',
   '/register',
+  '/terms',
   '/verify-email',
   '/verify-registration',
   '/auth',

@@ -9,6 +9,7 @@ import {
   clearCompanySessionCookies,
 } from '@/lib/auth/session-cookies'
 import { extractTenantSlug, isAdminHost } from '@/lib/tenant'
+import { termsAuthHeaders, termsPagePortal, termsReturnPath } from '@/lib/terms'
 
 // アクセストークンの残り有効期間がこの秒数を下回ったらリフレッシュする (#616)
 const REFRESH_MARGIN_SECONDS = 120
@@ -334,7 +335,31 @@ export async function middleware(request: NextRequest) {
   }
 
   let response: NextResponse
-  if (needsAdminRewrite) {
+  const portal = !needsAdminRewrite && request.method === 'GET' ? termsPagePortal(pathname) : null
+  let consentUrl: URL | undefined
+  if (portal) {
+    const headers = termsAuthHeaders(requestHeaders, portal)
+    if (headers.has('X-User-Token') || headers.has('X-Company-User-Token')) {
+      try {
+        const status = await fetch(`${SERVER_BACKEND_URL}/api/terms/status`, {
+          headers,
+          signal: AbortSignal.timeout(2_000),
+          cache: 'no-store',
+        })
+        if (status.status === 503 || (status.ok && (await status.json()).required === true)) {
+          consentUrl = new URL('/terms/consent', request.nextUrl)
+          consentUrl.searchParams.set('portal', portal)
+          consentUrl.searchParams.set('returnTo', termsReturnPath(pathname + request.nextUrl.search, portal))
+        }
+      } catch {
+        // 通信断のときもデータの参照・変更はバックエンドの認証と同意判定で保護する。
+      }
+    }
+  }
+  if (consentUrl) {
+    response = NextResponse.redirect(consentUrl)
+    response.headers.set('Cache-Control', 'no-store')
+  } else if (needsAdminRewrite) {
     const url = request.nextUrl.clone()
     url.pathname = `/admin${pathname}`
     response = NextResponse.rewrite(url, { request: { headers: requestHeaders } })

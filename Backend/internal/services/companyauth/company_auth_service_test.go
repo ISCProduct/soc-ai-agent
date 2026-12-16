@@ -182,7 +182,7 @@ func TestAcceptInvite_ExpiredToken(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"id", "company_id", "email", "password", "invite_expires_at"}).
 			AddRow(1, 10, "hr@example.com", "", expired))
 
-	_, err := svc.AcceptInvite(AcceptInviteRequest{Token: "tok", Password: "password1"})
+	_, err := svc.AcceptInvite(t.Context(), AcceptInviteRequest{Token: "tok", Password: "password1"})
 	if err != ErrInviteExpired {
 		t.Fatalf("expected ErrInviteExpired, got %v", err)
 	}

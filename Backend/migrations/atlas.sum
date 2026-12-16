@@ -1,4 +1,4 @@
-h1:wg8az8/NVh1NHbTxJ4eWkRWdgVr1rs/E/LNPGzy7F7s=
+h1:3nGj4s0lNDD5oKfSALaOWfQ1zlvz+34LI9n60lG+ud0=
 000001_init_schema.up.sql h1:7/a/jDWOYKJebsHYFwcxHFTwpMlrRtMNTUDw9MasZUk=
 000002_create_user_refresh_tokens.up.sql h1:TwVBfn19t4a8Ljhh3cdNHHBlYs8ohnAOKGPbYkyof6Y=
 000003_add_withdrawn_users.up.sql h1:/yGy9guVbBsBonDXe6n7eE167F0OKoSBsgBIqFGMIjs=
@@ -133,3 +133,4 @@ h1:wg8az8/NVh1NHbTxJ4eWkRWdgVr1rs/E/LNPGzy7F7s=
 20261216100000_clear_default_subsidiary_ratio.up.sql h1:AIwbieiqRGwYdRDFBYh9mOFwuiY/lgIjZ1SVpa+ka/A=
 20261216100100_restore_seed_capital_relations.up.sql h1:LMZ921pZCany24zkiuGuVi1eBfwN/DHcSKSX+B9tiFU=
 20261216100200_shift_edinet_as_of.up.sql h1:jQ/Y337gJTGAyV+HftxpeBmsYo9EzdsqOEgmoe+VMFU=
+20261216100300_create_terms_consents.up.sql h1:4WgKYBt4+3qhZGb+RnQP5ZmzPjfD1tPBGZBCQklhSxY=
