@@ -14,6 +14,8 @@ export interface CompanyScout {
   id: number
   user_id: number
   student_name?: string
+  /** 学生が自社へのメール開示に同意した承諾済みスカウトだけ入る（SOCAIAGENT-897） */
+  student_email?: string
   template_id?: number
   message: string
   status: ScoutStatus

@@ -142,7 +142,7 @@ func TestUpdate_他社の求人は403(t *testing.T) {
 	repo.jobs[1] = &models.CompanyJobPosition{ID: 1, CompanyID: 99, Title: "他社の求人"}
 	s := NewJobService(repo)
 
-	_, err := s.Update(1, 5, validInput())
+	_, err := s.Update(1, 5, titlePatch("変更後"))
 	if !errors.Is(err, shared.ErrForbidden) {
 		t.Errorf("403 を返すべき: %v", err)
 	}
@@ -185,7 +185,7 @@ func TestDelete_存在しないIDも403(t *testing.T) {
 func TestUpdate_存在しないIDも403(t *testing.T) {
 	// 404 と分けると、そのIDが存在するかを総当たりで調べられる。
 	s := NewJobService(newFakeJobRepo())
-	_, err := s.Update(12345, 5, validInput())
+	_, err := s.Update(12345, 5, titlePatch("変更後"))
 	if !errors.Is(err, shared.ErrForbidden) {
 		t.Errorf("403 を返すべき: %v", err)
 	}
@@ -295,5 +295,110 @@ func TestList_自社の下書きも返す(t *testing.T) {
 		if j.CompanyID != 5 {
 			t.Errorf("他社の求人が混ざっている: company=%d", j.CompanyID)
 		}
+	}
+}
+
+func titlePatch(title string) JobPatch { return JobPatch{Title: &title} }
+
+// 送っていない項目は今の値を残す（SOCAIAGENT-958）。
+// 編集画面は必須スキル・歓迎スキル・職種カテゴリを送らないので、職種名だけ直して保存しても消えてはいけない。
+func TestUpdate_送っていない項目は残す(t *testing.T) {
+	repo := newFakeJobRepo()
+	repo.jobs[1] = &models.CompanyJobPosition{
+		ID: 1, CompanyID: 5, Title: "旧職種", Description: "説明", JobCategoryID: 7,
+		MinSalary: 400, MaxSalary: 600, RemoteOption: true,
+		RequiredSkills: `["Go"]`, PreferredSkills: `["AWS"]`,
+	}
+	s := NewJobService(repo)
+
+	job, err := s.Update(1, 5, titlePatch("  新職種  "))
+	if err != nil {
+		t.Fatalf("更新に失敗: %v", err)
+	}
+	if repo.updated == nil {
+		t.Fatal("保存されていない")
+	}
+	if job.Title != "新職種" {
+		t.Errorf("職種名 = %q, want 新職種（前後の空白は落とす）", job.Title)
+	}
+	if job.RequiredSkills != `["Go"]` || job.PreferredSkills != `["AWS"]` {
+		t.Errorf("スキルが消えた: 必須=%q 歓迎=%q", job.RequiredSkills, job.PreferredSkills)
+	}
+	if job.JobCategoryID != 7 || job.Description != "説明" || job.MinSalary != 400 || job.MaxSalary != 600 || !job.RemoteOption {
+		t.Errorf("送っていない項目が変わった: %+v", job)
+	}
+}
+
+// 送った項目は、空や 0・false でもその値にする（「送っていない」と「空にした」を区別する）。
+func TestUpdate_送った空の値は反映する(t *testing.T) {
+	repo := newFakeJobRepo()
+	repo.jobs[1] = &models.CompanyJobPosition{
+		ID: 1, CompanyID: 5, Title: "職種", MinSalary: 400, RemoteOption: true,
+		RequiredSkills: `["Go"]`,
+	}
+	s := NewJobService(repo)
+
+	empty, zero, no := "", 0, false
+	job, err := s.Update(1, 5, JobPatch{RequiredSkills: &empty, MinSalary: &zero, RemoteOption: &no})
+	if err != nil {
+		t.Fatalf("更新に失敗: %v", err)
+	}
+	if job.RequiredSkills != "" || job.MinSalary != 0 || job.RemoteOption {
+		t.Errorf("空にした値が反映されていない: 必須=%q 最低年収=%d リモート=%v", job.RequiredSkills, job.MinSalary, job.RemoteOption)
+	}
+	if job.Title != "職種" {
+		t.Errorf("職種名 = %q, want 職種", job.Title)
+	}
+}
+
+// 職種カテゴリは 0 を送っても今の値を残す（保存側が 0 を書き込まないので、応答と DB を揃える）。
+func TestUpdate_職種カテゴリの0は今の値を残す(t *testing.T) {
+	repo := newFakeJobRepo()
+	repo.jobs[1] = &models.CompanyJobPosition{ID: 1, CompanyID: 5, Title: "職種", JobCategoryID: 7}
+	s := NewJobService(repo)
+
+	zero := uint(0)
+	job, err := s.Update(1, 5, JobPatch{JobCategoryID: &zero})
+	if err != nil {
+		t.Fatalf("更新に失敗: %v", err)
+	}
+	if job.JobCategoryID != 7 || repo.updated == nil || repo.updated.JobCategoryID != 7 {
+		t.Errorf("職種カテゴリ = %d, want 7（0 では変えない）", job.JobCategoryID)
+	}
+
+	nine := uint(9)
+	job, err = s.Update(1, 5, JobPatch{JobCategoryID: &nine})
+	if err != nil {
+		t.Fatalf("更新に失敗: %v", err)
+	}
+	if job.JobCategoryID != 9 {
+		t.Errorf("職種カテゴリ = %d, want 9（0 以外は反映する）", job.JobCategoryID)
+	}
+}
+
+// 検査は今の値に重ねたあとの内容で行う。
+func TestUpdate_重ねたあとの内容で検査する(t *testing.T) {
+	tests := []struct {
+		name  string
+		patch JobPatch
+	}{
+		{"職種名を空にはできない", titlePatch("  ")},
+		{"最低年収だけ送って今の最高年収を上回る", func() JobPatch { v := 700; return JobPatch{MinSalary: &v} }()},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := newFakeJobRepo()
+			repo.jobs[1] = &models.CompanyJobPosition{ID: 1, CompanyID: 5, Title: "職種", MinSalary: 400, MaxSalary: 600}
+			s := NewJobService(repo)
+
+			_, err := s.Update(1, 5, tt.patch)
+			var ve *shared.ValidationError
+			if !errors.As(err, &ve) {
+				t.Fatalf("検査で弾くべき: %v", err)
+			}
+			if repo.updated != nil {
+				t.Error("弾いたのに保存された")
+			}
+		})
 	}
 }

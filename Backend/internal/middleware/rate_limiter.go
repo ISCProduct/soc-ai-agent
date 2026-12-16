@@ -237,6 +237,10 @@ func envPositiveInt(key string, def int) int {
 	return def
 }
 
+// IntegrationRateLimiter は学校向け外部 API の流量制限（SOCAIAGENT-857）。
+// キーはクライアントごと（API 呼び出し）と、トークン発行の client_id・IP ごと。
+var IntegrationRateLimiter KeyRateLimiter = NewRateLimiter(time.Minute, envPositiveInt("INTEGRATION_RATE_LIMIT_PER_MINUTE", 60))
+
 // CompanyEntryRateLimiter は企業情報ゲスト投稿のレート制限器（#754）
 // IP単位: 1時間に5回まで
 var CompanyEntryRateLimiter KeyRateLimiter = NewRateLimiter(time.Hour, 5)

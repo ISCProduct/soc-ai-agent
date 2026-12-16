@@ -33,7 +33,7 @@ func realMySQLForScout(t *testing.T) *gorm.DB {
 		"CREATE TABLE scouts (" +
 			"id bigint unsigned NOT NULL AUTO_INCREMENT PRIMARY KEY, company_id bigint unsigned NOT NULL, user_id bigint unsigned NOT NULL," +
 			"template_id bigint unsigned DEFAULT NULL, sent_by bigint unsigned NOT NULL, message text NOT NULL," +
-			"status varchar(16) NOT NULL DEFAULT 'sent', created_at datetime(3) DEFAULT NULL, updated_at datetime(3) DEFAULT NULL," +
+			"status varchar(16) NOT NULL DEFAULT 'sent', contact_shared_at datetime(3) DEFAULT NULL, created_at datetime(3) DEFAULT NULL, updated_at datetime(3) DEFAULT NULL," +
 			"KEY idx_scouts_company_created (company_id, created_at), KEY idx_scouts_company_user_created (company_id, user_id, created_at)," +
 			"CONSTRAINT fk_scouts_company FOREIGN KEY (company_id) REFERENCES companies (id) ON DELETE CASCADE," +
 			"CONSTRAINT fk_scouts_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE) ENGINE=InnoDB",
