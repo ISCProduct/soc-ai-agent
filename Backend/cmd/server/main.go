@@ -285,6 +285,8 @@ func main() {
 		// 全てのIP/利用者単位の制限器を共有Redisへ（複数タスクでも上限が二重にならない）
 		middleware.UseRedisRateLimiters(rdb)
 	}
+	// 月次の費用アラートの「今月は通知済み」も共有 Redis で見る（タスク・デプロイをまたいで月1回。SOCAIAGENT-965）
+	costs.UseRedisForAlerts(rdb)
 	var jobEnqueuer shared.JobEnqueuer
 	var queueServer *queue.Server
 	var qClient *queue.Client
@@ -367,9 +369,12 @@ func main() {
 	crawlService.SetJobFetcher(jobFetcher)
 	crawlService.SetCorporateNumberFinder(houjinBangouClient)
 	crawlService.SetRegistryFinder(houjinBangouClient) // 登記照合の日次ジョブ（SOCAIAGENT-617）
+	// IR・プレスリリースからの資本関係の取り込み（SOCAIAGENT-1002。相手の特定に上の法人番号APIを使う）
+	crawlService.SetIRCapitalStore(companyRelationRepo)
 	companyResearchRepo := repositories.NewCompanyResearchRepository(db)
 	researchRAG := ragclient.NewResearchClient(config.RAGReviewURL())
 	crawlService.SetEDINETIngest(edinet.NewClient(cfg.EDINETBaseURL, cfg.EDINETAPIKey), companyResearchRepo)
+	crawlService.SetEDINETRelationStore(companyRelationRepo) // 有報の関係会社の状況（SOCAIAGENT-1001）
 	crawlService.SetResearchIndexer(researchRAG)
 	// 企業クロールのバッチの費用の上限（CRAWL_BATCH_MAX_COST_USD。既定は上限なし）の集計元（SOCAIAGENT-656）
 	crawlService.SetBatchCostReader(apiCallLogRepo)
