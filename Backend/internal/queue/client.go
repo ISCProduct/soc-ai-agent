@@ -277,6 +277,13 @@ const matchingRecalcDelay = 10 * time.Second
 
 const matchingRecalcPendingTTL = time.Hour
 
+// matchingRecalcTimeout は再マッチング1回の上限。チャット後の計算（SOCAIAGENT-954）も載るので、
+// 直接実行していたときの上限（チャットの matchingRunTimeout、30分）に揃える。
+const matchingRecalcTimeout = 30 * time.Minute
+
+// matchingRecalcQualityTTL は「計算が成功したら品質評価を投入する」印の寿命。後続フラグと同じにする。
+const matchingRecalcQualityTTL = time.Hour
+
 // MatchingRecalcTaskID は再マッチングジョブの ID（ユーザー×組織×セッションで1件に束ねる）。
 func MatchingRecalcTaskID(userID, orgID uint, sessionID string) string {
 	return fmt.Sprintf("matching-recalc-%d-%d-%s", userID, orgID, sessionID)
@@ -284,6 +291,10 @@ func MatchingRecalcTaskID(userID, orgID uint, sessionID string) string {
 
 func matchingRecalcPendingKey(userID, orgID uint, sessionID string) string {
 	return fmt.Sprintf("matching:recalc:pending:%d:%d:%s", userID, orgID, sessionID)
+}
+
+func matchingRecalcQualityKey(userID, orgID uint, sessionID string) string {
+	return fmt.Sprintf("matching:recalc:quality:%d:%d:%s", userID, orgID, sessionID)
 }
 
 func (c *Client) markMatchingRecalcPending(userID, orgID uint, sessionID string) error {
@@ -356,6 +367,36 @@ func (c *Client) ConsumeMatchingRecalcPending(userID, orgID uint, sessionID stri
 	return n > 0, nil
 }
 
+// EnqueueChatMatchingRecalc はチャット後の再マッチングを投入する（SOCAIAGENT-954）。
+// 面接・履歴書と同じ枠（TaskID）に束ねるので、どのタスクから投入しても同じセッションの計算は1件ずつになる。
+// 投入できたら「計算が成功したら品質評価を投入する」印を残す。印はワーカーが成功時に1回だけ取り出す
+// （面接・履歴書からの投入では印を残さないので、品質評価は投入しない）。
+// 印を残せなかったときも計算は投入済みなので成功を返す（品質評価が1回抜けるだけで、計算を二重にしない）。
+func (c *Client) EnqueueChatMatchingRecalc(userID, orgID uint, sessionID string) error {
+	if c == nil || c.rdb == nil {
+		return fmt.Errorf("queue client redis is not configured")
+	}
+	if err := c.EnqueueMatchingRecalc(userID, orgID, sessionID); err != nil {
+		return err
+	}
+	if err := c.rdb.Set(context.Background(), matchingRecalcQualityKey(userID, orgID, sessionID), "1", matchingRecalcQualityTTL).Err(); err != nil {
+		log.Printf("[queue] matching recalc quality mark failed user=%d session=%s: %v", userID, sessionID, err)
+	}
+	return nil
+}
+
+// consumeMatchingRecalcQuality は品質評価の印を取り出す。あれば true（取り出すのは1回だけ）。
+func (c *Client) consumeMatchingRecalcQuality(userID, orgID uint, sessionID string) (bool, error) {
+	if c == nil || c.rdb == nil {
+		return false, fmt.Errorf("queue client redis is not configured")
+	}
+	n, err := c.rdb.Del(context.Background(), matchingRecalcQualityKey(userID, orgID, sessionID)).Result()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
 // EnqueueMatchingRecalc は面接レポート・履歴書レビュー後の再マッチングを永続化する（SOCAIAGENT-824）。
 // 再計算は DB の最新スコアから作り直す冪等処理なので、リトライや二重実行で壊れない。
 //
@@ -382,7 +423,7 @@ func (c *Client) enqueueMatchingRecalcSlot(userID, orgID uint, sessionID, id str
 	put := func() error {
 		return c.enqueue(TaskMatchingRecalc, QueueDefault,
 			MatchingRecalcPayload{UserID: userID, OrganizationID: orgID, SessionID: sessionID},
-			5, 5*time.Minute, asynq.TaskID(id), asynq.ProcessIn(matchingRecalcDelay))
+			5, matchingRecalcTimeout, asynq.TaskID(id), asynq.ProcessIn(matchingRecalcDelay))
 	}
 	err = put()
 	if !errors.Is(err, asynq.ErrTaskIDConflict) {

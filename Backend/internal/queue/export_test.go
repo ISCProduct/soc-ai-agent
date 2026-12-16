@@ -1,10 +1,26 @@
 package queue
 
-import "github.com/hibiken/asynq"
+import (
+	"context"
+
+	"github.com/hibiken/asynq"
+)
 
 // HandleMatchingRecalcForTest はハンドラ単体のテスト用。
 func HandleMatchingRecalcForTest(m MatchingRecalculator) asynq.HandlerFunc {
-	return handleMatchingRecalc(m, nil)
+	return handleMatchingRecalc(m, nil, nil)
+}
+
+// HandleMatchingRecalcWithNotifyForTest は最終的な失敗の通知を確かめる用（SOCAIAGENT-954）。
+func HandleMatchingRecalcWithNotifyForTest(m MatchingRecalculator, notify MatchingFailureNotifier) asynq.HandlerFunc {
+	return handleMatchingRecalc(m, nil, notify)
+}
+
+// SetAttemptInfoForTest はリトライの回数と上限の読み取りを差し替え、元に戻す関数を返す。
+func SetAttemptInfoForTest(f func(ctx context.Context) (retried, maxRetry int, ok bool)) (restore func()) {
+	old := attemptInfo
+	attemptInfo = f
+	return func() { attemptInfo = old }
 }
 
 // CompanyEmailHandlerForTest は企業向けメールのハンドラ単体のテスト用。

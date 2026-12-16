@@ -60,7 +60,12 @@ type ScoutOfferDeliverer interface {
 type Server struct {
 	server *asynq.Server
 	mux    *asynq.ServeMux
+	// matchingFailed は再マッチングがリトライを使い切って失敗したときの通知先（SOCAIAGENT-954）。
+	matchingFailed MatchingFailureNotifier
 }
+
+// MatchingFailureNotifier は再マッチングの最終的な失敗を知らせる先（運用者へのメールなど）。
+type MatchingFailureNotifier func(userID uint, sessionID string, err error)
 
 // NewServer は Redis から asynq Server を構築する。
 func NewServer(rdb *redis.Client) *Server {
@@ -109,7 +114,20 @@ func (s *Server) RegisterMatchingHandler(m MatchingRecalculator, qc *Client) {
 	if s == nil {
 		return
 	}
-	s.mux.HandleFunc(TaskMatchingRecalc, handleMatchingRecalc(m, qc))
+	s.mux.HandleFunc(TaskMatchingRecalc, handleMatchingRecalc(m, qc, func(userID uint, sessionID string, err error) {
+		if s.matchingFailed != nil {
+			s.matchingFailed(userID, sessionID, err)
+		}
+	}))
+}
+
+// SetMatchingFailureNotifier は再マッチングがリトライを使い切って失敗したときの通知先を設定する。Start より前に呼ぶこと。
+// チャットの計算をその場で動かしていたときは失敗をメールで知らせていたので、キューに載せても知らせる（SOCAIAGENT-954）。
+func (s *Server) SetMatchingFailureNotifier(n MatchingFailureNotifier) {
+	if s == nil {
+		return
+	}
+	s.matchingFailed = n
 }
 
 // Start はブロッキングせずにワーカーを開始する。
@@ -242,7 +260,11 @@ func handleDiagnosisQuality(diagnosis DiagnosisQualityRunner) asynq.HandlerFunc 
 }
 
 // handleMatchingRecalc はエラーを返せば asynq がリトライし、使い切ると archived（DLQ）に残る。
-func handleMatchingRecalc(m MatchingRecalculator, qc *Client) asynq.HandlerFunc {
+//
+// 成功して後続が無ければ、チャットからの投入で残した印を取り出し、品質評価を1回だけ投入する（SOCAIAGENT-954）。
+// 後続があるときは印を残し、後続の成功時に投入する（最新の会話で計算した結果を評価する）。
+// リトライを使い切る失敗では notify を呼ぶ。
+func handleMatchingRecalc(m MatchingRecalculator, qc *Client, notify MatchingFailureNotifier) asynq.HandlerFunc {
 	return func(ctx context.Context, t *asynq.Task) error {
 		var p MatchingRecalcPayload
 		if err := json.Unmarshal(t.Payload(), &p); err != nil {
@@ -253,6 +275,10 @@ func handleMatchingRecalc(m MatchingRecalculator, qc *Client) asynq.HandlerFunc 
 			return fmt.Errorf("matching recalculator is nil")
 		}
 		if err := m.RecalculateMatching(ctx, p.UserID, p.OrganizationID, p.SessionID); err != nil {
+			if notify != nil && isLastAttempt(ctx) {
+				log.Printf("[queue] ALERT: matching recalc permanently failed user=%d session=%s err=%v", p.UserID, p.SessionID, err)
+				notify(p.UserID, p.SessionID, err)
+			}
 			return err
 		}
 		if qc == nil {
@@ -264,7 +290,38 @@ func handleMatchingRecalc(m MatchingRecalculator, qc *Client) asynq.HandlerFunc 
 		}
 		if pending {
 			qc.scheduleMatchingRecalcAfterActive(p.UserID, p.OrganizationID, p.SessionID)
+			return nil
 		}
+		enqueueQualityAfterRecalc(qc, p)
 		return nil
 	}
+}
+
+// enqueueQualityAfterRecalc は品質評価の印があれば取り出して品質評価を投入する。
+// ここで失敗しても計算は済んでいるので、エラーにして計算をやり直させない（ログだけ残す）。
+func enqueueQualityAfterRecalc(qc *Client, p MatchingRecalcPayload) {
+	marked, err := qc.consumeMatchingRecalcQuality(p.UserID, p.OrganizationID, p.SessionID)
+	if err != nil {
+		log.Printf("[queue] matching recalc quality mark read failed user=%d session=%s: %v", p.UserID, p.SessionID, err)
+		return
+	}
+	if !marked {
+		return
+	}
+	if err := qc.EnqueueDiagnosisQuality(p.UserID, p.SessionID); err != nil {
+		log.Printf("[queue] diagnosis quality enqueue after matching failed user=%d session=%s: %v", p.UserID, p.SessionID, err)
+	}
+}
+
+// isLastAttempt は、この実行が失敗するとリトライを使い切るか。回数が分からなければ false。
+func isLastAttempt(ctx context.Context) bool {
+	retried, maxRetry, ok := attemptInfo(ctx)
+	return ok && retried >= maxRetry
+}
+
+// attemptInfo は asynq が context に載せるリトライの回数と上限。テストで差し替える。
+var attemptInfo = func(ctx context.Context) (retried, maxRetry int, ok bool) {
+	retried, ok1 := asynq.GetRetryCount(ctx)
+	maxRetry, ok2 := asynq.GetMaxRetry(ctx)
+	return retried, maxRetry, ok1 && ok2
 }
