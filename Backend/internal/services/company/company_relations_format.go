@@ -150,7 +150,7 @@ func relationsToEntries(companyID uint, relations []models.CompanyRelation) []Re
 		entries = append(entries, RelationEntry{
 			Name:         name,
 			RelationType: relationType,
-			Ratio:        rel.Ratio,
+			Ratio:        rel.PublicRatio(), // 出典の無い比率は返さない（SOCAIAGENT-1001）
 			Description:  companyfetch.SanitizeRelationDescription(rel.Description),
 		})
 	}

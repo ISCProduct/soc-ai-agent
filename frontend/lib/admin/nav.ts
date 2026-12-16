@@ -123,17 +123,16 @@ export const ADMIN_NAV: AdminNavGroup[] = [
         cta: '就職情報管理へ',
       },
       {
+        title: '外部連携（API）',
+        description: '就職ポータルなどの外部システムが担当校のデータを送るための認証情報を、発行・停止します。',
+        href: '/admin/integrations',
+        cta: '外部連携の設定へ',
+      },
+      {
         title: 'ユーザー管理',
         description: '担当校のユーザー情報を確認します。',
         href: '/admin/users',
         cta: 'ユーザー管理へ',
-      },
-      {
-        title: '学校のアカウントでのログイン（SAML）',
-        description: '担当校の利用者が、学校のアカウントでログインできるようにします。学校の情報システム担当と一緒に設定します。',
-        href: '/admin/school-saml',
-        cta: 'SAML の設定へ',
-        adminOnly: true,
       },
     ],
   },

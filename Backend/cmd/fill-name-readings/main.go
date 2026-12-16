@@ -39,7 +39,9 @@ import (
 
 	"Backend/internal/models"
 	"Backend/internal/openai"
+	"Backend/internal/repositories"
 	"Backend/internal/services/company"
+	"Backend/internal/services/costs"
 	"Backend/internal/services/houjinbangou"
 )
 
@@ -99,6 +101,8 @@ func main() {
 		if err != nil {
 			log.Fatalf("公式サイトからの読み取りには AI の設定が必要です（--no-website で止められます）: %v", err)
 		}
+		// 使用量を api_call_logs へ記録し（機能名 company_parse）、フォールバックのガードも付ける（SOCAIAGENT-964）
+		costs.AttachBatchUsage(ai, repositories.NewAPICallLogRepository(db))
 		siteExtractor = company.NewSiteReadingExtractor(ai)
 	}
 

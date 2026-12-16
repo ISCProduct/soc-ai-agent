@@ -93,21 +93,6 @@ func (r *SchoolRepository) List(organizationID *uint, limit, offset int) ([]mode
 	return schools, total, nil
 }
 
-func (r *SchoolRepository) SAMLStatuses(ctx context.Context, schoolIDs []uint) (map[uint]string, error) {
-	out := make(map[uint]string, len(schoolIDs))
-	if len(schoolIDs) == 0 {
-		return out, nil
-	}
-	var rows []models.SchoolSAMLConfig
-	if err := r.db.WithContext(ctx).Select("school_id", "status").Where("school_id IN ?", schoolIDs).Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	for _, row := range rows {
-		out[row.SchoolID] = row.Status
-	}
-	return out, nil
-}
-
 func (r *SchoolRepository) WithOrganizationLock(ctx context.Context, organizationID uint, fn func(tx repository.SchoolRepository) error) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var org models.Organization
