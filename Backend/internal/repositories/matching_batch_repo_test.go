@@ -85,9 +85,11 @@ func TestCreateOrUpdateBatch_SingleUpsert(t *testing.T) {
 	mock.ExpectBegin()
 	mock.ExpectExec("INSERT INTO `user_company_matches` .* ON DUPLICATE KEY UPDATE").
 		WillReturnResult(sqlmock.NewResult(100, 3))
+	mock.ExpectExec("UPDATE `user_company_matches` SET `preference_basis`=\\?,`preference_checks`=\\?,`preference_tier`=\\? WHERE \\(user_id = \\? AND session_id = \\? AND preference_tier <> 0\\) AND company_id NOT IN").
+		WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectCommit()
 
-	saved, err := repo.CreateOrUpdateBatch([]*models.UserCompanyMatch{
+	saved, err := repo.CreateOrUpdateBatch(1, "s1", []*models.UserCompanyMatch{
 		{UserID: 1, SessionID: "s1", CompanyID: 1, MatchScore: 80},
 		{UserID: 1, SessionID: "s1", CompanyID: 2, MatchScore: 90},
 	})
@@ -101,8 +103,9 @@ func TestCreateOrUpdateBatch_SingleUpsert(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if len(*captured) != 1 {
-		t.Fatalf("発行クエリ数=%d want 1: %v", len(*captured), *captured)
+	// upsert 1回 + 計算しなかった企業の古い段を戻す1回（どちらも件数分にならない）
+	if len(*captured) != 2 {
+		t.Fatalf("発行クエリ数=%d want 2: %v", len(*captured), *captured)
 	}
 	sql := (*captured)[0]
 	if strings.Contains(sql, "UPDATE `user_company_matches` SET") {
@@ -116,7 +119,7 @@ func TestCreateOrUpdateBatch_SingleUpsert(t *testing.T) {
 	assignments := sql[idx:]
 
 	// スコア・理由・更新時刻は再計算で上書きされる（このIssueの目的）
-	for _, col := range []string{"match_score", "matched_axis_count", "fit_mismatch_axes", "job_matched", "match_reason", "updated_at"} {
+	for _, col := range []string{"match_score", "matched_axis_count", "fit_mismatch_axes", "job_matched", "preference_tier", "preference_checks", "preference_basis", "match_reason", "updated_at"} {
 		if !strings.Contains(assignments, col) {
 			t.Errorf("%s が衝突時の更新対象に含まれていない: %s", col, assignments)
 		}
@@ -132,9 +135,10 @@ func TestCreateOrUpdateBatch_SingleUpsert(t *testing.T) {
 	// 10カテゴリのスコア列や job_position_id が upsertAssignments から抜け落ちても
 	// 上のアサートだけでは気づけないため、更新対象列の本数も固定する
 	// (job_position_id + match_score + 10カテゴリ + matched_axis_count + fit_mismatch_axes
-	//  + job_matched + match_reason + match_reason_prompt_version + updated_at = 18)。
-	if n := strings.Count(assignments, "=VALUES("); n != 18 {
-		t.Errorf("衝突時の更新対象列=%d want 18: %s", n, assignments)
+	//  + job_matched + preference_tier + preference_checks（SOCAIAGENT-850）+ preference_basis（SOCAIAGENT-977）
+	//  + match_reason + match_reason_prompt_version + updated_at = 21)。
+	if n := strings.Count(assignments, "=VALUES("); n != 21 {
+		t.Errorf("衝突時の更新対象列=%d want 21: %s", n, assignments)
 	}
 	// ユーザー操作の結果と作成時刻は再計算で消さない
 	for _, col := range []string{"is_viewed", "is_favorited", "is_applied", "created_at"} {
@@ -150,10 +154,14 @@ func TestCreateOrUpdateBatch_SplitsIntoBatches(t *testing.T) {
 	repo, mock, captured := newMatchRepoMock(t)
 
 	mock.ExpectBegin()
+	// 外側のトランザクションの中で CreateInBatches が分割するので、セーブポイントが入る
+	mock.ExpectExec("SAVEPOINT").WillReturnResult(sqlmock.NewResult(0, 0))
 	for range 3 {
 		mock.ExpectExec("INSERT INTO `user_company_matches` .* ON DUPLICATE KEY UPDATE").
 			WillReturnResult(sqlmock.NewResult(1, 100))
 	}
+	mock.ExpectExec("UPDATE `user_company_matches` SET `preference_basis`=\\?,`preference_checks`=\\?,`preference_tier`=\\? WHERE \\(user_id = \\? AND session_id = \\? AND preference_tier <> 0\\) AND company_id NOT IN").
+		WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectCommit()
 
 	matches := make([]*models.UserCompanyMatch, 0, 250)
@@ -163,7 +171,7 @@ func TestCreateOrUpdateBatch_SplitsIntoBatches(t *testing.T) {
 		})
 	}
 
-	saved, err := repo.CreateOrUpdateBatch(matches)
+	saved, err := repo.CreateOrUpdateBatch(1, "s1", matches)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -173,8 +181,8 @@ func TestCreateOrUpdateBatch_SplitsIntoBatches(t *testing.T) {
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
 	}
-	if len(*captured) != 3 {
-		t.Fatalf("発行クエリ数=%d want 3（250件が100件刻みで分割される）", len(*captured))
+	if len(*captured) != 5 {
+		t.Fatalf("発行クエリ数=%d want 5（セーブポイント＋250件が100件刻みで分割される＋古い段を戻す1回）", len(*captured))
 	}
 }
 
@@ -187,7 +195,7 @@ func TestCreateOrUpdateBatch_PropagatesError(t *testing.T) {
 		WillReturnError(errors.New("deadlock"))
 	mock.ExpectRollback()
 
-	saved, err := repo.CreateOrUpdateBatch([]*models.UserCompanyMatch{
+	saved, err := repo.CreateOrUpdateBatch(1, "s1", []*models.UserCompanyMatch{
 		{UserID: 1, SessionID: "s1", CompanyID: 1, MatchScore: 80},
 	})
 	if err == nil {
@@ -208,9 +216,11 @@ func TestCreateOrUpdateBatch_SkipsOtherUserSession(t *testing.T) {
 	mock.ExpectBegin()
 	mock.ExpectExec("INSERT INTO `user_company_matches`").
 		WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectExec("UPDATE `user_company_matches` SET `preference_basis`=\\?,`preference_checks`=\\?,`preference_tier`=\\? WHERE \\(user_id = \\? AND session_id = \\? AND preference_tier <> 0\\) AND company_id NOT IN").
+		WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectCommit()
 
-	saved, err := repo.CreateOrUpdateBatch([]*models.UserCompanyMatch{
+	saved, err := repo.CreateOrUpdateBatch(1, "s1", []*models.UserCompanyMatch{
 		{UserID: 1, SessionID: "s1", CompanyID: 1, MatchScore: 80},
 		{UserID: 2, SessionID: "s1", CompanyID: 1, MatchScore: 80},
 		nil,
@@ -224,17 +234,75 @@ func TestCreateOrUpdateBatch_SkipsOtherUserSession(t *testing.T) {
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
 	}
-	if len(*captured) != 1 {
-		t.Fatalf("発行クエリ数=%d want 1: %v", len(*captured), *captured)
+	if len(*captured) != 2 {
+		t.Fatalf("発行クエリ数=%d want 2: %v", len(*captured), *captured)
 	}
 }
 
-// TestCreateOrUpdateBatch_Empty は空入力でクエリを発行しないことを検証する。
-func TestCreateOrUpdateBatch_Empty(t *testing.T) {
-	repo := repositories.NewUserCompanyMatchRepository(nil)
-	saved, err := repo.CreateOrUpdateBatch(nil)
+// 計算し直さなかった企業（未検証で外した企業など）の古い段を残さない。段で並べない再計算でも上に残り続ける（SOCAIAGENT-850）。
+// 判定に使った値（preference_basis）も一緒に空にする（SOCAIAGENT-977）。
+// 閲覧・お気に入り・応募は触らない。対象はそのセッションで、今回保存した企業以外。
+func TestCreateOrUpdateBatch_ResetsStalePreferenceTier(t *testing.T) {
+	repo, mock, captured := newMatchRepoMock(t)
+	mock.ExpectBegin()
+	mock.ExpectExec("INSERT INTO `user_company_matches`").WillReturnResult(sqlmock.NewResult(1, 2))
+	mock.ExpectExec("UPDATE `user_company_matches` SET `preference_basis`=\\?,`preference_checks`=\\?,`preference_tier`=\\? WHERE \\(user_id = \\? AND session_id = \\? AND preference_tier <> 0\\) AND company_id NOT IN").
+		WithArgs("", "", 0, 1, "s1", 1, 2).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+
+	if _, err := repo.CreateOrUpdateBatch(1, "s1", []*models.UserCompanyMatch{
+		{UserID: 1, SessionID: "s1", CompanyID: 1},
+		{UserID: 1, SessionID: "s1", CompanyID: 2},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+	reset := (*captured)[len(*captured)-1]
+	for _, col := range []string{"is_viewed", "is_favorited", "is_applied", "updated_at"} {
+		if strings.Contains(reset, col) {
+			t.Errorf("%s を書き換えている: %s", col, reset)
+		}
+	}
+}
+
+// 計算対象の企業が0社（全社プロファイル無し・未検証）でも、そのセッションの古い段は戻す（SOCAIAGENT-850）。
+func TestCreateOrUpdateBatch_EmptyStillResetsTiers(t *testing.T) {
+	repo, mock, captured := newMatchRepoMock(t)
+	mock.ExpectBegin()
+	mock.ExpectExec("UPDATE `user_company_matches` SET `preference_basis`=\\?,`preference_checks`=\\?,`preference_tier`=\\? WHERE user_id = \\? AND session_id = \\? AND preference_tier <> 0$").
+		WithArgs("", "", 0, 1, "s1").
+		WillReturnResult(sqlmock.NewResult(0, 3))
+	mock.ExpectCommit()
+
+	saved, err := repo.CreateOrUpdateBatch(1, "s1", nil)
 	if err != nil || saved != 0 {
 		t.Fatalf("saved=%d err=%v want 0/nil", saved, err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("%v: %v", err, *captured)
+	}
+}
+
+// 段のリセットに失敗したら upsert も戻す（新しいスコアと古い段が混ざった状態を残さない）。
+func TestCreateOrUpdateBatch_ResetFailureRollsBackUpsert(t *testing.T) {
+	repo, mock, _ := newMatchRepoMock(t)
+	mock.ExpectBegin()
+	mock.ExpectExec("INSERT INTO `user_company_matches`").WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectExec("UPDATE `user_company_matches` SET `preference_basis`").WillReturnError(errors.New("lock wait timeout"))
+	mock.ExpectRollback()
+
+	saved, err := repo.CreateOrUpdateBatch(1, "s1", []*models.UserCompanyMatch{{UserID: 1, SessionID: "s1", CompanyID: 1}})
+	if err == nil {
+		t.Fatal("リセットの失敗がエラーとして返っていない")
+	}
+	if saved != 0 {
+		t.Fatalf("saved=%d want 0（ロールバックしたので保存していない）", saved)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -396,13 +464,15 @@ func TestCreateOrUpdateBatch_OnlyWritesMatchRows(t *testing.T) {
 	mock.ExpectBegin()
 	mock.ExpectExec("INSERT INTO `user_company_matches` .* ON DUPLICATE KEY UPDATE").
 		WillReturnResult(sqlmock.NewResult(100, 1))
+	mock.ExpectExec("UPDATE `user_company_matches` SET `preference_basis`=\\?,`preference_checks`=\\?,`preference_tier`=\\? WHERE \\(user_id = \\? AND session_id = \\? AND preference_tier <> 0\\) AND company_id NOT IN").
+		WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectCommit()
 
 	match := &models.UserCompanyMatch{
 		ID: 55, UserID: 1, SessionID: "s1", CompanyID: 7, MatchScore: 80,
 		Company: models.Company{ID: 7, Name: "テスト企業"},
 	}
-	if _, err := repo.CreateOrUpdateBatch([]*models.UserCompanyMatch{match}); err != nil {
+	if _, err := repo.CreateOrUpdateBatch(1, "s1", []*models.UserCompanyMatch{match}); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
@@ -449,5 +519,28 @@ func TestGetMatchStatistics_ReturnsQueryError(t *testing.T) {
 
 	if _, err := repo.GetMatchStatistics(7, "s1"); err == nil {
 		t.Fatal("DBエラーを握りつぶしている")
+	}
+}
+
+// 推薦一覧以外（品質チェック・分析・メール）は、希望の段を入れない志向の近さの順で読む（SOCAIAGENT-850）。
+// 推薦一覧（FindTopMatchesByUserAndSession）だけが段の順。
+func TestFindTopMatchesByScore_IgnoresPreferenceTier(t *testing.T) {
+	repo, mock, captured := newMatchRepoMock(t)
+	mock.ExpectQuery("SELECT \\* FROM `user_company_matches`").WillReturnRows(sqlmock.NewRows([]string{"id"}))
+	mock.ExpectQuery("SELECT \\* FROM `user_company_matches`").WillReturnRows(sqlmock.NewRows([]string{"id"}))
+	if _, err := repo.FindTopMatchesByScore(context.Background(), 1, "s1", 5); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.FindTopMatchesByUserAndSession(1, "s1", 5); err != nil {
+		t.Fatal(err)
+	}
+	if len(*captured) < 2 {
+		t.Fatalf("SQLが記録されていない: %v", *captured)
+	}
+	if byScore := (*captured)[0]; strings.Contains(byScore, "preference_tier") || !strings.Contains(byScore, "ORDER BY match_score DESC") || !strings.Contains(byScore, "data_status = 'published'") {
+		t.Errorf("段なしの並びでない:\n%s", byScore)
+	}
+	if !strings.Contains((*captured)[1], "ORDER BY preference_tier DESC") {
+		t.Errorf("推薦一覧は段の順:\n%s", (*captured)[1])
 	}
 }

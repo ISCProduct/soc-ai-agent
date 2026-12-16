@@ -25,6 +25,9 @@ import {
 } from './lobbyDraft'
 import { useInterviewMedia } from './hooks/useInterviewMedia'
 import { useInterviewSession } from './hooks/useInterviewSession'
+import { useCompanyStageContext } from './hooks/useCompanyStageContext'
+import type { InterviewStage } from './interviewStage'
+import { useResumeReference } from './hooks/useResumeReference'
 
 /** three.js 依存の SessionScreen は選択/ロビーでは不要のため遅延ロード */
 const SessionScreen = dynamic(() => import('./components/SessionScreen'), {
@@ -41,6 +44,8 @@ function InterviewContent() {
   const [status, setStatus] = useState<InterviewStatus>('selection')
   const [interviewCompany, setInterviewCompany] = useState<InterviewCompany | null>(null)
   const [selectedPosition, setSelectedPosition] = useState<Position>(POSITIONS[0])
+  // 面接の段階（SOCAIAGENT-853）。'' は指定なし（従来どおりの質問）
+  const [interviewStage, setInterviewStage] = useState<InterviewStage | ''>('')
 
   // Selection screen state
   const [allCompanies, setAllCompanies] = useState<InterviewCompany[]>([])
@@ -62,11 +67,15 @@ function InterviewContent() {
   const [hintsRefreshKey, setHintsRefreshKey] = useState(0)
 
   const media = useInterviewMedia({ loading, status })
+  const companyStage = useCompanyStageContext(interviewCompany?.id ?? 0, interviewCompany?.name ?? '')
+  const resume = useResumeReference(status === 'lobby')
   const session = useInterviewSession({
     user,
     interviewCompany,
     companyQuestionHints: companyHints?.top_questions ?? [],
     selectedPosition,
+    interviewStage,
+    resumeReference: resume.resumeReference,
     media,
     status,
     setStatus,
@@ -109,6 +118,48 @@ function InterviewContent() {
     }
   }, [loading, searchParams])
 
+  // 面接の段階の初期選択（SOCAIAGENT-853）。
+  // 予定に次の面接があれば、その企業の予定を取り終えた時点で1回だけ、その段階を選んでおく。
+  // 学生が手で選んだあとは適用しない（遅れて届いた予定で上書きしない）。選択画面のときだけ動かす。
+  // ロビーにいる間に予定が届いたら、選択画面へ戻ったときに適用する（status を依存に入れる）。
+  // 下書きから復元した段階は、適用済みとして記録して上書きしない。
+  const stageTouchedRef = useRef(false)
+  const stageAppliedForRef = useRef<string | null>(null)
+  const chooseInterviewStage = useCallback((stage: InterviewStage | '') => {
+    stageTouchedRef.current = true
+    setInterviewStage(stage)
+  }, [])
+
+  // 企業（id か名前）が変わったら、段階を指定なしに戻し、前の企業の募集職種も選んだままにしない（今の分類の先頭に戻す）。
+  // ただし同じ企業名のまま id だけ 0 と登録 ID のあいだで変わったとき（仮選択の解決や入力し直し。どちらの向きも）は
+  // 同じ企業なので、選んだ段階を残す。
+  // この effect は下の初期選択より先に置く（同じ描画で両方動くとき、戻してから選ぶ）
+  const prevCompanyRef = useRef<{ id: number; name: string } | null>(null)
+  useEffect(() => {
+    const prev = prevCompanyRef.current
+    const id = interviewCompany?.id ?? 0
+    const name = interviewCompany?.name ?? ''
+    prevCompanyRef.current = interviewCompany ? { id, name } : null
+    if (status !== 'selection') return
+    // 企業固有の職種の分類は選んだときの分類なので、その分類の先頭に戻す
+    setSelectedPosition((p) => (p.id.startsWith('job-') ? POSITIONS.find((x) => x.category === p.category) ?? POSITIONS[0] : p))
+    if (prev && prev.name === name && (prev.id === 0 || id === 0)) return
+    stageTouchedRef.current = false
+    stageAppliedForRef.current = null
+    setInterviewStage('')
+    // status は依存に入れない（ロビーから戻っただけで、学生が選び直した段階を戻さないため）
+  }, [interviewCompany?.id, interviewCompany?.name])
+
+  const scheduledStage = companyStage.scheduled
+  useEffect(() => {
+    if (status !== 'selection' || !scheduledStage || stageTouchedRef.current) return
+    const name = (interviewCompany?.name ?? '').trim()
+    // 別の企業名に対する結果や、すでに適用した企業には使わない
+    if (!name || scheduledStage.companyName !== name || stageAppliedForRef.current === name) return
+    stageAppliedForRef.current = name
+    setInterviewStage(scheduledStage.stage)
+  }, [status, scheduledStage])
+
   // リロード時: sessionStorage の下書きからロビー（企業・職種）を復元する
   useEffect(() => {
     if (loading) return
@@ -116,8 +167,10 @@ function InterviewContent() {
     const draft = loadInterviewLobbyDraft()
     if (!draft) return
     setInterviewCompany(draft.company)
-    setSelectedPosition(resolvePositionFromDraft(draft.positionId, draft.positionCategory))
+    setSelectedPosition(resolvePositionFromDraft(draft.positionId, draft.positionCategory, draft.positionTitle))
     setPositionCategory(draft.positionCategory)
+    setInterviewStage(draft.stage ?? '')
+    stageAppliedForRef.current = draft.company.name.trim()
     setStatus('lobby')
   }, [loading, searchParams])
 
@@ -129,8 +182,10 @@ function InterviewContent() {
       company: interviewCompany,
       positionId: selectedPosition.id,
       positionCategory,
+      positionTitle: selectedPosition.title,
+      stage: interviewStage,
     })
-  }, [status, interviewCompany, selectedPosition.id, positionCategory])
+  }, [status, interviewCompany, selectedPosition.id, selectedPosition.title, positionCategory, interviewStage])
 
   // 面接完了後は下書きを破棄（次回は選択画面から）
   useEffect(() => {
@@ -354,12 +409,21 @@ function InterviewContent() {
         hintsError={hintsError}
         onRetryHints={retryHints}
         questionDurationSeconds={questionDurationSeconds}
+        companyPositions={companyStage.positions}
+        companyPositionsError={companyStage.positionsError}
+        onRetryCompanyPositions={companyStage.retryPositions}
+        scheduleError={companyStage.scheduleError}
+        onRetrySchedule={companyStage.retrySchedule}
+        interviewStage={interviewStage}
+        setInterviewStage={chooseInterviewStage}
         onStartInterview={() => {
           if (interviewCompany?.name) {
             saveInterviewLobbyDraft({
               company: interviewCompany,
               positionId: selectedPosition.id,
               positionCategory,
+              positionTitle: selectedPosition.title,
+              stage: interviewStage,
             })
           }
           setStatus('lobby')
@@ -410,6 +474,9 @@ function InterviewContent() {
         onBack={handleBackToSelection}
         consentGiven={session.consentGiven}
         onConsentChange={session.setConsentGiven}
+        resumeReferenceVisible={resume.visible}
+        resumeReference={resume.enabled}
+        onResumeReferenceChange={resume.setEnabled}
         onJoin={session.handleJoin}
       />
     )

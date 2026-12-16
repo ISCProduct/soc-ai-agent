@@ -24,6 +24,7 @@
       "home": "ホーム"
     },
     "admin": "管理者機能",
+    "guestUser": "ゲストユーザー",
     "bottom": {
       "diagnosis": "診断",
       "results": "結果",
@@ -36,6 +37,7 @@
       "results": "マッチング結果"
     },
     "menu": {
+      "button": "メニュー",
       "open": "メニューを開く",
       "close": "メニューを閉じる",
       "label": "画面の切り替え",

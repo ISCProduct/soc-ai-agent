@@ -24,9 +24,9 @@ import RecordVoiceOver from '@mui/icons-material/RecordVoiceOver'
 import School from '@mui/icons-material/School'
 import Search from '@mui/icons-material/Search'
 import { authService, type User } from '@/lib/auth'
-import { HOME_COLORS, HOME_LAYOUT } from '@/lib/home-theme'
-import { STUDENT_FOCUS_OUTLINE, UI } from '@/lib/design/tokens'
-import { useStudentTheme } from '@/components/providers/MuiProvider'
+import { HOME_LAYOUT } from '@/lib/home-theme'
+import { focusRingSx, UI } from '@/lib/design/tokens'
+import { FOCUS_WIDTH_VAR, TOUCH_TARGET_MIN } from '@/lib/student-theme'
 import { getResultsPathOrChat } from '@/lib/results-navigation'
 import { getApplicationsNavTarget } from '@/lib/sidebar-navigation'
 import {
@@ -51,6 +51,7 @@ interface PhaseProgress {
 interface HomeSidebarProps {
   user: User
   onLogout: () => void
+  logoutPending?: boolean
   mobileOpen?: boolean
   onMobileClose?: () => void
 }
@@ -114,15 +115,13 @@ function useSidebarScrollHint(enabled = true) {
       setHasMoreBelow(hasMore)
     }
     update()
-    const observer = new ResizeObserver(update)
-    observer.observe(viewport)
-    observer.observe(content)
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(update)
+    observer?.observe(viewport)
+    observer?.observe(content)
     viewport.addEventListener('scroll', update, { passive: true })
-    window.addEventListener('resize', update)
     return () => {
-      observer.disconnect()
+      observer?.disconnect()
       viewport.removeEventListener('scroll', update)
-      window.removeEventListener('resize', update)
     }
   }, [enabled, viewport, content])
 
@@ -166,7 +165,6 @@ function ScrollHint({ visible, buttonRef, onScrollDown }: {
             width: 44, height: 44, pointerEvents: 'auto', color: UI.mark, bgcolor: UI.field,
             border: `1px solid ${UI.ruleSoft}`,
             '&:hover': { bgcolor: UI.markTint },
-            '&:focus-visible': { outline: STUDENT_FOCUS_OUTLINE, outlineOffset: 2 },
           }}
         >
           <ExpandMore aria-hidden="true" fontSize="small" />
@@ -177,55 +175,41 @@ function ScrollHint({ visible, buttonRef, onScrollDown }: {
 }
 
 /**
- * ホーム（相談中心）の左サイドバー（Figma「改善G／相談中心」ノード 37:340）。
+ * 学生画面共通の左サイドバー。自己分析の進捗はホームに表示する。
  * ユーザー、ホーム・マッチング結果、自己分析の進捗、準備する・就活を進めるの2グループ、プロフィール設定。
  * 現在地は、色・左のバー・太字で示す（色だけで伝えない）。
  */
-export function HomeSidebar({ user, onLogout, mobileOpen = false, onMobileClose }: HomeSidebarProps) {
+export function HomeSidebar({ user, onLogout, logoutPending = false, mobileOpen = false, onMobileClose }: HomeSidebarProps) {
   const router = useRouter()
   const pathname = usePathname() ?? '/'
-  const { mode } = useStudentTheme()
-  // 通常表示は既存ホームの青を保ち、高コントラスト時はテーマの青に追従する。
-  const navIconColor = mode === 'high-contrast' ? UI.mark : HOME_COLORS.link
+  const showProgress = pathname === '/'
+  const refreshAdmin = showProgress || pathname === '/correlation-diagram'
+  const { user_id: userId, is_admin: storedIsAdmin } = user
   // ナビの表示名は辞書（messages/ja.json の nav）が正本
   const t = useTranslations('nav')
   const [questionCount, setQuestionCount] = useState(0)
   const [totalQuestions, setTotalQuestions] = useState(15)
   const [judgmentPercent, setJudgmentPercent] = useState<number | null>(null)
   const [phases, setPhases] = useState<PhaseProgress[] | null>(null)
-  const [isAdmin, setIsAdmin] = useState(!!user.is_admin)
   const mobileScroll = useSidebarScrollHint(mobileOpen)
   const desktopScroll = useSidebarScrollHint()
 
   useEffect(() => {
-    setIsAdmin(!!user.is_admin)
-    const refreshAdminFlag = async () => {
-      if (!user?.user_id || user.is_admin) return
-      try {
-        const fresh = await authService.getUser()
-        if (fresh?.is_admin) {
-          setIsAdmin(true)
-          await authService.saveAuth({
-            user_id: fresh.user_id,
-            email: fresh.email,
-            name: fresh.name,
-            is_guest: fresh.is_guest,
-            target_level: fresh.target_level,
-            school_name: fresh.school_name,
-            is_admin: fresh.is_admin,
-            is_staff: fresh.is_staff,
-            certifications_acquired: fresh.certifications_acquired,
-            certifications_in_progress: fresh.certifications_in_progress,
-            oauth_provider: fresh.oauth_provider,
-            avatar_url: fresh.avatar_url,
-          })
-        }
-      } catch {
-        // 管理者かどうかの再確認に失敗しても、ナビは使える
-      }
+    if (!refreshAdmin || !userId || storedIsAdmin) return
+    let cancelled = false
+    authService.getUser().then(async (fresh) => {
+      // 遷移やログアウト後に戻った応答で、別の利用者の情報を上書きしない。
+      if (cancelled || !fresh.is_admin || fresh.user_id !== userId || authService.getStoredUser({ rejectStaleTab: true })?.user_id !== userId) return
+      await authService.saveAuth(fresh)
+    }).catch(() => {
+      // 管理者かどうかの再確認に失敗しても、ナビは使える。
+    })
+    return () => {
+      cancelled = true
     }
-    void refreshAdminFlag()
+  }, [refreshAdmin, storedIsAdmin, userId])
 
+  useEffect(() => {
     // 診断の進捗はチャット（useMuiChat）が chatProgress で知らせる
     const handleChatProgress = (event: CustomEvent) => {
       setQuestionCount(event.detail.questionCount || 0)
@@ -235,7 +219,7 @@ export function HomeSidebar({ user, onLogout, mobileOpen = false, onMobileClose 
     }
     window.addEventListener('chatProgress', handleChatProgress as EventListener)
     return () => window.removeEventListener('chatProgress', handleChatProgress as EventListener)
-  }, [user])
+  }, [])
 
   const progress = computeProgressTotals({ phases, questionCount, totalQuestions, judgmentPercent })
 
@@ -271,12 +255,12 @@ export function HomeSidebar({ user, onLogout, mobileOpen = false, onMobileClose 
           typography: 'body1',
           fontWeight: current ? 700 : 400,
           '&:hover': { bgcolor: current ? UI.markTint : UI.tint },
-          '&:focus-visible': { outline: STUDENT_FOCUS_OUTLINE, outlineOffset: -2 },
+          '&:focus-visible': { ...focusRingSx(), outlineOffset: `calc(-1 * var(${FOCUS_WIDTH_VAR}))` },
         }}
       >
         {/* 現在地のバー（色に加えて形でも示す） */}
         <Box aria-hidden sx={{ width: 4, height: 24, flexShrink: 0, borderRadius: '2px', bgcolor: current ? UI.mark : 'transparent' }} />
-        {Icon && <Icon aria-hidden fontSize="small" sx={{ flexShrink: 0, color: current ? UI.mark : navIconColor }} />}
+        {Icon && <Icon aria-hidden fontSize="small" sx={{ flexShrink: 0, color: current ? UI.mark : UI.sidebarIcon }} />}
         <Box sx={{ flex: 1, minWidth: 0 }}>
           {label}
           {opts.secondary && (
@@ -294,7 +278,7 @@ export function HomeSidebar({ user, onLogout, mobileOpen = false, onMobileClose 
       {/* モバイルでは上部をスクロール領域の外に置き、いつでも閉じられるようにする。 */}
       <Box sx={{
         display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0,
-        px: { xs: 2, md: 1.5 }, gap: 1,
+        px: { xs: 1, sm: 2, md: 1.5 }, gap: 1,
         pt: { xs: 'calc(8px + env(safe-area-inset-top))', md: 0 },
         pb: { xs: 1, md: 0 },
         borderBottom: { xs: `1px solid ${UI.ruleSoft}`, md: 'none' },
@@ -302,16 +286,17 @@ export function HomeSidebar({ user, onLogout, mobileOpen = false, onMobileClose 
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
           <Avatar sx={{ width: 32, height: 32, flexShrink: 0, bgcolor: UI.markTint, color: UI.mark, fontSize: 16 }}>{user.is_guest ? 'G' : user.name.charAt(0).toUpperCase()}</Avatar>
           <Typography noWrap sx={{ fontWeight: 600, fontSize: 14, lineHeight: 1.5, color: UI.ink }}>
-            {user.is_guest ? 'ゲストユーザー' : user.name}
+            {user.is_guest ? t('guestUser') : user.name}
           </Typography>
         </Box>
-        <Box sx={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', flexShrink: 0, gap: 1 }}>
           <Button
             onClick={onLogout}
+            disabled={logoutPending}
             sx={{
-              minWidth: 0, p: 0.5, fontSize: 12, fontWeight: 400, color: UI.inkSoft, textTransform: 'none', flexShrink: 0,
+              minWidth: TOUCH_TARGET_MIN, minHeight: TOUCH_TARGET_MIN, p: 0.5, fontSize: { xs: 14, md: 16 },
+              fontWeight: 400, color: UI.inkSoft, textTransform: 'none', flexShrink: 0, whiteSpace: 'nowrap',
               '&:hover': { bgcolor: UI.tint },
-              '&:focus-visible': { outline: STUDENT_FOCUS_OUTLINE, outlineOffset: -2 },
             }}
           >
             ログアウト
@@ -323,7 +308,6 @@ export function HomeSidebar({ user, onLogout, mobileOpen = false, onMobileClose 
               sx={{
                 width: 44, height: 44, flexShrink: 0, color: UI.inkSoft,
                 '&:hover': { bgcolor: UI.tint },
-                '&:focus-visible': { outline: STUDENT_FOCUS_OUTLINE, outlineOffset: -2 },
               }}
             >
               <Close />
@@ -333,7 +317,7 @@ export function HomeSidebar({ user, onLogout, mobileOpen = false, onMobileClose 
       </Box>
       <Box sx={{ height: 8, flexShrink: 0 }} />
 
-      <Box ref={mobile ? mobileScroll.viewportRef : undefined} component="nav" aria-label="メニュー" sx={{
+      <Box ref={mobile ? mobileScroll.viewportRef : undefined} component="nav" aria-label={t('menu.button')} sx={{
         display: 'flex', flexDirection: 'column', flex: 1,
         minHeight: { xs: 0, md: 'auto' },
         overflowY: { xs: 'auto', md: 'visible' },
@@ -359,25 +343,29 @@ export function HomeSidebar({ user, onLogout, mobileOpen = false, onMobileClose 
             <Typography component="span" sx={sectionHeadingSx}>
               {t('groups.analysis')}
             </Typography>
-            <Typography
-              component="span"
-              sx={{ fontSize: 12, lineHeight: 1.5, fontWeight: 400, color: UI.inkSoft, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}
-            >
-              {`判定の進み具合 ${progress.percent}%`}
-            </Typography>
+            {showProgress && (
+              <Typography
+                component="span"
+                sx={{ fontSize: 12, lineHeight: 1.5, fontWeight: 400, color: UI.inkSoft, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}
+              >
+                {`判定の進み具合 ${progress.percent}%`}
+              </Typography>
+            )}
           </Box>
-          <Box sx={{ px: 1.5, py: 0.5, flexShrink: 0 }}>
-            <Box
-              role="progressbar"
-              aria-label="自己分析の進み具合"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={progress.percent}
-              sx={{ height: 8, borderRadius: '4px', bgcolor: UI.ruleSoft, overflow: 'hidden' }}
-            >
-              <Box sx={{ height: '100%', width: `${progress.percent}%`, bgcolor: UI.mark }} />
+          {showProgress && (
+            <Box sx={{ px: 1.5, py: 0.5, flexShrink: 0 }}>
+              <Box
+                role="progressbar"
+                aria-label="自己分析の進み具合"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={progress.percent}
+                sx={{ height: 8, borderRadius: '4px', bgcolor: UI.tint, border: `1px solid ${UI.inkFaint}`, overflow: 'hidden' }}
+              >
+                <Box sx={{ height: '100%', width: `${progress.percent}%`, bgcolor: UI.mark }} />
+              </Box>
             </Box>
-          </Box>
+          )}
           {HOME_SIDEBAR_ANALYSIS.map((i) => navItem(i.href, i.label))}
 
           {HOME_SIDEBAR_GROUPS.map((group) => (
@@ -406,7 +394,7 @@ export function HomeSidebar({ user, onLogout, mobileOpen = false, onMobileClose 
 
           <Box sx={{ flex: 1, minHeight: 24 }} />
           {navItem(HOME_SIDEBAR_FOOTER.href, HOME_SIDEBAR_FOOTER.label)}
-          {isAdmin && navItem(SIDEBAR_ADMIN_NAV.href, SIDEBAR_ADMIN_NAV.label)}
+          {storedIsAdmin && navItem(SIDEBAR_ADMIN_NAV.href, SIDEBAR_ADMIN_NAV.label)}
         </Box>
       </Box>
     </Box>

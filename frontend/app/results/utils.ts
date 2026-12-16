@@ -6,6 +6,9 @@ import type {
   AnalysisScores,
   CategoryScores,
   Company,
+  PreferenceCheck,
+  PreferenceSummary,
+  PreferenceTier,
   RecommendationsDiagnostics,
 } from './types'
 
@@ -36,9 +39,10 @@ export function mapRecommendationToCompany(
     id: String(rec.id || rec.ID || index + 1),
     matchId: rec.match_id || undefined,
     name: rec.category_name || rec.name || `企業 ${index + 1}`,
-    industry: rec.industry || 'IT・ソフトウェア',
+    // 業種・所在地が無い企業を既定値で埋めない。埋めると希望の条件を満たすように見える（SOCAIAGENT-850）
+    industry: rec.industry || '',
     jobTitle: rec.job_title || undefined,
-    location: rec.location || '東京都',
+    location: rec.location || '',
     employees: rec.employees || '未定',
     description: rec.reason || '詳細情報は準備中です',
     matchScore: rec.score || 0,
@@ -46,6 +50,8 @@ export function mapRecommendationToCompany(
     isReference: rec.is_reference === true,
     fitNote: rec.fit_note || undefined,
     jobMatched: rec.job_matched === true,
+    preferenceTier: toPreferenceTier(rec.preference_tier),
+    preferenceChecks: toPreferenceChecks(rec.preference_checks),
     feedback: rec.feedback === 'fit' || rec.feedback === 'unfit' ? rec.feedback : undefined,
     tags: rec.tags || [],
     techStack: rec.tech_stack || [],
@@ -54,6 +60,65 @@ export function mapRecommendationToCompany(
     isApplied: rec.is_applied || false,
     applicationId: rec.application_id || undefined,
   }
+}
+
+/** 業種の表示。無ければ「業種の情報なし」（既定値で埋めない） */
+export function industryLabel(company: Pick<Company, 'industry'>): string {
+  return company.industry || '業種の情報なし'
+}
+
+/** 所在地の表示。無ければ「所在地の情報なし」（既定値で埋めない） */
+export function locationLabel(company: Pick<Company, 'location'>): string {
+  return company.location || '所在地の情報なし'
+}
+
+function toPreferenceTier(raw: unknown): PreferenceTier | undefined {
+  return raw === 1 || raw === 2 || raw === 3 ? raw : undefined
+}
+
+const PREFERENCE_ITEMS: readonly PreferenceCheck['item'][] = ['job', 'industry', 'location']
+const PREFERENCE_STATUSES: readonly PreferenceCheck['status'][] = ['met', 'unknown', 'unmet']
+
+/** 「希望に合う理由」。知っている項目・状態で、文があるものだけ持つ */
+function toPreferenceChecks(raw: unknown): PreferenceCheck[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const checks: PreferenceCheck[] = []
+  for (const c of raw as Array<Record<string, unknown>>) {
+    const item = PREFERENCE_ITEMS.find((v) => v === c?.item)
+    const status = PREFERENCE_STATUSES.find((v) => v === c?.status)
+    if (item && status && typeof c.text === 'string' && c.text) checks.push({ item, status, text: c.text })
+  }
+  return checks.length > 0 ? checks : undefined
+}
+
+const stringList = (raw: unknown): string[] =>
+  Array.isArray(raw) ? raw.filter((v): v is string => typeof v === 'string' && v !== '') : []
+
+/** recommendations API の preference（本人の希望）。無ければ null（希望で並べていない） */
+export function parsePreferenceSummary(raw: unknown): PreferenceSummary | null {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as Record<string, unknown>
+  return {
+    ...(typeof r.job === 'string' && r.job ? { job: r.job } : {}),
+    industries: stringList(r.industries),
+    prefectures: stringList(r.prefectures),
+  }
+}
+
+/**
+ * 推薦を段ごとに分ける（並びは API のまま）。段の付いた推薦が無ければ null。
+ * 段の無い行（tier は null）は条件外に入れず、見出しの無い組にする。
+ */
+export function groupByPreferenceTier(companies: Company[]): { tier: PreferenceTier | null; companies: Company[] }[] | null {
+  if (!companies.some((c) => c.preferenceTier !== undefined)) return null
+  const groups: { tier: PreferenceTier | null; companies: Company[] }[] = []
+  for (const c of companies) {
+    const tier = c.preferenceTier ?? null
+    const last = groups[groups.length - 1]
+    if (last && last.tier === tier) last.companies.push(c)
+    else groups.push({ tier, companies: [c] })
+  }
+  return groups
 }
 
 /** 部分オブジェクトの category_scores を 0 埋めする */
@@ -140,11 +205,9 @@ export function mapAnalysisScores(
  * 面接練習ページへのクエリ文字列を組み立てる。
  */
 export function buildInterviewQuery(company: Pick<Company, 'id' | 'name' | 'industry'>): string {
-  const params = new URLSearchParams({
-    company_id: company.id,
-    company_name: company.name,
-    industry: company.industry,
-  })
+  const params = new URLSearchParams({ company_id: company.id, company_name: company.name })
+  // 業種が無い企業は付けない（企業詳細からの導線と揃える）
+  if (company.industry) params.set('industry', company.industry)
   return params.toString()
 }
 

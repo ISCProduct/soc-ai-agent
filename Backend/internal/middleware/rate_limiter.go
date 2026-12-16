@@ -237,9 +237,21 @@ func envPositiveInt(key string, def int) int {
 	return def
 }
 
+// IntegrationRateLimiter は学校向け外部 API の流量制限（SOCAIAGENT-857）。
+// キーはクライアントごと（API 呼び出し）と、トークン発行の client_id・IP ごと。
+var IntegrationRateLimiter KeyRateLimiter = NewRateLimiter(time.Minute, envPositiveInt("INTEGRATION_RATE_LIMIT_PER_MINUTE", 60))
+
 // CompanyEntryRateLimiter は企業情報ゲスト投稿のレート制限器（#754）
 // IP単位: 1時間に5回まで
 var CompanyEntryRateLimiter KeyRateLimiter = NewRateLimiter(time.Hour, 5)
+
+// ContactRateLimiter はお問い合わせフォーム（未ログインで送れる）の IP 単位の制限器（SOCAIAGENT-895）。
+// 送るたびに運営へメールが飛ぶので、連打で通知を溢れさせないための上限。
+var ContactRateLimiter KeyRateLimiter = NewRateLimiter(time.Hour, envPositiveInt("CONTACT_RATE_LIMIT_PER_IP", 10))
+
+// ContactGlobalRateLimiter はお問い合わせ全体の上限（SOCAIAGENT-895。GuestAIGlobalRateLimiter と同じ形）。
+// IP を変えながら送られても DB と運営への通知が溢れないよう、超えた分は 429 で断る。キーは "global" 固定。
+var ContactGlobalRateLimiter KeyRateLimiter = NewRateLimiter(time.Hour, envPositiveInt("CONTACT_RATE_LIMIT_GLOBAL", 100))
 
 // LoginRateLimit はログインエンドポイントのレート制限ミドルウェア
 func LoginRateLimit(next http.HandlerFunc) http.HandlerFunc {

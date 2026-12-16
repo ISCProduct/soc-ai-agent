@@ -73,6 +73,7 @@ export type StudentSurface = {
   rule: string
   ruleSoft: string
   mark: string
+  sidebarIcon: string
   flag: string
   /** 色面。Figma（履歴書レビュー改善案）の mark-tint / flag-tint / ok-tint。文字色ではなく背景にだけ使う。 */
   markTint: string
@@ -101,6 +102,7 @@ export const STUDENT_SURFACES: Record<StudentThemeMode, StudentSurface> = {
     rule: '#d0d7de',
     ruleSoft: '#e2e8f0',
     mark: COMFORTABLE.primary,
+    sidebarIcon: '#1f5f8b',
     flag: '#B44A00',
     markTint: '#e6f1f8',
     flagTint: '#fbefe6',
@@ -123,6 +125,7 @@ export const STUDENT_SURFACES: Record<StudentThemeMode, StudentSurface> = {
     rule: '#000000',
     ruleSoft: '#4d4d4d',
     mark: HIGH_CONTRAST.primary,
+    sidebarIcon: HIGH_CONTRAST.primary,
     flag: HIGH_CONTRAST.error,
     markTint: '#f0f0f0',
     flagTint: '#f0f0f0',
@@ -293,9 +296,12 @@ export function createStudentMuiTheme(mode: StudentThemeMode) {
             '&.Mui-focusVisible': {
               outline: FOCUS_OUTLINE,
               outlineOffset: 2,
-              // メニュー・リスト・タブの項目は、はみ出しを隠す親（Menu の Paper・Tabs のスクロール枠）の中にあり、外側の枠は切れる。
-              // 枠を内側に描く。MuiMenuItem などの側で上書きすると、ButtonBase のこの規則が後に入って負けるので、ここに書く。
-              '&.MuiMenuItem-root, &.MuiListItemButton-root, &.MuiTab-root': { outlineOffset: -FOCUS_WIDTH[mode] },
+              // メニュー・リスト・タブ・カードの項目は、はみ出しを隠す親（Menu の Paper・Tabs のスクロール枠・
+              // 面接履歴カードの overflow:hidden）や画面端の下部ナビでは、枠を内側に描く。
+              // MuiMenuItem などの側で上書きすると、ButtonBase のこの規則が後に入って負けるので、ここに書く。
+              '&.MuiMenuItem-root, &.MuiListItemButton-root, &.MuiTab-root, &.MuiCardActionArea-root, &.MuiBottomNavigationAction-root': {
+                outlineOffset: -FOCUS_WIDTH[mode],
+              },
             },
           },
         },

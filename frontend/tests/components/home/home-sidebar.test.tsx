@@ -269,7 +269,7 @@ describe('HomeSidebar（ホームの左サイドバー）', () => {
       resize(scroller)
       expect(screen.getByTestId('menu-scroll-fade')).toBeInTheDocument()
       metrics.clientHeight = 1000
-      fireEvent(window, new Event('resize'))
+      resize(scroller)
       expect(screen.queryByTestId('menu-scroll-fade')).not.toBeInTheDocument()
     })
 

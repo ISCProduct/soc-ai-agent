@@ -17,6 +17,8 @@ export type AdminNavItem = {
   href: string
   /** ハブカードのボタン文言。具体的な操作名にする（§13）。 */
   cta: string
+  /** true のときは職員（staff）に見せない。is_admin が要る画面（API 側は EchoRequireAdmin）。 */
+  adminOnly?: boolean
 }
 
 export type AdminNavGroup = {
@@ -121,6 +123,12 @@ export const ADMIN_NAV: AdminNavGroup[] = [
         cta: '就職情報管理へ',
       },
       {
+        title: '外部連携（API）',
+        description: '就職ポータルなどの外部システムが担当校のデータを送るための認証情報を、発行・停止します。',
+        href: '/admin/integrations',
+        cta: '外部連携の設定へ',
+      },
+      {
         title: 'ユーザー管理',
         description: '担当校のユーザー情報を確認します。',
         href: '/admin/users',
@@ -170,9 +178,12 @@ export const ADMIN_NAV: AdminNavGroup[] = [
  *
  * `isPlatform` が未確定（null）のあいだは platformOnly を出さない。
  * 読み込み中に出して直後に消すと、押そうとした項目が消える。
+ * adminOnly の項目は、管理者（is_admin）と分かったとき（`isAdmin === true`）だけ出す。
  */
-export function visibleAdminNav(isPlatform: boolean | null): AdminNavGroup[] {
-  return ADMIN_NAV.filter((g) => !g.platformOnly || isPlatform === true)
+export function visibleAdminNav(isPlatform: boolean | null, isAdmin: boolean | null = null): AdminNavGroup[] {
+  return ADMIN_NAV.filter((g) => !g.platformOnly || isPlatform === true).map((g) =>
+    isAdmin === true ? g : { ...g, items: g.items.filter((item) => !item.adminOnly) },
+  )
 }
 
 /**

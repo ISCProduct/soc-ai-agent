@@ -143,13 +143,20 @@ func (l *LocalSTT) Transcribe(ctx context.Context, audio []byte, filename, hints
 type LocalTTS struct {
 	URL     string // 例 http://192.168.0.10:50021
 	Speaker string // VOICEVOX の話者 ID
-	HTTP    *http.Client
+	// Speakers は OpenAI の声 → 話者 ID。面接官ごとに声を変えたとき、予備でも声の性別・印象を揃える。
+	// 対応が無い声は Speaker を使う。
+	Speakers map[string]string
+	HTTP     *http.Client
 }
 
-// Speak は読み上げの WAV を返す。
-func (l *LocalTTS) Speak(ctx context.Context, text string) ([]byte, error) {
+// Speak は読み上げの WAV を返す。voice は OpenAI 側で使うはずだった声。
+func (l *LocalTTS) Speak(ctx context.Context, text, voice string) ([]byte, error) {
 	base := strings.TrimRight(l.URL, "/")
-	query := url.Values{"text": {text}, "speaker": {l.Speaker}}
+	speaker := l.Speaker
+	if v, ok := l.Speakers[voice]; ok {
+		speaker = v
+	}
+	query := url.Values{"text": {text}, "speaker": {speaker}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/audio_query?"+query.Encode(), nil)
 	if err != nil {
 		return nil, err
@@ -158,7 +165,7 @@ func (l *LocalTTS) Speak(ctx context.Context, text string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("local tts audio_query: %w", err)
 	}
-	req, err = http.NewRequestWithContext(ctx, http.MethodPost, base+"/synthesis?"+url.Values{"speaker": {l.Speaker}}.Encode(), bytes.NewReader(audioQuery))
+	req, err = http.NewRequestWithContext(ctx, http.MethodPost, base+"/synthesis?"+url.Values{"speaker": {speaker}}.Encode(), bytes.NewReader(audioQuery))
 	if err != nil {
 		return nil, err
 	}

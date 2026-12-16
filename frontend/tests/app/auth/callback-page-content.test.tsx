@@ -45,6 +45,14 @@ describe('/auth/callback (SOCAIAGENT-683)', () => {
     expect(authService.saveAuth).toHaveBeenCalledWith(expect.objectContaining({ user_id: 7 }))
   })
 
+  it('URL の印（handoff=1）は交換に渡さない。書き換えられても交換の結果は変わらない（SOCAIAGENT-988）', async () => {
+    global.fetch = jest.fn().mockResolvedValue({ ok: true, json: async () => payload }) as jest.Mock
+    openWith('provider=password&code=short-code&handoff=1')
+
+    await waitFor(() => expect(push).toHaveBeenCalledWith('/'))
+    expect(JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body)).toEqual({ code: 'short-code' })
+  })
+
   it('交換が拒否されたら（別のブラウザで始まったログインなど）保存せず、やり直しを促す', async () => {
     global.fetch = jest.fn().mockResolvedValue({ ok: false, json: async () => ({ error: 'login_failed' }) }) as jest.Mock
     openWith('provider=google&code=someone-elses-code')
