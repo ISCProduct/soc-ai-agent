@@ -153,3 +153,23 @@ func TestApplyCompanyAuditChangesRejectsUnknownColumns(t *testing.T) {
 		})
 	}
 }
+
+// SOCAIAGENT-1002: 点検で公式サイトURLを変えたら、元の出所（field_sources.website_url）を消す（管理画面の手入力と同じ扱い）。
+func TestApplyCompanyAuditChangesClearsWebsiteSource(t *testing.T) {
+	db, mock := newAuditMockDB(t)
+	changes := []CompanyAuditChange{{
+		ID: 7, Name: "C社",
+		Before: map[string]any{"website_url": "https://example.com/old"},
+		After:  map[string]any{"website_url": "https://example.com/new"},
+	}}
+	mock.ExpectExec(regexp.QuoteMeta(
+		"UPDATE `companies` SET `field_sources`=JSON_REMOVE(field_sources, '$.website_url'),`website_url`=? WHERE id = ? AND CAST(`website_url` AS BINARY) = CAST(? AS BINARY)")).
+		WithArgs("https://example.com/new", uint(7), "https://example.com/old").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	if err := ApplyCompanyAuditChanges(db, changes, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Error(err)
+	}
+}

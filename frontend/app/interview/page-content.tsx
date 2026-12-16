@@ -27,6 +27,7 @@ import { useInterviewMedia } from './hooks/useInterviewMedia'
 import { useInterviewSession } from './hooks/useInterviewSession'
 import { useCompanyStageContext } from './hooks/useCompanyStageContext'
 import type { InterviewStage } from './interviewStage'
+import { useResumeReference } from './hooks/useResumeReference'
 
 /** three.js 依存の SessionScreen は選択/ロビーでは不要のため遅延ロード */
 const SessionScreen = dynamic(() => import('./components/SessionScreen'), {
@@ -67,12 +68,14 @@ function InterviewContent() {
 
   const media = useInterviewMedia({ loading, status })
   const companyStage = useCompanyStageContext(interviewCompany?.id ?? 0, interviewCompany?.name ?? '')
+  const resume = useResumeReference(status === 'lobby')
   const session = useInterviewSession({
     user,
     interviewCompany,
     companyQuestionHints: companyHints?.top_questions ?? [],
     selectedPosition,
     interviewStage,
+    resumeReference: resume.resumeReference,
     media,
     status,
     setStatus,
@@ -471,6 +474,9 @@ function InterviewContent() {
         onBack={handleBackToSelection}
         consentGiven={session.consentGiven}
         onConsentChange={session.setConsentGiven}
+        resumeReferenceVisible={resume.visible}
+        resumeReference={resume.enabled}
+        onResumeReferenceChange={resume.setEnabled}
         onJoin={session.handleJoin}
       />
     )

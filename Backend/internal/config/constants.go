@@ -94,6 +94,15 @@ func StudentApplyEnabled() bool {
 	return err == nil && v
 }
 
+// ScoutContactShareEnabled はスカウト承諾時のメール開示同意を受け付けるか（SOCAIAGENT-897）。
+// 既定は閉じている。利用規約・プライバシーポリシーへの記載（SOCAIAGENT-896）が済んでから
+// SCOUT_CONTACT_SHARE_ENABLED=true にする。閉じている間は同意を記録せず、企業へもメールを返さない
+// （記録済みの同意は残る）。
+func ScoutContactShareEnabled() bool {
+	v, err := strconv.ParseBool(strings.TrimSpace(os.Getenv("SCOUT_CONTACT_SHARE_ENABLED")))
+	return err == nil && v
+}
+
 func RelationGraphMaxDepth() int { return getIntOrDefault("RELATION_GRAPH_MAX_DEPTH", 4) }
 func RelationGraphMaxNodes() int { return getIntOrDefault("RELATION_GRAPH_MAX_NODES", 60) }
 

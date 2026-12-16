@@ -52,7 +52,7 @@ test.each([true, false])('details limit relationships and reveal comparisons on 
     fireEvent.click(screen.getByRole('button', { name: '残りのつながりを見る（1件）' }))
     expect(screen.getByText('あおば保守は、あおばクラウドの子会社として公開資料で確認されています。')).toBeInTheDocument()
     expect(screen.getByText('青葉クラウドは青葉保守を子会社として紹介しています。')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: '出典: 企業公式資料 / 会社概要（2026-12-01時点）' })).toHaveAttribute('href', 'https://example.com/evidence')
+    expect(screen.getByRole('link', { name: '出典: 企業公式資料 / 会社概要（2026年12月1日時点）' })).toHaveAttribute('href', 'https://example.com/evidence')
     fireEvent.click(screen.getByRole('button', { name: 'つながりを折りたたむ' }))
     expect(screen.queryByText('あおば保守は、あおばクラウドの子会社として公開資料で確認されています。')).not.toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: '青葉テクノロジー', level: 4 })).not.toBeInTheDocument()
@@ -195,4 +195,82 @@ test('cyclic data does not expand recursively into the origin', () => {
   fireEvent.click(screen.getByRole('button', { name: '子会社1社を見る' }))
   expect(screen.getByRole('button', { name: '東日本クラウドの情報を見る' })).toBeInTheDocument()
   expect(screen.getAllByRole('button', { name: /青葉テクノロジーの情報を見る/ })).toHaveLength(1)
+})
+
+describe('保有割合の表示（SOCAIAGENT-1003）', () => {
+  const evidence = { ratio: 100, source_type: 'edinet', source_title: '架空 有価証券報告書 第10期', source_url: 'https://example.com/yuho', source_excerpt: '議決権の所有割合 100%', source_as_of: '2026-06-30', verification_status: 'verified' }
+  function mapWithRatios() {
+    const map = sampleMap()
+    map.capital_edges = map.capital_edges.map((edge) => {
+      if (edge.parent_id === 1 && edge.child_id === 3) return { ...edge, ...evidence }
+      if (edge.parent_id === 2 && edge.child_id === 1) return { ...edge, ...evidence, ratio: 60, verification_status: 'unverified' }
+      if (edge.parent_id === 1 && edge.child_id === 4) return { ...edge, ratio: 80 } // 出典なし
+      if (edge.parent_id === 1 && edge.child_id === 8) return { ...edge, ...evidence, ratio: 30, source_type: 'press_release' }
+      return edge
+    })
+    return map
+  }
+  const graph = (map: ReturnType<typeof sampleMap>, filtered: ReturnType<typeof sampleMap>['nodes'] | null = null) =>
+    render(<CompanyGraph map={map} mode="capital" selectedId={null} onSelect={jest.fn()} onFocus={jest.fn()} all={false} filtered={filtered} />)
+  test('カードが表す線の保有割合を、持つ側の社名・基準日・出典つきで表示し、読み上げにも含める', () => {
+    graph(mapWithRatios())
+    expect(screen.getByRole('button', { name: 'あおばアプリの情報を見る' })).toHaveAccessibleDescription('青葉テクノロジーの保有割合 100%（2026年6月30日時点・有価証券報告書）')
+    expect(screen.getByRole('button', { name: '青葉ホールディングスの情報を見る' })).toHaveAccessibleDescription('青葉ホールディングスの保有割合 60%（2026年6月30日時点・有価証券報告書・未確認）')
+    expect(screen.getByRole('button', { name: 'あおば共同事業の情報を見る' })).toHaveAccessibleDescription('青葉テクノロジーの保有割合 30%（2026年6月30日時点・プレスリリース）')
+    expect(screen.getByRole('button', { name: 'あおばクラウドの情報を見る' })).not.toHaveAttribute('aria-describedby')
+    expect(screen.queryByText(/80%/)).not.toBeInTheDocument()
+  })
+  test('逆向き・別種類の線の比率を、親会社のカードに付けない', () => {
+    const map = sampleMap() // 2→1 の子会社関係には比率なし
+    map.capital_edges.push({ ...subsidiary(1, 2, { relation_type: 'capital_affiliate', relation_label: '関連会社' }), ...evidence, ratio: 15 })
+    graph(map)
+    const [parentCard, affiliateCard] = screen.getAllByRole('button', { name: '青葉ホールディングスの情報を見る' })
+    expect(within(parentCard).queryByText(/15%/)).not.toBeInTheDocument()
+    expect(parentCard).not.toHaveAttribute('aria-describedby')
+    expect(affiliateCard).toHaveAccessibleDescription('青葉テクノロジーの保有割合 15%（2026年6月30日時点・有価証券報告書）')
+  })
+  test('子会社の向きが逆のデータでも、子会社カードに他の線の比率を付けない', () => {
+    const map = sampleMap() // 1→3 の子会社関係には比率なし
+    map.capital_edges.push({ ...subsidiary(3, 1, { relation_type: 'capital_affiliate', relation_label: '関連会社' }), ...evidence, ratio: 20 })
+    graph(map)
+    const [childCard, affiliateCard] = screen.getAllByRole('button', { name: 'あおばアプリの情報を見る' })
+    expect(within(childCard).queryByText(/20%/)).not.toBeInTheDocument()
+    expect(childCard).not.toHaveAttribute('aria-describedby')
+    expect(within(affiliateCard).getByText('あおばアプリの保有割合 20%（2026年6月30日時点・有価証券報告書）')).toBeInTheDocument()
+  })
+  test('同じ種類で向きだけが逆の線の比率を、親会社のカードに付けない', () => {
+    const map = sampleMap() // 2→1 の子会社関係には比率なし。矛盾する 1→2 の子会社関係を先頭に置く
+    map.capital_edges.unshift({ ...subsidiary(1, 2), ...evidence, ratio: 15 })
+    render(<CompanyGraph map={map} mode="capital" selectedId={null} onSelect={jest.fn()} onFocus={jest.fn()} all filtered={null} />)
+    const cards = screen.getAllByRole('button', { name: '青葉ホールディングスの情報を見る' })
+    expect(within(cards[0]).queryByText(/15%/)).not.toBeInTheDocument()
+    expect(cards.at(-1)).toHaveAccessibleDescription('青葉テクノロジーの保有割合 15%（2026年6月30日時点・有価証券報告書）')
+  })
+  test('絞り込み表示でも、出典のある比率だけを表示する', () => {
+    const map = mapWithRatios()
+    graph(map, [map.nodes[2], map.nodes[3]])
+    expect(screen.getByRole('button', { name: 'あおばアプリの情報を見る' })).toHaveAccessibleDescription('青葉テクノロジーの保有割合 100%（2026年6月30日時点・有価証券報告書）')
+    expect(screen.queryByText(/80%/)).not.toBeInTheDocument()
+  })
+  test('企業の詳細に保有割合（資料名つき）と出典リンクを表示し、出典の無い比率は出さない', () => {
+    const map = mapWithRatios()
+    render(<CompanyDetails node={map.nodes[0]} map={map} mode="capital" onClose={jest.fn()} onFocus={jest.fn()} />)
+    expect(screen.getByText('青葉ホールディングスの保有割合 60%（2026年6月30日時点・有価証券報告書『架空 有価証券報告書 第10期』・未確認）')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '出典: 有価証券報告書『架空 有価証券報告書 第10期』（2026年6月30日時点）' })).toHaveAttribute('rel', 'noopener noreferrer')
+    fireEvent.click(screen.getByRole('button', { name: /残りのつながりを見る/ }))
+    expect(screen.getByText('青葉テクノロジーの保有割合 100%（2026年6月30日時点・架空 有価証券報告書 第10期）')).toBeInTheDocument()
+    const links = screen.getAllByRole('link', { name: '出典: 架空 有価証券報告書 第10期（2026年6月30日時点）' })
+    expect(links[0]).toHaveAttribute('href', 'https://example.com/yuho')
+    expect(links[0]).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(screen.queryByText(/80%/)).not.toBeInTheDocument()
+  })
+  test('取引関係の詳細でも、未確認の出典は種別名を先に付け、確認済みは資料名のまま', () => {
+    const map = sampleMap()
+    const link = { source_url: 'https://example.com/ir', source_title: '有価証券報告書（金融庁 EDINET）', source_as_of: '2026-06-30' }
+    map.business_edges = [{ ...map.business_edges[0], ...link, source_type: 'company_ir', verification_status: 'unverified' },
+      { ...map.business_edges[0], id: 2, ...link, source_type: 'company_ir', verification_status: 'verified' }]
+    render(<CompanyDetails node={map.nodes[0]} map={map} mode="business" onClose={jest.fn()} onFocus={jest.fn()} />)
+    expect(screen.getByRole('link', { name: '出典: 企業のIR『有価証券報告書（金融庁 EDINET）』（2026年6月30日時点）' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '出典: 有価証券報告書（金融庁 EDINET）（2026年6月30日時点）' })).toBeInTheDocument()
+  })
 })

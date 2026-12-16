@@ -237,6 +237,37 @@ describe('useInterviewSession の挙動', () => {
     unmount()
   })
 
+  // #2274: 履歴書の参照は /start-turn（JSON の boolean）と /turn（フォームの "true"）の両方に渡す。未指定は false。
+  it.each([
+    [true, true, 'true'],
+    [undefined, false, 'false'],
+  ] as const)('履歴書の参照 %s を /start-turn・/turn に渡す', async (resumeReference, wantJson, wantForm) => {
+    const startBodies: string[] = []
+    route = (url, init) => {
+      if (url.includes('/start-turn')) startBodies.push(String(init?.body))
+      return undefined
+    }
+    const { result, unmount } = renderHook(() => useInterviewSession({
+      user,
+      interviewCompany,
+      companyQuestionHints: [],
+      selectedPosition,
+      resumeReference,
+      media: fakeMedia(),
+      status: 'connected',
+      setStatus,
+    }))
+    await act(async () => { await result.current.handleJoin() })
+    act(() => { result.current.startRecording() })
+    act(() => { result.current.stopRecording() })
+    await flush()
+    await flush()
+
+    expect(JSON.parse(startBodies[0]).resume_reference).toBe(wantJson)
+    expect(turnBodies[0].get('resume_reference')).toBe(wantForm)
+    unmount()
+  })
+
   it('参加に失敗したら error にしてメッセージを出し、メディアを止める', async () => {
     const media = fakeMedia()
     ;(media.ensureStream as jest.Mock).mockRejectedValue(new Error('NotAllowedError'))
@@ -883,10 +914,12 @@ describe('useInterviewSession の挙動', () => {
     route = (url) => {
       if (isDetail(url)) return jsonResponse({ session: { id: 1 }, report: { id: 9, summary: 'よかった' } })
       if (url.endsWith('/send-report')) return jsonResponse({ message: 'ok' })
-      if (url.includes('/video')) return jsonResponse({}, false)
       if (url.includes('/user/weight-scores')) return jsonResponse({ weight_scores: [{ category: 'x' }] })
       return undefined
     }
+    // 録画の送信は fetch ではなく XHR なので、差し替えないと jsdom が実際に localhost へ送り、
+    // 失敗が返る時刻がマシンの混み具合で変わる
+    jest.spyOn(interviewApi, 'uploadVideo').mockRejectedValue(new Error('アップロードに失敗しました (HTTP 500)'))
     const media = fakeMedia()
     // 200MB超の動画を返し、アップロード失敗とサイズ警告を前回の状態として残す
     const big = new Blob(['v'])
@@ -1171,6 +1204,24 @@ describe('useInterviewSession の挙動', () => {
     expect(calls.filter(u => u.endsWith('/finish'))).toHaveLength(2)
 
     unmount()
+  })
+
+  it('終了せずに入り直しても前回のタイマーは残らず、画面を離れたあとに時間切れの終了処理を呼ばない', async () => {
+    fakeTimersExceptDate()
+    try {
+      const { result, unmount } = renderSession(fakeMedia())
+      await act(async () => { await result.current.handleJoin() })
+      await act(async () => { await result.current.handleJoin() })
+      unmount()
+
+      // 画面を離れたあとで時間切れの時刻を過ぎても、どのタイマーも終了APIを呼ばない
+      skipClock(30 * 60 * 1000)
+      await act(async () => { await jest.advanceTimersByTimeAsync(2000) })
+
+      expect(calls.filter(u => u.endsWith('/finish'))).toHaveLength(0)
+    } finally {
+      jest.useRealTimers()
+    }
   })
 
   it('残り2分の警告は1回だけ立てる (#2573)', async () => {

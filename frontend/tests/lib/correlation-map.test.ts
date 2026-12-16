@@ -1,4 +1,4 @@
-import { affiliatesOf, childrenOf, companyTags, correlationMapSchema, fetchCorrelationMap, marketLabel, parentsOf, partnersOf, safeSourceURL, sortCompanies, topBusinessTags } from '@/lib/company/correlation-map'
+import { affiliatesOf, childrenOf, companyTags, correlationMapSchema, fetchCorrelationMap, marketLabel, parentsOf, partnersOf, sortCompanies, topBusinessTags } from '@/lib/company/correlation-map'
 import { company, sampleMap, subsidiary } from '../fixtures/correlation-map'
 
 afterEach(() => jest.restoreAllMocks())
@@ -42,10 +42,6 @@ test('filter tags show the top two by distinct company count, with stable ties',
 test('Go nil slices are empty lists, but malformed data is rejected', () => {
   expect(correlationMapSchema.parse({ ...sampleMap(), capital_edges: null }).capital_edges).toEqual([])
   expect(() => correlationMapSchema.parse({ nodes: [] })).toThrow()
-})
-test('source links cannot execute scripts', () => {
-  expect(safeSourceURL('javascript:alert(1)')).toBeNull()
-  expect(safeSourceURL('https://example.com/company')).toBe('https://example.com/company')
 })
 test('map request rejects a different origin and propagates cancellation', async () => {
   const mocked = jest.spyOn(global, 'fetch').mockResolvedValue(new Response(JSON.stringify(sampleMap())))

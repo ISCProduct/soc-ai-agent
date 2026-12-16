@@ -2,6 +2,7 @@ package companyportal
 
 import (
 	"Backend/domain/repository"
+	"Backend/internal/config"
 	"Backend/internal/models"
 	"Backend/internal/services/notification"
 	"Backend/internal/services/shared"
@@ -58,6 +59,10 @@ type scoutStore interface {
 	ListByUser(userID uint, limit, offset int) ([]models.Scout, int64, error)
 	FindByIDForUser(userID, id uint) (*models.Scout, error)
 	UpdateStatusForUser(userID, id uint, fromStatuses []string, toStatus string) error
+	// AcceptForUser は承諾と、contactSharedAt が非 nil ならメール開示の同意日時を同時に保存する。
+	AcceptForUser(ctx context.Context, userID, id uint, fromStatuses []string, contactSharedAt *time.Time) error
+	// SharedContactEmails は自社スカウトのうち開示条件を満たすものだけ scout_id → メールを返す。
+	SharedContactEmails(ctx context.Context, companyID uint, scoutIDs []uint) (map[uint]string, error)
 	LatestBetween(companyID, userID uint) (*models.Scout, error)
 	IsBlocked(userID, companyID uint) (bool, error)
 	BlockCompany(userID, companyID uint) error
@@ -99,6 +104,8 @@ type ScoutService struct {
 	now       func() time.Time
 	appURL    string
 	notifier  notification.Notifier
+	// contactShareEnabled はメール開示同意の機能が有効か（SOCAIAGENT-897、既定は環境変数）。
+	contactShareEnabled func() bool
 	// 企業ごとの送信上限（JST の暦日・暦月で数える）
 	dailyLimit   int
 	monthlyLimit int
@@ -132,6 +139,8 @@ func NewScoutService(
 		appURL:       strings.TrimRight(strings.TrimSpace(appURL), "/"),
 		dailyLimit:   envPositiveInt("SCOUT_DAILY_LIMIT_PER_COMPANY", defaultScoutDailyLimitPerCompany),
 		monthlyLimit: envPositiveInt("SCOUT_MONTHLY_LIMIT_PER_COMPANY", defaultScoutMonthlyLimitPerCompany),
+
+		contactShareEnabled: config.ScoutContactShareEnabled,
 	}
 }
 
@@ -455,9 +464,16 @@ func (s *ScoutService) DeliverScoutOffer(ctx context.Context, scoutID, userID ui
 type CompanyScoutView struct {
 	models.Scout
 	StudentName string `json:"student_name"`
+	// StudentEmail は学生がこの企業へのメール開示に同意したスカウトだけ入る（SOCAIAGENT-897）。
+	StudentEmail string `json:"student_email,omitempty"`
 }
 
-func (s *ScoutService) ListCompanyScouts(companyID uint, limit, offset int) ([]CompanyScoutView, int64, error) {
+// ContactShareEnabled はメール開示同意の機能が有効か。画面で同意欄を出すかの判定に使う。
+func (s *ScoutService) ContactShareEnabled() bool {
+	return s.contactShareEnabled != nil && s.contactShareEnabled()
+}
+
+func (s *ScoutService) ListCompanyScouts(ctx context.Context, companyID uint, limit, offset int) ([]CompanyScoutView, int64, error) {
 	if companyID == 0 {
 		return nil, 0, shared.ErrForbidden
 	}
@@ -499,15 +515,32 @@ func (s *ScoutService) ListCompanyScouts(companyID uint, limit, offset int) ([]C
 			return nil, 0, err
 		}
 	}
+	emails := map[uint]string{}
+	if s.ContactShareEnabled() && len(rows) > 0 {
+		scoutIDs := make([]uint, len(rows))
+		for i := range rows {
+			scoutIDs[i] = rows[i].ID
+		}
+		emails, err = s.store.SharedContactEmails(ctx, companyID, scoutIDs)
+		if err != nil {
+			return nil, 0, err
+		}
+	}
 	out := make([]CompanyScoutView, 0, len(rows))
 	for i := range rows {
 		name := ""
 		if revealed[rows[i].UserID] {
 			name = names[rows[i].UserID]
 		}
+		// 一覧取得後に承諾された行は、返す状態が未承諾のままなのでメールを付けない（状態と表示を揃える）。
+		email := ""
+		if rows[i].Status == models.ScoutStatusAccepted {
+			email = emails[rows[i].ID]
+		}
 		out = append(out, CompanyScoutView{
-			Scout:       rows[i],
-			StudentName: name,
+			Scout:        rows[i],
+			StudentName:  name,
+			StudentEmail: email,
 		})
 	}
 	return out, total, nil
@@ -564,8 +597,10 @@ func (s *ScoutService) MarkViewed(userID, scoutID uint) (*models.Scout, error) {
 }
 
 // Accept は学生がスカウトを承諾する。承諾した企業にだけ氏名を公開する。
-// 辞退済みは戻せない。既に承諾済みならそのまま返す。
-func (s *ScoutService) Accept(userID, scoutID uint) (*models.Scout, error) {
+// 辞退済みは戻せない。既に承諾済みならそのまま返す（承諾済みに後から開示同意は付けない）。
+// shareEmail が true のときは、その企業へメールアドレスを開示する同意日時も同じ更新で残す（SOCAIAGENT-897）。
+// ゲスト・機能無効のときは同意を記録しない。
+func (s *ScoutService) Accept(ctx context.Context, userID, scoutID uint, shareEmail bool) (*models.Scout, error) {
 	scout, err := s.store.FindByIDForUser(userID, scoutID)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
@@ -579,17 +614,55 @@ func (s *ScoutService) Accept(userID, scoutID uint) (*models.Scout, error) {
 	if scout.Status == models.ScoutStatusAccepted {
 		return scout, nil
 	}
-	if err := s.store.UpdateStatusForUser(
-		userID, scoutID,
-		[]string{models.ScoutStatusSent, models.ScoutStatusViewed},
-		models.ScoutStatusAccepted,
-	); err != nil {
-		if errors.Is(err, repository.ErrNotFound) {
-			return nil, ErrScoutNotFound
+	var sharedAt *time.Time
+	if shareEmail {
+		// 同意の可否を確かめられないときは、同意なしで承諾を通さず止める（本人の意思と違う結果にしない）。
+		ok, err := s.canShareContact(userID)
+		if err != nil {
+			return nil, fmt.Errorf("contact share check: %w", err)
 		}
-		return nil, err
+		if ok {
+			now := s.now()
+			sharedAt = &now
+		}
 	}
+	if err := s.store.AcceptForUser(
+		ctx, userID, scoutID,
+		[]string{models.ScoutStatusSent, models.ScoutStatusViewed},
+		sharedAt,
+	); err != nil {
+		if !errors.Is(err, repository.ErrNotFound) {
+			return nil, err
+		}
+		// 同時に承諾された（二重送信など）なら、後着も成功として返す。
+		cur, ferr := s.store.FindByIDForUser(userID, scoutID)
+		if ferr == nil && cur.Status == models.ScoutStatusAccepted {
+			return cur, nil
+		}
+		return nil, ErrScoutNotFound
+	}
+	// 件数を数えるための記録。メールアドレスは出さない。
+	log.Printf("[ScoutService] スカウト承諾 scout_id=%d contact_shared=%t", scoutID, sharedAt != nil)
 	return s.store.FindByIDForUser(userID, scoutID)
+}
+
+// canShareContact は学生がメール開示に同意できる状態か。
+// ゲスト・退会済み・メール未登録は「記録しない」で続ける。学生を取得できないときはエラーを返す。
+func (s *ScoutService) canShareContact(userID uint) (bool, error) {
+	if !s.ContactShareEnabled() || s.users == nil {
+		return false, nil
+	}
+	u, err := s.users.GetUserByID(userID)
+	if err != nil {
+		return false, err
+	}
+	return u != nil && !u.IsGuest && !u.IsWithdrawn() && strings.TrimSpace(u.Email) != "", nil
+}
+
+// ContactShareEnabledFor はこの学生に承諾時の開示同意欄を出すか。ゲスト・機能無効は false。
+// 学生の取得失敗は「機能無効」と区別してエラーで返す（同意欄が消えたまま承諾させない）。
+func (s *ScoutService) ContactShareEnabledFor(userID uint) (bool, error) {
+	return s.canShareContact(userID)
 }
 
 func (s *ScoutService) Decline(userID, scoutID uint) (*models.Scout, error) {

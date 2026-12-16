@@ -86,12 +86,20 @@ func (s *OAuthCodeStore) Issue(ctx context.Context, payload []byte, bindHash str
 }
 
 // Redeem はコードを消費して payload を返す。照合値が違っても消費するので、総当たりは1回で終わる。
-func (s *OAuthCodeStore) Redeem(ctx context.Context, code, verifier string) ([]byte, error) {
+// verifiers はこのブラウザが持つ照合値の候補（このホストの分と、ルートからの受け渡しの写し。SOCAIAGENT-988）。
+// どれか1つがコード発行時の照合値と合えば通す。照合は暗号学的なので、候補を増やしても他人のコードは通らない。
+func (s *OAuthCodeStore) Redeem(ctx context.Context, code string, verifiers ...string) ([]byte, error) {
 	entry, err := s.take(ctx, code)
 	if err != nil {
 		return nil, err
 	}
-	if entry.BindHash == "" || subtle.ConstantTimeCompare([]byte(entry.BindHash), []byte(OAuthBindHash(verifier))) != 1 {
+	matched := 0
+	for _, v := range verifiers {
+		if v != "" {
+			matched |= subtle.ConstantTimeCompare([]byte(entry.BindHash), []byte(OAuthBindHash(v)))
+		}
+	}
+	if entry.BindHash == "" || matched != 1 {
 		return nil, ErrOAuthBindMismatch
 	}
 	return entry.Payload, nil

@@ -164,3 +164,37 @@ func TestCreateScoutWithinCooldown_上限に達していれば保存しない(t 
 		})
 	}
 }
+
+func TestLatestStatusByUsers_直近の状態だけ返す(t *testing.T) {
+	repo, mock := newScoutRepoTestDB(t)
+	mock.ExpectQuery("SELECT s.user_id, s.status FROM scouts AS s").
+		WithArgs(7, 1, 2).
+		WillReturnRows(sqlmock.NewRows([]string{"user_id", "status"}).
+			AddRow(1, models.ScoutStatusSent).
+			AddRow(2, models.ScoutStatusViewed))
+
+	got, err := repo.LatestStatusByUsers(context.Background(), 7, []uint{1, 2})
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	if got[1] != models.ScoutStatusSent || got[2] != models.ScoutStatusViewed {
+		t.Fatalf("got %#v", got)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLatestStatusByUsers_空IDはクエリしない(t *testing.T) {
+	repo, mock := newScoutRepoTestDB(t)
+	got, err := repo.LatestStatusByUsers(context.Background(), 7, nil)
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("want empty, got %#v", got)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
