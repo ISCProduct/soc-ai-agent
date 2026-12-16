@@ -17,6 +17,7 @@ import (
 	githubcontrollers "Backend/internal/controllers/github"
 	graduateoutcomecontrollers "Backend/internal/controllers/graduateoutcome"
 	insightcontrollers "Backend/internal/controllers/insight"
+	integrationcontrollers "Backend/internal/controllers/integration"
 	interviewcontrollers "Backend/internal/controllers/interview"
 	notificationcontrollers "Backend/internal/controllers/notification"
 	portfoliocontrollers "Backend/internal/controllers/portfolio"
@@ -58,6 +59,7 @@ import (
 	"Backend/internal/services/growth"
 	"Backend/internal/services/houjinbangou"
 	"Backend/internal/services/hr"
+	integrationsvc "Backend/internal/services/integration"
 	"Backend/internal/services/interview"
 	"Backend/internal/services/interview/shadowscorer"
 	"Backend/internal/services/matching"
@@ -76,6 +78,8 @@ import (
 	"Backend/internal/services/skillscore"
 	"Backend/internal/services/storage"
 	"Backend/internal/services/teacher"
+	"Backend/internal/services/technology"
+	"Backend/internal/services/tenantbinding"
 	"Backend/internal/services/training"
 	"Backend/internal/services/training/scorerexport"
 	"Backend/internal/services/userpreference"
@@ -363,9 +367,12 @@ func main() {
 	crawlService.SetJobFetcher(jobFetcher)
 	crawlService.SetCorporateNumberFinder(houjinBangouClient)
 	crawlService.SetRegistryFinder(houjinBangouClient) // 登記照合の日次ジョブ（SOCAIAGENT-617）
+	// IR・プレスリリースからの資本関係の取り込み（SOCAIAGENT-1002。相手の特定に上の法人番号APIを使う）
+	crawlService.SetIRCapitalStore(companyRelationRepo)
 	companyResearchRepo := repositories.NewCompanyResearchRepository(db)
 	researchRAG := ragclient.NewResearchClient(config.RAGReviewURL())
 	crawlService.SetEDINETIngest(edinet.NewClient(cfg.EDINETBaseURL, cfg.EDINETAPIKey), companyResearchRepo)
+	crawlService.SetEDINETRelationStore(companyRelationRepo) // 有報の関係会社の状況（SOCAIAGENT-1001）
 	crawlService.SetResearchIndexer(researchRAG)
 	// 企業クロールのバッチの費用の上限（CRAWL_BATCH_MAX_COST_USD。既定は上限なし）の集計元（SOCAIAGENT-656）
 	crawlService.SetBatchCostReader(apiCallLogRepo)
@@ -442,6 +449,7 @@ func main() {
 	interviewService.SetSkillScoreRepo(skillScoreRepo)
 	interviewService.SetCompanyRepo(companyPublicRepo)
 	interviewService.SetSchoolAccess(schoolService)
+	interviewService.SetResumeTextReader(resumeRepo)
 	interviewService.SetCompanyOwnerChecker(func(userID, companyID uint) (bool, error) {
 		return shared.UserOwnsCompany(companyAccessRepo, userID, companyID)
 	})
@@ -455,8 +463,15 @@ func main() {
 	// コントローラー層の初期化
 	organizationRepo := repositories.NewOrganizationRepository(db)
 	organizationService := organization.NewOrganizationService(organizationRepo)
+	// ログイン・新規登録・メール認証完了で、メールのドメインから学園に結び付ける（SOCAIAGENT-988）
+	tenantBinder := tenantbinding.NewBinder(organizationService, schoolRepo)
+	authService.SetTenantBinder(tenantBinder)
+	oauthService.SetTenantBinder(tenantBinder)
+	// ルートでのログインを学園のサブドメインへ受け渡すコードも、OAuth と同じ保管先に置く（SOCAIAGENT-988）
+	oauthCodes := auth.NewOAuthCodeStore(rdb)
 	authController := authcontrollers.NewAuthController(authService, cfg.UserSecret)
-	oauthController := authcontrollers.NewOAuthController(oauthService, organizationService, auth.NewOAuthCodeStore(rdb))
+	authController.SetOAuthCodeStore(oauthCodes)
+	oauthController := authcontrollers.NewOAuthController(oauthService, organizationService, oauthCodes)
 	chatController := chatcontrollers.NewChatController(chatService, matchingService, analysisService, userRepo, emailService)
 	// 推薦への「合う／合わない」（SOCAIAGENT-670）
 	chatController.SetMatchFeedback(matching.NewMatchFeedbackService(repositories.NewUserMatchFeedbackRepository(db)))
@@ -649,7 +664,9 @@ func main() {
 	companyStudentTagRepo := repositories.NewCompanyStudentTagRepository(db)
 	studentSemanticClient := hr.NewStudentSemanticClient()
 	hrStudentAnalysisService.SetIdentityRevealer(studentSearchRepo)
-	studentSearchService := hr.NewStudentSearchService(studentSearchRepo, companyStudentTagRepo, studentSemanticClient)
+	// スカウト状態の一括付与にも使う（送信・テンプレートは後段で同じ repo を使う）
+	scoutRepo := repositories.NewScoutRepository(db)
+	studentSearchService := hr.NewStudentSearchService(studentSearchRepo, companyStudentTagRepo, studentSemanticClient, scoutRepo)
 	industryRepo := repositories.NewIndustryRepository(db)
 	companyStudentController := companycontrollers.NewCompanyStudentController(studentSearchService, hrStudentAnalysisService, industryRepo)
 	companyStudentController.SetPseudonymKey(cfg.CompanyUserSecret)
@@ -771,8 +788,7 @@ func main() {
 	companyPortalSchoolApplicationController := companycontrollers.NewCompanyPortalSchoolApplicationController(
 		companyportal.NewSchoolApplicationService(repositories.NewSchoolCompanyApplicationRepository(db)),
 	)
-	// スカウト送信・テンプレート (#1095)
-	scoutRepo := repositories.NewScoutRepository(db)
+	// スカウト送信・テンプレート (#1095)。scoutRepo は学生検索の状態付与でも作成済み。
 	// 通知メールのリンクはデプロイが設定する APP_URL を使う。
 	// FRONTEND_URL は staging / production に無く、未設定だと localhost になる。
 	scoutService := companyportal.NewScoutService(scoutRepo, studentSearchRepo, userRepo, companyRepo, emailService, config.AppURL())
@@ -791,8 +807,18 @@ func main() {
 	studentScoutController := usercontrollers.NewStudentScoutController(scoutService)
 	routes.SetupCompanyAuthRoutes(api, companyAuthController, companyPortalController, companyPortalInterviewQuestionController, companyStudentController, companyPortalApplicationController, companyPortalJobController, companyPortalProfileController, companyPortalSchoolApplicationController, companyPortalScoutController, cfg.CompanyUserSecret, companyUserRepo, companyRepo)
 	videoRetentionController := usercontrollers.NewInterviewVideoRetentionController(userRepo, schoolService)
-	routes.SetupUserRoutes(api, integratedProfileController, entitlementController, userPreferenceController, studentGuidanceController, studentScoutController, cfg.UserSecret, userDeletionService, organizationService, userAIBudgetController, growthController, videoRetentionController)
+	routes.SetupUserRoutes(api, integratedProfileController, entitlementController, userPreferenceController, studentGuidanceController, studentScoutController, cfg.UserSecret, userDeletionService, organizationService, userAIBudgetController, growthController, videoRetentionController, usercontrollers.NewUserSchoolsController(schoolService))
 	routes.SetupCollectiveInsightRoutes(api, collectiveInsightController, cfg.UserSecret, userDeletionService, organizationService)
+	// 学校向け外部 API（SOCAIAGENT-857）。INTEGRATION_API_ENABLED=true のときだけ /api/integrations/* を開く。
+	integrationService := integrationsvc.NewService(repositories.NewIntegrationClientRepository(db), config.IntegrationTokenSecret())
+	routes.SetupIntegrationRoutes(api, config.IntegrationAPIEnabled(), integrationService,
+		integrationcontrollers.NewController(integrationService),
+		admincontrollers.NewAdminIntegrationClientController(integrationService, schoolService, auditLogService),
+		userRepo, cfg.AdminSecret)
+
+	// 技術のマスターと学生の技術の3段階自己評価（SOCAIAGENT-920）。マッチングスコアには反映しない。
+	technologyController := usercontrollers.NewTechnologyController(technology.NewService(repositories.NewTechnologyRepository(db)))
+	routes.SetupTechnologyRoutes(api, technologyController, cfg.UserSecret, userDeletionService, organizationService, cfg.CompanyUserSecret, companyUserRepo)
 	api.POST("/company-entry", companyEntryController.Submit, echoCompanyEntryRateLimit())
 	// お問い合わせフォーム（SOCAIAGENT-895）。未ログインでも送れ、ログイン中ならユーザー ID を紐づける。
 	contactInquiryRepo := repositories.NewContactInquiryRepository(db)

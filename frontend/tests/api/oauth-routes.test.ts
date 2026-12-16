@@ -86,7 +86,7 @@ describe('POST /api/auth/oauth/exchange (SOCAIAGENT-683)', () => {
     const response = await exchange({ ...SAME_SITE, cookie: 'oauth_verifier=my-verifier; admin_token=previous-admin' })
 
     expect(response.status).toBe(200)
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ code: 'short-code', verifier: 'my-verifier' })
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ code: 'short-code', verifier: 'my-verifier', verifiers: [] })
     // トークンは Cookie にだけ置き、画面へは返さない（SOCAIAGENT-683 PR3b）
     const body = await response.json()
     expect(body).not.toHaveProperty('user_token')

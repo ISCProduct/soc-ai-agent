@@ -493,6 +493,35 @@ func (s *OrganizationService) AssignUserToDefaultOrganization(userID uint, asAdm
 	return err
 }
 
+// ResolveByEmail はメールアドレスのドメインから学園を返す（SOCAIAGENT-988）。一致が無い・無効な学園なら nil。
+// 988 では学園のドメインだけを見る（学校のドメインは SOCAIAGENT-989 で足す）。
+func (s *OrganizationService) ResolveByEmail(ctx context.Context, email string) (*models.Organization, error) {
+	at := strings.LastIndex(email, "@")
+	if at < 0 {
+		return nil, nil
+	}
+	org, err := s.FindByEmailDomain(ctx, email[at+1:])
+	if err != nil || org == nil || org.Status == models.OrgStatusDisabled {
+		return nil, err
+	}
+	return org, nil
+}
+
+// MoveUserFromDefault は既定組織にいる利用者を学園へ移す（SOCAIAGENT-988）。移さなかったら false。
+func (s *OrganizationService) MoveUserFromDefault(ctx context.Context, userID, organizationID uint, schoolID *uint) (bool, error) {
+	return s.repo.MoveUserFromDefault(ctx, userID, organizationID, schoolID)
+}
+
+// ListBindableDefaultUsers は既定組織にいる、メール確認済みの利用者を返す（一括の移し替えの候補）。
+func (s *OrganizationService) ListBindableDefaultUsers(ctx context.Context) ([]models.User, error) {
+	return s.repo.ListBindableDefaultUsers(ctx)
+}
+
+// CountUserScopedRows は移し替えで付け替える行の件数を表ごとに返す（一括の移し替えの dry-run で出す）。
+func (s *OrganizationService) CountUserScopedRows(ctx context.Context, userID uint) (map[string]int64, error) {
+	return s.repo.CountUserScopedRows(ctx, userID)
+}
+
 func validOrgPlan(plan string) bool {
 	switch plan {
 	case models.OrgPlanFree, models.OrgPlanStandard, models.OrgPlanPro:

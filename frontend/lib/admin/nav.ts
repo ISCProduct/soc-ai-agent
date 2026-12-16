@@ -123,6 +123,12 @@ export const ADMIN_NAV: AdminNavGroup[] = [
         cta: '就職情報管理へ',
       },
       {
+        title: '外部連携（API）',
+        description: '就職ポータルなどの外部システムが担当校のデータを送るための認証情報を、発行・停止します。',
+        href: '/admin/integrations',
+        cta: '外部連携の設定へ',
+      },
+      {
         title: 'ユーザー管理',
         description: '担当校のユーザー情報を確認します。',
         href: '/admin/users',

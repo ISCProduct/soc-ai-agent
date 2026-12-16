@@ -21,7 +21,7 @@ import (
 // studentSearchService / studentVisibleAnalysisService はテストで差し替えるための
 // 狭いインターフェース（hr_student_analysis_controller.go と同じ方針）。
 type studentSearchService interface {
-	Search(companyID uint, f repositories.StudentSearchFilters) (*hrsvc.StudentSearchResult, error)
+	Search(ctx context.Context, companyID uint, f repositories.StudentSearchFilters) (*hrsvc.StudentSearchResult, error)
 	SemanticSearch(ctx context.Context, companyID uint, query string, f repositories.StudentSearchFilters) (*hrsvc.StudentSearchResult, error)
 	AddTag(companyID, companyUserID, userID uint, tagName string) error
 	RemoveTag(companyID, tagID uint) error
@@ -83,6 +83,7 @@ func (c *CompanyStudentController) restrictForUnverified(companyID uint, result 
 		item.SchoolName = ""
 		item.AvatarURL = ""
 		item.Tags = []hrsvc.StudentTagView{}
+		item.ScoutStatus = ""
 	}
 }
 
@@ -130,7 +131,7 @@ func (c *CompanyStudentController) List(ctx echo.Context) error {
 	if !ok {
 		return httpapi.NewAPIError(http.StatusUnauthorized, httpapi.ErrCodeUnauthorized, "Unauthorized")
 	}
-	result, err := c.search.Search(companyID, c.filtersFrom(ctx))
+	result, err := c.search.Search(ctx.Request().Context(), companyID, c.filtersFrom(ctx))
 	if err != nil {
 		return httpapi.InternalError(err)
 	}

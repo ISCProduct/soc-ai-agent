@@ -159,6 +159,8 @@ func (s *CrawlService) executeCrawl(source *models.CrawlSource) error {
 		return s.executeResearchIndex()
 	case registryVerifyTarget:
 		return s.executeVerifyRegistry(source)
+	case irCapitalTarget:
+		return s.executeIRCapitalRelations(source)
 	default:
 		return fmt.Errorf("unsupported target_type: %s", source.TargetType)
 	}
@@ -175,6 +177,7 @@ func (s *CrawlService) executeCompanyCrawl(source *models.CrawlSource) error {
 	}
 	if company == nil || errors.Is(err, repository.ErrNotFound) {
 		newCompany := &models.Company{
+			IsActive:        true,
 			Name:            source.Name,
 			SourceType:      source.SourceType,
 			SourceURL:       source.SourceURL,

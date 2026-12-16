@@ -8,9 +8,12 @@ import (
 	"Backend/internal/services/interfaces"
 	"Backend/internal/services/refreshtoken"
 	"Backend/internal/services/shared"
+	"Backend/internal/services/tenantbinding"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/labstack/echo/v4"
@@ -22,16 +25,74 @@ func tenantOrgID(ctx echo.Context) uint {
 	return id
 }
 
+// tenantBindingResponse は学園の判別でセッションを出さないときの応答（SOCAIAGENT-988）。
+//   - 学園のサブドメインへ移す: 409 {"error":"tenant_redirect","redirect_url":"<学園>/login?reason=tenant_redirect"}
+//   - 拒否: 403 {"error":"tenant mismatch","reason":"<理由>","redirect_url":"<利用者の学園>/login"}（案内先が無ければ redirect_url なし。
+//     未確認のメールは error が "tenant email not verified"）
+//
+// URL は DB で確かめた slug から作る（リクエストの値は使わない）。メールアドレスは URL に載せない。
+func tenantBindingResponse(ctx echo.Context, e *tenantbinding.RedirectError) error {
+	if !e.Mismatch {
+		return ctx.JSON(http.StatusConflict, map[string]string{
+			"error":        "tenant_redirect",
+			"code":         "TENANT_REDIRECT",
+			"redirect_url": buildTenantURL(config.AppURL(), e.Slug) + "/login?reason=tenant_redirect",
+		})
+	}
+	// reason で拒否の理由を区別する（other_school / email_unverified / outside_domain / not_member）。画面はこれで文を選ぶ
+	body := map[string]string{"error": e.Error(), "code": httpapi.ErrCodeForbidden, "reason": e.Reason}
+	if e.Slug != "" {
+		body["redirect_url"] = buildTenantURL(config.AppURL(), e.Slug) + "/login"
+	}
+	return ctx.JSON(http.StatusForbidden, body)
+}
+
 // isProduction は APP_ENV=production のときのみ true を返す。
 func isProduction() bool { return config.IsProduction() }
 
 type AuthController struct {
 	authService interfaces.AuthService
 	userSecret  string
+	// codes はルートでのログインを学園のサブドメインへ受け渡す使い捨てコード（OAuth と同じ保管先。SOCAIAGENT-988）。
+	// nil なら受け渡さず、学園のサブドメインで改めてログインしてもらう。
+	codes *auth.OAuthCodeStore
 }
 
 func NewAuthController(authService interfaces.AuthService, userSecret string) *AuthController {
 	return &AuthController{authService: authService, userSecret: userSecret}
+}
+
+// SetOAuthCodeStore は受け渡しの使い捨てコードの保管先を設定する。OAuthController と同じものを渡す。
+func (c *AuthController) SetOAuthCodeStore(codes *auth.OAuthCodeStore) { c.codes = codes }
+
+// handoffResponse はルートでのパスワードのログインを学園のサブドメインへ受け渡す（SOCAIAGENT-988）。
+// 認証情報を照合値に結び付けた使い捨てコードにし、409 tenant_redirect の redirect_url を学園の /auth/callback にする。
+// ルートではセッションを出さない。コードを出せなければ従来どおり学園で改めてログインしてもらう。
+func (c *AuthController) handoffResponse(ctx echo.Context, e *tenantbinding.RedirectError, bind string, resp *auth.AuthResponse) error {
+	// 受け渡せない理由はログで区別する（値は出さない）。応答は従来どおり学園で改めてログインする 409
+	if c.codes == nil {
+		slog.WarnContext(ctx.Request().Context(), "tenant handoff skipped", "reason", "code_store_not_configured")
+		return tenantBindingResponse(ctx, e)
+	}
+	if !middleware.IsOAuthBind(bind) {
+		slog.WarnContext(ctx.Request().Context(), "tenant handoff skipped", "reason", "invalid_bind")
+		return tenantBindingResponse(ctx, e)
+	}
+	userData, err := json.Marshal(resp)
+	if err != nil {
+		slog.WarnContext(ctx.Request().Context(), "tenant handoff skipped", "reason", "marshal_failed", "err", err)
+		return tenantBindingResponse(ctx, e)
+	}
+	code, err := c.codes.Issue(ctx.Request().Context(), userData, bind)
+	if err != nil {
+		slog.WarnContext(ctx.Request().Context(), "tenant handoff skipped", "reason", "issue_code_failed", "err", err)
+		return tenantBindingResponse(ctx, e)
+	}
+	return ctx.JSON(http.StatusConflict, map[string]string{
+		"error":        "tenant_redirect",
+		"code":         "TENANT_REDIRECT",
+		"redirect_url": buildTenantURL(config.AppURL(), e.Slug) + "/auth/callback?provider=password&code=" + url.QueryEscape(code) + "&handoff=1",
+	})
 }
 
 // guestUserIDForPromotion は昇格対象のゲストを X-User-Token から特定する。
@@ -75,6 +136,10 @@ func (c *AuthController) Register(ctx echo.Context) error {
 
 	resp, err := c.authService.Register(req, tenantOrgID(ctx), promoteGuestUserID)
 	if err != nil {
+		var redirect *tenantbinding.RedirectError
+		if errors.As(err, &redirect) {
+			return tenantBindingResponse(ctx, redirect)
+		}
 		if apiErr := passwordValidationError(err); apiErr != nil {
 			return apiErr
 		}
@@ -111,6 +176,13 @@ func (c *AuthController) Login(ctx echo.Context) error {
 
 	resp, err := c.authService.Login(req, tenantOrgID(ctx))
 	if err != nil {
+		var redirect *tenantbinding.RedirectError
+		if errors.As(err, &redirect) {
+			if !redirect.Mismatch && resp != nil {
+				return c.handoffResponse(ctx, redirect, req.HandoffBind, resp)
+			}
+			return tenantBindingResponse(ctx, redirect)
+		}
 		msg := err.Error()
 		if msg == "invalid email or password" || msg == "guest users cannot login" {
 			return httpapi.NewAPIError(http.StatusUnauthorized, httpapi.ErrCodeUnauthorized, msg)

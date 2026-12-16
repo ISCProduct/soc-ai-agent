@@ -4,6 +4,8 @@ import (
 	"Backend/internal/config"
 	"Backend/internal/models"
 	"Backend/internal/services/refreshtoken"
+	"Backend/internal/services/tenantbinding"
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
@@ -18,6 +20,7 @@ import (
 
 // Login はメール・パスワードでログインする。
 // tenantOrgID はHostサブドメインから解決された組織ID（0の場合はテナント制約なし）。
+// 学園のサブドメインへの受け渡し（SOCAIAGENT-988）のときは、認証情報と *tenantbinding.RedirectError を両方返す。
 func (s *AuthService) Login(req LoginRequest, tenantOrgID uint) (*AuthResponse, error) {
 	// バリデーション
 	if req.Email == "" || req.Password == "" {
@@ -35,9 +38,6 @@ func (s *AuthService) Login(req LoginRequest, tenantOrgID uint) (*AuthResponse, 
 	if user.IsWithdrawn() {
 		return nil, errors.New("account has been withdrawn")
 	}
-	if tenantOrgID != 0 && !user.IsAdmin && user.OrganizationID != tenantOrgID {
-		return nil, errors.New("tenant mismatch")
-	}
 
 	// ゲストユーザーはログイン不可
 	if user.IsGuest {
@@ -47,6 +47,19 @@ func (s *AuthService) Login(req LoginRequest, tenantOrgID uint) (*AuthResponse, 
 	// パスワード検証
 	if err := bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(req.Password)); err != nil {
 		return nil, errors.New("invalid email or password")
+	}
+
+	// 学園の判別（SOCAIAGENT-988）。パスワードを確かめたあとに行い、別の学園のサブドメインなら拒否、
+	// 学園の利用者がこのホストの学園でなければセッションを出さずに学園のサブドメインへ移す。
+	// 既定組織にいる確認済みのメールの利用者は、ドメインの学園へここで移す。
+	// 受け渡しの照合値（handoff_bind）があれば、学園のサブドメインへの案内（Mismatch=false）でも残りのチェックを
+	// 通常どおり通し、認証情報をエラーと一緒に返す。コントローラがそれを学園で交換する使い捨てコードにする。
+	var handoff error
+	if err := s.binder.ForExisting(context.Background(), user, user.EmailVerifiedAt != nil, tenantOrgID); err != nil {
+		if req.HandoffBind == "" || !tenantbinding.IsHandoff(err) {
+			return nil, err
+		}
+		handoff = err
 	}
 
 	// コストが古い場合は再ハッシュ（#328: bcryptCost=12 への移行）
@@ -136,7 +149,7 @@ func (s *AuthService) Login(req LoginRequest, tenantOrgID uint) (*AuthResponse, 
 		RequiresReVerification:   requiresReVerification,
 	}
 	s.attachAuthTokens(resp, user, true)
-	return resp, nil
+	return resp, handoff
 }
 
 // CreateGuestUser ゲストユーザー作成
