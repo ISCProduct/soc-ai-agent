@@ -2,6 +2,7 @@ package company
 
 import (
 	"Backend/domain/repository"
+	"Backend/internal/companyfetch"
 	"Backend/internal/models"
 	"Backend/internal/services/shared"
 	"bytes"
@@ -52,6 +53,7 @@ func (s *CrawlService) executeMynaviCompanyCrawl(source *models.CrawlSource) err
 
 	if company == nil || errors.Is(err, repository.ErrNotFound) {
 		newCompany := &models.Company{
+			IsActive:        true,
 			Name:            extracted.Name,
 			Description:     extracted.Description,
 			Industry:        extracted.Industry,
@@ -59,6 +61,7 @@ func (s *CrawlService) executeMynaviCompanyCrawl(source *models.CrawlSource) err
 			FoundedYear:     extracted.FoundedYear,
 			Location:        extracted.Location,
 			WebsiteURL:      extracted.WebsiteURL,
+			FieldSources:    companyfetch.FieldSourcesFor(companyfetch.FieldWebsiteURL, companyfetch.FieldSrcJobSite, extracted.WebsiteURL),
 			Culture:         extracted.Culture,
 			WelfareDetails:  extracted.WelfareDetails,
 			MainBusiness:    extracted.MainBusiness,
@@ -89,9 +92,7 @@ func (s *CrawlService) executeMynaviCompanyCrawl(source *models.CrawlSource) err
 	if extracted.Location != "" {
 		company.Location = extracted.Location
 	}
-	if extracted.WebsiteURL != "" {
-		company.WebsiteURL = extracted.WebsiteURL
-	}
+	setJobSiteWebsiteURL(company, extracted.WebsiteURL)
 	if extracted.Culture != "" {
 		company.Culture = extracted.Culture
 	}

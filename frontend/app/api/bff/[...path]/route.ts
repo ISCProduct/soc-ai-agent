@@ -4,6 +4,14 @@ import { respondWithStudentSession } from '@/lib/auth/issue-session'
 import { rejectCrossSiteSessionPost } from '@/lib/auth/session-request'
 import { buildProxyNetworkErrorResponse, encodePathSegments, extractUserAuthHeaders } from '@/lib/api-proxy'
 import { measureTransfer } from '@/lib/transfer-timing'
+import {
+  TENANT_HANDOFF_COOKIE,
+  createOAuthVerifier,
+  oauthBindOf,
+  requestHost,
+  tenantHandoffCookieDomain,
+  tenantHandoffCookieOptions,
+} from '@/lib/auth/oauth-verifier'
 
 /**
  * 画面が Backend を直接呼んでいた学生向けAPIの中継 (SOCAIAGENT-683)。
@@ -11,6 +19,9 @@ import { measureTransfer } from '@/lib/transfer-timing'
  * 画面は JWT を持たなくてよい。中継するのは下の許可リストに合うパスだけ。
  */
 const GROWTH_HISTORY = /^user\/growth-history$/
+// 技術のマスター検索は GET だけ、本人の技術は GET と PUT だけを中継する (SOCAIAGENT-920)
+const TECHNOLOGIES = /^technologies$/
+const MY_TECHNOLOGIES = /^users\/me\/technologies$/
 
 const ALLOWED_PATHS = [
   // ログイン・本登録・ゲスト作成。応答のトークンはここで Cookie にし、画面へは渡さない
@@ -23,6 +34,8 @@ const ALLOWED_PATHS = [
   GROWTH_HISTORY,
   /^auth\/user$/,
   /^realtime\/token$/,
+  TECHNOLOGIES,
+  MY_TECHNOLOGIES,
 ]
 
 const SESSION_ISSUING = /^auth\/(login|register|guest)$/
@@ -32,6 +45,26 @@ const INTERVIEW_TURN = /^interviews\/\d+\/(turn|start-turn)$/
 
 // 応答に載っていても画面へは渡さない項目（トークンは Cookie にだけ置く）
 const TOKEN_FIELDS = ['token', 'user_token', 'refresh_token']
+
+type Handoff = { domain: string; verifier: string; body: string }
+
+/**
+ * ルートのホストでのパスワードのログインに、学園のサブドメインへ受け渡すための照合値を付ける (SOCAIAGENT-988)。
+ * Backend へは verifier のハッシュ（handoff_bind）だけを送り、verifier は親ドメインの Cookie に置く。
+ * ルートのホストでなければ（学園のサブドメイン・localhost など）null。
+ */
+function prepareHandoff(request: NextRequest, body: ArrayBuffer | undefined): Handoff | null {
+  const domain = tenantHandoffCookieDomain(requestHost(request))
+  if (!domain || !body) return null
+  try {
+    const parsed: unknown = JSON.parse(new TextDecoder().decode(body))
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null
+    const verifier = createOAuthVerifier()
+    return { domain, verifier, body: JSON.stringify({ ...parsed, handoff_bind: oauthBindOf(verifier) }) }
+  } catch {
+    return null
+  }
+}
 
 function wantsGuestPromotion(body: ArrayBuffer | undefined): boolean {
   if (!body) return false
@@ -52,7 +85,10 @@ async function proxy(request: NextRequest, path: string[]): Promise<NextResponse
   if (!ALLOWED_PATHS.some((re) => re.test(joined))) {
     return NextResponse.json({ error: 'not found' }, { status: 404 })
   }
-  if (GROWTH_HISTORY.test(joined) && request.method !== 'GET') {
+  if ((GROWTH_HISTORY.test(joined) || TECHNOLOGIES.test(joined)) && request.method !== 'GET') {
+    return NextResponse.json({ error: 'not found' }, { status: 404 })
+  }
+  if (MY_TECHNOLOGIES.test(joined) && request.method !== 'GET' && request.method !== 'PUT') {
     return NextResponse.json({ error: 'not found' }, { status: 404 })
   }
 
@@ -78,13 +114,15 @@ async function proxy(request: NextRequest, path: string[]): Promise<NextResponse
     delete headers['X-User-Token']
   }
 
+  const handoff = joined === 'auth/login' && request.method === 'POST' ? prepareHandoff(request, body) : null
+
   let res: Response
   const requestedAt = Date.now()
   try {
     res = await fetch(`${SERVER_BACKEND_URL}/api/${encodedPath}${request.nextUrl.search}`, {
       method: request.method,
       headers,
-      body,
+      body: handoff ? handoff.body : body,
       cache: 'no-store',
     })
   } catch (error) {
@@ -113,7 +151,12 @@ async function proxy(request: NextRequest, path: string[]): Promise<NextResponse
     })
     return new NextResponse(body, { status: res.status, headers: { 'Content-Type': resType } })
   }
-  return new NextResponse(res.body, { status: res.status, headers: { 'Content-Type': resType } })
+  const response = new NextResponse(res.body, { status: res.status, headers: { 'Content-Type': resType } })
+  // 学園のサブドメインへ受け渡すとき（409 tenant_redirect）だけ、交換に使う verifier を置く
+  if (handoff && res.status === 409) {
+    response.cookies.set(TENANT_HANDOFF_COOKIE, handoff.verifier, tenantHandoffCookieOptions(handoff.domain))
+  }
+  return response
 }
 
 type RouteContext = { params: Promise<{ path: string[] }> }

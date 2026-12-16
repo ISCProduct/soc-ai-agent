@@ -77,8 +77,11 @@ SaaS 向けに契約組織（テナント）単位でデータを分離するた
 - 拒否（403）には理由 `reason` を付け、画面は理由に合った文を出す: `other_school`（別の学園の利用者・ドメイン。所属の学園の URL を案内）、`email_unverified`（この学園のドメインだが未確認）、`outside_domain`（ドメインを設定した学園でドメイン外の新規登録。J6）、`not_member`（この学園の利用者でない）。OAuth は `/login?reason=` に同じ値（`other_school` は従来どおり `tenant_mismatch`）を付けて戻す。
 - 結び付ける（作る・移す）のはメールが確認済みのときだけ。パスワードは `users.email_verified_at`、Google は `verified_email`、GitHub は確認済みのメールの一覧に入っているか（一覧の取得は5秒で打ち切り、取れなければ未確認として扱う）。新規登録の時点では未確認なので、メール認証の完了時に移す。
 - ドメインを設定した学園のサブドメインでは、そのドメイン以外のメールアドレスで新規に登録できない（J6）。先生・職員は、ルートで登録してから管理画面で学園に加える。
-- ログインの Cookie はホスト限定のまま。学園のサブドメインへ移ったら、そこで改めてログインする（J4）。
-- 応答: パスワードは 409 `{"error":"tenant_redirect","redirect_url":"<学園>/login?reason=tenant_redirect"}`（トークンなし）、拒否は 403 `{"error":"tenant mismatch","redirect_url":"<所属の学園>/login"}`。OAuth はコードを発行せず、同じ URL（拒否は `?reason=tenant_mismatch`）へ戻す。URL は DB の slug から `buildTenantURL` で作る。メールアドレスは URL・ログに出さない（ログは `[TenantBinding] result=… org=… school=…`）。
+- ログインの Cookie はホスト限定のまま。ルートのホストで始めたログインは、使い捨てコードで学園のサブドメインへ受け渡し、改めてログインさせない（J4 の受け渡し）。ルートのホストはホスト名から推測せず、ビルド時の `NEXT_PUBLIC_APP_ENV`（production → `shukatsu-ai.jp`、staging → `stg.shukatsu-ai.jp`）で決め、一致しないホスト（localhost など）では従来どおり学園で改めてログインする。
+  - 照合値: ルートのホストでログインを始めるとき、FE が verifier を host-only の `oauth_verifier` に加えて、`tenant_handoff_verifier`（`Domain=<ルートのホスト>`・HttpOnly・SameSite=Lax・10分）にも置く。Backend へはハッシュ（パスワードは `handoff_bind`、OAuth は既存の `bind` と `handoff=1`）だけを渡す。
+  - 受け渡しの callback URL には印 `handoff=1` を付ける。`/auth/callback` は印を交換へ引き継ぎ、学園の `/api/auth/oauth/exchange` は印があれば `tenant_handoff_verifier` だけ、無ければ `oauth_verifier` だけで交換する。同名の `tenant_handoff_verifier` が2つ以上届いたら拒否する。成否にかかわらず写しは同じ Domain で消す。
+  - パスワードは、メール未確認・再認証などのチェックを通常どおり通したあとだけコードを出す（チェックで止まればそのエラー）。
+- 応答: パスワードは 409 `{"error":"tenant_redirect","redirect_url":"<学園>/auth/callback?provider=password&code=<コード>&handoff=1"}`（照合値なしは `<学園>/login?reason=tenant_redirect`。どちらもトークンなし・ルートでセッションを出さない）、拒否は 403 `{"error":"tenant mismatch","redirect_url":"<所属の学園>/login"}`。OAuth は学園の `/auth/callback?provider=<google|github>&code=…&handoff=1` へ戻す（受け渡せなければコードを発行せず `<学園>/login?reason=tenant_redirect`、拒否は `?reason=tenant_mismatch`）。URL は DB の slug から `buildTenantURL` で作る。メールアドレスは URL・ログに出さない（ログは `[TenantBinding] result=… org=… school=…`）。
 - 移すときに付け替える表: users・organization_memberships・chat_messages・user_weight_scores・interview_sessions・interview_videos・resume_documents・es_reviews・api_call_logs（費用の明細）。すべて1つのトランザクションで、途中で失敗すれば全部戻る。
 - 費用の日次合計 `api_call_log_daily` は、24ヶ月より古い明細を畳んで明細を消した合計で、利用者の ID を持たない。付け替えでは触らず、畳んだ分は元の組織のまま残る（作り直す日次合計は無い）。残っている明細は行ロックを取って付け替えるので、畳む定期処理（`RollupBatch`）と同時に走っても、1行は「明細のまま移る」か「先に畳まれて元の組織の日次に入る」のどちらか一方になり、二重に数えない。
 - プロフィールの学校の選択肢は `GET /api/user/schools`（本人の学園の有効な学校）から出す。決まらなければ学校は未設定のまま（J2）。

@@ -3,8 +3,12 @@ import { BACKEND_URL } from '@/lib/backend-url'
 import {
   OAUTH_VERIFIER_COOKIE,
   OAUTH_VERIFIER_COOKIE_OPTIONS,
+  TENANT_HANDOFF_COOKIE,
   createOAuthVerifier,
   oauthBindOf,
+  requestHost,
+  tenantHandoffCookieDomain,
+  tenantHandoffCookieOptions,
 } from '@/lib/auth/oauth-verifier'
 
 const PROVIDERS = new Set(['google', 'github'])
@@ -24,8 +28,14 @@ export async function GET(request: NextRequest) {
   const tenant = params.get('tenant')
   if (tenant) target.searchParams.set('tenant', tenant)
   target.searchParams.set('bind', oauthBindOf(verifier))
+  // ルートのホストなら、学園のサブドメインでも読める写しを置き、Backend に受け渡してよいと伝える (SOCAIAGENT-988)
+  const handoffDomain = tenant ? undefined : tenantHandoffCookieDomain(requestHost(request))
+  if (handoffDomain) target.searchParams.set('handoff', '1')
 
   const response = NextResponse.redirect(target, 307)
   response.cookies.set(OAUTH_VERIFIER_COOKIE, verifier, OAUTH_VERIFIER_COOKIE_OPTIONS)
+  if (handoffDomain) {
+    response.cookies.set(TENANT_HANDOFF_COOKIE, verifier, tenantHandoffCookieOptions(handoffDomain))
+  }
   return response
 }
