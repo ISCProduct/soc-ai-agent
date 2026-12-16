@@ -61,3 +61,18 @@ func TestFieldSourceMayReplace_確定保存のURLは置き換えない(t *testin
 		}
 	}
 }
+
+// 法人番号・EDINET 由来の公式サイトURLも gBizINFO と同じく、サイト抽出・求人サイト・AI では置き換えない
+// （IR の取り込みは両者を公的な出所とみなす。表に無いと「表に無い出所」として置き換えを許してしまう）。
+func TestFieldSourceMayReplace_法人番号とEDINETのURLは置き換えない(t *testing.T) {
+	for _, cur := range []string{FieldSrcHoujin, FieldSrcEDINET} {
+		for _, src := range []string{FieldSrcSite, FieldSrcJobSite, FieldSrcAI} {
+			if FieldSourceMayReplace(FieldWebsiteURL, cur, src) {
+				t.Errorf("%s が %s のURLを置き換えられる", src, cur)
+			}
+		}
+		if _, ok := TakeFieldSource(map[string]string{FieldWebsiteURL: cur}, FieldWebsiteURL, FieldSrcJobSite, false); ok {
+			t.Errorf("求人サイトが %s のURLを置き換えられる", cur)
+		}
+	}
+}

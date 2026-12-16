@@ -50,14 +50,15 @@ var fieldSourcePolicy = map[string][]string{
 	FieldLocation:        {FieldSrcHoujin, FieldSrcGBiz},
 	FieldEmployeeCount:   {FieldSrcGBiz, FieldSrcEDINET, FieldSrcSite, FieldSrcAI},
 	FieldFoundedYear:     {FieldSrcGBiz, FieldSrcEDINET, FieldSrcSite, FieldSrcAI},
-	FieldWebsiteURL:      {FieldSrcPortal, FieldSrcManualConfirm, FieldSrcGBiz, FieldSrcSite, FieldSrcJobSite, FieldSrcAI},
-	FieldDescription:     {FieldSrcGBiz, FieldSrcEDINET, FieldSrcSite, FieldSrcAI},
-	FieldIndustry:        {FieldSrcGBiz, FieldSrcEDINET, FieldSrcSite, FieldSrcAI},
-	FieldMainBusiness:    {FieldSrcGBiz, FieldSrcEDINET, FieldSrcSite, FieldSrcAI},
-	FieldCulture:         {FieldSrcSite, FieldSrcAI},
-	FieldWorkStyle:       {FieldSrcSite, FieldSrcAI},
-	FieldTechStack:       {FieldSrcSite, FieldSrcAI},
-	FieldWelfareDetails:  {FieldSrcSite, FieldSrcAI},
+	// 法人番号・EDINET は gBizINFO と同じ公的な出所（IR の取り込みが読む）。表に無いと置き換えを許してしまう（SOCAIAGENT-1002）
+	FieldWebsiteURL:     {FieldSrcPortal, FieldSrcManualConfirm, FieldSrcGBiz, FieldSrcHoujin, FieldSrcEDINET, FieldSrcSite, FieldSrcJobSite, FieldSrcAI},
+	FieldDescription:    {FieldSrcGBiz, FieldSrcEDINET, FieldSrcSite, FieldSrcAI},
+	FieldIndustry:       {FieldSrcGBiz, FieldSrcEDINET, FieldSrcSite, FieldSrcAI},
+	FieldMainBusiness:   {FieldSrcGBiz, FieldSrcEDINET, FieldSrcSite, FieldSrcAI},
+	FieldCulture:        {FieldSrcSite, FieldSrcAI},
+	FieldWorkStyle:      {FieldSrcSite, FieldSrcAI},
+	FieldTechStack:      {FieldSrcSite, FieldSrcAI},
+	FieldWelfareDetails: {FieldSrcSite, FieldSrcAI},
 }
 
 // FieldSourceAllowed は src が field に書いてよいソースかを返す。
