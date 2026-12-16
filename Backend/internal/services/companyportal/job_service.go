@@ -123,7 +123,7 @@ func (s *JobService) Create(companyID uint, in JobInput) (*models.CompanyJobPosi
 	}
 
 	job := &models.CompanyJobPosition{CompanyID: companyID, IsActive: true, DataStatus: JobStatusDraft}
-	applyJobInput(job, in)
+	in.ApplyTo(job)
 	if err := s.repo.CreateJobPosition(job); err != nil {
 		return nil, err
 	}
@@ -202,7 +202,7 @@ func (s *JobService) Update(jobID, companyID uint, patch JobPatch) (*models.Comp
 	if err := in.Validate(); err != nil {
 		return nil, err
 	}
-	applyJobInput(job, in)
+	in.ApplyTo(job)
 	if err := s.repo.UpdateJobPosition(job); err != nil {
 		return nil, err
 	}
@@ -280,7 +280,8 @@ func (s *JobService) ownedJob(jobID, companyID uint) (*models.CompanyJobPosition
 	return job, nil
 }
 
-func applyJobInput(job *models.CompanyJobPosition, in JobInput) {
+// ApplyTo は入力の値を求人へ写す。管理画面の求人作成（SOCAIAGENT-956）でも同じ写し方にする。
+func (in JobInput) ApplyTo(job *models.CompanyJobPosition) {
 	job.Title = strings.TrimSpace(in.Title)
 	job.Description = in.Description
 	job.JobURL = strings.TrimSpace(in.JobURL)
