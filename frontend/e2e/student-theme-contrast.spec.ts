@@ -29,6 +29,43 @@ test.describe('学生画面の配色トークン', () => {
     await expect(esRewriteTitle(page)).toHaveCSS('color', 'rgb(0, 0, 0)', { timeout: 15000 })
   })
 
+  test('ES添削結果: 差分の凡例と本文が線で区別でき、色が表示設定に追従する', async ({ page }) => {
+    await page.route('**/api/es/review', route => route.fulfill({ json: {
+      specificity_score: 7,
+      star_score: 6,
+      length_balance_score: 5,
+      improved_text: 'チームで予約システムを開発しました。',
+      feedback: '担当した作業を具体的に書くと、経験が伝わります。',
+    } }))
+
+    async function openResult() {
+      await page.goto('/es-rewrite')
+      await page.getByRole('button', { name: 'ES添削', exact: true }).click()
+      await page.getByPlaceholder(/チームで開発した経験/).fill('チームで試作品を開発しました。')
+      await page.getByRole('button', { name: '添削する' }).click()
+      await expect(page.getByText('改善後テキスト')).toBeVisible()
+    }
+
+    await openResult()
+    const added = page.getByRole('group', { name: '追加箇所を示した改善後テキスト' }).locator('ins')
+    const removed = page.getByRole('group', { name: '削除箇所と指摘箇所を示した元の文章' }).locator('del')
+    const regularAdded = await added.evaluate(el => getComputedStyle(el).color)
+    const regularRemoved = await removed.evaluate(el => getComputedStyle(el).color)
+    const regularAddedBackground = await added.evaluate(el => getComputedStyle(el).backgroundColor)
+    const regularRemovedBackground = await removed.evaluate(el => getComputedStyle(el).backgroundColor)
+
+    await useMode(page, 'high-contrast')
+    await openResult()
+    await expect(added).not.toHaveCSS('color', regularAdded, { timeout: 3000 })
+    await expect(removed).not.toHaveCSS('color', regularRemoved)
+    await expect(added).not.toHaveCSS('background-color', regularAddedBackground)
+    await expect(removed).not.toHaveCSS('background-color', regularRemovedBackground)
+    await expect(added).toHaveCSS('text-decoration-line', 'underline')
+    await expect(removed).toHaveCSS('text-decoration-line', 'line-through')
+    await expect(page.getByText('追加', { exact: true })).toHaveCSS('text-decoration-line', 'underline')
+    await expect(page.getByText('削除', { exact: true })).toHaveCSS('text-decoration-line', 'line-through')
+  })
+
   test('AI面接: 高コントラストで本文色と地の色が切り替わる', async ({ page }) => {
     await useMode(page, 'high-contrast')
     await page.goto('/interview')

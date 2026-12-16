@@ -74,6 +74,10 @@ export type StudentSurface = {
   ruleSoft: string
   mark: string
   flag: string
+  /** 明るい面に載せる状態・分類の文字色。 */
+  successInk: string
+  errorInk: string
+  violetInk: string
   /** 色面。Figma（履歴書レビュー改善案）の mark-tint / flag-tint / ok-tint。文字色ではなく背景にだけ使う。 */
   markTint: string
   flagTint: string
@@ -102,6 +106,9 @@ export const STUDENT_SURFACES: Record<StudentThemeMode, StudentSurface> = {
     ruleSoft: '#e2e8f0',
     mark: COMFORTABLE.primary,
     flag: '#B44A00',
+    successInk: '#166534',
+    errorInk: '#991b1b',
+    violetInk: '#6d28d9',
     markTint: '#e6f1f8',
     flagTint: '#fbefe6',
     okTint: '#e3f4ee',
@@ -124,6 +131,9 @@ export const STUDENT_SURFACES: Record<StudentThemeMode, StudentSurface> = {
     ruleSoft: '#4d4d4d',
     mark: HIGH_CONTRAST.primary,
     flag: HIGH_CONTRAST.error,
+    successInk: HIGH_CONTRAST.success,
+    errorInk: HIGH_CONTRAST.error,
+    violetInk: '#450d88',
     markTint: '#f0f0f0',
     flagTint: '#f0f0f0',
     okTint: '#f0f0f0',
