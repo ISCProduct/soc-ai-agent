@@ -5,6 +5,7 @@ import (
 	"Backend/internal/models"
 	"context"
 	"log"
+	"strconv"
 	"strings"
 )
 
@@ -75,11 +76,27 @@ func PreferenceSummaryOf(p jobpref.Preference) *PreferenceSummary {
 
 // PreferenceIsCurrent は、保存済みの判定がいまの希望で計算されたものか。
 // 推薦を計算したあとに希望を保存し直していたら、判定は古い希望のものなので、いまの希望の文言を付けない。
+// 職種は希望の行とは別に変わりうる（診断中の職種の同期）ので、判定に使った職種 ID とも比べる。
+// 判定に使った値が無い段（SOCAIAGENT-977 より前に計算した行）も、何で判定したか分からないので出さない（SOCAIAGENT-977）。
 func PreferenceIsCurrent(p jobpref.Preference, matches []*models.UserCompanyMatch) bool {
+	job := strconv.FormatUint(uint64(p.JobCategoryID), 10)
 	for _, m := range matches {
-		if m.UpdatedAt.Before(p.UpdatedAt) {
-			return false
+		reason := ""
+		switch basis := jobpref.DecodeBasis(m.PreferenceBasis); {
+		case m.UpdatedAt.Before(p.UpdatedAt):
+			reason = "preference_updated"
+		case m.PreferenceTier == 0:
+			continue
+		case basis == nil:
+			reason = "no_basis"
+		case basis[jobpref.ItemJob] != job:
+			reason = "job_changed"
+		default:
+			continue
 		}
+		// 職種名・自由入力は出さない
+		log.Printf("[GetRecommendations] preference not shown user=%d reason=%s\n", m.UserID, reason)
+		return false
 	}
 	return true
 }
@@ -94,13 +111,15 @@ func AttachPreference(recs []Recommendation, matches []*models.UserCompanyMatch,
 		recs[i].PreferenceTier = m.PreferenceTier
 		for _, c := range jobpref.DecodeChecks(m.PreferenceChecks) {
 			recs[i].PreferenceChecks = append(recs[i].PreferenceChecks, PreferenceCheck{
-				Item: string(c.Item), Status: string(c.Status), Text: preferenceText(c, p, m.Company),
+				Item: string(c.Item), Status: string(c.Status), Text: preferenceText(c, p, jobpref.DecodeBasis(m.PreferenceBasis)),
 			})
 		}
 	}
 }
 
-func preferenceText(c jobpref.Check, p jobpref.Preference, company models.Company) string {
+// preferenceText は理由の1行。分野・所在地は判定に使った値（basis）で書く。表示時点の企業情報を使うと、
+// 判定のあとに企業情報が変わったとき判定と理由が食い違う（SOCAIAGENT-977）。
+func preferenceText(c jobpref.Check, p jobpref.Preference, basis map[jobpref.Item]string) string {
 	const unknown = "企業の情報がないため確かめられない"
 	switch c.Item {
 	case jobpref.ItemJob:
@@ -115,14 +134,14 @@ func preferenceText(c jobpref.Check, p jobpref.Preference, company models.Compan
 	case jobpref.ItemIndustry:
 		switch c.Status {
 		case jobpref.Met:
-			return "分野: " + company.Industry
+			return "分野: " + basis[jobpref.ItemIndustry]
 		case jobpref.Unmet:
-			return "分野: " + company.Industry + "（希望は" + strings.Join(p.Industries, "、") + "）"
+			return "分野: " + basis[jobpref.ItemIndustry] + "（希望は" + strings.Join(p.Industries, "、") + "）"
 		}
 		return "分野: " + unknown
 	default:
 		// 勤務地は企業の本社所在地（companies.location）で判定している。求人ごとの勤務地ではないことを文言で示す。
-		pref := jobpref.PrefectureOf(company.Location)
+		pref := basis[jobpref.ItemLocation]
 		switch c.Status {
 		case jobpref.Met:
 			return "本社所在地: " + pref

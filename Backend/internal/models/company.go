@@ -41,7 +41,10 @@ type Company struct {
 	SourceType      string     `gorm:"type:varchar(50)" json:"source_type"` // official, job_site, manual, scrape, web_search
 	SourceURL       string     `gorm:"type:varchar(500)" json:"source_url"`
 	SourceFetchedAt *time.Time `json:"source_fetched_at,omitempty"`
-	IsProvisional   bool       `gorm:"default:true" json:"is_provisional"`
+	// IsProvisional・IsActive に GORM の default タグは付けない。付けると Create のとき false が true に置き換わり、
+	// 「仮登録: いいえ」「無効」で作っても反映されない（SOCAIAGENT-960）。DB の DEFAULT は残してあるので、
+	// 新しく作るときは値を明示する（管理画面の作成で送られなかった項目は、コントローラが true を入れる）。
+	IsProvisional bool `json:"is_provisional"`
 	// IsGuestEntry はゲスト投稿(/company-entry)由来かどうか。表示可否の判断に使う(#1409)。
 	// 以前は company_entry_submissions に行があるかで判定していたが、
 	// その行が消えると審査前の企業が公開APIへ出た(fail-open)。監査用テーブルではなく
@@ -81,7 +84,8 @@ type Company struct {
 	FemaleRatio  float64 `json:"female_ratio"`                   // 女性比率（%）
 
 	// 評価・ステータス
-	IsActive   bool `gorm:"default:true;index:idx_companies_active_status_industry,priority:1;index:idx_companies_active_status_id,priority:1" json:"is_active"`
+	// IsActive に GORM の default タグは付けない（IsProvisional のコメントを参照）
+	IsActive   bool `gorm:"index:idx_companies_active_status_industry,priority:1;index:idx_companies_active_status_id,priority:1" json:"is_active"`
 	IsVerified bool `gorm:"default:false" json:"is_verified"` // 認証済み企業フラグ
 
 	// BasicOnly は公開 API で法人番号が未解決のため基本情報のみ返していること（DBの列ではない。PublicView が立てる）。
@@ -134,17 +138,18 @@ type CompanyWeightProfile struct {
 	JobPositionID *uint               `gorm:"uniqueIndex:idx_company_job"` // 職種別に設定可能
 	JobPosition   *CompanyJobPosition `gorm:"foreignKey:JobPositionID"`
 
-	// 10カテゴリの重視度（0-100のスコア）
-	TechnicalOrientation  int `gorm:"default:50"` // 技術志向
-	TeamworkOrientation   int `gorm:"default:50"` // チームワーク志向
-	LeadershipOrientation int `gorm:"default:50"` // リーダーシップ志向
-	CreativityOrientation int `gorm:"default:50"` // 創造性志向
-	StabilityOrientation  int `gorm:"default:50"` // 安定志向
-	GrowthOrientation     int `gorm:"default:50"` // 成長志向
-	WorkLifeBalance       int `gorm:"default:50"` // ワークライフバランス
-	ChallengeSeeking      int `gorm:"default:50"` // チャレンジ志向
-	DetailOrientation     int `gorm:"default:50"` // 細部志向
-	CommunicationSkill    int `gorm:"default:50"` // コミュニケーション力
+	// 10カテゴリの重視度（0-100のスコア）。0 は正当な値なので GORM の default タグは付けない。
+	// 付けると Create のとき 0 が 50 に置き換わる（SOCAIAGENT-959）。作るときは10軸とも値を入れる。
+	TechnicalOrientation  int // 技術志向
+	TeamworkOrientation   int // チームワーク志向
+	LeadershipOrientation int // リーダーシップ志向
+	CreativityOrientation int // 創造性志向
+	StabilityOrientation  int // 安定志向
+	GrowthOrientation     int // 成長志向
+	WorkLifeBalance       int // ワークライフバランス
+	ChallengeSeeking      int // チャレンジ志向
+	DetailOrientation     int // 細部志向
+	CommunicationSkill    int // コミュニケーション力
 
 	CreatedAt time.Time
 	UpdatedAt time.Time
@@ -211,6 +216,9 @@ type UserCompanyMatch struct {
 	PreferenceTier int `gorm:"type:tinyint;not null;default:0" json:"-"`
 	// PreferenceChecks は項目ごとの判定（jobpref.EncodeChecks。例: job=met,location=unmet）。
 	PreferenceChecks string `gorm:"size:64;not null;default:''" json:"-"`
+	// PreferenceBasis は判定に使った職種 ID・企業の業種・都道府県（jobpref.EncodeBasis。例: job=12,industry=IT・ソフトウェア,location=東京都）。
+	// 表示では、職種がいまと違う判定を出さず、理由文はこの値で作る（判定と理由を同じ時点に揃える。SOCAIAGENT-977）。
+	PreferenceBasis string `gorm:"size:255;not null;default:''" json:"-"`
 
 	// マッチング理由・推薦文
 	MatchReason              string `gorm:"type:text"` // AIが生成したマッチング理由
@@ -252,8 +260,34 @@ type UserApplicationStatus struct {
 	// 読み取り専用（アプリ側から書き込まない）。
 	ActiveDedupKey *string `gorm:"column:active_dedup_key;->"`
 
+	// ResultDiscloseAt は不採用を学生に見せ始める日時（SOCAIAGENT-911）。NULL は即時（以前の応募を含む）。
+	ResultDiscloseAt *time.Time `gorm:"column:result_disclose_at"`
+	// StatusBeforeResult / StatusUpdatedAtBeforeResult は、公開日時まで学生に見せる不合格前の状態。
+	// 公開の通知を出したら空にする。
+	StatusBeforeResult          *string    `gorm:"column:status_before_result;type:varchar(50)"`
+	StatusUpdatedAtBeforeResult *time.Time `gorm:"column:status_updated_at_before_result"`
+
 	CreatedAt time.Time
 	UpdatedAt time.Time
+}
+
+// ResultHiddenFromStudent は、不採用だが公開日時前で学生にはまだ見せない応募か。
+func (a *UserApplicationStatus) ResultHiddenFromStudent(now time.Time) bool {
+	return a.Status == "rejected" && a.ResultDiscloseAt != nil && now.Before(*a.ResultDiscloseAt)
+}
+
+// StatusForStudent は学生に見せる選考ステータスと更新日時を返す（SOCAIAGENT-911）。
+// 公開日時前の不採用は、不合格にする前の状態を返す。学生向けの経路は必ずこれを通すこと。
+func (a *UserApplicationStatus) StatusForStudent(now time.Time) (string, *time.Time) {
+	if !a.ResultHiddenFromStudent(now) {
+		return a.Status, a.StatusUpdatedAt
+	}
+	// 前の状態が欠けていても不採用は出さない（fail-closed）。
+	before := "applied"
+	if a.StatusBeforeResult != nil && *a.StatusBeforeResult != "" {
+		before = *a.StatusBeforeResult
+	}
+	return before, a.StatusUpdatedAtBeforeResult
 }
 
 // ApplicationStatusEvent は選考ステータスの遷移1件。変更者はロールだけ（SOCAIAGENT-673）。
