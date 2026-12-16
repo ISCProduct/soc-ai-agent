@@ -260,7 +260,8 @@ func correlationCompanyOptionsQuery(db *gorm.DB, name string) *gorm.DB {
 		query = query.Where(cond, v)
 	}
 	if name = strings.TrimSpace(name); name != "" {
-		query = query.Where("companies.name LIKE ?", "%"+name+"%")
+		// ワイルドカード（% と _）は文字どおりに扱う（SOCAIAGENT-962。エスケープは companyNameLikeCond と同じ '!'）
+		query = query.Where("companies.name LIKE ? ESCAPE '!'", "%"+escapeCompanyNameLike(name)+"%")
 	}
 	return query
 }
@@ -275,12 +276,13 @@ func applyCompanyFilters(db *gorm.DB, industry, name, tech string) *gorm.DB {
 	if industry != "" {
 		db = db.Where("industry = ?", industry)
 	}
+	// 検索語のワイルドカード（% と _）は文字どおりに扱う（SOCAIAGENT-962）
 	if name != "" {
-		db = db.Where("name LIKE ?", "%"+name+"%")
+		db = db.Where(companyNameLikeCond, "%"+escapeCompanyNameLike(name)+"%")
 	}
 	if tech != "" {
-		like := "%" + tech + "%"
-		db = db.Where("tech_stack LIKE ? OR infra_stack LIKE ? OR cicd_tools LIKE ?", like, like, like)
+		like := "%" + escapeCompanyNameLike(tech) + "%"
+		db = db.Where("tech_stack LIKE ? ESCAPE '!' OR infra_stack LIKE ? ESCAPE '!' OR cicd_tools LIKE ? ESCAPE '!'", like, like, like)
 	}
 	return db
 }

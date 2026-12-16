@@ -3,7 +3,7 @@ package models
 import "time"
 
 // NotificationSetting は学生ごとの予定の通知の設定（SOCAIAGENT-603）。
-// テーブルは migrations/20261214123400。行が無ければ DefaultNotificationSetting として扱う。
+// テーブルは migrations/20261216140000。行が無ければ DefaultNotificationSetting として扱う。
 //
 // bool の列に GORM の default タグを付けないこと。付けると Create のとき false（ゼロ値）が既定値の true に
 // 置き換わり、通知をオフにしても保存されない（#3064 のレビュー）。初期値は DB の DEFAULT と

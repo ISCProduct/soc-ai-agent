@@ -17,6 +17,7 @@ import GitHubSkills from '@/components/github-skills'
 import { GrowthHistoryCard } from '@/components/profile/GrowthHistoryCard'
 import { ScoutPreferencesCard } from '@/components/profile/ScoutPreferencesCard'
 import { TrainingConsentCard } from '@/components/profile/TrainingConsentCard'
+import { TechnologySkillsCard } from '@/components/profile/TechnologySkillsCard'
 import { DeleteAccountDialog } from '@/components/profile/DeleteAccountDialog'
 import { ABOVE_BOTTOM_NAV_SX, SNACKBAR_AUTO_HIDE_MS } from '@/lib/sidebar-nav'
 import { PageLoading } from '@/components/common/PageLoading'
@@ -155,6 +156,13 @@ function ProfilePageContent() {
           )}
         </Box>
       </Container>
+
+      {/* 技術の3段階自己評価（SOCAIAGENT-920）。ゲストアカウントは非表示 */}
+      {!isGuest && (
+        <Container maxWidth="lg" sx={{ mb: 4 }}>
+          <TechnologySkillsCard />
+        </Container>
+      )}
 
       {/* スカウト設定（希望条件・企業への公開同意）#1094。ゲストアカウントは非表示 */}
       {!isGuest && (

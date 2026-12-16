@@ -131,16 +131,24 @@ var ErrStatusConflict = errors.New("status changed by another request")
 // UpdateStatus 選考ステータスを更新する。notes が nil ならメモは変更しない（#1084）。
 // expectedStatus は呼び出し側が読んだときの値。DB の値が違えば ErrStatusConflict を返す。
 func (r *UserApplicationStatusRepository) UpdateStatus(id uint, expectedStatus, status string, notes *string) error {
+	return r.UpdateStatusWith(context.Background(), id, expectedStatus, status, notes, nil)
+}
+
+// UpdateStatusWith は UpdateStatus に、同じ UPDATE で書く列（不採用の公開日時など）を足したもの。
+func (r *UserApplicationStatusRepository) UpdateStatusWith(ctx context.Context, id uint, expectedStatus, status string, notes *string, extra map[string]any) error {
 	now := time.Now()
 	updates := map[string]any{
 		"status":            status,
 		"status_updated_at": now,
 		"updated_at":        now,
 	}
+	for k, v := range extra {
+		updates[k] = v
+	}
 	if notes != nil {
 		updates["notes"] = *notes
 	}
-	res := r.db.Model(&models.UserApplicationStatus{}).
+	res := r.db.WithContext(ctx).Model(&models.UserApplicationStatus{}).
 		Where("id = ? AND status = ?", id, expectedStatus).
 		Updates(updates)
 	if res.Error != nil {
@@ -357,7 +365,10 @@ func (r *UserApplicationStatusRepository) CreateActive(userID, companyID, matchI
 	err := r.db.Transaction(func(tx *gorm.DB) error {
 		// 進行中（終了状態でない）の応募が既にあるか確認
 		var existing models.UserApplicationStatus
-		findErr := tx.Where("user_id = ? AND company_id = ? AND status NOT IN ?", userID, companyID, terminalStatuses).
+		// 公開日時前の不採用も進行中として数える。学生には進行中に見えているので、
+		// 新しい応募ができると不採用が漏れる（SOCAIAGENT-911）。
+		findErr := tx.Where("user_id = ? AND company_id = ? AND (status NOT IN ? OR (status = ? AND result_disclose_at > ?))",
+			userID, companyID, terminalStatuses, "rejected", time.Now()).
 			First(&existing).Error
 		switch {
 		case findErr == nil:
@@ -411,4 +422,52 @@ func (r *UserApplicationStatusRepository) RecordStatusEvent(ctx context.Context,
 func isDuplicateEntryErr(err error) bool {
 	var mysqlErr *mysql.MySQLError
 	return errors.As(err, &mysqlErr) && mysqlErr.Number == 1062
+}
+
+// ReplaceHiddenRejection は公開日時前の不採用を、学生の操作（辞退）で置き換える（SOCAIAGENT-911）。
+// 公開済み・通知済みになっていたら置き換えない（ErrStatusConflict）。通知の後に辞退で上書きしないため。
+func (r *UserApplicationStatusRepository) ReplaceHiddenRejection(ctx context.Context, id uint, status string, now time.Time) error {
+	res := r.db.WithContext(ctx).Model(&models.UserApplicationStatus{}).
+		Where("id = ? AND status = ? AND status_before_result IS NOT NULL AND result_disclose_at > ?", id, "rejected", now).
+		Updates(map[string]any{
+			"status":                          status,
+			"status_updated_at":               now,
+			"updated_at":                      now,
+			"status_before_result":            nil,
+			"status_updated_at_before_result": nil,
+		})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrStatusConflict
+	}
+	return nil
+}
+
+// ClaimDisclosedRejections は公開日時を過ぎた不採用のうち、まだ学生へ通知していないものを取り、
+// 不合格前の状態を消して通知済みにする（SOCAIAGENT-911）。
+// 条件付き UPDATE で取るので、複数のタスクで同時に走っても1件は1回だけ返す。
+func (r *UserApplicationStatusRepository) ClaimDisclosedRejections(ctx context.Context, now time.Time, limit int) ([]*models.UserApplicationStatus, error) {
+	var candidates []*models.UserApplicationStatus
+	err := r.db.WithContext(ctx).Preload("Company").
+		Where("status = ? AND result_disclose_at <= ? AND status_before_result IS NOT NULL", "rejected", now).
+		Order("id").Limit(limit).
+		Find(&candidates).Error
+	if err != nil {
+		return nil, err
+	}
+	claimed := make([]*models.UserApplicationStatus, 0, len(candidates))
+	for _, a := range candidates {
+		res := r.db.WithContext(ctx).Model(&models.UserApplicationStatus{}).
+			Where("id = ? AND status = ? AND status_before_result IS NOT NULL", a.ID, "rejected").
+			Updates(map[string]any{"status_before_result": nil, "status_updated_at_before_result": nil})
+		if res.Error != nil {
+			return claimed, res.Error
+		}
+		if res.RowsAffected == 1 {
+			claimed = append(claimed, a)
+		}
+	}
+	return claimed, nil
 }
