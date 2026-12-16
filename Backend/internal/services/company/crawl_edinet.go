@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"Backend/domain/repository"
 	"Backend/internal/models"
 	"Backend/internal/services/edinet"
+	"Backend/internal/services/houjinbangou"
 )
 
 // EDINET の有価証券報告書の取り込み（SOCAIAGENT-726）。設計は DesignDoc SOCAIAGENT-722 §3.6。
@@ -100,6 +102,8 @@ func (s *CrawlService) executeEDINETDaily(source *models.CrawlSource) error {
 	}
 
 	maxDays := edinetDaysPerRun()
+	// 関係会社の法人番号の検索結果（社名|住所 → 法人。決まらなければ nil）。同じ実行の中で使い回す。
+	lookups := map[string]*houjinbangou.Corporation{}
 	var days, matched, ingested, failed int
 	for d := start; !d.After(yesterday) && days < maxDays; d = d.AddDate(0, 0, 1) {
 		docs, err := s.edinet.ListDocuments(ctx, d)
@@ -126,7 +130,7 @@ func (s *CrawlService) executeEDINETDaily(source *models.CrawlSource) error {
 				continue
 			}
 			matched++
-			switch err := s.ingestEDINETDocument(ctx, c, doc); {
+			switch err := s.ingestEDINETDocument(ctx, c, doc, lookups); {
 			case err == nil:
 				ingested++
 			case errors.Is(err, errEDINETPermanent):
@@ -159,7 +163,7 @@ func (s *CrawlService) executeEDINETDaily(source *models.CrawlSource) error {
 }
 
 // ingestEDINETDocument は1通の有価証券報告書を取得し、数字と文章を保存する。
-func (s *CrawlService) ingestEDINETDocument(ctx context.Context, c *models.Company, doc edinet.Document) error {
+func (s *CrawlService) ingestEDINETDocument(ctx context.Context, c *models.Company, doc edinet.Document, lookups map[string]*houjinbangou.Corporation) error {
 	// 基準日は DATE の列にそのまま入る Local の0時で作る（edinetDate。関係会社の基準日と同じ）。
 	asOf := edinetDate(doc.PeriodEnd)
 	if newer, err := s.hasNewerEDINETReport(ctx, c.ID, asOf); err != nil {
@@ -214,7 +218,7 @@ func (s *CrawlService) ingestEDINETDocument(ctx context.Context, c *models.Compa
 	if err := s.researchRepo.UpsertFacts(ctx, facts); err != nil {
 		return err
 	}
-	return s.ingestEDINETAffiliates(ctx, c, doc, label, now)
+	return s.ingestEDINETAffiliates(ctx, c, doc, label, now, lookups)
 }
 
 // ingestEDINETAffiliates は「関係会社の状況」の行のうち、相手が自社の企業と1社に決まるものを資本関係として保存する。
@@ -222,7 +226,7 @@ func (s *CrawlService) ingestEDINETDocument(ctx context.Context, c *models.Compa
 // 基準日（source_as_of）は事業年度末。新しい期の値を古い期で上書きしない判定にも使う。
 // 次の書類は取り込まない: 基準日を付けられない（事業年度末が無い）、XBRL が無い、訂正有報（訂正前後の表が混ざり得る）、
 // 法人番号の API が使えない（相手を確かめられない）。
-func (s *CrawlService) ingestEDINETAffiliates(ctx context.Context, c *models.Company, doc edinet.Document, label string, now time.Time) error {
+func (s *CrawlService) ingestEDINETAffiliates(ctx context.Context, c *models.Company, doc edinet.Document, label string, now time.Time, lookups map[string]*houjinbangou.Corporation) error {
 	asOf := edinetDate(doc.PeriodEnd)
 	if s.edinetRelations == nil || doc.XBRLFlag != "1" || doc.DocTypeCode != "120" || asOf == nil {
 		return nil
@@ -232,8 +236,8 @@ func (s *CrawlService) ingestEDINETAffiliates(ctx context.Context, c *models.Com
 		return nil
 	}
 	zipBytes, err := s.edinet.FetchXBRLZip(ctx, doc.DocID)
-	if errors.Is(err, edinet.ErrRateLimited) || errors.Is(err, edinet.ErrTransport) || ctx.Err() != nil {
-		// 429・通信の失敗は取り直せば直り得るので、この日を進めない（文章・数字は本文が同じなら書き直さない）。
+	if errors.Is(err, edinet.ErrRateLimited) || errors.Is(err, edinet.ErrTransport) {
+		// 429・通信の失敗・5xx は取り直せば直り得るので、この日を進めない（文章・数字は本文が同じなら書き直さない）。
 		return err
 	}
 	if err != nil {
@@ -247,26 +251,42 @@ func (s *CrawlService) ingestEDINETAffiliates(ctx context.Context, c *models.Com
 		log.Printf("%s: doc=%s: 関係会社の状況を読めないため飛ばします", edinetDailyTarget, doc.DocID)
 		return nil
 	}
-	var saved, unmatched, skipped, lookups int
+	// 被所有の行（親会社・その他の関係会社）は1〜2行しかなく、図の要なので、検索の上限で落とさないよう先に引く。
+	slices.SortStableFunc(affiliates, func(x, y edinet.Affiliate) int {
+		switch {
+		case x.Owned == y.Owned:
+			return 0
+		case x.Owned:
+			return -1
+		}
+		return 1
+	})
+	var saved, unmatched, skipped, called int
 	for _, a := range affiliates {
 		relType, owned, ok := edinetRelationType(a)
 		if !ok || !domesticCityAddress(a.Address) {
 			skipped++
 			continue
 		}
-		if lookups >= edinetAffiliateLookupMax {
-			skipped++
-			continue
-		}
-		lookups++
-		other, err := s.matchEDINETAffiliate(ctx, c, a)
-		if err != nil {
-			if ctx.Err() != nil {
-				return err
+		key := a.Name + "|" + a.Address
+		corp, cached := lookups[key]
+		if !cached {
+			if called >= edinetAffiliateLookupMax {
+				skipped++
+				continue
 			}
-			// 法人番号の API の不調でこの書類を止め続けないよう、残りの行は飛ばして先へ進む。
-			log.Printf("%s: doc=%s: 法人番号の検索に失敗したため残りの関係会社を飛ばします", edinetDailyTarget, doc.DocID)
-			break
+			called++
+			var err error
+			if corp, err = s.numberFinder.ResolveCorporateNumber(ctx, a.Name, a.Address); err != nil {
+				// 法人番号の API の不調でこの書類を止め続けないよう、残りの行は飛ばして先へ進む。
+				log.Printf("%s: doc=%s: 法人番号の検索に失敗したため残りの関係会社を飛ばします", edinetDailyTarget, doc.DocID)
+				break
+			}
+			lookups[key] = corp
+		}
+		other, err := s.edinetAffiliateCompany(c, corp)
+		if err != nil {
+			return err
 		}
 		if other == nil {
 			unmatched++
@@ -339,13 +359,11 @@ func domesticCityAddress(addr string) bool {
 	return pref != "" && strings.ContainsAny(addr[len(pref):], "市区町村郡")
 }
 
-// matchEDINETAffiliate は表の行の相手を自社の企業から探す。表に法人番号は載らないので、国税庁の法人番号 API で
-// 社名＋住所から法人番号が1件に決まったときだけ、その法人番号を持つ有効で仮でない企業（提出会社自身を除く）を返す。
-// 決められなければ nil（その行は保存しない）。
-func (s *CrawlService) matchEDINETAffiliate(ctx context.Context, self *models.Company, a edinet.Affiliate) (*models.Company, error) {
-	corp, err := s.numberFinder.ResolveCorporateNumber(ctx, a.Name, a.Address)
-	if err != nil || corp == nil {
-		return nil, err
+// edinetAffiliateCompany は法人番号 API で決まった法人（corp）の法人番号を持つ、有効で仮でない企業（提出会社自身を除く）を返す。
+// 表に法人番号は載らないので、社名＋住所から法人番号が1件に決まったときだけ corp が非 nil になる。決められなければ nil。
+func (s *CrawlService) edinetAffiliateCompany(self *models.Company, corp *houjinbangou.Corporation) (*models.Company, error) {
+	if corp == nil {
+		return nil, nil
 	}
 	other, err := s.companyRepo.FindByCorporateNumber(corp.CorporateNumber)
 	if errors.Is(err, repository.ErrNotFound) {

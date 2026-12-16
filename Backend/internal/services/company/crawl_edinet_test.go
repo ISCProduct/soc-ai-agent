@@ -427,6 +427,8 @@ func TestCrawlService_EDINETAffiliates_LookupLimit(t *testing.T) {
 	for i := range 40 {
 		fmt.Fprintf(&rows, `<tr><td>株式会社テスト%03d</td><td>東京都港区</td><td>1</td><td>開発</td><td>100.0</td><td></td></tr>`, i)
 	}
+	// 被所有（親会社）の行は表の最後にあっても先に引く（上限で落とさない）
+	rows.WriteString(`<tr><td colspan="6">（親会社）</td></tr><tr><td>架空持株会社株式会社</td><td>東京都千代田区</td><td>1</td><td>持株</td><td>被所有 60.0</td><td></td></tr>`)
 	finder := &fakeNumberFinder{}
 	fe := &fakeEDINET{
 		docsByDate: map[string][]edinet.Document{day(-2): {annualXBRL("S1")}},
@@ -436,7 +438,25 @@ func TestCrawlService_EDINETAffiliates_LookupLimit(t *testing.T) {
 	_, err := svc.RunSource(9)
 	require.NoError(t, err)
 	assert.Len(t, finder.calls, 30)
+	assert.Equal(t, "架空持株会社株式会社|東京都千代田区", finder.calls[0], "被所有の行を先に引く")
 	assert.Equal(t, day(-1), cr.src.ProgressCursor)
+}
+
+// 同じ実行の中では、同じ社名＋住所の法人番号の検索結果を使い回す（国税庁 API を同じ問い合わせで何度も呼ばない）。
+func TestCrawlService_EDINETAffiliates_ReusesLookupInRun(t *testing.T) {
+	rows := `<tr><td colspan="6">（連結子会社）</td></tr><tr><td>株式会社テストアルファ</td><td>東京都港区</td><td>1</td><td>開発</td><td>100.0</td><td></td></tr>`
+	s1, s2 := annualXBRL("S1"), annualXBRL("S2")
+	fe := &fakeEDINET{
+		docsByDate: map[string][]edinet.Document{day(-2): {s1}, day(-1): {s2}},
+		xbrl:       map[string][]byte{"S1": affiliatesZip(t, rows), "S2": affiliatesZip(t, rows)},
+	}
+	finder := &fakeNumberFinder{byKey: map[string]string{"株式会社テストアルファ|東京都港区": "2000000000011"}}
+	svc, _, rel := newAffiliatesService(t, fe, finder, models.Company{ID: 11, CorporateNumber: "2000000000011", IsActive: true})
+	_, err := svc.RunSource(9)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"S1", "S2"}, fe.xbrlFetched)
+	assert.Len(t, finder.calls, 1, "同じ社名＋住所は1回だけ引く")
+	assert.Equal(t, 2, rel.calls, "結果を使い回しても、どちらの書類でも保存する")
 }
 
 // type=1 の取得・読み取り、法人番号の検索の失敗と、取り込まない書類の扱い。
