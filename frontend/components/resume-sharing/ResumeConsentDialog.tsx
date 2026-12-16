@@ -1,7 +1,8 @@
 'use client'
 
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, TextField, Typography } from '@mui/material'
+import { Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, TextField, Typography } from '@mui/material'
+import { Alert } from '@/components/common/Alert'
 import { resumeSharing, type ResumeOption, type ResumeShareContext } from '@/lib/resume-sharing'
 
 type Props = {
@@ -71,7 +72,7 @@ export function ResumeConsentDialog({ company, action, onClose, onSubmit, childr
             履歴書を選択して進むと、その版を{company}の担当者に共有します。共有は任意で、選考管理から取り消せます。
           </Typography>
           {loadError ? (
-            <Alert severity="warning" action={<Button onClick={() => {
+            <Alert severity="warning" role="alert" action={<Button onClick={() => {
               setLoadError(false)
               setAttempt((value) => value + 1)
             }}>再読み込み</Button>}>

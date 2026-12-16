@@ -1,7 +1,8 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, Paper, Stack, Typography } from '@mui/material'
+import { Button, Dialog, DialogActions, DialogContent, DialogTitle, Paper, Stack, Typography } from '@mui/material'
+import { Alert } from '@/components/common/Alert'
 import { resumeSharing, type ActiveResumeShare } from '@/lib/resume-sharing'
 
 export function ResumeShareManagement() {
@@ -65,7 +66,7 @@ export function ResumeShareManagement() {
             }}>共有を取り消す</Button>
           </Stack>
         ))}
-        {notice && <Alert severity="success">{notice}</Alert>}
+        {notice && <Alert severity="success" role="alert">{notice}</Alert>}
       </Stack>
       <Dialog open={Boolean(target)} onClose={pending ? undefined : () => setTarget(null)} aria-labelledby="resume-revoke-title">
         <DialogTitle id="resume-revoke-title">履歴書の共有を取り消しますか</DialogTitle>

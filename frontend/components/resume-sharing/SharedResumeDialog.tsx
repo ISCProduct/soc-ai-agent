@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from 'react'
 import dynamic from 'next/dynamic'
-import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, Typography } from '@mui/material'
+import { Button, Dialog, DialogActions, DialogContent, DialogTitle, Typography } from '@mui/material'
+import { Alert } from '@/components/common/Alert'
 import { companyAuthService } from '@/lib/company/auth'
 
 const loading = <Typography role="status">履歴書PDFを読み込んでいます</Typography>

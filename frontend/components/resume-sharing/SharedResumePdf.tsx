@@ -36,13 +36,14 @@ export default function SharedResumePdf({ url, onError }: { url: string; onError
     return () => observer.disconnect()
   }, [])
 
+  // 読み込み失敗をページ全体のエラー境界へ投げず、ビューア内の再試行へ渡す。
   return (
     <Box ref={container} sx={{ width: '100%' }}>
-      <Document file={file} options={options} loading={loading} error={null} onLoadError={onError}
+      <Document suspense={false} file={file} options={options} loading={loading} error={null} onLoadError={onError}
         onSourceError={onError} onLoadSuccess={({ numPages }) => setPages(numPages)}>
         {width > 0 && (
           <Box sx={{ display: 'flex', justifyContent: 'center' }}>
-            <Page pageNumber={page} width={width} renderAnnotationLayer={false}
+            <Page suspense={false} pageNumber={page} width={width} renderAnnotationLayer={false}
               onLoadError={onError} onRenderError={onError} loading={loading} />
           </Box>
         )}

@@ -317,7 +317,7 @@ func (c *ResumeShareController) PDF(ctx echo.Context) error {
 		// ストレージエラーに保存パスやファイル名が含まれることがあるため返さない。
 		return httpapi.NewAPIError(http.StatusInternalServerError, httpapi.ErrCodeInternalError, "共有されたPDFを読み込めません")
 	}
-	defer file.CloseFunc()
+	defer func() { _ = file.CloseFunc() }()
 	ctx.Response().Header().Set("Content-Disposition", "inline")
 	ctx.Response().Header().Set("X-Content-Type-Options", "nosniff")
 	ctx.Response().Header().Set("Content-Length", strconv.FormatInt(file.Size, 10))
