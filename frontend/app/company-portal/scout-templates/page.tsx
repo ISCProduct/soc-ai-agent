@@ -29,6 +29,7 @@ export default function CompanyPortalScoutTemplatesPage() {
   const [formError, setFormError] = useState('')
   const [deleteTarget, setDeleteTarget] = useState<ScoutTemplate | null>(null)
   const [saving, setSaving] = useState(false)
+  const [refreshingAfterDelete, setRefreshingAfterDelete] = useState(false)
   const [deleteError, setDeleteError] = useState('')
 
   const load = useCallback(async () => {
@@ -58,7 +59,7 @@ export default function CompanyPortalScoutTemplatesPage() {
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
-    if (saving) return
+    if (saving || refreshingAfterDelete) return
     if (!title.trim()) {
       setFormError('タイトルは必須です')
       return
@@ -96,8 +97,10 @@ export default function CompanyPortalScoutTemplatesPage() {
     }
     if (editingId === id) resetForm()
     setItems((current) => current.filter((item) => item.id !== id))
+    setRefreshingAfterDelete(true)
     setDeleteTarget(null)
     await load()
+    setRefreshingAfterDelete(false)
   }
 
   if (loading) {
@@ -146,7 +149,7 @@ export default function CompanyPortalScoutTemplatesPage() {
             helperText="例: {{学生名}} さんへ。{{企業名}}の採用担当です。"
           />
           <Stack direction="row" spacing={1}>
-            <Button type="submit" variant="contained" disabled={saving}>
+            <Button type="submit" variant="contained" disabled={saving || refreshingAfterDelete}>
               {saving ? '保存中…' : editingId ? 'テンプレートを更新' : 'テンプレートを保存'}
             </Button>
             {editingId && (
@@ -188,7 +191,7 @@ export default function CompanyPortalScoutTemplatesPage() {
                 <Button
                   size="small"
                   color="error"
-                  disabled={saving}
+                  disabled={saving || refreshingAfterDelete}
                   onClick={() => {
                     setDeleteError('')
                     setDeleteTarget(t)

@@ -118,9 +118,12 @@ describe('スカウトテンプレート', () => {
 
   it('削除を続けて押しても1回で、失敗したら知らせてもう一度押せる', async () => {
     const pending = deferred<void>()
+    scouts.listTemplates.mockResolvedValueOnce({
+      items: [template(3, '既存', '本文'), template(4, '別のテンプレート', '別の本文')],
+    })
     scouts.deleteTemplate.mockReturnValueOnce(pending.promise)
     render(<ScoutTemplatesPage />)
-    fireEvent.click(await screen.findByRole('button', { name: '削除' }))
+    fireEvent.click((await screen.findAllByRole('button', { name: '削除' }))[0])
     const dialog = screen.getByRole('dialog')
     const remove = within(dialog).getByRole('button', { name: '削除する' })
     const cancel = within(dialog).getByRole('button', { name: 'キャンセル' })
@@ -141,7 +144,10 @@ describe('スカウトテンプレート', () => {
     expect(scouts.deleteTemplate).toHaveBeenCalledTimes(2)
     await waitFor(() => expect(dialog).not.toBeInTheDocument())
     expect(screen.queryByText('既存')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '削除' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'テンプレートを保存' })).toBeDisabled()
     await act(async () => refresh.reject(new Error('一覧を取得できませんでした')))
     expect(screen.getByRole('alert')).toHaveTextContent('一覧を取得できませんでした')
+    expect(screen.getByRole('button', { name: '削除' })).toBeEnabled()
   })
 })
