@@ -78,6 +78,7 @@ export function useResultsData() {
   const [emailSending, setEmailSending] = useState(false)
   const [favoritingId, setFavoritingId] = useState<number | null>(null)
   const [feedbackingId, setFeedbackingId] = useState<number | null>(null)
+  const [resumeConsentTarget, setResumeConsentTarget] = useState<Company | null>(null)
   const [applyingId, setApplyingId] = useState<number | null>(null)
   // 応募を受け付けているか。取得できるまでは閉じている扱い（SOCAIAGENT-403）
   const [applyEnabled, setApplyEnabled] = useState(false)
@@ -473,11 +474,11 @@ export function useResultsData() {
       setLowMatchTarget(company)
       return
     }
-    await runApply(company)
+    setResumeConsentTarget(company)
   }
 
   const runApply = async (company: Company) => {
-    if (!company.matchId) return
+    if (!company.matchId) return null
     setApplyingId(company.matchId)
     try {
       const res = await fetch('/api/applications', {
@@ -503,6 +504,7 @@ export function useResultsData() {
           actionHref: '/applications',
           actionLabel: '選考管理を見る',
         })
+        return { company_id: Number(company.id), application_id: data.id as number }
       } else {
         // 403 は「受付が閉じた」とは限らない（他人の match への応募もある）。決めつけず取り直す。
         if (res.status === 403) setApplyEnabled(await fetchApplyEnabled(authService.getUserFetchHeaders()))
@@ -518,6 +520,7 @@ export function useResultsData() {
     } finally {
       setApplyingId(null)
     }
+    return null
   }
 
   const handleCloseDetail = () => {
@@ -585,12 +588,14 @@ export function useResultsData() {
     lowMatchTarget,
     // ダイアログを閉じるだけ。応募APIは呼ばない
     cancelLowMatchApply: () => setLowMatchTarget(null),
-    // 学生が「このまま応募する」を選んだとき。確認済みなので runApply へ直行する
-    confirmLowMatchApply: async () => {
+    confirmLowMatchApply: () => {
       const target = lowMatchTarget
       setLowMatchTarget(null)
-      if (target) await runApply(target)
+      if (target) setResumeConsentTarget(target)
     },
+    resumeConsentTarget,
+    closeResumeConsent: () => setResumeConsentTarget(null),
+    submitApplication: () => resumeConsentTarget ? runApply(resumeConsentTarget) : Promise.resolve(null),
     handleCloseDetail,
     handleCloseSnackbar,
     navigate,

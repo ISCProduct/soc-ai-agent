@@ -41,6 +41,7 @@ export interface StudentFilters {
 }
 
 export interface StudentDetail {
+  scout_accepted?: boolean
   analysis: {
     user_id: number
     name: string

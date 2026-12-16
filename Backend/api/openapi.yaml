@@ -2247,6 +2247,63 @@ paths:
         "403": { description: 他の利用者の書類 }
         "404": { description: レビュー前で、まだ書類が用意できていない }
 
+  /api/resume-shares:
+    get:
+      tags: [resume]
+      summary: 学生本人の有効な履歴書共有を一覧で返す
+      security: [{ userToken: [] }]
+      responses:
+        "200": { description: 共有の ID・企業名・ファイル名・共有日時の一覧 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { description: 学生本人のセッションが必要 }
+    post:
+      tags: [resume]
+      summary: 応募または承諾済みスカウトの企業へ選択した版の履歴書PDFを共有する
+      security: [{ userToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [resume_document_id, company_id]
+              oneOf:
+                - required: [application_id]
+                - required: [scout_id]
+              properties:
+                resume_document_id: { type: integer, minimum: 1 }
+                company_id: { type: integer, minimum: 1 }
+                application_id: { type: integer, minimum: 1 }
+                scout_id: { type: integer, minimum: 1 }
+      responses:
+        "201": { description: 共有記録。同じ有効な共有の再送では同じ記録を返す }
+        "400": { description: 入力またはPDFの種類が不正 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { description: 学生本人の履歴書ではない }
+        "409": { description: 応募・承諾が無い、別の版を共有済み、または取り消し済み }
+
+  /api/resume-shares/documents:
+    get:
+      tags: [resume]
+      summary: 学生本人が共有できる元の履歴書PDFの版を一覧で返す
+      security: [{ userToken: [] }]
+      responses:
+        "200": { description: 版の ID・ファイル名・登録日時の一覧 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { description: 学生本人のセッションが必要 }
+
+  /api/resume-shares/{id}:
+    delete:
+      tags: [resume]
+      summary: 履歴書共有を取り消す
+      security: [{ userToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      responses:
+        "204": { description: 取り消し済み }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { description: 本人の共有記録ではない }
+
   # ── es（認証なし。レート制限のみ）────────────────────
   /api/es/rewrite:
     post:
@@ -6939,6 +6996,67 @@ paths:
         "200":
           description: 成功
         "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/company-portal/applications/{id}/resume:
+    get:
+      tags: [company-portal]
+      summary: 自社への応募で共有されたPDFの閲覧情報を取得する
+      security: [{ companyCookie: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      responses:
+        "200":
+          description: 共有中は署名付きURL。未共有・取り消し時は理由のみ。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [shared]
+                properties:
+                  shared: { type: boolean }
+                  reason: { type: string, enum: [not_shared, revoked] }
+                  url: { type: string }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { description: 他社の応募または自社との関係が無い学生、あるいは企業審査未完了 }
+
+  /api/company-portal/students/{userID}/resume:
+    get:
+      tags: [company-portal]
+      summary: 自社スカウトへの承諾で共有されたPDFの閲覧情報を取得する
+      security: [{ companyCookie: [] }]
+      parameters:
+        - { name: userID, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      responses:
+        "200":
+          description: 共有中は署名付きURL。未共有・取り消し時は理由のみ。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [shared]
+                properties:
+                  shared: { type: boolean }
+                  reason: { type: string, enum: [not_shared, revoked] }
+                  url: { type: string }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { description: 他社の応募または自社との関係が無い学生、あるいは企業審査未完了 }
+
+  /api/company-portal/resume-pdf:
+    get:
+      tags: [company-portal]
+      summary: 企業ポータルのPDFビューア向けに共有中の履歴書PDFを配信する
+      security: [{ companyCookie: [] }]
+      parameters:
+        - { name: X-Resume-View, in: header, required: true, schema: { type: string }, description: 閲覧URLのフラグメント }
+      responses:
+        "200":
+          description: キャッシュ不可のPDF
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { description: 署名が無効または期限切れ、別担当者、あるいは共有取り消し済み }
+        "404": { description: ファイルを読み込めない }
 
   /api/company-portal/applications/{id}/status:
     patch:

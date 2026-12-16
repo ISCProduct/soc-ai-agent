@@ -23,11 +23,11 @@ afterEach(() => {
 })
 
 function mockApplications(applications: unknown[]) {
-  global.fetch = jest.fn().mockResolvedValue({
+  global.fetch = jest.fn(async (url: string) => ({
     ok: true,
     status: 200,
-    json: async () => ({ applications, total: applications.length }),
-  }) as unknown as typeof fetch
+    json: async () => url === '/api/bff/resume-shares' ? [] : { applications, total: applications.length },
+  })) as unknown as typeof fetch
 }
 
 const future = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()

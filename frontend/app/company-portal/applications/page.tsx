@@ -33,6 +33,7 @@ import { applicationMark } from '@/lib/company/marks'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ListSkeleton } from '@/components/common/ListSkeleton'
 import { SelectionBoard } from '@/components/company-portal/SelectionBoard'
+import { SharedResumeDialog } from '@/components/resume-sharing/SharedResumeDialog'
 import { InterviewDialog } from '@/components/company-portal/InterviewDialog'
 import { RejectDialog } from '@/components/company-portal/RejectDialog'
 import {
@@ -77,6 +78,7 @@ export default function CompanyPortalApplicationsPage() {
   const [error, setError] = useState('')
   const [updatingId, setUpdatingId] = useState<number | null>(null)
   const [view, setView] = useState<View>('list')
+  const [resumeApplication, setResumeApplication] = useState<number | null>(null)
   const [rejecting, setRejecting] = useState<Rejecting | null>(null)
   const [scheduling, setScheduling] = useState<ApplicationListItem | null>(null)
   const [notice, setNotice] = useState('')
@@ -320,6 +322,7 @@ export default function CompanyPortalApplicationsPage() {
                           非公開の学生
                         </Typography>
                       )}
+                      <Button size="small" onClick={() => setResumeApplication(item.id)}>履歴書を見る</Button>
                     </TableCell>
                     <TableCell>
                       <MarkLabel {...applicationMark(item.status)} />
@@ -395,6 +398,9 @@ export default function CompanyPortalApplicationsPage() {
         </Box>
       )}
 
+      {resumeApplication !== null && (
+        <SharedResumeDialog scope="applications" id={resumeApplication} onClose={() => setResumeApplication(null)} />
+      )}
       {rejecting && (
         <RejectDialog
           key={rejecting.item.id}

@@ -17,6 +17,7 @@ import {
 } from '@mui/material'
 import { PageContainer } from '@/components/admin/PageContainer'
 import { companyAuthService } from '@/lib/company/auth'
+import { SharedResumeDialog } from '@/components/resume-sharing/SharedResumeDialog'
 import { companyStudentService, StudentDetail, StudentTag } from '@/lib/company/students'
 import { SendScoutDialog } from '@/components/company-portal/SendScoutDialog'
 
@@ -38,6 +39,7 @@ function parseJsonList(raw: string): string[] {
 }
 
 export function StudentDetailContent({ userId }: { userId: number }) {
+  const [resumeOpen, setResumeOpen] = useState(false)
   const router = useRouter()
   const [detail, setDetail] = useState<StudentDetail | null>(null)
   const [tags, setTags] = useState<StudentTag[]>([])
@@ -135,6 +137,10 @@ export function StudentDetailContent({ userId }: { userId: number }) {
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
         学生プロフィール
       </Typography>
+      {detail.scout_accepted && (
+        <Button variant="outlined" sx={{ mb: 2 }} onClick={() => setResumeOpen(true)}>共有された履歴書を見る</Button>
+      )}
+      {resumeOpen && <SharedResumeDialog key={userId} scope="students" id={userId} onClose={() => setResumeOpen(false)} />}
 
       <Card elevation={0} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '10px', mb: 3 }}>
         <CardContent>
