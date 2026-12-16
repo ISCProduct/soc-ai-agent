@@ -17,6 +17,7 @@ function setup(overrides: Partial<React.ComponentProps<typeof HomeRightPanel>> =
     guidances: [] as StudentGuidance[],
     guidanceLoadFailed: false,
     guidanceError: '',
+    onCloseGuidanceError: jest.fn(),
     dismissingIds: new Set<number>(),
     onDismissGuidance: jest.fn(),
     onRetryGuidances: jest.fn(),

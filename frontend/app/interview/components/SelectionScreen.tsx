@@ -1,5 +1,6 @@
 'use client'
 
+import { ErrorState } from '@/components/common/ErrorState'
 import { useEffect, type Dispatch, type KeyboardEvent, type SetStateAction } from 'react'
 import {
   Box,
@@ -704,12 +705,7 @@ export default function SelectionScreen({
                       <Typography sx={{ fontSize: 12, color: '#92400e' }}>企業情報を読み込み中...</Typography>
                     </Box>
                   ) : hintsError ? (
-                    <Alert
-                      severity="error"
-                      action={<Button color="inherit" size="small" onClick={onRetryHints}>再試行</Button>}
-                    >
-                      面接傾向を取得できませんでした。面接は開始できます。{hintsError}
-                    </Alert>
+                    <ErrorState title="面接傾向を取得できませんでした。" onRetry={onRetryHints} retryLabel="再試行" description="面接は開始できます。" />
                   ) : companyHints && (companyHints.style_tags.length > 0 || companyHints.top_questions.length > 0 || companyHints.company_brief) ? (
                     <Stack spacing={1.5}>
                       {companyHints.company_brief ? (

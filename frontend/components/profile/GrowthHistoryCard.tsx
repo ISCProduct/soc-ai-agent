@@ -1,5 +1,6 @@
 'use client'
 
+import { ErrorState } from '@/components/common/ErrorState'
 import { useEffect, useState } from 'react'
 import {
   AlertTitle,
@@ -14,7 +15,6 @@ import {
   Typography,
 } from '@mui/material'
 import { authService } from '@/lib/auth'
-import { Alert } from '@/components/common/Alert'
 import { userFacingApiMessage } from '@/lib/user-facing-error'
 
 // httpOnly Cookie のトークンは middleware が BFF 経由の要求にだけ付ける。Backend 直叩きは 401 になる（SOCAIAGENT-917）
@@ -110,18 +110,7 @@ export function GrowthHistoryCard() {
         )}
 
         {!loading && error && (
-          <Alert
-            severity="error"
-            sx={{ mt: 2 }}
-            action={
-              <Button color="inherit" size="small" onClick={() => setRetryToken((n) => n + 1)}>
-                再読み込み
-              </Button>
-            }
-          >
-            <AlertTitle>成長の記録を読み込めませんでした</AlertTitle>
-            {error}
-          </Alert>
+          <ErrorState title="成長の記録を読み込めませんでした" onRetry={() => setRetryToken((n) => n + 1)} description={error} />
         )}
 
         {!loading && !error && history && history.points.length === 0 && (

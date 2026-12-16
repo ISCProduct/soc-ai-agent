@@ -1,5 +1,7 @@
 'use client'
 
+import { ErrorAlert } from '@/components/common/ErrorAlert'
+import { ErrorState } from '@/components/common/ErrorState'
 import Link from 'next/link'
 import { formatDateTime } from '@/lib/i18n/format'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -42,12 +44,15 @@ function formatWhen(iso: string): string {
 export default function PageContent() {
   const router = useRouter()
   const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
+  const [actionError, setActionError] = useState('')
+  const [loadError, setLoadError] = useState('')
+  const failedOffset = useRef(0)
   const [items, setItems] = useState<StudentScout[]>([])
   const [total, setTotal] = useState(0)
   const [offset, setOffset] = useState(0)
   const [blockedIds, setBlockedIds] = useState<number[]>([])
   const [opened, setOpened] = useState<StudentScout | null>(null)
+  const [blockError, setBlockError] = useState('')
   const [blockTarget, setBlockTarget] = useState<StudentScout | null>(null)
   const [pendingId, setPendingId] = useState<number | null>(null)
   const [contactShareEnabled, setContactShareEnabled] = useState(false)
@@ -59,7 +64,9 @@ export default function PageContent() {
 
   const load = useCallback(async (nextOffset: number) => {
     const seq = ++loadSeq.current
-    setError('')
+    failedOffset.current = nextOffset
+    setLoadError('')
+    setLoading(true)
     try {
       const data = await studentScoutService.list({ limit: PAGE_SIZE, offset: nextOffset })
       if (seq !== loadSeq.current) return
@@ -68,9 +75,9 @@ export default function PageContent() {
       setBlockedIds(data.blocked_company_ids || [])
       setContactShareEnabled(data.contact_share_enabled === true)
       setOffset(nextOffset)
-    } catch (e) {
+    } catch {
       if (seq !== loadSeq.current) return
-      setError(e instanceof Error ? e.message : 'スカウトを取得できませんでした')
+      setLoadError('スカウトを取得できませんでした')
     } finally {
       if (seq === loadSeq.current) setLoading(false)
     }
@@ -88,6 +95,7 @@ export default function PageContent() {
   const beginAction = (id: number) => {
     const seq = (actionSeq.current[id] ?? 0) + 1
     actionSeq.current[id] = seq
+    setActionError('')
     setPendingId(id)
     return seq
   }
@@ -103,9 +111,9 @@ export default function PageContent() {
         prev.map((x) => (x.id === s.id ? { ...x, status: viewed.status } : x)),
       )
       setOpened({ ...s, status: viewed.status, message: viewed.message || s.message })
-    } catch (e) {
+    } catch {
       if (!isCurrentAction(s.id, seq)) return
-      setError(e instanceof Error ? e.message : '内容を開けませんでした')
+      setActionError('内容を開けませんでした')
     } finally {
       if (isCurrentAction(s.id, seq)) setPendingId((cur) => (cur === s.id ? null : cur))
     }
@@ -128,9 +136,9 @@ export default function PageContent() {
       if (shareEmail && !res.contact_shared_at) {
         setNotice('承諾しました。メールアドレスは開示されていません。')
       }
-    } catch (e) {
+    } catch {
       if (!isCurrentAction(id, seq)) return
-      setError(e instanceof Error ? e.message : '承諾に失敗しました')
+      setActionError('承諾に失敗しました')
     } finally {
       if (isCurrentAction(id, seq)) setPendingId((cur) => (cur === id ? null : cur))
     }
@@ -159,21 +167,22 @@ export default function PageContent() {
       const res = await studentScoutService.decline(id)
       if (!isCurrentAction(id, seq)) return
       setItems((prev) => prev.map((x) => (x.id === id ? { ...x, status: res.status } : x)))
-    } catch (e) {
+    } catch {
       if (!isCurrentAction(id, seq)) return
-      setError(e instanceof Error ? e.message : '辞退に失敗しました')
+      setActionError('辞退に失敗しました')
     } finally {
       if (isCurrentAction(id, seq)) setPendingId((cur) => (cur === id ? null : cur))
     }
   }
 
   const block = async (s: StudentScout) => {
+    setBlockError('')
     try {
       await studentScoutService.blockCompany(s.company_id)
       setBlockedIds((prev) => (prev.includes(s.company_id) ? prev : [...prev, s.company_id]))
       setBlockTarget(null)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'ブロックに失敗しました')
+    } catch {
+      setBlockError('ブロックに失敗しました')
     }
   }
 
@@ -196,18 +205,9 @@ export default function PageContent() {
         企業からのオファーを確認できます。承諾すると、その企業に氏名・学校・写真が見えるようになります。
       </Typography>
 
-      {error && (
-        <Alert
-          severity="error"
-          sx={{ mb: 2 }}
-          action={
-            <Button color="inherit" size="small" onClick={() => void load(offset)}>
-              再読み込み
-            </Button>
-          }
-        >
-          {error}
-        </Alert>
+      <ErrorAlert error={actionError} onClose={() => setActionError('')} />
+      {loadError && (
+        <ErrorState title={loadError} onRetry={() => void load(failedOffset.current)} />
       )}
 
       {notice && (
@@ -222,7 +222,7 @@ export default function PageContent() {
         </Alert>
       )}
 
-      {items.length === 0 && total === 0 && !error ? (
+      {items.length === 0 && total === 0 && !loadError ? (
         <Paper variant="outlined">
           <EmptyState
             title="届いているスカウトはまだありません"
@@ -277,7 +277,7 @@ export default function PageContent() {
                     このスカウトを辞退
                   </Button>
                 )}
-                <Button size="small" color="error" onClick={() => setBlockTarget(s)}>
+                <Button size="small" color="error" onClick={() => { setBlockError(''); setBlockTarget(s) }}>
                   この企業をブロック
                 </Button>
               </Stack>
@@ -356,6 +356,7 @@ export default function PageContent() {
       >
         <DialogTitle id="scout-block-title">この企業をブロックしますか</DialogTitle>
         <DialogContent>
+          <ErrorAlert error={blockError} onClose={() => setBlockError('')} />
           <Typography id="scout-block-description">
             {blockTarget?.company_name}
             からの新しいスカウトは届かなくなります。すでに届いている文面は履歴に残ります。

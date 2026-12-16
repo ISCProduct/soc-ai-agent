@@ -1,5 +1,6 @@
 'use client'
 
+import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { useState, useEffect, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import {
@@ -77,9 +78,7 @@ function ResetPasswordForm() {
           </Typography>
 
           {error && (
-            <Alert severity="error" sx={{ mb: 2 }}>
-              {error}
-            </Alert>
+            <ErrorAlert error={error} sx={{ mb: 2 }} onClose={() => setError('')} />
           )}
 
           {success ? (

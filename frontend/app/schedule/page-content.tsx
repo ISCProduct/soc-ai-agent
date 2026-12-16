@@ -1,5 +1,7 @@
 'use client'
 
+import { ErrorState } from '@/components/common/ErrorState'
+import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { useEffect, useRef, useState, useCallback, type KeyboardEvent } from 'react'
 import { formatDateTime } from '@/lib/i18n/format'
 import { useRouter } from 'next/navigation'
@@ -20,7 +22,6 @@ import {
   Tooltip,
   Typography,
 } from '@mui/material'
-import { Alert } from '@/components/common/Alert'
 import { scheduleStageColor } from '@/lib/design/tokens'
 import { SCHEDULE_STAGES, SCHEDULE_STAGE_TEXT, type ScheduleStage } from '@/lib/student-theme'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
@@ -116,7 +117,9 @@ export default function PageContent() {
   const router = useRouter()
   const [userId, setUserId] = useState<number | null>(null)
   const [events, setEvents] = useState<ScheduleEvent[]>([])
-  const [error, setError] = useState<string | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+  const eventsRequest = useRef(0)
   // 追加・編集ダイアログの保存失敗。画面側の error に出すとダイアログの裏に隠れて見えない
   const [dialogError, setDialogError] = useState<string | null>(null)
   const [loaded, setLoaded] = useState(false)
@@ -140,21 +143,24 @@ export default function PageContent() {
 
   const fetchEvents = useCallback(async () => {
     if (!userId) return
+    const request = ++eventsRequest.current
+    setLoaded(false)
+    setLoadError(null)
     try {
       const res = await fetch('/api/schedule')
       if (!res.ok) throw new Error('スケジュールの取得に失敗しました')
       const data = await res.json()
-      setEvents(Array.isArray(data) ? data : [])
-      setError(null)
-    } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : 'スケジュールの取得に失敗しました')
+      if (request === eventsRequest.current) setEvents(Array.isArray(data) ? data : [])
+    } catch {
+      if (request === eventsRequest.current) setLoadError('スケジュールの取得に失敗しました')
     } finally {
-      setLoaded(true)
+      if (request === eventsRequest.current) setLoaded(true)
     }
   }, [userId])
 
   useEffect(() => {
-    fetchEvents()
+    void fetchEvents()
+    return () => { ++eventsRequest.current }
   }, [fetchEvents])
 
   const eventsOnDay = (date: Date) => {
@@ -269,6 +275,7 @@ export default function PageContent() {
   }
 
   const handleDelete = async (id: number) => {
+    setDeleteError(null)
     if (!userId) return
     // 編集ダイアログから削除した場合も閉じる。失敗時のエラーは画面側に出すため
     setDialogOpen(false)
@@ -276,8 +283,8 @@ export default function PageContent() {
       const res = await fetch(`/api/schedule/${id}`, { method: 'DELETE' })
       if (!res.ok && res.status !== 204) throw new Error('削除に失敗しました')
       await fetchEvents()
-    } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : String(e))
+    } catch {
+      setDeleteError('イベントを削除できませんでした。もう一度お試しください。')
     } finally {
       setDeleteTargetId(null)
     }
@@ -321,10 +328,9 @@ export default function PageContent() {
           </Button>
         </Box>
 
-        {error && (
-          <Alert severity="error" onClose={() => setError(null)} sx={{ mb: 2 }}>
-            {error}
-          </Alert>
+        <ErrorAlert error={deleteError} onClose={() => setDeleteError(null)} />
+        {loadError && (
+          <ErrorState title={loadError} onRetry={() => void fetchEvents()} />
         )}
 
         {/* Calendar */}
@@ -510,7 +516,7 @@ export default function PageContent() {
 
         {!loaded ? (
           <ListSkeleton rows={2} label="予定を読み込み中" />
-        ) : !error && events.filter(ev => {
+        ) : !loadError && events.filter(ev => {
           const d = new Date(ev.scheduled_at)
           return d.getFullYear() === viewYear && d.getMonth() === viewMonth
         }).length === 0 && (
@@ -528,9 +534,7 @@ export default function PageContent() {
         <DialogTitle id="schedule-event-form-title">{editingId ? 'イベントを編集' : 'イベントを追加'}</DialogTitle>
         <DialogContent>
           {dialogError && (
-            <Alert severity="error" sx={{ mt: 1 }}>
-              {dialogError}
-            </Alert>
+            <ErrorAlert error={dialogError} sx={{ mt: 1 }} onClose={() => setDialogError(null)} />
           )}
           <Stack spacing={2} mt={1}>
             <TextField

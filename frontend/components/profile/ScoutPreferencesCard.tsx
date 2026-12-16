@@ -1,5 +1,7 @@
 'use client'
 
+import { ErrorState } from '@/components/common/ErrorState'
+import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { FormEvent, useEffect, useState } from 'react'
 import {
   Box,
@@ -43,20 +45,25 @@ export function ScoutPreferencesCard() {
   const [industries, setIndustries] = useState<IndustryOption[]>([])
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [loadFailed, setLoadFailed] = useState(false)
+  const [loadAttempt, setLoadAttempt] = useState(0)
   const [error, setError] = useState('')
   const [saved, setSaved] = useState(false)
 
   useEffect(() => {
+    let active = true
+    setLoading(true)
+    setLoadFailed(false)
     const headers = authService.getUserFetchHeaders()
     Promise.all([
       fetch(`/api/bff/user/preferences`, { headers }).then((r) =>
         r.ok ? r.json() : Promise.reject(new Error('failed')),
       ),
       fetch(`/api/bff/user/industries`, { headers })
-        .then((r) => (r.ok ? r.json() : { items: [] }))
-        .catch(() => ({ items: [] })),
+        .then((r) => r.ok ? r.json() : Promise.reject(new Error('failed'))),
     ])
       .then(([pref, industryRes]) => {
+        if (!active) return
         setPrefs({
           desired_industry_id: pref.desired_industry_id ?? null,
           desired_location: pref.desired_location ?? '',
@@ -65,9 +72,10 @@ export function ScoutPreferencesCard() {
         })
         setIndustries((industryRes.items as IndustryOption[]) || [])
       })
-      .catch(() => setError('希望条件の取得に失敗しました'))
-      .finally(() => setLoading(false))
-  }, [])
+      .catch(() => { if (active) setLoadFailed(true) })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [loadAttempt])
 
   const save = async (e: FormEvent) => {
     e.preventDefault()
@@ -94,13 +102,17 @@ export function ScoutPreferencesCard() {
     }
   }
 
-  if (loading) {
+  if (loading || loadFailed) {
     return (
       <Card elevation={0} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '10px' }}>
         <CardContent>
-          <Box sx={{ display: 'flex', justifyContent: 'center', py: 3 }}>
-            <CircularProgress size={24} />
-          </Box>
+          {loading ? (
+            <Box sx={{ display: 'flex', justifyContent: 'center', py: 3 }}>
+              <CircularProgress size={24} aria-label="スカウト設定を読み込み中" />
+            </Box>
+          ) : (
+            <ErrorState title="希望条件の取得に失敗しました" onRetry={() => setLoadAttempt((attempt) => attempt + 1)} />
+          )}
         </CardContent>
       </Card>
     )
@@ -122,9 +134,7 @@ export function ScoutPreferencesCard() {
         </Typography>
 
         {error && (
-          <Alert severity="error" sx={{ mb: 2 }}>
-            {error}
-          </Alert>
+          <ErrorAlert error={error} sx={{ mb: 2 }} onClose={() => setError('')} />
         )}
         {saved && (
           <Alert role="alert" severity="success" sx={{ mb: 2 }}>

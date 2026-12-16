@@ -1,5 +1,6 @@
 'use client'
 
+import { ErrorState } from '@/components/common/ErrorState'
 import { useEffect, useRef, useState } from 'react'
 import {
   Box,
@@ -50,6 +51,7 @@ export default function InterviewSummary({ report, utterances, userId, theme = '
   const textSecondary = isDark ? UI.nightSoft : UI.inkSoft
   const textMuted = isDark ? UI.nightMuted : UI.inkFaint
 
+  const [suggestionsAttempt, setSuggestionsAttempt] = useState(0)
   const [suggestions, setSuggestions] = useState<PhraseSuggestion[] | null>(null)
   const [suggestionsLoading, setSuggestionsLoading] = useState(false)
   const [suggestionsError, setSuggestionsError] = useState<string | null>(null)
@@ -63,16 +65,19 @@ export default function InterviewSummary({ report, utterances, userId, theme = '
 
   useEffect(() => {
     if (!userId || !report.session_id) return
+    let active = true
     setSuggestionsLoading(true)
     setSuggestionsError(null)
     interviewApi.getPhraseSuggestions(report.session_id, userId)
-      .then(setSuggestions)
+      .then((data) => { if (active) setSuggestions(data) })
       .catch(() => {
+        if (!active) return
         setSuggestions(null)
         setSuggestionsError('言い換え提案の取得に失敗しました')
       })
-      .finally(() => setSuggestionsLoading(false))
-  }, [report.session_id, userId])
+      .finally(() => { if (active) setSuggestionsLoading(false) })
+    return () => { active = false }
+  }, [report.session_id, userId, suggestionsAttempt])
 
   useEffect(() => {
     sourceRequestId.current += 1
@@ -226,22 +231,11 @@ export default function InterviewSummary({ report, utterances, userId, theme = '
       )}
 
       {sourceError && (
-        <Alert
-          severity="error"
-          action={
-            <Button
-              color="inherit"
-              size="small"
-              onClick={() => {
-                if (activeUtteranceId !== null) void showEvidenceUtterance(activeUtteranceId)
-              }}
-            >
-              再試行
-            </Button>
-          }
-        >
-          {sourceError}
-        </Alert>
+        <ErrorState
+          title={sourceError}
+          onRetry={activeUtteranceId === null ? undefined : () => void showEvidenceUtterance(activeUtteranceId)}
+          retryLabel="再試行"
+        />
       )}
 
       {sourceUtterances !== null && activeUtteranceId !== null && (
@@ -367,7 +361,7 @@ export default function InterviewSummary({ report, utterances, userId, theme = '
               <Typography variant="body2" sx={{ color: textMuted }}>分析中...</Typography>
             </Box>
           ) : suggestionsError ? (
-            <Alert severity="error">{suggestionsError}</Alert>
+            <ErrorState title={suggestionsError} onRetry={() => setSuggestionsAttempt((attempt) => attempt + 1)} />
           ) : suggestions && suggestions.length > 0 ? (
             <>
             {copyError && (

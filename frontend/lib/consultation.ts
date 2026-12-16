@@ -1,3 +1,4 @@
+import { UserFacingApiError } from '@/lib/user-facing-error'
 import { authService } from '@/lib/auth'
 
 /** 教員と学生の相談（案内への返信・学生からの質問、#2028）。 */
@@ -51,9 +52,17 @@ export function countConsultationChars(value: string): number {
   return Array.from(value.trim()).length
 }
 
+const CONSULTATION_REJECTION_MESSAGES = new Set([
+  'メッセージを入力してください',
+  'メッセージは1000文字以内にしてください',
+  '先生がまだ答えていない質問が5件あります。返事が届いてから、新しく質問してください',
+  '学校が登録されていないため、先生に質問を送れません。プロフィールで学校を設定してください',
+])
+
 async function readError(res: Response, fallback: string): Promise<never> {
   const data = (await res.json().catch(() => ({}))) as { message?: string; error?: string }
-  throw new Error(data.message || data.error || fallback)
+  const message = data.message || data.error || ''
+  throw new UserFacingApiError(CONSULTATION_REJECTION_MESSAGES.has(message) ? message : fallback, res.status)
 }
 
 // ---- 学生（同一オリジンの /api/user/consultations を通す） ----

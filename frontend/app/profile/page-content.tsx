@@ -190,6 +190,7 @@ function ProfilePageContent() {
         open={deleteAccount.open}
         deleting={deleteAccount.deleting}
         error={deleteAccount.error}
+        onDismissError={deleteAccount.dismissError}
         onClose={deleteAccount.close}
         onConfirm={deleteAccount.confirm}
       />

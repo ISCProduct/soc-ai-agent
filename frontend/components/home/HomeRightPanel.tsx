@@ -1,9 +1,10 @@
 'use client'
 
+import { ErrorState } from '@/components/common/ErrorState'
+import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { useCallback, useEffect, useState } from 'react'
 import NextLink from 'next/link'
 import { Box, Button, ButtonBase, Skeleton, Typography } from '@mui/material'
-import { Alert } from '@/components/common/Alert'
 import { HOME_COLORS, HOME_LAYOUT } from '@/lib/home-theme'
 import { canDismiss, type StudentGuidance } from '@/lib/teacher-guidance'
 import { type NextAction } from '@/lib/next-actions'
@@ -14,8 +15,10 @@ import { NoticeStack, type Notice } from './NoticeStack'
 interface HomeRightPanelProps {
   guidances: StudentGuidance[]
   guidanceLoadFailed: boolean
+  guidanceLoading?: boolean
   /** 案内を既読にできなかったときの文言 */
   guidanceError: string
+  onCloseGuidanceError: () => void
   dismissingIds: Set<number>
   onDismissGuidance: (id: number) => void
   onRetryGuidances: () => void
@@ -38,7 +41,9 @@ const MAX_SCHEDULE_ITEMS = 3
 export function HomeRightPanel({
   guidances,
   guidanceLoadFailed,
+  guidanceLoading = false,
   guidanceError,
+  onCloseGuidanceError,
   dismissingIds,
   onDismissGuidance,
   onRetryGuidances,
@@ -80,19 +85,11 @@ export function HomeRightPanel({
           先生から
         </Typography>
         {guidanceLoadFailed && (
-          <Alert
-            severity="error"
-            action={
-              <Button color="inherit" size="small" onClick={onRetryGuidances}>
-                再読み込み
-              </Button>
-            }
-          >
-            先生からの案内を読み込めませんでした。通信状況を確認して再読み込みしてください
-          </Alert>
+          <ErrorState title="先生からの案内を読み込めませんでした" onRetry={onRetryGuidances} />
         )}
-        {guidanceError && <Alert severity="error">{guidanceError}</Alert>}
-        {!guidanceLoadFailed && guidances.length === 0 && (
+        {guidanceError && <ErrorAlert error={guidanceError} sx={{ mb: 0 }} onClose={onCloseGuidanceError} />}
+        {guidanceLoading && guidances.length === 0 && <Skeleton variant="text" aria-label="先生からの案内を読み込み中" />}
+        {!guidanceLoading && !guidanceLoadFailed && guidances.length === 0 && (
           <Typography sx={bodyText}>先生からの案内はありません。</Typography>
         )}
         {guidances.map((g) => (
@@ -144,16 +141,7 @@ export function HomeRightPanel({
         </Typography>
         {schedule.kind === 'loading' && <Skeleton variant="text" aria-label="予定を読み込み中" height={28} />}
         {schedule.kind === 'error' && (
-          <Alert
-            severity="error"
-            action={
-              <Button color="inherit" size="small" onClick={loadSchedule}>
-                再読み込み
-              </Button>
-            }
-          >
-            予定を読み込めませんでした
-          </Alert>
+          <ErrorState title="予定を読み込めませんでした" onRetry={loadSchedule} />
         )}
         {schedule.kind === 'ready' && schedule.actions.length === 0 && <Typography sx={bodyText}>予定はまだありません。</Typography>}
         {schedule.kind === 'ready' &&

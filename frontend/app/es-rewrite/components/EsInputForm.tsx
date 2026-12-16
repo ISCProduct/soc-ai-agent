@@ -1,3 +1,4 @@
+import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { Box, Button, Chip, CircularProgress, Paper, TextField, Typography } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
 import AutoFixHighIcon from '@mui/icons-material/AutoFixHigh'
@@ -34,6 +35,7 @@ type Props = {
   setCompanyName: (value: string) => void
   loading: boolean
   error: string | null
+  onDismissError: () => void
   onSubmit: () => void
 }
 
@@ -59,6 +61,7 @@ export default function EsInputForm({
   setCompanyName,
   loading,
   error,
+  onDismissError,
   onSubmit,
 }: Props) {
   return (
@@ -278,7 +281,7 @@ export default function EsInputForm({
       </Button>
 
       {error && (
-        <Alert severity="error" sx={{ mt: 2, borderRadius: 2 }}>{error}</Alert>
+        <ErrorAlert error={error} sx={{ mt: 2, borderRadius: 2 }} onClose={onDismissError} />
       )}
     </Paper>
   )

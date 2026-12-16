@@ -1,5 +1,6 @@
 'use client'
 
+import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { useState } from 'react'
 import {
   Box,
@@ -55,9 +56,7 @@ export default function PageContent() {
           </Typography>
 
           {error && (
-            <Alert severity="error" sx={{ mb: 2 }}>
-              {error}
-            </Alert>
+            <ErrorAlert error={error} sx={{ mb: 2 }} onClose={() => setError('')} />
           )}
 
           {sent ? (

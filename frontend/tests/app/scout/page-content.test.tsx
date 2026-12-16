@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import PageContent from '@/app/scout/page-content'
 import { studentScoutService } from '@/lib/scout/api'
 
@@ -78,7 +78,7 @@ describe('学生のスカウト受信箱', () => {
   it('初回の取得に失敗しても、届いていないとは言わない', async () => {
     list.mockRejectedValueOnce(new Error('取得できませんでした'))
     render(<PageContent />)
-    expect(await screen.findByText('取得できませんでした')).toBeInTheDocument()
+    expect(await screen.findByRole('alert')).toHaveTextContent('スカウトを取得できませんでした')
     expect(screen.queryByText('届いているスカウトはまだありません')).not.toBeInTheDocument()
     expect(screen.queryByRole('link', { name: '公開設定を確認' })).not.toBeInTheDocument()
   })
@@ -89,9 +89,28 @@ describe('学生のスカウト受信箱', () => {
     expect(screen.getByText('1–30 / 31件')).toBeInTheDocument()
     list.mockRejectedValueOnce(new Error('次のページを取得できませんでした'))
     fireEvent.click(screen.getByRole('button', { name: '次へ' }))
-    expect(await screen.findByText('次のページを取得できませんでした')).toBeInTheDocument()
+    const failed = await screen.findByRole('alert')
+    expect(failed).toHaveTextContent('スカウトを取得できませんでした')
     expect(screen.getByText('1–30 / 31件')).toBeInTheDocument()
     expect(screen.getByText('デモ株式会社')).toBeInTheDocument()
+    fireEvent.click(within(failed).getByRole('button', { name: '再読み込み' }))
+    expect(await screen.findByText('次の企業')).toBeInTheDocument()
+    expect(list).toHaveBeenLastCalledWith({ limit: 30, offset: 30 })
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('ブロックに失敗したらダイアログ内にエラーを出し、エラーだけ閉じられる', async () => {
+    blockCompany.mockRejectedValueOnce(new Error('internal failure'))
+    render(<PageContent />)
+    await screen.findByText('デモ株式会社')
+    fireEvent.click(screen.getByRole('button', { name: 'この企業をブロック' }))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'ブロックする' }))
+    const failed = await within(dialog).findByRole('alert')
+    expect(failed).toHaveTextContent('ブロックに失敗しました')
+    fireEvent.click(within(failed).getByRole('button', { name: '閉じる' }))
+    expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument()
+    expect(dialog).toBeInTheDocument()
   })
 
   it('内容確認・辞退・ブロックは studentScoutService を通す', async () => {

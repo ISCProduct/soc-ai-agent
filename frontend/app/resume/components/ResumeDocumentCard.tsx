@@ -1,8 +1,8 @@
 'use client'
 
+import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { useRef, useState } from 'react'
 import { Box, Button, ButtonBase, LinearProgress, Stack, TextField, Typography } from '@mui/material'
-import { Alert } from '@/components/common/Alert'
 import CloudUploadIcon from '@mui/icons-material/CloudUpload'
 import DescriptionIcon from '@mui/icons-material/Description'
 import CheckCircleIcon from '@mui/icons-material/CheckCircle'
@@ -14,6 +14,7 @@ type ResumeDocumentCardProps = {
   documentId: number | null
   loading: boolean
   uploadError: string
+  onDismissUploadError: () => void
   onSelectFile: (file: File) => void
   onLoadUrl: (url: string) => void
   onReset: () => void
@@ -37,6 +38,7 @@ export function ResumeDocumentCard({
   documentId,
   loading,
   uploadError,
+  onDismissUploadError,
   onSelectFile,
   onLoadUrl,
   onReset,
@@ -128,7 +130,7 @@ export function ResumeDocumentCard({
         </Box>
       )}
 
-      {uploadError && <Alert severity="error">{uploadError}</Alert>}
+      {uploadError && <ErrorAlert error={uploadError} sx={{ mb: 0 }} onClose={onDismissUploadError} />}
 
       {documentId === null && (
         <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', columnGap: 0.75, fontSize: 14, color: UI.inkSoft }}>

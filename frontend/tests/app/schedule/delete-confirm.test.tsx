@@ -109,7 +109,7 @@ describe('選考スケジュール 予定の削除の確認', () => {
 
     fireEvent.click(within(dialog).getByRole('button', { name: '削除する' }))
 
-    expect(await screen.findByText('削除に失敗しました')).toBeInTheDocument()
+    expect(await screen.findByRole('alert')).toHaveTextContent('イベントを削除できませんでした')
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'イベントを削除' })).not.toBeInTheDocument())
     await waitFor(() => expect(screen.queryByText('イベントを編集')).not.toBeInTheDocument())
     expect(deleteCalls(fetchMock)).toEqual(['/api/schedule/7'])
