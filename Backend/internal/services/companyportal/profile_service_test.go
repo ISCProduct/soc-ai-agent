@@ -12,6 +12,7 @@ import (
 	"slices"
 	"testing"
 
+	"Backend/internal/companyfetch"
 	"Backend/internal/models"
 	"Backend/internal/services/shared"
 )
@@ -249,5 +250,38 @@ func TestProfileUpdate_変わった列だけ書く(t *testing.T) {
 	}
 	if want := []string{"description", "founded_year"}; !slices.Equal(repo.columns, want) {
 		t.Errorf("書いた列 = %v, want %v", repo.columns, want)
+	}
+}
+
+// SOCAIAGENT-1002: 企業が自分で変えた公式サイトURLは、自己申告の列として保存させる（保存が出所を company にする。SOCAIAGENT-957）。
+// 出所が公的ソースのまま残ると、自分のサイトを読ませて他社との資本関係を書き込めてしまう。
+// 出所の書き換えそのものは実 MySQL のテスト（TestProfileUpdate_URLの出所を自己申告にするMySQL）で確かめる。
+func TestProfileUpdate_URLを変えたら自己申告として書く(t *testing.T) {
+	tests := []struct {
+		name string
+		in   ProfileInput
+		want []string
+	}{
+		{name: "URLを変えた", in: ProfileInput{WebsiteURL: strPtr("https://changed.example.invalid/")}, want: []string{"website_url"}},
+		{name: "同じURLのまま", in: ProfileInput{WebsiteURL: strPtr("https://kakuu.example.invalid/")}, want: nil},
+		{name: "URLを指定しない", in: ProfileInput{Description: strPtr("概要")}, want: []string{"description"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := baseCompany()
+			c.WebsiteURL = "https://kakuu.example.invalid/"
+			c.FieldSources = map[string]string{companyfetch.FieldWebsiteURL: companyfetch.FieldSrcGBiz}
+			repo := &fakeCompanyRepo{company: c}
+			if _, err := NewProfileService(repo).Update(context.Background(), 5, tt.in); err != nil {
+				t.Fatalf("更新に失敗: %v", err)
+			}
+			if !slices.Equal(repo.columns, tt.want) {
+				t.Errorf("書いた列 = %v, want %v", repo.columns, tt.want)
+			}
+			// 出所はサービスでは書き換えない（保存が書く）。公的ソースの出所を portal などで上書きしない
+			if src := c.FieldSources[companyfetch.FieldWebsiteURL]; src != companyfetch.FieldSrcGBiz {
+				t.Errorf("サービスが出所を %q に書き換えた", src)
+			}
+		})
 	}
 }

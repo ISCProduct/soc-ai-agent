@@ -125,6 +125,8 @@ func (s *ProfileService) Update(ctx context.Context, companyID uint, in ProfileI
 	applyString(&company.Description, in.Description)
 	applyString(&company.Industry, in.Industry)
 	applyString(&company.Location, in.Location)
+	// URL を変えたら、保存（SaveSelfDeclaredProfile）が出所を company にする。公的ソースの出所が残らないので、
+	// IR の取り込みは他社との資本関係の根拠として読まない（SOCAIAGENT-1002）。
 	applyString(&company.WebsiteURL, in.WebsiteURL)
 	applyString(&company.LogoURL, in.LogoURL)
 	applyString(&company.Culture, in.Culture)

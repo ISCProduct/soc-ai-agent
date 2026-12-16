@@ -150,3 +150,31 @@ func TestFetchAndSave_KeepsProfileSavedDuringFetchMySQL(t *testing.T) {
 	assert.Equal(t, "クラウドサービスの開発", got.MainBusiness)
 	assert.WithinDuration(t, time.Now(), *got.InfoFetchedAt, time.Minute)
 }
+
+// SOCAIAGENT-1002・957: 企業がポータルで公式サイトURLを変えたら、出所を company にする（IR の取り込みが読まない）。
+// 変えずに送り直しただけなら、公的ソースの出所はそのまま残す。
+func TestProfileUpdate_URLの出所を自己申告にするMySQL(t *testing.T) {
+	db := newSelfDeclaredTestDB(t)
+	repo := repositories.NewCompanyRepository(db)
+	newCompany := func() *models.Company {
+		c := &models.Company{Name: "テスト株式会社", WebsiteURL: "https://kakuu.example.invalid/",
+			FieldSources: map[string]string{companyfetch.FieldWebsiteURL: companyfetch.FieldSrcGBiz}}
+		require.NoError(t, db.Create(c).Error)
+		return c
+	}
+
+	changed := newCompany()
+	url := "https://changed.example.invalid/"
+	_, err := companyportal.NewProfileService(repo).Update(context.Background(), changed.ID, companyportal.ProfileInput{WebsiteURL: &url})
+	require.NoError(t, err)
+	got := loadCompany(t, db, changed.ID)
+	assert.Equal(t, url, got.WebsiteURL)
+	assert.Equal(t, companyfetch.FieldSrcCompany, got.FieldSources[companyfetch.FieldWebsiteURL], "企業が変えたURLに公的ソースの出所を残さない")
+
+	same := newCompany()
+	sameURL := "https://kakuu.example.invalid/"
+	_, err = companyportal.NewProfileService(repo).Update(context.Background(), same.ID, companyportal.ProfileInput{WebsiteURL: &sameURL})
+	require.NoError(t, err)
+	got = loadCompany(t, db, same.ID)
+	assert.Equal(t, companyfetch.FieldSrcGBiz, got.FieldSources[companyfetch.FieldWebsiteURL], "変えていないURLの出所はそのまま")
+}

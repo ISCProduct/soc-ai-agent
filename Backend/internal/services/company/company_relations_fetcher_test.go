@@ -28,9 +28,9 @@ func (m *relationRepoMock) UpsertBusinessRelation(fromID, toID uint, relationTyp
 	return args.Error(0)
 }
 
-func (m *relationRepoMock) UpsertCapitalRelation(parentID, childID uint, relationType string, ratio *float64, description string) error {
+func (m *relationRepoMock) UpsertCapitalRelation(parentID, childID uint, relationType string, ratio *float64, description string) (bool, error) {
 	args := m.Called(parentID, childID, relationType, ratio, description)
-	return args.Error(0)
+	return args.Bool(0), args.Error(1)
 }
 
 func (m *relationRepoMock) GetRelationsByCompanyID(companyID uint) ([]models.CompanyRelation, error) {
@@ -129,8 +129,8 @@ func TestCompanyRelationsFetcher_FetchAndSave_AISearch(t *testing.T) {
 	relRepo := &relationRepoMock{}
 	relRepo.On("GetRelationsByCompanyID", uint(1)).Return([]models.CompanyRelation{}, nil)
 	relRepo.On("GetMarketInfoByCompanyID", uint(1)).Return(nil, nil)
-	relRepo.On("UpsertCapitalRelation", uint(1), mock.Anything, "capital_subsidiary", mock.Anything, mock.Anything).Return(nil)
-	relRepo.On("UpsertCapitalRelation", uint(1), mock.Anything, "capital_affiliate", mock.Anything, mock.Anything).Return(nil)
+	relRepo.On("UpsertCapitalRelation", uint(1), mock.Anything, "capital_subsidiary", mock.Anything, mock.Anything).Return(true, nil)
+	relRepo.On("UpsertCapitalRelation", uint(1), mock.Anything, "capital_affiliate", mock.Anything, mock.Anything).Return(true, nil)
 	relRepo.On("UpsertBusinessRelation", uint(1), mock.Anything, "business_partner", mock.Anything).Return(nil)
 	relRepo.On("UpsertMarketInfo", mock.AnythingOfType("*models.CompanyMarketInfo")).Return(nil)
 
@@ -220,7 +220,7 @@ func TestCompanyRelationsFetcher_FetchAndSave_FillsNewRelatedCompanyDetails(t *t
 			relRepo := &relationRepoMock{}
 			relRepo.On("GetRelationsByCompanyID", uint(1)).Return([]models.CompanyRelation{}, nil)
 			relRepo.On("GetMarketInfoByCompanyID", uint(1)).Return(nil, nil)
-			relRepo.On("UpsertCapitalRelation", uint(1), uint(2), "capital_subsidiary", mock.Anything, mock.Anything).Return(nil)
+			relRepo.On("UpsertCapitalRelation", uint(1), uint(2), "capital_subsidiary", mock.Anything, mock.Anything).Return(true, nil)
 			relRepo.On("UpsertMarketInfo", mock.AnythingOfType("*models.CompanyMarketInfo")).Return(nil)
 
 			relationsClient := openai.NewWithBaseURL(relationsSrv.URL, "gpt-4o-mini")
@@ -248,7 +248,7 @@ func TestCompanyRelationsFetcher_ConfirmAndSave(t *testing.T) {
 	})
 
 	relRepo := &relationRepoMock{}
-	relRepo.On("UpsertCapitalRelation", uint(1), uint(2), "capital_subsidiary", mock.Anything, mock.Anything).Return(nil)
+	relRepo.On("UpsertCapitalRelation", uint(1), uint(2), "capital_subsidiary", mock.Anything, mock.Anything).Return(true, nil)
 	relRepo.On("UpsertMarketInfo", mock.AnythingOfType("*models.CompanyMarketInfo")).Return(nil)
 
 	fetcher := company.NewCompanyRelationsFetcher(repo, relRepo, nil)
@@ -377,3 +377,60 @@ func TestCompanyRelationsFetcher_FetchAndSave_BudgetExceededUsesCache(t *testing
 }
 
 func ptrUint(v uint) *uint { return &v }
+
+// SOCAIAGENT-1000: 出資比率が分からない子会社に 100% を補わず、空（nil）のまま保存する。
+// 比率が分かっているときは、その値をそのまま渡す。
+func TestCompanyRelationsFetcher_ConfirmAndSave_KeepsUnknownRatioNil(t *testing.T) {
+	sixty := 60.0
+	tests := []struct {
+		name         string
+		relationType string
+		ratio        *float64
+		want         *float64
+	}{
+		{"比率の無い子会社は nil のまま", "capital_subsidiary", nil, nil},
+		{"比率の無い関連会社は nil のまま", "capital_affiliate", nil, nil},
+		{"比率のある子会社はその値", "capital_subsidiary", &sixty, &sixty},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := &mocks.CompanyRepositoryMock{}
+			repo.On("FindByID", uint(1)).Return(&models.Company{ID: 1, Name: "テスト株式会社"}, nil)
+			repo.On("FindByName", "子会社A").Return(&models.Company{ID: 2, Name: "子会社A"}, nil)
+			repo.On("Update", mock.AnythingOfType("*models.Company")).Return(nil)
+
+			var got *float64
+			relRepo := &relationRepoMock{}
+			relRepo.On("UpsertCapitalRelation", uint(1), uint(2), tt.relationType, mock.Anything, mock.Anything).
+				Return(true, nil).Run(func(args mock.Arguments) {
+				got = args.Get(3).(*float64)
+			})
+
+			fetcher := company.NewCompanyRelationsFetcher(repo, relRepo, nil)
+			_, err := fetcher.ConfirmAndSave(context.Background(), 1, &company.CompanyRelationsResult{
+				Relations: []company.RelationEntry{{Name: "子会社A", RelationType: tt.relationType, Ratio: tt.ratio}},
+			})
+			require.NoError(t, err)
+			relRepo.AssertNumberOfCalls(t, "UpsertCapitalRelation", 1)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+// 守られて書かなかった資本関係（出典のある行が既にある組）は SavedCount に数えない（SOCAIAGENT-1001）。
+func TestCompanyRelationsFetcher_ConfirmAndSave_CountsOnlyWritten(t *testing.T) {
+	repo := &mocks.CompanyRepositoryMock{}
+	repo.On("FindByID", uint(1)).Return(&models.Company{ID: 1, Name: "テスト株式会社"}, nil)
+	repo.On("FindByName", "子会社A").Return(&models.Company{ID: 2, Name: "子会社A"}, nil)
+	repo.On("FindByName", "子会社B").Return(&models.Company{ID: 3, Name: "子会社B"}, nil)
+	repo.On("Update", mock.AnythingOfType("*models.Company")).Return(nil)
+	relRepo := &relationRepoMock{}
+	relRepo.On("UpsertCapitalRelation", uint(1), uint(2), "capital_subsidiary", mock.Anything, mock.Anything).Return(true, nil)
+	relRepo.On("UpsertCapitalRelation", uint(1), uint(3), "capital_subsidiary", mock.Anything, mock.Anything).Return(false, nil) // 守られた
+
+	got, err := company.NewCompanyRelationsFetcher(repo, relRepo, nil).ConfirmAndSave(context.Background(), 1, &company.CompanyRelationsResult{
+		Relations: []company.RelationEntry{{Name: "子会社A", RelationType: "capital_subsidiary"}, {Name: "子会社B", RelationType: "capital_subsidiary"}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 1, got.SavedCount)
+}

@@ -6,13 +6,13 @@ import (
 	"Backend/internal/repositories"
 	"Backend/internal/services/email"
 	"Backend/internal/services/shared"
+	"Backend/internal/usagectx"
 	"bytes"
 	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -26,6 +26,22 @@ type CompanySearchBudgetStatus struct {
 	Exceeded  bool   `json:"exceeded"`
 }
 
+// CompanySearchBudgetFeatures は企業 Search の月次予算（#587）で数える機能（SOCAIAGENT-992）。
+//
+// 予算の判定（AllowSearch）を通る呼び出しが記録する機能と揃える。判定を通るのに数えないと、上限を超えても
+// 検索が止まらない。判定を通らない機能を数えると、その分だけ判定を通る検索が早く止まる。
+//   - 企業情報・関連企業・求人・技術スタックの取得、実在確認、巡回（companyfetch の既定の機能名を含む）
+//   - 企業研究 AI の材料の補充（company_research_ondemand_fill）
+//
+// 管理画面からのベクトルの取り直し（company_vector_reembed）は判定を通らないので入れない。
+var CompanySearchBudgetFeatures = []string{
+	usagectx.FeatureCompanySearch,
+	usagectx.FeatureCompanyParse,
+	usagectx.FeatureCompanyCrawl,
+	usagectx.FeatureCompanyJobFetch,
+	usagectx.FeatureCompanyResearchOnDemandFill,
+}
+
 // CompanySearchBudgetService は企業 FirstTouch / Write Search の月次上限とアラートを担当する。
 type CompanySearchBudgetService struct {
 	repo           *repositories.APICallLogRepository
@@ -35,8 +51,7 @@ type CompanySearchBudgetService struct {
 	enforce        bool
 	now            func() time.Time
 
-	mu               sync.Mutex
-	lastAlertMonthID string
+	alerts monthlyAlertDedup // 同じ月は1回だけ通知する（SOCAIAGENT-965）
 }
 
 func NewCompanySearchBudgetService(repo *repositories.APICallLogRepository, emailService *email.EmailService) *CompanySearchBudgetService {
@@ -50,6 +65,7 @@ func NewCompanySearchBudgetService(repo *repositories.APICallLogRepository, emai
 	}
 	enforce := config.CompanySearchBudgetEnforce()
 	return &CompanySearchBudgetService{
+		alerts:         monthlyAlertDedup{kind: alertKindCompanySearch},
 		repo:           repo,
 		emailService:   emailService,
 		limit:          limit,
@@ -84,7 +100,7 @@ func (s *CompanySearchBudgetService) Status() (CompanySearchBudgetStatus, error)
 	now := s.now().In(jst)
 	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, jst)
 	month := now.Format("2006-01")
-	count, err := s.repo.CountSearchCallsSince(monthStart)
+	count, err := s.repo.CountSearchCallsSince(monthStart, CompanySearchBudgetFeatures)
 	if err != nil {
 		return CompanySearchBudgetStatus{}, err
 	}
@@ -103,13 +119,9 @@ func (s *CompanySearchBudgetService) Status() (CompanySearchBudgetStatus, error)
 }
 
 func (s *CompanySearchBudgetService) notifyIfNeeded(status CompanySearchBudgetStatus) {
-	s.mu.Lock()
-	if s.lastAlertMonthID == status.Month {
-		s.mu.Unlock()
+	if !s.alerts.claim(status.Month) {
 		return
 	}
-	s.lastAlertMonthID = status.Month
-	s.mu.Unlock()
 
 	subject := fmt.Sprintf("[SOC AI] 企業Search月次予算閾値超過 (%s)", status.Month)
 	body := fmt.Sprintf(
@@ -118,12 +130,17 @@ func (s *CompanySearchBudgetService) notifyIfNeeded(status CompanySearchBudgetSt
 	)
 	log.Printf("[CompanySearchBudget] ALERT %s", strings.ReplaceAll(body, "\n", " ")) // logpolicy:ok 企業検索の予算アラート本文で、個人情報を含まない
 
+	var d alertDelivery
 	if webhook := config.CompanySearchAlertSlackWebhookURL(); webhook != "" {
-		if err := postCompanySearchSlackAlert(webhook, subject+"\n"+body); err != nil {
+		err := postCompanySearchSlackAlert(webhook, subject+"\n"+body)
+		d.record(err)
+		if err != nil {
 			log.Printf("[CompanySearchBudget] slack alert failed: %v", err)
 		}
 	} else if webhook := config.RealtimeAlertSlackWebhookURL(); webhook != "" {
-		if err := postCompanySearchSlackAlert(webhook, subject+"\n"+body); err != nil {
+		err := postCompanySearchSlackAlert(webhook, subject+"\n"+body)
+		d.record(err)
+		if err != nil {
 			log.Printf("[CompanySearchBudget] slack alert (realtime webhook) failed: %v", err)
 		}
 	}
@@ -134,20 +151,30 @@ func (s *CompanySearchBudgetService) notifyIfNeeded(status CompanySearchBudgetSt
 			recipients = parseEmailsEnv("REALTIME_ALERT_EMAILS")
 		}
 		if len(recipients) > 0 {
-			if err := s.emailService.SendSystemAlertEmail(recipients, subject, body); err != nil {
+			err := s.emailService.SendSystemAlertEmail(recipients, subject, body)
+			d.record(err)
+			if err != nil {
 				log.Printf("[CompanySearchBudget] email alert failed: %v", err)
 			}
 		}
 	}
 
 	if webhook := config.CompanySearchAlertDiscordWebhookURL(); webhook != "" {
-		if err := postCompanySearchDiscordAlert(webhook, subject+"\n"+body); err != nil {
+		err := postCompanySearchDiscordAlert(webhook, subject+"\n"+body)
+		d.record(err)
+		if err != nil {
 			log.Printf("[CompanySearchBudget] discord alert failed: %v", err)
 		}
 	} else if webhook := config.OpenAICostAlertDiscordWebhookURL(); webhook != "" {
-		if err := postCompanySearchDiscordAlert(webhook, subject+"\n"+body); err != nil {
+		err := postCompanySearchDiscordAlert(webhook, subject+"\n"+body)
+		d.record(err)
+		if err != nil {
 			log.Printf("[CompanySearchBudget] discord alert (openai cost webhook) failed: %v", err)
 		}
+	}
+	if d.allFailed() {
+		// 1つも届かなかったら印を外し、次の判定でもう一度送る（SOCAIAGENT-965）
+		s.alerts.release(status.Month)
 	}
 }
 

@@ -6,6 +6,7 @@ package admin_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -17,6 +18,7 @@ import (
 	"Backend/internal/services/diagnosis"
 
 	sqlmock "github.com/DATA-DOG/go-sqlmock"
+	"github.com/labstack/echo/v4"
 	"github.com/stretchr/testify/assert"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
@@ -79,12 +81,16 @@ func TestAdminDiagnosisQuality_GetBySession(t *testing.T) {
 		assert.NoError(t, mock.ExpectationsWereMet())
 	})
 
-	t.Run("DBエラーは500でエラー文言を返す", func(t *testing.T) {
+	// DB のエラー文は本文に出さず、共通のエラーハンドラで 500 と固定文言にする（SOCAIAGENT-971）
+	t.Run("DBエラーは500で、DBのエラー文を返さない", func(t *testing.T) {
 		c, mock := newDiagnosisQualityController(t)
 		mock.ExpectQuery(selectQualityBySession).WithArgs(uint(7), "sess-1", 1).WillReturnError(errors.New("db down"))
-		rec := httptest.NewRecorder()
-		testsupport.AssertStatus(t, c.GetBySession, testsupport.NewCtx(diagnosisQualityRequest("?user_id=7&session_id=sess-1"), rec), http.StatusInternalServerError)
-		assert.Equal(t, "db down", decodeDiagnosisQuality(t, rec)["error"])
+		err := c.GetBySession(testsupport.NewCtx(diagnosisQualityRequest("?user_id=7&session_id=sess-1"), httptest.NewRecorder()))
+		var he *echo.HTTPError
+		if assert.True(t, errors.As(err, &he), "err = %v", err) {
+			assert.Equal(t, http.StatusInternalServerError, he.Code)
+			assert.NotContains(t, fmt.Sprint(he.Message), "db down")
+		}
 		assert.NoError(t, mock.ExpectationsWereMet())
 	})
 

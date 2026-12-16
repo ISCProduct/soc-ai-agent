@@ -18,6 +18,17 @@ const (
 	// FieldSrcCompany は企業が企業ポータルの自社プロフィールで書いた値（企業の自己申告、SOCAIAGENT-957）。
 	// 企業が書ける項目ではいちばん強く、取得（gBiz・AI など）では上書きしない。
 	FieldSrcCompany = "company"
+	// FieldSrcPortal は企業が企業ポータルで変えた公式サイトURLに付けていた値（SOCAIAGENT-1002）。
+	// 今は企業の自己申告を company で記録するので新しくは書かないが、すでに記録された値を守るため表に残す。
+	// 公的な裏付けにはならない（IR の取り込みは読まない）。
+	FieldSrcPortal = "portal"
+	// FieldSrcManualConfirm は管理の「確定して保存」（職員も呼べる）で変えた値（SOCAIAGENT-1002）。
+	// 人が確かめた値なので、管理画面の手入力（出所なし）と同じく AI・サイト抽出・求人サイト・gBiz 再同期では置き換えない。
+	// ただし職員の操作は公的な裏付けにならないので、IR の取り込みは読まない（platform 管理者の PUT は出所を消す）。
+	FieldSrcManualConfirm = "manual_confirm"
+	// FieldSrcJobSite は求人サイト（クロール・管理のグラフ取込）から得た値（SOCAIAGENT-1002）。
+	// 企業が求人サイトに書いた値なので、公的な裏付けにはならない（IR の取り込みは読まない）。
+	FieldSrcJobSite = "job_site"
 )
 
 // フィールド名(companies.field_sources のキー)。
@@ -45,14 +56,15 @@ var fieldSourcePolicy = map[string][]string{
 	FieldLocation:        {FieldSrcCompany, FieldSrcHoujin, FieldSrcGBiz},
 	FieldEmployeeCount:   {FieldSrcCompany, FieldSrcGBiz, FieldSrcEDINET, FieldSrcSite, FieldSrcAI},
 	FieldFoundedYear:     {FieldSrcCompany, FieldSrcGBiz, FieldSrcEDINET, FieldSrcSite, FieldSrcAI},
-	FieldWebsiteURL:      {FieldSrcCompany, FieldSrcGBiz, FieldSrcSite, FieldSrcAI},
-	FieldDescription:     {FieldSrcCompany, FieldSrcGBiz, FieldSrcEDINET, FieldSrcSite, FieldSrcAI},
-	FieldIndustry:        {FieldSrcCompany, FieldSrcGBiz, FieldSrcEDINET, FieldSrcSite, FieldSrcAI},
-	FieldMainBusiness:    {FieldSrcCompany, FieldSrcGBiz, FieldSrcEDINET, FieldSrcSite, FieldSrcAI},
-	FieldCulture:         {FieldSrcCompany, FieldSrcSite, FieldSrcAI},
-	FieldWorkStyle:       {FieldSrcCompany, FieldSrcSite, FieldSrcAI},
-	FieldTechStack:       {FieldSrcSite, FieldSrcAI},
-	FieldWelfareDetails:  {FieldSrcCompany, FieldSrcSite, FieldSrcAI},
+	// 法人番号・EDINET は gBizINFO と同じ公的な出所（IR の取り込みが読む）。表に無いと置き換えを許してしまう（SOCAIAGENT-1002）
+	FieldWebsiteURL:     {FieldSrcCompany, FieldSrcPortal, FieldSrcManualConfirm, FieldSrcGBiz, FieldSrcHoujin, FieldSrcEDINET, FieldSrcSite, FieldSrcJobSite, FieldSrcAI},
+	FieldDescription:    {FieldSrcCompany, FieldSrcGBiz, FieldSrcEDINET, FieldSrcSite, FieldSrcAI},
+	FieldIndustry:       {FieldSrcCompany, FieldSrcGBiz, FieldSrcEDINET, FieldSrcSite, FieldSrcAI},
+	FieldMainBusiness:   {FieldSrcCompany, FieldSrcGBiz, FieldSrcEDINET, FieldSrcSite, FieldSrcAI},
+	FieldCulture:        {FieldSrcCompany, FieldSrcSite, FieldSrcAI},
+	FieldWorkStyle:      {FieldSrcCompany, FieldSrcSite, FieldSrcAI},
+	FieldTechStack:      {FieldSrcSite, FieldSrcAI},
+	FieldWelfareDetails: {FieldSrcCompany, FieldSrcSite, FieldSrcAI},
 }
 
 // FieldSourceAllowed は src が field に書いてよいソースかを返す。
@@ -80,4 +92,27 @@ func FieldSourceMayReplace(field, cur, src string) bool {
 	}
 	c := slices.Index(order, cur)
 	return c < 0 || n <= c
+}
+
+// TakeFieldSource は field を src の値で置き換えてよいかを判定し、よければ出所を src にした sources を返す。
+// curEmpty は今の値が空か。出所の無い既存の値（管理者の手入力・旧データ）は、出所のある値では置き換えない
+// （企業情報の保存 applyCompanyInfoResult と同じ）。sources が nil なら作って返す。
+func TakeFieldSource(sources map[string]string, field, src string, curEmpty bool) (map[string]string, bool) {
+	cur := sources[field]
+	if (!curEmpty && cur == "") || !FieldSourceMayReplace(field, cur, src) {
+		return sources, false
+	}
+	if sources == nil {
+		sources = map[string]string{}
+	}
+	sources[field] = src
+	return sources, true
+}
+
+// FieldSourcesFor は新しく作る企業の出所の記録を返す。値が空なら nil。
+func FieldSourcesFor(field, src, value string) map[string]string {
+	if value == "" {
+		return nil
+	}
+	return map[string]string{field: src}
 }

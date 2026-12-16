@@ -33,6 +33,8 @@ type UseInterviewSessionArgs = {
   selectedPosition: Position
   /** 面接の段階（SOCAIAGENT-853）。未選択は従来どおりの質問 */
   interviewStage?: InterviewStage | ''
+  /** 履歴書の参照（#2274）。ロビーで表示を見て有効のまま始めたときだけ true */
+  resumeReference?: boolean
   media: InterviewMedia
   status: InterviewStatus
   setStatus: (status: InterviewStatus) => void
@@ -48,6 +50,7 @@ export function useInterviewSession({
   companyQuestionHints,
   selectedPosition,
   interviewStage = '',
+  resumeReference = false,
   media,
   status,
   setStatus,
@@ -133,6 +136,7 @@ export function useInterviewSession({
     companyQuestionHints,
     selectedPosition,
     interviewStage,
+    resumeReference,
     remainingSeconds,
     currentQuestionIndex,
     totalQuestionCount,
