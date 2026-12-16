@@ -84,14 +84,12 @@ const (
 	// irRecentDays 以内に IR から取り込んだ会社は読み直さない。
 	irRecentDays = 30
 
-	// source_type の値。相関図（SOCAIAGENT-1003）はこの値の許可リストで比率を表示する
-	sourceTypeIR           = "ir"
-	sourceTypePressRelease = "press_release"
+	// source_type の値（models.RelationSourceIR / RelationSourcePressRelease）
+	sourceTypeIR           = models.RelationSourceIR
+	sourceTypePressRelease = models.RelationSourcePressRelease
 
-	relationSourceEDINET     = "edinet"
-	irVerificationUnverified = "unverified"
-	irRelationSubsidiary     = "capital_subsidiary"
-	irRelationAffiliate      = "capital_affiliate"
+	irRelationSubsidiary = "capital_subsidiary"
+	irRelationAffiliate  = "capital_affiliate"
 )
 
 // irCapitalStore は repositories.CompanyRelationRepository が満たす。
@@ -185,7 +183,7 @@ func (s *CrawlService) importIRCapitalRelations(ctx context.Context, c models.Co
 		if !models.IsCapitalRelationType(r.RelationType) {
 			continue
 		}
-		if r.SourceType == relationSourceEDINET {
+		if r.SourceType == models.ResearchSourceEDINET {
 			st.edinet++
 			return nil
 		}
@@ -258,7 +256,7 @@ func (s *CrawlService) importIRCapitalRelations(ctx context.Context, c models.Co
 			SourceExcerpt:      redactRepresentatives(strings.TrimSpace(it.Excerpt)),
 			SourceAsOf:         parseIRAsOf(it.AsOf, page.text),
 			SourceFetchedAt:    &now,
-			VerificationStatus: irVerificationUnverified,
+			VerificationStatus: models.RelationVerificationUnverified,
 			IsActive:           true,
 		})
 		switch {

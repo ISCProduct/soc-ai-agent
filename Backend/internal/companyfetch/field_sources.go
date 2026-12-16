@@ -18,6 +18,9 @@ const (
 	// FieldSrcPortal は企業が企業ポータルで自分で入れた値（SOCAIAGENT-1002）。
 	// 本人の申告なので他のソースでは置き換えないが、公的な裏付けにはならない（IR の取り込みは読まない）。
 	FieldSrcPortal = "portal"
+	// FieldSrcJobSite は求人サイト（クロール・管理のグラフ取込）から得た値（SOCAIAGENT-1002）。
+	// 企業が求人サイトに書いた値なので、公的な裏付けにはならない（IR の取り込みは読まない）。
+	FieldSrcJobSite = "job_site"
 )
 
 // フィールド名(companies.field_sources のキー)。
@@ -43,7 +46,7 @@ var fieldSourcePolicy = map[string][]string{
 	FieldLocation:        {FieldSrcHoujin, FieldSrcGBiz},
 	FieldEmployeeCount:   {FieldSrcGBiz, FieldSrcEDINET, FieldSrcSite, FieldSrcAI},
 	FieldFoundedYear:     {FieldSrcGBiz, FieldSrcEDINET, FieldSrcSite, FieldSrcAI},
-	FieldWebsiteURL:      {FieldSrcPortal, FieldSrcGBiz, FieldSrcSite, FieldSrcAI},
+	FieldWebsiteURL:      {FieldSrcPortal, FieldSrcGBiz, FieldSrcSite, FieldSrcJobSite, FieldSrcAI},
 	FieldDescription:     {FieldSrcGBiz, FieldSrcEDINET, FieldSrcSite, FieldSrcAI},
 	FieldIndustry:        {FieldSrcGBiz, FieldSrcEDINET, FieldSrcSite, FieldSrcAI},
 	FieldMainBusiness:    {FieldSrcGBiz, FieldSrcEDINET, FieldSrcSite, FieldSrcAI},
@@ -71,4 +74,19 @@ func FieldSourceMayReplace(field, cur, src string) bool {
 	}
 	c := slices.Index(order, cur)
 	return c < 0 || n <= c
+}
+
+// TakeFieldSource は field を src の値で置き換えてよいかを判定し、よければ出所を src にした sources を返す。
+// curEmpty は今の値が空か。出所の無い既存の値（管理者の手入力・旧データ）は、出所のある値では置き換えない
+// （企業情報の保存 applyCompanyInfoResult と同じ）。sources が nil なら作って返す。
+func TakeFieldSource(sources map[string]string, field, src string, curEmpty bool) (map[string]string, bool) {
+	cur := sources[field]
+	if (!curEmpty && cur == "") || !FieldSourceMayReplace(field, cur, src) {
+		return sources, false
+	}
+	if sources == nil {
+		sources = map[string]string{}
+	}
+	sources[field] = src
+	return sources, true
 }

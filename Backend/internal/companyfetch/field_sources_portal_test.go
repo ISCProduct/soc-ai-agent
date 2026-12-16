@@ -10,3 +10,44 @@ func TestFieldSourceMayReplace_ポータルのURLは置き換えない(t *testin
 		}
 	}
 }
+
+// SOCAIAGENT-1002: 求人サイト由来の公式サイトURL（job_site）は、空・AI 推定・前回の求人サイトの値だけを置き換える。
+// 出所の無い既存の値（管理者の手入力・旧データ）とポータル・公的ソースの値は置き換えない。
+func TestTakeFieldSource_求人サイトのURL(t *testing.T) {
+	tests := []struct {
+		name     string
+		cur      string
+		curEmpty bool
+		want     bool
+	}{
+		{"値が空", "", true, true},
+		{"AI 推定", FieldSrcAI, false, true},
+		{"前回の求人サイト", FieldSrcJobSite, false, true},
+		{"出所の無い既存の値", "", false, false},
+		{"ポータル", FieldSrcPortal, false, false},
+		{"gBizINFO", FieldSrcGBiz, false, false},
+		{"公式サイトから抽出", FieldSrcSite, false, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sources := map[string]string{}
+			if tt.cur != "" {
+				sources[FieldWebsiteURL] = tt.cur
+			}
+			got, ok := TakeFieldSource(sources, FieldWebsiteURL, FieldSrcJobSite, tt.curEmpty)
+			if ok != tt.want {
+				t.Fatalf("ok = %v, want %v", ok, tt.want)
+			}
+			want := tt.cur
+			if tt.want {
+				want = FieldSrcJobSite
+			}
+			if got[FieldWebsiteURL] != want {
+				t.Errorf("出所 = %q, want %q", got[FieldWebsiteURL], want)
+			}
+		})
+	}
+	if got, ok := TakeFieldSource(nil, FieldWebsiteURL, FieldSrcJobSite, true); !ok || got[FieldWebsiteURL] != FieldSrcJobSite {
+		t.Errorf("出所の記録が無い会社に入れられない: %v %v", got, ok)
+	}
+}

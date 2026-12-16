@@ -31,7 +31,7 @@ func unverifiedIRRelation() *models.CompanyRelation {
 	}
 }
 
-var capitalRowColumns = []string{"id", "parent_id", "child_id", "relation_type", "ratio", "description", "source_type", "verification_status", "is_active"}
+var capitalRowColumns = []string{"id", "parent_id", "child_id", "relation_type", "ratio", "description", "source_type", "verification_status", "data_import_id", "is_active"}
 
 // saveArgsWithID は gorm の Save（全21列の UPDATE）の引数。最後の WHERE id だけを確かめる。
 func saveArgsWithID(id int) []driver.Value {
@@ -45,34 +45,73 @@ func saveArgsWithID(id int) []driver.Value {
 const selectPairForUpdate = "SELECT .* FROM `company_relations` .*ORDER BY id.*FOR UPDATE"
 
 func TestSaveUnverifiedCapitalRelation(t *testing.T) {
+	seed := models.SeedCapitalRelationCorporateNumbers()[0]
 	tests := []struct {
 		name      string
 		rows      *sqlmock.Rows
+		corp      [2]string // 空でなければ、列で守られない行があるときに読む親子（id 1, 2）の法人番号
 		expect    func(sqlmock.Sqlmock)
 		wantSaved bool
 	}{
 		{
+			name: "シードの行（説明の末尾）は書かない",
+			rows: sqlmock.NewRows(capitalRowColumns).
+				AddRow(30, 1, 2, "capital_subsidiary", 100.0, "記載"+models.FactRelationDescSuffix, "legacy", "legacy", "", true),
+			expect: func(m sqlmock.Sqlmock) { m.ExpectCommit() },
+		},
+		{
+			name: "説明が書き換わったシードの行（法人番号の組）は書かない",
+			rows: sqlmock.NewRows(capitalRowColumns).
+				AddRow(31, 1, 2, "capital_subsidiary", 100.0, "書き換えた説明", "legacy", "legacy", "", true),
+			corp:   seed,
+			expect: func(m sqlmock.Sqlmock) { m.ExpectCommit() },
+		},
+		{
+			name: "CSV 取込の行は書かない",
+			rows: sqlmock.NewRows(capitalRowColumns).
+				AddRow(32, 1, 2, "capital_subsidiary", 100.0, "", "official_company", "legacy", "import-1", true),
+			expect: func(m sqlmock.Sqlmock) { m.ExpectCommit() },
+		},
+		{
+			name: "CSV で取り込んだ IR の行は書かない",
+			rows: sqlmock.NewRows(capitalRowColumns).
+				AddRow(34, 1, 2, "capital_subsidiary", 55.0, "", "ir", "unverified", "import-2", true),
+			expect: func(m sqlmock.Sqlmock) { m.ExpectCommit() },
+		},
+		{
+			name: "以前の IR の未確認の行は更新する",
+			rows: sqlmock.NewRows(capitalRowColumns).
+				AddRow(33, 1, 2, "capital_subsidiary", 55.0, "", "ir", "unverified", "", true),
+			corp: [2]string{"1111111111111", "2222222222222"},
+			expect: func(m sqlmock.Sqlmock) {
+				m.ExpectExec("UPDATE `company_relations`").WillReturnResult(sqlmock.NewResult(0, 1))
+				m.ExpectCommit()
+			},
+			wantSaved: true,
+		},
+		{
 			name: "確認済みの行があれば書かない",
 			rows: sqlmock.NewRows(capitalRowColumns).
-				AddRow(10, 1, 2, "capital_subsidiary", 100.0, "", "official_company", "verified", true),
+				AddRow(10, 1, 2, "capital_subsidiary", 100.0, "", "official_company", "verified", "", true),
 			expect: func(m sqlmock.Sqlmock) { m.ExpectCommit() },
 		},
 		{
 			name: "EDINET 由来の行があれば未確認でも書かない",
 			rows: sqlmock.NewRows(capitalRowColumns).
-				AddRow(11, 1, 2, "capital_affiliate", 40.0, "", "edinet", "unverified", true),
+				AddRow(11, 1, 2, "capital_affiliate", 40.0, "", "edinet", "unverified", "", true),
 			expect: func(m sqlmock.Sqlmock) { m.ExpectCommit() },
 		},
 		{
 			name: "逆向きでも確認済みの行があれば書かない",
 			rows: sqlmock.NewRows(capitalRowColumns).
-				AddRow(12, 2, 1, "capital_affiliate", 20.0, "", "edinet", "verified", true),
+				AddRow(12, 2, 1, "capital_affiliate", 20.0, "", "edinet", "verified", "", true),
 			expect: func(m sqlmock.Sqlmock) { m.ExpectCommit() },
 		},
 		{
 			name: "管理者が無効にした同じ向きの行は復活させない",
 			rows: sqlmock.NewRows(capitalRowColumns).
-				AddRow(15, 1, 2, "capital_subsidiary", 100.0, "", "legacy", "legacy", false),
+				AddRow(15, 1, 2, "capital_subsidiary", 100.0, "", "legacy", "legacy", "", false),
+			corp:   [2]string{"1111111111111", "2222222222222"},
 			expect: func(m sqlmock.Sqlmock) { m.ExpectCommit() },
 		},
 		{
@@ -87,7 +126,8 @@ func TestSaveUnverifiedCapitalRelation(t *testing.T) {
 		{
 			name: "逆向きの推定の行は無効にして新しく作る",
 			rows: sqlmock.NewRows(capitalRowColumns).
-				AddRow(14, 2, 1, "capital_subsidiary", 100.0, "", "legacy", "legacy", true),
+				AddRow(14, 2, 1, "capital_subsidiary", 100.0, "", "legacy", "legacy", "", true),
+			corp: [2]string{"1111111111111", "2222222222222"},
 			expect: func(m sqlmock.Sqlmock) {
 				m.ExpectExec("INSERT INTO `company_relations`").WillReturnResult(sqlmock.NewResult(21, 1))
 				m.ExpectExec("UPDATE `company_relations` SET `is_active`=.*WHERE id IN").
@@ -99,7 +139,8 @@ func TestSaveUnverifiedCapitalRelation(t *testing.T) {
 		{
 			name: "同じ向きの推定の行は更新する",
 			rows: sqlmock.NewRows(capitalRowColumns).
-				AddRow(13, 1, 2, "capital_subsidiary", 100.0, "完全子会社", "legacy", "legacy", true),
+				AddRow(13, 1, 2, "capital_subsidiary", 100.0, "完全子会社", "legacy", "legacy", "", true),
+			corp: [2]string{"1111111111111", "2222222222222"},
 			expect: func(m sqlmock.Sqlmock) {
 				m.ExpectExec("UPDATE `company_relations`").WillReturnResult(sqlmock.NewResult(0, 1))
 				m.ExpectCommit()
@@ -109,8 +150,9 @@ func TestSaveUnverifiedCapitalRelation(t *testing.T) {
 		{
 			name: "同じ向きに複数あれば同じ種別の行を更新する",
 			rows: sqlmock.NewRows(capitalRowColumns).
-				AddRow(16, 1, 2, "capital_affiliate", 30.0, "", "legacy", "legacy", true).
-				AddRow(17, 1, 2, "capital_subsidiary", 100.0, "", "legacy", "legacy", true),
+				AddRow(16, 1, 2, "capital_affiliate", 30.0, "", "legacy", "legacy", "", true).
+				AddRow(17, 1, 2, "capital_subsidiary", 100.0, "", "legacy", "legacy", "", true),
+			corp: [2]string{"1111111111111", "2222222222222"},
 			expect: func(m sqlmock.Sqlmock) {
 				m.ExpectExec("UPDATE `company_relations` SET .*WHERE `company_relations`.`deleted_at` IS NULL AND `id` = ").
 					WithArgs(saveArgsWithID(17)...).
@@ -125,6 +167,10 @@ func TestSaveUnverifiedCapitalRelation(t *testing.T) {
 			repo, mock := newRelationRepoTestDB(t)
 			mock.ExpectBegin()
 			mock.ExpectQuery(selectPairForUpdate).WillReturnRows(tt.rows)
+			if tt.corp != [2]string{} {
+				mock.ExpectQuery("SELECT .* FROM `companies`").
+					WillReturnRows(sqlmock.NewRows([]string{"id", "corporate_number"}).AddRow(1, tt.corp[0]).AddRow(2, tt.corp[1]))
+			}
 			tt.expect(mock)
 
 			saved, err := repo.SaveUnverifiedCapitalRelation(context.Background(), unverifiedIRRelation())

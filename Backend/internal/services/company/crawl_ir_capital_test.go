@@ -432,7 +432,7 @@ func TestIRCapital_公式サイトから出典つきで保存する(t *testing.T
 	assert.Equal(t, srv.URL+"/ir/group/", got.SourceURL)
 	assert.Equal(t, "グループ会社一覧", got.SourceTitle)
 	assert.Equal(t, "株式会社架空子会社 所在地 東京都港区 出資比率 60％", got.SourceExcerpt)
-	assert.Equal(t, irVerificationUnverified, got.VerificationStatus)
+	assert.Equal(t, models.RelationVerificationUnverified, got.VerificationStatus)
 	require.NotNil(t, got.SourceAsOf)
 	assert.Equal(t, "2025-03-31", got.SourceAsOf.Format("2006-01-02"))
 	assert.Equal(t, 1, st.saved)
@@ -457,7 +457,7 @@ func TestIRCapital_読まない会社(t *testing.T) {
 		read    bool
 	}{
 		{name: "EDINET の値がある", company: func(c models.Company) models.Company { return c },
-			rels: []models.CompanyRelation{{RelationType: irRelationSubsidiary, SourceType: relationSourceEDINET}}},
+			rels: []models.CompanyRelation{{RelationType: irRelationSubsidiary, SourceType: models.ResearchSourceEDINET}}},
 		{name: "30日以内に IR から取り込んだ", company: func(c models.Company) models.Company { return c },
 			rels: []models.CompanyRelation{{RelationType: irRelationSubsidiary, SourceType: sourceTypeIR, SourceFetchedAt: &recent}}},
 		{name: "ポータルで URL を変えた", company: portal},

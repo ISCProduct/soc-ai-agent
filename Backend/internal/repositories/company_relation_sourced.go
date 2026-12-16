@@ -13,10 +13,6 @@ import (
 )
 
 const (
-	relationSourceEDINET      = "edinet"
-	relationVerified          = "verified"
-	relationUnverified        = "unverified"
-	relationLegacy            = "legacy"
 	relationCapitalSubsidiary = "capital_subsidiary"
 	relationCapitalAffiliate  = "capital_affiliate"
 )
@@ -24,8 +20,9 @@ const (
 // SaveUnverifiedCapitalRelation は出典つき・未確認の資本関係を1件保存する（SOCAIAGENT-1002。企業の IR・プレスリリース由来）。
 // 保存したら true、保護された行があって書かなかったら false を返す。
 //
-//   - 同じ2社の資本関係（向き・種別を問わない）に、確認済み（verified）か EDINET 由来の行があれば書かない。
-//     未確認の値で確かな値を上書きしないため。
+//   - 同じ2社の資本関係（向き・種別を問わない）に、出典のある行（確認済み・EDINET・シード・CSV 取込。
+//     SourceRank > 0。説明が書き換わったシードは法人番号の組で見る）があれば書かない。未確認の値で確かな値を
+//     上書きしないため。ただし自分の以前の IR・プレスリリースの未確認の行（IsUnverifiedIR）は更新する。
 //   - 同じ向きの行は、同じ種別の行を優先して1行を選んで更新する（比率で子会社/関連会社が変わる）。
 //     その行が無効（is_active=false）なら書かない（管理者の無効化を復活させない）。説明（description）は残す。
 //   - 逆向きの legacy / 未確認の行は、矛盾するので同じトランザクションで無効にする。
@@ -58,20 +55,38 @@ func (r *CompanyRelationRepository) saveUnverifiedCapitalRelation(ctx context.Co
 			Find(&rows).Error; err != nil {
 			return err
 		}
+		for _, row := range rows {
+			if row.HasConfirmedSource() && !row.IsUnverifiedIR() {
+				return nil
+			}
+		}
+		if len(rows) > 0 {
+			// 説明が書き換わったシードの行は列では見分けられないので、親子の法人番号でも確かめる（UpsertCapitalRelation と同じ）
+			var companies []models.Company
+			if err := tx.Unscoped().Select("id", "corporate_number").Where("id IN ?", []uint{parentID, childID}).Find(&companies).Error; err != nil {
+				return err
+			}
+			corp := map[uint]string{}
+			for _, c := range companies {
+				corp[c.ID] = c.CorporateNumber
+			}
+			for _, row := range rows {
+				if models.IsSeedCapitalPair(corp[derefID(row.ParentID)], corp[derefID(row.ChildID)]) {
+					return nil
+				}
+			}
+		}
 		var same *models.CompanyRelation
 		var reverse []uint
 		for i := range rows {
 			row := &rows[i]
-			if row.VerificationStatus == relationVerified || row.SourceType == relationSourceEDINET {
-				return nil
-			}
 			if row.ParentID != nil && *row.ParentID == parentID {
 				if same == nil || (same.RelationType != rel.RelationType && row.RelationType == rel.RelationType) {
 					same = row
 				}
 				continue
 			}
-			if row.IsActive && (row.VerificationStatus == "" || row.VerificationStatus == relationLegacy || row.VerificationStatus == relationUnverified) {
+			if row.IsActive { // ここまで来た行は推定（SourceRank 0）か自分の以前の未確認の値
 				reverse = append(reverse, row.ID)
 			}
 		}
@@ -79,7 +94,7 @@ func (r *CompanyRelationRepository) saveUnverifiedCapitalRelation(ctx context.Co
 			return nil
 		}
 		if same == nil {
-			rel.VerificationStatus = relationUnverified
+			rel.VerificationStatus = models.RelationVerificationUnverified
 			rel.IsActive = true
 			if err := tx.Create(rel).Error; err != nil {
 				return err
@@ -94,7 +109,7 @@ func (r *CompanyRelationRepository) saveUnverifiedCapitalRelation(ctx context.Co
 			same.SourceExcerpt = rel.SourceExcerpt
 			same.SourceAsOf = rel.SourceAsOf
 			same.SourceFetchedAt = rel.SourceFetchedAt
-			same.VerificationStatus = relationUnverified
+			same.VerificationStatus = models.RelationVerificationUnverified
 			if err := tx.Save(same).Error; err != nil {
 				return err
 			}
