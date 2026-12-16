@@ -25,12 +25,19 @@ func TestShiftEDINETAsOf_OnlyEDINETRows(t *testing.T) {
 	}
 	sql := strings.Join(body, "\n")
 	for _, table := range []string{"company_documents", "company_facts"} {
-		want := "FROM `" + table + "`\nWHERE `source_type` = '" + models.ResearchSourceEDINET + "' AND `as_of` IS NOT NULL"
+		// EDINET 由来の行で、1日進めると月末になる行（UTC で1日前に入った月末の決算日）だけを控えに入れる。
+		// TZ=JST で正しく月末に入っていた行はずらさない。
+		want := "FROM `" + table + "`\nWHERE `source_type` = '" + models.ResearchSourceEDINET + "' AND `as_of` IS NOT NULL\n" +
+			"  AND DATE_ADD(`as_of`, INTERVAL 1 DAY) = LAST_DAY(`as_of`);"
 		if !strings.Contains(sql, want) {
-			t.Errorf("%s の控えを EDINET 由来の行だけに絞る条件が無い", table)
+			t.Errorf("%s の控えを、EDINET 由来で1日進めると月末になる行だけに絞る条件が無い", table)
 		}
 	}
-	if got := strings.Count(sql, "INTERVAL 1 DAY"); got != 4 {
-		t.Errorf("1日進めるのは控えの記録と更新の2表分（4か所）だけ: %d", got)
+	// 二重に当てても +2 日にならないよう、控えの値の前日のままの行だけを控えの値にする
+	for _, alias := range []string{"doc_row", "fact_row"} {
+		want := "SET " + alias + ".`as_of` = backup_row.`shifted_as_of`\nWHERE " + alias + ".`as_of` = DATE_SUB(backup_row.`shifted_as_of`, INTERVAL 1 DAY);"
+		if !strings.Contains(sql, want) {
+			t.Errorf("%s の更新が、控えの値の前日の行だけを控えの値にする形でない", alias)
+		}
 	}
 }
