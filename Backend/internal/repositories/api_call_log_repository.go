@@ -2,7 +2,6 @@ package repositories
 
 import (
 	"Backend/internal/models"
-	"Backend/internal/usagectx"
 	"context"
 	"errors"
 	"fmt"
@@ -248,23 +247,21 @@ func (r *APICallLogRepository) TotalCostSince(since time.Time) (float64, error) 
 // （モデル名に search を含む検索モデルの行）は、今までどおり 1 行を 1 回と数える（SOCAIAGENT-992）。
 //
 // web_search_calls は機能をまたいで記録される（職務経歴書レビューの RAG なども入る）ので、
-// 企業の検索・取得の機能（companySearchBudgetFeatures）の行だけを数える。
-func (r *APICallLogRepository) CountSearchCallsSince(since time.Time) (int64, error) {
+// features の機能の行だけを数える（TotalCostForFeaturesSince と同じく、どの機能かは呼び出し側が決める）。
+// features が空なら 0 を返す。
+func (r *APICallLogRepository) CountSearchCallsSince(since time.Time, features []string) (int64, error) {
+	if len(features) == 0 {
+		return 0, nil
+	}
 	var count int64
+	// 対象の行は「web_search_calls > 0」か「以前の検索モデルの行（web_search_calls = 0）」なので、
+	// 1 行の回数は web_search_calls と 1 の大きい方になる。
 	err := r.db.Model(&models.APICallLog{}).
-		Select("COALESCE(SUM(CASE WHEN web_search_calls > 0 THEN web_search_calls ELSE 1 END), 0)").
+		Select("COALESCE(SUM(GREATEST(web_search_calls, 1)), 0)").
 		Where("called_at >= ? AND feature IN ? AND (web_search_calls > 0 OR LOWER(model) LIKE ?)",
-			since, companySearchBudgetFeatures, "%search%").
+			since, features, "%search%").
 		Scan(&count).Error
 	return count, err
-}
-
-// companySearchBudgetFeatures は企業 Search の月次予算（#587）で数える機能。企業の検索・解析・巡回・求人の取得。
-var companySearchBudgetFeatures = []string{
-	usagectx.FeatureCompanySearch,
-	usagectx.FeatureCompanyParse,
-	usagectx.FeatureCompanyCrawl,
-	usagectx.FeatureCompanyJobFetch,
 }
 
 const apiCallLogRetentionLock = "api_call_log_retention"

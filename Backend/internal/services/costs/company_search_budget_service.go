@@ -6,6 +6,7 @@ import (
 	"Backend/internal/repositories"
 	"Backend/internal/services/email"
 	"Backend/internal/services/shared"
+	"Backend/internal/usagectx"
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -24,6 +25,22 @@ type CompanySearchBudgetStatus struct {
 	Remaining int64  `json:"remaining"`
 	Enforce   bool   `json:"enforce"`
 	Exceeded  bool   `json:"exceeded"`
+}
+
+// CompanySearchBudgetFeatures は企業 Search の月次予算（#587）で数える機能（SOCAIAGENT-992）。
+//
+// 予算の判定（AllowSearch）を通る呼び出しが記録する機能と揃える。判定を通るのに数えないと、上限を超えても
+// 検索が止まらない。判定を通らない機能を数えると、その分だけ判定を通る検索が早く止まる。
+//   - 企業情報・関連企業・求人・技術スタックの取得、実在確認、巡回（companyfetch の既定の機能名を含む）
+//   - 企業研究 AI の材料の補充（company_research_ondemand_fill）
+//
+// 管理画面からのベクトルの取り直し（company_vector_reembed）は判定を通らないので入れない。
+var CompanySearchBudgetFeatures = []string{
+	usagectx.FeatureCompanySearch,
+	usagectx.FeatureCompanyParse,
+	usagectx.FeatureCompanyCrawl,
+	usagectx.FeatureCompanyJobFetch,
+	usagectx.FeatureCompanyResearchOnDemandFill,
 }
 
 // CompanySearchBudgetService は企業 FirstTouch / Write Search の月次上限とアラートを担当する。
@@ -84,7 +101,7 @@ func (s *CompanySearchBudgetService) Status() (CompanySearchBudgetStatus, error)
 	now := s.now().In(jst)
 	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, jst)
 	month := now.Format("2006-01")
-	count, err := s.repo.CountSearchCallsSince(monthStart)
+	count, err := s.repo.CountSearchCallsSince(monthStart, CompanySearchBudgetFeatures)
 	if err != nil {
 		return CompanySearchBudgetStatus{}, err
 	}
