@@ -141,6 +141,29 @@ test.describe('owner（管理者）', () => {
     expect(api.unexpected).toEqual([])
   })
 
+  test('求人の削除確認でキャンセルにフォーカスし、Escで入力中の編集に戻る', async ({ page }) => {
+    const api = await mockCompanyPortalApi(page, {
+      'GET /jobs': () => ({ body: { jobs: [job({ id: 1, title: '開発職' })], company_published: true } }),
+    })
+
+    await page.goto('/company-portal/jobs')
+    await page.getByRole('row', { name: /開発職/ }).getByRole('button', { name: '編集' }).click()
+    const editor = page.getByRole('dialog', { name: '求人を編集' })
+    await editor.getByLabel('職種名').fill('未保存の職種名')
+    const deleteButton = editor.getByRole('button', { name: 'この求人を削除' })
+    await deleteButton.click()
+
+    const confirmation = page.getByRole('dialog', { name: '求人を削除' })
+    await expect(confirmation).toHaveAccessibleDescription(/「開発職」を削除します/)
+    await expect(confirmation.getByRole('button', { name: 'キャンセル' })).toBeFocused()
+    await page.keyboard.press('Escape')
+
+    await expect(confirmation).toBeHidden()
+    await expect(deleteButton).toBeFocused()
+    await expect(editor.getByLabel('職種名')).toHaveValue('未保存の職種名')
+    expect(api.unexpected).toEqual([])
+  })
+
   test('応募者のステータスを次の段階へ進める', async ({ page }) => {
     const state: { apps: ApplicationListItem[] } = { apps: [application({ id: 11, status: 'applied' })] }
     const patched: { url: string; body: Record<string, unknown> }[] = []

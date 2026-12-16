@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import ScoutTemplatesPage from '@/app/company-portal/scout-templates/page'
 import { companyScoutService, type ScoutTemplate } from '@/lib/company/scouts'
 
@@ -118,21 +118,30 @@ describe('スカウトテンプレート', () => {
 
   it('削除を続けて押しても1回で、失敗したら知らせてもう一度押せる', async () => {
     const pending = deferred<void>()
-    scouts.deleteTemplate.mockReturnValue(pending.promise)
+    scouts.deleteTemplate.mockReturnValueOnce(pending.promise)
     render(<ScoutTemplatesPage />)
     fireEvent.click(await screen.findByRole('button', { name: '削除' }))
-    const remove = screen.getByRole('button', { name: '削除する' })
+    const dialog = screen.getByRole('dialog')
+    const remove = within(dialog).getByRole('button', { name: '削除する' })
+    const cancel = within(dialog).getByRole('button', { name: 'キャンセル' })
     fireEvent.click(remove)
-    fireEvent.click(screen.getByRole('button', { name: '削除中…' }))
+    fireEvent.click(remove)
+    expect(remove).toBeDisabled()
+    expect(cancel).toBeDisabled()
     expect(scouts.deleteTemplate).toHaveBeenCalledTimes(1)
-    await act(async () => pending.resolve())
+    expect(scouts.deleteTemplate).toHaveBeenCalledWith(3)
 
-    scouts.deleteTemplate.mockRejectedValueOnce(new Error('削除に失敗しました'))
-    fireEvent.click(await screen.findByRole('button', { name: '削除' }))
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: '削除する' }))
-    })
-    expect(await screen.findByText('削除に失敗しました')).toBeInTheDocument()
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await act(async () => pending.reject(new Error('削除に失敗しました')))
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('削除に失敗しました')
+    expect(remove).toBeEnabled()
+
+    const refresh = deferred<{ items: ScoutTemplate[] }>()
+    scouts.listTemplates.mockReturnValueOnce(refresh.promise)
+    await act(async () => { fireEvent.click(remove) })
+    expect(scouts.deleteTemplate).toHaveBeenCalledTimes(2)
+    await waitFor(() => expect(dialog).not.toBeInTheDocument())
+    expect(screen.queryByText('既存')).not.toBeInTheDocument()
+    await act(async () => refresh.reject(new Error('一覧を取得できませんでした')))
+    expect(screen.getByRole('alert')).toHaveTextContent('一覧を取得できませんでした')
   })
 })

@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import CompanyPortalInterviewQuestionsPage from '@/app/company-portal/interview-questions/page'
 import { companyInterviewQuestionService } from '@/lib/company/interview-questions'
 
@@ -33,6 +33,7 @@ const remove = companyInterviewQuestionService.remove as jest.Mock
 
 describe('企業ポータルの面接質問管理', () => {
   beforeEach(() => {
+    remove.mockClear()
     list.mockResolvedValue([])
     create.mockResolvedValue(undefined)
     update.mockResolvedValue(undefined)
@@ -90,5 +91,38 @@ describe('企業ポータルの面接質問管理', () => {
     expect(await screen.findByText('当社を志望した理由を教えてください。')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '面接質問を追加' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '編集' })).not.toBeInTheDocument()
+  })
+
+  it('処理中の操作を防ぎ、失敗した質問を同じダイアログから再試行できる', async () => {
+    const questionText = 'チームでの開発経験を教えてください。'
+    list.mockResolvedValueOnce([{
+      id: 8, company_id: 2, position: '', category: '技術',
+      question_text: questionText, priority: 1, is_required: true,
+    }])
+    let rejectDelete!: (error: Error) => void
+    remove.mockReturnValueOnce(new Promise<void>((_, reject) => { rejectDelete = reject }))
+
+    render(<CompanyPortalInterviewQuestionsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: '削除' }))
+    const dialog = screen.getByRole('dialog')
+    expect(dialog).toHaveAccessibleDescription(expect.stringContaining(questionText))
+    const confirm = within(dialog).getByRole('button', { name: '削除する' })
+    const cancel = within(dialog).getByRole('button', { name: 'キャンセル' })
+    fireEvent.click(confirm)
+    fireEvent.click(confirm)
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    expect(confirm).toBeDisabled()
+    expect(cancel).toBeDisabled()
+    expect(remove).toHaveBeenCalledTimes(1)
+    expect(remove).toHaveBeenCalledWith(8)
+
+    await act(async () => { rejectDelete(new Error('質問を削除できませんでした')) })
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('質問を削除できませんでした')
+    expect(confirm).toBeEnabled()
+
+    await act(async () => { fireEvent.click(confirm) })
+    expect(remove).toHaveBeenCalledTimes(2)
+    await waitFor(() => expect(dialog).not.toBeInTheDocument())
+    expect(screen.queryByText(questionText)).not.toBeInTheDocument()
   })
 })
