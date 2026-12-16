@@ -16,9 +16,15 @@ import {
   Typography,
 } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
+import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { authService } from '@/lib/auth'
+import { fetchAndReadWithTimeout, LIST_FETCH_TIMEOUT_MS } from '@/lib/fetch-timeout'
 
 type IndustryOption = { id: number; name: string; level: number }
+
+type IndustryList =
+  | { status: 'loading' | 'error' }
+  | { status: 'ready'; items: IndustryOption[] }
 
 type Preferences = {
   desired_industry_id?: number | null
@@ -40,33 +46,48 @@ const EMPTY: Preferences = {
  */
 export function ScoutPreferencesCard() {
   const [prefs, setPrefs] = useState<Preferences>(EMPTY)
-  const [industries, setIndustries] = useState<IndustryOption[]>([])
+  const [industryList, setIndustryList] = useState<IndustryList>({ status: 'loading' })
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [saved, setSaved] = useState(false)
 
   useEffect(() => {
+    const controller = new AbortController()
+    const { signal } = controller
     const headers = authService.getUserFetchHeaders()
-    Promise.all([
-      fetch(`/api/bff/user/preferences`, { headers }).then((r) =>
-        r.ok ? r.json() : Promise.reject(new Error('failed')),
-      ),
-      fetch(`/api/bff/user/industries`, { headers })
-        .then((r) => (r.ok ? r.json() : { items: [] }))
-        .catch(() => ({ items: [] })),
-    ])
-      .then(([pref, industryRes]) => {
+    fetch('/api/bff/user/preferences', { headers, signal })
+      .then((res) => res.ok ? res.json() : Promise.reject(new Error('failed')))
+      .then((pref) => {
+        if (signal.aborted) return
         setPrefs({
           desired_industry_id: pref.desired_industry_id ?? null,
           desired_location: pref.desired_location ?? '',
           note: pref.note ?? '',
           allow_scout_visibility: Boolean(pref.allow_scout_visibility),
         })
-        setIndustries((industryRes.items as IndustryOption[]) || [])
       })
-      .catch(() => setError('希望条件の取得に失敗しました'))
-      .finally(() => setLoading(false))
+      .catch(() => {
+        if (!signal.aborted) setError('希望条件の取得に失敗しました')
+      })
+      .finally(() => {
+        if (!signal.aborted) setLoading(false)
+      })
+
+    fetchAndReadWithTimeout('/api/bff/user/industries', { headers, signal }, LIST_FETCH_TIMEOUT_MS, async (res) => {
+      if (!res.ok) throw new Error('業種一覧の取得に失敗しました')
+      const { items }: { items: IndustryOption[] } = await res.json()
+      if (!Array.isArray(items)) throw new Error('業種一覧の形式が不正です')
+      return items
+    })
+      .then((items) => {
+        if (!signal.aborted) setIndustryList({ status: 'ready', items })
+      })
+      .catch(() => {
+        if (!signal.aborted) setIndustryList({ status: 'error' })
+      })
+
+    return () => controller.abort()
   }, [])
 
   const save = async (e: FormEvent) => {
@@ -99,12 +120,21 @@ export function ScoutPreferencesCard() {
       <Card elevation={0} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '10px' }}>
         <CardContent>
           <Box sx={{ display: 'flex', justifyContent: 'center', py: 3 }}>
-            <CircularProgress size={24} />
+            <CircularProgress size={24} aria-label="スカウト設定を読み込み中" />
           </Box>
         </CardContent>
       </Card>
     )
   }
+
+  const industries = industryList.status === 'ready' ? industryList.items : []
+  const selectedIndustry = prefs.desired_industry_id
+  const missingSelectedIndustry = selectedIndustry != null && !industries.some(({ id }) => id === selectedIndustry)
+  const industryHint = industryList.status === 'loading'
+    ? '業種の一覧を読み込み中…'
+    : industryList.status === 'ready' && industries.length === 0
+      ? '選択できる業種はありません。'
+      : undefined
 
   return (
     <Card
@@ -150,11 +180,14 @@ export function ScoutPreferencesCard() {
         <Divider sx={{ mb: 2 }} />
 
         <Stack spacing={2}>
+          {industryList.status === 'error' && <ErrorAlert error="業種の一覧を読み込めませんでした" />}
           <TextField
             select
             fullWidth
+            disabled={industryList.status !== 'ready'}
             label="希望業界"
-            value={prefs.desired_industry_id ? String(prefs.desired_industry_id) : ''}
+            value={selectedIndustry != null ? String(selectedIndustry) : ''}
+            helperText={industryHint}
             onChange={(e) =>
               setPrefs((p) => ({
                 ...p,
@@ -163,6 +196,9 @@ export function ScoutPreferencesCard() {
             }
           >
             <MenuItem value="">指定なし</MenuItem>
+            {missingSelectedIndustry && (
+              <MenuItem value={String(selectedIndustry)} disabled>登録済みの希望業界</MenuItem>
+            )}
             {industries.map((industry) => (
               <MenuItem key={industry.id} value={String(industry.id)}>
                 {industry.level > 0 ? `　${industry.name}` : industry.name}
