@@ -124,6 +124,7 @@ test.describe('職務経歴書レビューフロー', () => {
       await page.route('**/api/resume/document*', (route) =>
         route.fulfill({ status: 200, contentType: 'application/pdf', body: pdf }),
       )
+      await page.route('**/api/resume/annotated*', (route) => route.fulfill({ status: 404 }))
       await page.route('**/api/resume/upload', (route) =>
         route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ document: { id: 42 } }) }),
       )
@@ -189,7 +190,9 @@ test.describe('職務経歴書レビューフロー', () => {
       expect(Math.abs(smallY - overlapY)).toBeLessThan(22)
       await page.mouse.click(overlapX, overlapY)
       await expect(highlight).toHaveAttribute('aria-pressed', 'true')
-      await small.click()
+      // 1px 未満の強調も、実際にポインターが届く座標から操作する。
+      const smallAfterSelect = (await small.boundingBox())!
+      await page.mouse.click(smallAfterSelect.x + smallAfterSelect.width / 2, smallAfterSelect.y + smallAfterSelect.height / 2)
       await expect(small).toHaveAttribute('aria-pressed', 'true')
 
       await highlight.focus()
