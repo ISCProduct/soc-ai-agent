@@ -46,6 +46,8 @@
 .cardTitle { font-size:20px; line-height:1.5; font-weight:700; }
 .business { font-size:16px; line-height:1.6; color:var(--ui-ink-soft,#475569); }
 .context { display:block; font-size:14px; line-height:1.6; color:var(--ui-ink-soft,#475569); }
+/* 議決権所有割合。基準日・出典を含むので長く、狭い幅では折り返す */
+.ratio { display:block; font-size:14px; line-height:1.6; font-weight:600; overflow-wrap:anywhere; }
 .badges { display:flex; gap:8px; flex-wrap:wrap; font-size:14px; line-height:1.6; margin:0; }
 .tag,.market { color:var(--ui-ink-soft,#475569); }
 .badges > span + span::before { content:'·'; margin-right:8px; }
