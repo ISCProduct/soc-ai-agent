@@ -11,6 +11,9 @@ const customJestConfig: Config = {
   moduleNameMapper: {
     '^@/(.*)$': '<rootDir>/$1',
   },
+  // 既定（コア数-1）だと、worktree ごとに同時に回したとき CPU を数倍に取り合い、テスト1件が単独の10倍以上遅くなって
+  // 既定の上限（テスト5秒・waitFor 1秒）を超える。半分にしても単独の全件実行は速さが変わらない（14コアで13秒→13秒）。
+  maxWorkers: '50%',
   modulePathIgnorePatterns: ['<rootDir>/.next/'],
   testPathIgnorePatterns: ['<rootDir>/e2e/', '<rootDir>/.next/'],
   // カバレッジ（#2046）。テストから読み込まれていないファイルも分母に入れるため、測る範囲を明示する。

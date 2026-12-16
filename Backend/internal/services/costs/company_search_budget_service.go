@@ -12,7 +12,6 @@ import (
 	"log"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -35,8 +34,7 @@ type CompanySearchBudgetService struct {
 	enforce        bool
 	now            func() time.Time
 
-	mu               sync.Mutex
-	lastAlertMonthID string
+	alerts monthlyAlertDedup // 同じ月は1回だけ通知する（SOCAIAGENT-965）
 }
 
 func NewCompanySearchBudgetService(repo *repositories.APICallLogRepository, emailService *email.EmailService) *CompanySearchBudgetService {
@@ -50,6 +48,7 @@ func NewCompanySearchBudgetService(repo *repositories.APICallLogRepository, emai
 	}
 	enforce := config.CompanySearchBudgetEnforce()
 	return &CompanySearchBudgetService{
+		alerts:         monthlyAlertDedup{kind: alertKindCompanySearch},
 		repo:           repo,
 		emailService:   emailService,
 		limit:          limit,
@@ -103,13 +102,9 @@ func (s *CompanySearchBudgetService) Status() (CompanySearchBudgetStatus, error)
 }
 
 func (s *CompanySearchBudgetService) notifyIfNeeded(status CompanySearchBudgetStatus) {
-	s.mu.Lock()
-	if s.lastAlertMonthID == status.Month {
-		s.mu.Unlock()
+	if !s.alerts.claim(status.Month) {
 		return
 	}
-	s.lastAlertMonthID = status.Month
-	s.mu.Unlock()
 
 	subject := fmt.Sprintf("[SOC AI] 企業Search月次予算閾値超過 (%s)", status.Month)
 	body := fmt.Sprintf(
@@ -118,12 +113,17 @@ func (s *CompanySearchBudgetService) notifyIfNeeded(status CompanySearchBudgetSt
 	)
 	log.Printf("[CompanySearchBudget] ALERT %s", strings.ReplaceAll(body, "\n", " ")) // logpolicy:ok 企業検索の予算アラート本文で、個人情報を含まない
 
+	var d alertDelivery
 	if webhook := config.CompanySearchAlertSlackWebhookURL(); webhook != "" {
-		if err := postCompanySearchSlackAlert(webhook, subject+"\n"+body); err != nil {
+		err := postCompanySearchSlackAlert(webhook, subject+"\n"+body)
+		d.record(err)
+		if err != nil {
 			log.Printf("[CompanySearchBudget] slack alert failed: %v", err)
 		}
 	} else if webhook := config.RealtimeAlertSlackWebhookURL(); webhook != "" {
-		if err := postCompanySearchSlackAlert(webhook, subject+"\n"+body); err != nil {
+		err := postCompanySearchSlackAlert(webhook, subject+"\n"+body)
+		d.record(err)
+		if err != nil {
 			log.Printf("[CompanySearchBudget] slack alert (realtime webhook) failed: %v", err)
 		}
 	}
@@ -134,20 +134,30 @@ func (s *CompanySearchBudgetService) notifyIfNeeded(status CompanySearchBudgetSt
 			recipients = parseEmailsEnv("REALTIME_ALERT_EMAILS")
 		}
 		if len(recipients) > 0 {
-			if err := s.emailService.SendSystemAlertEmail(recipients, subject, body); err != nil {
+			err := s.emailService.SendSystemAlertEmail(recipients, subject, body)
+			d.record(err)
+			if err != nil {
 				log.Printf("[CompanySearchBudget] email alert failed: %v", err)
 			}
 		}
 	}
 
 	if webhook := config.CompanySearchAlertDiscordWebhookURL(); webhook != "" {
-		if err := postCompanySearchDiscordAlert(webhook, subject+"\n"+body); err != nil {
+		err := postCompanySearchDiscordAlert(webhook, subject+"\n"+body)
+		d.record(err)
+		if err != nil {
 			log.Printf("[CompanySearchBudget] discord alert failed: %v", err)
 		}
 	} else if webhook := config.OpenAICostAlertDiscordWebhookURL(); webhook != "" {
-		if err := postCompanySearchDiscordAlert(webhook, subject+"\n"+body); err != nil {
+		err := postCompanySearchDiscordAlert(webhook, subject+"\n"+body)
+		d.record(err)
+		if err != nil {
 			log.Printf("[CompanySearchBudget] discord alert (openai cost webhook) failed: %v", err)
 		}
+	}
+	if d.allFailed() {
+		// 1つも届かなかったら印を外し、次の判定でもう一度送る（SOCAIAGENT-965）
+		s.alerts.release(status.Month)
 	}
 }
 

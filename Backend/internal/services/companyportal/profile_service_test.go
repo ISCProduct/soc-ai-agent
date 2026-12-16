@@ -10,6 +10,7 @@ import (
 	"errors"
 	"testing"
 
+	"Backend/internal/companyfetch"
 	"Backend/internal/models"
 	"Backend/internal/services/shared"
 )
@@ -191,6 +192,35 @@ func TestProfileUpdate_入力の検査(t *testing.T) {
 			}
 			if tt.wantErr && repo.updated != nil {
 				t.Error("検証に失敗したのに保存された")
+			}
+		})
+	}
+}
+
+// SOCAIAGENT-1002: 企業が自分で変えた公式サイトURLは「ポータル由来」と記録する。
+// 出所が公的ソースのまま残ると、自分のサイトを読ませて他社との資本関係を書き込めてしまう。
+func TestProfileUpdate_URLを変えたら出所をポータルにする(t *testing.T) {
+	tests := []struct {
+		name string
+		in   ProfileInput
+		want string
+	}{
+		{name: "URLを変えた", in: ProfileInput{WebsiteURL: strPtr("https://changed.example.invalid/")}, want: companyfetch.FieldSrcPortal},
+		{name: "同じURLのまま", in: ProfileInput{WebsiteURL: strPtr("https://kakuu.example.invalid/")}, want: companyfetch.FieldSrcGBiz},
+		{name: "URLを指定しない", in: ProfileInput{Description: strPtr("概要")}, want: companyfetch.FieldSrcGBiz},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := baseCompany()
+			c.WebsiteURL = "https://kakuu.example.invalid/"
+			c.FieldSources = map[string]string{companyfetch.FieldWebsiteURL: companyfetch.FieldSrcGBiz}
+			s := NewProfileService(&fakeCompanyRepo{company: c})
+			got, err := s.Update(5, tt.in)
+			if err != nil {
+				t.Fatalf("更新に失敗: %v", err)
+			}
+			if src := got.FieldSources[companyfetch.FieldWebsiteURL]; src != tt.want {
+				t.Errorf("出所 = %q, want %q", src, tt.want)
 			}
 		})
 	}

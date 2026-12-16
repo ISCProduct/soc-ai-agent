@@ -9,7 +9,7 @@ import (
 
 // #985: entitlementsは組織ごとのプランを反映するため、EchoUserAuthで組織IDを解決してから渡す。
 // /profileも以前は未認証でクエリのuser_idを信頼していたため、同様にEchoUserAuthを必須にする。
-func SetupUserRoutes(api *echo.Group, profileController *usercontrollers.IntegratedProfileController, entitlementController *usercontrollers.EntitlementController, preferenceController *usercontrollers.UserPreferenceController, guidanceController *usercontrollers.StudentGuidanceController, scoutController *usercontrollers.StudentScoutController, userSecret string, access auth.UserAccessGuard, orgs OrganizationIDResolver, aiBudgetController *usercontrollers.AIBudgetController, growthController *usercontrollers.GrowthController, videoRetentionController *usercontrollers.InterviewVideoRetentionController) {
+func SetupUserRoutes(api *echo.Group, profileController *usercontrollers.IntegratedProfileController, entitlementController *usercontrollers.EntitlementController, preferenceController *usercontrollers.UserPreferenceController, guidanceController *usercontrollers.StudentGuidanceController, scoutController *usercontrollers.StudentScoutController, userSecret string, access auth.UserAccessGuard, orgs OrganizationIDResolver, aiBudgetController *usercontrollers.AIBudgetController, growthController *usercontrollers.GrowthController, videoRetentionController *usercontrollers.InterviewVideoRetentionController, schoolsController *usercontrollers.UserSchoolsController) {
 	user := api.Group("/user", EchoUserAuth(userSecret, access, orgs))
 	user.GET("/profile", profileController.GetProfile)
 	if aiBudgetController != nil {
@@ -22,6 +22,8 @@ func SetupUserRoutes(api *echo.Group, profileController *usercontrollers.Integra
 	user.GET("/training-consent", preferenceController.GetTrainingConsent)
 	// 本人の学校が選んだ面接動画の保持期間（SOCAIAGENT-671）。クエリの user_id は見ない。
 	user.GET("/interview-video-retention", videoRetentionController.Get)
+	// 本人の学園の有効な学校（プロフィールの学校の選択肢。SOCAIAGENT-988）。クエリの値は見ない。
+	user.GET("/schools", schoolsController.List)
 	user.PUT("/training-consent", preferenceController.PutTrainingConsent)
 	// 本人のスコアと診断フェーズの履歴（SOCAIAGENT-601）。クエリの user_id は見ない。
 	user.GET("/growth-history", growthController.ForStudent)

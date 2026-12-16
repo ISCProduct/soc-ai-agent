@@ -10,7 +10,6 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
-  Link,
   Stack,
   Table,
   TableBody,
@@ -21,13 +20,10 @@ import {
   TextField,
   Typography,
 } from '@mui/material'
-import NextLink from 'next/link'
 import { authService } from '@/lib/auth'
 import { Alert } from '@/components/common/Alert'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ListSkeleton } from '@/components/common/ListSkeleton'
-
-export type SAMLStatus = 'disabled' | 'testing' | 'enabled'
 
 export type OrganizationSchool = {
   id: number
@@ -35,13 +31,6 @@ export type OrganizationSchool = {
   name: string
   status: string
   interview_video_retention_days: number | null
-  saml_status: SAMLStatus
-}
-
-const SAML_LABEL: Record<SAMLStatus, string> = {
-  disabled: '使わない',
-  testing: 'テスト中',
-  enabled: '有効',
 }
 
 const NAME_MAX = 255
@@ -151,8 +140,6 @@ function SchoolDialog({ target, organizationId, organizationName, onClose, onSav
         onSaved({
           ...(editing ?? { interview_video_retention_days: 90 }),
           ...data,
-          // 一覧の SAML の状態は名前変更で変わらない。新しい学校はまだ設定が無い
-          saml_status: editing?.saml_status ?? 'disabled',
         } as OrganizationSchool)
         return
       }
@@ -244,19 +231,12 @@ type Props = {
 
 /**
  * 学園の編集画面の「学校」欄（SOCAIAGENT-984）。システム管理者専用の画面に置く。
- * 一覧・追加・名前の変更を行い、各行から学校ごとの SAML 設定を開ける。
+ * 一覧・追加・名前の変更を行う。
  */
 export function OrganizationSchoolsSection({ organizationId, organizationName }: Props) {
   const { state, reload, upsert } = useOrganizationSchools(organizationId)
   const [dialog, setDialog] = useState<DialogTarget | null>(null)
-  const [notice, setNotice] = useState<{ title: string; body?: string } | null>(null)
-  const sectionRef = useRef<HTMLElement>(null)
-
-  // SAML の画面の「学校を登録する」から #schools で来たら、読み込み後にこの欄を見せる
-  useEffect(() => {
-    if (state.kind === 'loading' || window.location.hash !== '#schools') return
-    sectionRef.current?.scrollIntoView?.({ block: 'start' })
-  }, [state.kind])
+  const [notice, setNotice] = useState<string | null>(null)
 
   const openAdd = () => {
     setNotice(null)
@@ -267,11 +247,7 @@ export function OrganizationSchoolsSection({ organizationId, organizationName }:
     const target = dialog
     upsert(school)
     setDialog(null)
-    setNotice(
-      target?.mode === 'edit'
-        ? { title: `「${school.name}」に名前を変えました` }
-        : { title: `「${school.name}」を追加しました`, body: '続けて SAML を設定する場合は、一覧の「設定を開く →」から。' }
-    )
+    setNotice(target?.mode === 'edit' ? `「${school.name}」に名前を変えました` : `「${school.name}」を追加しました`)
   }
 
   const count = state.kind === 'ready' ? `（${state.schools.length}校）` : ''
@@ -280,9 +256,8 @@ export function OrganizationSchoolsSection({ organizationId, organizationName }:
     <Box
       component="section"
       id="schools"
-      ref={sectionRef}
       aria-labelledby="schools-heading"
-      sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1, bgcolor: 'background.paper', p: { xs: 2, sm: 3 }, scrollMarginTop: 80 }}
+      sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1, bgcolor: 'background.paper', p: { xs: 2, sm: 3 } }}
     >
       <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1.5}>
         <Typography id="schools-heading" component="h2" variant="h6" fontWeight={700}>
@@ -294,14 +269,13 @@ export function OrganizationSchoolsSection({ organizationId, organizationName }:
         </Button>
       </Stack>
       <Typography variant="body2" color="text.secondary" sx={{ mt: 1, mb: 2 }}>
-        この学園の下にある学校。学生の所属・先生の担当校・SAML の設定は学校ごとに持ちます。
+        この学園の下にある学校。学生の所属・先生の担当校は学校ごとに持ちます。
       </Typography>
 
       {notice && (
         // ボタンを押した結果として後から出す通知なので、読み上げを割り込ませる（components/common/Alert の注意）
         <Alert severity="success" role="alert" onClose={() => setNotice(null)} sx={{ mb: 2 }}>
-          <AlertTitle>{notice.title}</AlertTitle>
-          {notice.body}
+          <AlertTitle>{notice}</AlertTitle>
         </Alert>
       )}
 
@@ -324,7 +298,7 @@ export function OrganizationSchoolsSection({ organizationId, organizationName }:
           <EmptyState
             title="この学園にはまだ学校がありません"
             titleComponent="h3"
-            description="学生の所属・先生の担当校・学校のアカウントでのログイン（SAML）は、学校を追加してから設定できます。"
+            description="学生の所属・先生の担当校は、学校を追加してから設定できます。"
             action={
               <Button variant="contained" onClick={openAdd}>
                 最初の学校を追加
@@ -341,7 +315,6 @@ export function OrganizationSchoolsSection({ organizationId, organizationName }:
               <TableRow>
                 <TableCell>学校名</TableCell>
                 <TableCell>状態</TableCell>
-                <TableCell>学校のアカウントでのログイン</TableCell>
                 <TableCell>面接動画の保持期間</TableCell>
                 <TableCell>操作</TableCell>
               </TableRow>
@@ -364,14 +337,6 @@ export function OrganizationSchoolsSection({ organizationId, organizationName }:
                     ) : (
                       <Chip size="small" variant="outlined" label="停止中" />
                     )}
-                  </TableCell>
-                  <TableCell>
-                    <Stack direction="row" spacing={1} alignItems="center">
-                      <Typography variant="body2">{SAML_LABEL[s.saml_status] ?? SAML_LABEL.disabled}</Typography>
-                      <Link component={NextLink} href={`/admin/school-saml?school_id=${s.id}`} variant="body2" aria-label={`${s.name} の SAML の設定を開く`}>
-                        設定を開く →
-                      </Link>
-                    </Stack>
                   </TableCell>
                   <TableCell>{retentionLabel(s.interview_video_retention_days)}</TableCell>
                   <TableCell>
