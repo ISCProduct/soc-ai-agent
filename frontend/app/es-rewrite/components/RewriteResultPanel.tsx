@@ -33,8 +33,8 @@ export default function RewriteResultPanel({ rewriteResult, originalText, reques
       <Paper elevation={0} sx={{ p: 3, borderRadius: 2, border: `2px solid ${UI.mark}`, bgcolor: `color-mix(in srgb, ${UI.mark} 2%, transparent)` }}>
         <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 2 }}>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-            <AutoFixHighIcon sx={{ color: UI.mark, fontSize: 20 }} />
-            <Typography sx={{ fontWeight: 700, fontSize: 17, color: UI.mark }}>リライト後</Typography>
+            <AutoFixHighIcon sx={{ color: UI.mark, width: 20, height: 20 }} />
+            <Typography variant="h6" component="p" sx={{ fontWeight: 700, color: UI.mark }}>リライト後</Typography>
           </Box>
           <Tooltip title={copied ? 'コピーしました' : 'クリップボードにコピー'}>
             <IconButton
@@ -44,13 +44,13 @@ export default function RewriteResultPanel({ rewriteResult, originalText, reques
               sx={{ bgcolor: copied ? '#10b981' : UI.tint, '&:hover': { bgcolor: copied ? '#059669' : UI.ruleSoft } }}
             >
               {copied
-                ? <CheckIcon sx={{ color: '#fff', fontSize: 18 }} />
-                : <ContentCopyIcon sx={{ color: UI.inkSoft, fontSize: 18 }} />
+                ? <CheckIcon sx={{ color: '#fff', width: 18, height: 18 }} />
+                : <ContentCopyIcon sx={{ color: UI.inkSoft, width: 18, height: 18 }} />
               }
             </IconButton>
           </Tooltip>
         </Box>
-        <Typography sx={{ fontSize: 14, lineHeight: 1.9, color: UI.ink, whiteSpace: 'pre-wrap' }}>
+        <Typography variant="body1" sx={{ lineHeight: 1.9, color: UI.ink, whiteSpace: 'pre-wrap' }}>
           {rewriteResult.rewritten_text}
         </Typography>
         <CharCountNote result={rewriteResult} charLimit={requestedCharLimit} />
@@ -58,9 +58,9 @@ export default function RewriteResultPanel({ rewriteResult, originalText, reques
 
       {/* STAR breakdown */}
       <Paper elevation={0} sx={{ p: 3, borderRadius: 2, border: `1px solid ${UI.ruleSoft}`, bgcolor: UI.field }}>
-        <Typography sx={{ fontWeight: 700, fontSize: 16, mb: 0.5 }}>STAR法 分解</Typography>
+        <Typography variant="h6" component="p" sx={{ fontWeight: 700, mb: 0.5 }}>STAR法 分解</Typography>
         {/* 学生には初見の用語なので、見出しの下で一度だけ説明する。 */}
-        <Typography sx={{ fontSize: 13, color: UI.inkFaint, mb: 2 }}>
+        <Typography variant="body1" sx={{ color: UI.inkFaint, mb: 2 }}>
           「どんな状況で、何が課題で、何をして、どうなったか」の4つが書けているかを見ます。
         </Typography>
         <Stack spacing={2}>
@@ -68,13 +68,14 @@ export default function RewriteResultPanel({ rewriteResult, originalText, reques
             <Box key={key}>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.8 }}>
                 <Box sx={{
+                  typography: 'subtitle2',
                   width: 28, height: 28, borderRadius: 1.5, bgcolor: `${color}15`,
                   display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  fontSize: 14, fontWeight: 700, color,
+                  fontWeight: 700, color,
                 }}>
                   {initial}
                 </Box>
-                <Typography sx={{ fontWeight: 700, fontSize: 13, color }}>{label}</Typography>
+                <Typography variant="subtitle2" component="p" sx={{ fontWeight: 700, color }}>{label}</Typography>
               </Box>
               <Typography variant="body2" sx={{ color: UI.inkSoft, lineHeight: 1.75, borderLeft: `3px solid ${color}40`, pl: 1.5 }}>
                 {rewriteResult.star[key] || '—'}
@@ -87,7 +88,7 @@ export default function RewriteResultPanel({ rewriteResult, originalText, reques
 
       {/* Compare hint */}
       <Paper elevation={0} sx={{ p: 2, borderRadius: 2, border: `1px solid ${UI.ruleSoft}`, bgcolor: UI.field }}>
-        <Typography sx={{ fontWeight: 700, fontSize: 13, mb: 1, color: UI.inkFaint }}>元の文章</Typography>
+        <Typography variant="caption" component="p" sx={{ fontWeight: 700, mb: 1, color: UI.inkFaint }}>元の文章</Typography>
         <Typography variant="body2" sx={{ color: UI.inkFaint, lineHeight: 1.8, whiteSpace: 'pre-wrap' }}>
           {originalText}
         </Typography>

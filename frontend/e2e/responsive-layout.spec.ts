@@ -530,7 +530,8 @@ test.describe('レスポンシブ: ES添削画面の列揃え', () => {
       const form = page.getByTestId('es-rewrite-form').filter({ visible: true })
       const backButton = page.getByRole('button', { name: 'ホームへ戻る' })
 
-      await expect(headerRow.getByText('ES添削・リライト', { exact: true })).toBeVisible({ timeout: 15000 })
+      await expect(headerRow.getByRole('heading', { level: 1, name: 'ES添削・リライト' })).toBeVisible({ timeout: 15000 })
+      await expect(headerRow.getByText('書いた文章を読み、直したほうがよい点と書き直し例を返します')).toHaveCSS('font-size', '16px')
       await expect(form).toBeVisible()
 
       const headerRowBox = await headerRow.boundingBox()

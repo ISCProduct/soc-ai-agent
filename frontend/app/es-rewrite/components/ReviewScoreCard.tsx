@@ -11,11 +11,11 @@ function ScoreDelta({ current, previous }: { current: number; previous: number |
   if (previous == null) return null
   const diff = current - previous
   if (diff === 0) {
-    return <Typography sx={{ fontSize: 12, fontWeight: 600, color: UI.inkFaint }}>±0</Typography>
+    return <Typography variant="caption" component="p" sx={{ fontWeight: 600, color: UI.inkFaint }}>±0</Typography>
   }
   const up = diff > 0
   return (
-    <Typography sx={{ fontSize: 12, fontWeight: 700, color: up ? '#15803d' : '#b91c1c' }}>
+    <Typography variant="caption" component="p" sx={{ fontWeight: 700, color: up ? '#15803d' : '#b91c1c' }}>
       {up ? '▲' : '▼'}{Math.abs(diff)}
     </Typography>
   )
@@ -50,9 +50,9 @@ export default function ReviewScoreCard({
   const hasUnmeasured = UNMEASURED_KEYS.some((key) => reviewResult[key] == null)
   return (
     <Paper elevation={0} sx={{ p: 3, borderRadius: 2, border: `2px solid ${UI.mark}`, bgcolor: `color-mix(in srgb, ${UI.mark} 2%, transparent)` }}>
-      <Typography sx={{ fontWeight: 700, fontSize: 17, color: UI.mark, mb: reviewResult.previous ? 1 : 2.5 }}>添削スコア</Typography>
+      <Typography variant="h6" component="p" sx={{ fontWeight: 700, color: UI.mark, mb: reviewResult.previous ? 1 : 2.5 }}>添削スコア</Typography>
       {reviewResult.previous && (
-        <Typography sx={{ fontSize: 12, color: UI.inkFaint, mb: 2 }}>
+        <Typography variant="caption" component="p" sx={{ color: UI.inkFaint, mb: 2 }}>
           同じ設問の前回（{formatPreviousDate(reviewResult.previous.created_at)}）と比べています
         </Typography>
       )}
@@ -68,8 +68,8 @@ export default function ReviewScoreCard({
             return (
               <Box key={key} data-testid={`score-unmeasured-${key}`}>
                 <Stack direction="row" justifyContent="space-between">
-                  <Typography sx={{ fontSize: 13, fontWeight: 600, color: UI.inkSoft }}>{label}</Typography>
-                  <Typography sx={{ fontSize: 13, fontWeight: 600, color: UI.inkFaint }}>測定できませんでした</Typography>
+                  <Typography variant="caption" component="p" sx={{ fontWeight: 600, color: UI.inkSoft }}>{label}</Typography>
+                  <Typography variant="caption" component="p" sx={{ fontWeight: 600, color: UI.inkFaint }}>測定できませんでした</Typography>
                 </Stack>
               </Box>
             )
@@ -78,10 +78,10 @@ export default function ReviewScoreCard({
           return (
             <Box key={key}>
               <Stack direction="row" justifyContent="space-between" sx={{ mb: 0.5 }}>
-                <Typography sx={{ fontSize: 13, fontWeight: 600, color: UI.inkSoft }}>{label}</Typography>
+                <Typography variant="caption" component="p" sx={{ fontWeight: 600, color: UI.inkSoft }}>{label}</Typography>
                 <Stack direction="row" spacing={1} alignItems="baseline">
                   <ScoreDelta current={score} previous={reviewResult.previous?.[key] ?? null} />
-                  <Typography sx={{ fontSize: 13, fontWeight: 700, color }}>{score} / 10</Typography>
+                  <Typography variant="caption" component="p" sx={{ fontWeight: 700, color }}>{score} / 10</Typography>
                 </Stack>
               </Stack>
               <LinearProgress
@@ -94,13 +94,13 @@ export default function ReviewScoreCard({
         })}
       </Stack>
       {hasUnmeasured && (
-        <Typography role="status" sx={{ mt: 2, fontSize: 13, color: UI.inkFaint, lineHeight: 1.8 }}>
+        <Typography variant="body1" role="status" sx={{ mt: 2, color: UI.inkFaint, lineHeight: 1.8 }}>
           一部の項目は今回うまく採点できませんでした。フィードバックと改善文は利用できます。点数が揃わなかったため、今回の結果は履歴に残らず、前回との差分にも反映されません。点数も知りたい場合は、文章を少し直してからもう一度添削してください。
         </Typography>
       )}
       {reviewResult.company_fit_score == null && (
         !reviewedCompany ? (
-          <Typography sx={{ mt: 2, fontSize: 13, color: UI.inkFaint, lineHeight: 1.8 }}>
+          <Typography variant="caption" component="p" sx={{ mt: 2, color: UI.inkFaint, lineHeight: 1.8 }}>
             企業名を入力して添削すると、企業適合性も評価します。
           </Typography>
         ) : (
@@ -110,14 +110,14 @@ export default function ReviewScoreCard({
           <Alert
             severity="info"
             role="status"
-            sx={{ mt: 2, borderRadius: 2, fontSize: 13 }}
+            sx={{ typography: 'body1', mt: 2, borderRadius: 2 }}
           >
-            <Typography component="h3" sx={{ fontSize: 13, fontWeight: 700, mb: 0.5 }}>
+            <Typography variant="subtitle1" component="h3" sx={{ fontWeight: 700, mb: 0.5 }}>
               {(reviewResult.company_context_source ?? 'none') === 'none'
                 ? '企業情報を取得できなかったため、企業適合性は評価していません'
                 : '今回は企業適合性の点数を算出できませんでした'}
             </Typography>
-            <Typography sx={{ fontSize: 13, lineHeight: 1.8 }}>
+            <Typography variant="body1" sx={{ lineHeight: 1.8 }}>
               {(reviewResult.company_context_source ?? 'none') === 'none'
                 ? `「${reviewedCompany}」の公開情報が見つかりませんでした。根拠のない点数は出さないようにしています。${hasUnmeasured ? '' : '上の項目とフィードバックは通常どおり評価済みです。'}企業名を正式名称（例: 株式会社◯◯）で入力し直すと、企業適合性も評価できる場合があります。`
                 : `「${reviewedCompany}」の情報は参照できましたが、点数としてまとめられませんでした。${hasUnmeasured ? 'フィードバックと企業ごとの対策アドバイスは利用できます。' : '上の項目とフィードバック、企業ごとの対策アドバイスは通常どおり利用できます。'}点数も知りたい場合は、もう一度「添削する」を押してください。`}
