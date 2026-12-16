@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"Backend/internal/models"
 	"Backend/internal/queue"
 
 	"github.com/alicebob/miniredis/v2"
@@ -19,17 +18,13 @@ type stubEmail struct {
 	verificationCalls atomic.Int32
 }
 
-func (s *stubEmail) SendVerificationEmail(user *models.User, token, appURL string) error {
+func (s *stubEmail) DeliverVerificationEmail(context.Context, uint, string) error {
 	s.verificationCalls.Add(1)
 	return nil
 }
-func (s *stubEmail) SendReVerificationEmail(user *models.User, token, appURL string) error {
-	return nil
-}
-func (s *stubEmail) SendRegistrationEmail(email, token string) error { return nil }
-func (s *stubEmail) SendPasswordResetEmail(email, token, appURL string) error {
-	return nil
-}
+func (s *stubEmail) DeliverReVerificationEmail(context.Context, uint, string) error { return nil }
+func (s *stubEmail) DeliverPasswordResetEmail(context.Context, uint, string) error  { return nil }
+func (s *stubEmail) DeliverRegistrationEmail(context.Context, string) error         { return nil }
 
 type stubInterview struct {
 	calls atomic.Int32
@@ -41,6 +36,7 @@ func (s *stubInterview) GenerateReportForSession(ctx context.Context, sessionID 
 }
 
 func TestEnqueueAndProcessEmailVerification(t *testing.T) {
+	t.Setenv("TOKEN_ENCRYPTION_KEY", "test-sealing-key")
 	mr, err := miniredis.Run()
 	if err != nil {
 		t.Fatal(err)
@@ -65,9 +61,7 @@ func TestEnqueueAndProcessEmailVerification(t *testing.T) {
 	}
 	defer srv.Shutdown()
 
-	if err := client.EnqueueEmailVerification(queue.EmailVerificationPayload{
-		UserID: 1, Email: "a@example.com", Name: "A", Token: "tok", AppURL: "http://localhost:3000",
-	}); err != nil {
+	if err := client.EnqueueEmailVerification(1, "tok"); err != nil {
 		t.Fatalf("enqueue: %v", err)
 	}
 

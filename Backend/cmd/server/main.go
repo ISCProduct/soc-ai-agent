@@ -421,7 +421,8 @@ func main() {
 
 	if rdb != nil {
 		queueServer = queue.NewServer(rdb)
-		queueServer.RegisterHandlers(emailService, interviewService, diagnosisQualityService)
+		// 学生向けメールは、ジョブの ID とトークンから宛先を DB で引き直して送る（SOCAIAGENT-969）。
+		queueServer.RegisterHandlers(auth.NewUserEmailDelivery(userRepo, pendingRegistrationRepo, emailService), interviewService, diagnosisQualityService)
 		// 再マッチング（SOCAIAGENT-824）。直接実行と同じく、費用の配賦先と予算判定を載せた context で呼ぶ。
 		queueServer.RegisterMatchingHandler(queue.MatchingRecalculatorFunc(
 			func(ctx context.Context, userID, orgID uint, sessionID string) error {

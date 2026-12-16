@@ -7,6 +7,20 @@ func HandleMatchingRecalcForTest(m MatchingRecalculator) asynq.HandlerFunc {
 	return handleMatchingRecalc(m, nil)
 }
 
+// UserEmailHandlerForTest は学生向けメールのハンドラ単体のテスト用（SOCAIAGENT-969）。
+func UserEmailHandlerForTest(taskType string, d UserEmailDeliverer) asynq.HandlerFunc {
+	switch taskType {
+	case TaskEmailVerification:
+		return handleUserEmail(taskType, d.DeliverVerificationEmail)
+	case TaskEmailReVerification:
+		return handleUserEmail(taskType, d.DeliverReVerificationEmail)
+	case TaskEmailPasswordReset:
+		return handleUserEmail(taskType, d.DeliverPasswordResetEmail)
+	default:
+		return handleRegistrationEmail(d)
+	}
+}
+
 // CompanyEmailHandlerForTest は企業向けメールのハンドラ単体のテスト用。
 func CompanyEmailHandlerForTest(taskType string, company CompanyEmailDeliverer, scout ScoutOfferDeliverer) asynq.HandlerFunc {
 	switch taskType {

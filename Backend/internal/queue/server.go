@@ -8,18 +8,18 @@ import (
 	"log"
 
 	"Backend/internal/logsafe"
-	"Backend/internal/models"
 
 	"github.com/hibiken/asynq"
 	"github.com/redis/go-redis/v9"
 )
 
-// EmailSender はキューワーカーが使うメール送信面。
-type EmailSender interface {
-	SendVerificationEmail(user *models.User, token, appURL string) error
-	SendReVerificationEmail(user *models.User, token, appURL string) error
-	SendRegistrationEmail(email, token string) error
-	SendPasswordResetEmail(email, token, appURL string) error
+// UserEmailDeliverer は学生向けメール（認証・再認証・仮登録・パスワード再設定）を送る面（SOCAIAGENT-969）。
+// 宛先・氏名は ID（仮登録はトークン）で DB から引き直す。送信失敗は error を返し、asynq に再試行させる。
+type UserEmailDeliverer interface {
+	DeliverVerificationEmail(ctx context.Context, userID uint, token string) error
+	DeliverReVerificationEmail(ctx context.Context, userID uint, token string) error
+	DeliverPasswordResetEmail(ctx context.Context, userID uint, token string) error
+	DeliverRegistrationEmail(ctx context.Context, token string) error
 }
 
 // InterviewReportGenerator は面接レポート生成面。
@@ -81,14 +81,14 @@ func NewServer(rdb *redis.Client) *Server {
 }
 
 // RegisterHandlers はメール・面接レポート・診断妥当性のハンドラを登録する。
-func (s *Server) RegisterHandlers(email EmailSender, interview InterviewReportGenerator, diagnosis DiagnosisQualityRunner) {
+func (s *Server) RegisterHandlers(email UserEmailDeliverer, interview InterviewReportGenerator, diagnosis DiagnosisQualityRunner) {
 	if s == nil {
 		return
 	}
-	s.mux.HandleFunc(TaskEmailVerification, handleEmailVerification(email))
-	s.mux.HandleFunc(TaskEmailReVerification, handleEmailReVerification(email))
-	s.mux.HandleFunc(TaskEmailRegistration, handleEmailRegistration(email))
-	s.mux.HandleFunc(TaskEmailPasswordReset, handleEmailPasswordReset(email))
+	s.mux.HandleFunc(TaskEmailVerification, handleUserEmail(TaskEmailVerification, email.DeliverVerificationEmail))
+	s.mux.HandleFunc(TaskEmailReVerification, handleUserEmail(TaskEmailReVerification, email.DeliverReVerificationEmail))
+	s.mux.HandleFunc(TaskEmailRegistration, handleRegistrationEmail(email))
+	s.mux.HandleFunc(TaskEmailPasswordReset, handleUserEmail(TaskEmailPasswordReset, email.DeliverPasswordResetEmail))
 	s.mux.HandleFunc(TaskInterviewReport, handleInterviewReport(interview))
 	s.mux.HandleFunc(TaskDiagnosisQuality, handleDiagnosisQuality(diagnosis))
 }
@@ -134,48 +134,50 @@ func (s *Server) Shutdown() {
 	s.server.Shutdown()
 }
 
-func handleEmailVerification(email EmailSender) asynq.HandlerFunc {
+// handleUserEmail は学生向けメールのジョブを送る（SOCAIAGENT-969）。
+// 宛先・トークンの無い旧形式のジョブ（sealed が空）は送らずに完了する（デプロイ前に積まれたもの。利用者の再要求で送り直せる）。
+// 壊れた・復号できない（別のジョブから付け替えた）ペイロードは再試行しない。
+// 返すエラーは asynq の ErrorMsg（Redis）とログに残るので、ID だけを載せ、送信エラー文中のメールアドレスは伏せる。
+func handleUserEmail(taskType string, deliver func(ctx context.Context, userID uint, token string) error) asynq.HandlerFunc {
 	return func(ctx context.Context, t *asynq.Task) error {
-		var p EmailVerificationPayload
+		var p UserEmailPayload
 		if err := json.Unmarshal(t.Payload(), &p); err != nil {
-			return fmt.Errorf("decode payload: %w", err)
+			return fmt.Errorf("decode payload: %v: %w", err, asynq.SkipRetry)
 		}
-		user := &models.User{ID: p.UserID, Email: p.Email, Name: p.Name}
-		if err := email.SendVerificationEmail(user, p.Token, p.AppURL); err != nil {
-			return err
+		if p.Sealed == "" {
+			log.Printf("[queue] legacy email job discarded type=%s user_id=%d", taskType, p.UserID)
+			return nil
+		}
+		token, err := unseal(p.Sealed, userEmailAAD(taskType, p.UserID))
+		if err != nil {
+			return fmt.Errorf("unseal user_id=%d: %v: %w", p.UserID, err, asynq.SkipRetry)
+		}
+		if err := deliver(ctx, p.UserID, token); err != nil {
+			return fmt.Errorf("send user_id=%d: %s", p.UserID, logsafe.RedactEmails(err.Error()))
 		}
 		return nil
 	}
 }
 
-func handleEmailReVerification(email EmailSender) asynq.HandlerFunc {
+// handleRegistrationEmail は仮登録のメールのジョブを送る（SOCAIAGENT-969）。扱いは handleUserEmail と同じ。
+func handleRegistrationEmail(email UserEmailDeliverer) asynq.HandlerFunc {
 	return func(ctx context.Context, t *asynq.Task) error {
-		var p EmailVerificationPayload
+		var p RegistrationEmailPayload
 		if err := json.Unmarshal(t.Payload(), &p); err != nil {
-			return fmt.Errorf("decode payload: %w", err)
+			return fmt.Errorf("decode payload: %v: %w", err, asynq.SkipRetry)
 		}
-		user := &models.User{ID: p.UserID, Email: p.Email, Name: p.Name}
-		return email.SendReVerificationEmail(user, p.Token, p.AppURL)
-	}
-}
-
-func handleEmailRegistration(email EmailSender) asynq.HandlerFunc {
-	return func(ctx context.Context, t *asynq.Task) error {
-		var p EmailRegistrationPayload
-		if err := json.Unmarshal(t.Payload(), &p); err != nil {
-			return fmt.Errorf("decode payload: %w", err)
+		if p.Sealed == "" {
+			log.Printf("[queue] legacy email job discarded type=%s", TaskEmailRegistration)
+			return nil
 		}
-		return email.SendRegistrationEmail(p.Email, p.Token)
-	}
-}
-
-func handleEmailPasswordReset(email EmailSender) asynq.HandlerFunc {
-	return func(ctx context.Context, t *asynq.Task) error {
-		var p EmailPasswordResetPayload
-		if err := json.Unmarshal(t.Payload(), &p); err != nil {
-			return fmt.Errorf("decode payload: %w", err)
+		token, err := unseal(p.Sealed, registrationEmailAAD())
+		if err != nil {
+			return fmt.Errorf("unseal registration: %v: %w", err, asynq.SkipRetry)
 		}
-		return email.SendPasswordResetEmail(p.Email, p.Token, p.AppURL)
+		if err := email.DeliverRegistrationEmail(ctx, token); err != nil {
+			return fmt.Errorf("send registration: %s", logsafe.RedactEmails(err.Error()))
+		}
+		return nil
 	}
 }
 
