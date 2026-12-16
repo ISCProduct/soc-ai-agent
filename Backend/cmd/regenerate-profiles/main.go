@@ -34,6 +34,7 @@ import (
 	"Backend/internal/openai"
 	"Backend/internal/repositories"
 	"Backend/internal/services/company"
+	"Backend/internal/services/costs"
 )
 
 var axisNames = [10]string{"技術志向", "チームワーク志向", "リーダーシップ志向", "創造性志向", "安定志向", "成長志向", "ワークライフバランス", "チャレンジ志向", "細部志向", "コミュニケーション力"}
@@ -91,6 +92,8 @@ func main() {
 	if err != nil {
 		log.Fatalf("AI クライアント: %v", err)
 	}
+	// 使用量を api_call_logs へ記録し（機能名 company_job_fetch）、フォールバックのガードも付ける（SOCAIAGENT-964）
+	costs.AttachBatchUsage(aiClient, repositories.NewAPICallLogRepository(db))
 	svc := company.NewJobFetchService(repositories.NewCompanyRepository(db), aiClient)
 	ok, failed := 0, 0
 	for _, p := range selected {
