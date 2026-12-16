@@ -74,6 +74,21 @@ test('結果画面の図: 凡例で数字の意味を示し、文章の一覧に
   await expectRatioWiring()
   expect(screen.getByRole('region', { name: /関係の一覧/ })).toHaveStyle({ maxHeight: '400px' })
 })
+test.each(['capital', 'business'] as const)('結果画面の図（%s）: 凡例は固定高さの図の枠の外に置き、図→一覧の順に重ならず並べる', (type) => {
+  render(<CompanyRelationDiagram companyId="1" type={type} relations={relations} marketInfo={[]} loading={false} error={null} />)
+  const frame = screen.getByRole('group', { name: /関連図。図の下の一覧でも同じ内容を確認できます/ })
+  const legend = screen.getAllByText('プライム')[0]
+  const listButton = screen.getByRole('button', { name: /関係を一覧で見る/ })
+  // 凡例の行数が増えても図の高さを食わないよう、図の枠は図だけを持ち、凡例は枠の前に置く
+  expect(frame).not.toContainElement(legend)
+  expect(frame).toContainElement(screen.getByRole('list', { name: '線のラベル' }))
+  expect(legend.compareDocumentPosition(frame) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(frame.compareDocumentPosition(listButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(frame).not.toContainElement(listButton)
+  // 凡例と図だけを固定高さの箱で包まない（凡例・図・一覧は同じ親に並ぶ）
+  expect(frame.parentElement).toContainElement(legend)
+  expect(frame.parentElement).toContainElement(listButton)
+})
 test('相関図（一覧つき）: 出典のある比率だけを線と文章の一覧に出す', async () => {
   render(<CorrelationDiagram initialCompanyId={1} />)
   await expectRatioWiring()

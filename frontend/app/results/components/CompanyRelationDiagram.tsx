@@ -95,9 +95,9 @@ export default function CompanyRelationDiagram({
     )
   }
 
+  // 凡例は狭い幅で何行にも折り返すため、図の固定高さの枠には入れず、その前に自然な高さで置く
   return (
     <>
-    <Box sx={{ height: { xs: 320, sm: 450, md: 600 } }}>
       {type === 'capital' ? (
         <Box sx={{ mb: 2, display: 'flex', gap: 3, fontSize: '12px', flexWrap: 'wrap' }}>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
@@ -126,7 +126,11 @@ export default function CompanyRelationDiagram({
           ))}
         </Box>
       )}
-      <Box sx={{ height: 'calc(100% - 40px)', border: '1px solid #e0e0e0', borderRadius: 1 }}>
+      <Box
+        role="group"
+        aria-label={`${type === 'capital' ? '資本関連図' : 'ビジネス関連図'}。図の下の一覧でも同じ内容を確認できます`}
+        sx={{ height: { xs: 320, sm: 450, md: 600 }, border: '1px solid #e0e0e0', borderRadius: 1 }}
+      >
         <ReactFlow
           nodes={nodes}
           edges={edges}
@@ -161,7 +165,6 @@ export default function CompanyRelationDiagram({
           />
         </ReactFlow>
       </Box>
-    </Box>
     {/* 図と同じ内容の文章による代替（比率は基準日・出典リンクつき）。図の高さは変えず、その下に置く */}
     <RelationTextList
       edges={edges}
