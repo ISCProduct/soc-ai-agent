@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"Backend/internal/importbackup"
 	"Backend/internal/models"
 
 	mysqldrv "github.com/go-sql-driver/mysql"
@@ -109,7 +110,7 @@ func main() {
 		cleanup := func() {}
 		if *restoreS3Key != "" {
 			var err error
-			path, cleanup, err = downloadBackupFromS3(*restoreS3Key, *target)
+			path, cleanup, err = importbackup.Download(*restoreS3Key, *target)
 			if err != nil {
 				log.Fatalf("S3 backupの取得に失敗: %v", err)
 			}
@@ -148,7 +149,7 @@ func main() {
 		log.Fatalf("backupを書き込めません。DBは変更していません: %v", err)
 	}
 	if *backupS3Key != "" {
-		if err := uploadBackupToS3(*backupPath, *backupS3Key, *target); err != nil {
+		if err := importbackup.Upload(*backupPath, *backupS3Key, *target); err != nil {
 			log.Fatalf("S3へbackupを保存できません。DBは変更していません: %v", err)
 		}
 	}
@@ -647,7 +648,7 @@ func writeNewBackup(path string, backup importBackup) error {
 	if err != nil {
 		return err
 	}
-	if len(b) > maxBackupBytes {
+	if len(b) > importbackup.MaxBytes {
 		return fmt.Errorf("backupがサイズ上限を超えています。DBは変更していません")
 	}
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
@@ -666,7 +667,7 @@ func restoreImport(db *gorm.DB, path, target string) error {
 	if err != nil {
 		return err
 	}
-	if info.Size() > maxBackupBytes {
+	if info.Size() > importbackup.MaxBytes {
 		return fmt.Errorf("backupがサイズ上限を超えています")
 	}
 	f, err := os.Open(path)
