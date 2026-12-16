@@ -41,8 +41,12 @@ test.describe('学生画面の配色トークン', () => {
     async function openResult() {
       await page.goto('/es-rewrite')
       await page.getByRole('button', { name: 'ES添削', exact: true }).click()
-      await page.getByPlaceholder(/チームで開発した経験/).fill('チームで試作品を開発しました。')
-      await page.getByRole('button', { name: '添削する' }).click()
+      const form = page.getByTestId('es-rewrite-form').filter({
+        visible: true,
+        has: page.getByText('ES添削 — 元の文章を入力', { exact: true }),
+      })
+      await form.getByPlaceholder(/チームで開発した経験/).fill('チームで試作品を開発しました。')
+      await form.getByRole('button', { name: '添削する' }).click()
       await expect(page.getByText('改善後テキスト')).toBeVisible()
     }
 
