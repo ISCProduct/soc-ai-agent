@@ -48,6 +48,7 @@ type InterviewService struct {
 	skipScoreThreshold   *int          // 生成時に環境変数から1回だけ読む
 	skillScoreRepo       SkillScoreReader
 	companyRepo          shared.CompanyBriefReader
+	resumeReader         ResumeTextReader
 	jobCh                chan uint
 	// workerStop を閉じると、処理中の1件が終わったあとでワーカーが抜ける。
 	// jobCh 自体は閉じない。閉じると、停止後に残った FinishSession が
