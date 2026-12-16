@@ -37,6 +37,13 @@ describe('extractErrorMessage', () => {
     expect(await extractErrorMessage(res, 'フォールバック文言')).toBe('フォールバック文言')
   })
 
+  it('429 は速度制限の文言を返す(トークンが無効とは言わない)', async () => {
+    const res = { status: 429, json: async () => ({ message: 'Too Many Requests' }) } as unknown as Response
+    expect(await extractErrorMessage(res, '無効または期限切れのトークンです。')).toBe(
+      '試行回数の上限に達しました。しばらく時間をおいて再度お試しください。',
+    )
+  })
+
   it('JSONでないレスポンスはフォールバックを返す', async () => {
     const res = { json: async () => { throw new Error('not json') } } as unknown as Response
     expect(await extractErrorMessage(res, 'フォールバック文言')).toBe('フォールバック文言')
