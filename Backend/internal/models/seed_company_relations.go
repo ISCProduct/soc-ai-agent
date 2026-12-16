@@ -151,6 +151,36 @@ func SeedCapitalRelationCorporateNumbers() [][2]string {
 	return pairs
 }
 
+// SeedCapitalRelation はシードの資本関係1件を、保存するときの値で表す。
+type SeedCapitalRelation struct {
+	ParentCorporateNumber string
+	ChildCorporateNumber  string
+	RelationType          string
+	Ratio                 float64
+	Description           string
+}
+
+// SeedCapitalRelations はシードの資本関係を、upsertFactCapitalRelation が保存する値（種別・比率・説明）で返す。
+// 説明が書き換わったシードの行を戻すマイグレーション（20261216100100）と突き合わせる（SOCAIAGENT-1001）。
+func SeedCapitalRelations() []SeedCapitalRelation {
+	specs := append(slices.Clone(factCapitalRelations), supplementalFactCapitalRelations...)
+	out := make([]SeedCapitalRelation, 0, len(specs))
+	for _, spec := range specs {
+		relationType := spec.relationType
+		if !IsCapitalRelationType(relationType) {
+			relationType = "capital_affiliate"
+		}
+		out = append(out, SeedCapitalRelation{
+			ParentCorporateNumber: spec.parentCorpNum,
+			ChildCorporateNumber:  spec.childCorpNum,
+			RelationType:          relationType,
+			Ratio:                 spec.ratio,
+			Description:           spec.note + FactRelationDescSuffix,
+		})
+	}
+	return out
+}
+
 // seedCompanyRelations は公開情報に基づく実在企業の関係を投入する（冪等）。
 func seedCompanyRelations(db *gorm.DB) error {
 	if err := db.Where("description LIKE ?", "%開発用シード%").Delete(&CompanyRelation{}).Error; err != nil {
