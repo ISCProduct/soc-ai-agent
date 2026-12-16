@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"Backend/domain/repository"
 	"Backend/internal/models"
 )
 
@@ -99,69 +98,4 @@ func TestMarkEmailVerified_ChecksExpiryInSQLMySQL(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestLinkSAMLIdentity_UsesValuesAtWriteTimeMySQL(t *testing.T) {
-	repo, create, load := newUserWriteMySQL(t)
-	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
-	readSchool, laterSchool := uint(7), uint(9)
-
-	t.Run("読んだ後に入った名前・学校を上書きしない", func(t *testing.T) {
-		// 読んだ時点では空だった（サービスは埋めるつもりで Fill* を渡す）が、書く前にプロフィールで入った
-		u := create(models.User{Name: "後から入れた名前", SchoolID: &laterSchool})
-		ok, err := repo.LinkSAMLIdentity(context.Background(), u.ID, repository.SAMLLink{
-			OAuthProvider: "saml", OAuthID: "7:abc", FillName: "IdP の名前", FillSchoolID: &readSchool})
-		if err != nil || !ok {
-			t.Fatalf("ok=%v err=%v", ok, err)
-		}
-		got := load(u.ID)
-		if got.Name != "後から入れた名前" || got.SchoolID == nil || *got.SchoolID != laterSchool {
-			t.Errorf("name=%q school=%v（書く時点の値を残す）", got.Name, got.SchoolID)
-		}
-		if got.OAuthProvider != "saml" || got.OAuthID != "7:abc" {
-			t.Errorf("結びついていない: %q %q", got.OAuthProvider, got.OAuthID)
-		}
-	})
-
-	t.Run("空なら埋める", func(t *testing.T) {
-		u := create(models.User{})
-		if ok, err := repo.LinkSAMLIdentity(context.Background(), u.ID, repository.SAMLLink{
-			OAuthProvider: "saml", OAuthID: "7:def", FillName: "IdP の名前", FillSchoolID: &readSchool}); err != nil || !ok {
-			t.Fatalf("ok=%v err=%v", ok, err)
-		}
-		got := load(u.ID)
-		if got.Name != "IdP の名前" || got.SchoolID == nil || *got.SchoolID != readSchool {
-			t.Errorf("name=%q school=%v", got.Name, got.SchoolID)
-		}
-	})
-
-	t.Run("読んだ時点で未確認なら、書く前に確認済みになっていても認証情報を消す", func(t *testing.T) {
-		verifiedLater := now.Add(-time.Minute)
-		hash := "reset-hash"
-		u := create(models.User{Password: "attacker-hash", EmailVerifiedAt: &verifiedLater, EmailVerificationToken: "tok",
-			PasswordResetTokenHash: &hash, PasswordResetExpiresAt: &now})
-		if ok, err := repo.LinkSAMLIdentity(context.Background(), u.ID, repository.SAMLLink{
-			OAuthProvider: "saml", OAuthID: "7:ghi", ResetCredentials: true, VerifiedAt: now}); err != nil || !ok {
-			t.Fatalf("ok=%v err=%v", ok, err)
-		}
-		got := load(u.ID)
-		if got.Password != "" || got.EmailVerificationToken != "" || got.PasswordResetTokenHash != nil || got.PasswordResetExpiresAt != nil {
-			t.Errorf("認証情報が残った: password_empty=%v token=%q reset=%v", got.Password == "", got.EmailVerificationToken, got.PasswordResetTokenHash)
-		}
-		if got.EmailVerifiedAt == nil || !got.EmailVerifiedAt.Equal(verifiedLater) {
-			t.Errorf("確認済みの時刻 = %v, want %v のまま", got.EmailVerifiedAt, verifiedLater)
-		}
-	})
-
-	t.Run("退会していれば書かず false", func(t *testing.T) {
-		withdrawn := now
-		u := create(models.User{WithdrawnAt: &withdrawn})
-		ok, err := repo.LinkSAMLIdentity(context.Background(), u.ID, repository.SAMLLink{OAuthProvider: "saml", OAuthID: "7:jkl"})
-		if err != nil || ok {
-			t.Fatalf("ok=%v err=%v, want false", ok, err)
-		}
-		if got := load(u.ID); got.OAuthID != "" {
-			t.Errorf("退会した行に書いた: %q", got.OAuthID)
-		}
-	})
 }

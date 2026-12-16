@@ -134,9 +134,6 @@ func setIf(dst *string, v *string) {
 		*dst = *v
 	}
 }
-func (r *userRepoAuthStub) LinkSAMLIdentity(context.Context, uint, repository.SAMLLink) (bool, error) {
-	return false, nil
-}
 func (r *userRepoAuthStub) PromoteGuestUser(_ context.Context, user *models.User) (bool, error) {
 	// 呼び出し時点の DB 相当（昇格前の行）がまだゲスト・非管理者・未退会か見る。
 	if r.user == nil || r.user.ID != user.ID || !r.user.IsGuest || r.user.IsAdmin || r.user.WithdrawnAt != nil {

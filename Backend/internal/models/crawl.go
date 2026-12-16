@@ -3,6 +3,9 @@ package models
 import "time"
 
 // CrawlSource stores schedule and source metadata for automated ingestion.
+//
+// ScheduleDay・IsActive に GORM の default タグは付けない。付けると Create のとき 0（日曜）・false（無効）が
+// 既定値（1・true）に置き換わる（SOCAIAGENT-960）。作るときは値を明示する。
 type CrawlSource struct {
 	ID           uint       `gorm:"primaryKey" json:"id"`
 	Name         string     `gorm:"type:varchar(255);not null" json:"name"`
@@ -10,9 +13,9 @@ type CrawlSource struct {
 	SourceType   string     `gorm:"type:varchar(50)" json:"source_type"`            // official, job_site, manual
 	SourceURL    string     `gorm:"type:varchar(500)" json:"source_url"`            // crawler target URL
 	ScheduleType string     `gorm:"type:varchar(20);not null" json:"schedule_type"` // daily, weekly, monthly
-	ScheduleDay  int        `gorm:"default:1" json:"schedule_day"`                  // unused for daily; 0-6 weekly; 1-31 monthly
+	ScheduleDay  int        `json:"schedule_day"`                                   // unused for daily; 0-6 weekly; 1-31 monthly
 	ScheduleTime string     `gorm:"type:varchar(10);not null" json:"schedule_time"` // HH:MM
-	IsActive     bool       `gorm:"default:true" json:"is_active"`
+	IsActive     bool       `json:"is_active"`
 	LastRunAt    *time.Time `json:"last_run_at,omitempty"`
 	NextRunAt    *time.Time `json:"next_run_at,omitempty"`
 	// ProgressCursor は処理済みの位置（EDINET なら最後に処理した書類一覧の日付 YYYY-MM-DD）。

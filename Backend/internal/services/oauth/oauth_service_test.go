@@ -110,11 +110,6 @@ type oauthUserRepoStub struct {
 	byEmail map[string]*models.User
 	created []*models.User
 	updated []*models.User
-	// resetCredentials は LinkSAMLIdentity に渡された「認証情報も消すか」。links は渡された内容そのもの。
-	resetCredentials []bool
-	links            []repository.SAMLLink
-	// linkStale なら LinkSAMLIdentity は条件に合う行が無かった（読んだ後に退会した）として false を返す。
-	linkStale bool
 }
 
 func (r *oauthUserRepoStub) GetUserByOAuth(provider, id string) (*models.User, error) {
@@ -127,20 +122,6 @@ func (r *oauthUserRepoStub) CreateUser(u *models.User) error {
 	u.ID = 100
 	r.created = append(r.created, u)
 	return nil
-}
-func (r *oauthUserRepoStub) LinkSAMLIdentity(_ context.Context, userID uint, link repository.SAMLLink) (bool, error) {
-	if r.linkStale {
-		return false, nil // 読んだ後に退会した（SOCAIAGENT-968）
-	}
-	// メモリ上の行（サービスが同じ内容で書き換えたもの）を記録する
-	for _, u := range r.byEmail {
-		if u.ID == userID {
-			r.updated = append(r.updated, u)
-		}
-	}
-	r.resetCredentials = append(r.resetCredentials, link.ResetCredentials)
-	r.links = append(r.links, link)
-	return true, nil
 }
 
 func newOAuthTestService(repo *oauthUserRepoStub) *OAuthService {

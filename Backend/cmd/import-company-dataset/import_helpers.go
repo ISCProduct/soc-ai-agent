@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"Backend/internal/companyfetch"
 	"Backend/internal/models"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -233,6 +234,10 @@ func applyCompanySnapshot(c *models.Company, s companySnapshot) {
 	c.Description = s.Description
 	c.Location = s.Location
 	c.Industry = s.Industry
+	if c.WebsiteURL != s.WebsiteURL {
+		// 管理画面の手入力と同じく、変えたURLに元の出所を残さない（IR の取り込みが公的なものとして読まないように。SOCAIAGENT-1002）
+		delete(c.FieldSources, companyfetch.FieldWebsiteURL)
+	}
 	c.WebsiteURL = s.WebsiteURL
 	c.RegistryClosedOn = parseDatePointer(s.RegistryClosedOn)
 	c.MainBusiness = s.MainBusiness

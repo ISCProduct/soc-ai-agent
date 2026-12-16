@@ -37,8 +37,6 @@ type UserRepository interface {
 	// AdminUpdateUser は管理画面のユーザー編集で、changes に入っている列だけを書く（未退会の行に限る）。
 	// 書く項目が無いときは書かず、未退会の行があるかだけを返す。
 	AdminUpdateUser(ctx context.Context, userID uint, changes AdminUserChanges) (bool, error)
-	// LinkSAMLIdentity は SAML の本人を結びつける（未退会の行に限る）。書く内容は link を参照。
-	LinkSAMLIdentity(ctx context.Context, userID uint, link SAMLLink) (bool, error)
 	// PromoteGuestUser はゲスト行を本登録内容で条件付き更新する（SOCAIAGENT-721）。
 	// WHERE id=? AND is_guest=1 AND is_admin=0 AND withdrawn_at IS NULL。更新できたら true。
 	// 日次掃除の退会と重なってゲストでなくなっていれば false（エラーではない）。
@@ -60,22 +58,6 @@ type PendingRegistrationRepository interface {
 	DeleteByEmail(email string) error
 	// DeleteExpired は期限切れ（expires_at <= now）の仮登録を最大 limit 件だけ消し、消した件数を返す。
 	DeleteExpired(now time.Time, limit int) (int64, error)
-}
-
-// SAMLLink は既存アカウントに SAML の本人を結びつけるときに書く内容（SOCAIAGENT-968）。
-type SAMLLink struct {
-	OAuthProvider string
-	OAuthID       string
-	// FillSchoolID は、school_id が空（NULL）のときだけ入れる学校。nil なら school_id は書かない。
-	// 書く時点で空かを SQL の中で見るので、読んだ後に入った学校を上書きしない。
-	FillSchoolID *uint
-	// FillName は、名前が空のときだけ入れる名前。空文字なら名前は書かない（書く時点で空かを SQL の中で見る）。
-	FillName string
-	// ResetCredentials は、読んだ時点でメール未確認だったこと（他人が先に作った恐れがある）。
-	// true なら、書く時点で確認済みになっていても、パスワード・確認トークン・再設定トークンを消し、
-	// 確認済みの時刻が無ければ VerifiedAt を入れる。
-	ResetCredentials bool
-	VerifiedAt       time.Time
 }
 
 // AdminUserChanges は管理画面のユーザー編集で、リクエストに含まれていた項目（SOCAIAGENT-968）。

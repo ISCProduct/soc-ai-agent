@@ -83,11 +83,6 @@ func (m *UserRepositoryMock) AdminUpdateUser(ctx context.Context, userID uint, c
 	return args.Bool(0), args.Error(1)
 }
 
-func (m *UserRepositoryMock) LinkSAMLIdentity(ctx context.Context, userID uint, link repository.SAMLLink) (bool, error) {
-	args := m.Called(ctx, userID, link)
-	return args.Bool(0), args.Error(1)
-}
-
 func (m *UserRepositoryMock) PromoteGuestUser(ctx context.Context, user *models.User) (bool, error) {
 	args := m.Called(ctx, user)
 	return args.Bool(0), args.Error(1)

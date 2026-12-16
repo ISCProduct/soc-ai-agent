@@ -255,35 +255,6 @@ func (r *UserRepository) updateLiveUser(ctx context.Context, userID uint, fields
 	return res.RowsAffected > 0, res.Error
 }
 
-// LinkSAMLIdentity は既存アカウントに SAML の本人（oauth_provider / oauth_id）を結びつける。未退会の行に限る。
-//   - school_id・name は、書く時点で空のときだけ link の値を入れる（読んだ後に入った値を上書きしない）
-//   - link.ResetCredentials（読んだ時点でメール未確認だった）なら、書く時点で確認済みになっていても、
-//     パスワード・確認トークン・再設定トークンを消し、確認済みの時刻が無ければ link.VerifiedAt を入れる
-//
-// 退会していれば 0 件になり false を返す（エラーではない）。
-func (r *UserRepository) LinkSAMLIdentity(ctx context.Context, userID uint, link repository.SAMLLink) (bool, error) {
-	fields := map[string]any{
-		"oauth_provider": link.OAuthProvider,
-		"oauth_id":       link.OAuthID,
-	}
-	if link.FillSchoolID != nil {
-		fields["school_id"] = gorm.Expr("COALESCE(school_id, ?)", *link.FillSchoolID)
-	}
-	if link.FillName != "" {
-		fields["name"] = gorm.Expr("IF(name IS NULL OR name = '', ?, name)", link.FillName)
-	}
-	if link.ResetCredentials {
-		fields["email_verified_at"] = gorm.Expr("COALESCE(email_verified_at, ?)", link.VerifiedAt)
-		fields["password"] = ""
-		fields["email_verification_token"] = ""
-		fields["email_verification_expires"] = nil
-		fields["password_reset_token_hash"] = nil
-		fields["password_reset_expires_at"] = nil
-	}
-	res := r.db.WithContext(ctx).Model(&models.User{}).Where("id = ? AND withdrawn_at IS NULL", userID).Updates(fields)
-	return res.RowsAffected > 0, res.Error
-}
-
 // PromoteGuestUser はゲストの本登録を、まだゲスト・非管理者・未退会の行に限って書く（SOCAIAGENT-721）。
 // 日次掃除が先に退会させると RowsAffected=0 になり、退会済みアカウントを本登録で上書きしない。
 // is_admin=false も要求する。読取り後に管理者へ昇格した行へメール・パスワードだけ載せて

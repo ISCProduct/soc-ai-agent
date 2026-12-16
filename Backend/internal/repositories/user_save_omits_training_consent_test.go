@@ -180,22 +180,6 @@ func TestUserUpdates_WriteOnlyPurposeColumns(t *testing.T) {
 			_, err := r.AdminUpdateUser(context.Background(), 9, repository.AdminUserChanges{Name: &name})
 			return err
 		}, []string{"name"}},
-		// 学校・名前は、読んだ時点で空だったときだけ（Fill* があるときだけ）書く
-		{"LinkSAMLIdentity（確認済み・学校と名前は埋まっている）", func(r *UserRepository) error {
-			_, err := r.LinkSAMLIdentity(context.Background(), 9, repository.SAMLLink{OAuthProvider: "saml", OAuthID: "3:x"})
-			return err
-		},
-			[]string{"oauth_id", "oauth_provider"}},
-		{"LinkSAMLIdentity（確認済み・学校と名前を埋める）", func(r *UserRepository) error {
-			_, err := r.LinkSAMLIdentity(context.Background(), 9, repository.SAMLLink{OAuthProvider: "saml", OAuthID: "3:x", FillSchoolID: &school, FillName: "a"})
-			return err
-		},
-			[]string{"name", "oauth_id", "oauth_provider", "school_id"}},
-		{"LinkSAMLIdentity（未確認・認証情報を消す）", func(r *UserRepository) error {
-			_, err := r.LinkSAMLIdentity(context.Background(), 9, repository.SAMLLink{OAuthProvider: "saml", OAuthID: "3:x", ResetCredentials: true, VerifiedAt: now})
-			return err
-		}, []string{"email_verification_expires", "email_verification_token", "email_verified_at", "oauth_id",
-			"oauth_provider", "password", "password_reset_expires_at", "password_reset_token_hash"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -304,11 +288,6 @@ func TestUserUpdates_WhereConditions(t *testing.T) {
 			_, err := r.AdminUpdateUser(context.Background(), 9, repository.AdminUserChanges{Name: &name})
 			return err
 		}, []string{"id = ?", "withdrawn_at IS NULL"}},
-		// 読んだ時点で未確認なら、書く時点で確認済みになっていても認証情報を消す（確認済みかを WHERE で見ない）
-		{"LinkSAMLIdentity（未確認・認証情報を消す）", func(r *UserRepository) error {
-			_, err := r.LinkSAMLIdentity(context.Background(), 9, repository.SAMLLink{OAuthProvider: "saml", OAuthID: "3:x", ResetCredentials: true, VerifiedAt: now})
-			return err
-		}, []string{"id = ?", "withdrawn_at IS NULL"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -328,9 +307,6 @@ func TestUserUpdates_WhereConditions(t *testing.T) {
 				if !strings.Contains(where, cond) {
 					t.Errorf("WHERE に %q が無い: %s", cond, where)
 				}
-			}
-			if tc.name == "LinkSAMLIdentity（未確認・認証情報を消す）" && strings.Contains(where, "email_verified_at") {
-				t.Errorf("確認済みかを WHERE で見ている（読んだ後に確認済みになると認証情報を消さない）: %s", where)
 			}
 		})
 	}

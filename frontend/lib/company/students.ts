@@ -1,4 +1,5 @@
 import { companyAuthService } from '@/lib/company/auth'
+import type { ScoutStatus } from '@/lib/company/scouts'
 
 export interface StudentTag {
   id: number
@@ -19,6 +20,8 @@ export interface StudentListItem {
   tags: StudentTag[]
   /** 審査前の企業に見せる仮名（企業ごとに異なる）。審査済みの企業には付かない。 */
   pseudonym?: string
+  /** 自社からの直近スカウト状態。未送信は無い（SOCAIAGENT-918）。 */
+  scout_status?: ScoutStatus
 }
 
 export interface StudentSearchResult {

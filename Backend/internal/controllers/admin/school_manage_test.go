@@ -134,7 +134,6 @@ func TestAdminSchoolController_List_OrganizationFilter(t *testing.T) {
 			repo := &mocks.SchoolRepositoryMock{}
 			if tc.orgArg != nil {
 				repo.On("List", tc.orgArg, mock.Anything, 0).Return([]models.School{{ID: 3, OrganizationID: 7}}, int64(1), nil)
-				repo.On("SAMLStatuses", []uint{3}).Return(map[uint]string{3: models.SAMLStatusTesting}, nil)
 			}
 			ctrl := admincontrollers.NewAdminSchoolController(school.NewSchoolService(repo, nil))
 			ctx, rec := newSchoolJSONCtx(http.MethodGet, "/api/admin/schools"+tc.query, "", "")
@@ -145,9 +144,9 @@ func TestAdminSchoolController_List_OrganizationFilter(t *testing.T) {
 				return
 			}
 			repo.AssertExpectations(t)
-			// D3: 各学校に SAML の状態を付ける
-			if !strings.Contains(rec.Body.String(), `"saml_status":"testing"`) {
-				t.Errorf("body = %s, want saml_status=testing", rec.Body.String())
+			// 学校一覧は SAML の状態を返さない（SOCAIAGENT-990）
+			if strings.Contains(rec.Body.String(), "saml_status") {
+				t.Errorf("body = %s, saml_status を返してはいけない", rec.Body.String())
 			}
 		})
 	}

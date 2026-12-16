@@ -33,6 +33,8 @@ type updateOrganizationRequest struct {
 	Plan              *string `json:"plan"`
 	ContractStartDate *string `json:"contract_start_date"`
 	ContractEndDate   *string `json:"contract_end_date"`
+	// 学園のメールのドメイン（SOCAIAGENT-987）
+	EmailDomains *[]string `json:"email_domains"`
 }
 
 type addMemberRequest struct {
@@ -106,12 +108,13 @@ func (c *AdminOrganizationController) Update(ctx echo.Context) error {
 	if err := ctx.Bind(&req); err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, "invalid request body")
 	}
-	org, err := c.orgs.Update(id, organization.UpdateOrganizationInput{
+	org, err := c.orgs.Update(ctx.Request().Context(), id, organization.UpdateOrganizationInput{
 		Name:              req.Name,
 		Status:            req.Status,
 		Plan:              req.Plan,
 		ContractStartDate: req.ContractStartDate,
 		ContractEndDate:   req.ContractEndDate,
+		EmailDomains:      req.EmailDomains,
 	})
 	if err != nil {
 		return mapOrgError(err)
@@ -197,7 +200,8 @@ func mapOrgError(err error) error {
 	switch {
 	case errors.Is(err, organization.ErrOrganizationNotFound), errors.Is(err, organization.ErrMembershipNotFound):
 		return echo.NewHTTPError(http.StatusNotFound, err.Error())
-	case errors.Is(err, organization.ErrOrgSlugTaken), errors.Is(err, organization.ErrUserAlreadyInOrg):
+	case errors.Is(err, organization.ErrOrgSlugTaken), errors.Is(err, organization.ErrUserAlreadyInOrg),
+		errors.Is(err, organization.ErrEmailDomainTaken):
 		return echo.NewHTTPError(http.StatusConflict, err.Error())
 	case errors.Is(err, organization.ErrInvalidOrgSlug),
 		errors.Is(err, organization.ErrInvalidOrgRole),
@@ -205,7 +209,9 @@ func mapOrgError(err error) error {
 		errors.Is(err, organization.ErrInvalidOrgStatus),
 		errors.Is(err, organization.ErrInvalidOrgPlan),
 		errors.Is(err, organization.ErrInvalidContractDate),
-		errors.Is(err, organization.ErrContractDateRange):
+		errors.Is(err, organization.ErrContractDateRange),
+		errors.Is(err, organization.ErrInvalidEmailDomain),
+		errors.Is(err, organization.ErrEmailDomainsTooLong):
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	case errors.Is(err, organization.ErrCrossOrganization), errors.Is(err, organization.ErrOrganizationDisabled):
 		return echo.NewHTTPError(http.StatusForbidden, err.Error())
