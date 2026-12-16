@@ -404,7 +404,8 @@ func (c *AdminCompanyGraphController) EnrichRelations(ctx echo.Context) error {
 	if c.relationsFetcher != nil {
 		result, err := c.relationsFetcher.FetchAndSave(ctx.Request().Context(), req.CompanyID, forceRefresh)
 		if err != nil {
-			return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
+			// AI のタイムアウトは 504、検索予算の超過は 429 を日本語で返し、原因はログに残す（SOCAIAGENT-971）
+			return httpapi.NotFoundOrInternal(err, "company not found")
 		}
 		adminEmail := ctx.Request().Header.Get("X-Admin-Email")
 		if adminEmail != "" && c.audit != nil {
@@ -433,12 +434,12 @@ func (c *AdminCompanyGraphController) EnrichRelations(ctx echo.Context) error {
 
 	company, err := c.companyRepo.FindByID(req.CompanyID)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusNotFound, "company not found")
+		return httpapi.NotFoundOrInternal(err, "company not found")
 	}
 
 	extracted, err := c.fetchRelationsWithLLM(ctx.Request().Context(), company.Name, req.URL)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
+		return httpapi.InternalError(err)
 	}
 
 	now := time.Now()
