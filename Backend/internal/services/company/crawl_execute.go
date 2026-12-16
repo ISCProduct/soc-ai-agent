@@ -177,6 +177,7 @@ func (s *CrawlService) executeCompanyCrawl(source *models.CrawlSource) error {
 	}
 	if company == nil || errors.Is(err, repository.ErrNotFound) {
 		newCompany := &models.Company{
+			IsActive:        true,
 			Name:            source.Name,
 			SourceType:      source.SourceType,
 			SourceURL:       source.SourceURL,

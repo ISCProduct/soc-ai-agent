@@ -99,15 +99,14 @@ var expectedAdminRouteClasses = mergeRouteClasses(
 		"DELETE /schools/:id/members/:user_id":       classRequireAdmin,
 	},
 	// ── 意図的に staff へ開放(要判断) ──
-	// 求人(POST)は全テナント共通データを書き換える。締める場合は admin_routes.go の該当ルートへ
-	// platform を付け、ここの分類を classPlatform へ移すこと(テストが両者のずれを検出する)。
 	map[string]routeClass{
 		"GET /companies/:id/relation-graph": classStaffPendingReview,
-		"POST /job-positions":               classStaffPendingReview,
 	},
 	map[string]routeClass{
 		// ── 運用系(platform専用) ──
 		// 企業マスタと面接質問は全校共有のため書き込みは platform のみ(SOCAIAGENT-692)。
+		// 求人の作成も同じく platform のみ(SOCAIAGENT-956)。
+		"POST /job-positions":                              classPlatform,
 		"PUT /companies/:id":                               classPlatform,
 		"POST /companies/:id/interview-questions":          classPlatform,
 		"POST /companies/:id/interview-questions/generate": classPlatform,

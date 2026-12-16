@@ -563,6 +563,7 @@ func (s *GBizInfoService) findOrCreateProvisionalPartner(ctx context.Context, na
 	}
 	now := time.Now()
 	partnerCompany = &models.Company{
+		IsActive:        true,
 		Name:            name,
 		SourceType:      "gbizinfo",
 		SourceFetchedAt: &now,

@@ -53,6 +53,7 @@ func (s *CrawlService) executeMynaviCompanyCrawl(source *models.CrawlSource) err
 
 	if company == nil || errors.Is(err, repository.ErrNotFound) {
 		newCompany := &models.Company{
+			IsActive:        true,
 			Name:            extracted.Name,
 			Description:     extracted.Description,
 			Industry:        extracted.Industry,
