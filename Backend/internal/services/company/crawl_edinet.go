@@ -160,10 +160,8 @@ func (s *CrawlService) executeEDINETDaily(source *models.CrawlSource) error {
 
 // ingestEDINETDocument は1通の有価証券報告書を取得し、数字と文章を保存する。
 func (s *CrawlService) ingestEDINETDocument(ctx context.Context, c *models.Company, doc edinet.Document) error {
-	var asOf *time.Time
-	if t, err := time.ParseInLocation("2006-01-02", doc.PeriodEnd, jst); err == nil {
-		asOf = &t
-	}
+	// 基準日は DATE の列にそのまま入る Local の0時で作る（edinetDate。関係会社の基準日と同じ）。
+	asOf := edinetDate(doc.PeriodEnd)
 	if newer, err := s.hasNewerEDINETReport(ctx, c.ID, asOf); err != nil {
 		return err
 	} else if newer {
@@ -306,7 +304,8 @@ func (s *CrawlService) ingestEDINETAffiliates(ctx context.Context, c *models.Com
 }
 
 // edinetDate は書類一覧の日付（YYYY-MM-DD）を、DATE の列にそのまま入る値にする。
-// DB 接続は loc=Local なので、Local の0時で作る（JST の0時で作ると、TZ が UTC の環境では前日として保存される）。
+// DB 接続は loc=Local なので、Local の0時で作る（JST の0時で作ると、TZ が UTC の環境では前日として保存される。
+// 過去にそうして入った文章・数字の基準日は、マイグレーション 20261216100200 で1日進めて直す）。
 func edinetDate(s string) *time.Time {
 	t, err := time.ParseInLocation("2006-01-02", s, time.Local)
 	if err != nil {

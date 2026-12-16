@@ -485,3 +485,55 @@ func TestCrawlService_EDINETAffiliates_Failures(t *testing.T) {
 		assert.Zero(t, rel.calls)
 	})
 }
+
+// 文章・数字の基準日（as_of）も、DATE の列にそのまま入る Local の0時で作る（TZ が UTC の環境で前日にならない）。
+func TestCrawlService_EDINETDaily_AsOfIsLocalDate(t *testing.T) {
+	fe := &fakeEDINET{docsByDate: map[string][]edinet.Document{day(-2): {annual("S1", "1000000000001", "2025-03-31")}}}
+	fr := &fakeResearch{}
+	svc, _ := newEDINETService(t, day(-3), fe, fr)
+	_, err := svc.RunSource(9)
+	require.NoError(t, err)
+	require.NotEmpty(t, fr.docs)
+	require.NotEmpty(t, fr.facts)
+	for _, at := range []*time.Time{fr.docs[0].AsOf, fr.facts[0].AsOf} {
+		require.NotNil(t, at)
+		assert.Equal(t, "2025-03-31", at.Format("2006-01-02"))
+		assert.Equal(t, time.Local, at.Location())
+		assert.Zero(t, at.Hour())
+	}
+}
+
+// 過去に1日前で保存された基準日（2025-03-30 のような値）が残っていても、新しい期を古い期で上書きしない判定は壊れない。
+func TestCrawlService_EDINETDaily_ShiftedOldAsOf(t *testing.T) {
+	shifted := func(y int, m time.Month, d int) *time.Time {
+		v := time.Date(y, m, d, 0, 0, 0, 0, time.Local)
+		return &v
+	}
+	tests := []struct {
+		name      string
+		stored    *time.Time
+		period    string
+		wantFetch bool
+	}{
+		{"同じ期の1日前の値は、同じ期の書類で取り込み直す", shifted(2025, 3, 30), "2025-03-31", true},
+		{"次の期の1日前の値があれば、前の期の書類では上書きしない", shifted(2026, 3, 30), "2025-03-31", false},
+		{"前の期の1日前の値は、次の期の書類で上書きする", shifted(2024, 3, 30), "2025-03-31", true},
+	}
+	for _, tt := range tests {
+		for _, kind := range []string{"文章", "数字"} {
+			t.Run(tt.name+"（"+kind+"）", func(t *testing.T) {
+				fr := &fakeResearch{}
+				if kind == "文章" {
+					fr.docs = []models.CompanyDocument{{CompanyID: 1, SourceType: "edinet", SourceRef: "annual_report:business", AsOf: tt.stored}}
+				} else {
+					fr.facts = []models.CompanyFact{{CompanyID: 1, Field: "employees_consolidated", SourceType: "edinet", AsOf: tt.stored}}
+				}
+				fe := &fakeEDINET{docsByDate: map[string][]edinet.Document{day(-1): {annual("S1", "1000000000001", tt.period)}}}
+				svc, _ := newEDINETService(t, day(-2), fe, fr)
+				_, err := svc.RunSource(9)
+				require.NoError(t, err)
+				assert.Equal(t, tt.wantFetch, len(fe.fetched) > 0)
+			})
+		}
+	}
+}
