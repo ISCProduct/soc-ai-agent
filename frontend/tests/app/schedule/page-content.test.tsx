@@ -80,7 +80,7 @@ describe('選考スケジュールの画面', () => {
     mockFetch([])
     render(<PageContent />)
 
-    fireEvent.click(await screen.findByRole('button', { name: '予定を追加', exact: true }))
+    fireEvent.click(await screen.findByRole('button', { name: '予定を追加' }))
 
     const dialog = await screen.findByRole('dialog', { name: 'イベントを追加' })
     expect(within(dialog).getByLabelText(/^日時/)).toHaveValue('')
