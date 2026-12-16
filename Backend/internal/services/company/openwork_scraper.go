@@ -80,6 +80,7 @@ func (s *CrawlService) executeOpenworkCompanyCrawl(source *models.CrawlSource) e
 
 	if company == nil || errors.Is(err, repository.ErrNotFound) {
 		newCompany := &models.Company{
+			IsActive:        true,
 			Name:            data.Name,
 			Industry:        data.Industry,
 			Culture:         cultureJSON,

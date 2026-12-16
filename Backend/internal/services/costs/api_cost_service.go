@@ -542,14 +542,32 @@ func usageCostAndBasis(u openaiPkg.Usage) (float64, string) {
 // 使えるようにするため（#1293）。フォールバックの USD 上限は via_fallback だけを
 // 集計するので、通常の OpenAI 利用（企業検索など）が保険の予算を食わない。
 func (s *APICostService) LogUsage(u openaiPkg.Usage) {
-	safego.Go(func() {
-		entry := apiCallLogFromUsage(u, time.Now().UTC())
-		if err := s.repo.Create(entry); err != nil {
-			log.Printf("[APICost] failed to log: %v", err)
-			return
-		}
-		s.checkAndNotifyThreshold()
-	})
+	safego.Go(func() { s.logUsageNow(u) })
+}
+
+// logUsageNow は使用量を api_call_logs へ書き、月次の上限を確かめる。書き終えるまで戻らない。
+func (s *APICostService) logUsageNow(u openaiPkg.Usage) {
+	entry := apiCallLogFromUsage(u, time.Now().UTC())
+	if err := s.repo.Create(entry); err != nil {
+		log.Printf("[APICost] failed to log: %v", err)
+		return
+	}
+	s.checkAndNotifyThreshold()
+}
+
+// AttachBatchUsage は、手で走らせるバッチ（cmd/*）の AI クライアントに、使用量の記録と
+// フォールバックのガードを付ける（#1293・SOCAIAGENT-964）。付けないと AI コスト画面・月次アラート・
+// 予算の集計から漏れ、フォールバックも効かない（ガード未注入は fail-closed）。
+//
+// サーバーと違い、記録は AI の呼び出しの中で書き終える。LogUsage は裏で書くため、
+// 最後の呼び出しの直後にバッチが終わると、その記録が落ちる。
+func AttachBatchUsage(ai *openaiPkg.Client, repo *repositories.APICallLogRepository) {
+	if ai == nil {
+		return
+	}
+	svc := NewAPICostService(repo)
+	ai.OnUsage = svc.logUsageNow
+	ai.SetFallbackGuard(NewOpenAIFallbackGuard(repo))
 }
 
 // apiCallLogFromUsage は使用量を api_call_logs の1行へ変換する。
