@@ -43,8 +43,9 @@ func (m *UserRepositoryMock) ListUsersPaged(limit, offset int, query string, sch
 	return nil, 0, args.Error(2)
 }
 
-func (m *UserRepositoryMock) TouchLastLogin(ctx context.Context, userID uint, at time.Time) error {
-	return m.Called(ctx, userID, at).Error(0)
+func (m *UserRepositoryMock) TouchLastLogin(ctx context.Context, userID uint, passwordHash string, at time.Time) (bool, error) {
+	args := m.Called(ctx, userID, passwordHash, at)
+	return args.Bool(0), args.Error(1)
 }
 
 func (m *UserRepositoryMock) UpdatePasswordHash(ctx context.Context, userID uint, oldHash, newHash string) (bool, error) {
@@ -82,8 +83,8 @@ func (m *UserRepositoryMock) AdminUpdateUser(ctx context.Context, userID uint, c
 	return args.Bool(0), args.Error(1)
 }
 
-func (m *UserRepositoryMock) LinkSAMLIdentity(ctx context.Context, user *models.User, resetCredentials bool) (bool, error) {
-	args := m.Called(ctx, user, resetCredentials)
+func (m *UserRepositoryMock) LinkSAMLIdentity(ctx context.Context, userID uint, link repository.SAMLLink) (bool, error) {
+	args := m.Called(ctx, userID, link)
 	return args.Bool(0), args.Error(1)
 }
 
@@ -97,8 +98,8 @@ func (m *UserRepositoryMock) DeleteUser(id uint) error {
 	return args.Error(0)
 }
 
-func (m *UserRepositoryMock) RenewEmailVerification(userID uint, token string, expires time.Time) (bool, error) {
-	args := m.Called(userID, token, expires)
+func (m *UserRepositoryMock) RenewEmailVerification(ctx context.Context, userID uint, token string, expires time.Time) (bool, error) {
+	args := m.Called(ctx, userID, token, expires)
 	return args.Bool(0), args.Error(1)
 }
 

@@ -69,14 +69,11 @@ func (s *AuthService) UpdateProfile(req UpdateProfileRequest) (*AuthResponse, er
 		CertificationsInProgress: &req.CertificationsInProgress,
 	}
 	if req.Name != "" {
-		user.Name = req.Name
 		changes.Name = &req.Name
 	}
 	if req.TargetLevel != "" {
-		user.TargetLevel = req.TargetLevel
 		changes.TargetLevel = &req.TargetLevel
 	}
-	user.SchoolName = req.SchoolName
 	// 一時的な DB エラーで在学生の school_id を消さない。消すと担当校の教員の一覧から
 	// 黙って外れる。解決を試みられたときだけ反映する（ゲスト昇格と同じ方針 / #1675）。
 	if schoolID, err := s.resolveSchoolID(req.SchoolName, user.OrganizationID); err == nil {
@@ -84,11 +81,8 @@ func (s *AuthService) UpdateProfile(req UpdateProfileRequest) (*AuthResponse, er
 			log.Printf("[Auth] school_id unresolved on profile update: user=%d organization=%d name=%q",
 				user.ID, user.OrganizationID, req.SchoolName)
 		}
-		user.SchoolID = schoolID
 		changes.SetSchoolID, changes.SchoolID = true, schoolID
 	}
-	user.CertificationsAcquired = req.CertificationsAcquired
-	user.CertificationsInProgress = req.CertificationsInProgress
 
 	saved, err := s.userRepo.UpdateProfile(context.Background(), user.ID, changes)
 	if err != nil {
@@ -97,6 +91,8 @@ func (s *AuthService) UpdateProfile(req UpdateProfileRequest) (*AuthResponse, er
 	if !saved {
 		return nil, errors.New("user not found")
 	}
+	// 応答は、書いた内容と同じ changes から作る（書いた値と応答の食い違いを作らない）
+	changes.ApplyTo(user)
 
 	// 資格情報はスカウト検索のベクトル化対象に含まれるため、
 	// 希望条件の保存だけでなくプロフィール更新でもインデックスを同期する (#1094)

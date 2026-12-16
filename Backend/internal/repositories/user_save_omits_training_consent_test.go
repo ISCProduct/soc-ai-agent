@@ -79,11 +79,28 @@ func assertUserUpdateOmitsTrainingConsent(t *testing.T, rec *sqlRecorder) {
 	}
 }
 
-// updatedColumns は「UPDATE `users` SET `a`=?,`b`=? WHERE ...」の SET に並ぶ列名を返す。
+// updatedColumns は「UPDATE `users` SET `a`=?,`b`=COALESCE(b,?) WHERE ...」の SET に並ぶ列名を返す。
+// 式の中のカンマ（括弧の内側）では区切らない。
 func updatedColumns(sql string) []string {
 	set, _, _ := strings.Cut(strings.TrimPrefix(sql, "UPDATE `users` SET "), " WHERE ")
+	var parts []string
+	depth, start := 0, 0
+	for i, ch := range set {
+		switch ch {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		case ',':
+			if depth == 0 {
+				parts = append(parts, set[start:i])
+				start = i + 1
+			}
+		}
+	}
+	parts = append(parts, set[start:])
 	var cols []string
-	for _, part := range strings.Split(set, ",") {
+	for _, part := range parts {
 		name, _, _ := strings.Cut(part, "=")
 		cols = append(cols, strings.Trim(name, "` "))
 	}
@@ -98,15 +115,6 @@ func TestUserUpdates_WriteOnlyPurposeColumns(t *testing.T) {
 	now := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
 	school := uint(3)
 	// 読み込んだ行。どの列も埋めておき、関係ない列が書き込みに混ざれば分かるようにする。
-	full := func() *models.User {
-		hash := "reset-hash"
-		return &models.User{
-			ID: 9, Email: "a@example.com", Name: "a", Password: "pw", IsAdmin: true, Role: models.UserRoleStaff,
-			TargetLevel: "新卒", SchoolName: "学校", SchoolID: &school, OAuthProvider: "saml", OAuthID: "3:x",
-			EmailVerifiedAt: &now, PasswordResetTokenHash: &hash, PasswordResetExpiresAt: &now,
-			AllowTrainingUse: true, AllowScoutVisibility: true, AllowCollectiveInsight: true,
-		}
-	}
 	allProfile := func() repository.ProfileChanges {
 		s := func(v string) *string { return &v }
 		return repository.ProfileChanges{Name: s("a"), TargetLevel: s("新卒"), SchoolName: s("学校"),
@@ -122,7 +130,10 @@ func TestUserUpdates_WriteOnlyPurposeColumns(t *testing.T) {
 		call func(*UserRepository) error
 		want []string
 	}{
-		{"TouchLastLogin", func(r *UserRepository) error { return r.TouchLastLogin(context.Background(), 9, now) },
+		{"TouchLastLogin", func(r *UserRepository) error {
+			_, err := r.TouchLastLogin(context.Background(), 9, "pw", now)
+			return err
+		},
 			[]string{"last_login_at"}},
 		{"UpdatePasswordHash", func(r *UserRepository) error {
 			_, err := r.UpdatePasswordHash(context.Background(), 9, "old", "new")
@@ -169,16 +180,22 @@ func TestUserUpdates_WriteOnlyPurposeColumns(t *testing.T) {
 			_, err := r.AdminUpdateUser(context.Background(), 9, repository.AdminUserChanges{Name: &name})
 			return err
 		}, []string{"name"}},
-		{"LinkSAMLIdentity（確認済み）", func(r *UserRepository) error {
-			_, err := r.LinkSAMLIdentity(context.Background(), full(), false)
+		// 学校・名前は、読んだ時点で空だったときだけ（Fill* があるときだけ）書く
+		{"LinkSAMLIdentity（確認済み・学校と名前は埋まっている）", func(r *UserRepository) error {
+			_, err := r.LinkSAMLIdentity(context.Background(), 9, repository.SAMLLink{OAuthProvider: "saml", OAuthID: "3:x"})
+			return err
+		},
+			[]string{"oauth_id", "oauth_provider"}},
+		{"LinkSAMLIdentity（確認済み・学校と名前を埋める）", func(r *UserRepository) error {
+			_, err := r.LinkSAMLIdentity(context.Background(), 9, repository.SAMLLink{OAuthProvider: "saml", OAuthID: "3:x", FillSchoolID: &school, FillName: "a"})
 			return err
 		},
 			[]string{"name", "oauth_id", "oauth_provider", "school_id"}},
 		{"LinkSAMLIdentity（未確認・認証情報を消す）", func(r *UserRepository) error {
-			_, err := r.LinkSAMLIdentity(context.Background(), full(), true)
+			_, err := r.LinkSAMLIdentity(context.Background(), 9, repository.SAMLLink{OAuthProvider: "saml", OAuthID: "3:x", ResetCredentials: true, VerifiedAt: now})
 			return err
-		}, []string{"email_verification_expires", "email_verification_token", "email_verified_at", "name", "oauth_id",
-			"oauth_provider", "password", "password_reset_expires_at", "password_reset_token_hash", "school_id"}},
+		}, []string{"email_verification_expires", "email_verification_token", "email_verified_at", "oauth_id",
+			"oauth_provider", "password", "password_reset_expires_at", "password_reset_token_hash"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -255,14 +272,22 @@ func TestUserUpdates_WhereConditions(t *testing.T) {
 		call func(*UserRepository) error
 		want []string
 	}{
+		{"TouchLastLogin", func(r *UserRepository) error {
+			_, err := r.TouchLastLogin(context.Background(), 9, "pw", now)
+			return err
+		}, []string{"id = ?", "password = ?", "withdrawn_at IS NULL"}},
 		{"UpdatePasswordHash", func(r *UserRepository) error {
 			_, err := r.UpdatePasswordHash(context.Background(), 9, "old", "new")
 			return err
 		}, []string{"id = ?", "password = ?", "withdrawn_at IS NULL"}},
+		{"RequireEmailReVerification", func(r *UserRepository) error {
+			_, err := r.RequireEmailReVerification(context.Background(), 9, "tok", now)
+			return err
+		}, []string{"id = ?", "withdrawn_at IS NULL"}},
 		{"MarkEmailVerified", func(r *UserRepository) error {
 			_, err := r.MarkEmailVerified(context.Background(), 9, "tok", now)
 			return err
-		}, []string{"id = ?", "email_verification_token = ?", "withdrawn_at IS NULL"}},
+		}, []string{"id = ?", "email_verification_token = ?", "email_verification_expires IS NULL OR email_verification_expires > ?", "withdrawn_at IS NULL"}},
 		{"SetPasswordResetToken", func(r *UserRepository) error {
 			_, err := r.SetPasswordResetToken(context.Background(), 9, "h", now)
 			return err
@@ -279,10 +304,11 @@ func TestUserUpdates_WhereConditions(t *testing.T) {
 			_, err := r.AdminUpdateUser(context.Background(), 9, repository.AdminUserChanges{Name: &name})
 			return err
 		}, []string{"id = ?", "withdrawn_at IS NULL"}},
+		// 読んだ時点で未確認なら、書く時点で確認済みになっていても認証情報を消す（確認済みかを WHERE で見ない）
 		{"LinkSAMLIdentity（未確認・認証情報を消す）", func(r *UserRepository) error {
-			_, err := r.LinkSAMLIdentity(context.Background(), &models.User{ID: 9, OAuthProvider: "saml", OAuthID: "3:x"}, true)
+			_, err := r.LinkSAMLIdentity(context.Background(), 9, repository.SAMLLink{OAuthProvider: "saml", OAuthID: "3:x", ResetCredentials: true, VerifiedAt: now})
 			return err
-		}, []string{"id = ?", "email_verified_at IS NULL", "withdrawn_at IS NULL"}},
+		}, []string{"id = ?", "withdrawn_at IS NULL"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -302,6 +328,9 @@ func TestUserUpdates_WhereConditions(t *testing.T) {
 				if !strings.Contains(where, cond) {
 					t.Errorf("WHERE に %q が無い: %s", cond, where)
 				}
+			}
+			if tc.name == "LinkSAMLIdentity（未確認・認証情報を消す）" && strings.Contains(where, "email_verified_at") {
+				t.Errorf("確認済みかを WHERE で見ている（読んだ後に確認済みになると認証情報を消さない）: %s", where)
 			}
 		})
 	}

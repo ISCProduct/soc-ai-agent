@@ -126,10 +126,15 @@ func (s *AuthService) Login(req LoginRequest, tenantOrgID uint) (*AuthResponse, 
 	// 最終ログイン更新
 	now := time.Now()
 	user.LastLoginAt = &now
-	// 最終ログイン時刻だけを書く。行を丸ごと保存すると、読んだ後に進んだパスワード再設定や退会を
-	// 読んだ時点の値で戻してしまう（SOCAIAGENT-968）
-	if err := s.userRepo.TouchLastLogin(context.Background(), user.ID, now); err != nil {
+	// 最終ログイン時刻だけを、確かめたパスワードのハッシュのまま・未退会の行に限って書く（SOCAIAGENT-968）。
+	// トークンを出す直前に行う。読んだ後にパスワードが替わった（再設定の確定）・退会したなら、
+	// 古いパスワードで確かめたログインにトークンを出さない。
+	touched, err := s.userRepo.TouchLastLogin(context.Background(), user.ID, user.Password, now)
+	if err != nil {
 		return nil, err
+	}
+	if !touched {
+		return nil, errors.New("invalid email or password")
 	}
 
 	resp := &AuthResponse{

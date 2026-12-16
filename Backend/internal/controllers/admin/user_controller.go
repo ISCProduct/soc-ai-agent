@@ -168,7 +168,6 @@ func (c *AdminUserController) Update(ctx echo.Context) error {
 		if err := c.denyIfRestricted(ctx, "管理者権限の変更は無制限管理者のみ可能です"); err != nil {
 			return err
 		}
-		user.IsAdmin = *payload.IsAdmin
 		changes.IsAdmin = payload.IsAdmin
 	}
 	if payload.IsStaff != nil {
@@ -178,28 +177,26 @@ func (c *AdminUserController) Update(ctx echo.Context) error {
 		if err := c.denyIfRestricted(ctx, "職員ロールの変更は無制限管理者のみ可能です"); err != nil {
 			return err
 		}
+		role := models.UserRoleStudent
 		if *payload.IsStaff {
-			user.Role = models.UserRoleStaff
-		} else {
-			user.Role = models.UserRoleStudent
+			role = models.UserRoleStaff
 		}
-		changes.Role = &user.Role
+		changes.Role = &role
 	}
 	if payload.Name != nil {
-		user.Name = strings.TrimSpace(*payload.Name)
-		changes.Name = &user.Name
+		name := strings.TrimSpace(*payload.Name)
+		changes.Name = &name
 	}
 	if payload.TargetLevel != nil {
 		level := strings.TrimSpace(*payload.TargetLevel)
 		if level != "" && level != "新卒" && level != "中途" {
 			return echo.NewHTTPError(http.StatusBadRequest, "target_level must be 新卒 or 中途")
 		}
-		user.TargetLevel = level
-		changes.TargetLevel = &user.TargetLevel
+		changes.TargetLevel = &level
 	}
 	if payload.SchoolName != nil {
-		user.SchoolName = strings.TrimSpace(*payload.SchoolName)
-		changes.SchoolName = &user.SchoolName
+		schoolName := strings.TrimSpace(*payload.SchoolName)
+		changes.SchoolName = &schoolName
 	}
 	updated, err := c.repo.AdminUpdateUser(ctx.Request().Context(), user.ID, changes)
 	if err != nil {
@@ -209,13 +206,10 @@ func (c *AdminUserController) Update(ctx echo.Context) error {
 		// 読んだ後に退会した。退会した行は書き換えない（SOCAIAGENT-968）
 		return echo.NewHTTPError(http.StatusConflict, "user has been withdrawn")
 	}
+	// 監査ログには、このリクエストで変えた項目だけを残す。応答は、書いた内容と同じ changes から作る（SOCAIAGENT-968）
+	changes.ApplyTo(user)
 	actor := ctx.Request().Header.Get("X-Admin-Email")
-	c.audit.Record(actor, "user.update", "user", user.ID, map[string]any{
-		"is_admin":     user.IsAdmin,
-		"role":         user.Role,
-		"target_level": user.TargetLevel,
-		"school_name":  user.SchoolName,
-	})
+	c.audit.Record(actor, "user.update", "user", user.ID, changes.AuditFields())
 	return ctx.JSON(http.StatusOK, toAdminUserResponse(user))
 }
 

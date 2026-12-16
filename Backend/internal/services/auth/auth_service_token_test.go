@@ -50,11 +50,13 @@ func (r *userRepoAuthStub) live(id uint) *models.User {
 	}
 	return nil
 }
-func (r *userRepoAuthStub) TouchLastLogin(_ context.Context, userID uint, at time.Time) error {
-	if r.user != nil && r.user.ID == userID {
-		r.user.LastLoginAt = &at
+func (r *userRepoAuthStub) TouchLastLogin(_ context.Context, userID uint, passwordHash string, at time.Time) (bool, error) {
+	u := r.live(userID)
+	if u == nil || passwordHash == "" || u.Password != passwordHash {
+		return false, nil
 	}
-	return nil
+	u.LastLoginAt = &at
+	return true, nil
 }
 func (r *userRepoAuthStub) UpdatePasswordHash(_ context.Context, userID uint, oldHash, newHash string) (bool, error) {
 	u := r.live(userID)
@@ -132,7 +134,7 @@ func setIf(dst *string, v *string) {
 		*dst = *v
 	}
 }
-func (r *userRepoAuthStub) LinkSAMLIdentity(context.Context, *models.User, bool) (bool, error) {
+func (r *userRepoAuthStub) LinkSAMLIdentity(context.Context, uint, repository.SAMLLink) (bool, error) {
 	return false, nil
 }
 func (r *userRepoAuthStub) PromoteGuestUser(_ context.Context, user *models.User) (bool, error) {
@@ -145,7 +147,7 @@ func (r *userRepoAuthStub) PromoteGuestUser(_ context.Context, user *models.User
 	return true, nil
 }
 func (r *userRepoAuthStub) DeleteUser(id uint) error { return nil }
-func (r *userRepoAuthStub) RenewEmailVerification(userID uint, token string, expires time.Time) (bool, error) {
+func (r *userRepoAuthStub) RenewEmailVerification(_ context.Context, userID uint, token string, expires time.Time) (bool, error) {
 	if r.user == nil || r.user.ID != userID || r.user.EmailVerifiedAt != nil {
 		return false, nil
 	}

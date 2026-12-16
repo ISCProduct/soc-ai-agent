@@ -71,7 +71,7 @@ func (m *mockUserRepo2) PromoteGuestUser(context.Context, *models.User) (bool, e
 	return true, nil
 }
 func (m *mockUserRepo2) DeleteUser(id uint) error { return nil }
-func (m *mockUserRepo2) RenewEmailVerification(uint, string, time.Time) (bool, error) {
+func (m *mockUserRepo2) RenewEmailVerification(context.Context, uint, string, time.Time) (bool, error) {
 	return false, nil
 }
 func (m *mockUserRepo2) GetUserByVerificationToken(token string) (*models.User, error) {

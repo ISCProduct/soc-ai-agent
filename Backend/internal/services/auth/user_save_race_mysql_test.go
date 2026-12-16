@@ -105,9 +105,11 @@ func TestLogin_DoesNotRollBackConcurrentWritesMySQL(t *testing.T) {
 				}
 			}}
 
-			if _, err := NewAuthService(repo, &pendingRepoAuthStub{}, nil).Login(
-				LoginRequest{Email: user.Email, Password: "password123"}, 0); err != nil {
-				t.Fatalf("login: %v", err)
+			// 古いパスワードで確かめたログインには、トークンを出さない
+			resp, err := NewAuthService(repo, &pendingRepoAuthStub{}, nil).Login(
+				LoginRequest{Email: user.Email, Password: "password123"}, 0)
+			if err == nil || resp != nil {
+				t.Fatalf("読んだ後にパスワードが替わったのにログインできた: resp=%+v err=%v", resp, err)
 			}
 
 			got := reloadUser(t, other, user.ID)
@@ -122,8 +124,9 @@ func TestLogin_DoesNotRollBackConcurrentWritesMySQL(t *testing.T) {
 				t.Errorf("発行済みトークンの失効時刻が、ログインの書き込みで戻った: user=%v admin=%v",
 					got.UserTokenNotBefore, got.AdminTokenNotBefore)
 			}
-			if got.LastLoginAt == nil {
-				t.Errorf("最終ログイン時刻が書かれていない")
+			if (got.LastLoginAt == nil) != (user.LastLoginAt == nil) ||
+				(got.LastLoginAt != nil && got.LastLoginAt.Sub(*user.LastLoginAt).Abs() >= time.Second) {
+				t.Errorf("ログインを確定していないのに、最終ログイン時刻を書いた: %v（元は %v）", got.LastLoginAt, user.LastLoginAt)
 			}
 		})
 	}
@@ -139,8 +142,11 @@ func TestLogin_DoesNotRollBackConcurrentWritesMySQL(t *testing.T) {
 			}
 		}}
 
-		_, _ = NewAuthService(repo, &pendingRepoAuthStub{}, nil).Login(
+		resp, err := NewAuthService(repo, &pendingRepoAuthStub{}, nil).Login(
 			LoginRequest{Email: user.Email, Password: "password123"}, 0)
+		if err == nil || resp != nil {
+			t.Fatalf("読んだ後に退会したのにログインできた: resp=%+v err=%v", resp, err)
+		}
 
 		got := reloadUser(t, other, user.ID)
 		if got.WithdrawnAt == nil || got.Email != anonymized || got.Password != "" {

@@ -110,9 +110,10 @@ type oauthUserRepoStub struct {
 	byEmail map[string]*models.User
 	created []*models.User
 	updated []*models.User
-	// resetCredentials は LinkSAMLIdentity に渡された「認証情報も消すか」。
+	// resetCredentials は LinkSAMLIdentity に渡された「認証情報も消すか」。links は渡された内容そのもの。
 	resetCredentials []bool
-	// linkStale なら LinkSAMLIdentity は条件に合う行が無かったとして false を返す。
+	links            []repository.SAMLLink
+	// linkStale なら LinkSAMLIdentity は条件に合う行が無かった（読んだ後に退会した）として false を返す。
 	linkStale bool
 }
 
@@ -127,12 +128,18 @@ func (r *oauthUserRepoStub) CreateUser(u *models.User) error {
 	r.created = append(r.created, u)
 	return nil
 }
-func (r *oauthUserRepoStub) LinkSAMLIdentity(_ context.Context, u *models.User, resetCredentials bool) (bool, error) {
+func (r *oauthUserRepoStub) LinkSAMLIdentity(_ context.Context, userID uint, link repository.SAMLLink) (bool, error) {
 	if r.linkStale {
-		return false, nil // 読んだ後に別の処理が行を変えた（SOCAIAGENT-968）
+		return false, nil // 読んだ後に退会した（SOCAIAGENT-968）
 	}
-	r.updated = append(r.updated, u)
-	r.resetCredentials = append(r.resetCredentials, resetCredentials)
+	// メモリ上の行（サービスが同じ内容で書き換えたもの）を記録する
+	for _, u := range r.byEmail {
+		if u.ID == userID {
+			r.updated = append(r.updated, u)
+		}
+	}
+	r.resetCredentials = append(r.resetCredentials, link.ResetCredentials)
+	r.links = append(r.links, link)
 	return true, nil
 }
 

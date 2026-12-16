@@ -45,11 +45,11 @@ func (r *failNthUpdateUserRepo) RequireEmailReVerification(ctx context.Context, 
 	return r.userRepoAuthStub.RequireEmailReVerification(ctx, userID, token, expires)
 }
 
-func (r *failNthUpdateUserRepo) TouchLastLogin(ctx context.Context, userID uint, at time.Time) error {
+func (r *failNthUpdateUserRepo) TouchLastLogin(ctx context.Context, userID uint, passwordHash string, at time.Time) (bool, error) {
 	if r.fail() {
-		return errors.New("db down")
+		return false, errors.New("db down")
 	}
-	return r.userRepoAuthStub.TouchLastLogin(ctx, userID, at)
+	return r.userRepoAuthStub.TouchLastLogin(ctx, userID, passwordHash, at)
 }
 
 // reVerificationJobsSpy は、再認証メールのジョブ投入を数える。

@@ -112,7 +112,7 @@ func (m *mockUserRepo) PromoteGuestUser(_ context.Context, u *models.User) (bool
 	return args.Bool(0), args.Error(1)
 }
 func (m *mockUserRepo) DeleteUser(id uint) error { return m.Called(id).Error(0) }
-func (m *mockUserRepo) RenewEmailVerification(id uint, token string, expires time.Time) (bool, error) {
+func (m *mockUserRepo) RenewEmailVerification(_ context.Context, id uint, token string, expires time.Time) (bool, error) {
 	args := m.Called(id, token, expires)
 	return args.Bool(0), args.Error(1)
 }

@@ -1,6 +1,7 @@
 package oauth
 
 import (
+	"Backend/domain/repository"
 	"context"
 	"errors"
 	"fmt"
@@ -130,20 +131,28 @@ func (s *OAuthService) linkSAML(user *models.User, id samlsso.Identity, school *
 	if user.OAuthProvider == SAMLProvider && !strings.HasPrefix(user.OAuthID, samlsso.SchoolPrefix(school.ID)) {
 		return ErrSAMLAccountMismatch
 	}
+	// 書く内容（SOCAIAGENT-968）。メモリ上の user（応答に使う）も同じ内容で書き換える。
+	link := repository.SAMLLink{OAuthProvider: SAMLProvider, OAuthID: id.SubjectKey}
 	user.OAuthProvider = SAMLProvider
 	user.OAuthID = id.SubjectKey
+	// 学校・名前は、読んだ時点で空のときだけ埋める。書く時点でも空かを SQL の中で見るので、
+	// 読んだ後にプロフィールで入れた値を巻き戻さない。
 	if user.SchoolID == nil && !isStaffAccount(user) {
 		user.SchoolID = &school.ID
+		link.FillSchoolID = &school.ID
 	}
 	if user.Name == "" {
 		user.Name = id.Name
+		link.FillName = id.Name
 	}
 	// メールの確認をしていないアカウントは、他人が先に作った恐れがある。その人が持っているもの
 	// （パスワード・再設定のトークン・ログイン中のセッション）をすべて無効にしてから結びつける。
 	// 確認済みのアカウントは本人のものなので、今のセッションは残す。
+	// 読んだ時点で未確認なら、書く時点で確認済みになっていても認証情報を消す（その間の確認も、先に作った人によるかもしれない）。
 	unverified := user.EmailVerifiedAt == nil
 	if unverified {
 		now := time.Now()
+		link.ResetCredentials, link.VerifiedAt = true, now
 		user.EmailVerifiedAt = &now
 		user.Password = ""
 		user.EmailVerificationToken = ""
@@ -158,13 +167,13 @@ func (s *OAuthService) linkSAML(user *models.User, id samlsso.Identity, school *
 			return fmt.Errorf("failed to revoke sessions of unverified account: %w", err)
 		}
 	}
-	// 結びつけに要る列だけを書く。未確認だったアカウントは、読んだ後に確認済みになっていれば書かない（SOCAIAGENT-968）
-	linked, err := s.userRepo.LinkSAMLIdentity(context.Background(), user, unverified)
+	// 結びつけに要る列だけを書く（SOCAIAGENT-968）。0 件なら読んだ後に退会した
+	linked, err := s.userRepo.LinkSAMLIdentity(context.Background(), user.ID, link)
 	if err != nil {
 		return fmt.Errorf("failed to update user: %w", err)
 	}
 	if !linked {
-		return errors.New("account changed during SAML link; retry login")
+		return ErrSAMLAccountWithdrawn
 	}
 	return nil
 }
