@@ -166,14 +166,14 @@ export function ResumeResultView({ review, scoresBefore, scoresAfter, annotateEr
             <>
               {pane}
               {pageCount > 1 && (
-                <Typography sx={{ fontSize: 12, color: UI.inkSoft }}>※ 指摘をタップすると、書き換え案が開きます。</Typography>
+                <Typography variant="caption" component="p" sx={{ color: UI.inkSoft }}>※ 指摘をタップすると、書き換え案が開きます。</Typography>
               )}
             </>
           ) : (
             <>
               {viewer}
               <Box sx={{ bgcolor: UI.field, border: `1px solid ${UI.rule}`, borderRadius: '8px', overflow: 'hidden' }}>
-                <Typography sx={{ px: 2, py: 1, fontSize: 14, fontWeight: 700, color: UI.mark, bgcolor: UI.markTint }}>
+                <Typography variant="caption" component="p" sx={{ px: 2, py: 1, fontWeight: 700, color: UI.mark, bgcolor: UI.markTint }}>
                   {page}ページ目の指摘 {pageFindings.length}件・タップで強調
                 </Typography>
                 {pageFindings.map((f) => {
@@ -198,14 +198,14 @@ export function ResumeResultView({ review, scoresBefore, scoresAfter, annotateEr
                     >
                       <NoBadge no={f.no} selected={selected} />
                       <SeverityMark severity={f.severity} />
-                      <Typography sx={{ flex: 1, fontSize: 14, lineHeight: '22px', color: UI.ink }}>{f.message}</Typography>
+                      <Typography variant="body1" sx={{ flex: 1, lineHeight: 1.4, color: UI.ink }}>{f.message}</Typography>
                     </ButtonBase>
                   )
                 })}
               </Box>
               <ButtonBase
                 onClick={() => setTab('findings')}
-                sx={{ alignSelf: 'center', minHeight: 44, fontSize: 14, fontWeight: 700, color: UI.mark, textDecoration: 'underline', textUnderlinePosition: 'from-font', borderRadius: '2px' }}
+                sx={{ typography: 'button', alignSelf: 'center', minHeight: 44, fontWeight: 700, color: UI.mark, textDecoration: 'underline', textUnderlinePosition: 'from-font', borderRadius: '2px' }}
               >
                 指摘タブに戻って、書き換え案を見る
               </ButtonBase>
@@ -224,17 +224,17 @@ export function ResumeResultView({ review, scoresBefore, scoresAfter, annotateEr
           <ButtonBase
             onClick={() => setReportOpen((v) => !v)}
             aria-expanded={reportOpen}
-            sx={{ minHeight: 44, fontSize: 14, fontWeight: 700, color: UI.mark, textDecoration: 'underline', textUnderlinePosition: 'from-font', borderRadius: '2px' }}
+            sx={{ typography: 'button', minHeight: 44, fontWeight: 700, color: UI.mark, textDecoration: 'underline', textUnderlinePosition: 'from-font', borderRadius: '2px' }}
           >
             {reportOpen ? '企業別レビューレポートを閉じる' : '企業別レビューレポートを読む'}
           </ButtonBase>
           <Collapse in={reportOpen} unmountOnExit>
             <Box component="article" sx={{ mt: 1, p: { xs: 2, md: 2.5 }, bgcolor: UI.field, border: `1px solid ${UI.rule}`, borderRadius: '8px' }}>
-              <Typography component="h2" sx={{ fontSize: 18, fontWeight: 700, color: UI.ink, mb: 1 }}>
+              <Typography variant="h6" component="h2" sx={{ fontWeight: 700, color: UI.ink, mb: 1 }}>
                 企業別レビューレポート
               </Typography>
               <Box sx={{ whiteSpace: 'pre-wrap', lineHeight: 1.8, color: UI.ink, overflowWrap: 'anywhere' }}>{ragReport}</Box>
-              <Typography sx={{ display: 'block', mt: 1.5, fontSize: 12, color: UI.inkSoft }}>
+              <Typography variant="caption" component="p" sx={{ display: 'block', mt: 1.5, color: UI.inkSoft }}>
                 AIが生成した内容です。内容を確認し、ご自身の判断で書類に反映してください。
               </Typography>
             </Box>

@@ -39,27 +39,27 @@ export function ResumePageHeader({
       {/* 戻るリンクもタップ領域を44px確保する（#1481） */}
       <ButtonBase
         onClick={result ? onReset : () => router.back()}
-        sx={{ alignSelf: 'flex-start', gap: 1, minHeight: 44, color: UI.inkSoft, fontSize: 15, borderRadius: 1 }}
+        sx={{ typography: 'button', alignSelf: 'flex-start', gap: 1, minHeight: 44, color: UI.inkSoft, borderRadius: 1 }}
       >
-        <ArrowBackIcon sx={{ fontSize: 18 }} />
+        <ArrowBackIcon sx={{ width: 18, height: 18 }} />
         {result ? '別の書類をレビューする' : '前のページに戻る'}
       </ButtonBase>
       <Typography
         variant="h4"
         component="h1"
-        sx={{ fontSize: { xs: '1.5rem', md: '1.75rem' }, lineHeight: 1.35, fontWeight: 700, color: UI.ink }}
+        sx={{ typography: { xs: 'h5', md: 'h4' }, lineHeight: { xs: 1.35, md: 1.35 }, fontWeight: 700, color: UI.ink }}
       >
         {result ? 'レビュー結果' : '履歴書・ES のレビュー'}
       </Typography>
       {result ? (
-        <Stack direction="row" alignItems="flex-start" spacing={1} sx={{ color: UI.inkSoft, fontSize: 15 }}>
-          <DescriptionIcon sx={{ fontSize: 18, mt: '3px' }} aria-hidden />
+        <Stack direction="row" alignItems="flex-start" spacing={1} sx={{ typography: 'caption', color: UI.inkSoft }}>
+          <DescriptionIcon sx={{ width: 18, height: 18, mt: '3px' }} aria-hidden />
           <Box component="span">{[fileName, targetLabel ? `${targetLabel}向け` : '', candidateLabel].filter(Boolean).join(' ・ ')}</Box>
         </Stack>
       ) : (
         <>
           {phase === 'input' && (
-            <Typography sx={{ fontSize: 16, lineHeight: 1.75, color: UI.inkSoft, maxWidth: 760 }}>
+            <Typography variant="body1" sx={{ lineHeight: 1.75, color: UI.inkSoft, maxWidth: 760 }}>
               書類を読んで、直したほうがよい点を、書き換え案つきでお伝えします。結果は注釈つきPDFでも受け取れます。
             </Typography>
           )}

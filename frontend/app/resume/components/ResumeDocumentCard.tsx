@@ -25,7 +25,7 @@ const linkSx = {
   p: 0,
   minHeight: 44,
   minWidth: 44,
-  font: 'inherit',
+  typography: 'subtitle2',
   textDecoration: 'underline',
   textUnderlinePosition: 'from-font',
   borderRadius: '2px',
@@ -59,23 +59,23 @@ export function ResumeDocumentCard({
           spacing={1.75}
           sx={{ px: 2.25, py: 2, bgcolor: UI.okTint, borderRadius: '8px' }}
         >
-          <DescriptionIcon sx={{ fontSize: 32, color: UI.mark }} aria-hidden />
+          <DescriptionIcon sx={{ width: 32, height: 32, color: UI.mark }} aria-hidden />
           <Box sx={{ flex: 1, minWidth: 0 }}>
-            <Typography sx={{ fontSize: 17, lineHeight: '26px', fontWeight: 700, color: UI.ink, overflowWrap: 'anywhere' }}>
+            <Typography variant="subtitle1" component="p" sx={{ lineHeight: 1.65, fontWeight: 700, color: UI.ink, overflowWrap: 'anywhere' }}>
               {fileName}
             </Typography>
             <Stack direction="row" alignItems="center" spacing={0.75} role="status">
-              <CheckCircleIcon sx={{ fontSize: 16, color: 'success.main' }} aria-hidden />
-              <Typography sx={{ fontSize: 14, color: UI.inkSoft }}>読み込めました</Typography>
+              <CheckCircleIcon sx={{ width: 16, height: 16, color: 'success.main' }} aria-hidden />
+              <Typography variant="caption" component="p" sx={{ color: UI.inkSoft }}>読み込めました</Typography>
             </Stack>
           </Box>
-          <ButtonBase onClick={onReset} sx={{ ...linkSx, fontSize: 15, color: UI.ink, flexShrink: 0 }}>
+          <ButtonBase onClick={onReset} sx={{ ...linkSx, color: UI.ink, flexShrink: 0 }}>
             変更する
           </ButtonBase>
         </Stack>
       ) : loading ? (
         <Box role="status" sx={{ px: 3, py: 5, bgcolor: UI.tint, borderRadius: '8px', textAlign: 'center' }}>
-          <Typography sx={{ fontSize: 17, fontWeight: 700, color: UI.ink, mb: 1.5 }}>書類を読み込んでいます</Typography>
+          <Typography variant="subtitle1" component="p" sx={{ fontWeight: 700, color: UI.ink, mb: 1.5 }}>書類を読み込んでいます</Typography>
           <LinearProgress aria-label="読み込みの進み具合" />
         </Box>
       ) : (
@@ -103,13 +103,13 @@ export function ResumeDocumentCard({
             textAlign: 'center',
           }}
         >
-          <CloudUploadIcon sx={{ fontSize: 40, color: UI.mark }} aria-hidden />
-          <Typography sx={{ fontSize: 17, lineHeight: '26px', fontWeight: 700, color: UI.ink }}>ここにファイルをドラッグ</Typography>
-          <Typography sx={{ fontSize: 14, color: UI.inkSoft }}>PDF または DOCX に対応しています</Typography>
+          <CloudUploadIcon sx={{ width: 40, height: 40, color: UI.mark }} aria-hidden />
+          <Typography variant="subtitle1" component="p" sx={{ lineHeight: 1.65, fontWeight: 700, color: UI.ink }}>ここにファイルをドラッグ</Typography>
+          <Typography variant="caption" component="p" sx={{ color: UI.inkSoft }}>PDF または DOCX に対応しています</Typography>
           <Button
             variant="outlined"
             onClick={() => inputRef.current?.click()}
-            sx={{ bgcolor: UI.field, color: UI.ink, borderColor: UI.inkFaint, borderWidth: 1.5, fontSize: 15, px: 2.75, '&:hover': { borderWidth: 1.5, borderColor: UI.ink, bgcolor: UI.field } }}
+            sx={{ typography: 'button', bgcolor: UI.field, color: UI.ink, borderColor: UI.inkFaint, borderWidth: 1.5, px: 2.75, '&:hover': { borderWidth: 1.5, borderColor: UI.ink, bgcolor: UI.field } }}
           >
             ファイルを選ぶ
           </Button>
@@ -131,7 +131,7 @@ export function ResumeDocumentCard({
       {uploadError && <Alert severity="error">{uploadError}</Alert>}
 
       {documentId === null && (
-        <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', columnGap: 0.75, fontSize: 14, color: UI.inkSoft }}>
+        <Box sx={{ typography: 'body1', display: 'flex', alignItems: 'center', flexWrap: 'wrap', columnGap: 0.75, color: UI.inkSoft }}>
           {urlOpen ? (
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
               <TextField
@@ -149,7 +149,7 @@ export function ResumeDocumentCard({
           ) : (
             <>
               Google Docs の場合は
-              <ButtonBase onClick={() => setUrlOpen(true)} sx={{ ...linkSx, fontSize: 14, fontWeight: 700, color: UI.mark, verticalAlign: 'baseline' }}>
+              <ButtonBase onClick={() => setUrlOpen(true)} sx={{ ...linkSx, fontWeight: 700, color: UI.mark, verticalAlign: 'baseline' }}>
                 URL から読み込む
               </ButtonBase>
             </>

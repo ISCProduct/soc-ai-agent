@@ -35,22 +35,22 @@ export function ResumeResultSummary({ review, counts, annotatedAvailable, annota
         sx={{ flexWrap: 'wrap', columnGap: 3, rowGap: 1.5, px: { xs: 2, md: 3 }, py: 2, bgcolor: UI.field, border: `1px solid ${UI.rule}`, borderRadius: '8px' }}
       >
         <Stack direction="row" alignItems="flex-end" spacing={0.5}>
-          <Typography sx={{ fontSize: 40, lineHeight: '46px', fontWeight: 700, color: UI.ink }}>{noScore ? '—' : review.score}</Typography>
-          {!noScore && <Typography sx={{ fontSize: 15, lineHeight: '36px', color: UI.inkSoft }}>/100</Typography>}
+          <Typography variant="h3" component="p" sx={{ lineHeight: 1.2, fontWeight: 700, color: UI.ink }}>{noScore ? '—' : review.score}</Typography>
+          {!noScore && <Typography variant="caption" component="p" sx={{ lineHeight: 2.55, color: UI.inkSoft }}>/100</Typography>}
         </Stack>
         <Box>
-          <Typography sx={{ fontSize: 12, lineHeight: '18px', fontWeight: 700, color: UI.inkSoft }}>総合スコア</Typography>
-          <Typography sx={{ fontSize: 11, lineHeight: '16px', color: UI.inkFaint }}>{noScore ? '算出できませんでした' : 'AIによる目安です'}</Typography>
+          <Typography variant="caption" component="p" sx={{ lineHeight: 1.3, fontWeight: 700, color: UI.inkSoft }}>総合スコア</Typography>
+          <Typography variant="caption" component="p" sx={{ lineHeight: 1.2, color: UI.inkFaint }}>{noScore ? '算出できませんでした' : 'AIによる目安です'}</Typography>
         </Box>
         <Box aria-hidden sx={{ display: { xs: 'none', md: 'block' }, width: '1px', height: 48, bgcolor: UI.ruleSoft }} />
-        <Typography sx={{ flex: '1 1 200px', minWidth: 0, fontSize: 15, lineHeight: '24px', fontWeight: 700, color: UI.ink, overflowWrap: 'anywhere' }}>
+        <Typography variant="body1" sx={{ flex: '1 1 200px', minWidth: 0, lineHeight: 1.5, fontWeight: 700, color: UI.ink, overflowWrap: 'anywhere' }}>
           {review.summary}
         </Typography>
         <Stack direction="row" spacing={2} alignItems="center" aria-label="重要度ごとの件数">
           {(['critical', 'warning', 'info'] as const).map((s) => (
             <Stack key={s} direction="row" spacing={0.75} alignItems="center" aria-label={`${FINDING_SEVERITY_LABEL[s]} ${counts[s]}件`}>
               <SeverityMark severity={s} />
-              <Typography sx={{ fontSize: 14, color: UI.inkSoft }}>{counts[s]}</Typography>
+              <Typography variant="caption" component="p" sx={{ color: UI.inkSoft }}>{counts[s]}</Typography>
             </Stack>
           ))}
         </Stack>
@@ -58,18 +58,18 @@ export function ResumeResultSummary({ review, counts, annotatedAvailable, annota
           <ButtonBase
             onClick={() => setOpen((v) => !v)}
             aria-expanded={open}
-            sx={{ gap: 0.5, minHeight: 44, fontSize: 14, fontWeight: 700, color: UI.mark, textDecoration: 'underline', textUnderlinePosition: 'from-font', borderRadius: '2px' }}
+            sx={{ typography: 'button', gap: 0.5, minHeight: 44, fontWeight: 700, color: UI.mark, textDecoration: 'underline', textUnderlinePosition: 'from-font', borderRadius: '2px' }}
           >
             評価の内訳
-            <ExpandMoreIcon sx={{ fontSize: 18, transform: open ? 'rotate(180deg)' : 'none' }} aria-hidden />
+            <ExpandMoreIcon sx={{ width: 18, height: 18, transform: open ? 'rotate(180deg)' : 'none' }} aria-hidden />
           </ButtonBase>
         )}
         {showDownload && annotatedAvailable && (
           <Button
             variant="outlined"
             onClick={onDownload}
-            startIcon={<DownloadIcon sx={{ fontSize: 18 }} />}
-            sx={{ color: UI.ink, borderColor: UI.inkFaint, borderWidth: 1.5, fontSize: 14, '&:hover': { borderWidth: 1.5, borderColor: UI.ink, bgcolor: UI.field } }}
+            startIcon={<DownloadIcon sx={{ width: 18, height: 18 }} />}
+            sx={{ typography: 'button', color: UI.ink, borderColor: UI.inkFaint, borderWidth: 1.5, '&:hover': { borderWidth: 1.5, borderColor: UI.ink, bgcolor: UI.field } }}
           >
             注釈つきPDFをダウンロード
           </Button>
@@ -81,8 +81,8 @@ export function ResumeResultSummary({ review, counts, annotatedAvailable, annota
           {itemScores.map((item) => (
             <Box key={item.key}>
               <Stack direction="row" justifyContent="space-between" sx={{ mb: 0.5 }}>
-                <Typography sx={{ fontSize: 14, color: UI.inkSoft }}>{item.label}</Typography>
-                <Typography sx={{ fontSize: 14, fontWeight: 700, color: UI.ink }}>
+                <Typography variant="caption" component="p" sx={{ color: UI.inkSoft }}>{item.label}</Typography>
+                <Typography variant="caption" component="p" sx={{ fontWeight: 700, color: UI.ink }}>
                   {item.score} / {RUBRIC_SCORE_MAX}
                 </Typography>
               </Stack>

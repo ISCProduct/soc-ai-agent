@@ -37,25 +37,25 @@ function StageRow({ index, current }: { index: number; current: number }) {
       <Box
         aria-hidden
         sx={{
+          typography: 'subtitle2',
           width: 28,
           height: 28,
           flexShrink: 0,
           borderRadius: '14px',
           display: 'grid',
           placeItems: 'center',
-          fontSize: 14,
           fontWeight: 700,
           bgcolor: state === 'done' ? 'success.main' : state === 'current' ? UI.mark : UI.field,
           color: state === 'todo' ? UI.inkSoft : 'primary.contrastText',
           border: state === 'todo' ? `1.5px solid ${UI.inkFaint}` : 'none',
         }}
       >
-        {state === 'done' ? <CheckIcon sx={{ fontSize: 18 }} /> : index + 1}
+        {state === 'done' ? <CheckIcon sx={{ width: 18, height: 18 }} /> : index + 1}
       </Box>
-      <Typography sx={{ flex: 1, fontSize: 16, fontWeight: state === 'current' ? 700 : 400, color: state === 'todo' ? UI.inkSoft : UI.ink }}>
+      <Typography variant="body1" sx={{ flex: 1, fontWeight: state === 'current' ? 700 : 400, color: state === 'todo' ? UI.inkSoft : UI.ink }}>
         {REVIEW_STAGES[index]}
       </Typography>
-      <Typography sx={{ fontSize: 15, fontWeight: state === 'current' ? 700 : 400, color: state === 'current' ? UI.mark : UI.inkSoft }}>{statusText}</Typography>
+      <Typography variant="caption" component="p" sx={{ fontWeight: state === 'current' ? 700 : 400, color: state === 'current' ? UI.mark : UI.inkSoft }}>{statusText}</Typography>
     </Stack>
   )
 }
@@ -106,18 +106,18 @@ export function ResumeRunningCard({ progress, fileName, targetLabel, candidateLa
           borderRadius: '8px',
         }}
       >
-        <Typography role="status" sx={{ fontSize: { xs: 20, md: 22 }, lineHeight: '32px', fontWeight: 700, color: UI.ink, textAlign: 'center' }}>
+        <Typography variant="h5" component="p" role="status" sx={{ lineHeight: 1.45, fontWeight: 700, color: UI.ink, textAlign: 'center' }}>
           {HEADLINES[stage]}
         </Typography>
         <Box aria-hidden sx={{ display: 'flex', alignItems: 'flex-end', gap: 0.5, color: UI.mark }}>
-          <Typography component="span" sx={{ fontSize: 56, lineHeight: '64px', fontWeight: 700 }}>
+          <Typography variant="h3" component="span" sx={{ lineHeight: 1.35, fontWeight: 700 }}>
             {percent}
           </Typography>
-          <Typography component="span" sx={{ fontSize: 24, lineHeight: '40px', fontWeight: 700 }}>
+          <Typography variant="h5" component="span" sx={{ lineHeight: 1.8, fontWeight: 700 }}>
             %
           </Typography>
         </Box>
-        <Typography sx={{ fontSize: 16, color: UI.inkSoft, textAlign: 'center' }}>
+        <Typography variant="body1" sx={{ color: UI.inkSoft, textAlign: 'center' }}>
           進み具合の目安（{stage + 1} / {REVIEW_STAGES.length} 段階目）
         </Typography>
         <Box
@@ -132,8 +132,8 @@ export function ResumeRunningCard({ progress, fileName, targetLabel, candidateLa
           <Box sx={{ width: `${percent}%`, height: '100%', bgcolor: UI.mark, transition: 'width 0.4s ease' }} />
         </Box>
         <Stack direction="row" justifyContent="space-between" sx={{ width: '100%' }}>
-          <Typography sx={{ fontSize: 15, fontWeight: 700, color: UI.ink }}>経過 {formatElapsed(elapsed)}</Typography>
-          <Typography sx={{ fontSize: 15, color: UI.inkSoft }}>
+          <Typography variant="subtitle1" component="p" sx={{ fontWeight: 700, color: UI.ink }}>経過 {formatElapsed(elapsed)}</Typography>
+          <Typography variant="body1" sx={{ color: UI.inkSoft }}>
             {over ? `目安 ${EXPECTED_SECONDS.min}〜${EXPECTED_SECONDS.max}秒を超えています` : `目安 ${EXPECTED_SECONDS.min}〜${EXPECTED_SECONDS.max}秒`}
           </Typography>
         </Stack>
@@ -141,8 +141,8 @@ export function ResumeRunningCard({ progress, fileName, targetLabel, candidateLa
         <Box aria-live="polite" sx={{ width: '100%', '&:empty': { display: 'none' } }}>
           {over && (
             <Box sx={{ px: 2, py: 1.5, bgcolor: UI.flagTint, border: `1px solid ${UI.flag}`, borderRadius: '8px' }}>
-              <Typography sx={{ fontSize: 16, fontWeight: 700, color: UI.ink }}>お知らせ</Typography>
-              <Typography sx={{ fontSize: 16, color: UI.ink }}>
+              <Typography variant="subtitle1" component="p" sx={{ fontWeight: 700, color: UI.ink }}>お知らせ</Typography>
+              <Typography variant="body1" sx={{ color: UI.ink }}>
                 いつもより時間がかかっています。混み合っているときは2〜3分かかることがあります。この画面を開いたままお待ちください。
               </Typography>
             </Box>
@@ -156,10 +156,10 @@ export function ResumeRunningCard({ progress, fileName, targetLabel, candidateLa
         <Stack component="dl" spacing={0.75} sx={{ width: '100%', m: 0, px: 2.5, py: 2, bgcolor: UI.tint, borderRadius: '8px', textAlign: 'left' }}>
           {rows.map(([label, value]) => (
             <Stack key={label} direction="row" spacing={2}>
-              <Typography component="dt" sx={{ width: 90, flexShrink: 0, fontSize: 14, color: UI.inkSoft }}>
+              <Typography variant="caption" component="dt" sx={{ width: 90, flexShrink: 0, color: UI.inkSoft }}>
                 {label}
               </Typography>
-              <Typography component="dd" sx={{ m: 0, fontSize: 15, fontWeight: 700, color: UI.ink, overflowWrap: 'anywhere' }}>
+              <Typography variant="body1" component="dd" sx={{ m: 0, fontWeight: 700, color: UI.ink, overflowWrap: 'anywhere' }}>
                 {value}
               </Typography>
             </Stack>
@@ -167,7 +167,7 @@ export function ResumeRunningCard({ progress, fileName, targetLabel, candidateLa
         </Stack>
         <ButtonBase
           onClick={onCancel}
-          sx={{ minHeight: 44, fontSize: 14, color: UI.ink, textDecoration: 'underline', textUnderlinePosition: 'from-font', borderRadius: '2px' }}
+          sx={{ typography: 'button', minHeight: 44, color: UI.ink, textDecoration: 'underline', textUnderlinePosition: 'from-font', borderRadius: '2px' }}
         >
           中止して入力に戻る
         </ButtonBase>

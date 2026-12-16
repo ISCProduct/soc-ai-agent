@@ -86,7 +86,10 @@ test.describe('職務経歴書レビューフロー', () => {
     expect((await findingsFilter.boundingBox())?.width).toBeGreaterThan(180)
     await expect(page.getByText('全体的にバランスの取れた経歴書です。')).toBeVisible()
     await expect(page.getByText('3名でWebの機能開発を1年担当しました').or(page.getByText('店舗売上を前年比10%伸ばしました'))).toBeVisible()
-    await expect(page.getByText(/事実と違う内容になっていないか/)).toBeVisible()
+    const guidance = page.getByText(/事実と違う内容になっていないか/)
+    await expect(guidance).toBeVisible()
+    await expect(guidance).toHaveCSS('font-size', '14px')
+    await expect(page.getByText('全体的にバランスの取れた経歴書です。')).toHaveCSS('font-size', '16px')
   })
 
   test('実際の書類（PDF）を描き、指摘の位置に番号つきの強調を重ねる', async ({ page }) => {
