@@ -22,7 +22,7 @@ import (
 type portalJobService interface {
 	List(companyID uint) ([]models.CompanyJobPosition, error)
 	Create(companyID uint, in companyportal.JobInput) (*models.CompanyJobPosition, error)
-	Update(jobID, companyID uint, in companyportal.JobInput) (*models.CompanyJobPosition, error)
+	Update(jobID, companyID uint, patch companyportal.JobPatch) (*models.CompanyJobPosition, error)
 	Delete(jobID, companyID uint) error
 	SetPublished(jobID, companyID uint, published bool) (*companyportal.JobVisibility, error)
 	CompanyPublished(companyID uint) bool
@@ -110,6 +110,38 @@ func (b jobBody) toInput() companyportal.JobInput {
 	}
 }
 
+// jobPatchBody は PATCH の本文。送られていない項目（キーが無い・null）は今の値を残す（SOCAIAGENT-958）。
+// jobBody（作成用）と同じ JSON のキーを使う。
+type jobPatchBody struct {
+	Title           *string `json:"title"`
+	Description     *string `json:"description"`
+	JobURL          *string `json:"job_url"`
+	JobCategoryID   *uint   `json:"job_category_id"`
+	MinSalary       *int    `json:"min_salary"`
+	MaxSalary       *int    `json:"max_salary"`
+	EmploymentType  *string `json:"employment_type"`
+	WorkLocation    *string `json:"work_location"`
+	RemoteOption    *bool   `json:"remote_option"`
+	RequiredSkills  *string `json:"required_skills"`
+	PreferredSkills *string `json:"preferred_skills"`
+}
+
+func (b jobPatchBody) toPatch() companyportal.JobPatch {
+	return companyportal.JobPatch{
+		Title:           b.Title,
+		Description:     b.Description,
+		JobURL:          b.JobURL,
+		JobCategoryID:   b.JobCategoryID,
+		MinSalary:       b.MinSalary,
+		MaxSalary:       b.MaxSalary,
+		EmploymentType:  b.EmploymentType,
+		WorkLocation:    b.WorkLocation,
+		RemoteOption:    b.RemoteOption,
+		RequiredSkills:  b.RequiredSkills,
+		PreferredSkills: b.PreferredSkills,
+	}
+}
+
 // List GET /api/company-portal/jobs
 // 下書きも含めて返す。下書きが見えないと編集できない。
 func (c *CompanyPortalJobController) List(ctx echo.Context) error {
@@ -158,11 +190,11 @@ func (c *CompanyPortalJobController) Update(ctx echo.Context) error {
 	if apiErr != nil {
 		return apiErr
 	}
-	var body jobBody
+	var body jobPatchBody
 	if err := ctx.Bind(&body); err != nil {
 		return httpapi.NewAPIError(http.StatusBadRequest, httpapi.ErrCodeValidationError, "Invalid request body")
 	}
-	job, err := c.jobs.Update(id, companyID, body.toInput())
+	job, err := c.jobs.Update(id, companyID, body.toPatch())
 	if err != nil {
 		return mapPortalJobError(err)
 	}

@@ -7135,6 +7135,8 @@ paths:
       summary: 求人を編集する
       description: |
         **owner のみ実行できる。** `member` は 403（コントローラ側で判定）。
+        部分更新。本文に無い項目（キーが無い・null）は今の値を残す。空文字・0・false を送るとその値にする（SOCAIAGENT-958）。
+        ただし `job_category_id` は 0 を送っても今の値を残す（未設定には戻せない）。
       security: [{ companyCookie: [] }]
       parameters:
         - in: path
