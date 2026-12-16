@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"sync"
 	"time"
 
 	"Backend/internal/services/shared"
@@ -43,11 +42,10 @@ type InterviewBudgetService struct {
 	limit          int64
 	alertThreshold int64
 	enforce        bool
-	notify         func(InterviewBudgetStatus)
+	notify         func(InterviewBudgetStatus) error
 	now            func() time.Time
 
-	mu               sync.Mutex
-	lastAlertMonthID string
+	alerts monthlyAlertDedup // 同じ月は1回だけ通知する（SOCAIAGENT-965）
 }
 
 var jst = time.FixedZone("JST", 9*60*60)
@@ -59,7 +57,7 @@ var jst = time.FixedZone("JST", 9*60*60)
 // 費用の内訳は未実測なので、実測が出たら見直すこと。
 const defaultInterviewMonthlyLimit = 1000
 
-func NewInterviewBudgetService(repo interviewSessionCounter, notify func(InterviewBudgetStatus)) *InterviewBudgetService {
+func NewInterviewBudgetService(repo interviewSessionCounter, notify func(InterviewBudgetStatus) error) *InterviewBudgetService {
 	limit := int64(shared.GetIntEnv("INTERVIEW_MONTHLY_LIMIT", defaultInterviewMonthlyLimit))
 	if limit <= 0 {
 		limit = defaultInterviewMonthlyLimit
@@ -71,6 +69,7 @@ func NewInterviewBudgetService(repo interviewSessionCounter, notify func(Intervi
 	}
 	enforce := config.InterviewBudgetEnforce()
 	return &InterviewBudgetService{
+		alerts:         monthlyAlertDedup{kind: alertKindInterview},
 		repo:           repo,
 		limit:          limit,
 		alertThreshold: alert,
@@ -135,23 +134,21 @@ func (s *InterviewBudgetService) notifyIfNeeded(status InterviewBudgetStatus) {
 	if s.notify == nil {
 		return
 	}
-	s.mu.Lock()
-	already := s.lastAlertMonthID == status.Month
-	if !already {
-		s.lastAlertMonthID = status.Month
-	}
-	s.mu.Unlock()
-	if already {
+	if !s.alerts.claim(status.Month) {
 		return
 	}
-	s.notify(status)
+	if err := s.notify(status); err != nil {
+		// 届かなかったら印を外し、次の判定でもう一度送る（SOCAIAGENT-965）
+		s.alerts.release(status.Month)
+	}
 }
 
 // NotifyInterviewBudgetToDiscord は面接の月次上限アラートをDiscordへ送る。
 //
 // 既存の企業検索アラートと同じWebhookを使う。通知先を増やすより、
 // 費用の話が1か所に集まる方が気づかれやすい。
-func NotifyInterviewBudgetToDiscord(status InterviewBudgetStatus) {
+// 送信に失敗したら error を返す（呼び出し側が通知済みの印を外す）。Webhook 未設定はログだけで nil。
+func NotifyInterviewBudgetToDiscord(status InterviewBudgetStatus) error {
 	webhook := config.CompanySearchAlertDiscordWebhookURL()
 	if webhook == "" {
 		webhook = config.OpenAICostAlertDiscordWebhookURL()
@@ -159,7 +156,7 @@ func NotifyInterviewBudgetToDiscord(status InterviewBudgetStatus) {
 	if webhook == "" {
 		log.Printf("[InterviewBudget] ALERT month=%s count=%d/%d enforce=%t (webhook未設定)",
 			status.Month, status.Count, status.Limit, status.Enforce)
-		return
+		return nil
 	}
 
 	action := "**上限に達しても面接は止めません**（監視のみ）。止めるには INTERVIEW_BUDGET_ENFORCE=true を設定してください。"
@@ -171,5 +168,7 @@ func NotifyInterviewBudgetToDiscord(status InterviewBudgetStatus) {
 
 	if err := postCompanySearchDiscordAlert(webhook, text); err != nil {
 		log.Printf("[InterviewBudget] discord alert failed: %v", err)
+		return err
 	}
+	return nil
 }
