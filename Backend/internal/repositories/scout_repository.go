@@ -1,9 +1,11 @@
 package repositories
 
 import (
+	"context"
 	"errors"
 	"time"
 
+	"Backend/domain/repository"
 	"Backend/internal/models"
 
 	"gorm.io/gorm"
@@ -70,12 +72,38 @@ func (r *ScoutRepository) FindTemplate(companyID, id uint) (*models.ScoutTemplat
 // (company_id, user_id) のロック行を排他ロックしてから行う。
 // ロックなしの「読んでから書く」だと、二つのタブからの同時送信が両方履歴なしと見て保存され、
 // 24時間クールダウンと重複メールをすり抜ける。
-func (r *ScoutRepository) CreateScoutWithinCooldown(s *models.Scout, cooldown time.Duration, now time.Time) (time.Duration, error) {
+//
+// quotas は企業ごとの送信上限（SOCAIAGENT-694）。同じトランザクションで companies の行を
+// 先に排他ロックしてから数えるので、同じ企業から別々の学生へ同時に送っても上限を超えない。
+// 超えるときは保存せず repository.ErrScoutQuotaExceeded を返す。
+// ロック順は companies → scout_send_locks → scouts で固定（逆順で取る処理は無い）。
+func (r *ScoutRepository) CreateScoutWithinCooldown(ctx context.Context, s *models.Scout, cooldown time.Duration, now time.Time, quotas []repository.ScoutQuota) (time.Duration, error) {
 	if now.IsZero() {
 		now = time.Now()
 	}
 	var remaining time.Duration
-	err := r.db.Transaction(func(tx *gorm.DB) error {
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var companyID uint
+		if err := tx.Raw("SELECT id FROM companies WHERE id = ? FOR UPDATE", s.CompanyID).Scan(&companyID).Error; err != nil {
+			return err
+		}
+		if companyID == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		// 件数はロック取得後の通常の読み取り。InnoDB の読み取りビューは最初の非ロック読み取りで作られるため、
+		// 先にロックを待っていた送信の保存（コミット済み）も数えられる。
+		for _, q := range quotas {
+			var n int64
+			if err := tx.Model(&models.Scout{}).
+				Where("company_id = ? AND created_at >= ?", s.CompanyID, q.Since).
+				Count(&n).Error; err != nil {
+				return err
+			}
+			if n >= int64(q.Limit) {
+				return repository.ErrScoutQuotaExceeded
+			}
+		}
+
 		lock := models.ScoutSendLock{CompanyID: s.CompanyID, UserID: s.UserID}
 		// 行が無い組でも待たせるため、先にロック行を作る（既存なら同じ行を掴む）。
 		if err := tx.Clauses(clause.OnConflict{
@@ -159,6 +187,60 @@ func (r *ScoutRepository) UpdateStatusForUser(userID, id uint, fromStatuses []st
 	return nil
 }
 
+// AcceptForUser は学生本人のスカウトを承諾にする。contactSharedAt を渡したときは、
+// メール開示の同意日時も同じ UPDATE で残す（承諾だけ通って同意が落ちる状態を作らない）（SOCAIAGENT-897）。
+func (r *ScoutRepository) AcceptForUser(ctx context.Context, userID, id uint, fromStatuses []string, contactSharedAt *time.Time) error {
+	updates := map[string]any{"status": models.ScoutStatusAccepted}
+	if contactSharedAt != nil {
+		updates["contact_shared_at"] = *contactSharedAt
+	}
+	res := r.db.WithContext(ctx).Model(&models.Scout{}).
+		Where("id = ? AND user_id = ? AND status IN ?", id, userID, fromStatuses).
+		Updates(updates)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
+}
+
+// SharedContactEmails は自社のスカウトのうち、学生がメール開示に同意したものだけ
+// scout_id → メールアドレスを返す（SOCAIAGENT-897）。
+// 開示の条件はここで強制する。呼び出し側で消す方式にすると、経路が増えたときに漏れる。
+// 条件: 自社のスカウト・承諾済み（辞退に変わったら出さない）・同意あり・ゲストでない・退会していない・
+// スカウト公開がオン（氏名の判定 IsVisible / visibleStudents と同じ）・学生ロール・その企業をブロックしていない。
+// 公開オフやブロックで企業に出なくなるのは、見せない側に倒すため（同意の記録自体は残る）。
+func (r *ScoutRepository) SharedContactEmails(ctx context.Context, companyID uint, scoutIDs []uint) (map[uint]string, error) {
+	out := map[uint]string{}
+	if companyID == 0 || len(scoutIDs) == 0 {
+		return out, nil
+	}
+	type row struct {
+		ScoutID uint
+		Email   string
+	}
+	var rows []row
+	err := r.db.WithContext(ctx).Table("scouts AS s").
+		Select("s.id AS scout_id, u.email AS email").
+		Joins("JOIN users u ON u.id = s.user_id").
+		Where("s.company_id = ? AND s.id IN ? AND s.status = ? AND s.contact_shared_at IS NOT NULL",
+			companyID, scoutIDs, models.ScoutStatusAccepted).
+		Where("u.withdrawn_at IS NULL AND u.is_guest = ? AND u.allow_scout_visibility = ? AND u.role = ?", false, true, "student").
+		Where("NOT EXISTS (SELECT 1 FROM scout_company_blocks b WHERE b.user_id = s.user_id AND b.company_id = s.company_id)").
+		Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, x := range rows {
+		if x.Email != "" {
+			out[x.ScoutID] = x.Email
+		}
+	}
+	return out, nil
+}
+
 // LatestBetween は同一企業→同一学生の直近スカウトを返す（クールダウン判定用）。
 func (r *ScoutRepository) LatestBetween(companyID, userID uint) (*models.Scout, error) {
 	var s models.Scout
@@ -168,6 +250,37 @@ func (r *ScoutRepository) LatestBetween(companyID, userID uint) (*models.Scout, 
 		return nil, err
 	}
 	return &s, nil
+}
+
+// LatestStatusByUsers は自社から指定学生への直近スカウト状態を一括で返す（SOCAIAGENT-918）。
+// 未送信の学生はマップに含めない。userIDs が空なら空マップを返す。
+func (r *ScoutRepository) LatestStatusByUsers(ctx context.Context, companyID uint, userIDs []uint) (map[uint]string, error) {
+	out := map[uint]string{}
+	if len(userIDs) == 0 {
+		return out, nil
+	}
+	type row struct {
+		UserID uint   `gorm:"column:user_id"`
+		Status string `gorm:"column:status"`
+	}
+	var rows []row
+	err := r.db.WithContext(ctx).Raw(`
+		SELECT s.user_id, s.status
+		FROM scouts AS s
+		INNER JOIN (
+			SELECT user_id, MAX(id) AS max_id
+			FROM scouts
+			WHERE company_id = ? AND user_id IN ?
+			GROUP BY user_id
+		) AS latest ON s.id = latest.max_id
+	`, companyID, userIDs).Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		out[row.UserID] = row.Status
+	}
+	return out, nil
 }
 
 func (r *ScoutRepository) IsBlocked(userID, companyID uint) (bool, error) {

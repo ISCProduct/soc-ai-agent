@@ -22,10 +22,10 @@ import { Alert } from '@/components/common/Alert'
 import { visuallyHidden } from '@mui/utils'
 import NotificationsNoneIcon from '@mui/icons-material/NotificationsNone'
 import CloseIcon from '@mui/icons-material/Close'
-import { authService } from '@/lib/auth'
 import { formatDateTime } from '@/lib/i18n/format'
-import { shouldShowStudentBottomNav } from '@/lib/sidebar-nav'
+import { getStudentHeaderKind } from '@/lib/sidebar-nav'
 import { useInterviewSessionActive } from '@/app/interview/sessionChrome'
+import { useHasStoredUser } from './useHasStoredUser'
 import {
   NOTIFICATIONS_CHANGED_EVENT,
   NOTIFICATION_KIND_LABELS,
@@ -56,19 +56,26 @@ function formatTime(iso: string): string {
 export function NotificationBell({ placement = 'global' }: { placement?: 'global' | 'inline' }) {
   const pathname = usePathname()
   const theme = useTheme()
-  const mobile = useMediaQuery(theme.breakpoints.down('md'))
+  const desktop = useMediaQuery(theme.breakpoints.up('md'))
+  const interviewSessionActive = useInterviewSessionActive()
+  const { mounted, storedUser } = useHasStoredUser()
   const inline = placement === 'inline'
-  const hasDesktopSidebar = pathname === '/' || pathname === '/correlation-diagram'
-  const usesInlineBell = mobile || !hasDesktopSidebar
+  const header = getStudentHeaderKind(pathname)
+  const expectedPlacement = header === 'mobile-page' && desktop ? 'global' : 'inline'
 
-  if (inline !== usesInlineBell) return null
-  return <NotificationBellContent inline={inline} pathname={pathname} />
+  if (header === 'hidden' || interviewSessionActive) return null
+  if (placement !== expectedPlacement) return null
+  if (!mounted) {
+    return inline ? <Box aria-hidden="true" sx={{ width: 44, height: 44, flexShrink: 0 }} /> : null
+  }
+  if (!storedUser || storedUser.is_admin) return null
+
+  // 別画面や別の幅に切り替わったときは、古いボタンに紐づく一覧を閉じる。
+  return <NotificationBellContent key={`${pathname}:${desktop}:${storedUser.user_id}`} inline={inline} />
 }
 
-function NotificationBellContent({ inline, pathname }: { inline: boolean; pathname: string }) {
+function NotificationBellContent({ inline }: { inline: boolean }) {
   const router = useRouter()
-  const interviewSessionActive = useInterviewSessionActive()
-  const [loggedIn, setLoggedIn] = useState(false)
   const [unread, setUnread] = useState(0)
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
   const [items, setItems] = useState<AppNotification[]>([])
@@ -76,14 +83,6 @@ function NotificationBellContent({ inline, pathname }: { inline: boolean; pathna
   const [error, setError] = useState('')
   const [hasMore, setHasMore] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
-
-  const visible = loggedIn && !interviewSessionActive && (pathname === '/' || shouldShowStudentBottomNav(pathname))
-
-  useEffect(() => {
-    const user = authService.getStoredUser()
-    // トークンは httpOnly Cookie にだけあり JS からは見えない（SOCAIAGENT-683）。保存済みのユーザーで判定する
-    setLoggedIn(Boolean(user && !user.is_admin))
-  }, [pathname])
 
   const refreshCount = useCallback(async () => {
     try {
@@ -94,7 +93,6 @@ function NotificationBellContent({ inline, pathname }: { inline: boolean; pathna
   }, [])
 
   useEffect(() => {
-    if (!visible) return
     void refreshCount()
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') void refreshCount()
@@ -105,7 +103,7 @@ function NotificationBellContent({ inline, pathname }: { inline: boolean; pathna
       clearInterval(timer)
       window.removeEventListener('focus', onFocus)
     }
-  }, [visible, refreshCount])
+  }, [refreshCount])
 
   const loadList = useCallback(async () => {
     setLoading(true)
@@ -142,14 +140,13 @@ function NotificationBellContent({ inline, pathname }: { inline: boolean; pathna
 
   // ホームのお知らせで既読にしたら、バッジ（と開いている一覧）も取り直す
   useEffect(() => {
-    if (!visible) return
     const onChanged = () => {
       void refreshCount()
       if (anchor) void loadList()
     }
     window.addEventListener(NOTIFICATIONS_CHANGED_EVENT, onChanged)
     return () => window.removeEventListener(NOTIFICATIONS_CHANGED_EVENT, onChanged)
-  }, [visible, anchor, refreshCount, loadList])
+  }, [anchor, refreshCount, loadList])
 
   const open = (e: MouseEvent<HTMLElement>) => {
     setAnchor(e.currentTarget)
@@ -182,8 +179,6 @@ function NotificationBellContent({ inline, pathname }: { inline: boolean; pathna
     }
   }
 
-  if (!visible) return null
-
   return (
     <>
       <Tooltip title="通知">
@@ -203,7 +198,7 @@ function NotificationBellContent({ inline, pathname }: { inline: boolean; pathna
             width: 44,
             height: 44,
             flexShrink: 0,
-            borderRadius: '12px',
+            borderRadius: 1,
             border: '1px solid',
             borderColor: 'divider',
             color: 'text.secondary',
@@ -225,7 +220,7 @@ function NotificationBellContent({ inline, pathname }: { inline: boolean; pathna
           paper: {
             role: 'dialog',
             'aria-label': '通知一覧',
-            sx: { width: { xs: 'calc(100vw - 32px)', sm: 360 }, maxHeight: 'min(480px, calc(100dvh - 160px))', mt: 1, borderRadius: '12px' },
+            sx: { width: { xs: 'calc(100vw - 32px)', sm: 360 }, maxHeight: 'min(480px, calc(100dvh - 160px))', mt: 1, borderRadius: 1 },
           },
         }}
       >

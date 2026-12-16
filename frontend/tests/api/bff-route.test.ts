@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server'
-import { GET, POST } from '@/app/api/bff/[...path]/route'
+import { DELETE, GET, POST, PUT } from '@/app/api/bff/[...path]/route'
 
 // 画面が Backend を直接呼んでいた学生向けAPIの中継（SOCAIAGENT-683）。
 // X-User-Token は middleware が Cookie から付けたものを引き継ぎ、画面へはトークンを返さない。
@@ -20,7 +20,41 @@ describe('/api/bff/[...path]', () => {
     return { url: String(url), init: init as RequestInit, headers: (init as RequestInit).headers as Record<string, string> }
   }
 
-  it.each(['admin/users', 'user/profile-secret', 'interviewsX', 'auth/refresh'])('許可リストに無いパス %s は 404 で、Backend に送らない', async (path) => {
+  it.each(['admin/users', 'user/profile-secret', 'interviewsX', 'auth/refresh', 'user/growth-historyX', 'user/growth-history/extra'])('許可リストに無いパス %s は 404 で、Backend に送らない', async (path) => {
+    const response = await GET(new NextRequest(`http://localhost:3000/api/bff/${path}`), ctx(path))
+    expect(response.status).toBe(404)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it.each(['technologies', 'users/me/technologies'])('技術の登録で使う %s は Backend へ中継する（SOCAIAGENT-920）', async (path) => {
+    const response = await GET(new NextRequest(`http://localhost:3000/api/bff/${path}?q=go`, { headers: { 'X-User-Token': 'cookie-jwt' } }), ctx(path))
+    expect(response.status).toBe(200)
+    expect(backendCall().url).toMatch(new RegExp(`/api/${path}\\?q=go$`))
+  })
+
+  it.each([
+    ['technologies', POST],
+    ['technologies', PUT],
+    ['users/me/technologies', POST],
+    ['users/me/technologies', DELETE],
+  ] as const)('技術の %s は決めたメソッド以外を中継しない', async (path, handler) => {
+    const response = await handler(new NextRequest(`http://localhost:3000/api/bff/${path}`, { method: handler === POST ? 'POST' : handler === PUT ? 'PUT' : 'DELETE' }), ctx(path))
+    expect(response.status).toBe(404)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('本人の技術は PUT で中継する', async () => {
+    const request = new NextRequest('http://localhost:3000/api/bff/users/me/technologies', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', 'X-User-Token': 'cookie-jwt' },
+      body: '[]',
+    })
+    const response = await PUT(request, ctx('users/me/technologies'))
+    expect(response.status).toBe(200)
+    expect(backendCall().init.method).toBe('PUT')
+  })
+
+  it.each(['technologies/1', 'users/me/technologies/1', 'users/1/technologies'])('技術のパスに似た %s は 404', async (path) => {
     const response = await GET(new NextRequest(`http://localhost:3000/api/bff/${path}`), ctx(path))
     expect(response.status).toBe(404)
     expect(fetchMock).not.toHaveBeenCalled()
@@ -28,6 +62,12 @@ describe('/api/bff/[...path]', () => {
 
   it('.. を含むパスは 404', async () => {
     const response = await GET(new NextRequest('http://localhost:3000/api/bff/interviews'), ctx('interviews/../admin/users'))
+    expect(response.status).toBe(404)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it.each([['..'], ['%2e%2e'], ['a%2Fb'], ['']])('不正なパス要素 %p は Backend へ行かず 404', async (bad) => {
+    const response = await GET(new NextRequest('http://localhost:3000/api/bff/interviews'), ctx(`interviews/${bad}`))
     expect(response.status).toBe(404)
     expect(fetchMock).not.toHaveBeenCalled()
   })
@@ -59,6 +99,30 @@ describe('/api/bff/[...path]', () => {
     expect(new TextDecoder().decode(init.body as ArrayBuffer)).toContain('wav-bytes')
     expect(response.headers.get('Content-Type')).toBe('multipart/mixed; boundary=b')
     await expect(response.text()).resolves.toBe('--b\r\naudio')
+  })
+
+  // SOCAIAGENT-917: プロフィールの「以前と比べた伸び」。画面が Backend を直接呼ぶと X-User-Token が載らず 401 になっていた
+  it('user/growth-history は middleware が付けた X-User-Token を付けて Backend に中継する', async () => {
+    const request = new NextRequest('http://localhost:3000/api/bff/user/growth-history', { headers: { 'X-User-Token': 'cookie-jwt' } })
+    const response = await GET(request, ctx('user/growth-history'))
+    expect(response.status).toBe(200)
+    const { url, headers } = backendCall()
+    expect(url).toMatch(/\/api\/user\/growth-history$/)
+    expect(headers['X-User-Token']).toBe('cookie-jwt')
+  })
+
+  it('user/growth-history で Backend が 401 を返したら、その状態と本文をそのまま返す', async () => {
+    fetchMock.mockResolvedValue(Response.json({ error: 'ログインが必要です' }, { status: 401 }))
+    const response = await GET(new NextRequest('http://localhost:3000/api/bff/user/growth-history'), ctx('user/growth-history'))
+    expect(response.status).toBe(401)
+    expect(await response.json()).toEqual({ error: 'ログインが必要です' })
+  })
+
+  it('user/growth-history は GET だけ中継し、POST は 404 で Backend に送らない', async () => {
+    const request = new NextRequest('http://localhost:3000/api/bff/user/growth-history', { method: 'POST', body: '{}' })
+    const response = await POST(request, ctx('user/growth-history'))
+    expect(response.status).toBe(404)
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it('auth/user の応答からトークンを取り除く', async () => {

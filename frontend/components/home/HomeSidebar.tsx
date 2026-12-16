@@ -47,6 +47,7 @@ interface PhaseProgress {
 interface HomeSidebarProps {
   user: User
   onLogout: () => void
+  logoutPending?: boolean
   mobileOpen?: boolean
   onMobileClose?: () => void
 }
@@ -86,50 +87,39 @@ const NAV_ICONS: Record<string, React.ComponentType<SvgIconProps>> = {
 const headingSx = { fontWeight: 700, fontSize: 16, lineHeight: 1.5, color: HOME_COLORS.ink } as const
 
 /**
- * ホーム（相談中心）の左サイドバー（Figma「改善G／相談中心」ノード 37:340）。
+ * 学生画面共通の左サイドバー。自己分析の進捗はホームに表示する。
  * ユーザー、ホーム・マッチング結果、自己分析の進捗、準備する・就活を進めるの2グループ、プロフィール設定。
  * 現在地は、色・左のバー・太字で示す（色だけで伝えない）。
  */
-export function HomeSidebar({ user, onLogout, mobileOpen = false, onMobileClose }: HomeSidebarProps) {
+export function HomeSidebar({ user, onLogout, logoutPending = false, mobileOpen = false, onMobileClose }: HomeSidebarProps) {
   const router = useRouter()
   const pathname = usePathname() ?? '/'
+  const showProgress = pathname === '/'
+  const refreshAdmin = showProgress || pathname === '/correlation-diagram'
+  const { user_id: userId, is_admin: storedIsAdmin } = user
   // ナビの表示名は辞書（messages/ja.json の nav）が正本
   const t = useTranslations('nav')
   const [questionCount, setQuestionCount] = useState(0)
   const [totalQuestions, setTotalQuestions] = useState(15)
   const [judgmentPercent, setJudgmentPercent] = useState<number | null>(null)
   const [phases, setPhases] = useState<PhaseProgress[] | null>(null)
-  const [isAdmin, setIsAdmin] = useState(!!user.is_admin)
 
   useEffect(() => {
-    setIsAdmin(!!user.is_admin)
-    const refreshAdminFlag = async () => {
-      if (!user?.user_id || user.is_admin) return
-      try {
-        const fresh = await authService.getUser()
-        if (fresh?.is_admin) {
-          setIsAdmin(true)
-          await authService.saveAuth({
-            user_id: fresh.user_id,
-            email: fresh.email,
-            name: fresh.name,
-            is_guest: fresh.is_guest,
-            target_level: fresh.target_level,
-            school_name: fresh.school_name,
-            is_admin: fresh.is_admin,
-            is_staff: fresh.is_staff,
-            certifications_acquired: fresh.certifications_acquired,
-            certifications_in_progress: fresh.certifications_in_progress,
-            oauth_provider: fresh.oauth_provider,
-            avatar_url: fresh.avatar_url,
-          })
-        }
-      } catch {
-        // 管理者かどうかの再確認に失敗しても、ナビは使える
-      }
+    if (!refreshAdmin || !userId || storedIsAdmin) return
+    let cancelled = false
+    authService.getUser().then(async (fresh) => {
+      // 遷移やログアウト後に戻った応答で、別の利用者の情報を上書きしない。
+      if (cancelled || !fresh.is_admin || fresh.user_id !== userId || authService.getStoredUser({ rejectStaleTab: true })?.user_id !== userId) return
+      await authService.saveAuth(fresh)
+    }).catch(() => {
+      // 管理者かどうかの再確認に失敗しても、ナビは使える。
+    })
+    return () => {
+      cancelled = true
     }
-    void refreshAdminFlag()
+  }, [refreshAdmin, storedIsAdmin, userId])
 
+  useEffect(() => {
     // 診断の進捗はチャット（useMuiChat）が chatProgress で知らせる
     const handleChatProgress = (event: CustomEvent) => {
       setQuestionCount(event.detail.questionCount || 0)
@@ -139,7 +129,7 @@ export function HomeSidebar({ user, onLogout, mobileOpen = false, onMobileClose 
     }
     window.addEventListener('chatProgress', handleChatProgress as EventListener)
     return () => window.removeEventListener('chatProgress', handleChatProgress as EventListener)
-  }, [user])
+  }, [])
 
   const progress = computeProgressTotals({ phases, questionCount, totalQuestions, judgmentPercent })
 
@@ -208,6 +198,7 @@ export function HomeSidebar({ user, onLogout, mobileOpen = false, onMobileClose 
         </Box>
         <Button
           onClick={onLogout}
+          disabled={logoutPending}
           sx={{ minWidth: 0, p: 0.5, fontSize: 16, fontWeight: 400, color: HOME_COLORS.soft, textTransform: 'none', flexShrink: 0 }}
         >
           ログアウト
@@ -230,22 +221,26 @@ export function HomeSidebar({ user, onLogout, mobileOpen = false, onMobileClose 
           <Typography component="span" sx={headingSx}>
             {t('groups.analysis')}
           </Typography>
-          <Typography component="span" sx={{ fontSize: 16, color: HOME_COLORS.soft }}>
-            {`判定の進み具合 ${progress.percent}%`}
-          </Typography>
+          {showProgress && (
+            <Typography component="span" sx={{ fontSize: 16, color: HOME_COLORS.soft }}>
+              {`判定の進み具合 ${progress.percent}%`}
+            </Typography>
+          )}
         </Box>
-        <Box sx={{ px: 1.5, py: 0.5 }}>
-          <Box
-            role="progressbar"
-            aria-label="自己分析の進み具合"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={progress.percent}
-            sx={{ height: 8, borderRadius: '4px', bgcolor: HOME_COLORS.track, overflow: 'hidden' }}
-          >
-            <Box sx={{ height: '100%', width: `${progress.percent}%`, bgcolor: HOME_COLORS.primary }} />
+        {showProgress && (
+          <Box sx={{ px: 1.5, py: 0.5 }}>
+            <Box
+              role="progressbar"
+              aria-label="自己分析の進み具合"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={progress.percent}
+              sx={{ height: 8, borderRadius: '4px', bgcolor: HOME_COLORS.track, overflow: 'hidden' }}
+            >
+              <Box sx={{ height: '100%', width: `${progress.percent}%`, bgcolor: HOME_COLORS.primary }} />
+            </Box>
           </Box>
-        </Box>
+        )}
         {HOME_SIDEBAR_ANALYSIS.map((i) => navItem(i.href, i.label))}
 
         {HOME_SIDEBAR_GROUPS.map((group) => (
@@ -274,7 +269,7 @@ export function HomeSidebar({ user, onLogout, mobileOpen = false, onMobileClose 
 
         <Box sx={{ flex: 1, minHeight: 16 }} />
         {navItem(HOME_SIDEBAR_FOOTER.href, HOME_SIDEBAR_FOOTER.label)}
-        {isAdmin && navItem(SIDEBAR_ADMIN_NAV.href, SIDEBAR_ADMIN_NAV.label)}
+        {storedIsAdmin && navItem(SIDEBAR_ADMIN_NAV.href, SIDEBAR_ADMIN_NAV.label)}
       </Box>
     </Box>
   )

@@ -126,6 +126,19 @@ export function shouldShowStudentBottomNav(pathname: string): boolean {
   return !HIDE_BOTTOM_NAV.some((p) => pathname === p || pathname.startsWith(`${p}/`))
 }
 
+/**
+ * ホームと企業相関図はモバイル用のヘッダーを持つ。PCではベルを右上に固定表示する。
+ * 選考スケジュールは戻る操作とベルを同じ行に置くため、全幅でページ内のヘッダーを使う。
+ */
+export function getStudentHeaderKind(pathname: string): 'hidden' | 'mobile-page' | 'page' | 'shared' {
+  if (!shouldShowStudentBottomNav(pathname)) return 'hidden'
+  if (pathname === '/' || pathname === '/correlation-diagram') return 'mobile-page'
+  if (pathname === '/schedule') return 'page'
+  return 'shared'
+}
+
+export const STUDENT_NAV_HEADER_HEIGHT = 56
+
 /** モバイルの Bottom nav（固定表示）の実高さ相当。スクロール末尾の余白確保に使う。 */
 export const BOTTOM_NAV_HEIGHT = 'calc(56px + env(safe-area-inset-bottom))'
 

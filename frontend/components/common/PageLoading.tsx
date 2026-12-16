@@ -23,7 +23,7 @@ export function PageLoading({
         justifyContent: 'center',
         gap: 2,
         ...(fullScreen
-          ? { minHeight: '100vh', bgcolor: '#f5f5f5' }
+          ? { minHeight: 'var(--student-content-height, 100dvh)', bgcolor: '#f5f5f5' }
           : { flex: 1, minHeight: 240, width: '100%' }),
       }}
     >

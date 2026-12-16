@@ -2,6 +2,7 @@ package company_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"Backend/internal/controllers/mocks"
@@ -33,10 +34,10 @@ func TestDeriveShortBusiness_EmptyWhenMissing(t *testing.T) {
 func TestCompanyCorrelationMapService_Build_DistinguishesSubsidiaryAndAffiliate(t *testing.T) {
 	companyRepo := &mocks.CompanyRepositoryMock{}
 	companyRepo.On("FindByID", uint(1)).Return(&models.Company{
-		ID: 1, IsActive: true, Name: "起点", NameReading: "きてん", MainBusiness: "業務システムを企画・開発する。",
+		ID: 1, IsActive: true, CorporateNumber: "1234567890123", Name: "起点", NameReading: "きてん", MainBusiness: "業務システムを企画・開発する。",
 	}, nil)
 	companyRepo.On("FindByIDs", mock.Anything).Return([]models.Company{
-		{ID: 1, IsActive: true, Name: "起点", NameReading: "きてん", MainBusiness: "業務システムを企画・開発する。"},
+		{ID: 1, IsActive: true, CorporateNumber: "1234567890123", Name: "起点", NameReading: "きてん", MainBusiness: "業務システムを企画・開発する。"},
 		{ID: 2, IsActive: true, Name: "子会社A", NameReading: "あ"},
 		{ID: 3, IsActive: true, Name: "関連会社B", NameReading: "い"},
 		{ID: 4, IsActive: true, Name: "親会社", NameReading: "おや"},
@@ -123,8 +124,8 @@ func TestCompanyCorrelationMapService_Build_InitialChildLimit(t *testing.T) {
 func TestCompanyCorrelationMapService_CompareBusiness(t *testing.T) {
 	companyRepo := &mocks.CompanyRepositoryMock{}
 	companyRepo.On("FindByIDs", mock.Anything).Return([]models.Company{
-		{ID: 1, IsActive: true, Name: "A", MainBusiness: "業務システム全体を企画・開発する。"},
-		{ID: 2, IsActive: true, Name: "B", MainBusiness: "システムを動かすクラウド環境を構築する。"},
+		{ID: 1, IsActive: true, CorporateNumber: "1234567890123", Name: "A", MainBusiness: "業務システム全体を企画・開発する。"},
+		{ID: 2, IsActive: true, CorporateNumber: "1234567890123", Name: "B", MainBusiness: "システムを動かすクラウド環境を構築する。"},
 	}, nil)
 
 	svc := company.NewCompanyCorrelationMapService(companyRepo, &relationRepoMock{})
@@ -319,4 +320,60 @@ func TestCompanyCorrelationMapService_Build_InactiveFocusNotFound(t *testing.T) 
 	svc := company.NewCompanyCorrelationMapService(companyRepo, relRepo)
 	_, err := svc.Build(context.Background(), 98)
 	require.Error(t, err)
+}
+
+// SOCAIAGENT-1000: 比率が空の資本関係は、API の JSON に ratio のキーを出さない（omitempty。数値を補わない）。
+// 比率がある関係は、その値をそのまま返す。
+func TestCompanyCorrelationMapService_Build_RatioJSON(t *testing.T) {
+	companyRepo := &mocks.CompanyRepositoryMock{}
+	companyRepo.On("FindByID", uint(1)).Return(&models.Company{ID: 1, IsActive: true, Name: "起点", NameReading: "きてん"}, nil)
+	companyRepo.On("FindByIDs", mock.Anything).Return([]models.Company{
+		{ID: 1, IsActive: true, Name: "起点", NameReading: "きてん"},
+		{ID: 2, IsActive: true, Name: "子会社A", NameReading: "あ"},
+		{ID: 3, IsActive: true, Name: "子会社B", NameReading: "い"},
+		{ID: 4, IsActive: true, Name: "子会社C", NameReading: "う"},
+	}, nil)
+
+	known, estimated := 45.0, 100.0
+	withRatio := capitalRel(1, 3, "capital_subsidiary")
+	withRatio.Ratio = &known
+	withRatio.SourceURL = "https://example.com/report.pdf" // 出典つき
+	noSource := capitalRel(1, 4, "capital_subsidiary")
+	noSource.Ratio = &estimated // 出典の無い比率（AI 推定）
+	relRepo := &relationRepoMock{}
+	relRepo.On("GetMarketInfoByCompanyIDs", mock.Anything).Return(map[uint]*models.CompanyMarketInfo{}, nil)
+	relRepo.On("GetRelationsByCompanyIDs", mock.Anything).Return([]models.CompanyRelation{
+		capitalRel(1, 2, "capital_subsidiary"), // 比率が空
+		withRatio,
+		noSource,
+	}, nil)
+
+	got, err := company.NewCompanyCorrelationMapService(companyRepo, relRepo).Build(context.Background(), 1)
+	require.NoError(t, err)
+	require.Len(t, got.CapitalEdges, 3)
+
+	tests := []struct {
+		childID uint
+		wantKey bool
+		want    any
+	}{
+		{2, false, nil}, // 比率が空なら ratio のキー自体を出さない
+		{3, true, 45.0}, // 出典つきの比率はその値
+		{4, false, nil}, // 出典の無い比率は返さない（SOCAIAGENT-1001）
+	}
+	byChild := map[uint]company.CorrelationMapCapitalEdge{}
+	for _, edge := range got.CapitalEdges {
+		byChild[edge.ChildID] = edge
+	}
+	for _, tt := range tests {
+		edge, ok := byChild[tt.childID]
+		require.True(t, ok, "child_id=%d の辺が無い", tt.childID)
+		raw, err := json.Marshal(edge)
+		require.NoError(t, err)
+		var body map[string]any
+		require.NoError(t, json.Unmarshal(raw, &body))
+		ratio, has := body["ratio"]
+		assert.Equal(t, tt.wantKey, has, "child_id=%d の ratio キーの有無", tt.childID)
+		assert.Equal(t, tt.want, ratio, "child_id=%d", tt.childID)
+	}
 }

@@ -17,7 +17,6 @@ export function StudentMenuButton({ open, onClick }: { open: boolean; onClick: (
       sx={{
         height: 44,
         px: 1.5,
-        borderRadius: '12px',
         whiteSpace: 'nowrap',
         flexShrink: 0,
         '@media print': { display: 'none' },

@@ -12,10 +12,12 @@ import (
 	companycontrollers "Backend/internal/controllers/company"
 	companysearchcontrollers "Backend/internal/controllers/companysearch"
 	consultationcontrollers "Backend/internal/controllers/consultation"
+	contactcontrollers "Backend/internal/controllers/contact"
 	escontrollers "Backend/internal/controllers/es"
 	githubcontrollers "Backend/internal/controllers/github"
 	graduateoutcomecontrollers "Backend/internal/controllers/graduateoutcome"
 	insightcontrollers "Backend/internal/controllers/insight"
+	integrationcontrollers "Backend/internal/controllers/integration"
 	interviewcontrollers "Backend/internal/controllers/interview"
 	notificationcontrollers "Backend/internal/controllers/notification"
 	portfoliocontrollers "Backend/internal/controllers/portfolio"
@@ -32,6 +34,7 @@ import (
 	"Backend/internal/ragclient"
 	"Backend/internal/repositories"
 	"Backend/internal/routes"
+	"Backend/internal/safego"
 	"Backend/internal/scraper"
 	abilitysvc "Backend/internal/services/ability"
 	"Backend/internal/services/admin"
@@ -43,6 +46,7 @@ import (
 	"Backend/internal/services/company"
 	"Backend/internal/services/companyauth"
 	"Backend/internal/services/companyportal"
+	contactsvc "Backend/internal/services/contact"
 	"Backend/internal/services/costs"
 	"Backend/internal/services/diagnosis"
 	"Backend/internal/services/edinet"
@@ -55,6 +59,7 @@ import (
 	"Backend/internal/services/growth"
 	"Backend/internal/services/houjinbangou"
 	"Backend/internal/services/hr"
+	integrationsvc "Backend/internal/services/integration"
 	"Backend/internal/services/interview"
 	"Backend/internal/services/interview/shadowscorer"
 	"Backend/internal/services/matching"
@@ -73,6 +78,8 @@ import (
 	"Backend/internal/services/skillscore"
 	"Backend/internal/services/storage"
 	"Backend/internal/services/teacher"
+	"Backend/internal/services/technology"
+	"Backend/internal/services/tenantbinding"
 	"Backend/internal/services/training"
 	"Backend/internal/services/training/scorerexport"
 	"Backend/internal/services/userpreference"
@@ -84,6 +91,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/labstack/echo/v4"
 )
@@ -314,6 +322,8 @@ func main() {
 	oauthService.SetRefreshTokenService(refreshTokenService)
 	chatService := chat.NewChatService(aiClient, questionWeightRepo, chatMessageRepo, userWeightScoreRepo, aiGeneratedQuestionRepo, predefinedQuestionRepo, jobCategoryRepo, userRepo, userEmbeddingRepo, jobEmbeddingRepo, phaseRepo, progressRepo, sessionValidationRepo, conversationContextRepo)
 	chatService.SetGrowthRecorder(growthRecorder)
+	// 本人の希望（分野・勤務地）を聞き取る（SOCAIAGENT-850。MATCHING_PREFERENCE_TIER=off で聞かない）
+	chatService.SetPreferenceStore(repositories.NewChatSessionPreferenceRepository(db))
 	matchingService := matching.NewMatchingService(userWeightScoreRepo, companyRepo, matchRepo, aiClient)
 	resumeService := resume.NewResumeService(resumeRepo, "storage/resumes", aiClient)
 	// 履歴書を外部の LLM へ送る前の伏字の辞書に、その学生の氏名・メール・学校名を使う。読めないときは送らない
@@ -344,6 +354,7 @@ func main() {
 	// 国税庁 法人番号システムで法人番号を特定できるようにする(未設定なら無効)。
 	houjinBangouClient := houjinbangou.NewClientFromEnv()
 	gbizInfoService.SetCorporateNumberFinder(houjinBangouClient)
+	infoFetcher.SetHoujinAddressFinder(houjinBangouClient) // gBiz に所在地が無い企業を法人番号APIで補う(#825)
 	relationsFetcher := company.NewCompanyRelationsFetcher(companyRepo, companyRelationRepo, aiClient, gbizInfoService)
 	relationsFetcher.SetSearchBudget(companySearchBudget)
 	relationsFetcher.SetSearchFlight(companySearchFlight)
@@ -356,9 +367,12 @@ func main() {
 	crawlService.SetJobFetcher(jobFetcher)
 	crawlService.SetCorporateNumberFinder(houjinBangouClient)
 	crawlService.SetRegistryFinder(houjinBangouClient) // 登記照合の日次ジョブ（SOCAIAGENT-617）
+	// IR・プレスリリースからの資本関係の取り込み（SOCAIAGENT-1002。相手の特定に上の法人番号APIを使う）
+	crawlService.SetIRCapitalStore(companyRelationRepo)
 	companyResearchRepo := repositories.NewCompanyResearchRepository(db)
 	researchRAG := ragclient.NewResearchClient(config.RAGReviewURL())
 	crawlService.SetEDINETIngest(edinet.NewClient(cfg.EDINETBaseURL, cfg.EDINETAPIKey), companyResearchRepo)
+	crawlService.SetEDINETRelationStore(companyRelationRepo) // 有報の関係会社の状況（SOCAIAGENT-1001）
 	crawlService.SetResearchIndexer(researchRAG)
 	// 企業クロールのバッチの費用の上限（CRAWL_BATCH_MAX_COST_USD。既定は上限なし）の集計元（SOCAIAGENT-656）
 	crawlService.SetBatchCostReader(apiCallLogRepo)
@@ -413,9 +427,7 @@ func main() {
 				ctx = costs.WithUserAIBudgetCheck(ctx, aiBudgetService, userID)
 				return matchingService.CalculateMatching(ctx, userID, sessionID)
 			}), qClient)
-		if err := queueServer.Start(); err != nil {
-			log.Printf("[queue] failed to start worker: %v", err)
-		}
+		// ワーカーの起動は企業向けメールのハンドラ登録（スカウトの初期化後）まで待つ。
 	}
 
 	// クロス機能連携サービス（チャットスコア↔面接/職務経歴書レビュー）
@@ -437,6 +449,7 @@ func main() {
 	interviewService.SetSkillScoreRepo(skillScoreRepo)
 	interviewService.SetCompanyRepo(companyPublicRepo)
 	interviewService.SetSchoolAccess(schoolService)
+	interviewService.SetResumeTextReader(resumeRepo)
 	interviewService.SetCompanyOwnerChecker(func(userID, companyID uint) (bool, error) {
 		return shared.UserOwnsCompany(companyAccessRepo, userID, companyID)
 	})
@@ -450,8 +463,15 @@ func main() {
 	// コントローラー層の初期化
 	organizationRepo := repositories.NewOrganizationRepository(db)
 	organizationService := organization.NewOrganizationService(organizationRepo)
+	// ログイン・新規登録・メール認証完了で、メールのドメインから学園に結び付ける（SOCAIAGENT-988）
+	tenantBinder := tenantbinding.NewBinder(organizationService, schoolRepo)
+	authService.SetTenantBinder(tenantBinder)
+	oauthService.SetTenantBinder(tenantBinder)
+	// ルートでのログインを学園のサブドメインへ受け渡すコードも、OAuth と同じ保管先に置く（SOCAIAGENT-988）
+	oauthCodes := auth.NewOAuthCodeStore(rdb)
 	authController := authcontrollers.NewAuthController(authService, cfg.UserSecret)
-	oauthController := authcontrollers.NewOAuthController(oauthService, organizationService, auth.NewOAuthCodeStore(rdb))
+	authController.SetOAuthCodeStore(oauthCodes)
+	oauthController := authcontrollers.NewOAuthController(oauthService, organizationService, oauthCodes)
 	chatController := chatcontrollers.NewChatController(chatService, matchingService, analysisService, userRepo, emailService)
 	// 推薦への「合う／合わない」（SOCAIAGENT-670）
 	chatController.SetMatchFeedback(matching.NewMatchFeedbackService(repositories.NewUserMatchFeedbackRepository(db)))
@@ -482,6 +502,7 @@ func main() {
 	adminCompanyController := admincontrollers.NewAdminCompanyController(companyRepo, auditLogService, gbizInfoService, aiClient)
 	adminCompanyController.SetHintGapStore(interviewHintGapRepo)
 	adminCompanyController.SetBusinessTagRepository(businessTagRepo)
+	adminCompanyController.SetCorporateNumberSearcher(houjinBangouClient)
 	adminCompanyController.SetCompanySearchGuards(companySearchBudget, companySearchFlight)
 	adminCompanyController.SetSchoolRestrictionChecker(func(adminUserID uint) (bool, error) {
 		restricted, _, err := schoolService.ResolveAdminAccess(adminUserID)
@@ -567,6 +588,7 @@ func main() {
 	adminAIBudgetController := admincontrollers.NewAIBudgetController(aiBudgetService, auditLogService)
 	userAIBudgetController := usercontrollers.NewAIBudgetController(aiBudgetService)
 	adminVectorService := admin.NewAdminVectorService()
+	adminVectorService.SetCompanyResearchRepository(companyResearchRepo)
 	adminVectorService.SetUsageReporter(aiClient) // 再埋め込みの Web Search・要約の使用量（SOCAIAGENT-555）
 	adminVectorController := admincontrollers.NewAdminVectorController(adminVectorService)
 	profileRecalcService := flywheel.NewProfileRecalculationService(profileRecalcRepo, companyRepo)
@@ -584,6 +606,9 @@ func main() {
 	companyUserRepo := repositories.NewCompanyUserRepository(db)
 	companyUserRefreshRepo := repositories.NewCompanyUserRefreshTokenRepository(db)
 	companyUserService := companyauth.NewCompanyUserService(companyRepo, companyUserRepo, companyUserRefreshRepo, emailService, cfg.CompanyUserSecret)
+	if qClient != nil {
+		companyUserService.SetJobEnqueuer(qClient)
+	}
 	companyAuthController := companycontrollers.NewCompanyAuthController(companyUserService)
 	companyPortalController := companycontrollers.NewCompanyPortalController(companyUserService)
 	adminCompanyUserController := companycontrollers.NewAdminCompanyUserController(companyUserService)
@@ -596,7 +621,11 @@ func main() {
 	// Googleカレンダー連携
 	googleTokenRepo := repositories.NewUserGoogleTokenRepository(db)
 	calendarSyncService := schedule.NewCalendarSyncService(googleTokenRepo, scheduleRepo, oauthConfig)
+	// 同期の送信待ちは DB に残し、保存直後と定期処理の両方から送る（SOCAIAGENT-830）。
+	calendarSyncService.SetOutbox(repositories.NewCalendarSyncJobRepository(db), scheduleRepo)
 	scheduleService.SetCalendarSyncService(calendarSyncService)
+	// 取りこぼし（保存直後の送信の失敗・デプロイや OOM でのプロセス停止）を拾い直す。
+	safego.Every(30*time.Second, false, calendarSyncService.RunPending)
 	googleCalendarController := schedulecontrollers.NewGoogleCalendarController(calendarSyncService)
 	scheduleController := schedulecontrollers.NewScheduleController(scheduleService)
 	esReviewController := escontrollers.NewESReviewController(aiClient)
@@ -609,8 +638,16 @@ func main() {
 	appService.SetNotifier(notificationService)
 	appService.SetScoreSnapshotReader(userWeightScoreRepo)
 	appService.SetStatusEventRecorder(appStatusRepo)
+	// 公開日時を過ぎた不採用を学生へ知らせる（SOCAIAGENT-911）。条件付き UPDATE で取るので、
+	// 複数タスクで同時に走っても1件は1回だけ。予定の前日通知と同じ safego の定期実行を使う。
+	safego.Every(time.Minute, false, func() { appService.NotifyDisclosedResults(time.Now()) })
 	appController := applicationcontrollers.NewApplicationController(appService)
 	appController.SetSchoolAccess(schoolService)
+	// 本選考の選考ステップと面接の予定（SOCAIAGENT-911）。企業ポータルと学生の応募一覧で共有する。
+	selectionRepo := repositories.NewSelectionRepository(db)
+	appService.SetInterviewLister(selectionRepo)
+	selectionService := application.NewSelectionService(appStatusRepo, selectionRepo, appService)
+	appController.SetSelectionInterviews(selectionService)
 	hrStudentAnalysisService := hr.NewStudentAnalysisService(
 		companyAccessRepo,
 		userRepo,
@@ -627,9 +664,12 @@ func main() {
 	companyStudentTagRepo := repositories.NewCompanyStudentTagRepository(db)
 	studentSemanticClient := hr.NewStudentSemanticClient()
 	hrStudentAnalysisService.SetIdentityRevealer(studentSearchRepo)
-	studentSearchService := hr.NewStudentSearchService(studentSearchRepo, companyStudentTagRepo, studentSemanticClient)
+	// スカウト状態の一括付与にも使う（送信・テンプレートは後段で同じ repo を使う）
+	scoutRepo := repositories.NewScoutRepository(db)
+	studentSearchService := hr.NewStudentSearchService(studentSearchRepo, companyStudentTagRepo, studentSemanticClient, scoutRepo)
 	industryRepo := repositories.NewIndustryRepository(db)
 	companyStudentController := companycontrollers.NewCompanyStudentController(studentSearchService, hrStudentAnalysisService, industryRepo)
+	companyStudentController.SetPseudonymKey(cfg.CompanyUserSecret)
 	userPreferenceRepo := repositories.NewUserPreferenceRepository(db)
 	// 希望条件の保存とプロフィール更新の両方から同じ同期処理を呼ぶ (#1094)
 	scoutIndexSyncer := hr.NewStudentIndexSyncer(userPreferenceRepo, studentSemanticClient)
@@ -672,7 +712,7 @@ func main() {
 		ondemandFill.SetSearchBudget(companySearchBudget)
 		researchChatService.SetOnDemandFiller(ondemandFill)
 	}
-	routes.SetupCompanyResearchRoutes(api, companycontrollers.NewResearchChatController(researchChatService, subjectReader), cfg.UserSecret, userDeletionService, organizationService, aiBudgetGuards)
+	routes.SetupCompanyResearchRoutes(api, companycontrollers.NewResearchChatController(researchChatService, subjectReader), companycontrollers.NewSimilarController(companyRepo, researchRAG), cfg.UserSecret, userDeletionService, organizationService, aiBudgetGuards)
 	// 学生向けの企業検索（SOCAIAGENT-612）。業界・地域・職種で絞り込み、企業名順で返す
 	routes.SetupCompanySearchRoutes(api, companysearchcontrollers.NewController(repositories.NewCompanySearchRepository(db)), cfg.UserSecret, userDeletionService, organizationService)
 	industryWeightProfileRepo := repositories.NewIndustryWeightProfileRepository(db)
@@ -697,7 +737,10 @@ func main() {
 	assessmentRepo := repositories.NewAssessmentRepository(db)
 	matchingService.SetAssessmentScoreReader(assessmentRepo)
 	// 本人が選んだ職種の募集がある企業を加点する（SOCAIAGENT-670。加点のみ・除外なし）
-	matchingService.SetJobPreferenceReader(repositories.NewJobPreferenceRepository(db))
+	jobPreferenceRepo := repositories.NewJobPreferenceRepository(db)
+	matchingService.SetJobPreferenceReader(jobPreferenceRepo)
+	// 希望（職種・分野・勤務地）への適合の段 → 志向の近さで並べる（SOCAIAGENT-850。MATCHING_PREFERENCE_TIER=off で従来の並び）
+	matchingService.SetPreferenceReader(jobPreferenceRepo)
 	assessmentService := assessmentsvc.NewService(assessmentRepo, matchingService, userWeightScoreRepo)
 	assessmentService.SetGrowthRecorder(growthRecorder)
 	routes.SetupAssessmentRoutes(api, assessmentcontrollers.NewController(assessmentService), cfg.UserSecret, userDeletionService, organizationService, aiBudgetGuards)
@@ -728,6 +771,7 @@ func main() {
 	companyPortalApplicationController := companycontrollers.NewCompanyPortalApplicationController(
 		appService, companyRepo, studentSearchRepo,
 	)
+	companyPortalApplicationController.SetSelection(selectionService)
 	// 企業ポータルの求人管理 (#1321)。既存の CompanyRepository を使い、新しいテーブルは作らない。
 	companyPortalJobController := companycontrollers.NewCompanyPortalJobController(
 		companyportal.NewJobService(companyRepo),
@@ -744,19 +788,50 @@ func main() {
 	companyPortalSchoolApplicationController := companycontrollers.NewCompanyPortalSchoolApplicationController(
 		companyportal.NewSchoolApplicationService(repositories.NewSchoolCompanyApplicationRepository(db)),
 	)
-	// スカウト送信・テンプレート (#1095)
-	scoutRepo := repositories.NewScoutRepository(db)
+	// スカウト送信・テンプレート (#1095)。scoutRepo は学生検索の状態付与でも作成済み。
 	// 通知メールのリンクはデプロイが設定する APP_URL を使う。
 	// FRONTEND_URL は staging / production に無く、未設定だと localhost になる。
 	scoutService := companyportal.NewScoutService(scoutRepo, studentSearchRepo, userRepo, companyRepo, emailService, config.AppURL())
 	scoutService.SetNotifier(notificationService)
+	if qClient != nil {
+		scoutService.SetJobEnqueuer(qClient)
+	}
+	if queueServer != nil {
+		// 企業担当者の招待・再設定、スカウト通知のメール（SOCAIAGENT-953）
+		queueServer.RegisterCompanyEmailHandlers(companyUserService, scoutService)
+		if err := queueServer.Start(); err != nil {
+			log.Printf("[queue] failed to start worker: %v", err)
+		}
+	}
 	companyPortalScoutController := companycontrollers.NewCompanyPortalScoutController(scoutService)
 	studentScoutController := usercontrollers.NewStudentScoutController(scoutService)
 	routes.SetupCompanyAuthRoutes(api, companyAuthController, companyPortalController, companyPortalInterviewQuestionController, companyStudentController, companyPortalApplicationController, companyPortalJobController, companyPortalProfileController, companyPortalSchoolApplicationController, companyPortalScoutController, cfg.CompanyUserSecret, companyUserRepo, companyRepo)
 	videoRetentionController := usercontrollers.NewInterviewVideoRetentionController(userRepo, schoolService)
-	routes.SetupUserRoutes(api, integratedProfileController, entitlementController, userPreferenceController, studentGuidanceController, studentScoutController, cfg.UserSecret, userDeletionService, organizationService, userAIBudgetController, growthController, videoRetentionController)
+	routes.SetupUserRoutes(api, integratedProfileController, entitlementController, userPreferenceController, studentGuidanceController, studentScoutController, cfg.UserSecret, userDeletionService, organizationService, userAIBudgetController, growthController, videoRetentionController, usercontrollers.NewUserSchoolsController(schoolService))
 	routes.SetupCollectiveInsightRoutes(api, collectiveInsightController, cfg.UserSecret, userDeletionService, organizationService)
+	// 学校向け外部 API（SOCAIAGENT-857）。INTEGRATION_API_ENABLED=true のときだけ /api/integrations/* を開く。
+	integrationService := integrationsvc.NewService(repositories.NewIntegrationClientRepository(db), config.IntegrationTokenSecret())
+	routes.SetupIntegrationRoutes(api, config.IntegrationAPIEnabled(), integrationService,
+		integrationcontrollers.NewController(integrationService),
+		admincontrollers.NewAdminIntegrationClientController(integrationService, schoolService, auditLogService),
+		userRepo, cfg.AdminSecret)
+
+	// 技術のマスターと学生の技術の3段階自己評価（SOCAIAGENT-920）。マッチングスコアには反映しない。
+	technologyController := usercontrollers.NewTechnologyController(technology.NewService(repositories.NewTechnologyRepository(db)))
+	routes.SetupTechnologyRoutes(api, technologyController, cfg.UserSecret, userDeletionService, organizationService, cfg.CompanyUserSecret, companyUserRepo)
 	api.POST("/company-entry", companyEntryController.Submit, echoCompanyEntryRateLimit())
+	// お問い合わせフォーム（SOCAIAGENT-895）。未ログインでも送れ、ログイン中ならユーザー ID を紐づける。
+	contactInquiryRepo := repositories.NewContactInquiryRepository(db)
+	contactNotifyEmails := config.ContactNotifyEmails()
+	// 通知先が無い・送信手段が log なら、受け付けても誰にも届かないので 503 で断る（送ったふりをしない）
+	if !emailService.CanDeliver() {
+		contactNotifyEmails = nil
+	}
+	if len(contactNotifyEmails) == 0 {
+		slog.Error("contact form disabled: CONTACT_NOTIFY_EMAILS is not set or mail transport is log")
+	}
+	contactController := contactcontrollers.NewController(contactsvc.NewService(contactInquiryRepo, contactsvc.AlertMailer{Email: emailService}, contactNotifyEmails, userRepo))
+	routes.SetupContactRoutes(api, contactController, cfg.UserSecret, userDeletionService)
 	api.GET("/whats-new", releaseNoteController.List, routes.EchoUserAuth(cfg.UserSecret, userDeletionService))
 	// 企業応募メールの再送は従来の管理者権限を維持する。
 	api.POST("/admin/company-entry-submissions/:id/resend-email", companyEntryController.ResendEmail, routes.EchoAdminAuth(userRepo, cfg.AdminSecret), routes.EchoRequireAdmin())
@@ -779,7 +854,7 @@ func main() {
 	// 共有シークレットのみで認証する(#861)
 	api.POST("/admin/whats-new/ingest", releaseNoteController.Ingest, routes.EchoStaticSecretAuth(cfg.ServiceSecret))
 
-	startMaintenanceJobs(crawlService, userDeletionService, notificationService, pendingRegistrationRepo, refreshTokenRepo, companyUserRefreshRepo, scoreValidationService, apiCallLogRepo, videoretention.NewPurger(videoRepo, s3UploadService), videoUploadSweeper(videoRepo, s3UploadService))
+	startMaintenanceJobs(crawlService, userDeletionService, notificationService, pendingRegistrationRepo, refreshTokenRepo, companyUserRefreshRepo, scoreValidationService, apiCallLogRepo, contactInquiryRepo, videoretention.NewPurger(videoRepo, s3UploadService), videoUploadSweeper(videoRepo, s3UploadService))
 
 	startServer(e, cfg.ServerPort, interviewService, queueServer, crawlService)
 }

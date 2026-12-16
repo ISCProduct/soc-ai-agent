@@ -6,9 +6,12 @@ import {
   Button,
   Chip,
   CircularProgress,
+  FormControlLabel,
   IconButton,
   LinearProgress,
   Paper,
+  Radio,
+  RadioGroup,
   Stack,
   Typography,
 } from '@mui/material'
@@ -24,6 +27,7 @@ import type { User } from '@/lib/auth'
 import { interviewLimits } from '@/lib/interview'
 import { POSITIONS } from '../constants'
 import type { InterviewCompany, Position } from '../types'
+import { INTERVIEW_STAGES, toCompanyPosition, type CompanyJobPosition, type InterviewStage } from '../interviewStage'
 import { resolveCompanyByName, mergeResolvedCompany } from '../utils'
 import { focusRingSx, UI } from '@/lib/design/tokens'
 import { withStableKeys } from '@/lib/list-keys'
@@ -104,6 +108,16 @@ export interface SelectionScreenProps {
   onRetryHints?: () => void
   questionDurationSeconds: number
   onStartInterview: () => void
+  /** 選んだ企業の公開中の募集職種（SOCAIAGENT-853）。無ければ従来の候補だけ */
+  companyPositions?: CompanyJobPosition[]
+  /** 面接の段階。'' は指定なし（従来どおりの質問） */
+  interviewStage?: InterviewStage | ''
+  setInterviewStage?: (stage: InterviewStage | '') => void
+  /** 募集職種・予定の取得に失敗したか（正常な0件とは別）。失敗しても手で選べる */
+  companyPositionsError?: boolean
+  onRetryCompanyPositions?: () => void
+  scheduleError?: boolean
+  onRetrySchedule?: () => void
 }
 
 /**
@@ -140,6 +154,13 @@ export default function SelectionScreen({
   onRetryHints = () => {},
   questionDurationSeconds,
   onStartInterview,
+  companyPositions = [],
+  interviewStage = '',
+  setInterviewStage = () => {},
+  companyPositionsError = false,
+  onRetryCompanyPositions = () => {},
+  scheduleError = false,
+  onRetrySchedule = () => {},
 }: SelectionScreenProps) {
   // 入力中の企業名解決は親の一覧取得と同様にデバウンスし、1文字ごとの API 連打を避ける。
   // allCompanies に名前一致がある場合は API を呼ばず、id:0 の仮選択を登録企業へ昇格させる。
@@ -194,8 +215,7 @@ export default function SelectionScreen({
           <IconButton sx={{ width: 44, height: 44, bgcolor: UI.tint, color: UI.inkSoft }} size="small" onClick={onBack} aria-label="前の画面へ戻る">
             <ArrowBackIcon fontSize="small" />
           </IconButton>
-          {/* 狭い画面では右上の通知ベルとの間隔を確保する。 */}
-          <Box sx={{ mr: { xs: 5.5, lg: 0 }, width: 40, height: 40, borderRadius: '50%', bgcolor: `color-mix(in srgb, ${UI.mark} 19%, transparent)`, border: `1px solid color-mix(in srgb, ${UI.mark} 31%, transparent)`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <Box sx={{ width: 40, height: 40, borderRadius: '50%', bgcolor: `color-mix(in srgb, ${UI.mark} 19%, transparent)`, border: `1px solid color-mix(in srgb, ${UI.mark} 31%, transparent)`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
             <Typography sx={{ fontWeight: 700, color: UI.mark, fontSize: 14 }}>
               {(user.name || 'U').charAt(0).toUpperCase()}
             </Typography>
@@ -453,6 +473,40 @@ export default function SelectionScreen({
               <Paper elevation={0} sx={{ p: 3, borderRadius: 2, border: `1px solid ${UI.ruleSoft}` }}>
                 <Typography sx={{ fontWeight: 700, fontSize: 17, mb: 2 }}>応募職種</Typography>
 
+                {companyPositionsError && (
+                  <Alert
+                    severity="warning"
+                    role="alert"
+                    sx={{ mb: 2 }}
+                    action={<Button color="inherit" size="small" onClick={onRetryCompanyPositions}>再試行</Button>}
+                  >
+                    この企業の募集職種を読み込めませんでした。下の一覧から選んで練習できます。
+                  </Alert>
+                )}
+
+                {companyPositions.length > 0 && (
+                  <Box sx={{ mb: 2.5 }}>
+                    <Typography id="company-positions-label" sx={{ fontWeight: 700, fontSize: 13, color: UI.inkSoft, mb: 0.5 }}>
+                      この企業の募集職種
+                    </Typography>
+                    <RadioGroup
+                      aria-labelledby="company-positions-label"
+                      value={selectedPosition.id}
+                      onChange={(e) => {
+                        const job = companyPositions.find((p) => `job-${p.id}` === e.target.value)
+                        if (job) setSelectedPosition(toCompanyPosition(job, positionCategory))
+                      }}
+                    >
+                      {companyPositions.map((job) => (
+                        <FormControlLabel key={job.id} value={`job-${job.id}`} control={<Radio size="small" />} label={job.title} />
+                      ))}
+                    </RadioGroup>
+                    <Typography sx={{ fontSize: 12, color: UI.inkFaint, mt: 1 }}>
+                      下の一覧からも選べます。
+                    </Typography>
+                  </Box>
+                )}
+
                 {/* Category tab */}
                 <Box sx={{ display: 'flex', gap: 1, mb: 2 }}>
                   <Button
@@ -544,6 +598,38 @@ export default function SelectionScreen({
                   })}
                 </Box>
               </Paper>
+
+              {/* 面接の段階（SOCAIAGENT-853） */}
+              <Paper elevation={0} sx={{ p: 3, borderRadius: 2, border: `1px solid ${UI.ruleSoft}` }}>
+                <Typography id="interview-stage-label" sx={{ fontWeight: 700, fontSize: 17, mb: 0.5 }}>面接の段階</Typography>
+                <Typography sx={{ fontSize: 13, color: UI.inkFaint, mb: 1.5 }}>
+                  選ぶと、その段階でよく聞かれる内容を重点に練習します。予定に次の面接があれば、その段階を選んであります。
+                </Typography>
+                {scheduleError && (
+                  <Alert
+                    severity="warning"
+                    role="alert"
+                    sx={{ mb: 1.5 }}
+                    action={<Button color="inherit" size="small" onClick={onRetrySchedule}>再試行</Button>}
+                  >
+                    予定を読み込めませんでした。段階は手で選べます。
+                  </Alert>
+                )}
+                <RadioGroup
+                  row
+                  aria-labelledby="interview-stage-label"
+                  value={interviewStage}
+                  onChange={(e) => {
+                    const next = INTERVIEW_STAGES.find((s) => s.id === e.target.value)?.id ?? ''
+                    setInterviewStage(next)
+                  }}
+                >
+                  <FormControlLabel value="" control={<Radio size="small" />} label="指定しない" />
+                  {INTERVIEW_STAGES.map((stage) => (
+                    <FormControlLabel key={stage.id} value={stage.id} control={<Radio size="small" />} label={stage.label} />
+                  ))}
+                </RadioGroup>
+              </Paper>
             </Box>
 
             {/* Right: Summary + CTA */}
@@ -563,6 +649,12 @@ export default function SelectionScreen({
                   <Box>
                     <Typography sx={{ fontSize: 11, fontWeight: 700, color: UI.inkFaint, textTransform: 'uppercase', letterSpacing: 1, mb: 0.5 }}>応募ポジション</Typography>
                     <Typography sx={{ fontWeight: 600, fontSize: 15 }}>{selectedPosition.title}</Typography>
+                  </Box>
+                  <Box>
+                    <Typography sx={{ fontSize: 11, fontWeight: 700, color: UI.inkFaint, textTransform: 'uppercase', letterSpacing: 1, mb: 0.5 }}>面接の段階</Typography>
+                    <Typography sx={{ fontWeight: 600, fontSize: 15 }}>
+                      {INTERVIEW_STAGES.find((s) => s.id === interviewStage)?.label ?? '指定しない'}
+                    </Typography>
                   </Box>
                   <Box>
                     <Typography sx={{ fontSize: 11, fontWeight: 700, color: UI.inkFaint, textTransform: 'uppercase', letterSpacing: 1, mb: 0.5 }}>企業概要</Typography>

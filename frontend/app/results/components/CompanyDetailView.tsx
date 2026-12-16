@@ -17,6 +17,7 @@ import { ArrowBack, LocationOn, People, TrendingUp as TrendingUpIcon } from '@mu
 import dynamic from 'next/dynamic'
 import type { CapitalRelation, CompanyMarketInfo } from '@/lib/company/data'
 import type { Company } from '../types'
+import { industryLabel, locationLabel } from '../utils'
 import { CONTENT_MAX_WIDTH, UI } from '@/lib/design/tokens'
 import { TabPanel, tabA11yProps } from '@/components/common/TabPanel'
 
@@ -57,7 +58,7 @@ export default function CompanyDetailView({
 }: CompanyDetailViewProps) {
   return (
     <Box sx={{
-      height: 'calc(100dvh - var(--student-nav-header-height, 0px))',
+      height: 'var(--student-content-height, 100dvh)',
       display: 'flex',
       flexDirection: 'column',
       overflow: 'hidden',
@@ -95,7 +96,7 @@ export default function CompanyDetailView({
                     {company.name}
                   </Typography>
                   <Typography variant="h6" color="text.secondary" sx={{ fontSize: { xs: '1rem', sm: '1.25rem' } }}>
-                    {company.industry}
+                    {industryLabel(company)}
                   </Typography>
                 </Box>
                 <Box sx={{ textAlign: { xs: 'left', sm: 'right' }, display: 'flex', alignItems: 'center', gap: 1, flexDirection: { xs: 'row', sm: 'column' } }}>
@@ -134,7 +135,7 @@ export default function CompanyDetailView({
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                       <LocationOn color="action" />
                       <Typography variant="body1">
-                        <strong>所在地:</strong> {company.location}
+                        <strong>所在地:</strong> {locationLabel(company)}
                       </Typography>
                     </Box>
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
@@ -146,7 +147,7 @@ export default function CompanyDetailView({
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                       <TrendingUpIcon color="action" />
                       <Typography variant="body1">
-                        <strong>業種:</strong> {company.industry}
+                        <strong>業種:</strong> {industryLabel(company)}
                       </Typography>
                     </Box>
                   </Stack>

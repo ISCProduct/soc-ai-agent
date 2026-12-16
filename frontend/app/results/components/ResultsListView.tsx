@@ -3,7 +3,7 @@
 import { useRef, useState, type MouseEvent } from 'react'
 import { Box, Button, Snackbar, Stack, useMediaQuery, useTheme } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
-import type { AnalysisScores, Company, MatchFeedbackVerdict, SnackbarState, SuggestedRole } from '../types'
+import type { AnalysisScores, Company, MatchFeedbackVerdict, PreferenceSummary, SnackbarState, SuggestedRole } from '../types'
 import { CONTENT_MAX_WIDTH, UI } from '@/lib/design/tokens'
 import { BottomNavSpacer } from '@/components/common/BottomNavSpacer'
 import { ABOVE_BOTTOM_NAV_SX, SNACKBAR_AUTO_HIDE_MS } from '@/lib/sidebar-nav'
@@ -40,6 +40,8 @@ export interface ResultsListViewProps {
   evaluatedCategories?: number | null
   minMatchedAxisCount?: number | null
   diagnosisConfidence?: number | null
+  /** 推薦を希望で並べたときの本人の希望（SOCAIAGENT-850）。無ければ従来の一覧 */
+  preference?: PreferenceSummary | null
   analysisScores: AnalysisScores | null
   scoreComment: string
   analysisError: string | null
@@ -88,6 +90,7 @@ export default function ResultsListView({
   minMatchedAxisCount: _minMatchedAxisCount = null,
   evaluatedCategories: _evaluatedCategories = null,
   diagnosisConfidence: _diagnosisConfidence = null,
+  preference = null,
   analysisScores,
   scoreComment: _scoreComment = '',
   analysisError,
@@ -148,7 +151,7 @@ export default function ResultsListView({
 
   // SP はヘッダーと「次にやること」が長くなると画面を超えるので、画面全体をスクロールさせる。PC は一覧だけをスクロールする
   return (
-    <Box sx={{ height: 'calc(100dvh - var(--student-nav-header-height, 0px))', display: 'flex', flexDirection: 'column', overflowY: { xs: 'auto', md: 'hidden' }, backgroundColor: UI.paper }}>
+    <Box sx={{ height: 'var(--student-content-height, 100dvh)', display: 'flex', flexDirection: 'column', overflowY: { xs: 'auto', md: 'hidden' }, backgroundColor: UI.paper }}>
       <ResultsHeader
         companyCount={
           favoritesOnly && (favoritesTotal > listedCompanies.length || favoritesOffset > 0)
@@ -194,7 +197,7 @@ export default function ResultsListView({
                 onUnfavorite={onUnfavoriteCompany}
               />
             ) : (
-              <CompanyList companies={companies} ctx={ctx} />
+              <CompanyList companies={companies} ctx={ctx} preference={preference} />
             )}
             {!isDesktop && roles}
             <ResultsFooterLinks isGuestUser={isGuestUser} emailAction={isDesktop ? null : email} onReset={onReset} />

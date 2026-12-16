@@ -8,8 +8,11 @@ import { safeNotificationLink } from '@/lib/notifications'
 // #2033: ヘッダのベルと未読バッジ。
 
 const push = jest.fn()
+let mockPathname = '/applications'
+let mockWidth = 390
+const originalMatchMedia = window.matchMedia
 jest.mock('next/navigation', () => ({
-  usePathname: () => '/applications',
+  usePathname: () => mockPathname,
   useRouter: () => ({ push }),
 }))
 jest.mock('@/app/interview/sessionChrome', () => ({ useInterviewSessionActive: () => false }))
@@ -34,6 +37,18 @@ const LIST = {
 let calls: { url: string; method: string }[] = []
 let allRead = false
 beforeEach(() => {
+  mockPathname = '/applications'
+  mockWidth = 390
+  window.matchMedia = (query) => ({
+    matches: query === '(min-width:900px)' && mockWidth >= 900,
+    media: query,
+    onchange: null,
+    addEventListener: jest.fn(),
+    removeEventListener: jest.fn(),
+    addListener: jest.fn(),
+    removeListener: jest.fn(),
+    dispatchEvent: jest.fn(),
+  })
   storedUser = { is_admin: false }
   calls = []
   allRead = false
@@ -46,6 +61,33 @@ beforeEach(() => {
     if (u.startsWith('/api/notifications?')) return { ok: true, status: 200, json: async () => (allRead ? { ...LIST, unread_count: 0 } : LIST) }
     return { ok: true, status: 204, json: async () => ({}) }
   }) as unknown as typeof fetch
+})
+
+afterEach(() => {
+  window.matchMedia = originalMatchMedia
+})
+
+test.each([
+  ['/applications', 1024, 'inline'],
+  ['/', 899, 'inline'],
+  ['/', 900, 'global'],
+  ['/correlation-diagram', 1024, 'global'],
+  ['/schedule', 390, 'inline'],
+  ['/schedule', 1440, 'inline'],
+])('%s を幅 %ipx で表示するとベルは %s のみに出る', async (pathname, width, placement) => {
+  mockPathname = pathname
+  mockWidth = width
+  render(
+    <>
+      <div data-testid="inline"><NotificationBell placement="inline" /></div>
+      <div data-testid="global"><NotificationBell /></div>
+    </>,
+  )
+
+  const bell = await screen.findByRole('button', { name: '通知（未読 2 件）' })
+  expect(screen.getAllByRole('button', { name: /^通知/ })).toHaveLength(1)
+  expect(screen.getByTestId(placement)).toContainElement(bell)
+  expect(calls.filter(({ url }) => url.endsWith('/unread-count'))).toHaveLength(1)
 })
 
 test('通知の遷移先はアプリ内のパスだけ', () => {

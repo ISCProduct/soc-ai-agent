@@ -51,6 +51,10 @@ type Recommendation struct {
 	FitNote     string `json:"fit_note,omitempty"`
 	// JobMatched は、本人が選んだ職種の募集がある企業（適合度は加点してある）。
 	JobMatched bool `json:"job_matched"`
+	// PreferenceTier は、本人の希望への適合の段（SOCAIAGENT-850）。3=希望に合う、2=確かめられない、1=条件外、0=希望なし。
+	PreferenceTier int `json:"preference_tier"`
+	// PreferenceChecks は「希望に合う理由」（項目ごとの判定と文）。希望なしは無い。
+	PreferenceChecks []PreferenceCheck `json:"preference_checks,omitempty"`
 	// Feedback は、本人の「合う／合わない」（fit / unfit）。未回答は空。
 	Feedback string `json:"feedback,omitempty"`
 }
@@ -73,6 +77,8 @@ type RecommendationResponse struct {
 	// FavoriteCompanyIDs はお気に入りの全企業ID（適合度の高い順）。
 	// 1ページに載らない企業のハートを、結果画面で付けるために返す。
 	FavoriteCompanyIDs []uint `json:"favorite_company_ids,omitempty"`
+	// Preference は、推薦を段で並べたときの本人の希望（SOCAIAGENT-850）。段で並べないときは無い。
+	Preference *PreferenceSummary `json:"preference,omitempty"`
 }
 
 // CountEvaluatedCategories はスコアが0でないカテゴリの数を返す。
@@ -244,8 +250,10 @@ func PageFavorites(matches []*models.UserCompanyMatch, offset, limit int) (page 
 func BuildRecommendations(displayed []*models.UserCompanyMatch, reasonScores []models.UserWeightScore) []Recommendation {
 	var items []Recommendation
 	for _, match := range displayed {
+		// 法人番号が未解決の企業は AI 補完の人数・技術を出さない（SOCAIAGENT-827）
+		company := models.PublicView(match.Company)
 		employeeCount := "未定"
-		if label := models.FormatEmployeeCount(match.Company.EmployeeCount, match.Company.EmployeeCountBasis); label != "" {
+		if label := models.FormatEmployeeCount(company.EmployeeCount, company.EmployeeCountBasis); label != "" {
 			employeeCount = label
 		}
 
@@ -264,7 +272,7 @@ func BuildRecommendations(displayed []*models.UserCompanyMatch, reasonScores []m
 			JobTitle:         jobTitle,
 			Location:         match.Company.Location,
 			Employees:        employeeCount,
-			TechStack:        SplitTechStack(match.Company.TechStack),
+			TechStack:        SplitTechStack(company.TechStack),
 			IsFavorited:      match.IsFavorited,
 			IsApplied:        match.IsApplied,
 			MatchedAxisCount: match.MatchedAxisCount,

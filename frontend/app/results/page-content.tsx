@@ -21,7 +21,7 @@ import { LowMatchConfirmDialog } from '@/app/results/components/LowMatchConfirmD
 const CompanyDetailView = dynamic(() => import('./components/CompanyDetailView'), {
   ssr: false,
   loading: () => (
-    <Box sx={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+    <Box sx={{ minHeight: 'var(--student-content-height, 100dvh)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
       <CircularProgress />
     </Box>
   ),
@@ -66,6 +66,7 @@ function ResultsContent() {
     evaluatedCategories,
     minMatchedAxisCount,
     diagnosisConfidence,
+    preference,
     jobSuitabilityComment,
     suggestedRoles,
     scoreComment,
@@ -192,6 +193,7 @@ function ResultsContent() {
       evaluatedCategories={evaluatedCategories}
       minMatchedAxisCount={minMatchedAxisCount}
       diagnosisConfidence={diagnosisConfidence}
+      preference={preference}
       analysisScores={analysisScores}
       scoreComment={scoreComment}
       analysisError={analysisError}
@@ -234,7 +236,7 @@ export default function PageContent() {
   return (
     <Suspense fallback={
       <Box sx={{
-        height: '100vh',
+        height: 'var(--student-content-height, 100dvh)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',

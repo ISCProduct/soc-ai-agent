@@ -1,6 +1,7 @@
 'use client'
 
-import { useEffect, useRef, useState, useCallback, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, useCallback, type KeyboardEvent } from 'react'
+import { StudentHeaderActions } from '@/components/layout/GlobalNavMenu'
 import { formatDateTime } from '@/lib/i18n/format'
 import { useRouter } from 'next/navigation'
 import {
@@ -112,7 +113,7 @@ function getCalendarGrid(year: number, month: number): (Date | null)[][] {
 
 const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土']
 
-export default function PageContent({ headerActions }: { headerActions?: ReactNode }) {
+export default function PageContent() {
   const router = useRouter()
   const [userId, setUserId] = useState<number | null>(null)
   const [events, setEvents] = useState<ScheduleEvent[]>([])
@@ -305,7 +306,7 @@ export default function PageContent({ headerActions }: { headerActions?: ReactNo
               戻る
             </Button>
             <Stack direction="row" spacing={1} alignItems="center">
-              {headerActions}
+              <StudentHeaderActions />
             </Stack>
           </Stack>
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
@@ -318,7 +319,7 @@ export default function PageContent({ headerActions }: { headerActions?: ReactNo
                 startIcon={<FileDownloadIcon />}
                 onClick={handleExport}
                 size="small"
-                sx={{ minHeight: 44, borderRadius: '12px' }}
+                sx={{ minHeight: 44 }}
               >
                 .ics
               </Button>
@@ -327,7 +328,7 @@ export default function PageContent({ headerActions }: { headerActions?: ReactNo
                 startIcon={<AddIcon />}
                 onClick={() => openCreateDialog()}
                 size="small"
-                sx={{ minHeight: 44, borderRadius: '12px' }}
+                sx={{ minHeight: 44 }}
               >
                 追加
               </Button>

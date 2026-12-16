@@ -9,6 +9,7 @@ import (
 	"Backend/internal/openai"
 	"Backend/internal/services/company"
 	"Backend/internal/services/gbizinfo"
+	"Backend/internal/services/houjinbangou"
 	ifaces "Backend/internal/services/interfaces"
 	"encoding/json"
 	"errors"
@@ -26,6 +27,7 @@ type AdminCompanyController struct {
 	repo             repository.CompanyRepository
 	audit            ifaces.AuditLogService
 	gbiz             *gbizinfo.GBizInfoService
+	houjin           CorporateNumberSearcher
 	openaiClient     *openai.Client
 	infoFetcher      *company.CompanyInfoFetcher
 	relationsFetcher *company.CompanyRelationsFetcher
@@ -120,14 +122,10 @@ func (c *AdminCompanyController) SetCompanySearchGuards(budget companyfetch.Sear
 
 // List GET /api/admin/companies
 func (c *AdminCompanyController) List(ctx echo.Context) error {
-	// 他の管理系コントローラー(user/school/organization)と同じ 100 で頭打ちにする。
+	// 他の一覧と同じ 100 で頭打ちにする。
 	// 上限が無いと limit=1000000 で DB と JSON 生成にタスクが詰まる(#1412)。
-	const maxListLimit = 100
-	limit := 50
+	limit := httpapi.LimitQuery(ctx, "limit", 50)
 	offset := 0
-	if v, err := strconv.Atoi(ctx.QueryParam("limit")); err == nil && v > 0 {
-		limit = min(v, maxListLimit)
-	}
 	if v, err := strconv.Atoi(ctx.QueryParam("offset")); err == nil && v >= 0 {
 		offset = v
 	}
@@ -494,31 +492,44 @@ func applyCompanyDefaults(company *models.Company) {
 }
 
 func mergeCompany(existing *models.Company, payload *models.Company) error {
+	// 管理者が値を変えた項目は取得元を消し、手入力として扱う（SOCAIAGENT-825）。取得元が無い既存値は
+	// gBiz 同期でも取得結果の保存でも上書きされない。ai のまま残すと次の同期で手修正が公式値に戻る。
+	manual := func(field string, changed bool) {
+		if changed {
+			delete(existing.FieldSources, field)
+		}
+	}
 	if strings.TrimSpace(payload.Name) != "" {
 		existing.Name = payload.Name
 	}
 	if strings.TrimSpace(payload.Description) != "" {
+		manual(companyfetch.FieldDescription, existing.Description != payload.Description)
 		existing.Description = payload.Description
 	}
 	if strings.TrimSpace(payload.Industry) != "" {
+		manual(companyfetch.FieldIndustry, existing.Industry != payload.Industry)
 		existing.Industry = payload.Industry
 	}
 	if strings.TrimSpace(payload.Location) != "" {
+		manual(companyfetch.FieldLocation, existing.Location != payload.Location)
 		existing.Location = payload.Location
 	}
 	if payload.EmployeeCount > 0 {
+		manual(companyfetch.FieldEmployeeCount, existing.EmployeeCount != payload.EmployeeCount)
 		existing.EmployeeCount = payload.EmployeeCount
 	}
 	if basis := models.NormalizeEmployeeCountBasis(payload.EmployeeCountBasis); basis != "" {
 		existing.EmployeeCountBasis = basis
 	}
 	if payload.FoundedYear > 0 {
+		manual(companyfetch.FieldFoundedYear, existing.FoundedYear != payload.FoundedYear)
 		existing.FoundedYear = payload.FoundedYear
 	}
 	if strings.TrimSpace(payload.WebsiteURL) != "" {
 		if !isHTTPURL(payload.WebsiteURL) {
 			return errors.New("website_url must be an http or https URL")
 		}
+		manual(companyfetch.FieldWebsiteURL, existing.WebsiteURL != payload.WebsiteURL)
 		existing.WebsiteURL = payload.WebsiteURL
 	}
 	if strings.TrimSpace(payload.LogoURL) != "" {
@@ -528,21 +539,32 @@ func mergeCompany(existing *models.Company, payload *models.Company) error {
 		existing.LogoURL = payload.LogoURL
 	}
 	if strings.TrimSpace(payload.CorporateNumber) != "" {
-		existing.CorporateNumber = payload.CorporateNumber
+		// 13桁の数字で検査用数字が合うものだけ受け付ける（SOCAIAGENT-827）
+		n := strings.TrimSpace(payload.CorporateNumber)
+		if !houjinbangou.ValidateNumber(n) {
+			return errors.New("corporate_number must be a valid 13-digit corporate number")
+		}
+		manual(companyfetch.FieldCorporateNumber, existing.CorporateNumber != n)
+		existing.CorporateNumber = n
 	}
 	if strings.TrimSpace(payload.MainBusiness) != "" {
+		manual(companyfetch.FieldMainBusiness, existing.MainBusiness != payload.MainBusiness)
 		existing.MainBusiness = payload.MainBusiness
 	}
 	if strings.TrimSpace(payload.Culture) != "" {
+		manual(companyfetch.FieldCulture, existing.Culture != payload.Culture)
 		existing.Culture = payload.Culture
 	}
 	if strings.TrimSpace(payload.WorkStyle) != "" {
+		manual(companyfetch.FieldWorkStyle, existing.WorkStyle != payload.WorkStyle)
 		existing.WorkStyle = payload.WorkStyle
 	}
 	if strings.TrimSpace(payload.WelfareDetails) != "" {
+		manual(companyfetch.FieldWelfareDetails, existing.WelfareDetails != payload.WelfareDetails)
 		existing.WelfareDetails = payload.WelfareDetails
 	}
 	if strings.TrimSpace(payload.TechStack) != "" {
+		manual(companyfetch.FieldTechStack, existing.TechStack != payload.TechStack)
 		existing.TechStack = payload.TechStack
 	}
 	if strings.TrimSpace(payload.InfraStack) != "" {

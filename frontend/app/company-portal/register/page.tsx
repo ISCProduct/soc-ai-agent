@@ -54,7 +54,7 @@ export default function CompanyPortalRegisterPage() {
       router.push('/company-portal')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'アカウントの作成に失敗しました')
-    } finally {
+      // 成功時は遷移するまで無効のままにして二重送信させない
       setLoading(false)
     }
   }

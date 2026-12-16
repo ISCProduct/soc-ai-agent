@@ -37,6 +37,7 @@ import {
 } from './companyDetailUtils'
 import { fetchWithTimeout } from '@/lib/fetch-timeout'
 import { ProvenanceBadge } from '@/components/company/ProvenanceBadge'
+import { BasicOnlyNotice } from '@/components/company/BasicOnlyNotice'
 import { BottomNavSpacer } from '@/components/common/BottomNavSpacer'
 
 type RelationTab = 'capital' | 'business'
@@ -296,13 +297,16 @@ export default function PageContent() {
         >
           <Card sx={{ borderRadius: 2 }}>
             <CardContent>
+              {company.basicOnly && <BasicOnlyNotice />}
               <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.5 }}>
                 <BusinessIcon fontSize="small" />
                 <Typography fontWeight={700}>企業概要</Typography>
               </Stack>
-              <Typography variant="body2" sx={{ lineHeight: 1.8, whiteSpace: 'pre-wrap' }}>
-                {company.description || '概要未登録'}
-              </Typography>
+              {!company.basicOnly && (
+                <Typography variant="body2" sx={{ lineHeight: 1.8, whiteSpace: 'pre-wrap' }}>
+                  {company.description || '概要未登録'}
+                </Typography>
+              )}
             </CardContent>
           </Card>
 
@@ -518,7 +522,7 @@ export default function PageContent() {
                     • 黄色でハイライトされた企業が現在表示中の企業です
                   </Typography>
                   <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-                    • 実線：子会社（出資比率50%以上）、破線：関連会社（出資比率50%未満）
+                    • 実線：子会社、破線：関連会社
                   </Typography>
                   <CompanyDiagram companyId={company.id} diagramType="capital" />
                 </Box>

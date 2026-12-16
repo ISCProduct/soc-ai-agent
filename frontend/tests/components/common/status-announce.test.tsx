@@ -88,6 +88,7 @@ describe('操作の結果・失敗の通知は role="alert" を明示する', ()
     ['components/github-skills/components/GitHubRepoSummaries.tsx', 1], // 操作の失敗
     ['components/github-skills/components/GitHubSkillsView.tsx', 1], // 読み込みの失敗
     ['app/companies/page-content.tsx', 2], // 絞り込みの選択肢・お気に入りの読み込みの失敗
+    ['app/contact/page-content.tsx', 2], // お問い合わせの送信完了・送信の失敗（SOCAIAGENT-895）
   ]
   it.each(ACTION_RESULT_FILES)('%s', (file, count) => {
     const src = readFileSync(join(root, file), 'utf8')

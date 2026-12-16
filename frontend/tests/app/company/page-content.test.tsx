@@ -106,6 +106,31 @@ describe('企業ページ（/company/[id]）の関連図タブと中身の対応
   })
 })
 
+describe('企業ページ（/company/[id]）の法人番号未解決の表示（SOCAIAGENT-827）', () => {
+  const mockCompany = (body: Record<string, unknown>) => {
+    global.fetch = jest.fn().mockImplementation(async (input: RequestInfo | URL) => {
+      if (String(input) === '/api/companies/1') return { ok: true, status: 200, json: async () => body }
+      return { ok: false, status: 404, json: async () => ({}) }
+    }) as unknown as typeof fetch
+  }
+
+  it('basic_only の企業には案内を出し、「概要未登録」とは出さない', async () => {
+    mockCompany({ id: 1, name: '未特定株式会社', location: '東京都', basic_only: true })
+    render(<PageContent />)
+    await screen.findByText('未特定株式会社')
+    expect(screen.getByTestId('basic-only-notice')).toHaveTextContent('公式情報の確認中のため基本情報のみ表示しています')
+    expect(screen.queryByText('概要未登録')).not.toBeInTheDocument()
+  })
+
+  it('basic_only でない企業には案内を出さない', async () => {
+    mockCompany({ id: 1, name: '特定済み株式会社', corporate_number: '1234567890123', description: '紹介文' })
+    render(<PageContent />)
+    await screen.findByText('特定済み株式会社')
+    expect(screen.queryByTestId('basic-only-notice')).not.toBeInTheDocument()
+    expect(screen.getByText('紹介文')).toBeInTheDocument()
+  })
+})
+
 describe('企業ページの「この企業で面接練習」', () => {
   it('企業名・業種も付けて遷移し、面接ページが企業を事前選択できる', async () => {
     global.fetch = jest.fn().mockImplementation(async (input: RequestInfo | URL) => {

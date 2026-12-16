@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { focusVisibleOutline } from '../../fixtures/focus-ring'
 import SelectionScreen from '@/app/interview/components/SelectionScreen'
 import { POSITIONS } from '@/app/interview/constants'
@@ -209,22 +209,24 @@ describe('SelectionScreen', () => {
   // #2215: 職種は WAI-ARIA の Radio Group の操作（矢印キーで移り、そのまま選ぶ）
   describe('職種の矢印キー操作', () => {
     const general = POSITIONS.filter((p) => p.category === 'general')
+    // 面接の段階（SOCAIAGENT-853）も radio なので、応募職種の radiogroup の中だけを見る
+    const positionRadios = () => within(screen.getByRole('radiogroup', { name: '応募職種' })).getAllByRole('radio')
 
     it('Tab で入るのは選んでいる職種だけ', () => {
       renderScreen({ selectedPosition: general[1] })
-      const radios = screen.getAllByRole('radio')
+      const radios = positionRadios()
       expect(radios.map((r) => r.tabIndex)).toEqual(general.map((_, i) => (i === 1 ? 0 : -1)))
     })
 
     it('選んでいる職種がこの分類に無ければ、先頭の職種で Tab に入る', () => {
       const sier = POSITIONS.find((p) => p.category === 'sier')!
       renderScreen({ selectedPosition: sier })
-      expect(screen.getAllByRole('radio').map((r) => r.tabIndex)).toEqual(general.map((_, i) => (i === 0 ? 0 : -1)))
+      expect(positionRadios().map((r) => r.tabIndex)).toEqual(general.map((_, i) => (i === 0 ? 0 : -1)))
     })
 
     it.each(['ArrowDown', 'ArrowRight'])('%s で次の職種を選び、フォーカスも移す', (key) => {
       const { setSelectedPosition } = renderScreen({ selectedPosition: general[0] })
-      const radios = screen.getAllByRole('radio')
+      const radios = positionRadios()
       fireEvent.keyDown(radios[0], { key })
       expect(setSelectedPosition).toHaveBeenCalledWith(general[1])
       expect(radios[1]).toHaveFocus()
@@ -232,7 +234,7 @@ describe('SelectionScreen', () => {
 
     it.each(['ArrowUp', 'ArrowLeft'])('先頭で %s を押すと、末尾の職種へ回る', (key) => {
       const { setSelectedPosition } = renderScreen({ selectedPosition: general[0] })
-      const radios = screen.getAllByRole('radio')
+      const radios = positionRadios()
       fireEvent.keyDown(radios[0], { key })
       expect(setSelectedPosition).toHaveBeenCalledWith(general[general.length - 1])
       expect(radios[radios.length - 1]).toHaveFocus()
@@ -240,7 +242,7 @@ describe('SelectionScreen', () => {
 
     it('Home・End で先頭・末尾の職種へ移る', () => {
       const { setSelectedPosition } = renderScreen({ selectedPosition: general[1] })
-      const radios = screen.getAllByRole('radio')
+      const radios = positionRadios()
       fireEvent.keyDown(radios[1], { key: 'End' })
       expect(setSelectedPosition).toHaveBeenLastCalledWith(general[general.length - 1])
       fireEvent.keyDown(radios[1], { key: 'Home' })
@@ -250,7 +252,7 @@ describe('SelectionScreen', () => {
 
     it('ほかのキー（Tab など）では選ばない', () => {
       const { setSelectedPosition } = renderScreen({ selectedPosition: general[0] })
-      fireEvent.keyDown(screen.getAllByRole('radio')[0], { key: 'Tab' })
+      fireEvent.keyDown(positionRadios()[0], { key: 'Tab' })
       expect(setSelectedPosition).not.toHaveBeenCalled()
     })
   })
@@ -397,5 +399,64 @@ describe('SelectionScreen', () => {
     expect(getComputedStyle(input).outline).not.toBe('none')
     expect(focusVisibleOutline(input)).toContain('var(--ui-focus-width')
     expect(focusVisibleOutline(screen.getAllByRole('radio')[0])).toContain('var(--ui-focus-width')
+  })
+
+  // SOCAIAGENT-853: 企業の募集職種があれば応募職種の候補に出す。無ければ従来の候補だけ
+  it('企業の募集職種を候補に出し、選ぶとその職種で練習する', () => {
+    const { setSelectedPosition } = renderScreen({
+      interviewCompany: { id: 3, name: 'A社' },
+      companyPositions: [{ id: 11, title: '組込みエンジニア' }],
+    })
+    const group = screen.getByRole('radiogroup', { name: 'この企業の募集職種' })
+    fireEvent.click(within(group).getByRole('radio', { name: '組込みエンジニア' }))
+    expect(setSelectedPosition).toHaveBeenCalledWith(expect.objectContaining({ id: 'job-11', title: '組込みエンジニア' }))
+    // 従来の候補も残す
+    expect(screen.getByRole('radiogroup', { name: '応募職種' })).toBeInTheDocument()
+  })
+
+  it('募集職種が無い・取得中は、募集職種の候補を出さず従来どおり選べる', () => {
+    renderScreen({ interviewCompany: { id: 3, name: 'A社' }, companyPositions: [] })
+    expect(screen.queryByRole('radiogroup', { name: 'この企業の募集職種' })).not.toBeInTheDocument()
+    expect(screen.getByRole('radiogroup', { name: '応募職種' })).toBeInTheDocument()
+  })
+
+  it('面接の段階を選べる。未選択は「指定しない」', () => {
+    const setInterviewStage = jest.fn()
+    renderScreen({ interviewStage: '', setInterviewStage })
+    const group = screen.getByRole('radiogroup', { name: '面接の段階' })
+    expect(within(group).getByRole('radio', { name: '指定しない' })).toBeChecked()
+    fireEvent.click(within(group).getByRole('radio', { name: '二次面接' }))
+    expect(setInterviewStage).toHaveBeenCalledWith('second')
+  })
+
+  it('予定から選んだ段階は、選ばれた状態で表示する', () => {
+    renderScreen({ interviewStage: 'final' })
+    const group = screen.getByRole('radiogroup', { name: '面接の段階' })
+    expect(within(group).getByRole('radio', { name: '最終面接' })).toBeChecked()
+  })
+
+  // CodeRabbit 4903475485: 募集職種・予定の取得失敗を見せ、手で選べるまま再試行できる
+  it('募集職種と予定の取得失敗を表示し、それぞれ再試行できる。手で選ぶこともできる', () => {
+    const onRetryCompanyPositions = jest.fn()
+    const onRetrySchedule = jest.fn()
+    const setInterviewStage = jest.fn()
+    renderScreen({
+      interviewCompany: { id: 3, name: 'A社' },
+      companyPositionsError: true,
+      onRetryCompanyPositions,
+      scheduleError: true,
+      onRetrySchedule,
+      setInterviewStage,
+    })
+    const alerts = screen.getAllByRole('alert')
+    const positionsAlert = alerts.find((a) => a.textContent?.includes('募集職種を読み込めませんでした'))!
+    const scheduleAlert = alerts.find((a) => a.textContent?.includes('予定を読み込めませんでした'))!
+    fireEvent.click(within(positionsAlert).getByRole('button', { name: '再試行' }))
+    fireEvent.click(within(scheduleAlert).getByRole('button', { name: '再試行' }))
+    expect(onRetryCompanyPositions).toHaveBeenCalledTimes(1)
+    expect(onRetrySchedule).toHaveBeenCalledTimes(1)
+    fireEvent.click(within(screen.getByRole('radiogroup', { name: '面接の段階' })).getByRole('radio', { name: '一次面接' }))
+    expect(setInterviewStage).toHaveBeenCalledWith('first')
+    expect(screen.getByRole('radiogroup', { name: '応募職種' })).toBeInTheDocument()
   })
 })

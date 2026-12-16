@@ -2,7 +2,9 @@ package repositories
 
 import (
 	"fmt"
+	"maps"
 	"sort"
+	"strings"
 
 	"gorm.io/gorm"
 )
@@ -54,6 +56,12 @@ func ApplyCompanyAuditChanges(tx *gorm.DB, changes []CompanyAuditChange, restore
 			default:
 				q = q.Where("`"+col+"` = ?", v)
 			}
+		}
+		if url, ok := to["website_url"]; ok && strings.TrimSpace(fmt.Sprint(url)) != strings.TrimSpace(fmt.Sprint(from["website_url"])) {
+			// 管理画面の手入力と同じく、変えたURLに元の出所を残さない（IR の取り込みが公的なものとして読まないように。SOCAIAGENT-1002）。
+			// 前後の空白を落とすだけの点検は同じURLなので出所を残す
+			to = maps.Clone(to)
+			to["field_sources"] = gorm.Expr("JSON_REMOVE(field_sources, '$.website_url')")
 		}
 		res := q.Updates(to)
 		if res.Error != nil {

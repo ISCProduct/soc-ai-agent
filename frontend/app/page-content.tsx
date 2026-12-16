@@ -5,11 +5,9 @@ import { useRouter } from 'next/navigation'
 import { Box, Button, AppBar, Toolbar, Link as MuiLink, useMediaQuery, useTheme } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
 import NextLink from 'next/link'
-import { HomeSidebar } from '@/components/home/HomeSidebar'
 import { ConsultHome } from '@/components/home/ConsultHome'
 import { HomeRightPanel } from '@/components/home/HomeRightPanel'
-import { NotificationBell } from '@/components/layout/NotificationBell'
-import { StudentMenuButton } from '@/components/layout/StudentMenuButton'
+import { StudentHeaderActions } from '@/components/layout/GlobalNavMenu'
 import { MuiChat } from '@/components/mui-chat'
 import { PageLoading } from '@/components/common/PageLoading'
 import { authService, User } from '@/lib/auth'
@@ -43,7 +41,6 @@ export default function PageContent() {
   const showRightPanel = useMediaQuery(theme.breakpoints.up('lg'))
   const [user, setUser] = useState<User | null>(null)
   const [loading, setLoading] = useState(true)
-  const [mobileOpen, setMobileOpen] = useState(false)
   const [whatsNewEntries, setWhatsNewEntries] = useState<WhatsNewEntry[]>([])
   const [showWhatsNewBanner, setShowWhatsNewBanner] = useState(false)
   const [resumeReminder, setResumeReminder] = useState<string | null>(null)
@@ -138,12 +135,6 @@ export default function PageContent() {
   const dismissWhatsNewBanner = () => {
     markWhatsNewAsSeen(whatsNewEntries)
     setShowWhatsNewBanner(false)
-  }
-
-  const handleLogout = () => {
-    authService.logout()
-    setUser(null)
-    router.push('/login')
   }
 
   if (loading || !user) {
@@ -302,12 +293,6 @@ export default function PageContent() {
 
   return (
     <Box sx={{ display: 'flex', height: '100dvh', maxHeight: '100dvh', overflow: 'hidden' }}>
-      <HomeSidebar
-        user={user}
-        onLogout={handleLogout}
-        mobileOpen={mobileOpen}
-        onMobileClose={() => setMobileOpen(false)}
-      />
       <main className={styles.mainContent}>
         {/* モバイル用のメニューと通知 */}
         <AppBar
@@ -320,8 +305,7 @@ export default function PageContent() {
           }}
         >
           <Toolbar variant="dense" sx={{ minHeight: 48, justifyContent: 'flex-end', gap: 1 }}>
-            <StudentMenuButton open={mobileOpen} onClick={() => setMobileOpen(true)} />
-            <NotificationBell placement="inline" />
+            <StudentHeaderActions />
           </Toolbar>
         </AppBar>
         {/* 狭い画面（lg 未満）は右パネルが無いので、従来どおり上に積む */}

@@ -19,9 +19,13 @@ const (
 	TaskEmailReVerification = "email:reverification"
 	TaskEmailRegistration   = "email:registration"
 	TaskEmailPasswordReset  = "email:password_reset"
-	TaskInterviewReport     = "interview:report"
-	TaskDiagnosisQuality    = "diagnosis:quality"
-	TaskMatchingRecalc      = "matching:recalculate"
+	// 企業向けメール（SOCAIAGENT-953）
+	TaskEmailCompanyInvite        = "email:company_invite"
+	TaskEmailCompanyPasswordReset = "email:company_password_reset"
+	TaskEmailScoutOffer           = "email:scout_offer"
+	TaskInterviewReport           = "interview:report"
+	TaskDiagnosisQuality          = "diagnosis:quality"
+	TaskMatchingRecalc            = "matching:recalculate"
 
 	QueueDefault  = "default"
 	QueueCritical = "critical"
@@ -40,12 +44,7 @@ func NewClient(rdb *redis.Client) *Client {
 	if rdb == nil {
 		return nil
 	}
-	opt := asynq.RedisClientOpt{
-		Addr:     rdb.Options().Addr,
-		Password: rdb.Options().Password,
-		DB:       rdb.Options().DB,
-		Username: rdb.Options().Username,
-	}
+	opt := RedisOptFromClient(rdb)
 	return &Client{client: asynq.NewClient(opt), inspector: asynq.NewInspector(opt), rdb: rdb}
 }
 
@@ -80,6 +79,21 @@ type EmailPasswordResetPayload struct {
 	Email  string `json:"email"`
 	Token  string `json:"token"`
 	AppURL string `json:"app_url"`
+}
+
+// CompanyEmailPayload は企業担当者の招待・パスワード再設定メールのペイロード（SOCAIAGENT-953）。
+// 宛先・氏名は持たず、ワーカーが ID で DB から引き直す。Sealed は暗号化したトークン。
+type CompanyEmailPayload struct {
+	CompanyUserID uint   `json:"company_user_id"`
+	Sealed        string `json:"sealed"`
+}
+
+// ScoutOfferPayload はスカウト通知メールのペイロード（SOCAIAGENT-953）。
+// 学生向けの本文は実名入りで DB に残していないため、暗号化して Sealed に持つ。
+type ScoutOfferPayload struct {
+	ScoutID uint   `json:"scout_id"`
+	UserID  uint   `json:"user_id"`
+	Sealed  string `json:"sealed"`
 }
 
 // InterviewReportPayload は面接レポート生成ジョブのペイロード。
@@ -138,6 +152,39 @@ func (c *Client) EnqueueEmailRegistration(p EmailRegistrationPayload) error {
 
 func (c *Client) EnqueueEmailPasswordReset(p EmailPasswordResetPayload) error {
 	return c.enqueue(TaskEmailPasswordReset, QueueCritical, p, 5, 2*time.Minute)
+}
+
+// enqueueSealedEmail は企業向けメールを学生向けと同じ条件（critical・5回再試行・2分）で投入する。
+// 完了したジョブは残さない（Retention は後勝ちで 0 に上書きする）。
+func (c *Client) enqueueSealedEmail(taskType string, payload any) error {
+	return c.enqueue(taskType, QueueCritical, payload, 5, 2*time.Minute, asynq.Retention(0))
+}
+
+// EnqueueCompanyInvite は企業担当者の招待メールを投入する（SOCAIAGENT-953）。
+func (c *Client) EnqueueCompanyInvite(companyUserID uint, token string) error {
+	sealed, err := seal(token, companyEmailAAD(TaskEmailCompanyInvite, companyUserID))
+	if err != nil {
+		return err
+	}
+	return c.enqueueSealedEmail(TaskEmailCompanyInvite, CompanyEmailPayload{CompanyUserID: companyUserID, Sealed: sealed})
+}
+
+// EnqueueCompanyPasswordReset は企業担当者のパスワード再設定メールを投入する（SOCAIAGENT-953）。
+func (c *Client) EnqueueCompanyPasswordReset(companyUserID uint, token string) error {
+	sealed, err := seal(token, companyEmailAAD(TaskEmailCompanyPasswordReset, companyUserID))
+	if err != nil {
+		return err
+	}
+	return c.enqueueSealedEmail(TaskEmailCompanyPasswordReset, CompanyEmailPayload{CompanyUserID: companyUserID, Sealed: sealed})
+}
+
+// EnqueueScoutOffer はスカウト通知メールを投入する（SOCAIAGENT-953）。
+func (c *Client) EnqueueScoutOffer(scoutID, userID uint, message string) error {
+	sealed, err := seal(message, scoutOfferAAD(scoutID, userID))
+	if err != nil {
+		return err
+	}
+	return c.enqueueSealedEmail(TaskEmailScoutOffer, ScoutOfferPayload{ScoutID: scoutID, UserID: userID, Sealed: sealed})
 }
 
 // interviewReportTimeout はレポート生成ジョブの1回あたりの実行時間上限。
@@ -378,5 +425,11 @@ func RedisOptFromClient(rdb *redis.Client) asynq.RedisClientOpt {
 		Password: rdb.Options().Password,
 		DB:       rdb.Options().DB,
 		Username: rdb.Options().Username,
+		// rediss://（ElastiCache の転送中暗号化）のとき TLS を引き継ぐ。落とすと asynq だけ平文で接続して失敗する。
+		TLSConfig: rdb.Options().TLSConfig,
+		// Redis が無応答のとき、メール等の投入が既定（dial 5秒・read 3秒）で HTTP を塞がないよう短くする。
+		DialTimeout:  time.Second,
+		ReadTimeout:  2 * time.Second,
+		WriteTimeout: 2 * time.Second,
 	}
 }
