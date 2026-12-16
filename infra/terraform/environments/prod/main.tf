@@ -117,9 +117,10 @@ locals {
         valueFrom = "${aws_secretsmanager_secret.bff_internal.arn}:bff_internal_token::"
       },
       {
-        # 共有 ElastiCache(TLS + AUTH)。トークン入りの URL なので secrets で渡す(SOCAIAGENT-820)
-        name      = "REDIS_URL"
-        valueFrom = "${aws_secretsmanager_secret.redis_url.arn}:redis_url::"
+        # 共有 ElastiCache Serverless(TLS + RBAC)。パスワード入りの URL なので secrets で渡す(SOCAIAGENT-820 / 978)
+        name = "REDIS_URL"
+        # version 経由で参照し、値(Serverless の接続先)ができてからタスク定義を作る(一度の apply で起動が先行しないように)
+        valueFrom = "${aws_secretsmanager_secret_version.redis_url.arn}:redis_url::"
       }
     ],
     [
@@ -738,7 +739,7 @@ module "backend" {
     APP_URL  = "https://${local.frontend_domain}"
     # 学園マルチテナントサブドメイン・admin.shukatsu-ai.jpからの直接アクセスを許可
     ALLOWED_ORIGINS = "https://${local.frontend_domain},https://*.${var.domain_name}"
-    # REDIS_URL は AUTH トークンを含むため environment ではなく secrets(redis_url)で渡す(SOCAIAGENT-820)
+    # REDIS_URL は認証情報を含むため environment ではなく secrets(redis_url)で渡す(SOCAIAGENT-820)
     # 本番だけ Sentry が未設定で、エラーがどこにも残っていなかった(stagingにはある)。
     # 空文字なら InitSentry が no-op になるので、未設定のままでも起動はする。
     SENTRY_DSN         = var.sentry_dsn
@@ -749,6 +750,8 @@ module "backend" {
     COMPANY_RESEARCH_INGEST_ENABLED = "true"
     COMPANY_RESEARCH_CHAT_ENABLED   = "true"
     COMPANY_RESEARCH_ONDEMAND_FILL  = "true"
+    # お問い合わせ（SOCAIAGENT-895）の通知先。未設定だと受付は保存されるが運営に届かない
+    CONTACT_NOTIFY_EMAILS = var.contact_notify_emails
     }, {
     for stage, version in var.prompt_versions :
     "PROMPT_VERSION_${upper(stage)}" => version

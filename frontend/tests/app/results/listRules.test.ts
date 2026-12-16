@@ -18,8 +18,9 @@ describe('companyRules', () => {
     expect(isThinEvidence({ matchedAxisCount: count }, max, prov)).toBe(want)
   })
 
-  it('メタ情報は空を除いて全角スペースでつなぐ', () => {
-    expect(buildMetaLine({ industry: '情報通信', location: '', employees: '120名' })).toBe('情報通信　120名')
+  it('メタ情報は全角スペースでつなぎ、業種・所在地が無ければ「情報なし」と書く', () => {
+    expect(buildMetaLine({ industry: '情報通信', location: '', employees: '120名' })).toBe('情報通信　所在地の情報なし　120名')
+    expect(buildMetaLine({ industry: '', location: '大阪府', employees: '' })).toBe('業種の情報なし　大阪府')
   })
 })
 

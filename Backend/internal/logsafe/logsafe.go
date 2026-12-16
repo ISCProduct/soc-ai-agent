@@ -3,6 +3,7 @@
 package logsafe
 
 import (
+	"regexp"
 	"strings"
 	"unicode/utf8"
 )
@@ -27,6 +28,13 @@ func MaskEmails(emails []string) []string {
 		out[i] = MaskEmail(e)
 	}
 	return out
+}
+
+var emailInText = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
+
+// RedactEmails は文中のメールアドレスを MaskEmail の形に伏せる（外部 API のエラー文をログ・ジョブに残すとき用）。
+func RedactEmails(s string) string {
+	return emailInText.ReplaceAllStringFunc(s, MaskEmail)
 }
 
 // Chars は文字数。学生の入力をログに出す代わりに、長さだけを出すのに使う。

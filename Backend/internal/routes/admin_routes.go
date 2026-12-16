@@ -162,6 +162,8 @@ func SetupAdminRoutes(
 
 	admin.GET("/schools", adminSchoolController.List, platform)
 	admin.POST("/schools", adminSchoolController.Create, platform)
+	// 名前の変更（SOCAIAGENT-984）。GET /schools/:id と違い担当校の管理者・職員は通さない。
+	admin.PUT("/schools/:id", adminSchoolController.Update, platform)
 
 	admin.GET("/audit-logs", adminAuditController.List, platform)
 

@@ -59,7 +59,7 @@ disable-model-invocation: true
 10. **承認後の自動起票** — ユーザーが Issue 作成を明示的に承認したら、確認を重ねずに:
     1. `G approve <ID> --payload-hash <hash> --evidence "<承認発言の原文>"`（監査後の変更を検出したら内容を読み、影響がなければ `--accept-stale`、あれば再監査）
     2. `G begin-create <ID> --payload <file>`（未承認・内容変更・二重実行・結果不明はここで止まる）
-    3. 既存 /issue を実行（`references/issue-adapter.md`）。Claude Code は Skill ツールで `issue` を呼ぶ。Cursor/Codex は `G resolve-issue --repo .` が返す手順書を読んで、その手順どおりに実行する。**コマンド文字列を出力しただけで実行したと報告しない。**
+    3. 既存 /issue を実行（`references/issue-adapter.md`）。**どの CLI でも** `G resolve-issue --repo .` が返す手順書を Read で読み、その手順どおりに実行する（Claude Code の Skill ツールで `issue` を呼ぶと、リポジトリ版ではなくグローバル版が読まれることがあるため使わない）。**コマンド文字列を出力しただけで実行したと報告しない。**
     4. `G finish-create <ID> --result ok|partial|failed --created '[{"title":..,"key":..,"url":..}]'` → 作成後の検証（`references/issue-adapter.md`）→ 番号・タイトル・URL を報告。
     通信エラーで結果不明なら、登録先で既存を確認してから再試行する。
 

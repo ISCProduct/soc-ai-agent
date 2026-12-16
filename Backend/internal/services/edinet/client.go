@@ -3,6 +3,7 @@
 // 仕様: EDINET API 仕様書（ESE140206.pdf）。使うのは次の2つだけ。
 //   - 書類一覧 API: GET /documents.json?date=YYYY-MM-DD&type=2 … その日に提出された書類の一覧
 //   - 書類取得 API: GET /documents/{docID}?type=5           … XBRL を CSV に変換した ZIP
+//   - 書類取得 API: GET /documents/{docID}?type=1           … インライン XBRL（関係会社の状況の表を読む。SOCAIAGENT-1001）
 //
 // API キーは Subscription-Key クエリで渡す。キーはログやエラー文に出さない。
 // 短時間に大量に呼ぶと 429 になるため、呼び出しの間隔を空ける（minInterval）。
@@ -24,6 +25,9 @@ import (
 // ErrRateLimited は 429（短時間に大量のリクエスト）を受けたことを表す。呼び出し側はその日の処理を打ち切る。
 var ErrRateLimited = errors.New("edinet: rate limited (429)")
 
+// ErrTransport は取り直せば直り得る失敗（接続できない・本文の受信途中で切れた・EDINET 側の 5xx）を表す。
+var ErrTransport = errors.New("edinet: 通信に失敗")
+
 const minInterval = 1200 * time.Millisecond
 
 // Document は書類一覧 API の1件（使う項目だけ）。
@@ -41,6 +45,7 @@ type Document struct {
 	ParentDocID      string `json:"parentDocID"`
 	WithdrawalStatus string `json:"withdrawalStatus"`
 	CSVFlag          string `json:"csvFlag"`
+	XBRLFlag         string `json:"xbrlFlag"`
 	PDFFlag          string `json:"pdfFlag"`
 }
 
@@ -109,6 +114,11 @@ func (c *Client) FetchCSVZip(ctx context.Context, docID string) ([]byte, error) 
 	return c.get(ctx, "/documents/"+url.PathEscape(docID), url.Values{"type": {"5"}})
 }
 
+// FetchXBRLZip は書類の提出本文書（インライン XBRL を含む ZIP）を返す。xbrlFlag が "1" の書類だけ取れる。
+func (c *Client) FetchXBRLZip(ctx context.Context, docID string) ([]byte, error) {
+	return c.get(ctx, "/documents/"+url.PathEscape(docID), url.Values{"type": {"1"}})
+}
+
 func (c *Client) get(ctx context.Context, path string, q url.Values) ([]byte, error) {
 	if !c.Enabled() {
 		return nil, errors.New("edinet: API キーが設定されていません")
@@ -127,13 +137,16 @@ func (c *Client) get(ctx context.Context, path string, q url.Values) ([]byte, er
 		// URL にキーが含まれるので、エラー文からは URL を落とす。
 		var uerr *url.Error
 		if errors.As(err, &uerr) {
-			return nil, fmt.Errorf("edinet: %s の取得に失敗: %w", path, uerr.Err)
+			return nil, fmt.Errorf("%w: %s: %w", ErrTransport, path, uerr.Err)
 		}
-		return nil, fmt.Errorf("edinet: %s の取得に失敗", path)
+		return nil, fmt.Errorf("%w: %s", ErrTransport, path)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusTooManyRequests {
 		return nil, ErrRateLimited
+	}
+	if resp.StatusCode >= 500 {
+		return nil, fmt.Errorf("%w: %s がステータス %d を返しました", ErrTransport, path, resp.StatusCode)
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("edinet: %s がステータス %d を返しました", path, resp.StatusCode)
@@ -141,10 +154,11 @@ func (c *Client) get(ctx context.Context, path string, q url.Values) ([]byte, er
 	const maxBody = 50 * 1024 * 1024
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %s の受信が途中で切れました: %w", ErrTransport, path, err)
 	}
 	if len(body) > maxBody {
-		// 途中で切れた ZIP を「読めない書類」として飛ばさないよう、取得の失敗として返す（次回やり直す）。
+		// 上限で切った ZIP を書類の中身として読まないよう、エラーにする。取り直しても直らない失敗なので、
+		// 扱い（その日を止めるか飛ばすか）は呼び出し側が決める（関係会社の type=1 は飛ばす）。
 		return nil, fmt.Errorf("edinet: %s の応答が %d バイトを超えています", path, maxBody)
 	}
 	// 認証エラーなどは HTTP 200 のまま {"StatusCode":401,"message":"..."} の JSON で返る（仕様書 3-3）。
@@ -157,6 +171,9 @@ func (c *Client) get(ctx context.Context, path string, q url.Values) ([]byte, er
 		if json.Unmarshal(body, &e) == nil && e.StatusCode != 0 && e.StatusCode != http.StatusOK {
 			if e.StatusCode == http.StatusTooManyRequests {
 				return nil, ErrRateLimited
+			}
+			if e.StatusCode >= 500 {
+				return nil, fmt.Errorf("%w: %s がエラーを返しました: StatusCode=%d", ErrTransport, path, e.StatusCode)
 			}
 			return nil, fmt.Errorf("edinet: %s がエラーを返しました: StatusCode=%d %s", path, e.StatusCode, e.Message)
 		}

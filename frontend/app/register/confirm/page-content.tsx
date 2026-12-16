@@ -12,7 +12,7 @@ import {
   CircularProgress,
 } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
-import { authService } from '@/lib/auth'
+import { authService, TenantRedirectError } from '@/lib/auth'
 
 function RegisterConfirmForm() {
   const router = useRouter()
@@ -28,6 +28,8 @@ function RegisterConfirmForm() {
   const [loading, setLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
+  // 別の学校のページで登録しようとしたときの、所属の学校のページ（SOCAIAGENT-988）
+  const [guideUrl, setGuideUrl] = useState('')
   const [tokenError, setTokenError] = useState('')
 
   const passwordTooShort = passwordTouched && password !== '' && password.length < 8
@@ -71,6 +73,7 @@ function RegisterConfirmForm() {
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err)
       setError(message || '登録に失敗しました。')
+      setGuideUrl(err instanceof TenantRedirectError ? err.redirectUrl : '')
     } finally {
       setSubmitting(false)
     }
@@ -108,6 +111,13 @@ function RegisterConfirmForm() {
               {error && (
                 <Alert severity="error" sx={{ mb: 2 }}>
                   {error}
+                  {guideUrl && (
+                    <Box component="span" sx={{ display: 'block', mt: 1 }}>
+                      <a href={guideUrl} className="auth-link">
+                        所属の学校のページを開く
+                      </a>
+                    </Box>
+                  )}
                 </Alert>
               )}
 

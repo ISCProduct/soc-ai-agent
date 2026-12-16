@@ -4,6 +4,7 @@
 package admin
 
 import (
+	"Backend/internal/controllers/httpapi"
 	"Backend/internal/services/company"
 	"fmt"
 	"io"
@@ -56,7 +57,7 @@ func (c *AdminCompanyController) SeedL1Catalog(ctx echo.Context) error {
 	}
 	result, err := company.ImportL1Seed(c.repo, rows)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
+		return httpapi.InternalError(err)
 	}
 	actor := ctx.Request().Header.Get("X-Admin-Email")
 	c.audit.Record(actor, "company.seed_l1", "company", 0, map[string]any{
@@ -74,7 +75,7 @@ func (c *AdminCompanyController) GetL1Coverage(ctx echo.Context) error {
 	}
 	cov, err := c.catalogWarm.Coverage(ctx.Request().Context())
 	if err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
+		return httpapi.InternalError(err)
 	}
 	return ctx.JSON(http.StatusOK, cov)
 }
@@ -95,7 +96,7 @@ func (c *AdminCompanyController) WarmL1Catalog(ctx echo.Context) error {
 	// Bind で false が欠落した場合の既定は normalize 側でも補完する
 	result, err := c.catalogWarm.WarmL1(ctx.Request().Context(), opts)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
+		return httpapi.InternalError(err)
 	}
 	actor := ctx.Request().Header.Get("X-Admin-Email")
 	c.audit.Record(actor, "company.warm_l1", "company", 0, map[string]any{
@@ -125,7 +126,7 @@ func (c *AdminCompanyController) FetchMissingBatch(ctx echo.Context) error {
 	}
 	result, err := c.missingBatch.Run(ctx.Request().Context(), opts)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
+		return httpapi.InternalError(err)
 	}
 	actor := ctx.Request().Header.Get("X-Admin-Email")
 	c.audit.Record(actor, "company.fetch_missing_batch", "company", 0, map[string]any{

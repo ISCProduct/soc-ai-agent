@@ -70,7 +70,7 @@ func TestOAuthCallback_CodeExchange(t *testing.T) {
 		wantKeys []string // Location のクエリに必ずあるもの
 		noKeys   []string // Location のクエリに無いこと
 	}{
-		{"トークンを載せずコードだけ渡す", bind, "/auth/callback", []string{"code"}, []string{"user"}},
+		{"トークンを載せずコードだけ渡す（受け渡しの印は付けない）", bind, "/auth/callback", []string{"code"}, []string{"user", "handoff"}},
 		{"照合値が無ければログインを止める", "", "", []string{"error"}, []string{"user", "code"}},
 	}
 	for _, flag := range []string{"false", "true"} {

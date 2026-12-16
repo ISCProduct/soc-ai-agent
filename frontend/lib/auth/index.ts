@@ -1,6 +1,6 @@
 import { BACKEND_URL } from '../backend-url'
 import { AUTH_REFRESH_TIMEOUT_MS, fetchAndReadWithTimeout, fetchWithTimeout } from '../fetch-timeout'
-import { extractTenantSlug } from '../tenant'
+import { extractTenantSlug, isSameSiteTenantUrl } from '../tenant'
 import { clearChatSessionOnEnd } from '@/components/mui-chat/utils'
 
 // middleware.tsを経由しない直接Backend fetch用に、現在のHostから学園slugヘッダーを組み立てる
@@ -9,7 +9,54 @@ function getTenantHeaders(): Record<string, string> {
   const slug = extractTenantSlug(window.location.hostname)
   return slug ? { 'X-Tenant-Slug': slug } : {}
 }
-const AUTH_USER_KEY = 'user'
+export const TENANT_MISMATCH_MESSAGE = 'このメールアドレスは別の学校のページで使います。'
+
+/** 学校のページでの拒否の理由（Backend の reason）ごとの文（SOCAIAGENT-988）。知らない理由は別の学校の文にする */
+const TENANT_REJECT_MESSAGES: Record<string, string> = {
+  other_school: TENANT_MISMATCH_MESSAGE,
+  email_unverified: 'このメールアドレスは確認が済んでいません。メールアドレスの確認を済ませてから、もう一度お試しください。',
+  outside_domain: 'この学校のページでは、この学校のメールアドレスで登録してください。',
+  not_member: 'このアカウントは、この学校のページでは使えません。所属の学校のページ、またはトップページからログインしてください。',
+}
+
+/**
+ * 学園の判別でこのホストではログインできないとき（SOCAIAGENT-988）。
+ * - mismatch=false: 所属の学校のページ（redirectUrl）で改めてログインしてもらう
+ * - mismatch=true: 別の学校のページなので使えない。redirectUrl があれば所属の学校のページを案内する
+ */
+export class TenantRedirectError extends Error {
+  constructor(
+    message: string,
+    readonly redirectUrl: string,
+    readonly mismatch: boolean,
+  ) {
+    super(message)
+    this.name = 'TenantRedirectError'
+  }
+}
+
+/**
+ * 応答が学園の判別（409 tenant_redirect / 403 tenant mismatch）なら TenantRedirectError を返す。
+ * 移動先はこのサイトの URL のときだけ使う。それ以外は null。
+ */
+function tenantRedirectFrom(status: number, data: unknown): TenantRedirectError | null {
+  if (status !== 409 && status !== 403) return null
+  if (!data || typeof data !== 'object') return null
+  const { error, reason, redirect_url: rawUrl } = data as { error?: unknown; reason?: unknown; redirect_url?: unknown }
+  const host = typeof window === 'undefined' ? '' : window.location.host
+  const url = typeof rawUrl === 'string' && isSameSiteTenantUrl(rawUrl, host) ? rawUrl : ''
+  if (error === 'tenant_redirect' && url) {
+    return new TenantRedirectError('所属の学校のページでもう一度ログインしてください。', url, false)
+  }
+  if (error === 'tenant mismatch' || error === 'tenant email not verified') {
+    const message = (typeof reason === 'string' && TENANT_REJECT_MESSAGES[reason]) || TENANT_MISMATCH_MESSAGE
+    return new TenantRedirectError(message, url, true)
+  }
+  return null
+}
+
+export const AUTH_USER_KEY = 'user'
+export const AUTH_USER_CHANGED_EVENT = 'auth-user-changed'
 
 function fixMojibake(s: string): string {
   // Detect common mojibake patterns (Ã, å followed by other Latin-1 chars)
@@ -35,7 +82,8 @@ function fixMojibake(s: string): string {
 const ERROR_MESSAGE_JA: Record<string, string> = {
   'invalid email or password': 'メールアドレスまたはパスワードが正しくありません。',
   'guest users cannot login': 'ゲストアカウントではログインできません。',
-  'tenant mismatch': 'このメールアドレスは別の組織に登録されています。',
+  'tenant mismatch': TENANT_MISMATCH_MESSAGE,
+  'tenant email not verified': 'このメールアドレスは確認が済んでいないため、学校のアカウントとして登録できません。メールアドレスを確認してからもう一度お試しください。',
   'email already exists': 'このメールアドレスは既に登録されています。',
   'Registration failed': '登録に失敗しました。時間をおいて再度お試しください。',
   'Invalid request body': '入力内容を確認してください。',
@@ -175,9 +223,12 @@ export const authService = {
       body: JSON.stringify({ email, password }),
     })
     if (!res.ok) {
-      if (res.status === 403) {
+      if (res.status === 403 || res.status === 409) {
         const data = await res.json().catch(() => ({}))
-        throw new Error(data.error || 'email_not_verified')
+        const redirect = tenantRedirectFrom(res.status, data)
+        if (redirect) throw redirect
+        if (res.status === 403) throw new Error(data.error || 'email_not_verified')
+        throw new Error(ERROR_MESSAGE_JA[data.error] || 'ログインに失敗しました。時間をおいて再度お試しください。')
       }
       throw new Error(await extractErrorMessage(res, 'ログインに失敗しました。時間をおいて再度お試しください。'))
     }
@@ -281,7 +332,12 @@ export const authService = {
       }),
     })
     if (!res.ok) {
-      throw new Error(await extractErrorMessage(res, '登録に失敗しました。時間をおいて再度お試しください。'))
+      const fallback = '登録に失敗しました。時間をおいて再度お試しください。'
+      const data: unknown = await res.json().catch(() => null)
+      const redirect = tenantRedirectFrom(res.status, data)
+      if (redirect) throw redirect
+      const raw = (data as { error?: unknown } | null)?.error
+      throw new Error((typeof raw === 'string' && ERROR_MESSAGE_JA[raw]) || fallback)
     }
     return res.json()
   },
@@ -402,6 +458,7 @@ export const authService = {
     // sessionStorage（タブ内）と localStorage（タブ間・再起動後）の両方に保存する
     session?.setItem(AUTH_USER_KEY, userJson)
     local?.setItem(AUTH_USER_KEY, userJson)
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event(AUTH_USER_CHANGED_EVENT))
     // トークンはストレージに置かず、httpOnly Cookie にだけ入れる（SOCAIAGENT-683）
     adminTokenCheckedAt = 0
 
@@ -444,11 +501,16 @@ export const authService = {
     return Boolean(this.getStoredUser()?.is_guest)
   },
 
-  getStoredUser(): User | null {
+  getStoredUser({ rejectStaleTab = false } = {}): User | null {
     const user = migrateAuthValue(AUTH_USER_KEY)
     if (!user) return null
     try {
       const parsed: User = JSON.parse(user)
+      if (rejectStaleTab) {
+        // Cookie はタブ間で共有される。ほかのタブで別の利用者に切り替わったら、古い氏名はナビに出さない。
+        const shared = getLocalStorage()?.getItem(AUTH_USER_KEY)
+        if (shared && Number(JSON.parse(shared).user_id) !== Number(parsed.user_id)) return null
+      }
       // Repair potential mojibake stored earlier
       return { ...parsed, name: fixMojibake(parsed.name) }
     } catch {
@@ -505,6 +567,7 @@ export const authService = {
       window.localStorage.removeItem('chat_session_id')
       clearChatSessionOnEnd({ sessionStorage: window.sessionStorage, localStorage: window.localStorage })
       window.localStorage.removeItem('currentSessionId')
+      window.dispatchEvent(new Event(AUTH_USER_CHANGED_EVENT))
     }
 
     // httpOnly Cookieを削除。通信が止まってもログアウトの操作を止めないよう、5秒で諦める
