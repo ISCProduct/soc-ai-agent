@@ -25,6 +25,7 @@ func TestCreateOrUpdateBatch_ResetsTiersMySQL(t *testing.T) {
 		matched_axis_count int NOT NULL DEFAULT 0, fit_mismatch_axes varchar(120) NOT NULL DEFAULT '',
 		job_matched tinyint(1) NOT NULL DEFAULT 0, preference_tier tinyint NOT NULL DEFAULT 0,
 		preference_checks varchar(64) NOT NULL DEFAULT '', match_reason text,
+		preference_basis varchar(255) NOT NULL DEFAULT '',
 		match_reason_prompt_version varchar(64) NOT NULL DEFAULT '',
 		is_viewed tinyint(1) DEFAULT 0, is_favorited tinyint(1) DEFAULT 0, is_applied tinyint(1) DEFAULT 0,
 		created_at datetime(3), updated_at datetime(3),
@@ -32,19 +33,20 @@ func TestCreateOrUpdateBatch_ResetsTiersMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 同じセッションの2社（どちらも段3）と、別セッションの1社
-	if err := db.Exec(`INSERT INTO user_company_matches (user_id, session_id, company_id, match_score, preference_tier, preference_checks, is_favorited)
-		VALUES (1, 's1', 1, 50, 3, 'job=met', 1), (1, 's1', 2, 50, 3, 'job=met', 1), (1, 's2', 1, 50, 3, 'job=met', 0)`).Error; err != nil {
+	if err := db.Exec(`INSERT INTO user_company_matches (user_id, session_id, company_id, match_score, preference_tier, preference_checks, preference_basis, is_favorited)
+		VALUES (1, 's1', 1, 50, 3, 'job=met', 'job=3', 1), (1, 's1', 2, 50, 3, 'job=met', 'job=3', 1), (1, 's2', 1, 50, 3, 'job=met', 'job=3', 0)`).Error; err != nil {
 		t.Fatal(err)
 	}
 	repo := NewUserCompanyMatchRepository(db)
 	tiers := func() map[string]int {
 		var rows []struct {
-			SessionID      string
-			CompanyID      uint
-			PreferenceTier int
-			IsFavorited    bool
+			SessionID       string
+			CompanyID       uint
+			PreferenceTier  int
+			PreferenceBasis string
+			IsFavorited     bool
 		}
-		if err := db.Raw("SELECT session_id, company_id, preference_tier, is_favorited FROM user_company_matches").Scan(&rows).Error; err != nil {
+		if err := db.Raw("SELECT session_id, company_id, preference_tier, preference_basis, is_favorited FROM user_company_matches").Scan(&rows).Error; err != nil {
 			t.Fatal(err)
 		}
 		got := map[string]int{}
@@ -52,12 +54,16 @@ func TestCreateOrUpdateBatch_ResetsTiersMySQL(t *testing.T) {
 			if r.SessionID == "s1" && !r.IsFavorited {
 				t.Fatalf("お気に入りを消した: company=%d", r.CompanyID)
 			}
+			// 段を戻した行に、判定に使った値を残さない（SOCAIAGENT-977）
+			if r.PreferenceTier == 0 && r.PreferenceBasis != "" {
+				t.Fatalf("段を戻した行に basis が残った: %+v", r)
+			}
 			got[fmt.Sprintf("%s:%d", r.SessionID, r.CompanyID)] = r.PreferenceTier
 		}
 		return got
 	}
 
-	if _, err := repo.CreateOrUpdateBatch(1, "s1", []*models.UserCompanyMatch{{UserID: 1, SessionID: "s1", CompanyID: 1, MatchScore: 70, PreferenceTier: 2}}); err != nil {
+	if _, err := repo.CreateOrUpdateBatch(1, "s1", []*models.UserCompanyMatch{{UserID: 1, SessionID: "s1", CompanyID: 1, MatchScore: 70, PreferenceTier: 2, PreferenceBasis: "job=3"}}); err != nil {
 		t.Fatal(err)
 	}
 	if got := tiers(); got["s1:1"] != 2 || got["s1:2"] != 0 || got["s2:1"] != 3 {
