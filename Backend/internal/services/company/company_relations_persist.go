@@ -60,12 +60,8 @@ func (f *CompanyRelationsFetcher) persistResult(ctx context.Context, company *mo
 		desc := companyfetch.SanitizeRelationDescription(entry.Description)
 		var upsertErr error
 		if models.IsCapitalRelationType(entry.RelationType) {
-			ratio := entry.Ratio
-			if ratio == nil && entry.RelationType == "capital_subsidiary" {
-				r := 100.0
-				ratio = &r
-			}
-			upsertErr = f.relationRepo.UpsertCapitalRelation(company.ID, toCompany.ID, entry.RelationType, ratio, desc)
+			// 比率が分からない子会社に 100% を補わない。確かめていない値を図に出さないため空のまま保存する（SOCAIAGENT-1000）
+			upsertErr = f.relationRepo.UpsertCapitalRelation(company.ID, toCompany.ID, entry.RelationType, entry.Ratio, desc)
 		} else {
 			relationType := entry.RelationType
 			if relationType == "" {
