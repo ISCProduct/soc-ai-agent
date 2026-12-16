@@ -1,5 +1,9 @@
 import { companyAuthService } from '@/lib/company/auth'
 import type { ScoutStatus } from '@/lib/company/scouts'
+import { fetchAndReadWithTimeout } from '@/lib/fetch-timeout'
+import { isGatewayStatus, looksLikeHtml, UserFacingApiError, userFacingApiMessage } from '@/lib/user-facing-error'
+
+const TAG_MUTATION_TIMEOUT_MS = 15_000
 
 export interface StudentTag {
   id: number
@@ -76,34 +80,50 @@ function toQuery(filters: StudentFilters): string {
 async function readServerMessage(res: Response): Promise<string> {
   try {
     const body = (await res.json()) as { message?: unknown; error?: unknown }
-    const raw = typeof body.message === 'string' ? body.message : typeof body.error === 'string' ? body.error : ''
-    return raw.trim()
-  } catch {
+    for (const value of [body.message, body.error]) {
+      if (typeof value === 'string' && value.trim() && !looksLikeHtml(value)) return value.trim()
+    }
     return ''
+  } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') throw error
   }
+  return ''
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`/api/company-portal${path}`, {
+async function request<T>(path: string, init?: RequestInit, tagErrorFallback?: string): Promise<T> {
+  const url = `/api/company-portal${path}`
+  const options = {
     ...init,
     headers: {
       ...companyAuthService.getAuthHeaders(),
       ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
       ...init?.headers,
     },
-  })
-  if (!res.ok) {
-    if (res.status === 503) {
-      throw new Error('セマンティック検索を利用できません。時間をおいて再度お試しください。')
-    }
-    if (res.status === 404) {
-      throw new Error('対象の学生が見つかりません（公開されていない可能性があります）。')
-    }
-    // サーバーが理由を返していればそれを出す（例: 403 の「審査が完了するまで…」）。
-    throw new Error((await readServerMessage(res)) || `リクエストに失敗しました（HTTP ${res.status}）`)
   }
-  if (res.status === 204) return undefined as T
-  return (await res.json()) as T
+  const read = async (res: Response): Promise<T> => {
+    if (!res.ok) {
+      if (tagErrorFallback) {
+        const message = isGatewayStatus(res.status)
+          ? userFacingApiMessage(res.status)
+          : (await readServerMessage(res)) || tagErrorFallback
+        throw new UserFacingApiError(message, res.status)
+      }
+      if (res.status === 503) {
+        throw new Error('セマンティック検索を利用できません。時間をおいて再度お試しください。')
+      }
+      if (res.status === 404) {
+        throw new Error('対象の学生が見つかりません（公開されていない可能性があります）。')
+      }
+      // サーバーが理由を返していればそれを出す（例: 403 の「審査が完了するまで…」）。
+      throw new Error((await readServerMessage(res)) || `リクエストに失敗しました（HTTP ${res.status}）`)
+    }
+    if (res.status === 204) return undefined as T
+    return (await res.json()) as T
+  }
+
+  return tagErrorFallback
+    ? fetchAndReadWithTimeout(url, options, TAG_MUTATION_TIMEOUT_MS, read)
+    : read(await fetch(url, options))
 }
 
 export const companyStudentService = {
@@ -127,11 +147,11 @@ export const companyStudentService = {
     return request<{ tags: StudentTag[] }>(`/students/${userId}/tags`, {
       method: 'POST',
       body: JSON.stringify({ tag_name: tagName }),
-    })
+    }, 'タグの追加に失敗しました')
   },
 
   removeTag(userId: number, tagId: number): Promise<void> {
-    return request<void>(`/students/${userId}/tags/${tagId}`, { method: 'DELETE' })
+    return request<void>(`/students/${userId}/tags/${tagId}`, { method: 'DELETE' }, 'タグの削除に失敗しました')
   },
 
   /** 自社で使用中のタグ名一覧（入力候補用） */
