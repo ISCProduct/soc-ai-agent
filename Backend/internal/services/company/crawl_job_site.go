@@ -2,6 +2,7 @@ package company
 
 import (
 	"Backend/domain/repository"
+	"Backend/internal/companyfetch"
 	"Backend/internal/models"
 	"Backend/internal/services/shared"
 	"Backend/internal/usagectx"
@@ -64,6 +65,7 @@ func (s *CrawlService) executeJobSiteCompanyCrawl(source *models.CrawlSource) er
 			FoundedYear:     extracted.FoundedYear,
 			Location:        extracted.Location,
 			WebsiteURL:      extracted.WebsiteURL,
+			FieldSources:    companyfetch.FieldSourcesFor(companyfetch.FieldWebsiteURL, companyfetch.FieldSrcJobSite, extracted.WebsiteURL),
 			Culture:         extracted.Culture,
 			WorkStyle:       extracted.WorkStyle,
 			WelfareDetails:  extracted.WelfareDetails,
@@ -95,9 +97,7 @@ func (s *CrawlService) executeJobSiteCompanyCrawl(source *models.CrawlSource) er
 	if extracted.Location != "" {
 		company.Location = extracted.Location
 	}
-	if extracted.WebsiteURL != "" {
-		company.WebsiteURL = extracted.WebsiteURL
-	}
+	setJobSiteWebsiteURL(company, extracted.WebsiteURL)
 	if extracted.Culture != "" {
 		company.Culture = extracted.Culture
 	}
@@ -167,4 +167,16 @@ Text:
 		return nil, err
 	}
 	return &parsed, nil
+}
+
+// setJobSiteWebsiteURL は求人サイトから得た公式サイトURLを、出所の表が許すときだけ入れて出所を求人サイトにする
+// （SOCAIAGENT-1002）。出所が公的ソースのまま別のURLになると、IR の取り込みが求人サイトに企業が書いたURLを
+// 公的なものとして読んでしまう。ポータル・公的ソース・出所の無い既存の値（管理者の手入力など）は置き換えない。
+func setJobSiteWebsiteURL(company *models.Company, url string) {
+	if url == "" || url == company.WebsiteURL {
+		return
+	}
+	if fs, ok := companyfetch.TakeFieldSource(company.FieldSources, companyfetch.FieldWebsiteURL, companyfetch.FieldSrcJobSite, company.WebsiteURL == ""); ok {
+		company.FieldSources, company.WebsiteURL = fs, url
+	}
 }

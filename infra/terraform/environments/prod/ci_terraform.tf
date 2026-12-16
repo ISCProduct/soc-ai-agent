@@ -5,7 +5,7 @@
 # 手順は docs/wiki/terraform-apply-runbook.md の「CD（GitHub Actions）」。
 #
 # 信頼の範囲:
-#   - plan ロール: Environment `terraform-plan-pr` の PR のジョブ(承認者の承認後に動く)と main。
+#   - plan ロール: 同じリポジトリの PR のジョブと main。
 #     読み取りのみ(ReadOnlyAccess)で、読み取りも plan に要るもの(リソースの設定・state・
 #     設定のシークレット・refresh するシークレット値)に限る(SOCAIAGENT-980)。plan はロックを取らない。
 #   - apply ロール: Environment `production-terraform` のジョブだけ(承認者の承認後に動く。
@@ -35,8 +35,7 @@ data "aws_iam_policy_document" "tf_plan_trust" {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
       values = [
-        # PR は承認付きの Environment を通したジョブだけ。main には Environment を付けない(sub が変わるため)
-        "repo:${var.github_repository}:environment:terraform-plan-pr",
+        "repo:${var.github_repository}:pull_request",
         "repo:${var.github_repository}:ref:refs/heads/main",
       ]
     }

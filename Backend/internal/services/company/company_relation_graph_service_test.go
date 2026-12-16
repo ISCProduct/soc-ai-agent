@@ -1,6 +1,7 @@
 package company_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"testing"
 
@@ -163,4 +164,36 @@ func TestCompanyRelationGraphService_BuildGraph_BusinessRelationsOnlyDirect(t *t
 	assert.Equal(t, uint(2), graph.BusinessRelations[0].CompanyID)
 	assert.Equal(t, "取引先", graph.BusinessRelations[0].Name)
 	assert.Len(t, graph.Nodes, 1)
+}
+
+// 出典の無い比率（AI 推定・旧データ）は、管理の関係グラフの JSON にも出さない。出典つきの比率は返す（SOCAIAGENT-1001）。
+func TestCompanyRelationGraphService_BuildGraph_HidesUnsourcedRatio(t *testing.T) {
+	companyRepo := &mocks.CompanyRepositoryMock{}
+	companyRepo.On("FindByID", uint(1)).Return(companyNode(1, "親会社"), nil)
+	companyRepo.On("FindByIDs", mock.Anything).Return([]models.Company{{ID: 2, Name: "子会社A"}, {ID: 3, Name: "子会社B"}}, nil)
+	estimated, sourced := 100.0, 51.0
+	noSource := capitalRel(1, 2, "capital_subsidiary")
+	noSource.Ratio = &estimated
+	edinetRel := capitalRel(1, 3, "capital_subsidiary")
+	edinetRel.Ratio, edinetRel.SourceType, edinetRel.VerificationStatus = &sourced, "edinet", "verified"
+
+	relRepo := &relationRepoMock{}
+	relRepo.On("GetMarketInfoByCompanyIDs", mock.Anything).Return(map[uint]*models.CompanyMarketInfo{}, nil)
+	relRepo.On("GetRelationsByCompanyIDs", mock.Anything).Return([]models.CompanyRelation{noSource, edinetRel}, nil).Once()
+	relRepo.On("GetRelationsByCompanyIDs", mock.Anything).Return([]models.CompanyRelation{}, nil)
+
+	graph, err := company.NewCompanyRelationGraphService(companyRepo, relRepo).BuildGraph(1)
+	require.NoError(t, err)
+	byChild := map[uint]map[string]any{}
+	for _, e := range graph.CapitalEdges {
+		raw, err := json.Marshal(e)
+		require.NoError(t, err)
+		var body map[string]any
+		require.NoError(t, json.Unmarshal(raw, &body))
+		byChild[e.ChildID] = body
+	}
+	require.Len(t, byChild, 2)
+	_, has := byChild[2]["ratio"]
+	assert.False(t, has, "出典の無い比率は ratio のキーを出さない")
+	assert.Equal(t, 51.0, byChild[3]["ratio"])
 }
