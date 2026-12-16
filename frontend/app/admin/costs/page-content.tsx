@@ -11,7 +11,6 @@ import {
   Card,
   CardContent,
   Chip,
-  CircularProgress,
   IconButton,
   LinearProgress,
   TableBody,
@@ -34,6 +33,7 @@ import { PriceBasisBadge, type PriceBasis } from './price-basis-badge'
 // この画面は以前 shadcn/ui（radix + Tailwind）で作っていた。他の管理画面と同じ MUI にそろえた（SOCAIAGENT-532）。
 
 import { InterviewCapacityOrgs, type InterviewCapacityOrg } from './interview-capacity-orgs'
+import { PageLoading } from '@/components/common/PageLoading'
 
 type DailyRow = {
   date: string
@@ -435,7 +435,15 @@ export default function PageContent() {
             APIコストモニタリング
           </Typography>
         </Box>
-        {loading && <CircularProgress size={20} aria-label="コストを読み込み中" sx={{ mt: 1 }} />}
+        {loading && (
+          <PageLoading
+            message="コストを読み込み中"
+            fullScreen={false}
+            showBrand={false}
+            spinnerSize={20}
+            sx={{ flex: 'none', minHeight: 0, width: 'auto', flexDirection: 'row', alignSelf: 'flex-start', gap: 1 }}
+          />
+        )}
       </Box>
 
       {error && (

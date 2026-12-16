@@ -3,11 +3,9 @@
 import { useEffect, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import {
-  Box,
   Button,
   Card,
   CardContent,
-  CircularProgress,
   MenuItem,
   Stack,
   TextField,
@@ -20,6 +18,7 @@ import { OrganizationSchoolsSection } from '@/components/admin/OrganizationSchoo
 import { OrganizationEmailDomainsSection } from '@/components/admin/OrganizationEmailDomainsSection'
 import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContainer'
 import { ErrorAlert } from '@/components/common/ErrorAlert'
+import { PageLoading } from '@/components/common/PageLoading'
 
 export default function PageContent() {
   const platformReady = useRequirePlatformAdmin()
@@ -101,9 +100,7 @@ export default function PageContent() {
   if (loading) {
     return (
       <PageContainer maxWidth={ADMIN_PAGE_WIDTH.form}>
-        <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
-          <CircularProgress />
-        </Box>
+        <PageLoading message="学園情報を読み込み中" fullScreen={false} showBrand={false} />
       </PageContainer>
     )
   }

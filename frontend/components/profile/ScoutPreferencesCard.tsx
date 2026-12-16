@@ -2,11 +2,9 @@
 
 import { FormEvent, useEffect, useState } from 'react'
 import {
-  Box,
   Button,
   Card,
   CardContent,
-  CircularProgress,
   Divider,
   FormControlLabel,
   MenuItem,
@@ -17,6 +15,7 @@ import {
 } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
 import { authService } from '@/lib/auth'
+import { PageLoading } from '@/components/common/PageLoading'
 
 type IndustryOption = { id: number; name: string; level: number }
 
@@ -98,9 +97,7 @@ export function ScoutPreferencesCard() {
     return (
       <Card elevation={0} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '10px' }}>
         <CardContent>
-          <Box sx={{ display: 'flex', justifyContent: 'center', py: 3 }}>
-            <CircularProgress size={24} />
-          </Box>
+          <PageLoading message="スカウト設定を読み込み中" fullScreen={false} showBrand={false} sx={{ minHeight: 120 }} />
         </CardContent>
       </Card>
     )

@@ -7,7 +7,6 @@ import {
   Button,
   Card,
   CardContent,
-  CircularProgress,
   List,
   ListItem,
   ListItemText,
@@ -16,6 +15,7 @@ import {
 import { authService } from '@/lib/auth'
 import { Alert } from '@/components/common/Alert'
 import { userFacingApiMessage } from '@/lib/user-facing-error'
+import { ListSkeleton } from '@/components/common/ListSkeleton'
 
 // httpOnly Cookie のトークンは middleware が BFF 経由の要求にだけ付ける。Backend 直叩きは 401 になる（SOCAIAGENT-917）
 const ENDPOINT = '/api/bff/user/growth-history'
@@ -103,10 +103,7 @@ export function GrowthHistoryCard() {
         </Typography>
 
         {loading && (
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mt: 2 }} role="status">
-            <CircularProgress size={18} />
-            <Typography variant="body2">成長の記録を読み込んでいます</Typography>
-          </Box>
+          <Box sx={{ mt: 2 }}><ListSkeleton rows={3} rowHeight={68} label="成長の記録を読み込み中" /></Box>
         )}
 
         {!loading && error && (

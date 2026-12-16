@@ -251,8 +251,8 @@ describe('API コストモニタリングの画面', () => {
     render(<PageContent />)
     // 今の画面は、読み込む前も同じ「データなし」を出す（既存の挙動）。それと取り違えないよう、
     // 読み込み中の印が出て、消えるまで待ってから確かめる
-    expect(screen.getByRole('progressbar', { name: 'コストを読み込み中' })).toBeInTheDocument()
-    await waitFor(() => expect(screen.queryByRole('progressbar', { name: 'コストを読み込み中' })).not.toBeInTheDocument())
+    expect(screen.getByRole('status', { name: 'コストを読み込み中' })).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('status', { name: 'コストを読み込み中' })).not.toBeInTheDocument())
 
     // 日次：グラフと表の2つ、月次：グラフと表の2つ、Realtime：グラフと表の2つ（SOCAIAGENT-813）
     expect(within(card('日次コスト推移')).getAllByText('データなし')).toHaveLength(2)

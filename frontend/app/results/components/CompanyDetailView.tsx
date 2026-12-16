@@ -11,7 +11,6 @@ import {
   Chip,
   Tabs,
   Tab,
-  CircularProgress,
 } from '@mui/material'
 import { ArrowBack, LocationOn, People, TrendingUp as TrendingUpIcon } from '@mui/icons-material'
 import dynamic from 'next/dynamic'
@@ -20,15 +19,14 @@ import type { Company } from '../types'
 import { industryLabel, locationLabel } from '../utils'
 import { CONTENT_MAX_WIDTH, UI } from '@/lib/design/tokens'
 import { TabPanel, tabA11yProps } from '@/components/common/TabPanel'
+import { PageLoading } from '@/components/common/PageLoading'
 
 const DETAIL_TABS_ID = 'company-detail'
 
 const CompanyRelationDiagram = dynamic(() => import('./CompanyRelationDiagram'), {
   ssr: false,
   loading: () => (
-    <Box sx={{ height: 360, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-      <CircularProgress size={32} />
-    </Box>
+    <PageLoading message="企業の関係図を読み込み中" fullScreen={false} showBrand={false} sx={{ minHeight: { xs: 320, sm: 450, md: 600 } }} />
   ),
 })
 

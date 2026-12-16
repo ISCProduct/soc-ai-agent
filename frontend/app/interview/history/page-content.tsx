@@ -8,7 +8,6 @@ import {
   Button,
   CardActionArea,
   Chip,
-  CircularProgress,
   IconButton,
   Paper,
   Stack,
@@ -31,13 +30,12 @@ import { parseJsonSafe } from '@/lib/interview/utils'
 import { INTERVIEW_HISTORY_CONTENT_MAX_WIDTH, UI } from '@/lib/design/tokens'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ListSkeleton } from '@/components/common/ListSkeleton'
+import { PageLoading } from '@/components/common/PageLoading'
 
 const InterviewTrendChart = dynamic(() => import('@/components/interview/InterviewTrendChart'), {
   ssr: false,
   loading: () => (
-    <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
-      <CircularProgress size={28} sx={{ color: UI.mark }} />
-    </Box>
+    <PageLoading message="評価の推移を読み込み中" fullScreen={false} showBrand={false} sx={{ height: '100%', minHeight: 0 }} />
   ),
 })
 
@@ -206,9 +204,7 @@ export default function PageContent() {
             </ToggleButtonGroup>
           </Stack>
           {trendLoading ? (
-            <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
-              <CircularProgress size={28} sx={{ color: UI.mark }} />
-            </Box>
+            <PageLoading message="評価の推移を読み込み中" fullScreen={false} showBrand={false} sx={{ minHeight: { xs: 180, md: 240 } }} />
           ) : trendError ? (
             <Stack spacing={1} alignItems="flex-start">
               <Alert severity="error">{trendError}</Alert>
@@ -308,9 +304,7 @@ export default function PageContent() {
         <Box sx={{ width: { xs: '100%', md: 420 }, flexShrink: 0 }}>
           <Typography variant="h6" sx={{ fontWeight: 700, mb: 2 }}>詳細・レポート</Typography>
           {detailLoading ? (
-            <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
-              <CircularProgress size={32} sx={{ color: UI.mark }} />
-            </Box>
+            <PageLoading message="面接の詳細を読み込み中" fullScreen={false} showBrand={false} />
           ) : detailError ? (
             <Paper elevation={0} sx={{ p: 3, borderRadius: 2, border: `1px solid ${UI.ruleSoft}`, bgcolor: UI.field }}>
               <Alert severity="error" sx={{ mb: 1 }}>{detailError}</Alert>

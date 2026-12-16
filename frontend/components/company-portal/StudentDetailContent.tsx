@@ -9,7 +9,6 @@ import {
   Card,
   CardContent,
   Chip,
-  CircularProgress,
   Divider,
   Stack,
   TextField,
@@ -19,6 +18,7 @@ import { PageContainer } from '@/components/admin/PageContainer'
 import { companyAuthService } from '@/lib/company/auth'
 import { companyStudentService, StudentDetail, StudentTag } from '@/lib/company/students'
 import { SendScoutDialog } from '@/components/company-portal/SendScoutDialog'
+import { PageLoading } from '@/components/common/PageLoading'
 
 /** スカウト公開に同意した学生の表示名。未設定のときはIDの仮名にしない。 */
 export function displayStudentName(name: string | undefined): string {
@@ -93,9 +93,7 @@ export function StudentDetailContent({ userId }: { userId: number }) {
   if (loading) {
     return (
       <PageContainer maxWidth={880}>
-        <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}>
-          <CircularProgress />
-        </Box>
+        <PageLoading message="学生の詳細を読み込み中" fullScreen={false} showBrand={false} />
       </PageContainer>
     )
   }

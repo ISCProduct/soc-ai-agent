@@ -11,7 +11,6 @@ import {
   Card,
   CardContent,
   Stack,
-  CircularProgress,
   Chip,
   Select,
   MenuItem,
@@ -45,6 +44,7 @@ import {
   isAllowedMeetingUrl,
   type SelectionInterview,
 } from '@/lib/selection-interview'
+import ApplicationsLoading from './loading'
 
 interface Application {
   id: number
@@ -352,7 +352,7 @@ function ApplicationsContent() {
 
 export default function PageContent() {
   return (
-    <Suspense fallback={<Box sx={{ display: 'flex', justifyContent: 'center', mt: 8 }}><CircularProgress /></Box>}>
+    <Suspense fallback={<ApplicationsLoading />}>
       <ApplicationsContent />
     </Suspense>
   )

@@ -1,5 +1,7 @@
 'use client'
 
+import { TableSkeletonRows } from '@/components/common/ListSkeleton'
+import { PageLoading } from '@/components/common/PageLoading'
 import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import {
@@ -7,7 +9,6 @@ import {
   Box,
   Button,
   Chip,
-  CircularProgress,
   Divider,
   FormControlLabel,
   IconButton,
@@ -177,19 +178,29 @@ export default function PageContent() {
             更新
           </Button>
         </Stack>
-        {loading && <CircularProgress size={24} sx={{ mt: 2 }} />}
+        {loading && status && (
+          <PageLoading
+            message="インデックスの状況を読み込み中"
+            fullScreen={false}
+            showBrand={false}
+            spinnerSize={24}
+            sx={{ minHeight: 0, mt: 2, flexDirection: 'row', gap: 1 }}
+          />
+        )}
         {error && (
           <Alert severity="error" sx={{ mt: 2 }}>
             {error}
           </Alert>
         )}
-        {status && (
+        {(status || loading) && (
           <Box sx={{ mt: 2 }}>
-            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mb: 1 }}>
-              <Chip label={status.backend} size="small" />
-              <Chip label={`総ドキュメント ${status.total_documents}`} size="small" color="primary" />
-              {status.company ? <Chip label={`filter: ${status.company}`} size="small" variant="outlined" /> : null}
-            </Stack>
+            {status && (
+              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mb: 1 }}>
+                <Chip label={status.backend} size="small" />
+                <Chip label={`総ドキュメント ${status.total_documents}`} size="small" color="primary" />
+                {status.company ? <Chip label={`filter: ${status.company}`} size="small" variant="outlined" /> : null}
+              </Stack>
+            )}
             <TableContainer>
               <Table size="small">
                 <TableHead>
@@ -202,7 +213,9 @@ export default function PageContent() {
                   </TableRow>
                 </TableHead>
                 <TableBody>
-                  {(status.collections || []).map((c) => (
+                  {!status ? (
+                    <TableSkeletonRows rows={3} columns={5} rowHeight={34} label="インデックスの状況を読み込み中" />
+                  ) : (status.collections || []).map((c) => (
                     <TableRow key={c.name}>
                       <TableCell>
                         {c.name}

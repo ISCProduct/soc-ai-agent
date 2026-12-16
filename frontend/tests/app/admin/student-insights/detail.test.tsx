@@ -35,7 +35,7 @@ describe('学生個別画面 (#1531)', () => {
     render(<PageContent studentId="123" />)
 
     expect(await screen.findByText(/担当校が指定されていません/)).toBeInTheDocument()
-    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+    expect(screen.queryByRole('status', { name: 'ES添削の履歴を読み込み中' })).not.toBeInTheDocument()
     expect(global.fetch).not.toHaveBeenCalled()
   })
 

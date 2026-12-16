@@ -9,12 +9,13 @@ import ReactFlow, {
   type Node,
 } from 'reactflow'
 import 'reactflow/dist/style.css'
-import { Alert, Box, Chip, CircularProgress, Stack, Typography } from '@mui/material'
+import { Alert, Box, Chip, Stack, Typography } from '@mui/material'
 import { authService } from '@/lib/auth'
 import { marketColors, marketLabels, type MarketType } from '@/lib/company/data'
 import { ratioDisclosure } from '@/lib/company/ratio-disclosure'
 import { layoutCapitalGraph, type CompanyRelationGraph as RelationGraphData } from '@/lib/relation-graph'
 import { sanitizeRelationDescription, displayRelationDescription, isRelationDescriptionFallback } from '@/lib/relation-labels'
+import { PageLoading } from '@/components/common/PageLoading'
 
 interface CompanyRelationGraphProps {
   companyId: number
@@ -118,10 +119,7 @@ export default function CompanyRelationGraph({ companyId }: CompanyRelationGraph
 
   if (loading) {
     return (
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, py: 3 }}>
-        <CircularProgress size={20} />
-        <Typography variant="body2" color="text.secondary">相関図を読み込み中...</Typography>
-      </Box>
+      <PageLoading message="相関図を読み込み中..." fullScreen={false} showBrand={false} sx={{ minHeight: 120 }} />
     )
   }
 

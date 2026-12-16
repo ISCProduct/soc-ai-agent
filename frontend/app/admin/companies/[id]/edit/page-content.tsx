@@ -35,6 +35,7 @@ import {
   COMPANY_SAVE_TIMEOUT_MS,
   loadErrorText,
 } from '@/lib/admin/company-load-error'
+import { PageLoading } from '@/components/common/PageLoading'
 
 type CompanyTechResponse = {
   name?: string
@@ -308,7 +309,7 @@ export default function PageContent() {
       )}
 
       {!loaded ? (
-        !loadError && <CircularProgress aria-label="企業情報を読み込み中" sx={{ display: 'block', mx: 'auto', my: 4 }} />
+        !loadError && <PageLoading message="企業情報を読み込み中" fullScreen={false} showBrand={false} />
       ) : !profile.techAspectEnabled ? (
         <Alert severity="info" sx={{ mb: 2 }}>
           {profile.techDisabledMessage || 'この業界では技術情報の登録は不要です。'}

@@ -75,16 +75,12 @@ export default function PageContent() {
         </Alert>
       )}
 
-      {q.loading ? (
-        <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}>
-          <CircularProgress />
-        </Box>
-      ) : q.questions.length === 0 ? (
+      {!q.loading && q.questions.length === 0 ? (
         <Paper elevation={0} sx={{ p: 4, textAlign: 'center', border: '1px dashed #e2e8f0' }}>
           <Typography color="text.secondary">{isPlatform ? '質問が登録されていません。「質問を追加」から登録してください。' : '質問が登録されていません。'}</Typography>
         </Paper>
       ) : (
-        <QuestionTable questions={q.questions} isPlatform={isPlatform} onEdit={q.openEdit} onDelete={q.setDeleteConfirmId} />
+        <QuestionTable questions={q.questions} loading={q.loading} isPlatform={isPlatform} onEdit={q.openEdit} onDelete={q.setDeleteConfirmId} />
       )}
 
       {/* 作成/編集ダイアログ */}

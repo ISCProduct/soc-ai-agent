@@ -35,6 +35,7 @@ import {
   COMPANY_SAVE_TIMEOUT_MS,
   loadErrorText,
 } from '@/lib/admin/company-load-error'
+import { PageLoading } from '@/components/common/PageLoading'
 
 type CorporateNumberCandidate = {
   corporate_number: string
@@ -392,7 +393,7 @@ export default function PageContent() {
         </Alert>
       )}
 
-      {!loaded && !loadError && <CircularProgress aria-label="企業情報を読み込み中" sx={{ display: 'block', mx: 'auto', my: 4 }} />}
+      {!loaded && !loadError && <PageLoading message="企業情報を読み込み中" fullScreen={false} showBrand={false} />}
       {loaded && (
       <Stack spacing={2}>
         <TextField label="企業名" value={name} onChange={(e) => setField('name', e.target.value)} required />

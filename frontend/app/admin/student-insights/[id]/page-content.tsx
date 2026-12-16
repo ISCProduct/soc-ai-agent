@@ -8,7 +8,6 @@ import {
   Alert,
   Box,
   Chip,
-  CircularProgress,
   Divider,
   Link as MuiLink,
   Paper,
@@ -17,6 +16,7 @@ import {
 } from '@mui/material'
 import { authService } from '@/lib/auth'
 import { getAdminSchoolAccess } from '@/lib/admin/school-access'
+import { ListSkeleton } from '@/components/common/ListSkeleton'
 
 // ES添削1件分。Backend の es_reviews をそのまま受ける（#1531）。
 type ESReview = {
@@ -138,7 +138,7 @@ function Content({ studentId }: { studentId: string }) {
       </Typography>
 
       {loading ? (
-        <Stack alignItems="center" sx={{ py: 6 }}><CircularProgress /></Stack>
+        <ListSkeleton rows={3} rowHeight={96} label="ES添削の履歴を読み込み中" />
       ) : error ? (
         // エラーと「履歴なし」を同時に出すと、どちらを信じるか分からない。
         <Alert severity="error">{error}</Alert>

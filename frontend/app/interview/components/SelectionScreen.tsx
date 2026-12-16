@@ -5,7 +5,6 @@ import {
   Box,
   Button,
   Chip,
-  CircularProgress,
   FormControlLabel,
   IconButton,
   LinearProgress,
@@ -16,6 +15,7 @@ import {
   Typography,
 } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
+import { ListSkeleton } from '@/components/common/ListSkeleton'
 import SearchIcon from '@mui/icons-material/Search'
 import CheckCircleIcon from '@mui/icons-material/CheckCircle'
 import WarningAmberIcon from '@mui/icons-material/WarningAmber'
@@ -699,10 +699,7 @@ export default function SelectionScreen({
                     </Typography>
                   </Box>
                   {hintsLoading ? (
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                      <CircularProgress size={14} sx={{ color: '#d97706' }} />
-                      <Typography sx={{ fontSize: 12, color: '#92400e' }}>企業情報を読み込み中...</Typography>
-                    </Box>
+                    <ListSkeleton rows={2} rowHeight={56} label="企業情報を読み込み中..." />
                   ) : hintsError ? (
                     <Alert
                       severity="error"

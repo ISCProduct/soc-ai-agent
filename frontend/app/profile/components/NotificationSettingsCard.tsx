@@ -5,7 +5,6 @@ import {
   Box,
   Card,
   CardContent,
-  CircularProgress,
   FormControlLabel,
   FormGroup,
   Switch,
@@ -14,6 +13,7 @@ import {
 import NotificationsIcon from '@mui/icons-material/Notifications'
 import { Alert } from '@/components/common/Alert'
 import { authService } from '@/lib/auth'
+import { PageLoading } from '@/components/common/PageLoading'
 
 const ENDPOINT = '/api/notification-settings'
 
@@ -122,9 +122,7 @@ export function NotificationSettingsCard() {
         </Typography>
 
         {loading ? (
-          <Box sx={{ display: 'flex', justifyContent: 'center', py: 1 }}>
-            <CircularProgress size={24} aria-label="読み込み中" />
-          </Box>
+          <PageLoading message="通知設定を読み込み中" fullScreen={false} showBrand={false} sx={{ minHeight: 96 }} />
         ) : loadFailed || !settings ? (
           <Alert role="alert" severity="error">
             設定の取得に失敗しました。ページを再読み込みしてください。

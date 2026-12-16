@@ -1,5 +1,6 @@
 'use client'
 
+import { TableSkeletonRows } from '@/components/common/ListSkeleton'
 import { useEffect, useRef, useState } from 'react'
 import { formatDateTime } from '@/lib/i18n/format'
 import { useParams } from 'next/navigation'
@@ -209,11 +210,7 @@ export default function PageContent() {
             録画動画
           </Typography>
           <Divider sx={{ mb: 2 }} />
-          {loading ? (
-            <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
-              <CircularProgress />
-            </Box>
-          ) : videos.length === 0 ? (
+          {!loading && videos.length === 0 ? (
             <Typography variant="body2" color="text.secondary">
               このセッションに動画はありません。
             </Typography>
@@ -231,7 +228,9 @@ export default function PageContent() {
                   </TableRow>
                 </TableHead>
                 <TableBody>
-                  {videos.map((video) => {
+                  {loading ? (
+                    <TableSkeletonRows rows={3} columns={6} rowHeight={48} label="録画の一覧を読み込み中" />
+                  ) : videos.map((video) => {
                     const st = VIDEO_STATUS[video.status] ?? { label: video.status, color: 'default' as const }
                     return (
                       <TableRow key={video.id}>

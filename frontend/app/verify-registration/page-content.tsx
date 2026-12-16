@@ -16,6 +16,7 @@ import {
 import { Alert } from '@/components/common/Alert'
 import { authService } from '@/lib/auth'
 import { CERTIFICATION_OPTIONS, joinCertifications } from '@/lib/profile'
+import { PageLoading } from '@/components/common/PageLoading'
 
 function VerifyRegistrationContent() {
   const searchParams = useSearchParams()
@@ -77,9 +78,7 @@ function VerifyRegistrationContent() {
 
   if (verifying) {
     return (
-      <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '100vh' }}>
-        <CircularProgress />
-      </Box>
+      <PageLoading message="登録情報を確認中..." showBrand={false} sx={{ bgcolor: 'background.default' }} />
     )
   }
 
@@ -193,11 +192,7 @@ function VerifyRegistrationContent() {
 export default function PageContent() {
   return (
     <Suspense
-      fallback={
-        <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '100vh' }}>
-          <CircularProgress />
-        </Box>
-      }
+      fallback={<PageLoading message="登録情報を確認中..." showBrand={false} sx={{ bgcolor: 'background.default' }} />}
     >
       <VerifyRegistrationContent />
     </Suspense>

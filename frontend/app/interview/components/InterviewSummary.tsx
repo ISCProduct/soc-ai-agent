@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from 'react'
 import {
   Box,
   Chip,
-  CircularProgress,
   Divider,
   IconButton,
   LinearProgress,
@@ -15,6 +14,7 @@ import {
   Button,
 } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
+import { ListSkeleton } from '@/components/common/ListSkeleton'
 import CheckIcon from '@mui/icons-material/Check'
 import ContentCopyIcon from '@mui/icons-material/ContentCopy'
 import { InterviewReport, InterviewUtterance, PhraseSuggestion, interviewApi } from '@/lib/interview'
@@ -362,10 +362,7 @@ export default function InterviewSummary({ report, utterances, userId, theme = '
         <Paper sx={{ bgcolor: paperBg, border: paperBorder, p: 3, borderRadius: 2 }}>
           <Typography sx={{ color: textPrimary, fontWeight: 700, mb: 2 }}>言い換え提案</Typography>
           {suggestionsLoading ? (
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-              <CircularProgress size={18} sx={{ color: UI.mark }} />
-              <Typography variant="body2" sx={{ color: textMuted }}>分析中...</Typography>
-            </Box>
+            <ListSkeleton rows={2} rowHeight={104} label="言い換え提案を読み込み中" />
           ) : suggestionsError ? (
             <Alert severity="error">{suggestionsError}</Alert>
           ) : suggestions && suggestions.length > 0 ? (

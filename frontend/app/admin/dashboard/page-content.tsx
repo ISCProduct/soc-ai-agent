@@ -7,7 +7,6 @@ import {
   Box,
   Button,
   Chip,
-  CircularProgress,
   Dialog,
   DialogContent,
   DialogTitle,
@@ -43,13 +42,14 @@ import type { InterviewTrendPoint } from '@/lib/interview'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ListSkeleton } from '@/components/common/ListSkeleton'
 import { TableSkeletonRows } from '@/components/common/ListSkeleton'
+import { PageLoading } from '@/components/common/PageLoading'
 
 // 学生の履歴ページと同じ推移グラフ。教員が数値表だけを見て
 // 「伸びているのか停滞しているのか」を読み取れない状態を解消する(#1225)。
 // recharts をダッシュボード本体のバンドルへ入れないため dynamic import する。
 const InterviewTrendChart = dynamic(() => import('@/components/interview/InterviewTrendChart'), {
   ssr: false,
-  loading: () => <Box textAlign="center" py={4}><CircularProgress size={20} /></Box>,
+  loading: () => <PageLoading message="ダッシュボードのグラフを読み込み中" fullScreen={false} showBrand={false} sx={{ minHeight: 260 }} />,
 })
 
 type UserSummary = {
