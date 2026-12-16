@@ -21,7 +21,8 @@ import { InterviewReport, InterviewUtterance, PhraseSuggestion, interviewApi } f
 import { parseJsonSafe } from '@/lib/interview/utils'
 import QuestionCategoryBreakdown from './QuestionCategoryBreakdown'
 
-import { UI } from '@/lib/design/tokens'
+import { useStudentTheme } from '@/components/providers/MuiProvider'
+import { summaryColors } from '../callTokens'
 import { NIGHT_SURFACE_ATTR } from '@/lib/student-theme'
 
 const SCORE_LABELS: Record<string, string> = {
@@ -43,12 +44,13 @@ interface Props {
 }
 
 export default function InterviewSummary({ report, utterances, userId, theme = 'dark', onPlayEvidence }: Props) {
-  const isDark = theme === 'dark'
-  const paperBg = isDark ? UI.nightPanel : '#fff'
-  const paperBorder = isDark ? '1px solid rgba(255,255,255,0.08)' : `1px solid ${UI.ruleSoft}`
-  const textPrimary = isDark ? UI.nightInk : UI.ink
-  const textSecondary = isDark ? UI.nightSoft : UI.inkSoft
-  const textMuted = isDark ? UI.nightMuted : UI.inkFaint
+  const { mode } = useStudentTheme()
+  const colors = summaryColors(mode, theme)
+  const paperBg = colors.paper
+  const paperBorder = `1px solid ${colors.border}`
+  const textPrimary = colors.ink
+  const textSecondary = colors.soft
+  const textMuted = colors.muted
 
   const [suggestions, setSuggestions] = useState<PhraseSuggestion[] | null>(null)
   const [suggestionsLoading, setSuggestionsLoading] = useState(false)
@@ -142,16 +144,16 @@ export default function InterviewSummary({ report, utterances, userId, theme = '
     // AIの生成文に空白を含まない長い文字列（URLなど）が混じると、既定の
     // overflow-wrap では折り返さずページ全体が横にはみ出す（#1863）。
     // overflow-wrap は継承するので、根で一度指定すれば配下の文に効く。
-    <Stack spacing={2} sx={{ overflowWrap: 'anywhere' }} {...(isDark ? NIGHT_SURFACE_ATTR : {})}>
+    <Stack spacing={2} sx={{ overflowWrap: 'anywhere' }} {...(theme === 'dark' ? NIGHT_SURFACE_ATTR : {})}>
       {/* Summary text */}
       <Paper sx={{ bgcolor: paperBg, border: paperBorder, p: 3, borderRadius: 2 }}>
         <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1.5 }}>
-          <Typography sx={{ color: UI.mark, fontWeight: 700 }}>総合評価</Typography>
+          <Typography sx={{ color: colors.score, fontWeight: 700 }}>総合評価</Typography>
           {overallScore !== null && (
             <Chip
               label={`${overallScore} / 5`}
               size="small"
-              sx={{ bgcolor: UI.mark, color: '#fff', fontWeight: 700, fontSize: 13 }}
+              sx={{ bgcolor: colors.scoreBadge, color: colors.onScoreBadge, fontWeight: 700, fontSize: 13 }}
             />
           )}
         </Box>
@@ -174,7 +176,7 @@ export default function InterviewSummary({ report, utterances, userId, theme = '
                   <Typography variant="body2" sx={{ color: textSecondary }}>
                     {SCORE_LABELS[key] ?? key}
                   </Typography>
-                  <Typography variant="body2" sx={{ fontWeight: 700, color: UI.mark }}>
+                  <Typography variant="body2" sx={{ fontWeight: 700, color: colors.score }}>
                     {value} / 5
                   </Typography>
                 </Box>
@@ -184,8 +186,8 @@ export default function InterviewSummary({ report, utterances, userId, theme = '
                   sx={{
                     height: 6,
                     borderRadius: 3,
-                    bgcolor: isDark ? '#3c4043' : UI.ruleSoft,
-                    '& .MuiLinearProgress-bar': { bgcolor: UI.mark, borderRadius: 3 },
+                    bgcolor: colors.progressTrack,
+                    '& .MuiLinearProgress-bar': { bgcolor: colors.score, borderRadius: 3 },
                   }}
                 />
                 {evidence?.[key] && (
@@ -202,7 +204,7 @@ export default function InterviewSummary({ report, utterances, userId, theme = '
                         aria-controls={`interview-transcript-${report.session_id}`}
                         aria-expanded={sourceUtterances !== null && activeUtteranceId !== null}
                         onClick={() => void showEvidenceUtterance(evidenceUtteranceIDs[key])}
-                        sx={{ mt: 0.25, minHeight: 36, px: 0.5, color: isDark ? '#8ab4f8' : '#1d4ed8', textTransform: 'none' }}
+                        sx={{ mt: 0.25, minHeight: 36, px: 0.5, color: colors.link, textTransform: 'none' }}
                       >
                         {sourceLoading ? '発言を読み込み中...' : '発言を見る'}
                       </Button>
@@ -212,7 +214,7 @@ export default function InterviewSummary({ report, utterances, userId, theme = '
                         size="small"
                         aria-label={`${SCORE_LABELS[key] ?? key}の根拠を録画で再生`}
                         onClick={() => onPlayEvidence(evidenceUtteranceIDs[key])}
-                        sx={{ mt: 0.25, minHeight: 36, px: 0.5, color: isDark ? '#8ab4f8' : '#1d4ed8', textTransform: 'none' }}
+                        sx={{ mt: 0.25, minHeight: 36, px: 0.5, color: colors.link, textTransform: 'none' }}
                       >
                         録画のこのあたりを再生
                       </Button>
@@ -271,7 +273,7 @@ export default function InterviewSummary({ report, utterances, userId, theme = '
                     alignItems: utterance.role === 'ai' ? 'flex-start' : 'flex-end',
                     borderRadius: 1,
                     outline: utterance.id === activeUtteranceId
-                      ? `2px solid ${isDark ? '#8ab4f8' : '#1d4ed8'}`
+                      ? `2px solid ${colors.link}`
                       : 'none',
                     p: utterance.id === activeUtteranceId ? 1 : 0,
                   }}
@@ -287,8 +289,8 @@ export default function InterviewSummary({ report, utterances, userId, theme = '
                       px: 1.25,
                       py: 0.75,
                       bgcolor: utterance.role === 'ai'
-                        ? (isDark ? '#3c4043' : UI.tint)
-                        : (isDark ? 'rgba(138,180,248,0.12)' : 'rgba(29,78,216,0.08)'),
+                        ? colors.quote
+                        : colors.studentQuote,
                       color: textSecondary,
                       lineHeight: 1.6,
                       whiteSpace: 'pre-wrap',
@@ -316,11 +318,11 @@ export default function InterviewSummary({ report, utterances, userId, theme = '
         }}>
           {strengths && strengths.length > 0 && (
             <Paper sx={{ bgcolor: paperBg, border: paperBorder, p: 3, borderRadius: 2 }}>
-              <Typography sx={{ color: '#34a853', fontWeight: 700, mb: 1.5 }}>強み</Typography>
+              <Typography sx={{ color: colors.strong, fontWeight: 700, mb: 1.5 }}>強み</Typography>
               <Stack spacing={1}>
                 {strengths.map((s, i) => (
                   <Box key={i} sx={{ display: 'flex', alignItems: 'flex-start', gap: 1 }}>
-                    <Typography sx={{ color: '#34a853', fontSize: 16, lineHeight: 1.4, flexShrink: 0 }}>✓</Typography>
+                    <Typography sx={{ color: colors.strong, fontSize: 16, lineHeight: 1.4, flexShrink: 0 }}>✓</Typography>
                     <Typography variant="body2" sx={{ color: textSecondary, lineHeight: 1.6 }}>{s}</Typography>
                   </Box>
                 ))}
@@ -329,7 +331,7 @@ export default function InterviewSummary({ report, utterances, userId, theme = '
           )}
           {improvements && improvements.length > 0 && (
             <Paper sx={{ bgcolor: paperBg, border: paperBorder, p: 3, borderRadius: 2 }}>
-              <Typography sx={{ color: '#fbbc04', fontWeight: 700, mb: 1.5 }}>改善点</Typography>
+              <Typography sx={{ color: colors.improvement, fontWeight: 700, mb: 1.5 }}>改善点</Typography>
               <Stack spacing={1}>
                 {improvements.map((item, i) => (
                   <Box key={i} sx={{ display: 'flex', alignItems: 'flex-start', gap: 1 }}>
@@ -337,7 +339,7 @@ export default function InterviewSummary({ report, utterances, userId, theme = '
                       「→」をやめた。矢印は「次に進む」を意味するが、
                       ここは改善点の列挙で順序も遷移も無い。
                     */}
-                    <Typography sx={{ color: '#fbbc04', fontSize: 16, lineHeight: 1.4, flexShrink: 0 }}>・</Typography>
+                    <Typography sx={{ color: colors.improvement, fontSize: 16, lineHeight: 1.4, flexShrink: 0 }}>・</Typography>
                     <Typography variant="body2" sx={{ color: textSecondary, lineHeight: 1.6 }}>{item}</Typography>
                   </Box>
                 ))}
@@ -355,6 +357,7 @@ export default function InterviewSummary({ report, utterances, userId, theme = '
         textPrimary={textPrimary}
         textSecondary={textSecondary}
         textMuted={textMuted}
+        weakAccent={colors.weakCategory}
       />
 
       {/* Phrase Suggestions */}
@@ -363,7 +366,7 @@ export default function InterviewSummary({ report, utterances, userId, theme = '
           <Typography sx={{ color: textPrimary, fontWeight: 700, mb: 2 }}>言い換え提案</Typography>
           {suggestionsLoading ? (
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-              <CircularProgress size={18} sx={{ color: UI.mark }} />
+              <CircularProgress size={18} sx={{ color: colors.score }} />
               <Typography variant="body2" sx={{ color: textMuted }}>分析中...</Typography>
             </Box>
           ) : suggestionsError ? (
@@ -383,7 +386,7 @@ export default function InterviewSummary({ report, utterances, userId, theme = '
                     variant="body2"
                     sx={{
                       color: textSecondary,
-                      bgcolor: isDark ? '#3c4043' : UI.tint,
+                      bgcolor: colors.quote,
                       borderRadius: 1,
                       px: 1.5,
                       py: 0.75,
@@ -405,14 +408,14 @@ export default function InterviewSummary({ report, utterances, userId, theme = '
                             alignItems: 'center',
                             justifyContent: 'space-between',
                             gap: 1,
-                            bgcolor: isDark ? '#2a3a2a' : '#f0fdf4',
-                            border: `1px solid ${isDark ? '#34a85330' : '#bbf7d0'}`,
+                            bgcolor: colors.suggestion,
+                            border: `1px solid ${colors.suggestionBorder}`,
                             borderRadius: 1,
                             px: 1.5,
                             py: 0.75,
                           }}
                         >
-                          <Typography variant="body2" sx={{ color: isDark ? '#81c995' : '#15803d', flex: 1 }}>
+                          <Typography variant="body2" sx={{ color: colors.suggestionInk, flex: 1 }}>
                             {s}
                           </Typography>
                           <Tooltip title={copiedIdx === copyKey ? 'コピーしました' : 'コピー'}>
@@ -420,10 +423,10 @@ export default function InterviewSummary({ report, utterances, userId, theme = '
                               size="small"
                               onClick={() => handleCopy(s, copyKey)}
                               aria-label="要約をコピー"
-                              sx={{ p: 0.5, color: isDark ? UI.nightMuted : UI.inkFaint }}
+                              sx={{ p: 0.5, color: textMuted }}
                             >
                               {copiedIdx === copyKey
-                                ? <CheckIcon sx={{ fontSize: 16, color: '#34a853' }} />
+                                ? <CheckIcon sx={{ fontSize: 16, color: colors.strong }} />
                                 : <ContentCopyIcon sx={{ fontSize: 16 }} />
                               }
                             </IconButton>
@@ -432,7 +435,7 @@ export default function InterviewSummary({ report, utterances, userId, theme = '
                       )
                     })}
                   </Stack>
-                  {i < suggestions.length - 1 && <Divider sx={{ mt: 2, borderColor: isDark ? 'rgba(255,255,255,0.06)' : UI.tint }} />}
+                  {i < suggestions.length - 1 && <Divider sx={{ mt: 2, borderColor: colors.divider }} />}
                 </Box>
               ))}
             </Stack>

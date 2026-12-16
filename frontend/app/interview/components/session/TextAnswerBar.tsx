@@ -55,16 +55,17 @@ export default function TextAnswerBar({ disabled, onSubmit }: Props) {
           '& .MuiOutlinedInput-root': {
             bgcolor: CALL.panel,
             color: CALL.ink,
-            '& fieldset': { borderColor: CALL.line },
+            '& fieldset, &:hover fieldset': { borderColor: CALL.line },
+            '&.Mui-focused fieldset': { borderColor: CALL.ink },
           },
-          '& .MuiInputLabel-root': { color: CALL.muted },
+          '& .MuiInputLabel-root, & .MuiInputLabel-root.Mui-focused': { color: CALL.muted },
         }}
       />
       <Button
         type="submit"
         variant="contained"
         disabled={!canSend}
-        sx={{ flexShrink: 0, minHeight: 44, minWidth: 88, bgcolor: CALL.accent, '&:hover': { bgcolor: CALL.accent } }}
+        sx={{ flexShrink: 0, minHeight: 44, minWidth: 88, bgcolor: CALL.accent, color: CALL.onStatus, '&:hover': { bgcolor: CALL.accent }, '&.Mui-disabled': { bgcolor: CALL.control, color: CALL.muted } }}
       >
         送信
       </Button>

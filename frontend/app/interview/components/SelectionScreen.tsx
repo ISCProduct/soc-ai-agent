@@ -31,6 +31,8 @@ import type { InterviewCompany, Position } from '../types'
 import { INTERVIEW_STAGES, toCompanyPosition, type CompanyJobPosition, type InterviewStage } from '../interviewStage'
 import { resolveCompanyByName, mergeResolvedCompany } from '../utils'
 import { focusRingSx, UI } from '@/lib/design/tokens'
+import { useStudentTheme } from '@/components/providers/MuiProvider'
+import { SELECTION_COLORS } from '../callTokens'
 import { withStableKeys } from '@/lib/list-keys'
 
 const COMPANY_RESOLVE_DEBOUNCE_MS = 400
@@ -163,6 +165,9 @@ export default function SelectionScreen({
   scheduleError = false,
   onRetrySchedule = () => {},
 }: SelectionScreenProps) {
+  const { mode } = useStudentTheme()
+  const colors = SELECTION_COLORS[mode]
+
   // 入力中の企業名解決は親の一覧取得と同様にデバウンスし、1文字ごとの API 連打を避ける。
   // allCompanies に名前一致がある場合は API を呼ばず、id:0 の仮選択を登録企業へ昇格させる。
   useEffect(() => {
@@ -271,7 +276,7 @@ export default function SelectionScreen({
                     sx={{
                       px: 2, py: 0.6, borderRadius: 2, textTransform: 'none', fontWeight: 600, fontSize: 13,
                       bgcolor: companySourceTab === 'db' ? UI.mark : UI.tint,
-                      color: companySourceTab === 'db' ? '#fff' : UI.inkSoft,
+                      color: companySourceTab === 'db' ? UI.field : UI.inkSoft,
                       '&:hover': { bgcolor: companySourceTab === 'db' ? `color-mix(in srgb, ${UI.mark} 88%, transparent)` : UI.ruleSoft },
                     }}
                   >
@@ -283,7 +288,7 @@ export default function SelectionScreen({
                     sx={{
                       px: 2, py: 0.6, borderRadius: 2, textTransform: 'none', fontWeight: 600, fontSize: 13,
                       bgcolor: companySourceTab === 'web' ? UI.mark : UI.tint,
-                      color: companySourceTab === 'web' ? '#fff' : UI.inkSoft,
+                      color: companySourceTab === 'web' ? UI.field : UI.inkSoft,
                       '&:hover': { bgcolor: companySourceTab === 'web' ? `color-mix(in srgb, ${UI.mark} 88%, transparent)` : UI.ruleSoft },
                     }}
                   >
@@ -333,13 +338,13 @@ export default function SelectionScreen({
 
                 {/* Manual entry / unresolved company warning (#567) */}
                 {interviewCompany && interviewCompany.id === 0 && interviewCompany.name.trim() && (
-                  <Box sx={{ mb: 2, p: 1.5, borderRadius: 2, bgcolor: '#fff8e1', border: '1px solid #ffe082', display: 'flex', alignItems: 'flex-start', gap: 1 }}>
-                    <WarningAmberIcon sx={{ color: '#f9a825', fontSize: 18, mt: 0.2, flexShrink: 0 }} />
+                  <Box sx={{ mb: 2, p: 1.5, borderRadius: 2, bgcolor: colors.manualBg, border: '1px solid', borderColor: colors.manualBorder, display: 'flex', alignItems: 'flex-start', gap: 1 }}>
+                    <WarningAmberIcon sx={{ color: colors.manualIcon, fontSize: 18, mt: 0.2, flexShrink: 0 }} />
                     <Box>
-                      <Typography sx={{ fontSize: 13, color: '#f57f17', fontWeight: 600 }}>
+                      <Typography sx={{ fontSize: 13, color: colors.manualTitle, fontWeight: 600 }}>
                         「{interviewCompany.name}」は企業管理に未登録です
                       </Typography>
-                      <Typography sx={{ fontSize: 12, color: '#795548', mt: 0.5, lineHeight: 1.5 }}>
+                      <Typography sx={{ fontSize: 12, color: colors.manualBody, mt: 0.5, lineHeight: 1.5 }}>
                         カスタム質問・深掘り追質問は、企業管理に登録された企業を選択した場合のみ利用できます。一般的な面接練習は可能です。
                       </Typography>
                     </Box>
@@ -376,7 +381,7 @@ export default function SelectionScreen({
                                 px: 2, py: 0.8, borderRadius: 2, fontWeight: 500, fontSize: 13,
                                 textTransform: 'none',
                                 bgcolor: isSelected ? UI.mark : UI.tint,
-                                color: isSelected ? '#fff' : UI.inkSoft,
+                                color: isSelected ? UI.field : UI.inkSoft,
                                 '&:hover': { bgcolor: isSelected ? `color-mix(in srgb, ${UI.mark} 88%, transparent)` : UI.ruleSoft },
                               }}
                             >
@@ -386,7 +391,7 @@ export default function SelectionScreen({
                         })}
                         {companiesLoadError ? (
                           <Stack spacing={1} alignItems="flex-start">
-                            <Typography sx={{ color: '#dc2626', fontSize: 13 }}>{companiesLoadError}</Typography>
+                            <Typography sx={{ color: colors.error, fontSize: 13 }}>{companiesLoadError}</Typography>
                             <Button size="small" variant="outlined" onClick={onRetryCompaniesLoad}>
                               再試行
                             </Button>
@@ -465,7 +470,7 @@ export default function SelectionScreen({
                         })}
                         {webSearchError ? (
                           <Stack spacing={1} alignItems="flex-start">
-                            <Typography sx={{ color: '#dc2626', fontSize: 13 }}>{webSearchError}</Typography>
+                            <Typography sx={{ color: colors.error, fontSize: 13 }}>{webSearchError}</Typography>
                             <Button size="small" variant="outlined" onClick={onRetryWebSearch}>
                               再試行
                             </Button>
@@ -528,7 +533,7 @@ export default function SelectionScreen({
                     sx={{
                       px: 2, py: 0.6, borderRadius: 2, textTransform: 'none', fontWeight: 600, fontSize: 13,
                       bgcolor: positionCategory === 'general' ? UI.mark : UI.tint,
-                      color: positionCategory === 'general' ? '#fff' : UI.inkSoft,
+                      color: positionCategory === 'general' ? UI.field : UI.inkSoft,
                       '&:hover': { bgcolor: positionCategory === 'general' ? `color-mix(in srgb, ${UI.mark} 88%, transparent)` : UI.ruleSoft },
                     }}
                   >
@@ -546,7 +551,7 @@ export default function SelectionScreen({
                     sx={{
                       px: 2, py: 0.6, borderRadius: 2, textTransform: 'none', fontWeight: 600, fontSize: 13,
                       bgcolor: positionCategory === 'sier' ? UI.mark : UI.tint,
-                      color: positionCategory === 'sier' ? '#fff' : UI.inkSoft,
+                      color: positionCategory === 'sier' ? UI.field : UI.inkSoft,
                       '&:hover': { bgcolor: positionCategory === 'sier' ? `color-mix(in srgb, ${UI.mark} 88%, transparent)` : UI.ruleSoft },
                     }}
                   >
@@ -691,17 +696,17 @@ export default function SelectionScreen({
 
               {/* 企業別面接傾向ヒント */}
               {interviewCompany && (
-                <Paper elevation={0} sx={{ p: 2.5, borderRadius: 2, border: '1px solid #fcd34d', bgcolor: '#fffbeb' }}>
+                <Paper elevation={0} sx={{ p: 2.5, borderRadius: 2, border: '1px solid', borderColor: colors.hintsBorder, bgcolor: colors.hintsBg }}>
                   <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1.5 }}>
-                    <LightbulbIcon sx={{ fontSize: 18, color: '#d97706' }} />
-                    <Typography sx={{ fontWeight: 700, fontSize: 14, color: '#92400e' }}>
+                    <LightbulbIcon sx={{ fontSize: 18, color: colors.hintsIcon }} />
+                    <Typography sx={{ fontWeight: 700, fontSize: 14, color: colors.hintsTitle }}>
                       {interviewCompany.name} の面接傾向
                     </Typography>
                   </Box>
                   {hintsLoading ? (
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                      <CircularProgress size={14} sx={{ color: '#d97706' }} />
-                      <Typography sx={{ fontSize: 12, color: '#92400e' }}>企業情報を読み込み中...</Typography>
+                      <CircularProgress size={14} sx={{ color: colors.hintsIcon }} />
+                      <Typography sx={{ fontSize: 12, color: colors.hintsTitle }}>企業情報を読み込み中...</Typography>
                     </Box>
                   ) : hintsError ? (
                     <Alert
@@ -714,30 +719,30 @@ export default function SelectionScreen({
                     <Stack spacing={1.5}>
                       {companyHints.company_brief ? (
                         <Box>
-                          <Typography sx={{ fontSize: 11, fontWeight: 700, color: '#b45309', mb: 0.5 }}>企業スナップショット（DB）</Typography>
-                          <Typography sx={{ fontSize: 12, color: '#78350f', whiteSpace: 'pre-wrap', lineHeight: 1.5 }}>
+                          <Typography sx={{ fontSize: 11, fontWeight: 700, color: colors.hintsLabel, mb: 0.5 }}>企業スナップショット（DB）</Typography>
+                          <Typography sx={{ fontSize: 12, color: colors.hintsBody, whiteSpace: 'pre-wrap', lineHeight: 1.5 }}>
                             {companyHints.company_brief}
                           </Typography>
                         </Box>
                       ) : null}
                       {companyHints.style_tags.length > 0 && (
                         <Box>
-                          <Typography sx={{ fontSize: 11, fontWeight: 700, color: '#b45309', mb: 0.5 }}>面接スタイル</Typography>
+                          <Typography sx={{ fontSize: 11, fontWeight: 700, color: colors.hintsLabel, mb: 0.5 }}>面接スタイル</Typography>
                           <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
                             {withStableKeys(companyHints.style_tags).map(({ key, item: tag }) => (
-                              <Chip key={key} label={tag} size="small" sx={{ bgcolor: '#fef3c7', color: '#92400e', fontWeight: 600, fontSize: 11, border: '1px solid #fcd34d' }} />
+                              <Chip key={key} label={tag} size="small" sx={{ bgcolor: colors.hintsTag, color: colors.hintsTitle, fontWeight: 600, fontSize: 11, border: '1px solid', borderColor: colors.hintsBorder }} />
                             ))}
                           </Box>
                         </Box>
                       )}
                       {companyHints.top_questions.length > 0 && (
                         <Box>
-                          <Typography sx={{ fontSize: 11, fontWeight: 700, color: '#b45309', mb: 0.5 }}>よく聞かれる質問</Typography>
+                          <Typography sx={{ fontSize: 11, fontWeight: 700, color: colors.hintsLabel, mb: 0.5 }}>よく聞かれる質問</Typography>
                           <Stack spacing={0.5}>
                             {withStableKeys(companyHints.top_questions).map(({ key, item: q, index: i }) => (
                               <Box key={key} sx={{ display: 'flex', gap: 1, alignItems: 'flex-start' }}>
                                 <Typography sx={{ fontSize: 11, fontWeight: 700, color: UI.mark, minWidth: 16 }}>{i + 1}.</Typography>
-                                <Typography sx={{ fontSize: 12, color: '#78350f', lineHeight: 1.5 }}>{q}</Typography>
+                                <Typography sx={{ fontSize: 12, color: colors.hintsBody, lineHeight: 1.5 }}>{q}</Typography>
                               </Box>
                             ))}
                           </Stack>
@@ -745,7 +750,7 @@ export default function SelectionScreen({
                       )}
                     </Stack>
                   ) : (
-                    <Typography sx={{ fontSize: 12, color: '#92400e' }}>
+                    <Typography sx={{ fontSize: 12, color: colors.hintsTitle }}>
                       この企業の面接傾向はまだありません。面接を始めると、管理者に情報の取得を依頼します。
                     </Typography>
                   )}

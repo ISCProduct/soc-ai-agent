@@ -231,6 +231,26 @@ test.describe('AI 面接の本編フロー', () => {
     await expect(page.getByText(ANSWER_1)).toHaveCount(0)
   })
 
+  test('高コントラストの配色が通話と結果に反映される', async ({ page }) => {
+    await page.addInitScript(() => window.localStorage.setItem('student-theme-mode', 'high-contrast'))
+    await mockInterviewApis(page)
+    await joinInterview(page)
+
+    await expect(page.locator('[data-surface="night"]').first()).toHaveCSS('background-color', 'rgb(0, 0, 0)')
+    await expect(page.getByText(QUESTION_1).first()).toHaveCSS('color', 'rgb(255, 255, 255)')
+
+    const talk = page.getByRole('button', { name: /話す/ })
+    await expect(talk).toBeEnabled()
+    await expect(talk).toHaveCSS('background-color', 'rgb(23, 102, 172)')
+    await talk.click()
+    await expect(page.getByText('録音中', { exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: '話し終わった' })).toHaveCSS('background-color', 'rgb(179, 38, 53)')
+
+    await endInterview(page)
+    await expect(page.getByText('改善点', { exact: true })).toHaveCSS('color', 'rgb(117, 64, 0)')
+    await expect(page.getByText(REPORT.summary_text).first()).toBeVisible()
+  })
+
   // #2219: 暗い面（カメラの枠）の MUI のボタンにも、キーボードのフォーカスで枠が描かれること。
   // 以前は ButtonBase の outline: 0 が勝ち、色だけ明るくしても太さ 0 で枠が出ていなかった（#2626 のレビュー）
   for (const [mode, width, ink] of [
