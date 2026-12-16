@@ -132,6 +132,7 @@ func supersedes(next, old models.CompanyRelation) bool {
 //   - 既存の行は canOverwriteRelation が許すときだけ、比率・説明・出典をまとめて置き換える。同じ値で何度呼んでも行は増えない。
 //   - 同じ組の行が論理削除されていれば、人が外したものとして何も書かない（作り直さない）。
 //     無効（is_active=false）は下の supersedes が付ける印なので、canOverwriteRelation が許せば有効に戻して書く。
+//   - 同じ2社（両方向・全種別）に、この値より確かな、または同じ確かさで新しい期の有効な行があれば何も書かない。
 //   - 書いたときは、同じ2社（両方向）の他の資本関係のうち supersedes が許す行を同じトランザクションで無効にする
 //     （AI 推定の別種別・逆向き、前期の別種別が残って矛盾しないように）。
 //
@@ -155,6 +156,13 @@ func (r *CompanyRelationRepository) UpsertSourcedCapitalRelation(ctx context.Con
 			}
 			if existing == nil || (existing.DeletedAt.Valid && !pair[i].DeletedAt.Valid) {
 				existing = &pair[i]
+			}
+		}
+		// 同じ2社（両方向・全種別）に、この値より確かな、または同じ確かさで新しい期の有効な行があれば書かない。
+		// 相手側の会社の古い有報が後から来たときに、古い期の値を有効に戻して矛盾させないため（新規作成も含む）。
+		for _, p := range pair {
+			if !p.DeletedAt.Valid && p.IsActive && supersedes(p, *rel) {
+				return nil
 			}
 		}
 		written := rel

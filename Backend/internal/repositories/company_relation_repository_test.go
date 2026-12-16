@@ -384,8 +384,10 @@ func TestUpsertSourcedCapitalRelation(t *testing.T) {
 		{"(b) AI 推定の逆向きは無効にする", []relRow{other(2, 1, "capital_subsidiary", relRow{status: "legacy"})}, "insert", true},
 		{"(c) 前期の verified の別種別は無効にする", []relRow{other(1, 2, "capital_affiliate", relRow{status: "verified", asOf: d(2024)})}, "insert", true},
 		{"同じ確かさで基準日の無い別種別は無効にする", []relRow{other(1, 2, "capital_affiliate", relRow{status: "candidate", sourceURL: "https://example.com/ir"})}, "insert:candidate", true},
-		{"確かさが下の値で書いても、上の別種別は無効にしない", []relRow{other(1, 2, "capital_affiliate", relRow{status: "verified", asOf: d(2024)})}, "insert:candidate", false},
-		{"新しい期の verified の別種別は無効にしない", []relRow{other(1, 2, "capital_affiliate", relRow{status: "verified", asOf: d(2026)})}, "insert", false},
+		{"同じ2社に確かさが上の有効な行があれば、作らない", []relRow{other(1, 2, "capital_affiliate", relRow{status: "verified", asOf: d(2024)})}, "none:candidate", false},
+		{"同じ2社に新しい期の有効な行があれば、作らない", []relRow{other(1, 2, "capital_affiliate", relRow{status: "verified", asOf: d(2026)})}, "none", false},
+		{"逆向きの新しい期の有効な行があっても、作らない", []relRow{other(2, 1, "capital_subsidiary", relRow{status: "verified", asOf: d(2026)})}, "none", false},
+		{"新しい期の行が無効なら、作る", []relRow{other(1, 2, "capital_affiliate", relRow{status: "verified", asOf: d(2026), inactive: true})}, "insert", false},
 		{"同じ期の verified の別種別は無効にしない", []relRow{other(1, 2, "capital_affiliate", relRow{status: "verified", asOf: d(2025)})}, "insert", false},
 		{"既に無効の行は書き直さない", []relRow{other(1, 2, "capital_affiliate", relRow{status: "legacy", inactive: true})}, "insert", false},
 		{"論理削除された同じ組は作り直さない", []relRow{target(relRow{status: "legacy", deleted: true})}, "none", false},
@@ -491,5 +493,33 @@ func TestUpsertSourcedCapitalRelation_TypeChangesBackAndForth(t *testing.T) {
 	last := (*written)[len(*written)-1]
 	if last.ID != 5 || last.RelationType != "capital_affiliate" || last.Ratio == nil || *last.Ratio != 40 || !last.IsActive {
 		t.Errorf("最後は関連会社40%%（id 5）を有効に戻して書く: id=%d type=%s ratio=%v active=%v", last.ID, last.RelationType, last.Ratio, last.IsActive)
+	}
+}
+
+// FY2024→FY2025→FY2026 の後に、相手側の会社の古い有報（FY2025 の子会社55%）が来ても、子会社を有効に戻さない。
+// 同じ2社に新しい期の有効な行（関連会社40%）があるので書かない（SOCAIAGENT-1001 の再テスト）。
+func TestUpsertSourcedCapitalRelation_OlderReportAfterNewer(t *testing.T) {
+	fy := func(y int) *time.Time {
+		v := time.Date(y, 3, 31, 0, 0, 0, 0, time.UTC)
+		return &v
+	}
+	repo, mock, written := newRelationRepoCaptureDB(t)
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT .* FROM `company_relations`").WillReturnRows(relationRow(
+		relRow{id: 5, parent: 1, child: 2, typ: "capital_affiliate", status: "verified", sourceType: "edinet", ratio: 40.0, asOf: fy(2026)},
+		relRow{id: 6, parent: 1, child: 2, typ: "capital_subsidiary", status: "verified", sourceType: "edinet", ratio: 55.0, asOf: fy(2025), inactive: true}))
+	mock.ExpectCommit()
+	parent, child := uint(1), uint(2)
+	if err := repo.UpsertSourcedCapitalRelation(context.Background(), &models.CompanyRelation{
+		ParentID: &parent, ChildID: &child, RelationType: "capital_subsidiary", Ratio: ptrFloat(55),
+		SourceType: "edinet", SourceAsOf: fy(2025), VerificationStatus: "verified", IsActive: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("未充足の SQL 期待: %v", err)
+	}
+	if len(*written) != 0 {
+		t.Errorf("古い期の値で書いた: %+v", *written)
 	}
 }
