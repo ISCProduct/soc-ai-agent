@@ -60,6 +60,13 @@ MIN_TEXT_CHARS = 20  # これ未満の文字数のページは文字データが
 IMAGE_COVER_RATIO = 0.5  # 画像がページのこの割合以上を覆い、
 IMAGE_PAGE_MAX_CHARS = 200  # 文字データがこれ未満なら、画像の中の文字を落とさないよう OCR
 GARBLED_RATIO = 0.1  # 置換文字・私用領域の文字がこの割合を超えたら文字化けとみなす
+MAX_PAGE_CHARS = 20000  # 1ページの文字データの上限。超えたら OCR（出力が画像の大きさで抑えられる）
+MIN_VISIBLE_SIZE = 4  # これ未満(pt)の文字は人には読めない
+WHITE_LEVEL = 0.95  # 塗りの色の各成分がこれ以上なら白い文字とみなす
+
+# 文字データの読み方。MuPDF が字幅から空白を補わない（「2 0 0 4 年」のように数字が割れると伏字をすり抜ける）。
+# 画像は読まない（type=1 のブロックは使わないので重いだけ）。
+TEXT_FLAGS = (fitz.TEXTFLAGS_DICT | fitz.TEXT_INHIBIT_SPACES) & ~fitz.TEXT_PRESERVE_IMAGES
 
 
 def lazy(factory):
@@ -75,24 +82,47 @@ def lazy(factory):
 
 
 def text_layer_lines(page):
-    """文字データを、OCR と同じ「1行 = 1ブロック」の (text, bbox[pt]) にする。上→下、左→右の順。"""
+    """文字データを、OCR と同じ「1行 = 1ブロック」の (text, bbox[pt]) にする。上→下、左→右の順。
+
+    ページの外（CropBox の外を含む）の文字は取らない。同じ文を少しずらして重ね描きした疑似太字は1行にまとめる。
+    """
     lines = []
-    for block in page.get_text("dict", sort=True)["blocks"]:
+    d = page.get_text("dict", sort=True, clip=page.rect, flags=TEXT_FLAGS)
+    for block in d["blocks"]:
         if block.get("type", 0) != 0:
             continue
         for line in block["lines"]:
             text = "".join(span["text"] for span in line["spans"]).strip()
-            if text:
-                lines.append((text, line["bbox"]))
+            if not text:
+                continue
+            if lines and lines[-1][0] == text and fitz.Rect(lines[-1][1]).intersects(fitz.Rect(line["bbox"])):
+                continue
+            lines.append((text, line["bbox"]))
     return lines
 
 
+def has_hidden_text(page):
+    """人に見えない文字（描画しない・透明・白・極小）があるか。
+
+    OCR は描画後の画像を読むので、見えない文字は AI に届かなかった。文字データの経路でもそれを保つため、
+    あれば OCR に回す（白地以外に白い文字を置いた正当なデザインも OCR になるが、元の動きに戻るだけ）。
+    """
+    for trace in page.get_texttrace():
+        if trace["type"] == 3 or trace.get("opacity", 1) == 0 or trace["size"] < MIN_VISIBLE_SIZE:
+            return True
+        color = trace["color"]
+        color = color if isinstance(color, (list, tuple)) else (color,)
+        if color and all(c >= WHITE_LEVEL for c in color) and trace["type"] == 0:
+            return True
+    return False
+
+
 def needs_ocr(page, lines):
-    """このページを OCR に回すか。文字データが足りない・化けている・画像が主体なら True。"""
+    """このページを OCR に回すか。文字データが足りない・化けている・画像が主体・見えない文字があるなら True。"""
     if page.rotation:
         return True  # 回転したページの座標換算は持たない。OCR は描画後の画像を読むので向きがそろう
     chars = re.sub(r"\s", "", "".join(text for text, _ in lines))
-    if len(chars) < MIN_TEXT_CHARS:
+    if len(chars) < MIN_TEXT_CHARS or len(chars) > MAX_PAGE_CHARS:
         return True
     garbled = sum(1 for c in chars if c == "\ufffd" or 0xE000 <= ord(c) <= 0xF8FF)
     if garbled / len(chars) > GARBLED_RATIO:
@@ -101,7 +131,9 @@ def needs_ocr(page, lines):
     image_area = 0.0
     for info in page.get_image_info():
         image_area += (fitz.Rect(info["bbox"]) & page.rect).get_area()
-    return image_area / page_area >= IMAGE_COVER_RATIO and len(chars) < IMAGE_PAGE_MAX_CHARS
+    if image_area / page_area >= IMAGE_COVER_RATIO and len(chars) < IMAGE_PAGE_MAX_CHARS:
+        return True
+    return has_hidden_text(page)
 
 
 def text_layer_blocks(lines):
@@ -117,8 +149,10 @@ def process_pdf(path, get_ocr):
     for page_index in range(len(doc)):
         page = doc[page_index]
         started = time.monotonic()
-        lines = text_layer_lines(page)
-        if needs_ocr(page, lines):
+        # 文字数だけ先に数え、上限を超えるページは行の組み立て（重い）をせずに OCR へ
+        too_long = len(page.get_text("text", clip=page.rect, flags=TEXT_FLAGS)) > MAX_PAGE_CHARS * 2
+        lines = [] if too_long else text_layer_lines(page)
+        if too_long or needs_ocr(page, lines):
             pix = page.get_pixmap(dpi=DPI)
             width, height = pix.width, pix.height
             blocks = ocr_page(get_ocr(), pix)
