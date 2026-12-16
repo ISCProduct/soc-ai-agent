@@ -183,6 +183,20 @@ func TestIRCapital_送る断片(t *testing.T) {
 		assert.NotContains(t, got, "架空花子")
 		assert.NotContains(t, got, "架空一郎")
 	})
+	t.Run("直前の名前が個人なら、前に法人の名前があっても送らない", func(t *testing.T) {
+		text := "株式会社架空本社 株主の状況 株主名 持株比率 架空花子 30.0% 株式会社架空親会社 25.0%"
+		got := strings.Join(capitalFragments(text, 2000), " … ")
+		assert.NotContains(t, got, "架空花子")
+		assert.NotContains(t, got, "30.0%")
+		assert.Contains(t, got, "株式会社架空親会社 25.0%")
+	})
+	t.Run("法人の名前の後でも資本の語が無いパーセントは送らない", func(t *testing.T) {
+		assert.Empty(t, capitalFragments("主要取引先 株式会社架空商事 30%", 2000))
+	})
+	t.Run("法人格と社名の間に空白があっても法人として扱う", func(t *testing.T) {
+		got := strings.Join(capitalFragments("グループ会社 株式会社 架空商事 所在地 東京都港区 出資比率 60%", 2000), " … ")
+		assert.Contains(t, got, "株式会社 架空商事 所在地 東京都港区 出資比率 60%")
+	})
 	t.Run("60行を超えるグループ会社一覧でも上限まで送る", func(t *testing.T) {
 		var b strings.Builder
 		b.WriteString("グループ会社一覧（2025年3月31日現在） ")
@@ -224,6 +238,13 @@ func TestIRCapital_人名は伏字にする(t *testing.T) {
 		{"株式会社架空子会社（本社：東京都港区、代表取締役社長：架空太郎）の株式の51%を取得", "架空太郎", "本社：東京都港区"},
 		{"大株主 株式会社架空親会社 60%", "", "株式会社架空親会社"},
 		{"株式会社長野架空 出資比率 60%", "", "株式会社長野架空"},
+		{"代表 架空太郎 所在地 東京都港区", "架空太郎", "所在地 東京都港区"},
+		{"創業者の架空太郎が設立", "架空太郎", "創業者の＊＊＊が設立"},
+		{"オーナーである架空太郎氏が保有", "架空太郎", "が保有"},
+		{"代表者 所在地 代表取締役：架空太郎", "架空太郎", "代表者 所在地"},
+		{"相談役 架空太郎", "架空太郎", "相談役"},
+		{"監査役：架空 太郎、顧問 架空次郎", "架空次郎", "監査役"},
+		{"専務 架空太郎 常務 架空次郎", "架空次郎", "専務"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.in, func(t *testing.T) {
@@ -655,4 +676,36 @@ func TestIRCapital_保存する抜き出しも伏字にする(t *testing.T) {
 	require.Len(t, store.saved, 1)
 	assert.NotContains(t, store.saved[0].SourceExcerpt, "架空太郎")
 	assert.Contains(t, store.saved[0].SourceExcerpt, "出資比率 60％")
+}
+
+// 件数の上限はプロンプトとコードの切り詰めで守り、スキーマには入れない（maxItems を受け付けないモデルで毎回 400 にしない）。
+func TestIRCapital_スキーマに件数の上限を入れない(t *testing.T) {
+	assert.NotContains(t, string(irCapitalResponseSchema().Schema), "maxItems")
+	assert.Contains(t, irCapitalSystemPrompt, fmt.Sprintf("多くて%d件", irMaxItems))
+}
+
+// 停止で途中まで読んだ会社は、次の実行で読み直す（カーソルを進めない）。
+func TestIRCapital_停止で打ち切った会社はカーソルを進めない(t *testing.T) {
+	var s *CrawlService
+	var hits atomic.Int32
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// 1社目は robots.txt とトップの2回。2社目の最初のリクエストで止める
+		if hits.Add(1) == 3 {
+			s.Stop()
+			time.Sleep(200 * time.Millisecond)
+		}
+		if r.URL.Path == "/robots.txt" {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprint(w, `<html><body>会社案内</body></html>`)
+	}))
+	t.Cleanup(site.Close)
+	allowTestServer(t, site)
+	client, _, _ := irLLM(t, `{"relations":[]}`)
+	s = newIRTestService(t, &fakeIRCompanyRepo{companies: []models.Company{trustedCompany(5, site.URL+"/"), trustedCompany(2, site.URL+"/"), trustedCompany(1, site.URL+"/")}}, &fakeIRStore{}, client)
+	src := &models.CrawlSource{}
+	err := s.executeIRCapitalRelations(src)
+	require.True(t, errors.Is(err, errCrawlStopped), "err = %v", err)
+	assert.Equal(t, "5", src.ProgressCursor, "途中で打ち切った2は次回読み直す")
 }

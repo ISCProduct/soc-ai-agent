@@ -90,3 +90,11 @@ func TakeFieldSource(sources map[string]string, field, src string, curEmpty bool
 	sources[field] = src
 	return sources, true
 }
+
+// FieldSourcesFor は新しく作る企業の出所の記録を返す。値が空なら nil。
+func FieldSourcesFor(field, src, value string) map[string]string {
+	if value == "" {
+		return nil
+	}
+	return map[string]string{field: src}
+}

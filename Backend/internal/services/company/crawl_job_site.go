@@ -65,7 +65,7 @@ func (s *CrawlService) executeJobSiteCompanyCrawl(source *models.CrawlSource) er
 			FoundedYear:     extracted.FoundedYear,
 			Location:        extracted.Location,
 			WebsiteURL:      extracted.WebsiteURL,
-			FieldSources:    jobSiteFieldSources(extracted.WebsiteURL),
+			FieldSources:    companyfetch.FieldSourcesFor(companyfetch.FieldWebsiteURL, companyfetch.FieldSrcJobSite, extracted.WebsiteURL),
 			Culture:         extracted.Culture,
 			WorkStyle:       extracted.WorkStyle,
 			WelfareDetails:  extracted.WelfareDetails,
@@ -179,12 +179,4 @@ func setJobSiteWebsiteURL(company *models.Company, url string) {
 	if fs, ok := companyfetch.TakeFieldSource(company.FieldSources, companyfetch.FieldWebsiteURL, companyfetch.FieldSrcJobSite, company.WebsiteURL == ""); ok {
 		company.FieldSources, company.WebsiteURL = fs, url
 	}
-}
-
-// jobSiteFieldSources は求人サイトから新しく作る企業の出所。URL が空なら nil。
-func jobSiteFieldSources(url string) map[string]string {
-	if url == "" {
-		return nil
-	}
-	return map[string]string{companyfetch.FieldWebsiteURL: companyfetch.FieldSrcJobSite}
 }

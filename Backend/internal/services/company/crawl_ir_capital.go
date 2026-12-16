@@ -55,9 +55,9 @@ const (
 	irCapitalTarget = "ir_capital_relations"
 
 	// irCapitalPromptStage / irCapitalPromptVersion は使用量ログ（api_call_logs）の工程と版。本文を変えたら版を上げる。
-	// v2: 返す件数の上限（irMaxItems）をプロンプトとスキーマに入れた。
+	// v2: 返す件数の上限（irMaxItems）をプロンプトとスキーマに入れた。v3: スキーマから maxItems を外した。
 	irCapitalPromptStage   = "ir_capital_relations"
-	irCapitalPromptVersion = "v2"
+	irCapitalPromptVersion = "v3"
 
 	// irMaxPages はトップに加えて読むページ数。irMaxTries はそのために送るリクエストの上限。
 	irMaxPages = 3
@@ -114,7 +114,7 @@ type irCapitalStats struct {
 }
 
 // executeIRCapitalRelations は企業を上限まで読み、IR・プレスリリースの資本関係を保存する。
-// 前回どこまで見たかを source.ProgressCursor（最後に見た企業のID）に持ち、続きから再開する。
+// 前回どこまで見たかを source.ProgressCursor（最後に処理を終えた企業のID）に持ち、続きから再開する。
 // 上限・費用の上限・停止で止まったときはカーソルを残し、最後まで見たときだけ空に戻す。
 func (s *CrawlService) executeIRCapitalRelations(source *models.CrawlSource) error {
 	if s.irStore == nil || s.aiClient == nil {
@@ -135,11 +135,16 @@ func (s *CrawlService) executeIRCapitalRelations(source *models.CrawlSource) err
 		if (after != 0 && uint64(c.ID) >= after) || st.tried >= limit {
 			return nil
 		}
-		lastSeen = c.ID
 		if c.IsGuestEntry || strings.TrimSpace(c.WebsiteURL) == "" {
+			lastSeen = c.ID
 			return nil
 		}
-		return s.importIRCapitalRelations(ctx, c, &st)
+		err := s.importIRCapitalRelations(ctx, c, &st)
+		// 停止で途中まで読んだ会社は見たことにしない（次の実行で読み直す）。1社の期限切れは見たことにする
+		if !errors.Is(ctx.Err(), context.Canceled) {
+			lastSeen = c.ID
+		}
+		return err
 	}, irCapitalTarget)
 	interrupted := errors.Is(err, errCrawlBatchBudget) || errors.Is(err, errCrawlStopped)
 	switch {
@@ -424,10 +429,7 @@ var (
 func capitalFragments(text string, maxRunes int) []string {
 	text = truncateRunesPlain(text, irMaxTextRunes)
 	runes := []rune(text)
-	type span struct {
-		from, to int
-		ok       bool
-	}
+	type span struct{ from, start, to int } // start は断片の最初の「%」の位置（直前の名前の判定に使う）
 	var spans []span
 	byteAt, runeAt, prevTo := 0, 0, 0
 	for _, loc := range irPercentRe.FindAllStringIndex(text, -1) {
@@ -446,22 +448,59 @@ func capitalFragments(text string, maxRunes int) []string {
 			prevTo = to
 			continue
 		}
-		from := max(start-irLeadRunes, prevTo)
-		head := string(runes[max(start-irNameWindowRunes, from):start])
-		ok := irLegalFormRe.MatchString(head) && irCapitalWordRe.MatchString(string(runes[from:to]))
-		spans = append(spans, span{from: from, to: to, ok: ok})
+		spans = append(spans, span{from: max(start-irLeadRunes, prevTo), start: start, to: to})
 		prevTo = to
 	}
 	var frags []string
 	total := 0
 	for _, sp := range spans {
-		if !sp.ok || total+sp.to-sp.from > maxRunes {
+		// 上限に収まらない断片は判定しない（正規表現の判定が大半の時間を占める）
+		if total+sp.to-sp.from > maxRunes {
+			continue
+		}
+		head := string(runes[max(sp.start-irNameWindowRunes, sp.from):sp.start])
+		if !irNamedByCompany(head) || !irCapitalWordRe.MatchString(string(runes[sp.from:sp.to])) {
 			continue
 		}
 		frags = append(frags, string(runes[sp.from:sp.to]))
 		total += sp.to - sp.from
 	}
 	return frags
+}
+
+var (
+	irTokenSplitRe    = regexp.MustCompile(`[\s、。，,（）()「」『』：:・/]+`)
+	irLegalFormOnlyRe = regexp.MustCompile(`^(?:株式会社|有限会社|合同会社|合資会社|合名会社|㈱)$`)
+	// irNameSkipRe は名前ではない語（見出し・資本の語・役職語・数字を含む語）。
+	irNameSkipRe = regexp.MustCompile(`出資|議決権|持分|持株|保有|所有|割合|比率|株主|株式|子会社|関連会社|親会社|資本|取得|異動|間接|直接|うち|` +
+		`所在地|本社|住所|現在|基準日|合計|代表|取締役|役員|社長|会長|CEO|監査役|相談役|顧問|専務|常務|創業者|オーナー|[0-9０-９]`)
+	// irPlaceRe は所在地の語（都道府県で始まる、市区町村郡で終わる）。
+	irPlaceRe = regexp.MustCompile(`^(?:北海道|\p{Han}{2,3}[都府県])|\p{Han}[市区町村郡]$`)
+)
+
+// irNamedByCompany は「%」の直前の名前が法人かを返す。後ろから語を見て、見出し・資本の語・所在地・数字・記号を
+// 飛ばした最初の語が法人格を含む（または直前の語が法人格だけ。「株式会社 架空商事」）ときだけ true。
+// 前のほうに法人の名前があっても、% の直前が個人の名前（「株式会社架空本社 株主名 持株比率 架空花子 30.0%」）なら false。
+func irNamedByCompany(head string) bool {
+	toks := irTokenSplitRe.Split(strings.NewReplacer("（株）", "㈱", "(株)", "㈱").Replace(head), -1)
+	for i := len(toks) - 1; i >= 0; i-- {
+		t := toks[i]
+		switch {
+		case t == "":
+			continue
+		case irLegalFormRe.MatchString(t):
+			return true
+		case irNameSkipRe.MatchString(t) || irPlaceRe.MatchString(t) || !strings.ContainsFunc(t, unicode.IsLetter):
+			continue
+		}
+		for j := i - 1; j >= 0; j-- {
+			if toks[j] != "" {
+				return irLegalFormOnlyRe.MatchString(toks[j])
+			}
+		}
+		return false
+	}
+	return false
 }
 
 // irParenTail は「%」の直後の括弧（中に「%」を含まない）の長さを返す。無ければ 0。
@@ -494,44 +533,56 @@ func irIsContinuation(seg []rune) bool {
 
 // 役職語・大株主に続く氏名（姓名2語まで。区切りのコロンは任意）。
 const (
-	irRoleWords = `代表取締役(?:社長|会長|副社長)?(?:兼(?:社長)?(?:CEO|COO|執行役員|社長執行役員))?|代表執行役(?:社長)?|代表者名?|` +
-		`取締役(?:社長|会長)?|執行役員|社長|会長|CEO|筆頭株主|主要株主|大株主`
-	irNameTok = `[\p{Han}\p{Hiragana}\p{Katakana}ー々]{1,8}`
+	irRoleWords = `代表取締役(?:社長|会長|副社長)?(?:兼(?:社長)?(?:CEO|COO|執行役員|社長執行役員))?|代表執行役(?:社長)?|代表者名?|代表|` +
+		`取締役(?:社長|会長)?|執行役員|社長|会長|CEO|創業者|オーナー|相談役|顧問|監査役|専務|常務|筆頭株主|主要株主|大株主`
+	// irNameTok は氏名の1語（漢字・カタカナ）。ひらがなを含めると「架空太郎が設立」まで1語になる。
+	// ponytail: ひらがなの名（「架空 さくら」）は名の部分が残る。
+	irNameTok = `[\p{Han}\p{Katakana}ー々]{1,8}`
 )
 
 var (
-	irRoleNameRe = regexp.MustCompile(`(` + irRoleWords + `)([ 　]*[：:]?[ 　]*)(` + irNameTok + `)((?:[ 　]` + irNameTok + `)?)`)
-	// irFieldWordRe は氏名の後に続く欄の見出し。2語目がこれなら氏名ではないので残す。
-	irFieldWordRe = regexp.MustCompile(`所在地|本社|住所|出資|議決権|比率|割合|所有|保有|持株|設立|資本金|事業|株式|代表|役員`)
+	irRoleNameRe = regexp.MustCompile(`(` + irRoleWords + `)([ 　]*(?:[：:]|の|である|は)?[ 　]*)(` + irNameTok + `)((?:[ 　]` + irNameTok + `)?)`)
+	// irNotNameRe は語の先頭が欄の見出し・役職語なら氏名ではない（「代表者 所在地 …」「専務 架空太郎 常務 …」の「常務」を食べない）。
+	irNotNameRe = regexp.MustCompile(`^[ 　]*(?:所在地|本社|住所|出資|議決権|比率|割合|所有|保有|持株|設立|資本金|事業|株式|役員|` + irRoleWords + `)`)
 )
 
 // redactRepresentatives は役職語・大株主に続く氏名を伏字にする（「代表者 架空太郎」「代表取締役社長：架空 太郎」
-// 「大株主 架空太郎 35.2%」）。続く語に法人格があれば社名なので残す。
-// ponytail: 役職語の無い氏名は残る。それは capitalFragments が「法人格の無い名前の比率は送らない」で落とす。
+// 「創業者の架空太郎」「大株主 架空太郎 35.2%」）。続く語に法人格があれば社名なので残す。
+// ponytail: 役職語の無い氏名（本文中の「架空太郎氏は」など）は伏字にならない。capitalFragments が落とすのは
+// 「%」の直前が個人の名前の比率だけで、法人の比率の断片（前120字・直後の括弧）に書かれた氏名は外部 LLM へ送られうる。
+// 防ぐには氏名の辞書か固有表現の判定が要る。
 func redactRepresentatives(text string) string {
 	var b strings.Builder
 	last := 0
-	for _, m := range irRoleNameRe.FindAllStringSubmatchIndex(text, -1) {
-		if m[0] < last {
-			continue
+	// 1つずつ探す。2語目を食べなかったときは、その語（「常務」など）から次を探せるようにする
+	for pos := 0; pos < len(text); {
+		rel := irRoleNameRe.FindStringSubmatchIndex(text[pos:])
+		if rel == nil {
+			break
+		}
+		m := make([]int, len(rel))
+		for k, v := range rel {
+			if v >= 0 {
+				v += pos
+			}
+			m[k] = v
 		}
 		label, n1 := text[m[2]:m[3]], text[m[6]:m[7]]
-		// 「株式会社長野…」の「社長」は役職ではない
-		if strings.HasPrefix(label, "社長") && strings.HasSuffix(text[:m[2]], "会") {
-			continue
-		}
-		if irLegalFormRe.MatchString(n1) || irFieldWordRe.MatchString(n1) {
+		// 「株式会社長野…」の「社長」は役職ではない。社名・見出しが続くなら氏名ではない
+		if (strings.HasPrefix(label, "社長") && strings.HasSuffix(text[:m[2]], "会")) ||
+			irLegalFormRe.MatchString(n1) || irNotNameRe.MatchString(n1) {
+			pos = m[3]
 			continue
 		}
 		end := m[7]
 		if m[8] < m[9] {
-			if n2 := text[m[8]:m[9]]; !irLegalFormRe.MatchString(n2) && !irFieldWordRe.MatchString(n2) {
+			if n2 := text[m[8]:m[9]]; !irLegalFormRe.MatchString(n2) && !irNotNameRe.MatchString(n2) {
 				end = m[9]
 			}
 		}
 		b.WriteString(text[last:m[6]])
 		b.WriteString("＊＊＊")
-		last = end
+		last, pos = end, end
 	}
 	b.WriteString(text[last:])
 	return b.String()
@@ -567,8 +618,9 @@ func irCapitalResponseSchema() *appopenai.ResponseSchema {
 		"required":             []string{"relations"},
 		"properties": map[string]any{
 			"relations": map[string]any{
+				// 件数の上限（maxItems）はスキーマに入れない。受け付けないモデル（ファインチューニング済みなど）で毎回 400 になるため。
+				// 上限はプロンプトとコードの切り詰め（irMaxItems）で守る
 				"type":        "array",
-				"maxItems":    irMaxItems,
 				"description": fmt.Sprintf("多くて%d件", irMaxItems),
 				"items": map[string]any{
 					"type":                 "object",

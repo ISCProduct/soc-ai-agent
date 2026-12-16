@@ -232,3 +232,41 @@ func TestSaveUnverifiedCapitalRelation_資本関係以外は拒否(t *testing.T)
 		t.Fatal("資本関係以外はエラーにすべき")
 	}
 }
+
+// 自分の以前の IR の値でも、基準日が新しい値を古い基準日の値で上書きしない（EDINET の取り込みと同じ考え方）。
+func TestSaveUnverifiedCapitalRelation_基準日の古い値で上書きしない(t *testing.T) {
+	cols := []string{"id", "parent_id", "child_id", "relation_type", "ratio", "source_type", "source_url", "verification_status", "data_import_id", "source_as_of", "is_active"}
+	newer := time.Date(2025, 6, 30, 0, 0, 0, 0, time.UTC)
+	older := time.Date(2025, 3, 31, 0, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name      string
+		next      *time.Time
+		wantSaved bool
+	}{
+		{name: "古い基準日なら書かない", next: &older},
+		{name: "同じか新しい基準日なら更新する", next: &newer, wantSaved: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo, mock := newRelationRepoTestDB(t)
+			mock.ExpectBegin()
+			mock.ExpectQuery(selectPairForUpdate).WillReturnRows(sqlmock.NewRows(cols).
+				AddRow(40, 1, 2, "capital_subsidiary", 55.0, "ir", "https://kakuu.example.invalid/ir/", "unverified", "", newer, true))
+			mock.ExpectQuery("SELECT .* FROM `companies`").
+				WillReturnRows(sqlmock.NewRows([]string{"id", "corporate_number"}).AddRow(1, "1111111111111").AddRow(2, "2222222222222"))
+			if tt.wantSaved {
+				mock.ExpectExec("UPDATE `company_relations`").WillReturnResult(sqlmock.NewResult(0, 1))
+			}
+			mock.ExpectCommit()
+			rel := unverifiedIRRelation()
+			rel.SourceAsOf = tt.next
+			saved, err := repo.SaveUnverifiedCapitalRelation(context.Background(), rel)
+			if err != nil || saved != tt.wantSaved {
+				t.Fatalf("saved=%v err=%v, want %v", saved, err, tt.wantSaved)
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatalf("未充足の SQL 期待: %v", err)
+			}
+		})
+	}
+}

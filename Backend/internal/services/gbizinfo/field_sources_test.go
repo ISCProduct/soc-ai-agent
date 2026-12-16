@@ -3,6 +3,7 @@ package gbizinfo
 import (
 	"testing"
 
+	"Backend/internal/companyfetch"
 	"Backend/internal/models"
 )
 
@@ -20,5 +21,20 @@ func TestApplyGBizProfile_ReplacesAIEstimate(t *testing.T) {
 	applyGBizProfile(legacy, profile)
 	if legacy.Location != "取得元不明の値" {
 		t.Errorf("取得元不明の値を上書きした: %q", legacy.Location)
+	}
+}
+
+// SOCAIAGENT-1002: 求人サイト由来の公式サイトURL（job_site）も gBizINFO の公的な値に置き換える。出所の無い既存の値は守る。
+func TestApplyGBizProfile_ReplacesJobSiteURL(t *testing.T) {
+	profile := &models.GBizCompanyProfile{CompanyURL: "https://kakuu.example.invalid/"}
+	jobSite := &models.Company{WebsiteURL: "https://job.example.invalid/", FieldSources: map[string]string{companyfetch.FieldWebsiteURL: companyfetch.FieldSrcJobSite}}
+	applyGBizProfile(jobSite, profile)
+	if jobSite.WebsiteURL != profile.CompanyURL || jobSite.FieldSources[companyfetch.FieldWebsiteURL] != companyfetch.FieldSrcGBiz {
+		t.Errorf("求人サイトのURLが公的な値に置き換わらない: %q %v", jobSite.WebsiteURL, jobSite.FieldSources)
+	}
+	manual := &models.Company{WebsiteURL: "https://manual.example.invalid/"}
+	applyGBizProfile(manual, profile)
+	if manual.WebsiteURL != "https://manual.example.invalid/" {
+		t.Errorf("出所の無い既存の値を置き換えた: %q", manual.WebsiteURL)
 	}
 }

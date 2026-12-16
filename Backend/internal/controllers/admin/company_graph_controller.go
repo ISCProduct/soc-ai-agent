@@ -335,7 +335,7 @@ func (c *AdminCompanyGraphController) upsertNodes(nodes map[string]*scraper.Comp
 				Industry:         node.BusinessCategory,
 				Location:         node.Address,
 				WebsiteURL:       node.Website,
-				FieldSources:     graphWebsiteSources(node.Website),
+				FieldSources:     companyfetch.FieldSourcesFor(companyfetch.FieldWebsiteURL, companyfetch.FieldSrcJobSite, node.Website),
 				SourceType:       "job_site",
 				SourceURL:        sourceURL,
 				SourceFetchedAt:  &now,
@@ -560,12 +560,4 @@ func (c *AdminCompanyGraphController) fetchRelationsWithLLM(ctx context.Context,
 		return &llmExtractedRelations{}, nil
 	}
 	return &result, nil
-}
-
-// graphWebsiteSources はグラフ取込で新しく作る企業の公式サイトURLの出所（求人サイト）。URL が空なら nil。
-func graphWebsiteSources(url string) map[string]string {
-	if url == "" {
-		return nil
-	}
-	return map[string]string{companyfetch.FieldWebsiteURL: companyfetch.FieldSrcJobSite}
 }

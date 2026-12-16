@@ -90,7 +90,8 @@ func (r *CompanyRelationRepository) saveUnverifiedCapitalRelation(ctx context.Co
 				reverse = append(reverse, row.ID)
 			}
 		}
-		if same != nil && !same.IsActive {
+		// 無効の行は復活させない。自分の以前の値でも、基準日の新しい値を古い値で上書きしない（EDINET と同じ判定）
+		if same != nil && (!same.IsActive || !canOverwriteRelation(*same, *rel)) {
 			return nil
 		}
 		if same == nil {
