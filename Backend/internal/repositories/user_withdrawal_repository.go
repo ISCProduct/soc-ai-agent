@@ -192,6 +192,11 @@ func hardDeleteUserData(tx *gorm.DB, userID uint, collectiveAnonymousID string) 
 		return err
 	}
 
+	// 利用規約・プライバシーポリシーの同意は、学生本人の物理パージまで保持する。
+	if err := tx.Where("subject_type = ? AND subject_id = ?", models.TermsSubjectUser, userID).Delete(&models.TermsConsent{}).Error; err != nil {
+		return err
+	}
+
 	// 個人の AI 利用上限。scope_id は外部キーを持てないので明示的に消す。
 	if err := tx.Where("scope = ? AND scope_id = ?", models.AIBudgetScopeUser, userID).Delete(&models.AIBudgetSetting{}).Error; err != nil {
 		return err

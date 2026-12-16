@@ -2,6 +2,7 @@ import { BACKEND_URL } from '../backend-url'
 import { AUTH_REFRESH_TIMEOUT_MS, fetchAndReadWithTimeout, fetchWithTimeout } from '../fetch-timeout'
 import { extractTenantSlug, isSameSiteTenantUrl } from '../tenant'
 import { clearChatSessionOnEnd } from '@/components/mui-chat/utils'
+import { TermsVersionError, type TermsVersions } from '@/lib/terms'
 
 // middleware.tsを経由しない直接Backend fetch用に、現在のHostから学園slugヘッダーを組み立てる
 function getTenantHeaders(): Record<string, string> {
@@ -299,6 +300,7 @@ export const authService = {
     certificationsAcquired: string,
     certificationsInProgress: string,
     registrationToken?: string,
+    termsVersions?: TermsVersions,
   ): Promise<AuthResponse> {
     let promoteGuest = this.isGuestSession()
     if (promoteGuest) {
@@ -329,11 +331,13 @@ export const authService = {
         certifications_in_progress: certificationsInProgress,
         registration_token: registrationToken,
         promote_guest: promoteGuest,
+        ...termsVersions,
       }),
     })
     if (!res.ok) {
       const fallback = '登録に失敗しました。時間をおいて再度お試しください。'
       const data: unknown = await res.json().catch(() => null)
+      if ((data as { code?: unknown } | null)?.code === 'TERMS_VERSIONS_REQUIRED') throw new TermsVersionError()
       const redirect = tenantRedirectFrom(res.status, data)
       if (redirect) throw redirect
       const raw = (data as { error?: unknown } | null)?.error
@@ -553,7 +557,7 @@ export const authService = {
    * 終わりを待てるように Promise を返す。Cookie の削除が終わる前に次のログインが済むと、
    * 遅れて届いた削除の応答が新しい Cookie を消すため（SOCAIAGENT-845）。失敗しても解決する。
    */
-  logout(): Promise<void> {
+  logout(reportFailure = false): Promise<void> {
     adminTokenCheckedAt = 0
     // ユーザー情報を削除（トークンは httpOnly Cookie にしか無く、下の DELETE で消す）
     getSessionStorage()?.removeItem(AUTH_USER_KEY)
@@ -572,8 +576,12 @@ export const authService = {
 
     // httpOnly Cookieを削除。通信が止まってもログアウトの操作を止めないよう、5秒で諦める
     return fetch('/api/auth/session', { method: 'DELETE', signal: AbortSignal.timeout(5_000) }).then(
-      () => undefined,
-      () => undefined,
+      (response) => {
+        if (reportFailure && !response.ok) throw new Error('ログアウトできませんでした。')
+      },
+      (error: unknown) => {
+        if (reportFailure) throw error
+      },
     )
   },
 }

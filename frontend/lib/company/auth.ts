@@ -1,3 +1,5 @@
+import { TermsVersionError, type TermsVersions } from '@/lib/terms'
+
 const COMPANY_AUTH_USER_KEY = 'company_user'
 
 function getSessionStorage(): Storage | null {
@@ -82,6 +84,7 @@ async function companyAuthFailureMessage(res: Response, fallback: string): Promi
   if (res.status === 429) {
     return '試行回数の上限に達しました。しばらく時間をおいて再度お試しください。'
   }
+  if (res.status === 400 && body.code === 'TERMS_VERSIONS_REQUIRED') throw new TermsVersionError()
   if (res.status === 503) {
     return '現在この機能を利用できません。時間をおいて再度お試しください。'
   }
@@ -154,10 +157,17 @@ export const companyAuthService = {
     return {}
   },
 
-  logout() {
+  logout(reportFailure = false): Promise<void> {
     getSessionStorage()?.removeItem(COMPANY_AUTH_USER_KEY)
     // httpOnly Cookieを削除（Backend側でリフレッシュトークンも失効させる）
-    fetch('/api/company-auth/session', { method: 'DELETE' }).catch(() => {})
+    return fetch('/api/company-auth/session', { method: 'DELETE', signal: AbortSignal.timeout(5_000) }).then(
+      (response) => {
+        if (reportFailure && !response.ok) throw new Error('ログアウトできませんでした。')
+      },
+      (error: unknown) => {
+        if (reportFailure) throw error
+      },
+    )
   },
 
   async login(email: string, password: string): Promise<CompanyAuthResponse> {
@@ -169,6 +179,7 @@ export const companyAuthService = {
     name: string
     email: string
     password: string
+    termsVersions?: TermsVersions
   }): Promise<CompanyAuthResponse> {
     return postCompanyAuth(
       'register',
@@ -177,13 +188,14 @@ export const companyAuthService = {
         name: input.name,
         email: input.email,
         password: input.password,
+        ...input.termsVersions,
       },
       'アカウントの作成に失敗しました。時間をおいて再度お試しください。',
     )
   },
 
-  async acceptInvite(token: string, password: string, name?: string): Promise<CompanyAuthResponse> {
-    return postCompanyAuth('accept-invite', { token, password, name }, '招待の受諾に失敗しました。招待メールのリンクから開き直してください。')
+  async acceptInvite(token: string, password: string, name?: string, termsVersions?: TermsVersions): Promise<CompanyAuthResponse> {
+    return postCompanyAuth('accept-invite', { token, password, name, ...termsVersions }, '招待の受諾に失敗しました。招待メールのリンクから開き直してください。')
   },
 
   // パスワード再設定メールを要求する。アカウントの存在有無を漏らさないため

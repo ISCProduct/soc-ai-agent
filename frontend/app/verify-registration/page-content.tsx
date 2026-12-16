@@ -15,6 +15,8 @@ import {
 } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
 import { authService } from '@/lib/auth'
+import { TermsConsentField, useTermsConsent } from '@/components/auth/TermsConsentField'
+import { TermsVersionError } from '@/lib/terms'
 import { CERTIFICATION_OPTIONS, joinCertifications } from '@/lib/profile'
 
 function VerifyRegistrationContent() {
@@ -34,6 +36,7 @@ function VerifyRegistrationContent() {
   const [certificationsInProgress, setCertificationsInProgress] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState('')
+  const consent = useTermsConsent()
 
   useEffect(() => {
     if (!token) {
@@ -54,6 +57,7 @@ function VerifyRegistrationContent() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (!consent.canSubmit || submitting) return
     setSubmitError('')
     setSubmitting(true)
     try {
@@ -65,10 +69,12 @@ function VerifyRegistrationContent() {
         joinCertifications(certificationsAcquired),
         certificationsInProgress,
         token,
+        consent.versions,
       )
       await authService.saveAuth(response)
       router.push('/')
     } catch (err: unknown) {
+      if (err instanceof TermsVersionError) consent.reload()
       setSubmitError(err instanceof Error ? err.message : String(err))
     } finally {
       setSubmitting(false)
@@ -174,12 +180,13 @@ function VerifyRegistrationContent() {
               minRows={2}
               sx={{ mb: 3 }}
             />
+            <TermsConsentField consent={consent} disabled={submitting} />
             <Button
               type="submit"
               fullWidth
               variant="contained"
               size="large"
-              disabled={submitting}
+              disabled={submitting || !consent.canSubmit}
             >
               {submitting ? <CircularProgress size={24} /> : '登録を完了する'}
             </Button>

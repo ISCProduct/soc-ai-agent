@@ -65,6 +65,25 @@ func (r *CompanyUserRepository) FindByInviteTokenHash(hash string) (*models.Comp
 	return &m, nil
 }
 
+// AcceptInvite は、まだ使われていない招待に同意履歴とパスワードを一緒に保存する。
+func (r *CompanyUserRepository) AcceptInvite(user *models.CompanyUser, tokenHash string) (bool, error) {
+	var activated bool
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&models.CompanyUser{}).
+			Where("id = ? AND invite_token_hash = ? AND password = '' AND disabled_at IS NULL", user.ID, tokenHash).
+			Updates(map[string]any{
+				"password": user.Password, "name": user.Name,
+				"invite_token_hash": nil, "invite_expires_at": nil,
+			})
+		if res.Error != nil || res.RowsAffected == 0 {
+			return res.Error
+		}
+		activated = true
+		return appendTermsConsent(tx, models.TermsSubjectCompanyUser, user.ID, user.RegistrationConsent)
+	})
+	return activated && err == nil, err
+}
+
 // FindByPasswordResetTokenHash はパスワードリセットトークンの SHA-256 hex で検索する。
 func (r *CompanyUserRepository) FindByPasswordResetTokenHash(hash string) (*models.CompanyUser, error) {
 	var m models.CompanyUser
@@ -140,7 +159,7 @@ func (r *CompanyUserRepository) CreateOwnerWithCompany(company *models.Company, 
 			}
 			return err
 		}
-		return nil
+		return appendTermsConsent(tx, models.TermsSubjectCompanyUser, user.ID, user.RegistrationConsent)
 	})
 }
 

@@ -9,6 +9,7 @@ import (
 	"Backend/internal/services/refreshtoken"
 	"Backend/internal/services/shared"
 	"Backend/internal/services/tenantbinding"
+	"Backend/internal/terms"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -128,6 +129,11 @@ func (c *AuthController) Register(ctx echo.Context) error {
 	if err := ctx.Validate(&req); err != nil {
 		return err
 	}
+	accepted, err := terms.PolicyFromContext(ctx.Request().Context()).Registration(req.Versions)
+	if err != nil {
+		return httpapi.NewAPIError(http.StatusBadRequest, "TERMS_VERSIONS_REQUIRED", err.Error())
+	}
+	req.Versions = accepted
 
 	promoteGuestUserID, err := c.guestUserIDForPromotion(ctx, req)
 	if err != nil {

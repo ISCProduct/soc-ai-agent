@@ -3,6 +3,7 @@ package companyauth
 import (
 	"Backend/domain/repository"
 	"Backend/internal/services/shared"
+	"Backend/internal/terms"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -54,6 +55,7 @@ type InviteRequest struct {
 }
 
 type RegisterRequest struct {
+	terms.Versions
 	CompanyName string `json:"company_name"`
 	Name        string `json:"name"`
 	Email       string `json:"email"`
@@ -66,6 +68,7 @@ type LoginRequest struct {
 }
 
 type AcceptInviteRequest struct {
+	terms.Versions
 	Token    string `json:"token"`
 	Password string `json:"password"`
 	Name     string `json:"name"`
@@ -301,10 +304,11 @@ func (s *CompanyUserService) Register(req RegisterRequest) (*AuthResponse, error
 		IsGuestEntry:  false,
 	}
 	created := &models.CompanyUser{
-		Email:    emailAddr,
-		Password: string(hashed),
-		Name:     name,
-		Role:     models.CompanyUserRoleOwner,
+		Email:               emailAddr,
+		Password:            string(hashed),
+		Name:                name,
+		Role:                models.CompanyUserRoleOwner,
+		RegistrationConsent: req.Versions,
 	}
 	if err := s.users.CreateOwnerWithCompany(company, created); err != nil {
 		if errors.Is(err, repository.ErrCompanyUserEmailTaken) {
@@ -326,7 +330,8 @@ func (s *CompanyUserService) AcceptInvite(req AcceptInviteRequest) (*AuthRespons
 		return nil, err
 	}
 
-	user, err := s.users.FindByInviteTokenHash(hashToken(token))
+	tokenHash := hashToken(token)
+	user, err := s.users.FindByInviteTokenHash(tokenHash)
 	if err != nil {
 		return nil, err
 	}
@@ -353,8 +358,13 @@ func (s *CompanyUserService) AcceptInvite(req AcceptInviteRequest) (*AuthRespons
 	if name != "" {
 		user.Name = name
 	}
-	if err := s.users.Update(user); err != nil {
+	user.RegistrationConsent = req.Versions
+	activated, err := s.users.AcceptInvite(user, tokenHash)
+	if err != nil {
 		return nil, err
+	}
+	if !activated {
+		return nil, ErrInviteNotFound
 	}
 	return s.buildAuthResponse(user, true)
 }

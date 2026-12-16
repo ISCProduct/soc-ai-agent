@@ -78,6 +78,7 @@ func TestCollectInterviewAndResumeIDs(t *testing.T) {
 // 逆に増やすときは、意図したものであることを、この一覧の更新で明示する。
 // 並びは削除の順序(子から先に消す)なので、順序も固定する。
 var hardDeleteTargets = []string{
+	"TermsConsent",
 	"AIBudgetSetting",
 	"UserRefreshToken",
 	"SessionValidation",

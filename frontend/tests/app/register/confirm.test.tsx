@@ -1,8 +1,9 @@
 /**
  * @jest-environment jsdom
  */
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import RegisterConfirmPage from '@/app/register/confirm/page-content'
+import { authService } from '@/lib/auth'
 
 jest.mock('next/navigation', () => ({
   useRouter: () => ({ push: jest.fn() }),
@@ -18,6 +19,20 @@ jest.mock('@/lib/auth', () => ({
 }))
 
 describe('RegisterConfirmPage', () => {
+  const versions = { terms_version: '2026-12-16', privacy_version: '2026-11-19' }
+  const originalFetch = global.fetch
+
+  beforeEach(() => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ ...versions, registration_required: true }),
+    })
+  })
+
+  afterEach(() => {
+    global.fetch = originalFetch
+    jest.clearAllMocks()
+  })
   // 新規アカウントのパスワード設定画面。autoComplete が無いとブラウザ／パスワード
   // マネージャーが「新しいパスワード」欄と認識せず、生成・確認欄への反映・保存が
   // 働かない（#1479）。/reset-password と同じ new-password を両欄に付ける。
@@ -36,5 +51,22 @@ describe('RegisterConfirmPage', () => {
     render(<RegisterConfirmPage />)
 
     expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('会員登録の完了')
+  })
+
+  it('現行版への同意をチェックしてから登録する', async () => {
+    render(<RegisterConfirmPage />)
+    fireEvent.change(await screen.findByLabelText('お名前 *'), { target: { value: 'テスト学生' } })
+    fireEvent.change(screen.getByLabelText('パスワード *'), { target: { value: 'example-pass' } })
+    fireEvent.change(screen.getByLabelText('パスワード（確認） *'), { target: { value: 'example-pass' } })
+    const checkbox = await screen.findByRole('checkbox')
+    const submit = screen.getByRole('button', { name: '登録を完了する' })
+    expect(submit).toBeDisabled()
+    expect(checkbox).not.toBeChecked()
+    fireEvent.click(checkbox)
+    expect(submit).toBeEnabled()
+    fireEvent.click(submit)
+    await waitFor(() => expect(authService.register).toHaveBeenCalledWith(
+      'student@example.com', 'example-pass', 'テスト学生', '新卒', '', '', 'dummy-token', versions,
+    ))
   })
 })
