@@ -117,7 +117,7 @@ test.describe('レスポンシブ: 結果画面の列揃え', () => {
       route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(RECOMMENDATIONS) }),
     )
 
-    for (const width of [2000, 1440, 1024]) {
+    for (const width of [2000, 1440, 1024, 375]) {
       await page.setViewportSize({ width, height: 900 })
       await page.goto('/results?user_id=1&session_id=layout-check')
 
@@ -125,6 +125,7 @@ test.describe('レスポンシブ: 結果画面の列揃え', () => {
       await expect(heading).toBeVisible()
       const firstRow = page.locator('ol > li').first()
       await expect(firstRow).toBeVisible()
+      await expect(firstRow.getByText('適合度', { exact: true })).toHaveCSS('font-size', '14px')
 
       const h = await heading.boundingBox()
       const r = await firstRow.boundingBox()

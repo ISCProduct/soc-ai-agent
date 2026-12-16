@@ -41,18 +41,18 @@ export function ResultsHeader({ companyCount, favoritesOnly, isProvisional, diag
             今の診断結果はそのまま引き継がれます。
           </Alert>
         )}
-        <Typography component="h1" sx={{ fontSize: { xs: 24, md: 28 }, fontWeight: 700, color: UI.ink, lineHeight: 1.35, mb: 1.5 }}>
+        <Typography variant="h4" component="h1" sx={{ typography: { xs: 'h5', md: 'h4' }, fontWeight: 700, color: UI.ink, lineHeight: { xs: 1.35, md: 1.35 }, mb: 1.5 }}>
           {favoritesOnly ? `お気に入りにした${companyCount}社` : `あなたに近い${companyCount}社`}
         </Typography>
         <Box sx={{ display: 'grid', gap: 0.5, maxWidth: { md: 780 } }}>
-          <Typography sx={{ fontSize: { xs: 15, md: 16 }, color: UI.inkSoft, lineHeight: { xs: 1.85, md: '28px' } }}>
+          <Typography variant="body1" sx={{ color: UI.inkSoft, lineHeight: { xs: 1.85, md: 1.75 } }}>
             {favoritesOnly
               ? '今までの診断でお気に入りにした企業です。同じ企業は1社にまとめています。適合度は、いちばん新しい診断のものです。'
               : '回答の傾向と、企業が重視する点を突き合わせた順に並べています。順位はAIが回答から推定したもので、企業の良し悪しを決めるものではありません。'}
           </Typography>
           {companyCount > 1 && band && Number.isFinite(band.min) && Number.isFinite(band.max) &&
             band.max - band.min <= NARROW_BAND_SPAN && (
-            <Typography sx={{ fontSize: { xs: 15, md: 16 }, color: UI.inkSoft, lineHeight: { xs: 1.85, md: '28px' } }}>
+            <Typography variant="body1" sx={{ color: UI.inkSoft, lineHeight: { xs: 1.85, md: 1.75 } }}>
               {band.min === band.max
                 ? `適合度はどれも${band.min}で、差はありません。上から順に決める必要はありません。`
                 : `適合度は${band.min}〜${band.max}に収まっていて差はわずかです。上から順に決める必要はありません。`}
