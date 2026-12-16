@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"Backend/internal/models"
+	"Backend/internal/services/auth"
 	"Backend/internal/services/tenantbinding"
 	"Backend/internal/services/tenantbinding/bindingtest"
 )
@@ -38,10 +39,18 @@ func runBindingCases(t *testing.T, provider string, cases []bindingCase) {
 			svc.SetTenantBinder(binder)
 
 			var err error
+			var resp *auth.AuthResponse
 			if provider == "google" {
-				_, err = svc.HandleGoogleCallback(fake.ctx(), "code", tt.host)
+				resp, err = svc.HandleGoogleCallback(fake.ctx(), "code", tt.host)
 			} else {
-				_, err = svc.HandleGitHubCallback(fake.ctx(), "code", tt.host)
+				resp, err = svc.HandleGitHubCallback(fake.ctx(), "code", tt.host)
+			}
+			// 学園への案内（tenant_redirect）は、学園へ受け渡す認証情報も返す。拒否は返さない（SOCAIAGENT-988）
+			if tt.wantErr == "tenant_redirect" && (resp == nil || resp.UserToken == "") {
+				t.Fatalf("resp = %+v, want 受け渡す認証情報", resp)
+			}
+			if tt.wantErr != "" && tt.wantErr != "tenant_redirect" && resp != nil {
+				t.Fatal("拒否なのに認証情報を返した")
 			}
 			if tt.wantErr == "" && err != nil {
 				t.Fatalf("err = %v, want ログインできる", err)

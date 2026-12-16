@@ -143,6 +143,9 @@ type RegisterRequest struct {
 type LoginRequest struct {
 	Email    string `json:"email"    validate:"required"`
 	Password string `json:"password" validate:"required"`
+	// HandoffBind はルートのホストで始めたログインの照合値（base64url(SHA-256(verifier))）。
+	// あれば学園のサブドメインへの案内のときに、そこで交換する使い捨てコードを出す（SOCAIAGENT-988）。
+	HandoffBind string `json:"handoff_bind,omitempty"`
 }
 
 // UpdateProfileRequest プロフィール更新リクエスト
