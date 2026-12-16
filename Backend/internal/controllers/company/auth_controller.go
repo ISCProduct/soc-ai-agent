@@ -63,7 +63,7 @@ func (c *CompanyAuthController) AcceptInvite(ctx echo.Context) error {
 		return httpapi.NewAPIError(http.StatusBadRequest, "TERMS_VERSIONS_REQUIRED", err.Error())
 	}
 	req.Versions = accepted
-	resp, err := c.svc.AcceptInvite(req)
+	resp, err := c.svc.AcceptInvite(ctx.Request().Context(), req)
 	if err != nil {
 		return mapCompanyAuthError(err)
 	}

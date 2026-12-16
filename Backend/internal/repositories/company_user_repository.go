@@ -3,6 +3,7 @@ package repositories
 import (
 	"Backend/domain/repository"
 	"Backend/internal/models"
+	"context"
 	"errors"
 	"strings"
 	"time"
@@ -66,9 +67,9 @@ func (r *CompanyUserRepository) FindByInviteTokenHash(hash string) (*models.Comp
 }
 
 // AcceptInvite は、まだ使われていない招待に同意履歴とパスワードを一緒に保存する。
-func (r *CompanyUserRepository) AcceptInvite(user *models.CompanyUser, tokenHash string) (bool, error) {
+func (r *CompanyUserRepository) AcceptInvite(ctx context.Context, user *models.CompanyUser, tokenHash string) (bool, error) {
 	var activated bool
-	err := r.db.Transaction(func(tx *gorm.DB) error {
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		res := tx.Model(&models.CompanyUser{}).
 			Where("id = ? AND invite_token_hash = ? AND password = '' AND disabled_at IS NULL", user.ID, tokenHash).
 			Updates(map[string]any{

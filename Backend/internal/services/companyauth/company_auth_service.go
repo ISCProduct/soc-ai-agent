@@ -319,7 +319,7 @@ func (s *CompanyUserService) Register(req RegisterRequest) (*AuthResponse, error
 	return s.buildAuthResponse(created, true)
 }
 
-func (s *CompanyUserService) AcceptInvite(req AcceptInviteRequest) (*AuthResponse, error) {
+func (s *CompanyUserService) AcceptInvite(ctx context.Context, req AcceptInviteRequest) (*AuthResponse, error) {
 	token := strings.TrimSpace(req.Token)
 	password := req.Password
 	name := strings.TrimSpace(req.Name)
@@ -359,7 +359,7 @@ func (s *CompanyUserService) AcceptInvite(req AcceptInviteRequest) (*AuthRespons
 		user.Name = name
 	}
 	user.RegistrationConsent = req.Versions
-	activated, err := s.users.AcceptInvite(user, tokenHash)
+	activated, err := s.users.AcceptInvite(ctx, user, tokenHash)
 	if err != nil {
 		return nil, err
 	}

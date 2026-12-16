@@ -20,7 +20,7 @@ func TestCompanyPasswordPaths_UseSharedValidation(t *testing.T) {
 			return err
 		}},
 		{name: "招待受諾", call: func(svc *CompanyUserService, pw string) error {
-			_, err := svc.AcceptInvite(AcceptInviteRequest{Token: "tok", Password: pw})
+			_, err := svc.AcceptInvite(t.Context(), AcceptInviteRequest{Token: "tok", Password: pw})
 			return err
 		}},
 		{name: "再設定", call: func(svc *CompanyUserService, pw string) error {
