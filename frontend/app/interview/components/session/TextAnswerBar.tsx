@@ -57,8 +57,12 @@ export default function TextAnswerBar({ disabled, onSubmit }: Props) {
             color: CALL.ink,
             '& fieldset, &:hover fieldset': { borderColor: CALL.line },
             '&.Mui-focused fieldset': { borderColor: CALL.ink },
+            '& textarea.Mui-disabled': { WebkitTextFillColor: CALL.muted },
+            '& textarea::placeholder': { color: CALL.muted, opacity: 1 },
           },
-          '& .MuiInputLabel-root, & .MuiInputLabel-root.Mui-focused': { color: CALL.muted },
+          '& .MuiInputLabel-root, & .MuiInputLabel-root.Mui-focused, & .MuiInputLabel-root.Mui-disabled': {
+            color: CALL.muted,
+          },
         }}
       />
       <Button

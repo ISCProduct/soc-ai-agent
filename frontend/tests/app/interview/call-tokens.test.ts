@@ -30,6 +30,7 @@ describe('AI面接の高コントラスト配色', () => {
       [colors.ink, colors.panel],
       [colors.soft, colors.panel],
       [colors.muted, colors.stage],
+      [colors.muted, colors.panel],
       [colors.muted, colors.control],
       [colors.ink, colors.pressed],
       [colors.ink, colors.danger],

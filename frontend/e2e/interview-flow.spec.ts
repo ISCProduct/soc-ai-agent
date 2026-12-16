@@ -66,12 +66,12 @@ function silentWav(): Buffer {
 }
 
 /** /start-turn・/turn と同じ形の multipart（1つ目が JSON のメタ、2つ目が音声）を返す。 */
-async function fulfillTurn(route: Route, meta: Record<string, unknown>) {
+async function fulfillTurn(route: Route, meta: Record<string, unknown>, audio = silentWav()) {
   const boundary = 'e2e-turn-boundary'
   const body = Buffer.concat([
     Buffer.from(`--${boundary}\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(meta)}\r\n`),
     Buffer.from(`--${boundary}\r\nContent-Type: audio/wav\r\n\r\n`),
-    silentWav(),
+    audio,
     Buffer.from(`\r\n--${boundary}--\r\n`),
   ])
   await route.fulfill({ status: 200, headers: { 'Content-Type': `multipart/mixed; boundary=${boundary}` }, body })
@@ -84,6 +84,8 @@ type Options = {
   failedPolls?: number
   /** /turn を失敗させる */
   turnFails?: boolean
+  /** 質問音声なしの応答で、文字回答欄を表示する */
+  skipQuestionAudio?: boolean
 }
 
 async function mockInterviewApis(page: Page, opts: Options = {}) {
@@ -105,7 +107,11 @@ async function mockInterviewApis(page: Page, opts: Options = {}) {
     if (path === '/api/bff/interviews' && method === 'POST') return json(route, session)
     if (path === `/api/bff/interviews/${SESSION_ID}/start`) return json(route, { ...session, status: 'in_progress' })
     if (path === `/api/bff/interviews/${SESSION_ID}/start-turn`) {
-      return fulfillTurn(route, { ai_text: QUESTION_1, total_questions: '3', question_source: 'plan' })
+      return fulfillTurn(
+        route,
+        { ai_text: QUESTION_1, total_questions: '3', question_source: 'plan' },
+        opts.skipQuestionAudio ? Buffer.alloc(0) : undefined,
+      )
     }
     if (path === `/api/bff/interviews/${SESSION_ID}/turn`) {
       calls.turn++
@@ -233,7 +239,7 @@ test.describe('AI 面接の本編フロー', () => {
 
   test('高コントラストの配色が通話と結果に反映される', async ({ page }) => {
     await page.addInitScript(() => window.localStorage.setItem('student-theme-mode', 'high-contrast'))
-    await mockInterviewApis(page)
+    await mockInterviewApis(page, { skipQuestionAudio: true })
     await joinInterview(page)
 
     await expect(page.locator('[data-surface="night"]').first()).toHaveCSS('background-color', 'rgb(0, 0, 0)')
@@ -245,6 +251,8 @@ test.describe('AI 面接の本編フロー', () => {
     await talk.click()
     await expect(page.getByText('録音中', { exact: true })).toBeVisible()
     await expect(page.getByRole('button', { name: '話し終わった' })).toHaveCSS('background-color', 'rgb(179, 38, 53)')
+    await expect(page.getByRole('textbox', { name: '文字で回答' })).toBeDisabled()
+    await expect(page.locator('label', { hasText: '文字で回答' })).toHaveCSS('color', 'rgb(227, 227, 227)')
 
     await endInterview(page)
     await expect(page.getByText('改善点', { exact: true })).toHaveCSS('color', 'rgb(117, 64, 0)')
