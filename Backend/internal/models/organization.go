@@ -2,6 +2,8 @@ package models
 
 import (
 	"encoding/json"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -33,8 +35,11 @@ type Organization struct {
 	Plan              string     `gorm:"size:20;not null;default:'free';index" json:"plan"`
 	ContractStartDate *time.Time `gorm:"type:date" json:"contract_start_date,omitempty"`
 	ContractEndDate   *time.Time `gorm:"type:date" json:"contract_end_date,omitempty"`
-	CreatedAt         time.Time  `json:"created_at"`
-	UpdatedAt         time.Time  `json:"updated_at"`
+	// EmailDomains は学園のメールのドメイン（SOCAIAGENT-987）。カンマ区切り・小文字。JSON では配列で返す。
+	// システム管理者だけが変えられる。ログイン・新規登録で学園を判別するのに使う。
+	EmailDomains string    `gorm:"size:1000;not null;default:''" json:"-"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
 }
 
 func (Organization) TableName() string {
@@ -46,13 +51,31 @@ func (o Organization) MarshalJSON() ([]byte, error) {
 	type alias Organization
 	return json.Marshal(struct {
 		alias
-		ContractStartDate *string `json:"contract_start_date,omitempty"`
-		ContractEndDate   *string `json:"contract_end_date,omitempty"`
+		ContractStartDate *string  `json:"contract_start_date,omitempty"`
+		ContractEndDate   *string  `json:"contract_end_date,omitempty"`
+		EmailDomains      []string `json:"email_domains"`
 	}{
 		alias:             alias(o),
 		ContractStartDate: formatDateOnly(o.ContractStartDate),
 		ContractEndDate:   formatDateOnly(o.ContractEndDate),
+		EmailDomains:      o.EmailDomainList(),
 	})
+}
+
+// EmailDomainList は学園のメールのドメインの一覧（小文字）。設定が無ければ空のスライス。
+func (o Organization) EmailDomainList() []string {
+	return SplitEmailDomains(o.EmailDomains)
+}
+
+// SplitEmailDomains はカンマ区切りのドメインを、小文字・前後の空白なし・重複なしの一覧にする。空の要素は捨てる。
+func SplitEmailDomains(s string) []string {
+	out := []string{}
+	for v := range strings.SplitSeq(s, ",") {
+		if v = strings.ToLower(strings.TrimSpace(v)); v != "" && !slices.Contains(out, v) {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 func formatDateOnly(t *time.Time) *string {
