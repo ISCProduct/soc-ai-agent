@@ -114,6 +114,16 @@ func (r CompanyRelation) SourceRank() int {
 	return 1
 }
 
+// PublicRatio は API で返してよい出資比率を返す。出典の無い行（SourceRank 0。AI 推定・旧データ）の比率は返さない（SOCAIAGENT-1001）。
+// 比率を JSON に載せる経路（公開の関係・相関図・管理の関係グラフ）は必ずここを通す。
+// ponytail: 説明が書き換わったシードの行（法人番号でしか見分けられない）は 0 になり、比率を返さない。
+func (r CompanyRelation) PublicRatio() *float64 {
+	if r.SourceRank() == 0 {
+		return nil
+	}
+	return r.Ratio
+}
+
 // HasConfirmedSource は確認済み・出典つき・取込・シードの関係かどうか（SourceRank > 0）を返す。
 // これらの比率と説明は根拠があるので、AI 取得の保存で書き換えない（SOCAIAGENT-1000）。
 func (r CompanyRelation) HasConfirmedSource() bool {

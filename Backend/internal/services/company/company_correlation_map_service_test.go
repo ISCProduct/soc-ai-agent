@@ -331,21 +331,26 @@ func TestCompanyCorrelationMapService_Build_RatioJSON(t *testing.T) {
 		{ID: 1, IsActive: true, Name: "起点", NameReading: "きてん"},
 		{ID: 2, IsActive: true, Name: "子会社A", NameReading: "あ"},
 		{ID: 3, IsActive: true, Name: "子会社B", NameReading: "い"},
+		{ID: 4, IsActive: true, Name: "子会社C", NameReading: "う"},
 	}, nil)
 
-	known := 45.0
+	known, estimated := 45.0, 100.0
 	withRatio := capitalRel(1, 3, "capital_subsidiary")
 	withRatio.Ratio = &known
+	withRatio.SourceURL = "https://example.com/report.pdf" // 出典つき
+	noSource := capitalRel(1, 4, "capital_subsidiary")
+	noSource.Ratio = &estimated // 出典の無い比率（AI 推定）
 	relRepo := &relationRepoMock{}
 	relRepo.On("GetMarketInfoByCompanyIDs", mock.Anything).Return(map[uint]*models.CompanyMarketInfo{}, nil)
 	relRepo.On("GetRelationsByCompanyIDs", mock.Anything).Return([]models.CompanyRelation{
 		capitalRel(1, 2, "capital_subsidiary"), // 比率が空
 		withRatio,
+		noSource,
 	}, nil)
 
 	got, err := company.NewCompanyCorrelationMapService(companyRepo, relRepo).Build(context.Background(), 1)
 	require.NoError(t, err)
-	require.Len(t, got.CapitalEdges, 2)
+	require.Len(t, got.CapitalEdges, 3)
 
 	tests := []struct {
 		childID uint
@@ -353,7 +358,8 @@ func TestCompanyCorrelationMapService_Build_RatioJSON(t *testing.T) {
 		want    any
 	}{
 		{2, false, nil}, // 比率が空なら ratio のキー自体を出さない
-		{3, true, 45.0}, // 比率があればその値
+		{3, true, 45.0}, // 出典つきの比率はその値
+		{4, false, nil}, // 出典の無い比率は返さない（SOCAIAGENT-1001）
 	}
 	byChild := map[uint]company.CorrelationMapCapitalEdge{}
 	for _, edge := range got.CapitalEdges {
