@@ -134,8 +134,11 @@ func (s *ProfileService) Update(ctx context.Context, companyID uint, in ProfileI
 	if in.FoundedYear != nil {
 		company.FoundedYear = *in.FoundedYear
 	}
-	if in.EmployeeCount != nil {
+	if in.EmployeeCount != nil && *in.EmployeeCount != company.EmployeeCount {
 		company.EmployeeCount = *in.EmployeeCount
+		// 基準（連結・単体）は前の人数のもの。自己申告では基準を入力できないので、人数を変えたら基準を空にする。
+		// 残すと、たとえば「連結」で登録された企業が単体の人数に直しても、新しい人数が連結として扱われる。
+		company.EmployeeCountBasis = ""
 	}
 
 	if err := s.repo.SaveSelfDeclaredProfile(ctx, company, changedProfileColumns(&before, company)); err != nil {
@@ -161,6 +164,7 @@ func changedProfileColumns(before, after *models.Company) []string {
 		{"website_url", before.WebsiteURL != after.WebsiteURL},
 		{"founded_year", before.FoundedYear != after.FoundedYear},
 		{"employee_count", before.EmployeeCount != after.EmployeeCount},
+		{"employee_count_basis", before.EmployeeCountBasis != after.EmployeeCountBasis},
 		{"main_business", before.MainBusiness != after.MainBusiness},
 		{"culture", before.Culture != after.Culture},
 		{"work_style", before.WorkStyle != after.WorkStyle},

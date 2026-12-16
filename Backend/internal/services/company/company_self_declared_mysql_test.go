@@ -98,6 +98,24 @@ func TestFetchAndSave_KeepsSelfDeclaredFieldsMySQL(t *testing.T) {
 	assert.NotNil(t, got.InfoFetchedAt, "取得の記録は書く")
 }
 
+func TestProfileUpdate_ClearsEmployeeCountBasisMySQL(t *testing.T) {
+	db := newSelfDeclaredTestDB(t)
+	repo := repositories.NewCompanyRepository(db)
+	c := &models.Company{Name: "テスト株式会社", EmployeeCount: 5000, EmployeeCountBasis: models.EmployeeCountBasisConsolidated,
+		FieldSources: map[string]string{companyfetch.FieldEmployeeCount: companyfetch.FieldSrcAI}}
+	require.NoError(t, db.Create(c).Error)
+
+	// 企業が単体の人数に直す（基準は入力できない）
+	count := 300
+	_, err := companyportal.NewProfileService(repo).Update(context.Background(), c.ID, companyportal.ProfileInput{EmployeeCount: &count})
+	require.NoError(t, err)
+
+	got := loadCompany(t, db, c.ID)
+	assert.Equal(t, 300, got.EmployeeCount)
+	assert.Equal(t, "", got.EmployeeCountBasis, "前の人数の基準（連結）を残さない")
+	assert.Equal(t, companyfetch.FieldSrcCompany, got.FieldSources[companyfetch.FieldEmployeeCount])
+}
+
 func TestFetchAndSave_KeepsProfileSavedDuringFetchMySQL(t *testing.T) {
 	db := newSelfDeclaredTestDB(t)
 	repo := repositories.NewCompanyRepository(db)

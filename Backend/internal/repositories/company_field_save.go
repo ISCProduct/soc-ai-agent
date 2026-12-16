@@ -37,18 +37,20 @@ var companyFieldColumns = map[string][]string{
 
 // selfDeclaredProfileColumns は企業が自社プロフィールで書ける列 → field_sources のキー（取得元を持たない列は空）。
 var selfDeclaredProfileColumns = map[string]string{
-	"name":            "",
-	"logo_url":        "",
-	"description":     companyfetch.FieldDescription,
-	"industry":        companyfetch.FieldIndustry,
-	"location":        companyfetch.FieldLocation,
-	"website_url":     companyfetch.FieldWebsiteURL,
-	"founded_year":    companyfetch.FieldFoundedYear,
-	"employee_count":  companyfetch.FieldEmployeeCount,
-	"main_business":   companyfetch.FieldMainBusiness,
-	"culture":         companyfetch.FieldCulture,
-	"work_style":      companyfetch.FieldWorkStyle,
-	"welfare_details": companyfetch.FieldWelfareDetails,
+	"name":           "",
+	"logo_url":       "",
+	"description":    companyfetch.FieldDescription,
+	"industry":       companyfetch.FieldIndustry,
+	"location":       companyfetch.FieldLocation,
+	"website_url":    companyfetch.FieldWebsiteURL,
+	"founded_year":   companyfetch.FieldFoundedYear,
+	"employee_count": companyfetch.FieldEmployeeCount,
+	// 基準（連結・単体）は人数と組みで意味を持つので、人数と同じ取得元にする。
+	"employee_count_basis": companyfetch.FieldEmployeeCount,
+	"main_business":        companyfetch.FieldMainBusiness,
+	"culture":              companyfetch.FieldCulture,
+	"work_style":           companyfetch.FieldWorkStyle,
+	"welfare_details":      companyfetch.FieldWelfareDetails,
 }
 
 // companyColumnValue は列の値を返す。上の2つの表に載る列だけを扱う。

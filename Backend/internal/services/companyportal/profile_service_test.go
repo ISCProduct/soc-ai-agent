@@ -200,6 +200,40 @@ func TestProfileUpdate_入力の検査(t *testing.T) {
 	}
 }
 
+// 自己申告で従業員数を変えたら、前の人数の基準（連結・単体）を空にして一緒に書く。
+func TestProfileUpdate_従業員数を変えたら基準を空にする(t *testing.T) {
+	c := baseCompany()
+	c.EmployeeCountBasis = models.EmployeeCountBasisConsolidated
+	repo := &fakeCompanyRepo{company: c}
+	got, err := NewProfileService(repo).Update(context.Background(), 5, ProfileInput{EmployeeCount: intPtr(80)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.EmployeeCount != 80 || got.EmployeeCountBasis != "" {
+		t.Errorf("人数=%d 基準=%q, want 80 と空", got.EmployeeCount, got.EmployeeCountBasis)
+	}
+	if want := []string{"employee_count", "employee_count_basis"}; !slices.Equal(repo.columns, want) {
+		t.Errorf("書いた列 = %v, want %v", repo.columns, want)
+	}
+}
+
+// 人数が今と同じなら、基準もそのまま（書かない）。
+func TestProfileUpdate_従業員数が同じなら基準を残す(t *testing.T) {
+	c := baseCompany()
+	c.EmployeeCountBasis = models.EmployeeCountBasisConsolidated
+	repo := &fakeCompanyRepo{company: c}
+	got, err := NewProfileService(repo).Update(context.Background(), 5, ProfileInput{EmployeeCount: intPtr(100)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.EmployeeCountBasis != models.EmployeeCountBasisConsolidated {
+		t.Errorf("基準 = %q, want consolidated のまま", got.EmployeeCountBasis)
+	}
+	if len(repo.columns) != 0 {
+		t.Errorf("書いた列 = %v, want なし", repo.columns)
+	}
+}
+
 // SOCAIAGENT-957: 書くのは値が変わった列だけ。送られても同じ値の項目は書かない。
 func TestProfileUpdate_変わった列だけ書く(t *testing.T) {
 	repo := &fakeCompanyRepo{company: baseCompany()}
