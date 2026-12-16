@@ -47,6 +47,9 @@ func (s *warmRepoStub) GetWeightProfilesByCompanyIDs([]uint) (map[uint]*models.C
 }
 func (s *warmRepoStub) Create(*models.Company) error { return nil }
 func (s *warmRepoStub) Update(*models.Company) error { return nil }
+func (s *warmRepoStub) SaveFetchedInfo(context.Context, *models.Company, []string) error {
+	return nil
+}
 func (s *warmRepoStub) FindJobPositionByCompanyAndTitle(uint, string) (*models.CompanyJobPosition, error) {
 	return nil, nil
 }
