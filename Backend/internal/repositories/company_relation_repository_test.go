@@ -356,7 +356,7 @@ func TestUpsertSourcedCapitalRelation_ReplacesSeed(t *testing.T) {
 
 // 出典つきの保存（SOCAIAGENT-1001）。同じ確かさなら古い時点の値で新しい値を上書きしない。同じ書類を何度流しても行は増えない。
 // 書いたときは、同じ2社（両方向）の他の資本関係のうち、確かさが下、または同じ確かさで基準日が古い（無い）行を無効にする。
-// 論理削除・無効にされた同じ組は、人が外したものとして戻さない。
+// 論理削除された同じ組は、人が外したものとして戻さない。無効（is_active=false）は supersedes が付けた印なので、上書きできれば戻す。
 func TestUpsertSourcedCapitalRelation(t *testing.T) {
 	d := func(y int) *time.Time {
 		v := time.Date(y, 3, 31, 0, 0, 0, 0, time.UTC)
@@ -389,7 +389,9 @@ func TestUpsertSourcedCapitalRelation(t *testing.T) {
 		{"同じ期の verified の別種別は無効にしない", []relRow{other(1, 2, "capital_affiliate", relRow{status: "verified", asOf: d(2025)})}, "insert", false},
 		{"既に無効の行は書き直さない", []relRow{other(1, 2, "capital_affiliate", relRow{status: "legacy", inactive: true})}, "insert", false},
 		{"論理削除された同じ組は作り直さない", []relRow{target(relRow{status: "legacy", deleted: true})}, "none", false},
-		{"無効にされた同じ組は戻さない", []relRow{target(relRow{status: "verified", asOf: d(2024), inactive: true})}, "none", false},
+		{"無効の同じ組は、上書きできれば有効に戻して書く（無効にするのは supersedes だけ）", []relRow{target(relRow{status: "verified", asOf: d(2024), inactive: true})}, "update", false},
+		{"無効の同じ組でも、新しい期の値なら書かない", []relRow{target(relRow{status: "verified", asOf: d(2026), inactive: true})}, "none", false},
+		{"論理削除された行と生きている行があれば、生きている行を使う", []relRow{target(relRow{status: "legacy", deleted: true}), func() relRow { r := target(relRow{status: "legacy"}); r.id = 7; return r }()}, "update", false},
 		{"上書きしないときは他の行も無効にしない", []relRow{target(relRow{status: "verified", asOf: d(2026)}), other(1, 2, "capital_affiliate", relRow{status: "legacy"})}, "none", false},
 	}
 	for _, tt := range tests {
@@ -437,5 +439,57 @@ func TestUpsertSourcedCapitalRelation_RejectsInvalid(t *testing.T) {
 		if err := repo.UpsertSourcedCapitalRelation(context.Background(), rel); err == nil {
 			t.Errorf("%s: エラーにする", name)
 		}
+	}
+}
+
+// FY2024 関連会社30% → FY2025 子会社55% → FY2026 関連会社40% と変わったとき、最後は関連会社40%だけが有効になる。
+// 無効の行（FY2025 に無効にした関連会社）を FY2026 で有効に戻し、子会社の行を無効にする（SOCAIAGENT-1001）。
+func TestUpsertSourcedCapitalRelation_TypeChangesBackAndForth(t *testing.T) {
+	fy := func(y int) *time.Time {
+		v := time.Date(y, 3, 31, 0, 0, 0, 0, time.UTC)
+		return &v
+	}
+	parent, child := uint(1), uint(2)
+	write := func(typ string, ratio float64, y int) *models.CompanyRelation {
+		return &models.CompanyRelation{ParentID: &parent, ChildID: &child, RelationType: typ, Ratio: ptrFloat(ratio),
+			SourceType: "edinet", SourceAsOf: fy(y), VerificationStatus: "verified", IsActive: true}
+	}
+	repo, mock, written := newRelationRepoCaptureDB(t)
+
+	// FY2024: 関連会社30%（行なし→作る）
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT .* FROM `company_relations`").WillReturnRows(relationRow())
+	mock.ExpectExec("INSERT INTO `company_relations`").WillReturnResult(sqlmock.NewResult(5, 1))
+	mock.ExpectCommit()
+	if err := repo.UpsertSourcedCapitalRelation(context.Background(), write("capital_affiliate", 30, 2024)); err != nil {
+		t.Fatal(err)
+	}
+	// FY2025: 子会社55%（作る）。関連会社（id 5）は無効にする
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT .* FROM `company_relations`").WillReturnRows(relationRow(
+		relRow{id: 5, parent: 1, child: 2, typ: "capital_affiliate", status: "verified", sourceType: "edinet", ratio: 30.0, asOf: fy(2024)}))
+	mock.ExpectExec("INSERT INTO `company_relations`").WillReturnResult(sqlmock.NewResult(6, 1))
+	mock.ExpectExec("UPDATE `company_relations` SET `is_active`=\\?").WithArgs(false, sqlmock.AnyArg(), 5).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+	if err := repo.UpsertSourcedCapitalRelation(context.Background(), write("capital_subsidiary", 55, 2025)); err != nil {
+		t.Fatal(err)
+	}
+	// FY2026: 関連会社40%。無効の関連会社（id 5）を有効に戻して書き、子会社（id 6）を無効にする
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT .* FROM `company_relations`").WillReturnRows(relationRow(
+		relRow{id: 5, parent: 1, child: 2, typ: "capital_affiliate", status: "verified", sourceType: "edinet", ratio: 30.0, asOf: fy(2024), inactive: true},
+		relRow{id: 6, parent: 1, child: 2, typ: "capital_subsidiary", status: "verified", sourceType: "edinet", ratio: 55.0, asOf: fy(2025)}))
+	mock.ExpectExec("UPDATE `company_relations` SET .*`source_type`=\\?").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("UPDATE `company_relations` SET `is_active`=\\?").WithArgs(false, sqlmock.AnyArg(), 6).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+	if err := repo.UpsertSourcedCapitalRelation(context.Background(), write("capital_affiliate", 40, 2026)); err != nil {
+		t.Fatal(err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("未充足の SQL 期待: %v", err)
+	}
+	last := (*written)[len(*written)-1]
+	if last.ID != 5 || last.RelationType != "capital_affiliate" || last.Ratio == nil || *last.Ratio != 40 || !last.IsActive {
+		t.Errorf("最後は関連会社40%%（id 5）を有効に戻して書く: id=%d type=%s ratio=%v active=%v", last.ID, last.RelationType, last.Ratio, last.IsActive)
 	}
 }

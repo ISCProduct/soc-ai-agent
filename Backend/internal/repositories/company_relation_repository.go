@@ -130,7 +130,8 @@ func supersedes(next, old models.CompanyRelation) bool {
 
 // UpsertSourcedCapitalRelation は出典つきの資本関係（EDINET の有価証券報告書など）を parent_id / child_id / relation_type で保存する。
 //   - 既存の行は canOverwriteRelation が許すときだけ、比率・説明・出典をまとめて置き換える。同じ値で何度呼んでも行は増えない。
-//   - 同じ組の行が論理削除・無効（is_active=false）にされていれば、人が外したものとして何も書かない（作り直さない）。
+//   - 同じ組の行が論理削除されていれば、人が外したものとして何も書かない（作り直さない）。
+//     無効（is_active=false）は下の supersedes が付ける印なので、canOverwriteRelation が許せば有効に戻して書く。
 //   - 書いたときは、同じ2社（両方向）の他の資本関係のうち supersedes が許す行を同じトランザクションで無効にする
 //     （AI 推定の別種別・逆向き、前期の別種別が残って矛盾しないように）。
 //
@@ -146,11 +147,14 @@ func (r *CompanyRelationRepository) UpsertSourcedCapitalRelation(ctx context.Con
 			parentID, childID, childID, parentID, "capital%").Find(&pair).Error; err != nil {
 			return err
 		}
+		// 同じ組の行は、論理削除されていない行を優先する（無ければ論理削除された行）。
 		var existing *models.CompanyRelation
 		for i := range pair {
-			if derefID(pair[i].ParentID) == parentID && derefID(pair[i].ChildID) == childID && pair[i].RelationType == rel.RelationType {
+			if derefID(pair[i].ParentID) != parentID || derefID(pair[i].ChildID) != childID || pair[i].RelationType != rel.RelationType {
+				continue
+			}
+			if existing == nil || (existing.DeletedAt.Valid && !pair[i].DeletedAt.Valid) {
 				existing = &pair[i]
-				break
 			}
 		}
 		written := rel
@@ -159,7 +163,7 @@ func (r *CompanyRelationRepository) UpsertSourcedCapitalRelation(ctx context.Con
 			if err := tx.Create(rel).Error; err != nil {
 				return err
 			}
-		case existing.DeletedAt.Valid || !existing.IsActive || !canOverwriteRelation(*existing, *rel):
+		case existing.DeletedAt.Valid || !canOverwriteRelation(*existing, *rel):
 			return nil
 		default:
 			existing.Ratio = rel.Ratio
@@ -172,6 +176,7 @@ func (r *CompanyRelationRepository) UpsertSourcedCapitalRelation(ctx context.Con
 			existing.SourceAsOf = rel.SourceAsOf
 			existing.SourceFetchedAt = rel.SourceFetchedAt
 			existing.VerificationStatus = rel.VerificationStatus
+			existing.IsActive = true
 			if err := tx.Save(existing).Error; err != nil {
 				return err
 			}

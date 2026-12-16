@@ -215,6 +215,13 @@ func seedCompanyRelations(db *gorm.DB) error {
 	return nil
 }
 
+// keepSeededRelation は、シードの投入で既存の行を書き換えないかを返す（SOCAIAGENT-1001）。
+// 出典を確かめた行（EDINET・確認済み CSV。SourceRank 2）と、より確かな値に無効にされた行（is_active=false。
+// EDINET の取り込みが付ける印）は、起動のたびのシードで書き戻さない・有効に戻さない。
+func keepSeededRelation(existing CompanyRelation) bool {
+	return existing.SourceRank() == 2 || !existing.IsActive
+}
+
 func upsertFactCapitalRelation(db *gorm.DB, spec factCapitalRelationSpec) error {
 	parentID, err := ensureCompanyByCorporateNumber(db, spec.parentCorpNum, spec.parentName)
 	if err != nil {
@@ -237,6 +244,9 @@ func upsertFactCapitalRelation(db *gorm.DB, spec factCapitalRelationSpec) error 
 	err = db.Where("parent_id = ? AND child_id = ? AND relation_type = ?", parentID, childID, relationType).
 		First(&existing).Error
 	if err == nil {
+		if keepSeededRelation(existing) {
+			return nil
+		}
 		existing.Description = description
 		existing.Ratio = &ratio
 		existing.IsActive = true
@@ -276,6 +286,9 @@ func upsertFactBusinessRelation(db *gorm.DB, spec factBusinessRelationSpec) erro
 	err = db.Where("from_id = ? AND to_id = ? AND relation_type = ?", fromID, toID, relationType).
 		First(&existing).Error
 	if err == nil {
+		if keepSeededRelation(existing) {
+			return nil
+		}
 		existing.Description = description
 		existing.IsActive = true
 		return db.Save(&existing).Error
