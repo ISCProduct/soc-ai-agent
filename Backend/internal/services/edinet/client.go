@@ -25,7 +25,7 @@ import (
 // ErrRateLimited は 429（短時間に大量のリクエスト）を受けたことを表す。呼び出し側はその日の処理を打ち切る。
 var ErrRateLimited = errors.New("edinet: rate limited (429)")
 
-// ErrTransport は通信の失敗（接続できない・途中で切れたなど）を表す。取り直せば直り得る。
+// ErrTransport は取り直せば直り得る失敗（接続できない・本文の受信途中で切れた・EDINET 側の 5xx）を表す。
 var ErrTransport = errors.New("edinet: 通信に失敗")
 
 const minInterval = 1200 * time.Millisecond
@@ -145,16 +145,20 @@ func (c *Client) get(ctx context.Context, path string, q url.Values) ([]byte, er
 	if resp.StatusCode == http.StatusTooManyRequests {
 		return nil, ErrRateLimited
 	}
+	if resp.StatusCode >= 500 {
+		return nil, fmt.Errorf("%w: %s がステータス %d を返しました", ErrTransport, path, resp.StatusCode)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("edinet: %s がステータス %d を返しました", path, resp.StatusCode)
 	}
 	const maxBody = 50 * 1024 * 1024
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %s の受信が途中で切れました: %w", ErrTransport, path, err)
 	}
 	if len(body) > maxBody {
-		// 途中で切れた ZIP を「読めない書類」として飛ばさないよう、取得の失敗として返す（次回やり直す）。
+		// 上限で切った ZIP を書類の中身として読まないよう、エラーにする。取り直しても直らない失敗なので、
+		// 扱い（その日を止めるか飛ばすか）は呼び出し側が決める（関係会社の type=1 は飛ばす）。
 		return nil, fmt.Errorf("edinet: %s の応答が %d バイトを超えています", path, maxBody)
 	}
 	// 認証エラーなどは HTTP 200 のまま {"StatusCode":401,"message":"..."} の JSON で返る（仕様書 3-3）。
@@ -167,6 +171,9 @@ func (c *Client) get(ctx context.Context, path string, q url.Values) ([]byte, er
 		if json.Unmarshal(body, &e) == nil && e.StatusCode != 0 && e.StatusCode != http.StatusOK {
 			if e.StatusCode == http.StatusTooManyRequests {
 				return nil, ErrRateLimited
+			}
+			if e.StatusCode >= 500 {
+				return nil, fmt.Errorf("%w: %s がエラーを返しました: StatusCode=%d", ErrTransport, path, e.StatusCode)
 			}
 			return nil, fmt.Errorf("edinet: %s がエラーを返しました: StatusCode=%d %s", path, e.StatusCode, e.Message)
 		}

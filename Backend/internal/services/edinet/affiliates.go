@@ -231,7 +231,7 @@ func parseAffiliateRows(rows [][]string) ([]Affiliate, int) {
 			cols, seenHeader, category = &c, true, ""
 			continue
 		}
-		if headerLike(row) {
+		if headerLike(row, cols) {
 			cols, category = nil, ""
 			continue
 		}
@@ -294,12 +294,28 @@ func affiliateFromRow(cols *affiliateColumns, row []string, category *string) (A
 // headerWords は見出しの行に出る言葉。議決権の列が無ければ、関係会社の表ではない見出しとみなす。
 var headerWords = []string{"名称", "会社名", "売上高", "経常利益", "当期純利益", "純資産", "総資産", "主要な損益情報"}
 
-func headerLike(row []string) bool {
+// headerCell はセル（空白を除く）が見出し語のどれかで始まるかを返す。部分一致にすると
+// 「株式会社名古屋…」が「会社名」を含むため見出しと読み違える。
+func headerCell(cell string, words ...string) bool {
+	t := strings.Join(strings.Fields(cell), "")
+	for _, w := range words {
+		if strings.HasPrefix(t, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// headerLike は、見出し語で始まるセルがあり、かつ今の列で議決権の欄が比率として読めない行かを返す。
+func headerLike(row []string, cols *affiliateColumns) bool {
+	if cols != nil && len(row) == cols.width {
+		if _, _, ok := parseVotingRatio(row[cols.ratio]); ok {
+			return false
+		}
+	}
 	for _, cell := range row {
-		for _, w := range headerWords {
-			if strings.Contains(cell, w) {
-				return true
-			}
+		if headerCell(cell, headerWords...) {
+			return true
 		}
 	}
 	return false
@@ -323,9 +339,9 @@ func headerColumns(row []string) (affiliateColumns, bool) {
 		switch {
 		case strings.Contains(cell, "議決権"):
 			c.ratio = i
-		case strings.Contains(cell, "名称") || strings.Contains(cell, "会社名"):
+		case headerCell(cell, "名称", "会社名"):
 			c.name = i
-		case strings.Contains(cell, "住所") || strings.Contains(cell, "所在地"):
+		case headerCell(cell, "住所", "所在地"):
 			c.address = i
 		}
 	}

@@ -85,3 +85,34 @@ func TestClient_TransportErrorIsDistinguished(t *testing.T) {
 		t.Errorf("接続できないときは ErrTransport: %v", err)
 	}
 }
+
+// 本文の受信途中で切れた・5xx が返ったときも、取り直せば直り得る失敗として ErrTransport にする（その日を進めない）。
+func TestClient_TemporaryFailuresAreTransport(t *testing.T) {
+	tests := []struct {
+		name    string
+		handler http.HandlerFunc
+	}{
+		{"本文の受信途中で切れる", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Length", "1000")
+			_, _ = w.Write([]byte("PK"))
+			if hj, ok := w.(http.Hijacker); ok {
+				conn, _, _ := hj.Hijack()
+				_ = conn.Close()
+			}
+		}},
+		{"HTTP 503", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) }},
+		{"HTTP 500", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }},
+		{"200 の JSON で StatusCode 500", func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"StatusCode":500,"message":"Internal Server Error"}`))
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(tt.handler)
+			defer srv.Close()
+			if _, err := NewClient(srv.URL, "dummy-key").FetchXBRLZip(context.Background(), "S1"); !errors.Is(err, ErrTransport) {
+				t.Errorf("ErrTransport にする: %v", err)
+			}
+		})
+	}
+}
