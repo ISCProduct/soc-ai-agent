@@ -22,11 +22,6 @@ export function useCompanyList() {
   const [isPlatform, setIsPlatform] = useState(false)
 
   useEffect(() => {
-    const user = authService.getStoredUser()
-    if (!user?.is_admin && !user?.is_staff) {
-      window.location.href = '/'
-      return
-    }
     void getAdminSchoolAccess()
       .then((access) => setIsPlatform(!access.restricted))
       .catch(() => setIsPlatform(false))
