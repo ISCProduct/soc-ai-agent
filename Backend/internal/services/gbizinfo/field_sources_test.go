@@ -38,3 +38,12 @@ func TestApplyGBizProfile_ReplacesJobSiteURL(t *testing.T) {
 		t.Errorf("出所の無い既存の値を置き換えた: %q", manual.WebsiteURL)
 	}
 }
+
+// 職員が確定保存したURL（manual_confirm）は、管理画面の手入力と同じく gBiz 再同期でも置き換えない。
+func TestApplyGBizProfile_KeepsManualConfirmURL(t *testing.T) {
+	c := &models.Company{WebsiteURL: "https://confirmed.example.invalid/", FieldSources: map[string]string{companyfetch.FieldWebsiteURL: companyfetch.FieldSrcManualConfirm}}
+	applyGBizProfile(c, &models.GBizCompanyProfile{CompanyURL: "https://kakuu.example.invalid/"})
+	if c.WebsiteURL != "https://confirmed.example.invalid/" {
+		t.Errorf("確定保存のURLを置き換えた: %q", c.WebsiteURL)
+	}
+}

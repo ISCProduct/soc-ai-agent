@@ -213,7 +213,15 @@ func (f *CompanyInfoFetcher) ConfirmAndSave(companyID uint, result *CompanyInfoR
 	// 出所の記録はクライアントから届く値なので信じない。出所を gbizinfo と偽って別のURLを公的な値に見せられないように、
 	// 確定した値は管理画面の手入力と同じく出所なしで書く（値を変えた項目は元の出所を消す。SOCAIAGENT-1002）
 	result.FieldSources = nil
+	prevURL := company.WebsiteURL
 	applyCompanyInfoResult(company, result)
+	if company.WebsiteURL != prevURL {
+		// 職員も確定できるので、出所を消さずに IR の取り込みが読まない出所にする（消すと審査済みの会社では読まれる）
+		if company.FieldSources == nil {
+			company.FieldSources = map[string]string{}
+		}
+		company.FieldSources[companyfetch.FieldWebsiteURL] = companyfetch.FieldSrcManualConfirm
+	}
 	now := time.Now()
 	if result.Source != "" {
 		company.SourceType = result.Source

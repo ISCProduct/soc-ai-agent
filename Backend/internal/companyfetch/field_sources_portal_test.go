@@ -25,6 +25,7 @@ func TestTakeFieldSource_求人サイトのURL(t *testing.T) {
 		{"前回の求人サイト", FieldSrcJobSite, false, true},
 		{"出所の無い既存の値", "", false, false},
 		{"ポータル", FieldSrcPortal, false, false},
+		{"職員の確定保存", FieldSrcManualConfirm, false, false},
 		{"gBizINFO", FieldSrcGBiz, false, false},
 		{"公式サイトから抽出", FieldSrcSite, false, false},
 	}
@@ -49,5 +50,14 @@ func TestTakeFieldSource_求人サイトのURL(t *testing.T) {
 	}
 	if got, ok := TakeFieldSource(nil, FieldWebsiteURL, FieldSrcJobSite, true); !ok || got[FieldWebsiteURL] != FieldSrcJobSite {
 		t.Errorf("出所の記録が無い会社に入れられない: %v %v", got, ok)
+	}
+}
+
+// 職員の確定保存の公式サイトURL（manual_confirm）は、AI・サイト抽出・求人サイトで置き換えない（管理画面の手入力と同じ強さ）。
+func TestFieldSourceMayReplace_確定保存のURLは置き換えない(t *testing.T) {
+	for _, src := range []string{FieldSrcGBiz, FieldSrcSite, FieldSrcJobSite, FieldSrcAI} {
+		if FieldSourceMayReplace(FieldWebsiteURL, FieldSrcManualConfirm, src) {
+			t.Errorf("%s が確定保存のURLを置き換えられる", src)
+		}
 	}
 }

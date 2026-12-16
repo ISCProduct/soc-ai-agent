@@ -18,6 +18,10 @@ const (
 	// FieldSrcPortal は企業が企業ポータルで自分で入れた値（SOCAIAGENT-1002）。
 	// 本人の申告なので他のソースでは置き換えないが、公的な裏付けにはならない（IR の取り込みは読まない）。
 	FieldSrcPortal = "portal"
+	// FieldSrcManualConfirm は管理の「確定して保存」（職員も呼べる）で変えた値（SOCAIAGENT-1002）。
+	// 人が確かめた値なので、管理画面の手入力（出所なし）と同じく AI・サイト抽出・求人サイト・gBiz 再同期では置き換えない。
+	// ただし職員の操作は公的な裏付けにならないので、IR の取り込みは読まない（platform 管理者の PUT は出所を消す）。
+	FieldSrcManualConfirm = "manual_confirm"
 	// FieldSrcJobSite は求人サイト（クロール・管理のグラフ取込）から得た値（SOCAIAGENT-1002）。
 	// 企業が求人サイトに書いた値なので、公的な裏付けにはならない（IR の取り込みは読まない）。
 	FieldSrcJobSite = "job_site"
@@ -46,7 +50,7 @@ var fieldSourcePolicy = map[string][]string{
 	FieldLocation:        {FieldSrcHoujin, FieldSrcGBiz},
 	FieldEmployeeCount:   {FieldSrcGBiz, FieldSrcEDINET, FieldSrcSite, FieldSrcAI},
 	FieldFoundedYear:     {FieldSrcGBiz, FieldSrcEDINET, FieldSrcSite, FieldSrcAI},
-	FieldWebsiteURL:      {FieldSrcPortal, FieldSrcGBiz, FieldSrcSite, FieldSrcJobSite, FieldSrcAI},
+	FieldWebsiteURL:      {FieldSrcPortal, FieldSrcManualConfirm, FieldSrcGBiz, FieldSrcSite, FieldSrcJobSite, FieldSrcAI},
 	FieldDescription:     {FieldSrcGBiz, FieldSrcEDINET, FieldSrcSite, FieldSrcAI},
 	FieldIndustry:        {FieldSrcGBiz, FieldSrcEDINET, FieldSrcSite, FieldSrcAI},
 	FieldMainBusiness:    {FieldSrcGBiz, FieldSrcEDINET, FieldSrcSite, FieldSrcAI},
