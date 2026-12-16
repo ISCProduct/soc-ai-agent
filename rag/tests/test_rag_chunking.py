@@ -645,3 +645,104 @@ def test_stale_parent_text_from_older_code_is_not_returned(store, monkeypatch):
 def test_non_finite_threshold_is_disabled(monkeypatch, raw):
     monkeypatch.setenv("RAG_MAX_DISTANCE", raw)
     assert vs.max_cosine_distance() is None
+
+
+# ── 全件を読む経路の境界（テストレビューの指摘） ─────────────────────
+
+
+class _StubCollection:
+    def __init__(self, result):
+        self.result = result
+
+    def get(self, **_):
+        return self.result
+
+
+def _scan(result, query=(1.0, 0.0, 0.0)):
+    return vs._scan_candidates(_StubCollection(result), list(query), {"company": "x"})
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        {"ids": ("a",), "documents": ["d"], "metadatas": [{}], "embeddings": [[1, 0, 0]]},  # ids が list でない
+        {"ids": ["a"], "documents": None, "metadatas": [{}], "embeddings": [[1, 0, 0]]},
+        {"ids": ["a"], "documents": ["d"], "metadatas": None, "embeddings": [[1, 0, 0]]},
+        {"ids": ["a"], "documents": ["d"], "metadatas": [{}], "embeddings": None},
+        {"ids": ["a", "b"], "documents": ["d"], "metadatas": [{}, {}], "embeddings": [[1, 0, 0], [0, 1, 0]]},
+        {"ids": ["a", "b"], "documents": ["d", "e"], "metadatas": [{}], "embeddings": [[1, 0, 0], [0, 1, 0]]},
+        {"ids": ["a", "b"], "documents": ["d", "e"], "metadatas": [{}, {}], "embeddings": [[1, 0, 0]]},
+        {"ids": ["a"], "documents": ["d"], "metadatas": [{}], "embeddings": [[1, 0]]},  # 次元が違う
+        {"ids": ["a", "b"], "documents": ["d", "e"], "metadatas": [{}, {}], "embeddings": [[1, 0, 0], [1, 0]]},
+    ],
+)
+def test_scan_returns_none_for_unusable_result(result):
+    assert _scan(result) is None
+
+
+def test_scan_empty_collection_is_empty_list_without_query():
+    assert _scan({"ids": [], "documents": [], "metadatas": [], "embeddings": []}) == []
+
+
+def test_scan_sorts_by_distance_and_zero_vector_has_no_distance():
+    got = _scan({
+        "ids": ["zero", "far", "near"], "documents": ["z", "f", "n"], "metadatas": [{}, {}, {}],
+        "embeddings": [[0, 0, 0], [0, 1, 0], [1, 0, 0]],
+    })
+    assert [c[3] for c in got] == ["near", "far", "zero"]
+    assert got[0][2] == pytest.approx(0.0) and got[1][2] == pytest.approx(1.0) and got[2][2] is None
+
+
+def test_scan_limit_boundary(store, monkeypatch):
+    """件数がちょうど上限のときは取り切れたか分からないので query に任せる。上限より少なければ全件読む。"""
+    _seed(store)
+    collection = _company_collection(store)
+    count = collection.count()
+    calls = []
+    real_query = collection.query
+    monkeypatch.setattr(collection, "query", lambda **kw: calls.append(1) or real_query(**kw))
+    monkeypatch.setattr(vs, "SCAN_LIMIT", count)
+    assert TAIL in _query() and calls
+    calls.clear()
+    monkeypatch.setattr(vs, "SCAN_LIMIT", count + 1)
+    assert TAIL in _query() and not calls
+
+
+def test_n_results_caps_returned_documents(store):
+    docs = [TAIL, "福利厚生: 社員寮と住宅手当がある。", "勤務地: 横浜と大阪に拠点がある。"]
+    vs.set_cached_documents(KEY, docs, EMBED(docs), source="test", doc_type="company_research")
+    assert len(vs.get_cached_documents(KEY, EMBED(["資格取得支援"])[0], n_results=2)) == 2
+
+
+def test_nearest_ignores_chunks_without_distance(monkeypatch):
+    """距離が無い chunk は「いちばん近い1件」にしない。距離のある chunk を使う。"""
+    monkeypatch.setenv("RAG_MAX_DISTANCE", "0.1")
+    candidates = [("距離なし", {}, None, "a"), ("遠い", {}, 0.9, "b")]
+    assert [doc for doc, _ in vs._select_hits(candidates, 5, 0.1)] == ["遠い"]
+
+
+def test_vector_query_result_without_ids_does_not_raise():
+    class Collection:
+        metadata = {"hnsw:space": "cosine"}
+
+        def query(self, **_):
+            return {"documents": [["本文"]], "metadatas": [[{}]], "distances": [[0.2]]}
+
+    got = vs._vector_candidates(Collection(), [1.0], {"company": "x"}, 5, None)
+    assert got == [("本文", {}, 0.2, None)]
+
+
+def test_index_status_counts_legacy_documents_beyond_sample(store, monkeypatch):
+    """分割する前に書いた文書（chunk_index なし）も、出典の取得件数を超えたあとの数え方で1件ずつ数える。"""
+    monkeypatch.setenv("RAG_CHUNK_TOKENS", "64")
+    cache.set_cached_context(KEY, [LONG_TEXT + "\n\n" + LONG_TEXT], source="web_search", doc_type="company_research")
+    collection = _company_collection(store)
+    meta = next(m for m in collection.get()["metadatas"] if m.get("chunk_index") == 0)
+    legacy = {k: v for k, v in meta.items() if k not in ("chunk_index", "chunk_count", "parent_id", "parent_text", "write_id")}
+    collection.upsert(
+        ids=["legacy_1", "legacy_2"], documents=["旧1", "旧2"], embeddings=EMBED(["旧1", "旧2"]), metadatas=[legacy, legacy]
+    )
+    status = vs.get_index_status(company="ハヤテ物流", company_original="ハヤテ物流")
+    info = next(c for c in status["collections"] if c["name"] == vs.COLLECTION_COMPANY_CONTEXT)
+    assert info["company_chunk_count"] >= vs._STATUS_SAMPLE_LIMIT
+    assert info["company_count"] == 3
