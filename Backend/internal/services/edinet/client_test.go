@@ -2,6 +2,7 @@ package edinet
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -49,6 +50,68 @@ func TestDocument_ViewerURL(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := tt.doc.ViewerURL(); got != tt.want {
 				t.Errorf("ViewerURL() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// 「関係会社の状況」の表は type=1（インライン XBRL）で取る。
+func TestClient_FetchXBRLZipRequestsType1(t *testing.T) {
+	var gotPath, gotType string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath, gotType = r.URL.Path, r.URL.Query().Get("type")
+		_, _ = w.Write([]byte("PK"))
+	}))
+	defer srv.Close()
+	if _, err := NewClient(srv.URL, "dummy-key").FetchXBRLZip(context.Background(), "S1"); err != nil {
+		t.Fatal(err)
+	}
+	if gotPath != "/documents/S1" || gotType != "1" {
+		t.Errorf("path=%q type=%q, want /documents/S1 type=1", gotPath, gotType)
+	}
+}
+
+// 通信の失敗だけを ErrTransport にする（呼び出し側はこれと 429 のときだけその日を打ち切る）。
+func TestClient_TransportErrorIsDistinguished(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	c := NewClient(srv.URL, "dummy-key")
+	if _, err := c.FetchXBRLZip(context.Background(), "S1"); err == nil || errors.Is(err, ErrTransport) {
+		t.Errorf("404 は通信の失敗ではない: %v", err)
+	}
+	srv.Close()
+	if _, err := c.FetchXBRLZip(context.Background(), "S1"); !errors.Is(err, ErrTransport) {
+		t.Errorf("接続できないときは ErrTransport: %v", err)
+	}
+}
+
+// 本文の受信途中で切れた・5xx が返ったときも、取り直せば直り得る失敗として ErrTransport にする（その日を進めない）。
+func TestClient_TemporaryFailuresAreTransport(t *testing.T) {
+	tests := []struct {
+		name    string
+		handler http.HandlerFunc
+	}{
+		{"本文の受信途中で切れる", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Length", "1000")
+			_, _ = w.Write([]byte("PK"))
+			if hj, ok := w.(http.Hijacker); ok {
+				conn, _, _ := hj.Hijack()
+				_ = conn.Close()
+			}
+		}},
+		{"HTTP 503", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) }},
+		{"HTTP 500", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }},
+		{"200 の JSON で StatusCode 500", func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"StatusCode":500,"message":"Internal Server Error"}`))
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(tt.handler)
+			defer srv.Close()
+			if _, err := NewClient(srv.URL, "dummy-key").FetchXBRLZip(context.Background(), "S1"); !errors.Is(err, ErrTransport) {
+				t.Errorf("ErrTransport にする: %v", err)
 			}
 		})
 	}

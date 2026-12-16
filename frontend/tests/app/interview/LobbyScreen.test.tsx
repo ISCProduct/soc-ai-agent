@@ -3,6 +3,7 @@
  */
 import { fireEvent, render, screen } from '@testing-library/react'
 import LobbyScreen from '@/app/interview/components/LobbyScreen'
+import { RESUME_REFERENCE_NOTICE } from '@/app/interview/resumeNotice'
 
 describe('LobbyScreen', () => {
   const noop = () => {}
@@ -150,5 +151,23 @@ describe('LobbyScreen', () => {
     }
     // 明るい面（戻るボタン）には付けない
     expect(screen.getByRole('button', { name: '前の画面へ戻る' }).closest('[data-surface="night"]')).toBeNull()
+  })
+
+  // #2274: 履歴書の参照は表示し、参照しない選択を置く
+  it('履歴書の参照は visible のときだけ表示する', () => {
+    const { unmount } = renderScreen()
+    expect(screen.queryByTestId('resume-reference-notice')).not.toBeInTheDocument()
+    unmount()
+
+    renderScreen({ resumeReferenceVisible: true, resumeReference: true })
+    expect(screen.getByTestId('resume-reference-notice')).toHaveTextContent(RESUME_REFERENCE_NOTICE)
+    expect(screen.getByRole('checkbox', { name: /履歴書を質問づくりに使う/ })).toBeChecked()
+  })
+
+  it('履歴書の参照のチェックを外すと onResumeReferenceChange(false) が呼ばれる', () => {
+    const onResumeReferenceChange = jest.fn()
+    renderScreen({ resumeReferenceVisible: true, resumeReference: true, onResumeReferenceChange })
+    fireEvent.click(screen.getByRole('checkbox', { name: /履歴書を質問づくりに使う/ }))
+    expect(onResumeReferenceChange).toHaveBeenCalledWith(false)
   })
 })
