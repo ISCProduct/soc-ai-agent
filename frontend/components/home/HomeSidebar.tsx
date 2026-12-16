@@ -84,7 +84,7 @@ const NAV_ICONS: Record<string, React.ComponentType<SvgIconProps>> = {
   '/admin': AdminPanelSettings,
 }
 
-const headingSx = { fontWeight: 700, fontSize: 16, lineHeight: 1.5, color: HOME_COLORS.ink } as const
+const headingSx = { typography: 'subtitle1', fontWeight: 700, lineHeight: 1.5, color: HOME_COLORS.ink } as const
 
 /**
  * 学生画面共通の左サイドバー。自己分析の進捗はホームに表示する。
@@ -152,6 +152,7 @@ export function HomeSidebar({ user, onLogout, logoutPending = false, mobileOpen 
           onMobileClose?.()
         }}
         sx={{
+          typography: 'body1',
           display: 'flex',
           alignItems: 'center',
           gap: 1.5,
@@ -162,7 +163,6 @@ export function HomeSidebar({ user, onLogout, logoutPending = false, mobileOpen 
           bgcolor: current ? HOME_COLORS.activeBg : 'transparent',
           color: current ? HOME_COLORS.primary : HOME_COLORS.navInk,
           fontWeight: current ? 700 : 400,
-          fontSize: 16,
           lineHeight: 1.5,
           '&:hover': { bgcolor: current ? HOME_COLORS.activeBg : HOME_COLORS.page },
         }}
@@ -173,7 +173,7 @@ export function HomeSidebar({ user, onLogout, logoutPending = false, mobileOpen 
         <Box sx={{ flex: 1, minWidth: 0 }}>
           {label}
           {opts.secondary && (
-            <Typography component="span" sx={{ display: 'block', fontSize: 12, color: HOME_COLORS.soft, fontWeight: 400 }}>
+            <Typography variant="caption" component="span" sx={{ display: 'block', color: HOME_COLORS.soft, fontWeight: 400 }}>
               {opts.secondary}
             </Typography>
           )}
@@ -186,12 +186,12 @@ export function HomeSidebar({ user, onLogout, logoutPending = false, mobileOpen 
     <Box sx={{ display: 'flex', flexDirection: 'column', minHeight: '100%', p: 2, bgcolor: HOME_COLORS.white }}>
       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', px: 1.5, gap: 1 }}>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
-          <Avatar sx={{ width: 32, height: 32, bgcolor: HOME_COLORS.link, fontSize: 16 }}>{user.name.charAt(0).toUpperCase()}</Avatar>
+          <Avatar sx={{ typography: 'body1', width: 32, height: 32, bgcolor: HOME_COLORS.link }}>{user.name.charAt(0).toUpperCase()}</Avatar>
           <Typography noWrap sx={{ ...headingSx }}>
             {user.name}
           </Typography>
           {user.is_guest && (
-            <Typography component="span" sx={{ fontSize: 12, color: HOME_COLORS.soft }}>
+            <Typography variant="caption" component="span" sx={{ color: HOME_COLORS.soft }}>
               ゲスト
             </Typography>
           )}
@@ -199,7 +199,7 @@ export function HomeSidebar({ user, onLogout, logoutPending = false, mobileOpen 
         <Button
           onClick={onLogout}
           disabled={logoutPending}
-          sx={{ minWidth: 0, p: 0.5, fontSize: 16, fontWeight: 400, color: HOME_COLORS.soft, textTransform: 'none', flexShrink: 0 }}
+          sx={{ typography: 'button', minWidth: 0, p: 0.5, fontWeight: 400, color: HOME_COLORS.soft, textTransform: 'none', flexShrink: 0 }}
         >
           ログアウト
         </Button>
@@ -217,12 +217,12 @@ export function HomeSidebar({ user, onLogout, logoutPending = false, mobileOpen 
         })}
 
         <Box sx={{ height: 12 }} />
-        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', px: 1.5, fontSize: 16, lineHeight: 1.5 }}>
+        <Box sx={{ typography: 'body1', display: 'flex', alignItems: 'center', justifyContent: 'space-between', px: 1.5, lineHeight: 1.5 }}>
           <Typography component="span" sx={headingSx}>
             {t('groups.analysis')}
           </Typography>
           {showProgress && (
-            <Typography component="span" sx={{ fontSize: 16, color: HOME_COLORS.soft }}>
+            <Typography variant="caption" component="span" sx={{ color: HOME_COLORS.soft }}>
               {`判定の進み具合 ${progress.percent}%`}
             </Typography>
           )}

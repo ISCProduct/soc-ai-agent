@@ -35,12 +35,12 @@ export function ConsultHome({ displayName, onSend, disabled = false, progress }:
       >
         <Box>
           <Typography
-            component="h1"
-            sx={{ fontWeight: 700, fontSize: { xs: 24, md: 32 }, lineHeight: 1.5, color: HOME_COLORS.ink }}
+            variant="h4" component="h1"
+            sx={{ typography: { xs: 'h5', md: 'h4' }, fontWeight: 700, lineHeight: { xs: 1.5, md: 1.5 }, color: HOME_COLORS.ink }}
           >
             {greetingFor(displayName)}
           </Typography>
-          <Typography sx={{ fontSize: 16, lineHeight: 1.7, color: HOME_COLORS.soft }}>
+          <Typography variant="body1" sx={{ lineHeight: 1.7, color: HOME_COLORS.soft }}>
             進路について、気軽に相談できます。
           </Typography>
         </Box>
