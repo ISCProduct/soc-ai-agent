@@ -190,6 +190,7 @@ def test_company_research_caps_results_at_five():
     summary = evaluate_company_research(dataset, hash_embedder(), MemoryClient())
     rows = {row["id"]: row for row in summary["per_query"]}
     assert summary["over_limit_queries"] == 0
+    assert summary["duplicate_queries"] == 0
     assert len(rows["cq05"]["ranked"]) == 5
 
 
@@ -230,7 +231,7 @@ def test_compare_to_baseline_reports_regressions():
     assert compare_to_baseline(report, baseline, tolerance=0.2)[0].startswith("x 他社")
 
 
-@pytest.mark.parametrize("key", ["foreign_documents", "stale_documents", "over_limit_queries"])
+@pytest.mark.parametrize("key", ["foreign_documents", "stale_documents", "over_limit_queries", "duplicate_queries"])
 def test_invariants_fail_even_if_baseline_has_them(key):
     """不変条件は基準値と比べない。0 を超えた値で基準値を更新しても失敗のまま。"""
     report = {"x": {"mean": {}, key: 1}}

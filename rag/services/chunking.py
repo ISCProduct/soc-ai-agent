@@ -10,6 +10,8 @@
   区切りで分けた断片の長さを足して数えるため、実際の chunk は上限より小さく切れる（上限ちょうどまで詰めない）。
 - 区切りは段落 → 行 → 句点 → 読点 → 空白 → 文字の順に優先し、日本語の文の途中で切りにくくする。
 - RAG_CHUNK_TOKENS=0 で分割しない（従来どおり1件のまま。切り戻し用）。
+- この設定と RAG_MAX_DISTANCE が効くのは企業コンテキストのキャッシュ（vector_store）だけ。
+  company_research_store.split_text（企業リサーチの保存用の分割）は別で、影響を受けない。
 """
 from __future__ import annotations
 

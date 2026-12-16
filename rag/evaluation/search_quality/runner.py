@@ -133,7 +133,7 @@ def evaluate_company_research(dataset: Dataset, embed: Embedder, client: Any, ks
         by_text.setdefault(doc.text, []).append(doc)
     chunk_counts: List[int] = []
     per_query: List[Dict[str, Any]] = []
-    foreign = stale = over_limit = 0
+    foreign = stale = over_limit = duplicates = 0
     with use_chroma_client(client):
         for (company, role, company_original), (chunks, grouped) in chunked.items():
             cache_key = _cache_key(company, role, company_original)
@@ -151,6 +151,9 @@ def evaluate_company_research(dataset: Dataset, embed: Embedder, client: Any, ks
             if len(texts) > COMPANY_RESEARCH_N_RESULTS:
                 over_limit += 1
             ranked = []
+            if len(set(texts)) != len(texts):
+                # 同じ本文を2回返した（文書ごとに1件にまとめられていない）
+                duplicates += 1
             for text in texts:
                 candidates = by_text.get(text, [])
                 doc = next((d for d in candidates if d.company_identity == query.company_identity), None)
@@ -170,6 +173,7 @@ def evaluate_company_research(dataset: Dataset, embed: Embedder, client: Any, ks
     summary["foreign_documents"] = foreign
     summary["stale_documents"] = stale
     summary["over_limit_queries"] = over_limit
+    summary["duplicate_queries"] = duplicates
     return summary
 
 
@@ -178,6 +182,7 @@ INVARIANTS = {
     "foreign_documents": "他社の文書が混ざった",
     "stale_documents": "期限切れの文書が返った",
     "over_limit_queries": "上限を超えて返った",
+    "duplicate_queries": "同じ本文が重複して返った",
 }
 
 

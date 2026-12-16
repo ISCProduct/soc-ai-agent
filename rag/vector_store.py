@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import math
 import os
 import re
 import threading
@@ -15,6 +16,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import chromadb
+import numpy as np
 
 from services import settings
 
@@ -506,14 +508,65 @@ def _with_ttl(where: Dict[str, Any], ttl_seconds: int = CACHE_TTL_SECONDS) -> Di
     return {"$and": [where, *ttl_clauses]}
 
 
-def _query_with_where(
+# 全件を読んで距離を自分で計算する上限（SOCAIAGENT-660）。企業ごとの chunk は多くて百件前後なので、
+# 通常は上限に届かない。届いたときは HNSW の検索に任せる
+SCAN_LIMIT = 2000
+
+# (chunk の本文, メタデータ, cosine 距離, ID)。近い順に並べる
+Candidate = Tuple[str, Dict[str, Any], Optional[float], Optional[str]]
+
+
+def _scan_candidates(
+    collection: Any, query_embedding: List[float], where: Dict[str, Any]
+) -> Optional[List[Candidate]]:
+    """条件に合う chunk をすべて読み、cosine 距離を自分で計算して近い順に返す。
+
+    HNSW の検索（collection.query）は、文書を書き直したあとに「k に対して返せる件数が足りない」と
+    失敗することがある（chromadb 0.6.3 で、同じ企業を2回書いたあとの検索が k=200 で失敗するのを確認した）。
+    失敗するとキャッシュミスになり、その企業は書き直されるまで文脈なしで回答される。
+    全件を読んで計算すれば、この失敗が起きない。読めないとき・上限に届いたときは None（HNSW の検索に任せる）。
+    """
+    try:
+        got = collection.get(
+            where=_with_ttl(where), include=["embeddings", "documents", "metadatas"], limit=SCAN_LIMIT
+        )
+        ids, docs, metas, embeddings = got.get("ids"), got.get("documents"), got.get("metadatas"), got.get("embeddings")
+    except Exception as exc:
+        logger.info("chromadb scan failed; falling back to vector query where_keys=%s error=%s", _where_keys(where), type(exc).__name__)
+        return None
+    if not isinstance(ids, list) or len(ids) >= SCAN_LIMIT or docs is None or metas is None:
+        return None
+    if not ids:
+        return []
+    if embeddings is None or len(embeddings) != len(ids) or len(docs) != len(ids) or len(metas) != len(ids):
+        return None
+    try:
+        matrix = np.asarray(embeddings, dtype=float)
+        query = np.asarray(query_embedding, dtype=float)
+        if matrix.ndim != 2 or query.ndim != 1 or matrix.shape[1] != query.shape[0]:
+            return None
+        norms = np.linalg.norm(matrix, axis=1) * np.linalg.norm(query)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            distances = np.where(norms > 0, 1.0 - (matrix @ query) / norms, np.nan)
+    except (ValueError, TypeError):
+        return None
+    # 距離を計算できない行（長さ0の埋め込みなど）は最後に回し、距離なしとして扱う
+    order = np.argsort(np.where(np.isfinite(distances), distances, np.inf), kind="stable")
+    return [
+        (docs[i], metas[i] or {}, float(distances[i]) if np.isfinite(distances[i]) else None, ids[i])
+        for i in order
+    ]
+
+
+def _vector_candidates(
     collection: Any,
     query_embedding: List[float],
     where: Dict[str, Any],
     n_results: int,
-    fallback_where: Optional[Dict[str, Any]] = None,
-) -> List[str]:
-    max_distance = max_cosine_distance()
+    fallback_where: Optional[Dict[str, Any]],
+) -> Optional[List[Candidate]]:
+    """HNSW の検索（collection.query）で近い chunk を取る。失敗したら None（キャッシュミス）。"""
+    space = collection_space(collection)
 
     def _run(w: Dict[str, Any]) -> Any:
         # 距離は閾値が無効でも取り、ログに残す（閾値を決める材料にする。SOCAIAGENT-660）
@@ -536,7 +589,7 @@ def _query_with_where(
             logger.warning(
                 "chromadb query failed; treated as cache miss where_keys=%s error=%s", _where_keys(where), first_exc
             )
-            return []
+            return None
         try:
             results = _run(fallback_where)
         except Exception as exc:
@@ -544,7 +597,7 @@ def _query_with_where(
                 "chromadb query failed twice; treated as cache miss where_keys=%s fallback_keys=%s error=%s",
                 _where_keys(where), _where_keys(fallback_where), exc,
             )
-            return []
+            return None
         logger.info(
             "chromadb query failed; retried with fallback where_keys=%s fallback_keys=%s error=%s",
             _where_keys(where), _where_keys(fallback_where), first_exc,
@@ -556,19 +609,48 @@ def _query_with_where(
     distances += [None] * (len(documents) - len(distances))
     ids: List[Optional[str]] = list((results.get("ids") or [[]])[0] or [])
     ids += [None] * (len(documents) - len(ids))
-    space = collection_space(collection)
-    # 当たった順に、文書ごとに1件だけ残す: (chunk の本文, メタデータ)
+    return [
+        (doc, md or {}, None if distance is None else to_cosine_distance(distance, space), doc_id)
+        for doc, md, distance, doc_id in zip(documents, metadatas, distances, ids)
+    ]
+
+
+def _stale_chunks_removed(candidates: List[Candidate]) -> List[Candidate]:
+    """親（先頭の chunk）が候補の中にあり、書き込みが食い違う chunk を外す。
+
+    書き直したあとに掃除（_delete_stale_chunks）が失敗すると、前の書き込みの chunk が残る。
+    それが新しい chunk より近いと文書の枠を取り、あとで捨てられて何も返らなくなるので、
+    枠を取る前に外す。親が候補にないとき（取り切れていない・期限切れ）は _full_texts で確かめる。
+    """
+    owners: Dict[str, Tuple[Any, Any]] = {}
+    for _, md, _, doc_id in candidates:
+        if doc_id is not None and md.get("parent_id") == doc_id:
+            owners[doc_id] = (md.get("write_id"), md.get("cache_key"))
+    kept: List[Candidate] = []
+    for candidate in candidates:
+        md = candidate[1]
+        owner = owners.get(md.get("parent_id") or "")
+        if owner is not None and owner != (md.get("write_id"), md.get("cache_key")):
+            continue
+        kept.append(candidate)
+    return kept
+
+
+def _select_hits(
+    candidates: List[Candidate], n_results: int, max_distance: Optional[float]
+) -> List[Tuple[str, Dict[str, Any]]]:
+    """近い順の chunk から、返す文書を選ぶ: TTL・距離の閾値・文書ごとに1件。Chroma には触らない。"""
+    usable = _stale_chunks_removed(candidates)
+    # 当たった順に、文書（親の ID と書き込み）ごとに1件だけ残す: (chunk の本文, メタデータ)
     hits: List[Tuple[str, Dict[str, Any]]] = []
     seen: set = set()
     cosines: List[float] = []
     too_far = 0
     # 閾値を超えた chunk の中で、いちばん近い（先に並ぶ）もの。全件が閾値を超えたときの代わりに使う
     nearest: Optional[Tuple[str, Dict[str, Any]]] = None
-    for index, (doc, md, distance, doc_id) in enumerate(zip(documents, metadatas, distances, ids)):
-        md = md or {}
+    for index, (doc, md, cosine, doc_id) in enumerate(usable):
         if not doc or not _doc_is_fresh(md):
             continue
-        cosine = None if distance is None else to_cosine_distance(distance, space)
         if cosine is not None:
             cosines.append(cosine)
         # 距離の閾値（SOCAIAGENT-660）。距離関数によらず cosine 距離に直して比べる。
@@ -578,7 +660,8 @@ def _query_with_where(
             if nearest is None and cosine is not None:
                 nearest = (doc, dict(md, _id=doc_id))
             continue
-        parent = md.get("parent_id") or doc_id or index
+        # 前の書き込みの chunk は親が違うので、同じ文書でも別の枠にして新しい chunk の邪魔をさせない
+        parent = (md.get("parent_id") or doc_id or index, md.get("write_id"))
         if parent in seen or len(hits) >= n_results:
             continue
         seen.add(parent)
@@ -600,14 +683,42 @@ def _query_with_where(
                 "chromadb all chunks beyond max distance; returning nearest document max_distance=%s", max_distance
             )
             hits.append(nearest)
-    return _full_texts(collection, hits)
+    return hits
 
 
-def _needs_parent(md: Dict[str, Any]) -> bool:
+def _query_with_where(
+    collection: Any,
+    query_embedding: List[float],
+    where: Dict[str, Any],
+    n_results: int,
+    fallback_where: Optional[Dict[str, Any]] = None,
+) -> List[str]:
+    # 全件を読んで計算する。読めないときだけ HNSW の検索を使う
+    candidates = _scan_candidates(collection, query_embedding, where)
+    if candidates is None:
+        candidates = _vector_candidates(collection, query_embedding, where, n_results, fallback_where)
+        if candidates is None:
+            return []
+    return _full_texts(collection, _select_hits(candidates, n_results, max_cosine_distance()))
+
+
+def _own_full_text(doc: str, md: Dict[str, Any]) -> Optional[str]:
+    """chunk 自身が持つ全文。chunk の本文がその一部でなければ使わない。
+
+    chunk は全文の一部なので、含まれていないなら前の版のコードが同じ ID を書き直したあとに残った古い全文
+    （Chroma の upsert はメタデータを項目ごとにマージする）。返すと古い本文が TTL の間残るので使わない。
+    """
+    parent_text = md.get("parent_text")
+    if isinstance(parent_text, str) and parent_text and doc in parent_text:
+        return parent_text
+    return None
+
+
+def _needs_parent(doc: str, md: Dict[str, Any]) -> bool:
     """先頭以外の chunk は、全文を先頭の chunk（parent_id）から引く。"""
     parent_id = md.get("parent_id")
     # _id が無い（id が返らない）ときは、自分が親かどうか分からないので本文をそのまま使う
-    return bool(parent_id) and md.get("_id") is not None and parent_id != md["_id"] and not md.get("parent_text")
+    return bool(parent_id) and md.get("_id") is not None and parent_id != md["_id"] and _own_full_text(doc, md) is None
 
 
 def _full_texts(collection: Any, hits: List[Tuple[str, Dict[str, Any]]]) -> List[str]:
@@ -617,8 +728,8 @@ def _full_texts(collection: Any, hits: List[Tuple[str, Dict[str, Any]]]) -> List
     親（先頭の chunk）を引けないときは、断片を返さずキャッシュミスとして扱う。
     """
     missing = [
-        md["parent_id"] for _, md in hits
-        if _needs_parent(md)
+        md["parent_id"] for doc, md in hits
+        if _needs_parent(doc, md)
     ]
     parents: Dict[str, Dict[str, Any]] = {}
     if missing:
@@ -636,9 +747,10 @@ def _full_texts(collection: Any, hits: List[Tuple[str, Dict[str, Any]]]) -> List
     dropped = 0
     for doc, md in hits:
         parent_id = md.get("parent_id")
-        if md.get("parent_text"):
-            full = md["parent_text"]
-        elif _needs_parent(md):
+        own = _own_full_text(doc, md)
+        if own is not None:
+            full = own
+        elif _needs_parent(doc, md):
             parent = parents.get(parent_id) or {}
             full = parent.get("parent_text") or ""
             # 親と子が同じ書き込み（write_id）・同じキーのものでなければ、別の文書の全文になりうるので捨てる。
@@ -646,7 +758,7 @@ def _full_texts(collection: Any, hits: List[Tuple[str, Dict[str, Any]]]) -> List
             same_write = (
                 parent.get("write_id") == md.get("write_id") and parent.get("cache_key") == md.get("cache_key")
             )
-            if not full or not same_write:
+            if not full or not same_write or doc not in full:
                 dropped += 1
                 continue
         else:
@@ -673,8 +785,8 @@ def max_cosine_distance() -> Optional[float]:
     except ValueError:
         logger.warning("RAG_MAX_DISTANCE is not a number; distance filter disabled")
         return None
-    # NaN・0 以下は設定ミスとして扱う。0 は完全に一致する文書も浮動小数の誤差で落ち、検索が常に0件になる
-    if value != value or value <= 0:
+    # NaN・無限大・0 以下は設定ミスとして扱う。0 は完全に一致する文書も浮動小数の誤差で落ち、検索が常に0件になる
+    if not math.isfinite(value) or value <= 0:
         logger.warning("RAG_MAX_DISTANCE must be a positive number; distance filter disabled")
         return None
     return value
@@ -995,19 +1107,21 @@ def _distinct_parents(metas: List[Any], seen: Optional[set] = None) -> int:
 
 
 def _count_parents(collection: Any, where: Dict[str, Any], first: List[Any]) -> int:
-    """where に合う文書数。先頭で足りたとき（未満）は追加の問い合わせをしない。"""
+    """where に合う文書数。先頭で足りたとき（未満）は追加の問い合わせをしない。
+
+    分割した文書は先頭の chunk（chunk_index が 0）が1件。分割する前に書いた文書は chunk_index を持たないので、
+    全件から chunk_index を持つ件数を引いて足す。ID だけを数え、全文（parent_text）は読まない。
+    """
     if len(first) < _STATUS_SAMPLE_LIMIT:
         return _distinct_parents(first)
-    parents: set = set()
-    offset = 0
-    while True:
-        metas = collection.get(
-            where=where, include=["metadatas"], limit=_STATUS_COUNT_BATCH, offset=offset
-        ).get("metadatas") or []
-        _distinct_parents(metas, parents)
-        offset += len(metas)
-        if len(metas) < _STATUS_COUNT_BATCH:
-            return len(parents)
+
+    def _clause(extra: Dict[str, Any]) -> Dict[str, Any]:
+        return {"$and": [*where["$and"], extra]} if "$and" in where else {"$and": [where, extra]}
+
+    total = _count_where(collection, where, _STATUS_COUNT_BATCH)
+    chunked = _count_where(collection, _clause({"chunk_index": {"$gte": 0}}), _STATUS_COUNT_BATCH)
+    heads = _count_where(collection, _clause({"chunk_index": 0}), _STATUS_COUNT_BATCH)
+    return heads + (total - chunked)
 
 
 def get_index_status(

@@ -401,8 +401,16 @@ def test_parent_from_another_write_is_not_returned(store, monkeypatch):
     got = collection.get()
     parent_id = next(i for i, m in zip(got["ids"], got["metadatas"]) if m.get("parent_text") == LONG_TEXT)
     collection.update(ids=[parent_id], metadatas=[{"write_id": "another-write"}])
+    # 検索で親の行そのものは当たらなかった場合を作る（子の chunk 1件だけを渡す）。_id は検索の経路が付ける値
+    children = [
+        (d, dict(m, _id=i))
+        for i, d, m in zip(got["ids"], got["documents"], got["metadatas"])
+        if i != parent_id
+    ]
 
-    assert cache.get_cached_context(KEY, query="資格取得支援 受験料 報奨金") == []
+    assert children and vs._full_texts(collection, children[:1]) == []
+    # 全件を読む検索では、親と書き込みが違う chunk は文書の枠を取る前に外す（親の全文だけが返る）
+    assert cache.get_cached_context(KEY, query="資格取得支援 受験料 報奨金") == [LONG_TEXT]
 
 
 def test_chunk_groups_mismatch_is_logged_and_written_unsplit(caplog):
@@ -511,3 +519,129 @@ def test_company_context_with_blank_content_writes_nothing(client):
     # 空白だけの本文は、入力の検証（develop の _require_text）が 422 で止める。何も書かない
     assert res.status_code == 422
     assert not embed.called and memory.list_collections() == []
+
+
+# ── 書き直し・古い chunk・古い全文（SOCAIAGENT-660 のレビュー指摘） ─────────
+
+
+def _company_collection(store):
+    return store.get_collection(vs.physical_collection_name(vs.COLLECTION_COMPANY_CONTEXT))
+
+
+def test_search_does_not_depend_on_vector_query(store, monkeypatch):
+    """HNSW の検索が失敗しても（書き直したあとに起きる）、全件を読んで距離を計算するので文脈が返る。"""
+    monkeypatch.setenv("RAG_CHUNK_TOKENS", "120")
+    cache.set_cached_context(KEY, [LONG_TEXT], source="web_search", doc_type="company_research")
+    collection = _company_collection(store)
+
+    def failing_query(**_):
+        raise RuntimeError("Cannot return the results in a contigious 2D array. Probably ef or M is too small")
+
+    monkeypatch.setattr(collection, "query", failing_query)
+
+    assert cache.get_cached_context(KEY, query="資格取得支援 受験料 報奨金") == [LONG_TEXT]
+
+
+def test_falls_back_to_vector_query_when_scan_fails(store, monkeypatch):
+    """全件を読めないとき（get の失敗）は、従来の検索（query）で取る。"""
+    _seed(store)
+    collection = _company_collection(store)
+    real_get = collection.get
+
+    def get_failing_with_embeddings(**kwargs):
+        if "embeddings" in (kwargs.get("include") or []):
+            raise RuntimeError("scan failed")
+        return real_get(**kwargs)
+
+    monkeypatch.setattr(collection, "get", get_failing_with_embeddings)
+
+    assert TAIL in _query()
+
+
+def test_falls_back_to_vector_query_when_scan_reaches_limit(store, monkeypatch):
+    """全件が上限に届いたときは、取り切れていないので query に任せる。"""
+    _seed(store)
+    monkeypatch.setattr(vs, "SCAN_LIMIT", 2)
+    collection = _company_collection(store)
+    calls = []
+    real_query = collection.query
+    monkeypatch.setattr(collection, "query", lambda **kw: calls.append(1) or real_query(**kw))
+
+    assert TAIL in _query()
+    assert calls
+
+
+def test_nearest_document_of_split_text_is_returned_as_full_text(store, monkeypatch):
+    """分割した文書だけがあり、全 chunk が閾値を超えても、いちばん近い chunk の全文を返す。"""
+    monkeypatch.setenv("RAG_CHUNK_TOKENS", "120")
+    monkeypatch.setenv("RAG_MAX_DISTANCE", "0.0001")
+    cache.set_cached_context(KEY, [LONG_TEXT], source="web_search", doc_type="company_research")
+
+    assert cache.get_cached_context(KEY, query="資格取得支援 受験料 報奨金") == [LONG_TEXT]
+
+
+def test_expired_chunk_is_not_used_as_nearest_candidate(store, monkeypatch):
+    """TTL を where で絞らない設定でも、期限切れの chunk は「いちばん近い1件」の代わりにしない。"""
+    monkeypatch.setenv("RAG_TTL_WHERE", "0")
+    monkeypatch.setenv("RAG_MAX_DISTANCE", "0.0001")
+    _seed(store)
+    collection = _company_collection(store)
+    got = collection.get()
+    expired = next(i for i, d in zip(got["ids"], got["documents"]) if d == TAIL)
+    collection.update(ids=[expired], metadatas=[{"fetched_at_ts": 1}])
+
+    got_docs = _query()
+
+    assert len(got_docs) == 1 and TAIL not in got_docs
+
+
+def test_identical_documents_are_returned_once(store):
+    """同じ本文の文書が複数あっても、同じ全文を2回返さない。"""
+    docs = [TAIL, TAIL]
+    vs.set_cached_documents(KEY, docs, EMBED(docs), source="test", doc_type="company_research")
+
+    assert _query() == [TAIL]
+
+
+def test_old_chunk_left_by_failed_cleanup_does_not_take_the_slot(store, monkeypatch):
+    """前の書き込みの chunk が残っていて新しい chunk より近くても、文書の枠を取らず、新しい全文が返る。"""
+    monkeypatch.setenv("RAG_CHUNK_TOKENS", "120")
+    cache.set_cached_context(KEY, [LONG_TEXT], source="web_search", doc_type="company_research")
+    collection = _company_collection(store)
+    got = collection.get()
+    head = next(m for m in got["metadatas"] if m.get("parent_text") == LONG_TEXT)
+    query = "資格取得支援 受験料 報奨金"
+    # 質問と完全に同じ向きの埋め込みを持つ古い chunk（掃除の失敗で残ったもの）
+    collection.upsert(
+        ids=["stale_chunk"],
+        documents=["古い断片"],
+        embeddings=EMBED([query]),
+        metadatas=[{**head, "write_id": "old-write", "parent_text": "", "chunk_index": 3}],
+    )
+
+    got_docs = vs.get_cached_documents(KEY, EMBED([query])[0], n_results=1)
+
+    assert got_docs == [LONG_TEXT]
+
+
+def test_stale_parent_text_from_older_code_is_not_returned(store, monkeypatch):
+    """前の版のコードが同じ ID を全文1件で書き直すと、Chroma のマージで古い parent_text が残る。古い全文は返さない。"""
+    monkeypatch.setenv("RAG_CHUNK_TOKENS", "120")
+    cache.set_cached_context(KEY, [LONG_TEXT], source="web_search", doc_type="company_research")
+    collection = _company_collection(store)
+    got = collection.get()
+    head_id = next(i for i, m in zip(got["ids"], got["metadatas"]) if m.get("parent_text") == LONG_TEXT)
+    collection.delete(ids=[i for i in got["ids"] if i != head_id])
+    new_text = "新しい本文: 資格取得支援の制度が変わり、受験料は半額の補助になった。"
+    # parent_text を書かない版の書き込み（項目ごとのマージで parent_text が残る）
+    collection.upsert(
+        ids=[head_id], documents=[new_text], embeddings=EMBED([new_text]), metadatas=[{"fetched_at_ts": vs._now_ts()}]
+    )
+
+    assert cache.get_cached_context(KEY, query="資格取得支援 受験料") == [new_text]
+
+
+@pytest.mark.parametrize("raw", ["inf", "-inf", "nan", "Infinity"])
+def test_non_finite_threshold_is_disabled(monkeypatch, raw):
+    monkeypatch.setenv("RAG_MAX_DISTANCE", raw)
+    assert vs.max_cosine_distance() is None

@@ -38,6 +38,7 @@
     "chunks": 36,
     "foreign_documents": 0,
     "stale_documents": 0,
-    "over_limit_queries": 0
+    "over_limit_queries": 0,
+    "duplicate_queries": 0
   }
 }

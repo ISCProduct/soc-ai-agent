@@ -9,7 +9,7 @@
 | 対象 | 通す経路（本番と同じ関数） | 固定セット |
 |---|---|---|
 | 学生検索 | `student_profile_store.upsert_student` → `query_students` | `rag/evaluation/search_quality/data/student_search.json`（学生20人・クエリ11件） |
-| 企業リサーチ | `services/chunking.split_text`（本番の書き込み口と同じ分割）→ `vector_store.set_cached_documents` → `get_cached_documents`（企業［＋企業ハッシュ］・職種の絞り込み、職種が無ければ同じ企業へのフォールバック、鮮度判定、上位5件）。本番の入口 `services/cache.get_cached_context` は通さず、その中で呼ばれる `get_cached_documents` を直接呼ぶ（クエリ文字列の既定値と例外時の空返却は対象外）。件数5は `get_cached_context` と同じ値を評価側の定数 `COMPANY_RESEARCH_N_RESULTS` に持っているので、本番側を変えたらこちらも合わせる | `rag/evaluation/search_quality/data/company_research.json`（架空の6社・文書29件・クエリ13件）。検索は当たった chunk の元の文書の全文を返し、文書ごとに順位を付ける |
+| 企業リサーチ | `services/chunking.chunk_documents`（本番の書き込み口と同じ分割）→ `vector_store.set_cached_documents` → `get_cached_documents`（企業［＋企業ハッシュ］・職種の絞り込み、職種が無ければ同じ企業へのフォールバック、鮮度判定、上位5件）。本番の入口 `services/cache.get_cached_context` は通さず、その中で呼ばれる `get_cached_documents` を直接呼ぶ（クエリ文字列の既定値と例外時の空返却は対象外）。件数5は `get_cached_context` と同じ値を評価側の定数 `COMPANY_RESEARCH_N_RESULTS` に持っているので、本番側を変えたらこちらも合わせる | `rag/evaluation/search_quality/data/company_research.json`（架空の6社・文書29件・クエリ13件）。検索は当たった chunk の元の文書の全文を返し、文書ごとに順位を付ける |
 
 指標（クエリごとに計算してマクロ平均）:
 
@@ -99,6 +99,10 @@ CI での検索経路の回帰の検知には十分だが、**OpenAI の埋め�
 以前は1件のまま埋め込んでいて、長い本文は話題が混ざって埋め込みが薄まり、後半にだけある内容が当たりにくかった。
 **分割は当たり判定にだけ使う。** 検索は当たった chunk の元の文書の全文を返し、同じ文書の chunk は1件にまとめるので、
 呼び出し元が受け取る形と件数（上位5文書）は分割する前と同じ。全文は文書の先頭の chunk のメタデータ（`parent_text`）に1回だけ持つ。
+検索は、条件に合う chunk（企業・職種・TTL）を**すべて読み、cosine 距離を自分で計算して**近い順に並べる（`_scan_candidates`。上限 `SCAN_LIMIT` = 2000 件）。
+Chroma の HNSW の検索（`collection.query`）は、文書を書き直したあとに「k に対して返せる件数が足りない」と失敗することがあり、失敗するとキャッシュミスになって、
+その企業は書き直されるまで文脈なしで回答される（`RAG_ALLOW_WEB_SEARCH_FALLBACK` が既定の false のとき）。企業ごとの chunk は百件前後なので全件を読んでも軽く、この失敗が起きない。
+全件を読めないとき・件数が上限に届いたときだけ、従来の HNSW の検索に切り替える。
 分割は `/company/context` と `services/cache.set_cached_context`（Web 検索・企業 brief の保存）・`/vector/reembed`（取り直し）の3つの書き込み口で行う。
 chunk のメタデータには、文書ごとの `chunk_index`・`chunk_count` と、1回の書き込みごとの `write_id` が入る。親と子の `write_id` が違う（別のプロセスが同じキーへ同時に書いて混ざった）ときは、別の文書の全文を返さないよう、その文書を返さない。
 
@@ -108,10 +112,19 @@ chunk のメタデータには、文書ごとの `chunk_index`・`chunk_count` �
 | `RAG_CHUNK_OVERLAP_TOKENS` | 36 | 隣の chunk と重ねるトークン数。chunk の半分まで |
 | `RAG_MAX_DISTANCE` | 未設定（無効） | 検索で返す文書の cosine 距離（1 − 類似度）の上限。コレクションの距離関数（l2 / cosine）によらず cosine 距離に直して比べる。返す文書を選ぶためだけに使う。TTL 内の文書があるのに全件が超えたときは、いちばん近い1件を返す（キャッシュの有無の判定には使わない。問い合わせが固定文なので、使うと遠い企業で毎回 Web 検索が走る）。職種違いのフォールバックにも掛かる |
 
-- chunk は、区切りで分けた断片のトークン数を足して上限を超えないように詰めるので、上限より小さく切れる（日本語の句点区切りで上限の 6〜9 割、英語など空白区切りでは半分ほど）。chunk 数（埋め込みの件数）は「本文のトークン数 ÷ 300」より多くなる。上限は超えない
+- chunk は、区切りで分けた断片のトークン数を足して上限を超えないように詰めるので、上限より小さく切れる（上限以下で、区切り方によって上限よりかなり小さく切れる）。chunk 数（埋め込みの件数）は「本文のトークン数 ÷ 300」より多くなる。上限は超えない
 - 重なりは、重なりより短い区切り（行・文・読点まで）があるときだけ効く。日本語の普通の文は1文が36トークンより長いことが多く、実質ほとんど重ならない
-- `RAG_MAX_DISTANCE` は 0 以下を受け付けない（警告して無効にする）
-- 管理画面の状態表示（`company_count`）は文書の数、`company_chunk_count` は chunk の数。分割で Chroma の件数とメモリ使用量は増える（2万字の本文で百件弱。`/company/context` は同じ chunk を3つの用途のコレクションへ書く）。**本番の件数と本文の平均の長さからの見積もりは未確認**で、有効にする前に Chroma のメモリの余裕を確かめる。期限切れの文書を消す処理は無い
+- `RAG_MAX_DISTANCE` は 0 以下・NaN・無限大を受け付けない（警告して無効にする）
+- `RAG_CHUNK_TOKENS` と `RAG_MAX_DISTANCE` が効くのは企業コンテキストのキャッシュ（`vector_store` の `company_context` など）だけ。`company_research_store.split_text`（企業リサーチの保存用の分割）は別の設定で、この2つの影響を受けない
+- 管理画面の状態表示（`company_count`）は文書の数、`company_chunk_count` は chunk の数。分割で Chroma の件数とメモリ使用量は増える（2万字の本文で百件弱。`/company/context` は同じ chunk を3つの用途のコレクションへ書く）。期限切れの文書を消す処理は無い。
+
+  **メモリの見積もり**（実測ではなく計算。埋め込み 1536 次元・float32 で、1 chunk のベクトルは約 6 KB、索引の分を含めて 10 KB 前後）:
+  chunk 数 ≈ 本文の文字数 ÷ 300（日本語で、上限 300 トークンのとき）、これを 3 つの用途のコレクションに書くので、**1 社 × 本文 3,000 字 ≈ 10 chunk × 3 コレクション ≈ 30 chunk ≈ 0.3 MB**。
+  分割する前は 1 社 3 件（約 0.03 MB）なので、**およそ 10 倍**になる。100 社なら約 30 MB、1,000 社なら約 300 MB。最悪の 20,000 字（百件弱 × 3）は 1 社で約 3 MB。
+  ベクトルの数は `/vector/status` の `company_chunk_count`（全社の合計はコレクションの `count`）で分かる。**本番の社数と本文の平均の長さは未確認**なので、有効にする手順に次を入れる:
+  1. 有効にする前に、RAG の Chroma を動かしているコンテナのメモリ使用量と上限を控える
+  2. 有効にしたあと、数日たってから `count` と使用量をもう一度見て、`count × 10 KB` と合うか確かめる
+  3. 使用量が上限の 7 割を超えそうなら、`RAG_CHUNK_TOKENS` を大きくして（chunk を減らして）反映し直すか、上限を上げる。TTL を過ぎた文書は自動では消えないので、`count` は増え続けることに注意する
 
 ### 既定値を決めた評価（2026-12-07、text-embedding-3-small・本物の Chroma）
 
@@ -150,3 +163,9 @@ chunk のメタデータには、文書ごとの `chunk_index`・`chunk_count` �
 （1回の書き込みの chunk をまとめて `embed_texts` に渡す）。
 
 切り戻しは `RAG_CHUNK_TOKENS=0`（以降の書き込みを1件のままにする）。分割して保存した文書は、次の書き込みか TTL で入れ替わる。
+
+**コードを前の版へ戻すときは、先に `RAG_CHUNK_TOKENS=0` にして分割した書き込みを止める。** 環境変数で戻せるのは書き込みだけで、
+すでに分割して保存した文書を、分割を知らない前の版のコードが読むと chunk の断片が返る。
+Chroma の upsert はメタデータを項目ごとにマージするので、前の版が同じ ID（`{digest}_0`）を書き直しても、先頭の chunk に `parent_text`（古い全文）が残る。
+この版の検索は、chunk の本文が `parent_text` に含まれないときは古い全文として使わないが、前の版にはその確認が無い。
+手順は次のとおり: ① `RAG_CHUNK_TOKENS=0` を反映する → ② TTL（既定 24 時間）が過ぎるのを待つ。急ぐ企業は `/vector/reembed` で取り直す → ③ そのあとでコードを戻す。
