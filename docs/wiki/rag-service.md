@@ -215,10 +215,17 @@ curl -H "X-Internal-Token: $RAG_INTERNAL_TOKEN" http://localhost:9000/vector/sta
 
 - `POST /api/resume/review` の応答と、`/api/resume/review/stream` の `complete` イベントに `format_findings` を載せる。保存はしない（#1531）。
 
+### 書類の文字の読み取り（SOCAIAGENT-1004）
+
+- `Backend/scripts/ocr_extract.py` はページごとに経路を選ぶ。PDF に文字データ（テキスト層）があるページはそれを行単位で使い、無いページだけ PaddleOCR で読む。画像ファイルは常に OCR。
+- OCR に回す条件（迷ったら OCR）: 文字データが `MIN_TEXT_CHARS` 文字未満／置換文字・私用領域の文字が `GARBLED_RATIO` を超える（文字化け）／画像がページの `IMAGE_COVER_RATIO` 以上を覆い、文字データが `IMAGE_PAGE_MAX_CHARS` 文字未満（スキャンに見出しだけ文字データがある形）／ページが回転している。
+- 出力の形はどちらの経路も同じ（1行 = 1ブロック、座標は 150dpi の画素）。文字データのブロックは `confidence` を持たない（不明扱い）。ページには経路 `source`（`text` / `ocr`）が付く。
+- 文字データだけの PDF では OCR のモデルを読み込まない（重い初期化を省く）。stderr にページごとの経路・ブロック数・時間を出す（本文は出さない）。
+
 ### 書類の表示（SOCAIAGENT-664）
 
 - レビュー結果の左側は、実際の書類（PDF）を `react-pdf`（PDF.js）で描き、指摘の位置に番号つきの強調を重ねる。書類は `GET /api/resume/document`（DOCX・Google Docs もレビュー時に PDF へ変換済みの `NormalizedPath`）から取る。
-- 強調の位置は、指摘の `bbox`（`{"bbox":[x0,y0,x1,y1],"page_width":W,"page_height":H}`。OCR と同じ 150dpi の画素で、左上が原点）をページに対する割合にして決める（`utils.ts` の `parseBBox` / `overlayRect`）。位置が分からない指摘（形式チェックなど）は、一覧にだけ出す。
+- 強調の位置は、指摘の `bbox`（`{"bbox":[x0,y0,x1,y1],"page_width":W,"page_height":H}`。文字データ・OCR のどちらの経路でも 150dpi の画素で、左上が原点）をページに対する割合にして決める（`utils.ts` の `parseBBox` / `overlayRect`）。位置が分からない指摘（形式チェックなど）は、一覧にだけ出す。
 - 書類を読み込めないとき（レビュー前・壊れている・通信失敗）は、指摘の原文を並べた表示に切り替える。
 - 日本語の書類は文字コードの対応表（CMap）に頼るので、`frontend/public/pdfjs/` に写しを置いている。`pdfjs-dist` を上げたら `npm run pdfjs:assets` で更新する。
 
