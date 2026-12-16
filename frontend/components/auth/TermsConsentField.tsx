@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from 'react'
 import NextLink from 'next/link'
-import { Alert, Box, Button, Checkbox, CircularProgress, FormControlLabel, Link, Stack } from '@mui/material'
+import { Box, Button, Checkbox, CircularProgress, FormControlLabel, Link, Stack } from '@mui/material'
+import { Alert } from '@/components/common/Alert'
 import type { TermsVersions } from '@/lib/terms'
 
 type State =

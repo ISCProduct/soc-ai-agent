@@ -1,5 +1,6 @@
 import NextLink from 'next/link'
-import { Alert, Box, Container, Divider, Typography } from '@mui/material'
+import { Box, Container, Divider, Typography } from '@mui/material'
+import { Alert } from '@/components/common/Alert'
 import { BackButton } from '@/components/common/BackButton'
 import { loadTermsResource } from '@/lib/terms-server'
 

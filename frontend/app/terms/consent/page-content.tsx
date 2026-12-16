@@ -2,8 +2,9 @@
 
 import { useState, type FormEvent } from 'react'
 import NextLink from 'next/link'
-import { Alert, Box, Button, Card, CardContent, Container, Stack, Typography } from '@mui/material'
+import { Box, Button, Card, CardContent, Container, Stack, Typography } from '@mui/material'
 import { TermsConsentField, useTermsConsent } from '@/components/auth/TermsConsentField'
+import { Alert } from '@/components/common/Alert'
 import { authService } from '@/lib/auth'
 import { companyAuthService } from '@/lib/company/auth'
 import type { TermsPortal } from '@/lib/terms'
