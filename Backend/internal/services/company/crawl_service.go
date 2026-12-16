@@ -27,6 +27,8 @@ type CrawlService struct {
 	// edinet / researchRepo は EDINET の取り込みに使う（未設定なら取り込みジョブは作らない）
 	edinet       edinetFetcher
 	researchRepo repository.CompanyResearchRepository
+	// edinetRelations は有報の「関係会社の状況」の保存に使う（未設定なら関係会社は取り込まない。SOCAIAGENT-1001）
+	edinetRelations edinetRelationStore
 	// indexer は企業研究AIの文章を RAG に登録する
 	indexer researchIndexer
 	// registryFinder は登記照合（verify_registry。SOCAIAGENT-617）に使う（未設定なら照合ジョブは作らない）
@@ -39,6 +41,8 @@ type CrawlService struct {
 	stop    context.CancelFunc
 	// batchCost はバッチの費用の上限の判定に使う（未設定なら判定しない）
 	batchCost batchCostReader
+	// irStore は IR・プレスリリースからの資本関係の保存先（SOCAIAGENT-1002。未設定なら取り込みジョブは失敗で終わる）
+	irStore irCapitalStore
 }
 
 // batchCostReader は、指定した機能の、ある時刻以降の AI の費用（USD）を返す（APICallLogRepository）。
@@ -220,7 +224,7 @@ func validateCrawlSource(source *models.CrawlSource) error {
 		"mynavi_company":    true,
 		"openwork_company":  true,
 	}
-	allTypes := []string{"company", "popular_companies", "job_site_company", "job_listing", "mynavi_company", "openwork_company", "fetch_info_all", "fetch_jobs_all", "fetch_persona_all", "warm_l1_catalog", fillCorporateNumbersTarget, edinetDailyTarget, researchIndexTarget, registryVerifyTarget}
+	allTypes := []string{"company", "popular_companies", "job_site_company", "job_listing", "mynavi_company", "openwork_company", "fetch_info_all", "fetch_jobs_all", "fetch_persona_all", "warm_l1_catalog", fillCorporateNumbersTarget, edinetDailyTarget, researchIndexTarget, registryVerifyTarget, irCapitalTarget}
 	validType := false
 	for _, t := range allTypes {
 		if source.TargetType == t {
