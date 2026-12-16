@@ -1,12 +1,14 @@
 import {
   Box,
   Button,
+  ButtonBase,
   Chip,
   CircularProgress,
   Divider,
   Typography,
 } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
+import { UI } from '@/lib/design/tokens'
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome'
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
 import GitHubIcon from '@mui/icons-material/GitHub'
@@ -34,12 +36,12 @@ export function GitHubRepoSummaries({
   if (repos.length === 0 && !loading) {
     return (
       <>
-        <Divider sx={{ borderColor: '#1e293b', my: 3 }} />
+        <Divider sx={{ borderColor: UI.nightMuted, my: 3 }} />
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
-          <AutoAwesomeIcon sx={{ color: '#818cf8', fontSize: 18 }} />
-          <Typography variant="subtitle2" sx={{ color: '#94a3b8' }}>リポジトリAI要約</Typography>
+          <AutoAwesomeIcon sx={{ color: UI.nightSoft, fontSize: 18 }} />
+          <Typography variant="subtitle2" sx={{ color: UI.nightSoft }}>リポジトリAI要約</Typography>
         </Box>
-        <Typography variant="body2" sx={{ color: '#64748b' }}>
+        <Typography variant="body2" sx={{ color: UI.nightMuted }}>
           リポジトリが見つかりません。「同期」ボタンを押してGitHubデータを取得してください。
         </Typography>
       </>
@@ -52,13 +54,13 @@ export function GitHubRepoSummaries({
 
   return (
     <>
-      <Divider sx={{ borderColor: '#1e293b', my: 3 }} />
+      <Divider sx={{ borderColor: UI.nightMuted, my: 3 }} />
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 2 }}>
-        <AutoAwesomeIcon sx={{ color: '#818cf8', fontSize: 18 }} />
-        <Typography variant="subtitle1" sx={{ fontWeight: 700, color: '#f1f5f9' }}>
+        <AutoAwesomeIcon sx={{ color: UI.nightSoft, fontSize: 18 }} />
+        <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
           リポジトリAI要約
         </Typography>
-        <Typography variant="caption" sx={{ color: '#475569', ml: 1 }}>
+        <Typography variant="caption" sx={{ color: UI.nightMuted, ml: 1 }}>
           {summaries.length}/{repos.length} 件生成済み
         </Typography>
       </Box>
@@ -67,87 +69,98 @@ export function GitHubRepoSummaries({
           const summary = summaries.find(s => s.FullName === repo.FullName)
           const isExpanded = expandedRepo === repo.FullName
           const isSummarizing = summarizingRepo === repo.FullName
+          const toggleSummary = summary ? {
+            'aria-expanded': isExpanded,
+            onClick: () => onExpandRepo(isExpanded ? false : repo.FullName),
+          } : {}
 
           return (
             <Box
               key={repo.FullName}
-              sx={{ bgcolor: '#1e293b', borderRadius: 1, overflow: 'hidden', border: '1px solid #334155' }}
+              sx={{ bgcolor: UI.nightPanel, borderRadius: 1, border: 1, borderColor: UI.nightMuted }}
             >
               <Box
                 sx={{
                   display: 'flex',
+                  flexWrap: 'wrap',
                   alignItems: 'center',
-                  px: 2,
-                  py: 1.2,
+                  px: { xs: 1, sm: 2 },
+                  py: 1,
                   gap: 1,
-                  cursor: summary ? 'pointer' : 'default',
                 }}
-                onClick={() => summary && onExpandRepo(isExpanded ? false : repo.FullName)}
               >
-                <Box sx={{ flex: 1, minWidth: 0 }}>
-                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-                    <Typography variant="body2" sx={{ fontWeight: 600, color: '#94a3b8' }} noWrap>
+                <Box
+                  component={summary ? ButtonBase : 'div'}
+                  {...toggleSummary}
+                  sx={{ display: 'flex', justifyContent: 'space-between', flex: '1 1 120px', minWidth: 0, gap: 1, textAlign: 'left' }}
+                >
+                  <Box component="span" sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', minWidth: 0 }}>
+                    <Typography component="span" variant="body2" sx={{ fontWeight: 600, color: UI.nightSoft, overflowWrap: 'anywhere' }}>
                       {repo.Name}
                     </Typography>
                     {repo.Language && (
                       <Chip
+                        component="span"
                         label={repo.Language}
                         size="small"
-                        sx={{ bgcolor: '#0f172a', color: '#64748b', border: '1px solid #334155', fontSize: '0.65rem', height: 18 }}
+                        sx={{ bgcolor: UI.nightStage, color: UI.nightMuted, border: 1, borderColor: UI.nightMuted, fontSize: '0.65rem', height: 18 }}
                       />
                     )}
                     {summary && (
                       <Chip
+                        component="span"
                         label="要約済み"
                         size="small"
-                        sx={{ bgcolor: '#1e3a5f', color: '#60a5fa', fontSize: '0.65rem', height: 18 }}
+                        sx={{ bgcolor: UI.nightStage, color: UI.nightInk, border: 1, borderColor: UI.nightMuted, fontSize: '0.65rem', height: 18 }}
                       />
                     )}
                   </Box>
-                </Box>
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0 }}>
                   {summary && (
                     <ExpandMoreIcon
                       sx={{
-                        color: '#475569',
+                        color: UI.nightSoft,
                         fontSize: 18,
+                        flexShrink: 0,
                         transform: isExpanded ? 'rotate(180deg)' : 'rotate(0deg)',
                         transition: 'transform 0.2s',
                       }}
                     />
                   )}
-                  <Button
-                    size="small"
-                    startIcon={isSummarizing ? <CircularProgress size={12} /> : <AutoAwesomeIcon />}
-                    onClick={e => { e.stopPropagation(); onSummarizeRepo(repo.FullName) }}
-                    disabled={summarizingRepo !== null}
-                    sx={{
-                      color: summary ? '#475569' : '#818cf8',
-                      fontSize: '0.7rem',
-                      minWidth: 'unset',
-                      px: 1,
-                    }}
-                  >
-                    {isSummarizing ? '生成中...' : summary ? '再生成' : 'AI要約を生成'}
-                  </Button>
                 </Box>
+                <Button
+                  size="small"
+                  color="inherit"
+                  startIcon={isSummarizing ? <CircularProgress size={12} color="inherit" /> : <AutoAwesomeIcon />}
+                  onClick={() => onSummarizeRepo(repo.FullName)}
+                  disabled={summarizingRepo !== null}
+                  sx={{
+                    color: UI.nightSoft,
+                    fontSize: '0.7rem',
+                    minWidth: 'unset',
+                    px: 1,
+                    ml: 'auto',
+                    '&.Mui-disabled': { color: UI.nightMuted },
+                  }}
+                >
+                  {isSummarizing ? '生成中...' : summary ? '再生成' : 'AI要約を生成'}
+                </Button>
               </Box>
 
               {isExpanded && summary && (
-                <Box sx={{ px: 2, pb: 2, borderTop: '1px solid #334155' }}>
-                  <Typography variant="body2" sx={{ color: '#cbd5e1', mt: 1.5, mb: 1.5 }}>
+                <Box sx={{ px: 2, pb: 2, borderTop: 1, borderColor: UI.nightMuted, overflowWrap: 'anywhere' }}>
+                  <Typography variant="body2" sx={{ mt: 1.5, mb: 1.5 }}>
                     {summary.SummaryText}
                   </Typography>
                   {[
-                    { label: '技術選定の理由', value: summary.TechReason, color: '#4FC3F7' },
-                    { label: '解決した課題', value: summary.Challenge, color: '#81C784' },
-                    { label: '成果', value: summary.Achievement, color: '#FFB74D' },
+                    { label: '技術選定の理由', value: summary.TechReason },
+                    { label: '解決した課題', value: summary.Challenge },
+                    { label: '成果', value: summary.Achievement },
                   ].map(item => (
                     <Box key={item.label} sx={{ mb: 1 }}>
-                      <Typography variant="caption" sx={{ color: item.color, fontWeight: 700 }}>
+                      <Typography variant="caption" sx={{ color: UI.nightInk, fontWeight: 700 }}>
                         {item.label}
                       </Typography>
-                      <Typography variant="body2" sx={{ color: '#94a3b8' }}>{item.value}</Typography>
+                      <Typography variant="body2" sx={{ color: UI.nightSoft }}>{item.value}</Typography>
                     </Box>
                   ))}
                 </Box>
@@ -184,7 +197,7 @@ export function GitHubSkillsErrorAlert({
         <Button
           color="inherit"
           size="small"
-          startIcon={connecting ? <CircularProgress size={14} /> : <GitHubIcon />}
+          startIcon={connecting ? <CircularProgress size={14} color="inherit" /> : <GitHubIcon />}
           onClick={onConnect}
           disabled={connecting}
         >

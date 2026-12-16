@@ -6,10 +6,14 @@ import {
   Paper,
   Typography,
 } from '@mui/material'
+import { alpha } from '@mui/material/styles'
 import { Alert } from '@/components/common/Alert'
+import { useStudentTheme } from '@/components/providers/MuiProvider'
+import { UI } from '@/lib/design/tokens'
+import { NIGHT_SURFACE_ATTR } from '@/lib/student-theme'
 import GitHubIcon from '@mui/icons-material/GitHub'
 import RefreshIcon from '@mui/icons-material/Refresh'
-import { AXES_ORDER, CATEGORY_COLORS, CATEGORY_LABELS } from '../constants'
+import { AXES_ORDER, CATEGORY_LABELS, RADAR_COLORS } from '../constants'
 import { hasSkillScores } from '../utils'
 import type { GitHubProfile, GitHubRepo, LanguageStat, RepoSummary, SkillScore } from '../types'
 import { RadarChart } from './RadarChart'
@@ -82,39 +86,43 @@ export function GitHubSkillsView({
   refetch,
 }: GitHubSkillsViewProps) {
   const showScores = hasSkillScores(scores)
+  const { mode } = useStudentTheme()
+  const radarColors = RADAR_COLORS[mode]
 
   return (
-    <Paper sx={{ p: 3, mt: 3, bgcolor: '#0f172a', color: '#e2e8f0', borderRadius: 2 }}>
-      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 2 }}>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-          <GitHubIcon sx={{ color: '#94a3b8' }} />
-          <Typography variant="h6" sx={{ fontWeight: 700, color: '#f1f5f9' }}>
+    <Paper {...NIGHT_SURFACE_ATTR} sx={{ p: { xs: 2, sm: 3 }, mt: 3, bgcolor: UI.nightStage, color: UI.nightInk, borderRadius: 2 }}>
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 1, mb: 2 }}>
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, minWidth: 0 }}>
+          <GitHubIcon sx={{ color: UI.nightSoft }} />
+          <Typography variant="h6" sx={{ fontWeight: 700 }}>
             GitHub スキル分析
           </Typography>
           {profile && (
-            <Typography variant="body2" sx={{ color: '#64748b', ml: 1 }}>
+            <Typography variant="body2" sx={{ color: UI.nightMuted, overflowWrap: 'anywhere' }}>
               @{profile.GitHubLogin}
             </Typography>
           )}
         </Box>
-        <Box sx={{ display: 'flex', gap: 1 }}>
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
           {profile && (
             <Button
               size="small"
-              startIcon={connecting ? <CircularProgress size={14} /> : <GitHubIcon />}
+              startIcon={connecting ? <CircularProgress size={14} color="inherit" /> : <GitHubIcon />}
               onClick={handleConnect}
               disabled={connecting || syncing}
-              sx={{ color: '#64748b', fontSize: '0.75rem' }}
+              color="inherit"
+              sx={{ color: UI.nightSoft, fontSize: '0.75rem', '&.Mui-disabled': { color: UI.nightMuted } }}
             >
               {connecting ? '連携中...' : '権限を更新'}
             </Button>
           )}
           <Button
             size="small"
-            startIcon={syncing ? <CircularProgress size={14} /> : <RefreshIcon />}
+            startIcon={syncing ? <CircularProgress size={14} color="inherit" /> : <RefreshIcon />}
             onClick={handleSync}
             disabled={syncing}
-            sx={{ color: '#64748b', fontSize: '0.75rem' }}
+            color="inherit"
+            sx={{ color: UI.nightSoft, fontSize: '0.75rem', '&.Mui-disabled': { color: UI.nightMuted } }}
           >
             {syncing ? `同期中...(${syncElapsedSeconds}秒)` : '同期'}
           </Button>
@@ -122,7 +130,7 @@ export function GitHubSkillsView({
       </Box>
 
       {syncing && syncElapsedSeconds >= 10 && (
-        <Typography variant="caption" sx={{ color: '#64748b', display: 'block', mb: 2 }}>
+        <Typography variant="caption" sx={{ color: UI.nightMuted, display: 'block', mb: 2 }}>
           リポジトリ数によっては1分ほどかかることがあります。しばらくお待ちください。
         </Typography>
       )}
@@ -135,17 +143,17 @@ export function GitHubSkillsView({
       )}
 
       {profile && (
-        <Box sx={{ display: 'flex', gap: 3, mb: 3 }}>
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: { xs: 2, sm: 3 }, mb: 3 }}>
           {[
             { label: 'コントリビューション', value: profile.TotalContributions },
             { label: 'リポジトリ', value: profile.PublicRepos },
             { label: 'フォロワー', value: profile.Followers },
           ].map(item => (
             <Box key={item.label} sx={{ textAlign: 'center' }}>
-              <Typography variant="h6" sx={{ color: '#4FC3F7', fontWeight: 700 }}>
+              <Typography variant="h6" sx={{ color: UI.nightInk, fontWeight: 700 }}>
                 {item.value}
               </Typography>
-              <Typography variant="caption" sx={{ color: '#64748b' }}>
+              <Typography variant="caption" sx={{ color: UI.nightMuted }}>
                 {item.label}
               </Typography>
             </Box>
@@ -162,21 +170,23 @@ export function GitHubSkillsView({
 
       <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 3, alignItems: 'flex-start' }}>
         {showScores && (
-          <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-            <RadarChart scores={scores} size={240} />
+          <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', maxWidth: '100%' }}>
+            <RadarChart scores={scores} colors={radarColors} />
             <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, mt: 1, justifyContent: 'center', maxWidth: 240 }}>
               {AXES_ORDER.map(cat => {
                 const s = scores.find(x => x.Category === cat)
                 if (!s) return null
+                const color = radarColors.categories[cat]
                 return (
                   <Chip
                     key={cat}
                     label={`${CATEGORY_LABELS[cat]} ${s.Score.toFixed(1)}`}
                     size="small"
                     sx={{
-                      bgcolor: CATEGORY_COLORS[cat] + '33',
-                      color: CATEGORY_COLORS[cat],
-                      border: `1px solid ${CATEGORY_COLORS[cat]}55`,
+                      bgcolor: alpha(color, 0.15),
+                      color,
+                      border: 1,
+                      borderColor: color,
                       fontSize: '0.7rem',
                     }}
                   />
@@ -187,8 +197,8 @@ export function GitHubSkillsView({
         )}
 
         {langStats.length > 0 && (
-          <Box sx={{ flex: 1, minWidth: 180 }}>
-            <Typography variant="subtitle2" sx={{ color: '#94a3b8', mb: 1.5 }}>
+          <Box sx={{ flex: 1, minWidth: 'min(180px, 100%)' }}>
+            <Typography variant="subtitle2" sx={{ color: UI.nightSoft, mb: 1.5 }}>
               使用言語
             </Typography>
             <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
@@ -198,9 +208,11 @@ export function GitHubSkillsView({
                   label={`${stat.Language} ${stat.Percentage.toFixed(1)}%`}
                   size="small"
                   sx={{
-                    bgcolor: '#1e293b',
-                    color: '#94a3b8',
-                    border: '1px solid #334155',
+                    bgcolor: UI.nightPanel,
+                    color: UI.nightSoft,
+                    border: 1,
+                    borderColor: UI.nightMuted,
+                    maxWidth: '100%',
                     fontSize: '0.75rem',
                   }}
                 />
@@ -221,7 +233,7 @@ export function GitHubSkillsView({
       )}
 
       {!showScores && !loading && !skillsError && (
-        <Typography variant="body2" sx={{ color: '#64748b', textAlign: 'center', py: 2 }}>
+        <Typography variant="body2" sx={{ color: UI.nightMuted, textAlign: 'center', py: 2 }}>
           スキルデータがありません。「同期」ボタンでGitHubデータを取得してください。
         </Typography>
       )}
