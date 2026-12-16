@@ -12,6 +12,7 @@ import (
 	"slices"
 	"testing"
 
+	"Backend/domain/repository"
 	"Backend/internal/companyfetch"
 	"Backend/internal/models"
 	"Backend/internal/services/shared"
@@ -27,7 +28,7 @@ func (r *fakeCompanyRepo) FindByID(id uint) (*models.Company, error) {
 	if r.company != nil && r.company.ID == id {
 		return r.company, nil
 	}
-	return nil, errors.New("not found")
+	return nil, repository.ErrNotFound // 実際のリポジトリと同じ（gorm.ErrRecordNotFound）
 }
 
 func (r *fakeCompanyRepo) SaveSelfDeclaredProfile(_ context.Context, c *models.Company, columns []string) error {
