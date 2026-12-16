@@ -41,6 +41,9 @@ func (r *userRepoAuthStub) GetUserByID(id uint) (*models.User, error) {
 func (r *userRepoAuthStub) ListUsersPaged(limit, offset int, query string, schoolID *uint) ([]models.User, int64, error) {
 	return nil, 0, nil
 }
+func (r *userRepoAuthStub) ListDashboardUsers(context.Context, repository.DashboardUserSort, int, int, string, *uint) ([]models.User, int64, error) {
+	return nil, 0, nil
+}
 
 // 以下の用途ごとの更新は、実装と同じく決まった列だけを、条件に合うときだけ書く（SOCAIAGENT-968）。
 // GetUserByID はコピーを返すので、元ポインタ（r.user）の列を書き換える。

@@ -67,6 +67,9 @@ func (m *mockUserRepo2) GetUserByEmail(email string) (*models.User, error) { ret
 func (m *mockUserRepo2) ListUsersPaged(limit, offset int, query string, schoolID *uint) ([]models.User, int64, error) {
 	return nil, 0, nil
 }
+func (m *mockUserRepo2) ListDashboardUsers(context.Context, repository.DashboardUserSort, int, int, string, *uint) ([]models.User, int64, error) {
+	return nil, 0, nil
+}
 func (m *mockUserRepo2) PromoteGuestUser(context.Context, *models.User) (bool, error) {
 	return true, nil
 }

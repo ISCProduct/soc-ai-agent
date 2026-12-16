@@ -43,6 +43,14 @@ func (m *UserRepositoryMock) ListUsersPaged(limit, offset int, query string, sch
 	return nil, 0, args.Error(2)
 }
 
+func (m *UserRepositoryMock) ListDashboardUsers(ctx context.Context, sort repository.DashboardUserSort, limit, offset int, query string, schoolID *uint) ([]models.User, int64, error) {
+	args := m.Called(sort, limit, offset, query, schoolID)
+	if v := args.Get(0); v != nil {
+		return v.([]models.User), args.Get(1).(int64), args.Error(2)
+	}
+	return nil, 0, args.Error(2)
+}
+
 func (m *UserRepositoryMock) TouchLastLogin(ctx context.Context, userID uint, passwordHash string, at time.Time) (bool, error) {
 	args := m.Called(ctx, userID, passwordHash, at)
 	return args.Bool(0), args.Error(1)

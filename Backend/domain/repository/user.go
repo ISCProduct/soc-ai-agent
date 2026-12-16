@@ -4,6 +4,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"Backend/internal/models"
@@ -37,6 +38,9 @@ type UserRepository interface {
 	// AdminUpdateUser は管理画面のユーザー編集で、changes に入っている列だけを書く（未退会の行に限る）。
 	// 書く項目が無いときは書かず、未退会の行があるかだけを返す。
 	AdminUpdateUser(ctx context.Context, userID uint, changes AdminUserChanges) (bool, error)
+	// ListDashboardUsers は管理ダッシュボードのユーザー一覧を、絞り込み後の全員を対象に sort の順で並べてから
+	// ページを切り出す（SOCAIAGENT-955）。絞り込みは ListUsersPaged と同じ。sort が不正なら ErrInvalidDashboardUserSort。
+	ListDashboardUsers(ctx context.Context, sort DashboardUserSort, limit, offset int, query string, schoolID *uint) ([]models.User, int64, error)
 	// PromoteGuestUser はゲスト行を本登録内容で条件付き更新する（SOCAIAGENT-721）。
 	// WHERE id=? AND is_guest=1 AND is_admin=0 AND withdrawn_at IS NULL。更新できたら true。
 	// 日次掃除の退会と重なってゲストでなくなっていれば false（エラーではない）。
@@ -130,4 +134,32 @@ func (c ProfileChanges) ApplyTo(u *models.User) {
 	if c.SetSchoolID {
 		u.SchoolID = c.SchoolID
 	}
+}
+
+// DashboardUserSort は管理ダッシュボードのユーザー一覧の並び順（SOCAIAGENT-955）。
+// SQL には値をそのまま埋め込まず、実装側で決まった ORDER BY に対応づける。
+type DashboardUserSort string
+
+const (
+	// DashboardUserSortRegisteredDesc 登録日の新しい順（既定）
+	DashboardUserSortRegisteredDesc DashboardUserSort = "registered_desc"
+	// DashboardUserSortAvgScoreDesc 平均スコアの高い順（スコアなしは最後）
+	DashboardUserSortAvgScoreDesc DashboardUserSort = "avg_score_desc"
+	// DashboardUserSortAvgScoreAsc 平均スコアの低い順（スコアなしは最後）
+	DashboardUserSortAvgScoreAsc DashboardUserSort = "avg_score_asc"
+	// DashboardUserSortSessionCountDesc 終了済みの練習回数の多い順
+	DashboardUserSortSessionCountDesc DashboardUserSort = "session_count_desc"
+)
+
+// ErrInvalidDashboardUserSort は許可していない並び順を渡したときのエラー。
+var ErrInvalidDashboardUserSort = errors.New("invalid dashboard user sort")
+
+// Valid は許可している並び順かどうかを返す。
+func (s DashboardUserSort) Valid() bool {
+	switch s {
+	case DashboardUserSortRegisteredDesc, DashboardUserSortAvgScoreDesc,
+		DashboardUserSortAvgScoreAsc, DashboardUserSortSessionCountDesc:
+		return true
+	}
+	return false
 }

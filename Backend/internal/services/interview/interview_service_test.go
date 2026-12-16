@@ -107,6 +107,9 @@ func (m *mockUserRepo) ListUsersPaged(l, o int, q string, schoolID *uint) ([]mod
 	args := m.Called(l, o, q, schoolID)
 	return args.Get(0).([]models.User), args.Get(1).(int64), args.Error(2)
 }
+func (m *mockUserRepo) ListDashboardUsers(context.Context, repository.DashboardUserSort, int, int, string, *uint) ([]models.User, int64, error) {
+	return nil, 0, nil
+}
 func (m *mockUserRepo) PromoteGuestUser(_ context.Context, u *models.User) (bool, error) {
 	args := m.Called(u)
 	return args.Bool(0), args.Error(1)
