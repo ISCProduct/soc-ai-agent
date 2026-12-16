@@ -1,7 +1,7 @@
 /**
  * @jest-environment ./tests/env/jsdom-asia-tokyo.ts
  */
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import PageContent from '@/app/schedule/page-content'
 
 // #2092: 選考スケジュールの画面の回帰テスト（カレンダーの描画・保存・日本時間での日付の表示）。
@@ -164,6 +164,57 @@ describe('選考スケジュールの画面', () => {
     render(<PageContent />)
     expect(await screen.findByRole('alert')).toHaveTextContent('スケジュールを取得できませんでした。ページを再読み込みしてください。')
     expect(screen.queryByText('今後の予定はありません')).not.toBeInTheDocument()
+  })
+
+  describe('次の予定の時刻更新', () => {
+    beforeEach(() => {
+      jest.useFakeTimers({ now: new Date('2026-12-11T13:58:50+09:00') })
+    })
+
+    afterEach(() => {
+      cleanup()
+      jest.restoreAllMocks()
+      jest.useRealTimers()
+    })
+
+    it('開始時刻を過ぎると操作なしで次の2件へ切り替わる', async () => {
+      const calls = mockFetch([
+        event({ id: 1, company_name: '面接の企業', scheduled_at: '2026-12-11T14:00:00+09:00' }),
+        event({ id: 2, company_name: '提出先の企業', scheduled_at: '2026-12-11T16:00:00+09:00' }),
+        event({ id: 3, company_name: '翌月の企業', scheduled_at: '2027-01-05T09:00:00+09:00' }),
+      ])
+      await act(async () => { render(<PageContent />) })
+      const upcoming = within(screen.getByRole('region', { name: '次の予定' }))
+      expect(upcoming.getAllByRole('listitem')[0]).toHaveTextContent('面接の企業')
+
+      act(() => { jest.advanceTimersByTime(60_000) })
+      act(() => { jest.advanceTimersByTime(10_000) })
+      expect(upcoming.getByText('面接の企業')).toBeInTheDocument()
+
+      act(() => { jest.advanceTimersByTime(1) })
+      expect(upcoming.queryByText('面接の企業')).not.toBeInTheDocument()
+      const rows = upcoming.getAllByRole('listitem')
+      expect(rows).toHaveLength(2)
+      expect(rows[0]).toHaveTextContent('提出先の企業')
+      expect(rows[1]).toHaveTextContent('翌月の企業')
+      expect(calls).toHaveLength(1)
+    })
+
+    it('バックグラウンドでタイマーが止まっていても、タブ復帰時に再判定する', async () => {
+      const visibility = jest.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+      mockFetch([event({ company_name: '面接の企業', scheduled_at: '2026-12-11T14:00:00+09:00' })])
+      await act(async () => { render(<PageContent />) })
+      const upcoming = within(screen.getByRole('region', { name: '次の予定' }))
+      expect(upcoming.getByText('面接の企業')).toBeInTheDocument()
+
+      // システム時刻だけを進め、バックグラウンドのタイマーは実行しない。
+      jest.setSystemTime(new Date('2026-12-11T14:10:00+09:00'))
+      visibility.mockReturnValue('visible')
+      fireEvent(document, new Event('visibilitychange'))
+
+      expect(upcoming.queryByText('面接の企業')).not.toBeInTheDocument()
+      expect(upcoming.getByText('今後の予定はありません')).toBeInTheDocument()
+    })
   })
 
   // SOCAIAGENT-743: 保存の失敗はダイアログの中に出す（裏の画面に出すと見えない）。応答本文は出さない

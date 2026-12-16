@@ -111,6 +111,7 @@ function getCalendarGrid(year: number, month: number): (Date | null)[][] {
 
 const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土']
 const UPCOMING_EVENT_LIMIT = 2
+const CLOCK_REFRESH_INTERVAL_MS = 60_000
 const WEEK_COLUMNS = 'repeat(7, minmax(0, 1fr))'
 
 function weekdayColor(index: number) {
@@ -137,6 +138,7 @@ export default function PageContent() {
   // 追加・編集ダイアログの保存失敗。画面側の error に出すとダイアログの裏に隠れて見えない
   const [dialogError, setDialogError] = useState<string | null>(null)
   const [loadStatus, setLoadStatus] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [now, setNow] = useState(() => new Date())
   const [viewYear, setViewYear] = useState(new Date().getFullYear())
   const [viewMonth, setViewMonth] = useState(new Date().getMonth())
   const [dialogOpen, setDialogOpen] = useState(false)
@@ -161,6 +163,7 @@ export default function PageContent() {
       const res = await fetch('/api/schedule')
       if (!res.ok) throw new Error('スケジュールを取得できませんでした。ページを再読み込みしてください。')
       const data = await res.json()
+      setNow(new Date())
       setEvents(Array.isArray(data) ? data : [])
       setError(null)
       setLoadStatus('ready')
@@ -173,6 +176,15 @@ export default function PageContent() {
   useEffect(() => {
     fetchEvents()
   }, [fetchEvents])
+
+  useEffect(() => {
+    // 非表示タブではタイマーの実行が遅れるため、表示に戻った時点で再判定する。
+    const refreshOnVisible = () => {
+      if (document.visibilityState === 'visible') setNow(new Date())
+    }
+    document.addEventListener('visibilitychange', refreshOnVisible)
+    return () => document.removeEventListener('visibilitychange', refreshOnVisible)
+  }, [])
 
   const eventsOnDay = (date: Date) => {
     return events.filter(ev => {
@@ -189,7 +201,6 @@ export default function PageContent() {
   const dayButtons = useRef(new Map<number, HTMLButtonElement>())
   // キーで移ったときだけ、描き直した後にその日のボタンへフォーカスを移す（月をまたぐと描き直しが要るため）
   const focusAfterRender = useRef(false)
-  const now = new Date()
   const daysInViewMonth = new Date(viewYear, viewMonth + 1, 0).getDate()
   const tabbableDay = focusDay !== null && focusDay <= daysInViewMonth
     ? focusDay
@@ -314,6 +325,18 @@ export default function PageContent() {
     .filter(({ startsAt }) => startsAt >= nowTime)
     .sort((a, b) => a.startsAt - b.startsAt)
     .slice(0, UPCOMING_EVENT_LIMIT)
+  const nextStartsAt = upcomingEvents[0]?.startsAt
+
+  useEffect(() => {
+    // 開始時刻ちょうどは表示対象なので、その直後か定期更新の早い方で再判定する。
+    const refreshAt = Math.min(
+      now.getTime() + CLOCK_REFRESH_INTERVAL_MS,
+      nextStartsAt === undefined ? Infinity : nextStartsAt + 1,
+    )
+    const timer = window.setTimeout(() => setNow(new Date()), Math.max(0, refreshAt - Date.now()))
+    return () => window.clearTimeout(timer)
+  }, [now, nextStartsAt])
+
   const monthEvents = events.filter(ev => {
     const d = new Date(ev.scheduled_at)
     return d.getFullYear() === viewYear && d.getMonth() === viewMonth
