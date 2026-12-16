@@ -1,7 +1,7 @@
 /**
  * 企業詳細ページ用のユーティリティ。
  */
-import { safeSourceURL } from '@/lib/company/correlation-map'
+import { safeSourceURL } from '@/lib/company/ratio-disclosure'
 import { classifyProvenance, type CompanyProvenanceInput } from '@/lib/company/provenance'
 
 export function parseJsonArray(s?: string): string[] {

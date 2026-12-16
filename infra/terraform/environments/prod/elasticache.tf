@@ -91,6 +91,13 @@ resource "random_password" "valkey_app_a" {
   special = false
 }
 
+# 2つにする前の1つ(valkey_app)を a として引き継ぐ。作り直すと稼働中の backend の REDIS_URL が
+# 再デプロイまで認証できなくなるため(OAuth の一度きりコードやジョブキューが止まる)
+moved {
+  from = random_password.valkey_app
+  to   = random_password.valkey_app_a
+}
+
 resource "random_password" "valkey_app_b" {
   length  = 48
   special = false

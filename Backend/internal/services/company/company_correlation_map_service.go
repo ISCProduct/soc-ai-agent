@@ -294,7 +294,7 @@ func (s *CompanyCorrelationMapService) Build(ctx context.Context, focusID uint) 
 				RelationLabel:      companyfetch.DefaultRelationDescription(rel.RelationType),
 				Description:        desc,
 				DescriptionKnown:   desc != "",
-				Ratio:              rel.Ratio,
+				Ratio:              rel.PublicRatio(), // 出典の無い比率は返さない（SOCAIAGENT-1001）
 				SourceType:         rel.SourceType,
 				SourceURL:          rel.SourceURL,
 				SourceTitle:        rel.SourceTitle,
