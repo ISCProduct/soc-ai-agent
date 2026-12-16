@@ -240,20 +240,31 @@ func upsertFactCapitalRelation(db *gorm.DB, spec factCapitalRelationSpec) error 
 	description := spec.note + FactRelationDescSuffix
 	ratio := spec.ratio
 
-	var existing CompanyRelation
-	err = db.Where("parent_id = ? AND child_id = ? AND relation_type = ?", parentID, childID, relationType).
-		First(&existing).Error
-	if err == nil {
-		if keepSeededRelation(existing) {
+	// 同じ2社の資本関係を両方向・全種別で読む。どれかが確認済み（SourceRank 2。EDINET・確認済み CSV）なら、
+	// 種別・向きが違ってもシードは何も書かない（確認済みの関連会社の横に、シードの子会社が並ばないように。SOCAIAGENT-1001）。
+	var pair []CompanyRelation
+	if err := db.Where("((parent_id = ? AND child_id = ?) OR (parent_id = ? AND child_id = ?)) AND relation_type LIKE ?",
+		parentID, childID, childID, parentID, "capital%").Find(&pair).Error; err != nil {
+		return err
+	}
+	var existing *CompanyRelation
+	for i := range pair {
+		if pair[i].SourceRank() == 2 {
+			return nil
+		}
+		if existing == nil && pair[i].ParentID != nil && *pair[i].ParentID == parentID &&
+			pair[i].ChildID != nil && *pair[i].ChildID == childID && pair[i].RelationType == relationType {
+			existing = &pair[i]
+		}
+	}
+	if existing != nil {
+		if keepSeededRelation(*existing) {
 			return nil
 		}
 		existing.Description = description
 		existing.Ratio = &ratio
 		existing.IsActive = true
-		return db.Save(&existing).Error
-	}
-	if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return err
+		return db.Save(existing).Error
 	}
 
 	return db.Create(&CompanyRelation{
