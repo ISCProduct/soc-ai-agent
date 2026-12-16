@@ -7,10 +7,12 @@ import (
 	"Backend/internal/services/interfaces"
 	"Backend/internal/services/school"
 	"Backend/internal/services/shared"
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/labstack/echo/v4"
 )
@@ -19,6 +21,17 @@ import (
 type ApplicationController struct {
 	appService interfaces.ApplicationService
 	schools    *school.SchoolService
+	interviews studentInterviewLister
+}
+
+// studentInterviewLister は学生本人の応募に付いた本選考の面接の予定（SOCAIAGENT-911）。
+type studentInterviewLister interface {
+	InterviewsForStudent(ctx context.Context, userID uint, apps []*models.UserApplicationStatus) (map[uint][]models.SelectionInterview, error)
+}
+
+// SetSelectionInterviews は応募一覧に面接の予定を添えるサービスを注入する。未設定なら添えない。
+func (c *ApplicationController) SetSelectionInterviews(l studentInterviewLister) {
+	c.interviews = l
 }
 
 func NewApplicationController(appService interfaces.ApplicationService) *ApplicationController {
@@ -376,22 +389,39 @@ func (c *ApplicationController) List(ctx echo.Context) error {
 		Notes           string `json:"notes"`
 		AppliedAt       any    `json:"applied_at"`
 		StatusUpdatedAt any    `json:"status_updated_at"`
+		// Interviews は本選考の面接の予定と参加リンク（SOCAIAGENT-911）。終わった選考の分は含まない。
+		Interviews []models.SelectionInterview `json:"interviews"`
 	}
 
+	interviews := map[uint][]models.SelectionInterview{}
+	if c.interviews != nil {
+		interviews, err = c.interviews.InterviewsForStudent(ctx.Request().Context(), userID, apps)
+		if err != nil {
+			return httpapi.InternalError(err)
+		}
+	}
+
+	now := time.Now()
 	resp := make([]AppResponse, len(apps))
 	for i, app := range apps {
 		name := app.Company.Name
 		industry := app.Company.Industry
+		// 公開日時前の不採用は、不合格にする前の状態を見せる（SOCAIAGENT-911）
+		status, statusUpdatedAt := app.StatusForStudent(now)
 		resp[i] = AppResponse{
 			ID:              app.ID,
 			CompanyID:       app.CompanyID,
 			CompanyName:     name,
 			CompanyIndustry: industry,
 			MatchID:         app.MatchID,
-			Status:          app.Status,
+			Status:          status,
 			Notes:           app.Notes,
 			AppliedAt:       app.AppliedAt,
-			StatusUpdatedAt: app.StatusUpdatedAt,
+			StatusUpdatedAt: statusUpdatedAt,
+			Interviews:      interviews[app.ID],
+		}
+		if resp[i].Interviews == nil {
+			resp[i].Interviews = []models.SelectionInterview{}
 		}
 	}
 

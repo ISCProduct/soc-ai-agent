@@ -54,6 +54,10 @@ func TestInterviewStageSection(t *testing.T) {
 			if !strings.Contains(got, "断定しない") {
 				t.Errorf("企業の実際の選考として断定しない指示が無い:\n%s", got)
 			}
+			// 質問の順番・数は質問計画（#2274 の軸スロットを含む）に従わせ、段階では変えさせない
+			if !strings.Contains(got, "質問の順番・数は質問計画に従い") || strings.Contains(got, "トピックの順番・質問の数は変えず") {
+				t.Errorf("段階の方針が質問計画と食い違う:\n%s", got)
+			}
 			// 就職差別につながる事項は段階によらず聞かせない
 			if !strings.Contains(got, "家族") || !strings.Contains(got, "出身地") {
 				t.Errorf("適性・能力と関係ない事項を聞かない指示が無い:\n%s", got)
@@ -84,12 +88,12 @@ func TestInterviewerSystemPromptIncludesStage(t *testing.T) {
 	s := &InterviewService{}
 	base := "BASE"
 
-	withStage := s.interviewerSystemPrompt(WithInterviewStage(context.Background(), InterviewStageFinal), 1, base)
+	withStage := s.interviewerSystemPrompt(WithInterviewStage(context.Background(), InterviewStageFinal), nil, nil, 1, base)
 	if !strings.Contains(withStage, "最終面接") || !strings.Contains(withStage, base) {
 		t.Errorf("段階の方針が入っていない:\n%s", withStage)
 	}
 
-	without := s.interviewerSystemPrompt(context.Background(), 1, base)
+	without := s.interviewerSystemPrompt(context.Background(), nil, nil, 1, base)
 	if without != studentNameInstruction+base {
 		t.Errorf("段階なしは従来どおり: %q", without)
 	}

@@ -1,6 +1,8 @@
 package mocks
 
 import (
+	"context"
+
 	"Backend/internal/models"
 
 	"github.com/stretchr/testify/mock"
@@ -42,6 +44,43 @@ func (m *OrganizationRepositoryMock) List(limit, offset int) ([]models.Organizat
 		return v.([]models.Organization), args.Get(1).(int64), args.Error(2)
 	}
 	return nil, 0, args.Error(2)
+}
+
+func (m *OrganizationRepositoryMock) ListWithEmailDomains(ctx context.Context) ([]models.Organization, error) {
+	args := m.Called(ctx)
+	if v := args.Get(0); v != nil {
+		return v.([]models.Organization), args.Error(1)
+	}
+	return nil, args.Error(1)
+}
+
+func (m *OrganizationRepositoryMock) UpdateLocked(ctx context.Context, id uint, apply func(*models.Organization, []models.Organization) error) (*models.Organization, error) {
+	args := m.Called(ctx, id, apply)
+	if v := args.Get(0); v != nil {
+		return v.(*models.Organization), args.Error(1)
+	}
+	return nil, args.Error(1)
+}
+
+func (m *OrganizationRepositoryMock) MoveUserFromDefault(ctx context.Context, userID, organizationID uint, schoolID *uint) (bool, error) {
+	args := m.Called(ctx, userID, organizationID, schoolID)
+	return args.Bool(0), args.Error(1)
+}
+
+func (m *OrganizationRepositoryMock) ListBindableDefaultUsers(ctx context.Context) ([]models.User, error) {
+	args := m.Called(ctx)
+	if v := args.Get(0); v != nil {
+		return v.([]models.User), args.Error(1)
+	}
+	return nil, args.Error(1)
+}
+
+func (m *OrganizationRepositoryMock) CountUserScopedRows(ctx context.Context, userID uint) (map[string]int64, error) {
+	args := m.Called(ctx, userID)
+	if v := args.Get(0); v != nil {
+		return v.(map[string]int64), args.Error(1)
+	}
+	return nil, args.Error(1)
 }
 
 func (m *OrganizationRepositoryMock) UpdateMembership(mem *models.OrganizationMembership) error {
