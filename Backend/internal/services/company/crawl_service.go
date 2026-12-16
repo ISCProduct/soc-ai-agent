@@ -41,6 +41,8 @@ type CrawlService struct {
 	stop    context.CancelFunc
 	// batchCost はバッチの費用の上限の判定に使う（未設定なら判定しない）
 	batchCost batchCostReader
+	// irStore は IR・プレスリリースからの資本関係の保存先（SOCAIAGENT-1002。未設定なら取り込みジョブは失敗で終わる）
+	irStore irCapitalStore
 }
 
 // batchCostReader は、指定した機能の、ある時刻以降の AI の費用（USD）を返す（APICallLogRepository）。
@@ -222,7 +224,7 @@ func validateCrawlSource(source *models.CrawlSource) error {
 		"mynavi_company":    true,
 		"openwork_company":  true,
 	}
-	allTypes := []string{"company", "popular_companies", "job_site_company", "job_listing", "mynavi_company", "openwork_company", "fetch_info_all", "fetch_jobs_all", "fetch_persona_all", "warm_l1_catalog", fillCorporateNumbersTarget, edinetDailyTarget, researchIndexTarget, registryVerifyTarget}
+	allTypes := []string{"company", "popular_companies", "job_site_company", "job_listing", "mynavi_company", "openwork_company", "fetch_info_all", "fetch_jobs_all", "fetch_persona_all", "warm_l1_catalog", fillCorporateNumbersTarget, edinetDailyTarget, researchIndexTarget, registryVerifyTarget, irCapitalTarget}
 	validType := false
 	for _, t := range allTypes {
 		if source.TargetType == t {

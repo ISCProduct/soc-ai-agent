@@ -335,6 +335,7 @@ func (c *AdminCompanyGraphController) upsertNodes(nodes map[string]*scraper.Comp
 				Industry:         node.BusinessCategory,
 				Location:         node.Address,
 				WebsiteURL:       node.Website,
+				FieldSources:     companyfetch.FieldSourcesFor(companyfetch.FieldWebsiteURL, companyfetch.FieldSrcJobSite, node.Website),
 				SourceType:       "job_site",
 				SourceURL:        sourceURL,
 				SourceFetchedAt:  &now,
@@ -354,8 +355,11 @@ func (c *AdminCompanyGraphController) upsertNodes(nodes map[string]*scraper.Comp
 			if node.Address != "" {
 				existing.Location = node.Address
 			}
-			if node.Website != "" {
-				existing.WebsiteURL = node.Website
+			// 求人サイトから集めたURL。公的ソース・ポータル・手入力のURLは置き換えず、置き換えたら出所を求人サイトにする（SOCAIAGENT-1002）
+			if node.Website != "" && node.Website != existing.WebsiteURL {
+				if fs, ok := companyfetch.TakeFieldSource(existing.FieldSources, companyfetch.FieldWebsiteURL, companyfetch.FieldSrcJobSite, existing.WebsiteURL == ""); ok {
+					existing.FieldSources, existing.WebsiteURL = fs, node.Website
+				}
 			}
 			if sourceURL != "" {
 				existing.SourceURL = sourceURL

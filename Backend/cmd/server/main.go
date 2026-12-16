@@ -367,6 +367,8 @@ func main() {
 	crawlService.SetJobFetcher(jobFetcher)
 	crawlService.SetCorporateNumberFinder(houjinBangouClient)
 	crawlService.SetRegistryFinder(houjinBangouClient) // 登記照合の日次ジョブ（SOCAIAGENT-617）
+	// IR・プレスリリースからの資本関係の取り込み（SOCAIAGENT-1002。相手の特定に上の法人番号APIを使う）
+	crawlService.SetIRCapitalStore(companyRelationRepo)
 	companyResearchRepo := repositories.NewCompanyResearchRepository(db)
 	researchRAG := ragclient.NewResearchClient(config.RAGReviewURL())
 	crawlService.SetEDINETIngest(edinet.NewClient(cfg.EDINETBaseURL, cfg.EDINETAPIKey), companyResearchRepo)
