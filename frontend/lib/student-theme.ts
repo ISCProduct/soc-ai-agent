@@ -74,10 +74,15 @@ export type StudentSurface = {
   ruleSoft: string
   mark: string
   flag: string
+  /** 明るい面に載せる状態・分類の文字色。 */
+  successInk: string
+  errorInk: string
+  violetInk: string
   /** 色面。Figma（履歴書レビュー改善案）の mark-tint / flag-tint / ok-tint。文字色ではなく背景にだけ使う。 */
   markTint: string
   flagTint: string
   okTint: string
+  errorTint: string
   /** 面接の暗い画面（ロビー・面接中・レポート）の地・面・文字。 */
   nightBg: string
   nightStage: string
@@ -102,9 +107,13 @@ export const STUDENT_SURFACES: Record<StudentThemeMode, StudentSurface> = {
     ruleSoft: '#e2e8f0',
     mark: COMFORTABLE.primary,
     flag: '#B44A00',
+    successInk: '#166534',
+    errorInk: '#991b1b',
+    violetInk: '#6d28d9',
     markTint: '#e6f1f8',
     flagTint: '#fbefe6',
     okTint: '#e3f4ee',
+    errorTint: '#fee2e2',
     nightBg: '#221610',
     // Stitchデザイン案のダークテーマ(Material 3の surface-dim/background相当)に合わせた(#2D化)
     nightStage: '#0f131d',
@@ -124,9 +133,13 @@ export const STUDENT_SURFACES: Record<StudentThemeMode, StudentSurface> = {
     ruleSoft: '#4d4d4d',
     mark: HIGH_CONTRAST.primary,
     flag: HIGH_CONTRAST.error,
+    successInk: HIGH_CONTRAST.success,
+    errorInk: HIGH_CONTRAST.error,
+    violetInk: '#450d88',
     markTint: '#f0f0f0',
     flagTint: '#f0f0f0',
     okTint: '#f0f0f0',
+    errorTint: '#f0f0f0',
     nightBg: '#000000',
     nightStage: '#000000',
     nightPanel: '#000000',
@@ -135,6 +148,14 @@ export const STUDENT_SURFACES: Record<StudentThemeMode, StudentSurface> = {
     nightMuted: '#ffffff',
   },
 }
+
+/** ESリライトの通常表示で使う、STAR項目ごとの背景と左罫線の元色。 */
+export const ES_STAR_ACCENTS = {
+  situation: '#3b82f6',
+  task: '#8b5cf6',
+  action: COMFORTABLE_PRIMARY,
+  result: '#10b981',
+} as const
 
 /**
  * 選考の段階の色（#2219）。予定画面の札とカレンダーの帯の塗りで、文字は白を載せる。
