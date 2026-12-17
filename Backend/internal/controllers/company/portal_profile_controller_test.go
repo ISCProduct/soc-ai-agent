@@ -8,6 +8,7 @@ package company
 // 復旧が運営対応になる。
 
 import (
+	"context"
 	"net/http"
 	"testing"
 
@@ -27,7 +28,7 @@ func (f *fakeProfileService) Get(companyID uint) (*models.Company, error) {
 	return &models.Company{ID: companyID, Name: "テスト株式会社"}, nil
 }
 
-func (f *fakeProfileService) Update(companyID uint, in companyportal.ProfileInput) (*models.Company, error) {
+func (f *fakeProfileService) Update(_ context.Context, companyID uint, in companyportal.ProfileInput) (*models.Company, error) {
 	f.updatedCompanyID = companyID
 	f.updatedInput = in
 	return &models.Company{ID: companyID, Name: "テスト株式会社"}, nil

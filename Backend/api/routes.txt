@@ -316,6 +316,8 @@ GET /api/interviews/:id/videos/:video_id/url
 POST /api/interviews/:id/videos/uploads
 GET /api/interviews/axis-comparison
 GET /api/interviews/trend
+GET /api/notification-settings
+PUT /api/notification-settings
 GET /api/notifications
 POST /api/notifications/:id/read
 POST /api/notifications/read-all
