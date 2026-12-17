@@ -164,6 +164,7 @@ func printFeedback(s feedbackSummary) {
 
 // jobCoverage は、職種別の募集のデータが、公開企業のどれだけをカバーするか。
 type jobCoverage struct {
+	// WithPositions は、公開中（有効・published・未削除）の求人がある企業数。ChosenShares と母集団を揃える（SOCAIAGENT-961）
 	Companies, WithPositions int
 	// 選ばれた職種ごとに、その職種の募集がある公開企業の割合（職種名は出さず、割合だけ）
 	ChosenShares []float64
@@ -176,7 +177,8 @@ func loadJobCoverage(tx *gorm.DB, companyIDs []uint) (jobCoverage, error) {
 	}
 	var n int64
 	if err := tx.Raw(`SELECT COUNT(DISTINCT company_id) FROM company_job_positions
-		WHERE job_category_id > 0 AND company_id IN ?`, companyIDs).Scan(&n).Error; err != nil {
+		WHERE job_category_id > 0 AND company_id IN ?
+		  AND is_active = true AND data_status = 'published' AND deleted_at IS NULL`, companyIDs).Scan(&n).Error; err != nil {
 		return c, err
 	}
 	c.WithPositions = int(n)
@@ -201,7 +203,7 @@ func loadJobCoverage(tx *gorm.DB, companyIDs []uint) (jobCoverage, error) {
 }
 
 func printJobs(j jobCoverage) {
-	fmt.Printf("\n職種別の募集: 公開企業 %d 社のうち、募集データがある企業 %d 社\n", j.Companies, j.WithPositions)
+	fmt.Printf("\n職種別の募集: 公開企業 %d 社のうち、公開中の求人がある企業 %d 社\n", j.Companies, j.WithPositions)
 	if len(j.ChosenShares) == 0 {
 		fmt.Println("選ばれた職種ごとの、募集がある企業の割合: 選択データなし")
 		return
