@@ -21,6 +21,10 @@ var ErrSessionFinished = errors.New("session already finished")
 // 再応募を表す。controller で 409 Conflict (duplicate_active_application) を返すために使用する（#1017）。
 var ErrDuplicateActiveApplication = errors.New("duplicate_active_application")
 
+// ErrMatchCompanyMismatch は応募の match_id と company_id が別の企業を指している入力の誤り。
+// controller で 400 を返すために使う（DB 障害の 500 と分ける。SOCAIAGENT-967）。
+var ErrMatchCompanyMismatch = errors.New("match_id と company_id が一致しません")
+
 // ValidationError はユーザー入力起因のエラーを表す。controller で 422 を返すために使用する。
 type ValidationError struct {
 	Message string

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { formatDate as formatLocaleDate } from '@/lib/i18n/format'
+import { useRequireAdminRole } from '@/app/admin/hooks/useRequireAdminRole'
 import Link from 'next/link'
 import {
   Box,
@@ -249,13 +250,11 @@ function JobPositionCard({
 }
 
 export default function PageContent() {
-  useEffect(() => {
-    const user = authService.getStoredUser()
-    if (!user?.is_admin && !user?.is_staff) {
-      window.location.href = '/'
-    }
-  }, [])
+  const user = useRequireAdminRole('adminOrStaff')
+  return user ? <AuthorizedPageContent /> : null
+}
 
+function AuthorizedPageContent() {
   // 承認・却下は掲載状態を全テナントに対して変える操作なのでシステム管理者だけ
   const [isPlatform, setIsPlatform] = useState(false)
   const [jobPositions, setJobPositions] = useState<JobPosition[]>([])

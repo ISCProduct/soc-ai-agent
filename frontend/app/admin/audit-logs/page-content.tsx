@@ -7,6 +7,7 @@ import {
   Typography,
 } from '@mui/material'
 import { authService } from '@/lib/auth'
+import { useRequireAdminRole } from '@/app/admin/hooks/useRequireAdminRole'
 import { useRequirePlatformAdmin } from '@/lib/admin/use-require-platform-admin'
 import { formatAdminTimestamp } from '@/lib/admin/format-timestamp'
 import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContainer'
@@ -28,18 +29,16 @@ type AuditLog = {
 }
 
 export default function PageContent() {
+  const user = useRequireAdminRole('admin')
+  return user ? <AuthorizedPageContent /> : null
+}
+
+function AuthorizedPageContent() {
   const platformReady = useRequirePlatformAdmin()
   const [logs, setLogs] = useState<AuditLog[]>([])
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const [query, setQuery] = useState('')
-
-  useEffect(() => {
-    const user = authService.getStoredUser()
-    if (!user?.is_admin) {
-      window.location.href = '/'
-    }
-  }, [])
 
   const loadLogs = async () => {
     setError('')
