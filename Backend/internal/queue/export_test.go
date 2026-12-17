@@ -31,6 +31,11 @@ func SetAttemptInfoForTest(f func(ctx context.Context) (retried, maxRetry int, o
 	return func() { attemptInfo = old }
 }
 
+// HandleDiagnosisQualityForTest は品質評価のハンドラ単体のテスト用（SOCAIAGENT-974）。
+func HandleDiagnosisQualityForTest(r DiagnosisQualityRunner) asynq.HandlerFunc {
+	return handleDiagnosisQuality(r)
+}
+
 // CompanyEmailHandlerForTest は企業向けメールのハンドラ単体のテスト用。
 func CompanyEmailHandlerForTest(taskType string, company CompanyEmailDeliverer, scout ScoutOfferDeliverer) asynq.HandlerFunc {
 	switch taskType {
