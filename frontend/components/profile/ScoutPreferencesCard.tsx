@@ -47,6 +47,7 @@ const EMPTY: Preferences = {
 export function ScoutPreferencesCard() {
   const [prefs, setPrefs] = useState<Preferences>(EMPTY)
   const [industryList, setIndustryList] = useState<IndustryList>({ status: 'loading' })
+  const [industryAttempt, setIndustryAttempt] = useState(0)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -74,6 +75,13 @@ export function ScoutPreferencesCard() {
         if (!signal.aborted) setLoading(false)
       })
 
+    return () => controller.abort()
+  }, [])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const { signal } = controller
+    const headers = authService.getUserFetchHeaders()
     fetchAndReadWithTimeout('/api/bff/user/industries', { headers, signal }, LIST_FETCH_TIMEOUT_MS, async (res) => {
       if (!res.ok) throw new Error('業種一覧の取得に失敗しました')
       const { items }: { items: IndustryOption[] } = await res.json()
@@ -88,7 +96,12 @@ export function ScoutPreferencesCard() {
       })
 
     return () => controller.abort()
-  }, [])
+  }, [industryAttempt])
+
+  const retryIndustries = () => {
+    setIndustryList({ status: 'loading' })
+    setIndustryAttempt((attempt) => attempt + 1)
+  }
 
   const save = async (e: FormEvent) => {
     e.preventDefault()
@@ -180,7 +193,23 @@ export function ScoutPreferencesCard() {
         <Divider sx={{ mb: 2 }} />
 
         <Stack spacing={2}>
-          {industryList.status === 'error' && <ErrorAlert error="業種の一覧を読み込めませんでした" />}
+          {industryList.status === 'error' && (
+            <ErrorAlert
+              error="業種の一覧を読み込めませんでした。通信状態を確認して、もう一度お試しください。"
+              action={
+                <Button
+                  type="button"
+                  color="inherit"
+                  size="small"
+                  onClick={retryIndustries}
+                  sx={{ whiteSpace: 'nowrap' }}
+                >
+                  再読み込み
+                </Button>
+              }
+              sx={{ mb: 0 }}
+            />
+          )}
           <TextField
             select
             fullWidth

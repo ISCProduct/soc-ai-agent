@@ -8,7 +8,7 @@ jest.mock('@/lib/auth', () => ({
   authService: { getUserFetchHeaders: () => ({}) },
 }))
 
-const industryError = '業種の一覧を読み込めませんでした'
+const industryError = '業種の一覧を読み込めませんでした。通信状態を確認して、もう一度お試しください。'
 const originalFetch = global.fetch
 
 function response(body: unknown, ok = true): Response {
@@ -86,6 +86,60 @@ it('業種一覧の応答を待たずに他の項目を表示し、取得成功�
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   fireEvent.mouseDown(industry)
   expect(await screen.findByRole('option', { name: '指定なし' })).toBeInTheDocument()
+})
+
+it('業種一覧の再読み込み中も希望条件の編集を保ち、再取得した業種を選んで保存できる', async () => {
+  let finishIndustries!: (result: Response) => void
+  const pending = new Promise<Response>((resolve) => { finishIndustries = resolve })
+  const loadIndustries = jest.fn(() => pending)
+    .mockResolvedValueOnce(response({ items: [] }, false))
+  const save = mockRequests(loadIndustries)
+  render(<ScoutPreferencesCard />)
+
+  const retry = await screen.findByRole('button', { name: '再読み込み' })
+  const industry = screen.getByRole('combobox', { name: /^希望業界/ })
+  const location = screen.getByRole('textbox', { name: '希望勤務地' })
+  const note = screen.getByRole('textbox', { name: '自己PR・希望条件の補足' })
+  const visibility = screen.getByLabelText('企業に自分のプロフィール・分析結果を公開する')
+  fireEvent.change(location, { target: { value: '神奈川県' } })
+  fireEvent.change(note, { target: { value: 'Web開発を希望' } })
+  fireEvent.click(visibility)
+
+  fireEvent.click(retry)
+
+  expect(loadIndustries).toHaveBeenCalledTimes(2)
+  expect(global.fetch).toHaveBeenCalledTimes(3)
+  expect(save).not.toHaveBeenCalled()
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  expect(screen.getByText('業種の一覧を読み込み中…')).toBeInTheDocument()
+  expect(industry).toHaveAttribute('aria-disabled', 'true')
+  expect(location).toBeEnabled()
+  expect(note).toBeEnabled()
+  expect(visibility).toBeEnabled()
+
+  await act(async () => {
+    finishIndustries(response({ items: [
+      { id: 42, name: '製造', level: 0 },
+      { id: 7, name: '情報通信', level: 0 },
+    ] }))
+  })
+
+  expect(industry).not.toHaveAttribute('aria-disabled', 'true')
+  expect(industry).toHaveTextContent('製造')
+  expect(location).toHaveValue('神奈川県')
+  expect(note).toHaveValue('Web開発を希望')
+  expect(visibility).not.toBeChecked()
+  fireEvent.mouseDown(industry)
+  fireEvent.click(await screen.findByRole('option', { name: '情報通信' }))
+  fireEvent.click(screen.getByRole('button', { name: '保存' }))
+
+  expect(await screen.findByText('保存しました')).toBeInTheDocument()
+  expect(save).toHaveBeenCalledWith({
+    desired_industry_id: 7,
+    desired_location: '神奈川県',
+    note: 'Web開発を希望',
+    allow_scout_visibility: false,
+  })
 })
 
 it('取得した業種から選んで保存できる', async () => {
