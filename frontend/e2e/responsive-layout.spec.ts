@@ -523,8 +523,8 @@ test.describe('レスポンシブ: ES添削画面の列揃え', () => {
     for (const width of [375, 1440]) {
       await page.setViewportSize({ width, height: 900 })
       await page.goto('/es-rewrite')
-      const form = page.getByTestId('es-rewrite-form')
-      await form.getByPlaceholder(/^例）チームで開発した経験/).fill('チームで開発した経験があります。')
+      const form = page.getByTestId('es-rewrite-form').filter({ visible: true })
+      await form.getByRole('textbox', { name: /^例）チームで開発した経験/ }).fill('チームで開発した経験があります。')
 
       const rewrite = form.getByRole('button', { name: '書き直す', exact: true })
       await expect(rewrite).toBeEnabled()
