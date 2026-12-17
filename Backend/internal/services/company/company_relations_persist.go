@@ -37,6 +37,7 @@ func (f *CompanyRelationsFetcher) persistResult(ctx context.Context, company *mo
 		}
 		if toCompany == nil {
 			toCompany = &models.Company{
+				IsActive:        true,
 				Name:            name,
 				SourceType:      sourceTag,
 				SourceFetchedAt: &now,

@@ -1,11 +1,10 @@
 'use client'
 
-import { useEffect } from 'react'
 import dynamic from 'next/dynamic'
 import { useParams } from 'next/navigation'
 import { Alert, Box, Stack, Typography } from '@mui/material'
-import { authService } from '@/lib/auth'
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader'
+import { useRequireAdminRole } from '@/app/admin/hooks/useRequireAdminRole'
 import { AdminPanel } from '@/components/admin/AdminPanel'
 import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContainer'
 import { CompanyAspectTabs } from '@/components/admin/CompanyAspectTabs'
@@ -27,13 +26,13 @@ const CompanyRelationGraph = dynamic(() => import('@/components/admin/CompanyRel
 
 // 取得・保存・一覧の編集は useCompanyRelations、帯・一覧・市場情報・詳しい取得情報は components/ に分けている（SOCAIAGENT-552）
 export default function PageContent() {
+  const user = useRequireAdminRole('adminOrStaff')
+  return user ? <AuthorizedPageContent /> : null
+}
+
+function AuthorizedPageContent() {
   const params = useParams()
   const id = params.id as string
-
-  useEffect(() => {
-    const user = authService.getStoredUser()
-    if (!user?.is_admin && !user?.is_staff) window.location.href = '/'
-  }, [])
 
   const r = useCompanyRelations(id)
   const numericId = Number(id)
