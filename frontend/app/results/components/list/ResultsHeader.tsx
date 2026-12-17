@@ -41,7 +41,12 @@ export function ResultsHeader({ companyCount, favoritesOnly, isProvisional, diag
             今の診断結果はそのまま引き継がれます。
           </Alert>
         )}
-        <Typography variant="h4" component="h1" sx={{ typography: { xs: 'h5', md: 'h4' }, fontWeight: 700, color: UI.ink, lineHeight: { xs: 1.35, md: 1.35 }, mb: 1.5 }}>
+        <Typography
+          variant="h4"
+          component="h1"
+          style={{ lineHeight: 1.35 }}
+          sx={{ typography: { xs: 'h5', md: 'h4' }, fontWeight: 700, color: UI.ink, mb: 1.5 }}
+        >
           {favoritesOnly ? `お気に入りにした${companyCount}社` : `あなたに近い${companyCount}社`}
         </Typography>
         <Box sx={{ display: 'grid', gap: 0.5, maxWidth: { md: 780 } }}>

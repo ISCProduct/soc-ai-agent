@@ -100,11 +100,8 @@ export default function CompanyDetailView({
                   </Typography>
                 </Box>
                 <Box sx={{ textAlign: { xs: 'left', sm: 'right' }, display: 'flex', alignItems: 'center', gap: 1, flexDirection: { xs: 'row', sm: 'column' } }}>
-                  {/*
-                    3.75rem は一覧側(26px)と揃わず、遷移すると別画面に見えた。
-                    数字を大きくしても意味は増えないので、一覧に合わせる。
-                  */}
-                  <Typography variant="h4" component="p" sx={{
+                  {/* 適合度の数字は一覧の FitScore と同じ variant に揃える。 */}
+                  <Typography variant="h5" component="p" sx={{
                     fontWeight: 700, color: UI.ink,
                     fontVariantNumeric: 'tabular-nums', lineHeight: 1,
                   }}>

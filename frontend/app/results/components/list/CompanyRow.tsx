@@ -75,7 +75,7 @@ export function CompanyRow({ company, rank, ctx, nameHeading = 'h2' }: { company
         )}
         {/* 参考の印は文字で出す（色だけで伝えない）。理由は文頭の「参考:」から続けて読める */}
         {company.isReference && company.fitNote && (
-          <Typography variant="body1" sx={{ lineHeight: 1.4, color: UI.flag }}>{company.fitNote}</Typography>
+          <Typography variant="caption" component="p" sx={{ lineHeight: 1.55, color: UI.flag }}>{company.fitNote}</Typography>
         )}
         <Typography variant="body1" sx={{ lineHeight: { xs: 1.85, md: 1.75 }, color: UI.ink }}>
           {leadSentences(company.description)}

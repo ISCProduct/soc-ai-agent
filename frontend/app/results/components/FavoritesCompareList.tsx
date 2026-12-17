@@ -104,7 +104,7 @@ export default function FavoritesCompareList({
       }}
     >
       <caption style={{ captionSide: 'top', textAlign: 'left', paddingBottom: 8 }}>
-        <Typography variant="body1" component="span" sx={{ color: UI.inkSoft }}>
+        <Typography variant="caption" component="span" sx={{ color: UI.inkSoft }}>
           業界・職種・総合の適合度と、10軸の適合度を揃えています。企業名を押すと詳細を開けます。
         </Typography>
       </caption>
