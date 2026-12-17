@@ -1,7 +1,8 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { formatDateTime } from '@/lib/i18n/format'
+import { useRequireAdminRole } from '@/app/admin/hooks/useRequireAdminRole'
 import {
   Alert,
   Button,
@@ -45,6 +46,11 @@ type HistoryEntry = {
 }
 
 export default function PageContent() {
+  const user = useRequireAdminRole('admin')
+  return user ? <AuthorizedPageContent /> : null
+}
+
+function AuthorizedPageContent() {
   const platformReady = useRequirePlatformAdmin()
   const [loading, setLoading] = useState(false)
   const [results, setResults] = useState<RecalcResult[]>([])
@@ -62,13 +68,6 @@ export default function PageContent() {
 
   const [rollbackCompanyId, setRollbackCompanyId] = useState<number | null>(null)
   const [rollbackLoading, setRollbackLoading] = useState(false)
-
-  useEffect(() => {
-    const user = authService.getStoredUser()
-    if (!user?.is_admin) {
-      window.location.href = '/'
-    }
-  }, [])
 
   if (!platformReady) return null
 

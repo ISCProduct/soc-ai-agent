@@ -1,6 +1,7 @@
 package teacher
 
 import (
+	"Backend/domain/repository"
 	"Backend/internal/models"
 	"Backend/internal/services/notification"
 	"encoding/json"
@@ -151,6 +152,10 @@ func (s *GuidanceService) ListActiveForStudent(studentUserID uint) ([]GuidanceVi
 
 func (s *GuidanceService) Dismiss(studentUserID, guidanceID uint) error {
 	g, err := s.store.FindByIDForStudent(guidanceID, studentUserID)
+	if err != nil && !errors.Is(err, repository.ErrNotFound) {
+		// DB 障害は 404 にせず、呼び出し元で 500 にする（SOCAIAGENT-967）
+		return fmt.Errorf("案内の取得に失敗: %w", err)
+	}
 	if err != nil || g == nil {
 		return ErrGuidanceStudentNotFound
 	}

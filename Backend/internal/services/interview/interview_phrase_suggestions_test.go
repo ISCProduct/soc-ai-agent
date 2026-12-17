@@ -1,6 +1,7 @@
 package interview_test
 
 import (
+	"Backend/domain/repository"
 	"Backend/internal/models"
 	openaiPkg "Backend/internal/openai"
 	"Backend/internal/services/interview"
@@ -63,6 +64,9 @@ func (m *mockUserRepo2) GetUserByID(id uint) (*models.User, error)         { ret
 func (m *mockUserRepo2) CreateUser(u *models.User) error                   { return nil }
 func (m *mockUserRepo2) GetUserByEmail(email string) (*models.User, error) { return nil, nil }
 func (m *mockUserRepo2) ListUsersPaged(limit, offset int, query string, schoolID *uint) ([]models.User, int64, error) {
+	return nil, 0, nil
+}
+func (m *mockUserRepo2) ListDashboardUsers(context.Context, repository.DashboardUserSort, int, int, string, *uint) ([]models.User, int64, error) {
 	return nil, 0, nil
 }
 func (m *mockUserRepo2) UpdateUser(u *models.User) error { return nil }

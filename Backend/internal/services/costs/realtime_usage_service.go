@@ -15,7 +15,6 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"sync"
 	"time"
 
 	"Backend/internal/safego"
@@ -111,8 +110,7 @@ type RealtimeUsageService struct {
 	sessionDurationMinutes int
 	tokenRates             realtimeTokenRates
 
-	mu               sync.Mutex
-	lastAlertMonthID string
+	alerts monthlyAlertDedup // 同じ月は1回だけ通知する（SOCAIAGENT-965）
 }
 
 func NewRealtimeUsageService(repo *repositories.RealtimeUsageRepository, emailService *email.EmailService) *RealtimeUsageService {
@@ -127,6 +125,7 @@ func NewRealtimeUsageService(repo *repositories.RealtimeUsageRepository, emailSe
 		sessionMinutes = 10
 	}
 	return &RealtimeUsageService{
+		alerts:                 monthlyAlertDedup{kind: alertKindRealtime},
 		repo:                   repo,
 		emailService:           emailService,
 		alertThresholdUSD:      threshold,
@@ -294,13 +293,9 @@ func (s *RealtimeUsageService) checkAndNotifyThreshold() {
 		return
 	}
 	monthID := time.Now().UTC().Format("2006-01")
-	s.mu.Lock()
-	if s.lastAlertMonthID == monthID {
-		s.mu.Unlock()
+	if !s.alerts.claim(monthID) {
 		return
 	}
-	s.lastAlertMonthID = monthID
-	s.mu.Unlock()
 
 	subject := fmt.Sprintf("[SOC AI] Realtime月額コスト閾値超過 (%s)", monthID)
 	body := fmt.Sprintf(
@@ -309,8 +304,11 @@ func (s *RealtimeUsageService) checkAndNotifyThreshold() {
 	)
 	log.Printf("[RealtimeUsage] ALERT %s", strings.ReplaceAll(body, "\n", " ")) // logpolicy:ok 利用量のアラート本文で、個人情報を含まない
 
+	var d alertDelivery
 	if webhook := config.RealtimeAlertSlackWebhookURL(); webhook != "" {
-		if err := postSlackAlert(webhook, subject+"\n"+body); err != nil {
+		err := postSlackAlert(webhook, subject+"\n"+body)
+		d.record(err)
+		if err != nil {
 			log.Printf("[RealtimeUsage] slack alert failed: %v", err)
 		}
 	}
@@ -318,10 +316,16 @@ func (s *RealtimeUsageService) checkAndNotifyThreshold() {
 	if s.emailService != nil {
 		recipients := parseEmailsEnv("REALTIME_ALERT_EMAILS")
 		if len(recipients) > 0 {
-			if err := s.emailService.SendSystemAlertEmail(recipients, subject, body); err != nil {
+			err := s.emailService.SendSystemAlertEmail(recipients, subject, body)
+			d.record(err)
+			if err != nil {
 				log.Printf("[RealtimeUsage] email alert failed: %v", err)
 			}
 		}
+	}
+	if d.allFailed() {
+		// 1つも届かなかったら印を外し、次の判定でもう一度送る（SOCAIAGENT-965）
+		s.alerts.release(monthID)
 	}
 }
 
