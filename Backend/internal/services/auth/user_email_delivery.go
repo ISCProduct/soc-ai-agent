@@ -13,10 +13,10 @@ import (
 
 // userMailSender は学生向けメールの送信面（*email.EmailService）。テストで差し替える。
 type userMailSender interface {
-	SendVerificationEmail(user *models.User, token, appURL string) error
-	SendReVerificationEmail(user *models.User, token, appURL string) error
-	SendRegistrationEmail(email, token string) error
-	SendPasswordResetEmail(email, token, appURL string) error
+	SendVerificationEmailContext(ctx context.Context, user *models.User, token, appURL string) error
+	SendReVerificationEmailContext(ctx context.Context, user *models.User, token, appURL string) error
+	SendRegistrationEmailContext(ctx context.Context, email, token string) error
+	SendPasswordResetEmailContext(ctx context.Context, email, token, appURL string) error
 }
 
 // UserEmailDelivery はキューのワーカーから学生向けメールを送る（SOCAIAGENT-969）。
@@ -48,7 +48,7 @@ func (d *UserEmailDelivery) DeliverVerificationEmail(ctx context.Context, userID
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return d.mail.SendVerificationEmail(user, token, config.AppURL())
+	return d.mail.SendVerificationEmailContext(ctx, user, token, config.AppURL())
 }
 
 // DeliverReVerificationEmail は長期未ログインの再認証のメールを送る。
@@ -60,7 +60,7 @@ func (d *UserEmailDelivery) DeliverReVerificationEmail(ctx context.Context, user
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return d.mail.SendReVerificationEmail(user, token, config.AppURL())
+	return d.mail.SendReVerificationEmailContext(ctx, user, token, config.AppURL())
 }
 
 // DeliverPasswordResetEmail はパスワード再設定のメールを送る。DB にはトークンのハッシュだけがあるので、ハッシュで照合する。
@@ -82,7 +82,7 @@ func (d *UserEmailDelivery) DeliverPasswordResetEmail(ctx context.Context, userI
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return d.mail.SendPasswordResetEmail(user.Email, token, config.AppURL())
+	return d.mail.SendPasswordResetEmailContext(ctx, user.Email, token, config.AppURL())
 }
 
 // DeliverRegistrationEmail は仮登録のメールを送る。宛先は、トークンで引いた期限内の仮登録から読む。
@@ -104,7 +104,7 @@ func (d *UserEmailDelivery) DeliverRegistrationEmail(ctx context.Context, token 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return d.mail.SendRegistrationEmail(pending.Email, token)
+	return d.mail.SendRegistrationEmailContext(ctx, pending.Email, token)
 }
 
 // userWithVerificationToken は、確認トークンが今も token のまま・期限内・未退会のユーザーを返す。

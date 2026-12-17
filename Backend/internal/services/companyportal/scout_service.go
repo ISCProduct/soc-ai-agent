@@ -84,7 +84,7 @@ type scoutCompanyReader interface {
 }
 
 type scoutMailer interface {
-	SendScoutOfferEmail(toEmail, studentName, companyName, message, appURL string) error
+	SendScoutOfferEmailContext(ctx context.Context, toEmail, studentName, companyName, message, appURL string) error
 }
 
 // scoutEmailJobs はスカウト通知メールの永続キュー（SOCAIAGENT-953）。
@@ -394,7 +394,7 @@ func (s *ScoutService) sendOfferEmail(scoutID uint, student *models.User, compan
 	if s.mailer == nil {
 		return
 	}
-	if err := s.mailer.SendScoutOfferEmail(student.Email, student.Name, companyName, message, s.mailAppURL()); err != nil {
+	if err := s.mailer.SendScoutOfferEmailContext(context.Background(), student.Email, student.Name, companyName, message, s.mailAppURL()); err != nil {
 		log.Printf("[ScoutService] メール送信失敗 scout_id=%d: %v", scoutID, err)
 	}
 }
@@ -454,11 +454,11 @@ func (s *ScoutService) DeliverScoutOffer(ctx context.Context, scoutID, userID ui
 	if err != nil {
 		return err
 	}
-	// メール送信は ctx を受けないので、打ち切られたジョブ（asynq の Timeout・停止）は送る前に止める。
+	// 打ち切られたジョブ（asynq の Timeout・停止）は送る前に止める。ctx は送信まで通す（冪等キーを含む。SOCAIAGENT-975）。
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return s.mailer.SendScoutOfferEmail(student.Email, student.Name, company.Name, message, s.mailAppURL())
+	return s.mailer.SendScoutOfferEmailContext(ctx, student.Email, student.Name, company.Name, message, s.mailAppURL())
 }
 
 type CompanyScoutView struct {

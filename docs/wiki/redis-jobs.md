@@ -88,7 +88,7 @@ Secrets Manager の version の置換は CD が止める対象なので、手元
 
 失敗はログ `[queue] task failed`。asynq の archive（DLQ）に保持。
 
-### メールのジョブ（SOCAIAGENT-953・969）
+### メールのジョブ（SOCAIAGENT-953・969・975）
 
 学生向け（メール認証・再認証・仮登録・パスワード再設定）と企業向け（企業担当者の招待・企業パスワード再設定・スカウト通知）のメールは、API ではジョブを投入するだけにし、送信はワーカーが行う（API はメール送信を待たない）。
 
@@ -102,6 +102,7 @@ Secrets Manager の version の置換は CD が止める対象なので、手元
 - ワーカーは送る前に、トークンが今も有効か（再招待・再発行・使用済み・期限切れ・無効化・退会でないか）、スカウト・学生が残っていてブロック・非公開にされていないかを確かめ、該当しなければ送らずに完了する
 - `sealed` の無い旧形式の学生向けメールのジョブ（SOCAIAGENT-969 より前に積まれたもの）は、送らずに完了する。利用者がもう一度要求すれば新しいトークンで送り直される（上の「切替で失われるもの」と同じ回復手段）
 - 送信失敗はエラーを返して再試行させる。壊れた・復号できないペイロードは `asynq.SkipRetry`
+- Resend で送るときは、冪等キー（`Idempotency-Key`）に「ジョブの種別/ジョブ ID」を付ける（SOCAIAGENT-975）。ジョブ ID は再試行でも変わらないので、送れていたのに応答を受け取る前に失敗扱いになった試行を再試行しても、Resend は同じメールを 24 時間はもう一度送らない。キーにメールアドレス・トークンは入れない。API から直接送るとき（下）はキーを付けない
 - Redis が無い、投入に失敗した、`TOKEN_ENCRYPTION_KEY` が未設定のときは、従来どおり API から直接送る（企業パスワード再設定は従来どおりリクエストの外で送る）
 - `TOKEN_ENCRYPTION_KEY` を変えるときは、メールのジョブ（`email:*`）が critical キューに残っていないこと（pending・retry が空）を確かめてから変える
 - SOCAIAGENT-969 のデプロイ後は、それより前に積まれて残っている学生向けメールのジョブ（`email:verification` / `email:reverification` / `email:registration` / `email:password_reset` の completed・archived）を `asynq` CLI か `asynq.Inspector` で消す
