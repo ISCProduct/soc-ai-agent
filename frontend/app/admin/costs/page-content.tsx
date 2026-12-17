@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { formatNumber } from '@/lib/i18n/format'
+import { useRequireAdminRole } from '@/app/admin/hooks/useRequireAdminRole'
 import Link from 'next/link'
 import dynamic from 'next/dynamic'
 import {
@@ -25,7 +26,6 @@ import {
 } from '@mui/material'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined'
-import { authService } from '@/lib/auth'
 import { useRequirePlatformAdmin } from '@/lib/admin/use-require-platform-admin'
 import { AIBudgetSettings } from '@/components/admin/AIBudgetSettings'
 import { AdminTableWrapper } from '@/components/admin/AdminTableWrapper'
@@ -324,8 +324,12 @@ const scrollTable = (maxHeight?: number) => ({
 })
 
 export default function PageContent() {
+  const user = useRequireAdminRole('admin')
+  return user ? <AuthorizedPageContent adminEmail={user.email} /> : null
+}
+
+function AuthorizedPageContent({ adminEmail }: { adminEmail: string }) {
   const platformReady = useRequirePlatformAdmin()
-  const [adminEmail, setAdminEmail] = useState('')
   const [summary, setSummary] = useState<Summary | null>(null)
   const [daily, setDaily] = useState<DailyRow[]>([])
   const [monthly, setMonthly] = useState<MonthlyRow[]>([])
@@ -337,15 +341,6 @@ export default function PageContent() {
   // 一度でも取得を終えたか（成功・失敗とも）。終える前の0件は「データなし」ではなく「読み込み中」にする
   const [loadedOnce, setLoadedOnce] = useState(false)
   const [error, setError] = useState('')
-
-  useEffect(() => {
-    const user = authService.getStoredUser()
-    if (!user?.is_admin) {
-      window.location.href = '/'
-      return
-    }
-    setAdminEmail(user.email)
-  }, [])
 
   const fetchAll = useCallback(async () => {
     if (!adminEmail) return

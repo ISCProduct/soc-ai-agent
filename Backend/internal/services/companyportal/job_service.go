@@ -9,8 +9,10 @@ import (
 	"errors"
 	"strings"
 
+	"Backend/domain/repository"
 	"Backend/internal/models"
 	"Backend/internal/services/shared"
+	"fmt"
 )
 
 // 求人の公開状態。company_job_positions.data_status の値。
@@ -123,7 +125,7 @@ func (s *JobService) Create(companyID uint, in JobInput) (*models.CompanyJobPosi
 	}
 
 	job := &models.CompanyJobPosition{CompanyID: companyID, IsActive: true, DataStatus: JobStatusDraft}
-	applyJobInput(job, in)
+	in.ApplyTo(job)
 	if err := s.repo.CreateJobPosition(job); err != nil {
 		return nil, err
 	}
@@ -202,7 +204,7 @@ func (s *JobService) Update(jobID, companyID uint, patch JobPatch) (*models.Comp
 	if err := in.Validate(); err != nil {
 		return nil, err
 	}
-	applyJobInput(job, in)
+	in.ApplyTo(job)
 	if err := s.repo.UpdateJobPosition(job); err != nil {
 		return nil, err
 	}
@@ -271,6 +273,10 @@ func (s *JobService) ownedJob(jobID, companyID uint) (*models.CompanyJobPosition
 		return nil, shared.ErrForbidden
 	}
 	job, err := s.repo.FindJobPositionByID(jobID)
+	if err != nil && !errors.Is(err, repository.ErrNotFound) {
+		// DB 障害は 403 にせず、呼び出し元で 500 にする（SOCAIAGENT-967）
+		return nil, fmt.Errorf("求人の取得に失敗: %w", err)
+	}
 	if err != nil || job == nil {
 		return nil, shared.ErrForbidden
 	}
@@ -280,7 +286,8 @@ func (s *JobService) ownedJob(jobID, companyID uint) (*models.CompanyJobPosition
 	return job, nil
 }
 
-func applyJobInput(job *models.CompanyJobPosition, in JobInput) {
+// ApplyTo は入力の値を求人へ写す。管理画面の求人作成（SOCAIAGENT-956）でも同じ写し方にする。
+func (in JobInput) ApplyTo(job *models.CompanyJobPosition) {
 	job.Title = strings.TrimSpace(in.Title)
 	job.Description = in.Description
 	job.JobURL = strings.TrimSpace(in.JobURL)
