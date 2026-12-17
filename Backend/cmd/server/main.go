@@ -421,7 +421,8 @@ func main() {
 
 	if rdb != nil {
 		queueServer = queue.NewServer(rdb)
-		queueServer.RegisterHandlers(emailService, interviewService, diagnosisQualityService)
+		// 品質評価（SOCAIAGENT-974）。再マッチングと同じく、費用の配賦先と予算判定を載せた context で呼ぶ。
+		queueServer.RegisterHandlers(emailService, interviewService, diagnosis.NewWorkerRunner(diagnosisQualityService, aiBudgetService))
 		// 再マッチング（SOCAIAGENT-824）。直接実行と同じく、費用の配賦先と予算判定を載せた context で呼ぶ。
 		queueServer.RegisterMatchingHandler(queue.MatchingRecalculatorFunc(
 			func(ctx context.Context, userID, orgID uint, sessionID string) error {
@@ -634,8 +635,10 @@ func main() {
 	// ES添削の結果を履歴として残し、前回との差分とスコア連携を行う(#1531)。
 	esReviewRepo := repositories.NewESReviewRepository(db)
 	esReviewController.SetReviewService(esreview.NewService(esReviewRepo, crossFeatureService))
-	// アプリ内通知（#2033）。応募・スカウト・先生の案内・予定の前日に、学生へ知らせる
+	// アプリ内通知（#2033）。応募・スカウト・先生の案内・予定の前日と当日の朝に、学生へ知らせる
 	notificationService := notificationsvc.NewService(repositories.NewNotificationRepository(db))
+	// 予定の通知は、学生が設定でオンにしていればメールでも送る（SOCAIAGENT-603）。リンクは APP_URL を使う
+	notificationService.SetReminderMailer(emailService, config.AppURL())
 	appService := application.NewApplicationService(appStatusRepo, matchRepo, companyAccessRepo)
 	appService.SetNotifier(notificationService)
 	appService.SetScoreSnapshotReader(userWeightScoreRepo)

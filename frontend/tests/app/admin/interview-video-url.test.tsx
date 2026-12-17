@@ -8,7 +8,7 @@ import PageContent from '@/app/admin/interviews/[id]/page-content'
 // 署名付き URL の取得は行ごとに非同期なので、後着の応答で別の生徒の録画に入れ替わらないこと、
 // 取得中に別の行から二重に取りに行けないことを固定する。
 
-jest.mock('next/navigation', () => ({ useParams: () => ({ id: '5' }) }))
+jest.mock('next/navigation', () => ({ useRouter: () => ({ replace: jest.fn() }), useParams: () => ({ id: '5' }) }))
 jest.mock('@/lib/auth', () => ({
   authService: {
     getStoredUser: () => ({ is_admin: true }),

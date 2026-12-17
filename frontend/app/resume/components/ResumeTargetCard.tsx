@@ -7,6 +7,7 @@ import SearchIcon from '@mui/icons-material/Search'
 import type { CompanyCandidate } from '../types'
 import { UI } from '@/lib/design/tokens'
 import { ResumeCard } from './ResumeCard'
+import { ResumeCompanyJobField } from './ResumeCompanyJobField'
 import { ResumeSegmented } from './ResumeSegmented'
 
 type ResumeTargetCardProps = {
@@ -190,6 +191,14 @@ export function ResumeTargetCard({
               </ButtonBase>
               こともできます
             </Box>
+          )}
+          {companyValidated && selectedCompanyMeta && (
+            <ResumeCompanyJobField
+              key={selectedCompanyMeta.company_id ? `company-${selectedCompanyMeta.company_id}` : `web-${selectedCompanyMeta.name}`}
+              companyId={selectedCompanyMeta.company_id}
+              jobTitle={jobTitle}
+              onChange={onJobTitleChange}
+            />
           )}
         </>
       ) : (

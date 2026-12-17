@@ -13,6 +13,7 @@ import {
   Typography,
 } from '@mui/material'
 import { authService } from '@/lib/auth'
+import { useRequireAdminRole } from '@/app/admin/hooks/useRequireAdminRole'
 import { formatDateTime } from '@/lib/i18n/format'
 import { getAdminSchoolAccess } from '@/lib/admin/school-access'
 import { infoFieldEnabled, resolveIndustryFieldProfile } from '@/lib/admin/company-field-profile'
@@ -43,16 +44,16 @@ type CorporateNumberCandidate = {
 }
 
 export default function PageContent() {
+  const user = useRequireAdminRole('adminOrStaff')
+  return user ? <AuthorizedPageContent /> : null
+}
+
+function AuthorizedPageContent() {
   const params = useParams()
   const id = params.id as string
 
   // 企業マスタは全校共有のため、保存（PUT）と掲載状態の変更はシステム管理者のみ（API も 403 を返す）
   const [isPlatform, setIsPlatform] = useState(false)
-
-  useEffect(() => {
-    const user = authService.getStoredUser()
-    if (!user?.is_admin && !user?.is_staff) window.location.href = '/'
-  }, [])
 
   useEffect(() => {
     getAdminSchoolAccess()

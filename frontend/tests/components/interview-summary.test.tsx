@@ -87,12 +87,19 @@ describe('InterviewSummary', () => {
       },
     ]
 
-    render(<InterviewSummary report={report} utterances={utterances} />)
+    const onPlayEvidence = jest.fn()
+    render(<InterviewSummary report={report} utterances={utterances} onPlayEvidence={onPlayEvidence} />)
 
-    fireEvent.click(screen.getByRole('button', { name: '論理性の根拠発言を見る' }))
+    const evidenceButton = screen.getByRole('button', { name: '論理性の根拠発言を見る' })
+    fireEvent.click(evidenceButton)
 
-    expect(screen.getByRole('region', { name: '面接発話ログ' })).toBeInTheDocument()
-    expect(screen.getByText('私は結論から説明しました。')).toBeInTheDocument()
+    const log = screen.getByRole('region', { name: '面接発話ログ' })
+    expect(evidenceButton).toHaveAttribute('aria-controls', log.id)
+    expect(evidenceButton).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('私は結論から説明しました。').closest('[aria-current="location"]')).toHaveFocus()
+
+    fireEvent.click(screen.getByRole('button', { name: '論理性の根拠を録画で再生' }))
+    expect(onPlayEvidence).toHaveBeenCalledWith(42)
   })
 
   it('発話IDがNULLの旧レポートには発言へのリンクを出さない', () => {
@@ -190,16 +197,25 @@ describe('InterviewSummary', () => {
       },
       utterances,
     }
-    const getDetail = jest.spyOn(interviewApi, 'getDetail').mockResolvedValue(detail)
+    const getDetail = jest.spyOn(interviewApi, 'getDetail')
+      .mockRejectedValueOnce(new Error('Network error'))
+      .mockResolvedValueOnce(detail)
     jest.spyOn(interviewApi, 'getPhraseSuggestions').mockResolvedValue([])
 
     render(<InterviewSummary report={report} userId={1} />)
+    expect(getDetail).not.toHaveBeenCalled()
 
-    fireEvent.click(screen.getByRole('button', { name: '論理性の根拠発言を見る' }))
+    const evidenceButton = screen.getByRole('button', { name: '論理性の根拠発言を見る' })
+    fireEvent.click(evidenceButton)
+    expect(evidenceButton).toBeDisabled()
+    expect(evidenceButton).toHaveTextContent('発言を読み込み中...')
+    expect(await screen.findByRole('alert')).toHaveTextContent('面接ログを取得できませんでした。')
+    expect(screen.queryByRole('region', { name: '面接発話ログ' })).not.toBeInTheDocument()
 
+    fireEvent.click(screen.getByRole('button', { name: '再試行' }))
     expect(await screen.findByRole('region', { name: '面接発話ログ' })).toBeInTheDocument()
     expect(screen.getByText('私は結論から説明しました。')).toBeInTheDocument()
-    expect(getDetail).toHaveBeenCalledWith(7, 1)
+    expect(getDetail.mock.calls).toEqual([[7, 1], [7, 1]])
   })
 
   it('別セッションに切り替えた後に届いた古い発話ログを表示しない', async () => {
