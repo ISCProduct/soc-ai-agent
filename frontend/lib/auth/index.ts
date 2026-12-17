@@ -71,9 +71,16 @@ const ERROR_MESSAGE_JA: Record<string, string> = {
   'Invalid request body': '入力内容を確認してください。',
 }
 
+// 速度制限(429)のときの文言。企業ポータル(lib/company/auth.ts)と同じ。
+export const RATE_LIMITED_MESSAGE = '試行回数の上限に達しました。しばらく時間をおいて再度お試しください。'
+
 // レスポンスの JSON エラーボディ({error, code, detail})からユーザー向けメッセージを取り出す。
 // JSON でない/未知のメッセージの場合はフォールバック文言(日本語)を返す。
+// 429 は速度制限なので、フォールバック(「無効なトークン」など)ではなく上限の文言を返す(SOCAIAGENT-991)。
 export async function extractErrorMessage(res: Response, fallback: string): Promise<string> {
+  if (res.status === 429) {
+    return RATE_LIMITED_MESSAGE
+  }
   try {
     const data: unknown = await res.json()
     const raw = (data as { error?: unknown })?.error
