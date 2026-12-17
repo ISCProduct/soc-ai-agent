@@ -36,8 +36,8 @@ func TestIntegration_MatchingRecalc_CoalesceAndFollowUp(t *testing.T) {
 	user := uint(time.Now().Unix() % 1_000_000) // 他の実行と衝突しない対象
 	const sid = "it-chat"
 	t.Cleanup(func() {
-		_ = inspector.DeleteTask(queue.QueueDefault, queue.MatchingRecalcTaskID(user, 1, sid))
-		_ = rdb.Del(context.Background(), fmt.Sprintf("matching:recalc:pending:%d:%d:%s", user, 1, sid))
+		_ = inspector.DeleteTask(queue.QueueMatching, queue.MatchingRecalcTaskID(user, sid))
+		_ = rdb.Del(context.Background(), fmt.Sprintf("matching:recalc:pending:%d:%s", user, sid))
 	})
 
 	var calls atomic.Int32
@@ -62,7 +62,7 @@ func TestIntegration_MatchingRecalc_CoalesceAndFollowUp(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	info, err := inspector.GetTaskInfo(queue.QueueDefault, queue.MatchingRecalcTaskID(user, 1, sid))
+	info, err := inspector.GetTaskInfo(queue.QueueMatching, queue.MatchingRecalcTaskID(user, sid))
 	if err != nil || info.State != asynq.TaskStateScheduled {
 		t.Fatalf("待機（scheduled）で 1 件のはず: %v %+v", err, info)
 	}
@@ -79,7 +79,7 @@ func TestIntegration_MatchingRecalc_CoalesceAndFollowUp(t *testing.T) {
 			t.Fatalf("実行中の投入は成功するはず: %v", err)
 		}
 	}
-	pendingKey := fmt.Sprintf("matching:recalc:pending:%d:%d:%s", user, 1, sid)
+	pendingKey := fmt.Sprintf("matching:recalc:pending:%d:%s", user, sid)
 	if n, err := rdb.Exists(context.Background(), pendingKey).Result(); err != nil || n != 1 {
 		t.Fatalf("後続 pending フラグが立っているはず: err=%v n=%d", err, n)
 	}
@@ -100,7 +100,7 @@ func TestIntegration_MatchingRecalc_CoalesceAndFollowUp(t *testing.T) {
 	if err := client.EnqueueMatchingRecalc(user, 1, sid); err != nil {
 		t.Fatalf("完了済みと衝突して投入できない: %v", err)
 	}
-	if info, err := inspector.GetTaskInfo(queue.QueueDefault, queue.MatchingRecalcTaskID(user, 1, sid)); err != nil || info.State != asynq.TaskStateScheduled {
+	if info, err := inspector.GetTaskInfo(queue.QueueMatching, queue.MatchingRecalcTaskID(user, sid)); err != nil || info.State != asynq.TaskStateScheduled {
 		t.Fatalf("完了後の再投入が scheduled になっていない: %v %+v", err, info)
 	}
 }

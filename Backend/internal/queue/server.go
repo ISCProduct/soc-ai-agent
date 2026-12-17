@@ -60,6 +60,10 @@ type ScoutOfferDeliverer interface {
 type Server struct {
 	server *asynq.Server
 	mux    *asynq.ServeMux
+	// matching は再マッチング専用キューのワーカー（SOCAIAGENT-954）。server とは枠を分け、
+	// 計算が詰まってもメール（critical）・面接レポートなど（default）を待たせない。
+	matching    *asynq.Server
+	matchingMux *asynq.ServeMux
 	// matchingFailed は再マッチングがリトライを使い切って失敗したときの通知先（SOCAIAGENT-954）。
 	matchingFailed MatchingFailureNotifier
 }
@@ -82,8 +86,20 @@ func NewServer(rdb *redis.Client) *Server {
 			log.Printf("[queue] task failed type=%s err=%v", task.Type(), err)
 		}),
 	})
-	return &Server{server: srv, mux: asynq.NewServeMux()}
+	matching := asynq.NewServer(RedisOptFromClient(rdb), asynq.Config{
+		Concurrency: matchingConcurrency,
+		Queues:      map[string]int{QueueMatching: 1},
+		ErrorHandler: asynq.ErrorHandlerFunc(func(ctx context.Context, task *asynq.Task, err error) {
+			log.Printf("[queue] task failed type=%s err=%v", task.Type(), err)
+		}),
+	})
+	return &Server{server: srv, mux: asynq.NewServeMux(), matching: matching, matchingMux: asynq.NewServeMux()}
 }
+
+// matchingConcurrency は 1 タスク（プロセス）で同時に動かす再マッチングの数（SOCAIAGENT-954）。
+// 計算は OpenAI と DB を使う重い処理なので絞る。2 タスク構成で合計 4 件。超えた分は matching キューで待つが、
+// メール・面接レポートの枠（server の Concurrency）は使わない。
+const matchingConcurrency = 2
 
 // RegisterHandlers はメール・面接レポート・診断妥当性のハンドラを登録する。
 func (s *Server) RegisterHandlers(email EmailSender, interview InterviewReportGenerator, diagnosis DiagnosisQualityRunner) {
@@ -114,11 +130,14 @@ func (s *Server) RegisterMatchingHandler(m MatchingRecalculator, qc *Client) {
 	if s == nil {
 		return
 	}
-	s.mux.HandleFunc(TaskMatchingRecalc, handleMatchingRecalc(m, qc, func(userID uint, sessionID string, err error) {
+	h := handleMatchingRecalc(m, qc, func(userID uint, sessionID string, err error) {
 		if s.matchingFailed != nil {
 			s.matchingFailed(userID, sessionID, err)
 		}
-	}))
+	})
+	s.matchingMux.HandleFunc(TaskMatchingRecalc, h)
+	// デプロイ前に default キューへ積まれた再マッチングも最後まで処理する（新しい投入は matching キューだけに入る）。
+	s.mux.HandleFunc(TaskMatchingRecalc, h)
 }
 
 // SetMatchingFailureNotifier は再マッチングがリトライを使い切って失敗したときの通知先を設定する。Start より前に呼ぶこと。
@@ -141,6 +160,14 @@ func (s *Server) Start() error {
 			log.Printf("[queue] asynq worker stopped: %v", err)
 		}
 	})
+	if s.matching != nil {
+		safego.Go(func() {
+			log.Printf("[queue] asynq matching worker starting")
+			if err := s.matching.Run(s.matchingMux); err != nil {
+				log.Printf("[queue] asynq matching worker stopped: %v", err)
+			}
+		})
+	}
 	return nil
 }
 
@@ -150,6 +177,9 @@ func (s *Server) Shutdown() {
 		return
 	}
 	s.server.Shutdown()
+	if s.matching != nil {
+		s.matching.Shutdown()
+	}
 }
 
 func handleEmailVerification(email EmailSender) asynq.HandlerFunc {
@@ -261,8 +291,8 @@ func handleDiagnosisQuality(diagnosis DiagnosisQualityRunner) asynq.HandlerFunc 
 
 // handleMatchingRecalc はエラーを返せば asynq がリトライし、使い切ると archived（DLQ）に残る。
 //
-// 成功して後続が無ければ、チャットからの投入で残した印を取り出し、品質評価を1回だけ投入する（SOCAIAGENT-954）。
-// 後続があるときは印を残し、後続の成功時に投入する（最新の会話で計算した結果を評価する）。
+// 成功したら、ジョブが active を抜けてから後続フラグを読む（finishMatchingRecalcAfterActive）。後続があれば
+// 1件投入し、無ければチャットからの投入で残した印を取り出して品質評価を1回だけ投入する（SOCAIAGENT-954）。
 // リトライを使い切る失敗では notify を呼ぶ。
 func handleMatchingRecalc(m MatchingRecalculator, qc *Client, notify MatchingFailureNotifier) asynq.HandlerFunc {
 	return func(ctx context.Context, t *asynq.Task) error {
@@ -281,37 +311,17 @@ func handleMatchingRecalc(m MatchingRecalculator, qc *Client, notify MatchingFai
 			}
 			return err
 		}
-		if qc == nil {
-			return nil
+		if qc != nil {
+			qc.finishMatchingRecalcAfterActive(p)
 		}
-		pending, err := qc.ConsumeMatchingRecalcPending(p.UserID, p.OrganizationID, p.SessionID)
-		if err != nil {
-			return err
-		}
-		if pending {
-			qc.scheduleMatchingRecalcAfterActive(p.UserID, p.OrganizationID, p.SessionID)
-			return nil
-		}
-		enqueueQualityAfterRecalc(qc, p)
+		matchingRecalcBeforeReturn()
 		return nil
 	}
 }
 
-// enqueueQualityAfterRecalc は品質評価の印があれば取り出して品質評価を投入する。
-// ここで失敗しても計算は済んでいるので、エラーにして計算をやり直させない（ログだけ残す）。
-func enqueueQualityAfterRecalc(qc *Client, p MatchingRecalcPayload) {
-	marked, err := qc.consumeMatchingRecalcQuality(p.UserID, p.OrganizationID, p.SessionID)
-	if err != nil {
-		log.Printf("[queue] matching recalc quality mark read failed user=%d session=%s: %v", p.UserID, p.SessionID, err)
-		return
-	}
-	if !marked {
-		return
-	}
-	if err := qc.EnqueueDiagnosisQuality(p.UserID, p.SessionID); err != nil {
-		log.Printf("[queue] diagnosis quality enqueue after matching failed user=%d session=%s: %v", p.UserID, p.SessionID, err)
-	}
-}
+// matchingRecalcBeforeReturn は計算が成功してハンドラが返る直前（ジョブはまだ active）に呼ぶ。テストで差し替え、
+// この間に来た投入を取りこぼさないことを確かめる。
+var matchingRecalcBeforeReturn = func() {}
 
 // isLastAttempt は、この実行が失敗するとリトライを使い切るか。回数が分からなければ false。
 func isLastAttempt(ctx context.Context) bool {

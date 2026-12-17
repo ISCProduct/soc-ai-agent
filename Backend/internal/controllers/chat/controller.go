@@ -345,7 +345,7 @@ func (c *ChatController) Chat(ctx echo.Context) error {
 	}
 
 	// マッチング計算を非同期で予約する（同一セッションへの連続リクエストは1回にまとめる）。
-	// 組織 ID は認証情報から取る（面接の再マッチングと同じ）。
+	// 組織 ID は認証情報から取る（面接の再マッチングと同じ）。費用の配賦先にだけ使い、同じセッションの計算を束ねる枠には入れない。
 	orgID, _ := middleware.OrganizationIDFromContext(ctx.Request().Context())
 	c.scheduleBackgroundMatching(req.UserID, orgID, req.SessionID)
 

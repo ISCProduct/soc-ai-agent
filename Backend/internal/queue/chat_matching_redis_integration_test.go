@@ -65,9 +65,9 @@ func TestIntegration_ChatMatchingRecalc_TwoTasks(t *testing.T) {
 	const org, sid = uint(4), "it-chat-954"
 	t.Cleanup(func() {
 		ctx := context.Background()
-		_ = inspector.DeleteTask(queue.QueueDefault, queue.MatchingRecalcTaskID(user, org, sid))
-		_ = rdbA.Del(ctx, fmt.Sprintf("matching:recalc:pending:%d:%d:%s", user, org, sid),
-			fmt.Sprintf("matching:recalc:quality:%d:%d:%s", user, org, sid)).Err()
+		_ = inspector.DeleteTask(queue.QueueMatching, queue.MatchingRecalcTaskID(user, sid))
+		_ = rdbA.Del(ctx, fmt.Sprintf("matching:recalc:pending:%d:%s", user, sid),
+			fmt.Sprintf("matching:recalc:quality:%d:%s", user, sid)).Err()
 	})
 
 	var calls, running, maxRunning atomic.Int32
@@ -120,7 +120,7 @@ func TestIntegration_ChatMatchingRecalc_TwoTasks(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	info, err := inspector.GetTaskInfo(queue.QueueDefault, queue.MatchingRecalcTaskID(user, org, sid))
+	info, err := inspector.GetTaskInfo(queue.QueueMatching, queue.MatchingRecalcTaskID(user, sid))
 	if err != nil || info.State != asynq.TaskStateScheduled {
 		t.Fatalf("待機（scheduled）で 1 件のはず: %v %+v", err, info)
 	}
