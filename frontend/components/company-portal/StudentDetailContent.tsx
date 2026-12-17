@@ -52,6 +52,8 @@ export function StudentDetailContent({ userId }: { userId: number }) {
   const [tagError, setTagError] = useState('')
   const [tagMutation, setTagMutation] = useState<TagMutation | null>(null)
   const tagMutationPending = useRef(false)
+  const tagInputRef = useRef<HTMLInputElement>(null)
+  const restoreTagInputFocus = useRef(false)
   const [scoutOpen, setScoutOpen] = useState(false)
 
   useEffect(() => {
@@ -79,6 +81,13 @@ export function StudentDetailContent({ userId }: { userId: number }) {
     }
   }, [router, userId])
 
+  useEffect(() => {
+    if (tagMutation !== null || !restoreTagInputFocus.current) return
+    restoreTagInputFocus.current = false
+    // 入力欄が再び有効になってから、操作中にほかの要素へ移っていない場合だけ戻す。
+    if (document.activeElement === document.body) tagInputRef.current?.focus()
+  }, [tagMutation])
+
   const updateTags = async (mutation: TagMutation, update: () => Promise<void>) => {
     // 再描画前の連続操作を止め、追加と削除の応答が互いの結果を上書きするのを防ぐ。
     if (tagMutationPending.current) return
@@ -101,6 +110,7 @@ export function StudentDetailContent({ userId }: { userId: number }) {
     const name = newTag.trim()
     if (!name) return
     void updateTags('adding', async () => {
+      restoreTagInputFocus.current = document.activeElement === tagInputRef.current
       const res = await companyStudentService.addTag(userId, name)
       setTags(res.tags)
       setNewTag('')
@@ -201,6 +211,7 @@ export function StudentDetailContent({ userId }: { userId: number }) {
               label="タグを追加"
               placeholder="例: 即戦力"
               value={newTag}
+              inputRef={tagInputRef}
               onChange={(e) => setNewTag(e.target.value)}
               inputProps={{ maxLength: 64 }}
               disabled={tagMutation !== null}

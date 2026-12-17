@@ -103,9 +103,12 @@ async function request<T>(path: string, init?: RequestInit, tagErrorFallback?: s
   const read = async (res: Response): Promise<T> => {
     if (!res.ok) {
       if (tagErrorFallback) {
-        const message = isGatewayStatus(res.status)
-          ? userFacingApiMessage(res.status)
-          : (await readServerMessage(res)) || tagErrorFallback
+        let message = tagErrorFallback
+        if (res.status === 401 || isGatewayStatus(res.status)) {
+          message = userFacingApiMessage(res.status)
+        } else if (res.status < 500) {
+          message = (await readServerMessage(res)) || tagErrorFallback
+        }
         throw new UserFacingApiError(message, res.status)
       }
       if (res.status === 503) {

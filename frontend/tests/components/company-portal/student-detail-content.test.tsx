@@ -155,9 +155,11 @@ describe('StudentDetailContent', () => {
   })
 
   it.each([
+    ['ログインの有効期限切れ', jsonResponse(401, { error: 'Unauthorized' }), 'ログインの有効期限が切れました。再度ログインしてください。'],
     ['message の理由', jsonResponse(403, { message: '審査が完了するまでタグを追加できません' }), '審査が完了するまでタグを追加できません'],
     ['error の理由', jsonResponse(400, { message: ' ', error: '入力内容が不正です' }), '入力内容が不正です'],
     ['理由がない応答', jsonResponse(500, {}), 'タグの追加に失敗しました'],
+    ['サーバー内部のエラー', jsonResponse(500, { error: 'failed to resolve company user' }), 'タグの追加に失敗しました'],
     ['接続先の障害', jsonResponse(503, { error: 'upstream_error' }), 'ただいま接続できません。しばらくしてから再試行してください。'],
   ])('追加に失敗したとき %s を表示し、入力を保持して再試行できる', async (_case, response, message) => {
     visibleStudent('山田太郎')
@@ -175,6 +177,50 @@ describe('StudentDetailContent', () => {
     fireEvent.click(screen.getByRole('button', { name: '追加' }))
     expect(await screen.findByText('即戦力')).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['成功後', jsonResponse(201, { tags: [{ id: 4, tag_name: '即戦力' }] }), ''],
+    ['失敗後', jsonResponse(401, { error: 'Unauthorized' }), '即戦力'],
+  ])('入力欄から送信し、%s にフォーカスを戻す', async (_case, response, value) => {
+    visibleStudent('山田太郎')
+    const pending = Promise.withResolvers<ReturnType<typeof jsonResponse>>()
+    fetchMock.mockReturnValueOnce(pending.promise)
+    render(<StudentDetailContent userId={5} />)
+
+    const input = await screen.findByRole<HTMLInputElement>('textbox', { name: 'タグを追加' })
+    act(() => input.focus())
+    fireEvent.change(input, { target: { value: '即戦力' } })
+    act(() => {
+      fireEvent.submit(input.form!)
+      // 無効化でブラウザがフォーカスを外す挙動を、jsdom では明示的に起こす。
+      input.blur()
+    })
+    expect(input).toBeDisabled()
+    expect(input).not.toHaveFocus()
+
+    await act(async () => pending.resolve(response))
+    expect(input).toBeEnabled()
+    expect(input).toHaveFocus()
+    expect(input).toHaveValue(value)
+  })
+
+  it('追加の応答待ちに別のボタンへ移したフォーカスを保持する', async () => {
+    visibleStudent('山田太郎')
+    const pending = Promise.withResolvers<ReturnType<typeof jsonResponse>>()
+    fetchMock.mockReturnValueOnce(pending.promise)
+    render(<StudentDetailContent userId={5} />)
+
+    const input = await screen.findByRole<HTMLInputElement>('textbox', { name: 'タグを追加' })
+    const scout = screen.getByRole('button', { name: 'スカウトする' })
+    act(() => input.focus())
+    fireEvent.change(input, { target: { value: '即戦力' } })
+    fireEvent.submit(input.form!)
+    act(() => scout.focus())
+
+    await act(async () => pending.resolve(jsonResponse(201, { tags: [] })))
+    expect(input).toBeEnabled()
+    expect(scout).toHaveFocus()
   })
 
   it('同じタグの削除を連続操作しても1回だけ要求する', async () => {
