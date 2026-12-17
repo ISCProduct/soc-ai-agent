@@ -84,7 +84,7 @@ export default function PageContent() {
       )}
 
       <AIBudgetSettings />
-      <CostKpis summary={summary} dailyDays={dailyDays} totals={totals} />
+      <CostKpis dailyDays={dailyDays} totals={totals} />
 
       <SectionCard
         title="日次コスト推移"
@@ -120,7 +120,7 @@ export default function PageContent() {
         <RealtimeUserCostTable realtimeUsers={totals.realtimeUsers} pending={pending} />
       </SectionCard>
 
-      {/* 利用量の内訳（#1294）。ローカル推論は件数とレイテンシで効果を見る */}
+      {/* 利用量の内訳（#1294）。ローカル推論はコスト0なので、件数とレイテンシで効果を見る */}
       <SectionCard
         title={`AI利用量の内訳（過去${dailyDays}日）`}
         action={<BreakdownFilter value={breakdownAxis} onChange={setBreakdownAxis} />}

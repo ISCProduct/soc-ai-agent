@@ -64,6 +64,7 @@ const SUMMARY = {
       { user_id: 42, total_cost_usd: 1.2, total_duration_seconds: 600, session_count: 3, total_input_audio_tokens: 100, total_output_audio_tokens: 200, total_input_text_tokens: 0, total_output_text_tokens: 0 },
     ],
   },
+  interview_capacity: { active: 3, limit: 10, org_limit: 4 },
 }
 
 // Backend はどの表も古い順で返し、画面が新しい順に並べ替える
@@ -150,7 +151,7 @@ describe('API コストモニタリングの画面', () => {
     jest.restoreAllMocks()
   })
 
-  it('4つの API を管理者のメールつきで呼び、KPI（今月・過去30日の合計とコール数・Realtime・企業 Search）を出す', async () => {
+  it('4つの API を管理者のメールつきで呼び、各 KPI を表示する', async () => {
     const fetchMock = mockFetch()
     render(<PageContent />)
 
@@ -162,16 +163,15 @@ describe('API コストモニタリングの画面', () => {
       '/api/admin/costs/monthly?months=12',
     ])
     for (const call of fetchMock.mock.calls.filter((c) => costCalls(fetchMock).includes(String(c[0])))) {
-      expect(call[1]).toEqual({
-        headers: { 'X-Admin-Email': 'admin@example.com' },
-        signal: expect.any(AbortSignal),
-      })
+      expect(call[1]).toEqual({ headers: { 'X-Admin-Email': 'admin@example.com' } })
     }
     // 過去30日：1.25 + 2.5、コール数 11 + 22
     expect(kpiValue('過去30日合計コスト')).toHaveTextContent(/^\$3\.7500$/)
     expect(kpiValue('過去30日 APIコール数')).toHaveTextContent(/^33$/)
     expect(kpiValue('Realtime 今月コスト')).toHaveTextContent(/^\$3\.2500$/)
     expect(screen.getByText('active: 2')).toBeInTheDocument()
+    expect(kpiValue('面接 同時数')).toHaveTextContent(/^3$/)
+    expect(screen.getByText('上限: 10（学校ごと 4）')).toBeInTheDocument()
     // 観察モード（enforce: false）なら残りに印を付ける
     expect(kpiValue('企業 Search 今月')).toHaveTextContent(/^1,900 \/ 2,000$/)
     expect(screen.getByText('残 100 (observe)')).toBeInTheDocument()

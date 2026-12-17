@@ -41,9 +41,7 @@ export function useCostData(adminEmail: string, dailyDays: DayRange, breakdownAx
   useEffect(() => {
     if (!adminEmail) return
 
-    const controller = new AbortController()
-    const { signal } = controller
-    const options = { headers: { 'X-Admin-Email': adminEmail }, signal }
+    const options = { headers: { 'X-Admin-Email': adminEmail } }
 
     async function fetchCosts() {
       setLoading(true)
@@ -56,10 +54,11 @@ export function useCostData(adminEmail: string, dailyDays: DayRange, breakdownAx
           fetch(`/api/admin/costs/breakdown?by=${breakdownAxis}&days=${dailyDays}`, options),
         ])
         const [sumData, dailyData, monthlyData, breakdownData] = await Promise.all(responses.map(readCostJson))
-        // 本文の読み込み中に条件を切り替えた場合も、古い結果やエラーを反映しない。
-        if (signal.aborted) return
-
-        const failure = [sumData, dailyData, monthlyData, breakdownData].map(costErrorMessage).find(Boolean)
+        const failure =
+          costErrorMessage(sumData) ||
+          costErrorMessage(dailyData) ||
+          costErrorMessage(monthlyData) ||
+          costErrorMessage(breakdownData)
         if (failure) {
           setError(failure)
           return
@@ -72,17 +71,14 @@ export function useCostData(adminEmail: string, dailyDays: DayRange, breakdownAx
           breakdown: (breakdownData.breakdown as BreakdownRow[] | undefined) ?? [],
         })
       } catch (e: unknown) {
-        if (!signal.aborted) setError(e instanceof Error ? e.message : '取得に失敗しました')
+        setError(e instanceof Error ? e.message : '取得に失敗しました')
       } finally {
-        if (!signal.aborted) {
-          setLoading(false)
-          setLoadedOnce(true)
-        }
+        setLoading(false)
+        setLoadedOnce(true)
       }
     }
 
     void fetchCosts()
-    return () => controller.abort()
   }, [adminEmail, dailyDays, breakdownAxis])
 
   return {

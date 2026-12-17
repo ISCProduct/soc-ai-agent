@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { Box, Card, CardContent, Typography } from '@mui/material'
 import { formatNumber } from '@/lib/i18n/format'
 import type { aggregateCosts } from '../cost-aggregation'
-import type { DayRange, Summary } from '../cost-types'
+import type { DayRange } from '../cost-types'
 import { InterviewCapacityOrgs } from '../interview-capacity-orgs'
 
 /** KPI の値の色。warning.main は白地でのコントラストが足りないので、黄は warning.dark にする */
@@ -48,15 +48,23 @@ function KpiCard({
 }
 
 export function CostKpis({
-  summary,
   dailyDays,
   totals,
 }: {
-  summary: Summary | null
   dailyDays: DayRange
   totals: ReturnType<typeof aggregateCosts>
 }) {
-  const { monthCost, monthLevel, search, searchLevel, totalDailyCost, totalDailyCalls } = totals
+  const {
+    monthCost,
+    monthLevel,
+    search,
+    searchLevel,
+    totalDailyCost,
+    totalDailyCalls,
+    realtimeMonthCost,
+    realtimeActiveConnections,
+    interviewCapacity,
+  } = totals
 
   return (
     <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 2, mb: 3 }}>
@@ -68,28 +76,28 @@ export function CostKpis({
       />
       <KpiCard
         label="Realtime 今月コスト"
-        value={`$${(summary?.realtime?.current_month_cost_usd ?? 0).toFixed(4)}`}
-        caption={`active: ${summary?.realtime?.active_connections ?? 0}`}
+        value={`$${realtimeMonthCost.toFixed(4)}`}
+        caption={`active: ${realtimeActiveConnections}`}
       />
       <KpiCard
         label="面接 同時数"
         value={
-          summary?.interview_capacity
-            ? summary.interview_capacity.active < 0
+          interviewCapacity
+            ? interviewCapacity.active < 0
               ? '不明'
-              : formatNumber(summary.interview_capacity.active)
+              : formatNumber(interviewCapacity.active)
             : '-'
         }
         caption={
-          summary?.interview_capacity ? (
+          interviewCapacity ? (
             <>
-              上限: {summary.interview_capacity.limit > 0 ? summary.interview_capacity.limit : '無制限'}
-              {summary.interview_capacity.org_limit && summary.interview_capacity.org_limit > 0
-                ? `（学校ごと ${summary.interview_capacity.org_limit}）`
+              上限: {interviewCapacity.limit > 0 ? interviewCapacity.limit : '無制限'}
+              {interviewCapacity.org_limit && interviewCapacity.org_limit > 0
+                ? `（学校ごと ${interviewCapacity.org_limit}）`
                 : ''}
               <InterviewCapacityOrgs
-                orgs={summary.interview_capacity.orgs}
-                orgLimit={summary.interview_capacity.org_limit}
+                orgs={interviewCapacity.orgs}
+                orgLimit={interviewCapacity.org_limit}
               />
             </>
           ) : undefined
