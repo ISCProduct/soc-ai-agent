@@ -38,9 +38,14 @@ describe('authService.getStoredUser の氏名補正', () => {
 
   it.each([
     ['正常な日本語', '山田花子', '山田花子'],
-    ['UTF-8 を Latin-1 として読んだ氏名', String.fromCharCode(...new TextEncoder().encode('山田花子')), '山田花子'],
-    ['途中で切れた UTF-8', 'å\u00B1', '\uFFFD'],
-  ])('%s の表示を維持する', (_label, name, expected) => {
+    ['å を含む氏名', 'Håkan Exempel', 'Håkan Exempel'],
+    ['å を含む氏名', 'Ståle Exempel', 'Ståle Exempel'],
+    ['漢字と å を含む氏名', '髙橋 Håkan', '髙橋 Håkan'],
+    ['漢字の下位バイトが UTF-8 の継続バイトに見える氏名', 'Hå亜京', 'Hå亜京'],
+    ['Latin-1 として読んだ日本語の氏名', String.fromCharCode(...new TextEncoder().encode('山田花子')), '山田花子'],
+    ['Latin-1 として読んだ外国籍の氏名', String.fromCharCode(...new TextEncoder().encode('François')), 'François'],
+    ['途中で切れた UTF-8', 'å\u00B1', 'å\u00B1'],
+  ])('%s を正しく表示する（入力 %s）', (_label, name, expected) => {
     sessionStorage.setItem('user', JSON.stringify({ user_id: 1, name }))
 
     expect(authService.getStoredUser()?.name).toBe(expected)
