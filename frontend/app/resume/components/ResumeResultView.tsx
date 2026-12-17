@@ -198,7 +198,7 @@ export function ResumeResultView({ review, scoresBefore, scoresAfter, annotateEr
                     >
                       <NoBadge no={f.no} selected={selected} />
                       <SeverityMark severity={f.severity} />
-                      <Typography variant="body1" sx={{ flex: 1, lineHeight: 1.4, color: UI.ink }}>{f.message}</Typography>
+                      <Typography variant="body1" sx={{ flex: 1, color: UI.ink }}>{f.message}</Typography>
                     </ButtonBase>
                   )
                 })}

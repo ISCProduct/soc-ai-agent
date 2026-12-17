@@ -17,12 +17,21 @@ test.describe('職務経歴書レビューフロー', () => {
   })
 
   test('職務経歴書ページが表示される', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 800 })
+    await page.route('**/api/companies?*', (route) => route.fulfill({ json: { companies: [] } }))
     await page.goto('/resume')
-    await page.waitForLoadState('networkidle')
-    await expect(page.getByRole('heading', { name: '履歴書・ES のレビュー' })).toBeVisible({ timeout: 8000 })
+    const pageHeading = page.getByRole('heading', { level: 1, name: '履歴書・ES のレビュー' })
+    await expect(pageHeading).toBeVisible({ timeout: 8000 })
     // 入力の流れ（書類 → 応募先 → 結果）が見え、書類が無いうちは開始できない
-    await expect(page.getByRole('heading', { name: /レビューする書類/ })).toBeVisible()
+    const sectionHeading = page.getByRole('heading', { level: 2, name: /レビューする書類/ })
+    await expect(sectionHeading).toBeVisible()
     await expect(page.getByRole('button', { name: 'レビューを始める' })).toBeDisabled()
+    await expect(pageHeading).toHaveCSS('font-size', '28px')
+    await expect(sectionHeading).toHaveCSS('font-size', '22px')
+    await expect(page.getByRole('button', { name: 'URL から読み込む' })).toHaveCSS('font-size', '16px')
+    await expect(page.getByRole('button', { name: '職種だけで見る' })).toHaveCSS('font-size', '16px')
+    await page.getByRole('textbox', { name: '応募企業名を検索' }).fill('テスト企業')
+    await expect(page.getByRole('button', { name: 'Web から探す' })).toHaveCSS('font-size', '16px')
   })
 
   test('PDFアップロードからレビュー完了まで', async ({ page }) => {
@@ -64,12 +73,12 @@ test.describe('職務経歴書レビューフロー', () => {
     })
 
     await page.goto('/resume')
-    await page.waitForLoadState('networkidle')
     await expect(page.getByRole('heading', { name: '履歴書・ES のレビュー' })).toBeVisible({ timeout: 8000 })
 
     // ファイルを選ぶと、そのまま読み込まれる
     await page.locator('input[type=file]').setInputFiles({ name: '履歴書.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4') })
     await expect(page.getByText('読み込めました')).toBeVisible()
+    await expect(page.getByRole('button', { name: '変更する' })).toHaveCSS('font-size', '14px')
 
     // #570以降: 企業は候補選択必須。企業を決めないときは「職種だけで見る」で一般レビューする
     const startBtn = page.getByRole('button', { name: 'レビューを始める' })
@@ -86,10 +95,19 @@ test.describe('職務経歴書レビューフロー', () => {
     expect((await findingsFilter.boundingBox())?.width).toBeGreaterThan(180)
     await expect(page.getByText('全体的にバランスの取れた経歴書です。')).toBeVisible()
     await expect(page.getByText('3名でWebの機能開発を1年担当しました').or(page.getByText('店舗売上を前年比10%伸ばしました'))).toBeVisible()
+    await page.setViewportSize({ width: 375, height: 800 })
     const guidance = page.getByText(/事実と違う内容になっていないか/)
     await expect(guidance).toBeVisible()
     await expect(guidance).toHaveCSS('font-size', '14px')
+    await expect(guidance).toHaveCSS('line-height', '21px')
+    const suggestion = page.getByText(/売上10%増などの数値を記載してください|担当プロジェクトの成果を追記してください/)
+    await expect(suggestion).toHaveCSS('line-height', '25.6px')
     await expect(page.getByText('全体的にバランスの取れた経歴書です。')).toHaveCSS('font-size', '16px')
+
+    await page.getByRole('radio', { name: '書類', exact: true }).click()
+    const documentFinding = page.getByRole('button', { name: /具体的な数値を追加すると改善されます|成果の記述が不足しています/ })
+      .getByText(/具体的な数値を追加すると改善されます|成果の記述が不足しています/)
+    await expect(documentFinding).toHaveCSS('line-height', '25.6px')
   })
 
   test('実際の書類（PDF）を描き、指摘の位置に番号つきの強調を重ねる', async ({ page }) => {

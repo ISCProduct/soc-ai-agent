@@ -47,7 +47,7 @@ export function ResumePageHeader({
       <Typography
         variant="h4"
         component="h1"
-        sx={{ typography: { xs: 'h5', md: 'h4' }, lineHeight: { xs: 1.35, md: 1.35 }, fontWeight: 700, color: UI.ink }}
+        sx={{ lineHeight: 1.35, fontWeight: 700, color: UI.ink }}
       >
         {result ? 'レビュー結果' : '履歴書・ES のレビュー'}
       </Typography>

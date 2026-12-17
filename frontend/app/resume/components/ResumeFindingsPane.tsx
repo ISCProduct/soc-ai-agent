@@ -138,7 +138,7 @@ export function ResumeFindingsPane({
       </Stack>
 
       <Typography
-        variant="body1" role="status"
+        variant="caption" component="p" role="status"
         sx={{
           color: UI.inkSoft,
           px: 2.5,
@@ -215,7 +215,7 @@ export function ResumeFindingsPane({
                         <>
                           {f.quote && (
                             <Box sx={{ px: 1.75, py: 1.25, bgcolor: UI.tint, borderRadius: '6px' }}>
-                              <Typography variant="caption" component="p" sx={{ lineHeight: 1.3, fontWeight: 700, color: UI.inkSoft }}>いまの文章</Typography>
+                              <Typography variant="caption" component="p" sx={{ fontWeight: 700, color: UI.inkSoft }}>いまの文章</Typography>
                               <Typography variant="body1" sx={{ lineHeight: 1.5, color: UI.ink, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
                                 {f.quote}
                               </Typography>
@@ -228,18 +228,18 @@ export function ResumeFindingsPane({
                           ) : f.rewrite ? (
                             <>
                               <Box sx={{ px: 1.75, py: 1.25, bgcolor: UI.okTint, borderRadius: '6px' }}>
-                                <Typography variant="caption" component="p" sx={{ lineHeight: 1.3, fontWeight: 700, color: UI.inkSoft }}>書き換え案（AIの提案）</Typography>
+                                <Typography variant="caption" component="p" sx={{ fontWeight: 700, color: UI.inkSoft }}>書き換え案（AIの提案）</Typography>
                                 <Typography variant="body1" sx={{ lineHeight: 1.5, fontWeight: 700, color: UI.ink, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
                                   {f.rewrite}
                                 </Typography>
                               </Box>
-                              <Typography variant="caption" component="p" sx={{ lineHeight: 1.3, color: UI.inkSoft }}>
+                              <Typography variant="caption" component="p" sx={{ color: UI.inkSoft }}>
                                 事実と違う内容になっていないか、元の文章と見比べてから使ってください。
                               </Typography>
                             </>
                           ) : null}
                           {f.supplement && (
-                            <Typography variant="body1" sx={{ lineHeight: 1.4, color: UI.inkSoft, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                            <Typography variant="body1" sx={{ color: UI.inkSoft, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
                               {f.rewrite || f.quote ? `補足: ${f.supplement}` : `改善案: ${f.supplement}`}
                             </Typography>
                           )}

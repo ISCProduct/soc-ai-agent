@@ -29,7 +29,7 @@ type ResumeTargetCardProps = {
 }
 
 const linkSx = {
-  typography: 'subtitle2',
+  font: 'inherit',
   display: 'inline-flex',
   alignItems: 'center',
   p: 0,

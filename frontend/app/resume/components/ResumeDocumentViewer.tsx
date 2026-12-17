@@ -98,7 +98,7 @@ export function ResumeDocumentViewer({ page, pageCount, findings, selectedNo, on
               </Stack>
 
               {findings.length === 0 && (
-                <Typography variant="body1" sx={{ color: UI.inkSoft }}>このページに指摘はありません。</Typography>
+                <Typography variant="caption" component="p" sx={{ color: UI.inkSoft }}>このページに指摘はありません。</Typography>
               )}
 
               {findings.map((f) => {

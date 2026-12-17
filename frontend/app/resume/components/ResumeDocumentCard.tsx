@@ -25,7 +25,6 @@ const linkSx = {
   p: 0,
   minHeight: 44,
   minWidth: 44,
-  typography: 'subtitle2',
   textDecoration: 'underline',
   textUnderlinePosition: 'from-font',
   borderRadius: '2px',
@@ -69,7 +68,7 @@ export function ResumeDocumentCard({
               <Typography variant="caption" component="p" sx={{ color: UI.inkSoft }}>読み込めました</Typography>
             </Stack>
           </Box>
-          <ButtonBase onClick={onReset} sx={{ ...linkSx, color: UI.ink, flexShrink: 0 }}>
+          <ButtonBase onClick={onReset} sx={{ ...linkSx, typography: 'subtitle2', color: UI.ink, flexShrink: 0 }}>
             変更する
           </ButtonBase>
         </Stack>
@@ -149,7 +148,7 @@ export function ResumeDocumentCard({
           ) : (
             <>
               Google Docs の場合は
-              <ButtonBase onClick={() => setUrlOpen(true)} sx={{ ...linkSx, fontWeight: 700, color: UI.mark, verticalAlign: 'baseline' }}>
+              <ButtonBase onClick={() => setUrlOpen(true)} sx={{ ...linkSx, font: 'inherit', fontWeight: 700, color: UI.mark, verticalAlign: 'baseline' }}>
                 URL から読み込む
               </ButtonBase>
             </>

@@ -39,8 +39,8 @@ export function ResumeResultSummary({ review, counts, annotatedAvailable, annota
           {!noScore && <Typography variant="caption" component="p" sx={{ lineHeight: 2.55, color: UI.inkSoft }}>/100</Typography>}
         </Stack>
         <Box>
-          <Typography variant="caption" component="p" sx={{ lineHeight: 1.3, fontWeight: 700, color: UI.inkSoft }}>総合スコア</Typography>
-          <Typography variant="caption" component="p" sx={{ lineHeight: 1.2, color: UI.inkFaint }}>{noScore ? '算出できませんでした' : 'AIによる目安です'}</Typography>
+          <Typography variant="caption" component="p" sx={{ fontWeight: 700, color: UI.inkSoft }}>総合スコア</Typography>
+          <Typography variant="caption" component="p" sx={{ color: UI.inkFaint }}>{noScore ? '算出できませんでした' : 'AIによる目安です'}</Typography>
         </Box>
         <Box aria-hidden sx={{ display: { xs: 'none', md: 'block' }, width: '1px', height: 48, bgcolor: UI.ruleSoft }} />
         <Typography variant="body1" sx={{ flex: '1 1 200px', minWidth: 0, lineHeight: 1.5, fontWeight: 700, color: UI.ink, overflowWrap: 'anywhere' }}>
