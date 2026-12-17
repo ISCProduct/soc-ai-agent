@@ -6,6 +6,7 @@ import (
 
 	"Backend/internal/aifailover"
 	"Backend/internal/openai"
+	"Backend/internal/usagectx"
 )
 
 // failoverTurnBudget はローカルへ縮退できるときの1ターンの上限（#1833）。
@@ -45,6 +46,8 @@ func (s *InterviewService) transcribe(ctx context.Context, audio []byte, filenam
 
 // chatInterview は面接官の応答を作る。
 func (s *InterviewService) chatInterview(ctx context.Context, systemPrompt string, history []map[string]string) (string, aifailover.Outcome, error) {
+	// 費用の記録の機能名（SOCAIAGENT-993）。呼び出し元（StartTurn・Turn）が学生の発話の伏字のガードを付けている前提。
+	ctx = usagectx.WithFeature(ctx, usagectx.FeatureInterviewTurn)
 	if s.speech == nil {
 		text, err := s.openaiClient.ChatInterview(ctx, systemPrompt, history)
 		return text, aifailover.Outcome{PrimaryTried: true}, err

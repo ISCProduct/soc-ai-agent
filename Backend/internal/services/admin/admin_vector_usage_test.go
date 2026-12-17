@@ -49,7 +49,7 @@ func TestReembed_RecordsAndStripsUsage(t *testing.T) {
 	if payload["status"] != "ok" {
 		t.Fatalf("本文の他の項目が壊れた: %#v", payload)
 	}
-	if len(rec.got) != 1 || rec.got[0].feature != usagectx.FeatureCompanySearch ||
+	if len(rec.got) != 1 || rec.got[0].feature != usagectx.FeatureCompanyVectorReembed ||
 		rec.got[0].usage.PromptTokens != 60000 || rec.got[0].usage.WebSearchCalls != 4 {
 		t.Fatalf("記録 = %+v", rec.got)
 	}

@@ -191,13 +191,22 @@ func (c *AdminDashboardController) ListUsers(ctx echo.Context) error {
 	}
 	offset := (page - 1) * limit
 	query := ctx.QueryParam("query")
-	sort := ctx.QueryParam("sort") // avg_score_asc | avg_score_desc | session_count_desc | registered_desc
+	// 並び替えは絞り込み後の全員を対象に SQL で行う（SOCAIAGENT-955）。1ページ分だけ並べ替えると、
+	// 平均スコア順にしても2ページ目以降に高い人が残る。未指定は登録日の新しい順。
+	sort := repository.DashboardUserSort(ctx.QueryParam("sort"))
+	if sort == "" {
+		sort = repository.DashboardUserSortRegisteredDesc
+	}
+	if !sort.Valid() {
+		return httpapi.NewAPIError(http.StatusBadRequest, httpapi.ErrCodeValidationError,
+			"sort は registered_desc / avg_score_desc / avg_score_asc / session_count_desc のいずれかを指定してください")
+	}
 	schoolID, err := httpapi.AdminSchoolFilter(ctx)
 	if err != nil {
 		return err
 	}
 
-	users, total, err := c.userRepo.ListUsersPaged(limit, offset, query, schoolID)
+	users, total, err := c.userRepo.ListDashboardUsers(ctx.Request().Context(), sort, limit, offset, query, schoolID)
 	if err != nil {
 		return httpapi.InternalError(err)
 	}
@@ -236,44 +245,10 @@ func (c *AdminDashboardController) ListUsers(ctx echo.Context) error {
 		})
 	}
 
-	// Client-side sort on the current page
-	switch sort {
-	case "avg_score_desc":
-		stableSort(summaries, func(a, b UserScoreSummary) bool {
-			av := scoreVal(a.AvgScore)
-			bv := scoreVal(b.AvgScore)
-			return av > bv
-		})
-	case "avg_score_asc":
-		stableSort(summaries, func(a, b UserScoreSummary) bool {
-			return scoreVal(a.AvgScore) < scoreVal(b.AvgScore)
-		})
-	case "session_count_desc":
-		stableSort(summaries, func(a, b UserScoreSummary) bool {
-			return a.SessionCount > b.SessionCount
-		})
-	}
-
 	return ctx.JSON(http.StatusOK, map[string]any{
 		"users": summaries,
 		"total": total,
 	})
-}
-
-func scoreVal(p *float64) float64 {
-	if p == nil {
-		return -1
-	}
-	return *p
-}
-
-// stableSort is a simple insertion sort (small slices only)
-func stableSort(s []UserScoreSummary, less func(a, b UserScoreSummary) bool) {
-	for i := 1; i < len(s); i++ {
-		for j := i; j > 0 && less(s[j], s[j-1]); j-- {
-			s[j], s[j-1] = s[j-1], s[j]
-		}
-	}
 }
 
 // UserSessions handles GET /api/admin/dashboard/users/:id/sessions
@@ -284,7 +259,11 @@ func (c *AdminDashboardController) UserSessions(ctx echo.Context) error {
 	}
 
 	target, err := c.userRepo.GetUserByID(userID)
-	if err != nil || target == nil {
+	if err != nil {
+		// 見つからないときは (nil, nil) が返るので、err は DB 障害。404 にせず 500 にする（SOCAIAGENT-967）
+		return httpapi.InternalError(err)
+	}
+	if target == nil {
 		return echo.NewHTTPError(http.StatusNotFound, "user not found")
 	}
 	if err := httpapi.EnsureAdminSchoolAccessForUser(ctx, c.schools, target.OrganizationID, target.SchoolID); err != nil {
