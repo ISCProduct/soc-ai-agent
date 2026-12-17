@@ -53,6 +53,12 @@ func NewAPIError(status int, code, message string, detail ...string) error {
 	})
 }
 
+// NewAPIErrorWithCause は NewAPIError に原因（cause）を付ける。原因は JSON の応答には出ず、
+// Sentry へ送る Error() にだけ入るので、利用者に見せない内部の事情を調査用に残せる。
+func NewAPIErrorWithCause(cause error, status int, code, message string) error {
+	return NewAPIError(status, code, message).(*echo.HTTPError).SetInternal(cause)
+}
+
 // CapacityFullError は面接の同時数が上限のときの 429。待機の目安を Retry-After（秒）で返す。
 // scope は満員になった枠の範囲（"global"=全体 / "organization"=学校単位）。detail に入れる。
 func CapacityFullError(c echo.Context, scope string) error {

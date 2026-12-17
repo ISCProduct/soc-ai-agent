@@ -37,6 +37,8 @@ export function useInterviewClock({ selectedPosition, handleStop }: UseInterview
   const startTimer = () => {
     sessionStartRef.current = Date.now()
     questionStartedAtRef.current = Date.now()
+    // 終了せずに入り直すと前回のタイマーが参照を失って鳴り続け、アンマウント後に時間切れの終了処理を呼ぶ
+    if (timerRef.current) clearInterval(timerRef.current)
     timerRef.current = setInterval(() => {
       if (!sessionStartRef.current) return
       const elapsed = Math.floor((Date.now() - sessionStartRef.current) / 1000)

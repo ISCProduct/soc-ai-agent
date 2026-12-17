@@ -11,8 +11,11 @@ package application
 import (
 	"Backend/internal/models"
 	"fmt"
+	"time"
 
+	"Backend/domain/repository"
 	"Backend/internal/services/shared"
+	"errors"
 )
 
 // PortalPendingStatuses は「未対応」とみなす選考ステータス。
@@ -68,16 +71,21 @@ func (s *ApplicationService) CountStatusesForCompanyPortal(companyID uint) (map[
 // 「そのIDが存在するか」が漏れる（#1156 で採った方針）。
 //
 // 呼び出し元は先に owner 権限を確認すること。ここでは企業スコープだけを見る。
+//
+// discloseAt は不採用の公開日時（SOCAIAGENT-911）。nil なら即時に公開する。
 func (s *ApplicationService) UpdateStatusForCompanyPortal(
-	applicationID, companyID uint, status string, notes *string,
+	applicationID, companyID uint, status string, notes *string, discloseAt *time.Time,
 ) (*models.UserApplicationStatus, error) {
 	if companyID == 0 {
 		return nil, shared.ErrForbidden
 	}
 	app, err := s.appRepo.FindByID(applicationID)
 	if err != nil {
-		// 存在しないIDと他社のIDを区別させない。
-		return nil, shared.ErrForbidden
+		// 存在しないIDと他社のIDを区別させない。DB 障害は 403 にせず、呼び出し元で 500 にする（SOCAIAGENT-967）
+		if errors.Is(err, repository.ErrNotFound) {
+			return nil, shared.ErrForbidden
+		}
+		return nil, fmt.Errorf("応募の取得に失敗: %w", err)
 	}
 	if app.CompanyID != companyID {
 		return nil, shared.ErrForbidden
@@ -86,5 +94,5 @@ func (s *ApplicationService) UpdateStatusForCompanyPortal(
 	// 遷移表と値の検証は共通の実装を使う。isAdmin=true のとき
 	// userID は参照しないため 0 を渡す。企業スコープの検証は上で済ませている。
 	// 履歴の変更者は企業ロールだけ残す。
-	return s.updateStatus(applicationID, 0, status, notes, true, "company")
+	return s.updateStatus(applicationID, 0, status, notes, true, "company", discloseAt)
 }
