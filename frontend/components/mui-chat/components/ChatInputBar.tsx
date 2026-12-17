@@ -88,7 +88,7 @@ export function ChatInputBar({
             size="large"
             onClick={onShowCompletionModal}
             sx={{
-              typography: 'body1',
+              typography: 'button',
               py: 2,
               px: 4,
               fontWeight: 'bold',

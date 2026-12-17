@@ -73,6 +73,7 @@ export function CareerConsultCard({ onSend, disabled = false }: CareerConsultCar
             onClick={() => onSend(option, CONSULT_INTENT_BY_OPTION[option])}
             sx={{
               typography: 'button',
+              textTransform: 'none',
               width: '100%',
               minHeight: 56,
               px: 2,
@@ -109,7 +110,6 @@ export function CareerConsultCard({ onSend, disabled = false }: CareerConsultCar
             disabled={disabled}
             inputProps={{ 'aria-labelledby': labelId, 'aria-describedby': noteId, maxLength: 1000 }}
             sx={{
-              typography: 'body1',
               flex: 1,
               minWidth: 0,
               height: 48,
@@ -125,6 +125,7 @@ export function CareerConsultCard({ onSend, disabled = false }: CareerConsultCar
             disabled={!canSubmit}
             sx={{
               typography: 'button',
+              textTransform: 'none',
               minWidth: 96,
               height: 48,
               px: 3,

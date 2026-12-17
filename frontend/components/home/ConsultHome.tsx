@@ -36,7 +36,13 @@ export function ConsultHome({ displayName, onSend, disabled = false, progress }:
         <Box>
           <Typography
             variant="h4" component="h1"
-            sx={{ typography: { xs: 'h5', md: 'h4' }, fontWeight: 700, lineHeight: { xs: 1.5, md: 1.5 }, color: HOME_COLORS.ink }}
+            sx={{
+              typography: { xs: 'h5', md: 'h4' },
+              fontWeight: 700,
+              // typography と同じブレークポイントで指定し、各 variant の行間を上書きする。
+              lineHeight: { xs: 1.5, md: 1.5 },
+              color: HOME_COLORS.ink,
+            }}
           >
             {greetingFor(displayName)}
           </Typography>

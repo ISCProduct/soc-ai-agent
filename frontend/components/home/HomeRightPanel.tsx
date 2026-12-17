@@ -119,6 +119,7 @@ export function HomeRightPanel({
               onClick={() => onDismissGuidance(g.id)}
               sx={{
                 typography: 'button',
+                textTransform: 'none',
                 alignSelf: 'flex-start',
                 minWidth: 96,
                 height: 48,
