@@ -5,9 +5,12 @@ import (
 	"Backend/internal/controllers/httpapi"
 	"Backend/internal/middleware"
 	"Backend/internal/models"
+	"Backend/internal/services/companyportal"
 	"Backend/internal/services/graduate"
 	"Backend/internal/services/interfaces"
 	"Backend/internal/services/school"
+	"Backend/internal/services/shared"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -88,18 +91,62 @@ func (c *AdminJobController) JobPositions(ctx echo.Context) error {
 	})
 }
 
+// adminJobPositionBody は管理画面の求人作成で受け取る値（SOCAIAGENT-956）。
+// 受け取るのは企業と求人の中身だけ。id・公開状態・掲載中かどうか・日時は受けない。
+type adminJobPositionBody struct {
+	CompanyID       uint   `json:"company_id"`
+	Title           string `json:"title"`
+	Description     string `json:"description"`
+	JobURL          string `json:"job_url"`
+	JobCategoryID   uint   `json:"job_category_id"`
+	MinSalary       int    `json:"min_salary"`
+	MaxSalary       int    `json:"max_salary"`
+	EmploymentType  string `json:"employment_type"`
+	WorkLocation    string `json:"work_location"`
+	RemoteOption    bool   `json:"remote_option"`
+	RequiredSkills  string `json:"required_skills"`
+	PreferredSkills string `json:"preferred_skills"`
+}
+
+func (b adminJobPositionBody) toInput() companyportal.JobInput {
+	return companyportal.JobInput{
+		Title:           b.Title,
+		Description:     b.Description,
+		JobURL:          b.JobURL,
+		JobCategoryID:   b.JobCategoryID,
+		MinSalary:       b.MinSalary,
+		MaxSalary:       b.MaxSalary,
+		EmploymentType:  b.EmploymentType,
+		WorkLocation:    b.WorkLocation,
+		RemoteOption:    b.RemoteOption,
+		RequiredSkills:  b.RequiredSkills,
+		PreferredSkills: b.PreferredSkills,
+	}
+}
+
 // CreateJobPosition POST /api/admin/job-positions
+// システム管理者専用（ルートで platform を付けている）。入力は企業ポータルの求人作成と同じ検証を通す（SOCAIAGENT-956）。
 func (c *AdminJobController) CreateJobPosition(ctx echo.Context) error {
-	var payload models.CompanyJobPosition
-	if err := ctx.Bind(&payload); err != nil {
+	var body adminJobPositionBody
+	if err := ctx.Bind(&body); err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, "invalid payload")
 	}
-	if payload.CompanyID == 0 || strings.TrimSpace(payload.Title) == "" {
+	if body.CompanyID == 0 || strings.TrimSpace(body.Title) == "" {
 		return echo.NewHTTPError(http.StatusBadRequest, "company_id and title are required")
 	}
-	if payload.JobCategoryID == 0 {
+	if body.JobCategoryID == 0 {
 		return echo.NewHTTPError(http.StatusBadRequest, "job_category_id is required")
 	}
+	in := body.toInput()
+	if err := in.Validate(); err != nil {
+		var ve *shared.ValidationError
+		if errors.As(err, &ve) {
+			return echo.NewHTTPError(http.StatusBadRequest, ve.Message)
+		}
+		return httpapi.InternalError(err)
+	}
+	payload := models.CompanyJobPosition{CompanyID: body.CompanyID}
+	in.ApplyTo(&payload)
 	payload.IsActive = true
 	// 求人の公開状態は所属企業に合わせる。
 	// DBデフォルトの draft のままだと、公開済み企業に管理者が求人を足しても

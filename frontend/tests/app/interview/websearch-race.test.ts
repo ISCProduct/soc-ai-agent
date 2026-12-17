@@ -1,63 +1,95 @@
 /**
- * WEB検索・企業一覧の「後着の古い応答が最新を上書きする」競合の回帰テスト（#1464）。
- *
- * page-content.tsx の useEffect と同じ構造を最小再現する。
- * 争点は「fetch 後の cancelled チェックだけでは足りない。r.json() も待ちで、
- * その間に別の検索が cancelled を立てる」こと。setState 直前の再チェックが要る。
+ * @jest-environment jsdom
  */
+import { act, renderHook } from '@testing-library/react'
+import { useInterviewCompanySearch } from '@/app/interview/hooks/useInterviewCompanySearch'
 
-// effect1つ分を模した関数。page-content.tsx の修正後と同じ制御にする。
-async function runSearch(
-  fetchImpl: () => Promise<{ json: () => Promise<{ results: string[] }> }>,
-  isCancelled: () => boolean,
-  setResults: (r: string[]) => void,
-) {
-  const r = await fetchImpl()
-  if (isCancelled()) return
-  const data = await r.json()
-  // 修正の要: json() の待ち後にもう一度見る
-  if (isCancelled()) return
-  setResults(data.results)
+function json(body: unknown): Response {
+  return { ok: true, json: async () => body } as Response
 }
 
-test('json() の待ち中にキャンセルされたら、古い結果で上書きしない', async () => {
-  let cancelled = false
-  const setResults = jest.fn()
+describe('useInterviewCompanySearch', () => {
+  const originalFetch = global.fetch
+  const fetchMock = jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>()
 
-  await runSearch(
-    // fetch 完了時点ではキャンセルされていない（最初のチェックは素通り）
-    async () => ({
-      // json() が呼ばれた＝待ちに入った瞬間に、別検索のクリーンアップが走る状況
-      json: async () => {
-        cancelled = true
-        return { results: ['古い結果'] }
-      },
-    }),
-    () => cancelled,
-    setResults,
-  )
+  beforeEach(() => {
+    jest.useFakeTimers()
+    fetchMock.mockReset()
+    global.fetch = fetchMock
+  })
 
-  expect(setResults).not.toHaveBeenCalled()
-})
+  afterEach(() => {
+    global.fetch = originalFetch
+    jest.useRealTimers()
+  })
 
-test('キャンセルされていなければ結果を反映する', async () => {
-  const setResults = jest.fn()
-  await runSearch(
-    async () => ({ json: async () => ({ results: ['最新'] }) }),
-    () => false,
-    setResults,
-  )
-  expect(setResults).toHaveBeenCalledWith(['最新'])
-})
+  it('登録企業は前後の空白を除いた検索語で取得し、古い本文が後から届いても破棄する', async () => {
+    let finishOld = (_: unknown) => {}
+    const oldBody = new Promise((resolve) => { finishOld = resolve })
+    const oldJson = jest.fn(() => oldBody)
+    fetchMock
+      .mockResolvedValueOnce({ ok: true, json: oldJson } as unknown as Response)
+      .mockResolvedValueOnce(json({ companies: [{ id: 2, name: '新しい企業' }] }))
+    const { result } = renderHook(() => useInterviewCompanySearch(false))
 
-test('fetch 完了時点で既にキャンセルなら json() を読まない', async () => {
-  const setResults = jest.fn()
-  const jsonSpy = jest.fn(async () => ({ results: ['x'] }))
-  await runSearch(
-    async () => ({ json: jsonSpy }),
-    () => true,
-    setResults,
-  )
-  expect(jsonSpy).not.toHaveBeenCalled()
-  expect(setResults).not.toHaveBeenCalled()
+    act(() => result.current.setCompanySearch(' 古い '))
+    await act(() => jest.advanceTimersByTimeAsync(400))
+    expect(oldJson).toHaveBeenCalledTimes(1)
+    expect(new URLSearchParams(String(fetchMock.mock.calls[0][0]).split('?')[1]).get('name')).toBe('古い')
+
+    act(() => result.current.setCompanySearch('新しい'))
+    await act(() => jest.advanceTimersByTimeAsync(400))
+    expect(result.current.allCompanies).toEqual([{ id: 2, name: '新しい企業' }])
+
+    await act(async () => finishOld({ companies: [{ id: 1, name: '古い企業' }] }))
+    expect(result.current.allCompanies).toEqual([{ id: 2, name: '新しい企業' }])
+  })
+
+  it('Web検索は空白のみなら送信せず、正常な0件と取得失敗を区別して再試行できる', async () => {
+    fetchMock
+      .mockResolvedValueOnce(json({ results: [] }))
+      .mockResolvedValueOnce({ ok: false, status: 429 } as Response)
+      .mockResolvedValueOnce(json({ results: [{ name: '企業', description: '' }] }))
+    const { result } = renderHook(() => useInterviewCompanySearch(false))
+    act(() => {
+      result.current.setCompanySourceTab('web')
+      result.current.setCompanySearch('  ')
+    })
+    await act(() => jest.advanceTimersByTimeAsync(500))
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    act(() => result.current.setCompanySearch(' 企業 '))
+    await act(() => jest.advanceTimersByTimeAsync(500))
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/companies/web-search?q=' + encodeURIComponent('企業'))
+    expect(result.current.webSearchResults).toEqual([])
+    expect(result.current.webSearchError).toBeNull()
+
+    act(() => result.current.retryWebSearch())
+    await act(() => jest.advanceTimersByTimeAsync(500))
+    expect(result.current.webSearchError).toContain('検索の回数が多すぎます')
+
+    act(() => result.current.retryWebSearch())
+    await act(() => jest.advanceTimersByTimeAsync(500))
+    expect(result.current.webSearchResults).toEqual([{ name: '企業', description: '' }])
+    expect(result.current.webSearchError).toBeNull()
+  })
+
+  it('検索先を切り替えたら進行中のWeb検索を中断する', async () => {
+    fetchMock
+      .mockImplementationOnce(() => new Promise(() => {}))
+      .mockResolvedValueOnce(json({ companies: [{ id: 2, name: '登録企業' }] }))
+    const { result } = renderHook(() => useInterviewCompanySearch(false))
+    act(() => {
+      result.current.setCompanySourceTab('web')
+      result.current.setCompanySearch('登録')
+    })
+    await act(() => jest.advanceTimersByTimeAsync(500))
+    const signal = fetchMock.mock.calls[0][1]?.signal
+    expect(signal?.aborted).toBe(false)
+
+    act(() => result.current.setCompanySourceTab('db'))
+    expect(signal?.aborted).toBe(true)
+    await act(() => jest.advanceTimersByTimeAsync(400))
+    expect(result.current.allCompanies).toEqual([{ id: 2, name: '登録企業' }])
+  })
 })
