@@ -10,6 +10,7 @@ import {
   TextField,
 } from '@mui/material'
 import { authService } from '@/lib/auth'
+import { useRequireAdminRole } from '@/app/admin/hooks/useRequireAdminRole'
 import { adminFetchJson, toAdminErrorMessage } from '@/lib/admin/fetch'
 import type { AdminSchoolAccess } from '@/lib/admin/school-access'
 import { isListOrNull } from '../list-response'
@@ -26,12 +27,12 @@ type Company = { id: number; name: string }
 type JobPosition = { id: number; title: string; company?: Company }
 
 export default function PageContent() {
-  const router = useRouter()
+  const user = useRequireAdminRole('adminOrStaff')
+  return user ? <AuthorizedPageContent /> : null
+}
 
-  useEffect(() => {
-    const user = authService.getStoredUser()
-    if (!user?.is_admin && !user?.is_staff) window.location.href = '/'
-  }, [])
+function AuthorizedPageContent() {
+  const router = useRouter()
 
   const [companies, setCompanies] = useState<Company[]>([])
   const [jobPositions, setJobPositions] = useState<JobPosition[]>([])

@@ -113,7 +113,7 @@ func (c *ScheduleController) Update(ctx echo.Context) error {
 	}
 	event, err := c.service.Update(userID, eventID, req.CompanyName, req.Stage, req.Title, scheduledAt, req.Notes)
 	if err != nil {
-		return scheduleOpError(err)
+		return scheduleUpdateError(err)
 	}
 	return ctx.JSON(http.StatusOK, event)
 }
@@ -188,6 +188,16 @@ func scheduleOpError(err error) error {
 // 以前は入力エラー以外も 400 にして、本文に内部のエラー文を出していた。
 func scheduleCreateError(err error) error {
 	if errors.Is(err, schedulesvc.ErrCompanyNameRequired) || errors.Is(err, schedulesvc.ErrScheduledAtRequired) {
+		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+	}
+	return scheduleUpdateError(err)
+}
+
+// scheduleUpdateError は予定の更新のエラーを HTTP に写す。
+// 400: 一覧に無い選考段階・長すぎる文字列（SOCAIAGENT-972。以前は検査せず、長すぎると DB エラーの 500 になった）。
+// それ以外は scheduleOpError と同じ。
+func scheduleUpdateError(err error) error {
+	if errors.Is(err, schedulesvc.ErrInvalidStage) || errors.Is(err, schedulesvc.ErrScheduleFieldTooLong) {
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	}
 	return scheduleOpError(err)
