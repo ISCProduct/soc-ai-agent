@@ -100,7 +100,7 @@ export default function ReviewScoreCard({
       )}
       {reviewResult.company_fit_score == null && (
         !reviewedCompany ? (
-          <Typography variant="caption" component="p" sx={{ mt: 2, color: UI.inkFaint, lineHeight: 1.8 }}>
+          <Typography variant="body1" sx={{ mt: 2, color: UI.inkFaint, lineHeight: 1.8 }}>
             企業名を入力して添削すると、企業適合性も評価します。
           </Typography>
         ) : (

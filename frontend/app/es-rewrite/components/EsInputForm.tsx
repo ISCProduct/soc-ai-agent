@@ -265,7 +265,7 @@ export default function EsInputForm({
         onClick={onSubmit}
         startIcon={loading ? <CircularProgress size={18} sx={{ color: '#fff' }} /> : (mode === 'review' ? <RateReviewIcon /> : <AutoFixHighIcon />)}
         sx={{
-          typography: 'button',
+          typography: 'body1',
           bgcolor: UI.mark, '&:hover': { bgcolor: `color-mix(in srgb, ${UI.mark} 88%, transparent)` },
           borderRadius: 2, py: 1.5, fontWeight: 700,
           textTransform: 'none',

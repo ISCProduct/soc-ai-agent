@@ -516,6 +516,27 @@ test.describe('レスポンシブ: 面接履歴画面の列揃え', () => {
 // ヘッダーの帯は全幅の左寄せ、本文は maxWidth で中央寄せだったため、
 // 広い画面ほど見出しと入力欄の左端がずれる。帯は本文領域の幅いっぱいに広げ、中身を入力欄と同じ列に入れる。
 test.describe('レスポンシブ: ES添削画面の列揃え', () => {
+  test('添削とリライトの送信ボタンはPCとスマートフォンで16pxを保つ', async ({ page }) => {
+    await setupAuth(page, TEST_USER)
+    await stubApi(page)
+
+    for (const width of [375, 1440]) {
+      await page.setViewportSize({ width, height: 900 })
+      await page.goto('/es-rewrite')
+      const form = page.getByTestId('es-rewrite-form')
+      await form.getByPlaceholder(/^例）チームで開発した経験/).fill('チームで開発した経験があります。')
+
+      const rewrite = form.getByRole('button', { name: '書き直す', exact: true })
+      await expect(rewrite).toBeEnabled()
+      await expect(rewrite, `${width}px: リライトの送信ボタン`).toHaveCSS('font-size', '16px')
+
+      await page.getByRole('button', { name: 'ES添削', exact: true }).click()
+      const review = form.getByRole('button', { name: '添削する', exact: true })
+      await expect(review).toBeEnabled()
+      await expect(review, `${width}px: 添削の送信ボタン`).toHaveCSS('font-size', '16px')
+    }
+  })
+
   test('ヘッダーと本文の左端が揃い、戻るボタンは列の右端に揃う', async ({ page }) => {
     await setupAuth(page, TEST_USER)
     await stubApi(page)
