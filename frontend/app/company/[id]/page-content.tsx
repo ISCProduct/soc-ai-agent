@@ -545,7 +545,7 @@ export default function PageContent() {
                     • 黄色でハイライトされた企業が現在表示中の企業です
                   </Typography>
                   <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-                    • 実線：子会社（出資比率50%以上）、破線：関連会社（出資比率50%未満）
+                    • 実線：子会社、破線：関連会社
                   </Typography>
                   <CompanyDiagram companyId={company.id} diagramType="capital" />
                 </Box>

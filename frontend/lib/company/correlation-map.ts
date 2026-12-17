@@ -110,6 +110,3 @@ export function topBusinessTags(nodes: CorrelationNode[]): string[] {
 export function businessText(node: Pick<CorrelationNode, 'main_business' | 'description' | 'short_business' | 'short_business_known'>): string {
   return node.main_business.trim() || node.description.trim() || (node.short_business_known ? node.short_business.trim() : '') || '事業内容はまだ登録されていません。'
 }
-export function safeSourceURL(value?: string): string | null {
-  try { const url = new URL(value ?? ''); return ['http:', 'https:'].includes(url.protocol) ? url.href : null } catch { return null }
-}

@@ -34,7 +34,7 @@ func (c *AdminDiagnosisQualityController) GetBySession(ctx echo.Context) error {
 		if err == repository.ErrNotFound {
 			return ctx.JSON(http.StatusNotFound, map[string]string{"error": "not found"})
 		}
-		return ctx.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return httpapi.InternalError(err)
 	}
 	return ctx.JSON(http.StatusOK, report)
 }
@@ -49,7 +49,7 @@ func (c *AdminDiagnosisQualityController) List(ctx echo.Context) error {
 	limit := httpapi.LimitQuery(ctx, "limit", 50)
 	rows, err := c.service.ListRecentReports(limit)
 	if err != nil {
-		return ctx.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return httpapi.InternalError(err)
 	}
 	return ctx.JSON(http.StatusOK, map[string]any{"items": rows})
 }

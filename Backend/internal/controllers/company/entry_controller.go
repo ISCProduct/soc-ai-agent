@@ -1,6 +1,7 @@
 package company
 
 import (
+	"Backend/internal/controllers/httpapi"
 	"Backend/internal/middleware"
 	"Backend/internal/services/company"
 	"errors"
@@ -185,7 +186,7 @@ func (c *CompanyEntryController) ResendEmail(ctx echo.Context) error {
 		if errors.Is(err, company.ErrCompanyEntrySubmissionNotFound) {
 			return echo.NewHTTPError(http.StatusNotFound, "submission not found")
 		}
-		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
+		return httpapi.InternalError(err)
 	}
 	return ctx.JSON(http.StatusOK, map[string]string{"message": "email resent"})
 }

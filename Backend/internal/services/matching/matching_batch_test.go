@@ -64,6 +64,9 @@ func (s *matchingCompanyRepo) GetWeightProfile(uint, *uint) (*models.CompanyWeig
 }
 func (s *matchingCompanyRepo) Create(*models.Company) error { return nil }
 func (s *matchingCompanyRepo) Update(*models.Company) error { return nil }
+func (s *matchingCompanyRepo) SaveFetchedInfo(context.Context, *models.Company, []string) error {
+	return nil
+}
 func (s *matchingCompanyRepo) FindJobPositionByCompanyAndTitle(uint, string) (*models.CompanyJobPosition, error) {
 	return nil, nil
 }

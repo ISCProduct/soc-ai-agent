@@ -18,6 +18,7 @@ import (
 type fakePortalJobService struct {
 	createdCompanyID uint
 	updatedID        uint
+	updatedPatch     companyportal.JobPatch
 	deletedID        uint
 	publishedID      uint
 	publishedValue   bool
@@ -35,8 +36,8 @@ func (f *fakePortalJobService) Create(companyID uint, _ companyportal.JobInput) 
 	return &models.CompanyJobPosition{ID: 1, CompanyID: companyID, DataStatus: companyportal.JobStatusDraft}, nil
 }
 
-func (f *fakePortalJobService) Update(jobID, companyID uint, _ companyportal.JobInput) (*models.CompanyJobPosition, error) {
-	f.updatedID = jobID
+func (f *fakePortalJobService) Update(jobID, companyID uint, patch companyportal.JobPatch) (*models.CompanyJobPosition, error) {
+	f.updatedID, f.updatedPatch = jobID, patch
 	return &models.CompanyJobPosition{ID: jobID, CompanyID: companyID}, nil
 }
 
@@ -226,5 +227,36 @@ func TestCompanyPortalJob_Publish_企業未公開なら見えないことを返�
 	}
 	if got.Job["data_status"] != companyportal.JobStatusPublished {
 		t.Errorf("求人が公開になっていない: %v", got.Job["data_status"])
+	}
+}
+
+// PATCH の本文で送られていない項目は nil のままサービスへ渡す（SOCAIAGENT-958）。
+// 送った空の値・0・false は「空にした」として値を渡す。
+func TestCompanyPortalJob_Update_送っていない項目はnilで渡す(t *testing.T) {
+	svc := &fakePortalJobService{}
+	ctrl := NewCompanyPortalJobController(svc)
+
+	c, rec := portalRequest(t, http.MethodPatch, "/jobs/1",
+		`{"title":"新職種","preferred_skills":"","min_salary":0,"remote_option":false,"job_url":null}`, 5, "owner")
+	c.SetParamNames("id")
+	c.SetParamValues("1")
+	if err := ctrl.Update(c); err != nil {
+		t.Fatalf("エラー: %v", err)
+	}
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	p := svc.updatedPatch
+	if p.Title == nil || *p.Title != "新職種" {
+		t.Errorf("職種名 = %v", p.Title)
+	}
+	if p.PreferredSkills == nil || *p.PreferredSkills != "" {
+		t.Errorf("空にした歓迎スキルが渡っていない: %v", p.PreferredSkills)
+	}
+	if p.MinSalary == nil || *p.MinSalary != 0 || p.RemoteOption == nil || *p.RemoteOption {
+		t.Errorf("0・false が渡っていない: 最低年収=%v リモート=%v", p.MinSalary, p.RemoteOption)
+	}
+	if p.RequiredSkills != nil || p.JobCategoryID != nil || p.Description != nil || p.MaxSalary != nil || p.JobURL != nil {
+		t.Errorf("送っていない項目が値付きで渡った: %+v", p)
 	}
 }
