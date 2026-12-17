@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   Alert,
@@ -13,21 +13,20 @@ import {
   Typography,
 } from '@mui/material'
 import { authService } from '@/lib/auth'
+import { useRequireAdminRole } from '@/app/admin/hooks/useRequireAdminRole'
 import { useRequirePlatformAdmin } from '@/lib/admin/use-require-platform-admin'
 import { AdminFormContainer } from '@/components/admin/AdminFormContainer'
 import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { applyInfoPayload, WORK_STYLE_OPTIONS } from '@/lib/admin/company-form'
 
 export default function PageContent() {
+  const user = useRequireAdminRole('adminOrStaff')
+  return user ? <AuthorizedPageContent /> : null
+}
+
+function AuthorizedPageContent() {
   const platformReady = useRequirePlatformAdmin()
   const router = useRouter()
-
-  useEffect(() => {
-    const user = authService.getStoredUser()
-    if (!user?.is_admin && !user?.is_staff) {
-      window.location.href = '/'
-    }
-  }, [])
 
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')

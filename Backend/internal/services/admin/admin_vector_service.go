@@ -109,8 +109,9 @@ func (s *AdminVectorService) consumeUsage(ctx context.Context, res *AdminVectorP
 	if err := json.Unmarshal(b, &usage); err != nil {
 		return
 	}
-	// 企業情報の取り直しなので、企業検索の機能名で記録する（実行主体は管理者のリクエストの context から取る）
-	s.usage.ReportRAGUsage(usagectx.WithFeature(ctx, usagectx.FeatureCompanySearch), usage, latency)
+	// 管理画面からの取り直しの機能名で記録する（実行主体は管理者のリクエストの context から取る）。
+	// 企業 Search の月次予算の判定を通らない操作なので、予算で数える企業検索（company_search）とは分ける（SOCAIAGENT-992）。
+	s.usage.ReportRAGUsage(usagectx.WithFeature(ctx, usagectx.FeatureCompanyVectorReembed), usage, latency)
 }
 
 // QueueCompanyResearchReindex は保存本文を次回の企業研究インデックスジョブで再処理する。
