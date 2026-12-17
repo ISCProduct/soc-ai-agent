@@ -86,7 +86,8 @@ func TestApplicationController_Apply_MissingFields(t *testing.T) {
 
 func TestApplicationController_Apply_ServiceError(t *testing.T) {
 	svc := &mocks.ApplicationServiceMock{}
-	svc.On("Apply", uint(1), uint(2), uint(3)).Return(nil, errors.New("already applied"))
+	// 入力の誤り（match と企業の食い違い）は 400。DB 障害の 500 は db_failure_test.go（SOCAIAGENT-967）
+	svc.On("Apply", uint(1), uint(2), uint(3)).Return(nil, shared.ErrMatchCompanyMismatch)
 
 	body, _ := json.Marshal(map[string]any{"user_id": 999, "company_id": 2, "match_id": 3})
 	req := httptest.NewRequest(http.MethodPost, "/api/applications", bytes.NewBuffer(body))

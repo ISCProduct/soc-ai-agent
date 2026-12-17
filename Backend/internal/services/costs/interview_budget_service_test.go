@@ -85,8 +85,9 @@ func TestAllowStart_NotifiesBeforeLimit(t *testing.T) {
 	t.Setenv("INTERVIEW_ALERT_THRESHOLD", "")
 
 	var got []InterviewBudgetStatus
-	svc := NewInterviewBudgetService(&stubCounter{count: 80}, func(s InterviewBudgetStatus) {
+	svc := NewInterviewBudgetService(&stubCounter{count: 80}, func(s InterviewBudgetStatus) error {
 		got = append(got, s)
+		return nil
 	})
 	if svc.alertThreshold != 80 {
 		t.Errorf("通知閾値 = %d, want 80（上限の8割）", svc.alertThreshold)
@@ -106,7 +107,7 @@ func TestAllowStart_NotifiesBeforeLimit(t *testing.T) {
 func TestNotify_OncePerMonth(t *testing.T) {
 	t.Setenv("INTERVIEW_MONTHLY_LIMIT", "10")
 	count := 0
-	svc := NewInterviewBudgetService(&stubCounter{count: 100}, func(InterviewBudgetStatus) { count++ })
+	svc := NewInterviewBudgetService(&stubCounter{count: 100}, func(InterviewBudgetStatus) error { count++; return nil })
 	for range 5 {
 		_ = svc.AllowStart()
 	}

@@ -32,6 +32,7 @@ func setupUsersBatch(t *testing.T) (*mocks.UserRepositoryMock, *mocks.DashboardS
 	repRepo := &mocks.DashboardReportRepoMock{}
 	users := []models.User{{ID: 1, Name: "u1"}, {ID: 2, Name: "u2"}, {ID: 3, Name: "u3"}}
 	userRepo.On("ListUsersPaged", mock.Anything, 0, "", mock.Anything).Return(users, int64(3), nil)
+	userRepo.On("ListDashboardUsers", mock.Anything, mock.Anything, 0, "", mock.Anything).Return(users, int64(3), nil)
 	sessRepo.On("GetUserStatsBatch", []uint{1, 2, 3}).Return(map[uint]repositories.UserSessionStat{}, nil)
 	sessRepo.On("ListFinishedSessionIDsByUsers", []uint{1, 2, 3}).Return(map[uint][]uint{1: {10, 11}, 2: {20}}, nil)
 	repRepo.On("FindBySessionIDs", mock.Anything).Return([]models.InterviewReport{
@@ -143,6 +144,8 @@ func TestAdminDashboardController_UsersBatch_ReportsChunkedPartialFailure(t *tes
 		sessRepo := &mocks.DashboardSessionRepoMock{}
 		repRepo := &mocks.DashboardReportRepoMock{}
 		userRepo.On("ListUsersPaged", mock.Anything, 0, "", mock.Anything).
+			Return([]models.User{{ID: 1, Name: "u1"}, {ID: 2, Name: "u2"}}, int64(2), nil)
+		userRepo.On("ListDashboardUsers", mock.Anything, mock.Anything, 0, "", mock.Anything).
 			Return([]models.User{{ID: 1, Name: "u1"}, {ID: 2, Name: "u2"}}, int64(2), nil)
 		sessRepo.On("GetUserStatsBatch", []uint{1, 2}).Return(map[uint]repositories.UserSessionStat{}, nil)
 		sessRepo.On("ListFinishedSessionIDsByUsers", []uint{1, 2}).Return(map[uint][]uint{1: sessIDs1, 2: {1001}}, nil)
