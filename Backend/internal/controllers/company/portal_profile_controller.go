@@ -10,6 +10,7 @@ package company
 // SetDisabled をそのまま使う。
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
@@ -25,7 +26,7 @@ import (
 
 type portalProfileService interface {
 	Get(companyID uint) (*models.Company, error)
-	Update(companyID uint, in companyportal.ProfileInput) (*models.Company, error)
+	Update(ctx context.Context, companyID uint, in companyportal.ProfileInput) (*models.Company, error)
 }
 
 type portalMemberService interface {
@@ -129,7 +130,7 @@ func (c *CompanyPortalProfileController) UpdateCompany(ctx echo.Context) error {
 	if err := ctx.Bind(&body); err != nil {
 		return httpapi.NewAPIError(http.StatusBadRequest, httpapi.ErrCodeValidationError, "Invalid request body")
 	}
-	company, err := c.profiles.Update(companyID, companyportal.ProfileInput{
+	company, err := c.profiles.Update(ctx.Request().Context(), companyID, companyportal.ProfileInput{
 		Name:           body.Name,
 		Description:    body.Description,
 		Industry:       body.Industry,

@@ -24,6 +24,17 @@ func TestApplyGBizProfile_ReplacesAIEstimate(t *testing.T) {
 	}
 }
 
+// 企業が自社プロフィールで書いた項目は、空欄でも gBiz の値で埋めない（SOCAIAGENT-957）。
+func TestApplyGBizProfile_KeepsSelfDeclared(t *testing.T) {
+	profile := &models.GBizCompanyProfile{Location: "東京都（公式）", EmployeeNumber: 100}
+	c := &models.Company{Location: "", EmployeeCount: 30,
+		FieldSources: map[string]string{"location": "company", "employee_count": "company"}}
+	applyGBizProfile(c, profile)
+	if c.Location != "" || c.EmployeeCount != 30 || c.FieldSources["location"] != "company" || c.FieldSources["employee_count"] != "company" {
+		t.Errorf("企業の自己申告を gBiz で書き換えた: %+v", c)
+	}
+}
+
 // SOCAIAGENT-1002: 求人サイト由来の公式サイトURL（job_site）も gBizINFO の公的な値に置き換える。出所の無い既存の値は守る。
 func TestApplyGBizProfile_ReplacesJobSiteURL(t *testing.T) {
 	profile := &models.GBizCompanyProfile{CompanyURL: "https://kakuu.example.invalid/"}

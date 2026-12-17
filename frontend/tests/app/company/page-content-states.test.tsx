@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import PageContent from '@/app/company/[id]/page-content'
 
 // SOCAIAGENT-547 / #2090: 企業詳細（/company/[id]）の読み込み中・見つからない・失敗・未登録の項目の表示と、
@@ -33,11 +33,13 @@ type Reply = { status: number; body?: unknown } | Error
 
 const originalFetch = global.fetch
 
-function mockFetch(detail: Reply | Reply[], jobs: Reply = { status: 404 }) {
+function mockFetch(detail: Reply | Reply[], jobs: Reply | Reply[] = { status: 200, body: { positions: [] } }) {
   const details = Array.isArray(detail) ? [...detail] : [detail]
+  const jobReplies = Array.isArray(jobs) ? [...jobs] : [jobs]
   const fetchMock = jest.fn().mockImplementation(async (input: RequestInfo | URL) => {
     const url = String(input)
-    const reply = url === '/api/companies/1' ? (details.length > 1 ? details.shift()! : details[0]) : jobs
+    const replies = url === '/api/companies/1' ? details : jobReplies
+    const reply = replies.length > 1 ? replies.shift()! : replies[0]
     if (reply instanceof Error) throw reply
     return { ok: reply.status >= 200 && reply.status < 300, status: reply.status, json: async () => reply.body }
   })
@@ -183,7 +185,30 @@ describe('企業詳細の画面の状態', () => {
     mockFetch({ status: 200, body: FULL }, new Error('job positions down'))
     render(<PageContent />)
     expect(await screen.findByRole('heading', { name: 'サンプル株式会社' })).toBeInTheDocument()
-    await waitFor(() => expect(screen.queryByText('募集職種')).not.toBeInTheDocument())
+    const section = within(screen.getByRole('region', { name: '募集職種' }))
+    expect(await section.findByRole('alert')).toHaveTextContent('求人情報を読み込めませんでした')
+    expect(section.getByRole('button', { name: '再読み込み' })).toBeInTheDocument()
+  })
+
+  it('HTTPエラーの後に募集職種だけを再読み込みできる', async () => {
+    const fetchMock = mockFetch({ status: 200, body: FULL }, [
+      { status: 500 },
+      { status: 200, body: { positions: [{ id: 5, title: 'Web エンジニア' }] } },
+    ])
+    render(<PageContent />)
+
+    await screen.findByRole('heading', { name: 'サンプル株式会社' })
+    const section = within(screen.getByRole('region', { name: '募集職種' }))
+    expect(await section.findByRole('alert')).toHaveTextContent('求人情報を読み込めませんでした')
+    fireEvent.click(section.getByRole('button', { name: '再読み込み' }))
+
+    expect(section.getByRole('status', { name: '求人情報を読み込み中' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'サンプル株式会社' })).toBeInTheDocument()
+    expect(await section.findByText('Web エンジニア')).toBeInTheDocument()
+    expect(section.queryByRole('alert')).not.toBeInTheDocument()
+    const urls = fetchMock.mock.calls.map(([input]) => String(input))
+    expect(urls.filter((url) => url === '/api/companies/1')).toHaveLength(1)
+    expect(urls.filter((url) => url === '/api/companies/1/job-positions')).toHaveLength(2)
   })
 
   it('相関図はサーバーでは描かず（ssr: false）、読み込みの途中は「相関図を読み込み中...」を出す', async () => {

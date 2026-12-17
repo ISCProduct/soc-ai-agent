@@ -48,6 +48,9 @@ jest.mock('@/components/github-skills', () => ({ __esModule: true, default: () =
 jest.mock('@/components/profile/GrowthHistoryCard', () => ({ GrowthHistoryCard: () => null }))
 jest.mock('@/components/profile/ScoutPreferencesCard', () => ({ ScoutPreferencesCard: () => null }))
 jest.mock('@/components/profile/TrainingConsentCard', () => ({ TrainingConsentCard: () => null }))
+jest.mock('@/app/profile/components/NotificationSettingsCard', () => ({
+  NotificationSettingsCard: () => <div data-testid="notification-settings-card" />,
+}))
 jest.mock('@/components/profile/TechnologySkillsCard', () => ({ TechnologySkillsCard: () => null }))
 jest.mock('@/components/layout/StudentThemeToggle', () => ({ StudentThemeToggle: () => null }))
 
@@ -315,6 +318,23 @@ describe('プロフィールの画面', () => {
       render(<PageContent />)
       expect(await screen.findByRole('heading', { name: 'プロフィール編集' })).toBeInTheDocument()
       expect(screen.queryByText('Googleカレンダー連携')).not.toBeInTheDocument()
+    })
+  })
+
+  describe('予定の通知の設定（SOCAIAGENT-603）', () => {
+    it('ログインした学生には、予定の通知の設定を出す', async () => {
+      mockFetch()
+      render(<PageContent />)
+      expect(await screen.findByRole('heading', { name: 'プロフィール編集' })).toBeInTheDocument()
+      expect(screen.getByTestId('notification-settings-card')).toBeInTheDocument()
+    })
+
+    it('ゲストには、予定の通知の設定を出さない', async () => {
+      mockStoredUser = { ...USER, is_guest: true }
+      mockFetch()
+      render(<PageContent />)
+      expect(await screen.findByRole('heading', { name: 'プロフィール編集' })).toBeInTheDocument()
+      expect(screen.queryByTestId('notification-settings-card')).not.toBeInTheDocument()
     })
   })
 
