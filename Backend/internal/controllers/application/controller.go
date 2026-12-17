@@ -102,8 +102,11 @@ func (c *ApplicationController) Apply(ctx echo.Context) error {
 			return echo.NewHTTPError(http.StatusForbidden, "他人のmatchには応募できません")
 		case errors.Is(err, shared.ErrDuplicateActiveApplication):
 			return echo.NewHTTPError(http.StatusConflict, "duplicate_active_application")
+		case errors.Is(err, shared.ErrMatchCompanyMismatch):
+			return echo.NewHTTPError(http.StatusBadRequest, shared.ErrMatchCompanyMismatch.Error())
 		default:
-			return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+			// 以前は DB 障害も 400 にして、本文に DB の文言を出していた（SOCAIAGENT-967）
+			return httpapi.InternalError(err)
 		}
 	}
 

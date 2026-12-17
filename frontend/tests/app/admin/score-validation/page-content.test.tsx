@@ -8,6 +8,10 @@ import PageContent from '@/app/admin/score-validation/page-content'
 // タブごとにファイルを分ける変更の前後で、画面の動きが変わらないことを確かめる。
 
 let mockPlatformReady = true
+jest.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: jest.fn() }),
+}))
+
 jest.mock('@/lib/admin/use-require-platform-admin', () => ({
   useRequirePlatformAdmin: () => mockPlatformReady,
 }))

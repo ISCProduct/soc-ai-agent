@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"Backend/internal/safego"
 	"Backend/internal/services/shared"
@@ -63,14 +64,68 @@ func (s *ScheduleService) syncSoon(scheduleID uint) {
 var (
 	ErrCompanyNameRequired = errors.New("company_name is required")
 	ErrScheduledAtRequired = errors.New("scheduled_at is required")
+	// ErrInvalidStage は選考段階が一覧（models.ScheduleStages）に無い（SOCAIAGENT-972）。
+	ErrInvalidStage = errors.New("stage must be one of 書類選考, 1次面接, 2次面接, 最終面接, 内定, その他")
+	// ErrScheduleFieldTooLong は文字列が列の長さを超えている（SOCAIAGENT-972）。errors.Is で判定する。
+	ErrScheduleFieldTooLong = errors.New("schedule field too long")
 )
 
+// fieldTooLongError は、どの項目が何文字までかを本文に出す。errors.Is(err, ErrScheduleFieldTooLong) で判定できる。
+type fieldTooLongError struct {
+	field string
+	max   int
+	unit  string // characters / bytes
+}
+
+func (e *fieldTooLongError) Error() string {
+	return fmt.Sprintf("%s must be at most %d %s", e.field, e.max, e.unit)
+}
+
+func (e *fieldTooLongError) Is(target error) bool { return target == ErrScheduleFieldTooLong }
+
+// checkLen は文字数（rune 数。MySQL の varchar の長さと同じ数え方）で上限を確かめる。
+func checkLen(field, value string, max int) error {
+	if utf8.RuneCountInString(value) > max {
+		return &fieldTooLongError{field: field, max: max, unit: "characters"}
+	}
+	return nil
+}
+
+// checkBytes はバイト数で上限を確かめる（MySQL の TEXT 列はバイト数で決まる）。
+func checkBytes(field, value string, max int) error {
+	if len(value) > max {
+		return &fieldTooLongError{field: field, max: max, unit: "bytes"}
+	}
+	return nil
+}
+
+func checkStage(stage string) error {
+	if !models.ScheduleStage(stage).Valid() {
+		return ErrInvalidStage
+	}
+	return nil
+}
+
 func (s *ScheduleService) Create(userID uint, companyName, stage, title string, scheduledAt time.Time, notes string) (*models.ScheduleEvent, error) {
-	if strings.TrimSpace(companyName) == "" {
+	companyName = strings.TrimSpace(companyName)
+	if companyName == "" {
 		return nil, ErrCompanyNameRequired
 	}
 	if scheduledAt.IsZero() {
 		return nil, ErrScheduledAtRequired
+	}
+	// 入力の検査（SOCAIAGENT-972）。列の長さを超えると DB エラー（500）になり、一覧に無い段階は画面で扱えない。
+	if err := checkLen("company_name", companyName, models.ScheduleCompanyNameMaxLen); err != nil {
+		return nil, err
+	}
+	if err := checkStage(stage); err != nil {
+		return nil, err
+	}
+	if err := checkLen("title", title, models.ScheduleTitleMaxLen); err != nil {
+		return nil, err
+	}
+	if err := checkBytes("notes", notes, models.ScheduleNotesMaxBytes); err != nil {
+		return nil, err
 	}
 	event := &models.ScheduleEvent{
 		UserID:      userID,
@@ -105,6 +160,21 @@ func (s *ScheduleService) Get(userID, eventID uint) (*models.ScheduleEvent, erro
 }
 
 func (s *ScheduleService) Update(userID, eventID uint, companyName, stage string, title *string, scheduledAt time.Time, notes *string) (*models.ScheduleEvent, error) {
+	// 送られた値だけを検査する（SOCAIAGENT-972）。送られていない項目は、今の値が一覧外でも変えない。
+	companyName = strings.TrimSpace(companyName)
+	if err := checkLen("company_name", companyName, models.ScheduleCompanyNameMaxLen); err != nil {
+		return nil, err
+	}
+	if title != nil {
+		if err := checkLen("title", *title, models.ScheduleTitleMaxLen); err != nil {
+			return nil, err
+		}
+	}
+	if notes != nil {
+		if err := checkBytes("notes", *notes, models.ScheduleNotesMaxBytes); err != nil {
+			return nil, err
+		}
+	}
 	event, err := s.repo.FindByID(eventID)
 	if err != nil {
 		return nil, err
@@ -112,7 +182,14 @@ func (s *ScheduleService) Update(userID, eventID uint, companyName, stage string
 	if event.UserID != userID {
 		return nil, shared.ErrForbidden
 	}
-	if strings.TrimSpace(companyName) != "" {
+	// 段階は、今の値から変えるときだけ一覧で検査する。編集画面はフォーム全体（今の段階を含む）を送るので、
+	// 一覧外の古い段階の予定でも、段階を変えずにタイトルなどを直して保存できるようにする。
+	if stage != "" && stage != string(event.Stage) {
+		if err := checkStage(stage); err != nil {
+			return nil, err
+		}
+	}
+	if companyName != "" {
 		event.CompanyName = companyName
 	}
 	if stage != "" {
