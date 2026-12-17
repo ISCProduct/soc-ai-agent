@@ -12,6 +12,7 @@ import { UI } from '@/lib/design/tokens'
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome'
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
 import GitHubIcon from '@mui/icons-material/GitHub'
+import { DISABLED_TEXT_BUTTON_SX } from '../constants'
 import type { GitHubRepo, RepoSummary } from '../types'
 
 type GitHubRepoSummariesProps = {
@@ -139,7 +140,7 @@ export function GitHubRepoSummaries({
                     minWidth: 'unset',
                     px: 1,
                     ml: 'auto',
-                    '&.Mui-disabled': { color: UI.nightMuted },
+                    '&.Mui-disabled': DISABLED_TEXT_BUTTON_SX,
                   }}
                 >
                   {isSummarizing ? '生成中...' : summary ? '再生成' : 'AI要約を生成'}

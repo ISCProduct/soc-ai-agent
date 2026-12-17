@@ -34,7 +34,7 @@ export function GitHubSkillsNotLinked({ connecting, onConnect }: GitHubSkillsNot
           bgcolor: UI.nightPanel,
           borderColor: UI.nightMuted,
           '&:hover': { borderColor: UI.nightInk },
-          '&.Mui-disabled': { color: UI.nightMuted, borderColor: UI.nightMuted },
+          '&.Mui-disabled': { color: UI.nightMuted, borderColor: UI.nightMuted, borderStyle: 'dashed' },
         }}
       >
         {connecting ? '連携中...' : 'GitHubと連携する'}

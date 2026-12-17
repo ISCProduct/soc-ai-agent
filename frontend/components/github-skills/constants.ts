@@ -1,4 +1,12 @@
+import { UI } from '@/lib/design/tokens'
 import type { StudentThemeMode } from '@/lib/student-theme'
+
+// 高コントラストで有効・無効の文字色が同じときも、形で無効状態を示す。
+export const DISABLED_TEXT_BUTTON_SX = {
+  color: UI.nightMuted,
+  outline: '1px dashed currentColor',
+  outlineOffset: '-1px',
+}
 
 export const AXES_ORDER = ['Frontend', 'Backend', 'Infrastructure', 'Database', 'Other'] as const
 

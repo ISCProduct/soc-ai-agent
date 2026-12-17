@@ -13,10 +13,10 @@ import { UI } from '@/lib/design/tokens'
 import { NIGHT_SURFACE_ATTR } from '@/lib/student-theme'
 import GitHubIcon from '@mui/icons-material/GitHub'
 import RefreshIcon from '@mui/icons-material/Refresh'
-import { AXES_ORDER, CATEGORY_LABELS, RADAR_COLORS } from '../constants'
+import { AXES_ORDER, CATEGORY_LABELS, DISABLED_TEXT_BUTTON_SX, RADAR_COLORS } from '../constants'
 import { hasSkillScores } from '../utils'
 import type { GitHubProfile, GitHubRepo, LanguageStat, RepoSummary, SkillScore } from '../types'
-import { RadarChart } from './RadarChart'
+import { RADAR_CHART_WIDTH, RadarChart } from './RadarChart'
 import { GitHubRepoSummaries, GitHubSkillsErrorAlert } from './GitHubRepoSummaries'
 
 type GitHubSkillsViewProps = {
@@ -111,7 +111,7 @@ export function GitHubSkillsView({
               onClick={handleConnect}
               disabled={connecting || syncing}
               color="inherit"
-              sx={{ color: UI.nightSoft, fontSize: '0.75rem', '&.Mui-disabled': { color: UI.nightMuted } }}
+              sx={{ color: UI.nightSoft, fontSize: '0.75rem', '&.Mui-disabled': DISABLED_TEXT_BUTTON_SX }}
             >
               {connecting ? '連携中...' : '権限を更新'}
             </Button>
@@ -122,7 +122,7 @@ export function GitHubSkillsView({
             onClick={handleSync}
             disabled={syncing}
             color="inherit"
-            sx={{ color: UI.nightSoft, fontSize: '0.75rem', '&.Mui-disabled': { color: UI.nightMuted } }}
+            sx={{ color: UI.nightSoft, fontSize: '0.75rem', '&.Mui-disabled': DISABLED_TEXT_BUTTON_SX }}
           >
             {syncing ? `同期中...(${syncElapsedSeconds}秒)` : '同期'}
           </Button>
@@ -170,9 +170,9 @@ export function GitHubSkillsView({
 
       <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 3, alignItems: 'flex-start' }}>
         {showScores && (
-          <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', maxWidth: '100%' }}>
+          <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: RADAR_CHART_WIDTH, maxWidth: '100%' }}>
             <RadarChart scores={scores} colors={radarColors} />
-            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, mt: 1, justifyContent: 'center', maxWidth: 240 }}>
+            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, mt: 1, justifyContent: 'center', maxWidth: '100%' }}>
               {AXES_ORDER.map(cat => {
                 const s = scores.find(x => x.Category === cat)
                 if (!s) return null

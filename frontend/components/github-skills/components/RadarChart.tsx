@@ -8,9 +8,13 @@ import {
 } from '../utils'
 import type { RadarChartProps } from '../types'
 
+const DEFAULT_SIZE = 240
+const LABEL_GUTTER_RATIO = 0.1
+export const RADAR_CHART_WIDTH = DEFAULT_SIZE * (1 + 2 * LABEL_GUTTER_RATIO)
+
 export function RadarChart({
   scores,
-  size = 240,
+  size = DEFAULT_SIZE,
   colors,
 }: RadarChartProps & { colors: RadarColors }) {
   const center = size / 2
@@ -21,14 +25,15 @@ export function RadarChart({
   const gridPolygons = buildRadarGridPolygons(center, radius, n)
   const dataPoints = buildRadarDataPolygon(scores, center, radius)
   const labels = buildRadarAxisLabels(center, radius, 22, CATEGORY_LABELS, colors.categories)
-  // 両端の軸ラベルも、狭い画面で SVG と一緒に縮小できるように余白を持たせる。
-  const labelGutter = size * 0.1
+  // 両端の軸ラベル用の余白を含めて等倍で描き、狭い画面では全体を縮める。
+  const labelGutter = size * LABEL_GUTTER_RATIO
+  const width = size + 2 * labelGutter
 
   return (
     <svg
-      width={size}
+      width={width}
       height={size}
-      viewBox={`${-labelGutter} 0 ${size + labelGutter * 2} ${size}`}
+      viewBox={`${-labelGutter} 0 ${width} ${size}`}
       style={{ display: 'block', maxWidth: '100%', height: 'auto' }}
       aria-hidden="true"
     >
