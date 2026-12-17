@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from 'react'
 import { Box, Button, ButtonBase, Stack, Typography } from '@mui/material'
+import { visuallyHidden } from '@mui/utils'
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft'
 import ChevronRightIcon from '@mui/icons-material/ChevronRight'
@@ -139,14 +140,7 @@ export function ResumeFindingsPane({
 
       <Typography
         variant="caption" component="p" role="status"
-        sx={{
-          color: UI.inkSoft,
-          px: 2.5,
-          py: !showNav && findings.length === 0 ? 2 : 0,
-          ...(!showNav && findings.length === 0
-            ? {}
-            : { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }),
-        }}
+        sx={!showNav && findings.length === 0 ? { color: UI.inkSoft, px: 2.5, py: 2 } : visuallyHidden}
       >
         {!showNav && findings.length === 0 ? '該当する指摘はありません' : ''}
       </Typography>

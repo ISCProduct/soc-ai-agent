@@ -103,6 +103,9 @@ test.describe('職務経歴書レビューフロー', () => {
     const suggestion = page.getByText(/売上10%増などの数値を記載してください|担当プロジェクトの成果を追記してください/)
     await expect(suggestion).toHaveCSS('line-height', '25.6px')
     await expect(page.getByText('全体的にバランスの取れた経歴書です。')).toHaveCSS('font-size', '16px')
+    await expect.poll(() => page.evaluate(() =>
+      document.documentElement.scrollWidth - document.documentElement.clientWidth
+    )).toBe(0)
 
     await page.getByRole('radio', { name: '書類', exact: true }).click()
     const documentFinding = page.getByRole('button', { name: /具体的な数値を追加すると改善されます|成果の記述が不足しています/ })
