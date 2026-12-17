@@ -4,7 +4,6 @@ import { ErrorState } from '@/components/common/ErrorState'
 import { useEffect, useRef, useState } from 'react'
 import {
   Box,
-  Button,
   CircularProgress,
   MenuItem,
   Paper,

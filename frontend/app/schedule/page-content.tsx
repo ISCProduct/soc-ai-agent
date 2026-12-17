@@ -141,16 +141,21 @@ export default function PageContent() {
     setUserId(auth.user_id)
   }, [router])
 
-  const fetchEvents = useCallback(async () => {
+  const fetchEvents = useCallback(async (showLoading = false) => {
     if (!userId) return
     const request = ++eventsRequest.current
-    setLoaded(false)
-    setLoadError(null)
+    if (showLoading) {
+      setLoaded(false)
+      setLoadError(null)
+    }
     try {
       const res = await fetch('/api/schedule')
       if (!res.ok) throw new Error('スケジュールの取得に失敗しました')
       const data = await res.json()
-      if (request === eventsRequest.current) setEvents(Array.isArray(data) ? data : [])
+      if (request === eventsRequest.current) {
+        setEvents(Array.isArray(data) ? data : [])
+        setLoadError(null)
+      }
     } catch {
       if (request === eventsRequest.current) setLoadError('スケジュールの取得に失敗しました')
     } finally {
@@ -159,7 +164,7 @@ export default function PageContent() {
   }, [userId])
 
   useEffect(() => {
-    void fetchEvents()
+    void fetchEvents(true)
     return () => { ++eventsRequest.current }
   }, [fetchEvents])
 
@@ -330,7 +335,7 @@ export default function PageContent() {
 
         <ErrorAlert error={deleteError} onClose={() => setDeleteError(null)} />
         {loadError && (
-          <ErrorState title={loadError} onRetry={() => void fetchEvents()} />
+          <ErrorState title={loadError} onRetry={() => void fetchEvents(true)} />
         )}
 
         {/* Calendar */}

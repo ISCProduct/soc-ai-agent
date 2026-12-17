@@ -4,7 +4,7 @@ import { ErrorState } from '@/components/common/ErrorState'
 import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { useCallback, useEffect, useState } from 'react'
 import NextLink from 'next/link'
-import { Box, Button, ButtonBase, Skeleton, Typography } from '@mui/material'
+import { Box, ButtonBase, Skeleton, Typography } from '@mui/material'
 import { HOME_COLORS, HOME_LAYOUT } from '@/lib/home-theme'
 import { canDismiss, type StudentGuidance } from '@/lib/teacher-guidance'
 import { type NextAction } from '@/lib/next-actions'
@@ -85,7 +85,11 @@ export function HomeRightPanel({
           先生から
         </Typography>
         {guidanceLoadFailed && (
-          <ErrorState title="先生からの案内を読み込めませんでした" onRetry={onRetryGuidances} />
+          <ErrorState
+            title="先生からの案内を読み込めませんでした"
+            description="通信状況を確認して再読み込みしてください"
+            onRetry={onRetryGuidances}
+          />
         )}
         {guidanceError && <ErrorAlert error={guidanceError} sx={{ mb: 0 }} onClose={onCloseGuidanceError} />}
         {guidanceLoading && guidances.length === 0 && <Skeleton variant="text" aria-label="先生からの案内を読み込み中" />}

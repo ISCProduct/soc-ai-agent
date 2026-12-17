@@ -63,6 +63,7 @@ describe('HomeRightPanel（先生から・これからの予定・お知らせ�
   it('案内の取得に失敗したら、その欄だけにエラーと再読み込みを出し、ほかの欄は出す', async () => {
     const props = setup({ guidanceLoadFailed: true })
     expect(screen.getByText(/先生からの案内を読み込めませんでした/)).toBeInTheDocument()
+    expect(screen.getByText('通信状況を確認して再読み込みしてください')).toBeInTheDocument()
     expect(screen.queryByText('先生からの案内はありません。')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '再読み込み' }))
     expect(props.onRetryGuidances).toHaveBeenCalled()

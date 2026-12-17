@@ -26,6 +26,7 @@ import { ArrowBack } from '@mui/icons-material'
 import { authService } from '@/lib/auth'
 import { BottomNavSpacer } from '@/components/common/BottomNavSpacer'
 import { EmptyState } from '@/components/common/EmptyState'
+import { UserFacingApiError } from '@/lib/user-facing-error'
 import ScoutLoading from './loading'
 import {
   SCOUT_STATUS_LABEL,
@@ -39,6 +40,10 @@ function formatWhen(iso: string): string {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return '—'
   return formatDateTime(d)
+}
+
+function actionErrorMessage(error: unknown, fallback: string): string {
+  return error instanceof UserFacingApiError ? error.message : fallback
 }
 
 export default function PageContent() {
@@ -62,11 +67,11 @@ export default function PageContent() {
   const loadSeq = useRef(0)
   const actionSeq = useRef<Record<number, number>>({})
 
-  const load = useCallback(async (nextOffset: number) => {
+  const load = useCallback(async (nextOffset: number, showLoading = false) => {
     const seq = ++loadSeq.current
     failedOffset.current = nextOffset
     setLoadError('')
-    setLoading(true)
+    if (showLoading) setLoading(true)
     try {
       const data = await studentScoutService.list({ limit: PAGE_SIZE, offset: nextOffset })
       if (seq !== loadSeq.current) return
@@ -111,9 +116,9 @@ export default function PageContent() {
         prev.map((x) => (x.id === s.id ? { ...x, status: viewed.status } : x)),
       )
       setOpened({ ...s, status: viewed.status, message: viewed.message || s.message })
-    } catch {
+    } catch (error) {
       if (!isCurrentAction(s.id, seq)) return
-      setActionError('内容を開けませんでした')
+      setActionError(actionErrorMessage(error, '内容を開けませんでした'))
     } finally {
       if (isCurrentAction(s.id, seq)) setPendingId((cur) => (cur === s.id ? null : cur))
     }
@@ -136,9 +141,9 @@ export default function PageContent() {
       if (shareEmail && !res.contact_shared_at) {
         setNotice('承諾しました。メールアドレスは開示されていません。')
       }
-    } catch {
+    } catch (error) {
       if (!isCurrentAction(id, seq)) return
-      setActionError('承諾に失敗しました')
+      setActionError(actionErrorMessage(error, '承諾に失敗しました'))
     } finally {
       if (isCurrentAction(id, seq)) setPendingId((cur) => (cur === id ? null : cur))
     }
@@ -167,9 +172,9 @@ export default function PageContent() {
       const res = await studentScoutService.decline(id)
       if (!isCurrentAction(id, seq)) return
       setItems((prev) => prev.map((x) => (x.id === id ? { ...x, status: res.status } : x)))
-    } catch {
+    } catch (error) {
       if (!isCurrentAction(id, seq)) return
-      setActionError('辞退に失敗しました')
+      setActionError(actionErrorMessage(error, '辞退に失敗しました'))
     } finally {
       if (isCurrentAction(id, seq)) setPendingId((cur) => (cur === id ? null : cur))
     }
@@ -181,8 +186,8 @@ export default function PageContent() {
       await studentScoutService.blockCompany(s.company_id)
       setBlockedIds((prev) => (prev.includes(s.company_id) ? prev : [...prev, s.company_id]))
       setBlockTarget(null)
-    } catch {
-      setBlockError('ブロックに失敗しました')
+    } catch (error) {
+      setBlockError(actionErrorMessage(error, 'ブロックに失敗しました'))
     }
   }
 
@@ -190,6 +195,9 @@ export default function PageContent() {
     // ルートの loading.tsx と同じ形にし、読み込みの表示が途中で切り替わらないようにする（SOCAIAGENT-810）
     return <ScoutLoading />
   }
+
+  const hasPreviousPage = offset > 0
+  const hasNextPage = offset + PAGE_SIZE < total
 
   return (
     <Box sx={{ maxWidth: 800, mx: 'auto', p: { xs: 2, sm: 3 } }}>
@@ -207,7 +215,7 @@ export default function PageContent() {
 
       <ErrorAlert error={actionError} onClose={() => setActionError('')} />
       {loadError && (
-        <ErrorState title={loadError} onRetry={() => void load(failedOffset.current)} />
+        <ErrorState title={loadError} onRetry={() => void load(failedOffset.current, total === 0)} />
       )}
 
       {notice && (
@@ -290,8 +298,10 @@ export default function PageContent() {
         <Box sx={{ mt: 2, display: 'flex', gap: 1, alignItems: 'center' }}>
           <Button
             size="small"
-            disabled={offset === 0}
-            onClick={() => void load(Math.max(offset - PAGE_SIZE, 0))}
+            aria-disabled={!hasPreviousPage}
+            tabIndex={hasPreviousPage ? undefined : -1}
+            sx={{ '&[aria-disabled="true"]': { color: 'action.disabled' } }}
+            onClick={() => { if (hasPreviousPage) void load(offset - PAGE_SIZE) }}
           >
             前へ
           </Button>
@@ -300,8 +310,10 @@ export default function PageContent() {
           </Typography>
           <Button
             size="small"
-            disabled={offset + PAGE_SIZE >= total}
-            onClick={() => void load(offset + PAGE_SIZE)}
+            aria-disabled={!hasNextPage}
+            tabIndex={hasNextPage ? undefined : -1}
+            sx={{ '&[aria-disabled="true"]': { color: 'action.disabled' } }}
+            onClick={() => { if (hasNextPage) void load(offset + PAGE_SIZE) }}
           >
             次へ
           </Button>

@@ -39,7 +39,7 @@ export function mergeSavedMessages(thread: Thread, saved: Thread['messages']): T
 export function ConsultationThread({ me, load, send, onChanged }: Props) {
   const [thread, setThread] = useState<Thread | null>(null)
   const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
+  const [error, setError] = useState<{ message: string; retryable: boolean } | null>(null)
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
   const [sendError, setSendError] = useState('')
@@ -54,14 +54,18 @@ export function ConsultationThread({ me, load, send, onChanged }: Props) {
   const reload = useCallback(async () => {
     const seq = ++requestSeq.current
     setLoading(true)
-    setError('')
+    setError(null)
     try {
       const result = await load()
       if (seq !== requestSeq.current) return
       setThread(result)
       onChangedRef.current?.()
     } catch (e) {
-      if (seq === requestSeq.current) setError(e instanceof UserFacingApiError ? e.message : '相談を読み込めませんでした')
+      if (seq === requestSeq.current) {
+        setError(e instanceof UserFacingApiError
+          ? { message: e.message, retryable: e.status !== 404 }
+          : { message: '相談を読み込めませんでした', retryable: true })
+      }
     } finally {
       if (seq === requestSeq.current) setLoading(false)
     }
@@ -94,16 +98,16 @@ export function ConsultationThread({ me, load, send, onChanged }: Props) {
       }
     } catch (e) {
       // 失敗しても入力は残す（書き直しをさせない）
-      setSendError(e instanceof Error ? e.message : '送れませんでした')
+      setSendError(e instanceof UserFacingApiError ? e.message : '返信を送れませんでした')
     } finally {
       setSending(false)
     }
   }
 
   if (loading && !thread) return <Box sx={{ textAlign: 'center', py: 3 }}><CircularProgress size={24} aria-label="相談を読み込み中" /></Box>
-  const retry = <Button color="inherit" size="small" onClick={() => void reload()}>再読み込み</Button>
+  const retry = error?.retryable ? () => void reload() : undefined
   // 一度も読めていなければエラーだけを出す。表示中のスレッドがあれば残し、最新でないことを知らせる
-  if (error && !thread) return <ErrorState title={error} onRetry={() => void reload()} />
+  if (error && !thread) return <ErrorState title={error.message} onRetry={retry} />
   if (!thread) return null
 
   const opener = thread.kind === 'question' ? 'student' : 'teacher'
@@ -115,8 +119,8 @@ export function ConsultationThread({ me, load, send, onChanged }: Props) {
   return (
     <Stack spacing={1.5}>
       {error && (
-        <Alert severity="warning" role="alert" action={retry}>
-          やり取りを最新にできませんでした。表示が古い可能性があります（{error}）
+        <Alert severity="warning" role="alert" action={retry && <Button color="inherit" size="small" onClick={retry}>再読み込み</Button>}>
+          やり取りを最新にできませんでした。表示が古い可能性があります（{error.message}）
         </Alert>
       )}
       <Stack spacing={1} component="ol" sx={{ listStyle: 'none', p: 0, m: 0 }} aria-label="やり取り">

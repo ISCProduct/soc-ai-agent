@@ -1,7 +1,7 @@
 'use client'
 
 import { ErrorAlert } from '@/components/common/ErrorAlert'
-import { useState, useEffect, Suspense } from 'react'
+import { useState, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import {
   Box,
@@ -26,14 +26,9 @@ function ResetPasswordForm() {
   const [success, setSuccess] = useState(false)
   const [error, setError] = useState('')
 
-  useEffect(() => {
-    if (!token) {
-      setError('無効なリセットリンクです。')
-    }
-  }, [token])
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (!token) return
     setError('')
 
     if (password.length < 8) {
@@ -77,9 +72,11 @@ function ResetPasswordForm() {
             新しいパスワードを設定
           </Typography>
 
-          {error && (
-            <ErrorAlert error={error} sx={{ mb: 2 }} onClose={() => setError('')} />
-          )}
+          <ErrorAlert
+            error={token ? error : '無効なリセットリンクです。'}
+            sx={{ mb: 2 }}
+            onClose={token ? () => setError('') : undefined}
+          />
 
           {success ? (
             <>

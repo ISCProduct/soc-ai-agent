@@ -42,7 +42,7 @@ const EMPTY: Preferences = {
  */
 export function ScoutPreferencesCard() {
   const [prefs, setPrefs] = useState<Preferences>(EMPTY)
-  const [industries, setIndustries] = useState<IndustryOption[]>([])
+  const [industries, setIndustries] = useState<IndustryOption[] | null>([])
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [loadFailed, setLoadFailed] = useState(false)
@@ -60,9 +60,14 @@ export function ScoutPreferencesCard() {
         r.ok ? r.json() : Promise.reject(new Error('failed')),
       ),
       fetch(`/api/bff/user/industries`, { headers })
-        .then((r) => r.ok ? r.json() : Promise.reject(new Error('failed'))),
+        .then(async (r) => {
+          if (!r.ok) return null
+          const { items } = (await r.json()) as { items?: IndustryOption[] }
+          return items ?? []
+        })
+        .catch(() => null),
     ])
-      .then(([pref, industryRes]) => {
+      .then(([pref, industryOptions]) => {
         if (!active) return
         setPrefs({
           desired_industry_id: pref.desired_industry_id ?? null,
@@ -70,7 +75,7 @@ export function ScoutPreferencesCard() {
           note: pref.note ?? '',
           allow_scout_visibility: Boolean(pref.allow_scout_visibility),
         })
-        setIndustries((industryRes.items as IndustryOption[]) || [])
+        setIndustries(industryOptions)
       })
       .catch(() => { if (active) setLoadFailed(true) })
       .finally(() => { if (active) setLoading(false) })
@@ -164,7 +169,9 @@ export function ScoutPreferencesCard() {
             select
             fullWidth
             label="希望業界"
-            value={prefs.desired_industry_id ? String(prefs.desired_industry_id) : ''}
+            disabled={industries === null}
+            helperText={industries === null ? '業界一覧を取得できませんでした。ほかの項目は保存できます。' : undefined}
+            value={industries && prefs.desired_industry_id ? String(prefs.desired_industry_id) : ''}
             onChange={(e) =>
               setPrefs((p) => ({
                 ...p,
@@ -173,7 +180,7 @@ export function ScoutPreferencesCard() {
             }
           >
             <MenuItem value="">指定なし</MenuItem>
-            {industries.map((industry) => (
+            {industries?.map((industry) => (
               <MenuItem key={industry.id} value={String(industry.id)}>
                 {industry.level > 0 ? `　${industry.name}` : industry.name}
               </MenuItem>

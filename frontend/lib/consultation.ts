@@ -52,17 +52,23 @@ export function countConsultationChars(value: string): number {
   return Array.from(value.trim()).length
 }
 
-const CONSULTATION_REJECTION_MESSAGES = new Set([
-  'メッセージを入力してください',
-  'メッセージは1000文字以内にしてください',
-  '先生がまだ答えていない質問が5件あります。返事が届いてから、新しく質問してください',
-  '学校が登録されていないため、先生に質問を送れません。プロフィールで学校を設定してください',
+// Backend の controllers/consultation/controller.go（Ask、notFound、toHTTPError）と
+// services/teacher/consultation_service.go（FormatConsultationError）の文言・ステータスに揃える。
+const CONSULTATION_REJECTION_MESSAGES = new Map<number, Set<string>>([
+  [400, new Set([
+    'メッセージを入力してください',
+    'メッセージは1000文字以内にしてください',
+    '学校が登録されていないため、先生に質問を送れません。プロフィールで学校を設定してください',
+  ])],
+  [404, new Set(['相談が見つかりません'])],
+  [429, new Set(['先生がまだ答えていない質問が5件あります。返事が届いてから、新しく質問してください'])],
 ])
 
 async function readError(res: Response, fallback: string): Promise<never> {
-  const data = (await res.json().catch(() => ({}))) as { message?: string; error?: string }
-  const message = data.message || data.error || ''
-  throw new UserFacingApiError(CONSULTATION_REJECTION_MESSAGES.has(message) ? message : fallback, res.status)
+  const data = (await res.json().catch(() => null)) as { message?: unknown; error?: unknown } | null
+  const message = data?.message || data?.error
+  const allowed = typeof message === 'string' && CONSULTATION_REJECTION_MESSAGES.get(res.status)?.has(message)
+  throw new UserFacingApiError(allowed ? message : fallback, res.status)
 }
 
 // ---- 学生（同一オリジンの /api/user/consultations を通す） ----
@@ -126,7 +132,8 @@ export async function fetchTeacherInbox(
 
 export async function fetchTeacherThread(id: number): Promise<ConsultationThread> {
   const res = await fetch(`/api/admin/teacher/consultations/${id}`, { headers: authService.getAdminFetchHeaders(), cache: 'no-store' })
-  if (!res.ok) return readError(res, res.status === 404 ? '相談が見つかりません（担当校以外の学生の相談は開けません）' : '相談を読み込めませんでした')
+  if (res.status === 404) throw new UserFacingApiError('相談が見つかりません（担当校以外の学生の相談は開けません）', res.status)
+  if (!res.ok) return readError(res, '相談を読み込めませんでした')
   return (await res.json()) as ConsultationThread
 }
 

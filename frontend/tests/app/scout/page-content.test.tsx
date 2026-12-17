@@ -3,7 +3,8 @@
  */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import PageContent from '@/app/scout/page-content'
-import { studentScoutService } from '@/lib/scout/api'
+import { studentScoutService, type StudentScoutList } from '@/lib/scout/api'
+import { UserFacingApiError } from '@/lib/user-facing-error'
 
 jest.mock('next/navigation', () => {
   const router = { replace: jest.fn(), push: jest.fn(), back: jest.fn() }
@@ -63,16 +64,38 @@ describe('学生のスカウト受信箱', () => {
   })
 
   it('31件目以降は offset を付けて次ページを読む', async () => {
+    let resolveNext!: (value: StudentScoutList) => void
     render(<PageContent />)
 
     expect(await screen.findByText('デモ株式会社')).toBeInTheDocument()
     expect(list).toHaveBeenCalledWith({ limit: 30, offset: 0 })
 
-    fireEvent.click(screen.getByRole('button', { name: '次へ' }))
+    list.mockImplementationOnce(() => new Promise<StudentScoutList>((resolve) => { resolveNext = resolve }))
+    const nextButton = screen.getByRole('button', { name: '次へ' })
+    nextButton.focus()
+    fireEvent.click(nextButton)
+
+    expect(screen.getByRole('heading', { name: '受け取ったスカウト' })).toBeInTheDocument()
+    expect(screen.getByText('デモ株式会社')).toBeInTheDocument()
+    expect(screen.queryByRole('status', { name: 'スカウトを読み込み中...' })).not.toBeInTheDocument()
+    expect(nextButton).toHaveFocus()
+
+    resolveNext({ items: [scout(31, '次の企業')], total: 31, blocked_company_ids: [] })
 
     expect(await screen.findByText('次の企業')).toBeInTheDocument()
     expect(list).toHaveBeenLastCalledWith({ limit: 30, offset: 30 })
     expect(screen.getByText('31–31 / 31件')).toBeInTheDocument()
+    expect(nextButton).toHaveFocus()
+    expect(nextButton).toHaveAttribute('aria-disabled', 'true')
+    fireEvent.click(nextButton)
+    expect(list).toHaveBeenCalledTimes(2)
+
+    const previousButton = screen.getByRole('button', { name: '前へ' })
+    previousButton.focus()
+    fireEvent.click(previousButton)
+    expect(await screen.findByText('デモ株式会社')).toBeInTheDocument()
+    expect(previousButton).toHaveFocus()
+    expect(previousButton).toHaveAttribute('aria-disabled', 'true')
   })
 
   it('初回の取得に失敗しても、届いていないとは言わない', async () => {
@@ -111,6 +134,24 @@ describe('学生のスカウト受信箱', () => {
     fireEvent.click(within(failed).getByRole('button', { name: '閉じる' }))
     expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument()
     expect(dialog).toBeInTheDocument()
+  })
+
+  it.each([
+    ['このスカウトを承諾', accept, 422, '辞退したスカウトは承諾できません'],
+    ['このスカウトを辞退', decline, 404, 'スカウトが見つかりません'],
+    ['この企業をブロック', blockCompany, 422, '企業が指定されていません'],
+  ] as const)('%sに失敗したら利用者向けの理由を表示する', async (button, action, status, message) => {
+    action.mockRejectedValueOnce(new UserFacingApiError(message, status))
+    render(<PageContent />)
+    fireEvent.click(await screen.findByRole('button', { name: button }))
+
+    if (action === blockCompany) {
+      const dialog = await screen.findByRole('dialog')
+      fireEvent.click(within(dialog).getByRole('button', { name: 'ブロックする' }))
+      expect(await within(dialog).findByRole('alert')).toHaveTextContent(message)
+    } else {
+      expect(await screen.findByRole('alert')).toHaveTextContent(message)
+    }
   })
 
   it('内容確認・辞退・ブロックは studentScoutService を通す', async () => {

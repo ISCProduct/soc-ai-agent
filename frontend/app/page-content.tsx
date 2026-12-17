@@ -161,7 +161,11 @@ export default function PageContent() {
     guidanceNotices.push({
       key: 'guidance-load-failed',
       node: (
-        <ErrorState title="先生からの案内を読み込めませんでした" onRetry={loadGuidances} />
+        <ErrorState
+          title="先生からの案内を読み込めませんでした"
+          description="通信状況を確認して再読み込みしてください"
+          onRetry={loadGuidances}
+        />
       ),
     })
   }
@@ -222,7 +226,11 @@ export default function PageContent() {
     otherNotices.push({
       key: 'notifications-load-failed',
       node: (
-        <ErrorState title="お知らせ（選考・スカウト・予定）を読み込めませんでした" onRetry={loadAppNotices} />
+        <ErrorState
+          title="お知らせ（選考・スカウト・予定）を読み込めませんでした"
+          description="通信状況を確認して再読み込みしてください"
+          onRetry={loadAppNotices}
+        />
       ),
     })
   }

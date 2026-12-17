@@ -63,7 +63,7 @@ function InterviewContent() {
   const [hintsLoading, setHintsLoading] = useState(false)
   // companyHints がどの企業名のものか（企業を切り替えた直後に、前の企業の結果で判断しないため）
   const [hintsCompanyName, setHintsCompanyName] = useState<string | null>(null)
-  const [hintsError, setHintsError] = useState<string | null>(null)
+  const [hintsError, setHintsError] = useState<{ message: string; retryable: boolean } | null>(null)
   const [hintsRefreshKey, setHintsRefreshKey] = useState(0)
 
   const media = useInterviewMedia({ loading, status })
@@ -260,8 +260,8 @@ function InterviewContent() {
     }
     setHintsLoading(true)
     let cancelled = false
+    const retryableError = { message: '通信状況を確認して再読み込みしてください。', retryable: true }
     const timer = setTimeout(() => {
-      setHintsLoading(true)
       void fetch('/api/companies/interview-hints', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -270,19 +270,24 @@ function InterviewContent() {
         .then(async (response) => {
           if (!response.ok) {
             const errorBody: unknown = await response.json().catch(() => null)
+            if (cancelled) return
             if (
-              typeof errorBody === 'object'
+              response.status === 429
+              && typeof errorBody === 'object'
               && errorBody !== null
               && 'code' in errorBody
               && errorBody.code === 'ai_budget_exceeded'
               && 'error' in errorBody
               && typeof errorBody.error === 'string'
             ) {
-              throw new Error(errorBody.error)
+              setHintsError({ message: errorBody.error, retryable: false })
+            } else {
+              setHintsError(retryableError)
             }
-            throw new Error('企業の面接傾向を取得できませんでした')
+            return
           }
           const data: unknown = await response.json()
+          if (cancelled) return
           if (
             typeof data !== 'object'
             || data === null
@@ -294,18 +299,14 @@ function InterviewContent() {
             || !data.top_questions.every((question) => typeof question === 'string')
             || ('company_brief' in data && typeof data.company_brief !== 'string')
           ) {
-            throw new Error('企業の面接傾向を正しく読み取れませんでした')
+            setHintsError({ message: '企業の面接傾向を正しく読み取れませんでした。', retryable: true })
+            return
           }
-          if (!cancelled) {
-            setCompanyHints(data as CompanyHints)
-            setHintsCompanyName(interviewCompany.name)
-          }
+          setCompanyHints(data as CompanyHints)
+          setHintsCompanyName(interviewCompany.name)
         })
-        .catch((error: unknown) => {
-          if (!cancelled) {
-            setCompanyHints(null)
-            setHintsError(error instanceof Error ? error.message : '企業の面接傾向を取得できませんでした')
-          }
+        .catch(() => {
+          if (!cancelled) setHintsError(retryableError)
         })
         .finally(() => { if (!cancelled) setHintsLoading(false) })
     }, 600)
@@ -406,8 +407,8 @@ function InterviewContent() {
         setSelectedPosition={setSelectedPosition}
         companyHints={companyHints}
         hintsLoading={hintsLoading}
-        hintsError={hintsError}
-        onRetryHints={retryHints}
+        hintsError={hintsError?.message}
+        onRetryHints={hintsError?.retryable ? retryHints : undefined}
         questionDurationSeconds={questionDurationSeconds}
         companyPositions={companyStage.positions}
         companyPositionsError={companyStage.positionsError}
