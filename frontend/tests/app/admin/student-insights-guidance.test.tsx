@@ -4,6 +4,10 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import PageContent from '@/app/admin/student-insights/page-content'
 
+jest.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: jest.fn() }),
+}))
+
 jest.mock('@/lib/auth', () => ({
   authService: {
     getStoredUser: () => ({ user_id: 1, email: 'teacher@example.com', is_admin: true }),

@@ -12,6 +12,7 @@ import {
   TableRow,
 } from '@mui/material'
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader'
+import { useRequireAdminRole } from '@/app/admin/hooks/useRequireAdminRole'
 import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContainer'
 import { AdminTableWrapper } from '@/components/admin/AdminTableWrapper'
 import { EmptyState } from '@/components/common/EmptyState'
@@ -22,7 +23,12 @@ import { StudentInsightRow, STUDENT_COLUMNS } from './components/StudentInsightR
 
 // 取得・絞り込み・案内の送信は useStudentTendencies、絞り込みの欄と生徒の行は components/ に分けている（SOCAIAGENT-552）
 export default function PageContent() {
-  const t = useStudentTendencies()
+  const user = useRequireAdminRole('adminOrStaff')
+  return user ? <AuthorizedPageContent adminEmail={user.email} /> : null
+}
+
+function AuthorizedPageContent({ adminEmail }: { adminEmail: string }) {
+  const t = useStudentTendencies(adminEmail)
   const [expanded, setExpanded] = useState<number | null>(null)
   // 未活動の判定は描画のたびに同じ基準時刻で行う
   const [now] = useState(() => new Date())

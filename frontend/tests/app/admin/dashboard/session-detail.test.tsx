@@ -6,6 +6,10 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import PageContent from '@/app/admin/dashboard/page-content'
 import { GATEWAY_USER_MESSAGE } from '@/lib/user-facing-error'
 
+jest.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: jest.fn() }),
+}))
+
 jest.mock('@/lib/auth', () => ({
   authService: {
     getStoredUser: () => ({ user_id: 1, email: 'admin@example.com', is_admin: true }),

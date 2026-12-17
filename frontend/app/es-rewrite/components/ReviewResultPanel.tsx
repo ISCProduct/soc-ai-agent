@@ -7,7 +7,7 @@ import { UI } from '@/lib/design/tokens'
 import type { createTextDiff } from '../text-diff'
 import type { AnchoredFeedbackItem, ReviewFeedbackItem, ReviewResult } from '../types'
 import CharCountNote from './CharCountNote'
-import HighlightedDiffText from './HighlightedDiffText'
+import HighlightedDiffText, { DIFF_HIGHLIGHT_SX } from './HighlightedDiffText'
 import ReviewScoreCard from './ReviewScoreCard'
 
 const FEEDBACK_SCORE_LABELS: Record<ReviewFeedbackItem['score_key'], string> = {
@@ -125,19 +125,23 @@ export default function ReviewResultPanel({
                   size="small"
                   onClick={() => onCopy(reviewResult.improved_text)}
                   aria-label="改善文をコピー"
-                  sx={{ bgcolor: copied ? '#10b981' : UI.tint, '&:hover': { bgcolor: copied ? '#059669' : UI.ruleSoft } }}
+                  sx={{
+                    bgcolor: copied ? 'success.main' : UI.tint,
+                    color: copied ? 'success.contrastText' : UI.inkSoft,
+                    '&:hover': { bgcolor: copied ? 'success.dark' : UI.ruleSoft },
+                  }}
                 >
                   {copied
-                    ? <CheckIcon sx={{ color: '#fff', fontSize: 18 }} />
-                    : <ContentCopyIcon sx={{ color: UI.inkSoft, fontSize: 18 }} />
+                    ? <CheckIcon sx={{ fontSize: 18 }} />
+                    : <ContentCopyIcon sx={{ fontSize: 18 }} />
                   }
                 </IconButton>
               </Tooltip>
             )}
           </Box>
           <Stack direction="row" spacing={1} sx={{ mb: 1.5, flexWrap: 'wrap' }}>
-            <Chip size="small" label="追加" sx={{ bgcolor: '#dcfce7', color: '#166534' }} />
-            <Chip size="small" label="削除" sx={{ bgcolor: '#fee2e2', color: '#991b1b' }} />
+            <Chip size="small" label="追加" sx={{ ...DIFF_HIGHLIGHT_SX.added, '& .MuiChip-label': { textDecoration: 'inherit' } }} />
+            <Chip size="small" label="削除" sx={{ ...DIFF_HIGHLIGHT_SX.removed, '& .MuiChip-label': { textDecoration: 'inherit' } }} />
           </Stack>
           {reviewDiff?.usedFallback && (
             <Alert severity="warning" role="status" sx={{ mb: 1.5 }}>
