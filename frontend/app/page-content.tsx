@@ -213,7 +213,7 @@ export default function PageContent() {
           <MuiLink
             component={NextLink}
             href="/resume"
-            sx={{ fontSize: '0.8rem', fontWeight: 600, color: 'inherit' }}
+            sx={{ typography: 'subtitle2', fontWeight: 600, color: 'inherit' }}
           >
             履歴書を確認する
           </MuiLink>
@@ -279,7 +279,7 @@ export default function PageContent() {
             <Box
               component="a"
               href="/whats-new"
-              sx={{ fontSize: '0.8rem', fontWeight: 600, color: 'inherit', textDecoration: 'underline', mr: 1, alignSelf: 'center' }}
+              sx={{ typography: 'subtitle2', fontWeight: 600, color: 'inherit', textDecoration: 'underline', mr: 1, alignSelf: 'center' }}
             >
               詳しく見る
             </Box>
