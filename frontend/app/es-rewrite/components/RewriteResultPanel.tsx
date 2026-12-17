@@ -1,8 +1,11 @@
 import { Box, Divider, IconButton, Paper, Stack, Tooltip, Typography } from '@mui/material'
+import { alpha } from '@mui/material/styles'
 import AutoFixHighIcon from '@mui/icons-material/AutoFixHigh'
 import ContentCopyIcon from '@mui/icons-material/ContentCopy'
 import CheckIcon from '@mui/icons-material/Check'
+import { useStudentTheme } from '@/components/providers/MuiProvider'
 import { UI } from '@/lib/design/tokens'
+import { ES_STAR_ACCENTS } from '@/lib/student-theme'
 import type { RewriteResult, StarBreakdown } from '../types'
 import CharCountNote from './CharCountNote'
 
@@ -16,6 +19,10 @@ const STAR_LABELS: { key: keyof StarBreakdown; label: string; color: string; ini
   { key: 'result',    label: 'Result（成果）',    color: UI.successInk, initial: 'R' },
 ]
 
+// 従来の半透明色（16進数のアルファ値 15 / 40）を通常表示で使う。
+const STAR_BADGE_ALPHA = 0x15 / 0xff
+const STAR_BORDER_ALPHA = 0x40 / 0xff
+
 type Props = {
   rewriteResult: RewriteResult
   // 比較用に表示する元の文章（送信時の入力欄の値）
@@ -27,6 +34,9 @@ type Props = {
 
 // ESリライトの結果（書き直し後の文章・STAR法分解・元の文章）
 export default function RewriteResultPanel({ rewriteResult, originalText, requestedCharLimit, copied, onCopy }: Props) {
+  const { mode } = useStudentTheme()
+  const highContrast = mode === 'high-contrast'
+
   return (
     <Stack spacing={2}>
       {/* Rewritten text */}
@@ -72,7 +82,8 @@ export default function RewriteResultPanel({ rewriteResult, originalText, reques
             <Box key={key}>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.8 }}>
                 <Box sx={{
-                  width: 28, height: 28, borderRadius: 1.5, bgcolor: UI.tint,
+                  width: 28, height: 28, borderRadius: 1.5,
+                  bgcolor: highContrast ? UI.tint : alpha(ES_STAR_ACCENTS[key], STAR_BADGE_ALPHA),
                   display: 'flex', alignItems: 'center', justifyContent: 'center',
                   fontSize: 14, fontWeight: 700, color,
                 }}>
@@ -80,7 +91,10 @@ export default function RewriteResultPanel({ rewriteResult, originalText, reques
                 </Box>
                 <Typography sx={{ fontWeight: 700, fontSize: 13, color }}>{label}</Typography>
               </Box>
-              <Typography variant="body2" sx={{ color: UI.inkSoft, lineHeight: 1.75, borderLeft: 3, borderColor: color, pl: 1.5 }}>
+              <Typography variant="body2" sx={{
+                color: UI.inkSoft, lineHeight: 1.75, borderLeft: 3, pl: 1.5,
+                borderColor: highContrast ? color : alpha(ES_STAR_ACCENTS[key], STAR_BORDER_ALPHA),
+              }}>
                 {rewriteResult.star[key] || '—'}
               </Typography>
               {idx < STAR_LABELS.length - 1 && <Divider sx={{ mt: 1.5, borderColor: UI.tint }} />}

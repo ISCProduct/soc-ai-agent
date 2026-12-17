@@ -85,7 +85,7 @@ describe('学生画面の色のコントラスト（#2219）', () => {
   it.each(MODES)('%s: 差分と評価の文字色は対応する背景で 4.5:1 以上になる', (mode) => {
     const s = STUDENT_SURFACES[mode]
     expect(contrast(s.successInk, s.okTint)).toBeGreaterThanOrEqual(4.5)
-    expect(contrast(s.errorInk, s.flagTint)).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(s.errorInk, s.errorTint)).toBeGreaterThanOrEqual(4.5)
     for (const ink of [s.successInk, s.errorInk, s.violetInk]) {
       expect(contrast(ink, s.field)).toBeGreaterThanOrEqual(4.5)
       expect(contrast(ink, s.tint)).toBeGreaterThanOrEqual(4.5)

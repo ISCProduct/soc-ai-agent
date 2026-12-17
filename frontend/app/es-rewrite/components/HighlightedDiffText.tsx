@@ -8,7 +8,7 @@ const NO_ANCHORED_FEEDBACK: AnchoredFeedbackItem[] = []
 
 export const DIFF_HIGHLIGHT_SX = {
   added: { bgcolor: UI.okTint, color: UI.successInk, textDecoration: 'underline', textUnderlineOffset: '2px' },
-  removed: { bgcolor: UI.flagTint, color: UI.errorInk, textDecoration: 'line-through' },
+  removed: { bgcolor: UI.errorTint, color: UI.errorInk, textDecoration: 'line-through' },
 } as const
 
 const HighlightedDiffText = memo(function HighlightedDiffText({
