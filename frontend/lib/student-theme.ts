@@ -73,6 +73,7 @@ export type StudentSurface = {
   rule: string
   ruleSoft: string
   mark: string
+  sidebarIcon: string
   flag: string
   /** 明るい面に載せる状態・分類の文字色。 */
   successInk: string
@@ -106,6 +107,7 @@ export const STUDENT_SURFACES: Record<StudentThemeMode, StudentSurface> = {
     rule: '#d0d7de',
     ruleSoft: '#e2e8f0',
     mark: COMFORTABLE.primary,
+    sidebarIcon: '#1f5f8b',
     flag: '#B44A00',
     successInk: '#166534',
     errorInk: '#991b1b',
@@ -132,6 +134,7 @@ export const STUDENT_SURFACES: Record<StudentThemeMode, StudentSurface> = {
     rule: '#000000',
     ruleSoft: '#4d4d4d',
     mark: HIGH_CONTRAST.primary,
+    sidebarIcon: HIGH_CONTRAST.primary,
     flag: HIGH_CONTRAST.error,
     successInk: HIGH_CONTRAST.success,
     errorInk: HIGH_CONTRAST.error,
@@ -315,9 +318,9 @@ export function createStudentMuiTheme(mode: StudentThemeMode) {
               outline: FOCUS_OUTLINE,
               outlineOffset: 2,
               // メニュー・リスト・タブ・カードの項目は、はみ出しを隠す親（Menu の Paper・Tabs のスクロール枠・
-              // 面接履歴カードの overflow:hidden）の中にあり、外側の枠は切れる。枠を内側に描く。
+              // 面接履歴カードの overflow:hidden）や画面端の下部ナビでは、枠を内側に描く。
               // MuiMenuItem などの側で上書きすると、ButtonBase のこの規則が後に入って負けるので、ここに書く。
-              '&.MuiMenuItem-root, &.MuiListItemButton-root, &.MuiTab-root, &.MuiCardActionArea-root': {
+              '&.MuiMenuItem-root, &.MuiListItemButton-root, &.MuiTab-root, &.MuiCardActionArea-root, &.MuiBottomNavigationAction-root': {
                 outlineOffset: -FOCUS_WIDTH[mode],
               },
             },
