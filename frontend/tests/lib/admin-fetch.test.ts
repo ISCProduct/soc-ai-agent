@@ -1,4 +1,4 @@
-import { adminFetchJson, toAdminErrorMessage } from '@/lib/admin/fetch'
+import { adminFetchJson, adminPermissionErrorOptions, toAdminErrorMessage } from '@/lib/admin/fetch'
 import { FetchTimeoutError } from '@/lib/fetch-timeout'
 import { GATEWAY_USER_MESSAGE, UserFacingApiError } from '@/lib/user-facing-error'
 
@@ -105,6 +105,13 @@ describe('toAdminErrorMessage (#1066)', () => {
       .toBe('通信がタイムアウトしました。再試行してください。')
   })
 
+  it('401のUserFacingApiErrorはサーバー文言や指定文言より再ログイン案内を優先する', () => {
+    expect(toAdminErrorMessage(new UserFacingApiError('認証に失敗しました', 401), {
+      ...adminPermissionErrorOptions('操作に失敗しました', '閲覧する権限がありません。'),
+      byStatus: { 401: '操作に失敗しました' },
+    })).toBe('ログインの有効期限が切れました。再度ログインしてください。')
+  })
+
   it('未知の例外は英語を出さず日本語の既定文言にする', () => {
     const message = toAdminErrorMessage(new TypeError('Failed to fetch'))
 
@@ -165,19 +172,25 @@ describe('toAdminErrorMessage のオプション (SOCAIAGENT-927 / SOCAIAGENT-92
 
 describe('管理APIのエラー種別と表示文言', () => {
   const fallback = '取得に失敗しました'
-  const forbidden = '閲覧する権限がありません。'
-  const opts = { fallback, byStatus: { 403: forbidden } }
+  const opts = adminPermissionErrorOptions(fallback, '閲覧する権限がありません。')
+  const sessionExpired = 'ログインの有効期限が切れました。再度ログインしてください。'
 
   afterEach(() => {
     global.fetch = originalFetch
   })
 
   it.each([
+    [401, JSON.stringify({ error: 'Unauthorized' }), sessionExpired],
+    [401, JSON.stringify({ error: '認証に失敗しました' }), sessionExpired],
+    [401, '<!DOCTYPE html><html><body>Unauthorized</body></html>', GATEWAY_USER_MESSAGE],
     [403, '<!DOCTYPE html><html><body>Forbidden</body></html>', GATEWAY_USER_MESSAGE],
     [403, '<!-- upstream --><BODY class="error">Forbidden</BODY>', GATEWAY_USER_MESSAGE],
     [403, JSON.stringify({ error: '<h1>Forbidden</h1>' }), GATEWAY_USER_MESSAGE],
+    [403, JSON.stringify({ error: 'Forbidden' }), '閲覧する権限がありません。担当の管理者に確認してください。'],
     [403, JSON.stringify({ error: 'Forbidden', message: '担当校が異なります' }), '担当校が異なります'],
     [403, JSON.stringify({ error: '担当校が異なります', message: '閲覧できません' }), '担当校が異なります'],
+    [404, JSON.stringify({ error: 'Question not found' }), fallback],
+    [404, JSON.stringify({ error: 'Question not found', message: '質問が見つかりません。' }), '質問が見つかりません。'],
     [500, JSON.stringify({ error: '接続先 internal.example:8080 に接続できません' }), fallback],
     [501, JSON.stringify({ message: '処理失敗: internal.example:8080' }), fallback],
     [502, JSON.stringify({ error: '接続先 internal.example:8080' }), GATEWAY_USER_MESSAGE],
@@ -188,6 +201,15 @@ describe('管理APIのエラー種別と表示文言', () => {
     const error = await adminFetchJson('/api/admin/example', undefined, fallback).catch((e: unknown) => e)
     expect(error).toMatchObject({ status })
     expect(toAdminErrorMessage(error, opts)).toBe(message)
+  })
+
+  it('日本語の理由がない4xxはステータス別の案内を画面の既定文言より優先する', async () => {
+    mockResponse(404, JSON.stringify({ error: 'Question not found' }))
+    const notFound = '面接質問が見つかりません。'
+    const error = await adminFetchJson('/api/admin/example', { method: 'DELETE' }, fallback)
+      .catch((e: unknown) => e)
+
+    expect(toAdminErrorMessage(error, { ...opts, byStatus: { 404: notFound } })).toBe(notFound)
   })
 })
 

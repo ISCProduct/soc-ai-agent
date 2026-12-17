@@ -9,7 +9,7 @@
  * 状態管理は既存流儀のまま各コンポーネントの useState + <ErrorAlert /> に任せる。
  */
 import { fetchAndReadWithTimeout, FetchTimeoutError, LIST_FETCH_TIMEOUT_MS } from '../fetch-timeout'
-import { GATEWAY_USER_MESSAGE, UserFacingApiError, isGatewayStatus, looksLikeHtml } from '../user-facing-error'
+import { GATEWAY_USER_MESSAGE, UserFacingApiError, isGatewayStatus, looksLikeHtml, userFacingApiMessage } from '../user-facing-error'
 
 /** 原因を特定できない例外に出す既定文言。英語の生メッセージを画面に出さないため */
 const UNKNOWN_ERROR_MESSAGE = '通信エラーが発生しました。しばらくしてから再試行してください。'
@@ -37,6 +37,7 @@ class AdminApiError extends UserFacingApiError {
     status: number,
     readonly serverMessage = '',
     readonly html = false,
+    readonly japaneseServerMessage?: string,
   ) {
     super(message, status)
   }
@@ -53,10 +54,9 @@ function adminResponseError(status: number, raw: string, fallbackMessage: string
   }
   if (isGatewayStatus(status)) return new AdminApiError(GATEWAY_USER_MESSAGE, status)
   if (status >= 500) return new AdminApiError(fallbackMessage, status)
-
-  const japaneseMessage = status === 403 ? messages.find((message) => JAPANESE_TEXT.test(message)) : undefined
-  const serverMessage = japaneseMessage ?? messages[0] ?? ''
-  return new AdminApiError(serverMessage || fallbackMessage, status, serverMessage)
+  const japaneseMessage = messages.find((message) => JAPANESE_TEXT.test(message))
+  const serverMessage = (status === 403 ? japaneseMessage : undefined) ?? messages[0] ?? ''
+  return new AdminApiError(serverMessage || fallbackMessage, status, serverMessage, false, japaneseMessage)
 }
 
 /**
@@ -102,16 +102,17 @@ export type AdminErrorMessageOptions = {
    * サーバーが日本語で理由を返したとき（例: 管理者トークンの期限切れ）はそちらを優先する。
    */
   byStatus?: Partial<Record<number, string>>
+  /** 4xxでは再ログイン案内や日本語の理由・既定文言を選ぶ（SOCAIAGENT-914）。 */
+  localizeClientErrors?: boolean
 }
 
 export function adminPermissionErrorOptions(fallback: string, reason: string): AdminErrorMessageOptions {
-  return { fallback, byStatus: { 403: `${reason}担当の管理者に確認してください。` } }
+  return { fallback, byStatus: { 403: `${reason}担当の管理者に確認してください。` }, localizeClientErrors: true }
 }
 
 /**
  * catch 節で受けた値を、そのまま画面に出せる日本語メッセージへ変換する。
- * UserFacingApiError / FetchTimeoutError は日本語文言を持っているのでそのまま使う
- * （UserFacingApiError は文言が日本語でなく、`byStatus` に該当ステータスがあればそちらを使う）。
+ * localizeClientErrors を指定した画面では、4xx を再ログイン案内、日本語の理由、既定文言に変換する。
  */
 export function toAdminErrorMessage(error: unknown, opts: AdminErrorMessageOptions = {}): string {
   if (error instanceof UserFacingApiError) {
@@ -121,10 +122,13 @@ export function toAdminErrorMessage(error: unknown, opts: AdminErrorMessageOptio
         ? GATEWAY_USER_MESSAGE
         : opts.fallback ?? (error instanceof AdminApiError ? error.message : UNKNOWN_ERROR_MESSAGE))
     }
+    const localizeClientError = opts.localizeClientErrors && error.status >= 400
+    if (localizeClientError && error.status === 401) return userFacingApiMessage(error.status)
     // fallback で埋めた文言は日本語でも「サーバーの理由」ではないので、byStatus を優先させる
-    const serverMessage = error instanceof AdminApiError ? error.serverMessage : error.message
-    if (JAPANESE_TEXT.test(serverMessage)) return error.message
-    return opts.byStatus?.[error.status] ?? error.message
+    let serverMessage = error instanceof AdminApiError ? error.serverMessage : error.message
+    if (localizeClientError && error instanceof AdminApiError) serverMessage = error.japaneseServerMessage ?? ''
+    if (JAPANESE_TEXT.test(serverMessage)) return serverMessage
+    return opts.byStatus?.[error.status] ?? (localizeClientError ? opts.fallback ?? UNKNOWN_ERROR_MESSAGE : error.message)
   }
   if (error instanceof FetchTimeoutError) return error.message
   return opts.fallback ?? UNKNOWN_ERROR_MESSAGE
