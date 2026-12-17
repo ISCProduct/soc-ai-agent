@@ -659,6 +659,8 @@ EventBridge Scheduler へ移すまで（#1388）は、以下を手順として�
 | `SENTRY_DSN` | Backend / RAG / FE(server) | プロジェクトの DSN |
 | `NEXT_PUBLIC_SENTRY_DSN` | Frontend(browser) | ブラウザ用 DSN（公開してよい値）。**ビルド時に渡す必要がある**（下記） |
 | `SENTRY_RELEASE` | 共通（任意） | リリース識別子（git SHA など）。リリース単位の追跡に使う |
+| `SENTRY_TRACES_SAMPLE_RATE` | Backend / RAG / FE(server)（任意） | トレース（性能の計測）を送る割合 0〜1。未設定・不正値は `0.1`、`0` で止まる |
+| `NEXT_PUBLIC_SENTRY_TRACES_SAMPLE_RATE` | Frontend(browser)（任意） | 同上のブラウザ用。ビルド時に埋め込まれる。未設定は `0.1` |
 
 `NEXT_PUBLIC_*` は実行時ではなく**ビルド時にバンドルへ埋め込まれる**。ブラウザ側を動かすには
 GitHub のリポジトリシークレット `SENTRY_DSN_FRONTEND` を設定すること（deployment.yml が
@@ -684,6 +686,21 @@ DSN は Secrets Manager 等に置き、リポジトリには置かない。
 `Backend/internal/observability/sentry.go` の `sensitiveHeaders` の2箇所にある。
 片方だけ直す事故を防ぐため、両者の食い違いは Go のテスト
 （`TestSensitiveHeaders_フロントと同期`）で落ちる。
+
+トレース（span）は `beforeSend` を通らないため、別に落とす:
+
+- Backend / RAG: `BeforeSendTransaction` / `before_send_transaction` に `beforeSend` と同じ処理を入れている
+- Frontend: `beforeSendSpan`（`scrubSentrySpan`）で span 名と URL 属性からクエリ・フラグメントを落とす
+
+### トレース（性能の計測）
+
+Sentry の Performance / Insights（Web Vitals・API の応答時間など）はトレースが無いと空になる。
+送る割合は上の `SENTRY_TRACES_SAMPLE_RATE` で決める。次は送らない:
+
+- ヘルスチェック（`/health`・`/healthz`・`/metrics`・`/api/healthz`・`/edge-healthz`）。ALB / ECS が数秒おきに叩くため
+- Backend でルートに一致しないリクエスト（スキャン等の 404）。生のパスが名前になり種類が無限に増えるため
+
+上流から `sentry-trace` ヘッダー付きで呼ばれたときは、その送る/送らないの判断を引き継ぐ（途中で切れないように）。
 
 相関は既存の `X-Request-ID`（`request_id` タグ）で行う（3.1 節）。
 

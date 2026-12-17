@@ -1,4 +1,11 @@
-import { scrubSentryBreadcrumb, scrubSentryEvent, sentrySharedOptions } from '@/lib/sentry'
+import {
+  scrubSentryBreadcrumb,
+  scrubSentryEvent,
+  scrubSentrySpan,
+  sentrySharedOptions,
+  tracesSampleRateFrom,
+  type SentrySpan,
+} from '@/lib/sentry'
 import type { Breadcrumb, ErrorEvent } from '@sentry/nextjs'
 
 describe('scrubSentryEvent', () => {
@@ -121,5 +128,84 @@ describe('sentrySharedOptions の収集範囲', () => {
       databaseQueryData: false,
       queues: false,
     })
+  })
+})
+
+describe('tracesSampleRateFrom', () => {
+  it.each([
+    [undefined, 0.1],
+    ['', 0.1],
+    ['0.25', 0.25],
+    ['0', 0],
+    ['1', 1],
+    ['abc', 0.1],
+    ['1.5', 0.1],
+    ['-0.1', 0.1],
+  ])('%s → %s', (raw, want) => {
+    expect(tracesSampleRateFrom(raw)).toBe(want)
+  })
+})
+
+describe('scrubSentrySpan', () => {
+  const span = (name: string, attributes: Record<string, unknown>) =>
+    ({
+      trace_id: 't',
+      span_id: 's',
+      name,
+      start_timestamp: 0,
+      status: 'ok',
+      is_segment: false,
+      attributes,
+    }) as unknown as SentrySpan
+
+  // fetch / ページ遷移の span は URL をそのまま持つ。トークン付きの画面が実在する
+  it('名前と URL の属性からクエリとフラグメントを落とす', () => {
+    const out = scrubSentrySpan(
+      span('GET https://shukatsu-ai.jp/verify-email?token=ONETIME', {
+        'url.full': 'https://shukatsu-ai.jp/verify-email?token=ONETIME#x',
+        'http.url': '/company-portal/setup?token=INVITE',
+        'url.query': 'token=ONETIME',
+        'http.query': '?token=ONETIME',
+        'url.fragment': 'x',
+        'http.request.method': 'GET',
+      }),
+    )
+    expect(out.name).toBe('GET https://shukatsu-ai.jp/verify-email')
+    expect(out.attributes['url.full']).toBe('https://shukatsu-ai.jp/verify-email')
+    expect(out.attributes['http.url']).toBe('/company-portal/setup')
+    expect(out.attributes).not.toHaveProperty('url.query')
+    expect(out.attributes).not.toHaveProperty('http.query')
+    expect(out.attributes).not.toHaveProperty('url.fragment')
+    expect(out.attributes['http.request.method']).toBe('GET')
+  })
+
+  it('クエリの無い span は変えない', () => {
+    const out = scrubSentrySpan(span('/company/[id]', { 'sentry.op': 'pageload' }))
+    expect(out.name).toBe('/company/[id]')
+  })
+})
+
+describe('sentrySharedOptions のトレース', () => {
+  const original = { ...process.env }
+  afterEach(() => {
+    process.env = { ...original }
+  })
+
+  it('既定で1割のトレースを送り、span の除去とヘルスチェックの除外を設定する', () => {
+    process.env.SENTRY_DSN = 'https://key@o0.ingest.sentry.io/0'
+    delete process.env.SENTRY_TRACES_SAMPLE_RATE
+    delete process.env.NEXT_PUBLIC_SENTRY_TRACES_SAMPLE_RATE
+    const opts = sentrySharedOptions()
+    expect(opts?.tracesSampleRate).toBe(0.1)
+    expect(opts?.beforeSendSpan).toBe(scrubSentrySpan)
+    expect(opts?.ignoreSpans).toEqual(expect.arrayContaining([expect.any(RegExp)]))
+    expect(opts?.ignoreSpans?.some((p) => p instanceof RegExp && p.test('GET /api/healthz'))).toBe(true)
+    expect(opts?.ignoreSpans?.some((p) => p instanceof RegExp && p.test('GET /edge-healthz'))).toBe(true)
+  })
+
+  it('SENTRY_TRACES_SAMPLE_RATE で率を変えられる', () => {
+    process.env.SENTRY_DSN = 'https://key@o0.ingest.sentry.io/0'
+    process.env.SENTRY_TRACES_SAMPLE_RATE = '0'
+    expect(sentrySharedOptions()?.tracesSampleRate).toBe(0)
   })
 })

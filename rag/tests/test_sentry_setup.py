@@ -34,3 +34,52 @@ def test_scrub_event_removes_secrets():
 def test_scrub_event_without_request():
     event = {"message": "x"}
     assert _scrub_event(event, None) == event
+
+
+import pytest
+
+from services.sentry_setup import (
+    DEFAULT_TRACES_SAMPLE_RATE,
+    _make_traces_sampler,
+    _traces_sample_rate_from_env,
+)
+
+
+@pytest.mark.parametrize(
+    ("raw", "want"),
+    [
+        ("", DEFAULT_TRACES_SAMPLE_RATE),
+        ("0.25", 0.25),
+        ("0", 0.0),
+        ("1", 1.0),
+        ("abc", DEFAULT_TRACES_SAMPLE_RATE),
+        ("1.5", DEFAULT_TRACES_SAMPLE_RATE),
+        ("-0.1", DEFAULT_TRACES_SAMPLE_RATE),
+    ],
+)
+def test_traces_sample_rate_from_env(monkeypatch, raw, want):
+    monkeypatch.setenv("SENTRY_TRACES_SAMPLE_RATE", raw)
+    assert _traces_sample_rate_from_env() == want
+
+
+@pytest.mark.parametrize(
+    ("context", "want"),
+    [
+        ({"asgi_scope": {"path": "/review"}}, 0.3),
+        ({"asgi_scope": {"path": "/healthz"}}, 0.0),
+        ({"asgi_scope": {"path": "/health"}}, 0.0),
+        # Backend が送ると決めたトレースは続ける（画面で Backend→RAG が繋がる）
+        ({"asgi_scope": {"path": "/review"}, "parent_sampled": True}, 1.0),
+        ({"asgi_scope": {"path": "/review"}, "parent_sampled": False}, 0.0),
+        ({}, 0.3),
+    ],
+)
+def test_traces_sampler(context, want):
+    assert _make_traces_sampler(0.3)(context) == want
+
+
+def test_scrub_event_also_scrubs_transactions():
+    event = {"type": "transaction", "request": {"headers": {"X-Internal-Token": "s"}, "query_string": "token=x"}}
+    out = _scrub_event(event, None)
+    assert out["request"]["headers"] == {}
+    assert out["request"]["query_string"] == ""

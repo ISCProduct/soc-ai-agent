@@ -4,6 +4,7 @@ package observability
 import (
 	"log/slog"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,6 +25,7 @@ func InitSentry() (flush func(), enabled bool) {
 		env = "development"
 	}
 	release := strings.TrimSpace(os.Getenv("SENTRY_RELEASE"))
+	rate := tracesSampleRateFromEnv()
 
 	err := sentry.Init(sentry.ClientOptions{
 		Dsn:         dsn,
@@ -40,17 +42,66 @@ func InitSentry() (flush func(), enabled bool) {
 			},
 			QueryParams: &sentry.KeyValueCollectionBehavior{Mode: sentry.CollectionDenyList},
 		},
-		BeforeSend:       scrubEvent,
-		TracesSampleRate: 0, // トレースは別Issue。エラー通知のみ。
+		BeforeSend: scrubEvent,
+		// トレース（性能の計測）。Sentry の Performance / Insights 画面はこれが無いと空になる。
+		// 送る前に、エラーと同じく認証ヘッダー・Cookie・クエリを落とす。
+		EnableTracing:         rate > 0,
+		TracesSampler:         tracesSampler(rate),
+		BeforeSendTransaction: scrubEvent,
 	})
 	if err != nil {
 		slog.Error("sentry init failed", "error", err)
 		return func() {}, false
 	}
-	slog.Info("sentry enabled", "environment", env, "release", release)
+	slog.Info("sentry enabled", "environment", env, "release", release, "traces_sample_rate", rate)
 	return func() {
 		sentry.Flush(2 * time.Second)
 	}, true
+}
+
+// defaultTracesSampleRate は SENTRY_TRACES_SAMPLE_RATE 未設定時に送るトレースの割合。
+// 全件送ると Sentry の無料枠をすぐ使い切るため、1割にとどめる。
+const defaultTracesSampleRate = 0.1
+
+// tracesSampleRateFromEnv は SENTRY_TRACES_SAMPLE_RATE（0〜1）を読む。
+// 読めない値・範囲外は既定値にする（設定ミスでトレースが全件送られたり止まったりしないように）。
+func tracesSampleRateFromEnv() float64 {
+	v := strings.TrimSpace(os.Getenv("SENTRY_TRACES_SAMPLE_RATE"))
+	if v == "" {
+		return defaultTracesSampleRate
+	}
+	rate, err := strconv.ParseFloat(v, 64)
+	if err != nil || rate < 0 || rate > 1 {
+		slog.Warn("SENTRY_TRACES_SAMPLE_RATE が不正なため既定値を使う", "value", v, "default", defaultTracesSampleRate)
+		return defaultTracesSampleRate
+	}
+	return rate
+}
+
+// untracedPaths は送らないルート。ALB / ECS が数秒おきに叩くため、送ると枠を食うだけになる。
+// routes.MetricsSkipper と同じ集合。
+var untracedPaths = map[string]bool{"/health": true, "/healthz": true, "/metrics": true}
+
+// tracesSampler は送るトレースを選ぶ。
+//   - 上流（frontend）が送ると決めたトレースは続ける。途中で切れると画面で繋がらない
+//   - ルートに一致しないリクエスト（スキャン等の404）は生のパスが名前になり種類が無限に増えるので送らない
+//   - ヘルスチェックは送らない
+func tracesSampler(rate float64) sentry.TracesSampler {
+	return func(ctx sentry.SamplingContext) float64 {
+		switch ctx.ParentSampled {
+		case sentry.SampledTrue:
+			return 1
+		case sentry.SampledFalse:
+			return 0
+		}
+		if ctx.Span == nil || ctx.Span.Source != sentry.SourceRoute {
+			return 0
+		}
+		if _, path, ok := strings.Cut(ctx.Span.Name, " "); ok && untracedPaths[path] {
+			return 0
+		}
+		return rate
+	}
 }
 
 // sensitiveHeaders は Sentry へ送ってはいけないリクエストヘッダー（小文字）。

@@ -1,4 +1,7 @@
-import type { Breadcrumb, ErrorEvent, EventHint } from '@sentry/nextjs'
+import type { Breadcrumb, ErrorEvent, EventHint, init } from '@sentry/nextjs'
+
+/** beforeSendSpan が受け取る span（StreamedSpanJSON）。@sentry/nextjs が型を export していないため init から取り出す */
+export type SentrySpan = Parameters<NonNullable<NonNullable<Parameters<typeof init>[0]>['beforeSendSpan']>>[0]
 
 const SENSITIVE_HEADERS = new Set([
   'authorization',
@@ -75,6 +78,36 @@ export function scrubSentryBreadcrumb(breadcrumb: Breadcrumb): Breadcrumb | null
   return breadcrumb
 }
 
+/** URL を持つ span 属性。クエリとフラグメントを落とす */
+const SPAN_URL_ATTRIBUTES = ['url.full', 'http.url', 'url', 'http.target', 'next.route.url']
+/** クエリ・フラグメントそのものを持つ span 属性。丸ごと落とす */
+const SPAN_QUERY_ATTRIBUTES = ['url.query', 'http.query', 'url.fragment', 'http.fragment']
+
+/**
+ * トレースの span からクエリを落とす。span は beforeSend の対象外なので、ここで潰さないと素通りする。
+ * fetch・ページ遷移の span は名前と属性に URL をそのまま持つ（/verify-email?token=... など）。
+ */
+export function scrubSentrySpan(span: SentrySpan): SentrySpan {
+  span.name = stripUrlSecrets(span.name)
+  for (const key of SPAN_URL_ATTRIBUTES) {
+    const value = span.attributes[key]
+    if (typeof value === 'string') span.attributes[key] = stripUrlSecrets(value)
+  }
+  for (const key of SPAN_QUERY_ATTRIBUTES) delete span.attributes[key]
+  return span
+}
+
+/** 全件送ると Sentry の無料枠をすぐ使い切るため、未設定時は1割にとどめる */
+const DEFAULT_TRACES_SAMPLE_RATE = 0.1
+
+/** SENTRY_TRACES_SAMPLE_RATE（0〜1）を読む。読めない値・範囲外は既定値にする */
+export function tracesSampleRateFrom(raw: string | undefined): number {
+  const v = raw?.trim()
+  if (!v) return DEFAULT_TRACES_SAMPLE_RATE
+  const rate = Number(v)
+  return Number.isFinite(rate) && rate >= 0 && rate <= 1 ? rate : DEFAULT_TRACES_SAMPLE_RATE
+}
+
 export function sentrySharedOptions() {
   const dsn =
     process.env.SENTRY_DSN?.trim() ||
@@ -109,7 +142,14 @@ export function sentrySharedOptions() {
       queues: false,
       graphQL: { document: false, variables: false },
     },
-    tracesSampleRate: 0,
+    // トレース（性能の計測）。Sentry の Performance / Insights / Web Vitals 画面はこれが無いと空になる。
+    // ブラウザ側は NEXT_PUBLIC_ を付けないと値が届かない（ビルド時に埋め込まれる）。
+    tracesSampleRate: tracesSampleRateFrom(
+      process.env.SENTRY_TRACES_SAMPLE_RATE || process.env.NEXT_PUBLIC_SENTRY_TRACES_SAMPLE_RATE,
+    ),
+    // ALB のヘルスチェック（/api/healthz・/edge-healthz）は数秒おきに来るので送らない
+    ignoreSpans: [/healthz/],
+    beforeSendSpan: scrubSentrySpan,
     beforeSend: scrubSentryEvent,
     beforeBreadcrumb: scrubSentryBreadcrumb,
   }
