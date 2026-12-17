@@ -1,4 +1,4 @@
-h1:t4H2zst05iBtgRFqjIieUTPrM6Ri9/cxSEFuVFIQAlQ=
+h1:kw5DNWeteBhcKNVnG+aAZ4yEVpwSyT33tr9XG0+C40w=
 000001_init_schema.up.sql h1:7/a/jDWOYKJebsHYFwcxHFTwpMlrRtMNTUDw9MasZUk=
 000002_create_user_refresh_tokens.up.sql h1:TwVBfn19t4a8Ljhh3cdNHHBlYs8ohnAOKGPbYkyof6Y=
 000003_add_withdrawn_users.up.sql h1:/yGy9guVbBsBonDXe6n7eE167F0OKoSBsgBIqFGMIjs=
@@ -130,3 +130,7 @@ h1:t4H2zst05iBtgRFqjIieUTPrM6Ri9/cxSEFuVFIQAlQ=
 20261214150000_add_interview_question_target_axis.up.sql h1:7CT2bx5fh4Airfc0Jwv+YelqV4rgI/Q4ATnkGc3o5G0=
 20261215145342_drop_school_saml_configs.up.sql h1:2iXpUdQhbIS5OmROuXPWodz6+jrf7leto3OmQTjossg=
 20261215190000_create_integration_clients.up.sql h1:KSrSrSxu9wqpQ032MkNi18Pg9pF4PkIYBzbfGqvG48Y=
+20261216100000_clear_default_subsidiary_ratio.up.sql h1:AIwbieiqRGwYdRDFBYh9mOFwuiY/lgIjZ1SVpa+ka/A=
+20261216100100_restore_seed_capital_relations.up.sql h1:LMZ921pZCany24zkiuGuVi1eBfwN/DHcSKSX+B9tiFU=
+20261216100200_shift_edinet_as_of.up.sql h1:jQ/Y337gJTGAyV+HftxpeBmsYo9EzdsqOEgmoe+VMFU=
+20261216140000_create_notification_settings.up.sql h1:TX2zOVfankDkLvyDJuEna6kv5pll16vs2CSjjT94diA=

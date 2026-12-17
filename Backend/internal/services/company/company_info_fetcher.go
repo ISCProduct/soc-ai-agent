@@ -17,6 +17,7 @@ import (
 	"log"
 	"maps"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -162,6 +163,8 @@ func (f *CompanyInfoFetcher) FetchAndSave(ctx context.Context, companyID uint, f
 		return nil, fmt.Errorf("company info acquire returned nil")
 	}
 
+	before := *company
+	before.FieldSources = maps.Clone(company.FieldSources)
 	applyCompanyInfoResult(company, result)
 	now := time.Now()
 	company.SourceType = result.Source
@@ -177,10 +180,36 @@ func (f *CompanyInfoFetcher) FetchAndSave(ctx context.Context, companyID uint, f
 	company.LastModelUsed = result.ModelUsed
 	company.LastFetchConfidence = result.Confidence
 
-	if err := f.repo.Update(company); err != nil {
+	// 行全体ではなく、変わった項目と取得の記録だけを書く。取得の最中に企業が自社プロフィールを保存しても、
+	// 企業の値（取得元 company）は書く時点で守られる（SOCAIAGENT-957）。
+	if err := f.repo.SaveFetchedInfo(ctx, company, changedInfoFields(&before, company)); err != nil {
 		return nil, fmt.Errorf("failed to update company: %w", err)
 	}
 	return result, nil
+}
+
+// changedInfoFields は取得で値か取得元が変わった項目（field_sources のキー）を返す。
+func changedInfoFields(before, after *models.Company) []string {
+	var fields []string
+	for field, changed := range map[string]bool{
+		companyfetch.FieldDescription:    before.Description != after.Description,
+		companyfetch.FieldIndustry:       before.Industry != after.Industry,
+		companyfetch.FieldLocation:       before.Location != after.Location,
+		companyfetch.FieldWebsiteURL:     before.WebsiteURL != after.WebsiteURL,
+		companyfetch.FieldFoundedYear:    before.FoundedYear != after.FoundedYear,
+		companyfetch.FieldEmployeeCount:  before.EmployeeCount != after.EmployeeCount || before.EmployeeCountBasis != after.EmployeeCountBasis,
+		companyfetch.FieldMainBusiness:   before.MainBusiness != after.MainBusiness,
+		companyfetch.FieldCulture:        before.Culture != after.Culture,
+		companyfetch.FieldWorkStyle:      before.WorkStyle != after.WorkStyle,
+		companyfetch.FieldTechStack:      before.TechStack != after.TechStack,
+		companyfetch.FieldWelfareDetails: before.WelfareDetails != after.WelfareDetails,
+	} {
+		if changed || before.FieldSources[field] != after.FieldSources[field] {
+			fields = append(fields, field)
+		}
+	}
+	slices.Sort(fields)
+	return fields
 }
 
 // FetchAndSaveDetails は FetchAndSave の結果を捨てるアダプタ。
@@ -210,7 +239,18 @@ func (f *CompanyInfoFetcher) ConfirmAndSave(companyID uint, result *CompanyInfoR
 		return nil, fmt.Errorf("company not found: %w", err)
 	}
 
+	// 出所の記録はクライアントから届く値なので信じない。出所を gbizinfo と偽って別のURLを公的な値に見せられないように、
+	// 確定した値は管理画面の手入力と同じく出所なしで書く（値を変えた項目は元の出所を消す。SOCAIAGENT-1002）
+	result.FieldSources = nil
+	prevURL := company.WebsiteURL
 	applyCompanyInfoResult(company, result)
+	if company.WebsiteURL != prevURL {
+		// 職員も確定できるので、出所を消さずに IR の取り込みが読まない出所にする（消すと審査済みの会社では読まれる）
+		if company.FieldSources == nil {
+			company.FieldSources = map[string]string{}
+		}
+		company.FieldSources[companyfetch.FieldWebsiteURL] = companyfetch.FieldSrcManualConfirm
+	}
 	now := time.Now()
 	if result.Source != "" {
 		company.SourceType = result.Source
@@ -900,37 +940,41 @@ func applyCompanyInfoResult(company *models.Company, result *CompanyInfoResult) 
 	// 取得元の表に照らして書いてよい項目だけ書く。公式値(gBiz 等)を AI の結果で上書きしない（SOCAIAGENT-825）。
 	// 取得元が無い既存値は、取得元つきの結果では置き換えない（マージの「空欄だけ埋める」、
 	// gBiz 再同期の「取得元が無い既存値は残す」と揃える）。取得元不明の結果は従来どおり通す。
-	set := func(field string, has, curEmpty bool, apply func()) bool {
+	// 出所の無い結果で値を変えたら、元の出所を消す（管理画面の手入力と同じ。値が公的ソースのものではなくなるため。SOCAIAGENT-1002）
+	set := func(field string, has, curEmpty, changed bool, apply func()) bool {
 		src := result.FieldSources[field]
 		cur := company.FieldSources[field]
 		if !has || (!curEmpty && cur == "" && src != "") || !companyfetch.FieldSourceMayReplace(field, cur, src) {
 			return false
 		}
 		apply()
-		if src != "" {
+		switch {
+		case src != "":
 			if company.FieldSources == nil {
 				company.FieldSources = map[string]string{}
 			}
 			company.FieldSources[field] = src
+		case changed:
+			delete(company.FieldSources, field)
 		}
 		return true
 	}
-	set(companyfetch.FieldDescription, result.Description != "", company.Description == "", func() { company.Description = result.Description })
-	set(companyfetch.FieldIndustry, result.Industry != "", company.Industry == "", func() { company.Industry = result.Industry })
-	set(companyfetch.FieldLocation, result.Location != "", company.Location == "", func() { company.Location = result.Location })
-	set(companyfetch.FieldWebsiteURL, result.WebsiteURL != "", company.WebsiteURL == "", func() { company.WebsiteURL = result.WebsiteURL })
-	set(companyfetch.FieldFoundedYear, result.FoundedYear > 0, company.FoundedYear == 0, func() { company.FoundedYear = result.FoundedYear })
-	set(companyfetch.FieldEmployeeCount, result.EmployeeCount > 0, company.EmployeeCount == 0, func() {
+	set(companyfetch.FieldDescription, result.Description != "", company.Description == "", result.Description != company.Description, func() { company.Description = result.Description })
+	set(companyfetch.FieldIndustry, result.Industry != "", company.Industry == "", result.Industry != company.Industry, func() { company.Industry = result.Industry })
+	set(companyfetch.FieldLocation, result.Location != "", company.Location == "", result.Location != company.Location, func() { company.Location = result.Location })
+	set(companyfetch.FieldWebsiteURL, result.WebsiteURL != "", company.WebsiteURL == "", result.WebsiteURL != company.WebsiteURL, func() { company.WebsiteURL = result.WebsiteURL })
+	set(companyfetch.FieldFoundedYear, result.FoundedYear > 0, company.FoundedYear == 0, result.FoundedYear != company.FoundedYear, func() { company.FoundedYear = result.FoundedYear })
+	set(companyfetch.FieldEmployeeCount, result.EmployeeCount > 0, company.EmployeeCount == 0, result.EmployeeCount != company.EmployeeCount, func() {
 		company.EmployeeCount = result.EmployeeCount
 		if basis := models.NormalizeEmployeeCountBasis(result.EmployeeCountBasis); basis != "" {
 			company.EmployeeCountBasis = basis
 		}
 	})
-	set(companyfetch.FieldMainBusiness, result.MainBusiness != "", company.MainBusiness == "", func() { company.MainBusiness = result.MainBusiness })
-	set(companyfetch.FieldCulture, result.Culture != "", company.Culture == "", func() { company.Culture = result.Culture })
-	set(companyfetch.FieldWorkStyle, result.WorkStyle != "", company.WorkStyle == "", func() { company.WorkStyle = result.WorkStyle })
-	set(companyfetch.FieldTechStack, result.TechStack != "", company.TechStack == "", func() { company.TechStack = result.TechStack })
-	set(companyfetch.FieldWelfareDetails, result.WelfareDetails != "", company.WelfareDetails == "", func() { company.WelfareDetails = result.WelfareDetails })
+	set(companyfetch.FieldMainBusiness, result.MainBusiness != "", company.MainBusiness == "", result.MainBusiness != company.MainBusiness, func() { company.MainBusiness = result.MainBusiness })
+	set(companyfetch.FieldCulture, result.Culture != "", company.Culture == "", result.Culture != company.Culture, func() { company.Culture = result.Culture })
+	set(companyfetch.FieldWorkStyle, result.WorkStyle != "", company.WorkStyle == "", result.WorkStyle != company.WorkStyle, func() { company.WorkStyle = result.WorkStyle })
+	set(companyfetch.FieldTechStack, result.TechStack != "", company.TechStack == "", result.TechStack != company.TechStack, func() { company.TechStack = result.TechStack })
+	set(companyfetch.FieldWelfareDetails, result.WelfareDetails != "", company.WelfareDetails == "", result.WelfareDetails != company.WelfareDetails, func() { company.WelfareDetails = result.WelfareDetails })
 	// AI が本文を作ったときだけ版を更新する。gBiz だけの再取得では前回 AI が作った本文が
 	// 残るので、last_model_used が変わっても、残っている本文の版を消さない。
 	if result.PromptVersion != "" {
