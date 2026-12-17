@@ -10,6 +10,10 @@ import { GATEWAY_USER_MESSAGE } from '@/lib/user-facing-error'
 
 const access = { restricted: false }
 
+jest.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: jest.fn() }),
+}))
+
 jest.mock('@/lib/auth', () => ({
   authService: {
     getStoredUser: () => ({ user_id: 1, email: 'admin@example.com', is_admin: true }),
