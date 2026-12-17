@@ -835,8 +835,7 @@ func main() {
 	contactController := contactcontrollers.NewController(contactsvc.NewService(contactInquiryRepo, contactsvc.AlertMailer{Email: emailService}, contactNotifyEmails, userRepo))
 	routes.SetupContactRoutes(api, contactController, cfg.UserSecret, userDeletionService)
 	api.GET("/whats-new", releaseNoteController.List, routes.EchoUserAuth(cfg.UserSecret, userDeletionService))
-	// 企業応募メールの再送は従来の管理者権限を維持する。
-	api.POST("/admin/company-entry-submissions/:id/resend-email", companyEntryController.ResendEmail, routes.EchoAdminAuth(userRepo, cfg.AdminSecret), routes.EchoRequireAdmin())
+	routes.SetupCompanyEntryResendRoute(api, companyEntryController, userRepo, schoolService, cfg.AdminSecret)
 	// 企業ユーザー招待・学習データ出力等は担当校に閉じない横断操作なので、
 	// システム管理者（is_admin かつ担当校0件）だけに限定する（SOCAIAGENT-752）。
 	// EchoRequireAdmin だと担当校付き is_admin も通るため、EchoRequirePlatformAdmin を使う。
