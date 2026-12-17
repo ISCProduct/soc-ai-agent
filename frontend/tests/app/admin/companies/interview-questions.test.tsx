@@ -4,7 +4,7 @@
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import PageContent from '@/app/admin/companies/[id]/interview-questions/page-content'
 
-jest.mock('next/navigation', () => ({ useParams: () => ({ id: '10' }) }))
+jest.mock('next/navigation', () => ({ useRouter: () => ({ replace: jest.fn() }), useParams: () => ({ id: '10' }) }))
 
 jest.mock('@/lib/auth', () => ({
   authService: {

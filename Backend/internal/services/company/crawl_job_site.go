@@ -58,6 +58,7 @@ func (s *CrawlService) executeJobSiteCompanyCrawl(source *models.CrawlSource) er
 
 	if company == nil || errors.Is(err, repository.ErrNotFound) {
 		newCompany := &models.Company{
+			IsActive:        true,
 			Name:            extracted.Name,
 			Description:     extracted.Description,
 			Industry:        extracted.Industry,

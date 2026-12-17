@@ -2,6 +2,7 @@ import { BACKEND_URL } from '../backend-url'
 import { AUTH_REFRESH_TIMEOUT_MS, fetchAndReadWithTimeout, fetchWithTimeout } from '../fetch-timeout'
 import { extractTenantSlug, isSameSiteTenantUrl } from '../tenant'
 import { clearChatSessionOnEnd } from '@/components/mui-chat/utils'
+import { fixUserNameMojibake } from './user-name'
 
 // middleware.tsを経由しない直接Backend fetch用に、現在のHostから学園slugヘッダーを組み立てる
 function getTenantHeaders(): Record<string, string> {
@@ -57,25 +58,6 @@ function tenantRedirectFrom(status: number, data: unknown): TenantRedirectError 
 
 export const AUTH_USER_KEY = 'user'
 export const AUTH_USER_CHANGED_EVENT = 'auth-user-changed'
-
-function fixMojibake(s: string): string {
-  // Detect common mojibake patterns (Ã, å followed by other Latin-1 chars)
-  return /[Ãå][^\s]/.test(s) ? (() => {
-    try {
-      // Interpret the current UTF-16 code units as Latin-1 bytes and decode as UTF-8
-      const bytes = new Uint8Array([...s].map(c => c.charCodeAt(0)))
-      return new TextDecoder('utf-8').decode(bytes)
-    } catch {
-      try {
-        // Fallback legacy method
-        // @ts-ignore
-        return decodeURIComponent(escape(s))
-      } catch {
-        return s
-      }
-    }
-  })() : s
-}
 
 // バックエンドが返す既知の英語エラーメッセージ(error_response.go)を日本語に変換する。
 // 未知のメッセージはそのまま使わず、呼び出し側が渡すフォールバック文言を使う。
@@ -364,7 +346,7 @@ export const authService = {
     return {
       user_id: typeof data.user_id === 'string' ? Number(data.user_id) : data.user_id,
       email: data.email,
-      name: fixMojibake(data.name),
+      name: fixUserNameMojibake(data.name),
       is_guest: data.is_guest,
       target_level: data.target_level,
       school_name: data.school_name,
@@ -441,7 +423,7 @@ export const authService = {
     const user: User = {
       user_id: typeof authResponse.user_id === 'string' ? Number(authResponse.user_id) : authResponse.user_id,
       email: authResponse.email,
-      name: fixMojibake(authResponse.name),
+      name: fixUserNameMojibake(authResponse.name),
       is_guest: authResponse.is_guest,
       target_level: authResponse.target_level,
       school_name: authResponse.school_name,
@@ -512,7 +494,7 @@ export const authService = {
         if (shared && Number(JSON.parse(shared).user_id) !== Number(parsed.user_id)) return null
       }
       // Repair potential mojibake stored earlier
-      return { ...parsed, name: fixMojibake(parsed.name) }
+      return { ...parsed, name: fixUserNameMojibake(parsed.name) }
     } catch {
       return null
     }

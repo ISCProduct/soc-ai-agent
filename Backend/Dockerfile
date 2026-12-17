@@ -38,6 +38,11 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 go build -ldflags="-s -w" -o /bin/import-company-dataset ./cmd/import-company-dataset
 
+# 上場区分（company_market_info）を EDINET・東証の公開データで埋める one-shot CLI（SOCAIAGENT-1005）。
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 go build -ldflags="-s -w" -o /bin/import-market-info ./cmd/import-market-info
+
 # OCR の Python 依存はここで作り、実行イメージへ中身だけコピーする。
 # PyMuPDF 1.20.2 は cp311 の wheel が無く、ソースビルドにコンパイラが要る（#1142）。
 # コンパイラはこのステージに留め、本番イメージには置かない。
@@ -147,11 +152,12 @@ COPY --from=builder /bin/server /bin/server
 COPY --from=builder /bin/migrate /bin/migrate
 COPY --from=builder /bin/promptcheck /bin/promptcheck
 COPY --from=builder /bin/import-company-dataset /bin/import-company-dataset
+COPY --from=builder /bin/import-market-info /bin/import-market-info
 COPY --chown=app:app config/match_reason_templates.json /app/config/match_reason_templates.json
 COPY --chown=app:app config/l1_catalog_seed.sample.csv /app/config/l1_catalog_seed.sample.csv
 COPY --chown=app:app scripts/ocr_extract.py scripts/annotate_pdf.py /app/scripts/
 
-RUN chmod +x /bin/server /bin/migrate /bin/promptcheck /bin/import-company-dataset \
+RUN chmod +x /bin/server /bin/migrate /bin/promptcheck /bin/import-company-dataset /bin/import-market-info \
  && mkdir -p /app/storage \
  && chown -R app:app /app/storage /home/app
 
