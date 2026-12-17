@@ -108,6 +108,11 @@ test.describe('職務経歴書レビューフロー', () => {
     )).toBe(0)
 
     await page.getByRole('radio', { name: '書類', exact: true }).click()
+    const pageFindingCount = page.getByText(/このページの指摘 \d+件/)
+    await expect(pageFindingCount).toBeVisible()
+    expect(await pageFindingCount.evaluate((count) =>
+      count.getBoundingClientRect().right <= (count.parentElement?.getBoundingClientRect().right ?? 0)
+    )).toBe(true)
     const documentFinding = page.getByRole('button', { name: /具体的な数値を追加すると改善されます|成果の記述が不足しています/ })
       .getByText(/具体的な数値を追加すると改善されます|成果の記述が不足しています/)
     await expect(documentFinding).toHaveCSS('line-height', '25.6px')

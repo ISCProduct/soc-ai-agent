@@ -56,7 +56,7 @@ export function ResumeDocumentViewer({ page, pageCount, findings, selectedNo, on
         direction="row"
         alignItems="center"
         justifyContent="space-between"
-        sx={{ px: { xs: 1.5, md: 2 }, py: 1.25, gap: 1, bgcolor: UI.field, borderBottom: `1px solid ${UI.rule}`, flexShrink: 0 }}
+        sx={{ px: { xs: 1.5, md: 2 }, py: 1.25, gap: 1, bgcolor: UI.field, borderBottom: `1px solid ${UI.rule}`, flexShrink: 0, flexWrap: 'wrap' }}
       >
         <Stack direction="row" alignItems="center" spacing={1}>
           <IconButton aria-label="前のページ" disabled={page <= 1} onClick={() => onPageChange(page - 1)} sx={navButtonSx}>
