@@ -70,7 +70,7 @@ func newPollyFromEnv() *polly.Client {
 }
 
 // speakPolly は Polly で読み上げる。今の OpenAI と同じ mp3 を返す（フロントの <audio> で再生する形式を変えない）。
-// 成功したときだけ利用量を記録する（失敗した要求は課金されない）。Polly の声が無い言語は false を返す。
+// 合成が成功したら利用量を記録する（失敗した要求は課金されない）。Polly の声が無い言語は false を返す。
 func (s *InterviewService) speakPolly(ctx context.Context, text, gender, lang string) ([]byte, bool, error) {
 	voice, ok := pollyVoiceFor(gender, lang)
 	if !ok {
@@ -89,10 +89,7 @@ func (s *InterviewService) speakPolly(ctx context.Context, text, gender, lang st
 		return nil, true, err
 	}
 	defer out.AudioStream.Close()
-	audio, err := io.ReadAll(out.AudioStream)
-	if err != nil {
-		return nil, true, err
-	}
+	// 合成が成功した時点で課金されるため、音声の読み取りより先に記録する（読み取りの失敗で費用が漏れないように）。
 	// 課金される文字数は Polly が返す。返らなければ文字数（rune 数）で数える
 	chars := int(out.RequestCharacters)
 	if chars <= 0 {
@@ -105,5 +102,9 @@ func (s *InterviewService) speakPolly(ctx context.Context, text, gender, lang st
 		Characters: chars,
 		Latency:    time.Since(start),
 	})
+	audio, err := io.ReadAll(out.AudioStream)
+	if err != nil {
+		return nil, true, err
+	}
 	return audio, true, nil
 }

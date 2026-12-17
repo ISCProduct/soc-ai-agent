@@ -248,3 +248,33 @@ func TestSpeakPolly_声が無い言語はエラーにしない(t *testing.T) {
 		t.Fatal("Polly を呼んだ")
 	}
 }
+
+// 合成が成功した後に音声の読み取りが途中で切れても、Polly は課金済みなので利用量を記録する（費用の過少計上を防ぐ）。
+func TestSpeakPolly_読み取りに失敗しても利用量を記録する(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "audio/mpeg")
+		w.Header().Set("x-amzn-RequestCharacters", "7")
+		// 宣言より短い本文で接続を切り、読み取りを途中で失敗させる
+		w.Header().Set("Content-Length", "100")
+		_, _ = w.Write([]byte("ID3"))
+	}))
+	t.Cleanup(server.Close)
+	cli := openai.NewWithBaseURL(server.URL, "gpt-4o-mini")
+	var usages []openai.Usage
+	cli.OnUsage = func(u openai.Usage) { usages = append(usages, u) }
+	svc := &InterviewService{openaiClient: cli}
+	svc.polly = polly.New(polly.Options{
+		Region:           "ap-northeast-1",
+		BaseEndpoint:     aws.String(server.URL),
+		Credentials:      aws.AnonymousCredentials{},
+		RetryMaxAttempts: 1,
+	})
+
+	audio, used, err := svc.speakPolly(context.Background(), "次の質問です", "female", "ja")
+	if audio != nil || !used || err == nil {
+		t.Fatalf("speakPolly = %q, %v, %v, want nil, true, エラー", audio, used, err)
+	}
+	if len(usages) != 1 || usages[0].Provider != costs.PollyProvider || usages[0].Characters != 7 {
+		t.Fatalf("利用量の記録 = %+v, want Polly の7文字を1件", usages)
+	}
+}
