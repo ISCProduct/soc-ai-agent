@@ -113,6 +113,10 @@ func PromptABSpec(stage string) string { return firstEnv("PROMPT_AB_" + strings.
 func OpenAIWhisperModel() string { return os.Getenv("OPENAI_WHISPER_MODEL") }
 func OpenAITTSModel() string     { return os.Getenv("OPENAI_TTS_MODEL") }
 
+// TTSProvider は面接の読み上げの提供元（TTS_PROVIDER。小文字にそろえる）。
+// "polly" なら Amazon Polly、それ以外・未設定なら OpenAI（SOCAIAGENT-999）。
+func TTSProvider() string { return strings.ToLower(firstEnv("TTS_PROVIDER")) }
+
 // MatchingReasonUseAI はマッチング理由を AI で生成するか(true / 1 / yes。既定 false)。
 func MatchingReasonUseAI() bool {
 	v := firstEnv("MATCHING_REASON_USE_AI")
