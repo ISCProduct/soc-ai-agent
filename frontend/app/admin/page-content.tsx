@@ -13,7 +13,7 @@ import {
 } from '@mui/material'
 import { authService } from '@/lib/auth'
 import { useRequireAdminRole } from '@/app/admin/hooks/useRequireAdminRole'
-import { getAdminSchoolAccess } from '@/lib/admin/school-access'
+import { getAdminSchoolAccess, toSchoolAccessErrorMessage } from '@/lib/admin/school-access'
 import { visibleAdminNav } from '@/lib/admin/nav'
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader'
 import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContainer'
@@ -80,8 +80,8 @@ function AuthorizedPageContent({ isAdmin }: { isAdmin: boolean }) {
       try {
         const access = await getAdminSchoolAccess()
         setRestricted(access.restricted)
-      } catch {
-        setAccessError('権限情報の取得に失敗しました')
+      } catch (error: unknown) {
+        setAccessError(toSchoolAccessErrorMessage(error))
         setRestricted(true)
       }
       try {

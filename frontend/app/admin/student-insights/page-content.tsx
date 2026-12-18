@@ -16,6 +16,7 @@ import { useRequireAdminRole } from '@/app/admin/hooks/useRequireAdminRole'
 import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContainer'
 import { AdminTableWrapper } from '@/components/admin/AdminTableWrapper'
 import { EmptyState } from '@/components/common/EmptyState'
+import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { TableSkeletonRows } from '@/components/common/ListSkeleton'
 import { useStudentTendencies } from './useStudentTendencies'
 import { StudentFilters } from './components/StudentFilters'
@@ -47,17 +48,15 @@ function AuthorizedPageContent({ adminEmail }: { adminEmail: string }) {
         生徒の適性や進路を断定するものではありません。面談のきっかけとしてご活用ください。
       </Alert>
 
-      {t.error && (
-        <Alert severity="error" onClose={() => t.setError('')} sx={{ mb: 2 }}>
-          {t.error}
-        </Alert>
-      )}
+      <ErrorAlert error={t.loadError} />
+      <ErrorAlert error={t.error} onClose={() => t.setError('')} />
 
       <StudentFilters
         query={t.query}
         onQueryChange={(value) => { t.setQuery(value); t.setPage(0) }}
         schoolId={t.schoolId}
         onSchoolChange={(id) => { t.setSchoolId(id); t.setPage(0) }}
+        onSchoolResolved={t.onSchoolResolved}
         inactiveOnly={t.inactiveOnly}
         onInactiveOnlyChange={(checked) => { t.setInactiveOnly(checked); t.setPage(0) }}
         lowMatchOnly={t.lowMatchOnly}
@@ -84,7 +83,7 @@ function AuthorizedPageContent({ adminEmail }: { adminEmail: string }) {
             ) : t.students.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={STUDENT_COLUMNS}>
-                  {t.error ? null : t.filtered ? (
+                  {t.loadError || t.error ? null : t.filtered ? (
                     <EmptyState
                       title="条件に合う生徒はいません"
                       description="絞り込みを外すと、担当の生徒全員を表示します。"

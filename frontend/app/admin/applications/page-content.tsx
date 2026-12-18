@@ -26,6 +26,7 @@ import { AdminTableWrapper } from '@/components/admin/AdminTableWrapper'
 import { StatusBadge } from '@/components/admin/StatusBadge'
 import { APPLICATION_STATUSES, STATUS_LABELS, adminNextStatuses } from '@/lib/application-status'
 import { SchoolFilterSelect } from '@/components/admin/SchoolFilterSelect'
+import type { SchoolAccessResolution } from '@/lib/admin/school-access'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ListSkeleton } from '@/components/common/ListSkeleton'
 
@@ -73,8 +74,8 @@ function AuthorizedPageContent() {
 
   // 学校アクセスの解決は SchoolFilterSelect に任せ、完了通知を受けて初回ロードする。
   // ページ側でも fetch すると /api/admin/me/school-access を二重に叩くことになる。
-  const handleScopeResolved = (failure?: string) => {
-    if (failure) setError(failure)
+  const handleScopeResolved = (result: SchoolAccessResolution) => {
+    if (!result.ok) setError(result.error)
     setScopeReady(true)
   }
 
