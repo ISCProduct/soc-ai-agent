@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import chromadb
+import sentry_sdk
 
 logger = logging.getLogger("rag-review")
 
@@ -363,6 +364,17 @@ def _company_filter(meta: Dict[str, str], *, role: Optional[str] = None) -> Dict
     return filters
 
 
+def _count_cache_lookup(collection: str, result: str) -> None:
+    """企業情報キャッシュの当たり外れを Sentry のメトリクスへ送る。Sentry 未初期化なら何もしない。
+
+    外れが多いと毎回 Web 検索と LLM に回り、費用と待ち時間が増える。ログだけでは率を追えない。
+    属性に会社名や cache_key は入れない（論理コレクション名と結果だけ）。
+    """
+    sentry_sdk.metrics.count(
+        "rag.cache_lookup", 1, attributes={"collection": collection, "result": result}
+    )
+
+
 def get_cached_documents(
     cache_key: str,
     query_embedding: List[float],
@@ -381,10 +393,12 @@ def get_cached_documents(
                 cache_key,
                 collection_name,
             )
+            _count_cache_lookup(meta["collection"], "miss")
             return []
 
         collection = client.get_collection(collection_name)
         if collection.count() == 0:
+            _count_cache_lookup(meta["collection"], "miss")
             return []
 
         docs = _query_with_where(
@@ -405,6 +419,7 @@ def get_cached_documents(
                 collection_name,
                 len(docs),
             )
+            _count_cache_lookup(meta["collection"], "hit_role")
             return docs
 
         # 職種ミス時は同一企業の任意 role を再利用（#510 / Phase 3 横断）
@@ -422,12 +437,15 @@ def get_cached_documents(
                     collection_name,
                     len(docs),
                 )
+                _count_cache_lookup(meta["collection"], "hit_company")
                 return docs
 
         logger.info("chromadb cache miss key=%s collection=%s", cache_key, collection_name)
+        _count_cache_lookup(meta["collection"], "miss")
         return []
     except Exception as exc:
         logger.exception("chromadb get failed key=%s error=%s", cache_key, exc)
+        _count_cache_lookup(meta["collection"], "error")
         return []
 
 

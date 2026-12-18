@@ -619,3 +619,21 @@ def test_status_count_fetches_ids_only():
     assert len(collection.gets) >= 2
     assert all(call["include"] == [] for call in collection.gets[1:])
 
+
+
+def test_get_cached_documents_counts_lookup_result_without_company():
+    """キャッシュの当たり外れを Sentry のメトリクスへ送る。属性に会社名を入れない。"""
+    vs.reset_chroma_client_for_tests()
+    client = MagicMock()
+    client.list_collections.return_value = []
+
+    with patch.object(vs, "get_chroma_client", return_value=client), patch.object(
+        vs.sentry_sdk.metrics, "count"
+    ) as count:
+        assert vs.get_cached_documents("hints::Acme::エンジニア", query_embedding=[0.1]) == []
+
+    count.assert_called_once_with(
+        "rag.cache_lookup",
+        1,
+        attributes={"collection": vs.COLLECTION_INTERVIEW_HINTS, "result": "miss"},
+    )

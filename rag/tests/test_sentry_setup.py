@@ -89,3 +89,24 @@ def test_scrub_event_also_scrubs_transactions():
     out = _scrub_event(event, None)
     assert out["request"]["headers"] == {}
     assert out["request"]["query_string"] == ""
+
+
+@pytest.mark.parametrize(
+    ("rag_dsn", "shared_dsn", "want"),
+    [
+        ("https://rag@example/1", "https://be@example/2", "https://rag@example/1"),
+        ("", "https://be@example/2", "https://be@example/2"),
+        ("  ", "", None),
+    ],
+)
+def test_init_sentry_prefers_rag_dsn(monkeypatch, rag_dsn, shared_dsn, want):
+    import sentry_sdk
+
+    from services.sentry_setup import init_sentry
+
+    monkeypatch.setenv("RAG_SENTRY_DSN", rag_dsn)
+    monkeypatch.setenv("SENTRY_DSN", shared_dsn)
+    calls = []
+    monkeypatch.setattr(sentry_sdk, "init", lambda **kw: calls.append(kw["dsn"]))
+    assert init_sentry() is (want is not None)
+    assert calls == ([want] if want else [])

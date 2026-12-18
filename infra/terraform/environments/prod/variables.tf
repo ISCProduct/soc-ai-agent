@@ -310,6 +310,13 @@ variable "sentry_dsn" {
   sensitive   = true
 }
 
+variable "rag_sentry_dsn" {
+  type        = string
+  description = "RAG 専用の Sentry DSN（soc-rag）。空なら sentry_dsn（Backend と同じプロジェクト）へ送る"
+  default     = ""
+  sensitive   = true
+}
+
 variable "ai_model_premium" {
   type        = string
   description = "学生に見える判断（採点・面接応答・面接レポート・マッチング理由・ES添削・履歴書レビュー）の上位の層のモデル。空なら工程ごとの既定のまま（#1526）"

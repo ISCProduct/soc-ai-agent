@@ -1,6 +1,6 @@
 """Sentry 初期化（#619 / #1185）。
 
-SENTRY_DSN 未設定時は no-op。送信前に Authorization / Cookie / リクエストデータを落とす。
+RAG_SENTRY_DSN / SENTRY_DSN が両方未設定なら no-op。送信前に Authorization / Cookie / リクエストデータを落とす。
 """
 from __future__ import annotations
 
@@ -95,7 +95,9 @@ def _truncate(message: str) -> str:
 
 
 def init_sentry() -> bool:
-    dsn = os.getenv("SENTRY_DSN", "").strip()
+    # RAG 専用プロジェクトの DSN を優先する。staging は Backend と .env を共有するため、
+    # 同じ SENTRY_DSN だと RAG のイベントが Backend のプロジェクトに混ざる。
+    dsn = os.getenv("RAG_SENTRY_DSN", "").strip() or os.getenv("SENTRY_DSN", "").strip()
     if not dsn:
         return False
 

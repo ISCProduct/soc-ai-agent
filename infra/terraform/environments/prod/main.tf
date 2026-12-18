@@ -867,10 +867,10 @@ module "rag_review" {
     # chromaは独立サービス。Cloud Map経由で名前解決する
     CHROMA_HOST = "chroma.${aws_service_discovery_private_dns_namespace.internal.name}"
     CHROMA_PORT = "8000"
-    # Sentry（#1185 / SOCAIAGENT-1022）。Backend と同じ DSN を使う。空なら RAG は Sentry を初期化しない。
+    # Sentry（#1185 / SOCAIAGENT-1022）。RAG 専用の DSN が無ければ Backend と同じ DSN を使う。空なら RAG は Sentry を初期化しない。
     # APP_ENV は Sentry の environment になる。無いと本番のイベントが development に入る
     APP_ENV    = "production"
-    SENTRY_DSN = var.sentry_dsn
+    SENTRY_DSN = var.rag_sentry_dsn != "" ? var.rag_sentry_dsn : var.sentry_dsn
   }
   container_health_check = {
     command      = ["CMD-SHELL", "python3 -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:9000/healthz',timeout=3).status==200 else 1)\""]
