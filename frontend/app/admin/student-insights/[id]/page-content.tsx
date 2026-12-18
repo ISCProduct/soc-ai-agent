@@ -15,8 +15,14 @@ import {
   Typography,
 } from '@mui/material'
 import { authService } from '@/lib/auth'
-import { getAdminSchoolAccess } from '@/lib/admin/school-access'
 import { ListSkeleton } from '@/components/common/ListSkeleton'
+import { adminFetchJson, adminPermissionErrorOptions, toAdminErrorMessage } from '@/lib/admin/fetch'
+import { getAdminSchoolAccess, toSchoolAccessErrorMessage } from '@/lib/admin/school-access'
+
+const ES_HISTORY_ERROR = 'ES添削の履歴を取得できませんでした'
+const ES_HISTORY_ERROR_OPTIONS = adminPermissionErrorOptions(
+  ES_HISTORY_ERROR, 'この学生のES添削履歴を閲覧する権限がありません。',
+)
 
 // ES添削1件分。Backend の es_reviews をそのまま受ける（#1531）。
 type ESReview = {
@@ -76,8 +82,10 @@ function Content({ studentId }: { studentId: string }) {
       .then((access) => {
         if (!cancelled) setSchoolRequired(access.restricted)
       })
-      .catch(() => {
-        if (!cancelled) setSchoolRequired(true)
+      .catch((error: unknown) => {
+        if (cancelled) return
+        setError(toSchoolAccessErrorMessage(error))
+        setLoading(false)
       })
     return () => {
       cancelled = true
@@ -100,17 +108,15 @@ function Content({ studentId }: { studentId: string }) {
       const params = new URLSearchParams({
         ...(schoolId !== undefined ? { school_id: String(schoolId) } : {}),
       })
-      const res = await fetch(`/api/admin/teacher/students/${studentId}/es-reviews?${params}`, {
+      const data = await adminFetchJson<{ es_reviews?: ESReview[] }>(`/api/admin/teacher/students/${studentId}/es-reviews?${params}`, {
         headers: authService.getAdminFetchHeaders(),
-      })
-      if (!res.ok) throw new Error('ES添削の履歴を取得できませんでした')
-      const data = await res.json()
+      }, ES_HISTORY_ERROR)
       if (isCancelled?.()) return
       setReviews(data.es_reviews ?? [])
     } catch (e: unknown) {
       if (isCancelled?.()) return
       setReviews([])
-      setError(e instanceof Error ? e.message : 'ES添削の履歴を取得できませんでした')
+      setError(toAdminErrorMessage(e, ES_HISTORY_ERROR_OPTIONS))
     } finally {
       if (!isCancelled?.()) setLoading(false)
     }

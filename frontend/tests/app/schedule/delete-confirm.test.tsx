@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import PageContent from '@/app/schedule/page-content'
 
 // 予定の削除は、window.confirm ではなく確認ダイアログで確定してから行う（SOCAIAGENT-534）。
@@ -25,13 +25,18 @@ const EVENT = { id: 7, user_id: 1, company_name: 'テスト株式会社', stage:
 
 const originalFetch = global.fetch
 
-function mockFetch({ deleteOk = true }: { deleteOk?: boolean } = {}) {
+function mockFetch({ deleteOk = true, refresh }: { deleteOk?: boolean; refresh?: Promise<Response> } = {}) {
+  let listRequests = 0
   const fetchMock = jest.fn().mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     if (init?.method === 'DELETE') {
       return deleteOk ? { ok: true, status: 204, json: async () => ({}) } : { ok: false, status: 500, json: async () => ({}) }
     }
-    if (url === '/api/schedule') return { ok: true, status: 200, json: async () => [EVENT] }
+    if (url === '/api/schedule') {
+      listRequests += 1
+      if (listRequests > 1 && refresh) return refresh
+      return { ok: true, status: 200, json: async () => [EVENT] }
+    }
     return { ok: true, status: 200, json: async () => ({}) }
   })
   global.fetch = fetchMock as unknown as typeof fetch
@@ -91,16 +96,23 @@ describe('選考スケジュール 予定の削除の確認', () => {
   })
 
   it('確定すると、対象の予定を DELETE し、両方のダイアログを閉じて一覧を取り直す', async () => {
-    const fetchMock = mockFetch()
+    let resolveRefresh: (response: Response) => void = () => {}
+    const refresh = new Promise<Response>((resolve) => { resolveRefresh = resolve })
+    const fetchMock = mockFetch({ refresh })
     const dialog = await requestDeleteFromEditDialog()
     const listBefore = listCalls(fetchMock)
 
     fireEvent.click(within(dialog).getByRole('button', { name: '削除する' }))
 
+    await waitFor(() => expect(listCalls(fetchMock)).toBe(listBefore + 1))
+    expect(screen.queryByLabelText('予定を読み込み中')).not.toBeInTheDocument()
+    expect(screen.getAllByText('テスト株式会社').length).toBeGreaterThan(0)
+
+    await act(async () => { resolveRefresh({ ok: true, json: async () => [] } as Response) })
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'イベントを削除' })).not.toBeInTheDocument())
     await waitFor(() => expect(screen.queryByText('イベントを編集')).not.toBeInTheDocument())
     expect(deleteCalls(fetchMock)).toEqual(['/api/schedule/7'])
-    await waitFor(() => expect(listCalls(fetchMock)).toBe(listBefore + 1))
+    expect(await screen.findByText('この月の予定はまだありません')).toBeInTheDocument()
   })
 
   it('削除に失敗したら、編集ダイアログを閉じてエラーを出す', async () => {
@@ -109,7 +121,7 @@ describe('選考スケジュール 予定の削除の確認', () => {
 
     fireEvent.click(within(dialog).getByRole('button', { name: '削除する' }))
 
-    expect(await screen.findByText('削除に失敗しました')).toBeInTheDocument()
+    expect(await screen.findByRole('alert')).toHaveTextContent('イベントを削除できませんでした')
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'イベントを削除' })).not.toBeInTheDocument())
     await waitFor(() => expect(screen.queryByText('イベントを編集')).not.toBeInTheDocument())
     expect(deleteCalls(fetchMock)).toEqual(['/api/schedule/7'])

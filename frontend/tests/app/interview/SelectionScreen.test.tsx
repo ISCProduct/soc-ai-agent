@@ -182,7 +182,7 @@ describe('SelectionScreen', () => {
     })
 
     expect(screen.getByRole('alert')).toHaveTextContent('面接は開始できます')
-    fireEvent.click(screen.getByRole('button', { name: '再試行' }))
+    fireEvent.click(screen.getByRole('button', { name: '再読み込み' }))
     expect(retry).toHaveBeenCalledTimes(1)
   })
 

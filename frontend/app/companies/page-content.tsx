@@ -1,5 +1,7 @@
 'use client'
 
+import { ErrorState } from '@/components/common/ErrorState'
+import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import NextLink from 'next/link'
 import {
@@ -204,11 +206,9 @@ export default function CompanySearchPage() {
           </Alert>
         )}
         {error && (
-          <Alert severity="error" sx={{ mb: 2 }} action={<Button color="inherit" size="small" onClick={() => void load(filter)}>再読み込み</Button>}>
-            {error}
-          </Alert>
+          <ErrorState title={error} onRetry={() => void load(filter)} />
         )}
-        {favoriteError && <Alert severity="error" sx={{ mb: 2 }}>{favoriteError}</Alert>}
+        {favoriteError && <ErrorAlert error={favoriteError} sx={{ mb: 2 }} onClose={() => setFavoriteError('')} />}
         {favoritesLoadFailed && result && !error && (
           <Alert role="alert"
             severity="warning"

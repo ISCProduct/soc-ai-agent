@@ -96,7 +96,7 @@ export function buildRadarAxisLabels(
       x: center + (radius + labelOffset) * Math.cos(angle),
       y: center + (radius + labelOffset) * Math.sin(angle),
       label: categoryLabels[cat] ?? cat,
-      color: categoryColors[cat] ?? '#888',
+      color: categoryColors[cat] ?? 'currentColor',
     }
   })
 }

@@ -1,9 +1,9 @@
 'use client'
 
+import { ErrorState } from '@/components/common/ErrorState'
 import { useEffect, useRef, useState } from 'react'
 import {
   Box,
-  Button,
   MenuItem,
   Paper,
   Stack,
@@ -135,10 +135,7 @@ export default function AxisComparison({ points }: AxisComparisonProps) {
           {loading ? (
             <PageLoading message="比較を読み込み中" fullScreen={false} showBrand={false} sx={{ minHeight: 200 }} />
           ) : error ? (
-            <Stack spacing={1} alignItems="flex-start">
-              <Alert severity="error">{error}</Alert>
-              <Button size="small" variant="outlined" onClick={() => setRetryToken((current) => current + 1)}>再試行</Button>
-            </Stack>
+            <ErrorState title={error} onRetry={() => setRetryToken((current) => current + 1)} retryLabel="再試行" />
           ) : result ? (
             <Stack spacing={1} component="ul" sx={{ listStyle: 'none', m: 0, p: 0 }}>
               {result.axes.map((axis) => (

@@ -244,6 +244,13 @@ resource "aws_iam_role_policy" "app" {
         Resource = [aws_secretsmanager_secret.app_env.arn, module.secrets.db_secret_arn]
       },
       {
+        # AI面接の読み上げ（SOCAIAGENT-999）。SynthesizeSpeech はレキシコン以外のリソースを取らないため "*"
+        Sid      = "AppPollySynthesize"
+        Effect   = "Allow"
+        Action   = ["polly:SynthesizeSpeech"]
+        Resource = "*"
+      },
+      {
         # コンテナログを CloudWatch Logs へ転送する(awslogsログドライバ)。
         # 権限が無いとログ転送だけでなくコンテナ起動自体が失敗するため、
         # ロググループを作る aws_cloudwatch_log_group.app より後に評価されるよう

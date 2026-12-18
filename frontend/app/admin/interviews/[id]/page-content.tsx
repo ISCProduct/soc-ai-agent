@@ -3,6 +3,7 @@
 import { TableSkeletonRows } from '@/components/common/ListSkeleton'
 import { useEffect, useRef, useState } from 'react'
 import { formatDateTime } from '@/lib/i18n/format'
+import { useRequireAdminRole } from '@/app/admin/hooks/useRequireAdminRole'
 import { useParams } from 'next/navigation'
 import {
   Alert,
@@ -61,6 +62,11 @@ function videoErrorMessage(e: unknown): string {
 }
 
 export default function PageContent() {
+  const user = useRequireAdminRole('adminOrStaff')
+  return user ? <AuthorizedPageContent /> : null
+}
+
+function AuthorizedPageContent() {
   const params = useParams()
   const sessionId = params.id as string
 
@@ -72,13 +78,6 @@ export default function PageContent() {
   const [urlError, setUrlError] = useState('')
   // URL 取得の連番。最新以外の応答は捨て、後着で別の生徒の録画に入れ替わらないようにする。
   const urlRequestSeq = useRef(0)
-
-  useEffect(() => {
-    const user = authService.getStoredUser()
-    if (!user?.is_admin && !user?.is_staff) {
-      window.location.href = '/'
-    }
-  }, [])
 
   useEffect(() => {
     const fetchVideos = async () => {

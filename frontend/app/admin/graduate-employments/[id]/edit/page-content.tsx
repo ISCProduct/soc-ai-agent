@@ -9,6 +9,7 @@ import {
   TextField,
 } from '@mui/material'
 import { authService } from '@/lib/auth'
+import { useRequireAdminRole } from '@/app/admin/hooks/useRequireAdminRole'
 import { adminFetchJson, toAdminErrorMessage } from '@/lib/admin/fetch'
 import { GRADUATE_EMPLOYMENT_ERROR_OPTIONS, GRADUATE_EMPLOYMENT_SAVE_TIMEOUT_MS } from '../../error-options'
 import { isListOrNull } from '../../list-response'
@@ -32,13 +33,13 @@ type GraduateEmployment = {
 }
 
 export default function PageContent() {
+  const user = useRequireAdminRole('adminOrStaff')
+  return user ? <AuthorizedPageContent /> : null
+}
+
+function AuthorizedPageContent() {
   const router = useRouter()
   const { id } = useParams<{ id: string }>()
-
-  useEffect(() => {
-    const user = authService.getStoredUser()
-    if (!user?.is_admin && !user?.is_staff) window.location.href = '/'
-  }, [])
 
   const [companies, setCompanies] = useState<Company[]>([])
   const [jobPositions, setJobPositions] = useState<JobPosition[]>([])

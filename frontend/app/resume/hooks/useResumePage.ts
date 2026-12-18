@@ -57,7 +57,8 @@ export function useResumePage() {
   const [companySearchLoading, setCompanySearchLoading] = useState(false)
   const [companySearchError, setCompanySearchError] = useState('')
   const [selectedCompanyMeta, setSelectedCompanyMeta] = useState<CompanyCandidate | null>(null)
-  const [jobTitle, setJobTitle] = useState('')
+  const [jobOnlyTitle, setJobOnlyTitle] = useState('')
+  const [companyJobTitle, setCompanyJobTitle] = useState('')
   const [candidateType, setCandidateType] = useState('new_grad')
   const [file, setFile] = useState<File | null>(null)
   const [documentId, setDocumentId] = useState<number | null>(null)
@@ -69,6 +70,8 @@ export function useResumePage() {
   const [reviewProgress, setReviewProgress] = useState<ReviewProgress | null>(null)
   // 応募先の決め方: 企業を選ぶ / 職種だけで見る
   const [targetMode, setTargetMode] = useState<'company' | 'job'>('company')
+  const jobTitle = targetMode === 'company' ? companyJobTitle : jobOnlyTitle
+  const setJobTitle = targetMode === 'company' ? setCompanyJobTitle : setJobOnlyTitle
   // ファイル選択・URL入力のたびに増やし、読み込みを自動で始める合図にする
   const [uploadTick, setUploadTick] = useState(0)
   const [annotateError, setAnnotateError] = useState('')
@@ -118,6 +121,7 @@ export function useResumePage() {
       setCompanyQuery(prefilledCompany)
       setCompanyValidated(false)
       setSelectedCompanyMeta(null)
+      setCompanyJobTitle('')
     }
   }, [prefilledCompany])
 
@@ -128,6 +132,11 @@ export function useResumePage() {
   }, [])
 
   const selectCompany = (candidate: CompanyCandidate) => {
+    const sameCompany = selectedCompanyMeta?.company_id === candidate.company_id &&
+      selectedCompanyMeta?.name === candidate.name && selectedCompanyMeta?.source === candidate.source
+    if (!sameCompany) {
+      setCompanyJobTitle('')
+    }
     setCompanyName(candidate.name)
     setCompanyQuery(candidate.name)
     setCompanyValidated(true)
@@ -140,6 +149,7 @@ export function useResumePage() {
     setCompanyQuery('')
     setCompanyValidated(false)
     setSelectedCompanyMeta(null)
+    setCompanyJobTitle('')
     setCompanyCandidates([])
     setCompanySearchError('')
   }
@@ -148,6 +158,7 @@ export function useResumePage() {
     setCompanyQuery(value)
     setCompanyValidated(false)
     setSelectedCompanyMeta(null)
+    setCompanyJobTitle('')
     setCompanyName('')
   }
 
@@ -530,6 +541,7 @@ export function useResumePage() {
     setFile,
     loading,
     uploadError,
+    dismissUploadError: () => setUploadError(''),
     documentId,
     handleUpload,
     companyQuery,

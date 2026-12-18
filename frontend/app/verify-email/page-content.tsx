@@ -8,6 +8,7 @@ import CheckCircleIcon from '@mui/icons-material/CheckCircle'
 import ErrorIcon from '@mui/icons-material/Error'
 import { BACKEND_URL } from '@/lib/backend-url'
 import { PageLoading } from '@/components/common/PageLoading'
+import { RATE_LIMITED_MESSAGE } from '@/lib/auth'
 
 function VerifyEmailContent() {
   const searchParams = useSearchParams()
@@ -25,13 +26,14 @@ function VerifyEmailContent() {
 
     fetch(`${BACKEND_URL}/api/auth/verify-email?token=${encodeURIComponent(token)}`)
       .then(async (res) => {
-        const data = await res.json()
+        const data: { message?: unknown } = await res.json().catch(() => ({}))
         if (res.ok) {
           setStatus('success')
-          setMessage(data.message || 'メールアドレスを確認しました。')
+          setMessage(typeof data.message === 'string' && data.message ? data.message : 'メールアドレスを確認しました。')
         } else {
           setStatus('error')
-          setMessage(data || '認証に失敗しました。リンクが期限切れか無効です。')
+          // 失敗の本文(オブジェクト)はそのまま出さない。429 は速度制限なので、リンクの問題とは言わない(SOCAIAGENT-991)。
+          setMessage(res.status === 429 ? RATE_LIMITED_MESSAGE : '認証に失敗しました。リンクが期限切れか無効です。')
         }
       })
       .catch(() => {

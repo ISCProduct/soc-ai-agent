@@ -3,6 +3,7 @@
 import { TableSkeletonRows } from '@/components/common/ListSkeleton'
 import { useEffect, useState } from 'react'
 import { formatDateTime } from '@/lib/i18n/format'
+import { useRequireAdminRole } from '@/app/admin/hooks/useRequireAdminRole'
 import {
   Alert,
   Button,
@@ -40,6 +41,11 @@ type ScraperSession = {
 }
 
 export default function PageContent() {
+  const user = useRequireAdminRole('admin')
+  return user ? <AuthorizedPageContent /> : null
+}
+
+function AuthorizedPageContent() {
   const platformReady = useRequirePlatformAdmin()
   const [sessions, setSessions] = useState<ScraperSession[]>([])
   const [loading, setLoading] = useState(false)
@@ -53,13 +59,6 @@ export default function PageContent() {
 
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
   const [deleting, setDeleting] = useState(false)
-
-  useEffect(() => {
-    const user = authService.getStoredUser()
-    if (!user?.is_admin) {
-      window.location.href = '/'
-    }
-  }, [])
 
   const headers = authService.getAdminFetchHeaders()
 

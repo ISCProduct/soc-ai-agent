@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { formatDate, formatDateTime } from '@/lib/i18n/format'
+import { useRequireAdminRole } from '@/app/admin/hooks/useRequireAdminRole'
 import {
   Alert,
   Box,
@@ -29,7 +30,6 @@ import {
 import FileDownloadIcon from '@mui/icons-material/FileDownload'
 import SearchIcon from '@mui/icons-material/Search'
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
-import { authService } from '@/lib/auth'
 import { adminFetchJson, toAdminErrorMessage } from '@/lib/admin/fetch'
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader'
 import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContainer'
@@ -115,7 +115,11 @@ function ScoreBadge({ score }: { score: number | null | undefined }) {
 }
 
 export default function PageContent() {
-  const [adminEmail, setAdminEmail] = useState('')
+  const user = useRequireAdminRole('adminOrStaff')
+  return user ? <AuthorizedPageContent adminEmail={user.email} /> : null
+}
+
+function AuthorizedPageContent({ adminEmail }: { adminEmail: string }) {
   const [users, setUsers] = useState<UserSummary[]>([])
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(0)
@@ -135,12 +139,6 @@ export default function PageContent() {
   const detailSeq = useRef(0)
 
   useEffect(() => {
-    const user = authService.getStoredUser()
-    if (!user?.is_admin && !user?.is_staff) {
-      window.location.href = '/'
-      return
-    }
-    setAdminEmail(user.email)
     void fetchEntitlements().then(setEntitlements).catch(() => setEntitlements(null))
   }, [])
 

@@ -1,5 +1,6 @@
 'use client'
 
+import { ErrorState } from '@/components/common/ErrorState'
 import { useEffect, useState, useCallback, useRef } from 'react'
 import { formatDateTime } from '@/lib/i18n/format'
 import { useRouter } from 'next/navigation'
@@ -15,7 +16,7 @@ import {
   ToggleButtonGroup,
   Typography,
 } from '@mui/material'
-import { Alert } from '@/components/common/Alert'
+import { useTheme } from '@mui/material/styles'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import PsychologyIcon from '@mui/icons-material/Psychology'
 import dynamic from 'next/dynamic'
@@ -47,11 +48,14 @@ const statusLabel = (s: string) => {
 
 export default function PageContent() {
   const router = useRouter()
+  const isDarkPalette = useTheme().palette.mode === 'dark'
+  const reportAccent = isDarkPalette ? 'primary.light' : 'primary.dark'
   const [user, setUser] = useState<User | null>(null)
   const [sessions, setSessions] = useState<InterviewSession[]>([])
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
   const [loading, setLoading] = useState(true)
+  const [selectedSession, setSelectedSession] = useState<InterviewSession | null>(null)
   const [selectedDetail, setSelectedDetail] = useState<InterviewDetail | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
   const [trendPoints, setTrendPoints] = useState<InterviewTrendPoint[]>([])
@@ -67,6 +71,7 @@ export default function PageContent() {
   const [seek, setSeek] = useState<{ id: number; nonce: number } | null>(null)
   const playbackGen = useRef(0)
   // 一覧・詳細の取得の世代番号。新しい要求が出たら古い応答は捨てる（応答の到着順は要求順と限らない）
+  const trendGen = useRef(0)
   const sessionsGen = useRef(0)
   const detailGen = useRef(0)
 
@@ -100,20 +105,26 @@ export default function PageContent() {
 
   const loadTrend = useCallback(async () => {
     if (!user) return
+    const gen = ++trendGen.current
     setTrendLoading(true)
     setTrendError(null)
     try {
-      setTrendPoints(await interviewApi.getTrend(user.user_id, trendLimit))
+      const points = await interviewApi.getTrend(user.user_id, trendLimit)
+      if (trendGen.current === gen) setTrendPoints(points)
     } catch {
+      if (trendGen.current !== gen) return
       setTrendError('トレンドの取得に失敗しました')
       setTrendPoints([])
     } finally {
-      setTrendLoading(false)
+      if (trendGen.current === gen) setTrendLoading(false)
     }
   }, [user, trendLimit])
 
   useEffect(() => { void loadSessions() }, [loadSessions])
-  useEffect(() => { void loadTrend() }, [loadTrend])
+  useEffect(() => {
+    void loadTrend()
+    return () => { ++trendGen.current }
+  }, [loadTrend])
 
   useEffect(() => {
     const sessionId = selectedDetail?.session.id
@@ -146,6 +157,7 @@ export default function PageContent() {
   const isTeacher = Boolean(user?.is_staff || user?.is_admin)
 
   const handleSelectSession = async (session: InterviewSession) => {
+    setSelectedSession(session)
     if (!user) return
     const gen = ++detailGen.current
     setDetailLoading(true)
@@ -175,7 +187,7 @@ export default function PageContent() {
               <Box sx={{ color: UI.mark }}><PsychologyIcon sx={{ fontSize: 32 }} /></Box>
               <Typography component="h1" sx={{ fontWeight: 700, fontSize: { xs: 16, sm: 20 }, color: UI.ink }}>面接履歴</Typography>
               {isTeacher && (
-                <Chip label="教員モード" size="small" sx={{ bgcolor: '#3b82f6', color: '#fff', fontWeight: 700, ml: 1 }} />
+                <Chip label="教員モード" color="primary" size="small" sx={{ fontWeight: 700, ml: 1 }} />
               )}
             </Box>
             {/* 既定の40x40ではモバイルのタップ領域が足りない（#1481） */}
@@ -206,10 +218,7 @@ export default function PageContent() {
           {trendLoading ? (
             <PageLoading message="評価の推移を読み込み中" fullScreen={false} showBrand={false} sx={{ minHeight: { xs: 180, md: 240 } }} />
           ) : trendError ? (
-            <Stack spacing={1} alignItems="flex-start">
-              <Alert severity="error">{trendError}</Alert>
-              <Button size="small" variant="outlined" onClick={() => void loadTrend()}>再試行</Button>
-            </Stack>
+            <ErrorState title={trendError} onRetry={() => void loadTrend()} retryLabel="再試行" />
           ) : trendPoints.length === 0 ? (
             <Typography color="text.secondary" fontSize={14} sx={{ py: 3, textAlign: 'center' }}>
               完了した面接がないためトレンドを表示できません。
@@ -231,10 +240,7 @@ export default function PageContent() {
           {loading ? (
             <ListSkeleton rows={3} label="面接履歴を読み込み中" />
           ) : listError ? (
-            <Stack spacing={1} alignItems="flex-start">
-              <Alert severity="error">{listError}</Alert>
-              <Button size="small" variant="outlined" onClick={() => void loadSessions()}>再試行</Button>
-            </Stack>
+            <ErrorState title={listError} onRetry={() => void loadSessions()} retryLabel="再試行" />
           ) : sessions.length === 0 ? (
             <Paper elevation={0} sx={{ border: `1px solid ${UI.ruleSoft}`, borderRadius: 2 }}>
               <EmptyState
@@ -307,7 +313,7 @@ export default function PageContent() {
             <PageLoading message="面接の詳細を読み込み中" fullScreen={false} showBrand={false} />
           ) : detailError ? (
             <Paper elevation={0} sx={{ p: 3, borderRadius: 2, border: `1px solid ${UI.ruleSoft}`, bgcolor: UI.field }}>
-              <Alert severity="error" sx={{ mb: 1 }}>{detailError}</Alert>
+              <ErrorState title={detailError} onRetry={selectedSession ? () => void handleSelectSession(selectedSession) : undefined} />
             </Paper>
           ) : !selectedDetail ? (
             <Paper elevation={0} sx={{ p: 3, borderRadius: 2, border: `1px solid ${UI.ruleSoft}`, bgcolor: UI.field }}>
@@ -345,33 +351,37 @@ export default function PageContent() {
                     if (!tr) return null
                     return (
                       // 総評・指導ポイント・根拠もAIの生成文なので、同じく根で折り返す（#1863）
-                      <Paper elevation={0} sx={{ p: 2.5, borderRadius: 2, border: '2px solid #3b82f6', bgcolor: '#eff6ff', overflowWrap: 'anywhere' }}>
+                      <Paper elevation={0} sx={{
+                        p: 2.5, borderRadius: 2, border: 2, borderColor: 'primary.main',
+                        bgcolor: isDarkPalette ? 'background.paper' : UI.markTint,
+                        color: 'text.primary', overflowWrap: 'anywhere',
+                      }}>
                         <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1.5 }}>
-                          <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: '#3b82f6' }} />
-                          <Typography sx={{ fontWeight: 700, color: '#1d4ed8', fontSize: 14 }}>教員用詳細レポート</Typography>
+                          <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: 'primary.main' }} />
+                          <Typography sx={{ fontWeight: 700, color: reportAccent, fontSize: 14 }}>教員用詳細レポート</Typography>
                         </Stack>
                         {tr.overall_comment && (
                           <Box sx={{ mb: 1.5 }}>
-                            <Typography variant="caption" sx={{ fontWeight: 700, color: '#1d4ed8', display: 'block', mb: 0.5 }}>総評</Typography>
-                            <Typography variant="body2" sx={{ color: '#1e3a8a', lineHeight: 1.7 }}>{tr.overall_comment}</Typography>
+                            <Typography variant="caption" sx={{ fontWeight: 700, color: reportAccent, display: 'block', mb: 0.5 }}>総評</Typography>
+                            <Typography variant="body2" sx={{ lineHeight: 1.7 }}>{tr.overall_comment}</Typography>
                           </Box>
                         )}
                         {tr.coaching_points?.length > 0 && (
                           <Box sx={{ mb: 1.5 }}>
-                            <Typography variant="caption" sx={{ fontWeight: 700, color: '#1d4ed8', display: 'block', mb: 0.5 }}>指導ポイント</Typography>
+                            <Typography variant="caption" sx={{ fontWeight: 700, color: reportAccent, display: 'block', mb: 0.5 }}>指導ポイント</Typography>
                             <Stack spacing={0.5}>
                               {tr.coaching_points.map((p, i) => (
-                                <Typography key={i} variant="body2" sx={{ color: '#1e3a8a', pl: 1 }}>・{p}</Typography>
+                                <Typography key={i} variant="body2" sx={{ pl: 1 }}>・{p}</Typography>
                               ))}
                             </Stack>
                           </Box>
                         )}
                         {tr.next_steps?.length > 0 && (
                           <Box sx={{ mb: 1.5 }}>
-                            <Typography variant="caption" sx={{ fontWeight: 700, color: '#1d4ed8', display: 'block', mb: 0.5 }}>次回に向けた課題</Typography>
+                            <Typography variant="caption" sx={{ fontWeight: 700, color: reportAccent, display: 'block', mb: 0.5 }}>次回に向けた課題</Typography>
                             <Stack spacing={0.5}>
                               {tr.next_steps.map((s, i) => (
-                                <Typography key={i} variant="body2" sx={{ color: '#1e3a8a', pl: 1 }}>・{s}</Typography>
+                                <Typography key={i} variant="body2" sx={{ pl: 1 }}>・{s}</Typography>
                               ))}
                             </Stack>
                           </Box>
@@ -382,17 +392,17 @@ export default function PageContent() {
                             機能が動いていないのか根拠が無かったのか区別できない。 */}
                         {tr.detailed_evidence && Object.keys(tr.detailed_evidence).length > 0 && (
                           <Box>
-                            <Typography variant="caption" sx={{ fontWeight: 700, color: '#1d4ed8', display: 'block', mb: 0.5 }}>評価根拠（詳細）</Typography>
+                            <Typography variant="caption" sx={{ fontWeight: 700, color: reportAccent, display: 'block', mb: 0.5 }}>評価根拠（詳細）</Typography>
                             <Stack spacing={0.5}>
                               {Object.values(tr.detailed_evidence).some((v) => v) ? (
                                 Object.entries(tr.detailed_evidence).filter(([, v]) => v).map(([k, v]) => (
                                   <Box key={k}>
-                                    <Typography variant="caption" sx={{ fontWeight: 700, color: '#2563eb' }}>{k}: </Typography>
-                                    <Typography variant="caption" sx={{ color: '#1e3a8a' }}>{v}</Typography>
+                                    <Typography variant="caption" sx={{ fontWeight: 700, color: reportAccent }}>{k}: </Typography>
+                                    <Typography variant="caption">{v}</Typography>
                                   </Box>
                                 ))
                               ) : (
-                                <Typography variant="caption" sx={{ color: UI.inkFaint }}>
+                                <Typography variant="caption" color="text.secondary">
                                   実発話と照合できた根拠はありませんでした（照合できない根拠は破棄されます）
                                 </Typography>
                               )}

@@ -1,9 +1,9 @@
 'use client'
 
+import { ErrorState } from '@/components/common/ErrorState'
 import { useEffect, useState, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { Box, Typography } from '@mui/material'
-import { Alert } from '@/components/common/Alert'
+import { Box, Button, Typography } from '@mui/material'
 import { authService } from '@/lib/auth'
 import { fixMojibake } from '@/lib/mojibake'
 import { PageLoading } from '@/components/common/PageLoading'
@@ -53,7 +53,7 @@ function OAuthCallbackContent() {
     const handleCallback = async () => {
       const errorParam = searchParams.get('error')
       if (errorParam) {
-        setError(decodeURIComponent(errorParam))
+        setError(LOGIN_RETRY_MESSAGE)
         return
       }
 
@@ -97,9 +97,8 @@ function OAuthCallbackContent() {
 
         // 職員（教員・キャリア担当）はチャットではなく教員指導画面(/admin)へ。
         router.push(userData.is_staff ? '/admin' : '/')
-      } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : String(err)
-        setError('認証データの処理に失敗しました: ' + message)
+      } catch {
+        setError(LOGIN_RETRY_MESSAGE)
       }
     }
 
@@ -118,17 +117,8 @@ function OAuthCallbackContent() {
           p: 3,
         }}
       >
-        <Alert severity="error" sx={{ mb: 2 }}>
-          {error}
-        </Alert>
-        <Typography
-          variant="body2"
-          color="primary"
-          sx={{ cursor: 'pointer' }}
-          onClick={() => router.push('/')}
-        >
-          ホームに戻る
-        </Typography>
+        <ErrorState title={error} />
+        <Button onClick={() => router.push('/login')}>ログインに戻る</Button>
       </Box>
     )
   }

@@ -9,6 +9,10 @@ import { PhaseMetricsTab } from '@/app/admin/score-validation/components/PhaseMe
 // SOCAIAGENT-814〜818: スコア精度検証の画面で、取得の失敗を空の表示と分け、エラーと再読み込みを出す。
 // A/B テストでは、選び直す前に投げた結果の取得の応答で、今の実験の結果を上書きしない。
 
+jest.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: jest.fn() }),
+}))
+
 jest.mock('@/lib/admin/use-require-platform-admin', () => ({
   useRequirePlatformAdmin: () => true,
 }))

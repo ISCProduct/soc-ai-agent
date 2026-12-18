@@ -28,6 +28,7 @@ import {
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import RefreshIcon from '@mui/icons-material/Refresh'
 import { authService } from '@/lib/auth'
+import { useRequireAdminRole } from '@/app/admin/hooks/useRequireAdminRole'
 import { useRequirePlatformAdmin } from '@/lib/admin/use-require-platform-admin'
 
 type CollectionStatus = {
@@ -61,6 +62,11 @@ const DOC_TYPES = [
 ]
 
 export default function PageContent() {
+  const user = useRequireAdminRole('admin')
+  return user ? <AuthorizedPageContent /> : null
+}
+
+function AuthorizedPageContent() {
   const platformReady = useRequirePlatformAdmin()
   const [company, setCompany] = useState('')
   const [status, setStatus] = useState<VectorStatus | null>(null)
@@ -71,13 +77,6 @@ export default function PageContent() {
   const [refresh, setRefresh] = useState(true)
   const [reembedBusy, setReembedBusy] = useState(false)
   const [reembedResult, setReembedResult] = useState('')
-
-  useEffect(() => {
-    const user = authService.getStoredUser()
-    if (!user?.is_admin) {
-      window.location.href = '/'
-    }
-  }, [])
 
   const loadStatus = useCallback(async () => {
     setLoading(true)

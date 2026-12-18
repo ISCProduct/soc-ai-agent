@@ -7,8 +7,8 @@ import {
   Tab,
   Tabs,
 } from '@mui/material'
-import { authService } from '@/lib/auth'
 import { useRequirePlatformAdmin } from '@/lib/admin/use-require-platform-admin'
+import { useRequireAdminRole } from '@/app/admin/hooks/useRequireAdminRole'
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader'
 import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContainer'
 import { CorrelationTab } from './components/CorrelationTab'
@@ -22,6 +22,11 @@ import { PageLoading } from '@/components/common/PageLoading'
 // ── メインページ ──────────────────────────────────────────────────────────
 
 export default function PageContent() {
+  const user = useRequireAdminRole('admin')
+  return user ? <AuthorizedPageContent adminEmail={user.email} /> : null
+}
+
+function AuthorizedPageContent({ adminEmail }: { adminEmail: string }) {
   const platformReady = useRequirePlatformAdmin()
   const [tab, setTab] = useState(0)
   // null = 認証ヘッダー未初期化。空オブジェクトのまま子タブへ渡すと
@@ -29,16 +34,9 @@ export default function PageContent() {
   const [headers, setHeaders] = useState<Record<string, string> | null>(null)
 
   useEffect(() => {
-    const user = authService.getStoredUser()
-    if (!user?.is_admin) {
-      window.location.href = '/'
-      return
-    }
     if (!platformReady) return
-    setHeaders({
-      'X-Admin-Email': user.email,
-    })
-  }, [platformReady])
+    setHeaders({ 'X-Admin-Email': adminEmail })
+  }, [platformReady, adminEmail])
 
   if (!platformReady) return null
 

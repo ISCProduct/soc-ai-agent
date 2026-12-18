@@ -437,6 +437,13 @@ jobs:
                   echo "WARN: ${{ env.PROJECT_NAME }}/app-env を読めませんでした。.env への追加分の反映を飛ばします" >&2
                 fi
               fi
+              # AI面接の読み上げを Amazon Polly にする(SOCAIAGENT-999。user_data と同値)。user_data は新規インスタンスでしか
+              # 走らないため、稼働中のインスタンスにはここで足す。app-env の同期より後に置き、.env にも app-env にも無いときだけ足す
+              # (手で戻した値や app-env の tts_provider=openai を上書きしない)。
+              # Polly の権限(AppPollySynthesize)が未適用でも、Polly の失敗で OpenAI に戻して読み上げる。
+              if [ -f .env ] && ! grep -q ^TTS_PROVIDER= .env; then
+                echo "TTS_PROVIDER=polly" >> .env
+              fi
               df -h /
               # アプリを動かしたまま先に pull する。変更のないイメージは取得されないので、
               # 停止時間は down から up までの間だけになる(#678)。
