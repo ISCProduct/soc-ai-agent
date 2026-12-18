@@ -9,6 +9,7 @@ import {
   Typography,
 } from '@mui/material'
 import { authService } from '@/lib/auth'
+import { useRequireAdminRole } from '@/app/admin/hooks/useRequireAdminRole'
 import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContainer'
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader'
 import { AdminPanel, AdminPanelBody } from '@/components/admin/AdminPanel'
@@ -45,13 +46,11 @@ function BucketLine({ title, rows }: { title: string; rows: PlacementBucket[] })
 }
 
 export default function PageContent() {
-  useEffect(() => {
-    const user = authService.getStoredUser()
-    if (!user?.is_admin && !user?.is_staff) {
-      window.location.href = '/'
-    }
-  }, [])
+  const user = useRequireAdminRole('adminOrStaff')
+  return user ? <AuthorizedPageContent /> : null
+}
 
+function AuthorizedPageContent() {
   const [graduateEntries, setGraduateEntries] = useState<GraduateEmployment[]>([])
   const [schoolId, setSchoolId] = useState<number | undefined>(undefined)
   const [loading, setLoading] = useState(true)
