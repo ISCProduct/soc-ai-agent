@@ -41,17 +41,17 @@ export function ResumeStartBar({ ready, summary, hint, onStart }: ResumeStartBar
         }}
       >
         <Typography
-          sx={{ fontSize: 15, lineHeight: '24px', fontWeight: ready ? 700 : 400, color: ready ? UI.ink : UI.inkSoft, overflowWrap: 'anywhere' }}
+          variant="body1" sx={{ lineHeight: 1.5, fontWeight: ready ? 700 : 400, color: ready ? UI.ink : UI.inkSoft, overflowWrap: 'anywhere' }}
         >
           {ready ? summary : hint}
         </Typography>
         <Box sx={{ display: 'flex', flexDirection: { xs: 'column-reverse', md: 'row' }, alignItems: 'center', gap: 2 }}>
-          <Typography sx={{ fontSize: 14, color: UI.inkSoft, whiteSpace: 'nowrap' }}>通常30〜60秒かかります</Typography>
+          <Typography variant="caption" component="p" sx={{ color: UI.inkSoft, whiteSpace: 'nowrap' }}>通常30〜60秒かかります</Typography>
           <Button
             variant="contained"
             disabled={!ready}
             onClick={onStart}
-            sx={{ minHeight: 48, px: 3.5, fontSize: 16, width: { xs: '100%', md: 'auto' }, whiteSpace: 'nowrap' }}
+            sx={{ typography: 'button', minHeight: 48, px: 3.5, width: { xs: '100%', md: 'auto' }, whiteSpace: 'nowrap' }}
           >
             レビューを始める
           </Button>

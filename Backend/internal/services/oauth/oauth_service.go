@@ -8,6 +8,7 @@ import (
 	"Backend/internal/services/auth"
 	"Backend/internal/services/github"
 	"Backend/internal/services/refreshtoken"
+	"Backend/internal/services/tenantbinding"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"golang.org/x/oauth2"
@@ -29,6 +31,13 @@ type OAuthService struct {
 	oauthConfig   *config.OAuthConfig
 	githubService *github.GitHubService
 	refreshTokens *refreshtoken.RefreshTokenService
+	// binder はメールのドメインから学園に結び付け、学園のサブドメインへ移すかを決める（SOCAIAGENT-988）。
+	binder *tenantbinding.Binder
+}
+
+// SetTenantBinder はメールのドメインでの学園の判別を注入する（SOCAIAGENT-988）。
+func (s *OAuthService) SetTenantBinder(b *tenantbinding.Binder) {
+	s.binder = b
 }
 
 // SetRefreshTokenService はリフレッシュトークン管理サービスを注入する (#616)
@@ -145,6 +154,7 @@ func (s *OAuthService) GetGitHubAuthURL(state string) string {
 
 // HandleGoogleCallback Google OAuth認証後のコールバック処理
 // tenantOrgID はHostサブドメインから解決された組織ID（0の場合はテナント制約なし）。
+// 学園のサブドメインへの案内のときは、認証情報と *tenantbinding.RedirectError を両方返す。
 func (s *OAuthService) HandleGoogleCallback(ctx context.Context, code string, tenantOrgID uint) (*auth.AuthResponse, error) {
 	token, err := s.oauthConfig.Google.Exchange(ctx, code)
 	if err != nil {
@@ -182,6 +192,9 @@ func (s *OAuthService) HandleGoogleCallback(ctx context.Context, code string, te
 		return nil, errors.New("failed to get user info: missing user id")
 	}
 
+	// 学園のサブドメインへの案内（SOCAIAGENT-988）。認証情報と一緒に返し、コントローラが学園へ受け渡す
+	var handoff error
+
 	// 既存ユーザーチェック（OAuth）
 	user, err := s.userRepo.GetUserByOAuth("google", userInfo.ID)
 	if err != nil {
@@ -200,6 +213,11 @@ func (s *OAuthService) HandleGoogleCallback(ctx context.Context, code string, te
 			log.Printf("[OAuth] Google callback: rejected email auto-link user_id=%d", existingUser.ID)
 			return nil, ErrOAuthEmailAccountExists
 		}
+		// 学園の判別（SOCAIAGENT-988）。Google が確認したメールなので、ドメインの学園で作る
+		decision, err := s.binder.ForNew(ctx, userInfo.Email, userInfo.VerifiedEmail, false, tenantOrgID)
+		if err != nil {
+			return nil, err
+		}
 		// 新規ユーザー作成
 		user = &models.User{
 			Email:          userInfo.Email,
@@ -211,46 +229,30 @@ func (s *OAuthService) HandleGoogleCallback(ctx context.Context, code string, te
 			TargetLevel:    "未設定",
 			SchoolName:     config.SchoolName(),
 			IsAdmin:        false,
-			OrganizationID: tenantOrgID,
+			OrganizationID: decision.OrgID,
 		}
 		if err := s.userRepo.CreateUser(user); err != nil {
 			return nil, fmt.Errorf("failed to create user: %w", err)
 		}
-	} else if tenantOrgID != 0 && !user.IsAdmin && user.OrganizationID != tenantOrgID {
-		return nil, errors.New("tenant mismatch")
+		if err := s.binder.AfterCreate(decision); err != nil {
+			if !tenantbinding.IsHandoff(err) {
+				return nil, err
+			}
+			handoff = err
+		}
+	} else if err := s.binder.ForExisting(ctx, user, userInfo.VerifiedEmail, tenantOrgID); err != nil {
+		if !tenantbinding.IsHandoff(err) {
+			return nil, err
+		}
+		handoff = err
 	}
 
-	authResp := &auth.AuthResponse{
-		UserID:                   user.ID,
-		Email:                    user.Email,
-		Name:                     user.Name,
-		IsGuest:                  user.IsGuest,
-		TargetLevel:              user.TargetLevel,
-		SchoolName:               user.SchoolName,
-		IsAdmin:                  user.IsAdmin,
-		IsStaff:                  user.HasStaffRole(),
-		CertificationsAcquired:   user.CertificationsAcquired,
-		CertificationsInProgress: user.CertificationsInProgress,
-		AvatarURL:                user.AvatarURL,
-		OAuthProvider:            "google",
-	}
-	if userSecret := config.UserSecret(); userSecret != "" {
-		authResp.UserToken = middleware.GenerateUserToken(user.ID, user.Email, userSecret)
-		authResp.RefreshToken = s.issueRefreshToken(user.ID)
-	}
-	// 管理者・職員には管理者トークンを発行する（GitHub 側と揃える）。
-	// これが無いと Google ログインの管理者/職員は X-Admin-Token が空のまま
-	// 全管理APIが403になり、職員は /admin へ遷移しても何も操作できない。
-	if user.CanAccessAdminArea() {
-		if adminSecret := config.AdminSecret(); adminSecret != "" {
-			authResp.Token = middleware.GenerateAdminToken(user.ID, user.Email, adminSecret)
-		}
-	}
-	return authResp, nil
+	return s.loginResponse(user, "google"), handoff
 }
 
 // HandleGitHubCallback GitHub OAuth認証後のコールバック処理
 // tenantOrgID はHostサブドメインから解決された組織ID（0の場合はテナント制約なし）。
+// 学園のサブドメインへの案内のときは、認証情報と *tenantbinding.RedirectError を両方返す。
 func (s *OAuthService) HandleGitHubCallback(ctx context.Context, code string, tenantOrgID uint) (*auth.AuthResponse, error) {
 	token, err := s.oauthConfig.GitHub.Exchange(ctx, code)
 	if err != nil {
@@ -285,11 +287,17 @@ func (s *OAuthService) HandleGitHubCallback(ctx context.Context, code string, te
 
 	// メールアドレスが公開されていない場合は別途取得
 	email := userInfo.Email
+	emailVerified := false
 	if email == "" {
 		email, err = s.getGitHubPrimaryEmail(ctx, client)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get email: %w", err)
 		}
+		emailVerified = true // 確認済みのメールだけを返す
+	} else if s.binder != nil {
+		// 公開のメールは確認済みとは限らない。学園に結び付けるのは確認済みのときだけ（SOCAIAGENT-988）。
+		// 取れなければ未確認として扱う（結び付けないだけで、ログインは続ける）
+		emailVerified = s.isGitHubEmailVerified(ctx, client, email)
 	}
 
 	if email == "" {
@@ -302,6 +310,9 @@ func (s *OAuthService) HandleGitHubCallback(ctx context.Context, code string, te
 			return nil, err
 		}
 	}
+
+	// 学園のサブドメインへの案内（SOCAIAGENT-988）。認証情報と一緒に返し、コントローラが学園へ受け渡す
+	var handoff error
 
 	// 既存ユーザーチェック（OAuth）
 	oauthID := fmt.Sprintf("%d", userInfo.ID)
@@ -322,6 +333,11 @@ func (s *OAuthService) HandleGitHubCallback(ctx context.Context, code string, te
 			log.Printf("[OAuth] GitHub callback: rejected email auto-link user_id=%d", existingUser.ID)
 			return nil, ErrOAuthEmailAccountExists
 		}
+		// 学園の判別（SOCAIAGENT-988）
+		decision, err := s.binder.ForNew(ctx, email, emailVerified, false, tenantOrgID)
+		if err != nil {
+			return nil, err
+		}
 		name := userInfo.Name
 		if name == "" {
 			name = userInfo.Login
@@ -336,13 +352,22 @@ func (s *OAuthService) HandleGitHubCallback(ctx context.Context, code string, te
 			TargetLevel:    "未設定",
 			SchoolName:     config.SchoolName(),
 			IsAdmin:        false,
-			OrganizationID: tenantOrgID,
+			OrganizationID: decision.OrgID,
 		}
 		if err := s.userRepo.CreateUser(user); err != nil {
 			return nil, fmt.Errorf("failed to create user: %w", err)
 		}
-	} else if tenantOrgID != 0 && !user.IsAdmin && user.OrganizationID != tenantOrgID {
-		return nil, errors.New("tenant mismatch")
+		if err := s.binder.AfterCreate(decision); err != nil {
+			if !tenantbinding.IsHandoff(err) {
+				return nil, err
+			}
+			handoff = err
+		}
+	} else if err := s.binder.ForExisting(ctx, user, emailVerified, tenantOrgID); err != nil {
+		if !tenantbinding.IsHandoff(err) {
+			return nil, err
+		}
+		handoff = err
 	}
 
 	// アクセストークン保存 & 非同期データ同期
@@ -356,50 +381,60 @@ func (s *OAuthService) HandleGitHubCallback(ctx context.Context, code string, te
 		s.githubService.TriggerAsyncSync(user.ID, false)
 	}
 
-	authResp := &auth.AuthResponse{
-		UserID:                   user.ID,
-		Email:                    user.Email,
-		Name:                     user.Name,
-		IsGuest:                  user.IsGuest,
-		TargetLevel:              user.TargetLevel,
-		SchoolName:               user.SchoolName,
-		IsAdmin:                  user.IsAdmin,
-		IsStaff:                  user.HasStaffRole(),
-		CertificationsAcquired:   user.CertificationsAcquired,
-		CertificationsInProgress: user.CertificationsInProgress,
-		AvatarURL:                user.AvatarURL,
-		OAuthProvider:            "github",
-	}
-	if userSecret := config.UserSecret(); userSecret != "" {
-		authResp.UserToken = middleware.GenerateUserToken(user.ID, user.Email, userSecret)
-		authResp.RefreshToken = s.issueRefreshToken(user.ID)
-	}
-	if user.CanAccessAdminArea() {
-		if adminSecret := config.AdminSecret(); adminSecret != "" {
-			authResp.Token = middleware.GenerateAdminToken(user.ID, user.Email, adminSecret)
-		}
-	}
-	return authResp, nil
+	return s.loginResponse(user, "github"), handoff
 }
 
-// getGitHubPrimaryEmail GitHubのプライマリメールアドレスを取得
-func (s *OAuthService) getGitHubPrimaryEmail(ctx context.Context, client *http.Client) (string, error) {
-	resp, err := client.Get("https://api.github.com/user/emails")
+// githubEmailsTimeout は GitHub のメール一覧の取得を打ち切る時間。返ってこなければ未確認として扱う。
+var githubEmailsTimeout = 5 * time.Second
+
+// getGitHubEmails は GitHub のメールアドレスの一覧を取得する。githubEmailsTimeout で打ち切る。
+func (s *OAuthService) getGitHubEmails(ctx context.Context, client *http.Client) ([]GitHubEmail, error) {
+	ctx, cancel := context.WithTimeout(ctx, githubEmailsTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/user/emails", nil)
 	if err != nil {
-		return "", err
+		return nil, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
 	}
 	defer resp.Body.Close()
 	if err := checkProviderStatus(resp); err != nil {
-		return "", err
+		return nil, err
 	}
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 
 	var emails []GitHubEmail
 	if err := json.Unmarshal(body, &emails); err != nil {
+		return nil, err
+	}
+	return emails, nil
+}
+
+// isGitHubEmailVerified は email が GitHub で確認済みか。一覧を取れなければ false（未確認として扱う）。
+func (s *OAuthService) isGitHubEmailVerified(ctx context.Context, client *http.Client, email string) bool {
+	emails, err := s.getGitHubEmails(ctx, client)
+	if err != nil {
+		log.Printf("[OAuth] GitHub callback: could not check email verification: %v", err)
+		return false
+	}
+	for _, e := range emails {
+		if e.Verified && strings.EqualFold(e.Email, email) {
+			return true
+		}
+	}
+	return false
+}
+
+// getGitHubPrimaryEmail GitHubのプライマリメールアドレスを取得
+func (s *OAuthService) getGitHubPrimaryEmail(ctx context.Context, client *http.Client) (string, error) {
+	emails, err := s.getGitHubEmails(ctx, client)
+	if err != nil {
 		return "", err
 	}
 
@@ -418,4 +453,34 @@ func (s *OAuthService) getGitHubPrimaryEmail(ctx context.Context, client *http.C
 	}
 
 	return "", errors.New("no verified email found")
+}
+
+// loginResponse はログインした人に返す認証情報を組み立てる（Google・GitHub で共通）。
+// 管理者・職員には管理者トークンも発行する。これが無いと X-Admin-Token が空のまま
+// 全管理APIが403になり、職員は /admin へ遷移しても何も操作できない。
+func (s *OAuthService) loginResponse(user *models.User, provider string) *auth.AuthResponse {
+	authResp := &auth.AuthResponse{
+		UserID:                   user.ID,
+		Email:                    user.Email,
+		Name:                     user.Name,
+		IsGuest:                  user.IsGuest,
+		TargetLevel:              user.TargetLevel,
+		SchoolName:               user.SchoolName,
+		IsAdmin:                  user.IsAdmin,
+		IsStaff:                  user.HasStaffRole(),
+		CertificationsAcquired:   user.CertificationsAcquired,
+		CertificationsInProgress: user.CertificationsInProgress,
+		AvatarURL:                user.AvatarURL,
+		OAuthProvider:            provider,
+	}
+	if userSecret := config.UserSecret(); userSecret != "" {
+		authResp.UserToken = middleware.GenerateUserToken(user.ID, user.Email, userSecret)
+		authResp.RefreshToken = s.issueRefreshToken(user.ID)
+	}
+	if user.CanAccessAdminArea() {
+		if adminSecret := config.AdminSecret(); adminSecret != "" {
+			authResp.Token = middleware.GenerateAdminToken(user.ID, user.Email, adminSecret)
+		}
+	}
+	return authResp
 }

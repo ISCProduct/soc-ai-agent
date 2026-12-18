@@ -15,8 +15,7 @@ import { GUEST_REGISTER_PATH } from '@/lib/guest-limits'
 import { POSITIONS } from './constants'
 import type { InterviewCompany, Position, InterviewStatus } from './types'
 import { resolveCompanyByName } from './utils'
-import { FetchTimeoutError, fetchWithTimeout } from '@/lib/fetch-timeout'
-import { fetchWebSearchCompanies, WebSearchError } from '@/lib/interview/web-search'
+import { useInterviewCompanySearch } from './hooks/useInterviewCompanySearch'
 import {
   clearInterviewLobbyDraft,
   loadInterviewLobbyDraft,
@@ -25,6 +24,9 @@ import {
 } from './lobbyDraft'
 import { useInterviewMedia } from './hooks/useInterviewMedia'
 import { useInterviewSession } from './hooks/useInterviewSession'
+import { useCompanyStageContext } from './hooks/useCompanyStageContext'
+import type { InterviewStage } from './interviewStage'
+import { useResumeReference } from './hooks/useResumeReference'
 
 /** three.js 依存の SessionScreen は選択/ロビーでは不要のため遅延ロード */
 const SessionScreen = dynamic(() => import('./components/SessionScreen'), {
@@ -41,32 +43,43 @@ function InterviewContent() {
   const [status, setStatus] = useState<InterviewStatus>('selection')
   const [interviewCompany, setInterviewCompany] = useState<InterviewCompany | null>(null)
   const [selectedPosition, setSelectedPosition] = useState<Position>(POSITIONS[0])
+  // 面接の段階（SOCAIAGENT-853）。'' は指定なし（従来どおりの質問）
+  const [interviewStage, setInterviewStage] = useState<InterviewStage | ''>('')
 
-  // Selection screen state
-  const [allCompanies, setAllCompanies] = useState<InterviewCompany[]>([])
-  const [companiesLoading, setCompaniesLoading] = useState(false)
-  const [companiesLoadError, setCompaniesLoadError] = useState<string | null>(null)
-  const [companiesRefreshKey, setCompaniesRefreshKey] = useState(0)
-  const [companySearch, setCompanySearch] = useState('')
-  const [companySourceTab, setCompanySourceTab] = useState<'db' | 'web'>('db')
-  const [webSearchResults, setWebSearchResults] = useState<{ name: string; description: string }[]>([])
-  const [webSearchLoading, setWebSearchLoading] = useState(false)
-  const [webSearchError, setWebSearchError] = useState<string | null>(null)
-  const [webSearchRefreshKey, setWebSearchRefreshKey] = useState(0)
+  const {
+    allCompanies,
+    setAllCompanies,
+    companiesLoading,
+    companiesLoadError,
+    retryCompaniesLoad,
+    companySourceTab,
+    setCompanySourceTab,
+    companySearch,
+    setCompanySearch,
+    webSearchResults,
+    setWebSearchResults,
+    webSearchLoading,
+    webSearchError,
+    retryWebSearch,
+  } = useInterviewCompanySearch(loading)
   const [positionCategory, setPositionCategory] = useState<'general' | 'sier'>('general')
   const [companyHints, setCompanyHints] = useState<CompanyHints | null>(null)
   const [hintsLoading, setHintsLoading] = useState(false)
   // companyHints がどの企業名のものか（企業を切り替えた直後に、前の企業の結果で判断しないため）
   const [hintsCompanyName, setHintsCompanyName] = useState<string | null>(null)
-  const [hintsError, setHintsError] = useState<string | null>(null)
+  const [hintsError, setHintsError] = useState<{ message: string; retryable: boolean } | null>(null)
   const [hintsRefreshKey, setHintsRefreshKey] = useState(0)
 
   const media = useInterviewMedia({ loading, status })
+  const companyStage = useCompanyStageContext(interviewCompany?.id ?? 0, interviewCompany?.name ?? '')
+  const resume = useResumeReference(status === 'lobby')
   const session = useInterviewSession({
     user,
     interviewCompany,
     companyQuestionHints: companyHints?.top_questions ?? [],
     selectedPosition,
+    interviewStage,
+    resumeReference: resume.resumeReference,
     media,
     status,
     setStatus,
@@ -109,6 +122,48 @@ function InterviewContent() {
     }
   }, [loading, searchParams])
 
+  // 面接の段階の初期選択（SOCAIAGENT-853）。
+  // 予定に次の面接があれば、その企業の予定を取り終えた時点で1回だけ、その段階を選んでおく。
+  // 学生が手で選んだあとは適用しない（遅れて届いた予定で上書きしない）。選択画面のときだけ動かす。
+  // ロビーにいる間に予定が届いたら、選択画面へ戻ったときに適用する（status を依存に入れる）。
+  // 下書きから復元した段階は、適用済みとして記録して上書きしない。
+  const stageTouchedRef = useRef(false)
+  const stageAppliedForRef = useRef<string | null>(null)
+  const chooseInterviewStage = useCallback((stage: InterviewStage | '') => {
+    stageTouchedRef.current = true
+    setInterviewStage(stage)
+  }, [])
+
+  // 企業（id か名前）が変わったら、段階を指定なしに戻し、前の企業の募集職種も選んだままにしない（今の分類の先頭に戻す）。
+  // ただし同じ企業名のまま id だけ 0 と登録 ID のあいだで変わったとき（仮選択の解決や入力し直し。どちらの向きも）は
+  // 同じ企業なので、選んだ段階を残す。
+  // この effect は下の初期選択より先に置く（同じ描画で両方動くとき、戻してから選ぶ）
+  const prevCompanyRef = useRef<{ id: number; name: string } | null>(null)
+  useEffect(() => {
+    const prev = prevCompanyRef.current
+    const id = interviewCompany?.id ?? 0
+    const name = interviewCompany?.name ?? ''
+    prevCompanyRef.current = interviewCompany ? { id, name } : null
+    if (status !== 'selection') return
+    // 企業固有の職種の分類は選んだときの分類なので、その分類の先頭に戻す
+    setSelectedPosition((p) => (p.id.startsWith('job-') ? POSITIONS.find((x) => x.category === p.category) ?? POSITIONS[0] : p))
+    if (prev && prev.name === name && (prev.id === 0 || id === 0)) return
+    stageTouchedRef.current = false
+    stageAppliedForRef.current = null
+    setInterviewStage('')
+    // status は依存に入れない（ロビーから戻っただけで、学生が選び直した段階を戻さないため）
+  }, [interviewCompany?.id, interviewCompany?.name])
+
+  const scheduledStage = companyStage.scheduled
+  useEffect(() => {
+    if (status !== 'selection' || !scheduledStage || stageTouchedRef.current) return
+    const name = (interviewCompany?.name ?? '').trim()
+    // 別の企業名に対する結果や、すでに適用した企業には使わない
+    if (!name || scheduledStage.companyName !== name || stageAppliedForRef.current === name) return
+    stageAppliedForRef.current = name
+    setInterviewStage(scheduledStage.stage)
+  }, [status, scheduledStage])
+
   // リロード時: sessionStorage の下書きからロビー（企業・職種）を復元する
   useEffect(() => {
     if (loading) return
@@ -116,8 +171,10 @@ function InterviewContent() {
     const draft = loadInterviewLobbyDraft()
     if (!draft) return
     setInterviewCompany(draft.company)
-    setSelectedPosition(resolvePositionFromDraft(draft.positionId, draft.positionCategory))
+    setSelectedPosition(resolvePositionFromDraft(draft.positionId, draft.positionCategory, draft.positionTitle))
     setPositionCategory(draft.positionCategory)
+    setInterviewStage(draft.stage ?? '')
+    stageAppliedForRef.current = draft.company.name.trim()
     setStatus('lobby')
   }, [loading, searchParams])
 
@@ -129,53 +186,16 @@ function InterviewContent() {
       company: interviewCompany,
       positionId: selectedPosition.id,
       positionCategory,
+      positionTitle: selectedPosition.title,
+      stage: interviewStage,
     })
-  }, [status, interviewCompany, selectedPosition.id, positionCategory])
+  }, [status, interviewCompany, selectedPosition.id, selectedPosition.title, positionCategory, interviewStage])
 
   // 面接完了後は下書きを破棄（次回は選択画面から）
   useEffect(() => {
     if (status === 'finished') clearInterviewLobbyDraft()
   }, [status])
 
-  const retryCompaniesLoad = useCallback(() => {
-    setCompaniesRefreshKey(k => k + 1)
-  }, [])
-
-  const retryWebSearch = useCallback(() => {
-    setWebSearchRefreshKey(k => k + 1)
-  }, [])
-
-  // Load company list for selection screen (initial fetch + debounced search)
-  useEffect(() => {
-    if (loading || companySourceTab !== 'db') return
-    let cancelled = false
-    const timer = setTimeout(async () => {
-      setCompaniesLoading(true)
-      setCompaniesLoadError(null)
-      try {
-        const params = new URLSearchParams({ limit: '50', offset: '0' })
-        if (companySearch.trim()) params.set('name', companySearch.trim())
-        const r = await fetchWithTimeout(`/api/companies?${params}`, { cache: 'no-store' })
-        if (cancelled) return
-        if (!r.ok) throw new Error('企業一覧の取得に失敗しました')
-        const data = await r.json()
-        // r.json() の待ち中に検索語が変わることがある。setState 直前で
-        // 再確認して、古い一覧が最新を上書きするのを防ぐ(#1464)。
-        if (cancelled) return
-        const list: InterviewCompany[] = Array.isArray(data?.companies) ? data.companies : []
-        setAllCompanies(list)
-      } catch (e) {
-        if (cancelled) return
-        setCompaniesLoadError(
-          e instanceof Error ? e.message : '企業一覧の取得に失敗しました',
-        )
-        setAllCompanies([])
-      } finally {
-        if (!cancelled) setCompaniesLoading(false)
-      }
-    }, companySearch ? 400 : 0)
-    return () => { cancelled = true; clearTimeout(timer) }
-  }, [loading, companySearch, companySourceTab, companiesRefreshKey])
 
   // 面接傾向が出ないまま面接へ進んだ企業は、管理者が企業情報を取りに行けるよう知らせる。
   // 企業名の入力中は知らせない（入力途中の名前を載せないため）。ロビー以降に入った時点、または
@@ -205,8 +225,8 @@ function InterviewContent() {
     }
     setHintsLoading(true)
     let cancelled = false
+    const retryableError = { message: '通信状況を確認して再読み込みしてください。', retryable: true }
     const timer = setTimeout(() => {
-      setHintsLoading(true)
       void fetch('/api/companies/interview-hints', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -215,19 +235,24 @@ function InterviewContent() {
         .then(async (response) => {
           if (!response.ok) {
             const errorBody: unknown = await response.json().catch(() => null)
+            if (cancelled) return
             if (
-              typeof errorBody === 'object'
+              response.status === 429
+              && typeof errorBody === 'object'
               && errorBody !== null
               && 'code' in errorBody
               && errorBody.code === 'ai_budget_exceeded'
               && 'error' in errorBody
               && typeof errorBody.error === 'string'
             ) {
-              throw new Error(errorBody.error)
+              setHintsError({ message: errorBody.error, retryable: false })
+            } else {
+              setHintsError(retryableError)
             }
-            throw new Error('企業の面接傾向を取得できませんでした')
+            return
           }
           const data: unknown = await response.json()
+          if (cancelled) return
           if (
             typeof data !== 'object'
             || data === null
@@ -239,18 +264,14 @@ function InterviewContent() {
             || !data.top_questions.every((question) => typeof question === 'string')
             || ('company_brief' in data && typeof data.company_brief !== 'string')
           ) {
-            throw new Error('企業の面接傾向を正しく読み取れませんでした')
+            setHintsError({ message: '企業の面接傾向を正しく読み取れませんでした。', retryable: true })
+            return
           }
-          if (!cancelled) {
-            setCompanyHints(data as CompanyHints)
-            setHintsCompanyName(interviewCompany.name)
-          }
+          setCompanyHints(data as CompanyHints)
+          setHintsCompanyName(interviewCompany.name)
         })
-        .catch((error: unknown) => {
-          if (!cancelled) {
-            setCompanyHints(null)
-            setHintsError(error instanceof Error ? error.message : '企業の面接傾向を取得できませんでした')
-          }
+        .catch(() => {
+          if (!cancelled) setHintsError(retryableError)
         })
         .finally(() => { if (!cancelled) setHintsLoading(false) })
     }, 600)
@@ -261,38 +282,6 @@ function InterviewContent() {
     setHintsRefreshKey((key) => key + 1)
   }, [])
 
-  // WEB検索
-  // 失敗とヒット0件を必ず区別する。以前はどちらも空配列にしていたため、
-  // APIが落ちていても「検索結果が見つかりません」と出て、学生には
-  // その企業が存在しないように見えていた(#1447)。
-  useEffect(() => {
-    if (loading || companySourceTab !== 'web') return
-    if (!companySearch.trim()) { setWebSearchResults([]); setWebSearchError(null); return }
-    let cancelled = false
-    const ac = new AbortController()
-    const timer = setTimeout(async () => {
-      setWebSearchLoading(true)
-      setWebSearchError(null)
-      try {
-        const results = await fetchWebSearchCompanies(companySearch.trim(), ac.signal)
-        // JSON パース中に検索語が変わってクリーンアップが走ったら、
-        // この結果は古い。setState 直前で再確認して上書きを防ぐ(#1464)。
-        if (cancelled) return
-        setWebSearchResults(results)
-      } catch (e) {
-        if (cancelled || ac.signal.aborted) return
-        setWebSearchError(
-          e instanceof WebSearchError || e instanceof FetchTimeoutError
-            ? e.message
-            : '検索できませんでした。しばらくしてからもう一度お試しください。',
-        )
-        setWebSearchResults([])
-      } finally {
-        if (!cancelled) setWebSearchLoading(false)
-      }
-    }, 500)
-    return () => { cancelled = true; ac.abort(); clearTimeout(timer) }
-  }, [loading, companySearch, companySourceTab, webSearchRefreshKey])
 
   const handleBackToSelection = useCallback(() => {
     clearInterviewLobbyDraft()
@@ -351,15 +340,24 @@ function InterviewContent() {
         setSelectedPosition={setSelectedPosition}
         companyHints={companyHints}
         hintsLoading={hintsLoading}
-        hintsError={hintsError}
-        onRetryHints={retryHints}
+        hintsError={hintsError?.message}
+        onRetryHints={hintsError?.retryable ? retryHints : undefined}
         questionDurationSeconds={questionDurationSeconds}
+        companyPositions={companyStage.positions}
+        companyPositionsError={companyStage.positionsError}
+        onRetryCompanyPositions={companyStage.retryPositions}
+        scheduleError={companyStage.scheduleError}
+        onRetrySchedule={companyStage.retrySchedule}
+        interviewStage={interviewStage}
+        setInterviewStage={chooseInterviewStage}
         onStartInterview={() => {
           if (interviewCompany?.name) {
             saveInterviewLobbyDraft({
               company: interviewCompany,
               positionId: selectedPosition.id,
               positionCategory,
+              positionTitle: selectedPosition.title,
+              stage: interviewStage,
             })
           }
           setStatus('lobby')
@@ -410,6 +408,9 @@ function InterviewContent() {
         onBack={handleBackToSelection}
         consentGiven={session.consentGiven}
         onConsentChange={session.setConsentGiven}
+        resumeReferenceVisible={resume.visible}
+        resumeReference={resume.enabled}
+        onResumeReferenceChange={resume.setEnabled}
         onJoin={session.handleJoin}
       />
     )

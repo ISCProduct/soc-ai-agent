@@ -34,12 +34,17 @@ func TestOAuthCodeStore_Redeem(t *testing.T) {
 	cases := []struct {
 		name     string
 		bindHash string
-		redeemAs string
+		redeemAs []string
 		wantErr  error
 	}{
-		{"照合値が合えば中身を返す", bindHashOf(verifier), verifier, nil},
-		{"照合値が違えば拒否する", bindHashOf(verifier), "another-browser", ErrOAuthBindMismatch},
-		{"照合値なしで発行されたコードは拒否する", "", verifier, ErrOAuthBindMismatch},
+		{"照合値が合えば中身を返す", bindHashOf(verifier), []string{verifier}, nil},
+		{"照合値が違えば拒否する", bindHashOf(verifier), []string{"another-browser"}, ErrOAuthBindMismatch},
+		{"照合値なしで発行されたコードは拒否する", "", []string{verifier}, ErrOAuthBindMismatch},
+		// 受け渡し（SOCAIAGENT-988）: このホストの古い照合値と受け渡しの写しの両方を送る
+		{"候補のどれかが合えば中身を返す", bindHashOf(verifier), []string{"stale-host-verifier", verifier}, nil},
+		{"空の候補は合わない", bindHashOf(""), []string{"", "x"}, ErrOAuthBindMismatch},
+		{"候補が全部違えば拒否する", bindHashOf(verifier), []string{"a", "b"}, ErrOAuthBindMismatch},
+		{"候補なしは拒否する", bindHashOf(verifier), nil, ErrOAuthBindMismatch},
 	}
 	for storeName, store := range codeStores(t) {
 		for _, tt := range cases {
@@ -49,7 +54,7 @@ func TestOAuthCodeStore_Redeem(t *testing.T) {
 				if err != nil {
 					t.Fatalf("Issue: %v", err)
 				}
-				payload, err := store.Redeem(ctx, code, tt.redeemAs)
+				payload, err := store.Redeem(ctx, code, tt.redeemAs...)
 				if !errors.Is(err, tt.wantErr) {
 					t.Fatalf("err = %v, want %v", err, tt.wantErr)
 				}
@@ -127,5 +132,58 @@ func TestOAuthCodeStore_CodesAreUnique(t *testing.T) {
 			t.Fatalf("推測しにくい一意なコードではない: %q", code)
 		}
 		seen[code] = true
+	}
+}
+
+// Redis が不通（起動時から落ちている）でもログインが止まらず、メモリに置いて引き換えられる。
+// 復旧後は新しいコードが Redis に入る。
+func TestOAuthCodeStore_RedisDown_FallsBackToMemoryThenRecovers(t *testing.T) {
+	mr := miniredis.NewMiniRedis()
+	if err := mr.StartAddr("127.0.0.1:0"); err != nil {
+		t.Fatal(err)
+	}
+	addr := mr.Addr()
+	mr.Close()
+	rdb := redis.NewClient(&redis.Options{Addr: addr, DialerRetries: 1, MaxRetries: 1})
+	t.Cleanup(func() { _ = rdb.Close() })
+	s := NewOAuthCodeStore(rdb)
+	ctx := context.Background()
+
+	code, err := s.Issue(ctx, []byte("p1"), bindHashOf("v"))
+	if err != nil {
+		t.Fatalf("Redis 不通でも Issue は成功するべき: %v", err)
+	}
+	// 復旧する前に引き換えられる（メモリ）
+	if got, err := s.Redeem(ctx, code, "v"); err != nil || string(got) != "p1" {
+		t.Fatalf("不通中の引き換え: %q %v", got, err)
+	}
+
+	// 不通中に発行し、復旧後に引き換えてもよい
+	code2, err := s.Issue(ctx, []byte("p2"), bindHashOf("v"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mr2 := miniredis.NewMiniRedis()
+	if err := mr2.StartAddr(addr); err != nil {
+		t.Skipf("同じポートを再取得できない: %v", err)
+	}
+	t.Cleanup(mr2.Close)
+	if got, err := s.Redeem(ctx, code2, "v"); err != nil || string(got) != "p2" {
+		t.Fatalf("復旧後の引き換え（メモリで発行したコード）: %q %v", got, err)
+	}
+
+	// 復旧後に発行したコードは Redis に入る
+	code3, err := s.Issue(ctx, []byte("p3"), bindHashOf("v"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mr2.Keys()) != 1 {
+		t.Fatalf("復旧後のコードが Redis に入っていない: %v", mr2.Keys())
+	}
+	if _, err := s.Redeem(ctx, code3, "v"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Redeem(ctx, code3, "v"); !errors.Is(err, ErrOAuthCodeInvalid) {
+		t.Fatalf("再引き換えは無効のはず: %v", err)
 	}
 }

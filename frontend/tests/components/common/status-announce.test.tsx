@@ -82,12 +82,14 @@ describe('操作の結果・失敗の通知は role="alert" を明示する', ()
     ['app/ability-assessments/[sessionId]/page-content.tsx', 1], // 時間切れ（回答欄がすぐ無効になる）
     ['app/results/components/list/AnalysisErrorAlert.tsx', 1], // 分析の取得の失敗
     ['app/resume/components/ResumeResultSummary.tsx', 1], // 注記の取得の失敗
-    ['app/interview/components/InterviewSummary.tsx', 1], // 該当発言が見つからない
+    ['app/interview/components/summary/EvidenceList.tsx', 1], // 該当発言が見つからない
+    ['app/interview/components/summary/PhraseSuggestions.tsx', 1], // コピーできない
     ['components/interview/AxisComparison.tsx', 1], // 同じ回を2つ選んだ
     ['components/es/EsTemplatePanel.tsx', 1], // 例文の操作の結果
     ['components/github-skills/components/GitHubRepoSummaries.tsx', 1], // 操作の失敗
     ['components/github-skills/components/GitHubSkillsView.tsx', 1], // 読み込みの失敗
     ['app/companies/page-content.tsx', 2], // 絞り込みの選択肢・お気に入りの読み込みの失敗
+    ['app/contact/page-content.tsx', 2], // お問い合わせの送信完了・送信の失敗（SOCAIAGENT-895）
   ]
   it.each(ACTION_RESULT_FILES)('%s', (file, count) => {
     const src = readFileSync(join(root, file), 'utf8')

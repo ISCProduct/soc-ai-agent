@@ -1,5 +1,6 @@
 'use client'
 
+import { ErrorState } from '@/components/common/ErrorState'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
 import {
@@ -124,9 +125,7 @@ export default function PortfolioPage() {
           <Alert severity="info">出力する内容を1つ以上選んでください。</Alert>
         )}
         {error && (
-          <Alert severity="error" action={<Button color="inherit" size="small" onClick={() => void load(selected)}>再読み込み</Button>}>
-            {error}
-          </Alert>
+          <ErrorState title={error} onRetry={() => void load(selected)} />
         )}
         {loading && selected.length > 0 && (
           <Stack spacing={2} aria-label="ポートフォリオを読み込み中">

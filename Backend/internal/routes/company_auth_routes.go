@@ -53,6 +53,36 @@ func EchoCompanyAuth(companySecret string, users *repositories.CompanyUserReposi
 	}
 }
 
+// EchoMarkCompanyVerified は所属企業が審査済みかを context に載せる。拒否はしない。
+// 審査前でも開ける画面（学生一覧の仮名表示）が、表示を絞るかどうかを判定するために使う。
+// 企業が見つからなければ未審査として扱う。DB エラーは判定できないので 500 にする。
+func EchoMarkCompanyVerified(companies *repositories.CompanyRepository) echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			if companies == nil {
+				return echo.NewHTTPError(http.StatusServiceUnavailable, "Service Unavailable: company verification not configured")
+			}
+			companyID, ok := middleware.CompanyIDFromContext(c.Request().Context())
+			if !ok || companyID == 0 {
+				return echo.NewHTTPError(http.StatusUnauthorized, "Unauthorized")
+			}
+			verified := false
+			company, err := companies.FindByID(companyID)
+			switch {
+			case err == nil:
+				verified = company != nil && company.IsVerified
+			case errors.Is(err, repository.ErrNotFound):
+				verified = false
+			default:
+				return echo.NewHTTPError(http.StatusInternalServerError, "failed to resolve company")
+			}
+			ctx := context.WithValue(c.Request().Context(), middleware.CompanyVerifiedContextKey, verified)
+			c.SetRequest(c.Request().WithContext(ctx))
+			return next(c)
+		}
+	}
+}
+
 // EchoRequireVerifiedCompany は審査前の企業が学生情報を見たりスカウトを送ったりできないようにする。
 //
 // 公開登録は審査前でもJWTを返す（プロフィール整備のため）。学生検索・分析・スカウトは
@@ -122,7 +152,8 @@ func SetupCompanyAuthRoutes(
 	// 学生検索・分析とスカウトは審査完了まで開けない。
 	// 求人や自社プロフィールは審査前でも編集できる。
 	verified := portal.Group("", EchoRequireVerifiedCompany(companies))
-	verified.GET("/students", studentController.List)
+	// 学生一覧だけは審査前でも開く。審査前は仮名で表示し、詳細・タグ・AI 検索・スカウトは開けない（SOCAIAGENT-907）。
+	portal.GET("/students", studentController.List, EchoMarkCompanyVerified(companies))
 	verified.POST("/students/semantic-search", studentController.SemanticSearch)
 	verified.GET("/students/:userID", studentController.Detail)
 	verified.POST("/students/:userID/tags", studentController.AddTag)
@@ -138,6 +169,9 @@ func SetupCompanyAuthRoutes(
 		portal.GET("/applications", applicationController.List)
 		// 選考ステータスの変更は破壊的操作なので owner のみ（コントローラ側で判定）。
 		portal.PATCH("/applications/:id/status", applicationController.UpdateStatus)
+		// 本選考の選考ステップと面接の予定（SOCAIAGENT-911）。owner のみ（コントローラ側で判定）。
+		portal.PATCH("/applications/:id/stage", applicationController.UpdateStage)
+		portal.POST("/applications/:id/interviews", applicationController.CreateInterview)
 	}
 
 	// 求人管理 (#1321)。一覧は全員、作成・編集・公開・削除は owner のみ

@@ -61,6 +61,9 @@ func main() {
 	scoreRepo := repositories.NewUserWeightScoreRepository(db)
 	companyRepo := repositories.NewCompanyRepository(db)
 	matchRepo := repositories.NewUserCompanyMatchRepository(db)
+	// 注意（SOCAIAGENT-850）: ここでは SetJobPreferenceReader / SetPreferenceReader を設定しない。
+	// 再計算すると、本人の希望による段（preference_tier / preference_checks）が 0 に上書きされ、
+	// 推薦一覧は志向の近さだけの並びに戻る。希望の段を残したいときは、サーバーと同じ読み手を設定してから回す。
 	svc := matching.NewMatchingService(scoreRepo, companyRepo, matchRepo, nil)
 
 	rematched := 0
@@ -70,7 +73,7 @@ func main() {
 			continue
 		}
 		rematched++
-		matches, err := matchRepo.FindTopMatchesByUserAndSession(p.UserID, p.SessionID, 5)
+		matches, err := matchRepo.FindTopMatchesByScore(context.Background(), p.UserID, p.SessionID, 5)
 		if err == nil && len(matches) > 0 {
 			fmt.Printf("rematch ok user=%d session=%s top=%.1f axes=%d\n",
 				p.UserID, p.SessionID, matches[0].MatchScore, matches[0].MatchedAxisCount)

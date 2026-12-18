@@ -17,6 +17,7 @@ import GitHubSkills from '@/components/github-skills'
 import { GrowthHistoryCard } from '@/components/profile/GrowthHistoryCard'
 import { ScoutPreferencesCard } from '@/components/profile/ScoutPreferencesCard'
 import { TrainingConsentCard } from '@/components/profile/TrainingConsentCard'
+import { TechnologySkillsCard } from '@/components/profile/TechnologySkillsCard'
 import { DeleteAccountDialog } from '@/components/profile/DeleteAccountDialog'
 import { ABOVE_BOTTOM_NAV_SX, SNACKBAR_AUTO_HIDE_MS } from '@/lib/sidebar-nav'
 import { PageLoading } from '@/components/common/PageLoading'
@@ -27,6 +28,7 @@ import { useDeleteAccount } from './useDeleteAccount'
 import { ProfileSummaryCard } from './components/ProfileSummaryCard'
 import { ProfileEditForm } from './components/ProfileEditForm'
 import { GoogleCalendarCard } from './components/GoogleCalendarCard'
+import { NotificationSettingsCard } from './components/NotificationSettingsCard'
 import { AccountSection } from './components/AccountSection'
 
 // 編集フォーム・Google カレンダー連携・退会は、フック（use*.ts）と components/ に分けている（SOCAIAGENT-539）。
@@ -155,6 +157,13 @@ function ProfilePageContent() {
         </Box>
       </Container>
 
+      {/* 技術の3段階自己評価（SOCAIAGENT-920）。ゲストアカウントは非表示 */}
+      {!isGuest && (
+        <Container maxWidth="lg" sx={{ mb: 4 }}>
+          <TechnologySkillsCard />
+        </Container>
+      )}
+
       {/* スカウト設定（希望条件・企業への公開同意）#1094。ゲストアカウントは非表示 */}
       {!isGuest && (
         <Container maxWidth="lg" sx={{ mb: 4 }}>
@@ -164,6 +173,13 @@ function ProfilePageContent() {
       {!isGuest && (
         <Container maxWidth="lg" sx={{ mb: 4 }}>
           <TrainingConsentCard />
+        </Container>
+      )}
+
+      {/* 予定の通知の設定（SOCAIAGENT-603） */}
+      {!isGuest && (
+        <Container maxWidth="lg" sx={{ mb: 4 }}>
+          <NotificationSettingsCard />
         </Container>
       )}
 
@@ -182,6 +198,7 @@ function ProfilePageContent() {
         open={deleteAccount.open}
         deleting={deleteAccount.deleting}
         error={deleteAccount.error}
+        onDismissError={deleteAccount.dismissError}
         onClose={deleteAccount.close}
         onConfirm={deleteAccount.confirm}
       />

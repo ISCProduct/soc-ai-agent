@@ -27,14 +27,15 @@ function isoAtJstMidnight30(day: number): string {
   return new Date(Date.UTC(now.getFullYear(), now.getMonth(), day - 1, 15, 30)).toISOString()
 }
 
-function mockFetch(events: Ev[], options: { getStatus?: number; saveFails?: 'network' | number } = {}) {
+function mockFetch(events: Ev[], options: { getStatus?: number; refreshedEvents?: Promise<Ev[]>; saveFails?: 'network' | number } = {}) {
   const calls: Array<{ url: string; method: string; body?: unknown }> = []
   global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET'
     calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : undefined })
     if (method === 'GET') {
       const status = options.getStatus ?? 200
-      return { ok: status < 400, status, json: async () => events, text: async () => '' } as Response
+      const data = calls.length > 1 && options.refreshedEvents ? await options.refreshedEvents : events
+      return { ok: status < 400, status, json: async () => data, text: async () => '' } as Response
     }
     if (options.saveFails === 'network') throw new TypeError('Failed to fetch')
     const status = typeof options.saveFails === 'number' ? options.saveFails : 200
@@ -82,6 +83,16 @@ describe('選考スケジュールの画面', () => {
     expect(within(screen.getByRole('region', { name: '次の予定' })).getByText('今後の予定はありません')).toBeInTheDocument()
   })
 
+  it('空の月から予定を追加すると、日時が空の追加ダイアログを開く', async () => {
+    mockFetch([])
+    render(<PageContent />)
+
+    fireEvent.click(await screen.findByRole('button', { name: '予定を追加' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'イベントを追加' })
+    expect(within(dialog).getByLabelText(/^日時/)).toHaveValue('')
+  })
+
   it('UTC では前日になる時刻の予定も、一覧には日本時間の日付と時刻で出す（#137）', async () => {
     mockFetch([event()])
     render(<PageContent />)
@@ -125,9 +136,11 @@ describe('選考スケジュールの画面', () => {
   })
 
   it('予定を追加すると、入力した日本時間を UTC の ISO にして POST し、一覧を取り直す', async () => {
-    const calls = mockFetch([])
+    let resolveRefresh: (events: Ev[]) => void = () => {}
+    const refreshedEvents = new Promise<Ev[]>((resolve) => { resolveRefresh = resolve })
+    const calls = mockFetch([event()], { refreshedEvents })
     render(<PageContent />)
-    await screen.findByText('この月の予定はまだありません')
+    await screen.findAllByText('サンプル株式会社')
     const dialog = openAddDialog()
     expect(within(dialog).getByText('イベントを追加')).toBeInTheDocument()
     fireEvent.change(within(dialog).getByLabelText(/企業名/), { target: { value: 'テスト商事' } })
@@ -139,6 +152,11 @@ describe('選考スケジュールの画面', () => {
     expect(post.url).toBe('/api/schedule')
     expect(post.body).toMatchObject({ company_name: 'テスト商事', scheduled_at: '2026-12-01T01:00:00.000Z' })
     await waitFor(() => expect(calls.filter((c) => c.method === 'GET').length).toBe(2))
+    expect(screen.queryByLabelText('予定を読み込み中')).not.toBeInTheDocument()
+    expect(screen.getAllByText('サンプル株式会社').length).toBeGreaterThan(0)
+
+    await act(async () => { resolveRefresh([event(), event({ id: 8, company_name: 'テスト商事' })]) })
+    expect(screen.getAllByText('テスト商事').length).toBeGreaterThan(0)
   })
 
   it('予定を編集すると、日時を日本時間で出し、PUT で保存する', async () => {
@@ -159,11 +177,21 @@ describe('選考スケジュールの画面', () => {
     expect(put.body).toMatchObject({ scheduled_at: isoAtJstMidnight30(15) })
   })
 
-  it('一覧を取れなかったら、エラーを出す', async () => {
+  it('一覧の初回取得とエラーからの再読み込み中に読み込み表示を出す', async () => {
     mockFetch([], { getStatus: 500 })
     render(<PageContent />)
-    expect(await screen.findByRole('alert')).toHaveTextContent('スケジュールを取得できませんでした。ページを再読み込みしてください。')
+    expect(screen.getByRole('status', { name: '予定を読み込み中' })).toBeInTheDocument()
+    expect(await screen.findByText('スケジュールの取得に失敗しました')).toBeInTheDocument()
     expect(screen.queryByText('今後の予定はありません')).not.toBeInTheDocument()
+    let resolveRetry: (response: Response) => void = () => {}
+    jest.mocked(global.fetch).mockReturnValueOnce(new Promise<Response>((resolve) => { resolveRetry = resolve }))
+
+    fireEvent.click(screen.getByRole('button', { name: '再読み込み' }))
+    expect(screen.getByRole('status', { name: '予定を読み込み中' })).toBeInTheDocument()
+    await act(async () => { resolveRetry({ ok: true, json: async () => [] } as Response) })
+
+    expect(await screen.findByText('この月の予定はまだありません')).toBeInTheDocument()
+    expect(screen.queryByRole('status', { name: '予定を読み込み中' })).not.toBeInTheDocument()
   })
 
   describe('次の予定の時刻更新', () => {

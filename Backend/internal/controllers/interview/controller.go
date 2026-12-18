@@ -493,7 +493,9 @@ func (c *InterviewController) Turn(ctx echo.Context) error {
 	}
 
 	result, err := c.interviewService.Turn(
-		interviewsvc.WithCompanyQuestionHints(r.Context(), questionHints),
+		interviewsvc.WithResumeReference(
+			interviewsvc.WithInterviewStage(interviewsvc.WithCompanyQuestionHints(r.Context(), questionHints), interviewsvc.ParseInterviewStage(r.FormValue("stage"))),
+			r.FormValue("resume_reference") == "true"),
 		userID,
 		sessionID,
 		audioData,
@@ -567,6 +569,10 @@ func (c *InterviewController) StartTurn(ctx echo.Context) error {
 		TotalQuestions          int      `json:"total_questions"`
 		QuestionElapsedSeconds  int      `json:"question_elapsed_seconds"`
 		QuestionDurationSeconds int      `json:"question_duration_seconds"`
+		// 面接の段階（first/second/final。SOCAIAGENT-853）。不明な値は指定なしとして扱う
+		Stage string `json:"stage"`
+		// 履歴書の参照（#2274）。ロビーで参照の表示を見て有効のまま始めたときだけ true。未指定は参照しない
+		ResumeReference bool `json:"resume_reference"`
 	}
 	if err := ctx.Bind(&req); err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, "invalid request body")
@@ -576,7 +582,9 @@ func (c *InterviewController) StartTurn(ctx echo.Context) error {
 	}
 
 	result, err := c.interviewService.StartTurn(
-		interviewsvc.WithCompanyQuestionHints(ctx.Request().Context(), req.QuestionHints),
+		interviewsvc.WithResumeReference(
+			interviewsvc.WithInterviewStage(interviewsvc.WithCompanyQuestionHints(ctx.Request().Context(), req.QuestionHints), interviewsvc.ParseInterviewStage(req.Stage)),
+			req.ResumeReference),
 		userID,
 		sessionID,
 		req.CompanyName,

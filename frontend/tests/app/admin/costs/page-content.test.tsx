@@ -15,11 +15,19 @@ const RED = PALETTE.error.main
 // SOCAIAGENT-546 / #2089: API コストモニタリングの画面（集計の表示・グラフと表の空・エラーの分岐）を確かめる
 
 let mockPlatformReady = true
+const mockReplace = jest.fn()
+jest.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: mockReplace }),
+}))
+
 jest.mock('@/lib/admin/use-require-platform-admin', () => ({
   useRequirePlatformAdmin: () => mockPlatformReady,
 }))
 
-let mockStoredUser: { is_admin: boolean; email: string } | null = { is_admin: true, email: 'admin@example.com' }
+let mockStoredUser: { is_admin: boolean; is_staff?: boolean; email: string } | null = {
+  is_admin: true,
+  email: 'admin@example.com',
+}
 jest.mock('@/lib/auth', () => ({
   authService: {
     getStoredUser: () => mockStoredUser,
@@ -64,6 +72,7 @@ const SUMMARY = {
       { user_id: 42, total_cost_usd: 1.2, total_duration_seconds: 600, session_count: 3, total_input_audio_tokens: 100, total_output_audio_tokens: 200, total_input_text_tokens: 0, total_output_text_tokens: 0 },
     ],
   },
+  interview_capacity: { active: 3, limit: 10, org_limit: 4 },
 }
 
 // Backend はどの表も古い順で返し、画面が新しい順に並べ替える
@@ -150,7 +159,7 @@ describe('API コストモニタリングの画面', () => {
     jest.restoreAllMocks()
   })
 
-  it('4つの API を管理者のメールつきで呼び、KPI（今月・過去30日の合計とコール数・Realtime・企業 Search）を出す', async () => {
+  it('4つの API を管理者のメールつきで呼び、各 KPI を表示する', async () => {
     const fetchMock = mockFetch()
     render(<PageContent />)
 
@@ -169,6 +178,8 @@ describe('API コストモニタリングの画面', () => {
     expect(kpiValue('過去30日 APIコール数')).toHaveTextContent(/^33$/)
     expect(kpiValue('Realtime 今月コスト')).toHaveTextContent(/^\$3\.2500$/)
     expect(screen.getByText('active: 2')).toBeInTheDocument()
+    expect(kpiValue('面接 同時数')).toHaveTextContent(/^3$/)
+    expect(screen.getByText('上限: 10（学校ごと 4）')).toBeInTheDocument()
     // 観察モード（enforce: false）なら残りに印を付ける
     expect(kpiValue('企業 Search 今月')).toHaveTextContent(/^1,900 \/ 2,000$/)
     expect(screen.getByText('残 100 (observe)')).toBeInTheDocument()
@@ -317,20 +328,13 @@ describe('API コストモニタリングの画面', () => {
     expect(costCalls(fetchMock)).toEqual([])
   })
 
-  it('保存されている利用者が管理者でなければ、トップ（/）へ移り、コストの API は呼ばない', async () => {
-    mockStoredUser = { is_admin: false, email: 'student@example.com' }
-    // jsdom はページの移動を実装しておらず、location.href に入れると「Not implemented: navigation」を出す。
-    // window.location は差し替えられないため、この知らせで移ろうとしたことを確かめる
-    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
-    const initialUrl = window.location.href
-    window.history.pushState({}, '', '/admin/costs')
+  it('保存されている利用者が職員のみなら、何も描かずにトップ（/）へ移る', () => {
+    mockStoredUser = { is_admin: false, is_staff: true, email: 'staff@example.com' }
     const fetchMock = mockFetch()
-    render(<PageContent />)
+    const { container } = render(<PageContent />)
 
-    await waitFor(() =>
-      expect(consoleError.mock.calls.some((args) => String(args[0]).includes('Not implemented: navigation'))).toBe(true),
-    )
+    expect(mockReplace).toHaveBeenCalledWith('/')
+    expect(container).toBeEmptyDOMElement()
     expect(costCalls(fetchMock)).toEqual([])
-    window.history.pushState({}, '', initialUrl)
   })
 })

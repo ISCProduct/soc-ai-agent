@@ -1,5 +1,7 @@
 'use client'
 
+import { ErrorState } from '@/components/common/ErrorState'
+import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import NextLink from 'next/link'
 import {
@@ -33,6 +35,7 @@ import {
   type CompanySearchResult,
 } from '@/lib/company-search'
 import { ProvenanceBadge } from '@/components/company/ProvenanceBadge'
+import { BasicOnlyCaption } from '@/components/company/BasicOnlyNotice'
 import { classifyProvenance } from '@/lib/company/provenance'
 
 /**
@@ -203,11 +206,9 @@ export default function CompanySearchPage() {
           </Alert>
         )}
         {error && (
-          <Alert severity="error" sx={{ mb: 2 }} action={<Button color="inherit" size="small" onClick={() => void load(filter)}>再読み込み</Button>}>
-            {error}
-          </Alert>
+          <ErrorState title={error} onRetry={() => void load(filter)} />
         )}
-        {favoriteError && <Alert severity="error" sx={{ mb: 2 }}>{favoriteError}</Alert>}
+        {favoriteError && <ErrorAlert error={favoriteError} sx={{ mb: 2 }} onClose={() => setFavoriteError('')} />}
         {favoritesLoadFailed && result && !error && (
           <Alert role="alert"
             severity="warning"
@@ -255,6 +256,7 @@ export default function CompanySearchPage() {
                                 {c.description}
                               </Typography>
                             )}
+                            {c.basic_only && <BasicOnlyCaption />}
                           </CardContent>
                         </CardActionArea>
                         {/* AI 補完の紹介文を確認済みの事実に見せない（詳細画面と同じ判定）。ツールチップを開けるようリンクの外に置く */}

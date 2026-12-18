@@ -28,7 +28,7 @@ from services.sanitize import (
 from services import query_cache
 from services import usage_meter
 from services.deadline import run_with_deadline
-from services.settings import DEFAULT_SEARCH_LOG_DIR
+from services.settings import DEFAULT_SEARCH_LOG_DIR, env_int
 
 logger = logging.getLogger("main")
 
@@ -178,7 +178,7 @@ def _domain_trust_score(domain: str, company_name: str) -> float:
     if not domain:
         return 0.5
     d = domain.lower()
-    # 日本語文字（ひらがな・カタカナ・漢字）も保持する（sanitize.py の許可文字集合と揃える）。
+    # ドメイン照合用。企業名の許可文字（sanitize.py）とは別に、公式ドメイン判定に使う文字だけ残す。
     # そうしないと日本語企業名では cn が常に空文字列になり、公式ドメインの信頼度ブーストが機能しない。
     cn = re.sub(r"[^0-9a-zぁ-んァ-ン一-龥ー々〆ヵヶ]", "", company_name.lower())
     # 高評価: 企業名がドメインに含まれる（公式サイトの可能性）
@@ -459,21 +459,10 @@ DEFAULT_SEARCH_LOG_BACKUPS = 3
 _search_log_lock = threading.Lock()
 
 
-def _env_int(name: str, default: int, minimum: int) -> int:
-    raw = os.getenv(name, "").strip()
-    if not raw:
-        return default
-    try:
-        return max(minimum, int(raw))
-    except ValueError:
-        logger.warning("invalid %s=%r; using %d", name, raw, default)
-        return default
-
-
 def _rotate_search_log(log_path: str) -> None:
     """上限を超えていたら世代を送る（呼び出し側でロックを持つこと）。"""
-    max_bytes = _env_int("RAG_SEARCH_LOG_MAX_BYTES", DEFAULT_SEARCH_LOG_MAX_BYTES, 1)
-    backups = _env_int("RAG_SEARCH_LOG_BACKUPS", DEFAULT_SEARCH_LOG_BACKUPS, 0)
+    max_bytes = env_int("RAG_SEARCH_LOG_MAX_BYTES", DEFAULT_SEARCH_LOG_MAX_BYTES, 1)
+    backups = env_int("RAG_SEARCH_LOG_BACKUPS", DEFAULT_SEARCH_LOG_BACKUPS, 0)
     try:
         if os.path.getsize(log_path) < max_bytes:
             return

@@ -4,7 +4,7 @@
 
 | 変数 | 説明 |
 |------|------|
-| `REDIS_URL` | 例 `redis://localhost:6379/0`。設定時はIP/利用者単位のレート制限（ログイン・Guest AI・面接/チャット/履歴書のAI呼び出し等）を全タスクで共有。未設定時はインメモリレート制限 + `go func` / in-process channel |
+| `REDIS_URL` | 例 `redis://localhost:6379/0`。設定時はIP/利用者単位のレート制限（ログイン・Guest AI・面接/チャット/履歴書のAI呼び出し等）を全タスクで共有。未設定時（または URL 不正時）はインメモリレート制限 + `go func` / in-process channel。設定済みなら起動時に不通でも、復旧後は自動で Redis を使う |
 
 ## ローカル
 
@@ -18,17 +18,88 @@ compose の `backend` サービスは `redis` に依存し、既定で `REDIS_UR
 ## 配置方針
 
 - Redis は **Backend と別コンテナ**（同梱しない）
-- staging/prod は ElastiCache または別 ECS サービス推奨（サイドカー同一タスクは非推奨）
+- 本番は共有 ElastiCache Serverless（Valkey 8。`infra/terraform/environments/prod/elasticache.tf` の `aws_elasticache_serverless_cache.valkey`）が正（SOCAIAGENT-978）。
+  `REDIS_URL` は `rediss://app:<パスワード>@<serverless endpoint>:6379/0`。Serverless は AUTH トークンが使えず RBAC 必須なので、URL にユーザー名（`app`）が入る。go-redis / asynq ともユーザー名・パスワード・TLS を引き継いで接続する
+  パスワード入りなので ECS タスク定義では `environment` ではなく `secrets`（Secrets Manager `soc-app/redis-url` の `redis_url` キー）で渡す
+- ユーザーグループは `app`（全コマンド・全キー・全チャンネル）と、無効にした `default` の2人。パスワードは `random_password.valkey_app_a` / `_b`（英数字48文字、ユーザーは両方を受け付け、URL には `valkey_app_active` の側を入れる）で、tfstate に平文で残るため state のアクセス権で守る
+- パラメータグループが無く noeviction は置けない。保存容量の上限（1GB）に達すると TTL 付きのキーだけを LRU で消し、消せなければ書き込みを OOM で拒否する。asynq のキューは TTL を持たないので黙って消えない。上限の75%で CloudWatch アラーム（`valkey-storage` / `valkey-ecpu`）が SNS に通知する
+- Serverless では `KEYS`・`CLIENT LIST`・`MEMORY` などが使えない。asynq の `Inspector.GetQueueInfo`（内部で `MEMORY USAGE`）は使わないこと。今使っているのは `GetTaskInfo` / `DeleteTask` だけ
+- 本番の同一タスク内 redis サイドカーは、下の切替で廃止する（全タスクで共有 Redis を正にするため）
+- SG は backend タスクの SG からの 6379 のみ
+- #2809（SOCAIAGENT-820）のノード型（replication group）は本番に一度も apply されないまま Serverless に置き換え、定義も消した。本番はサイドカーから直接 Serverless へ移る
+- staging はこの対象外（別構成）
+
+## 本番切替・ロールバック（サイドカー → Serverless。SOCAIAGENT-820 / 978）
+
+切替で失われるもの: 旧サイドカー上の未処理 asynq ジョブ（`interview:report` / メール等）とレート制限カウンタ。
+どちらも再構築可能。ただし回復の仕方はジョブの種類で異なる:
+
+- `interview:report`: `POST /api/interviews/:id/report/regenerate` で再投入して回復する
+- `email:*`: 上の再生成 API では**回復しない**。運営側からの再送手段は無く、利用者が再度要求すると新しいトークンで送り直される
+  - `email:verification` / `email:reverification`: 認証メールの再送（`POST /api/auth/resend-verification`）
+  - `email:registration`: 登録画面からもう一度仮登録する（`POST /api/auth/register`。前回の仮登録は消える）
+  - `email:password_reset`: パスワード再設定をもう一度要求する（`POST /api/auth/forgot-password`）
+- レート制限カウンタ: 窓が過ぎれば元に戻る
+
+切替は面接の少ない時間帯に行う。apply は CD（`.github/workflows/terraform-prod.yml`）が main への push で行う。
+
+1. plan の要約で、**この PR 由来の差分**が、Serverless キャッシュ・ElastiCache ユーザー2件とユーザーグループ・SG・パスワード・`soc-app/redis-url` secret・アラーム2件の追加と、backend タスク定義（`REDIS_URL` を `secrets` へ移動・redis コンテナ削除）・実行ロールの secret 読み取り権限の変更だけであることを確認して承認する。
+   同じ apply には develop に先に入った別課題の差分も乗る（frontend・rag-review などのタスク定義の置換が出ることがある）。それらは [terraform-apply-runbook.md](./terraform-apply-runbook.md) §5 のとおり、対象と理由を確かめてから承認する
+2. タスク定義は secret の値（Serverless の接続先）ができてから作られる（`main.tf` は `aws_secretsmanager_secret_version.redis_url` を参照）。Serverless の作成で数分かかる
+3. **apply だけでは稼働中の backend は入れ替わらない**（ECS サービスは `task_definition` を `ignore_changes` している）。
+   CD の apply は同じ push の本番デプロイの後に走るので、切替が起きるのは次の本番デプロイか、
+   [operations.md](./operations.md)「本番タスク定義へ反映する」の手順で backend を新リビジョンへ切り替えたとき。これを利用の少ない時間帯に行う
+4. 確認: backend のログに `[redis] connected (rediss://...)` が出ること。
+   **`起動時に Redis に繋がらない` が出たら、そのタスクは起動時点で接続できていない**（アプリは止まらずメモリで動き続けるので気づきにくい）。復旧すれば再起動なしで自動的に Redis へ切り替わる
+5. 2タスクとも上記ログが出ていること、新規登録メール・面接レポートのジョブが処理されることを確認してから完了とする
+
+### パスワードのローテーション
+
+ElastiCache ユーザー `app` は2つのパスワード（`random_password.valkey_app_a` / `_b`）を同時に受け付ける。
+`soc-app/redis-url` に入るのは変数 `valkey_app_active`（既定 `a`）の側だけ。新旧を重ねて切り替えるので、切替中も認証は失敗しない。
+
+Secrets Manager の version の置換は CD が止める対象なので、手元で次の順に行う（以下は現行が `a` の例。`b` のときは a/b を読み替える）:
+
+1. **非現行側だけ**を作り直す: `terraform plan -replace=random_password.valkey_app_b -out=tf.plan`。
+   差分が `random_password.valkey_app_b` の置換と ElastiCache ユーザー `app` の変更だけで、`soc-app/redis-url` に差分が無いことを確かめて apply する。
+   ユーザーは旧（a）と新（b）の両方を受け付けるので、稼働中のタスクはそのまま動く。**現行側（a）を -replace しない**（稼働中のタスクが認証に失敗する）
+2. 現行を切り替える: `valkey_app_active = "b"` にして `terraform plan -out=tf.plan`。
+   差分が `aws_secretsmanager_secret_version.redis_url` の置換（または変更）と、それを参照する backend タスク定義の置換だけで、
+   `aws_secretsmanager_secret`（secret 本体）の destroy / replace が無いことを承認者が確かめてから apply する（[terraform-apply-runbook.md](./terraform-apply-runbook.md) §3「止める条件」の例外）
+3. 変数の正（Secrets Manager `soc-app/terraform-prod` の tfvars）の `valkey_app_active` も同じ値に更新する。更新しないと次の CD の apply で元の側へ戻る
+4. backend を新リビジョンへ切り替える（[operations.md](./operations.md)「本番タスク定義へ反映する」）。切替前後のどちらのタスクも認証できる
+
+旧パスワード（a）は次のローテーションで作り直されるまで有効のまま残る。漏えいなどですぐ無効にしたいときは、手順4の後に手順1と同じ要領で a を -replace する。
+
+ロールバック（問題があれば）:
+
+- backend のタスク定義を `REDIS_URL=redis://localhost:6379/0` と redis サイドカーに戻す変更を apply し、上の手順3と同じく backend を新リビジョンへ切り替えれば、切替前に戻る
+- 戻した時点で Serverless 上のキューは使われなくなり、未処理ジョブは消える。レポートは再生成 API で、メールは利用者の再要求で回復する（上の「切替で失われるもの」参照）
+- 切替後に Redis が不通でもアプリは止まらない（レート制限は各タスクのメモリで判定、ジョブは channel にフォールバック）
 
 ## ジョブ
 
 | タスク | リトライ | 備考 |
 |--------|----------|------|
 | `email:*` | 5 | critical キュー |
+| `email:company_invite` / `email:company_password_reset` / `email:scout_offer` | 5 | critical キュー / 企業担当者の招待・企業パスワード再設定・スカウト通知（SOCAIAGENT-953）。下の「企業向けメール」参照 |
 | `interview:report` | 3 | default キュー / セッション単位で重複排除（`asynq.TaskID`） |
-| `matching:recalculate` | 5 | default キュー / 面接レポート・履歴書レビュー後の再マッチング（SOCAIAGENT-824）。`asynq.TaskID` + `ProcessIn(10秒)` で同一 (user, org, session) の待機中を束ね、実行中に来た更新は Redis の pending フラグに溜め、終了後に1件だけ再投入する（並走で古いスコアが上書きするのを防ぐ。`asynq.Unique` は active 中もロックを保持し更新を捨てるため不使用） |
+| `matching:recalculate` | 2（試行3回） | **matching キュー**（専用のワーカー。1タスクの並行数 2）/ チャット・面接レポート・履歴書レビュー後の再マッチング（SOCAIAGENT-824・954）。計算は長い（最悪20分規模・1回の上限30分）ので、critical・default とは別の枠で動かし、メール・面接レポートを待たせない。`asynq.TaskID` + `ProcessIn(10秒)` で同一 (user, session) の待機中を束ね（組織 ID は経路で食い違い得るので枠に入れず、費用の配賦先としてペイロードにだけ載せる）、実行中に来た更新は Redis の pending フラグに溜め、ジョブが active を抜けてから1件だけ再投入する（並走で古いスコアが上書きするのを防ぐ。`asynq.Unique` は active 中もロックを保持し更新を捨てるため不使用）。チャットからの投入だけ、最新の会話で計算できた後に品質評価（`diagnosis:quality`）を1回投入する |
 
 失敗はログ `[queue] task failed`。asynq の archive（DLQ）に保持。
+
+### 企業向けメール（SOCAIAGENT-953）
+
+企業担当者の招待・企業パスワード再設定・スカウト通知のメールは、API ではジョブを投入するだけにし、送信はワーカーが行う（API はメール送信を待たない）。
+
+- ペイロードは ID（`company_user_id`、スカウトは `scout_id` と `user_id`）と、暗号化した `sealed`（招待・再設定はトークン、スカウトは学生向けの本文）だけ。宛先・氏名はワーカーが DB から読む
+- 暗号鍵は `TOKEN_ENCRYPTION_KEY` から HKDF で用途専用に導出し、暗号文はジョブの種別と ID に結びつける（別のジョブへ付け替えると復号できない）
+- 送信エラーをジョブ・ログに残すときは、文中のメールアドレスを伏せる
+- 完了したジョブは残さない（`Retention` なし）
+- ワーカーは送る前に、トークンが今も有効か（再招待・再発行・使用済み・期限切れ・無効化でないか）、スカウト・学生が残っていてブロック・非公開にされていないかを確かめ、該当しなければ送らずに完了する
+- 送信失敗はエラーを返して再試行させる。壊れた・復号できないペイロードは `asynq.SkipRetry`
+- Redis が無い、投入に失敗した、`TOKEN_ENCRYPTION_KEY` が未設定のときは、従来どおり API から直接送る（企業パスワード再設定は従来どおりリクエストの外で送る）
+- `TOKEN_ENCRYPTION_KEY` を変えるときは、企業向けメールのジョブ（`email:company_*` / `email:scout_offer`）が critical キューに残っていないこと（pending・retry が空）を確かめてから変える
 
 ## 失敗時のリトライ / DLQ 方針（SOCAIAGENT-824）
 
@@ -119,7 +190,8 @@ Redis 障害中に Redis ロックは使えないので、ここでは正しさ�
 
 ## フォールバック
 
-Redis 不通時:
+Redis に繋がらないとき（起動時・起動後とも）、アプリは止まらずインメモリで動作する（レート制限・OAuth コードはタスク内メモリ、ジョブは従来の `go func` / channel）。
+Redis が復旧すれば、タスクを再起動しなくても Redis の利用に戻る。
 
-- レート制限: そのタスクのインメモリ制限器（同じ窓・上限）で判定を続ける。制限は外さない（タスクごとの計数になる）
-- ジョブ: エンキュー失敗時は従来の `go func` / channel にフォールバック
+- 起動ログの `[redis] connected` で接続を、`起動時に Redis に繋がらない` で未接続を確認できる
+- 復旧しないときは URL・SG・証明書を確認する

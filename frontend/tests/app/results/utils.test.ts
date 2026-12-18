@@ -9,13 +9,28 @@ import {
   buildEsRewriteQuery,
   buildInterviewQuery,
   collectRelatedCompanyIds,
+  industryLabel,
+  locationLabel,
   getTopCategoryScores,
   mapAnalysisScores,
   mapRecommendationToCompany,
+  parseAnalysisResponse,
   resolveCompanyNameFromRelations,
 } from '@/app/results/utils'
 
 describe('mapRecommendationToCompany', () => {
+  it('業種・所在地が無い企業を、既定値で埋めない（希望の条件を満たすように見せない）', () => {
+    const company = mapRecommendationToCompany({ id: 1, category_name: 'A社' }, 0)
+    expect(company.industry).toBe('')
+    expect(company.location).toBe('')
+    expect(industryLabel(company)).toBe('業種の情報なし')
+    expect(locationLabel(company)).toBe('所在地の情報なし')
+    expect(new URLSearchParams(buildInterviewQuery(company)).has('industry')).toBe(false)
+    const known = mapRecommendationToCompany({ id: 2, category_name: 'B社', industry: '製造業', location: '愛知県' }, 1)
+    expect(industryLabel(known)).toBe('製造業')
+    expect(locationLabel(known)).toBe('愛知県')
+  })
+
   it('「合う／合わない」は、知っている値だけを持つ', () => {
     expect(mapRecommendationToCompany({ id: 1, category_name: 'A社', feedback: 'fit' }, 0).feedback).toBe('fit')
     expect(mapRecommendationToCompany({ id: 1, category_name: 'A社', feedback: 'unfit' }, 0).feedback).toBe('unfit')
@@ -97,8 +112,9 @@ describe('mapRecommendationToCompany', () => {
 
     expect(company.id).toBe('3')
     expect(company.name).toBe('企業 3')
-    expect(company.industry).toBe('IT・ソフトウェア')
-    expect(company.location).toBe('東京都')
+    // 業種・所在地は既定値で埋めない（表示側で「情報なし」にする）
+    expect(company.industry).toBe('')
+    expect(company.location).toBe('')
     expect(company.employees).toBe('未定')
     expect(company.description).toBe('詳細情報は準備中です')
     expect(company.matchScore).toBe(0)
@@ -110,6 +126,12 @@ describe('mapRecommendationToCompany', () => {
 
   it('ID が大文字の場合も解決する', () => {
     expect(mapRecommendationToCompany({ ID: 42, name: 'A' }, 0).id).toBe('42')
+  })
+
+  it('企業ID・企業名の優先順位と、根拠軸数の 0 を維持する', () => {
+    expect(mapRecommendationToCompany({
+      id: '12', ID: 42, category_name: 'A社', name: '旧名', matched_axis_count: 0,
+    }, 0)).toMatchObject({ id: '12', name: 'A社', matchedAxisCount: 0 })
   })
 })
 
@@ -201,6 +223,26 @@ describe('mapAnalysisScores', () => {
       interest: 50,
       aptitude: 0,
       future: 100,
+    })
+  })
+
+  it('旧形式の数値文字列を変換し、欠けたスコアを 0 にする', () => {
+    expect(mapAnalysisScores({ job_score: '0.5' })).toEqual({ job: 50, interest: 0, aptitude: 0, future: 0 })
+  })
+})
+
+describe('parseAnalysisResponse', () => {
+  it('有効な職種候補とコメントだけを残し、壊れたスコアを 0 にする', () => {
+    expect(parseAnalysisResponse({
+      job_suitability_comment: ['不正なコメント'],
+      score_comment: '分析コメント',
+      scores: { job_score: 0.5, interest_score: {} },
+      suggested_roles: [null, { title: '開発職', reason: '希望と一致' }, { title: '営業職' }],
+    })).toEqual({
+      jobSuitabilityComment: '',
+      scoreComment: '分析コメント',
+      scores: { job: 50, interest: 0, aptitude: 0, future: 0 },
+      suggestedRoles: [{ title: '開発職', reason: '希望と一致' }],
     })
   })
 })

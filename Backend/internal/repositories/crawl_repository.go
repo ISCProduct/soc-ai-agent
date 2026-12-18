@@ -30,8 +30,20 @@ func (r *CrawlRepository) GetSource(id uint) (*models.CrawlSource, error) {
 	return &source, nil
 }
 
+// CreateSource はクロール対象を作る。モデルの gorm:"default:..." のある列（is_active・schedule_day）は、gorm が作成時に
+// ゼロ値（false・0）を既定値（true・1）に置き換える（Select("*") でも同じ）。止めたまま作ったつもりの取り込みが自動実行され
+// AI の費用がかかるので、同じトランザクションで指定した値に書き直す（SOCAIAGENT-1002）。
 func (r *CrawlRepository) CreateSource(source *models.CrawlSource) error {
-	return r.db.Create(source).Error
+	isActive, scheduleDay := source.IsActive, source.ScheduleDay
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(source).Error; err != nil {
+			return err
+		}
+		if isActive && scheduleDay != 0 {
+			return nil
+		}
+		return tx.Model(source).UpdateColumns(map[string]any{"is_active": isActive, "schedule_day": scheduleDay}).Error
+	})
 }
 
 func (r *CrawlRepository) UpdateSource(source *models.CrawlSource) error {
@@ -46,6 +58,31 @@ func (r *CrawlRepository) ListDueSources(now time.Time) ([]models.CrawlSource, e
 		Order("next_run_at asc").
 		Find(&sources).Error
 	return sources, err
+}
+
+// ClaimSource は条件付き UPDATE でソースを確保し、next_run_at を now+lease へ先送りする。
+// 定期実行（onlyIfDue）は期限到来分だけを確保する。手動実行は next_run_at が (now, now+lease] に
+// あるものを他の実行体が確保中とみなし、それ以外を確保する。
+// ponytail: 手動実行では、先送り時間内に予定された定期実行も「確保中」と区別できない（409 になる）。区別が要るなら claimed_until 列を足す。
+func (r *CrawlRepository) ClaimSource(ctx context.Context, id uint, now time.Time, lease time.Duration, onlyIfDue bool) (bool, error) {
+	until := now.Add(lease)
+	q := r.db.WithContext(ctx).Model(&models.CrawlSource{})
+	if onlyIfDue {
+		q = q.Where("id = ? AND next_run_at <= ?", id, now)
+	} else {
+		q = q.Where("id = ? AND (next_run_at IS NULL OR next_run_at <= ? OR next_run_at > ?)", id, now, until)
+	}
+	res := q.Update("next_run_at", until)
+	return res.RowsAffected == 1, res.Error
+}
+
+// ExtendClaim は next_run_at が current（確保・前回延長で自分が書いた値）のままのときだけ until へ延ばす。
+// 値が変わっていれば期限切れ後に他の実行体が確保し直したので false を返す。
+func (r *CrawlRepository) ExtendClaim(ctx context.Context, id uint, current, until time.Time) (bool, error) {
+	res := r.db.WithContext(ctx).Model(&models.CrawlSource{}).
+		Where("id = ? AND next_run_at = ?", id, current).
+		Update("next_run_at", until)
+	return res.RowsAffected == 1, res.Error
 }
 
 func (r *CrawlRepository) CreateRun(run *models.CrawlRun) error {

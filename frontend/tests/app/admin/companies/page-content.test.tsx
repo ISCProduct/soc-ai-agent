@@ -10,6 +10,10 @@ import { GATEWAY_USER_MESSAGE } from '@/lib/user-facing-error'
 
 const access = { restricted: false }
 
+jest.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: jest.fn() }),
+}))
+
 jest.mock('@/lib/auth', () => ({
   authService: {
     getStoredUser: () => ({ user_id: 1, email: 'admin@example.com', is_admin: true }),
@@ -156,8 +160,18 @@ describe('管理画面 企業一覧', () => {
     expect(screen.getByRole('button', { name: '情報を取得' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '学生に公開' })).toBeInTheDocument()
     expect(screen.getByText('このページで公開できる企業（1 社）を選択')).toBeInTheDocument()
-    // 高度な設定に coverage の値が出る
-    expect(screen.getByText(/公開 3 社 \/ 会社情報 50% \/ マッチング情報 25%/)).toBeInTheDocument()
+    // 高度な設定に coverage の値が出る。renderPage は coverage の取得を始めたところまでしか待たないので、表示は待つ
+    expect(await screen.findByText(/公開 3 社 \/ 会社情報 50% \/ マッチング情報 25%/)).toBeInTheDocument()
+  })
+
+  it('「法人番号が未解決」で絞り込むと readiness=no_corporate_number で取得する（SOCAIAGENT-827）', async () => {
+    mockFetch()
+    await renderPage()
+
+    fireEvent.click(screen.getByRole('button', { name: '法人番号が未解決' }))
+    await waitFor(() =>
+      expect(listCalls()).toContain('/api/admin/companies?limit=50&offset=0&readiness=no_corporate_number'),
+    )
   })
 
   it('絞り込みと検索が一覧取得のパラメータに反映される', async () => {

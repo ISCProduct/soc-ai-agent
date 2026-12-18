@@ -8,7 +8,7 @@ locals {
   backend_domain  = "api.${var.domain_name}"
 
   backend_secret_arns = compact(concat(
-    [module.secrets.db_secret_arn, aws_secretsmanager_secret.oauth.arn, aws_secretsmanager_secret.email.arn, aws_secretsmanager_secret.admin.arn, aws_secretsmanager_secret.openai.arn, aws_secretsmanager_secret.rag_internal.arn, aws_secretsmanager_secret.bff_internal.arn, aws_secretsmanager_secret.service_secret.arn],
+    [module.secrets.db_secret_arn, aws_secretsmanager_secret.oauth.arn, aws_secretsmanager_secret.email.arn, aws_secretsmanager_secret.admin.arn, aws_secretsmanager_secret.openai.arn, aws_secretsmanager_secret.rag_internal.arn, aws_secretsmanager_secret.bff_internal.arn, aws_secretsmanager_secret.service_secret.arn, aws_secretsmanager_secret.redis_url.arn],
     # 法人番号API / gBizINFO(#1360)。AWS 側には既にあったがコードに無く、
     # apply すると実行ロールからこの2つの取得許可が外れ、次のタスク起動が失敗する状態だった。
     [aws_secretsmanager_secret.houjin_bangou.arn, aws_secretsmanager_secret.gbizinfo.arn],
@@ -115,6 +115,12 @@ locals {
         # 未設定でも起動はする（その場合はIP単位の制限が従来どおりBFFの出口IPで集計される）。
         name      = "BFF_INTERNAL_TOKEN"
         valueFrom = "${aws_secretsmanager_secret.bff_internal.arn}:bff_internal_token::"
+      },
+      {
+        # 共有 ElastiCache Serverless(TLS + RBAC)。パスワード入りの URL なので secrets で渡す(SOCAIAGENT-820 / 978)
+        name = "REDIS_URL"
+        # version 経由で参照し、値(Serverless の接続先)ができてからタスク定義を作る(一度の apply で起動が先行しないように)
+        valueFrom = "${aws_secretsmanager_secret_version.redis_url.arn}:redis_url::"
       }
     ],
     [
@@ -733,9 +739,7 @@ module "backend" {
     APP_URL  = "https://${local.frontend_domain}"
     # 学園マルチテナントサブドメイン・admin.shukatsu-ai.jpからの直接アクセスを許可
     ALLOWED_ORIGINS = "https://${local.frontend_domain},https://*.${var.domain_name}"
-    # 同一タスク内のredisサイドカーへlocalhost経由で接続(awsvpcモードはコンテナ間で
-    # ネットワーク名前空間を共有するため)
-    REDIS_URL = "redis://localhost:6379/0"
+    # REDIS_URL は認証情報を含むため environment ではなく secrets(redis_url)で渡す(SOCAIAGENT-820)
     # 本番だけ Sentry が未設定で、エラーがどこにも残っていなかった(stagingにはある)。
     # 空文字なら InitSentry が no-op になるので、未設定のままでも起動はする。
     SENTRY_DSN         = var.sentry_dsn
@@ -746,6 +750,11 @@ module "backend" {
     COMPANY_RESEARCH_INGEST_ENABLED = "true"
     COMPANY_RESEARCH_CHAT_ENABLED   = "true"
     COMPANY_RESEARCH_ONDEMAND_FILL  = "true"
+    # お問い合わせ（SOCAIAGENT-895）の通知先。未設定だと受付は保存されるが運営に届かない
+    CONTACT_NOTIFY_EMAILS = var.contact_notify_emails
+    # AI面接の読み上げを Amazon Polly にする（SOCAIAGENT-999。OpenAI の tts-1 は 2027-01-06 に終了）。
+    # 権限は下の backend_polly。Polly が失敗したら OpenAI で読み上げる
+    TTS_PROVIDER = "polly"
     }, {
     for stage, version in var.prompt_versions :
     "PROMPT_VERSION_${upper(stage)}" => version
@@ -753,21 +762,22 @@ module "backend" {
     for stage, arms in var.prompt_ab :
     "PROMPT_AB_${upper(stage)}" => arms
   })
-  extra_container_definitions = [
-    {
-      name      = "redis"
-      image     = "redis:7-alpine"
-      essential = false
-      memory    = 64
-      # コンテナのメモリハードリミット(64MiB)を超えるとOOM Killされるため、Redis自体の
-      # maxmemoryはプロセスオーバーヘッド分の余裕を見て低めに設定する。noevictionにして、
-      # 上限到達時はデータ(asynqのキュー・レートリミット用キー)を黙って捨てず書き込みエラーに
-      # する(キュー済みジョブの消失より、書き込み失敗で気づける方を優先)。
-      command      = ["redis-server", "--maxmemory", "48mb", "--maxmemory-policy", "noeviction"]
-      portMappings = []
-    }
-  ]
   tags = local.tags
+}
+
+# AI面接の読み上げ（SOCAIAGENT-999）。SynthesizeSpeech はレキシコン以外のリソースを取らないため "*"
+resource "aws_iam_role_policy" "backend_polly" {
+  name = "${var.project_name}-backend-polly"
+  role = module.backend.task_role_name
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["polly:SynthesizeSpeech"]
+      Resource = "*"
+    }]
+  })
 }
 
 module "frontend" {

@@ -1,5 +1,6 @@
 'use client'
 
+import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { useState, useEffect } from 'react'
 import {
   Box,
@@ -17,15 +18,20 @@ import { Alert } from '@/components/common/Alert'
 import GitHubIcon from '@mui/icons-material/GitHub'
 import GoogleIcon from '@mui/icons-material/Google'
 import Link from 'next/link'
-import { authService, AuthResponse } from '@/lib/auth'
+import { authService, AuthResponse, TenantRedirectError } from '@/lib/auth'
 import { GUEST_LIMITATIONS } from '@/lib/guest-limits'
 import { StudentThemeToggle } from '@/components/layout/StudentThemeToggle'
-import { oauthStartUrl } from '@/lib/tenant'
+import { goToTenantUrl, oauthStartUrl } from '@/lib/tenant'
 import { TabPanel, tabA11yProps } from '@/components/common/TabPanel'
 
 const AUTH_TABS_ID = 'auth'
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+/** Backend が Google・GitHub のログインの失敗で /login?error= に付けて戻す理由。知らない値は出さない。 */
+const LOGIN_ERROR_MESSAGES: Record<string, string> = {
+  auth_failed: 'ログインできませんでした。もう一度お試しください。',
+}
 
 /**
  * メールの形式の誤りの文（#2218）。何が起きたか＋次にすることの形にし、先頭に字形を付ける
@@ -45,9 +51,36 @@ interface LoginPageProps {
   onAuthSuccess: (authResponse: AuthResponse) => void
   /** 0: ログイン, 1: 新規登録 */
   initialTab?: number
+  /** Google・GitHub のログインの失敗の理由（?error=） */
+  loginErrorCode?: string | null
+  /** 学園の判別で移ってきた理由（?reason=。SOCAIAGENT-988） */
+  reason?: string | null
 }
 
-export function LoginPage({ onAuthSuccess, initialTab = 0 }: LoginPageProps) {
+/** 学園の判別で移ってきたときの案内（SOCAIAGENT-988）。色だけに頼らず文で伝える */
+const REASON_NOTICES: Record<string, { severity: 'info' | 'warning'; text: string }> = {
+  tenant_redirect: { severity: 'info', text: '所属の学校のページでもう一度ログインしてください。' },
+  email_unverified: {
+    severity: 'warning',
+    text: 'このメールアドレスは確認が済んでいないため、学校のアカウントとして登録できません。GitHub などでメールアドレスを確認してからもう一度ログインするか、「新規登録」からメールアドレスで登録してください。',
+  },
+  outside_domain: {
+    severity: 'warning',
+    text: 'この学校のページでは、この学校のメールアドレスで登録してください。学校のメールアドレス以外で使う場合は、トップページから登録してください。',
+  },
+  not_member: {
+    severity: 'warning',
+    text: 'このアカウントは、この学校のページでは使えません。所属の学校のページ、またはトップページからログインしてください。',
+  },
+  tenant_mismatch: {
+    severity: 'warning',
+    text: 'このアカウントは、このページではご利用いただけません。所属の学校のページ、または学校のメールアドレスでログインしてください。',
+  },
+}
+
+export function LoginPage({ onAuthSuccess, initialTab = 0, loginErrorCode = null, reason = null }: LoginPageProps) {
+  const [dismissedLoginErrorCode, setDismissedLoginErrorCode] = useState<string | null>(null)
+  const loginErrorMessage = loginErrorCode && Object.hasOwn(LOGIN_ERROR_MESSAGES, loginErrorCode) ? LOGIN_ERROR_MESSAGES[loginErrorCode] : null
   const [tabValue, setTabValue] = useState(initialTab)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -59,6 +92,10 @@ export function LoginPage({ onAuthSuccess, initialTab = 0 }: LoginPageProps) {
   // ログイン: 未認証エラー時に再送ボタンを出す / 再送後の案内
   const [canResend, setCanResend] = useState(false)
   const [resendNotice, setResendNotice] = useState('')
+  // 学園の判別: 所属の学校のページの URL（拒否のときの案内）と、学園のページへ移る途中か
+  const [guideUrl, setGuideUrl] = useState('')
+  const [movingToTenant, setMovingToTenant] = useState('')
+  const reasonNotice = reason ? REASON_NOTICES[reason] : undefined
 
   const emailInvalid = emailTouched && email !== '' && !EMAIL_PATTERN.test(email)
 
@@ -71,6 +108,7 @@ export function LoginPage({ onAuthSuccess, initialTab = 0 }: LoginPageProps) {
     setError('')
     setCanResend(false)
     setResendNotice('')
+    setGuideUrl('')
     setLoading(true)
     try {
       const response = await authService.login(email, password)
@@ -78,7 +116,19 @@ export function LoginPage({ onAuthSuccess, initialTab = 0 }: LoginPageProps) {
       onAuthSuccess(response)
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err)
-      if (msg === 'email_not_verified') {
+      if (err instanceof TenantRedirectError && !err.mismatch) {
+        // 学園のページへ移る。このホストではログインしない（J4）。入力したメールアドレスは URL に載せない
+        // 学園の /auth/callback へはログインした状態で移る（SOCAIAGENT-988 の受け渡し）。それ以外は学園で改めてログイン
+        setMovingToTenant(
+          new URL(err.redirectUrl).pathname === '/auth/callback'
+            ? '学校のページへ移動しています。'
+            : '所属の学校のページへ移ります。移った先で、もう一度ログインしてください。'
+        )
+        goToTenantUrl(err.redirectUrl)
+      } else if (err instanceof TenantRedirectError) {
+        setError(err.message)
+        setGuideUrl(err.redirectUrl)
+      } else if (msg === 'email_not_verified') {
         setError('メールアドレスが未確認です。登録時に送信された確認メールをご確認ください。リンクの期限（24時間）が切れた場合は、再送できます。')
         setCanResend(true)
       } else if (msg === 're_verification_required') {
@@ -160,20 +210,37 @@ export function LoginPage({ onAuthSuccess, initialTab = 0 }: LoginPageProps) {
             4万社から最適な企業を選定
           </Typography>
 
+          {loginErrorCode !== dismissedLoginErrorCode && loginErrorMessage && (
+            <ErrorAlert error={loginErrorMessage} sx={{ mb: 2 }} onClose={() => setDismissedLoginErrorCode(loginErrorCode)} />
+          )}
+          {reasonNotice && (
+            <Alert severity={reasonNotice.severity} sx={{ mb: 2 }}>
+              {reasonNotice.text}
+            </Alert>
+          )}
+          {movingToTenant && (
+            <Alert role="status" severity="info" sx={{ mb: 2 }}>
+              {movingToTenant}
+            </Alert>
+          )}
+
           {error && (
-            <Alert
-              severity="error"
-              sx={{ mb: 2 }}
-              action={
-                canResend ? (
+            <ErrorAlert error={error} onClose={() => setError('')}>
+              {guideUrl && (
+                <Box component="span" sx={{ display: 'block', mt: 1 }}>
+                  <a href={guideUrl} className="auth-link">
+                    所属の学校のページを開く
+                  </a>
+                </Box>
+              )}
+              {canResend && (
+                <Box sx={{ mt: 1 }}>
                   <Button color="inherit" size="small" disabled={loading || !EMAIL_PATTERN.test(email)} onClick={handleResendVerification}>
                     認証メールを再送
                   </Button>
-                ) : undefined
-              }
-            >
-              {error}
-            </Alert>
+                </Box>
+              )}
+            </ErrorAlert>
           )}
           {resendNotice && (
             <Alert role="alert" severity="success" sx={{ mb: 2 }}>

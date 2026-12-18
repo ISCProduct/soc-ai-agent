@@ -13,6 +13,7 @@ import time
 from functools import lru_cache
 from typing import List
 
+import openai
 import tiktoken
 from fastapi import HTTPException
 from langchain_core.documents import Document
@@ -20,6 +21,16 @@ from langchain_core.documents import Document
 from services.langchain_runtime import get_embeddings
 
 logger = logging.getLogger("main")
+
+# 再試行しても直らないエラー（認証・権限・不正入力・対象なし）。これらは待たずに上げる(#774)。
+# 429・5xx・タイムアウト・接続エラーと、型が分からない例外は従来どおり再試行する。
+_PERMANENT_EMBED_ERRORS = (
+    openai.AuthenticationError,
+    openai.PermissionDeniedError,
+    openai.BadRequestError,
+    openai.NotFoundError,
+    openai.UnprocessableEntityError,
+)
 
 
 @lru_cache(maxsize=8)
@@ -33,6 +44,11 @@ def _encoder_for(model: str) -> tiktoken.Encoding:
         return tiktoken.encoding_for_model(model)
     except KeyError:
         return tiktoken.get_encoding("cl100k_base")
+
+
+def count_tokens(text: str, model: str) -> int:
+    """埋め込みモデルと同じ数え方のトークン数。特殊トークンの文字列も、ただの文字として数える。"""
+    return len(_encoder_for(model).encode(text, disallowed_special=()))
 
 
 def _truncate_text(text: str, model: str) -> str:
@@ -56,15 +72,14 @@ def _truncate_text(text: str, model: str) -> str:
 def embed_texts(texts: List[str]) -> List[List[float]]:
     import main as m
 
-    api_key = os.getenv("OPENAI_API_KEY")
-    if not api_key:
-        raise HTTPException(status_code=500, detail="OPENAI_API_KEY is required")
-
     embedding_model = os.getenv("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small")
     texts = [_truncate_text(t, embedding_model) for t in texts]
 
-    # get_embeddings は api_key 欠如で ValueError。上で既にチェック済み。
-    embeddings = get_embeddings(embedding_model)
+    # 接続先と認証方式は get_embeddings が選択する。
+    try:
+        embeddings = get_embeddings(embedding_model)
+    except ValueError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
 
     # #994: FastAPIの同期routeはStarletteのスレッドプール(既定サイズに上限あり)で
     # 実行されるため、ここのtime.sleepはイベントループ自体はブロックしないが、
@@ -78,6 +93,9 @@ def embed_texts(texts: List[str]) -> List[List[float]]:
     for attempt in range(1, m.EMBED_MAX_RETRIES + 1):
         try:
             return embeddings.embed_documents(texts)
+        except _PERMANENT_EMBED_ERRORS as exc:
+            logger.warning("embed_texts permanent error, not retrying type=%s", type(exc).__name__)
+            raise
         except Exception as exc:
             last_err = exc
             if attempt < m.EMBED_MAX_RETRIES:

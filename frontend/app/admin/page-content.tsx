@@ -12,6 +12,7 @@ import {
   Typography,
 } from '@mui/material'
 import { authService } from '@/lib/auth'
+import { useRequireAdminRole } from '@/app/admin/hooks/useRequireAdminRole'
 import { getAdminSchoolAccess } from '@/lib/admin/school-access'
 import { visibleAdminNav } from '@/lib/admin/nav'
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader'
@@ -65,17 +66,14 @@ function HubSection({
 }
 
 export default function PageContent() {
+  const user = useRequireAdminRole('adminOrStaff')
+  return user ? <AuthorizedPageContent isAdmin={user.is_admin === true} /> : null
+}
+
+function AuthorizedPageContent({ isAdmin }: { isAdmin: boolean }) {
   const [companyCount, setCompanyCount] = useState<number | null>(null)
   const [restricted, setRestricted] = useState<boolean | null>(null)
   const [accessError, setAccessError] = useState<string | null>(null)
-
-  useEffect(() => {
-    const user = authService.getStoredUser()
-    // 管理者に加えて職員（教員・キャリア担当）も管理エリアに入れる。
-    if (!user?.is_admin && !user?.is_staff) {
-      window.location.href = '/'
-    }
-  }, [])
 
   useEffect(() => {
     const load = async () => {
@@ -129,7 +127,7 @@ export default function PageContent() {
       <Typography variant="h6" component="h2" sx={{ mt: 1, mb: 1.5 }}>
         メニュー
       </Typography>
-      {visibleAdminNav(restricted === null ? null : isPlatform).map((group) => (
+      {visibleAdminNav(restricted === null ? null : isPlatform, isAdmin).map((group) => (
         <HubSection
           key={group.heading}
           heading={group.heading}

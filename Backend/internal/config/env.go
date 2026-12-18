@@ -21,8 +21,21 @@ func UserSecret() string         { return os.Getenv("USER_SECRET") }
 func AdminSecret() string        { return os.Getenv("ADMIN_SECRET") }
 func TokenEncryptionKey() string { return os.Getenv("TOKEN_ENCRYPTION_KEY") }
 
-// FrontendURL はメール内リンクの組み立てにだけ使うので、前後の空白を除く。
-func FrontendURL() string { return strings.TrimSpace(os.Getenv("FRONTEND_URL")) }
+// IntegrationAPIEnabled は学校向け外部 API（/api/integrations/*）を開くか（SOCAIAGENT-857）。既定は閉じている（404）。
+func IntegrationAPIEnabled() bool { return boolEnv("INTEGRATION_API_ENABLED", false) }
+
+// IntegrationTokenSecret は外部 API のアクセストークンの署名鍵（SOCAIAGENT-857）。
+// 学生 JWT などと同じ値なら未設定として扱う（鍵を分けることが混用防止の本体のため）。
+// 未設定ならトークン発行と Bearer 認証は 503 で閉じる（API キーは使える）。
+func IntegrationTokenSecret() string {
+	v := os.Getenv("INTEGRATION_TOKEN_SECRET")
+	for _, other := range []string{"USER_SECRET", "ADMIN_SECRET", "COMPANY_USER_SECRET", "SERVICE_SECRET", "OAUTH_STATE_SECRET"} {
+		if v != "" && v == os.Getenv(other) {
+			return ""
+		}
+	}
+	return v
+}
 
 // firstEnv は最初に空でない(空白除去後の)値を返す。すべて空なら空文字。
 func firstEnv(keys ...string) string {
@@ -65,6 +78,17 @@ func CompanySearchAlertDiscordWebhookURL() string {
 
 // --- 月次上限の強制 ---
 
+// ContactNotifyEmails はお問い合わせを知らせる運営のアドレス（カンマ区切り）。未設定なら空（SOCAIAGENT-895）。
+func ContactNotifyEmails() []string {
+	var out []string
+	for _, p := range strings.Split(os.Getenv("CONTACT_NOTIFY_EMAILS"), ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 // CompanySearchBudgetEnforce は企業検索の月次上限を強制するか(既定 true)。
 func CompanySearchBudgetEnforce() bool { return boolEnv("COMPANY_SEARCH_BUDGET_ENFORCE", true) }
 
@@ -88,6 +112,10 @@ func PromptABSpec(stage string) string { return firstEnv("PROMPT_AB_" + strings.
 
 func OpenAIWhisperModel() string { return os.Getenv("OPENAI_WHISPER_MODEL") }
 func OpenAITTSModel() string     { return os.Getenv("OPENAI_TTS_MODEL") }
+
+// TTSProvider は面接の読み上げの提供元（TTS_PROVIDER。小文字にそろえる）。
+// "polly" なら Amazon Polly、それ以外・未設定なら OpenAI（SOCAIAGENT-999）。
+func TTSProvider() string { return strings.ToLower(firstEnv("TTS_PROVIDER")) }
 
 // MatchingReasonUseAI はマッチング理由を AI で生成するか(true / 1 / yes。既定 false)。
 func MatchingReasonUseAI() bool {

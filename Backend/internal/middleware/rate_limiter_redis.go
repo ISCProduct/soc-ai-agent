@@ -39,6 +39,9 @@ func NewRedisRateLimiter(client *redis.Client, prefix string, window time.Durati
 		prefix:  prefix,
 		window:  window,
 		maxReqs: maxReqs,
+		// 起動時に Redis が不通でもクライアントは返る（復旧後に自動で使う）ので、不通中は同じ窓・上限のメモリで判定する。
+
+		fallback: NewRateLimiter(window, maxReqs),
 	}
 }
 
@@ -80,6 +83,7 @@ func UseRedisRateLimiters(rdb *redis.Client) {
 	}
 	for prefix, target := range map[string]*KeyRateLimiter{
 		"login":                  &LoginRateLimiter,
+		"auth_token":             &AuthTokenRateLimiter,
 		"password_reset":         &PasswordResetRateLimiter,
 		"verification_resend_ip": &VerificationResendRateLimiter,
 		"verification_resend_em": &VerificationResendEmailRateLimiter,
@@ -91,6 +95,9 @@ func UseRedisRateLimiters(rdb *redis.Client) {
 		"guest_ai_global":        &GuestAIGlobalRateLimiter,
 		"correlation_map":        &CorrelationMapRateLimiter,
 		"company_entry":          &CompanyEntryRateLimiter,
+		"contact":                &ContactRateLimiter,
+		"contact_global":         &ContactGlobalRateLimiter,
+		"integration":            &IntegrationRateLimiter,
 	} {
 		if mem, ok := (*target).(*RateLimiter); ok {
 			r := NewRedisRateLimiter(rdb, prefix, mem.window, mem.maxReqs)

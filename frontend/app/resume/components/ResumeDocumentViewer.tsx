@@ -56,20 +56,20 @@ export function ResumeDocumentViewer({ page, pageCount, findings, selectedNo, on
         direction="row"
         alignItems="center"
         justifyContent="space-between"
-        sx={{ px: { xs: 1.5, md: 2 }, py: 1.25, gap: 1, bgcolor: UI.field, borderBottom: `1px solid ${UI.rule}`, flexShrink: 0 }}
+        sx={{ px: { xs: 1.5, md: 2 }, py: 1.25, gap: 1, bgcolor: UI.field, borderBottom: `1px solid ${UI.rule}`, flexShrink: 0, flexWrap: 'wrap' }}
       >
         <Stack direction="row" alignItems="center" spacing={1}>
           <IconButton aria-label="前のページ" disabled={page <= 1} onClick={() => onPageChange(page - 1)} sx={navButtonSx}>
-            <ChevronLeftIcon sx={{ fontSize: 20 }} />
+            <ChevronLeftIcon sx={{ width: 20, height: 20 }} />
           </IconButton>
-          <Typography sx={{ fontSize: 15, fontWeight: 700, color: UI.ink, whiteSpace: 'nowrap' }}>
+          <Typography variant="subtitle1" component="p" sx={{ fontWeight: 700, color: UI.ink, whiteSpace: 'nowrap' }}>
             {page} / {pageCount} ページ
           </Typography>
           <IconButton aria-label="次のページ" disabled={page >= pageCount} onClick={() => onPageChange(page + 1)} sx={navButtonSx}>
-            <ChevronRightIcon sx={{ fontSize: 20 }} />
+            <ChevronRightIcon sx={{ width: 20, height: 20 }} />
           </IconButton>
         </Stack>
-        <Typography sx={{ fontSize: { xs: 13, md: 14 }, fontWeight: 700, color: UI.mark, whiteSpace: 'nowrap' }}>このページの指摘 {findings.length}件</Typography>
+        <Typography variant="caption" component="p" sx={{ fontWeight: 700, color: UI.mark, whiteSpace: 'nowrap' }}>このページの指摘 {findings.length}件</Typography>
       </Stack>
 
       <Box sx={{ flex: 1, overflow: 'auto', px: { xs: 1.5, md: 0 }, py: { xs: 2, md: 3.5 } }}>
@@ -90,7 +90,7 @@ export function ResumeDocumentViewer({ page, pageCount, findings, selectedNo, on
                 py: 4,
               }}
             >
-              <Typography sx={{ fontSize: 18, fontWeight: 700, color: UI.ink, mb: 2.5 }}>{page === 1 ? '履　歴　書' : `履歴書（${page}/${pageCount}）`}</Typography>
+              <Typography variant="h6" component="p" sx={{ fontWeight: 700, color: UI.ink, mb: 2.5 }}>{page === 1 ? '書類' : `書類（${page}/${pageCount} ページ）`}</Typography>
               <Stack spacing={1.25} sx={{ mb: 3 }} aria-hidden>
                 <Bar w={200} />
                 <Bar w={320} />
@@ -98,7 +98,7 @@ export function ResumeDocumentViewer({ page, pageCount, findings, selectedNo, on
               </Stack>
 
               {findings.length === 0 && (
-                <Typography sx={{ fontSize: 14, color: UI.inkSoft }}>このページに指摘はありません。</Typography>
+                <Typography variant="caption" component="p" sx={{ color: UI.inkSoft }}>このページに指摘はありません。</Typography>
               )}
 
               {findings.map((f) => {
@@ -119,13 +119,13 @@ export function ResumeDocumentViewer({ page, pageCount, findings, selectedNo, on
                         aria-pressed={selected}
                         aria-label={`指摘${f.no}を選ぶ: ${text}`}
                         sx={{
+                          typography: 'body1',
                           width: '100%',
                           display: 'block',
                           textAlign: 'left',
                           px: 1.5,
                           py: 1,
                           borderRadius: '4px',
-                          fontSize: 14,
                           lineHeight: 1.6,
                           color: UI.ink,
                           overflowWrap: 'anywhere',
@@ -148,7 +148,7 @@ export function ResumeDocumentViewer({ page, pageCount, findings, selectedNo, on
                 <Bar w="58%" />
               </Stack>
             </Box>
-            <Typography sx={{ mt: 1.5, px: 2, textAlign: 'center', fontSize: 12, color: UI.inkSoft }}>
+            <Typography variant="caption" component="p" sx={{ mt: 1.5, px: 2, textAlign: 'center', color: UI.inkSoft }}>
               指摘された原文を並べた表示です。実際の書類のレイアウトとは異なります。
             </Typography>
           </>

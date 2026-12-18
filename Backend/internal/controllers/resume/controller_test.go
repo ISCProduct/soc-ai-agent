@@ -6,7 +6,6 @@ package resume_test
 
 import (
 	"bytes"
-	"errors"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -156,7 +155,7 @@ func TestResumeController_Annotated_Forbidden(t *testing.T) {
 
 func TestResumeController_Annotated_NotFound(t *testing.T) {
 	svc := &mocks.ResumeServiceMock{}
-	svc.On("OpenAnnotatedFile", uint(1), uint(1)).Return(nil, errors.New("file not found"))
+	svc.On("OpenAnnotatedFile", uint(1), uint(1)).Return(nil, resume.ErrDocumentFileNotReady)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/resumes/annotated?document_id=1", nil)
 	req = testsupport.WithUserID(req, 1)
@@ -193,7 +192,7 @@ func TestResumeController_Document_Forbidden(t *testing.T) {
 
 func TestResumeController_Document_NotReady(t *testing.T) {
 	svc := &mocks.ResumeServiceMock{}
-	svc.On("OpenNormalizedFile", uint(1), uint(1)).Return(nil, errors.New("document file not ready"))
+	svc.On("OpenNormalizedFile", uint(1), uint(1)).Return(nil, resume.ErrDocumentFileNotReady)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/resume/document?document_id=1", nil)
 	req = testsupport.WithUserID(req, 1)

@@ -157,7 +157,7 @@ func (s *CompanyValidationService) ValidateFromDB(query string) (*CompanyValidat
 				EvidenceURLs:  nonEmptyURLs(company.WebsiteURL),
 				Source:        "db",
 				Confidence:    "high",
-				Description:   truncateRunes(company.Description, 80),
+				Description:   truncateRunes(models.PublicView(*company).Description, 80), // SOCAIAGENT-827
 				Query:         q,
 			}
 			s.putCache(key, result)
@@ -279,6 +279,9 @@ func (s *CompanyValidationService) validateWithWebSearch(ctx context.Context, qu
 	if err := usagectx.CheckAIBudget(ctx); err != nil {
 		return nil, err
 	}
+	// 実在確認の Web 検索も企業検索の原価として company_search で記録する。呼び出し元の機能名は保つ（SOCAIAGENT-894）。
+	// companyfetch と同じく入口で付ける（#3063 のレビュー）
+	ctx = usagectx.WithDefaultFeature(ctx, usagectx.FeatureCompanySearch)
 
 	run := func() (*CompanyValidationResult, error) {
 		if s.budget != nil {

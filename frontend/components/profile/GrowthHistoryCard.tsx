@@ -1,9 +1,9 @@
 'use client'
 
+import { ErrorState } from '@/components/common/ErrorState'
 import { useEffect, useState } from 'react'
 import {
   Box,
-  Button,
   Card,
   CardContent,
   CircularProgress,
@@ -13,10 +13,10 @@ import {
   Typography,
 } from '@mui/material'
 import { authService } from '@/lib/auth'
-import { Alert } from '@/components/common/Alert'
-import { BACKEND_URL } from '@/lib/config'
+import { userFacingApiMessage } from '@/lib/user-facing-error'
 
-const ENDPOINT = `${BACKEND_URL}/api/user/growth-history`
+// httpOnly Cookie のトークンは middleware が BFF 経由の要求にだけ付ける。Backend 直叩きは 401 になる（SOCAIAGENT-917）
+const ENDPOINT = '/api/bff/user/growth-history'
 
 type CategoryChange = {
   category: string
@@ -60,26 +60,27 @@ function deltaText(delta: number | null): string {
 export function GrowthHistoryCard() {
   const [history, setHistory] = useState<GrowthHistory | null>(null)
   const [loading, setLoading] = useState(true)
-  const [error, setError] = useState(false)
+  const [error, setError] = useState<string | null>(null)
   const [retryToken, setRetryToken] = useState(0)
 
   useEffect(() => {
     let cancelled = false
     const generation = retryToken
     setLoading(true)
-    setError(false)
+    setError(null)
     void (async () => {
       try {
         const response = await fetch(ENDPOINT, { headers: authService.getUserFetchHeaders() })
-        if (!response.ok) throw new Error('failed')
-        const data: unknown = await response.json()
-        if (!isHistory(data)) throw new Error('invalid')
+        if (!response.ok) throw new Error(userFacingApiMessage(response.status))
+        const data: unknown = await response.json().catch(() => null)
+        if (!isHistory(data)) throw new Error('記録の形式が想定と違いました。しばらくしてから再試行してください。')
         if (cancelled || generation !== retryToken) return
         setHistory(data)
-      } catch {
+      } catch (e) {
         if (cancelled || generation !== retryToken) return
         setHistory(null)
-        setError(true)
+        // 通信自体の失敗（fetch の TypeError）は生の文言を出さない
+        setError(e instanceof TypeError || !(e instanceof Error) ? userFacingApiMessage(0) : e.message)
       } finally {
         if (!cancelled && generation === retryToken) setLoading(false)
       }
@@ -107,17 +108,7 @@ export function GrowthHistoryCard() {
         )}
 
         {!loading && error && (
-          <Alert
-            severity="error"
-            sx={{ mt: 2 }}
-            action={
-              <Button color="inherit" size="small" onClick={() => setRetryToken((n) => n + 1)}>
-                再読み込み
-              </Button>
-            }
-          >
-            成長の記録を読み込めませんでした
-          </Alert>
+          <ErrorState title="成長の記録を読み込めませんでした" onRetry={() => setRetryToken((n) => n + 1)} description={error} />
         )}
 
         {!loading && !error && history && history.points.length === 0 && (

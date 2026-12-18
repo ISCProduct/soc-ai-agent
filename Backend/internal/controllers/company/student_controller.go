@@ -2,7 +2,11 @@ package company
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base32"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 
@@ -17,7 +21,7 @@ import (
 // studentSearchService / studentVisibleAnalysisService はテストで差し替えるための
 // 狭いインターフェース（hr_student_analysis_controller.go と同じ方針）。
 type studentSearchService interface {
-	Search(companyID uint, f repositories.StudentSearchFilters) (*hrsvc.StudentSearchResult, error)
+	Search(ctx context.Context, companyID uint, f repositories.StudentSearchFilters) (*hrsvc.StudentSearchResult, error)
 	SemanticSearch(ctx context.Context, companyID uint, query string, f repositories.StudentSearchFilters) (*hrsvc.StudentSearchResult, error)
 	AddTag(companyID, companyUserID, userID uint, tagName string) error
 	RemoveTag(companyID, tagID uint) error
@@ -40,6 +44,47 @@ type CompanyStudentController struct {
 	search     studentSearchService
 	analysis   studentVisibleAnalysisService
 	industries industryLister
+	// pseudonymKey は審査前の企業に見せる仮名を作る HMAC の鍵。空なら仮名を付けない。
+	pseudonymKey []byte
+}
+
+// SetPseudonymKey は仮名を作る鍵を設定する。学生IDは小さな整数なので、鍵の無いハッシュだと
+// 仮名から総当たりで学生IDを逆算できる。サーバーだけが知る値を用途名で区別して使う。
+func (c *CompanyStudentController) SetPseudonymKey(secret string) {
+	if secret == "" {
+		c.pseudonymKey = nil
+		return
+	}
+	c.pseudonymKey = []byte("company-student-pseudonym:" + secret)
+}
+
+// studentPseudonym は企業ごとに異なる学生の仮名を返す（例: 学生 K7Q2M）。
+// 同じ企業・同じ学生なら毎回同じ。企業をまたいで突き合わせられないよう company_id を含める。
+func (c *CompanyStudentController) studentPseudonym(companyID, userID uint) string {
+	if len(c.pseudonymKey) == 0 {
+		return ""
+	}
+	mac := hmac.New(sha256.New, c.pseudonymKey)
+	fmt.Fprintf(mac, "%d:%d", companyID, userID)
+	code := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(mac.Sum(nil))
+	return "学生 " + code[:5]
+}
+
+// restrictForUnverified は審査前の企業向けに一覧を絞る。
+// 氏名・学校名・顔写真は承諾前は元から空だが、念のためここでも消す。
+// 学生IDも返さない（企業をまたいで同じ学生だと突き合わせられないようにする）。
+func (c *CompanyStudentController) restrictForUnverified(companyID uint, result *hrsvc.StudentSearchResult) {
+	result.Restricted = true
+	for i := range result.Items {
+		item := &result.Items[i]
+		item.Pseudonym = c.studentPseudonym(companyID, item.UserID)
+		item.UserID = 0
+		item.Name = ""
+		item.SchoolName = ""
+		item.AvatarURL = ""
+		item.Tags = []hrsvc.StudentTagView{}
+		item.ScoutStatus = ""
+	}
 }
 
 func NewCompanyStudentController(
@@ -86,9 +131,12 @@ func (c *CompanyStudentController) List(ctx echo.Context) error {
 	if !ok {
 		return httpapi.NewAPIError(http.StatusUnauthorized, httpapi.ErrCodeUnauthorized, "Unauthorized")
 	}
-	result, err := c.search.Search(companyID, c.filtersFrom(ctx))
+	result, err := c.search.Search(ctx.Request().Context(), companyID, c.filtersFrom(ctx))
 	if err != nil {
 		return httpapi.InternalError(err)
+	}
+	if !middleware.CompanyVerifiedFromContext(ctx.Request().Context()) {
+		c.restrictForUnverified(companyID, result)
 	}
 	return ctx.JSON(http.StatusOK, result)
 }

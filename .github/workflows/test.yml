@@ -91,10 +91,12 @@ jobs:
       # 全PRのCIが落ちる。実際 v1.8.0 が go>=1.26 を要求するようになり、
       # go 1.25 + GOTOOLCHAIN=local の本CIでインストール自体が失敗した(2026-09-09)。
       #
-      # Go を 1.26.11 へ上げたので v1.8.0 を使う。
+      # Go を 1.26.12 へ上げたので v1.8.0 を使う。
       # GO-2026-6610〜6617 の fixed は 1.26.9 / 1.27.2 で、1.25 系には入らない。
       # 1.26.9 の crypto/x509 は GO-2026-6809 が残り、fixed は 1.26.10。
       # 1.26.10 の net/http は GO-2026-6859（2026-11-11 公開）が残り、fixed は 1.26.11。
+      # 1.26.11 の net/http・mime/multipart は GO-2026-7037/7039/7049/7051/7052（2026-12-10 公開）が残り、fixed は 1.26.12。
+      # GO-2026-7052 は golang.org/x/net にもあり、fixed は v0.64.0。
       # Go を動かすときはここの対応バージョンも合わせて見直すこと。
       #
       # 修正版のない脆弱性は .github/govulncheck-allowlist.json に理由と期限を付けて載せる。
@@ -155,6 +157,8 @@ jobs:
       # terraform apply 事前確認スクリプト（aws / gh をフェイクに差し替えて検証）。
       - name: tf-preflight の自己チェック
         run: ./infra/scripts/test/tf-preflight-test.sh
+      - name: tf-plan-summary の自己チェック
+        run: ./infra/scripts/test/tf-plan-summary-test.sh
 
       # 版番号の比較対象。checkout の既定は fetch-depth=1 で origin/develop を
       # 持たないため、ここで取得する。
@@ -281,6 +285,10 @@ jobs:
       - name: 運用アラート通知スクリプトのテスト
         run: ./automation/test/ops-notify-discord-test.sh
 
+      # ES 添削の週次評価（SOCAIAGENT-663）。未計測を成功扱いにしないことと、基準との比較。
+      - name: AI Bench の CI スクリプトのテスト
+        run: ./automation/test/aibench-ci-run-test.sh
+
       # Bind のエラー握りつぶし。#1064 は修正が入らないままクローズされた。
       - name: Bind エラー握りつぶしの検査
         run: ./automation/test/bind-error-check.sh
@@ -302,6 +310,11 @@ jobs:
       # 同じ穴が4イメージに残っていた（#1477）。
       - name: Dockerfile の非root実行の検査
         run: ./automation/test/dockerfile-nonroot-test.sh
+
+      # company-graph はローカルの compose.yml だけ。staging 用の定義へ戻すと
+      # 載せ忘れに見え、本番へ広げる入口になる（SOCAIAGENT-570）。
+      - name: company-graph をローカル専用にする検査
+        run: ./automation/test/company-graph-local-only-test.sh
 
       # 静的エラーページの文言と OGP。terraform が file() で読んで S3 へ配るので、
       # ここが崩れると本番の停止中案内がそのまま崩れる。検査自体は前からあったが

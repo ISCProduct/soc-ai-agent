@@ -1,5 +1,6 @@
 'use client'
 
+import { ErrorState } from '@/components/common/ErrorState'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Box, Button, Chip, SwipeableDrawer, Tab, Tabs, useMediaQuery, useTheme } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
@@ -105,7 +106,12 @@ function FocusedExplorer({ companyId, onFocus, initialMode }: { companyId: numbe
       return next
     })
   }
-  if (error) return <Alert severity="error" action={<Button onClick={() => setRetry((value) => value + 1)}>再試行</Button>}>{error}<Button onClick={() => onFocus(null)}>企業を選び直す</Button></Alert>
+  if (error) return (
+    <>
+      <ErrorState title={error} onRetry={() => setRetry((value) => value + 1)} retryLabel="再試行" />
+      <Button onClick={() => onFocus(null)}>企業を選び直す</Button>
+    </>
+  )
   if (!map) return <PageLoading message="企業のつながりを読み込んでいます…" />
   const focus = map.nodes.find((node) => node.id === companyId)!
   const selected = map.nodes.find((node) => node.id === selectedId)

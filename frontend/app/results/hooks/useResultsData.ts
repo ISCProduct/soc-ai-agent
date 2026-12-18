@@ -24,10 +24,12 @@ import type {
   SnackbarState,
   SuggestedRole,
   MatchFeedbackVerdict,
+  PreferenceSummary,
 } from '../types'
 import {
-  mapAnalysisScores,
   mapRecommendationToCompany,
+  parseAnalysisResponse,
+  parseRecommendationsResponse,
 } from '../utils'
 import {
   FAVORITES_PAGE_SIZE,
@@ -60,6 +62,8 @@ export function useResultsData() {
   const [evaluatedCategories, setEvaluatedCategories] = useState<number | null>(null)
   const [minMatchedAxisCount, setMinMatchedAxisCount] = useState<number | null>(null)
   const [diagnosisConfidence, setDiagnosisConfidence] = useState<number | null>(null)
+  // 推薦を希望で並べたときの本人の希望（SOCAIAGENT-850）。並べていなければ null
+  const [preference, setPreference] = useState<PreferenceSummary | null>(null)
   const [jobSuitabilityComment, setJobSuitabilityComment] = useState('')
   const [suggestedRoles, setSuggestedRoles] = useState<SuggestedRole[]>([])
   const [scoreComment, setScoreComment] = useState('')
@@ -126,20 +130,13 @@ export function useResultsData() {
         signal: abortController.signal,
       })
       if (!res.ok) throw new Error('分析データの取得に失敗しました')
-      const data = await res.json()
+      const raw: unknown = await res.json()
       if (abortController.signal.aborted) return
-      if (data?.job_suitability_comment) {
-        setJobSuitabilityComment(data.job_suitability_comment)
-      }
-      if (data?.suggested_roles) {
-        setSuggestedRoles(data.suggested_roles)
-      }
-      if (data?.score_comment) {
-        setScoreComment(data.score_comment)
-      }
-      if (data?.scores) {
-        setAnalysisScores(mapAnalysisScores(data.scores))
-      }
+      const data = parseAnalysisResponse(raw)
+      setJobSuitabilityComment(data.jobSuitabilityComment)
+      setSuggestedRoles(data.suggestedRoles)
+      setScoreComment(data.scoreComment)
+      setAnalysisScores(data.scores)
     } catch (err) {
       if (abortController.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
         return
@@ -176,58 +173,28 @@ export function useResultsData() {
           throw new Error('企業データの取得に失敗しました')
         }
 
-        const data = await response.json()
-
+        const raw: unknown = await response.json()
         if (ignore) return
 
-        setIsProvisional(Boolean(data?.is_provisional))
-        setDiagnosisSummary(
-          typeof data?.diagnosis_summary === 'string' && data.diagnosis_summary.trim()
-            ? data.diagnosis_summary.trim()
-            : null,
-        )
-        setEvaluatedCategories(
-          Number.isFinite(Number(data?.evaluated_categories))
-            ? Number(data.evaluated_categories)
-            : null,
-        )
-        setMinMatchedAxisCount(
-          Number.isFinite(Number(data?.min_matched_axis_count))
-            ? Number(data.min_matched_axis_count)
-            : null,
-        )
-        setDiagnosisConfidence(
-          Number.isFinite(Number(data?.diagnosis_confidence))
-            ? Number(data.diagnosis_confidence)
-            : null,
-        )
+        const data = parseRecommendationsResponse(raw)
+        setIsProvisional(data.isProvisional)
+        setPreference(data.preference)
+        setDiagnosisSummary(data.diagnosisSummary)
+        setEvaluatedCategories(data.evaluatedCategories)
+        setMinMatchedAxisCount(data.minMatchedAxisCount)
+        setDiagnosisConfidence(data.diagnosisConfidence)
+        setEmptyReason(data.emptyReason)
 
-        if (!data || !data.recommendations || !Array.isArray(data.recommendations) || data.recommendations.length === 0) {
-          const reason = typeof data?.reason === 'string' && data.reason ? data.reason : 'matching_results_empty'
-          if (data?.diagnostics) {
-            // 内部指標は画面に出さず、調査用に console へ出すだけにする
-            console.debug('[results] empty recommendations diagnostics', data.diagnostics)
-          }
-          setCompanies([])
-          setEmptyReason(reason)
-          setLoading(false)
-          return
+        if (data.emptyReason && data.diagnostics) {
+          // 内部指標は画面に出さず、調査用に console へ出すだけにする
+          console.debug('[results] empty recommendations diagnostics', data.diagnostics)
         }
 
-        if (data && data.recommendations && Array.isArray(data.recommendations)) {
-          const mappedCompanies: Company[] = data.recommendations.map(
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any -- API レスポンス
-            (rec: any, index: number) => mapRecommendationToCompany(rec, index),
-          )
-          setCompanies(mappedCompanies.map((company) => (
-            favoriteCompanyIds.current.has(company.id)
-              ? { ...company, isFavorited: true }
-              : company
-          )))
-          setError(null)
-        } else {
-          setError('企業データの形式が正しくありません')
-        }
+        setCompanies(data.companies.map((company) => (
+          favoriteCompanyIds.current.has(company.id)
+            ? { ...company, isFavorited: true }
+            : company
+        )))
       } catch (err) {
         if (ignore) return
         setError(err instanceof Error ? err.message : '不明なエラー')
@@ -313,8 +280,8 @@ export function useResultsData() {
       }
       const data = await res.json()
       if (requestId !== favoriteRequest.current) return
-      const rows = Array.isArray(data?.recommendations) ? data.recommendations : []
-      const mapped: Company[] = rows.map((rec: unknown, index: number) => mapRecommendationToCompany(rec, index))
+      const rows: unknown[] = Array.isArray(data?.recommendations) ? data.recommendations : []
+      const mapped = rows.map(mapRecommendationToCompany)
       // 最後の1社を外すと、そのページは空になる。前の100社へ戻す。
       // 戻るまではハート用のIDを消さない。
       if (mapped.length === 0 && favoritesOffset > 0) {
@@ -548,6 +515,7 @@ export function useResultsData() {
     evaluatedCategories,
     minMatchedAxisCount,
     diagnosisConfidence,
+    preference,
     jobSuitabilityComment,
     suggestedRoles,
     scoreComment,

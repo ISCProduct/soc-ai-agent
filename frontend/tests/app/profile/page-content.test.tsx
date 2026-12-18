@@ -48,6 +48,10 @@ jest.mock('@/components/github-skills', () => ({ __esModule: true, default: () =
 jest.mock('@/components/profile/GrowthHistoryCard', () => ({ GrowthHistoryCard: () => null }))
 jest.mock('@/components/profile/ScoutPreferencesCard', () => ({ ScoutPreferencesCard: () => null }))
 jest.mock('@/components/profile/TrainingConsentCard', () => ({ TrainingConsentCard: () => null }))
+jest.mock('@/app/profile/components/NotificationSettingsCard', () => ({
+  NotificationSettingsCard: () => <div data-testid="notification-settings-card" />,
+}))
+jest.mock('@/components/profile/TechnologySkillsCard', () => ({ TechnologySkillsCard: () => null }))
 jest.mock('@/components/layout/StudentThemeToggle', () => ({ StudentThemeToggle: () => null }))
 
 const USER: StoredUser = {
@@ -55,13 +59,13 @@ const USER: StoredUser = {
   email: 'student@example.com',
   name: '山田 花子',
   target_level: '新卒',
-  school_name: '横浜デジタルアーツ専門学校',
+  school_name: '架空A1専門学校',
   certifications_acquired: '基本情報技術者',
   certifications_in_progress: '応用情報技術者',
 }
 
 type Reply = { status: number; body?: unknown } | Error
-type Routes = Partial<Record<'status' | 'connect' | 'disconnect' | 'account', Reply | Reply[]>>
+type Routes = Partial<Record<'status' | 'connect' | 'disconnect' | 'account' | 'schools', Reply | Reply[]>>
 
 const originalFetch = global.fetch
 
@@ -81,6 +85,9 @@ function mockFetch(routes: Routes = {}) {
     else if (url === '/api/google-calendar/connect') reply = next('connect', { status: 200, body: { auth_url: 'https://accounts.google.com/o/oauth2/auth' } })
     else if (url === '/api/google-calendar/disconnect') reply = next('disconnect', { status: 200, body: {} })
     else if (url === '/api/auth/account') reply = next('account', { status: 200, body: {} })
+    // 学校の選択肢は利用者の学園の学校から出す（SOCAIAGENT-988）
+    else if (url === '/api/bff/user/schools')
+      reply = next('schools', { status: 200, body: { schools: [{ id: 1, name: '架空A1専門学校' }, { id: 2, name: '架空A2専門学校' }] } })
     else throw new Error(`想定外の URL: ${url}`)
     if (reply instanceof Error) throw reply
     return { ok: reply.status >= 200 && reply.status < 300, status: reply.status, json: async () => reply.body }
@@ -122,10 +129,38 @@ describe('プロフィールの画面', () => {
     render(<PageContent />)
     expect(await screen.findByRole('heading', { name: 'プロフィール編集' })).toBeInTheDocument()
     expect(screen.getByLabelText(/名前/)).toHaveValue('山田 花子')
-    expect(screen.getByRole('combobox', { name: /学校名/ })).toHaveTextContent('横浜デジタルアーツ専門学校')
+    // 学校の一覧（API）が届くと、保存されている学校名が選択肢になる
+    await waitFor(() => expect(screen.getByRole('combobox', { name: /学校名/ })).toHaveTextContent('架空A1専門学校'))
     expect(screen.queryByLabelText(/学校名（その他）/)).not.toBeInTheDocument()
     expect(screen.getByRole('combobox', { name: /取得資格/ })).toHaveTextContent('基本情報技術者')
     expect(screen.getByLabelText(/勉強中の資格/)).toHaveValue('応用情報技術者')
+  })
+
+  describe('学校の選択肢（SOCAIAGENT-988）', () => {
+    it('学校の選択肢は、利用者の学園の学校の一覧（API）から出す', async () => {
+      mockFetch()
+      render(<PageContent />)
+      await screen.findByRole('heading', { name: 'プロフィール編集' })
+      fireEvent.mouseDown(screen.getByRole('combobox', { name: /学校名/ }))
+      const options = (await screen.findAllByRole('option')).map((o) => o.textContent)
+      expect(options).toEqual(['架空A1専門学校', '架空A2専門学校', 'その他'])
+    })
+
+    it('学園に学校が無ければ「その他」で入力する', async () => {
+      mockStoredUser = { ...USER, school_name: '' }
+      mockFetch({ schools: { status: 200, body: { schools: [] } } })
+      render(<PageContent />)
+      await screen.findByRole('heading', { name: 'プロフィール編集' })
+      fireEvent.mouseDown(screen.getByRole('combobox', { name: /学校名/ }))
+      expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual(['その他'])
+    })
+
+    it('一覧を読み込めなければ、そのことを出し、学校名は入力できる', async () => {
+      mockFetch({ schools: { status: 500, body: {} } })
+      render(<PageContent />)
+      expect(await screen.findByText(/学校の一覧を読み込めませんでした/)).toBeInTheDocument()
+      expect(screen.getByLabelText(/学校名（その他）/)).toHaveValue('架空A1専門学校')
+    })
   })
 
   describe('アカウントの退会', () => {
@@ -286,6 +321,23 @@ describe('プロフィールの画面', () => {
     })
   })
 
+  describe('予定の通知の設定（SOCAIAGENT-603）', () => {
+    it('ログインした学生には、予定の通知の設定を出す', async () => {
+      mockFetch()
+      render(<PageContent />)
+      expect(await screen.findByRole('heading', { name: 'プロフィール編集' })).toBeInTheDocument()
+      expect(screen.getByTestId('notification-settings-card')).toBeInTheDocument()
+    })
+
+    it('ゲストには、予定の通知の設定を出さない', async () => {
+      mockStoredUser = { ...USER, is_guest: true }
+      mockFetch()
+      render(<PageContent />)
+      expect(await screen.findByRole('heading', { name: 'プロフィール編集' })).toBeInTheDocument()
+      expect(screen.queryByTestId('notification-settings-card')).not.toBeInTheDocument()
+    })
+  })
+
   describe('保存', () => {
     it('入力した内容で保存し、保存したことを知らせる', async () => {
       mockFetch()
@@ -296,7 +348,7 @@ describe('プロフィールの画面', () => {
       fireEvent.click(screen.getByRole('button', { name: '保存する' }))
 
       expect(await screen.findByText('プロフィールを保存しました')).toBeInTheDocument()
-      expect(mockUpdateProfile).toHaveBeenCalledWith(1, '山田 太郎', '新卒', '横浜デジタルアーツ専門学校', '基本情報技術者', '応用情報技術者')
+      expect(mockUpdateProfile).toHaveBeenCalledWith(1, '山田 太郎', '新卒', '架空A1専門学校', '基本情報技術者', '応用情報技術者')
       expect(mockSaveAuth).toHaveBeenCalledWith({ token: 't' })
       // 初回ではないので、ホームへは移らない
       expect(mockReplace).not.toHaveBeenCalledWith('/')
@@ -350,7 +402,7 @@ describe('プロフィールの画面', () => {
       fireEvent.change(screen.getByLabelText(/名前/), { target: { value: '  山田 太郎  ' } })
       fireEvent.click(screen.getByRole('button', { name: '保存する' }))
       await waitFor(() =>
-        expect(mockUpdateProfile).toHaveBeenCalledWith(1, '山田 太郎', '新卒', '横浜デジタルアーツ専門学校', '基本情報技術者', '応用情報技術者'),
+        expect(mockUpdateProfile).toHaveBeenCalledWith(1, '山田 太郎', '新卒', '架空A1専門学校', '基本情報技術者', '応用情報技術者'),
       )
     })
 
