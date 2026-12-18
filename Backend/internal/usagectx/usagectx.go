@@ -44,11 +44,16 @@ const (
 	FeatureCompanyParse      = "company_parse"
 	FeatureCompanyCrawl      = "company_crawl"
 	FeatureCompanyJobFetch   = "company_job_fetch"
-	FeatureMatchingReason    = "matching_reason"
-	FeatureDiagnosisQuality  = "diagnosis_quality"
-	FeatureGitHubSummary     = "github_summary"
-	FeatureReleaseNote       = "release_note"
-	FeatureEmbedding         = "embedding"
+	// FeatureCompanyResearchOnDemandFill は企業研究 AI の材料不足のときの検索（材料の補充）。
+	FeatureCompanyResearchOnDemandFill = "company_research_ondemand_fill"
+	// FeatureCompanyVectorReembed は管理画面からの企業情報のベクトルの取り直し（RAG 経由）。
+	// 管理者の手動の操作で、企業 Search の月次予算の判定を通らないので、企業検索（company_search）とは分ける。
+	FeatureCompanyVectorReembed = "company_vector_reembed"
+	FeatureMatchingReason       = "matching_reason"
+	FeatureDiagnosisQuality     = "diagnosis_quality"
+	FeatureGitHubSummary        = "github_summary"
+	FeatureReleaseNote          = "release_note"
+	FeatureEmbedding            = "embedding"
 )
 
 type featureKey struct{}

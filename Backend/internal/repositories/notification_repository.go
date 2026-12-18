@@ -1,6 +1,8 @@
 package repositories
 
 import (
+	"context"
+	"errors"
 	"time"
 
 	"Backend/internal/models"
@@ -19,16 +21,23 @@ func NewNotificationRepository(db *gorm.DB) *NotificationRepository {
 	return &NotificationRepository{db: db}
 }
 
-// Create は通知を1件保存する。同じ (user_id, dedupe_key) がすでにあれば何もしない（二重通知を防ぐ）。
+// Create は通知を1件保存し、新しく作れたら true を返す。同じ (user_id, dedupe_key) がすでにあれば
+// 何もせず false を返す（二重通知を防ぐ）。予定の通知のメールは、新しく作れたときだけ送る（SOCAIAGENT-603）。
 // 一意制約以外のエラーまで握り潰す INSERT IGNORE は使わない（interview_utterance_repository と同じ方針）。
-func (r *NotificationRepository) Create(n *models.Notification) error {
+// MySQL の ON DUPLICATE KEY UPDATE id=id は、値が変わらないので影響行数が 0 になる（ドライバの既定は clientFoundRows=false）。
+func (r *NotificationRepository) Create(n *models.Notification) (bool, error) {
 	if n.DedupeKey == nil {
-		return r.db.Create(n).Error
+		res := r.db.Create(n)
+		return res.Error == nil, res.Error
 	}
-	return r.db.Clauses(clause.OnConflict{
+	res := r.db.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "user_id"}, {Name: "dedupe_key"}},
 		DoUpdates: clause.Assignments(map[string]any{"id": gorm.Expr("id")}),
-	}).Create(n).Error
+	}).Create(n)
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected == 1, nil
 }
 
 // ListForUser は新しい順に最大 limit 件を返す。beforeID が0より大きければ、それより古いものだけ（続きの読み込み）。
@@ -76,9 +85,50 @@ func (r *NotificationRepository) MarkAllRead(userID uint, at time.Time) error {
 		Update("read_at", at).Error
 }
 
-// ScheduleEventsBetween は from 以上 to 未満に予定がある予定（締切・面接など）を返す（前日通知用）。
+// ScheduleEventsBetween は from 以上 to 未満に予定がある予定（締切・面接など）を返す（前日・当日の通知用）。
+// 退会手続き中（論理退会済みで、物理削除を待っている）の学生の予定は除く（SOCAIAGENT-603）。
 func (r *NotificationRepository) ScheduleEventsBetween(from, to time.Time) ([]models.ScheduleEvent, error) {
 	var out []models.ScheduleEvent
-	err := r.db.Where("scheduled_at >= ? AND scheduled_at < ?", from, to).Find(&out).Error
+	err := r.db.Where("scheduled_at >= ? AND scheduled_at < ?", from, to).
+		Where("user_id IN (?)", r.db.Model(&models.User{}).Select("id").Where("withdrawn_at IS NULL")).
+		Find(&out).Error
 	return out, err
+}
+
+// NotificationSettings は学生の予定の通知の設定を返す。行が無ければ初期値（SOCAIAGENT-603）。
+func (r *NotificationRepository) NotificationSettings(ctx context.Context, userID uint) (models.NotificationSetting, error) {
+	var s models.NotificationSetting
+	err := r.db.WithContext(ctx).Where("user_id = ?", userID).Take(&s).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return models.DefaultNotificationSetting(userID), nil
+	}
+	if err != nil {
+		return models.NotificationSetting{}, err
+	}
+	return s, nil
+}
+
+// SaveNotificationSettings は学生の予定の通知の設定を保存する（無ければ作り、あれば上書き）。
+func (r *NotificationRepository) SaveNotificationSettings(ctx context.Context, s *models.NotificationSetting) error {
+	return r.db.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "user_id"}},
+		DoUpdates: clause.AssignmentColumns([]string{"schedule_day_before", "schedule_same_day", "schedule_email", "updated_at"}),
+	}).Create(s).Error
+}
+
+// ReminderEmail は予定の通知のメールの宛先と、メール認証が済んでいるかを返す。
+// 学生がいない・退会済みなら空文字と false を返す（メールは送らない）。
+func (r *NotificationRepository) ReminderEmail(ctx context.Context, userID uint) (string, bool, error) {
+	var u models.User
+	err := r.db.WithContext(ctx).Select("id", "email", "email_verified_at", "withdrawn_at").Where("id = ?", userID).Take(&u).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	if u.IsWithdrawn() {
+		return "", false, nil
+	}
+	return u.Email, u.EmailVerifiedAt != nil, nil
 }

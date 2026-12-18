@@ -15,11 +15,19 @@ const RED = PALETTE.error.main
 // SOCAIAGENT-546 / #2089: API コストモニタリングの画面（集計の表示・グラフと表の空・エラーの分岐）を確かめる
 
 let mockPlatformReady = true
+const mockReplace = jest.fn()
+jest.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: mockReplace }),
+}))
+
 jest.mock('@/lib/admin/use-require-platform-admin', () => ({
   useRequirePlatformAdmin: () => mockPlatformReady,
 }))
 
-let mockStoredUser: { is_admin: boolean; email: string } | null = { is_admin: true, email: 'admin@example.com' }
+let mockStoredUser: { is_admin: boolean; is_staff?: boolean; email: string } | null = {
+  is_admin: true,
+  email: 'admin@example.com',
+}
 jest.mock('@/lib/auth', () => ({
   authService: {
     getStoredUser: () => mockStoredUser,
@@ -320,20 +328,13 @@ describe('API コストモニタリングの画面', () => {
     expect(costCalls(fetchMock)).toEqual([])
   })
 
-  it('保存されている利用者が管理者でなければ、トップ（/）へ移り、コストの API は呼ばない', async () => {
-    mockStoredUser = { is_admin: false, email: 'student@example.com' }
-    // jsdom はページの移動を実装しておらず、location.href に入れると「Not implemented: navigation」を出す。
-    // window.location は差し替えられないため、この知らせで移ろうとしたことを確かめる
-    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
-    const initialUrl = window.location.href
-    window.history.pushState({}, '', '/admin/costs')
+  it('保存されている利用者が職員のみなら、何も描かずにトップ（/）へ移る', () => {
+    mockStoredUser = { is_admin: false, is_staff: true, email: 'staff@example.com' }
     const fetchMock = mockFetch()
-    render(<PageContent />)
+    const { container } = render(<PageContent />)
 
-    await waitFor(() =>
-      expect(consoleError.mock.calls.some((args) => String(args[0]).includes('Not implemented: navigation'))).toBe(true),
-    )
+    expect(mockReplace).toHaveBeenCalledWith('/')
+    expect(container).toBeEmptyDOMElement()
     expect(costCalls(fetchMock)).toEqual([])
-    window.history.pushState({}, '', initialUrl)
   })
 })

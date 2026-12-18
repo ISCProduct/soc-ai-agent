@@ -1,11 +1,11 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
+import { useRequireAdminRole } from '@/app/admin/hooks/useRequireAdminRole'
 import Link from 'next/link'
 import { Alert, Box, Button, CircularProgress, IconButton, Tooltip, Typography } from '@mui/material'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined'
-import { authService } from '@/lib/auth'
 import { useRequirePlatformAdmin } from '@/lib/admin/use-require-platform-admin'
 import { AIBudgetSettings } from '@/components/admin/AIBudgetSettings'
 import { aggregateCosts } from './cost-aggregation'
@@ -25,19 +25,14 @@ import type { BreakdownAxis, DayRange } from './cost-types'
 import { useCostData } from './hooks/useCostData'
 
 export default function PageContent() {
+  const user = useRequireAdminRole('admin')
+  return user ? <AuthorizedPageContent adminEmail={user.email} /> : null
+}
+
+function AuthorizedPageContent({ adminEmail }: { adminEmail: string }) {
   const platformReady = useRequirePlatformAdmin()
-  const [adminEmail, setAdminEmail] = useState('')
   const [dailyDays, setDailyDays] = useState<DayRange>(30)
   const [breakdownAxis, setBreakdownAxis] = useState<BreakdownAxis>('feature')
-
-  useEffect(() => {
-    const user = authService.getStoredUser()
-    if (!user?.is_admin) {
-      window.location.href = '/'
-      return
-    }
-    setAdminEmail(user.email)
-  }, [])
 
   const { summary, daily, monthly, realtimeDaily, breakdown, loading, pending, error, clearError } =
     useCostData(platformReady ? adminEmail : '', dailyDays, breakdownAxis)

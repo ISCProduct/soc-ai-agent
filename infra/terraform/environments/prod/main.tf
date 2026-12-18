@@ -752,6 +752,9 @@ module "backend" {
     COMPANY_RESEARCH_ONDEMAND_FILL  = "true"
     # お問い合わせ（SOCAIAGENT-895）の通知先。未設定だと受付は保存されるが運営に届かない
     CONTACT_NOTIFY_EMAILS = var.contact_notify_emails
+    # AI面接の読み上げを Amazon Polly にする（SOCAIAGENT-999。OpenAI の tts-1 は 2027-01-06 に終了）。
+    # 権限は下の backend_polly。Polly が失敗したら OpenAI で読み上げる
+    TTS_PROVIDER = "polly"
     }, {
     for stage, version in var.prompt_versions :
     "PROMPT_VERSION_${upper(stage)}" => version
@@ -760,6 +763,21 @@ module "backend" {
     "PROMPT_AB_${upper(stage)}" => arms
   })
   tags = local.tags
+}
+
+# AI面接の読み上げ（SOCAIAGENT-999）。SynthesizeSpeech はレキシコン以外のリソースを取らないため "*"
+resource "aws_iam_role_policy" "backend_polly" {
+  name = "${var.project_name}-backend-polly"
+  role = module.backend.task_role_name
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["polly:SynthesizeSpeech"]
+      Resource = "*"
+    }]
+  })
 }
 
 module "frontend" {
