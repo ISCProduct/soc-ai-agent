@@ -7,13 +7,13 @@ import {
   Box,
   Card,
   CardContent,
-  CircularProgress,
   FormControlLabel,
   Switch,
   Typography,
 } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
 import { authService } from '@/lib/auth'
+import { PageLoading } from '@/components/common/PageLoading'
 
 const ENDPOINT = '/api/bff/user/training-consent'
 
@@ -123,9 +123,7 @@ export function TrainingConsentCard() {
         </Box>
 
         {loading ? (
-          <Box sx={{ display: 'flex', justifyContent: 'center', py: 1 }}>
-            <CircularProgress size={24} aria-label="読み込み中" />
-          </Box>
+          <PageLoading message="学習利用の設定を読み込み中" fullScreen={false} showBrand={false} sx={{ minHeight: 96 }} />
         ) : loadFailed ? (
           <ErrorState title="設定の取得に失敗しました" onRetry={() => setLoadAttempt((attempt) => attempt + 1)} />
         ) : (

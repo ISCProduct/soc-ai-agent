@@ -3,10 +3,11 @@
 import { useEffect, useState } from 'react'
 import { Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { Box, Button, CircularProgress, Paper, Typography } from '@mui/material'
+import { Box, Button, Paper, Typography } from '@mui/material'
 import CheckCircleIcon from '@mui/icons-material/CheckCircle'
 import ErrorIcon from '@mui/icons-material/Error'
 import { BACKEND_URL } from '@/lib/backend-url'
+import { PageLoading } from '@/components/common/PageLoading'
 import { RATE_LIMITED_MESSAGE } from '@/lib/auth'
 
 function VerifyEmailContent() {
@@ -45,10 +46,7 @@ function VerifyEmailContent() {
     <Box sx={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', bgcolor: 'background.default' }}>
       <Paper sx={{ p: { xs: 2, sm: 4 }, maxWidth: 440, width: '100%', textAlign: 'center', borderRadius: 2 }}>
         {status === 'loading' && (
-          <>
-            <CircularProgress sx={{ mb: 2 }} />
-            <Typography>認証中...</Typography>
-          </>
+          <PageLoading message="認証中..." fullScreen={false} showBrand={false} sx={{ minHeight: 80 }} />
         )}
         {status === 'success' && (
           <>
@@ -85,8 +83,7 @@ export default function PageContent() {
       fallback={
         <Box sx={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', bgcolor: 'background.default' }}>
           <Paper sx={{ p: { xs: 2, sm: 4 }, maxWidth: 440, width: '100%', textAlign: 'center', borderRadius: 2 }}>
-            <CircularProgress sx={{ mb: 2 }} />
-            <Typography>認証中...</Typography>
+            <PageLoading message="認証中..." fullScreen={false} showBrand={false} sx={{ minHeight: 80 }} />
           </Paper>
         </Box>
       }

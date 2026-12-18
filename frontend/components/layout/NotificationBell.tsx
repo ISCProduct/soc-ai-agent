@@ -8,7 +8,6 @@ import {
   Badge,
   Box,
   Button,
-  CircularProgress,
   IconButton,
   List,
   ListItemButton,
@@ -38,6 +37,7 @@ import {
   safeNotificationLink,
   type AppNotification,
 } from '@/lib/notifications'
+import { ListSkeleton } from '@/components/common/ListSkeleton'
 
 /** 未読の件数を見直す間隔。ページを開いたまま新しい通知に気づけるようにする。 */
 const POLL_INTERVAL_MS = 60_000
@@ -236,7 +236,7 @@ export function NotificationBell({ placement = 'global' }: { placement?: 'global
           </Box>
         )}
         {loading && items.length === 0 && (
-          <Box textAlign="center" py={3}><CircularProgress size={20} aria-label="通知を読み込み中" /></Box>
+          <Box sx={{ px: 2, pb: 2 }}><ListSkeleton rows={3} rowHeight={64} label="通知を読み込み中" /></Box>
         )}
         {!loading && !loadError && items.length === 0 && (
           <Typography color="text.secondary" sx={{ px: 2, pb: 2 }}>

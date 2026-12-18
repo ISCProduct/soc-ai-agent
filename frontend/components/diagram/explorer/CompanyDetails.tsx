@@ -10,6 +10,7 @@ import { businessText, companyTags, fetchCorrelationCompare, marketLabel, type C
 import { formatAsOf, ratioDisclosure, safeSourceURL, sourceName } from '@/lib/company/ratio-disclosure'
 import { askResearchChat, MAX_RESEARCH_QUESTION_LENGTH, ResearchChatError, type ResearchChatAnswer } from '@/lib/company/research-chat'
 import styles from './explorer.module.css'
+import { ListSkeleton } from '@/components/common/ListSkeleton'
 
 export function CompanyDetails({ node, map, mode, onClose, onFocus }: {
   node: CorrelationNode; map: CorrelationMap; mode: CorrelationMode; onClose: () => void; onFocus: (id: number) => void
@@ -163,7 +164,7 @@ export function CompanyDetails({ node, map, mode, onClose, onFocus }: {
         {showComparison && <div>
         {error ? <Alert severity="info" role="alert" action={<Button onClick={() => setRetry((value) => value + 1)}>再試行</Button>}>比較情報を取得できませんでした。</Alert> : comparison ? <>
           {[comparison.focus, comparison.selected].map((company) => <div className={styles.comparison} key={company.id}><h4>{company.name}</h4><p>{businessText(company)}</p></div>)}
-        </> : <p role="status"><CircularProgress size={20} aria-hidden /> 比較情報を読み込み中…</p>}
+        </> : <ListSkeleton rows={2} rowHeight={72} label="比較情報を読み込み中" />}
         </div>}
       </section>}
       <details className={styles.hint}><summary>関係を読み解くヒント</summary>

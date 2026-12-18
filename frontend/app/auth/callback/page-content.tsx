@@ -3,9 +3,10 @@
 import { ErrorState } from '@/components/common/ErrorState'
 import { useEffect, useState, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { Box, Button, CircularProgress, Typography } from '@mui/material'
+import { Box, Button, Typography } from '@mui/material'
 import { authService } from '@/lib/auth'
 import { fixMojibake } from '@/lib/mojibake'
+import { PageLoading } from '@/components/common/PageLoading'
 
 type OAuthUser = {
   user_id: number | string
@@ -123,39 +124,13 @@ function OAuthCallbackContent() {
   }
 
   return (
-    <Box
-      sx={{
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        minHeight: '100vh',
-        gap: 2,
-      }}
-    >
-      <CircularProgress />
-      <Typography variant="body1">認証中...</Typography>
-    </Box>
+    <PageLoading message="認証中..." showBrand={false} sx={{ bgcolor: 'background.default' }} />
   )
 }
 
 export default function PageContent() {
   return (
-    <Suspense fallback={
-      <Box
-        sx={{
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          justifyContent: 'center',
-          minHeight: '100vh',
-          gap: 2,
-        }}
-      >
-        <CircularProgress />
-        <Typography variant="body1">読み込み中...</Typography>
-      </Box>
-    }>
+    <Suspense fallback={<PageLoading showBrand={false} sx={{ bgcolor: 'background.default' }} />}>
       <OAuthCallbackContent />
     </Suspense>
   )

@@ -37,7 +37,7 @@ describe('学生個別画面 (#1531)', () => {
     render(<PageContent studentId="123" />)
 
     expect(await screen.findByText(/担当校が指定されていません/)).toBeInTheDocument()
-    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+    expect(screen.queryByRole('status', { name: 'ES添削の履歴を読み込み中' })).not.toBeInTheDocument()
     expect(global.fetch).toHaveBeenCalledTimes(1)
   })
 
@@ -47,7 +47,7 @@ describe('学生個別画面 (#1531)', () => {
     render(<PageContent studentId="123" />)
 
     expect(await screen.findByRole('alert')).toHaveTextContent('学校アクセス情報を確認する権限がありません。担当の管理者に確認してください。')
-    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+    expect(screen.queryByRole('status', { name: 'ES添削の履歴を読み込み中' })).not.toBeInTheDocument()
     expect(screen.queryByText(/履歴はまだありません/)).not.toBeInTheDocument()
     expect(jest.mocked(global.fetch).mock.calls.map(([url]) => url)).toEqual(['/api/admin/me/school-access'])
   })

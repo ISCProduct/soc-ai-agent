@@ -4,9 +4,10 @@ import { ErrorState } from '@/components/common/ErrorState'
 import { UserFacingApiError } from '@/lib/user-facing-error'
 import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Box, Button, CircularProgress, Stack, TextField, Typography } from '@mui/material'
+import { Box, Button, Stack, TextField, Typography } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
 import { MAX_CONSULTATION_LENGTH, countConsultationChars, type ConsultationThread as Thread } from '@/lib/consultation'
+import { ListSkeleton } from '@/components/common/ListSkeleton'
 
 type Props = {
   /** 自分の側。自分の発言を右に寄せる */
@@ -104,7 +105,7 @@ export function ConsultationThread({ me, load, send, onChanged }: Props) {
     }
   }
 
-  if (loading && !thread) return <Box sx={{ textAlign: 'center', py: 3 }}><CircularProgress size={24} aria-label="相談を読み込み中" /></Box>
+  if (loading && !thread) return <ListSkeleton rows={2} rowHeight={76} label="相談を読み込み中" />
   const retry = error?.retryable ? () => void reload() : undefined
   // 一度も読めていなければエラーだけを出す。表示中のスレッドがあれば残し、最新でないことを知らせる
   if (error && !thread) return <ErrorState title={error.message} onRetry={retry} />

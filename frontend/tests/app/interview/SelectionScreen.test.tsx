@@ -193,7 +193,7 @@ describe('SelectionScreen', () => {
     })
 
     expect(screen.getByRole('button', { name: '面接を開始する' })).toBeEnabled()
-    expect(screen.getByText('企業情報を読み込み中...')).toBeInTheDocument()
+    expect(screen.getByRole('status', { name: '企業情報を読み込み中...' })).toBeInTheDocument()
   })
 
   it('職種カードをキーボード（Enter）で選択できる', () => {

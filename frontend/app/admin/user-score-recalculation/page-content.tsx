@@ -4,7 +4,6 @@ import { useState } from 'react'
 import {
   Alert,
   Button,
-  CircularProgress,
   Dialog,
   DialogActions,
   DialogContent,
@@ -16,6 +15,7 @@ import {
 import { useRequirePlatformAdmin } from '@/lib/admin/use-require-platform-admin'
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader'
 import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContainer'
+import { PageLoading } from '@/components/common/PageLoading'
 import { JobList } from './components/JobList'
 import { RunConfirmDialog } from './components/RunConfirmDialog'
 import { useRecalculationJobs } from './hooks/useRecalculationJobs'
@@ -49,7 +49,7 @@ export default function PageContent() {
         </Alert>
       )}
       {loading ? (
-        <Stack alignItems="center" py={5}><CircularProgress /></Stack>
+        <PageLoading message="再計算の情報を読み込み中" fullScreen={false} showBrand={false} />
       ) : (
         <Stack spacing={2}>
           {preview && (

@@ -1,8 +1,9 @@
-import { Box, Button, Chip, CircularProgress, Paper, Stack, Typography } from '@mui/material'
+import { Box, Button, Chip, Paper, Stack, Typography } from '@mui/material'
 import ApartmentIcon from '@mui/icons-material/Apartment'
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward'
 import LightbulbIcon from '@mui/icons-material/Lightbulb'
 import { ErrorState } from '@/components/common/ErrorState'
+import { ListSkeleton } from '@/components/common/ListSkeleton'
 import { UI } from '@/lib/design/tokens'
 import { interviewLimits } from '@/lib/interview'
 import { withStableKeys } from '@/lib/list-keys'
@@ -88,10 +89,7 @@ export default function SelectedCompanyCard({
             </Typography>
           </Box>
           {hintsLoading ? (
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-              <CircularProgress size={14} sx={{ color: '#d97706' }} />
-              <Typography sx={{ fontSize: 12, color: '#92400e' }}>企業情報を読み込み中...</Typography>
-            </Box>
+            <ListSkeleton rows={2} rowHeight={56} label="企業情報を読み込み中..." />
           ) : hintsError ? (
             <ErrorState
               title="面接傾向を取得できませんでした。"

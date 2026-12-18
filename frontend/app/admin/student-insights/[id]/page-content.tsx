@@ -8,7 +8,6 @@ import {
   Alert,
   Box,
   Chip,
-  CircularProgress,
   Divider,
   Link as MuiLink,
   Paper,
@@ -16,6 +15,7 @@ import {
   Typography,
 } from '@mui/material'
 import { authService } from '@/lib/auth'
+import { ListSkeleton } from '@/components/common/ListSkeleton'
 import { adminFetchJson, adminPermissionErrorOptions, toAdminErrorMessage } from '@/lib/admin/fetch'
 import { getAdminSchoolAccess, toSchoolAccessErrorMessage } from '@/lib/admin/school-access'
 
@@ -144,7 +144,7 @@ function Content({ studentId }: { studentId: string }) {
       </Typography>
 
       {loading ? (
-        <Stack alignItems="center" sx={{ py: 6 }}><CircularProgress /></Stack>
+        <ListSkeleton rows={3} rowHeight={96} label="ES添削の履歴を読み込み中" />
       ) : error ? (
         // エラーと「履歴なし」を同時に出すと、どちらを信じるか分からない。
         <Alert severity="error">{error}</Alert>

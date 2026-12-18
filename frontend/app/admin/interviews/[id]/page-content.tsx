@@ -1,5 +1,6 @@
 'use client'
 
+import { TableSkeletonRows } from '@/components/common/ListSkeleton'
 import { useEffect, useRef, useState } from 'react'
 import { formatDateTime } from '@/lib/i18n/format'
 import { useRequireAdminRole } from '@/app/admin/hooks/useRequireAdminRole'
@@ -208,11 +209,7 @@ function AuthorizedPageContent() {
             録画動画
           </Typography>
           <Divider sx={{ mb: 2 }} />
-          {loading ? (
-            <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
-              <CircularProgress />
-            </Box>
-          ) : videos.length === 0 ? (
+          {!loading && videos.length === 0 ? (
             <Typography variant="body2" color="text.secondary">
               このセッションに動画はありません。
             </Typography>
@@ -230,7 +227,9 @@ function AuthorizedPageContent() {
                   </TableRow>
                 </TableHead>
                 <TableBody>
-                  {videos.map((video) => {
+                  {loading ? (
+                    <TableSkeletonRows rows={3} columns={6} rowHeight={48} label="録画の一覧を読み込み中" />
+                  ) : videos.map((video) => {
                     const st = VIDEO_STATUS[video.status] ?? { label: video.status, color: 'default' as const }
                     return (
                       <TableRow key={video.id}>

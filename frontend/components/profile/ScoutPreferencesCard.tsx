@@ -2,11 +2,9 @@
 
 import { FormEvent, useEffect, useState } from 'react'
 import {
-  Box,
   Button,
   Card,
   CardContent,
-  CircularProgress,
   Divider,
   FormControlLabel,
   MenuItem,
@@ -18,6 +16,7 @@ import {
 import { Alert } from '@/components/common/Alert'
 import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { ErrorState } from '@/components/common/ErrorState'
+import { PageLoading } from '@/components/common/PageLoading'
 import { authService } from '@/lib/auth'
 import { fetchAndReadWithTimeout, LIST_FETCH_TIMEOUT_MS } from '@/lib/fetch-timeout'
 
@@ -138,9 +137,7 @@ export function ScoutPreferencesCard() {
       <Card elevation={0} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '10px' }}>
         <CardContent>
           {loading ? (
-            <Box sx={{ display: 'flex', justifyContent: 'center', py: 3 }}>
-              <CircularProgress size={24} aria-label="スカウト設定を読み込み中" />
-            </Box>
+            <PageLoading message="スカウト設定を読み込み中" fullScreen={false} showBrand={false} sx={{ minHeight: 120 }} />
           ) : (
             <ErrorState title="希望条件の取得に失敗しました" onRetry={() => setLoadAttempt((attempt) => attempt + 1)} />
           )}

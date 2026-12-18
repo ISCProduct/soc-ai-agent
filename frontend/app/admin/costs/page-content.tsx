@@ -3,11 +3,12 @@
 import { useState } from 'react'
 import { useRequireAdminRole } from '@/app/admin/hooks/useRequireAdminRole'
 import Link from 'next/link'
-import { Alert, Box, Button, CircularProgress, IconButton, Tooltip, Typography } from '@mui/material'
+import { Alert, Box, Button, IconButton, Tooltip, Typography } from '@mui/material'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined'
 import { useRequirePlatformAdmin } from '@/lib/admin/use-require-platform-admin'
 import { AIBudgetSettings } from '@/components/admin/AIBudgetSettings'
+import { PageLoading } from '@/components/common/PageLoading'
 import { aggregateCosts } from './cost-aggregation'
 import { BreakdownFilter, DayRangeFilter } from './components/cost-filters'
 import { CostChart } from './components/cost-chart'
@@ -61,7 +62,15 @@ function AuthorizedPageContent({ adminEmail }: { adminEmail: string }) {
             APIコストモニタリング
           </Typography>
         </Box>
-        {loading && <CircularProgress size={20} aria-label="コストを読み込み中" sx={{ mt: 1 }} />}
+        {loading && (
+          <PageLoading
+            message="コストを読み込み中"
+            fullScreen={false}
+            showBrand={false}
+            spinnerSize={20}
+            sx={{ flex: 'none', minHeight: 0, width: 'auto', flexDirection: 'row', alignSelf: 'flex-start', gap: 1 }}
+          />
+        )}
       </Box>
 
       {error && (
