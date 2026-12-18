@@ -30,12 +30,11 @@ type ResumeTargetCardProps = {
 }
 
 const linkSx = {
+  font: 'inherit',
   display: 'inline-flex',
   alignItems: 'center',
   p: 0,
   minHeight: 44,
-  font: 'inherit',
-  fontSize: 14,
   fontWeight: 700,
   color: UI.mark,
   textDecoration: 'underline',
@@ -165,10 +164,10 @@ export function ResumeTargetCard({
                       {selected && <Box sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: UI.ink }} />}
                     </Box>
                     <Box sx={{ minWidth: 0 }}>
-                      <Typography sx={{ fontSize: 16, lineHeight: '24px', fontWeight: 700, color: UI.ink, overflowWrap: 'anywhere' }}>
+                      <Typography variant="subtitle1" component="p" sx={{ lineHeight: 1.5, fontWeight: 700, color: UI.ink, overflowWrap: 'anywhere' }}>
                         {c.name}
                       </Typography>
-                      <Typography sx={{ fontSize: 13, lineHeight: '20px', color: UI.inkSoft }}>{sourceText(c.source)}</Typography>
+                      <Typography variant="caption" component="p" sx={{ lineHeight: 1.45, color: UI.inkSoft }}>{sourceText(c.source)}</Typography>
                     </Box>
                   </ButtonBase>
                 )
@@ -177,14 +176,14 @@ export function ResumeTargetCard({
           )}
 
           {companyQuery.trim() ? (
-            <Box sx={{ ...rowSx, fontSize: 14, color: UI.inkSoft }}>
+            <Box sx={{ ...rowSx, typography: 'body1', color: UI.inkSoft }}>
               候補にない場合は
               <ButtonBase onClick={() => void onSearchCompanies(true)} disabled={!companyQuery.trim()} sx={linkSx}>
                 Web から探す
               </ButtonBase>
             </Box>
           ) : (
-            <Box sx={{ ...rowSx, fontSize: 14, color: UI.inkSoft }}>
+            <Box sx={{ ...rowSx, typography: 'body1', color: UI.inkSoft }}>
               企業を決めずに
               <ButtonBase onClick={() => onModeChange('job')} sx={linkSx}>
                 職種だけで見る
@@ -216,7 +215,7 @@ export function ResumeTargetCard({
       )}
 
       <Stack spacing={1}>
-        <Typography component="h3" sx={{ fontSize: 14, lineHeight: '20px', fontWeight: 700, color: UI.inkSoft }}>
+        <Typography variant="subtitle1" component="h3" sx={{ lineHeight: 1.25, fontWeight: 700, color: UI.inkSoft }}>
           候補者区分
         </Typography>
         <ResumeSegmented
