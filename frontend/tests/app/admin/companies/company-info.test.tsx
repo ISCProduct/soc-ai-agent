@@ -7,7 +7,7 @@ import PageContent from '@/app/admin/companies/[id]/info/page-content'
 // SOCAIAGENT-540 / #2095: 企業の会社概要（/admin/companies/[id]/info）の読み込み・編集・取得・保存の動きを固定する。
 // 30個の useState を1つの reducer にまとめる変更の前後で、画面の動きが変わらないことを確かめる。
 
-jest.mock('next/navigation', () => ({ useParams: () => ({ id: '7' }) }))
+jest.mock('next/navigation', () => ({ useRouter: () => ({ replace: jest.fn() }), useParams: () => ({ id: '7' }) }))
 
 jest.mock('@/lib/auth', () => ({
   authService: {

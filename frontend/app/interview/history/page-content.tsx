@@ -16,6 +16,7 @@ import {
   ToggleButtonGroup,
   Typography,
 } from '@mui/material'
+import { useTheme } from '@mui/material/styles'
 import { Alert } from '@/components/common/Alert'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import PsychologyIcon from '@mui/icons-material/Psychology'
@@ -49,6 +50,8 @@ const statusLabel = (s: string) => {
 
 export default function PageContent() {
   const router = useRouter()
+  const isDarkPalette = useTheme().palette.mode === 'dark'
+  const reportAccent = isDarkPalette ? 'primary.light' : 'primary.dark'
   const [user, setUser] = useState<User | null>(null)
   const [sessions, setSessions] = useState<InterviewSession[]>([])
   const [total, setTotal] = useState(0)
@@ -177,7 +180,7 @@ export default function PageContent() {
               <Box sx={{ color: UI.mark }}><PsychologyIcon sx={{ fontSize: 32 }} /></Box>
               <Typography component="h1" sx={{ fontWeight: 700, fontSize: { xs: 16, sm: 20 }, color: UI.ink }}>面接履歴</Typography>
               {isTeacher && (
-                <Chip label="教員モード" size="small" sx={{ bgcolor: '#3b82f6', color: '#fff', fontWeight: 700, ml: 1 }} />
+                <Chip label="教員モード" color="primary" size="small" sx={{ fontWeight: 700, ml: 1 }} />
               )}
             </Box>
             {/* 既定の40x40ではモバイルのタップ領域が足りない（#1481） */}
@@ -351,33 +354,37 @@ export default function PageContent() {
                     if (!tr) return null
                     return (
                       // 総評・指導ポイント・根拠もAIの生成文なので、同じく根で折り返す（#1863）
-                      <Paper elevation={0} sx={{ p: 2.5, borderRadius: 2, border: '2px solid #3b82f6', bgcolor: '#eff6ff', overflowWrap: 'anywhere' }}>
+                      <Paper elevation={0} sx={{
+                        p: 2.5, borderRadius: 2, border: 2, borderColor: 'primary.main',
+                        bgcolor: isDarkPalette ? 'background.paper' : UI.markTint,
+                        color: 'text.primary', overflowWrap: 'anywhere',
+                      }}>
                         <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1.5 }}>
-                          <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: '#3b82f6' }} />
-                          <Typography sx={{ fontWeight: 700, color: '#1d4ed8', fontSize: 14 }}>教員用詳細レポート</Typography>
+                          <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: 'primary.main' }} />
+                          <Typography sx={{ fontWeight: 700, color: reportAccent, fontSize: 14 }}>教員用詳細レポート</Typography>
                         </Stack>
                         {tr.overall_comment && (
                           <Box sx={{ mb: 1.5 }}>
-                            <Typography variant="caption" sx={{ fontWeight: 700, color: '#1d4ed8', display: 'block', mb: 0.5 }}>総評</Typography>
-                            <Typography variant="body2" sx={{ color: '#1e3a8a', lineHeight: 1.7 }}>{tr.overall_comment}</Typography>
+                            <Typography variant="caption" sx={{ fontWeight: 700, color: reportAccent, display: 'block', mb: 0.5 }}>総評</Typography>
+                            <Typography variant="body2" sx={{ lineHeight: 1.7 }}>{tr.overall_comment}</Typography>
                           </Box>
                         )}
                         {tr.coaching_points?.length > 0 && (
                           <Box sx={{ mb: 1.5 }}>
-                            <Typography variant="caption" sx={{ fontWeight: 700, color: '#1d4ed8', display: 'block', mb: 0.5 }}>指導ポイント</Typography>
+                            <Typography variant="caption" sx={{ fontWeight: 700, color: reportAccent, display: 'block', mb: 0.5 }}>指導ポイント</Typography>
                             <Stack spacing={0.5}>
                               {tr.coaching_points.map((p, i) => (
-                                <Typography key={i} variant="body2" sx={{ color: '#1e3a8a', pl: 1 }}>・{p}</Typography>
+                                <Typography key={i} variant="body2" sx={{ pl: 1 }}>・{p}</Typography>
                               ))}
                             </Stack>
                           </Box>
                         )}
                         {tr.next_steps?.length > 0 && (
                           <Box sx={{ mb: 1.5 }}>
-                            <Typography variant="caption" sx={{ fontWeight: 700, color: '#1d4ed8', display: 'block', mb: 0.5 }}>次回に向けた課題</Typography>
+                            <Typography variant="caption" sx={{ fontWeight: 700, color: reportAccent, display: 'block', mb: 0.5 }}>次回に向けた課題</Typography>
                             <Stack spacing={0.5}>
                               {tr.next_steps.map((s, i) => (
-                                <Typography key={i} variant="body2" sx={{ color: '#1e3a8a', pl: 1 }}>・{s}</Typography>
+                                <Typography key={i} variant="body2" sx={{ pl: 1 }}>・{s}</Typography>
                               ))}
                             </Stack>
                           </Box>
@@ -388,17 +395,17 @@ export default function PageContent() {
                             機能が動いていないのか根拠が無かったのか区別できない。 */}
                         {tr.detailed_evidence && Object.keys(tr.detailed_evidence).length > 0 && (
                           <Box>
-                            <Typography variant="caption" sx={{ fontWeight: 700, color: '#1d4ed8', display: 'block', mb: 0.5 }}>評価根拠（詳細）</Typography>
+                            <Typography variant="caption" sx={{ fontWeight: 700, color: reportAccent, display: 'block', mb: 0.5 }}>評価根拠（詳細）</Typography>
                             <Stack spacing={0.5}>
                               {Object.values(tr.detailed_evidence).some((v) => v) ? (
                                 Object.entries(tr.detailed_evidence).filter(([, v]) => v).map(([k, v]) => (
                                   <Box key={k}>
-                                    <Typography variant="caption" sx={{ fontWeight: 700, color: '#2563eb' }}>{k}: </Typography>
-                                    <Typography variant="caption" sx={{ color: '#1e3a8a' }}>{v}</Typography>
+                                    <Typography variant="caption" sx={{ fontWeight: 700, color: reportAccent }}>{k}: </Typography>
+                                    <Typography variant="caption">{v}</Typography>
                                   </Box>
                                 ))
                               ) : (
-                                <Typography variant="caption" sx={{ color: UI.inkFaint }}>
+                                <Typography variant="caption" color="text.secondary">
                                   実発話と照合できた根拠はありませんでした（照合できない根拠は破棄されます）
                                 </Typography>
                               )}

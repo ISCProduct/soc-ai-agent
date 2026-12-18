@@ -144,6 +144,30 @@ EDINET の日次取り込み（クロールジョブ `edinet_daily`、`EDINET_AP
 - 再取り込みの手順: 管理者が DB で `crawl_sources` の `target_type='edinet_daily'` の行の `progress_cursor` を、読み直したい最初の日の前日（`YYYY-MM-DD`）に書き換えます。空にすると約15か月前から読み直します。1回の実行で読む日数は `EDINET_DAYS_PER_RUN`（既定31日）なので、数回の日次実行で追いつきます。文章・数字は本文が同じなら書き直さず、関係も (親, 子, 種別) ごとに更新するだけなので、読み直しても重複しません。
 - 範囲外: 「大株主の状況」（この会社を誰が持っているか）は読みません。
 
+## 7. 上場区分を公的データで埋める（import-market-info）
+
+`Backend/cmd/import-market-info` は、公開済みの企業の上場区分（`company_market_info`）を EDINET のコードリスト（金融庁）と東証の上場会社一覧（日本取引所グループ）から埋めます。法人番号が完全一致した企業だけが対象で、既に値がある企業は `--overwrite` のときだけ差分を更新します。データは実行環境からコマンドが公開 URL で取得するため、データ版の指定はありません。
+
+```bash
+cd Backend
+go run ./cmd/import-market-info                                  # 確認のみ（社名つきの差分一覧も出る）
+go run ./cmd/import-market-info --summary                        # 件数と区分ごとの集計だけ
+go run ./cmd/import-market-info --apply --backup before.json     # localhost の DB に書き込む
+go run ./cmd/import-market-info --restore before.json            # 書き込む前に戻す
+```
+
+staging・本番は GitHub Actions の `Import market info` から実行します。作りは `Import company dataset` と同じで、branch と target の組合せの固定、通常デプロイ中の中止、同じ commit のデプロイ成功の確認、本番の `confirm_production_write`、本番 RDS が `available` であることの確認を行います。企業データの取込と同じ concurrency group なので、同じ環境で同時には走りません。ログには `--summary` の件数と区分ごとの集計だけが出ます（社名・企業 ID は出ません）。
+
+1. 変更を develop へ反映し、通常の staging デプロイを成功させる。
+2. `Import market info` を ref `develop`、target `staging`、mode `dry-run` で実行し、新規・変更なし・未確認・差分の件数と、書き込む企業の区分（プライム/スタンダード/グロース/上場（市場不明）/非上場）を確認する。既存の値を直したいときは `overwrite` を on にする。
+3. 同じ `overwrite` で mode `apply` を実行する。適用前 backup は S3 の `company-data-import-backups/staging/market-info-<commit>-<run>-<attempt>.json` に置かれ、ログに key が出る。
+4. main へリリースし、通常の本番デプロイ成功を確認してから、ref `main`、target `production` で `dry-run` を実行し、staging と件数の傾向が合うことを確認する。
+5. `confirm_production_write` を on にして `apply` を実行する。backup は `company-data-import-backups/production/market-info-...json` に置かれる。
+
+戻すときは mode `restore` で、`backup_s3_key` に apply のログに出た key を指定します（本番は `confirm_production_write` も on）。書き込んだ値のままの企業だけを戻し、その後に変わった値は触りません。
+
+取得先は `disclosure2dl.edinet-fsa.go.jp` と `www.jpx.co.jp` の HTTPS です。staging は EC2 上で、本番は public IP を持つ一回限りの Fargate task で実行するので、どちらも外向き HTTPS で直接取得します。取得に失敗したときは DB に触れずに終了します。画面に値を出す場合は出典表示（EDINET（金融庁）、日本取引所グループ）の要否を確認してください。
+
 ## AIエージェント向けの運用規則
 
 - 課題キーや依頼だけを根拠に実データを本番へ書き込まない。まず候補と出典を作り、dry-run結果を提示する。

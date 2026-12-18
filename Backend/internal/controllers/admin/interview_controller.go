@@ -93,7 +93,11 @@ func (c *AdminInterviewController) ensureSchoolAccessForUser(ctx echo.Context, o
 		return echo.NewHTTPError(http.StatusInternalServerError, "school access check is not configured")
 	}
 	owner, err := c.userRepo.GetUserByID(ownerUserID)
-	if err != nil || owner == nil {
+	if err != nil {
+		// 見つからないときは (nil, nil) が返るので、err は DB 障害。404 にせず 500 にする（SOCAIAGENT-967）
+		return httpapi.InternalError(err)
+	}
+	if owner == nil {
 		return echo.NewHTTPError(http.StatusNotFound, "user not found")
 	}
 	return httpapi.EnsureAdminSchoolAccessForUser(ctx, c.schools, owner.OrganizationID, owner.SchoolID)
@@ -506,7 +510,11 @@ func (c *AdminInterviewController) ListVideos(ctx echo.Context) error {
 		return echo.NewHTTPError(http.StatusInternalServerError, "school access check is not configured")
 	}
 	session, err := c.sessionRepo.FindByID(uint(sessionID))
-	if err != nil || session == nil {
+	if err != nil {
+		// 存在しないときだけ 404。DB 障害は 500（SOCAIAGENT-967）
+		return httpapi.NotFoundOrInternal(err, "session not found")
+	}
+	if session == nil {
 		return echo.NewHTTPError(http.StatusNotFound, "session not found")
 	}
 	if err := c.ensureSchoolAccessForUser(ctx, session.UserID); err != nil {
@@ -534,7 +542,11 @@ func (c *AdminInterviewController) ShadowScore(ctx echo.Context) error {
 		return echo.NewHTTPError(http.StatusInternalServerError, "school access check is not configured")
 	}
 	session, err := c.sessionRepo.FindByID(uint(sessionID))
-	if err != nil || session == nil {
+	if err != nil {
+		// 存在しないときだけ 404。DB 障害は 500（SOCAIAGENT-967）
+		return httpapi.NotFoundOrInternal(err, "session not found")
+	}
+	if session == nil {
 		return echo.NewHTTPError(http.StatusNotFound, "session not found")
 	}
 	if err := c.ensureSchoolAccessForUser(ctx, session.UserID); err != nil {

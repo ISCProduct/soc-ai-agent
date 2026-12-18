@@ -19,7 +19,7 @@ export const guidanceKey = (userId: number, kind: GuidanceKind) => `${userId}:${
  * 生徒の傾向分析の一覧の取得・絞り込み・案内の送信（SOCAIAGENT-552 で page-content から分けた）。
  * 処理の中身は分ける前と同じ。
  */
-export function useStudentTendencies() {
+export function useStudentTendencies(email: string) {
   const [adminEmail, setAdminEmail] = useState('')
   const [students, setStudents] = useState<StudentTendency[]>([])
   const [total, setTotal] = useState(0)
@@ -41,19 +41,14 @@ export function useStudentTendencies() {
   const [schoolRequired, setSchoolRequired] = useState<boolean | null>(null)
 
   useEffect(() => {
-    const user = authService.getStoredUser()
-    if (!user?.is_admin && !user?.is_staff) {
-      window.location.href = '/'
-      return
-    }
     // 教員入口の「対応が必要な学生」から ?inactive_days=14 で来たら絞り込んだ状態で開く（#1573）。
     // 取得は adminEmail が入るまで走らないので、同じ描画で両方を確定させる。
     const params = new URLSearchParams(window.location.search)
     setInactiveOnly(params.has('inactive_days'))
     setLowMatchOnly(params.get('low_match_only') === 'true')
     setResumeNeedsAttentionOnly(params.get('resume_needs_attention_only') === 'true')
-    setAdminEmail(user.email)
-  }, [])
+    setAdminEmail(email)
+  }, [email])
 
   const onSchoolResolved = (result: SchoolAccessResolution) => {
     if (result.ok && (!result.access.restricted || result.access.schools.length > 0)) {

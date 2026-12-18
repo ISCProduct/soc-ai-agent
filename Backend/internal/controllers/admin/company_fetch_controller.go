@@ -257,7 +257,8 @@ func (c *AdminCompanyController) FetchJobs(ctx echo.Context) error {
 	forceRefresh := ctx.QueryParam("force") == "true"
 	positions, err := c.jobFetcher.FetchAndSaveJobs(ctx.Request().Context(), uint(id), forceRefresh)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
+		// AI のタイムアウトは 504、検索予算の超過は 429 を日本語で返し、原因はログに残す（SOCAIAGENT-971）
+		return httpapi.NotFoundOrInternal(err, "company not found")
 	}
 
 	actor := ctx.Request().Header.Get("X-Admin-Email")
@@ -286,7 +287,7 @@ func (c *AdminCompanyController) FetchPersona(ctx echo.Context) error {
 	forceRefresh := ctx.QueryParam("force") == "true"
 	profile, err := c.jobFetcher.FetchAndSavePersona(ctx.Request().Context(), uint(id), forceRefresh)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
+		return httpapi.NotFoundOrInternal(err, "company not found")
 	}
 
 	actor := ctx.Request().Header.Get("X-Admin-Email")
