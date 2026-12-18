@@ -264,6 +264,9 @@ func (cli *Client) ChatInterview(ctx context.Context, systemPrompt string, histo
 		return "", err
 	}
 
+	// ローカルの推論先から OpenAI へフォールバックしたかを、使用量の記録（課金先）に伝える。
+	// ほかのテキストの呼び出し（client_chat など）と同じ。
+	ctx = withFallbackFlag(ctx)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cli.BaseURL()+"/chat/completions", bytes.NewReader(body))
 	if err != nil {
 		return "", err
@@ -272,6 +275,7 @@ func (cli *Client) ChatInterview(ctx context.Context, systemPrompt string, histo
 	req.Header.Set("Content-Type", "application/json")
 
 	client := cli.httpClientFor("text", 60*time.Second)
+	start := time.Now()
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", err
@@ -292,10 +296,27 @@ func (cli *Client) ChatInterview(ctx context.Context, systemPrompt string, histo
 				Content string `json:"content"`
 			} `json:"message"`
 		} `json:"choices"`
+		Usage struct {
+			PromptTokens        int `json:"prompt_tokens"`
+			CompletionTokens    int `json:"completion_tokens"`
+			PromptTokensDetails *struct {
+				CachedTokens int `json:"cached_tokens"`
+			} `json:"prompt_tokens_details"`
+		} `json:"usage"`
 	}
 	if err := json.Unmarshal(respBody, &result); err != nil {
 		return "", err
 	}
+	// 応答が届いたら（中身が空でも）課金されているので、ほかの呼び出しと同じく使用量を記録する（SOCAIAGENT-993）。
+	// モデル名は、ほかの呼び出しと同じく送ったもの（応答の model は単価の根拠にしない）。
+	cli.reportUsage(ctx, usageReport{
+		provider:         cli.textProvider,
+		model:            model,
+		promptTokens:     result.Usage.PromptTokens,
+		completionTokens: result.Usage.CompletionTokens,
+		latency:          time.Since(start),
+		cacheHit:         result.Usage.PromptTokensDetails != nil && result.Usage.PromptTokensDetails.CachedTokens > 0,
+	})
 	if len(result.Choices) == 0 {
 		return "", errors.New("no choices returned from chat API")
 	}

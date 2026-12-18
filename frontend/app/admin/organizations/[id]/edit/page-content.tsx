@@ -14,6 +14,7 @@ import {
   Typography,
 } from '@mui/material'
 import { authService } from '@/lib/auth'
+import { useRequireAdminRole } from '@/app/admin/hooks/useRequireAdminRole'
 import { useRequirePlatformAdmin } from '@/lib/admin/use-require-platform-admin'
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader'
 import { OrganizationSchoolsSection } from '@/components/admin/OrganizationSchoolsSection'
@@ -22,14 +23,14 @@ import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContaine
 import { ErrorAlert } from '@/components/common/ErrorAlert'
 
 export default function PageContent() {
+  const user = useRequireAdminRole('admin')
+  return user ? <AuthorizedPageContent /> : null
+}
+
+function AuthorizedPageContent() {
   const platformReady = useRequirePlatformAdmin()
   const router = useRouter()
   const { id } = useParams<{ id: string }>()
-
-  useEffect(() => {
-    const user = authService.getStoredUser()
-    if (!user?.is_admin) window.location.href = '/'
-  }, [])
 
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')

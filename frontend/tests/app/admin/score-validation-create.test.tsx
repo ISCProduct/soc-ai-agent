@@ -6,6 +6,10 @@ import PageContent from '@/app/admin/score-validation/page-content'
 
 // SOCAIAGENT-785: バリアント作成の失敗は、開いているダイアログの中に出す。
 
+jest.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: jest.fn() }),
+}))
+
 jest.mock('@/lib/admin/use-require-platform-admin', () => ({
   useRequirePlatformAdmin: () => true,
 }))

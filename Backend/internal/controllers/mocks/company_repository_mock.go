@@ -116,6 +116,11 @@ func (m *CompanyRepositoryMock) Update(company *models.Company) error {
 	return args.Error(0)
 }
 
+func (m *CompanyRepositoryMock) SaveFetchedInfo(ctx context.Context, company *models.Company, fields []string) error {
+	args := m.Called(ctx, company, fields)
+	return args.Error(0)
+}
+
 func (m *CompanyRepositoryMock) FindJobPositionByCompanyAndTitle(companyID uint, title string) (*models.CompanyJobPosition, error) {
 	args := m.Called(companyID, title)
 	if v := args.Get(0); v != nil {
