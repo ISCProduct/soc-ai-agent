@@ -1,5 +1,6 @@
-import { Box, Button, Paper, Stack, Typography } from '@mui/material'
+import { Box, Paper, Stack, Typography } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
+import { ErrorState } from '@/components/common/ErrorState'
 import { UI } from '@/lib/design/tokens'
 import type { InterviewUtterance } from '@/lib/interview'
 import { transcriptElementId, utteranceElementId } from '../../hooks/useInterviewEvidence'
@@ -22,20 +23,11 @@ export default function EvidenceList({
   return (
     <>
       {sourceError && (
-        <Alert
-          severity="error"
-          action={
-            <Button
-              color="inherit"
-              size="small"
-              onClick={onRetry}
-            >
-              再試行
-            </Button>
-          }
-        >
-          {sourceError}
-        </Alert>
+        <ErrorState
+          title={sourceError}
+          onRetry={activeUtteranceId === null ? undefined : onRetry}
+          retryLabel="再試行"
+        />
       )}
 
       {sourceUtterances !== null && activeUtteranceId !== null && (

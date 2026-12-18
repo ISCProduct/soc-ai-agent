@@ -153,3 +153,29 @@ it('取得した業種から選んで保存できる', async () => {
   expect(await screen.findByText('保存しました')).toBeInTheDocument()
   expect(save).toHaveBeenCalledWith(expect.objectContaining({ desired_industry_id: 7 }))
 })
+
+it('希望条件が取得できない場合は再読み込みで設定を取得する', async () => {
+  let preferenceRequests = 0
+  global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+    if (input === '/api/bff/user/industries') return response({ items: [] })
+    if (input === '/api/bff/user/preferences') {
+      preferenceRequests += 1
+      if (preferenceRequests === 1) return response({}, false)
+      return response({
+        desired_industry_id: null,
+        desired_location: '東京都',
+        note: 'チーム開発を希望',
+        allow_scout_visibility: true,
+      })
+    }
+    throw new Error(`Unexpected request: ${input}`)
+  })
+
+  render(<ScoutPreferencesCard />)
+  expect(await screen.findByRole('alert')).toHaveTextContent('希望条件の取得に失敗しました')
+  expect(screen.queryByRole('button', { name: '保存' })).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '再読み込み' }))
+
+  expect(await screen.findByRole('switch', { name: '企業に自分のプロフィール・分析結果を公開する' })).toBeChecked()
+  expect(screen.getByRole('textbox', { name: '希望勤務地' })).toHaveValue('東京都')
+})

@@ -3,9 +3,7 @@
 import { useEffect, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import {
-  Box,
   Button,
-  CircularProgress,
   MenuItem,
   Stack,
   TextField,
@@ -18,6 +16,7 @@ import { isListOrNull } from '../../list-response'
 import { AdminFormContainer } from '@/components/admin/AdminFormContainer'
 import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContainer'
 import { ErrorAlert } from '@/components/common/ErrorAlert'
+import { PageLoading } from '@/components/common/PageLoading'
 
 type Company = { id: number; name: string }
 type JobPosition = { id: number; title: string; company?: Company }
@@ -138,9 +137,7 @@ function AuthorizedPageContent() {
   if (loading) {
     return (
       <PageContainer maxWidth={ADMIN_PAGE_WIDTH.form}>
-        <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
-          <CircularProgress />
-        </Box>
+        <PageLoading message="就職実績を読み込み中" fullScreen={false} showBrand={false} />
       </PageContainer>
     )
   }

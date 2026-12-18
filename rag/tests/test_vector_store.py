@@ -617,7 +617,9 @@ def test_status_company_count_when_limit_unsupported():
 def test_status_count_fetches_ids_only():
     _info, collection = _company_status(45)
     assert len(collection.gets) >= 2
-    assert all(call["include"] == [] for call in collection.gets[1:])
+    # chunk の数は ids だけのページングで数える。文書数（parent_id）だけは metadatas が要る（SOCAIAGENT-660）
+    assert any(call["include"] == [] for call in collection.gets[1:])
+    assert all(call["include"] in ([], ["metadatas"]) for call in collection.gets[1:])
 
 
 

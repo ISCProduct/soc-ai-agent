@@ -2,11 +2,9 @@
 
 import { FormEvent, useEffect, useState } from 'react'
 import {
-  Box,
   Button,
   Card,
   CardContent,
-  CircularProgress,
   Divider,
   FormControlLabel,
   MenuItem,
@@ -17,6 +15,8 @@ import {
 } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
 import { ErrorAlert } from '@/components/common/ErrorAlert'
+import { ErrorState } from '@/components/common/ErrorState'
+import { PageLoading } from '@/components/common/PageLoading'
 import { authService } from '@/lib/auth'
 import { fetchAndReadWithTimeout, LIST_FETCH_TIMEOUT_MS } from '@/lib/fetch-timeout'
 
@@ -50,12 +50,16 @@ export function ScoutPreferencesCard() {
   const [industryAttempt, setIndustryAttempt] = useState(0)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [loadFailed, setLoadFailed] = useState(false)
+  const [loadAttempt, setLoadAttempt] = useState(0)
   const [error, setError] = useState('')
   const [saved, setSaved] = useState(false)
 
   useEffect(() => {
     const controller = new AbortController()
     const { signal } = controller
+    setLoading(true)
+    setLoadFailed(false)
     const headers = authService.getUserFetchHeaders()
     fetch('/api/bff/user/preferences', { headers, signal })
       .then((res) => res.ok ? res.json() : Promise.reject(new Error('failed')))
@@ -69,14 +73,14 @@ export function ScoutPreferencesCard() {
         })
       })
       .catch(() => {
-        if (!signal.aborted) setError('希望条件の取得に失敗しました')
+        if (!signal.aborted) setLoadFailed(true)
       })
       .finally(() => {
         if (!signal.aborted) setLoading(false)
       })
 
     return () => controller.abort()
-  }, [])
+  }, [loadAttempt])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -128,13 +132,15 @@ export function ScoutPreferencesCard() {
     }
   }
 
-  if (loading) {
+  if (loading || loadFailed) {
     return (
       <Card elevation={0} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '10px' }}>
         <CardContent>
-          <Box sx={{ display: 'flex', justifyContent: 'center', py: 3 }}>
-            <CircularProgress size={24} aria-label="スカウト設定を読み込み中" />
-          </Box>
+          {loading ? (
+            <PageLoading message="スカウト設定を読み込み中" fullScreen={false} showBrand={false} sx={{ minHeight: 120 }} />
+          ) : (
+            <ErrorState title="希望条件の取得に失敗しました" onRetry={() => setLoadAttempt((attempt) => attempt + 1)} />
+          )}
         </CardContent>
       </Card>
     )
@@ -165,9 +171,7 @@ export function ScoutPreferencesCard() {
         </Typography>
 
         {error && (
-          <Alert severity="error" sx={{ mb: 2 }}>
-            {error}
-          </Alert>
+          <ErrorAlert error={error} sx={{ mb: 2 }} onClose={() => setError('')} />
         )}
         {saved && (
           <Alert role="alert" severity="success" sx={{ mb: 2 }}>

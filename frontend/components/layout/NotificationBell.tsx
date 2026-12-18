@@ -1,12 +1,13 @@
 'use client'
 
-import { useCallback, useEffect, useState, type MouseEvent } from 'react'
+import { ErrorAlert } from '@/components/common/ErrorAlert'
+import { ErrorState } from '@/components/common/ErrorState'
+import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 import {
   Badge,
   Box,
   Button,
-  CircularProgress,
   IconButton,
   List,
   ListItemButton,
@@ -18,7 +19,6 @@ import {
   useMediaQuery,
   useTheme,
 } from '@mui/material'
-import { Alert } from '@/components/common/Alert'
 import { visuallyHidden } from '@mui/utils'
 import NotificationsNoneIcon from '@mui/icons-material/NotificationsNone'
 import CloseIcon from '@mui/icons-material/Close'
@@ -37,6 +37,7 @@ import {
   safeNotificationLink,
   type AppNotification,
 } from '@/lib/notifications'
+import { ListSkeleton } from '@/components/common/ListSkeleton'
 
 /** 未読の件数を見直す間隔。ページを開いたまま新しい通知に気づけるようにする。 */
 const POLL_INTERVAL_MS = 60_000
@@ -66,7 +67,9 @@ export function NotificationBell({ placement = 'global' }: { placement?: 'global
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
   const [items, setItems] = useState<AppNotification[]>([])
   const [loading, setLoading] = useState(false)
-  const [error, setError] = useState('')
+  const [loadError, setLoadError] = useState<{ message: string; more: boolean } | null>(null)
+  const [actionError, setActionError] = useState('')
+  const listRequest = useRef(0)
   const [hasMore, setHasMore] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
 
@@ -102,35 +105,40 @@ export function NotificationBell({ placement = 'global' }: { placement?: 'global
   }, [visible, refreshCount])
 
   const loadList = useCallback(async () => {
+    const request = ++listRequest.current
     setLoading(true)
-    setError('')
+    setLoadingMore(false)
+    setLoadError(null)
     try {
       const data = await fetchNotifications(PAGE_SIZE)
+      if (request !== listRequest.current) return
       setItems(data.notifications)
       setHasMore(data.notifications.length === PAGE_SIZE)
       setUnread(data.unread_count)
     } catch {
-      setError('通知を読み込めませんでした')
+      if (request === listRequest.current) setLoadError({ message: '通知を読み込めませんでした', more: false })
     } finally {
-      setLoading(false)
+      if (request === listRequest.current) setLoading(false)
     }
   }, [])
 
   // 21件目より古い通知も確認できるようにする（新しい分だけ既読にしても、古い未読に届くように）
   const loadMore = async () => {
     const last = items[items.length - 1]
-    if (!last) return
+    if (!last || loading || loadingMore) return
+    const request = ++listRequest.current
     setLoadingMore(true)
-    setError('')
+    setLoadError(null)
     try {
       const data = await fetchNotifications(PAGE_SIZE, last.id)
+      if (request !== listRequest.current) return
       setItems((prev) => [...prev, ...data.notifications.filter((n) => !prev.some((p) => p.id === n.id))])
       setHasMore(data.notifications.length === PAGE_SIZE)
       setUnread(data.unread_count)
     } catch {
-      setError('通知を読み込めませんでした')
+      if (request === listRequest.current) setLoadError({ message: '通知の続きを読み込めませんでした', more: true })
     } finally {
-      setLoadingMore(false)
+      if (request === listRequest.current) setLoadingMore(false)
     }
   }
 
@@ -156,7 +164,10 @@ export function NotificationBell({ placement = 'global' }: { placement?: 'global
       setUnread((u) => Math.max(0, u - 1))
       markNotificationRead(n.id)
         .then(() => emitNotificationsChanged())
-        .catch(() => void refreshCount())
+        .catch(() => {
+          setActionError('既読にできませんでした。もう一度お試しください')
+          emitNotificationsChanged()
+        })
     }
     const link = safeNotificationLink(n.link)
     if (link) {
@@ -166,13 +177,14 @@ export function NotificationBell({ placement = 'global' }: { placement?: 'global
   }
 
   const readAll = async () => {
+    setActionError('')
     try {
       await markAllNotificationsRead()
       setItems((prev) => prev.map((x) => (x.read_at ? x : { ...x, read_at: new Date().toISOString() })))
       setUnread(0)
       emitNotificationsChanged()
     } catch {
-      setError('既読にできませんでした。もう一度お試しください')
+      setActionError('既読にできませんでした。もう一度お試しください')
     }
   }
 
@@ -217,19 +229,16 @@ export function NotificationBell({ placement = 'global' }: { placement?: 'global
           <Button size="small" onClick={() => void readAll()} disabled={unread === 0} sx={inline ? { minHeight: 44, ml: 'auto' } : undefined}>すべて既読にする</Button>
           {inline && <IconButton aria-label="通知を閉じる" onClick={() => setAnchor(null)} sx={{ width: 44, height: 44 }}><CloseIcon /></IconButton>}
         </Stack>
-        {error && (
-          <Alert
-            severity="error"
-            sx={{ mx: 2, mb: 1 }}
-            action={<Button color="inherit" size="small" onClick={() => void loadList()}>再読み込み</Button>}
-          >
-            {error}
-          </Alert>
+        <ErrorAlert error={actionError} onClose={() => setActionError('')} sx={{ mx: 2, mb: 1 }} />
+        {loadError && (
+          <Box sx={{ mx: 2 }}>
+            <ErrorState title={loadError.message} onRetry={() => void (loadError.more ? loadMore() : loadList())} />
+          </Box>
         )}
         {loading && items.length === 0 && (
-          <Box textAlign="center" py={3}><CircularProgress size={20} aria-label="通知を読み込み中" /></Box>
+          <Box sx={{ px: 2, pb: 2 }}><ListSkeleton rows={3} rowHeight={64} label="通知を読み込み中" /></Box>
         )}
-        {!loading && !error && items.length === 0 && (
+        {!loading && !loadError && items.length === 0 && (
           <Typography color="text.secondary" sx={{ px: 2, pb: 2 }}>
             新しい通知はありません。選考の結果やスカウト、先生からの案内が届くとここに表示されます。
           </Typography>
@@ -265,7 +274,7 @@ export function NotificationBell({ placement = 'global' }: { placement?: 'global
         )}
         {items.length > 0 && hasMore && (
           <Box sx={{ textAlign: 'center', py: 1 }}>
-            <Button size="small" onClick={() => void loadMore()} disabled={loadingMore}>
+            <Button size="small" onClick={() => void loadMore()} disabled={loading || loadingMore}>
               {loadingMore ? '読み込み中…' : 'さらに読み込む'}
             </Button>
           </Box>

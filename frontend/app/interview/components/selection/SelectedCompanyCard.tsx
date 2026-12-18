@@ -1,8 +1,9 @@
-import { Box, Button, Chip, CircularProgress, Paper, Stack, Typography } from '@mui/material'
+import { Box, Button, Chip, Paper, Stack, Typography } from '@mui/material'
 import ApartmentIcon from '@mui/icons-material/Apartment'
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward'
 import LightbulbIcon from '@mui/icons-material/Lightbulb'
-import { Alert } from '@/components/common/Alert'
+import { ErrorState } from '@/components/common/ErrorState'
+import { ListSkeleton } from '@/components/common/ListSkeleton'
 import { UI } from '@/lib/design/tokens'
 import { interviewLimits } from '@/lib/interview'
 import { withStableKeys } from '@/lib/list-keys'
@@ -17,9 +18,8 @@ type Props = Required<Pick<SelectionScreenProps,
   | 'companyHints'
   | 'hintsLoading'
   | 'hintsError'
-  | 'onRetryHints'
   | 'onStartInterview'
->>
+>> & Pick<SelectionScreenProps, 'onRetryHints'>
 
 export default function SelectedCompanyCard({
   interviewCompany,
@@ -89,17 +89,13 @@ export default function SelectedCompanyCard({
             </Typography>
           </Box>
           {hintsLoading ? (
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-              <CircularProgress size={14} sx={{ color: '#d97706' }} />
-              <Typography sx={{ fontSize: 12, color: '#92400e' }}>企業情報を読み込み中...</Typography>
-            </Box>
+            <ListSkeleton rows={2} rowHeight={56} label="企業情報を読み込み中..." />
           ) : hintsError ? (
-            <Alert
-              severity="error"
-              action={<Button color="inherit" size="small" onClick={onRetryHints}>再試行</Button>}
-            >
-              面接傾向を取得できませんでした。面接は開始できます。{hintsError}
-            </Alert>
+            <ErrorState
+              title="面接傾向を取得できませんでした。"
+              description={`面接は開始できます。${hintsError}`}
+              onRetry={onRetryHints}
+            />
           ) : companyHints && (companyHints.style_tags.length > 0 || companyHints.top_questions.length > 0 || companyHints.company_brief) ? (
             <Stack spacing={1.5}>
               {companyHints.company_brief ? (

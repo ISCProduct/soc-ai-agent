@@ -340,6 +340,17 @@ func ttsCostPer1MCharsUSD(model string) (float64, string) {
 	return ttsDefaultCostPer1MCharsUSD, PriceBasisEstimated
 }
 
+// Amazon Polly で読み上げた行の提供元とモデル名（SOCAIAGENT-999）。api_call_logs の provider / model に入る。
+const (
+	PollyProvider    = "aws-polly"
+	PollyNeuralModel = "polly-neural"
+)
+
+// pollyNeuralCostPer1MCharsUSD は Amazon Polly のニューラル音声の文字単価（USD per 1M characters）。
+// 2026-12-16 に公式の価格ページ（https://aws.amazon.com/polly/pricing/）で確認した $16.00。
+// TTS_COST_PER_1M_CHARS_USD（OpenAI の TTS の単価の上書き）は使わない。
+const pollyNeuralCostPer1MCharsUSD = 16.0
+
 // audioRateOverride は、音声の単価を上書きする env を読む。未設定・解釈できない値は無視する
 // （以前の shared.GetFloatEnv と同じ扱い。計測の設定ミスでサーバーを止めない）。
 func audioRateOverride(env string) (float64, bool) {
@@ -386,6 +397,13 @@ func calculateAudioCost(provider, model string, audioSeconds float64, characters
 //
 // 秒数と文字数の両方がある行は、STT と TTS の根拠のうち注意が必要なほうを返す。
 func audioCost(provider, model string, audioSeconds float64, characters int) (float64, string) {
+	// Polly は読み上げ（文字数）だけで、ニューラル音声しか使っていない
+	if strings.EqualFold(provider, PollyProvider) {
+		if characters <= 0 {
+			return 0, ""
+		}
+		return float64(characters) / 1_000_000.0 * pollyNeuralCostPer1MCharsUSD, PriceBasisListed
+	}
 	if provider != "" && !strings.EqualFold(provider, "openai") {
 		return 0, ""
 	}

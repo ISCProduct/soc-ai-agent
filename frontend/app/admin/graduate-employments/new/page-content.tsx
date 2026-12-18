@@ -72,7 +72,6 @@ function AuthorizedPageContent() {
     Promise.allSettled([
       adminFetchJson<Company[] | undefined>('/api/admin/companies/names', { headers }, companiesError),
       adminFetchJson<{ positions?: JobPosition[] } | undefined>('/api/admin/job-positions?limit=100', { headers }, positionsError),
-      // getAdminSchoolAccess は失敗理由を捨てるため、サーバーの理由を出せるよう adminFetchJson で取る
       adminFetchJson<AdminSchoolAccess | undefined>('/api/admin/me/school-access', { headers }, accessError),
     ]).then(([companiesResult, positionsResult, accessResult]) => {
       if (cancelled) return

@@ -1,3 +1,4 @@
+import { UserFacingApiError } from '@/lib/user-facing-error'
 import { BACKEND_URL } from '../backend-url'
 import { AUTH_REFRESH_TIMEOUT_MS, fetchAndReadWithTimeout, fetchWithTimeout } from '../fetch-timeout'
 import { extractTenantSlug, isSameSiteTenantUrl } from '../tenant'
@@ -232,7 +233,11 @@ export const authService = {
       body: JSON.stringify({ token }),
     })
     if (!res.ok) {
-      throw new Error(await extractErrorMessage(res, '無効または期限切れのトークンです。'))
+      const retryable = res.status >= 500 || res.status === 429
+      const fallback = retryable
+        ? '登録リンクを確認できませんでした。通信状態を確認してください。'
+        : '無効または期限切れの登録リンクです。最新の確認メールを開いてください。'
+      throw new UserFacingApiError(await extractErrorMessage(res, fallback), res.status)
     }
     return res.json()
   },

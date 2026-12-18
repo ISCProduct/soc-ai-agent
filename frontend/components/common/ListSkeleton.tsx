@@ -9,37 +9,54 @@ import { visuallyHidden } from '@mui/utils'
  */
 export function ListSkeleton({
   rows = 3,
+  rowHeight,
   label = '読み込み中',
   announce = true,
 }: {
   rows?: number
+  /** 一覧の実データ1件分に合わせる高さ（px）。 */
+  rowHeight?: number
   label?: string
   /** false なら読み上げの印（role="status"）を付けない。外側の枠がまとめて伝えるとき（RouteSkeleton）に使う */
   announce?: boolean
 }) {
   return (
-    <Stack spacing={1.5} {...(announce ? { role: 'status', 'aria-label': label, 'aria-busy': 'true' } : { 'aria-hidden': true })}>
-      {Array.from({ length: rows }, (_, i) => (
-        <Box key={i} sx={{ p: 2, border: 1, borderColor: 'divider', borderRadius: 2 }}>
-          <Skeleton variant="text" width="40%" height={28} />
-          <Skeleton variant="text" width="70%" />
-          <Skeleton variant="text" width="55%" />
-        </Box>
-      ))}
-    </Stack>
+    <Box {...(announce ? { role: 'status', 'aria-label': label } : { 'aria-hidden': true })}>
+      {announce && <Box component="span" sx={visuallyHidden}>{label}</Box>}
+      <Stack spacing={1.5} aria-hidden>
+        {Array.from({ length: rows }, (_, i) => (
+          <Box key={i} sx={{
+            p: rowHeight === undefined ? 2 : 1,
+            minHeight: rowHeight,
+            border: 1,
+            borderColor: 'divider',
+            borderRadius: 2,
+          }}>
+            <Skeleton variant="text" width="40%" height={rowHeight === undefined ? 28 : 18} />
+            <Skeleton variant="text" width="70%" height={rowHeight === undefined ? undefined : 12} />
+            {rowHeight === undefined && <Skeleton variant="text" width="55%" />}
+          </Box>
+        ))}
+      </Stack>
+    </Box>
   )
 }
 
 /** 表の読み込み中表示。<TableBody> の中に置く。 */
-export function TableSkeletonRows({ rows = 5, columns, label = '読み込み中' }: { rows?: number; columns: number; label?: string }) {
+export function TableSkeletonRows({ rows = 5, columns, rowHeight, label = '読み込み中' }: {
+  rows?: number
+  columns: number
+  rowHeight?: number
+  label?: string
+}) {
   return (
     <>
       {Array.from({ length: rows }, (_, r) => (
-        <TableRow key={r} aria-busy="true">
+        <TableRow key={r} sx={{ height: rowHeight }}>
           {Array.from({ length: columns }, (_, c) => (
             <TableCell key={c}>
-              {r === 0 && c === 0 ? <Box component="span" role="status" sx={visuallyHidden}>{label}</Box> : null}
-              <Skeleton variant="text" />
+              {r === 0 && c === 0 ? <Box component="span" role="status" aria-label={label} sx={visuallyHidden}>{label}</Box> : null}
+              <Skeleton variant="text" aria-hidden />
             </TableCell>
           ))}
         </TableRow>

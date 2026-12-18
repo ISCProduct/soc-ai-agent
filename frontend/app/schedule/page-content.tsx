@@ -2,24 +2,32 @@
 
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { Box, Button, IconButton, Typography } from '@mui/material'
+import { Box, Button, Typography } from '@mui/material'
 import AddIcon from '@mui/icons-material/Add'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import FileDownloadIcon from '@mui/icons-material/FileDownload'
-import { Alert } from '@/components/common/Alert'
+import { ErrorAlert } from '@/components/common/ErrorAlert'
+import { ErrorState } from '@/components/common/ErrorState'
 import { BottomNavSpacer } from '@/components/common/BottomNavSpacer'
 import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { authService } from '@/lib/auth'
+import { UI } from '@/lib/design/tokens'
+import { TOUCH_TARGET_MIN } from '@/lib/student-theme'
 import { ScheduleCalendar } from './components/ScheduleCalendar'
 import { ScheduleEditDialog } from './components/ScheduleEditDialog'
 import { ScheduleEventList } from './components/ScheduleEventList'
+import { ScheduleUpcoming, upcomingEventsOf } from './components/ScheduleUpcoming'
 import { useSchedules } from './hooks/useSchedules'
+import { scheduleContentSx, scheduleFrameSx, scheduleMonthLayoutSx } from './layout-styles'
+
+const CLOCK_REFRESH_INTERVAL_MS = 60_000
 
 export default function PageContent() {
   const router = useRouter()
   const [userId, setUserId] = useState<number | null>(null)
   const [viewYear, setViewYear] = useState(new Date().getFullYear())
   const [viewMonth, setViewMonth] = useState(new Date().getMonth())
+  const [now, setNow] = useState(() => new Date())
 
   useEffect(() => {
     const auth = authService.getStoredUser()
@@ -32,6 +40,35 @@ export default function PageContent() {
 
   const schedules = useSchedules(userId)
 
+  // 予定を取り直したら、その時点の時刻で「次の予定」を判定し直す
+  const [eventsSeen, setEventsSeen] = useState(schedules.events)
+  if (eventsSeen !== schedules.events) {
+    setEventsSeen(schedules.events)
+    setNow(new Date())
+  }
+
+  useEffect(() => {
+    // 非表示タブではタイマーの実行が遅れるため、表示に戻った時点で再判定する。
+    const refreshOnVisible = () => {
+      if (document.visibilityState === 'visible') setNow(new Date())
+    }
+    document.addEventListener('visibilitychange', refreshOnVisible)
+    return () => document.removeEventListener('visibilitychange', refreshOnVisible)
+  }, [])
+
+  const upcomingEvents = upcomingEventsOf(schedules.events, now)
+  const nextStartsAt = upcomingEvents[0]?.startsAt
+
+  useEffect(() => {
+    // 開始時刻ちょうどは表示対象なので、その直後か定期更新の早い方で再判定する。
+    const refreshAt = Math.min(
+      now.getTime() + CLOCK_REFRESH_INTERVAL_MS,
+      nextStartsAt === undefined ? Infinity : nextStartsAt + 1,
+    )
+    const timer = window.setTimeout(() => setNow(new Date()), Math.max(0, refreshAt - Date.now()))
+    return () => window.clearTimeout(timer)
+  }, [now, nextStartsAt])
+
   const changeMonth = (year: number, month: number) => {
     setViewYear(year)
     setViewMonth(month)
@@ -43,59 +80,60 @@ export default function PageContent() {
   }
 
   return (
-    <Box sx={{ minHeight: '100vh', bgcolor: 'background.default', p: { xs: 1.5, sm: 3 } }}>
-      <Box sx={{ maxWidth: 900, mx: 'auto' }}>
-        {/* Header */}
-        <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, mb: 3 }}>
-          {/* size="small" のままだと34x34でモバイルのタップ領域が足りない（#1481） */}
-          <IconButton onClick={() => router.back()} size="small" aria-label="前のページに戻る" sx={{ width: 44, height: 44 }}>
-            <ArrowBackIcon />
-          </IconButton>
-          <Typography variant="h5" component="h1" fontWeight={700} sx={{ flex: 1, minWidth: 0, fontSize: { xs: '1.1rem', sm: '1.5rem' } }}>
+    <Box sx={scheduleFrameSx}>
+      <Box sx={scheduleContentSx}>
+        <Box component="header" sx={{
+          display: 'grid', alignItems: 'center', gap: { xs: 0.5, sm: 1 },
+          gridTemplateColumns: 'minmax(0, 1fr) auto auto',
+          gridTemplateAreas: { xs: '"back export export" "title title add"', sm: '"back back back" "title export add"' },
+          mb: 3, pb: 2, borderBottom: 1, borderColor: UI.rule,
+        }}>
+          <Button color="inherit" startIcon={<ArrowBackIcon />} onClick={() => router.back()} aria-label="前のページに戻る"
+            sx={{ gridArea: 'back', justifySelf: 'start', minHeight: TOUCH_TARGET_MIN }}>
+            戻る
+          </Button>
+          <Typography variant="h4" component="h1" sx={{ gridArea: 'title', fontSize: { xs: '1.25rem', sm: '1.75rem' } }}>
             選考スケジュール
           </Typography>
-          <Button
-            variant="outlined"
-            startIcon={<FileDownloadIcon />}
-            onClick={handleExport}
-            size="small"
-          >
-            .ics
+          {/* スマホの1段目は右上の通知ベルの幅を空ける。 */}
+          <Button startIcon={<FileDownloadIcon />} onClick={handleExport}
+            sx={{ gridArea: 'export', justifySelf: 'end', minHeight: TOUCH_TARGET_MIN, mr: { xs: 6, sm: 0 } }}>
+            予定を書き出す
           </Button>
-          <Button
-            variant="contained"
-            startIcon={<AddIcon />}
-            onClick={() => schedules.openCreateDialog()}
-            size="small"
-          >
-            追加
+          <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => schedules.openCreateDialog()}
+            sx={{ gridArea: 'add', justifySelf: 'end', minHeight: TOUCH_TARGET_MIN }}>
+            予定を追加
           </Button>
         </Box>
 
-        {schedules.error && (
-          <Alert severity="error" onClose={schedules.clearError} sx={{ mb: 2 }}>
-            {schedules.error}
-          </Alert>
+        <ErrorAlert error={schedules.deleteError} onClose={schedules.clearDeleteError} />
+        {schedules.loadError ? (
+          <ErrorState title={schedules.loadError} onRetry={() => void schedules.reload()} />
+        ) : (
+          <ScheduleUpcoming upcomingEvents={upcomingEvents} now={now} loading={!schedules.loaded} />
         )}
 
-        <ScheduleCalendar
-          events={schedules.events}
-          viewYear={viewYear}
-          viewMonth={viewMonth}
-          onMonthChange={changeMonth}
-          onCreate={schedules.openCreateDialog}
-          onEdit={schedules.openEditDialog}
-        />
-        <ScheduleEventList
-          events={schedules.events}
-          viewYear={viewYear}
-          viewMonth={viewMonth}
-          loaded={schedules.loaded}
-          hasError={Boolean(schedules.error)}
-          onCreate={schedules.openCreateDialog}
-          onEdit={schedules.openEditDialog}
-          onDelete={schedules.requestDelete}
-        />
+        <Box sx={scheduleMonthLayoutSx}>
+          <ScheduleCalendar
+            events={schedules.events}
+            viewYear={viewYear}
+            viewMonth={viewMonth}
+            now={now}
+            onMonthChange={changeMonth}
+            onCreate={schedules.openCreateDialog}
+            onEdit={schedules.openEditDialog}
+          />
+          <ScheduleEventList
+            events={schedules.events}
+            viewYear={viewYear}
+            viewMonth={viewMonth}
+            loaded={schedules.loaded}
+            hasError={Boolean(schedules.loadError)}
+            onCreate={schedules.openCreateDialog}
+            onEdit={schedules.openEditDialog}
+            onDelete={schedules.requestDelete}
+          />
+        </Box>
       </Box>
 
       <ScheduleEditDialog
@@ -104,6 +142,7 @@ export default function PageContent() {
         form={schedules.form}
         saving={schedules.saving}
         error={schedules.dialogError}
+        onErrorClose={schedules.clearDialogError}
         onFormChange={schedules.setForm}
         onClose={schedules.closeDialog}
         onSave={schedules.saveSchedule}

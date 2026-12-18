@@ -1,5 +1,6 @@
 'use client'
 
+import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { FormEvent, useEffect, useId, useRef, useState } from 'react'
 import Link from 'next/link'
 import { Button, CircularProgress, Link as MuiLink, TextField } from '@mui/material'
@@ -9,6 +10,7 @@ import { businessText, companyTags, fetchCorrelationCompare, marketLabel, type C
 import { formatAsOf, ratioDisclosure, safeSourceURL, sourceName } from '@/lib/company/ratio-disclosure'
 import { askResearchChat, MAX_RESEARCH_QUESTION_LENGTH, ResearchChatError, type ResearchChatAnswer } from '@/lib/company/research-chat'
 import styles from './explorer.module.css'
+import { ListSkeleton } from '@/components/common/ListSkeleton'
 
 export function CompanyDetails({ node, map, mode, onClose, onFocus }: {
   node: CorrelationNode; map: CorrelationMap; mode: CorrelationMode; onClose: () => void; onFocus: (id: number) => void
@@ -98,7 +100,7 @@ export function CompanyDetails({ node, map, mode, onClose, onFocus }: {
         </Button>
       </form>
       {asking && <p role="status" className={styles.aiStatus}><CircularProgress size={20} aria-hidden /> 回答を用意しています…</p>}
-      {askError && <Alert severity="error" role="alert" action={<Button onClick={() => setAskError(null)}>閉じる</Button>}>{askError}</Alert>}
+      {askError && <ErrorAlert error={askError} role="alert" sx={{ mb: 0 }} onClose={() => setAskError(null)} />}
       {answer && <section className={styles.aiAnswer} aria-live="polite">
         <h3>{answer.status === 'answered' ? '回答（参考）' : '材料からは確認できませんでした'}</h3>
         <p>{answer.answer}</p>
@@ -162,7 +164,7 @@ export function CompanyDetails({ node, map, mode, onClose, onFocus }: {
         {showComparison && <div>
         {error ? <Alert severity="info" role="alert" action={<Button onClick={() => setRetry((value) => value + 1)}>再試行</Button>}>比較情報を取得できませんでした。</Alert> : comparison ? <>
           {[comparison.focus, comparison.selected].map((company) => <div className={styles.comparison} key={company.id}><h4>{company.name}</h4><p>{businessText(company)}</p></div>)}
-        </> : <p role="status"><CircularProgress size={20} aria-hidden /> 比較情報を読み込み中…</p>}
+        </> : <ListSkeleton rows={2} rowHeight={72} label="比較情報を読み込み中" />}
         </div>}
       </section>}
       <details className={styles.hint}><summary>関係を読み解くヒント</summary>

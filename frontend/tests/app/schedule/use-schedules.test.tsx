@@ -86,7 +86,7 @@ it('予定を編集すると対象 ID に更新を送り、再取得した予定
 
 it.each([
   ['成功した', true, [], null],
-  ['失敗した', false, [event], '削除に失敗しました'],
+  ['失敗した', false, [event], 'イベントを削除できませんでした。もう一度お試しください。'],
 ] as const)('削除が%sとき、一覧とエラー表示を更新する', async (_label, ok, events, error) => {
   fetchMock
     .mockResolvedValueOnce(eventList([event]))
@@ -102,6 +102,6 @@ it.each([
   expect(fetchMock).toHaveBeenNthCalledWith(2, '/api/schedule/7', { method: 'DELETE' })
   expect(fetchMock).toHaveBeenCalledTimes(ok ? 3 : 2)
   expect(result.current.events).toEqual(events)
-  expect(result.current.error).toBe(error)
+  expect(result.current.deleteError).toBe(error)
   expect(result.current.deleteTargetId).toBeNull()
 })

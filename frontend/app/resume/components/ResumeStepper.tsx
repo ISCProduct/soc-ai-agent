@@ -17,20 +17,20 @@ function Badge({ n, state }: { n: number; state: 'done' | 'current' | 'todo' }) 
     <Box
       aria-hidden
       sx={{
+        typography: 'subtitle2',
         width: 28,
         height: 28,
         flexShrink: 0,
         borderRadius: '14px',
         display: 'grid',
         placeItems: 'center',
-        fontSize: 14,
         fontWeight: 700,
         bgcolor: state === 'done' ? 'success.main' : state === 'current' ? UI.mark : UI.field,
         color: filled ? 'primary.contrastText' : UI.inkSoft,
         border: filled ? 'none' : `1.5px solid ${UI.inkFaint}`,
       }}
     >
-      {state === 'done' ? <CheckIcon sx={{ fontSize: 18 }} /> : n}
+      {state === 'done' ? <CheckIcon sx={{ width: 18, height: 18 }} /> : n}
     </Box>
   )
 }
@@ -62,7 +62,7 @@ export function ResumeStepper({ current }: ResumeStepperProps) {
             >
               <Stack direction="row" alignItems="center" spacing={1}>
                 <Badge n={n} state={state} />
-                <Typography sx={{ fontSize: 15, fontWeight: state === 'todo' ? 400 : 700, color: state === 'todo' ? UI.inkSoft : UI.ink }}>
+                <Typography variant="body1" sx={{ fontWeight: state === 'todo' ? 400 : 700, color: state === 'todo' ? UI.inkSoft : UI.ink }}>
                   {label}
                 </Typography>
               </Stack>
@@ -80,7 +80,7 @@ export function ResumeStepper({ current }: ResumeStepperProps) {
             />
           ))}
         </Stack>
-        <Typography sx={{ mt: 1, fontSize: 14, color: UI.inkSoft }}>
+        <Typography variant="caption" component="p" sx={{ mt: 1, color: UI.inkSoft }}>
           ステップ {current}/3 <Box component="span" sx={{ ml: 1, fontWeight: 700, color: UI.ink }}>{RESUME_STEPS[current - 1]}</Box>
         </Typography>
       </Box>

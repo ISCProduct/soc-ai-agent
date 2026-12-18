@@ -27,6 +27,7 @@ function ResumeContent() {
     file,
     loading,
     uploadError,
+    dismissUploadError,
     documentId,
     selectFile,
     loadFromUrl,
@@ -113,6 +114,7 @@ function ResumeContent() {
                 documentId={documentId}
                 loading={loading}
                 uploadError={uploadError}
+                onDismissUploadError={dismissUploadError}
                 onSelectFile={selectFile}
                 onLoadUrl={loadFromUrl}
                 onReset={resetDocument}

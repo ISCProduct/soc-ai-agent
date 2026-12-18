@@ -182,7 +182,7 @@ describe('SelectionScreen', () => {
     })
 
     expect(screen.getByRole('alert')).toHaveTextContent('面接は開始できます')
-    fireEvent.click(screen.getByRole('button', { name: '再試行' }))
+    fireEvent.click(screen.getByRole('button', { name: '再読み込み' }))
     expect(retry).toHaveBeenCalledTimes(1)
   })
 
@@ -193,7 +193,7 @@ describe('SelectionScreen', () => {
     })
 
     expect(screen.getByRole('button', { name: '面接を開始する' })).toBeEnabled()
-    expect(screen.getByText('企業情報を読み込み中...')).toBeInTheDocument()
+    expect(screen.getByRole('status', { name: '企業情報を読み込み中...' })).toBeInTheDocument()
   })
 
   it('職種カードをキーボード（Enter）で選択できる', () => {

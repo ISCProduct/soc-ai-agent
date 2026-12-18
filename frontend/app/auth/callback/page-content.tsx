@@ -1,11 +1,12 @@
 'use client'
 
+import { ErrorState } from '@/components/common/ErrorState'
 import { useEffect, useState, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { Box, CircularProgress, Typography } from '@mui/material'
-import { Alert } from '@/components/common/Alert'
+import { Box, Button, Typography } from '@mui/material'
 import { authService } from '@/lib/auth'
 import { fixMojibake } from '@/lib/mojibake'
+import { PageLoading } from '@/components/common/PageLoading'
 
 type OAuthUser = {
   user_id: number | string
@@ -52,7 +53,7 @@ function OAuthCallbackContent() {
     const handleCallback = async () => {
       const errorParam = searchParams.get('error')
       if (errorParam) {
-        setError(decodeURIComponent(errorParam))
+        setError(LOGIN_RETRY_MESSAGE)
         return
       }
 
@@ -96,9 +97,8 @@ function OAuthCallbackContent() {
 
         // 職員（教員・キャリア担当）はチャットではなく教員指導画面(/admin)へ。
         router.push(userData.is_staff ? '/admin' : '/')
-      } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : String(err)
-        setError('認証データの処理に失敗しました: ' + message)
+      } catch {
+        setError(LOGIN_RETRY_MESSAGE)
       }
     }
 
@@ -117,55 +117,20 @@ function OAuthCallbackContent() {
           p: 3,
         }}
       >
-        <Alert severity="error" sx={{ mb: 2 }}>
-          {error}
-        </Alert>
-        <Typography
-          variant="body2"
-          color="primary"
-          sx={{ cursor: 'pointer' }}
-          onClick={() => router.push('/')}
-        >
-          ホームに戻る
-        </Typography>
+        <ErrorState title={error} />
+        <Button onClick={() => router.push('/login')}>ログインに戻る</Button>
       </Box>
     )
   }
 
   return (
-    <Box
-      sx={{
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        minHeight: '100vh',
-        gap: 2,
-      }}
-    >
-      <CircularProgress />
-      <Typography variant="body1">認証中...</Typography>
-    </Box>
+    <PageLoading message="認証中..." showBrand={false} sx={{ bgcolor: 'background.default' }} />
   )
 }
 
 export default function PageContent() {
   return (
-    <Suspense fallback={
-      <Box
-        sx={{
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          justifyContent: 'center',
-          minHeight: '100vh',
-          gap: 2,
-        }}
-      >
-        <CircularProgress />
-        <Typography variant="body1">読み込み中...</Typography>
-      </Box>
-    }>
+    <Suspense fallback={<PageLoading showBrand={false} sx={{ bgcolor: 'background.default' }} />}>
       <OAuthCallbackContent />
     </Suspense>
   )
