@@ -301,7 +301,7 @@ test.describe('プロフィールの GitHub スキル分析', () => {
     await useMode(page, 'high-contrast')
     await page.goto('/profile')
 
-    const loading = page.getByRole('progressbar', { name: 'GitHub スキルを読み込み中' })
+    const loading = page.getByRole('status', { name: 'GitHub スキルを読み込み中' })
     try {
       await expect(loading).toBeVisible()
     } finally {
