@@ -58,7 +58,7 @@ let scheduleCalls = 0
  * holdResolve: 入力した企業名の解決（/api/companies?limit=20&name=...）を止め、releaseResolve で A社(id:1) を返す。
  * 一覧には A社 を出さず（名前つきの一覧は空）、入力直後は id:0 の仮選択のままにする。
  */
-function mockFetch({ holdSchedule = false, holdResolve = false } = {}) {
+function mockFetch({ holdSchedule = false, holdResolve = false, hintsResponse = () => ok({ style_tags: [], top_questions: [] }) } = {}) {
   global.fetch = jest.fn((input: RequestInfo | URL) => {
     const url = String(input)
     if (holdResolve && url.startsWith('/api/companies?')) {
@@ -79,7 +79,8 @@ function mockFetch({ holdSchedule = false, holdResolve = false } = {}) {
       return ok(url.includes('/companies/1/') ? { positions: [{ id: 11, title: 'A社の組込みエンジニア' }] } : { positions: [] })
     }
     if (url.startsWith('/api/companies?')) return ok({ companies })
-    return ok({ style_tags: [], top_questions: [] })
+    if (url === '/api/companies/interview-hints') return hintsResponse()
+    return ok({})
   }) as unknown as typeof fetch
 }
 
@@ -101,6 +102,39 @@ describe('面接ページ: 段階と募集職種の配線', () => {
     window.sessionStorage.clear()
   })
   afterEach(() => { global.fetch = originalFetch })
+
+  it('AIの利用上限に達したら再開時期を案内し、面接開始はできるが再読み込みは出さない', async () => {
+    const message = 'AIの利用上限に達しました。上限は日本時間の0時（月の上限は毎月1日の0時）に戻ります。'
+    const hintsResponse = jest.fn(async () => ({
+      ok: false, status: 429, json: async () => ({ code: 'ai_budget_exceeded', error: message }),
+    } as Response))
+    mockFetch({ hintsResponse })
+    render(<PageContent />)
+    await selectCompany('A社')
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(message)
+    expect(within(alert).queryByRole('button')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '面接を開始する' })).toBeEnabled()
+    expect(hintsResponse).toHaveBeenCalledTimes(1)
+  })
+
+  it('面接傾向の一時的な取得失敗は、同じ条件で再読み込みできる', async () => {
+    const hintsResponse = jest.fn()
+      .mockResolvedValueOnce({ ok: false, status: 502, json: async () => ({ error: '内部メッセージ' }) })
+      .mockImplementationOnce(() => ok({ style_tags: ['技術重視'], top_questions: [] }))
+    mockFetch({ hintsResponse })
+    render(<PageContent />)
+    await selectCompany('A社')
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).not.toHaveTextContent('内部メッセージ')
+    fireEvent.click(within(alert).getByRole('button', { name: '再読み込み' }))
+    expect(await screen.findByText('技術重視')).toBeInTheDocument()
+    const fetchCalls = jest.mocked(global.fetch).mock.calls.filter(([url]) => url === '/api/companies/interview-hints')
+    expect(fetchCalls).toHaveLength(2)
+    expect(fetchCalls[1][1]?.body).toBe(fetchCalls[0][1]?.body)
+  })
 
   it('予定にある次の面接の段階を初めから選び、面接に渡す', async () => {
     mockFetch()

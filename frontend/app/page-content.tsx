@@ -1,6 +1,8 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { ErrorState } from '@/components/common/ErrorState'
+import { ErrorAlert } from '@/components/common/ErrorAlert'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import { Box, Button, IconButton, AppBar, Toolbar, Typography, Link as MuiLink, useMediaQuery, useTheme } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
@@ -48,20 +50,24 @@ export default function PageContent() {
   const [resumeReminder, setResumeReminder] = useState<string | null>(null)
   const [guidances, setGuidances] = useState<StudentGuidance[]>([])
   const [guidanceError, setGuidanceError] = useState('')
+  const [guidanceLoading, setGuidanceLoading] = useState(true)
+  const guidanceRequest = useRef(0)
   const [guidanceLoadFailed, setGuidanceLoadFailed] = useState(false)
   // 閉じる処理中のID。連打すると同じ案内へ何度もPOSTが飛ぶ(教員側は disabled で防いでいる)
   const [dismissingIds, setDismissingIds] = useState<Set<number>>(() => new Set())
   // 未読のアプリ内通知（#2033）。先生の案内は上の案内として出しているので除く
   const [appNotices, setAppNotices] = useState<AppNotification[]>([])
+  const noticesRequest = useRef(0)
   const [appNoticesLoadFailed, setAppNoticesLoadFailed] = useState(false)
   const [appNoticeError, setAppNoticeError] = useState('')
 
   // 未読の通知を取る。取得に失敗したら「通知なし」とは見せず、再読み込みできるようにする（先生の案内と同じ扱い）
   const loadAppNotices = useCallback(() => {
+    const request = ++noticesRequest.current
     setAppNoticesLoadFailed(false)
     fetchUnreadNotifications(10, ['guidance'])
-      .then((rows) => setAppNotices(rows))
-      .catch(() => setAppNoticesLoadFailed(true))
+      .then((rows) => { if (request === noticesRequest.current) setAppNotices(rows) })
+      .catch(() => { if (request === noticesRequest.current) setAppNoticesLoadFailed(true) })
   }, [])
 
   // ヘッダのベルで既読にしたら、ホームのお知らせも取り直す
@@ -74,10 +80,13 @@ export default function PageContent() {
   // 教員案内の取得失敗はホームを壊さないが、「案内なし」とは見せない（#1691）。
   // 失敗を黙ると、教員が送った指導が届いていないことに学生が気づけない。
   const loadGuidances = useCallback(() => {
+    const request = ++guidanceRequest.current
+    setGuidanceLoading(true)
     setGuidanceLoadFailed(false)
     fetchActiveGuidances()
-      .then((rows) => setGuidances(rows))
-      .catch(() => setGuidanceLoadFailed(true))
+      .then((rows) => { if (request === guidanceRequest.current) setGuidances(rows) })
+      .catch(() => { if (request === guidanceRequest.current) setGuidanceLoadFailed(true) })
+      .finally(() => { if (request === guidanceRequest.current) setGuidanceLoading(false) })
   }, [])
 
   useEffect(() => {
@@ -152,17 +161,11 @@ export default function PageContent() {
     guidanceNotices.push({
       key: 'guidance-load-failed',
       node: (
-        <Alert
-          severity="error"
-          sx={{ borderRadius: 0 }}
-          action={
-            <Button color="inherit" size="small" onClick={loadGuidances}>
-              再読み込み
-            </Button>
-          }
-        >
-          先生からの案内を読み込めませんでした。通信状況を確認して再読み込みしてください
-        </Alert>
+        <ErrorState
+          title="先生からの案内を読み込めませんでした"
+          description="通信状況を確認して再読み込みしてください"
+          onRetry={loadGuidances}
+        />
       ),
     })
   }
@@ -170,9 +173,7 @@ export default function PageContent() {
     guidanceNotices.push({
       key: 'guidance-error',
       node: (
-        <Alert severity="error" onClose={() => setGuidanceError('')} sx={{ borderRadius: 0 }}>
-          {guidanceError}
-        </Alert>
+        <ErrorAlert error={guidanceError} sx={{ borderRadius: 0 }} onClose={() => setGuidanceError('')} />
       ),
     })
   }
@@ -225,13 +226,11 @@ export default function PageContent() {
     otherNotices.push({
       key: 'notifications-load-failed',
       node: (
-        <Alert
-          severity="error"
-          sx={{ borderRadius: 0 }}
-          action={<Button color="inherit" size="small" onClick={loadAppNotices}>再読み込み</Button>}
-        >
-          お知らせ（選考・スカウト・予定）を読み込めませんでした。通信状況を確認して再読み込みしてください
-        </Alert>
+        <ErrorState
+          title="お知らせ（選考・スカウト・予定）を読み込めませんでした"
+          description="通信状況を確認して再読み込みしてください"
+          onRetry={loadAppNotices}
+        />
       ),
     })
   }
@@ -239,9 +238,7 @@ export default function PageContent() {
     otherNotices.push({
       key: 'notifications-error',
       node: (
-        <Alert severity="error" onClose={() => setAppNoticeError('')} sx={{ borderRadius: 0 }}>
-          {appNoticeError}
-        </Alert>
+        <ErrorAlert error={appNoticeError} sx={{ borderRadius: 0 }} onClose={() => setAppNoticeError('')} />
       ),
     })
   }
@@ -347,7 +344,9 @@ export default function PageContent() {
         <HomeRightPanel
           guidances={guidances}
           guidanceLoadFailed={guidanceLoadFailed}
+          guidanceLoading={guidanceLoading}
           guidanceError={guidanceError}
+          onCloseGuidanceError={() => setGuidanceError('')}
           dismissingIds={dismissingIds}
           onDismissGuidance={dismissGuidanceById}
           onRetryGuidances={loadGuidances}
