@@ -11,6 +11,7 @@ import ReactFlow, {
 import 'reactflow/dist/style.css'
 import { Alert, Box, Chip, CircularProgress, Stack, Typography } from '@mui/material'
 import { authService } from '@/lib/auth'
+import { adminFetchJson, adminPermissionErrorOptions, toAdminErrorMessage } from '@/lib/admin/fetch'
 import { marketColors, marketLabels, type MarketType } from '@/lib/company/data'
 import { ratioDisclosure } from '@/lib/company/ratio-disclosure'
 import { layoutCapitalGraph, type CompanyRelationGraph as RelationGraphData } from '@/lib/relation-graph'
@@ -26,6 +27,11 @@ const RELATION_TYPE_LABELS: Record<string, string> = {
   business_subsidy: '補助金（gBiz）',
 }
 
+const RELATION_GRAPH_ERROR = '相関図データの取得に失敗しました'
+const RELATION_GRAPH_ERROR_OPTIONS = adminPermissionErrorOptions(
+  RELATION_GRAPH_ERROR, '相関図を閲覧する権限がありません。',
+)
+
 export default function CompanyRelationGraph({ companyId }: CompanyRelationGraphProps) {
   const [graph, setGraph] = useState<RelationGraphData | null>(null)
   const [loading, setLoading] = useState(true)
@@ -35,18 +41,18 @@ export default function CompanyRelationGraph({ companyId }: CompanyRelationGraph
     let cancelled = false
     setLoading(true)
     setError('')
-    fetch(`/api/admin/companies/${companyId}/relation-graph`, {
+    setGraph(null)
+    adminFetchJson<RelationGraphData>(`/api/admin/companies/${companyId}/relation-graph`, {
       headers: authService.getAdminFetchHeaders(),
-    })
-      .then((res) => {
-        if (!res.ok) throw new Error('相関図データの取得に失敗しました')
-        return res.json()
+    }, RELATION_GRAPH_ERROR)
+      .then((data) => {
+        if (cancelled) return
+        if (!data) throw new Error(RELATION_GRAPH_ERROR)
+        setGraph(data)
       })
-      .then((data: RelationGraphData) => {
-        if (!cancelled) setGraph(data)
-      })
-      .catch(() => {
-        if (!cancelled) setError('相関図データの取得に失敗しました')
+      .catch((error: unknown) => {
+        if (cancelled) return
+        setError(toAdminErrorMessage(error, RELATION_GRAPH_ERROR_OPTIONS))
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
