@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { Box, Divider, IconButton, Paper, Stack, Tooltip, Typography } from '@mui/material'
-import ArrowBackIosIcon from '@mui/icons-material/ArrowBackIos'
-import ArrowForwardIosIcon from '@mui/icons-material/ArrowForwardIos'
-import { SCHEDULE_STAGE_TEXT } from '@/lib/student-theme'
+import { Box, IconButton, Stack, Tooltip, Typography } from '@mui/material'
+import ChevronLeftIcon from '@mui/icons-material/ChevronLeft'
+import ChevronRightIcon from '@mui/icons-material/ChevronRight'
+import { UI } from '@/lib/design/tokens'
+import { TOUCH_TARGET_MIN } from '@/lib/student-theme'
 import { calendarKeyTarget } from '@/lib/schedule-calendar-keys'
 import { stageColor, stageShort } from '../schedule-stage'
 import type { ScheduleEvent } from '../types'
@@ -28,17 +29,26 @@ function getCalendarGrid(year: number, month: number): (Date | null)[][] {
 }
 
 const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土']
+const WEEK_COLUMNS = 'repeat(7, minmax(0, 1fr))'
+
+function weekdayColor(index: number) {
+  if (index === 0) return UI.flag
+  if (index === 6) return UI.mark
+  return UI.ink
+}
 
 type ScheduleCalendarProps = {
   events: ScheduleEvent[]
   viewYear: number
   viewMonth: number
+  /** 今日の判定に使う現在時刻。画面側で時刻の経過とタブ復帰に合わせて更新する */
+  now: Date
   onMonthChange: (year: number, month: number) => void
   onCreate: (day: Date) => void
   onEdit: (event: ScheduleEvent) => void
 }
 
-export function ScheduleCalendar({ events, viewYear, viewMonth, onMonthChange, onCreate, onEdit }: ScheduleCalendarProps) {
+export function ScheduleCalendar({ events, viewYear, viewMonth, now, onMonthChange, onCreate, onEdit }: ScheduleCalendarProps) {
   const eventsOnDay = (date: Date) => {
     return events.filter(ev => {
       const d = new Date(ev.scheduled_at)
@@ -54,7 +64,6 @@ export function ScheduleCalendar({ events, viewYear, viewMonth, onMonthChange, o
   const dayButtons = useRef(new Map<number, HTMLButtonElement>())
   // キーで移ったときだけ、描き直した後にその日のボタンへフォーカスを移す（月をまたぐと描き直しが要るため）
   const focusAfterRender = useRef(false)
-  const now = new Date()
   const daysInViewMonth = new Date(viewYear, viewMonth + 1, 0).getDate()
   const tabbableDay = focusDay !== null && focusDay <= daysInViewMonth
     ? focusDay
@@ -89,49 +98,53 @@ export function ScheduleCalendar({ events, viewYear, viewMonth, onMonthChange, o
   }
 
   const weeks = getCalendarGrid(viewYear, viewMonth)
-  const today = new Date()
 
   return (
-    <Paper elevation={1} sx={{ borderRadius: 2, overflow: 'hidden', mb: 3 }}>
-      {/* Month navigation */}
-      <Stack direction="row" alignItems="center" justifyContent="center" sx={{ p: 2, bgcolor: '#fff' }}>
-        <IconButton onClick={handlePrevMonth} aria-label="前の月"><ArrowBackIosIcon fontSize="small" /></IconButton>
-        <Typography variant="h6" fontWeight={600} sx={{ minWidth: { xs: 120, sm: 160 }, textAlign: 'center' }}>
-          {viewYear}年 {viewMonth + 1}月
+    <Box component="section" aria-label="月間カレンダー" sx={{ minWidth: 0 }}>
+      <Stack direction="row" alignItems="center" justifyContent="space-between" gap={1} sx={{ mb: 2 }}>
+        <Typography variant="h5" component="h2" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+          {viewYear}年{viewMonth + 1}月
         </Typography>
-        <IconButton onClick={handleNextMonth} aria-label="次の月"><ArrowForwardIosIcon fontSize="small" /></IconButton>
+        <Stack direction="row" alignItems="center" role="group" aria-label="表示する月を切り替える" sx={{
+          bgcolor: UI.tint, borderRadius: 1,
+          '& .MuiIconButton-root': {
+            color: UI.inkSoft,
+            '&:hover': { bgcolor: UI.markTint, color: UI.mark },
+          },
+        }}>
+          <Tooltip title="前の月">
+            <IconButton onClick={handlePrevMonth} aria-label="前の月">
+              <ChevronLeftIcon fontSize="small" />
+            </IconButton>
+          </Tooltip>
+          <Box component="span" aria-hidden sx={{ width: '1px', height: 16, bgcolor: UI.rule }} />
+          <Tooltip title="次の月">
+            <IconButton onClick={handleNextMonth} aria-label="次の月">
+              <ChevronRightIcon fontSize="small" />
+            </IconButton>
+          </Tooltip>
+        </Stack>
       </Stack>
 
-      <Divider />
+      {/* 曜日と週の列幅をそろえ、企業名が長くても日付の位置を動かさない。 */}
+      <Box sx={{ border: 1, borderColor: UI.rule, bgcolor: UI.field }}>
+        <Box sx={{ display: 'grid', gridTemplateColumns: WEEK_COLUMNS, bgcolor: UI.tint }}>
+          {WEEKDAYS.map((d, i) => (
+            <Typography key={d} component="span" variant="caption" sx={{
+              py: 0.75, textAlign: 'center', color: weekdayColor(i), fontWeight: 700,
+            }}>
+              {d}
+            </Typography>
+          ))}
+        </Box>
 
-      {/* Weekday headers */}
-      {/* 曜日行とカレンダー行は同じ列定義にする。
-          1fr は最小コンテンツ幅を下回れないため、長い企業名が入った週だけ
-          列幅が変わり、曜日と日付の対応がずれていた
-          （320pxでは右端の25・26日が画面外へ消えた）。 */}
-      <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', bgcolor: '#f9f9f9' }}>
-        {WEEKDAYS.map((d, i) => (
-          <Box key={d} sx={{
-            p: { xs: 0.5, sm: 1 }, textAlign: 'center',
-            color: i === 0 ? '#d32f2f' : i === 6 ? '#1565c0' : 'text.secondary',
-            fontWeight: 600, fontSize: { xs: '0.65rem', sm: '0.85rem' },
-          }}>
-            {d}
-          </Box>
-        ))}
-      </Box>
-
-      <Divider />
-
-      {/* Calendar grid */}
-      <Box>
         {weeks.map((week, wi) => (
-          <Box key={wi} sx={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', borderBottom: wi < weeks.length - 1 ? '1px solid #eee' : 'none' }}>
+          <Box key={wi} sx={{ display: 'grid', gridTemplateColumns: WEEK_COLUMNS, borderTop: 1, borderColor: UI.ruleSoft }}>
             {week.map((day, di) => {
               const isToday = day &&
-                day.getFullYear() === today.getFullYear() &&
-                day.getMonth() === today.getMonth() &&
-                day.getDate() === today.getDate()
+                day.getFullYear() === now.getFullYear() &&
+                day.getMonth() === now.getMonth() &&
+                day.getDate() === now.getDate()
               const dayEvents = day ? eventsOnDay(day) : []
               const dayLabel = day ? `${day.getFullYear()}年${day.getMonth() + 1}月${day.getDate()}日` : ''
               return (
@@ -139,17 +152,12 @@ export function ScheduleCalendar({ events, viewYear, viewMonth, onMonthChange, o
                   key={di}
                   onClick={() => day && onCreate(day)}
                   sx={{
-                    minHeight: { xs: 52, sm: 80 },
-                    // 列が中身に押し広げられないようにする。
-                    // これが無いと minmax(0,1fr) でもセル自身が最小幅を主張する。
+                    minHeight: { xs: 54, sm: 64, lg: 72 },
                     minWidth: 0,
-                    overflow: 'hidden',
-                    p: 0.5,
-                    borderRight: di < 6 ? '1px solid #eee' : 'none',
-                    bgcolor: day ? '#fff' : '#f9f9f9',
+                    borderInlineEnd: di < 6 ? `1px solid ${UI.ruleSoft}` : 'none',
+                    bgcolor: !day ? UI.tint : isToday ? UI.markTint : UI.field,
                     cursor: day ? 'pointer' : 'default',
-                    '&:hover': day ? { bgcolor: '#f0f4ff' } : {},
-                    transition: 'background-color 0.15s',
+                    '&:hover': day ? { bgcolor: UI.markTint } : {},
                   }}
                 >
                   {day && (
@@ -170,18 +178,22 @@ export function ScheduleCalendar({ events, viewYear, viewMonth, onMonthChange, o
                         aria-label={`${dayLabel}、予定を追加`}
                         aria-current={isToday ? 'date' : undefined}
                         sx={{
-                          p: 0, border: 0, font: 'inherit', cursor: 'pointer',
-                          width: { xs: 20, sm: 26 }, height: { xs: 20, sm: 26 }, borderRadius: '50%', display: 'flex',
-                          alignItems: 'center', justifyContent: 'center',
-                          bgcolor: isToday ? 'primary.main' : 'transparent',
-                          color: isToday ? '#fff' : di === 0 ? '#d32f2f' : di === 6 ? '#1565c0' : 'text.primary',
-                          fontSize: { xs: '0.65rem', sm: '0.85rem' }, fontWeight: isToday ? 700 : 400,
-                          mb: 0.5,
+                          px: { xs: 0, sm: 0.5 }, border: 0, font: 'inherit', cursor: 'pointer',
+                          width: '100%', minHeight: TOUCH_TARGET_MIN, display: 'flex', alignItems: 'center',
+                          bgcolor: 'transparent', color: weekdayColor(di),
+                          '&:focus-visible': { outlineOffset: -2 },
                         }}
                       >
-                        {day.getDate()}
+                        <Box component="span" sx={{
+                          width: 28, height: 28, borderRadius: '50%', display: 'grid', placeItems: 'center',
+                          bgcolor: isToday ? 'primary.main' : 'transparent',
+                          color: isToday ? 'primary.contrastText' : 'inherit',
+                          fontWeight: isToday ? 700 : 400, fontVariantNumeric: 'tabular-nums',
+                        }}>
+                          {day.getDate()}
+                        </Box>
                       </Box>
-                      <Stack spacing={0.3}>
+                      <Stack>
                         {dayEvents.map(ev => (
                           <Tooltip key={ev.id} title={`${ev.company_name} - ${ev.stage}${ev.title ? ` (${ev.title})` : ''}`}>
                             {/* 予定の帯はボタンにして、キーボードでも編集を開けるようにする。名前は企業名と種類（#2215） */}
@@ -191,23 +203,26 @@ export function ScheduleCalendar({ events, viewYear, viewMonth, onMonthChange, o
                               aria-label={`${ev.company_name}、${ev.stage}${ev.title ? `（${ev.title}）` : ''}、予定を編集`}
                               onClick={e => { e.stopPropagation(); onEdit(ev) }}
                               sx={{
-                                display: 'block', width: '100%', border: 0, font: 'inherit', textAlign: 'left',
-                                bgcolor: stageColor(ev.stage),
-                                color: SCHEDULE_STAGE_TEXT,
-                                borderRadius: 0.5,
-                                px: 0.5,
-                                fontSize: { xs: '0.55rem', sm: '0.7rem' },
-                                whiteSpace: 'nowrap',
-                                overflow: 'hidden',
-                                textOverflow: 'ellipsis',
-                                cursor: 'pointer',
+                                display: 'block', width: '100%', minHeight: TOUCH_TARGET_MIN, border: 0,
+                                px: { xs: 0.125, sm: 0.5 }, py: 0.25, textAlign: 'left',
+                                font: 'inherit', bgcolor: 'transparent', cursor: 'pointer', color: UI.ink,
+                                '&:focus-visible': { outlineOffset: -2 },
+                                '&:hover > span': { bgcolor: UI.markTint },
                               }}
                             >
-                              {/* 種類は色だけでなく略称でも示す（#2218）。名前は Tooltip にも出す */}
-                              <Box component="span" data-testid="schedule-stage-short" sx={{ fontWeight: 700, mr: 0.5 }}>
-                                {stageShort(ev.stage)}
+                              {/* 種類は色の線だけでなく略称でも示す（#2218）。名前は Tooltip にも出す */}
+                              <Box component="span" sx={{
+                                display: 'block', px: { xs: 0.25, sm: 0.75 }, py: 0.25,
+                                borderInlineStart: '3px solid', borderColor: stageColor(ev.stage), bgcolor: UI.tint,
+                                '& > span': { display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', lineHeight: 1.25 },
+                              }}>
+                                <Typography component="span" variant="caption" data-testid="schedule-stage-short" fontWeight={700}>
+                                  {stageShort(ev.stage)}
+                                </Typography>
+                                <Typography component="span" variant="caption" color={UI.inkSoft}>
+                                  {ev.company_name}
+                                </Typography>
                               </Box>
-                              {ev.company_name}
                             </Box>
                           </Tooltip>
                         ))}
@@ -220,6 +235,6 @@ export function ScheduleCalendar({ events, viewYear, viewMonth, onMonthChange, o
           </Box>
         ))}
       </Box>
-    </Paper>
+    </Box>
   )
 }

@@ -1,7 +1,7 @@
 /**
  * @jest-environment ./tests/env/jsdom-asia-tokyo.ts
  */
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import PageContent from '@/app/schedule/page-content'
 
 // #2092: 選考スケジュールの画面の回帰テスト（カレンダーの描画・保存・日本時間での日付の表示）。
@@ -55,6 +55,11 @@ const event = (over: Partial<Ev> = {}): Ev => ({
   ...over,
 })
 
+function openAddDialog() {
+  fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: '予定を追加' }))
+  return screen.getByRole('dialog')
+}
+
 describe('選考スケジュールの画面', () => {
   beforeEach(() => {
     mockStoredUser = { user_id: 1 }
@@ -72,9 +77,10 @@ describe('選考スケジュールの画面', () => {
     mockFetch([])
     render(<PageContent />)
     const now = new Date()
-    expect(screen.getByText(`${now.getFullYear()}年 ${now.getMonth() + 1}月`)).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: `${now.getFullYear()}年${now.getMonth() + 1}月` })).toBeInTheDocument()
     for (const d of ['日', '月', '火', '水', '木', '金', '土']) expect(screen.getAllByText(d).length).toBeGreaterThan(0)
     expect(await screen.findByText('この月の予定はまだありません')).toBeInTheDocument()
+    expect(within(screen.getByRole('region', { name: '次の予定' })).getByText('今後の予定はありません')).toBeInTheDocument()
   })
 
   it('空の月から予定を追加すると、日時が空の追加ダイアログを開く', async () => {
@@ -91,10 +97,11 @@ describe('選考スケジュールの画面', () => {
     mockFetch([event()])
     render(<PageContent />)
     const now = new Date()
-    const listItem = (await screen.findAllByText('サンプル株式会社')).at(-1) as HTMLElement
-    const card = listItem.closest('.MuiPaper-root') as HTMLElement
-    expect(within(card).getByText(new RegExp(`${now.getMonth() + 1}月15日`))).toBeInTheDocument()
-    expect(within(card).getByText(/00:30/)).toBeInTheDocument()
+    const monthEvents = within(screen.getByRole('region', { name: `${now.getMonth() + 1}月の予定` }))
+    const listItem = within(await monthEvents.findByRole('listitem'))
+    expect(listItem.getByText('サンプル株式会社')).toBeInTheDocument()
+    expect(listItem.getByText(new RegExp(`${now.getMonth() + 1}月15日`))).toBeInTheDocument()
+    expect(listItem.getByText(/00:30/)).toBeInTheDocument()
   })
 
   it('カレンダーでは、日本時間の日付（15日）のマスに出し、UTC の日付（14日）のマスには出さない', async () => {
@@ -118,12 +125,14 @@ describe('選考スケジュールの画面', () => {
   it('月を移動できる（次の月・前の月）', async () => {
     mockFetch([])
     render(<PageContent />)
+    await screen.findByText('この月の予定はまだありません')
     const now = new Date()
     const next = new Date(now.getFullYear(), now.getMonth() + 1, 1)
+    const monthHeading = within(screen.getByRole('region', { name: '月間カレンダー' })).getByRole('heading')
     fireEvent.click(screen.getByRole('button', { name: '次の月' }))
-    expect(screen.getByText(`${next.getFullYear()}年 ${next.getMonth() + 1}月`)).toBeInTheDocument()
+    expect(monthHeading).toHaveTextContent(`${next.getFullYear()}年${next.getMonth() + 1}月`)
     fireEvent.click(screen.getByRole('button', { name: '前の月' }))
-    expect(screen.getByText(`${now.getFullYear()}年 ${now.getMonth() + 1}月`)).toBeInTheDocument()
+    expect(monthHeading).toHaveTextContent(`${now.getFullYear()}年${now.getMonth() + 1}月`)
   })
 
   it('予定を追加すると、入力した日本時間を UTC の ISO にして POST し、一覧を取り直す', async () => {
@@ -132,8 +141,7 @@ describe('選考スケジュールの画面', () => {
     const calls = mockFetch([event()], { refreshedEvents })
     render(<PageContent />)
     await screen.findAllByText('サンプル株式会社')
-    fireEvent.click(screen.getByRole('button', { name: '追加' }))
-    const dialog = screen.getByRole('dialog')
+    const dialog = openAddDialog()
     expect(within(dialog).getByText('イベントを追加')).toBeInTheDocument()
     fireEvent.change(within(dialog).getByLabelText(/企業名/), { target: { value: 'テスト商事' } })
     fireEvent.change(within(dialog).getByLabelText(/^日時/), { target: { value: '2026-12-01T10:00' } })
@@ -174,6 +182,7 @@ describe('選考スケジュールの画面', () => {
     render(<PageContent />)
     expect(screen.getByRole('status', { name: '予定を読み込み中' })).toBeInTheDocument()
     expect(await screen.findByText('スケジュールの取得に失敗しました')).toBeInTheDocument()
+    expect(screen.queryByText('今後の予定はありません')).not.toBeInTheDocument()
     let resolveRetry: (response: Response) => void = () => {}
     jest.mocked(global.fetch).mockReturnValueOnce(new Promise<Response>((resolve) => { resolveRetry = resolve }))
 
@@ -185,6 +194,57 @@ describe('選考スケジュールの画面', () => {
     expect(screen.queryByRole('status', { name: '予定を読み込み中' })).not.toBeInTheDocument()
   })
 
+  describe('次の予定の時刻更新', () => {
+    beforeEach(() => {
+      jest.useFakeTimers({ now: new Date('2026-12-11T13:58:50+09:00') })
+    })
+
+    afterEach(() => {
+      cleanup()
+      jest.restoreAllMocks()
+      jest.useRealTimers()
+    })
+
+    it('開始時刻を過ぎると操作なしで次の2件へ切り替わる', async () => {
+      const calls = mockFetch([
+        event({ id: 1, company_name: '面接の企業', scheduled_at: '2026-12-11T14:00:00+09:00' }),
+        event({ id: 2, company_name: '提出先の企業', scheduled_at: '2026-12-11T16:00:00+09:00' }),
+        event({ id: 3, company_name: '翌月の企業', scheduled_at: '2027-01-05T09:00:00+09:00' }),
+      ])
+      await act(async () => { render(<PageContent />) })
+      const upcoming = within(screen.getByRole('region', { name: '次の予定' }))
+      expect(upcoming.getAllByRole('listitem')[0]).toHaveTextContent('面接の企業')
+
+      act(() => { jest.advanceTimersByTime(60_000) })
+      act(() => { jest.advanceTimersByTime(10_000) })
+      expect(upcoming.getByText('面接の企業')).toBeInTheDocument()
+
+      act(() => { jest.advanceTimersByTime(1) })
+      expect(upcoming.queryByText('面接の企業')).not.toBeInTheDocument()
+      const rows = upcoming.getAllByRole('listitem')
+      expect(rows).toHaveLength(2)
+      expect(rows[0]).toHaveTextContent('提出先の企業')
+      expect(rows[1]).toHaveTextContent('翌月の企業')
+      expect(calls).toHaveLength(1)
+    })
+
+    it('バックグラウンドでタイマーが止まっていても、タブ復帰時に再判定する', async () => {
+      const visibility = jest.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+      mockFetch([event({ company_name: '面接の企業', scheduled_at: '2026-12-11T14:00:00+09:00' })])
+      await act(async () => { render(<PageContent />) })
+      const upcoming = within(screen.getByRole('region', { name: '次の予定' }))
+      expect(upcoming.getByText('面接の企業')).toBeInTheDocument()
+
+      // システム時刻だけを進め、バックグラウンドのタイマーは実行しない。
+      jest.setSystemTime(new Date('2026-12-11T14:10:00+09:00'))
+      visibility.mockReturnValue('visible')
+      fireEvent(document, new Event('visibilitychange'))
+
+      expect(upcoming.queryByText('面接の企業')).not.toBeInTheDocument()
+      expect(upcoming.getByText('今後の予定はありません')).toBeInTheDocument()
+    })
+  })
+
   // SOCAIAGENT-743: 保存の失敗はダイアログの中に出す（裏の画面に出すと見えない）。応答本文は出さない
   it.each([
     ['通信が切れた', 'network' as const, '保存できませんでした。通信を確かめてもう一度お試しください'],
@@ -193,8 +253,7 @@ describe('選考スケジュールの画面', () => {
     mockFetch([], { saveFails })
     render(<PageContent />)
     await screen.findByText('この月の予定はまだありません')
-    fireEvent.click(screen.getByRole('button', { name: '追加' }))
-    const dialog = screen.getByRole('dialog')
+    const dialog = openAddDialog()
     fireEvent.change(within(dialog).getByLabelText(/企業名/), { target: { value: 'テスト商事' } })
     fireEvent.change(within(dialog).getByLabelText(/^日時/), { target: { value: '2026-12-01T10:00' } })
     fireEvent.click(within(dialog).getByRole('button', { name: '保存' }))
@@ -208,8 +267,7 @@ describe('選考スケジュールの画面', () => {
     mockFetch([])
     render(<PageContent />)
     await screen.findByText('この月の予定はまだありません')
-    fireEvent.click(screen.getByRole('button', { name: '追加' }))
-    const dialog = screen.getByRole('dialog')
+    const dialog = openAddDialog()
     const save = within(dialog).getByRole('button', { name: '保存' })
     expect(save).toBeDisabled()
     fireEvent.change(within(dialog).getByLabelText(/企業名/), { target: { value: 'テスト商事' } })
@@ -228,8 +286,7 @@ describe('選考スケジュールの画面', () => {
     }) as unknown as typeof fetch
     render(<PageContent />)
     await screen.findByText('この月の予定はまだありません')
-    fireEvent.click(screen.getByRole('button', { name: '追加' }))
-    const dialog = screen.getByRole('dialog')
+    const dialog = openAddDialog()
     fireEvent.change(within(dialog).getByLabelText(/企業名/), { target: { value: 'テスト商事' } })
     fireEvent.change(within(dialog).getByLabelText(/^日時/), { target: { value: '2026-12-01T10:00' } })
     fireEvent.click(within(dialog).getByRole('button', { name: '保存' }))
