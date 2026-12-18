@@ -34,6 +34,34 @@ test.describe('職務経歴書レビューフロー', () => {
     await expect(page.getByRole('button', { name: 'Web から探す' })).toHaveCSS('font-size', '16px')
   })
 
+  test('選んだ企業の募集職種を選ぶと補足が表示され、企業を外すと消える', async ({ page }) => {
+    const description = 'Web サービスの設計と開発を担当します。'.repeat(12)
+    await page.route('**/api/companies?name=*', (route) =>
+      route.fulfill({ json: { companies: [{ id: 42, name: 'テスト企業' }] } }),
+    )
+    await page.route('**/api/companies/42/job-positions', (route) =>
+      route.fulfill({ json: { positions: [{ title: 'エンジニア', description }] } }),
+    )
+
+    await page.goto('/resume')
+    const company = page.getByRole('textbox', { name: '応募企業名を検索' })
+    await company.fill('テスト企業')
+    await page.getByRole('radio', { name: /テスト企業/ }).click()
+    const job = page.getByRole('combobox', { name: '応募職種' })
+    await page.getByRole('button', { name: '募集職種を表示' }).click()
+    await page.getByRole('option', { name: 'エンジニア' }).click()
+    await expect(job).toHaveValue('エンジニア')
+    await expect(job).toHaveAccessibleDescription(description)
+
+    // 入力の次に進むと、キーボードでも説明の全文を確認できる。
+    await job.press('Tab')
+    await expect(page.getByRole('tooltip')).toHaveText(description)
+
+    await page.getByRole('radio', { name: '職種だけで見る' }).click()
+    await expect(page.getByRole('textbox', { name: '応募職種' })).toHaveValue('')
+    await expect(page.getByText(description, { exact: true })).toHaveCount(0)
+  })
+
   test('PDFアップロードからレビュー完了まで', async ({ page }) => {
     await page.setViewportSize({ width: 900, height: 800 })
     await page.route('**/api/resume/annotated*', async (route) => {
@@ -118,46 +146,87 @@ test.describe('職務経歴書レビューフロー', () => {
     await expect(documentFinding).toHaveCSS('line-height', '25.6px')
   })
 
-  test('実際の書類（PDF）を描き、指摘の位置に番号つきの強調を重ねる', async ({ page }) => {
-    const pdf = readFileSync(join(__dirname, 'fixtures', 'sample-resume.pdf'))
-    await page.route('**/api/resume/document*', (route) =>
-      route.fulfill({ status: 200, contentType: 'application/pdf', body: pdf }),
-    )
-    await page.route('**/api/resume/upload', (route) =>
-      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ document: { id: 42 } }) }),
-    )
-    // bbox は OCR と同じ、150dpi の画素（左上が原点）。ページの大きさ 1240x1755 に対する位置
-    const item = {"id": 1, "page_number": 1, "severity": "critical", "message": "何を・どれくらい・どう取り組んだかが読み取れません。", "quote": "学生時代はいろいろな活動を頑張りました。", "rewrite": "学園祭の実行委員として【担当した役割】を担い、【数字で表せる成果】を出しました。", "bbox": "{\"bbox\": [125.00000000000001, 433.33333333333337, 625.0, 463.33332061767584], \"page_width\": 1240, \"page_height\": 1755}"}
-    await page.route('**/api/resume/review/stream*', (route) =>
-      route.fulfill({
-        status: 200,
-        contentType: 'text/event-stream',
-        body: [
-          `data: ${JSON.stringify({ type: 'chunk', text: 'レポート' })}`,
-          `data: ${JSON.stringify({ type: 'complete', review: { id: 1, score: 62, summary: '改善の余地があります。' }, items: [item], annotated_available: false })}`,
-        ].join('\n') + '\n',
-      }),
-    )
+  for (const width of [1440, 1024, 768, 375]) {
+    test(`実際の書類（PDF）の指摘を ${width}px 幅で選べる`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 })
+      const pdf = readFileSync(join(__dirname, 'fixtures', 'sample-resume.pdf'))
+      await page.route('**/api/resume/document*', (route) =>
+        route.fulfill({ status: 200, contentType: 'application/pdf', body: pdf }),
+      )
+      await page.route('**/api/resume/annotated*', (route) => route.fulfill({ status: 404 }))
+      await page.route('**/api/resume/upload', (route) =>
+        route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ document: { id: 42 } }) }),
+      )
+      // bbox は OCR と同じ、150dpi の画素（左上が原点）。ページの大きさ 1240x1755 に対する位置
+      const item = {"id": 1, "page_number": 1, "severity": "critical", "message": "何を・どれくらい・どう取り組んだかが読み取れません。", "quote": "学生時代はいろいろな活動を頑張りました。", "rewrite": "学園祭の実行委員として【担当した役割】を担い、【数字で表せる成果】を出しました。", "bbox": "{\"bbox\": [125.00000000000001, 433.33333333333337, 625.0, 463.33332061767584], \"page_width\": 1240, \"page_height\": 1755}"}
+      const nearby = {
+        ...item, id: 2, quote: '隣の短い原文', message: '短い指摘',
+        bbox: JSON.stringify({ bbox: [648, 440, 652, 444], page_width: 1240, page_height: 1755 }),
+      }
+      await page.route('**/api/resume/review/stream*', (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: 'text/event-stream',
+          body: [
+            `data: ${JSON.stringify({ type: 'chunk', text: 'レポート' })}`,
+            `data: ${JSON.stringify({ type: 'complete', review: { id: 1, score: 62, summary: '改善の余地があります。' }, items: [item, nearby], annotated_available: false })}`,
+          ].join('\n') + '\n',
+        }),
+      )
 
-    await page.goto('/resume')
-    await page.waitForLoadState('networkidle')
-    await page.locator('input[type=file]').setInputFiles({ name: '履歴書.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4') })
-    await expect(page.getByText('読み込めました')).toBeVisible()
-    await page.getByRole('radio', { name: '職種だけで見る' }).click()
-    await page.getByLabel(/応募職種/).fill('エンジニア')
-    await page.getByRole('button', { name: 'レビューを始める' }).click()
+      await page.goto('/resume')
+      await page.waitForLoadState('networkidle')
+      await page.locator('input[type=file]').setInputFiles({ name: '履歴書.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4') })
+      await expect(page.getByText('読み込めました')).toBeVisible()
+      await page.getByRole('radio', { name: '職種だけで見る' }).click()
+      await page.getByLabel(/応募職種/).fill('エンジニア')
+      await page.getByRole('button', { name: 'レビューを始める' }).click()
 
-    // PDF.js が書類のページを描く（原文を並べた代わりの表示ではない）
-    const canvas = page.locator('canvas').first()
-    await expect(canvas).toBeVisible({ timeout: 20000 })
-    await expect(page.getByText(/実際の書類のレイアウトとは異なります/)).toHaveCount(0)
+      if (width <= 768) await page.getByRole('radio', { name: '書類', exact: true }).click()
 
-    // 強調は、ページの大きさに対する割合の位置に重なる（x0=125/1240、y0=433/1755）
-    const highlight = page.getByRole('button', { name: /指摘1を選ぶ/ })
-    await expect(highlight).toBeVisible()
-    const c = (await canvas.boundingBox())!
-    const h = (await highlight.boundingBox())!
-    expect((h.x - c.x) / c.width).toBeCloseTo(125 / 1240, 1)
-    expect((h.y - c.y) / c.height).toBeCloseTo(433 / 1755, 1)
-  })
+      // PDF.js が書類のページを描く（原文を並べた代わりの表示ではない）
+      const canvas = page.locator('canvas').first()
+      await expect(canvas).toBeVisible({ timeout: 20000 })
+      await expect(page.getByText(/実際の書類のレイアウトとは異なります/)).toHaveCount(0)
+
+      // 強調は、ページの大きさに対する割合の位置に重なる（x0=125/1240、y0=433/1755）
+      const highlight = page.getByRole('button', { name: /指摘1を選ぶ/ })
+      await expect(highlight).toBeVisible()
+      const c = (await canvas.boundingBox())!
+      const h = (await highlight.boundingBox())!
+      expect((h.x - c.x) / c.width).toBeCloseTo(125 / 1240, 1)
+      expect((h.y - c.y) / c.height).toBeCloseTo(433 / 1755, 1)
+
+      const small = page.getByRole('button', { name: /指摘2を選ぶ/ })
+      await small.evaluate((element) => element.scrollIntoView({ block: 'center' }))
+      const bounds = (await small.boundingBox())!
+      const center = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }
+
+      // 狭い強調はそのまま。縦横とも中心から21px離れた場所を実際にクリックできる。
+      expect(bounds.width).toBeLessThan(5)
+      expect(bounds.height).toBeLessThan(5)
+      await page.mouse.click(center.x + 21, center.y + 21)
+      await expect(small).toHaveAttribute('aria-pressed', 'true')
+
+      // 小さいボタンの拡張領域が大きい強調に重なっていても、押した原文を選ぶ。
+      const wide = (await highlight.boundingBox())!
+      const currentSmall = (await small.boundingBox())!
+      const smallX = currentSmall.x + currentSmall.width / 2
+      const smallY = currentSmall.y + currentSmall.height / 2
+      const overlapX = wide.x + wide.width - 2
+      const overlapY = wide.y + wide.height / 2
+      expect(Math.abs(smallX - overlapX)).toBeLessThan(22)
+      expect(Math.abs(smallY - overlapY)).toBeLessThan(22)
+      await page.mouse.click(overlapX, overlapY)
+      await expect(highlight).toHaveAttribute('aria-pressed', 'true')
+      // 1px 未満の強調も、実際にポインターが届く座標から操作する。
+      const smallAfterSelect = (await small.boundingBox())!
+      await page.mouse.click(smallAfterSelect.x + smallAfterSelect.width / 2, smallAfterSelect.y + smallAfterSelect.height / 2)
+      await expect(small).toHaveAttribute('aria-pressed', 'true')
+
+      await highlight.focus()
+      await page.keyboard.press('Enter')
+      await expect(highlight).toHaveAttribute('aria-pressed', 'true')
+    })
+  }
 })

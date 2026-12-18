@@ -3,6 +3,7 @@
 // 管理画面の企業一覧。状態はフック、表示は components/ の部品に分け、ここでは組み立てだけを行う。
 import { useState } from 'react'
 import { formatNumber } from '@/lib/i18n/format'
+import { useRequireAdminRole } from '@/app/admin/hooks/useRequireAdminRole'
 import Link from 'next/link'
 import { Alert, Box, Button, Pagination } from '@mui/material'
 import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContainer'
@@ -25,6 +26,11 @@ import { AdvancedSettings } from './components/AdvancedSettings'
 import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 
 export default function PageContent() {
+  const user = useRequireAdminRole('adminOrStaff')
+  return user ? <AuthorizedPageContent /> : null
+}
+
+function AuthorizedPageContent() {
   const list = useCompanyList()
   const {
     isPlatform,

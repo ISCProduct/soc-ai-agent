@@ -15,6 +15,7 @@ import {
   Typography,
 } from '@mui/material'
 import { authService } from '@/lib/auth'
+import { useRequireAdminRole } from '@/app/admin/hooks/useRequireAdminRole'
 import { adminFetchJson, toAdminErrorMessage } from '@/lib/admin/fetch'
 import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContainer'
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader'
@@ -43,6 +44,11 @@ type AdminUser = {
 const PAGE_SIZE_OPTIONS = [10, 25, 50]
 
 export default function PageContent() {
+  const user = useRequireAdminRole('adminOrStaff')
+  return user ? <AuthorizedPageContent /> : null
+}
+
+function AuthorizedPageContent() {
   const [users, setUsers] = useState<AdminUser[]>([])
   const [total, setTotal] = useState(0)
   const [error, setError] = useState('')
@@ -63,13 +69,6 @@ export default function PageContent() {
   // 取得が失敗した瞬間に教員へ権限変更ボタンが出ていた(#1448)。
   const [restricted, setRestricted] = useState<boolean | null>(null)
   const [accessError, setAccessError] = useState<string | null>(null)
-
-  useEffect(() => {
-    const user = authService.getStoredUser()
-    if (!user?.is_admin && !user?.is_staff) {
-      window.location.href = '/'
-    }
-  }, [])
 
   useEffect(() => {
     let cancelled = false
