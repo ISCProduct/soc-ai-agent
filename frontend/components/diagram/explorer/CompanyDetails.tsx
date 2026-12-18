@@ -1,5 +1,6 @@
 'use client'
 
+import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { FormEvent, useEffect, useId, useRef, useState } from 'react'
 import Link from 'next/link'
 import { Button, CircularProgress, Link as MuiLink, TextField } from '@mui/material'
@@ -98,7 +99,7 @@ export function CompanyDetails({ node, map, mode, onClose, onFocus }: {
         </Button>
       </form>
       {asking && <p role="status" className={styles.aiStatus}><CircularProgress size={20} aria-hidden /> 回答を用意しています…</p>}
-      {askError && <Alert severity="error" role="alert" action={<Button onClick={() => setAskError(null)}>閉じる</Button>}>{askError}</Alert>}
+      {askError && <ErrorAlert error={askError} role="alert" sx={{ mb: 0 }} onClose={() => setAskError(null)} />}
       {answer && <section className={styles.aiAnswer} aria-live="polite">
         <h3>{answer.status === 'answered' ? '回答（参考）' : '材料からは確認できませんでした'}</h3>
         <p>{answer.answer}</p>

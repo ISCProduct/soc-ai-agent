@@ -3,6 +3,7 @@ import { Box, CircularProgress, Divider, IconButton, Paper, Stack, Tooltip, Typo
 import CheckIcon from '@mui/icons-material/Check'
 import ContentCopyIcon from '@mui/icons-material/ContentCopy'
 import { Alert } from '@/components/common/Alert'
+import { ErrorState } from '@/components/common/ErrorState'
 import { UI } from '@/lib/design/tokens'
 import { interviewApi, type PhraseSuggestion } from '@/lib/interview'
 import { useCopyFeedback } from '../../hooks/useCopyFeedback'
@@ -16,6 +17,7 @@ interface Props {
 
 export default function PhraseSuggestions({ sessionId, userId, colors }: Props) {
   const { isDark, paperBg, paperBorder, textPrimary, textSecondary, textMuted } = colors
+  const [suggestionsAttempt, setSuggestionsAttempt] = useState(0)
   const [suggestions, setSuggestions] = useState<PhraseSuggestion[] | null>(null)
   const [suggestionsLoading, setSuggestionsLoading] = useState(false)
   const [suggestionsError, setSuggestionsError] = useState<string | null>(null)
@@ -23,16 +25,19 @@ export default function PhraseSuggestions({ sessionId, userId, colors }: Props) 
 
   useEffect(() => {
     if (!userId || !sessionId) return
+    let active = true
     setSuggestionsLoading(true)
     setSuggestionsError(null)
     interviewApi.getPhraseSuggestions(sessionId, userId)
-      .then(setSuggestions)
+      .then((data) => { if (active) setSuggestions(data) })
       .catch(() => {
+        if (!active) return
         setSuggestions(null)
         setSuggestionsError('言い換え提案の取得に失敗しました')
       })
-      .finally(() => setSuggestionsLoading(false))
-  }, [sessionId, userId])
+      .finally(() => { if (active) setSuggestionsLoading(false) })
+    return () => { active = false }
+  }, [sessionId, userId, suggestionsAttempt])
 
   if (!userId) return null
 
@@ -45,7 +50,7 @@ export default function PhraseSuggestions({ sessionId, userId, colors }: Props) 
           <Typography variant="body2" sx={{ color: textMuted }}>分析中...</Typography>
         </Box>
       ) : suggestionsError ? (
-        <Alert severity="error">{suggestionsError}</Alert>
+        <ErrorState title={suggestionsError} onRetry={() => setSuggestionsAttempt((attempt) => attempt + 1)} />
       ) : suggestions && suggestions.length > 0 ? (
         <>
           {copyError && (

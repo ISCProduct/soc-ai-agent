@@ -44,7 +44,7 @@ export default function SelectionScreen({
   companyHints,
   hintsLoading,
   hintsError = null,
-  onRetryHints = () => {},
+  onRetryHints,
   questionDurationSeconds,
   onStartInterview,
   companyPositions = [],

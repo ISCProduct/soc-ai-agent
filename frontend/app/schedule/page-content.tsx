@@ -6,7 +6,8 @@ import { Box, Button, IconButton, Typography } from '@mui/material'
 import AddIcon from '@mui/icons-material/Add'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import FileDownloadIcon from '@mui/icons-material/FileDownload'
-import { Alert } from '@/components/common/Alert'
+import { ErrorAlert } from '@/components/common/ErrorAlert'
+import { ErrorState } from '@/components/common/ErrorState'
 import { BottomNavSpacer } from '@/components/common/BottomNavSpacer'
 import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { authService } from '@/lib/auth'
@@ -72,10 +73,9 @@ export default function PageContent() {
           </Button>
         </Box>
 
-        {schedules.error && (
-          <Alert severity="error" onClose={schedules.clearError} sx={{ mb: 2 }}>
-            {schedules.error}
-          </Alert>
+        <ErrorAlert error={schedules.deleteError} onClose={schedules.clearDeleteError} />
+        {schedules.loadError && (
+          <ErrorState title={schedules.loadError} onRetry={() => void schedules.reload()} />
         )}
 
         <ScheduleCalendar
@@ -91,7 +91,7 @@ export default function PageContent() {
           viewYear={viewYear}
           viewMonth={viewMonth}
           loaded={schedules.loaded}
-          hasError={Boolean(schedules.error)}
+          hasError={Boolean(schedules.loadError)}
           onCreate={schedules.openCreateDialog}
           onEdit={schedules.openEditDialog}
           onDelete={schedules.requestDelete}
@@ -104,6 +104,7 @@ export default function PageContent() {
         form={schedules.form}
         saving={schedules.saving}
         error={schedules.dialogError}
+        onErrorClose={schedules.clearDialogError}
         onFormChange={schedules.setForm}
         onClose={schedules.closeDialog}
         onSave={schedules.saveSchedule}

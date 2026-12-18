@@ -1,5 +1,8 @@
 'use client'
 
+import { ErrorState } from '@/components/common/ErrorState'
+import { UserFacingApiError } from '@/lib/user-facing-error'
+import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import {
@@ -46,6 +49,7 @@ export default function ConsultationsPage() {
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState('')
+  const [moreError, setMoreError] = useState(false)
   const [openId, setOpenId] = useState<number | null>(null)
   const [question, setQuestion] = useState('')
   const [asking, setAsking] = useState(false)
@@ -71,6 +75,7 @@ export default function ConsultationsPage() {
     const seq = ++listSeq.current
     setLoading(true)
     setError('')
+    setMoreError(false)
     try {
       const page = await fetchStudentConsultations()
       if (seq !== listSeq.current) return
@@ -86,9 +91,10 @@ export default function ConsultationsPage() {
   }, [])
 
   const loadMore = async () => {
-    if (!nextCursor) return
+    if (!nextCursor || loading || loadingMore) return
     const seq = listSeq.current
     setLoadingMore(true)
+    setMoreError(false)
     try {
       const page = await fetchStudentConsultations(nextCursor)
       if (seq !== listSeq.current) return
@@ -96,7 +102,7 @@ export default function ConsultationsPage() {
       setNextCursor(page.next_cursor)
       setUnread((prev) => ({ ...prev, ...Object.fromEntries(page.items.map((t) => [String(t.guidance_id), t.unread])) }))
     } catch {
-      setError('続きを読み込めませんでした。もう一度お試しください')
+      if (seq === listSeq.current) setMoreError(true)
     } finally {
       setLoadingMore(false)
     }
@@ -130,7 +136,7 @@ export default function ConsultationsPage() {
       void load()
       setOpenId(thread.guidance_id)
     } catch (e) {
-      setAskError(e instanceof Error ? e.message : '質問を送れませんでした')
+      setAskError(e instanceof UserFacingApiError ? e.message : '質問を送れませんでした')
     } finally {
       setAsking(false)
     }
@@ -163,7 +169,7 @@ export default function ConsultationsPage() {
               error={tooLong}
               helperText={tooLong ? `${MAX_CONSULTATION_LENGTH}文字以内にしてください（${length}文字）` : `${length} / ${MAX_CONSULTATION_LENGTH}`}
             />
-            {askError && <Alert severity="error" sx={{ mt: 1 }}>{askError}</Alert>}
+            {askError && <ErrorAlert error={askError} sx={{ mt: 1 }} onClose={() => setAskError('')} />}
             <Box sx={{ textAlign: 'right', mt: 1 }}>
               <Button variant="contained" onClick={() => void ask()} disabled={asking || !question.trim() || tooLong}>
                 {asking ? '送信中…' : '質問を送る'}
@@ -173,8 +179,11 @@ export default function ConsultationsPage() {
         </Card>
 
         <Typography variant="subtitle1" component="h2" fontWeight="bold" gutterBottom>やり取り</Typography>
+        {moreError && (
+          <ErrorState title="相談の続きを読み込めませんでした" onRetry={() => void loadMore()} />
+        )}
         {error && (
-          <Alert severity="error" sx={{ mb: 1 }} action={<Button color="inherit" size="small" onClick={() => void load()}>再読み込み</Button>}>{error}</Alert>
+          <ErrorState title={error} onRetry={() => void load()} />
         )}
         {unreadError && (
           <Alert severity="warning" role="alert" sx={{ mb: 1 }} action={<Button color="inherit" size="small" onClick={() => void refreshUnread()}>再取得</Button>}>
@@ -212,7 +221,7 @@ export default function ConsultationsPage() {
         </Stack>
         {nextCursor && (
           <Box sx={{ textAlign: 'center', mt: 2 }}>
-            <Button onClick={() => void loadMore()} disabled={loadingMore}>{loadingMore ? '読み込み中…' : 'さらに読み込む'}</Button>
+            <Button onClick={() => void loadMore()} disabled={loading || loadingMore}>{loadingMore ? '読み込み中…' : 'さらに読み込む'}</Button>
           </Box>
         )}
       </Container>

@@ -1,5 +1,6 @@
 'use client'
 
+import { ErrorState } from '@/components/common/ErrorState'
 import { useEffect, useState, useCallback, useRef } from 'react'
 import { formatDateTime } from '@/lib/i18n/format'
 import { useRouter } from 'next/navigation'
@@ -17,7 +18,6 @@ import {
   Typography,
 } from '@mui/material'
 import { useTheme } from '@mui/material/styles'
-import { Alert } from '@/components/common/Alert'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import PsychologyIcon from '@mui/icons-material/Psychology'
 import dynamic from 'next/dynamic'
@@ -57,6 +57,7 @@ export default function PageContent() {
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
   const [loading, setLoading] = useState(true)
+  const [selectedSession, setSelectedSession] = useState<InterviewSession | null>(null)
   const [selectedDetail, setSelectedDetail] = useState<InterviewDetail | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
   const [trendPoints, setTrendPoints] = useState<InterviewTrendPoint[]>([])
@@ -72,6 +73,7 @@ export default function PageContent() {
   const [seek, setSeek] = useState<{ id: number; nonce: number } | null>(null)
   const playbackGen = useRef(0)
   // 一覧・詳細の取得の世代番号。新しい要求が出たら古い応答は捨てる（応答の到着順は要求順と限らない）
+  const trendGen = useRef(0)
   const sessionsGen = useRef(0)
   const detailGen = useRef(0)
 
@@ -105,20 +107,26 @@ export default function PageContent() {
 
   const loadTrend = useCallback(async () => {
     if (!user) return
+    const gen = ++trendGen.current
     setTrendLoading(true)
     setTrendError(null)
     try {
-      setTrendPoints(await interviewApi.getTrend(user.user_id, trendLimit))
+      const points = await interviewApi.getTrend(user.user_id, trendLimit)
+      if (trendGen.current === gen) setTrendPoints(points)
     } catch {
+      if (trendGen.current !== gen) return
       setTrendError('トレンドの取得に失敗しました')
       setTrendPoints([])
     } finally {
-      setTrendLoading(false)
+      if (trendGen.current === gen) setTrendLoading(false)
     }
   }, [user, trendLimit])
 
   useEffect(() => { void loadSessions() }, [loadSessions])
-  useEffect(() => { void loadTrend() }, [loadTrend])
+  useEffect(() => {
+    void loadTrend()
+    return () => { ++trendGen.current }
+  }, [loadTrend])
 
   useEffect(() => {
     const sessionId = selectedDetail?.session.id
@@ -151,6 +159,7 @@ export default function PageContent() {
   const isTeacher = Boolean(user?.is_staff || user?.is_admin)
 
   const handleSelectSession = async (session: InterviewSession) => {
+    setSelectedSession(session)
     if (!user) return
     const gen = ++detailGen.current
     setDetailLoading(true)
@@ -213,10 +222,7 @@ export default function PageContent() {
               <CircularProgress size={28} sx={{ color: UI.mark }} />
             </Box>
           ) : trendError ? (
-            <Stack spacing={1} alignItems="flex-start">
-              <Alert severity="error">{trendError}</Alert>
-              <Button size="small" variant="outlined" onClick={() => void loadTrend()}>再試行</Button>
-            </Stack>
+            <ErrorState title={trendError} onRetry={() => void loadTrend()} retryLabel="再試行" />
           ) : trendPoints.length === 0 ? (
             <Typography color="text.secondary" fontSize={14} sx={{ py: 3, textAlign: 'center' }}>
               完了した面接がないためトレンドを表示できません。
@@ -238,10 +244,7 @@ export default function PageContent() {
           {loading ? (
             <ListSkeleton rows={3} label="面接履歴を読み込み中" />
           ) : listError ? (
-            <Stack spacing={1} alignItems="flex-start">
-              <Alert severity="error">{listError}</Alert>
-              <Button size="small" variant="outlined" onClick={() => void loadSessions()}>再試行</Button>
-            </Stack>
+            <ErrorState title={listError} onRetry={() => void loadSessions()} retryLabel="再試行" />
           ) : sessions.length === 0 ? (
             <Paper elevation={0} sx={{ border: `1px solid ${UI.ruleSoft}`, borderRadius: 2 }}>
               <EmptyState
@@ -316,7 +319,7 @@ export default function PageContent() {
             </Box>
           ) : detailError ? (
             <Paper elevation={0} sx={{ p: 3, borderRadius: 2, border: `1px solid ${UI.ruleSoft}`, bgcolor: UI.field }}>
-              <Alert severity="error" sx={{ mb: 1 }}>{detailError}</Alert>
+              <ErrorState title={detailError} onRetry={selectedSession ? () => void handleSelectSession(selectedSession) : undefined} />
             </Paper>
           ) : !selectedDetail ? (
             <Paper elevation={0} sx={{ p: 3, borderRadius: 2, border: `1px solid ${UI.ruleSoft}`, bgcolor: UI.field }}>

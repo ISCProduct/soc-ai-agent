@@ -1,6 +1,6 @@
 import type { Dispatch, SetStateAction } from 'react'
 import { Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, TextField } from '@mui/material'
-import { Alert } from '@/components/common/Alert'
+import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { SCHEDULE_STAGES } from '@/lib/student-theme'
 import type { EventFormState } from '../types'
 
@@ -10,6 +10,7 @@ type ScheduleEditDialogProps = {
   form: EventFormState
   saving: boolean
   error: string | null
+  onErrorClose: () => void
   onFormChange: Dispatch<SetStateAction<EventFormState>>
   onClose: () => void
   onSave: () => void
@@ -17,7 +18,7 @@ type ScheduleEditDialogProps = {
 }
 
 export function ScheduleEditDialog({
-  open, editingId, form, saving, error, onFormChange, onClose, onSave, onDelete,
+  open, editingId, form, saving, error, onErrorClose, onFormChange, onClose, onSave, onDelete,
 }: ScheduleEditDialogProps) {
     {/* 保存中は閉じない（閉じると保存の失敗がダイアログの中に出ても見えない） */}
   return (
@@ -25,9 +26,7 @@ export function ScheduleEditDialog({
       <DialogTitle id="schedule-event-form-title">{editingId ? 'イベントを編集' : 'イベントを追加'}</DialogTitle>
       <DialogContent>
         {error && (
-          <Alert severity="error" sx={{ mt: 1 }}>
-            {error}
-          </Alert>
+          <ErrorAlert error={error} sx={{ mt: 1 }} onClose={onErrorClose} />
         )}
         <Stack spacing={2} mt={1}>
           <TextField
