@@ -381,6 +381,7 @@ HttpClient 構成では RAG コンテナ内の `/app/chroma_db` 削除では消�
 | `set_cached_documents`（件数が減る更新） | 書いたあと、同じ `cache_key` かつ同じ `doc_type` で、今回書かなかった ID（前回の余ったチャンク）を消す。今回より後に書かれたもの（`fetched_at` が新しい）は消さない（同時に書いたときは最後に書いたものが勝つ）。掃除の失敗は `stale cleanup failed` の WARNING（書き込み自体は成功） |
 | 文書の ID | `cache_key` と `doc_type` から作る。`resume_review` と `company_research` は職種が同じなら `cache_key` も同じだが、ID が分かれるので、片方を書いてももう片方を上書き・削除しない。読み出しは今までどおり共有（`resume_review` の検索は `company_research` の文書も使う） |
 | 検索の TTL | where に `今 - RAG_SEARCH_CACHE_TTL_SECONDS <= fetched_at_ts <= 今 + 5分` を足して検索する。取れた文書の後段の確認も同じ整数の範囲で行う。期限切れや、ありえない未来の日付の文書が類似度の上位を占めても、有効な文書が `n_results` 件まで返る。`fetched_at_ts` を持たない文書は古い扱い |
+| 文書の分割（SOCAIAGENT-660） | `RAG_CHUNK_TOKENS`（既定 300 トークン、0 で分割しない）・`RAG_CHUNK_OVERLAP_TOKENS`・`RAG_MAX_DISTANCE`（既定は無効）。企業コンテキストを chunk に分けて埋め込み、**当たり判定には chunk を使い、返すのは元の全文**。ID は `{digest}_{chunk 番号}`（1 件目は分割前と同じ ID）。検索は条件に合う chunk を全件読んで距離を計算する（読めないときだけ HNSW の検索）。詳細・切り戻し・メモリの見積もりは [rag-search-quality.md](./rag-search-quality.md) |
 | 検索の失敗 | 例外をキャッシュミスにするとき、where の項目名（値は出さない）と例外を WARNING で出す。フォールバックで取れたときは INFO |
 
 書き込む文書には、`fetched_at`（ISO 8601、UTC）に加えて `fetched_at_ts`（UNIX 秒の整数）を入れます。タイムゾーンの無い `fetched_at` は UTC とみなします。
