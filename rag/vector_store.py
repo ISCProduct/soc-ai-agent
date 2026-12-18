@@ -14,7 +14,6 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import chromadb
-from chromadb.config import Settings
 
 logger = logging.getLogger("rag-review")
 
@@ -49,10 +48,6 @@ COLLECTION_METADATA: Dict[str, str] = {"hnsw:space": "cosine"}
 
 _chroma_client: Any = None
 _chroma_lock = threading.Lock()
-# クライアント側の利用統計(posthog)を送らない。サーバー(Chroma)側は ANONYMIZED_TELEMETRY=FALSE で
-# 止めてあるが、クライアントは既定で送る（版の不一致による ERROR ログは constraints.txt の posthog<6 で解消）。
-_CHROMA_SETTINGS = Settings(anonymized_telemetry=False)
-
 # 文書の書き込み（set_cached_documents / replace_documents の upsert）と、backfill の
 # 「読み直し → fetched_at_ts の update」を同じプロセスの中で重ねないためのロック（SOCAIAGENT-659）。
 # backfill が読んだあとに新しい本文が書かれ、そこへ古い時刻を上書きしないようにする。
@@ -105,17 +100,23 @@ def get_chroma_client() -> Any:
     if _chroma_client is None:
         with _chroma_lock:
             if _chroma_client is None:
+                # クライアント側の利用統計(posthog)を送らない。サーバー(Chroma)側は ANONYMIZED_TELEMETRY=FALSE で
+                # 止めてあるが、クライアントは既定で送る（版の不一致による ERROR ログは constraints.txt の posthog<6 で解消）。
+                # Settings は import 時に作らない（Python 3.14 の pydantic.v1 互換層で壊れるため。tests/conftest.py 参照）
+                from chromadb.config import Settings
+
+                settings = Settings(anonymized_telemetry=False)
                 if CHROMA_HOST:
                     logger.info(
                         "chroma mode=http host=%s port=%d", CHROMA_HOST, CHROMA_PORT
                     )
                     _chroma_client = chromadb.HttpClient(
-                        host=CHROMA_HOST, port=CHROMA_PORT, settings=_CHROMA_SETTINGS
+                        host=CHROMA_HOST, port=CHROMA_PORT, settings=settings
                     )
                 else:
                     logger.info("chroma mode=persistent path=%s", CHROMA_DATA_DIR)
                     _chroma_client = chromadb.PersistentClient(
-                        path=CHROMA_DATA_DIR, settings=_CHROMA_SETTINGS
+                        path=CHROMA_DATA_DIR, settings=settings
                     )
     return _chroma_client
 

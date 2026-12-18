@@ -36,6 +36,10 @@ _chromadb_mock = types.ModuleType("chromadb")
 _chromadb_mock.PersistentClient = MagicMock(return_value=_chroma_client_mock)
 _chromadb_mock.HttpClient = MagicMock(return_value=_chroma_client_mock)
 sys.modules.setdefault("chromadb", _chromadb_mock)
+_chromadb_config_mock = types.ModuleType("chromadb.config")
+_chromadb_config_mock.Settings = MagicMock()
+_chromadb_mock.config = _chromadb_config_mock
+sys.modules.setdefault("chromadb.config", _chromadb_config_mock)
 
 # main を遅延インポートして TestClient を提供
 import main
