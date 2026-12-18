@@ -13,7 +13,7 @@ import threading
 import unicodedata
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import chromadb
 import numpy as np
@@ -451,6 +451,7 @@ def get_cached_documents(
             _count_cache_lookup(meta["collection"], "miss")
             return []
 
+        fell_back: List[bool] = []
         docs = _query_with_where(
             collection,
             query_embedding,
@@ -461,6 +462,7 @@ def get_cached_documents(
             fallback_where=(
                 _build_where(_company_filter(meta)) if allow_company_fallback else None
             ),
+            on_fallback=lambda: fell_back.append(True),
         )
         if docs:
             logger.info(
@@ -469,7 +471,7 @@ def get_cached_documents(
                 collection_name,
                 len(docs),
             )
-            _count_cache_lookup(meta["collection"], "hit_role")
+            _count_cache_lookup(meta["collection"], "hit_company" if fell_back else "hit_role")
             return docs
 
         # 職種ミス時は同一企業の任意 role を再利用（#510 / Phase 3 横断）
@@ -592,6 +594,7 @@ def _vector_candidates(
     where: Dict[str, Any],
     n_results: int,
     fallback_where: Optional[Dict[str, Any]],
+    on_fallback: Optional[Callable[[], None]] = None,
 ) -> Optional[List[Candidate]]:
     """HNSW の検索（collection.query）で近い chunk を取る。失敗したら None（キャッシュミス）。"""
     space = collection_space(collection)
@@ -630,6 +633,8 @@ def _vector_candidates(
             "chromadb query failed; retried with fallback where_keys=%s fallback_keys=%s error=%s",
             _where_keys(where), _where_keys(fallback_where), first_exc,
         )
+        if on_fallback:
+            on_fallback()
 
     documents: List[str] = results.get("documents", [[]])[0] or []
     metadatas: List[Dict[str, Any]] = results.get("metadatas", [[]])[0] or []
@@ -720,11 +725,15 @@ def _query_with_where(
     where: Dict[str, Any],
     n_results: int,
     fallback_where: Optional[Dict[str, Any]] = None,
+    on_fallback: Optional[Callable[[], None]] = None,
 ) -> List[str]:
     # 全件を読んで計算する。読めないときだけ HNSW の検索を使う
+    # on_fallback は fallback_where で再試行したときに呼ぶ（キャッシュの集計で職種一致と区別するため）
     candidates = _scan_candidates(collection, query_embedding, where)
     if candidates is None:
-        candidates = _vector_candidates(collection, query_embedding, where, n_results, fallback_where)
+        candidates = _vector_candidates(
+            collection, query_embedding, where, n_results, fallback_where, on_fallback=on_fallback
+        )
         if candidates is None:
             return []
     return _full_texts(collection, _select_hits(candidates, n_results, max_cosine_distance()))

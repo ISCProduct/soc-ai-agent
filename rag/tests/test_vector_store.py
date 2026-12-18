@@ -133,6 +133,7 @@ def test_query_with_where_falls_back_to_scoped_filter_on_error(monkeypatch):
         return {"documents": [["Acme社のメモ"]], "metadatas": [[{"fetched_at": None}]]}
 
     collection.query.side_effect = query_side_effect
+    fell_back = []
 
     docs = vs._query_with_where(
         collection,
@@ -140,6 +141,7 @@ def test_query_with_where_falls_back_to_scoped_filter_on_error(monkeypatch):
         where=vs._build_where({"company": "Acme", "role": "エンジニア"}),
         n_results=5,
         fallback_where=vs._build_where({"company": "Acme"}),
+        on_fallback=lambda: fell_back.append(True),
     )
 
     assert calls == [
@@ -147,6 +149,8 @@ def test_query_with_where_falls_back_to_scoped_filter_on_error(monkeypatch):
         {"company": "Acme"},
     ]
     assert docs == ["Acme社のメモ"]
+    # 企業だけの条件で取れた結果は、キャッシュの集計で職種一致と区別する
+    assert fell_back == [True]
 
 
 def test_query_with_where_never_falls_back_to_unfiltered_query(monkeypatch):

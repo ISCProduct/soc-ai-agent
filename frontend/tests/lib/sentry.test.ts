@@ -205,7 +205,13 @@ describe('sentrySharedOptions のトレース', () => {
 
   it('SENTRY_TRACES_SAMPLE_RATE で率を変えられる', () => {
     process.env.SENTRY_DSN = 'https://key@o0.ingest.sentry.io/0'
+    process.env.SENTRY_TRACES_SAMPLE_RATE = '0.5'
+    expect(sentrySharedOptions()?.tracesSampleRate).toBe(0.5)
+  })
+
+  it('0 ならトレースを止める（上流の sampled 判断でも送らないよう未設定にする）', () => {
+    process.env.SENTRY_DSN = 'https://key@o0.ingest.sentry.io/0'
     process.env.SENTRY_TRACES_SAMPLE_RATE = '0'
-    expect(sentrySharedOptions()?.tracesSampleRate).toBe(0)
+    expect(sentrySharedOptions()?.tracesSampleRate).toBeUndefined()
   })
 })

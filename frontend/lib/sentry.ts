@@ -144,9 +144,12 @@ export function sentrySharedOptions() {
     },
     // トレース（性能の計測）。Sentry の Performance / Insights / Web Vitals 画面はこれが無いと空になる。
     // ブラウザ側は NEXT_PUBLIC_ を付けないと値が届かない（ビルド時に埋め込まれる）。
-    tracesSampleRate: tracesSampleRateFrom(
-      process.env.SENTRY_TRACES_SAMPLE_RATE || process.env.NEXT_PUBLIC_SENTRY_TRACES_SAMPLE_RATE,
-    ),
+    // 0 のときは未設定にしてトレース自体を止める。0 を渡すと、上流（サーバー）が sampled と判断した
+    // ページでは親の判断が優先され、ブラウザでも送られてしまう。
+    tracesSampleRate:
+      tracesSampleRateFrom(
+        process.env.SENTRY_TRACES_SAMPLE_RATE || process.env.NEXT_PUBLIC_SENTRY_TRACES_SAMPLE_RATE,
+      ) || undefined,
     // ALB のヘルスチェック（/api/healthz・/edge-healthz）は数秒おきに来るので送らない
     ignoreSpans: [/healthz/],
     beforeSendSpan: scrubSentrySpan,
