@@ -84,7 +84,7 @@ Secrets Manager の version の置換は CD が止める対象なので、手元
 | `email:*` | 5 | critical キュー |
 | `email:company_invite` / `email:company_password_reset` / `email:scout_offer` | 5 | critical キュー / 企業担当者の招待・企業パスワード再設定・スカウト通知（SOCAIAGENT-953）。下の「企業向けメール」参照 |
 | `interview:report` | 3 | default キュー / セッション単位で重複排除（`asynq.TaskID`） |
-| `matching:recalculate` | 5 | default キュー / 面接レポート・履歴書レビュー後の再マッチング（SOCAIAGENT-824）。`asynq.TaskID` + `ProcessIn(10秒)` で同一 (user, org, session) の待機中を束ね、実行中に来た更新は Redis の pending フラグに溜め、終了後に1件だけ再投入する（並走で古いスコアが上書きするのを防ぐ。`asynq.Unique` は active 中もロックを保持し更新を捨てるため不使用） |
+| `matching:recalculate` | 2（試行3回） | **matching キュー**（専用のワーカー。1タスクの並行数 2）/ チャット・面接レポート・履歴書レビュー後の再マッチング（SOCAIAGENT-824・954）。計算は長い（最悪20分規模・1回の上限30分）ので、critical・default とは別の枠で動かし、メール・面接レポートを待たせない。`asynq.TaskID` + `ProcessIn(10秒)` で同一 (user, session) の待機中を束ね（組織 ID は経路で食い違い得るので枠に入れず、費用の配賦先としてペイロードにだけ載せる）、実行中に来た更新は Redis の pending フラグに溜め、ジョブが active を抜けてから1件だけ再投入する（並走で古いスコアが上書きするのを防ぐ。`asynq.Unique` は active 中もロックを保持し更新を捨てるため不使用）。チャットからの投入だけ、最新の会話で計算できた後に品質評価（`diagnosis:quality`）を1回投入する |
 
 失敗はログ `[queue] task failed`。asynq の archive（DLQ）に保持。
 

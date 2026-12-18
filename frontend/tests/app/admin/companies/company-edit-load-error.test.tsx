@@ -10,7 +10,7 @@ import PageContent from '@/app/admin/companies/[id]/edit/page-content'
 // 初回の読み込みが終わる前・失敗したときも保存させない（空の技術情報で上書きするため）。
 
 let mockId = '7'
-jest.mock('next/navigation', () => ({ useParams: () => ({ id: mockId }) }))
+jest.mock('next/navigation', () => ({ useRouter: () => ({ replace: jest.fn() }), useParams: () => ({ id: mockId }) }))
 jest.mock('@/lib/auth', () => ({
   authService: {
     getStoredUser: () => ({ user_id: 1, email: 'admin@example.com', is_admin: true }),

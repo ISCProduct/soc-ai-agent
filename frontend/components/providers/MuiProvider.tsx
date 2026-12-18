@@ -18,7 +18,6 @@ import {
 // 以前は primary だけ指定した MUI 既定のままで、型階層・余白・角丸・
 // コンポーネント指定が全て未定義だった。
 const ADMIN_THEME = createAdminMuiTheme()
-const COMPANY_THEME = createCompanyMuiTheme()
 
 type StudentThemeContextValue = {
   mode: StudentThemeMode
@@ -60,7 +59,7 @@ export function MuiProvider({ children }: { children: ReactNode }) {
 
   const theme = useMemo(() => {
     if (isAdmin) return ADMIN_THEME
-    if (isCompanyPortal) return COMPANY_THEME
+    if (isCompanyPortal) return createCompanyMuiTheme(mode)
     return createStudentMuiTheme(mode)
   }, [isAdmin, isCompanyPortal, mode])
 
