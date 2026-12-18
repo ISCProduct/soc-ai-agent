@@ -1,6 +1,8 @@
 package email
 
 import (
+	"context"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -118,6 +120,49 @@ func TestNewEmailService_ResendWithoutKeyFallsBackToLog(t *testing.T) {
 	}
 }
 
+// SOCAIAGENT-603: 予定の通知のメール。見出しはエスケープし、宛先が空なら送らない。
+func TestEmailService_SendScheduleReminderEmail(t *testing.T) {
+	rec := &recordingMailTransport{}
+	svc := &EmailService{provider: "recording", from: "noreply@example.com", transport: rec}
+	if err := svc.SendScheduleReminderEmail("student@example.com", "今日の予定: <b>A社</b> 面接", "2026年12月10日 15:30", "https://app.example.com/schedule"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(rec.messages) != 1 {
+		t.Fatalf("expected 1 message, got %d", len(rec.messages))
+	}
+	msg := rec.messages[0]
+	if msg.Subject != "【AI就活エージェント】今日の予定: <b>A社</b> 面接" || len(msg.To) != 1 || msg.To[0] != "student@example.com" {
+		t.Errorf("subject/to = %q %#v", msg.Subject, msg.To)
+	}
+	for _, want := range []string{"今日の予定: &lt;b&gt;A社&lt;/b&gt; 面接", "2026年12月10日 15:30", `href="https://app.example.com/schedule"`} {
+		if !strings.Contains(msg.HTML, want) {
+			t.Errorf("html に %q が無い: %s", want, msg.HTML)
+		}
+	}
+	if strings.Contains(msg.HTML, "<b>A社</b>") {
+		t.Errorf("見出しをエスケープしていない: %s", msg.HTML)
+	}
+
+	if err := svc.SendScheduleReminderEmail("  ", "x", "y", "z"); err != nil || len(rec.messages) != 1 {
+		t.Fatalf("宛先が空でも送った: err=%v count=%d", err, len(rec.messages))
+	}
+}
+
+// 期限が過ぎた ctx では送らずに戻る（通知の 1 通ごとの上限で、送信そのものを止めるため）。
+func TestEmailService_SendScheduleReminderEmailContext_期限切れなら送らない(t *testing.T) {
+	rec := &recordingMailTransport{}
+	svc := &EmailService{provider: "recording", from: "noreply@example.com", transport: rec}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := svc.SendScheduleReminderEmailContext(ctx, "student@example.com", "今日の予定", "2026年12月10日 15:30", "https://app.example.com/schedule")
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if len(rec.messages) != 0 {
+		t.Errorf("期限切れなのに送った: %d 通", len(rec.messages))
+	}
+}
+
 // log は送ったふりをするだけなので、送れる手段とは数えない（お問い合わせが 503 にする根拠。SOCAIAGENT-895）。
 func TestCanDeliver(t *testing.T) {
 	t.Setenv("EMAIL_PROVIDER", "")
@@ -133,6 +178,22 @@ func TestCanDeliver(t *testing.T) {
 	var nilSvc *EmailService
 	if nilSvc.CanDeliver() {
 		t.Error("nil なのに CanDeliver = true")
+	}
+}
+
+// 件名には学生が入力した予定のタイトルが入る。改行でヘッダーが崩れないよう、空白にしてから使う（#3064 のレビュー）。
+func TestEmailService_SendScheduleReminderEmail_件名の改行を空白にする(t *testing.T) {
+	rec := &recordingMailTransport{}
+	svc := &EmailService{provider: "recording", from: "noreply@example.com", transport: rec}
+	if err := svc.SendScheduleReminderEmail("student@example.com", "今日の予定: A社\r\nBcc: x@example.com\n面接\r", "2026年12月10日 15:30", "https://app.example.com/schedule"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	subject := rec.messages[0].Subject
+	if strings.ContainsAny(subject, "\r\n") {
+		t.Fatalf("件名に改行が残っている: %q", subject)
+	}
+	if subject != "【AI就活エージェント】今日の予定: A社 Bcc: x@example.com 面接 " {
+		t.Fatalf("subject = %q", subject)
 	}
 }
 

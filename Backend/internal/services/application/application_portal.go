@@ -13,7 +13,9 @@ import (
 	"fmt"
 	"time"
 
+	"Backend/domain/repository"
 	"Backend/internal/services/shared"
+	"errors"
 )
 
 // PortalPendingStatuses は「未対応」とみなす選考ステータス。
@@ -79,8 +81,11 @@ func (s *ApplicationService) UpdateStatusForCompanyPortal(
 	}
 	app, err := s.appRepo.FindByID(applicationID)
 	if err != nil {
-		// 存在しないIDと他社のIDを区別させない。
-		return nil, shared.ErrForbidden
+		// 存在しないIDと他社のIDを区別させない。DB 障害は 403 にせず、呼び出し元で 500 にする（SOCAIAGENT-967）
+		if errors.Is(err, repository.ErrNotFound) {
+			return nil, shared.ErrForbidden
+		}
+		return nil, fmt.Errorf("応募の取得に失敗: %w", err)
 	}
 	if app.CompanyID != companyID {
 		return nil, shared.ErrForbidden

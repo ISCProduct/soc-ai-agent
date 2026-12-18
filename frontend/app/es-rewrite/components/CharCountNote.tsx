@@ -23,7 +23,7 @@ export default function CharCountNote({ result, charLimit }: { result: CharLimit
   return (
     <Box sx={{ mt: 1.5 }}>
       {lengthKnown && (
-        <Typography sx={{ fontSize: 13, fontWeight: 600, color: overLimit || tooShort || tooLong ? '#b45309' : UI.inkFaint }}>
+        <Typography sx={{ fontSize: 13, fontWeight: 600, color: overLimit || tooShort || tooLong ? UI.flag : UI.inkFaint }}>
           {charLimit === null ? `${length} 文字` : `${length} / ${charLimit} 文字`}
           （改行と前後の空白は数えません）
         </Typography>

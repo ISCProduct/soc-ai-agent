@@ -25,7 +25,7 @@ import (
 const (
 	onDemandCooldownDays    = 30
 	onDemandSourceRefPrefix = "ondemand_fill:"
-	featureOnDemandFill     = "company_research_ondemand_fill"
+	featureOnDemandFill     = usagectx.FeatureCompanyResearchOnDemandFill
 )
 
 // ResearchFactKind は質問から推定する数字の種類（allowlist）。

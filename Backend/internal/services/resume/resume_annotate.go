@@ -15,7 +15,13 @@ import (
 
 	"Backend/internal/models"
 	"Backend/internal/services/shared"
+
+	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 )
+
+// ErrDocumentFileNotReady は、書類のファイル（注釈PDF・PDFに揃えた元の書類）がまだ無いこと。
+// 作成前・手元のファイルが消えたときに返す。controller で 404 にする（DB 障害の 500 と分ける。SOCAIAGENT-967）。
+var ErrDocumentFileNotReady = errors.New("document file not ready")
 
 func (s *ResumeService) OpenAnnotatedFile(documentID uint, requestingUserID uint) (*AnnotatedFile, error) {
 	doc, err := s.repo.FindDocumentByIDForUser(documentID, requestingUserID)
@@ -26,7 +32,7 @@ func (s *ResumeService) OpenAnnotatedFile(documentID uint, requestingUserID uint
 		return nil, err
 	}
 	if strings.TrimSpace(doc.AnnotatedPath) == "" {
-		return nil, errors.New("annotated file not ready")
+		return nil, ErrDocumentFileNotReady
 	}
 	return s.openStoredPDF(doc.AnnotatedPath)
 }
@@ -43,7 +49,7 @@ func (s *ResumeService) OpenNormalizedFile(documentID uint, requestingUserID uin
 		return nil, err
 	}
 	if strings.TrimSpace(doc.NormalizedPath) == "" {
-		return nil, errors.New("document file not ready")
+		return nil, ErrDocumentFileNotReady
 	}
 	return s.openStoredPDF(doc.NormalizedPath)
 }
@@ -53,6 +59,9 @@ func (s *ResumeService) openStoredPDF(path string) (*AnnotatedFile, error) {
 	if !isS3URI(path) {
 		f, err := os.Open(path)
 		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil, fmt.Errorf("%w: %v", ErrDocumentFileNotReady, err)
+			}
 			return nil, err
 		}
 		stat, err := f.Stat()
@@ -80,6 +89,11 @@ func (s *ResumeService) openStoredPDF(path string) (*AnnotatedFile, error) {
 	}
 	resp, err := s.s3.getObject(context.Background(), key)
 	if err != nil {
+		// S3 にファイルが無いときも、手元のファイルが無いときと同じ 404 にする（SOCAIAGENT-967）
+		var nsk *types.NoSuchKey
+		if errors.As(err, &nsk) {
+			return nil, fmt.Errorf("%w: %v", ErrDocumentFileNotReady, err)
+		}
 		return nil, err
 	}
 	contentType := "application/pdf"
