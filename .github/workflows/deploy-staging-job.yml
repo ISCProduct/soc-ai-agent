@@ -149,6 +149,7 @@ jobs:
               --build-arg NEXT_PUBLIC_APP_ENV=staging \
               --build-arg NEXT_PUBLIC_VIDEO_UPLOAD_ORIGIN=${{ vars.STAGING_VIDEO_UPLOAD_ORIGIN }} \
               --build-arg NEXT_PUBLIC_SENTRY_RELEASE=${{ github.sha }} \
+              --build-arg NEXT_PUBLIC_SENTRY_TRACES_SAMPLE_RATE=${{ vars.SENTRY_TRACES_SAMPLE_RATE_FRONTEND }} \
               --build-arg NEXT_PUBLIC_LIVE2D_ENABLED=true \
               --cache-from type=registry,ref=$ECR_REGISTRY/soc-frontend:buildcache-staging \
               --cache-to type=registry,ref=$ECR_REGISTRY/soc-frontend:buildcache-staging,mode=max \

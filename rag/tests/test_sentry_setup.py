@@ -68,6 +68,7 @@ def test_traces_sample_rate_from_env(monkeypatch, raw, want):
         ({"asgi_scope": {"path": "/review"}}, 0.3),
         ({"asgi_scope": {"path": "/healthz"}}, 0.0),
         ({"asgi_scope": {"path": "/health"}}, 0.0),
+        ({"asgi_scope": {"path": "/metrics"}}, 0.0),
         # Backend が送ると決めたトレースは続ける（画面で Backend→RAG が繋がる）
         ({"asgi_scope": {"path": "/review"}, "parent_sampled": True}, 1.0),
         ({"asgi_scope": {"path": "/review"}, "parent_sampled": False}, 0.0),
@@ -76,6 +77,11 @@ def test_traces_sample_rate_from_env(monkeypatch, raw, want):
 )
 def test_traces_sampler(context, want):
     assert _make_traces_sampler(0.3)(context) == want
+
+
+def test_traces_sampler_rate_zero_ignores_parent():
+    # 0 は「止める」設定。上流の sentry-trace が sampled=1 でも送らない
+    assert _make_traces_sampler(0.0)({"parent_sampled": True}) == 0.0
 
 
 def test_scrub_event_also_scrubs_transactions():

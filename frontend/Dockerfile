@@ -42,6 +42,9 @@ ARG NEXT_PUBLIC_APP_ENV
 ENV NEXT_PUBLIC_APP_ENV=$NEXT_PUBLIC_APP_ENV
 ARG NEXT_PUBLIC_SENTRY_RELEASE
 ENV NEXT_PUBLIC_SENTRY_RELEASE=$NEXT_PUBLIC_SENTRY_RELEASE
+# ブラウザのトレース送信率（0〜1）。空なら lib/sentry.ts の既定値 0.1
+ARG NEXT_PUBLIC_SENTRY_TRACES_SAMPLE_RATE
+ENV NEXT_PUBLIC_SENTRY_TRACES_SAMPLE_RATE=$NEXT_PUBLIC_SENTRY_TRACES_SAMPLE_RATE
 # Live2D面接官を有効にするか。既定(未指定)は Avatar2D のまま。
 # Cubism Core とモデルはライセンス上リポジトリに置けず、デプロイ時に S3 から
 # ビルドコンテキストへ展開する（`docs/wiki/live2d-assets.md` 参照）。資産が無いまま

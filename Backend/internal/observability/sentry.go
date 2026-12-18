@@ -3,6 +3,7 @@ package observability
 
 import (
 	"log/slog"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -71,7 +72,7 @@ func tracesSampleRateFromEnv() float64 {
 		return defaultTracesSampleRate
 	}
 	rate, err := strconv.ParseFloat(v, 64)
-	if err != nil || rate < 0 || rate > 1 {
+	if err != nil || math.IsNaN(rate) || rate < 0 || rate > 1 {
 		slog.Warn("SENTRY_TRACES_SAMPLE_RATE が不正なため既定値を使う", "value", v, "default", defaultTracesSampleRate)
 		return defaultTracesSampleRate
 	}

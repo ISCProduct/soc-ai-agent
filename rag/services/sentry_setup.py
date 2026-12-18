@@ -47,8 +47,8 @@ def _scrub_event(event: dict[str, Any], _hint: dict[str, Any] | None) -> dict[st
 # 全件送ると Sentry の無料枠をすぐ使い切るため、未設定時は1割にとどめる。
 DEFAULT_TRACES_SAMPLE_RATE = 0.1
 
-# ECS のヘルスチェックが数秒おきに叩くため、送ると枠を食うだけになる。
-_UNTRACED_PATHS = frozenset({"/health", "/healthz"})
+# ECS のヘルスチェックが数秒おきに叩き、/metrics は監視が定期的に取りに来るため、送ると枠を食うだけになる。
+_UNTRACED_PATHS = frozenset({"/health", "/healthz", "/metrics"})
 
 
 def _traces_sample_rate_from_env() -> float:
@@ -70,6 +70,9 @@ def _make_traces_sampler(rate: float) -> Callable[[dict[str, Any]], float]:
     """送るトレースを選ぶ。上流（Backend）の判断を引き継ぎ、ヘルスチェックは送らない。"""
 
     def sampler(sampling_context: dict[str, Any]) -> float:
+        # 0 は「止める」設定。上流が送ると決めていても送らない
+        if rate == 0.0:
+            return 0.0
         parent = sampling_context.get("parent_sampled")
         if parent is not None:
             return 1.0 if parent else 0.0

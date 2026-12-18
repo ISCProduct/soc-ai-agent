@@ -149,6 +149,8 @@ func TestTracesSampleRateFromEnv(t *testing.T) {
 		{"数値でなければ既定値", "abc", defaultTracesSampleRate},
 		{"範囲外は既定値", "1.5", defaultTracesSampleRate},
 		{"負数は既定値", "-0.1", defaultTracesSampleRate},
+		// NaN は大小比較が両方 false になり範囲チェックをすり抜ける
+		{"NaN は既定値", "NaN", defaultTracesSampleRate},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

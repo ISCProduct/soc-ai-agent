@@ -660,7 +660,7 @@ EventBridge Scheduler へ移すまで（#1388）は、以下を手順として�
 | `NEXT_PUBLIC_SENTRY_DSN` | Frontend(browser) | ブラウザ用 DSN（公開してよい値）。**ビルド時に渡す必要がある**（下記） |
 | `SENTRY_RELEASE` | 共通（任意） | リリース識別子（git SHA など）。リリース単位の追跡に使う |
 | `SENTRY_TRACES_SAMPLE_RATE` | Backend / RAG / FE(server)（任意） | トレース（性能の計測）を送る割合 0〜1。未設定・不正値は `0.1`、`0` で止まる |
-| `NEXT_PUBLIC_SENTRY_TRACES_SAMPLE_RATE` | Frontend(browser)（任意） | 同上のブラウザ用。ビルド時に埋め込まれる。未設定は `0.1` |
+| `NEXT_PUBLIC_SENTRY_TRACES_SAMPLE_RATE` | Frontend(browser)（任意） | 同上のブラウザ用。ビルド時に埋め込まれる。デプロイでは GitHub の Variables `SENTRY_TRACES_SAMPLE_RATE_FRONTEND` を `--build-arg` で渡す。未設定は `0.1` |
 
 `NEXT_PUBLIC_*` は実行時ではなく**ビルド時にバンドルへ埋め込まれる**。ブラウザ側を動かすには
 GitHub のリポジトリシークレット `SENTRY_DSN_FRONTEND` を設定すること（deployment.yml が
@@ -697,7 +697,7 @@ DSN は Secrets Manager 等に置き、リポジトリには置かない。
 Sentry の Performance / Insights（Web Vitals・API の応答時間など）はトレースが無いと空になる。
 送る割合は上の `SENTRY_TRACES_SAMPLE_RATE` で決める。次は送らない:
 
-- ヘルスチェック（`/health`・`/healthz`・`/metrics`・`/api/healthz`・`/edge-healthz`）。ALB / ECS が数秒おきに叩くため
+- ヘルスチェックと監視（`/health`・`/healthz`・`/metrics`・`/api/healthz`・`/edge-healthz`）。ALB / ECS / 監視が定期的に叩くため
 - Backend でルートに一致しないリクエスト（スキャン等の 404）。生のパスが名前になり種類が無限に増えるため
 
 ブラウザは `frontend/instrumentation-client.ts` で初期化する（Next.js がページの JS より先に読む）。
