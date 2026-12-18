@@ -483,6 +483,8 @@ func main() {
 		chatController.SetJobEnqueuer(jobEnqueuer)
 	}
 	chatController.SetDiagnosisQualityService(diagnosisQualityService)
+	// チャット後のマッチングはキューのワーカーで動く（SOCAIAGENT-954）。使い切った失敗は、直接実行のときと同じくメールで知らせる。
+	queueServer.SetMatchingFailureNotifier(chatController.NotifyMatchingFailure)
 	relationController := companycontrollers.NewCompanyRelationController(companyQueryRepo, aiClient)
 	businessTagRepo := repositories.NewCompanyBusinessTagRepository(db)
 	correlationMapService := company.NewCompanyCorrelationMapService(companyRepo, companyRelationRepo)
