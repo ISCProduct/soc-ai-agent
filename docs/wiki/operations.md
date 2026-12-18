@@ -700,6 +700,12 @@ Sentry の Performance / Insights（Web Vitals・API の応答時間など）は
 - ヘルスチェック（`/health`・`/healthz`・`/metrics`・`/api/healthz`・`/edge-healthz`）。ALB / ECS が数秒おきに叩くため
 - Backend でルートに一致しないリクエスト（スキャン等の 404）。生のパスが名前になり種類が無限に増えるため
 
+ブラウザは `frontend/instrumentation-client.ts` で初期化する（Next.js がページの JS より先に読む）。
+`next.config.ts` の `withSentryConfig` がルート表をこのファイルへ注入し、pageload / navigation が
+`/company/:id` のようなルート名で記録される。`Sentry.init` を別ファイルの import 先で呼ぶと、
+ルート表が入る前に初期化されて名前が `Pageload` のままになるので、このファイルに直接書く。
+ソースマップのアップロードは認証トークンが要るため、まだ行っていない（スタックトレースは圧縮後のまま）。
+
 上流から `sentry-trace` ヘッダー付きで呼ばれたときは、その送る/送らないの判断を引き継ぐ（途中で切れないように）。
 
 相関は既存の `X-Request-ID`（`request_id` タグ）で行う（3.1 節）。

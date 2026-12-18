@@ -1,4 +1,5 @@
 import type { NextConfig } from 'next'
+import { withSentryConfig } from '@sentry/nextjs/config'
 
 const isDev = process.env.NODE_ENV === 'development'
 
@@ -117,4 +118,12 @@ const nextConfig: NextConfig = {
   },
 }
 
-export default nextConfig
+// ビルド時にルート表を埋め込み、ブラウザの pageload / navigation をルート名（/company/[id] など）で
+// 記録させる（SOCAIAGENT-1022）。無いと名前が全部 "Pageload" / "Navigation" になり、ページ別に見られない。
+// ソースマップのアップロードとリリース作成は認証トークンが要るので行わない。ビルドの利用統計も送らない。
+export default withSentryConfig(nextConfig, {
+  silent: true,
+  telemetry: false,
+  sourcemaps: { disable: true },
+  release: { create: false, finalize: false },
+})
