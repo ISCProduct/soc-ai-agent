@@ -740,6 +740,7 @@ func main() {
 	growthController := usercontrollers.NewGrowthController(growthSnapshots, userRepo, schoolService)
 	routes.SetupAdminRoutes(api, adminCompanyController, adminCrawlController, adminJobController, adminUserController, adminOrganizationController, adminSchoolController, adminSchoolAppController, adminSchoolJobSuppressionController, adminAuditController, adminCompanyGraphController, adminInterviewController, adminDashboardController, adminCostsController, profileRecalcController, userScoreRecalculationController, scoreValidationController, diagnosisQualityController, collectiveInsightController, scraperSessionController, adminVectorController, appController, teacherInsightController, teacherGuidanceController, teacherESReviewController, userRepo, schoolService, cfg.AdminSecret, adminAIBudgetController, growthController)
 	routes.SetupResumeRoutes(api, resumeController, cfg.UserSecret, userDeletionService, organizationService, aiBudgetGuards)
+	routes.SetupResumeShareRoutes(api, resumecontrollers.NewResumeShareController(repositories.NewResumeShareRepository(db), resumeService, cfg.CompanyUserSecret), cfg.UserSecret, userDeletionService, organizationService, cfg.CompanyUserSecret, companyUserRepo, companyRepo)
 	// 適性検査 第1段（#1678）。結果は source=assessment で user_weight_scores へ入り、マッチングへ合流する
 	assessmentRepo := repositories.NewAssessmentRepository(db)
 	matchingService.SetAssessmentScoreReader(assessmentRepo)

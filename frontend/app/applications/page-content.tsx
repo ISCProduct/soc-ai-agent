@@ -1,5 +1,6 @@
 'use client'
 
+import { ResumeShareManagement } from '@/components/resume-sharing/ResumeShareManagement'
 import { useState, useEffect, Suspense, useCallback } from 'react'
 import { formatDate } from '@/lib/i18n/format'
 import { useRouter } from 'next/navigation'
@@ -333,6 +334,8 @@ function ApplicationsContent() {
           ))}
         </Stack>
       )}
+
+      <ResumeShareManagement />
 
       <Snackbar
         open={snackbar.open}
