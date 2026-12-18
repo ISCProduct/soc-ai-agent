@@ -10,6 +10,7 @@ import type {
   PreferenceSummary,
   PreferenceTier,
   RecommendationsDiagnostics,
+  SuggestedRole,
 } from './types'
 
 /** カテゴリスコアの表示ラベル（キー順は UI と一致させる） */
@@ -26,39 +27,96 @@ export const CATEGORY_SCORE_LABELS: Record<keyof CategoryScores, string> = {
   communication: 'コミュニケーション',
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isList(value: unknown): value is unknown[] {
+  return Array.isArray(value)
+}
+
+function readString(value: unknown): string | undefined {
+  return typeof value === 'string' && value !== '' ? value : undefined
+}
+
+function readNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+}
+
+function readNumericValue(value: unknown): number | undefined {
+  return readNumber(typeof value === 'string' ? Number(value) : value)
+}
+
+function readCompanyId(value: unknown): string | undefined {
+  const number = readNumber(value)
+  return number ? String(number) : readString(value)
+}
+
+function readStrings(value: unknown): string[] {
+  return isList(value) ? value.filter((entry): entry is string => typeof entry === 'string') : []
+}
+
+/** GET /api/chat/recommendations の応答から画面で使う値。 */
+interface RecommendationsResponse {
+  companies: Company[]
+  isProvisional: boolean
+  preference: PreferenceSummary | null
+  diagnosisSummary: string | null
+  evaluatedCategories: number | null
+  minMatchedAxisCount: number | null
+  diagnosisConfidence: number | null
+  emptyReason: string | null
+  diagnostics: Record<string, unknown> | undefined
+}
+
+export function parseRecommendationsResponse(raw: unknown): RecommendationsResponse {
+  if (!isRecord(raw) || (raw.recommendations != null && !isList(raw.recommendations))) {
+    throw new Error('企業データの形式が正しくありません')
+  }
+  const companies = (raw.recommendations ?? []).map(mapRecommendationToCompany)
+  return {
+    companies,
+    isProvisional: raw.is_provisional === true,
+    preference: parsePreferenceSummary(raw.preference),
+    diagnosisSummary: readString(raw.diagnosis_summary)?.trim() || null,
+    evaluatedCategories: readNumericValue(raw.evaluated_categories) ?? null,
+    minMatchedAxisCount: readNumericValue(raw.min_matched_axis_count) ?? null,
+    diagnosisConfidence: readNumericValue(raw.diagnosis_confidence) ?? null,
+    emptyReason: companies.length === 0 ? readString(raw.reason) ?? 'matching_results_empty' : null,
+    diagnostics: isRecord(raw.diagnostics) ? raw.diagnostics : undefined,
+  }
+}
+
 /**
  * recommendations API の1件を画面用 Company に変換する。
  * 既存のフォールバック値・フィールド優先順位を維持する。
  */
-export function mapRecommendationToCompany(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- API レスポンスの緩い形を許容
-  rec: any,
-  index: number,
-): Company {
+export function mapRecommendationToCompany(rec: unknown, index: number): Company {
+  if (!isRecord(rec)) throw new Error('企業データの形式が正しくありません')
   return {
-    id: String(rec.id || rec.ID || index + 1),
-    matchId: rec.match_id || undefined,
-    name: rec.category_name || rec.name || `企業 ${index + 1}`,
+    id: readCompanyId(rec.id) ?? readCompanyId(rec.ID) ?? String(index + 1),
+    matchId: readNumber(rec.match_id) || undefined,
+    name: readString(rec.category_name) ?? readString(rec.name) ?? `企業 ${index + 1}`,
     // 業種・所在地が無い企業を既定値で埋めない。埋めると希望の条件を満たすように見える（SOCAIAGENT-850）
-    industry: rec.industry || '',
-    jobTitle: rec.job_title || undefined,
-    location: rec.location || '',
-    employees: rec.employees || '未定',
-    description: rec.reason || '詳細情報は準備中です',
-    matchScore: rec.score || 0,
-    matchedAxisCount: rec.matched_axis_count,
+    industry: readString(rec.industry) ?? '',
+    jobTitle: readString(rec.job_title),
+    location: readString(rec.location) ?? '',
+    employees: readString(rec.employees) ?? '未定',
+    description: readString(rec.reason) ?? '詳細情報は準備中です',
+    matchScore: readNumericValue(rec.score) ?? 0,
+    matchedAxisCount: readNumber(rec.matched_axis_count),
     isReference: rec.is_reference === true,
-    fitNote: rec.fit_note || undefined,
+    fitNote: readString(rec.fit_note),
     jobMatched: rec.job_matched === true,
     preferenceTier: toPreferenceTier(rec.preference_tier),
     preferenceChecks: toPreferenceChecks(rec.preference_checks),
     feedback: rec.feedback === 'fit' || rec.feedback === 'unfit' ? rec.feedback : undefined,
-    tags: rec.tags || [],
-    techStack: rec.tech_stack || [],
+    tags: readStrings(rec.tags),
+    techStack: readStrings(rec.tech_stack),
     categoryScores: normalizeCategoryScores(rec.category_scores),
-    isFavorited: rec.is_favorited || false,
-    isApplied: rec.is_applied || false,
-    applicationId: rec.application_id || undefined,
+    isFavorited: rec.is_favorited === true,
+    isApplied: rec.is_applied === true,
+    applicationId: readNumber(rec.application_id) || undefined,
   }
 }
 
@@ -81,27 +139,25 @@ const PREFERENCE_STATUSES: readonly PreferenceCheck['status'][] = ['met', 'unkno
 
 /** 「希望に合う理由」。知っている項目・状態で、文があるものだけ持つ */
 function toPreferenceChecks(raw: unknown): PreferenceCheck[] | undefined {
-  if (!Array.isArray(raw)) return undefined
+  if (!isList(raw)) return undefined
   const checks: PreferenceCheck[] = []
-  for (const c of raw as Array<Record<string, unknown>>) {
-    const item = PREFERENCE_ITEMS.find((v) => v === c?.item)
-    const status = PREFERENCE_STATUSES.find((v) => v === c?.status)
+  for (const c of raw) {
+    if (!isRecord(c)) continue
+    const item = PREFERENCE_ITEMS.find((v) => v === c.item)
+    const status = PREFERENCE_STATUSES.find((v) => v === c.status)
     if (item && status && typeof c.text === 'string' && c.text) checks.push({ item, status, text: c.text })
   }
   return checks.length > 0 ? checks : undefined
 }
 
-const stringList = (raw: unknown): string[] =>
-  Array.isArray(raw) ? raw.filter((v): v is string => typeof v === 'string' && v !== '') : []
-
 /** recommendations API の preference（本人の希望）。無ければ null（希望で並べていない） */
 export function parsePreferenceSummary(raw: unknown): PreferenceSummary | null {
-  if (!raw || typeof raw !== 'object') return null
-  const r = raw as Record<string, unknown>
+  if (!isRecord(raw)) return null
+  const job = readString(raw.job)
   return {
-    ...(typeof r.job === 'string' && r.job ? { job: r.job } : {}),
-    industries: stringList(r.industries),
-    prefectures: stringList(r.prefectures),
+    ...(job ? { job } : {}),
+    industries: readStrings(raw.industries).filter(Boolean),
+    prefectures: readStrings(raw.prefectures).filter(Boolean),
   }
 }
 
@@ -122,16 +178,12 @@ export function groupByPreferenceTier(companies: Company[]): { tier: PreferenceT
 }
 
 /** 部分オブジェクトの category_scores を 0 埋めする */
-export function normalizeCategoryScores(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- API レスポンス
-  raw: any,
-): CategoryScores | undefined {
-  if (!raw || typeof raw !== 'object') return undefined
+export function normalizeCategoryScores(raw: unknown): CategoryScores | undefined {
+  if (!isRecord(raw)) return undefined
   const keys = Object.keys(CATEGORY_SCORE_LABELS) as (keyof CategoryScores)[]
   const normalized = {} as CategoryScores
   for (const key of keys) {
-    const value = Number(raw[key])
-    normalized[key] = Number.isFinite(value) ? value : 0
+    normalized[key] = readNumericValue(raw[key]) ?? 0
   }
   return normalized
 }
@@ -189,15 +241,35 @@ export function getTopCategoryScores(
 /**
  * analysis API の scores を画面表示用（百分率）に変換する。
  */
-export function mapAnalysisScores(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- API レスポンスの緩い形を許容
-  scores: any,
-): AnalysisScores {
+export function mapAnalysisScores(raw: unknown): AnalysisScores {
+  const scores = isRecord(raw) ? raw : {}
   return {
-    job: Math.round((scores.job_score || 0) * 100),
-    interest: Math.round((scores.interest_score || 0) * 100),
-    aptitude: Math.round((scores.aptitude_score || 0) * 100),
-    future: Math.round((scores.future_score || 0) * 100),
+    job: Math.round((readNumericValue(scores.job_score) ?? 0) * 100),
+    interest: Math.round((readNumericValue(scores.interest_score) ?? 0) * 100),
+    aptitude: Math.round((readNumericValue(scores.aptitude_score) ?? 0) * 100),
+    future: Math.round((readNumericValue(scores.future_score) ?? 0) * 100),
+  }
+}
+
+/** GET /api/chat/analysis の応答から画面で使う値。 */
+interface AnalysisResponse {
+  jobSuitabilityComment: string
+  suggestedRoles: SuggestedRole[]
+  scoreComment: string
+  scores: AnalysisScores | null
+}
+
+function isSuggestedRole(raw: unknown): raw is SuggestedRole {
+  return isRecord(raw) && typeof raw.title === 'string' && typeof raw.reason === 'string'
+}
+
+export function parseAnalysisResponse(raw: unknown): AnalysisResponse {
+  if (!isRecord(raw)) throw new Error('分析データの形式が正しくありません')
+  return {
+    jobSuitabilityComment: readString(raw.job_suitability_comment) ?? '',
+    suggestedRoles: isList(raw.suggested_roles) ? raw.suggested_roles.filter(isSuggestedRole) : [],
+    scoreComment: readString(raw.score_comment) ?? '',
+    scores: isRecord(raw.scores) ? mapAnalysisScores(raw.scores) : null,
   }
 }
 

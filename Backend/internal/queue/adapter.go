@@ -39,5 +39,9 @@ func (a *EnqueuerAdapter) EnqueueMatchingRecalc(userID, orgID uint, sessionID st
 	return a.Client.EnqueueMatchingRecalc(userID, orgID, sessionID)
 }
 
+func (a *EnqueuerAdapter) EnqueueChatMatchingRecalc(userID, orgID uint, sessionID string) error {
+	return a.Client.EnqueueChatMatchingRecalc(userID, orgID, sessionID)
+}
+
 // コンパイル時チェック
 var _ shared.JobEnqueuer = (*EnqueuerAdapter)(nil)

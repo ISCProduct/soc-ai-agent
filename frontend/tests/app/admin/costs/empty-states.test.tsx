@@ -7,6 +7,10 @@ import PageContent from '@/app/admin/costs/page-content'
 // SOCAIAGENT-811: 読み込み中は「データなし」ではなく「読み込み中」を出す
 // SOCAIAGENT-813: Realtime の表（日次・ユーザー別）も、0件なら「データなし」を出す
 
+jest.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: jest.fn() }),
+}))
+
 jest.mock('@/lib/admin/use-require-platform-admin', () => ({ useRequirePlatformAdmin: () => true }))
 jest.mock('@/lib/auth', () => ({
   authService: {
