@@ -81,9 +81,9 @@ export default function EsInputForm({
               onClick={() => setQuestionType(type)}
               sx={{
                 cursor: 'pointer', fontWeight: 600,
-                bgcolor: questionType === type ? UI.mark : UI.tint,
-                color: questionType === type ? '#fff' : UI.inkSoft,
-                '&:hover': { bgcolor: questionType === type ? `color-mix(in srgb, ${UI.mark} 88%, transparent)` : UI.ruleSoft },
+                bgcolor: questionType === type ? 'primary.main' : UI.tint,
+                color: questionType === type ? 'primary.contrastText' : UI.inkSoft,
+                '&:hover': { bgcolor: questionType === type ? 'primary.dark' : UI.ruleSoft },
               }}
             />
           ))}
@@ -174,9 +174,9 @@ export default function EsInputForm({
                 onClick={() => setCharLimitMode(value)}
                 sx={{
                   cursor: 'pointer', fontWeight: 600,
-                  bgcolor: charLimitMode === value ? UI.mark : UI.tint,
-                  color: charLimitMode === value ? '#fff' : UI.inkSoft,
-                  '&:hover': { bgcolor: charLimitMode === value ? `color-mix(in srgb, ${UI.mark} 88%, transparent)` : UI.ruleSoft },
+                  bgcolor: charLimitMode === value ? 'primary.main' : UI.tint,
+                  color: charLimitMode === value ? 'primary.contrastText' : UI.inkSoft,
+                  '&:hover': { bgcolor: charLimitMode === value ? 'primary.dark' : UI.ruleSoft },
                 }}
               />
             ))}
@@ -266,9 +266,8 @@ export default function EsInputForm({
         size="large"
         disabled={!originalText.trim() || loading || charLimitInvalid}
         onClick={onSubmit}
-        startIcon={loading ? <CircularProgress size={18} sx={{ color: '#fff' }} /> : (mode === 'review' ? <RateReviewIcon /> : <AutoFixHighIcon />)}
+        startIcon={loading ? <CircularProgress size={18} color="inherit" /> : (mode === 'review' ? <RateReviewIcon /> : <AutoFixHighIcon />)}
         sx={{
-          bgcolor: UI.mark, '&:hover': { bgcolor: `color-mix(in srgb, ${UI.mark} 88%, transparent)` },
           borderRadius: 2, py: 1.5, fontWeight: 700, fontSize: 16,
           textTransform: 'none',
           '&:disabled': { bgcolor: UI.ruleSoft, color: UI.inkFaint },

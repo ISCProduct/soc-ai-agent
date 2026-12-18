@@ -11,6 +11,11 @@ import { UI } from '@/lib/design/tokens'
 
 type CompanyOption = { id: number; name: string; industry?: string }
 
+const PAGE_SIZE = 50
+// 起点候補 API が読み飛ばせる件数の上限（Backend の publicListMaxOffset と同じ値）。
+// これより先のページは API が 400 を返すので、押せない「次へ」にして企業名での絞り込みを案内する。
+export const CORRELATION_OPTIONS_MAX_OFFSET = 10000
+
 export function CompanyPicker({ onSelect }: { onSelect: (id: number, mode: 'capital' | 'business') => void }) {
   const [companies, setCompanies] = useState<CompanyOption[]>([])
   const [total, setTotal] = useState(0)
@@ -43,7 +48,7 @@ export function CompanyPicker({ onSelect }: { onSelect: (id: number, mode: 'capi
     const timer = window.setTimeout(() => {
       setLoading(true)
       setError(false)
-      const params = new URLSearchParams({ limit: '50', offset: String(offset) })
+      const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(offset) })
       if (query.trim()) params.set('name', query.trim())
       fetch(`/api/companies/correlation-options?${params}`, { cache: 'no-store', signal: controller.signal })
         .then(async (response) => {
@@ -65,6 +70,10 @@ export function CompanyPicker({ onSelect }: { onSelect: (id: number, mode: 'capi
     }, query ? 250 : 0)
     return () => { window.clearTimeout(timer); controller.abort() }
   }, [query, offset, retry])
+  // ページ送りで届く件数（上限の先は表示しない）
+  const reachable = Math.min(total, CORRELATION_OPTIONS_MAX_OFFSET + PAGE_SIZE)
+  const nextOffset = offset + PAGE_SIZE
+  const atOffsetLimit = nextOffset < total && nextOffset > CORRELATION_OPTIONS_MAX_OFFSET
   return <Box component="section" aria-labelledby="company-picker-title" sx={{ width: '100%', maxWidth: 760, mx: 'auto', mt: { xs: 2, md: 4 }, minHeight: 0, overflowY: 'auto', pb: 3, px: 0.5 }}>
     <Typography id="company-picker-title" component="h2" sx={{ fontSize: 22, fontWeight: 700, mb: 2 }}>気になる企業から探す</Typography>
     <Typography sx={{ mb: 3 }}>企業を選ぶと、登録済みのつながりを確認できます。関係データが未登録の企業も起点として開けます。</Typography>
@@ -82,11 +91,12 @@ export function CompanyPicker({ onSelect }: { onSelect: (id: number, mode: 'capi
               <ArrowForward aria-hidden sx={{ flexShrink: 0 }} />
             </ButtonBase>)}
           </Box>
-          {(total > 50 || offset > 0) && <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 2, mt: 2 }}>
-            <Button disabled={offset === 0} onClick={() => setOffset((value) => Math.max(0, value - 50))}>前へ</Button>
-            <Typography>{Math.floor(offset / 50) + 1} / {Math.ceil(total / 50)}</Typography>
-            <Button disabled={offset + 50 >= total} onClick={() => setOffset((value) => value + 50)}>次へ</Button>
+          {(total > PAGE_SIZE || offset > 0) && <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 2, mt: 2 }}>
+            <Button disabled={offset === 0} onClick={() => setOffset((value) => Math.max(0, value - PAGE_SIZE))}>前へ</Button>
+            <Typography>{Math.floor(offset / PAGE_SIZE) + 1} / {Math.ceil(reachable / PAGE_SIZE)}</Typography>
+            <Button disabled={nextOffset >= total || atOffsetLimit} onClick={() => setOffset((value) => value + PAGE_SIZE)}>次へ</Button>
           </Box>}
+          {atOffsetLimit && <Typography role="note" sx={{ mt: 1, textAlign: 'center', color: UI.inkSoft }}>ここから先の企業は、企業名で絞り込んで探してください。</Typography>}
         </>}
   </Box>
 }

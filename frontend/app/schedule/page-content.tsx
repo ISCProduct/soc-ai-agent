@@ -1,136 +1,26 @@
 'use client'
 
-import { ErrorState } from '@/components/common/ErrorState'
-import { ErrorAlert } from '@/components/common/ErrorAlert'
-import { useEffect, useRef, useState, useCallback, type KeyboardEvent } from 'react'
-import { formatDateTime } from '@/lib/i18n/format'
+import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import {
-  Box,
-  Button,
-  Chip,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
-  Divider,
-  IconButton,
-  MenuItem,
-  Paper,
-  Stack,
-  TextField,
-  Tooltip,
-  Typography,
-} from '@mui/material'
-import { scheduleStageColor } from '@/lib/design/tokens'
-import { SCHEDULE_STAGES, SCHEDULE_STAGE_TEXT, type ScheduleStage } from '@/lib/student-theme'
-import ArrowBackIcon from '@mui/icons-material/ArrowBack'
-import ArrowBackIosIcon from '@mui/icons-material/ArrowBackIos'
-import ArrowForwardIosIcon from '@mui/icons-material/ArrowForwardIos'
+import { Box, Button, IconButton, Typography } from '@mui/material'
 import AddIcon from '@mui/icons-material/Add'
-import EditIcon from '@mui/icons-material/Edit'
-import DeleteIcon from '@mui/icons-material/Delete'
+import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import FileDownloadIcon from '@mui/icons-material/FileDownload'
-import { authService } from '@/lib/auth'
-import { datetimeLocalToISO, formatLocalDateKey, isoToDatetimeLocal } from '@/lib/datetime-local'
-import { calendarKeyTarget } from '@/lib/schedule-calendar-keys'
+import { ErrorAlert } from '@/components/common/ErrorAlert'
+import { ErrorState } from '@/components/common/ErrorState'
 import { BottomNavSpacer } from '@/components/common/BottomNavSpacer'
 import { ConfirmDialog } from '@/components/common/ConfirmDialog'
-import { EmptyState } from '@/components/common/EmptyState'
-import { ListSkeleton } from '@/components/common/ListSkeleton'
-
-// カレンダーの帯に出す略称。種類を色だけでなく文字でも示す（#2218）
-// 段階の一覧は lib/student-theme.ts の SCHEDULE_STAGES が正。段階を足したときに略称の漏れを型で見つけられるよう Record にする。
-// 色は同じファイルの SCHEDULE_STAGE_COLORS（白文字で 4.5:1 以上・高コントラストに追従。#2219）
-const STAGE_SHORT: Record<ScheduleStage, string> = {
-  書類選考: '書類',
-  '1次面接': '1次',
-  '2次面接': '2次',
-  最終面接: '最終',
-  内定: '内定',
-  その他: '他',
-}
-
-const STAGE_OPTIONS = SCHEDULE_STAGES.map((stage) => ({ value: stage, label: stage, short: STAGE_SHORT[stage] }))
-
-type ScheduleEvent = {
-  id: number
-  user_id: number
-  company_name: string
-  stage: string
-  title: string
-  scheduled_at: string
-  notes: string
-  created_at: string
-  updated_at: string
-}
-
-type EventFormState = {
-  company_name: string
-  stage: string
-  title: string
-  scheduled_at: string
-  notes: string
-}
-
-const EMPTY_FORM: EventFormState = {
-  company_name: '',
-  stage: '書類選考',
-  title: '',
-  scheduled_at: '',
-  notes: '',
-}
-
-/** 段階の塗りの色。知らない種類は「その他」の色にする */
-function stageColor(stage: string): string {
-  return scheduleStageColor(STAGE_OPTIONS.find(s => s.value === stage)?.value ?? 'その他')
-}
-
-/** カレンダーの帯に出す種類の略称。知らない種類はそのまま出す */
-function stageShort(stage: string): string {
-  return STAGE_OPTIONS.find(s => s.value === stage)?.short ?? stage
-}
-
-function getDaysInMonth(year: number, month: number): Date[] {
-  const days: Date[] = []
-  const date = new Date(year, month, 1)
-  while (date.getMonth() === month) {
-    days.push(new Date(date))
-    date.setDate(date.getDate() + 1)
-  }
-  return days
-}
-
-function getCalendarGrid(year: number, month: number): (Date | null)[][] {
-  const days = getDaysInMonth(year, month)
-  const firstDay = days[0].getDay()
-  const cells: (Date | null)[] = Array(firstDay).fill(null).concat(days)
-  while (cells.length % 7 !== 0) cells.push(null)
-  const weeks: (Date | null)[][] = []
-  for (let i = 0; i < cells.length; i += 7) weeks.push(cells.slice(i, i + 7))
-  return weeks
-}
-
-const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土']
+import { authService } from '@/lib/auth'
+import { ScheduleCalendar } from './components/ScheduleCalendar'
+import { ScheduleEditDialog } from './components/ScheduleEditDialog'
+import { ScheduleEventList } from './components/ScheduleEventList'
+import { useSchedules } from './hooks/useSchedules'
 
 export default function PageContent() {
   const router = useRouter()
   const [userId, setUserId] = useState<number | null>(null)
-  const [events, setEvents] = useState<ScheduleEvent[]>([])
-  const [loadError, setLoadError] = useState<string | null>(null)
-  const [deleteError, setDeleteError] = useState<string | null>(null)
-  const eventsRequest = useRef(0)
-  // 追加・編集ダイアログの保存失敗。画面側の error に出すとダイアログの裏に隠れて見えない
-  const [dialogError, setDialogError] = useState<string | null>(null)
-  const [loaded, setLoaded] = useState(false)
   const [viewYear, setViewYear] = useState(new Date().getFullYear())
   const [viewMonth, setViewMonth] = useState(new Date().getMonth())
-  const [dialogOpen, setDialogOpen] = useState(false)
-  const [editingId, setEditingId] = useState<number | null>(null)
-  const [form, setForm] = useState<EventFormState>(EMPTY_FORM)
-  const [saving, setSaving] = useState(false)
-  // 削除の確認ダイアログで確認中のイベントID。null なら閉じている
-  const [deleteTargetId, setDeleteTargetId] = useState<number | null>(null)
 
   useEffect(() => {
     const auth = authService.getStoredUser()
@@ -141,167 +31,17 @@ export default function PageContent() {
     setUserId(auth.user_id)
   }, [router])
 
-  const fetchEvents = useCallback(async (showLoading = false) => {
-    if (!userId) return
-    const request = ++eventsRequest.current
-    if (showLoading) {
-      setLoaded(false)
-      setLoadError(null)
-    }
-    try {
-      const res = await fetch('/api/schedule')
-      if (!res.ok) throw new Error('スケジュールの取得に失敗しました')
-      const data = await res.json()
-      if (request === eventsRequest.current) {
-        setEvents(Array.isArray(data) ? data : [])
-        setLoadError(null)
-      }
-    } catch {
-      if (request === eventsRequest.current) setLoadError('スケジュールの取得に失敗しました')
-    } finally {
-      if (request === eventsRequest.current) setLoaded(true)
-    }
-  }, [userId])
+  const schedules = useSchedules(userId)
 
-  useEffect(() => {
-    void fetchEvents(true)
-    return () => { ++eventsRequest.current }
-  }, [fetchEvents])
-
-  const eventsOnDay = (date: Date) => {
-    return events.filter(ev => {
-      const d = new Date(ev.scheduled_at)
-      return d.getFullYear() === date.getFullYear() &&
-        d.getMonth() === date.getMonth() &&
-        d.getDate() === date.getDate()
-    })
-  }
-
-  // 日付のボタンは、Tab で止まるのを1つ（focusDay の日）にし、ほかへは矢印キーなどで移る（SOCAIAGENT-837）。
-  // 1か月で約30回 Tab を押さないと先へ進めなかったため。focusDay がその月に無ければ、今日（その月なら）か1日にする
-  const [focusDay, setFocusDay] = useState<number | null>(null)
-  const dayButtons = useRef(new Map<number, HTMLButtonElement>())
-  // キーで移ったときだけ、描き直した後にその日のボタンへフォーカスを移す（月をまたぐと描き直しが要るため）
-  const focusAfterRender = useRef(false)
-  const now = new Date()
-  const daysInViewMonth = new Date(viewYear, viewMonth + 1, 0).getDate()
-  const tabbableDay = focusDay !== null && focusDay <= daysInViewMonth
-    ? focusDay
-    : now.getFullYear() === viewYear && now.getMonth() === viewMonth ? now.getDate() : 1
-
-  useEffect(() => {
-    if (!focusAfterRender.current) return
-    focusAfterRender.current = false
-    dayButtons.current.get(tabbableDay)?.focus()
-  })
-
-  const handleDayKeyDown = (day: Date) => (e: KeyboardEvent<HTMLButtonElement>) => {
-    const target = calendarKeyTarget(day, e.key)
-    if (!target) return
-    e.preventDefault()
-    // 同じ日（日曜の Home・土曜の End）なら何もしない。状態が変わらず描き直されないので、
-    // フォーカスの印だけが残り、後の別の描き直しでフォーカスを奪ってしまうため
-    if (target.getTime() === day.getTime()) return
-    setViewYear(target.getFullYear())
-    setViewMonth(target.getMonth())
-    setFocusDay(target.getDate())
-    focusAfterRender.current = true
-  }
-
-  const handlePrevMonth = () => {
-    if (viewMonth === 0) { setViewMonth(11); setViewYear(y => y - 1) }
-    else setViewMonth(m => m - 1)
-  }
-
-  const handleNextMonth = () => {
-    if (viewMonth === 11) { setViewMonth(0); setViewYear(y => y + 1) }
-    else setViewMonth(m => m + 1)
-  }
-
-  const openCreateDialog = (date?: Date) => {
-    setEditingId(null)
-    setForm({
-      ...EMPTY_FORM,
-      scheduled_at: date ? `${formatLocalDateKey(date)}T10:00` : '',
-    })
-    setDialogError(null)
-    setDialogOpen(true)
-  }
-
-  const openEditDialog = (ev: ScheduleEvent) => {
-    setEditingId(ev.id)
-    setForm({
-      company_name: ev.company_name,
-      stage: ev.stage,
-      title: ev.title,
-      scheduled_at: isoToDatetimeLocal(ev.scheduled_at),
-      notes: ev.notes,
-    })
-    setDialogError(null)
-    setDialogOpen(true)
-  }
-
-  const handleSave = async () => {
-    if (!userId) return
-    setSaving(true)
-    setDialogError(null)
-    try {
-      const payload = {
-        ...form,
-        scheduled_at: datetimeLocalToISO(form.scheduled_at),
-      }
-      const url = editingId
-        ? `/api/schedule/${editingId}`
-        : `/api/schedule`
-      const method = editingId ? 'PUT' : 'POST'
-      const res = await fetch(url, {
-        method,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      })
-      if (!res.ok) {
-        // 応答本文はサーバー内部の文言を含みうるので出さない
-        setDialogError('保存できませんでした。入力内容を確かめて、もう一度お試しください')
-        return
-      }
-      setDialogOpen(false)
-      await fetchEvents()
-    } catch {
-      setDialogError('保存できませんでした。通信を確かめてもう一度お試しください')
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  // 削除は確認ダイアログで確定するまで実行しない
-  const requestDelete = (id: number) => {
-    if (!userId) return
-    setDeleteTargetId(id)
-  }
-
-  const handleDelete = async (id: number) => {
-    setDeleteError(null)
-    if (!userId) return
-    // 編集ダイアログから削除した場合も閉じる。失敗時のエラーは画面側に出すため
-    setDialogOpen(false)
-    try {
-      const res = await fetch(`/api/schedule/${id}`, { method: 'DELETE' })
-      if (!res.ok && res.status !== 204) throw new Error('削除に失敗しました')
-      await fetchEvents()
-    } catch {
-      setDeleteError('イベントを削除できませんでした。もう一度お試しください。')
-    } finally {
-      setDeleteTargetId(null)
-    }
+  const changeMonth = (year: number, month: number) => {
+    setViewYear(year)
+    setViewMonth(month)
   }
 
   const handleExport = () => {
     if (!userId) return
-    window.location.href = `/api/schedule/export`
+    window.location.href = '/api/schedule/export'
   }
-
-  const weeks = getCalendarGrid(viewYear, viewMonth)
-  const today = new Date()
 
   return (
     <Box sx={{ minHeight: '100vh', bgcolor: 'background.default', p: { xs: 1.5, sm: 3 } }}>
@@ -326,291 +66,58 @@ export default function PageContent() {
           <Button
             variant="contained"
             startIcon={<AddIcon />}
-            onClick={() => openCreateDialog()}
+            onClick={() => schedules.openCreateDialog()}
             size="small"
           >
             追加
           </Button>
         </Box>
 
-        <ErrorAlert error={deleteError} onClose={() => setDeleteError(null)} />
-        {loadError && (
-          <ErrorState title={loadError} onRetry={() => void fetchEvents(true)} />
+        <ErrorAlert error={schedules.deleteError} onClose={schedules.clearDeleteError} />
+        {schedules.loadError && (
+          <ErrorState title={schedules.loadError} onRetry={() => void schedules.reload()} />
         )}
 
-        {/* Calendar */}
-        <Paper elevation={1} sx={{ borderRadius: 2, overflow: 'hidden', mb: 3 }}>
-          {/* Month navigation */}
-          <Stack direction="row" alignItems="center" justifyContent="center" sx={{ p: 2, bgcolor: '#fff' }}>
-            <IconButton onClick={handlePrevMonth} aria-label="前の月"><ArrowBackIosIcon fontSize="small" /></IconButton>
-            <Typography variant="h6" fontWeight={600} sx={{ minWidth: { xs: 120, sm: 160 }, textAlign: 'center' }}>
-              {viewYear}年 {viewMonth + 1}月
-            </Typography>
-            <IconButton onClick={handleNextMonth} aria-label="次の月"><ArrowForwardIosIcon fontSize="small" /></IconButton>
-          </Stack>
-
-          <Divider />
-
-          {/* Weekday headers */}
-          {/* 曜日行とカレンダー行は同じ列定義にする。
-              1fr は最小コンテンツ幅を下回れないため、長い企業名が入った週だけ
-              列幅が変わり、曜日と日付の対応がずれていた
-              （320pxでは右端の25・26日が画面外へ消えた）。 */}
-          <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', bgcolor: '#f9f9f9' }}>
-            {WEEKDAYS.map((d, i) => (
-              <Box key={d} sx={{
-                p: { xs: 0.5, sm: 1 }, textAlign: 'center',
-                color: i === 0 ? '#d32f2f' : i === 6 ? '#1565c0' : 'text.secondary',
-                fontWeight: 600, fontSize: { xs: '0.65rem', sm: '0.85rem' },
-              }}>
-                {d}
-              </Box>
-            ))}
-          </Box>
-
-          <Divider />
-
-          {/* Calendar grid */}
-          <Box>
-            {weeks.map((week, wi) => (
-              <Box key={wi} sx={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', borderBottom: wi < weeks.length - 1 ? '1px solid #eee' : 'none' }}>
-                {week.map((day, di) => {
-                  const isToday = day &&
-                    day.getFullYear() === today.getFullYear() &&
-                    day.getMonth() === today.getMonth() &&
-                    day.getDate() === today.getDate()
-                  const dayEvents = day ? eventsOnDay(day) : []
-                  const dayLabel = day ? `${day.getFullYear()}年${day.getMonth() + 1}月${day.getDate()}日` : ''
-                  return (
-                    <Box
-                      key={di}
-                      onClick={() => day && openCreateDialog(day)}
-                      sx={{
-                        minHeight: { xs: 52, sm: 80 },
-                        // 列が中身に押し広げられないようにする。
-                        // これが無いと minmax(0,1fr) でもセル自身が最小幅を主張する。
-                        minWidth: 0,
-                        overflow: 'hidden',
-                        p: 0.5,
-                        borderRight: di < 6 ? '1px solid #eee' : 'none',
-                        bgcolor: day ? '#fff' : '#f9f9f9',
-                        cursor: day ? 'pointer' : 'default',
-                        '&:hover': day ? { bgcolor: '#f0f4ff' } : {},
-                        transition: 'background-color 0.15s',
-                      }}
-                    >
-                      {day && (
-                        <>
-                          {/* マス全体のクリックはマウス・タップ用に残し、キーボードの入口は日付のボタン1つにする（#2215）。
-                              押すとマスのクリックへ伝わり、予定の追加を開く。
-                              Tab で止まるのは月の中で1日だけで、ほかの日へは矢印キーなどで移る（SOCAIAGENT-837） */}
-                          <Box
-                            component="button"
-                            type="button"
-                            ref={(el: HTMLButtonElement | null) => {
-                              if (el) dayButtons.current.set(day.getDate(), el)
-                              else dayButtons.current.delete(day.getDate())
-                            }}
-                            tabIndex={day.getDate() === tabbableDay ? 0 : -1}
-                            onKeyDown={handleDayKeyDown(day)}
-                            onFocus={() => setFocusDay(day.getDate())}
-                            aria-label={`${dayLabel}、予定を追加`}
-                            aria-current={isToday ? 'date' : undefined}
-                            sx={{
-                              p: 0, border: 0, font: 'inherit', cursor: 'pointer',
-                              width: { xs: 20, sm: 26 }, height: { xs: 20, sm: 26 }, borderRadius: '50%', display: 'flex',
-                              alignItems: 'center', justifyContent: 'center',
-                              bgcolor: isToday ? 'primary.main' : 'transparent',
-                              color: isToday ? '#fff' : di === 0 ? '#d32f2f' : di === 6 ? '#1565c0' : 'text.primary',
-                              fontSize: { xs: '0.65rem', sm: '0.85rem' }, fontWeight: isToday ? 700 : 400,
-                              mb: 0.5,
-                            }}
-                          >
-                            {day.getDate()}
-                          </Box>
-                          <Stack spacing={0.3}>
-                            {dayEvents.map(ev => (
-                              <Tooltip key={ev.id} title={`${ev.company_name} - ${ev.stage}${ev.title ? ` (${ev.title})` : ''}`}>
-                                {/* 予定の帯はボタンにして、キーボードでも編集を開けるようにする。名前は企業名と種類（#2215） */}
-                                <Box
-                                  component="button"
-                                  type="button"
-                                  aria-label={`${ev.company_name}、${ev.stage}${ev.title ? `（${ev.title}）` : ''}、予定を編集`}
-                                  onClick={e => { e.stopPropagation(); openEditDialog(ev) }}
-                                  sx={{
-                                    display: 'block', width: '100%', border: 0, font: 'inherit', textAlign: 'left',
-                                    bgcolor: stageColor(ev.stage),
-                                    color: SCHEDULE_STAGE_TEXT,
-                                    borderRadius: 0.5,
-                                    px: 0.5,
-                                    fontSize: { xs: '0.55rem', sm: '0.7rem' },
-                                    whiteSpace: 'nowrap',
-                                    overflow: 'hidden',
-                                    textOverflow: 'ellipsis',
-                                    cursor: 'pointer',
-                                  }}
-                                >
-                                  {/* 種類は色だけでなく略称でも示す（#2218）。名前は Tooltip にも出す */}
-                                  <Box component="span" data-testid="schedule-stage-short" sx={{ fontWeight: 700, mr: 0.5 }}>
-                                    {stageShort(ev.stage)}
-                                  </Box>
-                                  {ev.company_name}
-                                </Box>
-                              </Tooltip>
-                            ))}
-                          </Stack>
-                        </>
-                      )}
-                    </Box>
-                  )
-                })}
-              </Box>
-            ))}
-          </Box>
-        </Paper>
-
-        {/* Event list */}
-        <Typography variant="h6" fontWeight={600} mb={2}>
-          {viewYear}年 {viewMonth + 1}月 のイベント一覧
-        </Typography>
-        {events
-          .filter(ev => {
-            const d = new Date(ev.scheduled_at)
-            return d.getFullYear() === viewYear && d.getMonth() === viewMonth
-          })
-          .sort((a, b) => new Date(a.scheduled_at).getTime() - new Date(b.scheduled_at).getTime())
-          .map(ev => (
-            <Paper key={ev.id} elevation={1} sx={{ p: 2, mb: 1.5, borderRadius: 2, borderLeft: `4px solid ${stageColor(ev.stage)}` }}>
-              <Stack direction="row" alignItems="flex-start" spacing={2}>
-                {/*
-                  390px では企業名・段階・面接名を1行に詰めると面接名が数文字ずつに
-                  割れて読めなくなる（UI監査 R5）。1行目は企業名と段階だけにし、
-                  日時・面接名・メモはそれぞれ独立した行に落とす。
-                  minWidth:0 がないと長い企業名が右の編集/削除ボタンを押し出す。
-                */}
-                <Box flex={1} minWidth={0}>
-                  <Stack direction="row" alignItems="center" spacing={1} mb={0.5} flexWrap="wrap" useFlexGap>
-                    <Typography fontWeight={600} sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>{ev.company_name}</Typography>
-                    <Chip label={ev.stage} size="small" sx={{ bgcolor: stageColor(ev.stage), color: SCHEDULE_STAGE_TEXT, height: 20, fontSize: '0.7rem', flexShrink: 0 }} />
-                  </Stack>
-                  <Typography variant="body2" color="text.secondary">
-                    {formatDateTime(ev.scheduled_at, { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
-                  </Typography>
-                  {ev.title && (
-                    <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
-                      {ev.title}
-                    </Typography>
-                  )}
-                  {ev.notes && (
-                    <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, overflowWrap: 'anywhere' }}>
-                      {ev.notes}
-                    </Typography>
-                  )}
-                </Box>
-                <Stack direction="row" sx={{ flexShrink: 0 }}>
-                  <IconButton size="small" onClick={() => openEditDialog(ev)} aria-label="予定を編集">
-                    <EditIcon fontSize="small" />
-                  </IconButton>
-                  <IconButton size="small" onClick={() => requestDelete(ev.id)} aria-label="予定を削除">
-                    <DeleteIcon fontSize="small" />
-                  </IconButton>
-                </Stack>
-              </Stack>
-            </Paper>
-          ))}
-
-        {!loaded ? (
-          <ListSkeleton rows={2} label="予定を読み込み中" />
-        ) : !loadError && events.filter(ev => {
-          const d = new Date(ev.scheduled_at)
-          return d.getFullYear() === viewYear && d.getMonth() === viewMonth
-        }).length === 0 && (
-          <EmptyState
-            title="この月の予定はまだありません"
-            description="面接や締切を登録すると、日付ごとに確認できます。"
-            action={<Button variant="outlined" onClick={() => openCreateDialog()}>予定を追加</Button>}
-          />
-        )}
+        <ScheduleCalendar
+          events={schedules.events}
+          viewYear={viewYear}
+          viewMonth={viewMonth}
+          onMonthChange={changeMonth}
+          onCreate={schedules.openCreateDialog}
+          onEdit={schedules.openEditDialog}
+        />
+        <ScheduleEventList
+          events={schedules.events}
+          viewYear={viewYear}
+          viewMonth={viewMonth}
+          loaded={schedules.loaded}
+          hasError={Boolean(schedules.loadError)}
+          onCreate={schedules.openCreateDialog}
+          onEdit={schedules.openEditDialog}
+          onDelete={schedules.requestDelete}
+        />
       </Box>
 
-      {/* Create / Edit dialog */}
-      {/* 保存中は閉じない（閉じると保存の失敗がダイアログの中に出ても見えない） */}
-      <Dialog open={dialogOpen} onClose={() => { if (!saving) setDialogOpen(false) }} maxWidth="sm" fullWidth aria-labelledby="schedule-event-form-title">
-        <DialogTitle id="schedule-event-form-title">{editingId ? 'イベントを編集' : 'イベントを追加'}</DialogTitle>
-        <DialogContent>
-          {dialogError && (
-            <ErrorAlert error={dialogError} sx={{ mt: 1 }} onClose={() => setDialogError(null)} />
-          )}
-          <Stack spacing={2} mt={1}>
-            <TextField
-              label="企業名"
-              required
-              value={form.company_name}
-              onChange={e => setForm(f => ({ ...f, company_name: e.target.value }))}
-              fullWidth
-            />
-            <TextField
-              select
-              label="選考ステージ"
-              value={form.stage}
-              onChange={e => setForm(f => ({ ...f, stage: e.target.value }))}
-              fullWidth
-            >
-              {STAGE_OPTIONS.map(opt => (
-                <MenuItem key={opt.value} value={opt.value}>{opt.label}</MenuItem>
-              ))}
-            </TextField>
-            <TextField
-              label="タイトル（任意）"
-              value={form.title}
-              onChange={e => setForm(f => ({ ...f, title: e.target.value }))}
-              fullWidth
-            />
-            <TextField
-              label="日時"
-              type="datetime-local"
-              required
-              value={form.scheduled_at}
-              onChange={e => setForm(f => ({ ...f, scheduled_at: e.target.value }))}
-              fullWidth
-              InputLabelProps={{ shrink: true }}
-            />
-            <TextField
-              label="メモ"
-              value={form.notes}
-              onChange={e => setForm(f => ({ ...f, notes: e.target.value }))}
-              fullWidth
-              multiline
-              rows={3}
-            />
-          </Stack>
-        </DialogContent>
-        <DialogActions>
-          {editingId && (
-            <Button
-              color="error"
-              onClick={() => requestDelete(editingId)}
-            >
-              削除
-            </Button>
-          )}
-          <Box flex={1} />
-          <Button onClick={() => setDialogOpen(false)} disabled={saving}>キャンセル</Button>
-          <Button variant="contained" onClick={handleSave} disabled={saving || !form.company_name.trim() || !form.scheduled_at}>
-            {saving ? '保存中...' : '保存'}
-          </Button>
-        </DialogActions>
-      </Dialog>
+      <ScheduleEditDialog
+        open={schedules.dialogOpen}
+        editingId={schedules.editingId}
+        form={schedules.form}
+        saving={schedules.saving}
+        error={schedules.dialogError}
+        onErrorClose={schedules.clearDialogError}
+        onFormChange={schedules.setForm}
+        onClose={schedules.closeDialog}
+        onSave={schedules.saveSchedule}
+        onDelete={schedules.requestDelete}
+      />
       <ConfirmDialog
-        open={deleteTargetId !== null}
+        open={schedules.deleteTargetId !== null}
         title="イベントを削除"
         message="このイベントを削除しますか？"
         confirmLabel="削除する"
         destructive
-        onConfirm={async () => {
-          if (deleteTargetId !== null) await handleDelete(deleteTargetId)
-        }}
-        onCancel={() => setDeleteTargetId(null)}
+        onConfirm={schedules.confirmDelete}
+        onCancel={schedules.cancelDelete}
       />
       <BottomNavSpacer />
     </Box>

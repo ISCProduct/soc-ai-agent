@@ -97,6 +97,8 @@ OPENAI_HINTS_MODEL=gpt-4o-mini
 # AI面接のSTT。既定は gpt-transcribe。mini にすると問題発話だけ
 # gpt-transcribe へ自動で再送する(stt_fallback.go)。
 OPENAI_WHISPER_MODEL=${openai_whisper_model}
+# AI面接の読み上げを Amazon Polly にする(SOCAIAGENT-999)。権限は main.tf の AppPollySynthesize
+TTS_PROVIDER=polly
 EMAIL_PROVIDER=resend
 EMAIL_FROM=noreply@shukatsu-ai.jp
 GOOGLE_CLIENT_ID=${google_client_id}

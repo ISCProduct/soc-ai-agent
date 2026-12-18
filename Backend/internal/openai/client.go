@@ -81,6 +81,8 @@ type AudioUsage struct {
 	AudioSeconds float64
 	Characters   int
 	Latency      time.Duration
+	// Provider は OpenAI 以外で読み上げた行（Amazon Polly）の提供元。空なら音声の Provider（SOCAIAGENT-999）。
+	Provider string
 }
 
 // ReportAudioUsage は STT / TTS の使用量を記録する（#1294）。
@@ -93,9 +95,13 @@ func (cli *Client) ReportAudioUsage(ctx context.Context, u AudioUsage) {
 	}
 	userID, orgID := usagectx.Actor(ctx)
 	promptVersion := usagectx.PromptVersionFromContext(ctx)
+	provider := cli.audioProvider
+	if u.Provider != "" {
+		provider = u.Provider
+	}
 	cli.OnUsage(Usage{
 		Model:          u.Model,
-		Provider:       cli.audioProvider,
+		Provider:       provider,
 		Feature:        usagectx.Feature(ctx),
 		PromptStage:    promptVersion.Stage,
 		PromptVersion:  promptVersion.Version,

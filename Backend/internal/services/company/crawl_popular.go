@@ -54,6 +54,7 @@ func (s *CrawlService) executePopularCompaniesCrawl(source *models.CrawlSource) 
 		}
 		if company == nil || errors.Is(err, repository.ErrNotFound) {
 			newCompany := &models.Company{
+				IsActive:        true,
 				Name:            name,
 				SourceType:      source.SourceType,
 				SourceURL:       source.SourceURL,
