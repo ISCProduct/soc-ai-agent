@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from 'react'
 import { Box, Button, ButtonBase, Stack, Typography } from '@mui/material'
+import { visuallyHidden } from '@mui/utils'
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft'
 import ChevronRightIcon from '@mui/icons-material/ChevronRight'
@@ -32,21 +33,21 @@ type ResumeFindingsPaneProps = {
 }
 
 const pillBase = {
+  typography: 'button',
   px: 1.5,
   py: 0.75,
   minHeight: { xs: 44, md: 36 },
   borderRadius: '16px',
-  fontSize: 14,
   lineHeight: '20px',
   whiteSpace: 'nowrap',
 } as const
 
 const navBtnSx = {
+  typography: 'button',
   minHeight: { xs: 44, md: 36 },
   px: 1.25,
   py: 0.75,
   gap: 0.5,
-  fontSize: 13,
   fontWeight: 700,
   color: UI.ink,
   border: `1.5px solid ${UI.inkFaint}`,
@@ -122,14 +123,14 @@ export function ResumeFindingsPane({
         </Stack>
         {showNav && (
           <Stack direction="row" alignItems="center" justifyContent="space-between">
-            <Typography sx={{ fontSize: 14, fontWeight: 700, color: UI.ink }} aria-live="polite">
+            <Typography variant="caption" component="p" sx={{ fontWeight: 700, color: UI.ink }} aria-live="polite">
               {findings.length === 0 ? '該当する指摘はありません' : `指摘 ${index + 1} / ${findings.length} を表示中`}
             </Typography>
             <Stack direction="row" spacing={1}>
-              <Button onClick={onPrev} disabled={index <= 0} sx={navBtnSx} startIcon={<ChevronLeftIcon sx={{ fontSize: 16 }} />}>
+              <Button onClick={onPrev} disabled={index <= 0} sx={navBtnSx} startIcon={<ChevronLeftIcon sx={{ width: 16, height: 16 }} />}>
                 前の指摘
               </Button>
-              <Button onClick={onNext} disabled={index < 0 || index >= findings.length - 1} sx={navBtnSx} endIcon={<ChevronRightIcon sx={{ fontSize: 16 }} />}>
+              <Button onClick={onNext} disabled={index < 0 || index >= findings.length - 1} sx={navBtnSx} endIcon={<ChevronRightIcon sx={{ width: 16, height: 16 }} />}>
                 次の指摘
               </Button>
             </Stack>
@@ -138,16 +139,8 @@ export function ResumeFindingsPane({
       </Stack>
 
       <Typography
-        role="status"
-        sx={{
-          fontSize: 14,
-          color: UI.inkSoft,
-          px: 2.5,
-          py: !showNav && findings.length === 0 ? 2 : 0,
-          ...(!showNav && findings.length === 0
-            ? {}
-            : { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }),
-        }}
+        variant="caption" component="p" role="status"
+        sx={!showNav && findings.length === 0 ? { color: UI.inkSoft, px: 2.5, py: 2 } : visuallyHidden}
       >
         {!showNav && findings.length === 0 ? '該当する指摘はありません' : ''}
       </Typography>
@@ -163,9 +156,9 @@ export function ResumeFindingsPane({
                 spacing={1}
                 sx={{ px: 2.5, py: 1, bgcolor: here ? UI.markTint : UI.tint, color: here ? UI.mark : UI.inkSoft }}
               >
-                <Typography sx={{ fontSize: 14, fontWeight: 700, color: 'inherit' }}>{page}ページ目</Typography>
-                {here && <Typography sx={{ fontSize: 13, fontWeight: 700, color: 'inherit' }}>・ いま表示中</Typography>}
-                <Typography sx={{ fontSize: 13, color: UI.inkSoft }}>{group.length}件</Typography>
+                <Typography variant="subtitle2" component="p" sx={{ fontWeight: 700, color: 'inherit' }}>{page}ページ目</Typography>
+                {here && <Typography variant="caption" component="p" sx={{ fontWeight: 700, color: 'inherit' }}>・ いま表示中</Typography>}
+                <Typography variant="caption" component="p" sx={{ color: UI.inkSoft }}>{group.length}件</Typography>
               </Stack>
               <Box component="ul" sx={{ listStyle: 'none', m: 0, p: 0 }}>
                 {group.map((f) => {
@@ -191,24 +184,24 @@ export function ResumeFindingsPane({
                         <NoBadge no={f.no} selected={selected} />
                         <SeverityMark severity={f.severity} />
                         {f.source === 'rule' && (
-                          <Typography sx={{ fontSize: 12, fontWeight: 700, color: UI.inkSoft }}>ルールで検出</Typography>
+                          <Typography variant="caption" component="p" sx={{ fontWeight: 700, color: UI.inkSoft }}>ルールで検出</Typography>
                         )}
                         <Box sx={{ flex: 1 }} />
                         {onShowInDocument && (
                           <Button
                             onClick={() => onShowInDocument(f.no)}
-                            startIcon={<VisibilityOutlinedIcon sx={{ fontSize: 16 }} />}
-                            sx={{ ...navBtnSx, fontSize: 13 }}
+                            startIcon={<VisibilityOutlinedIcon sx={{ width: 16, height: 16 }} />}
+                            sx={navBtnSx}
                           >
                             書類で見る
                           </Button>
                         )}
-                        {!selected && !onShowInDocument && <ExpandMoreIcon sx={{ fontSize: 18, color: UI.inkSoft }} aria-hidden />}
+                        {!selected && !onShowInDocument && <ExpandMoreIcon sx={{ width: 18, height: 18, color: UI.inkSoft }} aria-hidden />}
                       </Stack>
                       <ButtonBase
                         onClick={() => onSelect(f.no)}
                         aria-expanded={selected}
-                        sx={{ display: 'block', width: '100%', textAlign: 'left', fontSize: 15, lineHeight: '24px', fontWeight: 700, color: UI.ink, borderRadius: '4px' }}
+                        sx={{ typography: 'body1', display: 'block', width: '100%', textAlign: 'left', lineHeight: 1.5, fontWeight: 700, color: UI.ink, borderRadius: '4px' }}
                       >
                         {f.message}
                       </ButtonBase>
@@ -216,31 +209,31 @@ export function ResumeFindingsPane({
                         <>
                           {f.quote && (
                             <Box sx={{ px: 1.75, py: 1.25, bgcolor: UI.tint, borderRadius: '6px' }}>
-                              <Typography sx={{ fontSize: 12, lineHeight: '18px', fontWeight: 700, color: UI.inkSoft }}>いまの文章</Typography>
-                              <Typography sx={{ fontSize: 15, lineHeight: '24px', color: UI.ink, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                              <Typography variant="caption" component="p" sx={{ fontWeight: 700, color: UI.inkSoft }}>いまの文章</Typography>
+                              <Typography variant="body1" sx={{ lineHeight: 1.5, color: UI.ink, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
                                 {f.quote}
                               </Typography>
                             </Box>
                           )}
                           {f.withheld ? (
-                            <Typography sx={{ fontSize: 13, color: UI.inkSoft }}>
+                            <Typography variant="caption" component="p" sx={{ color: UI.inkSoft }}>
                               この行は読み取りの信頼度が低いため、書き換え案は出していません。元の書類を見て、ご自身で書き直してください。
                             </Typography>
                           ) : f.rewrite ? (
                             <>
                               <Box sx={{ px: 1.75, py: 1.25, bgcolor: UI.okTint, borderRadius: '6px' }}>
-                                <Typography sx={{ fontSize: 12, lineHeight: '18px', fontWeight: 700, color: UI.inkSoft }}>書き換え案（AIの提案）</Typography>
-                                <Typography sx={{ fontSize: 15, lineHeight: '24px', fontWeight: 700, color: UI.ink, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                                <Typography variant="caption" component="p" sx={{ fontWeight: 700, color: UI.inkSoft }}>書き換え案（AIの提案）</Typography>
+                                <Typography variant="body1" sx={{ lineHeight: 1.5, fontWeight: 700, color: UI.ink, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
                                   {f.rewrite}
                                 </Typography>
                               </Box>
-                              <Typography sx={{ fontSize: 12, lineHeight: '18px', color: UI.inkSoft }}>
+                              <Typography variant="caption" component="p" sx={{ color: UI.inkSoft }}>
                                 事実と違う内容になっていないか、元の文章と見比べてから使ってください。
                               </Typography>
                             </>
                           ) : null}
                           {f.supplement && (
-                            <Typography sx={{ fontSize: 14, lineHeight: '22px', color: UI.inkSoft, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                            <Typography variant="body1" sx={{ color: UI.inkSoft, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
                               {f.rewrite || f.quote ? `補足: ${f.supplement}` : `改善案: ${f.supplement}`}
                             </Typography>
                           )}

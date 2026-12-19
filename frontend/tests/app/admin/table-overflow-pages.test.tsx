@@ -8,6 +8,10 @@ import ProfileRecalculationPage from '@/app/admin/profile-recalculation/page-con
 // #2099: スクレイパーセッション管理・プロファイル再計算の表が TableContainer 無しで直書きされ、
 // スマホ幅で横にはみ出していた。表が横スクロールできる入れ物の中に描かれることを確かめる。
 
+jest.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: jest.fn() }),
+}))
+
 jest.mock('@/lib/auth', () => ({
   authService: {
     getStoredUser: () => ({ user_id: 1, email: 'admin@example.com', is_admin: true }),

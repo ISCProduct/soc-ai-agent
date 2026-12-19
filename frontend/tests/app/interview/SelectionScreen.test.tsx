@@ -168,7 +168,8 @@ describe('SelectionScreen', () => {
   it('最小限の props でステップタイトルと企業名を表示する', () => {
     renderScreen()
 
-    expect(screen.getByText('IT業界キャリアエージェント')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: '練習する企業・職種を選ぶ' })).toBeInTheDocument()
+    expect(screen.queryByText('IT業界キャリアエージェント')).not.toBeInTheDocument()
     expect(screen.getByText('企業未選択')).toBeInTheDocument()
     expect(screen.getAllByText(POSITIONS[0].title).length).toBeGreaterThan(0)
   })
@@ -182,7 +183,7 @@ describe('SelectionScreen', () => {
     })
 
     expect(screen.getByRole('alert')).toHaveTextContent('面接は開始できます')
-    fireEvent.click(screen.getByRole('button', { name: '再試行' }))
+    fireEvent.click(screen.getByRole('button', { name: '再読み込み' }))
     expect(retry).toHaveBeenCalledTimes(1)
   })
 
@@ -193,7 +194,7 @@ describe('SelectionScreen', () => {
     })
 
     expect(screen.getByRole('button', { name: '面接を開始する' })).toBeEnabled()
-    expect(screen.getByText('企業情報を読み込み中...')).toBeInTheDocument()
+    expect(screen.getByRole('status', { name: '企業情報を読み込み中...' })).toBeInTheDocument()
   })
 
   it('職種カードをキーボード（Enter）で選択できる', () => {

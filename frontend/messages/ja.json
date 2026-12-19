@@ -24,6 +24,7 @@
       "home": "ホーム"
     },
     "admin": "管理者機能",
+    "guestUser": "ゲストユーザー",
     "bottom": {
       "diagnosis": "診断",
       "results": "結果",
@@ -32,12 +33,12 @@
       "profile": "プロフィール"
     },
     "home": {
-      "home": "ホーム（AI相談）",
       "results": "マッチング結果"
     },
     "menu": {
+      "button": "メニュー",
       "open": "メニューを開く",
-      "label": "画面の切り替え",
+      "close": "メニューを閉じる",
       "current": "表示中"
     },
     "groups": {
