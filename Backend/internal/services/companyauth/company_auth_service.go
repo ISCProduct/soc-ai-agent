@@ -86,7 +86,7 @@ type AuthResponse struct {
 	Email         string `json:"email"`
 	Name          string `json:"name"`
 	Role          string `json:"role"`
-	Token         string `json:"token"`
+	Token         string `json:"token,omitempty"`
 	RefreshToken  string `json:"refresh_token,omitempty"`
 }
 

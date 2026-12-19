@@ -1,6 +1,8 @@
 package companyauth
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -308,6 +310,13 @@ func TestGetMe_DoesNotIssueToken(t *testing.T) {
 	}
 	if resp.Token != "" || resp.RefreshToken != "" {
 		t.Fatalf("GetMe がトークンを返している token=%q refresh=%q", resp.Token, resp.RefreshToken)
+	}
+	raw, err := json.Marshal(resp)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if strings.Contains(string(raw), `"token"`) || strings.Contains(string(raw), `"refresh_token"`) {
+		t.Fatalf("GetMe の JSON にトークン欄が残っている: %s", raw)
 	}
 	if resp.CompanyUserID != 1 || resp.Email != "hr@example.com" || resp.Role != models.CompanyUserRoleOwner {
 		t.Fatalf("プロフィールが欠けている: %+v", resp)
