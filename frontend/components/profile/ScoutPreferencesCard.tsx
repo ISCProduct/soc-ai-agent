@@ -137,7 +137,7 @@ export function ScoutPreferencesCard() {
       <Card elevation={0} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '10px' }}>
         <CardContent>
           {loading ? (
-            <PageLoading message="スカウト設定を読み込み中" fullScreen={false} showBrand={false} sx={{ minHeight: 120 }} />
+            <PageLoading message="スカウト設定を読み込み中" fullScreen={false} sx={{ minHeight: 120 }} />
           ) : (
             <ErrorState title="希望条件の取得に失敗しました" onRetry={() => setLoadAttempt((attempt) => attempt + 1)} />
           )}

@@ -119,7 +119,7 @@ function ResetPasswordContent() {
 export default function CompanyPortalResetPasswordPage() {
   return (
     <Suspense
-      fallback={<PageLoading message="パスワード再設定画面を読み込み中" showBrand={false} sx={{ bgcolor: 'background.default' }} />}
+      fallback={<PageLoading message="パスワード再設定画面を読み込み中" sx={{ bgcolor: 'background.default' }} />}
     >
       <ResetPasswordContent />
     </Suspense>

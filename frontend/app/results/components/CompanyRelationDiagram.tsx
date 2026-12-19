@@ -63,7 +63,7 @@ export default function CompanyRelationDiagram({
 
   if (loading) {
     return (
-      <PageLoading message="企業の関係図を読み込み中" fullScreen={false} showBrand={false} sx={{ minHeight: { xs: 320, sm: 450, md: 600 } }} />
+      <PageLoading message="企業の関係図を読み込み中" fullScreen={false} sx={{ minHeight: { xs: 320, sm: 450, md: 600 } }} />
     )
   }
 

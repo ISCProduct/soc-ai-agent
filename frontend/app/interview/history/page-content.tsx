@@ -36,7 +36,7 @@ import { PageLoading } from '@/components/common/PageLoading'
 const InterviewTrendChart = dynamic(() => import('@/components/interview/InterviewTrendChart'), {
   ssr: false,
   loading: () => (
-    <PageLoading message="評価の推移を読み込み中" fullScreen={false} showBrand={false} sx={{ height: '100%', minHeight: 0 }} />
+    <PageLoading message="評価の推移を読み込み中" fullScreen={false} sx={{ height: '100%', minHeight: 0 }} />
   ),
 })
 
@@ -178,7 +178,7 @@ export default function PageContent() {
   const totalPages = Math.ceil(total / limit)
 
   return (
-    <Box sx={{ minHeight: '100vh', bgcolor: UI.paper }}>
+    <Box sx={{ minHeight: 'var(--student-content-height, 100dvh)', bgcolor: UI.paper }}>
       {/* Header */}
       <Box component="header" sx={{ py: 2, bgcolor: UI.field, borderBottom: `1px solid ${UI.ruleSoft}` }}>
         <Box sx={{ maxWidth: INTERVIEW_HISTORY_CONTENT_MAX_WIDTH, mx: 'auto', width: '100%', px: { xs: 2, md: 4 } }}>
@@ -216,7 +216,7 @@ export default function PageContent() {
             </ToggleButtonGroup>
           </Stack>
           {trendLoading ? (
-            <PageLoading message="評価の推移を読み込み中" fullScreen={false} showBrand={false} sx={{ minHeight: { xs: 180, md: 240 } }} />
+            <PageLoading message="評価の推移を読み込み中" fullScreen={false} sx={{ minHeight: { xs: 180, md: 240 } }} />
           ) : trendError ? (
             <ErrorState title={trendError} onRetry={() => void loadTrend()} retryLabel="再試行" />
           ) : trendPoints.length === 0 ? (
@@ -310,7 +310,7 @@ export default function PageContent() {
         <Box sx={{ width: { xs: '100%', md: 420 }, flexShrink: 0 }}>
           <Typography variant="h6" sx={{ fontWeight: 700, mb: 2 }}>詳細・レポート</Typography>
           {detailLoading ? (
-            <PageLoading message="面接の詳細を読み込み中" fullScreen={false} showBrand={false} />
+            <PageLoading message="面接の詳細を読み込み中" fullScreen={false} />
           ) : detailError ? (
             <Paper elevation={0} sx={{ p: 3, borderRadius: 2, border: `1px solid ${UI.ruleSoft}`, bgcolor: UI.field }}>
               <ErrorState title={detailError} onRetry={selectedSession ? () => void handleSelectSession(selectedSession) : undefined} />

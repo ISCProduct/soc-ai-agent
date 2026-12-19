@@ -127,7 +127,7 @@ export function StudentDetailContent({ userId }: { userId: number }) {
   if (loading) {
     return (
       <PageContainer maxWidth={880}>
-        <PageLoading message="学生の詳細を読み込み中" fullScreen={false} showBrand={false} />
+        <PageLoading message="学生の詳細を読み込み中" fullScreen={false} />
       </PageContainer>
     )
   }

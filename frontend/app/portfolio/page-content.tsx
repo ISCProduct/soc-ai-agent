@@ -82,7 +82,7 @@ export default function PortfolioPage() {
   }
 
   return (
-    <Box sx={{ minHeight: '100vh', bgcolor: 'background.default', '@media print': { bgcolor: '#fff' } }}>
+    <Box sx={{ minHeight: 'var(--student-content-height, 100dvh)', bgcolor: 'background.default', '@media print': { bgcolor: '#fff' } }}>
       <Box className="no-print" sx={{ bgcolor: 'background.paper', borderBottom: 1, borderColor: 'divider', py: 1.5, '@media print': { display: 'none' } }}>
         <Container maxWidth="md">
           <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>

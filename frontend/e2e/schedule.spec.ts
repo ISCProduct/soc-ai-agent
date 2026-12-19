@@ -95,7 +95,7 @@ test.describe('選考スケジュール管理フロー', () => {
     await expect(page.getByRole('button', { name: '診断', exact: true })).toBeVisible()
     await expect(page.getByRole('navigation', { name: 'メニュー', exact: true })).toBeHidden()
     await menuButton.click()
-    await expect(page.getByRole('navigation', { name: '画面の切り替え' }).getByRole('link', { name: /選考スケジュール/ })).toBeVisible()
+    await expect(page.getByRole('navigation', { name: 'メニュー', exact: true }).getByRole('link', { name: '選考スケジュール', exact: true })).toBeVisible()
 
     await page.setViewportSize({ width: 900, height: 800 })
     const sidebar = page.getByRole('navigation', { name: 'メニュー', exact: true })
@@ -110,6 +110,74 @@ test.describe('選考スケジュール管理フロー', () => {
     await expect(page.getByText('テスト株式会社').first()).toBeVisible({ timeout: 8000 })
     await expect(page.getByText('サンプル工業').first()).toBeVisible({ timeout: 8000 })
   })
+
+  for (const width of [375, 390, 768, 1024, 1440]) {
+    test(`幅${width}pxで上部の通知と予定追加、ICS書き出しを個別に操作できる`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 844 })
+      await page.route('**/api/notifications/unread-count', route => route.fulfill({ json: { unread_count: 0 } }))
+      await page.route('**/api/notifications?*', route => route.fulfill({ json: { notifications: [], unread_count: 0 } }))
+      await page.route('**/api/schedule/export', route => route.fulfill({
+        contentType: 'text/calendar',
+        headers: { 'Content-Disposition': 'attachment; filename="schedule.ics"' },
+        body: 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n',
+      }))
+      await page.goto('/schedule')
+
+      const bell = page.getByRole('button', { name: '通知', exact: true })
+      const add = page.getByRole('button', { name: '予定を追加', exact: true })
+      const header = page.locator('header').filter({ has: add })
+      const menu = page.getByRole('button', { name: 'メニューを開く', exact: true })
+      const navigation = page.getByRole('navigation', { name: 'メニュー', exact: true })
+      await expect(menu).toHaveCount(width < 900 ? 1 : 0)
+      await expect(bell).toHaveCount(1)
+      await expect(add).toBeVisible()
+      await expect(header.getByRole('button', { name: '通知', exact: true })).toBeVisible()
+      const addBounds = await add.boundingBox()
+      const bellBounds = await bell.boundingBox()
+      if (!addBounds || !bellBounds) throw new Error('通知ベルと追加ボタンの位置を取得できませんでした')
+      expect(addBounds.y).toBeGreaterThanOrEqual(bellBounds.y + bellBounds.height)
+      expect(addBounds.height).toBeGreaterThanOrEqual(44)
+      if (width <= 390) {
+        const title = page.getByRole('heading', { name: '選考スケジュール', exact: true })
+        const titleBounds = await title.boundingBox()
+        if (!titleBounds) throw new Error('見出しの位置を取得できませんでした')
+        expect(titleBounds.y + titleBounds.height).toBeLessThanOrEqual(addBounds.y)
+      }
+
+      if (width < 900) {
+        const headerMenu = header.getByRole('button', { name: 'メニューを開く', exact: true })
+        await expect(headerMenu).toBeVisible()
+        const menuBounds = await headerMenu.boundingBox()
+        if (!menuBounds) throw new Error('メニューボタンの位置を取得できませんでした')
+        expect(menuBounds.x + menuBounds.width).toBeLessThanOrEqual(bellBounds.x)
+        await headerMenu.click()
+        await expect(navigation.getByRole('link', { name: '選考管理', exact: true })).toBeVisible()
+        await page.keyboard.press('Escape')
+        await expect(navigation).toBeHidden()
+        await expect(headerMenu).toBeFocused()
+      } else {
+        await expect(navigation.getByRole('link', { name: '選考スケジュール', exact: true })).toHaveAttribute('aria-current', 'page')
+      }
+
+      await bell.click()
+      const notifications = page.getByRole('dialog', { name: '通知一覧' })
+      await expect(notifications.getByText(/新しい通知はありません/)).toBeVisible()
+      await notifications.getByRole('button', { name: '通知を閉じる' }).click()
+      await expect(notifications).toBeHidden()
+
+      await add.click()
+      const addDialog = page.getByRole('dialog', { name: 'イベントを追加' })
+      await expect(addDialog).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(addDialog).toBeHidden()
+
+      const [download] = await Promise.all([
+        page.waitForEvent('download'),
+        page.getByRole('button', { name: '予定を書き出す', exact: true }).click(),
+      ])
+      expect(download.suggestedFilename()).toBe('schedule.ics')
+    })
+  }
 
   test('PCでは月の予定一覧がカレンダーの右に並び、スマホでは下に並ぶ', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 900 })

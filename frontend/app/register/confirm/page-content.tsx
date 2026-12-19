@@ -110,7 +110,7 @@ function RegisterConfirmForm() {
           </Typography>
 
           {loading ? (
-            <PageLoading message="確認情報を読み込み中" fullScreen={false} showBrand={false} sx={{ minHeight: 112 }} />
+            <PageLoading message="確認情報を読み込み中" fullScreen={false} sx={{ minHeight: 112 }} />
           ) : tokenError ? (
             <ErrorState title={tokenError.message} onRetry={tokenError.retryable ? () => setVerifyAttempt((attempt) => attempt + 1) : undefined} />
           ) : (
@@ -190,7 +190,7 @@ function RegisterConfirmForm() {
 
 export default function PageContent() {
   return (
-    <Suspense fallback={<PageLoading message="登録確認画面を読み込み中" showBrand={false} sx={{ bgcolor: 'background.default' }} />}>
+    <Suspense fallback={<PageLoading message="登録確認画面を読み込み中" sx={{ bgcolor: 'background.default' }} />}>
       <RegisterConfirmForm />
     </Suspense>
   )

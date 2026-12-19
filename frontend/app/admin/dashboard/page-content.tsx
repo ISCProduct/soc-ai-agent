@@ -49,7 +49,7 @@ import { PageLoading } from '@/components/common/PageLoading'
 // recharts をダッシュボード本体のバンドルへ入れないため dynamic import する。
 const InterviewTrendChart = dynamic(() => import('@/components/interview/InterviewTrendChart'), {
   ssr: false,
-  loading: () => <PageLoading message="ダッシュボードのグラフを読み込み中" fullScreen={false} showBrand={false} sx={{ minHeight: 260 }} />,
+  loading: () => <PageLoading message="ダッシュボードのグラフを読み込み中" fullScreen={false} sx={{ minHeight: 260 }} />,
 })
 
 type UserSummary = {

@@ -125,7 +125,7 @@ export default function CompanyRelationGraph({ companyId }: CompanyRelationGraph
 
   if (loading) {
     return (
-      <PageLoading message="相関図を読み込み中..." fullScreen={false} showBrand={false} sx={{ minHeight: 120 }} />
+      <PageLoading message="相関図を読み込み中..." fullScreen={false} sx={{ minHeight: 120 }} />
     )
   }
 

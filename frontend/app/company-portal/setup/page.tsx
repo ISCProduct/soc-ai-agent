@@ -103,7 +103,7 @@ function SetupContent() {
 export default function CompanyPortalSetupPage() {
   return (
     <Suspense
-      fallback={<PageLoading message="アカウント設定を読み込み中" showBrand={false} sx={{ bgcolor: 'background.default' }} />}
+      fallback={<PageLoading message="アカウント設定を読み込み中" sx={{ bgcolor: 'background.default' }} />}
     >
       <SetupContent />
     </Suspense>

@@ -123,7 +123,7 @@ export function TrainingConsentCard() {
         </Box>
 
         {loading ? (
-          <PageLoading message="学習利用の設定を読み込み中" fullScreen={false} showBrand={false} sx={{ minHeight: 96 }} />
+          <PageLoading message="学習利用の設定を読み込み中" fullScreen={false} sx={{ minHeight: 96 }} />
         ) : loadFailed ? (
           <ErrorState title="設定の取得に失敗しました" onRetry={() => setLoadAttempt((attempt) => attempt + 1)} />
         ) : (

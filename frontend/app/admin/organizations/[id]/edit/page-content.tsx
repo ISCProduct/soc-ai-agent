@@ -101,7 +101,7 @@ function AuthorizedPageContent() {
   if (loading) {
     return (
       <PageContainer maxWidth={ADMIN_PAGE_WIDTH.form}>
-        <PageLoading message="学園情報を読み込み中" fullScreen={false} showBrand={false} />
+        <PageLoading message="学園情報を読み込み中" fullScreen={false} />
       </PageContainer>
     )
   }

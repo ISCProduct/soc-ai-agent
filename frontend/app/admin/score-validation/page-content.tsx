@@ -56,7 +56,7 @@ function AuthorizedPageContent({ adminEmail }: { adminEmail: string }) {
         </Tabs>
         <Box p={3}>
           {headers === null ? (
-            <PageLoading message="スコア検証を読み込み中" fullScreen={false} showBrand={false} />
+            <PageLoading message="スコア検証を読み込み中" fullScreen={false} />
           ) : (
             <>
               {tab === 0 && <CorrelationTab headers={headers} />}
