@@ -117,14 +117,16 @@ test.describe('レスポンシブ: 結果画面の列揃え', () => {
       route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(RECOMMENDATIONS) }),
     )
 
-    for (const width of [2000, 1440, 1024]) {
+    for (const width of [2000, 1440, 1024, 375]) {
       await page.setViewportSize({ width, height: 900 })
       await page.goto('/results?user_id=1&session_id=layout-check')
 
       const heading = page.getByRole('heading', { level: 1 })
       await expect(heading).toBeVisible()
+      await expect(heading).toHaveCSS('line-height', width >= 900 ? '37.8px' : '29.7px')
       const firstRow = page.locator('ol > li').first()
       await expect(firstRow).toBeVisible()
+      await expect(firstRow.getByText('適合度', { exact: true })).toHaveCSS('font-size', '14px')
 
       const h = await heading.boundingBox()
       const r = await firstRow.boundingBox()
@@ -135,6 +137,38 @@ test.describe('レスポンシブ: 結果画面の列揃え', () => {
         Math.abs((h?.x ?? 0) - (r?.x ?? 0)),
         `${width}px で見出し(x=${h?.x})と一覧(x=${r?.x})の左端がずれている`,
       ).toBeLessThanOrEqual(1)
+    }
+  })
+
+  test('適合度の数値は一覧と詳細で揃い、補足は補足用の文字サイズになる', async ({ page }) => {
+    const referenceNote = '参考: 回答の傾向と離れている項目があります。'
+    const [first, ...others] = RECOMMENDATIONS.recommendations
+    const reference = { ...first, is_reference: true, fit_note: referenceNote, job_matched: true }
+    await setupAuth(page, TEST_USER)
+    await stubApi(page)
+    await page.route('**/api/chat/recommendations*', (route) => route.fulfill({
+      json: { ...RECOMMENDATIONS, recommendations: [reference, ...others] },
+    }))
+    await page.route('**/api/chat/favorites*', (route) => route.fulfill({
+      json: { recommendations: [reference], favorite_company_ids: [reference.id], total: 1 },
+    }))
+
+    for (const width of [375, 1440]) {
+      await page.setViewportSize({ width, height: 900 })
+      await page.goto('/results?user_id=1&session_id=layout-check')
+
+      const companyButton = page.getByRole('button', { name: reference.category_name, exact: true })
+      const row = page.locator('ol > li').filter({ has: companyButton })
+      const score = String(reference.score)
+      await expect(row.getByText(score, { exact: true })).toHaveCSS('font-size', '22px')
+      await expect(row.locator('p').getByText(referenceNote, { exact: true })).toHaveCSS('font-size', '14px')
+
+      await companyButton.click()
+      await expect(page.getByText(score, { exact: true })).toHaveCSS('font-size', '22px')
+      await page.getByRole('button', { name: '企業一覧に戻る' }).click()
+
+      await page.getByRole('button', { name: /お気に入りだけ/ }).click()
+      await expect(page.locator('caption').getByText(/^業界・職種・総合の適合度/)).toHaveCSS('font-size', '14px')
     }
   })
 
