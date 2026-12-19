@@ -4,7 +4,6 @@ import { Box, CircularProgress, Typography, type SxProps, type Theme } from '@mu
 
 type PageLoadingProps = {
   message?: string
-  showBrand?: boolean
   fullScreen?: boolean
   spinnerSize?: number
   sx?: SxProps<Theme>
@@ -12,7 +11,6 @@ type PageLoadingProps = {
 
 export function PageLoading({
   message = '読み込み中...',
-  showBrand = true,
   fullScreen = true,
   spinnerSize,
   sx = [],
@@ -30,15 +28,10 @@ export function PageLoading({
         justifyContent: 'center',
         gap: 2,
         ...(fullScreen
-          ? { minHeight: '100vh', bgcolor: '#f5f5f5' }
+          ? { minHeight: 'var(--student-content-height, 100dvh)', bgcolor: '#f5f5f5' }
           : { flex: 1, minHeight: 240, width: '100%' }),
       }, ...(Array.isArray(sx) ? sx : [sx])]}
     >
-      {showBrand && (
-        <Typography variant="h6" sx={{ fontWeight: 700, color: 'primary.main' }}>
-          IT業界キャリアエージェント
-        </Typography>
-      )}
       <CircularProgress color="primary" size={spinnerSize} aria-hidden />
       <Typography variant="body2" color="text.secondary">
         {message}

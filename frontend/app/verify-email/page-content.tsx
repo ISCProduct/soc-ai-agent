@@ -46,7 +46,7 @@ function VerifyEmailContent() {
     <Box sx={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', bgcolor: 'background.default' }}>
       <Paper sx={{ p: { xs: 2, sm: 4 }, maxWidth: 440, width: '100%', textAlign: 'center', borderRadius: 2 }}>
         {status === 'loading' && (
-          <PageLoading message="認証中..." fullScreen={false} showBrand={false} sx={{ minHeight: 80 }} />
+          <PageLoading message="認証中..." fullScreen={false} sx={{ minHeight: 80 }} />
         )}
         {status === 'success' && (
           <>
@@ -83,7 +83,7 @@ export default function PageContent() {
       fallback={
         <Box sx={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', bgcolor: 'background.default' }}>
           <Paper sx={{ p: { xs: 2, sm: 4 }, maxWidth: 440, width: '100%', textAlign: 'center', borderRadius: 2 }}>
-            <PageLoading message="認証中..." fullScreen={false} showBrand={false} sx={{ minHeight: 80 }} />
+            <PageLoading message="認証中..." fullScreen={false} sx={{ minHeight: 80 }} />
           </Paper>
         </Box>
       }

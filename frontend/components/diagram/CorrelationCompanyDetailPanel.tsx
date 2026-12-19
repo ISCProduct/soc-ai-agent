@@ -113,7 +113,7 @@ export default function CorrelationCompanyDetailPanel({
 
       <Box sx={{ p: 2, flex: 1, overflow: 'auto', minHeight: 0 }}>
         {loading && (
-          <PageLoading message="企業情報を読み込み中" fullScreen={false} showBrand={false} />
+          <PageLoading message="企業情報を読み込み中" fullScreen={false} />
         )}
 
         {!loading && error && (

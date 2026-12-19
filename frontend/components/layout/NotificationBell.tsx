@@ -22,10 +22,10 @@ import {
 import { visuallyHidden } from '@mui/utils'
 import NotificationsNoneIcon from '@mui/icons-material/NotificationsNone'
 import CloseIcon from '@mui/icons-material/Close'
-import { authService } from '@/lib/auth'
 import { formatDateTime } from '@/lib/i18n/format'
-import { shouldShowStudentBottomNav } from '@/lib/sidebar-nav'
+import { getStudentHeaderKind } from '@/lib/sidebar-nav'
 import { useInterviewSessionActive } from '@/app/interview/sessionChrome'
+import { useHasStoredUser } from './useHasStoredUser'
 import {
   NOTIFICATIONS_CHANGED_EVENT,
   NOTIFICATION_KIND_LABELS,
@@ -52,17 +52,31 @@ function formatTime(iso: string): string {
 
 /**
  * ヘッダのベルと未読バッジ（#2033）。締切・選考結果・スカウト・先生の案内を見落とさないようにする。
- * 学生の画面（下のナビと同じ範囲）で、ログイン中だけ右上に出す。AI 面接の本番中は操作の邪魔になるので隠す。
+ * 学生の画面（下のナビと同じ範囲）で、ログイン中だけ出す。AI 面接の本番中は操作の邪魔になるので隠す。
  */
 export function NotificationBell({ placement = 'global' }: { placement?: 'global' | 'inline' }) {
   const pathname = usePathname()
   const theme = useTheme()
-  const mobile = useMediaQuery(theme.breakpoints.down('md'))
-  const inline = placement === 'inline'
-  const mobileCorrelation = mobile && pathname === '/correlation-diagram'
-  const router = useRouter()
+  const desktop = useMediaQuery(theme.breakpoints.up('md'))
   const interviewSessionActive = useInterviewSessionActive()
-  const [loggedIn, setLoggedIn] = useState(false)
+  const { mounted, storedUser } = useHasStoredUser()
+  const inline = placement === 'inline'
+  const header = getStudentHeaderKind(pathname)
+  const expectedPlacement = header === 'mobile-page' && desktop ? 'global' : 'inline'
+
+  if (header === 'hidden' || interviewSessionActive) return null
+  if (placement !== expectedPlacement) return null
+  if (!mounted) {
+    return inline ? <Box aria-hidden="true" sx={{ width: 44, height: 44, flexShrink: 0 }} /> : null
+  }
+  if (!storedUser || storedUser.is_admin) return null
+
+  // 別画面や別の幅に切り替わったときは、古いボタンに紐づく一覧を閉じる。
+  return <NotificationBellContent key={`${pathname}:${desktop}:${storedUser.user_id}`} inline={inline} />
+}
+
+function NotificationBellContent({ inline }: { inline: boolean }) {
+  const router = useRouter()
   const [unread, setUnread] = useState(0)
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
   const [items, setItems] = useState<AppNotification[]>([])
@@ -73,15 +87,6 @@ export function NotificationBell({ placement = 'global' }: { placement?: 'global
   const [hasMore, setHasMore] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
 
-  const visible = loggedIn && !interviewSessionActive && (pathname === '/' || shouldShowStudentBottomNav(pathname))
-    && (inline ? mobileCorrelation : !mobileCorrelation)
-
-  useEffect(() => {
-    const user = authService.getStoredUser()
-    // トークンは httpOnly Cookie にだけあり JS からは見えない（SOCAIAGENT-683）。保存済みのユーザーで判定する
-    setLoggedIn(Boolean(user && !user.is_admin))
-  }, [pathname])
-
   const refreshCount = useCallback(async () => {
     try {
       setUnread(await fetchUnreadCount())
@@ -91,7 +96,6 @@ export function NotificationBell({ placement = 'global' }: { placement?: 'global
   }, [])
 
   useEffect(() => {
-    if (!visible) return
     void refreshCount()
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') void refreshCount()
@@ -102,7 +106,7 @@ export function NotificationBell({ placement = 'global' }: { placement?: 'global
       clearInterval(timer)
       window.removeEventListener('focus', onFocus)
     }
-  }, [visible, refreshCount])
+  }, [refreshCount])
 
   const loadList = useCallback(async () => {
     const request = ++listRequest.current
@@ -144,14 +148,13 @@ export function NotificationBell({ placement = 'global' }: { placement?: 'global
 
   // ホームのお知らせで既読にしたら、バッジ（と開いている一覧）も取り直す
   useEffect(() => {
-    if (!visible) return
     const onChanged = () => {
       void refreshCount()
       if (anchor) void loadList()
     }
     window.addEventListener(NOTIFICATIONS_CHANGED_EVENT, onChanged)
     return () => window.removeEventListener(NOTIFICATIONS_CHANGED_EVENT, onChanged)
-  }, [visible, anchor, refreshCount, loadList])
+  }, [anchor, refreshCount, loadList])
 
   const open = (e: MouseEvent<HTMLElement>) => {
     setAnchor(e.currentTarget)
@@ -188,8 +191,6 @@ export function NotificationBell({ placement = 'global' }: { placement?: 'global
     }
   }
 
-  if (!visible) return null
-
   return (
     <>
       <Tooltip title="通知">
@@ -206,8 +207,13 @@ export function NotificationBell({ placement = 'global' }: { placement?: 'global
             right: inline ? undefined : 8,
             zIndex: inline ? undefined : (theme) => theme.zIndex.appBar + 1,
             bgcolor: 'background.paper',
-            boxShadow: inline ? 0 : 1,
-            ...(inline ? { width: 44, height: 44, borderRadius: '12px', border: '1px solid', borderColor: 'divider', color: 'text.secondary', flexShrink: 0 } : {}),
+            width: 44,
+            height: 44,
+            flexShrink: 0,
+            borderRadius: 1,
+            border: '1px solid',
+            borderColor: 'divider',
+            color: 'text.secondary',
             '&:hover': { bgcolor: 'background.paper' },
           }}
         >
@@ -222,12 +228,20 @@ export function NotificationBell({ placement = 'global' }: { placement?: 'global
         onClose={() => setAnchor(null)}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
         transformOrigin={{ vertical: 'top', horizontal: 'right' }}
-        slotProps={{ paper: { ...(inline ? { role: 'dialog', 'aria-label': '通知一覧' } : {}), sx: { width: { xs: 'calc(100vw - 32px)', sm: 360 }, maxHeight: inline ? 'calc(100dvh - 160px)' : 480, ...(inline ? { mt: 1, borderRadius: '12px' } : {}) } } }}
+        slotProps={{
+          paper: {
+            role: 'dialog',
+            'aria-label': '通知一覧',
+            sx: { width: { xs: 'calc(100vw - 32px)', sm: 360 }, maxHeight: 'min(480px, calc(100dvh - 160px))', mt: 1, borderRadius: 1 },
+          },
+        }}
       >
         <Stack direction="row" sx={{ px: 2, py: 1.5, alignItems: 'center', justifyContent: 'space-between' }}>
           <Typography variant="subtitle1" component="h2" fontWeight={600}>通知</Typography>
-          <Button size="small" onClick={() => void readAll()} disabled={unread === 0} sx={inline ? { minHeight: 44, ml: 'auto' } : undefined}>すべて既読にする</Button>
-          {inline && <IconButton aria-label="通知を閉じる" onClick={() => setAnchor(null)} sx={{ width: 44, height: 44 }}><CloseIcon /></IconButton>}
+          <Button size="small" onClick={() => void readAll()} disabled={unread === 0} sx={{ minHeight: 44, ml: 'auto' }}>すべて既読にする</Button>
+          <IconButton aria-label="通知を閉じる" onClick={() => setAnchor(null)} sx={{ width: 44, height: 44, flexShrink: 0 }}>
+            <CloseIcon />
+          </IconButton>
         </Stack>
         <ErrorAlert error={actionError} onClose={() => setActionError('')} sx={{ mx: 2, mb: 1 }} />
         {loadError && (

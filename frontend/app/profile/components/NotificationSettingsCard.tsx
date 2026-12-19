@@ -122,7 +122,7 @@ export function NotificationSettingsCard() {
         </Typography>
 
         {loading ? (
-          <PageLoading message="通知設定を読み込み中" fullScreen={false} showBrand={false} sx={{ minHeight: 96 }} />
+          <PageLoading message="通知設定を読み込み中" fullScreen={false} sx={{ minHeight: 96 }} />
         ) : loadFailed || !settings ? (
           <Alert role="alert" severity="error">
             設定の取得に失敗しました。ページを再読み込みしてください。

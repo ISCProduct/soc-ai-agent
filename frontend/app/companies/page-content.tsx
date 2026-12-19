@@ -165,7 +165,7 @@ export default function CompanySearchPage() {
   const pageCount = result ? Math.max(1, Math.ceil(result.total / COMPANY_SEARCH_PAGE_SIZE)) : 1
 
   return (
-    <Box sx={{ minHeight: '100vh', bgcolor: 'background.default' }}>
+    <Box sx={{ minHeight: 'var(--student-content-height, 100dvh)', bgcolor: 'background.default' }}>
       <Container maxWidth="md" sx={{ py: 3, pb: { xs: 12, md: 4 } }}>
         <Typography variant="h5" component="h1" fontWeight="bold" gutterBottom>企業を探す</Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>

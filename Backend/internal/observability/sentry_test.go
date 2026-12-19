@@ -1,9 +1,6 @@
 package observability
 
 import (
-	"os"
-	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -103,39 +100,6 @@ func TestScrubEvent_短いメッセージはそのまま(t *testing.T) {
 	}
 }
 
-// 秘匿ヘッダーの一覧は frontend(lib/sentry.ts)と Backend の2箇所にある。
-// 片方へ足して他方を忘れると、同じヘッダーが一方の Sentry にだけ残る
-// （X-Origin-Token で実際に起きた）。両者を突き合わせて食い違いで落とす。
-func TestSensitiveHeaders_フロントと同期(t *testing.T) {
-	src, err := os.ReadFile(filepath.Join("..", "..", "..", "frontend", "lib", "sentry.ts"))
-	if err != nil {
-		t.Fatalf("frontend/lib/sentry.ts を読めない（移動したならこのテストも直す）: %v", err)
-	}
-	block := regexp.MustCompile(`(?s)SENSITIVE_HEADERS = new Set\(\[(.*?)\]\)`).FindSubmatch(src)
-	if block == nil {
-		t.Fatal("frontend/lib/sentry.ts の SENSITIVE_HEADERS を見つけられない")
-	}
-
-	front := map[string]bool{}
-	for _, m := range regexp.MustCompile(`'([^']+)'`).FindAllSubmatch(block[1], -1) {
-		front[string(m[1])] = true
-	}
-	if len(front) == 0 {
-		t.Fatal("frontend 側のヘッダーを1つも抽出できていない（記法が変わった可能性）")
-	}
-
-	for h := range front {
-		if !sensitiveHeaders[h] {
-			t.Errorf("frontend にだけある: %s（Backend の sensitiveHeaders にも足す）", h)
-		}
-	}
-	for h := range sensitiveHeaders {
-		if !front[h] {
-			t.Errorf("Backend にだけある: %s（frontend の SENSITIVE_HEADERS にも足す）", h)
-		}
-	}
-}
-
 func TestTracesSampleRateFromEnv(t *testing.T) {
 	tests := []struct {
 		name string
@@ -179,8 +143,8 @@ func TestTracesSampler(t *testing.T) {
 		{"/metrics も送らない", sentry.SamplingContext{Span: span("GET /metrics", sentry.SourceRoute)}, 0},
 		// ルートに一致しない(=スキャン等の404)と生のパスが名前になり種類が無限に増える
 		{"ルートに一致しないリクエストは送らない", sentry.SamplingContext{Span: span("GET /wp-login.php", sentry.SourceURL)}, 0},
-		{"親が送ると決めたトレースは続ける", sentry.SamplingContext{Span: span("GET /api/me", sentry.SourceRoute), ParentSampled: sentry.SampledTrue}, 1},
-		{"親が送らないと決めたトレースは送らない", sentry.SamplingContext{Span: span("GET /api/me", sentry.SourceRoute), ParentSampled: sentry.SampledFalse}, 0},
+		{"上流が送らないと伝えても設定した率", sentry.SamplingContext{Span: span("GET /api/me", sentry.SourceRoute), ParentSampled: sentry.SampledFalse}, rate},
+		{"上流が送ると伝えても設定した率", sentry.SamplingContext{Span: span("GET /api/me", sentry.SourceRoute), ParentSampled: sentry.SampledTrue}, rate},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -181,7 +181,6 @@ function AuthorizedPageContent() {
           <PageLoading
             message="インデックスの状況を読み込み中"
             fullScreen={false}
-            showBrand={false}
             spinnerSize={24}
             sx={{ minHeight: 0, mt: 2, flexDirection: 'row', gap: 1 }}
           />

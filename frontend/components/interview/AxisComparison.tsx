@@ -133,7 +133,7 @@ export default function AxisComparison({ points }: AxisComparisonProps) {
             <Alert role="alert" severity="info">異なる2回を選んでください。</Alert>
           ) : null}
           {loading ? (
-            <PageLoading message="比較を読み込み中" fullScreen={false} showBrand={false} sx={{ minHeight: 200 }} />
+            <PageLoading message="比較を読み込み中" fullScreen={false} sx={{ minHeight: 200 }} />
           ) : error ? (
             <ErrorState title={error} onRetry={() => setRetryToken((current) => current + 1)} retryLabel="再試行" />
           ) : result ? (

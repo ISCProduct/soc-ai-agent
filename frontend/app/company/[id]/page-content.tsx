@@ -161,7 +161,7 @@ export default function PageContent() {
 
   if (loadStatus === 'loading') {
     return (
-      <Box sx={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', bgcolor: 'background.default' }}>
+      <Box sx={{ minHeight: 'var(--student-content-height, 100dvh)', display: 'flex', alignItems: 'center', justifyContent: 'center', bgcolor: 'background.default' }}>
         <Typography color="text.secondary">読み込み中...</Typography>
       </Box>
     )
@@ -169,7 +169,7 @@ export default function PageContent() {
 
   if (loadStatus === 'error') {
     return (
-      <Box sx={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+      <Box sx={{ minHeight: 'var(--student-content-height, 100dvh)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         <Stack spacing={2} alignItems="center">
           <Typography variant="h5" fontWeight={700}>企業情報の取得に失敗しました</Typography>
           <Typography color="text.secondary">ネットワークまたはサーバーエラーが発生しました</Typography>
@@ -188,7 +188,7 @@ export default function PageContent() {
 
   if (loadStatus === 'not_found' || !company) {
     return (
-      <Box sx={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+      <Box sx={{ minHeight: 'var(--student-content-height, 100dvh)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         <Stack spacing={2} alignItems="center">
           <Typography variant="h5" fontWeight={700}>企業が見つかりません</Typography>
           <Button startIcon={<ArrowBackIcon />} variant="contained" onClick={() => router.back()}>
@@ -204,7 +204,7 @@ export default function PageContent() {
   const showJobPositions = jobPositionsState.status !== 'ok' || jobPositionsState.positions.length > 0
 
   return (
-    <Box sx={{ minHeight: '100vh', bgcolor: 'background.default' }}>
+    <Box sx={{ minHeight: 'var(--student-content-height, 100dvh)', bgcolor: 'background.default' }}>
       <Box sx={{ borderBottom: '1px solid', borderColor: 'divider', bgcolor: 'background.paper' }}>
         <Box sx={{ maxWidth: 1000, mx: 'auto', px: 2, py: 1.5 }}>
           <Button startIcon={<ArrowBackIcon />} onClick={() => router.back()}>

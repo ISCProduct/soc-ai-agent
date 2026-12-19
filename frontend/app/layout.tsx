@@ -9,6 +9,7 @@ import { SkipToContentLink } from '@/components/layout/SkipToContentLink'
 import { Analytics } from '@vercel/analytics/react'
 // Vercelでホスティングされるまで実データは収集されない(AWS ECSデプロイのため現状は未計測)
 import { SpeedInsights } from '@vercel/speed-insights/next'
+import { SentryClientInit } from '@/components/providers/SentryClientInit'
 import { DEFAULT_LOCALE, createTranslator, htmlLang, ogLocale } from '@/lib/i18n'
 
 // 文言は辞書（messages/ja.json の metadata）が正本。言語は lib/i18n の既定値から決める（SOCAIAGENT-595）。
@@ -46,12 +47,15 @@ export default function RootLayout({
         <meta charSet="UTF-8" />
       </head>
       <body>
+        <SentryClientInit />
         <MuiProvider>
           {/* キーボード利用者が最初の Tab で本文へ移れるようにする（#2215） */}
           <SkipToContentLink />
-          <StudentSidebarLayout>{children}</StudentSidebarLayout>
-          <NotificationBell />
-          <GlobalNavMenu />
+          <StudentSidebarLayout>
+            <GlobalNavMenu />
+            {children}
+            <NotificationBell />
+          </StudentSidebarLayout>
           <StudentBottomNav />
         </MuiProvider>
         <Analytics />

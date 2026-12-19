@@ -84,17 +84,13 @@ func tracesSampleRateFromEnv() float64 {
 var untracedPaths = map[string]bool{"/health": true, "/healthz": true, "/metrics": true}
 
 // tracesSampler は送るトレースを選ぶ。
-//   - 上流（frontend）が送ると決めたトレースは続ける。途中で切れると画面で繋がらない
+//   - 上流の判断（sentry-trace ヘッダー）は使わない。frontend はトレースを送らず tracesSampleRate: 0 で
+//     「送らない」を伝えてくるため、従うと Backend のトレースも全部止まる。外から「送る」を付けて
+//     全件送らせることもできてしまう
 //   - ルートに一致しないリクエスト（スキャン等の404）は生のパスが名前になり種類が無限に増えるので送らない
 //   - ヘルスチェックは送らない
 func tracesSampler(rate float64) sentry.TracesSampler {
 	return func(ctx sentry.SamplingContext) float64 {
-		switch ctx.ParentSampled {
-		case sentry.SampledTrue:
-			return 1
-		case sentry.SampledFalse:
-			return 0
-		}
 		if ctx.Span == nil || ctx.Span.Source != sentry.SourceRoute {
 			return 0
 		}
@@ -106,9 +102,7 @@ func tracesSampler(rate float64) sentry.TracesSampler {
 }
 
 // sensitiveHeaders は Sentry へ送ってはいけないリクエストヘッダー（小文字）。
-// frontend の `frontend/lib/sentry.ts` の SENSITIVE_HEADERS と同じ集合にすること。
-// 片方だけ直して他方を忘れる事故が実際に起きたため、TestSensitiveHeaders_フロントと同期
-// が両者の突き合わせで落ちる。
+// frontend は送信イベントを許可リストで組み立て、ヘッダーを一切送らない。
 var sensitiveHeaders = map[string]bool{
 	"authorization":        true,
 	"cookie":               true,

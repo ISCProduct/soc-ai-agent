@@ -66,7 +66,6 @@ function AuthorizedPageContent({ adminEmail }: { adminEmail: string }) {
           <PageLoading
             message="コストを読み込み中"
             fullScreen={false}
-            showBrand={false}
             spinnerSize={20}
             sx={{ flex: 'none', minHeight: 0, width: 'auto', flexDirection: 'row', alignSelf: 'flex-start', gap: 1 }}
           />

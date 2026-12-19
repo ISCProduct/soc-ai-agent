@@ -394,7 +394,7 @@ function AuthorizedPageContent() {
         </Alert>
       )}
 
-      {!loaded && !loadError && <PageLoading message="企業情報を読み込み中" fullScreen={false} showBrand={false} />}
+      {!loaded && !loadError && <PageLoading message="企業情報を読み込み中" fullScreen={false} />}
       {loaded && (
       <Stack spacing={2}>
         <TextField label="企業名" value={name} onChange={(e) => setField('name', e.target.value)} required />

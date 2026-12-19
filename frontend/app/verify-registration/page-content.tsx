@@ -91,7 +91,7 @@ function VerifyRegistrationContent() {
 
   if (verifying) {
     return (
-      <PageLoading message="登録情報を確認中..." showBrand={false} sx={{ bgcolor: 'background.default' }} />
+      <PageLoading message="登録情報を確認中..." sx={{ bgcolor: 'background.default' }} />
     )
   }
 
@@ -205,7 +205,7 @@ function VerifyRegistrationContent() {
 export default function PageContent() {
   return (
     <Suspense
-      fallback={<PageLoading message="登録情報を確認中..." showBrand={false} sx={{ bgcolor: 'background.default' }} />}
+      fallback={<PageLoading message="登録情報を確認中..." sx={{ bgcolor: 'background.default' }} />}
     >
       <VerifyRegistrationContent />
     </Suspense>

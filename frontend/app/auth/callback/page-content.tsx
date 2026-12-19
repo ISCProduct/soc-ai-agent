@@ -124,13 +124,13 @@ function OAuthCallbackContent() {
   }
 
   return (
-    <PageLoading message="認証中..." showBrand={false} sx={{ bgcolor: 'background.default' }} />
+    <PageLoading message="認証中..." sx={{ bgcolor: 'background.default' }} />
   )
 }
 
 export default function PageContent() {
   return (
-    <Suspense fallback={<PageLoading showBrand={false} sx={{ bgcolor: 'background.default' }} />}>
+    <Suspense fallback={<PageLoading sx={{ bgcolor: 'background.default' }} />}>
       <OAuthCallbackContent />
     </Suspense>
   )

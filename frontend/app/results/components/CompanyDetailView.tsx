@@ -26,7 +26,7 @@ const DETAIL_TABS_ID = 'company-detail'
 const CompanyRelationDiagram = dynamic(() => import('./CompanyRelationDiagram'), {
   ssr: false,
   loading: () => (
-    <PageLoading message="企業の関係図を読み込み中" fullScreen={false} showBrand={false} sx={{ minHeight: { xs: 320, sm: 450, md: 600 } }} />
+    <PageLoading message="企業の関係図を読み込み中" fullScreen={false} sx={{ minHeight: { xs: 320, sm: 450, md: 600 } }} />
   ),
 })
 
@@ -56,7 +56,7 @@ export default function CompanyDetailView({
 }: CompanyDetailViewProps) {
   return (
     <Box sx={{
-      height: '100vh',
+      height: 'var(--student-content-height, 100dvh)',
       display: 'flex',
       flexDirection: 'column',
       overflow: 'hidden',

@@ -2,11 +2,12 @@
 
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { Box, Button, Typography } from '@mui/material'
+import { Box, Button, Stack, Typography } from '@mui/material'
 import AddIcon from '@mui/icons-material/Add'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import FileDownloadIcon from '@mui/icons-material/FileDownload'
 import { ErrorAlert } from '@/components/common/ErrorAlert'
+import { StudentHeaderActions } from '@/components/layout/GlobalNavMenu'
 import { ErrorState } from '@/components/common/ErrorState'
 import { BottomNavSpacer } from '@/components/common/BottomNavSpacer'
 import { ConfirmDialog } from '@/components/common/ConfirmDialog'
@@ -82,22 +83,25 @@ export default function PageContent() {
   return (
     <Box sx={scheduleFrameSx}>
       <Box sx={scheduleContentSx}>
+        {/* 通知ベルとメニューは1段目に置き、予定の操作と重ねない（SOCAIAGENT-851）。 */}
         <Box component="header" sx={{
           display: 'grid', alignItems: 'center', gap: { xs: 0.5, sm: 1 },
           gridTemplateColumns: 'minmax(0, 1fr) auto auto',
-          gridTemplateAreas: { xs: '"back export export" "title title add"', sm: '"back back back" "title export add"' },
+          gridTemplateAreas: { xs: '"back actions actions" "title title title" ". export add"', sm: '"back actions actions" "title export add"' },
           mb: 3, pb: 2, borderBottom: 1, borderColor: UI.rule,
         }}>
           <Button color="inherit" startIcon={<ArrowBackIcon />} onClick={() => router.back()} aria-label="前のページに戻る"
             sx={{ gridArea: 'back', justifySelf: 'start', minHeight: TOUCH_TARGET_MIN }}>
             戻る
           </Button>
+          <Stack direction="row" spacing={1} alignItems="center" sx={{ gridArea: 'actions', justifySelf: 'end' }}>
+            <StudentHeaderActions />
+          </Stack>
           <Typography variant="h4" component="h1" sx={{ gridArea: 'title', fontSize: { xs: '1.25rem', sm: '1.75rem' } }}>
             選考スケジュール
           </Typography>
-          {/* スマホの1段目は右上の通知ベルの幅を空ける。 */}
           <Button startIcon={<FileDownloadIcon />} onClick={handleExport}
-            sx={{ gridArea: 'export', justifySelf: 'end', minHeight: TOUCH_TARGET_MIN, mr: { xs: 6, sm: 0 } }}>
+            sx={{ gridArea: 'export', justifySelf: 'end', minHeight: TOUCH_TARGET_MIN }}>
             予定を書き出す
           </Button>
           <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => schedules.openCreateDialog()}

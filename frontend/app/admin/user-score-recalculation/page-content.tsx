@@ -49,7 +49,7 @@ export default function PageContent() {
         </Alert>
       )}
       {loading ? (
-        <PageLoading message="再計算の情報を読み込み中" fullScreen={false} showBrand={false} />
+        <PageLoading message="再計算の情報を読み込み中" fullScreen={false} />
       ) : (
         <Stack spacing={2}>
           {preview && (

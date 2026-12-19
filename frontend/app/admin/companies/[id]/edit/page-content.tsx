@@ -310,7 +310,7 @@ function AuthorizedPageContent() {
       )}
 
       {!loaded ? (
-        !loadError && <PageLoading message="企業情報を読み込み中" fullScreen={false} showBrand={false} />
+        !loadError && <PageLoading message="企業情報を読み込み中" fullScreen={false} />
       ) : !profile.techAspectEnabled ? (
         <Alert severity="info" sx={{ mb: 2 }}>
           {profile.techDisabledMessage || 'この業界では技術情報の登録は不要です。'}

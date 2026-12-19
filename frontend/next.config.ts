@@ -1,5 +1,6 @@
+import { readdirSync } from 'node:fs'
+import { join } from 'node:path'
 import type { NextConfig } from 'next'
-import { withSentryConfig } from '@sentry/nextjs/config'
 
 const isDev = process.env.NODE_ENV === 'development'
 
@@ -74,8 +75,16 @@ const interviewCspHeader = {
   value: cspValue({ wasm: true }),
 }
 
+// Sentry にはリクエストのパスを渡さず、ビルド時に確定したルート名だけを送る。
+const sentryRoutes = readdirSync(join(__dirname, 'app'), { encoding: 'utf8', recursive: true })
+  .map((file) => file.replaceAll('\\', '/'))
+  .filter((file) => /(?:^|\/)(?:page|route)\.[jt]sx?$/.test(file))
+  .map((file) => '/' + file.split('/').slice(0, -1)
+    .filter((segment) => !segment.startsWith('(')).join('/'))
+
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  env: { NEXT_PUBLIC_SENTRY_ROUTES: sentryRoutes.sort().join('\n') },
   experimental: {
     // ミドルウェア（middleware.ts）は全パスに掛かり、通る本文を既定 10MB で切り詰める。
     // 切り詰められた multipart は Backend で壊れたフォームになり 400 になる（SOCAIAGENT-844）。
@@ -118,12 +127,4 @@ const nextConfig: NextConfig = {
   },
 }
 
-// ビルド時にルート表を埋め込み、ブラウザの pageload / navigation をルート名（/company/[id] など）で
-// 記録させる（SOCAIAGENT-1022）。無いと名前が全部 "Pageload" / "Navigation" になり、ページ別に見られない。
-// ソースマップのアップロードとリリース作成は認証トークンが要るので行わない。ビルドの利用統計も送らない。
-export default withSentryConfig(nextConfig, {
-  silent: true,
-  telemetry: false,
-  sourcemaps: { disable: true },
-  release: { create: false, finalize: false },
-})
+export default nextConfig
