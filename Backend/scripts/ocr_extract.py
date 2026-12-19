@@ -63,6 +63,8 @@ GARBLED_RATIO = 0.1  # 置換文字・私用領域の文字がこの割合を超
 MAX_PAGE_CHARS = 20000  # 1ページの文字データの上限。超えたら OCR（出力が画像の大きさで抑えられる）
 MIN_VISIBLE_SIZE = 4  # これ未満(pt)の文字は人には読めない
 WHITE_LEVEL = 0.95  # 塗りの色の各成分がこれ以上なら白い文字とみなす
+COVER_RATIO = 0.5  # 文字より後に描いた塗り・画像・注釈が、1文字の面積のこの割合以上を覆えば隠れているとみなす
+COVER_MIN_OPACITY = 0.5  # これ未満の不透明度の塗り（蛍光ペンなど）は文字が透けて見えるので覆いとみなさない
 
 # 文字データの読み方。MuPDF が字幅から空白を補わない（「2 0 0 4 年」のように数字が割れると伏字をすり抜ける）。
 # 画像は読まない（type=1 のブロックは使わないので重いだけ）。
@@ -101,13 +103,13 @@ def text_layer_lines(page):
     return lines
 
 
-def has_hidden_text(page):
+def has_hidden_text(traces):
     """人に見えない文字（描画しない・透明・白・極小）があるか。
 
     OCR は描画後の画像を読むので、見えない文字は AI に届かなかった。文字データの経路でもそれを保つため、
     あれば OCR に回す（白地以外に白い文字を置いた正当なデザインも OCR になるが、元の動きに戻るだけ）。
     """
-    for trace in page.get_texttrace():
+    for trace in traces:
         if trace["type"] == 3 or trace.get("opacity", 1) == 0 or trace["size"] < MIN_VISIBLE_SIZE:
             return True
         color = trace["color"]
@@ -117,8 +119,43 @@ def has_hidden_text(page):
     return False
 
 
+def _opaque(value):
+    return (1 if value is None else value) >= COVER_MIN_OPACITY
+
+
+def has_covered_text(page, traces):
+    """文字より後に描いた塗り・画像・注釈が、文字を覆っているか（黒塗りなど）。
+
+    OCR は描画後の画像を読むので、黒塗りの下の文字は AI に届かなかった。文字データの経路でもそれを保つ。
+    描いた順は seqno で比べる（get_texttrace / get_drawings の seqno と get_bboxlog の並びは同じ番号）。
+    注釈（黒い四角の注釈など）も本文の後の描画として get_drawings / get_bboxlog に入る（1.20.2 で確認）。
+    下線や罫線は1文字の一部しか覆わないので、文字の面積の COVER_RATIO 以上を覆うものだけを数える。
+    """
+    covers = []  # (描いた順, 範囲)
+    for d in page.get_drawings():
+        if d.get("fill") is not None and _opaque(d.get("fill_opacity")):
+            covers.append((d["seqno"], fitz.Rect(d["rect"])))
+        # 線は太いペンでなぞった黒塗りを拾う。四角の枠（表の罫線）は中を覆わないので数えない
+        lines_only = all(item[0] in ("l", "c") for item in d["items"])
+        if d.get("color") is not None and d.get("width") and lines_only and _opaque(d.get("stroke_opacity")):
+            w = d["width"] / 2
+            covers.append((d["seqno"], fitz.Rect(d["rect"]) + (-w, -w, w, w)))
+    for seqno, (kind, rect) in enumerate(page.get_bboxlog()):
+        if kind in ("fill-image", "fill-imgmask", "fill-shade"):
+            covers.append((seqno, fitz.Rect(rect)))
+    for trace in traces:
+        later = [r for seqno, r in covers if seqno > trace["seqno"]]
+        later = [r for r in later if r.intersects(trace["bbox"])]
+        for char in trace["chars"] if later else ():
+            box = fitz.Rect(char[3])
+            area = box.get_area()
+            if area and any((box & r).get_area() >= COVER_RATIO * area for r in later):
+                return True
+    return False
+
+
 def needs_ocr(page, lines):
-    """このページを OCR に回すか。文字データが足りない・化けている・画像が主体・見えない文字があるなら True。"""
+    """このページを OCR に回すか。文字データが足りない・化けている・画像が主体・見えない文字や覆われた文字があるなら True。"""
     if page.rotation:
         return True  # 回転したページの座標換算は持たない。OCR は描画後の画像を読むので向きがそろう
     chars = re.sub(r"\s", "", "".join(text for text, _ in lines))
@@ -133,7 +170,8 @@ def needs_ocr(page, lines):
         image_area += (fitz.Rect(info["bbox"]) & page.rect).get_area()
     if image_area / page_area >= IMAGE_COVER_RATIO and len(chars) < IMAGE_PAGE_MAX_CHARS:
         return True
-    return has_hidden_text(page)
+    traces = page.get_texttrace()
+    return has_hidden_text(traces) or has_covered_text(page, traces)
 
 
 def text_layer_blocks(lines):

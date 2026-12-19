@@ -323,3 +323,80 @@ def test_page_over_the_char_limit_goes_to_ocr_without_building_lines(tmp_path, m
     pages = process_pdf(str(_text_pdf(tmp_path, [_PR])), get_ocr)
     assert pages[0]["source"] == "ocr"
     assert built == []
+
+
+_TEL = "電話番号 090-0000-0000"  # 架空の番号
+
+
+def _covered_pdf(tmp_path, cover, before=False):
+    """電話番号の行の番号部分（x=95〜200）に cover(page, rect) で何かを描く。before なら文字より先に描く。"""
+    doc = fitz.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_text((50, 60), _PR, fontname="japan", fontsize=9)
+    rect = fitz.Rect(95, 111, 200, 123)
+    if before:
+        cover(page, rect)
+    page.insert_text((50, 120), _TEL, fontname="japan", fontsize=9)
+    if not before:
+        cover(page, rect)
+    path = tmp_path / "covered.pdf"
+    doc.save(path)
+    return path
+
+
+def _black_box(page, rect):
+    page.draw_rect(rect, color=None, fill=(0, 0, 0))
+
+
+def _black_image(page, rect):
+    pix = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 10, 10), False)
+    pix.set_rect(pix.irect, (0, 0, 0))
+    page.insert_image(rect, pixmap=pix)
+
+
+def _black_annot(page, rect):
+    annot = page.add_rect_annot(rect)
+    annot.set_colors(stroke=(0, 0, 0), fill=(0, 0, 0))
+    annot.update()
+
+
+def _gray_background(page, rect):
+    page.draw_rect(rect, color=None, fill=(0.9, 0.9, 0.9))
+
+
+def _table_border(page, rect):
+    page.draw_rect(rect + (-3, -3, 3, 3), color=(0, 0, 0), width=0.5)
+
+
+def _marker_stroke(page, rect):
+    y = (rect.y0 + rect.y1) / 2
+    page.draw_line((rect.x0, y), (rect.x1, y), color=(0, 0, 0), width=rect.height)
+
+
+def _underline(page, rect):
+    page.draw_rect(fitz.Rect(rect.x0, rect.y1, rect.x1, rect.y1 + 0.8), color=None, fill=(0, 0, 0))
+
+
+def _highlight(page, rect):
+    shape = page.new_shape()
+    shape.draw_rect(rect)
+    shape.finish(color=None, fill=(1, 1, 0), fill_opacity=0.3)
+    shape.commit()
+
+
+def test_text_covered_by_a_later_fill_goes_to_ocr(tmp_path):
+    # 黒塗りの下の文字は画面では見えない。OCR と同じく AI に届けない
+    for cover in (_black_box, _black_image, _black_annot, _marker_stroke):
+        fake, get_ocr = _ocr_factory()
+        page = process_pdf(str(_covered_pdf(tmp_path, cover)), get_ocr)[0]
+        assert page["source"] == "ocr", cover.__name__
+        assert all("090" not in b["text"] for b in page["blocks"])
+
+
+def test_underline_highlight_and_background_keep_the_text_layer(tmp_path):
+    # 下線・表の罫線・半透明の蛍光ペン・文字より先に描いた背景（表の網掛け）では文字は見えている
+    for cover, before in ((_underline, False), (_table_border, False), (_highlight, False), (_gray_background, True)):
+        fake, get_ocr = _ocr_factory()
+        page = process_pdf(str(_covered_pdf(tmp_path, cover, before=before)), get_ocr)[0]
+        assert page["source"] == "text", cover.__name__
+        assert fake.calls == 0
