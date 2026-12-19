@@ -54,9 +54,7 @@ func InitSentry() (flush func(), enabled bool) {
 }
 
 // sensitiveHeaders は Sentry へ送ってはいけないリクエストヘッダー（小文字）。
-// frontend の `frontend/lib/sentry.ts` の SENSITIVE_HEADERS と同じ集合にすること。
-// 片方だけ直して他方を忘れる事故が実際に起きたため、TestSensitiveHeaders_フロントと同期
-// が両者の突き合わせで落ちる。
+// frontend は送信イベントを許可リストで組み立て、ヘッダーを一切送らない。
 var sensitiveHeaders = map[string]bool{
 	"authorization":        true,
 	"cookie":               true,
