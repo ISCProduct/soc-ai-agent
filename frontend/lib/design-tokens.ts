@@ -101,6 +101,19 @@ export const COMPANY_COLORS = {
   muted: '#3E4844',
 } as const
 
+/** 企業ポータルの高コントラスト配色。文字と操作色は白地で 4.5:1 以上。 */
+export const COMPANY_HIGH_CONTRAST_COLORS = {
+  forest: '#103B28',
+  amber: '#684303',
+  seal: '#7D1827',
+  info: '#004A75',
+  ground: '#FFFFFF',
+  paper: '#FFFFFF',
+  ink: '#000000',
+  rule: '#404040',
+  muted: '#262626',
+} as const
+
 /**
  * データ鮮度の段階。管理画面の一覧で最も繰り返し現れる意味づけ。
  *

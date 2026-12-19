@@ -11,6 +11,9 @@
 //	go run ./cmd/import-market-info --apply --backup before.json          # 書き込む
 //	go run ./cmd/import-market-info --restore before.json                 # 書き込む前に戻す
 //
+// staging・本番では GitHub Actions の「Import market info」から実行する（docs/wiki/company-data-import.md）。
+// そのときは --summary で社名を出さず、バックアップは --backup-s3-key で S3 に置く。
+//
 // 突き合わせの規則（正しさ優先。名前だけの一致は使わない）:
 //   - 企業の corporate_number と EDINET の提出者法人番号が完全一致したものだけが対象。
 //   - 「上場」→ is_listed=true。証券コード先頭4桁が東証の一覧にあれば市場区分も入れる（無ければ market_type は空。断定しない）。
@@ -42,6 +45,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"Backend/internal/importbackup"
 	"Backend/internal/models"
 )
 
@@ -67,13 +71,46 @@ func main() {
 	restore := flag.String("restore", "", "バックアップの企業を、書き込む前の状態に戻す")
 	overwrite := flag.Bool("overwrite", false, "既に市場情報がある企業も、差分があれば更新する")
 	allowProd := flag.Bool("allow-production", false, "本番・localhost 以外への書き込みを許す")
+	envFile := flag.String("env-file", "", "環境変数ファイル（staging の EC2 上で実行するときに明示）")
+	backupS3Key := flag.String("backup-s3-key", "", "バックアップを S3 にも置く key（company-data-import-backups/<APP_ENV>/<名前>.json。staging・本番の --apply で必須）")
+	restoreS3Key := flag.String("restore-s3-key", "", "S3 のバックアップから戻す（key は --backup-s3-key と同じ形式）")
+	summary := flag.Bool("summary", false, "件数と区分ごとの集計だけを出す（社名・企業 ID を出さない）")
 	flag.Parse()
 
-	loadEnv()
-	if *apply || *restore != "" {
-		if err := writeAllowed(*allowProd, dbHost(), os.Getenv("APP_ENV")); err != nil {
+	if *envFile != "" {
+		if err := godotenv.Load(*envFile); err != nil {
+			log.Fatalf("環境変数ファイルを読めません: %v", err)
+		}
+	} else {
+		loadEnv()
+	}
+	appEnv := os.Getenv("APP_ENV")
+	if *restore != "" && *restoreS3Key != "" {
+		log.Fatal("--restore と --restore-s3-key はどちらか一方だけ指定してください")
+	}
+	if *backupS3Key != "" && !*apply {
+		log.Fatal("--backup-s3-key は --apply と同時に指定してください")
+	}
+	if *apply && (appEnv == "staging" || appEnv == "production") && *backupS3Key == "" {
+		log.Fatal("staging・本番の --apply には --backup-s3-key が必要です（実行環境のファイルは残らないため）")
+	}
+	if *backupS3Key != "" {
+		if err := importbackup.ValidateKey(*backupS3Key, appEnv); err != nil {
 			log.Fatal(err)
 		}
+	}
+	if *apply || *restore != "" || *restoreS3Key != "" {
+		if err := writeAllowed(*allowProd, dbHost(), appEnv); err != nil {
+			log.Fatal(err)
+		}
+	}
+	if *restoreS3Key != "" {
+		path, cleanup, err := importbackup.Download(*restoreS3Key, appEnv)
+		if err != nil {
+			log.Fatalf("S3 のバックアップを取得できません: %v", err)
+		}
+		defer cleanup()
+		*restore = path
 	}
 	if *apply && *backup == "" {
 		log.Fatal("--apply には --backup が必要です（元に戻せるように）")
@@ -115,7 +152,7 @@ func main() {
 	for _, c := range refs {
 		decisions = append(decisions, decide(c, edinet, jpx))
 	}
-	writes := printReport(decisions, *overwrite)
+	writes := printReport(decisions, *overwrite, *summary)
 
 	if !*apply {
 		fmt.Println("\n確認のみです（DB には書き込んでいません）。書き込むには --apply --backup <ファイル> を付けてください。")
@@ -128,14 +165,20 @@ func main() {
 	if err := writeBackup(*backup, writes); err != nil {
 		log.Fatalf("バックアップに失敗: %v", err)
 	}
+	if *backupS3Key != "" {
+		if err := importbackup.Upload(*backup, *backupS3Key, appEnv); err != nil {
+			log.Fatalf("S3 にバックアップを置けません。DB は変更していません: %v", err)
+		}
+		fmt.Printf("S3 バックアップ: %s\n", *backupS3Key)
+	}
 	if err := applyWrites(db, writes); err != nil {
 		log.Fatalf("書き込みに失敗（全件ロールバック済み）: %v", err)
 	}
 	fmt.Printf("\n書き込みました: %d 社（バックアップ: %s）\n元に戻す: go run ./cmd/import-market-info --restore %s\n", len(writes), *backup, *backup)
 }
 
-// printReport は結果の内訳と出典の注意を出し、書き込む対象を返す。
-func printReport(ds []decision, overwrite bool) []backupRow {
+// printReport は結果の内訳と出典の注意を出し、書き込む対象を返す。summary のときは社名・企業 ID を出さない。
+func printReport(ds []decision, overwrite, summary bool) []backupRow {
 	var writes []backupRow
 	counts := map[string]int{}
 	var diffs []decision
@@ -152,7 +195,13 @@ func printReport(ds []decision, overwrite bool) []backupRow {
 		}
 	}
 	fmt.Printf("\n結果（対象 %d 社）: 新規 %d / 変更なし %d / 未確認 %d / 差分 %d\n", len(ds), counts[kindNew], counts[kindSame], counts[kindUnchecked], counts[kindDiff])
-	if len(diffs) > 0 {
+	byType := map[string]int{}
+	for _, w := range writes {
+		byType[marketTypeLabel(w.After)]++
+	}
+	fmt.Printf("書き込む %d 社の区分: プライム %d / スタンダード %d / グロース %d / 上場（市場不明） %d / 非上場 %d\n",
+		len(writes), byType["prime"], byType["standard"], byType["growth"], byType["listed"], byType["unlisted"])
+	if len(diffs) > 0 && !summary {
 		verb := "（--overwrite が無いので更新しません）"
 		if overwrite {
 			verb = "（--overwrite により更新します）"
@@ -164,6 +213,14 @@ func printReport(ds []decision, overwrite bool) []backupRow {
 	}
 	fmt.Println("\n【出典の表示について】取り込んだ値を画面に出す場合は、「出典: EDINET（金融庁）、日本取引所グループ」の表示が必要な可能性があります。利用規約の確認は人が行ってください。")
 	return writes
+}
+
+// marketTypeLabel は、集計に使う区分。上場で市場区分が分からないものは "listed" にまとめる。
+func marketTypeLabel(v marketValue) string {
+	if v.MarketType == "" && v.IsListed {
+		return "listed"
+	}
+	return v.MarketType
 }
 
 func fmtValue(v *marketValue) string {

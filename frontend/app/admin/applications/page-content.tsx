@@ -17,6 +17,7 @@ import {
   Typography,
 } from '@mui/material'
 import { authService } from '@/lib/auth'
+import { useRequireAdminRole } from '@/app/admin/hooks/useRequireAdminRole'
 import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContainer'
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader'
 import { AdminPanel, AdminPanelBody } from '@/components/admin/AdminPanel'
@@ -25,6 +26,7 @@ import { AdminTableWrapper } from '@/components/admin/AdminTableWrapper'
 import { StatusBadge } from '@/components/admin/StatusBadge'
 import { APPLICATION_STATUSES, STATUS_LABELS, adminNextStatuses } from '@/lib/application-status'
 import { SchoolFilterSelect } from '@/components/admin/SchoolFilterSelect'
+import type { SchoolAccessResolution } from '@/lib/admin/school-access'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ListSkeleton } from '@/components/common/ListSkeleton'
 
@@ -41,6 +43,11 @@ type AdminApplication = {
 const PAGE_SIZE = 50
 
 export default function PageContent() {
+  const user = useRequireAdminRole('adminOrStaff')
+  return user ? <AuthorizedPageContent /> : null
+}
+
+function AuthorizedPageContent() {
   const [applications, setApplications] = useState<AdminApplication[]>([])
   /** 条件に合う総件数。API は新しい順に PAGE_SIZE 件ずつ返す（SOCAIAGENT-739） */
   const [total, setTotal] = useState(0)
@@ -65,17 +72,10 @@ export default function PageContent() {
   const [schoolId, setSchoolId] = useState<number | undefined>(undefined)
   const [scopeReady, setScopeReady] = useState(false)
 
-  useEffect(() => {
-    const user = authService.getStoredUser()
-    if (!user?.is_admin && !user?.is_staff) {
-      window.location.href = '/'
-    }
-  }, [])
-
   // 学校アクセスの解決は SchoolFilterSelect に任せ、完了通知を受けて初回ロードする。
   // ページ側でも fetch すると /api/admin/me/school-access を二重に叩くことになる。
-  const handleScopeResolved = (failure?: string) => {
-    if (failure) setError(failure)
+  const handleScopeResolved = (result: SchoolAccessResolution) => {
+    if (!result.ok) setError(result.error)
     setScopeReady(true)
   }
 

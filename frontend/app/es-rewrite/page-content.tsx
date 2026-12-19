@@ -201,6 +201,7 @@ function ESRewriteContent() {
             setCompanyName={setCompanyName}
             loading={loading}
             error={error}
+            onDismissError={() => setError(null)}
             onSubmit={mode === 'review' ? handleReview : handleRewrite}
           />
 

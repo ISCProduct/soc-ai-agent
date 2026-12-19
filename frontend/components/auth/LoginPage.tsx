@@ -1,5 +1,6 @@
 'use client'
 
+import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { useState, useEffect } from 'react'
 import {
   Box,
@@ -78,6 +79,7 @@ const REASON_NOTICES: Record<string, { severity: 'info' | 'warning'; text: strin
 }
 
 export function LoginPage({ onAuthSuccess, initialTab = 0, loginErrorCode = null, reason = null }: LoginPageProps) {
+  const [dismissedLoginErrorCode, setDismissedLoginErrorCode] = useState<string | null>(null)
   const loginErrorMessage = loginErrorCode && Object.hasOwn(LOGIN_ERROR_MESSAGES, loginErrorCode) ? LOGIN_ERROR_MESSAGES[loginErrorCode] : null
   const [tabValue, setTabValue] = useState(initialTab)
   const [email, setEmail] = useState('')
@@ -208,10 +210,8 @@ export function LoginPage({ onAuthSuccess, initialTab = 0, loginErrorCode = null
             4万社から最適な企業を選定
           </Typography>
 
-          {loginErrorMessage && (
-            <Alert severity="error" sx={{ mb: 2 }}>
-              {loginErrorMessage}
-            </Alert>
+          {loginErrorCode !== dismissedLoginErrorCode && loginErrorMessage && (
+            <ErrorAlert error={loginErrorMessage} sx={{ mb: 2 }} onClose={() => setDismissedLoginErrorCode(loginErrorCode)} />
           )}
           {reasonNotice && (
             <Alert severity={reasonNotice.severity} sx={{ mb: 2 }}>
@@ -225,18 +225,7 @@ export function LoginPage({ onAuthSuccess, initialTab = 0, loginErrorCode = null
           )}
 
           {error && (
-            <Alert
-              severity="error"
-              sx={{ mb: 2 }}
-              action={
-                canResend ? (
-                  <Button color="inherit" size="small" disabled={loading || !EMAIL_PATTERN.test(email)} onClick={handleResendVerification}>
-                    認証メールを再送
-                  </Button>
-                ) : undefined
-              }
-            >
-              {error}
+            <ErrorAlert error={error} onClose={() => setError('')}>
               {guideUrl && (
                 <Box component="span" sx={{ display: 'block', mt: 1 }}>
                   <a href={guideUrl} className="auth-link">
@@ -244,7 +233,14 @@ export function LoginPage({ onAuthSuccess, initialTab = 0, loginErrorCode = null
                   </a>
                 </Box>
               )}
-            </Alert>
+              {canResend && (
+                <Box sx={{ mt: 1 }}>
+                  <Button color="inherit" size="small" disabled={loading || !EMAIL_PATTERN.test(email)} onClick={handleResendVerification}>
+                    認証メールを再送
+                  </Button>
+                </Box>
+              )}
+            </ErrorAlert>
           )}
           {resendNotice && (
             <Alert role="alert" severity="success" sx={{ mb: 2 }}>

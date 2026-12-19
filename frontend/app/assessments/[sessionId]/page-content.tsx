@@ -1,5 +1,7 @@
 'use client'
 
+import { ErrorState } from '@/components/common/ErrorState'
+import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import {
@@ -15,7 +17,6 @@ import {
   Stack,
   Typography,
 } from '@mui/material'
-import { Alert } from '@/components/common/Alert'
 import { ListSkeleton } from '@/components/common/ListSkeleton'
 import { BottomNavSpacer } from '@/components/common/BottomNavSpacer'
 import {
@@ -36,7 +37,8 @@ export default function PageContent() {
   const [answers, setAnswers] = useState<Record<string, number>>({})
   const [saveState, setSaveState] = useState<Record<string, SaveState>>({})
   const [page, setPage] = useState(0)
-  const [loadError, setLoadError] = useState<string | null>(null)
+  const [loadError, setLoadError] = useState<{ message: string; retryable: boolean } | null>(null)
+  const loadRequest = useRef(0)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   // 同じ問題への保存は直列に送る。後から選んだ値が先に届いて古い値で上書きされるのを防ぐ。
@@ -46,9 +48,12 @@ export default function PageContent() {
   const headingRef = useRef<HTMLHeadingElement>(null)
 
   const load = useCallback(async () => {
+    const request = ++loadRequest.current
     setLoadError(null)
+    setSession(null)
     try {
       const s = await assessmentApi<AssessmentSession>(`/sessions/${sessionId}`)
+      if (request !== loadRequest.current) return
       if (s.status === 'submitted') {
         router.replace(`/assessments/${sessionId}/result`)
         return
@@ -57,16 +62,18 @@ export default function PageContent() {
       setAnswers(s.answers ?? {})
       setPage(firstUnansweredPage(s))
     } catch (e) {
-      setLoadError(
-        e instanceof AssessmentApiError && e.status === 404
-          ? 'この検査は見つかりませんでした。一覧から選び直してください'
-          : '検査を読み込めませんでした',
-      )
+      if (request !== loadRequest.current) return
+      const missing = e instanceof AssessmentApiError && e.status === 404
+      setLoadError({
+        message: missing ? 'この検査は見つかりませんでした。一覧から選び直してください' : '検査を読み込めませんでした',
+        retryable: !missing,
+      })
     }
   }, [sessionId, router])
 
   useEffect(() => {
     void load()
+    return () => { ++loadRequest.current }
   }, [load])
 
   const answer = (questionId: number, value: number) => {
@@ -122,12 +129,8 @@ export default function PageContent() {
   if (loadError) {
     return (
       <Box sx={{ maxWidth: 720, mx: 'auto', p: { xs: 2, sm: 3 } }}>
-        <Alert
-          severity="error"
-          action={<Button color="inherit" size="small" onClick={() => router.push('/assessments')}>一覧へ戻る</Button>}
-        >
-          {loadError}
-        </Alert>
+        <ErrorState title={loadError.message} onRetry={loadError.retryable ? () => void load() : undefined} />
+        <Button onClick={() => router.push('/assessments')}>一覧へ戻る</Button>
       </Box>
     )
   }
@@ -194,7 +197,7 @@ export default function PageContent() {
         })}
       </Stack>
 
-      {submitError && <Alert severity="error" sx={{ mt: 2 }}>{submitError}</Alert>}
+      {submitError && <ErrorAlert error={submitError} sx={{ mt: 2 }} onClose={() => setSubmitError(null)} />}
 
       <Stack direction="row" justifyContent="space-between" mt={3} gap={1}>
         <Button variant="outlined" disabled={page === 0} onClick={() => goTo(page - 1)}>

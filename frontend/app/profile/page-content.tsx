@@ -28,6 +28,7 @@ import { useDeleteAccount } from './useDeleteAccount'
 import { ProfileSummaryCard } from './components/ProfileSummaryCard'
 import { ProfileEditForm } from './components/ProfileEditForm'
 import { GoogleCalendarCard } from './components/GoogleCalendarCard'
+import { NotificationSettingsCard } from './components/NotificationSettingsCard'
 import { AccountSection } from './components/AccountSection'
 
 // 編集フォーム・Google カレンダー連携・退会は、フック（use*.ts）と components/ に分けている（SOCAIAGENT-539）。
@@ -175,6 +176,13 @@ function ProfilePageContent() {
         </Container>
       )}
 
+      {/* 予定の通知の設定（SOCAIAGENT-603） */}
+      {!isGuest && (
+        <Container maxWidth="lg" sx={{ mb: 4 }}>
+          <NotificationSettingsCard />
+        </Container>
+      )}
+
       {/* Googleカレンダー連携セクション */}
       {!isGuest && (
         <Container maxWidth="lg" sx={{ mb: 4 }}>
@@ -190,6 +198,7 @@ function ProfilePageContent() {
         open={deleteAccount.open}
         deleting={deleteAccount.deleting}
         error={deleteAccount.error}
+        onDismissError={deleteAccount.dismissError}
         onClose={deleteAccount.close}
         onConfirm={deleteAccount.confirm}
       />

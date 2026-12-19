@@ -1,4 +1,6 @@
-package main
+// Package importbackup は、データ取込コマンドの適用前バックアップを S3 に置く・取り出す。
+// キーは company-data-import-backups/<staging|production>/<名前>.json に限る（取込ワークフローの検証と同じ置き場）。
+package importbackup
 
 import (
 	"context"
@@ -14,11 +16,13 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 )
 
-const maxBackupBytes = 256 << 20
+// MaxBytes は、バックアップの大きさの上限。
+const MaxBytes = 256 << 20
 
 var backupKeyFilePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*\.json$`)
 
-func validateBackupS3Key(key, target string) error {
+// ValidateKey は、key が target 環境の置き場の形式かを確かめる。
+func ValidateKey(key, target string) error {
 	if target != "staging" && target != "production" {
 		return fmt.Errorf("S3 backupは staging / production だけに対応しています")
 	}
@@ -29,7 +33,7 @@ func validateBackupS3Key(key, target string) error {
 	return nil
 }
 
-func newBackupS3Client(ctx context.Context) (*s3.Client, string, error) {
+func newClient(ctx context.Context) (*s3.Client, string, error) {
 	bucket := strings.TrimSpace(os.Getenv("AWS_S3_BUCKET"))
 	if bucket == "" {
 		return nil, "", fmt.Errorf("AWS_S3_BUCKET が設定されていません")
@@ -41,8 +45,9 @@ func newBackupS3Client(ctx context.Context) (*s3.Client, string, error) {
 	return s3.NewFromConfig(cfg), bucket, nil
 }
 
-func uploadBackupToS3(path, key, target string) error {
-	if err := validateBackupS3Key(key, target); err != nil {
+// Upload は、path のバックアップを key に新規保存する（同じ key があれば失敗する）。
+func Upload(path, key, target string) error {
+	if err := ValidateKey(key, target); err != nil {
 		return err
 	}
 	f, err := os.Open(path)
@@ -54,10 +59,10 @@ func uploadBackupToS3(path, key, target string) error {
 	if err != nil {
 		return err
 	}
-	if info.Size() > maxBackupBytes {
+	if info.Size() > MaxBytes {
 		return fmt.Errorf("backupがサイズ上限を超えています")
 	}
-	client, bucket, err := newBackupS3Client(context.Background())
+	client, bucket, err := newClient(context.Background())
 	if err != nil {
 		return err
 	}
@@ -74,11 +79,12 @@ func uploadBackupToS3(path, key, target string) error {
 	return nil
 }
 
-func downloadBackupFromS3(key, target string) (string, func(), error) {
-	if err := validateBackupS3Key(key, target); err != nil {
+// Download は、key のバックアップを一時ファイルに取り出し、そのパスと後片付けを返す。
+func Download(key, target string) (string, func(), error) {
+	if err := ValidateKey(key, target); err != nil {
 		return "", func() {}, err
 	}
-	client, bucket, err := newBackupS3Client(context.Background())
+	client, bucket, err := newClient(context.Background())
 	if err != nil {
 		return "", func() {}, err
 	}
@@ -90,7 +96,7 @@ func downloadBackupFromS3(key, target string) (string, func(), error) {
 		return "", func() {}, fmt.Errorf("S3 backupの取得に失敗しました: %w", err)
 	}
 	defer object.Body.Close()
-	if object.ContentLength != nil && *object.ContentLength > maxBackupBytes {
+	if object.ContentLength != nil && *object.ContentLength > MaxBytes {
 		return "", func() {}, fmt.Errorf("backupがサイズ上限を超えています")
 	}
 	tmpDir, err := os.MkdirTemp("", "company-import-restore-")
@@ -104,7 +110,7 @@ func downloadBackupFromS3(key, target string) (string, func(), error) {
 		cleanup()
 		return "", func() {}, err
 	}
-	if _, err := io.Copy(file, io.LimitReader(object.Body, maxBackupBytes+1)); err != nil {
+	if _, err := io.Copy(file, io.LimitReader(object.Body, MaxBytes+1)); err != nil {
 		_ = file.Close()
 		cleanup()
 		return "", func() {}, err
@@ -116,7 +122,7 @@ func downloadBackupFromS3(key, target string) (string, func(), error) {
 	if info, err := os.Stat(path); err != nil {
 		cleanup()
 		return "", func() {}, err
-	} else if info.Size() > maxBackupBytes {
+	} else if info.Size() > MaxBytes {
 		cleanup()
 		return "", func() {}, fmt.Errorf("backupがサイズ上限を超えています")
 	}

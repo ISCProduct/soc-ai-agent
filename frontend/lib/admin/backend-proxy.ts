@@ -2,6 +2,7 @@ import http from 'node:http'
 import https from 'node:https'
 import { URL } from 'node:url'
 import { NextResponse } from 'next/server'
+import { GATEWAY_USER_MESSAGE } from '@/lib/user-facing-error'
 
 export const ADMIN_BACKEND_URL = process.env.BACKEND_URL || 'http://app:8080'
 
@@ -124,7 +125,7 @@ export function jsonFromProxyResult(result: ProxyResult): NextResponse {
     } catch {
       data = result.status < 400 ? { message: result.text } : { error: result.text }
     }
-  } else if (result.status >= 400) {
+  } else if (result.status >= 400 && result.status !== 403) {
     data = { error: 'バックエンドから空の応答が返りました' }
   }
   return NextResponse.json(data, { status: result.status })
@@ -133,14 +134,11 @@ export function jsonFromProxyResult(result: ProxyResult): NextResponse {
 export function proxyErrorResponse(err: unknown): NextResponse {
   const message = err instanceof Error ? err.message : String(err)
   const timedOut = /timeout/i.test(message)
-  const transient = isTransientSocketError(err)
   return NextResponse.json(
     {
       error: timedOut
         ? '処理がタイムアウトしました。時間をおいて再度お試しください。'
-        : transient
-          ? 'サーバーが再起動中か一時的に接続できませんでした。数秒待って再度お試しください。'
-          : `バックエンドに接続できません: ${message}`,
+        : GATEWAY_USER_MESSAGE,
     },
     { status: timedOut ? 504 : 503 },
   )
