@@ -81,25 +81,30 @@ Secrets Manager の version の置換は CD が止める対象なので、手元
 
 | タスク | リトライ | 備考 |
 |--------|----------|------|
-| `email:*` | 5 | critical キュー |
-| `email:company_invite` / `email:company_password_reset` / `email:scout_offer` | 5 | critical キュー / 企業担当者の招待・企業パスワード再設定・スカウト通知（SOCAIAGENT-953）。下の「企業向けメール」参照 |
+| `email:verification` / `email:reverification` / `email:registration` / `email:password_reset` | 5 | critical キュー / 学生のメール認証・再認証・仮登録・パスワード再設定（SOCAIAGENT-969）。下の「メールのジョブ」参照 |
+| `email:company_invite` / `email:company_password_reset` / `email:scout_offer` | 5 | critical キュー / 企業担当者の招待・企業パスワード再設定・スカウト通知（SOCAIAGENT-953）。下の「メールのジョブ」参照 |
 | `interview:report` | 3 | default キュー / セッション単位で重複排除（`asynq.TaskID`） |
 | `matching:recalculate` | 2（試行3回） | **matching キュー**（専用のワーカー。1タスクの並行数 2）/ チャット・面接レポート・履歴書レビュー後の再マッチング（SOCAIAGENT-824・954）。計算は長い（最悪20分規模・1回の上限30分）ので、critical・default とは別の枠で動かし、メール・面接レポートを待たせない。`asynq.TaskID` + `ProcessIn(10秒)` で同一 (user, session) の待機中を束ね（組織 ID は経路で食い違い得るので枠に入れず、費用の配賦先としてペイロードにだけ載せる）、実行中に来た更新は Redis の pending フラグに溜め、ジョブが active を抜けてから1件だけ再投入する（並走で古いスコアが上書きするのを防ぐ。`asynq.Unique` は active 中もロックを保持し更新を捨てるため不使用）。チャットからの投入だけ、最新の会話で計算できた後に品質評価（`diagnosis:quality`）を1回投入する |
 
 失敗はログ `[queue] task failed`。asynq の archive（DLQ）に保持。
 
-### 企業向けメール（SOCAIAGENT-953）
+### メールのジョブ（SOCAIAGENT-953・969）
 
-企業担当者の招待・企業パスワード再設定・スカウト通知のメールは、API ではジョブを投入するだけにし、送信はワーカーが行う（API はメール送信を待たない）。
+学生向け（メール認証・再認証・仮登録・パスワード再設定）と企業向け（企業担当者の招待・企業パスワード再設定・スカウト通知）のメールは、API ではジョブを投入するだけにし、送信はワーカーが行う（API はメール送信を待たない）。
 
-- ペイロードは ID（`company_user_id`、スカウトは `scout_id` と `user_id`）と、暗号化した `sealed`（招待・再設定はトークン、スカウトは学生向けの本文）だけ。宛先・氏名はワーカーが DB から読む
+- ペイロードは ID と、暗号化した `sealed` だけ。宛先・氏名はワーカーが DB から読む
+  - 学生向け: `user_id` と `sealed`（トークン）。仮登録はユーザー行が無いので `sealed`（トークン）だけを持ち、宛先はワーカーがトークンで仮登録を引いて読む
+  - 企業向け: `company_user_id`（スカウトは `scout_id` と `user_id`）と `sealed`（招待・再設定はトークン、スカウトは学生向けの本文）
+- メール本文のリンク先は、API と同じく設定（`APP_URL`）からワーカーが読む
 - 暗号鍵は `TOKEN_ENCRYPTION_KEY` から HKDF で用途専用に導出し、暗号文はジョブの種別と ID に結びつける（別のジョブへ付け替えると復号できない）
 - 送信エラーをジョブ・ログに残すときは、文中のメールアドレスを伏せる
 - 完了したジョブは残さない（`Retention` なし）
-- ワーカーは送る前に、トークンが今も有効か（再招待・再発行・使用済み・期限切れ・無効化でないか）、スカウト・学生が残っていてブロック・非公開にされていないかを確かめ、該当しなければ送らずに完了する
+- ワーカーは送る前に、トークンが今も有効か（再招待・再発行・使用済み・期限切れ・無効化・退会でないか）、スカウト・学生が残っていてブロック・非公開にされていないかを確かめ、該当しなければ送らずに完了する
+- `sealed` の無い旧形式の学生向けメールのジョブ（SOCAIAGENT-969 より前に積まれたもの）は、送らずに完了する。利用者がもう一度要求すれば新しいトークンで送り直される（上の「切替で失われるもの」と同じ回復手段）
 - 送信失敗はエラーを返して再試行させる。壊れた・復号できないペイロードは `asynq.SkipRetry`
 - Redis が無い、投入に失敗した、`TOKEN_ENCRYPTION_KEY` が未設定のときは、従来どおり API から直接送る（企業パスワード再設定は従来どおりリクエストの外で送る）
-- `TOKEN_ENCRYPTION_KEY` を変えるときは、企業向けメールのジョブ（`email:company_*` / `email:scout_offer`）が critical キューに残っていないこと（pending・retry が空）を確かめてから変える
+- `TOKEN_ENCRYPTION_KEY` を変えるときは、メールのジョブ（`email:*`）が critical キューに残っていないこと（pending・retry が空）を確かめてから変える
+- SOCAIAGENT-969 のデプロイ後は、それより前に積まれて残っている学生向けメールのジョブ（`email:verification` / `email:reverification` / `email:registration` / `email:password_reset` の completed・archived）を `asynq` CLI か `asynq.Inspector` で消す
 
 ## 失敗時のリトライ / DLQ 方針（SOCAIAGENT-824）
 

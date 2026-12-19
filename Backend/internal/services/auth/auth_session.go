@@ -105,7 +105,7 @@ func (s *AuthService) Login(req LoginRequest, tenantOrgID uint) (*AuthResponse, 
 			}
 			appURL := config.AppURL()
 			if s.jobs != nil {
-				if err := s.jobs.EnqueueEmailReVerification(user.ID, user.Email, user.Name, user.EmailVerificationToken, appURL); err != nil {
+				if err := s.jobs.EnqueueEmailReVerification(user.ID, user.EmailVerificationToken); err != nil {
 					log.Printf("[AuthService] enqueue re-verification email failed, fallback goroutine: %v", err)
 					// メール送信は投げっぱなし。panic でプロセスを落とさない(#1446)。
 					safego.Go(func() {

@@ -31,6 +31,20 @@ func SetAttemptInfoForTest(f func(ctx context.Context) (retried, maxRetry int, o
 	return func() { attemptInfo = old }
 }
 
+// UserEmailHandlerForTest は学生向けメールのハンドラ単体のテスト用（SOCAIAGENT-969）。
+func UserEmailHandlerForTest(taskType string, d UserEmailDeliverer) asynq.HandlerFunc {
+	switch taskType {
+	case TaskEmailVerification:
+		return handleUserEmail(taskType, d.DeliverVerificationEmail)
+	case TaskEmailReVerification:
+		return handleUserEmail(taskType, d.DeliverReVerificationEmail)
+	case TaskEmailPasswordReset:
+		return handleUserEmail(taskType, d.DeliverPasswordResetEmail)
+	default:
+		return handleRegistrationEmail(d)
+	}
+}
+
 // HandleDiagnosisQualityForTest は品質評価のハンドラ単体のテスト用（SOCAIAGENT-974）。
 func HandleDiagnosisQualityForTest(r DiagnosisQualityRunner) asynq.HandlerFunc {
 	return handleDiagnosisQuality(r)
