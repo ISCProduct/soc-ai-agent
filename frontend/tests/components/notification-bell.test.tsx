@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { NotificationBell } from '@/components/layout/NotificationBell'
 import { safeNotificationLink } from '@/lib/notifications'
 
@@ -88,6 +88,20 @@ test.each([
   expect(screen.getAllByRole('button', { name: /^通知/ })).toHaveLength(1)
   expect(screen.getByTestId(placement)).toContainElement(bell)
   expect(calls.filter(({ url }) => url.endsWith('/unread-count'))).toHaveLength(1)
+})
+
+test.each(['/login', '/company-portal/sign-in'])('%s ではどちらにもベルを出さない', async (pathname) => {
+  mockPathname = pathname
+  mockWidth = 390
+  render(
+    <>
+      <NotificationBell placement="inline" />
+      <NotificationBell />
+    </>,
+  )
+  await act(async () => {})
+  expect(screen.queryAllByRole('button', { name: /^通知/ })).toHaveLength(0)
+  expect(calls).toHaveLength(0)
 })
 
 test('通知の遷移先はアプリ内のパスだけ', () => {
