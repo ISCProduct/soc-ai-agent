@@ -340,7 +340,7 @@ describe('管理画面 企業一覧', () => {
         c.url === '/api/admin/companies/industries' ? jsonRes({ error: '業界一覧の取得エラー（合成）' }, false, 500) : undefined,
       )
       render(<PageContent />)
-      expect(await screen.findByText('業界一覧の取得エラー（合成）')).toBeInTheDocument()
+      expect(await screen.findByText('業界一覧の取得に失敗しました')).toBeInTheDocument()
     })
 
     it('マッチング用データの状況が通信断で取れなかったら、エラーを表示する', async () => {
@@ -423,7 +423,7 @@ describe('管理画面 企業一覧', () => {
       expect((await screen.findAllByText('承認状態 読み込み中')).length).toBeGreaterThan(0)
       expect(screen.queryByText('承認状態 不明')).not.toBeInTheDocument()
       failApprovals()
-      expect(await screen.findByText('承認状態エラー（合成）')).toBeInTheDocument()
+      expect(await screen.findByText('承認状態の取得に失敗しました')).toBeInTheDocument()
       expect(screen.getAllByText('承認状態 不明').length).toBeGreaterThan(0)
       expect(screen.queryByText('承認状態 読み込み中')).not.toBeInTheDocument()
     })

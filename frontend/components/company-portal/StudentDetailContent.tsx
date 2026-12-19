@@ -9,7 +9,6 @@ import {
   Card,
   CardContent,
   Chip,
-  CircularProgress,
   Divider,
   Stack,
   TextField,
@@ -22,6 +21,7 @@ import { companyStudentService, StudentDetail, StudentTag } from '@/lib/company/
 import { FetchTimeoutError } from '@/lib/fetch-timeout'
 import { UserFacingApiError } from '@/lib/user-facing-error'
 import { SendScoutDialog } from '@/components/company-portal/SendScoutDialog'
+import { PageLoading } from '@/components/common/PageLoading'
 
 type TagMutation = 'adding' | 'removing'
 
@@ -127,9 +127,7 @@ export function StudentDetailContent({ userId }: { userId: number }) {
   if (loading) {
     return (
       <PageContainer maxWidth={880}>
-        <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}>
-          <CircularProgress />
-        </Box>
+        <PageLoading message="学生の詳細を読み込み中" fullScreen={false} />
       </PageContainer>
     )
   }

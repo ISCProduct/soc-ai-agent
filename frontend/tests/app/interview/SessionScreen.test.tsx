@@ -1,6 +1,7 @@
 /**
  * @jest-environment jsdom
  */
+import { useLayoutEffect } from 'react'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 
 import SessionScreen from '@/app/interview/components/SessionScreen'
@@ -9,13 +10,25 @@ import { UTTERANCE_SAVE_FAILED_MESSAGE } from '@/app/interview/utteranceSave'
 import { setInterviewSessionActive, useInterviewSessionActive } from '@/app/interview/sessionChrome'
 import { renderHook } from '@testing-library/react'
 
+// 印を立てる時点を確かめるため、実装はそのままに呼び出しだけ記録する
+jest.mock('@/app/interview/sessionChrome', () => {
+  const actual = jest.requireActual('@/app/interview/sessionChrome')
+  return { ...actual, setInterviewSessionActive: jest.fn(actual.setInterviewSessionActive) }
+})
+
 describe('SessionScreen', () => {
   const noop = () => {}
 
   function renderScreen(
     overrides: Partial<React.ComponentProps<typeof SessionScreen>> = {},
   ) {
-    return render(
+    return render(screenElement(overrides))
+  }
+
+  function screenElement(
+    overrides: Partial<React.ComponentProps<typeof SessionScreen>> = {},
+  ) {
+    return (
       <SessionScreen
         status="connected"
         companyName="テスト株式会社"
@@ -201,6 +214,25 @@ describe('SessionScreen', () => {
 
     unmount()
     expect(flag.result.current).toBe(false)
+  })
+
+  // SOCAIAGENT-851: 学生画面の上部の帯（56px）は印を見て消える。描画の後に印を立てると、
+  // 面接の開始直後に帯が1回だけ残り、100dvh の通話画面が下にずれてから戻る。
+  it('描画の前（レイアウトの段階）にセッション中の印を立てる', () => {
+    setInterviewSessionActive(false)
+    const setFlag = jest.mocked(setInterviewSessionActive)
+    setFlag.mockClear()
+    let activatedBeforePaint = false
+    function AfterSessionScreen() {
+      useLayoutEffect(() => {
+        activatedBeforePaint = setFlag.mock.calls.some(([active]) => active)
+      }, [])
+      return null
+    }
+
+    const { unmount } = render(<>{screenElement()}<AfterSessionScreen /></>)
+    expect(activatedBeforePaint).toBe(true)
+    unmount()
   })
 
   describe('現在の質問', () => {

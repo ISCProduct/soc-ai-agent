@@ -541,6 +541,7 @@ export function useResumePage() {
     setFile,
     loading,
     uploadError,
+    dismissUploadError: () => setUploadError(''),
     documentId,
     handleUpload,
     companyQuery,

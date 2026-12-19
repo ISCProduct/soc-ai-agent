@@ -13,6 +13,7 @@ import {
   Typography,
 } from '@mui/material'
 import { companyAuthService } from '@/lib/company/auth'
+import { PageLoading } from '@/components/common/PageLoading'
 
 function SetupContent() {
   const router = useRouter()
@@ -102,11 +103,7 @@ function SetupContent() {
 export default function CompanyPortalSetupPage() {
   return (
     <Suspense
-      fallback={(
-        <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '100vh' }}>
-          <CircularProgress />
-        </Box>
-      )}
+      fallback={<PageLoading message="アカウント設定を読み込み中" sx={{ bgcolor: 'background.default' }} />}
     >
       <SetupContent />
     </Suspense>

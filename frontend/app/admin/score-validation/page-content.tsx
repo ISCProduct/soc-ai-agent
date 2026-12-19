@@ -3,7 +3,6 @@
 import { useEffect, useState } from 'react'
 import {
   Box,
-  CircularProgress,
   Paper,
   Tab,
   Tabs,
@@ -16,6 +15,7 @@ import { CorrelationTab } from './components/CorrelationTab'
 import { PhaseMetricsTab } from './components/PhaseMetricsTab'
 import { ABTestTab } from './components/ABTestTab'
 import { CalibrationTab } from './components/CalibrationTab'
+import { PageLoading } from '@/components/common/PageLoading'
 
 // タブごとの中身は components/ に分けている（SOCAIAGENT-541）。型は types.ts。
 
@@ -56,7 +56,7 @@ function AuthorizedPageContent({ adminEmail }: { adminEmail: string }) {
         </Tabs>
         <Box p={3}>
           {headers === null ? (
-            <Box textAlign="center" py={6}><CircularProgress /></Box>
+            <PageLoading message="スコア検証を読み込み中" fullScreen={false} />
           ) : (
             <>
               {tab === 0 && <CorrelationTab headers={headers} />}

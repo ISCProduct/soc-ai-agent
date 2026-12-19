@@ -142,6 +142,24 @@ test.describe('学生画面の配色トークン', () => {
     })).toEqual({ ink: '#000000', paper: '#ffffff' })
   })
 
+  test('選考スケジュール: 高コントラストで上部の操作と通知一覧の角丸が変わる', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await useMode(page, 'high-contrast')
+    await page.route('**/api/schedule', (route) => route.fulfill({ json: [] }))
+    await page.route('**/api/notifications/unread-count', (route) => route.fulfill({ json: { unread_count: 0 } }))
+    await page.route('**/api/notifications?*', (route) => route.fulfill({ json: { notifications: [], unread_count: 0 } }))
+    await page.goto('/schedule')
+
+    const bell = page.getByRole('button', { name: '通知', exact: true })
+    // 空の一覧にも「予定を追加」があるので、上部の操作（ヘッダー）に絞る
+    const header = page.getByRole('banner')
+    for (const name of ['メニューを開く', '通知', '予定を追加', '予定を書き出す']) {
+      await expect(header.getByRole('button', { name, exact: true })).toHaveCSS('border-radius', '4px')
+    }
+    await bell.click()
+    await expect(page.getByRole('dialog', { name: '通知一覧' })).toHaveCSS('border-radius', '4px')
+  })
+
   test('地の色はテーマ1箇所から配られ、既定は #f4f7fb', async ({ page }) => {
     await page.goto('/es-rewrite')
     await expect(esRewriteTitle(page)).toBeVisible({ timeout: 15000 })
@@ -301,7 +319,7 @@ test.describe('プロフィールの GitHub スキル分析', () => {
     await useMode(page, 'high-contrast')
     await page.goto('/profile')
 
-    const loading = page.getByRole('progressbar', { name: 'GitHub スキルを読み込み中' })
+    const loading = page.getByRole('status', { name: 'GitHub スキルを読み込み中' })
     try {
       await expect(loading).toBeVisible()
     } finally {

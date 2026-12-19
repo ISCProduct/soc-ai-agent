@@ -43,7 +43,7 @@ export function ResumeSegmented<T extends string>({ label, options, value, onCha
               font: 'inherit',
             }}
           >
-            <Typography component="span" sx={{ fontSize: 15, fontWeight: selected ? 700 : 400, color: 'inherit' }}>
+            <Typography variant="button" component="span" sx={{ fontWeight: selected ? 700 : 400, color: 'inherit' }}>
               {o.label}
             </Typography>
           </Box>

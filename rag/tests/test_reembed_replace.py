@@ -235,6 +235,26 @@ def test_reembed_success_replaces_without_leftovers(client, chroma, monkeypatch)
     assert _docs(chroma, "es_review", "A社") == ["新ES"]
 
 
+def test_reembed_splits_long_text_into_chunks(client, chroma, monkeypatch):
+    """取り直した本文も、ほかの書き込み口と同じく分割して保存する（SOCAIAGENT-660）。"""
+    monkeypatch.setenv("RAG_CHUNK_TOKENS", "40")
+    monkeypatch.setenv("RAG_CHUNK_OVERLAP_TOKENS", "0")
+    _seed(chroma, "es_review", "A社", "指定なし", ["旧1", "旧2", "旧3", "旧4", "旧5", "旧6"], "es_review")
+    sentences = [f"第{i}段落: 物流センターで検品と保管と仕分けを一つの流れとして管理している。" for i in range(1, 7)]
+    _patch_fetch(monkeypatch, es="\n\n".join(sentences))
+
+    body = client.post("/vector/reembed", json={"company_name": "A社", "doc_type": "es_review", "refresh": True}).json()
+
+    assert body["refreshed"] is True
+    docs = _docs(chroma, "es_review", "A社")
+    assert len(docs) >= 2 and not any(d.startswith("旧") for d in docs)
+    assert all(any(s in d for d in docs) for s in sentences)
+    col = chroma.get_or_create_collection(vs.physical_collection_name("es_review"))
+    metas = col.get(where={"company": "A社"}, include=["metadatas"])["metadatas"]
+    assert sorted(m["chunk_index"] for m in metas) == list(range(len(docs)))
+    assert {m["chunk_count"] for m in metas} == {len(docs)}
+
+
 @pytest.mark.parametrize("doc_type", ["resume_review", None])
 def test_reembed_resume_review_or_all_replaces_resume_review_docs(client, chroma, monkeypatch, doc_type):
     # resume_review は company_research として取り直す。resume_review の旧文書も入れ替えないと、

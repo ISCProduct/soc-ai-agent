@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
-import { Box, CircularProgress, Divider, IconButton, Paper, Stack, Tooltip, Typography } from '@mui/material'
+import { Box, Divider, IconButton, Paper, Stack, Tooltip, Typography } from '@mui/material'
 import CheckIcon from '@mui/icons-material/Check'
 import ContentCopyIcon from '@mui/icons-material/ContentCopy'
 import { Alert } from '@/components/common/Alert'
+import { ErrorState } from '@/components/common/ErrorState'
+import { ListSkeleton } from '@/components/common/ListSkeleton'
 import { UI } from '@/lib/design/tokens'
 import { interviewApi, type PhraseSuggestion } from '@/lib/interview'
 import { useCopyFeedback } from '../../hooks/useCopyFeedback'
@@ -16,6 +18,7 @@ interface Props {
 
 export default function PhraseSuggestions({ sessionId, userId, colors }: Props) {
   const { isDark, paperBg, paperBorder, textPrimary, textSecondary, textMuted } = colors
+  const [suggestionsAttempt, setSuggestionsAttempt] = useState(0)
   const [suggestions, setSuggestions] = useState<PhraseSuggestion[] | null>(null)
   const [suggestionsLoading, setSuggestionsLoading] = useState(false)
   const [suggestionsError, setSuggestionsError] = useState<string | null>(null)
@@ -23,16 +26,19 @@ export default function PhraseSuggestions({ sessionId, userId, colors }: Props) 
 
   useEffect(() => {
     if (!userId || !sessionId) return
+    let active = true
     setSuggestionsLoading(true)
     setSuggestionsError(null)
     interviewApi.getPhraseSuggestions(sessionId, userId)
-      .then(setSuggestions)
+      .then((data) => { if (active) setSuggestions(data) })
       .catch(() => {
+        if (!active) return
         setSuggestions(null)
         setSuggestionsError('言い換え提案の取得に失敗しました')
       })
-      .finally(() => setSuggestionsLoading(false))
-  }, [sessionId, userId])
+      .finally(() => { if (active) setSuggestionsLoading(false) })
+    return () => { active = false }
+  }, [sessionId, userId, suggestionsAttempt])
 
   if (!userId) return null
 
@@ -40,12 +46,9 @@ export default function PhraseSuggestions({ sessionId, userId, colors }: Props) 
     <Paper sx={{ bgcolor: paperBg, border: paperBorder, p: 3, borderRadius: 2 }}>
       <Typography sx={{ color: textPrimary, fontWeight: 700, mb: 2 }}>言い換え提案</Typography>
       {suggestionsLoading ? (
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-          <CircularProgress size={18} sx={{ color: UI.mark }} />
-          <Typography variant="body2" sx={{ color: textMuted }}>分析中...</Typography>
-        </Box>
+        <ListSkeleton rows={2} rowHeight={104} label="言い換え提案を読み込み中" />
       ) : suggestionsError ? (
-        <Alert severity="error">{suggestionsError}</Alert>
+        <ErrorState title={suggestionsError} onRetry={() => setSuggestionsAttempt((attempt) => attempt + 1)} />
       ) : suggestions && suggestions.length > 0 ? (
         <>
           {copyError && (

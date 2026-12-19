@@ -1,5 +1,6 @@
 'use client'
 
+import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { Box, Button, Card, CardContent, Divider, MenuItem, TextField, Typography } from '@mui/material'
 import PersonIcon from '@mui/icons-material/Person'
 import SchoolIcon from '@mui/icons-material/School'
@@ -48,9 +49,7 @@ export function ProfileEditForm({ form, onSubmit }: Props) {
         )}
 
         {error && (
-          <Alert severity="error" sx={{ mb: 2 }}>
-            {error}
-          </Alert>
+          <ErrorAlert error={error} sx={{ mb: 2 }} onClose={form.dismissError} />
         )}
 
         <Box
