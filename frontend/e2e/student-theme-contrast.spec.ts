@@ -151,7 +151,7 @@ test.describe('学生画面の配色トークン', () => {
     await page.goto('/schedule')
 
     const bell = page.getByRole('button', { name: '通知', exact: true })
-    for (const name of ['メニューを開く', '通知', '追加', '.ics']) {
+    for (const name of ['メニューを開く', '通知', '予定を追加', '予定を書き出す']) {
       await expect(page.getByRole('button', { name, exact: true })).toHaveCSS('border-radius', '4px')
     }
     await bell.click()
