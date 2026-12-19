@@ -1,5 +1,6 @@
 """注釈PDFが本文を隠さないことと、OCRスコアを残すことの確認（#1942）。"""
 
+import subprocess
 import sys
 from pathlib import Path
 
@@ -392,11 +393,26 @@ def _highlight(page, rect):
 
 def test_text_covered_by_a_later_fill_goes_to_ocr(tmp_path):
     # 黒塗りの下の文字は画面では見えない。OCR と同じく AI に届けない
-    for cover in (_black_box, _black_image, _black_annot, _marker_stroke):
+    for cover in (_black_box, _black_image, _marker_stroke):
         fake, get_ocr = _ocr_factory()
         page = process_pdf(str(_covered_pdf(tmp_path, cover)), get_ocr)[0]
         assert page["source"] == "ocr", cover.__name__
         assert all("090" not in b["text"] for b in page["blocks"])
+
+
+def test_text_covered_by_an_annotation_goes_to_ocr(tmp_path):
+    # 注釈は別プロセスで作って調べる。PyMuPDF 1.20.2 は、同じプロセスで注釈を作ったあと get_drawings を
+    # 繰り返すと、まれにセグメンテーション違反で落ちる（本番は1プロセス1PDFで注釈を作らないので起きない）
+    code = (
+        "import pathlib, test_resume_annotate as t, ocr_extract as o\n"
+        "fake, get_ocr = t._ocr_factory()\n"
+        f"page = o.process_pdf(str(t._covered_pdf(pathlib.Path({str(tmp_path)!r}), t._black_annot)), get_ocr)[0]\n"
+        "print(page['source'], any('090' in b['text'] for b in page['blocks']))\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], cwd=Path(__file__).parent, capture_output=True, text=True, check=True
+    )
+    assert result.stdout.split() == ["ocr", "False"]
 
 
 def test_underline_highlight_and_background_keep_the_text_layer(tmp_path):
