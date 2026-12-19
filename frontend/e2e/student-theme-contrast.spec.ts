@@ -151,8 +151,10 @@ test.describe('学生画面の配色トークン', () => {
     await page.goto('/schedule')
 
     const bell = page.getByRole('button', { name: '通知', exact: true })
+    // 空の一覧にも「予定を追加」があるので、上部の操作（ヘッダー）に絞る
+    const header = page.getByRole('banner')
     for (const name of ['メニューを開く', '通知', '予定を追加', '予定を書き出す']) {
-      await expect(page.getByRole('button', { name, exact: true })).toHaveCSS('border-radius', '4px')
+      await expect(header.getByRole('button', { name, exact: true })).toHaveCSS('border-radius', '4px')
     }
     await bell.click()
     await expect(page.getByRole('dialog', { name: '通知一覧' })).toHaveCSS('border-radius', '4px')
