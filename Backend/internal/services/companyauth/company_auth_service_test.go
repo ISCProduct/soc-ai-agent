@@ -292,3 +292,27 @@ func TestRefreshSession_RejectsTokenImmediatelyAfterLogout(t *testing.T) {
 		t.Fatalf("unmet expectations: %v", err)
 	}
 }
+
+func TestGetMe_DoesNotIssueToken(t *testing.T) {
+	db, mock := newCompanyAuthTestDB(t)
+	svc := newTestService(t, db)
+
+	mock.ExpectQuery("SELECT \\* FROM `company_users`").
+		WithArgs(uint(1), 1).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "company_id", "email", "password", "name", "role"}).
+			AddRow(1, 10, "hr@example.com", "hash", "担当", models.CompanyUserRoleOwner))
+
+	resp, err := svc.GetMe(1)
+	if err != nil {
+		t.Fatalf("GetMe: %v", err)
+	}
+	if resp.Token != "" || resp.RefreshToken != "" {
+		t.Fatalf("GetMe がトークンを返している token=%q refresh=%q", resp.Token, resp.RefreshToken)
+	}
+	if resp.CompanyUserID != 1 || resp.Email != "hr@example.com" || resp.Role != models.CompanyUserRoleOwner {
+		t.Fatalf("プロフィールが欠けている: %+v", resp)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("unmet expectations: %v", err)
+	}
+}

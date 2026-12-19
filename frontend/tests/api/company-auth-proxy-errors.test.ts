@@ -55,6 +55,39 @@ describe.each(cases)('company-auth/%s', (_n, call, path) => {
   })
 })
 
+describe('company-auth/me の成功応答', () => {
+  it('Backend が token を返しても画面へは渡さない', async () => {
+    jest.spyOn(global, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          company_user_id: 7,
+          company_id: 1,
+          email: 'hr@example.com',
+          name: '担当',
+          role: 'owner',
+          token: 'company-jwt',
+          refresh_token: 'company-refresh',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    )
+    const res = await me(meReq())
+    const body = (await res.json()) as Record<string, unknown>
+    expect(res.status).toBe(200)
+    expect(body).toMatchObject({
+      company_user_id: 7,
+      company_id: 1,
+      email: 'hr@example.com',
+      name: '担当',
+      role: 'owner',
+    })
+    expect(body).not.toHaveProperty('token')
+    expect(body).not.toHaveProperty('refresh_token')
+    expect(JSON.stringify(body)).not.toContain('company-jwt')
+    expect(JSON.stringify(body)).not.toContain('company-refresh')
+  })
+})
+
 describe('Cookie 発行の流れ', () => {
   it.each([
     ['login', () => login(post('login'))],
