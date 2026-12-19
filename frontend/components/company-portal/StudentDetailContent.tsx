@@ -1,6 +1,6 @@
 'use client'
 
-import { FormEvent, useCallback, useEffect, useState } from 'react'
+import { FormEvent, useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   Alert,
@@ -9,16 +9,21 @@ import {
   Card,
   CardContent,
   Chip,
-  CircularProgress,
   Divider,
   Stack,
   TextField,
   Typography,
 } from '@mui/material'
+import { visuallyHidden } from '@mui/utils'
 import { PageContainer } from '@/components/admin/PageContainer'
 import { companyAuthService } from '@/lib/company/auth'
 import { companyStudentService, StudentDetail, StudentTag } from '@/lib/company/students'
+import { FetchTimeoutError } from '@/lib/fetch-timeout'
+import { UserFacingApiError } from '@/lib/user-facing-error'
 import { SendScoutDialog } from '@/components/company-portal/SendScoutDialog'
+import { PageLoading } from '@/components/common/PageLoading'
+
+type TagMutation = 'adding' | 'removing'
 
 /** スカウト公開に同意した学生の表示名。未設定のときはIDの仮名にしない。 */
 export function displayStudentName(name: string | undefined): string {
@@ -45,57 +50,84 @@ export function StudentDetailContent({ userId }: { userId: number }) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [tagError, setTagError] = useState('')
+  const [tagMutation, setTagMutation] = useState<TagMutation | null>(null)
+  const tagMutationPending = useRef(false)
+  const tagInputRef = useRef<HTMLInputElement>(null)
+  const restoreTagInputFocus = useRef(false)
   const [scoutOpen, setScoutOpen] = useState(false)
-
-  const load = useCallback(() => {
-    companyStudentService
-      .detail(userId)
-      .then((data) => {
-        setDetail(data)
-        setTags(data.tags || [])
-      })
-      .catch((e) => setError(e instanceof Error ? e.message : '学生情報の取得に失敗しました'))
-      .finally(() => setLoading(false))
-  }, [userId])
 
   useEffect(() => {
     if (!companyAuthService.getStoredUser()) {
       router.replace('/company-portal/sign-in')
       return
     }
-    load()
-  }, [router, load])
 
-  const addTag = async (e: FormEvent) => {
-    e.preventDefault()
-    const name = newTag.trim()
-    if (!name) return
+    let active = true
+    companyStudentService
+      .detail(userId)
+      .then((data) => {
+        if (!active) return
+        setDetail(data)
+        setTags(data.tags || [])
+      })
+      .catch((error) => {
+        if (active) setError(error instanceof Error ? error.message : '学生情報の取得に失敗しました')
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [router, userId])
+
+  useEffect(() => {
+    if (tagMutation !== null || !restoreTagInputFocus.current) return
+    restoreTagInputFocus.current = false
+    // 入力欄が再び有効になってから、操作中にほかの要素へ移っていない場合だけ戻す。
+    if (document.activeElement === document.body) tagInputRef.current?.focus()
+  }, [tagMutation])
+
+  const updateTags = async (mutation: TagMutation, update: () => Promise<void>) => {
+    // 再描画前の連続操作を止め、追加と削除の応答が互いの結果を上書きするのを防ぐ。
+    if (tagMutationPending.current) return
+    tagMutationPending.current = true
+    setTagMutation(mutation)
     setTagError('')
     try {
-      const res = await companyStudentService.addTag(userId, name)
-      setTags(res.tags)
-      setNewTag('')
-    } catch {
-      setTagError('タグの追加に失敗しました')
+      await update()
+    } catch (error) {
+      const fallback = mutation === 'adding' ? 'タグの追加に失敗しました' : 'タグの削除に失敗しました'
+      setTagError(error instanceof UserFacingApiError || error instanceof FetchTimeoutError ? error.message : fallback)
+    } finally {
+      tagMutationPending.current = false
+      setTagMutation(null)
     }
   }
 
-  const removeTag = async (tagId: number) => {
-    setTagError('')
-    try {
+  const addTag = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    const name = newTag.trim()
+    if (!name) return
+    void updateTags('adding', async () => {
+      restoreTagInputFocus.current = document.activeElement === tagInputRef.current
+      const res = await companyStudentService.addTag(userId, name)
+      setTags(res.tags)
+      setNewTag('')
+    })
+  }
+
+  const removeTag = (tagId: number) => {
+    void updateTags('removing', async () => {
       await companyStudentService.removeTag(userId, tagId)
       setTags((prev) => prev.filter((t) => t.id !== tagId))
-    } catch {
-      setTagError('タグの削除に失敗しました')
-    }
+    })
   }
 
   if (loading) {
     return (
       <PageContainer maxWidth={880}>
-        <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}>
-          <CircularProgress />
-        </Box>
+        <PageLoading message="学生の詳細を読み込み中" fullScreen={false} showBrand={false} />
       </PageContainer>
     )
   }
@@ -144,6 +176,10 @@ export function StudentDetailContent({ userId }: { userId: number }) {
           <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
             タグは自社内でのみ表示され、他社からは見えません。
           </Typography>
+          <Box component="span" role="status" sx={visuallyHidden}>
+            {tagMutation === 'adding' && 'タグを追加中'}
+            {tagMutation === 'removing' && 'タグを削除中'}
+          </Box>
           {tagError && (
             <Alert severity="error" sx={{ mb: 1 }}>
               {tagError}
@@ -156,7 +192,14 @@ export function StudentDetailContent({ userId }: { userId: number }) {
               </Typography>
             ) : (
               tags.map((t) => (
-                <Chip key={t.id} label={t.tag_name} onDelete={() => void removeTag(t.id)} />
+                <Chip
+                  key={t.id}
+                  label={t.tag_name}
+                  onDelete={() => removeTag(t.id)}
+                  disabled={tagMutation !== null}
+                  aria-disabled={tagMutation !== null || undefined}
+                  skipFocusWhenDisabled
+                />
               ))
             )}
           </Stack>
@@ -166,11 +209,19 @@ export function StudentDetailContent({ userId }: { userId: number }) {
               label="タグを追加"
               placeholder="例: 即戦力"
               value={newTag}
+              inputRef={tagInputRef}
               onChange={(e) => setNewTag(e.target.value)}
               inputProps={{ maxLength: 64 }}
+              disabled={tagMutation !== null}
+              sx={{ minWidth: 0 }}
             />
-            <Button type="submit" variant="outlined" disabled={!newTag.trim()}>
-              追加
+            <Button
+              type="submit"
+              variant="outlined"
+              disabled={tagMutation !== null || !newTag.trim()}
+              sx={{ minWidth: 88, flexShrink: 0 }}
+            >
+              {tagMutation === 'adding' ? '追加中…' : '追加'}
             </Button>
           </Stack>
         </CardContent>

@@ -1,5 +1,8 @@
 'use client'
 
+import { ErrorState } from '@/components/common/ErrorState'
+import { UserFacingApiError } from '@/lib/user-facing-error'
+import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { useEffect, useState } from 'react'
 import { Suspense } from 'react'
 import { useSearchParams, useRouter } from 'next/navigation'
@@ -13,9 +16,9 @@ import {
   CircularProgress,
   MenuItem,
 } from '@mui/material'
-import { Alert } from '@/components/common/Alert'
 import { authService } from '@/lib/auth'
 import { CERTIFICATION_OPTIONS, joinCertifications } from '@/lib/profile'
+import { PageLoading } from '@/components/common/PageLoading'
 
 function VerifyRegistrationContent() {
   const searchParams = useSearchParams()
@@ -24,7 +27,8 @@ function VerifyRegistrationContent() {
 
   const [verifying, setVerifying] = useState(true)
   const [email, setEmail] = useState('')
-  const [tokenError, setTokenError] = useState('')
+  const [tokenError, setTokenError] = useState<{ message: string; retryable: boolean } | null>(null)
+  const [verifyAttempt, setVerifyAttempt] = useState(0)
 
   // フォーム
   const [name, setName] = useState('')
@@ -37,20 +41,30 @@ function VerifyRegistrationContent() {
 
   useEffect(() => {
     if (!token) {
-      setTokenError('トークンが見つかりません。')
+      setTokenError({ message: '登録リンクが見つかりません。メールのリンクを開き直してください。', retryable: false })
       setVerifying(false)
       return
     }
+    let active = true
+    setVerifying(true)
+    setTokenError(null)
     authService.verifyRegistration(token)
-      .then((data) => {
-        setEmail(data.email)
-        setVerifying(false)
+      .then(({ email }) => {
+        if (active) setEmail(email)
       })
-      .catch((err: Error) => {
-        setTokenError(err.message)
-        setVerifying(false)
+      .catch((error: unknown) => {
+        if (!active) return
+        const apiError = error instanceof UserFacingApiError ? error : null
+        setTokenError({
+          message: apiError?.message ?? '登録リンクを確認できませんでした。通信状態を確認してください。',
+          retryable: !apiError || apiError.status >= 500 || apiError.status === 429,
+        })
       })
-  }, [token])
+      .finally(() => {
+        if (active) setVerifying(false)
+      })
+    return () => { active = false }
+  }, [token, verifyAttempt])
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -77,9 +91,7 @@ function VerifyRegistrationContent() {
 
   if (verifying) {
     return (
-      <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '100vh' }}>
-        <CircularProgress />
-      </Box>
+      <PageLoading message="登録情報を確認中..." showBrand={false} sx={{ bgcolor: 'background.default' }} />
     )
   }
 
@@ -88,7 +100,7 @@ function VerifyRegistrationContent() {
       <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '100vh', p: 2 }}>
         <Card sx={{ maxWidth: 450, width: '100%' }}>
           <CardContent sx={{ p: { xs: 2, sm: 4 } }}>
-            <Alert severity="error">{tokenError}</Alert>
+            <ErrorState title={tokenError.message} onRetry={tokenError.retryable ? () => setVerifyAttempt((attempt) => attempt + 1) : undefined} />
             <Button sx={{ mt: 2 }} onClick={() => router.push('/login')}>
               ログインページへ
             </Button>
@@ -109,7 +121,7 @@ function VerifyRegistrationContent() {
             {email} でアカウントを作成します。
           </Typography>
 
-          {submitError && <Alert severity="error" sx={{ mb: 2 }}>{submitError}</Alert>}
+          {submitError && <ErrorAlert error={submitError} sx={{ mb: 2 }} onClose={() => setSubmitError('')} />}
 
           <Box component="form" onSubmit={handleSubmit}>
             <TextField
@@ -193,11 +205,7 @@ function VerifyRegistrationContent() {
 export default function PageContent() {
   return (
     <Suspense
-      fallback={
-        <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '100vh' }}>
-          <CircularProgress />
-        </Box>
-      }
+      fallback={<PageLoading message="登録情報を確認中..." showBrand={false} sx={{ bgcolor: 'background.default' }} />}
     >
       <VerifyRegistrationContent />
     </Suspense>

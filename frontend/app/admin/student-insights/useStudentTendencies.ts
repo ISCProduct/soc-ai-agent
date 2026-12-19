@@ -2,19 +2,24 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { authService } from '@/lib/auth'
-import { getAdminSchoolAccess } from '@/lib/admin/school-access'
+import { adminFetchJson, adminPermissionErrorOptions, toAdminErrorMessage } from '@/lib/admin/fetch'
+import type { SchoolAccessResolution } from '@/lib/admin/school-access'
 import { displayIndustries, INACTIVE_DAYS, type StudentTendency } from '@/lib/admin/student-insights'
 import { sendTeacherGuidance } from '@/lib/teacher-guidance'
 
-export type GuidanceKind = 'low_match' | 'resume'
+const TENDENCIES_ERROR = '傾向分析データの取得に失敗しました'
+const TENDENCIES_ERROR_OPTIONS = adminPermissionErrorOptions(
+  TENDENCIES_ERROR, '生徒の傾向分析を閲覧する権限がありません。',
+)
 
+export type GuidanceKind = 'low_match' | 'resume'
 export const guidanceKey = (userId: number, kind: GuidanceKind) => `${userId}:${kind}`
 
 /**
  * 生徒の傾向分析の一覧の取得・絞り込み・案内の送信（SOCAIAGENT-552 で page-content から分けた）。
  * 処理の中身は分ける前と同じ。
  */
-export function useStudentTendencies() {
+export function useStudentTendencies(email: string) {
   const [adminEmail, setAdminEmail] = useState('')
   const [students, setStudents] = useState<StudentTendency[]>([])
   const [total, setTotal] = useState(0)
@@ -26,6 +31,7 @@ export function useStudentTendencies() {
   const [inactiveOnly, setInactiveOnly] = useState(false)
   // 初回取得前は Empty ではなく Skeleton を出す
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
   const [error, setError] = useState('')
   // 送信中・送信済は「生徒×案内種別」単位で持つ（同時送信や2種類目の案内を妨げない）
   const [sendingKeys, setSendingKeys] = useState<Set<string>>(() => new Set())
@@ -35,38 +41,33 @@ export function useStudentTendencies() {
   const [schoolRequired, setSchoolRequired] = useState<boolean | null>(null)
 
   useEffect(() => {
-    const user = authService.getStoredUser()
-    if (!user?.is_admin && !user?.is_staff) {
-      window.location.href = '/'
-      return
-    }
     // 教員入口の「対応が必要な学生」から ?inactive_days=14 で来たら絞り込んだ状態で開く（#1573）。
     // 取得は adminEmail が入るまで走らないので、同じ描画で両方を確定させる。
     const params = new URLSearchParams(window.location.search)
     setInactiveOnly(params.has('inactive_days'))
     setLowMatchOnly(params.get('low_match_only') === 'true')
     setResumeNeedsAttentionOnly(params.get('resume_needs_attention_only') === 'true')
-    setAdminEmail(user.email)
-  }, [])
+    setAdminEmail(email)
+  }, [email])
 
-  useEffect(() => {
-    let cancelled = false
-    getAdminSchoolAccess()
-      .then((access) => {
-        if (!cancelled) setSchoolRequired(access.restricted)
-      })
-      .catch(() => {
-        if (!cancelled) setSchoolRequired(false)
-      })
-    return () => {
-      cancelled = true
+  const onSchoolResolved = (result: SchoolAccessResolution) => {
+    if (result.ok && (!result.access.restricted || result.access.schools.length > 0)) {
+      setLoadError('')
+      setSchoolRequired(result.access.restricted)
+      return
     }
-  }, [])
+    setSchoolRequired(null)
+    setStudents([])
+    setTotal(0)
+    setLoadError(result.ok ? '担当校が設定されていません。担当の管理者に確認してください。' : result.error)
+    setLoading(false)
+  }
 
   const fetchStudents = useCallback(async (isCancelled?: () => boolean) => {
     if (!adminEmail || schoolRequired === null) return
     if (schoolRequired && schoolId === undefined) return
     setLoading(true)
+    setLoadError('')
     setError('')
     try {
       const params = new URLSearchParams({
@@ -78,11 +79,9 @@ export function useStudentTendencies() {
         ...(resumeNeedsAttentionOnly ? { resume_needs_attention_only: 'true' } : {}),
         ...(inactiveOnly ? { inactive_days: String(INACTIVE_DAYS) } : {}),
       })
-      const res = await fetch(`/api/admin/teacher/students/tendency-analysis?${params}`, {
+      const data = await adminFetchJson<{ students?: StudentTendency[]; total?: number }>(`/api/admin/teacher/students/tendency-analysis?${params}`, {
         headers: authService.getAdminFetchHeaders(),
-      })
-      if (!res.ok) throw new Error('傾向分析データの取得に失敗しました')
-      const data = await res.json()
+      }, TENDENCIES_ERROR)
       if (isCancelled?.()) return
       setStudents(data.students ?? [])
       setTotal(data.total ?? 0)
@@ -90,7 +89,7 @@ export function useStudentTendencies() {
       if (isCancelled?.()) return
       setStudents([])
       setTotal(0)
-      setError(e instanceof Error ? e.message : '傾向分析データの取得に失敗しました')
+      setLoadError(toAdminErrorMessage(e, TENDENCIES_ERROR_OPTIONS))
     } finally {
       if (!isCancelled?.()) setLoading(false)
     }
@@ -151,12 +150,14 @@ export function useStudentTendencies() {
     inactiveOnly,
     setInactiveOnly,
     loading,
+    loadError,
     error,
     setError,
     sendingKeys,
     sentKeys,
     schoolId,
     setSchoolId,
+    onSchoolResolved,
     filtered,
     clearFilters,
     sendGuidance,

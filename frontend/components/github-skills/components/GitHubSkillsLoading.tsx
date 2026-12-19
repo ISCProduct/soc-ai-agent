@@ -1,9 +1,7 @@
-import { Box, CircularProgress } from '@mui/material'
+import { PageLoading } from '@/components/common/PageLoading'
 
 export function GitHubSkillsLoading() {
   return (
-    <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
-      <CircularProgress size={32} />
-    </Box>
+    <PageLoading message="GitHub スキルを読み込み中" fullScreen={false} showBrand={false} />
   )
 }

@@ -13,6 +13,7 @@ import {
   Typography,
 } from '@mui/material'
 import { authService } from '@/lib/auth'
+import { useRequireAdminRole } from '@/app/admin/hooks/useRequireAdminRole'
 import { formatDateTime } from '@/lib/i18n/format'
 import { getAdminSchoolAccess } from '@/lib/admin/school-access'
 import { infoFieldEnabled, resolveIndustryFieldProfile } from '@/lib/admin/company-field-profile'
@@ -35,6 +36,7 @@ import {
   COMPANY_SAVE_TIMEOUT_MS,
   loadErrorText,
 } from '@/lib/admin/company-load-error'
+import { PageLoading } from '@/components/common/PageLoading'
 
 type CorporateNumberCandidate = {
   corporate_number: string
@@ -43,16 +45,16 @@ type CorporateNumberCandidate = {
 }
 
 export default function PageContent() {
+  const user = useRequireAdminRole('adminOrStaff')
+  return user ? <AuthorizedPageContent /> : null
+}
+
+function AuthorizedPageContent() {
   const params = useParams()
   const id = params.id as string
 
   // 企業マスタは全校共有のため、保存（PUT）と掲載状態の変更はシステム管理者のみ（API も 403 を返す）
   const [isPlatform, setIsPlatform] = useState(false)
-
-  useEffect(() => {
-    const user = authService.getStoredUser()
-    if (!user?.is_admin && !user?.is_staff) window.location.href = '/'
-  }, [])
 
   useEffect(() => {
     getAdminSchoolAccess()
@@ -392,7 +394,7 @@ export default function PageContent() {
         </Alert>
       )}
 
-      {!loaded && !loadError && <CircularProgress aria-label="企業情報を読み込み中" sx={{ display: 'block', mx: 'auto', my: 4 }} />}
+      {!loaded && !loadError && <PageLoading message="企業情報を読み込み中" fullScreen={false} showBrand={false} />}
       {loaded && (
       <Stack spacing={2}>
         <TextField label="企業名" value={name} onChange={(e) => setField('name', e.target.value)} required />

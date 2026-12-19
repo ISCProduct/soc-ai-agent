@@ -1,10 +1,10 @@
 'use client'
 
+import { ErrorState } from '@/components/common/ErrorState'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import NextLink from 'next/link'
 import {
   Box,
-  Button,
   Card,
   CardActionArea,
   CardContent,
@@ -81,9 +81,7 @@ export default function GraduateOutcomesPage() {
         )}
 
         {error && (
-          <Alert severity="error" sx={{ mb: 2 }} action={<Button color="inherit" size="small" onClick={() => void load()}>再読み込み</Button>}>
-            {error}
-          </Alert>
+          <ErrorState title={error} onRetry={() => void load()} />
         )}
         {loading && !data && (
           <Stack spacing={1.5} aria-label="進路実績を読み込み中">
