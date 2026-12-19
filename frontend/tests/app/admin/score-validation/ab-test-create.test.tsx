@@ -6,6 +6,10 @@ import PageContent from '@/app/admin/score-validation/page-content'
 
 // SOCAIAGENT-794: バリアント作成は、割合が空・範囲外なら送らず、失敗理由はダイアログ内に出す。
 
+jest.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: jest.fn() }),
+}))
+
 jest.mock('@/lib/admin/use-require-platform-admin', () => ({
   useRequirePlatformAdmin: () => true,
 }))

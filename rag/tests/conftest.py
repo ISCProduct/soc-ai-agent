@@ -36,9 +36,20 @@ _chromadb_mock = types.ModuleType("chromadb")
 _chromadb_mock.PersistentClient = MagicMock(return_value=_chroma_client_mock)
 _chromadb_mock.HttpClient = MagicMock(return_value=_chroma_client_mock)
 sys.modules.setdefault("chromadb", _chromadb_mock)
+_chromadb_config_mock = types.ModuleType("chromadb.config")
+_chromadb_config_mock.Settings = MagicMock()
+_chromadb_mock.config = _chromadb_config_mock
+sys.modules.setdefault("chromadb.config", _chromadb_config_mock)
 
 # main を遅延インポートして TestClient を提供
 import main
+
+
+@pytest.fixture(autouse=True)
+def _clear_chunking_env(monkeypatch):
+    """分割と距離の閾値の設定は、開発者の環境変数に左右されないよう消す（SOCAIAGENT-660）。"""
+    for name in ("RAG_CHUNK_TOKENS", "RAG_CHUNK_OVERLAP_TOKENS", "RAG_MAX_DISTANCE"):
+        monkeypatch.delenv(name, raising=False)
 
 
 @pytest.fixture

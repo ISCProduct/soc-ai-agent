@@ -4,23 +4,11 @@ import { SERVER_BACKEND_URL } from '@/lib/auth/session-cookies'
 import { AUTH_REFRESH_TIMEOUT_MS, fetchAndReadWithTimeout } from '@/lib/fetch-timeout'
 import { extractTenantSlug } from '@/lib/tenant'
 import type { User } from '@/lib/auth'
+import { fixUserNameMojibake } from './user-name'
 
 export interface SessionCredentials {
   userId: string
   userToken: string
-}
-
-function fixMojibake(s: string): string {
-  return /[Ãå][^\s]/.test(s)
-    ? (() => {
-        try {
-          const bytes = new Uint8Array([...s].map((c) => c.charCodeAt(0)))
-          return new TextDecoder('utf-8').decode(bytes)
-        } catch {
-          return s
-        }
-      })()
-    : s
 }
 
 // ponytail: E2Eのみ。e2e/fixtures/auth.ts の TEST_USER / TEST_ADMIN と user_id を揃える
@@ -41,7 +29,7 @@ function mapUser(data: Record<string, unknown>): User {
   return {
     user_id: typeof userId === 'string' ? Number(userId) : (userId as number),
     email: String(data.email ?? ''),
-    name: fixMojibake(String(data.name ?? '')),
+    name: fixUserNameMojibake(String(data.name ?? '')),
     is_guest: Boolean(data.is_guest),
     target_level: typeof data.target_level === 'string' ? data.target_level : undefined,
     school_name: typeof data.school_name === 'string' ? data.school_name : undefined,

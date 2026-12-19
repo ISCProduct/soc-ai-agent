@@ -16,7 +16,7 @@
 # 2026-08 に 1.x 系列へ移行（#894）。langchain-community は未使用のため削除。
 langchain>=1.6.0,<2.0
 langchain-core>=1.9.0,<2.0
-langchain-openai>=1.8.8,<2.0
+langchain-openai>=1.8.9,<2.0
 langchain-text-splitters>=1.2.0,<2.0
 
 # --- ベクトルストア ---
@@ -24,6 +24,11 @@ langchain-text-splitters>=1.2.0,<2.0
 # これらの API は 0.6.x で互換性を確認済み。
 # 0.7.0 以降は API 変更リスクがあるため、requirements.txt と合わせ <0.7.0 に固定。
 chromadb>=0.6.3,<0.7.0
+# chromadb 0.6.x は posthog.capture(user_id, event, props) の古い呼び方をする。posthog 6 以降は
+# 引数の形が変わり、接続や操作のたびに "Failed to send telemetry event ... capture() takes 1
+# positional argument" が ERROR ログに出て Sentry のエラー枠を食っていた（SOCAIAGENT-1022）。
+# 送信自体は vector_store.py の anonymized_telemetry=False で止めている。
+posthog<6.0
 
 # --- 数値計算 ---
 # numpy 2.0 以降で chromadb および一部パッケージとの互換性問題が報告されているため上限を維持。
@@ -32,12 +37,12 @@ numpy<3.0
 
 # --- LLM プロキシ ---
 # litellm は推移的依存。メジャーバージョン固定で API 互換性を保証。
-litellm>=1.113.2,<2.0
+litellm>=1.113.3,<2.0
 
 # --- OpenAI SDK ---
 # litellm>=1.83.7 が openai 2.x を要求するため 2.x 系列に移行。
 # client.responses / chat.completions / embeddings API は 2.x でも互換性あり。
-openai>=3.56.0,<4.0
+openai>=3.68.0,<4.0
 
 # --- トークナイザー ---
 # tiktoken: OpenAI エンコーダーとのバイト互換を保つため 0.13.x に固定。

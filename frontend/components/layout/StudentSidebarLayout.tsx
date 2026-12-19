@@ -7,10 +7,14 @@ import { useInterviewSessionActive } from '@/app/interview/sessionChrome'
 import { HomeSidebar } from '@/components/home/HomeSidebar'
 import { authService } from '@/lib/auth'
 import { HOME_LAYOUT } from '@/lib/home-theme'
-import { shouldShowStudentBottomNav } from '@/lib/sidebar-nav'
+import { shouldShowStudentBottomNav, STUDENT_NAV_HEADER_HEIGHT } from '@/lib/sidebar-nav'
 import { useHasStoredUser } from './useHasStoredUser'
 
-const StudentMobileMenuContext = createContext({ menuAvailable: false, menuOpen: false, openMenu: () => {} })
+const StudentMobileMenuContext = createContext<{
+  menuAvailable: boolean
+  menuOpen: boolean
+  openMenu: () => void
+} | null>(null)
 
 export function useStudentMobileMenu() {
   return useContext(StudentMobileMenuContext)
@@ -53,7 +57,14 @@ export function StudentSidebarLayout({ children }: { children: ReactNode }) {
         />
       )}
       {/* 本文は常に同じ場所に置き、サイドバーの表示切り替えで再マウントしない。 */}
-      <Box sx={sidebarUser ? { paddingInlineStart: { md: `${HOME_LAYOUT.sidebarWidth}px` }, '@media print': { paddingInlineStart: 0 } } : undefined}>
+      <Box sx={{
+        paddingInlineStart: sidebarUser ? { md: `${HOME_LAYOUT.sidebarWidth}px` } : undefined,
+        '&:has(> [data-student-nav-header])': {
+          '--student-content-height': `calc(100dvh - ${STUDENT_NAV_HEADER_HEIGHT}px)`,
+          '@media print': { '--student-content-height': '100dvh' },
+        },
+        '@media print': { paddingInlineStart: 0 },
+      }}>
         {children}
       </Box>
     </StudentMobileMenuContext.Provider>

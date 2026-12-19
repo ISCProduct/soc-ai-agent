@@ -24,9 +24,9 @@ export default function ModeToggle({ mode, disabled, onSelectReview, onSelectRew
           disabled={disabled}
           sx={{
             px: 2.5, py: 1, borderRadius: 2, textTransform: 'none', fontWeight: 700, fontSize: 14,
-            bgcolor: mode === 'review' ? UI.mark : UI.tint,
-            color: mode === 'review' ? '#fff' : UI.inkSoft,
-            '&:hover': { bgcolor: mode === 'review' ? `color-mix(in srgb, ${UI.mark} 88%, transparent)` : UI.ruleSoft },
+            bgcolor: mode === 'review' ? 'primary.main' : UI.tint,
+            color: mode === 'review' ? 'primary.contrastText' : UI.inkSoft,
+            '&:hover': { bgcolor: mode === 'review' ? 'primary.dark' : UI.ruleSoft },
           }}
         >
           ES添削
@@ -37,9 +37,9 @@ export default function ModeToggle({ mode, disabled, onSelectReview, onSelectRew
           disabled={disabled}
           sx={{
             px: 2.5, py: 1, borderRadius: 2, textTransform: 'none', fontWeight: 700, fontSize: 14,
-            bgcolor: mode === 'rewrite' ? UI.mark : UI.tint,
-            color: mode === 'rewrite' ? '#fff' : UI.inkSoft,
-            '&:hover': { bgcolor: mode === 'rewrite' ? `color-mix(in srgb, ${UI.mark} 88%, transparent)` : UI.ruleSoft },
+            bgcolor: mode === 'rewrite' ? 'primary.main' : UI.tint,
+            color: mode === 'rewrite' ? 'primary.contrastText' : UI.inkSoft,
+            '&:hover': { bgcolor: mode === 'rewrite' ? 'primary.dark' : UI.ruleSoft },
           }}
         >
           ESリライト（STAR法）

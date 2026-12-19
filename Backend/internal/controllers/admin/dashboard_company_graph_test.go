@@ -5,6 +5,7 @@ package admin_test
 // 実行: cd Backend && go test ./internal/controllers/admin/... -run "AdminDashboard|AdminCompanyGraph" -v
 
 import (
+	"Backend/domain/repository"
 	admincontrollers "Backend/internal/controllers/admin"
 	"Backend/internal/controllers/mocks"
 	"Backend/internal/controllers/testsupport"
@@ -17,6 +18,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -144,7 +146,7 @@ func TestAdminDashboardController_ListUsers_UserRepoError(t *testing.T) {
 	rec := httptest.NewRecorder()
 
 	userRepo := &mocks.UserRepositoryMock{}
-	userRepo.On("ListUsersPaged", 25, 0, "", mock.Anything).Return([]models.User{}, int64(0), errors.New("db error"))
+	userRepo.On("ListDashboardUsers", repository.DashboardUserSortRegisteredDesc, 25, 0, "", mock.Anything).Return([]models.User{}, int64(0), errors.New("db error"))
 	testsupport.AssertStatus(t, newAdminDashboardController(userRepo, nil, nil).ListUsers, testsupport.NewCtx(req, rec), http.StatusInternalServerError)
 	userRepo.AssertExpectations(t)
 }
@@ -158,7 +160,7 @@ func TestAdminDashboardController_ListUsers_Success(t *testing.T) {
 	sessRepo := &mocks.DashboardSessionRepoMock{}
 	repRepo := &mocks.DashboardReportRepoMock{}
 
-	userRepo.On("ListUsersPaged", 10, 0, "", mock.Anything).Return(users, int64(1), nil)
+	userRepo.On("ListDashboardUsers", repository.DashboardUserSortRegisteredDesc, 10, 0, "", mock.Anything).Return(users, int64(1), nil)
 	sessRepo.On("GetUserStatsBatch", []uint{1}).Return(map[uint]repositories.UserSessionStat{
 		1: {UserID: 1, SessionCount: 3},
 	}, nil)
@@ -181,13 +183,13 @@ func TestAdminDashboardController_ListUsers_SessionStatError(t *testing.T) {
 	userRepo := &mocks.UserRepositoryMock{}
 	sessRepo := &mocks.DashboardSessionRepoMock{}
 
-	userRepo.On("ListUsersPaged", 25, 0, "", mock.Anything).Return(users, int64(1), nil)
+	userRepo.On("ListDashboardUsers", repository.DashboardUserSortRegisteredDesc, 25, 0, "", mock.Anything).Return(users, int64(1), nil)
 	sessRepo.On("GetUserStatsBatch", []uint{1}).Return(nil, errors.New("db error"))
 	testsupport.AssertStatus(t, newAdminDashboardController(userRepo, sessRepo, nil).ListUsers, testsupport.NewCtx(req, rec), http.StatusInternalServerError)
 }
 
 // #1498: ListUsers の limit は httpapi.MaxListLimit(100)でクランプされる。
-// IntQuery に戻すと limit=1000000 が ListUsersPaged にそのまま渡り全件取得になるため、
+// IntQuery に戻すと limit=1000000 が ListDashboardUsers にそのまま渡り全件取得になるため、
 // 本番ハンドラ経由でリポジトリに渡る値を固定する。
 func TestAdminDashboardController_ListUsers_ClampsLimit(t *testing.T) {
 	tests := []struct {
@@ -211,12 +213,65 @@ func TestAdminDashboardController_ListUsers_ClampsLimit(t *testing.T) {
 			userRepo := &mocks.UserRepositoryMock{}
 			sessRepo := &mocks.DashboardSessionRepoMock{}
 			repRepo := &mocks.DashboardReportRepoMock{}
-			userRepo.On("ListUsersPaged", tt.wantLimit, tt.wantOffset, "", mock.Anything).Return([]models.User{}, int64(0), nil)
+			userRepo.On("ListDashboardUsers", repository.DashboardUserSortRegisteredDesc, tt.wantLimit, tt.wantOffset, "", mock.Anything).Return([]models.User{}, int64(0), nil)
 			sessRepo.On("GetUserStatsBatch", []uint{}).Return(map[uint]repositories.UserSessionStat{}, nil)
 			repRepo.On("FindBySessionIDs", []uint(nil)).Return([]models.InterviewReport{}, nil)
 
 			testsupport.AssertStatus(t, newAdminDashboardController(userRepo, sessRepo, repRepo).ListUsers, testsupport.NewCtx(req, rec), http.StatusOK)
 			userRepo.AssertExpectations(t)
+		})
+	}
+}
+
+// SOCAIAGENT-955: 並び順はリポジトリへそのまま渡し、ページ内で並べ直さない。許可外の値は 400 でリポジトリを呼ばない。
+func TestAdminDashboardController_ListUsers_Sort(t *testing.T) {
+	tests := []struct {
+		query    string
+		wantSort repository.DashboardUserSort
+	}{
+		{query: "", wantSort: repository.DashboardUserSortRegisteredDesc},
+		{query: "?sort=registered_desc", wantSort: repository.DashboardUserSortRegisteredDesc},
+		{query: "?sort=avg_score_desc", wantSort: repository.DashboardUserSortAvgScoreDesc},
+		{query: "?sort=avg_score_asc", wantSort: repository.DashboardUserSortAvgScoreAsc},
+		{query: "?sort=session_count_desc", wantSort: repository.DashboardUserSortSessionCountDesc},
+	}
+	for _, tt := range tests {
+		t.Run("ok"+tt.query, func(t *testing.T) {
+			req := testsupport.WithSchoolFilter(httptest.NewRequest(http.MethodGet, "/api/admin/dashboard/users"+tt.query, nil), nil)
+			rec := httptest.NewRecorder()
+			// リポジトリが返した順（スコアの低い人が先）を、ページ内で並べ替えずにそのまま返す。
+			users := []models.User{{ID: 2, Name: "低"}, {ID: 1, Name: "高"}}
+			userRepo := &mocks.UserRepositoryMock{}
+			sessRepo := &mocks.DashboardSessionRepoMock{}
+			repRepo := &mocks.DashboardReportRepoMock{}
+			userRepo.On("ListDashboardUsers", tt.wantSort, 25, 0, "", mock.Anything).Return(users, int64(2), nil)
+			sessRepo.On("GetUserStatsBatch", []uint{2, 1}).Return(map[uint]repositories.UserSessionStat{}, nil)
+			sessRepo.On("ListFinishedSessionIDsByUsers", []uint{2, 1}).Return(map[uint][]uint{1: {10}, 2: {20}}, nil)
+			repRepo.On("FindBySessionIDs", mock.Anything).Return([]models.InterviewReport{
+				{SessionID: 10, ScoresJSON: `{"a":5}`}, {SessionID: 20, ScoresJSON: `{"a":1}`},
+			}, nil)
+
+			testsupport.AssertStatus(t, newAdminDashboardController(userRepo, sessRepo, repRepo).ListUsers, testsupport.NewCtx(req, rec), http.StatusOK)
+			var body struct {
+				Users []struct {
+					UserID uint `json:"user_id"`
+				} `json:"users"`
+			}
+			assert.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+			if assert.Len(t, body.Users, 2) {
+				assert.Equal(t, []uint{2, 1}, []uint{body.Users[0].UserID, body.Users[1].UserID})
+			}
+			userRepo.AssertExpectations(t)
+		})
+	}
+
+	for _, bad := range []string{"name_asc", "created_at", "avg_score_desc;DROP", "AVG_SCORE_DESC"} {
+		t.Run("bad/"+bad, func(t *testing.T) {
+			req := testsupport.WithSchoolFilter(httptest.NewRequest(http.MethodGet, "/api/admin/dashboard/users?sort="+url.QueryEscape(bad), nil), nil)
+			rec := httptest.NewRecorder()
+			userRepo := &mocks.UserRepositoryMock{}
+			testsupport.AssertStatus(t, newAdminDashboardController(userRepo, nil, nil).ListUsers, testsupport.NewCtx(req, rec), http.StatusBadRequest)
+			userRepo.AssertNotCalled(t, "ListDashboardUsers", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 		})
 	}
 }

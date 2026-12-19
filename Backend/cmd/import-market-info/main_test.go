@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -133,11 +134,36 @@ func TestPrintReportOverwrite(t *testing.T) {
 		{CompanyID: 3, Kind: kindSame, Before: nw, After: nw},
 		{CompanyID: 4, Kind: kindUnchecked},
 	}
-	if w := printReport(ds, false); len(w) != 1 || w[0].CompanyID != 1 {
+	if w := printReport(ds, false, false); len(w) != 1 || w[0].CompanyID != 1 {
 		t.Fatalf("overwrite なし: %+v", w)
 	}
-	if w := printReport(ds, true); len(w) != 2 || w[1].CompanyID != 2 || w[1].Before == nil {
+	if w := printReport(ds, true, true); len(w) != 2 || w[1].CompanyID != 2 || w[1].Before == nil {
 		t.Fatalf("overwrite あり: %+v", w)
+	}
+}
+
+// --summary のときは社名・企業 ID を出さず、区分ごとの件数は出す（Actions のログに社名を並べない）。
+func TestPrintReportSummaryHidesNames(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout := os.Stdout
+	os.Stdout = w
+	ds := []decision{
+		{CompanyID: 1, Name: "社名A", Kind: kindNew, After: &marketValue{MarketType: "prime", IsListed: true}},
+		{CompanyID: 2, Name: "社名B", Kind: kindNew, After: &marketValue{IsListed: true, StockCode: "1234"}},
+		{CompanyID: 3, Name: "社名C", Kind: kindDiff, Before: &marketValue{MarketType: "unlisted"}, After: &marketValue{MarketType: "growth", IsListed: true}},
+	}
+	printReport(ds, true, true)
+	os.Stdout = stdout
+	_ = w.Close()
+	out, _ := io.ReadAll(r)
+	if strings.Contains(string(out), "社名") {
+		t.Fatalf("社名が出ている: %s", out)
+	}
+	if !strings.Contains(string(out), "プライム 1 / スタンダード 0 / グロース 1 / 上場（市場不明） 1 / 非上場 0") {
+		t.Fatalf("区分の集計が無い: %s", out)
 	}
 }
 

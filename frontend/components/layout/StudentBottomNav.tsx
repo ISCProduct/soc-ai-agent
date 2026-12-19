@@ -7,6 +7,7 @@ import BusinessIcon from '@mui/icons-material/Business'
 import RecordVoiceOverIcon from '@mui/icons-material/RecordVoiceOver'
 import DescriptionIcon from '@mui/icons-material/Description'
 import ManageAccountsIcon from '@mui/icons-material/ManageAccounts'
+import { UI } from '@/lib/design/tokens'
 import { STUDENT_BOTTOM_NAV_ITEMS, isCurrentNav, shouldShowStudentBottomNav } from '@/lib/sidebar-nav'
 import { getResultsPathOrChat } from '@/lib/results-navigation'
 import { useInterviewSessionActive } from '@/app/interview/sessionChrome'
@@ -39,7 +40,7 @@ export function StudentBottomNav() {
   //
   // 残差: セッションが切れてストレージだけ残った状態では LP でもナビが出る。
   // ここは従来と同じ挙動で、押しても /login へ落ちるだけなので許容する。
-  // 判定は GlobalNavMenu（メニューボタン）と共有する（#2222）。
+  // 判定は上部の帯（GlobalNavMenu）と通知ベルも同じ useHasStoredUser を使う（#2222）。
   const { mounted, hasStoredUser } = useHasStoredUser()
 
   // AI面接のセッション画面（/interview の内部 status）表示中は隠す。
@@ -55,7 +56,7 @@ export function StudentBottomNav() {
 
   return (
     <Paper
-      elevation={8}
+      elevation={0}
       sx={{
         position: 'fixed',
         // 印刷（ポートフォリオの PDF など）に載せない
@@ -66,11 +67,15 @@ export function StudentBottomNav() {
         zIndex: (t) => t.zIndex.appBar,
         display: { xs: 'block', md: 'none' },
         pb: 'env(safe-area-inset-bottom)',
+        bgcolor: UI.field,
+        // 内側の罫線なら、既存の高さとタップ領域を変えずに境界を示せる。
+        boxShadow: `inset 0 1px 0 ${UI.ruleSoft}`,
       }}
     >
       <BottomNavigation
         showLabels
         value={current}
+        sx={{ bgcolor: 'transparent' }}
         onChange={(_, href: string) => {
           router.push(href === '/results' ? getResultsPathOrChat() : href)
         }}
@@ -90,7 +95,12 @@ export function StudentBottomNav() {
               // 0 にして等分させる。文字は隠さない。
               minWidth: 0,
               px: 0.25,
+              color: UI.ink,
+              '& .MuiSvgIcon-root': { color: current === item.href ? UI.mark : UI.inkSoft },
+              '&:hover': { bgcolor: UI.tint },
               '&.Mui-selected': {
+                color: UI.mark,
+                bgcolor: UI.markTint,
                 boxShadow: 'inset 0 3px 0 currentColor',
               },
               '& .MuiBottomNavigationAction-label': {
