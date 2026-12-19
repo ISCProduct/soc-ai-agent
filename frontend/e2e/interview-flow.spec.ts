@@ -44,9 +44,9 @@ const REPORT = {
 }
 
 /** 0.1 秒の無音の WAV。ブラウザが実際に再生できる音声を返す。 */
-function silentWav(): Buffer {
+function silentWav(seconds = 0.1): Buffer {
   const sampleRate = 8000
-  const samples = sampleRate / 10
+  const samples = Math.round(sampleRate * seconds)
   const data = Buffer.alloc(samples * 2)
   const header = Buffer.alloc(44)
   header.write('RIFF', 0)
@@ -66,12 +66,12 @@ function silentWav(): Buffer {
 }
 
 /** /start-turn・/turn と同じ形の multipart（1つ目が JSON のメタ、2つ目が音声）を返す。 */
-async function fulfillTurn(route: Route, meta: Record<string, unknown>) {
+async function fulfillTurn(route: Route, meta: Record<string, unknown>, audioSeconds?: number) {
   const boundary = 'e2e-turn-boundary'
   const body = Buffer.concat([
     Buffer.from(`--${boundary}\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(meta)}\r\n`),
     Buffer.from(`--${boundary}\r\nContent-Type: audio/wav\r\n\r\n`),
-    silentWav(),
+    silentWav(audioSeconds),
     Buffer.from(`\r\n--${boundary}--\r\n`),
   ])
   await route.fulfill({ status: 200, headers: { 'Content-Type': `multipart/mixed; boundary=${boundary}` }, body })
@@ -84,10 +84,12 @@ type Options = {
   failedPolls?: number
   /** /turn を失敗させる */
   turnFails?: boolean
+  questionAudioSeconds?: number
+  nextQuestionAudioSeconds?: number
 }
 
 async function mockInterviewApis(page: Page, opts: Options = {}) {
-  const calls = { turn: 0, finish: 0, detail: 0 }
+  const calls = { turn: 0, finish: 0, detail: 0, lastTurnBody: null as Buffer | null }
   const json = (route: Route, body: unknown, status = 200) =>
     route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
 
@@ -105,12 +107,13 @@ async function mockInterviewApis(page: Page, opts: Options = {}) {
     if (path === '/api/bff/interviews' && method === 'POST') return json(route, session)
     if (path === `/api/bff/interviews/${SESSION_ID}/start`) return json(route, { ...session, status: 'in_progress' })
     if (path === `/api/bff/interviews/${SESSION_ID}/start-turn`) {
-      return fulfillTurn(route, { ai_text: QUESTION_1, total_questions: '3', question_source: 'plan' })
+      return fulfillTurn(route, { ai_text: QUESTION_1, total_questions: '3', question_source: 'plan' }, opts.questionAudioSeconds)
     }
     if (path === `/api/bff/interviews/${SESSION_ID}/turn`) {
       calls.turn++
+      calls.lastTurnBody = req.postDataBuffer()
       if (opts.turnFails) return json(route, { message: 'turn failed' }, 500)
-      return fulfillTurn(route, { user_text: ANSWER_1, ai_text: QUESTION_2, total_questions: '3', question_source: 'plan' })
+      return fulfillTurn(route, { user_text: ANSWER_1, ai_text: QUESTION_2, total_questions: '3', question_source: 'plan' }, opts.nextQuestionAudioSeconds)
     }
     if (path === `/api/bff/interviews/${SESSION_ID}/finish`) {
       calls.finish++
@@ -255,6 +258,99 @@ test.describe('AI 面接の本編フロー', () => {
           return { style: cs.outlineStyle, width: cs.outlineWidth, color: cs.outlineColor }
         })).toEqual({ style: 'solid', width, color: ink })
       }
+    })
+  }
+})
+
+test.describe('AI 面接の読み上げ中の発話', () => {
+  // デバイスの波形だけを制御する。アプリ側の再生、VAD、録音、送信は本番コードを通す。
+  test.beforeEach(async ({ page }) => {
+    await setupAuth(page)
+    await page.addInitScript(() => {
+      const getUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices)
+      navigator.mediaDevices.getUserMedia = async (constraints) => {
+        const stream = await getUserMedia(constraints)
+        if (!constraints?.audio) return stream
+        for (const track of stream.getAudioTracks()) {
+          stream.removeTrack(track)
+          track.stop()
+        }
+        const ctx = new AudioContext()
+        const oscillator = ctx.createOscillator()
+        const gain = ctx.createGain()
+        const mic = ctx.createMediaStreamDestination()
+        gain.gain.value = 0
+        oscillator.connect(gain).connect(mic)
+        oscillator.start()
+        stream.addTrack(mic.stream.getAudioTracks()[0])
+        window.addEventListener('interview-test-voice', (event) => {
+          const { duration, amplitude } = (event as CustomEvent<{ duration: number; amplitude: number }>).detail
+          const now = ctx.currentTime
+          gain.gain.cancelScheduledValues(now)
+          gain.gain.setValueAtTime(amplitude, now)
+          gain.gain.setValueAtTime(0, now + duration / 1000)
+        })
+        await ctx.resume()
+        return stream
+      }
+    })
+  })
+
+  const speak = (page: Page, duration: number, amplitude = 0.18) => page.evaluate(
+    (detail) => window.dispatchEvent(new CustomEvent('interview-test-voice', { detail })),
+    { duration, amplitude },
+  )
+
+  for (const mobile of [false, true]) {
+    test(`${mobile ? 'スマートフォン' : 'PC'}で雑音では止まらず、発話の先頭と質問全文を残す`, async ({ page }, testInfo) => {
+      if (mobile) await page.setViewportSize({ width: 375, height: 812 })
+      const calls = await mockInterviewApis(page, mobile ? { questionAudioSeconds: 12 } : { nextQuestionAudioSeconds: 12 })
+      await joinInterview(page)
+      if (!mobile) await answerOnce(page)
+      const question = mobile ? QUESTION_1 : QUESTION_2
+      const previousTurns = mobile ? 0 : 1
+      const hint = page.getByText('話し始めると回答できます', { exact: true })
+      const interrupt = page.getByRole('switch', { name: '読み上げ中の割り込み' })
+      const finishAnswer = page.getByRole('button', { name: '話し終わった' })
+      await expect(hint).toBeVisible()
+      await testInfo.attach('読み上げ中', { body: await page.screenshot(), contentType: 'image/png' })
+
+      await speak(page, 180)
+      await page.waitForTimeout(800)
+      await expect(hint).toBeVisible()
+      expect(calls.turn).toBe(previousTurns)
+
+      await interrupt.uncheck()
+      await speak(page, 900)
+      await page.waitForTimeout(1050)
+      await expect(finishAnswer).toHaveCount(0)
+      await expect(page.getByText('面接官が質問しています', { exact: true })).toBeVisible()
+      await interrupt.check()
+
+      await page.getByRole('button', { name: '字幕' }).click()
+      await expect(page.getByText(question, { exact: true })).toHaveCount(0)
+      await expect(hint).toBeVisible()
+      await speak(page, 1150)
+      await expect(finishAnswer).toBeEnabled()
+      await expect(hint).toHaveCount(0)
+      await page.getByRole('button', { name: '記録' }).click()
+      await expect(page.getByText(question, { exact: true })).toBeVisible()
+      await testInfo.attach('割り込みで回答中', { body: await page.screenshot(), contentType: 'image/png' })
+      if (!mobile) await finishAnswer.click()
+      await expect.poll(() => calls.turn).toBe(previousTurns + 1)
+
+      const body = calls.lastTurnBody
+      expect(body).not.toBeNull()
+      if (!body) throw new Error('音声の送信がありません')
+      const wave = body.indexOf('RIFF')
+      expect(wave).toBeGreaterThan(-1)
+      expect(body.toString('ascii', wave + 8, wave + 12)).toBe('WAVE')
+      const rate = body.readUInt32LE(wave + 24)
+      const samples = body.readUInt32LE(wave + 40) / 2
+      expect(samples / rate).toBeGreaterThanOrEqual(0.7)
+      // 割り込みを確定した後だけを録ると、回答冒頭のこの区間に声は入らない。
+      const prefix = Array.from({ length: Math.floor(rate * 0.5) }, (_, i) => body.readInt16LE(wave + 44 + i * 2))
+      expect(prefix.filter((sample) => Math.abs(sample) > 1000).length).toBeGreaterThan(rate * 0.06)
     })
   }
 })

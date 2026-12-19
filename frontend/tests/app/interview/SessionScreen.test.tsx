@@ -58,7 +58,6 @@ describe('SessionScreen', () => {
         errorMessage={null}
         sessionVideoCallbackRef={noop}
         transcriptEndRef={{ current: null }}
-        aiAudioRef={{ current: null }}
         consentDialog={null}
         onToggleCamera={noop}
         onToggleCaptions={noop}
@@ -119,6 +118,26 @@ describe('SessionScreen', () => {
     expect(screen.getByRole('button', { name: '質問を聞いています' })).toBeDisabled()
   })
 
+  it('字幕を非表示にしても割り込みの案内と全文の記録を表示できる', () => {
+    const onToggle = jest.fn()
+    const question = '学んだことを、具体的な事例とともに教えてください。'
+    renderScreen({
+      aiSpeaking: true,
+      canBargeIn: true,
+      captionsVisible: false,
+      utterances: [{ role: 'ai', text: question }],
+      bargeIn: { enabled: true, status: 'ready', onToggle },
+    })
+    expect(screen.getByText('話し始めると回答できます')).toBeVisible()
+    expect(screen.queryByText(question)).not.toBeInTheDocument()
+    const toggle = screen.getByRole('switch', { name: '読み上げ中の割り込み' })
+    expect(toggle).toBeChecked()
+    fireEvent.click(toggle)
+    expect(onToggle).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: '記録' }))
+    expect(screen.getByText(question)).toBeVisible()
+  })
+
   it('面接官が考えている間は録音ボタンを押せない', () => {
     renderScreen({ turnPending: true })
     expect(screen.getByRole('button', { name: '考えています' })).toBeDisabled()
@@ -148,11 +167,9 @@ describe('SessionScreen', () => {
     expect(transcriptEndRef.current).toBeInstanceOf(HTMLDivElement)
   })
 
-  it('aiAudioRef の audio と、自分の映像の video ref が付く', () => {
-    const aiAudioRef = { current: null as HTMLAudioElement | null }
+  it('自分の映像の video ref が付く', () => {
     const sessionVideoCallbackRef = jest.fn()
-    renderScreen({ aiAudioRef, sessionVideoCallbackRef })
-    expect(aiAudioRef.current).toBeInstanceOf(HTMLAudioElement)
+    renderScreen({ sessionVideoCallbackRef })
     expect(sessionVideoCallbackRef).toHaveBeenCalledWith(expect.any(HTMLVideoElement))
   })
 

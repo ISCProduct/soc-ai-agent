@@ -67,6 +67,7 @@ export function useInterviewSession({
   const [avatarGender, setAvatarGender] = useState<'male' | 'female'>('male')
   const [captionsVisible, setCaptionsVisible] = useState(true)
   const [handsFreeMode, setHandsFreeMode] = useState(false)
+  const [bargeInEnabled, setBargeInEnabled] = useState(true)
   const [consentDialogOpen, setConsentDialogOpen] = useState(false)
   const [consentGiven, setConsentGiven] = useState(false)
   const [videoUploadStatus, setVideoUploadStatus] = useState<'idle' | 'uploading' | 'done' | 'error'>('idle')
@@ -105,13 +106,14 @@ export function useInterviewSession({
   // 小さなフックへ渡す後段の関数（sendTurn / handleStop）は、このレンダーで後から定義するものを
   // 呼び出し時に参照する。分割前と同じく「録音・タイマーを始めたレンダー」の関数が呼ばれる。
   const {
-    aiLevel, setAiLevel, aiSpeaking, setAiSpeaking, aiSpeakingRef,
-    aiAudioRef, aiAudioCtxRef, aiLevelRafRef, audioGenerationRef, playAudioBlob,
+    aiLevel, aiSpeaking, aiSpeakingRef, questionPlaying, playingQuestionRef,
+    aiAudioCtxRef, audioGenerationRef, playAudioBlob, stopAudioPlayback,
   } = useInterviewAudioPlayback()
   const {
     isRecording, setIsRecording, isRecordingRef, turnPending, setTurnPending, turnPendingRef,
     mediaRecorderRef, recorderFormatRef, discardTurnRef, audioChunksRef,
     startRecordingRef, stopRecordingRef, discardRecordingRef, startRecording, stopRecording,
+    startBargeInRecording, discardBargeInRecording,
   } = useInterviewRecorder({ media, sendTurn: () => sendTurn() })
   const {
     remainingSeconds, setRemainingSeconds, elapsedSeconds, setElapsedSeconds,
@@ -166,19 +168,31 @@ export function useInterviewSession({
         setCaptionsVisible(true)
         // VAD を止めるならトグル表示も OFF に揃える（#1831 再レビュー）
         setHandsFreeMode(false)
+        setBargeInEnabled(false)
       }
     },
   })
 
-  useHandsFreeVad({
+  const bargeInStatus = useHandsFreeVad({
     // 文字回答に入るときはトグルを OFF にする。その後学生が ON に戻したら、その操作を尊重する。
     enabled: handsFreeMode,
+    bargeInEnabled,
     status,
+    audioContextRef: aiAudioCtxRef,
     streamRef: media.streamRef,
     isRecordingRef,
     turnPendingRef,
     aiSpeakingRef,
+    playingQuestionRef,
+    stoppingRef,
+    micEnabled: media.micEnabled,
     startRecording: () => startRecordingRef.current(),
+    startBargeInRecording: (recording) => {
+      if (!startBargeInRecording(recording)) return false
+      stopAudioPlayback()
+      return true
+    },
+    discardBargeInRecording,
     stopRecording: () => stopRecordingRef.current(),
     discardRecording: () => discardRecordingRef.current(),
     onPause: () => setStudentPauseCount((n) => n + 1),
@@ -200,6 +214,7 @@ export function useInterviewSession({
     if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null }
     stopReportPolling()
     questionStartedAtRef.current = null
+    discardBargeInRecording()
     if (mediaRecorderRef.current) {
       // 録音中に終了した場合、stop() の onstop で新しいターンを送ると
       // 終了API(=レポート生成のキュー投入)より後に発話が積まれる(#1476)。
@@ -214,12 +229,10 @@ export function useInterviewSession({
       if (mediaRecorderRef.current.state !== 'inactive') mediaRecorderRef.current.stop()
       mediaRecorderRef.current = null
     }
-    if (aiAudioRef.current) { aiAudioRef.current.pause(); aiAudioRef.current.src = '' }
-    if (aiLevelRafRef.current !== null) { cancelAnimationFrame(aiLevelRafRef.current); aiLevelRafRef.current = null }
+    stopAudioPlayback()
     if (aiAudioCtxRef.current) { aiAudioCtxRef.current.close().catch(() => {}); aiAudioCtxRef.current = null }
-    setAiLevel(0)
     media.stopStream()
-    setIsRecording(false); setTurnPending(false); setAiSpeaking(false)
+    setIsRecording(false); setTurnPending(false)
   }
 
   const handleJoinWithConsent = () => {
@@ -295,6 +308,9 @@ export function useInterviewSession({
   const handleStop = async (forced = false, limitReached = false) => {
     if (stoppingRef.current) return
     stoppingRef.current = true
+    discardBargeInRecording()
+    audioGenerationRef.current++
+    stopAudioPlayback()
     const videoBlob = await media.stopAndCollectVideoBlob()
 
     cleanupConnection()
@@ -427,6 +443,10 @@ export function useInterviewSession({
     setCaptionsVisible,
     handsFreeMode,
     setHandsFreeMode,
+    bargeInEnabled,
+    setBargeInEnabled,
+    bargeInStatus,
+    questionPlaying,
     consentDialogOpen,
     setConsentDialogOpen,
     consentGiven,
@@ -442,15 +462,14 @@ export function useInterviewSession({
     utteranceSaveFailed,
     voiceDegradeText: voiceDegradeBannerText(voiceDegradeReason),
     textContinueMode,
-    sendTurnText,
+    sendTurnText: (text: string) => { if (!stoppingRef.current) return sendTurnText(text) },
     retryFinish,
-    aiAudioRef,
     transcriptEndRef,
     handleJoin,
     handleJoinWithConsent,
     handleStop,
-    startRecording,
-    stopRecording,
+    startRecording: () => { if (!stoppingRef.current) startRecording() },
+    stopRecording: () => { if (!stoppingRef.current) stopRecording() },
     sendReportEmail,
   }
 }
