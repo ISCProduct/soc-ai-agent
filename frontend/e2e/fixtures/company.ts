@@ -43,13 +43,12 @@ export async function setupCompanyAuth(page: Page, user: MockCompanyUser = TEST_
     { u: user },
   )
 
-  // ログイン中のユーザー（画面は role で owner 向けの操作を出し分ける）
+  // ログイン中のユーザー（画面は role で owner 向けの操作を出し分ける）。/me はトークンを返さない。
   await page.route('**/api/company-auth/me', (route) =>
-    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...user, token }) }),
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(user) }),
   )
-  // fetchMe のあとに Cookie を張り直す呼び出しと、トークンの取り直し
   await page.route('**/api/company-auth/session', (route) =>
-    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ company_user_token: token }) }),
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ company_user_id: user.company_user_id }) }),
   )
 }
 
