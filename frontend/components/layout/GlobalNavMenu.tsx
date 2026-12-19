@@ -3,7 +3,7 @@
 import { usePathname } from 'next/navigation'
 import { Box, Stack } from '@mui/material'
 import { useInterviewSessionActive } from '@/app/interview/sessionChrome'
-import { getStudentHeaderKind, STUDENT_NAV_HEADER_HEIGHT } from '@/lib/sidebar-nav'
+import { getStudentHeaderKind, isPublicStudentPage, STUDENT_NAV_HEADER_HEIGHT } from '@/lib/sidebar-nav'
 import { NotificationBell } from './NotificationBell'
 import { StudentMenuButton } from './StudentMenuButton'
 import { useStudentMobileMenu } from './StudentSidebarLayout'
@@ -32,7 +32,7 @@ export function GlobalNavMenu() {
   const { mounted, hasStoredUser } = useHasStoredUser()
 
   if (getStudentHeaderKind(pathname) !== 'shared' || interviewSessionActive) return null
-  if (mounted && !hasStoredUser) return null
+  if (mounted ? !hasStoredUser : isPublicStudentPage(pathname)) return null
 
   return (
     <Stack

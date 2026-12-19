@@ -32,6 +32,12 @@ it('サーバー描画で共通ヘッダーの領域を確保し、認証が分�
   expect(html).not.toContain('aria-label="通知"')
 })
 
+// 公開画面は未ログインの訪問者が多い。場所を先に取ると、表示直後に帯が出て消え、本文が跳ねる。
+it.each(['/privacy', '/contact'])('サーバー描画では公開画面 %s に共通ヘッダーの領域を取らない', (pathname) => {
+  mockPathname = pathname
+  expect(renderToString(<Layout />)).not.toContain('data-student-nav-header')
+})
+
 it('ログイン・ログアウト後の画面遷移で共通ヘッダーを更新する', () => {
   mockPathname = '/login'
   const { container, rerender } = render(<Layout />)

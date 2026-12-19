@@ -127,6 +127,14 @@ export function shouldShowStudentBottomNav(pathname: string): boolean {
 }
 
 /**
+ * ログイン不要の公開画面。訪問者の多くは未ログインなので、ログインの有無が分かるまで上部の帯の場所を取らない
+ * （先に取ると、未ログインの訪問者には表示直後に帯が出て消え、本文が跳ねる）。
+ */
+export function isPublicStudentPage(pathname: string): boolean {
+  return pathname === '/privacy' || pathname === '/contact'
+}
+
+/**
  * ホームと企業相関図はモバイル用のヘッダーを持つ。PCではベルを右上に固定表示する。
  * 選考スケジュールは戻る操作とベルを同じ行に置くため、全幅でページ内のヘッダーを使う。
  */
