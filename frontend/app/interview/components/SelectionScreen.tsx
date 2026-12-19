@@ -68,7 +68,7 @@ export default function SelectionScreen({
   })
 
   return (
-    <Box sx={{ minHeight: '100vh', bgcolor: UI.paper }}>
+    <Box sx={{ minHeight: 'var(--student-content-height, 100dvh)', bgcolor: UI.paper }}>
       {/* Header。
           帯（背景と区切り線）は全幅のまま、中身は本文の列幅(maxWidth:896)に
           揃えて中央寄せする。帯の中身を直接 flex で左右に広げていたため、

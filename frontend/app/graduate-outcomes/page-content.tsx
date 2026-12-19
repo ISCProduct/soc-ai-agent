@@ -59,7 +59,7 @@ export default function GraduateOutcomesPage() {
   }, [load])
 
   return (
-    <Box sx={{ minHeight: '100vh', bgcolor: 'background.default' }}>
+    <Box sx={{ minHeight: 'var(--student-content-height, 100dvh)', bgcolor: 'background.default' }}>
       <Container maxWidth="md" sx={{ py: 3, pb: { xs: 12, md: 4 } }}>
         <Typography variant="h5" component="h1" fontWeight="bold" gutterBottom>先輩の進路実績</Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>

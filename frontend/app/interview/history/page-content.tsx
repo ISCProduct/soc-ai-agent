@@ -178,7 +178,7 @@ export default function PageContent() {
   const totalPages = Math.ceil(total / limit)
 
   return (
-    <Box sx={{ minHeight: '100vh', bgcolor: UI.paper }}>
+    <Box sx={{ minHeight: 'var(--student-content-height, 100dvh)', bgcolor: UI.paper }}>
       {/* Header */}
       <Box component="header" sx={{ py: 2, bgcolor: UI.field, borderBottom: `1px solid ${UI.ruleSoft}` }}>
         <Box sx={{ maxWidth: INTERVIEW_HISTORY_CONTENT_MAX_WIDTH, mx: 'auto', width: '100%', px: { xs: 2, md: 4 } }}>
