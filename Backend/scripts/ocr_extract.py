@@ -69,6 +69,9 @@ COVER_MIN_OPACITY = 0.5  # これ未満の不透明度の塗り（蛍光ペン�
 # 文字データの読み方。MuPDF が字幅から空白を補わない（「2 0 0 4 年」のように数字が割れると伏字をすり抜ける）。
 # 画像は読まない（type=1 のブロックは使わないので重いだけ）。
 TEXT_FLAGS = (fitz.TEXTFLAGS_DICT | fitz.TEXT_INHIBIT_SPACES) & ~fitz.TEXT_PRESERVE_IMAGES
+# 空白を文字で置かず位置だけで空ける PDF では、上の設定で英単語がつながる。英数字どうし（数字どうしは除く）の間が
+# 文字の大きさのこの割合以上空いていれば空白を入れる。数字と日本語はつなげたままにする
+WORD_GAP = 0.2
 
 
 def lazy(factory):
@@ -83,18 +86,41 @@ def lazy(factory):
     return get
 
 
+def _word_char(c):
+    return c.isascii() and c.isalnum()
+
+
+def line_text(line):
+    """rawdict の1行を文字列にする。英単語の間だけ、位置の空きから空白を補う（WORD_GAP）。"""
+    out = []
+    prev = None
+    for span in line["spans"]:
+        for ch in span["chars"]:
+            c = ch["c"]
+            if (
+                prev is not None
+                and _word_char(prev["c"]) and _word_char(c)
+                and not (prev["c"].isdigit() and c.isdigit())
+                and ch["bbox"][0] - prev["bbox"][2] >= WORD_GAP * span["size"]
+            ):
+                out.append(" ")
+            out.append(c)
+            prev = ch
+    return "".join(out)
+
+
 def text_layer_lines(page):
     """文字データを、OCR と同じ「1行 = 1ブロック」の (text, bbox[pt]) にする。上→下、左→右の順。
 
     ページの外（CropBox の外を含む）の文字は取らない。同じ文を少しずらして重ね描きした疑似太字は1行にまとめる。
     """
     lines = []
-    d = page.get_text("dict", sort=True, clip=page.rect, flags=TEXT_FLAGS)
+    d = page.get_text("rawdict", sort=True, clip=page.rect, flags=TEXT_FLAGS)
     for block in d["blocks"]:
         if block.get("type", 0) != 0:
             continue
         for line in block["lines"]:
-            text = "".join(span["text"] for span in line["spans"]).strip()
+            text = line_text(line).strip()
             if not text:
                 continue
             if lines and lines[-1][0] == text and fitz.Rect(lines[-1][1]).intersects(fitz.Rect(line["bbox"])):
@@ -104,7 +130,7 @@ def text_layer_lines(page):
 
 
 def has_hidden_text(traces):
-    """人に見えない文字（描画しない・透明・白・極小）があるか。
+    """人に見えない文字（描画しない・透明・白（塗り・輪郭）・極小）があるか。
 
     OCR は描画後の画像を読むので、見えない文字は AI に届かなかった。文字データの経路でもそれを保つため、
     あれば OCR に回す（白地以外に白い文字を置いた正当なデザインも OCR になるが、元の動きに戻るだけ）。
@@ -114,7 +140,8 @@ def has_hidden_text(traces):
             return True
         color = trace["color"]
         color = color if isinstance(color, (list, tuple)) else (color,)
-        if color and all(c >= WHITE_LEVEL for c in color) and trace["type"] == 0:
+        # 塗り(0)・輪郭(1)だけの白い文字。塗りと輪郭の両方(2)は輪郭の色が分からないので数えない
+        if color and all(c >= WHITE_LEVEL for c in color) and trace["type"] in (0, 1):
             return True
     return False
 
@@ -129,7 +156,7 @@ def has_covered_text(page, traces):
     OCR は描画後の画像を読むので、黒塗りの下の文字は AI に届かなかった。文字データの経路でもそれを保つ。
     描いた順は seqno で比べる（get_texttrace / get_drawings の seqno と get_bboxlog の並びは同じ番号）。
     注釈（黒い四角の注釈など）も本文の後の描画として get_drawings / get_bboxlog に入る（1.20.2 で確認）。
-    下線や罫線は1文字の一部しか覆わないので、文字の面積の COVER_RATIO 以上を覆うものだけを数える。
+    下線や罫線は1文字の一部しか覆わないので、覆いの合計が文字の面積の COVER_RATIO 以上のときだけ数える。
     """
     covers = []  # (描いた順, 範囲)
     for d in page.get_drawings():
@@ -149,7 +176,8 @@ def has_covered_text(page, traces):
         for char in trace["chars"] if later else ():
             box = fitz.Rect(char[3])
             area = box.get_area()
-            if area and any((box & r).get_area() >= COVER_RATIO * area for r in later):
+            # 覆いごとではなく合計で見る（40% ずつ2枚でも隠れる）。覆いどうしの重なりは二重に数えるが、OCR に倒れるだけ
+            if area and sum((box & r).get_area() for r in later) >= COVER_RATIO * area:
                 return True
     return False
 

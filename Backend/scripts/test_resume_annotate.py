@@ -275,7 +275,12 @@ def _pdf_with(tmp_path, **kwargs):
 
 def test_hidden_text_sends_the_page_to_ocr(tmp_path):
     # 人に見えない文字は、OCR と同じく AI に届けない
-    for kwargs in ({"fontsize": 9, "render_mode": 3}, {"fontsize": 9, "color": (1, 1, 1)}, {"fontsize": 2}):
+    for kwargs in (
+        {"fontsize": 9, "render_mode": 3},
+        {"fontsize": 9, "color": (1, 1, 1)},
+        {"fontsize": 9, "render_mode": 1, "color": (1, 1, 1)},  # 白い輪郭だけの文字
+        {"fontsize": 2},
+    ):
         fake, get_ocr = _ocr_factory()
         pages = process_pdf(str(_pdf_with(tmp_path, **kwargs)), get_ocr)
         assert pages[0]["source"] == "ocr", kwargs
@@ -297,7 +302,8 @@ def test_text_outside_the_page_is_not_read(tmp_path):
 
 def test_digits_are_not_split_by_inserted_spaces(tmp_path):
     # 「2 0 0 4 年」のように割れると、生年月日・郵便番号の伏字をすり抜ける
-    line = "生年月日は2004年5月1日、郵便番号は〒106-0032です。自己PRを書きます。"
+    # 英字は入れない。PyMuPDF 組み込みの japan フォントは半角英字も全角の幅で並べるため、英字の間が実際に空く
+    line = "生年月日は2004年5月1日、郵便番号は〒106-0032です。自己紹介を書きます。"
     fake, get_ocr = _ocr_factory()
     page = process_pdf(str(_text_pdf(tmp_path, [line])), get_ocr)[0]
     assert page["blocks"][0]["text"] == line
@@ -400,3 +406,32 @@ def test_underline_highlight_and_background_keep_the_text_layer(tmp_path):
         page = process_pdf(str(_covered_pdf(tmp_path, cover, before=before)), get_ocr)[0]
         assert page["source"] == "text", cover.__name__
         assert fake.calls == 0
+
+
+def test_text_covered_by_two_partial_fills_goes_to_ocr(tmp_path):
+    # 1枚ずつは文字の半分未満でも、合わせて半分以上を覆えば隠れている（上下 40% ずつ）
+    def two_strips(page, rect):
+        y0, y1 = next(t["bbox"] for t in page.get_texttrace() if t["bbox"][1] > 100)[1::2]
+        h = (y1 - y0) * 0.4
+        _black_box(page, fitz.Rect(rect.x0, y0, rect.x1, y0 + h))
+        _black_box(page, fitz.Rect(rect.x0, y1 - h, rect.x1, y1))
+
+    fake, get_ocr = _ocr_factory()
+    page = process_pdf(str(_covered_pdf(tmp_path, two_strips)), get_ocr)[0]
+    assert page["source"] == "ocr"
+
+
+def test_words_placed_with_gaps_keep_their_spaces(tmp_path):
+    # 空白の文字を置かず、位置だけで単語の間を空けた PDF。英単語はつなげず、数字と日本語は割らない
+    doc = fitz.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_text((50, 60), _PR, fontname="japan", fontsize=9)
+    x = 50
+    for word, font in (("Experienced", "helv"), ("software", "helv"), ("engineer", "helv"), ("2004", "helv"), ("年", "japan")):
+        page.insert_text((x, 100), word, fontname=font, fontsize=9)
+        x += fitz.get_text_length(word, fontname=font, fontsize=9) + 4
+    path = tmp_path / "gaps.pdf"
+    doc.save(path)
+    fake, get_ocr = _ocr_factory()
+    blocks = process_pdf(str(path), get_ocr)[0]["blocks"]
+    assert blocks[1]["text"] == "Experienced software engineer 2004年"
