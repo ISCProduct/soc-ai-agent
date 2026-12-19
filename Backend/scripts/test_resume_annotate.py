@@ -380,6 +380,11 @@ def _marker_stroke(page, rect):
     page.draw_line((rect.x0, y), (rect.x1, y), color=(0, 0, 0), width=rect.height)
 
 
+def _thick_frame(page, rect):
+    # 太い黒の四角い線（枠）で番号を潰す。枠の内側ではなく線そのものが文字に重なる
+    page.draw_rect(rect, color=(0, 0, 0), width=20)
+
+
 def _underline(page, rect):
     page.draw_rect(fitz.Rect(rect.x0, rect.y1, rect.x1, rect.y1 + 0.8), color=None, fill=(0, 0, 0))
 
@@ -393,7 +398,7 @@ def _highlight(page, rect):
 
 def test_text_covered_by_a_later_fill_goes_to_ocr(tmp_path):
     # 黒塗りの下の文字は画面では見えない。OCR と同じく AI に届けない
-    for cover in (_black_box, _black_image, _marker_stroke):
+    for cover in (_black_box, _black_image, _marker_stroke, _thick_frame):
         fake, get_ocr = _ocr_factory()
         page = process_pdf(str(_covered_pdf(tmp_path, cover)), get_ocr)[0]
         assert page["source"] == "ocr", cover.__name__
@@ -451,3 +456,28 @@ def test_words_placed_with_gaps_keep_their_spaces(tmp_path):
     fake, get_ocr = _ocr_factory()
     blocks = process_pdf(str(path), get_ocr)[0]["blocks"]
     assert blocks[1]["text"] == "Experienced software engineer 2004年"
+
+
+def test_text_cut_by_a_clip_goes_to_ocr(tmp_path):
+    # 描画のクリップ（W n）の外にある文字は、文字データには残るが画面には出ない
+    doc = fitz.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_text((50, 60), _PR, fontname="japan", fontsize=9)
+    page.insert_text((50, 100), "Tel", fontname="helv", fontsize=9)  # helv をページの資源に入れる
+    font = next(f[4] for f in page.get_fonts() if f[3] == "Helvetica")
+    xref = page.get_contents()[-1]
+    clipped = f"q 50 700 20 30 re W n BT /{font} 9 Tf 50 722 Td (Tel 090-0000-0000) Tj ET Q".encode()
+    doc.update_stream(xref, doc.xref_stream(xref) + b"\n" + clipped)
+    path = tmp_path / "clipped.pdf"
+    doc.save(path)
+    fake, get_ocr = _ocr_factory()
+    page_out = process_pdf(str(path), get_ocr)[0]
+    assert page_out["source"] == "ocr"
+    assert all("090" not in b["text"] for b in page_out["blocks"])
+
+
+def test_text_in_the_same_color_as_the_background_goes_to_ocr(tmp_path):
+    # 先に描いた黒い四角の上に黒い文字。順は正しいが、人には読めない
+    fake, get_ocr = _ocr_factory()
+    page = process_pdf(str(_covered_pdf(tmp_path, _black_box, before=True)), get_ocr)[0]
+    assert page["source"] == "ocr"

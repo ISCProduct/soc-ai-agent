@@ -10,6 +10,7 @@ import time
 import traceback
 
 import fitz  # PyMuPDF
+import numpy as np
 
 
 def parse_ocr_line(idx, line):
@@ -65,6 +66,7 @@ MIN_VISIBLE_SIZE = 4  # これ未満(pt)の文字は人には読めない
 WHITE_LEVEL = 0.95  # 塗りの色の各成分がこれ以上なら白い文字とみなす
 COVER_RATIO = 0.5  # 文字より後に描いた塗り・画像・注釈が、1文字の面積のこの割合以上を覆えば隠れているとみなす
 COVER_MIN_OPACITY = 0.5  # これ未満の不透明度の塗り（蛍光ペンなど）は文字が透けて見えるので覆いとみなさない
+MIN_CONTRAST = 40  # 描画した文字の範囲の濃淡の幅（0〜255）がこれ未満なら、その文字は見えていないとみなす
 
 # 文字データの読み方。MuPDF が字幅から空白を補わない（「2 0 0 4 年」のように数字が割れると伏字をすり抜ける）。
 # 画像は読まない（type=1 のブロックは使わないので重いだけ）。
@@ -150,34 +152,64 @@ def _opaque(value):
     return (1 if value is None else value) >= COVER_MIN_OPACITY
 
 
+def _stroke_covers(d):
+    """線で描いた図形が覆う範囲を (外側, 内側) で返す。四角の枠は線の幅の帯だけを覆う（中は覆わない）。"""
+    w = d["width"] / 2
+    for item in d["items"]:
+        if item[0] in ("re", "qu"):
+            rect = fitz.Rect(item[1] if item[0] == "re" else item[1].rect)
+            inner = rect + (w, w, -w, -w)
+            yield rect + (-w, -w, w, w), (inner if inner.is_valid and not inner.is_empty else None)
+        else:  # 直線・曲線は点を囲む範囲を線の幅だけ広げる
+            xs = [pt.x for pt in item[1:]]
+            ys = [pt.y for pt in item[1:]]
+            yield fitz.Rect(min(xs) - w, min(ys) - w, max(xs) + w, max(ys) + w), None
+
+
 def has_covered_text(page, traces):
-    """文字より後に描いた塗り・画像・注釈が、文字を覆っているか（黒塗りなど）。
+    """文字より後に描いた塗り・画像・注釈・太い線が、文字を覆っているか（黒塗りなど）。
 
     OCR は描画後の画像を読むので、黒塗りの下の文字は AI に届かなかった。文字データの経路でもそれを保つ。
     描いた順は seqno で比べる（get_texttrace / get_drawings の seqno と get_bboxlog の並びは同じ番号）。
     注釈（黒い四角の注釈など）も本文の後の描画として get_drawings / get_bboxlog に入る（1.20.2 で確認）。
-    下線や罫線は1文字の一部しか覆わないので、覆いの合計が文字の面積の COVER_RATIO 以上のときだけ数える。
+    下線や細い罫線は1文字の一部しか覆わないので、覆いの合計が文字の面積の COVER_RATIO 以上のときだけ数える。
     """
-    covers = []  # (描いた順, 範囲)
+    covers = []  # (描いた順, 外側, 内側)。内側があれば、外側から内側を除いた帯だけを覆う
     for d in page.get_drawings():
         if d.get("fill") is not None and _opaque(d.get("fill_opacity")):
-            covers.append((d["seqno"], fitz.Rect(d["rect"])))
-        # 線は太いペンでなぞった黒塗りを拾う。四角の枠（表の罫線）は中を覆わないので数えない
-        lines_only = all(item[0] in ("l", "c") for item in d["items"])
-        if d.get("color") is not None and d.get("width") and lines_only and _opaque(d.get("stroke_opacity")):
-            w = d["width"] / 2
-            covers.append((d["seqno"], fitz.Rect(d["rect"]) + (-w, -w, w, w)))
+            covers.append((d["seqno"], fitz.Rect(d["rect"]), None))
+        if d.get("color") is not None and d.get("width") and _opaque(d.get("stroke_opacity")):
+            covers.extend((d["seqno"], outer, inner) for outer, inner in _stroke_covers(d))
     for seqno, (kind, rect) in enumerate(page.get_bboxlog()):
         if kind in ("fill-image", "fill-imgmask", "fill-shade"):
-            covers.append((seqno, fitz.Rect(rect)))
+            covers.append((seqno, fitz.Rect(rect), None))
     for trace in traces:
-        later = [r for seqno, r in covers if seqno > trace["seqno"]]
-        later = [r for r in later if r.intersects(trace["bbox"])]
+        later = [(o, i) for seqno, o, i in covers if seqno > trace["seqno"] and o.intersects(trace["bbox"])]
         for char in trace["chars"] if later else ():
             box = fitz.Rect(char[3])
             area = box.get_area()
             # 覆いごとではなく合計で見る（40% ずつ2枚でも隠れる）。覆いどうしの重なりは二重に数えるが、OCR に倒れるだけ
-            if area and sum((box & r).get_area() for r in later) >= COVER_RATIO * area:
+            covered = sum((box & o).get_area() - ((box & i).get_area() if i else 0) for o, i in later)
+            if area and covered >= COVER_RATIO * area:
+                return True
+    return False
+
+
+def has_invisible_chars(page, traces):
+    """描画した結果で、文字の範囲に濃淡が無い（何も見えない）文字があるか。
+
+    クリップで切られた文字・背景と同じ色の文字・図形で塗りつぶされた文字は、文字データには残るが画面には出ない。
+    OCR は描画後の画像を読むのでこれらは AI に届かなかった。同じ基準を保つため、描画して確かめる。
+    """
+    pix = page.get_pixmap(dpi=DPI, colorspace=fitz.csGRAY)
+    img = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.stride)[:, :pix.width]
+    for trace in traces:
+        for char in trace["chars"]:
+            if chr(char[0]).isspace():
+                continue
+            x0, y0, x1, y1 = (int(round(v * ZOOM)) for v in char[3])
+            area = img[max(y0, 0):max(y1, 0), max(x0, 0):max(x1, 0)]
+            if area.size and int(area.max()) - int(area.min()) < MIN_CONTRAST:
                 return True
     return False
 
@@ -199,7 +231,7 @@ def needs_ocr(page, lines):
     if image_area / page_area >= IMAGE_COVER_RATIO and len(chars) < IMAGE_PAGE_MAX_CHARS:
         return True
     traces = page.get_texttrace()
-    return has_hidden_text(traces) or has_covered_text(page, traces)
+    return has_hidden_text(traces) or has_covered_text(page, traces) or has_invisible_chars(page, traces)
 
 
 def text_layer_blocks(lines):
