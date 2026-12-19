@@ -305,7 +305,14 @@ variable "alarm_email" {
 
 variable "sentry_dsn" {
   type        = string
-  description = "サーバー側(Backend)のSentry DSN。本番だけ未設定でエラーが記録されていなかった。空ならSentryは初期化されない"
+  description = "サーバー側(Backend/RAG)のSentry DSN。本番だけ未設定でエラーが記録されていなかった。空ならSentryは初期化されない"
+  default     = ""
+  sensitive   = true
+}
+
+variable "rag_sentry_dsn" {
+  type        = string
+  description = "RAG 専用の Sentry DSN（soc-rag）。空なら sentry_dsn（Backend と同じプロジェクト）へ送る"
   default     = ""
   sensitive   = true
 }

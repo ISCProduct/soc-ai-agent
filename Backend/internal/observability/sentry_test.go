@@ -99,3 +99,58 @@ func TestScrubEvent_短いメッセージはそのまま(t *testing.T) {
 		t.Errorf("短いメッセージまで加工している: %q", got)
 	}
 }
+
+func TestTracesSampleRateFromEnv(t *testing.T) {
+	tests := []struct {
+		name string
+		env  string
+		want float64
+	}{
+		{"未設定は既定値", "", defaultTracesSampleRate},
+		{"指定した値", "0.25", 0.25},
+		{"0 でトレースを止められる", "0", 0},
+		{"1 は全件", "1", 1},
+		{"数値でなければ既定値", "abc", defaultTracesSampleRate},
+		{"範囲外は既定値", "1.5", defaultTracesSampleRate},
+		{"負数は既定値", "-0.1", defaultTracesSampleRate},
+		// NaN は大小比較が両方 false になり範囲チェックをすり抜ける
+		{"NaN は既定値", "NaN", defaultTracesSampleRate},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("SENTRY_TRACES_SAMPLE_RATE", tt.env)
+			if got := tracesSampleRateFromEnv(); got != tt.want {
+				t.Errorf("got %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestTracesSampler(t *testing.T) {
+	const rate = 0.3
+	span := func(name string, source sentry.TransactionSource) *sentry.Span {
+		s := sentry.StartTransaction(t.Context(), name, sentry.WithTransactionSource(source))
+		return s
+	}
+	tests := []struct {
+		name string
+		ctx  sentry.SamplingContext
+		want float64
+	}{
+		{"通常のルートは設定した率", sentry.SamplingContext{Span: span("GET /api/users/:id", sentry.SourceRoute)}, rate},
+		{"ALB のヘルスチェックは送らない", sentry.SamplingContext{Span: span("GET /healthz", sentry.SourceRoute)}, 0},
+		{"/health も送らない", sentry.SamplingContext{Span: span("GET /health", sentry.SourceRoute)}, 0},
+		{"/metrics も送らない", sentry.SamplingContext{Span: span("GET /metrics", sentry.SourceRoute)}, 0},
+		// ルートに一致しない(=スキャン等の404)と生のパスが名前になり種類が無限に増える
+		{"ルートに一致しないリクエストは送らない", sentry.SamplingContext{Span: span("GET /wp-login.php", sentry.SourceURL)}, 0},
+		{"上流が送らないと伝えても設定した率", sentry.SamplingContext{Span: span("GET /api/me", sentry.SourceRoute), ParentSampled: sentry.SampledFalse}, rate},
+		{"上流が送ると伝えても設定した率", sentry.SamplingContext{Span: span("GET /api/me", sentry.SourceRoute), ParentSampled: sentry.SampledTrue}, rate},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tracesSampler(rate)(tt.ctx); got != tt.want {
+				t.Errorf("got %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

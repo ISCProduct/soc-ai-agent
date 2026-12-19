@@ -13,10 +13,11 @@ import threading
 import unicodedata
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import chromadb
 import numpy as np
+import sentry_sdk
 
 from services import settings
 
@@ -105,14 +106,24 @@ def get_chroma_client() -> Any:
     if _chroma_client is None:
         with _chroma_lock:
             if _chroma_client is None:
+                # クライアント側の利用統計(posthog)を送らない。サーバー(Chroma)側は ANONYMIZED_TELEMETRY=FALSE で
+                # 止めてあるが、クライアントは既定で送る（版の不一致による ERROR ログは constraints.txt の posthog<6 で解消）。
+                # Settings は import 時に作らない（Python 3.14 の pydantic.v1 互換層で壊れるため。tests/conftest.py 参照）
+                from chromadb.config import Settings
+
+                client_settings = Settings(anonymized_telemetry=False)
                 if CHROMA_HOST:
                     logger.info(
                         "chroma mode=http host=%s port=%d", CHROMA_HOST, CHROMA_PORT
                     )
-                    _chroma_client = chromadb.HttpClient(host=CHROMA_HOST, port=CHROMA_PORT)
+                    _chroma_client = chromadb.HttpClient(
+                        host=CHROMA_HOST, port=CHROMA_PORT, settings=client_settings
+                    )
                 else:
                     logger.info("chroma mode=persistent path=%s", CHROMA_DATA_DIR)
-                    _chroma_client = chromadb.PersistentClient(path=CHROMA_DATA_DIR)
+                    _chroma_client = chromadb.PersistentClient(
+                        path=CHROMA_DATA_DIR, settings=client_settings
+                    )
     return _chroma_client
 
 
@@ -403,6 +414,17 @@ def _company_filter(meta: Dict[str, str], *, role: Optional[str] = None) -> Dict
     return filters
 
 
+def _count_cache_lookup(collection: str, result: str) -> None:
+    """企業情報キャッシュの当たり外れを Sentry のメトリクスへ送る。Sentry 未初期化なら何もしない。
+
+    外れが多いと毎回 Web 検索と LLM に回り、費用と待ち時間が増える。ログだけでは率を追えない。
+    属性に会社名や cache_key は入れない（論理コレクション名と結果だけ）。
+    """
+    sentry_sdk.metrics.count(
+        "rag.cache_lookup", 1, attributes={"collection": collection, "result": result}
+    )
+
+
 def get_cached_documents(
     cache_key: str,
     query_embedding: List[float],
@@ -421,12 +443,15 @@ def get_cached_documents(
                 cache_key,
                 collection_name,
             )
+            _count_cache_lookup(meta["collection"], "miss")
             return []
 
         collection = client.get_collection(collection_name)
         if collection.count() == 0:
+            _count_cache_lookup(meta["collection"], "miss")
             return []
 
+        fell_back: List[bool] = []
         docs = _query_with_where(
             collection,
             query_embedding,
@@ -437,6 +462,7 @@ def get_cached_documents(
             fallback_where=(
                 _build_where(_company_filter(meta)) if allow_company_fallback else None
             ),
+            on_fallback=lambda: fell_back.append(True),
         )
         if docs:
             logger.info(
@@ -445,6 +471,7 @@ def get_cached_documents(
                 collection_name,
                 len(docs),
             )
+            _count_cache_lookup(meta["collection"], "hit_company" if fell_back else "hit_role")
             return docs
 
         # 職種ミス時は同一企業の任意 role を再利用（#510 / Phase 3 横断）
@@ -462,12 +489,15 @@ def get_cached_documents(
                     collection_name,
                     len(docs),
                 )
+                _count_cache_lookup(meta["collection"], "hit_company")
                 return docs
 
         logger.info("chromadb cache miss key=%s collection=%s", cache_key, collection_name)
+        _count_cache_lookup(meta["collection"], "miss")
         return []
     except Exception as exc:
         logger.exception("chromadb get failed key=%s error=%s", cache_key, exc)
+        _count_cache_lookup(meta["collection"], "error")
         return []
 
 
@@ -564,6 +594,7 @@ def _vector_candidates(
     where: Dict[str, Any],
     n_results: int,
     fallback_where: Optional[Dict[str, Any]],
+    on_fallback: Optional[Callable[[], None]] = None,
 ) -> Optional[List[Candidate]]:
     """HNSW の検索（collection.query）で近い chunk を取る。失敗したら None（キャッシュミス）。"""
     space = collection_space(collection)
@@ -602,6 +633,8 @@ def _vector_candidates(
             "chromadb query failed; retried with fallback where_keys=%s fallback_keys=%s error=%s",
             _where_keys(where), _where_keys(fallback_where), first_exc,
         )
+        if on_fallback:
+            on_fallback()
 
     documents: List[str] = results.get("documents", [[]])[0] or []
     metadatas: List[Dict[str, Any]] = results.get("metadatas", [[]])[0] or []
@@ -692,11 +725,15 @@ def _query_with_where(
     where: Dict[str, Any],
     n_results: int,
     fallback_where: Optional[Dict[str, Any]] = None,
+    on_fallback: Optional[Callable[[], None]] = None,
 ) -> List[str]:
     # 全件を読んで計算する。読めないときだけ HNSW の検索を使う
+    # on_fallback は fallback_where で再試行したときに呼ぶ（キャッシュの集計で職種一致と区別するため）
     candidates = _scan_candidates(collection, query_embedding, where)
     if candidates is None:
-        candidates = _vector_candidates(collection, query_embedding, where, n_results, fallback_where)
+        candidates = _vector_candidates(
+            collection, query_embedding, where, n_results, fallback_where, on_fallback=on_fallback
+        )
         if candidates is None:
             return []
     return _full_texts(collection, _select_hits(candidates, n_results, max_cosine_distance()))

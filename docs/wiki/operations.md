@@ -657,8 +657,10 @@ EventBridge Scheduler へ移すまで（#1388）は、以下を手順として�
 | 変数 | 対象 | 説明 |
 |---|---|---|
 | `SENTRY_DSN` | Backend / RAG / FE(server) | プロジェクトの DSN |
+| `RAG_SENTRY_DSN` | RAG（任意） | RAG 専用プロジェクトの DSN。あれば `SENTRY_DSN` より優先する（staging は Backend と `.env` を共有するため別名にしている） |
 | `NEXT_PUBLIC_SENTRY_DSN` | Frontend(browser) | ブラウザ用 DSN（公開してよい値）。**ビルド時に渡す必要がある**（下記） |
 | `SENTRY_RELEASE` | 共通（任意） | リリース識別子（git SHA など）。リリース単位の追跡に使う |
+| `SENTRY_TRACES_SAMPLE_RATE` | Backend / RAG（任意） | トレース（性能の計測）を送る割合 0〜1。未設定・不正値は `0.1`、`0` で止まる |
 | `NEXT_PUBLIC_SENTRY_ERROR_SAMPLE_RATE` | Frontend（任意） | 例外の送信割合（`0`〜`1`、未設定は `1`）。ビルド時に渡す |
 | `SENTRY_ERROR_SAMPLE_RATE` | Frontend(server、任意) | サーバー側の送信割合を実行時に上書きする |
 | `APP_ENV` | 共通 | `development` / `staging` / `production`（Sentry environment） |
@@ -682,8 +684,36 @@ Backend の `beforeSend` で次を落とす（履歴書・チャット本文な�
 - `Authorization` / `X-Admin-Token` / `X-User-Token` / `X-Company-User-Token` / `X-Internal-Token`
 - `X-Origin-Token`（CloudFront の経路証明。漏れると公開ALB直叩きで詐称XFFを署名させられる）/ `Referer`（遷移元のクエリにワンタイムトークンが載る）
 
+トレース（span）は `beforeSend` を通らないため、Backend / RAG では `BeforeSendTransaction` /
+`before_send_transaction` に `beforeSend` と同じ処理を入れている。
+
+### トレース（性能の計測）
+
+Sentry の Performance / Insights（API の応答時間など）はトレースが無いと空になる。
+送るのは Backend と RAG だけで、割合は上の `SENTRY_TRACES_SAMPLE_RATE` で決める。
+Frontend（ブラウザ・サーバーとも）は送信内容を許可リストで組み立てて例外だけを送る方式のため、トレースは送らない。
+次は送らない:
+
+- ヘルスチェックと監視（`/health`・`/healthz`・`/metrics`）。ALB / ECS / 監視が定期的に叩くため
+- Backend でルートに一致しないリクエスト（スキャン等の 404）。生のパスが名前になり種類が無限に増えるため
+
+Backend は上流の `sentry-trace` の送る/送らないの判断を使わず、自分で決める（frontend は常に「送らない」を伝えてくるため）。RAG は Backend の判断を引き継ぐ。
+
 Backend では `X-Request-ID`（`request_id` タグ）でログと突合できる（3.1 節）。
 Frontend の送信項目は下の「送信前に落としているもの」を参照。
+
+### メトリクス
+
+Sentry の Explore → Metrics で見る。SDK の初期化だけで有効になり、追加の設定は要らない（DSN が無ければ送らない）。
+
+| 名前 | 種類 | 送る場所 | 属性 |
+|---|---|---|---|
+| `ai.calls` | count | Backend（AI 呼び出しの記録時。RAG の AI 利用分も含む） | `feature` `prompt_stage` `model` `provider` `via_fallback` `cache_hit` |
+| `ai.cost_usd` | distribution | 同上（合計で費用を見る） | 同上 |
+| `ai.tokens` / `ai.latency` | distribution | 同上（0 のときは送らない） | 同上 |
+| `rag.cache_lookup` | count | RAG（企業情報キャッシュの照会） | `collection` `result`（`hit_role` / `hit_company` / `miss` / `error`） |
+
+利用者・組織の ID と会社名は属性に入れない。
 
 ### 通知
 

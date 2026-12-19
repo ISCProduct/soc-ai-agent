@@ -565,6 +565,8 @@ func (s *APICostService) LogUsage(u openaiPkg.Usage) {
 // logUsageNow は使用量を api_call_logs へ書き、月次の上限を確かめる。書き終えるまで戻らない。
 func (s *APICostService) logUsageNow(u openaiPkg.Usage) {
 	entry := apiCallLogFromUsage(u, time.Now().UTC())
+	// DB への記録が失敗しても Sentry 側の件数は残す
+	recordAIUsageMetrics(context.Background(), entry)
 	if err := s.repo.Create(entry); err != nil {
 		log.Printf("[APICost] failed to log: %v", err)
 		return

@@ -369,6 +369,8 @@ resource "aws_secretsmanager_secret_version" "app_env" {
     gbizinfo_api_key     = var.gbizinfo_api_key
     # 空なら Backend の observability.InitSentry / RAG の sentry_sdk は初期化しない(#1185)
     sentry_dsn = var.sentry_dsn
+    # RAG 専用（soc-rag）。.env は Backend と共有なので別キーで渡し、RAG が優先して読む。空なら RAG も sentry_dsn を使う
+    rag_sentry_dsn = var.rag_sentry_dsn
     # お問い合わせ（SOCAIAGENT-895）の通知先。デプロイ時の継ぎ足しで稼働中インスタンスの .env にも届く
     contact_notify_emails = var.contact_notify_emails
 
