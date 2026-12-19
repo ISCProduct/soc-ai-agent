@@ -162,7 +162,7 @@ func (s *CrawlService) executeIRCapitalRelations(source *models.CrawlSource) err
 
 // irWebsiteTrusted は、公式サイトURLを他社との資本関係の根拠として読んでよいかを返す。
 // 出所が公的ソースなら読む。出所の記録が無いとき（旧データ・管理者の手入力）は、審査済みで公開中の会社だけ読む。
-// 企業がポータルで変えたURL（portal）・AI 推定・サイト抽出・求人サイト由来は読まない。
+// 企業がポータルで変えたURL（company。以前の記録は portal）・AI 推定・サイト抽出・求人サイト由来は読まない。
 func irWebsiteTrusted(c models.Company) bool {
 	switch c.FieldSources[companyfetch.FieldWebsiteURL] {
 	case companyfetch.FieldSrcGBiz, companyfetch.FieldSrcHoujin, companyfetch.FieldSrcEDINET:

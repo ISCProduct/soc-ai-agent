@@ -136,6 +136,7 @@ describe('辞書', () => {
 const DICTIONARY_ONLY_FILES = [
   'lib/sidebar-nav.ts',
   'components/layout/GlobalNavMenu.tsx',
+  'components/layout/StudentMenuButton.tsx',
   'components/layout/StudentBottomNav.tsx',
   'app/layout.tsx',
 ]

@@ -9,7 +9,7 @@ describe('DeleteAccountDialog', () => {
   const setup = (deleting: boolean) => {
     const onClose = jest.fn()
     const onConfirm = jest.fn()
-    render(<DeleteAccountDialog open deleting={deleting} onClose={onClose} onConfirm={onConfirm} />)
+    render(<DeleteAccountDialog onDismissError={jest.fn()} open deleting={deleting} onClose={onClose} onConfirm={onConfirm} />)
     return { onClose, onConfirm }
   }
   const pressEscape = () => fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
@@ -54,7 +54,7 @@ describe('DeleteAccountDialog', () => {
 
   // SOCAIAGENT-743: 退会の失敗はダイアログの中に出す
   it('失敗の文言をダイアログの中に出す', () => {
-    render(<DeleteAccountDialog open deleting={false} error="退会できませんでした" onClose={jest.fn()} onConfirm={jest.fn()} />)
+    render(<DeleteAccountDialog onDismissError={jest.fn()} open deleting={false} error="退会できませんでした" onClose={jest.fn()} onConfirm={jest.fn()} />)
     expect(within(screen.getByRole('dialog')).getByRole('alert')).toHaveTextContent('退会できませんでした')
   })
 })

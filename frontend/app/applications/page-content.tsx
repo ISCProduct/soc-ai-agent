@@ -1,5 +1,7 @@
 'use client'
 
+import { ErrorAlert } from '@/components/common/ErrorAlert'
+import { ErrorState } from '@/components/common/ErrorState'
 import { useState, useEffect, Suspense, useCallback } from 'react'
 import { formatDate } from '@/lib/i18n/format'
 import { useRouter } from 'next/navigation'
@@ -11,7 +13,6 @@ import {
   Card,
   CardContent,
   Stack,
-  CircularProgress,
   Chip,
   Select,
   MenuItem,
@@ -45,6 +46,7 @@ import {
   isAllowedMeetingUrl,
   type SelectionInterview,
 } from '@/lib/selection-interview'
+import ApplicationsLoading from './loading'
 
 interface Application {
   id: number
@@ -222,12 +224,7 @@ function ApplicationsContent() {
       {loading ? (
         <ListSkeleton rows={3} label="応募を読み込み中" />
       ) : loadError ? (
-        <Paper sx={{ p: 4, textAlign: 'center' }}>
-          <Alert severity="error" sx={{ mb: 2 }}>{loadError}</Alert>
-          <Button variant="contained" onClick={() => void loadApplications()}>
-            再試行
-          </Button>
-        </Paper>
+        <ErrorState title={loadError} onRetry={() => void loadApplications()} retryLabel="再試行" />
       ) : applications.length === 0 ? (
         <Paper>
           <EmptyState
@@ -341,9 +338,13 @@ function ApplicationsContent() {
         anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
         sx={ABOVE_BOTTOM_NAV_SX}
       >
-        <Alert role="alert" severity={snackbar.severity} onClose={() => setSnackbar(prev => ({ ...prev, open: false }))}>
-          {snackbar.message}
-        </Alert>
+        {snackbar.severity === 'error' ? (
+          <ErrorAlert error={snackbar.message} onClose={() => setSnackbar(prev => ({ ...prev, open: false }))} sx={{ mb: 0 }} />
+        ) : (
+          <Alert role="alert" severity="success" onClose={() => setSnackbar(prev => ({ ...prev, open: false }))}>
+            {snackbar.message}
+          </Alert>
+        )}
       </Snackbar>
       <BottomNavSpacer />
     </Box>
@@ -352,7 +353,7 @@ function ApplicationsContent() {
 
 export default function PageContent() {
   return (
-    <Suspense fallback={<Box sx={{ display: 'flex', justifyContent: 'center', mt: 8 }}><CircularProgress /></Box>}>
+    <Suspense fallback={<ApplicationsLoading />}>
       <ApplicationsContent />
     </Suspense>
   )
