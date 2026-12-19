@@ -96,7 +96,7 @@ test('相関図（一覧つき）: 出典のある比率だけを線と文章の
 test('管理画面の関係グラフ: 出典項目の無い比率は出さず、出典があれば出す', async () => {
   const graph = { company_id: 1, nodes: [{ id: 1, name: '架空HD', is_listed: false, is_focus: true }, { id: 2, name: '架空ソフト', is_listed: false, is_focus: false }, { id: 3, name: '架空データ', is_listed: false, is_focus: false }],
     capital_edges: [{ parent_id: 1, child_id: 2, relation_type: 'capital_subsidiary', ratio: 100, ...evidence }, { parent_id: 1, child_id: 3, relation_type: 'capital_subsidiary', ratio: 80 }] }
-  global.fetch = jest.fn().mockResolvedValue({ ok: true, json: async () => graph })
+  global.fetch = jest.fn().mockResolvedValue({ ok: true, status: 200, text: async () => JSON.stringify(graph) })
   render(<CompanyRelationGraph companyId={1} />)
   const labels = await screen.findByRole('list', { name: '線のラベル' })
   expect(labels.textContent).toContain('100%')

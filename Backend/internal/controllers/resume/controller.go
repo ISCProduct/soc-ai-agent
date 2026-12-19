@@ -226,7 +226,11 @@ func (c *ResumeController) serveDocumentFile(ctx echo.Context, open func(documen
 		if errors.Is(err, shared.ErrForbidden) {
 			return echo.NewHTTPError(http.StatusForbidden, "forbidden")
 		}
-		return echo.NewHTTPError(http.StatusNotFound, err.Error())
+		// ファイルがまだ無いときだけ 404。DB・S3 の障害は 500 にして、内部の文言を返さない（SOCAIAGENT-967）
+		if errors.Is(err, resume.ErrDocumentFileNotReady) {
+			return echo.NewHTTPError(http.StatusNotFound, "file not ready")
+		}
+		return httpapi.InternalError(err)
 	}
 	if file.CloseFunc != nil {
 		defer func() {

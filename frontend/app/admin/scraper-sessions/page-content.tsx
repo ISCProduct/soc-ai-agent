@@ -1,7 +1,9 @@
 'use client'
 
+import { TableSkeletonRows } from '@/components/common/ListSkeleton'
 import { useEffect, useState } from 'react'
 import { formatDateTime } from '@/lib/i18n/format'
+import { useRequireAdminRole } from '@/app/admin/hooks/useRequireAdminRole'
 import {
   Alert,
   Button,
@@ -39,6 +41,11 @@ type ScraperSession = {
 }
 
 export default function PageContent() {
+  const user = useRequireAdminRole('admin')
+  return user ? <AuthorizedPageContent /> : null
+}
+
+function AuthorizedPageContent() {
   const platformReady = useRequirePlatformAdmin()
   const [sessions, setSessions] = useState<ScraperSession[]>([])
   const [loading, setLoading] = useState(false)
@@ -52,13 +59,6 @@ export default function PageContent() {
 
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
   const [deleting, setDeleting] = useState(false)
-
-  useEffect(() => {
-    const user = authService.getStoredUser()
-    if (!user?.is_admin) {
-      window.location.href = '/'
-    }
-  }, [])
 
   const headers = authService.getAdminFetchHeaders()
 
@@ -160,9 +160,7 @@ export default function PageContent() {
         <Card elevation={0} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1 }}>
           <CardContent>
             <Typography variant="h6" gutterBottom>セッション一覧</Typography>
-            {loading ? (
-              <CircularProgress size={24} />
-            ) : sessions.length === 0 ? (
+            {!loading && sessions.length === 0 ? (
               <Typography variant="body2" color="text.secondary">登録されたセッションはありません</Typography>
             ) : (
               <AdminTableWrapper>
@@ -175,7 +173,9 @@ export default function PageContent() {
                   </TableRow>
                 </TableHead>
                 <TableBody>
-                  {sessions.map((s) => (
+                  {loading ? (
+                    <TableSkeletonRows rows={3} columns={4} rowHeight={44} label="セッション一覧を読み込み中" />
+                  ) : sessions.map((s) => (
                     <TableRow key={s.site_key}>
                       <TableCell>{s.site_key}</TableCell>
                       <TableCell>

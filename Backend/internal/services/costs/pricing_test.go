@@ -354,6 +354,10 @@ func TestAudioCost_Basis(t *testing.T) {
 		{"30秒は切り上げず半分", "openai", "gpt-transcribe", 30, 0, 0.00225, PriceBasisListed},
 		{"ローカル推論は0で根拠なし", "local", "gpt-transcribe", 60, 1_000_000, 0, ""},
 		{"使用量0なら0で根拠なし", "openai", "gpt-transcribe", 0, 0, 0, ""},
+		// Amazon Polly のニューラル音声は $16/100万文字の公開価格（SOCAIAGENT-999）
+		{"Polly ニューラル", PollyProvider, PollyNeuralModel, 0, 1_000_000, 16.0, PriceBasisListed},
+		{"Polly の provider は大文字小文字を問わない", "AWS-Polly", PollyNeuralModel, 0, 500_000, 8.0, PriceBasisListed},
+		{"Polly で文字数0なら0で根拠なし", PollyProvider, PollyNeuralModel, 0, 0, 0, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -362,5 +366,16 @@ func TestAudioCost_Basis(t *testing.T) {
 				t.Errorf("audioCost()=%.6f/%q, 期待=%.6f/%q", got, basis, tt.wantCost, tt.wantBasis)
 			}
 		})
+	}
+}
+
+// TTS_COST_PER_1M_CHARS_USD は OpenAI の TTS の単価の上書きで、Polly の行には使わない（SOCAIAGENT-999）。
+// 当てると、tts-1 向けに設定した単価で Polly の費用を記録してしまう。
+func TestAudioCost_PollyIgnoresTTSOverride(t *testing.T) {
+	fixAudioRateEnv(t)
+	t.Setenv(ttsCostOverrideEnv, "30")
+	got, basis := audioCost(PollyProvider, PollyNeuralModel, 0, 1_000_000)
+	if math.Abs(got-16.0) > 1e-9 || basis != PriceBasisListed {
+		t.Errorf("audioCost(Polly)=%.6f/%q, 期待=16/listed（TTS の上書きを使わない）", got, basis)
 	}
 }

@@ -51,9 +51,11 @@ export default function RootLayout({
         <MuiProvider>
           {/* キーボード利用者が最初の Tab で本文へ移れるようにする（#2215） */}
           <SkipToContentLink />
-          <StudentSidebarLayout>{children}</StudentSidebarLayout>
-          <NotificationBell />
-          <GlobalNavMenu />
+          <StudentSidebarLayout>
+            <GlobalNavMenu />
+            {children}
+            <NotificationBell />
+          </StudentSidebarLayout>
           <StudentBottomNav />
         </MuiProvider>
         <Analytics />
