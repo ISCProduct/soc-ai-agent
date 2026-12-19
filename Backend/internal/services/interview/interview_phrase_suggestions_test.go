@@ -56,8 +56,9 @@ func (m *mockInterviewUtterRepo) FindBySessionID(sessionID uint) ([]models.Inter
 
 // mockUserRepo は repository.UserRepository の最小モック実装。
 type mockUserRepo2 struct {
-	user *models.User
-	err  error
+	repository.UserRepository // 用途ごとの更新（SOCAIAGENT-968）は使わない
+	user                      *models.User
+	err                       error
 }
 
 func (m *mockUserRepo2) GetUserByID(id uint) (*models.User, error)         { return m.user, m.err }
@@ -69,12 +70,11 @@ func (m *mockUserRepo2) ListUsersPaged(limit, offset int, query string, schoolID
 func (m *mockUserRepo2) ListDashboardUsers(context.Context, repository.DashboardUserSort, int, int, string, *uint) ([]models.User, int64, error) {
 	return nil, 0, nil
 }
-func (m *mockUserRepo2) UpdateUser(u *models.User) error { return nil }
 func (m *mockUserRepo2) PromoteGuestUser(context.Context, *models.User) (bool, error) {
 	return true, nil
 }
 func (m *mockUserRepo2) DeleteUser(id uint) error { return nil }
-func (m *mockUserRepo2) RenewEmailVerification(uint, string, time.Time) (bool, error) {
+func (m *mockUserRepo2) RenewEmailVerification(context.Context, uint, string, time.Time) (bool, error) {
 	return false, nil
 }
 func (m *mockUserRepo2) GetUserByVerificationToken(token string) (*models.User, error) {

@@ -71,9 +71,13 @@ func (s *AuthService) Login(req LoginRequest, tenantOrgID uint) (*AuthResponse, 
 			// 次回のログインでもう一度再ハッシュされる。失敗はログで分かるようにする（#2002）。
 			// 失敗時はメモリ上も元のハッシュに戻す。戻さないと、後の最終ログイン更新で新しいハッシュが
 			// 保存され、「保存に失敗した」というログと実際の状態がずれる（#2141 のレビュー）
-			if err := s.userRepo.UpdateUser(user); err != nil {
+			// ハッシュの列だけを、読んだときのハッシュのままの行に限って替える（SOCAIAGENT-968）。
+			// 読んだ後にパスワードが変わっていれば替えない（新しいパスワードを古いもので戻さない）。
+			if saved, err := s.userRepo.UpdatePasswordHash(context.Background(), user.ID, previous, user.Password); err != nil {
 				user.Password = previous
 				log.Printf("[AuthService] failed to save rehashed password user_id=%d: %v", user.ID, err)
+			} else if !saved {
+				user.Password = previous
 			}
 		}
 	}
@@ -100,8 +104,13 @@ func (s *AuthService) Login(req LoginRequest, tenantOrgID uint) (*AuthResponse, 
 			user.EmailVerifiedAt = nil
 			// トークンを保存できないままメールを送ると、届いたリンクが使えない（DB にトークンが無い）。
 			// 次のログインでも同じことが起きて抜け出せないので、メールは送らずにエラーを返す（#2002）
-			if err := s.userRepo.UpdateUser(user); err != nil {
+			saved, err := s.userRepo.RequireEmailReVerification(context.Background(), user.ID, user.EmailVerificationToken, reVerExpires)
+			if err != nil {
 				return nil, fmt.Errorf("failed to save re-verification token: %w", err)
+			}
+			if !saved {
+				// 読んだ後に退会した。退会した行へトークンを書かず、メールも送らない
+				return nil, errors.New("invalid email or password")
 			}
 			appURL := config.AppURL()
 			if s.jobs != nil {
@@ -129,9 +138,15 @@ func (s *AuthService) Login(req LoginRequest, tenantOrgID uint) (*AuthResponse, 
 	// 最終ログイン更新
 	now := time.Now()
 	user.LastLoginAt = &now
-	err = s.userRepo.UpdateUser(user)
+	// 最終ログイン時刻だけを、確かめたパスワードのハッシュのまま・未退会の行に限って書く（SOCAIAGENT-968）。
+	// トークンを出す直前に行う。読んだ後にパスワードが替わった（再設定の確定）・退会したなら、
+	// 古いパスワードで確かめたログインにトークンを出さない。
+	touched, err := s.userRepo.TouchLastLogin(context.Background(), user.ID, user.Password, now)
 	if err != nil {
 		return nil, err
+	}
+	if !touched {
+		return nil, errors.New("invalid email or password")
 	}
 
 	resp := &AuthResponse{
