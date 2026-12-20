@@ -95,7 +95,7 @@ export default function CompanyDetailView({
                   <Typography variant="h4" fontWeight="bold" gutterBottom sx={{ typography: { xs: 'h5', sm: 'h4' } }}>
                     {company.name}
                   </Typography>
-                  <Typography variant="subtitle1" component="h6" color="text.secondary">
+                  <Typography variant="h6" component="h6" color="text.secondary">
                     {industryLabel(company)}
                   </Typography>
                 </Box>

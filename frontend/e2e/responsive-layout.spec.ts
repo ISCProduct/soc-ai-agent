@@ -140,7 +140,7 @@ test.describe('レスポンシブ: 結果画面の列揃え', () => {
     }
   })
 
-  test('適合度の数値は一覧と詳細で揃い、補足は補足用の文字サイズになる', async ({ page }) => {
+  test('適合度・業界名・補足は役割に合った文字サイズと太さになる', async ({ page }) => {
     const referenceNote = '参考: 回答の傾向と離れている項目があります。'
     const [first, ...others] = RECOMMENDATIONS.recommendations
     const reference = { ...first, is_reference: true, fit_note: referenceNote, job_matched: true }
@@ -165,6 +165,9 @@ test.describe('レスポンシブ: 結果画面の列揃え', () => {
 
       await companyButton.click()
       await expect(page.getByText(score, { exact: true })).toHaveCSS('font-size', '22px')
+      const industryHeading = page.getByRole('heading', { level: 6, name: reference.industry, exact: true })
+      await expect(industryHeading).toHaveCSS('font-size', '18px')
+      await expect(industryHeading).toHaveCSS('font-weight', '700')
       await page.getByRole('button', { name: '企業一覧に戻る' }).click()
 
       await page.getByRole('button', { name: /お気に入りだけ/ }).click()
