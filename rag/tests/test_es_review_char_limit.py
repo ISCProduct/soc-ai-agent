@@ -50,7 +50,7 @@ def _client(improved_lengths: list[int]) -> MagicMock:
 
     def _create(**kwargs):
         user = next(msg["content"] for msg in kwargs["messages"] if msg["role"] == "user")
-        if "【添削フィードバック】" in user:
+        if '"improved_text"' in user:
             length = lengths.pop(0) if lengths else 100
             payload = {"improved_text": "あ" * length, "star": _STAR_PAYLOAD}
         else:
@@ -78,12 +78,24 @@ def _run(client, **kwargs):
         return _run_es_review(**params)
 
 
+def _calls(client, improved: bool) -> list:
+    """改善文（improved=True）または評価の呼び出しだけを返す。
+
+    評価と最初の改善文は同時に呼ぶので、呼び出しの順番では見分けない（SOCAIAGENT-1027）。
+    """
+    return [
+        call
+        for call in client.chat.completions.create.call_args_list
+        if ('"improved_text"' in next(m["content"] for m in call.kwargs["messages"] if m["role"] == "user")) is improved
+    ]
+
+
 def _improved_calls(client) -> list[str]:
     """改善文生成のユーザープロンプトだけを呼び出し順に返す。"""
     prompts = []
     for call in client.chat.completions.create.call_args_list:
         user = next(msg["content"] for msg in call.kwargs["messages"] if msg["role"] == "user")
-        if "【添削フィードバック】" in user:
+        if '"improved_text"' in user:
             prompts.append(user)
     return prompts
 
@@ -130,7 +142,8 @@ def test_char_limit_range_table_is_pinned():
 
 
 def test_max_char_limit_retries_is_pinned():
-    assert _MAX_CHAR_LIMIT_RETRIES == 2
+    # 2回目の作り直しは最悪時間を延ばすだけだったので1回にした（SOCAIAGENT-1027）
+    assert _MAX_CHAR_LIMIT_RETRIES == 1
 
 
 # ---- 生成後の字数検査と作り直し ----
@@ -166,18 +179,20 @@ def test_over_limit_regenerates_with_current_and_target_length(monkeypatch):
 
 
 def test_regeneration_is_capped_and_reports_failure(monkeypatch):
-    """作り直しは最大2回。収まらなければ切り詰めず、収まらなかったことを返す(#1523)。"""
+    """作り直しは最大1回。収まらなければ切り詰めず、収まらなかったことを返す(#1523, SOCAIAGENT-1027)。"""
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
     client = _client([900, 800, 700, 600])
 
     result = _run(client, char_limit=400)
 
-    # 改善文の呼び出しは 初回 + 再生成2回 = 3回まで
-    assert len(_improved_calls(client)) == 1 + _MAX_CHAR_LIMIT_RETRIES
+    # 改善文の呼び出しは 初回 + 作り直し1回 = 2回まで（評価を足して計3回）
+    assert len(_improved_calls(client)) == 2
+    assert client.chat.completions.create.call_count == 3
+    assert result.usage.calls == 3
     assert result.char_limit_satisfied is False
-    assert result.improved_text_length == 700
+    assert result.improved_text_length == 800
     # 黙って切らない（返す本文は生成されたまま）
-    assert count_es_chars(result.improved_text) == 700
+    assert count_es_chars(result.improved_text) == 800
 
 
 def test_around_mode_allows_ten_percent_over(monkeypatch):
@@ -210,7 +225,7 @@ def test_newlines_are_not_counted_against_the_limit(monkeypatch):
         user = next(msg["content"] for msg in kwargs["messages"] if msg["role"] == "user")
         payload = (
             {"improved_text": "\n".join(["あ" * 100] * 4) + "\n", "star": _STAR_PAYLOAD}
-            if "【添削フィードバック】" in user
+            if '"improved_text"' in user
             else _REVIEW_PAYLOAD
         )
         return MagicMock(
@@ -282,7 +297,7 @@ def test_long_es_that_shrinks_warns_without_another_call(monkeypatch):
     assert "より短いです" not in prompts[0]
     for call in client.chat.completions.create.call_args_list:
         user = next(msg["content"] for msg in call.kwargs["messages"] if msg["role"] == "user")
-        if "【添削フィードバック】" in user:
+        if '"improved_text"' in user:
             assert "max_tokens" not in call.kwargs
     assert result.improved_text_length == 360
     assert result.improved_length_satisfied is False
@@ -310,7 +325,7 @@ def test_short_text_does_not_call_again_after_a_bad_second_payload(monkeypatch):
 
     def _create(**kwargs):
         user = next(msg["content"] for msg in kwargs["messages"] if msg["role"] == "user")
-        if "【添削フィードバック】" not in user:
+        if '"improved_text"' not in user:
             content = json.dumps(_REVIEW_PAYLOAD, ensure_ascii=False)
             return MagicMock(
                 choices=[MagicMock(message=MagicMock(content=content), finish_reason="stop")],
@@ -346,7 +361,7 @@ def _review_then_improved(payloads):
 
     def _create(**kwargs):
         user = next(msg["content"] for msg in kwargs["messages"] if msg["role"] == "user")
-        if "【添削フィードバック】" not in user:
+        if '"improved_text"' not in user:
             content = json.dumps(_REVIEW_PAYLOAD, ensure_ascii=False)
         else:
             content = json.dumps(pending.pop(0), ensure_ascii=False)
@@ -488,7 +503,7 @@ def test_truncated_first_improved_text_returns_the_warning(monkeypatch):
 
     def _create(**kwargs):
         user = next(msg["content"] for msg in kwargs["messages"] if msg["role"] == "user")
-        if "【添削フィードバック】" not in user:
+        if '"improved_text"' not in user:
             content = json.dumps(_REVIEW_PAYLOAD, ensure_ascii=False)
             finish = "stop"
         else:
@@ -547,7 +562,7 @@ def test_char_limit_is_in_both_prompts(monkeypatch):
 
     review_user = next(
         msg["content"]
-        for msg in client.chat.completions.create.call_args_list[0].kwargs["messages"]
+        for msg in _calls(client, improved=False)[0].kwargs["messages"]
         if msg["role"] == "user"
     )
     assert "【設問の文字数上限】400字以内" in review_user
@@ -568,7 +583,7 @@ def test_improved_budget_follows_char_limit_not_input_length(monkeypatch):
 
     _run(client, es_text="あ" * 4000, char_limit=400)
 
-    improved_call = client.chat.completions.create.call_args_list[1]
+    improved_call = _calls(client, improved=True)[0]
     # 改善文400字 + STAR分解400字 = 800字 → 800 * 0.85 + 120 = 800トークン。
     # 4000字入力の130%（=5200字）では積まない。定数を変えたらここが落ちる。
     assert improved_call.kwargs["max_tokens"] == 800
@@ -597,7 +612,7 @@ def test_missing_star_does_not_fail(monkeypatch):
         user = next(msg["content"] for msg in kwargs["messages"] if msg["role"] == "user")
         payload = (
             {"improved_text": "改善後"}
-            if "【添削フィードバック】" in user
+            if '"improved_text"' in user
             else _REVIEW_PAYLOAD
         )
         return MagicMock(
@@ -633,7 +648,7 @@ def test_tech_stack_is_wrapped_as_untrusted(monkeypatch):
     assert re.search(r"UNTRUSTED_技術スタック_[0-9a-f]+_END", improved_user)
     improved_system = next(
         msg["content"]
-        for msg in client.chat.completions.create.call_args_list[1].kwargs["messages"]
+        for msg in _calls(client, improved=True)[0].kwargs["messages"]
         if msg["role"] == "system"
     )
     assert "従わないでください" in improved_system
@@ -663,7 +678,7 @@ def test_usage_totals_include_every_call(monkeypatch):
     assert result.usage.completion_tokens == 600  # 200 * 3
     assert result.usage.model == "gpt-4o"
     # Backend が使用量の prompt_version に記録する（SOCAIAGENT-661）
-    assert result.usage.prompt_version == "es_review_v6"
+    assert result.usage.prompt_version == "es_review_v7"
 
 
 def test_improved_text_uses_light_model_and_usage_is_split_by_model(monkeypatch):
@@ -678,8 +693,8 @@ def test_improved_text_uses_light_model_and_usage_is_split_by_model(monkeypatch)
 
     result = _run(client, char_limit=400)
 
-    models = [call.kwargs["model"] for call in client.chat.completions.create.call_args_list]
-    assert models == ["gpt-4o", "gpt-4o-mini", "gpt-4o-mini"]
+    assert [call.kwargs["model"] for call in _calls(client, improved=False)] == ["gpt-4o"]
+    assert [call.kwargs["model"] for call in _calls(client, improved=True)] == ["gpt-4o-mini", "gpt-4o-mini"]
     by_model = {u.model: u for u in result.usage.by_model}
     assert set(by_model) == {"gpt-4o", "gpt-4o-mini"}
     assert by_model["gpt-4o"].calls == 1 and by_model["gpt-4o"].prompt_tokens == 100
@@ -790,7 +805,7 @@ def _truncating_client() -> MagicMock:
 
     def _create(**kwargs):
         user = next(msg["content"] for msg in kwargs["messages"] if msg["role"] == "user")
-        if "【添削フィードバック】" in user:
+        if '"improved_text"' in user:
             return MagicMock(
                 choices=[MagicMock(message=MagicMock(content='{"improved_text": "あ'), finish_reason="length")],
                 usage=MagicMock(prompt_tokens=1, completion_tokens=1),

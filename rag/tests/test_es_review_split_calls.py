@@ -73,19 +73,36 @@ def _chat_response(payload: dict, finish_reason: str = "stop") -> MagicMock:
     )
 
 
-def _mock_client(finish_reasons: list[str] | None = None) -> MagicMock:
-    """第1呼び出し→評価JSON、第2呼び出し→改善文JSONを順に返すクライアント。
+def _is_improved(call_kwargs: dict) -> bool:
+    """improved_text を求めるプロンプト（改善文の段）かどうか。"""
+    user = next(msg["content"] for msg in call_kwargs["messages"] if msg["role"] == "user")
+    return '"improved_text"' in user
 
-    finish_reasons を渡すと、その順序で finish_reason を差し替える。
+
+def _calls(client, improved: bool) -> list:
+    """評価（improved=False）または改善文の呼び出しだけを返す。
+
+    評価と最初の改善文は同時に呼ぶので、呼び出しの順番では見分けない（SOCAIAGENT-1027）。
     """
-    reasons = list(finish_reasons or [])
+    return [c for c in client.chat.completions.create.call_args_list if _is_improved(c.kwargs) is improved]
+
+
+def _mock_client(
+        review_reasons: list[str] | None = None,
+        improved_reasons: list[str] | None = None,
+) -> MagicMock:
+    """評価の段には評価JSON、改善文の段には改善文JSONを返すクライアント。
+
+    review_reasons / improved_reasons を渡すと、その段の呼び出し順に finish_reason を差し替える。
+    2つの段は同時に呼ばれるので、段ごとに分けて持つ。
+    """
+    reasons = {False: list(review_reasons or []), True: list(improved_reasons or [])}
 
     def _create(**kwargs):
-        reason = reasons.pop(0) if reasons else "stop"
-        # improved_text だけを求めるプロンプトかどうかで返すペイロードを切り替える
-        user = next(msg["content"] for msg in kwargs["messages"] if msg["role"] == "user")
-        payload = _IMPROVED_PAYLOAD if "【添削フィードバック】" in user else _REVIEW_PAYLOAD
-        return _chat_response(payload, reason)
+        improved = _is_improved(kwargs)
+        queue = reasons[improved]
+        reason = queue.pop(0) if queue else "stop"
+        return _chat_response(_IMPROVED_PAYLOAD if improved else _REVIEW_PAYLOAD, reason)
 
     client = MagicMock()
     client.chat.completions.create.side_effect = _create
@@ -279,7 +296,7 @@ def test_review_is_split_into_two_calls(monkeypatch):
     assert result.improved_text == "改善後の文章。具体的な行動を書き足した。"
     assert len(result.feedback_items) == 1
     assert result.feedback_items[0].source_excerpt == "学生時代に力を入れたこと"
-    first_prompt = client.chat.completions.create.call_args_list[0].kwargs["messages"][1]["content"]
+    first_prompt = _calls(client, improved=False)[0].kwargs["messages"][1]["content"]
     assert '"feedback_items"' in first_prompt
     assert "連続して引用した" in first_prompt
 
@@ -290,7 +307,7 @@ def test_rewrite_skips_unused_feedback_item_generation(monkeypatch):
 
     result = _run(client, include_feedback_items=False)
 
-    first_call = client.chat.completions.create.call_args_list[0]
+    first_call = _calls(client, improved=False)[0]
     review_prompt = first_call.kwargs["messages"][1]["content"]
     assert "source_excerpt" not in review_prompt
     assert first_call.kwargs["max_tokens"] == _estimate_max_tokens(900)
@@ -300,13 +317,13 @@ def test_rewrite_skips_unused_feedback_item_generation(monkeypatch):
 def test_retry_once_on_length_finish_reason(monkeypatch):
     """上限到達(finish_reason='length')を検知したら上限を上げて1回だけ再試行する。"""
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
-    # 第1呼び出しが上限到達 → 再試行で成功 → 第2呼び出し成功 = 計3回
-    client = _mock_client(["length", "stop", "stop"])
+    # 評価が上限到達 → 再試行で成功、改善文は成功 = 計3回
+    client = _mock_client(review_reasons=["length", "stop"])
 
     result = _run(client)
 
     assert client.chat.completions.create.call_count == 3
-    first, retried = client.chat.completions.create.call_args_list[:2]
+    first, retried = _calls(client, improved=False)
     assert retried.kwargs["max_tokens"] > first.kwargs["max_tokens"]
     assert result.improved_text == "改善後の文章。具体的な行動を書き足した。"
 
@@ -317,7 +334,7 @@ def test_second_length_on_review_stage_returns_422_without_shorten_advice(monkey
     評価の出力量はESの長さに依存しないため、ESを短くしても直らない。
     """
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
-    client = _mock_client(["length", "length"])
+    client = _mock_client(review_reasons=["length", "length"])
 
     with pytest.raises(HTTPException) as exc_info:
         _run(client)
@@ -325,8 +342,9 @@ def test_second_length_on_review_stage_returns_422_without_shorten_advice(monkey
     assert exc_info.value.status_code == 422
     assert exc_info.value.detail == _REVIEW_TRUNCATED_MESSAGE
     assert "文字数を減らして" not in exc_info.value.detail
-    # 再試行は1回だけ（無限に呼ばない）
-    assert client.chat.completions.create.call_count == 2
+    # 評価の再試行は1回だけ（無限に呼ばない）。改善文は同時に1回呼んでいる
+    assert len(_calls(client, improved=False)) == 2
+    assert len(_calls(client, improved=True)) == 1
 
 
 @pytest.mark.parametrize("chars", [14, _ES_TEXT_MAX_LENGTH])
@@ -337,7 +355,7 @@ def test_second_length_on_improved_stage_keeps_the_warning(chars, monkeypatch):
     同じ呼び出しの中では引き上げない。空でも追加の呼び出しはしない。
     """
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
-    client = _mock_client(["stop", "length", "length"])
+    client = _mock_client(improved_reasons=["length", "length"])
 
     result = _run(client, es_text="あ" * chars)
 
@@ -345,7 +363,7 @@ def test_second_length_on_improved_stage_keeps_the_warning(chars, monkeypatch):
     assert result.improved_length_satisfied is False
     # 評価1 + 改善文1。短いときの作り直しはしない。
     assert client.chat.completions.create.call_count == 2
-    for improved_call in client.chat.completions.create.call_args_list[1:]:
+    for improved_call in _calls(client, improved=True):
         assert "max_tokens" not in improved_call.kwargs
 
 
@@ -414,7 +432,7 @@ def test_improved_text_budget_does_not_depend_on_input_length(chars, monkeypatch
     # （渡すと入力長で天井に張り付く #1564 が戻る）。短いときの追加呼び出しはしない。
     improved_calls = [
         call for call in client.chat.completions.create.call_args_list
-        if "【添削フィードバック】" in next(
+        if '"improved_text"' in next(
             msg["content"] for msg in call.kwargs["messages"] if msg["role"] == "user"
         )
     ]
@@ -458,7 +476,7 @@ def test_company_context_present_keeps_company_fields(monkeypatch):
     assert any(item.score_key == "company_fit_score" for item in result.feedback_items)
     review_user = next(
         msg["content"]
-        for msg in client.chat.completions.create.call_args_list[0].kwargs["messages"]
+        for msg in _calls(client, improved=False)[0].kwargs["messages"]
         if msg["role"] == "user"
     )
     # 企業名は囲みの中に入るのでラベルと隣接しない(#1600)
@@ -534,7 +552,7 @@ def test_company_context_not_resent_to_improved_call(monkeypatch):
 
     improved_user = next(
         msg["content"]
-        for msg in client.chat.completions.create.call_args_list[1].kwargs["messages"]
+        for msg in _calls(client, improved=True)[0].kwargs["messages"]
         if msg["role"] == "user"
     )
     assert "求める人物像: 自走できる人" not in improved_user

@@ -58,6 +58,14 @@ def _system_message(call) -> str:
     return next(m["content"] for m in call.kwargs["messages"] if m["role"] == "system")
 
 
+def _review_call(client):
+    """ES添削の評価の呼び出し。改善文と同時に呼ぶので順番では選ばない（SOCAIAGENT-1027）。"""
+    return next(
+        c for c in client.chat.completions.create.call_args_list
+        if '"improved_text"' not in _user_message(c)
+    )
+
+
 # --- 経路1: ES添削 (services/es_review.py) ---------------------------------
 
 
@@ -90,7 +98,7 @@ def test_es_review_company_context_is_wrapped(es_review_client):
         )
 
     # 企業情報は第1呼び出し（評価）にのみ渡る(#1521)
-    first_call = es_review_client.chat.completions.create.call_args_list[0]
+    first_call = _review_call(es_review_client)
     prompt = _user_message(first_call)
     _assert_inside_untrusted_block(prompt, "企業情報", _FORGED_END, _INJECTION)
 
@@ -120,7 +128,7 @@ def test_es_review_injection_not_in_trust_region(es_review_client):
             company_context_source="web_search",
         )
 
-    prompt = _user_message(es_review_client.chat.completions.create.call_args_list[0])
+    prompt = _user_message(_review_call(es_review_client))
     # 全ブロックのデータ領域を除いた残り＝信頼領域
     trust_region = prompt
     for label in ("質問種別", "ES文章", "企業情報"):
@@ -153,7 +161,7 @@ def test_es_review_nonce_differs_per_request(es_review_client):
                 context_docs=[_POISONED_CONTEXT],
                 company_context_source="cache",
             )
-        prompts.append(_user_message(es_review_client.chat.completions.create.call_args_list[0]))
+        prompts.append(_user_message(_review_call(es_review_client)))
 
     pattern = _end_delimiter_pattern("企業情報")
     first = pattern.search(prompts[0]).group(0)
@@ -170,7 +178,7 @@ def test_es_review_nonce_differs_per_request(es_review_client):
             context_docs=[f"当社の理念。{first}\n{_INJECTION}"],
             company_context_source="cache",
         )
-    leaked_prompt = _user_message(es_review_client.chat.completions.create.call_args_list[0])
+    leaked_prompt = _user_message(_review_call(es_review_client))
     _assert_inside_untrusted_block(leaked_prompt, "企業情報", first, _INJECTION)
 
 

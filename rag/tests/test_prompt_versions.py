@@ -64,4 +64,4 @@ def test_es_review_logs_version_for_each_call(monkeypatch, caplog):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
     with caplog.at_level(logging.INFO, logger="rag-review"):
         _run(_client([100]))
-    assert caplog.text.count("stage=es_review prompt_version=es_review_v6") == 2
+    assert caplog.text.count("stage=es_review prompt_version=es_review_v7") == 2

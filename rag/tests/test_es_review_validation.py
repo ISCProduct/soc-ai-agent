@@ -43,7 +43,7 @@ def _client(reviews: list) -> MagicMock:
 
     def create(**kwargs):
         user = next(m["content"] for m in kwargs["messages"] if m["role"] == "user")
-        if "【添削フィードバック】" in user:
+        if '"improved_text"' in user:
             return _response(json.dumps(IMPROVED, ensure_ascii=False))
         item = queue.pop(0)
         if isinstance(item, Exception):
@@ -64,7 +64,7 @@ def _review_calls(client) -> int:
     return sum(
         1
         for call in client.chat.completions.create.call_args_list
-        if "【添削フィードバック】" not in next(m["content"] for m in call.kwargs["messages"] if m["role"] == "user")
+        if '"improved_text"' not in next(m["content"] for m in call.kwargs["messages"] if m["role"] == "user")
     )
 
 
@@ -203,8 +203,11 @@ def test_tie_uses_the_second_result():
 def test_retry_changes_seed_and_temperature():
     client = _client(["{broken", GOOD_REVIEW])
     _run(client)
+    # 評価と改善文は同時に呼ぶので、順番ではなくプロンプトで評価の呼び出しを選ぶ（SOCAIAGENT-1027）
     first, second = [
-        call.kwargs for call in client.chat.completions.create.call_args_list[:2]
+        call.kwargs
+        for call in client.chat.completions.create.call_args_list
+        if '"improved_text"' not in next(m["content"] for m in call.kwargs["messages"] if m["role"] == "user")
     ]
     assert second["seed"] != first["seed"]
     assert second["temperature"] > first["temperature"]
@@ -321,4 +324,5 @@ def test_unusable_output_logs_usage_numbers(caplog):
     caplog.set_level(logging.WARNING)
     with pytest.raises(HTTPException):
         _run(_client(["{a", "{b"]))
-    assert "es review output unusable calls=2" in caplog.text
+    # 採点2回 + 同時に呼んだ改善文1回。改善文の終了を待ってから数える（SOCAIAGENT-1027）
+    assert "es review output unusable calls=3" in caplog.text
