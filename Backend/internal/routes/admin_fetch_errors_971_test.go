@@ -118,11 +118,9 @@ func fetchErrorRoutes() []fetchErrorRoute {
 				setupAdminRoutesWith(api, userRepo, schools, nil, ctrl, nil)
 			}},
 		{name: "企業エントリのメール再送", method: http.MethodPost, target: "/api/admin/company-entry-submissions/1/resend-email",
-			register: func(api *echo.Group, userRepo *repositories.UserRepository, _ *school.SchoolService, err error) {
+			register: func(api *echo.Group, userRepo *repositories.UserRepository, schools *school.SchoolService, err error) {
 				ctrl := companycontrollers.NewCompanyEntryController(company.NewCompanyEntryService(&failingEntryRepo{err: err}, nil, nil, nil))
-				// cmd/server/main.go と同じミドルウェアで載せる
-				api.POST("/admin/company-entry-submissions/:id/resend-email", ctrl.ResendEmail,
-					routes.EchoAdminAuth(userRepo, classificationAdminSecret), routes.EchoRequireAdmin())
+				routes.SetupCompanyEntryResendRoute(api, ctrl, userRepo, schools, classificationAdminSecret)
 			}},
 	}
 }
