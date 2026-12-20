@@ -641,6 +641,7 @@ func hasExtractableText(blocks []models.ResumeTextBlock) bool {
 
 // streamRAGReport は RAG レポートを SSE で中継しつつ、全文を集めて返す。
 // 企業名が空、または取得に失敗したときは空文字を返す（レビュー自体は続ける）。
+// ストリーム経路の採点はレポートを使わないので（SOCAIAGENT-1025）、戻り値は中継できた全文の確認用。
 func (s *ResumeService) streamRAGReport(ctx context.Context, w http.ResponseWriter, text, companyName, jobTitle, brief string, userID uint) string {
 	if strings.TrimSpace(companyName) == "" {
 		return ""
@@ -675,9 +676,10 @@ func (s *ResumeService) streamRAGReport(ctx context.Context, w http.ResponseWrit
 // w に書くのは呼び出した goroutine（streamRAGReport）だけで、採点の goroutine は w に触れない。
 // 採点が先に失敗しても中継は最後まで続け、エラーは中継を終えてから返す（画面のレポートを途中で止めない）。
 func (s *ResumeService) streamReportAndScore(ctx context.Context, w http.ResponseWriter, masked llmBlocks, text, companyName, jobTitle, candidateType string, userID uint) (*models.ResumeReview, []models.ResumeReviewItem, error) {
-	started := time.Now()
 	// brief は1回だけ引いて両方に渡す。未生成の企業ではここで AI の生成が走るので、二重にしない
 	brief := s.lookupCompanyBriefFromCache(companyName)
+	// 計測は brief の後から。初回の企業では brief の生成時間が rag_ms と score_ms の両方に乗ってしまうため
+	started := time.Now()
 	var scoreElapsed time.Duration
 	scored := goScore(func() (*models.ResumeReview, []models.ResumeReviewItem, error) {
 		defer func() { scoreElapsed = time.Since(started) }()

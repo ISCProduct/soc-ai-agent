@@ -206,7 +206,7 @@ func TestStreamReportAndScore_RunsConcurrently(t *testing.T) {
 		writeSSE(w, `{"type":"chunk","text":"レポート"}`)
 		writeSSE(w, `{"type":"done"}`)
 	})
-	svc, _, _ := newParallelService(t, wait, responsesBody(t, reviewJSON(t, parallelScores), ""))
+	svc, ai, _ := newParallelService(t, wait, responsesBody(t, reviewJSON(t, parallelScores), ""))
 
 	started := time.Now()
 	_, _, err := svc.streamReportAndScore(context.Background(), httptest.NewRecorder(), maskedForTest(t, reviewBlocks()), "本文", "株式会社テスト", "エンジニア", candidateTypeNewGrad, 0)
@@ -217,6 +217,10 @@ func TestStreamReportAndScore_RunsConcurrently(t *testing.T) {
 	}
 	if elapsed >= 2*wait {
 		t.Fatalf("直列に走っている: %s（同時なら %s 程度）", elapsed, wait)
+	}
+	// 採点は1回だけ（同時に走らせても、やり直しや二重起動で呼び出しが増えない）
+	if got := len(ai.recorded()); got != 1 {
+		t.Fatalf("採点の呼び出し回数 = %d, want 1", got)
 	}
 }
 
@@ -229,7 +233,6 @@ func TestStreamReportAndScore_CancelReturnsWithoutLeak(t *testing.T) {
 	})
 	// 採点は十分長く待たせる（キャンセルでしか戻らない）
 	svc, _, _ := newParallelService(t, time.Minute, responsesBody(t, reviewJSON(t, parallelScores), ""))
-	before := runtime.NumGoroutine()
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(100*time.Millisecond, cancel)
 
@@ -243,13 +246,20 @@ func TestStreamReportAndScore_CancelReturnsWithoutLeak(t *testing.T) {
 	if elapsed := time.Since(started); elapsed > 900*time.Millisecond {
 		t.Fatalf("キャンセルから戻るまでが長い: %s", elapsed)
 	}
+	// 数の差では1本の取り残しを見逃すので、採点の goroutine そのものが残っていないかをスタックで見る
 	deadline := time.Now().Add(3 * time.Second)
-	for runtime.NumGoroutine() > before+2 && time.Now().Before(deadline) {
+	for scoreGoroutineAlive() && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
 	}
-	if after := runtime.NumGoroutine(); after > before+2 {
-		t.Fatalf("goroutine が残っている: before=%d after=%d", before, after)
+	if scoreGoroutineAlive() {
+		t.Fatal("キャンセル後も採点の goroutine（goScore）が残っている")
 	}
+}
+
+// scoreGoroutineAlive は goScore が起動した goroutine が生きているかを返す。
+func scoreGoroutineAlive() bool {
+	buf := make([]byte, 1<<20)
+	return strings.Contains(string(buf[:runtime.Stack(buf, true)]), "resume.goScore.func")
 }
 
 // 採点の goroutine が panic してもプロセスを落とさず、エラーとして受け取れる。
