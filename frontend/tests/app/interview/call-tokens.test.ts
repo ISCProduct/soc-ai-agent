@@ -48,6 +48,11 @@ describe('AI面接の高コントラスト配色', () => {
     expect(contrast(colors.line, colors.panel)).toBeGreaterThanOrEqual(3)
   })
 
+  it.each(['ok', 'warningText', 'recText'] as const)('回答時間バーの %s と下地を区別できる', (fill) => {
+    const colors = CALL_COLORS[mode]
+    expect(contrast(colors[fill], colors.answerTimeTrack)).toBeGreaterThanOrEqual(3)
+  })
+
   it.each(['light', 'dark'] as const)('%s: 要約・根拠発言・言い換え・点数を読める', (surface) => {
     const colors = summaryColors(mode, surface)
     for (const [ink, background] of [

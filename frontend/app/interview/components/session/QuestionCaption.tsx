@@ -59,7 +59,7 @@ export default function QuestionCaption(p: Props) {
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={p.questionProgress}
-          sx={{ height: 6, borderRadius: 3, bgcolor: CALL.line, overflow: 'hidden' }}
+          sx={{ height: 6, borderRadius: 3, bgcolor: CALL.answerTimeTrack, overflow: 'hidden' }}
         >
           <Box sx={{ height: '100%', width: `${p.questionProgress}%`, bgcolor: URGENCY_COLOR[p.urgency] }} />
         </Box>

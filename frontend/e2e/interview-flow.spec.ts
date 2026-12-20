@@ -238,6 +238,7 @@ test.describe('AI 面接の本編フロー', () => {
   })
 
   test('高コントラストの配色が通話と結果に反映される', async ({ page }) => {
+    await page.clock.install()
     await page.addInitScript(() => window.localStorage.setItem('student-theme-mode', 'high-contrast'))
     await mockInterviewApis(page, { skipQuestionAudio: true })
     await joinInterview(page)
@@ -250,6 +251,13 @@ test.describe('AI 面接の本編フロー', () => {
     await expect(talk).toHaveCSS('background-color', 'rgb(23, 102, 172)')
     await talk.click()
     await expect(page.getByText('録音中', { exact: true })).toBeVisible()
+    const answerTime = page.getByRole('progressbar', { name: '回答時間' })
+    await expect(answerTime).toHaveCSS('background-color', 'rgb(41, 41, 41)')
+    await expect(answerTime.locator('div')).toHaveCSS('background-color', 'rgb(112, 229, 176)')
+    await page.clock.fastForward(125_000)
+    await expect(answerTime.locator('div')).toHaveCSS('background-color', 'rgb(255, 209, 102)')
+    await page.clock.fastForward(30_000)
+    await expect(answerTime.locator('div')).toHaveCSS('background-color', 'rgb(255, 155, 165)')
     await expect(page.getByRole('button', { name: '話し終わった' })).toHaveCSS('background-color', 'rgb(179, 38, 53)')
     await expect(page.getByRole('textbox', { name: '文字で回答' })).toBeDisabled()
     await expect(page.locator('label', { hasText: '文字で回答' })).toHaveCSS('color', 'rgb(227, 227, 227)')
