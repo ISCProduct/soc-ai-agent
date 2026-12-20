@@ -196,21 +196,51 @@ func TestComputeNextRun_InterpretsScheduleAsJST(t *testing.T) {
 
 // 同じ瞬間なら、now がどの時刻帯で届いても（コンテナの TZ に依らず）同じ次回時刻になる。
 // 時刻帯は FixedZone なので、コンテナに tzdata が無くても動く。
+// 日本時間より進んだ時刻帯（+14）で日付・曜日が先に進んでいる瞬間も入れ、now を日本時間に直さない実装を落とす。
 func TestComputeNextRun_IndependentOfNowLocation(t *testing.T) {
-	instant := time.Date(2026, 12, 19, 20, 0, 0, 0, time.UTC) // 12-20 05:00 JST
-	source := models.CrawlSource{ScheduleType: "daily", ScheduleTime: "05:30"}
-	want := computeNextRun(instant, &source)
-	if want == nil {
-		t.Fatal("computeNextRun returned nil")
+	tests := []struct {
+		name    string
+		instant time.Time
+		source  models.CrawlSource
+		want    string // 日本時間の RFC3339
+	}{
+		{
+			name:    "daily: 日本時間 05:00",
+			instant: time.Date(2026, 12, 19, 20, 0, 0, 0, time.UTC), // 12-20 05:00 JST
+			source:  models.CrawlSource{ScheduleType: "daily", ScheduleTime: "05:30"},
+			want:    "2026-12-20T05:30:00+09:00",
+		},
+		{
+			name:    "daily: +14 では翌日、日本時間では当日の 20:00",
+			instant: time.Date(2026, 12, 20, 11, 0, 0, 0, time.UTC), // 12-20 20:00 JST / 12-21 01:00 +14
+			source:  models.CrawlSource{ScheduleType: "daily", ScheduleTime: "21:00"},
+			want:    "2026-12-20T21:00:00+09:00",
+		},
+		{
+			name:    "weekly: +14 では月曜、日本時間では日曜",
+			instant: time.Date(2026, 12, 20, 11, 0, 0, 0, time.UTC), // 12-20(日) 20:00 JST / 12-21(月) 01:00 +14
+			source:  models.CrawlSource{ScheduleType: "weekly", ScheduleDay: int(time.Sunday), ScheduleTime: "21:00"},
+			want:    "2026-12-20T21:00:00+09:00",
+		},
 	}
-	for _, loc := range []*time.Location{
+	locs := []*time.Location{
+		time.UTC,
 		time.FixedZone("JST", 9*60*60),
 		time.FixedZone("EST", -5*60*60),
 		time.FixedZone("LINT", 14*60*60),
-	} {
-		got := computeNextRun(instant.In(loc), &source)
-		if got == nil || !got.Equal(*want) {
-			t.Fatalf("loc=%s: got %v, want %v", loc, got, want)
+	}
+	for _, tt := range tests {
+		want, err := time.Parse(time.RFC3339, tt.want)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, loc := range locs {
+			t.Run(tt.name+"/"+loc.String(), func(t *testing.T) {
+				got := computeNextRun(tt.instant.In(loc), &tt.source)
+				if got == nil || !got.Equal(want) {
+					t.Fatalf("got %v, want %s", got, tt.want)
+				}
+			})
 		}
 	}
 }

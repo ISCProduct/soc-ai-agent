@@ -170,7 +170,7 @@ staging・本番は GitHub Actions の `Import market info` から実行しま�
 
 ## 8. 定期取得（クロールジョブ）の実行時刻
 
-管理 API（`/api/admin/crawl-sources`）の `schedule_time`（`HH:MM`）は**日本時間**です。サーバーの時刻帯（コンテナは UTC）に関係なく、日本時間で次回の実行時刻を決めます。`weekly` の曜日（`schedule_day` 0=日〜6=土）と `monthly` の日付も日本時間で判定します。自動で作るジョブ（L1 温存 03:00・法人番号の補完 04:00・登記照合 04:30・EDINET 05:00・企業調査の索引 05:30）と、環境変数 `L1_WARM_SCHEDULE_TIME` も同じです。
+管理 API（`/api/admin/crawl-sources`）の `schedule_time`（`HH:MM`）は**日本時間**です。サーバーの時刻帯（コンテナは UTC）に関係なく、日本時間で次回の実行時刻を決めます。`weekly` の曜日（`schedule_day` 0=日〜6=土）と `monthly` の日付も日本時間で判定します。自動で作るジョブ（L1 温存 03:00・法人番号の補完 04:00・EDINET 05:00・企業調査の索引 05:30）と、環境変数 `L1_WARM_SCHEDULE_TIME` も同じです。
 
 次回の実行時刻（`next_run_at`）は、作成・更新（`PUT /api/admin/crawl-sources/:id`）のたびと、各実行の終わりに計算し直します。
 
