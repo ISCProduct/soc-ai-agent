@@ -668,7 +668,7 @@ def _run_es_review(
         max_retries=_OPENAI_MAX_RETRIES,
     )
     model = es_review_model()
-    # 改善文は評価のフィードバックに沿った書き直しなので軽量の層（SOCAIAGENT-559）
+    # 改善文は元の文章の書き直しなので軽量の層（SOCAIAGENT-559）
     improve_model = es_improve_model()
     tally = _UsageTally(model)
     # 呼び出し元(routers/es.py)で既にサニタイズ済みだが、本関数単体でも安全性を
@@ -687,9 +687,9 @@ def _run_es_review(
             company_context_source,
         )
 
-    # 企業情報は評価（第1呼び出し）のみに渡す。改善文の生成に必要な企業観点は
-    # feedback 経由で伝わるので、第2呼び出しへ生データを再投入すると入力トークンが
-    # ほぼ倍になるだけになる(#1521)。
+    # 企業情報は評価（第1呼び出し）のみに渡す。第2呼び出しへ生データを再投入すると
+    # 入力トークンがほぼ倍になる(#1521)。最初の改善文は評価と同時に作るので企業観点は入らず、
+    # feedback 経由で企業観点が伝わるのは字数超過の作り直しのときだけ(SOCAIAGENT-1027)。
     # 企業情報の出どころは Backend brief / Chroma キャッシュ / Web Search の3つで、
     # Web Search は外部サイトの文章そのものが入る。ES本文と同じく非信頼データとして
     # 囲む（囲まないと、企業サイトや第三者ページに指示文を仕込んで評価を操作でき、

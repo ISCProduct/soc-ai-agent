@@ -7,9 +7,9 @@
 """
 import contextvars
 import json
+import logging
 import sys
 import threading
-import time
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -99,33 +99,43 @@ def test_context_is_carried_into_improved_thread():
 
 def test_review_failure_wins_and_waits_for_improved():
     """両方失敗したら評価の応答（422 の固定文言）を返す。返す前に改善文の呼び出しは終わっている。"""
-    finished = threading.Event()
+    events = []
+    review_done = threading.Event()
+
+    def on_review():
+        review_done.set()
+        return _response("{broken")
 
     def on_improved():
-        time.sleep(0.2)
-        finished.set()
+        # 評価が先に失敗し終えてから改善文が終わるようにする（待たない実装なら順序が逆になる）
+        review_done.wait(timeout=5)
+        events.append("improved_finished")
         raise RuntimeError("improved failed")
 
     with pytest.raises(HTTPException) as exc_info:
-        _run(_client(lambda: _response("{broken"), on_improved))
+        _run(_client(on_review, on_improved))
+    events.append("returned")
 
     assert exc_info.value.status_code == 422
     assert exc_info.value.detail == _INVALID_REVIEW_OUTPUT_MESSAGE
     # 応答の後にスレッドが LLM を呼び続けない
-    assert finished.is_set()
+    assert events == ["improved_finished", "returned"]
 
 
-def test_improved_failure_returns_500_without_es_text():
-    """評価が成功して改善文が失敗したら、直列のときと同じ 500 にする。"""
+def test_improved_failure_returns_500_without_es_text(caplog):
+    """評価が成功して改善文が失敗したら、直列のときと同じ 500 にする。ES 本文はログにも応答にも出さない。"""
+    leaked = "合成の秘密テキスト（改善文の例外に入った本文）"
 
     def on_improved():
-        raise RuntimeError("学生時代に力を入れたことは、")
+        raise RuntimeError(leaked)
 
+    caplog.set_level(logging.DEBUG)
     with pytest.raises(HTTPException) as exc_info:
         _run(_client(lambda: _response(_REVIEW), on_improved))
 
     assert exc_info.value.status_code == 500
     assert exc_info.value.detail == "ES review failed"
+    assert leaked not in caplog.text
 
 
 def test_usage_tally_counts_every_add_from_many_threads():
