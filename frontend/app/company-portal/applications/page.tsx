@@ -322,7 +322,8 @@ export default function CompanyPortalApplicationsPage() {
                           非公開の学生
                         </Typography>
                       )}
-                      <Button size="small" onClick={() => setResumeApplication(item.id)}>履歴書を見る</Button>
+                      <Button size="small" aria-label={`${item.student_name || `応募番号${item.id}の学生`}の履歴書を見る`}
+                        onClick={() => setResumeApplication(item.id)}>履歴書を見る</Button>
                     </TableCell>
                     <TableCell>
                       <MarkLabel {...applicationMark(item.status)} />

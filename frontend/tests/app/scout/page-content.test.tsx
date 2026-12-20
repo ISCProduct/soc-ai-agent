@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import PageContent from '@/app/scout/page-content'
 import { studentScoutService } from '@/lib/scout/api'
 
@@ -143,6 +143,18 @@ describe('学生のスカウト受信箱', () => {
     resolveAccept({ id: 1, status: 'accepted' })
     expect(await screen.findByText('承諾', { selector: '.MuiChip-label' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'このスカウトを承諾' })).not.toBeInTheDocument()
+  })
+
+  it('承諾に失敗した理由を確認ダイアログ内で読み上げ、再試行できる', async () => {
+    accept.mockRejectedValueOnce(new Error('このスカウトはすでに無効です'))
+    render(<PageContent />)
+    fireEvent.click(await screen.findByRole('button', { name: 'このスカウトを承諾' }))
+    const dialog = await screen.findByRole('dialog', { name: 'デモ株式会社への承諾' })
+    fireEvent.click(within(dialog).getByRole('button', { name: '承諾する' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('このスカウトはすでに無効です')
+    fireEvent.click(within(dialog).getByRole('button', { name: '承諾する' }))
+    await waitFor(() => expect(accept).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
 
   // スクリーンリーダーが何のダイアログかを読み上げられるよう、タイトルを名前にする（#2101）

@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"errors"
+	"log"
 	"net/http"
 	"strconv"
 	"time"
@@ -26,6 +27,7 @@ type resumeShareStore interface {
 	Documents(context.Context, uint) ([]models.ResumeDocument, error)
 	List(context.Context, uint) ([]repositories.ResumeShareSummary, error)
 	ActiveStudent(context.Context, uint) (bool, error)
+	VisibleStudent(context.Context, uint, uint) (bool, error)
 	Document(context.Context, uint, uint) (models.ResumeDocument, error)
 	ApplicationStudent(context.Context, uint, uint) (uint, error)
 	AcceptedScoutStudent(context.Context, uint, uint) (uint, error)
@@ -34,6 +36,7 @@ type resumeShareStore interface {
 	Revoke(context.Context, uint, uint) error
 	ForApplication(context.Context, uint, uint) (models.ResumeShare, error)
 	ForStudent(context.Context, uint, uint) (models.ResumeShare, error)
+	ForView(context.Context, uint, uint) (models.ResumeShare, error)
 	View(context.Context, uint, uint, uint) (models.ResumeShare, error)
 }
 
@@ -231,7 +234,7 @@ func (c *ResumeShareController) companyShare(ctx echo.Context, application bool)
 			return forbiddenShare()
 		}
 	}
-	active, err := c.store.ActiveStudent(requestCtx, studentID)
+	active, err := c.store.VisibleStudent(requestCtx, companyID, studentID)
 	if err != nil {
 		return httpapi.InternalError(err)
 	}
@@ -256,6 +259,15 @@ func (c *ResumeShareController) companyShare(ctx echo.Context, application bool)
 	}
 	if share.RevokedAt != nil {
 		return ctx.JSON(http.StatusOK, companyShareResponse{Reason: "revoked"})
+	}
+
+	// URL発行でも、同じ応募・スカウトの現在の認可条件を照合する。
+	_, err = c.store.ForView(requestCtx, companyID, share.ID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return forbiddenShare()
+	}
+	if err != nil {
+		return httpapi.InternalError(err)
 	}
 
 	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, sharePDFClaims{
@@ -288,19 +300,12 @@ func (c *ResumeShareController) PDF(ctx echo.Context) error {
 	if err != nil || claims.CompanyID != companyID || claims.CompanyUserID != viewer || claims.ShareID == 0 {
 		return forbiddenShare()
 	}
-	share, err := c.store.View(requestCtx, companyID, viewer, claims.ShareID)
+	share, err := c.store.ForView(requestCtx, companyID, claims.ShareID)
 	if errors.Is(err, repository.ErrNotFound) {
 		return forbiddenShare()
 	}
 	if err != nil {
 		return httpapi.InternalError(err)
-	}
-	active, err := c.store.ActiveStudent(requestCtx, share.UserID)
-	if err != nil {
-		return httpapi.InternalError(err)
-	}
-	if !active {
-		return forbiddenShare()
 	}
 	doc, err := c.store.Document(requestCtx, share.UserID, share.ResumeDocumentID)
 	if errors.Is(err, repository.ErrNotFound) {
@@ -315,9 +320,16 @@ func (c *ResumeShareController) PDF(ctx echo.Context) error {
 	}
 	if err != nil {
 		// ストレージエラーに保存パスやファイル名が含まれることがあるため返さない。
+		log.Printf("resume_share: PDF open failed share_id=%d error_type=%T", share.ID, err)
 		return httpapi.NewAPIError(http.StatusInternalServerError, httpapi.ErrCodeInternalError, "共有されたPDFを読み込めません")
 	}
 	defer func() { _ = file.CloseFunc() }()
+	// PDFを開けた後、行ロック下で有効性を再確認して閲覧を記録する。
+	if _, err := c.store.View(requestCtx, companyID, viewer, claims.ShareID); errors.Is(err, repository.ErrNotFound) {
+		return forbiddenShare()
+	} else if err != nil {
+		return httpapi.InternalError(err)
+	}
 	ctx.Response().Header().Set("Content-Disposition", "inline")
 	ctx.Response().Header().Set("X-Content-Type-Options", "nosniff")
 	ctx.Response().Header().Set("Content-Length", strconv.FormatInt(file.Size, 10))

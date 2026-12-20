@@ -59,7 +59,7 @@ export function ResumeShareManagement() {
             <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>
               {share.company_name} · {share.filename || '履歴書PDF'} · {new Date(share.shared_at).toLocaleString('ja-JP')}
             </Typography>
-            <Button sx={{ alignSelf: { xs: 'flex-start', sm: 'center' }, flexShrink: 0 }} onClick={() => {
+            <Button aria-label={`${share.company_name}への${share.filename || '履歴書PDF'}の共有を取り消す`} sx={{ alignSelf: { xs: 'flex-start', sm: 'center' }, flexShrink: 0 }} onClick={() => {
               setError('')
               setNotice('')
               setTarget(share)
@@ -71,7 +71,10 @@ export function ResumeShareManagement() {
       <Dialog open={Boolean(target)} onClose={pending ? undefined : () => setTarget(null)} aria-labelledby="resume-revoke-title">
         <DialogTitle id="resume-revoke-title">履歴書の共有を取り消しますか</DialogTitle>
         <DialogContent>
-          <Typography>{target?.company_name}はこの共有から履歴書を開けなくなります。</Typography>
+          <Typography>
+            {target?.company_name}はこの共有から履歴書を開けなくなります。
+            取り消した後、同じ応募やスカウトから再共有することはできません。
+          </Typography>
           {error && <Alert severity="error" sx={{ mt: 2 }}>{error}</Alert>}
         </DialogContent>
         <DialogActions>

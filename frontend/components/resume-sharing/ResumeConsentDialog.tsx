@@ -56,6 +56,8 @@ export function ResumeConsentDialog({ company, action, onClose, onSubmit, childr
         }
       }
       onClose()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : `${action}に失敗しました。もう一度お試しください。`)
     } finally {
       submitting.current = false
       setPending(false)
@@ -70,6 +72,8 @@ export function ResumeConsentDialog({ company, action, onClose, onSubmit, childr
           {!context && children}
           <Typography variant="body2">
             履歴書を選択して進むと、その版を{company}の担当者に共有します。共有は任意で、選考管理から取り消せます。
+            公開設定をオフにしたり、この企業をブロックしたりすると、企業は履歴書を開けなくなります。
+            {action === '承諾' && 'スカウトを辞退した場合も開けなくなります。'}
           </Typography>
           {loadError ? (
             <Alert severity="warning" role="alert" action={<Button onClick={() => {

@@ -18,7 +18,7 @@ CREATE TABLE resume_shares (
   CONSTRAINT fk_resume_share_company FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE,
   CONSTRAINT fk_resume_share_application FOREIGN KEY (application_id) REFERENCES user_application_statuses(id) ON DELETE CASCADE,
   CONSTRAINT fk_resume_share_scout FOREIGN KEY (scout_id) REFERENCES scouts(id) ON DELETE CASCADE
-);
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE resume_share_views (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -29,4 +29,4 @@ CREATE TABLE resume_share_views (
   KEY idx_resume_share_views_share (resume_share_id, viewed_at),
   CONSTRAINT fk_resume_share_view_share FOREIGN KEY (resume_share_id) REFERENCES resume_shares(id) ON DELETE CASCADE,
   CONSTRAINT fk_resume_share_view_company_user FOREIGN KEY (company_user_id) REFERENCES company_users(id) ON DELETE SET NULL
-);
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

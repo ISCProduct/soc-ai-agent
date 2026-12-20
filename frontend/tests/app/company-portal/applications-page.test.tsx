@@ -84,6 +84,7 @@ describe('応募管理', () => {
       })
     })
     expect(await screen.findByText('新しい学生')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '新しい学生の履歴書を見る' })).toBeInTheDocument()
 
     await act(async () => {
       resolveApplied?.({

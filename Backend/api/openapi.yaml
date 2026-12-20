@@ -7017,7 +7017,7 @@ paths:
                   reason: { type: string, enum: [not_shared, revoked] }
                   url: { type: string }
         "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { description: 他社の応募または自社との関係が無い学生、あるいは企業審査未完了 }
+        "403": { description: 他社の応募、自社との関係が無い学生、企業への公開条件を満たさない学生、あるいは企業審査未完了 }
 
   /api/company-portal/students/{userID}/resume:
     get:
@@ -7039,7 +7039,7 @@ paths:
                   reason: { type: string, enum: [not_shared, revoked] }
                   url: { type: string }
         "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { description: 他社の応募または自社との関係が無い学生、あるいは企業審査未完了 }
+        "403": { description: 自社との関係が無い学生、企業への公開条件を満たさない学生、あるいは企業審査未完了 }
 
   /api/company-portal/resume-pdf:
     get:
@@ -7055,7 +7055,7 @@ paths:
             application/pdf:
               schema: { type: string, format: binary }
         "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { description: 署名が無効または期限切れ、別担当者、あるいは共有取り消し済み }
+        "403": { description: 無効または期限切れの署名、別担当者、取り消し済みの共有、あるいは現在の閲覧条件を満たさない共有 }
         "404": { description: ファイルを読み込めない }
 
   /api/company-portal/applications/{id}/status:

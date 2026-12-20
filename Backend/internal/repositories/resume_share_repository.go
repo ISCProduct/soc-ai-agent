@@ -47,6 +47,18 @@ func (r *ResumeShareRepository) ActiveStudent(ctx context.Context, userID uint) 
 	return n > 0, err
 }
 
+func visibleResumeStudents(db *gorm.DB, companyID uint) *gorm.DB {
+	return scoutVisibleStudentScope(db.Table("users AS u")).
+		Where("NOT EXISTS (SELECT 1 FROM scout_company_blocks b WHERE b.user_id = u.id AND b.company_id = ?)", companyID)
+}
+
+// VisibleStudent は企業への公開設定と自社へのブロックを含めて判定する。
+func (r *ResumeShareRepository) VisibleStudent(ctx context.Context, companyID, userID uint) (bool, error) {
+	var n int64
+	err := visibleResumeStudents(r.db.WithContext(ctx), companyID).Where("u.id = ?", userID).Count(&n).Error
+	return n > 0, err
+}
+
 func (r *ResumeShareRepository) Document(ctx context.Context, userID, documentID uint) (models.ResumeDocument, error) {
 	var doc models.ResumeDocument
 	err := r.db.WithContext(ctx).Where("id = ? AND user_id = ?", documentID, userID).Take(&doc).Error
@@ -119,12 +131,36 @@ func (r *ResumeShareRepository) ForStudent(ctx context.Context, companyID, userI
 	return share, err
 }
 
-// View は取り消しと競合してもロック取得時点で同意が有効な場合だけ、閲覧を記録する。
+// viewableShare は共有元そのものの関係と現在の公開条件を含めて判定する。
+func viewableShare(db *gorm.DB, companyID, id uint) *gorm.DB {
+	visible := visibleResumeStudents(db.Session(&gorm.Session{NewDB: true}), companyID).
+		Select("u.id")
+	return db.Model(&models.ResumeShare{}).
+		Where("id = ? AND company_id = ? AND revoked_at IS NULL", id, companyID).
+		Where("user_id IN (?)", visible).
+		Where(`(
+			EXISTS (SELECT 1 FROM user_application_statuses a
+				WHERE a.id = resume_shares.application_id AND a.company_id = resume_shares.company_id
+				AND a.user_id = resume_shares.user_id AND a.applied_at IS NOT NULL)
+			OR EXISTS (SELECT 1 FROM scouts sc
+				WHERE sc.id = resume_shares.scout_id AND sc.company_id = resume_shares.company_id
+				AND sc.user_id = resume_shares.user_id AND sc.status = ?)
+		)`, models.ScoutStatusAccepted)
+}
+
+// ForView はPDFを開く前にも閲覧できる共有であることを確かめる。
+func (r *ResumeShareRepository) ForView(ctx context.Context, companyID, id uint) (models.ResumeShare, error) {
+	var share models.ResumeShare
+	err := viewableShare(r.db.WithContext(ctx), companyID, id).Take(&share).Error
+	return share, err
+}
+
+// View は取り消しと競合してもロック取得時点で同意・公開条件が有効な場合だけ、閲覧を記録する。
 func (r *ResumeShareRepository) View(ctx context.Context, companyID, companyUserID, id uint) (models.ResumeShare, error) {
 	var share models.ResumeShare
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("id = ? AND company_id = ? AND revoked_at IS NULL", id, companyID).Take(&share).Error; err != nil {
+		if err := viewableShare(tx, companyID, id).Clauses(clause.Locking{Strength: "UPDATE"}).
+			Take(&share).Error; err != nil {
 			return err
 		}
 		return tx.Create(&models.ResumeShareView{ResumeShareID: id, CompanyUserID: companyUserID, ViewedAt: time.Now().UTC()}).Error
