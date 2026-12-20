@@ -93,11 +93,24 @@ def test_no_context_path_is_remembered(client):
     """概要なし（Chroma 検索）の経路も覚え、2回目は Chroma を見ない。"""
     with patch("main.get_cached_context", return_value=["合成の面接情報"]) as read, \
          patch("main._parse_hints_from_text", return_value=HINTS) as parse:
-        _post(client, context="")
+        first = _post(client, context="")
         second = _post(client, context="")
+    assert first.json()["cached"] is True  # Chroma から作った結果（従来どおり）
     assert second.json()["cached"] is True
     assert read.call_count == 1
     assert parse.call_count == 1
+    # AI の戻り値（ここでは共有の定数）を書き換えない
+    assert HINTS.cached is False
+
+
+def test_key_uses_company_name_before_sanitize(client):
+    """サニタイズ後に同じ名前になる企業でも、元の名前が違えば別キー（#938 と同じ）。"""
+    with patch("main._parse_hints_from_text", return_value=HINTS) as parse, \
+         patch("main.set_cached_context"):
+        _post(client, company="ＡＢＣ合成商事")
+        resp = _post(client, company="ABC合成商事")
+    assert resp.json()["cached"] is False
+    assert parse.call_count == 2
 
 
 def test_lru_evicts_oldest(monkeypatch):

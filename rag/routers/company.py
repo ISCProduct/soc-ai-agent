@@ -59,6 +59,7 @@ def company_hints(request: CompanyHintsRequest, background_tasks: BackgroundTask
         _log_hints_done(True, request.company_context, 0, started)
         return remembered
 
+    # llm_ms は AI 単体ではなく、AI を含むヒント作成の時間。概要なしの経路では Chroma の検索も含む
     llm_started = time.monotonic()
     result = _build_hints(request, safe_company_name, role_label, background_tasks)
     put_hints_result(result_key, result)
@@ -111,8 +112,8 @@ def _build_hints(
         )
     if retrieved:
         result = m._parse_hints_from_text(safe_company_name, role_label, "\n\n".join(retrieved))
-        result.cached = True
-        return result
+        # 受け取ったオブジェクトは書き換えず、コピーに印を付ける
+        return result.model_copy(update={"cached": True})
 
     # 既定はキャッシュ強制。明示オプトイン時のみ Web Search
     research_text = ""
