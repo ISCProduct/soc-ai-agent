@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"Backend/internal/models"
 	openaiPkg "Backend/internal/openai"
@@ -141,58 +140,25 @@ func (m *mockUserWeightScoreRepo) CountByUserAndSession(userID uint, sessionID s
 	return 2, nil
 }
 
-func TestBuildAnalysisSummary_WithLLM(t *testing.T) {
-	// モック OpenAI サーバー: 構造化JSONを返す
-	responseBody := `{"strengths": ["技術志向"], "concerns": ["面接準備不足"], "recommended_working_style": "チームで協調しつつ個人で裁量を持つ"}`
-	srv, aiClient, requestBodies := newOpenAITestServerForAnalysis(t, responseBody)
-	_ = srv
-
-	chatRepo := &mockChatMessageRepo{}
+// 分析では AI を呼ばず、会話の要約も保存しない。AI が無いときと同じ値を返す（SOCAIAGENT-1031）。
+func TestBuildAnalysisSummary_DoesNotCallLLMOrSaveSummary(t *testing.T) {
+	_, aiClient, requestBodies := newOpenAITestServerForAnalysis(t, `{"strengths": ["技術志向"], "concerns": [], "recommended_working_style": "協調"}`)
 	convRepo := &mockConversationContextRepo{}
-	scoreRepo := &mockUserWeightScoreRepo{}
-
-	svc := analysis.NewAnalysisScoringService(scoreRepo, chatRepo, nil, convRepo, nil, nil, nil, aiClient, nil)
+	svc := analysis.NewAnalysisScoringService(&mockUserWeightScoreRepo{}, &mockChatMessageRepo{}, nil, convRepo, nil, nil, nil, aiClient, nil)
 
 	summary, err := svc.BuildAnalysisSummary(context.Background(), 1, "session-123")
 	assert.NoError(t, err)
-	assert.NotNil(t, summary)
-	assert.Equal(t, responseBody, summary.LLMRawSummary)
-	assert.NotNil(t, summary.LLMStructured)
-	assert.Contains(t, summary.LLMStructured.Strengths, "技術志向")
-	// 永続化が呼ばれていること
-	assert.Equal(t, responseBody, convRepo.saved)
-
-	var requestBody []byte
+	assert.Empty(t, convRepo.saved, "会話の要約を保存している")
 	select {
-	case requestBody = <-requestBodies:
-	case <-time.After(5 * time.Second):
-		t.Fatal("OpenAI API にリクエストが送信されなかった")
+	case body := <-requestBodies:
+		t.Fatalf("AI を呼んでいる: %s", body)
+	default:
 	}
 
-	var request struct {
-		ResponseFormat struct {
-			Type       string `json:"type"`
-			JSONSchema struct {
-				Name   string          `json:"name"`
-				Strict bool            `json:"strict"`
-				Schema json.RawMessage `json:"schema"`
-			} `json:"json_schema"`
-		} `json:"response_format"`
-	}
-	assert.NoError(t, json.Unmarshal(requestBody, &request))
-	assert.Equal(t, "json_schema", request.ResponseFormat.Type)
-	assert.Equal(t, "analysis_summary", request.ResponseFormat.JSONSchema.Name)
-	assert.True(t, request.ResponseFormat.JSONSchema.Strict)
-
-	var schema struct {
-		AdditionalProperties bool                       `json:"additionalProperties"`
-		Required             []string                   `json:"required"`
-		Properties           map[string]json.RawMessage `json:"properties"`
-	}
-	assert.NoError(t, json.Unmarshal(request.ResponseFormat.JSONSchema.Schema, &schema))
-	assert.False(t, schema.AdditionalProperties)
-	assert.ElementsMatch(t, []string{"strengths", "concerns", "recommended_working_style"}, schema.Required)
-	assert.Len(t, schema.Properties, 3)
+	withoutAI := analysis.NewAnalysisScoringService(&mockUserWeightScoreRepo{}, &mockChatMessageRepo{}, nil, &mockConversationContextRepo{}, nil, nil, nil, nil, nil)
+	want, err := withoutAI.BuildAnalysisSummary(context.Background(), 1, "session-123")
+	assert.NoError(t, err)
+	assert.Equal(t, want, summary)
 }
 
 func TestRuleBasedFutureAnalyzerScore(t *testing.T) {
