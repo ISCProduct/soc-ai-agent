@@ -38,13 +38,17 @@ func TestEnqueueMatchingRecalcPayloadAndDedup(t *testing.T) {
 			t.Fatalf("%d回目: 重複は成功扱いのはず: %v", i+1, err)
 		}
 	}
+	// 組織 ID が経路で食い違っても（チャットは認証情報、面接はセッションの組織）、同じ枠に束ねる（SOCAIAGENT-954）。
+	if err := client.EnqueueMatchingRecalc(7, 9, "chat-1"); err != nil {
+		t.Fatalf("組織 ID の違う重複も成功扱いのはず: %v", err)
+	}
 	if err := client.EnqueueMatchingRecalc(8, 3, "chat-2"); err != nil {
 		t.Fatal(err)
 	}
 
 	inspector := asynq.NewInspector(queue.RedisOptFromClient(rdb))
 	defer inspector.Close()
-	tasks, err := inspector.ListScheduledTasks(queue.QueueDefault)
+	tasks, err := inspector.ListScheduledTasks(queue.QueueMatching)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,8 +65,9 @@ func TestEnqueueMatchingRecalcPayloadAndDedup(t *testing.T) {
 			t.Fatalf("payload=%+v", p)
 		}
 		got[p.UserID]++
-		if tk.MaxRetry != 5 {
-			t.Fatalf("MaxRetry=%d", tk.MaxRetry)
+		// 試行は 3 回（1 回の上限が 30 分なので、失敗が続く 1 件が枠を長く握らないように）
+		if tk.MaxRetry != 2 || tk.Queue != queue.QueueMatching {
+			t.Fatalf("MaxRetry=%d queue=%s, want 2 と matching", tk.MaxRetry, tk.Queue)
 		}
 	}
 	if got[7] != 1 || got[8] != 1 {
@@ -99,7 +104,7 @@ func TestMatchingRecalcHandler(t *testing.T) {
 	}
 	insp := asynq.NewInspector(queue.RedisOptFromClient(rdb))
 	defer insp.Close()
-	if err := insp.RunTask(queue.QueueDefault, queue.MatchingRecalcTaskID(7, 3, "chat-1")); err != nil {
+	if err := insp.RunTask(queue.QueueMatching, queue.MatchingRecalcTaskID(7, "chat-1")); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(5 * time.Second)
@@ -174,7 +179,7 @@ func TestEnqueueMatchingRecalcWhileActiveKeepsFollowUp(t *testing.T) {
 	if err := client.EnqueueMatchingRecalc(7, 3, "chat-1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := inspector.RunTask(queue.QueueDefault, queue.MatchingRecalcTaskID(7, 3, "chat-1")); err != nil {
+	if err := inspector.RunTask(queue.QueueMatching, queue.MatchingRecalcTaskID(7, "chat-1")); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -190,10 +195,10 @@ func TestEnqueueMatchingRecalcWhileActiveKeepsFollowUp(t *testing.T) {
 	if err := client.EnqueueMatchingRecalc(7, 3, "chat-1"); err != nil {
 		t.Fatalf("後続が待機中なら束ねて成功: %v", err)
 	}
-	if n, err := rdb.Exists(context.Background(), "matching:recalc:pending:7:3:chat-1").Result(); err != nil || n != 1 {
+	if n, err := rdb.Exists(context.Background(), "matching:recalc:pending:7:chat-1").Result(); err != nil || n != 1 {
 		t.Fatalf("pending フラグが立っていない: err=%v n=%d", err, n)
 	}
-	if scheduled, err := inspector.ListScheduledTasks(queue.QueueDefault); err != nil {
+	if scheduled, err := inspector.ListScheduledTasks(queue.QueueMatching); err != nil {
 		t.Fatal(err)
 	} else if len(scheduled) != 0 {
 		t.Fatalf("実行中に並走用の scheduled ジョブを作らない: %d 件", len(scheduled))
@@ -203,10 +208,10 @@ func TestEnqueueMatchingRecalcWhileActiveKeepsFollowUp(t *testing.T) {
 	// 後続は同じ TaskID で ProcessIn(10秒) の scheduled として投入される。10秒待つと、asynq が
 	// scheduled を pending へ移す間隔（数秒）次第で15秒を超えて不安定になるので、scheduled に
 	// なったのを確かめてから最初のジョブと同じく即時実行する。
-	id := queue.MatchingRecalcTaskID(7, 3, "chat-1")
+	id := queue.MatchingRecalcTaskID(7, "chat-1")
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		info, err := inspector.GetTaskInfo(queue.QueueDefault, id)
+		info, err := inspector.GetTaskInfo(queue.QueueMatching, id)
 		if err == nil && info.State == asynq.TaskStateScheduled {
 			break
 		}
@@ -215,7 +220,7 @@ func TestEnqueueMatchingRecalcWhileActiveKeepsFollowUp(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	if err := inspector.RunTask(queue.QueueDefault, id); err != nil {
+	if err := inspector.RunTask(queue.QueueMatching, id); err != nil {
 		t.Fatal(err)
 	}
 	deadline = time.Now().Add(5 * time.Second)

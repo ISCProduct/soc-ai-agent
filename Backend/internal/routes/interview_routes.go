@@ -39,9 +39,11 @@ func SetupInterviewRoutes(api *echo.Group, interviewController *interviewcontrol
 	interviews.GET("/:id/phrase-suggestions", interviewController.GetPhraseSuggestions, echoAuthenticatedAIRateLimit(), budget.Immediate)
 	interviews.POST("/:id/turn", interviewController.Turn, echoAuthenticatedAIRateLimit(), budget.Deferred)
 	interviews.POST("/:id/start-turn", interviewController.StartTurn, echoAuthenticatedAIRateLimit(), budget.Deferred)
+	interviews.POST("/:id/realtime-utterance", realtimeController.Utterance, echoAuthenticatedAIRateLimit(), budget.Deferred)
 
 	realtime := api.Group("/realtime", EchoUserAuth(userSecret, access, orgs))
 	realtime.POST("/token", realtimeController.Token, echoAuthenticatedAIRateLimit(), budget.Immediate)
+	realtime.POST("/call", realtimeController.Call, echoAuthenticatedAIRateLimit(), budget.Immediate)
 	realtime.GET("/session-info", realtimeController.SessionInfo)
 
 	hr := api.Group("/hr", EchoUserAuth(userSecret, access, orgs))

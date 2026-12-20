@@ -1,4 +1,4 @@
-import { TermsVersionError, type TermsVersions } from '@/lib/terms'
+import { TermsConsentRequiredError, TermsVersionError, type TermsVersions } from '@/lib/terms'
 
 const COMPANY_AUTH_USER_KEY = 'company_user'
 
@@ -225,6 +225,10 @@ export const companyAuthService = {
       headers: this.getAuthHeaders(),
     })
     if (!res.ok) {
+      if (res.status === 403) {
+        const body: { code?: string } | null = await res.json().catch(() => null)
+        if (body?.code === 'TERMS_CONSENT_REQUIRED') throw new TermsConsentRequiredError()
+      }
       throw new Error('セッションの取得に失敗しました')
     }
     const data = (await res.json()) as CompanyAuthResponse

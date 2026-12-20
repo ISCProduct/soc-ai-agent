@@ -215,10 +215,25 @@ curl -H "X-Internal-Token: $RAG_INTERNAL_TOKEN" http://localhost:9000/vector/sta
 
 - `POST /api/resume/review` の応答と、`/api/resume/review/stream` の `complete` イベントに `format_findings` を載せる。保存はしない（#1531）。
 
+### 書類の文字の読み取り（SOCAIAGENT-1004）
+
+- `Backend/scripts/ocr_extract.py` はページごとに経路を選ぶ。PDF に文字データ（テキスト層）があるページはそれを行単位で使い、無いページだけ PaddleOCR で読む。画像ファイルは常に OCR。
+- OCR に回す条件（迷ったら OCR）:
+  - 文字データが `MIN_TEXT_CHARS` 文字未満、または `MAX_PAGE_CHARS` 文字を超える
+  - 置換文字・私用領域の文字が `GARBLED_RATIO` を超える（文字化け）
+  - 画像がページの `IMAGE_COVER_RATIO` 以上を覆い、文字データが `IMAGE_PAGE_MAX_CHARS` 文字未満（スキャンに見出しだけ文字データがある形）
+  - 人に見えない文字（描画しない・透明・白い塗りや輪郭・`MIN_VISIBLE_SIZE` pt 未満）がある。OCR は描画後の画像を読むので見えない文字は AI に届かなかった。その性質を保つ
+  - 文字より後に描いた塗り・画像・注釈が、合わせて1文字の面積の `COVER_RATIO` 以上を覆っている（黒塗り）。描いた順は PyMuPDF の `seqno` で比べる。下線・細い表の罫線（四角の枠は線の幅の帯だけを数える）・不透明度 `COVER_MIN_OPACITY` 未満の蛍光ペンは数えない
+  - ページを描画して、空白以外の文字の範囲に濃淡（`MIN_CONTRAST` 以上）が無い文字がある。クリップで切られた文字・背景と同じ色の文字・塗りつぶされた文字を拾う（OCR が描画後の画像を読んでいたのと同じ基準）
+  - ページが回転している
+- 文字データはページの範囲内だけを読み、MuPDF が字幅から空白を補わないようにする（数字が「2 0 0 4」のように割れると伏字をすり抜けるため）。空白を位置だけで空けた英単語は、英数字どうし（数字どうしは除く）の間が文字の大きさの `WORD_GAP` 以上空いていれば空白を入れる。少しずらして重ね描きした疑似太字は1行にまとめる。
+- 出力の形はどちらの経路も同じ（1行 = 1ブロック、座標は 150dpi の画素）。文字データのブロックは `confidence` を持たない（不明扱い）。ページには経路 `source`（`text` / `ocr`）が付く。
+- 文字データだけの PDF では OCR のモデルを読み込まない。ページごとの経路・ブロック数・時間を stderr に出す（本文は出さない）。Go 側は stderr を失敗時にしかログに残さないので、成功時の内訳は残らない。
+
 ### 書類の表示（SOCAIAGENT-664）
 
 - レビュー結果の左側は、実際の書類（PDF）を `react-pdf`（PDF.js）で描き、指摘の位置に番号つきの強調を重ねる。書類は `GET /api/resume/document`（DOCX・Google Docs もレビュー時に PDF へ変換済みの `NormalizedPath`）から取る。
-- 強調の位置は、指摘の `bbox`（`{"bbox":[x0,y0,x1,y1],"page_width":W,"page_height":H}`。OCR と同じ 150dpi の画素で、左上が原点）をページに対する割合にして決める（`utils.ts` の `parseBBox` / `overlayRect`）。位置が分からない指摘（形式チェックなど）は、一覧にだけ出す。
+- 強調の位置は、指摘の `bbox`（`{"bbox":[x0,y0,x1,y1],"page_width":W,"page_height":H}`。文字データ・OCR のどちらの経路でも 150dpi の画素で、左上が原点）をページに対する割合にして決める（`utils.ts` の `parseBBox` / `overlayRect`）。位置が分からない指摘（形式チェックなど）は、一覧にだけ出す。
 - 書類を読み込めないとき（レビュー前・壊れている・通信失敗）は、指摘の原文を並べた表示に切り替える。
 - 日本語の書類は文字コードの対応表（CMap）に頼るので、`frontend/public/pdfjs/` に写しを置いている。`pdfjs-dist` を上げたら `npm run pdfjs:assets` で更新する。
 
@@ -381,6 +396,7 @@ HttpClient 構成では RAG コンテナ内の `/app/chroma_db` 削除では消�
 | `set_cached_documents`（件数が減る更新） | 書いたあと、同じ `cache_key` かつ同じ `doc_type` で、今回書かなかった ID（前回の余ったチャンク）を消す。今回より後に書かれたもの（`fetched_at` が新しい）は消さない（同時に書いたときは最後に書いたものが勝つ）。掃除の失敗は `stale cleanup failed` の WARNING（書き込み自体は成功） |
 | 文書の ID | `cache_key` と `doc_type` から作る。`resume_review` と `company_research` は職種が同じなら `cache_key` も同じだが、ID が分かれるので、片方を書いてももう片方を上書き・削除しない。読み出しは今までどおり共有（`resume_review` の検索は `company_research` の文書も使う） |
 | 検索の TTL | where に `今 - RAG_SEARCH_CACHE_TTL_SECONDS <= fetched_at_ts <= 今 + 5分` を足して検索する。取れた文書の後段の確認も同じ整数の範囲で行う。期限切れや、ありえない未来の日付の文書が類似度の上位を占めても、有効な文書が `n_results` 件まで返る。`fetched_at_ts` を持たない文書は古い扱い |
+| 文書の分割（SOCAIAGENT-660） | `RAG_CHUNK_TOKENS`（既定 300 トークン、0 で分割しない）・`RAG_CHUNK_OVERLAP_TOKENS`・`RAG_MAX_DISTANCE`（既定は無効）。企業コンテキストを chunk に分けて埋め込み、**当たり判定には chunk を使い、返すのは元の全文**。ID は `{digest}_{chunk 番号}`（1 件目は分割前と同じ ID）。検索は条件に合う chunk を全件読んで距離を計算する（読めないときだけ HNSW の検索）。詳細・切り戻し・メモリの見積もりは [rag-search-quality.md](./rag-search-quality.md) |
 | 検索の失敗 | 例外をキャッシュミスにするとき、where の項目名（値は出さない）と例外を WARNING で出す。フォールバックで取れたときは INFO |
 
 書き込む文書には、`fetched_at`（ISO 8601、UTC）に加えて `fetched_at_ts`（UNIX 秒の整数）を入れます。タイムゾーンの無い `fetched_at` は UTC とみなします。

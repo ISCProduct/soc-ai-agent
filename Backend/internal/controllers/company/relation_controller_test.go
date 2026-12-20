@@ -24,6 +24,8 @@ import (
 	"Backend/internal/openai"
 	companysvc "Backend/internal/services/company"
 	"Backend/internal/usagectx"
+
+	"gorm.io/gorm"
 )
 
 func newCompanyRelationController(repo *mocks.CompanyRelationQueryRepositoryMock) *companycontrollers.CompanyRelationController {
@@ -198,7 +200,7 @@ func TestCompanyRelationController_GetAllMarketInfo_Success(t *testing.T) {
 
 func TestCompanyRelationController_GetCompanyByID_NotFound(t *testing.T) {
 	repo := &mocks.CompanyRelationQueryRepositoryMock{}
-	repo.On("GetCompanyByID", uint(1)).Return(nil, errors.New("not found"))
+	repo.On("GetCompanyByID", uint(1)).Return(nil, gorm.ErrRecordNotFound)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/companies/1", nil)
 	rec := httptest.NewRecorder()

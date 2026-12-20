@@ -22,6 +22,7 @@ import { PageContainer } from '@/components/admin/PageContainer'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ListSkeleton } from '@/components/common/ListSkeleton'
 import { companyAuthService } from '@/lib/company/auth'
+import { redirectCompanyTermsConsent } from '@/lib/terms'
 import {
   companyInterviewQuestionService,
   type CompanyInterviewQuestion,
@@ -74,7 +75,8 @@ export default function CompanyPortalInterviewQuestionsPage() {
         setIsOwner(me.role === 'owner')
         return load()
       })
-      .catch(() => {
+      .catch((error: unknown) => {
+        if (redirectCompanyTermsConsent(error, router.replace)) return
         companyAuthService.logout()
         router.replace('/company-portal/sign-in')
         setLoading(false)

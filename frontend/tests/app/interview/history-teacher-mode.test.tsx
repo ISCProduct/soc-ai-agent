@@ -15,9 +15,14 @@
  *   サーバーが返したレポートを隠してしまう。
  */
 import { act, fireEvent, render, screen } from '@testing-library/react'
+import CssBaseline from '@mui/material/CssBaseline'
+import { createTheme, ThemeProvider } from '@mui/material/styles'
 import PageContent from '@/app/interview/history/page-content'
 import { authService, type User } from '@/lib/auth'
+import { UI } from '@/lib/design/tokens'
 import { interviewApi, type InterviewDetail } from '@/lib/interview'
+import { createStudentMuiTheme, surfaceVar } from '@/lib/student-theme'
+import { contrast } from '../../fixtures/contrast'
 
 jest.mock('next/navigation', () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
@@ -45,7 +50,7 @@ const session = {
   template_version: 'v1', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
 }
 const teacherReport = {
-  overall_comment: '面接官視点の総評', detailed_evidence: {}, coaching_points: ['指導の着眼点'],
+  overall_comment: '面接官視点の総評', detailed_evidence: { 具体性: '' }, coaching_points: ['指導の着眼点'],
   strengths_for_teacher: [], next_steps: [],
 }
 const baseReport = {
@@ -118,5 +123,41 @@ describe('面接履歴の教員モード', () => {
 
     expect(screen.queryByText('教員用詳細レポート')).not.toBeInTheDocument()
     expect(screen.queryByText('面接官視点の総評')).not.toBeInTheDocument()
+  })
+
+  it.each(['comfortable', 'high-contrast'] as const)('%s のチップとレポートは表示設定の配色を使う', async (mode) => {
+    mockUser.mockReturnValue({ ...baseUser, is_staff: true })
+    const theme = createStudentMuiTheme(mode)
+    render(<ThemeProvider theme={theme}><CssBaseline /><PageContent /></ThemeProvider>)
+
+    const row = await screen.findByText('面接セッション #1')
+    await act(async () => { fireEvent.click(row) })
+    const chip = screen.getByText('教員モード').closest('.MuiChip-root')!
+    expect(chip).toHaveStyle({ backgroundColor: theme.palette.primary.main, color: theme.palette.primary.contrastText })
+
+    const heading = screen.getByText('教員用詳細レポート')
+    const report = heading.closest('.MuiPaper-root')!
+    expect(getComputedStyle(report).backgroundColor).toBe(UI.markTint)
+    // JSDOM は backgroundColor の CSS 変数を解決しないため、CssBaseline が配った値を読む。
+    const background = getComputedStyle(document.documentElement).getPropertyValue(surfaceVar('markTint')).trim()
+    const body = screen.getByText('面接官視点の総評')
+    expect(contrast(getComputedStyle(body).color, background)).toBeGreaterThanOrEqual(4.5)
+  })
+
+  it('ダークパレットではレポートの背景と本文がテーマに追従し、4.5:1 以上になる', async () => {
+    mockUser.mockReturnValue({ ...baseUser, is_staff: true })
+    const theme = createTheme({ palette: { mode: 'dark' } })
+    render(<ThemeProvider theme={theme}><PageContent /></ThemeProvider>)
+    const row = await screen.findByText('面接セッション #1')
+    await act(async () => { fireEvent.click(row) })
+
+    const heading = screen.getByText('教員用詳細レポート')
+    const report = heading.closest('.MuiPaper-root')!
+    expect(report).toHaveStyle({ backgroundColor: theme.palette.background.paper })
+    expect(heading).toHaveStyle({ color: theme.palette.primary.light })
+    const background = getComputedStyle(report).backgroundColor
+    for (const text of ['面接官視点の総評', '実発話と照合できた根拠はありませんでした（照合できない根拠は破棄されます）']) {
+      expect(contrast(getComputedStyle(screen.getByText(text)).color, background)).toBeGreaterThanOrEqual(4.5)
+    }
   })
 })

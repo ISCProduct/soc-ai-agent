@@ -1,6 +1,58 @@
 import { NextRequest } from 'next/server'
 import { middleware } from '@/middleware'
 
+describe('middleware: 利用規約の再同意', () => {
+  const originalFetch = global.fetch
+  const b64 = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url')
+  const token = `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ exp: Math.floor(Date.now() / 1000) + 3600 })}.sig`
+
+  afterEach(() => { global.fetch = originalFetch })
+
+  it.each([
+    ['/results?session_id=42', 'student', `user_id=1; user_token=${token}`, 'X-User-Token'],
+    ['/company-portal/jobs', 'company', `company_user_id=1; company_user_token=${token}`, 'X-Company-User-Token'],
+  ])('未同意の %s を同意画面に誘導する', async (path, portal, cookie, header) => {
+    const fetchMock = jest.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ required: true }) })
+    global.fetch = fetchMock
+    const response = await middleware(new NextRequest(`http://localhost:3000${path}`, { headers: { cookie } }))
+    const url = new URL(response.headers.get('location')!)
+    expect(url.pathname).toBe('/terms/consent')
+    expect(url.searchParams.get('portal')).toBe(portal)
+    expect(url.searchParams.get('returnTo')).toBe(path)
+    expect(fetchMock.mock.calls[0][0]).toMatch(/\/api\/terms\/status$/)
+    expect(fetchMock.mock.calls[0][1].headers.get(header)).toBe(token)
+    expect(response.headers.get('cache-control')).toBe('no-store')
+  })
+
+  it.each(['/terms', '/terms/consent?portal=company', '/privacy', '/contact', '/api/company-auth/me'])('例外経路 %s では同意判定を繰り返さない', async (path) => {
+    const fetchMock = jest.fn()
+    global.fetch = fetchMock
+    const response = await middleware(new NextRequest(`http://localhost:3000${path}`, {
+      headers: { cookie: `user_id=1; user_token=${token}; company_user_id=1; company_user_token=${token}` },
+    }))
+    expect(response.headers.get('location')).toBeNull()
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('同意済み・再同意不要なら企業ポータルを開ける', async () => {
+    global.fetch = jest.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ required: false }) })
+    const response = await middleware(new NextRequest('http://localhost:3000/company-portal', {
+      headers: { cookie: `company_user_id=1; company_user_token=${token}` },
+    }))
+    expect(response.headers.get('location')).toBeNull()
+  })
+
+  it('同意状態の通信失敗時は認証情報を保持して後段のAPI判定に委ねる', async () => {
+    global.fetch = jest.fn().mockRejectedValue(new Error('network error'))
+    const response = await middleware(new NextRequest('http://localhost:3000/company-portal', {
+      headers: { cookie: `company_user_id=1; company_user_token=${token}` },
+    }))
+    expect(response.headers.get('location')).toBeNull()
+    expect(response.headers.get('set-cookie')).toBeNull()
+    expect(response.headers.get('x-middleware-request-x-company-user-token')).toBe(token)
+  })
+})
+
 // #987: middleware.tsはcookie不在時でもクライアント送信のX-User-ID/X-User-Token/
 // X-Tenant-Slugヘッダーを必ず除去すること(以前はそのまま後段のRoute Handlerへ
 // 通過してしまっていた)。

@@ -3,6 +3,7 @@ package terms
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"os"
 	"strconv"
@@ -10,7 +11,7 @@ import (
 	"time"
 )
 
-const PrivacyVersion = "2026-11-19"
+const PrivacyVersion = "2026-12-17"
 
 var ErrVersionsRequired = errors.New("最新版の利用規約とプライバシーポリシーを確認し、同意してください")
 
@@ -27,7 +28,17 @@ type Policy struct {
 
 func FromEnvironment() Policy {
 	reconsent, _ := strconv.ParseBool(os.Getenv("TERMS_RECONSENT_ENABLED"))
-	return NewPolicy(os.Getenv("TERMS_VERSION"), os.Getenv("TERMS_BODY"), reconsent)
+	body := os.Getenv("TERMS_BODY")
+	// staging の .env では改行やドル記号をそのまま渡せないため、本文を Base64 で保持する。
+	if encoded, ok := os.LookupEnv("TERMS_BODY_BASE64"); ok {
+		decoded, err := base64.StdEncoding.DecodeString(encoded)
+		if err != nil {
+			body = ""
+		} else {
+			body = string(decoded)
+		}
+	}
+	return NewPolicy(os.Getenv("TERMS_VERSION"), body, reconsent)
 }
 
 func NewPolicy(version, body string, reconsent bool) Policy {

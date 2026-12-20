@@ -305,7 +305,14 @@ variable "alarm_email" {
 
 variable "sentry_dsn" {
   type        = string
-  description = "サーバー側(Backend)のSentry DSN。本番だけ未設定でエラーが記録されていなかった。空ならSentryは初期化されない"
+  description = "サーバー側(Backend/RAG)のSentry DSN。本番だけ未設定でエラーが記録されていなかった。空ならSentryは初期化されない"
+  default     = ""
+  sensitive   = true
+}
+
+variable "rag_sentry_dsn" {
+  type        = string
+  description = "RAG 専用の Sentry DSN（soc-rag）。空なら sentry_dsn（Backend と同じプロジェクト）へ送る"
   default     = ""
   sensitive   = true
 }
@@ -445,6 +452,24 @@ variable "github_repository" {
 variable "contact_notify_emails" {
   type        = string
   description = "お問い合わせフォーム（SOCAIAGENT-895）の受付を知らせる運営のメールアドレス（カンマ区切り）。開示請求・削除依頼もここに届く。既定は置かない（決めずに apply させない）"
+}
+
+variable "terms_version" {
+  type        = string
+  description = "運営承認済み利用規約の施行日（YYYY-MM-DD）。本文と揃えて設定する"
+  default     = ""
+}
+
+variable "terms_body" {
+  type        = string
+  description = "運営承認済み利用規約のプレーンテキスト本文"
+  default     = ""
+}
+
+variable "terms_reconsent_enabled" {
+  type        = bool
+  description = "既存利用者への事前告知後に再同意を有効にする"
+  default     = false
 }
 
 variable "valkey_app_active" {

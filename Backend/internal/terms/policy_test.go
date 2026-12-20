@@ -1,6 +1,35 @@
 package terms
 
-import "testing"
+import (
+	"encoding/base64"
+	"os"
+	"testing"
+)
+
+func TestFromEnvironment(t *testing.T) {
+	const body = "第1条\n利用条件 $5 と引用符 ' \" を含む。\n"
+	t.Setenv("TERMS_VERSION", "2026-12-21")
+	t.Setenv("TERMS_BODY", body)
+	t.Setenv("TERMS_RECONSENT_ENABLED", "false")
+	t.Setenv("TERMS_BODY_BASE64", "")
+	if err := os.Unsetenv("TERMS_BODY_BASE64"); err != nil {
+		t.Fatal(err)
+	}
+	if policy := FromEnvironment(); !policy.Published() || policy.Body != body || policy.ReconsentEnabled {
+		t.Fatalf("本番の本文または再同意設定が不正: %+v", policy)
+	}
+
+	t.Setenv("TERMS_BODY", "")
+	t.Setenv("TERMS_BODY_BASE64", base64.StdEncoding.EncodeToString([]byte(body)))
+	t.Setenv("TERMS_RECONSENT_ENABLED", "true")
+	if policy := FromEnvironment(); !policy.Published() || policy.Body != body || !policy.ReconsentEnabled {
+		t.Fatalf("staging の本文または再同意設定が不正: %+v", policy)
+	}
+	t.Setenv("TERMS_BODY_BASE64", "invalid!")
+	if policy := FromEnvironment(); policy.Published() || policy.ReconsentEnabled {
+		t.Fatal("不正な本文で規約が公開された")
+	}
+}
 
 func TestRegistrationConsent(t *testing.T) {
 	for _, tc := range []struct {

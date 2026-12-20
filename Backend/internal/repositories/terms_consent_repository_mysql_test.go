@@ -3,11 +3,14 @@ package repositories
 import (
 	"Backend/internal/models"
 	"Backend/internal/terms"
+	"Backend/migrations"
 	"context"
 	"os"
 	"reflect"
-	"strings"
 	"testing"
+
+	"github.com/go-sql-driver/mysql"
+	"github.com/golang-migrate/migrate/v4/source/iofs"
 )
 
 func TestTermsConsentMySQL(t *testing.T) {
@@ -22,23 +25,53 @@ func TestTermsConsentMySQL(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	migration := func(direction string) {
+	const version = 20261221083444
+	src, err := iofs.New(os.DirFS("../../migrations"), ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	previousVersion, err := src.Prev(version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, err := mysql.ParseDSN(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Raw("SELECT DATABASE()").Scan(&config.DBName).Error; err != nil {
+		t.Fatal(err)
+	}
+	config.ParseTime = true
+	sqlDB, err := migrations.Open(config.FormatDSN())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sqlDB.Close()
+	// 本番と同じ golang-migrate 経路で、develop 適用済みの状態から一つ進める。
+	migrator, err := migrations.New(sqlDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer migrator.Close()
+	if err := migrator.Force(int(previousVersion)); err != nil {
+		t.Fatal(err)
+	}
+	migration := func(step int, expectedVersion uint) {
 		t.Helper()
-		sql, err := os.ReadFile("../../migrations/20261216100300_create_terms_consents." + direction + ".sql")
-		if err != nil {
+		if err := migrator.Steps(step); err != nil {
 			t.Fatal(err)
 		}
-		for _, statement := range strings.Split(string(sql), ";") {
-			if strings.TrimSpace(statement) != "" {
-				exec(statement)
-			}
+		got, dirty, err := migrator.Version()
+		if err != nil || dirty || got != expectedVersion {
+			t.Fatalf("migration version=%d dirty=%t err=%v, want %d", got, dirty, err, expectedVersion)
 		}
 	}
 	exec("CREATE TABLE users (id BIGINT UNSIGNED PRIMARY KEY, role VARCHAR(20), is_admin BOOLEAN, is_guest BOOLEAN, withdrawn_at DATETIME NULL)")
 	exec("CREATE TABLE company_users (id BIGINT UNSIGNED PRIMARY KEY, disabled_at DATETIME NULL, password VARCHAR(64))")
 	exec("INSERT INTO users VALUES (1, 'student', 0, 0, NULL), (2, 'staff', 0, 0, NULL), (3, 'student', 0, 1, NULL)")
 	exec("INSERT INTO company_users VALUES (1, NULL, 'hash')")
-	migration("up")
+	migration(1, version)
 	exec("UPDATE users SET terms_initial_pending = TRUE WHERE id = 1")
 
 	ctx := context.Background()
@@ -86,6 +119,9 @@ func TestTermsConsentMySQL(t *testing.T) {
 		t.Fatalf("初回同意後は設定オフの間、改定による再同意を求めない: %t, %v", required, err)
 	}
 	assertRequired(models.TermsSubjectCompanyUser, 1, v1, true)
+	if required, err := repo.NeedsConsent(ctx, models.TermsSubjectCompanyUser, 1, v1, false); err != nil || required {
+		t.Fatalf("再同意を止めた企業はゲートしない: %t, %v", required, err)
+	}
 
 	if err := repo.Record(ctx, models.TermsSubjectUser, 1, v2); err != nil {
 		t.Fatal(err)
@@ -98,9 +134,12 @@ func TestTermsConsentMySQL(t *testing.T) {
 	if latest := rows(); len(latest) != 5 || !reflect.DeepEqual(first, latest[:2]) {
 		t.Fatalf("改定時は改定した文書だけを追加して過去の記録を保持する: %+v", latest)
 	}
-	migration("down")
+	migration(-1, previousVersion)
 	if db.Migrator().HasTable(&models.TermsConsent{}) {
 		t.Fatal("down 後に同意テーブルが残っている")
 	}
-	migration("up")
+	if db.Migrator().HasColumn(&models.User{}, "terms_initial_pending") {
+		t.Fatal("down 後に初回同意状態の列が残っている")
+	}
+	migration(1, version)
 }

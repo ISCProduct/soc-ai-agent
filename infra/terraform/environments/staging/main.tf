@@ -244,6 +244,13 @@ resource "aws_iam_role_policy" "app" {
         Resource = [aws_secretsmanager_secret.app_env.arn, module.secrets.db_secret_arn]
       },
       {
+        # AI面接の読み上げ（SOCAIAGENT-999）。SynthesizeSpeech はレキシコン以外のリソースを取らないため "*"
+        Sid      = "AppPollySynthesize"
+        Effect   = "Allow"
+        Action   = ["polly:SynthesizeSpeech"]
+        Resource = "*"
+      },
+      {
         # コンテナログを CloudWatch Logs へ転送する(awslogsログドライバ)。
         # 権限が無いとログ転送だけでなくコンテナ起動自体が失敗するため、
         # ロググループを作る aws_cloudwatch_log_group.app より後に評価されるよう
@@ -362,8 +369,14 @@ resource "aws_secretsmanager_secret_version" "app_env" {
     gbizinfo_api_key     = var.gbizinfo_api_key
     # 空なら Backend の observability.InitSentry / RAG の sentry_sdk は初期化しない(#1185)
     sentry_dsn = var.sentry_dsn
+    # RAG 専用（soc-rag）。.env は Backend と共有なので別キーで渡し、RAG が優先して読む。空なら RAG も sentry_dsn を使う
+    rag_sentry_dsn = var.rag_sentry_dsn
     # お問い合わせ（SOCAIAGENT-895）の通知先。デプロイ時の継ぎ足しで稼働中インスタンスの .env にも届く
     contact_notify_emails = var.contact_notify_emails
+    # 利用規約の公開設定。既存の app-env は運営が更新し、デプロイ時に3項目を同期する。
+    terms_version           = ""
+    terms_body_base64       = ""
+    terms_reconsent_enabled = "false"
 
     # 管理者トークン(X-Admin-Token)のHMAC鍵。CI には渡さない(#1158)。
     admin_secret = var.admin_secret_plain

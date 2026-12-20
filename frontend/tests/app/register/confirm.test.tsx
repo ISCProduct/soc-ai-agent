@@ -19,7 +19,7 @@ jest.mock('@/lib/auth', () => ({
 }))
 
 describe('RegisterConfirmPage', () => {
-  const versions = { terms_version: '2026-12-16', privacy_version: '2026-11-19' }
+  const versions = { terms_version: '2026-12-16', privacy_version: '2026-12-17' }
   const originalFetch = global.fetch
 
   beforeEach(() => {

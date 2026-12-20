@@ -23,6 +23,7 @@ import { PageLoading } from '@/components/common/PageLoading'
 import { MarkLabel } from '@/components/company-portal/MarkLabel'
 import { PipelineBand, pipelineTotal } from '@/components/company-portal/PipelineBand'
 import { companyAuthService } from '@/lib/company/auth'
+import { redirectCompanyTermsConsent } from '@/lib/terms'
 import {
   ALLOWED_TRANSITIONS,
   companyApplicationService,
@@ -125,7 +126,8 @@ export default function CompanyPortalApplicationsPage() {
         setIsOwner(me.role === 'owner')
         return Promise.all([load(0, initial), loadCounts()])
       })
-      .catch(() => {
+      .catch((error: unknown) => {
+        if (redirectCompanyTermsConsent(error, router.replace)) return
         companyAuthService.logout()
         router.replace('/company-portal/sign-in')
       })

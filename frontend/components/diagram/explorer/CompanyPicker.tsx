@@ -1,5 +1,6 @@
 'use client'
 
+import { ErrorState } from '@/components/common/ErrorState'
 import { useEffect, useState } from 'react'
 import { Box, Button, ButtonBase, TextField, Typography } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
@@ -77,7 +78,7 @@ export function CompanyPicker({ onSelect }: { onSelect: (id: number, mode: 'capi
     <Typography id="company-picker-title" component="h2" sx={{ fontSize: 22, fontWeight: 700, mb: 2 }}>気になる企業から探す</Typography>
     <Typography sx={{ mb: 3 }}>企業を選ぶと、登録済みのつながりを確認できます。関係データが未登録の企業も起点として開けます。</Typography>
     <TextField fullWidth label="企業名で検索" value={query} onChange={(event) => { setLoading(true); setError(false); setQuery(event.target.value); setOffset(0) }} sx={{ mb: 2, '& .MuiOutlinedInput-root': { borderRadius: '12px' } }} />
-    {error ? <Alert severity="error" action={<Button onClick={() => setRetry((value) => value + 1)}>再試行</Button>}>企業一覧を取得できませんでした。</Alert>
+    {error ? <ErrorState title="企業一覧を取得できませんでした。" onRetry={() => setRetry((value) => value + 1)} retryLabel="再試行" />
       : loading ? <PageLoading message="企業一覧を読み込んでいます…" />
         : <>
           <Typography role="status" sx={{ mb: 3 }}>{query ? `${total}社が見つかりました` : `${total.toLocaleString()}社から検索できます`}</Typography>

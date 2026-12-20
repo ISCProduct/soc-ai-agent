@@ -7,6 +7,21 @@ export class TermsVersionError extends Error {
   }
 }
 
+export class TermsConsentRequiredError extends Error {
+  constructor() {
+    super('最新版の利用規約とプライバシーポリシーへの同意が必要です。')
+  }
+}
+
+// middleware の同意状態取得に失敗しても、保護 API の応答から同意画面へ誘導する。
+export function redirectCompanyTermsConsent(error: unknown, replace: (href: string) => void): boolean {
+  if (!(error instanceof TermsConsentRequiredError)) return false
+  const returnPath = termsReturnPath(window.location.pathname + window.location.search, 'company')
+  const params = new URLSearchParams({ portal: 'company', returnTo: returnPath })
+  replace(`/terms/consent?${params}`)
+  return true
+}
+
 export function termsAuthHeaders(headers: Headers, portal: TermsPortal): Headers {
   const result = new Headers()
   const tokenName = portal === 'company' ? 'X-Company-User-Token' : 'X-User-Token'

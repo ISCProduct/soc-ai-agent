@@ -1,9 +1,10 @@
 'use client'
 
+import { ErrorAlert } from '@/components/common/ErrorAlert'
+import { ErrorState } from '@/components/common/ErrorState'
 import { useCallback, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Box, Button, Card, CardContent, IconButton, Paper, Stack, Typography } from '@mui/material'
-import { Alert } from '@/components/common/Alert'
 import ArrowBack from '@mui/icons-material/ArrowBack'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ListSkeleton } from '@/components/common/ListSkeleton'
@@ -20,6 +21,7 @@ export default function PageContent() {
   const router = useRouter()
   const [items, setItems] = useState<AssessmentSummary[]>([])
   const [loading, setLoading] = useState(true)
+  const [actionError, setActionError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [startingId, setStartingId] = useState<number | null>(null)
 
@@ -42,12 +44,12 @@ export default function PageContent() {
 
   const start = async (templateId: number) => {
     setStartingId(templateId)
-    setError(null)
+    setActionError(null)
     try {
       const s = await assessmentApi<AssessmentSession>(`/${templateId}/sessions`, { method: 'POST' })
       router.push(`/assessments/${s.session_id}`)
     } catch {
-      setError('検査を始められませんでした。時間をおいてもう一度お試しください')
+      setActionError('検査を始められませんでした。時間をおいてもう一度お試しください')
       setStartingId(null)
     }
   }
@@ -66,14 +68,9 @@ export default function PageContent() {
         質問に「あてはまる〜あてはまらない」で答えると、あなたの仕事の向き方の傾向がわかります。途中でやめても、答えた分は保存されます。
       </Typography>
 
+      <ErrorAlert error={actionError} onClose={() => setActionError(null)} />
       {error && !loading && (
-        <Alert
-          severity="error"
-          sx={{ mb: 2 }}
-          action={<Button color="inherit" size="small" onClick={() => void load()}>再読み込み</Button>}
-        >
-          {error}
-        </Alert>
+        <ErrorState title={error} onRetry={() => void load()} />
       )}
 
       {loading ? (

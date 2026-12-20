@@ -51,7 +51,7 @@ func TestTermsGateAllowsReconsentAndBlocksProtectedAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const accepted = `{"terms_version":"2026-12-16","privacy_version":"2026-11-19","subject_id":1234}`
+	const accepted = `{"terms_version":"2026-12-16","privacy_version":"2026-12-17","subject_id":1234}`
 	for _, tc := range []struct {
 		method string
 		path   string
@@ -100,7 +100,7 @@ func TestRegistrationEndpointsRejectMissingOrStaleConsentBeforeRegistration(t *t
 	api.Group("/company-auth").POST("/accept-invite", company.AcceptInvite)
 
 	for _, path := range []string{"/api/auth/register", "/api/company-auth/register", "/api/company-auth/accept-invite"} {
-		for _, body := range []string{`{}`, `{"terms_version":"2026-12-15","privacy_version":"2026-11-19"}`} {
+		for _, body := range []string{`{}`, `{"terms_version":"2026-12-15","privacy_version":"2026-12-17"}`} {
 			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 			req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 			res := httptest.NewRecorder()

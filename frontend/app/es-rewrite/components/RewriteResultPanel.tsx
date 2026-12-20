@@ -1,8 +1,11 @@
 import { Box, Divider, IconButton, Paper, Stack, Tooltip, Typography } from '@mui/material'
+import { alpha } from '@mui/material/styles'
 import AutoFixHighIcon from '@mui/icons-material/AutoFixHigh'
 import ContentCopyIcon from '@mui/icons-material/ContentCopy'
 import CheckIcon from '@mui/icons-material/Check'
+import { useStudentTheme } from '@/components/providers/MuiProvider'
 import { UI } from '@/lib/design/tokens'
+import { ES_STAR_ACCENTS } from '@/lib/student-theme'
 import type { RewriteResult, StarBreakdown } from '../types'
 import CharCountNote from './CharCountNote'
 
@@ -10,11 +13,15 @@ import CharCountNote from './CharCountNote'
 // 📍🎯⚡📊 を当てていたが、絵文字と項目の対応に意味が無く、
 // STAR という枠組みそのものを隠していた。頭文字なら対応が自明。
 const STAR_LABELS: { key: keyof StarBreakdown; label: string; color: string; initial: string }[] = [
-  { key: 'situation', label: 'Situation（状況）', color: '#3b82f6', initial: 'S' },
-  { key: 'task',      label: 'Task（課題）',      color: '#8b5cf6', initial: 'T' },
+  { key: 'situation', label: 'Situation（状況）', color: 'primary.dark', initial: 'S' },
+  { key: 'task',      label: 'Task（課題）',      color: UI.violetInk, initial: 'T' },
   { key: 'action',    label: 'Action（施策）',    color: UI.mark,   initial: 'A' },
-  { key: 'result',    label: 'Result（成果）',    color: '#10b981', initial: 'R' },
+  { key: 'result',    label: 'Result（成果）',    color: UI.successInk, initial: 'R' },
 ]
+
+// 従来の半透明色（16進数のアルファ値 15 / 40）を通常表示で使う。
+const STAR_BADGE_ALPHA = 0x15 / 0xff
+const STAR_BORDER_ALPHA = 0x40 / 0xff
 
 type Props = {
   rewriteResult: RewriteResult
@@ -27,6 +34,9 @@ type Props = {
 
 // ESリライトの結果（書き直し後の文章・STAR法分解・元の文章）
 export default function RewriteResultPanel({ rewriteResult, originalText, requestedCharLimit, copied, onCopy }: Props) {
+  const { mode } = useStudentTheme()
+  const highContrast = mode === 'high-contrast'
+
   return (
     <Stack spacing={2}>
       {/* Rewritten text */}
@@ -41,11 +51,15 @@ export default function RewriteResultPanel({ rewriteResult, originalText, reques
               size="small"
               onClick={() => onCopy(rewriteResult.rewritten_text)}
               aria-label="リライト結果をコピー"
-              sx={{ bgcolor: copied ? '#10b981' : UI.tint, '&:hover': { bgcolor: copied ? '#059669' : UI.ruleSoft } }}
+              sx={{
+                bgcolor: copied ? 'success.main' : UI.tint,
+                color: copied ? 'success.contrastText' : UI.inkSoft,
+                '&:hover': { bgcolor: copied ? 'success.dark' : UI.ruleSoft },
+              }}
             >
               {copied
-                ? <CheckIcon sx={{ color: '#fff', fontSize: 18 }} />
-                : <ContentCopyIcon sx={{ color: UI.inkSoft, fontSize: 18 }} />
+                ? <CheckIcon sx={{ fontSize: 18 }} />
+                : <ContentCopyIcon sx={{ fontSize: 18 }} />
               }
             </IconButton>
           </Tooltip>
@@ -68,7 +82,8 @@ export default function RewriteResultPanel({ rewriteResult, originalText, reques
             <Box key={key}>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.8 }}>
                 <Box sx={{
-                  width: 28, height: 28, borderRadius: 1.5, bgcolor: `${color}15`,
+                  width: 28, height: 28, borderRadius: 1.5,
+                  bgcolor: highContrast ? UI.tint : alpha(ES_STAR_ACCENTS[key], STAR_BADGE_ALPHA),
                   display: 'flex', alignItems: 'center', justifyContent: 'center',
                   fontSize: 14, fontWeight: 700, color,
                 }}>
@@ -76,7 +91,10 @@ export default function RewriteResultPanel({ rewriteResult, originalText, reques
                 </Box>
                 <Typography sx={{ fontWeight: 700, fontSize: 13, color }}>{label}</Typography>
               </Box>
-              <Typography variant="body2" sx={{ color: UI.inkSoft, lineHeight: 1.75, borderLeft: `3px solid ${color}40`, pl: 1.5 }}>
+              <Typography variant="body2" sx={{
+                color: UI.inkSoft, lineHeight: 1.75, borderLeft: 3, pl: 1.5,
+                borderColor: highContrast ? color : alpha(ES_STAR_ACCENTS[key], STAR_BORDER_ALPHA),
+              }}>
                 {rewriteResult.star[key] || '—'}
               </Typography>
               {idx < STAR_LABELS.length - 1 && <Divider sx={{ mt: 1.5, borderColor: UI.tint }} />}

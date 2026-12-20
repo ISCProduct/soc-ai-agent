@@ -147,11 +147,11 @@ describe('面接履歴の古い応答', () => {
 
     await settle(a, detailOf(1, 'Aの回答'))
     expect(screen.queryByText('Aの回答')).not.toBeInTheDocument()
-    expect(screen.getByRole('progressbar')).toBeInTheDocument()
+    expect(screen.getByRole('status', { name: '面接の詳細を読み込み中' })).toBeInTheDocument()
 
     await settle(b, detailOf(2, 'Bの回答'))
     expect(screen.getByText('Bの回答')).toBeInTheDocument()
-    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+    expect(screen.queryByRole('status', { name: '面接の詳細を読み込み中' })).not.toBeInTheDocument()
   })
 
   it('一覧: 古いページの応答が後から返っても最後のページが残る', async () => {

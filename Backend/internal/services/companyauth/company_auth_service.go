@@ -89,7 +89,7 @@ type AuthResponse struct {
 	Email         string `json:"email"`
 	Name          string `json:"name"`
 	Role          string `json:"role"`
-	Token         string `json:"token"`
+	Token         string `json:"token,omitempty"`
 	RefreshToken  string `json:"refresh_token,omitempty"`
 }
 
@@ -401,7 +401,14 @@ func (s *CompanyUserService) GetMe(companyUserID uint) (*AuthResponse, error) {
 	if user == nil {
 		return nil, errors.New("user not found")
 	}
-	return s.buildAuthResponse(user, false)
+	// プロフィールだけを返す。ここで JWT を出し直すと、画面の /me がセッションを延ばせてしまう。
+	return &AuthResponse{
+		CompanyUserID: user.ID,
+		CompanyID:     user.CompanyID,
+		Email:         user.Email,
+		Name:          user.Name,
+		Role:          user.Role,
+	}, nil
 }
 
 func (s *CompanyUserService) ListByCompany(companyID uint) ([]models.CompanyUser, error) {

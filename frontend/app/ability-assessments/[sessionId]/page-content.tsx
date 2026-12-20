@@ -1,5 +1,7 @@
 'use client'
 
+import { ErrorState } from '@/components/common/ErrorState'
+import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import {
@@ -37,7 +39,8 @@ export default function PageContent() {
   const [answers, setAnswers] = useState<Record<string, number>>({})
   const [saveState, setSaveState] = useState<Record<string, SaveState>>({})
   const [page, setPage] = useState(0)
-  const [loadError, setLoadError] = useState<string | null>(null)
+  const [loadError, setLoadError] = useState<{ message: string; retryable: boolean } | null>(null)
+  const loadRequest = useRef(0)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   // 締め切りを過ぎたことに気づいた状態。以降は回答させず、提出だけを促す。
@@ -54,9 +57,12 @@ export default function PageContent() {
   const headingRef = useRef<HTMLHeadingElement>(null)
 
   const load = useCallback(async () => {
+    const request = ++loadRequest.current
     setLoadError(null)
+    setSession(null)
     try {
       const s = await abilityApi<AbilitySessionView>(`/sessions/${sessionId}`)
+      if (request !== loadRequest.current) return
       if (s.status === 'submitted') {
         router.replace(`/ability-assessments/${sessionId}/result`)
         return
@@ -66,6 +72,7 @@ export default function PageContent() {
       setPage(firstUnansweredPage(s))
       setRemaining(s.remaining_seconds ?? null)
     } catch (e) {
+      if (request !== loadRequest.current) return
       if (e instanceof AbilityApiError && e.status === 410) {
         // 締め切り済み。問題は読めないが、答えた分で提出はできる。
         timeUpRef.current = true
@@ -74,16 +81,17 @@ export default function PageContent() {
         setSession(null)
         return
       }
-      setLoadError(
-        e instanceof AbilityApiError && e.status === 404
-          ? 'この検査は見つかりませんでした。一覧から選び直してください'
-          : '検査を読み込めませんでした',
-      )
+      const missing = e instanceof AbilityApiError && e.status === 404
+      setLoadError({
+        message: missing ? 'この検査は見つかりませんでした。一覧から選び直してください' : '検査を読み込めませんでした',
+        retryable: !missing,
+      })
     }
   }, [sessionId, router])
 
   useEffect(() => {
     void load()
+    return () => { ++loadRequest.current }
   }, [load])
 
   // 残り時間の表示。サーバが凍結した締め切りから数える。
@@ -192,12 +200,8 @@ export default function PageContent() {
   if (loadError) {
     return (
       <Box sx={{ maxWidth: 720, mx: 'auto', p: { xs: 2, sm: 3 } }}>
-        <Alert
-          severity="error"
-          action={<Button color="inherit" size="small" onClick={() => router.push('/ability-assessments')}>一覧へ戻る</Button>}
-        >
-          {loadError}
-        </Alert>
+        <ErrorState title={loadError.message} onRetry={loadError.retryable ? () => void load() : undefined} />
+        <Button onClick={() => router.push('/ability-assessments')}>一覧へ戻る</Button>
       </Box>
     )
   }
@@ -209,7 +213,7 @@ export default function PageContent() {
         <Alert severity="warning" data-testid="ability-time-up">
           制限時間を過ぎました。これまでに答えた内容は保存されています。「提出する」を押すと、その回答で結果が出ます。
         </Alert>
-        {submitError && <Alert severity="error" sx={{ mt: 2 }}>{submitError}</Alert>}
+        {submitError && <ErrorAlert error={submitError} sx={{ mt: 2 }} onClose={() => setSubmitError(null)} />}
         <Stack direction="row" gap={1} mt={2}>
           <Button variant="contained" disabled={submitting} onClick={() => void submit()}>
             {submitting ? '提出しています…' : '提出する'}
@@ -321,7 +325,7 @@ export default function PageContent() {
         })}
       </Stack>
 
-      {submitError && <Alert severity="error" sx={{ mt: 2 }}>{submitError}</Alert>}
+      {submitError && <ErrorAlert error={submitError} sx={{ mt: 2 }} onClose={() => setSubmitError(null)} />}
 
       <Stack direction="row" justifyContent="space-between" mt={3} gap={1}>
         <Button variant="outlined" disabled={page === 0} onClick={() => goTo(page - 1)}>

@@ -26,6 +26,7 @@ import { PageLoading } from '@/components/common/PageLoading'
 import { MarkLabel } from '@/components/company-portal/MarkLabel'
 import { jobPublishMark } from '@/lib/company/marks'
 import { companyAuthService } from '@/lib/company/auth'
+import { redirectCompanyTermsConsent } from '@/lib/terms'
 import { companyJobService, isPublished, type CompanyJob, type JobInput } from '@/lib/company/jobs'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ListSkeleton } from '@/components/common/ListSkeleton'
@@ -80,7 +81,8 @@ export default function CompanyPortalJobsPage() {
         setIsOwner(me.role === 'owner')
         return load()
       })
-      .catch(() => {
+      .catch((error: unknown) => {
+        if (redirectCompanyTermsConsent(error, router.replace)) return
         companyAuthService.logout()
         router.replace('/company-portal/sign-in')
       })

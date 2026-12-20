@@ -1,6 +1,7 @@
 package repositories
 
 import (
+	"Backend/domain/repository"
 	"Backend/internal/models"
 	"context"
 	"errors"
@@ -115,6 +116,63 @@ func (r *UserRepository) ListUsersPaged(limit, offset int, query string, schoolI
 	// 同じ時刻の行もページをまたいでずれないよう、id を第2キーにする（SOCAIAGENT-781）
 	err := q.Order("created_at desc, id desc").Limit(limit).Offset(offset).Find(&ms).Error
 	if err != nil {
+		return nil, 0, err
+	}
+	return ms, total, nil
+}
+
+// dashboardUserStatsJoin はユーザーごとの終了済み練習回数と平均スコアを横に付ける（SOCAIAGENT-955）。
+// 平均スコアは管理ダッシュボードの avgScoresJSON と同じ定義にする:
+// レポートの scores_json（オブジェクト）の数値の値だけを平均した値を、終了済みセッションごとに出し、ユーザー単位で平均する。
+// 数値以外の値（文字列・真偽値・入れ子）は数えず、数値が1つも無いレポートはスコアなしとして平均に入れない。
+// LATERAL で絞り込み後のユーザーの分だけ集計し、全ユーザーぶんを先に集計しない。
+const dashboardUserStatsJoin = `LEFT JOIN LATERAL (
+	SELECT COUNT(*) AS session_count,
+		AVG((
+			SELECT AVG(CAST(jt.v AS DOUBLE))
+			FROM interview_reports r,
+				JSON_TABLE(r.scores_json, '$.*' COLUMNS (v JSON PATH '$')) AS jt
+			WHERE r.session_id = s.id
+				AND JSON_TYPE(jt.v) IN ('INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL')
+		)) AS avg_score
+	FROM interview_sessions s
+	WHERE s.user_id = users.id AND s.status = 'finished' AND s.deleted_at IS NULL
+) AS dash_stats ON TRUE`
+
+// dashboardUserOrders は並び順ごとの ORDER BY。並び順の文字列を SQL に埋め込まないよう、ここで固定の句に対応づける。
+// 同じ値の行がページをまたいでずれないよう、最後に id を付ける。
+var dashboardUserOrders = map[repository.DashboardUserSort]string{
+	repository.DashboardUserSortRegisteredDesc:   "users.created_at DESC, users.id DESC",
+	repository.DashboardUserSortAvgScoreDesc:     "dash_stats.avg_score IS NULL, dash_stats.avg_score DESC, users.id ASC",
+	repository.DashboardUserSortAvgScoreAsc:      "dash_stats.avg_score IS NULL, dash_stats.avg_score ASC, users.id ASC",
+	repository.DashboardUserSortSessionCountDesc: "dash_stats.session_count DESC, users.id ASC",
+}
+
+// ListDashboardUsers は repository.UserRepository の同名メソッドの説明を参照。
+func (r *UserRepository) ListDashboardUsers(ctx context.Context, sort repository.DashboardUserSort, limit, offset int, query string, schoolID *uint) ([]models.User, int64, error) {
+	order, ok := dashboardUserOrders[sort]
+	if !ok {
+		return nil, 0, repository.ErrInvalidDashboardUserSort
+	}
+	base := func() *gorm.DB {
+		q := r.db.WithContext(ctx).Model(&models.User{}).Where("users.withdrawn_at IS NULL")
+		if query != "" {
+			like := "%" + query + "%"
+			q = q.Where("users.name LIKE ? OR users.email LIKE ? OR users.school_name LIKE ?", like, like, like)
+		}
+		return scopeUsersBySchool(q, schoolID)
+	}
+
+	var total int64
+	if err := base().Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	q := base().Select("users.*")
+	if sort != repository.DashboardUserSortRegisteredDesc {
+		q = q.Joins(dashboardUserStatsJoin)
+	}
+	var ms []models.User
+	if err := q.Order(order).Limit(limit).Offset(offset).Find(&ms).Error; err != nil {
 		return nil, 0, err
 	}
 	return ms, total, nil

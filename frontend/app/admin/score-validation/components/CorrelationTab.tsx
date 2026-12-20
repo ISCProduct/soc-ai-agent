@@ -1,10 +1,10 @@
 'use client'
 
+import { TableSkeletonRows } from '@/components/common/ListSkeleton'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Box,
   Chip,
-  CircularProgress,
   Paper,
   Stack,
   Table,
@@ -46,20 +46,23 @@ export function CorrelationTab({ headers }: { headers: Record<string, string> })
     return () => { latestRequest.current++ }
   }, [load])
 
-  if (loading) return <Box textAlign="center" py={6}><CircularProgress /></Box>
-  if (error) return <ErrorState title={error} description="時間をおいて、再読み込みしてください。" onRetry={load} />
-  if (!data) return null
+  if (!loading && error) return <ErrorState title={error} description="時間をおいて、再読み込みしてください。" onRetry={load} />
+  if (!loading && !data) return null
 
-  const isTop = (category: string) => data.top_correlated.includes(category)
-  const isLow = (category: string) => data.low_correlated.includes(category)
+  const rows = data?.rows ?? []
+
+  const isTop = (category: string) => data?.top_correlated.includes(category)
+  const isLow = (category: string) => data?.low_correlated.includes(category)
 
   return (
     <Box>
-      <Stack direction="row" justifyContent="space-between" alignItems="center" mb={2}>
-        <Typography variant="subtitle2" color="text.secondary">
-          総サンプル数: {data.total_samples}件
-        </Typography>
-      </Stack>
+      {data && !loading && (
+        <Stack direction="row" justifyContent="space-between" alignItems="center" mb={2}>
+          <Typography variant="subtitle2" color="text.secondary">
+            総サンプル数: {data.total_samples}件
+          </Typography>
+        </Stack>
+      )}
       <TableContainer component={Paper} elevation={0} variant="outlined">
         <Table size="small">
           <TableHead>
@@ -74,13 +77,15 @@ export function CorrelationTab({ headers }: { headers: Record<string, string> })
             </TableRow>
           </TableHead>
           <TableBody>
-            {data.rows.length === 0 ? (
+            {loading ? (
+              <TableSkeletonRows rows={3} columns={7} rowHeight={38} label="相関データを読み込み中" />
+            ) : rows.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={7} align="center" sx={{ py: 4, color: 'text.secondary' }}>
                   相関を計算できるデータがまだありません（選考結果とスコアの両方が記録されたユーザーが必要です）
                 </TableCell>
               </TableRow>
-            ) : data.rows.map((row, idx) => (
+            ) : rows.map((row, idx) => (
               <TableRow key={`${row.category}-${row.score_band}-${idx}`} hover>
                 <TableCell><Typography fontWeight={500}>{row.category}</Typography></TableCell>
                 <TableCell>{row.score_band}</TableCell>

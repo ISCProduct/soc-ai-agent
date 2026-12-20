@@ -2,7 +2,7 @@ package companyfetch
 
 import "testing"
 
-// SOCAIAGENT-1002: 企業が自分で入れた公式サイトURL（portal）は、AI・サイト抽出・gBiz で置き換えない。
+// SOCAIAGENT-1002: 企業が自分で入れた公式サイトURL（以前の記録の portal）は、AI・サイト抽出・gBiz で置き換えない。
 func TestFieldSourceMayReplace_ポータルのURLは置き換えない(t *testing.T) {
 	for _, src := range []string{FieldSrcGBiz, FieldSrcSite, FieldSrcAI} {
 		if FieldSourceMayReplace(FieldWebsiteURL, FieldSrcPortal, src) {
@@ -24,7 +24,8 @@ func TestTakeFieldSource_求人サイトのURL(t *testing.T) {
 		{"AI 推定", FieldSrcAI, false, true},
 		{"前回の求人サイト", FieldSrcJobSite, false, true},
 		{"出所の無い既存の値", "", false, false},
-		{"ポータル", FieldSrcPortal, false, false},
+		{"企業の自己申告", FieldSrcCompany, false, false},
+		{"ポータル（以前の記録）", FieldSrcPortal, false, false},
 		{"職員の確定保存", FieldSrcManualConfirm, false, false},
 		{"gBizINFO", FieldSrcGBiz, false, false},
 		{"公式サイトから抽出", FieldSrcSite, false, false},

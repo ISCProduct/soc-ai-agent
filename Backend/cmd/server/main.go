@@ -286,6 +286,8 @@ func main() {
 		// 全てのIP/利用者単位の制限器を共有Redisへ（複数タスクでも上限が二重にならない）
 		middleware.UseRedisRateLimiters(rdb)
 	}
+	// 月次の費用アラートの「今月は通知済み」も共有 Redis で見る（タスク・デプロイをまたいで月1回。SOCAIAGENT-965）
+	costs.UseRedisForAlerts(rdb)
 	var jobEnqueuer shared.JobEnqueuer
 	var queueServer *queue.Server
 	var qClient *queue.Client
@@ -420,7 +422,8 @@ func main() {
 
 	if rdb != nil {
 		queueServer = queue.NewServer(rdb)
-		queueServer.RegisterHandlers(emailService, interviewService, diagnosisQualityService)
+		// 品質評価（SOCAIAGENT-974）。再マッチングと同じく、費用の配賦先と予算判定を載せた context で呼ぶ。
+		queueServer.RegisterHandlers(emailService, interviewService, diagnosis.NewWorkerRunner(diagnosisQualityService, aiBudgetService))
 		// 再マッチング（SOCAIAGENT-824）。直接実行と同じく、費用の配賦先と予算判定を載せた context で呼ぶ。
 		queueServer.RegisterMatchingHandler(queue.MatchingRecalculatorFunc(
 			func(ctx context.Context, userID, orgID uint, sessionID string) error {
@@ -481,6 +484,8 @@ func main() {
 		chatController.SetJobEnqueuer(jobEnqueuer)
 	}
 	chatController.SetDiagnosisQualityService(diagnosisQualityService)
+	// チャット後のマッチングはキューのワーカーで動く（SOCAIAGENT-954）。使い切った失敗は、直接実行のときと同じくメールで知らせる。
+	queueServer.SetMatchingFailureNotifier(chatController.NotifyMatchingFailure)
 	relationController := companycontrollers.NewCompanyRelationController(companyQueryRepo, aiClient)
 	businessTagRepo := repositories.NewCompanyBusinessTagRepository(db)
 	correlationMapService := company.NewCompanyCorrelationMapService(companyRepo, companyRelationRepo)
@@ -633,8 +638,10 @@ func main() {
 	// ES添削の結果を履歴として残し、前回との差分とスコア連携を行う(#1531)。
 	esReviewRepo := repositories.NewESReviewRepository(db)
 	esReviewController.SetReviewService(esreview.NewService(esReviewRepo, crossFeatureService))
-	// アプリ内通知（#2033）。応募・スカウト・先生の案内・予定の前日に、学生へ知らせる
+	// アプリ内通知（#2033）。応募・スカウト・先生の案内・予定の前日と当日の朝に、学生へ知らせる
 	notificationService := notificationsvc.NewService(repositories.NewNotificationRepository(db))
+	// 予定の通知は、学生が設定でオンにしていればメールでも送る（SOCAIAGENT-603）。リンクは APP_URL を使う
+	notificationService.SetReminderMailer(emailService, config.AppURL())
 	appService := application.NewApplicationService(appStatusRepo, matchRepo, companyAccessRepo)
 	appService.SetNotifier(notificationService)
 	appService.SetScoreSnapshotReader(userWeightScoreRepo)
@@ -836,8 +843,7 @@ func main() {
 	contactController := contactcontrollers.NewController(contactsvc.NewService(contactInquiryRepo, contactsvc.AlertMailer{Email: emailService}, contactNotifyEmails, userRepo))
 	routes.SetupContactRoutes(api, contactController, cfg.UserSecret, userDeletionService)
 	api.GET("/whats-new", releaseNoteController.List, routes.EchoUserAuth(cfg.UserSecret, userDeletionService))
-	// 企業応募メールの再送は従来の管理者権限を維持する。
-	api.POST("/admin/company-entry-submissions/:id/resend-email", companyEntryController.ResendEmail, routes.EchoAdminAuth(userRepo, cfg.AdminSecret), routes.EchoRequireAdmin())
+	routes.SetupCompanyEntryResendRoute(api, companyEntryController, userRepo, schoolService, cfg.AdminSecret)
 	// 企業ユーザー招待・学習データ出力等は担当校に閉じない横断操作なので、
 	// システム管理者（is_admin かつ担当校0件）だけに限定する（SOCAIAGENT-752）。
 	// EchoRequireAdmin だと担当校付き is_admin も通るため、EchoRequirePlatformAdmin を使う。

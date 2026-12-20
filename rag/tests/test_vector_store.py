@@ -133,6 +133,7 @@ def test_query_with_where_falls_back_to_scoped_filter_on_error(monkeypatch):
         return {"documents": [["Acme社のメモ"]], "metadatas": [[{"fetched_at": None}]]}
 
     collection.query.side_effect = query_side_effect
+    fell_back = []
 
     docs = vs._query_with_where(
         collection,
@@ -140,6 +141,7 @@ def test_query_with_where_falls_back_to_scoped_filter_on_error(monkeypatch):
         where=vs._build_where({"company": "Acme", "role": "エンジニア"}),
         n_results=5,
         fallback_where=vs._build_where({"company": "Acme"}),
+        on_fallback=lambda: fell_back.append(True),
     )
 
     assert calls == [
@@ -147,6 +149,8 @@ def test_query_with_where_falls_back_to_scoped_filter_on_error(monkeypatch):
         {"company": "Acme"},
     ]
     assert docs == ["Acme社のメモ"]
+    # 企業だけの条件で取れた結果は、キャッシュの集計で職種一致と区別する
+    assert fell_back == [True]
 
 
 def test_query_with_where_never_falls_back_to_unfiltered_query(monkeypatch):
@@ -617,5 +621,25 @@ def test_status_company_count_when_limit_unsupported():
 def test_status_count_fetches_ids_only():
     _info, collection = _company_status(45)
     assert len(collection.gets) >= 2
-    assert all(call["include"] == [] for call in collection.gets[1:])
+    # chunk の数は ids だけのページングで数える。文書数（parent_id）だけは metadatas が要る（SOCAIAGENT-660）
+    assert any(call["include"] == [] for call in collection.gets[1:])
+    assert all(call["include"] in ([], ["metadatas"]) for call in collection.gets[1:])
 
+
+
+def test_get_cached_documents_counts_lookup_result_without_company():
+    """キャッシュの当たり外れを Sentry のメトリクスへ送る。属性に会社名を入れない。"""
+    vs.reset_chroma_client_for_tests()
+    client = MagicMock()
+    client.list_collections.return_value = []
+
+    with patch.object(vs, "get_chroma_client", return_value=client), patch.object(
+        vs.sentry_sdk.metrics, "count"
+    ) as count:
+        assert vs.get_cached_documents("hints::Acme::エンジニア", query_embedding=[0.1]) == []
+
+    count.assert_called_once_with(
+        "rag.cache_lookup",
+        1,
+        attributes={"collection": vs.COLLECTION_INTERVIEW_HINTS, "result": "miss"},
+    )
