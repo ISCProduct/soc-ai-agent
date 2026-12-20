@@ -110,10 +110,13 @@ func (s *Server) RegisterHandlers(email UserEmailDeliverer, interview InterviewR
 	if s == nil {
 		return
 	}
-	s.mux.HandleFunc(TaskEmailVerification, handleUserEmail(TaskEmailVerification, email.DeliverVerificationEmail, nil))
-	s.mux.HandleFunc(TaskEmailReVerification, handleUserEmail(TaskEmailReVerification, email.DeliverReVerificationEmail, nil))
-	s.mux.HandleFunc(TaskEmailRegistration, handleRegistrationEmail(email))
-	s.mux.HandleFunc(TaskEmailPasswordReset, handleUserEmail(TaskEmailPasswordReset, email.DeliverPasswordResetEmail, email.DeliverLegacyPasswordResetEmail))
+	// email が nil（メールを扱わない構成・テスト）なら、メールのハンドラは登録しない（メソッド値の取り出しで panic するため）。
+	if email != nil {
+		s.mux.HandleFunc(TaskEmailVerification, handleUserEmail(TaskEmailVerification, email.DeliverVerificationEmail, nil))
+		s.mux.HandleFunc(TaskEmailReVerification, handleUserEmail(TaskEmailReVerification, email.DeliverReVerificationEmail, nil))
+		s.mux.HandleFunc(TaskEmailRegistration, handleRegistrationEmail(email))
+		s.mux.HandleFunc(TaskEmailPasswordReset, handleUserEmail(TaskEmailPasswordReset, email.DeliverPasswordResetEmail, email.DeliverLegacyPasswordResetEmail))
+	}
 	s.mux.HandleFunc(TaskInterviewReport, handleInterviewReport(interview))
 	s.mux.HandleFunc(TaskDiagnosisQuality, handleDiagnosisQuality(diagnosis))
 }
