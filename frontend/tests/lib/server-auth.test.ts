@@ -48,7 +48,14 @@ describe('server-auth', () => {
     })
   })
 
-  it('getSessionUser は Backend からユーザーを取得する', async () => {
+  it.each([
+    ['テスト', 'テスト'],
+    ['Håkan Exempel', 'Håkan Exempel'],
+    ['髙橋 Håkan', '髙橋 Håkan'],
+    [String.fromCharCode(...new TextEncoder().encode('山田花子')), '山田花子'],
+    [String.fromCharCode(...new TextEncoder().encode('François')), 'François'],
+    ['å\u00B1', 'å\u00B1'],
+  ])('getSessionUser は Backend から取得した氏名 %s を正しく返す', async (name, expected) => {
     process.env.E2E_MOCK_AUTH = 'false'
     mockCookies.mockResolvedValue({
       get: (name: string) => {
@@ -65,7 +72,7 @@ describe('server-auth', () => {
         JSON.stringify({
           user_id: 1,
           email: 'a@example.com',
-          name: 'テスト',
+          name,
           is_guest: false,
         }),
         { status: 200 },
@@ -74,7 +81,7 @@ describe('server-auth', () => {
 
     const { getSessionUser } = await import('@/lib/auth/server')
     const user = await getSessionUser()
-    expect(user).toMatchObject({ user_id: 1, email: 'a@example.com' } satisfies Partial<User>)
+    expect(user).toMatchObject({ user_id: 1, email: 'a@example.com', name: expected } satisfies Partial<User>)
   })
 
   it('E2E_MOCK_AUTH 時は Backend なしでユーザーを返す', async () => {

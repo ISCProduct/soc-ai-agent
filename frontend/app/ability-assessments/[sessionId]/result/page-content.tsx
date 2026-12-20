@@ -1,9 +1,9 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { ErrorState } from '@/components/common/ErrorState'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { Box, Button, LinearProgress, Paper, Stack, Typography } from '@mui/material'
-import { Alert } from '@/components/common/Alert'
 import { ListSkeleton } from '@/components/common/ListSkeleton'
 import { BottomNavSpacer } from '@/components/common/BottomNavSpacer'
 import { AbilityApiError, SECTION_LABEL, abilityApi, type AbilityResult } from '@/lib/ability'
@@ -12,34 +12,36 @@ export default function PageContent() {
   const { sessionId } = useParams<{ sessionId: string }>()
   const router = useRouter()
   const [result, setResult] = useState<AbilityResult | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<{ message: string; retryable: boolean } | null>(null)
+  const requestId = useRef(0)
 
   const load = useCallback(async () => {
+    const id = ++requestId.current
+    setResult(null)
     setError(null)
     try {
-      setResult(await abilityApi<AbilityResult>(`/sessions/${sessionId}/result`))
+      const data = await abilityApi<AbilityResult>(`/sessions/${sessionId}/result`)
+      if (id === requestId.current) setResult(data)
     } catch (e) {
-      setError(
-        e instanceof AbilityApiError && e.status === 404
-          ? 'この結果は見つかりませんでした。まだ提出していない可能性があります'
-          : '結果を読み込めませんでした',
-      )
+      if (id !== requestId.current) return
+      const missing = e instanceof AbilityApiError && e.status === 404
+      setError({
+        message: missing ? 'この結果は見つかりませんでした。まだ提出していない可能性があります' : '結果を読み込めませんでした',
+        retryable: !missing,
+      })
     }
   }, [sessionId])
 
   useEffect(() => {
     void load()
+    return () => { ++requestId.current }
   }, [load])
 
   if (error) {
     return (
       <Box sx={{ maxWidth: 720, mx: 'auto', p: { xs: 2, sm: 3 } }}>
-        <Alert
-          severity="error"
-          action={<Button color="inherit" size="small" onClick={() => router.push('/ability-assessments')}>一覧へ戻る</Button>}
-        >
-          {error}
-        </Alert>
+        <ErrorState title={error.message} onRetry={error.retryable ? () => void load() : undefined} />
+        <Button onClick={() => router.push('/ability-assessments')}>一覧へ戻る</Button>
       </Box>
     )
   }

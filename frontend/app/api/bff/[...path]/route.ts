@@ -34,7 +34,7 @@ const ALLOWED_PATHS = [
   GROWTH_HISTORY,
   /^resume-shares(?:\/documents|\/\d+)?$/,
   /^auth\/user$/,
-  /^realtime\/token$/,
+  /^realtime\/(token|call|session-info)$/,
   TECHNOLOGIES,
   MY_TECHNOLOGIES,
 ]

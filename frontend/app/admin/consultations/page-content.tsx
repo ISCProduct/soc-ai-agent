@@ -20,6 +20,7 @@ import CloseIcon from '@mui/icons-material/Close'
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader'
 import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContainer'
 import { SchoolFilterSelect } from '@/components/admin/SchoolFilterSelect'
+import type { SchoolAccessResolution } from '@/lib/admin/school-access'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ListSkeleton } from '@/components/common/ListSkeleton'
 import { ConsultationThread } from '@/components/consultation/ConsultationThread'
@@ -161,10 +162,10 @@ export default function AdminConsultationsPage() {
     }
   }, [schoolId])
 
-  const handleScopeResolved = useCallback((failure?: string) => {
-    if (failure) {
+  const handleScopeResolved = useCallback((result: SchoolAccessResolution) => {
+    if (!result.ok) {
       setScope('failed')
-      setScopeError(failure)
+      setScopeError(result.error)
     } else {
       setScope('ready')
       setScopeError('')

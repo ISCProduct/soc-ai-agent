@@ -1,15 +1,18 @@
 /**
  * @jest-environment jsdom
  */
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { NotificationBell } from '@/components/layout/NotificationBell'
 import { safeNotificationLink } from '@/lib/notifications'
 
 // #2033: ヘッダのベルと未読バッジ。
 
 const push = jest.fn()
+let mockPathname = '/applications'
+let mockWidth = 390
+const originalMatchMedia = window.matchMedia
 jest.mock('next/navigation', () => ({
-  usePathname: () => '/applications',
+  usePathname: () => mockPathname,
   useRouter: () => ({ push }),
 }))
 jest.mock('@/app/interview/sessionChrome', () => ({ useInterviewSessionActive: () => false }))
@@ -34,6 +37,18 @@ const LIST = {
 let calls: { url: string; method: string }[] = []
 let allRead = false
 beforeEach(() => {
+  mockPathname = '/applications'
+  mockWidth = 390
+  window.matchMedia = (query) => ({
+    matches: query === '(min-width:900px)' && mockWidth >= 900,
+    media: query,
+    onchange: null,
+    addEventListener: jest.fn(),
+    removeEventListener: jest.fn(),
+    addListener: jest.fn(),
+    removeListener: jest.fn(),
+    dispatchEvent: jest.fn(),
+  })
   storedUser = { is_admin: false }
   calls = []
   allRead = false
@@ -48,6 +63,47 @@ beforeEach(() => {
   }) as unknown as typeof fetch
 })
 
+afterEach(() => {
+  window.matchMedia = originalMatchMedia
+})
+
+test.each([
+  ['/applications', 1024, 'inline'],
+  ['/', 899, 'inline'],
+  ['/', 900, 'global'],
+  ['/correlation-diagram', 1024, 'global'],
+  ['/schedule', 390, 'inline'],
+  ['/schedule', 1440, 'inline'],
+])('%s を幅 %ipx で表示するとベルは %s のみに出る', async (pathname, width, placement) => {
+  mockPathname = pathname
+  mockWidth = width
+  render(
+    <>
+      <div data-testid="inline"><NotificationBell placement="inline" /></div>
+      <div data-testid="global"><NotificationBell /></div>
+    </>,
+  )
+
+  const bell = await screen.findByRole('button', { name: '通知（未読 2 件）' })
+  expect(screen.getAllByRole('button', { name: /^通知/ })).toHaveLength(1)
+  expect(screen.getByTestId(placement)).toContainElement(bell)
+  expect(calls.filter(({ url }) => url.endsWith('/unread-count'))).toHaveLength(1)
+})
+
+test.each(['/login', '/company-portal/sign-in'])('%s ではどちらにもベルを出さない', async (pathname) => {
+  mockPathname = pathname
+  mockWidth = 390
+  render(
+    <>
+      <NotificationBell placement="inline" />
+      <NotificationBell />
+    </>,
+  )
+  await act(async () => {})
+  expect(screen.queryAllByRole('button', { name: /^通知/ })).toHaveLength(0)
+  expect(calls).toHaveLength(0)
+})
+
 test('通知の遷移先はアプリ内のパスだけ', () => {
   expect(safeNotificationLink('/applications')).toBe('/applications')
   expect(safeNotificationLink('https://evil.example/')).toBeNull()
@@ -55,15 +111,18 @@ test('通知の遷移先はアプリ内のパスだけ', () => {
 })
 
 test('未読の件数をバッジに出し、開くと一覧を出す', async () => {
-  render(<NotificationBell />)
+  render(<NotificationBell placement="inline" />)
   const bell = await screen.findByRole('button', { name: '通知（未読 2 件）' })
   fireEvent.click(bell)
-  expect(await screen.findByText('内定の連絡がありました')).toBeInTheDocument()
-  expect(screen.getByText('企業からスカウトが届きました')).toBeInTheDocument()
+  const notifications = await screen.findByRole('dialog', { name: '通知一覧' })
+  expect(await within(notifications).findByText('内定の連絡がありました')).toBeInTheDocument()
+  expect(within(notifications).getByText('企業からスカウトが届きました')).toBeInTheDocument()
+  fireEvent.click(within(notifications).getByRole('button', { name: '通知を閉じる' }))
+  await waitFor(() => expect(notifications).not.toBeInTheDocument())
 })
 
 test('通知を開くと既読にして、アプリ内のリンク先へ移る', async () => {
-  render(<NotificationBell />)
+  render(<NotificationBell placement="inline" />)
   fireEvent.click(await screen.findByRole('button', { name: '通知（未読 2 件）' }))
   fireEvent.click(await screen.findByText('内定の連絡がありました'))
   await waitFor(() => expect(calls.some((c) => c.url === '/api/notifications/2/read' && c.method === 'POST')).toBe(true))
@@ -77,7 +136,7 @@ test('通知を開くと既読にして、アプリ内のリンク先へ移る',
 })
 
 test('すべて既読にすると未読のバッジが消える', async () => {
-  render(<NotificationBell />)
+  render(<NotificationBell placement="inline" />)
   fireEvent.click(await screen.findByRole('button', { name: '通知（未読 2 件）' }))
   await screen.findByText('内定の連絡がありました')
   fireEvent.click(screen.getByRole('button', { name: 'すべて既読にする' }))
@@ -88,7 +147,7 @@ test('すべて既読にすると未読のバッジが消える', async () => {
 
 test('管理者には出さない', () => {
   storedUser = { is_admin: true }
-  render(<NotificationBell />)
+  render(<NotificationBell placement="inline" />)
   expect(screen.queryByRole('button', { name: /通知/ })).not.toBeInTheDocument()
 })
 
@@ -104,7 +163,7 @@ test('20件を超える通知は「さらに読み込む」で古い分を続け
     return { ok: true, status: 200, json: async () => ({ unread_count: 25, notifications: page(40) }) }
   }) as unknown as typeof fetch
 
-  render(<NotificationBell />)
+  render(<NotificationBell placement="inline" />)
   fireEvent.click(await screen.findByRole('button', { name: '通知（未読 25 件）' }))
   await screen.findByText('予定21')
   fireEvent.click(screen.getByRole('button', { name: 'さらに読み込む' }))

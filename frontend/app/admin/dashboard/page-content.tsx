@@ -2,12 +2,12 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { formatDate, formatDateTime } from '@/lib/i18n/format'
+import { useRequireAdminRole } from '@/app/admin/hooks/useRequireAdminRole'
 import {
   Alert,
   Box,
   Button,
   Chip,
-  CircularProgress,
   Dialog,
   DialogContent,
   DialogTitle,
@@ -30,7 +30,6 @@ import {
 import FileDownloadIcon from '@mui/icons-material/FileDownload'
 import SearchIcon from '@mui/icons-material/Search'
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
-import { authService } from '@/lib/auth'
 import { adminFetchJson, toAdminErrorMessage } from '@/lib/admin/fetch'
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader'
 import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContainer'
@@ -43,13 +42,14 @@ import type { InterviewTrendPoint } from '@/lib/interview'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ListSkeleton } from '@/components/common/ListSkeleton'
 import { TableSkeletonRows } from '@/components/common/ListSkeleton'
+import { PageLoading } from '@/components/common/PageLoading'
 
 // 学生の履歴ページと同じ推移グラフ。教員が数値表だけを見て
 // 「伸びているのか停滞しているのか」を読み取れない状態を解消する(#1225)。
 // recharts をダッシュボード本体のバンドルへ入れないため dynamic import する。
 const InterviewTrendChart = dynamic(() => import('@/components/interview/InterviewTrendChart'), {
   ssr: false,
-  loading: () => <Box textAlign="center" py={4}><CircularProgress size={20} /></Box>,
+  loading: () => <PageLoading message="ダッシュボードのグラフを読み込み中" fullScreen={false} sx={{ minHeight: 260 }} />,
 })
 
 type UserSummary = {
@@ -115,7 +115,11 @@ function ScoreBadge({ score }: { score: number | null | undefined }) {
 }
 
 export default function PageContent() {
-  const [adminEmail, setAdminEmail] = useState('')
+  const user = useRequireAdminRole('adminOrStaff')
+  return user ? <AuthorizedPageContent adminEmail={user.email} /> : null
+}
+
+function AuthorizedPageContent({ adminEmail }: { adminEmail: string }) {
   const [users, setUsers] = useState<UserSummary[]>([])
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(0)
@@ -135,12 +139,6 @@ export default function PageContent() {
   const detailSeq = useRef(0)
 
   useEffect(() => {
-    const user = authService.getStoredUser()
-    if (!user?.is_admin && !user?.is_staff) {
-      window.location.href = '/'
-      return
-    }
-    setAdminEmail(user.email)
     void fetchEntitlements().then(setEntitlements).catch(() => setEntitlements(null))
   }, [])
 
