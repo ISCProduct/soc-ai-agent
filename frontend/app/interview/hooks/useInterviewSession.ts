@@ -180,6 +180,8 @@ export function useInterviewSession({
     status,
     audioContextRef: aiAudioCtxRef,
     streamRef: media.streamRef,
+    isRecording,
+    turnPending,
     isRecordingRef,
     turnPendingRef,
     aiSpeakingRef,

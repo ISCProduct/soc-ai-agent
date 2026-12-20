@@ -20,6 +20,8 @@ type UseHandsFreeVadArgs = {
   status: InterviewStatus
   audioContextRef: RefObject<AudioContext | null>
   streamRef: RefObject<MediaStream | null>
+  isRecording: boolean
+  turnPending: boolean
   isRecordingRef: RefObject<boolean>
   turnPendingRef: RefObject<boolean>
   aiSpeakingRef: RefObject<boolean>
@@ -49,6 +51,8 @@ export function useHandsFreeVad({
   status,
   audioContextRef,
   streamRef,
+  isRecording,
+  turnPending,
   isRecordingRef,
   turnPendingRef,
   aiSpeakingRef,
@@ -63,6 +67,11 @@ export function useHandsFreeVad({
   onPause,
 }: UseHandsFreeVadArgs) {
   const [bargeInStatus, setBargeInStatus] = useState<BargeInStatus>('loading')
+  // 回答し直しが始まったら、その回答の失敗案内を消す。文字回答の送信も含め、
+  // 停止した AudioWorklet は再開しないので割り込み不可の状態を残す。
+  if (bargeInStatus === 'recordingFailed' && (isRecording || turnPending)) {
+    setBargeInStatus('unavailable')
+  }
   // トグル操作で音声グラフを作り直さず、継続中の録音を保持する。
   const canListen = useEffectEvent(() => enabled && micEnabled && !stoppingRef.current)
   const bargeInTarget = useEffectEvent(() =>
