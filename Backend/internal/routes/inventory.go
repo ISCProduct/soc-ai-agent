@@ -35,7 +35,6 @@ var mainGoRoutes = []Route{
 	{Method: "POST", Path: "/api/company-entry"},
 	{Method: "GET", Path: "/api/whats-new"},
 
-	{Method: "POST", Path: "/api/admin/company-entry-submissions/:id/resend-email"},
 	{Method: "POST", Path: "/api/admin/companies/:id/company-users"},
 	{Method: "GET", Path: "/api/admin/companies/:id/company-users"},
 	{Method: "PATCH", Path: "/api/admin/companies/:id/company-users/:userID"},
@@ -61,6 +60,7 @@ func Inventory() []Route {
 	budget := NewAIBudgetGuards(nil)
 	SetupChatRoutes(api, nil, "", nil, nil, budget)
 	SetupCompanyRoutes(api, nil, "", nil, nil, budget)
+	SetupCompanyEntryResendRoute(api, nil, nil, nil, "")
 	SetupCompanyResearchRoutes(api, nil, nil, "", nil, nil, budget)
 	SetupCompanySearchRoutes(api, nil, "", nil, nil)
 	SetupAdminRoutes(api,
