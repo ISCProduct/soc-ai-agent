@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { ConsultationThread } from '@/components/consultation/ConsultationThread'
 import ConsultationsPage from '@/app/consultations/page-content'
 import AdminConsultationsPage from '@/app/admin/consultations/page-content'
@@ -19,11 +19,15 @@ jest.mock('@/lib/auth', () => ({
 }))
 
 // 学校の解決は、テストから終わらせる
-let resolveScope: ((failure?: string) => void) | null = null
+type SchoolAccessResolution = import('@/lib/admin/school-access').SchoolAccessResolution
+let scopeCallback: ((result: SchoolAccessResolution) => void) | null = null
+const resolveScope = (failure?: string) => scopeCallback?.(failure
+  ? { ok: false, error: failure }
+  : { ok: true, access: { restricted: false, schools: [] } })
 let changeSchool: ((id: number | undefined) => void) | null = null
 jest.mock('@/components/admin/SchoolFilterSelect', () => ({
-  SchoolFilterSelect: ({ onChange, onResolved }: { onChange: (id: number | undefined) => void; onResolved?: (error?: string) => void }) => {
-    resolveScope = onResolved ?? null
+  SchoolFilterSelect: ({ onChange, onResolved }: { onChange: (id: number | undefined) => void; onResolved?: (result: SchoolAccessResolution) => void }) => {
+    scopeCallback = onResolved ?? null
     changeSchool = onChange
     return null
   },
@@ -84,12 +88,13 @@ describe('スレッド', () => {
   })
 
   test('送信に失敗しても入力は残し、エラーを出す', async () => {
-    const send = jest.fn(async () => { throw new Error('返信を送れませんでした') })
+    const send = jest.fn(async () => { throw new Error('内部メッセージ') })
     render(<ConsultationThread me="student" load={async () => THREAD} send={send} />)
     await screen.findByText('履歴書を見直しましょう')
     fireEvent.change(screen.getByLabelText('先生への返信'), { target: { value: '確認します' } })
     fireEvent.click(screen.getByRole('button', { name: '送信する' }))
     expect(await screen.findByText('返信を送れませんでした')).toBeInTheDocument()
+    expect(screen.queryByText('内部メッセージ')).not.toBeInTheDocument()
     expect(screen.getByLabelText('先生への返信')).toHaveValue('確認します')
   })
 
@@ -202,6 +207,54 @@ describe('スレッド', () => {
 const ITEM = { guidance_id: 3, kind: 'resume', message: '閉じた案内', created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-01T00:00:00Z', unread: 2 }
 
 describe('学生の相談の画面', () => {
+  test('詳細の404では相談が見つからない理由を表示し、再読み込みを出さない', async () => {
+    respondWith((url) => {
+      if (url.endsWith('/3')) return [404, { error: '相談が見つかりません' }]
+      return [200, { items: [ITEM], next_cursor: '' }]
+    })
+    render(<ConsultationsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: '先生からの案内を開く（未読 2 件）' }))
+
+    const dialog = within(screen.getByRole('dialog'))
+    expect(await dialog.findByRole('alert')).toHaveTextContent('相談が見つかりません')
+    expect(dialog.queryByRole('button', { name: '再読み込み' })).not.toBeInTheDocument()
+  })
+
+  test('詳細の一時的な取得失敗は、同じ相談を再読み込みできる', async () => {
+    let detailReady = false
+    respondWith((url) => {
+      if (url.endsWith('/3')) return detailReady ? [200, THREAD] : [502, { error: '内部メッセージ' }]
+      if (url.endsWith('/unread')) return [200, { by_guidance: {}, total: 0 }]
+      return [200, { items: [ITEM], next_cursor: '' }]
+    })
+    render(<ConsultationsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: '先生からの案内を開く（未読 2 件）' }))
+
+    const dialog = within(screen.getByRole('dialog'))
+    expect(await dialog.findByRole('alert')).toHaveTextContent('相談を読み込めませんでした')
+    detailReady = true
+    fireEvent.click(dialog.getByRole('button', { name: '再読み込み' }))
+    expect(await dialog.findByText('履歴書を見直しましょう')).toBeInTheDocument()
+  })
+
+  test('返信の404では相談が見つからない理由を表示し、入力を残す', async () => {
+    respondWith((url) => {
+      if (url.endsWith('/3/messages')) return [404, { error: '相談が見つかりません' }]
+      if (url.endsWith('/3')) return [200, THREAD]
+      if (url.endsWith('/unread')) return [200, { by_guidance: {}, total: 0 }]
+      return [200, { items: [ITEM], next_cursor: '' }]
+    })
+    render(<ConsultationsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: '先生からの案内を開く（未読 2 件）' }))
+    const dialog = within(screen.getByRole('dialog'))
+    const input = await dialog.findByLabelText('先生への返信')
+    fireEvent.change(input, { target: { value: '入力した返信' } })
+    fireEvent.click(dialog.getByRole('button', { name: '送信する' }))
+
+    expect(await dialog.findByRole('alert')).toHaveTextContent('相談が見つかりません')
+    expect(input).toHaveValue('入力した返信')
+  })
+
   test('相談の一覧を同一オリジンの API から取り、閉じた案内も出し、続きを読み込める', async () => {
     const urls = respondWith((url) => {
       if (url.includes('cursor=')) return [200, { items: [{ ...ITEM, guidance_id: 1, message: '古い質問', kind: 'question', unread: 0 }], next_cursor: '' }]

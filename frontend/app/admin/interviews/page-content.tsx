@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { formatDateTime } from '@/lib/i18n/format'
+import { useRequireAdminRole } from '@/app/admin/hooks/useRequireAdminRole'
 import Link from 'next/link'
 import {
   Button,
@@ -46,6 +47,11 @@ const STATUS_LABEL: Record<string, { label: string; color: 'default' | 'primary'
 const PAGE_SIZE_OPTIONS = [10, 25, 50]
 
 export default function PageContent() {
+  const user = useRequireAdminRole('adminOrStaff')
+  return user ? <AuthorizedPageContent /> : null
+}
+
+function AuthorizedPageContent() {
   const [sessions, setSessions] = useState<InterviewSession[]>([])
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(0)
@@ -53,13 +59,6 @@ export default function PageContent() {
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const [schoolId, setSchoolId] = useState<number | undefined>(undefined)
-
-  useEffect(() => {
-    const user = authService.getStoredUser()
-    if (!user?.is_admin && !user?.is_staff) {
-      window.location.href = '/'
-    }
-  }, [])
 
   useEffect(() => {
     // ページ・学校を素早く切り替えたとき、後着の古い応答で一覧を上書きしない

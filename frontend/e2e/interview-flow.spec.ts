@@ -98,6 +98,7 @@ async function mockInterviewApis(page: Page, opts: Options = {}) {
   await page.route('**/api/companies?**', (route) => json(route, { companies: [COMPANY], total: 1 }))
   await page.route('**/api/user/weight-scores**', (route) => json(route, { weight_scores: [] }))
   await page.route('**/api/notifications**', (route) => json(route, { notifications: [], unread_count: 0 }))
+  await page.route('**/api/bff/realtime/session-info', (route) => json(route, { session_minutes: 30, realtime_experiment: false }))
 
   await page.route('**/api/bff/interviews**', async (route) => {
     const req = route.request()

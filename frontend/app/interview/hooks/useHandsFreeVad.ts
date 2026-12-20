@@ -17,6 +17,7 @@ export {
 type UseHandsFreeVadArgs = {
   enabled: boolean
   bargeInEnabled: boolean
+  bargeInSupported: boolean
   status: InterviewStatus
   audioContextRef: RefObject<AudioContext | null>
   streamRef: RefObject<MediaStream | null>
@@ -48,6 +49,7 @@ type UseHandsFreeVadArgs = {
 export function useHandsFreeVad({
   enabled,
   bargeInEnabled,
+  bargeInSupported,
   status,
   audioContextRef,
   streamRef,
@@ -163,6 +165,11 @@ export function useHandsFreeVad({
       }
       rafId = requestAnimationFrame(tick)
 
+      // Realtime の実験経路では既存のハンズフリー判定だけを使う。
+      if (!bargeInSupported) {
+        setBargeInStatus('unavailable')
+        return
+      }
       await audioCtx.audioWorklet.addModule('/interview/mic-pcm.js')
       if (disposed) return
       const worklet = new AudioWorkletNode(audioCtx, 'interview-mic-pcm', {
@@ -199,7 +206,7 @@ export function useHandsFreeVad({
       disconnectCapture()
       source?.disconnect()
     }
-  }, [status, streamRef, audioContextRef, aiSpeakingRef, isRecordingRef, turnPendingRef])
+  }, [status, bargeInSupported, streamRef, audioContextRef, aiSpeakingRef, isRecordingRef, turnPendingRef])
 
   return bargeInStatus
 }

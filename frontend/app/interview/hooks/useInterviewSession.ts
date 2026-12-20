@@ -13,6 +13,7 @@ import { useInterviewRecorder } from './useInterviewRecorder'
 import { useInterviewClock } from './useInterviewClock'
 import { useInterviewReport, SCORE_COMPARISON_URL } from './useInterviewReport'
 import { useInterviewTurns } from './useInterviewTurns'
+import { createInterviewRealtime, type InterviewRealtime } from './useInterviewRealtime'
 import { resolveFinishOutcomeMessage } from '../finishOutcome'
 import {
   nextSttFailStreak,
@@ -68,6 +69,7 @@ export function useInterviewSession({
   const [captionsVisible, setCaptionsVisible] = useState(true)
   const [handsFreeMode, setHandsFreeMode] = useState(false)
   const [bargeInEnabled, setBargeInEnabled] = useState(true)
+  const [realtimeMode, setRealtimeMode] = useState(false)
   const [consentDialogOpen, setConsentDialogOpen] = useState(false)
   const [consentGiven, setConsentGiven] = useState(false)
   const [videoUploadStatus, setVideoUploadStatus] = useState<'idle' | 'uploading' | 'done' | 'error'>('idle')
@@ -102,11 +104,14 @@ export function useInterviewSession({
    * 「完了する」と時間切れが重なった場合も含め、1回の面接で終了処理を1回だけにする。次の参加で戻す。
    */
   const stoppingRef = useRef(false)
+  // 実験フラグがオンの面接だけ会話 Realtime を使う。オフなら null のまま Turn を使う。
+  const realtimeRef = useRef<InterviewRealtime | null>(null)
+  const realtimeAudioRef = useRef<HTMLAudioElement | null>(null)
 
   // 小さなフックへ渡す後段の関数（sendTurn / handleStop）は、このレンダーで後から定義するものを
   // 呼び出し時に参照する。分割前と同じく「録音・タイマーを始めたレンダー」の関数が呼ばれる。
   const {
-    aiLevel, aiSpeaking, aiSpeakingRef, questionPlaying, playingQuestionRef,
+    aiLevel, aiSpeaking, setAiSpeaking, aiSpeakingRef, questionPlaying, playingQuestionRef,
     aiAudioCtxRef, audioGenerationRef, playAudioBlob, stopAudioPlayback,
   } = useInterviewAudioPlayback()
   const {
@@ -177,6 +182,7 @@ export function useInterviewSession({
     // 文字回答に入るときはトグルを OFF にする。その後学生が ON に戻したら、その操作を尊重する。
     enabled: handsFreeMode,
     bargeInEnabled,
+    bargeInSupported: !realtimeMode,
     status,
     audioContextRef: aiAudioCtxRef,
     streamRef: media.streamRef,
@@ -188,15 +194,24 @@ export function useInterviewSession({
     playingQuestionRef,
     stoppingRef,
     micEnabled: media.micEnabled,
-    startRecording: () => startRecordingRef.current(),
+    startRecording: () => {
+      if (realtimeRef.current) realtimeRef.current.beginAnswer()
+      else startRecordingRef.current()
+    },
     startBargeInRecording: (recording) => {
-      if (!startBargeInRecording(recording)) return false
+      if (realtimeRef.current || !startBargeInRecording(recording)) return false
       stopAudioPlayback()
       return true
     },
     discardBargeInRecording,
-    stopRecording: () => stopRecordingRef.current(),
-    discardRecording: () => discardRecordingRef.current(),
+    stopRecording: () => {
+      if (realtimeRef.current) void realtimeRef.current.endAnswer()
+      else stopRecordingRef.current()
+    },
+    discardRecording: () => {
+      if (realtimeRef.current) realtimeRef.current.close()
+      else discardRecordingRef.current()
+    },
     onPause: () => setStudentPauseCount((n) => n + 1),
   })
 
@@ -232,9 +247,16 @@ export function useInterviewSession({
       mediaRecorderRef.current = null
     }
     stopAudioPlayback()
+    realtimeRef.current?.close()
+    realtimeRef.current = null
+    if (realtimeAudioRef.current) {
+      realtimeAudioRef.current.pause()
+      realtimeAudioRef.current.srcObject = null
+      realtimeAudioRef.current = null
+    }
     if (aiAudioCtxRef.current) { aiAudioCtxRef.current.close().catch(() => {}); aiAudioCtxRef.current = null }
     media.stopStream()
-    setIsRecording(false); setTurnPending(false)
+    setIsRecording(false); setTurnPending(false); setAiSpeaking(false)
   }
 
   const handleJoinWithConsent = () => {
@@ -292,6 +314,14 @@ export function useInterviewSession({
       sessionRef.current = created
       setSession(created)
       await interviewApi.startSession(created.id, user.user_id)
+      let experiment = false
+      try {
+        experiment = (await interviewApi.getRealtimeSessionInfo()).realtime_experiment
+      } catch {
+        experiment = false
+      }
+      // 割り込みは Turn のみ。接続済み画面へ切り替える前に実験経路を確定する。
+      setRealtimeMode(experiment && !!stream)
       setStatus('connected')
 
       if (stream) {
@@ -299,7 +329,34 @@ export function useInterviewSession({
       }
 
       startTimer()
-      await doStartTurn(created.id, user.user_id)
+      if (experiment && stream) {
+        const realtime = createInterviewRealtime()
+        realtimeRef.current = realtime
+        await realtime.connect({
+          sessionId: created.id,
+          stream,
+          interviewCompany,
+          selectedPosition,
+          interviewStage,
+          resumeReference,
+          companyQuestionHints,
+          totalQuestionCount: Math.max(1, selectedPosition.questions),
+          aiAudioRef: realtimeAudioRef,
+          setAiSpeaking,
+          setTurnPending,
+          setIsRecording,
+          setUtterances,
+          setPartialAi,
+          setPartialUser,
+          setErrorMessage,
+          setUtteranceSaveFailed,
+          setQuestionCategory,
+          setIsDeepeningQuestion,
+          setTotalQuestionCount,
+        })
+      } else {
+        await doStartTurn(created.id, user.user_id)
+      }
     } catch (error: unknown) {
       setStatus('error')
       setErrorMessage(parseMediaError(error))
@@ -448,6 +505,7 @@ export function useInterviewSession({
     bargeInEnabled,
     setBargeInEnabled,
     bargeInStatus,
+    realtimeMode,
     questionPlaying,
     consentDialogOpen,
     setConsentDialogOpen,
@@ -464,14 +522,29 @@ export function useInterviewSession({
     utteranceSaveFailed,
     voiceDegradeText: voiceDegradeBannerText(voiceDegradeReason),
     textContinueMode,
-    sendTurnText: (text: string) => { if (!stoppingRef.current) return sendTurnText(text) },
+    sendTurnText: async (answerText: string) => {
+      if (stoppingRef.current) return
+      if (realtimeRef.current) {
+        await realtimeRef.current.sendText(answerText)
+        return
+      }
+      await sendTurnText(answerText)
+    },
     retryFinish,
     transcriptEndRef,
     handleJoin,
     handleJoinWithConsent,
     handleStop,
-    startRecording: () => { if (!stoppingRef.current) startRecording() },
-    stopRecording: () => { if (!stoppingRef.current) stopRecording() },
+    startRecording: () => {
+      if (stoppingRef.current) return
+      if (realtimeRef.current) realtimeRef.current.beginAnswer()
+      else startRecording()
+    },
+    stopRecording: () => {
+      if (stoppingRef.current) return
+      if (realtimeRef.current) void realtimeRef.current.endAnswer()
+      else stopRecording()
+    },
     sendReportEmail,
   }
 }

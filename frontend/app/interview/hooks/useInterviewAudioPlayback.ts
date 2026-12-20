@@ -129,6 +129,7 @@ export function useInterviewAudioPlayback() {
   return {
     aiLevel,
     aiSpeaking,
+    setAiSpeaking: noteAiSpeaking,
     aiSpeakingRef,
     questionPlaying,
     playingQuestionRef,

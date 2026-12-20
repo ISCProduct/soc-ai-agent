@@ -140,6 +140,7 @@ export function useProfileForm() {
     schoolOptions,
     schoolsStatus,
     error,
+    dismissError: () => setError(''),
     saving,
     saved,
     closeSaved: () => setSaved(false),

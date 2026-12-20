@@ -1,8 +1,9 @@
 'use client'
 
+import { ErrorAlert } from '@/components/common/ErrorAlert'
+import { ErrorState } from '@/components/common/ErrorState'
 import { useEffect, useRef, useState } from 'react'
 import { Box, Button, CircularProgress, Paper, Stack, Typography } from '@mui/material'
-import { Alert } from '@/components/common/Alert'
 import { interviewApi, type InterviewPlayback, type StudentVideo } from '@/lib/interview'
 import { UI } from '@/lib/design/tokens'
 
@@ -104,10 +105,7 @@ export default function ReviewPlayer({
           <CircularProgress size={28} sx={{ color: UI.mark }} aria-label="録画を読み込み中" />
         </Box>
       ) : error ? (
-        <Stack spacing={1} alignItems="flex-start">
-          <Alert severity="error">{error}</Alert>
-          <Button size="small" variant="outlined" onClick={onRetry}>再試行</Button>
-        </Stack>
+        <ErrorState title={error} onRetry={onRetry} retryLabel="再試行" />
       ) : !videos || videos.length === 0 ? (
         <Typography color="text.secondary" fontSize={14}>
           この面接の録画はありません。カメラをオンにして練習すると、ここに残ります。
@@ -126,7 +124,7 @@ export default function ReviewPlayer({
           <Button variant="contained" disabled={preparing} onClick={() => void playAt(null)} sx={{ alignSelf: 'flex-start', minHeight: 44 }}>
             {preparing ? '準備しています' : '最初から再生'}
           </Button>
-          {playError ? <Alert severity="error">{playError}</Alert> : null}
+          <ErrorAlert error={playError} onClose={() => setPlayError(null)} sx={{ mb: 0 }} />
           <Typography sx={{ fontSize: 12, color: UI.inkFaint }}>
             {cues.some((cue) => cue.offset_seconds != null)
               ? 'レポートの「録画のこのあたりを再生」を押すと、その発話のあたりから再生します。'

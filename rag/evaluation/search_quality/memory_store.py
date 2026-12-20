@@ -71,11 +71,15 @@ class MemoryCollection:
         return _l2_squared(a, b)
 
     def upsert(self, ids, documents=None, embeddings=None, metadatas=None) -> None:
+        # 本物の Chroma と同じく、既存の ID へ書くときメタデータは項目ごとにマージする
+        # （渡さなかった項目は前の値が残る。前の版のコードが書いた項目が残る場合の再現に使う）
         for index, doc_id in enumerate(ids):
+            old = self._rows.get(doc_id)
+            merged = {**(old["metadata"] if old else {}), **(dict(metadatas[index]) if metadatas else {})}
             self._rows[doc_id] = {
                 "document": documents[index] if documents else None,
                 "embedding": list(embeddings[index]),
-                "metadata": dict(metadatas[index]) if metadatas else {},
+                "metadata": merged,
             }
 
     add = upsert
@@ -92,11 +96,14 @@ class MemoryCollection:
             if (ids is None or doc_id in ids) and _matches(row["metadata"], where)
         ]
         rows = rows[offset:] if limit is None else rows[offset:offset + limit]
-        return {
+        out: Dict[str, Any] = {
             "ids": [doc_id for doc_id, _ in rows],
             "documents": [row["document"] for _, row in rows],
             "metadatas": [row["metadata"] for _, row in rows],
         }
+        if include and "embeddings" in include:
+            out["embeddings"] = [list(row["embedding"]) for _, row in rows]
+        return out
 
     def update(self, ids, metadatas=None, documents=None, embeddings=None) -> None:
         # 本物の Chroma と同じく、メタデータは項目ごとにマージする（渡さなかった項目は残る）

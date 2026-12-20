@@ -117,6 +117,7 @@ jobs:
           # ${{ }} を run に直接書くと、シェルが解析する前に値へ置換される。
           # 値に $(...) が入ると実行されてしまうため env: 経由で渡す。
           LIVE2D_ASSETS_BUCKET: ${{ vars.LIVE2D_ASSETS_BUCKET || 'soc-build-assets-508897596159' }}
+          SENTRY_ERROR_SAMPLE_RATE: ${{ vars.SENTRY_ERROR_SAMPLE_RATE_PROD }}
         run: |
           set -e
           pids=()
@@ -132,6 +133,7 @@ jobs:
               --build-arg NODE_ENV=production \
               --build-arg NEXT_PUBLIC_BACKEND_URL=https://${{ vars.PROD_API_DOMAIN || 'api.shukatsu-ai.jp' }} \
               --build-arg NEXT_PUBLIC_SENTRY_DSN=${{ secrets.SENTRY_DSN_FRONTEND_PROD }} \
+              --build-arg NEXT_PUBLIC_SENTRY_ERROR_SAMPLE_RATE="$SENTRY_ERROR_SAMPLE_RATE" \
               --build-arg NEXT_PUBLIC_APP_ENV=production \
               --build-arg NEXT_PUBLIC_VIDEO_UPLOAD_ORIGIN=${{ vars.PROD_VIDEO_UPLOAD_ORIGIN }} \
               --build-arg NEXT_PUBLIC_SENTRY_RELEASE=${{ github.sha }} \
