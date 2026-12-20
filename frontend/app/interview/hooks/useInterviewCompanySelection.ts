@@ -3,8 +3,6 @@ import type { WebSearchCompany } from '@/lib/interview/web-search'
 import type { SelectionScreenProps } from '../components/selection/types'
 import { mergeResolvedCompany, resolveCompanyByName } from '../utils'
 
-const COMPANY_RESOLVE_DEBOUNCE_MS = 400
-
 type Options = Pick<SelectionScreenProps,
   | 'companySourceTab'
   | 'setCompanySourceTab'
@@ -16,6 +14,7 @@ type Options = Pick<SelectionScreenProps,
   | 'interviewCompany'
   | 'setInterviewCompany'
   | 'onStartInterview'
+  | 'loadCompanies'
 >
 
 export function useInterviewCompanySelection({
@@ -29,9 +28,11 @@ export function useInterviewCompanySelection({
   interviewCompany,
   setInterviewCompany,
   onStartInterview,
+  loadCompanies,
 }: Options) {
-  // 入力中の企業名解決は親の一覧取得と同様にデバウンスし、1文字ごとの API 連打を避ける。
-  // allCompanies に名前一致がある場合は API を呼ばず、id:0 の仮選択を登録企業へ昇格させる。
+  // 入力中の企業名解決は、検索語で絞り込んだ一覧（allCompanies）から完全一致を探す。
+  // 名前解決のために別の API は呼ばない。一覧は同じ並び順で limit 50 なので、以前の解決（limit 20）の結果を含む（SOCAIAGENT-1032）。
+  // 名前一致があれば id:0 の仮選択を登録企業へ昇格させる。無ければ id:0 のまま。
   useEffect(() => {
     if (companySourceTab !== 'db') return
     const trimmed = companySearch.trim()
@@ -45,28 +46,19 @@ export function useInterviewCompanySelection({
         if (prev && prev.id > 0 && prev.name !== trimmed) return prev
         return local
       })
-      return
     }
-
-    const timer = window.setTimeout(() => {
-      void resolveCompanyByName(trimmed).then((resolved) => {
-        setInterviewCompany((prev) => mergeResolvedCompany(prev, trimmed, resolved))
-      })
-    }, COMPANY_RESOLVE_DEBOUNCE_MS)
-
-    return () => window.clearTimeout(timer)
   }, [companySearch, companySourceTab, allCompanies, setInterviewCompany])
 
   /**
-   * デバウンス待機中にロビーへ進むと resolve がキャンセルされ id:0 のまま残るため、
-   * 開始直前に登録企業解決を確定する。
+   * 一覧のデバウンス待機中・取得中にロビーへ進むと id:0 のまま残るため、開始直前に登録企業解決を確定する。
+   * 取得は一覧と共有するので、同じ検索語で API を二重に呼ばない。
    * await 中に選択が変わった場合は stale な結果で上書きしない。
    */
   const handleStartInterview = async () => {
     const trimmed = (companySearch.trim() || interviewCompany?.name || '').trim()
     if (interviewCompany && interviewCompany.id === 0 && trimmed) {
       const local = allCompanies.find((c) => c.name === trimmed)
-      const resolved = local ?? await resolveCompanyByName(trimmed, interviewCompany)
+      const resolved = local ?? await resolveCompanyByName(trimmed, interviewCompany, loadCompanies)
       setInterviewCompany((prev) => mergeResolvedCompany(prev, trimmed, resolved))
     }
     onStartInterview()
@@ -105,7 +97,7 @@ export function useInterviewCompanySelection({
       return
     }
     setInterviewCompany({ id: 0, name: result.name, description: result.description })
-    void resolveCompanyByName(result.name, { description: result.description }).then((resolved) => {
+    void resolveCompanyByName(result.name, { description: result.description }, loadCompanies).then((resolved) => {
       setInterviewCompany((prev) =>
         mergeResolvedCompany(prev, result.name, resolved),
       )

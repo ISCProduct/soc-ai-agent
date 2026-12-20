@@ -16,6 +16,7 @@ describe('SelectionScreen', () => {
   })
 
   const noop = () => {}
+  const noCompanies = async () => []
 
   function renderScreen(
     overrides: Partial<React.ComponentProps<typeof SelectionScreen>> = {},
@@ -36,6 +37,7 @@ describe('SelectionScreen', () => {
         companiesLoading={false}
         companiesLoadError={null}
         onRetryCompaniesLoad={noop}
+        loadCompanies={noCompanies}
         webSearchResults={[]}
         setWebSearchResults={noop}
         webSearchLoading={false}
@@ -79,6 +81,7 @@ describe('SelectionScreen', () => {
         companiesLoading={false}
         companiesLoadError={null}
         onRetryCompaniesLoad={noop}
+        loadCompanies={noCompanies}
         webSearchResults={[]}
         setWebSearchResults={noop}
         webSearchLoading={false}
@@ -117,6 +120,7 @@ describe('SelectionScreen', () => {
         companiesLoading={false}
         companiesLoadError={null}
         onRetryCompaniesLoad={noop}
+        loadCompanies={noCompanies}
         webSearchResults={[]}
         setWebSearchResults={noop}
         webSearchLoading={false}
@@ -364,10 +368,7 @@ describe('SelectionScreen', () => {
     })
     const registered = { id: 7, name: '開始前解決株式会社' }
 
-    global.fetch = jest.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({ companies: [registered] }),
-    }) as unknown as typeof fetch
+    const loadCompanies = jest.fn(async () => [registered])
 
     renderScreen({
       companySearch: '開始前解決株式会社',
@@ -375,6 +376,7 @@ describe('SelectionScreen', () => {
       allCompanies: [],
       setInterviewCompany,
       onStartInterview,
+      loadCompanies,
     })
 
     fireEvent.click(screen.getByRole('button', { name: '面接を開始する' }))
@@ -390,6 +392,8 @@ describe('SelectionScreen', () => {
       )
       expect(onStartInterview).toHaveBeenCalled()
     })
+    // 一覧と同じ取得（loadCompanies）で解決する。名前解決のために別の fetch はしない（SOCAIAGENT-1032）
+    expect(loadCompanies).toHaveBeenCalledWith('開始前解決株式会社')
   })
 
   // #2219: 以前は企業名の入力欄が outline を消し、薄い影だけだった。職種カードは太さ 2px 固定だった

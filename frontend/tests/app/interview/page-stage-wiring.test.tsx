@@ -55,15 +55,14 @@ let releaseResolve: (() => void) | null = null
 let scheduleCalls = 0
 
 /**
- * holdResolve: 入力した企業名の解決（/api/companies?limit=20&name=...）を止め、releaseResolve で A社(id:1) を返す。
- * 一覧には A社 を出さず（名前つきの一覧は空）、入力直後は id:0 の仮選択のままにする。
+ * holdResolve: 入力した企業名での一覧取得（/api/companies?...&name=...）を止め、releaseResolve で A社(id:1) を返す。
+ * 名前解決はこの一覧から完全一致を探す（SOCAIAGENT-1032）。初めの一覧には A社 を出さず、入力直後は id:0 の仮選択のままにする。
  */
 function mockFetch({ holdSchedule = false, holdResolve = false, hintsResponse = () => ok({ style_tags: [], top_questions: [] }) } = {}) {
   global.fetch = jest.fn((input: RequestInfo | URL) => {
     const url = String(input)
     if (holdResolve && url.startsWith('/api/companies?')) {
       if (!url.includes('name=')) return ok({ companies: companies.filter((c) => c.name !== 'A社') })
-      if (!url.includes('limit=20')) return ok({ companies: [] })
       return new Promise<Response>((resolve) => {
         releaseResolve = () => resolve({ ok: true, status: 200, json: async () => ({ companies: [companies[0]] }) } as Response)
       })

@@ -31,6 +31,7 @@ export default function SelectionScreen({
   companiesLoading,
   companiesLoadError,
   onRetryCompaniesLoad,
+  loadCompanies,
   webSearchError,
   onRetryWebSearch,
   webSearchResults,
@@ -65,6 +66,7 @@ export default function SelectionScreen({
     interviewCompany,
     setInterviewCompany,
     onStartInterview,
+    loadCompanies,
   })
 
   return (

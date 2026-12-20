@@ -23,6 +23,8 @@ export interface SelectionScreenProps {
   companiesLoading: boolean
   companiesLoadError: string | null
   onRetryCompaniesLoad: () => void
+  /** 検索語で企業一覧を取る。同じ語の取得は共有される（SOCAIAGENT-1032） */
+  loadCompanies: (term: string) => Promise<InterviewCompany[]>
   webSearchError: string | null
   onRetryWebSearch: () => void
   webSearchResults: { name: string; description: string }[]

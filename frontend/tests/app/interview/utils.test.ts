@@ -67,6 +67,25 @@ describe('resolveCompanyByName', () => {
     expect(result).toEqual({ id: 0, name: 'エラー企業' })
   })
 
+  it('load を渡すとその結果から完全一致を探し、自分では fetch しない', async () => {
+    global.fetch = jest.fn() as unknown as typeof fetch
+    const load = jest.fn().mockResolvedValue([{ id: 5, name: '共有株式会社' }])
+
+    const result = await resolveCompanyByName(' 共有株式会社 ', { description: '説明' }, load)
+
+    expect(load).toHaveBeenCalledWith('共有株式会社')
+    expect(global.fetch).not.toHaveBeenCalled()
+    expect(result).toEqual({ id: 5, name: '共有株式会社', description: '説明' })
+  })
+
+  it('load が失敗しても id=0 のフォールバックを返す', async () => {
+    const load = jest.fn().mockRejectedValue(new Error('企業一覧の取得に失敗しました'))
+
+    const result = await resolveCompanyByName('失敗企業', undefined, load)
+
+    expect(result).toEqual({ id: 0, name: '失敗企業' })
+  })
+
   it('レスポンスが ok でない場合も id=0 のフォールバックを返す', async () => {
     global.fetch = jest.fn().mockResolvedValue({ ok: false }) as unknown as typeof fetch
 
