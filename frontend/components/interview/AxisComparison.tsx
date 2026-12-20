@@ -1,10 +1,9 @@
 'use client'
 
+import { ErrorState } from '@/components/common/ErrorState'
 import { useEffect, useRef, useState } from 'react'
 import {
   Box,
-  Button,
-  CircularProgress,
   MenuItem,
   Paper,
   Stack,
@@ -15,6 +14,7 @@ import { Alert } from '@/components/common/Alert'
 import { formatDateTime } from '@/lib/i18n/format'
 import { interviewApi, type AxisComparisonResult, type InterviewTrendPoint } from '@/lib/interview'
 import { UI } from '@/lib/design/tokens'
+import { PageLoading } from '@/components/common/PageLoading'
 
 type AxisComparisonProps = {
   points: InterviewTrendPoint[]
@@ -133,14 +133,9 @@ export default function AxisComparison({ points }: AxisComparisonProps) {
             <Alert role="alert" severity="info">異なる2回を選んでください。</Alert>
           ) : null}
           {loading ? (
-            <Box sx={{ display: 'flex', justifyContent: 'center', py: 3 }} aria-busy="true">
-              <CircularProgress size={28} sx={{ color: UI.mark }} aria-label="比較を読み込み中" />
-            </Box>
+            <PageLoading message="比較を読み込み中" fullScreen={false} sx={{ minHeight: 200 }} />
           ) : error ? (
-            <Stack spacing={1} alignItems="flex-start">
-              <Alert severity="error">{error}</Alert>
-              <Button size="small" variant="outlined" onClick={() => setRetryToken((current) => current + 1)}>再試行</Button>
-            </Stack>
+            <ErrorState title={error} onRetry={() => setRetryToken((current) => current + 1)} retryLabel="再試行" />
           ) : result ? (
             <Stack spacing={1} component="ul" sx={{ listStyle: 'none', m: 0, p: 0 }}>
               {result.axes.map((axis) => (

@@ -10,6 +10,7 @@ import {
   Typography,
 } from '@mui/material'
 import { authService } from '@/lib/auth'
+import { useRequireAdminRole } from '@/app/admin/hooks/useRequireAdminRole'
 import { useRequirePlatformAdmin } from '@/lib/admin/use-require-platform-admin'
 import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContainer'
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader'
@@ -39,14 +40,12 @@ function formatDate(value?: string): string {
 }
 
 export default function PageContent() {
-  const platformReady = useRequirePlatformAdmin()
-  useEffect(() => {
-    const user = authService.getStoredUser()
-    if (!user?.is_admin) {
-      window.location.href = '/'
-    }
-  }, [])
+  const user = useRequireAdminRole('admin')
+  return user ? <AuthorizedPageContent /> : null
+}
 
+function AuthorizedPageContent() {
+  const platformReady = useRequirePlatformAdmin()
   const [organizations, setOrganizations] = useState<Organization[]>([])
   const [error, setError] = useState('')
 

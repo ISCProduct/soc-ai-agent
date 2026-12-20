@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState, type ReactNode, type RefCallback, type RefObject } from 'react'
+import { useLayoutEffect, useState, type ReactNode, type RefCallback, type RefObject } from 'react'
 import { Box } from '@mui/material'
 
 import { NIGHT_SURFACE_ATTR } from '@/lib/student-theme'
@@ -84,7 +84,8 @@ export default function SessionScreen(props: SessionScreenProps) {
   // 面接セッション中は学生下部ナビを隠す（#1569）。SelectionScreen/LobbyScreen は
   // 同じ /interview パス上の別 status なので、ここでは「このコンポーネントが
   // マウントされている間」を「セッション中」として扱う。
-  useEffect(() => {
+  // 描画の前に立てる。後だと学生画面の上部の帯が1回だけ残り、通話画面が下にずれる（SOCAIAGENT-851）。
+  useLayoutEffect(() => {
     setInterviewSessionActive(true)
     return () => setInterviewSessionActive(false)
   }, [])

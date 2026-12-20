@@ -60,7 +60,8 @@ describe('ルートごとの loading.tsx (#2084)', () => {
     const Loading = await loadingOf(route)
     render(<Loading />)
     expect(screen.getByText(message)).toBeInTheDocument()
-    expect(screen.getByRole('progressbar')).toBeInTheDocument()
+    expect(screen.getByRole('status', { name: message })).toBeInTheDocument()
+    expect(screen.queryByText(BRAND)).not.toBeInTheDocument()
   })
 
   it.each(SKELETON_ROUTES)('学生画面の /%s は、スピナーではなく、画面と同じ見出しと Skeleton を出し、読み上げで「%s」を伝える', async (route, message, title) => {
@@ -78,7 +79,7 @@ describe('ルートごとの loading.tsx (#2084)', () => {
   it('管理画面の loading.tsx は、管理画面のレイアウトの中に出るので、学生画面のブランド名を出さない', () => {
     render(<AdminLoading />)
     expect(screen.getByText('読み込み中...')).toBeInTheDocument()
-    expect(screen.getByRole('progressbar')).toBeInTheDocument()
+    expect(screen.getByRole('status', { name: '読み込み中...' })).toBeInTheDocument()
     expect(screen.queryByText(BRAND)).not.toBeInTheDocument()
   })
 })

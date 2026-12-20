@@ -1,5 +1,8 @@
+import { readdirSync, readFileSync } from 'fs'
+import { join, sep } from 'path'
 import {
   BOTTOM_NAV_HEIGHT,
+  getStudentHeaderKind,
   isCurrentNavExclusive,
   SIDEBAR_ADMIN_NAV,
   SIDEBAR_NAV_ITEMS,
@@ -65,6 +68,40 @@ describe('sidebar-nav', () => {
     it('/interview 配下（履歴以外）では /interview 側を現在地にする', () => {
       expect(isCurrentNavExclusive('/interview/session/1', '/interview', hrefs)).toBe(true)
       expect(isCurrentNavExclusive('/interview', '/interview', hrefs)).toBe(true)
+    })
+  })
+
+  describe('学生画面の上部の帯（SOCAIAGENT-851）', () => {
+    it.each([
+      ['/', 'mobile-page'],
+      ['/correlation-diagram', 'mobile-page'],
+      ['/schedule', 'page'],
+      ['/applications', 'shared'],
+      ['/interview/history', 'shared'],
+      ['/login', 'hidden'],
+    ] as const)('%s は %s', (pathname, kind) => {
+      expect(getStudentHeaderKind(pathname)).toBe(kind)
+    })
+
+    // 帯（56px）は本文の流れに入るので、100vh の画面は中身が短くても縦にはみ出す。
+    // 帯のある画面では var(--student-content-height, 100dvh) を使う。
+    it('帯が出る画面の部品は、高さに 100vh を使わない', () => {
+      const appDir = join(__dirname, '../../app')
+      // 面接の通話画面は、表示中は帯を出さない（useInterviewSessionActive）
+      const exempt = new Set(['interview/components/SessionScreen.tsx'])
+      const files = (readdirSync(appDir, { recursive: true }) as string[])
+        .filter((f) => /\.tsx?$/.test(f))
+        .map((f) => f.split(sep).join('/'))
+      const offenders = files.filter((file) => {
+        if (exempt.has(file)) return false
+        // components/ や hooks/ の下の部品は、その手前までのパスの画面で使われる
+        const segments = file.split('/').slice(0, -1)
+        const end = segments.findIndex((s) => ['components', 'hooks'].includes(s))
+        const route = '/' + (end === -1 ? segments : segments.slice(0, end)).map((s) => s.replace(/^\[.*\]$/, '1')).join('/')
+        if (getStudentHeaderKind(route) !== 'shared') return false
+        return /['"]100vh['"]/.test(readFileSync(join(appDir, file), 'utf8'))
+      })
+      expect(offenders).toEqual([])
     })
   })
 })

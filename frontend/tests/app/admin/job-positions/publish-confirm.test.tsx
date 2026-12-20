@@ -7,6 +7,10 @@ import PageContent from '@/app/admin/job-positions/page-content'
 // 未公開企業の求人の承認は、window.confirm ではなく確認ダイアログで確定してから行う（SOCAIAGENT-534）。
 // 求人管理の画面を通して、キャンセル・確定・失敗のそれぞれで PATCH とダイアログの状態を確かめる。
 
+jest.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: jest.fn() }),
+}))
+
 jest.mock('@/lib/auth', () => ({
   authService: {
     getStoredUser: () => ({ user_id: 1, email: 'admin@example.com', is_admin: true }),
