@@ -168,6 +168,12 @@ staging・本番は GitHub Actions の `Import market info` から実行しま�
 
 取得先は `disclosure2dl.edinet-fsa.go.jp` と `www.jpx.co.jp` の HTTPS です。staging は EC2 上で、本番は public IP を持つ一回限りの Fargate task で実行するので、どちらも外向き HTTPS で直接取得します。取得に失敗したときは DB に触れずに終了します。画面に値を出す場合は出典表示（EDINET（金融庁）、日本取引所グループ）の要否を確認してください。
 
+## 8. 定期取得（クロールジョブ）の実行時刻
+
+管理 API（`/api/admin/crawl-sources`）の `schedule_time`（`HH:MM`）は**日本時間**です。サーバーの時刻帯（コンテナは UTC）に関係なく、日本時間で次回の実行時刻を決めます。`weekly` の曜日（`schedule_day` 0=日〜6=土）と `monthly` の日付も日本時間で判定します。自動で作るジョブ（L1 温存 03:00・法人番号の補完 04:00・登記照合 04:30・EDINET 05:00・企業調査の索引 05:30）と、環境変数 `L1_WARM_SCHEDULE_TIME` も同じです。
+
+次回の実行時刻（`next_run_at`）は、作成・更新（`PUT /api/admin/crawl-sources/:id`）のたびと、各実行の終わりに計算し直します。
+
 ## AIエージェント向けの運用規則
 
 - 課題キーや依頼だけを根拠に実データを本番へ書き込まない。まず候補と出典を作り、dry-run結果を提示する。
