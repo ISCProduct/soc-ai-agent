@@ -158,6 +158,10 @@ func TestBuildAnalysisSummary_DoesNotCallLLMOrSaveSummary(t *testing.T) {
 	withoutAI := analysis.NewAnalysisScoringService(&mockUserWeightScoreRepo{}, &mockChatMessageRepo{}, nil, &mockConversationContextRepo{}, nil, nil, nil, nil, nil)
 	want, err := withoutAI.BuildAnalysisSummary(context.Background(), 1, "session-123")
 	assert.NoError(t, err)
+	// 適性軸の並びは計算のたびに変わる（マップの走査順）ので、揃えてから比べる
+	for _, s := range []*analysis.AnalysisSummary{want, summary} {
+		slices.SortFunc(s.AptitudeAxes, func(a, b analysis.AxisScore) int { return strings.Compare(a.Axis, b.Axis) })
+	}
 	assert.Equal(t, want, summary)
 }
 
