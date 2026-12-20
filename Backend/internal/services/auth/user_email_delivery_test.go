@@ -167,25 +167,52 @@ func TestUserEmailDelivery_再設定メールはハッシュが一致し期限�
 		{"退会していれば送らない", func() *models.User { u := base(); u.WithdrawnAt = &withdrawn; return u }(), "reset-token", false},
 		{"ユーザーがいなければ送らない", nil, "reset-token", false},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			mail := &recordingMail{}
-			d := newDelivery(&userRepoAuthStub{user: tt.user}, &memPendingRepo{}, mail, now)
-			if err := d.DeliverPasswordResetEmail(context.Background(), 8, tt.token); err != nil {
-				t.Fatalf("err = %v", err)
-			}
-			sent := mail.all()
-			if !tt.wantSent {
-				if len(sent) != 0 {
-					t.Fatalf("送った: %+v", sent)
+	// 旧形式（SOCAIAGENT-969 より前）のジョブはユーザー ID を持たないので、メールアドレスで引いて同じ照合を通す
+	deliveries := map[string]func(d *UserEmailDelivery, token string) error{
+		"ID": func(d *UserEmailDelivery, token string) error {
+			return d.DeliverPasswordResetEmail(context.Background(), 8, token)
+		},
+		"旧形式（メールアドレス）": func(d *UserEmailDelivery, token string) error {
+			return d.DeliverLegacyPasswordResetEmail(context.Background(), "db@example.com", token)
+		},
+	}
+	for how, deliver := range deliveries {
+		for _, tt := range tests {
+			t.Run(how+"/"+tt.name, func(t *testing.T) {
+				mail := &recordingMail{}
+				d := newDelivery(&userRepoAuthStub{user: tt.user}, &memPendingRepo{}, mail, now)
+				if err := deliver(d, tt.token); err != nil {
+					t.Fatalf("err = %v", err)
 				}
-				return
-			}
-			want := sentMail{"reset", "db@example.com", "", "reset-token", "https://app.example.test"}
-			if len(sent) != 1 || sent[0] != want {
-				t.Fatalf("送信 = %+v, want %+v", sent, want)
-			}
-		})
+				sent := mail.all()
+				if !tt.wantSent {
+					if len(sent) != 0 {
+						t.Fatalf("送った: %+v", sent)
+					}
+					return
+				}
+				want := sentMail{"reset", "db@example.com", "", "reset-token", "https://app.example.test"}
+				if len(sent) != 1 || sent[0] != want {
+					t.Fatalf("送信 = %+v, want %+v", sent, want)
+				}
+			})
+		}
+	}
+}
+
+// 旧形式の再設定は、ジョブのメールアドレスのユーザーが見つからなければ送らない（別人へは送らない）。
+func TestUserEmailDelivery_旧形式の再設定は該当ユーザーがいなければ送らない(t *testing.T) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	future := now.Add(time.Hour)
+	hash := hashPasswordResetToken("reset-token")
+	user := &models.User{ID: 8, Email: "db@example.com", PasswordResetTokenHash: &hash, PasswordResetExpiresAt: &future}
+	mail := &recordingMail{}
+	d := newDelivery(&userRepoAuthStub{user: user}, &memPendingRepo{}, mail, now)
+	if err := d.DeliverLegacyPasswordResetEmail(context.Background(), "other@example.com", "reset-token"); err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	if sent := mail.all(); len(sent) != 0 {
+		t.Fatalf("送った: %+v", sent)
 	}
 }
 

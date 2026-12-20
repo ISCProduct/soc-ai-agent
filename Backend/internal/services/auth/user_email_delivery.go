@@ -72,9 +72,32 @@ func (d *UserEmailDelivery) DeliverPasswordResetEmail(ctx context.Context, userI
 	if err != nil {
 		return err
 	}
+	return d.deliverPasswordReset(ctx, user, token)
+}
+
+// DeliverLegacyPasswordResetEmail は旧形式（SOCAIAGENT-969 より前）のパスワード再設定のジョブを送る。
+// 旧形式にはユーザー ID が無いので、ジョブのメールアドレスでユーザーを引き、新形式と同じくトークンを照合してから
+// DB の宛先へ送る。ローリングデプロイ中に旧タスクの API が積んだジョブを届けるためのもので、次のリリースで消す。
+func (d *UserEmailDelivery) DeliverLegacyPasswordResetEmail(ctx context.Context, email, token string) error {
+	if d.mail == nil {
+		return nil
+	}
+	user, err := d.users.GetUserByEmail(email)
+	if err != nil {
+		return err
+	}
+	return d.deliverPasswordReset(ctx, user, token)
+}
+
+// deliverPasswordReset は、トークンのハッシュが今のものと一致し、期限内で、未退会のときだけ再設定のメールを送る。
+func (d *UserEmailDelivery) deliverPasswordReset(ctx context.Context, user *models.User, token string) error {
 	if user == nil || user.IsWithdrawn() || token == "" || user.PasswordResetTokenHash == nil ||
 		*user.PasswordResetTokenHash != hashPasswordResetToken(token) ||
 		user.PasswordResetExpiresAt == nil || !d.now().Before(*user.PasswordResetExpiresAt) {
+		userID := uint(0)
+		if user != nil {
+			userID = user.ID
+		}
 		log.Printf("[UserEmailDelivery] password reset email skipped (no longer valid) user_id=%d", userID)
 		return nil
 	}

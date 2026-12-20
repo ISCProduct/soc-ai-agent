@@ -11,11 +11,11 @@ func HandleMatchingRecalcForTest(m MatchingRecalculator) asynq.HandlerFunc {
 func UserEmailHandlerForTest(taskType string, d UserEmailDeliverer) asynq.HandlerFunc {
 	switch taskType {
 	case TaskEmailVerification:
-		return handleUserEmail(taskType, d.DeliverVerificationEmail)
+		return handleUserEmail(taskType, d.DeliverVerificationEmail, nil)
 	case TaskEmailReVerification:
-		return handleUserEmail(taskType, d.DeliverReVerificationEmail)
+		return handleUserEmail(taskType, d.DeliverReVerificationEmail, nil)
 	case TaskEmailPasswordReset:
-		return handleUserEmail(taskType, d.DeliverPasswordResetEmail)
+		return handleUserEmail(taskType, d.DeliverPasswordResetEmail, d.DeliverLegacyPasswordResetEmail)
 	default:
 		return handleRegistrationEmail(d)
 	}

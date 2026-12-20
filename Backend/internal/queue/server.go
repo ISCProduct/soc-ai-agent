@@ -20,6 +20,10 @@ type UserEmailDeliverer interface {
 	DeliverReVerificationEmail(ctx context.Context, userID uint, token string) error
 	DeliverPasswordResetEmail(ctx context.Context, userID uint, token string) error
 	DeliverRegistrationEmail(ctx context.Context, token string) error
+	// DeliverLegacyPasswordResetEmail は旧形式（SOCAIAGENT-969 より前）のパスワード再設定のジョブを送る。
+	// 旧形式にはユーザー ID が無いので、メールアドレスでユーザーを引いてから、新形式と同じくトークンを照合する。
+	// 旧形式のジョブが残らなくなったら（次のリリースで）消す。
+	DeliverLegacyPasswordResetEmail(ctx context.Context, email, token string) error
 }
 
 // InterviewReportGenerator は面接レポート生成面。
@@ -85,10 +89,10 @@ func (s *Server) RegisterHandlers(email UserEmailDeliverer, interview InterviewR
 	if s == nil {
 		return
 	}
-	s.mux.HandleFunc(TaskEmailVerification, handleUserEmail(TaskEmailVerification, email.DeliverVerificationEmail))
-	s.mux.HandleFunc(TaskEmailReVerification, handleUserEmail(TaskEmailReVerification, email.DeliverReVerificationEmail))
+	s.mux.HandleFunc(TaskEmailVerification, handleUserEmail(TaskEmailVerification, email.DeliverVerificationEmail, nil))
+	s.mux.HandleFunc(TaskEmailReVerification, handleUserEmail(TaskEmailReVerification, email.DeliverReVerificationEmail, nil))
 	s.mux.HandleFunc(TaskEmailRegistration, handleRegistrationEmail(email))
-	s.mux.HandleFunc(TaskEmailPasswordReset, handleUserEmail(TaskEmailPasswordReset, email.DeliverPasswordResetEmail))
+	s.mux.HandleFunc(TaskEmailPasswordReset, handleUserEmail(TaskEmailPasswordReset, email.DeliverPasswordResetEmail, email.DeliverLegacyPasswordResetEmail))
 	s.mux.HandleFunc(TaskInterviewReport, handleInterviewReport(interview))
 	s.mux.HandleFunc(TaskDiagnosisQuality, handleDiagnosisQuality(diagnosis))
 }
@@ -134,19 +138,29 @@ func (s *Server) Shutdown() {
 	s.server.Shutdown()
 }
 
+// legacyUserEmailPayload は SOCAIAGENT-969 より前の学生向けメールのジョブのペイロード（宛先・トークンが平文）。
+// ローリングデプロイ中は旧タスクの API がこの形で積み続け、新タスクのワーカーが取り出す。
+// 宛先は使わず、ID・トークンで新形式と同じ DB の照合を通してから送る。旧形式のジョブが残らなくなったら（次のリリースで）消す。
+type legacyUserEmailPayload struct {
+	UserID uint   `json:"user_id"`
+	Email  string `json:"email"`
+	Token  string `json:"token"`
+}
+
 // handleUserEmail は学生向けメールのジョブを送る（SOCAIAGENT-969）。
-// 宛先・トークンの無い旧形式のジョブ（sealed が空）は送らずに完了する（デプロイ前に積まれたもの。利用者の再要求で送り直せる）。
+// sealed の無い旧形式のジョブは、旧ペイロードのトークンで同じ照合を通して送る（handleLegacyUserEmail）。
 // 壊れた・復号できない（別のジョブから付け替えた）ペイロードは再試行しない。
 // 返すエラーは asynq の ErrorMsg（Redis）とログに残るので、ID だけを載せ、送信エラー文中のメールアドレスは伏せる。
-func handleUserEmail(taskType string, deliver func(ctx context.Context, userID uint, token string) error) asynq.HandlerFunc {
+// legacyByEmail は、旧形式にユーザー ID が無い種別（パスワード再設定）でメールアドレスから送るためのもの。無ければ nil。
+func handleUserEmail(taskType string, deliver func(ctx context.Context, userID uint, token string) error,
+	legacyByEmail func(ctx context.Context, email, token string) error) asynq.HandlerFunc {
 	return func(ctx context.Context, t *asynq.Task) error {
 		var p UserEmailPayload
 		if err := json.Unmarshal(t.Payload(), &p); err != nil {
 			return fmt.Errorf("decode payload: %v: %w", err, asynq.SkipRetry)
 		}
 		if p.Sealed == "" {
-			log.Printf("[queue] legacy email job discarded type=%s user_id=%d", taskType, p.UserID)
-			return nil
+			return handleLegacyUserEmail(ctx, taskType, t.Payload(), deliver, legacyByEmail)
 		}
 		token, err := unseal(p.Sealed, userEmailAAD(taskType, p.UserID))
 		if err != nil {
@@ -159,20 +173,62 @@ func handleUserEmail(taskType string, deliver func(ctx context.Context, userID u
 	}
 }
 
+// handleLegacyUserEmail は旧形式の学生向けメールのジョブを送る。ユーザー ID があれば ID で、無ければ（パスワード再設定）
+// メールアドレスでユーザーを引き、どちらも配送側で今のトークンと照合してから DB の宛先へ送る。トークンの無いジョブは送らずに完了する。
+func handleLegacyUserEmail(ctx context.Context, taskType string, payload []byte,
+	deliver func(ctx context.Context, userID uint, token string) error,
+	legacyByEmail func(ctx context.Context, email, token string) error) error {
+	var legacy legacyUserEmailPayload
+	if err := json.Unmarshal(payload, &legacy); err != nil {
+		return fmt.Errorf("decode legacy payload: %v: %w", err, asynq.SkipRetry)
+	}
+	var err error
+	switch {
+	case legacy.Token == "":
+		log.Printf("[queue] legacy email job without token discarded type=%s user_id=%d", taskType, legacy.UserID)
+		return nil
+	case legacy.UserID != 0:
+		log.Printf("[queue] legacy email job type=%s user_id=%d", taskType, legacy.UserID)
+		err = deliver(ctx, legacy.UserID, legacy.Token)
+	case legacyByEmail != nil && legacy.Email != "":
+		log.Printf("[queue] legacy email job type=%s (by address)", taskType)
+		err = legacyByEmail(ctx, legacy.Email, legacy.Token)
+	default:
+		log.Printf("[queue] legacy email job without recipient discarded type=%s", taskType)
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("send legacy type=%s user_id=%d: %s", taskType, legacy.UserID, logsafe.RedactEmails(err.Error()))
+	}
+	return nil
+}
+
 // handleRegistrationEmail は仮登録のメールのジョブを送る（SOCAIAGENT-969）。扱いは handleUserEmail と同じ。
+// 旧形式（宛先・トークンが平文）は、トークンで仮登録を引いて DB の宛先へ送る（旧ペイロードの宛先は使わない）。
 func handleRegistrationEmail(email UserEmailDeliverer) asynq.HandlerFunc {
 	return func(ctx context.Context, t *asynq.Task) error {
 		var p RegistrationEmailPayload
 		if err := json.Unmarshal(t.Payload(), &p); err != nil {
 			return fmt.Errorf("decode payload: %v: %w", err, asynq.SkipRetry)
 		}
+		token := ""
 		if p.Sealed == "" {
-			log.Printf("[queue] legacy email job discarded type=%s", TaskEmailRegistration)
-			return nil
-		}
-		token, err := unseal(p.Sealed, registrationEmailAAD())
-		if err != nil {
-			return fmt.Errorf("unseal registration: %v: %w", err, asynq.SkipRetry)
+			var legacy legacyUserEmailPayload
+			if err := json.Unmarshal(t.Payload(), &legacy); err != nil {
+				return fmt.Errorf("decode legacy payload: %v: %w", err, asynq.SkipRetry)
+			}
+			if legacy.Token == "" {
+				log.Printf("[queue] legacy email job without token discarded type=%s", TaskEmailRegistration)
+				return nil
+			}
+			log.Printf("[queue] legacy email job type=%s", TaskEmailRegistration)
+			token = legacy.Token
+		} else {
+			var err error
+			token, err = unseal(p.Sealed, registrationEmailAAD())
+			if err != nil {
+				return fmt.Errorf("unseal registration: %v: %w", err, asynq.SkipRetry)
+			}
 		}
 		if err := email.DeliverRegistrationEmail(ctx, token); err != nil {
 			return fmt.Errorf("send registration: %s", logsafe.RedactEmails(err.Error()))

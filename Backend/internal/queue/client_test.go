@@ -25,6 +25,9 @@ func (s *stubEmail) DeliverVerificationEmail(context.Context, uint, string) erro
 func (s *stubEmail) DeliverReVerificationEmail(context.Context, uint, string) error { return nil }
 func (s *stubEmail) DeliverPasswordResetEmail(context.Context, uint, string) error  { return nil }
 func (s *stubEmail) DeliverRegistrationEmail(context.Context, string) error         { return nil }
+func (s *stubEmail) DeliverLegacyPasswordResetEmail(context.Context, string, string) error {
+	return nil
+}
 
 type stubInterview struct {
 	calls atomic.Int32

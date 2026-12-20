@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -51,6 +52,11 @@ func (s *stubUserEmail) DeliverPasswordResetEmail(_ context.Context, userID uint
 
 func (s *stubUserEmail) DeliverRegistrationEmail(_ context.Context, token string) error {
 	return s.record(userEmailCall{"registration", 0, token})
+}
+
+// DeliverLegacyPasswordResetEmail は旧形式の再設定。種別にメールアドレスを付けて記録する。
+func (s *stubUserEmail) DeliverLegacyPasswordResetEmail(_ context.Context, email, token string) error {
+	return s.record(userEmailCall{"legacy-reset:" + email, 0, token})
 }
 
 func (s *stubUserEmail) snapshot() []userEmailCall {
@@ -209,25 +215,59 @@ func TestUserEmailJobs_暗号鍵が無ければ投入しない(t *testing.T) {
 	}
 }
 
-func TestUserEmailHandlers_旧形式のジョブは送らずに完了する(t *testing.T) {
+// ローリングデプロイ中に旧タスクの API が積んだ旧形式のジョブ（宛先・トークンが平文）も、捨てずに配送へ渡す。
+// 配送はユーザー ID（再設定はメールアドレス）とトークンで、新形式と同じく DB の照合を通してから DB の宛先へ送る。
+func TestUserEmailHandlers_旧形式のジョブも配送の照合へ渡す(t *testing.T) {
 	t.Setenv("TOKEN_ENCRYPTION_KEY", "test-sealing-key")
-	stub := &stubUserEmail{}
-	legacy := map[string]string{
-		queue.TaskEmailVerification:   `{"user_id":1,"email":"a@example.com","name":"A","token":"t","app_url":"http://x"}`,
-		queue.TaskEmailReVerification: `{"user_id":1,"email":"a@example.com","name":"A","token":"t","app_url":"http://x"}`,
-		queue.TaskEmailPasswordReset:  `{"email":"a@example.com","token":"t","app_url":"http://x"}`,
-		queue.TaskEmailRegistration:   `{"email":"a@example.com","token":"t"}`,
+	tests := []struct {
+		typ, payload string
+		want         []userEmailCall
+	}{
+		{queue.TaskEmailVerification, `{"user_id":1,"email":"a@example.com","name":"A","token":"t1","app_url":"http://x"}`,
+			[]userEmailCall{{"verification", 1, "t1"}}},
+		{queue.TaskEmailReVerification, `{"user_id":2,"email":"a@example.com","name":"A","token":"t2","app_url":"http://x"}`,
+			[]userEmailCall{{"reverification", 2, "t2"}}},
+		{queue.TaskEmailPasswordReset, `{"email":"a@example.com","token":"t3","app_url":"http://x"}`,
+			[]userEmailCall{{"legacy-reset:a@example.com", 0, "t3"}}},
+		{queue.TaskEmailRegistration, `{"email":"a@example.com","token":"t4"}`,
+			[]userEmailCall{{"registration", 0, "t4"}}},
+		// トークンの無い旧形式は、照合できないので送らずに完了する
+		{queue.TaskEmailVerification, `{"user_id":1,"email":"a@example.com"}`, nil},
+		{queue.TaskEmailPasswordReset, `{"email":"a@example.com"}`, nil},
+		{queue.TaskEmailRegistration, `{"email":"a@example.com"}`, nil},
+		// 宛先の手がかりが無い再設定（ユーザー ID もメールアドレスも無い）も送らない
+		{queue.TaskEmailPasswordReset, `{"token":"t5"}`, nil},
 	}
-	for typ, payload := range legacy {
-		t.Run(typ, func(t *testing.T) {
-			err := queue.UserEmailHandlerForTest(typ, stub).ProcessTask(context.Background(), asynq.NewTask(typ, []byte(payload)))
+	for _, tt := range tests {
+		t.Run(tt.typ+" "+tt.payload, func(t *testing.T) {
+			stub := &stubUserEmail{}
+			err := queue.UserEmailHandlerForTest(tt.typ, stub).ProcessTask(context.Background(), asynq.NewTask(tt.typ, []byte(tt.payload)))
 			if err != nil {
-				t.Fatalf("err=%v, want nil（送らずに完了。archived に残さない）", err)
+				t.Fatalf("err=%v, want nil", err)
+			}
+			if got := stub.snapshot(); !slices.Equal(got, tt.want) {
+				t.Fatalf("配送 = %+v, want %+v", got, tt.want)
 			}
 		})
 	}
-	if calls := stub.snapshot(); len(calls) != 0 {
-		t.Fatalf("旧形式のジョブで送信が呼ばれた: %+v", calls)
+}
+
+// 旧形式でも、送信エラーは再試行させ、エラー文にメールアドレスを残さない。
+func TestUserEmailHandlers_旧形式の送信エラーは再試行させ宛先を残さない(t *testing.T) {
+	t.Setenv("TOKEN_ENCRYPTION_KEY", "test-sealing-key")
+	stub := &stubUserEmail{fail: errors.New("smtp rcpt failed: a@example.com")}
+	for typ, payload := range map[string]string{
+		queue.TaskEmailVerification:  `{"user_id":1,"email":"a@example.com","token":"t"}`,
+		queue.TaskEmailPasswordReset: `{"email":"a@example.com","token":"t"}`,
+		queue.TaskEmailRegistration:  `{"email":"a@example.com","token":"t"}`,
+	} {
+		err := queue.UserEmailHandlerForTest(typ, stub).ProcessTask(context.Background(), asynq.NewTask(typ, []byte(payload)))
+		if err == nil || errors.Is(err, asynq.SkipRetry) {
+			t.Fatalf("%s: err=%v, want 再試行させるエラー", typ, err)
+		}
+		if strings.Contains(err.Error(), "a@example.com") {
+			t.Fatalf("%s: エラー文にメールアドレスが残った: %v", typ, err)
+		}
 	}
 }
 
