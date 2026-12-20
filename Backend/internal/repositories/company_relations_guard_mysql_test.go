@@ -47,6 +47,8 @@ func TestCompanyRelationsGuardMySQL(t *testing.T) {
 			PRIMARY KEY (id),
 			KEY idx_ces_company_id (company_id)
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+		// インデックスは本番と同じにする（ORDER BY が無いので、並び順は実行計画しだい）。外部キーは
+		// 存在しない企業 ID の行を試すため付けない。
 		`CREATE TABLE company_relations (
 			id bigint unsigned NOT NULL AUTO_INCREMENT,
 			parent_id bigint unsigned DEFAULT NULL,
@@ -56,7 +58,16 @@ func TestCompanyRelationsGuardMySQL(t *testing.T) {
 			relation_type varchar(50) NOT NULL,
 			is_active tinyint(1) DEFAULT 1,
 			deleted_at datetime(3) DEFAULT NULL,
-			PRIMARY KEY (id)
+			PRIMARY KEY (id),
+			KEY idx_company_relations_parent_id (parent_id),
+			KEY idx_company_relations_child_id (child_id),
+			KEY idx_company_relations_from_id (from_id),
+			KEY idx_company_relations_to_id (to_id),
+			KEY idx_company_relations_deleted_at (deleted_at),
+			KEY idx_company_relations_active_parent (is_active, parent_id),
+			KEY idx_company_relations_active_child (is_active, child_id),
+			KEY idx_company_relations_active_from (is_active, from_id),
+			KEY idx_company_relations_active_to (is_active, to_id)
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 		// 1,2: 自動収集の draft（ゲスト投稿ではないので出る） 3: 公開済み
 		// 4: 停止中 5: 審査前のゲスト投稿（フラグ） 6: 審査前のゲスト投稿（submissions の行だけ）
@@ -72,6 +83,7 @@ func TestCompanyRelationsGuardMySQL(t *testing.T) {
 			(8, '却下ゲスト', 0, 'published', 1)`,
 		`INSERT INTO company_entry_submissions (company_id) VALUES (6), (7), (8)`,
 		// 資本関係は parent/child、取引関係は from/to だけを使う（残りの端点は NULL）。
+		// 審査前のゲスト投稿と停止中の企業は、どちらも4端点すべてに一度は置く。
 		`INSERT INTO company_relations (id, parent_id, child_id, from_id, to_id, relation_type, is_active, deleted_at) VALUES
 			(1, 1, 2, NULL, NULL, 'capital_subsidiary', 1, NULL),
 			(2, NULL, NULL, 1, 3, 'business', 1, NULL),
@@ -90,7 +102,11 @@ func TestCompanyRelationsGuardMySQL(t *testing.T) {
 			(15, 1, 2, 3, 7, 'business', 1, NULL),
 			(16, 1, 2, 3, 5, 'business', 1, NULL),
 			(17, NULL, NULL, NULL, NULL, 'business', 1, NULL),
-			(18, NULL, 99, NULL, NULL, 'capital_subsidiary', 1, NULL)`,
+			(18, NULL, 99, NULL, NULL, 'capital_subsidiary', 1, NULL),
+			(19, 1, 5, NULL, NULL, 'capital_subsidiary', 1, NULL),
+			(20, NULL, NULL, 6, 1, 'business', 1, NULL),
+			(21, 4, 1, NULL, NULL, 'capital_subsidiary', 1, NULL),
+			(22, NULL, NULL, 1, 4, 'business', 1, NULL)`,
 	}
 	for _, s := range stmts {
 		if err := db.Exec(s).Error; err != nil {
