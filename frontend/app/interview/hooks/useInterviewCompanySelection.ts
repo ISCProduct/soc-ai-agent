@@ -79,7 +79,7 @@ export function useInterviewCompanySelection({
       if (local) {
         setInterviewCompany(local)
       } else {
-        // 即時は id=0 の仮選択。DB 解決は上記 useEffect でデバウンス
+        // 即時は id=0 の仮選択。一覧の取得（デバウンスつき）が届いたら、上記 useEffect が完全一致で解決する
         setInterviewCompany({ id: 0, name: value.trim() })
       }
       return
