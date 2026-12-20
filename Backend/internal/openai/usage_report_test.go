@@ -106,3 +106,26 @@ func TestReportUsageVariantsFillPromptVersion(t *testing.T) {
 		})
 	}
 }
+
+// 音声の利用量は、OpenAI 以外で読み上げた行（Amazon Polly）だけ提供元を上書きする（SOCAIAGENT-999）。
+// 上書きしなければ今までどおり音声の Provider を記録する。
+func TestReportAudioUsage_Provider(t *testing.T) {
+	tests := []struct {
+		name     string
+		provider string
+		want     string
+	}{
+		{name: "未指定なら音声の Provider", provider: "", want: "openai"},
+		{name: "指定すればそれを記録", provider: "aws-polly", want: "aws-polly"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var got Usage
+			cli := &Client{audioProvider: "openai", OnUsage: func(u Usage) { got = u }}
+			cli.ReportAudioUsage(context.Background(), AudioUsage{Model: "m", Characters: 3, Provider: tt.provider})
+			if got.Provider != tt.want {
+				t.Fatalf("Provider=%q, want %q", got.Provider, tt.want)
+			}
+		})
+	}
+}

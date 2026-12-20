@@ -1,7 +1,7 @@
 'use client'
 
+import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { Button, Dialog, DialogActions, DialogContent, DialogTitle, Typography } from '@mui/material'
-import { Alert } from '@/components/common/Alert'
 
 type DeleteAccountDialogProps = {
   open: boolean
@@ -9,12 +9,13 @@ type DeleteAccountDialogProps = {
   deleting: boolean
   /** 退会に失敗したときの文言。ダイアログの中に出す（裏の画面に出すと見えない）。 */
   error?: string
+  onDismissError: () => void
   onClose: () => void
   onConfirm: () => void
 }
 
 /** アカウントの退会の確認ダイアログ（#2212） */
-export function DeleteAccountDialog({ open, deleting, error, onClose, onConfirm }: DeleteAccountDialogProps) {
+export function DeleteAccountDialog({ open, deleting, error, onDismissError, onClose, onConfirm }: DeleteAccountDialogProps) {
   // 処理の最中に閉じると、結果（失敗の文言・ログイン画面への移動）を待たずに画面へ戻ってしまう。
   // 成功すると画面ごと移動し、失敗すると開いたまま中に文言を出す。
   const handleClose = () => {
@@ -26,9 +27,7 @@ export function DeleteAccountDialog({ open, deleting, error, onClose, onConfirm 
       <DialogTitle id="account-delete-title">アカウントを退会しますか？</DialogTitle>
       <DialogContent>
         {error && (
-          <Alert severity="error" sx={{ mb: 2 }}>
-            {error}
-          </Alert>
+          <ErrorAlert error={error} sx={{ mb: 2 }} onClose={onDismissError} />
         )}
         <Typography variant="body2" color="text.secondary">
           退会後すぐにログインできなくなり、サービス上でのデータ閲覧もできなくなります。

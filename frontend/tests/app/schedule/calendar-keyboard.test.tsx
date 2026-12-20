@@ -76,7 +76,7 @@ describe('予定画面のカレンダーのキーボード操作', () => {
 describe('予定画面のカレンダーの矢印キーでの移動', () => {
   const dateLabel = (d: Date) => `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日、予定を追加`
   const dayButtons = () => screen.getAllByRole('button', { name: /^\d+年\d+月\d+日、予定を追加$/ })
-  const heading = (d: Date) => `${d.getFullYear()}年 ${d.getMonth() + 1}月`
+  const monthHeading = (d: Date) => `${d.getFullYear()}年${d.getMonth() + 1}月`
   const today = () => new Date(now.getFullYear(), now.getMonth(), now.getDate())
   const offset = (base: Date, days: number) => new Date(base.getFullYear(), base.getMonth(), base.getDate() + days)
 
@@ -117,7 +117,7 @@ describe('予定画面のカレンダーの矢印キーでの移動', () => {
 
     const target = offset(today(), days)
     await waitFor(() => expect(screen.getByRole('button', { name: dateLabel(target) })).toHaveFocus())
-    expect(screen.getByText(heading(target))).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: monthHeading(target) })).toBeInTheDocument()
     expect(dayButtons().filter((b) => b.tabIndex === 0)).toEqual([screen.getByRole('button', { name: dateLabel(target) })])
   })
 
@@ -146,7 +146,7 @@ describe('予定画面のカレンダーの矢印キーでの移動', () => {
       await waitFor(() => expect(screen.getByRole('button', { name: dateLabel(expected) })).toHaveFocus())
     }
     expect(target.getMonth()).not.toBe(now.getMonth())
-    expect(screen.getByText(heading(target))).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: monthHeading(target) })).toBeInTheDocument()
   })
 
   it('PageDown・PageUp で、次・前の月の同じ日（無ければ月末）へ移る', async () => {
@@ -157,7 +157,7 @@ describe('予定画面のカレンダーの矢印キーでの移動', () => {
     const lastOfNext = new Date(now.getFullYear(), now.getMonth() + 2, 0).getDate()
     const next = new Date(now.getFullYear(), now.getMonth() + 1, Math.min(now.getDate(), lastOfNext))
     await waitFor(() => expect(screen.getByRole('button', { name: dateLabel(next) })).toHaveFocus())
-    expect(screen.getByText(heading(next))).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: monthHeading(next) })).toBeInTheDocument()
 
     fireEvent.keyDown(document.activeElement as Element, { key: 'PageUp' })
     const lastOfThis = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate()
@@ -197,7 +197,7 @@ describe('予定画面のカレンダーの矢印キーでの移動', () => {
     const nextMonth = screen.getByRole('button', { name: '次の月' })
     nextMonth.focus()
     fireEvent.click(nextMonth)
-    await screen.findByText(heading(new Date(saturday.getFullYear(), saturday.getMonth() + 1, 1)))
+    await screen.findByRole('heading', { name: monthHeading(new Date(saturday.getFullYear(), saturday.getMonth() + 1, 1)) })
     expect(nextMonth).toHaveFocus()
   })
 

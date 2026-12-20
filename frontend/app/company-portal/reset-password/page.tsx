@@ -14,6 +14,7 @@ import {
 } from '@mui/material'
 import Link from 'next/link'
 import { companyAuthService, validateNewPassword } from '@/lib/company/auth'
+import { PageLoading } from '@/components/common/PageLoading'
 
 function ResetPasswordContent() {
   const router = useRouter()
@@ -118,11 +119,7 @@ function ResetPasswordContent() {
 export default function CompanyPortalResetPasswordPage() {
   return (
     <Suspense
-      fallback={(
-        <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '100vh' }}>
-          <CircularProgress />
-        </Box>
-      )}
+      fallback={<PageLoading message="パスワード再設定画面を読み込み中" sx={{ bgcolor: 'background.default' }} />}
     >
       <ResetPasswordContent />
     </Suspense>

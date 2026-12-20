@@ -433,13 +433,23 @@ func (s *InterviewService) saveFollowUpQuestionText(sessionID uint, directive *q
 // speakReply は面接官の返答を読み上げ音声にする。
 // 企業名は読み仮名に置換して誤読を防ぐ（表示用のaiTextはそのまま保持）。
 // TTS失敗時もターンは中断させず、音声なし（テキストのみ）で返す（#910）。
+// TTS_PROVIDER=polly なら Polly を先に使い、失敗したら下の OpenAI の経路で読み上げる（SOCAIAGENT-999）。
 func (s *InterviewService) speakReply(
 	ctx context.Context,
 	session *models.InterviewSession,
 	aiText, companyName, companyReading string,
 ) ([]byte, aifailover.Outcome) {
-	voice := ttsVoiceForInterviewer(session.InterviewerGender, session.Language)
 	ttsText := applyCompanyReadingForTTS(aiText, companyName, companyReading)
+	if s.polly != nil {
+		audio, used, err := s.speakPolly(ctx, ttsText, session.InterviewerGender, session.Language)
+		if used && err == nil {
+			return audio, aifailover.Outcome{}
+		}
+		if err != nil {
+			log.Printf("[Interview] polly tts error（OpenAI で読み上げます）: %v", err)
+		}
+	}
+	voice := ttsVoiceForInterviewer(session.InterviewerGender, session.Language)
 	ttsStart := time.Now()
 	audio, ttsOutcome, err := s.speak(ctx, ttsText, voice)
 	// 失敗しても課金されている可能性があるため、成否に関わらず記録する（#1294）。

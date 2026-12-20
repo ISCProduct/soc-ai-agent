@@ -1,31 +1,41 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { ErrorState } from '@/components/common/ErrorState'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { Box, Button, LinearProgress, Paper, Stack, Typography } from '@mui/material'
-import { Alert } from '@/components/common/Alert'
 import { ListSkeleton } from '@/components/common/ListSkeleton'
 import { BottomNavSpacer } from '@/components/common/BottomNavSpacer'
 import { getResultsPathOrChat } from '@/lib/results-navigation'
-import { assessmentApi, type AssessmentResult } from '@/lib/assessments'
+import { AssessmentApiError, assessmentApi, type AssessmentResult } from '@/lib/assessments'
 
 export default function PageContent() {
   const { sessionId } = useParams<{ sessionId: string }>()
   const router = useRouter()
   const [result, setResult] = useState<AssessmentResult | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<{ message: string; retryable: boolean } | null>(null)
+  const requestId = useRef(0)
 
   const load = useCallback(async () => {
+    const id = ++requestId.current
+    setResult(null)
     setError(null)
     try {
-      setResult(await assessmentApi<AssessmentResult>(`/sessions/${sessionId}/result`))
-    } catch {
-      setError('結果を読み込めませんでした')
+      const data = await assessmentApi<AssessmentResult>(`/sessions/${sessionId}/result`)
+      if (id === requestId.current) setResult(data)
+    } catch (e) {
+      if (id !== requestId.current) return
+      const missing = e instanceof AssessmentApiError && e.status === 404
+      setError({
+        message: missing ? 'この結果は見つかりませんでした。まだ提出していない可能性があります' : '結果を読み込めませんでした',
+        retryable: !missing,
+      })
     }
   }, [sessionId])
 
   useEffect(() => {
     void load()
+    return () => { ++requestId.current }
   }, [load])
 
   return (
@@ -35,12 +45,7 @@ export default function PageContent() {
       </Typography>
 
       {error ? (
-        <Alert
-          severity="error"
-          action={<Button color="inherit" size="small" onClick={() => void load()}>再読み込み</Button>}
-        >
-          {error}
-        </Alert>
+        <ErrorState title={error.message} onRetry={error.retryable ? () => void load() : undefined} />
       ) : !result ? (
         <ListSkeleton rows={3} label="結果を読み込み中" />
       ) : (

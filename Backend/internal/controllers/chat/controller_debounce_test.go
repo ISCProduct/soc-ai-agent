@@ -14,7 +14,7 @@ func TestScheduleBackgroundMatching_CancelsOldTimer(t *testing.T) {
 	c := &ChatController{}
 
 	// 1回目のスケジュール
-	c.scheduleBackgroundMatching(1, "session-1")
+	c.scheduleBackgroundMatching(1, 0, "session-1")
 	first, ok := c.matchingTimers.Load("session-1")
 	if !ok {
 		t.Fatal("1回目のタイマーが登録されていない")
@@ -22,7 +22,7 @@ func TestScheduleBackgroundMatching_CancelsOldTimer(t *testing.T) {
 	firstTimer := first.(*time.Timer)
 
 	// 2回目のスケジュール（1回目はキャンセルされるべき）
-	c.scheduleBackgroundMatching(1, "session-1")
+	c.scheduleBackgroundMatching(1, 0, "session-1")
 	second, ok := c.matchingTimers.Load("session-1")
 	if !ok {
 		t.Fatal("2回目のタイマーが登録されていない")
@@ -44,8 +44,8 @@ func TestScheduleBackgroundMatching_CancelsOldTimer(t *testing.T) {
 func TestScheduleBackgroundMatching_DifferentSessionsAreIndependent(t *testing.T) {
 	c := &ChatController{}
 
-	c.scheduleBackgroundMatching(1, "session-a")
-	c.scheduleBackgroundMatching(2, "session-b")
+	c.scheduleBackgroundMatching(1, 0, "session-a")
+	c.scheduleBackgroundMatching(2, 0, "session-b")
 
 	timerA, okA := c.matchingTimers.Load("session-a")
 	timerB, okB := c.matchingTimers.Load("session-b")
@@ -78,7 +78,7 @@ func TestScheduleBackgroundMatching_MultipleCallsReplaceTimer(t *testing.T) {
 
 	const n = 5
 	for i := range n {
-		c.scheduleBackgroundMatching(uint(i+1), "session-debounce")
+		c.scheduleBackgroundMatching(uint(i+1), 0, "session-debounce")
 	}
 
 	// 1エントリのみ存在するはず
