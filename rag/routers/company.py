@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import logging
+import time
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, BackgroundTasks, HTTPException
 
 from models import (
     CompanyContextRequest,
@@ -11,6 +12,7 @@ from models import (
     CompanyHintsRequest,
     CompanyHintsResponse,
 )
+from services.cache import get_hints_result, hints_result_key, put_hints_result
 from services.chunking import split_and_embed
 from services.sanitize import _sanitize_company_name_for_query, _sanitize_job_title
 from vector_store import build_cache_key, upsert_by_doc_type
@@ -20,15 +22,67 @@ logger = logging.getLogger("main")
 router = APIRouter()
 
 
-@router.post("/company/hints", response_model=CompanyHintsResponse)
-def company_hints(request: CompanyHintsRequest) -> CompanyHintsResponse:
+def _write_hints_context(cache_key: str, company_context: str) -> None:
+    """概要を Chroma へ書く。応答の後（BackgroundTasks）で動き、失敗は応答に影響させずログに残す。"""
     import main as m
 
+    started = time.monotonic()
+    try:
+        m.set_cached_context(
+            cache_key,
+            [company_context],
+            source="company_brief",
+            doc_type="interview_hints",
+        )
+    except Exception:
+        # set_cached_context は自分で握ってログを出すが、それ以外の失敗も応答の後なので握ってログに残す
+        logger.exception("hints bg write failed key=%s", cache_key)
+    finally:
+        # Chroma の書き込み待ちを、応答の時間と分けて見る（SOCAIAGENT-1030）
+        logger.info("hints bg write ms=%d", _ms_since(started))
+
+
+@router.post("/company/hints", response_model=CompanyHintsResponse)
+def company_hints(request: CompanyHintsRequest, background_tasks: BackgroundTasks) -> CompanyHintsResponse:
+    started = time.monotonic()
     # 入力値サニタイズ（#331: クエリインジェクション対策）
     safe_company_name = _sanitize_company_name_for_query(request.company_name)
     # 職種もプロンプトへ入る（hints.py の「職種:」は囲みブロックの外＝信頼領域）。
     # 他の呼び出し元は全て _sanitize_job_title を通しており、ここだけ抜けていた(#1591)。
     role_label = _sanitize_job_title(request.position) if request.position else "一般職"
+
+    # 同じ（企業名, 職種, 概要）の結果を覚えていれば、Chroma も AI も呼ばずに返す（SOCAIAGENT-1030）。
+    # キーにはサニタイズ前の企業名を入れて、表記違いの企業が同じキーにならないようにする（#938 と同じ）
+    result_key = hints_result_key(request.company_name, role_label, request.company_context)
+    remembered = get_hints_result(result_key)
+    if remembered is not None:
+        _log_hints_done(True, request.company_context, 0, started)
+        return remembered
+
+    llm_started = time.monotonic()
+    result = _build_hints(request, safe_company_name, role_label, background_tasks)
+    put_hints_result(result_key, result)
+    _log_hints_done(False, request.company_context, _ms_since(llm_started), started)
+    return result
+
+
+def _ms_since(started: float) -> int:
+    return int((time.monotonic() - started) * 1000)
+
+
+def _log_hints_done(lru_hit: bool, company_context: str, llm_ms: int, started: float) -> None:
+    # 当たり率と AI の時間を見る（SOCAIAGENT-1030）。企業名・概要の本文は出さない
+    logger.info(
+        "hints done lru_hit=%s context=%s llm_ms=%d total_ms=%d",
+        lru_hit, bool(company_context), llm_ms, _ms_since(started),
+    )
+
+
+def _build_hints(
+        request: CompanyHintsRequest, safe_company_name: str, role_label: str, background_tasks: BackgroundTasks,
+) -> CompanyHintsResponse:
+    import main as m
+
     # #938: キャッシュキーはサニタイズ前の企業名のハッシュで衝突回避する
     cache_key = build_cache_key(
         "interview_hints", safe_company_name, role_label, company_original=request.company_name
@@ -40,13 +94,12 @@ def company_hints(request: CompanyHintsRequest) -> CompanyHintsResponse:
 
     # Backend 共有 brief があれば Search せず構造化（Phase 1B）
     if request.company_context:
-        m.set_cached_context(
-            cache_key,
-            [request.company_context],
-            source="company_brief",
-            doc_type="interview_hints",
-        )
-        return m._parse_hints_from_text(safe_company_name, role_label, request.company_context)
+        result = m._parse_hints_from_text(safe_company_name, role_label, request.company_context)
+        # Chroma への書き込みは応答の後に回す（SOCAIAGENT-1030）。裏の企業調査と重なると書き込みが
+        # 長く待たされ、応答がそのぶん遅れていた。書いた概要は、概要なしで呼ばれたときの検索に使われる。
+        # 呼び出し元が先に切断しても BackgroundTasks は走る（tests/test_hints_speed.py で実サーバーで確認）
+        background_tasks.add_task(_write_hints_context, cache_key, request.company_context)
+        return result
 
     # キャッシュヒット: そのまま構造化して返す（自キー→履歴書レビュー側キーの順で確認）
     retrieved = m.get_cached_context(

@@ -58,8 +58,12 @@ let scheduleCalls = 0
  * holdResolve: 入力した企業名の解決（/api/companies?limit=20&name=...）を止め、releaseResolve で A社(id:1) を返す。
  * 一覧には A社 を出さず（名前つきの一覧は空）、入力直後は id:0 の仮選択のままにする。
  */
-function mockFetch({ holdSchedule = false, holdResolve = false, hintsResponse = () => ok({ style_tags: [], top_questions: [] }) } = {}) {
-  global.fetch = jest.fn((input: RequestInfo | URL) => {
+function mockFetch({
+  holdSchedule = false,
+  holdResolve = false,
+  hintsResponse = (_init?: RequestInit) => ok({ style_tags: [], top_questions: [] }),
+}: { holdSchedule?: boolean, holdResolve?: boolean, hintsResponse?: (init?: RequestInit) => Promise<Response> } = {}) {
+  global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     if (holdResolve && url.startsWith('/api/companies?')) {
       if (!url.includes('name=')) return ok({ companies: companies.filter((c) => c.name !== 'A社') })
@@ -79,7 +83,7 @@ function mockFetch({ holdSchedule = false, holdResolve = false, hintsResponse = 
       return ok(url.includes('/companies/1/') ? { positions: [{ id: 11, title: 'A社の組込みエンジニア' }] } : { positions: [] })
     }
     if (url.startsWith('/api/companies?')) return ok({ companies })
-    if (url === '/api/companies/interview-hints') return hintsResponse()
+    if (url === '/api/companies/interview-hints') return hintsResponse(init)
     return ok({})
   }) as unknown as typeof fetch
 }
@@ -309,5 +313,90 @@ describe('面接ページ: 段階と募集職種の配線', () => {
     await waitFor(() => expect(screen.queryByRole('radio', { name: 'A社の組込みエンジニア' })).not.toBeInTheDocument())
     const positions = screen.getByRole('radiogroup', { name: '応募職種' })
     expect(within(positions).getAllByRole('radio')[0]).toHaveAttribute('aria-checked', 'true')
+  })
+})
+
+// SOCAIAGENT-1030: 面接傾向のヒントは企業が確定したときだけ読み、前の呼び出しは中断する
+describe('面接ページ: 面接傾向ヒントの読み込み', () => {
+  const originalFetch = global.fetch
+  beforeEach(() => {
+    mockSearchParams = new URLSearchParams()
+    releaseSchedule = null
+    releaseResolve = null
+    window.sessionStorage.clear()
+  })
+  afterEach(() => { global.fetch = originalFetch })
+
+  const hintsCalls = () => jest.mocked(global.fetch).mock.calls.filter(([url]) => url === '/api/companies/interview-hints')
+  /** ヒントの 0.6 秒の待ちを十分に過ぎるまで待つ */
+  const waitPastHintsDebounce = () => act(async () => { await new Promise((r) => setTimeout(r, 900)) })
+
+  it('企業名を入力している間は呼ばず、登録企業に解決したら1回だけ呼ぶ', async () => {
+    mockFetch({ holdResolve: true })
+    render(<PageContent />)
+    await screen.findByRole('button', { name: 'B社' })
+    const input = screen.getByRole('textbox', { name: '企業名' })
+    fireEvent.change(input, { target: { value: 'A' } })
+    fireEvent.change(input, { target: { value: 'A社' } })
+    await waitFor(() => expect(releaseResolve).not.toBeNull(), { timeout: 2000 })
+    await waitPastHintsDebounce()
+    expect(hintsCalls()).toHaveLength(0)
+
+    await act(async () => { releaseResolve?.() })
+    await waitFor(() => expect(hintsCalls()).toHaveLength(1), { timeout: 2000 })
+    expect(JSON.parse(String(hintsCalls()[0][1]?.body))).toMatchObject({ company_name: 'A社' })
+  })
+
+  it('未登録の企業名は選択画面では呼ばず、ロビーへ進んだら呼ぶ', async () => {
+    mockFetch()
+    render(<PageContent />)
+    await screen.findByRole('button', { name: 'B社' })
+    fireEvent.change(screen.getByRole('textbox', { name: '企業名' }), { target: { value: '未登録テスト社' } })
+    await waitPastHintsDebounce()
+    await waitPastHintsDebounce()
+    expect(hintsCalls()).toHaveLength(0)
+
+    fireEvent.click(screen.getByRole('button', { name: '面接を開始する' }))
+    await screen.findByTestId('lobby')
+    await waitFor(() => expect(hintsCalls()).toHaveLength(1), { timeout: 2000 })
+    expect(JSON.parse(String(hintsCalls()[0][1]?.body))).toMatchObject({ company_name: '未登録テスト社' })
+  })
+
+  it('未登録の企業名でロビーへ進んでから選択画面へ戻っても、読んだヒントを消さない', async () => {
+    mockFetch({ hintsResponse: () => ok({ style_tags: ['未登録の傾向'], top_questions: [] }) })
+    render(<PageContent />)
+    await screen.findByRole('button', { name: 'B社' })
+    fireEvent.change(screen.getByRole('textbox', { name: '企業名' }), { target: { value: '未登録テスト社' } })
+    fireEvent.click(screen.getByRole('button', { name: '面接を開始する' }))
+    await screen.findByTestId('lobby')
+    await waitFor(() => expect(hintsCalls()).toHaveLength(1), { timeout: 2000 })
+    await waitPastHintsDebounce()
+
+    fireEvent.click(screen.getByRole('button', { name: '選択に戻る' }))
+    expect(await screen.findByText('未登録の傾向')).toBeInTheDocument()
+    await waitPastHintsDebounce()
+    expect(hintsCalls()).toHaveLength(1)
+  })
+
+  it('企業を切り替えたら前の呼び出しを中断し、中断ではエラーを出さない', async () => {
+    let calls = 0
+    const hintsResponse = (init?: RequestInit) => {
+      calls++
+      if (calls > 1) return ok({ style_tags: ['C社の傾向'], top_questions: [] })
+      // 1回目は返さずに待ち、中断されたら fetch と同じく AbortError で失敗する
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
+      })
+    }
+    mockFetch({ hintsResponse })
+    render(<PageContent />)
+    await selectCompany('A社')
+    await waitFor(() => expect(hintsCalls()).toHaveLength(1), { timeout: 2000 })
+    const firstSignal = hintsCalls()[0][1]?.signal
+
+    await selectCompany('C社')
+    expect(firstSignal?.aborted).toBe(true)
+    expect(await screen.findByText('C社の傾向', {}, { timeout: 2000 })).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 })
