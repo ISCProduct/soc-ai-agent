@@ -7,6 +7,7 @@ const totals = { valid: 12, required: 15, percent: 64 }
 describe('ChatHeader（判定の進み具合）', () => {
   it('回答数ではなく、判定の進み具合を出す', () => {
     render(<ChatHeader progressTotals={totals} questionCount={12} totalQuestions={15} onEndChat={jest.fn()} />)
+    expect(screen.getByRole('heading', { level: 1, name: 'キャリア相談' })).toBeInTheDocument()
     expect(screen.getByText('判定の進み具合 64%')).toBeInTheDocument()
     expect(screen.queryByText(/問に回答/)).toBeNull()
   })

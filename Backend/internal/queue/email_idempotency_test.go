@@ -9,6 +9,8 @@ import (
 
 	"Backend/internal/idempotency"
 	"Backend/internal/queue"
+
+	"github.com/hibiken/asynq"
 )
 
 // keyRecorder は、各メールの配送に届いた ctx の冪等キーを種別ごとに記録する。
@@ -48,6 +50,9 @@ func (r *keyRecorder) DeliverPasswordResetEmail(ctx context.Context, _ uint, _ s
 }
 func (r *keyRecorder) DeliverRegistrationEmail(ctx context.Context, _ string) error {
 	return r.add(queue.TaskEmailRegistration, ctx)
+}
+func (r *keyRecorder) DeliverLegacyPasswordResetEmail(ctx context.Context, _, _ string) error {
+	return r.add("legacy:"+queue.TaskEmailPasswordReset, ctx)
 }
 func (r *keyRecorder) DeliverCompanyInvite(ctx context.Context, _ uint, _ string) error {
 	return r.add(queue.TaskEmailCompanyInvite, ctx)
@@ -127,5 +132,61 @@ func TestEmailJobs_冪等キーをジョブの種別とIDで渡す(t *testing.T)
 	}
 	if len(got[queue.TaskEmailVerification]) != 2 {
 		t.Fatalf("確認メールの配送 = %v, want 2 件", got[queue.TaskEmailVerification])
+	}
+}
+
+// SOCAIAGENT-969 より前の旧形式のジョブ（ローリングデプロイ中に旧タスクが積んだもの）にも、同じ冪等キーを付ける。
+func TestEmailJobs_旧形式のジョブにも冪等キーを渡す(t *testing.T) {
+	t.Setenv("TOKEN_ENCRYPTION_KEY", "test-sealing-key")
+	rdb := newMiniRedis(t)
+	raw := asynq.NewClient(queue.RedisOptFromClient(rdb))
+	defer raw.Close()
+	rec := &keyRecorder{}
+	srv := queue.NewServer(rdb)
+	srv.RegisterHandlers(rec, nil, nil)
+	if err := srv.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Shutdown()
+
+	legacy := map[string]string{
+		queue.TaskEmailVerification:  `{"user_id":1,"email":"a@example.com","token":"t"}`,
+		queue.TaskEmailPasswordReset: `{"email":"a@example.com","token":"t"}`,
+		queue.TaskEmailRegistration:  `{"email":"a@example.com","token":"t"}`,
+	}
+	ids := map[string]string{}
+	for typ, payload := range legacy {
+		info, err := raw.Enqueue(asynq.NewTask(typ, []byte(payload)), asynq.Queue(queue.QueueCritical))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[typ] = info.ID
+	}
+	want := map[string]string{
+		queue.TaskEmailVerification:              queue.TaskEmailVerification + "/" + ids[queue.TaskEmailVerification],
+		"legacy:" + queue.TaskEmailPasswordReset: queue.TaskEmailPasswordReset + "/" + ids[queue.TaskEmailPasswordReset],
+		queue.TaskEmailRegistration:              queue.TaskEmailRegistration + "/" + ids[queue.TaskEmailRegistration],
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		got := rec.snapshot()
+		done := true
+		for kind := range want {
+			if len(got[kind]) == 0 {
+				done = false
+			}
+		}
+		if done {
+			for kind, key := range want {
+				if got[kind][0] != key {
+					t.Errorf("%s の冪等キー = %q, want %q", kind, got[kind][0], key)
+				}
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("旧形式のジョブが配送されない: %v", got)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }

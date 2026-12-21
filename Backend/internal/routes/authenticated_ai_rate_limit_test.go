@@ -67,6 +67,8 @@ func TestAIRoutesRejectWhenUserRateExceeded(t *testing.T) {
 		{http.MethodPost, "/api/interviews/1/report/regenerate"},
 		{http.MethodPost, "/api/resume/review"},
 		{http.MethodPost, "/api/realtime/token"},
+		{http.MethodPost, "/api/realtime/call"},
+		{http.MethodPost, "/api/interviews/1/realtime-utterance"},
 	}
 	for _, tt := range paths {
 		req := httptest.NewRequest(tt.method, tt.path, nil)

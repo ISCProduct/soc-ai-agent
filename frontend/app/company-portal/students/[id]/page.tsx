@@ -6,5 +6,5 @@ export default async function CompanyPortalStudentDetailPage({
   params: Promise<{ id: string }>
 }) {
   const { id } = await params
-  return <StudentDetailContent userId={Number(id)} />
+  return <StudentDetailContent key={id} userId={Number(id)} />
 }

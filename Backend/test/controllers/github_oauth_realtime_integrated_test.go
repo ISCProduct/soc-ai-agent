@@ -508,9 +508,10 @@ func TestRealtimeController_SessionInfo_WithService(t *testing.T) {
 	rtSvc.On("SessionDurationMinutes").Return(15)
 	testsupport.AssertStatus(t, newRealtimeController(nil, rtSvc).SessionInfo, testsupport.NewCtx(req, rec), http.StatusOK)
 
-	var resp map[string]int
+	var resp map[string]any
 	assert.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
-	assert.Equal(t, 15, resp["session_minutes"])
+	assert.Equal(t, float64(15), resp["session_minutes"])
+	assert.Equal(t, false, resp["realtime_experiment"])
 	rtSvc.AssertExpectations(t)
 }
 
@@ -521,9 +522,9 @@ func TestRealtimeController_SessionInfo_NilService(t *testing.T) {
 	ctrl := interviewcontrollers.NewRealtimeController(nil, nil)
 	testsupport.AssertStatus(t, ctrl.SessionInfo, testsupport.NewCtx(req, rec), http.StatusOK)
 
-	var resp map[string]int
+	var resp map[string]any
 	assert.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
-	assert.Equal(t, 10, resp["session_minutes"])
+	assert.Equal(t, float64(10), resp["session_minutes"])
 }
 
 // ========== IntegratedProfileController ==========

@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 
 import { studentScoutService } from '@/lib/scout/api'
+import { UserFacingApiError } from '@/lib/user-facing-error'
 
 jest.mock('@/lib/auth', () => ({
   authService: {
@@ -62,5 +63,32 @@ describe('studentScoutService', () => {
         expect.objectContaining({ 'X-User-Token': 'user-jwt' }),
       )
     }
+  })
+
+  it.each([
+    [404, 'NOT_FOUND', 'スカウトが見つかりません', () => studentScoutService.decline(4)],
+    [422, 'VALIDATION_ERROR', '辞退したスカウトは承諾できません', () => studentScoutService.accept(4)],
+    [422, 'VALIDATION_ERROR', '企業が指定されていません', () => studentScoutService.blockCompany(8)],
+  ] as const)('HTTP %i の Backend 応答から既知の理由を画面へ返す', async (status, code, error, request) => {
+    mockFetch({ error, code }, status)
+
+    await expect(request()).rejects.toEqual(new UserFacingApiError(error, status))
+  })
+
+  it('message フィールドでも既知の理由を画面へ返す', async () => {
+    const message = 'スカウトが見つかりません'
+    mockFetch({ message }, 404)
+
+    await expect(studentScoutService.view(4)).rejects.toEqual(new UserFacingApiError(message, 404))
+  })
+
+  it.each([
+    [404, 'Not Found'],
+    [422, 'unknown validation detail'],
+    [500, '辞退したスカウトは承諾できません'],
+  ])('HTTP %i の既知でない理由は汎用エラーにする', async (status, error) => {
+    mockFetch({ error }, status)
+
+    await expect(studentScoutService.accept(4)).rejects.toThrow('リクエストに失敗しました')
   })
 })

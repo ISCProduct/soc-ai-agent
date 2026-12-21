@@ -657,35 +657,63 @@ EventBridge Scheduler へ移すまで（#1388）は、以下を手順として�
 | 変数 | 対象 | 説明 |
 |---|---|---|
 | `SENTRY_DSN` | Backend / RAG / FE(server) | プロジェクトの DSN |
+| `RAG_SENTRY_DSN` | RAG（任意） | RAG 専用プロジェクトの DSN。あれば `SENTRY_DSN` より優先する（staging は Backend と `.env` を共有するため別名にしている） |
 | `NEXT_PUBLIC_SENTRY_DSN` | Frontend(browser) | ブラウザ用 DSN（公開してよい値）。**ビルド時に渡す必要がある**（下記） |
 | `SENTRY_RELEASE` | 共通（任意） | リリース識別子（git SHA など）。リリース単位の追跡に使う |
+| `SENTRY_TRACES_SAMPLE_RATE` | Backend / RAG（任意） | トレース（性能の計測）を送る割合 0〜1。未設定・不正値は `0.1`、`0` で止まる |
+| `NEXT_PUBLIC_SENTRY_ERROR_SAMPLE_RATE` | Frontend（任意） | 例外の送信割合（`0`〜`1`、未設定は `1`）。ビルド時に渡す |
+| `SENTRY_ERROR_SAMPLE_RATE` | Frontend(server、任意) | サーバー側の送信割合を実行時に上書きする |
+| `APP_ENV` | 共通 | `development` / `staging` / `production`（Sentry environment） |
 
 `NEXT_PUBLIC_*` は実行時ではなく**ビルド時にバンドルへ埋め込まれる**。ブラウザ側を動かすには
-GitHub のリポジトリシークレット `SENTRY_DSN_FRONTEND` を設定すること（deployment.yml が
+環境に対応する GitHub のリポジトリシークレット `SENTRY_DSN_FRONTEND_STAGING` または `SENTRY_DSN_FRONTEND_PROD` を設定すること（デプロイワークフローが
 `--build-arg` で Docker ビルドへ渡す）。未設定のままだと SDK は積まれるが初期化されず、
 バンドルだけ増えて1件も送信されない。
 
 DSN の形式にも注意。2023年以降に作られた組織の DSN は `https://oNNN.ingest.us.sentry.io/...`
 のようにリージョンが入る。CSP（`frontend/next.config.ts`）は `https://*.sentry.io` を
 許可しているのでどちらの形式でも通るが、ここを狭めるとブラウザからの送信が全部ブロックされる。
-| `APP_ENV` | 共通 | `development` / `staging` / `production`（Sentry environment） |
 
 DSN は Secrets Manager 等に置き、リポジトリには置かない。
 
 ### 送信しないもの
 
-`beforeSend` で次を落とす（履歴書・チャット本文などの個人情報対策）:
+Backend の `beforeSend` で次を落とす（履歴書・チャット本文などの個人情報対策）:
 
 - リクエストボディ / Cookie / QueryString
 - `Authorization` / `X-Admin-Token` / `X-User-Token` / `X-Company-User-Token` / `X-Internal-Token`
 - `X-Origin-Token`（CloudFront の経路証明。漏れると公開ALB直叩きで詐称XFFを署名させられる）/ `Referer`（遷移元のクエリにワンタイムトークンが載る）
 
-一覧は frontend `frontend/lib/sentry.ts` の `SENSITIVE_HEADERS` と Backend
-`Backend/internal/observability/sentry.go` の `sensitiveHeaders` の2箇所にある。
-片方だけ直す事故を防ぐため、両者の食い違いは Go のテスト
-（`TestSensitiveHeaders_フロントと同期`）で落ちる。
+トレース（span）は `beforeSend` を通らないため、Backend / RAG では `BeforeSendTransaction` /
+`before_send_transaction` に `beforeSend` と同じ処理を入れている。
 
-相関は既存の `X-Request-ID`（`request_id` タグ）で行う（3.1 節）。
+### トレース（性能の計測）
+
+Sentry の Performance / Insights（API の応答時間など）はトレースが無いと空になる。
+送るのは Backend と RAG だけで、割合は上の `SENTRY_TRACES_SAMPLE_RATE` で決める。
+Frontend（ブラウザ・サーバーとも）は送信内容を許可リストで組み立てて例外だけを送る方式のため、トレースは送らない。
+次は送らない:
+
+- ヘルスチェックと監視（`/health`・`/healthz`・`/metrics`）。ALB / ECS / 監視が定期的に叩くため
+- Backend でルートに一致しないリクエスト（スキャン等の 404）。生のパスが名前になり種類が無限に増えるため
+
+Backend は上流の `sentry-trace` の送る/送らないの判断を使わず、自分で決める（frontend は常に「送らない」を伝えてくるため）。RAG は Backend の判断を引き継ぐ。
+
+Backend では `X-Request-ID`（`request_id` タグ）でログと突合できる（3.1 節）。
+Frontend の送信項目は下の「送信前に落としているもの」を参照。
+
+### メトリクス
+
+Sentry の Explore → Metrics で見る。SDK の初期化だけで有効になり、追加の設定は要らない（DSN が無ければ送らない）。
+
+| 名前 | 種類 | 送る場所 | 属性 |
+|---|---|---|---|
+| `ai.calls` | count | Backend（AI 呼び出しの記録時。RAG の AI 利用分も含む） | `feature` `prompt_stage` `model` `provider` `via_fallback` `cache_hit` |
+| `ai.cost_usd` | distribution | 同上（合計で費用を見る） | 同上 |
+| `ai.tokens` / `ai.latency` | distribution | 同上（0 のときは送らない） | 同上 |
+| `rag.cache_lookup` | count | RAG（企業情報キャッシュの照会） | `collection` `result`（`hit_role` / `hit_company` / `miss` / `error`） |
+
+利用者・組織の ID と会社名は属性に入れない。
 
 ### 通知
 
@@ -696,7 +724,7 @@ Sentry プロジェクトの Alert Rule で Discord / Slack へ転送する。
 
 1. staging に DSN を設定してデプロイ
 2. 意図的に 500 を起こす（または Sentry の test event）
-3. Sentry Issues にイベントが届き、`request_id` タグでログと突合できること
+3. Sentry Issues で対象環境のイベントを開く。Frontend はルート名とスタック位置、Backend は `request_id` タグを確認する
 
 ### 受け入れ条件との対応（#619）
 
@@ -731,6 +759,8 @@ null を返し、`Backend/internal/observability/sentry.go` も DSN 空なら初
 
 ブラウザ側の DSN は `NEXT_PUBLIC_*` なので**ビルド時にバンドルへ焼き込まれる**。
 シークレットを登録したあと、frontend を再ビルドするデプロイが走って初めて有効になる。
+送信割合は GitHub Actions の変数 `SENTRY_ERROR_SAMPLE_RATE_STAGING` / `SENTRY_ERROR_SAMPLE_RATE_PROD` で環境ごとに指定する。
+`0` または範囲外・不正な値では送信が止まる。割合は件数上限と別に、Sentry の契約に応じて超過課金と受理上限を設定する。
 
 サーバー側は staging の `terraform apply` で `.env` に渡り、Backend と rag-review の両方が読む
 （同じ `.env` を `env_file` で共有しているため）。
@@ -759,17 +789,12 @@ null を返し、`Backend/internal/observability/sentry.go` も DSN 空なら初
 
 ### 送信前に落としているもの
 
-`frontend/lib/sentry.ts` で以下を除去している。追加するときはここも更新すること。
-
-- `Authorization` / `Cookie` / `X-*-Token` などの認証ヘッダー
-- **URL のクエリとフラグメント** — `/verify-email?token=` `/company-portal/setup?token=`
-  `/auth/callback?code=` にワンタイムトークンが載るため
-- **Referer** — 遷移元のクエリ（＝トークン）が載る
-- リクエストボディ（履歴書・チャット本文の混入防止）
-- パンくずの URL、および console のパンくずは丸ごと破棄
-
-`dataCollection`（ユーザー情報・Cookie・リクエスト本文・DBクエリ等を収集しない設定）/ `tracesSampleRate: 0`（トレースは送らない＝Sentry の枠を消費しない）。
-`@sentry/nextjs` v11 で `sendDefaultPii` が廃止され、`dataCollection` を省くと既定でこれらを収集する。`lib/sentry.ts` で v10 の既定（収集しない）に明示固定しているので、消さないこと（`tests/lib/sentry.test.ts` が検出する）。
+Frontend は `frontend/lib/sentry.ts` の `beforeSend` で許可項目だけをコピーする。
+Sentry で確認できるのは、定型化した例外の種類、Next.js チャンクのスタック位置、ビルド時に確定したルート名、ブラウザの種類、環境名とリリース。
+面接録画のアップロード失敗には、原因調査用に定義済みの処理段階も付ける。
+ルートの動的な値やテナントのホスト名は送らない。メッセージは `[Filtered]` に置き換え、リクエスト情報・ユーザー情報・パンくず・添付は除外する。
+送信データを加工できなかった場合や、フィルターを通らない SDK 内部イベントは破棄する。トレースとセッションリプレイは収集しない。
+ブラウザのイベントは同一オリジンの `/api/sentry` を経由する。中継側でエラーイベントを再検査し、設定済みの DSN へ転送する。テナントのホスト名やブラウザが送った HTTP ヘッダーは転送しない。
 
 ---
 

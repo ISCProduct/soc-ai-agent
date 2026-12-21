@@ -3,25 +3,30 @@
 import { useEffect, useState } from 'react'
 import {
   Box,
-  CircularProgress,
   Paper,
   Tab,
   Tabs,
 } from '@mui/material'
-import { authService } from '@/lib/auth'
 import { useRequirePlatformAdmin } from '@/lib/admin/use-require-platform-admin'
+import { useRequireAdminRole } from '@/app/admin/hooks/useRequireAdminRole'
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader'
 import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContainer'
 import { CorrelationTab } from './components/CorrelationTab'
 import { PhaseMetricsTab } from './components/PhaseMetricsTab'
 import { ABTestTab } from './components/ABTestTab'
 import { CalibrationTab } from './components/CalibrationTab'
+import { PageLoading } from '@/components/common/PageLoading'
 
 // タブごとの中身は components/ に分けている（SOCAIAGENT-541）。型は types.ts。
 
 // ── メインページ ──────────────────────────────────────────────────────────
 
 export default function PageContent() {
+  const user = useRequireAdminRole('admin')
+  return user ? <AuthorizedPageContent adminEmail={user.email} /> : null
+}
+
+function AuthorizedPageContent({ adminEmail }: { adminEmail: string }) {
   const platformReady = useRequirePlatformAdmin()
   const [tab, setTab] = useState(0)
   // null = 認証ヘッダー未初期化。空オブジェクトのまま子タブへ渡すと
@@ -29,16 +34,9 @@ export default function PageContent() {
   const [headers, setHeaders] = useState<Record<string, string> | null>(null)
 
   useEffect(() => {
-    const user = authService.getStoredUser()
-    if (!user?.is_admin) {
-      window.location.href = '/'
-      return
-    }
     if (!platformReady) return
-    setHeaders({
-      'X-Admin-Email': user.email,
-    })
-  }, [platformReady])
+    setHeaders({ 'X-Admin-Email': adminEmail })
+  }, [platformReady, adminEmail])
 
   if (!platformReady) return null
 
@@ -58,7 +56,7 @@ export default function PageContent() {
         </Tabs>
         <Box p={3}>
           {headers === null ? (
-            <Box textAlign="center" py={6}><CircularProgress /></Box>
+            <PageLoading message="スコア検証を読み込み中" fullScreen={false} />
           ) : (
             <>
               {tab === 0 && <CorrelationTab headers={headers} />}

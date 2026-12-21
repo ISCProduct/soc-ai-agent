@@ -2,7 +2,13 @@
 
 import { useEffect, useState } from 'react'
 import { authService } from '@/lib/auth'
+import { adminFetchJson, adminPermissionErrorOptions, toAdminErrorMessage } from '@/lib/admin/fetch'
 import { EMPTY_FORM, questionToForm, type GeneratedQuestion, type Question, type QuestionForm } from './types'
+
+const DELETE_ERROR = '質問を削除できませんでした'
+const DELETE_ERROR_OPTIONS = adminPermissionErrorOptions(
+  DELETE_ERROR, 'この質問を削除する権限がありません。',
+)
 
 /**
  * 企業の面接質問の取得・追加・編集・削除・AI 生成（SOCAIAGENT-552 で page-content から分けた）。
@@ -20,6 +26,8 @@ export function useInterviewQuestions(id: string) {
   const [form, setForm] = useState<QuestionForm>(EMPTY_FORM)
   const [saving, setSaving] = useState(false)
   const [deleteConfirmId, setDeleteConfirmId] = useState<number | null>(null)
+  const [deleteError, setDeleteError] = useState('')
+  const [deleting, setDeleting] = useState(false)
 
   const [generating, setGenerating] = useState(false)
   const [generateDialogOpen, setGenerateDialogOpen] = useState(false)
@@ -144,19 +152,29 @@ export function useInterviewQuestions(id: string) {
     }
   }
 
-  const handleDelete = async (qid: number) => {
+  const openDelete = (qid: number) => {
+    setDeleteError('')
+    setSuccess('')
+    setDeleteConfirmId(qid)
+  }
+
+  const handleDelete = async () => {
+    if (deleteConfirmId === null || deleting) return
+    setDeleting(true)
     setError('')
+    setDeleteError('')
     try {
-      const res = await fetch(`/api/admin/companies/${id}/interview-questions/${qid}`, {
+      await adminFetchJson<void>(`/api/admin/companies/${id}/interview-questions/${deleteConfirmId}`, {
         method: 'DELETE',
         headers: authService.getAdminFetchHeaders(),
-      })
-      if (!res.ok) throw new Error('削除に失敗しました')
+      }, DELETE_ERROR)
       setSuccess('質問を削除しました')
       setDeleteConfirmId(null)
       fetchQuestions()
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setDeleteError(toAdminErrorMessage(e, DELETE_ERROR_OPTIONS))
+    } finally {
+      setDeleting(false)
     }
   }
 
@@ -175,6 +193,8 @@ export function useInterviewQuestions(id: string) {
     saving,
     deleteConfirmId,
     setDeleteConfirmId,
+    deleteError,
+    deleting,
     generating,
     generateDialogOpen,
     setGenerateDialogOpen,
@@ -183,6 +203,7 @@ export function useInterviewQuestions(id: string) {
     addingGenerated,
     openCreate,
     openEdit,
+    openDelete,
     handleSave,
     handleGenerate,
     toggleSelectIndex,

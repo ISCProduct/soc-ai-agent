@@ -1,17 +1,19 @@
 'use client'
 
+import { ErrorState } from '@/components/common/ErrorState'
+import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { useEffect, useState } from 'react'
 import {
   Box,
   Card,
   CardContent,
-  CircularProgress,
   FormControlLabel,
   Switch,
   Typography,
 } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
 import { authService } from '@/lib/auth'
+import { PageLoading } from '@/components/common/PageLoading'
 
 const ENDPOINT = '/api/bff/user/training-consent'
 
@@ -46,6 +48,7 @@ async function fetchConsent(): Promise<boolean> {
 export function TrainingConsentCard() {
   const [allow, setAllow] = useState(false)
   const [loading, setLoading] = useState(true)
+  const [loadAttempt, setLoadAttempt] = useState(0)
   const [loadFailed, setLoadFailed] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -54,11 +57,15 @@ export function TrainingConsentCard() {
   const [stale, setStale] = useState(false)
 
   useEffect(() => {
+    let active = true
+    setLoading(true)
+    setLoadFailed(false)
     fetchConsent()
-      .then(setAllow)
-      .catch(() => setLoadFailed(true))
-      .finally(() => setLoading(false))
-  }, [])
+      .then((value) => { if (active) setAllow(value) })
+      .catch(() => { if (active) setLoadFailed(true) })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [loadAttempt])
 
   const change = async (next: boolean) => {
     const previous = allow
@@ -116,11 +123,9 @@ export function TrainingConsentCard() {
         </Box>
 
         {loading ? (
-          <Box sx={{ display: 'flex', justifyContent: 'center', py: 1 }}>
-            <CircularProgress size={24} aria-label="読み込み中" />
-          </Box>
+          <PageLoading message="学習利用の設定を読み込み中" fullScreen={false} sx={{ minHeight: 96 }} />
         ) : loadFailed ? (
-          <Alert severity="error">設定の取得に失敗しました。ページを再読み込みしてください。</Alert>
+          <ErrorState title="設定の取得に失敗しました" onRetry={() => setLoadAttempt((attempt) => attempt + 1)} />
         ) : (
           <>
             {stale && (
@@ -129,9 +134,7 @@ export function TrainingConsentCard() {
               </Alert>
             )}
             {error && (
-              <Alert severity="error" sx={{ mb: 1 }}>
-                {error}
-              </Alert>
+              <ErrorAlert error={error} sx={{ mb: 1 }} onClose={() => setError('')} />
             )}
             {saved && (
               <Alert role="alert" severity="success" sx={{ mb: 1 }}>
