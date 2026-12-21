@@ -1,3 +1,4 @@
+import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { Box, Button, Chip, CircularProgress, Paper, TextField, Typography } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
 import AutoFixHighIcon from '@mui/icons-material/AutoFixHigh'
@@ -34,6 +35,7 @@ type Props = {
   setCompanyName: (value: string) => void
   loading: boolean
   error: string | null
+  onDismissError: () => void
   onSubmit: () => void
 }
 
@@ -59,6 +61,7 @@ export default function EsInputForm({
   setCompanyName,
   loading,
   error,
+  onDismissError,
   onSubmit,
 }: Props) {
   return (
@@ -78,9 +81,9 @@ export default function EsInputForm({
               onClick={() => setQuestionType(type)}
               sx={{
                 cursor: 'pointer', fontWeight: 600,
-                bgcolor: questionType === type ? UI.mark : UI.tint,
-                color: questionType === type ? '#fff' : UI.inkSoft,
-                '&:hover': { bgcolor: questionType === type ? `color-mix(in srgb, ${UI.mark} 88%, transparent)` : UI.ruleSoft },
+                bgcolor: questionType === type ? 'primary.main' : UI.tint,
+                color: questionType === type ? 'primary.contrastText' : UI.inkSoft,
+                '&:hover': { bgcolor: questionType === type ? 'primary.dark' : UI.ruleSoft },
               }}
             />
           ))}
@@ -171,9 +174,9 @@ export default function EsInputForm({
                 onClick={() => setCharLimitMode(value)}
                 sx={{
                   cursor: 'pointer', fontWeight: 600,
-                  bgcolor: charLimitMode === value ? UI.mark : UI.tint,
-                  color: charLimitMode === value ? '#fff' : UI.inkSoft,
-                  '&:hover': { bgcolor: charLimitMode === value ? `color-mix(in srgb, ${UI.mark} 88%, transparent)` : UI.ruleSoft },
+                  bgcolor: charLimitMode === value ? 'primary.main' : UI.tint,
+                  color: charLimitMode === value ? 'primary.contrastText' : UI.inkSoft,
+                  '&:hover': { bgcolor: charLimitMode === value ? 'primary.dark' : UI.ruleSoft },
                 }}
               />
             ))}
@@ -263,11 +266,9 @@ export default function EsInputForm({
         size="large"
         disabled={!originalText.trim() || loading || charLimitInvalid}
         onClick={onSubmit}
-        startIcon={loading ? <CircularProgress size={18} sx={{ color: '#fff' }} /> : (mode === 'review' ? <RateReviewIcon /> : <AutoFixHighIcon />)}
+        startIcon={loading ? <CircularProgress size={18} color="inherit" /> : (mode === 'review' ? <RateReviewIcon /> : <AutoFixHighIcon />)}
         sx={{
-          typography: 'body1',
-          bgcolor: UI.mark, '&:hover': { bgcolor: `color-mix(in srgb, ${UI.mark} 88%, transparent)` },
-          borderRadius: 2, py: 1.5, fontWeight: 700,
+          typography: 'body1', borderRadius: 2, py: 1.5, fontWeight: 700,
           textTransform: 'none',
           '&:disabled': { bgcolor: UI.ruleSoft, color: UI.inkFaint },
         }}
@@ -279,7 +280,7 @@ export default function EsInputForm({
       </Button>
 
       {error && (
-        <Alert severity="error" sx={{ mt: 2, borderRadius: 2 }}>{error}</Alert>
+        <ErrorAlert error={error} sx={{ mt: 2, borderRadius: 2 }} onClose={onDismissError} />
       )}
     </Paper>
   )

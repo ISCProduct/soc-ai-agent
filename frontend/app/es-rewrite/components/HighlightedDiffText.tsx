@@ -6,6 +6,11 @@ import type { AnchoredFeedbackItem } from '../types'
 
 const NO_ANCHORED_FEEDBACK: AnchoredFeedbackItem[] = []
 
+export const DIFF_HIGHLIGHT_SX = {
+  added: { bgcolor: UI.okTint, color: UI.successInk, textDecoration: 'underline', textUnderlineOffset: '2px' },
+  removed: { bgcolor: UI.errorTint, color: UI.errorInk, textDecoration: 'line-through' },
+} as const
+
 const HighlightedDiffText = memo(function HighlightedDiffText({
   segments,
   anchors = NO_ANCHORED_FEEDBACK,
@@ -69,9 +74,7 @@ const HighlightedDiffText = memo(function HighlightedDiffText({
                 component="del"
                 {...anchorProps}
                 sx={{
-                  bgcolor: '#fee2e2',
-                  color: '#991b1b',
-                  textDecoration: 'line-through',
+                  ...DIFF_HIGHLIGHT_SX.removed,
                   borderRadius: 0.5,
                   ...anchorStyle,
                 }}
@@ -88,10 +91,7 @@ const HighlightedDiffText = memo(function HighlightedDiffText({
                 component="ins"
                 {...anchorProps}
                 sx={{
-                  bgcolor: '#dcfce7',
-                  color: '#166534',
-                  textDecoration: 'underline',
-                  textUnderlineOffset: '2px',
+                  ...DIFF_HIGHLIGHT_SX.added,
                   borderRadius: 0.5,
                   ...anchorStyle,
                 }}

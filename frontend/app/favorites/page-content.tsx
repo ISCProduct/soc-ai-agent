@@ -1,5 +1,7 @@
 'use client'
 
+import { ErrorAlert } from '@/components/common/ErrorAlert'
+import { ErrorState } from '@/components/common/ErrorState'
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react'
 import { useRouter } from 'next/navigation'
 import { Box, Button, Snackbar, Typography } from '@mui/material'
@@ -114,16 +116,7 @@ export default function PageContent() {
       {loading ? (
         <ListSkeleton rows={3} label="お気に入りを読み込み中" />
       ) : loadError ? (
-        <Alert
-          severity="error"
-          action={
-            <Button color="inherit" onClick={() => void loadFavorites()}>
-              再読み込み
-            </Button>
-          }
-        >
-          {loadError}
-        </Alert>
+        <ErrorState title={loadError} onRetry={() => void loadFavorites()} />
       ) : companies.length === 0 && offset > 0 ? (
         <ListSkeleton rows={3} label="お気に入りを読み込み中" />
       ) : companies.length === 0 ? (
@@ -161,9 +154,13 @@ export default function PageContent() {
         anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
         sx={ABOVE_BOTTOM_NAV_SX}
       >
-        <Alert role="alert" severity={snackbar.severity} onClose={() => setSnackbar((prev) => ({ ...prev, open: false }))}>
-          {snackbar.message}
-        </Alert>
+        {snackbar.severity === 'error' ? (
+          <ErrorAlert error={snackbar.message} onClose={() => setSnackbar((prev) => ({ ...prev, open: false }))} sx={{ mb: 0 }} />
+        ) : (
+          <Alert role="alert" severity="success" onClose={() => setSnackbar((prev) => ({ ...prev, open: false }))}>
+            {snackbar.message}
+          </Alert>
+        )}
       </Snackbar>
       <BottomNavSpacer />
     </Box>

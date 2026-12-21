@@ -33,7 +33,7 @@ const ALLOWED_PATHS = [
   // 成長履歴は読み取り1本だけ（配下パス・GET 以外は中継しない）(SOCAIAGENT-917)
   GROWTH_HISTORY,
   /^auth\/user$/,
-  /^realtime\/token$/,
+  /^realtime\/(token|call|session-info)$/,
   TECHNOLOGIES,
   MY_TECHNOLOGIES,
 ]

@@ -15,7 +15,7 @@ function ScoreDelta({ current, previous }: { current: number; previous: number |
   }
   const up = diff > 0
   return (
-    <Typography variant="caption" component="p" sx={{ fontWeight: 700, color: up ? '#15803d' : '#b91c1c' }}>
+    <Typography variant="caption" component="p" sx={{ fontWeight: 700, color: up ? UI.successInk : UI.errorInk }}>
       {up ? '▲' : '▼'}{Math.abs(diff)}
     </Typography>
   )
@@ -30,10 +30,10 @@ function formatPreviousDate(iso: string): string {
 type ScoreKey = 'specificity_score' | 'star_score' | 'company_fit_score' | 'length_balance_score'
 
 const SCORE_ITEMS: { key: ScoreKey; label: string; color: string }[] = [
-  { key: 'specificity_score',    label: '具体性',       color: '#3b82f6' },
-  { key: 'star_score',           label: 'STAR法準拠',   color: '#8b5cf6' },
+  { key: 'specificity_score',    label: '具体性',       color: 'primary.dark' },
+  { key: 'star_score',           label: 'STAR法準拠',   color: UI.violetInk },
   { key: 'company_fit_score',    label: '企業適合性',   color: UI.mark },
-  { key: 'length_balance_score', label: '文字数バランス', color: '#10b981' },
+  { key: 'length_balance_score', label: '文字数バランス', color: UI.successInk },
 ]
 
 // 企業適合性以外の項目。null なら「測定できませんでした」（SOCAIAGENT-662）

@@ -1,5 +1,6 @@
 'use client'
 
+import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { useState } from 'react'
 import NextLink from 'next/link'
 import { Box, Button, Container, Link, MenuItem, Stack, TextField, Typography } from '@mui/material'
@@ -175,9 +176,7 @@ export default function ContactPageContent() {
               />
 
               {submitError && (
-                <Alert severity="error" role="alert">
-                  {submitError}
-                </Alert>
+                <ErrorAlert error={submitError} role="alert" sx={{ mb: 0 }} onClose={() => setSubmitError('')} />
               )}
 
               <Button type="submit" variant="contained" size="large" disabled={loading}>

@@ -15,8 +15,7 @@ import { GUEST_REGISTER_PATH } from '@/lib/guest-limits'
 import { POSITIONS } from './constants'
 import type { InterviewCompany, Position, InterviewStatus } from './types'
 import { resolveCompanyByName } from './utils'
-import { FetchTimeoutError, fetchWithTimeout } from '@/lib/fetch-timeout'
-import { fetchWebSearchCompanies, WebSearchError } from '@/lib/interview/web-search'
+import { useInterviewCompanySearch } from './hooks/useInterviewCompanySearch'
 import {
   clearInterviewLobbyDraft,
   loadInterviewLobbyDraft,
@@ -47,23 +46,28 @@ function InterviewContent() {
   // 面接の段階（SOCAIAGENT-853）。'' は指定なし（従来どおりの質問）
   const [interviewStage, setInterviewStage] = useState<InterviewStage | ''>('')
 
-  // Selection screen state
-  const [allCompanies, setAllCompanies] = useState<InterviewCompany[]>([])
-  const [companiesLoading, setCompaniesLoading] = useState(false)
-  const [companiesLoadError, setCompaniesLoadError] = useState<string | null>(null)
-  const [companiesRefreshKey, setCompaniesRefreshKey] = useState(0)
-  const [companySearch, setCompanySearch] = useState('')
-  const [companySourceTab, setCompanySourceTab] = useState<'db' | 'web'>('db')
-  const [webSearchResults, setWebSearchResults] = useState<{ name: string; description: string }[]>([])
-  const [webSearchLoading, setWebSearchLoading] = useState(false)
-  const [webSearchError, setWebSearchError] = useState<string | null>(null)
-  const [webSearchRefreshKey, setWebSearchRefreshKey] = useState(0)
+  const {
+    allCompanies,
+    setAllCompanies,
+    companiesLoading,
+    companiesLoadError,
+    retryCompaniesLoad,
+    companySourceTab,
+    setCompanySourceTab,
+    companySearch,
+    setCompanySearch,
+    webSearchResults,
+    setWebSearchResults,
+    webSearchLoading,
+    webSearchError,
+    retryWebSearch,
+  } = useInterviewCompanySearch(loading)
   const [positionCategory, setPositionCategory] = useState<'general' | 'sier'>('general')
   const [companyHints, setCompanyHints] = useState<CompanyHints | null>(null)
   const [hintsLoading, setHintsLoading] = useState(false)
   // companyHints がどの企業名のものか（企業を切り替えた直後に、前の企業の結果で判断しないため）
   const [hintsCompanyName, setHintsCompanyName] = useState<string | null>(null)
-  const [hintsError, setHintsError] = useState<string | null>(null)
+  const [hintsError, setHintsError] = useState<{ message: string; retryable: boolean } | null>(null)
   const [hintsRefreshKey, setHintsRefreshKey] = useState(0)
 
   const media = useInterviewMedia({ loading, status })
@@ -192,45 +196,6 @@ function InterviewContent() {
     if (status === 'finished') clearInterviewLobbyDraft()
   }, [status])
 
-  const retryCompaniesLoad = useCallback(() => {
-    setCompaniesRefreshKey(k => k + 1)
-  }, [])
-
-  const retryWebSearch = useCallback(() => {
-    setWebSearchRefreshKey(k => k + 1)
-  }, [])
-
-  // Load company list for selection screen (initial fetch + debounced search)
-  useEffect(() => {
-    if (loading || companySourceTab !== 'db') return
-    let cancelled = false
-    const timer = setTimeout(async () => {
-      setCompaniesLoading(true)
-      setCompaniesLoadError(null)
-      try {
-        const params = new URLSearchParams({ limit: '50', offset: '0' })
-        if (companySearch.trim()) params.set('name', companySearch.trim())
-        const r = await fetchWithTimeout(`/api/companies?${params}`, { cache: 'no-store' })
-        if (cancelled) return
-        if (!r.ok) throw new Error('企業一覧の取得に失敗しました')
-        const data = await r.json()
-        // r.json() の待ち中に検索語が変わることがある。setState 直前で
-        // 再確認して、古い一覧が最新を上書きするのを防ぐ(#1464)。
-        if (cancelled) return
-        const list: InterviewCompany[] = Array.isArray(data?.companies) ? data.companies : []
-        setAllCompanies(list)
-      } catch (e) {
-        if (cancelled) return
-        setCompaniesLoadError(
-          e instanceof Error ? e.message : '企業一覧の取得に失敗しました',
-        )
-        setAllCompanies([])
-      } finally {
-        if (!cancelled) setCompaniesLoading(false)
-      }
-    }, companySearch ? 400 : 0)
-    return () => { cancelled = true; clearTimeout(timer) }
-  }, [loading, companySearch, companySourceTab, companiesRefreshKey])
 
   // 面接傾向が出ないまま面接へ進んだ企業は、管理者が企業情報を取りに行けるよう知らせる。
   // 企業名の入力中は知らせない（入力途中の名前を載せないため）。ロビー以降に入った時点、または
@@ -260,8 +225,8 @@ function InterviewContent() {
     }
     setHintsLoading(true)
     let cancelled = false
+    const retryableError = { message: '通信状況を確認して再読み込みしてください。', retryable: true }
     const timer = setTimeout(() => {
-      setHintsLoading(true)
       void fetch('/api/companies/interview-hints', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -270,19 +235,24 @@ function InterviewContent() {
         .then(async (response) => {
           if (!response.ok) {
             const errorBody: unknown = await response.json().catch(() => null)
+            if (cancelled) return
             if (
-              typeof errorBody === 'object'
+              response.status === 429
+              && typeof errorBody === 'object'
               && errorBody !== null
               && 'code' in errorBody
               && errorBody.code === 'ai_budget_exceeded'
               && 'error' in errorBody
               && typeof errorBody.error === 'string'
             ) {
-              throw new Error(errorBody.error)
+              setHintsError({ message: errorBody.error, retryable: false })
+            } else {
+              setHintsError(retryableError)
             }
-            throw new Error('企業の面接傾向を取得できませんでした')
+            return
           }
           const data: unknown = await response.json()
+          if (cancelled) return
           if (
             typeof data !== 'object'
             || data === null
@@ -294,18 +264,14 @@ function InterviewContent() {
             || !data.top_questions.every((question) => typeof question === 'string')
             || ('company_brief' in data && typeof data.company_brief !== 'string')
           ) {
-            throw new Error('企業の面接傾向を正しく読み取れませんでした')
+            setHintsError({ message: '企業の面接傾向を正しく読み取れませんでした。', retryable: true })
+            return
           }
-          if (!cancelled) {
-            setCompanyHints(data as CompanyHints)
-            setHintsCompanyName(interviewCompany.name)
-          }
+          setCompanyHints(data as CompanyHints)
+          setHintsCompanyName(interviewCompany.name)
         })
-        .catch((error: unknown) => {
-          if (!cancelled) {
-            setCompanyHints(null)
-            setHintsError(error instanceof Error ? error.message : '企業の面接傾向を取得できませんでした')
-          }
+        .catch(() => {
+          if (!cancelled) setHintsError(retryableError)
         })
         .finally(() => { if (!cancelled) setHintsLoading(false) })
     }, 600)
@@ -316,38 +282,6 @@ function InterviewContent() {
     setHintsRefreshKey((key) => key + 1)
   }, [])
 
-  // WEB検索
-  // 失敗とヒット0件を必ず区別する。以前はどちらも空配列にしていたため、
-  // APIが落ちていても「検索結果が見つかりません」と出て、学生には
-  // その企業が存在しないように見えていた(#1447)。
-  useEffect(() => {
-    if (loading || companySourceTab !== 'web') return
-    if (!companySearch.trim()) { setWebSearchResults([]); setWebSearchError(null); return }
-    let cancelled = false
-    const ac = new AbortController()
-    const timer = setTimeout(async () => {
-      setWebSearchLoading(true)
-      setWebSearchError(null)
-      try {
-        const results = await fetchWebSearchCompanies(companySearch.trim(), ac.signal)
-        // JSON パース中に検索語が変わってクリーンアップが走ったら、
-        // この結果は古い。setState 直前で再確認して上書きを防ぐ(#1464)。
-        if (cancelled) return
-        setWebSearchResults(results)
-      } catch (e) {
-        if (cancelled || ac.signal.aborted) return
-        setWebSearchError(
-          e instanceof WebSearchError || e instanceof FetchTimeoutError
-            ? e.message
-            : '検索できませんでした。しばらくしてからもう一度お試しください。',
-        )
-        setWebSearchResults([])
-      } finally {
-        if (!cancelled) setWebSearchLoading(false)
-      }
-    }, 500)
-    return () => { cancelled = true; ac.abort(); clearTimeout(timer) }
-  }, [loading, companySearch, companySourceTab, webSearchRefreshKey])
 
   const handleBackToSelection = useCallback(() => {
     clearInterviewLobbyDraft()
@@ -406,8 +340,8 @@ function InterviewContent() {
         setSelectedPosition={setSelectedPosition}
         companyHints={companyHints}
         hintsLoading={hintsLoading}
-        hintsError={hintsError}
-        onRetryHints={retryHints}
+        hintsError={hintsError?.message}
+        onRetryHints={hintsError?.retryable ? retryHints : undefined}
         questionDurationSeconds={questionDurationSeconds}
         companyPositions={companyStage.positions}
         companyPositionsError={companyStage.positionsError}
@@ -547,6 +481,12 @@ function InterviewContent() {
       cameraEnabled={media.cameraEnabled}
       captionsVisible={session.captionsVisible}
       handsFreeMode={session.handsFreeMode}
+      canBargeIn={!session.realtimeMode && session.questionPlaying && session.bargeInEnabled && session.bargeInStatus === 'ready' && media.micEnabled}
+      bargeIn={session.realtimeMode ? undefined : {
+        enabled: session.bargeInEnabled,
+        status: session.bargeInStatus,
+        onToggle: () => session.setBargeInEnabled(p => !p),
+      }}
       utterances={session.utterances}
       partialAi={partialAi}
       partialUser={session.partialUser}
@@ -559,7 +499,6 @@ function InterviewContent() {
       textContinueMode={session.textContinueMode}
       sessionVideoCallbackRef={media.sessionVideoCallbackRef}
       transcriptEndRef={session.transcriptEndRef}
-      aiAudioRef={session.aiAudioRef}
       consentDialog={consentDialog}
       onToggleCamera={media.toggleCamera}
       onToggleCaptions={() => session.setCaptionsVisible(p => !p)}

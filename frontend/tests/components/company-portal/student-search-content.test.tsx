@@ -118,8 +118,11 @@ describe('StudentSearchContent', () => {
     await act(async () => resolvers[0]({ items: [], total: 0 }))
 
     expect(screen.getByRole('button', { name: '検索' })).toBeDisabled()
+    expect(screen.getByRole('status', { name: '学生一覧を読み込み中' })).toBeInTheDocument()
     await act(async () => resolvers[1]({ items: [], total: 0 }))
     expect(screen.getByRole('button', { name: '検索' })).toBeEnabled()
+    expect(screen.queryByRole('status', { name: '学生一覧を読み込み中' })).not.toBeInTheDocument()
+    expect(screen.getByText('条件に一致する学生が見つかりませんでした。')).toBeInTheDocument()
   })
 
   it('条件をクリアすると空の条件で再検索する', async () => {
