@@ -60,7 +60,7 @@ export default function InterviewerTile(p: Props) {
           </Typography>
         )}
         {p.chipLabel && (
-          <Chip size="small" label={p.chipLabel} sx={{ bgcolor: p.isDeepening ? 'warning.dark' : CALL.control, color: '#fff' }} />
+          <Chip size="small" label={p.chipLabel} sx={{ bgcolor: p.isDeepening ? 'warning.dark' : CALL.control, color: CALL.onStatus }} />
         )}
       </Box>
 

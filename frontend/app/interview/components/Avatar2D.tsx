@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { Box } from '@mui/material'
+import { AVATAR_COLORS } from '../callTokens'
 
 export interface Avatar2DProps {
   gender: 'male' | 'female'
@@ -23,24 +24,6 @@ const NOD_DURATION_MS = 450
 function randomBetween([lo, hi]: [number, number]): number {
   return lo + Math.random() * (hi - lo)
 }
-
-// 肌色は性別と無関係な属性なので固定にし、髪色・服色のみをgenderで変える（レビュー指摘）。
-const SKIN_BASE = '#e7b48c'
-const SKIN_HILITE = '#f6d2ae'
-const SKIN_SHADOW = '#c88f66'
-
-const PALETTE = {
-  male: {
-    hairBase: '#2a2320', hairHilite: '#4a3c35',
-    outfitBase: '#24344a', outfitHilite: '#3a5272',
-    shirt: '#e8edf2', tie: '#38bdf8',
-  },
-  female: {
-    hairBase: '#3c2420', hairHilite: '#5e3a30',
-    outfitBase: '#4a2d3f', outfitHilite: '#6b4259',
-    shirt: '#f2e9ec', tie: '#f0c9d6',
-  },
-} as const
 
 /**
  * 2Dイラストの面接官アバター。3D(ThreeAvatar)からの移行(SOCAIAGENT-2D)。
@@ -93,7 +76,7 @@ export default function Avatar2D({ gender, level, speaking, active, pending = fa
 
   const mouthOpen = speaking ? Math.max(0.15, Math.min(1, level)) : 0
   const mouthOpenPx = 3 + mouthOpen * 16
-  const palette = PALETTE[gender]
+  const palette = AVATAR_COLORS[gender]
   const eyeRy = blinking ? 0.6 : 7
 
   return (
@@ -117,13 +100,13 @@ export default function Avatar2D({ gender, level, speaking, active, pending = fa
       >
         <defs>
           <radialGradient id={`${uid}-glow`} cx="50%" cy="38%" r="60%">
-            <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.16" />
-            <stop offset="100%" stopColor="#38bdf8" stopOpacity="0" />
+            <stop offset="0%" stopColor={AVATAR_COLORS.glow} stopOpacity="0.16" />
+            <stop offset="100%" stopColor={AVATAR_COLORS.glow} stopOpacity="0" />
           </radialGradient>
           <radialGradient id={`${uid}-skin`} cx="42%" cy="34%" r="65%">
-            <stop offset="0%" stopColor={SKIN_HILITE} />
-            <stop offset="65%" stopColor={SKIN_BASE} />
-            <stop offset="100%" stopColor={SKIN_SHADOW} />
+            <stop offset="0%" stopColor={AVATAR_COLORS.skinHighlight} />
+            <stop offset="65%" stopColor={AVATAR_COLORS.skin} />
+            <stop offset="100%" stopColor={AVATAR_COLORS.skinShadow} />
           </radialGradient>
           <linearGradient id={`${uid}-hair`} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor={palette.hairHilite} />
@@ -157,18 +140,18 @@ export default function Avatar2D({ gender, level, speaking, active, pending = fa
         )}
 
         {/* 首 */}
-        <rect x="88" y="128" width="24" height="26" rx="8" fill={SKIN_SHADOW} />
-        <rect x="88" y="128" width="24" height="16" rx="8" fill={SKIN_BASE} />
+        <rect x="88" y="128" width="24" height="26" rx="8" fill={AVATAR_COLORS.skinShadow} />
+        <rect x="88" y="128" width="24" height="16" rx="8" fill={AVATAR_COLORS.skin} />
 
         {/* 耳 */}
-        <ellipse cx="54" cy="104" rx="6" ry="9" fill={SKIN_BASE} />
-        <ellipse cx="146" cy="104" rx="6" ry="9" fill={SKIN_BASE} />
+        <ellipse cx="54" cy="104" rx="6" ry="9" fill={AVATAR_COLORS.skin} />
+        <ellipse cx="146" cy="104" rx="6" ry="9" fill={AVATAR_COLORS.skin} />
 
         {/* 顔 */}
         <ellipse cx="100" cy="100" rx="46" ry="50" fill={`url(#${uid}-skin)`} />
         {/* 頬の赤み */}
-        <ellipse cx="72" cy="114" rx="9" ry="6" fill="#e8847a" opacity="0.18" />
-        <ellipse cx="128" cy="114" rx="9" ry="6" fill="#e8847a" opacity="0.18" />
+        <ellipse cx="72" cy="114" rx="9" ry="6" fill={AVATAR_COLORS.blush} opacity="0.18" />
+        <ellipse cx="128" cy="114" rx="9" ry="6" fill={AVATAR_COLORS.blush} opacity="0.18" />
 
         {/* 前髪 */}
         <path
@@ -189,23 +172,23 @@ export default function Avatar2D({ gender, level, speaking, active, pending = fa
         <rect x="112" y="80" width="18" height="4" rx="2" fill={palette.hairBase} />
 
         {/* 目 */}
-        <ellipse cx="79" cy="98" rx="7" ry={eyeRy} fill="#2b2320" style={{ transition: 'ry 0.08s ease' }} />
-        <ellipse cx="121" cy="98" rx="7" ry={eyeRy} fill="#2b2320" style={{ transition: 'ry 0.08s ease' }} />
+        <ellipse cx="79" cy="98" rx="7" ry={eyeRy} fill={AVATAR_COLORS.eye} style={{ transition: 'ry 0.08s ease' }} />
+        <ellipse cx="121" cy="98" rx="7" ry={eyeRy} fill={AVATAR_COLORS.eye} style={{ transition: 'ry 0.08s ease' }} />
         {!blinking && (
           <>
-            <circle cx="81.5" cy="95.5" r="1.6" fill="#fff" opacity="0.85" />
-            <circle cx="123.5" cy="95.5" r="1.6" fill="#fff" opacity="0.85" />
+            <circle cx="81.5" cy="95.5" r="1.6" fill={AVATAR_COLORS.eyeHighlight} opacity="0.85" />
+            <circle cx="123.5" cy="95.5" r="1.6" fill={AVATAR_COLORS.eyeHighlight} opacity="0.85" />
           </>
         )}
 
         {/* 鼻(控えめ) */}
-        <path d="M100 104 Q102 112 100 115 Q97 115 98 112" fill="none" stroke={SKIN_SHADOW} strokeWidth="1.5" strokeLinecap="round" opacity="0.6" />
+        <path d="M100 104 Q102 112 100 115 Q97 115 98 112" fill="none" stroke={AVATAR_COLORS.skinShadow} strokeWidth="1.5" strokeLinecap="round" opacity="0.6" />
 
         {/* 口: 待機中は柔らかい笑み、発話中は音量に応じて開く */}
         {speaking ? (
-          <ellipse cx="100" cy="130" rx="11" ry={mouthOpenPx} fill="#7a3b36" style={{ transition: 'none' }} />
+          <ellipse cx="100" cy="130" rx="11" ry={mouthOpenPx} fill={AVATAR_COLORS.mouth} style={{ transition: 'none' }} />
         ) : (
-          <path d="M88 129 Q100 137 112 129" fill="none" stroke="#8a4a42" strokeWidth="3" strokeLinecap="round" />
+          <path d="M88 129 Q100 137 112 129" fill="none" stroke={AVATAR_COLORS.smile} strokeWidth="3" strokeLinecap="round" />
         )}
       </svg>
     </Box>

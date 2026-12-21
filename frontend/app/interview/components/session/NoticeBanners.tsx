@@ -22,7 +22,7 @@ export default function NoticeBanners({ warningText, sessionEnded, utteranceSave
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.75, px: 1.5, pt: 1.5, flexShrink: 0 }}>
       {warningText && (
-        <Typography role="status" sx={{ px: 2, py: 0.75, borderRadius: 1, fontSize: 13, fontWeight: 600, color: '#fff', bgcolor: sessionEnded ? CALL.danger : 'warning.dark' }}>
+        <Typography role="status" sx={{ px: 2, py: 0.75, borderRadius: 1, fontSize: 13, fontWeight: 600, color: CALL.onStatus, bgcolor: sessionEnded ? CALL.danger : 'warning.dark' }}>
           {warningText}
         </Typography>
       )}
@@ -33,13 +33,13 @@ export default function NoticeBanners({ warningText, sessionEnded, utteranceSave
       )}
       {/* 発話保存の失敗を面接中に見せる（#1476）。面接は続行できるため止めない */}
       {utteranceSaveFailed && (
-        <Typography role="alert" sx={{ px: 2, py: 0.75, borderRadius: 1, fontSize: 13, color: '#fff', bgcolor: CALL.danger }}>
+        <Typography role="alert" sx={{ px: 2, py: 0.75, borderRadius: 1, fontSize: 13, color: CALL.onStatus, bgcolor: CALL.danger }}>
           {UTTERANCE_SAVE_FAILED_MESSAGE}
         </Typography>
       )}
       {/* 回答の送信失敗を面接中に見せる（SOCAIAGENT-800）。面接は続行できるので止めない */}
       {turnFailed && (
-        <Typography role="alert" sx={{ px: 2, py: 0.75, borderRadius: 1, fontSize: 13, fontWeight: 600, color: '#fff', bgcolor: 'warning.dark' }}>
+        <Typography role="alert" sx={{ px: 2, py: 0.75, borderRadius: 1, fontSize: 13, fontWeight: 600, color: CALL.onStatus, bgcolor: 'warning.dark' }}>
           {TURN_FAILED_MESSAGE}
         </Typography>
       )}

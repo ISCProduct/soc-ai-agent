@@ -17,8 +17,8 @@ interface Props {
 }
 
 const linkSx = {
+  typography: 'button',
   color: UI.ink,
-  fontSize: 15,
   textDecoration: 'underline',
   textUnderlinePosition: 'from-font',
   minHeight: 44,
