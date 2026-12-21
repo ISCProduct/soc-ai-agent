@@ -21,7 +21,7 @@ export function AnswerCoveragePanel({ scores, layout }: Props) {
   const items = buildAxisItems(scores)
   return (
     <Box component="section" aria-labelledby="answer-coverage-title" sx={{ ...panelSx, p: { xs: 2.5, md: 2.75 }, pt: { md: 2.5 } }}>
-      <Typography id="answer-coverage-title" component="h2" sx={{ fontSize: 17, lineHeight: '24px', fontWeight: 700, color: UI.ink, mb: layout === 'list' ? 1.75 : 2 }}>
+      <Typography variant="h6" id="answer-coverage-title" component="h2" sx={{ lineHeight: 1.35, fontWeight: 700, color: UI.ink, mb: layout === 'list' ? 1.75 : 2 }}>
         いまの回答でわかっていること
       </Typography>
       <Box
@@ -36,7 +36,7 @@ export function AnswerCoveragePanel({ scores, layout }: Props) {
           const good = level === 'good'
           const Icon = good ? CheckCircle : WarningAmber
           const status = (
-            <Typography component="span" sx={{ fontSize: layout === 'list' ? 15 : 12, lineHeight: layout === 'list' ? '24px' : 1.5, fontWeight: good ? 400 : 700, color: good ? UI.inkSoft : UI.flag }}>
+            <Typography variant="caption" component="span" sx={{ lineHeight: layout === 'list' ? 1.7 : 1.5, fontWeight: good ? 400 : 700, color: good ? UI.inkSoft : UI.flag }}>
               {(layout === 'list' ? AXIS_LEVEL_LABEL : AXIS_LEVEL_LABEL_SHORT)[level]}
             </Typography>
           )
@@ -48,8 +48,8 @@ export function AnswerCoveragePanel({ scores, layout }: Props) {
                 ? { display: 'flex', alignItems: 'center', gap: 1.5 }
                 : { flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 0.5, textAlign: 'center' }}
             >
-              <Icon aria-hidden sx={{ fontSize: layout === 'list' ? 22 : 24, color: good ? 'success.main' : UI.flag, flexShrink: 0 }} />
-              <Typography component="span" sx={{ fontSize: 16, lineHeight: '24px', fontWeight: 700, color: UI.ink, width: layout === 'list' ? 40 : 'auto', flexShrink: 0 }}>
+              <Icon aria-hidden sx={{ width: layout === 'list' ? 22 : 24, height: layout === 'list' ? 22 : 24, color: good ? 'success.main' : UI.flag, flexShrink: 0 }} />
+              <Typography variant="body1" component="span" sx={{ lineHeight: 1.5, fontWeight: 700, color: UI.ink, width: layout === 'list' ? 40 : 'auto', flexShrink: 0 }}>
                 {label}
               </Typography>
               {status}

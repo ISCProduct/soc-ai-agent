@@ -67,6 +67,7 @@ func Inventory() []Route {
 		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
 		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, "", &admincontrollers.AIBudgetController{}, nil)
 	SetupResumeRoutes(api, nil, "", nil, nil, budget)
+	SetupResumeShareRoutes(api, nil, "", nil, nil, "", nil, nil)
 	SetupInterviewRoutes(api, nil, nil, "", nil, nil, budget)
 	SetupGitHubRoutes(api, nil, "", nil, nil, budget)
 	SetupESRoutes(api, nil, nil, "", nil, nil, budget)
