@@ -6,16 +6,13 @@ import {
   Alert,
   Box,
   Button,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
   Paper,
   Stack,
   TextField,
   Typography,
 } from '@mui/material'
 import { PageContainer } from '@/components/admin/PageContainer'
+import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ListSkeleton } from '@/components/common/ListSkeleton'
 import { companyAuthService } from '@/lib/company/auth'
@@ -30,17 +27,21 @@ export default function CompanyPortalScoutTemplatesPage() {
   const [body, setBody] = useState('')
   const [editingId, setEditingId] = useState<number | null>(null)
   const [formError, setFormError] = useState('')
+  // 閉じるアニメーションの間も削除対象の名前を保持する。
   const [deleteTarget, setDeleteTarget] = useState<ScoutTemplate | null>(null)
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [deleting, setDeleting] = useState(false)
+  const [refreshingAfterDelete, setRefreshingAfterDelete] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (afterDelete = false) => {
     try {
       const res = await companyScoutService.listTemplates()
       setItems(res.items)
       setError('')
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'テンプレートを取得できませんでした')
+      const detail = (e instanceof Error && e.message) || 'テンプレートを取得できませんでした'
+      setError(afterDelete ? `${detail} 削除は完了しています。ページを再読み込みしてください。` : detail)
     }
   }, [])
 
@@ -61,7 +62,7 @@ export default function CompanyPortalScoutTemplatesPage() {
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
-    if (saving) return
+    if (saving || refreshingAfterDelete) return
     if (!title.trim()) {
       setFormError('タイトルは必須です')
       return
@@ -85,6 +86,24 @@ export default function CompanyPortalScoutTemplatesPage() {
     } finally {
       setSaving(false)
     }
+  }
+
+  const remove = async () => {
+    if (!deleteConfirmOpen || !deleteTarget) return
+    const id = deleteTarget.id
+    setDeleteError('')
+    try {
+      await companyScoutService.deleteTemplate(id)
+    } catch (error) {
+      setDeleteError((error instanceof Error && error.message) || 'テンプレートを削除できませんでした')
+      return
+    }
+    if (editingId === id) resetForm()
+    setItems((current) => current.filter((item) => item.id !== id))
+    setRefreshingAfterDelete(true)
+    setDeleteConfirmOpen(false)
+    await load(true)
+    setRefreshingAfterDelete(false)
   }
 
   if (loading) {
@@ -133,7 +152,7 @@ export default function CompanyPortalScoutTemplatesPage() {
             helperText="例: {{学生名}} さんへ。{{企業名}}の採用担当です。"
           />
           <Stack direction="row" spacing={1}>
-            <Button type="submit" variant="contained" disabled={saving}>
+            <Button type="submit" variant="contained" disabled={saving || refreshingAfterDelete}>
               {saving ? '保存中…' : editingId ? 'テンプレートを更新' : 'テンプレートを保存'}
             </Button>
             {editingId && (
@@ -172,7 +191,16 @@ export default function CompanyPortalScoutTemplatesPage() {
                 >
                   この文面を編集
                 </Button>
-                <Button size="small" color="error" onClick={() => setDeleteTarget(t)}>
+                <Button
+                  size="small"
+                  color="error"
+                  disabled={saving || refreshingAfterDelete}
+                  onClick={() => {
+                    setDeleteError('')
+                    setDeleteTarget(t)
+                    setDeleteConfirmOpen(true)
+                  }}
+                >
                   削除
                 </Button>
               </Stack>
@@ -181,42 +209,16 @@ export default function CompanyPortalScoutTemplatesPage() {
         </Stack>
       )}
 
-      <Dialog
-        open={Boolean(deleteTarget)}
-        onClose={() => setDeleteTarget(null)}
-        aria-labelledby="scout-template-delete-title"
-        aria-describedby="scout-template-delete-description"
-      >
-        <DialogTitle id="scout-template-delete-title">テンプレートを削除しますか</DialogTitle>
-        <DialogContent>
-          <Typography id="scout-template-delete-description">「{deleteTarget?.title}」を削除します。送信済みの文面は残ります。</Typography>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setDeleteTarget(null)}>キャンセル</Button>
-          <Button
-            color="error"
-            variant="contained"
-            disabled={deleting}
-            onClick={async () => {
-              if (!deleteTarget || deleting) return
-              setDeleting(true)
-              try {
-                await companyScoutService.deleteTemplate(deleteTarget.id)
-                if (editingId === deleteTarget.id) resetForm()
-                setDeleteTarget(null)
-                await load()
-              } catch (e) {
-                setError(e instanceof Error ? e.message : '削除に失敗しました')
-                setDeleteTarget(null)
-              } finally {
-                setDeleting(false)
-              }
-            }}
-          >
-            {deleting ? '削除中…' : '削除する'}
-          </Button>
-        </DialogActions>
-      </Dialog>
+      <ConfirmDialog
+        open={deleteConfirmOpen}
+        title="スカウトテンプレートを削除"
+        message={`「${deleteTarget?.title ?? ''}」を削除します。送信済みの文面は残ります。`}
+        confirmLabel="削除する"
+        destructive
+        error={deleteError}
+        onConfirm={remove}
+        onCancel={() => setDeleteConfirmOpen(false)}
+      />
     </PageContainer>
   )
 }

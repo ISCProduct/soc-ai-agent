@@ -1,4 +1,5 @@
-import { Box, Button, Typography } from '@mui/material'
+import Link from 'next/link'
+import { Box, Button, Link as MuiLink } from '@mui/material'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import { UI } from '@/lib/design/tokens'
 import { MIN_TAP_SIZE } from './lobbyStyles'
@@ -19,13 +20,15 @@ export default function LobbyHeader({ onBack }: { onBack: () => void }) {
     >
       <Button
         onClick={onBack}
-        aria-label="前の画面へ戻る"
         startIcon={<ArrowBackIcon />}
         sx={{ minHeight: MIN_TAP_SIZE, color: UI.mark, fontWeight: 600 }}
       >
-        戻る
+        企業・職種の選択へ戻る
       </Button>
-      <Typography sx={{ fontSize: 14, fontWeight: 600, color: UI.inkSoft, pr: 1 }}>AI面接練習</Typography>
+      <MuiLink component={Link} href="/" underline="hover"
+        sx={{ display: 'inline-flex', alignItems: 'center', minHeight: MIN_TAP_SIZE, fontSize: 14, fontWeight: 600, color: UI.inkSoft, pr: 1 }}>
+        AI面接練習
+      </MuiLink>
     </Box>
   )
 }

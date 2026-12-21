@@ -54,13 +54,13 @@ export default function ReviewResultPanel({
       )}
 
       <Paper elevation={0} sx={{ p: 3, borderRadius: 2, border: `1px solid ${UI.ruleSoft}`, bgcolor: UI.field }}>
-        <Typography sx={{ fontWeight: 700, fontSize: 16, mb: 1.5 }}>フィードバック</Typography>
+        <Typography variant="h6" component="p" sx={{ fontWeight: 700, mb: 1.5 }}>フィードバック</Typography>
         <Typography variant="body2" sx={{ color: UI.inkSoft, lineHeight: 1.8 }}>
           {reviewResult.feedback}
         </Typography>
         {anchoredFeedback.length > 0 && (
           <Box sx={{ mt: 2 }}>
-            <Typography sx={{ fontWeight: 700, fontSize: 14, mb: 1 }}>
+            <Typography variant="subtitle1" component="p" sx={{ fontWeight: 700, mb: 1 }}>
               指摘と改善のヒント
             </Typography>
             <Stack spacing={1.5}>
@@ -69,21 +69,20 @@ export default function ReviewResultPanel({
                   key={item.index}
                   sx={{ borderLeft: `3px solid ${UI.mark}`, pl: 1.5, py: 0.25 }}
                 >
-                  <Typography sx={{ fontSize: 12, fontWeight: 700, color: UI.mark, mb: 0.5 }}>
+                  <Typography variant="caption" component="p" sx={{ fontWeight: 700, color: UI.mark, mb: 0.5 }}>
                     {FEEDBACK_SCORE_LABELS[item.score_key]}
                   </Typography>
                   <Typography variant="body2" sx={{ color: UI.ink, lineHeight: 1.7 }}>
                     {item.issue}
                   </Typography>
                   <Typography
-                    component="blockquote"
+                    variant="body1" component="blockquote"
                     sx={{
                       m: 0,
                       mt: 0.75,
                       pl: 1,
                       borderLeft: `2px solid ${UI.ruleSoft}`,
                       color: UI.inkFaint,
-                      fontSize: 13,
                     }}
                   >
                     「{item.source_excerpt}」
@@ -109,7 +108,7 @@ export default function ReviewResultPanel({
 
       {reviewResult.company_strategy && (
         <Paper elevation={0} sx={{ p: 3, borderRadius: 2, border: `1px solid ${UI.tint}`, bgcolor: UI.field }}>
-          <Typography sx={{ fontWeight: 700, fontSize: 16, mb: 1.5 }}>🏢 {reviewedCompany || '志望企業'}への対策アドバイス</Typography>
+          <Typography variant="h6" component="p" sx={{ fontWeight: 700, mb: 1.5 }}>🏢 {reviewedCompany || '志望企業'}への対策アドバイス</Typography>
           <Typography variant="body2" sx={{ color: UI.inkSoft, lineHeight: 1.8, whiteSpace: 'pre-wrap' }}>{reviewResult.company_strategy}</Typography>
         </Paper>
       )}
@@ -118,7 +117,7 @@ export default function ReviewResultPanel({
       {(reviewResult.improved_text || reviewResult.improved_length_satisfied === false) && (
         <Paper elevation={0} sx={{ p: 3, borderRadius: 2, border: `1px solid ${UI.ruleSoft}`, bgcolor: UI.field }}>
           <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 2 }}>
-            <Typography sx={{ fontWeight: 700, fontSize: 16 }}>改善後テキスト</Typography>
+            <Typography variant="h6" component="p" sx={{ fontWeight: 700 }}>改善後テキスト</Typography>
             {reviewResult.improved_text && (
               <Tooltip title={copied ? 'コピーしました' : 'クリップボードにコピー'}>
                 <IconButton
@@ -132,7 +131,7 @@ export default function ReviewResultPanel({
                   }}
                 >
                   {copied
-                    ? <CheckIcon sx={{ fontSize: 18 }} />
+                    ? <CheckIcon sx={{ width: 18, height: 18 }} />
                     : <ContentCopyIcon sx={{ fontSize: 18 }} />
                   }
                 </IconButton>
@@ -155,7 +154,7 @@ export default function ReviewResultPanel({
                 改善前後に差分はありませんでした。
               </Alert>
             )}
-          <Typography sx={{ fontSize: 12, fontWeight: 700, color: UI.inkFaint, mb: 0.5 }}>
+          <Typography variant="caption" component="p" sx={{ fontWeight: 700, color: UI.inkFaint, mb: 0.5 }}>
             改善後（追加をハイライト）
           </Typography>
           {reviewDiff && (
@@ -166,7 +165,7 @@ export default function ReviewResultPanel({
           )}
           <CharCountNote result={reviewResult} charLimit={requestedCharLimit} />
           <Divider sx={{ my: 2 }} />
-          <Typography sx={{ fontWeight: 700, fontSize: 13, mb: 1, color: UI.inkFaint }}>
+          <Typography variant="caption" component="p" sx={{ fontWeight: 700, mb: 1, color: UI.inkFaint }}>
             元の文章（削除をハイライト）
           </Typography>
           {reviewDiff && (

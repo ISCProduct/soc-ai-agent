@@ -58,7 +58,7 @@ type reVerificationJobsSpy struct {
 	reVerifications int
 }
 
-func (s *reVerificationJobsSpy) EnqueueEmailReVerification(uint, string, string, string, string) error {
+func (s *reVerificationJobsSpy) EnqueueEmailReVerification(uint, string) error {
 	s.reVerifications++
 	return nil
 }
