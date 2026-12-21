@@ -27,18 +27,21 @@ export default function CompanyPortalScoutTemplatesPage() {
   const [body, setBody] = useState('')
   const [editingId, setEditingId] = useState<number | null>(null)
   const [formError, setFormError] = useState('')
+  // 閉じるアニメーションの間も削除対象の名前を保持する。
   const [deleteTarget, setDeleteTarget] = useState<ScoutTemplate | null>(null)
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const [refreshingAfterDelete, setRefreshingAfterDelete] = useState(false)
   const [deleteError, setDeleteError] = useState('')
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (afterDelete = false) => {
     try {
       const res = await companyScoutService.listTemplates()
       setItems(res.items)
       setError('')
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'テンプレートを取得できませんでした')
+      const detail = (e instanceof Error && e.message) || 'テンプレートを取得できませんでした'
+      setError(afterDelete ? `${detail} 削除は完了しています。ページを再読み込みしてください。` : detail)
     }
   }, [])
 
@@ -86,7 +89,7 @@ export default function CompanyPortalScoutTemplatesPage() {
   }
 
   const remove = async () => {
-    if (!deleteTarget) return
+    if (!deleteConfirmOpen || !deleteTarget) return
     const id = deleteTarget.id
     setDeleteError('')
     try {
@@ -98,8 +101,8 @@ export default function CompanyPortalScoutTemplatesPage() {
     if (editingId === id) resetForm()
     setItems((current) => current.filter((item) => item.id !== id))
     setRefreshingAfterDelete(true)
-    setDeleteTarget(null)
-    await load()
+    setDeleteConfirmOpen(false)
+    await load(true)
     setRefreshingAfterDelete(false)
   }
 
@@ -195,6 +198,7 @@ export default function CompanyPortalScoutTemplatesPage() {
                   onClick={() => {
                     setDeleteError('')
                     setDeleteTarget(t)
+                    setDeleteConfirmOpen(true)
                   }}
                 >
                   削除
@@ -206,14 +210,14 @@ export default function CompanyPortalScoutTemplatesPage() {
       )}
 
       <ConfirmDialog
-        open={Boolean(deleteTarget)}
+        open={deleteConfirmOpen}
         title="スカウトテンプレートを削除"
-        message={`「${deleteTarget?.title}」を削除します。送信済みの文面は残ります。`}
+        message={`「${deleteTarget?.title ?? ''}」を削除します。送信済みの文面は残ります。`}
         confirmLabel="削除する"
         destructive
         error={deleteError}
         onConfirm={remove}
-        onCancel={() => setDeleteTarget(null)}
+        onCancel={() => setDeleteConfirmOpen(false)}
       />
     </PageContainer>
   )

@@ -48,7 +48,9 @@ export default function CompanyPortalInterviewQuestionsPage() {
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editingId, setEditingId] = useState<number | null>(null)
   const [form, setForm] = useState<CompanyInterviewQuestionInput>(EMPTY_FORM)
-  const [pendingDelete, setPendingDelete] = useState<CompanyInterviewQuestion | null>(null)
+  // 閉じるアニメーションの間も削除対象の質問文を保持する。
+  const [deleteTarget, setDeleteTarget] = useState<CompanyInterviewQuestion | null>(null)
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
   const [deleteError, setDeleteError] = useState('')
   const [actionError, setActionError] = useState('')
 
@@ -124,12 +126,12 @@ export default function CompanyPortalInterviewQuestionsPage() {
   }
 
   const remove = async () => {
-    if (!pendingDelete) return
+    if (!deleteConfirmOpen || !deleteTarget) return
     setDeleteError('')
     try {
-      await companyInterviewQuestionService.remove(pendingDelete.id)
-      setQuestions((current) => current.filter((question) => question.id !== pendingDelete.id))
-      setPendingDelete(null)
+      await companyInterviewQuestionService.remove(deleteTarget.id)
+      setQuestions((current) => current.filter((question) => question.id !== deleteTarget.id))
+      setDeleteConfirmOpen(false)
       setNotice('面接質問を削除しました')
     } catch (error) {
       setDeleteError((error instanceof Error && error.message) || '面接質問を削除できませんでした')
@@ -170,7 +172,7 @@ export default function CompanyPortalInterviewQuestionsPage() {
         </Alert>
       )}
       {notice && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setNotice('')}>{notice}</Alert>}
-      {actionError && !dialogOpen && !pendingDelete && (
+      {actionError && !dialogOpen && !deleteConfirmOpen && (
         <Alert severity="error" sx={{ mb: 2 }} onClose={() => setActionError('')}>{actionError}</Alert>
       )}
 
@@ -226,8 +228,9 @@ export default function CompanyPortalInterviewQuestionsPage() {
                       color="error"
                       disabled={saving}
                       onClick={() => {
-                        setPendingDelete(question)
+                        setDeleteTarget(question)
                         setDeleteError('')
+                        setDeleteConfirmOpen(true)
                       }}
                     >
                       削除
@@ -307,18 +310,18 @@ export default function CompanyPortalInterviewQuestionsPage() {
       </Dialog>
 
       <ConfirmDialog
-        open={Boolean(pendingDelete)}
+        open={deleteConfirmOpen}
         title="面接質問を削除"
         message={(
           <Box component="span" sx={{ overflowWrap: 'anywhere' }}>
-            「{pendingDelete?.question_text}」を削除します。削除した質問は今後の面接で使用されません。
+            「{deleteTarget?.question_text}」を削除します。削除した質問は今後の面接で使用されません。
           </Box>
         )}
         confirmLabel="削除する"
         destructive
         error={deleteError}
         onConfirm={remove}
-        onCancel={() => setPendingDelete(null)}
+        onCancel={() => setDeleteConfirmOpen(false)}
       />
     </PageContainer>
   )
