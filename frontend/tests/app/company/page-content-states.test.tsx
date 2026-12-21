@@ -8,11 +8,10 @@ import PageContent from '@/app/company/[id]/page-content'
 // 相関図の遅延読み込み（next/dynamic）を確かめる。タブの対応は page-content.test.tsx、古い応答の破棄は
 // page-content-stale.test.tsx で確かめている。
 
-const mockBack = jest.fn()
 const mockPush = jest.fn()
 jest.mock('next/navigation', () => ({
   useParams: () => ({ id: '1' }),
-  useRouter: () => ({ back: mockBack, push: mockPush }),
+  useRouter: () => ({ push: mockPush }),
 }))
 
 // 先輩の進路実績は別の API を呼ぶ部品。ここでは描かない
@@ -72,7 +71,6 @@ const FULL = {
 
 describe('企業詳細の画面の状態', () => {
   beforeEach(() => {
-    mockBack.mockClear()
     mockPush.mockClear()
   })
 
@@ -91,8 +89,7 @@ describe('企業詳細の画面の状態', () => {
     mockFetch({ status: 404 })
     render(<PageContent />)
     expect(await screen.findByText('企業が見つかりません')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: '戻る' }))
-    expect(mockBack).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('link', { name: '企業一覧へ戻る' })).toHaveAttribute('href', '/companies')
   })
 
   it('応答が企業の形でない（id が無い）ときも「企業が見つかりません」にする', async () => {
@@ -113,15 +110,14 @@ describe('企業詳細の画面の状態', () => {
     expect(fetchMock.mock.calls.filter((c) => String(c[0]) === '/api/companies/1')).toHaveLength(2)
   })
 
-  it('通信が失敗したときも失敗を知らせ、ログに残す。戻るで前の画面へ戻る', async () => {
+  it('通信が失敗したときも失敗を知らせ、企業一覧へ戻れる', async () => {
     const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
     mockFetch(new Error('network down'))
     render(<PageContent />)
 
     expect(await screen.findByText('企業情報の取得に失敗しました')).toBeInTheDocument()
     expect(consoleError).toHaveBeenCalledWith('Failed to fetch company details:', expect.any(Error))
-    fireEvent.click(screen.getByRole('button', { name: '戻る' }))
-    expect(mockBack).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('link', { name: '企業一覧へ戻る' })).toHaveAttribute('href', '/companies')
   })
 
   it('項目が未登録の企業は、それぞれ「未登録」などを出し、公式サイト・募集職種は出さない', async () => {

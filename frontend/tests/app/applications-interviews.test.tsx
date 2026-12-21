@@ -4,11 +4,14 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import ApplicationsPage from '@/app/applications/page-content'
 
-jest.mock('next/navigation', () => ({
-  useRouter: () => ({ push: jest.fn(), replace: jest.fn(), back: jest.fn() }),
-  useSearchParams: () => new URLSearchParams(),
-  usePathname: () => '/applications',
-}))
+jest.mock('next/navigation', () => {
+  const router = { push: jest.fn(), replace: jest.fn(), back: jest.fn() }
+  return {
+    useRouter: () => router,
+    useSearchParams: () => new URLSearchParams(),
+    usePathname: () => '/applications',
+  }
+})
 
 jest.mock('@/lib/auth', () => ({
   authService: {
@@ -74,6 +77,7 @@ describe('学生の面接の予定', () => {
     render(<ApplicationsPage />)
 
     const join = await screen.findByRole('link', { name: /株式会社サンプルの一次面接に参加する/ })
+    expect(screen.getByRole('link', { name: 'ホームへ戻る' })).toHaveAttribute('href', '/')
     expect(join).toHaveAttribute('href', 'https://zoom.us/j/123')
     expect(join).toHaveAttribute('target', '_blank')
     expect(join).toHaveAttribute('rel', 'noopener noreferrer')
