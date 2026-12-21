@@ -23,7 +23,8 @@ func TestIntegration_RedisDownAtStartup_RecoversWithoutRestart(t *testing.T) {
 	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", name).Run() })
 
 	t.Setenv("REDIS_URL", "redis://127.0.0.1:"+port+"/0")
-	rdb := redisx.NewFromEnv() // Redis 停止中
+	t.Setenv("TOKEN_ENCRYPTION_KEY", "test-sealing-key") // 鍵が無いと Redis と関係なく投入が失敗する
+	rdb := redisx.NewFromEnv()                           // Redis 停止中
 	if rdb == nil {
 		t.Fatal("起動時に不通でもクライアントは返るべき")
 	}
@@ -41,7 +42,7 @@ func TestIntegration_RedisDownAtStartup_RecoversWithoutRestart(t *testing.T) {
 	rl := middleware.NewRedisRateLimiter(rdb, "recover", time.Minute, 2)
 
 	// 不通中: 投入は失敗（呼び出し側がフォールバックする）、制限はメモリ
-	if err := c.EnqueueEmailVerification(queue.EmailVerificationPayload{UserID: 1, Email: "a@example.invalid", Token: "t"}); err == nil {
+	if err := c.EnqueueEmailVerification(1, "t"); err == nil {
 		t.Fatal("Redis 停止中の投入が成功した")
 	}
 	first, second, third := rl.Allow("k"), rl.Allow("k"), rl.Allow("k")
@@ -63,7 +64,7 @@ func TestIntegration_RedisDownAtStartup_RecoversWithoutRestart(t *testing.T) {
 	// 復旧後: 同じクライアント・ワーカーで投入→実行できる
 	deadline = time.Now().Add(30 * time.Second)
 	for {
-		if err := c.EnqueueEmailVerification(queue.EmailVerificationPayload{UserID: 1, Email: "a@example.invalid", Token: "t"}); err == nil {
+		if err := c.EnqueueEmailVerification(1, "t"); err == nil {
 			break
 		}
 		if time.Now().After(deadline) {

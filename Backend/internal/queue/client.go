@@ -62,26 +62,17 @@ func (c *Client) Close() error {
 	return c.client.Close()
 }
 
-// EmailVerificationPayload は認証メールジョブのペイロード。
-type EmailVerificationPayload struct {
+// UserEmailPayload は学生の認証・再認証・パスワード再設定メールのペイロード（SOCAIAGENT-969）。
+// 宛先・氏名は持たず、ワーカーが ID で DB から引き直す。Sealed は暗号化したトークン。
+type UserEmailPayload struct {
 	UserID uint   `json:"user_id"`
-	Email  string `json:"email"`
-	Name   string `json:"name"`
-	Token  string `json:"token"`
-	AppURL string `json:"app_url"`
+	Sealed string `json:"sealed"`
 }
 
-// EmailRegistrationPayload は仮登録メールジョブのペイロード。
-type EmailRegistrationPayload struct {
-	Email string `json:"email"`
-	Token string `json:"token"`
-}
-
-// EmailPasswordResetPayload は PW リセットメールジョブのペイロード。
-type EmailPasswordResetPayload struct {
-	Email  string `json:"email"`
-	Token  string `json:"token"`
-	AppURL string `json:"app_url"`
+// RegistrationEmailPayload は仮登録メールのペイロード（SOCAIAGENT-969）。
+// 仮登録にはユーザー行が無いので ID は持たず、宛先はワーカーがトークンで仮登録を引いて読む。
+type RegistrationEmailPayload struct {
+	Sealed string `json:"sealed"`
 }
 
 // CompanyEmailPayload は企業担当者の招待・パスワード再設定メールのペイロード（SOCAIAGENT-953）。
@@ -141,23 +132,39 @@ func (c *Client) enqueue(taskType, queueName string, payload any, maxRetry int, 
 	return nil
 }
 
-func (c *Client) EnqueueEmailVerification(p EmailVerificationPayload) error {
-	return c.enqueue(TaskEmailVerification, QueueCritical, p, 5, 2*time.Minute)
+// EnqueueEmailVerification は学生のメール認証のメールを投入する（SOCAIAGENT-969）。
+func (c *Client) EnqueueEmailVerification(userID uint, token string) error {
+	return c.enqueueUserEmail(TaskEmailVerification, userID, token)
 }
 
-func (c *Client) EnqueueEmailReVerification(p EmailVerificationPayload) error {
-	return c.enqueue(TaskEmailReVerification, QueueCritical, p, 5, 2*time.Minute)
+// EnqueueEmailReVerification は長期未ログインの学生の再認証のメールを投入する（SOCAIAGENT-969）。
+func (c *Client) EnqueueEmailReVerification(userID uint, token string) error {
+	return c.enqueueUserEmail(TaskEmailReVerification, userID, token)
 }
 
-func (c *Client) EnqueueEmailRegistration(p EmailRegistrationPayload) error {
-	return c.enqueue(TaskEmailRegistration, QueueCritical, p, 5, 2*time.Minute)
+// EnqueueEmailPasswordReset は学生のパスワード再設定のメールを投入する（SOCAIAGENT-969）。
+func (c *Client) EnqueueEmailPasswordReset(userID uint, token string) error {
+	return c.enqueueUserEmail(TaskEmailPasswordReset, userID, token)
 }
 
-func (c *Client) EnqueueEmailPasswordReset(p EmailPasswordResetPayload) error {
-	return c.enqueue(TaskEmailPasswordReset, QueueCritical, p, 5, 2*time.Minute)
+// EnqueueEmailRegistration は仮登録のメールを投入する（SOCAIAGENT-969）。
+func (c *Client) EnqueueEmailRegistration(token string) error {
+	sealed, err := seal(token, registrationEmailAAD())
+	if err != nil {
+		return err
+	}
+	return c.enqueueSealedEmail(TaskEmailRegistration, RegistrationEmailPayload{Sealed: sealed})
 }
 
-// enqueueSealedEmail は企業向けメールを学生向けと同じ条件（critical・5回再試行・2分）で投入する。
+func (c *Client) enqueueUserEmail(taskType string, userID uint, token string) error {
+	sealed, err := seal(token, userEmailAAD(taskType, userID))
+	if err != nil {
+		return err
+	}
+	return c.enqueueSealedEmail(taskType, UserEmailPayload{UserID: userID, Sealed: sealed})
+}
+
+// enqueueSealedEmail はメールを critical・5回再試行・2分で投入する。
 // 完了したジョブは残さない（Retention は後勝ちで 0 に上書きする）。
 func (c *Client) enqueueSealedEmail(taskType string, payload any) error {
 	return c.enqueue(taskType, QueueCritical, payload, 5, 2*time.Minute, asynq.Retention(0))

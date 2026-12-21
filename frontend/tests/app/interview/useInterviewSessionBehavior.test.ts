@@ -196,14 +196,83 @@ describe('useInterviewSession の挙動', () => {
     const order = calls.filter(u => !u.includes('/api/auth/session'))
     expect(order[0]).toMatch(/\/interviews$/)
     expect(order[1]).toMatch(/\/interviews\/1\/start$/)
-    expect(order[2]).toMatch(/\/start-turn$/)
+    expect(order.some((u) => u.endsWith('/start-turn'))).toBe(true)
     expect(setStatus.mock.calls.map(c => c[0])).toEqual(['connecting', 'connected'])
     expect(result.current.session?.id).toBe(1)
     expect(result.current.utterances).toEqual([{ role: 'ai', text: '自己紹介をお願いします' }])
+    expect(result.current.realtimeMode).toBe(false)
     expect(result.current.totalQuestionCount).toBe(3)
     expect(media.startVideoRecording).toHaveBeenCalledTimes(1)
 
     unmount()
+  })
+
+  it('Realtime 実験では Turn の割り込みを使わず、会話と音声停止の経路を保持する', async () => {
+    route = (url) => {
+      if (url.endsWith('/realtime/session-info')) return jsonResponse({ realtime_experiment: true })
+      if (url.endsWith('/realtime/call')) return jsonResponse({ sdp: 'test-answer' })
+      if (url.endsWith('/realtime-utterance')) return jsonResponse({ text: '回答' })
+      return undefined
+    }
+    let onMessage: ((message: { data: string }) => void) | undefined
+    const receive = (event: Record<string, string>) => onMessage?.({ data: JSON.stringify(event) })
+    const channel = {
+      readyState: 'open',
+      addEventListener: (type: string, listener: (message: { data: string }) => void) => {
+        if (type === 'message') onMessage = listener
+      },
+      send: jest.fn((body: string) => {
+        if (JSON.parse(body).type === 'input_audio_buffer.commit') {
+          receive({ type: 'conversation.item.input_audio_transcription.completed', transcript: '回答' })
+        }
+      }),
+      close: jest.fn(),
+    }
+    const peer = {
+      ontrack: null as ((event: { streams: MediaStream[] }) => void) | null,
+      iceGatheringState: 'complete',
+      localDescription: { sdp: 'test-offer' },
+      addTrack: jest.fn(),
+      createDataChannel: () => channel,
+      createOffer: async () => ({ type: 'offer', sdp: 'test-offer' }),
+      setLocalDescription: async () => {},
+      setRemoteDescription: async () => {},
+      close: jest.fn(),
+    }
+    const originalPeer = Object.getOwnPropertyDescriptor(globalThis, 'RTCPeerConnection')
+    Object.defineProperty(globalThis, 'RTCPeerConnection', { configurable: true, value: jest.fn(() => peer) })
+    HTMLMediaElement.prototype.play = jest.fn().mockResolvedValue(undefined)
+    const pause = jest.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+    const media = fakeMedia()
+    const { result, unmount } = renderSession(media)
+    try {
+      await act(async () => { await result.current.handleJoin() })
+      expect(result.current.realtimeMode).toBe(true)
+      expect(calls.some(u => u.endsWith('/start-turn'))).toBe(false)
+      expect(channel.send).toHaveBeenCalledWith(JSON.stringify({ type: 'response.create' }))
+
+      act(() => { peer.ontrack?.({ streams: [media.streamRef.current!] }) })
+      expect(result.current.aiSpeaking).toBe(true)
+      expect(result.current.questionPlaying).toBe(false)
+      act(() => receive({ type: 'response.done' }))
+      expect(result.current.aiSpeaking).toBe(false)
+      act(() => { result.current.startRecording() })
+      expect(result.current.isRecording).toBe(true)
+      expect(channel.send).toHaveBeenCalledWith(JSON.stringify({ type: 'input_audio_buffer.clear' }))
+      act(() => { result.current.stopRecording() })
+      await flush()
+      expect(channel.send).toHaveBeenCalledWith(JSON.stringify({ type: 'input_audio_buffer.commit' }))
+      expect(calls.some(u => u.endsWith('/turn'))).toBe(false)
+
+      await act(async () => { await result.current.handleStop() })
+      expect(peer.close).toHaveBeenCalledTimes(1)
+      expect(pause).toHaveBeenCalled()
+      expect(result.current.aiSpeaking).toBe(false)
+    } finally {
+      unmount()
+      if (originalPeer) Object.defineProperty(globalThis, 'RTCPeerConnection', originalPeer)
+      else Reflect.deleteProperty(globalThis, 'RTCPeerConnection')
+    }
   })
 
   // SOCAIAGENT-853: 選んだ面接の段階を /start-turn と /turn の両方に渡す。未選択なら空（従来どおり）。

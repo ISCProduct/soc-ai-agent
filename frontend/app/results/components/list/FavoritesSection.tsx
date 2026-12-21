@@ -28,24 +28,24 @@ interface Props {
 export function FavoritesSection({ companies, loading, error, total, offset, onOffsetChange, favoritingId, onRetry, onShowAll, onSelectCompany, onUnfavorite }: Props) {
   if (companies.length === 0) {
     if (loading) {
-      return <Typography role="status" sx={{ fontSize: 15, color: UI.inkSoft, py: 3 }}>お気に入りを読み込んでいます</Typography>
+      return <Typography variant="body1" role="status" sx={{ color: UI.inkSoft, py: 3 }}>お気に入りを読み込んでいます</Typography>
     }
     if (error) {
       return (
         <Box sx={{ py: 3 }}>
-          <Typography sx={{ fontSize: 16, fontWeight: 700, color: UI.ink, mb: 1 }}>{error}</Typography>
+          <Typography variant="subtitle1" component="p" sx={{ fontWeight: 700, color: UI.ink, mb: 1 }}>{error}</Typography>
           <Button variant="outlined" onClick={onRetry} sx={{ minHeight: 44 }}>再読み込み</Button>
         </Box>
       )
     }
     // 最後のページの企業を外して空になったときは、前のページを読み直している途中
     if (offset > 0) {
-      return <Typography role="status" sx={{ fontSize: 15, color: UI.inkSoft, py: 3 }}>お気に入りを読み込んでいます</Typography>
+      return <Typography variant="body1" role="status" sx={{ color: UI.inkSoft, py: 3 }}>お気に入りを読み込んでいます</Typography>
     }
     return (
       <Box sx={{ py: 3 }}>
-        <Typography sx={{ fontSize: 16, fontWeight: 700, color: UI.ink, mb: 1 }}>お気に入りにした企業はまだありません</Typography>
-        <Typography sx={{ fontSize: 15, color: UI.inkSoft, maxWidth: '62ch', lineHeight: 1.85, mb: 2 }}>
+        <Typography variant="subtitle1" component="p" sx={{ fontWeight: 700, color: UI.ink, mb: 1 }}>お気に入りにした企業はまだありません</Typography>
+        <Typography variant="body1" sx={{ color: UI.inkSoft, maxWidth: '62ch', lineHeight: 1.85, mb: 2 }}>
           すべての企業に戻って、残しておきたい企業のハートを押してください。ここに残ります。
         </Typography>
         <Button variant="outlined" onClick={onShowAll} sx={{ minHeight: 44 }}>すべての企業を見る</Button>
