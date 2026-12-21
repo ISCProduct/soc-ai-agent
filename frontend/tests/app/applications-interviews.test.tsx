@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import ApplicationsPage from '@/app/applications/page-content'
 
 jest.mock('next/navigation', () => {
@@ -26,11 +26,11 @@ afterEach(() => {
 })
 
 function mockApplications(applications: unknown[]) {
-  global.fetch = jest.fn().mockResolvedValue({
+  global.fetch = jest.fn(async (url: string) => ({
     ok: true,
     status: 200,
-    json: async () => ({ applications, total: applications.length }),
-  }) as unknown as typeof fetch
+    json: async () => url === '/api/bff/resume-shares' ? [] : { applications, total: applications.length },
+  })) as unknown as typeof fetch
 }
 
 const future = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
@@ -50,6 +50,23 @@ function app(interviews: unknown[]) {
     interviews,
   }
 }
+
+it('取り消す共有を識別でき、再共有できないことを確認してから操作する', async () => {
+  const fetchMock = jest.fn(async (url: string) => ({
+    ok: true,
+    status: 200,
+    json: async () => url === '/api/bff/resume-shares' ? [
+      { id: 1, company_name: 'デモ株式会社', filename: '履歴書.pdf', shared_at: '2026-12-18T00:00:00Z' },
+    ] : { applications: [], total: 0 },
+  }))
+  global.fetch = fetchMock as unknown as typeof fetch
+  render(<ApplicationsPage />)
+  fireEvent.click(await screen.findByRole('button', { name: 'デモ株式会社への履歴書.pdfの共有を取り消す' }))
+  const dialog = await screen.findByRole('dialog', { name: '履歴書の共有を取り消しますか' })
+  expect(dialog).toHaveTextContent('同じ応募やスカウトから再共有することはできません')
+  fireEvent.click(within(dialog).getByRole('button', { name: 'キャンセル' }))
+  expect(fetchMock).not.toHaveBeenCalledWith('/api/bff/resume-shares/1', expect.anything())
+})
 
 // 本選考の面接の予定と参加ボタン（SOCAIAGENT-911）
 describe('学生の面接の予定', () => {
