@@ -191,7 +191,7 @@ describe('useResultsData handleApply と応募の開閉', () => {
     expect(applyCalls(fetchMock)).toHaveLength(0)
   })
 
-  it('開いていれば handleApply が POST /api/applications を呼ぶ', async () => {
+  it('応募確認を経て POST /api/applications を呼ぶ', async () => {
     const fetchMock = mockFetch(true)
     const { result } = renderHook(() => useResultsData())
     await act(async () => {})
@@ -200,6 +200,9 @@ describe('useResultsData handleApply と応募の開閉', () => {
     await act(async () => {
       await result.current.handleApply(event, company)
     })
+    expect(applyCalls(fetchMock)).toHaveLength(0)
+    expect(result.current.resumeConsentTarget).toBe(company)
+    await act(async () => { await result.current.submitApplication() })
     expect(applyCalls(fetchMock)).toHaveLength(1)
   })
 
@@ -221,6 +224,7 @@ describe('useResultsData handleApply と応募の開閉', () => {
     await act(async () => {
       await result.current.handleApply(event, company)
     })
+    await act(async () => { await expect(result.current.submitApplication()).rejects.toThrow('応募は現在受け付けていません') })
     expect(result.current.applyEnabled).toBe(false)
   })
 })

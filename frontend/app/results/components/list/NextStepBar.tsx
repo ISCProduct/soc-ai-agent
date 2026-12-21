@@ -29,11 +29,11 @@ export function NextStepBar({ analysisScores, isProvisional, onBack }: Props) {
         }}
       >
         <Box>
-          <Typography sx={{ fontSize: 13, fontWeight: 700, color: UI.inkSoft, lineHeight: '18px' }}>次にやること</Typography>
-          <Typography sx={{ fontSize: { xs: 16, md: 17 }, fontWeight: 700, color: UI.ink, lineHeight: { xs: 1.6, md: '26px' } }}>{message}</Typography>
+          <Typography variant="subtitle2" component="p" sx={{ fontWeight: 700, color: UI.inkSoft, lineHeight: 1.3 }}>次にやること</Typography>
+          <Typography variant="subtitle1" component="p" sx={{ fontWeight: 700, color: UI.ink, lineHeight: { xs: 1.6, md: 1.65 } }}>{message}</Typography>
         </Box>
         {showChatAction && (
-          <Button variant="contained" onClick={onBack} sx={{ backgroundColor: UI.mark, boxShadow: 'none', fontSize: 15, minHeight: 44, px: 2.75, flexShrink: 0, whiteSpace: 'nowrap' }}>
+          <Button variant="contained" onClick={onBack} sx={{ typography: 'button', backgroundColor: UI.mark, boxShadow: 'none', minHeight: 44, px: 2.75, flexShrink: 0, whiteSpace: 'nowrap' }}>
             チャットで続きを話す
           </Button>
         )}
