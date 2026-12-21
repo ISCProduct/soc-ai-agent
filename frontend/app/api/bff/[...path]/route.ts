@@ -32,8 +32,9 @@ const ALLOWED_PATHS = [
   /^user\/schools$/,
   // 成長履歴は読み取り1本だけ（配下パス・GET 以外は中継しない）(SOCAIAGENT-917)
   GROWTH_HISTORY,
+  /^resume-shares(?:\/documents|\/\d+)?$/,
   /^auth\/user$/,
-  /^realtime\/token$/,
+  /^realtime\/(token|call|session-info)$/,
   TECHNOLOGIES,
   MY_TECHNOLOGIES,
 ]
@@ -152,6 +153,9 @@ async function proxy(request: NextRequest, path: string[]): Promise<NextResponse
     return new NextResponse(body, { status: res.status, headers: { 'Content-Type': resType } })
   }
   const response = new NextResponse(res.body, { status: res.status, headers: { 'Content-Type': resType } })
+  if (joined === 'resume-shares' || joined.startsWith('resume-shares/')) {
+    response.headers.set('Cache-Control', 'private, no-store')
+  }
   // 学園のサブドメインへ受け渡すとき（409 tenant_redirect）だけ、交換に使う verifier を置く
   if (handoff && res.status === 409) {
     response.cookies.set(TENANT_HANDOFF_COOKIE, handoff.verifier, tenantHandoffCookieOptions(handoff.domain))

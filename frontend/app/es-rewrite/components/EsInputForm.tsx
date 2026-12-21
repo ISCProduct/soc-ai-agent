@@ -1,3 +1,4 @@
+import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { Box, Button, Chip, CircularProgress, Paper, TextField, Typography } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
 import AutoFixHighIcon from '@mui/icons-material/AutoFixHigh'
@@ -34,6 +35,7 @@ type Props = {
   setCompanyName: (value: string) => void
   loading: boolean
   error: string | null
+  onDismissError: () => void
   onSubmit: () => void
 }
 
@@ -59,17 +61,18 @@ export default function EsInputForm({
   setCompanyName,
   loading,
   error,
+  onDismissError,
   onSubmit,
 }: Props) {
   return (
     <Paper data-testid="es-rewrite-form" elevation={0} sx={{ p: 3, borderRadius: 2, border: `1px solid ${UI.ruleSoft}`, bgcolor: UI.field }}>
-      <Typography sx={{ fontWeight: 700, fontSize: 17, mb: 2.5 }}>
+      <Typography variant="h6" component="p" sx={{ fontWeight: 700, mb: 2.5 }}>
         {mode === 'review' ? 'ES添削' : 'ESリライト'} — 元の文章を入力
       </Typography>
 
       {/* 質問種別 */}
       <Box sx={{ mb: 2.5 }}>
-        <Typography sx={{ fontSize: 13, fontWeight: 600, color: UI.inkSoft, mb: 1 }}>質問種別</Typography>
+        <Typography variant="subtitle2" component="p" sx={{ fontWeight: 600, color: UI.inkSoft, mb: 1 }}>質問種別</Typography>
         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
           {QUESTION_TYPES.map(type => (
             <Chip
@@ -78,9 +81,9 @@ export default function EsInputForm({
               onClick={() => setQuestionType(type)}
               sx={{
                 cursor: 'pointer', fontWeight: 600,
-                bgcolor: questionType === type ? UI.mark : UI.tint,
-                color: questionType === type ? '#fff' : UI.inkSoft,
-                '&:hover': { bgcolor: questionType === type ? `color-mix(in srgb, ${UI.mark} 88%, transparent)` : UI.ruleSoft },
+                bgcolor: questionType === type ? 'primary.main' : UI.tint,
+                color: questionType === type ? 'primary.contrastText' : UI.inkSoft,
+                '&:hover': { bgcolor: questionType === type ? 'primary.dark' : UI.ruleSoft },
               }}
             />
           ))}
@@ -125,7 +128,7 @@ export default function EsInputForm({
         sx={{
           mb: 2.5,
           '& .MuiOutlinedInput-root': {
-            fontSize: 14, lineHeight: 1.8,
+            typography: 'body1', lineHeight: 1.8,
             '&:hover .MuiOutlinedInput-notchedOutline': { borderColor: UI.mark },
             '&.Mui-focused .MuiOutlinedInput-notchedOutline': { borderColor: UI.mark },
           },
@@ -171,9 +174,9 @@ export default function EsInputForm({
                 onClick={() => setCharLimitMode(value)}
                 sx={{
                   cursor: 'pointer', fontWeight: 600,
-                  bgcolor: charLimitMode === value ? UI.mark : UI.tint,
-                  color: charLimitMode === value ? '#fff' : UI.inkSoft,
-                  '&:hover': { bgcolor: charLimitMode === value ? `color-mix(in srgb, ${UI.mark} 88%, transparent)` : UI.ruleSoft },
+                  bgcolor: charLimitMode === value ? 'primary.main' : UI.tint,
+                  color: charLimitMode === value ? 'primary.contrastText' : UI.inkSoft,
+                  '&:hover': { bgcolor: charLimitMode === value ? 'primary.dark' : UI.ruleSoft },
                 }}
               />
             ))}
@@ -252,7 +255,7 @@ export default function EsInputForm({
 
       {/* ひな形・例文の【 】が残ったまま送ると、AI がそのまま書き直してしまう */}
       {PLACEHOLDER_PATTERN.test(originalText) && (
-        <Alert severity="warning" role="status" sx={{ mb: 2, borderRadius: 2, fontSize: 13 }}>
+        <Alert severity="warning" role="status" sx={{ typography: 'body1', mb: 2, borderRadius: 2 }}>
           【 】の部分が残っています。自分の経験に置き換えてから送ってください。
         </Alert>
       )}
@@ -263,10 +266,9 @@ export default function EsInputForm({
         size="large"
         disabled={!originalText.trim() || loading || charLimitInvalid}
         onClick={onSubmit}
-        startIcon={loading ? <CircularProgress size={18} sx={{ color: '#fff' }} /> : (mode === 'review' ? <RateReviewIcon /> : <AutoFixHighIcon />)}
+        startIcon={loading ? <CircularProgress size={18} color="inherit" /> : (mode === 'review' ? <RateReviewIcon /> : <AutoFixHighIcon />)}
         sx={{
-          bgcolor: UI.mark, '&:hover': { bgcolor: `color-mix(in srgb, ${UI.mark} 88%, transparent)` },
-          borderRadius: 2, py: 1.5, fontWeight: 700, fontSize: 16,
+          typography: 'body1', borderRadius: 2, py: 1.5, fontWeight: 700,
           textTransform: 'none',
           '&:disabled': { bgcolor: UI.ruleSoft, color: UI.inkFaint },
         }}
@@ -278,7 +280,7 @@ export default function EsInputForm({
       </Button>
 
       {error && (
-        <Alert severity="error" sx={{ mt: 2, borderRadius: 2 }}>{error}</Alert>
+        <ErrorAlert error={error} sx={{ mt: 2, borderRadius: 2 }} onClose={onDismissError} />
       )}
     </Paper>
   )

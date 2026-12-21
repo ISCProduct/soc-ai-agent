@@ -52,4 +52,24 @@ describe('companyAuthService', () => {
     expect(window.sessionStorage.getItem('company_token')).toBeNull()
     expect(companyAuthService.getStoredUser()?.company_user_id).toBe(1)
   })
+
+  it('me の応答に token が無ければ session を張り直さない', async () => {
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        company_user_id: 1,
+        company_id: 10,
+        email: 'hr@example.com',
+        name: '担当',
+        role: 'owner',
+      }),
+    })
+    global.fetch = fetchMock as unknown as typeof fetch
+
+    await companyAuthService.fetchMe()
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(String(fetchMock.mock.calls[0][0])).toBe('/api/company-auth/me')
+    expect(companyAuthService.getStoredUser()?.email).toBe('hr@example.com')
+  })
 })

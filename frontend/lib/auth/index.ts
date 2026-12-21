@@ -1,7 +1,9 @@
+import { UserFacingApiError } from '@/lib/user-facing-error'
 import { BACKEND_URL } from '../backend-url'
 import { AUTH_REFRESH_TIMEOUT_MS, fetchAndReadWithTimeout, fetchWithTimeout } from '../fetch-timeout'
 import { extractTenantSlug, isSameSiteTenantUrl } from '../tenant'
 import { clearChatSessionOnEnd } from '@/components/mui-chat/utils'
+import { fixUserNameMojibake } from './user-name'
 
 // middleware.tsを経由しない直接Backend fetch用に、現在のHostから学園slugヘッダーを組み立てる
 function getTenantHeaders(): Record<string, string> {
@@ -58,25 +60,6 @@ function tenantRedirectFrom(status: number, data: unknown): TenantRedirectError 
 export const AUTH_USER_KEY = 'user'
 export const AUTH_USER_CHANGED_EVENT = 'auth-user-changed'
 
-function fixMojibake(s: string): string {
-  // Detect common mojibake patterns (Ã, å followed by other Latin-1 chars)
-  return /[Ãå][^\s]/.test(s) ? (() => {
-    try {
-      // Interpret the current UTF-16 code units as Latin-1 bytes and decode as UTF-8
-      const bytes = new Uint8Array([...s].map(c => c.charCodeAt(0)))
-      return new TextDecoder('utf-8').decode(bytes)
-    } catch {
-      try {
-        // Fallback legacy method
-        // @ts-ignore
-        return decodeURIComponent(escape(s))
-      } catch {
-        return s
-      }
-    }
-  })() : s
-}
-
 // バックエンドが返す既知の英語エラーメッセージ(error_response.go)を日本語に変換する。
 // 未知のメッセージはそのまま使わず、呼び出し側が渡すフォールバック文言を使う。
 const ERROR_MESSAGE_JA: Record<string, string> = {
@@ -89,9 +72,16 @@ const ERROR_MESSAGE_JA: Record<string, string> = {
   'Invalid request body': '入力内容を確認してください。',
 }
 
+// 速度制限(429)のときの文言。企業ポータル(lib/company/auth.ts)と同じ。
+export const RATE_LIMITED_MESSAGE = '試行回数の上限に達しました。しばらく時間をおいて再度お試しください。'
+
 // レスポンスの JSON エラーボディ({error, code, detail})からユーザー向けメッセージを取り出す。
 // JSON でない/未知のメッセージの場合はフォールバック文言(日本語)を返す。
+// 429 は速度制限なので、フォールバック(「無効なトークン」など)ではなく上限の文言を返す(SOCAIAGENT-991)。
 export async function extractErrorMessage(res: Response, fallback: string): Promise<string> {
+  if (res.status === 429) {
+    return RATE_LIMITED_MESSAGE
+  }
   try {
     const data: unknown = await res.json()
     const raw = (data as { error?: unknown })?.error
@@ -243,7 +233,11 @@ export const authService = {
       body: JSON.stringify({ token }),
     })
     if (!res.ok) {
-      throw new Error(await extractErrorMessage(res, '無効または期限切れのトークンです。'))
+      const retryable = res.status >= 500 || res.status === 429
+      const fallback = retryable
+        ? '登録リンクを確認できませんでした。通信状態を確認してください。'
+        : '無効または期限切れの登録リンクです。最新の確認メールを開いてください。'
+      throw new UserFacingApiError(await extractErrorMessage(res, fallback), res.status)
     }
     return res.json()
   },
@@ -364,7 +358,7 @@ export const authService = {
     return {
       user_id: typeof data.user_id === 'string' ? Number(data.user_id) : data.user_id,
       email: data.email,
-      name: fixMojibake(data.name),
+      name: fixUserNameMojibake(data.name),
       is_guest: data.is_guest,
       target_level: data.target_level,
       school_name: data.school_name,
@@ -441,7 +435,7 @@ export const authService = {
     const user: User = {
       user_id: typeof authResponse.user_id === 'string' ? Number(authResponse.user_id) : authResponse.user_id,
       email: authResponse.email,
-      name: fixMojibake(authResponse.name),
+      name: fixUserNameMojibake(authResponse.name),
       is_guest: authResponse.is_guest,
       target_level: authResponse.target_level,
       school_name: authResponse.school_name,
@@ -512,7 +506,7 @@ export const authService = {
         if (shared && Number(JSON.parse(shared).user_id) !== Number(parsed.user_id)) return null
       }
       // Repair potential mojibake stored earlier
-      return { ...parsed, name: fixMojibake(parsed.name) }
+      return { ...parsed, name: fixUserNameMojibake(parsed.name) }
     } catch {
       return null
     }

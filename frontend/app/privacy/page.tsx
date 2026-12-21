@@ -11,7 +11,7 @@ export default function PrivacyPage() {
         プライバシーポリシー
       </Typography>
       <Typography variant="body2" color="text.secondary" gutterBottom>
-        最終更新日: 2026年11月19日
+        最終更新日: 2026年12月17日
       </Typography>
       <Divider sx={{ my: 3 }} />
 
@@ -35,6 +35,7 @@ export default function PrivacyPage() {
         <Typography variant="body1" component="ul" sx={{ pl: 3 }}>
           <li>就職軸の分析・企業マッチング機能の提供</li>
           <li>面接練習のフィードバック生成</li>
+          <li>本人が共有に同意した履歴書PDFを、応募先または承諾したスカウトの企業へ提供</li>
           <li>同意いただいた場合に限り、面接の記録（発話・スコア・録画した動画）を面接の採点モデルの学習に使用（プロフィールの設定でいつでも変更できます）</li>
           <li>サービスの改善・不具合対応</li>
           <li>利用状況の集計（個人を特定しない統計情報として）</li>
@@ -55,8 +56,15 @@ export default function PrivacyPage() {
           チャット・面接・ES・職務経歴書の文章は、氏名・メールアドレス・電話番号・住所・生年月日などの個人を特定できる情報を、送信前に伏字にしたうえで、外部のAI事業者へ送って処理します。伏字にできない場合は送信しません。
           面接の音声は、文字起こしのために外部のAI事業者へ送信します。音声は伏字にできないため、面接中にお名前や連絡先を話された場合、その内容が送信先に渡ります。
         </Typography>
+        <Typography variant="body1">
+          画面の不具合の検知・修正のため、エラーの種類、発生箇所、ブラウザの種類などの診断情報を外部サービス「Sentry」に送信します。送信前に、エラーのメッセージや入力内容、氏名・連絡先、ユーザーを識別する情報を取り除きます。
+        </Typography>
         <Typography variant="body1" color="error.main" fontWeight="bold">
-          ※ 面接動画・職務経歴書は企業に提供しません。当サービス内での分析にのみ使用します。
+          ※ 面接動画やAI添削の結果は、当サービス内で利用します。
+        </Typography>
+
+        <Typography variant="body1">
+          履歴書PDFは、応募またはスカウト承諾時に本人が版を選んで共有に同意した場合に、その企業だけに提供します。共有は任意です。選考が終了した場合やスカウトを辞退した場合、または選考管理から共有を取り消した場合は、企業は該当する共有から履歴書を開けなくなります。
         </Typography>
 
         <Typography variant="h6" component="h2" fontWeight="bold">

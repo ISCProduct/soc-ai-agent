@@ -1,9 +1,10 @@
 'use client'
 
+import { ErrorState } from '@/components/common/ErrorState'
+import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { useCallback, useEffect, useState } from 'react'
 import NextLink from 'next/link'
-import { Box, Button, ButtonBase, Skeleton, Typography } from '@mui/material'
-import { Alert } from '@/components/common/Alert'
+import { Box, ButtonBase, Skeleton, Typography } from '@mui/material'
 import { HOME_COLORS, HOME_LAYOUT } from '@/lib/home-theme'
 import { canDismiss, type StudentGuidance } from '@/lib/teacher-guidance'
 import { type NextAction } from '@/lib/next-actions'
@@ -14,8 +15,10 @@ import { NoticeStack, type Notice } from './NoticeStack'
 interface HomeRightPanelProps {
   guidances: StudentGuidance[]
   guidanceLoadFailed: boolean
+  guidanceLoading?: boolean
   /** 案内を既読にできなかったときの文言 */
   guidanceError: string
+  onCloseGuidanceError: () => void
   dismissingIds: Set<number>
   onDismissGuidance: (id: number) => void
   onRetryGuidances: () => void
@@ -25,8 +28,8 @@ interface HomeRightPanelProps {
 
 type ScheduleState = { kind: 'loading' } | { kind: 'error' } | { kind: 'ready'; actions: NextAction[] }
 
-const sectionHeading = { fontWeight: 700, fontSize: 20, lineHeight: 1.5, color: HOME_COLORS.ink } as const
-const bodyText = { fontSize: 16, lineHeight: 1.7, color: HOME_COLORS.ink } as const
+const sectionHeading = { typography: 'h5', fontWeight: 700, lineHeight: 1.5, color: HOME_COLORS.ink } as const
+const bodyText = { typography: 'body1', lineHeight: 1.7, color: HOME_COLORS.ink } as const
 
 /** 「これからの予定」に並べる件数。残りは予定の画面で見る。 */
 const MAX_SCHEDULE_ITEMS = 3
@@ -38,7 +41,9 @@ const MAX_SCHEDULE_ITEMS = 3
 export function HomeRightPanel({
   guidances,
   guidanceLoadFailed,
+  guidanceLoading = false,
   guidanceError,
+  onCloseGuidanceError,
   dismissingIds,
   onDismissGuidance,
   onRetryGuidances,
@@ -80,19 +85,15 @@ export function HomeRightPanel({
           先生から
         </Typography>
         {guidanceLoadFailed && (
-          <Alert
-            severity="error"
-            action={
-              <Button color="inherit" size="small" onClick={onRetryGuidances}>
-                再読み込み
-              </Button>
-            }
-          >
-            先生からの案内を読み込めませんでした。通信状況を確認して再読み込みしてください
-          </Alert>
+          <ErrorState
+            title="先生からの案内を読み込めませんでした"
+            description="通信状況を確認して再読み込みしてください"
+            onRetry={onRetryGuidances}
+          />
         )}
-        {guidanceError && <Alert severity="error">{guidanceError}</Alert>}
-        {!guidanceLoadFailed && guidances.length === 0 && (
+        {guidanceError && <ErrorAlert error={guidanceError} sx={{ mb: 0 }} onClose={onCloseGuidanceError} />}
+        {guidanceLoading && guidances.length === 0 && <Skeleton variant="text" aria-label="先生からの案内を読み込み中" />}
+        {!guidanceLoading && !guidanceLoadFailed && guidances.length === 0 && (
           <Typography sx={bodyText}>先生からの案内はありません。</Typography>
         )}
         {guidances.map((g) => (
@@ -100,16 +101,16 @@ export function HomeRightPanel({
             key={g.id}
             sx={{ bgcolor: HOME_COLORS.noticeBg, borderRadius: '8px', p: 2, display: 'flex', flexDirection: 'column', gap: 1 }}
           >
-            <Typography sx={{ fontWeight: 700, fontSize: 16, lineHeight: 1.5, color: HOME_COLORS.noticeInk }}>お知らせ</Typography>
-            <Typography sx={{ fontSize: 16, lineHeight: 1.7, color: HOME_COLORS.noticeInk, overflowWrap: 'anywhere' }}>
+            <Typography variant="subtitle1" component="p" sx={{ fontWeight: 700, lineHeight: 1.5, color: HOME_COLORS.noticeInk }}>お知らせ</Typography>
+            <Typography variant="body1" sx={{ lineHeight: 1.7, color: HOME_COLORS.noticeInk, overflowWrap: 'anywhere' }}>
               {g.message}
               {g.suggested_industries && g.suggested_industries.length > 0 && `（参考: ${g.suggested_industries.join('、')}）`}
             </Typography>
             {/* 案内に返信・相談できる（#2028）。狭い画面の案内（page-content.tsx）と同じリンク */}
             <Typography
-              component={NextLink}
+              variant="body1" component={NextLink}
               href={`/consultations?thread=${g.id}`}
-              sx={{ alignSelf: 'flex-start', fontSize: 16, fontWeight: 700, color: HOME_COLORS.link, textDecoration: 'underline' }}
+              sx={{ alignSelf: 'flex-start', fontWeight: 700, color: HOME_COLORS.link, textDecoration: 'underline' }}
             >
               先生に返信する
             </Typography>
@@ -118,6 +119,8 @@ export function HomeRightPanel({
               disabled={!canDismiss(dismissingIds, g.id)}
               onClick={() => onDismissGuidance(g.id)}
               sx={{
+                typography: 'button',
+                textTransform: 'none',
                 alignSelf: 'flex-start',
                 minWidth: 96,
                 height: 48,
@@ -126,7 +129,6 @@ export function HomeRightPanel({
                 border: `1px solid ${HOME_COLORS.link}`,
                 borderRadius: '8px',
                 color: HOME_COLORS.link,
-                fontSize: 16,
                 fontWeight: 700,
                 fontFamily: 'inherit',
                 '&.Mui-disabled': { opacity: 0.6 },
@@ -144,16 +146,7 @@ export function HomeRightPanel({
         </Typography>
         {schedule.kind === 'loading' && <Skeleton variant="text" aria-label="予定を読み込み中" height={28} />}
         {schedule.kind === 'error' && (
-          <Alert
-            severity="error"
-            action={
-              <Button color="inherit" size="small" onClick={loadSchedule}>
-                再読み込み
-              </Button>
-            }
-          >
-            予定を読み込めませんでした
-          </Alert>
+          <ErrorState title="予定を読み込めませんでした" onRetry={loadSchedule} />
         )}
         {schedule.kind === 'ready' && schedule.actions.length === 0 && <Typography sx={bodyText}>予定はまだありません。</Typography>}
         {schedule.kind === 'ready' &&
@@ -170,7 +163,7 @@ export function HomeRightPanel({
             </Typography>
           ))}
         {schedule.kind === 'ready' && schedule.actions.length > MAX_SCHEDULE_ITEMS && (
-          <Typography sx={{ fontSize: 16, lineHeight: 1.7, color: HOME_COLORS.soft }}>
+          <Typography variant="body1" sx={{ lineHeight: 1.7, color: HOME_COLORS.soft }}>
             {`ほか${schedule.actions.length - MAX_SCHEDULE_ITEMS}件`}
           </Typography>
         )}
@@ -178,10 +171,10 @@ export function HomeRightPanel({
           component={NextLink}
           href="/schedule"
           sx={{
+            typography: 'body1',
             display: 'flex',
             alignItems: 'center',
             minHeight: 44,
-            fontSize: 16,
             lineHeight: 1.7,
             fontWeight: 700,
             color: HOME_COLORS.link,

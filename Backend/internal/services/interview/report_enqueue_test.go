@@ -16,22 +16,19 @@ type stubJobEnqueuer struct {
 	lastSessionID uint
 }
 
-func (s *stubJobEnqueuer) EnqueueEmailVerification(uint, string, string, string, string) error {
-	return nil
-}
-func (s *stubJobEnqueuer) EnqueueEmailReVerification(uint, string, string, string, string) error {
-	return nil
-}
-func (s *stubJobEnqueuer) EnqueueEmailRegistration(string, string) error          { return nil }
-func (s *stubJobEnqueuer) EnqueueEmailPasswordReset(string, string, string) error { return nil }
+func (s *stubJobEnqueuer) EnqueueEmailVerification(uint, string) error   { return nil }
+func (s *stubJobEnqueuer) EnqueueEmailReVerification(uint, string) error { return nil }
+func (s *stubJobEnqueuer) EnqueueEmailRegistration(string) error         { return nil }
+func (s *stubJobEnqueuer) EnqueueEmailPasswordReset(uint, string) error  { return nil }
 func (s *stubJobEnqueuer) EnqueueInterviewReport(sessionID uint) error {
 	s.reportCalls++
 	s.lastSessionID = sessionID
 	return s.err
 }
 
-func (s *stubJobEnqueuer) EnqueueDiagnosisQuality(uint, string) error     { return nil }
-func (s *stubJobEnqueuer) EnqueueMatchingRecalc(uint, uint, string) error { return nil }
+func (s *stubJobEnqueuer) EnqueueDiagnosisQuality(uint, string) error         { return nil }
+func (s *stubJobEnqueuer) EnqueueMatchingRecalc(uint, uint, string) error     { return nil }
+func (s *stubJobEnqueuer) EnqueueChatMatchingRecalc(uint, uint, string) error { return nil }
 
 func newEnqueueTestService() *InterviewService {
 	return NewInterviewService(nil, nil, nil, nil, nil, nil, nil)

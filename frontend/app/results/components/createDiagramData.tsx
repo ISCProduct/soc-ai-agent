@@ -71,9 +71,9 @@ export function createDiagramData(
               label={marketLabels[marketType]}
               size="small"
               sx={{
+                typography: 'caption',
                 bgcolor: marketColors[marketType],
                 color: 'white',
-                fontSize: '10px',
                 height: '20px',
               }}
             />

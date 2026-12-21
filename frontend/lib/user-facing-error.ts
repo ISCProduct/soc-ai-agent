@@ -20,8 +20,8 @@ export function isGatewayStatus(status: number): boolean {
 }
 
 export function looksLikeHtml(raw: string): boolean {
-  const t = raw.trimStart().slice(0, 200).toLowerCase()
-  return t.startsWith('<!doctype') || t.startsWith('<html') || t.includes('<head>') || t.includes('<title>502')
+  return /^\s*(?:<!doctype\b|<!--|<\/?[a-z][a-z0-9:-]*(?=[\s/>]))/i.test(raw) ||
+    /<\/?(?:html|head|body|title)(?=[\s/>])/i.test(raw.slice(0, 200))
 }
 
 /** チャット本文が上限を超えたときにサーバーが返す文言（SOCAIAGENT-702）。原因なのでそのまま見せる */

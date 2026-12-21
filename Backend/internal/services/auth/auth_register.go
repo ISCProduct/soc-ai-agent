@@ -54,7 +54,7 @@ func (s *AuthService) RequestRegistration(email string) error {
 	}
 
 	if s.jobs != nil {
-		if err := s.jobs.EnqueueEmailRegistration(email, token); err != nil {
+		if err := s.jobs.EnqueueEmailRegistration(token); err != nil {
 			log.Printf("[AuthService] enqueue registration email failed, fallback sync: %v", err)
 			return s.emailService.SendRegistrationEmail(email, token)
 		}
@@ -230,7 +230,7 @@ func (s *AuthService) dispatchVerificationEmail(user *models.User) {
 		return
 	}
 	if s.jobs != nil {
-		if err := s.jobs.EnqueueEmailVerification(user.ID, user.Email, user.Name, user.EmailVerificationToken, appURL); err != nil {
+		if err := s.jobs.EnqueueEmailVerification(user.ID, user.EmailVerificationToken); err != nil {
 			log.Printf("[AuthService] enqueue verification email failed, fallback goroutine: %v", err)
 			safego.Go(func() {
 				if err := s.emailService.SendVerificationEmail(user, user.EmailVerificationToken, appURL); err != nil {

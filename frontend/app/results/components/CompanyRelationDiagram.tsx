@@ -4,7 +4,6 @@ import { useEffect, useMemo } from 'react'
 import {
   Box,
   Typography,
-  CircularProgress,
 } from '@mui/material'
 import ReactFlow, {
   Node,
@@ -27,6 +26,7 @@ import { edgeTypes } from './CustomEdge'
 import { createDiagramData } from './createDiagramData'
 import { resolveCompanyNameFromRelations } from '../utils'
 import { RelationTextList, type RelationEdgeData } from '@/components/diagram/RelationTextList'
+import { PageLoading } from '@/components/common/PageLoading'
 
 export interface CompanyRelationDiagramProps {
   companyId: string
@@ -63,11 +63,7 @@ export default function CompanyRelationDiagram({
 
   if (loading) {
     return (
-      <Box sx={{ height: { xs: 320, sm: 450, md: 600 } }}>
-        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
-          <CircularProgress />
-        </Box>
-      </Box>
+      <PageLoading message="企業の関係図を読み込み中" fullScreen={false} sx={{ minHeight: { xs: 320, sm: 450, md: 600 } }} />
     )
   }
 
@@ -99,7 +95,7 @@ export default function CompanyRelationDiagram({
   return (
     <>
       {type === 'capital' ? (
-        <Box sx={{ mb: 2, display: 'flex', gap: 3, fontSize: '12px', flexWrap: 'wrap' }}>
+        <Box sx={{ typography: 'caption', mb: 2, display: 'flex', gap: 3, flexWrap: 'wrap' }}>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
             <Box sx={{ width: 40, height: 2, bgcolor: '#555' }} />
             <span>子会社（実線）</span>

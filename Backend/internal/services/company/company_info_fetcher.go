@@ -17,6 +17,7 @@ import (
 	"log"
 	"maps"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -162,6 +163,8 @@ func (f *CompanyInfoFetcher) FetchAndSave(ctx context.Context, companyID uint, f
 		return nil, fmt.Errorf("company info acquire returned nil")
 	}
 
+	before := *company
+	before.FieldSources = maps.Clone(company.FieldSources)
 	applyCompanyInfoResult(company, result)
 	now := time.Now()
 	company.SourceType = result.Source
@@ -177,10 +180,36 @@ func (f *CompanyInfoFetcher) FetchAndSave(ctx context.Context, companyID uint, f
 	company.LastModelUsed = result.ModelUsed
 	company.LastFetchConfidence = result.Confidence
 
-	if err := f.repo.Update(company); err != nil {
+	// 行全体ではなく、変わった項目と取得の記録だけを書く。取得の最中に企業が自社プロフィールを保存しても、
+	// 企業の値（取得元 company）は書く時点で守られる（SOCAIAGENT-957）。
+	if err := f.repo.SaveFetchedInfo(ctx, company, changedInfoFields(&before, company)); err != nil {
 		return nil, fmt.Errorf("failed to update company: %w", err)
 	}
 	return result, nil
+}
+
+// changedInfoFields は取得で値か取得元が変わった項目（field_sources のキー）を返す。
+func changedInfoFields(before, after *models.Company) []string {
+	var fields []string
+	for field, changed := range map[string]bool{
+		companyfetch.FieldDescription:    before.Description != after.Description,
+		companyfetch.FieldIndustry:       before.Industry != after.Industry,
+		companyfetch.FieldLocation:       before.Location != after.Location,
+		companyfetch.FieldWebsiteURL:     before.WebsiteURL != after.WebsiteURL,
+		companyfetch.FieldFoundedYear:    before.FoundedYear != after.FoundedYear,
+		companyfetch.FieldEmployeeCount:  before.EmployeeCount != after.EmployeeCount || before.EmployeeCountBasis != after.EmployeeCountBasis,
+		companyfetch.FieldMainBusiness:   before.MainBusiness != after.MainBusiness,
+		companyfetch.FieldCulture:        before.Culture != after.Culture,
+		companyfetch.FieldWorkStyle:      before.WorkStyle != after.WorkStyle,
+		companyfetch.FieldTechStack:      before.TechStack != after.TechStack,
+		companyfetch.FieldWelfareDetails: before.WelfareDetails != after.WelfareDetails,
+	} {
+		if changed || before.FieldSources[field] != after.FieldSources[field] {
+			fields = append(fields, field)
+		}
+	}
+	slices.Sort(fields)
+	return fields
 }
 
 // FetchAndSaveDetails は FetchAndSave の結果を捨てるアダプタ。

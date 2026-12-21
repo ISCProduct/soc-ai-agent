@@ -7,24 +7,20 @@ type EnqueuerAdapter struct {
 	Client *Client
 }
 
-func (a *EnqueuerAdapter) EnqueueEmailVerification(userID uint, email, name, token, appURL string) error {
-	return a.Client.EnqueueEmailVerification(EmailVerificationPayload{
-		UserID: userID, Email: email, Name: name, Token: token, AppURL: appURL,
-	})
+func (a *EnqueuerAdapter) EnqueueEmailVerification(userID uint, token string) error {
+	return a.Client.EnqueueEmailVerification(userID, token)
 }
 
-func (a *EnqueuerAdapter) EnqueueEmailReVerification(userID uint, email, name, token, appURL string) error {
-	return a.Client.EnqueueEmailReVerification(EmailVerificationPayload{
-		UserID: userID, Email: email, Name: name, Token: token, AppURL: appURL,
-	})
+func (a *EnqueuerAdapter) EnqueueEmailReVerification(userID uint, token string) error {
+	return a.Client.EnqueueEmailReVerification(userID, token)
 }
 
-func (a *EnqueuerAdapter) EnqueueEmailRegistration(email, token string) error {
-	return a.Client.EnqueueEmailRegistration(EmailRegistrationPayload{Email: email, Token: token})
+func (a *EnqueuerAdapter) EnqueueEmailRegistration(token string) error {
+	return a.Client.EnqueueEmailRegistration(token)
 }
 
-func (a *EnqueuerAdapter) EnqueueEmailPasswordReset(email, token, appURL string) error {
-	return a.Client.EnqueueEmailPasswordReset(EmailPasswordResetPayload{Email: email, Token: token, AppURL: appURL})
+func (a *EnqueuerAdapter) EnqueueEmailPasswordReset(userID uint, token string) error {
+	return a.Client.EnqueueEmailPasswordReset(userID, token)
 }
 
 func (a *EnqueuerAdapter) EnqueueInterviewReport(sessionID uint) error {
@@ -37,6 +33,10 @@ func (a *EnqueuerAdapter) EnqueueDiagnosisQuality(userID uint, sessionID string)
 
 func (a *EnqueuerAdapter) EnqueueMatchingRecalc(userID, orgID uint, sessionID string) error {
 	return a.Client.EnqueueMatchingRecalc(userID, orgID, sessionID)
+}
+
+func (a *EnqueuerAdapter) EnqueueChatMatchingRecalc(userID, orgID uint, sessionID string) error {
+	return a.Client.EnqueueChatMatchingRecalc(userID, orgID, sessionID)
 }
 
 // コンパイル時チェック

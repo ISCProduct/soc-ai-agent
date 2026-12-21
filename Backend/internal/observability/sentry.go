@@ -3,7 +3,9 @@ package observability
 
 import (
 	"log/slog"
+	"math"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,6 +26,7 @@ func InitSentry() (flush func(), enabled bool) {
 		env = "development"
 	}
 	release := strings.TrimSpace(os.Getenv("SENTRY_RELEASE"))
+	rate := tracesSampleRateFromEnv()
 
 	err := sentry.Init(sentry.ClientOptions{
 		Dsn:         dsn,
@@ -40,23 +43,66 @@ func InitSentry() (flush func(), enabled bool) {
 			},
 			QueryParams: &sentry.KeyValueCollectionBehavior{Mode: sentry.CollectionDenyList},
 		},
-		BeforeSend:       scrubEvent,
-		TracesSampleRate: 0, // トレースは別Issue。エラー通知のみ。
+		BeforeSend: scrubEvent,
+		// トレース（性能の計測）。Sentry の Performance / Insights 画面はこれが無いと空になる。
+		// 送る前に、エラーと同じく認証ヘッダー・Cookie・クエリを落とす。
+		EnableTracing:         rate > 0,
+		TracesSampler:         tracesSampler(rate),
+		BeforeSendTransaction: scrubEvent,
 	})
 	if err != nil {
 		slog.Error("sentry init failed", "error", err)
 		return func() {}, false
 	}
-	slog.Info("sentry enabled", "environment", env, "release", release)
+	slog.Info("sentry enabled", "environment", env, "release", release, "traces_sample_rate", rate)
 	return func() {
 		sentry.Flush(2 * time.Second)
 	}, true
 }
 
+// defaultTracesSampleRate は SENTRY_TRACES_SAMPLE_RATE 未設定時に送るトレースの割合。
+// 全件送ると Sentry の無料枠をすぐ使い切るため、1割にとどめる。
+const defaultTracesSampleRate = 0.1
+
+// tracesSampleRateFromEnv は SENTRY_TRACES_SAMPLE_RATE（0〜1）を読む。
+// 読めない値・範囲外は既定値にする（設定ミスでトレースが全件送られたり止まったりしないように）。
+func tracesSampleRateFromEnv() float64 {
+	v := strings.TrimSpace(os.Getenv("SENTRY_TRACES_SAMPLE_RATE"))
+	if v == "" {
+		return defaultTracesSampleRate
+	}
+	rate, err := strconv.ParseFloat(v, 64)
+	if err != nil || math.IsNaN(rate) || rate < 0 || rate > 1 {
+		slog.Warn("SENTRY_TRACES_SAMPLE_RATE が不正なため既定値を使う", "value", v, "default", defaultTracesSampleRate)
+		return defaultTracesSampleRate
+	}
+	return rate
+}
+
+// untracedPaths は送らないルート。ALB / ECS が数秒おきに叩くため、送ると枠を食うだけになる。
+// routes.MetricsSkipper と同じ集合。
+var untracedPaths = map[string]bool{"/health": true, "/healthz": true, "/metrics": true}
+
+// tracesSampler は送るトレースを選ぶ。
+//   - 上流の判断（sentry-trace ヘッダー）は使わない。frontend はトレースを送らず tracesSampleRate: 0 で
+//     「送らない」を伝えてくるため、従うと Backend のトレースも全部止まる。外から「送る」を付けて
+//     全件送らせることもできてしまう
+//   - ルートに一致しないリクエスト（スキャン等の404）は生のパスが名前になり種類が無限に増えるので送らない
+//   - ヘルスチェックは送らない
+func tracesSampler(rate float64) sentry.TracesSampler {
+	return func(ctx sentry.SamplingContext) float64 {
+		if ctx.Span == nil || ctx.Span.Source != sentry.SourceRoute {
+			return 0
+		}
+		if _, path, ok := strings.Cut(ctx.Span.Name, " "); ok && untracedPaths[path] {
+			return 0
+		}
+		return rate
+	}
+}
+
 // sensitiveHeaders は Sentry へ送ってはいけないリクエストヘッダー（小文字）。
-// frontend の `frontend/lib/sentry.ts` の SENSITIVE_HEADERS と同じ集合にすること。
-// 片方だけ直して他方を忘れる事故が実際に起きたため、TestSensitiveHeaders_フロントと同期
-// が両者の突き合わせで落ちる。
+// frontend は送信イベントを許可リストで組み立て、ヘッダーを一切送らない。
 var sensitiveHeaders = map[string]bool{
 	"authorization":        true,
 	"cookie":               true,
@@ -64,6 +110,7 @@ var sensitiveHeaders = map[string]bool{
 	"x-user-token":         true,
 	"x-company-user-token": true,
 	"x-internal-token":     true,
+	"x-resume-view":        true,
 	// CloudFront が本番の全オリジンリクエストへ付ける経路証明トークン(#1407)。
 	// distribution の aliases は `*.shukatsu-ai.jp` を含むため、api ドメインを
 	// CloudFront 経由で叩けば backend にもこのヘッダー付きで届く。漏れると

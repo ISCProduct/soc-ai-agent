@@ -19,22 +19,10 @@
     gap: 8px;
 }
 
-/* デスクトップタイトル: モバイルでは非表示 */
-.chatTitle {
-    display: none;
-    font-size: 1rem;
-    font-weight: 600;
-}
-
-/* 進捗テキスト */
-.chatProgress {
-    font-size: 0.75rem;
-}
 
 /* 終了ボタン */
 .endButton {
     min-width: 64px !important;
-    font-size: 0.75rem !important;
 }
 
 /* メッセージエリア */
@@ -52,7 +40,6 @@
 
 /* 選択肢は1列の行。横並びのタイルにすると長文が不揃いな高さになる。 */
 .choiceButton {
-    font-size: 0.8125rem !important;
     line-height: 1.35 !important;
     padding: 6px 10px !important;
     min-height: 40px !important;
@@ -68,18 +55,9 @@
         padding: 16px;
     }
 
-    .chatTitle {
-        display: block;
-        font-size: 1.35rem;
-    }
-
-    .chatProgress {
-        font-size: 0.875rem;
-    }
 
     .endButton {
         min-width: 96px !important;
-        font-size: 0.875rem !important;
     }
 
     .messagesArea {
@@ -89,9 +67,5 @@
     .messageBubble {
         padding: 14px 16px !important;
         max-width: 70% !important;
-    }
-
-    .choiceButton {
-        font-size: 0.875rem !important;
     }
 }

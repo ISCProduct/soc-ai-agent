@@ -2,7 +2,7 @@
 
 import { Suspense, type ReactNode } from 'react'
 import dynamic from 'next/dynamic'
-import { Box, CircularProgress } from '@mui/material'
+import { Box } from '@mui/material'
 import { PageLoading } from '@/components/common/PageLoading'
 import { CONTENT_MAX_WIDTH } from '@/lib/design/tokens'
 import { useResultsData } from './hooks/useResultsData'
@@ -15,15 +15,14 @@ import {
 import ResultsListView from './components/ResultsListView'
 import AnalysisScoreCard from './components/AnalysisScoreCard'
 import MyCategoryScoresCard from './components/MyCategoryScoresCard'
+import { ResumeConsentDialog } from '@/components/resume-sharing/ResumeConsentDialog'
 import { LowMatchConfirmDialog } from '@/app/results/components/LowMatchConfirmDialog'
 
 /** ReactFlow 依存の詳細ビューは一覧表示では不要のため遅延ロード */
 const CompanyDetailView = dynamic(() => import('./components/CompanyDetailView'), {
   ssr: false,
   loading: () => (
-    <Box sx={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-      <CircularProgress />
-    </Box>
+    <PageLoading message="企業情報を読み込み中" />
   ),
 })
 
@@ -99,6 +98,9 @@ function ResultsContent() {
     cancelLowMatchApply,
     confirmLowMatchApply,
     handleCloseDetail,
+    resumeConsentTarget,
+    closeResumeConsent,
+    submitApplication,
     handleCloseSnackbar,
     navigate,
   } = useResultsData()
@@ -218,6 +220,10 @@ function ResultsContent() {
       onApply={handleApply}
       onNavigate={navigate}
     />
+    {resumeConsentTarget && (
+      <ResumeConsentDialog company={resumeConsentTarget.name} action="応募"
+        onClose={closeResumeConsent} onSubmit={submitApplication} />
+    )}
     {/* マッチ度が低い企業への応募前の確認(#1028)。応募はブロックしない */}
     {lowMatchTarget && (
       <LowMatchConfirmDialog
@@ -234,16 +240,7 @@ function ResultsContent() {
 
 export default function PageContent() {
   return (
-    <Suspense fallback={
-      <Box sx={{
-        height: '100vh',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-      }}>
-        <CircularProgress size={60} />
-      </Box>
-    }>
+    <Suspense fallback={<PageLoading message="マッチング結果を読み込み中" />}>
       <ResultsContent />
     </Suspense>
   )

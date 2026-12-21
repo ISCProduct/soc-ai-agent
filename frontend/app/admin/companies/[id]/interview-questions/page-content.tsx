@@ -5,8 +5,8 @@ import { useParams } from 'next/navigation'
 import { Alert, Box, Button, CircularProgress, Paper, Stack, Typography } from '@mui/material'
 import AddIcon from '@mui/icons-material/Add'
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome'
-import { authService } from '@/lib/auth'
 import { getAdminSchoolAccess } from '@/lib/admin/school-access'
+import { useRequireAdminRole } from '@/app/admin/hooks/useRequireAdminRole'
 import { AdminFormContainer } from '@/components/admin/AdminFormContainer'
 import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { useInterviewQuestions } from './useInterviewQuestions'
@@ -17,13 +17,13 @@ import { DeleteQuestionDialog } from './components/DeleteQuestionDialog'
 
 // 取得・保存・AI 生成は useInterviewQuestions、表とダイアログは components/ に分けている（SOCAIAGENT-552）
 export default function PageContent() {
+  const user = useRequireAdminRole('adminOrStaff')
+  return user ? <AuthorizedPageContent /> : null
+}
+
+function AuthorizedPageContent() {
   const params = useParams()
   const id = params.id as string
-
-  useEffect(() => {
-    const user = authService.getStoredUser()
-    if (!user?.is_admin && !user?.is_staff) window.location.href = '/'
-  }, [])
 
   // 企業マスタ・面接質問は全校共有のため、書き込みはシステム管理者のみ（API も 403 を返す）
   const [isPlatform, setIsPlatform] = useState(false)
@@ -75,16 +75,12 @@ export default function PageContent() {
         </Alert>
       )}
 
-      {q.loading ? (
-        <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}>
-          <CircularProgress />
-        </Box>
-      ) : q.questions.length === 0 ? (
+      {!q.loading && q.questions.length === 0 ? (
         <Paper elevation={0} sx={{ p: 4, textAlign: 'center', border: '1px dashed #e2e8f0' }}>
           <Typography color="text.secondary">{isPlatform ? '質問が登録されていません。「質問を追加」から登録してください。' : '質問が登録されていません。'}</Typography>
         </Paper>
       ) : (
-        <QuestionTable questions={q.questions} isPlatform={isPlatform} onEdit={q.openEdit} onDelete={q.setDeleteConfirmId} />
+        <QuestionTable questions={q.questions} loading={q.loading} isPlatform={isPlatform} onEdit={q.openEdit} onDelete={q.openDelete} />
       )}
 
       {/* 作成/編集ダイアログ */}
@@ -112,8 +108,10 @@ export default function PageContent() {
       {/* 削除確認ダイアログ */}
       <DeleteQuestionDialog
         open={q.deleteConfirmId !== null}
+        error={q.deleteError}
+        deleting={q.deleting}
         onClose={() => q.setDeleteConfirmId(null)}
-        onConfirm={() => q.deleteConfirmId && q.handleDelete(q.deleteConfirmId)}
+        onConfirm={q.handleDelete}
       />
     </AdminFormContainer>
   )
