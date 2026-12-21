@@ -1,4 +1,5 @@
 import { authService } from '@/lib/auth'
+import { UserFacingApiError } from '@/lib/user-facing-error'
 
 export type ScoutStatus = 'sent' | 'viewed' | 'accepted' | 'declined'
 
@@ -9,12 +10,22 @@ export interface StudentScout {
   message: string
   status: ScoutStatus
   created_at: string
+  /** この企業へメールアドレスを開示した日時。未開示は null（SOCAIAGENT-897） */
+  contact_shared_at?: string | null
 }
 
 export interface StudentScoutList {
   items: StudentScout[]
   total: number
   blocked_company_ids: number[]
+  /** 承諾時にメール開示の同意欄を出すか */
+  contact_share_enabled?: boolean
+}
+
+export interface AcceptScoutResult {
+  id: number
+  status: ScoutStatus
+  contact_shared_at?: string | null
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -27,14 +38,18 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     },
   })
   if (!res.ok) {
-    let message = 'リクエストに失敗しました'
-    try {
-      const body = (await res.json()) as { message?: string; error?: string }
-      message = body.message ?? body.error ?? message
-    } catch {
-      // ignore
+    if (res.status === 404 || res.status === 422) {
+      const body = await res.json().catch(() => null) as { message?: string; error?: string } | null
+      const message = body?.message ?? body?.error
+      // scout_controller.go と ScoutService が返す、学生に表示できる理由だけを通す。
+      if (
+        (res.status === 404 && message === 'スカウトが見つかりません') ||
+        (res.status === 422 && (message === '辞退したスカウトは承諾できません' || message === '企業が指定されていません'))
+      ) {
+        throw new UserFacingApiError(message, res.status)
+      }
     }
-    throw new Error(message)
+    throw new Error('リクエストに失敗しました')
   }
   if (res.status === 204) return undefined as T
   return (await res.json()) as T
@@ -53,8 +68,12 @@ export const studentScoutService = {
     return request(`/scouts/${id}/view`, { method: 'POST' })
   },
 
-  accept(id: number): Promise<{ id: number; status: ScoutStatus }> {
-    return request(`/scouts/${id}/accept`, { method: 'POST' })
+  /** shareEmail を渡すと、その企業にだけメールアドレスを開示する同意も送る（取り消せない） */
+  accept(id: number, shareEmail?: boolean): Promise<AcceptScoutResult> {
+    return request(`/scouts/${id}/accept`, {
+      method: 'POST',
+      ...(shareEmail === undefined ? {} : { body: JSON.stringify({ share_email: shareEmail }) }),
+    })
   },
 
   decline(id: number): Promise<{ id: number; status: ScoutStatus }> {

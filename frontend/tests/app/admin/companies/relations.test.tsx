@@ -8,7 +8,10 @@ import PageContent from '@/app/admin/companies/[id]/relations/page-content'
 
 jest.mock('next/navigation', () => {
   const params = { id: '7' }
-  return { useParams: () => params }
+  return {
+    useRouter: () => ({ replace: jest.fn() }),
+    useParams: () => params,
+  }
 })
 jest.mock('@/lib/auth', () => ({
   authService: {

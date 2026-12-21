@@ -441,10 +441,7 @@ const interviewReportEmailTemplate = `<!DOCTYPE html>
 
 // SendRegistrationEmail 仮登録確認メールを送信（メールアドレスのみ、Userオブジェクト不要）
 func (s *EmailService) SendRegistrationEmail(email, token string) error {
-	appURL := config.FrontendURL()
-	if appURL == "" {
-		appURL = "http://localhost:3000"
-	}
+	appURL := config.AppURL()
 	registerURL := appURL + "/register/confirm?token=" + token
 	body := fmt.Sprintf(`<!DOCTYPE html>
 <html lang="ja"><head><meta charset="UTF-8"><title>会員登録の確認</title></head>
@@ -513,10 +510,7 @@ func (s *EmailService) SendSystemAlertEmailContext(ctx context.Context, recipien
 // SendCompanyEntryThankYouAndInvite 企業情報投稿への感謝と本登録依頼メール（#754）
 // inviteToken が空の場合はログイン案内のみ（既に会員の場合）。
 func (s *EmailService) SendCompanyEntryThankYouAndInvite(email, companyName, inviteToken string) error {
-	appURL := config.FrontendURL()
-	if appURL == "" {
-		appURL = "http://localhost:3000"
-	}
+	appURL := config.AppURL()
 	companyName = strings.TrimSpace(companyName)
 	if companyName == "" {
 		companyName = "貴社"
@@ -553,10 +547,7 @@ func (s *EmailService) SendCompanyEntryThankYouAndInvite(email, companyName, inv
 
 // SendCompanyUserInvite は企業ポータル招待メールを送る（#1091）。
 func (s *EmailService) SendCompanyUserInvite(email, companyName, inviteToken string) error {
-	appURL := config.FrontendURL()
-	if appURL == "" {
-		appURL = "http://localhost:3000"
-	}
+	appURL := config.AppURL()
 	companyName = strings.TrimSpace(companyName)
 	if companyName == "" {
 		companyName = "貴社"
@@ -579,10 +570,7 @@ func (s *EmailService) SendCompanyUserInvite(email, companyName, inviteToken str
 // SendCompanyUserPasswordReset は企業ポータルのパスワード再設定メールを送る（#1196）。
 // 企業ユーザーには再設定手段が無く、パスワードを忘れると復旧不能だった。
 func (s *EmailService) SendCompanyUserPasswordReset(email, resetToken string) error {
-	appURL := config.FrontendURL()
-	if appURL == "" {
-		appURL = "http://localhost:3000"
-	}
+	appURL := config.AppURL()
 	resetURL := appURL + "/company-portal/reset-password?token=" + resetToken
 	body := fmt.Sprintf(`<!DOCTYPE html>
 <html lang="ja"><head><meta charset="UTF-8"><title>パスワードの再設定</title></head>
@@ -623,4 +611,34 @@ func (s *EmailService) SendScoutOfferEmail(toEmail, studentName, companyName, me
 </div>
 </body></html>`, safeStudent, safeCompany, safeMessage, scoutURL)
 	return s.sendHTML([]string{toEmail}, "【AI就活エージェント】スカウトが届きました", body)
+}
+
+// SendScheduleReminderEmail は予定（締切・面接など）の通知をメールで送る（SOCAIAGENT-603）。
+// 本文は見出し・日時・予定表へのリンクだけにする（予定のメモは載せない）。
+func (s *EmailService) SendScheduleReminderEmail(to, heading, when, link string) error {
+	return s.SendScheduleReminderEmailContext(context.Background(), to, heading, when, link)
+}
+
+// SendScheduleReminderEmailContext は SendScheduleReminderEmail の ctx 付き版。ctx の期限が来たら、
+// 送信の途中でも接続を切って戻る（待つのをやめるだけでなく、送信も止める）。
+func (s *EmailService) SendScheduleReminderEmailContext(ctx context.Context, to, heading, when, link string) error {
+	if strings.TrimSpace(to) == "" {
+		return nil
+	}
+	// 見出しには学生が入力した予定のタイトルが入る。改行が混ざると件名（メールのヘッダー）が崩れるので空白にする
+	heading = strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ").Replace(heading)
+	safeHeading := template.HTMLEscapeString(heading)
+	safeWhen := template.HTMLEscapeString(when)
+	safeLink := template.HTMLEscapeString(link)
+	body := fmt.Sprintf(`<!DOCTYPE html>
+<html lang="ja"><head><meta charset="UTF-8"><title>%s</title></head>
+<body style="font-family:sans-serif;background:#f5f5f5;padding:20px;">
+<div style="max-width:560px;margin:0 auto;background:#fff;border-radius:8px;padding:32px;">
+<h2 style="color:#1976D2;">%s</h2>
+<p>日時：%s</p>
+<a href="%s" style="display:inline-block;background:#1976D2;color:#fff;padding:12px 24px;border-radius:6px;text-decoration:none;font-weight:bold;margin:16px 0;">予定を確認する</a>
+<p style="color:#888;font-size:12px;">このメールはAI就活エージェントから自動送信されました。通知のメールはプロフィールの「通知の設定」で止められます。</p>
+</div>
+</body></html>`, safeHeading, safeHeading, safeWhen, safeLink)
+	return s.dispatchCtx(ctx, mailMessage{From: s.from, To: []string{to}, Subject: "【AI就活エージェント】" + heading, HTML: body})
 }

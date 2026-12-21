@@ -138,7 +138,8 @@ func SetupAdminRoutes(
 	admin.DELETE("/companies/:id/interview-questions/:qid", adminInterviewController.DeleteCompanyQuestion, platform)
 	admin.GET("/job-categories", adminJobController.JobCategories)
 	admin.GET("/job-positions", adminJobController.JobPositions)
-	admin.POST("/job-positions", adminJobController.CreateJobPosition)
+	// 求人は全校共有のデータなので、作成も公開・却下と同じくシステム管理者専用にする（SOCAIAGENT-956）。
+	admin.POST("/job-positions", adminJobController.CreateJobPosition, platform)
 	// 求人の公開・却下も企業と同じく全テナント共通の DataStatus / IsActive を書き換える。
 	// 未公開企業の求人を公開できてしまうため、企業側と揃えてシステム管理者専用にする。
 	// Any だと GET/HEAD/TRACE/PROPFIND まで同じハンドラに入る。ハンドラは
@@ -162,6 +163,8 @@ func SetupAdminRoutes(
 
 	admin.GET("/schools", adminSchoolController.List, platform)
 	admin.POST("/schools", adminSchoolController.Create, platform)
+	// 名前の変更（SOCAIAGENT-984）。GET /schools/:id と違い担当校の管理者・職員は通さない。
+	admin.PUT("/schools/:id", adminSchoolController.Update, platform)
 
 	admin.GET("/audit-logs", adminAuditController.List, platform)
 

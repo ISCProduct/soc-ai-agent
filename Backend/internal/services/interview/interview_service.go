@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/service/polly"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -34,7 +35,9 @@ type InterviewService struct {
 	openaiClient *openai.Client
 	// speech は OpenAI の障害時に STT / LLM / TTS をローカルへ縮退させる（#1833）。
 	// ローカルの接続先が未設定なら OpenAI だけを使う（今までと同じ）。
-	speech               *aifailover.Speech
+	speech *aifailover.Speech
+	// polly は TTS_PROVIDER=polly のときの読み上げ（SOCAIAGENT-999）。nil なら OpenAI で読み上げる。
+	polly                *polly.Client
 	budgetGuard          interviewBudgetGuard
 	realtimeUsageService *costs.RealtimeUsageService
 	capacityGate         *CapacityGate
@@ -48,6 +51,7 @@ type InterviewService struct {
 	skipScoreThreshold   *int          // 生成時に環境変数から1回だけ読む
 	skillScoreRepo       SkillScoreReader
 	companyRepo          shared.CompanyBriefReader
+	resumeReader         ResumeTextReader
 	jobCh                chan uint
 	// workerStop を閉じると、処理中の1件が終わったあとでワーカーが抜ける。
 	// jobCh 自体は閉じない。閉じると、停止後に残った FinishSession が
@@ -122,6 +126,7 @@ func NewInterviewService(
 		emailService:         emailService,
 		openaiClient:         openaiClient,
 		speech:               newSpeechFailover(openaiClient),
+		polly:                newPollyFromEnv(),
 		realtimeUsageService: realtimeUsageService,
 		jobCh:                make(chan uint, jobChBufferSize),
 		workerStop:           make(chan struct{}),

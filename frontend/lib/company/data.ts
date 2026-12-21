@@ -24,6 +24,13 @@ export interface CapitalRelation {
   relation_type: string
   ratio?: number
   description: string
+  // 根拠の出典（GET /api/companies/relations が返す。比率を出すかは ratioDisclosure で判定する）
+  source_type?: string
+  source_url?: string
+  source_title?: string
+  source_excerpt?: string
+  source_as_of?: string
+  verification_status?: string
   parent?: Company
   child?: Company
   from?: Company

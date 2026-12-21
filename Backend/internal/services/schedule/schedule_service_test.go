@@ -99,7 +99,7 @@ func TestScheduleService_Create_Success(t *testing.T) {
 	repo := newMockScheduleRepo()
 	svc := schedule.NewScheduleService(repo)
 
-	ev, err := svc.Create(1, "株式会社テスト", "es", "ES提出", time.Now().Add(24*time.Hour), "")
+	ev, err := svc.Create(1, "株式会社テスト", "書類選考", "ES提出", time.Now().Add(24*time.Hour), "")
 	require.NoError(t, err)
 	assert.Equal(t, uint(1), ev.UserID)
 	assert.Equal(t, "株式会社テスト", ev.CompanyName)
@@ -109,7 +109,7 @@ func TestScheduleService_Create_MissingCompanyName(t *testing.T) {
 	repo := newMockScheduleRepo()
 	svc := schedule.NewScheduleService(repo)
 
-	_, err := svc.Create(1, "  ", "es", "ES提出", time.Now().Add(24*time.Hour), "")
+	_, err := svc.Create(1, "  ", "書類選考", "ES提出", time.Now().Add(24*time.Hour), "")
 	assert.Error(t, err, "company_nameが空の場合はエラー")
 	// controller は型で 400 にする。文言は API の本文にそのまま出るので変えない（SOCAIAGENT-840）
 	assert.ErrorIs(t, err, schedule.ErrCompanyNameRequired)
@@ -120,7 +120,7 @@ func TestScheduleService_Create_MissingScheduledAt(t *testing.T) {
 	repo := newMockScheduleRepo()
 	svc := schedule.NewScheduleService(repo)
 
-	_, err := svc.Create(1, "テスト", "es", "ES提出", time.Time{}, "")
+	_, err := svc.Create(1, "テスト", "書類選考", "ES提出", time.Time{}, "")
 	assert.Error(t, err, "scheduled_atがゼロの場合はエラー")
 	assert.ErrorIs(t, err, schedule.ErrScheduledAtRequired)
 	assert.Equal(t, "scheduled_at is required", err.Error())
@@ -130,7 +130,7 @@ func TestScheduleService_Get_ForbiddenForOtherUser(t *testing.T) {
 	repo := newMockScheduleRepo()
 	svc := schedule.NewScheduleService(repo)
 
-	ev, err := svc.Create(1, "テスト", "es", "ES提出", time.Now().Add(time.Hour), "")
+	ev, err := svc.Create(1, "テスト", "書類選考", "ES提出", time.Now().Add(time.Hour), "")
 	require.NoError(t, err)
 
 	// 別ユーザーからアクセス
@@ -143,7 +143,7 @@ func TestScheduleService_Get_Success(t *testing.T) {
 	repo := newMockScheduleRepo()
 	svc := schedule.NewScheduleService(repo)
 
-	ev, err := svc.Create(1, "テスト", "es", "ES提出", time.Now().Add(time.Hour), "")
+	ev, err := svc.Create(1, "テスト", "書類選考", "ES提出", time.Now().Add(time.Hour), "")
 	require.NoError(t, err)
 
 	got, err := svc.Get(1, ev.ID)
@@ -155,7 +155,7 @@ func TestScheduleService_Delete_ForbiddenForOtherUser(t *testing.T) {
 	repo := newMockScheduleRepo()
 	svc := schedule.NewScheduleService(repo)
 
-	ev, err := svc.Create(1, "テスト", "es", "ES提出", time.Now().Add(time.Hour), "")
+	ev, err := svc.Create(1, "テスト", "書類選考", "ES提出", time.Now().Add(time.Hour), "")
 	require.NoError(t, err)
 
 	err = svc.Delete(2, ev.ID)
@@ -167,7 +167,7 @@ func TestScheduleService_Delete_Success(t *testing.T) {
 	repo := newMockScheduleRepo()
 	svc := schedule.NewScheduleService(repo)
 
-	ev, err := svc.Create(1, "テスト", "es", "ES提出", time.Now().Add(time.Hour), "")
+	ev, err := svc.Create(1, "テスト", "書類選考", "ES提出", time.Now().Add(time.Hour), "")
 	require.NoError(t, err)
 
 	err = svc.Delete(1, ev.ID)
@@ -182,7 +182,7 @@ func TestScheduleService_Update_ForbiddenForOtherUser(t *testing.T) {
 	repo := newMockScheduleRepo()
 	svc := schedule.NewScheduleService(repo)
 
-	ev, err := svc.Create(1, "テスト", "es", "ES提出", time.Now().Add(time.Hour), "")
+	ev, err := svc.Create(1, "テスト", "書類選考", "ES提出", time.Now().Add(time.Hour), "")
 	require.NoError(t, err)
 
 	_, err = svc.Update(2, ev.ID, "新テスト", "", nil, time.Time{}, nil)
@@ -234,7 +234,7 @@ func TestScheduleService_Update_TitleAndNotes(t *testing.T) {
 func TestScheduleService_ForbiddenIsSentinel(t *testing.T) {
 	repo := newMockScheduleRepo()
 	svc := schedule.NewScheduleService(repo)
-	ev, err := svc.Create(1, "テスト", "es", "ES提出", time.Now().Add(time.Hour), "")
+	ev, err := svc.Create(1, "テスト", "書類選考", "ES提出", time.Now().Add(time.Hour), "")
 	require.NoError(t, err)
 
 	_, err = svc.Get(2, ev.ID)

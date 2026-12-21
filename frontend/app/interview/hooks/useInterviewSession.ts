@@ -13,6 +13,7 @@ import { useInterviewRecorder } from './useInterviewRecorder'
 import { useInterviewClock } from './useInterviewClock'
 import { useInterviewReport, SCORE_COMPARISON_URL } from './useInterviewReport'
 import { useInterviewTurns } from './useInterviewTurns'
+import { createInterviewRealtime, type InterviewRealtime } from './useInterviewRealtime'
 import { resolveFinishOutcomeMessage } from '../finishOutcome'
 import {
   nextSttFailStreak,
@@ -33,6 +34,8 @@ type UseInterviewSessionArgs = {
   selectedPosition: Position
   /** 面接の段階（SOCAIAGENT-853）。未選択は従来どおりの質問 */
   interviewStage?: InterviewStage | ''
+  /** 履歴書の参照（#2274）。ロビーで表示を見て有効のまま始めたときだけ true */
+  resumeReference?: boolean
   media: InterviewMedia
   status: InterviewStatus
   setStatus: (status: InterviewStatus) => void
@@ -48,6 +51,7 @@ export function useInterviewSession({
   companyQuestionHints,
   selectedPosition,
   interviewStage = '',
+  resumeReference = false,
   media,
   status,
   setStatus,
@@ -98,6 +102,8 @@ export function useInterviewSession({
    * 「完了する」と時間切れが重なった場合も含め、1回の面接で終了処理を1回だけにする。次の参加で戻す。
    */
   const stoppingRef = useRef(false)
+  // 実験フラグがオンの面接だけ会話 Realtime を使う。オフなら null のまま Turn を使う。
+  const realtimeRef = useRef<InterviewRealtime | null>(null)
 
   // 小さなフックへ渡す後段の関数（sendTurn / handleStop）は、このレンダーで後から定義するものを
   // 呼び出し時に参照する。分割前と同じく「録音・タイマーを始めたレンダー」の関数が呼ばれる。
@@ -133,6 +139,7 @@ export function useInterviewSession({
     companyQuestionHints,
     selectedPosition,
     interviewStage,
+    resumeReference,
     remainingSeconds,
     currentQuestionIndex,
     totalQuestionCount,
@@ -174,9 +181,18 @@ export function useInterviewSession({
     isRecordingRef,
     turnPendingRef,
     aiSpeakingRef,
-    startRecording: () => startRecordingRef.current(),
-    stopRecording: () => stopRecordingRef.current(),
-    discardRecording: () => discardRecordingRef.current(),
+    startRecording: () => {
+      if (realtimeRef.current) realtimeRef.current.beginAnswer()
+      else startRecordingRef.current()
+    },
+    stopRecording: () => {
+      if (realtimeRef.current) void realtimeRef.current.endAnswer()
+      else stopRecordingRef.current()
+    },
+    discardRecording: () => {
+      if (realtimeRef.current) realtimeRef.current.close()
+      else discardRecordingRef.current()
+    },
     onPause: () => setStudentPauseCount((n) => n + 1),
   })
 
@@ -210,7 +226,9 @@ export function useInterviewSession({
       if (mediaRecorderRef.current.state !== 'inactive') mediaRecorderRef.current.stop()
       mediaRecorderRef.current = null
     }
-    if (aiAudioRef.current) { aiAudioRef.current.pause(); aiAudioRef.current.src = '' }
+    realtimeRef.current?.close()
+    realtimeRef.current = null
+    if (aiAudioRef.current) { aiAudioRef.current.pause(); aiAudioRef.current.src = ''; aiAudioRef.current.srcObject = null }
     if (aiLevelRafRef.current !== null) { cancelAnimationFrame(aiLevelRafRef.current); aiLevelRafRef.current = null }
     if (aiAudioCtxRef.current) { aiAudioCtxRef.current.close().catch(() => {}); aiAudioCtxRef.current = null }
     setAiLevel(0)
@@ -280,7 +298,40 @@ export function useInterviewSession({
       }
 
       startTimer()
-      await doStartTurn(created.id, user.user_id)
+      let experiment = false
+      try {
+        experiment = (await interviewApi.getRealtimeSessionInfo()).realtime_experiment
+      } catch {
+        experiment = false
+      }
+      if (experiment && stream) {
+        const realtime = createInterviewRealtime()
+        realtimeRef.current = realtime
+        await realtime.connect({
+          sessionId: created.id,
+          stream,
+          interviewCompany,
+          selectedPosition,
+          interviewStage,
+          resumeReference,
+          companyQuestionHints,
+          totalQuestionCount: Math.max(1, selectedPosition.questions),
+          aiAudioRef,
+          setAiSpeaking,
+          setTurnPending,
+          setIsRecording,
+          setUtterances,
+          setPartialAi,
+          setPartialUser,
+          setErrorMessage,
+          setUtteranceSaveFailed,
+          setQuestionCategory,
+          setIsDeepeningQuestion,
+          setTotalQuestionCount,
+        })
+      } else {
+        await doStartTurn(created.id, user.user_id)
+      }
     } catch (error: unknown) {
       setStatus('error')
       setErrorMessage(parseMediaError(error))
@@ -438,15 +489,27 @@ export function useInterviewSession({
     utteranceSaveFailed,
     voiceDegradeText: voiceDegradeBannerText(voiceDegradeReason),
     textContinueMode,
-    sendTurnText,
+    sendTurnText: async (answerText: string) => {
+      if (realtimeRef.current) {
+        await realtimeRef.current.sendText(answerText)
+        return
+      }
+      await sendTurnText(answerText)
+    },
     retryFinish,
     aiAudioRef,
     transcriptEndRef,
     handleJoin,
     handleJoinWithConsent,
     handleStop,
-    startRecording,
-    stopRecording,
+    startRecording: () => {
+      if (realtimeRef.current) realtimeRef.current.beginAnswer()
+      else startRecording()
+    },
+    stopRecording: () => {
+      if (realtimeRef.current) void realtimeRef.current.endAnswer()
+      else stopRecording()
+    },
     sendReportEmail,
   }
 }

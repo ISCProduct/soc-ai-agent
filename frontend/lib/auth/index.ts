@@ -1,7 +1,9 @@
+import { UserFacingApiError } from '@/lib/user-facing-error'
 import { BACKEND_URL } from '../backend-url'
 import { AUTH_REFRESH_TIMEOUT_MS, fetchAndReadWithTimeout, fetchWithTimeout } from '../fetch-timeout'
-import { extractTenantSlug } from '../tenant'
+import { extractTenantSlug, isSameSiteTenantUrl } from '../tenant'
 import { clearChatSessionOnEnd } from '@/components/mui-chat/utils'
+import { fixUserNameMojibake } from './user-name'
 
 // middleware.tsを経由しない直接Backend fetch用に、現在のHostから学園slugヘッダーを組み立てる
 function getTenantHeaders(): Record<string, string> {
@@ -9,42 +11,77 @@ function getTenantHeaders(): Record<string, string> {
   const slug = extractTenantSlug(window.location.hostname)
   return slug ? { 'X-Tenant-Slug': slug } : {}
 }
+export const TENANT_MISMATCH_MESSAGE = 'このメールアドレスは別の学校のページで使います。'
+
+/** 学校のページでの拒否の理由（Backend の reason）ごとの文（SOCAIAGENT-988）。知らない理由は別の学校の文にする */
+const TENANT_REJECT_MESSAGES: Record<string, string> = {
+  other_school: TENANT_MISMATCH_MESSAGE,
+  email_unverified: 'このメールアドレスは確認が済んでいません。メールアドレスの確認を済ませてから、もう一度お試しください。',
+  outside_domain: 'この学校のページでは、この学校のメールアドレスで登録してください。',
+  not_member: 'このアカウントは、この学校のページでは使えません。所属の学校のページ、またはトップページからログインしてください。',
+}
+
+/**
+ * 学園の判別でこのホストではログインできないとき（SOCAIAGENT-988）。
+ * - mismatch=false: 所属の学校のページ（redirectUrl）で改めてログインしてもらう
+ * - mismatch=true: 別の学校のページなので使えない。redirectUrl があれば所属の学校のページを案内する
+ */
+export class TenantRedirectError extends Error {
+  constructor(
+    message: string,
+    readonly redirectUrl: string,
+    readonly mismatch: boolean,
+  ) {
+    super(message)
+    this.name = 'TenantRedirectError'
+  }
+}
+
+/**
+ * 応答が学園の判別（409 tenant_redirect / 403 tenant mismatch）なら TenantRedirectError を返す。
+ * 移動先はこのサイトの URL のときだけ使う。それ以外は null。
+ */
+function tenantRedirectFrom(status: number, data: unknown): TenantRedirectError | null {
+  if (status !== 409 && status !== 403) return null
+  if (!data || typeof data !== 'object') return null
+  const { error, reason, redirect_url: rawUrl } = data as { error?: unknown; reason?: unknown; redirect_url?: unknown }
+  const host = typeof window === 'undefined' ? '' : window.location.host
+  const url = typeof rawUrl === 'string' && isSameSiteTenantUrl(rawUrl, host) ? rawUrl : ''
+  if (error === 'tenant_redirect' && url) {
+    return new TenantRedirectError('所属の学校のページでもう一度ログインしてください。', url, false)
+  }
+  if (error === 'tenant mismatch' || error === 'tenant email not verified') {
+    const message = (typeof reason === 'string' && TENANT_REJECT_MESSAGES[reason]) || TENANT_MISMATCH_MESSAGE
+    return new TenantRedirectError(message, url, true)
+  }
+  return null
+}
+
 export const AUTH_USER_KEY = 'user'
 export const AUTH_USER_CHANGED_EVENT = 'auth-user-changed'
-
-function fixMojibake(s: string): string {
-  // Detect common mojibake patterns (Ã, å followed by other Latin-1 chars)
-  return /[Ãå][^\s]/.test(s) ? (() => {
-    try {
-      // Interpret the current UTF-16 code units as Latin-1 bytes and decode as UTF-8
-      const bytes = new Uint8Array([...s].map(c => c.charCodeAt(0)))
-      return new TextDecoder('utf-8').decode(bytes)
-    } catch {
-      try {
-        // Fallback legacy method
-        // @ts-ignore
-        return decodeURIComponent(escape(s))
-      } catch {
-        return s
-      }
-    }
-  })() : s
-}
 
 // バックエンドが返す既知の英語エラーメッセージ(error_response.go)を日本語に変換する。
 // 未知のメッセージはそのまま使わず、呼び出し側が渡すフォールバック文言を使う。
 const ERROR_MESSAGE_JA: Record<string, string> = {
   'invalid email or password': 'メールアドレスまたはパスワードが正しくありません。',
   'guest users cannot login': 'ゲストアカウントではログインできません。',
-  'tenant mismatch': 'このメールアドレスは別の組織に登録されています。',
+  'tenant mismatch': TENANT_MISMATCH_MESSAGE,
+  'tenant email not verified': 'このメールアドレスは確認が済んでいないため、学校のアカウントとして登録できません。メールアドレスを確認してからもう一度お試しください。',
   'email already exists': 'このメールアドレスは既に登録されています。',
   'Registration failed': '登録に失敗しました。時間をおいて再度お試しください。',
   'Invalid request body': '入力内容を確認してください。',
 }
 
+// 速度制限(429)のときの文言。企業ポータル(lib/company/auth.ts)と同じ。
+export const RATE_LIMITED_MESSAGE = '試行回数の上限に達しました。しばらく時間をおいて再度お試しください。'
+
 // レスポンスの JSON エラーボディ({error, code, detail})からユーザー向けメッセージを取り出す。
 // JSON でない/未知のメッセージの場合はフォールバック文言(日本語)を返す。
+// 429 は速度制限なので、フォールバック(「無効なトークン」など)ではなく上限の文言を返す(SOCAIAGENT-991)。
 export async function extractErrorMessage(res: Response, fallback: string): Promise<string> {
+  if (res.status === 429) {
+    return RATE_LIMITED_MESSAGE
+  }
   try {
     const data: unknown = await res.json()
     const raw = (data as { error?: unknown })?.error
@@ -176,9 +213,12 @@ export const authService = {
       body: JSON.stringify({ email, password }),
     })
     if (!res.ok) {
-      if (res.status === 403) {
+      if (res.status === 403 || res.status === 409) {
         const data = await res.json().catch(() => ({}))
-        throw new Error(data.error || 'email_not_verified')
+        const redirect = tenantRedirectFrom(res.status, data)
+        if (redirect) throw redirect
+        if (res.status === 403) throw new Error(data.error || 'email_not_verified')
+        throw new Error(ERROR_MESSAGE_JA[data.error] || 'ログインに失敗しました。時間をおいて再度お試しください。')
       }
       throw new Error(await extractErrorMessage(res, 'ログインに失敗しました。時間をおいて再度お試しください。'))
     }
@@ -193,7 +233,11 @@ export const authService = {
       body: JSON.stringify({ token }),
     })
     if (!res.ok) {
-      throw new Error(await extractErrorMessage(res, '無効または期限切れのトークンです。'))
+      const retryable = res.status >= 500 || res.status === 429
+      const fallback = retryable
+        ? '登録リンクを確認できませんでした。通信状態を確認してください。'
+        : '無効または期限切れの登録リンクです。最新の確認メールを開いてください。'
+      throw new UserFacingApiError(await extractErrorMessage(res, fallback), res.status)
     }
     return res.json()
   },
@@ -282,7 +326,12 @@ export const authService = {
       }),
     })
     if (!res.ok) {
-      throw new Error(await extractErrorMessage(res, '登録に失敗しました。時間をおいて再度お試しください。'))
+      const fallback = '登録に失敗しました。時間をおいて再度お試しください。'
+      const data: unknown = await res.json().catch(() => null)
+      const redirect = tenantRedirectFrom(res.status, data)
+      if (redirect) throw redirect
+      const raw = (data as { error?: unknown } | null)?.error
+      throw new Error((typeof raw === 'string' && ERROR_MESSAGE_JA[raw]) || fallback)
     }
     return res.json()
   },
@@ -309,7 +358,7 @@ export const authService = {
     return {
       user_id: typeof data.user_id === 'string' ? Number(data.user_id) : data.user_id,
       email: data.email,
-      name: fixMojibake(data.name),
+      name: fixUserNameMojibake(data.name),
       is_guest: data.is_guest,
       target_level: data.target_level,
       school_name: data.school_name,
@@ -386,7 +435,7 @@ export const authService = {
     const user: User = {
       user_id: typeof authResponse.user_id === 'string' ? Number(authResponse.user_id) : authResponse.user_id,
       email: authResponse.email,
-      name: fixMojibake(authResponse.name),
+      name: fixUserNameMojibake(authResponse.name),
       is_guest: authResponse.is_guest,
       target_level: authResponse.target_level,
       school_name: authResponse.school_name,
@@ -457,7 +506,7 @@ export const authService = {
         if (shared && Number(JSON.parse(shared).user_id) !== Number(parsed.user_id)) return null
       }
       // Repair potential mojibake stored earlier
-      return { ...parsed, name: fixMojibake(parsed.name) }
+      return { ...parsed, name: fixUserNameMojibake(parsed.name) }
     } catch {
       return null
     }

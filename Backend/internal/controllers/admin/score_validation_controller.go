@@ -6,7 +6,6 @@ import (
 	"Backend/internal/services/interfaces"
 	"errors"
 	"net/http"
-	"strconv"
 
 	"github.com/labstack/echo/v4"
 )
@@ -68,12 +67,8 @@ func (c *AdminScoreValidationController) RunCalibration(ctx echo.Context) error 
 
 // GetCalibrationHistory GET /api/admin/score-validation/calibration/history?limit=10
 func (c *AdminScoreValidationController) GetCalibrationHistory(ctx echo.Context) error {
-	limit := 10
-	if l := ctx.QueryParam("limit"); l != "" {
-		if n, err := strconv.Atoi(l); err == nil && n > 0 {
-			limit = n
-		}
-	}
+	// 上限が無く、limit=1000000 がそのまま履歴の取得へ渡っていた。他の一覧と同じ 100 で頭打ちにする（SOCAIAGENT-973）
+	limit := httpapi.LimitQuery(ctx, "limit", 10)
 	history, err := c.svc.GetCalibrationHistory(limit)
 	if err != nil {
 		return httpapi.InternalError(err)

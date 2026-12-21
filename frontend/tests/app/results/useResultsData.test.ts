@@ -107,6 +107,38 @@ describe('useResultsData 推薦0件とエラーの区別', () => {
     expect(result.current.emptyReason).toBe('matching_results_empty')
   })
 
+  it('疎な推薦データを表示し、型の違う項目を画面へ渡さない', async () => {
+    const result = await respond({
+      ok: true,
+      json: async () => ({
+        recommendations: [{
+          id: 12, name: 'テスト企業', industry: { name: '開発' }, matched_axis_count: 0,
+          tech_stack: ['Go', null], is_applied: 'false', category_scores: { technical: '42', teamwork: [] },
+        }],
+        is_provisional: 'false',
+        evaluated_categories: 0,
+        diagnosis_confidence: '80',
+      }),
+    })
+    expect(result.current.error).toBeNull()
+    expect(result.current.emptyReason).toBeNull()
+    expect(result.current.isProvisional).toBe(false)
+    expect(result.current.evaluatedCategories).toBe(0)
+    expect(result.current.diagnosisConfidence).toBe(80)
+    expect(result.current.companies).toMatchObject([{
+      id: '12', name: 'テスト企業', industry: '', matchedAxisCount: 0, techStack: ['Go'],
+      isApplied: false, categoryScores: { technical: 42, teamwork: 0 },
+    }])
+  })
+
+  it.each([{ recommendations: {} }, { recommendations: [null] }])('形式が壊れた応答 %j は取得エラーにする', async (body) => {
+    const result = await respond({ ok: true, json: async () => body })
+    expect(result.current.error).toBe('企業データの形式が正しくありません')
+    expect(result.current.emptyReason).toBeNull()
+    expect(result.current.companies).toEqual([])
+    expect(result.current.loading).toBe(false)
+  })
+
   it('推薦 API の失敗（500）は error にし、emptyReason は入れない', async () => {
     const result = await respond({ ok: false, status: 500, json: async () => ({}) })
     expect(result.current.error).toBe('企業データの取得に失敗しました')

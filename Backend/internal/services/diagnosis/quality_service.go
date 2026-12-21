@@ -6,6 +6,7 @@ import (
 	"Backend/internal/openai"
 	"Backend/internal/repositories"
 	"Backend/internal/services/chat"
+	"Backend/internal/services/costs"
 	"Backend/internal/services/piimask"
 	"Backend/internal/services/shared"
 	"Backend/internal/usagectx"
@@ -153,7 +154,16 @@ func (s *QualityService) RunDiagnosisQuality(ctx context.Context, userID uint, s
 	confidence := heuristicConfidence(scores, flags)
 	summary := heuristicSummary(flags, confidence)
 
-	if s.aiClient != nil && len(messages) > 0 {
+	// 予算の判定は AI クライアントでは自動で走らないので、LLM の前に確かめる（SOCAIAGENT-974）。
+	// 超過・判定できないときは LLM を呼ばず、簡易判定の結果で保存する（判定の失敗も呼ばない側に倒す）。
+	useLLM := s.aiClient != nil && len(messages) > 0
+	if useLLM {
+		if err := usagectx.CheckAIBudget(ctx); err != nil {
+			log.Printf("[diagnosis.quality] LLM skipped by AI budget user=%d session=%s reason=%v", userID, sessionID, err)
+			useLLM = false
+		}
+	}
+	if useLLM {
 		if llm, llmErr := s.evaluateWithLLM(ctx, scores, messages, matches); llmErr != nil {
 			log.Printf("[diagnosis.quality] LLM evaluate failed user=%d session=%s err=%v", userID, sessionID, llmErr)
 		} else if llm != nil {
@@ -404,4 +414,26 @@ func (s *QualityService) evaluateWithLLM(
 		log.Printf("[diagnosis.quality] dropped invalid llm output items=%d", dropped)
 	}
 	return &parsed, nil
+}
+
+// WorkerRunner は、ワーカー（キュー）から品質評価を動かすときの入口（SOCAIAGENT-974）。
+// ジョブはリクエストから切り離されているので、費用の配賦先（実行主体）と利用者の AI 予算の判定を
+// ここで context に載せる。載せないと api_call_logs の user_id・school_id が空になり、予算の上限も効かない。
+// 再マッチングのジョブ（SOCAIAGENT-824）と同じ載せ方。組織はチャットの再マッチングと同じく載せない
+// （school_id は記録時に利用者から引かれる）。
+type WorkerRunner struct {
+	service *QualityService
+	budget  costs.AIBudgetStatusProvider
+}
+
+// NewWorkerRunner は budget が nil なら予算の判定を載せない（予算サービスを配線していない構成）。
+func NewWorkerRunner(service *QualityService, budget costs.AIBudgetStatusProvider) *WorkerRunner {
+	return &WorkerRunner{service: service, budget: budget}
+}
+
+// RunDiagnosisQuality は queue.DiagnosisQualityRunner を満たす。
+func (r *WorkerRunner) RunDiagnosisQuality(ctx context.Context, userID uint, sessionID string) error {
+	ctx = usagectx.WithActor(ctx, userID, 0)
+	ctx = costs.WithUserAIBudgetCheck(ctx, r.budget, userID)
+	return r.service.RunDiagnosisQuality(ctx, userID, sessionID)
 }

@@ -56,7 +56,10 @@ test.describe('企業情報の出どころ表示', () => {
     await page.goto('/privacy', { waitUntil: 'domcontentloaded' })
     await page.goto('/company/42', { waitUntil: 'domcontentloaded' })
 
-    await page.getByRole('link', { name: '企業一覧へ戻る', exact: true }).first().click()
+    const back = page.getByRole('link', { name: '企業一覧へ戻る', exact: true }).first()
+    await expect(back).toBeVisible()
+    expect((await back.boundingBox())?.height).toBeGreaterThanOrEqual(44)
+    await back.click()
     await page.waitForURL('/companies', { waitUntil: 'domcontentloaded' })
   })
 

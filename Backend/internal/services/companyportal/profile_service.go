@@ -6,15 +6,20 @@ package companyportal
 // 運営への依頼になっていた。導入社数が増えたときに真っ先に壊れる。
 
 import (
+	"context"
 	"strings"
 
+	"Backend/domain/repository"
 	"Backend/internal/models"
 	"Backend/internal/services/shared"
+	"errors"
+	"fmt"
 )
 
 type companyRepository interface {
 	FindByID(id uint) (*models.Company, error)
-	Update(company *models.Company) error
+	// SaveSelfDeclaredProfile は変えた列だけを書き、取得元を企業の自己申告（company）にする（SOCAIAGENT-957）。
+	SaveSelfDeclaredProfile(ctx context.Context, company *models.Company, columns []string) error
 }
 
 type ProfileService struct {
@@ -98,6 +103,10 @@ func (s *ProfileService) Get(companyID uint) (*models.Company, error) {
 		return nil, shared.ErrForbidden
 	}
 	company, err := s.repo.FindByID(companyID)
+	if err != nil && !errors.Is(err, repository.ErrNotFound) {
+		// DB 障害は 403 にせず、呼び出し元で 500 にする（SOCAIAGENT-967）
+		return nil, fmt.Errorf("企業の取得に失敗: %w", err)
+	}
 	if err != nil || company == nil {
 		return nil, shared.ErrForbidden
 	}
@@ -107,7 +116,9 @@ func (s *ProfileService) Get(companyID uint) (*models.Company, error) {
 // Update は自社のプロフィールを更新する。
 //
 // companyID は JWT 由来の値のみを渡すこと。他社のIDを渡せば他社を書き換えられる。
-func (s *ProfileService) Update(companyID uint, in ProfileInput) (*models.Company, error) {
+// 書くのは値が変わった列だけで、その項目の取得元を企業の自己申告にする。企業情報の再取得（AI など）は
+// 企業の自己申告の項目を書かないので、企業が直した概要などが AI の推定文に戻らない（SOCAIAGENT-957）。
+func (s *ProfileService) Update(ctx context.Context, companyID uint, in ProfileInput) (*models.Company, error) {
 	company, err := s.Get(companyID)
 	if err != nil {
 		return nil, err
@@ -116,10 +127,13 @@ func (s *ProfileService) Update(companyID uint, in ProfileInput) (*models.Compan
 		return nil, err
 	}
 
+	before := *company
 	applyString(&company.Name, in.Name)
 	applyString(&company.Description, in.Description)
 	applyString(&company.Industry, in.Industry)
 	applyString(&company.Location, in.Location)
+	// URL を変えたら、保存（SaveSelfDeclaredProfile）が出所を company にする。公的ソースの出所が残らないので、
+	// IR の取り込みは他社との資本関係の根拠として読まない（SOCAIAGENT-1002）。
 	applyString(&company.WebsiteURL, in.WebsiteURL)
 	applyString(&company.LogoURL, in.LogoURL)
 	applyString(&company.Culture, in.Culture)
@@ -129,14 +143,47 @@ func (s *ProfileService) Update(companyID uint, in ProfileInput) (*models.Compan
 	if in.FoundedYear != nil {
 		company.FoundedYear = *in.FoundedYear
 	}
-	if in.EmployeeCount != nil {
+	if in.EmployeeCount != nil && *in.EmployeeCount != company.EmployeeCount {
 		company.EmployeeCount = *in.EmployeeCount
+		// 基準（連結・単体）は前の人数のもの。自己申告では基準を入力できないので、人数を変えたら基準を空にする。
+		// 残すと、たとえば「連結」で登録された企業が単体の人数に直しても、新しい人数が連結として扱われる。
+		company.EmployeeCountBasis = ""
 	}
 
-	if err := s.repo.Update(company); err != nil {
+	if err := s.repo.SaveSelfDeclaredProfile(ctx, company, changedProfileColumns(&before, company)); err != nil {
 		return nil, err
 	}
 	return company, nil
+}
+
+// changedProfileColumns は自社プロフィールの保存で値が変わった列を返す。
+// 送られても値が同じ項目は書かない（取得元も企業の自己申告にしない）。画面が全項目を送り直すたびに、
+// 企業が見ただけの AI の推定文まで企業の自己申告として固定してしまわないため。
+func changedProfileColumns(before, after *models.Company) []string {
+	var cols []string
+	for _, c := range []struct {
+		col     string
+		changed bool
+	}{
+		{"name", before.Name != after.Name},
+		{"logo_url", before.LogoURL != after.LogoURL},
+		{"description", before.Description != after.Description},
+		{"industry", before.Industry != after.Industry},
+		{"location", before.Location != after.Location},
+		{"website_url", before.WebsiteURL != after.WebsiteURL},
+		{"founded_year", before.FoundedYear != after.FoundedYear},
+		{"employee_count", before.EmployeeCount != after.EmployeeCount},
+		{"employee_count_basis", before.EmployeeCountBasis != after.EmployeeCountBasis},
+		{"main_business", before.MainBusiness != after.MainBusiness},
+		{"culture", before.Culture != after.Culture},
+		{"work_style", before.WorkStyle != after.WorkStyle},
+		{"welfare_details", before.WelfareDetails != after.WelfareDetails},
+	} {
+		if c.changed {
+			cols = append(cols, c.col)
+		}
+	}
+	return cols
 }
 
 func applyString(dst *string, src *string) {

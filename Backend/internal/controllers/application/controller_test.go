@@ -7,6 +7,7 @@ package application_test
 import (
 	"Backend/internal/models"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -85,7 +86,8 @@ func TestApplicationController_Apply_MissingFields(t *testing.T) {
 
 func TestApplicationController_Apply_ServiceError(t *testing.T) {
 	svc := &mocks.ApplicationServiceMock{}
-	svc.On("Apply", uint(1), uint(2), uint(3)).Return(nil, errors.New("already applied"))
+	// 入力の誤り（match と企業の食い違い）は 400。DB 障害の 500 は db_failure_test.go（SOCAIAGENT-967）
+	svc.On("Apply", uint(1), uint(2), uint(3)).Return(nil, shared.ErrMatchCompanyMismatch)
 
 	body, _ := json.Marshal(map[string]any{"user_id": 999, "company_id": 2, "match_id": 3})
 	req := httptest.NewRequest(http.MethodPost, "/api/applications", bytes.NewBuffer(body))
@@ -733,4 +735,84 @@ func TestApplicationController_MapError(t *testing.T) {
 			assert.NotContains(t, fmt.Sprint(he.Message), "dial tcp")
 		})
 	}
+}
+
+type fakeStudentInterviews struct {
+	askedUserID uint
+	got         map[uint][]models.SelectionInterview
+	err         error
+}
+
+func (f *fakeStudentInterviews) InterviewsForStudent(_ context.Context, userID uint, _ []*models.UserApplicationStatus) (map[uint][]models.SelectionInterview, error) {
+	f.askedUserID = userID
+	return f.got, f.err
+}
+
+// 本選考の面接の予定は JWT の本人分だけを添える（SOCAIAGENT-911）。
+func TestApplicationController_List_面接の予定を添える(t *testing.T) {
+	svc := &mocks.ApplicationServiceMock{}
+	apps := []*models.UserApplicationStatus{{ID: 3, UserID: 1, CompanyID: 10, Status: "interview_scheduled"}, {ID: 4, UserID: 1, CompanyID: 20, Status: "applied"}}
+	svc.On("GetApplicationsByUser", uint(1)).Return(apps, nil)
+	ivs := &fakeStudentInterviews{got: map[uint][]models.SelectionInterview{3: {{ID: 9, ApplicationID: 3, MeetingURL: "https://zoom.us/j/1"}}}}
+	ctrl := newApplicationController(svc)
+	ctrl.SetSelectionInterviews(ivs)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/applications?user_id=999", nil)
+	req = testsupport.WithUserID(req, 1)
+	rec := httptest.NewRecorder()
+	testsupport.AssertStatus(t, ctrl.List, testsupport.NewCtx(req, rec), http.StatusOK)
+
+	var resp struct {
+		Applications []struct {
+			ID         uint `json:"id"`
+			Interviews []struct {
+				MeetingURL string `json:"meeting_url"`
+			} `json:"interviews"`
+		} `json:"applications"`
+	}
+	require.NoError(t, json.NewDecoder(rec.Body).Decode(&resp))
+	assert.Equal(t, uint(1), ivs.askedUserID)
+	require.Len(t, resp.Applications, 2)
+	assert.Len(t, resp.Applications[0].Interviews, 1)
+	assert.NotNil(t, resp.Applications[1].Interviews)
+	assert.Empty(t, resp.Applications[1].Interviews)
+
+	ivs.err = errors.New("db")
+	rec = httptest.NewRecorder()
+	testsupport.AssertStatus(t, ctrl.List, testsupport.NewCtx(req, rec), http.StatusInternalServerError)
+}
+
+// 公開日時前の不採用は、学生の一覧に不合格前の状態で返す（SOCAIAGENT-911）。
+func TestApplicationController_List_公開日時前の不採用を見せない(t *testing.T) {
+	later := time.Now().Add(time.Hour)
+	earlier := time.Now().Add(-time.Hour)
+	prevUpdated := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	rejectedAt := time.Date(2027, 1, 5, 0, 0, 0, 0, time.UTC)
+	before := "interview_scheduled"
+	svc := &mocks.ApplicationServiceMock{}
+	apps := []*models.UserApplicationStatus{
+		{ID: 3, UserID: 1, Status: "rejected", StatusUpdatedAt: &rejectedAt, ResultDiscloseAt: &later, StatusBeforeResult: &before, StatusUpdatedAtBeforeResult: &prevUpdated},
+		{ID: 4, UserID: 1, Status: "rejected", StatusUpdatedAt: &rejectedAt, ResultDiscloseAt: &earlier},
+	}
+	svc.On("GetApplicationsByUser", uint(1)).Return(apps, nil)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/applications", nil)
+	req = testsupport.WithUserID(req, 1)
+	rec := httptest.NewRecorder()
+	testsupport.AssertStatus(t, newApplicationController(svc).List, testsupport.NewCtx(req, rec), http.StatusOK)
+
+	body := rec.Body.String()
+	var resp struct {
+		Applications []struct {
+			Status          string     `json:"status"`
+			StatusUpdatedAt *time.Time `json:"status_updated_at"`
+		} `json:"applications"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &resp))
+	require.Len(t, resp.Applications, 2)
+	assert.Equal(t, "interview_scheduled", resp.Applications[0].Status)
+	assert.True(t, resp.Applications[0].StatusUpdatedAt.Equal(prevUpdated))
+	assert.Equal(t, "rejected", resp.Applications[1].Status)
+	assert.NotContains(t, body, "result_disclose_at")
+	assert.NotContains(t, body, "status_before_result")
 }

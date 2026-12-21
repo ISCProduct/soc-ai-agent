@@ -83,6 +83,7 @@ func UseRedisRateLimiters(rdb *redis.Client) {
 	}
 	for prefix, target := range map[string]*KeyRateLimiter{
 		"login":                  &LoginRateLimiter,
+		"auth_token":             &AuthTokenRateLimiter,
 		"password_reset":         &PasswordResetRateLimiter,
 		"verification_resend_ip": &VerificationResendRateLimiter,
 		"verification_resend_em": &VerificationResendEmailRateLimiter,
@@ -96,6 +97,7 @@ func UseRedisRateLimiters(rdb *redis.Client) {
 		"company_entry":          &CompanyEntryRateLimiter,
 		"contact":                &ContactRateLimiter,
 		"contact_global":         &ContactGlobalRateLimiter,
+		"integration":            &IntegrationRateLimiter,
 	} {
 		if mem, ok := (*target).(*RateLimiter); ok {
 			r := NewRedisRateLimiter(rdb, prefix, mem.window, mem.maxReqs)

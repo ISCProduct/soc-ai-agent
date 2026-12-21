@@ -253,6 +253,14 @@ func hardDeleteUserData(tx *gorm.DB, userID uint, collectiveAnonymousID string) 
 		}
 	}
 
+	// 本選考の面接と選考ステップ（SOCAIAGENT-911）。応募への FK CASCADE でも消えるが、依存を暗黙にしない。
+	// 面接リンクと面接日時を持つので、応募より先に消す。
+	for _, m := range []any{&models.SelectionInterview{}, &models.ApplicationStage{}} {
+		if err := deleteByUserApplications(tx, userID, m); err != nil {
+			return err
+		}
+	}
+
 	deletes := []any{
 		&models.ChatMessage{},
 		&models.AIGeneratedQuestion{},
@@ -290,12 +298,15 @@ func hardDeleteUserData(tx *gorm.DB, userID uint, collectiveAnonymousID string) 
 		&models.ESReview{},
 		// アプリ内通知（#2033）。先生の案内文や企業名を含むので、退会後に残さない（users への FK は無い）。
 		&models.Notification{},
+		&models.NotificationSetting{},
 		// 学習利用の同意の履歴（#2168）。users への FK CASCADE でも落ちるが、依存を暗黙にしない。
 		&models.TrainingConsentEvent{},
 		// 企業研究AIチャットの1日の質問回数（SOCAIAGENT-724）。users への FK CASCADE でも落ちるが、依存を暗黙にしない。
 		&models.CompanyResearchChatQuota{},
 		// お問い合わせ（SOCAIAGENT-895）。名前・メール・本文を持つ。users への FK CASCADE でも落ちるが、依存を暗黙にしない。
 		&models.ContactInquiry{},
+		// 技術の自己評価（SOCAIAGENT-920）。users への FK CASCADE でも落ちるが、依存を暗黙にしない。
+		&models.UserTechnology{},
 	}
 	for _, m := range deletes {
 		if err := tx.Where("user_id = ?", userID).Delete(m).Error; err != nil {
@@ -434,4 +445,10 @@ func collectResumeReviewIDs(tx *gorm.DB, documentIDs []uint) ([]uint, error) {
 		return nil, err
 	}
 	return reviewIDs, nil
+}
+
+// deleteByUserApplications は userID の応募にぶら下がる行（application_id を持つテーブル）を消す。
+func deleteByUserApplications(tx *gorm.DB, userID uint, model any) error {
+	applicationIDs := tx.Model(&models.UserApplicationStatus{}).Select("id").Where("user_id = ?", userID)
+	return tx.Where("application_id IN (?)", applicationIDs).Delete(model).Error
 }

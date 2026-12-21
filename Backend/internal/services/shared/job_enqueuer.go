@@ -10,4 +10,6 @@ type JobEnqueuer interface {
 	EnqueueInterviewReport(sessionID uint) error
 	EnqueueDiagnosisQuality(userID uint, sessionID string) error
 	EnqueueMatchingRecalc(userID, orgID uint, sessionID string) error
+	// EnqueueChatMatchingRecalc はチャット後の再マッチング。計算が成功したら品質評価も1回投入する（SOCAIAGENT-954）。
+	EnqueueChatMatchingRecalc(userID, orgID uint, sessionID string) error
 }

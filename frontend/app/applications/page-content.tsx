@@ -1,5 +1,7 @@
 'use client'
 
+import { ErrorAlert } from '@/components/common/ErrorAlert'
+import { ErrorState } from '@/components/common/ErrorState'
 import { useState, useEffect, Suspense, useCallback } from 'react'
 import { formatDate } from '@/lib/i18n/format'
 import { useRouter } from 'next/navigation'
@@ -11,7 +13,6 @@ import {
   Card,
   CardContent,
   Stack,
-  CircularProgress,
   Chip,
   Select,
   MenuItem,
@@ -20,7 +21,7 @@ import {
   Snackbar,
 } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
-import { Edit, Check } from '@mui/icons-material'
+import { Edit, Check, VideoCall } from '@mui/icons-material'
 import { BackButton } from '@/components/common/BackButton'
 import { authService } from '@/lib/auth'
 import { getResultsPathOrChat } from '@/lib/results-navigation'
@@ -38,6 +39,14 @@ import {
 } from '@/lib/application-status'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ListSkeleton } from '@/components/common/ListSkeleton'
+import {
+  MEETING_PROVIDER_LABELS,
+  SELECTION_STAGE_LABELS,
+  formatInterviewAt,
+  isAllowedMeetingUrl,
+  type SelectionInterview,
+} from '@/lib/selection-interview'
+import ApplicationsLoading from './loading'
 
 interface Application {
   id: number
@@ -49,6 +58,65 @@ interface Application {
   notes: string
   applied_at: string | null
   status_updated_at: string | null
+  // 本選考の面接の予定（SOCAIAGENT-911）。選考が終わった応募の分はサーバーが返さない。
+  interviews?: SelectionInterview[]
+}
+
+// 面接の開始からこの時間を過ぎたら「終了」とみなし、参加ボタンを出さない。
+const INTERVIEW_JOINABLE_MS = 3 * 60 * 60 * 1000
+
+/** 面接の予定と参加ボタン。リンクは選んだツールの https の URL のときだけ開ける。 */
+function InterviewSchedule({ companyName, interviews }: { companyName: string; interviews: SelectionInterview[] }) {
+  const now = Date.now()
+  return (
+    <Box component="section" aria-label={`${companyName}の面接の予定`} sx={{ mt: 1.5 }}>
+      <Typography variant="subtitle2" component="h3" fontWeight="bold">
+        面接の予定
+      </Typography>
+      <Stack component="ul" spacing={1} sx={{ listStyle: 'none', m: 0, mt: 0.5, p: 0 }}>
+        {interviews.map(iv => {
+          const stageLabel = SELECTION_STAGE_LABELS[iv.stage]
+          const ended = new Date(iv.scheduled_at).getTime() + INTERVIEW_JOINABLE_MS < now
+          const linkOk = isAllowedMeetingUrl(iv.meeting_provider, iv.meeting_url)
+          return (
+            <Stack
+              component="li"
+              key={iv.id}
+              direction={{ xs: 'column', sm: 'row' }}
+              alignItems={{ xs: 'flex-start', sm: 'center' }}
+              justifyContent="space-between"
+              gap={1}
+            >
+              <Typography variant="body2">
+                {stageLabel}：{formatInterviewAt(iv.scheduled_at)}（{MEETING_PROVIDER_LABELS[iv.meeting_provider]}）
+              </Typography>
+              {ended ? (
+                <Typography variant="caption" color="text.secondary">
+                  終了しました
+                </Typography>
+              ) : linkOk ? (
+                <Button
+                  variant="contained"
+                  startIcon={<VideoCall aria-hidden />}
+                  href={iv.meeting_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={`${companyName}の${stageLabel}に参加する（${MEETING_PROVIDER_LABELS[iv.meeting_provider]}が新しいタブで開きます）`}
+                  sx={{ minHeight: 44 }}
+                >
+                  面接に参加
+                </Button>
+              ) : (
+                <Typography variant="caption" color="text.secondary">
+                  面接リンクを確認できません。企業からの案内を確認してください
+                </Typography>
+              )}
+            </Stack>
+          )
+        })}
+      </Stack>
+    </Box>
+  )
 }
 
 /** ステータスの字形（文字のラベルと並べるので、読み上げには出さない） */
@@ -152,12 +220,7 @@ function ApplicationsContent() {
       {loading ? (
         <ListSkeleton rows={3} label="応募を読み込み中" />
       ) : loadError ? (
-        <Paper sx={{ p: 4, textAlign: 'center' }}>
-          <Alert severity="error" sx={{ mb: 2 }}>{loadError}</Alert>
-          <Button variant="contained" onClick={() => void loadApplications()}>
-            再試行
-          </Button>
-        </Paper>
+        <ErrorState title={loadError} onRetry={() => void loadApplications()} retryLabel="再試行" />
       ) : applications.length === 0 ? (
         <Paper>
           <EmptyState
@@ -233,6 +296,9 @@ function ApplicationsContent() {
                   </Box>
                 ) : (
                   <Box mt={1}>
+                    {app.interviews && app.interviews.length > 0 && (
+                      <InterviewSchedule companyName={app.company_name} interviews={app.interviews} />
+                    )}
                     {app.notes && (
                       <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
                         {app.notes}
@@ -268,9 +334,13 @@ function ApplicationsContent() {
         anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
         sx={ABOVE_BOTTOM_NAV_SX}
       >
-        <Alert role="alert" severity={snackbar.severity} onClose={() => setSnackbar(prev => ({ ...prev, open: false }))}>
-          {snackbar.message}
-        </Alert>
+        {snackbar.severity === 'error' ? (
+          <ErrorAlert error={snackbar.message} onClose={() => setSnackbar(prev => ({ ...prev, open: false }))} sx={{ mb: 0 }} />
+        ) : (
+          <Alert role="alert" severity="success" onClose={() => setSnackbar(prev => ({ ...prev, open: false }))}>
+            {snackbar.message}
+          </Alert>
+        )}
       </Snackbar>
       <BottomNavSpacer />
     </Box>
@@ -279,7 +349,7 @@ function ApplicationsContent() {
 
 export default function PageContent() {
   return (
-    <Suspense fallback={<Box sx={{ display: 'flex', justifyContent: 'center', mt: 8 }}><CircularProgress /></Box>}>
+    <Suspense fallback={<ApplicationsLoading />}>
       <ApplicationsContent />
     </Suspense>
   )

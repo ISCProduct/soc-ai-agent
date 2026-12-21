@@ -11,7 +11,7 @@ const COLUMN_MAX_WIDTH = 432
 export const REPORT_BODY_MAX_WIDTH = 720
 
 export const pageSx: SxProps<Theme> = {
-  minHeight: '100vh',
+  minHeight: 'var(--student-content-height, 100dvh)',
   bgcolor: UI.paper,
   color: UI.ink,
   overflowY: 'auto',

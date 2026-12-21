@@ -2,6 +2,7 @@ package jobpref
 
 import (
 	"Backend/internal/services/company"
+	"maps"
 	"slices"
 	"testing"
 )
@@ -170,6 +171,53 @@ func TestDecodeChecksRoundTrip(t *testing.T) {
 	// 壊れた値は捨てる（表示に出さない）
 	if got := DecodeChecks("job=met,x=y,industry"); !slices.Equal(got, []Check{{Item: ItemJob, Status: Met}}) {
 		t.Fatalf("壊れた値=%v", got)
+	}
+}
+
+// 判定に使った職種 ID・業種・都道府県を、判定と一緒に保存できる形にする（SOCAIAGENT-977）。
+func TestEncodeBasis(t *testing.T) {
+	both := Preference{JobCategoryID: 12, Industries: []string{"IT・ソフトウェア"}, Prefectures: []string{"東京都"}}
+	tests := []struct {
+		name     string
+		pref     Preference
+		industry string
+		location string
+		want     string
+	}{
+		{"合う", both, "IT・ソフトウェア", "東京都港区", "job=12,industry=IT・ソフトウェア,location=東京都"},
+		{"合わない値も残す", both, "金融・保険", "大阪府大阪市", "job=12,industry=金融・保険,location=大阪府"},
+		{"確かめられない項目は値が空", both, "よくわからない業種", "", "job=12,industry=,location="},
+		{"職種なしは job=0", Preference{Prefectures: []string{"東京都"}}, "IT・ソフトウェア", "東京都", "job=0,location=東京都"},
+		{"段で並べないときは空", Preference{JobCategoryID: 12}, "IT・ソフトウェア", "東京都", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, checks := Evaluate(tt.pref, tt.industry, tt.location, true)
+			if got := EncodeBasis(tt.pref, checks); got != tt.want {
+				t.Fatalf("basis=%q want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestDecodeBasis(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want map[Item]string
+	}{
+		{"空は nil", "", nil},
+		{"往復", "job=12,industry=IT・ソフトウェア,location=東京都", map[Item]string{ItemJob: "12", ItemIndustry: "IT・ソフトウェア", ItemLocation: "東京都"}},
+		{"空の値", "job=0,location=", map[Item]string{ItemJob: "0", ItemLocation: ""}},
+		{"壊れた要素は捨てる", "job=3,x=y,industry", map[Item]string{ItemJob: "3"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := DecodeBasis(tt.in)
+			if (tt.want == nil) != (got == nil) || !maps.Equal(got, tt.want) {
+				t.Fatalf("%v want %v", got, tt.want)
+			}
+		})
 	}
 }
 

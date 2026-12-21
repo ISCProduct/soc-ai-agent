@@ -1,5 +1,7 @@
 'use client'
 
+import { ErrorAlert } from '@/components/common/ErrorAlert'
+import { ErrorState } from '@/components/common/ErrorState'
 import { useCallback, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Box, Button, Card, CardContent, Paper, Stack, Typography } from '@mui/material'
@@ -20,6 +22,7 @@ export default function PageContent() {
   const router = useRouter()
   const [items, setItems] = useState<AbilitySummary[]>([])
   const [loading, setLoading] = useState(true)
+  const [actionError, setActionError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [startingId, setStartingId] = useState<number | null>(null)
 
@@ -42,12 +45,12 @@ export default function PageContent() {
 
   const start = async (templateId: number) => {
     setStartingId(templateId)
-    setError(null)
+    setActionError(null)
     try {
       const s = await abilityApi<AbilitySessionView>(`/${templateId}/sessions`, { method: 'POST' })
       router.push(`/ability-assessments/${s.session_id}`)
     } catch {
-      setError('検査を始められませんでした。時間をおいてもう一度お試しください')
+      setActionError('検査を始められませんでした。時間をおいてもう一度お試しください')
       setStartingId(null)
     }
   }
@@ -64,14 +67,9 @@ export default function PageContent() {
         この結果はおすすめ企業の計算には使いません。
       </Typography>
 
+      <ErrorAlert error={actionError} onClose={() => setActionError(null)} />
       {error && !loading && (
-        <Alert
-          severity="error"
-          sx={{ mb: 2 }}
-          action={<Button color="inherit" size="small" onClick={() => void load()}>再読み込み</Button>}
-        >
-          {error}
-        </Alert>
+        <ErrorState title={error} onRetry={() => void load()} />
       )}
 
       {loading ? (

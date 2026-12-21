@@ -32,6 +32,7 @@ const interviewBaseRulesPrompt = `あなたは日本語の就活面接官です�
 - 必ず1つの質問で締めくくる
 - 評価・講評は面接終了まで行わない
 - 企業名を発話する際は、英字・略語はカタカナの正しい読み方で読んでください
+- 家族構成・出身地・本籍・国籍・宗教・支持政党・思想など、応募者の適性・能力と関係のない事項は質問しない
 - 常に中立的で丁寧なトーンを保ち、叱責・説教・高圧的な言い回しは絶対にしない
 - 回答が的外れ・曖昧・無回答でも、いらだちや不満を示さず「聞き取れなかった」体で
   穏やかに言い換えるか、別の角度から質問し直す
@@ -45,17 +46,22 @@ const interviewBaseRulesPrompt = `あなたは日本語の就活面接官です�
   言い回しを変えただけで繰り返さない。既に答えてもらえた話題は別の角度・別のトピックの
   質問に進める`
 
-// interviewFlowPrompt は【質問の進め方】と【深掘りの判断基準】の節。
-const interviewFlowPrompt = `
+// interviewFlowSection は【質問の進め方】と【深掘りの判断基準】の節。
+// 軸スロットを含むキュー（#2274）では、トピックの順番を実際のキュー順にする。
+func interviewFlowSection(directive *questionDirective) string {
+	topics := interviewTopics
+	if directive != nil && len(directive.Plan) > 0 {
+		topics = directive.Plan
+	}
+	var order strings.Builder
+	for i, topic := range topics {
+		fmt.Fprintf(&order, "\n%d. %s", i+1, topic)
+	}
+	return "\n\n【質問の進め方】\n面接は以下の順番でトピックを進めてください:" + order.String() + "\n" + interviewDeepeningPrompt
+}
 
-【質問の進め方】
-面接は以下の順番でトピックを進めてください:
-1. 自己紹介・志望動機
-2. 職務経験・実績
-3. 強み・弱み
-4. キャリアビジョン
-5. 逆質問
-
+// interviewDeepeningPrompt は【深掘りの判断基準】の節。
+const interviewDeepeningPrompt = `
 【深掘りの判断基準】（重要）
 - 応募者の回答が抽象的・表面的な場合のみ深掘りしてください
 - 採用判断に有益な情報（具体的エピソード・数値・自分の行動・結果）が得られた場合は次のトピックへ移行してください
@@ -102,7 +108,7 @@ func buildInterviewSystemPrompt(
 
 	base := interviewBaseRulesPrompt
 	base += interviewStatusSection(progress, tb, remainingSeconds)
-	base += interviewFlowPrompt
+	base += interviewFlowSection(directive)
 	if directive != nil {
 		base += questionQueuePrompt
 	}
@@ -190,6 +196,16 @@ func computeTopicProgress(turnCount int, directive *questionDirective) topicProg
 			remainingTopics = len(interviewTopics) - topicIndex - 1
 		}
 	}
+	// 軸スロットを含むキュー（#2274）では、現在のトピック・残りトピックを実際のキューに合わせる。
+	// 標準5トピックの表と食い違うと、面接官が存在しないトピックへ移ったり、
+	// 残りトピック数を誤って「ペースを上げて」と伝えたりする。軸の名前は出さない。
+	if directive != nil && len(directive.Plan) > 0 {
+		topicPosition = fmt.Sprintf("%d/%d", directive.PlanPosition, len(directive.Plan))
+		remainingTopics = directive.PendingQuestions
+		if directive.TargetAxis != "" {
+			currentTopic = axisTopicName
+		}
+	}
 	return topicProgress{currentTopic, topicPosition, turnsOnTopic, remainingTopics}
 }
 
@@ -261,6 +277,11 @@ func interviewFactsSection(companyName, companyReading, position, companyInfo st
 // questionInstructionSection は企業別カスタム質問の節。
 // 質問キューの今回の質問があれば【今回の質問】、無ければ必須・推奨質問の一覧を出す。
 func questionInstructionSection(directive *questionDirective, customQuestions []models.InterviewCompanyQuestion) string {
+	if axis := axisByKey(axisKeyOf(directive)); axis.Key != "" && directive.Source == questionSourceAxis && !directive.IsDeepening {
+		// 軸スロット（#2274）。質問文は定型の行動事象型質問（コード定数）で、言い回しは面接官が
+		// 履歴書・企業情報に合わせて調整する。評価観点（軸名）は応募者に読み上げない。
+		return "\n\n" + buildAxisDirectiveBlock(axis, directive.Text)
+	}
 	if directive != nil && strings.TrimSpace(directive.Text) != "" {
 		return currentQuestionSection(directive, customQuestions)
 	}
@@ -298,6 +319,9 @@ func currentQuestionSection(directive *questionDirective, customQuestions []mode
 			shared.WrapUntrustedText(directive.DeepeningOf+notes, "質問文"))
 		if directive.DeepeningFocus != "" {
 			s += "\n" + directive.DeepeningFocus
+		}
+		if axis := axisByKey(directive.TargetAxis); axis.Key != "" {
+			s += "\n" + buildAxisDeepeningNote(axis)
 		}
 	} else {
 		s += fmt.Sprintf("\n次の質問文をそのまま面接官として投げかけてください（1問のみ）:\n%s",

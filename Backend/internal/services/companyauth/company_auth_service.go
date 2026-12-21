@@ -3,6 +3,7 @@ package companyauth
 import (
 	"Backend/domain/repository"
 	"Backend/internal/services/shared"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -85,15 +86,29 @@ type AuthResponse struct {
 	Email         string `json:"email"`
 	Name          string `json:"name"`
 	Role          string `json:"role"`
-	Token         string `json:"token"`
+	Token         string `json:"token,omitempty"`
 	RefreshToken  string `json:"refresh_token,omitempty"`
+}
+
+// companyMailer は企業担当者向けメールの送信面。
+type companyMailer interface {
+	SendCompanyUserInvite(email, companyName, inviteToken string) error
+	SendCompanyUserPasswordReset(email, resetToken string) error
+}
+
+// companyEmailJobs は企業担当者向けメールの永続キュー（SOCAIAGENT-953）。
+// 未設定（Redis 無し）なら今までどおり直接送る。
+type companyEmailJobs interface {
+	EnqueueCompanyInvite(companyUserID uint, token string) error
+	EnqueueCompanyPasswordReset(companyUserID uint, token string) error
 }
 
 type CompanyUserService struct {
 	companies repository.CompanyRepository
 	users     *repositories.CompanyUserRepository
 	refresh   *repositories.CompanyUserRefreshTokenRepository
-	email     *email.EmailService
+	email     companyMailer
+	jobs      companyEmailJobs
 	secret    string
 	now       func() time.Time
 }
@@ -105,14 +120,23 @@ func NewCompanyUserService(
 	emailSvc *email.EmailService,
 	secret string,
 ) *CompanyUserService {
-	return &CompanyUserService{
+	s := &CompanyUserService{
 		companies: companies,
 		users:     users,
 		refresh:   refresh,
-		email:     emailSvc,
 		secret:    secret,
 		now:       time.Now,
 	}
+	// nil の *EmailService をそのまま入れると interface が非 nil になり、送信時に落ちる。
+	if emailSvc != nil {
+		s.email = emailSvc
+	}
+	return s
+}
+
+// SetJobEnqueuer は企業担当者向けメールを永続キューで送るようにする（SOCAIAGENT-953）。
+func (s *CompanyUserService) SetJobEnqueuer(j companyEmailJobs) {
+	s.jobs = j
 }
 
 func (s *CompanyUserService) Invite(companyID uint, req InviteRequest) (*models.CompanyUser, error) {
@@ -184,12 +208,50 @@ func (s *CompanyUserService) Invite(companyID uint, req InviteRequest) (*models.
 		return nil, err
 	}
 
+	if s.jobs != nil {
+		err := s.jobs.EnqueueCompanyInvite(user.ID, inviteToken)
+		if err == nil {
+			return user, nil
+		}
+		log.Printf("[CompanyUserService] enqueue invite email failed, fallback sync company_user_id=%d error=%v", user.ID, err)
+	}
 	if s.email != nil {
 		if err := s.email.SendCompanyUserInvite(emailAddr, company.Name, inviteToken); err != nil {
 			log.Printf("[CompanyUserService] invite email failed company_user_id=%d error=%v", user.ID, err)
 		}
 	}
 	return user, nil
+}
+
+// DeliverCompanyInvite はキューのワーカーから招待メールを送る（SOCAIAGENT-953）。
+// 宛先は ID で引き直し、トークンが今も有効な招待と一致するときだけ送る
+// （再招待・受諾・期限切れ・無効化で使えなくなったリンクは送らない）。
+func (s *CompanyUserService) DeliverCompanyInvite(ctx context.Context, companyUserID uint, token string) error {
+	if s.email == nil {
+		return nil
+	}
+	user, err := s.users.FindByID(companyUserID)
+	if err != nil {
+		return err
+	}
+	if user == nil || user.Disabled() || user.InviteTokenHash == nil || *user.InviteTokenHash != hashToken(token) ||
+		user.InviteExpiresAt == nil || s.now().After(*user.InviteExpiresAt) {
+		log.Printf("[CompanyUserService] invite email skipped (no longer valid) company_user_id=%d", companyUserID)
+		return nil
+	}
+	company, err := s.companies.FindByID(user.CompanyID)
+	if errors.Is(err, repository.ErrNotFound) {
+		log.Printf("[CompanyUserService] invite email skipped (company not found) company_user_id=%d", companyUserID)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	// メール送信は ctx を受けないので、打ち切られたジョブ（asynq の Timeout・停止）は送る前に止める。
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return s.email.SendCompanyUserInvite(user.Email, company.Name, token)
 }
 
 // Register は企業担当者が招待なしでアカウントを作成する。
@@ -329,7 +391,14 @@ func (s *CompanyUserService) GetMe(companyUserID uint) (*AuthResponse, error) {
 	if user == nil {
 		return nil, errors.New("user not found")
 	}
-	return s.buildAuthResponse(user, false)
+	// プロフィールだけを返す。ここで JWT を出し直すと、画面の /me がセッションを延ばせてしまう。
+	return &AuthResponse{
+		CompanyUserID: user.ID,
+		CompanyID:     user.CompanyID,
+		Email:         user.Email,
+		Name:          user.Name,
+		Role:          user.Role,
+	}, nil
 }
 
 func (s *CompanyUserService) ListByCompany(companyID uint) ([]models.CompanyUser, error) {

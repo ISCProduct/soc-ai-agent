@@ -117,9 +117,10 @@ locals {
         valueFrom = "${aws_secretsmanager_secret.bff_internal.arn}:bff_internal_token::"
       },
       {
-        # 共有 ElastiCache(TLS + AUTH)。トークン入りの URL なので secrets で渡す(SOCAIAGENT-820)
-        name      = "REDIS_URL"
-        valueFrom = "${aws_secretsmanager_secret.redis_url.arn}:redis_url::"
+        # 共有 ElastiCache Serverless(TLS + RBAC)。パスワード入りの URL なので secrets で渡す(SOCAIAGENT-820 / 978)
+        name = "REDIS_URL"
+        # version 経由で参照し、値(Serverless の接続先)ができてからタスク定義を作る(一度の apply で起動が先行しないように)
+        valueFrom = "${aws_secretsmanager_secret_version.redis_url.arn}:redis_url::"
       }
     ],
     [
@@ -738,7 +739,7 @@ module "backend" {
     APP_URL  = "https://${local.frontend_domain}"
     # 学園マルチテナントサブドメイン・admin.shukatsu-ai.jpからの直接アクセスを許可
     ALLOWED_ORIGINS = "https://${local.frontend_domain},https://*.${var.domain_name}"
-    # REDIS_URL は AUTH トークンを含むため environment ではなく secrets(redis_url)で渡す(SOCAIAGENT-820)
+    # REDIS_URL は認証情報を含むため environment ではなく secrets(redis_url)で渡す(SOCAIAGENT-820)
     # 本番だけ Sentry が未設定で、エラーがどこにも残っていなかった(stagingにはある)。
     # 空文字なら InitSentry が no-op になるので、未設定のままでも起動はする。
     SENTRY_DSN         = var.sentry_dsn
@@ -751,6 +752,9 @@ module "backend" {
     COMPANY_RESEARCH_ONDEMAND_FILL  = "true"
     # お問い合わせ（SOCAIAGENT-895）の通知先。未設定だと受付は保存されるが運営に届かない
     CONTACT_NOTIFY_EMAILS = var.contact_notify_emails
+    # AI面接の読み上げを Amazon Polly にする（SOCAIAGENT-999。OpenAI の tts-1 は 2027-01-06 に終了）。
+    # 権限は下の backend_polly。Polly が失敗したら OpenAI で読み上げる
+    TTS_PROVIDER = "polly"
     }, {
     for stage, version in var.prompt_versions :
     "PROMPT_VERSION_${upper(stage)}" => version
@@ -759,6 +763,21 @@ module "backend" {
     "PROMPT_AB_${upper(stage)}" => arms
   })
   tags = local.tags
+}
+
+# AI面接の読み上げ（SOCAIAGENT-999）。SynthesizeSpeech はレキシコン以外のリソースを取らないため "*"
+resource "aws_iam_role_policy" "backend_polly" {
+  name = "${var.project_name}-backend-polly"
+  role = module.backend.task_role_name
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["polly:SynthesizeSpeech"]
+      Resource = "*"
+    }]
+  })
 }
 
 module "frontend" {
@@ -866,6 +885,10 @@ module "rag_review" {
     # chromaは独立サービス。Cloud Map経由で名前解決する
     CHROMA_HOST = "chroma.${aws_service_discovery_private_dns_namespace.internal.name}"
     CHROMA_PORT = "8000"
+    # Sentry（#1185 / SOCAIAGENT-1022）。RAG 専用の DSN が無ければ Backend と同じ DSN を使う。空なら RAG は Sentry を初期化しない。
+    # APP_ENV は Sentry の environment になる。無いと本番のイベントが development に入る
+    APP_ENV    = "production"
+    SENTRY_DSN = var.rag_sentry_dsn != "" ? var.rag_sentry_dsn : var.sentry_dsn
   }
   container_health_check = {
     command      = ["CMD-SHELL", "python3 -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:9000/healthz',timeout=3).status==200 else 1)\""]
