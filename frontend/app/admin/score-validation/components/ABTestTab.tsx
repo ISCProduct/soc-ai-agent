@@ -1,5 +1,6 @@
 'use client'
 
+import { TableSkeletonRows } from '@/components/common/ListSkeleton'
 import { useCallback, useEffect, useState } from 'react'
 import { formatDate } from '@/lib/i18n/format'
 import {
@@ -139,95 +140,93 @@ export function ABTestTab({ headers }: { headers: Record<string, string> }) {
         </Button>
       </Stack>
 
-      {loading ? (
-        <Box textAlign="center" py={6}><CircularProgress /></Box>
-      ) : (
-        <TableContainer component={Paper} elevation={0} variant="outlined">
-          <Table size="small">
-            <TableHead>
-              <TableRow sx={{ bgcolor: '#f5f5f5' }}>
-                <TableCell>実験名</TableCell>
-                <TableCell>バリアント名</TableCell>
-                <TableCell>説明</TableCell>
-                <TableCell align="right">トラフィック比率</TableCell>
-                <TableCell>ステータス</TableCell>
-                <TableCell>作成日</TableCell>
-                <TableCell />
+      <TableContainer component={Paper} elevation={0} variant="outlined">
+        <Table size="small">
+          <TableHead>
+            <TableRow sx={{ bgcolor: '#f5f5f5' }}>
+              <TableCell>実験名</TableCell>
+              <TableCell>バリアント名</TableCell>
+              <TableCell>説明</TableCell>
+              <TableCell align="right">トラフィック比率</TableCell>
+              <TableCell>ステータス</TableCell>
+              <TableCell>作成日</TableCell>
+              <TableCell />
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {loading ? (
+              <TableSkeletonRows rows={3} columns={7} rowHeight={44} label="A/Bテストの一覧を読み込み中" />
+            ) : variants.length === 0 ? (
+              <TableRow>
+                <TableCell colSpan={7} align="center" sx={{ py: 4, color: 'text.secondary' }}>
+                  バリアントがありません
+                </TableCell>
               </TableRow>
-            </TableHead>
-            <TableBody>
-              {variants.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={7} align="center" sx={{ py: 4, color: 'text.secondary' }}>
-                    バリアントがありません
-                  </TableCell>
-                </TableRow>
-              ) : variants.map(v => (
-                <TableRow key={v.id} hover>
-                  <TableCell><Typography fontWeight={500}>{v.experiment_name}</Typography></TableCell>
-                  <TableCell>{v.variant_name}</TableCell>
-                  <TableCell><Typography variant="body2" color="text.secondary">{v.description || '—'}</Typography></TableCell>
-                  <TableCell align="right">{formatPercent(v.traffic_ratio)}</TableCell>
-                  <TableCell>
-                    <Chip label={v.is_active ? '有効' : '無効'} size="small" color={v.is_active ? 'success' : 'default'} />
-                  </TableCell>
-                  <TableCell>
-                    <Typography variant="body2">{formatDate(v.created_at)}</Typography>
-                  </TableCell>
-                  <TableCell>
-                    <Button size="small" onClick={() => showResults(v.experiment_name)}>
-                      結果確認
-                    </Button>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </TableContainer>
-      )}
+            ) : variants.map(v => (
+              <TableRow key={v.id} hover>
+                <TableCell><Typography fontWeight={500}>{v.experiment_name}</Typography></TableCell>
+                <TableCell>{v.variant_name}</TableCell>
+                <TableCell><Typography variant="body2" color="text.secondary">{v.description || '—'}</Typography></TableCell>
+                <TableCell align="right">{formatPercent(v.traffic_ratio)}</TableCell>
+                <TableCell>
+                  <Chip label={v.is_active ? '有効' : '無効'} size="small" color={v.is_active ? 'success' : 'default'} />
+                </TableCell>
+                <TableCell>
+                  <Typography variant="body2">{formatDate(v.created_at)}</Typography>
+                </TableCell>
+                <TableCell>
+                  <Button size="small" onClick={() => showResults(v.experiment_name)}>
+                    結果確認
+                  </Button>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </TableContainer>
 
       {selectedExp && (
         <Box mt={4}>
           <Typography variant="h6" gutterBottom>
             実験結果: {selectedExp}
           </Typography>
-          {resultsStatus === 'loading' ? (
-            <Box textAlign="center" py={4}><CircularProgress aria-label="実験結果を読み込み中" /></Box>
-          ) : resultsStatus === 'error' ? (
+          {resultsStatus === 'error' ? (
             <ErrorState
               title="実験結果の取得に失敗しました"
               description="時間をおいて、再読み込みしてください。"
               onRetry={() => setResultsAttempt(a => a + 1)}
             />
           ) : (
-          <TableContainer component={Paper} elevation={0} variant="outlined">
-            <Table size="small">
-              <TableHead>
-                <TableRow sx={{ bgcolor: '#f5f5f5' }}>
-                  <TableCell>バリアント</TableCell>
-                  <TableCell align="right">サンプル数</TableCell>
-                  <TableCell align="right">平均スコア</TableCell>
-                  <TableCell align="right">通過率</TableCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {results.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={4} align="center" sx={{ py: 3, color: 'text.secondary' }}>
-                      結果データがありません
-                    </TableCell>
+            <TableContainer component={Paper} elevation={0} variant="outlined">
+              <Table size="small">
+                <TableHead>
+                  <TableRow sx={{ bgcolor: '#f5f5f5' }}>
+                    <TableCell>バリアント</TableCell>
+                    <TableCell align="right">サンプル数</TableCell>
+                    <TableCell align="right">平均スコア</TableCell>
+                    <TableCell align="right">通過率</TableCell>
                   </TableRow>
-                ) : results.map(r => (
-                  <TableRow key={r.variant_name} hover>
-                    <TableCell><Typography fontWeight={500}>{r.variant_name}</Typography></TableCell>
-                    <TableCell align="right">{r.sample_count}</TableCell>
-                    <TableCell align="right">{r.avg_score.toFixed(2)}</TableCell>
-                    <TableCell align="right">{formatRate(r.pass_rate)}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </TableContainer>
+                </TableHead>
+                <TableBody>
+                  {resultsStatus === 'loading' ? (
+                    <TableSkeletonRows rows={2} columns={4} rowHeight={38} label="実験結果を読み込み中" />
+                  ) : results.length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={4} align="center" sx={{ py: 3, color: 'text.secondary' }}>
+                        結果データがありません
+                      </TableCell>
+                    </TableRow>
+                  ) : results.map(r => (
+                    <TableRow key={r.variant_name} hover>
+                      <TableCell><Typography fontWeight={500}>{r.variant_name}</Typography></TableCell>
+                      <TableCell align="right">{r.sample_count}</TableCell>
+                      <TableCell align="right">{r.avg_score.toFixed(2)}</TableCell>
+                      <TableCell align="right">{formatRate(r.pass_rate)}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </TableContainer>
           )}
         </Box>
       )}

@@ -35,10 +35,12 @@ import {
   parseJsonArray,
   type CompanyDetailViewModel,
 } from './companyDetailUtils'
-import { fetchWithTimeout } from '@/lib/fetch-timeout'
+import { fetchAndReadWithTimeout, fetchWithTimeout, LIST_FETCH_TIMEOUT_MS } from '@/lib/fetch-timeout'
 import { ProvenanceBadge } from '@/components/company/ProvenanceBadge'
 import { BasicOnlyNotice } from '@/components/company/BasicOnlyNotice'
 import { BottomNavSpacer } from '@/components/common/BottomNavSpacer'
+import { ErrorState } from '@/components/common/ErrorState'
+import { ListSkeleton } from '@/components/common/ListSkeleton'
 
 type RelationTab = 'capital' | 'business'
 
@@ -71,6 +73,9 @@ type JobPosition = {
 }
 
 type LoadStatus = 'loading' | 'ok' | 'not_found' | 'error'
+type JobPositionsState =
+  | { status: 'loading' | 'error' }
+  | { status: 'ok'; positions: JobPosition[] }
 
 export default function PageContent() {
   const params = useParams()
@@ -78,7 +83,8 @@ export default function PageContent() {
   const [company, setCompany] = useState<CompanyDetailViewModel | null>(null)
   const [loadStatus, setLoadStatus] = useState<LoadStatus>('loading')
   const [activeTab, setActiveTab] = useState<RelationTab>('capital')
-  const [jobPositions, setJobPositions] = useState<JobPosition[]>([])
+  const [jobPositionsState, setJobPositionsState] = useState<JobPositionsState>({ status: 'loading' })
+  const [jobPositionsAttempt, setJobPositionsAttempt] = useState(0)
 
   // 企業を移ったり再読み込みしたりしたとき、前の取得の応答で上書きしないための連番
   const detailRequestSeq = useRef(0)
@@ -114,17 +120,26 @@ export default function PageContent() {
   }, [params.id])
 
   useEffect(() => {
+    void fetchCompanyDetail()
+  }, [fetchCompanyDetail])
+
+  useEffect(() => {
     const companyId = String(params.id)
-    // 企業を移ったら前の企業の求人は消し、前の取得の応答は捨てる
-    let cancelled = false
-    setJobPositions([])
+    const controller = new AbortController()
+    setJobPositionsState({ status: 'loading' })
 
     const fetchJobPositions = async () => {
       try {
-        const res = await fetch(`/api/companies/${companyId}/job-positions`)
-        if (cancelled || !res.ok) return
-        const raw: unknown = await res.json()
-        if (cancelled) return
+        const raw = await fetchAndReadWithTimeout(
+          `/api/companies/${companyId}/job-positions`,
+          { signal: controller.signal },
+          LIST_FETCH_TIMEOUT_MS,
+          async (response): Promise<unknown> => {
+            if (!response.ok) throw new Error('求人情報の取得に失敗しました')
+            return response.json()
+          },
+        )
+        if (controller.signal.aborted) return
         const payload =
           raw && typeof raw === 'object' && !Array.isArray(raw)
             ? (raw as { data?: unknown; positions?: JobPosition[] })
@@ -134,22 +149,19 @@ export default function PageContent() {
           : payload?.data && typeof payload.data === 'object' && !Array.isArray(payload.data)
             ? (payload.data as { positions?: JobPosition[] }).positions
             : undefined
-        setJobPositions(Array.isArray(positions) ? positions : [])
+        setJobPositionsState({ status: 'ok', positions: Array.isArray(positions) ? positions : [] })
       } catch {
-        // job positions are optional
+        if (!controller.signal.aborted) setJobPositionsState({ status: 'error' })
       }
     }
 
-    void fetchCompanyDetail()
     void fetchJobPositions()
-    return () => {
-      cancelled = true
-    }
-  }, [params.id, fetchCompanyDetail])
+    return () => controller.abort()
+  }, [params.id, jobPositionsAttempt])
 
   if (loadStatus === 'loading') {
     return (
-      <Box sx={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', bgcolor: 'background.default' }}>
+      <Box sx={{ minHeight: 'var(--student-content-height, 100dvh)', display: 'flex', alignItems: 'center', justifyContent: 'center', bgcolor: 'background.default' }}>
         <Typography color="text.secondary">読み込み中...</Typography>
       </Box>
     )
@@ -157,7 +169,7 @@ export default function PageContent() {
 
   if (loadStatus === 'error') {
     return (
-      <Box sx={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+      <Box sx={{ minHeight: 'var(--student-content-height, 100dvh)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         <Stack spacing={2} alignItems="center">
           <Typography variant="h5" fontWeight={700}>企業情報の取得に失敗しました</Typography>
           <Typography color="text.secondary">ネットワークまたはサーバーエラーが発生しました</Typography>
@@ -176,7 +188,7 @@ export default function PageContent() {
 
   if (loadStatus === 'not_found' || !company) {
     return (
-      <Box sx={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+      <Box sx={{ minHeight: 'var(--student-content-height, 100dvh)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         <Stack spacing={2} alignItems="center">
           <Typography variant="h5" fontWeight={700}>企業が見つかりません</Typography>
           <Button startIcon={<ArrowBackIcon />} variant="contained" onClick={() => router.back()}>
@@ -189,9 +201,10 @@ export default function PageContent() {
 
   const infra = parseJsonArray(company.infra_stack)
   const cicd = parseJsonArray(company.cicd_tools)
+  const showJobPositions = jobPositionsState.status !== 'ok' || jobPositionsState.positions.length > 0
 
   return (
-    <Box sx={{ minHeight: '100vh', bgcolor: 'background.default' }}>
+    <Box sx={{ minHeight: 'var(--student-content-height, 100dvh)', bgcolor: 'background.default' }}>
       <Box sx={{ borderBottom: '1px solid', borderColor: 'divider', bgcolor: 'background.paper' }}>
         <Box sx={{ maxWidth: 1000, mx: 'auto', px: 2, py: 1.5 }}>
           <Button startIcon={<ArrowBackIcon />} onClick={() => router.back()}>
@@ -458,28 +471,38 @@ export default function PageContent() {
         {/* 自分の学校の先輩の進路実績（#2032）。実績が無ければ出さない */}
         <GraduateOutcomeCard companyId={String(params.id)} />
 
-        {jobPositions.length > 0 && (
-          <Card sx={{ mt: 3, borderRadius: 2 }}>
+        {showJobPositions && (
+          <Card component="section" aria-labelledby="company-job-positions" sx={{ mt: 3, borderRadius: 2 }}>
             <CardContent>
               <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 2 }}>
                 <WorkIcon fontSize="small" />
-                <Typography fontWeight={700}>募集職種</Typography>
+                <Typography component="h2" id="company-job-positions" fontWeight={700}>募集職種</Typography>
               </Stack>
-              <Stack spacing={1.5}>
-                {jobPositions.map((pos) => (
-                  <Box key={pos.id} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, p: 2 }}>
-                    <Typography fontWeight={600}>{pos.title}</Typography>
-                    <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-                      {[pos.job_category?.name, pos.employment_type, pos.work_location].filter(Boolean).join(' / ')}
-                    </Typography>
-                    {pos.description && (
-                      <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-                        {pos.description}
+              {jobPositionsState.status === 'loading' && <ListSkeleton rows={1} label="求人情報を読み込み中" />}
+              {jobPositionsState.status === 'error' && (
+                <ErrorState
+                  title="求人情報を読み込めませんでした"
+                  description="通信状況を確認し、もう一度お試しください。"
+                  onRetry={() => setJobPositionsAttempt((attempt) => attempt + 1)}
+                />
+              )}
+              {jobPositionsState.status === 'ok' && (
+                <Stack spacing={1.5}>
+                  {jobPositionsState.positions.map((pos) => (
+                    <Box key={pos.id} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, p: 2 }}>
+                      <Typography fontWeight={600}>{pos.title}</Typography>
+                      <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+                        {[pos.job_category?.name, pos.employment_type, pos.work_location].filter(Boolean).join(' / ')}
                       </Typography>
-                    )}
-                  </Box>
-                ))}
-              </Stack>
+                      {pos.description && (
+                        <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+                          {pos.description}
+                        </Typography>
+                      )}
+                    </Box>
+                  ))}
+                </Stack>
+              )}
             </CardContent>
           </Card>
         )}

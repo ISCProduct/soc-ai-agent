@@ -18,8 +18,8 @@ export function SeverityMark({ severity }: { severity: FindingSeverity }) {
   const Icon = severity === 'critical' ? WarningAmberIcon : severity === 'warning' ? ErrorOutlineIcon : InfoOutlinedIcon
   return (
     <Stack direction="row" alignItems="center" spacing={0.75} sx={{ color: SEVERITY_COLOR[severity] }}>
-      <Icon sx={{ fontSize: 16 }} aria-hidden />
-      <Typography component="span" sx={{ fontSize: 14, lineHeight: '20px', fontWeight: 700, color: 'inherit' }}>
+      <Icon sx={{ width: 16, height: 16 }} aria-hidden />
+      <Typography variant="subtitle2" component="span" sx={{ lineHeight: 1.45, fontWeight: 700, color: 'inherit' }}>
         {FINDING_SEVERITY_LABEL[severity]}
       </Typography>
     </Stack>
@@ -33,13 +33,13 @@ export function NoBadge({ no, selected, size = 24, onFlag = false }: { no: numbe
     <Box
       aria-hidden
       sx={{
+        typography: 'caption',
         width: size,
         height: size,
         flexShrink: 0,
         borderRadius: '50%',
         display: 'grid',
         placeItems: 'center',
-        fontSize: size <= 22 ? 12 : 13,
         fontWeight: 700,
         bgcolor: selected ? UI.mark : UI.field,
         color: selected ? 'primary.contrastText' : onFlag ? UI.flag : UI.inkSoft,

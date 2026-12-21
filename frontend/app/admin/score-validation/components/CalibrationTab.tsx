@@ -22,6 +22,7 @@ import PlayArrowIcon from '@mui/icons-material/PlayArrow'
 import { formatRate } from '@/lib/admin/score-validation'
 import { ErrorState } from '@/components/common/ErrorState'
 import type { CalibrationWeightRow } from '../types'
+import { ListSkeleton } from '@/components/common/ListSkeleton'
 
 export function CalibrationTab({ headers }: { headers: Record<string, string> }) {
   const [history, setHistory] = useState<CalibrationWeightRow[]>([])
@@ -95,7 +96,7 @@ export function CalibrationTab({ headers }: { headers: Record<string, string> })
       </Stack>
 
       {loading ? (
-        <Box textAlign="center" py={6}><CircularProgress /></Box>
+        <ListSkeleton rows={3} rowHeight={64} label="キャリブレーション履歴を読み込み中" />
       ) : historyFailed ? (
         <ErrorState
           title="キャリブレーション履歴の取得に失敗しました"

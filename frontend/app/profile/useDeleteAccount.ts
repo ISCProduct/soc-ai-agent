@@ -36,6 +36,7 @@ export function useDeleteAccount() {
   return {
     open,
     error,
+    dismissError: () => setError(''),
     deleting,
     openDialog: () => setOpen(true),
     close: () => {

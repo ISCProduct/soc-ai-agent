@@ -5,7 +5,6 @@ import { useEffect, useState } from 'react'
 import {
   Box,
   Button,
-  CircularProgress,
   Divider,
   IconButton,
   Typography,
@@ -23,6 +22,7 @@ import {
   type CompanySummary,
   type MarketType,
 } from '@/lib/company/data'
+import { PageLoading } from '@/components/common/PageLoading'
 
 export const CORRELATION_DETAIL_PANEL_WIDTH = 360
 
@@ -113,9 +113,7 @@ export default function CorrelationCompanyDetailPanel({
 
       <Box sx={{ p: 2, flex: 1, overflow: 'auto', minHeight: 0 }}>
         {loading && (
-          <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}>
-            <CircularProgress size={28} />
-          </Box>
+          <PageLoading message="企業情報を読み込み中" fullScreen={false} />
         )}
 
         {!loading && error && (

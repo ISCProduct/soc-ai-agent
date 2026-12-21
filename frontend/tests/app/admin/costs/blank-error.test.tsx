@@ -6,6 +6,10 @@ import PageContent from '@/app/admin/costs/page-content'
 
 // SOCAIAGENT-812: エラーの文言が空白だけでも、文字の無いエラーの帯にしない
 
+jest.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: jest.fn() }),
+}))
+
 jest.mock('@/lib/admin/use-require-platform-admin', () => ({ useRequirePlatformAdmin: () => true }))
 jest.mock('@/lib/auth', () => ({
   authService: {

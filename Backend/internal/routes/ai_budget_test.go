@@ -201,6 +201,8 @@ func TestAIBudgetGuardsAreAttachedToRoutes(t *testing.T) {
 		{http.MethodPost, "/api/es/review", immediate},
 		{http.MethodPost, "/api/es/rewrite", immediate},
 		{http.MethodPost, "/api/realtime/token", immediate},
+		{http.MethodPost, "/api/realtime/call", immediate},
+		{http.MethodPost, "/api/interviews/1/realtime-utterance", deferred},
 		{http.MethodPost, "/api/interviews/1/start", immediate},
 		{http.MethodPost, "/api/interviews/1/report/regenerate", immediate},
 		{http.MethodGet, "/api/interviews/1/phrase-suggestions", immediate},

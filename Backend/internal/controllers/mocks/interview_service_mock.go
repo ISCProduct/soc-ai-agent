@@ -102,6 +102,19 @@ func (m *InterviewServiceMock) CreateRealtimeToken(ctx context.Context, userID u
 	return args.String(0), args.Error(1)
 }
 
+func (m *InterviewServiceMock) CreateRealtimeCall(ctx context.Context, userID uint, sessionID uint, in interview.RealtimeCallInput) (string, error) {
+	args := m.Called(ctx, userID, sessionID, in)
+	return args.String(0), args.Error(1)
+}
+
+func (m *InterviewServiceMock) SaveRealtimeUtterance(ctx context.Context, userID, sessionID uint, role, text, clientUtteranceID string, in interview.RealtimeCallInput) (*interview.RealtimeUtteranceResult, error) {
+	args := m.Called(ctx, userID, sessionID, role, text, clientUtteranceID, in)
+	if args.Get(0) == nil {
+		return nil, args.Error(1)
+	}
+	return args.Get(0).(*interview.RealtimeUtteranceResult), args.Error(1)
+}
+
 func (m *InterviewServiceMock) Turn(
 	ctx context.Context,
 	userID uint,

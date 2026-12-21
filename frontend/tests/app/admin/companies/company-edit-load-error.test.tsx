@@ -10,7 +10,7 @@ import PageContent from '@/app/admin/companies/[id]/edit/page-content'
 // 初回の読み込みが終わる前・失敗したときも保存させない（空の技術情報で上書きするため）。
 
 let mockId = '7'
-jest.mock('next/navigation', () => ({ useParams: () => ({ id: mockId }) }))
+jest.mock('next/navigation', () => ({ useRouter: () => ({ replace: jest.fn() }), useParams: () => ({ id: mockId }) }))
 jest.mock('@/lib/auth', () => ({
   authService: {
     getStoredUser: () => ({ user_id: 1, email: 'admin@example.com', is_admin: true }),
@@ -176,11 +176,11 @@ describe('企業の技術情報の編集画面（読み込み失敗）', () => {
     expect(screen.queryByText('Go')).not.toBeInTheDocument()
   })
 
-  // T1-1: 本番の 500 は英語。英語のまま出さず日本語にする。日本語の理由はそのまま出す
+  // 5xx の本文には内部情報が含まれうるため、固定文言を出す。
   it.each([
     [500, { error: 'internal server error' }, '企業情報の取得に失敗しました。時間をおいて再度お試しください。'],
     [502, {}, '企業情報の取得に失敗しました。時間をおいて再度お試しください。'],
-    [500, { error: 'データベースに接続できませんでした' }, 'データベースに接続できませんでした'],
+    [500, { error: 'データベースに接続できませんでした' }, '企業情報の取得に失敗しました。時間をおいて再度お試しください。'],
     [404, { error: 'company not found' }, 'この企業は見つかりませんでした。企業一覧から選び直してください。'],
   ])('初回の読み込みが %d（%j）なら英語を出さず、日本語の理由を出す', async (status, body, message) => {
     mockGets(() => reply(status, body))

@@ -7,7 +7,7 @@ import PageContent from '@/app/admin/companies/[id]/info/page-content'
 // SOCAIAGENT-540 / #2095: 企業の会社概要（/admin/companies/[id]/info）の読み込み・編集・取得・保存の動きを固定する。
 // 30個の useState を1つの reducer にまとめる変更の前後で、画面の動きが変わらないことを確かめる。
 
-jest.mock('next/navigation', () => ({ useParams: () => ({ id: '7' }) }))
+jest.mock('next/navigation', () => ({ useRouter: () => ({ replace: jest.fn() }), useParams: () => ({ id: '7' }) }))
 
 jest.mock('@/lib/auth', () => ({
   authService: {
@@ -145,11 +145,11 @@ describe('企業の会社概要の画面', () => {
   })
 
   // SOCAIAGENT-928: 403/500 の応答を企業データとして読み込むと、空の企業として表示され、保存で空に上書きしうる
-  // 500 の本文は本番どおり英語。英語のまま出さず日本語の文言にする（T1-1）
+  // 500 の本文には内部情報が含まれうるため、固定文言を出す。
   it.each([
     [403, { error: 'forbidden' }, 'この企業情報を見る権限がありません。'],
     [500, { error: 'internal server error' }, '企業情報の取得に失敗しました。時間をおいて再度お試しください。'],
-    [500, { error: 'データベースに接続できませんでした' }, 'データベースに接続できませんでした'],
+    [500, { error: 'データベースに接続できませんでした' }, '企業情報の取得に失敗しました。時間をおいて再度お試しください。'],
   ])('初回の読み込みが %d のときは理由と再読み込みを出し、入力欄と保存を出さない', async (status, body, message) => {
     const fetchMock = mockFetch({ get: { status, body } })
     render(<PageContent />)
