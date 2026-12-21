@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import ScoutTemplatesPage from '@/app/company-portal/scout-templates/page'
 import { companyScoutService, type ScoutTemplate } from '@/lib/company/scouts'
 
@@ -116,23 +116,70 @@ describe('スカウトテンプレート', () => {
     expect(scouts.createTemplate).toHaveBeenCalledTimes(2)
   })
 
+  it('キャンセルで閉じる間も対象名を表示し、別の対象を開くと確認文が切り替わる', async () => {
+    scouts.listTemplates.mockResolvedValue({
+      items: [template(3, '既存', '本文'), template(4, '別のテンプレート', '別の本文')],
+    })
+    render(<ScoutTemplatesPage />)
+    fireEvent.click((await screen.findAllByRole('button', { name: '削除' }))[0])
+    const dialog = screen.getByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'キャンセル' }))
+    expect(dialog).toHaveTextContent('「既存」を削除します')
+    expect(scouts.deleteTemplate).not.toHaveBeenCalled()
+    await waitFor(() => expect(dialog).not.toBeInTheDocument())
+
+    fireEvent.click(screen.getAllByRole('button', { name: '削除' })[1])
+    const nextDialog = screen.getByRole('dialog')
+    expect(nextDialog).toHaveAccessibleDescription(expect.stringContaining('「別のテンプレート」を削除します'))
+    scouts.listTemplates.mockResolvedValueOnce({ items: [template(3, '既存', '本文')] })
+    await act(async () => {
+      fireEvent.click(within(nextDialog).getByRole('button', { name: '削除する' }))
+    })
+    expect(scouts.deleteTemplate).toHaveBeenCalledTimes(1)
+    expect(scouts.deleteTemplate).toHaveBeenCalledWith(4)
+    await waitFor(() => expect(nextDialog).not.toBeInTheDocument())
+  })
+
+  it('初回の一覧取得に失敗したときは削除完了の案内を表示しない', async () => {
+    scouts.listTemplates.mockRejectedValueOnce(new Error('一覧を取得できませんでした'))
+    render(<ScoutTemplatesPage />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('一覧を取得できませんでした')
+    expect(screen.getByRole('alert')).not.toHaveTextContent('削除は完了しています')
+  })
+
   it('削除を続けて押しても1回で、失敗したら知らせてもう一度押せる', async () => {
     const pending = deferred<void>()
-    scouts.deleteTemplate.mockReturnValue(pending.promise)
-    render(<ScoutTemplatesPage />)
-    fireEvent.click(await screen.findByRole('button', { name: '削除' }))
-    const remove = screen.getByRole('button', { name: '削除する' })
-    fireEvent.click(remove)
-    fireEvent.click(screen.getByRole('button', { name: '削除中…' }))
-    expect(scouts.deleteTemplate).toHaveBeenCalledTimes(1)
-    await act(async () => pending.resolve())
-
-    scouts.deleteTemplate.mockRejectedValueOnce(new Error('削除に失敗しました'))
-    fireEvent.click(await screen.findByRole('button', { name: '削除' }))
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: '削除する' }))
+    scouts.listTemplates.mockResolvedValueOnce({
+      items: [template(3, '既存', '本文'), template(4, '別のテンプレート', '別の本文')],
     })
-    expect(await screen.findByText('削除に失敗しました')).toBeInTheDocument()
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    scouts.deleteTemplate.mockReturnValueOnce(pending.promise)
+    render(<ScoutTemplatesPage />)
+    fireEvent.click((await screen.findAllByRole('button', { name: '削除' }))[0])
+    const dialog = screen.getByRole('dialog')
+    const remove = within(dialog).getByRole('button', { name: '削除する' })
+    const cancel = within(dialog).getByRole('button', { name: 'キャンセル' })
+    fireEvent.click(remove)
+    fireEvent.click(remove)
+    expect(remove).toBeDisabled()
+    expect(cancel).toBeDisabled()
+    expect(scouts.deleteTemplate).toHaveBeenCalledTimes(1)
+    expect(scouts.deleteTemplate).toHaveBeenCalledWith(3)
+
+    await act(async () => pending.reject(new Error('削除に失敗しました')))
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('削除に失敗しました')
+    expect(remove).toBeEnabled()
+
+    const refresh = deferred<{ items: ScoutTemplate[] }>()
+    scouts.listTemplates.mockReturnValueOnce(refresh.promise)
+    await act(async () => { fireEvent.click(remove) })
+    expect(scouts.deleteTemplate).toHaveBeenCalledTimes(2)
+    expect(dialog).toHaveTextContent('「既存」を削除します')
+    await waitFor(() => expect(dialog).not.toBeInTheDocument())
+    expect(screen.queryByText('既存')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '削除' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'テンプレートを保存' })).toBeDisabled()
+    await act(async () => refresh.reject(new Error('一覧を取得できませんでした')))
+    expect(screen.getByRole('alert')).toHaveTextContent('一覧を取得できませんでした 削除は完了しています。ページを再読み込みしてください。')
+    expect(screen.getByRole('button', { name: '削除' })).toBeEnabled()
   })
 })
