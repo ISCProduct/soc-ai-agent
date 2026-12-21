@@ -72,11 +72,11 @@ type mailJobsSpy struct {
 	passwordResets, reVerifications int
 }
 
-func (s *mailJobsSpy) EnqueueEmailPasswordReset(string, string, string) error {
+func (s *mailJobsSpy) EnqueueEmailPasswordReset(uint, string) error {
 	s.passwordResets++
 	return nil
 }
-func (s *mailJobsSpy) EnqueueEmailReVerification(uint, string, string, string, string) error {
+func (s *mailJobsSpy) EnqueueEmailReVerification(uint, string) error {
 	s.reVerifications++
 	return nil
 }
