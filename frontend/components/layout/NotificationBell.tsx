@@ -1,12 +1,13 @@
 'use client'
 
-import { useCallback, useEffect, useState, type MouseEvent } from 'react'
+import { ErrorAlert } from '@/components/common/ErrorAlert'
+import { ErrorState } from '@/components/common/ErrorState'
+import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 import {
   Badge,
   Box,
   Button,
-  CircularProgress,
   IconButton,
   List,
   ListItemButton,
@@ -18,14 +19,13 @@ import {
   useMediaQuery,
   useTheme,
 } from '@mui/material'
-import { Alert } from '@/components/common/Alert'
 import { visuallyHidden } from '@mui/utils'
 import NotificationsNoneIcon from '@mui/icons-material/NotificationsNone'
 import CloseIcon from '@mui/icons-material/Close'
-import { authService } from '@/lib/auth'
 import { formatDateTime } from '@/lib/i18n/format'
-import { shouldShowStudentBottomNav } from '@/lib/sidebar-nav'
+import { getStudentHeaderKind } from '@/lib/sidebar-nav'
 import { useInterviewSessionActive } from '@/app/interview/sessionChrome'
+import { useHasStoredUser } from './useHasStoredUser'
 import {
   NOTIFICATIONS_CHANGED_EVENT,
   NOTIFICATION_KIND_LABELS,
@@ -37,6 +37,7 @@ import {
   safeNotificationLink,
   type AppNotification,
 } from '@/lib/notifications'
+import { ListSkeleton } from '@/components/common/ListSkeleton'
 
 /** 未読の件数を見直す間隔。ページを開いたまま新しい通知に気づけるようにする。 */
 const POLL_INTERVAL_MS = 60_000
@@ -51,33 +52,40 @@ function formatTime(iso: string): string {
 
 /**
  * ヘッダのベルと未読バッジ（#2033）。締切・選考結果・スカウト・先生の案内を見落とさないようにする。
- * 学生の画面（下のナビと同じ範囲）で、ログイン中だけ右上に出す。AI 面接の本番中は操作の邪魔になるので隠す。
+ * 学生の画面（下のナビと同じ範囲）で、ログイン中だけ出す。AI 面接の本番中は操作の邪魔になるので隠す。
  */
 export function NotificationBell({ placement = 'global' }: { placement?: 'global' | 'inline' }) {
   const pathname = usePathname()
   const theme = useTheme()
-  const mobile = useMediaQuery(theme.breakpoints.down('md'))
-  const inline = placement === 'inline'
-  const mobileCorrelation = mobile && pathname === '/correlation-diagram'
-  const router = useRouter()
+  const desktop = useMediaQuery(theme.breakpoints.up('md'))
   const interviewSessionActive = useInterviewSessionActive()
-  const [loggedIn, setLoggedIn] = useState(false)
+  const { mounted, storedUser } = useHasStoredUser()
+  const inline = placement === 'inline'
+  const header = getStudentHeaderKind(pathname)
+  const expectedPlacement = header === 'mobile-page' && desktop ? 'global' : 'inline'
+
+  if (header === 'hidden' || interviewSessionActive) return null
+  if (placement !== expectedPlacement) return null
+  if (!mounted) {
+    return inline ? <Box aria-hidden="true" sx={{ width: 44, height: 44, flexShrink: 0 }} /> : null
+  }
+  if (!storedUser || storedUser.is_admin) return null
+
+  // 別画面や別の幅に切り替わったときは、古いボタンに紐づく一覧を閉じる。
+  return <NotificationBellContent key={`${pathname}:${desktop}:${storedUser.user_id}`} inline={inline} />
+}
+
+function NotificationBellContent({ inline }: { inline: boolean }) {
+  const router = useRouter()
   const [unread, setUnread] = useState(0)
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
   const [items, setItems] = useState<AppNotification[]>([])
   const [loading, setLoading] = useState(false)
-  const [error, setError] = useState('')
+  const [loadError, setLoadError] = useState<{ message: string; more: boolean } | null>(null)
+  const [actionError, setActionError] = useState('')
+  const listRequest = useRef(0)
   const [hasMore, setHasMore] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
-
-  const visible = loggedIn && !interviewSessionActive && (pathname === '/' || shouldShowStudentBottomNav(pathname))
-    && (inline ? mobileCorrelation : !mobileCorrelation)
-
-  useEffect(() => {
-    const user = authService.getStoredUser()
-    // トークンは httpOnly Cookie にだけあり JS からは見えない（SOCAIAGENT-683）。保存済みのユーザーで判定する
-    setLoggedIn(Boolean(user && !user.is_admin))
-  }, [pathname])
 
   const refreshCount = useCallback(async () => {
     try {
@@ -88,7 +96,6 @@ export function NotificationBell({ placement = 'global' }: { placement?: 'global
   }, [])
 
   useEffect(() => {
-    if (!visible) return
     void refreshCount()
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') void refreshCount()
@@ -99,51 +106,55 @@ export function NotificationBell({ placement = 'global' }: { placement?: 'global
       clearInterval(timer)
       window.removeEventListener('focus', onFocus)
     }
-  }, [visible, refreshCount])
+  }, [refreshCount])
 
   const loadList = useCallback(async () => {
+    const request = ++listRequest.current
     setLoading(true)
-    setError('')
+    setLoadingMore(false)
+    setLoadError(null)
     try {
       const data = await fetchNotifications(PAGE_SIZE)
+      if (request !== listRequest.current) return
       setItems(data.notifications)
       setHasMore(data.notifications.length === PAGE_SIZE)
       setUnread(data.unread_count)
     } catch {
-      setError('通知を読み込めませんでした')
+      if (request === listRequest.current) setLoadError({ message: '通知を読み込めませんでした', more: false })
     } finally {
-      setLoading(false)
+      if (request === listRequest.current) setLoading(false)
     }
   }, [])
 
   // 21件目より古い通知も確認できるようにする（新しい分だけ既読にしても、古い未読に届くように）
   const loadMore = async () => {
     const last = items[items.length - 1]
-    if (!last) return
+    if (!last || loading || loadingMore) return
+    const request = ++listRequest.current
     setLoadingMore(true)
-    setError('')
+    setLoadError(null)
     try {
       const data = await fetchNotifications(PAGE_SIZE, last.id)
+      if (request !== listRequest.current) return
       setItems((prev) => [...prev, ...data.notifications.filter((n) => !prev.some((p) => p.id === n.id))])
       setHasMore(data.notifications.length === PAGE_SIZE)
       setUnread(data.unread_count)
     } catch {
-      setError('通知を読み込めませんでした')
+      if (request === listRequest.current) setLoadError({ message: '通知の続きを読み込めませんでした', more: true })
     } finally {
-      setLoadingMore(false)
+      if (request === listRequest.current) setLoadingMore(false)
     }
   }
 
   // ホームのお知らせで既読にしたら、バッジ（と開いている一覧）も取り直す
   useEffect(() => {
-    if (!visible) return
     const onChanged = () => {
       void refreshCount()
       if (anchor) void loadList()
     }
     window.addEventListener(NOTIFICATIONS_CHANGED_EVENT, onChanged)
     return () => window.removeEventListener(NOTIFICATIONS_CHANGED_EVENT, onChanged)
-  }, [visible, anchor, refreshCount, loadList])
+  }, [anchor, refreshCount, loadList])
 
   const open = (e: MouseEvent<HTMLElement>) => {
     setAnchor(e.currentTarget)
@@ -156,7 +167,10 @@ export function NotificationBell({ placement = 'global' }: { placement?: 'global
       setUnread((u) => Math.max(0, u - 1))
       markNotificationRead(n.id)
         .then(() => emitNotificationsChanged())
-        .catch(() => void refreshCount())
+        .catch(() => {
+          setActionError('既読にできませんでした。もう一度お試しください')
+          emitNotificationsChanged()
+        })
     }
     const link = safeNotificationLink(n.link)
     if (link) {
@@ -166,17 +180,16 @@ export function NotificationBell({ placement = 'global' }: { placement?: 'global
   }
 
   const readAll = async () => {
+    setActionError('')
     try {
       await markAllNotificationsRead()
       setItems((prev) => prev.map((x) => (x.read_at ? x : { ...x, read_at: new Date().toISOString() })))
       setUnread(0)
       emitNotificationsChanged()
     } catch {
-      setError('既読にできませんでした。もう一度お試しください')
+      setActionError('既読にできませんでした。もう一度お試しください')
     }
   }
-
-  if (!visible) return null
 
   return (
     <>
@@ -194,8 +207,13 @@ export function NotificationBell({ placement = 'global' }: { placement?: 'global
             right: inline ? undefined : 8,
             zIndex: inline ? undefined : (theme) => theme.zIndex.appBar + 1,
             bgcolor: 'background.paper',
-            boxShadow: inline ? 0 : 1,
-            ...(inline ? { width: 44, height: 44, borderRadius: '12px', border: '1px solid', borderColor: 'divider', color: 'text.secondary', flexShrink: 0 } : {}),
+            width: 44,
+            height: 44,
+            flexShrink: 0,
+            borderRadius: 1,
+            border: '1px solid',
+            borderColor: 'divider',
+            color: 'text.secondary',
             '&:hover': { bgcolor: 'background.paper' },
           }}
         >
@@ -210,26 +228,31 @@ export function NotificationBell({ placement = 'global' }: { placement?: 'global
         onClose={() => setAnchor(null)}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
         transformOrigin={{ vertical: 'top', horizontal: 'right' }}
-        slotProps={{ paper: { ...(inline ? { role: 'dialog', 'aria-label': '通知一覧' } : {}), sx: { width: { xs: 'calc(100vw - 32px)', sm: 360 }, maxHeight: inline ? 'calc(100dvh - 160px)' : 480, ...(inline ? { mt: 1, borderRadius: '12px' } : {}) } } }}
+        slotProps={{
+          paper: {
+            role: 'dialog',
+            'aria-label': '通知一覧',
+            sx: { width: { xs: 'calc(100vw - 32px)', sm: 360 }, maxHeight: 'min(480px, calc(100dvh - 160px))', mt: 1, borderRadius: 1 },
+          },
+        }}
       >
         <Stack direction="row" sx={{ px: 2, py: 1.5, alignItems: 'center', justifyContent: 'space-between' }}>
           <Typography variant="subtitle1" component="h2" fontWeight={600}>通知</Typography>
-          <Button size="small" onClick={() => void readAll()} disabled={unread === 0} sx={inline ? { minHeight: 44, ml: 'auto' } : undefined}>すべて既読にする</Button>
-          {inline && <IconButton aria-label="通知を閉じる" onClick={() => setAnchor(null)} sx={{ width: 44, height: 44 }}><CloseIcon /></IconButton>}
+          <Button size="small" onClick={() => void readAll()} disabled={unread === 0} sx={{ minHeight: 44, ml: 'auto' }}>すべて既読にする</Button>
+          <IconButton aria-label="通知を閉じる" onClick={() => setAnchor(null)} sx={{ width: 44, height: 44, flexShrink: 0 }}>
+            <CloseIcon />
+          </IconButton>
         </Stack>
-        {error && (
-          <Alert
-            severity="error"
-            sx={{ mx: 2, mb: 1 }}
-            action={<Button color="inherit" size="small" onClick={() => void loadList()}>再読み込み</Button>}
-          >
-            {error}
-          </Alert>
+        <ErrorAlert error={actionError} onClose={() => setActionError('')} sx={{ mx: 2, mb: 1 }} />
+        {loadError && (
+          <Box sx={{ mx: 2 }}>
+            <ErrorState title={loadError.message} onRetry={() => void (loadError.more ? loadMore() : loadList())} />
+          </Box>
         )}
         {loading && items.length === 0 && (
-          <Box textAlign="center" py={3}><CircularProgress size={20} aria-label="通知を読み込み中" /></Box>
+          <Box sx={{ px: 2, pb: 2 }}><ListSkeleton rows={3} rowHeight={64} label="通知を読み込み中" /></Box>
         )}
-        {!loading && !error && items.length === 0 && (
+        {!loading && !loadError && items.length === 0 && (
           <Typography color="text.secondary" sx={{ px: 2, pb: 2 }}>
             新しい通知はありません。選考の結果やスカウト、先生からの案内が届くとここに表示されます。
           </Typography>
@@ -265,7 +288,7 @@ export function NotificationBell({ placement = 'global' }: { placement?: 'global
         )}
         {items.length > 0 && hasMore && (
           <Box sx={{ textAlign: 'center', py: 1 }}>
-            <Button size="small" onClick={() => void loadMore()} disabled={loadingMore}>
+            <Button size="small" onClick={() => void loadMore()} disabled={loading || loadingMore}>
               {loadingMore ? '読み込み中…' : 'さらに読み込む'}
             </Button>
           </Box>

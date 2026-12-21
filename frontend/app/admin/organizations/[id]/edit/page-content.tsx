@@ -3,33 +3,33 @@
 import { useEffect, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import {
-  Box,
   Button,
   Card,
   CardContent,
-  CircularProgress,
   MenuItem,
   Stack,
   TextField,
   Typography,
 } from '@mui/material'
 import { authService } from '@/lib/auth'
+import { useRequireAdminRole } from '@/app/admin/hooks/useRequireAdminRole'
 import { useRequirePlatformAdmin } from '@/lib/admin/use-require-platform-admin'
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader'
 import { OrganizationSchoolsSection } from '@/components/admin/OrganizationSchoolsSection'
 import { OrganizationEmailDomainsSection } from '@/components/admin/OrganizationEmailDomainsSection'
 import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContainer'
 import { ErrorAlert } from '@/components/common/ErrorAlert'
+import { PageLoading } from '@/components/common/PageLoading'
 
 export default function PageContent() {
+  const user = useRequireAdminRole('admin')
+  return user ? <AuthorizedPageContent /> : null
+}
+
+function AuthorizedPageContent() {
   const platformReady = useRequirePlatformAdmin()
   const router = useRouter()
   const { id } = useParams<{ id: string }>()
-
-  useEffect(() => {
-    const user = authService.getStoredUser()
-    if (!user?.is_admin) window.location.href = '/'
-  }, [])
 
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -101,9 +101,7 @@ export default function PageContent() {
   if (loading) {
     return (
       <PageContainer maxWidth={ADMIN_PAGE_WIDTH.form}>
-        <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
-          <CircularProgress />
-        </Box>
+        <PageLoading message="学園情報を読み込み中" fullScreen={false} />
       </PageContainer>
     )
   }

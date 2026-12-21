@@ -3,20 +3,20 @@
 import { useEffect, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import {
-  Box,
   Button,
-  CircularProgress,
   MenuItem,
   Stack,
   TextField,
 } from '@mui/material'
 import { authService } from '@/lib/auth'
+import { useRequireAdminRole } from '@/app/admin/hooks/useRequireAdminRole'
 import { adminFetchJson, toAdminErrorMessage } from '@/lib/admin/fetch'
 import { GRADUATE_EMPLOYMENT_ERROR_OPTIONS, GRADUATE_EMPLOYMENT_SAVE_TIMEOUT_MS } from '../../error-options'
 import { isListOrNull } from '../../list-response'
 import { AdminFormContainer } from '@/components/admin/AdminFormContainer'
 import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContainer'
 import { ErrorAlert } from '@/components/common/ErrorAlert'
+import { PageLoading } from '@/components/common/PageLoading'
 
 type Company = { id: number; name: string }
 type JobPosition = { id: number; title: string; company?: Company }
@@ -33,13 +33,13 @@ type GraduateEmployment = {
 }
 
 export default function PageContent() {
+  const user = useRequireAdminRole('adminOrStaff')
+  return user ? <AuthorizedPageContent /> : null
+}
+
+function AuthorizedPageContent() {
   const router = useRouter()
   const { id } = useParams<{ id: string }>()
-
-  useEffect(() => {
-    const user = authService.getStoredUser()
-    if (!user?.is_admin && !user?.is_staff) window.location.href = '/'
-  }, [])
 
   const [companies, setCompanies] = useState<Company[]>([])
   const [jobPositions, setJobPositions] = useState<JobPosition[]>([])
@@ -137,9 +137,7 @@ export default function PageContent() {
   if (loading) {
     return (
       <PageContainer maxWidth={ADMIN_PAGE_WIDTH.form}>
-        <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
-          <CircularProgress />
-        </Box>
+        <PageLoading message="就職実績を読み込み中" fullScreen={false} />
       </PageContainer>
     )
   }

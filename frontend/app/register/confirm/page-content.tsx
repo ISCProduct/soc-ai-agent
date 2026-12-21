@@ -1,5 +1,8 @@
 'use client'
 
+import { ErrorState } from '@/components/common/ErrorState'
+import { UserFacingApiError } from '@/lib/user-facing-error'
+import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { useState, useEffect, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import {
@@ -9,10 +12,9 @@ import {
   TextField,
   Button,
   Typography,
-  CircularProgress,
 } from '@mui/material'
-import { Alert } from '@/components/common/Alert'
 import { authService, TenantRedirectError } from '@/lib/auth'
+import { PageLoading } from '@/components/common/PageLoading'
 
 function RegisterConfirmForm() {
   const router = useRouter()
@@ -30,27 +32,38 @@ function RegisterConfirmForm() {
   const [error, setError] = useState('')
   // 別の学校のページで登録しようとしたときの、所属の学校のページ（SOCAIAGENT-988）
   const [guideUrl, setGuideUrl] = useState('')
-  const [tokenError, setTokenError] = useState('')
+  const [tokenError, setTokenError] = useState<{ message: string; retryable: boolean } | null>(null)
+  const [verifyAttempt, setVerifyAttempt] = useState(0)
 
   const passwordTooShort = passwordTouched && password !== '' && password.length < 8
   const passwordMismatch = confirmTouched && confirmPassword !== '' && password !== confirmPassword
 
   useEffect(() => {
     if (!token) {
-      setTokenError('無効な登録リンクです。')
+      setTokenError({ message: '登録リンクが見つかりません。メールのリンクを開き直してください。', retryable: false })
       setLoading(false)
       return
     }
+    let active = true
+    setLoading(true)
+    setTokenError(null)
     authService.verifyRegistration(token)
       .then(({ email }) => {
-        setEmail(email)
+        if (active) setEmail(email)
       })
-      .catch((err: unknown) => {
-        const message = err instanceof Error ? err.message : String(err)
-        setTokenError(message || '無効または期限切れの登録リンクです。')
+      .catch((error: unknown) => {
+        if (!active) return
+        const apiError = error instanceof UserFacingApiError ? error : null
+        setTokenError({
+          message: apiError?.message ?? '登録リンクを確認できませんでした。通信状態を確認してください。',
+          retryable: !apiError || apiError.status >= 500 || apiError.status === 429,
+        })
       })
-      .finally(() => setLoading(false))
-  }, [token])
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => { active = false }
+  }, [token, verifyAttempt])
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -97,11 +110,9 @@ function RegisterConfirmForm() {
           </Typography>
 
           {loading ? (
-            <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
-              <CircularProgress />
-            </Box>
+            <PageLoading message="確認情報を読み込み中" fullScreen={false} sx={{ minHeight: 112 }} />
           ) : tokenError ? (
-            <Alert severity="error">{tokenError}</Alert>
+            <ErrorState title={tokenError.message} onRetry={tokenError.retryable ? () => setVerifyAttempt((attempt) => attempt + 1) : undefined} />
           ) : (
             <>
               <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
@@ -109,8 +120,11 @@ function RegisterConfirmForm() {
               </Typography>
 
               {error && (
-                <Alert severity="error" sx={{ mb: 2 }}>
-                  {error}
+                <ErrorAlert
+                  error={error}
+                  sx={{ mb: 2 }}
+                  onClose={() => setError('')}
+                >
                   {guideUrl && (
                     <Box component="span" sx={{ display: 'block', mt: 1 }}>
                       <a href={guideUrl} className="auth-link">
@@ -118,7 +132,7 @@ function RegisterConfirmForm() {
                       </a>
                     </Box>
                   )}
-                </Alert>
+                </ErrorAlert>
               )}
 
               <Box component="form" onSubmit={handleSubmit}>
@@ -176,7 +190,7 @@ function RegisterConfirmForm() {
 
 export default function PageContent() {
   return (
-    <Suspense fallback={<Box sx={{ display: 'flex', justifyContent: 'center', mt: 10 }}><CircularProgress /></Box>}>
+    <Suspense fallback={<PageLoading message="登録確認画面を読み込み中" sx={{ bgcolor: 'background.default' }} />}>
       <RegisterConfirmForm />
     </Suspense>
   )

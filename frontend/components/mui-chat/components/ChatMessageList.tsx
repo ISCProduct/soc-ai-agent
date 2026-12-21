@@ -1,17 +1,15 @@
 'use client'
 
+import { ErrorState } from '@/components/common/ErrorState'
 import React from 'react'
 import {
   Box,
-  Button,
   Chip,
-  CircularProgress,
   Skeleton,
   Paper,
   Stack,
   Typography,
 } from '@mui/material'
-import { Alert } from '@/components/common/Alert'
 import { visuallyHidden } from '@mui/utils'
 import { ErrorOutline, WarningAmber } from '@mui/icons-material'
 import { EmptyState } from '@/components/common/EmptyState'
@@ -19,7 +17,6 @@ import styles from '../MuiChat.module.css'
 import { TypingIndicator } from './TypingIndicator'
 import {
   CHAT_ACCENT,
-  CHAT_ACCENT_HOVER,
   CHAT_STOP_EDGE,
   CHAT_STOP_TEXT,
   CHAT_WARN_EDGE,
@@ -215,18 +212,12 @@ export function ChatMessageList({
     >
       {historyLoadError && (
         <Box sx={{ textAlign: 'center', mt: 4, px: 2 }}>
-          <Alert severity="error" sx={{ mb: 2, textAlign: 'left' }}>
-            {historyLoadError}
-          </Alert>
-          <Button
-            variant="contained"
-            onClick={onRetryHistoryLoad}
-            disabled={historyRetrying}
-            startIcon={historyRetrying ? <CircularProgress size={16} color="inherit" /> : undefined}
-            sx={{ bgcolor: CHAT_ACCENT, '&:hover': { bgcolor: CHAT_ACCENT_HOVER } }}
-          >
-            {historyRetrying ? '再読み込み中...' : '再試行'}
-          </Button>
+          <ErrorState
+            title={historyLoadError}
+            onRetry={onRetryHistoryLoad}
+            retryLabel="再試行"
+            retrying={historyRetrying}
+          />
         </Box>
       )}
 

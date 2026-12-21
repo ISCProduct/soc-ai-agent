@@ -5,14 +5,12 @@ import NextLink from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import {
   Alert,
-  Box,
   Button,
   Card,
   CardActionArea,
   CardActions,
   CardContent,
   Chip,
-  CircularProgress,
   Divider,
   MenuItem,
   Stack,
@@ -33,6 +31,7 @@ import {
   StudentFilters,
   StudentListItem,
 } from '@/lib/company/students'
+import { ListSkeleton } from '@/components/common/ListSkeleton'
 
 type IndustryOption = { id: number; name: string; level: number }
 
@@ -391,9 +390,7 @@ export function StudentSearchContent() {
           )}
 
           {loading ? (
-            <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}>
-              <CircularProgress />
-            </Box>
+            <ListSkeleton rows={3} rowHeight={160} label="学生一覧を読み込み中" />
           ) : (
             <>
               <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>

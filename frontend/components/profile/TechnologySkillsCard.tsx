@@ -1,5 +1,7 @@
 'use client'
 
+import { ErrorState } from '@/components/common/ErrorState'
+import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { FormEvent, useCallback, useEffect, useState } from 'react'
 import {
   Autocomplete,
@@ -144,12 +146,7 @@ export function TechnologySkillsCard() {
           <Typography variant="h6" component="h2" gutterBottom>
             技術と自己評価
           </Typography>
-          <Alert severity="error" sx={{ mb: 2 }}>
-            登録した技術を取得できませんでした。通信状態を確認して、もう一度お試しください。
-          </Alert>
-          <Button variant="outlined" onClick={load}>
-            再読み込み
-          </Button>
+          <ErrorState title="登録した技術を取得できませんでした。" onRetry={load} description="通信状態を確認して、もう一度お試しください。" />
         </CardContent>
       </Card>
     )
@@ -182,9 +179,7 @@ export function TechnologySkillsCard() {
         </Box>
 
         {error && (
-          <Alert severity="error" sx={{ mb: 2 }}>
-            {error}
-          </Alert>
+          <ErrorAlert error={error} sx={{ mb: 2 }} onClose={() => setError('')} />
         )}
         {saved && (
           <Alert role="alert" severity="success" sx={{ mb: 2 }}>

@@ -19,11 +19,6 @@
     gap: 8px;
 }
 
-/* デスクトップタイトル: モバイルでは非表示 */
-.chatTitle {
-    display: none;
-    font-weight: 600;
-}
 
 /* 終了ボタン */
 .endButton {
@@ -60,9 +55,6 @@
         padding: 16px;
     }
 
-    .chatTitle {
-        display: block;
-    }
 
     .endButton {
         min-width: 96px !important;

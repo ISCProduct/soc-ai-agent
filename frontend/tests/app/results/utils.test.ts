@@ -14,6 +14,7 @@ import {
   getTopCategoryScores,
   mapAnalysisScores,
   mapRecommendationToCompany,
+  parseAnalysisResponse,
   resolveCompanyNameFromRelations,
 } from '@/app/results/utils'
 
@@ -126,6 +127,12 @@ describe('mapRecommendationToCompany', () => {
   it('ID が大文字の場合も解決する', () => {
     expect(mapRecommendationToCompany({ ID: 42, name: 'A' }, 0).id).toBe('42')
   })
+
+  it('企業ID・企業名の優先順位と、根拠軸数の 0 を維持する', () => {
+    expect(mapRecommendationToCompany({
+      id: '12', ID: 42, category_name: 'A社', name: '旧名', matched_axis_count: 0,
+    }, 0)).toMatchObject({ id: '12', name: 'A社', matchedAxisCount: 0 })
+  })
 })
 
 describe('buildEmptyRecommendationsMessage', () => {
@@ -216,6 +223,26 @@ describe('mapAnalysisScores', () => {
       interest: 50,
       aptitude: 0,
       future: 100,
+    })
+  })
+
+  it('旧形式の数値文字列を変換し、欠けたスコアを 0 にする', () => {
+    expect(mapAnalysisScores({ job_score: '0.5' })).toEqual({ job: 50, interest: 0, aptitude: 0, future: 0 })
+  })
+})
+
+describe('parseAnalysisResponse', () => {
+  it('有効な職種候補とコメントだけを残し、壊れたスコアを 0 にする', () => {
+    expect(parseAnalysisResponse({
+      job_suitability_comment: ['不正なコメント'],
+      score_comment: '分析コメント',
+      scores: { job_score: 0.5, interest_score: {} },
+      suggested_roles: [null, { title: '開発職', reason: '希望と一致' }, { title: '営業職' }],
+    })).toEqual({
+      jobSuitabilityComment: '',
+      scoreComment: '分析コメント',
+      scores: { job: 50, interest: 0, aptitude: 0, future: 0 },
+      suggestedRoles: [{ title: '開発職', reason: '希望と一致' }],
     })
   })
 })

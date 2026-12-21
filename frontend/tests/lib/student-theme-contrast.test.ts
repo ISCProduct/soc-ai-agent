@@ -12,7 +12,7 @@ import {
   type StudentThemeMode,
 } from '@/lib/student-theme'
 import { focusRingSx, scheduleStageColor, UI } from '@/lib/design/tokens'
-import { CALL } from '@/app/interview/callTokens'
+import { CALL_COLORS } from '@/app/interview/callTokens'
 import { contrast, luminance, parseColor } from '../fixtures/contrast'
 
 // #2219: 文字は 4.5:1、枠・フォーカスは 3:1（WCAG 2.x の 1.4.3 / 1.4.11）。色を変えたときに再発しないよう、
@@ -82,6 +82,16 @@ describe('学生画面の色のコントラスト（#2219）', () => {
     expect(contrast(STUDENT_SURFACES[mode].flag, '#ffffff')).toBeGreaterThanOrEqual(4.5)
   })
 
+  it.each(MODES)('%s: 差分と評価の文字色は対応する背景で 4.5:1 以上になる', (mode) => {
+    const s = STUDENT_SURFACES[mode]
+    expect(contrast(s.successInk, s.okTint)).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(s.errorInk, s.errorTint)).toBeGreaterThanOrEqual(4.5)
+    for (const ink of [s.successInk, s.errorInk, s.violetInk]) {
+      expect(contrast(ink, s.field)).toBeGreaterThanOrEqual(4.5)
+      expect(contrast(ink, s.tint)).toBeGreaterThanOrEqual(4.5)
+    }
+  })
+
   it.each(MODES)('%s: 暗い面のフォーカスの枠の色（nightInk）は、暗い面のどの地でも 3:1 以上になる', (mode) => {
     const s = STUDENT_SURFACES[mode]
     // 枠の色は CSS 変数で、:root では primary、暗い面の中では nightInk に差し替える。
@@ -93,7 +103,8 @@ describe('学生画面の色のコントラスト（#2219）', () => {
       expect(contrast(nightInk, bg)).toBeGreaterThanOrEqual(3)
     }
     // 面接中の画面の地（callTokens）。枠はボタンの外側（outlineOffset）に出るので、地と面の両方で確かめる
-    for (const bg of [CALL.stage, CALL.panel, CALL.control]) {
+    const { stage, panel, control } = CALL_COLORS[mode]
+    for (const bg of [stage, panel, control]) {
       expect(contrast(nightInk, bg)).toBeGreaterThanOrEqual(3)
     }
   })
