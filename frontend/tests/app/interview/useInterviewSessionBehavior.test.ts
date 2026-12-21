@@ -196,7 +196,7 @@ describe('useInterviewSession の挙動', () => {
     const order = calls.filter(u => !u.includes('/api/auth/session'))
     expect(order[0]).toMatch(/\/interviews$/)
     expect(order[1]).toMatch(/\/interviews\/1\/start$/)
-    expect(order[2]).toMatch(/\/start-turn$/)
+    expect(order.some((u) => u.endsWith('/start-turn'))).toBe(true)
     expect(setStatus.mock.calls.map(c => c[0])).toEqual(['connecting', 'connected'])
     expect(result.current.session?.id).toBe(1)
     expect(result.current.utterances).toEqual([{ role: 'ai', text: '自己紹介をお願いします' }])

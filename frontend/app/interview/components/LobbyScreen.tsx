@@ -58,7 +58,7 @@ export interface LobbyScreenProps {
  */
 export default function LobbyScreen(props: LobbyScreenProps) {
   return (
-    <Box sx={{ minHeight: '100vh', bgcolor: UI.paper, display: 'flex', flexDirection: 'column' }}>
+    <Box sx={{ minHeight: 'var(--student-content-height, 100dvh)', bgcolor: UI.paper, display: 'flex', flexDirection: 'column' }}>
       <LobbyHeader onBack={props.onBack} />
       <Box
         sx={{

@@ -3,6 +3,7 @@ package chat
 import (
 	"Backend/domain/repository"
 	"Backend/internal/controllers/httpapi"
+	"Backend/internal/middleware"
 	"Backend/internal/models"
 	"Backend/internal/safego"
 	"Backend/internal/services/chat"
@@ -108,6 +109,12 @@ func parseEmailListFromEnv(key string) []string {
 		}
 	}
 	return out
+}
+
+// NotifyMatchingFailure はマッチングがリトライを使い切って失敗したことを運用者へメールで知らせる。
+// キューのワーカー（SOCAIAGENT-954）からも呼ぶ。
+func (c *ChatController) NotifyMatchingFailure(userID uint, sessionID string, err error) {
+	c.notifyMatchingFailure(userID, sessionID, err)
 }
 
 func (c *ChatController) notifyMatchingFailure(userID uint, sessionID string, err error) {
@@ -223,9 +230,28 @@ func (c *ChatController) enqueueDiagnosisQuality(userID uint, sessionID string) 
 	}
 }
 
-// scheduleBackgroundMatching はセッション単位でデバウンスしてマッチング計算をスケジュールする。
-// 同一セッションへの連続メッセージが来ても、最後のメッセージから matchingDebounceDelay 後に1回だけ実行する。
-func (c *ChatController) scheduleBackgroundMatching(userID uint, sessionID string) {
+// scheduleBackgroundMatching はチャット後のマッチング計算を予約する。
+//
+// キューがあれば、面接・履歴書と同じ再マッチングの永続キューへ投入する（SOCAIAGENT-954）。
+// 同じセッションの計算はどのタスクからでも1件ずつになり、実行中に来た分は終了後に1回だけ再計算する。
+// 品質評価は計算の成功後にワーカーが1回だけ投入する。デプロイで待機中の計算も消えない。
+//
+// キューが無い（Redis が無い環境）か投入に失敗したときは、このプロセスのタイマーで計算する。
+// セッション単位でデバウンスし、連続メッセージでも最後のメッセージから matchingDebounceDelay 後に1回だけ実行する。
+// 投入の失敗でチャットの応答を失敗にはしない。
+func (c *ChatController) scheduleBackgroundMatching(userID, orgID uint, sessionID string) {
+	if c.jobs != nil {
+		err := c.jobs.EnqueueChatMatchingRecalc(userID, orgID, sessionID)
+		if err == nil {
+			return
+		}
+		log.Printf("[Chat] matching enqueue failed, fall back to in-process timer: user=%d session=%s err=%v", userID, sessionID, err)
+	}
+	c.scheduleMatchingTimer(userID, sessionID)
+}
+
+// scheduleMatchingTimer は、キューを使えないときにこのプロセスのタイマーで計算を予約する。
+func (c *ChatController) scheduleMatchingTimer(userID uint, sessionID string) {
 	// 既存タイマーがあればキャンセル
 	if prev, ok := c.matchingTimers.Load(sessionID); ok {
 		prev.(*time.Timer).Stop()
@@ -318,8 +344,10 @@ func (c *ChatController) Chat(ctx echo.Context) error {
 		return httpapi.InternalError(err)
 	}
 
-	// マッチング計算をデバウンスして非同期実行（同一セッションへの連続リクエストを1回にまとめる）
-	c.scheduleBackgroundMatching(req.UserID, req.SessionID)
+	// マッチング計算を非同期で予約する（同一セッションへの連続リクエストは1回にまとめる）。
+	// 組織 ID は認証情報から取る（面接の再マッチングと同じ）。費用の配賦先にだけ使い、同じセッションの計算を束ねる枠には入れない。
+	orgID, _ := middleware.OrganizationIDFromContext(ctx.Request().Context())
+	c.scheduleBackgroundMatching(req.UserID, orgID, req.SessionID)
 
 	return ctx.JSON(http.StatusOK, resp)
 }

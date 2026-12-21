@@ -91,7 +91,7 @@ function ProfilePageContent() {
   const isGuest = user.is_guest === true
 
   return (
-    <Box sx={{ minHeight: '100vh', bgcolor: 'background.default' }}>
+    <Box sx={{ minHeight: 'var(--student-content-height, 100dvh)', bgcolor: 'background.default' }}>
       {/* ページヘッダー */}
       <Box sx={{ bgcolor: 'white', borderBottom: '1px solid #e0e0e0', py: 1.5 }}>
         <Container maxWidth="lg">
@@ -198,6 +198,7 @@ function ProfilePageContent() {
         open={deleteAccount.open}
         deleting={deleteAccount.deleting}
         error={deleteAccount.error}
+        onDismissError={deleteAccount.dismissError}
         onClose={deleteAccount.close}
         onConfirm={deleteAccount.confirm}
       />

@@ -187,7 +187,7 @@ describe('A/B テストの実験の結果（SOCAIAGENT-814・815）', () => {
     await showResults('exp-b')
     expect(screen.getByText('実験結果: exp-b')).toBeInTheDocument()
     expect(screen.queryByText('11.11')).not.toBeInTheDocument()
-    expect(screen.getByRole('progressbar', { name: '実験結果を読み込み中' })).toBeInTheDocument()
+    expect(screen.getByRole('status', { name: '実験結果を読み込み中' })).toBeInTheDocument()
 
     await act(async () => {
       b.resolve({ status: 200, body: result('treatment', 77.25) })
@@ -267,7 +267,7 @@ describe('相関分析・フェーズ別メトリクスの古い応答（SOCAIAG
     rerender(<CorrelationTab headers={HEADERS_B} />)
 
     await act(async () => { first.resolve({ status: 200, body: CORRELATION }) })
-    expect(screen.getByRole('progressbar')).toBeInTheDocument()
+    expect(screen.getByRole('status', { name: '相関データを読み込み中' })).toBeInTheDocument()
     expect(screen.queryByText('総サンプル数: 10件')).not.toBeInTheDocument()
 
     await act(async () => { second.resolve({ status: 200, body: { ...CORRELATION, total_samples: 20 } }) })

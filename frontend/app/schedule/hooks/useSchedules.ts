@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { datetimeLocalToISO, formatLocalDateKey, isoToDatetimeLocal } from '@/lib/datetime-local'
 import type { EventFormState, ScheduleEvent } from '../types'
 
@@ -12,7 +12,9 @@ const EMPTY_FORM: EventFormState = {
 
 export function useSchedules(userId: number | null) {
   const [events, setEvents] = useState<ScheduleEvent[]>([])
-  const [error, setError] = useState<string | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+  const eventsRequest = useRef(0)
   // 追加・編集ダイアログの保存失敗。画面側の error に出すとダイアログの裏に隠れて見えない
   const [dialogError, setDialogError] = useState<string | null>(null)
   const [loaded, setLoaded] = useState(false)
@@ -23,23 +25,31 @@ export function useSchedules(userId: number | null) {
   // 削除の確認ダイアログで確認中のイベントID。null なら閉じている
   const [deleteTargetId, setDeleteTargetId] = useState<number | null>(null)
 
-  const fetchEvents = useCallback(async () => {
+  const fetchEvents = useCallback(async (showLoading = false) => {
     if (!userId) return
+    const request = ++eventsRequest.current
+    if (showLoading) {
+      setLoaded(false)
+      setLoadError(null)
+    }
     try {
       const res = await fetch('/api/schedule')
       if (!res.ok) throw new Error('スケジュールの取得に失敗しました')
       const data = await res.json()
-      setEvents(Array.isArray(data) ? data : [])
-      setError(null)
-    } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : 'スケジュールの取得に失敗しました')
+      if (request === eventsRequest.current) {
+        setEvents(Array.isArray(data) ? data : [])
+        setLoadError(null)
+      }
+    } catch {
+      if (request === eventsRequest.current) setLoadError('スケジュールの取得に失敗しました')
     } finally {
-      setLoaded(true)
+      if (request === eventsRequest.current) setLoaded(true)
     }
   }, [userId])
 
   useEffect(() => {
-    fetchEvents()
+    void fetchEvents(true)
+    return () => { ++eventsRequest.current }
   }, [fetchEvents])
 
   const openCreateDialog = (date?: Date) => {
@@ -104,6 +114,7 @@ export function useSchedules(userId: number | null) {
   }
 
   const confirmDelete = async () => {
+    setDeleteError(null)
     if (!userId || deleteTargetId === null) return
     const id = deleteTargetId
     // 編集ダイアログから削除した場合も閉じる。失敗時のエラーは画面側に出すため
@@ -112,8 +123,8 @@ export function useSchedules(userId: number | null) {
       const res = await fetch(`/api/schedule/${id}`, { method: 'DELETE' })
       if (!res.ok && res.status !== 204) throw new Error('削除に失敗しました')
       await fetchEvents()
-    } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : String(e))
+    } catch {
+      setDeleteError('イベントを削除できませんでした。もう一度お試しください。')
     } finally {
       setDeleteTargetId(null)
     }
@@ -125,11 +136,14 @@ export function useSchedules(userId: number | null) {
 
   return {
     events,
-    error,
+    loadError,
+    deleteError,
     loaded,
-    clearError: () => setError(null),
+    reload: () => fetchEvents(true),
+    clearDeleteError: () => setDeleteError(null),
     dialogOpen,
     dialogError,
+    clearDialogError: () => setDialogError(null),
     editingId,
     form,
     setForm,

@@ -72,6 +72,7 @@ const SUMMARY = {
       { user_id: 42, total_cost_usd: 1.2, total_duration_seconds: 600, session_count: 3, total_input_audio_tokens: 100, total_output_audio_tokens: 200, total_input_text_tokens: 0, total_output_text_tokens: 0 },
     ],
   },
+  interview_capacity: { active: 3, limit: 10, org_limit: 4 },
 }
 
 // Backend はどの表も古い順で返し、画面が新しい順に並べ替える
@@ -158,7 +159,7 @@ describe('API コストモニタリングの画面', () => {
     jest.restoreAllMocks()
   })
 
-  it('4つの API を管理者のメールつきで呼び、KPI（今月・過去30日の合計とコール数・Realtime・企業 Search）を出す', async () => {
+  it('4つの API を管理者のメールつきで呼び、各 KPI を表示する', async () => {
     const fetchMock = mockFetch()
     render(<PageContent />)
 
@@ -177,6 +178,8 @@ describe('API コストモニタリングの画面', () => {
     expect(kpiValue('過去30日 APIコール数')).toHaveTextContent(/^33$/)
     expect(kpiValue('Realtime 今月コスト')).toHaveTextContent(/^\$3\.2500$/)
     expect(screen.getByText('active: 2')).toBeInTheDocument()
+    expect(kpiValue('面接 同時数')).toHaveTextContent(/^3$/)
+    expect(screen.getByText('上限: 10（学校ごと 4）')).toBeInTheDocument()
     // 観察モード（enforce: false）なら残りに印を付ける
     expect(kpiValue('企業 Search 今月')).toHaveTextContent(/^1,900 \/ 2,000$/)
     expect(screen.getByText('残 100 (observe)')).toBeInTheDocument()
@@ -259,8 +262,8 @@ describe('API コストモニタリングの画面', () => {
     render(<PageContent />)
     // 今の画面は、読み込む前も同じ「データなし」を出す（既存の挙動）。それと取り違えないよう、
     // 読み込み中の印が出て、消えるまで待ってから確かめる
-    expect(screen.getByRole('progressbar', { name: 'コストを読み込み中' })).toBeInTheDocument()
-    await waitFor(() => expect(screen.queryByRole('progressbar', { name: 'コストを読み込み中' })).not.toBeInTheDocument())
+    expect(screen.getByRole('status', { name: 'コストを読み込み中' })).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('status', { name: 'コストを読み込み中' })).not.toBeInTheDocument())
 
     // 日次：グラフと表の2つ、月次：グラフと表の2つ、Realtime：グラフと表の2つ（SOCAIAGENT-813）
     expect(within(card('日次コスト推移')).getAllByText('データなし')).toHaveLength(2)
