@@ -10,8 +10,8 @@ import type { Urgency } from './sessionDerive'
 /** 質問タイマーの緊急度の色。色だけに頼らず、残り時間の文言も常に出す。 */
 const URGENCY_COLOR: Record<Urgency, string> = {
   safe: CALL.ok,
-  warning: 'warning.main',
-  critical: CALL.rec,
+  warning: CALL.warningText,
+  critical: CALL.recText,
 }
 
 interface Props {
@@ -66,7 +66,7 @@ export default function QuestionCaption(p: Props) {
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={p.questionProgress}
-          sx={{ height: 6, borderRadius: 3, bgcolor: CALL.line, overflow: 'hidden' }}
+          sx={{ height: 6, borderRadius: 3, bgcolor: CALL.answerTimeTrack, overflow: 'hidden' }}
         >
           <Box sx={{ height: '100%', width: `${p.questionProgress}%`, bgcolor: URGENCY_COLOR[p.urgency] }} />
         </Box>

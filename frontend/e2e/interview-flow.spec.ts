@@ -66,12 +66,12 @@ function silentWav(seconds = 0.1): Buffer {
 }
 
 /** /start-turn・/turn と同じ形の multipart（1つ目が JSON のメタ、2つ目が音声）を返す。 */
-async function fulfillTurn(route: Route, meta: Record<string, unknown>, audioSeconds?: number) {
+async function fulfillTurn(route: Route, meta: Record<string, unknown>, audio?: number | Buffer) {
   const boundary = 'e2e-turn-boundary'
   const body = Buffer.concat([
     Buffer.from(`--${boundary}\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(meta)}\r\n`),
     Buffer.from(`--${boundary}\r\nContent-Type: audio/wav\r\n\r\n`),
-    silentWav(audioSeconds),
+    Buffer.isBuffer(audio) ? audio : silentWav(audio),
     Buffer.from(`\r\n--${boundary}--\r\n`),
   ])
   await route.fulfill({ status: 200, headers: { 'Content-Type': `multipart/mixed; boundary=${boundary}` }, body })
@@ -84,6 +84,8 @@ type Options = {
   failedPolls?: number
   /** /turn を失敗させる */
   turnFails?: boolean
+  /** 質問音声なしの応答で、文字回答欄を表示する */
+  skipQuestionAudio?: boolean
   questionAudioSeconds?: number
   nextQuestionAudioSeconds?: number
   turnResponseGate?: Promise<void>
@@ -109,7 +111,11 @@ async function mockInterviewApis(page: Page, opts: Options = {}) {
     if (path === '/api/bff/interviews' && method === 'POST') return json(route, session)
     if (path === `/api/bff/interviews/${SESSION_ID}/start`) return json(route, { ...session, status: 'in_progress' })
     if (path === `/api/bff/interviews/${SESSION_ID}/start-turn`) {
-      return fulfillTurn(route, { ai_text: QUESTION_1, total_questions: '3', question_source: 'plan' }, opts.questionAudioSeconds)
+      return fulfillTurn(
+        route,
+        { ai_text: QUESTION_1, total_questions: '3', question_source: 'plan' },
+        opts.skipQuestionAudio ? Buffer.alloc(0) : opts.questionAudioSeconds,
+      )
     }
     if (path === `/api/bff/interviews/${SESSION_ID}/turn`) {
       calls.turn++
@@ -235,6 +241,36 @@ test.describe('AI 面接の本編フロー', () => {
     await page.getByRole('button', { name: '記録' }).click()
     await expect(page.getByText(QUESTION_1).first()).toBeVisible()
     await expect(page.getByText(ANSWER_1)).toHaveCount(0)
+  })
+
+  test('高コントラストの配色が通話と結果に反映される', async ({ page }) => {
+    await page.clock.install()
+    await page.addInitScript(() => window.localStorage.setItem('student-theme-mode', 'high-contrast'))
+    await mockInterviewApis(page, { skipQuestionAudio: true })
+    await joinInterview(page)
+
+    await expect(page.locator('[data-surface="night"]').first()).toHaveCSS('background-color', 'rgb(0, 0, 0)')
+    await expect(page.getByText(QUESTION_1).first()).toHaveCSS('color', 'rgb(255, 255, 255)')
+
+    const talk = page.getByRole('button', { name: /話す/ })
+    await expect(talk).toBeEnabled()
+    await expect(talk).toHaveCSS('background-color', 'rgb(23, 102, 172)')
+    await talk.click()
+    await expect(page.getByText('録音中', { exact: true })).toBeVisible()
+    const answerTime = page.getByRole('progressbar', { name: '回答時間' })
+    await expect(answerTime).toHaveCSS('background-color', 'rgb(41, 41, 41)')
+    await expect(answerTime.locator('div')).toHaveCSS('background-color', 'rgb(112, 229, 176)')
+    await page.clock.fastForward(125_000)
+    await expect(answerTime.locator('div')).toHaveCSS('background-color', 'rgb(255, 209, 102)')
+    await page.clock.fastForward(30_000)
+    await expect(answerTime.locator('div')).toHaveCSS('background-color', 'rgb(255, 155, 165)')
+    await expect(page.getByRole('button', { name: '話し終わった' })).toHaveCSS('background-color', 'rgb(179, 38, 53)')
+    await expect(page.getByRole('textbox', { name: '文字で回答' })).toBeDisabled()
+    await expect(page.locator('label', { hasText: '文字で回答' })).toHaveCSS('color', 'rgb(227, 227, 227)')
+
+    await endInterview(page)
+    await expect(page.getByText('改善点', { exact: true })).toHaveCSS('color', 'rgb(117, 64, 0)')
+    await expect(page.getByText(REPORT.summary_text).first()).toBeVisible()
   })
 
   // #2219: 暗い面（カメラの枠）の MUI のボタンにも、キーボードのフォーカスで枠が描かれること。
