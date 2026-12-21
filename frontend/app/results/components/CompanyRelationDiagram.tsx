@@ -95,7 +95,7 @@ export default function CompanyRelationDiagram({
   return (
     <>
       {type === 'capital' ? (
-        <Box sx={{ mb: 2, display: 'flex', gap: 3, fontSize: '12px', flexWrap: 'wrap' }}>
+        <Box sx={{ typography: 'caption', mb: 2, display: 'flex', gap: 3, flexWrap: 'wrap' }}>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
             <Box sx={{ width: 40, height: 2, bgcolor: '#555' }} />
             <span>子会社（実線）</span>
