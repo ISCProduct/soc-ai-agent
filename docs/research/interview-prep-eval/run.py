@@ -3,6 +3,7 @@
   python run.py openai out.json               # 環境変数 OPENAI_API_KEY が必要（利用費がかかる）
   python run.py local qwen2.5:3b out.json     # 手元の ollama を使う
 """
+import http.client
 import json
 import os
 import sys
@@ -14,6 +15,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataset import OUTPUT_SCHEMA, SYSTEM_PROMPT, students, user_prompt
 
 OPENAI_MODELS = ["gpt-4o-mini", "gpt-6-luna"]
+# 1件の失敗で、実行済みの結果を失わないようにする。接続の切断は URLError に包まれないことがある。
+CALL_ERRORS = (OSError, http.client.HTTPException, ValueError)
 
 
 def _post(url, body, headers, timeout):
@@ -39,9 +42,10 @@ def run_openai(job):
     start = time.time()
     try:
         d = _post("https://api.openai.com/v1/chat/completions", body,
-                  {"Authorization": "Bearer " + os.environ["OPENAI_API_KEY"]}, 90)
-    except (urllib.error.URLError, TimeoutError) as e:
-        return {**result, "err": str(e)[:150]}
+                  {"Authorization": "Bearer " + os.environ["OPENAI_API_KEY"].strip()}, 90)
+    except CALL_ERRORS as e:
+        status = f" {e.code}" if isinstance(e, urllib.error.HTTPError) else ""
+        return {**result, "err": type(e).__name__ + status}
     try:
         points = json.loads(d["choices"][0]["message"]["content"])["points"]
     except (ValueError, KeyError, TypeError):
@@ -60,7 +64,7 @@ def run_local(job):
     try:
         d = _post("http://localhost:11434/api/chat", body, {}, 600)
         points = json.loads(d["message"]["content"])["points"]
-    except (urllib.error.URLError, TimeoutError, ValueError, KeyError, TypeError) as e:
+    except (*CALL_ERRORS, KeyError, TypeError) as e:
         return {**result, "err": type(e).__name__}
     return {**result, "pts": points, "in": d.get("prompt_eval_count"), "out": d.get("eval_count"),
             "sec": time.time() - start}

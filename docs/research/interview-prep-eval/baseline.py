@@ -39,7 +39,7 @@ def evaluate(data, threshold, body_only):
 
 def main():
     data = students()
-    for label, body_only in (("本文のみ（最良の場合）", True), ("記録そのまま", False)):
+    for label, body_only in (("本文のみ（文脈の文を除く）", True), ("記録そのまま", False)):
         print("==", label)
         for t in (0.1, 0.15, 0.2, 0.3, 0.4):
             found, missed, wrong, linked, targets = evaluate(data, t, body_only)
