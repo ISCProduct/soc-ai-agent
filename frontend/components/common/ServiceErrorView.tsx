@@ -7,8 +7,9 @@ import { useRouter } from 'next/navigation'
 /**
  * - connection: サーバーに接続できなかった（/error）
  * - unexpected: 画面の表示中に例外が出た（app/error.tsx のエラー境界）
+ * - notFound: 存在しないURL（app/not-found.tsx）
  */
-export type ServiceErrorKind = 'connection' | 'unexpected'
+export type ServiceErrorKind = 'connection' | 'unexpected' | 'notFound'
 
 /**
  * 誰が見るか。app/error.tsx はアプリで唯一のエラー境界で、管理画面・企業ポータルの例外でも出る。
@@ -35,6 +36,14 @@ const COPY: Record<ServiceErrorKind, { label: string; title: string; body: Recor
     body: {
       student: 'サーバーに接続できませんでした。しばらくしてから、もう一度お試しください。',
       staff: 'サーバーに接続できませんでした。しばらくしてから、もう一度お試しください。',
+    },
+  },
+  notFound: {
+    label: 'ページが見つかりません',
+    title: 'ページが見つかりません',
+    body: {
+      student: 'お探しのページは移動したか、URLが違う可能性があります。左のメニューかトップから探してください。',
+      staff: 'お探しのページは移動したか、URLが違う可能性があります。トップから探してください。',
     },
   },
   unexpected: {

@@ -116,3 +116,13 @@ describe('ServiceErrorView', () => {
     expect(mockReplace).toHaveBeenCalledWith('/')
   })
 })
+
+describe('app/not-found', () => {
+  it('存在しないURLでは案内とトップへの導線を出し、ステータスコードは出さない', async () => {
+    const { default: NotFound } = await import('@/app/not-found')
+    render(<NotFound />)
+    expect(screen.getByRole('heading', { level: 1, name: 'ページが見つかりません' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'トップへ' })).toBeInTheDocument()
+    expect(screen.queryByText(/404/)).not.toBeInTheDocument()
+  })
+})
