@@ -16,16 +16,16 @@ import {
   DialogContent,
   DialogTitle,
   FormControlLabel,
-  IconButton,
   Paper,
   Stack,
   Typography,
 } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
-import { ArrowBack } from '@mui/icons-material'
+import { BackButton } from '@/components/common/BackButton'
 import { authService } from '@/lib/auth'
 import { BottomNavSpacer } from '@/components/common/BottomNavSpacer'
 import { EmptyState } from '@/components/common/EmptyState'
+import { ResumeConsentDialog } from '@/components/resume-sharing/ResumeConsentDialog'
 import { UserFacingApiError } from '@/lib/user-facing-error'
 import ScoutLoading from './loading'
 import {
@@ -125,14 +125,15 @@ export default function PageContent() {
   }
 
   // shareEmail は開示同意の機能が有効なときだけ渡す（無効なら従来どおり本文なしで承諾）
-  const accept = async (id: number, shareEmail?: boolean) => {
+  const accept = async (scout: StudentScout, shareEmail?: boolean) => {
+    const id = scout.id
     const seq = beginAction(id)
     setNotice('')
     try {
       const res = await (shareEmail === undefined
         ? studentScoutService.accept(id)
         : studentScoutService.accept(id, shareEmail))
-      if (!isCurrentAction(id, seq)) return
+      if (!isCurrentAction(id, seq)) return null
       setItems((prev) =>
         prev.map((x) =>
           x.id === id ? { ...x, status: res.status, contact_shared_at: res.contact_shared_at ?? null } : x,
@@ -141,29 +142,17 @@ export default function PageContent() {
       if (shareEmail && !res.contact_shared_at) {
         setNotice('承諾しました。メールアドレスは開示されていません。')
       }
+      return { company_id: scout.company_id, scout_id: scout.id }
     } catch (error) {
-      if (!isCurrentAction(id, seq)) return
-      setActionError(actionErrorMessage(error, '承諾に失敗しました'))
+      throw new Error(actionErrorMessage(error, '承諾に失敗しました'))
     } finally {
       if (isCurrentAction(id, seq)) setPendingId((cur) => (cur === id ? null : cur))
     }
   }
 
   const openAccept = (s: StudentScout) => {
-    if (!contactShareEnabled) {
-      void accept(s.id)
-      return
-    }
     setShareEmail(false)
     setAcceptTarget(s)
-  }
-
-  const confirmAccept = () => {
-    if (!acceptTarget) return
-    const id = acceptTarget.id
-    const share = shareEmail
-    setAcceptTarget(null)
-    void accept(id, share)
   }
 
   const decline = async (id: number) => {
@@ -201,15 +190,11 @@ export default function PageContent() {
 
   return (
     <Box sx={{ maxWidth: 800, mx: 'auto', p: { xs: 2, sm: 3 } }}>
-      <Stack direction="row" alignItems="center" spacing={1} mb={1}>
-        <IconButton onClick={() => router.back()} aria-label="戻る">
-          <ArrowBack />
-        </IconButton>
-        <Typography variant="h5" component="h1" fontWeight="bold">
-          受け取ったスカウト
-        </Typography>
-      </Stack>
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 2, pl: 6 }}>
+      <BackButton marginBottom={1} />
+      <Typography variant="h5" component="h1" fontWeight="bold" mb={1}>
+        受け取ったスカウト
+      </Typography>
+      <Typography variant="body2" color="text.secondary" mb={2}>
         企業からのオファーを確認できます。承諾すると、その企業に氏名・学校・写真が見えるようになります。
       </Typography>
 
@@ -332,33 +317,26 @@ export default function PageContent() {
         </DialogActions>
       </Dialog>
 
-      <Dialog
-        open={Boolean(acceptTarget)}
-        onClose={() => setAcceptTarget(null)}
-        fullWidth
-        maxWidth="sm"
-        aria-labelledby="scout-accept-title"
-      >
-        <DialogTitle id="scout-accept-title">このスカウトを承諾しますか</DialogTitle>
-        <DialogContent>
-          <Typography variant="body2" sx={{ mb: 2 }}>
-            承諾すると、{acceptTarget?.company_name}に氏名・学校・写真が見えるようになります。
+      {acceptTarget && (
+        <ResumeConsentDialog company={acceptTarget.company_name} action="承諾"
+          onClose={() => setAcceptTarget(null)}
+          onSubmit={() => accept(acceptTarget, contactShareEnabled ? shareEmail : undefined)}>
+          <Typography variant="body2">
+            承諾すると、{acceptTarget.company_name}に氏名・学校・写真が見えるようになります。
           </Typography>
-          <FormControlLabel
-            control={<Checkbox checked={shareEmail} onChange={(e) => setShareEmail(e.target.checked)} />}
-            label={`${acceptTarget?.company_name ?? 'この企業'}にメールアドレスを開示する（選考の連絡を受けるため）`}
-          />
-          <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-            開示するのはこの企業だけです。開示した後は取り消せません（企業が控えた連絡先は消せません）。辞退・ブロック・公開設定をオフにすると、この企業の画面には表示されなくなります。チェックしなくても承諾はできます。
-          </Typography>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setAcceptTarget(null)}>キャンセル</Button>
-          <Button variant="contained" onClick={confirmAccept}>
-            承諾する
-          </Button>
-        </DialogActions>
-      </Dialog>
+          {contactShareEnabled && (
+            <>
+              <FormControlLabel
+                control={<Checkbox checked={shareEmail} onChange={(e) => setShareEmail(e.target.checked)} />}
+                label={`${acceptTarget.company_name}にメールアドレスを開示する（選考の連絡を受けるため）`}
+              />
+              <Typography variant="body2" color="text.secondary">
+                開示するのはこの企業だけです。開示した後は取り消せません（企業が控えた連絡先は消せません）。辞退・ブロック・公開設定をオフにすると、この企業の画面には表示されなくなります。チェックしなくても承諾はできます。
+              </Typography>
+            </>
+          )}
+        </ResumeConsentDialog>
+      )}
 
       <Dialog
         open={Boolean(blockTarget)}

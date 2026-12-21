@@ -76,12 +76,12 @@ export default function AxisBreakdownPanel({ matchId, cache }: Props) {
         <Notes title="補うと伝わりやすくなる点" items={data.gaps.map((n) => n.text)} />
       )}
       {data.strengths.length === 0 && data.gaps.length === 0 && (
-        <Typography sx={{ fontSize: 13.5, color: UI.inkSoft, mb: 1.5 }}>
+        <Typography variant="body1" sx={{ color: UI.inkSoft, mb: 1.5 }}>
           目立って合っている点・離れている点はありません。下の軸ごとの数値を参考にしてください。
         </Typography>
       )}
       {data.unmeasured.length > 0 && (
-        <Typography sx={{ fontSize: 13, color: UI.inkSoft, mb: 1.5 }}>
+        <Typography variant="body1" sx={{ color: UI.inkSoft, mb: 1.5 }}>
           この企業が重視している「{data.unmeasured.join('」「')}」は、まだ診断で測れていません。AI との対話を進めると分かります。
         </Typography>
       )}
@@ -92,7 +92,7 @@ export default function AxisBreakdownPanel({ matchId, cache }: Props) {
           width: '100%',
           maxWidth: 720,
           borderCollapse: 'collapse',
-          '& th, & td': { fontSize: 13, py: 0.5, px: 0.75, textAlign: 'left', verticalAlign: 'middle' },
+          '& th, & td': { typography: 'caption', py: 0.5, px: 0.75, textAlign: 'left', verticalAlign: 'middle' },
           '& th': { color: UI.inkSoft, fontWeight: 600, borderBottom: `1px solid ${UI.ruleSoft}` },
           '& td.num': { textAlign: 'right', whiteSpace: 'nowrap' },
           '& th.num': { textAlign: 'right' },
@@ -100,9 +100,9 @@ export default function AxisBreakdownPanel({ matchId, cache }: Props) {
           '& .bar': { display: { xs: 'none', sm: 'table-cell' } },
         }}
       >
-        <caption style={{ captionSide: 'top', textAlign: 'left', fontSize: 13, color: 'inherit', paddingBottom: 4 }}>
+        <Typography component="caption" variant="caption" sx={{ captionSide: 'top', textAlign: 'left', color: 'inherit', pb: 0.5 }}>
           軸ごとの内訳（0〜100。一致度は「100 − あなたと企業の差」）
-        </caption>
+        </Typography>
         <thead>
           <tr>
             <th scope="col">軸</th>
@@ -119,11 +119,11 @@ export default function AxisBreakdownPanel({ matchId, cache }: Props) {
         </tbody>
       </Box>
       {data.axes.some((a) => a.company_weight === 0) && (
-        <Typography sx={{ fontSize: 12, color: UI.inkFaint, mt: 1 }}>
+        <Typography variant="caption" component="p" sx={{ color: UI.inkFaint, mt: 1 }}>
           企業の重視度が 0 の軸は、一致度を「—」にしています。
         </Typography>
       )}
-      <Typography sx={{ fontSize: 12, color: UI.inkFaint, mt: 1 }}>
+      <Typography variant="caption" component="p" sx={{ color: UI.inkFaint, mt: 1 }}>
         あなたのスコアは AI との対話（と適性検査）から推定した参考値、企業の重視度は企業の情報をもとにした目安です。推薦の順位を決めるものではありません。
       </Typography>
     </Box>
@@ -133,10 +133,10 @@ export default function AxisBreakdownPanel({ matchId, cache }: Props) {
 function Notes({ title, items }: { title: string; items: string[] }) {
   return (
     <Box sx={{ mb: 1.5 }}>
-      <Typography component="h3" sx={{ fontSize: 13.5, fontWeight: 700, color: UI.ink, mb: 0.5 }}>{title}</Typography>
+      <Typography variant="subtitle1" component="h3" sx={{ fontWeight: 700, color: UI.ink, mb: 0.5 }}>{title}</Typography>
       <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
         {items.map((t) => (
-          <li key={t}><Typography component="span" sx={{ fontSize: 13.5, color: UI.inkSoft, lineHeight: 1.8 }}>{t}</Typography></li>
+          <li key={t}><Typography variant="body1" component="span" sx={{ color: UI.inkSoft, lineHeight: 1.8 }}>{t}</Typography></li>
         ))}
       </Box>
     </Box>

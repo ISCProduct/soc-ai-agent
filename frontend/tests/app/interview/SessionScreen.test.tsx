@@ -2,12 +2,13 @@
  * @jest-environment jsdom
  */
 import { useLayoutEffect } from 'react'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 
 import SessionScreen from '@/app/interview/components/SessionScreen'
 import { TURN_FAILED_MESSAGE } from '@/app/interview/components/session/NoticeBanners'
 import { UTTERANCE_SAVE_FAILED_MESSAGE } from '@/app/interview/utteranceSave'
 import { setInterviewSessionActive, useInterviewSessionActive } from '@/app/interview/sessionChrome'
+import { useHandsFreeVad } from '@/app/interview/hooks/useHandsFreeVad'
 import { renderHook } from '@testing-library/react'
 
 // 印を立てる時点を確かめるため、実装はそのままに呼び出しだけ記録する
@@ -18,12 +19,6 @@ jest.mock('@/app/interview/sessionChrome', () => {
 
 describe('SessionScreen', () => {
   const noop = () => {}
-
-  function renderScreen(
-    overrides: Partial<React.ComponentProps<typeof SessionScreen>> = {},
-  ) {
-    return render(screenElement(overrides))
-  }
 
   function screenElement(
     overrides: Partial<React.ComponentProps<typeof SessionScreen>> = {},
@@ -58,7 +53,6 @@ describe('SessionScreen', () => {
         errorMessage={null}
         sessionVideoCallbackRef={noop}
         transcriptEndRef={{ current: null }}
-        aiAudioRef={{ current: null }}
         consentDialog={null}
         onToggleCamera={noop}
         onToggleCaptions={noop}
@@ -70,6 +64,10 @@ describe('SessionScreen', () => {
         {...overrides}
       />
     )
+  }
+
+  function renderScreen(overrides: Partial<React.ComponentProps<typeof SessionScreen>> = {}) {
+    return render(screenElement(overrides))
   }
 
   it('面接官の名札を表示する', () => {
@@ -119,6 +117,97 @@ describe('SessionScreen', () => {
     expect(screen.getByRole('button', { name: '質問を聞いています' })).toBeDisabled()
   })
 
+  it('字幕を非表示にしても割り込みの案内と全文の記録を表示できる', () => {
+    const onToggle = jest.fn()
+    const question = '学んだことを、具体的な事例とともに教えてください。'
+    renderScreen({
+      aiSpeaking: true,
+      canBargeIn: true,
+      captionsVisible: false,
+      utterances: [{ role: 'ai', text: question }],
+      bargeIn: { enabled: true, status: 'ready', onToggle },
+    })
+    expect(screen.getByText('話し始めると回答できます')).toBeVisible()
+    expect(screen.queryByText(question)).not.toBeInTheDocument()
+    const toggle = screen.getByRole('switch', { name: '読み上げ中の割り込み' })
+    expect(toggle).toBeChecked()
+    fireEvent.click(toggle)
+    expect(onToggle).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: '記録' }))
+    expect(screen.getByText(question)).toBeVisible()
+  })
+
+  it.each(['音声', '文字'])('割り込み録音の失敗後に%sで回答し直すと、送信中と次の質問では通常の割り込み不可の案内になる', async (answerMode) => {
+    const worklet = {
+      port: { onmessage: null, close: jest.fn() },
+      onprocessorerror: null as (() => void) | null,
+      disconnect: jest.fn(),
+    }
+    const originalWorklet = Object.getOwnPropertyDescriptor(globalThis, 'AudioWorkletNode')
+    Object.defineProperty(globalThis, 'AudioWorkletNode', {
+      configurable: true,
+      value: jest.fn(() => worklet),
+    })
+    const raf = jest.spyOn(window, 'requestAnimationFrame').mockReturnValue(1)
+    const audioContextRef = { current: {
+      sampleRate: 16000,
+      createMediaStreamSource: () => ({ connect: noop, disconnect: noop }),
+      createAnalyser: () => ({ fftSize: 512 }),
+      audioWorklet: { addModule: () => Promise.resolve() },
+    } as unknown as AudioContext }
+    const streamRef = { current: { getAudioTracks: () => [{}] } as unknown as MediaStream }
+    const isRecordingRef = { current: false }
+    const turnPendingRef = { current: false }
+    const aiSpeakingRef = { current: false }
+    const playingQuestionRef = { current: null }
+    const stoppingRef = { current: false }
+    const failed = '割り込み録音に失敗しました。「話す」を押して回答し直してください。'
+    const unavailable = 'この環境では割り込めません。読み上げが終わったら「話す」を押してください。'
+
+    function Screen({ isRecording = false, turnPending = false, aiSpeaking = false }) {
+      const status = useHandsFreeVad({
+        enabled: false, bargeInEnabled: true, bargeInSupported: true, status: 'connected', audioContextRef, streamRef,
+        isRecording, turnPending, isRecordingRef, turnPendingRef, aiSpeakingRef, playingQuestionRef,
+        stoppingRef, micEnabled: true, startRecording: noop, startBargeInRecording: () => true,
+        discardBargeInRecording: () => true, stopRecording: noop, discardRecording: noop,
+      })
+      return screenElement({
+        isRecording, turnPending, aiSpeaking, bargeIn: { enabled: true, status, onToggle: noop },
+      })
+    }
+
+    const { rerender, unmount } = render(<Screen />)
+    try {
+      await act(async () => {})
+      expect(worklet.onprocessorerror).not.toBeNull()
+      act(() => { worklet.onprocessorerror?.() })
+      expect(screen.getByText(failed)).toBeVisible()
+      const toggle = screen.getByRole('switch', { name: '読み上げ中の割り込み' })
+      expect(toggle).toBeDisabled()
+
+      if (answerMode === '音声') {
+        rerender(<Screen isRecording />)
+        expect(screen.queryByText(failed)).not.toBeInTheDocument()
+      }
+      rerender(<Screen turnPending />)
+      expect(screen.queryByText(failed)).not.toBeInTheDocument()
+      expect(screen.getByText(unavailable)).toBeVisible()
+      rerender(<Screen aiSpeaking />)
+      expect(screen.queryByText(failed)).not.toBeInTheDocument()
+      expect(screen.getByText(unavailable)).toBeVisible()
+      rerender(<Screen />)
+      expect(screen.queryByText(failed)).not.toBeInTheDocument()
+      expect(screen.getByText(unavailable)).toBeVisible()
+      expect(toggle).toBeDisabled()
+      expect(toggle).not.toBeChecked()
+    } finally {
+      unmount()
+      raf.mockRestore()
+      if (originalWorklet) Object.defineProperty(globalThis, 'AudioWorkletNode', originalWorklet)
+      else Reflect.deleteProperty(globalThis, 'AudioWorkletNode')
+    }
+  })
+
   it('面接官が考えている間は録音ボタンを押せない', () => {
     renderScreen({ turnPending: true })
     expect(screen.getByRole('button', { name: '考えています' })).toBeDisabled()
@@ -148,11 +237,9 @@ describe('SessionScreen', () => {
     expect(transcriptEndRef.current).toBeInstanceOf(HTMLDivElement)
   })
 
-  it('aiAudioRef の audio と、自分の映像の video ref が付く', () => {
-    const aiAudioRef = { current: null as HTMLAudioElement | null }
+  it('自分の映像の video ref が付く', () => {
     const sessionVideoCallbackRef = jest.fn()
-    renderScreen({ aiAudioRef, sessionVideoCallbackRef })
-    expect(aiAudioRef.current).toBeInstanceOf(HTMLAudioElement)
+    renderScreen({ sessionVideoCallbackRef })
     expect(sessionVideoCallbackRef).toHaveBeenCalledWith(expect.any(HTMLVideoElement))
   })
 

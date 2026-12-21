@@ -48,7 +48,7 @@ export function CompanyList({ companies, ctx, preference = null }: { companies: 
     return (
       <Box component="section" aria-label="あなたに近い企業" sx={surface}>
         {companies.length === 0 ? (
-          <Typography sx={{ p: 3, fontSize: 14, color: UI.inkSoft }}>該当する企業がありません</Typography>
+          <Typography variant="body1" sx={{ p: 3, color: UI.inkSoft }}>該当する企業がありません</Typography>
         ) : (
           <Rows companies={companies} start={0} ctx={ctx} />
         )}
@@ -60,8 +60,8 @@ export function CompanyList({ companies, ctx, preference = null }: { companies: 
   return (
     <Box component="section" aria-label="あなたに近い企業" sx={{ display: 'grid', gap: 1.5 }}>
       <Box sx={{ ...surface, p: 1.5 }}>
-        <Typography sx={{ fontSize: 15, lineHeight: '24px', color: UI.ink }}>あなたの希望: {preferenceLine(preference)}</Typography>
-        <Typography sx={{ fontSize: 13, lineHeight: '22px', color: UI.inkSoft }}>希望に合う企業を先に並べています。</Typography>
+        <Typography variant="body1" sx={{ lineHeight: 1.5, color: UI.ink }}>あなたの希望: {preferenceLine(preference)}</Typography>
+        <Typography variant="caption" component="p" sx={{ lineHeight: 1.55, color: UI.inkSoft }}>希望に合う企業を先に並べています。</Typography>
       </Box>
       {groups.map((g, gi) => {
         const heading = g.tier === null ? null : TIER_HEADINGS[g.tier]
@@ -72,10 +72,10 @@ export function CompanyList({ companies, ctx, preference = null }: { companies: 
           <Box key={`${g.tier ?? 'none'}-${gi}`} sx={{ display: 'grid', gap: 1 }}>
             {heading && (
               <Box sx={{ pt: g.tier === 1 ? 1.5 : 0, borderTop: g.tier === 1 ? `2px solid ${UI.rule}` : 'none' }}>
-                <Typography component="h2" sx={{ fontSize: 18, lineHeight: '29px', fontWeight: 700, color: UI.ink }}>
+                <Typography variant="h6" component="h2" sx={{ lineHeight: 1.6, fontWeight: 700, color: UI.ink }}>
                   {heading.title}
                 </Typography>
-                {heading.note && <Typography sx={{ fontSize: 14, lineHeight: '24px', color: UI.inkSoft }}>{heading.note}</Typography>}
+                {heading.note && <Typography variant="caption" component="p" sx={{ lineHeight: 1.7, color: UI.inkSoft }}>{heading.note}</Typography>}
               </Box>
             )}
             <Box sx={surface}>{rows}</Box>

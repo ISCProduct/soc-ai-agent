@@ -5,7 +5,6 @@ import ContentCopyIcon from '@mui/icons-material/ContentCopy'
 import { Alert } from '@/components/common/Alert'
 import { ErrorState } from '@/components/common/ErrorState'
 import { ListSkeleton } from '@/components/common/ListSkeleton'
-import { UI } from '@/lib/design/tokens'
 import { interviewApi, type PhraseSuggestion } from '@/lib/interview'
 import { useCopyFeedback } from '../../hooks/useCopyFeedback'
 import type { SummaryColors } from './summaryColors'
@@ -17,7 +16,7 @@ interface Props {
 }
 
 export default function PhraseSuggestions({ sessionId, userId, colors }: Props) {
-  const { isDark, paperBg, paperBorder, textPrimary, textSecondary, textMuted } = colors
+  const { paperBg, paperBorder, textPrimary, textSecondary, textMuted } = colors
   const [suggestionsAttempt, setSuggestionsAttempt] = useState(0)
   const [suggestions, setSuggestions] = useState<PhraseSuggestion[] | null>(null)
   const [suggestionsLoading, setSuggestionsLoading] = useState(false)
@@ -64,7 +63,7 @@ export default function PhraseSuggestions({ sessionId, userId, colors }: Props) 
                   variant="body2"
                   sx={{
                     color: textSecondary,
-                    bgcolor: isDark ? '#3c4043' : UI.tint,
+                    bgcolor: colors.quote,
                     borderRadius: 1,
                     px: 1.5,
                     py: 0.75,
@@ -86,14 +85,14 @@ export default function PhraseSuggestions({ sessionId, userId, colors }: Props) 
                           alignItems: 'center',
                           justifyContent: 'space-between',
                           gap: 1,
-                          bgcolor: isDark ? '#2a3a2a' : '#f0fdf4',
-                          border: `1px solid ${isDark ? '#34a85330' : '#bbf7d0'}`,
+                          bgcolor: colors.suggestion,
+                          border: `1px solid ${colors.suggestionBorder}`,
                           borderRadius: 1,
                           px: 1.5,
                           py: 0.75,
                         }}
                       >
-                        <Typography variant="body2" sx={{ color: isDark ? '#81c995' : '#15803d', flex: 1 }}>
+                        <Typography variant="body2" sx={{ color: colors.suggestionInk, flex: 1 }}>
                           {s}
                         </Typography>
                         <Tooltip title={copiedIdx === copyKey ? 'コピーしました' : 'コピー'}>
@@ -101,10 +100,10 @@ export default function PhraseSuggestions({ sessionId, userId, colors }: Props) 
                             size="small"
                             onClick={() => handleCopy(s, copyKey)}
                             aria-label="要約をコピー"
-                            sx={{ p: 0.5, color: isDark ? UI.nightMuted : UI.inkFaint }}
+                            sx={{ p: 0.5, color: textMuted }}
                           >
                             {copiedIdx === copyKey
-                              ? <CheckIcon sx={{ fontSize: 16, color: '#34a853' }} />
+                              ? <CheckIcon sx={{ fontSize: 16, color: colors.strong }} />
                               : <ContentCopyIcon sx={{ fontSize: 16 }} />
                             }
                           </IconButton>
@@ -113,7 +112,7 @@ export default function PhraseSuggestions({ sessionId, userId, colors }: Props) 
                     )
                   })}
                 </Stack>
-                {i < suggestions.length - 1 && <Divider sx={{ mt: 2, borderColor: isDark ? 'rgba(255,255,255,0.06)' : UI.tint }} />}
+                {i < suggestions.length - 1 && <Divider sx={{ mt: 2, borderColor: colors.divider }} />}
               </Box>
             ))}
           </Stack>

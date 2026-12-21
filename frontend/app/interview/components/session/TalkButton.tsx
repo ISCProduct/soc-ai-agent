@@ -7,8 +7,8 @@ import { PHASE_VIEW, type PhaseView, type TurnPhase } from './turnPhase'
 
 const TONE_SX: Record<PhaseView['talkTone'], object> = {
   quiet: { bgcolor: CALL.control, color: CALL.muted },
-  primary: { bgcolor: CALL.accent, color: '#fff', '&:hover': { bgcolor: CALL.accent, filter: 'brightness(1.1)' } },
-  recording: { bgcolor: CALL.rec, color: '#fff', '&:hover': { bgcolor: CALL.rec, filter: 'brightness(1.1)' } },
+  primary: { bgcolor: CALL.accent, color: CALL.onStatus, '&:hover': { bgcolor: CALL.accent, filter: 'brightness(1.1)' } },
+  recording: { bgcolor: CALL.rec, color: CALL.onStatus, '&:hover': { bgcolor: CALL.rec, filter: 'brightness(1.1)' } },
 }
 
 interface Props {
