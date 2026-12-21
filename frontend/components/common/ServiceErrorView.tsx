@@ -42,7 +42,7 @@ const COPY: Record<ServiceErrorKind, { label: string; title: string; body: Recor
     label: 'ページが見つかりません',
     title: 'ページが見つかりません',
     body: {
-      student: 'お探しのページは移動したか、URLが違う可能性があります。左のメニューかトップから探してください。',
+      student: 'お探しのページは移動したか、URLが違う可能性があります。トップから探してください。',
       staff: 'お探しのページは移動したか、URLが違う可能性があります。トップから探してください。',
     },
   },
