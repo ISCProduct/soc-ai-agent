@@ -77,7 +77,18 @@ func (s *AuthService) Login(req LoginRequest, tenantOrgID uint) (*AuthResponse, 
 				user.Password = previous
 				log.Printf("[AuthService] failed to save rehashed password user_id=%d: %v", user.ID, err)
 			} else if !saved {
-				user.Password = previous
+				// 読んだ後にハッシュが替わった。同じ利用者の同時のログイン（二重送信・2台の端末）が先に再ハッシュを
+				// 保存したか、パスワードが替わった（再設定の確定）。読み直して、入力のパスワードを今のハッシュで確かめ直し、
+				// 合えばそのハッシュで最終ログインを確定する（同時のログインを 401 にしない）。合わなければ拒否する
+				// （再設定の確定後に、古いパスワードで確かめたログインへトークンを出さない）。
+				current, err := s.userRepo.GetUserByID(user.ID)
+				if err != nil {
+					return nil, err
+				}
+				if current == nil || bcrypt.CompareHashAndPassword([]byte(current.Password), []byte(req.Password)) != nil {
+					return nil, errors.New("invalid email or password")
+				}
+				user.Password = current.Password
 			}
 		}
 	}

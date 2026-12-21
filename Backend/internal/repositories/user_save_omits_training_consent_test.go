@@ -246,6 +246,62 @@ func TestAdminUpdateUser_NoChangesChecksLiveRow(t *testing.T) {
 	}
 }
 
+// 同じ値を同じミリ秒内に書き直すと MySQL の変更行数は 0 になる。そのときは未退会の行を数え直し、
+// 行があれば成功、無ければ（退会済み）失敗にする（SOCAIAGENT-968 のレビュー）。
+func TestUserUpdates_ZeroRowsAffectedChecksLiveRow(t *testing.T) {
+	name := "同じ名前"
+	tests := []struct {
+		name   string
+		count  int
+		wantOK bool
+	}{
+		{"値が変わらず0件でも、未退会の行があれば成功", 1, true},
+		{"退会済み（行が無い）なら失敗", 0, false},
+	}
+	calls := map[string]func(r *UserRepository) (bool, error){
+		"AdminUpdateUser": func(r *UserRepository) (bool, error) {
+			return r.AdminUpdateUser(context.Background(), 9, repository.AdminUserChanges{Name: &name})
+		},
+		"UpdateProfile": func(r *UserRepository) (bool, error) {
+			return r.UpdateProfile(context.Background(), 9, repository.ProfileChanges{Name: &name})
+		},
+	}
+	for method, call := range calls {
+		for _, tt := range tests {
+			t.Run(method+"/"+tt.name, func(t *testing.T) {
+				db, mock, rec := newRecordingDB(t)
+				mock.ExpectBegin()
+				mock.ExpectExec("UPDATE").WillReturnResult(sqlmock.NewResult(0, 0))
+				mock.ExpectCommit()
+				mock.ExpectQuery("SELECT").WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(tt.count))
+				ok, err := call(NewUserRepository(db))
+				if err != nil || ok != tt.wantOK {
+					t.Fatalf("ok=%v err=%v, want ok=%v", ok, err, tt.wantOK)
+				}
+				if got := rec.find("SELECT count(*) FROM `users` WHERE"); len(got) != 1 || !strings.Contains(got[0], "withdrawn_at IS NULL") {
+					t.Errorf("0 件のあとに未退会の行を数えていない: %v", rec.sqls)
+				}
+			})
+		}
+	}
+}
+
+// 1 件以上書けたときは、数え直さない（余計なクエリを出さない）。
+func TestUserUpdates_RowsAffectedSkipsCount(t *testing.T) {
+	name := "新しい名前"
+	db, mock, rec := newRecordingDB(t)
+	mock.ExpectBegin()
+	mock.ExpectExec("UPDATE").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+	ok, err := NewUserRepository(db).AdminUpdateUser(context.Background(), 9, repository.AdminUserChanges{Name: &name})
+	if err != nil || !ok {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	if got := rec.find("SELECT count(*)"); len(got) != 0 {
+		t.Errorf("書けたのに数え直している: %v", got)
+	}
+}
+
 // SOCAIAGENT-968 のレビュー: 各メソッドの WHERE 条件（読んだ後に状態が変わっていたら書かないための条件）を、
 // 本番の SQL で固定する。スタブ側で同じ条件を書き直したテストでは、条件を外しても落ちないため。
 func TestUserUpdates_WhereConditions(t *testing.T) {

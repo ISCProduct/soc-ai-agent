@@ -301,15 +301,24 @@ func putIfSet(fields map[string]any, column string, v *string) {
 
 // updateLiveUser は未退会の行に fields を書き、書けたら true を返す。
 // fields が空なら書かず、未退会の行があるかだけを返す（空の UPDATE は 0 件になり、退会と区別できないため）。
+// 書いた結果が 0 件のときも、未退会の行があるかを数え直す。MySQL の変更行数は「値が変わった行」の数で
+// （DSN に clientFoundRows が無い）、同じ値を同じミリ秒内（updated_at は datetime(3)）に書き直すと 0 になり、
+// そのままでは退会と取り違えて 409 にしてしまう。
 func (r *UserRepository) updateLiveUser(ctx context.Context, userID uint, fields map[string]any) (bool, error) {
-	q := r.db.WithContext(ctx).Model(&models.User{}).Where("id = ? AND withdrawn_at IS NULL", userID)
-	if len(fields) == 0 {
-		var n int64
-		err := q.Count(&n).Error
-		return n > 0, err
+	if len(fields) > 0 {
+		res := r.liveUser(ctx, userID).Updates(fields)
+		if res.Error != nil || res.RowsAffected > 0 {
+			return res.RowsAffected > 0, res.Error
+		}
 	}
-	res := q.Updates(fields)
-	return res.RowsAffected > 0, res.Error
+	var n int64
+	err := r.liveUser(ctx, userID).Count(&n).Error
+	return n > 0, err
+}
+
+// liveUser は未退会の userID の行に絞ったクエリを返す。
+func (r *UserRepository) liveUser(ctx context.Context, userID uint) *gorm.DB {
+	return r.db.WithContext(ctx).Model(&models.User{}).Where("id = ? AND withdrawn_at IS NULL", userID)
 }
 
 // PromoteGuestUser はゲストの本登録を、まだゲスト・非管理者・未退会の行に限って書く（SOCAIAGENT-721）。
