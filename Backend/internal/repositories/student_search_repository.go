@@ -45,17 +45,21 @@ func NewStudentSearchRepository(db *gorm.DB) *StudentSearchRepository {
 const defaultStudentSearchLimit = 30
 const maxStudentSearchLimit = 100
 
+// scoutVisibleStudentScope は企業への学生情報の公開条件をまとめる（users の別名は u）。
+func scoutVisibleStudentScope(q *gorm.DB) *gorm.DB {
+	return q.Where("u.allow_scout_visibility = ?", true).
+		Where("u.withdrawn_at IS NULL").
+		Where("u.role = ?", "student").
+		Where("u.is_guest = ?", false)
+}
+
 // visibleStudents は「企業に公開してよい学生」の基本条件を組み立てる。
 // スカウト公開に同意済み・未退会・学生ロール・非ゲストのみを対象とし、
 // 全ての検索経路（一覧/セマンティック検索/詳細）がこの条件を通る。
 func (r *StudentSearchRepository) visibleStudents(companyID uint, f StudentSearchFilters) *gorm.DB {
-	q := r.db.Table("users AS u").
+	q := scoutVisibleStudentScope(r.db.Table("users AS u").
 		Joins("LEFT JOIN user_preferences AS up ON up.user_id = u.id").
-		Joins("LEFT JOIN industries AS i ON i.id = up.desired_industry_id").
-		Where("u.allow_scout_visibility = ?", true).
-		Where("u.withdrawn_at IS NULL").
-		Where("u.role = ?", "student").
-		Where("u.is_guest = ?", false)
+		Joins("LEFT JOIN industries AS i ON i.id = up.desired_industry_id"))
 
 	if f.IndustryID > 0 {
 		// 親業界が指定された場合は直下の子業界の希望者も拾う。

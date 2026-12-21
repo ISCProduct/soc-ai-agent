@@ -39,12 +39,12 @@ test.describe('履歴書リマインダーカード', () => {
   test('未提出のときリマインダーが表示される', async ({ page }) => {
     await mockResumeStatus(page, { has_document: false, latest_score: null, needs_attention: true })
 
+    await page.setViewportSize({ width: 375, height: 812 })
     await page.goto('/')
     await expect(reminderAlert(page)).toContainText('履歴書がまだ作成されていません')
-    await expect(reminderAlert(page).getByRole('link', { name: '履歴書を確認する' })).toHaveAttribute(
-      'href',
-      '/resume',
-    )
+    const link = reminderAlert(page).getByRole('link', { name: '履歴書を確認する' })
+    await expect(link).toHaveAttribute('href', '/resume')
+    await expect(link).toHaveCSS('font-size', '14px')
   })
 
   test('アップ済みでレビュー未実施ならレビューを促す', async ({ page }) => {
