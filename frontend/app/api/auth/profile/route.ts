@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { extractUserAuthHeaders } from '@/lib/api-proxy'
+import { extractUserAuthHeaders, termsConsentErrorResponse } from '@/lib/api-proxy'
 import { rejectCrossSiteSessionPost } from '@/lib/auth/session-request'
 import { respondWithStudentSession } from '@/lib/auth/issue-session'
 
@@ -35,7 +35,7 @@ async function handleProfile(request: NextRequest) {
       })
       const retryText = await retryResponse.text()
       if (!retryResponse.ok) {
-        return NextResponse.json(
+        return termsConsentErrorResponse(retryResponse.status, retryText) ?? NextResponse.json(
           { error: retryText || 'Failed to update profile' },
           { status: retryResponse.status }
         )
@@ -47,7 +47,7 @@ async function handleProfile(request: NextRequest) {
 
     const text = await response.text()
     if (!response.ok) {
-      return NextResponse.json({ error: text || 'Failed to update profile' }, { status: response.status })
+      return termsConsentErrorResponse(response.status, text) ?? NextResponse.json({ error: text || 'Failed to update profile' }, { status: response.status })
     }
 
     let data

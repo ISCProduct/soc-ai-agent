@@ -10,6 +10,9 @@ describe('middleware: 利用規約の再同意', () => {
 
   it.each([
     ['/results?session_id=42', 'student', `user_id=1; user_token=${token}`, 'X-User-Token'],
+    ['/interview?company_name=Example&company_id=42', 'student', `user_id=1; user_token=${token}`, 'X-User-Token'],
+    ['/es-rewrite?company_name=Example', 'student', `user_id=1; user_token=${token}`, 'X-User-Token'],
+    ['/profile?calendar_connected=1', 'student', `user_id=1; user_token=${token}`, 'X-User-Token'],
     ['/company-portal/jobs', 'company', `company_user_id=1; company_user_token=${token}`, 'X-Company-User-Token'],
   ])('未同意の %s を同意画面に誘導する', async (path, portal, cookie, header) => {
     const fetchMock = jest.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ required: true }) })
@@ -50,6 +53,35 @@ describe('middleware: 利用規約の再同意', () => {
     expect(response.headers.get('location')).toBeNull()
     expect(response.headers.get('set-cookie')).toBeNull()
     expect(response.headers.get('x-middleware-request-x-company-user-token')).toBe(token)
+  })
+
+  it.each([
+    ['/interview', `user_id=1; user_token=${token}`, 'x-user-token'],
+    ['/company-portal/students', `company_user_id=1; company_user_token=${token}`, 'x-company-user-token'],
+  ])('503 の間も %s を同意画面へ送らず認証情報を保持する', async (path, cookie, header) => {
+    global.fetch = jest.fn().mockResolvedValue(new Response('<html>Service Unavailable</html>', { status: 503 }))
+    const response = await middleware(new NextRequest(`http://localhost:3000${path}`, { headers: { cookie } }))
+    expect(response.headers.get('location')).toBeNull()
+    expect(response.headers.get('set-cookie')).toBeNull()
+    expect(response.headers.get(`x-middleware-request-${header}`)).toBe(token)
+  })
+
+  it('先読みの GET は規約状態を問い合わせない', async () => {
+    const fetchMock = jest.fn()
+    global.fetch = fetchMock
+    const response = await middleware(new NextRequest('http://localhost:3000/profile', {
+      headers: { cookie: `user_id=1; user_token=${token}`, 'next-router-prefetch': '1' },
+    }))
+    expect(response.headers.get('location')).toBeNull()
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('SSR へ実際の戻り先を渡し、クライアント指定のヘッダーを上書きする', async () => {
+    global.fetch = jest.fn().mockResolvedValue(new Response(null, { status: 503 }))
+    const response = await middleware(new NextRequest('http://localhost:3000/interview?company_id=42', {
+      headers: { cookie: `user_id=1; user_token=${token}`, 'X-Terms-Return-Path': '//evil.example' },
+    }))
+    expect(response.headers.get('x-middleware-request-x-terms-return-path')).toBe('/interview?company_id=42')
   })
 })
 

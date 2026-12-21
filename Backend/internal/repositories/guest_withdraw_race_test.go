@@ -3,6 +3,7 @@ package repositories
 import (
 	"Backend/domain/repository"
 	"Backend/internal/models"
+	"Backend/internal/terms"
 	"context"
 	"errors"
 	"regexp"
@@ -100,5 +101,32 @@ func TestPromoteGuestUser_退会済みなら更新しない(t *testing.T) {
 	}
 	if ok {
 		t.Fatal("0件なのに true")
+	}
+}
+
+func TestPromoteGuestUser_同意の保存失敗時は昇格も巻き戻す(t *testing.T) {
+	for _, writeFails := range []bool{false, true} {
+		db, mock := newWithdrawalTestDB(t)
+		user := &models.User{ID: 9, Email: "a@example.com", Password: "hash", Name: "太郎", RegistrationConsent: terms.Versions{Terms: "2026-12-21", Privacy: terms.PrivacyVersion}}
+		mock.ExpectBegin()
+		mock.ExpectExec(regexp.QuoteMeta("UPDATE `users` SET")).WillReturnResult(sqlmock.NewResult(0, 1))
+		insert := mock.ExpectExec("INSERT INTO `terms_consents`").WithArgs(
+			models.TermsSubjectUser, uint(9), "terms", user.RegistrationConsent.Terms, sqlmock.AnyArg(),
+			models.TermsSubjectUser, uint(9), "privacy", user.RegistrationConsent.Privacy, sqlmock.AnyArg(),
+		)
+		if writeFails {
+			insert.WillReturnError(errors.New("consent write failed"))
+			mock.ExpectRollback()
+		} else {
+			insert.WillReturnResult(sqlmock.NewResult(1, 2))
+			mock.ExpectCommit()
+		}
+		ok, err := NewUserRepository(db).PromoteGuestUser(context.Background(), user)
+		if ok == writeFails || (err != nil) != writeFails {
+			t.Fatalf("writeFails=%t: ok=%t err=%v", writeFails, ok, err)
+		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

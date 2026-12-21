@@ -1,6 +1,7 @@
 package repositories
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -15,6 +16,31 @@ import (
 	sqlmock "github.com/DATA-DOG/go-sqlmock"
 	mysqldriver "github.com/go-sql-driver/mysql"
 )
+
+func TestAcceptInvite_RecordsConsentOnlyWhenActivated(t *testing.T) {
+	for _, rows := range []int64{0, 1} {
+		db, mock := newCompanyOwnerTestDB(t)
+		_, user := newOwnerFixtures()
+		user.ID = 5
+		user.RegistrationConsent = terms.Versions{Terms: "2026-12-21", Privacy: terms.PrivacyVersion}
+		mock.ExpectBegin()
+		mock.ExpectExec("UPDATE `company_users` SET").WillReturnResult(sqlmock.NewResult(0, rows))
+		if rows == 1 {
+			mock.ExpectExec("INSERT INTO `terms_consents`").WithArgs(
+				models.TermsSubjectCompanyUser, uint(5), "terms", user.RegistrationConsent.Terms, sqlmock.AnyArg(),
+				models.TermsSubjectCompanyUser, uint(5), "privacy", user.RegistrationConsent.Privacy, sqlmock.AnyArg(),
+			).WillReturnResult(sqlmock.NewResult(8, 2))
+		}
+		mock.ExpectCommit()
+		ok, err := NewCompanyUserRepository(db).AcceptInvite(context.Background(), user, "test-hash")
+		if err != nil || ok != (rows == 1) {
+			t.Fatalf("rows=%d: ok=%t err=%v", rows, ok, err)
+		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
 
 // 企業とオーナーの同時作成(CreateOwnerWithCompany)のテスト。
 // 担当者が企業に紐づかないまま保存されたり、片方だけ残ったりすると、

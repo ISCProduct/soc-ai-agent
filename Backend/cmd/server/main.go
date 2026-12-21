@@ -321,7 +321,8 @@ func main() {
 	authService.SetResendLimiter(middleware.VerificationResendEmailRateLimiter)
 	skillScoreService := skillscore.NewSkillScoreService(skillScoreRepo)
 	githubService := github.NewGitHubService(githubRepo, skillScoreService, aiClient)
-	oauthService := oauth.NewOAuthService(userRepo, oauthConfig, githubService)
+	termsPolicy := terms.FromEnvironment()
+	oauthService := oauth.NewOAuthService(userRepo, oauthConfig, githubService, termsPolicy)
 	oauthService.SetRefreshTokenService(refreshTokenService)
 	chatService := chat.NewChatService(aiClient, questionWeightRepo, chatMessageRepo, userWeightScoreRepo, aiGeneratedQuestionRepo, predefinedQuestionRepo, jobCategoryRepo, userRepo, userEmbeddingRepo, jobEmbeddingRepo, phaseRepo, progressRepo, sessionValidationRepo, conversationContextRepo)
 	chatService.SetGrowthRecorder(growthRecorder)
@@ -473,7 +474,7 @@ func main() {
 	oauthService.SetTenantBinder(tenantBinder)
 	// ルートでのログインを学園のサブドメインへ受け渡すコードも、OAuth と同じ保管先に置く（SOCAIAGENT-988）
 	oauthCodes := auth.NewOAuthCodeStore(rdb)
-	authController := authcontrollers.NewAuthController(authService, cfg.UserSecret)
+	authController := authcontrollers.NewAuthController(authService, cfg.UserSecret, termsPolicy)
 	authController.SetOAuthCodeStore(oauthCodes)
 	oauthController := authcontrollers.NewOAuthController(oauthService, organizationService, oauthCodes)
 	chatController := chatcontrollers.NewChatController(chatService, matchingService, analysisService, userRepo, emailService)
@@ -615,7 +616,7 @@ func main() {
 	if qClient != nil {
 		companyUserService.SetJobEnqueuer(qClient)
 	}
-	companyAuthController := companycontrollers.NewCompanyAuthController(companyUserService)
+	companyAuthController := companycontrollers.NewCompanyAuthController(companyUserService, termsPolicy)
 	companyPortalController := companycontrollers.NewCompanyPortalController(companyUserService)
 	adminCompanyUserController := companycontrollers.NewAdminCompanyUserController(companyUserService)
 	releaseNoteService := release.NewReleaseNoteService(repositories.NewReleaseNoteRepository(db), userRepo, aiClient)
@@ -706,7 +707,7 @@ func main() {
 
 	// APIルートグループ
 	api := e.Group("/api")
-	routes.SetupTermsRoutes(api, terms.FromEnvironment(), repositories.NewTermsConsentRepository(db),
+	routes.SetupTermsRoutes(e, api, termsPolicy, repositories.NewTermsConsentRepository(db),
 		cfg.UserSecret, userDeletionService, organizationService, cfg.CompanyUserSecret, companyUserRepo)
 
 	// ルーティング設定

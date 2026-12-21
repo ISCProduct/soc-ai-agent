@@ -5,6 +5,32 @@ import { termsAuthHeaders } from '@/lib/terms'
 
 type Context = { params: Promise<{ action: string }> }
 
+const maxConsentBodyBytes = 4096
+
+async function readConsentBody(request: NextRequest): Promise<ArrayBuffer | null> {
+  if (Number(request.headers.get('content-length')) > maxConsentBodyBytes) return null
+  const reader = request.body?.getReader()
+  const buffer = new Uint8Array(maxConsentBodyBytes)
+  let length = 0
+  if (reader) {
+    try {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        if (length + value.byteLength > maxConsentBodyBytes) {
+          void reader.cancel().catch(() => {})
+          return null
+        }
+        buffer.set(value, length)
+        length += value.byteLength
+      }
+    } finally {
+      reader.releaseLock()
+    }
+  }
+  return buffer.buffer.slice(0, length)
+}
+
 async function forward(request: NextRequest, action: string) {
   const portal = request.nextUrl.searchParams.get('portal') === 'company' ? 'company' : 'student'
   const headers = action === 'current' || action === 'document'
@@ -12,10 +38,14 @@ async function forward(request: NextRequest, action: string) {
     : termsAuthHeaders(request.headers, portal)
   if (request.method === 'POST') headers.set('Content-Type', 'application/json')
   try {
+    const body = request.method === 'POST' ? await readConsentBody(request) : undefined
+    if (body === null) {
+      return NextResponse.json({ error: '同意情報が大きすぎます。' }, { status: 413 })
+    }
     const response = await fetch(`${SERVER_BACKEND_URL}/api/terms/${action}`, {
       method: request.method,
       headers,
-      body: request.method === 'POST' ? await request.arrayBuffer() : undefined,
+      body,
       signal: AbortSignal.timeout(5_000),
       cache: 'no-store',
     })

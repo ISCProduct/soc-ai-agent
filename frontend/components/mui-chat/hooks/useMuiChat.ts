@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { sendChatMessage, getChatHistory, type ChatRequest, type ChatResponse } from '@/lib/api'
 import type { ConsultIntent } from '@/lib/career-consult'
 import { CHAT_TOO_LONG_MESSAGE, UserFacingApiError, gatewayErrorPath } from '@/lib/user-facing-error'
+import { TermsConsentRequiredError, termsConsentPath } from '@/lib/terms'
 import { authService } from '@/lib/auth'
 import { buildResultsPath, getResultsSessionContext } from '@/lib/results-navigation'
 import { buildChoiceOutgoingMessage, resolveChatOutgoingMessage } from '@/lib/chat-choices'
@@ -95,7 +96,11 @@ export function useMuiChat() {
   }, [router])
 
   const isSessionExpiredError = (error: unknown): boolean =>
-    error instanceof UserFacingApiError && (error.status === 401 || error.status === 403)
+    !(error instanceof TermsConsentRequiredError) && error instanceof UserFacingApiError && (error.status === 401 || error.status === 403)
+
+  const redirectToTermsConsent = (error: TermsConsentRequiredError) => {
+    if (!error.redirectHandled) router.replace(termsConsentPath(window.location.pathname + window.location.search, 'student'))
+  }
 
   const applyHistoryOrGreeting = useCallback((history: Awaited<ReturnType<typeof getChatHistory>>) => {
     setHistoryLoadError(null)
@@ -174,6 +179,10 @@ export function useMuiChat() {
     try {
       await loadChatHistory(sessionId)
     } catch (error) {
+      if (error instanceof TermsConsentRequiredError) {
+        redirectToTermsConsent(error)
+        return
+      }
       if (isSessionExpiredError(error)) {
         redirectToLoginForExpiredSession()
         return
@@ -224,6 +233,10 @@ export function useMuiChat() {
       try {
         await loadChatHistory(storedSessionId)
       } catch (error) {
+        if (error instanceof TermsConsentRequiredError) {
+          redirectToTermsConsent(error)
+          return
+        }
         if (isSessionExpiredError(error)) {
           redirectToLoginForExpiredSession()
           return
@@ -401,6 +414,15 @@ export function useMuiChat() {
         return newMessages
       })
     } catch (error) {
+      if (error instanceof TermsConsentRequiredError) {
+        try {
+          saveUnsentDraft(sessionStorage, messageText, authService.getStoredUser()?.user_id)
+        } catch {
+          // ストレージが使えない場合も同意画面へ進む。
+        }
+        redirectToTermsConsent(error)
+        return
+      }
       if (isSessionExpiredError(error)) {
         redirectToLoginForExpiredSession()
         return

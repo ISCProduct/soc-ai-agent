@@ -175,8 +175,4 @@ done
 
 ## 利用規約の公開・改定（SOCAIAGENT-896）
 
-運営承認済みの本文と施行日を揃えて設定する。既存利用者への再同意は事前告知後に有効化する。
-
-- staging は既存の `soc-stg/app-env`（実際の名前は `<project_name>/app-env`）の JSON に、`terms_version`（YYYY-MM-DD）、`terms_body_base64`（UTF-8 の本文を改行なしの Base64 にした文字列）、`terms_reconsent_enabled`（文字列の `true` または `false`）をまとめて設定する。他のキーを保持して更新する。新規インスタンスは起動時、稼働中インスタンスは次回デプロイ時に読み込む。
-- 本番は Terraform の `terms_version`、`terms_body`（プレーンテキスト）、`terms_reconsent_enabled` を設定し、タスク定義を反映する。
-- 未公開の初期値は版と本文が空、再同意は無効。再同意のみ止める場合はフラグを `false` にして反映する。反映後は `/api/terms/current` と `/api/terms/document` で版・本文の一致を確認する。
+[利用規約の公開・改定手順](terms-publication.md) を参照する。

@@ -32,6 +32,7 @@ type OAuthService struct {
 	oauthConfig   *config.OAuthConfig
 	githubService *github.GitHubService
 	refreshTokens *refreshtoken.RefreshTokenService
+	termsPolicy   terms.Policy
 	// binder はメールのドメインから学園に結び付け、学園のサブドメインへ移すかを決める（SOCAIAGENT-988）。
 	binder *tenantbinding.Binder
 }
@@ -59,11 +60,12 @@ func (s *OAuthService) issueRefreshToken(userID uint) string {
 	return token
 }
 
-func NewOAuthService(userRepo repository.UserRepository, oauthConfig *config.OAuthConfig, githubService *github.GitHubService) *OAuthService {
+func NewOAuthService(userRepo repository.UserRepository, oauthConfig *config.OAuthConfig, githubService *github.GitHubService, termsPolicy terms.Policy) *OAuthService {
 	return &OAuthService{
 		userRepo:      userRepo,
 		oauthConfig:   oauthConfig,
 		githubService: githubService,
+		termsPolicy:   termsPolicy,
 	}
 }
 
@@ -224,7 +226,7 @@ func (s *OAuthService) HandleGoogleCallback(ctx context.Context, code string, te
 			Email:               userInfo.Email,
 			Name:                userInfo.Name,
 			OAuthProvider:       "google",
-			TermsInitialPending: terms.PolicyFromContext(ctx).Published(),
+			TermsInitialPending: s.termsPolicy.Published(),
 			OAuthID:             userInfo.ID,
 			AvatarURL:           userInfo.Picture,
 			IsGuest:             false,
@@ -348,7 +350,7 @@ func (s *OAuthService) HandleGitHubCallback(ctx context.Context, code string, te
 			Email:               email,
 			Name:                name,
 			OAuthProvider:       "github",
-			TermsInitialPending: terms.PolicyFromContext(ctx).Published(),
+			TermsInitialPending: s.termsPolicy.Published(),
 			OAuthID:             oauthID,
 			AvatarURL:           userInfo.AvatarURL,
 			IsGuest:             false,

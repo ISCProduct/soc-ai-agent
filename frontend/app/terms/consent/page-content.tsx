@@ -7,12 +7,16 @@ import { TermsConsentField, useTermsConsent } from '@/components/auth/TermsConse
 import { Alert } from '@/components/common/Alert'
 import { authService } from '@/lib/auth'
 import { companyAuthService } from '@/lib/company/auth'
+import { DeleteAccountDialog } from '@/components/profile/DeleteAccountDialog'
+import { TrainingConsentCard } from '@/components/profile/TrainingConsentCard'
+import { useDeleteAccount } from '@/app/profile/useDeleteAccount'
 import type { TermsPortal } from '@/lib/terms'
 
 export function TermsConsentPageContent({ portal, returnPath }: { portal: TermsPortal; returnPath: string }) {
   const consent = useTermsConsent(`/api/terms/status?portal=${portal}`)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const deleteAccount = useDeleteAccount()
   const login = portal === 'company' ? '/company-portal/sign-in' : '/login'
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -81,10 +85,30 @@ export function TermsConsentPageContent({ portal, returnPath }: { portal: TermsP
                 <Button onClick={logout} disabled={busy}>ログアウト</Button>
                 <Button component={NextLink} href="/contact">お問い合わせ</Button>
               </Stack>
+              {portal === 'student' && consent.state.kind !== 'loading' && (
+                <Box sx={{ mt: 2, pt: 2, borderTop: '1px solid', borderColor: 'divider' }}>
+                  <Typography variant="body2" color="text.secondary">規約に同意しなくても、退会や学習利用への同意の取り消しができます。</Typography>
+                  <Button color="error" sx={{ mt: 1 }} onClick={deleteAccount.openDialog} disabled={busy}>退会する</Button>
+                </Box>
+              )}
             </Box>
           )}
         </CardContent>
       </Card>
+      {portal === 'student' && !needsLogin && consent.state.kind !== 'loading' && (
+        <Box sx={{ mt: 2 }}>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>学習利用への同意を取り消すには、スイッチをオフにしてください。</Typography>
+          <TrainingConsentCard revokeOnly disabled={busy || deleteAccount.deleting} />
+          <DeleteAccountDialog
+            open={deleteAccount.open}
+            deleting={deleteAccount.deleting}
+            error={deleteAccount.error}
+            onDismissError={deleteAccount.dismissError}
+            onClose={deleteAccount.close}
+            onConfirm={deleteAccount.confirm}
+          />
+        </Box>
+      )}
     </Container>
   )
 }

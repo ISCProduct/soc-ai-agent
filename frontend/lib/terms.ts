@@ -1,5 +1,9 @@
+import { safeReturnPath, TermsConsentRequiredError } from '@/lib/user-facing-error'
+export { TermsConsentRequiredError } from '@/lib/user-facing-error'
+
 export type TermsVersions = { terms_version: string; privacy_version: string }
 export type TermsPortal = 'student' | 'company'
+export const TERMS_RETURN_PATH_HEADER = 'X-Terms-Return-Path'
 
 export class TermsVersionError extends Error {
   constructor() {
@@ -7,18 +11,10 @@ export class TermsVersionError extends Error {
   }
 }
 
-export class TermsConsentRequiredError extends Error {
-  constructor() {
-    super('最新版の利用規約とプライバシーポリシーへの同意が必要です。')
-  }
-}
-
 // middleware の同意状態取得に失敗しても、保護 API の応答から同意画面へ誘導する。
 export function redirectCompanyTermsConsent(error: unknown, replace: (href: string) => void): boolean {
   if (!(error instanceof TermsConsentRequiredError)) return false
-  const returnPath = termsReturnPath(window.location.pathname + window.location.search, 'company')
-  const params = new URLSearchParams({ portal: 'company', returnTo: returnPath })
-  replace(`/terms/consent?${params}`)
+  if (!error.redirectHandled) replace(termsConsentPath(window.location.pathname + window.location.search, 'company'))
   return true
 }
 
@@ -45,20 +41,22 @@ export function termsPagePortal(path: string): TermsPortal | null {
 }
 
 export function termsReturnPath(path: string | null, portal: TermsPortal) {
-  // 想定外のホスト名や別ポータルに遷移せず、元の画面かポータルのトップに戻る。
-  if (path) {
-    const [pathname, query] = path.split('?')
-    if (/^\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+$/.test(pathname) && termsPagePortal(pathname) === portal) {
-      const input = new URLSearchParams(query)
-      const knownKeys = pathname === '/correlation-diagram' ? ['company_id', 'diagram_type']
-        : pathname === '/results' ? ['session_id'] : []
-      const kept = new URLSearchParams()
-      for (const key of knownKeys) {
-        const value = input.get(key)
-        if (value && /^[a-zA-Z0-9_-]{1,80}$/.test(value)) kept.set(key, value)
-      }
-      return kept.size ? `${pathname}?${kept}` : pathname
+  const safe = safeReturnPath(path)
+  if (safe) {
+    try {
+      // 正規化・デコード後のパスでもポータルの境界を確認する。
+      const origin = 'https://return.invalid'
+      const url = new URL(safe, origin)
+      const decoded = new URL(decodeURIComponent(url.pathname), origin)
+      if (url.origin === origin && decoded.origin === origin &&
+          termsPagePortal(url.pathname) === portal && termsPagePortal(decoded.pathname) === portal) return safe
+    } catch {
+      // 不正なパーセントエンコードはトップに戻す。
     }
   }
   return portal === 'company' ? '/company-portal' : '/'
+}
+
+export function termsConsentPath(path: string, portal: TermsPortal): string {
+  return `/terms/consent?${new URLSearchParams({ portal, returnTo: termsReturnPath(path, portal) })}`
 }

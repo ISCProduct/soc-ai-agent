@@ -2,7 +2,6 @@
 package terms
 
 import (
-	"context"
 	"encoding/base64"
 	"errors"
 	"os"
@@ -61,15 +60,4 @@ func (p Policy) Registration(input Versions) (Versions, error) {
 		return Versions{}, ErrVersionsRequired
 	}
 	return input, nil
-}
-
-type policyKey struct{}
-
-func WithPolicy(ctx context.Context, policy Policy) context.Context {
-	return context.WithValue(ctx, policyKey{}, policy)
-}
-
-func PolicyFromContext(ctx context.Context) Policy {
-	policy, _ := ctx.Value(policyKey{}).(Policy)
-	return policy
 }
