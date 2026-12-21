@@ -446,6 +446,11 @@ jobs:
               if [ -f .env ] && ! grep -q ^TTS_PROVIDER= .env; then
                 echo "TTS_PROVIDER=polly" >> .env
               fi
+              # 面接の会話 Realtime 実験。staging 確認のあいだだけオンにする。
+              # 既にキーがあるときは触らない（手で false に戻した値を上書きしない）。
+              if [ -f .env ] && ! grep -q ^INTERVIEW_REALTIME_EXPERIMENT= .env; then
+                echo "INTERVIEW_REALTIME_EXPERIMENT=true" >> .env
+              fi
               df -h /
               # アプリを動かしたまま先に pull する。変更のないイメージは取得されないので、
               # 停止時間は down から up までの間だけになる(#678)。

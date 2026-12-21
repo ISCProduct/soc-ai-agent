@@ -20,8 +20,8 @@ export function applyLabel(company: Pick<Company, 'isApplied'>, closed: boolean,
 
 /** 主操作以外は下線つきのリンクにする（Figma: 診断結果 改善案 v4）。タップ領域は44px確保する。 */
 const linkSx = {
+  typography: 'button',
   color: UI.ink,
-  fontSize: 15,
   fontWeight: 400,
   textDecoration: 'underline',
   textUnderlinePosition: 'from-font',
@@ -49,10 +49,10 @@ export function CompanyActions({ company, ctx }: { company: Company; ctx: Compan
     <Box sx={{ display: 'flex', flexDirection: { xs: 'column', md: 'row' }, alignItems: { xs: 'stretch', md: 'center' }, columnGap: 3, rowGap: 0.5, pt: 0.75 }}>
       <Button
         variant="contained"
-        endIcon={<ArrowForward aria-hidden sx={{ fontSize: 16 }} />}
+        endIcon={<ArrowForward aria-hidden sx={{ width: 16, height: 16 }} />}
         onClick={() => ctx.onSelectCompany(company)}
         aria-label={`${company.name}の詳細を見る`}
-        sx={{ backgroundColor: UI.mark, boxShadow: 'none', fontSize: 15, fontWeight: 700, minHeight: 44, px: 2.25, borderRadius: '6px', whiteSpace: 'nowrap' }}
+        sx={{ typography: 'button', backgroundColor: UI.mark, boxShadow: 'none', fontWeight: 700, minHeight: 44, px: 2.25, borderRadius: '6px', whiteSpace: 'nowrap' }}
       >
         詳しく見る
       </Button>

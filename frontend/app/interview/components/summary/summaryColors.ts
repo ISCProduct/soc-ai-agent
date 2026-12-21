@@ -1,13 +1,16 @@
-import { UI } from '@/lib/design/tokens'
+import type { StudentThemeMode } from '@/lib/student-theme'
+import { summaryColors } from '../../callTokens'
 
-export function getSummaryColors(isDark: boolean) {
+export function getSummaryColors(mode: StudentThemeMode, surface: 'light' | 'dark') {
+  const colors = summaryColors(mode, surface)
   return {
-    isDark,
-    paperBg: isDark ? UI.nightPanel : '#fff',
-    paperBorder: isDark ? '1px solid rgba(255,255,255,0.08)' : `1px solid ${UI.ruleSoft}`,
-    textPrimary: isDark ? UI.nightInk : UI.ink,
-    textSecondary: isDark ? UI.nightSoft : UI.inkSoft,
-    textMuted: isDark ? UI.nightMuted : UI.inkFaint,
+    ...colors,
+    isDark: surface === 'dark',
+    paperBg: colors.paper,
+    paperBorder: `1px solid ${colors.border}`,
+    textPrimary: colors.ink,
+    textSecondary: colors.soft,
+    textMuted: colors.muted,
   }
 }
 

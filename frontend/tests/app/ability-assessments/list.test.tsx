@@ -1,13 +1,12 @@
 /**
  * @jest-environment jsdom
  */
-import { fireEvent, render, screen } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import PageContent from '@/app/ability-assessments/page-content'
 import { abilityApi, type AbilitySummary } from '@/lib/ability'
 
-const back = jest.fn()
 jest.mock('next/navigation', () => ({
-  useRouter: () => ({ push: jest.fn(), back }),
+  useRouter: () => ({ push: jest.fn() }),
 }))
 jest.mock('@/lib/auth', () => ({ authService: { getUserFetchHeaders: () => ({}) } }))
 jest.mock('@/lib/ability', () => ({
@@ -32,7 +31,6 @@ describe('能力検査の一覧', () => {
     api.mockResolvedValue({ assessments: [item] })
     render(<PageContent />)
     expect(await screen.findByRole('heading', { name: '能力検査' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: '前の画面へ戻る' }))
-    expect(back).toHaveBeenCalled()
+    expect(screen.getByRole('link', { name: 'ホームへ戻る' })).toHaveAttribute('href', '/')
   })
 })

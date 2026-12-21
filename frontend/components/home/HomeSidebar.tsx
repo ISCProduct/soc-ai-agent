@@ -88,7 +88,7 @@ const NAV_ICONS: Record<string, React.ComponentType<SvgIconProps>> = {
   '/admin': AdminPanelSettings,
 }
 
-const sectionHeadingSx = { fontWeight: 600, fontSize: 13, lineHeight: 1.5, color: UI.inkSoft } as const
+const sectionHeadingSx = { typography: 'caption', fontWeight: 600, lineHeight: 1.5, color: UI.inkSoft } as const
 const hiddenScrollbarSx = {
   scrollbarWidth: 'none',
   '&::-webkit-scrollbar': { display: 'none' },
@@ -242,6 +242,7 @@ export function HomeSidebar({ user, onLogout, logoutPending = false, mobileOpen 
           onMobileClose?.()
         }}
         sx={{
+          typography: 'body1',
           display: 'flex',
           alignItems: 'center',
           gap: 1.5,
@@ -252,7 +253,6 @@ export function HomeSidebar({ user, onLogout, logoutPending = false, mobileOpen 
           textDecoration: 'none',
           bgcolor: current ? UI.markTint : 'transparent',
           color: current ? UI.mark : UI.ink,
-          typography: 'body1',
           fontWeight: current ? 700 : 400,
           '&:hover': { bgcolor: current ? UI.markTint : UI.tint },
           '&:focus-visible': { ...focusRingSx(), outlineOffset: `calc(-1 * var(${FOCUS_WIDTH_VAR}))` },
@@ -264,7 +264,7 @@ export function HomeSidebar({ user, onLogout, logoutPending = false, mobileOpen 
         <Box sx={{ flex: 1, minWidth: 0 }}>
           {label}
           {opts.secondary && (
-            <Typography component="span" sx={{ display: 'block', fontSize: 12, color: UI.inkSoft, fontWeight: 400 }}>
+            <Typography variant="caption" component="span" sx={{ display: 'block', color: UI.inkSoft, fontWeight: 400 }}>
               {opts.secondary}
             </Typography>
           )}
@@ -284,8 +284,8 @@ export function HomeSidebar({ user, onLogout, logoutPending = false, mobileOpen 
         borderBottom: { xs: `1px solid ${UI.ruleSoft}`, md: 'none' },
       }}>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
-          <Avatar sx={{ width: 32, height: 32, flexShrink: 0, bgcolor: UI.markTint, color: UI.mark, fontSize: 16 }}>{user.is_guest ? 'G' : user.name.charAt(0).toUpperCase()}</Avatar>
-          <Typography noWrap sx={{ fontWeight: 600, fontSize: 14, lineHeight: 1.5, color: UI.ink }}>
+          <Avatar sx={{ width: 32, height: 32, flexShrink: 0, bgcolor: UI.markTint, color: UI.mark, typography: 'body1' }}>{user.is_guest ? 'G' : user.name.charAt(0).toUpperCase()}</Avatar>
+          <Typography noWrap sx={{ typography: 'subtitle2', fontWeight: 600, lineHeight: 1.5, color: UI.ink }}>
             {user.is_guest ? t('guestUser') : user.name}
           </Typography>
         </Box>
@@ -294,7 +294,7 @@ export function HomeSidebar({ user, onLogout, logoutPending = false, mobileOpen 
             onClick={onLogout}
             disabled={logoutPending}
             sx={{
-              minWidth: TOUCH_TARGET_MIN, minHeight: TOUCH_TARGET_MIN, p: 0.5, fontSize: { xs: 14, md: 16 },
+              minWidth: TOUCH_TARGET_MIN, minHeight: TOUCH_TARGET_MIN, p: 0.5, typography: { xs: 'button', md: 'body1' },
               fontWeight: 400, color: UI.inkSoft, textTransform: 'none', flexShrink: 0, whiteSpace: 'nowrap',
               '&:hover': { bgcolor: UI.tint },
             }}
@@ -346,7 +346,8 @@ export function HomeSidebar({ user, onLogout, logoutPending = false, mobileOpen 
             {showProgress && (
               <Typography
                 component="span"
-                sx={{ fontSize: 12, lineHeight: 1.5, fontWeight: 400, color: UI.inkSoft, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}
+                variant="caption"
+                sx={{ lineHeight: 1.5, fontWeight: 400, color: UI.inkSoft, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}
               >
                 {`判定の進み具合 ${progress.percent}%`}
               </Typography>

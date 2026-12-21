@@ -1,6 +1,7 @@
 'use client'
 
 import { useParams, useRouter } from 'next/navigation'
+import Link from 'next/link'
 import { useEffect, useState, useCallback, useRef } from 'react'
 import dynamic from 'next/dynamic'
 import {
@@ -177,8 +178,8 @@ export default function PageContent() {
             <Button variant="contained" onClick={() => void fetchCompanyDetail()}>
               再試行
             </Button>
-            <Button startIcon={<ArrowBackIcon />} variant="outlined" onClick={() => router.back()}>
-              戻る
+            <Button component={Link} href="/companies" startIcon={<ArrowBackIcon />} variant="outlined" sx={{ minHeight: 44 }}>
+              企業一覧へ戻る
             </Button>
           </Stack>
         </Stack>
@@ -191,8 +192,8 @@ export default function PageContent() {
       <Box sx={{ minHeight: 'var(--student-content-height, 100dvh)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         <Stack spacing={2} alignItems="center">
           <Typography variant="h5" fontWeight={700}>企業が見つかりません</Typography>
-          <Button startIcon={<ArrowBackIcon />} variant="contained" onClick={() => router.back()}>
-            戻る
+          <Button component={Link} href="/companies" startIcon={<ArrowBackIcon />} variant="contained" sx={{ minHeight: 44 }}>
+            企業一覧へ戻る
           </Button>
         </Stack>
       </Box>
@@ -207,8 +208,8 @@ export default function PageContent() {
     <Box sx={{ minHeight: 'var(--student-content-height, 100dvh)', bgcolor: 'background.default' }}>
       <Box sx={{ borderBottom: '1px solid', borderColor: 'divider', bgcolor: 'background.paper' }}>
         <Box sx={{ maxWidth: 1000, mx: 'auto', px: 2, py: 1.5 }}>
-          <Button startIcon={<ArrowBackIcon />} onClick={() => router.back()}>
-            一覧に戻る
+          <Button component={Link} href="/companies" startIcon={<ArrowBackIcon />} sx={{ minHeight: 44 }}>
+            企業一覧へ戻る
           </Button>
         </Box>
       </Box>
@@ -565,8 +566,8 @@ export default function PageContent() {
         </Card>
 
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} justifyContent="center" sx={{ mt: 4 }}>
-          <Button size="large" variant="contained" startIcon={<ArrowBackIcon />} onClick={() => router.back()}>
-            一覧に戻る
+          <Button component={Link} href="/companies" size="large" variant="contained" startIcon={<ArrowBackIcon />} sx={{ minHeight: 44 }}>
+            企業一覧へ戻る
           </Button>
           {company.website ? (
             <Button

@@ -262,6 +262,59 @@ export const interviewApi = {
     return res.json()
   },
 
+  async getRealtimeSessionInfo(): Promise<{ session_minutes: number; realtime_experiment: boolean }> {
+    const res = await interviewFetch(`/api/bff/realtime/session-info`)
+    if (!res.ok) throw new Error(extractApiErrorMessage(await res.text()))
+    const data = await res.json() as { session_minutes?: number; realtime_experiment?: boolean }
+    return { session_minutes: data.session_minutes ?? 10, realtime_experiment: data.realtime_experiment === true }
+  },
+
+  async createRealtimeCall(body: {
+    interview_id: number
+    sdp: string
+    company_name: string
+    company_reading: string
+    position: string
+    company_info: string
+    company_id: number
+    company_type: string
+    total_questions: number
+    stage: string
+    resume_reference: boolean
+    question_hints: string[]
+  }): Promise<string> {
+    const res = await interviewFetch(`/api/bff/realtime/call`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }, 30_000)
+    if (!res.ok) throw new Error(extractApiErrorMessage(await res.text()))
+    const data = await res.json() as { sdp?: string }
+    if (!data.sdp) throw new Error('面接の音声接続を開始できませんでした。')
+    return data.sdp
+  },
+
+  async saveRealtimeUtterance(sessionId: number, body: {
+    role: 'user' | 'ai'
+    text: string
+    client_utterance_id: string
+    company_name: string
+    company_reading: string
+    position: string
+    company_info: string
+    company_id: number
+    company_type: string
+    total_questions: number
+  }): Promise<{ text: string; instructions?: string; question_category?: string; is_deepening?: boolean; total_questions?: number }> {
+    const res = await interviewFetch(`/api/bff/interviews/${sessionId}/realtime-utterance`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }, 15_000)
+    if (!res.ok) throw new Error(extractApiErrorMessage(await res.text()))
+    return res.json()
+  },
+
   async createRealtimeToken(userId: number, interviewId: number): Promise<string> {
     const res = await interviewFetch(`/api/bff/realtime/token`, {
       method: 'POST',
