@@ -29,7 +29,7 @@ export const correlationMapSchema = z.object({
     direct_parent_ids: ids, direct_child_ids: ids, direct_child_total: z.number(),
     initial_child_limit: z.number(), initial_child_ids: ids, remaining_child_count: z.number(),
     truncated: z.boolean(), max_depth: z.number(), max_nodes: z.number(),
-    has_registered_business_partners: z.boolean().optional(),
+    has_registered_business_partners: z.boolean().optional(), business_truncated: z.boolean().optional(),
   }),
 })
 const comparedCompany = correlationNodeSchema.pick({
@@ -110,7 +110,4 @@ export function topBusinessTags(nodes: CorrelationNode[]): string[] {
 }
 export function businessText(node: Pick<CorrelationNode, 'main_business' | 'description' | 'short_business' | 'short_business_known'>): string {
   return node.main_business.trim() || node.description.trim() || (node.short_business_known ? node.short_business.trim() : '') || '事業内容はまだ登録されていません。'
-}
-export function safeSourceURL(value?: string): string | null {
-  try { const url = new URL(value ?? ''); return ['http:', 'https:'].includes(url.protocol) ? url.href : null } catch { return null }
 }

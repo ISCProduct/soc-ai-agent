@@ -72,6 +72,22 @@ jobs:
       - name: Run tests
         run: go test ./internal/... ./migrations/... ./test/... -v -race -timeout 300s
 
+      # Backend/scripts の Python（履歴書の文字抽出・注釈 PDF）のテスト。今まで CI で動いていなかった（SOCAIAGENT-1004）。
+      # PaddleOCR は重いので入れない（テストは OCR を偽物に差し替える）。
+      # 本番の PyMuPDF 1.20.2 は cp311 の wheel が無くソースビルドが要るため（Backend/Dockerfile の #1142）、
+      # wheel のある 3.10 で同じ版を使う。Pillow 13 は 3.10 に無いので 12 系に固定する（テストは注釈の描画位置だけを見る）。
+      - name: Set up Python (Backend/scripts)
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.10"
+
+      - name: 履歴書の文字抽出・注釈スクリプトのテスト
+        run: |
+          python -m pip install -q --only-binary=:all: \
+            "$(grep -E '^PyMuPDF==' scripts/requirements.txt)" "numpy==1.26.4" "Pillow==12.3.0" \
+            "$(grep -i '^pytest==' ../rag/requirements-dev.txt)"
+          python -m pytest -q -p no:cacheprovider scripts/test_resume_annotate.py
+
       - name: Format check
         run: |
           unformatted="$(gofmt -l .)"
@@ -157,6 +173,8 @@ jobs:
       # terraform apply 事前確認スクリプト（aws / gh をフェイクに差し替えて検証）。
       - name: tf-preflight の自己チェック
         run: ./infra/scripts/test/tf-preflight-test.sh
+      - name: tf-plan-summary の自己チェック
+        run: ./infra/scripts/test/tf-plan-summary-test.sh
 
       # 版番号の比較対象。checkout の既定は fetch-depth=1 で origin/develop を
       # 持たないため、ここで取得する。
@@ -283,6 +301,10 @@ jobs:
       - name: 運用アラート通知スクリプトのテスト
         run: ./automation/test/ops-notify-discord-test.sh
 
+      # ES 添削の週次評価（SOCAIAGENT-663）。未計測を成功扱いにしないことと、基準との比較。
+      - name: AI Bench の CI スクリプトのテスト
+        run: ./automation/test/aibench-ci-run-test.sh
+
       # Bind のエラー握りつぶし。#1064 は修正が入らないままクローズされた。
       - name: Bind エラー握りつぶしの検査
         run: ./automation/test/bind-error-check.sh
@@ -304,6 +326,11 @@ jobs:
       # 同じ穴が4イメージに残っていた（#1477）。
       - name: Dockerfile の非root実行の検査
         run: ./automation/test/dockerfile-nonroot-test.sh
+
+      # company-graph はローカルの compose.yml だけ。staging 用の定義へ戻すと
+      # 載せ忘れに見え、本番へ広げる入口になる（SOCAIAGENT-570）。
+      - name: company-graph をローカル専用にする検査
+        run: ./automation/test/company-graph-local-only-test.sh
 
       # 静的エラーページの文言と OGP。terraform が file() で読んで S3 へ配るので、
       # ここが崩れると本番の停止中案内がそのまま崩れる。検査自体は前からあったが

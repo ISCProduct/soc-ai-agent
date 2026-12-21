@@ -43,6 +43,10 @@ export interface LobbyScreenProps {
   /** 録画同意（画面内のチェックボックス）。false の間は開始できない */
   consentGiven: boolean
   onConsentChange: (checked: boolean) => void
+  /** 履歴書の参照の表示と選択を出すか（#2274） */
+  resumeReferenceVisible?: boolean
+  resumeReference?: boolean
+  onResumeReferenceChange?: (checked: boolean) => void
   onJoin: () => void
 }
 
@@ -54,7 +58,7 @@ export interface LobbyScreenProps {
  */
 export default function LobbyScreen(props: LobbyScreenProps) {
   return (
-    <Box sx={{ minHeight: '100vh', bgcolor: UI.paper, display: 'flex', flexDirection: 'column' }}>
+    <Box sx={{ minHeight: 'var(--student-content-height, 100dvh)', bgcolor: UI.paper, display: 'flex', flexDirection: 'column' }}>
       <LobbyHeader onBack={props.onBack} />
       <Box
         sx={{
@@ -100,6 +104,9 @@ export default function LobbyScreen(props: LobbyScreenProps) {
           focusGoal={props.focusGoal}
           consentGiven={props.consentGiven}
           onConsentChange={props.onConsentChange}
+          resumeReferenceVisible={props.resumeReferenceVisible}
+          resumeReference={props.resumeReference}
+          onResumeReferenceChange={props.onResumeReferenceChange}
           onJoin={props.onJoin}
           onBack={props.onBack}
         />

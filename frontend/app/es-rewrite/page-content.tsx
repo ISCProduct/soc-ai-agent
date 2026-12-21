@@ -156,7 +156,7 @@ function ESRewriteContent() {
   }, [reviewResult, reviewedOriginalText])
 
   return (
-    <Box sx={{ minHeight: '100vh', bgcolor: UI.paper }}>
+    <Box sx={{ minHeight: 'var(--student-content-height, 100dvh)', bgcolor: UI.paper }}>
       {/* 帯と区切り線は全幅のまま、中身だけ本文と同じ列に入れる（#1783）。
           padding は列ラッパーに置き、行のボックスは入力欄と同じ幅にする。 */}
       <EsRewriteHeader onBack={() => router.push('/')} />
@@ -201,6 +201,7 @@ function ESRewriteContent() {
             setCompanyName={setCompanyName}
             loading={loading}
             error={error}
+            onDismissError={() => setError(null)}
             onSubmit={mode === 'review' ? handleReview : handleRewrite}
           />
 

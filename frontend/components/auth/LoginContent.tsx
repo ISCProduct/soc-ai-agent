@@ -63,5 +63,12 @@ export function LoginContent() {
     router.push(authResponse.is_staff ? '/admin' : '/')
   }
 
-  return <LoginPage onAuthSuccess={handleAuthSuccess} initialTab={wantRegister ? 1 : 0} />
+  return (
+    <LoginPage
+      onAuthSuccess={handleAuthSuccess}
+      initialTab={wantRegister ? 1 : 0}
+      loginErrorCode={searchParams.get('error')}
+      reason={searchParams.get('reason')}
+    />
+  )
 }

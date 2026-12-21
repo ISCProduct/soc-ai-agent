@@ -2,7 +2,7 @@
 
 import { Suspense, type ReactNode } from 'react'
 import dynamic from 'next/dynamic'
-import { Box, CircularProgress } from '@mui/material'
+import { Box } from '@mui/material'
 import { PageLoading } from '@/components/common/PageLoading'
 import { CONTENT_MAX_WIDTH } from '@/lib/design/tokens'
 import { useResultsData } from './hooks/useResultsData'
@@ -21,9 +21,7 @@ import { LowMatchConfirmDialog } from '@/app/results/components/LowMatchConfirmD
 const CompanyDetailView = dynamic(() => import('./components/CompanyDetailView'), {
   ssr: false,
   loading: () => (
-    <Box sx={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-      <CircularProgress />
-    </Box>
+    <PageLoading message="企業情報を読み込み中" />
   ),
 })
 
@@ -66,6 +64,7 @@ function ResultsContent() {
     evaluatedCategories,
     minMatchedAxisCount,
     diagnosisConfidence,
+    preference,
     jobSuitabilityComment,
     suggestedRoles,
     scoreComment,
@@ -192,6 +191,7 @@ function ResultsContent() {
       evaluatedCategories={evaluatedCategories}
       minMatchedAxisCount={minMatchedAxisCount}
       diagnosisConfidence={diagnosisConfidence}
+      preference={preference}
       analysisScores={analysisScores}
       scoreComment={scoreComment}
       analysisError={analysisError}
@@ -232,16 +232,7 @@ function ResultsContent() {
 
 export default function PageContent() {
   return (
-    <Suspense fallback={
-      <Box sx={{
-        height: '100vh',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-      }}>
-        <CircularProgress size={60} />
-      </Box>
-    }>
+    <Suspense fallback={<PageLoading message="マッチング結果を読み込み中" />}>
       <ResultsContent />
     </Suspense>
   )

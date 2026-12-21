@@ -1,6 +1,6 @@
 # 24.22.3 は 2026-11-10 のセキュリティリリース。浮動タグの 24-alpine は 24.22.2 のまま残る。
 # 23 系は 2025-06-01 に EOL で、この修正は配信されない。
-FROM node:26.13.1-alpine
+FROM node:26.15.0-alpine
 
 WORKDIR /app
 
@@ -34,6 +34,8 @@ ENV NEXT_PUBLIC_BACKEND_URL=$NEXT_PUBLIC_BACKEND_URL
 # ブラウザ側の Sentry は DSN を読めず、SDK を積むだけで一度も初期化されない。
 ARG NEXT_PUBLIC_SENTRY_DSN
 ENV NEXT_PUBLIC_SENTRY_DSN=$NEXT_PUBLIC_SENTRY_DSN
+ARG NEXT_PUBLIC_SENTRY_ERROR_SAMPLE_RATE
+ENV NEXT_PUBLIC_SENTRY_ERROR_SAMPLE_RATE=$NEXT_PUBLIC_SENTRY_ERROR_SAMPLE_RATE
 # 面接録画を直接 PUT する S3 バケットのオリジン。CSP の connect-src に入る（next.config.ts）。
 # 渡さないとブラウザが S3 への送信を拒否し、録画のアップロードがすべて失敗する。
 ARG NEXT_PUBLIC_VIDEO_UPLOAD_ORIGIN

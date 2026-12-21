@@ -58,6 +58,7 @@ cd Backend && go test ./internal/routes/ -v -run TestOpenAPIPaths
 - `GET /api/auth/session`（フロントの Route Handler）はトークンの値を返さず、`user_id` と `has_admin_token` だけを返します。
 - 企業ユーザーも同じです。`company_user_token` はフロントの httpOnly Cookie にだけ置き、`X-Company-User-Token` は middleware が付けます。
   企業のログイン・登録・招待の受け入れ・パスワード再設定の Route Handler は、成功したらその場で Cookie を張り、応答からトークンを取り除きます。
+  `GET /api/company-auth/me` は担当者のプロフィールだけを返し、トークンは返しません。
   `GET /api/company-auth/session` は `company_user_id` だけを返します。
   管理画面（`AdminShell`）は `X-Refresh-Admin-Token: 1` を付けてこれを呼び、Cookie が無い・期限が近いときは
   middleware がログインセッションの更新で取り直します（確認は10分に1回まで）。
@@ -191,7 +192,8 @@ OAuth コールバックはトークンを URL に載せず、`/auth/callback?co
 | POST | `/api/chat/match-feedback` | body: match_id, verdict（fit / unfit / none） | 推薦への「合う／合わない」を記録（SOCAIAGENT-670） |
 | POST | `/api/chat` | body: session_id, message, consult_intent（任意） | 発言・スコア更新・次の質問。応答に `judgment_percent`（判定の進み具合）・`suggest_provisional` |
 | GET | `/api/chat/history` | ?session_id | 履歴 |
-| GET | `/api/chat/scores` | ?session_id | 10カテゴリスコア取得 |
+| GET | `/api/chat/scores` | ?session_id | チャット由来の10カテゴリスコア（適性検査と合流する前の値） |
+| GET | `/api/chat/axis-scores` | ?session_id | 適性検査と合流した後の10軸スコア（整数に丸め、未計測の軸は null）。結果画面の「あなたの10の傾向」はこちらを使う |
 | GET | `/api/chat/recommendations` | ?session_id | マッチング企業一覧 |
 | GET | `/api/chat/analysis` | ?session_id | 診断結果サマリ |
 | GET | `/api/chat/sessions` | — | セッション一覧 |
@@ -223,7 +225,7 @@ OAuth コールバックはトークンを URL に載せず、`/auth/callback?co
 | POST | `/api/interviews` | セッション作成 |
 | GET | `/api/interviews?page=&limit=` | セッション一覧 |
 | POST | `/api/interviews/{id}/start` | 開始（チャットスコアをAIプロンプトに注入） |
-| POST | `/api/interviews/{id}/turn` | 1ターン実行（音声→テキスト→AI→音声） |
+| POST | `/api/interviews/{id}/turn` | 1ターン実行（音声→テキスト→AI→音声）。`/start-turn` とともに任意の `stage`（`first` / `second` / `final`）で面接の段階を指定でき、質問の重点をその段階に合わせる。不明な値・未指定は従来どおり（SOCAIAGENT-853）。学生の画面では、企業選択画面で段階を選ぶ。予定に同じ企業名（前後の空白を除いた完全一致。予定の会社名は自由入力なので表記ゆれは一致しない）の今日以降の1次・2次・最終面接があれば、その段階を初めから選ぶ。マッチング結果から企業を指定してロビーへ直行した場合は段階を選ぶ画面を通らないため、段階は指定なしになる。企業の人物像の上位軸を狙った行動事象型の質問をキューに含めることがあり、任意の `resume_reference`（`/start-turn` は JSON の boolean、`/turn` はフォームの `"true"`）が true のときだけ、その質問で本人の履歴書（属性欄を除き伏字済み）を参照する。未指定は参照しない（#2274） |
 | POST | `/api/interviews/{id}/finish` | 終了・レポート生成キュー |
 | POST | `/api/interviews/{id}/utterances` | 学生の発話保存（保存するのは `role=user` のみ。`role=ai` は保存せず 204）。面接官の発話は `/start-turn`・`/turn` の中でサーバーが保存する（#1969）。`client_utterance_id` を付けると再送が冪等になる（#1476） |
 | GET | `/api/interviews/{id}/report` | レポート取得 |

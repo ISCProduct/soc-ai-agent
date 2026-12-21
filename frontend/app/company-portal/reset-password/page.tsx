@@ -14,6 +14,7 @@ import {
 } from '@mui/material'
 import Link from 'next/link'
 import { companyAuthService, validateNewPassword } from '@/lib/company/auth'
+import { PageLoading } from '@/components/common/PageLoading'
 
 function ResetPasswordContent() {
   const router = useRouter()
@@ -39,9 +40,10 @@ function ResetPasswordContent() {
       await companyAuthService.resetPassword(token, password)
       // 成功時はそのままログイン状態になるためダッシュボードへ遷移する (#1196)
       router.push('/company-portal')
-    } catch {
-      setError('パスワードの再設定に失敗しました。リンクの有効期限を確認してください')
-    } finally {
+    } catch (err) {
+      // 理由（パスワード違い・無効化・回数制限・期限切れなど）は companyAuthService が日本語にしている
+      setError(err instanceof Error ? err.message : 'パスワードの再設定に失敗しました。リンクの有効期限を確認してください')
+      // 成功時は遷移するまで無効のままにして二重送信させない
       setLoading(false)
     }
   }
@@ -117,11 +119,7 @@ function ResetPasswordContent() {
 export default function CompanyPortalResetPasswordPage() {
   return (
     <Suspense
-      fallback={(
-        <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '100vh' }}>
-          <CircularProgress />
-        </Box>
-      )}
+      fallback={<PageLoading message="パスワード再設定画面を読み込み中" sx={{ bgcolor: 'background.default' }} />}
     >
       <ResetPasswordContent />
     </Suspense>

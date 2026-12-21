@@ -1,108 +1,81 @@
-/**
- * @jest-environment jsdom
- */
-import { fireEvent, render, screen } from '@testing-library/react'
-import { GlobalNavMenu } from '@/components/layout/GlobalNavMenu'
+/** @jest-environment jsdom */
 
-let mockPathname = '/interview'
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import { renderToString } from 'react-dom/server'
+import { GlobalNavMenu, StudentHeaderActions } from '@/components/layout/GlobalNavMenu'
+import { StudentSidebarLayout } from '@/components/layout/StudentSidebarLayout'
 
+let mockPathname = '/applications'
 jest.mock('next/navigation', () => ({
   usePathname: () => mockPathname,
+  useRouter: () => ({ push: jest.fn() }),
 }))
 
-const STORED_USER = { user_id: 1, email: 'student@example.com', name: 'テストユーザー', is_guest: false, is_admin: false }
+const student = { user_id: 1, email: 'student@example.com', name: 'テストユーザー', is_guest: false, is_admin: false }
+const menu = () => screen.queryByRole('button', { name: 'メニューを開く' })
+const sharedHeader = (container: HTMLElement) => container.querySelector<HTMLElement>('[data-student-nav-header]')
 
-describe('GlobalNavMenu', () => {
-  beforeEach(() => {
-    // メニューはログイン中の学生にだけ出す（#2222）
-    window.localStorage.setItem('user', JSON.stringify(STORED_USER))
-  })
+function Layout() {
+  return <StudentSidebarLayout><GlobalNavMenu /></StudentSidebarLayout>
+}
 
-  afterEach(() => {
-    mockPathname = '/interview'
-    window.localStorage.clear()
-    window.sessionStorage.clear()
-  })
+beforeEach(() => {
+  mockPathname = '/applications'
+  window.localStorage.clear()
+  window.sessionStorage.clear()
+})
 
-  it('未ログイン（ストレージに user が無い）ではメニューボタンを出さない（#2222）', () => {
-    window.localStorage.clear()
-    mockPathname = '/privacy'
-    const { container } = render(<GlobalNavMenu />)
-    expect(container).toBeEmptyDOMElement()
-    expect(screen.queryByRole('button', { name: 'メニューを開く' })).not.toBeInTheDocument()
-  })
+it('サーバー描画で共通ヘッダーの領域を確保し、認証が分かるまで操作は表示しない', () => {
+  const html = renderToString(<Layout />)
+  expect(html).toContain('data-student-nav-header')
+  expect(html).not.toContain('メニューを開く')
+  expect(html).not.toContain('aria-label="通知"')
+})
 
-  // #2222 のレビュー: RootLayout の部品は /login でもマウントされたままで、ログインは router.push（SPA の遷移）。
-  // 同じマウントのまま、パスが変わったら判定し直すこと
-  it('ログインして別の画面へ移ると、同じマウントのままメニューボタンが出る', () => {
-    window.localStorage.clear()
-    mockPathname = '/privacy'
-    const { rerender } = render(<GlobalNavMenu />)
-    expect(screen.queryByRole('button', { name: 'メニューを開く' })).not.toBeInTheDocument()
+// 公開画面は未ログインの訪問者が多い。場所を先に取ると、表示直後に帯が出て消え、本文が跳ねる。
+it.each(['/privacy', '/contact'])('サーバー描画では公開画面 %s に共通ヘッダーの領域を取らない', (pathname) => {
+  mockPathname = pathname
+  expect(renderToString(<Layout />)).not.toContain('data-student-nav-header')
+})
 
-    window.localStorage.setItem('user', JSON.stringify(STORED_USER)) // saveAuth
-    mockPathname = '/results' // router.push
-    rerender(<GlobalNavMenu />)
-    expect(screen.getByRole('button', { name: 'メニューを開く' })).toBeInTheDocument()
-  })
+it('ログイン・ログアウト後の画面遷移で共通ヘッダーを更新する', () => {
+  mockPathname = '/login'
+  const { container, rerender } = render(<Layout />)
+  expect(sharedHeader(container)).not.toBeInTheDocument()
 
-  it('ログアウトして別の画面へ移ると、同じマウントのままメニューボタンが消える', () => {
-    mockPathname = '/results'
-    const { rerender } = render(<GlobalNavMenu />)
-    expect(screen.getByRole('button', { name: 'メニューを開く' })).toBeInTheDocument()
+  window.localStorage.setItem('user', JSON.stringify(student))
+  mockPathname = '/results'
+  rerender(<Layout />)
+  expect(sharedHeader(container)).toContainElement(menu())
 
-    // logout() と同じく、利用者の情報を消す（最初の読み込みで localStorage から sessionStorage へ移っている）
-    window.sessionStorage.clear()
-    window.localStorage.clear()
-    mockPathname = '/privacy'
-    rerender(<GlobalNavMenu />)
-    expect(screen.queryByRole('button', { name: 'メニューを開く' })).not.toBeInTheDocument()
-  })
+  window.sessionStorage.clear()
+  window.localStorage.clear()
+  mockPathname = '/privacy'
+  rerender(<Layout />)
+  expect(sharedHeader(container)).not.toBeInTheDocument()
+})
 
-  it('ログイン済みなら /privacy でもメニューボタンを出す', () => {
-    mockPathname = '/privacy'
-    render(<GlobalNavMenu />)
-    expect(screen.getByRole('button', { name: 'メニューを開く' })).toBeInTheDocument()
-  })
+it('ログイン済みなら /privacy でもメニューボタンを出す', () => {
+  mockPathname = '/privacy'
+  window.localStorage.setItem('user', JSON.stringify(student))
+  render(<Layout />)
+  expect(menu()).toBeInTheDocument()
+})
 
-  it('ホーム画面では表示しない（HomeSidebar と重複させない）', () => {
-    mockPathname = '/'
-    const { container } = render(<GlobalNavMenu />)
-    expect(container).toBeEmptyDOMElement()
-  })
+it.each(['/', '/correlation-diagram', '/schedule', '/login'])('%s には共通ヘッダーを追加しない', (pathname) => {
+  mockPathname = pathname
+  window.localStorage.setItem('user', JSON.stringify(student))
+  const { container } = render(<Layout />)
+  expect(sharedHeader(container)).not.toBeInTheDocument()
+})
 
-  it('相関図では画面のサイドバー・メニューと重複させない', () => {
-    mockPathname = '/correlation-diagram'
-    const { container } = render(<GlobalNavMenu />)
-    expect(container).toBeEmptyDOMElement()
-  })
-
-  it('従来の企業選択画面では共通メニューを表示する', () => {
-    mockPathname = '/correlation-diagram'
-    render(<GlobalNavMenu correlationSelection />)
-    expect(screen.getByRole('button', { name: 'メニューを開く' })).toBeInTheDocument()
-  })
-
-  it('ログイン画面では表示しない', () => {
-    mockPathname = '/login'
-    const { container } = render(<GlobalNavMenu />)
-    expect(container).toBeEmptyDOMElement()
-  })
-
-  it('/interview ではメニューボタンを表示し、開くとES・スケジュール・選考管理・相関図・面接履歴へのリンクを含む（#1011 受け入れ条件）', async () => {
-    mockPathname = '/interview'
-    render(<GlobalNavMenu />)
-
-    const trigger = screen.getByRole('button', { name: 'メニューを開く' })
-    expect(trigger).toBeInTheDocument()
-
-    fireEvent.click(trigger)
-
-    expect(await screen.findByRole('link', { name: /ESリライト・添削/ })).toHaveAttribute('href', '/es-rewrite')
-    expect(screen.getByRole('link', { name: /選考スケジュール/ })).toHaveAttribute('href', '/schedule')
-    expect(screen.getByRole('link', { name: /選考管理/ })).toHaveAttribute('href', '/applications')
-    expect(screen.getByRole('link', { name: 'お気に入り' })).toHaveAttribute('href', '/favorites')
-    expect(screen.getByRole('link', { name: /企業相関図/ })).toHaveAttribute('href', '/correlation-diagram')
-    expect(screen.getByRole('link', { name: /面接履歴/ })).toHaveAttribute('href', '/interview/history')
-  })
+it('選考スケジュールの操作から共通メニューを開ける', async () => {
+  mockPathname = '/schedule'
+  window.localStorage.setItem('user', JSON.stringify(student))
+  const { container } = render(<StudentSidebarLayout><GlobalNavMenu /><header><StudentHeaderActions /></header></StudentSidebarLayout>)
+  expect(sharedHeader(container)).not.toBeInTheDocument()
+  const trigger = within(screen.getByRole('banner')).getByRole('button', { name: 'メニューを開く' })
+  fireEvent.click(trigger)
+  expect(trigger).toHaveAttribute('aria-expanded', 'true')
+  expect(await screen.findByRole('link', { name: '選考スケジュール' })).toHaveAttribute('aria-current', 'page')
 })

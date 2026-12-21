@@ -340,6 +340,17 @@ func ttsCostPer1MCharsUSD(model string) (float64, string) {
 	return ttsDefaultCostPer1MCharsUSD, PriceBasisEstimated
 }
 
+// Amazon Polly で読み上げた行の提供元とモデル名（SOCAIAGENT-999）。api_call_logs の provider / model に入る。
+const (
+	PollyProvider    = "aws-polly"
+	PollyNeuralModel = "polly-neural"
+)
+
+// pollyNeuralCostPer1MCharsUSD は Amazon Polly のニューラル音声の文字単価（USD per 1M characters）。
+// 2026-12-16 に公式の価格ページ（https://aws.amazon.com/polly/pricing/）で確認した $16.00。
+// TTS_COST_PER_1M_CHARS_USD（OpenAI の TTS の単価の上書き）は使わない。
+const pollyNeuralCostPer1MCharsUSD = 16.0
+
 // audioRateOverride は、音声の単価を上書きする env を読む。未設定・解釈できない値は無視する
 // （以前の shared.GetFloatEnv と同じ扱い。計測の設定ミスでサーバーを止めない）。
 func audioRateOverride(env string) (float64, bool) {
@@ -386,6 +397,13 @@ func calculateAudioCost(provider, model string, audioSeconds float64, characters
 //
 // 秒数と文字数の両方がある行は、STT と TTS の根拠のうち注意が必要なほうを返す。
 func audioCost(provider, model string, audioSeconds float64, characters int) (float64, string) {
+	// Polly は読み上げ（文字数）だけで、ニューラル音声しか使っていない
+	if strings.EqualFold(provider, PollyProvider) {
+		if characters <= 0 {
+			return 0, ""
+		}
+		return float64(characters) / 1_000_000.0 * pollyNeuralCostPer1MCharsUSD, PriceBasisListed
+	}
 	if provider != "" && !strings.EqualFold(provider, "openai") {
 		return 0, ""
 	}
@@ -485,8 +503,7 @@ type APICostService struct {
 	repo              *repositories.APICallLogRepository
 	alertThresholdUSD float64 // 月次閾値（既定 $40）
 
-	mu               sync.Mutex
-	lastAlertMonthID string // "2006-01" UTC。同一月は1回のみ通知
+	alerts monthlyAlertDedup // 同じ月は1回だけ通知する（タスク・デプロイをまたいで。SOCAIAGENT-965）
 
 	// テスト用フック（nil なら本番実装を使う）
 	totalCostFn      func() (float64, error)
@@ -501,7 +518,7 @@ func NewAPICostService(repo *repositories.APICallLogRepository) *APICostService 
 	if threshold <= 0 {
 		threshold = shared.GetFloatEnv("API_COST_ALERT_THRESHOLD_USD", 40)
 	}
-	return &APICostService{repo: repo, alertThresholdUSD: threshold}
+	return &APICostService{repo: repo, alertThresholdUSD: threshold, alerts: monthlyAlertDedup{kind: alertKindOpenAICost}}
 }
 
 // usageCostUSD は1コールぶんの課金額を返す。
@@ -542,14 +559,34 @@ func usageCostAndBasis(u openaiPkg.Usage) (float64, string) {
 // 使えるようにするため（#1293）。フォールバックの USD 上限は via_fallback だけを
 // 集計するので、通常の OpenAI 利用（企業検索など）が保険の予算を食わない。
 func (s *APICostService) LogUsage(u openaiPkg.Usage) {
-	safego.Go(func() {
-		entry := apiCallLogFromUsage(u, time.Now().UTC())
-		if err := s.repo.Create(entry); err != nil {
-			log.Printf("[APICost] failed to log: %v", err)
-			return
-		}
-		s.checkAndNotifyThreshold()
-	})
+	safego.Go(func() { s.logUsageNow(u) })
+}
+
+// logUsageNow は使用量を api_call_logs へ書き、月次の上限を確かめる。書き終えるまで戻らない。
+func (s *APICostService) logUsageNow(u openaiPkg.Usage) {
+	entry := apiCallLogFromUsage(u, time.Now().UTC())
+	// DB への記録が失敗しても Sentry 側の件数は残す
+	recordAIUsageMetrics(context.Background(), entry)
+	if err := s.repo.Create(entry); err != nil {
+		log.Printf("[APICost] failed to log: %v", err)
+		return
+	}
+	s.checkAndNotifyThreshold()
+}
+
+// AttachBatchUsage は、手で走らせるバッチ（cmd/*）の AI クライアントに、使用量の記録と
+// フォールバックのガードを付ける（#1293・SOCAIAGENT-964）。付けないと AI コスト画面・月次アラート・
+// 予算の集計から漏れ、フォールバックも効かない（ガード未注入は fail-closed）。
+//
+// サーバーと違い、記録は AI の呼び出しの中で書き終える。LogUsage は裏で書くため、
+// 最後の呼び出しの直後にバッチが終わると、その記録が落ちる。
+func AttachBatchUsage(ai *openaiPkg.Client, repo *repositories.APICallLogRepository) {
+	if ai == nil {
+		return
+	}
+	svc := NewAPICostService(repo)
+	ai.OnUsage = svc.logUsageNow
+	ai.SetFallbackGuard(NewOpenAIFallbackGuard(repo))
 }
 
 // apiCallLogFromUsage は使用量を api_call_logs の1行へ変換する。
@@ -603,13 +640,9 @@ func (s *APICostService) NotifyIfMonthCostExceeded(total float64, monthID string
 		return false
 	}
 
-	s.mu.Lock()
-	if s.lastAlertMonthID == monthID {
-		s.mu.Unlock()
+	if !s.alerts.claim(monthID) {
 		return false
 	}
-	s.lastAlertMonthID = monthID
-	s.mu.Unlock()
 
 	subject := fmt.Sprintf("[SOC AI] OpenAI API月次コスト閾値超過 (%s)", monthID)
 	body := fmt.Sprintf(
@@ -622,8 +655,14 @@ func (s *APICostService) NotifyIfMonthCostExceeded(total float64, monthID string
 	log.Printf("[APICost] ALERT %s", strings.ReplaceAll(body, "\n", " ")) // logpolicy:ok 利用料金のアラート本文で、個人情報を含まない
 
 	text := subject + "\n" + body
-	s.sendSlackAlert(text)
-	s.sendDiscordAlert(text)
+	var d alertDelivery
+	s.sendSlackAlert(text, &d)
+	s.sendDiscordAlert(text, &d)
+	if d.allFailed() {
+		// 1つも届かなかったら印を外し、次の判定でもう一度送る（SOCAIAGENT-965）
+		s.alerts.release(monthID)
+		return false
+	}
 	return true
 }
 
@@ -653,9 +692,11 @@ func (s *APICostService) formatModelBreakdown(monthID string) string {
 	return b.String()
 }
 
-func (s *APICostService) sendSlackAlert(text string) {
+func (s *APICostService) sendSlackAlert(text string, d *alertDelivery) {
 	if s.notifySlackFn != nil {
-		if err := s.notifySlackFn(text); err != nil {
+		err := s.notifySlackFn(text)
+		d.record(err)
+		if err != nil {
 			log.Printf("[APICost] slack alert failed: %v", err)
 		}
 		return
@@ -664,14 +705,18 @@ func (s *APICostService) sendSlackAlert(text string) {
 	if webhook == "" {
 		return
 	}
-	if err := postSlackAlert(webhook, text); err != nil {
+	err := postSlackAlert(webhook, text)
+	d.record(err)
+	if err != nil {
 		log.Printf("[APICost] slack alert failed: %v", err)
 	}
 }
 
-func (s *APICostService) sendDiscordAlert(content string) {
+func (s *APICostService) sendDiscordAlert(content string, d *alertDelivery) {
 	if s.notifyDiscordFn != nil {
-		if err := s.notifyDiscordFn(content); err != nil {
+		err := s.notifyDiscordFn(content)
+		d.record(err)
+		if err != nil {
 			log.Printf("[APICost] discord alert failed: %v", err)
 		}
 		return
@@ -680,7 +725,9 @@ func (s *APICostService) sendDiscordAlert(content string) {
 	if webhook == "" {
 		return
 	}
-	if err := postDiscordAlert(webhook, content); err != nil {
+	err := postDiscordAlert(webhook, content)
+	d.record(err)
+	if err != nil {
 		log.Printf("[APICost] discord alert failed: %v", err)
 	}
 }

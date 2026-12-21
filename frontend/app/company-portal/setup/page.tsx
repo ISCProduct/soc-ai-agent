@@ -13,6 +13,7 @@ import {
   Typography,
 } from '@mui/material'
 import { companyAuthService } from '@/lib/company/auth'
+import { PageLoading } from '@/components/common/PageLoading'
 
 function SetupContent() {
   const router = useRouter()
@@ -34,9 +35,10 @@ function SetupContent() {
     try {
       await companyAuthService.acceptInvite(token, password, name || undefined)
       router.push('/company-portal')
-    } catch {
-      setError('招待の受諾に失敗しました。リンクの有効期限を確認してください')
-    } finally {
+    } catch (err) {
+      // 理由（パスワード違い・無効化・回数制限・期限切れなど）は companyAuthService が日本語にしている
+      setError(err instanceof Error ? err.message : '招待の受諾に失敗しました。リンクの有効期限を確認してください')
+      // 成功時は遷移するまで無効のままにして二重送信させない
       setLoading(false)
     }
   }
@@ -101,11 +103,7 @@ function SetupContent() {
 export default function CompanyPortalSetupPage() {
   return (
     <Suspense
-      fallback={(
-        <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '100vh' }}>
-          <CircularProgress />
-        </Box>
-      )}
+      fallback={<PageLoading message="アカウント設定を読み込み中" sx={{ bgcolor: 'background.default' }} />}
     >
       <SetupContent />
     </Suspense>

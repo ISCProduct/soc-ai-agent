@@ -1,5 +1,6 @@
 'use client'
 
+import { ErrorState } from '@/components/common/ErrorState'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Box, Button, Chip, SwipeableDrawer, Tab, Tabs, useMediaQuery, useTheme } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
@@ -108,7 +109,12 @@ function FocusedExplorer({ companyId, onFocus, initialMode }: { companyId: numbe
       return next
     })
   }
-  if (error) return <Alert severity="error" action={<Button onClick={() => setRetry((value) => value + 1)}>再試行</Button>}>{error}<Button onClick={() => onFocus(null)}>企業を選び直す</Button></Alert>
+  if (error) return (
+    <>
+      <ErrorState title={error} onRetry={() => setRetry((value) => value + 1)} retryLabel="再試行" />
+      <Button onClick={() => onFocus(null)}>企業を選び直す</Button>
+    </>
+  )
   if (!map) return <PageLoading message="企業のつながりを読み込んでいます…" />
   const selected = map.nodes.find((node) => node.id === selectedId)
   // Search all fetched nodes, including folded descendants. Do not infer tags from industry.
@@ -118,9 +124,10 @@ function FocusedExplorer({ companyId, onFocus, initialMode }: { companyId: numbe
   const filtered = tag ? sortCompanies(candidates.filter((node) => companyTags(node).includes(tag))) : null
   const focusRelatedCompany = (id: number) => onFocus(id, mode)
   const details = selected && <CompanyDetails key={`${companyId}-${selected.id}-${mode}`} node={selected} map={map} mode={mode} onClose={close} onFocus={focusRelatedCompany} />
+  const truncated = mode === 'capital' ? map.meta.truncated : (map.meta.business_truncated ?? map.meta.truncated)
   const directCount = (mode === 'capital' ? childrenOf(map, companyId) : partnersOf(map, companyId)).length
   const countControl = !mobile && !tag && directCount > 4 && <div className={styles.countControl}>
-    <span role="status">直接つながる{mode === 'capital' ? '子会社' : '取引・協力先'}：{directCount}社中{all ? directCount : 4}社を表示{map.meta.truncated ? '（取得済みの範囲）' : ''}</span>
+    <span role="status">直接つながる{mode === 'capital' ? '子会社' : '取引・協力先'}：{directCount}社中{all ? directCount : 4}社を表示{truncated ? '（取得済みの範囲）' : ''}</span>
     <Button aria-expanded={all} onClick={() => setAll((value) => !value)}>{all ? '表示を少なくする' : `残り${directCount - 4}社を見る`}</Button>
   </div>
   const graph = <CompanyGraph map={map} mode={mode} selectedId={selectedId} onSelect={select} onFocus={focusRelatedCompany} all={mobile || all} filtered={filtered} expandedIds={expandedIds} onToggle={toggleExpanded} />
@@ -147,7 +154,7 @@ function FocusedExplorer({ companyId, onFocus, initialMode }: { companyId: numbe
         {tags.map((value) => <Chip key={value} label={value} onClick={() => setTag(tag === value ? null : value)} aria-pressed={tag === value} color={tag === value ? 'primary' : 'default'} variant={tag === value ? 'filled' : 'outlined'} />)}
       </div>}
     </div>
-    {map.meta.truncated && <Alert severity="info">関係する企業の一部を表示しています。企業を選び「この企業からつながりを探す」で続きを確認できます。</Alert>}
+    {truncated && <Alert severity="info">{mode === 'capital' ? '関係する企業の一部を表示しています。企業を選び「この企業からつながりを探す」で続きを確認できます。' : '表示上限のため一部の取引・協力先を省略しています。'}</Alert>}
     <div ref={workspaceRef} className={styles.workspace}>
       <div className={styles.graphColumn}>
         <div className={styles.viewTools}>

@@ -147,11 +147,12 @@ func publicCompany(c *models.Company) *models.Company {
 	return &v
 }
 
-// publicRelations は関係の両端の企業に PublicView を適用する。
+// publicRelations は関係の両端の企業に PublicView を適用し、出典の無い比率を外す（SOCAIAGENT-1001）。
 func publicRelations(relations []models.CompanyRelation) []models.CompanyRelation {
 	for i := range relations {
 		r := &relations[i]
 		r.Parent, r.Child, r.From, r.To = publicCompany(r.Parent), publicCompany(r.Child), publicCompany(r.From), publicCompany(r.To)
+		r.Ratio = r.PublicRatio()
 	}
 	return relations
 }
@@ -211,7 +212,8 @@ func (ctrl *CompanyRelationController) GetCompanyByID(ctx echo.Context) error {
 
 	company, err := ctrl.repo.GetCompanyByID(uint(companyID))
 	if err != nil {
-		return echo.NewHTTPError(http.StatusNotFound, "Company not found")
+		// 存在しない（非公開を含む）ときだけ 404。DB 障害は 500（SOCAIAGENT-967）
+		return httpapi.NotFoundOrInternal(err, "Company not found")
 	}
 
 	// 法人番号が未解決の企業は AI 補完の項目を返さない（SOCAIAGENT-827）
@@ -236,21 +238,53 @@ func (ctrl *CompanyRelationController) GetCompanyJobPositions(ctx echo.Context) 
 	})
 }
 
+// 公開の企業一覧 API の上限。企業検索 API（controllers/companysearch）の maxOffset・maxNameRunes に揃える（SOCAIAGENT-962）。
+const (
+	// publicListMaxOffset は読み飛ばせる件数の上限。認証なしの API なので、巨大な OFFSET で
+	// MySQL に大量の読み飛ばしをさせない。
+	publicListMaxOffset = 10000
+	// publicSearchTermMaxRunes は検索語（企業名・技術）の文字数の上限。
+	publicSearchTermMaxRunes = 100
+)
+
+// publicListOffset は offset を読む。数値でない・負・上限超えは 400。未指定は 0。
+func publicListOffset(ctx echo.Context) (int, error) {
+	raw := ctx.QueryParam("offset")
+	if raw == "" {
+		return 0, nil
+	}
+	o, err := strconv.Atoi(raw)
+	if err != nil || o < 0 || o > publicListMaxOffset {
+		return 0, httpapi.NewAPIError(http.StatusBadRequest, httpapi.ErrCodeValidationError, "offset が不正です")
+	}
+	return o, nil
+}
+
+// checkPublicSearchTerm は検索語が長すぎれば 400 を返す。
+func checkPublicSearchTerm(param, value string) error {
+	if utf8.RuneCountInString(value) > publicSearchTermMaxRunes {
+		return httpapi.NewAPIError(http.StatusBadRequest, httpapi.ErrCodeValidationError, param+" が長すぎます")
+	}
+	return nil
+}
+
 // GetCompanies 企業一覧を取得
 // GET /api/companies
 func (ctrl *CompanyRelationController) GetCompanies(ctx echo.Context) error {
-	offsetStr := ctx.QueryParam("offset")
 	industry := ctx.QueryParam("industry")
 	name := ctx.QueryParam("name")
 	tech := ctx.QueryParam("tech")
 
 	limit := httpapi.LimitQuery(ctx, "limit", 10)
-	offset := 0
-
-	if offsetStr != "" {
-		if o, err := strconv.Atoi(offsetStr); err == nil && o >= 0 {
-			offset = o
-		}
+	offset, err := publicListOffset(ctx)
+	if err != nil {
+		return err
+	}
+	if err := checkPublicSearchTerm("name", name); err != nil {
+		return err
+	}
+	if err := checkPublicSearchTerm("tech", tech); err != nil {
+		return err
 	}
 
 	companies, total, err := ctrl.repo.GetCompaniesFiltered(limit, offset, industry, name, tech)
@@ -279,11 +313,14 @@ func (ctrl *CompanyRelationController) GetCompanies(ctx echo.Context) error {
 // GET /api/companies/correlation-options
 func (ctrl *CompanyRelationController) GetCorrelationCompanies(ctx echo.Context) error {
 	limit := httpapi.LimitQuery(ctx, "limit", 10)
-	offset := 0
-	if value, err := strconv.Atoi(ctx.QueryParam("offset")); err == nil && value >= 0 {
-		offset = value
+	offset, err := publicListOffset(ctx)
+	if err != nil {
+		return err
 	}
 	name := strings.TrimSpace(ctx.QueryParam("name"))
+	if err := checkPublicSearchTerm("name", name); err != nil {
+		return err
+	}
 	companies, total, err := ctrl.repo.GetCorrelationCompaniesFiltered(ctx.Request().Context(), limit, offset, name)
 	if err != nil {
 		return httpapi.InternalError(err)

@@ -71,21 +71,71 @@ test.describe('ホームの次にやること（狭い画面）', () => {
 })
 
 test.describe('全画面メニュー', () => {
-  test('ホーム以外からホームとマッチング結果へ戻れ、現在地が分かる', async ({ page }) => {
-    await page.setViewportSize({ width: 1280, height: 800 })
+  test('共通ヘッダーは操作が有効になる前後で同じ高さを保つ', async ({ page }) => {
     await setupAuth(page, TEST_USER)
-    await page.route('**/api/schedule', (route) => route.fulfill(json([])))
+    await page.setViewportSize({ width: 390, height: 800 })
+    await page.route('**/api/applications*', (route) => route.fulfill(json({ applications: [] })))
+    await page.route('**/api/notifications/unread-count', (route) => route.fulfill(json({ unread_count: 0 })))
 
-    await page.goto('/schedule')
-    await page.getByRole('button', { name: /メニュー/ }).first().click()
-    const nav = page.getByRole('navigation', { name: '画面の切り替え' })
-    await expect(nav.getByRole('link', { name: /ホーム（AI相談）/ })).toHaveAttribute('href', '/')
-    await expect(nav.getByRole('link', { name: /マッチング結果/ })).toBeVisible()
-    const current = nav.locator('[aria-current="page"]')
-    await expect(current).toHaveCount(1)
-    await expect(current).toContainText('表示中')
+    let releaseScripts = () => {}
+    const scriptsReady = new Promise<void>((resolve) => { releaseScripts = resolve })
+    await page.route(/\/_next\/static\/.*\.js(?:\?.*)?$/, async (route) => {
+      await scriptsReady
+      await route.continue()
+    })
 
-    await nav.getByRole('link', { name: /ホーム（AI相談）/ }).click()
-    await expect(page).toHaveURL(/\/$/)
+    const header = page.locator('[data-student-nav-header]')
+    try {
+      await page.goto('/applications', { waitUntil: 'commit' })
+      await expect(header).toHaveCSS('height', '56px')
+      await expect(header).toHaveCSS('--student-content-height', 'calc(100dvh - 56px)')
+      await expect(header.getByRole('button')).toHaveCount(0)
+    } finally {
+      releaseScripts()
+    }
+    await expect(header.getByRole('button', { name: '通知', exact: true })).toBeVisible()
+    await expect(header).toHaveCSS('height', '56px')
+  })
+
+  test('選考管理の共通ヘッダーで通知を開け、画面幅に応じたメニューで現在地が分かる', async ({ page }) => {
+    await setupAuth(page, TEST_USER)
+    await page.route('**/api/applications*', (route) => route.fulfill(json({ applications: [] })))
+    await page.route('**/api/notifications/unread-count', (route) => route.fulfill(json({ unread_count: 0 })))
+    await page.route('**/api/notifications?*', (route) => route.fulfill(json({ notifications: [], unread_count: 0 })))
+
+    for (const width of [390, 899, 900, 1024, 1280]) {
+      await page.setViewportSize({ width, height: 800 })
+      await page.goto('/applications')
+      const header = page.locator('[data-student-nav-header]')
+      const menu = header.getByRole('button', { name: 'メニューを開く', exact: true })
+      const nav = page.getByRole('navigation', { name: 'メニュー', exact: true })
+      const bell = header.getByRole('button', { name: '通知', exact: true })
+      await expect(bell).toBeVisible()
+      await expect(page.getByRole('button', { name: '通知', exact: true })).toHaveCount(1)
+      if (width === 1024) {
+        await bell.click()
+        const notifications = page.getByRole('dialog', { name: '通知一覧' })
+        await expect(notifications).toBeVisible()
+        await notifications.getByRole('button', { name: '通知を閉じる' }).click()
+        await expect(notifications).toBeHidden()
+      }
+
+      if (width < 900) {
+        await expect(nav).toBeHidden()
+        await menu.click()
+      } else {
+        await expect(menu).toHaveCount(0)
+      }
+      await expect(nav).toHaveCount(1)
+      const sidebar = page.locator('.MuiDrawer-paper').filter({ has: nav })
+      await expect.poll(async () => (await sidebar.boundingBox())?.x).toBe(0)
+      await expect(nav.getByRole('link', { name: 'ホーム', exact: true })).toHaveAttribute('href', '/')
+      await expect(nav.getByRole('link', { name: /マッチング結果/ })).toBeVisible()
+      const current = nav.locator('[aria-current="page"]')
+      await expect(current).toHaveCount(1)
+      await expect(current).toContainText('選考管理')
+      await nav.getByRole('link', { name: 'ホーム', exact: true }).click()
+      await expect(page).toHaveURL(/\/$/)
+    }
   })
 })

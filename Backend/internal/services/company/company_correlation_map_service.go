@@ -141,6 +141,7 @@ type CorrelationMapMeta struct {
 	InitialChildIDs               []uint `json:"initial_child_ids"`
 	RemainingChildCount           int    `json:"remaining_child_count"`
 	Truncated                     bool   `json:"truncated"`
+	BusinessTruncated             bool   `json:"business_truncated"`
 	MaxDepth                      int    `json:"max_depth"`
 	MaxNodes                      int    `json:"max_nodes"`
 	HasRegisteredBusinessPartners bool   `json:"has_registered_business_partners"`
@@ -168,7 +169,7 @@ func NewCompanyCorrelationMapService(
 	relationRepo repository.CompanyRelationRepository,
 ) *CompanyCorrelationMapService {
 	graph := NewCompanyRelationGraphService(companyRepo, relationRepo)
-	// 国の機関・閉鎖企業は枠を埋める前に除き、経由にも使わない（レビュー指摘）。
+	// 非公開企業・国の機関・閉鎖企業は表示枠にも探索経路にも含めない。
 	graph.SetExcludeNode(func(c *models.Company, market *models.CompanyMarketInfo) bool {
 		return !briefVisible(c) || correlationExcluded(c, market)
 	})
@@ -271,6 +272,9 @@ func (s *CompanyCorrelationMapService) Build(ctx context.Context, focusID uint) 
 		if !models.IsCapitalRelationType(rel.RelationType) || rel.ParentID == nil {
 			continue
 		}
+		if _, ok := base.capitalNodeIDs[*rel.ParentID]; !ok {
+			continue
+		}
 		parentFreq[*rel.ParentID]++
 	}
 
@@ -280,6 +284,12 @@ func (s *CompanyCorrelationMapService) Build(ctx context.Context, focusID uint) 
 	for _, rel := range relations {
 		if models.IsCapitalRelationType(rel.RelationType) {
 			if rel.ParentID == nil || rel.ChildID == nil {
+				continue
+			}
+			if _, ok := base.capitalNodeIDs[*rel.ParentID]; !ok {
+				continue
+			}
+			if _, ok := base.capitalNodeIDs[*rel.ChildID]; !ok {
 				continue
 			}
 			if _, ok := nodeSet[*rel.ParentID]; !ok {
@@ -297,7 +307,7 @@ func (s *CompanyCorrelationMapService) Build(ctx context.Context, focusID uint) 
 				RelationLabel:      companyfetch.DefaultRelationDescription(rel.RelationType),
 				Description:        desc,
 				DescriptionKnown:   desc != "",
-				Ratio:              rel.Ratio,
+				Ratio:              rel.PublicRatio(), // 出典の無い比率は返さない（SOCAIAGENT-1001）
 				SourceType:         rel.SourceType,
 				SourceURL:          rel.SourceURL,
 				SourceTitle:        rel.SourceTitle,
@@ -317,6 +327,13 @@ func (s *CompanyCorrelationMapService) Build(ctx context.Context, focusID uint) 
 
 		edge, ok := buildCorrelationBusinessEdge(rel, nodeSet)
 		if !ok || edge.FromID == edge.ToID || (edge.FromID != focusID && edge.ToID != focusID) {
+			continue
+		}
+		partnerID := edge.ToID
+		if partnerID == focusID {
+			partnerID = edge.FromID
+		}
+		if _, ok := base.businessNodeIDs[partnerID]; !ok {
 			continue
 		}
 		key := undirectedPairKey(edge.FromID, edge.ToID, edge.RelationType)
@@ -371,6 +388,7 @@ func (s *CompanyCorrelationMapService) Build(ctx context.Context, focusID uint) 
 		InitialChildIDs:               initial,
 		RemainingChildCount:           max(0, len(directChildren)-len(initial)),
 		Truncated:                     base.Truncated,
+		BusinessTruncated:             base.businessTruncated,
 		MaxDepth:                      RelationGraphMaxDepth,
 		MaxNodes:                      RelationGraphMaxNodes,
 		HasRegisteredBusinessPartners: base.hasRegisteredBusinessPartners,

@@ -412,8 +412,14 @@ func applyGBizProfile(company *models.Company, profile *models.GBizCompanyProfil
 	}
 	// gBiz は AI より優先。空欄に加え、AI が推定で入れた値(field_sources=ai)も公式値に置き換える（SOCAIAGENT-825）。
 	// 取得元不明の既存値は従来どおり上書きしない。
+	// 企業が自社プロフィールで書いた項目（field_sources=company）は、空欄でも埋めない（SOCAIAGENT-957）。
 	canSet := func(field string, empty bool) bool {
-		if empty || company.FieldSources[field] == companyfetch.FieldSrcAI {
+		src := company.FieldSources[field]
+		if src == companyfetch.FieldSrcCompany {
+			return false
+		}
+		// 求人サイト由来（job_site）も公的な値に置き換える（SOCAIAGENT-1002。出所が空の既存値は守る）
+		if empty || src == companyfetch.FieldSrcAI || src == companyfetch.FieldSrcJobSite {
 			if company.FieldSources == nil {
 				company.FieldSources = map[string]string{}
 			}
@@ -562,6 +568,7 @@ func (s *GBizInfoService) findOrCreateProvisionalPartner(ctx context.Context, na
 	}
 	now := time.Now()
 	partnerCompany = &models.Company{
+		IsActive:        true,
 		Name:            name,
 		SourceType:      "gbizinfo",
 		SourceFetchedAt: &now,

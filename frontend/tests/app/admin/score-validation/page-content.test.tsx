@@ -8,6 +8,10 @@ import PageContent from '@/app/admin/score-validation/page-content'
 // タブごとにファイルを分ける変更の前後で、画面の動きが変わらないことを確かめる。
 
 let mockPlatformReady = true
+jest.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: jest.fn() }),
+}))
+
 jest.mock('@/lib/admin/use-require-platform-admin', () => ({
   useRequirePlatformAdmin: () => mockPlatformReady,
 }))
@@ -169,7 +173,7 @@ describe('スコア精度検証の画面', () => {
       expect(create).toBeDisabled()
       fireEvent.change(within(dialog).getByLabelText(/実験名/), { target: { value: 'exp-b' } })
       fireEvent.change(within(dialog).getByLabelText(/バリアント名/), { target: { value: 'treatment' } })
-      fireEvent.change(within(dialog).getByLabelText('トラフィック比率 (0〜1)'), { target: { value: '0.25' } })
+      fireEvent.change(within(dialog).getByLabelText(/トラフィック比率/), { target: { value: '0.25' } })
       fireEvent.click(create)
 
       await waitFor(() => expect(created).toEqual({ experiment_name: 'exp-b', variant_name: 'treatment', description: '', traffic_ratio: 0.25 }))

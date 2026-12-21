@@ -309,7 +309,7 @@ func TestEchoMarkCompanyVerified(t *testing.T) {
 // unverifiedListSearchStub は学生一覧のルート確認用。一覧以外は呼ばれない想定。
 type unverifiedListSearchStub struct{}
 
-func (unverifiedListSearchStub) Search(uint, repositories.StudentSearchFilters) (*hrsvc.StudentSearchResult, error) {
+func (unverifiedListSearchStub) Search(context.Context, uint, repositories.StudentSearchFilters) (*hrsvc.StudentSearchResult, error) {
 	return &hrsvc.StudentSearchResult{Items: []hrsvc.StudentListItem{
 		{StudentSearchRow: repositories.StudentSearchRow{UserID: 11, Name: "山田 太郎", SchoolName: "テスト専門学校", TargetLevel: "IT"}},
 	}, Total: 1}, nil

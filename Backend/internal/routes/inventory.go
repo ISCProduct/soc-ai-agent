@@ -35,7 +35,6 @@ var mainGoRoutes = []Route{
 	{Method: "POST", Path: "/api/company-entry"},
 	{Method: "GET", Path: "/api/whats-new"},
 
-	{Method: "POST", Path: "/api/admin/company-entry-submissions/:id/resend-email"},
 	{Method: "POST", Path: "/api/admin/companies/:id/company-users"},
 	{Method: "GET", Path: "/api/admin/companies/:id/company-users"},
 	{Method: "PATCH", Path: "/api/admin/companies/:id/company-users/:userID"},
@@ -58,10 +57,10 @@ func Inventory() []Route {
 	api := e.Group("/api")
 
 	SetupAuthRoutes(api, nil, nil, "", nil, nil)
-	SetupSAMLRoutes(api, nil, nil, "")
 	budget := NewAIBudgetGuards(nil)
 	SetupChatRoutes(api, nil, "", nil, nil, budget)
 	SetupCompanyRoutes(api, nil, "", nil, nil, budget)
+	SetupCompanyEntryResendRoute(api, nil, nil, nil, "")
 	SetupCompanyResearchRoutes(api, nil, nil, "", nil, nil, budget)
 	SetupCompanySearchRoutes(api, nil, "", nil, nil)
 	SetupAdminRoutes(api,
@@ -90,12 +89,15 @@ func Inventory() []Route {
 		"", nil, nil)
 	SetupUserRoutes(api, nil, nil, nil, nil,
 		&usercontrollers.StudentScoutController{},
-		"", nil, nil, &usercontrollers.AIBudgetController{}, nil, nil)
+		"", nil, nil, &usercontrollers.AIBudgetController{}, nil, nil, nil)
 	SetupCollectiveInsightRoutes(api, nil, "", nil, nil)
 	SetupAssessmentRoutes(api, nil, "", nil, nil, budget)
 	SetupAssessmentSchoolRoutes(api, nil, nil, nil, "")
 	SetupConsultationRoutes(api, nil, "", nil, nil, nil, nil, "")
 	SetupAbilityRoutes(api, nil, "", nil, nil)
+	SetupContactRoutes(api, nil, "", nil)
+	SetupIntegrationRoutes(api, false, nil, nil, nil, nil, "")
+	SetupTechnologyRoutes(api, nil, "", nil, nil, "", nil)
 
 	out := make([]Route, 0, len(e.Routes())+len(mainGoRoutes))
 	for _, r := range e.Routes() {

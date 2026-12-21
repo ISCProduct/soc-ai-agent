@@ -2,6 +2,7 @@ package company_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"testing"
 
@@ -239,7 +240,6 @@ func TestCompanyCorrelationMapService_Build_DistinguishesMissingAndUnavailablePa
 	}{
 		{name: "no relationship", maxNodes: 2},
 		{name: "inactive partner", registered: true, inactive: true, maxNodes: 2},
-		{name: "node limit", registered: true, maxNodes: 1, truncated: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			maxNodes := company.RelationGraphMaxNodes
@@ -266,10 +266,90 @@ func TestCompanyCorrelationMapService_Build_DistinguishesMissingAndUnavailablePa
 			require.Len(t, got.Nodes, 1)
 			assert.Equal(t, uint(1), got.Nodes[0].ID)
 			assert.Empty(t, got.BusinessEdges)
-			assert.Equal(t, tt.registered, got.Meta.HasRegisteredBusinessPartners)
+			assert.False(t, got.Meta.HasRegisteredBusinessPartners)
 			assert.Equal(t, tt.truncated, got.Meta.Truncated)
 		})
 	}
+}
+
+func TestCompanyCorrelationMapService_Build_SeparateCapitalAndBusinessLimits(t *testing.T) {
+	previous := company.RelationGraphMaxNodes
+	company.RelationGraphMaxNodes = 3
+	t.Cleanup(func() { company.RelationGraphMaxNodes = previous })
+	rows := []models.Company{
+		{ID: 1, Name: "Root", IsActive: true},
+		{ID: 2, Name: "Child", IsActive: true},
+		{ID: 3, Name: "Grandchild", IsActive: true},
+		{ID: 4, Name: "Hidden", IsActive: false},
+		{ID: 5, Name: "Z", IsActive: true},
+		{ID: 6, Name: "A", IsActive: true},
+		{ID: 7, Name: "B", IsActive: true},
+		{ID: 8, Name: "Verified", IsActive: true},
+	}
+	companyRepo := &mocks.CompanyRepositoryMock{}
+	companyRepo.On("FindByID", uint(1)).Return(&rows[0], nil)
+	companyRepo.On("FindByIDs", mock.Anything).Return(rows, nil)
+	verified := businessRel(1, 8, "business_partner", "")
+	verified.VerificationStatus = "verified"
+	relations := []models.CompanyRelation{
+		capitalRel(1, 2, "capital_subsidiary"), capitalRel(2, 3, "capital_subsidiary"),
+		capitalRel(1, 4, "capital_subsidiary"), capitalRel(4, 5, "capital_subsidiary"),
+		businessRel(1, 4, "business_partner", ""), businessRel(1, 1, "business_partner", ""),
+		businessRel(1, 5, "business_partner", ""), businessRel(1, 6, "business_partner", ""),
+		businessRel(1, 7, "business_partner", ""), verified,
+		capitalRel(6, 7, "capital_subsidiary"), businessRel(2, 3, "business_partner", ""),
+	}
+	relRepo := &relationRepoMock{}
+	relRepo.On("GetMarketInfoByCompanyIDs", mock.Anything).Return(map[uint]*models.CompanyMarketInfo{}, nil)
+	relRepo.On("GetRelationsByCompanyIDs", mock.Anything).Return(relations, nil)
+	got, err := company.NewCompanyCorrelationMapService(companyRepo, relRepo).Build(context.Background(), 1)
+	require.NoError(t, err)
+	require.Len(t, got.CapitalEdges, 2)
+	require.Len(t, got.BusinessEdges, 3)
+	assert.False(t, got.Meta.Truncated)
+	assert.True(t, got.Meta.BusinessTruncated)
+	assert.True(t, got.Meta.HasRegisteredBusinessPartners)
+	ids := []uint{}
+	for _, edge := range got.BusinessEdges {
+		ids = append(ids, edge.ToID)
+	}
+	assert.ElementsMatch(t, []uint{6, 7, 8}, ids)
+}
+
+func TestCompanyCorrelationMapService_Build_StillIncludesBusinessWhenCapitalIsFull(t *testing.T) {
+	previous := company.RelationGraphMaxNodes
+	company.RelationGraphMaxNodes = 2
+	t.Cleanup(func() { company.RelationGraphMaxNodes = previous })
+	rows := []models.Company{{ID: 1, Name: "Root", IsActive: true}, {ID: 2, Name: "Child", IsActive: true}, {ID: 3, Name: "Grandchild", IsActive: true}, {ID: 4, Name: "Partner", IsActive: true}}
+	companyRepo := &mocks.CompanyRepositoryMock{}
+	companyRepo.On("FindByID", uint(1)).Return(&rows[0], nil)
+	companyRepo.On("FindByIDs", mock.Anything).Return(rows, nil)
+	relRepo := &relationRepoMock{}
+	relRepo.On("GetMarketInfoByCompanyIDs", mock.Anything).Return(map[uint]*models.CompanyMarketInfo{}, nil)
+	relRepo.On("GetRelationsByCompanyIDs", mock.Anything).Return([]models.CompanyRelation{capitalRel(1, 2, "capital_subsidiary"), capitalRel(2, 3, "capital_subsidiary"), businessRel(1, 4, "business_partner", "")}, nil)
+	got, err := company.NewCompanyCorrelationMapService(companyRepo, relRepo).Build(context.Background(), 1)
+	require.NoError(t, err)
+	require.Len(t, got.CapitalEdges, 1)
+	require.Len(t, got.BusinessEdges, 1)
+	assert.True(t, got.Meta.Truncated)
+	assert.False(t, got.Meta.BusinessTruncated)
+}
+
+func TestCompanyCorrelationMapService_Build_DepthLimitIgnoresExcludedNodes(t *testing.T) {
+	previous := company.RelationGraphMaxDepth
+	company.RelationGraphMaxDepth = 1
+	t.Cleanup(func() { company.RelationGraphMaxDepth = previous })
+	rows := []models.Company{{ID: 1, Name: "Root", IsActive: true}, {ID: 2, Name: "Child", IsActive: true}, {ID: 3, Name: "Hidden", IsGuestEntry: true, DataStatus: "draft", IsActive: true}}
+	companyRepo := &mocks.CompanyRepositoryMock{}
+	companyRepo.On("FindByID", uint(1)).Return(&rows[0], nil)
+	companyRepo.On("FindByIDs", mock.Anything).Return(rows, nil)
+	relRepo := &relationRepoMock{}
+	relRepo.On("GetMarketInfoByCompanyIDs", mock.Anything).Return(map[uint]*models.CompanyMarketInfo{}, nil)
+	relRepo.On("GetRelationsByCompanyIDs", mock.Anything).Return([]models.CompanyRelation{capitalRel(1, 2, "capital_subsidiary"), capitalRel(2, 3, "capital_subsidiary")}, nil)
+	got, err := company.NewCompanyCorrelationMapService(companyRepo, relRepo).Build(context.Background(), 1)
+	require.NoError(t, err)
+	require.Len(t, got.CapitalEdges, 1)
+	assert.False(t, got.Meta.Truncated)
 }
 
 func TestCompanyCorrelationMapService_Build_HidesUnpublishedGuestEntry(t *testing.T) {
@@ -395,4 +475,60 @@ func TestCompanyCorrelationMapService_Build_InactiveFocusNotFound(t *testing.T) 
 	svc := company.NewCompanyCorrelationMapService(companyRepo, relRepo)
 	_, err := svc.Build(context.Background(), 98)
 	require.Error(t, err)
+}
+
+// SOCAIAGENT-1000: 比率が空の資本関係は、API の JSON に ratio のキーを出さない（omitempty。数値を補わない）。
+// 比率がある関係は、その値をそのまま返す。
+func TestCompanyCorrelationMapService_Build_RatioJSON(t *testing.T) {
+	companyRepo := &mocks.CompanyRepositoryMock{}
+	companyRepo.On("FindByID", uint(1)).Return(&models.Company{ID: 1, IsActive: true, Name: "起点", NameReading: "きてん"}, nil)
+	companyRepo.On("FindByIDs", mock.Anything).Return([]models.Company{
+		{ID: 1, IsActive: true, Name: "起点", NameReading: "きてん"},
+		{ID: 2, IsActive: true, Name: "子会社A", NameReading: "あ"},
+		{ID: 3, IsActive: true, Name: "子会社B", NameReading: "い"},
+		{ID: 4, IsActive: true, Name: "子会社C", NameReading: "う"},
+	}, nil)
+
+	known, estimated := 45.0, 100.0
+	withRatio := capitalRel(1, 3, "capital_subsidiary")
+	withRatio.Ratio = &known
+	withRatio.SourceURL = "https://example.com/report.pdf" // 出典つき
+	noSource := capitalRel(1, 4, "capital_subsidiary")
+	noSource.Ratio = &estimated // 出典の無い比率（AI 推定）
+	relRepo := &relationRepoMock{}
+	relRepo.On("GetMarketInfoByCompanyIDs", mock.Anything).Return(map[uint]*models.CompanyMarketInfo{}, nil)
+	relRepo.On("GetRelationsByCompanyIDs", mock.Anything).Return([]models.CompanyRelation{
+		capitalRel(1, 2, "capital_subsidiary"), // 比率が空
+		withRatio,
+		noSource,
+	}, nil)
+
+	got, err := company.NewCompanyCorrelationMapService(companyRepo, relRepo).Build(context.Background(), 1)
+	require.NoError(t, err)
+	require.Len(t, got.CapitalEdges, 3)
+
+	tests := []struct {
+		childID uint
+		wantKey bool
+		want    any
+	}{
+		{2, false, nil}, // 比率が空なら ratio のキー自体を出さない
+		{3, true, 45.0}, // 出典つきの比率はその値
+		{4, false, nil}, // 出典の無い比率は返さない（SOCAIAGENT-1001）
+	}
+	byChild := map[uint]company.CorrelationMapCapitalEdge{}
+	for _, edge := range got.CapitalEdges {
+		byChild[edge.ChildID] = edge
+	}
+	for _, tt := range tests {
+		edge, ok := byChild[tt.childID]
+		require.True(t, ok, "child_id=%d の辺が無い", tt.childID)
+		raw, err := json.Marshal(edge)
+		require.NoError(t, err)
+		var body map[string]any
+		require.NoError(t, json.Unmarshal(raw, &body))
+		ratio, has := body["ratio"]
+		assert.Equal(t, tt.wantKey, has, "child_id=%d の ratio キーの有無", tt.childID)
+		assert.Equal(t, tt.want, ratio, "child_id=%d", tt.childID)
+	}
 }

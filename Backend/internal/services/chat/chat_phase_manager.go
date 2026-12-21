@@ -2,6 +2,7 @@ package chat
 
 import (
 	"Backend/internal/models"
+	"Backend/internal/services/shared"
 	"context"
 	"fmt"
 	"log/slog"
@@ -179,7 +180,7 @@ func shouldForceTextQuestion(history []models.ChatMessage, currentPhase *models.
 	if currentPhase.QuestionsAsked == 0 {
 		return true
 	}
-	textCount := countTextQuestionsInPhase(history, currentPhase.QuestionsAsked)
+	textCount := countTextQuestionsInPhase(shared.DiagnosisMessages(history), currentPhase.QuestionsAsked)
 	return textCount < minText
 }
 
@@ -220,7 +221,7 @@ func countTextQuestionsInPhase(history []models.ChatMessage, phaseQuestionsAsked
 
 func countUserAnswers(history []models.ChatMessage) int {
 	count := 0
-	for _, msg := range history {
+	for _, msg := range shared.DiagnosisMessages(history) {
 		if msg.Role == "user" {
 			count++
 		}

@@ -10,6 +10,10 @@ import { GATEWAY_USER_MESSAGE } from '@/lib/user-facing-error'
 
 const access = { restricted: false }
 
+jest.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: jest.fn() }),
+}))
+
 jest.mock('@/lib/auth', () => ({
   authService: {
     getStoredUser: () => ({ user_id: 1, email: 'admin@example.com', is_admin: true }),
@@ -156,8 +160,8 @@ describe('管理画面 企業一覧', () => {
     expect(screen.getByRole('button', { name: '情報を取得' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '学生に公開' })).toBeInTheDocument()
     expect(screen.getByText('このページで公開できる企業（1 社）を選択')).toBeInTheDocument()
-    // 高度な設定に coverage の値が出る
-    expect(screen.getByText(/公開 3 社 \/ 会社情報 50% \/ マッチング情報 25%/)).toBeInTheDocument()
+    // 高度な設定に coverage の値が出る。renderPage は coverage の取得を始めたところまでしか待たないので、表示は待つ
+    expect(await screen.findByText(/公開 3 社 \/ 会社情報 50% \/ マッチング情報 25%/)).toBeInTheDocument()
   })
 
   it('「法人番号が未解決」で絞り込むと readiness=no_corporate_number で取得する（SOCAIAGENT-827）', async () => {
@@ -336,7 +340,7 @@ describe('管理画面 企業一覧', () => {
         c.url === '/api/admin/companies/industries' ? jsonRes({ error: '業界一覧の取得エラー（合成）' }, false, 500) : undefined,
       )
       render(<PageContent />)
-      expect(await screen.findByText('業界一覧の取得エラー（合成）')).toBeInTheDocument()
+      expect(await screen.findByText('業界一覧の取得に失敗しました')).toBeInTheDocument()
     })
 
     it('マッチング用データの状況が通信断で取れなかったら、エラーを表示する', async () => {
@@ -419,7 +423,7 @@ describe('管理画面 企業一覧', () => {
       expect((await screen.findAllByText('承認状態 読み込み中')).length).toBeGreaterThan(0)
       expect(screen.queryByText('承認状態 不明')).not.toBeInTheDocument()
       failApprovals()
-      expect(await screen.findByText('承認状態エラー（合成）')).toBeInTheDocument()
+      expect(await screen.findByText('承認状態の取得に失敗しました')).toBeInTheDocument()
       expect(screen.getAllByText('承認状態 不明').length).toBeGreaterThan(0)
       expect(screen.queryByText('承認状態 読み込み中')).not.toBeInTheDocument()
     })

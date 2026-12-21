@@ -70,7 +70,7 @@ test('PC: keyboard selection, close focus, expansion and a textual relationship 
   await expect(capitalHelp).toBeVisible()
   await page.getByRole('tab', { name: '取引・協力関係' }).click()
   await expect(businessHelp).toBeVisible()
-  expect(await helpTriangleRotation()).toBe('-90deg')
+  expect(await helpTriangleRotation()).toBe('90deg')
   await expect(businessHelp).toContainText('この図では、どちらの会社が商品やサービスを提供したかは分かりません。')
   await expect(capitalHelp).toHaveCount(0)
   await page.getByRole('tab', { name: '親会社・子会社' }).click()
@@ -105,8 +105,10 @@ test('PC: keyboard selection, close focus, expansion and a textual relationship 
   await expect(capitalHelp).toBeVisible()
   const helpBox = (await help.boundingBox())!
   const explanationBox = (await capitalHelp.boundingBox())!
-  expect(explanationBox.y + explanationBox.height).toBeLessThanOrEqual(helpBox.y)
-  expect(await layoutTop()).toEqual(beforeHelp)
+  expect(explanationBox.y).toBeGreaterThanOrEqual(helpBox.y + helpBox.height)
+  const afterHelp = await layoutTop()
+  expect(afterHelp[0]).toBeGreaterThan(beforeHelp[0])
+  expect(afterHelp[1]).toBeGreaterThan(beforeHelp[1])
   await help.click()
   await expect(capitalHelp).not.toBeVisible()
   expect(await layoutTop()).toEqual(beforeHelp)
@@ -226,7 +228,7 @@ test('mobile: outside trunk, nested expansion, drawer details and menu', async (
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await mockDiagram(page)
   await page.goto('/correlation-diagram?company_id=1')
-  await expect(page.getByRole('button', { name: 'メニュー', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'メニューを開く', exact: true })).toBeVisible()
   const help = page.getByText('相関図の見方', { exact: true })
   await expect(help).toBeVisible()
   const helpBox = (await help.boundingBox())!
@@ -240,7 +242,7 @@ test('mobile: outside trunk, nested expansion, drawer details and menu', async (
   await expect(explanation).not.toBeVisible()
   const bell = page.getByRole('button', { name: '通知', exact: true })
   await expect(bell).toHaveCount(1)
-  const menuBox = (await page.getByRole('button', { name: 'メニュー', exact: true }).boundingBox())!
+  const menuBox = (await page.getByRole('button', { name: 'メニューを開く', exact: true }).boundingBox())!
   const bellBox = (await bell.boundingBox())!
   expect(bellBox.height).toBeGreaterThanOrEqual(44)
   expect(Math.abs(menuBox.y - bellBox.y)).toBeLessThan(1)
@@ -285,7 +287,7 @@ test('mobile: outside trunk, nested expansion, drawer details and menu', async (
   await expect(page.getByRole('dialog')).toHaveCount(1)
   await aiNotice.getByRole('button', { name: '閉じる' }).click()
   await expect(sheet).not.toBeVisible()
-  await page.getByRole('button', { name: 'メニュー', exact: true }).click()
+  await page.getByRole('button', { name: 'メニューを開く', exact: true }).click()
   await expect(page.getByRole('navigation', { name: 'メニュー' })).toBeVisible()
   await expect(page.getByRole('navigation', { name: 'メニュー' }).getByRole('link', { name: '企業を探す', exact: true })).toBeVisible()
 })

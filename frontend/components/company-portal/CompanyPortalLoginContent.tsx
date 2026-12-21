@@ -29,9 +29,10 @@ export function CompanyPortalLoginContent() {
     try {
       await companyAuthService.login(email, password)
       router.push('/company-portal')
-    } catch {
-      setError('メールアドレスまたはパスワードが正しくありません')
-    } finally {
+    } catch (err) {
+      // 理由（パスワード違い・無効化・回数制限・期限切れなど）は companyAuthService が日本語にしている
+      setError(err instanceof Error ? err.message : 'ログインに失敗しました。時間をおいて再度お試しください。')
+      // 成功時は遷移するまで無効のままにして二重送信させない
       setLoading(false)
     }
   }
@@ -49,10 +50,7 @@ export function CompanyPortalLoginContent() {
     >
       <Card sx={{ maxWidth: 520, width: '100%' }}>
         <CardContent sx={{ p: { xs: 3, sm: 5 } }}>
-          <Typography variant="h4" component="h1" align="center" gutterBottom fontWeight="bold">
-            IT業界キャリアエージェント
-          </Typography>
-          <Typography variant="body2" align="center" color="text.secondary" sx={{ mb: 3 }}>
+          <Typography variant="h4" component="h1" align="center" fontWeight="bold" sx={{ mb: 3 }}>
             企業担当者ログイン
           </Typography>
 

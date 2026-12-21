@@ -83,7 +83,8 @@ if [ -n "$BASE_REF" ]; then
     version="${base_name%%_*}"
     name=$(echo "$base_name" | sed -E 's|^[0-9]+_(.*)\.up\.sql|\1|')
 
-    base_name_for_version=$(echo "$base_list" | awk -v v="$version" '$1==v {print $2; exit}')
+    # パイプで渡すと awk が先に終わったとき echo が SIGPIPE で落ち、pipefail で検査全体が止まるため here-string で渡す
+    base_name_for_version=$(awk -v v="$version" '$1==v {print $2; exit}' <<<"$base_list")
     [ -z "$base_name_for_version" ] && continue
     [ "$base_name_for_version" = "$name" ] && continue
 
@@ -106,7 +107,7 @@ if [ -n "$BASE_REF" ]; then
     [ -z "$up" ] && continue
     version=$(basename "$up"); version="${version%%_*}"
     # base に既にあるバージョンは対象外（新規だけ見る）
-    printf '%s\n' "$base_versions" | grep -qx "$version" && continue
+    grep -qx "$version" <<<"$base_versions" && continue
     if [ "$((10#$version))" -le "$((10#$base_max))" ]; then
       fail=1
       echo "::error::新規マイグレーション $(basename "$up") の版番号 ${version} が ${BASE_REF} の最大版 ${base_max} 以下です"

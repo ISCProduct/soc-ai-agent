@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"Backend/internal/models"
+	"context"
 	"fmt"
 	"sort"
 	"strings"
@@ -24,7 +25,7 @@ func (s *AnalysisScoringService) buildRecommendations(userID uint, sessionID str
 		return recommendations
 	}
 
-	topMatches, err := s.matchRepo.FindTopMatchesByUserAndSession(userID, sessionID, 3)
+	topMatches, err := s.matchRepo.FindTopMatchesByScore(context.Background(), userID, sessionID, 3)
 	if err != nil {
 		return recommendations
 	}

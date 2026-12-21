@@ -13,6 +13,12 @@ describe('visibleAdminNav', () => {
     expect(headings).toEqual(['学校運営', '教員業務'])
   })
 
+  it('学校のアカウントでのログイン（SAML）の項目を出さない（SOCAIAGENT-990）', () => {
+    const items = ADMIN_NAV.flatMap((g) => g.items)
+    expect(items.map((i) => i.href)).not.toContain('/admin/school-saml')
+    expect(items.filter((i) => /SAML/.test(i.title))).toEqual([])
+  })
+
   it('権限が未確定のあいだはシステム管理を出さない', () => {
     // 読み込み中に出して直後に消すと、押そうとした項目が消える。
     expect(visibleAdminNav(null).map((g) => g.heading)).not.toContain('システム管理')

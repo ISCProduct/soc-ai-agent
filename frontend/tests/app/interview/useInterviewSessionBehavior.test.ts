@@ -196,13 +196,144 @@ describe('useInterviewSession の挙動', () => {
     const order = calls.filter(u => !u.includes('/api/auth/session'))
     expect(order[0]).toMatch(/\/interviews$/)
     expect(order[1]).toMatch(/\/interviews\/1\/start$/)
-    expect(order[2]).toMatch(/\/start-turn$/)
+    expect(order.some((u) => u.endsWith('/start-turn'))).toBe(true)
     expect(setStatus.mock.calls.map(c => c[0])).toEqual(['connecting', 'connected'])
     expect(result.current.session?.id).toBe(1)
     expect(result.current.utterances).toEqual([{ role: 'ai', text: '自己紹介をお願いします' }])
+    expect(result.current.realtimeMode).toBe(false)
     expect(result.current.totalQuestionCount).toBe(3)
     expect(media.startVideoRecording).toHaveBeenCalledTimes(1)
 
+    unmount()
+  })
+
+  it('Realtime 実験では Turn の割り込みを使わず、会話と音声停止の経路を保持する', async () => {
+    route = (url) => {
+      if (url.endsWith('/realtime/session-info')) return jsonResponse({ realtime_experiment: true })
+      if (url.endsWith('/realtime/call')) return jsonResponse({ sdp: 'test-answer' })
+      if (url.endsWith('/realtime-utterance')) return jsonResponse({ text: '回答' })
+      return undefined
+    }
+    let onMessage: ((message: { data: string }) => void) | undefined
+    const receive = (event: Record<string, string>) => onMessage?.({ data: JSON.stringify(event) })
+    const channel = {
+      readyState: 'open',
+      addEventListener: (type: string, listener: (message: { data: string }) => void) => {
+        if (type === 'message') onMessage = listener
+      },
+      send: jest.fn((body: string) => {
+        if (JSON.parse(body).type === 'input_audio_buffer.commit') {
+          receive({ type: 'conversation.item.input_audio_transcription.completed', transcript: '回答' })
+        }
+      }),
+      close: jest.fn(),
+    }
+    const peer = {
+      ontrack: null as ((event: { streams: MediaStream[] }) => void) | null,
+      iceGatheringState: 'complete',
+      localDescription: { sdp: 'test-offer' },
+      addTrack: jest.fn(),
+      createDataChannel: () => channel,
+      createOffer: async () => ({ type: 'offer', sdp: 'test-offer' }),
+      setLocalDescription: async () => {},
+      setRemoteDescription: async () => {},
+      close: jest.fn(),
+    }
+    const originalPeer = Object.getOwnPropertyDescriptor(globalThis, 'RTCPeerConnection')
+    Object.defineProperty(globalThis, 'RTCPeerConnection', { configurable: true, value: jest.fn(() => peer) })
+    HTMLMediaElement.prototype.play = jest.fn().mockResolvedValue(undefined)
+    const pause = jest.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+    const media = fakeMedia()
+    const { result, unmount } = renderSession(media)
+    try {
+      await act(async () => { await result.current.handleJoin() })
+      expect(result.current.realtimeMode).toBe(true)
+      expect(calls.some(u => u.endsWith('/start-turn'))).toBe(false)
+      expect(channel.send).toHaveBeenCalledWith(JSON.stringify({ type: 'response.create' }))
+
+      act(() => { peer.ontrack?.({ streams: [media.streamRef.current!] }) })
+      expect(result.current.aiSpeaking).toBe(true)
+      expect(result.current.questionPlaying).toBe(false)
+      act(() => receive({ type: 'response.done' }))
+      expect(result.current.aiSpeaking).toBe(false)
+      act(() => { result.current.startRecording() })
+      expect(result.current.isRecording).toBe(true)
+      expect(channel.send).toHaveBeenCalledWith(JSON.stringify({ type: 'input_audio_buffer.clear' }))
+      act(() => { result.current.stopRecording() })
+      await flush()
+      expect(channel.send).toHaveBeenCalledWith(JSON.stringify({ type: 'input_audio_buffer.commit' }))
+      expect(calls.some(u => u.endsWith('/turn'))).toBe(false)
+
+      await act(async () => { await result.current.handleStop() })
+      expect(peer.close).toHaveBeenCalledTimes(1)
+      expect(pause).toHaveBeenCalled()
+      expect(result.current.aiSpeaking).toBe(false)
+    } finally {
+      unmount()
+      if (originalPeer) Object.defineProperty(globalThis, 'RTCPeerConnection', originalPeer)
+      else Reflect.deleteProperty(globalThis, 'RTCPeerConnection')
+    }
+  })
+
+  // SOCAIAGENT-853: 選んだ面接の段階を /start-turn と /turn の両方に渡す。未選択なら空（従来どおり）。
+  it.each([
+    ['second', 'second'],
+    [undefined, ''],
+  ] as const)('面接の段階 %s を /start-turn・/turn に渡す', async (interviewStage, want) => {
+    const startBodies: string[] = []
+    route = (url, init) => {
+      if (url.includes('/start-turn')) startBodies.push(String(init?.body))
+      return undefined
+    }
+    const { result, unmount } = renderHook(() => useInterviewSession({
+      user,
+      interviewCompany,
+      companyQuestionHints: [],
+      selectedPosition,
+      interviewStage,
+      media: fakeMedia(),
+      status: 'connected',
+      setStatus,
+    }))
+    await act(async () => { await result.current.handleJoin() })
+    act(() => { result.current.startRecording() })
+    act(() => { result.current.stopRecording() })
+    await flush()
+    await flush()
+
+    expect(JSON.parse(startBodies[0]).stage).toBe(want)
+    expect(turnBodies[0].get('stage')).toBe(want)
+    unmount()
+  })
+
+  // #2274: 履歴書の参照は /start-turn（JSON の boolean）と /turn（フォームの "true"）の両方に渡す。未指定は false。
+  it.each([
+    [true, true, 'true'],
+    [undefined, false, 'false'],
+  ] as const)('履歴書の参照 %s を /start-turn・/turn に渡す', async (resumeReference, wantJson, wantForm) => {
+    const startBodies: string[] = []
+    route = (url, init) => {
+      if (url.includes('/start-turn')) startBodies.push(String(init?.body))
+      return undefined
+    }
+    const { result, unmount } = renderHook(() => useInterviewSession({
+      user,
+      interviewCompany,
+      companyQuestionHints: [],
+      selectedPosition,
+      resumeReference,
+      media: fakeMedia(),
+      status: 'connected',
+      setStatus,
+    }))
+    await act(async () => { await result.current.handleJoin() })
+    act(() => { result.current.startRecording() })
+    act(() => { result.current.stopRecording() })
+    await flush()
+    await flush()
+
+    expect(JSON.parse(startBodies[0]).resume_reference).toBe(wantJson)
+    expect(turnBodies[0].get('resume_reference')).toBe(wantForm)
     unmount()
   })
 
@@ -852,10 +983,12 @@ describe('useInterviewSession の挙動', () => {
     route = (url) => {
       if (isDetail(url)) return jsonResponse({ session: { id: 1 }, report: { id: 9, summary: 'よかった' } })
       if (url.endsWith('/send-report')) return jsonResponse({ message: 'ok' })
-      if (url.includes('/video')) return jsonResponse({}, false)
       if (url.includes('/user/weight-scores')) return jsonResponse({ weight_scores: [{ category: 'x' }] })
       return undefined
     }
+    // 録画の送信は fetch ではなく XHR なので、差し替えないと jsdom が実際に localhost へ送り、
+    // 失敗が返る時刻がマシンの混み具合で変わる
+    jest.spyOn(interviewApi, 'uploadVideo').mockRejectedValue(new Error('アップロードに失敗しました (HTTP 500)'))
     const media = fakeMedia()
     // 200MB超の動画を返し、アップロード失敗とサイズ警告を前回の状態として残す
     const big = new Blob(['v'])
@@ -1140,6 +1273,24 @@ describe('useInterviewSession の挙動', () => {
     expect(calls.filter(u => u.endsWith('/finish'))).toHaveLength(2)
 
     unmount()
+  })
+
+  it('終了せずに入り直しても前回のタイマーは残らず、画面を離れたあとに時間切れの終了処理を呼ばない', async () => {
+    fakeTimersExceptDate()
+    try {
+      const { result, unmount } = renderSession(fakeMedia())
+      await act(async () => { await result.current.handleJoin() })
+      await act(async () => { await result.current.handleJoin() })
+      unmount()
+
+      // 画面を離れたあとで時間切れの時刻を過ぎても、どのタイマーも終了APIを呼ばない
+      skipClock(30 * 60 * 1000)
+      await act(async () => { await jest.advanceTimersByTimeAsync(2000) })
+
+      expect(calls.filter(u => u.endsWith('/finish'))).toHaveLength(0)
+    } finally {
+      jest.useRealTimers()
+    }
   })
 
   it('残り2分の警告は1回だけ立てる (#2573)', async () => {

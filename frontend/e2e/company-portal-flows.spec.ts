@@ -70,6 +70,68 @@ const STUDENT_DETAIL: StudentDetail = {
   tags: [],
 }
 
+test.describe('企業ポータルの表示モード', () => {
+  const comfortable = '見やすい表示（推奨）'
+  const highContrast = '高コントラスト（色弱・弱視向け）'
+  const highContrastPrimary = 'rgb(16, 59, 40)'
+
+  test('ログイン画面で選んだ高コントラストがログイン後と再読み込み後にも反映される', async ({ page }) => {
+    await page.goto('/company-portal/sign-in')
+    const submit = page.getByRole('button', { name: 'ログイン', exact: true })
+    await expect(page.getByRole('radio', { name: comfortable })).toBeChecked()
+    await expect(submit).toHaveCSS('background-color', 'rgb(31, 81, 54)')
+
+    await page.getByRole('radio', { name: highContrast }).check()
+    await expect(submit).toHaveCSS('background-color', highContrastPrimary)
+    await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(255, 255, 255)')
+    await expect(page.locator('form fieldset').first()).toHaveCSS('border-top-color', 'rgb(64, 64, 64)')
+    await expect(page.getByRole('link', { name: 'アカウントを作成' })).toHaveCSS('color', highContrastPrimary)
+
+    await setupCompanyAuth(page)
+    await page.route('**/api/company-auth/login', (route) => route.fulfill({ json: TEST_COMPANY_OWNER }))
+    const api = await mockCompanyPortalApi(page, {
+      'GET /dashboard': () => ({ body: dashboard([]) }),
+    })
+    await page.getByLabel('メールアドレス').fill(TEST_COMPANY_OWNER.email)
+    await page.getByLabel(/^パスワード/).fill('test-password')
+    await page.keyboard.press('Tab')
+    await expect(submit).toBeFocused()
+    await expect(submit).toHaveCSS('outline-width', '3px')
+    await expect(submit).toHaveCSS('outline-style', 'solid')
+    await expect(submit).toHaveCSS('outline-color', highContrastPrimary)
+    await page.keyboard.press('Enter')
+
+    const nav = page.getByRole('navigation', { name: '企業ポータル' })
+    const homeLink = nav.getByRole('link', { name: 'ホーム' })
+    await expect(page).toHaveURL(/\/company-portal$/)
+    await expect(page.getByRole('heading', { name: 'いまの状況' })).toBeVisible()
+    await expect(homeLink).toHaveCSS('border-bottom-color', highContrastPrimary)
+    await page.reload()
+    await expect(page.getByRole('heading', { name: 'いまの状況' })).toBeVisible()
+    await expect(homeLink).toHaveCSS('border-bottom-color', highContrastPrimary)
+    expect(api.unexpected).toEqual([])
+  })
+
+  test('新規登録から通常表示へ戻すと、ログイン画面でも通常表示になる', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto('/company-portal/register')
+    const submit = page.getByRole('button', { name: 'アカウントを作成', exact: true })
+    await page.getByRole('radio', { name: highContrast }).check()
+    await expect(submit).toHaveCSS('background-color', highContrastPrimary)
+    await page.reload()
+    await expect(page.getByRole('radio', { name: highContrast })).toBeChecked()
+    await expect(submit).toHaveCSS('background-color', highContrastPrimary)
+
+    await page.getByRole('radio', { name: comfortable }).check()
+    await expect(submit).toHaveCSS('background-color', 'rgb(31, 81, 54)')
+    await page.getByRole('link', { name: 'すでにアカウントをお持ちの方はログイン' }).click()
+    await expect(page.getByRole('radio', { name: comfortable })).toBeChecked()
+    await expect(page.getByRole('button', { name: 'ログイン', exact: true })).toHaveCSS(
+      'background-color', 'rgb(31, 81, 54)',
+    )
+  })
+})
+
 test.describe('owner（管理者）', () => {
   test.beforeEach(async ({ page }) => {
     await setupCompanyAuth(page)
@@ -316,9 +378,14 @@ test.describe('owner（管理者）', () => {
     await expect(page.getByText('山田 花子')).toBeVisible()
     await expect(page.getByText('佐藤 次郎')).toHaveCount(0)
 
-    // 「条件をクリア」は入力を空に戻すだけで、検索はし直さない（今の仕様）。検索し直すと全件に戻る
+    // 「条件をクリア」は入力を空にし、空の条件で検索し直す
+    const beforeClear = queries.length
     await page.getByRole('button', { name: '条件をクリア' }).click()
     await expect(page.getByLabel('希望勤務地')).toHaveValue('')
+    await expect.poll(() => queries.length).toBeGreaterThan(beforeClear)
+    const clearedByButton = queries[queries.length - 1]
+    expect(clearedByButton.get('industry_id')).toBeNull()
+    expect(clearedByButton.get('location')).toBeNull()
     const beforeResearch = queries.length
     await page.getByRole('button', { name: '検索' }).click()
 

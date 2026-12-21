@@ -1,3 +1,4 @@
+import NextLink from 'next/link'
 import { Box, Container, Typography, Divider } from '@mui/material'
 import { BackButton } from '@/components/common/BackButton'
 
@@ -10,7 +11,7 @@ export default function PrivacyPage() {
         プライバシーポリシー
       </Typography>
       <Typography variant="body2" color="text.secondary" gutterBottom>
-        最終更新日: 2026年11月19日
+        最終更新日: 2026年12月17日
       </Typography>
       <Divider sx={{ my: 3 }} />
 
@@ -54,6 +55,9 @@ export default function PrivacyPage() {
           チャット・面接・ES・職務経歴書の文章は、氏名・メールアドレス・電話番号・住所・生年月日などの個人を特定できる情報を、送信前に伏字にしたうえで、外部のAI事業者へ送って処理します。伏字にできない場合は送信しません。
           面接の音声は、文字起こしのために外部のAI事業者へ送信します。音声は伏字にできないため、面接中にお名前や連絡先を話された場合、その内容が送信先に渡ります。
         </Typography>
+        <Typography variant="body1">
+          画面の不具合の検知・修正のため、エラーの種類、発生箇所、ブラウザの種類などの診断情報を外部サービス「Sentry」に送信します。送信前に、エラーのメッセージや入力内容、氏名・連絡先、ユーザーを識別する情報を取り除きます。
+        </Typography>
         <Typography variant="body1" color="error.main" fontWeight="bold">
           ※ 面接動画・職務経歴書は企業に提供しません。当サービス内での分析にのみ使用します。
         </Typography>
@@ -87,7 +91,11 @@ export default function PrivacyPage() {
           7. お問い合わせ
         </Typography>
         <Typography variant="body1">
-          プライバシーに関するお問い合わせは、サービス内のお問い合わせフォームよりご連絡ください。
+          プライバシーに関するお問い合わせ（個人データの開示請求・削除依頼を含む）は、
+          <NextLink href="/contact" style={{ color: 'inherit', textDecoration: 'underline' }}>
+            お問い合わせフォーム
+          </NextLink>
+          よりご連絡ください。ログインしていなくても送信できます。
         </Typography>
       </Box>
     </Container>

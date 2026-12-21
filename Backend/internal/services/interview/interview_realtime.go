@@ -170,68 +170,199 @@ func (s *InterviewService) GetTrend(userID uint, limit int) ([]InterviewTrendPoi
 	return points, nil
 }
 
+// ErrRealtimeExperimentOff は実験フラグが無いときに Realtime 経路を閉じる。
+var ErrRealtimeExperimentOff = errors.New("realtime experiment is off")
+
+// RealtimeExperimentEnabled は staging 実験の会話 Realtime を使うか。
+// 既定はオフで、面接画面は従来の Turn のまま。
+func RealtimeExperimentEnabled() bool {
+	return shared.GetEnv("INTERVIEW_REALTIME_EXPERIMENT", "") == "true"
+}
+
+// RealtimeCallInput は実験経路の SDP 中継に必要な企業文脈。
+type RealtimeCallInput struct {
+	OfferSDP       string
+	CompanyName    string
+	CompanyReading string
+	Position       string
+	CompanyInfo    string
+	CompanyType    string
+	CompanyID      uint
+	TotalQuestions int
+}
+
+// RealtimeUtteranceResult は実験経路で保存した発話と、次の質問指示。
+type RealtimeUtteranceResult struct {
+	Text             string `json:"text"`
+	Instructions     string `json:"instructions,omitempty"`
+	QuestionCategory string `json:"question_category,omitempty"`
+	IsDeepening      bool   `json:"is_deepening"`
+	TotalQuestions   int    `json:"total_questions,omitempty"`
+}
+
 func (s *InterviewService) CreateRealtimeToken(ctx context.Context, userID uint, sessionID uint) (string, error) {
-	session, err := s.sessionRepo.FindByID(sessionID)
+	secret, _, err := s.mintRealtimeSecret(ctx, userID, sessionID, RealtimeCallInput{TotalQuestions: 1}, true)
+	return secret, err
+}
+
+// CreateRealtimeCall は実験フラグがオンのときだけ、SDP offer を中継して answer を返す。
+// ephemeral key はブラウザへ渡さない。staging の CSP は api.openai.com への接続を許可していない。
+func (s *InterviewService) CreateRealtimeCall(ctx context.Context, userID uint, sessionID uint, in RealtimeCallInput) (string, error) {
+	secret, _, err := s.mintRealtimeSecret(ctx, userID, sessionID, in, true)
 	if err != nil {
 		return "", err
 	}
+	return s.openaiClient.ExchangeRealtimeSDP(ctx, secret, in.OfferSDP)
+}
+
+func (s *InterviewService) mintRealtimeSecret(ctx context.Context, userID uint, sessionID uint, in RealtimeCallInput, start bool) (string, *questionDirective, error) {
+	if !RealtimeExperimentEnabled() {
+		return "", nil, ErrRealtimeExperimentOff
+	}
+	session, err := s.sessionRepo.FindByID(sessionID)
+	if err != nil {
+		return "", nil, err
+	}
 	if !s.isAllowed(userID, session.UserID) {
-		return "", shared.ErrForbidden
+		return "", nil, shared.ErrForbidden
 	}
 	if session.Status == "finished" {
-		return "", shared.ErrSessionFinished
+		return "", nil, shared.ErrSessionFinished
 	}
 	if s.realtimeUsageService != nil {
 		allowed, active, maxAllowed, err := s.realtimeUsageService.CanOpenNewConnection()
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
 		if !allowed {
-			return "", fmt.Errorf("realtime capacity exceeded: active=%d limit=%d", active, maxAllowed)
+			return "", nil, fmt.Errorf("realtime capacity exceeded: active=%d limit=%d", active, maxAllowed)
 		}
 	}
-	// 既存セッションには修正前の未検証値が残っている可能性がある。
-	// Realtime は lang を言語コードとして API へ渡すので、ここでも正規化する。
+	instructions, directive, err := s.realtimeInstructions(ctx, session, userID, in, "", start)
+	if err != nil {
+		return "", nil, err
+	}
 	lang := normalizeLanguage(session.Language)
 	gender := session.InterviewerGender
 	if gender == "" {
 		gender = "female"
 	}
-	model := shared.GetEnv("OPENAI_REALTIME_MODEL", "gpt-4o-realtime-preview")
+	model := shared.GetEnv("OPENAI_REALTIME_MODEL", "gpt-realtime-2.1-mini")
 	voice := realtimeVoiceForLangAndGender(lang, gender)
-	transcribeModel := shared.GetEnv("OPENAI_REALTIME_TRANSCRIBE_MODEL", "")
-	if transcribeModel == "" {
-		transcribeModel = "gpt-4o-transcribe"
-	}
-	maxTokens := shared.GetIntEnv("OPENAI_REALTIME_MAX_OUTPUT_TOKENS", 120)
-	req := openai.RealtimeSessionRequest{
-		Model:        model,
-		Modalities:   []string{"audio"},
-		Voice:        voice,
-		Instructions: buildRealtimeInstructions(lang),
-		InputAudioTranscription: map[string]any{
-			"model":    transcribeModel,
-			"language": lang,
-		},
-		TurnDetection: map[string]any{
-			"type":                "server_vad",
-			"threshold":           0.35,
-			"silence_duration_ms": 500,
-			"prefix_padding_ms":   150,
-			"create_response":     true,
-		},
-		MaxResponseOutputTokens: maxTokens,
-	}
-	resp, err := s.openaiClient.CreateRealtimeClientSecret(ctx, req)
+	transcribeModel := shared.GetEnv("OPENAI_REALTIME_TRANSCRIBE_MODEL", "gpt-transcribe")
+	maxTokens := shared.GetIntEnv("OPENAI_REALTIME_MAX_OUTPUT_TOKENS", 400)
+	resp, err := s.openaiClient.CreateRealtimeClientSecret(ctx, openai.RealtimeSessionRequest{
+		Model:           model,
+		Voice:           voice,
+		Instructions:    instructions,
+		TranscribeModel: transcribeModel,
+		TranscribeLang:  lang,
+		MaxOutputTokens: maxTokens,
+		ManualTurn:      true,
+	})
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if s.realtimeUsageService != nil {
 		if err := s.realtimeUsageService.EnsureSessionStarted(userID, sessionID); err != nil {
-			return "", err
+			return "", nil, err
 		}
 	}
-	return resp.ClientSecret.Value, nil
+	return resp.Value, directive, nil
+}
+
+func (s *InterviewService) realtimeInstructions(ctx context.Context, session *models.InterviewSession, userID uint, in RealtimeCallInput, userText string, start bool) (string, *questionDirective, error) {
+	companyID := s.resolveCompanyID(in.CompanyID, in.CompanyName)
+	if companyID == 0 {
+		companyID = session.CompanyID
+	}
+	companyName := in.CompanyName
+	if companyName == "" {
+		companyName = session.CompanyName
+	}
+	position := in.Position
+	if position == "" {
+		position = session.Position
+	}
+	companyReading := in.CompanyReading
+	if companyName != "" && companyReading == "" {
+		companyReading = s.resolveCompanyReading(ctx, companyID, companyName)
+	}
+	companyInfo := s.resolveCompanyInfoForPosition(companyID, companyName, position, in.CompanyInfo)
+	total := in.TotalQuestions
+	if total <= 0 {
+		total = 1
+	}
+	plan := s.planTurnQuestion(ctx, session, userID, companyID, position, companyName, userText, start, total)
+	prompt := s.interviewerSystemPrompt(ctx, session, plan.directive, userID, buildInterviewSystemPrompt(
+		companyName,
+		companyReading,
+		position,
+		companyInfoForDirective(companyInfo, plan.directive),
+		in.CompanyType,
+		plan.customQuestions,
+		plan.skillScores,
+		0,
+		0,
+		1,
+		plan.totalQuestions,
+		0,
+		180,
+		plan.directive,
+	))
+	return prompt, plan.directive, nil
+}
+
+// SaveRealtimeUtterance は実験経路の書き起こしを保存する。
+// 面接官の文は声の後に届くので、保存前に差別質問の検査だけ掛ける。既に再生された声は戻せない。
+func (s *InterviewService) SaveRealtimeUtterance(ctx context.Context, userID, sessionID uint, role, text, clientUtteranceID string, in RealtimeCallInput) (*RealtimeUtteranceResult, error) {
+	if !RealtimeExperimentEnabled() {
+		return nil, ErrRealtimeExperimentOff
+	}
+	session, err := s.loadTurnSession(userID, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	role = strings.ToLower(strings.TrimSpace(role))
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return nil, ErrEmptyUtteranceText
+	}
+	switch role {
+	case "user":
+		if err := s.SaveUtterance(userID, sessionID, "user", text, clientUtteranceID); err != nil {
+			return nil, err
+		}
+		instructions, directive, err := s.realtimeInstructions(ctx, session, userID, in, text, false)
+		if err != nil {
+			return nil, err
+		}
+		out := &RealtimeUtteranceResult{Text: text, Instructions: instructions}
+		if directive != nil {
+			out.QuestionCategory = directive.Category
+			out.IsDeepening = directive.IsDeepening
+			out.TotalQuestions = directive.TotalQuestions
+		}
+		return out, nil
+	case "ai":
+		guarded, _ := s.guardAIText(nil, false, "", text, func() (string, error) {
+			return "", errors.New("realtime reply is not regenerated")
+		})
+		key := strings.TrimSpace(clientUtteranceID)
+		if key == "" {
+			key = fmt.Sprintf("%d", time.Now().UnixNano())
+		}
+		// srv- + rt- + key + -0 が client_utterance_id の 64 文字に収まるようにする。
+		if len(key) > 40 {
+			key = key[:40]
+		}
+		if err := s.saveTurnUtterances(sessionID, "rt-"+key, turnUtterance{role: "ai", text: guarded}); err != nil {
+			return nil, err
+		}
+		return &RealtimeUtteranceResult{Text: guarded}, nil
+	default:
+		return nil, ErrInvalidUtteranceRole
+	}
 }
 
 // ttsVoiceForGenderAndLang 性別と言語に応じたTTSボイスを返す。
@@ -252,6 +383,29 @@ func ttsVoiceForGenderAndLang(gender, lang string) string {
 	}
 }
 
+// interviewerTTSVoices は面接官モデル（Live2D の識別子）ごとの tts-1 の声（SOCAIAGENT-922）。
+// どちらも落ち着いた成人の面接官（スーツ姿）なので、明るく若い印象の shimmer から落ち着いた声に寄せる。
+// 言語で声を変えない（同じ人物が話しているように聞こえるようにする）。試聴して変えるときはここだけ直す。
+var interviewerTTSVoices = map[string]string{
+	"female-interviewer": "sage",
+	"male-interviewer":   "onyx",
+}
+
+// ttsVoiceForInterviewer は面接官モデルの声を返す。割り当てが無ければ性別・言語の声に戻る。
+// モデルは性別から決まる（frontend の live2d-loader.ts modelUrlForGender と同じ命名）。
+// Live2D が無効で 2D イラストを出す環境でも、同じ性別なら同じ声になる。
+// NEXT_PUBLIC_LIVE2D_MODEL_URL で単一モデルに固定した環境は除く（声は性別で決まる）。
+// Realtime 経路（realtimeVoiceForLangAndGender）は本番で使っていないため対象外。
+func ttsVoiceForInterviewer(gender, lang string) string {
+	if gender == "" {
+		gender = "female" // toSessionResponse と同じく、性別の無い旧セッションは女性モデルで表示される
+	}
+	if v, ok := interviewerTTSVoices[gender+"-interviewer"]; ok {
+		return v
+	}
+	return ttsVoiceForGenderAndLang(gender, lang)
+}
+
 // TTSVoiceForGenderAndLang is an exported wrapper for ttsVoiceForGenderAndLang for external tests.
 func TTSVoiceForGenderAndLang(gender, lang string) string {
 	return ttsVoiceForGenderAndLang(gender, lang)
@@ -265,10 +419,15 @@ func RealtimeVoiceForLangAndGender(lang, gender string) string {
 // realtimeVoiceForLangAndGender 言語・性別コードに応じた推奨ボイスを返す。
 // 環境変数 OPENAI_REALTIME_VOICE が設定されている場合はそちらを優先する。
 func realtimeVoiceForLangAndGender(lang, gender string) string {
-	if v := shared.GetEnv("OPENAI_REALTIME_VOICE", ""); v != "" {
-		return v
+	voice := shared.GetEnv("OPENAI_REALTIME_VOICE", "")
+	if voice == "" {
+		voice = ttsVoiceForGenderAndLang(gender, lang)
 	}
-	return ttsVoiceForGenderAndLang(gender, lang)
+	// 現行 Realtime は onyx を受け付けない。Turn の TTS 声はそのまま残す。
+	if voice == "onyx" {
+		return "ash"
+	}
+	return voice
 }
 
 // buildRealtimeInstructions 面接官AIへのシステムプロンプトを返す。

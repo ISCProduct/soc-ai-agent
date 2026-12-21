@@ -23,6 +23,16 @@ OpenAI の障害時に、音声面接（`/start-turn`・`/turn`）の STT・LLM�
 - **観測ログ**: ローカルで文字起こししたターンの `stt observation` は、モデル名を `local:whisper.cpp` にする（OpenAI のモデルの品質・速度の集計に混ぜない）
 - **ローカルも失敗したら**: 今までと同じく、STT は「聞き取れませんでした」、LLM は言い換えの応答、TTS は音声なし（テキストのみ）で面接を続ける
 
+### 読み上げを Amazon Polly にするとき（SOCAIAGENT-999）
+
+`TTS_PROVIDER=polly` のときは、上の TTS の前に Amazon Polly のニューラル音声で読み上げる。Polly が失敗したら、上の TTS の経路（OpenAI → VOICEVOX）で読み上げる。
+
+- **声**: 面接の言語と面接官の性別で決める。日本語は女性 `Kazuha`・男性 `Takumi`、英語は女性 `Joanna`・男性 `Matthew`。中国語は `Zhiyu`、韓国語は `Seoyeon` で、Polly に男性のニューラル音声が無いため男性の面接官でも女性の声になる
+- **形式**: OpenAI と同じ mp3（`audio/mpeg`）。フロントの再生・口パクはそのまま
+- **待ち時間**: Polly は10秒で切って OpenAI へ回す
+- **利用量**: 成功したときだけ、提供元 `aws-polly`・モデル `polly-neural` として、Polly が返す課金の文字数を記録する。単価はニューラル音声の公開価格（$16 / 100万文字）で、`TTS_COST_PER_1M_CHARS_USD` は使わない
+- **権限**: 認証は AWS SDK の既定の経路（ECS ではタスクロール）。`polly:SynthesizeSpeech` が要る。リージョンは `AWS_REGION`（未設定なら `ap-northeast-1`）
+
 ## 設定
 
 接続先が未設定の工程は縮退しない（今までと同じ）。
@@ -37,6 +47,7 @@ OpenAI の障害時に、音声面接（`/start-turn`・`/turn`）の STT・LLM�
 | `AI_FAILOVER_LOCAL_LLM_MODEL` | `qwen3:1.7b` | ローカルの LLM のモデル |
 | `AI_FAILOVER_LOCAL_TTS_URL` | （なし） | VOICEVOX エンジン（例 `http://10.0.0.5:50021`） |
 | `AI_FAILOVER_LOCAL_TTS_SPEAKER` | `1` | VOICEVOX の話者 ID |
+| `AI_FAILOVER_LOCAL_TTS_SPEAKERS` | （なし） | OpenAI の声ごとの話者 ID（例 `sage=14,onyx=13`）。面接官ごとの声（女性 `sage`・男性 `onyx`）に合わせて予備でも話者を変える。対応が無い声は `AI_FAILOVER_LOCAL_TTS_SPEAKER` |
 | `AI_FAILOVER_BREAKER_THRESHOLD` | `3` | 続けて失敗したら開く回数 |
 | `AI_FAILOVER_BREAKER_COOLDOWN_SECONDS` | `30` | 開いている時間 |
 | `AI_FAILOVER_PRIMARY_TIMEOUT_SECONDS` | `20` | 縮退できる工程で OpenAI を待つ上限 |

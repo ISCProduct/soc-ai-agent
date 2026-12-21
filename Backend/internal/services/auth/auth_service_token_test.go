@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"Backend/domain/repository"
 	"Backend/internal/middleware"
 	"Backend/internal/models"
 	"context"
@@ -35,6 +36,9 @@ func (r *userRepoAuthStub) GetUserByID(id uint) (*models.User, error) {
 	return nil, nil
 }
 func (r *userRepoAuthStub) ListUsersPaged(limit, offset int, query string, schoolID *uint) ([]models.User, int64, error) {
+	return nil, 0, nil
+}
+func (r *userRepoAuthStub) ListDashboardUsers(context.Context, repository.DashboardUserSort, int, int, string, *uint) ([]models.User, int64, error) {
 	return nil, 0, nil
 }
 func (r *userRepoAuthStub) UpdateUser(user *models.User) error {

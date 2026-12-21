@@ -14,7 +14,9 @@ import {
   type MarketType,
 } from '@/lib/company/data'
 import { formatRelationLabel } from '@/lib/relation-labels'
+import { ratioDisclosure } from '@/lib/company/ratio-disclosure'
 import { layoutBusinessGraph, layoutCapitalGraphFromEdges } from '@/lib/relation-graph'
+import type { RelationEdgeData } from '@/components/diagram/RelationTextList'
 import { collectRelatedCompanyIds, resolveCompanyNameFromRelations } from '../utils'
 
 /**
@@ -26,7 +28,7 @@ export function createDiagramData(
   type: 'capital' | 'business',
   relations: CapitalRelation[],
   marketInfo: CompanyMarketInfo[],
-): { nodes: Node[]; edges: Edge[] } {
+): { nodes: Node[]; edges: Edge<RelationEdgeData>[] } {
   const compId = Number.parseInt(companyId, 10)
   if (Number.isNaN(compId)) {
     return { nodes: [], edges: [] }
@@ -69,9 +71,9 @@ export function createDiagramData(
               label={marketLabels[marketType]}
               size="small"
               sx={{
+                typography: 'caption',
                 bgcolor: marketColors[marketType],
                 color: 'white',
-                fontSize: '10px',
                 height: '20px',
               }}
             />
@@ -90,16 +92,18 @@ export function createDiagramData(
   })
 
   // エッジ生成
-  const edges: Edge[] = []
+  const edges: Edge<RelationEdgeData>[] = []
   relations.forEach((rel, idx) => {
     if (type === 'capital' && rel.relation_type.startsWith('capital') && rel.parent_id && rel.child_id) {
       if (relatedIds.has(rel.parent_id) && relatedIds.has(rel.child_id)) {
+        const ratio = ratioDisclosure(rel, { holder: resolveCompanyNameFromRelations(rel.parent_id, relations) })
         edges.push({
           id: `capital-${idx}`,
           source: String(rel.parent_id),
           target: String(rel.child_id),
           type: 'custom',
-          label: rel.ratio ? `${rel.ratio.toFixed(0)}%` : '',
+          label: ratio?.short ?? '',
+          data: { kind: rel.relation_type === 'capital_affiliate' ? '関連会社' : '子会社', ratioText: ratio?.text, ratioSource: ratio?.source ?? undefined },
           style: {
             stroke: '#555',
             strokeWidth: 2,
@@ -119,6 +123,7 @@ export function createDiagramData(
           target: String(rel.to_id),
           type: 'custom',
           label: formatRelationLabel(rel.description, rel.relation_type),
+          data: { kind: '取引' },
           animated: true,
           style: {
             stroke: '#2196F3',

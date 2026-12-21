@@ -75,7 +75,7 @@ func (s *InterviewService) Turn(
 		return limited, err
 	}
 
-	companyContextCh := s.prefetchCompanyContext(ctx, companyID, companyName, companyReading, companyReadingResolved, companyInfo)
+	companyContextCh := s.prefetchCompanyContext(ctx, companyID, companyName, companyReading, companyReadingResolved, position, companyInfo)
 
 	usedAnswerText := strings.TrimSpace(answerText) != ""
 	userText, sttOutcome := s.resolveTurnAnswer(ctx, sessionID, turnCount, audioData, answerText, companyID, companyName, companyInfo)
@@ -100,11 +100,11 @@ func (s *InterviewService) Turn(
 	history, turnKey := s.turnHistory(sessionID, userText)
 
 	// Chat: 面接官として返答生成
-	systemPrompt := s.interviewerSystemPrompt(userID, buildInterviewSystemPrompt(
+	systemPrompt := s.interviewerSystemPrompt(ctx, session, plan.directive, userID, buildInterviewSystemPrompt(
 		companyName,
 		companyReading,
 		position,
-		companyInfo,
+		companyInfoForDirective(companyInfo, plan.directive),
 		companyType,
 		plan.customQuestions,
 		plan.skillScores,
@@ -118,9 +118,21 @@ func (s *InterviewService) Turn(
 	))
 	// Chat失敗時も面接官としての言い換え応答にフォールバックし、ターンを中断させない（#910）
 	aiText, llmOutcome, err := s.chatInterview(ctx, systemPrompt, history)
+	questionSaved := true
 	if err != nil {
 		log.Printf("[Interview] chat error: %v", err)
 		aiText = interviewFallbackReplyText
+	} else {
+		// 質問を求めるターンだけ、就職差別につながる質問が生成されたら1回だけ再生成し、
+		// それでも含まれるなら定型質問にする（#2274）
+		var regenOutcome aifailover.Outcome
+		aiText, questionSaved = s.guardAIText(plan.directive, plan.queueDone, userText, aiText, func() (string, error) {
+			text, outcome, regenErr := s.chatInterview(ctx, systemPrompt, history)
+			regenOutcome = outcome
+			return text, regenErr
+		})
+		// 再生成だけがローカルへ縮退したときも ai_fallback に返す
+		llmOutcome.Local = llmOutcome.Local || regenOutcome.Local
 	}
 	aiText = piimask.StripTokens(aiText)
 	followUpSaveFailed := err == nil && !s.saveFollowUpQuestionText(sessionID, plan.directive, aiText)
@@ -154,7 +166,7 @@ func (s *InterviewService) Turn(
 		CustomQuestionsEnabled: companyID > 0 && s.questionStateRepo != nil,
 		AIFallback:             fallbackStages(sttOutcome, llmOutcome, ttsOutcome),
 		STTFailed:              sttFailed,
-		UtteranceSaveFailed:    utteranceSaveFailed || followUpSaveFailed,
+		UtteranceSaveFailed:    utteranceSaveFailed || followUpSaveFailed || !questionSaved,
 	}
 	applyDirectiveToResult(result, plan.directive)
 	return result, nil
@@ -189,7 +201,7 @@ func (s *InterviewService) prefetchCompanyContext(
 	companyID uint,
 	companyName, companyReading string,
 	companyReadingResolved bool,
-	companyInfo string,
+	position, companyInfo string,
 ) <-chan companyContextResult {
 	companyContextCh := make(chan companyContextResult, 1)
 	go func() {
@@ -210,7 +222,7 @@ func (s *InterviewService) prefetchCompanyContext(
 			result.reading = s.resolveCompanyReading(ctx, result.id, companyName)
 			result.readingResolved = true
 		}
-		result.info = s.resolveCompanyInfo(result.id, companyName, companyInfo)
+		result.info = s.resolveCompanyInfoForPosition(result.id, companyName, position, companyInfo)
 	}()
 	return companyContextCh
 }
@@ -322,6 +334,9 @@ type turnQuestionPlan struct {
 	customQuestions []models.InterviewCompanyQuestion
 	skillScores     []models.SkillScore
 	directive       *questionDirective
+	// queueDone は質問キューを使い切った（このターンは終了挨拶）と分かっているか。
+	// キューの読み出しに失敗した・キューが無いときは false（差別質問の検査を掛ける）
+	queueDone bool
 	// totalQuestions は質問キューの総数があればその値、無ければ呼び出し元の値
 	totalQuestions int
 }
@@ -346,6 +361,8 @@ func (s *InterviewService) planTurnQuestion(
 	if err != nil {
 		log.Printf("[Interview] advanceQuestionPlan error: %v", err)
 	}
+	// nil, nil はキュー未設定か使い切りのどちらか。使い切りと言えるのはキューがあって読めたときだけ
+	plan.queueDone = err == nil && directive == nil && s.questionStateRepo != nil
 	if directive != nil && directive.TotalQuestions > 0 {
 		plan.totalQuestions = directive.TotalQuestions
 	}
@@ -377,8 +394,18 @@ func (s *InterviewService) turnHistory(sessionID uint, userText string) ([]map[s
 	return history, turnKey
 }
 
-// interviewerSystemPrompt はプロフィール由来の文脈と氏名の扱いの指示を、システムプロンプトの前に足す。
-func (s *InterviewService) interviewerSystemPrompt(userID uint, systemPrompt string) string {
+// interviewerSystemPrompt はプロフィール由来の文脈・履歴書と氏名の扱いの指示を前に、面接の段階の方針を後ろに足す。
+func (s *InterviewService) interviewerSystemPrompt(ctx context.Context, session *models.InterviewSession, directive *questionDirective, userID uint, systemPrompt string) string {
+	// 面接の段階（SOCAIAGENT-853）。指定なしなら何も足さない
+	systemPrompt += interviewStageSection(InterviewStageFromContext(ctx))
+	// 経歴型の面接（#2274）: 軸スロットの質問（とその深掘り）のときだけ、本人の履歴書を材料として渡す。
+	// 軸なしの面接・標準トピック・カスタム質問のターンには入れない。
+	// 参照を選べるのは本人だけ。担当校の管理者などが本人のセッションを動かしたときは使わない
+	if axisKeyOf(directive) != "" && session != nil && userID == session.UserID {
+		if resumeCtx := s.buildResumeContext(ctx, session); resumeCtx != "" {
+			systemPrompt = resumeCtx + "\n" + systemPrompt
+		}
+	}
 	if s.crossFeature != nil {
 		if profileCtx := s.crossFeature.BuildInterviewContextFromUser(userID); profileCtx != "" {
 			systemPrompt = profileCtx + "\n" + systemPrompt
@@ -406,13 +433,23 @@ func (s *InterviewService) saveFollowUpQuestionText(sessionID uint, directive *q
 // speakReply は面接官の返答を読み上げ音声にする。
 // 企業名は読み仮名に置換して誤読を防ぐ（表示用のaiTextはそのまま保持）。
 // TTS失敗時もターンは中断させず、音声なし（テキストのみ）で返す（#910）。
+// TTS_PROVIDER=polly なら Polly を先に使い、失敗したら下の OpenAI の経路で読み上げる（SOCAIAGENT-999）。
 func (s *InterviewService) speakReply(
 	ctx context.Context,
 	session *models.InterviewSession,
 	aiText, companyName, companyReading string,
 ) ([]byte, aifailover.Outcome) {
-	voice := ttsVoiceForGenderAndLang(session.InterviewerGender, session.Language)
 	ttsText := applyCompanyReadingForTTS(aiText, companyName, companyReading)
+	if s.polly != nil {
+		audio, used, err := s.speakPolly(ctx, ttsText, session.InterviewerGender, session.Language)
+		if used && err == nil {
+			return audio, aifailover.Outcome{}
+		}
+		if err != nil {
+			log.Printf("[Interview] polly tts error（OpenAI で読み上げます）: %v", err)
+		}
+	}
+	voice := ttsVoiceForInterviewer(session.InterviewerGender, session.Language)
 	ttsStart := time.Now()
 	audio, ttsOutcome, err := s.speak(ctx, ttsText, voice)
 	// 失敗しても課金されている可能性があるため、成否に関わらず記録する（#1294）。
@@ -425,6 +462,15 @@ func (s *InterviewService) speakReply(
 		audio = nil
 	}
 	return audio, ttsOutcome
+}
+
+// companyInfoForDirective は軸スロットの質問・深掘りのとき、LLM 推定の「重視傾向」行を企業情報から除く（#2274）。
+// 人物像は相対評価の推定値で、企業の事実として面接官へ渡さない。
+func companyInfoForDirective(companyInfo string, directive *questionDirective) string {
+	if axisKeyOf(directive) == "" {
+		return companyInfo
+	}
+	return stripInferredTendency(companyInfo)
 }
 
 // applyDirectiveToResult は質問キューの指示（出所・カテゴリ・深掘りか・総数）を結果へ写す。
@@ -488,15 +534,15 @@ func (s *InterviewService) StartTurn(
 	}
 
 	// 企業情報: 共有キャッシュ優先（general/sier 問わず）。無ければクライアント文面をフォールバック
-	companyInfo = s.resolveCompanyInfo(companyID, companyName, companyInfo)
+	companyInfo = s.resolveCompanyInfoForPosition(companyID, companyName, position, companyInfo)
 
 	plan := s.planTurnQuestion(ctx, session, userID, companyID, position, companyName, "", true, totalQuestions)
 
-	systemPromptStart := s.interviewerSystemPrompt(userID, buildInterviewSystemPrompt(
+	systemPromptStart := s.interviewerSystemPrompt(ctx, session, plan.directive, userID, buildInterviewSystemPrompt(
 		companyName,
 		companyReading,
 		position,
-		companyInfo,
+		companyInfoForDirective(companyInfo, plan.directive),
 		companyType,
 		plan.customQuestions,
 		plan.skillScores,
@@ -509,12 +555,22 @@ func (s *InterviewService) StartTurn(
 		plan.directive,
 	))
 	// Chat失敗時も面接開始を中断させず、定型の冒頭挨拶にフォールバックする（#910）
-	aiText, llmOutcome, err := s.chatInterview(ctx, systemPromptStart, []map[string]string{
+	startHistory := []map[string]string{
 		{"role": "user", "content": "面接を開始してください。最初の自己紹介・志望動機の質問からお願いします。"},
-	})
+	}
+	aiText, llmOutcome, err := s.chatInterview(ctx, systemPromptStart, startHistory)
+	questionSaved := true
 	if err != nil {
 		log.Printf("[Interview] chat error: %v", err)
 		aiText = "本日はよろしくお願いします。早速ですが、簡単に自己紹介をお願いできますか？"
+	} else {
+		var regenOutcome aifailover.Outcome
+		aiText, questionSaved = s.guardAIText(plan.directive, plan.queueDone, "", aiText, func() (string, error) {
+			text, outcome, regenErr := s.chatInterview(ctx, systemPromptStart, startHistory)
+			regenOutcome = outcome
+			return text, regenErr
+		})
+		llmOutcome.Local = llmOutcome.Local || regenOutcome.Local
 	}
 	aiText = piimask.StripTokens(aiText)
 
@@ -539,7 +595,7 @@ func (s *InterviewService) StartTurn(
 		ResolvedCompanyID:      companyID,
 		CustomQuestionsEnabled: companyID > 0 && s.questionStateRepo != nil,
 		AIFallback:             fallbackStages(aifailover.Outcome{}, llmOutcome, ttsOutcome),
-		UtteranceSaveFailed:    utteranceSaveFailed,
+		UtteranceSaveFailed:    utteranceSaveFailed || !questionSaved,
 	}
 	applyDirectiveToResult(result, plan.directive)
 	return result, nil

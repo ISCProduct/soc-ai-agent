@@ -1,5 +1,6 @@
 'use client'
 
+import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { FormEvent, useEffect, useId, useRef, useState } from 'react'
 import Link from 'next/link'
 import { Button, CircularProgress, Link as MuiLink, TextField } from '@mui/material'
@@ -7,10 +8,11 @@ import { Alert } from '@/components/common/Alert'
 import Close from '@mui/icons-material/Close'
 import ExpandMore from '@mui/icons-material/ExpandMore'
 import OpenInNew from '@mui/icons-material/OpenInNew'
-import { businessText, companyTags, fetchCorrelationCompare, marketLabel, safeSourceURL, type CorrelationCompare, type CorrelationMap, type CorrelationMode, type CorrelationNode } from '@/lib/company/correlation-map'
+import { businessText, companyTags, fetchCorrelationCompare, marketLabel, type CorrelationCompare, type CorrelationMap, type CorrelationMode, type CorrelationNode } from '@/lib/company/correlation-map'
+import { formatAsOf, ratioDisclosure, safeSourceURL, sourceName } from '@/lib/company/ratio-disclosure'
 import { askResearchChat, MAX_RESEARCH_QUESTION_LENGTH, ResearchChatError, type ResearchChatAnswer } from '@/lib/company/research-chat'
-import { UI } from '@/lib/design/tokens'
 import styles from './explorer.module.css'
+import { ListSkeleton } from '@/components/common/ListSkeleton'
 
 export function CompanyDetails({ node, map, mode, onClose, onFocus }: {
   node: CorrelationNode; map: CorrelationMap; mode: CorrelationMode; onClose: () => void; onFocus: (id: number) => void
@@ -60,7 +62,7 @@ export function CompanyDetails({ node, map, mode, onClose, onFocus }: {
     return <li className={className}>
       {label && <span className={styles.relationshipRole}>{label}</span>}
       <strong>{company?.name ?? '関連する企業'}</strong>
-      {(origin || selected) && <span className={styles.srOnly}>{origin && selected ? '（起点・選択中）' : origin ? '（起点）' : '（選択中）'}</span>}
+      {(origin || selected) && <span className={styles.relationshipRole}>{origin && selected ? '（起点・選択中）' : origin ? '（起点）' : '（選択中）'}</span>}
     </li>
   }
 
@@ -110,7 +112,7 @@ export function CompanyDetails({ node, map, mode, onClose, onFocus }: {
         </Button>
       </form>
       {asking && <p role="status" className={styles.aiStatus}><CircularProgress size={20} aria-hidden /> 回答を用意しています…</p>}
-      {askError && <Alert severity="error" role="alert" action={<Button onClick={() => setAskError(null)}>閉じる</Button>}>{askError}</Alert>}
+      {askError && <ErrorAlert error={askError} role="alert" sx={{ mb: 0 }} onClose={() => setAskError(null)} />}
       {answer && <section className={styles.aiAnswer} aria-live="polite">
         <h3>{answer.status === 'answered' ? '回答（参考）' : '材料からは確認できませんでした'}</h3>
         <p>{answer.answer}</p>
@@ -147,6 +149,7 @@ export function CompanyDetails({ node, map, mode, onClose, onFocus }: {
           const parent = map.nodes.find((company) => company.id === edge.parent_id)
           const child = map.nodes.find((company) => company.id === edge.child_id)
           const sourceURL = safeSourceURL(edge.source_url)
+          const ratio = parent && ratioDisclosure(edge, { holder: parent.name, preferTitle: true })
           if (!parent || !child) return null
           const subsidiary = edge.relation_type === 'capital_subsidiary'
           return <div className={styles.relationship} key={edge.id}>
@@ -156,9 +159,10 @@ export function CompanyDetails({ node, map, mode, onClose, onFocus }: {
               {relationshipParty(child, subsidiary ? '子会社' : undefined)}
             </ul>
             <p>{edge.verification_status === 'verified' ? '公開資料で確認済み' : '根拠未確認'}</p>
+            {ratio && <p className={styles.ratio}>{ratio.text}</p>}
             <p>{edge.description_known && edge.description.trim() ? edge.description : '事業上の役割や協力内容はまだ登録されていません。'}</p>
             {edge.source_excerpt && <blockquote className={styles.evidenceExcerpt}>{edge.source_excerpt}</blockquote>}
-            {sourceURL && <MuiLink href={sourceURL} target="_blank" rel="noopener noreferrer">出典: {edge.source_title || edge.source_url}{edge.source_locator ? ` / ${edge.source_locator}` : ''}{edge.source_as_of ? `（${edge.source_as_of}時点）` : ''}</MuiLink>}
+            {sourceURL && <MuiLink href={sourceURL} target="_blank" rel="noopener noreferrer">出典: {sourceName(edge)}{edge.source_locator ? ` / ${edge.source_locator}` : ''}{formatAsOf(edge.source_as_of) ? `（${formatAsOf(edge.source_as_of)}）` : ''}</MuiLink>}
           </div>
         }) : (!showAllRelations ? business.slice(0, 2) : business).map((edge) => {
           const other = map.nodes.find((company) => company.id === (edge.from_id === node.id ? edge.to_id : edge.from_id))
@@ -172,7 +176,7 @@ export function CompanyDetails({ node, map, mode, onClose, onFocus }: {
             <p>{edge.verification_status === 'verified' ? '公開資料で確認済み' : '根拠未確認'}</p>
             <p>{edge.description_known && edge.description.trim() ? edge.description : '取引・協力内容はまだ登録されていません。'}</p>
             {edge.source_excerpt && <blockquote className={styles.evidenceExcerpt}>{edge.source_excerpt}</blockquote>}
-            {sourceURL && <MuiLink href={sourceURL} target="_blank" rel="noopener noreferrer">出典: {edge.source_title || edge.source_url}{edge.source_locator ? ` / ${edge.source_locator}` : ''}{edge.source_as_of ? `（${edge.source_as_of}時点）` : ''}</MuiLink>}
+            {sourceURL && <MuiLink href={sourceURL} target="_blank" rel="noopener noreferrer">出典: {sourceName(edge)}{edge.source_locator ? ` / ${edge.source_locator}` : ''}{formatAsOf(edge.source_as_of) ? `（${formatAsOf(edge.source_as_of)}）` : ''}</MuiLink>}
           </div>
         })}
         {(mode === 'capital' ? capital.length : business.length) > 2 && <Button fullWidth aria-expanded={showAllRelations} onClick={() => setShowAllRelations((value) => !value)}>{showAllRelations ? 'つながりを折りたたむ' : "残りのつながりを見る（" + ((mode === 'capital' ? capital.length : business.length) - 2) + '件）'}</Button>}
@@ -204,7 +208,7 @@ export function CompanyDetails({ node, map, mode, onClose, onFocus }: {
               </Alert> : comparison ? [comparison.focus, comparison.selected].map((company) => <div className={styles.comparison} key={company.id}>
                 <h4>{company.name}</h4>
                 <p>{businessText(company)}</p>
-              </div>) : <p role="status" className={styles.comparisonLoading}><CircularProgress size={20} aria-hidden />比較情報を読み込み中…</p>}
+              </div>) : <ListSkeleton rows={2} rowHeight={72} label="比較情報を読み込み中" />}
             </div>
           </div>
         </div>
@@ -216,7 +220,7 @@ export function CompanyDetails({ node, map, mode, onClose, onFocus }: {
       <Button variant="outlined" fullWidth onClick={() => setAiOpen(true)} className={styles.aiButton}>
         AIに質問する
       </Button>
-      <Button component={Link} href={`/company/${node.id}`} variant="contained" fullWidth sx={{ bgcolor: UI.mark, color: '#fff' }}>企業詳細を見る</Button>
+      <Button component={Link} href={`/company/${node.id}`} variant="contained" fullWidth >企業詳細を見る</Button>
     </footer>
   </div>
 }

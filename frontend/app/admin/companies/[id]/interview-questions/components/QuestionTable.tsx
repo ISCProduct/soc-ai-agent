@@ -1,5 +1,6 @@
 'use client'
 
+import { TableSkeletonRows } from '@/components/common/ListSkeleton'
 import {
   Chip,
   IconButton,
@@ -21,11 +22,13 @@ import type { Question } from '../types'
 /** 登録済みの面接質問の表。操作の列は、システム管理者（isPlatform）のときだけ出す */
 export function QuestionTable({
   questions,
+  loading,
   isPlatform,
   onEdit,
   onDelete,
 }: {
   questions: Question[]
+  loading: boolean
   isPlatform: boolean
   onEdit: (q: Question) => void
   onDelete: (id: number) => void
@@ -44,7 +47,9 @@ export function QuestionTable({
           </TableRow>
         </TableHead>
         <TableBody>
-          {questions.map((q) => (
+          {loading ? (
+            <TableSkeletonRows rows={3} columns={isPlatform ? 6 : 5} rowHeight={44} label="面接質問を読み込み中" />
+          ) : questions.map((q) => (
             <TableRow key={q.id} hover>
               <TableCell>{q.priority}</TableCell>
               <TableCell>

@@ -409,6 +409,13 @@ variable "sentry_dsn" {
   default     = ""
 }
 
+variable "rag_sentry_dsn" {
+  type        = string
+  description = "RAG 専用の Sentry DSN（soc-rag）。空なら RAG も sentry_dsn（Backend と同じプロジェクト）へ送る"
+  sensitive   = true
+  default     = ""
+}
+
 variable "ai_model_premium" {
   type        = string
   description = "学生に見える判断（採点・面接応答・面接レポート・マッチング理由・ES添削・履歴書レビュー）の上位の層のモデル。空なら工程ごとの既定のまま（#1526）"
@@ -492,4 +499,9 @@ variable "discord_backlog_webhook_url" {
   sensitive   = true
   description = "Backlog の更新を投稿する Discord Webhook URL。未設定なら転送しない"
   default     = ""
+}
+
+variable "contact_notify_emails" {
+  type        = string
+  description = "お問い合わせフォーム（SOCAIAGENT-895）の受付を知らせる運営のメールアドレス（カンマ区切り）。開示請求・削除依頼もここに届く。既定は置かない（決めずに apply させない）"
 }

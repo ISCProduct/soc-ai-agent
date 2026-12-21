@@ -1,9 +1,9 @@
 'use client'
 
+import { TableSkeletonRows } from '@/components/common/ListSkeleton'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Box,
-  CircularProgress,
   Paper,
   Table,
   TableBody,
@@ -44,15 +44,18 @@ export function PhaseMetricsTab({ headers }: { headers: Record<string, string> }
     return () => { latestRequest.current++ }
   }, [load])
 
-  if (loading) return <Box textAlign="center" py={6}><CircularProgress /></Box>
-  if (error) return <ErrorState title={error} description="時間をおいて、再読み込みしてください。" onRetry={load} />
-  if (!data) return null
+  if (!loading && error) return <ErrorState title={error} description="時間をおいて、再読み込みしてください。" onRetry={load} />
+  if (!loading && !data) return null
+
+  const phases = data?.phases ?? []
 
   return (
     <Box>
-      <Typography variant="subtitle2" color="text.secondary" mb={2}>
-        全体通過率: {formatRate(data.overall_pass_rate)}
-      </Typography>
+      {data && !loading && (
+        <Typography variant="subtitle2" color="text.secondary" mb={2}>
+          全体通過率: {formatRate(data.overall_pass_rate)}
+        </Typography>
+      )}
       <TableContainer component={Paper} elevation={0} variant="outlined">
         <Table size="small">
           <TableHead>
@@ -65,13 +68,15 @@ export function PhaseMetricsTab({ headers }: { headers: Record<string, string> }
             </TableRow>
           </TableHead>
           <TableBody>
-            {data.phases.length === 0 ? (
+            {loading ? (
+              <TableSkeletonRows rows={3} columns={5} rowHeight={38} label="フェーズ別の指標を読み込み中" />
+            ) : phases.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={5} align="center" sx={{ py: 4, color: 'text.secondary' }}>
                   データがありません
                 </TableCell>
               </TableRow>
-            ) : data.phases.map(ph => (
+            ) : phases.map(ph => (
               <TableRow key={ph.phase_name} hover>
                 <TableCell><Typography fontWeight={500}>{ph.phase_name}</Typography></TableCell>
                 <TableCell align="right">{ph.session_count}</TableCell>
