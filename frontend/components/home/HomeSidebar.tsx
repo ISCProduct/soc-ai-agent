@@ -254,7 +254,6 @@ export function HomeSidebar({ user, onLogout, logoutPending = false, mobileOpen 
           bgcolor: current ? UI.markTint : 'transparent',
           color: current ? UI.mark : UI.ink,
           fontWeight: current ? 700 : 400,
-          lineHeight: 1.5,
           '&:hover': { bgcolor: current ? UI.markTint : UI.tint },
           '&:focus-visible': { ...focusRingSx(), outlineOffset: `calc(-1 * var(${FOCUS_WIDTH_VAR}))` },
         }}
