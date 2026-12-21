@@ -44,9 +44,9 @@ const REPORT = {
 }
 
 /** 0.1 秒の無音の WAV。ブラウザが実際に再生できる音声を返す。 */
-function silentWav(): Buffer {
+function silentWav(seconds = 0.1): Buffer {
   const sampleRate = 8000
-  const samples = sampleRate / 10
+  const samples = Math.round(sampleRate * seconds)
   const data = Buffer.alloc(samples * 2)
   const header = Buffer.alloc(44)
   header.write('RIFF', 0)
@@ -66,12 +66,12 @@ function silentWav(): Buffer {
 }
 
 /** /start-turn・/turn と同じ形の multipart（1つ目が JSON のメタ、2つ目が音声）を返す。 */
-async function fulfillTurn(route: Route, meta: Record<string, unknown>, audio = silentWav()) {
+async function fulfillTurn(route: Route, meta: Record<string, unknown>, audio?: number | Buffer) {
   const boundary = 'e2e-turn-boundary'
   const body = Buffer.concat([
     Buffer.from(`--${boundary}\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(meta)}\r\n`),
     Buffer.from(`--${boundary}\r\nContent-Type: audio/wav\r\n\r\n`),
-    audio,
+    Buffer.isBuffer(audio) ? audio : silentWav(audio),
     Buffer.from(`\r\n--${boundary}--\r\n`),
   ])
   await route.fulfill({ status: 200, headers: { 'Content-Type': `multipart/mixed; boundary=${boundary}` }, body })
@@ -86,10 +86,13 @@ type Options = {
   turnFails?: boolean
   /** 質問音声なしの応答で、文字回答欄を表示する */
   skipQuestionAudio?: boolean
+  questionAudioSeconds?: number
+  nextQuestionAudioSeconds?: number
+  turnResponseGate?: Promise<void>
 }
 
 async function mockInterviewApis(page: Page, opts: Options = {}) {
-  const calls = { turn: 0, finish: 0, detail: 0 }
+  const calls = { turn: 0, finish: 0, detail: 0, lastTurnBody: null as Buffer | null }
   const json = (route: Route, body: unknown, status = 200) =>
     route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
 
@@ -97,6 +100,7 @@ async function mockInterviewApis(page: Page, opts: Options = {}) {
   await page.route('**/api/companies?**', (route) => json(route, { companies: [COMPANY], total: 1 }))
   await page.route('**/api/user/weight-scores**', (route) => json(route, { weight_scores: [] }))
   await page.route('**/api/notifications**', (route) => json(route, { notifications: [], unread_count: 0 }))
+  await page.route('**/api/bff/realtime/session-info', (route) => json(route, { session_minutes: 30, realtime_experiment: false }))
 
   await page.route('**/api/bff/interviews**', async (route) => {
     const req = route.request()
@@ -110,13 +114,15 @@ async function mockInterviewApis(page: Page, opts: Options = {}) {
       return fulfillTurn(
         route,
         { ai_text: QUESTION_1, total_questions: '3', question_source: 'plan' },
-        opts.skipQuestionAudio ? Buffer.alloc(0) : undefined,
+        opts.skipQuestionAudio ? Buffer.alloc(0) : opts.questionAudioSeconds,
       )
     }
     if (path === `/api/bff/interviews/${SESSION_ID}/turn`) {
       calls.turn++
+      calls.lastTurnBody = req.postDataBuffer()
+      await opts.turnResponseGate
       if (opts.turnFails) return json(route, { message: 'turn failed' }, 500)
-      return fulfillTurn(route, { user_text: ANSWER_1, ai_text: QUESTION_2, total_questions: '3', question_source: 'plan' })
+      return fulfillTurn(route, { user_text: ANSWER_1, ai_text: QUESTION_2, total_questions: '3', question_source: 'plan' }, opts.nextQuestionAudioSeconds)
     }
     if (path === `/api/bff/interviews/${SESSION_ID}/finish`) {
       calls.finish++
@@ -291,6 +297,162 @@ test.describe('AI 面接の本編フロー', () => {
           return { style: cs.outlineStyle, width: cs.outlineWidth, color: cs.outlineColor }
         })).toEqual({ style: 'solid', width, color: ink })
       }
+    })
+  }
+})
+
+test.describe('AI 面接の読み上げ中の発話', () => {
+  // デバイスの波形だけを制御する。アプリ側の再生、VAD、録音、送信は本番コードを通す。
+  test.beforeEach(async ({ page }) => {
+    await setupAuth(page)
+    await page.addInitScript(() => {
+      const getUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices)
+      navigator.mediaDevices.getUserMedia = async (constraints) => {
+        const stream = await getUserMedia(constraints)
+        if (!constraints?.audio) return stream
+        for (const track of stream.getAudioTracks()) {
+          stream.removeTrack(track)
+          track.stop()
+        }
+        const ctx = new AudioContext()
+        const oscillator = ctx.createOscillator()
+        const gain = ctx.createGain()
+        const mic = ctx.createMediaStreamDestination()
+        gain.gain.value = 0
+        oscillator.connect(gain).connect(mic)
+        oscillator.start()
+        stream.addTrack(mic.stream.getAudioTracks()[0])
+        window.addEventListener('interview-test-voice', (event) => {
+          const { duration, amplitude } = (event as CustomEvent<{ duration: number; amplitude: number }>).detail
+          const now = ctx.currentTime
+          gain.gain.cancelScheduledValues(now)
+          gain.gain.setValueAtTime(amplitude, now)
+          gain.gain.setValueAtTime(0, now + duration / 1000)
+        })
+        await ctx.resume()
+        return stream
+      }
+    })
+  })
+
+  const speak = (page: Page, duration: number, amplitude = 0.18) => page.evaluate(
+    (detail) => window.dispatchEvent(new CustomEvent('interview-test-voice', { detail })),
+    { duration, amplitude },
+  )
+
+  test('割り込み録音に失敗しても、回答し直して送信すると失敗案内が消える', async ({ page }, testInfo) => {
+    await page.addInitScript(() => {
+      const NativeAudioWorkletNode = window.AudioWorkletNode
+      // 録音中の AudioWorklet の異常だけを再現し、失敗後の処理は本番コードを通す。
+      window.AudioWorkletNode = class extends NativeAudioWorkletNode {
+        constructor(context: BaseAudioContext, name: string, options?: AudioWorkletNodeOptions) {
+          super(context, name, options)
+          window.addEventListener('interview-test-processorerror', () => {
+            this.dispatchEvent(new Event('processorerror'))
+          }, { once: true })
+        }
+      }
+    })
+    let releaseTurn!: () => void
+    const turnResponseGate = new Promise<void>((resolve) => { releaseTurn = resolve })
+    const calls = await mockInterviewApis(page, { questionAudioSeconds: 12, nextQuestionAudioSeconds: 4, turnResponseGate })
+    const failed = page.getByText('割り込み録音に失敗しました。「話す」を押して回答し直してください。')
+    const unavailable = page.getByText('この環境では割り込めません。読み上げが終わったら「話す」を押してください。')
+    const interrupt = page.getByRole('switch', { name: '読み上げ中の割り込み' })
+
+    try {
+      await joinInterview(page)
+      await expect(page.getByText('話し始めると回答できます')).toBeVisible()
+      await speak(page, 1150)
+      await expect(page.getByRole('button', { name: '話し終わった' })).toBeEnabled()
+      await page.evaluate(() => window.dispatchEvent(new Event('interview-test-processorerror')))
+      await expect(failed).toBeVisible()
+      await expect(interrupt).toBeDisabled()
+      expect(calls.turn).toBe(0)
+      const failedPath = testInfo.outputPath('recording-failed.png')
+      await page.screenshot({ path: failedPath })
+      await testInfo.attach('割り込み録音失敗直後', { path: failedPath, contentType: 'image/png' })
+
+      await answerOnce(page)
+      await expect.poll(() => calls.turn).toBe(1)
+      await expect(page.getByRole('button', { name: '考えています' })).toBeDisabled()
+      const retryPath = testInfo.outputPath('retry-thinking.png')
+      await page.screenshot({ path: retryPath })
+      await testInfo.attach('回答し直して送信中', { path: retryPath, contentType: 'image/png' })
+      await expect(failed).toHaveCount(0)
+      await expect(unavailable).toBeVisible()
+      await expect(interrupt).toBeDisabled()
+      for (const width of [375, 768, 1024, 1440]) {
+        await page.setViewportSize({ width, height: width === 375 ? 812 : 900 })
+        await expect(unavailable).toBeInViewport()
+        await expect(interrupt).toBeInViewport()
+        await testInfo.attach(`再回答送信中 ${width}px`, { body: await page.screenshot(), contentType: 'image/png' })
+      }
+      releaseTurn()
+
+      await expect(page.getByText(QUESTION_2).first()).toBeVisible()
+      await expect(page.getByText('面接官が質問しています', { exact: true })).toBeVisible()
+      await expect(failed).toHaveCount(0)
+      await expect(unavailable).toBeVisible()
+      await expect(page.getByRole('button', { name: '話す' })).toBeEnabled({ timeout: 10000 })
+      await expect(failed).toHaveCount(0)
+      await expect(unavailable).toBeVisible()
+      await expect(interrupt).toBeDisabled()
+    } finally {
+      releaseTurn()
+    }
+  })
+
+  for (const mobile of [false, true]) {
+    test(`${mobile ? 'スマートフォン' : 'PC'}で雑音では止まらず、発話の先頭と質問全文を残す`, async ({ page }, testInfo) => {
+      if (mobile) await page.setViewportSize({ width: 375, height: 812 })
+      const calls = await mockInterviewApis(page, mobile ? { questionAudioSeconds: 12 } : { nextQuestionAudioSeconds: 12 })
+      await joinInterview(page)
+      if (!mobile) await answerOnce(page)
+      const question = mobile ? QUESTION_1 : QUESTION_2
+      const previousTurns = mobile ? 0 : 1
+      const hint = page.getByText('話し始めると回答できます', { exact: true })
+      const interrupt = page.getByRole('switch', { name: '読み上げ中の割り込み' })
+      const finishAnswer = page.getByRole('button', { name: '話し終わった' })
+      await expect(hint).toBeVisible()
+      await testInfo.attach('読み上げ中', { body: await page.screenshot(), contentType: 'image/png' })
+
+      await speak(page, 180)
+      await page.waitForTimeout(800)
+      await expect(hint).toBeVisible()
+      expect(calls.turn).toBe(previousTurns)
+
+      await interrupt.uncheck()
+      await speak(page, 900)
+      await page.waitForTimeout(1050)
+      await expect(finishAnswer).toHaveCount(0)
+      await expect(page.getByText('面接官が質問しています', { exact: true })).toBeVisible()
+      await interrupt.check()
+
+      await page.getByRole('button', { name: '字幕' }).click()
+      await expect(page.getByText(question, { exact: true })).toHaveCount(0)
+      await expect(hint).toBeVisible()
+      await speak(page, 1150)
+      await expect(finishAnswer).toBeEnabled()
+      await expect(hint).toHaveCount(0)
+      await page.getByRole('button', { name: '記録' }).click()
+      await expect(page.getByText(question, { exact: true })).toBeVisible()
+      await testInfo.attach('割り込みで回答中', { body: await page.screenshot(), contentType: 'image/png' })
+      if (!mobile) await finishAnswer.click()
+      await expect.poll(() => calls.turn).toBe(previousTurns + 1)
+
+      const body = calls.lastTurnBody
+      expect(body).not.toBeNull()
+      if (!body) throw new Error('音声の送信がありません')
+      const wave = body.indexOf('RIFF')
+      expect(wave).toBeGreaterThan(-1)
+      expect(body.toString('ascii', wave + 8, wave + 12)).toBe('WAVE')
+      const rate = body.readUInt32LE(wave + 24)
+      const samples = body.readUInt32LE(wave + 40) / 2
+      expect(samples / rate).toBeGreaterThanOrEqual(0.7)
+      // 割り込みを確定した後だけを録ると、回答冒頭のこの区間に声は入らない。
+      const prefix = Array.from({ length: Math.floor(rate * 0.5) }, (_, i) => body.readInt16LE(wave + 44 + i * 2))
+      expect(prefix.filter((sample) => Math.abs(sample) > 1000).length).toBeGreaterThan(rate * 0.06)
     })
   }
 })
