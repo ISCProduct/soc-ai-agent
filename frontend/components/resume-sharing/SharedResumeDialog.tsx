@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { z } from 'zod'
 import dynamic from 'next/dynamic'
 import { Button, Dialog, DialogActions, DialogContent, DialogTitle, Typography } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
@@ -9,7 +10,11 @@ import { companyAuthService } from '@/lib/company/auth'
 const loading = <Typography role="status">履歴書PDFを読み込んでいます</Typography>
 const Pdf = dynamic(() => import('./SharedResumePdf'), { ssr: false, loading: () => loading })
 
-type Result = { shared: true; url: string } | { shared: false; reason: 'not_shared' | 'revoked' }
+const resultSchema = z.discriminatedUnion('shared', [
+  z.object({ shared: z.literal(true), url: z.string().regex(/^\/api\/company-portal\/resume-pdf#[^#]+$/) }),
+  z.object({ shared: z.literal(false), reason: z.enum(['not_shared', 'revoked']) }),
+])
+type Result = z.infer<typeof resultSchema>
 type Props = { scope: 'applications' | 'students'; id: number; onClose: () => void }
 
 export function SharedResumeDialog({ scope, id, onClose }: Props) {
@@ -28,8 +33,9 @@ export function SharedResumeDialog({ scope, id, onClose }: Props) {
         })
         if (res.status === 403) throw new Error('この履歴書へのアクセス権がありません。')
         if (!res.ok) throw new Error('履歴書の共有状況を読み込めませんでした。')
-        const body = await res.json() as Result
-        if (!controller.signal.aborted) setResult(body)
+        const parsed = resultSchema.safeParse(await res.json())
+        if (!parsed.success) throw new Error('履歴書の共有状況を読み込めませんでした。')
+        if (!controller.signal.aborted) setResult(parsed.data)
       } catch (cause) {
         if (!controller.signal.aborted) {
           setError(cause instanceof Error ? cause.message : '履歴書を読み込めませんでした。')

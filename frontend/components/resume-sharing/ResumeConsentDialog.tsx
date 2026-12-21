@@ -42,7 +42,7 @@ export function ResumeConsentDialog({ company, action, onClose, onSubmit, childr
     try {
       const saved = context ?? await onSubmit()
       if (!saved) {
-        setError(`${action}に失敗しました。画面のエラーを確認してから、もう一度お試しください。`)
+        setError(`${action}の処理を確認できませんでした。もう一度お試しください。`)
         return
       }
       if (selected) {
@@ -73,7 +73,7 @@ export function ResumeConsentDialog({ company, action, onClose, onSubmit, childr
           <Typography variant="body2">
             履歴書を選択して進むと、その版を{company}の担当者に共有します。共有は任意で、選考管理から取り消せます。
             公開設定をオフにしたり、この企業をブロックしたりすると、企業は履歴書を開けなくなります。
-            {action === '承諾' && 'スカウトを辞退した場合も開けなくなります。'}
+            {action === '承諾' ? 'スカウトを辞退した場合も開けなくなります。' : '選考が終了した場合も開けなくなります。'}
           </Typography>
           {loadError ? (
             <Alert severity="warning" role="alert" action={<Button onClick={() => {

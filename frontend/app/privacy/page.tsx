@@ -64,7 +64,7 @@ export default function PrivacyPage() {
         </Typography>
 
         <Typography variant="body1">
-          履歴書PDFは、応募またはスカウト承諾時に本人が版を選んで共有に同意した場合に、その企業だけに提供します。共有は任意です。選考管理から共有を取り消すと、企業はその共有から履歴書を開けなくなります。
+          履歴書PDFは、応募またはスカウト承諾時に本人が版を選んで共有に同意した場合に、その企業だけに提供します。共有は任意です。選考が終了した場合やスカウトを辞退した場合、または選考管理から共有を取り消した場合は、企業は該当する共有から履歴書を開けなくなります。
         </Typography>
 
         <Typography variant="h6" component="h2" fontWeight="bold">

@@ -224,7 +224,7 @@ describe('useResultsData handleApply と応募の開閉', () => {
     await act(async () => {
       await result.current.handleApply(event, company)
     })
-    await act(async () => { await result.current.submitApplication() })
+    await act(async () => { await expect(result.current.submitApplication()).rejects.toThrow('応募は現在受け付けていません') })
     expect(result.current.applyEnabled).toBe(false)
   })
 })

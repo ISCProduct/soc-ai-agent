@@ -64,7 +64,7 @@ func TestResumeShareRevokeIsIdempotent(t *testing.T) {
 
 func TestResumeShareForStudentUsesOwnAcceptedScout(t *testing.T) {
 	repo, mock := newResumeShareRepo(t)
-	mock.ExpectQuery("SELECT s\\.\\* FROM resume_shares AS s JOIN scouts AS sc ON sc.id = s.scout_id AND sc.company_id = s.company_id AND sc.user_id = s.user_id WHERE .*sc.status = \\?.*ORDER BY s.id DESC").
+	mock.ExpectQuery("SELECT s\\.\\* FROM resume_shares AS s JOIN scouts AS sc ON sc.id = s.scout_id AND sc.company_id = s.company_id AND sc.user_id = s.user_id WHERE .*sc.status = \\?.*ORDER BY s.revoked_at IS NULL DESC, s.id DESC").
 		WithArgs(8, 3, models.ScoutStatusAccepted, 1).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "user_id"}).AddRow(9, 3))
 	share, err := repo.ForStudent(context.Background(), 8, 3)
@@ -115,12 +115,12 @@ func TestResumeShareVisibilityMySQL(t *testing.T) {
 		`CREATE TABLE users (id BIGINT UNSIGNED PRIMARY KEY, role VARCHAR(32), allow_scout_visibility BOOL, is_guest BOOL, withdrawn_at DATETIME NULL)`,
 		`CREATE TABLE scout_company_blocks (user_id BIGINT UNSIGNED, company_id BIGINT UNSIGNED)`,
 		`CREATE TABLE scouts (id BIGINT UNSIGNED PRIMARY KEY, user_id BIGINT UNSIGNED, company_id BIGINT UNSIGNED, status VARCHAR(32))`,
-		`CREATE TABLE user_application_statuses (id BIGINT UNSIGNED PRIMARY KEY, user_id BIGINT UNSIGNED, company_id BIGINT UNSIGNED, applied_at DATETIME NULL, status VARCHAR(32))`,
+		`CREATE TABLE user_application_statuses (id BIGINT UNSIGNED PRIMARY KEY, user_id BIGINT UNSIGNED, company_id BIGINT UNSIGNED, applied_at DATETIME NULL, status VARCHAR(32), result_disclose_at DATETIME NULL)`,
 		`CREATE TABLE resume_shares (id BIGINT UNSIGNED PRIMARY KEY, user_id BIGINT UNSIGNED, company_id BIGINT UNSIGNED, resume_document_id BIGINT UNSIGNED, application_id BIGINT UNSIGNED NULL, scout_id BIGINT UNSIGNED NULL, shared_at DATETIME, revoked_at DATETIME NULL)`,
 		`CREATE TABLE resume_share_views (id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT, resume_share_id BIGINT UNSIGNED, company_user_id BIGINT UNSIGNED, viewed_at DATETIME)`,
 		`INSERT INTO users VALUES (3, 'student', TRUE, FALSE, NULL)`,
 		`INSERT INTO scouts VALUES (4, 3, 8, 'accepted'), (5, 3, 8, 'accepted')`,
-		`INSERT INTO user_application_statuses VALUES (6, 3, 8, NOW(), 'applied')`,
+		`INSERT INTO user_application_statuses VALUES (6, 3, 8, NOW(), 'applied', NULL)`,
 		`INSERT INTO resume_shares VALUES (9, 3, 8, 7, NULL, 4, NOW(), NULL), (10, 3, 8, 7, 6, NULL, NOW(), NULL)`,
 	} {
 		require.NoError(t, db.Exec(stmt).Error)
@@ -142,6 +142,9 @@ func TestResumeShareVisibilityMySQL(t *testing.T) {
 		{"ゲスト", "UPDATE users SET is_guest = TRUE", "UPDATE users SET is_guest = FALSE", false, false},
 		{"学生以外", "UPDATE users SET role = 'teacher'", "UPDATE users SET role = 'student'", false, false},
 		{"共有元のスカウトを辞退（別の承諾・応募は有効）", "UPDATE scouts SET status = 'declined' WHERE id = 4", "UPDATE scouts SET status = 'accepted' WHERE id = 4", false, true},
+		{"辞退後", "UPDATE user_application_statuses SET status = 'withdrawn'", "UPDATE user_application_statuses SET status = 'applied'", true, false},
+		{"不採用後", "UPDATE user_application_statuses SET status = 'rejected'", "UPDATE user_application_statuses SET status = 'applied'", true, false},
+		{"内定承諾後", "UPDATE user_application_statuses SET status = 'accepted'", "UPDATE user_application_statuses SET status = 'applied'", true, false},
 		{"応募前", "UPDATE user_application_statuses SET applied_at = NULL", "UPDATE user_application_statuses SET applied_at = NOW()", true, false},
 		{"共有の取り消し", "UPDATE resume_shares SET revoked_at = NOW() WHERE id = 9", "UPDATE resume_shares SET revoked_at = NULL WHERE id = 9", false, true},
 	} {
@@ -171,6 +174,23 @@ func TestResumeShareVisibilityMySQL(t *testing.T) {
 			}
 		})
 	}
-	_, err := repo.ForView(ctx, 20, 9)
+	// 公開前の不採用を学生向けの同意作成の可否から推測できないようにする。
+	require.NoError(t, db.Exec("UPDATE user_application_statuses SET status = 'rejected', result_disclose_at = ? WHERE id = 6", time.Now().UTC().Add(time.Hour)).Error)
+	studentID, err := repo.ApplicationStudentForConsent(ctx, 8, 6)
+	require.NoError(t, err)
+	require.Equal(t, uint(3), studentID)
+	_, err = repo.ApplicationStudent(ctx, 8, 6)
+	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+	_, err = repo.ForView(ctx, 8, 10)
+	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+	require.NoError(t, db.Exec("UPDATE user_application_statuses SET result_disclose_at = ? WHERE id = 6", time.Now().UTC().Add(-time.Hour)).Error)
+	_, err = repo.ApplicationStudentForConsent(ctx, 8, 6)
+	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+	// 新しい共有だけ取り消した場合、古い有効な共有を優先する。
+	require.NoError(t, db.Exec("INSERT INTO resume_shares VALUES (11, 3, 8, 7, NULL, 5, NOW(), NOW())").Error)
+	share, err := repo.ForStudent(ctx, 8, 3)
+	require.NoError(t, err)
+	require.Equal(t, uint(9), share.ID)
+	_, err = repo.ForView(ctx, 20, 9)
 	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
 }

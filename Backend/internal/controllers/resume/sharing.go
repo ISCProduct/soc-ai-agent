@@ -30,6 +30,7 @@ type resumeShareStore interface {
 	VisibleStudent(context.Context, uint, uint) (bool, error)
 	Document(context.Context, uint, uint) (models.ResumeDocument, error)
 	ApplicationStudent(context.Context, uint, uint) (uint, error)
+	ApplicationStudentForConsent(context.Context, uint, uint) (uint, error)
 	AcceptedScoutStudent(context.Context, uint, uint) (uint, error)
 	StudentRelationship(context.Context, uint, uint) (bool, error)
 	Create(context.Context, models.ResumeShare) (models.ResumeShare, error)
@@ -140,7 +141,7 @@ func (c *ResumeShareController) Create(ctx echo.Context) error {
 
 	var studentID uint
 	if req.ApplicationID != nil {
-		studentID, err = c.store.ApplicationStudent(requestCtx, req.CompanyID, *req.ApplicationID)
+		studentID, err = c.store.ApplicationStudentForConsent(requestCtx, req.CompanyID, *req.ApplicationID)
 	} else {
 		studentID, err = c.store.AcceptedScoutStudent(requestCtx, req.CompanyID, *req.ScoutID)
 	}
@@ -149,6 +150,13 @@ func (c *ResumeShareController) Create(ctx echo.Context) error {
 	}
 	if err != nil {
 		return httpapi.InternalError(err)
+	}
+	visible, err := c.store.VisibleStudent(requestCtx, req.CompanyID, userID)
+	if err != nil {
+		return httpapi.InternalError(err)
+	}
+	if !visible {
+		return httpapi.NewAPIError(http.StatusForbidden, httpapi.ErrCodeForbidden, "公開設定がオフ、または企業をブロックしているため、履歴書を共有できません")
 	}
 	share, err := c.store.Create(requestCtx, models.ResumeShare{
 		UserID: userID, ResumeDocumentID: req.DocumentID, CompanyID: req.CompanyID,
@@ -234,11 +242,12 @@ func (c *ResumeShareController) companyShare(ctx echo.Context, application bool)
 			return forbiddenShare()
 		}
 	}
-	active, err := c.store.VisibleStudent(requestCtx, companyID, studentID)
+	// 非公開の学生については、共有の有無も企業に返さない。
+	visible, err := c.store.VisibleStudent(requestCtx, companyID, studentID)
 	if err != nil {
 		return httpapi.InternalError(err)
 	}
-	if !active {
+	if !visible {
 		return forbiddenShare()
 	}
 

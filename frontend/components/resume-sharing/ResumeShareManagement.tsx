@@ -45,6 +45,7 @@ export function ResumeShareManagement() {
       aria-labelledby="resume-shares-title">
       <Stack spacing={2}>
         <Typography component="h2" variant="h6" id="resume-shares-title">履歴書の共有</Typography>
+        <Typography variant="body2">選考終了や公開設定の変更によって企業が閲覧できない場合でも、取り消していない共有の同意記録はここで確認できます。</Typography>
         {loadFailed ? (
           <Alert severity="error" action={<Button onClick={() => {
             setLoadFailed(false)

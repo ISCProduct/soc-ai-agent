@@ -21,14 +21,16 @@ import (
 )
 
 type shareStoreStub struct {
-	student   uint
-	company   uint
-	share     models.ResumeShare
-	document  models.ResumeDocument
-	hidden    bool
-	dbErr     error
-	unrelated bool
-	viewCount int
+	student            uint
+	company            uint
+	share              models.ResumeShare
+	document           models.ResumeDocument
+	hidden             bool
+	dbErr              error
+	unrelated          bool
+	invalidSource      bool
+	otherActiveStudent uint
+	viewCount          int
 }
 
 func (s *shareStoreStub) Documents(context.Context, uint) ([]models.ResumeDocument, error) {
@@ -47,7 +49,7 @@ func (s *shareStoreStub) Revoke(_ context.Context, userID, id uint) error {
 }
 
 func (s *shareStoreStub) ActiveStudent(_ context.Context, userID uint) (bool, error) {
-	return userID == s.student, s.dbErr
+	return userID == s.student || (s.otherActiveStudent != 0 && userID == s.otherActiveStudent), s.dbErr
 }
 func (s *shareStoreStub) VisibleStudent(_ context.Context, companyID, userID uint) (bool, error) {
 	return userID == s.student && companyID == s.company && !s.hidden, s.dbErr
@@ -67,6 +69,10 @@ func (s *shareStoreStub) ApplicationStudent(_ context.Context, companyID, _ uint
 		return 0, repository.ErrNotFound
 	}
 	return s.student, nil
+}
+
+func (s *shareStoreStub) ApplicationStudentForConsent(ctx context.Context, companyID, id uint) (uint, error) {
+	return s.ApplicationStudent(ctx, companyID, id)
 }
 
 func (s *shareStoreStub) ForApplication(_ context.Context, _, _ uint) (models.ResumeShare, error) {
@@ -95,7 +101,7 @@ func (s *shareStoreStub) ForView(_ context.Context, companyID, id uint) (models.
 	if s.dbErr != nil {
 		return models.ResumeShare{}, s.dbErr
 	}
-	if s.share.RevokedAt != nil || s.company != companyID || s.share.ID != id || s.hidden || s.unrelated {
+	if s.share.RevokedAt != nil || s.company != companyID || s.share.ID != id || s.hidden || s.unrelated || s.invalidSource {
 		return models.ResumeShare{}, repository.ErrNotFound
 	}
 	return s.share, nil
@@ -157,14 +163,17 @@ func TestResumeShareCreateChecksDocumentAndApplicationOwnership(t *testing.T) {
 		name   string
 		body   string
 		status int
+		hidden bool
 	}{
-		{"他人の書類", `{"resume_document_id":11,"company_id":8,"application_id":6}`, 403},
-		{"他社を指定", `{"resume_document_id":7,"company_id":10,"application_id":6}`, 409},
-		{"関連先を二重指定", `{"resume_document_id":7,"company_id":8,"application_id":6,"scout_id":4}`, 400},
-		{"有効な共有", `{"resume_document_id":7,"company_id":8,"application_id":6}`, 201},
-		{"スカウト経由の共有", `{"resume_document_id":7,"company_id":8,"scout_id":4}`, 201},
+		{"他人の書類", `{"resume_document_id":11,"company_id":8,"application_id":6}`, 403, false},
+		{"他社を指定", `{"resume_document_id":7,"company_id":10,"application_id":6}`, 409, false},
+		{"関連先を二重指定", `{"resume_document_id":7,"company_id":8,"application_id":6,"scout_id":4}`, 400, false},
+		{"有効な共有", `{"resume_document_id":7,"company_id":8,"application_id":6}`, 201, false},
+		{"スカウト経由の共有", `{"resume_document_id":7,"company_id":8,"scout_id":4}`, 201, false},
+		{"公開対象外", `{"resume_document_id":7,"company_id":8,"scout_id":4}`, 403, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			store.hidden = tt.hidden
 			req := httptest.NewRequest(http.MethodPost, "/resume-shares", strings.NewReader(tt.body))
 			req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 			req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDContextKey, uint(3)))
@@ -177,8 +186,23 @@ func TestResumeShareCreateChecksDocumentAndApplicationOwnership(t *testing.T) {
 	}
 }
 
+func TestResumeShareHiddenStudentDoesNotRevealShareState(t *testing.T) {
+	now := time.Now()
+	for _, share := range []models.ResumeShare{{}, {ID: 9, UserID: 3, RevokedAt: &now}} {
+		store := &shareStoreStub{student: 3, company: 8, hidden: true, share: share}
+		ctrl := NewResumeShareController(store, &resumesvc.ResumeService{}, "test-signing-key")
+		e := echo.New()
+		e.GET("/students/:userID/resume", ctrl.ForStudent)
+		res := httptest.NewRecorder()
+		e.ServeHTTP(res, companyShareRequest("/students/3/resume", 8, 7))
+		if res.Code != 403 || strings.Contains(res.Body.String(), "\"reason\"") {
+			t.Fatalf("status=%d body=%s", res.Code, res.Body)
+		}
+	}
+}
+
 func TestResumeShareRevoke(t *testing.T) {
-	store := &shareStoreStub{student: 3, company: 8, share: models.ResumeShare{ID: 9, UserID: 3}}
+	store := &shareStoreStub{student: 3, otherActiveStudent: 4, company: 8, share: models.ResumeShare{ID: 9, UserID: 3}}
 	ctrl := NewResumeShareController(store, &resumesvc.ResumeService{}, "test-signing-key")
 	e := echo.New()
 	e.DELETE("/resume-shares/:id", ctrl.Revoke)
@@ -204,7 +228,7 @@ func TestResumeShareVisibilityChangesAfterURLIssued(t *testing.T) {
 	}{
 		{"正常", func(*shareStoreStub) {}, 200},
 		{"公開対象外", func(s *shareStoreStub) { s.hidden = true }, 403},
-		{"共有元の関係が終了", func(s *shareStoreStub) { s.unrelated = true }, 403},
+		{"共有元の関係が終了", func(s *shareStoreStub) { s.invalidSource = true }, 403},
 		{"DB障害", func(s *shareStoreStub) { s.dbErr = errors.New("DB unavailable") }, 500},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

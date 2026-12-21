@@ -68,7 +68,16 @@ func (r *ResumeShareRepository) Document(ctx context.Context, userID, documentID
 func (r *ResumeShareRepository) ApplicationStudent(ctx context.Context, companyID, id uint) (uint, error) {
 	var app models.UserApplicationStatus
 	err := r.db.WithContext(ctx).Select("user_id").
-		Where("id = ? AND company_id = ? AND applied_at IS NOT NULL", id, companyID).Take(&app).Error
+		Where("id = ? AND company_id = ? AND applied_at IS NOT NULL AND status NOT IN ('accepted', 'withdrawn', 'rejected')", id, companyID).Take(&app).Error
+	return app.UserID, err
+}
+
+// ApplicationStudentForConsent は公開前の不採用を学生へ漏らさずに応募元を照合する。
+func (r *ResumeShareRepository) ApplicationStudentForConsent(ctx context.Context, companyID, id uint) (uint, error) {
+	var app models.UserApplicationStatus
+	err := r.db.WithContext(ctx).Select("user_id").
+		Where("id = ? AND company_id = ? AND applied_at IS NOT NULL", id, companyID).
+		Where("(status NOT IN ('accepted', 'withdrawn', 'rejected') OR (status = 'rejected' AND result_disclose_at > ?))", time.Now().UTC()).Take(&app).Error
 	return app.UserID, err
 }
 
@@ -79,11 +88,11 @@ func (r *ResumeShareRepository) AcceptedScoutStudent(ctx context.Context, compan
 	return scout.UserID, err
 }
 
-// StudentRelationship は、自社に応募したか自社のスカウトを承諾した学生に限り成立する。
+// StudentRelationship は、自社の選考中の応募か承諾済みのスカウトがある学生に限り成立する。
 func (r *ResumeShareRepository) StudentRelationship(ctx context.Context, companyID, userID uint) (bool, error) {
 	db := r.db.WithContext(ctx)
 	app := db.Model(&models.UserApplicationStatus{}).Select("1").
-		Where("company_id = ? AND user_id = ? AND applied_at IS NOT NULL", companyID, userID)
+		Where("company_id = ? AND user_id = ? AND applied_at IS NOT NULL AND status NOT IN ('accepted', 'withdrawn', 'rejected')", companyID, userID)
 	scout := db.Model(&models.Scout{}).Select("1").
 		Where("company_id = ? AND user_id = ? AND status = ?", companyID, userID, models.ScoutStatusAccepted)
 	var ok bool
@@ -127,7 +136,7 @@ func (r *ResumeShareRepository) ForStudent(ctx context.Context, companyID, userI
 	err := r.db.WithContext(ctx).Table("resume_shares AS s").Select("s.*").
 		Joins("JOIN scouts AS sc ON sc.id = s.scout_id AND sc.company_id = s.company_id AND sc.user_id = s.user_id").
 		Where("s.company_id = ? AND s.user_id = ? AND sc.status = ?", companyID, userID, models.ScoutStatusAccepted).
-		Order("s.id DESC").Take(&share).Error
+		Order("s.revoked_at IS NULL DESC, s.id DESC").Take(&share).Error
 	return share, err
 }
 
@@ -141,7 +150,8 @@ func viewableShare(db *gorm.DB, companyID, id uint) *gorm.DB {
 		Where(`(
 			EXISTS (SELECT 1 FROM user_application_statuses a
 				WHERE a.id = resume_shares.application_id AND a.company_id = resume_shares.company_id
-				AND a.user_id = resume_shares.user_id AND a.applied_at IS NOT NULL)
+				AND a.user_id = resume_shares.user_id AND a.applied_at IS NOT NULL
+				AND a.status NOT IN ('accepted', 'withdrawn', 'rejected'))
 			OR EXISTS (SELECT 1 FROM scouts sc
 				WHERE sc.id = resume_shares.scout_id AND sc.company_id = resume_shares.company_id
 				AND sc.user_id = resume_shares.user_id AND sc.status = ?)

@@ -475,14 +475,15 @@ export function useResultsData() {
           const err = await res.json()
           if (err?.error) message = err.error
         } catch { /* ignore */ }
-        setSnackbar({ open: true, message, severity: 'error' })
+        throw new Error(message)
       }
-    } catch {
-      setSnackbar({ open: true, message: '応募に失敗しました', severity: 'error' })
+    } catch (error) {
+      const message = error instanceof Error && error.message ? error.message : '応募に失敗しました'
+      setSnackbar({ open: true, message, severity: 'error' })
+      throw new Error(message)
     } finally {
       setApplyingId(null)
     }
-    return null
   }
 
   const handleCloseDetail = () => {
