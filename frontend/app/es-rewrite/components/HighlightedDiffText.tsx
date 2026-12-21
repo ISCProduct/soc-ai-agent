@@ -26,7 +26,7 @@ const HighlightedDiffText = memo(function HighlightedDiffText({
     <Box
       role="group"
       aria-label={ariaLabel}
-      sx={{ fontSize: 14, lineHeight: 1.9, color: UI.ink, whiteSpace: 'pre-wrap' }}
+      sx={{ typography: 'body1', lineHeight: 1.9, color: UI.ink, whiteSpace: 'pre-wrap' }}
     >
       {segments.flatMap((segment, segmentIndex) => {
         const intersectingAnchors = anchors.filter(

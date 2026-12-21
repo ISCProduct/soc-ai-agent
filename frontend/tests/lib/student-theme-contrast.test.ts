@@ -12,7 +12,7 @@ import {
   type StudentThemeMode,
 } from '@/lib/student-theme'
 import { focusRingSx, scheduleStageColor, UI } from '@/lib/design/tokens'
-import { CALL } from '@/app/interview/callTokens'
+import { CALL_COLORS } from '@/app/interview/callTokens'
 import { contrast, luminance, parseColor } from '../fixtures/contrast'
 
 // #2219: 文字は 4.5:1、枠・フォーカスは 3:1（WCAG 2.x の 1.4.3 / 1.4.11）。色を変えたときに再発しないよう、
@@ -103,7 +103,8 @@ describe('学生画面の色のコントラスト（#2219）', () => {
       expect(contrast(nightInk, bg)).toBeGreaterThanOrEqual(3)
     }
     // 面接中の画面の地（callTokens）。枠はボタンの外側（outlineOffset）に出るので、地と面の両方で確かめる
-    for (const bg of [CALL.stage, CALL.panel, CALL.control]) {
+    const { stage, panel, control } = CALL_COLORS[mode]
+    for (const bg of [stage, panel, control]) {
       expect(contrast(nightInk, bg)).toBeGreaterThanOrEqual(3)
     }
   })

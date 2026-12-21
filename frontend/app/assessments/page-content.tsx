@@ -4,8 +4,8 @@ import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { ErrorState } from '@/components/common/ErrorState'
 import { useCallback, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { Box, Button, Card, CardContent, IconButton, Paper, Stack, Typography } from '@mui/material'
-import ArrowBack from '@mui/icons-material/ArrowBack'
+import { Box, Button, Card, CardContent, Paper, Stack, Typography } from '@mui/material'
+import { BackButton } from '@/components/common/BackButton'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ListSkeleton } from '@/components/common/ListSkeleton'
 import { BottomNavSpacer } from '@/components/common/BottomNavSpacer'
@@ -56,14 +56,10 @@ export default function PageContent() {
 
   return (
     <Box sx={{ maxWidth: 800, mx: 'auto', p: { xs: 2, sm: 3 } }}>
-      <Stack direction="row" alignItems="center" spacing={1} mb={1}>
-        <IconButton onClick={() => router.back()} aria-label="前の画面へ戻る" sx={{ width: 44, height: 44 }}>
-          <ArrowBack />
-        </IconButton>
-        <Typography variant="h5" component="h1" fontWeight="bold">
-          適性検査
-        </Typography>
-      </Stack>
+      <BackButton marginBottom={1} />
+      <Typography variant="h5" component="h1" fontWeight="bold" mb={1}>
+        適性検査
+      </Typography>
       <Typography variant="body2" color="text.secondary" mb={3}>
         質問に「あてはまる〜あてはまらない」で答えると、あなたの仕事の向き方の傾向がわかります。途中でやめても、答えた分は保存されます。
       </Typography>
