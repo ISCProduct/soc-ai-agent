@@ -1,5 +1,6 @@
 'use client'
 
+import { ResumeShareManagement } from '@/components/resume-sharing/ResumeShareManagement'
 import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { ErrorState } from '@/components/common/ErrorState'
 import { useState, useEffect, Suspense, useCallback } from 'react'
@@ -330,6 +331,8 @@ function ApplicationsContent() {
           ))}
         </Stack>
       )}
+
+      <ResumeShareManagement />
 
       <Snackbar
         open={snackbar.open}

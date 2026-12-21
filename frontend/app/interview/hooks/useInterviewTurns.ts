@@ -168,12 +168,14 @@ export function useInterviewTurns({
    * 間に cleanupConnection が割り込む隙は無い）で取り、playAudioBlob へ引き継ぐ。
    * 応答待ちの間に面接が終了していれば再生しない。/turn と /start-turn の両方をここに通す。
    */
-  const playTurnAudio = async (receiving: Promise<Blob>): Promise<void> => {
+  const playTurnAudio = async (receiving: Promise<Blob>, onResponseReady?: () => void): Promise<void> => {
     const gen = audioGenerationRef.current
     const audio = await trackTurn(receiving)
     // TTS 失敗時は空のパートが来る。再生を試みるとエラーになり面接の流れが乱れる。
-    if (isEmptyAudio(audio)) return
-    await playAudioBlob(audio, gen)
+    const playing = isEmptyAudio(audio) ? undefined : playAudioBlob(audio, gen)
+    // 応答待ちと読み上げを分ける。ここ以降に始まる回答の送信状態は前のターンから更新しない。
+    onResponseReady?.()
+    await playing
   }
 
   const doStartTurn = async (sessionId: number, userId: number) => {
@@ -336,17 +338,15 @@ export function useInterviewTurns({
     fallbackUserText = '',
   ) => {
     try {
-      await playTurnAudio(postTurn(formData, companyContextGeneration, fallbackUserText))
-      // 成功したら失敗の表示を消す。世代が違う古いターンは触らない。
-      // 音声の再生失敗は playAudioBlob が内側で処理し、ここでは投げない。
-      if (companyContextGeneration === companyContextGenerationRef.current) setTurnFailed(false)
+      await playTurnAudio(postTurn(formData, companyContextGeneration, fallbackUserText), () => {
+        if (companyContextGeneration !== companyContextGenerationRef.current) return
+        setTurnFailed(false)
+        setTurnPending(false)
+      })
     } catch (e: unknown) {
       if (companyContextGeneration === companyContextGenerationRef.current) {
         setErrorMessage(parseMediaError(e))
         setTurnFailed(true)
-      }
-    } finally {
-      if (companyContextGeneration === companyContextGenerationRef.current) {
         setTurnPending(false)
       }
     }

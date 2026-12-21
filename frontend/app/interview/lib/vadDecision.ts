@@ -81,6 +81,35 @@ export function speechThreshold(noiseFloor: number): number {
   return Math.max(noiseFloor * SPEECH_RATIO, SPEECH_ABSOLUTE_MIN)
 }
 
+/** 読み上げ中は通常の発話判定より強い入力が必要。短い息継ぎは許容する。 */
+const BARGE_IN_MIN = 0.02
+const BARGE_IN_RATIO = 5
+const BARGE_IN_MAX_GAP_MS = 120
+const BARGE_IN_WINDOW_MS = 800
+const BARGE_IN_VOICED_MS = 500
+
+export type BargeInCandidate = {
+  startedAt: number
+  lastSpeechAt: number
+  lastFrameAt: number
+  voicedMs: number
+}
+
+export function stepBargeIn(
+  previous: BargeInCandidate | null,
+  { rms, now, noiseFloor }: { rms: number; now: number; noiseFloor: number },
+) {
+  const recent = previous && now - previous.lastSpeechAt <= BARGE_IN_MAX_GAP_MS &&
+    now - previous.startedAt <= BARGE_IN_WINDOW_MS ? previous : null
+  if (rms <= Math.max(BARGE_IN_MIN, noiseFloor * BARGE_IN_RATIO)) {
+    return { candidate: recent && { ...recent, lastFrameAt: now }, confirmed: false }
+  }
+  // 発話が続いたフレーム間だけ加算する。断続的なキー入力音では確認時間を満たさない。
+  const voicedMs = recent ? recent.voicedMs + (recent.lastFrameAt === recent.lastSpeechAt ? now - recent.lastFrameAt : 0) : 0
+  const candidate = { startedAt: recent?.startedAt ?? now, lastSpeechAt: now, lastFrameAt: now, voicedMs }
+  return { candidate, confirmed: now - candidate.startedAt >= CONFIRM_MS && voicedMs >= BARGE_IN_VOICED_MS }
+}
+
 export type VadState = {
   /** 録音中か。 */
   recording: boolean
@@ -184,6 +213,11 @@ export function stepVad(state: VadState, input: VadInput): { state: VadState; ac
   }
 
   return { state, action: 'none' }
+}
+
+/** 割り込みが確定した時点から、通常の無音送信・相槌判定に引き継ぐ。 */
+export function confirmBargeIn(state: VadState, now: number): VadState {
+  return { ...state, recording: true, speechConfirmed: true, startedAt: now, silenceSince: null, pauseSignaled: false }
 }
 
 // 録音が終わったあとも較正結果は保持する。毎ターン較正し直すと、

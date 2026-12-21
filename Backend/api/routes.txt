@@ -1,7 +1,7 @@
 # 実装に登録されている全エンドポイント。
 # 手で編集しない。次のコマンドで生成する:
 #   cd Backend && go test ./internal/routes/ -run TestRouteCatalog -update
-# 合計 368 本
+# 合計 375 本
 GET /api/ability-assessments
 POST /api/ability-assessments/:templateId/sessions
 GET /api/ability-assessments/sessions/:sessionId
@@ -240,6 +240,7 @@ POST /api/company-auth/reset-password
 POST /api/company-entry
 GET /api/company-portal/applications
 POST /api/company-portal/applications/:id/interviews
+GET /api/company-portal/applications/:id/resume
 PATCH /api/company-portal/applications/:id/stage
 PATCH /api/company-portal/applications/:id/status
 GET /api/company-portal/companies/:id
@@ -259,6 +260,7 @@ POST /api/company-portal/jobs/:id/publish
 GET /api/company-portal/members
 POST /api/company-portal/members
 PATCH /api/company-portal/members/:userID
+GET /api/company-portal/resume-pdf
 GET /api/company-portal/school-applications
 POST /api/company-portal/school-applications
 DELETE /api/company-portal/school-applications/:id
@@ -271,6 +273,7 @@ POST /api/company-portal/scouts
 GET /api/company-portal/scouts/cooldown
 GET /api/company-portal/students
 GET /api/company-portal/students/:userID
+GET /api/company-portal/students/:userID/resume
 POST /api/company-portal/students/:userID/tags
 DELETE /api/company-portal/students/:userID/tags/:tagID
 POST /api/company-portal/students/semantic-search
@@ -327,6 +330,10 @@ GET /api/portfolio
 POST /api/realtime/call
 GET /api/realtime/session-info
 POST /api/realtime/token
+GET /api/resume-shares
+POST /api/resume-shares
+DELETE /api/resume-shares/:id
+GET /api/resume-shares/documents
 GET /api/resume/annotated
 GET /api/resume/document
 POST /api/resume/review
