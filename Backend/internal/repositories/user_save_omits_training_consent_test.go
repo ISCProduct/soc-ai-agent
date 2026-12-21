@@ -265,6 +265,10 @@ func TestUserUpdates_ZeroRowsAffectedChecksLiveRow(t *testing.T) {
 		"UpdateProfile": func(r *UserRepository) (bool, error) {
 			return r.UpdateProfile(context.Background(), 9, repository.ProfileChanges{Name: &name})
 		},
+		// 同じミリ秒の同時ログインは、最終ログイン時刻も updated_at も同じ値になり 0 件になる
+		"TouchLastLogin": func(r *UserRepository) (bool, error) {
+			return r.TouchLastLogin(context.Background(), 9, "pw", time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC))
+		},
 	}
 	for method, call := range calls {
 		for _, tt := range tests {
@@ -280,6 +284,9 @@ func TestUserUpdates_ZeroRowsAffectedChecksLiveRow(t *testing.T) {
 				}
 				if got := rec.find("SELECT count(*) FROM `users` WHERE"); len(got) != 1 || !strings.Contains(got[0], "withdrawn_at IS NULL") {
 					t.Errorf("0 件のあとに未退会の行を数えていない: %v", rec.sqls)
+				} else if method == "TouchLastLogin" && !strings.Contains(got[0], "password = ?") {
+					// 数え直しでも、確かめたハッシュのままかを見る（読んだ後のパスワード変更を確定にしない）
+					t.Errorf("数え直しでパスワードのハッシュを見ていない: %v", got[0])
 				}
 			})
 		}

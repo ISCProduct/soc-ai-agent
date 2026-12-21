@@ -156,6 +156,42 @@ func TestLogin_DoesNotRollBackConcurrentWritesMySQL(t *testing.T) {
 	})
 }
 
+// sameInstantLoginRepo は、ログインの確定の直前に、別の接続で同じ時刻の確定を書く。
+// 同じミリ秒に同時に走り、先に終わったもう 1 本のログインを再現する。
+type sameInstantLoginRepo struct {
+	*repositories.UserRepository
+	other     *gorm.DB
+	updatedAt time.Time
+}
+
+func (r *sameInstantLoginRepo) TouchLastLogin(ctx context.Context, id uint, hash string, at time.Time) (bool, error) {
+	if err := r.other.Exec("UPDATE users SET last_login_at = ?, updated_at = ? WHERE id = ?", at, r.updatedAt, id).Error; err != nil {
+		return false, err
+	}
+	return r.UserRepository.TouchLastLogin(ctx, id, hash, at)
+}
+
+// SOCAIAGENT-968 のレビュー: 正しいパスワードで同時にログインすると、2 本目の確定は最終ログイン時刻も
+// updated_at も同じ値になり、変更行数は 0 になる。これで 401 にしない（パスワードも退会状態も変わっていない）。
+// 実行のタイミングに頼らず、updated_at を固定して、先に終わったもう 1 本の書き込みを別の接続で入れる。
+func TestLogin_ConcurrentSameInstantLoginSucceedsMySQL(t *testing.T) {
+	t.Setenv("USER_SECRET", "user-secret")
+	app, other := openUserRaceMySQL(t)
+	fixed := time.Now().Truncate(time.Millisecond)
+	app.Config.NowFunc = func() time.Time { return fixed }
+
+	user := seedLoginUser(t, app, bcryptCost, "same-instant@example.com")
+	repo := &sameInstantLoginRepo{UserRepository: repositories.NewUserRepository(app), other: other, updatedAt: fixed}
+	resp, err := NewAuthService(repo, &pendingRepoAuthStub{}, nil).Login(
+		LoginRequest{Email: user.Email, Password: "password123"}, 0)
+	if err != nil || resp == nil {
+		t.Fatalf("正しいパスワードの同時ログインが失敗した: resp=%+v err=%v", resp, err)
+	}
+	if resp.UserToken == "" {
+		t.Errorf("トークンが出ていない")
+	}
+}
+
 // 再設定は、トークンが一致し期限内の行でだけ確定する。使い終わった・期限切れのトークンでは確定しない。
 func TestResetPassword_TokenMustBeUnusedAndUnexpiredMySQL(t *testing.T) {
 	app, other := openUserRaceMySQL(t)

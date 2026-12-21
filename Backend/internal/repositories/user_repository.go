@@ -182,15 +182,23 @@ func (r *UserRepository) ListDashboardUsers(ctx context.Context, sort repository
 
 // TouchLastLogin はパスワードでのログインを確定する。パスワードのハッシュが確かめたとき（passwordHash）のまま・
 // 未退会の行に限って最終ログイン時刻だけを書く。読んだ後にパスワードが替わった（再設定の確定など）・退会したときは
-// 0 件になり false を返す（エラーではない）。呼び出し側は false ならトークンを出さない。
+// false を返す（エラーではない）。呼び出し側は false ならトークンを出さない。
+// MySQL は値の変わらない更新を 0 件と数える。同じミリ秒に同時にログインした 2 本目は、最終ログイン時刻も
+// updated_at も同じ値になり 0 件になる。0 件のときは同じ条件の行を数え直し、残っていれば確定とする。
 func (r *UserRepository) TouchLastLogin(ctx context.Context, userID uint, passwordHash string, at time.Time) (bool, error) {
 	if passwordHash == "" {
 		return false, nil
 	}
-	res := r.db.WithContext(ctx).Model(&models.User{}).
-		Where("id = ? AND password = ? AND withdrawn_at IS NULL", userID, passwordHash).
-		Updates(map[string]any{"last_login_at": at})
-	return res.RowsAffected > 0, res.Error
+	sameLogin := func() *gorm.DB {
+		return r.liveUser(ctx, userID).Where("password = ?", passwordHash)
+	}
+	res := sameLogin().Updates(map[string]any{"last_login_at": at})
+	if res.Error != nil || res.RowsAffected > 0 {
+		return res.RowsAffected > 0, res.Error
+	}
+	var n int64
+	err := sameLogin().Count(&n).Error
+	return n > 0, err
 }
 
 // UpdatePasswordHash はパスワードのハッシュを、今のハッシュが oldHash のままの行に限って newHash へ替える。

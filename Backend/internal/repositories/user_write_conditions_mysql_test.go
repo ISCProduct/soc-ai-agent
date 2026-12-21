@@ -72,6 +72,48 @@ func TestTouchLastLogin_RequiresSamePasswordAndLiveRowMySQL(t *testing.T) {
 	}
 }
 
+// SOCAIAGENT-968 のレビュー: 同じミリ秒に同時にログインすると、2 本目の書き込みは最終ログイン時刻も
+// updated_at も同じ値になり、変更行数は 0 になる。これを失敗（401）にしない。パスワード変更・退会は今どおり拒否する。
+// updated_at を固定して、2 本目の書き込みを決まった形で再現する。
+func TestTouchLastLogin_SameInstantTwiceMySQL(t *testing.T) {
+	repo, create, load := newUserWriteMySQL(t)
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	repo.db.Config.NowFunc = func() time.Time { return now }
+	ctx := context.Background()
+
+	u := create(models.User{Password: "h1"})
+	for i := 1; i <= 2; i++ {
+		if ok, err := repo.TouchLastLogin(ctx, u.ID, "h1", now); err != nil || !ok {
+			t.Fatalf("%d 回目: ok=%v err=%v（同じ値の書き直しを失敗扱いにした）", i, ok, err)
+		}
+	}
+	// 前提: 2 回目は本当に変更行数 0 だった（値が同じ）
+	res := repo.db.Model(&models.User{}).Where("id = ?", u.ID).Updates(map[string]any{"last_login_at": now})
+	if res.Error != nil || res.RowsAffected != 0 {
+		t.Fatalf("前提が崩れた: rows=%d err=%v", res.RowsAffected, res.Error)
+	}
+	if got := load(u.ID); got.LastLoginAt == nil || !got.LastLoginAt.Equal(now) {
+		t.Errorf("last_login_at = %v", got.LastLoginAt)
+	}
+
+	// 同じ値で 0 件になっても、パスワードが替わった・退会した行は確定にしない
+	withdrawn := now.Add(-time.Hour)
+	for _, tc := range []struct {
+		name string
+		user models.User
+	}{
+		{"読んだ後にパスワードが替わった", models.User{Password: "h2", LastLoginAt: &now}},
+		{"読んだ後に退会した", models.User{Password: "h1", LastLoginAt: &now, WithdrawnAt: &withdrawn}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			u := create(tc.user)
+			if ok, err := repo.TouchLastLogin(ctx, u.ID, "h1", now); err != nil || ok {
+				t.Fatalf("ok=%v err=%v, want false", ok, err)
+			}
+		})
+	}
+}
+
 func TestMarkEmailVerified_ChecksExpiryInSQLMySQL(t *testing.T) {
 	repo, create, load := newUserWriteMySQL(t)
 	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
