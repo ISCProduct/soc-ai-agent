@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState, type ReactNode, type RefCallback, type RefObject } from 'react'
+import { useLayoutEffect, useState, type ReactNode, type RefCallback, type RefObject } from 'react'
 import { Box } from '@mui/material'
 
 import { NIGHT_SURFACE_ATTR } from '@/lib/student-theme'
@@ -42,6 +42,8 @@ export interface SessionScreenProps {
   cameraEnabled: boolean
   captionsVisible: boolean
   handsFreeMode: boolean
+  canBargeIn?: boolean
+  bargeIn?: React.ComponentProps<typeof QuestionCaption>['bargeIn']
   utterances: Utterance[]
   partialAi: string
   partialUser: string
@@ -58,7 +60,6 @@ export interface SessionScreenProps {
   /** video 要素がマウントした瞬間にストリームをアタッチするための callback ref（page.tsx 側で理由を解説） */
   sessionVideoCallbackRef: RefCallback<HTMLVideoElement>
   transcriptEndRef: RefObject<HTMLDivElement | null>
-  aiAudioRef: RefObject<HTMLAudioElement | null>
   /** 親コンポーネントが保持する ConsentDialog インスタンス（LOBBY / SESSION 画面で共有） */
   consentDialog: ReactNode
   onToggleCamera: () => void
@@ -82,7 +83,8 @@ export default function SessionScreen(props: SessionScreenProps) {
   // 面接セッション中は学生下部ナビを隠す（#1569）。SelectionScreen/LobbyScreen は
   // 同じ /interview パス上の別 status なので、ここでは「このコンポーネントが
   // マウントされている間」を「セッション中」として扱う。
-  useEffect(() => {
+  // 描画の前に立てる。後だと学生画面の上部の帯が1回だけ残り、通話画面が下にずれる（SOCAIAGENT-851）。
+  useLayoutEffect(() => {
     setInterviewSessionActive(true)
     return () => setInterviewSessionActive(false)
   }, [])
@@ -127,6 +129,7 @@ export default function SessionScreen(props: SessionScreenProps) {
             questionProgress={props.questionProgress}
             questionRemainingLabel={props.questionRemainingLabel}
             urgency={urgencyOf(props.questionRemainingSeconds)}
+            bargeIn={isConnected ? props.bargeIn : undefined}
             anchorRef={props.transcriptEndRef}
           />
           <StatusOverlay status={status} errorMessage={props.errorMessage} onReconnect={props.onJoin} />
@@ -170,7 +173,6 @@ export default function SessionScreen(props: SessionScreenProps) {
           props.onStop(false)
         }}
       />
-      <audio ref={props.aiAudioRef} />
       {props.consentDialog}
     </Box>
   )

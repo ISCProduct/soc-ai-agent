@@ -219,15 +219,16 @@ describe('卒業生の就職実績 読み込み失敗', () => {
       return res({ error: '企業名の取得中に障害が発生しました' }, 500)
     })
     render(<NewPageContent />)
-    expect(await screen.findByText(/企業名の取得中に障害が発生しました/)).toBeInTheDocument()
-    expect(screen.getByText(/職種を読み込めませんでした/)).toBeInTheDocument()
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(SERVER_ERROR)
+    expect(alert).toHaveTextContent('職種を読み込めませんでした')
     expect(screen.getByRole('button', { name: '登録する' })).toBeDisabled()
   })
 
-  // T1-1: 本番の 500 は英語。英語のまま出さず日本語にする。日本語の理由はそのまま出す
+  // 500 の本文には内部情報が含まれうるため、固定文言を出す。
   it.each([
     [{ message: 'failed to fetch company names' }, SERVER_ERROR],
-    [{ error: '企業名の取得中に障害が発生しました' }, '企業名の取得中に障害が発生しました'],
+    [{ error: '接続先 internal.example:8080 で障害が発生しました' }, SERVER_ERROR],
   ])('登録: 企業名の取得が 500（%j）なら英語を出さず、日本語の理由を出す', async (body, message) => {
     mockFetch((url) => {
       if (url.startsWith('/api/admin/job-positions')) return res({ positions: [] })
@@ -236,6 +237,7 @@ describe('卒業生の就職実績 読み込み失敗', () => {
     render(<NewPageContent />)
     expect(await screen.findByText(message)).toBeInTheDocument()
     expect(screen.queryByText('failed to fetch company names')).not.toBeInTheDocument()
+    expect(screen.queryByText(/internal\.example/)).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '登録する' })).toBeDisabled()
   })
 

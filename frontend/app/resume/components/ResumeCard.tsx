@@ -27,7 +27,7 @@ export function ResumeCard({ title, children }: ResumeCardProps) {
         minWidth: 0,
       }}
     >
-      <Typography component="h2" sx={{ fontSize: 20, lineHeight: '28px', fontWeight: 700, color: UI.ink }}>
+      <Typography variant="h5" component="h2" sx={{ lineHeight: 1.25, fontWeight: 700, color: UI.ink }}>
         {title}
       </Typography>
       {children}

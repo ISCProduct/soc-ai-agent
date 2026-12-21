@@ -86,6 +86,10 @@ describe('TrainingConsentCard', () => {
     await screen.findByText(/保存できたか確認できませんでした/)
     expect(await consentSwitch()).not.toBeChecked()
     expect(screen.queryByText('学習への利用に同意しました')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '閉じる' }))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(await consentSwitch()).not.toBeChecked()
+    expect(putBodies).toHaveLength(1)
   })
 
   it('保存の応答が失敗しても、実際は保存されていたらオンで表示する（保存前の値を決め打ちしない）', async () => {
@@ -133,8 +137,15 @@ describe('TrainingConsentCard', () => {
     getReply = { ok: false }
     render(<TrainingConsentCard />)
 
-    await screen.findByText(/設定の取得に失敗しました/)
+    expect(await screen.findByRole('alert')).toHaveTextContent(/設定の取得に失敗しました/)
     expect(screen.queryByRole('switch')).not.toBeInTheDocument()
+
+    getReply = { ok: true, body: { allow_training_use: true } }
+    fireEvent.click(screen.getByRole('button', { name: '再読み込み' }))
+    expect(await consentSwitch()).toBeChecked()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(global.fetch).toHaveBeenCalledTimes(2)
+    expect(putBodies).toHaveLength(0)
   })
 
   it('保存中はスイッチを押せない', async () => {

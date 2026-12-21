@@ -11,6 +11,7 @@ import threading
 from collections import OrderedDict
 from typing import List, Optional, Tuple
 
+from services.chunking import split_and_embed
 from services.langchain_runtime import embedding_cache_fingerprint
 from vector_store import get_cached_documents, set_cached_documents
 
@@ -88,16 +89,22 @@ def set_cached_context(
         doc_type: Optional[str] = None,
         context_type: Optional[str] = None,
 ) -> None:
-    """ドキュメントと埋め込みをベクトルDBに永続保存する。"""
+    """ドキュメントと埋め込みをベクトルDBに永続保存する。
+
+    本文はトークン数で分割してから埋め込む（SOCAIAGENT-660）。長い本文の後半も検索に効くようにする。
+    検索で返るのは chunk ではなく元の本文の全文。
+    """
     import main as m
 
     if not docs:
         return
     try:
-        embeddings = m.embed_texts(docs)
+        chunked, embeddings = split_and_embed(docs, m.embed_texts)
+        if not chunked.chunks:
+            return
         set_cached_documents(
-            cache_key, docs, embeddings, source=source, doc_type=doc_type,
-            context_type=context_type,
+            cache_key, chunked.chunks, embeddings, source=source, doc_type=doc_type,
+            context_type=context_type, groups=chunked.groups,
         )
     except Exception as exc:
         logger.exception("chromadb set failed key=%s error=%s", cache_key, exc)

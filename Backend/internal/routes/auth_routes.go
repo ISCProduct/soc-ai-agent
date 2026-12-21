@@ -17,15 +17,16 @@ func SetupAuthRoutes(api *echo.Group, authController *authcontrollers.AuthContro
 
 	// 認証不要エンドポイント
 	auth.POST("/request-registration", authController.RequestRegistration, echoRegistrationRequestRateLimit(), echomw.BodyLimit("4K"))
-	auth.POST("/verify-registration", authController.VerifyRegistration)
-	auth.POST("/register", authController.Register)
-	// レート制限ミドルウェアはnet/httpベースのため echo.WrapMiddleware で変換して適用
+	// トークンを受け取る認証不要の API には、企業ポータル（register・accept-invite・reset-password）と同じ値の
+	// IP 単位の制限を掛ける（SOCAIAGENT-991）。ログインとは別に数える（echoAuthTokenRateLimit）。
+	auth.POST("/verify-registration", authController.VerifyRegistration, echoAuthTokenRateLimit(), echomw.BodyLimit("4K"))
+	auth.POST("/register", authController.Register, echoAuthTokenRateLimit())
 	auth.POST("/login", authController.Login, echoLoginRateLimit())
 	auth.POST("/guest", authController.CreateGuest, echoGuestCreateRateLimit())
-	auth.GET("/verify-email", authController.VerifyEmail)
+	auth.GET("/verify-email", authController.VerifyEmail, echoAuthTokenRateLimit())
 	auth.POST("/forgot-password", authController.RequestPasswordReset, echoPasswordResetRateLimit())
 	auth.POST("/resend-verification", authController.ResendVerification, echoResendVerificationRateLimit(), echomw.BodyLimit("4K"))
-	auth.POST("/reset-password", authController.ResetPassword)
+	auth.POST("/reset-password", authController.ResetPassword, echoAuthTokenRateLimit(), echomw.BodyLimit("4K"))
 	// トークンリフレッシュ・ログアウト（リフレッシュトークン自体が認証情報 #616）
 	auth.POST("/refresh", authController.Refresh)
 	auth.POST("/logout", authController.Logout)
@@ -54,6 +55,20 @@ func echoLoginRateLimit() echo.MiddlewareFunc {
 		return func(c echo.Context) error {
 			ip := middleware.GetClientIP(c.Request())
 			if !middleware.LoginRateLimiter.Allow(ip) {
+				return echo.NewHTTPError(http.StatusTooManyRequests, "Too Many Requests: お試し回数の上限に達しました。しばらく待ってから再試行してください。")
+			}
+			return next(c)
+		}
+	}
+}
+
+// echoAuthTokenRateLimit は学生側の、トークンを受け取る認証不要の API 用のレート制限ミドルウェア（SOCAIAGENT-991）。
+// ログインの制限器（LoginRateLimiter）とは別に数える。
+func echoAuthTokenRateLimit() echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			ip := middleware.GetClientIP(c.Request())
+			if !middleware.AuthTokenRateLimiter.Allow(ip) {
 				return echo.NewHTTPError(http.StatusTooManyRequests, "Too Many Requests: お試し回数の上限に達しました。しばらく待ってから再試行してください。")
 			}
 			return next(c)

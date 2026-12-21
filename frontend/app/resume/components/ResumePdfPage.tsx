@@ -87,7 +87,7 @@ export default function ResumePdfPage({ documentId, page, findings, selectedNo, 
         </Document>
       )}
       {unplaced > 0 && (
-        <Box sx={{ mt: 1.5, fontSize: 12, textAlign: 'center', color: UI.inkSoft }}>
+        <Box sx={{ typography: 'caption', mt: 1.5, textAlign: 'center', color: UI.inkSoft }}>
           このページの指摘のうち{unplaced}件は、書類の上の位置を特定できませんでした。右の一覧で確認してください。
         </Box>
       )}

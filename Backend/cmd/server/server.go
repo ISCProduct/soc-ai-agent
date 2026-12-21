@@ -201,7 +201,7 @@ func startMaintenanceJobs(crawlService *company.CrawlService, userDeletionServic
 	// 自動で作る定期取得ジョブは、複数タスクで二重に作らないよう DB ロックの中でまとめて確かめる。
 	safego.Go(crawlService.EnsureDefaultCrawlSources)
 	safego.Every(1*time.Minute, false, crawlService.RunDueSources)
-	// 予定（締切・面接など）の前日通知（#2033）。同じ予定には1件だけ（dedupe_key）
+	// 予定（締切・面接など）の前日と当日の朝の通知（#2033、SOCAIAGENT-603）。同じ予定・種類には1件だけ（dedupe_key）
 	safego.Every(1*time.Hour, true, notificationService.NotifyUpcomingSchedules)
 
 	// 退会ユーザーの猶予期間経過後の物理削除（1日1回）

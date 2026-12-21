@@ -166,7 +166,7 @@ test.describe('企業ユーザーの無効化', () => {
       await route.fulfill({
         status: 500,
         contentType: 'application/json',
-        body: JSON.stringify({ error: '無効化に失敗しました（サーバーエラー）' }),
+        body: JSON.stringify({ error: '接続先 internal.example:8080 が応答しません' }),
       })
     })
 
@@ -178,7 +178,8 @@ test.describe('企業ユーザーの無効化', () => {
     // 確認は MUI のダイアログ（window.confirm ではない。SOCAIAGENT-534）
     await page.getByRole('dialog', { name: '担当者を無効化' }).getByRole('button', { name: '無効化する' }).click()
 
-    await expect(page.getByText('無効化に失敗しました（サーバーエラー）')).toBeVisible({ timeout: 8000 })
+    await expect(page.getByText('無効化に失敗しました', { exact: true })).toBeVisible({ timeout: 8000 })
+    await expect(page.getByText(/internal\.example/)).toHaveCount(0)
     await expect(row.getByText('有効', { exact: true })).toBeVisible()
   })
 })

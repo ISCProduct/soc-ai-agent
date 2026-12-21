@@ -62,7 +62,8 @@ test.describe('企業ポータル パスワードリセット', () => {
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) })
     })
     await page.route('**/api/company-auth/me', async (route) => {
-      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(authResponse) })
+      const { token: _token, refresh_token: _refresh, ...profile } = authResponse
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(profile) })
     })
 
     await page.goto('/company-portal/reset-password?token=valid-token')

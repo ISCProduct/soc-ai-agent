@@ -43,6 +43,12 @@ func TestRealtimeVoiceForLangAndGender_DefaultSelection(t *testing.T) {
 	if got := realtimeVoiceForLangAndGender("en", "male"); got != "echo" {
 		t.Fatalf("realtimeVoiceForLangAndGender(en,male) = %q, want echo", got)
 	}
+	if got := realtimeVoiceForLangAndGender("ja", "male"); got != "ash" {
+		t.Fatalf("realtimeVoiceForLangAndGender(ja,male) = %q, want ash", got)
+	}
+	if got := realtimeVoiceForLangAndGender("ja", "female"); got != "shimmer" {
+		t.Fatalf("realtimeVoiceForLangAndGender(ja,female) = %q, want shimmer", got)
+	}
 }
 
 // 面接官モデルごとに割り当てた声を使い、割り当てが無ければ性別・言語の声に戻る（SOCAIAGENT-922）。

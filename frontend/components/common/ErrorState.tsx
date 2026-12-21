@@ -11,6 +11,7 @@ type ErrorStateProps = {
   /** 再試行。渡したときだけボタンを出す。 */
   onRetry?: () => void
   retryLabel?: string
+  retrying?: boolean
 }
 
 /**
@@ -26,7 +27,7 @@ type ErrorStateProps = {
  * - 内部用語を出さない（ステータスコード・例外名・テーブル名）
  * - 再試行で直らない種類のときは `onRetry` を渡さない
  */
-export function ErrorState({ title, description, onRetry, retryLabel = '再読み込み' }: ErrorStateProps) {
+export function ErrorState({ title, description, onRetry, retryLabel = '再読み込み', retrying = false }: ErrorStateProps) {
   return (
     <Box sx={{ py: { xs: 3, sm: 4 } }}>
       <Alert
@@ -41,8 +42,8 @@ export function ErrorState({ title, description, onRetry, retryLabel = '再読�
         <Stack spacing={1.5} alignItems="flex-start">
           {description ? <Typography variant="body2">{description}</Typography> : null}
           {onRetry ? (
-            <Button onClick={onRetry} variant="outlined" color="inherit" size="small">
-              {retryLabel}
+            <Button onClick={onRetry} disabled={retrying} variant="outlined" color="inherit" size="small">
+              {retrying ? '再読み込み中...' : retryLabel}
             </Button>
           ) : null}
         </Stack>

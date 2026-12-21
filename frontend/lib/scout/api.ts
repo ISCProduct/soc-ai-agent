@@ -1,4 +1,5 @@
 import { authService } from '@/lib/auth'
+import { UserFacingApiError } from '@/lib/user-facing-error'
 
 export type ScoutStatus = 'sent' | 'viewed' | 'accepted' | 'declined'
 
@@ -37,14 +38,18 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     },
   })
   if (!res.ok) {
-    let message = 'リクエストに失敗しました'
-    try {
-      const body = (await res.json()) as { message?: string; error?: string }
-      message = body.message ?? body.error ?? message
-    } catch {
-      // ignore
+    if (res.status === 404 || res.status === 422) {
+      const body = await res.json().catch(() => null) as { message?: string; error?: string } | null
+      const message = body?.message ?? body?.error
+      // scout_controller.go と ScoutService が返す、学生に表示できる理由だけを通す。
+      if (
+        (res.status === 404 && message === 'スカウトが見つかりません') ||
+        (res.status === 422 && (message === '辞退したスカウトは承諾できません' || message === '企業が指定されていません'))
+      ) {
+        throw new UserFacingApiError(message, res.status)
+      }
     }
-    throw new Error(message)
+    throw new Error('リクエストに失敗しました')
   }
   if (res.status === 204) return undefined as T
   return (await res.json()) as T
