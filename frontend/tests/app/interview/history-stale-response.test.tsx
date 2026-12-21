@@ -76,6 +76,8 @@ const session = (id: number): InterviewSession => ({
   template_version: 'v1',
   created_at: '2026-01-01T00:00:00Z',
   updated_at: '2026-01-01T00:00:00Z',
+  company_name: `企業${id}`,
+  position: 'エンジニア',
 })
 
 const detailOf = (id: number, text: string): InterviewDetail => ({
@@ -106,8 +108,8 @@ describe('面接履歴の古い応答', () => {
     mockDetail.mockReturnValueOnce(a.promise).mockReturnValueOnce(b.promise)
 
     render(<PageContent />)
-    await click(await screen.findByText('面接セッション #1'))
-    await click(screen.getByText('面接セッション #2'))
+    await click(await screen.findByText('企業1・エンジニアの練習'))
+    await click(screen.getByText('企業2・エンジニアの練習'))
 
     await settle(b, detailOf(2, 'Bの回答'))
     expect(screen.getByText('Bの回答')).toBeInTheDocument()
@@ -124,8 +126,8 @@ describe('面接履歴の古い応答', () => {
     mockDetail.mockReturnValueOnce(a.promise).mockReturnValueOnce(b.promise)
 
     render(<PageContent />)
-    await click(await screen.findByText('面接セッション #1'))
-    await click(screen.getByText('面接セッション #2'))
+    await click(await screen.findByText('企業1・エンジニアの練習'))
+    await click(screen.getByText('企業2・エンジニアの練習'))
 
     await settle(b, detailOf(2, 'Bの回答'))
     await fail(a)
@@ -142,8 +144,8 @@ describe('面接履歴の古い応答', () => {
 
     render(<PageContent />)
     await screen.findByText('完了した面接がないためトレンドを表示できません。')
-    await click(await screen.findByText('面接セッション #1'))
-    await click(screen.getByText('面接セッション #2'))
+    await click(await screen.findByText('企業1・エンジニアの練習'))
+    await click(screen.getByText('企業2・エンジニアの練習'))
 
     await settle(a, detailOf(1, 'Aの回答'))
     expect(screen.queryByText('Aの回答')).not.toBeInTheDocument()
@@ -164,16 +166,16 @@ describe('面接履歴の古い応答', () => {
     })
 
     render(<PageContent />)
-    await screen.findByText('面接セッション #1')
+    await screen.findByText('企業1・エンジニアの練習')
     await click(screen.getByRole('button', { name: '次へ' }))
     await click(screen.getByRole('button', { name: '次へ' }))
 
     await settle(page3, { sessions: [session(3)], total: 25 })
-    expect(screen.getByText('面接セッション #3')).toBeInTheDocument()
+    expect(screen.getByText('企業3・エンジニアの練習')).toBeInTheDocument()
 
     await settle(page2, { sessions: [session(2)], total: 25 })
-    expect(screen.queryByText('面接セッション #2')).not.toBeInTheDocument()
-    expect(screen.getByText('面接セッション #3')).toBeInTheDocument()
+    expect(screen.queryByText('企業2・エンジニアの練習')).not.toBeInTheDocument()
+    expect(screen.getByText('企業3・エンジニアの練習')).toBeInTheDocument()
   })
 
   it('一覧: 古い応答の完了で読み込み表示が消えない', async () => {
@@ -186,16 +188,16 @@ describe('面接履歴の古い応答', () => {
     })
 
     render(<PageContent />)
-    await screen.findByText('面接セッション #1')
+    await screen.findByText('企業1・エンジニアの練習')
     await click(screen.getByRole('button', { name: '次へ' }))
     await click(screen.getByRole('button', { name: '次へ' }))
 
     await settle(page2, { sessions: [session(2)], total: 25 })
-    expect(screen.queryByText('面接セッション #2')).not.toBeInTheDocument()
+    expect(screen.queryByText('企業2・エンジニアの練習')).not.toBeInTheDocument()
     expect(screen.getByRole('status', { name: '面接履歴を読み込み中' })).toBeInTheDocument()
 
     await settle(page3, { sessions: [session(3)], total: 25 })
-    expect(screen.getByText('面接セッション #3')).toBeInTheDocument()
+    expect(screen.getByText('企業3・エンジニアの練習')).toBeInTheDocument()
     expect(screen.queryByRole('status', { name: '面接履歴を読み込み中' })).not.toBeInTheDocument()
   })
 
@@ -209,7 +211,7 @@ describe('面接履歴の古い応答', () => {
     })
 
     render(<PageContent />)
-    await screen.findByText('面接セッション #1')
+    await screen.findByText('企業1・エンジニアの練習')
     await click(screen.getByRole('button', { name: '次へ' }))
     await click(screen.getByRole('button', { name: '次へ' }))
 
@@ -217,6 +219,6 @@ describe('面接履歴の古い応答', () => {
     await fail(page2)
 
     expect(screen.queryByText('面接履歴の取得に失敗しました')).not.toBeInTheDocument()
-    expect(screen.getByText('面接セッション #3')).toBeInTheDocument()
+    expect(screen.getByText('企業3・エンジニアの練習')).toBeInTheDocument()
   })
 })

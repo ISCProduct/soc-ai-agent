@@ -29,7 +29,8 @@ function sessionLabel(point: InterviewTrendPoint): string {
     minute: '2-digit',
     timeZone: 'Asia/Tokyo',
   })
-  return `#${point.session_id} ${when}`
+  // 内部の ID は出さない（SOCAIAGENT-1017）。日時で見分ける
+  return when
 }
 
 function formatScore(value: number | null): string {
