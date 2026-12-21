@@ -5851,6 +5851,9 @@ paths:
       summary: 企業相関図（学生向け）データを取得
       description: |
         起点企業を中心に、資本関係（子会社/関連会社を区別）と取引関係を返す。
+        meta.max_nodes は資本関係（起点を含む）と直接の取引先それぞれの企業数上限。ノード総数は最大その2倍。
+        meta.truncated は資本関係の省略、meta.business_truncated は取引先の省略を示す。
+        meta.has_registered_business_partners は、公開条件を満たす直接取引先が存在するとき true。
         カード用の短い事業説明・上場区分・出典、初期表示用の直接子会社リスト（読み仮名順）を含む。
         資本の鏡像行（A→B と B→A）は1本に畳む。取引の `direction_known` は現状常に false
         （from/to は取得起点→相手であり、提供側→利用側ではない）。

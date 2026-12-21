@@ -8,6 +8,8 @@ import type { WebSearchCompany } from '@/lib/interview/web-search'
 import { withStableKeys } from '@/lib/list-keys'
 import type { InterviewCompany } from '../../types'
 import { activateOnEnterOrSpace, arrowKeyTarget, focusSiblingByRole } from './selectionKeyboard'
+import { useStudentTheme } from '@/components/providers/MuiProvider'
+import { SELECTION_COLORS } from '../../callTokens'
 import type { SelectionScreenProps } from './types'
 
 type Props = Pick<SelectionScreenProps,
@@ -46,6 +48,9 @@ export default function CompanyList({
   onSelectCompany,
   onSelectWebCompany,
 }: Props) {
+  const { mode } = useStudentTheme()
+  const colors = SELECTION_COLORS[mode]
+
   return (
     <Paper elevation={0} sx={{ p: 3, borderRadius: 2, border: `1px solid ${UI.ruleSoft}` }}>
       <Typography sx={{ fontWeight: 700, fontSize: 17, mb: 2 }}>志望企業</Typography>
@@ -58,7 +63,7 @@ export default function CompanyList({
           sx={{
             px: 2, py: 0.6, borderRadius: 2, textTransform: 'none', fontWeight: 600, fontSize: 13,
             bgcolor: companySourceTab === 'db' ? UI.mark : UI.tint,
-            color: companySourceTab === 'db' ? '#fff' : UI.inkSoft,
+            color: companySourceTab === 'db' ? UI.field : UI.inkSoft,
             '&:hover': { bgcolor: companySourceTab === 'db' ? `color-mix(in srgb, ${UI.mark} 88%, transparent)` : UI.ruleSoft },
           }}
         >
@@ -70,7 +75,7 @@ export default function CompanyList({
           sx={{
             px: 2, py: 0.6, borderRadius: 2, textTransform: 'none', fontWeight: 600, fontSize: 13,
             bgcolor: companySourceTab === 'web' ? UI.mark : UI.tint,
-            color: companySourceTab === 'web' ? '#fff' : UI.inkSoft,
+            color: companySourceTab === 'web' ? UI.field : UI.inkSoft,
             '&:hover': { bgcolor: companySourceTab === 'web' ? `color-mix(in srgb, ${UI.mark} 88%, transparent)` : UI.ruleSoft },
           }}
         >
@@ -102,13 +107,13 @@ export default function CompanyList({
 
       {/* Manual entry / unresolved company warning (#567) */}
       {interviewCompany && interviewCompany.id === 0 && interviewCompany.name.trim() && (
-        <Box sx={{ mb: 2, p: 1.5, borderRadius: 2, bgcolor: '#fff8e1', border: '1px solid #ffe082', display: 'flex', alignItems: 'flex-start', gap: 1 }}>
-          <WarningAmberIcon sx={{ color: '#f9a825', fontSize: 18, mt: 0.2, flexShrink: 0 }} />
+        <Box sx={{ mb: 2, p: 1.5, borderRadius: 2, bgcolor: colors.manualBg, border: '1px solid', borderColor: colors.manualBorder, display: 'flex', alignItems: 'flex-start', gap: 1 }}>
+          <WarningAmberIcon sx={{ color: colors.manualIcon, fontSize: 18, mt: 0.2, flexShrink: 0 }} />
           <Box>
-            <Typography sx={{ fontSize: 13, color: '#f57f17', fontWeight: 600 }}>
+            <Typography sx={{ fontSize: 13, color: colors.manualTitle, fontWeight: 600 }}>
               「{interviewCompany.name}」は企業管理に未登録です
             </Typography>
-            <Typography sx={{ fontSize: 12, color: '#795548', mt: 0.5, lineHeight: 1.5 }}>
+            <Typography sx={{ fontSize: 12, color: colors.manualBody, mt: 0.5, lineHeight: 1.5 }}>
               カスタム質問・深掘り追質問は、企業管理に登録された企業を選択した場合のみ利用できます。一般的な面接練習は可能です。
             </Typography>
           </Box>
@@ -145,7 +150,7 @@ export default function CompanyList({
                       px: 2, py: 0.8, borderRadius: 2, fontWeight: 500, fontSize: 13,
                       textTransform: 'none',
                       bgcolor: isSelected ? UI.mark : UI.tint,
-                      color: isSelected ? '#fff' : UI.inkSoft,
+                      color: isSelected ? UI.field : UI.inkSoft,
                       '&:hover': { bgcolor: isSelected ? `color-mix(in srgb, ${UI.mark} 88%, transparent)` : UI.ruleSoft },
                     }}
                   >
@@ -155,7 +160,7 @@ export default function CompanyList({
               })}
               {companiesLoadError ? (
                 <Stack spacing={1} alignItems="flex-start">
-                  <Typography sx={{ color: '#dc2626', fontSize: 13 }}>{companiesLoadError}</Typography>
+                  <Typography sx={{ color: colors.error, fontSize: 13 }}>{companiesLoadError}</Typography>
                   <Button size="small" variant="outlined" onClick={onRetryCompaniesLoad}>
                     再試行
                   </Button>
@@ -221,7 +226,7 @@ export default function CompanyList({
               })}
               {webSearchError ? (
                 <Stack spacing={1} alignItems="flex-start">
-                  <Typography sx={{ color: '#dc2626', fontSize: 13 }}>{webSearchError}</Typography>
+                  <Typography sx={{ color: colors.error, fontSize: 13 }}>{webSearchError}</Typography>
                   <Button size="small" variant="outlined" onClick={onRetryWebSearch}>
                     再試行
                   </Button>
