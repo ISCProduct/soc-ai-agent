@@ -1,5 +1,4 @@
 import { Box, Button, LinearProgress, Paper, Stack, Typography } from '@mui/material'
-import { UI } from '@/lib/design/tokens'
 import { transcriptElementId } from '../../hooks/useInterviewEvidence'
 import type { SummaryColors } from './summaryColors'
 
@@ -28,7 +27,7 @@ export default function ScoreSection({
   sessionId, scores, evidence, evidenceUtteranceIDs, canShowUtterance,
   isTranscriptOpen, sourceLoading, showEvidenceUtterance, onPlayEvidence, colors,
 }: Props) {
-  const { isDark, paperBg, paperBorder, textPrimary, textSecondary, textMuted } = colors
+  const { paperBg, paperBorder, textPrimary, textSecondary, textMuted } = colors
   const scoreEntries = Object.entries(scores ?? {})
   if (!scoreEntries.length) return null
 
@@ -43,7 +42,7 @@ export default function ScoreSection({
               <Typography variant="body2" sx={{ color: textSecondary }}>
                 {SCORE_LABELS[key] ?? key}
               </Typography>
-              <Typography variant="body2" sx={{ fontWeight: 700, color: UI.mark }}>
+              <Typography variant="body2" sx={{ fontWeight: 700, color: colors.score }}>
                 {value} / 5
               </Typography>
             </Box>
@@ -53,8 +52,8 @@ export default function ScoreSection({
               sx={{
                 height: 6,
                 borderRadius: 3,
-                bgcolor: isDark ? '#3c4043' : UI.ruleSoft,
-                '& .MuiLinearProgress-bar': { bgcolor: UI.mark, borderRadius: 3 },
+                bgcolor: colors.progressTrack,
+                '& .MuiLinearProgress-bar': { bgcolor: colors.score, borderRadius: 3 },
               }}
             />
             {evidence?.[key] && (
@@ -71,7 +70,7 @@ export default function ScoreSection({
                     aria-controls={transcriptElementId(sessionId)}
                     aria-expanded={isTranscriptOpen}
                     onClick={() => void showEvidenceUtterance(evidenceUtteranceIDs[key])}
-                    sx={{ mt: 0.25, minHeight: 36, px: 0.5, color: isDark ? '#8ab4f8' : '#1d4ed8', textTransform: 'none' }}
+                    sx={{ mt: 0.25, minHeight: 36, px: 0.5, color: colors.link, textTransform: 'none' }}
                   >
                     {sourceLoading ? '発言を読み込み中...' : '発言を見る'}
                   </Button>
@@ -81,7 +80,7 @@ export default function ScoreSection({
                     size="small"
                     aria-label={`${SCORE_LABELS[key] ?? key}の根拠を録画で再生`}
                     onClick={() => onPlayEvidence(evidenceUtteranceIDs[key])}
-                    sx={{ mt: 0.25, minHeight: 36, px: 0.5, color: isDark ? '#8ab4f8' : '#1d4ed8', textTransform: 'none' }}
+                    sx={{ mt: 0.25, minHeight: 36, px: 0.5, color: colors.link, textTransform: 'none' }}
                   >
                     録画のこのあたりを再生
                   </Button>

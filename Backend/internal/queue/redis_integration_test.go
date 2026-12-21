@@ -48,6 +48,7 @@ func integrationTLSClient(t *testing.T) (*redis.Client, string) {
 
 func TestIntegration_TLSAuth_PingEnqueueDequeue(t *testing.T) {
 	rdb, _ := integrationTLSClient(t)
+	t.Setenv("TOKEN_ENCRYPTION_KEY", "test-sealing-key")
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if err := rdb.Ping(ctx).Err(); err != nil {
@@ -64,7 +65,7 @@ func TestIntegration_TLSAuth_PingEnqueueDequeue(t *testing.T) {
 
 	c := queue.NewClient(rdb)
 	defer c.Close()
-	if err := c.EnqueueEmailVerification(queue.EmailVerificationPayload{UserID: 1, Email: "a@example.invalid", Token: "t"}); err != nil {
+	if err := c.EnqueueEmailVerification(1, "t"); err != nil {
 		t.Fatalf("asynq enqueue (TLS+AUTH): %v", err)
 	}
 	deadline := time.Now().Add(15 * time.Second)
@@ -102,6 +103,7 @@ func TestIntegration_Plain_NewFromEnvAndAsynq(t *testing.T) {
 		t.Skip("REDIS_INTEGRATION_URL 未設定")
 	}
 	t.Setenv("REDIS_URL", url)
+	t.Setenv("TOKEN_ENCRYPTION_KEY", "test-sealing-key")
 	rdb := redisx.NewFromEnv()
 	if rdb == nil {
 		t.Fatal("NewFromEnv が nil")
@@ -109,7 +111,7 @@ func TestIntegration_Plain_NewFromEnvAndAsynq(t *testing.T) {
 	defer rdb.Close()
 	c := queue.NewClient(rdb)
 	defer c.Close()
-	if err := c.EnqueueEmailRegistration(queue.EmailRegistrationPayload{Email: "a@example.invalid", Token: "t"}); err != nil {
+	if err := c.EnqueueEmailRegistration("t"); err != nil {
 		t.Fatal(err)
 	}
 }

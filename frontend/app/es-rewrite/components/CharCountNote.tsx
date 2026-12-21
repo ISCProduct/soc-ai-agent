@@ -23,23 +23,23 @@ export default function CharCountNote({ result, charLimit }: { result: CharLimit
   return (
     <Box sx={{ mt: 1.5 }}>
       {lengthKnown && (
-        <Typography sx={{ fontSize: 13, fontWeight: 600, color: overLimit || tooShort || tooLong ? UI.flag : UI.inkFaint }}>
+        <Typography variant="caption" component="p" sx={{ fontWeight: 600, color: overLimit || tooShort || tooLong ? UI.flag : UI.inkFaint }}>
           {charLimit === null ? `${length} 文字` : `${length} / ${charLimit} 文字`}
           （改行と前後の空白は数えません）
         </Typography>
       )}
       {overLimit && (
-        <Alert severity="warning" role="status" sx={{ mt: 1, borderRadius: 2, fontSize: 13 }}>
+        <Alert severity="warning" role="status" sx={{ typography: 'body1', mt: 1, borderRadius: 2 }}>
           指定字数に収まりませんでした。勝手に切り詰めずそのまま出しているので、削る箇所を選んでから提出してください。もう一度実行すると収まることもあります。
         </Alert>
       )}
       {tooShort && (
-        <Alert severity="warning" role="status" sx={{ mt: 1, borderRadius: 2, fontSize: 13 }}>
+        <Alert severity="warning" role="status" sx={{ typography: 'body1', mt: 1, borderRadius: 2 }}>
           生成された文章が元の文章より短くなりました。要約になっていて、元の内容が落ちていることがあります。このまま提出せず、元の文章と見比べてください。
         </Alert>
       )}
       {tooLong && (
-        <Alert severity="warning" role="status" sx={{ mt: 1, borderRadius: 2, fontSize: 13 }}>
+        <Alert severity="warning" role="status" sx={{ typography: 'body1', mt: 1, borderRadius: 2 }}>
           生成された文章が元の文章の130%を超えています。このまま提出せず、残す内容を選んで短くしてください。
         </Alert>
       )}
