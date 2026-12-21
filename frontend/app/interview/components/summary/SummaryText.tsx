@@ -1,5 +1,4 @@
 import { Box, Chip, Paper, Typography } from '@mui/material'
-import { UI } from '@/lib/design/tokens'
 import type { SummaryColors } from './summaryColors'
 
 interface Props {
@@ -19,12 +18,12 @@ export default function SummaryText({ summaryText, scores, colors }: Props) {
   return (
     <Paper sx={{ bgcolor: paperBg, border: paperBorder, p: 3, borderRadius: 2 }}>
       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1.5 }}>
-        <Typography sx={{ color: UI.mark, fontWeight: 700 }}>総合評価</Typography>
+        <Typography sx={{ color: colors.score, fontWeight: 700 }}>総合評価</Typography>
         {overallScore !== null && (
           <Chip
             label={`${overallScore} / 5`}
             size="small"
-            sx={{ bgcolor: UI.mark, color: '#fff', fontWeight: 700, fontSize: 13 }}
+            sx={{ bgcolor: colors.scoreBadge, color: colors.onScoreBadge, fontWeight: 700, fontSize: 13 }}
           />
         )}
       </Box>
