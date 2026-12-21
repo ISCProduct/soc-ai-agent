@@ -189,8 +189,9 @@ func (c *CompanyStudentController) Detail(ctx echo.Context) error {
 		return httpapi.InternalError(err)
 	}
 	return ctx.JSON(http.StatusOK, map[string]any{
-		"analysis": analysis,
-		"tags":     tags,
+		"analysis":       analysis,
+		"tags":           tags,
+		"scout_accepted": revealed,
 	})
 }
 

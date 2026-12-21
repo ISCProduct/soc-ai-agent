@@ -1,7 +1,6 @@
 import { Box, Paper, Stack, Typography } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
 import { ErrorState } from '@/components/common/ErrorState'
-import { UI } from '@/lib/design/tokens'
 import type { InterviewUtterance } from '@/lib/interview'
 import { transcriptElementId, utteranceElementId } from '../../hooks/useInterviewEvidence'
 import type { SummaryColors } from './summaryColors'
@@ -18,7 +17,7 @@ interface Props {
 export default function EvidenceList({
   sessionId, sourceUtterances, sourceError, activeUtteranceId, onRetry, colors,
 }: Props) {
-  const { isDark, paperBg, paperBorder, textPrimary, textSecondary, textMuted } = colors
+  const { paperBg, paperBorder, textPrimary, textSecondary, textMuted } = colors
 
   return (
     <>
@@ -57,7 +56,7 @@ export default function EvidenceList({
                     alignItems: utterance.role === 'ai' ? 'flex-start' : 'flex-end',
                     borderRadius: 1,
                     outline: utterance.id === activeUtteranceId
-                      ? `2px solid ${isDark ? '#8ab4f8' : '#1d4ed8'}`
+                      ? `2px solid ${colors.link}`
                       : 'none',
                     p: utterance.id === activeUtteranceId ? 1 : 0,
                   }}
@@ -73,8 +72,8 @@ export default function EvidenceList({
                       px: 1.25,
                       py: 0.75,
                       bgcolor: utterance.role === 'ai'
-                        ? (isDark ? '#3c4043' : UI.tint)
-                        : (isDark ? 'rgba(138,180,248,0.12)' : 'rgba(29,78,216,0.08)'),
+                        ? colors.quote
+                        : colors.studentQuote,
                       color: textSecondary,
                       lineHeight: 1.6,
                       whiteSpace: 'pre-wrap',

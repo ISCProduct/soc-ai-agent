@@ -7,8 +7,8 @@ import { UI } from '@/lib/design/tokens'
 export function FitScore({ score }: { score: number }) {
   return (
     <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 0.75, whiteSpace: 'nowrap' }}>
-      <Typography component="span" sx={{ fontSize: 12, color: UI.inkSoft }}>適合度</Typography>
-      <Typography component="span" sx={{ fontSize: 24, lineHeight: '28px', fontWeight: 700, color: UI.ink, fontVariantNumeric: 'tabular-nums' }}>{score}</Typography>
+      <Typography variant="caption" component="span" sx={{ color: UI.inkSoft }}>適合度</Typography>
+      <Typography variant="h5" component="span" sx={{ lineHeight: 1.25, fontWeight: 700, color: UI.ink, fontVariantNumeric: 'tabular-nums' }}>{score}</Typography>
     </Box>
   )
 }

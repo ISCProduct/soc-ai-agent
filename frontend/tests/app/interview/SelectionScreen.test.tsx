@@ -24,7 +24,6 @@ describe('SelectionScreen', () => {
     render(
       <SelectionScreen
         user={user}
-        onBack={noop}
         interviewCompany={null}
         setInterviewCompany={noop}
         companySourceTab="db"
@@ -67,7 +66,6 @@ describe('SelectionScreen', () => {
     const { rerender } = render(
       <SelectionScreen
         user={user}
-        onBack={noop}
         interviewCompany={null}
         setInterviewCompany={setInterviewCompany}
         companySourceTab="db"
@@ -105,7 +103,6 @@ describe('SelectionScreen', () => {
     rerender(
       <SelectionScreen
         user={user}
-        onBack={noop}
         interviewCompany={{ id: 1, name: 'A社' }}
         setInterviewCompany={setInterviewCompany}
         companySourceTab="db"
@@ -168,6 +165,7 @@ describe('SelectionScreen', () => {
   it('最小限の props でステップタイトルと企業名を表示する', () => {
     renderScreen()
 
+    expect(screen.getByRole('link', { name: 'ホームへ戻る' })).toHaveAttribute('href', '/')
     expect(screen.getByRole('heading', { level: 1, name: '練習する企業・職種を選ぶ' })).toBeInTheDocument()
     expect(screen.queryByText('IT業界キャリアエージェント')).not.toBeInTheDocument()
     expect(screen.getByText('企業未選択')).toBeInTheDocument()

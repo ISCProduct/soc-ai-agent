@@ -51,7 +51,7 @@ test.describe('モバイルのタップ領域（#1481）', () => {
   test('履歴書の戻るボタンは44x44以上', async ({ page }) => {
     await setupAuth(page, TEST_USER)
     await page.goto('/resume')
-    await expectMinBox(page.getByRole('button', { name: '前のページに戻る' }), 44, 44)
+    await expectMinBox(page.getByRole('link', { name: 'ホームへ戻る', exact: true }), 44, 44)
   })
 
   test('面接履歴の期間フィルタは高さ44px以上', async ({ page }) => {
@@ -74,7 +74,7 @@ test.describe('モバイルのタップ領域（#1481）', () => {
       }),
     )
     await page.goto('/schedule')
-    await expectMinBox(page.getByRole('button', { name: '前のページに戻る' }), 44, 44)
+    await expectMinBox(page.getByRole('link', { name: 'ホームへ戻る', exact: true }), 44, 44)
   })
 
   test('管理画面ヘッダーの戻るボタンは44x44以上', async ({ page }) => {

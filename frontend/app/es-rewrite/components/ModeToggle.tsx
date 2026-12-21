@@ -23,7 +23,7 @@ export default function ModeToggle({ mode, disabled, onSelectReview, onSelectRew
           onClick={onSelectReview}
           disabled={disabled}
           sx={{
-            px: 2.5, py: 1, borderRadius: 2, textTransform: 'none', fontWeight: 700, fontSize: 14,
+            typography: 'button', px: 2.5, py: 1, borderRadius: 2, textTransform: 'none', fontWeight: 700,
             bgcolor: mode === 'review' ? 'primary.main' : UI.tint,
             color: mode === 'review' ? 'primary.contrastText' : UI.inkSoft,
             '&:hover': { bgcolor: mode === 'review' ? 'primary.dark' : UI.ruleSoft },
@@ -36,7 +36,7 @@ export default function ModeToggle({ mode, disabled, onSelectReview, onSelectRew
           onClick={onSelectRewrite}
           disabled={disabled}
           sx={{
-            px: 2.5, py: 1, borderRadius: 2, textTransform: 'none', fontWeight: 700, fontSize: 14,
+            typography: 'button', px: 2.5, py: 1, borderRadius: 2, textTransform: 'none', fontWeight: 700,
             bgcolor: mode === 'rewrite' ? 'primary.main' : UI.tint,
             color: mode === 'rewrite' ? 'primary.contrastText' : UI.inkSoft,
             '&:hover': { bgcolor: mode === 'rewrite' ? 'primary.dark' : UI.ruleSoft },

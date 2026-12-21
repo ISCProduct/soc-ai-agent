@@ -23,11 +23,11 @@ export default function SummaryHighlights({ strengths, improvements, colors }: P
     }}>
       {strengths && strengths.length > 0 && (
         <Paper sx={{ bgcolor: paperBg, border: paperBorder, p: 3, borderRadius: 2 }}>
-          <Typography sx={{ color: '#34a853', fontWeight: 700, mb: 1.5 }}>強み</Typography>
+          <Typography sx={{ color: colors.strong, fontWeight: 700, mb: 1.5 }}>強み</Typography>
           <Stack spacing={1}>
             {strengths.map((s, i) => (
               <Box key={i} sx={{ display: 'flex', alignItems: 'flex-start', gap: 1 }}>
-                <Typography sx={{ color: '#34a853', fontSize: 16, lineHeight: 1.4, flexShrink: 0 }}>✓</Typography>
+                <Typography sx={{ color: colors.strong, fontSize: 16, lineHeight: 1.4, flexShrink: 0 }}>✓</Typography>
                 <Typography variant="body2" sx={{ color: textSecondary, lineHeight: 1.6 }}>{s}</Typography>
               </Box>
             ))}
@@ -36,7 +36,7 @@ export default function SummaryHighlights({ strengths, improvements, colors }: P
       )}
       {improvements && improvements.length > 0 && (
         <Paper sx={{ bgcolor: paperBg, border: paperBorder, p: 3, borderRadius: 2 }}>
-          <Typography sx={{ color: '#fbbc04', fontWeight: 700, mb: 1.5 }}>改善点</Typography>
+          <Typography sx={{ color: colors.improvement, fontWeight: 700, mb: 1.5 }}>改善点</Typography>
           <Stack spacing={1}>
             {improvements.map((item, i) => (
               <Box key={i} sx={{ display: 'flex', alignItems: 'flex-start', gap: 1 }}>
@@ -44,7 +44,7 @@ export default function SummaryHighlights({ strengths, improvements, colors }: P
                   「→」をやめた。矢印は「次に進む」を意味するが、
                   ここは改善点の列挙で順序も遷移も無い。
                 */}
-                <Typography sx={{ color: '#fbbc04', fontSize: 16, lineHeight: 1.4, flexShrink: 0 }}>・</Typography>
+                <Typography sx={{ color: colors.improvement, fontSize: 16, lineHeight: 1.4, flexShrink: 0 }}>・</Typography>
                 <Typography variant="body2" sx={{ color: textSecondary, lineHeight: 1.6 }}>{item}</Typography>
               </Box>
             ))}
