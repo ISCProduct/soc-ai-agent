@@ -30,13 +30,14 @@ func (r *CalendarConnectionRepository) CreateOAuthState(ctx context.Context, st 
 	return db.Create(st).Error
 }
 
-// ConsumeOAuthState は state を使い捨てで取り出す。未使用かつ期限内の行だけを条件付き UPDATE で使用済みにする。
-// 見つからない・使用済み・期限切れはどれも nil を返す（同時に2回来ても、取り出せるのは1回だけ）。
-func (r *CalendarConnectionRepository) ConsumeOAuthState(ctx context.Context, stateHash string, now time.Time) (*models.CalendarOAuthState, error) {
+// ConsumeOAuthState は state を使い捨てで取り出し、認可コードと完了コードを置く。
+// 未使用かつ期限内の行だけを条件付き UPDATE で使用済みにする。見つからない・使用済み・期限切れはどれも nil を返す
+// （同時に2回来ても、取り出せるのは1回だけ）。拒否されたときは encryptedCode・completionHash を nil で渡す。
+func (r *CalendarConnectionRepository) ConsumeOAuthState(ctx context.Context, stateHash string, encryptedCode, completionHash *string, now time.Time) (*models.CalendarOAuthState, error) {
 	db := r.db.WithContext(ctx)
 	res := db.Model(&models.CalendarOAuthState{}).
 		Where("state_hash = ? AND consumed_at IS NULL AND expires_at > ?", stateHash, now).
-		Update("consumed_at", now)
+		Updates(map[string]any{"consumed_at": now, "encrypted_code": encryptedCode, "completion_hash": completionHash})
 	if res.Error != nil {
 		return nil, res.Error
 	}
@@ -45,6 +46,25 @@ func (r *CalendarConnectionRepository) ConsumeOAuthState(ctx context.Context, st
 	}
 	var st models.CalendarOAuthState
 	if err := db.Where("state_hash = ?", stateHash).Take(&st).Error; err != nil {
+		return nil, err
+	}
+	return &st, nil
+}
+
+// TakeCompletion は完了コードを使い捨てで取り出す。未完了かつ期限内の行だけ。無ければ nil。
+func (r *CalendarConnectionRepository) TakeCompletion(ctx context.Context, completionHash string, now time.Time) (*models.CalendarOAuthState, error) {
+	db := r.db.WithContext(ctx)
+	res := db.Model(&models.CalendarOAuthState{}).
+		Where("completion_hash = ? AND completed_at IS NULL AND expires_at > ?", completionHash, now).
+		Update("completed_at", now)
+	if res.Error != nil {
+		return nil, res.Error
+	}
+	if res.RowsAffected == 0 {
+		return nil, nil
+	}
+	var st models.CalendarOAuthState
+	if err := db.Where("completion_hash = ?", completionHash).Take(&st).Error; err != nil {
 		return nil, err
 	}
 	return &st, nil

@@ -36,16 +36,29 @@ func (m *memStore) CreateOAuthState(_ context.Context, st *models.CalendarOAuthS
 	return nil
 }
 
-func (m *memStore) ConsumeOAuthState(_ context.Context, hash string, now time.Time) (*models.CalendarOAuthState, error) {
+func (m *memStore) ConsumeOAuthState(_ context.Context, hash string, encCode, completionHash *string, now time.Time) (*models.CalendarOAuthState, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	st, ok := m.states[hash]
 	if !ok || st.ConsumedAt != nil || !st.ExpiresAt.After(now) {
 		return nil, nil
 	}
-	st.ConsumedAt = &now
+	st.ConsumedAt, st.EncryptedCode, st.CompletionHash = &now, encCode, completionHash
 	cp := *st
 	return &cp, nil
+}
+
+func (m *memStore) TakeCompletion(_ context.Context, completionHash string, now time.Time) (*models.CalendarOAuthState, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, st := range m.states {
+		if st.CompletionHash != nil && *st.CompletionHash == completionHash && st.CompletedAt == nil && st.ExpiresAt.After(now) {
+			st.CompletedAt = &now
+			cp := *st
+			return &cp, nil
+		}
+	}
+	return nil, nil
 }
 
 func connKey(uid uint, provider string) string { return fmt.Sprintf("%s:%d", provider, uid) }
@@ -72,10 +85,6 @@ func (m *memStore) RevokeConnection(_ context.Context, uid uint, provider string
 	}
 	return nil
 }
-
-type fakeUsers map[uint]*models.CompanyUser
-
-func (f fakeUsers) FindByID(id uint) (*models.CompanyUser, error) { return f[id], nil }
 
 // fakeProvider は Provider のフェイク。受け取った code_verifier を覚える。
 // カレンダーは refresh token ごとの予定の入った時間で表し、作った予定はその人の予定に足す。
@@ -157,8 +166,7 @@ func newFixture(t *testing.T) *fixture {
 	t.Setenv("OAUTH_STATE_SECRET", "test-state-secret")
 	store := newMemStore()
 	prov := &fakeProvider{grant: &Grant{RefreshToken: "refresh-xyz", Scopes: []string{"a", "b"}}}
-	users := fakeUsers{7: {ID: 7, CompanyID: 1}, 8: {ID: 8, CompanyID: 1}}
-	svc := NewConnectionService(store, users, map[string]Provider{models.CalendarProviderGoogle: prov}, testEncKey)
+	svc := NewConnectionService(store, map[string]Provider{models.CalendarProviderGoogle: prov}, testEncKey)
 	f := &fixture{svc: svc, store: store, prov: prov, now: time.Now()}
 	svc.now = func() time.Time { return f.now }
 	return f
@@ -178,14 +186,26 @@ func (f *fixture) start(t *testing.T, uid uint) string {
 	return u.Query().Get("state")
 }
 
-func TestConnectionService_連携してrefreshTokenを暗号化して保存する(t *testing.T) {
+func TestConnectionService_本人が完了コードを送るとrefreshTokenを暗号化して保存する(t *testing.T) {
 	f := newFixture(t)
 	state := f.start(t, 7)
 	if !IsCompanyStatePayload(state) {
 		t.Fatalf("企業の state は company: で始まる: %q", state)
 	}
-	if err := f.svc.HandleCallback(context.Background(), state, "code-1"); err != nil {
-		t.Fatalf("HandleCallback: %v", err)
+	completion, err := f.svc.HandleCallback(context.Background(), state, "code-1")
+	if err != nil || len(completion) < 43 {
+		t.Fatalf("HandleCallback: %q %v", completion, err)
+	}
+	// コールバックの時点では保存しない
+	if c, _ := f.store.FindConnection(context.Background(), 7, models.CalendarProviderGoogle); c != nil || f.prov.exchangeCall != 0 {
+		t.Fatal("コールバックで保存・交換してはいけない")
+	}
+	st := f.storedState(t)
+	if st.EncryptedCode == nil || strings.Contains(*st.EncryptedCode, "code-1") || *st.CompletionHash == completion {
+		t.Fatal("認可コードは暗号化し、完了コードは SHA-256 だけを置く")
+	}
+	if err := f.svc.Complete(context.Background(), 7, completion); err != nil {
+		t.Fatalf("Complete: %v", err)
 	}
 	conn, _ := f.store.FindConnection(context.Background(), 7, models.CalendarProviderGoogle)
 	if !conn.Active() {
@@ -202,11 +222,65 @@ func TestConnectionService_連携してrefreshTokenを暗号化して保存す�
 		t.Fatalf("scopes = %q", conn.Scopes)
 	}
 	// PKCE: 開始時に保存した code_verifier を交換に渡す。
-	st := f.storedState(t)
 	verifier, _ := crypto.DecryptToken(st.EncryptedCodeVerifier, testEncKey)
 	if verifier == "" || f.prov.gotVerifier != verifier {
 		t.Fatalf("交換に渡した code_verifier が保存したものと違う")
 	}
+	// 完了コードも使い捨て
+	if err := f.svc.Complete(context.Background(), 7, completion); !errors.Is(err, ErrInvalidState) || f.prov.exchangeCall != 1 {
+		t.Fatalf("完了コードの使い回し: %v（交換 %d 回）", err, f.prov.exchangeCall)
+	}
+}
+
+func TestConnectionService_他の面接官が完了コードを送っても保存しない(t *testing.T) {
+	// 7 が始めた同意画面の URL を、別のブラウザの人が許可した。そのブラウザでログインしている面接官 8 が完了コードを送る。
+	f := newFixture(t)
+	completion, err := f.svc.HandleCallback(context.Background(), f.start(t, 7), "code-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.Complete(context.Background(), 8, completion); !errors.Is(err, ErrInvalidState) {
+		t.Fatalf("ErrInvalidState のはず: %v", err)
+	}
+	if f.prov.exchangeCall != 0 {
+		t.Fatal("交換してはいけない")
+	}
+	for _, uid := range []uint{7, 8} {
+		if c, _ := f.store.FindConnection(context.Background(), uid, models.CalendarProviderGoogle); c != nil {
+			t.Fatalf("面接官 %d に保存してはいけない", uid)
+		}
+	}
+	// 送り間違えた後は、本人でも同じ完了コードは使えない（もう一度連携し直す）
+	if err := f.svc.Complete(context.Background(), 7, completion); !errors.Is(err, ErrInvalidState) {
+		t.Fatalf("使用済み: %v", err)
+	}
+}
+
+func TestConnectionService_期限切れの完了コードは使えない(t *testing.T) {
+	f := newFixture(t)
+	completion, err := f.svc.HandleCallback(context.Background(), f.start(t, 7), "code-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.now = f.now.Add(stateTTL + time.Second)
+	if err := f.svc.Complete(context.Background(), 7, completion); !errors.Is(err, ErrInvalidState) {
+		t.Fatalf("ErrInvalidState のはず: %v", err)
+	}
+	for _, c := range []string{"", "unknown", strings.Repeat("x", 200)} {
+		if err := f.svc.Complete(context.Background(), 7, c); !errors.Is(err, ErrInvalidState) {
+			t.Fatalf("%q: %v", c, err)
+		}
+	}
+}
+
+// connect はコールバックを通し、返った完了コードを uid の面接官として送る。
+func (f *fixture) connect(t *testing.T, state string, uid uint) error {
+	t.Helper()
+	completion, err := f.svc.HandleCallback(context.Background(), state, "code-1")
+	if err != nil {
+		return err
+	}
+	return f.svc.Complete(context.Background(), uid, completion)
 }
 
 func (f *fixture) storedState(t *testing.T) *models.CalendarOAuthState {
@@ -221,18 +295,15 @@ func (f *fixture) storedState(t *testing.T) *models.CalendarOAuthState {
 func TestConnectionService_stateを使い回せない(t *testing.T) {
 	f := newFixture(t)
 	state := f.start(t, 7)
-	if err := f.svc.HandleCallback(context.Background(), state, "code-1"); err != nil {
+	if _, err := f.svc.HandleCallback(context.Background(), state, "code-1"); err != nil {
 		t.Fatalf("1回目: %v", err)
 	}
-	if err := f.svc.HandleCallback(context.Background(), state, "code-2"); !errors.Is(err, ErrInvalidState) {
+	if _, err := f.svc.HandleCallback(context.Background(), state, "code-2"); !errors.Is(err, ErrInvalidState) {
 		t.Fatalf("2回目は ErrInvalidState のはず: %v", err)
-	}
-	if f.prov.exchangeCall != 1 {
-		t.Fatalf("2回目で交換してはいけない: %d 回", f.prov.exchangeCall)
 	}
 }
 
-func TestConnectionService_同じstateが同時に来ても交換は1回だけ(t *testing.T) {
+func TestConnectionService_同じstateが同時に来ても通るのは1回だけ(t *testing.T) {
 	f := newFixture(t)
 	state := f.start(t, 7)
 	var wg sync.WaitGroup
@@ -242,7 +313,7 @@ func TestConnectionService_同じstateが同時に来ても交換は1回だけ(t
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if f.svc.HandleCallback(context.Background(), state, "code") == nil {
+			if _, err := f.svc.HandleCallback(context.Background(), state, "code"); err == nil {
 				mu.Lock()
 				ok++
 				mu.Unlock()
@@ -279,13 +350,10 @@ func TestConnectionService_不正なstateを拒否する(t *testing.T) {
 	}
 	for name, st := range cases {
 		t.Run(name, func(t *testing.T) {
-			if err := f.svc.HandleCallback(context.Background(), st, "code"); !errors.Is(err, ErrInvalidState) {
+			if _, err := f.svc.HandleCallback(context.Background(), st, "code"); !errors.Is(err, ErrInvalidState) {
 				t.Fatalf("ErrInvalidState のはず: %v", err)
 			}
 		})
-	}
-	if f.prov.exchangeCall != 0 {
-		t.Fatal("不正な state で交換してはいけない")
 	}
 }
 
@@ -293,49 +361,37 @@ func TestConnectionService_期限切れのstateを拒否する(t *testing.T) {
 	f := newFixture(t)
 	state := f.start(t, 7)
 	f.now = f.now.Add(stateTTL + time.Second)
-	if err := f.svc.HandleCallback(context.Background(), state, "code"); !errors.Is(err, ErrInvalidState) {
+	if _, err := f.svc.HandleCallback(context.Background(), state, "code"); !errors.Is(err, ErrInvalidState) {
 		t.Fatalf("ErrInvalidState のはず: %v", err)
 	}
 }
 
-func TestConnectionService_拒否されたらstateを使用済みにして保存しない(t *testing.T) {
+func TestConnectionService_拒否されたらstateを使用済みにして完了コードを出さない(t *testing.T) {
 	f := newFixture(t)
 	state := f.start(t, 7)
-	if err := f.svc.HandleCallback(context.Background(), state, ""); !errors.Is(err, ErrAuthDenied) {
-		t.Fatalf("ErrAuthDenied のはず: %v", err)
+	if c, err := f.svc.HandleCallback(context.Background(), state, ""); !errors.Is(err, ErrAuthDenied) || c != "" {
+		t.Fatalf("ErrAuthDenied のはず: %q %v", c, err)
 	}
-	if err := f.svc.HandleCallback(context.Background(), state, "code"); !errors.Is(err, ErrInvalidState) {
+	if _, err := f.svc.HandleCallback(context.Background(), state, "code"); !errors.Is(err, ErrInvalidState) {
 		t.Fatalf("拒否した後の state は使えない: %v", err)
-	}
-	if c, _ := f.store.FindConnection(context.Background(), 7, models.CalendarProviderGoogle); c != nil {
-		t.Fatal("保存してはいけない")
 	}
 }
 
 func TestConnectionService_保存しない場合(t *testing.T) {
 	cases := []struct {
-		name    string
-		grant   *Grant
-		err     error
-		disable bool
-		want    error
+		name  string
+		grant *Grant
+		err   error
+		want  error
 	}{
 		{name: "権限が外された", err: ErrScopeMissing, want: ErrScopeMissing},
 		{name: "refresh tokenが無い", grant: &Grant{Scopes: []string{"a"}}, want: ErrNoRefreshToken},
-		{name: "アカウントが無効化された", disable: true, want: ErrInvalidState},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
-			if tc.grant != nil || tc.err != nil {
-				f.prov.grant, f.prov.err = tc.grant, tc.err
-			}
-			state := f.start(t, 7)
-			if tc.disable {
-				now := time.Now()
-				f.svc.users.(fakeUsers)[7].DisabledAt = &now
-			}
-			if err := f.svc.HandleCallback(context.Background(), state, "code"); !errors.Is(err, tc.want) {
+			f.prov.grant, f.prov.err = tc.grant, tc.err
+			if err := f.connect(t, f.start(t, 7), 7); !errors.Is(err, tc.want) {
 				t.Fatalf("err = %v, want %v", err, tc.want)
 			}
 			if c, _ := f.store.FindConnection(context.Background(), 7, models.CalendarProviderGoogle); c != nil {
@@ -378,7 +434,7 @@ func TestConnectionService_状態と解除(t *testing.T) {
 	if !s["google"].Available || s["google"].Connected || s["microsoft"].Available {
 		t.Fatalf("未連携の状態が違う: %+v", s)
 	}
-	if err := f.svc.HandleCallback(ctx, f.start(t, 7), "code"); err != nil {
+	if err := f.connect(t, f.start(t, 7), 7); err != nil {
 		t.Fatal(err)
 	}
 	if s = status(); !s["google"].Connected || s["google"].ConnectedAt == nil {

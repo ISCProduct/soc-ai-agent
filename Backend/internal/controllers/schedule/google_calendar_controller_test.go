@@ -19,10 +19,13 @@ type fakeCompanyCallback struct {
 	callCount int
 }
 
-func (f *fakeCompanyCallback) HandleCallback(_ context.Context, state, code string) error {
+func (f *fakeCompanyCallback) HandleCallback(_ context.Context, state, code string) (string, error) {
 	f.callCount++
 	f.gotState, f.gotCode = state, code
-	return f.err
+	if f.err != nil {
+		return "", f.err
+	}
+	return "done+/=", nil
 }
 
 func callback(t *testing.T, c *GoogleCalendarController, query string) string {
@@ -47,10 +50,10 @@ func TestConnectCallback_企業のstateは企業の設定画面へ戻す(t *test
 		err  error
 		want string
 	}{
-		{name: "成功", want: "/company-portal/settings?calendar_connected=google"},
+		// 保存はせず、完了コードを付けて戻す（本人が送ったときに保存する）
+		{name: "成功", want: "/company-portal/settings?calendar_complete=done%2B%2F%3D"},
 		{name: "state不正", err: calendar.ErrInvalidState, want: "/company-portal/settings?calendar_error=auth_failed"},
 		{name: "拒否", err: calendar.ErrAuthDenied, want: "/company-portal/settings?calendar_error=denied"},
-		{name: "権限不足", err: calendar.ErrScopeMissing, want: "/company-portal/settings?calendar_error=scope_missing"},
 		{name: "その他", err: context.DeadlineExceeded, want: "/company-portal/settings?calendar_error=save_failed"},
 	}
 	for _, tc := range cases {

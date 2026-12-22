@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -24,7 +25,7 @@ type GoogleCalendarController struct {
 
 // companyCalendarCallback は企業の面接官の連携のコールバック（*calendar.ConnectionService が満たす。SOCAIAGENT-923）。
 type companyCalendarCallback interface {
-	HandleCallback(ctx context.Context, state, code string) error
+	HandleCallback(ctx context.Context, state, code string) (string, error)
 }
 
 // SetCompanyCallback は企業の連携のコールバックの処理を注入する。
@@ -121,15 +122,16 @@ func (c *GoogleCalendarController) Disconnect(ctx echo.Context) error {
 	return ctx.JSON(http.StatusOK, map[string]string{"status": "disconnected"})
 }
 
-// companyCallback は企業の面接官の連携のコールバック。結果は企業ポータルの設定画面へクエリで返す。
+// companyCallback は企業の面接官の連携のコールバック。ここでは保存せず、使い捨ての完了コードを付けて
+// 企業ポータルの設定画面へ戻す。ログイン中の面接官本人が完了コードを送ったときに保存する（POST .../oauth/complete）。
 func (c *GoogleCalendarController) companyCallback(ctx echo.Context) error {
 	back := config.AppURL() + "/company-portal/settings"
 	if c.company == nil {
 		return ctx.Redirect(http.StatusTemporaryRedirect, back+"?calendar_error=unavailable")
 	}
-	err := c.company.HandleCallback(ctx.Request().Context(), ctx.QueryParam("state"), ctx.QueryParam("code"))
+	completion, err := c.company.HandleCallback(ctx.Request().Context(), ctx.QueryParam("state"), ctx.QueryParam("code"))
 	if err == nil {
-		return ctx.Redirect(http.StatusTemporaryRedirect, back+"?calendar_connected=google")
+		return ctx.Redirect(http.StatusTemporaryRedirect, back+"?calendar_complete="+url.QueryEscape(completion))
 	}
 	code := "save_failed"
 	switch {
@@ -137,12 +139,7 @@ func (c *GoogleCalendarController) companyCallback(ctx echo.Context) error {
 		code = "auth_failed"
 	case errors.Is(err, calendar.ErrAuthDenied):
 		code = "denied"
-	case errors.Is(err, calendar.ErrScopeMissing):
-		code = "scope_missing"
-	case errors.Is(err, calendar.ErrNoRefreshToken):
-		code = "no_refresh_token"
 	}
-	// エラーの本文に認可コードやトークンは含まれない（oauth2 の RetrieveError は応答の本文を持つが、トークンは返っていない）。
 	log.Printf("[CompanyCalendar] callback failed code=%s: %v", code, err)
 	return ctx.Redirect(http.StatusTemporaryRedirect, back+"?calendar_error="+code)
 }

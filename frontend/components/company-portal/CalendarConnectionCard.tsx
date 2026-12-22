@@ -28,6 +28,7 @@ export function CalendarConnectionCard() {
   const [busy, setBusy] = useState<CalendarProvider | null>(null)
   const [confirming, setConfirming] = useState<CalendarProvider | null>(null)
   const [disconnectError, setDisconnectError] = useState('')
+  const [completing, setCompleting] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -42,16 +43,31 @@ export function CalendarConnectionCard() {
   }, [])
 
   useEffect(() => {
-    // 連携の画面から戻ったときの結果を出し、再読み込みで同じ文面が出ないようにクエリを消す
+    // 連携の画面から戻ったら、完了コードを送って連携を保存する（本人のときだけ保存される）。
+    // 再読み込みで同じ処理が走らないよう、先にクエリを消す。
     const params = new URLSearchParams(window.location.search)
     const callback = calendarCallbackResult(params)
     if (callback) {
-      setResult(callback)
-      params.delete('calendar_connected')
+      params.delete('calendar_complete')
       params.delete('calendar_error')
       const rest = params.toString()
       window.history.replaceState(null, '', window.location.pathname + (rest ? `?${rest}` : ''))
     }
+    if (callback && 'complete' in callback) {
+      setCompleting(true)
+      companyCalendarService
+        .complete(callback.complete)
+        .then(() => setResult({ severity: 'success', message: 'Google カレンダーと連携しました。' }))
+        .catch((e: unknown) =>
+          setResult({ severity: 'error', message: e instanceof Error ? e.message : 'Google カレンダーと連携できませんでした。' }),
+        )
+        .finally(() => {
+          setCompleting(false)
+          void load()
+        })
+      return
+    }
+    if (callback) setResult(callback)
     void load()
   }, [load])
 
@@ -96,7 +112,9 @@ export function CalendarConnectionCard() {
         </Alert>
       )}
 
-      {loading && connections === null ? (
+      {completing ? (
+        <ListSkeleton rows={2} rowHeight={56} label="カレンダーの連携を完了しています" />
+      ) : loading && connections === null ? (
         <ListSkeleton rows={2} rowHeight={56} label="カレンダー連携の状態を読み込み中" />
       ) : loadError ? (
         <ErrorState

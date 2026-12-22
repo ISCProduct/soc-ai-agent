@@ -640,7 +640,7 @@ func main() {
 	if oauthConfig.GoogleCalendarCompany.ClientID != "" {
 		calendarProviders[models.CalendarProviderGoogle] = calendarsvc.NewGoogleProvider(oauthConfig.GoogleCalendarCompany)
 	}
-	calendarConnectionService := calendarsvc.NewConnectionService(repositories.NewCalendarConnectionRepository(db), companyUserRepo, calendarProviders, config.TokenEncryptionKey())
+	calendarConnectionService := calendarsvc.NewConnectionService(repositories.NewCalendarConnectionRepository(db), calendarProviders, config.TokenEncryptionKey())
 	googleCalendarController.SetCompanyCallback(calendarConnectionService)
 	scheduleController := schedulecontrollers.NewScheduleController(scheduleService)
 	esReviewController := escontrollers.NewESReviewController(aiClient)
