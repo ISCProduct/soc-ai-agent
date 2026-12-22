@@ -16,7 +16,7 @@ logger = logging.getLogger("rag-review")
 
 # 工程 → 版。版の名前は「工程_v番号」にそろえる（テストで確かめる）
 PROMPT_VERSIONS: Dict[str, str] = {
-    "es_review": "es_review_v6",
+    "es_review": "es_review_v7",
     "deep_research": "deep_research_v1",
     "search_queries": "search_queries_v1",
     "web_search": "web_search_v1",

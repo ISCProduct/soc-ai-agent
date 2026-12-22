@@ -2,6 +2,7 @@ package companyportal
 
 import (
 	"Backend/domain/repository"
+	"Backend/internal/idempotency"
 	"Backend/internal/models"
 	"Backend/internal/services/shared"
 	"context"
@@ -24,6 +25,17 @@ type fakeScoutStore struct {
 	contactEmailsCalled bool
 	// beforeAccept は AcceptForUser の直前に呼ぶ（同時承諾の再現用）。
 	beforeAccept func()
+	// jobs は一覧で読む求人（本物の Preload と同じく論理削除済みは読まない）。
+	jobs map[uint]*models.CompanyJobPosition
+}
+
+func (f *fakeScoutStore) withJob(s models.Scout) models.Scout {
+	if s.JobPositionID != nil {
+		if j, ok := f.jobs[*s.JobPositionID]; ok && !j.DeletedAt.Valid {
+			s.JobPosition = j
+		}
+	}
+	return s
 }
 
 func newFakeScoutStore() *fakeScoutStore {
@@ -116,7 +128,7 @@ func (f *fakeScoutStore) ListByCompany(companyID uint, _, _ int) ([]models.Scout
 	out := []models.Scout{}
 	for _, s := range f.scouts {
 		if s.CompanyID == companyID {
-			out = append(out, s)
+			out = append(out, f.withJob(s))
 		}
 	}
 	return out, int64(len(out)), nil
@@ -126,7 +138,7 @@ func (f *fakeScoutStore) ListByUser(userID uint, _, _ int) ([]models.Scout, int6
 	out := []models.Scout{}
 	for _, s := range f.scouts {
 		if s.UserID == userID {
-			out = append(out, s)
+			out = append(out, f.withJob(s))
 		}
 	}
 	return out, int64(len(out)), nil
@@ -264,20 +276,34 @@ type fakeUserReader struct {
 
 func (f fakeUserReader) GetUserByID(uint) (*models.User, error) { return f.user, f.err }
 
-type fakeCompanyReader struct{ company *models.Company }
+type fakeCompanyReader struct {
+	company *models.Company
+	// jobs は FindJobPositionByID が返す求人。本物と同じく論理削除済みは返さない。
+	jobs map[uint]*models.CompanyJobPosition
+}
 
 func (f fakeCompanyReader) FindByID(uint) (*models.Company, error) { return f.company, nil }
+
+func (f fakeCompanyReader) FindJobPositionByID(id uint) (*models.CompanyJobPosition, error) {
+	j, ok := f.jobs[id]
+	if !ok || j.DeletedAt.Valid {
+		return nil, gorm.ErrRecordNotFound
+	}
+	return j, nil
+}
 
 type fakeMailer struct {
 	mu       sync.Mutex
 	sent     int
 	lastBody string
+	lastKey  string // 送信に届いた冪等キー（SOCAIAGENT-975）
 }
 
-func (f *fakeMailer) SendScoutOfferEmail(_, _, _, message, _ string) error {
+func (f *fakeMailer) SendScoutOfferEmailContext(ctx context.Context, _, _, _, message, _ string) error {
 	f.mu.Lock()
 	f.sent++
 	f.lastBody = message
+	f.lastKey = idempotency.Key(ctx)
 	f.mu.Unlock()
 	return nil
 }

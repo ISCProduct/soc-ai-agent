@@ -10,6 +10,7 @@ import {
   Card,
   CardContent,
   Chip,
+  Link as MuiLink,
   Stack,
   Tab,
   Tabs,
@@ -245,7 +246,17 @@ export default function PageContent() {
                       {company.matchScore}%
                     </Typography>
                   </Stack>
-                  <Typography variant="body2" color="text.secondary">マッチ度</Typography>
+                  <Typography variant="body2" color="text.secondary">適合度</Typography>
+                  {/*
+                    SOCAIAGENT-1012: 推薦結果・お気に入りと同じ「適合度」と呼び、AI の推定であることを添える。
+                    文は推薦結果の説明（ResultsHeader）とそろえる。
+                  */}
+                  <Typography variant="caption" color="text.secondary" sx={{ display: 'block', maxWidth: 260, ml: { sm: 'auto' } }}>
+                    回答と希望条件から計算した参考値です。企業の良し悪しを決めるものではありません。
+                  </Typography>
+                  <MuiLink component={Link} href="/results" variant="caption">
+                    推薦結果でほかの企業と比べる
+                  </MuiLink>
                 </Box>
               )}
             </Stack>

@@ -21,6 +21,12 @@ const (
 	JobStatusPublished = "published"
 )
 
+// jobPublished は求人が公開中か（学生向けの求人一覧と、企業ポータルの求人画面の「公開中」と同じ条件）。
+// 企業本体の公開状態は含めない（求人画面と同じく、企業が未公開でも求人は「公開中」と表示している）。
+func jobPublished(j *models.CompanyJobPosition) bool {
+	return j != nil && !j.DeletedAt.Valid && j.IsActive && j.DataStatus == JobStatusPublished
+}
+
 // maxJobsPerCompany は1社あたりの求人数の上限。
 // 上限が無いと、誤操作や自動投稿で学生側の企業詳細が埋まる。
 const maxJobsPerCompany = 200
