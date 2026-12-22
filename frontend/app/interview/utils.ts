@@ -40,6 +40,7 @@ export async function resolveCompanyByName(
  * 非同期の企業名解決結果を既存選択へ安全にマージする。
  * - 選択名が変わっている（stale）→ 無視
  * - 既に正の id があるのに resolved が id:0 → 正の id を潰さない
+ * - 登録企業に解決できたら確定（provisional を外す）。解決できないうちは入力中の仮選択のまま（SOCAIAGENT-1030）
  */
 export function mergeResolvedCompany(
   prev: InterviewCompany | null,
@@ -48,7 +49,7 @@ export function mergeResolvedCompany(
 ): InterviewCompany | null {
   if (!prev || prev.name !== expectedName) return prev
   if (prev.id > 0 && resolved.id === 0) return prev
-  return resolved
+  return { ...resolved, provisional: resolved.id === 0 && prev.provisional ? true : undefined }
 }
 
 /**

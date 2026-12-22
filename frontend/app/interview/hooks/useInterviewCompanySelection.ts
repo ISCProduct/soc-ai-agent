@@ -61,6 +61,8 @@ export function useInterviewCompanySelection({
       const resolved = local ?? await resolveCompanyByName(trimmed, interviewCompany, loadCompanies)
       setInterviewCompany((prev) => mergeResolvedCompany(prev, trimmed, resolved))
     }
+    // ロビーへ進んだら、未登録の企業名でも確定とみなす（ここでヒントを読みに行く。SOCAIAGENT-1030）
+    setInterviewCompany((prev) => (prev?.provisional ? { ...prev, provisional: undefined } : prev))
     onStartInterview()
   }
 
@@ -80,7 +82,8 @@ export function useInterviewCompanySelection({
         setInterviewCompany(local)
       } else {
         // 即時は id=0 の仮選択。一覧の取得（デバウンスつき）が届いたら、上記 useEffect が完全一致で解決する
-        setInterviewCompany({ id: 0, name: value.trim() })
+        // 入力途中なので、確定するまで面接傾向のヒントは読みに行かない（SOCAIAGENT-1030）
+        setInterviewCompany({ id: 0, name: value.trim(), provisional: true })
       }
       return
     }
