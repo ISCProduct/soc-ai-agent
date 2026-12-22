@@ -28,6 +28,7 @@ import { PageContainer } from '@/components/admin/PageContainer'
 import { PageLoading } from '@/components/common/PageLoading'
 import { CalendarConnectionCard } from '@/components/company-portal/CalendarConnectionCard'
 import { MarkLabel } from '@/components/company-portal/MarkLabel'
+import { SchedulingHoursCard } from '@/components/company-portal/SchedulingHoursCard'
 import { memberMark, reviewMark } from '@/lib/company/marks'
 import { companyAuthService } from '@/lib/company/auth'
 import {
@@ -370,6 +371,7 @@ export default function CompanyPortalSettingsPage() {
       {/* 面接官本人のカレンダー連携（SOCAIAGENT-923）。権限に関係なく自分の連携を操作できる */}
       <Box sx={{ mt: 3 }}>
         <CalendarConnectionCard />
+        <SchedulingHoursCard isOwner={isOwner} />
       </Box>
 
       {/* 招待の処理中は閉じない（閉じると失敗がダイアログの中に出ても見えない） */}

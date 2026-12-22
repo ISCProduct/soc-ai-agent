@@ -1,4 +1,4 @@
-h1:Ycl79hPKKWeh0eGBAx3ThPJvmpLIo0du9plfggNdSzw=
+h1:XLxokDkYut4PZ4SrMETfs8gF+ujsl7cup6J8j1rC8SU=
 000001_init_schema.up.sql h1:7/a/jDWOYKJebsHYFwcxHFTwpMlrRtMNTUDw9MasZUk=
 000002_create_user_refresh_tokens.up.sql h1:TwVBfn19t4a8Ljhh3cdNHHBlYs8ohnAOKGPbYkyof6Y=
 000003_add_withdrawn_users.up.sql h1:/yGy9guVbBsBonDXe6n7eE167F0OKoSBsgBIqFGMIjs=
@@ -138,3 +138,6 @@ h1:Ycl79hPKKWeh0eGBAx3ThPJvmpLIo0du9plfggNdSzw=
 20261220224150_add_companies_order_indexes.up.sql h1:ePTFw6jLjqXzUmCtVunk+GuobTN1zWURHVB0Uhz3dwQ=
 20261222152718_create_calendar_connections.up.sql h1:d47n57HHqk5Sib4U3EZV2WFTKGY4QcNYbRZNJ1lM0l8=
 20261222152719_create_calendar_oauth_states.up.sql h1:OO6xk5tWXfHe58pmvuZqAAycvrzQkpiTASAKgn84AuM=
+20261222153900_create_company_scheduling_settings.up.sql h1:Qmfl6B/28FYYJT172Q5CmWs25uXKA16gl+Z35KODDVQ=
+20261222153901_create_scheduling_requests.up.sql h1:N2lzelYZO9C2jKTCQUS8cRktZg0aYAD2M0x00b7fO4Y=
+20261222153902_create_scheduling_slots.up.sql h1:i967e4NHKgpDk2Gaf563/xE1jFS/c0lei6VwJ6ToUgg=

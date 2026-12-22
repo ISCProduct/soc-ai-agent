@@ -78,11 +78,20 @@ type fakeUsers map[uint]*models.CompanyUser
 func (f fakeUsers) FindByID(id uint) (*models.CompanyUser, error) { return f[id], nil }
 
 // fakeProvider は Provider のフェイク。受け取った code_verifier を覚える。
+// カレンダーは refresh token ごとの予定の入った時間で表し、作った予定はその人の予定に足す。
 type fakeProvider struct {
 	grant        *Grant
 	err          error
 	gotVerifier  string
 	exchangeCall int
+
+	mu          sync.Mutex
+	busy        map[string][]Interval
+	freeBusyErr error
+	createErr   error
+	noMeetURL   bool
+	created     []EventInput
+	deleted     []string
 }
 
 func (f *fakeProvider) AuthURL(state, verifier string) string {
@@ -93,6 +102,47 @@ func (f *fakeProvider) Exchange(_ context.Context, code, verifier string) (*Gran
 	f.exchangeCall++
 	f.gotVerifier = verifier
 	return f.grant, f.err
+}
+
+func (f *fakeProvider) FreeBusy(_ context.Context, token string, from, to time.Time) ([]Interval, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.freeBusyErr != nil {
+		return nil, f.freeBusyErr
+	}
+	var out []Interval
+	for _, b := range f.busy[token] {
+		if b.overlaps(from, to) {
+			out = append(out, b)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeProvider) CreateEvent(_ context.Context, token string, ev EventInput) (*CreatedEvent, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.createErr != nil {
+		return nil, f.createErr
+	}
+	if f.busy == nil {
+		f.busy = map[string][]Interval{}
+	}
+	f.busy[token] = append(f.busy[token], Interval{Start: ev.Start, End: ev.End})
+	f.created = append(f.created, ev)
+	id := fmt.Sprintf("ev-%d", len(f.created))
+	meet := "https://meet.google.com/abc-defg-hij"
+	if f.noMeetURL {
+		meet = ""
+	}
+	return &CreatedEvent{ID: id, MeetingURL: meet}, nil
+}
+
+func (f *fakeProvider) DeleteEvent(_ context.Context, token, eventID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.deleted = append(f.deleted, eventID)
+	return nil
 }
 
 type fixture struct {
@@ -221,11 +271,11 @@ func TestConnectionService_不正なstateを拒否する(t *testing.T) {
 		t.Fatal(err)
 	}
 	cases := map[string]string{
-		"空":       "",
-		"署名の改ざん":  forged,
-		"開始していない": unsaved,
+		"空":        "",
+		"署名の改ざん":   forged,
+		"開始していない":  unsaved,
 		"学生のstate": student,
-		"形式違い":    "company:7",
+		"形式違い":     "company:7",
 	}
 	for name, st := range cases {
 		t.Run(name, func(t *testing.T) {
