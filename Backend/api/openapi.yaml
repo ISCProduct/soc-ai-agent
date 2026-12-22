@@ -2800,6 +2800,9 @@ paths:
     get:
       tags: [google-calendar]
       summary: 連携のコールバック
+      description: |
+        学生の連携と、企業の面接官の連携（SOCAIAGENT-923。state が "company:" で始まる）の両方を受ける。
+        企業の連携はここでは保存せず、完了コードを付けて /company-portal/settings へ戻す。学生の連携は /profile へ戻す。
       parameters:
         - { in: query, name: code, schema: { type: string } }
         - { in: query, name: state, schema: { type: string } }
@@ -7225,6 +7228,94 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "422": { $ref: "#/components/responses/ValidationError" }
+
+  /api/company-portal/calendar/connections:
+    get:
+      tags: [company-portal]
+      summary: 面接官本人のカレンダー連携の状態を返す（SOCAIAGENT-923）
+      description: |
+        プロバイダごと（google / microsoft）に、この環境で連携できるか（available）と連携済みか（connected）を返す。
+        Microsoft は未対応のため available=false。
+      security: [{ companyCookie: [] }]
+      responses:
+        "200":
+          description: 連携の状態
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  connections:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        provider: { type: string, enum: [google, microsoft] }
+                        available: { type: boolean }
+                        connected: { type: boolean }
+                        connected_at: { type: string, format: date-time }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/company-portal/calendar/connections/{provider}:
+    delete:
+      tags: [company-portal]
+      summary: カレンダー連携を解除し、保存していた refresh token を消す（SOCAIAGENT-923）
+      security: [{ companyCookie: [] }]
+      parameters:
+        - { in: path, name: provider, required: true, schema: { type: string, enum: [google] } }
+      responses:
+        "200": { description: 解除した }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: 未対応のプロバイダ }
+
+  /api/company-portal/calendar/oauth/{provider}/start:
+    get:
+      tags: [company-portal]
+      summary: カレンダー連携を始め、同意画面の URL を返す（SOCAIAGENT-923）
+      description: |
+        要求する権限は空き時間の参照（calendar.freebusy）と予定の作成（calendar.events）だけ。
+        state は署名付き・10分で失効・使い捨て。PKCE（S256）を使う。
+        コールバックは学生の連携と同じ /api/google-calendar/callback。コールバックでは保存せず、
+        /company-portal/settings へ calendar_complete=<完了コード>（失敗は calendar_error=<理由>）を付けて戻す。
+        ログイン中の面接官本人が POST /api/company-portal/calendar/oauth/complete で完了コードを送ったときに保存する。
+      security: [{ companyCookie: [] }]
+      parameters:
+        - { in: path, name: provider, required: true, schema: { type: string, enum: [google] } }
+      responses:
+        "200":
+          description: 同意画面の URL
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  auth_url: { type: string }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: 未対応のプロバイダ }
+        "503": { description: 暗号化の鍵か OAuth のクライアントが未設定 }
+
+  /api/company-portal/calendar/oauth/complete:
+    post:
+      tags: [company-portal]
+      summary: カレンダー連携を完了する（SOCAIAGENT-923）
+      description: |
+        コールバックで渡した使い捨ての完了コードを、ログイン中の面接官本人が送る。連携を始めた本人のときだけ
+        認可コードを交換して保存する（他人に同意画面の URL を踏ませて、その人のカレンダーを自分に連携させることを防ぐ）。
+      security: [{ companyCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string }
+      responses:
+        "200": { description: 連携した }
+        "400": { description: 完了コードが無効・期限切れ・別の面接官が始めた連携 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { description: 必要な権限が許可されていない・refresh token が返らなかった }
 
   /api/company-portal/interview-questions:
     get:
