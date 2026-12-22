@@ -29,6 +29,7 @@ func TestScrubEvent_RemovesSecrets(t *testing.T) {
 				"X-User-Token":         "user-secret",
 				"X-Company-User-Token": "company-secret",
 				"X-Internal-Token":     "rag-secret",
+				"X-Resume-View":        "test-view",
 				// CloudFront は aliases の `*.shukatsu-ai.jp` 経由で api ドメインにも
 				// このヘッダーを付けて到達する。Sentry に残ると公開ALBへの frontend
 				// 直叩きで詐称 X-Forwarded-For を署名させられる(#1407)。
@@ -53,7 +54,7 @@ func TestScrubEvent_RemovesSecrets(t *testing.T) {
 	}
 	for _, key := range []string{
 		"Authorization", "Cookie", "X-Admin-Token", "X-User-Token",
-		"X-Company-User-Token", "X-Internal-Token", "x-origin-token", "Referer",
+		"X-Company-User-Token", "X-Internal-Token", "X-Resume-View", "x-origin-token", "Referer",
 	} {
 		if _, ok := out.Request.Headers[key]; ok {
 			t.Errorf("%s が残っている", key)

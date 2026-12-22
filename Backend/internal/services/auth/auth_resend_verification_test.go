@@ -23,15 +23,15 @@ import (
 // resendJobsSpy は、認証メールのジョブ投入を記録する。
 type resendJobsSpy struct {
 	shared.JobEnqueuer
-	calls    int
-	lastTo   string
-	lastTok  string
-	enqueueE error
+	calls      int
+	lastUserID uint
+	lastTok    string
+	enqueueE   error
 }
 
-func (s *resendJobsSpy) EnqueueEmailVerification(_ uint, email, _, token, _ string) error {
+func (s *resendJobsSpy) EnqueueEmailVerification(userID uint, token string) error {
 	s.calls++
-	s.lastTo, s.lastTok = email, token
+	s.lastUserID, s.lastTok = userID, token
 	return s.enqueueE
 }
 
@@ -110,8 +110,9 @@ func TestResendVerificationEmail(t *testing.T) {
 			if jobs.lastTok != tt.user.EmailVerificationToken {
 				t.Fatalf("保存したトークンと送るトークンが同じ: 保存=%q 送信=%q", tt.user.EmailVerificationToken, jobs.lastTok)
 			}
-			if jobs.lastTo != "user@example.com" {
-				t.Fatalf("送り先 = %q", jobs.lastTo)
+			// 宛先はジョブに載せず、ワーカーがユーザー ID で引き直す（SOCAIAGENT-969）
+			if jobs.lastUserID != tt.user.ID {
+				t.Fatalf("送り先のユーザー ID = %d, want %d", jobs.lastUserID, tt.user.ID)
 			}
 			exp := tt.user.EmailVerificationExpires
 			if exp == nil || time.Until(*exp) < 23*time.Hour || time.Until(*exp) > 25*time.Hour {

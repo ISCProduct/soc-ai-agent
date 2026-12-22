@@ -10,6 +10,7 @@ import {
   DialogContentText,
   DialogTitle,
 } from '@mui/material'
+import { Alert } from '@/components/common/Alert'
 
 export interface ConfirmDialogProps {
   open: boolean
@@ -21,6 +22,8 @@ export interface ConfirmDialogProps {
   destructive?: boolean
   /** 呼び出し側で処理中を持っている場合に渡す。内部の処理中と同じく、閉じない・押せない状態にする */
   busy?: boolean
+  /** 呼び出し側の処理が失敗したときにダイアログ内に表示する理由 */
+  error?: string
   /**
    * 確定したときの処理。Promise を返すと、終わるまでダイアログを閉じず、ボタンも押せなくする。
    * ダイアログを閉じる（open を false にする）のは呼び出し側の役目。
@@ -42,11 +45,13 @@ export function ConfirmDialog({
   cancelLabel = 'キャンセル',
   destructive = false,
   busy = false,
+  error,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
   const titleId = useId()
   const descriptionId = useId()
+  const cancelRef = useRef<HTMLButtonElement>(null)
   const [pending, setPending] = useState(false)
   // 同じイベントループ内の連打でも二重に実行しないよう、state とは別に同期的に持つ
   const pendingRef = useRef(false)
@@ -68,7 +73,7 @@ export function ConfirmDialog({
   }
 
   const handleClose = () => {
-    if (inProgress) return
+    if (pendingRef.current || inProgress) return
     onCancel()
   }
 
@@ -79,6 +84,17 @@ export function ConfirmDialog({
       disableEscapeKeyDown={inProgress}
       aria-labelledby={titleId}
       aria-describedby={descriptionId}
+      slotProps={{
+        transition: {
+          onEntered: () => {
+            const cancelButton = cancelRef.current
+            // ダイアログを重ねると MUI が最初にダイアログ本体へフォーカスする場合がある。
+            if (cancelButton && cancelButton.ownerDocument.activeElement === cancelButton.closest('[role="dialog"]')) {
+              cancelButton.focus()
+            }
+          },
+        },
+      }}
       fullWidth
       maxWidth="xs"
     >
@@ -87,9 +103,10 @@ export function ConfirmDialog({
       </DialogTitle>
       <DialogContent>
         <DialogContentText id={descriptionId}>{message}</DialogContentText>
+        {error && <Alert severity="error" sx={{ mt: 2, overflowWrap: 'anywhere' }}>{error}</Alert>}
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2 }}>
-        <Button onClick={handleClose} disabled={inProgress} color="inherit" autoFocus>
+        <Button ref={cancelRef} onClick={handleClose} disabled={inProgress} color="inherit" autoFocus>
           {cancelLabel}
         </Button>
         <Button

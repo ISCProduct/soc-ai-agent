@@ -88,9 +88,9 @@ export function ChatInputBar({
             size="large"
             onClick={onShowCompletionModal}
             sx={{
+              typography: 'button',
               py: 2,
               px: 4,
-              fontSize: '1.1rem',
               fontWeight: 'bold',
               bgcolor: CHAT_ACCENT,
               '&:hover': { bgcolor: CHAT_ACCENT_HOVER },
@@ -145,6 +145,7 @@ export function ChatInputBar({
                       disabled={isLoading}
                       className={styles.choiceButton}
                       sx={{
+                        typography: 'button',
                         borderRadius: 1.5,
                         ...(selected
                           ? {
@@ -169,7 +170,7 @@ export function ChatInputBar({
                         <Box component="span" sx={{ flex: 1 }}>
                           {choice.label}. {choice.text}
                         </Box>
-                        {selected && <Check aria-hidden sx={{ fontSize: 18, flexShrink: 0 }} />}
+                        {selected && <Check aria-hidden sx={{ width: 18, height: 18, flexShrink: 0 }} />}
                       </Box>
                     </Button>
                   )

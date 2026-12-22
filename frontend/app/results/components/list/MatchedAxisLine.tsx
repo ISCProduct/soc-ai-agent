@@ -14,8 +14,8 @@ export function MatchedAxisLine({ categoryScores }: Props) {
   if (!categoryScores) return null
   return (
     <Box sx={{ display: 'flex', flexDirection: { xs: 'column', md: 'row' }, alignItems: { md: 'center' }, columnGap: 1.5, rowGap: 0.25 }}>
-      <Typography component="span" sx={{ fontSize: 13, lineHeight: '22px', color: UI.inkSoft }}>一致している項目</Typography>
-      <Typography component="span" sx={{ fontSize: 15, lineHeight: '22px', fontWeight: 700, color: UI.ink }}>
+      <Typography variant="caption" component="span" sx={{ lineHeight: 1.55, color: UI.inkSoft }}>一致している項目</Typography>
+      <Typography variant="body1" component="span" sx={{ lineHeight: 1.4, fontWeight: 700, color: UI.ink }}>
         {getTopCategoryScores(categoryScores, 3).map(({ label, score }) => `${label} ${Math.round(score)}`).join('　')}
       </Typography>
     </Box>

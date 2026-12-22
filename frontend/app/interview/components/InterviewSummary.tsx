@@ -3,6 +3,7 @@
 import { Stack } from '@mui/material'
 import type { InterviewReport, InterviewUtterance } from '@/lib/interview'
 import { parseJsonSafe } from '@/lib/interview/utils'
+import { useStudentTheme } from '@/components/providers/MuiProvider'
 import { NIGHT_SURFACE_ATTR } from '@/lib/student-theme'
 import { useInterviewEvidence } from '../hooks/useInterviewEvidence'
 import QuestionCategoryBreakdown from './QuestionCategoryBreakdown'
@@ -24,7 +25,8 @@ interface Props {
 }
 
 export default function InterviewSummary({ report, utterances, userId, theme = 'dark', onPlayEvidence }: Props) {
-  const colors = getSummaryColors(theme === 'dark')
+  const { mode } = useStudentTheme()
+  const colors = getSummaryColors(mode, theme)
   const sessionId = report.session_id
   const {
     sourceUtterances, sourceLoading, sourceError, activeUtteranceId, showEvidenceUtterance,
@@ -63,7 +65,7 @@ export default function InterviewSummary({ report, utterances, userId, theme = '
         colors={colors}
       />
       <SummaryHighlights strengths={strengths} improvements={improvements} colors={colors} />
-      <QuestionCategoryBreakdown json={report.category_breakdown_json} {...colors} />
+      <QuestionCategoryBreakdown json={report.category_breakdown_json} {...colors} weakAccent={colors.weakCategory} />
       <PhraseSuggestions sessionId={sessionId} userId={userId} colors={colors} />
     </Stack>
   )

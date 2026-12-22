@@ -13,6 +13,7 @@ export function ProgressStrip({ percent }: ProgressStripProps) {
       component="section"
       aria-label="診断の進み具合"
       sx={{
+        typography: 'body1',
         display: 'flex',
         flexWrap: 'wrap',
         alignItems: 'center',
@@ -21,7 +22,6 @@ export function ProgressStrip({ percent }: ProgressStripProps) {
         border: `1px solid ${HOME_COLORS.border}`,
         borderRadius: '8px',
         p: 2,
-        fontSize: 16,
         lineHeight: 1.7,
       }}
     >

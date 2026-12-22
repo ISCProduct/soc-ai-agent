@@ -41,14 +41,13 @@ export function ChatHeader({
           variant="h5"
           component="h1"
           sx={(theme) => ({
-            fontSize: '1.35rem',
             fontWeight: 600,
             [theme.breakpoints.down('md')]: visuallyHidden,
           })}
         >
           キャリア相談
         </Typography>
-        <Typography variant="body2" color="text.secondary" className={styles.chatProgress}>
+        <Typography variant="caption" component="p" color="text.secondary">
           判定の進み具合 {percent}%
         </Typography>
         <LinearProgress
@@ -74,7 +73,7 @@ export function ChatHeader({
         onClick={onEndChat}
         className={styles.endButton}
         // 文字色は青。橙の文字は白地で 3.46:1 しかなく AA を満たさない。
-        sx={{ borderColor: CHAT_ACCENT, color: CHAT_ACCENT, flexShrink: 0 }}
+        sx={{ typography: 'button', borderColor: CHAT_ACCENT, color: CHAT_ACCENT, flexShrink: 0 }}
       >
         終了
       </Button>
