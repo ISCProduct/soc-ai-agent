@@ -21,15 +21,15 @@ describe('ChatModals 強制終了モーダル', () => {
   const setup = () => {
     const onStartNewSession = jest.fn()
     render(<ChatModals {...baseProps} showTerminationModal onStartNewSession={onStartNewSession} />)
-    return { onStartNewSession, button: screen.getByRole('button', { name: '新しいセッションを開始' }) }
+    return { onStartNewSession, button: screen.getByRole('button', { name: '新しく始める' }) }
   }
 
-  it('「新しいセッションを開始」が Tab で届く（tabIndex で外していない）', () => {
+  it('「新しく始める」が Tab で届く（tabIndex で外していない）', () => {
     const { button } = setup()
     expect(button).not.toHaveAttribute('tabindex', '-1')
   })
 
-  it('開いたときに「新しいセッションを開始」にフォーカスが移る', () => {
+  it('開いたときに「新しく始める」にフォーカスが移る', () => {
     const { button } = setup()
     expect(button).toHaveFocus()
   })
@@ -47,13 +47,13 @@ describe('ChatModals 強制終了モーダル', () => {
     expect(screen.getByText(/この画面は閉じられません/)).toBeInTheDocument()
   })
 
-  it('既定の「新しいセッションを開始」は、いまのセッションの記録を消す', () => {
+  it('既定の「新しく始める」は、いまのセッションの記録を消す', () => {
     sessionStorage.setItem('chatSessionId', '12')
     localStorage.setItem('currentSessionId', '12')
     render(<ChatModals {...baseProps} showTerminationModal />)
     // jsdom は読み込み直し（location.reload）を実装していないので、エラーの出力だけ抑える
     const spy = jest.spyOn(console, 'error').mockImplementation(() => {})
-    fireEvent.click(screen.getByRole('button', { name: '新しいセッションを開始' }))
+    fireEvent.click(screen.getByRole('button', { name: '新しく始める' }))
     spy.mockRestore()
     expect(sessionStorage.getItem('chatSessionId')).toBeNull()
     expect(localStorage.getItem('currentSessionId')).toBeNull()
@@ -70,6 +70,7 @@ describe('ChatModals 分析完了モーダル（全フェーズ完了）', () =>
     fireEvent.click(button)
     expect(onViewResults).toHaveBeenCalledTimes(1)
   })
+})
 
 describe('ChatModals チャット終了の確認', () => {
   // #2219: 以前は warning.main（白地で 2.9:1）だった。表示設定に追従する flag の色（白地で 4.5:1 以上）を使う
@@ -77,5 +78,31 @@ describe('ChatModals チャット終了の確認', () => {
     render(<ChatModals {...baseProps} showEndChatModal />)
     expect(getComputedStyle(screen.getByText('チャットを終了しますか？')).color).toContain('var(--ui-flag')
   })
+
+  // SOCAIAGENT-1013: 終了で消えるのはブラウザ側の記録だけで、サーバーの会話は残る。「削除」と書かず、行き先を示す
+  it('「削除」と書かず、会話がチャット履歴に残ることと、その行き先を示す', () => {
+    render(<ChatModals {...baseProps} showEndChatModal />)
+    const dialog = screen.getByRole('dialog')
+    expect(dialog).not.toHaveTextContent('削除')
+    expect(dialog).not.toHaveTextContent('セッション')
+    expect(dialog).toHaveTextContent('これまでの会話はチャット履歴から見られます。')
+    expect(screen.getByRole('link', { name: 'チャット履歴' })).toHaveAttribute('href', '/chat-history')
+  })
+
+  it('「終了する」で確定し、「キャンセル」で閉じる', () => {
+    const onConfirmEndChat = jest.fn()
+    const onCancelEndChat = jest.fn()
+    render(<ChatModals {...baseProps} showEndChatModal onConfirmEndChat={onConfirmEndChat} onCancelEndChat={onCancelEndChat} />)
+    fireEvent.click(screen.getByRole('button', { name: '終了する' }))
+    expect(onConfirmEndChat).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: 'キャンセル' }))
+    expect(onCancelEndChat).toHaveBeenCalledTimes(1)
+  })
 })
+
+describe('ChatModals 強制終了モーダルの文言', () => {
+  it('ボタンも本文と同じく「新しく始める」と呼び、「セッション」の語を使わない', () => {
+    render(<ChatModals {...baseProps} showTerminationModal />)
+    expect(screen.getByRole('dialog')).not.toHaveTextContent('セッション')
+  })
 })
