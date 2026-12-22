@@ -2,6 +2,7 @@
 from unittest.mock import MagicMock
 
 import pytest
+from fastapi import BackgroundTasks
 
 from models import CompanyContextRequest, CompanyHintsRequest, CompanyHintsResponse, ESReviewRequest, ReviewRequest
 
@@ -29,8 +30,8 @@ def test_hints_position_blank_equals_empty(monkeypatch, blank):
         lambda *args, **kwargs: CompanyHintsResponse(style_tags=[], top_questions=[]),
     )
 
-    company_router.company_hints(CompanyHintsRequest(company_name="a", position=blank))
-    company_router.company_hints(CompanyHintsRequest(company_name="a", position=""))
+    company_router.company_hints(CompanyHintsRequest(company_name="a", position=blank), BackgroundTasks())
+    company_router.company_hints(CompanyHintsRequest(company_name="a", position=""), BackgroundTasks())
 
     assert len(seen) == 4
     roles_blank = [args[2] for args in seen[:2]]
