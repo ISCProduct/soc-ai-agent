@@ -1,7 +1,6 @@
 'use client'
 
 import { Box, Chip, Paper, Stack, Typography } from '@mui/material'
-import { UI } from '@/lib/design/tokens'
 import { parseQuestionCategoryBreakdown } from '@/lib/interview/utils'
 
 /** 「次に練習したい」の印を付ける点数の上限。5点と4点のように、どれも十分なときは付けない */
@@ -15,6 +14,7 @@ type Props = {
   textPrimary: string
   textSecondary: string
   textMuted: string
+  weakAccent: string
 }
 
 /**
@@ -22,7 +22,7 @@ type Props = {
  * 足りなかった点・次に練習することを出す。いちばん点の低い種類に「次に練習したい」の印を付ける。
  * 点数は AI の講評の一部なので、確定した評価ではないことを添える。
  */
-export default function QuestionCategoryBreakdown({ json, paperBg, paperBorder, textPrimary, textSecondary, textMuted }: Props) {
+export default function QuestionCategoryBreakdown({ json, paperBg, paperBorder, textPrimary, textSecondary, textMuted, weakAccent }: Props) {
   const items = parseQuestionCategoryBreakdown(json)
   if (items.length === 0) return null
   const lowest = Math.min(...items.map((i) => i.score))
@@ -41,11 +41,11 @@ export default function QuestionCategoryBreakdown({ json, paperBg, paperBorder, 
         {items.map((it) => {
           const weakest = markWeakest && it.score === lowest
           return (
-            <Box component="li" key={it.category} sx={{ borderLeft: `3px solid ${weakest ? UI.flag : 'transparent'}`, pl: 1.5 }}>
+            <Box component="li" key={it.category} sx={{ borderLeft: `3px solid ${weakest ? weakAccent : 'transparent'}`, pl: 1.5 }}>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', mb: 0.25 }}>
                 <Typography sx={{ color: textPrimary, fontWeight: 600, fontSize: 14.5 }}>{it.category}</Typography>
                 <Typography sx={{ color: textSecondary, fontSize: 14, fontVariantNumeric: 'tabular-nums' }}>{it.score} / 5</Typography>
-                {weakest && <Chip size="small" label="次に練習したい" variant="outlined" sx={{ borderColor: UI.flag, color: UI.flag, height: 22 }} />}
+                {weakest && <Chip size="small" label="次に練習したい" variant="outlined" sx={{ borderColor: weakAccent, color: weakAccent, height: 22 }} />}
               </Box>
               {it.weakness && (
                 <Typography variant="body2" sx={{ color: textSecondary, lineHeight: 1.7 }}>{it.weakness}</Typography>

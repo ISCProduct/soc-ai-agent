@@ -79,7 +79,8 @@ describe('LobbyScreen', () => {
     renderScreen({ onBack })
 
     fireEvent.click(screen.getByRole('button', { name: '練習内容を変える' }))
-    fireEvent.click(screen.getByRole('button', { name: '前の画面へ戻る' }))
+    expect(screen.getByRole('link', { name: 'AI面接練習' })).toHaveAttribute('href', '/')
+    fireEvent.click(screen.getByRole('button', { name: '企業・職種の選択へ戻る' }))
     expect(onBack).toHaveBeenCalledTimes(2)
   })
 
@@ -150,7 +151,7 @@ describe('LobbyScreen', () => {
       expect(screen.getByRole('button', { name }).closest('[data-surface="night"]')).not.toBeNull()
     }
     // 明るい面（戻るボタン）には付けない
-    expect(screen.getByRole('button', { name: '前の画面へ戻る' }).closest('[data-surface="night"]')).toBeNull()
+    expect(screen.getByRole('button', { name: '企業・職種の選択へ戻る' }).closest('[data-surface="night"]')).toBeNull()
   })
 
   // #2274: 履歴書の参照は表示し、参照しない選択を置く

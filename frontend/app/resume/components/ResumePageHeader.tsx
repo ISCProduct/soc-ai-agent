@@ -3,7 +3,7 @@
 import { Box, ButtonBase, Stack, Typography } from '@mui/material'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import DescriptionIcon from '@mui/icons-material/Description'
-import { useRouter } from 'next/navigation'
+import Link from 'next/link'
 import { UI } from '@/lib/design/tokens'
 import { ResumeStepper } from './ResumeStepper'
 
@@ -21,6 +21,8 @@ type ResumePageHeaderProps = {
   onReset: () => void
 }
 
+const backActionSx = { typography: 'button', alignSelf: 'flex-start', gap: 1, minHeight: 44, color: UI.inkSoft, borderRadius: 1 }
+
 export function ResumePageHeader({
   phase,
   step,
@@ -31,19 +33,22 @@ export function ResumePageHeader({
   candidateLabel,
   onReset,
 }: ResumePageHeaderProps) {
-  const router = useRouter()
   const result = phase === 'result'
 
   return (
     <Stack spacing={1.75} sx={{ pt: { xs: 2, md: 3.5 }, pb: { xs: 2, md: 3 } }}>
       {/* 戻るリンクもタップ領域を44px確保する（#1481） */}
-      <ButtonBase
-        onClick={result ? onReset : () => router.back()}
-        sx={{ typography: 'button', alignSelf: 'flex-start', gap: 1, minHeight: 44, color: UI.inkSoft, borderRadius: 1 }}
-      >
-        <ArrowBackIcon sx={{ width: 18, height: 18 }} />
-        {result ? '別の書類をレビューする' : '前のページに戻る'}
-      </ButtonBase>
+      {result ? (
+        <ButtonBase onClick={onReset} sx={backActionSx}>
+          <ArrowBackIcon sx={{ width: 18, height: 18 }} />
+          別の書類をレビューする
+        </ButtonBase>
+      ) : (
+        <ButtonBase component={Link} href="/" sx={backActionSx}>
+          <ArrowBackIcon sx={{ width: 18, height: 18 }} />
+          ホームへ戻る
+        </ButtonBase>
+      )}
       <Typography
         variant="h4"
         component="h1"

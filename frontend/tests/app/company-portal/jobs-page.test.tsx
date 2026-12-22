@@ -63,6 +63,7 @@ async function openNewJob(title: string) {
 
 describe('求人管理', () => {
   beforeEach(() => {
+    remove.mockReset()
     list.mockResolvedValue({
       jobs: [
         {
@@ -100,6 +101,28 @@ describe('求人管理', () => {
     })
 
     expect(remove).toHaveBeenCalledWith(7)
+  })
+
+  it('削除失敗の理由を確認ダイアログ内に表示し、戻って開き直すと消える', async () => {
+    remove.mockRejectedValueOnce(new Error('この求人は現在削除できません'))
+    render(<CompanyPortalJobsPage />)
+    await screen.findByText(JOB.title)
+    fireEvent.click(screen.getByRole('button', { name: '編集' }))
+    const openDelete = () => fireEvent.click(screen.getByRole('button', { name: 'この求人を削除' }))
+
+    openDelete()
+    const dialog = screen.getByRole('dialog', { name: '求人を削除' })
+    const confirm = within(dialog).getByRole('button', { name: '削除する' })
+    const cancel = within(dialog).getByRole('button', { name: 'キャンセル' })
+    expect(cancel).toHaveFocus()
+    await act(async () => { fireEvent.click(confirm) })
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('この求人は現在削除できません')
+    expect(remove).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(cancel)
+    await waitFor(() => expect(dialog).not.toBeInTheDocument())
+    openDelete()
+    expect(within(screen.getByRole('dialog', { name: '求人を削除' })).queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it('削除後の一覧再取得に失敗してもエラーを残し、消した求人は一覧から外す', async () => {

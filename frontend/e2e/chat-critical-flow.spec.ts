@@ -59,6 +59,17 @@ test.describe('チャット主要機能（職種・選択肢・送信）', () =>
     await mockEmptyChatAuxRoutes(page)
   })
 
+  test('分析完了後の「結果を見る」は操作ラベルの文字サイズで表示する', async ({ page }) => {
+    await mockChatHistory(page, [historyItem(1, 'assistant', '分析が完了しました。')])
+
+    await page.goto('/')
+    const results = page.getByRole('button', { name: '結果を見る', exact: true })
+    await expect(results).toBeVisible({ timeout: 15000 })
+    await expect(results).toHaveCSS('font-size', '14px')
+    await results.click()
+    await expect(page.getByRole('dialog', { name: '聞き取りが終わりました' })).toBeVisible()
+  })
+
   // #1763: 横並びのタイルに戻ると、隣のボタンと y が揃ってこのテストが落ちる。
   test('選択肢は1列で、表示中の入力欄は1行になる', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 })

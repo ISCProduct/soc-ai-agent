@@ -28,6 +28,10 @@ jest.mock('@/lib/scout/api', () => ({
   },
 }))
 
+jest.mock('@/lib/resume-sharing', () => ({
+  resumeSharing: { documents: jest.fn().mockResolvedValue([]), create: jest.fn() },
+}))
+
 const list = studentScoutService.list as jest.Mock
 const view = studentScoutService.view as jest.Mock
 const accept = studentScoutService.accept as jest.Mock
@@ -145,9 +149,9 @@ describe('学生のスカウト受信箱', () => {
     render(<PageContent />)
     fireEvent.click(await screen.findByRole('button', { name: button }))
 
-    if (action === blockCompany) {
+    if (action === accept || action === blockCompany) {
       const dialog = await screen.findByRole('dialog')
-      fireEvent.click(within(dialog).getByRole('button', { name: 'ブロックする' }))
+      fireEvent.click(within(dialog).getByRole('button', { name: action === accept ? '承諾する' : 'ブロックする' }))
       expect(await within(dialog).findByRole('alert')).toHaveTextContent(message)
     } else {
       expect(await screen.findByRole('alert')).toHaveTextContent(message)
@@ -164,6 +168,7 @@ describe('学生のスカウト受信箱', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
 
     fireEvent.click(screen.getByRole('button', { name: 'このスカウトを承諾' }))
+    fireEvent.click(await screen.findByRole('button', { name: '承諾する' }))
     await waitFor(() => expect(accept).toHaveBeenCalledWith(1))
     await waitFor(() => expect(screen.getByRole('button', { name: 'このスカウトを辞退' })).toBeEnabled())
 
@@ -188,15 +193,38 @@ describe('学生のスカウト受信箱', () => {
     expect(await screen.findByText('デモ株式会社')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'このスカウトを承諾' }))
+    expect(accept).not.toHaveBeenCalled()
+    fireEvent.click(await screen.findByRole('button', { name: '承諾する' }))
     expect(accept).toHaveBeenCalledTimes(1)
-    expect(screen.getByRole('button', { name: 'このスカウトを辞退' })).toBeDisabled()
-
-    fireEvent.click(screen.getByRole('button', { name: 'このスカウトを辞退' }))
+    expect(screen.getByRole('button', { name: '処理中…' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'このスカウトを辞退' })).not.toBeInTheDocument()
     expect(decline).not.toHaveBeenCalled()
 
     resolveAccept({ id: 1, status: 'accepted' })
     expect(await screen.findByText('承諾', { selector: '.MuiChip-label' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'このスカウトを承諾' })).not.toBeInTheDocument()
+  })
+
+  it('承諾に失敗した理由を確認ダイアログ内で読み上げ、再試行できる', async () => {
+    accept.mockRejectedValueOnce(new UserFacingApiError('辞退したスカウトは承諾できません', 422))
+    render(<PageContent />)
+    fireEvent.click(await screen.findByRole('button', { name: 'このスカウトを承諾' }))
+    const dialog = await screen.findByRole('dialog', { name: 'デモ株式会社への承諾' })
+    fireEvent.click(within(dialog).getByRole('button', { name: '承諾する' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('辞退したスカウトは承諾できません')
+    fireEvent.click(within(dialog).getByRole('button', { name: '承諾する' }))
+    await waitFor(() => expect(accept).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('承諾の内部エラーは利用者向けのメッセージで表示する', async () => {
+    accept.mockRejectedValueOnce(new Error('internal error'))
+    render(<PageContent />)
+    fireEvent.click(await screen.findByRole('button', { name: 'このスカウトを承諾' }))
+    const dialog = await screen.findByRole('dialog', { name: 'デモ株式会社への承諾' })
+    fireEvent.click(within(dialog).getByRole('button', { name: '承諾する' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('承諾に失敗しました')
+    expect(dialog).not.toHaveTextContent('internal error')
   })
 
   // スクリーンリーダーが何のダイアログかを読み上げられるよう、タイトルを名前にする（#2101）
@@ -256,7 +284,7 @@ describe('学生のスカウト受信箱', () => {
       expect(await screen.findByText('デモ株式会社')).toBeInTheDocument()
 
       fireEvent.click(screen.getByRole('button', { name: 'このスカウトを承諾' }))
-      const dialog = await screen.findByRole('dialog', { name: 'このスカウトを承諾しますか' })
+      const dialog = await screen.findByRole('dialog', { name: 'デモ株式会社への承諾' })
       expect(dialog).toHaveTextContent('開示した後は取り消せません')
       expect(dialog).toHaveTextContent('辞退・ブロック・公開設定をオフにすると、この企業の画面には表示されなくなります')
       const checkbox = screen.getByRole('checkbox', { name: /デモ株式会社にメールアドレスを開示する/ })

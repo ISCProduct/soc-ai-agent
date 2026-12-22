@@ -54,13 +54,13 @@ export function CareerConsultCard({ onSend, disabled = false }: CareerConsultCar
         gap: 1.5,
       }}
     >
-      <Typography sx={{ fontWeight: 700, fontSize: 16, lineHeight: 1.7, color: HOME_COLORS.link }}>
+      <Typography variant="subtitle1" component="p" sx={{ fontWeight: 700, lineHeight: 1.7, color: HOME_COLORS.link }}>
         {CONSULT_LABEL}
       </Typography>
       <Typography
-        id={questionId}
+        variant="h5" id={questionId}
         component="h2"
-        sx={{ fontWeight: 700, fontSize: 20, lineHeight: 1.5, color: HOME_COLORS.ink }}
+        sx={{ fontWeight: 700, lineHeight: 1.5, color: HOME_COLORS.ink }}
       >
         {CONSULT_QUESTION}
       </Typography>
@@ -72,6 +72,8 @@ export function CareerConsultCard({ onSend, disabled = false }: CareerConsultCar
             disabled={disabled}
             onClick={() => onSend(option, CONSULT_INTENT_BY_OPTION[option])}
             sx={{
+              typography: 'button',
+              textTransform: 'none',
               width: '100%',
               minHeight: 56,
               px: 2,
@@ -80,7 +82,6 @@ export function CareerConsultCard({ onSend, disabled = false }: CareerConsultCar
               bgcolor: HOME_COLORS.white,
               border: `1px solid ${HOME_COLORS.border}`,
               borderRadius: '8px',
-              fontSize: 16,
               lineHeight: 1.7,
               color: HOME_COLORS.ink,
               fontFamily: 'inherit',
@@ -94,7 +95,7 @@ export function CareerConsultCard({ onSend, disabled = false }: CareerConsultCar
       </Box>
 
       <Box component="form" onSubmit={submit} sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, fontSize: 16, lineHeight: 1.7 }}>
+        <Box sx={{ typography: 'body1', display: 'flex', alignItems: 'center', gap: 1, lineHeight: 1.7 }}>
           <Typography id={labelId} component="span" sx={{ fontWeight: 700, color: HOME_COLORS.ink }}>
             {CONSULT_FREE_INPUT_LABEL}
           </Typography>
@@ -116,7 +117,6 @@ export function CareerConsultCard({ onSend, disabled = false }: CareerConsultCar
               bgcolor: HOME_COLORS.white,
               border: `1px solid ${HOME_COLORS.inputBorder}`,
               borderRadius: '8px',
-              fontSize: 16,
               color: HOME_COLORS.ink,
             }}
           />
@@ -124,13 +124,14 @@ export function CareerConsultCard({ onSend, disabled = false }: CareerConsultCar
             type="submit"
             disabled={!canSubmit}
             sx={{
+              typography: 'button',
+              textTransform: 'none',
               minWidth: 96,
               height: 48,
               px: 3,
               bgcolor: HOME_COLORS.primary,
               color: HOME_COLORS.white,
               borderRadius: '8px',
-              fontSize: 16,
               fontWeight: 700,
               fontFamily: 'inherit',
               '&.Mui-disabled': { opacity: 0.5, color: HOME_COLORS.white },
@@ -141,7 +142,7 @@ export function CareerConsultCard({ onSend, disabled = false }: CareerConsultCar
         </Box>
       </Box>
 
-      <Typography id={noteId} sx={{ fontSize: 16, lineHeight: 1.7, color: HOME_COLORS.soft }}>
+      <Typography variant="body1" id={noteId} sx={{ lineHeight: 1.7, color: HOME_COLORS.soft }}>
         {CONSULT_NOTE}
       </Typography>
     </Box>
