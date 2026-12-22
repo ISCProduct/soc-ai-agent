@@ -24,6 +24,24 @@ python3 automation/company_dataset/enrich_gbiz_candidates.py \
 
 この出力をDBへ投入し、各社の `main_business`・`website_url` を更新します。CSVに情報がない法人は既存値を消しません。
 
+## 1.0 上場企業を法人番号の一覧から候補にする
+
+社名のキーワードで集める 1. の候補には、社名に「ソフト」「システム」などを含まない企業（有名な Web 系・SaaS 企業など）が入りません（SOCAIAGENT-848 の調査）。上場企業は、社名を見ずに EDINET コードリスト（金融庁）から法人番号で集めます（SOCAIAGENT-1036）。
+
+```bash
+# コードリストは https://disclosure2dl.edinet-fsa.go.jp/searchdocument/codelist/Edinetcode.zip から取得する
+python3 automation/company_dataset/generate_listed_candidates.py \
+  --edinet-zip /secure/path/Edinetcode.zip \
+  --industry 情報・通信業 --industry サービス業 \
+  --output /secure/path/listed.csv
+```
+
+- 上場区分が「上場」で、法人番号のある提出者だけを候補にします。`--industry` は EDINET の「提出者業種」で絞ります（複数指定できる。省略すると上場企業すべて）
+- 業種（`industry`）には「提出者業種」をそのまま入れます。公的な分類なので、社名から推定する 1. の候補と違い空欄にしません
+- 出典は `source_type=edinet`、`source_url` はコードリストの URL です
+- 上場していない企業は、法人番号の一覧（1 行 1 件、`#` からはコメント）を `--numbers` で渡すと足せます。社名・所在地は gBizINFO から法人番号で引くので、`GBIZINFO_API_TOKEN` が必要です。見つからなかった法人番号は最後に表示します
+- 出力は 1. と同じ列なので、そのまま下の取込（dry-run から）に渡せます
+
 ## 1.1 IT候補の確認区分
 
 対象範囲の初期基準は、日本標準産業分類の **39 情報サービス業** と **40 インターネット附随サービス業**です。情報通信業の大分類 `G` だけでは、通信・放送・映像等も含むためIT企業と確定しません。[分類の公式説明](https://www.e-stat.go.jp/classifications/terms/10/04/4011)
