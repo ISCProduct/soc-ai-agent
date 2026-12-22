@@ -51,9 +51,44 @@ func (m *UserRepositoryMock) ListDashboardUsers(ctx context.Context, sort reposi
 	return nil, 0, args.Error(2)
 }
 
-func (m *UserRepositoryMock) UpdateUser(user *models.User) error {
-	args := m.Called(user)
-	return args.Error(0)
+func (m *UserRepositoryMock) TouchLastLogin(ctx context.Context, userID uint, passwordHash string, at time.Time) (bool, error) {
+	args := m.Called(ctx, userID, passwordHash, at)
+	return args.Bool(0), args.Error(1)
+}
+
+func (m *UserRepositoryMock) UpdatePasswordHash(ctx context.Context, userID uint, oldHash, newHash string) (bool, error) {
+	args := m.Called(ctx, userID, oldHash, newHash)
+	return args.Bool(0), args.Error(1)
+}
+
+func (m *UserRepositoryMock) RequireEmailReVerification(ctx context.Context, userID uint, token string, expires time.Time) (bool, error) {
+	args := m.Called(ctx, userID, token, expires)
+	return args.Bool(0), args.Error(1)
+}
+
+func (m *UserRepositoryMock) MarkEmailVerified(ctx context.Context, userID uint, token string, at time.Time) (bool, error) {
+	args := m.Called(ctx, userID, token, at)
+	return args.Bool(0), args.Error(1)
+}
+
+func (m *UserRepositoryMock) SetPasswordResetToken(ctx context.Context, userID uint, tokenHash string, expires time.Time) (bool, error) {
+	args := m.Called(ctx, userID, tokenHash, expires)
+	return args.Bool(0), args.Error(1)
+}
+
+func (m *UserRepositoryMock) CompletePasswordReset(ctx context.Context, userID uint, tokenHash, newPasswordHash string, now time.Time) (bool, error) {
+	args := m.Called(ctx, userID, tokenHash, newPasswordHash, now)
+	return args.Bool(0), args.Error(1)
+}
+
+func (m *UserRepositoryMock) UpdateProfile(ctx context.Context, userID uint, changes repository.ProfileChanges) (bool, error) {
+	args := m.Called(ctx, userID, changes)
+	return args.Bool(0), args.Error(1)
+}
+
+func (m *UserRepositoryMock) AdminUpdateUser(ctx context.Context, userID uint, changes repository.AdminUserChanges) (bool, error) {
+	args := m.Called(ctx, userID, changes)
+	return args.Bool(0), args.Error(1)
 }
 
 func (m *UserRepositoryMock) PromoteGuestUser(ctx context.Context, user *models.User) (bool, error) {
@@ -66,8 +101,8 @@ func (m *UserRepositoryMock) DeleteUser(id uint) error {
 	return args.Error(0)
 }
 
-func (m *UserRepositoryMock) RenewEmailVerification(userID uint, token string, expires time.Time) (bool, error) {
-	args := m.Called(userID, token, expires)
+func (m *UserRepositoryMock) RenewEmailVerification(ctx context.Context, userID uint, token string, expires time.Time) (bool, error) {
+	args := m.Called(ctx, userID, token, expires)
 	return args.Bool(0), args.Error(1)
 }
 
