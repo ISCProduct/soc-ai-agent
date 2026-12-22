@@ -21,7 +21,9 @@ router = APIRouter()
 
 
 @router.post("/company/hints", response_model=CompanyHintsResponse)
-def company_hints(request: CompanyHintsRequest) -> CompanyHintsResponse:
+async def company_hints(request: CompanyHintsRequest) -> CompanyHintsResponse:
+    import asyncio
+
     import main as m
 
     # 入力値サニタイズ（#331: クエリインジェクション対策）
@@ -38,39 +40,46 @@ def company_hints(request: CompanyHintsRequest) -> CompanyHintsResponse:
         "resume_review", safe_company_name, role_label, company_original=request.company_name
     )
 
+    # _parse_hints_from_text は同期で OpenAI を呼ぶ（ブロッキング）。async route のイベントループを
+    # 止めないよう別スレッドに逃がす（SOCAIAGENT-1039）。
+    async def parse_hints(text: str) -> CompanyHintsResponse:
+        return await asyncio.to_thread(
+            m._parse_hints_from_text, safe_company_name, role_label, text
+        )
+
     # Backend 共有 brief があれば Search せず構造化（Phase 1B）
     if request.company_context:
-        m.set_cached_context(
+        await m.set_cached_context(
             cache_key,
             [request.company_context],
             source="company_brief",
             doc_type="interview_hints",
         )
-        return m._parse_hints_from_text(safe_company_name, role_label, request.company_context)
+        return await parse_hints(request.company_context)
 
     # キャッシュヒット: そのまま構造化して返す（自キー→履歴書レビュー側キーの順で確認）
-    retrieved = m.get_cached_context(
+    retrieved = await m.get_cached_context(
         cache_key, query=f"{safe_company_name} 面接 よく聞かれる質問"
     )
     if not retrieved:
-        retrieved = m.get_cached_context(
+        retrieved = await m.get_cached_context(
             research_cache_key, query=f"{safe_company_name} 採用 求める人物像"
         )
     if retrieved:
-        result = m._parse_hints_from_text(safe_company_name, role_label, "\n\n".join(retrieved))
+        result = await parse_hints("\n\n".join(retrieved))
         result.cached = True
         return result
 
     # 既定はキャッシュ強制。明示オプトイン時のみ Web Search
     research_text = ""
     if m.ALLOW_WEB_SEARCH_FALLBACK:
-        research_text = m._run_hints_web_search(safe_company_name, role_label) or ""
+        research_text = await m._run_hints_web_search_async(safe_company_name, role_label) or ""
         if research_text:
-            m.set_cached_context(
+            await m.set_cached_context(
                 cache_key, [research_text], source="web_search", doc_type="interview_hints"
             )
             # 履歴書レビュー側でも同じ検索結果を再利用できるよう書き込む（Web検索の二重実行を防ぐ）
-            m.set_cached_context(
+            await m.set_cached_context(
                 research_cache_key, [research_text], source="web_search", doc_type="resume_review"
             )
     else:
@@ -79,11 +88,11 @@ def company_hints(request: CompanyHintsRequest) -> CompanyHintsResponse:
             safe_company_name,
         )
 
-    return m._parse_hints_from_text(safe_company_name, role_label, research_text)
+    return await parse_hints(research_text)
 
 
 @router.post("/company/context", response_model=CompanyContextResponse)
-def upsert_company_context(request: CompanyContextRequest) -> CompanyContextResponse:
+async def upsert_company_context(request: CompanyContextRequest) -> CompanyContextResponse:
     """バックエンドが取得した求人情報・人物像をベクトルDBへ横断書き込みする。"""
     import main as m
 
@@ -95,7 +104,7 @@ def upsert_company_context(request: CompanyContextRequest) -> CompanyContextResp
 
     try:
         # トークン数で分割して chunk ごとに埋め込む（SOCAIAGENT-660）
-        chunked, embeddings = split_and_embed([request.content], m.embed_texts)
+        chunked, embeddings = await split_and_embed([request.content], m.embed_texts)
     except Exception as exc:
         logger.exception("company context embed failed company=%s error=%s", safe_company, exc)
         raise HTTPException(status_code=500, detail="embedding failed") from exc

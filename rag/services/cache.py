@@ -40,7 +40,7 @@ def _query_key(query: str) -> Tuple[str, str]:
     return (os.getenv("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small"), digest)
 
 
-def _query_embedding(query: str) -> List[float]:
+async def _query_embedding(query: str) -> List[float]:
     """クエリの埋め込み。同じモデル・同じ文は2回目から API を呼ばない。失敗は覚えない。"""
     import main as m
 
@@ -50,7 +50,7 @@ def _query_embedding(query: str) -> List[float]:
         if cached is not None:
             _query_embeddings.move_to_end(key)
             return cached
-    embedding = m.embed_texts([query])[0]
+    embedding = (await m.embed_texts([query]))[0]
     with _query_embeddings_lock:
         _query_embeddings[key] = embedding
         _query_embeddings.move_to_end(key)
@@ -65,7 +65,7 @@ def clear_query_embedding_cache() -> None:
         _query_embeddings.clear()
 
 
-def get_cached_context(
+async def get_cached_context(
         cache_key: str, query: str = "採用 価値観 求める人物像", allow_company_fallback: bool = True
 ) -> List[str]:
     """ベクトルDBからキャッシュ済みドキュメントを類似度順で最大 5 件取得する。
@@ -73,7 +73,7 @@ def get_cached_context(
     allow_company_fallback=False なら、職種（役割）が一致しないときに同じ企業の別の役割の文書で代用しない。
     """
     try:
-        query_emb = _query_embedding(query)
+        query_emb = await _query_embedding(query)
         return get_cached_documents(
             cache_key, query_emb, n_results=5, allow_company_fallback=allow_company_fallback
         )
@@ -82,7 +82,7 @@ def get_cached_context(
         return []
 
 
-def set_cached_context(
+async def set_cached_context(
         cache_key: str,
         docs: List[str],
         source: str = "unknown",
@@ -99,7 +99,7 @@ def set_cached_context(
     if not docs:
         return
     try:
-        chunked, embeddings = split_and_embed(docs, m.embed_texts)
+        chunked, embeddings = await split_and_embed(docs, m.embed_texts)
         if not chunked.chunks:
             return
         set_cached_documents(

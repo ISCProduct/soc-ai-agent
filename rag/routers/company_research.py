@@ -57,13 +57,13 @@ def _usage(texts: List[str]) -> dict:
 
 
 @router.post("/company-research/index")
-def index_documents(req: IndexRequest) -> dict:
+async def index_documents(req: IndexRequest) -> dict:
     # 埋め込み（外部サービス待ち・リトライあり）はロック外で行い、他の企業の操作を止めない。
     with store.index_lock():
         epoch = store.index_epoch()
     chunked = [(d, store.split_text(d.body)) for d in req.documents]
     all_chunks = [c for _, chunks in chunked for c in chunks]
-    vectors = embed_texts(all_chunks) if all_chunks else []
+    vectors = await embed_texts(all_chunks) if all_chunks else []
     with store.index_lock():
         if store.index_epoch() != epoch:
             # 埋め込み中に削除・リセットが走った。古いベクトルを書かず、Backend が次回また送る。
@@ -84,8 +84,8 @@ def index_documents(req: IndexRequest) -> dict:
 
 
 @router.post("/company-research/query")
-def query_documents(req: QueryRequest) -> dict:
-    vector = embed_texts([req.question])[0]
+async def query_documents(req: QueryRequest) -> dict:
+    vector = (await embed_texts([req.question]))[0]
     with store.index_lock():
         hits = store.query(req.company_ids, vector, req.top_k)
     return {"hits": hits, "usage": _usage([req.question])}
