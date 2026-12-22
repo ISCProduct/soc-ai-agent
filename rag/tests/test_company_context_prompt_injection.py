@@ -14,6 +14,7 @@ import re
 from unittest.mock import MagicMock, patch
 
 import pytest
+from fastapi import BackgroundTasks
 
 from models import CompanyHintsRequest, ESReviewRequest, ReviewRequest
 
@@ -482,7 +483,7 @@ def test_hints_router_sanitizes_position(monkeypatch):
             main, "_parse_hints_from_text", lambda *a, **kw: ([], []), raising=False
         )
         try:
-            company_router.company_hints(request)
+            company_router.company_hints(request, BackgroundTasks())
         except Exception:
             # 目的はキャッシュキーへ渡る職種の検査。以降の処理は問わない
             pass
