@@ -1,4 +1,4 @@
-h1:Hcae1z4ekQ8ajqkqi1QUXLSASmsRS/sBWQjzvDINy30=
+h1:n2k340jK6MDgDVbDMfjTNBrPqGJKKAzKSpPwtxGuJXc=
 000001_init_schema.up.sql h1:7/a/jDWOYKJebsHYFwcxHFTwpMlrRtMNTUDw9MasZUk=
 000002_create_user_refresh_tokens.up.sql h1:TwVBfn19t4a8Ljhh3cdNHHBlYs8ohnAOKGPbYkyof6Y=
 000003_add_withdrawn_users.up.sql h1:/yGy9guVbBsBonDXe6n7eE167F0OKoSBsgBIqFGMIjs=
@@ -136,5 +136,6 @@ h1:Hcae1z4ekQ8ajqkqi1QUXLSASmsRS/sBWQjzvDINy30=
 20261216140000_create_notification_settings.up.sql h1:TX2zOVfankDkLvyDJuEna6kv5pll16vs2CSjjT94diA=
 20261217005907_create_resume_shares.up.sql h1:bkEBmZLYo3zM2wgXq4exLlaGlc5ILepeCIUd9zbdZbc=
 20261220224150_add_companies_order_indexes.up.sql h1:ePTFw6jLjqXzUmCtVunk+GuobTN1zWURHVB0Uhz3dwQ=
-20261222152718_create_calendar_connections.up.sql h1:d47n57HHqk5Sib4U3EZV2WFTKGY4QcNYbRZNJ1lM0l8=
-20261222152719_create_calendar_oauth_states.up.sql h1:sGSs5Q4GF2Dqbt1DBKaWMH+ZSAyloKygdF1T3OFytr4=
+20261222152643_add_job_position_id_to_scouts.up.sql h1:LXTFVE2HhHolvAokWYC80vyKAVkdkhZqLKhQMj+iDSY=
+20261222152718_create_calendar_connections.up.sql h1:8Rgo0yUUcW2yArCpxvoymyC4LZS6YD+Xd0XnTTSg6ek=
+20261222152719_create_calendar_oauth_states.up.sql h1:xDai6/xwAPkxyod+Zp2BgAD6b4mctXQCV7I9ldcUNyQ=
