@@ -92,8 +92,8 @@ type AuthResponse struct {
 
 // companyMailer は企業担当者向けメールの送信面。
 type companyMailer interface {
-	SendCompanyUserInvite(email, companyName, inviteToken string) error
-	SendCompanyUserPasswordReset(email, resetToken string) error
+	SendCompanyUserInviteContext(ctx context.Context, email, companyName, inviteToken string) error
+	SendCompanyUserPasswordResetContext(ctx context.Context, email, resetToken string) error
 }
 
 // companyEmailJobs は企業担当者向けメールの永続キュー（SOCAIAGENT-953）。
@@ -216,7 +216,7 @@ func (s *CompanyUserService) Invite(companyID uint, req InviteRequest) (*models.
 		log.Printf("[CompanyUserService] enqueue invite email failed, fallback sync company_user_id=%d error=%v", user.ID, err)
 	}
 	if s.email != nil {
-		if err := s.email.SendCompanyUserInvite(emailAddr, company.Name, inviteToken); err != nil {
+		if err := s.email.SendCompanyUserInviteContext(context.Background(), emailAddr, company.Name, inviteToken); err != nil {
 			log.Printf("[CompanyUserService] invite email failed company_user_id=%d error=%v", user.ID, err)
 		}
 	}
@@ -247,11 +247,11 @@ func (s *CompanyUserService) DeliverCompanyInvite(ctx context.Context, companyUs
 	if err != nil {
 		return err
 	}
-	// メール送信は ctx を受けないので、打ち切られたジョブ（asynq の Timeout・停止）は送る前に止める。
+	// 打ち切られたジョブ（asynq の Timeout・停止）は送る前に止める。ctx は送信まで通す（冪等キーを含む。SOCAIAGENT-975）。
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return s.email.SendCompanyUserInvite(user.Email, company.Name, token)
+	return s.email.SendCompanyUserInviteContext(ctx, user.Email, company.Name, token)
 }
 
 // Register は企業担当者が招待なしでアカウントを作成する。

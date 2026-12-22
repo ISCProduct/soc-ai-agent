@@ -83,6 +83,12 @@ func NewEmailService() *EmailService {
 	return svc
 }
 
+// NewEmailServiceWithResendClient は、渡した Resend のクライアントで送る EmailService を作る（SOCAIAGENT-975）。
+// 送信先の API（BaseURL）や HTTP クライアントを差し替えたいとき（テストでは httptest のサーバー）に使う。
+func NewEmailServiceWithResendClient(client *resend.Client, from string) *EmailService {
+	return &EmailService{provider: "resend", from: from, transport: &resendMailTransport{client: client}}
+}
+
 func firstNonEmptyEnv(values ...string) string {
 	for _, v := range values {
 		if strings.TrimSpace(v) != "" {
@@ -110,7 +116,11 @@ func (s *EmailService) Provider() string {
 }
 
 func (s *EmailService) sendHTML(to []string, subject, htmlBody string) error {
-	return s.dispatch(mailMessage{From: s.from, To: to, Subject: subject, HTML: htmlBody})
+	return s.sendHTMLCtx(context.Background(), to, subject, htmlBody)
+}
+
+func (s *EmailService) sendHTMLCtx(ctx context.Context, to []string, subject, htmlBody string) error {
+	return s.dispatchCtx(ctx, mailMessage{From: s.from, To: to, Subject: subject, HTML: htmlBody})
 }
 
 func (s *EmailService) sendText(to []string, subject, textBody string) error {
@@ -329,6 +339,11 @@ func (s *EmailService) SendAnalysisReport(user *models.User, summary *analysis.A
 
 // SendVerificationEmail メール認証用のメールを送信
 func (s *EmailService) SendVerificationEmail(user *models.User, token, appURL string) error {
+	return s.SendVerificationEmailContext(context.Background(), user, token, appURL)
+}
+
+// SendVerificationEmailContext は SendVerificationEmail の ctx 付き版。キューのワーカーから呼び、ジョブの ctx（打ち切り・冪等キー）を送信まで通す（SOCAIAGENT-975）。
+func (s *EmailService) SendVerificationEmailContext(ctx context.Context, user *models.User, token, appURL string) error {
 	verifyURL := appURL + "/verify-email?token=" + token
 	safeName := template.HTMLEscapeString(user.Name)
 	body := fmt.Sprintf(`<!DOCTYPE html>
@@ -343,11 +358,16 @@ func (s *EmailService) SendVerificationEmail(user *models.User, token, appURL st
 </div>
 </body></html>`, safeName, verifyURL)
 
-	return s.sendHTML([]string{user.Email}, "メールアドレスの確認", body)
+	return s.sendHTMLCtx(ctx, []string{user.Email}, "メールアドレスの確認", body)
 }
 
 // SendReVerificationEmail 再認証メールを送信
 func (s *EmailService) SendReVerificationEmail(user *models.User, token, appURL string) error {
+	return s.SendReVerificationEmailContext(context.Background(), user, token, appURL)
+}
+
+// SendReVerificationEmailContext は SendReVerificationEmail の ctx 付き版。キューのワーカーから呼び、ジョブの ctx（打ち切り・冪等キー）を送信まで通す（SOCAIAGENT-975）。
+func (s *EmailService) SendReVerificationEmailContext(ctx context.Context, user *models.User, token, appURL string) error {
 	verifyURL := appURL + "/verify-email?token=" + token
 	safeName := template.HTMLEscapeString(user.Name)
 	body := fmt.Sprintf(`<!DOCTYPE html>
@@ -362,7 +382,7 @@ func (s *EmailService) SendReVerificationEmail(user *models.User, token, appURL 
 </div>
 </body></html>`, safeName, verifyURL)
 
-	return s.sendHTML([]string{user.Email}, "ログイン再認証のお願い", body)
+	return s.sendHTMLCtx(ctx, []string{user.Email}, "ログイン再認証のお願い", body)
 }
 
 // InterviewReportEmailData 面接レポートメールのデータ
@@ -441,6 +461,11 @@ const interviewReportEmailTemplate = `<!DOCTYPE html>
 
 // SendRegistrationEmail 仮登録確認メールを送信（メールアドレスのみ、Userオブジェクト不要）
 func (s *EmailService) SendRegistrationEmail(email, token string) error {
+	return s.SendRegistrationEmailContext(context.Background(), email, token)
+}
+
+// SendRegistrationEmailContext は SendRegistrationEmail の ctx 付き版。キューのワーカーから呼び、ジョブの ctx（打ち切り・冪等キー）を送信まで通す（SOCAIAGENT-975）。
+func (s *EmailService) SendRegistrationEmailContext(ctx context.Context, email, token string) error {
 	appURL := config.AppURL()
 	registerURL := appURL + "/register/confirm?token=" + token
 	body := fmt.Sprintf(`<!DOCTYPE html>
@@ -455,11 +480,16 @@ func (s *EmailService) SendRegistrationEmail(email, token string) error {
 </div>
 </body></html>`, registerURL)
 
-	return s.sendHTML([]string{email}, "会員登録の確認", body)
+	return s.sendHTMLCtx(ctx, []string{email}, "会員登録の確認", body)
 }
 
 // SendPasswordResetEmail パスワードリセットメールを送信
 func (s *EmailService) SendPasswordResetEmail(email, token, appURL string) error {
+	return s.SendPasswordResetEmailContext(context.Background(), email, token, appURL)
+}
+
+// SendPasswordResetEmailContext は SendPasswordResetEmail の ctx 付き版。キューのワーカーから呼び、ジョブの ctx（打ち切り・冪等キー）を送信まで通す（SOCAIAGENT-975）。
+func (s *EmailService) SendPasswordResetEmailContext(ctx context.Context, email, token, appURL string) error {
 	resetURL := appURL + "/reset-password?token=" + token
 	body := fmt.Sprintf(`<!DOCTYPE html>
 <html lang="ja"><head><meta charset="UTF-8"><title>パスワードのリセット</title></head>
@@ -473,7 +503,7 @@ func (s *EmailService) SendPasswordResetEmail(email, token, appURL string) error
 </div>
 </body></html>`, resetURL)
 
-	return s.sendHTML([]string{email}, "パスワードのリセット", body)
+	return s.sendHTMLCtx(ctx, []string{email}, "パスワードのリセット", body)
 }
 
 // SendInterviewReport 面接練習レポートをメールで送信
@@ -547,6 +577,11 @@ func (s *EmailService) SendCompanyEntryThankYouAndInvite(email, companyName, inv
 
 // SendCompanyUserInvite は企業ポータル招待メールを送る（#1091）。
 func (s *EmailService) SendCompanyUserInvite(email, companyName, inviteToken string) error {
+	return s.SendCompanyUserInviteContext(context.Background(), email, companyName, inviteToken)
+}
+
+// SendCompanyUserInviteContext は SendCompanyUserInvite の ctx 付き版。キューのワーカーから呼び、ジョブの ctx（打ち切り・冪等キー）を送信まで通す（SOCAIAGENT-975）。
+func (s *EmailService) SendCompanyUserInviteContext(ctx context.Context, email, companyName, inviteToken string) error {
 	appURL := config.AppURL()
 	companyName = strings.TrimSpace(companyName)
 	if companyName == "" {
@@ -564,12 +599,17 @@ func (s *EmailService) SendCompanyUserInvite(email, companyName, inviteToken str
 <p style="color:#888;font-size:12px;">このリンクは24時間有効です。</p>
 </div>
 </body></html>`, companyName, setupURL)
-	return s.sendHTML([]string{email}, "【AI就活エージェント】企業ポータルへのご招待", body)
+	return s.sendHTMLCtx(ctx, []string{email}, "【AI就活エージェント】企業ポータルへのご招待", body)
 }
 
 // SendCompanyUserPasswordReset は企業ポータルのパスワード再設定メールを送る（#1196）。
 // 企業ユーザーには再設定手段が無く、パスワードを忘れると復旧不能だった。
 func (s *EmailService) SendCompanyUserPasswordReset(email, resetToken string) error {
+	return s.SendCompanyUserPasswordResetContext(context.Background(), email, resetToken)
+}
+
+// SendCompanyUserPasswordResetContext は SendCompanyUserPasswordReset の ctx 付き版。キューのワーカーから呼び、ジョブの ctx（打ち切り・冪等キー）を送信まで通す（SOCAIAGENT-975）。
+func (s *EmailService) SendCompanyUserPasswordResetContext(ctx context.Context, email, resetToken string) error {
 	appURL := config.AppURL()
 	resetURL := appURL + "/company-portal/reset-password?token=" + resetToken
 	body := fmt.Sprintf(`<!DOCTYPE html>
@@ -583,11 +623,16 @@ func (s *EmailService) SendCompanyUserPasswordReset(email, resetToken string) er
 <p style="color:#888;font-size:12px;">このリンクは1時間有効です。心当たりがない場合はこのメールを破棄してください。</p>
 </div>
 </body></html>`, resetURL)
-	return s.sendHTML([]string{email}, "【AI就活エージェント】企業ポータル パスワードの再設定", body)
+	return s.sendHTMLCtx(ctx, []string{email}, "【AI就活エージェント】企業ポータル パスワードの再設定", body)
 }
 
 // SendScoutOfferEmail は学生へスカウト受信通知メールを送る（#1095）。
 func (s *EmailService) SendScoutOfferEmail(toEmail, studentName, companyName, message, appURL string) error {
+	return s.SendScoutOfferEmailContext(context.Background(), toEmail, studentName, companyName, message, appURL)
+}
+
+// SendScoutOfferEmailContext は SendScoutOfferEmail の ctx 付き版。キューのワーカーから呼び、ジョブの ctx（打ち切り・冪等キー）を送信まで通す（SOCAIAGENT-975）。
+func (s *EmailService) SendScoutOfferEmailContext(ctx context.Context, toEmail, studentName, companyName, message, appURL string) error {
 	if strings.TrimSpace(toEmail) == "" {
 		return nil
 	}
@@ -610,7 +655,7 @@ func (s *EmailService) SendScoutOfferEmail(toEmail, studentName, companyName, me
 <p style="color:#888;font-size:12px;">このメールはAI就活エージェントから自動送信されました。</p>
 </div>
 </body></html>`, safeStudent, safeCompany, safeMessage, scoutURL)
-	return s.sendHTML([]string{toEmail}, "【AI就活エージェント】スカウトが届きました", body)
+	return s.sendHTMLCtx(ctx, []string{toEmail}, "【AI就活エージェント】スカウトが届きました", body)
 }
 
 // SendScheduleReminderEmail は予定（締切・面接など）の通知をメールで送る（SOCAIAGENT-603）。

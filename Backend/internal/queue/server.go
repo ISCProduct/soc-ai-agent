@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 
+	"Backend/internal/idempotency"
 	"Backend/internal/logsafe"
 
 	"github.com/hibiken/asynq"
@@ -189,6 +190,17 @@ func (s *Server) Shutdown() {
 	}
 }
 
+// emailIdempotencyContext は、メール送信に渡す冪等キー（ジョブの種別/ジョブ ID）を ctx に載せる（SOCAIAGENT-975）。
+// ジョブ ID は再試行でも変わらないので、前の試行で送れていたメールは Resend がもう一度送らない。
+// キーにはメールアドレス・トークンを入れない。ジョブ ID が分からない（キューの外から呼ばれた）ときは付けない。
+func emailIdempotencyContext(ctx context.Context, taskType string) context.Context {
+	id, ok := asynq.GetTaskID(ctx)
+	if !ok || id == "" {
+		return ctx
+	}
+	return idempotency.WithKey(ctx, taskType+"/"+id)
+}
+
 // legacyUserEmailPayload は SOCAIAGENT-969 より前の学生向けメールのジョブのペイロード（宛先・トークンが平文）。
 // ローリングデプロイ中は旧タスクの API がこの形で積み続け、新タスクのワーカーが取り出す。
 // 宛先は使わず、ID・トークンで新形式と同じ DB の照合を通してから送る。旧形式のジョブが残らなくなったら（次のリリースで）消す。
@@ -211,13 +223,13 @@ func handleUserEmail(taskType string, deliver func(ctx context.Context, userID u
 			return fmt.Errorf("decode payload: %v: %w", err, asynq.SkipRetry)
 		}
 		if p.Sealed == "" {
-			return handleLegacyUserEmail(ctx, taskType, t.Payload(), deliver, legacyByEmail)
+			return handleLegacyUserEmail(emailIdempotencyContext(ctx, taskType), taskType, t.Payload(), deliver, legacyByEmail)
 		}
 		token, err := unseal(p.Sealed, userEmailAAD(taskType, p.UserID))
 		if err != nil {
 			return fmt.Errorf("unseal user_id=%d: %v: %w", p.UserID, err, asynq.SkipRetry)
 		}
-		if err := deliver(ctx, p.UserID, token); err != nil {
+		if err := deliver(emailIdempotencyContext(ctx, taskType), p.UserID, token); err != nil {
 			return fmt.Errorf("send user_id=%d: %s", p.UserID, logsafe.RedactEmails(err.Error()))
 		}
 		return nil
@@ -281,7 +293,7 @@ func handleRegistrationEmail(email UserEmailDeliverer) asynq.HandlerFunc {
 				return fmt.Errorf("unseal registration: %v: %w", err, asynq.SkipRetry)
 			}
 		}
-		if err := email.DeliverRegistrationEmail(ctx, token); err != nil {
+		if err := email.DeliverRegistrationEmail(emailIdempotencyContext(ctx, TaskEmailRegistration), token); err != nil {
 			return fmt.Errorf("send registration: %s", logsafe.RedactEmails(err.Error()))
 		}
 		return nil
@@ -300,7 +312,7 @@ func handleCompanyEmail(taskType string, deliver func(ctx context.Context, compa
 		if err != nil {
 			return fmt.Errorf("unseal company_user_id=%d: %v: %w", p.CompanyUserID, err, asynq.SkipRetry)
 		}
-		if err := deliver(ctx, p.CompanyUserID, token); err != nil {
+		if err := deliver(emailIdempotencyContext(ctx, taskType), p.CompanyUserID, token); err != nil {
 			return fmt.Errorf("send company_user_id=%d: %s", p.CompanyUserID, logsafe.RedactEmails(err.Error()))
 		}
 		return nil
@@ -317,7 +329,7 @@ func handleScoutOffer(scout ScoutOfferDeliverer) asynq.HandlerFunc {
 		if err != nil {
 			return fmt.Errorf("unseal scout_id=%d: %v: %w", p.ScoutID, err, asynq.SkipRetry)
 		}
-		if err := scout.DeliverScoutOffer(ctx, p.ScoutID, p.UserID, message); err != nil {
+		if err := scout.DeliverScoutOffer(emailIdempotencyContext(ctx, TaskEmailScoutOffer), p.ScoutID, p.UserID, message); err != nil {
 			return fmt.Errorf("send scout_id=%d: %s", p.ScoutID, logsafe.RedactEmails(err.Error()))
 		}
 		return nil
