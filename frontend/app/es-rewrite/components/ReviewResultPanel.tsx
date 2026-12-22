@@ -1,4 +1,4 @@
-import { Box, Button, Chip, Divider, IconButton, Paper, Stack, Tooltip, Typography } from '@mui/material'
+import { Box, Button, Chip, CircularProgress, Divider, IconButton, Paper, Stack, Tooltip, Typography } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
 import ContentCopyIcon from '@mui/icons-material/ContentCopy'
 import CheckIcon from '@mui/icons-material/Check'
@@ -28,6 +28,8 @@ type Props = {
   anchoredFeedback: AnchoredFeedbackItem[]
   copied: boolean
   onCopy: (text: string) => void
+  improveLoading?: boolean
+  improveError?: string | null
 }
 
 // ES添削の結果（スコア・形式チェック・フィードバック・企業別アドバイス・改善前後の差分）
@@ -40,6 +42,8 @@ export default function ReviewResultPanel({
   anchoredFeedback,
   copied,
   onCopy,
+  improveLoading = false,
+  improveError = null,
 }: Props) {
   return (
     <Stack spacing={2}>
@@ -110,6 +114,23 @@ export default function ReviewResultPanel({
         <Paper elevation={0} sx={{ p: 3, borderRadius: 2, border: `1px solid ${UI.tint}`, bgcolor: UI.field }}>
           <Typography variant="h6" component="p" sx={{ fontWeight: 700, mb: 1.5 }}>🏢 {reviewedCompany || '志望企業'}への対策アドバイス</Typography>
           <Typography variant="body2" sx={{ color: UI.inkSoft, lineHeight: 1.8, whiteSpace: 'pre-wrap' }}>{reviewResult.company_strategy}</Typography>
+        </Paper>
+      )}
+
+      {improveError && (
+        <Alert severity="warning" role="status">
+          {improveError}
+        </Alert>
+      )}
+
+      {improveLoading && !reviewResult.improved_text && !improveError && (
+        <Paper elevation={0} sx={{ p: 3, borderRadius: 2, border: `1px solid ${UI.ruleSoft}`, bgcolor: UI.field }}>
+          <Stack direction="row" spacing={1.5} alignItems="center" role="status" aria-live="polite">
+            <CircularProgress size={20} aria-hidden />
+            <Typography variant="body2" sx={{ color: UI.inkSoft }}>
+              改善文を作成しています…
+            </Typography>
+          </Stack>
         </Paper>
       )}
 

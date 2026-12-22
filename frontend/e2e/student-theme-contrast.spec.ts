@@ -32,6 +32,13 @@ test.describe('学生画面の配色トークン', () => {
 
   test('ES添削結果: 差分の凡例と本文が線で区別でき、色が表示設定に追従する', async ({ page }) => {
     const improvedText = 'チームで予約システムを開発しました。'
+    await page.route('**/api/es/review/stream', route => route.fulfill({
+      contentType: 'text/event-stream',
+      body: [
+        `data: ${JSON.stringify({ type: 'evaluation', result: { specificity_score: 7, star_score: 6, company_fit_score: null, length_balance_score: 5, feedback: 'fb', improved_text: '' } })}\n\n`,
+        `data: ${JSON.stringify({ type: 'complete', result: { specificity_score: 7, star_score: 6, company_fit_score: null, length_balance_score: 5, feedback: 'fb', improved_text: '改善文' } })}\n\n`,
+      ].join(''),
+    }))
     await page.route('**/api/es/review', route => route.fulfill({ json: {
       specificity_score: 7,
       star_score: 6,

@@ -1,11 +1,13 @@
 """ES添削エンドポイント。"""
 from __future__ import annotations
 
+import json
 import logging
 from concurrent.futures import ThreadPoolExecutor
-from typing import Dict, List, Optional
+from typing import Dict, Generator, List, Optional
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import StreamingResponse
 
 from models import ESReviewModelUsage, ESReviewRequest, ESReviewResponse, ESReviewUsage
 from services import usage_meter
@@ -13,6 +15,12 @@ from services.sanitize import _sanitize_company_name_for_query
 from vector_store import build_cache_key
 
 logger = logging.getLogger("main")
+
+ES_REVIEW_STREAM_ERROR_MESSAGE = "ES添削に失敗しました。時間をおいてもう一度お試しください。"
+ES_REVIEW_IMPROVE_ERROR_MESSAGE = (
+    "改善文の作成に失敗しました。評価結果はそのままご利用いただけます。"
+    "時間をおいて再度お試しください。"
+)
 
 router = APIRouter()
 
@@ -57,6 +65,83 @@ def es_review(request: ESReviewRequest) -> ESReviewResponse:
     return _with_research_usage(response, meter)
 
 
+@router.post("/es/review/stream")
+def es_review_stream(request: ESReviewRequest) -> StreamingResponse:
+    """評価完了後に改善文を待たず evaluation を流し、最後に complete を送る（SOCAIAGENT-1041）。"""
+
+    def generate() -> Generator[str, None, None]:
+        import main as m
+
+        sent_eval = False
+        with usage_meter.metering() as meter:
+            ctx = _es_review_context(request)
+            gen = m._iter_es_review(
+                es_text=request.es_text,
+                question_type=request.question_type,
+                company_name=ctx.safe_company_name,
+                context_docs=ctx.context_docs,
+                company_context_source=ctx.context_source,
+                tech_stack=request.tech_stack,
+                char_limit=request.char_limit,
+                char_limit_mode=request.char_limit_mode,
+                include_feedback_items=request.include_feedback_items,
+                stream_evaluation=True,
+            )
+            try:
+                while True:
+                    phase, partial = next(gen)
+                    if phase != "evaluation":
+                        continue
+                    sent_eval = True
+                    payload = partial.model_dump(mode="json")
+                    payload.pop("usage", None)
+                    yield "data: {}\n\n".format(
+                        json.dumps({"type": "evaluation", "result": payload}, ensure_ascii=False)
+                    )
+            except StopIteration as stop:
+                final = _with_research_usage(stop.value, meter)
+                result = final.model_dump(mode="json")
+                usage = result.pop("usage", None)
+                complete: Dict[str, object] = {"type": "complete", "result": result}
+                if usage is not None:
+                    # Backend が記録する。利用者へは転送しない（complete は Backend で止まる）
+                    complete["usage"] = usage
+                yield "data: {}\n\n".format(json.dumps(complete, ensure_ascii=False))
+            except HTTPException:
+                if sent_eval:
+                    yield "data: {}\n\n".format(
+                        json.dumps(
+                            {"type": "improve_error", "message": ES_REVIEW_IMPROVE_ERROR_MESSAGE},
+                            ensure_ascii=False,
+                        )
+                    )
+                else:
+                    yield "data: {}\n\n".format(
+                        json.dumps(
+                            {"type": "error", "message": ES_REVIEW_STREAM_ERROR_MESSAGE},
+                            ensure_ascii=False,
+                        )
+                    )
+            except Exception as exc:
+                logger.error("es review stream failed error=%s", type(exc).__name__)
+                if sent_eval:
+                    yield "data: {}\n\n".format(
+                        json.dumps(
+                            {"type": "improve_error", "message": ES_REVIEW_IMPROVE_ERROR_MESSAGE},
+                            ensure_ascii=False,
+                        )
+                    )
+                else:
+                    yield "data: {}\n\n".format(
+                        json.dumps(
+                            {"type": "error", "message": ES_REVIEW_STREAM_ERROR_MESSAGE},
+                            ensure_ascii=False,
+                        )
+                    )
+
+    return StreamingResponse(generate(), media_type="text/event-stream")
+
+
 def _with_research_usage(response: ESReviewResponse, meter: usage_meter.UsageMeter) -> ESReviewResponse:
     """添削の usage に、企業情報の取得で使った分のモデルごとの内訳と合計を足す。"""
     extra = usage_meter.usage_payload(meter)
@@ -84,7 +169,16 @@ def _with_research_usage(response: ESReviewResponse, meter: usage_meter.UsageMet
     return response
 
 
-def _es_review(request: ESReviewRequest) -> ESReviewResponse:
+class _ESReviewContext:
+    __slots__ = ("context_docs", "safe_company_name", "context_source")
+
+    def __init__(self, context_docs: List[str], safe_company_name: str, context_source: str) -> None:
+        self.context_docs = context_docs
+        self.safe_company_name = safe_company_name
+        self.context_source = context_source
+
+
+def _es_review_context(request: ESReviewRequest) -> _ESReviewContext:
     import main as m
 
     context_docs: List[str] = []
@@ -146,12 +240,19 @@ def _es_review(request: ESReviewRequest) -> ESReviewResponse:
                 context_docs = [combined[:2000]]
                 context_source = "web_search" if searched else "cache"
 
+    return _ESReviewContext(context_docs, safe_company_name, context_source)
+
+
+def _es_review(request: ESReviewRequest) -> ESReviewResponse:
+    import main as m
+
+    ctx = _es_review_context(request)
     return m._run_es_review(
         es_text=request.es_text,
         question_type=request.question_type,
-        company_name=safe_company_name,
-        context_docs=context_docs,
-        company_context_source=context_source,
+        company_name=ctx.safe_company_name,
+        context_docs=ctx.context_docs,
+        company_context_source=ctx.context_source,
         tech_stack=request.tech_stack,
         char_limit=request.char_limit,
         char_limit_mode=request.char_limit_mode,

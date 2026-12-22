@@ -2387,6 +2387,31 @@ paths:
         "400": { description: 本文が不正 }
         "429": { $ref: "#/components/responses/TooManyRequests" }
 
+  /api/es/review/stream:
+    post:
+      tags: [es]
+      summary: エントリーシートを添削する（段階返却）
+      description: |
+        **未ログインでも使える。** `POST /api/es/review` と同じ入力。
+        Server-Sent Events で、評価（スコア・講評）を改善文より先に `evaluation` イベントで返し、
+        改善文ができたら `complete` で追記する（SOCAIAGENT-1041）。
+        改善文の生成だけ失敗したときは `improve_error` を返し、評価はそのまま使える。
+        `X-User-Token` があれば complete 後に履歴へ保存する（#1531）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ESReviewRequest" }
+      security: []
+      responses:
+        "200":
+          description: SSE ストリーム（evaluation / complete / improve_error / error）
+          content:
+            text/event-stream:
+              schema: { type: string }
+        "400": { description: 本文が不正 }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
   # ── schedule ───────────────────────────────────────
   /api/user/consultations:
     get:

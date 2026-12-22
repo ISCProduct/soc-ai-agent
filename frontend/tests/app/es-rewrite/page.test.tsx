@@ -3,6 +3,7 @@
  */
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import ESRewritePage from '@/app/es-rewrite/page-content'
+import { esReviewStreamFetchMock } from './review-stream-mock'
 
 jest.mock('next/navigation', () => ({
   useRouter: () => ({ push: jest.fn() }),
@@ -77,7 +78,7 @@ describe('ESRewritePage 企業適合性の表示 (#1524)', () => {
   }
 
   const review = async (result: Record<string, unknown>, company?: string) => {
-    ;(global.fetch as jest.Mock).mockResolvedValue({ ok: true, json: async () => result })
+    ;(global.fetch as jest.Mock).mockResolvedValue(esReviewStreamFetchMock(result))
     render(<ESRewritePage />)
     fireEvent.click(screen.getByRole('button', { name: 'ES添削' }))
     fireEvent.change(screen.getByPlaceholderText(/チームで開発した経験があります/), {
@@ -282,14 +283,11 @@ describe('ESRewritePage 設問の文字数上限 (#1523)', () => {
   }
 
   it('入力した上限とモードを添削リクエストへ載せる', async () => {
-    ;(global.fetch as jest.Mock).mockResolvedValue({
-      ok: true,
-      json: async () => ({
+    ;(global.fetch as jest.Mock).mockResolvedValue(esReviewStreamFetchMock({
         specificity_score: 7, star_score: 6, length_balance_score: 5,
         feedback: 'f', improved_text: 'あ'.repeat(390),
         improved_text_length: 390, char_limit_satisfied: true,
-      }),
-    })
+      }))
     setup('ES添削')
     fireEvent.change(screen.getByLabelText(/設問の文字数上限/), { target: { value: '400' } })
     fireEvent.click(screen.getByRole('button', { name: '400字程度' }))
@@ -322,14 +320,11 @@ describe('ESRewritePage 設問の文字数上限 (#1523)', () => {
   })
 
   it('収まらなかったときは切り詰めず、収まらなかったことを伝える', async () => {
-    ;(global.fetch as jest.Mock).mockResolvedValue({
-      ok: true,
-      json: async () => ({
+    ;(global.fetch as jest.Mock).mockResolvedValue(esReviewStreamFetchMock({
         specificity_score: 7, star_score: 6, length_balance_score: 5,
         feedback: 'f', improved_text: 'あ'.repeat(520),
         improved_text_length: 520, char_limit_satisfied: false,
-      }),
-    })
+      }))
     setup('ES添削')
     fireEvent.change(screen.getByLabelText(/設問の文字数上限/), { target: { value: '400' } })
     fireEvent.click(screen.getByRole('button', { name: '添削する' }))
@@ -340,14 +335,11 @@ describe('ESRewritePage 設問の文字数上限 (#1523)', () => {
   })
 
   it('上限未指定なら char_limit を送らず、警告も出さない', async () => {
-    ;(global.fetch as jest.Mock).mockResolvedValue({
-      ok: true,
-      json: async () => ({
+    ;(global.fetch as jest.Mock).mockResolvedValue(esReviewStreamFetchMock({
         specificity_score: 7, star_score: 6, length_balance_score: 5,
         feedback: 'f', improved_text: 'あ'.repeat(250),
         improved_text_length: 250, char_limit_satisfied: null,
-      }),
-    })
+      }))
     setup('ES添削')
     fireEvent.click(screen.getByRole('button', { name: '添削する' }))
 
@@ -361,15 +353,12 @@ describe('ESRewritePage 設問の文字数上限 (#1523)', () => {
   })
 
   it('改善文が元より短いときは、提出前に見比べるよう伝える', async () => {
-    ;(global.fetch as jest.Mock).mockResolvedValue({
-      ok: true,
-      json: async () => ({
+    ;(global.fetch as jest.Mock).mockResolvedValue(esReviewStreamFetchMock({
         specificity_score: 7, star_score: 6, length_balance_score: 5,
         feedback: 'f', improved_text: 'あ'.repeat(360),
         improved_text_length: 360, char_limit_satisfied: null,
         improved_length_satisfied: false,
-      }),
-    })
+      }))
     setup('ES添削')
     fireEvent.click(screen.getByRole('button', { name: '添削する' }))
 
@@ -384,15 +373,12 @@ describe('ESRewritePage 設問の文字数上限 (#1523)', () => {
     ['null', null],
     ['true', true],
   ])('improved_length_satisfied が %s のときは短さの警告を出さない', async (_label, value) => {
-    ;(global.fetch as jest.Mock).mockResolvedValue({
-      ok: true,
-      json: async () => ({
+    ;(global.fetch as jest.Mock).mockResolvedValue(esReviewStreamFetchMock({
         specificity_score: 7, star_score: 6, length_balance_score: 5,
         feedback: 'f', improved_text: 'あ'.repeat(250),
         improved_text_length: 250, char_limit_satisfied: null,
         improved_length_satisfied: value,
-      }),
-    })
+      }))
     setup('ES添削')
     fireEvent.click(screen.getByRole('button', { name: '添削する' }))
 
@@ -401,14 +387,11 @@ describe('ESRewritePage 設問の文字数上限 (#1523)', () => {
   })
 
   it('キーが無いときは短さの警告を出さない', async () => {
-    ;(global.fetch as jest.Mock).mockResolvedValue({
-      ok: true,
-      json: async () => ({
+    ;(global.fetch as jest.Mock).mockResolvedValue(esReviewStreamFetchMock({
         specificity_score: 7, star_score: 6, length_balance_score: 5,
         feedback: 'f', improved_text: 'あ'.repeat(250),
         improved_text_length: 250, char_limit_satisfied: null,
-      }),
-    })
+      }))
     setup('ES添削')
     fireEvent.click(screen.getByRole('button', { name: '添削する' }))
 
@@ -417,15 +400,12 @@ describe('ESRewritePage 設問の文字数上限 (#1523)', () => {
   })
 
   it('字数が0でも短いと分かっているときは警告だけ出す', async () => {
-    ;(global.fetch as jest.Mock).mockResolvedValue({
-      ok: true,
-      json: async () => ({
+    ;(global.fetch as jest.Mock).mockResolvedValue(esReviewStreamFetchMock({
         specificity_score: 7, star_score: 6, length_balance_score: 5,
         feedback: 'f', improved_text: '',
         improved_text_length: 0, char_limit_satisfied: null,
         improved_length_satisfied: false,
-      }),
-    })
+      }))
     setup('ES添削')
     fireEvent.click(screen.getByRole('button', { name: '添削する' }))
 
@@ -452,16 +432,13 @@ describe('ESRewritePage 設問の文字数上限 (#1523)', () => {
   })
 
   it('改善文が目標より長いときは、短さの警告ではなく削る案内を出す', async () => {
-    ;(global.fetch as jest.Mock).mockResolvedValue({
-      ok: true,
-      json: async () => ({
+    ;(global.fetch as jest.Mock).mockResolvedValue(esReviewStreamFetchMock({
         specificity_score: 7, star_score: 6, length_balance_score: 5,
         feedback: 'f', improved_text: 'あ'.repeat(40),
         improved_text_length: 40, char_limit_satisfied: null,
         improved_length_satisfied: false,
         improved_length_issue: 'long',
-      }),
-    })
+      }))
     setup('ES添削')
     fireEvent.click(screen.getByRole('button', { name: '添削する' }))
 
@@ -517,7 +494,7 @@ describe('ESRewritePage 前回との差分 (#1531)', () => {
   }
 
   const reviewWith = async (result: Record<string, unknown>) => {
-    ;(global.fetch as jest.Mock).mockResolvedValue({ ok: true, json: async () => result })
+    ;(global.fetch as jest.Mock).mockResolvedValue(esReviewStreamFetchMock(result))
     render(<ESRewritePage />)
     fireEvent.click(screen.getByRole('button', { name: 'ES添削' }))
     fireEvent.change(screen.getByPlaceholderText(/チームで開発した経験があります/), {
@@ -537,7 +514,7 @@ describe('ESRewritePage 前回との差分 (#1531)', () => {
 
 
   it('設問を送信本文に載せる', async () => {
-    ;(global.fetch as jest.Mock).mockResolvedValue({ ok: true, json: async () => baseResult })
+    ;(global.fetch as jest.Mock).mockResolvedValue(esReviewStreamFetchMock(baseResult))
     render(<ESRewritePage />)
     fireEvent.click(screen.getByRole('button', { name: 'ES添削' }))
     fireEvent.change(screen.getByPlaceholderText(/チームで開発した経験があります/), {
@@ -592,9 +569,7 @@ describe('ESRewritePage 差分と指摘アンカー (#1532)', () => {
 
 
   it('原文と改善文の追加・削除を示し、指摘から添削時の原文へ移動できる', async () => {
-    ;(global.fetch as jest.Mock).mockResolvedValue({
-      ok: true,
-      json: async () => ({
+    ;(global.fetch as jest.Mock).mockResolvedValue(esReviewStreamFetchMock({
         specificity_score: 7,
         star_score: 6,
         company_fit_score: null,
@@ -609,8 +584,7 @@ describe('ESRewritePage 差分と指摘アンカー (#1532)', () => {
             suggestion: 'どのように取り組んだかを書きましょう。',
           },
         ],
-      }),
-    })
+      }))
 
     render(<ESRewritePage />)
     fireEvent.click(screen.getByRole('button', { name: 'ES添削' }))
@@ -638,9 +612,7 @@ describe('ESRewritePage 差分と指摘アンカー (#1532)', () => {
   it('差分が簡易表示になる場合はその旨を通知する', async () => {
     const original = '。'.repeat(2100)
     const improved = '、'.repeat(2100)
-    ;(global.fetch as jest.Mock).mockResolvedValue({
-      ok: true,
-      json: async () => ({
+    ;(global.fetch as jest.Mock).mockResolvedValue(esReviewStreamFetchMock({
         specificity_score: 7,
         star_score: 6,
         company_fit_score: null,
@@ -648,8 +620,7 @@ describe('ESRewritePage 差分と指摘アンカー (#1532)', () => {
         feedback: 'フィードバック',
         improved_text: improved,
         feedback_items: [],
-      }),
-    })
+      }))
 
     render(<ESRewritePage />)
     fireEvent.click(screen.getByRole('button', { name: 'ES添削' }))
@@ -664,9 +635,7 @@ describe('ESRewritePage 差分と指摘アンカー (#1532)', () => {
   })
 
   it('変更がない場合は差分がないことを通知する', async () => {
-    ;(global.fetch as jest.Mock).mockResolvedValue({
-      ok: true,
-      json: async () => ({
+    ;(global.fetch as jest.Mock).mockResolvedValue(esReviewStreamFetchMock({
         specificity_score: 7,
         star_score: 6,
         company_fit_score: null,
@@ -674,8 +643,7 @@ describe('ESRewritePage 差分と指摘アンカー (#1532)', () => {
         feedback: 'フィードバック',
         improved_text: '文章はそのままです。',
         feedback_items: [],
-      }),
-    })
+      }))
 
     render(<ESRewritePage />)
     fireEvent.click(screen.getByRole('button', { name: 'ES添削' }))
@@ -698,7 +666,7 @@ describe('ESRewritePage 形式チェックの表示 (#1530)', () => {
   }
 
   const review = async (result: Record<string, unknown>) => {
-    ;(global.fetch as jest.Mock).mockResolvedValue({ ok: true, json: async () => result })
+    ;(global.fetch as jest.Mock).mockResolvedValue(esReviewStreamFetchMock(result))
     render(<ESRewritePage />)
     fireEvent.click(screen.getByRole('button', { name: 'ES添削' }))
     fireEvent.change(screen.getByPlaceholderText(/チームで開発した経験があります/), {
@@ -725,7 +693,7 @@ describe('ESRewritePage 形式チェックの表示 (#1530)', () => {
     })
     expect(screen.getByText('必ず直す')).toBeInTheDocument()
     expect(screen.getByText('「すごく」')).toBeInTheDocument()
-    expect(screen.getByText('直し方: とても・非常に')).toBeInTheDocument()
+    expect(screen.getByText(/直し方:\s*とても・非常に/)).toBeInTheDocument()
   })
 
   it('format_findings が無い古い応答では「必ず直す」を出さない', async () => {
@@ -745,7 +713,7 @@ describe('ESRewritePage 測定できなかった評価 (SOCAIAGENT-662)', () => 
   }
 
   const reviewWith = async (result: Record<string, unknown>) => {
-    ;(global.fetch as jest.Mock).mockResolvedValue({ ok: true, json: async () => result })
+    ;(global.fetch as jest.Mock).mockResolvedValue(esReviewStreamFetchMock(result))
     render(<ESRewritePage />)
     fireEvent.click(screen.getByRole('button', { name: 'ES添削' }))
     fireEvent.change(screen.getByPlaceholderText(/チームで開発した経験があります/), {
