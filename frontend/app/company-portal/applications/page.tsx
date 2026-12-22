@@ -5,6 +5,7 @@ import { formatDate as formatLocaleDate } from '@/lib/i18n/format'
 import { useRouter } from 'next/navigation'
 import {
   Alert,
+  AlertTitle,
   Box,
   Button,
   Paper,
@@ -75,7 +76,11 @@ export default function CompanyPortalApplicationsPage() {
   const [offset, setOffset] = useState(0)
   const [status, setStatus] = useState('')
   const [counts, setCounts] = useState<Record<string, number>>({})
+  // 操作（ステータス変更など）の失敗。一覧は消さない
   const [error, setError] = useState('')
+  // 一覧の取得の失敗（SOCAIAGENT-1015）。このときは「応募はまだありません」も古い一覧も出さず、再読み込みだけを出す
+  const [loadError, setLoadError] = useState('')
+  const [retrying, setRetrying] = useState(false)
   const [updatingId, setUpdatingId] = useState<number | null>(null)
   const [view, setView] = useState<View>('list')
   const [resumeApplication, setResumeApplication] = useState<number | null>(null)
@@ -104,12 +109,23 @@ export default function CompanyPortalApplicationsPage() {
       if (seq !== requestSeq.current) return
       setItems(res.applications ?? [])
       setTotal(res.total)
+      setLoadError('')
+      // 取り直せたら、前の操作の失敗も消す（今までどおり）
       setError('')
     } catch (e) {
       if (seq !== requestSeq.current) return
-      setError(e instanceof Error ? e.message : '応募者を取得できませんでした')
+      setLoadError((e instanceof Error && e.message) || '時間をおいて再読み込みしてください。')
     }
   }, [])
+
+  const retryLoad = async () => {
+    setRetrying(true)
+    try {
+      await load(offset, status)
+    } finally {
+      setRetrying(false)
+    }
+  }
 
   useEffect(() => {
     const stored = companyAuthService.getStoredUser()
@@ -215,6 +231,20 @@ export default function CompanyPortalApplicationsPage() {
           {notice}
         </Alert>
       )}
+      {loadError && (
+        <Alert
+          severity="error"
+          sx={{ mb: 2 }}
+          action={
+            <Button color="inherit" size="small" disabled={retrying} onClick={() => void retryLoad()}>
+              再読み込み
+            </Button>
+          }
+        >
+          <AlertTitle>応募を取得できませんでした</AlertTitle>
+          <span>{loadError}</span>
+        </Alert>
+      )}
 
       <ToggleButtonGroup
         exclusive
@@ -243,7 +273,8 @@ export default function CompanyPortalApplicationsPage() {
         />
       )}
 
-      {items.length === 0 && status ? (
+      {/* 取得に失敗したときは「応募はまだありません」と誤解させない。古い一覧も出さない */}
+      {loadError ? null : items.length === 0 && status ? (
         <Paper
           elevation={0}
           sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '4px' }}
@@ -369,7 +400,7 @@ export default function CompanyPortalApplicationsPage() {
         </Paper>
       )}
 
-      {total > PAGE_SIZE && (
+      {!loadError && total > PAGE_SIZE && (
         <Box sx={{ mt: 2, display: 'flex', gap: 1, alignItems: 'center' }}>
           <Button
             size="small"
