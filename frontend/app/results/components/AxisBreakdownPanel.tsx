@@ -118,6 +118,12 @@ export default function AxisBreakdownPanel({ matchId, cache }: Props) {
           {data.axes.map((a) => <AxisTableRow key={a.key} row={a} />)}
         </tbody>
       </Box>
+      {data.axes.some((a) => a.user_score !== null && a.assessment_only === true) && (
+        // 対話で測った軸と、適性検査だけの軸を見分けられるようにする（SOCAIAGENT-1033）
+        <Typography variant="caption" component="p" sx={{ color: UI.inkFaint, mt: 1 }}>
+          「適性検査のみ」の軸は、AI との対話ではまだ測れておらず、適性検査の結果だけの値です。
+        </Typography>
+      )}
       {data.axes.some((a) => a.company_weight === 0) && (
         <Typography variant="caption" component="p" sx={{ color: UI.inkFaint, mt: 1 }}>
           企業の重視度が 0 の軸は、一致度を「—」にしています。
@@ -150,7 +156,12 @@ function AxisTableRow({ row }: { row: AxisRow }) {
   return (
     <tr>
       <th scope="row" style={{ fontWeight: 400 }}>{axisLabel(row.key, row.label)}</th>
-      <td className="num">{measured ? row.user_score : '未計測'}</td>
+      <td className="num">
+        {measured ? row.user_score : '未計測'}
+        {measured && row.assessment_only === true && (
+          <Box component="span" sx={{ display: 'block', color: UI.inkSoft }}>適性検査のみ</Box>
+        )}
+      </td>
       <td className="num">{row.company_weight}</td>
       <td className="num">{showMatch ? Math.round(row.match as number) : '—'}</td>
       <td className="bar" aria-hidden="true">

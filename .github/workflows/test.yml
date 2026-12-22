@@ -25,7 +25,8 @@ jobs:
   test-backend:
     name: Go Unit Tests
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # テストは -race 付きで7〜9分かかり、10分では develop を取り込んだ PR が打ち切られていた(2026-12-22)。
+    timeout-minutes: 15
 
     defaults:
       run:

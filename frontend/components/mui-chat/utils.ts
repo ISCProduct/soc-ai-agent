@@ -387,8 +387,16 @@ export function historyToMessages(history: ChatHistoryEntry[] | null | undefined
 export const HISTORY_COMPLETION_MARKERS = [
   '分析が完了しました',
   '全てのフェーズが完了',
+  // 旧文言（SOCAIAGENT-1012 で「最適」をやめる前の完了の案内）。過去の履歴を完了扱いにするため残す
   '最適な企業をマッチング',
 ] as const
+
+/**
+ * 診断完了の案内（SOCAIAGENT-1012。バックエンドの chatCompletionMessage と同じ文）。
+ * 推薦は AI の推定なので「最適」と断定しない。先頭の「分析が完了しました」は完了の目印なので変えない。
+ */
+export const CHAT_COMPLETION_MESSAGE =
+  '分析が完了しました。回答と希望条件に近い企業を選びました。「結果を見る」から詳細を確認できます。'
 
 /** 分析完了の案内か */
 export function isHistoryCompletionMessage(content: string | undefined | null): boolean {

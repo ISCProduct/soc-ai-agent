@@ -99,7 +99,7 @@ export function ChatInputBar({
             結果を見る
           </Button>
           <Typography variant="caption" display="block" sx={{ mt: 1 }} color="text.secondary">
-            あなたに最適な企業をマッチングしました
+            回答と希望条件に近い企業を選びました
           </Typography>
         </Box>
       ) : (
