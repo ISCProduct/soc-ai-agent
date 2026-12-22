@@ -1,6 +1,7 @@
 """企業ヒント・企業コンテキストエンドポイント。"""
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from fastapi import APIRouter, HTTPException
@@ -22,8 +23,6 @@ router = APIRouter()
 
 @router.post("/company/hints", response_model=CompanyHintsResponse)
 async def company_hints(request: CompanyHintsRequest) -> CompanyHintsResponse:
-    import asyncio
-
     import main as m
 
     # 入力値サニタイズ（#331: クエリインジェクション対策）
@@ -121,7 +120,9 @@ async def upsert_company_context(request: CompanyContextRequest) -> CompanyConte
         targets = []
     keys_updated = 0
     for doc_type, role in targets:
-        upsert_by_doc_type(
+        # Chroma への書き込みは同期でブロックするので別スレッドで行う（SOCAIAGENT-1039）
+        await asyncio.to_thread(
+            upsert_by_doc_type,
             company=safe_company,
             role=role,
             doc_type=doc_type,

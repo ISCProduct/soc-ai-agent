@@ -6,6 +6,7 @@ Backend から呼ばれ、学生プロフィールのベクトル登録・検索
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 
@@ -74,7 +75,7 @@ async def student_index(request: StudentIndexRequest) -> dict:
     """学生プロフィールをベクトル化して登録・更新する。"""
     try:
         embedding = (await embed_texts([request.text]))[0]
-        upsert_student(request.user_id, request.text, embedding)
+        await asyncio.to_thread(upsert_student, request.user_id, request.text, embedding)
     except HTTPException:
         raise
     except Exception as exc:
@@ -91,7 +92,7 @@ async def student_query(request: StudentQueryRequest) -> StudentQueryResponse:
     try:
         embedding = (await embed_texts([request.query]))[0]
         min_score = request.min_score if request.min_score is not None else default_min_score()
-        hits = query_students(embedding, top_k, min_score)
+        hits = await asyncio.to_thread(query_students, embedding, top_k, min_score)
     except HTTPException:
         raise
     except Exception as exc:

@@ -4,6 +4,7 @@ patch("main.embed_texts") 互換のため実行時に main を参照する。
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import os
@@ -74,8 +75,10 @@ async def get_cached_context(
     """
     try:
         query_emb = await _query_embedding(query)
-        return get_cached_documents(
-            cache_key, query_emb, n_results=5, allow_company_fallback=allow_company_fallback
+        # Chroma(HttpClient) は同期でブロックするので、イベントループを止めないよう別スレッドで呼ぶ(SOCAIAGENT-1039)
+        return await asyncio.to_thread(
+            get_cached_documents,
+            cache_key, query_emb, n_results=5, allow_company_fallback=allow_company_fallback,
         )
     except Exception as exc:
         logger.exception("chromadb get failed key=%s error=%s", cache_key, exc)
@@ -102,7 +105,8 @@ async def set_cached_context(
         chunked, embeddings = await split_and_embed(docs, m.embed_texts)
         if not chunked.chunks:
             return
-        set_cached_documents(
+        await asyncio.to_thread(
+            set_cached_documents,
             cache_key, chunked.chunks, embeddings, source=source, doc_type=doc_type,
             context_type=context_type, groups=chunked.groups,
         )
