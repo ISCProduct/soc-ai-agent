@@ -34,6 +34,7 @@ describe('consumeEsReviewStream', () => {
 
   it('improve_error で評価は残し改善側だけ知らせる', async () => {
     let improved = false
+    const onImproveError = jest.fn()
     const res = sseResponse([
       `data: ${JSON.stringify({
         type: 'evaluation',
@@ -45,8 +46,30 @@ describe('consumeEsReviewStream', () => {
     await consumeEsReviewStream(res, {
       onEvaluation: () => undefined,
       onComplete: () => { improved = true },
-      onImproveError: (msg) => { expect(msg).toBe('改善失敗') },
+      onImproveError,
     })
+    expect(onImproveError).toHaveBeenCalledTimes(1)
+    expect(onImproveError).toHaveBeenCalledWith('改善失敗')
     expect(improved).toBe(false)
+  })
+
+  it('日本語の文字の途中でチャンクが切れても文字化けしない', async () => {
+    const bytes = new TextEncoder().encode(
+      `data: ${JSON.stringify({ type: 'complete', result: { feedback: '評価の講評です' } })}\n\n`,
+    )
+    const cut = bytes.indexOf(0xe8) + 1 // 「評」の第1バイトの直後
+    const res = new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(bytes.slice(0, cut))
+          controller.enqueue(bytes.slice(cut))
+          controller.close()
+        },
+      }),
+      { status: 200 },
+    )
+    const onComplete = jest.fn()
+    await consumeEsReviewStream(res, { onEvaluation: () => undefined, onComplete, onImproveError: () => undefined })
+    expect(onComplete.mock.calls[0][0].feedback).toBe('評価の講評です')
   })
 })
