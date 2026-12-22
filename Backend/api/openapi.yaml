@@ -75,6 +75,8 @@ tags:
     description: アプリ内通知（締切・選考結果・スカウト・先生の案内）
   - name: google-calendar
     description: Google カレンダー連携
+  - name: scheduling
+    description: 面接の日程調整（学生が候補を選ぶ）
   - name: admin-companies
     description: 管理画面の企業カタログ・求人・面接質問
   - name: admin-crawl
@@ -868,6 +870,44 @@ components:
           type: string
           description: https かつプロバイダの正規ホスト（zoom.us とそのサブドメイン / meet.google.com）の URL だけを保存する。
         created_at: { type: string, format: date-time }
+    SchedulingSlot:
+      type: object
+      properties:
+        id: { type: integer }
+        start_at: { type: string, format: date-time }
+        end_at: { type: string, format: date-time }
+    SchedulingRequest:
+      type: object
+      description: 面接の日程調整（SOCAIAGENT-923）。
+      properties:
+        id: { type: integer }
+        stage: { type: string, enum: [first, second, final] }
+        duration_min: { type: integer }
+        status: { type: string, enum: [open, confirmed, cancelled] }
+        interviewer_ids: { type: array, items: { type: integer } }
+        slots: { type: array, items: { $ref: "#/components/schemas/SchedulingSlot" } }
+        confirmed_slot: { $ref: "#/components/schemas/SchedulingSlot" }
+        created_at: { type: string, format: date-time }
+        confirmed_at: { type: string, format: date-time }
+    SchedulingHours:
+      type: object
+      description: 面接を入れてよい時間帯（企業ごと。SOCAIAGENT-923）。
+      required: [weekdays, start, end, time_zone]
+      properties:
+        weekdays: { type: array, items: { type: integer, minimum: 0, maximum: 6 } }
+        start: { type: string, example: "09:00" }
+        end: { type: string, example: "18:00" }
+        time_zone: { type: string, example: Asia/Tokyo }
+    StudentScheduling:
+      type: object
+      description: 学生に見せる面接の日程調整（SOCAIAGENT-923）。
+      properties:
+        company_name: { type: string }
+        stage: { type: string, enum: [first, second, final] }
+        duration_min: { type: integer }
+        status: { type: string, enum: [open, confirmed, cancelled, expired] }
+        slots: { type: array, items: { $ref: "#/components/schemas/SchedulingSlot" } }
+        confirmed_slot: { $ref: "#/components/schemas/SchedulingSlot" }
 paths:
   # ── auth（認証不要）────────────────────────────────
   /api/auth/request-registration:
@@ -2828,6 +2868,63 @@ paths:
         "200": { description: 解除した }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
+
+  # ── scheduling（学生の面接日程の選択。SOCAIAGENT-923）─────
+  /api/scheduling/{token}:
+    get:
+      tags: [scheduling]
+      summary: 企業から届いた面接の候補日時を見る
+      description: |
+        リンクのトークンは応募した学生本人のセッションでしか使えない。他人の応募・存在しないトークンはどちらも 404。
+        status は open / confirmed / cancelled / expired（候補がすべて過ぎた）。open のときだけ今より後の候補を返す。
+      security: [{ userToken: [] }]
+      parameters:
+        - { in: path, name: token, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: 候補
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StudentScheduling" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: 日程調整が無い・本人の応募でない }
+
+  /api/scheduling/{token}/confirm:
+    post:
+      tags: [scheduling]
+      summary: 候補を選んで面接を確定する
+      description: |
+        枠を押さえ（同じ面接官を含む確定済み・確定中の枠と重なれば 409）、面接官全員の空きを確かめ直し（埋まっていれば 409）、
+        面接官のカレンダーに Google Meet 付きの予定を作り、選考の面接（SOCAIAGENT-911）を作る。
+        確定済み・確定中・取り消し・選考終了・開始まで 1 時間を切った枠も 409。途中で失敗したら予定を消して未確定に戻す。
+      security: [{ userToken: [] }]
+      parameters:
+        - { in: path, name: token, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [slot_id]
+              properties:
+                slot_id: { type: integer }
+      responses:
+        "200":
+          description: 確定した日程調整
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StudentScheduling" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: 日程調整が無い・本人の応募でない }
+        "409":
+          description: 選んだ枠が埋まった・確定済み・取り消し・選考終了
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+        "502": { description: カレンダーの API が失敗した }
 
   # ── admin: 企業管理・クロール・ベクトル ──────────────
   /api/admin/companies:
@@ -7316,6 +7413,117 @@ paths:
         "400": { description: 完了コードが無効・期限切れ・別の面接官が始めた連携 }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "422": { description: 必要な権限が許可されていない・refresh token が返らなかった }
+
+  /api/company-portal/applications/{id}/scheduling:
+    post:
+      tags: [company-portal]
+      summary: 面接官の空き時間から面接の候補を作り、学生に知らせる（SOCAIAGENT-923）
+      description: |
+        **owner のみ実行できる。** interviewer_ids を省略すると自分だけ。面接官全員が Google カレンダーを連携している必要がある。
+        候補は面接を入れてよい時間帯（企業ごと。既定は平日 9〜18 時 JST）の中で、全員が空いている時間から 30 分刻みで最大 40 件
+        （超えるときは空きのある日ごとに同じ数ずつ、その日の中で間をあけて選ぶ）。今から 1 時間以内は候補にしない。
+        同じ応募のまだ確定していない日程調整は取り消す。カレンダーの API が失敗したら 502（空きを仮定しない）。
+      security: [{ companyCookie: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [stage, duration_min, window_from, window_to]
+              properties:
+                stage: { type: string, enum: [first, second, final] }
+                duration_min: { type: integer, minimum: 15, maximum: 180, multipleOf: 15 }
+                window_from: { type: string, format: date-time }
+                window_to: { type: string, format: date-time }
+                interviewer_ids: { type: array, maxItems: 5, items: { type: integer } }
+      responses:
+        "201":
+          description: 作成した日程調整
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SchedulingRequest" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/CompanyOwnerOnly" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+        "502": { description: カレンダーの API が失敗した・連携が切れている }
+    get:
+      tags: [company-portal]
+      summary: 応募の最新の日程調整を返す（SOCAIAGENT-923）
+      security: [{ companyCookie: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: 最新の日程調整（無ければ request は null）
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  request:
+                    nullable: true
+                    allOf: [{ $ref: "#/components/schemas/SchedulingRequest" }]
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { description: 他社の応募 }
+
+  /api/company-portal/scheduling/interviewers:
+    get:
+      tags: [company-portal]
+      summary: 日程調整で選べる面接官（自社の有効な担当者）と、Google カレンダーの連携状況（SOCAIAGENT-923）
+      security: [{ companyCookie: [] }]
+      responses:
+        "200":
+          description: 面接官
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  interviewers:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer }
+                        name: { type: string }
+                        connected: { type: boolean }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/company-portal/scheduling/hours:
+    get:
+      tags: [company-portal]
+      summary: 面接を入れてよい時間帯（企業ごと）を返す（SOCAIAGENT-923）
+      description: 未設定なら平日 9〜18 時（Asia/Tokyo）。weekdays は 0=日〜6=土。
+      security: [{ companyCookie: [] }]
+      responses:
+        "200":
+          description: 時間帯
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SchedulingHours" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    patch:
+      tags: [company-portal]
+      summary: 面接を入れてよい時間帯を保存する（SOCAIAGENT-923。owner のみ）
+      security: [{ companyCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SchedulingHours" }
+      responses:
+        "200":
+          description: 保存した時間帯
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SchedulingHours" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/CompanyOwnerOnly" }
+        "422": { $ref: "#/components/responses/ValidationError" }
 
   /api/company-portal/interview-questions:
     get:

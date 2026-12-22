@@ -791,6 +791,11 @@ func main() {
 		appService, companyRepo, studentSearchRepo,
 	)
 	companyPortalApplicationController.SetSelection(selectionService)
+	// 面接の日程調整（SOCAIAGENT-923）。面接官の空き時間から候補を作り、学生が選んだら予定と面接（911）を作る。
+	schedulingService := calendarsvc.NewSchedulingService(calendarConnectionService, repositories.NewSchedulingRepository(db),
+		appStatusRepo, companyUserRepo, companyRepo, selectionService, notificationService)
+	routes.SetupSchedulingRoutes(api, schedulecontrollers.NewSchedulingController(schedulingService),
+		cfg.CompanyUserSecret, companyUserRepo, cfg.UserSecret, userDeletionService, organizationService)
 	// 企業ポータルの求人管理 (#1321)。既存の CompanyRepository を使い、新しいテーブルは作らない。
 	companyPortalJobController := companycontrollers.NewCompanyPortalJobController(
 		companyportal.NewJobService(companyRepo),

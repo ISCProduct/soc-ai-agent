@@ -35,6 +35,7 @@ import { ListSkeleton } from '@/components/common/ListSkeleton'
 import { SelectionBoard } from '@/components/company-portal/SelectionBoard'
 import { SharedResumeDialog } from '@/components/resume-sharing/SharedResumeDialog'
 import { InterviewDialog } from '@/components/company-portal/InterviewDialog'
+import { SchedulingDialog } from '@/components/company-portal/SchedulingDialog'
 import { RejectDialog } from '@/components/company-portal/RejectDialog'
 import {
   INTERVIEW_STAGES,
@@ -81,6 +82,9 @@ export default function CompanyPortalApplicationsPage() {
   const [resumeApplication, setResumeApplication] = useState<number | null>(null)
   const [rejecting, setRejecting] = useState<Rejecting | null>(null)
   const [scheduling, setScheduling] = useState<ApplicationListItem | null>(null)
+  // カレンダーの空き時間からの日程調整（SOCAIAGENT-923）
+  const [autoScheduling, setAutoScheduling] = useState<ApplicationListItem | null>(null)
+  const [myUserId, setMyUserId] = useState<number | null>(null)
   const [notice, setNotice] = useState('')
   const requestSeq = useRef(0)
 
@@ -125,6 +129,7 @@ export default function CompanyPortalApplicationsPage() {
         // 選考ステータスの変更は owner のみ。サーバー側でも弾くが、
         // 操作できないものを見せない。
         setIsOwner(me.role === 'owner')
+        setMyUserId(me.company_user_id)
         return Promise.all([load(0, initial), loadCounts()])
       })
       .catch(() => {
@@ -287,6 +292,7 @@ export default function CompanyPortalApplicationsPage() {
           onMove={(item, next) => void onMoveStage(item, next)}
           onReject={(item) => setRejecting({ item, via: 'stage' })}
           onSchedule={setScheduling}
+          onAutoSchedule={setAutoScheduling}
         />
       ) : (
         <Paper
@@ -409,6 +415,20 @@ export default function CompanyPortalApplicationsPage() {
           studentLabel={rejecting.item.student_name || '非公開の学生'}
           onClose={() => setRejecting(null)}
           onConfirm={(at) => onReject(rejecting, at)}
+        />
+      )}
+      {autoScheduling && (
+        <SchedulingDialog
+          key={autoScheduling.id}
+          applicationId={autoScheduling.id}
+          studentLabel={autoScheduling.student_name || '非公開の学生'}
+          defaultStage={defaultInterviewStage(autoScheduling)}
+          myUserId={myUserId}
+          onClose={() => setAutoScheduling(null)}
+          onCreated={(req) => {
+            setAutoScheduling(null)
+            setNotice(`面接の候補を ${req.slots.length} 件作り、学生に知らせました。学生が選ぶと面接が確定し、カレンダーに予定が入ります。`)
+          }}
         />
       )}
       {scheduling && (
