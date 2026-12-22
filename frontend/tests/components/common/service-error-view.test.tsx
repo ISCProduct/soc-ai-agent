@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, renderHook, screen } from '@testing-library/react'
 import { ServiceErrorView } from '@/components/common/ServiceErrorView'
 import ServiceErrorPage from '@/app/error/page'
 import AppError from '@/app/error'
@@ -114,5 +114,26 @@ describe('ServiceErrorView', () => {
     render(<ServiceErrorView />)
     fireEvent.click(screen.getByRole('button', { name: 'トップへ' }))
     expect(mockReplace).toHaveBeenCalledWith('/')
+  })
+})
+
+describe('app/not-found', () => {
+  it('存在しないURLでは案内とトップへの導線を出し、ステータスコードは出さない', async () => {
+    const { default: NotFound } = await import('@/app/not-found')
+    render(<NotFound />)
+    expect(screen.getByRole('heading', { level: 1, name: 'ページが見つかりません' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'トップへ' })).toBeInTheDocument()
+    expect(screen.queryByText(/404/)).not.toBeInTheDocument()
+  })
+
+  it('表示中だけサイドバー等の共通ナビを隠し、離れたら戻す', async () => {
+    const { default: NotFound } = await import('@/app/not-found')
+    const { useInterviewSessionActive } = await import('@/app/interview/sessionChrome')
+    const { result } = renderHook(() => useInterviewSessionActive())
+    expect(result.current).toBe(false)
+    const { unmount } = render(<NotFound />)
+    expect(result.current).toBe(true)
+    unmount()
+    expect(result.current).toBe(false)
   })
 })
