@@ -2,6 +2,7 @@ package companyportal
 
 import (
 	"Backend/domain/repository"
+	"Backend/internal/idempotency"
 	"Backend/internal/models"
 	"Backend/internal/services/shared"
 	"context"
@@ -272,12 +273,14 @@ type fakeMailer struct {
 	mu       sync.Mutex
 	sent     int
 	lastBody string
+	lastKey  string // 送信に届いた冪等キー（SOCAIAGENT-975）
 }
 
-func (f *fakeMailer) SendScoutOfferEmail(_, _, _, message, _ string) error {
+func (f *fakeMailer) SendScoutOfferEmailContext(ctx context.Context, _, _, _, message, _ string) error {
 	f.mu.Lock()
 	f.sent++
 	f.lastBody = message
+	f.lastKey = idempotency.Key(ctx)
 	f.mu.Unlock()
 	return nil
 }

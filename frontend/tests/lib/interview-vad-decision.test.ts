@@ -224,3 +224,31 @@ describe('発話の区切り', () => {
     expect(stepVad(state, { rms: 0, now: t0 + PAUSE_MS, canStart: true }).action).toBe('none')
   })
 })
+import { stepBargeIn, type BargeInCandidate } from '@/app/interview/lib/vadDecision'
+
+describe('読み上げ中の発話判定', () => {
+  const frames = (levels: number[], noiseFloor = 0.002, interval = 100) => {
+    let candidate: BargeInCandidate | null = null
+    return levels.map((rms, i) => {
+      const result = stepBargeIn(candidate, { rms, now: i * interval, noiseFloor })
+      candidate = result.candidate
+      return result.confirmed
+    })
+  }
+
+  it('発話が700ms続いたフレームで初めて割り込む', () => {
+    expect(frames(Array(8).fill(0.04))).toEqual([false, false, false, false, false, false, false, true])
+  })
+
+  it('短い相槌、連続しない物音、暗騒音に近い入力では割り込まない', () => {
+    expect(frames([0.08, 0.08, 0, 0, 0.08, 0.08, 0, 0, 0])).not.toContain(true)
+    expect(frames(Array(12).fill(0.04), 0.012)).not.toContain(true)
+    const clicks = Array.from({ length: 100 }, (_, index) => index % 6 === 0 ? 0.08 : 0)
+    expect(frames(clicks, 0.002, 16)).not.toContain(true)
+  })
+
+  it('観測が途切れて戻ったフレームを継続した発話として扱わない', () => {
+    const { candidate } = stepBargeIn(null, { rms: 0.04, now: 0, noiseFloor: 0.002 })
+    expect(stepBargeIn(candidate, { rms: 0.04, now: 900, noiseFloor: 0.002 }).confirmed).toBe(false)
+  })
+})

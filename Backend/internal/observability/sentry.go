@@ -110,6 +110,7 @@ var sensitiveHeaders = map[string]bool{
 	"x-user-token":         true,
 	"x-company-user-token": true,
 	"x-internal-token":     true,
+	"x-resume-view":        true,
 	// CloudFront が本番の全オリジンリクエストへ付ける経路証明トークン(#1407)。
 	// distribution の aliases は `*.shukatsu-ai.jp` を含むため、api ドメインを
 	// CloudFront 経由で叩けば backend にもこのヘッダー付きで届く。漏れると
