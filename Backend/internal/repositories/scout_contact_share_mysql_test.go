@@ -32,6 +32,7 @@ func TestScoutRepository_SharedContactEmails_MySQL(t *testing.T) {
 			company_id BIGINT UNSIGNED NOT NULL,
 			user_id BIGINT UNSIGNED NOT NULL,
 			template_id BIGINT UNSIGNED NULL,
+			job_position_id BIGINT UNSIGNED NULL,
 			sent_by BIGINT UNSIGNED NOT NULL,
 			message TEXT NOT NULL,
 			status VARCHAR(16) NOT NULL DEFAULT 'sent',
