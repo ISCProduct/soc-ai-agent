@@ -41,6 +41,8 @@ python3 automation/company_dataset/generate_listed_candidates.py \
 - 出典は `source_type=edinet`、`source_url` はコードリストの URL です
 - 上場していない企業は、法人番号の一覧（1 行 1 件、`#` からはコメント）を `--numbers` で渡すと足せます。社名・所在地は gBizINFO から法人番号で引くので、`GBIZINFO_API_TOKEN` が必要です。見つからなかった法人番号は最後に表示します
 - 出力は 1. と同じ列なので、そのまま下の取込（dry-run から）に渡せます
+- 取込は、DB にある企業の `source_type` が CSV の行と違うとき、その行を飛ばします。そのため、すでに gBizINFO 由来（`gbizinfo`）で入っている企業には、この CSV（`edinet`）を取り込んでも EDINET の業種は付きません。新しい企業は作られます。dry-run の「取込計画」の行では、こうした企業は企業の「スキップ」の数に入ります（`source_type` が補完で `gbizinfo+scrape` などに変わった企業も同じです）
+- `--numbers` で gBizINFO に問い合わせている途中に、404 以外の誤り（429・5xx など）が出ると、そこで止まり、それまでに引いた分も出力しません。件数の多い一覧は分けて流してください
 
 ## 1.1 IT候補の確認区分
 

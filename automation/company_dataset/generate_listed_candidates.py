@@ -151,8 +151,11 @@ def fetch_gbiz(token: str, number: str) -> Candidate | None:
         raise
     finally:
         time.sleep(1)
+    # 応答の形が想定と違えば（辞書でない・一覧でない）、見つからなかったものとして扱う
+    if not isinstance(payload, dict):
+        return None
     records = payload.get("hojin-infos") or []
-    if not isinstance(records, list) or not records:
+    if not isinstance(records, list) or not records or not isinstance(records[0], dict):
         return None
     record = records[0]
     name = str(record.get("name", "")).strip()

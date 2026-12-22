@@ -153,6 +153,21 @@ urlopen, _ = fake_gbiz({"1000000000009": {"corporate_number": "1000000000006", "
 with mock.patch.object(mod.urllib.request, "urlopen", urlopen), mock.patch.object(mod.time, "sleep", lambda s: None):
     check("返ってきた法人番号が違えば使わない", mod.fetch_gbiz("tok", "1000000000009") is None)
 
+def fake_payload(payload):
+    def urlopen(request, timeout=30):
+        return FakeResponse(json.dumps(payload).encode())
+    return urlopen
+
+
+for label, payload in [("hojin-infos の要素が辞書でない", {"hojin-infos": ["1000000000009"]}),
+                       ("応答が辞書でない", ["1000000000009"])]:
+    with mock.patch.object(mod.urllib.request, "urlopen", fake_payload(payload)), mock.patch.object(mod.time, "sleep", lambda s: None):
+        try:
+            got = mod.fetch_gbiz("tok", "1000000000009")
+            check(f"{label}なら None（例外にしない）", got is None, got)
+        except Exception as exc:  # noqa: BLE001  例外になったら失敗として記録する
+            check(f"{label}なら None（例外にしない）", False, repr(exc))
+
 # --- 合わせ方 ---
 listed = mod.parse_edinet(raw, {"情報・通信業"})
 extra = [mod.Candidate("1000000000001", "別名", "", "", "gbizinfo", "https://example.invalid"),
