@@ -1446,6 +1446,7 @@ paths:
         10軸ごとに `user_score`（まだ診断で測れていない軸は null）・`company_weight`・`match`（100 - 差）を返す。
         `strengths`（あなたも企業も60以上で差が15以内）と `gaps`（企業が60以上で、あなたが20以上下回る）は
         決まった規則で作る文章で、それぞれ3件まで。推薦順位は変えない（自己理解のための説明）。
+        `assessment_only` は、その軸の `user_score` が適性検査だけの値（AI との対話ではまだ測れていない）なら true（SOCAIAGENT-1033）。
       security: [{ userToken: [] }]
       parameters:
         - { in: path, name: id, required: true, schema: { type: integer } }
@@ -1463,6 +1464,7 @@ paths:
         SOCAIAGENT-611。`/api/chat/matches/{id}/axes` の `user_score` と同じ基準（その診断のスコアに適性検査を合流させ、整数に丸めた値）で返す。
         `/api/chat/scores` は合流前のチャット由来の値なので、同じ画面で内訳と並べると数値が食い違う。
         `axes` は10軸の並びで、まだ測れていない軸の `score` は null。本人のスコアだけを返す。
+        `assessment_only` は内訳と同じで、`score` が適性検査だけの値なら true（SOCAIAGENT-1033）。
       security: [{ userToken: [] }]
       parameters:
         - { in: query, name: session_id, required: true, schema: { type: string } }
