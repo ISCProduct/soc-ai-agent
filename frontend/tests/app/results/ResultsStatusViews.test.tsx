@@ -75,8 +75,39 @@ describe('ResultsStatusViews', () => {
     })
   })
 
-  it('no-match ビューを表示する', () => {
-    render(<ResultsNoMatchView onReset={() => {}} />)
-    expect(screen.getByText('適合する企業が見つかりませんでした')).toBeInTheDocument()
+  // SOCAIAGENT-1018: 推薦が 0 件でも行き止まりにせず、理由と、診断を捨てずに進める操作を出す
+  describe('no-match ビュー（企業リストが空）', () => {
+    it('何が無いかと、その理由を出す（エラーの見た目にしない）', () => {
+      render(<ResultsNoMatchView onReset={() => {}} onBackToChat={() => {}} />)
+      expect(screen.getByText('適合する企業が見つかりませんでした')).toBeInTheDocument()
+      expect(screen.getByText(/公開中の企業の中に見つかりませんでした/)).toBeInTheDocument()
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    })
+
+    it('「企業を探す」は企業一覧（/companies）へのリンク', () => {
+      render(<ResultsNoMatchView onReset={() => {}} onBackToChat={() => {}} />)
+      expect(screen.getByRole('link', { name: '企業を探す' })).toHaveAttribute('href', '/companies')
+    })
+
+    it('「AIとの相談を続ける」は相談へ戻り、診断（セッションの記録）を消さない', () => {
+      const onReset = jest.fn()
+      const onBackToChat = jest.fn()
+      render(<ResultsNoMatchView onReset={onReset} onBackToChat={onBackToChat} />)
+      fireEvent.click(screen.getByRole('button', { name: 'AIとの相談を続ける' }))
+      expect(onBackToChat).toHaveBeenCalledTimes(1)
+      expect(onReset).not.toHaveBeenCalled()
+    })
+
+    it('「最初からやり直す」は控えめなテキストのボタンで残し、どうなるかを添える', () => {
+      const onReset = jest.fn()
+      const onBackToChat = jest.fn()
+      render(<ResultsNoMatchView onReset={onReset} onBackToChat={onBackToChat} />)
+      const reset = screen.getByRole('button', { name: '最初からやり直す' })
+      expect(reset).toHaveClass('MuiButton-text')
+      expect(reset).toHaveAccessibleDescription('新しい診断を最初から始めます。今の診断の会話はチャット履歴に残ります。')
+      fireEvent.click(reset)
+      expect(onReset).toHaveBeenCalledTimes(1)
+      expect(onBackToChat).not.toHaveBeenCalled()
+    })
   })
 })
