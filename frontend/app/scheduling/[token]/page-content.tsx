@@ -55,12 +55,12 @@ export default function PageContent({ token }: { token: string }) {
     void load()
   }, [load])
 
-  const confirm = async () => {
+  const confirmSlot = async () => {
     if (selected === null) return
     setConfirming(true)
     setConfirmError('')
     try {
-      setData(await schedulingService.confirm(token, selected))
+      setData(await schedulingService.choose(token, selected))
     } catch (e) {
       setConfirmError(e instanceof Error ? e.message : '確定できませんでした。もう一度お試しください。')
       // 埋まった・確定済みなどは、今の候補を読み直して見せる
@@ -165,7 +165,7 @@ export default function PageContent({ token }: { token: string }) {
                 size="large"
                 sx={{ mt: 3 }}
                 disabled={selected === null || confirming}
-                onClick={() => void confirm()}
+                onClick={() => void confirmSlot()}
               >
                 {confirming ? '確定しています...' : 'この日時で確定する'}
               </Button>

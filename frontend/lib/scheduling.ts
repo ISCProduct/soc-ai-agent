@@ -58,7 +58,7 @@ export const schedulingService = {
   get(token: string): Promise<StudentScheduling> {
     return request<StudentScheduling>(encodeURIComponent(token))
   },
-  confirm(token: string, slotId: number): Promise<StudentScheduling> {
+  choose(token: string, slotId: number): Promise<StudentScheduling> {
     return request<StudentScheduling>(`${encodeURIComponent(token)}/confirm`, {
       method: 'POST',
       body: JSON.stringify({ slot_id: slotId }),

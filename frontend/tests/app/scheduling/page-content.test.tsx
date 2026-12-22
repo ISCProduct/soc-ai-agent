@@ -7,7 +7,7 @@ import { SchedulingError, schedulingService, type StudentScheduling } from '@/li
 
 jest.mock('@/lib/scheduling', () => {
   const actual = jest.requireActual('@/lib/scheduling')
-  return { ...actual, schedulingService: { get: jest.fn(), confirm: jest.fn() } }
+  return { ...actual, schedulingService: { get: jest.fn(), choose: jest.fn() } }
 })
 
 const service = schedulingService as jest.Mocked<typeof schedulingService>
@@ -29,7 +29,7 @@ describe('面接の日時を選ぶ画面', () => {
 
   it('候補を日ごとに出し、選んでから確定する', async () => {
     service.get.mockResolvedValue(open)
-    service.confirm.mockResolvedValue({ ...open, status: 'confirmed', slots: [], confirmed_slot: open.slots[1] })
+    service.choose.mockResolvedValue({ ...open, status: 'confirmed', slots: [], confirmed_slot: open.slots[1] })
     render(<PageContent token="tok" />)
     expect(screen.getByRole('status', { name: '面接の候補日時を読み込み中' })).toBeInTheDocument()
     expect(await screen.findByText('サンプル株式会社 の一次面接（60分）')).toBeInTheDocument()
@@ -38,7 +38,7 @@ describe('面接の日時を選ぶ画面', () => {
     expect(button).toBeDisabled()
     fireEvent.click(screen.getAllByRole('radio')[1])
     fireEvent.click(button)
-    await waitFor(() => expect(service.confirm).toHaveBeenCalledWith('tok', 2))
+    await waitFor(() => expect(service.choose).toHaveBeenCalledWith('tok', 2))
     expect(await screen.findByText('面接の日時が確定しました。')).toBeInTheDocument()
     expect(screen.getByText('1/5（火） 09:00〜10:00')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: '選考管理で参加リンクを見る' })).toHaveAttribute('href', '/applications')
@@ -46,7 +46,7 @@ describe('面接の日時を選ぶ画面', () => {
 
   it('埋まっていたら理由を出し、候補を読み直す', async () => {
     service.get.mockResolvedValueOnce(open).mockResolvedValueOnce({ ...open, slots: [open.slots[1]] })
-    service.confirm.mockRejectedValue(new SchedulingError('選んだ日時は面接官の予定が入ったため選べなくなりました。別の候補を選んでください', 409))
+    service.choose.mockRejectedValue(new SchedulingError('選んだ日時は面接官の予定が入ったため選べなくなりました。別の候補を選んでください', 409))
     render(<PageContent token="tok" />)
     fireEvent.click((await screen.findAllByRole('radio'))[0])
     fireEvent.click(screen.getByRole('button', { name: 'この日時で確定する' }))

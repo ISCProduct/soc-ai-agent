@@ -48,7 +48,7 @@ describe('schedulingService', () => {
       status: 409,
       json: async () => ({ message: '選んだ日時は面接官の予定が入ったため選べなくなりました。' }),
     }) as unknown as typeof fetch
-    const err = await schedulingService.confirm('tok', 3).catch((e: unknown) => e)
+    const err = await schedulingService.choose('tok', 3).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(SchedulingError)
     expect((err as SchedulingError).status).toBe(409)
     expect((err as SchedulingError).message).toBe('選んだ日時は面接官の予定が入ったため選べなくなりました。')
