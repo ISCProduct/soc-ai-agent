@@ -78,7 +78,7 @@ func TestTouchLastLogin_RequiresSamePasswordAndLiveRowMySQL(t *testing.T) {
 func TestTouchLastLogin_SameInstantTwiceMySQL(t *testing.T) {
 	repo, create, load := newUserWriteMySQL(t)
 	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
-	repo.db.Config.NowFunc = func() time.Time { return now }
+	repo.db.NowFunc = func() time.Time { return now }
 	ctx := context.Background()
 
 	u := create(models.User{Password: "h1"})

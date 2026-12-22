@@ -95,6 +95,9 @@ func TestLogin_DoesNotRollBackConcurrentWritesMySQL(t *testing.T) {
 	for _, cost := range []int{bcrypt.MinCost, bcryptCost} {
 		t.Run(fmt.Sprintf("再設定の確定/cost=%d", cost), func(t *testing.T) {
 			user := seedLoginUser(t, app, cost, fmt.Sprintf("reset%d@example.com", cost))
+			// ログインが読む行には、まだ有効な再設定トークンがある。消すのは割り込み（再設定の確定）だけ。
+			// こうしないと、ログインが古い値を書き戻してもトークンは元から無く、下の検査が失敗し得ない（レビュー指摘）
+			setResetToken(t, app, user.ID, fmt.Sprintf("reset-token-%d", cost), time.Now().Add(time.Hour))
 			revokedAt := time.Now().Truncate(time.Second)
 			repo := &interleavingUserRepo{UserRepository: repositories.NewUserRepository(app), hook: func() {
 				// 別の接続で、再設定を確定する（新しいパスワード・トークンの消去・発行済みトークンの失効）
@@ -178,7 +181,7 @@ func TestLogin_ConcurrentSameInstantLoginSucceedsMySQL(t *testing.T) {
 	t.Setenv("USER_SECRET", "user-secret")
 	app, other := openUserRaceMySQL(t)
 	fixed := time.Now().Truncate(time.Millisecond)
-	app.Config.NowFunc = func() time.Time { return fixed }
+	app.NowFunc = func() time.Time { return fixed }
 
 	user := seedLoginUser(t, app, bcryptCost, "same-instant@example.com")
 	repo := &sameInstantLoginRepo{UserRepository: repositories.NewUserRepository(app), other: other, updatedAt: fixed}
