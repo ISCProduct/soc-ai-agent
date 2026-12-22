@@ -37,9 +37,11 @@ type studentScoutItem struct {
 	ID          uint   `json:"id"`
 	CompanyID   uint   `json:"company_id"`
 	CompanyName string `json:"company_name"`
-	Message     string `json:"message"`
-	Status      string `json:"status"`
-	CreatedAt   string `json:"created_at"`
+	// JobTitle は添えられた求人が今も公開中のときだけ入る（SOCAIAGENT-1045）。
+	JobTitle  string `json:"job_title,omitempty"`
+	Message   string `json:"message"`
+	Status    string `json:"status"`
+	CreatedAt string `json:"created_at"`
 	// ContactSharedAt はこの企業へメールアドレスを開示した日時。未開示なら null。
 	ContactSharedAt *string `json:"contact_shared_at"`
 }
@@ -57,6 +59,7 @@ func toStudentScoutItem(v companyportal.StudentScoutView) studentScoutItem {
 		ID:          v.ID,
 		CompanyID:   v.CompanyID,
 		CompanyName: v.CompanyName,
+		JobTitle:    v.JobTitle,
 		Message:     v.Message,
 		Status:      v.Status,
 		CreatedAt:   v.CreatedAt.Format(time.RFC3339),
