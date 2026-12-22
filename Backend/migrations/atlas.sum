@@ -1,4 +1,4 @@
-h1:0mdGnOL8HKKLG/s2aJABT3TgnvbCXFEXX4qyLtiC/ns=
+h1:Bd5XT9eK2OlZMB6mY1rLlPk+dsbzlyEGZc96ENHN8rE=
 000001_init_schema.up.sql h1:7/a/jDWOYKJebsHYFwcxHFTwpMlrRtMNTUDw9MasZUk=
 000002_create_user_refresh_tokens.up.sql h1:TwVBfn19t4a8Ljhh3cdNHHBlYs8ohnAOKGPbYkyof6Y=
 000003_add_withdrawn_users.up.sql h1:/yGy9guVbBsBonDXe6n7eE167F0OKoSBsgBIqFGMIjs=
@@ -135,3 +135,5 @@ h1:0mdGnOL8HKKLG/s2aJABT3TgnvbCXFEXX4qyLtiC/ns=
 20261216100200_shift_edinet_as_of.up.sql h1:jQ/Y337gJTGAyV+HftxpeBmsYo9EzdsqOEgmoe+VMFU=
 20261216140000_create_notification_settings.up.sql h1:TX2zOVfankDkLvyDJuEna6kv5pll16vs2CSjjT94diA=
 20261217005907_create_resume_shares.up.sql h1:bkEBmZLYo3zM2wgXq4exLlaGlc5ILepeCIUd9zbdZbc=
+20261222152718_create_calendar_connections.up.sql h1:DkKaTztS8xBaN9lAZ213Q/fFgRMn/IIun8q9WC4+VPs=
+20261222152719_create_calendar_oauth_states.up.sql h1:NsEPcy+vVjrSdvkEDYst2w8h2JOA5w02z171cwFHDwM=

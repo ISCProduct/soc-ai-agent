@@ -4,7 +4,10 @@ import (
 	"Backend/internal/config"
 	"Backend/internal/controllers/httpapi"
 	"Backend/internal/middleware"
+	"Backend/internal/services/calendar"
 	"Backend/internal/services/schedule"
+	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -16,6 +19,18 @@ import (
 
 type GoogleCalendarController struct {
 	calendarSync *schedule.CalendarSyncService
+	company      companyCalendarCallback
+}
+
+// companyCalendarCallback は企業の面接官の連携のコールバック（*calendar.ConnectionService が満たす。SOCAIAGENT-923）。
+type companyCalendarCallback interface {
+	HandleCallback(ctx context.Context, state, code string) error
+}
+
+// SetCompanyCallback は企業の連携のコールバックの処理を注入する。
+// Google Cloud のリダイレクト URI を増やさないため、企業の連携も同じコールバックを使い、state で振り分ける。
+func (c *GoogleCalendarController) SetCompanyCallback(company companyCalendarCallback) {
+	c.company = company
 }
 
 func NewGoogleCalendarController(calendarSync *schedule.CalendarSyncService) *GoogleCalendarController {
@@ -52,6 +67,11 @@ func (c *GoogleCalendarController) ConnectStart(ctx echo.Context) error {
 // ConnectCallback GET /api/google-calendar/callback
 // GoogleカレンダーOAuthコールバック処理。
 func (c *GoogleCalendarController) ConnectCallback(ctx echo.Context) error {
+	// 企業の連携の state は "company:" で始まる（署名・期限・使い捨ての検証は企業側の処理で行う）。
+	// 期限切れでも企業ポータルへ戻すため、検証の前に振り分ける。
+	if calendar.IsCompanyStatePayload(ctx.QueryParam("state")) {
+		return c.companyCallback(ctx)
+	}
 	userIDStr, ok := middleware.VerifySignedState(ctx.QueryParam("state"))
 	if !ok {
 		log.Printf("[GoogleCalendar] callback: invalid or expired state")
@@ -99,4 +119,30 @@ func (c *GoogleCalendarController) Disconnect(ctx echo.Context) error {
 		return httpapi.InternalError(err)
 	}
 	return ctx.JSON(http.StatusOK, map[string]string{"status": "disconnected"})
+}
+
+// companyCallback は企業の面接官の連携のコールバック。結果は企業ポータルの設定画面へクエリで返す。
+func (c *GoogleCalendarController) companyCallback(ctx echo.Context) error {
+	back := config.AppURL() + "/company-portal/settings"
+	if c.company == nil {
+		return ctx.Redirect(http.StatusTemporaryRedirect, back+"?calendar_error=unavailable")
+	}
+	err := c.company.HandleCallback(ctx.Request().Context(), ctx.QueryParam("state"), ctx.QueryParam("code"))
+	if err == nil {
+		return ctx.Redirect(http.StatusTemporaryRedirect, back+"?calendar_connected=google")
+	}
+	code := "save_failed"
+	switch {
+	case errors.Is(err, calendar.ErrInvalidState):
+		code = "auth_failed"
+	case errors.Is(err, calendar.ErrAuthDenied):
+		code = "denied"
+	case errors.Is(err, calendar.ErrScopeMissing):
+		code = "scope_missing"
+	case errors.Is(err, calendar.ErrNoRefreshToken):
+		code = "no_refresh_token"
+	}
+	// エラーの本文に認可コードやトークンは含まれない（oauth2 の RetrieveError は応答の本文を持つが、トークンは返っていない）。
+	log.Printf("[CompanyCalendar] callback failed code=%s: %v", code, err)
+	return ctx.Redirect(http.StatusTemporaryRedirect, back+"?calendar_error="+code)
 }
