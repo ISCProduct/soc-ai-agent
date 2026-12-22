@@ -5,6 +5,8 @@ import LightbulbIcon from '@mui/icons-material/Lightbulb'
 import { ErrorState } from '@/components/common/ErrorState'
 import { ListSkeleton } from '@/components/common/ListSkeleton'
 import { UI } from '@/lib/design/tokens'
+import { useStudentTheme } from '@/components/providers/MuiProvider'
+import { SELECTION_COLORS } from '../../callTokens'
 import { interviewLimits } from '@/lib/interview'
 import { withStableKeys } from '@/lib/list-keys'
 import { INTERVIEW_STAGES } from '../../interviewStage'
@@ -32,6 +34,9 @@ export default function SelectedCompanyCard({
   onRetryHints,
   onStartInterview,
 }: Props) {
+  const { mode } = useStudentTheme()
+  const colors = SELECTION_COLORS[mode]
+
   return (
     <Box sx={{ position: { md: 'sticky' }, top: 32, display: 'flex', flexDirection: 'column', gap: 3 }}>
       <Paper elevation={0} sx={{ p: 3, borderRadius: 2, border: `1px solid color-mix(in srgb, ${UI.mark} 19%, transparent)`, bgcolor: `color-mix(in srgb, ${UI.mark} 2%, transparent)` }}>
@@ -81,14 +86,19 @@ export default function SelectedCompanyCard({
 
       {/* 企業別面接傾向ヒント */}
       {interviewCompany && (
-        <Paper elevation={0} sx={{ p: 2.5, borderRadius: 2, border: '1px solid #fcd34d', bgcolor: '#fffbeb' }}>
+        <Paper elevation={0} sx={{ p: 2.5, borderRadius: 2, border: '1px solid', borderColor: colors.hintsBorder, bgcolor: colors.hintsBg }}>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1.5 }}>
-            <LightbulbIcon sx={{ fontSize: 18, color: '#d97706' }} />
-            <Typography sx={{ fontWeight: 700, fontSize: 14, color: '#92400e' }}>
+            <LightbulbIcon sx={{ fontSize: 18, color: colors.hintsIcon }} />
+            <Typography sx={{ fontWeight: 700, fontSize: 14, color: colors.hintsTitle }}>
               {interviewCompany.name} の面接傾向
             </Typography>
           </Box>
-          {hintsLoading ? (
+          {interviewCompany.provisional ? (
+            // 企業名の入力中はヒントを読みに行かない（SOCAIAGENT-1030）。「まだありません」と誤解させない
+            <Typography sx={{ fontSize: 12, color: '#92400e' }}>
+              企業名が確定すると、面接傾向を表示します。
+            </Typography>
+          ) : hintsLoading ? (
             <ListSkeleton rows={2} rowHeight={56} label="企業情報を読み込み中..." />
           ) : hintsError ? (
             <ErrorState
@@ -100,30 +110,30 @@ export default function SelectedCompanyCard({
             <Stack spacing={1.5}>
               {companyHints.company_brief ? (
                 <Box>
-                  <Typography sx={{ fontSize: 11, fontWeight: 700, color: '#b45309', mb: 0.5 }}>企業スナップショット（DB）</Typography>
-                  <Typography sx={{ fontSize: 12, color: '#78350f', whiteSpace: 'pre-wrap', lineHeight: 1.5 }}>
+                  <Typography sx={{ fontSize: 11, fontWeight: 700, color: colors.hintsLabel, mb: 0.5 }}>企業スナップショット（DB）</Typography>
+                  <Typography sx={{ fontSize: 12, color: colors.hintsBody, whiteSpace: 'pre-wrap', lineHeight: 1.5 }}>
                     {companyHints.company_brief}
                   </Typography>
                 </Box>
               ) : null}
               {companyHints.style_tags.length > 0 && (
                 <Box>
-                  <Typography sx={{ fontSize: 11, fontWeight: 700, color: '#b45309', mb: 0.5 }}>面接スタイル</Typography>
+                  <Typography sx={{ fontSize: 11, fontWeight: 700, color: colors.hintsLabel, mb: 0.5 }}>面接スタイル</Typography>
                   <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
                     {withStableKeys(companyHints.style_tags).map(({ key, item: tag }) => (
-                      <Chip key={key} label={tag} size="small" sx={{ bgcolor: '#fef3c7', color: '#92400e', fontWeight: 600, fontSize: 11, border: '1px solid #fcd34d' }} />
+                      <Chip key={key} label={tag} size="small" sx={{ bgcolor: colors.hintsTag, color: colors.hintsTitle, fontWeight: 600, fontSize: 11, border: '1px solid', borderColor: colors.hintsBorder }} />
                     ))}
                   </Box>
                 </Box>
               )}
               {companyHints.top_questions.length > 0 && (
                 <Box>
-                  <Typography sx={{ fontSize: 11, fontWeight: 700, color: '#b45309', mb: 0.5 }}>よく聞かれる質問</Typography>
+                  <Typography sx={{ fontSize: 11, fontWeight: 700, color: colors.hintsLabel, mb: 0.5 }}>よく聞かれる質問</Typography>
                   <Stack spacing={0.5}>
                     {withStableKeys(companyHints.top_questions).map(({ key, item: q, index: i }) => (
                       <Box key={key} sx={{ display: 'flex', gap: 1, alignItems: 'flex-start' }}>
                         <Typography sx={{ fontSize: 11, fontWeight: 700, color: UI.mark, minWidth: 16 }}>{i + 1}.</Typography>
-                        <Typography sx={{ fontSize: 12, color: '#78350f', lineHeight: 1.5 }}>{q}</Typography>
+                        <Typography sx={{ fontSize: 12, color: colors.hintsBody, lineHeight: 1.5 }}>{q}</Typography>
                       </Box>
                     ))}
                   </Stack>
@@ -131,7 +141,7 @@ export default function SelectedCompanyCard({
               )}
             </Stack>
           ) : (
-            <Typography sx={{ fontSize: 12, color: '#92400e' }}>
+            <Typography sx={{ fontSize: 12, color: colors.hintsTitle }}>
               この企業の面接傾向はまだありません。面接を始めると、管理者に情報の取得を依頼します。
             </Typography>
           )}

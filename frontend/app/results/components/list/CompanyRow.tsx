@@ -30,7 +30,7 @@ export function CompanyRow({ company, rank, ctx, nameHeading = 'h2' }: { company
           disabled={ctx.favoritingId === company.matchId}
           sx={{ color: company.isFavorited ? UI.flag : UI.inkFaint, width: 44, height: 44 }}
         >
-          {company.isFavorited ? <Favorite sx={{ fontSize: 22 }} /> : <FavoriteBorder sx={{ fontSize: 22 }} />}
+          {company.isFavorited ? <Favorite sx={{ width: 22, height: 22 }} /> : <FavoriteBorder sx={{ width: 22, height: 22 }} />}
         </IconButton>
       </span>
     </Tooltip>
@@ -43,11 +43,11 @@ export function CompanyRow({ company, rank, ctx, nameHeading = 'h2' }: { company
     >
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 1.5 }}>
         <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: { xs: 1.5, md: 1.75 }, minWidth: 0 }}>
-          <Typography aria-hidden sx={{ fontSize: 22, lineHeight: '30px', fontWeight: 700, color: UI.inkFaint, width: 28, flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
+          <Typography variant="h5" component="p" aria-hidden sx={{ lineHeight: 1.35, fontWeight: 700, color: UI.inkFaint, width: 28, flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
             {rank}
           </Typography>
           <Box sx={{ minWidth: 0 }}>
-            <Typography component={nameHeading} sx={{ fontSize: { xs: 18, md: 20 }, lineHeight: '30px', fontWeight: 700 }}>
+            <Typography variant="h6" component={nameHeading} sx={{ lineHeight: 1.65, fontWeight: 700 }}>
               <Box
                 component="button"
                 type="button"
@@ -57,7 +57,7 @@ export function CompanyRow({ company, rank, ctx, nameHeading = 'h2' }: { company
                 {company.name}
               </Box>
             </Typography>
-            <Typography sx={{ fontSize: 14, lineHeight: '22px', color: UI.inkSoft }}>{buildMetaLine(company)}</Typography>
+            <Typography variant="caption" component="p" sx={{ lineHeight: 1.55, color: UI.inkSoft }}>{buildMetaLine(company)}</Typography>
           </Box>
         </Box>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: { xs: 0, md: 1.75 }, flexShrink: 0, mt: { xs: -0.5, md: 0 } }}>
@@ -71,17 +71,17 @@ export function CompanyRow({ company, rank, ctx, nameHeading = 'h2' }: { company
         {/* 希望で並べたときは「希望に合う理由」を別の欄に出す（SOCAIAGENT-850）。職種の募集もこの中に入る */}
         {company.preferenceChecks && <PreferenceReasons checks={company.preferenceChecks} />}
         {company.jobMatched && !company.preferenceChecks && (
-          <Typography sx={{ fontSize: 14, lineHeight: '22px', color: UI.inkSoft }}>選んだ職種の募集があります。</Typography>
+          <Typography variant="caption" component="p" sx={{ lineHeight: 1.55, color: UI.inkSoft }}>選んだ職種の募集があります。</Typography>
         )}
         {/* 参考の印は文字で出す（色だけで伝えない）。理由は文頭の「参考:」から続けて読める */}
         {company.isReference && company.fitNote && (
-          <Typography sx={{ fontSize: 14, lineHeight: '22px', color: UI.flag }}>{company.fitNote}</Typography>
+          <Typography variant="caption" component="p" sx={{ lineHeight: 1.55, color: UI.flag }}>{company.fitNote}</Typography>
         )}
-        <Typography sx={{ fontSize: { xs: 15, md: 16 }, lineHeight: { xs: 1.85, md: '28px' }, color: UI.ink }}>
+        <Typography variant="body1" sx={{ lineHeight: { xs: 1.85, md: 1.75 }, color: UI.ink }}>
           {leadSentences(company.description)}
         </Typography>
         {thin && (
-          <Typography sx={{ fontSize: 14, lineHeight: '22px', fontWeight: 700, color: UI.flag }}>
+          <Typography variant="caption" component="p" sx={{ lineHeight: 1.55, fontWeight: 700, color: UI.flag }}>
             △ 根拠にできた項目が{company.matchedAxisCount}つです（他の候補より少なめ）
           </Typography>
         )}
@@ -90,7 +90,7 @@ export function CompanyRow({ company, rank, ctx, nameHeading = 'h2' }: { company
           推薦のあとに適性検査を受けるなどすると、同じ軸が別の値で並ぶ。
         */}
         {company.preferenceChecks && (
-          <Typography sx={{ fontSize: 13, lineHeight: '22px', fontWeight: 700, color: UI.inkSoft }}>志向の近さ</Typography>
+          <Typography variant="subtitle2" component="p" sx={{ lineHeight: 1.55, fontWeight: 700, color: UI.inkSoft }}>志向の近さ</Typography>
         )}
         {!axesOpen && <MatchedAxisLine categoryScores={company.categoryScores} />}
         {/* 軸ごとの内訳（SOCAIAGENT-611）。行全体が企業詳細を開くので、この中のクリック・キー操作は行へ伝えない。 */}
@@ -115,7 +115,7 @@ export function CompanyRow({ company, rank, ctx, nameHeading = 'h2' }: { company
         )}
         {ctx.onFeedback && company.matchId && (
           <Box role="group" aria-label={`${company.name}の提案への回答`} sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
-            <Typography component="span" sx={{ fontSize: 13, color: UI.inkSoft }}>この提案は？</Typography>
+            <Typography variant="caption" component="span" sx={{ color: UI.inkSoft }}>この提案は？</Typography>
             {(['fit', 'unfit'] as const).map((verdict) => (
               <Button
                 key={verdict}
@@ -148,10 +148,10 @@ const CHECK_MARK: Record<PreferenceCheck['status'], { mark: string; label: strin
 function PreferenceReasons({ checks }: { checks: PreferenceCheck[] }) {
   return (
     <Box>
-      <Typography sx={{ fontSize: 13, lineHeight: '22px', fontWeight: 700, color: UI.inkSoft }}>希望に合う理由</Typography>
+      <Typography variant="subtitle2" component="p" sx={{ lineHeight: 1.55, fontWeight: 700, color: UI.inkSoft }}>希望に合う理由</Typography>
       <Box component="ul" aria-label="希望に合う理由" sx={{ listStyle: 'none', m: 0, p: 0 }}>
         {checks.map((c) => (
-          <Box component="li" key={c.item} sx={{ display: 'flex', gap: 0.75, fontSize: 14, lineHeight: '24px', color: c.status === 'unmet' ? UI.flag : UI.ink }}>
+          <Box component="li" key={c.item} sx={{ typography: 'body1', display: 'flex', gap: 0.75, lineHeight: 1.5, color: c.status === 'unmet' ? UI.flag : UI.ink }}>
             <Box component="span" aria-hidden sx={{ fontWeight: 700, flexShrink: 0 }}>{CHECK_MARK[c.status].mark}</Box>
             <Box component="span" sx={visuallyHidden}>{CHECK_MARK[c.status].label}: </Box>
             <span>{c.text}</span>

@@ -22,6 +22,8 @@ type InterviewService interface {
 	RegenerateReport(userID uint, sessionID uint) (bool, error)
 	EnsureSessionOwnership(userID uint, sessionID uint) error
 	CreateRealtimeToken(ctx context.Context, userID uint, sessionID uint) (string, error)
+	CreateRealtimeCall(ctx context.Context, userID uint, sessionID uint, in interview.RealtimeCallInput) (string, error)
+	SaveRealtimeUtterance(ctx context.Context, userID, sessionID uint, role, text, clientUtteranceID string, in interview.RealtimeCallInput) (*interview.RealtimeUtteranceResult, error)
 	Turn(
 		ctx context.Context,
 		userID uint,

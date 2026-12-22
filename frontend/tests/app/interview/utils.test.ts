@@ -96,6 +96,22 @@ describe('mergeResolvedCompany', () => {
     expect(mergeResolvedCompany(prev, '登録株式会社', resolved)).toEqual(resolved)
   })
 
+  // SOCAIAGENT-1030: 入力中の仮選択は、登録企業に解決できたときだけ確定する
+  it('仮選択が登録企業に解決できたら確定する', () => {
+    const prev = { id: 0, name: '登録株式会社', provisional: true }
+    expect(mergeResolvedCompany(prev, '登録株式会社', { id: 42, name: '登録株式会社', provisional: true })?.provisional).toBeUndefined()
+  })
+
+  it('仮選択が解決できない（id:0）うちは仮選択のまま', () => {
+    const prev = { id: 0, name: '未登録株式会社', provisional: true }
+    expect(mergeResolvedCompany(prev, '未登録株式会社', { id: 0, name: '未登録株式会社' })?.provisional).toBe(true)
+  })
+
+  it('確定した選択（Web 検索の結果など）は、解決できなくても仮選択に戻さない', () => {
+    const prev = { id: 0, name: 'Web株式会社', description: '説明' }
+    expect(mergeResolvedCompany(prev, 'Web株式会社', { id: 0, name: 'Web株式会社', description: '説明' })?.provisional).toBeUndefined()
+  })
+
   it('prev が null なら null のまま', () => {
     expect(mergeResolvedCompany(null, 'X', { id: 1, name: 'X' })).toBeNull()
   })
