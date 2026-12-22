@@ -35,8 +35,8 @@ export default function RoundButton({ label, icon, onClick, disabled, pressed, t
           width: buttonWidth,
           borderRadius: 999,
           color: CALL.ink,
-          bgcolor: danger ? CALL.danger : pressed ? CALL.line : CALL.control,
-          '&:hover': { bgcolor: danger ? CALL.danger : CALL.line },
+          bgcolor: danger ? CALL.danger : pressed ? CALL.pressed : CALL.control,
+          '&:hover': { bgcolor: danger ? CALL.danger : CALL.pressed },
           '&.Mui-disabled': { color: CALL.muted, bgcolor: CALL.panel },
         }}
       >
