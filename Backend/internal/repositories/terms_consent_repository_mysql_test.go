@@ -25,7 +25,7 @@ func TestTermsConsentMySQL(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	const version = 20261221083444
+	const version = 20261222153903
 	src, err := iofs.New(os.DirFS("../../migrations"), ".")
 	if err != nil {
 		t.Fatal(err)
