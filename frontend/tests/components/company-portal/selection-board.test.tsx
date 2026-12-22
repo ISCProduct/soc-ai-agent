@@ -62,3 +62,13 @@ it('選考が終わった応募は操作させず、文字で選考終了と示�
   expect(screen.getByText(/選考終了/)).toBeInTheDocument()
   expect(screen.queryByRole('button')).not.toBeInTheDocument()
 })
+
+// SOCAIAGENT-923: カレンダーの空き時間からの日程調整
+it('onAutoSchedule を渡したときだけ「日程を調整」を出し、押した応募を渡す', () => {
+  const onAutoSchedule = jest.fn()
+  const { rerender } = render(<SelectionBoard items={items} isOwner busyId={null} onMove={jest.fn()} onReject={jest.fn()} onSchedule={jest.fn()} />)
+  expect(screen.queryByRole('button', { name: '学生Bの面接の日程をカレンダーから調整する' })).not.toBeInTheDocument()
+  rerender(<SelectionBoard items={items} isOwner busyId={null} onMove={jest.fn()} onReject={jest.fn()} onSchedule={jest.fn()} onAutoSchedule={onAutoSchedule} />)
+  fireEvent.click(screen.getByRole('button', { name: '学生Bの面接の日程をカレンダーから調整する' }))
+  expect(onAutoSchedule).toHaveBeenCalledWith(expect.objectContaining({ id: 2 }))
+})
