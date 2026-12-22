@@ -150,7 +150,7 @@ func (r *ScoutRepository) ListByCompany(companyID uint, limit, offset int) ([]mo
 		return nil, 0, err
 	}
 	items := []models.Scout{}
-	err := q.Order("id DESC").Limit(limit).Offset(offset).Find(&items).Error
+	err := q.Preload("JobPosition").Order("id DESC").Limit(limit).Offset(offset).Find(&items).Error
 	return items, total, err
 }
 
@@ -161,7 +161,7 @@ func (r *ScoutRepository) ListByUser(userID uint, limit, offset int) ([]models.S
 		return nil, 0, err
 	}
 	items := []models.Scout{}
-	err := q.Order("id DESC").Limit(limit).Offset(offset).Find(&items).Error
+	err := q.Preload("JobPosition").Order("id DESC").Limit(limit).Offset(offset).Find(&items).Error
 	return items, total, err
 }
 

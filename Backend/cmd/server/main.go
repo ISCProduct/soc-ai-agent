@@ -28,6 +28,7 @@ import (
 	"Backend/internal/infrastructure/redisx"
 	"Backend/internal/logger"
 	"Backend/internal/middleware"
+	"Backend/internal/models"
 	"Backend/internal/observability"
 	"Backend/internal/openai"
 	"Backend/internal/queue"
@@ -42,6 +43,7 @@ import (
 	"Backend/internal/services/application"
 	assessmentsvc "Backend/internal/services/assessment"
 	"Backend/internal/services/auth"
+	calendarsvc "Backend/internal/services/calendar"
 	"Backend/internal/services/chat"
 	"Backend/internal/services/company"
 	"Backend/internal/services/companyauth"
@@ -632,6 +634,14 @@ func main() {
 	// 取りこぼし（保存直後の送信の失敗・デプロイや OOM でのプロセス停止）を拾い直す。
 	safego.Every(30*time.Second, false, calendarSyncService.RunPending)
 	googleCalendarController := schedulecontrollers.NewGoogleCalendarController(calendarSyncService)
+	// 面接官のカレンダー連携（SOCAIAGENT-923）。コールバックは学生の連携と同じで、state で振り分ける。
+	// Microsoft は運営用の Entra テナントができてから Provider を足す。
+	calendarProviders := map[string]calendarsvc.Provider{}
+	if oauthConfig.GoogleCalendarCompany.ClientID != "" {
+		calendarProviders[models.CalendarProviderGoogle] = calendarsvc.NewGoogleProvider(oauthConfig.GoogleCalendarCompany)
+	}
+	calendarConnectionService := calendarsvc.NewConnectionService(repositories.NewCalendarConnectionRepository(db), calendarProviders, config.TokenEncryptionKey())
+	googleCalendarController.SetCompanyCallback(calendarConnectionService)
 	scheduleController := schedulecontrollers.NewScheduleController(scheduleService)
 	esReviewController := escontrollers.NewESReviewController(aiClient)
 	// ES添削の結果を履歴として残し、前回との差分とスコア連携を行う(#1531)。
@@ -773,6 +783,7 @@ func main() {
 	routes.SetupPortfolioRoutes(api, portfoliocontrollers.NewController(portfoliosvc.NewService(repositories.NewPortfolioRepository(db), repositories.NewUserWeightScoreRepository(db))), cfg.UserSecret, userDeletionService, organizationService)
 	routes.SetupNotificationRoutes(api, notificationcontrollers.NewController(notificationService), cfg.UserSecret, userDeletionService, organizationService)
 	routes.SetupGoogleCalendarRoutes(api, googleCalendarController, cfg.UserSecret, userDeletionService, organizationService)
+	routes.SetupCompanyCalendarRoutes(api, companycontrollers.NewCompanyPortalCalendarController(calendarConnectionService), cfg.CompanyUserSecret, companyUserRepo)
 	routes.SetupApplicationRoutes(api, appController, hrStudentAnalysisController, cfg.UserSecret, userDeletionService, organizationService)
 	// 企業ポータルのダッシュボードと応募者管理 (#1320)。
 	// 応募・求人・学生の集計はそれぞれ既存のリポジトリを使い、新しいテーブルは作らない。
@@ -780,6 +791,11 @@ func main() {
 		appService, companyRepo, studentSearchRepo,
 	)
 	companyPortalApplicationController.SetSelection(selectionService)
+	// 面接の日程調整（SOCAIAGENT-923）。面接官の空き時間から候補を作り、学生が選んだら予定と面接（911）を作る。
+	schedulingService := calendarsvc.NewSchedulingService(calendarConnectionService, repositories.NewSchedulingRepository(db),
+		appStatusRepo, companyUserRepo, companyRepo, selectionService, notificationService)
+	routes.SetupSchedulingRoutes(api, schedulecontrollers.NewSchedulingController(schedulingService),
+		cfg.CompanyUserSecret, companyUserRepo, cfg.UserSecret, userDeletionService, organizationService)
 	// 企業ポータルの求人管理 (#1321)。既存の CompanyRepository を使い、新しいテーブルは作らない。
 	companyPortalJobController := companycontrollers.NewCompanyPortalJobController(
 		companyportal.NewJobService(companyRepo),
