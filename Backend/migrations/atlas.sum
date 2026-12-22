@@ -1,4 +1,4 @@
-h1:fo16OSwG3BKfNeOFsH3P5rIPGJD1c3wDIDm9ox7UvaU=
+h1:/U9XEh1Cy5hA3ASGF9aKDK5ees50uJ9/wlKXahqk07o=
 000001_init_schema.up.sql h1:7/a/jDWOYKJebsHYFwcxHFTwpMlrRtMNTUDw9MasZUk=
 000002_create_user_refresh_tokens.up.sql h1:TwVBfn19t4a8Ljhh3cdNHHBlYs8ohnAOKGPbYkyof6Y=
 000003_add_withdrawn_users.up.sql h1:/yGy9guVbBsBonDXe6n7eE167F0OKoSBsgBIqFGMIjs=
@@ -135,4 +135,5 @@ h1:fo16OSwG3BKfNeOFsH3P5rIPGJD1c3wDIDm9ox7UvaU=
 20261216100200_shift_edinet_as_of.up.sql h1:jQ/Y337gJTGAyV+HftxpeBmsYo9EzdsqOEgmoe+VMFU=
 20261216140000_create_notification_settings.up.sql h1:TX2zOVfankDkLvyDJuEna6kv5pll16vs2CSjjT94diA=
 20261217005907_create_resume_shares.up.sql h1:bkEBmZLYo3zM2wgXq4exLlaGlc5ILepeCIUd9zbdZbc=
-20261222152643_add_job_position_id_to_scouts.up.sql h1:dKdrrUrk0zoWY9PAvp0NN4du9TRwxpi54m55m5RMWz8=
+20261220224150_add_companies_order_indexes.up.sql h1:ePTFw6jLjqXzUmCtVunk+GuobTN1zWURHVB0Uhz3dwQ=
+20261222152643_add_job_position_id_to_scouts.up.sql h1:LXTFVE2HhHolvAokWYC80vyKAVkdkhZqLKhQMj+iDSY=
