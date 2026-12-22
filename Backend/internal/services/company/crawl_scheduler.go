@@ -45,6 +45,9 @@ func isValidTime(value string) bool {
 	return err == nil
 }
 
+// computeNextRun は schedule_time（HH:MM）を日本時間として、now より後の次回実行時刻を返す。
+// 本番のコンテナは UTC なので、now の時刻帯は使わない。日付・曜日・月末も日本時間で決める（SOCAIAGENT-1029）。
+// jst は FixedZone なので、コンテナに tzdata が無くても同じ結果になる。
 func computeNextRun(now time.Time, source *models.CrawlSource) *time.Time {
 	if source == nil {
 		return nil
@@ -55,7 +58,8 @@ func computeNextRun(now time.Time, source *models.CrawlSource) *time.Time {
 	}
 	hour := hourMin.Hour()
 	min := hourMin.Minute()
-	loc := now.Location()
+	loc := jst
+	now = now.In(loc)
 	var next time.Time
 	switch source.ScheduleType {
 	case "daily":
