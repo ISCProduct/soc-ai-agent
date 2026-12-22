@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"Backend/internal/idempotency"
 	"Backend/internal/models"
 )
 
@@ -33,9 +34,9 @@ type blockingMailer struct {
 	fakeMailer
 }
 
-func (b *blockingMailer) SendScoutOfferEmail(to, name, company, message, appURL string) error {
+func (b *blockingMailer) SendScoutOfferEmailContext(ctx context.Context, to, name, company, message, appURL string) error {
 	<-b.release
-	return b.fakeMailer.SendScoutOfferEmail(to, name, company, message, appURL)
+	return b.fakeMailer.SendScoutOfferEmailContext(ctx, to, name, company, message, appURL)
 }
 
 func newScoutServiceForQueue(mailer scoutMailer, student *models.User) (*ScoutService, *fakeScoutStore) {
@@ -149,12 +150,17 @@ func TestScoutService_DeliverScoutOffer(t *testing.T) {
 				_ = store.BlockCompany(101, 1)
 			}
 
-			if err := svc.DeliverScoutOffer(context.Background(), tc.scoutID, 101, "山田 さん / デモ株式会社"); err != nil {
+			// キューのワーカーが載せた冪等キーが、メール送信まで届く（SOCAIAGENT-975）
+			ctx := idempotency.WithKey(context.Background(), "email:scout_offer/job-3")
+			if err := svc.DeliverScoutOffer(ctx, tc.scoutID, 101, "山田 さん / デモ株式会社"); err != nil {
 				t.Fatalf("deliver: %v", err)
 			}
 			if tc.wantSend {
 				if mailer.sent != 1 || mailer.lastBody != "山田 さん / デモ株式会社" {
 					t.Fatalf("sent=%d body=%q", mailer.sent, mailer.lastBody)
+				}
+				if mailer.lastKey != "email:scout_offer/job-3" {
+					t.Fatalf("冪等キー=%q, want ジョブの ctx のキー", mailer.lastKey)
 				}
 			} else if mailer.sent != 0 {
 				t.Fatalf("送ってはいけない: sent=%d", mailer.sent)
@@ -165,7 +171,7 @@ func TestScoutService_DeliverScoutOffer(t *testing.T) {
 
 type failingMailer struct{ fakeMailer }
 
-func (f *failingMailer) SendScoutOfferEmail(string, string, string, string, string) error {
+func (f *failingMailer) SendScoutOfferEmailContext(context.Context, string, string, string, string, string) error {
 	return errors.New("mail provider unavailable")
 }
 

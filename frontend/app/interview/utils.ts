@@ -3,28 +3,32 @@
  */
 import type { InterviewCompany } from './types'
 
+async function fetchCompaniesByName(name: string): Promise<InterviewCompany[]> {
+  const params = new URLSearchParams({ limit: '20', offset: '0', name })
+  const res = await fetch(`/api/companies?${params}`, { cache: 'no-store' })
+  if (!res.ok) return []
+  const data = await res.json()
+  return Array.isArray(data?.companies) ? data.companies : []
+}
+
 /**
  * DB 登録企業と企業名が一致すれば id を解決する。
  * 未登録・検索失敗時は `id=0` のまま名前だけ返す（#567）。
+ * `load` に面接画面の一覧取得を渡すと、同じ検索語の取得を共有する（SOCAIAGENT-1032）。
  */
 export async function resolveCompanyByName(
   name: string,
   fallback?: Partial<InterviewCompany>,
+  load: (name: string) => Promise<InterviewCompany[]> = fetchCompaniesByName,
 ): Promise<InterviewCompany> {
   const trimmed = name.trim()
   if (!trimmed) {
     return { id: 0, name: '', ...fallback }
   }
   try {
-    const params = new URLSearchParams({ limit: '20', offset: '0', name: trimmed })
-    const res = await fetch(`/api/companies?${params}`, { cache: 'no-store' })
-    if (res.ok) {
-      const data = await res.json()
-      const list: InterviewCompany[] = Array.isArray(data?.companies) ? data.companies : []
-      const exact = list.find((c) => c.name === trimmed)
-      if (exact) {
-        return { ...exact, ...fallback, id: exact.id, name: exact.name }
-      }
+    const exact = (await load(trimmed)).find((c) => c.name === trimmed)
+    if (exact) {
+      return { ...exact, ...fallback, id: exact.id, name: exact.name }
     }
   } catch {
     // ignore — 解決失敗時は id=0
@@ -36,6 +40,7 @@ export async function resolveCompanyByName(
  * 非同期の企業名解決結果を既存選択へ安全にマージする。
  * - 選択名が変わっている（stale）→ 無視
  * - 既に正の id があるのに resolved が id:0 → 正の id を潰さない
+ * - 登録企業に解決できたら確定（provisional を外す）。解決できないうちは入力中の仮選択のまま（SOCAIAGENT-1030）
  */
 export function mergeResolvedCompany(
   prev: InterviewCompany | null,
@@ -44,7 +49,7 @@ export function mergeResolvedCompany(
 ): InterviewCompany | null {
   if (!prev || prev.name !== expectedName) return prev
   if (prev.id > 0 && resolved.id === 0) return prev
-  return resolved
+  return { ...resolved, provisional: resolved.id === 0 && prev.provisional ? true : undefined }
 }
 
 /**

@@ -236,5 +236,5 @@ func TestAdminUserController_Update_RestrictedCannotGrantAdmin(t *testing.T) {
 	ctrl := admincontrollers.NewAdminUserController(userRepo, nil)
 	ctrl.SetSchoolService(school.NewSchoolService(schoolRepo, nil))
 	testsupport.AssertStatus(t, ctrl.Update, ctx, http.StatusForbidden)
-	userRepo.AssertNotCalled(t, "UpdateUser", mock.Anything)
+	userRepo.AssertNotCalled(t, "AdminUpdateUser", mock.Anything, mock.Anything, mock.Anything)
 }
