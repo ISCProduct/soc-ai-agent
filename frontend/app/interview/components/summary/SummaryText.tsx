@@ -8,7 +8,7 @@ interface Props {
 }
 
 export default function SummaryText({ summaryText, scores, colors }: Props) {
-  const { paperBg, paperBorder, textSecondary } = colors
+  const { paperBg, paperBorder, textSecondary, textMuted } = colors
   // 評価項目がないレポートでは 0/0 を避け、総合スコアを表示しない。
   const scoreValues = Object.values(scores ?? {})
   const overallScore = scoreValues.length > 0
@@ -27,6 +27,15 @@ export default function SummaryText({ summaryText, scores, colors }: Props) {
           />
         )}
       </Box>
+      {/*
+        SOCAIAGENT-1011: 総合スコアは AI の評価なので、確定した評価ではないことを同じ枠の中で添える（UI ルール 6 章）。
+        語調は質問の種類ごとの評価（QuestionCategoryBreakdown）の注記とそろえる。総合スコアを出さないときは出さない。
+      */}
+      {overallScore !== null && (
+        <Typography variant="caption" sx={{ color: textMuted, display: 'block', mb: 1.5 }}>
+          AIが回答から評価した参考値です。
+        </Typography>
+      )}
       <Typography variant="body2" sx={{ color: textSecondary, lineHeight: 1.8, whiteSpace: 'pre-line' }}>
         {summaryText || '要約がありません'}
       </Typography>

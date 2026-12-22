@@ -122,4 +122,19 @@ describe('送信履歴タブ', () => {
     const link = await screen.findByRole('link', { name: 'a?cc=x&b@example.test' })
     expect(link).toHaveAttribute('href', 'mailto:a%3Fcc%3Dx%26b@example.test')
   })
+
+  it('添えた求人の名前を出す（SOCAIAGENT-1045）', async () => {
+    listScouts.mockReset()
+    listScouts.mockResolvedValue({
+      items: [
+        { id: 1, user_id: 9, message: '本文', status: 'sent', created_at: '2026-10-02T00:00:00Z', job_title: 'Webエンジニア' },
+        { id: 2, user_id: 8, message: '本文2', status: 'sent', created_at: '2026-10-02T00:00:00Z' },
+      ],
+      total: 2,
+    })
+    render(<ScoutHistoryContent />)
+
+    expect(await screen.findByText('添えた求人: Webエンジニア')).toBeInTheDocument()
+    expect(screen.getAllByText(/添えた求人/)).toHaveLength(1)
+  })
 })
