@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
+import Link from 'next/link'
 import { Box, Button, Stack, Typography } from '@mui/material'
 import AddIcon from '@mui/icons-material/Add'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
@@ -90,9 +91,9 @@ export default function PageContent() {
           gridTemplateAreas: { xs: '"back actions actions" "title title title" ". export add"', sm: '"back actions actions" "title export add"' },
           mb: 3, pb: 2, borderBottom: 1, borderColor: UI.rule,
         }}>
-          <Button color="inherit" startIcon={<ArrowBackIcon />} onClick={() => router.back()} aria-label="前のページに戻る"
+          <Button component={Link} href="/" color="inherit" startIcon={<ArrowBackIcon />}
             sx={{ gridArea: 'back', justifySelf: 'start', minHeight: TOUCH_TARGET_MIN }}>
-            戻る
+            ホームへ戻る
           </Button>
           <Stack direction="row" spacing={1} alignItems="center" sx={{ gridArea: 'actions', justifySelf: 'end' }}>
             <StudentHeaderActions />
