@@ -7,6 +7,8 @@ from typing import List, Tuple
 from fastapi import HTTPException
 
 from models import ReviewRequest
+from services import cache_metrics
+from services.cache import warm_sibling_collections
 from services.sanitize import _sanitize_company_name_for_query
 from vector_store import build_cache_key
 
@@ -48,7 +50,10 @@ def _gather_context(request: ReviewRequest) -> Tuple[List[str], str]:
         logger.error("get_cached_context failed error=%s", exc, exc_info=True)
         retrieved = None
     if retrieved:
+        cache_metrics.record(cache_metrics.CACHE_HIT, safe_company_name, doc_type="resume_review")
         return retrieved, "cache"
+
+    cache_metrics.record(cache_metrics.CACHE_MISS, safe_company_name, doc_type="resume_review")
 
     # Deep Research (o3-deep-research)
     if m.USE_DEEP_RESEARCH and safe_company_name:
@@ -71,6 +76,7 @@ def _gather_context(request: ReviewRequest) -> Tuple[List[str], str]:
 
     # OpenAI Web Searchパイプライン（クエリ生成→並列検索→LLM要約→キャッシュ保存）
     if not retrieved and m.ALLOW_WEB_SEARCH_FALLBACK and safe_company_name:
+        cache_metrics.record(cache_metrics.WEB_SEARCH_STARTED, safe_company_name, doc_type="resume_review")
         logger.info("web search pipeline start company=%s role=%s", safe_company_name, role_label)
         try:
             summary = m._run_async(m._run_web_search_pipeline, safe_company_name, role_label)
@@ -89,6 +95,8 @@ def _gather_context(request: ReviewRequest) -> Tuple[List[str], str]:
                     source="web_search",
                     doc_type="interview_hints",
                 )
+                # ES添削・企業調査でも同じ企業なら再検索しないよう、別コレクションにも warm（既定オフ）
+                warm_sibling_collections(safe_company_name, summary, request.company_name)
                 return retrieved, "web_search"
             logger.warning("web search pipeline returned empty result company=%s", safe_company_name)
         except Exception as exc:

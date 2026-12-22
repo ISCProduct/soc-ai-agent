@@ -13,9 +13,11 @@ from typing import List, Optional, Tuple
 
 from services.chunking import split_and_embed
 from services.langchain_runtime import embedding_cache_fingerprint
-from vector_store import get_cached_documents, set_cached_documents
+from vector_store import build_cache_key, get_cached_documents, set_cached_documents
 
 logger = logging.getLogger("main")
+
+_WARM_TRUTHY = frozenset({"1", "true", "on", "yes"})
 
 
 # 検索クエリの埋め込みのキャッシュ（SOCAIAGENT-556）。
@@ -108,3 +110,30 @@ def set_cached_context(
         )
     except Exception as exc:
         logger.exception("chromadb set failed key=%s error=%s", cache_key, exc)
+
+
+def warm_sibling_collections(
+        safe_company: str, summary: str, company_original: Optional[str] = None
+) -> int:
+    """Web Search 結果を企業単位の別コレクション（company_research / es_review）にも書く（SOCAIAGENT-1038）。
+
+    既定は無効（RAG_CACHE_WARM_SIBLINGS 未設定＝現状維持）。有効時のみ、取得済みのサマリーを会社単位
+    ロールで upsert し、ES添削・企業調査の後続リクエストが同じ企業で Web Search を踏まないようにする。
+
+    - TTL は延長しない（fetched_at は書き込み時刻のまま）。危険な TTL 全面延長はしない。
+    - 品質は Web Search と同じサマリーを流用する（新たに LLM/検索は呼ばない）。
+    戻り値は書き込んだコレクション数（テスト・計測用）。
+    """
+    if not summary:
+        return 0
+    if os.getenv("RAG_CACHE_WARM_SIBLINGS", "").strip().lower() not in _WARM_TRUTHY:
+        return 0
+    # ponytail: コレクションごとに埋め込みを再計算する O(コレクション数)。Web Search 1回（数万トークン）に
+    # 比べれば小さく、ノブ有効時だけ走る。将来は埋め込みを1回計算して共有すれば1回に減らせる。
+    written = 0
+    for doc_type, role in (("company_research", "指定なし"), ("es_review", "general")):
+        key = build_cache_key(doc_type, safe_company, role, company_original=company_original)
+        set_cached_context(key, [summary], source="web_search", doc_type=doc_type)
+        written += 1
+    logger.info("cache warm siblings company=%s collections=%d", safe_company, written)
+    return written
