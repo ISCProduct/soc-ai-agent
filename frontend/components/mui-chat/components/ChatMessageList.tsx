@@ -129,9 +129,9 @@ const ChatMessageItem = React.memo(function ChatMessageItem({ message }: { messa
         {(isTerminationMessage || isValidationError) && (
           <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mb: 0.5 }}>
             {isTerminationMessage ? (
-              <ErrorOutline sx={{ fontSize: 16, color: CHAT_STOP_TEXT }} />
+              <ErrorOutline sx={{ width: 16, height: 16, color: CHAT_STOP_TEXT }} />
             ) : (
-              <WarningAmber sx={{ fontSize: 16, color: CHAT_WARN_TEXT }} />
+              <WarningAmber sx={{ width: 16, height: 16, color: CHAT_WARN_TEXT }} />
             )}
             <Typography
               variant="caption"
@@ -143,7 +143,7 @@ const ChatMessageItem = React.memo(function ChatMessageItem({ message }: { messa
         )}
         <Typography
           variant="body1"
-          sx={{ whiteSpace: 'pre-line', lineHeight: 1.65, fontSize: { xs: '0.9375rem', md: '1rem' } }}
+          sx={{ whiteSpace: 'pre-line', lineHeight: 1.65 }}
         >
           {displayContent}
         </Typography>

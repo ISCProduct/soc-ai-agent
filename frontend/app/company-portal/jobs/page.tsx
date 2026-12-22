@@ -22,6 +22,7 @@ import {
   Typography,
 } from '@mui/material'
 import { PageContainer } from '@/components/admin/PageContainer'
+import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { PageLoading } from '@/components/common/PageLoading'
 import { MarkLabel } from '@/components/company-portal/MarkLabel'
 import { jobPublishMark } from '@/lib/company/marks'
@@ -56,6 +57,7 @@ export default function CompanyPortalJobsPage() {
   const [saveError, setSaveError] = useState('')
   const [editingId, setEditingId] = useState<number | null>(null)
   const [form, setForm] = useState<JobInput>(EMPTY_FORM)
+  const editingJobTitle = jobs.find((job) => job.id === editingId)?.title.trim() || 'この求人'
 
   const load = useCallback(async () => {
     try {
@@ -90,7 +92,6 @@ export default function CompanyPortalJobsPage() {
   const openCreate = () => {
     setEditingId(null)
     setForm(EMPTY_FORM)
-    setDeleteError('')
     setSaveError('')
     setDialogOpen(true)
   }
@@ -107,7 +108,6 @@ export default function CompanyPortalJobsPage() {
       work_location: job.work_location,
       remote_option: job.remote_option,
     })
-    setDeleteError('')
     setSaveError('')
     setDialogOpen(true)
   }
@@ -133,7 +133,7 @@ export default function CompanyPortalJobsPage() {
         setError(`${detail} 削除は完了しています。ページを再読み込みしてください。`)
       }
     } catch (e) {
-      setDeleteError(e instanceof Error ? e.message : '削除できませんでした')
+      setDeleteError((e instanceof Error && e.message) || '求人を削除できませんでした')
     } finally {
       setSaving(false)
     }
@@ -361,7 +361,14 @@ export default function CompanyPortalJobsPage() {
         </DialogContent>
         <DialogActions sx={{ justifyContent: 'space-between', px: 3, pb: 2 }}>
           {editingId !== null ? (
-            <Button color="error" disabled={saving} onClick={() => setConfirmOpen(true)}>
+            <Button
+              color="error"
+              disabled={saving}
+              onClick={() => {
+                setDeleteError('')
+                setConfirmOpen(true)
+              }}
+            >
               この求人を削除
             </Button>
           ) : (
@@ -380,34 +387,17 @@ export default function CompanyPortalJobsPage() {
         </DialogActions>
       </Dialog>
 
-      <Dialog
+      <ConfirmDialog
         open={confirmOpen}
-        onClose={() => { if (!saving) setConfirmOpen(false) }}
-        fullWidth
-        maxWidth="xs"
-        aria-labelledby="portal-job-delete-title"
-        aria-describedby="portal-job-delete-description"
-      >
-        <DialogTitle id="portal-job-delete-title">求人を削除</DialogTitle>
-        <DialogContent>
-          <Typography id="portal-job-delete-description" variant="body2">
-            「{form.title.trim() || 'この求人'}」を削除します。学生の企業詳細からも消えます。削除した求人は元に戻せません。
-          </Typography>
-          {deleteError && (
-            <Alert severity="error" sx={{ mt: 2 }}>
-              {deleteError}
-            </Alert>
-          )}
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setConfirmOpen(false)} disabled={saving}>
-            戻る
-          </Button>
-          <Button color="error" variant="contained" disabled={saving} onClick={() => void remove()}>
-            削除する
-          </Button>
-        </DialogActions>
-      </Dialog>
+        title="求人を削除"
+        message={`「${editingJobTitle}」を削除します。学生の企業詳細からも消えます。削除した求人は元に戻せません。`}
+        confirmLabel="削除する"
+        destructive
+        busy={saving}
+        error={deleteError}
+        onConfirm={remove}
+        onCancel={() => setConfirmOpen(false)}
+      />
     </PageContainer>
   )
 }

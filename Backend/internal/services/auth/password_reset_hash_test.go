@@ -19,7 +19,7 @@ type resetCaptureJobs struct {
 	token string
 }
 
-func (j *resetCaptureJobs) EnqueueEmailPasswordReset(_, token, _ string) error {
+func (j *resetCaptureJobs) EnqueueEmailPasswordReset(_ uint, token string) error {
 	j.token = token
 	return nil
 }

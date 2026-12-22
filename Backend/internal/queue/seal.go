@@ -13,7 +13,7 @@ import (
 	"Backend/internal/config"
 )
 
-// 企業向けメールのジョブ（SOCAIAGENT-953）の秘密部分（トークン・本文）を暗号化する。
+// メールのジョブ（企業向けは SOCAIAGENT-953、学生向けは SOCAIAGENT-969）の秘密部分（トークン・本文）を暗号化する。
 
 // sealKeyInfo は鍵の用途。TOKEN_ENCRYPTION_KEY をそのまま使わず、HKDF で用途専用の鍵を導出する。
 const sealKeyInfo = "soc-queue-email-v1"
@@ -41,6 +41,16 @@ func sealAEAD() (cipher.AEAD, error) {
 // 別の ID・種別のペイロードへ sealed を付け替えると復号に失敗する。
 func companyEmailAAD(taskType string, companyUserID uint) []byte {
 	return fmt.Appendf(nil, "%s|%d", taskType, companyUserID)
+}
+
+// userEmailAAD は学生向けメール（認証・再認証・パスワード再設定）の暗号文を、種別とユーザー ID に結びつける。
+func userEmailAAD(taskType string, userID uint) []byte {
+	return fmt.Appendf(nil, "%s|%d", taskType, userID)
+}
+
+// registrationEmailAAD は仮登録メールの暗号文を種別に結びつける（仮登録には ID が無い）。
+func registrationEmailAAD() []byte {
+	return []byte(TaskEmailRegistration)
 }
 
 func scoutOfferAAD(scoutID, userID uint) []byte {

@@ -11,7 +11,6 @@ export interface CompanyHints {
 
 export interface SelectionScreenProps {
   user: User
-  onBack: () => void
   interviewCompany: InterviewCompany | null
   setInterviewCompany: Dispatch<SetStateAction<InterviewCompany | null>>
   companySourceTab: 'db' | 'web'
