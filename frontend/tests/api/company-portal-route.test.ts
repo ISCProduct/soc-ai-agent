@@ -61,4 +61,20 @@ describe('/api/company-portal プロキシ', () => {
     expect(headers['X-User-Token']).toBeUndefined()
     expect(init.body).toBe('{"title":"t"}')
   })
+
+  it('閲覧用ヘッダーはPDF取得に限って転送し、PDFをキャッシュさせない', async () => {
+    const fetchMock = jest.spyOn(global, 'fetch')
+      .mockResolvedValueOnce(new Response('%PDF-test', { status: 200 }))
+      .mockResolvedValueOnce(new Response('{}', { status: 200 }))
+    const request = new NextRequest('http://localhost:3000/api/company-portal/resume-pdf', {
+      headers: { 'X-Resume-View': 'test-view-value' },
+    })
+    const pdf = await GET(request, ctx(['resume-pdf']))
+    expect(await pdf.text()).toBe('%PDF-test')
+    expect(pdf.headers.get('Cache-Control')).toBe('private, no-store')
+    expect(pdf.headers.get('Content-Type')).toBe('application/pdf')
+    expect(fetchMock.mock.calls[0][1]?.headers).toMatchObject({ 'X-Resume-View': 'test-view-value' })
+    await GET(request, ctx(['students', '1', 'resume']))
+    expect(fetchMock.mock.calls[1][1]?.headers).not.toHaveProperty('X-Resume-View')
+  })
 })

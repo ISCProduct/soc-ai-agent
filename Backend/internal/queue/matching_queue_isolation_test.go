@@ -27,6 +27,7 @@ func waitUntil(d time.Duration, cond func() bool) bool {
 // 再マッチングで枠が埋まっていても、確認メール（critical）と面接レポート（default）は待たされずに処理される（SOCAIAGENT-954）。
 // 再マッチングは専用の matching キューで、メール・面接レポートとは別のワーカーの枠（2 件）で動く。
 func TestMatchingRecalc_DoesNotBlockEmailAndReport(t *testing.T) {
+	t.Setenv("TOKEN_ENCRYPTION_KEY", "test-sealing-key") // 学生向けメールのジョブは暗号鍵が無いと投入しない（SOCAIAGENT-969）
 	rdb := newMiniRedis(t)
 	client := queue.NewClient(rdb)
 	defer client.Close()
@@ -70,7 +71,7 @@ func TestMatchingRecalc_DoesNotBlockEmailAndReport(t *testing.T) {
 		t.Fatalf("再マッチングが専用の枠（2 件）で動いていない: running=%d", running.Load())
 	}
 
-	if err := client.EnqueueEmailVerification(queue.EmailVerificationPayload{UserID: 1, Email: "a@example.invalid", Token: "t"}); err != nil {
+	if err := client.EnqueueEmailVerification(1, "t"); err != nil {
 		t.Fatal(err)
 	}
 	if err := client.EnqueueInterviewReport(42); err != nil {
