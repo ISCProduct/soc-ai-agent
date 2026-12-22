@@ -1,6 +1,7 @@
 'use client'
 
 import { Suspense, useLayoutEffect, useRef } from 'react'
+import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import dynamic from 'next/dynamic'
 import { Box, Button, Typography } from '@mui/material'
@@ -44,9 +45,13 @@ function CorrelationDiagramContent() {
     '& main .MuiTabs-indicator': { bgcolor: UI.mark }, '& main .MuiTab-root.Mui-selected': { color: UI.mark },
   }}>
     <Box component="main" ref={mainRef} sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', overflowY: 'auto', px: { xs: 2, md: 4 }, pt: 1, pb: { xs: 0, md: 3 }, '& button': { minHeight: 44 } }}>
-      <Box component="header" sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 1, mb: 1, minHeight: 48, flexShrink: 0 }}>
-        <Button startIcon={<ArrowBack />} onClick={() => companyId ? focusCompany(null) : router.push('/')}>戻る</Button>
-        <Box sx={{ display: { xs: 'flex', md: 'none' }, alignItems: 'center', gap: 1 }}>
+      <Box component="header" sx={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 1, mb: 1, minHeight: 48, flexShrink: 0 }}>
+        {companyId === null ? (
+          <Button component={Link} href="/" startIcon={<ArrowBack />} sx={{ minHeight: 44 }}>ホームへ戻る</Button>
+        ) : (
+          <Button startIcon={<ArrowBack />} onClick={() => focusCompany(null)}>企業の選択へ戻る</Button>
+        )}
+        <Box sx={{ display: { xs: 'flex', md: 'none' }, alignItems: 'center', gap: 1, ml: 'auto' }}>
           <StudentHeaderActions />
         </Box>
       </Box>

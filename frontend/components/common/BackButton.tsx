@@ -2,13 +2,12 @@
 
 import { Button } from '@mui/material'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
-import { useRouter } from 'next/navigation'
+import Link from 'next/link'
 
-export function BackButton() {
-  const router = useRouter()
+export function BackButton({ marginBottom = 3 }: { marginBottom?: number }) {
   return (
-    <Button startIcon={<ArrowBackIcon />} onClick={() => router.back()} sx={{ mb: 3 }}>
-      戻る
+    <Button component={Link} href="/" startIcon={<ArrowBackIcon />} sx={{ minHeight: 44, mb: marginBottom }}>
+      ホームへ戻る
     </Button>
   )
 }

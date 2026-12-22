@@ -283,13 +283,18 @@ func (s *AuthService) VerifyEmail(token string) error {
 	if user.EmailVerificationExpires != nil && time.Now().After(*user.EmailVerificationExpires) {
 		return errors.New("invalid or expired token")
 	}
+	// 認証済みの印とトークンの列だけを、トークンがまだ同じ行に限って書く（SOCAIAGENT-968）
 	now := time.Now()
+	verified, err := s.userRepo.MarkEmailVerified(context.Background(), user.ID, token, now)
+	if err != nil {
+		return err
+	}
+	if !verified {
+		return errors.New("invalid or expired token")
+	}
 	user.EmailVerifiedAt = &now
 	user.EmailVerificationToken = ""
 	user.EmailVerificationExpires = nil
-	if err := s.userRepo.UpdateUser(user); err != nil {
-		return err
-	}
 	// メールが確認できたので、既定組織にいればドメインの学園へ移す（SOCAIAGENT-988）。
 	// 移せなくても認証は済んでいる。次のログインでもう一度判定するので、ログに残して続ける。
 	var redirect *tenantbinding.RedirectError

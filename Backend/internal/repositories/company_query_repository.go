@@ -45,9 +45,11 @@ func NewCompanyQueryRepository(db *gorm.DB) *CompanyQueryRepository {
 // 逆に公開後に却下されると is_active=false になる（data_status は published のまま）ため、
 // そちらも非表示に含める。これが無いと相関図にノードだけ出て詳細が404になる。
 //
-// 走査対象は companies(全社) ではなく company_entry_submissions(ゲスト投稿のみ) 側で、
-// 端点4本を1つの NOT EXISTS にまとめてある。NULL 端点は IN が一致しないため自然に通る
-// （資本関係と取引関係で使う列が異なる）。
+// 端点が複数あるときは、列ごとの NOT EXISTS を AND でつなぐ（SOCAIAGENT-1028）。
+// c.id IN (端点4本) を1つの NOT EXISTS にまとめると companies を主キーで引けず、
+// 関係一覧が企業数に比例して遅くなっていた。「どれかの端点が該当企業を指す行は無い」と
+// 「各端点が該当企業を指していない」は同じ意味。NULL 端点は c.id = NULL が一致しないため
+// 自然に通る（資本関係と取引関係で使う列が異なる）。
 // publishedCompanyExists は「その企業が公開済みで有効」を要求する。
 //
 // guestEntryVisibilityGuard（ゲスト投稿だけを弾く NOT EXISTS）より強く、
@@ -78,7 +80,6 @@ func activeCompanyExists(col string) string {
 }
 
 func guestEntryVisibilityGuard(cols ...string) string {
-	joined := strings.Join(cols, ", ")
 	// companies.is_guest_entry を主たる判定に使う(#1409)。
 	// 以前は company_entry_submissions の行の有無だけで判定しており、
 	// その行が消えると「ゲスト投稿ではない」と見なされて審査前の企業が
@@ -87,21 +88,34 @@ func guestEntryVisibilityGuard(cols ...string) string {
 	//
 	// company_entry_submissions 側の条件も残す。マイグレーションの埋め漏れや、
 	// フラグを立てない経路が後から増えたときに、片方だけで素通りさせない。
-	return fmt.Sprintf(`NOT EXISTS (
+	return notExistsPerColumn(cols, `NOT EXISTS (
 	SELECT 1 FROM companies c
-	WHERE c.id IN (%s)
+	WHERE c.id = %s
 	  AND (c.data_status <> 'published' OR c.is_active = false)
 	  AND (
 	    c.is_guest_entry = true
 	    OR EXISTS (SELECT 1 FROM company_entry_submissions s WHERE s.company_id = c.id)
 	  )
-)`, joined)
+)`)
 }
 
 // inactiveCompanyGuard は端点のいずれかが停止中の企業である行を除く条件を返す。
 // 相関図(SOCAIAGENT-694)は停止中の企業を出さないため、関係一覧から選べても開けない企業が残らないよう揃える。
 func inactiveCompanyGuard(cols ...string) string {
-	return fmt.Sprintf(`NOT EXISTS (SELECT 1 FROM companies c WHERE c.id IN (%s) AND c.is_active = false)`, strings.Join(cols, ", "))
+	return notExistsPerColumn(cols, `NOT EXISTS (SELECT 1 FROM companies c WHERE c.id = %s AND c.is_active = false)`)
+}
+
+// notExistsPerColumn は列ごとに format（%s に列名）を埋め、複数なら AND でつないで括弧で囲む。
+// 列名は呼び出し元がコード内のリテラルで渡す（外部入力を入れない）。
+func notExistsPerColumn(cols []string, format string) string {
+	parts := make([]string, len(cols))
+	for i, col := range cols {
+		parts[i] = fmt.Sprintf(format, col)
+	}
+	if len(parts) == 1 {
+		return parts[0]
+	}
+	return "(" + strings.Join(parts, " AND ") + ")"
 }
 
 // GetByCompanyID 指定企業IDに関連する企業関係を取得

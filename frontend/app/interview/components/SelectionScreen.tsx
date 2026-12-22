@@ -1,7 +1,7 @@
 'use client'
 
-import { Box, IconButton, Typography } from '@mui/material'
-import ArrowBackIcon from '@mui/icons-material/ArrowBack'
+import { Box, Typography } from '@mui/material'
+import { BackButton } from '@/components/common/BackButton'
 import { UI } from '@/lib/design/tokens'
 import { useInterviewCompanySelection } from '../hooks/useInterviewCompanySelection'
 import CompanyList from './selection/CompanyList'
@@ -19,7 +19,6 @@ const SELECTION_CONTENT_MAX_WIDTH = 896
 
 export default function SelectionScreen({
   user,
-  onBack,
   interviewCompany,
   setInterviewCompany,
   companySourceTab,
@@ -31,6 +30,7 @@ export default function SelectionScreen({
   companiesLoading,
   companiesLoadError,
   onRetryCompaniesLoad,
+  loadCompanies,
   webSearchError,
   onRetryWebSearch,
   webSearchResults,
@@ -65,6 +65,7 @@ export default function SelectionScreen({
     interviewCompany,
     setInterviewCompany,
     onStartInterview,
+    loadCompanies,
   })
 
   return (
@@ -75,9 +76,7 @@ export default function SelectionScreen({
           本文側が中央寄せの列に収まる広い画面ほど左端がずれていた(#1784)。 */}
       <Box component="header" sx={{ px: { xs: 2, sm: 3, lg: 10 }, py: 2, bgcolor: UI.field, borderBottom: `1px solid ${UI.ruleSoft}` }}>
         <Box data-testid="selection-header-row" sx={{ maxWidth: SELECTION_CONTENT_MAX_WIDTH, mx: 'auto', width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <IconButton sx={{ width: 44, height: 44, bgcolor: UI.tint, color: UI.inkSoft }} size="small" onClick={onBack} aria-label="前の画面へ戻る">
-            <ArrowBackIcon fontSize="small" />
-          </IconButton>
+          <BackButton marginBottom={0} />
           <Box sx={{ width: 40, height: 40, borderRadius: '50%', bgcolor: `color-mix(in srgb, ${UI.mark} 19%, transparent)`, border: `1px solid color-mix(in srgb, ${UI.mark} 31%, transparent)`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
             <Typography sx={{ fontWeight: 700, color: UI.mark, fontSize: 14 }}>
               {(user.name || 'U').charAt(0).toUpperCase()}
@@ -89,7 +88,6 @@ export default function SelectionScreen({
       {/* Main */}
       <Box component="main" sx={{ display: 'flex', justifyContent: 'center', py: { xs: 3, sm: 5 }, px: { xs: 2, sm: 3, lg: 10 } }}>
         <Box sx={{ maxWidth: SELECTION_CONTENT_MAX_WIDTH, width: '100%', display: 'flex', flexDirection: 'column', gap: 4 }}>
-
           {/* Step indicator + Title */}
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
