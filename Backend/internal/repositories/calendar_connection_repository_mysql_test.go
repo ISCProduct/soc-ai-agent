@@ -63,7 +63,8 @@ func TestCalendarConnectionMySQL_stateは1回だけ取り出せる(t *testing.T)
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			st, err := repo.ConsumeOAuthState(ctx, strings.Repeat("a", 64), now)
+			code, completion := "enc-code", strings.Repeat("d", 64)
+			st, err := repo.ConsumeOAuthState(ctx, strings.Repeat("a", 64), &code, &completion, now)
 			if err != nil {
 				t.Error(err)
 				return
@@ -82,11 +83,40 @@ func TestCalendarConnectionMySQL_stateは1回だけ取り出せる(t *testing.T)
 	if got != 1 {
 		t.Fatalf("同時に取り出して成功したのは %d 回（1回のはず）", got)
 	}
-	if st, err := repo.ConsumeOAuthState(ctx, strings.Repeat("b", 64), now); err != nil || st != nil {
+	if st, err := repo.ConsumeOAuthState(ctx, strings.Repeat("b", 64), nil, nil, now); err != nil || st != nil {
 		t.Fatalf("期限切れは取り出せない: %+v %v", st, err)
 	}
-	if st, err := repo.ConsumeOAuthState(ctx, strings.Repeat("c", 64), now); err != nil || st != nil {
+	if st, err := repo.ConsumeOAuthState(ctx, strings.Repeat("c", 64), nil, nil, now); err != nil || st != nil {
 		t.Fatalf("無い state: %+v %v", st, err)
+	}
+
+	// 完了コードも1回だけ取り出せる
+	got = 0
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			st, err := repo.TakeCompletion(ctx, strings.Repeat("d", 64), now)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if st != nil {
+				mu.Lock()
+				got++
+				mu.Unlock()
+				if st.EncryptedCode == nil || *st.EncryptedCode != "enc-code" || st.CompanyUserID != 7 {
+					t.Errorf("取り出した行が違う: %+v", st)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if got != 1 {
+		t.Fatalf("完了コードを取り出せたのは %d 回（1回のはず）", got)
+	}
+	if st, err := repo.TakeCompletion(ctx, strings.Repeat("d", 64), now); err != nil || st != nil {
+		t.Fatalf("使用済みの完了コード: %+v %v", st, err)
 	}
 }
 

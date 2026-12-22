@@ -7,15 +7,42 @@ jest.mock('@/lib/company/auth', () => ({
 // SOCAIAGENT-923: 企業のカレンダー連携
 describe('calendarCallbackResult', () => {
   it.each([
-    ['calendar_connected=google', 'success', 'Google カレンダーと連携しました。'],
-    ['calendar_error=denied', 'error', 'Google の画面で許可されなかったため、連携していません。'],
-    ['calendar_error=unknown_code', 'error', 'Google カレンダーと連携できませんでした。もう一度お試しください。'],
-  ])('%s', (query, severity, message) => {
-    expect(calendarCallbackResult(new URLSearchParams(query))).toEqual({ severity, message })
+    ['calendar_error=denied', 'Google の画面で許可されなかったため、連携していません。'],
+    ['calendar_error=unknown_code', 'Google カレンダーと連携できませんでした。もう一度お試しください。'],
+  ])('%s', (query, message) => {
+    expect(calendarCallbackResult(new URLSearchParams(query))).toEqual({ severity: 'error', message })
+  })
+
+  it('完了コードを取り出す', () => {
+    expect(calendarCallbackResult(new URLSearchParams('calendar_complete=abc'))).toEqual({ complete: 'abc' })
   })
 
   it('関係のないクエリなら null', () => {
     expect(calendarCallbackResult(new URLSearchParams('tab=1'))).toBeNull()
+  })
+})
+
+describe('companyCalendarService.complete', () => {
+  const realFetch = global.fetch
+  afterEach(() => {
+    global.fetch = realFetch
+  })
+
+  it('完了コードを企業トークン付きで送り、失敗はサーバーの文面を出す', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: false,
+      status: 400,
+      json: async () => ({ message: '別のアカウントで始めた連携です' }),
+    }) as unknown as typeof fetch
+    await expect(companyCalendarService.complete('abc')).rejects.toThrow('別のアカウントで始めた連携です')
+    expect(global.fetch).toHaveBeenCalledWith(
+      '/api/company-portal/calendar/oauth/complete',
+      expect.objectContaining({
+        method: 'POST',
+        body: '{"code":"abc"}',
+        headers: expect.objectContaining({ 'X-Company-User-Token': 't', 'Content-Type': 'application/json' }),
+      }),
+    )
   })
 })
 

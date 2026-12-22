@@ -54,23 +54,32 @@ export const companyCalendarService = {
   async disconnect(provider: CalendarProvider): Promise<void> {
     await request(`/connections/${provider}`, { method: 'DELETE' })
   },
+
+  /** 連携の画面から戻ったときの完了コードを送る。連携を始めた本人のときだけ保存される。 */
+  async complete(code: string): Promise<void> {
+    await request('/oauth/complete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code }),
+    })
+  },
 }
 
 const CALLBACK_ERRORS: Record<string, string> = {
   denied: 'Google の画面で許可されなかったため、連携していません。',
-  scope_missing: '「空き時間の参照」と「予定の作成」の両方を許可してください。もう一度連携し直してください。',
   auth_failed: '連携の有効期限が切れたか、別の画面で始めた連携です。もう一度「連携する」から始めてください。',
   unavailable: 'カレンダー連携は現在利用できません。時間をおいてもう一度お試しください。',
 }
 
 /**
- * 連携のコールバックから戻ったときのクエリ（calendar_connected / calendar_error）を文面にする。
- * 該当しなければ null。
+ * 連携のコールバックから戻ったときのクエリを読む。
+ * calendar_complete は完了コード（送ると連携が保存される）、calendar_error は失敗の理由。
  */
-export function calendarCallbackResult(params: URLSearchParams): { severity: 'success' | 'error'; message: string } | null {
-  if (params.get('calendar_connected') === 'google') {
-    return { severity: 'success', message: 'Google カレンダーと連携しました。' }
-  }
+export function calendarCallbackResult(
+  params: URLSearchParams,
+): { complete: string } | { severity: 'error'; message: string } | null {
+  const complete = params.get('calendar_complete')
+  if (complete) return { complete }
   const code = params.get('calendar_error')
   if (code === null) return null
   return {

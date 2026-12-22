@@ -2,7 +2,9 @@ package calendar
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -49,29 +51,24 @@ var ProviderNames = []string{models.CalendarProviderGoogle, models.CalendarProvi
 // ConnectionStore は連携と state の永続化（*repositories.CalendarConnectionRepository が満たす）。
 type ConnectionStore interface {
 	CreateOAuthState(ctx context.Context, st *models.CalendarOAuthState) error
-	ConsumeOAuthState(ctx context.Context, stateHash string, now time.Time) (*models.CalendarOAuthState, error)
+	ConsumeOAuthState(ctx context.Context, stateHash string, encryptedCode, completionHash *string, now time.Time) (*models.CalendarOAuthState, error)
+	TakeCompletion(ctx context.Context, completionHash string, now time.Time) (*models.CalendarOAuthState, error)
 	SaveConnection(ctx context.Context, companyUserID uint, provider, encryptedRefreshToken, scopes string, now time.Time) error
 	FindConnection(ctx context.Context, companyUserID uint, provider string) (*models.CalendarConnection, error)
 	RevokeConnection(ctx context.Context, companyUserID uint, provider string, now time.Time) error
 }
 
-// companyUserFinder はコールバックの時点でアカウントが無効化されていないかを見る。
-type companyUserFinder interface {
-	FindByID(id uint) (*models.CompanyUser, error)
-}
-
 // ConnectionService は面接官のカレンダー連携（開始・コールバック・状態・解除）。
 type ConnectionService struct {
 	store     ConnectionStore
-	users     companyUserFinder
 	providers map[string]Provider
 	encKey    string
 	now       func() time.Time
 }
 
 // NewConnectionService は連携のサービスを作る。encKey は TOKEN_ENCRYPTION_KEY。空なら連携を開始しない。
-func NewConnectionService(store ConnectionStore, users companyUserFinder, providers map[string]Provider, encKey string) *ConnectionService {
-	return &ConnectionService{store: store, users: users, providers: providers, encKey: encKey, now: time.Now}
+func NewConnectionService(store ConnectionStore, providers map[string]Provider, encKey string) *ConnectionService {
+	return &ConnectionService{store: store, providers: providers, encKey: encKey, now: time.Now}
 }
 
 func hashState(state string) string {
@@ -111,40 +108,66 @@ func (s *ConnectionService) Start(ctx context.Context, companyUserID uint, provi
 	return p.AuthURL(state, verifier), nil
 }
 
-// HandleCallback はコールバックの state を検証し、認可コードを交換して連携を保存する。
-// state は署名・期限を見たうえで、DB の行を使用済みにできたときだけ通す（使い捨て）。
-// 拒否されて code が無いときも state は使用済みにする。
-func (s *ConnectionService) HandleCallback(ctx context.Context, state, code string) error {
+// HandleCallback はコールバックの state を検証して使用済みにし、認可コードを暗号化して置く。
+// ここでは連携を保存しない。返した完了コードを、ログイン中の面接官本人が Complete で送ったときに保存する。
+// （コールバックはどのブラウザから来ても通るので、ここで保存すると、他人に同意画面の URL を踏ませて
+// その人のカレンダーを自分に連携させられてしまう。）拒否されて code が無いときも state は使用済みにする。
+func (s *ConnectionService) HandleCallback(ctx context.Context, state, code string) (string, error) {
 	payload, ok := middleware.VerifySignedState(state)
 	if !ok || !IsCompanyStatePayload(payload) {
-		return ErrInvalidState
+		return "", ErrInvalidState
 	}
 	uid64, err := strconv.ParseUint(strings.TrimPrefix(payload, companyStatePrefix), 10, 64)
 	if err != nil || uid64 == 0 {
-		return ErrInvalidState
+		return "", ErrInvalidState
 	}
-	companyUserID := uint(uid64)
-	now := s.now()
-	st, err := s.store.ConsumeOAuthState(ctx, hashState(state), now)
+	var encCode, completionHash *string
+	completion := ""
+	if code != "" {
+		enc, err := crypto.EncryptToken(code, s.encKey)
+		if err != nil {
+			return "", err
+		}
+		if completion, err = randomToken(); err != nil {
+			return "", err
+		}
+		h := hashState(completion)
+		encCode, completionHash = &enc, &h
+	}
+	st, err := s.store.ConsumeOAuthState(ctx, hashState(state), encCode, completionHash, s.now())
 	if err != nil {
-		return fmt.Errorf("state の取り出しに失敗: %w", err)
+		return "", fmt.Errorf("state の取り出しに失敗: %w", err)
 	}
-	if st == nil || st.CompanyUserID != companyUserID {
-		return ErrInvalidState
+	if st == nil || st.CompanyUserID != uint(uid64) {
+		return "", ErrInvalidState
 	}
 	if code == "" {
-		return ErrAuthDenied
+		return "", ErrAuthDenied
+	}
+	return completion, nil
+}
+
+// Complete はログイン中の面接官が送った完了コードで、認可コードを交換して連携を保存する。
+// 完了コードは使い捨てで、連携を始めた本人のものでなければ ErrInvalidState。
+func (s *ConnectionService) Complete(ctx context.Context, companyUserID uint, completion string) error {
+	if completion == "" || len(completion) > 128 {
+		return ErrInvalidState
+	}
+	now := s.now()
+	st, err := s.store.TakeCompletion(ctx, hashState(completion), now)
+	if err != nil {
+		return fmt.Errorf("完了コードの取り出しに失敗: %w", err)
+	}
+	if st == nil || st.CompanyUserID != companyUserID || st.EncryptedCode == nil {
+		return ErrInvalidState
 	}
 	p, ok := s.providers[st.Provider]
 	if !ok {
 		return ErrUnsupportedProvider
 	}
-	user, err := s.users.FindByID(companyUserID)
+	code, err := crypto.DecryptToken(*st.EncryptedCode, s.encKey)
 	if err != nil {
-		return fmt.Errorf("企業ユーザーの取得に失敗: %w", err)
-	}
-	if user == nil || user.Disabled() {
-		return ErrInvalidState
+		return fmt.Errorf("認可コードの復号に失敗: %w", err)
 	}
 	verifier, err := crypto.DecryptToken(st.EncryptedCodeVerifier, s.encKey)
 	if err != nil {
@@ -162,6 +185,15 @@ func (s *ConnectionService) HandleCallback(ctx context.Context, state, code stri
 		return err
 	}
 	return s.store.SaveConnection(ctx, companyUserID, st.Provider, enc, strings.Join(grant.Scopes, " "), now)
+}
+
+// randomToken は推測できない 256 bit の値（URL に載せられる形）。
+func randomToken() (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
 // ConnectionStatus は画面に出す連携の状態。

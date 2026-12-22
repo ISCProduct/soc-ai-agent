@@ -21,6 +21,7 @@ type calendarConnections interface {
 	Start(ctx context.Context, companyUserID uint, provider string) (string, error)
 	Status(ctx context.Context, companyUserID uint) ([]calendar.ConnectionStatus, error)
 	Disconnect(ctx context.Context, companyUserID uint, provider string) error
+	Complete(ctx context.Context, companyUserID uint, completion string) error
 }
 
 type CompanyPortalCalendarController struct {
@@ -45,6 +46,15 @@ func mapCalendarError(err error) error {
 		return httpapi.NewAPIError(http.StatusNotFound, httpapi.ErrCodeNotFound, "このカレンダーとの連携には対応していません")
 	case errors.Is(err, calendar.ErrNotConfigured):
 		return httpapi.NewAPIError(http.StatusServiceUnavailable, httpapi.ErrCodeServiceUnavail, "カレンダー連携は現在利用できません")
+	case errors.Is(err, calendar.ErrInvalidState):
+		return httpapi.NewAPIError(http.StatusBadRequest, httpapi.ErrCodeValidationError,
+			"連携の有効期限が切れたか、別のアカウントで始めた連携です。もう一度「連携する」から始めてください")
+	case errors.Is(err, calendar.ErrScopeMissing):
+		return httpapi.NewAPIError(http.StatusUnprocessableEntity, httpapi.ErrCodeValidationError,
+			"「空き時間の参照」と「予定の作成」の両方を許可してください。もう一度連携し直してください")
+	case errors.Is(err, calendar.ErrNoRefreshToken):
+		return httpapi.NewAPIError(http.StatusUnprocessableEntity, httpapi.ErrCodeValidationError,
+			"Google から連携の情報を受け取れませんでした。もう一度連携し直してください")
 	}
 	return httpapi.InternalError(err)
 }
@@ -75,6 +85,27 @@ func (c *CompanyPortalCalendarController) Start(ctx echo.Context) error {
 		return mapCalendarError(err)
 	}
 	return ctx.JSON(http.StatusOK, map[string]string{"auth_url": url})
+}
+
+type completeBody struct {
+	Code string `json:"code"`
+}
+
+// Complete POST /api/company-portal/calendar/oauth/complete
+// コールバックで渡した完了コードを、ログイン中の面接官本人が送る。連携を始めた本人のときだけ保存する。
+func (c *CompanyPortalCalendarController) Complete(ctx echo.Context) error {
+	uid, err := calendarCompanyUserID(ctx)
+	if err != nil {
+		return err
+	}
+	var body completeBody
+	if err := ctx.Bind(&body); err != nil || body.Code == "" {
+		return httpapi.NewAPIError(http.StatusBadRequest, httpapi.ErrCodeValidationError, "code は必須です")
+	}
+	if err := c.connections.Complete(ctx.Request().Context(), uid, body.Code); err != nil {
+		return mapCalendarError(err)
+	}
+	return ctx.JSON(http.StatusOK, map[string]string{"status": "connected"})
 }
 
 // Disconnect DELETE /api/company-portal/calendar/connections/:provider

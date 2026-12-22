@@ -31,15 +31,20 @@ func (c *CalendarConnection) Active() bool {
 }
 
 // CalendarOAuthState は企業のカレンダー連携の OAuth state（使い捨て）と PKCE の code_verifier。
+// コールバックで認可コードと完了コードを置き、ログイン中の本人が完了コードを送ったときに連携を保存する。
 type CalendarOAuthState struct {
 	ID                    uint   `gorm:"primaryKey"`
 	StateHash             string `gorm:"type:char(64);not null"`
 	CompanyUserID         uint   `gorm:"not null"`
 	Provider              string `gorm:"type:varchar(20);not null"`
 	EncryptedCodeVerifier string `gorm:"type:text;not null"`
-	ExpiresAt             time.Time
-	ConsumedAt            *time.Time
-	CreatedAt             time.Time
+	// EncryptedCode はコールバックで受け取った認可コード（暗号化）。本人が完了コードを送ったときに交換する。
+	EncryptedCode  *string `gorm:"type:text"`
+	CompletionHash *string `gorm:"type:char(64)"`
+	ExpiresAt      time.Time
+	ConsumedAt     *time.Time
+	CompletedAt    *time.Time
+	CreatedAt      time.Time
 }
 
 func (CalendarOAuthState) TableName() string { return "calendar_oauth_states" }

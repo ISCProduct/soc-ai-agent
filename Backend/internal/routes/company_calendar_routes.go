@@ -15,4 +15,5 @@ func SetupCompanyCalendarRoutes(api *echo.Group, controller *companycontrollers.
 	cal.GET("/connections", controller.Connections)
 	cal.DELETE("/connections/:provider", controller.Disconnect)
 	cal.GET("/oauth/:provider/start", controller.Start)
+	cal.POST("/oauth/complete", controller.Complete)
 }

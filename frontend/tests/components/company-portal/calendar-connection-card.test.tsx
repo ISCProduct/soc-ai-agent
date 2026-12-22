@@ -9,7 +9,7 @@ jest.mock('@/lib/company/calendar', () => {
   const actual = jest.requireActual('@/lib/company/calendar')
   return {
     ...actual,
-    companyCalendarService: { list: jest.fn(), startUrl: jest.fn(), disconnect: jest.fn() },
+    companyCalendarService: { list: jest.fn(), startUrl: jest.fn(), disconnect: jest.fn(), complete: jest.fn() },
   }
 })
 
@@ -54,11 +54,32 @@ describe('CalendarConnectionCard', () => {
     expect(screen.getByRole('button', { name: 'Google カレンダーと連携する' })).toBeEnabled()
   })
 
-  it('連携の画面から戻ったら結果を出し、クエリを消す', async () => {
-    window.history.replaceState(null, '', '/company-portal/settings?calendar_error=scope_missing')
+  it('連携の画面から戻ったら完了コードを送って保存し、クエリを消す', async () => {
+    window.history.replaceState(null, '', '/company-portal/settings?calendar_complete=abc')
+    service.complete.mockResolvedValue()
+    service.list.mockResolvedValue([{ ...notConnected[0], connected: true }, notConnected[1]])
+    render(<CalendarConnectionCard />)
+    expect(window.location.search).toBe('')
+    expect(await screen.findByText('Google カレンダーと連携しました。')).toBeInTheDocument()
+    expect(service.complete).toHaveBeenCalledWith('abc')
+    expect(await screen.findByRole('button', { name: '連携を解除' })).toBeInTheDocument()
+  })
+
+  it('完了できなかったらサーバーの理由を出す', async () => {
+    window.history.replaceState(null, '', '/company-portal/settings?calendar_complete=abc')
+    service.complete.mockRejectedValue(new Error('「空き時間の参照」と「予定の作成」の両方を許可してください。'))
     service.list.mockResolvedValue(notConnected)
     render(<CalendarConnectionCard />)
     expect(await screen.findByText(/両方を許可してください/)).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Google カレンダーと連携する' })).toBeInTheDocument()
+  })
+
+  it('連携の画面で拒否されたら理由を出す', async () => {
+    window.history.replaceState(null, '', '/company-portal/settings?calendar_error=denied')
+    service.list.mockResolvedValue(notConnected)
+    render(<CalendarConnectionCard />)
+    expect(await screen.findByText(/許可されなかったため/)).toBeInTheDocument()
+    expect(service.complete).not.toHaveBeenCalled()
     expect(window.location.search).toBe('')
   })
 
