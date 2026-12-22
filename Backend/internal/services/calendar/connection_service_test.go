@@ -221,11 +221,11 @@ func TestConnectionService_不正なstateを拒否する(t *testing.T) {
 		t.Fatal(err)
 	}
 	cases := map[string]string{
-		"空":       "",
-		"署名の改ざん":  forged,
-		"開始していない": unsaved,
+		"空":        "",
+		"署名の改ざん":   forged,
+		"開始していない":  unsaved,
 		"学生のstate": student,
-		"形式違い":    "company:7",
+		"形式違い":     "company:7",
 	}
 	for name, st := range cases {
 		t.Run(name, func(t *testing.T) {
