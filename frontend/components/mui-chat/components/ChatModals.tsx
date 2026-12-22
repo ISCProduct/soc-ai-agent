@@ -1,5 +1,6 @@
 'use client'
 
+import NextLink from 'next/link'
 import {
   Box,
   Button,
@@ -7,6 +8,7 @@ import {
   DialogTitle,
   DialogContent,
   DialogActions,
+  Link,
   Typography,
 } from '@mui/material'
 import { UI } from '@/lib/design/tokens'
@@ -20,11 +22,14 @@ type ChatModalsProps = {
   onViewResults: () => void
   onCancelEndChat: () => void
   onConfirmEndChat: () => void
-  /** 強制終了モーダルの「新しいセッションを開始」。既定はセッションの記録を消して読み込み直す。 */
+  /** 強制終了モーダルの「新しく始める」。既定はブラウザ側のセッションの記録を消して読み込み直す。 */
   onStartNewSession?: () => void
 }
 
-/** 新しいセッションを開始する（いまのセッションの記録を消して、ページを読み込み直す）。 */
+/**
+ * 新しく始める（ブラウザ側に持っている、いまのセッションの記録を消して、ページを読み込み直す）。
+ * サーバーの会話は消さない。これまでの会話はチャット履歴（/chat-history）から見られる。
+ */
 function startNewSession() {
   sessionStorage.removeItem('chatSessionId')
   localStorage.removeItem('currentSessionId')
@@ -118,11 +123,19 @@ export function ChatModals({
           </Typography>
         </DialogTitle>
         <DialogContent sx={{ pt: 2, pb: 2 }}>
+          {/*
+            SOCAIAGENT-1013: 以前は「会話履歴が削除されます」と出していたが誤り。終了で消えるのはブラウザ側の
+            記録だけで、サーバーの会話は残り、チャット履歴から見直し・再開できる。実際の動作と行き先を書く。
+          */}
           <Typography variant="body1" sx={{ textAlign: 'center', mb: 2 }}>
-            チャットを終了すると、現在の会話履歴が削除されます。
+            この画面の会話を閉じて、新しく始めます。
           </Typography>
           <Typography variant="body2" color="text.secondary" sx={{ textAlign: 'center' }}>
-            新しいセッションで最初からやり直すことになりますが、よろしいですか？
+            これまでの会話は
+            <Link component={NextLink} href="/chat-history">
+              チャット履歴
+            </Link>
+            から見られます。
           </Typography>
         </DialogContent>
         <DialogActions sx={{ justifyContent: 'center', gap: 2, pb: 2 }}>
@@ -151,7 +164,7 @@ export function ChatModals({
         open={showTerminationModal}
         aria-labelledby="chat-termination-title"
         // このセッションは続けられない（サーバー側で終了済み）ので、意図して閉じない（Esc・幕のタップでも閉じない）。
-        // 閉じられない理由を画面の文で示し、押せる操作「新しいセッションを開始」を必ず残す（開いたときにフォーカスを置く）。
+        // 閉じられない理由を画面の文で示し、押せる操作「新しく始める」を必ず残す（開いたときにフォーカスを置く）。
         onClose={() => {}}
         disableEscapeKeyDown
         maxWidth="sm"
@@ -199,7 +212,7 @@ export function ChatModals({
             sx={{ minWidth: 180 }}
             autoFocus
           >
-            新しいセッションを開始
+            新しく始める
           </Button>
         </DialogActions>
       </Dialog>
