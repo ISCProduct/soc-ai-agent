@@ -268,7 +268,7 @@ POST /api/company-portal/members
 PATCH /api/company-portal/members/:userID
 GET /api/company-portal/resume-pdf
 GET /api/company-portal/scheduling/hours
-PUT /api/company-portal/scheduling/hours
+PATCH /api/company-portal/scheduling/hours
 GET /api/company-portal/scheduling/interviewers
 GET /api/company-portal/school-applications
 POST /api/company-portal/school-applications

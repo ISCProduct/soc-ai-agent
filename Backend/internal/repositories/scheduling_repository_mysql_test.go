@@ -2,6 +2,7 @@ package repositories
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -90,57 +91,133 @@ func TestSchedulingMySQL_依頼の保存と確定(t *testing.T) {
 		t.Fatal("最新の依頼が違う")
 	}
 
-	ok, err := repo.MarkConfirmed(ctx, req.ID, list[0].ID, 55, "ev-1", now)
+	stale := now.Add(-5 * time.Minute)
+	if err := repo.ClaimSlot(ctx, req.ID, req.InterviewerIDs, list[0], now, stale); err != nil {
+		t.Fatalf("押さえ: %v", err)
+	}
+	// 押さえた依頼は、同じ応募で作り直しても取り消さない
+	if err := repo.CreateRequest(ctx, newRequest(100, strings.Repeat("e", 64), now), []models.SchedulingSlot{{StartAt: now.Add(time.Hour), EndAt: now.Add(2 * time.Hour)}}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := repo.FindRequest(ctx, req.ID); got.Status != models.SchedulingStatusConfirming {
+		t.Fatalf("処理中が取り消された: %s", got.Status)
+	}
+	if err := repo.ClaimSlot(ctx, req.ID, req.InterviewerIDs, list[0], now, stale); !errors.Is(err, ErrSchedulingNotOpen) {
+		t.Fatalf("処理中はもう押さえられない: %v", err)
+	}
+	if err := repo.ClaimSlot(ctx, old.ID, old.InterviewerIDs, slots[0], now, stale); !errors.Is(err, ErrSchedulingNotOpen) {
+		t.Fatalf("取り消した依頼は押さえられない: %v", err)
+	}
+	ok, err := repo.FinishConfirm(ctx, req.ID, 55, "ev-1", now)
 	if err != nil || !ok {
 		t.Fatalf("確定: %v %v", ok, err)
 	}
-	if ok, _ := repo.MarkConfirmed(ctx, req.ID, list[0].ID, 55, "ev-2", now); ok {
+	if ok, _ := repo.FinishConfirm(ctx, req.ID, 55, "ev-2", now); ok {
 		t.Fatal("確定済みはもう確定できない")
 	}
-	if ok, _ := repo.MarkConfirmed(ctx, old.ID, slots[0].ID, 55, "ev-3", now); ok {
-		t.Fatal("取り消した依頼は確定できない")
-	}
 	got, _ = repo.FindRequest(ctx, req.ID)
-	if got.Status != models.SchedulingStatusConfirmed || *got.CalendarEventID != "ev-1" || *got.SelectionInterviewID != 55 {
+	if got.Status != models.SchedulingStatusConfirmed || *got.CalendarEventID != "ev-1" || *got.SelectionInterviewID != 55 || *got.ConfirmedSlotID != list[0].ID {
 		t.Fatalf("確定の内容: %+v", got)
 	}
 }
 
-func TestSchedulingMySQL_同じ面接官の確定は1件ずつ(t *testing.T) {
+func TestSchedulingMySQL_同じ面接官の重なる枠は1件しか押さえられない(t *testing.T) {
 	repo := newSchedulingMySQLRepo(t)
 	ctx := context.Background()
-	now := time.Now()
+	now := time.Now().UTC().Truncate(time.Millisecond)
 	for _, id := range []uint{7, 8} {
 		if err := repo.db.Exec("INSERT INTO calendar_connections (company_user_id, provider, scopes, created_at, updated_at) VALUES (?, 'google', '', ?, ?)", id, now, now).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
-	var inside, maxInside atomic.Int32
+	// 面接官の組み合わせが違う依頼を 8 件。どれも面接官 8 を含み、時間が重なる。
+	type claim struct {
+		req  *models.SchedulingRequest
+		slot models.SchedulingSlot
+	}
+	var claims []claim
+	for i := range 8 {
+		req := newRequest(uint(100+i%2), strings.Repeat(string(rune('a'+i)), 64), now)
+		req.InterviewerIDs = [][]uint{{7, 8}, {8}, {8, 7}}[i%3]
+		start := now.Add(time.Duration(60+i*5) * time.Minute) // 5分ずつずらす（1時間の枠なので全部重なる）
+		sl := []models.SchedulingSlot{{StartAt: start, EndAt: start.Add(time.Hour)}}
+		if err := repo.db.Create(req).Error; err != nil {
+			t.Fatal(err)
+		}
+		sl[0].RequestID = req.ID
+		if err := repo.db.Create(&sl).Error; err != nil {
+			t.Fatal(err)
+		}
+		claims = append(claims, claim{req, sl[0]})
+	}
 	var wg sync.WaitGroup
-	for _, ids := range [][]uint{{7, 8}, {8, 7}, {8}, {7, 8}} {
+	var won, booked atomic.Int32
+	for _, c := range claims {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			err := repo.WithInterviewerLock(ctx, ids, func() error {
-				n := inside.Add(1)
-				for {
-					m := maxInside.Load()
-					if n <= m || maxInside.CompareAndSwap(m, n) {
-						break
-					}
-				}
-				time.Sleep(50 * time.Millisecond)
-				inside.Add(-1)
-				return nil
-			})
-			if err != nil {
+			switch err := repo.ClaimSlot(ctx, c.req.ID, c.req.InterviewerIDs, c.slot, now, now.Add(-5*time.Minute)); {
+			case err == nil:
+				won.Add(1)
+			case errors.Is(err, ErrSchedulingSlotBooked):
+				booked.Add(1)
+			default:
 				t.Error(err)
 			}
 		}()
 	}
 	wg.Wait()
-	if maxInside.Load() != 1 {
-		t.Fatalf("同じ面接官の確定が同時に %d 件走った", maxInside.Load())
+	if won.Load() != 1 || booked.Load() != 7 {
+		t.Fatalf("押さえられたのは %d 件（1件のはず）、重なりで弾いたのは %d 件", won.Load(), booked.Load())
+	}
+
+	// 面接官が重ならなければ同じ時間でも押さえられる
+	other := newRequest(101, strings.Repeat("z", 64), now)
+	other.InterviewerIDs = []uint{9}
+	if err := repo.db.Exec("INSERT INTO company_users (id) VALUES (9)").Error; err != nil {
+		t.Fatal(err)
+	}
+	sl := []models.SchedulingSlot{{StartAt: claims[0].slot.StartAt, EndAt: claims[0].slot.EndAt}}
+	if err := repo.CreateRequest(ctx, other, sl); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.ClaimSlot(ctx, other.ID, other.InterviewerIDs, sl[0], now, now.Add(-5*time.Minute)); err != nil {
+		t.Fatalf("面接官が違えば押さえられる: %v", err)
+	}
+	// 外した押さえは重なりに数えない
+	if err := repo.ReleaseClaim(ctx, other.ID, now); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := repo.FindRequest(ctx, other.ID); got.Status != models.SchedulingStatusOpen || got.ConfirmedSlotID != nil {
+		t.Fatalf("回答待ちに戻っていない: %+v", got)
+	}
+}
+
+func TestSchedulingMySQL_止まった押さえは期限が過ぎたら重なりに数えず取り直せる(t *testing.T) {
+	repo := newSchedulingMySQLRepo(t)
+	ctx := context.Background()
+	t0 := time.Now().UTC().Truncate(time.Millisecond)
+	a, b := newRequest(100, strings.Repeat("a", 64), t0), newRequest(101, strings.Repeat("b", 64), t0)
+	slot := func(req *models.SchedulingRequest) models.SchedulingSlot {
+		sl := []models.SchedulingSlot{{StartAt: t0.Add(2 * time.Hour), EndAt: t0.Add(3 * time.Hour)}}
+		if err := repo.CreateRequest(ctx, req, sl); err != nil {
+			t.Fatal(err)
+		}
+		return sl[0]
+	}
+	sa, sb := slot(a), slot(b)
+	if err := repo.ClaimSlot(ctx, a.ID, a.InterviewerIDs, sa, t0, t0.Add(-5*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.ClaimSlot(ctx, b.ID, b.InterviewerIDs, sb, t0, t0.Add(-5*time.Minute)); !errors.Is(err, ErrSchedulingSlotBooked) {
+		t.Fatalf("処理中の押さえと重なる: %v", err)
+	}
+	later := t0.Add(6 * time.Minute)
+	if err := repo.ClaimSlot(ctx, b.ID, b.InterviewerIDs, sb, later, later.Add(-5*time.Minute)); err != nil {
+		t.Fatalf("止まった押さえは数えない: %v", err)
+	}
+	if err := repo.ClaimSlot(ctx, a.ID, a.InterviewerIDs, sa, later, later.Add(-5*time.Minute)); !errors.Is(err, ErrSchedulingSlotBooked) {
+		t.Fatalf("取り直した b と重なる: %v", err)
 	}
 }
 

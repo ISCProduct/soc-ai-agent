@@ -76,7 +76,7 @@ export const companySchedulingService = {
     return request('/scheduling/hours')
   },
   saveHours(input: SchedulingHours): Promise<SchedulingHours> {
-    return request('/scheduling/hours', { method: 'PUT', body: JSON.stringify(input) })
+    return request('/scheduling/hours', { method: 'PATCH', body: JSON.stringify(input) })
   },
 }
 

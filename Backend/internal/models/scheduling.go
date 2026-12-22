@@ -4,9 +4,11 @@ import "time"
 
 // 面接の日程調整の状態（SOCAIAGENT-923）。
 const (
-	SchedulingStatusOpen      = "open"
-	SchedulingStatusConfirmed = "confirmed"
-	SchedulingStatusCancelled = "cancelled"
+	SchedulingStatusOpen = "open"
+	// SchedulingStatusConfirming は学生が選んだ枠を押さえ、Google に予定を作っている途中。
+	SchedulingStatusConfirming = "confirming"
+	SchedulingStatusConfirmed  = "confirmed"
+	SchedulingStatusCancelled  = "cancelled"
 )
 
 // CompanySchedulingSetting は面接を入れてよい時間帯（企業ごと）。行が無ければ平日 9〜18 時（Asia/Tokyo）。

@@ -2,6 +2,7 @@ import { groupSlotsByDay, schedulingService, SchedulingError, slotDay, slotTimeR
 import { jstDateAfter, jstDayEnd, jstDayStart } from '@/lib/company/scheduling'
 
 jest.mock('@/lib/auth', () => ({ authService: { getUserFetchHeaders: () => ({ 'X-User-Token': 't' }) } }))
+jest.mock('@/lib/company/auth', () => ({ companyAuthService: { getAuthHeaders: () => ({ 'X-Company-User-Token': 'c' }) } }))
 
 // SOCAIAGENT-923: 面接の日程調整
 describe('候補日時の表示', () => {
@@ -53,5 +54,20 @@ describe('schedulingService', () => {
     expect((err as SchedulingError).status).toBe(409)
     expect((err as SchedulingError).message).toBe('選んだ日時は面接官の予定が入ったため選べなくなりました。')
     expect(global.fetch).toHaveBeenCalledWith('/api/scheduling/tok/confirm', expect.objectContaining({ method: 'POST', body: '{"slot_id":3}' }))
+  })
+})
+
+describe('companySchedulingService.saveHours', () => {
+  const realFetch = global.fetch
+  afterEach(() => {
+    global.fetch = realFetch
+  })
+
+  it('企業ポータルのプロキシが通す PATCH で送る', async () => {
+    const hours = { weekdays: [1], start: '09:00', end: '18:00', time_zone: 'Asia/Tokyo' }
+    global.fetch = jest.fn().mockResolvedValue({ ok: true, status: 200, json: async () => hours }) as unknown as typeof fetch
+    const { companySchedulingService } = await import('@/lib/company/scheduling')
+    await companySchedulingService.saveHours(hours)
+    expect(global.fetch).toHaveBeenCalledWith('/api/company-portal/scheduling/hours', expect.objectContaining({ method: 'PATCH' }))
   })
 })

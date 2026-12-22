@@ -19,7 +19,7 @@ func SetupSchedulingRoutes(api *echo.Group, controller *schedulecontrollers.Sche
 	company.GET("/applications/:id/scheduling", controller.Latest)
 	company.GET("/scheduling/interviewers", controller.Interviewers)
 	company.GET("/scheduling/hours", controller.Hours)
-	company.PUT("/scheduling/hours", controller.SaveHours)
+	company.PATCH("/scheduling/hours", controller.SaveHours)
 
 	student := api.Group("/scheduling", EchoUserAuth(userSecret, access, orgs))
 	student.GET("/:token", controller.ForStudent)

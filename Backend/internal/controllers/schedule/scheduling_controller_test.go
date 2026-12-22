@@ -101,7 +101,7 @@ func TestSchedulingController_作成はownerだけでJWTの企業と本人を使
 	if f.gotCompany != 1 || f.gotUser != 7 {
 		t.Fatalf("企業・面接官は JWT 由来: %d %d", f.gotCompany, f.gotUser)
 	}
-	if got := status(t, c.SaveHours, companyReq(http.MethodPut, `{}`, "member")); got != http.StatusForbidden {
+	if got := status(t, c.SaveHours, companyReq(http.MethodPatch, `{}`, "member")); got != http.StatusForbidden {
 		t.Fatalf("時間帯の変更も owner のみ: %d", got)
 	}
 }

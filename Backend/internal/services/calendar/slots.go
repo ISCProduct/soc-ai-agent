@@ -69,22 +69,23 @@ func HoursFromSetting(s *models.CompanySchedulingSetting) (Hours, error) {
 //   - 候補は企業の時間帯（曜日・開始〜終了、そのタイムゾーン）の中だけ。開始は時間帯の開始から 30 分刻み
 //   - [from, to) の範囲に収まり、notBefore 以降に始まるものだけ
 //   - busy は面接官全員分をまとめて渡す（どれか1人でも埋まっていれば候補にしない）
-//   - 早い順に最大 limit 件
+//   - limit を超えるときは、期間の最初の数日に偏らないよう、空きのある日ごとに同じ数ずつ、その日の中で間をあけて選ぶ
 func CandidateSlots(from, to time.Time, duration time.Duration, hours Hours, busy []Interval, notBefore time.Time, limit int) []Interval {
-	var out []Interval
-	if duration <= 0 || !from.Before(to) || hours.Location == nil {
-		return out
+	var days [][]Interval
+	total := 0
+	if duration <= 0 || !from.Before(to) || hours.Location == nil || limit <= 0 {
+		return nil
 	}
 	loc := hours.Location
 	first := from.In(loc)
-	day := time.Date(first.Year(), first.Month(), first.Day(), 0, 0, 0, 0, loc)
-	for ; day.Before(to) && len(out) < limit; day = day.AddDate(0, 0, 1) {
+	for day := time.Date(first.Year(), first.Month(), first.Day(), 0, 0, 0, 0, loc); day.Before(to); day = day.AddDate(0, 0, 1) {
 		if !slices.Contains(hours.Weekdays, day.Weekday()) {
 			continue
 		}
 		// 夏時間のあるタイムゾーンでも、その日の壁時計の時刻で作る（Add だと切り替わりの日にずれる）。
 		dayEnd := time.Date(day.Year(), day.Month(), day.Day(), 0, hours.EndMinute, 0, 0, loc)
-		for m := hours.StartMinute; len(out) < limit; m += int(slotStep / time.Minute) {
+		var free []Interval
+		for m := hours.StartMinute; ; m += int(slotStep / time.Minute) {
 			start := time.Date(day.Year(), day.Month(), day.Day(), 0, m, 0, 0, loc)
 			end := start.Add(duration)
 			if end.After(dayEnd) {
@@ -96,8 +97,26 @@ func CandidateSlots(from, to time.Time, duration time.Duration, hours Hours, bus
 			if slices.ContainsFunc(busy, func(b Interval) bool { return b.overlaps(start, end) }) {
 				continue
 			}
-			out = append(out, Interval{Start: start, End: end})
+			free = append(free, Interval{Start: start, End: end})
 		}
+		if len(free) > 0 {
+			days = append(days, free)
+			total += len(free)
+		}
+	}
+	if total <= limit {
+		return slices.Concat(days...)
+	}
+	perDay := max(1, limit/len(days))
+	var out []Interval
+	for _, free := range days {
+		n := min(perDay, len(free))
+		for k := range n {
+			out = append(out, free[k*len(free)/n])
+		}
+	}
+	if len(out) > limit {
+		out = out[:limit]
 	}
 	return out
 }

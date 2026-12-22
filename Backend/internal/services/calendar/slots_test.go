@@ -63,10 +63,22 @@ func TestCandidateSlots(t *testing.T) {
 			want: []string{"01/08 17:00", "01/11 09:00"},
 		},
 		{
-			name: "notBefore より前と上限を超えた分は作らない",
-			from: at(4, 0, 0), to: at(6, 0, 0), duration: 60 * time.Minute, hours: hours, limit: 3,
+			name: "notBefore より前は作らない",
+			from: at(4, 0, 0), to: at(5, 0, 0), duration: 60 * time.Minute, hours: hours, limit: 100,
 			notBefore: at(4, 16, 10),
-			want:      []string{"01/04 16:30", "01/04 17:00", "01/05 09:00"},
+			want:      []string{"01/04 16:30", "01/04 17:00"},
+		},
+		{
+			// 1日17枠 × 5日 = 85枠。上限 10 なら1日2枠ずつ、その日の中で間をあけて選ぶ（最初の日に偏らない）
+			name: "上限を超えたら日ごとに散らす",
+			from: at(4, 0, 0), to: at(9, 0, 0), duration: 60 * time.Minute, hours: hours, limit: 10,
+			want: []string{"01/04 09:00", "01/04 13:00", "01/05 09:00", "01/05 13:00", "01/06 09:00", "01/06 13:00",
+				"01/07 09:00", "01/07 13:00", "01/08 09:00", "01/08 13:00"},
+		},
+		{
+			name: "日数が上限より多ければ1日1枠で上限まで",
+			from: at(4, 0, 0), to: at(9, 0, 0), duration: 60 * time.Minute, hours: hours, limit: 3,
+			want: []string{"01/04 09:00", "01/05 09:00", "01/06 09:00"},
 		},
 		{
 			name: "UTC で渡しても企業のタイムゾーンの時間帯で作る",

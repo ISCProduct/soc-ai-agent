@@ -3,6 +3,7 @@ package calendar
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -10,6 +11,7 @@ import (
 
 	"Backend/internal/crypto"
 	"Backend/internal/models"
+	"Backend/internal/repositories"
 	"Backend/internal/services/application"
 	"Backend/internal/services/notification"
 	"Backend/internal/services/shared"
@@ -105,19 +107,59 @@ func (m *memScheduling) ListSlots(_ context.Context, requestID uint) ([]models.S
 	return out, nil
 }
 
-func (m *memScheduling) WithInterviewerLock(_ context.Context, _ []uint, fn func() error) error {
-	m.lock.Lock()
-	defer m.lock.Unlock()
-	return fn()
+func (m *memScheduling) slotByID(id uint) (models.SchedulingSlot, bool) {
+	for _, sl := range m.slots {
+		if sl.ID == id {
+			return sl, true
+		}
+	}
+	return models.SchedulingSlot{}, false
 }
 
-func (m *memScheduling) MarkConfirmed(_ context.Context, requestID, slotID, interviewID uint, eventID string, now time.Time) (bool, error) {
+// ClaimSlot は Repository と同じ条件（同じ面接官の確定済み・処理中の枠と重ならない、回答待ちか古い処理中だけ）で押さえる。
+func (m *memScheduling) ClaimSlot(_ context.Context, requestID uint, ids []uint, slot models.SchedulingSlot, now, staleBefore time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var target *models.SchedulingRequest
+	for _, r := range m.reqs {
+		if r.ID == requestID && (r.Status == models.SchedulingStatusOpen || (r.Status == models.SchedulingStatusConfirming && r.UpdatedAt.Before(staleBefore))) {
+			target = r
+		}
+	}
+	if target == nil {
+		return repositories.ErrSchedulingNotOpen
+	}
+	for _, r := range m.reqs {
+		active := r.Status == models.SchedulingStatusConfirmed || (r.Status == models.SchedulingStatusConfirming && !r.UpdatedAt.Before(staleBefore))
+		if r.ID == requestID || !active || r.ConfirmedSlotID == nil || !slices.ContainsFunc(r.InterviewerIDs, func(id uint) bool { return slices.Contains(ids, id) }) {
+			continue
+		}
+		if other, ok := m.slotByID(*r.ConfirmedSlotID); ok && other.StartAt.Before(slot.EndAt) && slot.StartAt.Before(other.EndAt) {
+			return repositories.ErrSchedulingSlotBooked
+		}
+	}
+	target.Status, target.ConfirmedSlotID, target.UpdatedAt = models.SchedulingStatusConfirming, &slot.ID, now
+	return nil
+}
+
+func (m *memScheduling) ReleaseClaim(_ context.Context, requestID uint, now time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, r := range m.reqs {
-		if r.ID == requestID && r.Status == models.SchedulingStatusOpen {
+		if r.ID == requestID && r.Status == models.SchedulingStatusConfirming {
+			r.Status, r.ConfirmedSlotID, r.UpdatedAt = models.SchedulingStatusOpen, nil, now
+		}
+	}
+	return nil
+}
+
+func (m *memScheduling) FinishConfirm(_ context.Context, requestID, interviewID uint, eventID string, now time.Time) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, r := range m.reqs {
+		if r.ID == requestID && r.Status == models.SchedulingStatusConfirming {
 			r.Status = models.SchedulingStatusConfirmed
-			r.ConfirmedSlotID, r.SelectionInterviewID, r.CalendarEventID, r.ConfirmedAt = &slotID, &interviewID, &eventID, &now
+			r.SelectionInterviewID, r.CalendarEventID, r.ConfirmedAt, r.UpdatedAt = &interviewID, &eventID, &now, now
 			return true, nil
 		}
 	}
@@ -201,7 +243,7 @@ func newSchedFixture(t *testing.T) *schedFixture {
 		{ID: 9, CompanyID: 1, Name: "面接官C", Email: "c@example.com", Password: "x"},
 		{ID: 20, CompanyID: 2, Name: "他社", Email: "o@example.com", Password: "x"},
 	}
-	conn := NewConnectionService(conns, fakeUsers{}, map[string]Provider{models.CalendarProviderGoogle: prov}, testEncKey)
+	conn := NewConnectionService(conns, map[string]Provider{models.CalendarProviderGoogle: prov}, testEncKey)
 	for _, id := range []uint{7, 8, 20} {
 		enc, err := crypto.EncryptToken(tokenOf(id), testEncKey)
 		if err != nil {
@@ -406,7 +448,7 @@ func TestScheduling_確定時に埋まっていれば409で予定を作らない
 	f := newSchedFixture(t)
 	created := f.create(t, 100, 7, 8)
 	token := f.linkToken(t)
-	slot := created.Slots[0]
+	slot := created.Slots[1]
 	// 候補を出した後に、面接官Bの予定が入った
 	f.prov.busy[tokenOf(8)] = []Interval{{Start: slot.StartAt.Add(30 * time.Minute), End: slot.EndAt.Add(time.Hour)}}
 	if _, err := f.svc.Confirm(context.Background(), 500, token, slot.ID); !errors.Is(err, ErrSlotTaken) {
@@ -414,6 +456,9 @@ func TestScheduling_確定時に埋まっていれば409で予定を作らない
 	}
 	if len(f.prov.created) != 0 || len(f.interviews.created) != 0 {
 		t.Fatal("予定・面接を作ってはいけない")
+	}
+	if f.store.reqs[0].Status != models.SchedulingStatusOpen || f.store.reqs[0].ConfirmedSlotID != nil {
+		t.Fatalf("押さえを外して回答待ちに戻す: %+v", f.store.reqs[0])
 	}
 	// 別の空いている候補なら確定できる
 	if _, err := f.svc.Confirm(context.Background(), 500, token, created.Slots[len(created.Slots)-1].ID); err != nil {
@@ -533,5 +578,100 @@ func TestScheduling_時間帯の設定(t *testing.T) {
 	}
 	if strings.Join(got, ",") != "01/04 13:00,01/04 13:30,01/04 14:00,01/06 13:00,01/06 13:30,01/06 14:00" {
 		t.Fatalf("候補 = %v", got)
+	}
+}
+
+func TestScheduling_出席者の面接官の確定済みの枠はGoogleに出ていなくても選べない(t *testing.T) {
+	// 依頼1: 面接官 A（主催）・B（出席者）。B の Google カレンダーには招待がまだ入っていない（フェイクは主催者にだけ予定を足す）。
+	// 依頼2: 面接官 B だけ。同じ時間を選ぶと、DB の確定済みの枠と重なるので 409。
+	f := newSchedFixture(t)
+	a := f.create(t, 100, 7, 8)
+	tokenA := f.linkToken(t)
+	if _, err := f.svc.Confirm(context.Background(), 500, tokenA, a.Slots[1].ID); err != nil {
+		t.Fatal(err)
+	}
+	b, err := f.svc.Create(context.Background(), 1, 7, 101, CreateInput{Stage: "first", DurationMin: 60, WindowFrom: at(4, 0, 0), WindowTo: at(4, 13, 0), InterviewerIDs: []uint{8}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokenB := f.linkToken(t)
+	idx := slices.IndexFunc(b.Slots, func(sl models.SchedulingSlot) bool { return sl.StartAt.Equal(a.Slots[1].StartAt) })
+	if idx < 0 {
+		t.Fatal("同じ時間の候補が無い")
+	}
+	if _, err := f.svc.Confirm(context.Background(), 501, tokenB, b.Slots[idx].ID); !errors.Is(err, ErrSlotTaken) {
+		t.Fatalf("err = %v", err)
+	}
+	if len(f.prov.created) != 1 {
+		t.Fatalf("予定は1件だけ: %d", len(f.prov.created))
+	}
+}
+
+func TestScheduling_確定の途中に作り直しても取り消さない(t *testing.T) {
+	f := newSchedFixture(t)
+	created := f.create(t, 100)
+	token := f.linkToken(t)
+	// 確定の途中（押さえた状態）で、企業が同じ応募で作り直した
+	if err := f.store.ClaimSlot(context.Background(), created.ID, []uint{7}, created.Slots[1], f.now, f.now.Add(-claimTTL)); err != nil {
+		t.Fatal(err)
+	}
+	f.create(t, 100)
+	if st := f.store.reqs[0].Status; st != models.SchedulingStatusConfirming {
+		t.Fatalf("処理中の依頼は取り消さない: %s", st)
+	}
+	// 処理中の依頼をもう一度確定しようとすると 409（途中です）
+	if _, err := f.svc.Confirm(context.Background(), 500, token, created.Slots[1].ID); !errors.Is(err, ErrSchedulingClosed) || !strings.Contains(err.Error(), "確定の途中") {
+		t.Fatalf("err = %v", err)
+	}
+	// 学生には回答待ちとして見せる
+	if v, _ := f.svc.ForStudent(context.Background(), 500, token); v.Status != "open" {
+		t.Fatalf("status = %s", v.Status)
+	}
+}
+
+func TestScheduling_止まった押さえは期限が過ぎたら取り直せる(t *testing.T) {
+	f := newSchedFixture(t)
+	created := f.create(t, 100)
+	if err := f.store.ClaimSlot(context.Background(), created.ID, []uint{7}, created.Slots[1], f.now, f.now.Add(-claimTTL)); err != nil {
+		t.Fatal(err)
+	}
+	later := f.now.Add(claimTTL + time.Minute)
+	if err := f.store.ClaimSlot(context.Background(), created.ID, []uint{7}, created.Slots[2], later, later.Add(-claimTTL)); err != nil {
+		t.Fatalf("期限が過ぎた押さえは取り直せる: %v", err)
+	}
+}
+
+func TestScheduling_開始まで時間がない枠は見せず確定もさせない(t *testing.T) {
+	f := newSchedFixture(t)
+	created := f.create(t, 100)
+	token := f.linkToken(t)
+	f.now = created.Slots[1].StartAt.Add(-30 * time.Minute)
+	v, err := f.svc.ForStudent(context.Background(), 500, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sl := range v.Slots {
+		if sl.StartAt.Before(f.now.Add(leadTime)) {
+			t.Fatalf("1時間以内の枠を見せている: %v", sl.StartAt)
+		}
+	}
+	if _, err := f.svc.Confirm(context.Background(), 500, token, created.Slots[1].ID); !errors.Is(err, ErrSlotTaken) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestScheduling_確定時に連携が失効していたら解除して502(t *testing.T) {
+	f := newSchedFixture(t)
+	created := f.create(t, 100)
+	token := f.linkToken(t)
+	f.prov.freeBusyErr = ErrTokenRevoked
+	if _, err := f.svc.Confirm(context.Background(), 500, token, created.Slots[1].ID); !errors.Is(err, ErrCalendarUnavailable) {
+		t.Fatalf("err = %v", err)
+	}
+	if c, _ := f.conns.FindConnection(context.Background(), 7, models.CalendarProviderGoogle); c.Active() {
+		t.Fatal("失効した連携が残っている")
+	}
+	if f.store.reqs[0].Status != models.SchedulingStatusOpen {
+		t.Fatalf("押さえを外す: %s", f.store.reqs[0].Status)
 	}
 }

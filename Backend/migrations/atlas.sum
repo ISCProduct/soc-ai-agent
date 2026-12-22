@@ -1,4 +1,4 @@
-h1:tSRE5NdWLLL4cd2rg2g1H3D8f3KdMkwBy2J9DDbDgyI=
+h1:MxKHkqte8zmywPwp+dYIXEkdWJDw7vQyb+iGymxaRuA=
 000001_init_schema.up.sql h1:7/a/jDWOYKJebsHYFwcxHFTwpMlrRtMNTUDw9MasZUk=
 000002_create_user_refresh_tokens.up.sql h1:TwVBfn19t4a8Ljhh3cdNHHBlYs8ohnAOKGPbYkyof6Y=
 000003_add_withdrawn_users.up.sql h1:/yGy9guVbBsBonDXe6n7eE167F0OKoSBsgBIqFGMIjs=
@@ -139,5 +139,5 @@ h1:tSRE5NdWLLL4cd2rg2g1H3D8f3KdMkwBy2J9DDbDgyI=
 20261222152718_create_calendar_connections.up.sql h1:d47n57HHqk5Sib4U3EZV2WFTKGY4QcNYbRZNJ1lM0l8=
 20261222152719_create_calendar_oauth_states.up.sql h1:sGSs5Q4GF2Dqbt1DBKaWMH+ZSAyloKygdF1T3OFytr4=
 20261222153900_create_company_scheduling_settings.up.sql h1:oyKoOwYXwL74nlYQ9fM20N2O5mfCeK99qPEnhPHWWWs=
-20261222153901_create_scheduling_requests.up.sql h1:nTDgK1yD3kyNxHUo1zkQpsCgrNhf02lwzzYhdA9hBxA=
-20261222153902_create_scheduling_slots.up.sql h1:m1mQNyCwEswoN8ALwbUlG1tZ5INHY/yNQW1XldvBKhk=
+20261222153901_create_scheduling_requests.up.sql h1:z83IoVz4QtfecFrt+HAgE5MRDhLyF8f3IQ8Jg7Sz4aA=
+20261222153902_create_scheduling_slots.up.sql h1:Qvg0hkvRwH5LyJ+n5FI3iiN83rwMmQsj2Ciq4RX+q+Y=

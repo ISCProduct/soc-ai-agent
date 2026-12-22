@@ -2,6 +2,8 @@
 -- token_hash は学生に送るリンクのトークンの SHA-256。リンクは応募した学生本人のセッションでしか使えない。
 -- interviewer_ids は面接官（company_users.id）の JSON 配列。先頭の面接官のカレンダーに予定を作り、他の面接官は出席者にする。
 -- calendar_event_id は作った予定の ID（取り消し用）。予定の中身は保存しない。
+-- 確定は status を open → confirming（confirmed_slot_id に選んだ枠）にして押さえてから Google に予定を作り、confirmed にする。
+-- 同じ面接官を含む confirming / confirmed の枠と重なる枠は押さえられない（二重予約を DB 側でも防ぐ）。
 CREATE TABLE scheduling_requests (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     company_id BIGINT UNSIGNED NOT NULL,
@@ -28,5 +30,5 @@ CREATE TABLE scheduling_requests (
     CONSTRAINT fk_scheduling_requests_interview FOREIGN KEY (selection_interview_id)
         REFERENCES selection_interviews (id) ON DELETE SET NULL,
     CONSTRAINT chk_scheduling_requests_stage CHECK (stage IN ('first', 'second', 'final')),
-    CONSTRAINT chk_scheduling_requests_status CHECK (status IN ('open', 'confirmed', 'cancelled'))
+    CONSTRAINT chk_scheduling_requests_status CHECK (status IN ('open', 'confirming', 'confirmed', 'cancelled'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

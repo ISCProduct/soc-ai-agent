@@ -154,7 +154,7 @@ func (c *SchedulingController) Hours(ctx echo.Context) error {
 	return ctx.JSON(http.StatusOK, h)
 }
 
-// SaveHours PUT /api/company-portal/scheduling/hours（owner のみ）
+// SaveHours PATCH /api/company-portal/scheduling/hours（owner のみ。企業ポータルのプロキシは PUT を通さない）
 func (c *SchedulingController) SaveHours(ctx echo.Context) error {
 	companyID, _, err := companyIDs(ctx, true)
 	if err != nil {

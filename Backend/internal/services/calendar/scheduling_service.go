@@ -14,6 +14,7 @@ import (
 
 	"Backend/internal/crypto"
 	"Backend/internal/models"
+	"Backend/internal/repositories"
 	"Backend/internal/services/application"
 	"Backend/internal/services/notification"
 	"Backend/internal/services/shared"
@@ -25,8 +26,10 @@ const (
 	maxWindow       = 31 * 24 * time.Hour
 	maxInterviewers = 5
 	maxSlots        = 40
-	// leadTime は今から候補にしない時間（学生が選んで確定するまでの余裕）。
+	// leadTime は今から候補にしない・確定させない時間（面接官が予定に気づく余裕）。
 	leadTime = time.Hour
+	// claimTTL を過ぎても処理中のままの確定は、途中で止まったものとして押さえを外す。
+	claimTTL = 5 * time.Minute
 )
 
 var interviewStageLabels = map[string]string{"first": "一次面接", "second": "二次面接", "final": "最終面接"}
@@ -53,8 +56,9 @@ type SchedulingStore interface {
 	FindRequest(ctx context.Context, id uint) (*models.SchedulingRequest, error)
 	ListSlots(ctx context.Context, requestID uint) ([]models.SchedulingSlot, error)
 	LatestRequest(ctx context.Context, applicationID uint) (*models.SchedulingRequest, error)
-	WithInterviewerLock(ctx context.Context, companyUserIDs []uint, fn func() error) error
-	MarkConfirmed(ctx context.Context, requestID, slotID, interviewID uint, eventID string, now time.Time) (bool, error)
+	ClaimSlot(ctx context.Context, requestID uint, interviewerIDs []uint, slot models.SchedulingSlot, now, staleBefore time.Time) error
+	ReleaseClaim(ctx context.Context, requestID uint, now time.Time) error
+	FinishConfirm(ctx context.Context, requestID, interviewID uint, eventID string, now time.Time) (bool, error)
 }
 
 type schedulingApps interface {
@@ -428,7 +432,10 @@ func (s *SchedulingService) Latest(ctx context.Context, companyID, applicationID
 	}
 	v := &RequestView{ID: req.ID, Stage: req.Stage, DurationMin: req.DurationMin, Status: req.Status,
 		InterviewerIDs: req.InterviewerIDs, Slots: slots, CreatedAt: req.CreatedAt, ConfirmedAt: req.ConfirmedAt}
-	if req.ConfirmedSlotID != nil {
+	if req.Status == models.SchedulingStatusConfirming {
+		v.Status = models.SchedulingStatusOpen
+	}
+	if req.Status == models.SchedulingStatusConfirmed && req.ConfirmedSlotID != nil {
 		for i := range slots {
 			if slots[i].ID == *req.ConfirmedSlotID {
 				v.ConfirmedSlot = &slots[i]
@@ -475,13 +482,18 @@ func (s *SchedulingService) studentView(ctx context.Context, req *models.Schedul
 	if err != nil {
 		return nil, err
 	}
-	v := &StudentView{CompanyName: s.companyName(req.CompanyID), Stage: req.Stage, DurationMin: req.DurationMin, Status: req.Status, Slots: []models.SchedulingSlot{}}
-	now := s.now()
+	status := req.Status
+	if status == models.SchedulingStatusConfirming {
+		// 確定の途中。学生には回答待ちとして見せる（もう一度押すと 409 で理由が出る）。
+		status = models.SchedulingStatusOpen
+	}
+	v := &StudentView{CompanyName: s.companyName(req.CompanyID), Stage: req.Stage, DurationMin: req.DurationMin, Status: status, Slots: []models.SchedulingSlot{}}
+	earliest := s.now().Add(leadTime)
 	for i, sl := range slots {
-		if req.ConfirmedSlotID != nil && sl.ID == *req.ConfirmedSlotID {
+		if req.Status == models.SchedulingStatusConfirmed && req.ConfirmedSlotID != nil && sl.ID == *req.ConfirmedSlotID {
 			v.ConfirmedSlot = &slots[i]
 		}
-		if req.Status == models.SchedulingStatusOpen && sl.StartAt.After(now) {
+		if status == models.SchedulingStatusOpen && !sl.StartAt.Before(earliest) {
 			v.Slots = append(v.Slots, sl)
 		}
 	}
@@ -502,16 +514,20 @@ func (s *SchedulingService) ForStudent(ctx context.Context, userID uint, token s
 
 // Confirm は学生が選んだ候補で面接を確定する。
 //
-// 面接官全員の空きを確かめ直し、埋まっていれば ErrSlotTaken（409）。空いていれば先頭の面接官のカレンダーに
-// Google Meet 付きの予定を作り（他の面接官は出席者）、選考の面接（SOCAIAGENT-911）を作って確定にする。
-// 同じ面接官を含む確定は WithInterviewerLock で1件ずつにする（同時に2人の学生が同じ枠を選んでも二重にならない）。
+//  1. 枠を押さえる（ClaimSlot）。同じ面接官を含む確定済み・処理中の枠と重なれば ErrSlotTaken（409）。
+//     押さえた依頼は、企業が作り直しても取り消されない
+//  2. 面接官全員の Google カレンダーの空きを確かめ直す。埋まっていれば押さえを外して ErrSlotTaken
+//  3. 先頭の面接官のカレンダーに Google Meet 付きの予定を作る（他の面接官は出席者）
+//  4. 選考の面接（SOCAIAGENT-911）を作り、確定にする
+//
+// 2 以降で失敗したら、作った予定を消して押さえを外す（未確定に戻る）。
 func (s *SchedulingService) Confirm(ctx context.Context, userID uint, token string, slotID uint) (*StudentView, error) {
 	req, err := s.studentRequest(ctx, userID, token)
 	if err != nil {
 		return nil, err
 	}
 	if req.Status != models.SchedulingStatusOpen {
-		return nil, fmt.Errorf("%w: この日程調整はすでに確定したか、取り消されています", ErrSchedulingClosed)
+		return nil, closedError(req.Status)
 	}
 	slots, err := s.store.ListSlots(ctx, req.ID)
 	if err != nil {
@@ -522,18 +538,108 @@ func (s *SchedulingService) Confirm(ctx context.Context, userID uint, token stri
 		return nil, fmt.Errorf("%w: 選んだ候補が見つかりません", ErrSchedulingInvalid)
 	}
 	slot := slots[idx]
-	if !slot.StartAt.After(s.now()) {
-		return nil, fmt.Errorf("%w: 選んだ候補の日時を過ぎています。別の候補を選んでください", ErrSlotTaken)
+	now := s.now()
+	if slot.StartAt.Before(now.Add(leadTime)) {
+		return nil, fmt.Errorf("%w: 選んだ候補は開始まで時間がないため選べません。別の候補を選んでください", ErrSlotTaken)
 	}
 	p, err := s.google()
 	if err != nil {
 		return nil, err
 	}
-	err = s.store.WithInterviewerLock(ctx, req.InterviewerIDs, func() error {
-		return s.confirmLocked(ctx, p, req, slot)
-	})
+	members, err := s.activeMembers(req.CompanyID)
 	if err != nil {
 		return nil, err
+	}
+	tokens := make([]string, len(req.InterviewerIDs))
+	var attendees []string
+	for i, id := range req.InterviewerIDs {
+		tok, connected, err := s.refreshToken(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		u, active := members[id]
+		if !connected || !active {
+			return nil, fmt.Errorf("%w: 面接官のカレンダーを確認できないため確定できません。企業に連絡してください", ErrSchedulingClosed)
+		}
+		tokens[i] = tok
+		if i > 0 {
+			attendees = append(attendees, u.Email)
+		}
+	}
+
+	switch err := s.store.ClaimSlot(ctx, req.ID, req.InterviewerIDs, slot, now, now.Add(-claimTTL)); {
+	case errors.Is(err, repositories.ErrSchedulingSlotBooked):
+		return nil, fmt.Errorf("%w: 選んだ日時は面接官の予定が入ったため選べなくなりました。別の候補を選んでください", ErrSlotTaken)
+	case errors.Is(err, repositories.ErrSchedulingNotOpen):
+		return nil, fmt.Errorf("%w: この日程調整はすでに確定したか、確定の途中か、取り消されています", ErrSchedulingClosed)
+	case err != nil:
+		return nil, err
+	}
+	// 学生が画面を閉じても後始末は最後まで行う。
+	cleanupCtx := context.WithoutCancel(ctx)
+	release := func() {
+		if err := s.store.ReleaseClaim(cleanupCtx, req.ID, s.now()); err != nil {
+			log.Printf("[Scheduling] 押さえの解除に失敗 request=%d: %v", req.ID, err)
+		}
+	}
+	for i, id := range req.InterviewerIDs {
+		busy, err := p.FreeBusy(ctx, tokens[i], slot.StartAt, slot.EndAt)
+		if err != nil {
+			release()
+			return nil, s.callCalendar(cleanupCtx, id, err)
+		}
+		if len(busy) > 0 {
+			release()
+			return nil, fmt.Errorf("%w: 選んだ日時は面接官の予定が入ったため選べなくなりました。別の候補を選んでください", ErrSlotTaken)
+		}
+	}
+	requestID, err := newLinkToken()
+	if err != nil {
+		release()
+		return nil, err
+	}
+	ev, err := p.CreateEvent(ctx, tokens[0], EventInput{
+		Summary:     "【AI就活エージェント】" + interviewStageLabels[req.Stage],
+		Description: fmt.Sprintf("応募ID %d の%s。応募者の情報は企業ポータルで確認してください。", req.ApplicationID, interviewStageLabels[req.Stage]),
+		Start:       slot.StartAt,
+		End:         slot.EndAt,
+		Attendees:   attendees,
+		// やり直しのたびに変える（同じ値だと Google が会議の作成を重複として無視しうる）。
+		RequestID: requestID,
+	})
+	if err != nil {
+		release()
+		return nil, s.callCalendar(cleanupCtx, req.InterviewerIDs[0], err)
+	}
+	undo := func(reason string) {
+		if derr := p.DeleteEvent(cleanupCtx, tokens[0], ev.ID); derr != nil {
+			log.Printf("[Scheduling] 作った予定の取り消しに失敗 request=%d (%s): %v", req.ID, reason, derr)
+		}
+	}
+	// ponytail: Meet の URL の発行が非同期で遅れた場合も失敗として扱う（もう一度確定すれば作り直す）。
+	if ev.MeetingURL == "" {
+		undo("meet url missing")
+		release()
+		return nil, fmt.Errorf("%w: 面接の参加リンクを発行できませんでした。時間をおいてもう一度お試しください", ErrCalendarUnavailable)
+	}
+	iv, err := s.interviews.CreateInterview(cleanupCtx, req.CompanyID, req.ApplicationID, application.InterviewInput{
+		Stage: req.Stage, ScheduledAt: slot.StartAt, MeetingProvider: "meet", MeetingURL: ev.MeetingURL,
+	})
+	if err != nil {
+		undo("create interview")
+		release()
+		if errors.Is(err, application.ErrSelectionConflict) || errors.Is(err, shared.ErrForbidden) {
+			return nil, fmt.Errorf("%w: この応募の選考は終わっているため、面接を確定できません", ErrSchedulingClosed)
+		}
+		return nil, err
+	}
+	ok, err := s.store.FinishConfirm(cleanupCtx, req.ID, iv.ID, ev.ID, s.now())
+	if err != nil || !ok {
+		// ponytail: 押さえが claimTTL を過ぎて他に取られたときだけ起きる。予定は消すが、作った面接は残る
+		// （企業ポータルの一覧に出るので、企業が確認できる）。面接の削除が要るなら SelectionStore に足す。
+		undo("finish confirm")
+		log.Printf("[Scheduling] 確定の保存に失敗 request=%d interview=%d ok=%v: %v", req.ID, iv.ID, ok, err)
+		return nil, fmt.Errorf("%w: 確定の保存に失敗しました。時間をおいて画面を開き直してください", ErrSchedulingClosed)
 	}
 	if s.notifier != nil {
 		s.notifier.Notify(notification.Notice{
@@ -545,89 +651,16 @@ func (s *SchedulingService) Confirm(ctx context.Context, userID uint, token stri
 			DedupeKey: fmt.Sprintf("scheduling-confirmed:%d", req.ID),
 		})
 	}
-	confirmed, err := s.store.FindRequest(ctx, req.ID)
+	confirmed, err := s.store.FindRequest(cleanupCtx, req.ID)
 	if err != nil || confirmed == nil {
 		return nil, fmt.Errorf("確定した日程調整の取得エラー: %w", err)
 	}
-	return s.studentView(ctx, confirmed)
+	return s.studentView(cleanupCtx, confirmed)
 }
 
-func (s *SchedulingService) confirmLocked(ctx context.Context, p Provider, req *models.SchedulingRequest, slot models.SchedulingSlot) error {
-	// 押さえる前に別の確定が先に入っていないか、読み直す。
-	cur, err := s.store.FindRequest(ctx, req.ID)
-	if err != nil {
-		return err
+func closedError(status string) error {
+	if status == models.SchedulingStatusConfirming {
+		return fmt.Errorf("%w: 確定の途中です。少し待ってから画面を開き直してください", ErrSchedulingClosed)
 	}
-	if cur == nil || cur.Status != models.SchedulingStatusOpen {
-		return fmt.Errorf("%w: この日程調整はすでに確定したか、取り消されています", ErrSchedulingClosed)
-	}
-	members, err := s.activeMembers(req.CompanyID)
-	if err != nil {
-		return err
-	}
-	tokens := make([]string, len(req.InterviewerIDs))
-	var attendees []string
-	for i, id := range req.InterviewerIDs {
-		tok, connected, err := s.refreshToken(ctx, id)
-		if err != nil {
-			return err
-		}
-		u, active := members[id]
-		if !connected || !active {
-			return fmt.Errorf("%w: 面接官のカレンダーを確認できないため確定できません。企業に連絡してください", ErrSchedulingClosed)
-		}
-		busy, err := p.FreeBusy(ctx, tok, slot.StartAt, slot.EndAt)
-		if err != nil {
-			return s.callCalendar(ctx, id, err)
-		}
-		if len(busy) > 0 {
-			return fmt.Errorf("%w: 選んだ日時は面接官の予定が入ったため選べなくなりました。別の候補を選んでください", ErrSlotTaken)
-		}
-		tokens[i] = tok
-		if i > 0 {
-			attendees = append(attendees, u.Email)
-		}
-	}
-	organizer := tokens[0]
-	ev, err := p.CreateEvent(ctx, organizer, EventInput{
-		Summary:     "【AI就活エージェント】" + interviewStageLabels[req.Stage],
-		Description: fmt.Sprintf("応募ID %d の%s。応募者の情報は企業ポータルで確認してください。", req.ApplicationID, interviewStageLabels[req.Stage]),
-		Start:       slot.StartAt,
-		End:         slot.EndAt,
-		Attendees:   attendees,
-		RequestID:   fmt.Sprintf("soc-scheduling-%d-%d", req.ID, slot.ID),
-	})
-	if err != nil {
-		return s.callCalendar(ctx, req.InterviewerIDs[0], err)
-	}
-	undo := func(reason string) {
-		if derr := p.DeleteEvent(ctx, organizer, ev.ID); derr != nil {
-			log.Printf("[Scheduling] 作った予定の取り消しに失敗 request=%d (%s): %v", req.ID, reason, derr)
-		}
-	}
-	// ponytail: Meet の URL の発行が非同期で遅れた場合も失敗として扱う（もう一度確定すれば作り直す）。
-	if ev.MeetingURL == "" {
-		undo("meet url missing")
-		return fmt.Errorf("%w: 面接の参加リンクを発行できませんでした。時間をおいてもう一度お試しください", ErrCalendarUnavailable)
-	}
-	iv, err := s.interviews.CreateInterview(ctx, req.CompanyID, req.ApplicationID, application.InterviewInput{
-		Stage: req.Stage, ScheduledAt: slot.StartAt, MeetingProvider: "meet", MeetingURL: ev.MeetingURL,
-	})
-	if err != nil {
-		undo("create interview")
-		if errors.Is(err, application.ErrSelectionConflict) || errors.Is(err, shared.ErrForbidden) {
-			return fmt.Errorf("%w: この応募の選考は終わっているため、面接を確定できません", ErrSchedulingClosed)
-		}
-		return err
-	}
-	ok, err := s.store.MarkConfirmed(ctx, req.ID, slot.ID, iv.ID, ev.ID, s.now())
-	if err != nil {
-		return err
-	}
-	if !ok {
-		// 面接官を押さえているので起きないはず。起きたら面接は残る（企業ポータルで確認できる）。
-		log.Printf("[Scheduling] 確定の保存が競合 request=%d interview=%d", req.ID, iv.ID)
-		return fmt.Errorf("%w: この日程調整はすでに確定したか、取り消されています", ErrSchedulingClosed)
-	}
-	return nil
+	return fmt.Errorf("%w: この日程調整はすでに確定したか、取り消されています", ErrSchedulingClosed)
 }
