@@ -190,7 +190,7 @@ func TestLatestStatusByUsers_直近の状態だけ返す(t *testing.T) {
 func TestListBlockedCompanies_本人の分を企業名だけ読んで返す(t *testing.T) {
 	repo, mock := newScoutRepoTestDB(t)
 	mock.ExpectQuery("^SELECT b\\.company_id AS company_id, c\\.name AS name FROM scout_company_blocks AS b " +
-		"LEFT JOIN companies AS c ON c\\.id = b\\.company_id WHERE b\\.user_id = \\? ORDER BY b\\.id ASC$").
+		"LEFT JOIN companies AS c ON c\\.id = b\\.company_id AND c\\.deleted_at IS NULL WHERE b\\.user_id = \\? ORDER BY b\\.id ASC$").
 		WithArgs(101).
 		WillReturnRows(sqlmock.NewRows([]string{"company_id", "name"}).
 			AddRow(12, "サンプル株式会社").

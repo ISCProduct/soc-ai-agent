@@ -11,7 +11,8 @@ import (
 )
 
 // SOCAIAGENT-1019: ブロック中の企業の一覧を実 MySQL で確かめる。TEST_MYSQL_DSN が無ければ Skip（CI は MySQL なし）。
-// 他の学生のブロックが混ざらない・企業の行が無いブロックも名前を空で返す・ブロックした順、の3点。
+// 他の学生のブロックが混ざらない・企業の行が無いブロックも名前を空で返す・論理削除した企業も名前を空で返す・
+// ブロックした順、の4点。
 func TestScoutRepository_ListBlockedCompanies_MySQL(t *testing.T) {
 	dsn := strings.TrimSpace(os.Getenv("TEST_MYSQL_DSN"))
 	if dsn == "" {
@@ -23,7 +24,8 @@ func TestScoutRepository_ListBlockedCompanies_MySQL(t *testing.T) {
 		`CREATE TABLE companies (
 			id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
 			name VARCHAR(255) NOT NULL,
-			email VARCHAR(255) NULL
+			email VARCHAR(255) NULL,
+			deleted_at DATETIME(3) NULL
 		)`,
 		`CREATE TABLE scout_company_blocks (
 			id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -37,16 +39,17 @@ func TestScoutRepository_ListBlockedCompanies_MySQL(t *testing.T) {
 			t.Fatalf("テーブル作成に失敗: %v", err)
 		}
 	}
-	// 合成データ。企業 99 は行が無い（名前が取れない）
-	if err := db.Exec(`INSERT INTO companies (id, name, email) VALUES
-		(1, 'サンプル商事', 'info-1@example.test'),
-		(2, 'サンプル株式会社', 'info-2@example.test'),
-		(3, '別の学生だけがブロックした企業', 'info-3@example.test')`).Error; err != nil {
+	// 合成データ。企業 99 は行が無い（名前が取れない）。企業 4 は論理削除済み
+	if err := db.Exec(`INSERT INTO companies (id, name, email, deleted_at) VALUES
+		(1, 'サンプル商事', 'info-1@example.test', NULL),
+		(2, 'サンプル株式会社', 'info-2@example.test', NULL),
+		(3, '別の学生だけがブロックした企業', 'info-3@example.test', NULL),
+		(4, '論理削除した企業', 'info-4@example.test', '2026-12-01 00:00:00')`).Error; err != nil {
 		t.Fatal(err)
 	}
-	// 学生 101 は 2 → 99 → 1 の順にブロック。学生 202 は 3 をブロック
+	// 学生 101 は 2 → 99 → 1 → 4 の順にブロック。学生 202 は 3 をブロック
 	if err := db.Exec(`INSERT INTO scout_company_blocks (id, user_id, company_id) VALUES
-		(1, 101, 2), (2, 202, 3), (3, 101, 99), (4, 101, 1)`).Error; err != nil {
+		(1, 101, 2), (2, 202, 3), (3, 101, 99), (4, 101, 1), (5, 101, 4)`).Error; err != nil {
 		t.Fatal(err)
 	}
 
@@ -59,6 +62,7 @@ func TestScoutRepository_ListBlockedCompanies_MySQL(t *testing.T) {
 		{ID: 2, Name: "サンプル株式会社"},
 		{ID: 99, Name: ""},
 		{ID: 1, Name: "サンプル商事"},
+		{ID: 4, Name: ""},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v want %+v", got, want)

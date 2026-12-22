@@ -310,7 +310,9 @@ func (r *ScoutRepository) ListBlockedCompanies(ctx context.Context, userID uint)
 	err := r.db.WithContext(ctx).
 		Table("scout_company_blocks AS b").
 		Select("b.company_id AS company_id, c.name AS name").
-		Joins("LEFT JOIN companies AS c ON c.id = b.company_id").
+		// 論理削除した企業も、行が無いときと同じく名前を空にする（画面では「退会した企業」。SOCAIAGENT-1019 のレビュー）。
+		// Table と生の JOIN なので、GORM の論理削除の条件は自動では付かない
+		Joins("LEFT JOIN companies AS c ON c.id = b.company_id AND c.deleted_at IS NULL").
 		Where("b.user_id = ?", userID).
 		Order("b.id ASC").
 		Scan(&rows).Error
