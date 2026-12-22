@@ -39,8 +39,7 @@ def test_es_review_uses_strict_schemas(monkeypatch):
 
     formats = _formats(client)
     assert [f["type"] for f in formats] == ["json_schema", "json_schema"]
-    # 評価と改善文は同時に呼ぶので、呼んだ順は決まらない（SOCAIAGENT-1027）
-    assert sorted(f["json_schema"]["name"] for f in formats) == ["es_improved_text", "es_review"]
+    assert [f["json_schema"]["name"] for f in formats] == ["es_review", "es_improved_text"]
     assert all(f["json_schema"]["strict"] is True for f in formats)
 
 
@@ -72,8 +71,7 @@ def test_falls_back_to_json_mode_when_schema_unsupported(monkeypatch):
     result = _run(client)
 
     assert result.improved_text
-    # 評価・改善文のそれぞれで json_schema → json_object と呼び直す（2つの段は同時に呼ぶので順番は混ざる）
-    assert sorted(f["type"] for f in _formats(client)) == ["json_object", "json_object", "json_schema", "json_schema"]
+    assert [f["type"] for f in _formats(client)] == ["json_schema", "json_object", "json_schema", "json_object"]
 
 
 def test_other_errors_are_not_retried_in_json_mode(monkeypatch):

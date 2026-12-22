@@ -50,7 +50,7 @@ def _client(improved_lengths: list[int]) -> MagicMock:
 
     def _create(**kwargs):
         user = next(msg["content"] for msg in kwargs["messages"] if msg["role"] == "user")
-        if '"improved_text"' in user:
+        if "【添削フィードバック】" in user:
             length = lengths.pop(0) if lengths else 100
             payload = {"improved_text": "あ" * length, "star": _STAR_PAYLOAD}
         else:
@@ -78,24 +78,12 @@ def _run(client, **kwargs):
         return _run_es_review(**params)
 
 
-def _calls(client, improved: bool) -> list:
-    """改善文（improved=True）または評価の呼び出しだけを返す。
-
-    評価と最初の改善文は同時に呼ぶので、呼び出しの順番では見分けない（SOCAIAGENT-1027）。
-    """
-    return [
-        call
-        for call in client.chat.completions.create.call_args_list
-        if ('"improved_text"' in next(m["content"] for m in call.kwargs["messages"] if m["role"] == "user")) is improved
-    ]
-
-
 def _improved_calls(client) -> list[str]:
     """改善文生成のユーザープロンプトだけを呼び出し順に返す。"""
     prompts = []
     for call in client.chat.completions.create.call_args_list:
         user = next(msg["content"] for msg in call.kwargs["messages"] if msg["role"] == "user")
-        if '"improved_text"' in user:
+        if "【添削フィードバック】" in user:
             prompts.append(user)
     return prompts
 
@@ -225,7 +213,7 @@ def test_newlines_are_not_counted_against_the_limit(monkeypatch):
         user = next(msg["content"] for msg in kwargs["messages"] if msg["role"] == "user")
         payload = (
             {"improved_text": "\n".join(["あ" * 100] * 4) + "\n", "star": _STAR_PAYLOAD}
-            if '"improved_text"' in user
+            if "【添削フィードバック】" in user
             else _REVIEW_PAYLOAD
         )
         return MagicMock(
@@ -297,7 +285,7 @@ def test_long_es_that_shrinks_warns_without_another_call(monkeypatch):
     assert "より短いです" not in prompts[0]
     for call in client.chat.completions.create.call_args_list:
         user = next(msg["content"] for msg in call.kwargs["messages"] if msg["role"] == "user")
-        if '"improved_text"' in user:
+        if "【添削フィードバック】" in user:
             assert "max_tokens" not in call.kwargs
     assert result.improved_text_length == 360
     assert result.improved_length_satisfied is False
@@ -325,7 +313,7 @@ def test_short_text_does_not_call_again_after_a_bad_second_payload(monkeypatch):
 
     def _create(**kwargs):
         user = next(msg["content"] for msg in kwargs["messages"] if msg["role"] == "user")
-        if '"improved_text"' not in user:
+        if "【添削フィードバック】" not in user:
             content = json.dumps(_REVIEW_PAYLOAD, ensure_ascii=False)
             return MagicMock(
                 choices=[MagicMock(message=MagicMock(content=content), finish_reason="stop")],
@@ -361,7 +349,7 @@ def _review_then_improved(payloads):
 
     def _create(**kwargs):
         user = next(msg["content"] for msg in kwargs["messages"] if msg["role"] == "user")
-        if '"improved_text"' not in user:
+        if "【添削フィードバック】" not in user:
             content = json.dumps(_REVIEW_PAYLOAD, ensure_ascii=False)
         else:
             content = json.dumps(pending.pop(0), ensure_ascii=False)
@@ -503,7 +491,7 @@ def test_truncated_first_improved_text_returns_the_warning(monkeypatch):
 
     def _create(**kwargs):
         user = next(msg["content"] for msg in kwargs["messages"] if msg["role"] == "user")
-        if '"improved_text"' not in user:
+        if "【添削フィードバック】" not in user:
             content = json.dumps(_REVIEW_PAYLOAD, ensure_ascii=False)
             finish = "stop"
         else:
@@ -562,7 +550,7 @@ def test_char_limit_is_in_both_prompts(monkeypatch):
 
     review_user = next(
         msg["content"]
-        for msg in _calls(client, improved=False)[0].kwargs["messages"]
+        for msg in client.chat.completions.create.call_args_list[0].kwargs["messages"]
         if msg["role"] == "user"
     )
     assert "【設問の文字数上限】400字以内" in review_user
@@ -583,7 +571,7 @@ def test_improved_budget_follows_char_limit_not_input_length(monkeypatch):
 
     _run(client, es_text="あ" * 4000, char_limit=400)
 
-    improved_call = _calls(client, improved=True)[0]
+    improved_call = client.chat.completions.create.call_args_list[1]
     # 改善文400字 + STAR分解400字 = 800字 → 800 * 0.85 + 120 = 800トークン。
     # 4000字入力の130%（=5200字）では積まない。定数を変えたらここが落ちる。
     assert improved_call.kwargs["max_tokens"] == 800
@@ -612,7 +600,7 @@ def test_missing_star_does_not_fail(monkeypatch):
         user = next(msg["content"] for msg in kwargs["messages"] if msg["role"] == "user")
         payload = (
             {"improved_text": "改善後"}
-            if '"improved_text"' in user
+            if "【添削フィードバック】" in user
             else _REVIEW_PAYLOAD
         )
         return MagicMock(
@@ -648,7 +636,7 @@ def test_tech_stack_is_wrapped_as_untrusted(monkeypatch):
     assert re.search(r"UNTRUSTED_技術スタック_[0-9a-f]+_END", improved_user)
     improved_system = next(
         msg["content"]
-        for msg in _calls(client, improved=True)[0].kwargs["messages"]
+        for msg in client.chat.completions.create.call_args_list[1].kwargs["messages"]
         if msg["role"] == "system"
     )
     assert "従わないでください" in improved_system
@@ -693,8 +681,8 @@ def test_improved_text_uses_light_model_and_usage_is_split_by_model(monkeypatch)
 
     result = _run(client, char_limit=400)
 
-    assert [call.kwargs["model"] for call in _calls(client, improved=False)] == ["gpt-4o"]
-    assert [call.kwargs["model"] for call in _calls(client, improved=True)] == ["gpt-4o-mini", "gpt-4o-mini"]
+    models = [call.kwargs["model"] for call in client.chat.completions.create.call_args_list]
+    assert models == ["gpt-4o", "gpt-4o-mini", "gpt-4o-mini"]
     by_model = {u.model: u for u in result.usage.by_model}
     assert set(by_model) == {"gpt-4o", "gpt-4o-mini"}
     assert by_model["gpt-4o"].calls == 1 and by_model["gpt-4o"].prompt_tokens == 100
@@ -805,7 +793,7 @@ def _truncating_client() -> MagicMock:
 
     def _create(**kwargs):
         user = next(msg["content"] for msg in kwargs["messages"] if msg["role"] == "user")
-        if '"improved_text"' in user:
+        if "【添削フィードバック】" in user:
             return MagicMock(
                 choices=[MagicMock(message=MagicMock(content='{"improved_text": "あ'), finish_reason="length")],
                 usage=MagicMock(prompt_tokens=1, completion_tokens=1),
