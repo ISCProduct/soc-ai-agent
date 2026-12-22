@@ -3769,6 +3769,8 @@ paths:
     post:
       tags: [admin-crawl]
       summary: クロール元を登録する
+      description: |
+        `schedule_time`（HH:MM）は日本時間。`weekly` の曜日（`schedule_day` 0=日〜6=土）と `monthly` の日付も日本時間で判定する。
       security: [{ adminAuth: [] }]
       responses:
         "200":
@@ -3780,6 +3782,8 @@ paths:
     put:
       tags: [admin-crawl]
       summary: クロール元を更新する
+      description: |
+        `schedule_time`（HH:MM）は日本時間。`weekly` の曜日（`schedule_day` 0=日〜6=土）と `monthly` の日付も日本時間で判定する。
       security: [{ adminAuth: [] }]
       parameters:
         - in: path
