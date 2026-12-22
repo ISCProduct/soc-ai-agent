@@ -351,7 +351,6 @@ ScoutRepository.FindByIDForUser
 ScoutRepository.FindTemplate
 ScoutRepository.IsBlocked
 ScoutRepository.LatestBetween
-ScoutRepository.ListBlockedCompanyIDs
 ScoutRepository.ListByCompany
 ScoutRepository.ListByUser
 ScoutRepository.ListTemplates

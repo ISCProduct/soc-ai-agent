@@ -6395,6 +6395,8 @@ paths:
         `limit` と `offset` でページを送る。
         各項目の `contact_shared_at` はその企業へメールを開示した日時（未開示は null）。
         `contact_share_enabled` が false（機能無効・ゲスト）の間は承諾時の開示同意を受け付けない。
+        `blocked_companies` は本人がブロックした企業（`id` と `name` だけ）をブロックした順に返す。
+        企業名が取れない企業は `name` が空文字。`blocked_company_ids` は互換のため残している（同じ企業の ID だけ）。
       security: [{ userToken: [] }]
       responses:
         "200":

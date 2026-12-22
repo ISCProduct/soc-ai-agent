@@ -185,6 +185,45 @@ func TestLatestStatusByUsers_直近の状態だけ返す(t *testing.T) {
 	}
 }
 
+// SOCAIAGENT-1019: ブロック中の企業は本人の分だけを、企業の列は名前だけ読んでブロックした順に返す。
+// 企業の行が無い（名前が NULL）ブロックも落とさず、名前を空で返す。
+func TestListBlockedCompanies_本人の分を企業名だけ読んで返す(t *testing.T) {
+	repo, mock := newScoutRepoTestDB(t)
+	mock.ExpectQuery("^SELECT b\\.company_id AS company_id, c\\.name AS name FROM scout_company_blocks AS b " +
+		"LEFT JOIN companies AS c ON c\\.id = b\\.company_id WHERE b\\.user_id = \\? ORDER BY b\\.id ASC$").
+		WithArgs(101).
+		WillReturnRows(sqlmock.NewRows([]string{"company_id", "name"}).
+			AddRow(12, "サンプル株式会社").
+			AddRow(34, nil))
+
+	got, err := repo.ListBlockedCompanies(context.Background(), 101)
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	want := []repository.BlockedCompany{{ID: 12, Name: "サンプル株式会社"}, {ID: 34, Name: ""}}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("got %+v want %+v", got, want)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestListBlockedCompanies_ブロックなしは空(t *testing.T) {
+	repo, mock := newScoutRepoTestDB(t)
+	mock.ExpectQuery("SELECT b\\.company_id").
+		WithArgs(101).
+		WillReturnRows(sqlmock.NewRows([]string{"company_id", "name"}))
+
+	got, err := repo.ListBlockedCompanies(context.Background(), 101)
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	if got == nil || len(got) != 0 {
+		t.Fatalf("空のスライス（nil でない）を返すべき: %#v", got)
+	}
+}
+
 func TestLatestStatusByUsers_空IDはクエリしない(t *testing.T) {
 	repo, mock := newScoutRepoTestDB(t)
 	got, err := repo.LatestStatusByUsers(context.Background(), 7, nil)

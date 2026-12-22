@@ -218,10 +218,10 @@ func (f *fakeScoutStore) BlockCompany(userID, companyID uint) error {
 	return nil
 }
 
-func (f *fakeScoutStore) ListBlockedCompanyIDs(userID uint) ([]uint, error) {
-	out := []uint{}
+func (f *fakeScoutStore) ListBlockedCompanies(_ context.Context, userID uint) ([]repository.BlockedCompany, error) {
+	out := []repository.BlockedCompany{}
 	for id := range f.blocks[userID] {
-		out = append(out, id)
+		out = append(out, repository.BlockedCompany{ID: id})
 	}
 	return out, nil
 }
