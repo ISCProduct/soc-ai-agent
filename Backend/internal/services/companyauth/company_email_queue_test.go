@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"Backend/internal/idempotency"
+
 	sqlmock "github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -17,19 +19,22 @@ type fakeCompanyMailer struct {
 	mu      sync.Mutex
 	invites []string // 宛先|企業名|トークン
 	resets  []string // 宛先|トークン
+	keys    []string // 送信に届いた冪等キー（SOCAIAGENT-975）
 	sent    chan struct{}
 }
 
-func (f *fakeCompanyMailer) SendCompanyUserInvite(email, companyName, token string) error {
+func (f *fakeCompanyMailer) SendCompanyUserInviteContext(ctx context.Context, email, companyName, token string) error {
 	f.mu.Lock()
+	f.keys = append(f.keys, idempotency.Key(ctx))
 	f.invites = append(f.invites, email+"|"+companyName+"|"+token)
 	f.mu.Unlock()
 	f.signal()
 	return nil
 }
 
-func (f *fakeCompanyMailer) SendCompanyUserPasswordReset(email, token string) error {
+func (f *fakeCompanyMailer) SendCompanyUserPasswordResetContext(ctx context.Context, email, token string) error {
 	f.mu.Lock()
+	f.keys = append(f.keys, idempotency.Key(ctx))
 	f.resets = append(f.resets, email+"|"+token)
 	f.mu.Unlock()
 	f.signal()
@@ -229,7 +234,9 @@ func TestDeliverCompanyInvite(t *testing.T) {
 					WillReturnRows(sqlmock.NewRows([]string{"id", "name"}).AddRow(10, "デモ株式会社"))
 			}
 
-			if err := svc.DeliverCompanyInvite(context.Background(), 11, "tok"); err != nil {
+			// キューのワーカーが載せた冪等キーが、メール送信まで届く（SOCAIAGENT-975）
+			ctx := idempotency.WithKey(context.Background(), "email:company_invite/job-1")
+			if err := svc.DeliverCompanyInvite(ctx, 11, "tok"); err != nil {
 				t.Fatalf("deliver: %v", err)
 			}
 			if err := mock.ExpectationsWereMet(); err != nil {
@@ -238,6 +245,9 @@ func TestDeliverCompanyInvite(t *testing.T) {
 			if tc.wantSend {
 				if len(mailer.invites) != 1 || mailer.invites[0] != "hr@example.com|デモ株式会社|tok" {
 					t.Fatalf("送信=%v", mailer.invites)
+				}
+				if len(mailer.keys) != 1 || mailer.keys[0] != "email:company_invite/job-1" {
+					t.Fatalf("冪等キー=%v, want ジョブの ctx のキー", mailer.keys)
 				}
 			} else if len(mailer.invites) != 0 {
 				t.Fatalf("送ってはいけない: %v", mailer.invites)
@@ -293,7 +303,8 @@ func TestDeliverCompanyPasswordReset(t *testing.T) {
 				WillReturnRows(sqlmock.NewRows([]string{"id", "company_id", "email", "password", "password_reset_token_hash", "password_reset_expires_at", "disabled_at"}).
 					AddRow(12, 10, "hr@example.com", "hashed", tc.hash, tc.expires, tc.disabled))
 
-			if err := svc.DeliverCompanyPasswordReset(context.Background(), 12, "tok"); err != nil {
+			ctx := idempotency.WithKey(context.Background(), "email:company_password_reset/job-2")
+			if err := svc.DeliverCompanyPasswordReset(ctx, 12, "tok"); err != nil {
 				t.Fatalf("deliver: %v", err)
 			}
 			if err := mock.ExpectationsWereMet(); err != nil {
@@ -302,6 +313,9 @@ func TestDeliverCompanyPasswordReset(t *testing.T) {
 			if tc.wantSend {
 				if len(mailer.resets) != 1 || mailer.resets[0] != "hr@example.com|tok" {
 					t.Fatalf("送信=%v", mailer.resets)
+				}
+				if len(mailer.keys) != 1 || mailer.keys[0] != "email:company_password_reset/job-2" {
+					t.Fatalf("冪等キー=%v, want ジョブの ctx のキー", mailer.keys)
 				}
 			} else if len(mailer.resets) != 0 {
 				t.Fatalf("送ってはいけない: %v", mailer.resets)
