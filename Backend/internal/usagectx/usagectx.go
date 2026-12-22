@@ -34,7 +34,6 @@ const (
 	FeatureChatAnswerCheck   = "chat_answer_check"
 	FeatureChatSummary       = "chat_summary"
 	FeatureChatQuestion      = "chat_question"
-	FeatureAnalysisScoring   = "analysis_scoring"
 	FeatureInterviewTurn     = "interview_turn"
 	FeatureInterviewReport   = "interview_report"
 	FeatureInterviewRealtime = "interview_realtime"
