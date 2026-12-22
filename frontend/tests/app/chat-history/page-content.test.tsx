@@ -49,4 +49,12 @@ describe('チャット履歴の見出し', () => {
     expect(screen.queryByText(/セッション/)).not.toBeInTheDocument()
     expect(document.body.textContent).not.toContain('abcdef12')
   })
+
+  it('始めた日時は見出しにだけ出し、下の行に重ねて出さない（最終更新は出す）', async () => {
+    render(<PageContent />)
+    await screen.findByText(/の相談$/)
+    expect(document.body.textContent).not.toContain('開始:')
+    expect(document.body.textContent?.split('2026/11/01 10:00').length).toBe(2)
+    expect(screen.getByText(/最終更新: 2026\/11\/01 11:00/)).toBeInTheDocument()
+  })
 })
