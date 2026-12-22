@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { FetchTimeoutError, fetchWithTimeout } from '@/lib/fetch-timeout'
 import { fetchWebSearchCompanies, WebSearchError, type WebSearchCompany } from '@/lib/interview/web-search'
 import type { InterviewCompany } from '../types'
@@ -14,6 +14,29 @@ export function useInterviewCompanySearch(loading: boolean) {
   const [webSearchLoading, setWebSearchLoading] = useState(false)
   const [webSearchError, setWebSearchError] = useState<string | null>(null)
   const [webSearchRefreshKey, setWebSearchRefreshKey] = useState(0)
+
+  // 直近の検索語と、その取得 Promise（1件だけ）。一覧の表示と開始直前・WEB結果の名前解決が共有し、
+  // 同じ語の /api/companies を1回にする（SOCAIAGENT-1032）。失敗した取得は捨てるので、再試行・開始直前の解決では取り直す。
+  const lastLoadRef = useRef<{ term: string; promise: Promise<InterviewCompany[]> } | null>(null)
+
+  const loadCompanies = useCallback((term: string): Promise<InterviewCompany[]> => {
+    const key = term.trim()
+    if (lastLoadRef.current?.term === key) return lastLoadRef.current.promise
+    const params = new URLSearchParams({ limit: '50', offset: '0' })
+    if (key) params.set('name', key)
+    const promise = fetchWithTimeout(`/api/companies?${params}`, { cache: 'no-store' }).then(async (r) => {
+      if (!r.ok) throw new Error('企業一覧の取得に失敗しました')
+      const data = await r.json()
+      const list: InterviewCompany[] = Array.isArray(data?.companies) ? data.companies : []
+      return list
+    })
+    const entry = { term: key, promise }
+    lastLoadRef.current = entry
+    promise.catch(() => {
+      if (lastLoadRef.current === entry) lastLoadRef.current = null
+    })
+    return promise
+  }, [])
 
   const retryCompaniesLoad = useCallback(() => {
     setCompaniesRefreshKey(k => k + 1)
@@ -31,16 +54,10 @@ export function useInterviewCompanySearch(loading: boolean) {
       setCompaniesLoading(true)
       setCompaniesLoadError(null)
       try {
-        const params = new URLSearchParams({ limit: '50', offset: '0' })
-        if (companySearch.trim()) params.set('name', companySearch.trim())
-        const r = await fetchWithTimeout(`/api/companies?${params}`, { cache: 'no-store' })
-        if (cancelled) return
-        if (!r.ok) throw new Error('企業一覧の取得に失敗しました')
-        const data = await r.json()
-        // r.json() の待ち中に検索語が変わることがある。setState 直前で
+        const list = await loadCompanies(companySearch)
+        // 取得の待ち中に検索語が変わることがある。setState 直前で
         // 再確認して、古い一覧が最新を上書きするのを防ぐ(#1464)。
         if (cancelled) return
-        const list: InterviewCompany[] = Array.isArray(data?.companies) ? data.companies : []
         setAllCompanies(list)
       } catch (e) {
         if (cancelled) return
@@ -53,7 +70,7 @@ export function useInterviewCompanySearch(loading: boolean) {
       }
     }, companySearch ? 400 : 0)
     return () => { cancelled = true; clearTimeout(timer) }
-  }, [loading, companySearch, companySourceTab, companiesRefreshKey])
+  }, [loading, companySearch, companySourceTab, companiesRefreshKey, loadCompanies])
 
   // WEB検索
   // 失敗とヒット0件を必ず区別する。以前はどちらも空配列にしていたため、
@@ -94,6 +111,7 @@ export function useInterviewCompanySearch(loading: boolean) {
     companiesLoading,
     companiesLoadError,
     retryCompaniesLoad,
+    loadCompanies,
     companySourceTab,
     setCompanySourceTab,
     companySearch,

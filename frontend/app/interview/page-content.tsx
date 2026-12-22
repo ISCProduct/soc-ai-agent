@@ -52,6 +52,7 @@ function InterviewContent() {
     companiesLoading,
     companiesLoadError,
     retryCompaniesLoad,
+    loadCompanies,
     companySourceTab,
     setCompanySourceTab,
     companySearch,
@@ -334,6 +335,7 @@ function InterviewContent() {
         companiesLoading={companiesLoading}
         companiesLoadError={companiesLoadError}
         onRetryCompaniesLoad={retryCompaniesLoad}
+        loadCompanies={loadCompanies}
         webSearchResults={webSearchResults}
         setWebSearchResults={setWebSearchResults}
         webSearchLoading={webSearchLoading}
