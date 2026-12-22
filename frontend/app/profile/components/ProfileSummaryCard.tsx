@@ -24,6 +24,8 @@ export function ProfileSummaryCard({ user, name, targetLevel, schoolName, displa
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 2.5, flexWrap: 'wrap' }}>
           <Avatar
             src={user.avatar_url || undefined}
+            // 名前はすぐ横の見出しで読まれるので、アイコンは飾りとして読み上げない（SOCAIAGENT-1021）
+            alt=""
             sx={{ width: 72, height: 72, fontSize: '1.8rem', bgcolor: 'primary.main' }}
           >
             {!user.avatar_url && avatarLetter}

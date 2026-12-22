@@ -176,7 +176,7 @@ export function StudentDetailContent({ userId }: { userId: number }) {
 
       <Card elevation={0} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '10px', mb: 3 }}>
         <CardContent>
-          <Typography variant="h6" gutterBottom>
+          <Typography variant="h6" component="h2" gutterBottom>
             自社タグ
           </Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
@@ -236,7 +236,7 @@ export function StudentDetailContent({ userId }: { userId: number }) {
       {summary && (
         <Card elevation={0} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '10px', mb: 3 }}>
           <CardContent>
-            <Typography variant="h6" gutterBottom>
+            <Typography variant="h6" component="h2" gutterBottom>
               AI分析サマリー
             </Typography>
             {summary.strengths && (
@@ -267,7 +267,7 @@ export function StudentDetailContent({ userId }: { userId: number }) {
 
       <Card elevation={0} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '10px' }}>
         <CardContent>
-          <Typography variant="h6" gutterBottom>
+          <Typography variant="h6" component="h2" gutterBottom>
             面接実績
           </Typography>
           {detail.analysis.interview_reports.length === 0 ? (

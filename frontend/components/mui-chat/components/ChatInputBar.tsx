@@ -229,6 +229,8 @@ export function ChatInputBar({
               minRows={showChoiceButtons ? 1 : 2}
               maxRows={showChoiceButtons ? 3 : 6}
               placeholder={inputPlaceholder}
+              // placeholder は入力すると消えるので、読み上げの名前を付ける（SOCAIAGENT-1021）
+              slotProps={{ htmlInput: { 'aria-label': 'メッセージを入力' } }}
               value={input}
               onChange={(e) => {
                 onInputChange(e.target.value)
