@@ -109,11 +109,21 @@ def test_warm_siblings_disabled_by_default(monkeypatch):
 def test_warm_siblings_enabled_writes_two_collections(monkeypatch):
     monkeypatch.setenv("RAG_CACHE_WARM_SIBLINGS", "1")
     calls = []
+    monkeypatch.setattr(cache, "get_cached_context", lambda *a, **k: [])
     monkeypatch.setattr(cache, "set_cached_context", lambda key, docs, **k: calls.append((key, k.get("doc_type"))))
     written = cache.warm_sibling_collections("テスト株式会社", "サマリー", "テスト株式会社")
     assert written == 2
     doc_types = {dt for _, dt in calls}
     assert doc_types == {"company_research", "es_review"}
+
+
+def test_warm_siblings_does_not_overwrite_existing(monkeypatch):
+    monkeypatch.setenv("RAG_CACHE_WARM_SIBLINGS", "1")
+    calls = []
+    monkeypatch.setattr(cache, "get_cached_context", lambda *a, **k: ["既存のES添削用要約"])
+    monkeypatch.setattr(cache, "set_cached_context", lambda *a, **k: calls.append(a))
+    assert cache.warm_sibling_collections("テスト株式会社", "サマリー", "テスト株式会社") == 0
+    assert calls == []
 
 
 def test_warm_siblings_empty_summary_is_noop(monkeypatch):

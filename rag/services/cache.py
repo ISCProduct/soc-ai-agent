@@ -120,9 +120,10 @@ def warm_sibling_collections(
     既定は無効（RAG_CACHE_WARM_SIBLINGS 未設定＝現状維持）。有効時のみ、取得済みのサマリーを会社単位
     ロールで upsert し、ES添削・企業調査の後続リクエストが同じ企業で Web Search を踏まないようにする。
 
+    - 同じキーに既存のキャッシュがあれば書かない（別用途の要約で置き換えない）。
     - TTL は延長しない（fetched_at は書き込み時刻のまま）。危険な TTL 全面延長はしない。
     - 品質は Web Search と同じサマリーを流用する（新たに LLM/検索は呼ばない）。
-    戻り値は書き込んだコレクション数（テスト・計測用）。
+    戻り値は新規に書き込んだコレクション数（テスト・計測用）。
     """
     if not summary:
         return 0
@@ -133,6 +134,9 @@ def warm_sibling_collections(
     written = 0
     for doc_type, role in (("company_research", "指定なし"), ("es_review", "general")):
         key = build_cache_key(doc_type, safe_company, role, company_original=company_original)
+        # 既に保存済みの内容（ES添削用の要約など）は別用途の要約で上書きしない（PR#3403 指摘）
+        if get_cached_context(key, allow_company_fallback=False):
+            continue
         set_cached_context(key, [summary], source="web_search", doc_type=doc_type)
         written += 1
     logger.info("cache warm siblings company=%s collections=%d", safe_company, written)
