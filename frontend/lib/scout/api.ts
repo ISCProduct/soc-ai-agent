@@ -7,6 +7,8 @@ export interface StudentScout {
   id: number
   company_id: number
   company_name: string
+  /** 企業が添えた求人の名前。求人が今も公開中のときだけ入る（SOCAIAGENT-1045） */
+  job_title?: string
   message: string
   status: ScoutStatus
   created_at: string
