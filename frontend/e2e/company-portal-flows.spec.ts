@@ -73,18 +73,20 @@ const STUDENT_DETAIL: StudentDetail = {
 test.describe('企業ポータルの表示モード', () => {
   const comfortable = '見やすい表示（推奨）'
   const highContrast = '高コントラスト（色弱・弱視向け）'
-  const highContrastPrimary = 'rgb(16, 59, 40)'
+  // 案C の主操作（藍）。標準 #23407A・高コントラスト #0F2A5C（SOCAIAGENT-982）。
+  const comfortablePrimary = 'rgb(35, 64, 122)'
+  const highContrastPrimary = 'rgb(15, 42, 92)'
 
   test('ログイン画面で選んだ高コントラストがログイン後と再読み込み後にも反映される', async ({ page }) => {
     await page.goto('/company-portal/sign-in')
     const submit = page.getByRole('button', { name: 'ログイン', exact: true })
     await expect(page.getByRole('radio', { name: comfortable })).toBeChecked()
-    await expect(submit).toHaveCSS('background-color', 'rgb(31, 81, 54)')
+    await expect(submit).toHaveCSS('background-color', comfortablePrimary)
 
     await page.getByRole('radio', { name: highContrast }).check()
     await expect(submit).toHaveCSS('background-color', highContrastPrimary)
     await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(255, 255, 255)')
-    await expect(page.locator('form fieldset').first()).toHaveCSS('border-top-color', 'rgb(64, 64, 64)')
+    await expect(page.locator('form fieldset').first()).toHaveCSS('border-top-color', 'rgb(89, 89, 89)')
     await expect(page.getByRole('link', { name: 'アカウントを作成' })).toHaveCSS('color', highContrastPrimary)
 
     await setupCompanyAuth(page)
@@ -98,7 +100,7 @@ test.describe('企業ポータルの表示モード', () => {
     await expect(submit).toBeFocused()
     await expect(submit).toHaveCSS('outline-width', '3px')
     await expect(submit).toHaveCSS('outline-style', 'solid')
-    await expect(submit).toHaveCSS('outline-color', highContrastPrimary)
+    await expect(submit).toHaveCSS('outline-color', 'rgb(0, 0, 0)')
     await page.keyboard.press('Enter')
 
     const nav = page.getByRole('navigation', { name: '企業ポータル' })
@@ -123,11 +125,11 @@ test.describe('企業ポータルの表示モード', () => {
     await expect(submit).toHaveCSS('background-color', highContrastPrimary)
 
     await page.getByRole('radio', { name: comfortable }).check()
-    await expect(submit).toHaveCSS('background-color', 'rgb(31, 81, 54)')
+    await expect(submit).toHaveCSS('background-color', comfortablePrimary)
     await page.getByRole('link', { name: 'すでにアカウントをお持ちの方はログイン' }).click()
     await expect(page.getByRole('radio', { name: comfortable })).toBeChecked()
     await expect(page.getByRole('button', { name: 'ログイン', exact: true })).toHaveCSS(
-      'background-color', 'rgb(31, 81, 54)',
+      'background-color', comfortablePrimary,
     )
   })
 })
