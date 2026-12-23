@@ -4,6 +4,7 @@ import { ErrorState } from '@/components/common/ErrorState'
 import { useEffect, useState, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { Box, Button, Typography } from '@mui/material'
+import { visuallyHidden } from '@mui/utils'
 import { authService } from '@/lib/auth'
 import { fixMojibake } from '@/lib/mojibake'
 import { PageLoading } from '@/components/common/PageLoading'
@@ -130,8 +131,12 @@ function OAuthCallbackContent() {
 
 export default function PageContent() {
   return (
-    <Suspense fallback={<PageLoading sx={{ bgcolor: 'background.default' }} />}>
-      <OAuthCallbackContent />
-    </Suspense>
+    <>
+      {/* 見出しで移動する人に、何の画面かを伝える（SOCAIAGENT-1021）。読み込み中の表示だけの画面なので、見た目には出さない */}
+      <Typography component="h1" sx={visuallyHidden}>ログイン</Typography>
+      <Suspense fallback={<PageLoading sx={{ bgcolor: 'background.default' }} />}>
+        <OAuthCallbackContent />
+      </Suspense>
+    </>
   )
 }
