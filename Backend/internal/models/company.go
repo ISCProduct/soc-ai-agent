@@ -16,7 +16,7 @@ const (
 // Company 企業情報
 type Company struct {
 	ID          uint   `gorm:"primaryKey" json:"id"`
-	Name        string `gorm:"type:varchar(255);not null" json:"name"`
+	Name        string `gorm:"type:varchar(255);not null;index:idx_companies_active_name_id,priority:2" json:"name"`
 	NameReading string `gorm:"type:varchar(255)" json:"name_reading"` // 企業名の読み仮名（ふりがな）
 	// NameReadingSource は読み仮名の出どころ（gbizinfo / corporate_registry / website / manual。空は出どころ不明）。
 	NameReadingSource    string `gorm:"type:varchar(24);not null;default:''" json:"name_reading_source,omitempty"`
@@ -85,14 +85,15 @@ type Company struct {
 
 	// 評価・ステータス
 	// IsActive に GORM の default タグは付けない（IsProvisional のコメントを参照）
-	IsActive   bool `gorm:"index:idx_companies_active_status_industry,priority:1;index:idx_companies_active_status_id,priority:1" json:"is_active"`
+	// 一覧の並び順用（SOCAIAGENT-1032）: idx_companies_active_updated_id / idx_companies_active_name_id
+	IsActive   bool `gorm:"index:idx_companies_active_status_industry,priority:1;index:idx_companies_active_status_id,priority:1;index:idx_companies_active_updated_id,priority:1;index:idx_companies_active_name_id,priority:1" json:"is_active"`
 	IsVerified bool `gorm:"default:false" json:"is_verified"` // 認証済み企業フラグ
 
 	// BasicOnly は公開 API で法人番号が未解決のため基本情報のみ返していること（DBの列ではない。PublicView が立てる）。
 	BasicOnly bool `gorm:"-" json:"basic_only,omitempty"`
 
 	CreatedAt time.Time      `json:"created_at"`
-	UpdatedAt time.Time      `json:"updated_at"`
+	UpdatedAt time.Time      `gorm:"index:idx_companies_active_updated_id,priority:2,sort:desc" json:"updated_at"`
 	DeletedAt gorm.DeletedAt `gorm:"index" json:"deleted_at,omitempty"`
 }
 

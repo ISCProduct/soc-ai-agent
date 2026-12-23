@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"fmt"
@@ -79,7 +80,7 @@ func (s *AuthService) ResendVerificationEmail(email string) error {
 	// 保存できないままメールを送ると、届いたリンクが使えない(DB にトークンが無い)ので、送らない(#2002)。
 	// 対象のカラムだけを、未認証の行に限って更新する。読み込んだ行を丸ごと Save すると、
 	// 読み込み後に認証が完了していた場合に、認証済みの印(email_verified_at)を巻き戻してしまう。
-	updated, err := s.userRepo.RenewEmailVerification(user.ID, token, expires)
+	updated, err := s.userRepo.RenewEmailVerification(context.Background(), user.ID, token, expires)
 	if err != nil {
 		return fmt.Errorf("failed to save verification token: %w", err)
 	}

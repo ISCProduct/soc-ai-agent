@@ -123,10 +123,6 @@ func (r *oauthUserRepoStub) CreateUser(u *models.User) error {
 	r.created = append(r.created, u)
 	return nil
 }
-func (r *oauthUserRepoStub) UpdateUser(u *models.User) error {
-	r.updated = append(r.updated, u)
-	return nil
-}
 
 func newOAuthTestService(repo *oauthUserRepoStub) *OAuthService {
 	endpoint := oauth2.Endpoint{AuthURL: "https://oauth.fake.test/auth", TokenURL: fakeTokenURL}

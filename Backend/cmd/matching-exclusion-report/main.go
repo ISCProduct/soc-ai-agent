@@ -47,7 +47,7 @@ func main() {
 		}
 		// マッチング本体（FindAllPublished）と同じ公開条件
 		var companies []models.Company
-		if err := tx.Select("id", "source_type").
+		if err := tx.Select("id", "source_type", "registry_status").
 			Where("is_active = ? AND data_status = ?", true, "published").Find(&companies).Error; err != nil {
 			return err
 		}
@@ -80,6 +80,8 @@ func printReport(p matching.ExclusionPlan) {
 	fmt.Printf("除外対象（未検証）: %d 件（公開企業の %.1f%%）\n", p.Unverified, pct(p.Unverified, p.Total))
 	fmt.Printf("  うちプロファイルあり（= 推薦から外れる）: %d 件（プロファイルあり企業の %.1f%%）\n",
 		p.UnverifiedWithProfile, pct(p.UnverifiedWithProfile, p.WithProfile))
+	// source_type は最後の取得元で上書きされるので、公的な情報から取り込んだ企業も補完で未検証になる（SOCAIAGENT-1037）
+	fmt.Printf("  うち登記照合済み（registry_status = verified）: %d 件\n", p.UnverifiedRegistryVerified)
 	fmt.Printf("除外後に残る推薦候補: %d 件\n", p.CandidatesAfter)
 	fmt.Println("除外対象の source_type 別内訳:")
 	keys := make([]string, 0, len(p.BySource))
