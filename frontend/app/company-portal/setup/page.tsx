@@ -61,7 +61,7 @@ function SetupContent() {
     >
       <Card sx={{ maxWidth: 450, width: '100%' }}>
         <CardContent sx={{ p: { xs: 2, sm: 4 } }}>
-          <Typography variant="h5" fontWeight="bold" gutterBottom>
+          <Typography variant="h5" component="h1" fontWeight="bold" gutterBottom>
             企業アカウントの有効化
           </Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>

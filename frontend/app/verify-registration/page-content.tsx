@@ -120,7 +120,7 @@ function VerifyRegistrationContent() {
     <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '100vh', p: 2 }}>
       <Card sx={{ maxWidth: 450, width: '100%' }}>
         <CardContent sx={{ p: { xs: 2, sm: 4 } }}>
-          <Typography variant="h5" fontWeight="bold" gutterBottom>
+          <Typography variant="h5" component="h1" fontWeight="bold" gutterBottom>
             アカウント情報の入力
           </Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>

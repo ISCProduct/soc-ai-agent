@@ -187,7 +187,7 @@ export default function CompanyPortalSettingsPage() {
         elevation={0}
         sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '4px', p: 3, mb: 3 }}
       >
-        <Typography variant="h6" gutterBottom>
+        <Typography variant="h6" component="h2" gutterBottom>
           企業情報
         </Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
@@ -313,7 +313,7 @@ export default function CompanyPortalSettingsPage() {
         sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '4px', p: 3, overflowX: 'auto' }}
       >
         <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 1 }}>
-          <Typography variant="h6">担当者</Typography>
+          <Typography variant="h6" component="h2">担当者</Typography>
           {isOwner && (
             <Button variant="contained" onClick={() => {
               setInviteError('')
