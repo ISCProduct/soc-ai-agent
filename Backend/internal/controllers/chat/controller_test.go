@@ -404,15 +404,19 @@ func TestChatController_ToggleFavorite_ExplicitFavorited(t *testing.T) {
 			wantStatus: http.StatusOK,
 		},
 		{
-			name:       "他人のmatchは403",
-			body:       `{"match_id":5,"favorited":true}`,
-			setup:      func(m *mocks.MatchingServiceMock) { m.On("SetFavorite", uint(5), uint(1), true).Return(shared.ErrForbidden) },
+			name: "他人のmatchは403",
+			body: `{"match_id":5,"favorited":true}`,
+			setup: func(m *mocks.MatchingServiceMock) {
+				m.On("SetFavorite", uint(5), uint(1), true).Return(shared.ErrForbidden)
+			},
 			wantStatus: http.StatusForbidden,
 		},
 		{
-			name:       "無いmatchは404",
-			body:       `{"match_id":5,"favorited":true}`,
-			setup:      func(m *mocks.MatchingServiceMock) { m.On("SetFavorite", uint(5), uint(1), true).Return(shared.ErrNotFound) },
+			name: "無いmatchは404",
+			body: `{"match_id":5,"favorited":true}`,
+			setup: func(m *mocks.MatchingServiceMock) {
+				m.On("SetFavorite", uint(5), uint(1), true).Return(shared.ErrNotFound)
+			},
 			wantStatus: http.StatusNotFound,
 		},
 		{
