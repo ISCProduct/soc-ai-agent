@@ -292,6 +292,8 @@ func (r *UserRepository) UpdateProfile(ctx context.Context, userID uint, changes
 // AdminUpdateUser は管理画面のユーザー編集で、changes に入っている列（権限・ロール・名前・志望区分・学校名）だけを書く。
 // 未退会の行に限る。読んだ後に退会した行へ、読んだ時点の is_admin を書き戻さない（退会は is_admin を外す）。
 // リクエストに無い列は書かない（その間に別の管理者が外した権限を戻さない）。
+// changes.Scope があれば、所属がその値のままの行に限る（SOCAIAGENT-1051）。書けなかったときは、
+// 未退会の行が残っていれば所属が変わったとみなして repository.ErrUserScopeChanged を返す。
 func (r *UserRepository) AdminUpdateUser(ctx context.Context, userID uint, changes repository.AdminUserChanges) (bool, error) {
 	fields := map[string]any{}
 	if changes.IsAdmin != nil {
@@ -301,7 +303,30 @@ func (r *UserRepository) AdminUpdateUser(ctx context.Context, userID uint, chang
 	putIfSet(fields, "name", changes.Name)
 	putIfSet(fields, "target_level", changes.TargetLevel)
 	putIfSet(fields, "school_name", changes.SchoolName)
-	return r.updateLiveUser(ctx, userID, fields)
+	if changes.Scope == nil {
+		return r.updateLiveUser(ctx, userID, fields)
+	}
+	scope := *changes.Scope
+	inScope := func() *gorm.DB {
+		q := r.liveUser(ctx, userID).Where("organization_id = ?", scope.OrganizationID)
+		if scope.SchoolID == nil {
+			return q.Where("school_id IS NULL")
+		}
+		return q.Where("school_id = ?", *scope.SchoolID)
+	}
+	ok, err := updateRows(inScope, fields)
+	if err != nil || ok {
+		return ok, err
+	}
+	// 所属の条件で 0 件。未退会の行が残っていれば、所属が変わった
+	var n int64
+	if err := r.liveUser(ctx, userID).Count(&n).Error; err != nil {
+		return false, err
+	}
+	if n > 0 {
+		return false, repository.ErrUserScopeChanged
+	}
+	return false, nil
 }
 
 func putIfSet(fields map[string]any, column string, v *string) {
@@ -316,14 +341,20 @@ func putIfSet(fields map[string]any, column string, v *string) {
 // （DSN に clientFoundRows が無い）、同じ値を同じミリ秒内（updated_at は datetime(3)）に書き直すと 0 になり、
 // そのままでは退会と取り違えて 409 にしてしまう。
 func (r *UserRepository) updateLiveUser(ctx context.Context, userID uint, fields map[string]any) (bool, error) {
+	return updateRows(func() *gorm.DB { return r.liveUser(ctx, userID) }, fields)
+}
+
+// updateRows は rows（呼ぶたびに新しいクエリを返す）の行に fields を書き、書けたら true を返す。
+// 0 件のときの数え直しは updateLiveUser と同じ（同じ値の書き直しで変更行数が 0 になるため）。
+func updateRows(rows func() *gorm.DB, fields map[string]any) (bool, error) {
 	if len(fields) > 0 {
-		res := r.liveUser(ctx, userID).Updates(fields)
+		res := rows().Updates(fields)
 		if res.Error != nil || res.RowsAffected > 0 {
 			return res.RowsAffected > 0, res.Error
 		}
 	}
 	var n int64
-	err := r.liveUser(ctx, userID).Count(&n).Error
+	err := rows().Count(&n).Error
 	return n > 0, err
 }
 

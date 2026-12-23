@@ -4527,6 +4527,8 @@ paths:
       description: |
         `is_admin`（管理者権限）と `is_staff`（職員ロール= users.role を staff にする）は
         権限の付与/剥奪にあたるため、無制限管理者のみ変更可能（担当校を持つ制限adminは403）。
+        担当校を持つ制限adminの編集は、担当校かを確かめたときの所属（学園・学校）のままの利用者にだけ保存する。
+        保存までに所属が変わっていたら保存せず 409（SOCAIAGENT-1051）。
       security: [{ adminAuth: [] }]
       parameters:
         - in: path
@@ -4550,6 +4552,8 @@ paths:
           description: 成功
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "409":
+          description: 保存しなかった。読んだ後に退会した、または（制限adminの編集で）所属が変わった
     delete:
       tags: [admin-users]
       summary: 利用者を削除
