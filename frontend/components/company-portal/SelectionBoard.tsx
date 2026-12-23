@@ -35,6 +35,7 @@ function StageColumn({
   onMove,
   onReject,
   onSchedule,
+  onAutoSchedule,
 }: {
   stage: SelectionStage
   items: ApplicationListItem[]
@@ -43,6 +44,7 @@ function StageColumn({
   onMove: (item: ApplicationListItem, next: SelectionStage) => void
   onReject: (item: ApplicationListItem) => void
   onSchedule: (item: ApplicationListItem) => void
+  onAutoSchedule?: (item: ApplicationListItem) => void
 }) {
   const headingId = useId()
   return (
@@ -138,6 +140,16 @@ function StageColumn({
                         面接を設定
                       </Button>
                     )}
+                    {canRejectStage(stage) && onAutoSchedule && (
+                      <Button
+                        variant="outlined"
+                        disabled={busy}
+                        onClick={() => onAutoSchedule(item)}
+                        aria-label={`${name}の面接の日程をカレンダーから調整する`}
+                      >
+                        日程を調整
+                      </Button>
+                    )}
                   </Stack>
                 )}
               </Paper>
@@ -160,6 +172,8 @@ export function SelectionBoard(props: {
   onMove: (item: ApplicationListItem, next: SelectionStage) => void
   onReject: (item: ApplicationListItem) => void
   onSchedule: (item: ApplicationListItem) => void
+  /** 面接官のカレンダーの空き時間から日程を調整する（SOCAIAGENT-923）。渡したときだけボタンを出す */
+  onAutoSchedule?: (item: ApplicationListItem) => void
 }) {
   const grouped = new Map<SelectionStage, ApplicationListItem[]>(SELECTION_STAGES.map((s) => [s, []]))
   for (const item of props.items) {
@@ -185,6 +199,7 @@ export function SelectionBoard(props: {
           onMove={props.onMove}
           onReject={props.onReject}
           onSchedule={props.onSchedule}
+          onAutoSchedule={props.onAutoSchedule}
         />
       ))}
     </Box>
