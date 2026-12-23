@@ -17,7 +17,7 @@ tools: Read, Grep, Glob, Bash, Edit, Write
 ## このシステムの前提（読み違えやすい点）
 
 - 構成: Next.js(BFF) → Go Backend → Python RAG(Chroma)。MySQL(RDS)、S3、Redis。
-- staging = ECS on EC2（`stg.shukatsu-ai.jp` で確認。`staging.shukatsu-ai.jp` は常時 503 の別ホスト）。本番 = ECS on Fargate。**docker compose はローカル専用**。手順書に compose 前提の本番手順があれば古い記述。
+- staging = EC2（ASG）上の docker compose。ECS クラスタは無い（`stg.shukatsu-ai.jp` で確認。`staging.shukatsu-ai.jp` は常時 503 の別ホスト）。本番 = ECS on Fargate。本番の手順が docker compose 前提になっていたら古い記述（staging の compose 手順は正しい）。本番 Redis は Valkey Serverless。
 - 本番は稼働日だけ起動する（SSM のスケジュールで ECS/RDS を起動停止）。SLO はイベントベース。
 - ブランチフロー `feature/* → develop → release → main`。develop push で staging、main push で本番に自動デプロイ。
 - AI 面接は Turn 経路のみ。1応答 5〜7 秒は仕様。`/turn` がアクセスログで status 0 になるのは失敗ではない。
