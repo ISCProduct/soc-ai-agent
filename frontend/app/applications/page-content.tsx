@@ -15,14 +15,15 @@ import {
   CardContent,
   Stack,
   Chip,
-  Select,
-  MenuItem,
-  FormControl,
-  InputLabel,
+  Dialog,
+  DialogTitle,
+  DialogContent,
+  DialogContentText,
+  DialogActions,
   Snackbar,
 } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
-import { Edit, Check, VideoCall } from '@mui/icons-material'
+import { VideoCall } from '@mui/icons-material'
 import { BackButton } from '@/components/common/BackButton'
 import { authService } from '@/lib/auth'
 import { getResultsPathOrChat } from '@/lib/results-navigation'
@@ -35,7 +36,6 @@ import {
   STATUS_LABELS,
   UNKNOWN_STATUS_ICON,
   isTerminalStatus,
-  nextActionLabel,
   userNextStatuses,
 } from '@/lib/application-status'
 import { EmptyState } from '@/components/common/EmptyState'
@@ -126,14 +126,40 @@ function StatusIcon({ status }: { status: string }) {
   return <Icon aria-hidden data-testid={`status-icon-${status}`} />
 }
 
+type FinalStatus = 'accepted' | 'withdrawn'
+
+const isFinalStatus = (s: string): s is FinalStatus => s === 'accepted' || s === 'withdrawn'
+
+// 学生側から戻せない結果の確定。ボタン・確認・通知の文言を具体的にする（SOCAIAGENT-1009）。
+const FINAL_ACTIONS: Record<
+  FinalStatus,
+  { button: string; confirm: string; title: (c: string) => string; body: string; success: (c: string) => string; failure: string }
+> = {
+  accepted: {
+    button: '内定を承諾する',
+    confirm: '内定承諾を確定する',
+    title: c => `${c}の内定を承諾しますか`,
+    body: '承諾すると、この結果は自分では元に戻せません。内容を確認のうえ、確定してください。',
+    success: c => `${c}の内定承諾を記録しました`,
+    failure: '内定承諾を記録できませんでした。もう一度お試しください',
+  },
+  withdrawn: {
+    button: '辞退する',
+    confirm: '辞退を確定する',
+    title: c => `${c}への応募を辞退しますか`,
+    body: '辞退すると、この選考には戻れず、自分では元に戻せません。内容を確認のうえ、確定してください。',
+    success: c => `${c}への辞退を記録しました`,
+    failure: '辞退を記録できませんでした。もう一度お試しください',
+  },
+}
+
 function ApplicationsContent() {
   const router = useRouter()
 
   const [applications, setApplications] = useState<Application[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
-  const [editingId, setEditingId] = useState<number | null>(null)
-  const [editStatus, setEditStatus] = useState('')
+  const [confirming, setConfirming] = useState<{ app: Application; status: FinalStatus } | null>(null)
   const [saving, setSaving] = useState(false)
   const [snackbar, setSnackbar] = useState<{ open: boolean; message: string; severity: 'success' | 'error' }>({
     open: false,
@@ -169,43 +195,32 @@ function ApplicationsContent() {
     void loadApplications()
   }, [router, loadApplications])
 
-  const startEdit = (app: Application) => {
-    const next = userNextStatuses(app.status)
-    setEditingId(app.id)
-    setEditStatus(next[0] ?? app.status)
-  }
-
-  const cancelEdit = () => {
-    setEditingId(null)
-    setEditStatus('')
-  }
-
-  const saveEdit = async (appId: number) => {
+  const saveFinal = async (target: { app: Application; status: FinalStatus }) => {
+    const { app, status } = target
     setSaving(true)
     try {
-      const res = await fetch(`/api/applications/${appId}`, {
+      const res = await fetch(`/api/applications/${app.id}`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
           ...authService.getUserFetchHeaders(),
         },
-        body: JSON.stringify({ status: editStatus }),
+        body: JSON.stringify({ status }),
       })
       if (!res.ok) {
-        let message = 'ステータスの更新に失敗しました'
+        let message = FINAL_ACTIONS[status].failure
         try {
           const body = await res.json()
           if (body?.error) message = body.error
         } catch { /* ignore parse error */ }
         throw new Error(message)
       }
-      setApplications(prev =>
-        prev.map(a => (a.id === appId ? { ...a, status: editStatus } : a))
-      )
-      setSnackbar({ open: true, message: 'ステータスを更新しました', severity: 'success' })
-      cancelEdit()
+      setApplications(prev => prev.map(a => (a.id === app.id ? { ...a, status } : a)))
+      setSnackbar({ open: true, message: FINAL_ACTIONS[status].success(app.company_name), severity: 'success' })
+      setConfirming(null)
     } catch (e) {
-      setSnackbar({ open: true, message: e instanceof Error ? e.message : 'ステータスの更新に失敗しました', severity: 'error' })
+      setSnackbar({ open: true, message: e instanceof Error ? e.message : FINAL_ACTIONS[status].failure, severity: 'error' })
+      setConfirming(null)
     } finally {
       setSaving(false)
     }
@@ -263,65 +278,38 @@ function ApplicationsContent() {
                   />
                 </Stack>
 
-                {editingId === app.id ? (
-                  <Box mt={2}>
-                    <FormControl fullWidth size="small" sx={{ mb: 2 }}>
-                      <InputLabel id="application-edit-status-label">選考ステータス</InputLabel>
-                      <Select
-                        labelId="application-edit-status-label"
-                        value={editStatus}
-                        label="選考ステータス"
-                        onChange={e => setEditStatus(e.target.value)}
-                      >
-                        {userNextStatuses(app.status).map(value => (
-                          <MenuItem key={value} value={value}>
-                            {STATUS_LABELS[value] || value}
-                          </MenuItem>
+                <Box mt={1}>
+                  {app.interviews && app.interviews.length > 0 && (
+                    <InterviewSchedule companyName={app.company_name} interviews={app.interviews} />
+                  )}
+                  {app.notes && (
+                    <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+                      {app.notes}
+                    </Typography>
+                  )}
+                  {!isTerminalStatus(app.status) && (
+                    userNextStatuses(app.status).length > 0 ? (
+                      <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                        {userNextStatuses(app.status).filter(isFinalStatus).map(status => (
+                          <Button
+                            key={status}
+                            size="small"
+                            variant={status === 'accepted' ? 'contained' : 'outlined'}
+                            color={status === 'accepted' ? 'primary' : 'inherit'}
+                            onClick={() => setConfirming({ app, status })}
+                            sx={{ minHeight: 44 }}
+                          >
+                            {FINAL_ACTIONS[status].button}
+                          </Button>
                         ))}
-                      </Select>
-                    </FormControl>
-                    <Stack direction="row" spacing={1}>
-                      <Button
-                        variant="contained"
-                        size="small"
-                        startIcon={<Check />}
-                        onClick={() => saveEdit(app.id)}
-                        disabled={saving}
-                      >
-                        保存
-                      </Button>
-                      <Button variant="outlined" size="small" onClick={cancelEdit} disabled={saving}>
-                        キャンセル
-                      </Button>
-                    </Stack>
-                  </Box>
-                ) : (
-                  <Box mt={1}>
-                    {app.interviews && app.interviews.length > 0 && (
-                      <InterviewSchedule companyName={app.company_name} interviews={app.interviews} />
-                    )}
-                    {app.notes && (
-                      <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-                        {app.notes}
+                      </Stack>
+                    ) : (
+                      <Typography variant="caption" color="text.secondary">
+                        選考結果の反映待ちです（担当者が更新します）
                       </Typography>
-                    )}
-                    {!isTerminalStatus(app.status) && (
-                      userNextStatuses(app.status).length > 0 ? (
-                        <Button
-                          size="small"
-                          startIcon={<Edit />}
-                          onClick={() => startEdit(app)}
-                        >
-                          {nextActionLabel(app.status)}
-                        </Button>
-                      ) : (
-                        <Typography variant="caption" color="text.secondary">
-                          選考結果の反映待ちです（担当者が更新します）
-                        </Typography>
-                      )
-                    )}
-                  </Box>
-                )}
+                    )
+                  )}
+                </Box>
               </CardContent>
             </Card>
           ))}
@@ -329,6 +317,25 @@ function ApplicationsContent() {
       )}
 
       <ResumeShareManagement />
+
+      {confirming && (
+        <Dialog open onClose={() => !saving && setConfirming(null)} aria-labelledby="application-final-title">
+          <DialogTitle id="application-final-title">
+            {FINAL_ACTIONS[confirming.status].title(confirming.app.company_name)}
+          </DialogTitle>
+          <DialogContent>
+            <DialogContentText>{FINAL_ACTIONS[confirming.status].body}</DialogContentText>
+          </DialogContent>
+          <DialogActions>
+            <Button onClick={() => setConfirming(null)} disabled={saving}>
+              やめる
+            </Button>
+            <Button variant="contained" onClick={() => void saveFinal(confirming)} disabled={saving}>
+              {FINAL_ACTIONS[confirming.status].confirm}
+            </Button>
+          </DialogActions>
+        </Dialog>
+      )}
 
       <Snackbar
         open={snackbar.open}
