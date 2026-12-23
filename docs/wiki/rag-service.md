@@ -378,6 +378,9 @@ ES添削が全滅する。ローカルLLM（#1124 / #775 / #1131）でも vLLM /
 # 独立 Chroma（推奨）
 CHROMA_HOST=chroma
 CHROMA_PORT=8000
+# Chroma への HTTP 呼び出しのタイムアウト秒（SOCAIAGENT-1075）。未設定・不正値は既定値
+CHROMA_HTTP_TIMEOUT_SECONDS=30
+CHROMA_HTTP_CONNECT_TIMEOUT_SECONDS=5
 
 # CHROMA_HOST 未設定時のみ PersistentClient 用
 RAG_CHROMA_DATA_DIR=/app/chroma_db
