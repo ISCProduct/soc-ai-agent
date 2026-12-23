@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -821,7 +822,7 @@ func TestApplicationController_List_公開日時前の不採用を見せない(t
 func TestApplicationController_AdminList_StudentName(t *testing.T) {
 	svc := &mocks.ApplicationServiceMock{}
 	apps := []*models.UserApplicationStatus{
-		{ID: 9, UserID: 1, CompanyID: 2, Status: "applied", User: models.User{ID: 1, Name: "テスト太郎"}},
+		{ID: 9, UserID: 1, CompanyID: 2, Status: "applied", User: models.User{ID: 1, Name: "テスト太郎", Email: "taro@example.test"}},
 	}
 	svc.On("ListForAdmin", uint(0), uint(0), "", (*uint)(nil), "テスト", 50, 0).Return(apps, int64(1), nil)
 
@@ -834,8 +835,16 @@ func TestApplicationController_AdminList_StudentName(t *testing.T) {
 	}
 	require.NoError(t, json.NewDecoder(rec.Body).Decode(&resp))
 	require.Len(t, resp.Applications, 1)
-	assert.Equal(t, "テスト太郎", resp.Applications[0]["student_name"])
+	assert.Equal(t, "テスト太郎", resp.Applications[0]["user_name"])
+	assert.Equal(t, "taro@example.test", resp.Applications[0]["user_email"])
 	svc.AssertExpectations(t)
+}
+
+// 長すぎる q は 400（切り捨てない）。
+func TestApplicationController_AdminList_LongQueryIs400(t *testing.T) {
+	req := testsupport.WithSchoolFilter(httptest.NewRequest(http.MethodGet, "/api/admin/applications?q="+strings.Repeat("a", 101), nil), nil)
+	rec := httptest.NewRecorder()
+	testsupport.AssertStatus(t, newApplicationController(&mocks.ApplicationServiceMock{}).AdminList, testsupport.NewCtx(req, rec), http.StatusBadRequest)
 }
 
 // 企業オーナー向けの一覧には学生の氏名を出さない。
@@ -851,7 +860,8 @@ func TestApplicationController_HRList_OmitsStudentName(t *testing.T) {
 	rec := httptest.NewRecorder()
 	testsupport.AssertStatus(t, newApplicationController(svc).HRList, testsupport.NewCtx(req, rec), http.StatusOK)
 
-	assert.NotContains(t, rec.Body.String(), "student_name")
+	assert.NotContains(t, rec.Body.String(), "user_name")
+	assert.NotContains(t, rec.Body.String(), "user_email")
 	assert.NotContains(t, rec.Body.String(), "テスト太郎")
 	svc.AssertExpectations(t)
 }

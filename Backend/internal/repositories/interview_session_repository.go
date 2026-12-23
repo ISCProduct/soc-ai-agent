@@ -78,15 +78,16 @@ func fillSessionStudentNames(db *gorm.DB, sessions []models.InterviewSession) er
 		ids = append(ids, sessions[i].UserID)
 	}
 	var users []models.User
-	if err := db.Select("id", "name").Where("id IN ?", ids).Find(&users).Error; err != nil {
+	if err := db.Select("id", "name", "email").Where("id IN ?", ids).Find(&users).Error; err != nil {
 		return err
 	}
-	names := make(map[uint]string, len(users))
+	byID := make(map[uint]models.User, len(users))
 	for _, u := range users {
-		names[u.ID] = u.Name
+		byID[u.ID] = u
 	}
 	for i := range sessions {
-		sessions[i].StudentName = names[sessions[i].UserID]
+		sessions[i].StudentName = byID[sessions[i].UserID].Name
+		sessions[i].StudentEmail = byID[sessions[i].UserID].Email
 	}
 	return nil
 }

@@ -36,7 +36,8 @@ type AdminApplication = {
   company_id: number
   company_name: string
   /** 学生の氏名。権限のある管理者にだけ返る。未登録は空 */
-  student_name?: string
+  user_name?: string
+  user_email?: string
   status: string
   notes: string
 }
@@ -303,7 +304,14 @@ function AuthorizedPageContent() {
                     const rowError = rowErrors[app.id]
                     return (
                       <TableRow key={app.id}>
-                        <TableCell>{app.student_name || '氏名未登録'}</TableCell>
+                        <TableCell>
+                          {app.user_name || '氏名未登録'}
+                          {app.user_email && (
+                            <Typography variant="caption" color="text.secondary" display="block">
+                              {app.user_email}
+                            </Typography>
+                          )}
+                        </TableCell>
                         <TableCell>{app.company_name || app.company_id}</TableCell>
                         <TableCell>
                           {nexts.length === 0 ? (

@@ -103,7 +103,7 @@ func TestFindAll_LimitOffsetAndTotal(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "company_id", "status"}).AddRow(1, 1, 3, "applied"))
 	mock.ExpectQuery("SELECT \\* FROM `companies`").
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(3))
-	mock.ExpectQuery("SELECT `id`,`name` FROM `users`").
+	mock.ExpectQuery("SELECT `id`,`name`,`email` FROM `users`").
 		WillReturnRows(sqlmock.NewRows([]string{"id", "name"}).AddRow(1, "テスト太郎"))
 
 	got, total, err := repo.FindAll(0, 3, "", nil, "", 20, 40)

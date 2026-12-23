@@ -370,6 +370,7 @@ func (s *InterviewService) ListAllSessionsAdmin(limit int, offset int, schoolID 
 	out := toSessionResponses(sessions)
 	for i := range out {
 		out[i].StudentName = sessions[i].StudentName
+		out[i].StudentEmail = sessions[i].StudentEmail
 	}
 	return out, total, nil
 }

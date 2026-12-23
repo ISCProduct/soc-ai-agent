@@ -97,8 +97,8 @@ func (r *UserApplicationStatusRepository) FindAll(userID, companyID uint, status
 		return nil, 0, err
 	}
 	var ms []*models.UserApplicationStatus
-	// 氏名は管理画面の表示用。User 全体（メール・ハッシュ等）は読まず id と name だけ取る。
-	if err := q.Preload("Company").Preload("User", func(db *gorm.DB) *gorm.DB { return db.Select("id", "name") }).Order("user_application_statuses.created_at DESC, user_application_statuses.id DESC").
+	// 氏名は管理画面の表示用。User 全体（ハッシュ等）は読まず id・name・email だけ取る。
+	if err := q.Preload("Company").Preload("User", func(db *gorm.DB) *gorm.DB { return db.Select("id", "name", "email") }).Order("user_application_statuses.created_at DESC, user_application_statuses.id DESC").
 		Limit(limit).Offset(offset).Find(&ms).Error; err != nil {
 		return nil, 0, err
 	}

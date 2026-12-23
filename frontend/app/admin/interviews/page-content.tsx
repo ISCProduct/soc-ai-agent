@@ -29,7 +29,7 @@ type InterviewSession = {
   id: number
   user_id: number
   /** 学生の氏名。権限のある管理者にだけ返る。未登録は空 */
-  student_name?: string
+  user_name?: string
   status: string
   company_name?: string
   position?: string
@@ -171,7 +171,7 @@ function AuthorizedPageContent() {
                       const st = STATUS_LABEL[session.status] ?? { label: session.status, color: 'default' as const }
                       return (
                         <TableRow key={session.id}>
-                          <TableCell>{session.student_name || '氏名未登録'}</TableCell>
+                          <TableCell>{session.user_name || '氏名未登録'}</TableCell>
                           <TableCell>{session.company_name || '—'}</TableCell>
                           <TableCell>{session.position || '—'}</TableCell>
                           <TableCell>

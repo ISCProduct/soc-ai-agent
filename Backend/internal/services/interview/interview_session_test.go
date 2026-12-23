@@ -361,7 +361,7 @@ func TestStartSession_OrgCapacityReleasedOnFinish(t *testing.T) {
 // 管理者向けの一覧だけが学生の氏名を返し、氏名の検索語をリポジトリへ渡す（SOCAIAGENT-1014）。
 func TestListAllSessionsAdmin_ReturnsStudentNameAndPassesQuery(t *testing.T) {
 	repo := newSessionRepoStub()
-	repo.listed = []models.InterviewSession{{ID: 1, UserID: 7, StudentName: "テスト太郎"}}
+	repo.listed = []models.InterviewSession{{ID: 1, UserID: 7, StudentName: "テスト太郎", StudentEmail: "taro@example.test"}}
 	svc := newTestInterviewService(repo)
 
 	got, _, err := svc.ListAllSessionsAdmin(20, 0, nil, nil, "テスト")
@@ -369,13 +369,14 @@ func TestListAllSessionsAdmin_ReturnsStudentNameAndPassesQuery(t *testing.T) {
 	assert.Equal(t, "テスト", repo.lastStudentName)
 	if assert.Len(t, got, 1) {
 		assert.Equal(t, "テスト太郎", got[0].StudentName)
+		assert.Equal(t, "taro@example.test", got[0].StudentEmail)
 	}
 }
 
 // 企業オーナー向けの一覧には学生の氏名を出さない。
 func TestListSessionsForOwner_OmitsStudentName(t *testing.T) {
 	repo := newSessionRepoStub()
-	repo.listed = []models.InterviewSession{{ID: 1, UserID: 7, StudentName: "テスト太郎"}}
+	repo.listed = []models.InterviewSession{{ID: 1, UserID: 7, StudentName: "テスト太郎", StudentEmail: "taro@example.test"}}
 	svc := newTestInterviewService(repo)
 	svc.SetCompanyOwnerChecker(func(uint, uint) (bool, error) { return true, nil })
 
@@ -383,6 +384,7 @@ func TestListSessionsForOwner_OmitsStudentName(t *testing.T) {
 	assert.NoError(t, err)
 	if assert.Len(t, got, 1) {
 		assert.Empty(t, got[0].StudentName)
+		assert.Empty(t, got[0].StudentEmail)
 	}
 	assert.Empty(t, repo.lastStudentName)
 }

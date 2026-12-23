@@ -44,18 +44,19 @@ describe('管理画面の応募一覧 氏名表示と氏名検索 (SOCAIAGENT-10
 
   it('学生は数値の user_id ではなく氏名で表示する', async () => {
     mockList([
-      { id: 11, user_id: 4321, company_id: 1, company_name: 'テスト企業', student_name: 'テスト太郎', status: 'applied', notes: '' },
+      { id: 11, user_id: 4321, company_id: 1, company_name: 'テスト企業', user_name: 'テスト太郎', user_email: 'taro@example.test', status: 'applied', notes: '' },
     ])
     render(<PageContent />)
 
     expect(await screen.findByText('テスト太郎')).toBeInTheDocument()
+    expect(screen.getByText('taro@example.test')).toBeInTheDocument()
     expect(screen.queryByText('4321')).not.toBeInTheDocument()
     expect(screen.getByRole('columnheader', { name: '学生' })).toBeInTheDocument()
     expect(screen.queryByRole('columnheader', { name: 'ID' })).not.toBeInTheDocument()
   })
 
   it('氏名が空の行は、数値IDではなく未登録の旨を表示する', async () => {
-    mockList([{ id: 12, user_id: 777, company_id: 1, company_name: 'テスト企業', student_name: '', status: 'applied', notes: '' }])
+    mockList([{ id: 12, user_id: 777, company_id: 1, company_name: 'テスト企業', user_name: '', status: 'applied', notes: '' }])
     render(<PageContent />)
 
     expect(await screen.findByText('氏名未登録')).toBeInTheDocument()
@@ -64,7 +65,7 @@ describe('管理画面の応募一覧 氏名表示と氏名検索 (SOCAIAGENT-10
 
   it('氏名を入力すると、前後の空白を除いた q で取り直し、検索語を空に戻すと q を外す', async () => {
     const fetchMock = mockList([
-      { id: 11, user_id: 1, company_id: 1, company_name: 'テスト企業', student_name: 'テスト太郎', status: 'applied', notes: '' },
+      { id: 11, user_id: 1, company_id: 1, company_name: 'テスト企業', user_name: 'テスト太郎', status: 'applied', notes: '' },
     ])
     render(<PageContent />)
     await screen.findByText('テスト太郎')

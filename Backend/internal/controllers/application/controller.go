@@ -271,7 +271,11 @@ func (c *ApplicationController) AdminList(ctx echo.Context) error {
 		return err
 	}
 
-	apps, total, err := c.appService.ListForAdmin(userID, companyID, status, schoolID, httpapi.NameQuery(ctx, "q"), applicationListLimit(ctx), httpapi.IntQuery(ctx, "offset", 0))
+	q, err := httpapi.NameQuery(ctx, "q")
+	if err != nil {
+		return err
+	}
+	apps, total, err := c.appService.ListForAdmin(userID, companyID, status, schoolID, q, applicationListLimit(ctx), httpapi.IntQuery(ctx, "offset", 0))
 	if err != nil {
 		return httpapi.InternalError(err)
 	}
@@ -339,17 +343,18 @@ func applicationListLimit(ctx echo.Context) int {
 }
 
 // jsonAdminApplicationList の total は条件に合う総件数（返した件数ではない）。
-// withStudentName が true のときだけ学生の氏名を返す。管理者の一覧だけが true で、企業オーナー向けは false。
+// withStudentName が true のときだけ学生の氏名・メールを返す。管理者の一覧だけが true で、企業オーナー向けは false。
 func jsonAdminApplicationList(ctx echo.Context, apps []*models.UserApplicationStatus, total int64, withStudentName bool) error {
 	type AdminAppResponse struct {
-		ID          uint   `json:"id"`
-		UserID      uint   `json:"user_id"`
-		CompanyID   uint   `json:"company_id"`
-		CompanyName string `json:"company_name"`
-		StudentName string `json:"student_name,omitempty"`
-		Status      string `json:"status"`
-		Notes       string `json:"notes"`
-		AppliedAt   any    `json:"applied_at"`
+		ID           uint   `json:"id"`
+		UserID       uint   `json:"user_id"`
+		CompanyID    uint   `json:"company_id"`
+		CompanyName  string `json:"company_name"`
+		StudentName  string `json:"user_name,omitempty"`
+		StudentEmail string `json:"user_email,omitempty"`
+		Status       string `json:"status"`
+		Notes        string `json:"notes"`
+		AppliedAt    any    `json:"applied_at"`
 	}
 
 	resp := make([]AdminAppResponse, len(apps))
@@ -366,6 +371,7 @@ func jsonAdminApplicationList(ctx echo.Context, apps []*models.UserApplicationSt
 		}
 		if withStudentName {
 			resp[i].StudentName = app.User.Name
+			resp[i].StudentEmail = app.User.Email
 		}
 	}
 

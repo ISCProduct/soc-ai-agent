@@ -92,9 +92,9 @@ func TestInterviewSessionRepository_StudentName(t *testing.T) {
 			WithArgs("%テスト%", 25).
 			WillReturnRows(sqlmock.NewRows([]string{"id", "user_id"}).AddRow(1, 7).AddRow(2, 7).AddRow(3, 8))
 		// 氏名は users から1回でまとめて引く（行ごとに引かない）
-		mock.ExpectQuery("SELECT `id`,`name` FROM `users` WHERE id IN \\(\\?,\\?,\\?\\)").
+		mock.ExpectQuery("SELECT `id`,`name`,`email` FROM `users` WHERE id IN \\(\\?,\\?,\\?\\)").
 			WithArgs(7, 7, 8).
-			WillReturnRows(sqlmock.NewRows([]string{"id", "name"}).AddRow(7, "テスト太郎").AddRow(8, "テスト花子"))
+			WillReturnRows(sqlmock.NewRows([]string{"id", "name", "email"}).AddRow(7, "テスト太郎", "taro@example.test").AddRow(8, "テスト花子", "hanako@example.test"))
 
 		got, err := NewInterviewSessionRepository(db).ListAll(25, 0, nil, nil, "テスト")
 		require.NoError(t, err)
@@ -102,6 +102,8 @@ func TestInterviewSessionRepository_StudentName(t *testing.T) {
 		require.Equal(t, "テスト太郎", got[0].StudentName)
 		require.Equal(t, "テスト太郎", got[1].StudentName)
 		require.Equal(t, "テスト花子", got[2].StudentName)
+		require.Equal(t, "taro@example.test", got[0].StudentEmail)
+		require.Equal(t, "hanako@example.test", got[2].StudentEmail)
 		require.NoError(t, mock.ExpectationsWereMet())
 	})
 }

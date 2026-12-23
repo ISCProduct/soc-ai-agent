@@ -44,7 +44,7 @@ describe('管理画面の面接一覧 氏名表示と氏名検索 (SOCAIAGENT-10
 
   it('学生を氏名で表示し、内部向けの列（ID・ユーザーID・作成日時）を出さない', async () => {
     mockList([
-      { id: 31, user_id: 4321, student_name: 'テスト太郎', status: 'finished', started_at: '2026-12-01T09:00:00Z', created_at: '2026-12-01T08:00:00Z' },
+      { id: 31, user_id: 4321, user_name: 'テスト太郎', status: 'finished', started_at: '2026-12-01T09:00:00Z', created_at: '2026-12-01T08:00:00Z' },
     ])
     render(<PageContent />)
 
@@ -55,7 +55,7 @@ describe('管理画面の面接一覧 氏名表示と氏名検索 (SOCAIAGENT-10
   })
 
   it('氏名が空の行は、数値IDではなく未登録の旨を表示する', async () => {
-    mockList([{ id: 32, user_id: 777, student_name: '', status: 'created', created_at: '2026-12-01T08:00:00Z' }])
+    mockList([{ id: 32, user_id: 777, user_name: '', status: 'created', created_at: '2026-12-01T08:00:00Z' }])
     render(<PageContent />)
 
     expect(await screen.findByText('氏名未登録')).toBeInTheDocument()
@@ -64,7 +64,7 @@ describe('管理画面の面接一覧 氏名表示と氏名検索 (SOCAIAGENT-10
 
   it('氏名を入力すると、前後の空白を除いた q とページ先頭で取り直す', async () => {
     const fetchMock = mockList([
-      { id: 31, user_id: 1, student_name: 'テスト太郎', status: 'finished', created_at: '2026-12-01T08:00:00Z' },
+      { id: 31, user_id: 1, user_name: 'テスト太郎', status: 'finished', created_at: '2026-12-01T08:00:00Z' },
     ])
     render(<PageContent />)
     await screen.findByText('テスト太郎')
