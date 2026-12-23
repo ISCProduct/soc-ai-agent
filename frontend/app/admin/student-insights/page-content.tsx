@@ -19,6 +19,7 @@ import { EmptyState } from '@/components/common/EmptyState'
 import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { TableSkeletonRows } from '@/components/common/ListSkeleton'
 import { useStudentTendencies } from './useStudentTendencies'
+import { FilterIndicator } from './components/FilterIndicator'
 import { StudentFilters } from './components/StudentFilters'
 import { StudentInsightRow, STUDENT_COLUMNS } from './components/StudentInsightRow'
 
@@ -63,6 +64,14 @@ function AuthorizedPageContent({ adminEmail }: { adminEmail: string }) {
         onLowMatchOnlyChange={(checked) => { t.setLowMatchOnly(checked); t.setPage(0) }}
         resumeNeedsAttentionOnly={t.resumeNeedsAttentionOnly}
         onResumeNeedsAttentionOnlyChange={(checked) => { t.setResumeNeedsAttentionOnly(checked); t.setPage(0) }}
+      />
+
+      <FilterIndicator
+        conditions={t.conditions}
+        total={t.total}
+        overallTotal={t.overallTotal}
+        loading={t.loading}
+        onClear={t.clearFilters}
       />
 
       <Paper elevation={0} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1 }}>
