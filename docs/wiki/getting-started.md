@@ -81,8 +81,7 @@ RAG_REVIEW_URL=http://rag-review:9000
 
 ローカル開発では、本番・staging とは別の開発用 Google Cloud プロジェクト `shukatsu-ai-dev` の OAuth クライアント「ローカル開発（localhost）」を使います（本番の OAuth クライアントはローカルで使わない）。
 
-1. 管理者（大橋）から OAuth クライアントの JSON（`client_secret_….json`）を受け取る。シークレットを含むので、公開チャンネル・Issue・PR には貼らない。開発用プロジェクトは学校の組織内だけに公開しているため、ログインには学校アカウント（`@gn.iwasaki.ac.jp`）を使う（個人の Gmail ではログインできない）
-   - パスワードで暗号化したファイル（`google-oauth-dev.json.enc`）で受け取った場合は、パスワードを管理者から個別に受け取って復号する: `openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in google-oauth-dev.json.enc -out client_secret_dev.json`（`.env` に入れたら `client_secret_dev.json` は削除する）
+1. 管理者（大橋）が Google ドライブで学校アカウント宛てに共有した OAuth クライアントの JSON をダウンロードする。シークレットを含むので、公開チャンネル・Issue・PR には貼らず、`.env` に入れたらダウンロードしたファイルは削除する。開発用プロジェクトは学校の組織内だけに公開しているため、ログインにも学校アカウント（`@gn.iwasaki.ac.jp`）を使う（個人の Gmail ではログインできない）
 2. 受け取った JSON から `Backend/.env` に書き込む（値は画面に出ない）。
 
    ```sh
