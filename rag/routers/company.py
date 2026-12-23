@@ -165,20 +165,25 @@ def upsert_company_context(request: CompanyContextRequest) -> CompanyContextResp
     if not chunked.chunks:
         targets = []
     keys_updated = 0
-    for doc_type, role in targets:
-        upsert_by_doc_type(
-            company=safe_company,
-            role=role,
-            doc_type=doc_type,
-            docs=chunked.chunks,
-            embeddings=embeddings,
-            groups=chunked.groups,
-            source=source,
-            company_original=request.company_name,
-            # jobs と persona が同じキーで後勝ちにならないよう種類ごとに別文書にする（SOCAIAGENT-740）
-            context_type=raw_type,
-        )
-        keys_updated += 1
+    try:
+        for doc_type, role in targets:
+            upsert_by_doc_type(
+                company=safe_company,
+                role=role,
+                doc_type=doc_type,
+                docs=chunked.chunks,
+                embeddings=embeddings,
+                groups=chunked.groups,
+                source=source,
+                company_original=request.company_name,
+                # jobs と persona が同じキーで後勝ちにならないよう種類ごとに別文書にする（SOCAIAGENT-740）
+                context_type=raw_type,
+            )
+            keys_updated += 1
+    except Exception as exc:
+        # 書けていないのに 200 を返さない。本文は固定文（例外文・登録内容は出さない。SOCAIAGENT-1071）
+        logger.error("company context write failed company=%s error=%s", safe_company, type(exc).__name__)
+        raise HTTPException(status_code=503, detail="company context write failed") from exc
 
     logger.info(
         "company context upserted company=%s type=%s source=%s keys=%d chars=%d chunks=%d",
