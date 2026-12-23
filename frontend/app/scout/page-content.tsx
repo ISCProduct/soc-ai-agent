@@ -59,6 +59,7 @@ export default function PageContent() {
   const [opened, setOpened] = useState<StudentScout | null>(null)
   const [blockError, setBlockError] = useState('')
   const [blockTarget, setBlockTarget] = useState<StudentScout | null>(null)
+  const [declineTarget, setDeclineTarget] = useState<StudentScout | null>(null)
   const [pendingId, setPendingId] = useState<number | null>(null)
   const [contactShareEnabled, setContactShareEnabled] = useState(false)
   const [acceptTarget, setAcceptTarget] = useState<StudentScout | null>(null)
@@ -266,7 +267,7 @@ export default function PageContent() {
                   </Button>
                 )}
                 {s.status !== 'declined' && (
-                  <Button size="small" disabled={pendingId === s.id} onClick={() => void decline(s.id)}>
+                  <Button size="small" disabled={pendingId === s.id} onClick={() => setDeclineTarget(s)}>
                     このスカウトを辞退
                   </Button>
                 )}
@@ -361,6 +362,38 @@ export default function PageContent() {
             onClick={() => blockTarget && void block(blockTarget)}
           >
             ブロックする
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(declineTarget)}
+        onClose={() => setDeclineTarget(null)}
+        aria-labelledby="scout-decline-title"
+        aria-describedby="scout-decline-description"
+      >
+        <DialogTitle id="scout-decline-title">このスカウトを辞退しますか</DialogTitle>
+        <DialogContent>
+          <Typography id="scout-decline-description">
+            {declineTarget?.company_name}
+            からのスカウトを辞退します。辞退は取り消せません。
+            {declineTarget?.status === 'accepted' && '承諾済みですが、辞退すると企業側の扱いも辞退に変わります。'}
+            {declineTarget?.contact_shared_at && '開示したメールアドレスも、この企業の画面には表示されなくなります。'}
+          </Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setDeclineTarget(null)}>キャンセル</Button>
+          <Button
+            color="error"
+            variant="contained"
+            onClick={() => {
+              if (!declineTarget) return
+              const id = declineTarget.id
+              setDeclineTarget(null)
+              void decline(id)
+            }}
+          >
+            辞退する
           </Button>
         </DialogActions>
       </Dialog>
