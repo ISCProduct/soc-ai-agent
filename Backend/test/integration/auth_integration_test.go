@@ -99,7 +99,7 @@ func TestLogin_Integration(t *testing.T) {
 			true, now, now,
 		))
 
-	// UpdateUser: LastLoginAt 更新
+	// TouchLastLogin: LastLoginAt 更新
 	mock.ExpectBegin()
 	mock.ExpectExec("UPDATE `users`").WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectCommit()

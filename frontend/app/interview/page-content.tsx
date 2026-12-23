@@ -52,6 +52,7 @@ function InterviewContent() {
     companiesLoading,
     companiesLoadError,
     retryCompaniesLoad,
+    loadCompanies,
     companySourceTab,
     setCompanySourceTab,
     companySearch,
@@ -215,27 +216,32 @@ function InterviewContent() {
     }).catch(() => { /* 知らせられなくても面接は続ける */ })
   }, [status, interviewCompany?.name, companyHints, hintsCompanyName, hintsLoading, hintsError, selectedPosition.title])
 
-  // 企業別面接傾向ヒント取得
+  // 企業別面接傾向ヒント取得。
+  // 選択画面で企業名を入力している間（仮選択）は読みに行かない。登録企業に解決した・Web 検索の結果を選んだ・
+  // ロビーへ進んだときに読む。企業を変えたら前の呼び出しは中断する（SOCAIAGENT-1030）
+  const hintsWaitingForCompany = interviewCompany?.provisional === true && status === 'selection'
   useEffect(() => {
     setCompanyHints(null)
     setHintsError(null)
-    if (!interviewCompany?.name) {
+    if (!interviewCompany?.name || hintsWaitingForCompany) {
       setHintsLoading(false)
       return
     }
     setHintsLoading(true)
-    let cancelled = false
+    const controller = new AbortController()
+    const cancelled = () => controller.signal.aborted
     const retryableError = { message: '通信状況を確認して再読み込みしてください。', retryable: true }
     const timer = setTimeout(() => {
       void fetch('/api/companies/interview-hints', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ company_name: interviewCompany.name, position: selectedPosition.title }),
+        signal: controller.signal,
       })
         .then(async (response) => {
           if (!response.ok) {
             const errorBody: unknown = await response.json().catch(() => null)
-            if (cancelled) return
+            if (cancelled()) return
             if (
               response.status === 429
               && typeof errorBody === 'object'
@@ -252,7 +258,7 @@ function InterviewContent() {
             return
           }
           const data: unknown = await response.json()
-          if (cancelled) return
+          if (cancelled()) return
           if (
             typeof data !== 'object'
             || data === null
@@ -270,13 +276,14 @@ function InterviewContent() {
           setCompanyHints(data as CompanyHints)
           setHintsCompanyName(interviewCompany.name)
         })
+        // 中断（AbortError）は企業を切り替えただけなのでエラーを出さない
         .catch(() => {
-          if (!cancelled) setHintsError(retryableError)
+          if (!cancelled()) setHintsError(retryableError)
         })
-        .finally(() => { if (!cancelled) setHintsLoading(false) })
+        .finally(() => { if (!cancelled()) setHintsLoading(false) })
     }, 600)
-    return () => { cancelled = true; clearTimeout(timer) }
-  }, [interviewCompany?.name, selectedPosition.title, hintsRefreshKey])
+    return () => { controller.abort(); clearTimeout(timer) }
+  }, [interviewCompany?.name, selectedPosition.title, hintsRefreshKey, hintsWaitingForCompany])
 
   const retryHints = useCallback(() => {
     setHintsRefreshKey((key) => key + 1)
@@ -328,6 +335,7 @@ function InterviewContent() {
         companiesLoading={companiesLoading}
         companiesLoadError={companiesLoadError}
         onRetryCompaniesLoad={retryCompaniesLoad}
+        loadCompanies={loadCompanies}
         webSearchResults={webSearchResults}
         setWebSearchResults={setWebSearchResults}
         webSearchLoading={webSearchLoading}

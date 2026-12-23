@@ -14,7 +14,7 @@ type CrawlSource struct {
 	SourceURL    string     `gorm:"type:varchar(500)" json:"source_url"`            // crawler target URL
 	ScheduleType string     `gorm:"type:varchar(20);not null" json:"schedule_type"` // daily, weekly, monthly
 	ScheduleDay  int        `json:"schedule_day"`                                   // unused for daily; 0-6 weekly; 1-31 monthly
-	ScheduleTime string     `gorm:"type:varchar(10);not null" json:"schedule_time"` // HH:MM
+	ScheduleTime string     `gorm:"type:varchar(10);not null" json:"schedule_time"` // HH:MM（日本時間。コンテナの TZ に依らない）
 	IsActive     bool       `json:"is_active"`
 	LastRunAt    *time.Time `json:"last_run_at,omitempty"`
 	NextRunAt    *time.Time `json:"next_run_at,omitempty"`
