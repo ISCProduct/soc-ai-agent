@@ -717,8 +717,34 @@ Sentry の Explore → Metrics で見る。SDK の初期化だけで有効にな
 
 ### 通知
 
-Sentry プロジェクトの Alert Rule で Discord / Slack へ転送する。
-コストアラート（#604）や CloudWatch（`slo.md`）と通知先を揃える。
+Sentry の Alert Rule で Discord の運用チャンネルへ転送する。CloudWatch アラーム（`slo.md`）と同じチャンネルに揃える。
+設定は Sentry の画面で行う（コードと terraform には無い）。
+
+**1. Discord 連携を入れる（組織で1回）**
+
+1. Sentry の Settings → Integrations → Discord → Add Installation
+2. 表示される Discord の認可画面で運用チャンネルのあるサーバーを選ぶ（サーバーの「サーバー管理」権限が要る）。Sentry のボットがサーバーに入る
+3. 投稿先チャンネルの ID を控える（Discord の設定 → 詳細設定 → 開発者モードを有効にし、チャンネルを右クリック → ID をコピー）。ボットがそのチャンネルに投稿できる権限を持っていること
+
+**2. Alert Rule を作る（Backend / Frontend / RAG の各プロジェクト）**
+
+| 項目 | 値 |
+|---|---|
+| 種類 | Issues（Issue Alert） |
+| Environment | `production`（staging も通知するなら `staging` で別ルールを作る） |
+| When（いずれか） | A new issue is created / The issue changes state from resolved to unresolved |
+| If（絞り込み） | The issue's level is equal to or greater than `error` |
+| Then | Send a notification to the Discord server（手順1のサーバー・チャンネル ID） |
+| Action interval | 30 minutes（同じ Issue の連続通知を抑える） |
+| 名前 | `production: new or regressed error → Discord` など、環境と転送先が分かる名前 |
+
+新しい種類のエラーと、直したはずのエラーの再発だけを知らせる。同じエラーが続くこと自体は CloudWatch の `target-5xx` が拾う。
+
+**3. 確かめる**
+
+1. Alert Rule の編集画面の「Send Test Notification」で、Discord の運用チャンネルにテスト通知が届くこと
+2. 実際の経路も確かめるときは staging で意図的にエラーを起こし（下の「動作確認」）、`staging` のルールで届くこと
+3. 設定の有無は Sentry の Alerts 一覧で、各プロジェクトに上のルールがあることを見る
 
 ### 動作確認
 
@@ -1355,7 +1381,7 @@ GET /api/admin/audit-logs
 | アラーム | 条件 |
 | --- | --- |
 | `target-5xx` | アプリの5xxが5分で5件超 |
-| `target-latency` | p95応答が3秒超（2回連続） |
+| `target-latency` | backend TG の p95 応答が10秒超を15分（5分×3回） |
 | `rds-free-storage` | 空き2GiB未満 |
 | `rds-cpu` | CPU 80%超が10分 |
 
