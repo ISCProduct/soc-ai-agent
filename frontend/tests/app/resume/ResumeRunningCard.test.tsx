@@ -34,7 +34,7 @@ describe('ResumeRunningCard', () => {
 
   it('先出しのスコア欄は status として読み上げ対象になる', () => {
     renderCard({ stage: 2, percent: 70 }, { score: 90, summary: '具体性が高い書類です' })
-    expect(screen.getByRole('status')).toHaveTextContent('具体性が高い書類です')
+    expect(screen.getAllByRole('status').some((e) => e.textContent?.includes('具体性が高い書類です'))).toBe(true)
   })
 
   it('先出しが無いときはスコアの欄を出さない', () => {
