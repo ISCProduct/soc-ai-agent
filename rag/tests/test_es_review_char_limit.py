@@ -130,7 +130,8 @@ def test_char_limit_range_table_is_pinned():
 
 
 def test_max_char_limit_retries_is_pinned():
-    assert _MAX_CHAR_LIMIT_RETRIES == 2
+    # 2回目の作り直しは最悪時間を延ばすだけだったので1回にした（SOCAIAGENT-1027）
+    assert _MAX_CHAR_LIMIT_RETRIES == 1
 
 
 # ---- 生成後の字数検査と作り直し ----
@@ -166,18 +167,20 @@ def test_over_limit_regenerates_with_current_and_target_length(monkeypatch):
 
 
 def test_regeneration_is_capped_and_reports_failure(monkeypatch):
-    """作り直しは最大2回。収まらなければ切り詰めず、収まらなかったことを返す(#1523)。"""
+    """作り直しは最大1回。収まらなければ切り詰めず、収まらなかったことを返す(#1523, SOCAIAGENT-1027)。"""
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
     client = _client([900, 800, 700, 600])
 
     result = _run(client, char_limit=400)
 
-    # 改善文の呼び出しは 初回 + 再生成2回 = 3回まで
-    assert len(_improved_calls(client)) == 1 + _MAX_CHAR_LIMIT_RETRIES
+    # 改善文の呼び出しは 初回 + 作り直し1回 = 2回まで（評価を足して計3回）
+    assert len(_improved_calls(client)) == 2
+    assert client.chat.completions.create.call_count == 3
+    assert result.usage.calls == 3
     assert result.char_limit_satisfied is False
-    assert result.improved_text_length == 700
+    assert result.improved_text_length == 800
     # 黙って切らない（返す本文は生成されたまま）
-    assert count_es_chars(result.improved_text) == 700
+    assert count_es_chars(result.improved_text) == 800
 
 
 def test_around_mode_allows_ten_percent_over(monkeypatch):
@@ -663,7 +666,7 @@ def test_usage_totals_include_every_call(monkeypatch):
     assert result.usage.completion_tokens == 600  # 200 * 3
     assert result.usage.model == "gpt-4o"
     # Backend が使用量の prompt_version に記録する（SOCAIAGENT-661）
-    assert result.usage.prompt_version == "es_review_v6"
+    assert result.usage.prompt_version == "es_review_v7"
 
 
 def test_improved_text_uses_light_model_and_usage_is_split_by_model(monkeypatch):
