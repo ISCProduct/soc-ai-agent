@@ -310,6 +310,8 @@ type InterviewSessionResponse struct {
 	TemplateVersion   string     `json:"template_version"`
 	CreatedAt         time.Time  `json:"created_at"`
 	UpdatedAt         time.Time  `json:"updated_at"`
+	// StudentName は管理者向けの一覧（ListAllSessionsAdmin）だけが入れる。ほかの経路では空で、JSON に出ない。
+	StudentName string `json:"student_name,omitempty"`
 }
 
 type InterviewDetailResponse struct {

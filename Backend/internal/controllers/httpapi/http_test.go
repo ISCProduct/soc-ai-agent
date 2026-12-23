@@ -299,3 +299,25 @@ func TestNotFoundOrInternal(t *testing.T) {
 		}
 	})
 }
+
+func TestNameQuery(t *testing.T) {
+	tests := []struct {
+		name  string
+		query string
+		want  string
+	}{
+		{name: "未指定は空", query: "", want: ""},
+		{name: "前後の空白は除く", query: "q=+%E3%83%86%E3%82%B9%E3%83%88+", want: "テスト"},
+		{name: "空白のみは空", query: "q=+%E3%80%80", want: ""},
+		{name: "上限の文字数で切る", query: "q=" + strings.Repeat("a", 150), want: strings.Repeat("a", MaxNameQueryRunes)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := echo.New()
+			c := e.NewContext(httptest.NewRequest(http.MethodGet, "/?"+tt.query, nil), httptest.NewRecorder())
+			if got := NameQuery(c, "q"); got != tt.want {
+				t.Errorf("NameQuery = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

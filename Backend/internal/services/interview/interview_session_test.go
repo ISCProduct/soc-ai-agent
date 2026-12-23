@@ -19,6 +19,9 @@ type sessionRepoStub struct {
 	sessions      map[uint]*models.InterviewSession
 	updateCalls   int
 	lastCompanyID *uint
+	// listed は ListAll が返す行。lastStudentName は直近の ListAll / CountAll に渡された氏名の検索語。
+	listed          []models.InterviewSession
+	lastStudentName string
 }
 
 func newSessionRepoStub(sessions ...*models.InterviewSession) *sessionRepoStub {
@@ -51,9 +54,10 @@ func (r *sessionRepoStub) ListByUser(userID uint, limit int, offset int) ([]mode
 	return nil, nil
 }
 
-func (r *sessionRepoStub) ListAll(limit int, offset int, schoolID *uint, companyID *uint) ([]models.InterviewSession, error) {
+func (r *sessionRepoStub) ListAll(limit int, offset int, schoolID *uint, companyID *uint, studentName string) ([]models.InterviewSession, error) {
 	r.lastCompanyID = companyID
-	return nil, nil
+	r.lastStudentName = studentName
+	return r.listed, nil
 }
 
 func (r *sessionRepoStub) ListFinishedByUser(userID uint, limit int) ([]models.InterviewSession, error) {
@@ -61,7 +65,7 @@ func (r *sessionRepoStub) ListFinishedByUser(userID uint, limit int) ([]models.I
 }
 
 func (r *sessionRepoStub) CountByUser(userID uint) (int64, error) { return 0, nil }
-func (r *sessionRepoStub) CountAll(schoolID *uint, companyID *uint) (int64, error) {
+func (r *sessionRepoStub) CountAll(schoolID *uint, companyID *uint, studentName string) (int64, error) {
 	r.lastCompanyID = companyID
 	return 0, nil
 }
@@ -352,4 +356,33 @@ func TestStartSession_OrgCapacityReleasedOnFinish(t *testing.T) {
 	assert.NoError(t, err)
 	_, err = svc.StartSession(2, 2)
 	assert.NoError(t, err, "終了で学校枠が空く")
+}
+
+// 管理者向けの一覧だけが学生の氏名を返し、氏名の検索語をリポジトリへ渡す（SOCAIAGENT-1014）。
+func TestListAllSessionsAdmin_ReturnsStudentNameAndPassesQuery(t *testing.T) {
+	repo := newSessionRepoStub()
+	repo.listed = []models.InterviewSession{{ID: 1, UserID: 7, StudentName: "テスト太郎"}}
+	svc := newTestInterviewService(repo)
+
+	got, _, err := svc.ListAllSessionsAdmin(20, 0, nil, nil, "テスト")
+	assert.NoError(t, err)
+	assert.Equal(t, "テスト", repo.lastStudentName)
+	if assert.Len(t, got, 1) {
+		assert.Equal(t, "テスト太郎", got[0].StudentName)
+	}
+}
+
+// 企業オーナー向けの一覧には学生の氏名を出さない。
+func TestListSessionsForOwner_OmitsStudentName(t *testing.T) {
+	repo := newSessionRepoStub()
+	repo.listed = []models.InterviewSession{{ID: 1, UserID: 7, StudentName: "テスト太郎"}}
+	svc := newTestInterviewService(repo)
+	svc.SetCompanyOwnerChecker(func(uint, uint) (bool, error) { return true, nil })
+
+	got, _, err := svc.ListSessionsForOwner(1, 10, 20, 0)
+	assert.NoError(t, err)
+	if assert.Len(t, got, 1) {
+		assert.Empty(t, got[0].StudentName)
+	}
+	assert.Empty(t, repo.lastStudentName)
 }

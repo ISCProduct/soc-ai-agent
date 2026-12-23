@@ -69,17 +69,20 @@ func (r *UserApplicationStatusRepository) FindByUserID(userID uint) ([]*models.U
 // FindAll 条件を指定して応募一覧を limit/offset 分だけ取得し、条件に合う総件数も返す（管理者向け。§10.5）。
 // userID/companyID が 0、status が空文字の場合はその条件で絞り込まない。
 // 件数上限が無いと全件を企業情報付きで読むため、呼び出し側で上限を付けた limit を渡す（SOCAIAGENT-739）。
-func (r *UserApplicationStatusRepository) FindAll(userID, companyID uint, status string, schoolID *uint, limit, offset int) ([]*models.UserApplicationStatus, int64, error) {
+func (r *UserApplicationStatusRepository) FindAll(userID, companyID uint, status string, schoolID *uint, studentName string, limit, offset int) ([]*models.UserApplicationStatus, int64, error) {
 	q := r.db.Model(&models.UserApplicationStatus{})
+	// 担当校の絞り込みと氏名検索はどちらも users を使うので、JOIN は1回だけにする。
+	if schoolID != nil || studentName != "" {
+		q = q.Joins("JOIN users ON users.id = user_application_statuses.user_id")
+	}
 	// 担当校を持つ管理者(先生)には自校の生徒の応募だけを返す(#1157)。
 	// 呼び出し側の検証だけに頼らず、クエリ自体をスコープする。
 	if schoolID != nil {
 		// 学園一致も要求する。素の school_id で絞ると、学校名を他学園の校名に
 		// 書き替えた学生の応募が他学園の職員の一覧に混ざる（#1675）。
-		q = scopeUsersBySchool(
-			q.Joins("JOIN users ON users.id = user_application_statuses.user_id"),
-			schoolID)
+		q = scopeUsersBySchool(q, schoolID)
 	}
+	q = scopeUsersByName(q, studentName)
 	if userID != 0 {
 		q = q.Where("user_id = ?", userID)
 	}
@@ -94,7 +97,8 @@ func (r *UserApplicationStatusRepository) FindAll(userID, companyID uint, status
 		return nil, 0, err
 	}
 	var ms []*models.UserApplicationStatus
-	if err := q.Preload("Company").Order("user_application_statuses.created_at DESC, user_application_statuses.id DESC").
+	// 氏名は管理画面の表示用。User 全体（メール・ハッシュ等）は読まず id と name だけ取る。
+	if err := q.Preload("Company").Preload("User", func(db *gorm.DB) *gorm.DB { return db.Select("id", "name") }).Order("user_application_statuses.created_at DESC, user_application_statuses.id DESC").
 		Limit(limit).Offset(offset).Find(&ms).Error; err != nil {
 		return nil, 0, err
 	}

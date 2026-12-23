@@ -50,7 +50,7 @@ func TestFindAll_ScopedBySchool(t *testing.T) {
 		WithArgs(schoolID, schoolID, 50).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "company_id", "status"}))
 
-	if _, _, err := repo.FindAll(0, 0, "", &schoolID, 50, 0); err != nil {
+	if _, _, err := repo.FindAll(0, 0, "", &schoolID, "", 50, 0); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
@@ -78,7 +78,7 @@ func TestFindAll_NoSchoolFilterKeepsQueryUnchanged(t *testing.T) {
 		WithArgs(uint(7), 50).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "company_id", "status"}))
 
-	if _, _, err := repo.FindAll(7, 0, "", nil, 50, 0); err != nil {
+	if _, _, err := repo.FindAll(7, 0, "", nil, "", 50, 0); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
@@ -103,8 +103,10 @@ func TestFindAll_LimitOffsetAndTotal(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "company_id", "status"}).AddRow(1, 1, 3, "applied"))
 	mock.ExpectQuery("SELECT \\* FROM `companies`").
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(3))
+	mock.ExpectQuery("SELECT `id`,`name` FROM `users`").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "name"}).AddRow(1, "テスト太郎"))
 
-	got, total, err := repo.FindAll(0, 3, "", nil, 20, 40)
+	got, total, err := repo.FindAll(0, 3, "", nil, "", 20, 40)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -153,5 +155,63 @@ func TestFindOwnerSchoolID_NullSchool(t *testing.T) {
 	}
 	if got != nil {
 		t.Fatalf("school_id = %v, want nil", *got)
+	}
+}
+
+// TestFindAll_StudentNameSearch は氏名検索が users の JOIN と name の LIKE になり、
+// LIKE のワイルドカードを文字どおり扱い、担当校の絞り込みと JOIN を1回に共有することを検証する（SOCAIAGENT-1014）。
+func TestFindAll_StudentNameSearch(t *testing.T) {
+	schoolID := uint(5)
+	tests := []struct {
+		name      string
+		school    *uint
+		input     string
+		wantLike  string
+		wantJoins int
+	}{
+		{name: "氏名のみ", input: "テスト", wantLike: "%テスト%", wantJoins: 1},
+		{name: "ワイルドカードは文字として扱う", input: "100%_!", wantLike: "%100!%!_!!%", wantJoins: 1},
+		{name: "担当校と併用しても JOIN は1回", school: &schoolID, input: "テスト", wantLike: "%テスト%", wantJoins: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo, mock, captured := newAppStatusRepo(t)
+			mock.ExpectQuery("SELECT count\\(\\*\\) FROM `user_application_statuses` JOIN users").
+				WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+			mock.ExpectQuery("SELECT .* FROM `user_application_statuses` JOIN users").
+				WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "company_id", "status"}))
+
+			if _, _, err := repo.FindAll(0, 0, "", tt.school, tt.input, 50, 0); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatal(err)
+			}
+			for _, sql := range *captured {
+				if !strings.Contains(sql, "users.name LIKE ? ESCAPE '!'") {
+					t.Errorf("氏名の LIKE 条件が無い: %s", sql)
+				}
+				if got := strings.Count(sql, "JOIN users"); got != tt.wantJoins {
+					t.Errorf("JOIN users = %d回, want %d: %s", got, tt.wantJoins, sql)
+				}
+			}
+		})
+	}
+}
+
+// TestFindAll_EmptyStudentNameNoJoin は氏名が空なら JOIN も LIKE も付かないことを検証する。
+func TestFindAll_EmptyStudentNameNoJoin(t *testing.T) {
+	repo, mock, captured := newAppStatusRepo(t)
+	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `user_application_statuses`").
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+	mock.ExpectQuery("SELECT \\* FROM `user_application_statuses`").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "company_id", "status"}))
+	if _, _, err := repo.FindAll(0, 0, "", nil, "", 50, 0); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	for _, sql := range *captured {
+		if strings.Contains(sql, "JOIN users") || strings.Contains(sql, "users.name") {
+			t.Errorf("氏名なしなのに users を使っている: %s", sql)
+		}
 	}
 }

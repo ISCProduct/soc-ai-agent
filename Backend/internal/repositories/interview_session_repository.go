@@ -50,17 +50,45 @@ func (r *InterviewSessionRepository) ListByUser(userID uint, limit int, offset i
 // ListAll は全ユーザーの面接セッションを返す(管理画面用)。
 // schoolID が非nilの場合は usersとJOINして個別校で絞り込む。
 // companyID が非nilの場合は interview_sessions.company_id で絞り込む。
-func (r *InterviewSessionRepository) ListAll(limit int, offset int, schoolID *uint, companyID *uint) ([]models.InterviewSession, error) {
+// studentName が空でない場合は学生の氏名の部分一致で絞り込む。
+// 返す各行の StudentName には学生の氏名を入れる（出すかどうかは呼び出し側で決める）。
+func (r *InterviewSessionRepository) ListAll(limit int, offset int, schoolID *uint, companyID *uint, studentName string) ([]models.InterviewSession, error) {
 	var sessions []models.InterviewSession
 	// 担当校で絞るときは users を JOIN するので、id はテーブル名で修飾する（SOCAIAGENT-781）
-	query := applyInterviewSessionFilters(r.db.Order("interview_sessions.created_at DESC, interview_sessions.id DESC"), schoolID, companyID)
+	query := applyInterviewSessionFilters(r.db.Order("interview_sessions.created_at DESC, interview_sessions.id DESC"), schoolID, companyID, studentName)
 	if limit > 0 {
 		query = query.Limit(limit).Offset(offset)
 	}
 	if err := query.Find(&sessions).Error; err != nil {
 		return nil, err
 	}
+	if err := fillSessionStudentNames(r.db, sessions); err != nil {
+		return nil, err
+	}
 	return sessions, nil
+}
+
+// fillSessionStudentNames は sessions の StudentName を、users から1回の問い合わせでまとめて入れる。
+func fillSessionStudentNames(db *gorm.DB, sessions []models.InterviewSession) error {
+	if len(sessions) == 0 {
+		return nil
+	}
+	ids := make([]uint, 0, len(sessions))
+	for i := range sessions {
+		ids = append(ids, sessions[i].UserID)
+	}
+	var users []models.User
+	if err := db.Select("id", "name").Where("id IN ?", ids).Find(&users).Error; err != nil {
+		return err
+	}
+	names := make(map[uint]string, len(users))
+	for _, u := range users {
+		names[u.ID] = u.Name
+	}
+	for i := range sessions {
+		sessions[i].StudentName = names[sessions[i].UserID]
+	}
+	return nil
 }
 
 func (r *InterviewSessionRepository) CountByUser(userID uint) (int64, error) {
@@ -80,20 +108,22 @@ func (r *InterviewSessionRepository) CountSince(since time.Time) (int64, error) 
 	return count, err
 }
 
-func (r *InterviewSessionRepository) CountAll(schoolID *uint, companyID *uint) (int64, error) {
+func (r *InterviewSessionRepository) CountAll(schoolID *uint, companyID *uint, studentName string) (int64, error) {
 	var count int64
-	query := applyInterviewSessionFilters(r.db.Model(&models.InterviewSession{}), schoolID, companyID)
+	query := applyInterviewSessionFilters(r.db.Model(&models.InterviewSession{}), schoolID, companyID, studentName)
 	err := query.Count(&count).Error
 	return count, err
 }
 
-func applyInterviewSessionFilters(query *gorm.DB, schoolID, companyID *uint) *gorm.DB {
+func applyInterviewSessionFilters(query *gorm.DB, schoolID, companyID *uint, studentName string) *gorm.DB {
+	if schoolID != nil || studentName != "" {
+		query = query.Joins("JOIN users ON users.id = interview_sessions.user_id")
+	}
 	if schoolID != nil {
 		// 学園一致も要求する（#1675）。素の school_id で絞ると他学園の学生が集計に混ざる。
-		query = scopeUsersBySchool(
-			query.Joins("JOIN users ON users.id = interview_sessions.user_id"),
-			schoolID)
+		query = scopeUsersBySchool(query, schoolID)
 	}
+	query = scopeUsersByName(query, studentName)
 	if companyID != nil {
 		query = query.Where("interview_sessions.company_id = ?", *companyID)
 	}

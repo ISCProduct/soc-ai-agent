@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 
 	"Backend/domain/repository"
 	"Backend/internal/companyfetch"
@@ -220,6 +221,19 @@ func IntQuery(c echo.Context, key string, def int) int {
 		return def
 	}
 	return n
+}
+
+// MaxNameQueryRunes は氏名検索の語の最大文字数。これを超える分は切り捨てる。
+const MaxNameQueryRunes = 100
+
+// NameQuery は氏名検索のクエリを、前後の空白（全角含む）を除いて返す。未指定は空文字。
+// 長い入力が LIKE の巨大なパターンになるのを防ぐため MaxNameQueryRunes 文字で切る。
+func NameQuery(c echo.Context, key string) string {
+	v := strings.TrimSpace(c.QueryParam(key))
+	if r := []rune(v); len(r) > MaxNameQueryRunes {
+		v = string(r[:MaxNameQueryRunes])
+	}
+	return v
 }
 
 // MaxListLimit は一覧APIの1リクエストあたり取得件数の上限。

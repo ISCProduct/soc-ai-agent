@@ -17,7 +17,10 @@ type InterviewSession struct {
 	CompanyID         uint       `gorm:"index" json:"company_id"`
 	Position          string     `gorm:"size:100" json:"position"`
 	CompanyName       string     `gorm:"size:255" json:"company_name"`
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
-	DeletedAt         *time.Time `gorm:"index"`
+	// StudentName は管理画面の一覧用に、リポジトリが users から入れる表示用の値（列ではない）。
+	// モデルを直接 JSON にしても氏名が出ないよう json からも外す。
+	StudentName string `gorm:"-" json:"-"`
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+	DeletedAt   *time.Time `gorm:"index"`
 }

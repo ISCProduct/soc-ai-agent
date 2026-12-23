@@ -35,6 +35,8 @@ type AdminApplication = {
   user_id: number
   company_id: number
   company_name: string
+  /** 学生の氏名。権限のある管理者にだけ返る。未登録は空 */
+  student_name?: string
   status: string
   notes: string
 }
@@ -53,6 +55,9 @@ function AuthorizedPageContent() {
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(0)
   const [statusFilter, setStatusFilter] = useState('')
+  /** 入力中の氏名。入力が止まってから appliedQuery に反映して取り直す */
+  const [query, setQuery] = useState('')
+  const [appliedQuery, setAppliedQuery] = useState('')
   const [error, setError] = useState('')
   /** 行の保存失敗。別の行を保存しても、ほかの行の失敗は残す */
   const [rowErrors, setRowErrors] = useState<Record<number, string>>({})
@@ -79,13 +84,14 @@ function AuthorizedPageContent() {
     setScopeReady(true)
   }
 
-  const load = async (status = statusFilter, school = schoolId, p = page) => {
+  const load = async (status = statusFilter, school = schoolId, p = page, q = appliedQuery) => {
     const seq = ++loadSeq.current
     setError('')
     setLoading(true)
     const params = new URLSearchParams()
     if (status) params.set('status', status)
     if (school !== undefined) params.set('school_id', String(school))
+    if (q) params.set('q', q)
     params.set('limit', String(PAGE_SIZE))
     if (p > 0) params.set('offset', String(p * PAGE_SIZE))
     const qs = params.toString()
@@ -128,7 +134,18 @@ function AuthorizedPageContent() {
   useEffect(() => {
     if (!scopeReady) return
     void load()
-  }, [statusFilter, schoolId, scopeReady, page])
+  }, [statusFilter, schoolId, scopeReady, page, appliedQuery])
+
+  // 入力が止まってから検索する。検索語が変わったらページを先頭に戻す
+  useEffect(() => {
+    const next = query.trim()
+    if (next === appliedQuery) return
+    const timer = setTimeout(() => {
+      setAppliedQuery(next)
+      setPage(0)
+    }, 400)
+    return () => clearTimeout(timer)
+  }, [query, appliedQuery])
 
   const clearRowError = (id: number) => {
     setRowErrors((prev) => {
@@ -215,6 +232,14 @@ function AuthorizedPageContent() {
       <AdminPanel title="応募一覧">
         <AdminPanelBody>
           <Stack direction="row" spacing={2} alignItems="center" sx={{ mb: 2, flexWrap: 'wrap' }}>
+            <TextField
+              size="small"
+              type="search"
+              label="学生の氏名で検索"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              sx={{ minWidth: 240 }}
+            />
             <FormControl size="small" sx={{ minWidth: 200 }}>
               <InputLabel id="admin-application-status-filter-label">ステータス</InputLabel>
               <Select
@@ -247,10 +272,10 @@ function AuthorizedPageContent() {
           {loading ? (
             <ListSkeleton rows={3} label="応募を読み込み中" />
           ) : applications.length === 0 ? (
-            error ? null : statusFilter ? (
+            error ? null : statusFilter || appliedQuery ? (
               <EmptyState
                 title="この条件に当てはまる応募はありません"
-                description="ステータスを「すべて」に戻すと、ほかの応募も表示されます。"
+                description="氏名の検索語を変えるか、ステータスを「すべて」に戻すと、ほかの応募も表示されます。"
               />
             ) : (
               <EmptyState
@@ -263,8 +288,7 @@ function AuthorizedPageContent() {
               <AdminTableWrapper>
                 <TableHead>
                   <TableRow>
-                    <TableCell>ID</TableCell>
-                    <TableCell>ユーザー</TableCell>
+                    <TableCell>学生</TableCell>
                     <TableCell>企業</TableCell>
                     <TableCell>ステータス</TableCell>
                     <TableCell>メモ</TableCell>
@@ -279,8 +303,7 @@ function AuthorizedPageContent() {
                     const rowError = rowErrors[app.id]
                     return (
                       <TableRow key={app.id}>
-                        <TableCell>{app.id}</TableCell>
-                        <TableCell>{app.user_id}</TableCell>
+                        <TableCell>{app.student_name || '氏名未登録'}</TableCell>
                         <TableCell>{app.company_name || app.company_id}</TableCell>
                         <TableCell>
                           {nexts.length === 0 ? (

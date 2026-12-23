@@ -361,16 +361,29 @@ func duplicatesServerSavedUserUtterance(existing []models.InterviewUtterance, te
 
 // ListAllSessionsAdmin lists all interview sessions without performing a user-level admin check.
 // The caller (admin middleware) is responsible for ensuring only admins can invoke this.
-func (s *InterviewService) ListAllSessionsAdmin(limit int, offset int, schoolID *uint, companyID *uint) ([]InterviewSessionResponse, int64, error) {
-	total, err := s.sessionRepo.CountAll(schoolID, companyID)
+// studentName は氏名の部分一致で絞る（空なら絞らない）。レスポンスには学生の氏名を含める。
+func (s *InterviewService) ListAllSessionsAdmin(limit int, offset int, schoolID *uint, companyID *uint, studentName string) ([]InterviewSessionResponse, int64, error) {
+	sessions, total, err := s.listSessions(limit, offset, schoolID, companyID, studentName)
 	if err != nil {
 		return nil, 0, err
 	}
-	sessions, err := s.sessionRepo.ListAll(limit, offset, schoolID, companyID)
+	out := toSessionResponses(sessions)
+	for i := range out {
+		out[i].StudentName = sessions[i].StudentName
+	}
+	return out, total, nil
+}
+
+func (s *InterviewService) listSessions(limit int, offset int, schoolID *uint, companyID *uint, studentName string) ([]models.InterviewSession, int64, error) {
+	total, err := s.sessionRepo.CountAll(schoolID, companyID, studentName)
 	if err != nil {
 		return nil, 0, err
 	}
-	return toSessionResponses(sessions), total, nil
+	sessions, err := s.sessionRepo.ListAll(limit, offset, schoolID, companyID, studentName)
+	if err != nil {
+		return nil, 0, err
+	}
+	return sessions, total, nil
 }
 
 // ListSessionsForOwner は企業オーナー向け面接一覧。company_id 必須、所有権がなければ 403。
@@ -386,7 +399,12 @@ func (s *InterviewService) ListSessionsForOwner(userID, companyID uint, limit in
 		return nil, 0, shared.ErrForbidden
 	}
 	cid := companyID
-	return s.ListAllSessionsAdmin(limit, offset, nil, &cid)
+	// 企業オーナーには学生の氏名を返さない（氏名は管理者向けだけ）。
+	sessions, total, err := s.listSessions(limit, offset, nil, &cid, "")
+	if err != nil {
+		return nil, 0, err
+	}
+	return toSessionResponses(sessions), total, nil
 }
 
 // ListSessions は学生用の一覧で、本人のセッションだけを返す。

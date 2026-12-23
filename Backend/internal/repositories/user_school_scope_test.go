@@ -66,8 +66,42 @@ func TestSchoolScopedQueries_RequireSameOrganization(t *testing.T) {
 			WithArgs(schoolID, schoolID).
 			WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
 
-		_, err := NewInterviewSessionRepository(db).CountAll(&schoolID, nil)
+		_, err := NewInterviewSessionRepository(db).CountAll(&schoolID, nil, "")
 		require.NoError(t, err)
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+}
+
+// TestInterviewSessionRepository_StudentName は面接一覧の氏名検索と氏名の取得を固定する（SOCAIAGENT-1014）。
+func TestInterviewSessionRepository_StudentName(t *testing.T) {
+	t.Run("件数は氏名の LIKE で絞る", func(t *testing.T) {
+		db, mock := newMockDB(t)
+		mock.ExpectQuery("SELECT count\\(\\*\\) FROM `interview_sessions` JOIN users ON users.id = interview_sessions.user_id WHERE users.name LIKE \\? ESCAPE '!'").
+			WithArgs("%テスト%").
+			WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+
+		got, err := NewInterviewSessionRepository(db).CountAll(nil, nil, "テスト")
+		require.NoError(t, err)
+		require.EqualValues(t, 1, got)
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	t.Run("一覧は氏名で絞り、各行に氏名を入れる", func(t *testing.T) {
+		db, mock := newMockDB(t)
+		mock.ExpectQuery("SELECT .* FROM `interview_sessions` JOIN users ON users.id = interview_sessions.user_id WHERE users.name LIKE \\? ESCAPE '!'").
+			WithArgs("%テスト%", 25).
+			WillReturnRows(sqlmock.NewRows([]string{"id", "user_id"}).AddRow(1, 7).AddRow(2, 7).AddRow(3, 8))
+		// 氏名は users から1回でまとめて引く（行ごとに引かない）
+		mock.ExpectQuery("SELECT `id`,`name` FROM `users` WHERE id IN \\(\\?,\\?,\\?\\)").
+			WithArgs(7, 7, 8).
+			WillReturnRows(sqlmock.NewRows([]string{"id", "name"}).AddRow(7, "テスト太郎").AddRow(8, "テスト花子"))
+
+		got, err := NewInterviewSessionRepository(db).ListAll(25, 0, nil, nil, "テスト")
+		require.NoError(t, err)
+		require.Len(t, got, 3)
+		require.Equal(t, "テスト太郎", got[0].StudentName)
+		require.Equal(t, "テスト太郎", got[1].StudentName)
+		require.Equal(t, "テスト花子", got[2].StudentName)
 		require.NoError(t, mock.ExpectationsWereMet())
 	})
 }
