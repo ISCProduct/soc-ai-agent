@@ -30,6 +30,7 @@ import {
   type ApplicationListItem,
 } from '@/lib/company/applications'
 import { applicationMark } from '@/lib/company/marks'
+import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ListSkeleton } from '@/components/common/ListSkeleton'
 import { SelectionBoard } from '@/components/company-portal/SelectionBoard'
@@ -80,6 +81,8 @@ export default function CompanyPortalApplicationsPage() {
   const [view, setView] = useState<View>('list')
   const [resumeApplication, setResumeApplication] = useState<number | null>(null)
   const [rejecting, setRejecting] = useState<Rejecting | null>(null)
+  const [offering, setOffering] = useState<ApplicationListItem | null>(null)
+  const [offerError, setOfferError] = useState('')
   const [scheduling, setScheduling] = useState<ApplicationListItem | null>(null)
   const [notice, setNotice] = useState('')
   const requestSeq = useRef(0)
@@ -139,6 +142,12 @@ export default function CompanyPortalApplicationsPage() {
       setRejecting({ item, via: 'status' })
       return
     }
+    // 内定は学生に通知が届き、画面から戻せない（offered の遷移先は無い）ので確認を挟む（SOCAIAGENT-1007）。
+    if (next === 'offered') {
+      setOfferError('')
+      setOffering(item)
+      return
+    }
     setUpdatingId(item.id)
     try {
       await companyApplicationService.updateStatus(item.id, next)
@@ -148,6 +157,21 @@ export default function CompanyPortalApplicationsPage() {
     } finally {
       setUpdatingId(null)
     }
+  }
+
+  // 内定にする。失敗はダイアログの中に出し、開いたままにする。
+  const onOffer = async (item: ApplicationListItem) => {
+    setOfferError('')
+    try {
+      await companyApplicationService.updateStatus(item.id, 'offered')
+    } catch (e) {
+      setOfferError(e instanceof Error ? e.message : '更新できませんでした')
+      return
+    }
+    setOffering(null)
+    setError('')
+    setNotice(`${item.student_name || '非公開の学生'}を内定にしました。学生に通知が届きます。`)
+    await Promise.all([load(offset, status), loadCounts()])
   }
 
   // 不合格にする。失敗はダイアログの中に出すので、ここでは投げ直す。
@@ -411,6 +435,15 @@ export default function CompanyPortalApplicationsPage() {
           onConfirm={(at) => onReject(rejecting, at)}
         />
       )}
+      <ConfirmDialog
+        open={offering !== null}
+        title="内定にしますか"
+        message={`${offering?.student_name || '非公開の学生'}を内定にします。学生に内定の通知が届き、この画面からは取り消せません。`}
+        confirmLabel="内定にする"
+        error={offerError}
+        onConfirm={() => (offering ? onOffer(offering) : undefined)}
+        onCancel={() => setOffering(null)}
+      />
       {scheduling && (
         <InterviewDialog
           key={scheduling.id}
