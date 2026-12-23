@@ -47,6 +47,9 @@ export function useStudentTendencies(email: string) {
     setInactiveOnly(params.has('inactive_days'))
     setLowMatchOnly(params.get('low_match_only') === 'true')
     setResumeNeedsAttentionOnly(params.get('resume_needs_attention_only') === 'true')
+    // 入口で選んだ学校（SOCAIAGENT-1054）。担当外の値は SchoolFilterSelect が解決時に1校目へ戻す。
+    const urlSchoolId = Number(params.get('school_id'))
+    if (Number.isInteger(urlSchoolId) && urlSchoolId > 0) setSchoolId(urlSchoolId)
     setAdminEmail(email)
   }, [email])
 

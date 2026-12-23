@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { Alert, Box, Button, Card, CardContent, Divider, Skeleton, Stack, Typography } from '@mui/material'
 import { authService } from '@/lib/auth'
-import { getAdminSchoolAccess } from '@/lib/admin/school-access'
+import { schoolIdQuery, type SchoolScope } from '@/lib/admin/school-access'
 import { INACTIVE_DAYS, type StudentTendencyResponse } from '@/lib/admin/student-insights'
 import { LOW_MATCH_THRESHOLD } from '@/lib/low-match'
 
@@ -34,14 +34,13 @@ export const alertActionBelowOnXsSx = {
   '& .MuiAlert-action': { width: { xs: '100%', sm: 'auto' }, ml: { xs: 0, sm: 'auto' }, pl: { xs: 0, sm: 2 } },
 } as const
 
-async function loadRows(): Promise<Row[]> {
-  const access = await getAdminSchoolAccess()
-  // ponytail: 担当校が複数ある教員は先頭校だけを数える。全校合算が要るなら学校ごとに並べる。
-  const school = access.restricted ? access.schools[0]?.id : undefined
+async function loadRows(school: Exclude<SchoolScope, undefined>): Promise<Row[]> {
+  // 担当校が無い教員は school_id なしで呼ぶと 403 になるので取得しない
+  if (school === 'none') return CONDITIONS.map((c) => ({ ...c, total: 0, names: [] }))
   const headers = authService.getAdminFetchHeaders()
   return Promise.all(
     CONDITIONS.map(async (c) => {
-      const qs = `${c.param}&limit=${PREVIEW}${school !== undefined ? `&school_id=${school}` : ''}`
+      const qs = `${c.param}&limit=${PREVIEW}${schoolIdQuery(school)}`
       const res = await fetch(`/api/admin/teacher/students/tendency-analysis?${qs}`, { headers, cache: 'no-store' })
       if (!res.ok) throw new Error('students needing attention fetch failed')
       const data: StudentTendencyResponse = await res.json()
@@ -52,17 +51,19 @@ async function loadRows(): Promise<Row[]> {
 
 /**
  * 教員の入口に出す「対応が必要な学生」（#1573）。
- * 条件ごとに人数と先頭数名を出し、傾向分析の一覧をその条件で開く。
+ * 条件ごとに人数と先頭数名を出し、傾向分析の一覧をその条件（と入口で選んだ学校）で開く。
+ * 学校が決まるまでは取得せず読み込み中のまま（SOCAIAGENT-1054）。
  */
-export function StudentsNeedingAttention() {
+export function StudentsNeedingAttention({ schoolId }: { schoolId: SchoolScope }) {
   const [state, setState] = useState<State>({ kind: 'loading' })
 
   const load = useCallback((isStale: () => boolean = () => false) => {
     setState({ kind: 'loading' })
-    loadRows()
+    if (schoolId === undefined) return
+    loadRows(schoolId)
       .then((rows) => { if (!isStale()) setState({ kind: 'ready', rows }) })
       .catch(() => { if (!isStale()) setState({ kind: 'error' }) })
-  }, [])
+  }, [schoolId])
 
   useEffect(() => {
     let stale = false
@@ -113,7 +114,7 @@ export function StudentsNeedingAttention() {
                   <Button
                     variant="outlined"
                     component={Link}
-                    href={`/admin/student-insights?${r.param}`}
+                    href={`/admin/student-insights?${r.param}${schoolIdQuery(schoolId)}`}
                     sx={{ flexShrink: 0 }}
                   >
                     該当する学生を一覧で見る
