@@ -433,6 +433,23 @@ docker compose logs app | grep "\[CrossFeature\]"
 docker compose logs app | grep "\[Interview\]"
 ```
 
+### ログのメトリクスフィルタ（本番、SOCAIAGENT-1068）
+
+本番 Backend のログ（`/ecs/<project>/backend`）から次を数え、名前空間 `SocApp/Logs` に出します。定義は `infra/terraform/environments/prod/log_alarms.tf`。通知は既存のアラーム用 SNS トピックに届き、ログ本文は載りません（件数だけ）。本文は CloudWatch Logs で確かめます。
+
+| メトリクス | 拾うログ | 通知の条件 |
+|---|---|---|
+| `Panic` | `goroutine が panic しました`（safego）/ `[PANIC RECOVER]`（Echo）/ `panic:`（クラッシュ） | 5分で1件以上 |
+| `InterviewReportFailed` | `[Interview] Report generation failed` | 5分で1件以上 |
+| `QueueTaskFailed` | `[queue] task failed`（再試行中を含む） | 5分で5件以上 |
+| `RedisUnavailable` | `Redis に繋がらない` / `Redis 失敗のため` | 5分で1件以上 |
+| `BatchOK`（次元 `BatchName`） | 日次バッチの成功ログ `{"msg":"[batch] ok","name":"<バッチ名>"}` | 26時間続けて0件（`<project>-batch-stale-<バッチ名>`） |
+
+- 文言を変えるとフィルタが黙って拾わなくなります。Backend 側の該当行には「メトリクスフィルタが参照」とコメントがあるので、変えるときは `log_alarms.tf` も直してください。
+- 日次バッチを足したら、`startMaintenanceJobs` で `dailyBatch("<名前>", ...)` に包み、`log_alarms.tf` の `daily_batches` に同じ名前を足します。
+- `batch-stale-*` は停止中（データ無し）に ALARM になります。停止中は起動停止の切り替えでアクションを止めます。
+- 適用順: 成功ログを出す Backend を本番に入れてから terraform を apply します。逆だと `batch-stale-*` が鳴ります。
+
 ---
 
 ## 3.1 リクエストIDでサービス横断追跡 (#1188)

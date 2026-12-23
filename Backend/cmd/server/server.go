@@ -205,12 +205,14 @@ func startMaintenanceJobs(crawlService *company.CrawlService, userDeletionServic
 	safego.Every(1*time.Hour, true, notificationService.NotifyUpcomingSchedules)
 
 	// 退会ユーザーの猶予期間経過後の物理削除（1日1回）
-	safego.Every(24*time.Hour, true, func() {
+	safego.Every(24*time.Hour, true, dailyBatch("user_deletion", func() error {
+		var errs []error
 		// 退会時のベクトル削除はRAG障害でも退会を失敗させないためエラーを飲む。
 		// 取りこぼしをここで消し直す(#1204)。パージより先に実行して、
 		// パージ期限を待たずに個人データを消す。
 		if attempted, failed, err := userDeletionService.ReconcileScoutIndex(context.Background()); err != nil {
 			slog.Error("scout index reconcile failed", "error", err)
+			errs = append(errs, err)
 		} else if failed > 0 {
 			// 残り続けると気づけないので、0件になるまで毎回出す
 			slog.Warn("scout index reconcile incomplete", "attempted", attempted, "failed", failed)
@@ -220,6 +222,7 @@ func startMaintenanceJobs(crawlService *company.CrawlService, userDeletionServic
 		// 通常の退会と同じく12か月残し、保持期間を過ぎたらこの下のパージで物理削除される。
 		if expired, err := userDeletionService.ExpireStaleGuests(context.Background(), time.Now().UTC()); err != nil {
 			slog.Error("expire stale guests failed", "error", err)
+			errs = append(errs, err)
 		} else if expired > 0 {
 			slog.Info("expired stale guests", "count", expired)
 		}
@@ -227,12 +230,13 @@ func startMaintenanceJobs(crawlService *company.CrawlService, userDeletionServic
 		n, err := userDeletionService.PurgeExpiredWithdrawals(time.Now().UTC())
 		if err != nil {
 			slog.Error("purge expired withdrawals failed", "error", err)
-			return
+			return errors.Join(append(errs, err)...)
 		}
 		if n > 0 {
 			slog.Info("purged expired withdrawals", "count", n)
 		}
-	})
+		return errors.Join(errs...)
+	}))
 
 	// 期限切れの仮登録・リフレッシュトークン（学生・企業ユーザー）の物理削除（1日1回、#2153・#2184）。
 	// 退会ユーザーの処理とは別の周期にする。あちらは RAG への HTTP を退会者ごとに待つので、
@@ -241,16 +245,17 @@ func startMaintenanceJobs(crawlService *company.CrawlService, userDeletionServic
 	// 学校の保持期間を過ぎた面接動画（SOCAIAGENT-671）。退会の削除とは別。
 	// 公開から30日の猶予が終わるまでは何も消さない。
 	if videoRetention != nil {
-		safego.Every(24*time.Hour, true, func() {
+		safego.Every(24*time.Hour, true, dailyBatch("video_retention", func() error {
 			n, err := videoRetention.Purge(context.Background(), time.Now().UTC())
 			if err != nil {
 				slog.Error("interview video retention purge failed", "error", err)
-				return
+				return err
 			}
 			if n > 0 {
 				slog.Info("purged expired interview videos", "count", n)
 			}
-		})
+			return nil
+		}))
 	}
 
 	// URL の期限を過ぎても uploading のままの録画を done / error に確定させる（SOCAIAGENT-830）。
@@ -268,40 +273,73 @@ func startMaintenanceJobs(crawlService *company.CrawlService, userDeletionServic
 	}
 
 	expiredTokenPurger := maintenance.NewExpiredTokenPurger(pendingRegistrationRepo, refreshTokenRepo, companyUserRefreshRepo, slog.Default())
-	safego.Every(24*time.Hour, true, func() {
-		expiredTokenPurger.Run(time.Now().UTC())
-	})
+	safego.Every(24*time.Hour, true, dailyBatch("expired_tokens", func() error {
+		var errs []error
+		for _, r := range expiredTokenPurger.Run(time.Now().UTC()) {
+			errs = append(errs, r.Err)
+		}
+		return errors.Join(errs...)
+	}))
 
 	// api_call_logs は退会では消さない。24ヶ月より古い行だけ、日次合計へ畳んでから消す（SOCAIAGENT-528）。
 	// 学校の利用額と、単価を変えたあとの再計算の元を残すため。
 	apiCallLogRetainer := maintenance.NewAPICallLogRetainer(apiCallLogRepo, slog.Default())
-	safego.Every(24*time.Hour, true, func() {
-		apiCallLogRetainer.Run(context.Background(), time.Now().UTC())
-	})
+	safego.Every(24*time.Hour, true, dailyBatch("api_call_log_retention", func() error {
+		r := apiCallLogRetainer.Run(context.Background(), time.Now().UTC())
+		if r.Skipped {
+			// 別タスクが実行中。成功はそちらが出す
+			return errBatchSkipped
+		}
+		return r.Err
+	}))
 
 	// 未ログインの問い合わせは作成から90日で消す（SOCAIAGENT-895）。ログイン中の分は退会の物理削除で消える。
 	// ログには件数と失敗だけを出す（名前・メール・本文は出さない）。
 	guestContactPurger := maintenance.NewGuestContactInquiryPurger(maintenance.ExpiredDeleterFunc(func(cutoff time.Time, limit int) (int64, error) {
 		return contactInquiryRepo.DeleteExpired(context.Background(), cutoff, limit)
 	}), slog.Default())
-	safego.Every(24*time.Hour, true, func() {
-		guestContactPurger.Run(time.Now().UTC())
-	})
+	safego.Every(24*time.Hour, true, dailyBatch("guest_contact_purge", func() error {
+		var errs []error
+		for _, r := range guestContactPurger.Run(time.Now().UTC()) {
+			errs = append(errs, r.Err)
+		}
+		return errors.Join(errs...)
+	}))
 
 	// #203 スコアキャリブレーション自動適用（1日1回）。
 	// 確定選考（通過/不採用）と応募時点スナップショットが揃ったカテゴリだけ重みを更新し、
 	// 次の CalculateMatching から軸重みとして効く。サンプル不足・変化なしは静かにスキップ。
 	if scoreValidationService != nil {
-		safego.Every(24*time.Hour, true, func() {
+		safego.Every(24*time.Hour, true, dailyBatch("score_calibration", func() error {
 			res, err := scoreValidationService.AutoCalibrateIfDue(time.Now().UTC())
 			if err != nil {
 				slog.Error("auto score calibration failed", "error", err)
-				return
+				return err
 			}
 			if res != nil {
 				slog.Info("auto score calibration applied", "version", res.Version, "categories", len(res.Weights), "message", res.Message) // logpolicy:ok キャリブレーション結果の文言で、個人情報を含まない
 			}
-		})
+			return nil
+		}))
+	}
+}
+
+// batchOKLog は日次バッチの成功ログ。メトリクスフィルタ
+// （infra/terraform/environments/prod/log_alarms.tf）が参照するので、変えるならフィルタも直す。
+// name の値も同ファイルの daily_batches と揃える（SOCAIAGENT-1068）。
+const batchOKLog = "[batch] ok"
+
+// errBatchSkipped は、別タスクが実行中でこの回は何もしなかったことを表す（成功ログを出さない）。
+var errBatchSkipped = errors.New("skipped")
+
+// dailyBatch は fn が nil を返したときだけ成功ログを1行出す。失敗のときは出さない。
+// panic は fn から抜けて safego.Every が拾うので、成功ログも出ない。
+// 失敗の中身は fn の中で既にログしているので、ここでは出さない。
+func dailyBatch(name string, fn func() error) func() {
+	return func() {
+		if fn() == nil {
+			slog.Info(batchOKLog, "name", name)
+		}
 	}
 }
 

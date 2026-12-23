@@ -217,11 +217,13 @@ func (s *InterviewService) runReportJob(sessionID uint) {
 	}()
 	if s.reportJob != nil {
 		if err := s.reportJob(s.reportParentCtx(), sessionID); err != nil {
+			// 文言はメトリクスフィルタ（infra/terraform/environments/prod/log_alarms.tf）が参照する。変えるならフィルタも直す。
 			log.Printf("[Interview] Report generation failed for session %d: %v\n", sessionID, err)
 		}
 		return
 	}
 	if err := s.generateReport(s.reportParentCtx(), sessionID); err != nil {
+		// 文言はメトリクスフィルタ（infra/terraform/environments/prod/log_alarms.tf）が参照する。変えるならフィルタも直す。
 		log.Printf("[Interview] Report generation failed for session %d: %v\n", sessionID, err)
 		return
 	}
