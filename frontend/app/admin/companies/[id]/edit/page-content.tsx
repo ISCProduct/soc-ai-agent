@@ -91,6 +91,8 @@ export function ChipEditor({
             if (e.key === 'Enter') add()
           }}
           placeholder={placeholder || '入力してEnter'}
+          // placeholder は入力すると消えるので、読み上げの名前は別に付ける（SOCAIAGENT-1021）
+          inputProps={{ 'aria-label': `${label}を追加` }}
           sx={{ flex: 1 }}
         />
         <Button variant="outlined" size="small" onClick={add}>

@@ -158,7 +158,7 @@ function ResultsContent() {
         />
         {/* 推薦が0件でも、自分の10の傾向は見られるようにする（推薦とは別に取れる情報） */}
         <MyCategoryScoresCard key={sessionId} sessionId={sessionId} />
-        <ResultsNoMatchView onReset={handleReset} />
+        <ResultsNoMatchView onReset={handleReset} onBackToChat={handleBack} />
       </ResultsFallbackColumn>
     )
   }

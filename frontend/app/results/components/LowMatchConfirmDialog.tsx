@@ -43,12 +43,12 @@ export function LowMatchConfirmDialog({
       <DialogContent id="low-match-confirm-description">
         <Stack spacing={1.5}>
           <Typography variant="body2">
-            <strong>{companyName}</strong> とのマッチ度は{' '}
+            <strong>{companyName}</strong> との適合度は{' '}
             <strong>{Math.round(matchScore)}点</strong>で、
             目安の{LOW_MATCH_THRESHOLD}点を下回っています。
           </Typography>
           <Typography variant="body2" color="text.secondary">
-            マッチ度はこれまでの診断結果から算出した参考値です。低いからといって
+            適合度はこれまでの診断結果から算出した参考値です。低いからといって
             応募できないわけではありません。志望理由がはっきりしているなら、
             そのまま進んで問題ありません。
           </Typography>
