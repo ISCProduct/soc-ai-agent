@@ -1,6 +1,7 @@
 package email
 
 import (
+	"Backend/internal/idempotency"
 	"Backend/internal/logsafe"
 	"context"
 	"crypto/tls"
@@ -173,7 +174,10 @@ func (t *resendMailTransport) SendCtx(ctx context.Context, msg mailMessage) erro
 	if params.Html == "" && params.Text == "" {
 		params.Text = "(empty)"
 	}
-	sent, err := t.client.Emails.SendWithContext(ctx, params)
+	// キューのジョブから送るときは、ジョブ ID 由来の冪等キーを付ける。送れていたのに応答を受け取る前に失敗扱いに
+	// なった試行を再試行しても、Resend は同じキーのメールを 24 時間はもう一度送らない（SOCAIAGENT-975）。
+	// キーが空なら付けない（ジョブ以外からの送信）。
+	sent, err := t.client.Emails.SendWithOptions(ctx, params, &resend.SendEmailOptions{IdempotencyKey: idempotency.Key(ctx)})
 	if err != nil {
 		return fmt.Errorf("resend send failed: %w", err)
 	}

@@ -33,19 +33,19 @@ func (m *recordingMail) add(s sentMail) error {
 	return nil
 }
 
-func (m *recordingMail) SendVerificationEmail(u *models.User, token, appURL string) error {
+func (m *recordingMail) SendVerificationEmailContext(_ context.Context, u *models.User, token, appURL string) error {
 	return m.add(sentMail{"verification", u.Email, u.Name, token, appURL})
 }
 
-func (m *recordingMail) SendReVerificationEmail(u *models.User, token, appURL string) error {
+func (m *recordingMail) SendReVerificationEmailContext(_ context.Context, u *models.User, token, appURL string) error {
 	return m.add(sentMail{"reverification", u.Email, u.Name, token, appURL})
 }
 
-func (m *recordingMail) SendRegistrationEmail(email, token string) error {
+func (m *recordingMail) SendRegistrationEmailContext(_ context.Context, email, token string) error {
 	return m.add(sentMail{"registration", email, "", token, ""})
 }
 
-func (m *recordingMail) SendPasswordResetEmail(email, token, appURL string) error {
+func (m *recordingMail) SendPasswordResetEmailContext(_ context.Context, email, token, appURL string) error {
 	return m.add(sentMail{"reset", email, "", token, appURL})
 }
 

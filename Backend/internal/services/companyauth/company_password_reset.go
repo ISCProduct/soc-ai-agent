@@ -72,7 +72,7 @@ func (s *CompanyUserService) RequestPasswordReset(req ForgotPasswordRequest) err
 			if s.email == nil {
 				return
 			}
-			if err := s.email.SendCompanyUserPasswordReset(addr, token); err != nil {
+			if err := s.email.SendCompanyUserPasswordResetContext(context.Background(), addr, token); err != nil {
 				log.Printf("[CompanyUserService] password reset email failed company_user_id=%d error=%v", userID, err)
 			}
 		})
@@ -96,11 +96,11 @@ func (s *CompanyUserService) DeliverCompanyPasswordReset(ctx context.Context, co
 		log.Printf("[CompanyUserService] password reset email skipped (no longer valid) company_user_id=%d", companyUserID)
 		return nil
 	}
-	// メール送信は ctx を受けないので、打ち切られたジョブ（asynq の Timeout・停止）は送る前に止める。
+	// 打ち切られたジョブ（asynq の Timeout・停止）は送る前に止める。ctx は送信まで通す（冪等キーを含む。SOCAIAGENT-975）。
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return s.email.SendCompanyUserPasswordReset(user.Email, token)
+	return s.email.SendCompanyUserPasswordResetContext(ctx, user.Email, token)
 }
 
 // ResetPassword はトークンを検証してパスワードを再設定し、そのままログインさせる。
