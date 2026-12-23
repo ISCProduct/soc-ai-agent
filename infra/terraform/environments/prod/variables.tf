@@ -454,6 +454,24 @@ variable "contact_notify_emails" {
   description = "お問い合わせフォーム（SOCAIAGENT-895）の受付を知らせる運営のメールアドレス（カンマ区切り）。開示請求・削除依頼もここに届く。既定は置かない（決めずに apply させない）"
 }
 
+variable "terms_version" {
+  type        = string
+  description = "運営承認済み利用規約の施行日（YYYY-MM-DD）。本文と揃えて設定する"
+  default     = ""
+}
+
+variable "terms_body" {
+  type        = string
+  description = "運営承認済み利用規約のプレーンテキスト本文"
+  default     = ""
+}
+
+variable "terms_reconsent_enabled" {
+  type        = bool
+  description = "既存利用者への事前告知後に再同意を有効にする"
+  default     = false
+}
+
 variable "valkey_app_active" {
   description = "REDIS_URL に入れる Valkey ユーザー app のパスワード(a / b)。ローテーションで切り替える(docs/wiki/redis-jobs.md)"
   type        = string

@@ -558,3 +558,57 @@ describe('管理ユーザー画面 権限変更の確認と完了通知 (SOCAIAG
     expect(putCalls(global.fetch as jest.Mock)).toHaveLength(0)
   })
 })
+
+// SOCAIAGENT-1015: 取得前・取得失敗のときに「該当するユーザーがいません」を出さない（0 件と誤解させない）
+describe('管理ユーザー画面 取得前と取得失敗の表示', () => {
+  const EMPTY = '該当するユーザーがいません。'
+
+  /** 一覧（/api/admin/users?...）の応答だけを順に差し替える。学校の絞り込みなど、ほかの取得は空で返す */
+  function mockUserList(...results: Array<() => Promise<unknown>>) {
+    const queue = [...results]
+    global.fetch = jest.fn().mockImplementation((input: RequestInfo | URL) => {
+      if (String(input).startsWith('/api/admin/users?')) {
+        const next = queue.shift()
+        if (!next) throw new Error('一覧の取得が想定より多い')
+        return next()
+      }
+      return Promise.resolve({ ok: true, status: 200, text: async () => '{}' })
+    })
+  }
+
+  const ok = (users: unknown[]) => () =>
+    Promise.resolve({ ok: true, status: 200, text: async () => JSON.stringify({ users, total: users.length }) })
+
+  afterEach(() => {
+    global.fetch = originalFetch
+  })
+
+  it('一覧の応答が来るまでは Skeleton を出し、「該当するユーザーがいません」を出さない', async () => {
+    mockUserList(() => new Promise(() => {}))
+    render(<PageContent />)
+
+    expect(await screen.findByRole('status', { name: 'ユーザーを読み込み中' })).toBeInTheDocument()
+    expect(screen.queryByText(EMPTY)).not.toBeInTheDocument()
+  })
+
+  it('取得に失敗したらエラーと再読み込みを出し、空の表示は出さない。再読み込みで回復する', async () => {
+    mockUserList(() => Promise.reject(new TypeError('Failed to fetch')), ok([USER]))
+    render(<PageContent />)
+
+    expect(await screen.findByText('ユーザー一覧を取得できませんでした')).toBeInTheDocument()
+    expect(screen.queryByText(EMPTY)).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '再読み込み' }))
+
+    expect(await screen.findByText('学生 太郎')).toBeInTheDocument()
+    expect(screen.queryByText('ユーザー一覧を取得できませんでした')).not.toBeInTheDocument()
+  })
+
+  it('取得できて 0 件のときは「該当するユーザーがいません」を出す', async () => {
+    mockUserList(ok([]))
+    render(<PageContent />)
+
+    expect(await screen.findByText(EMPTY)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '再読み込み' })).not.toBeInTheDocument()
+  })
+})

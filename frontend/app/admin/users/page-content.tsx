@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import {
   Alert,
+  AlertTitle,
   Button,
   Chip,
   Stack,
@@ -51,7 +52,12 @@ export default function PageContent() {
 function AuthorizedPageContent() {
   const [users, setUsers] = useState<AdminUser[]>([])
   const [total, setTotal] = useState(0)
+  // 操作（権限の変更・削除）の失敗。一覧は消さない
   const [error, setError] = useState('')
+  // 一覧の取得の失敗と、一度でも取得できたか（SOCAIAGENT-1015）。
+  // 取得前・取得失敗のときに「該当するユーザーがいません」を出さない（0 件と誤解させない）
+  const [loadError, setLoadError] = useState('')
+  const [loaded, setLoaded] = useState(false)
   const [query, setQuery] = useState('')
   const [page, setPage] = useState(0)
   const [rowsPerPage, setRowsPerPage] = useState(25)
@@ -119,10 +125,12 @@ function AuthorizedPageContent() {
         }
         setUsers(nextUsers)
         setTotal(nextTotal)
+        setLoaded(true)
+        setLoadError('')
         setReloading(false)
       } catch (e) {
         if (cancelled) return
-        setError(toAdminErrorMessage(e))
+        setLoadError(toAdminErrorMessage(e))
         setReloading(false)
       }
     }, query ? 400 : 0)
@@ -194,6 +202,12 @@ function AuthorizedPageContent() {
     }
   }
 
+  // 同じ条件で取り直す。取り直している間は Skeleton を出す（エラーのまま押せる状態にしない）
+  const handleRetryLoad = () => {
+    setReloading(true)
+    setReloadKey((k) => k + 1)
+  }
+
   const handleQueryChange = (value: string) => {
     setQuery(value)
     setPage(0) // 検索時はページを先頭に戻す
@@ -251,6 +265,20 @@ function AuthorizedPageContent() {
       <AdminPanel title="ユーザー一覧">
         <AdminPanelBody>
           {reloading ? (
+            <ListSkeleton rows={3} label="ユーザーを読み込み中" />
+          ) : loadError ? (
+            <Alert
+              severity="error"
+              action={
+                <Button color="inherit" size="small" onClick={handleRetryLoad}>
+                  再読み込み
+                </Button>
+              }
+            >
+              <AlertTitle>ユーザー一覧を取得できませんでした</AlertTitle>
+              <span>{loadError}</span>
+            </Alert>
+          ) : !loaded ? (
             <ListSkeleton rows={3} label="ユーザーを読み込み中" />
           ) : users.length === 0 ? (
             <Typography variant="body2" color="text.secondary">
