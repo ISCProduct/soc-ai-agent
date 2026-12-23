@@ -114,6 +114,11 @@ docs/research/**
 !docs/research/ai-eval/README.md
 !docs/research/ai-eval/*.jsonl
 
+# 面談準備アシスタントの比較（SOCAIAGENT-996）。架空データの生成と採点の手順を追跡する。
+# 実行結果のJSONは追跡しない。
+!docs/research/interview-prep-eval/README.md
+!docs/research/interview-prep-eval/*.py
+
 # 音声評価フィクスチャは「作り方」だけ追跡する（#1603）。
 # 生成器・マニフェスト・手順があれば同じ音声を作り直せる。
 # ただし元になる8ケースの音声自体は従来から追跡していないので、
