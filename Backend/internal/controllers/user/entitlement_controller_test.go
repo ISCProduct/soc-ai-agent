@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"Backend/internal/controllers/mocks"
 	"Backend/internal/controllers/testsupport"
@@ -22,6 +23,7 @@ import (
 	"Backend/internal/services/organization"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 )
 
 func withOrganizationID(r *http.Request, orgID uint) *http.Request {
@@ -68,4 +70,42 @@ func TestEntitlementController_GetEntitlements_OrgResolved_UsesOrgPlan(t *testin
 	var body map[string]any
 	assert.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
 	assert.Equal(t, "pro", body["plan"])
+}
+
+// SOCAIAGENT-989: 学校の契約があれば学校を優先し、学校が使えなければ学園の契約。
+func TestEntitlementController_GetEntitlements_SchoolContract(t *testing.T) {
+	str := func(s string) *string { return &s }
+	past := time.Now().Add(-24 * time.Hour)
+	cases := []struct {
+		name      string
+		orgPlan   string
+		school    *models.School
+		schoolErr error
+		want      string
+	}{
+		{"学園は未契約・学校が standard", "free", &models.School{OrganizationID: 1, Plan: str("standard")}, nil, "standard"},
+		{"学園は未契約・学校が決まらない学生は free", "free", nil, nil, "free"},
+		{"学園が pro・学校の契約が空 → 継承", "pro", &models.School{OrganizationID: 1}, nil, "pro"},
+		{"学校の契約が期限切れ → 学園の契約", "standard", &models.School{OrganizationID: 1, Plan: str("pro"), ContractEndDate: &past}, nil, "standard"},
+		{"学校の契約が期限切れで学園も未契約 → free", "free", &models.School{OrganizationID: 1, Plan: str("pro"), ContractEndDate: &past}, nil, "free"},
+		{"学校を取れなければ fail-closed で free（学園が pro でも）", "pro", nil, errors.New("db error"), "free"},
+		{"別の学園の学校は使わない", "free", &models.School{OrganizationID: 2, Plan: str("pro")}, nil, "free"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &mocks.OrganizationRepositoryMock{}
+			repo.On("FindByID", uint(1)).Return(&models.Organization{ID: 1, Plan: tc.orgPlan}, nil)
+			repo.On("FindUserSchool", mock.Anything, uint(5)).Return(tc.school, tc.schoolErr)
+			c := usercontrollers.NewEntitlementController(organization.NewOrganizationService(repo))
+
+			req := withOrganizationID(httptest.NewRequest(http.MethodGet, "/api/entitlements", nil), 1)
+			req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDContextKey, uint(5)))
+			rec := httptest.NewRecorder()
+			testsupport.AssertStatus(t, c.GetEntitlements, testsupport.NewCtx(req, rec), http.StatusOK)
+
+			var body map[string]any
+			assert.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+			assert.Equal(t, tc.want, body["plan"])
+		})
+	}
 }

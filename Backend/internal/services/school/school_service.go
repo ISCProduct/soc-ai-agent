@@ -276,6 +276,11 @@ func (s *SchoolService) RemoveMember(userID, schoolID uint) error {
 	return s.repo.RemoveMember(userID, schoolID)
 }
 
+// ListAdminSchools は管理者・職員の担当校を返す（担当校が0件なら空）。契約プランの判定に使う（SOCAIAGENT-989）。
+func (s *SchoolService) ListAdminSchools(userID uint) ([]models.School, error) {
+	return s.repo.ListSchoolsForAdmin(userID)
+}
+
 // ResolveAdminAccess はユーザーの担当校一覧（membership）だけを返す。is_admin は見ない。
 // 対象ユーザーの担当状況を調べる用途（メンバー管理の相手側確認など）に使う。
 // リクエスト主体のスコープ判定には ResolveAccess を使うこと（is_admin を考慮する）。

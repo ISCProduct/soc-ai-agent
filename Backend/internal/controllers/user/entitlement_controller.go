@@ -27,9 +27,13 @@ func NewEntitlementController(orgs *organization.OrganizationService) *Entitleme
 // 一時的な組織取得失敗でFree/期限切れ組織にもPro機能を返してしまう。
 func (c *EntitlementController) GetEntitlements(ctx echo.Context) error {
 	plan := entitlement.PlanFree
-	if orgID, ok := middleware.OrganizationIDFromContext(ctx.Request().Context()); ok && c.orgs != nil {
-		if org, err := c.orgs.Get(orgID); err == nil && org != nil {
-			plan = entitlement.PlanForOrganization(org.Plan, org.ContractEndDate)
+	reqCtx := ctx.Request().Context()
+	if orgID, ok := middleware.OrganizationIDFromContext(reqCtx); ok && c.orgs != nil {
+		// 学校の契約があれば学校を優先し、学校が決まらない・取れないときは学園の契約（SOCAIAGENT-989）。
+		// 利用者が分からないときも学園の契約。学園が取れなければ free のまま。
+		userID, _ := middleware.UserIDFromContext(reqCtx)
+		if p, err := c.orgs.UserPlan(reqCtx, orgID, userID); err == nil {
+			plan = p
 		}
 	}
 	return ctx.JSON(http.StatusOK, map[string]any{

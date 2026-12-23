@@ -230,6 +230,7 @@ func (s *OAuthService) HandleGoogleCallback(ctx context.Context, code string, te
 			SchoolName:     config.SchoolName(),
 			IsAdmin:        false,
 			OrganizationID: decision.OrgID,
+			SchoolID:       decision.SchoolID, // メールのドメインで学校まで決まったときだけ（SOCAIAGENT-989）
 		}
 		if err := s.userRepo.CreateUser(user); err != nil {
 			return nil, fmt.Errorf("failed to create user: %w", err)
@@ -353,6 +354,7 @@ func (s *OAuthService) HandleGitHubCallback(ctx context.Context, code string, te
 			SchoolName:     config.SchoolName(),
 			IsAdmin:        false,
 			OrganizationID: decision.OrgID,
+			SchoolID:       decision.SchoolID, // メールのドメインで学校まで決まったときだけ（SOCAIAGENT-989）
 		}
 		if err := s.userRepo.CreateUser(user); err != nil {
 			return nil, fmt.Errorf("failed to create user: %w", err)

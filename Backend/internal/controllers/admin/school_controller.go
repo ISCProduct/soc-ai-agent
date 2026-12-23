@@ -3,6 +3,7 @@ package admin
 import (
 	"Backend/internal/controllers/httpapi"
 	"Backend/internal/middleware"
+	"Backend/internal/services/organization"
 	"Backend/internal/services/school"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,13 @@ import (
 // 企業掲載承認リストを扱う。
 type AdminSchoolController struct {
 	schools *school.SchoolService
+	// orgs は学校のメールのドメイン・契約の保存に使う（SOCAIAGENT-989）。学園の保存と同じロックを使うため学園側のサービスが持つ。
+	orgs *organization.OrganizationService
+}
+
+// SetOrganizationService は学校のメールのドメイン・契約の保存に使うサービスを設定する（SOCAIAGENT-989）。
+func (c *AdminSchoolController) SetOrganizationService(orgs *organization.OrganizationService) {
+	c.orgs = orgs
 }
 
 func NewAdminSchoolController(schools *school.SchoolService) *AdminSchoolController {
@@ -28,10 +36,31 @@ type createSchoolRequest struct {
 	Name           string `json:"name"`
 }
 
-// updateSchoolRequest は名前だけを受け付ける。organization_id・status などは読まない
+// updateSchoolRequest は名前・メールのドメイン・契約を受け付ける。organization_id・status などは読まない
 // （学園をまたぐ付け替えや状態変更をこの API でさせない, SOCAIAGENT-984）。
+// 送られなかった項目は変えない。plan・契約日は null か空文字で未設定（plan は学園を引き継ぐ）に戻せるので、
+// 「送られていない」と「null」を区別するために RawMessage で受ける。
 type updateSchoolRequest struct {
-	Name string `json:"name"`
+	Name              *string         `json:"name"`
+	EmailDomains      *[]string       `json:"email_domains"`
+	Plan              json.RawMessage `json:"plan"`
+	ContractStartDate json.RawMessage `json:"contract_start_date"`
+	ContractEndDate   json.RawMessage `json:"contract_end_date"`
+}
+
+// optionalString は RawMessage の文字列を取り出す。無ければ nil（変えない）、null は空文字（未設定に戻す）。
+func optionalString(raw json.RawMessage, field string) (*string, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var v *string
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return nil, echo.NewHTTPError(http.StatusBadRequest, field+" must be a string or null")
+	}
+	if v == nil {
+		v = new(string)
+	}
+	return v, nil
 }
 
 type addSchoolMemberRequest struct {
@@ -85,7 +114,8 @@ func (c *AdminSchoolController) Create(ctx echo.Context) error {
 }
 
 // Update PUT /api/admin/schools/:id
-// 名前の変更だけ。ルートで platform（システム管理者）に限る。
+// 名前・メールのドメイン・契約（プラン・契約期間）の変更。ルートで platform（システム管理者）に限る。
+// 担当の先生・職員はルートで 403 になる。
 func (c *AdminSchoolController) Update(ctx echo.Context) error {
 	id, err := httpapi.UintParam(ctx, "id")
 	if err != nil {
@@ -95,9 +125,37 @@ func (c *AdminSchoolController) Update(ctx echo.Context) error {
 	if err := json.NewDecoder(ctx.Request().Body).Decode(&req); err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, "invalid request body")
 	}
-	updated, err := c.schools.UpdateName(ctx.Request().Context(), id, req.Name)
-	if err != nil {
-		return mapSchoolError(err)
+	contract := organization.UpdateSchoolInput{EmailDomains: req.EmailDomains}
+	if contract.Plan, err = optionalString(req.Plan, "plan"); err != nil {
+		return err
+	}
+	if contract.ContractStartDate, err = optionalString(req.ContractStartDate, "contract_start_date"); err != nil {
+		return err
+	}
+	if contract.ContractEndDate, err = optionalString(req.ContractEndDate, "contract_end_date"); err != nil {
+		return err
+	}
+	hasContract := contract.EmailDomains != nil || contract.Plan != nil || contract.ContractStartDate != nil || contract.ContractEndDate != nil
+	if hasContract && c.orgs == nil {
+		return httpapi.InternalError(errors.New("organization service is not configured"))
+	}
+	var updated any
+	// 契約は検証と重複の確認で失敗しやすいので先に保存する（失敗しても名前だけ変わった状態にしない）。
+	// 名前の保存は別のロックなので、名前だけが重複で失敗したときは契約が先に保存済みになる（ponytail: 1トランザクションに統合は必要になったら）
+	if hasContract {
+		if updated, err = c.orgs.UpdateSchool(ctx.Request().Context(), id, contract); err != nil {
+			return mapSchoolError(err)
+		}
+	}
+	// 名前を送らず契約だけを変えるときは名前に触れない。何も送らないときは従来どおり名前の必須で 400
+	if req.Name != nil || !hasContract {
+		name := ""
+		if req.Name != nil {
+			name = *req.Name
+		}
+		if updated, err = c.schools.UpdateName(ctx.Request().Context(), id, name); err != nil {
+			return mapSchoolError(err)
+		}
 	}
 	return ctx.JSON(http.StatusOK, updated)
 }
@@ -349,14 +407,18 @@ func (c *AdminSchoolController) MySchoolAccess(ctx echo.Context) error {
 
 func mapSchoolError(err error) error {
 	switch {
-	case errors.Is(err, school.ErrSchoolNotFound):
+	case errors.Is(err, school.ErrSchoolNotFound), errors.Is(err, organization.ErrSchoolNotFound):
 		return echo.NewHTTPError(http.StatusNotFound, err.Error())
 	case errors.Is(err, school.ErrOrganizationNotFound):
 		return echo.NewHTTPError(http.StatusNotFound, err.Error())
-	case errors.Is(err, school.ErrSchoolAlreadyAssigned), errors.Is(err, school.ErrCompanyAlreadyApproved), errors.Is(err, school.ErrSchoolNameDuplicate):
+	case errors.Is(err, school.ErrSchoolAlreadyAssigned), errors.Is(err, school.ErrCompanyAlreadyApproved), errors.Is(err, school.ErrSchoolNameDuplicate),
+		errors.Is(err, organization.ErrEmailDomainTaken):
 		return echo.NewHTTPError(http.StatusConflict, err.Error())
 	case errors.Is(err, school.ErrSchoolNameRequired), errors.Is(err, school.ErrSchoolNameTooLong),
-		errors.Is(err, school.ErrSchoolOrgRequired), errors.Is(err, school.ErrInvalidVideoRetention):
+		errors.Is(err, school.ErrSchoolOrgRequired), errors.Is(err, school.ErrInvalidVideoRetention),
+		errors.Is(err, organization.ErrInvalidOrgPlan), errors.Is(err, organization.ErrInvalidContractDate),
+		errors.Is(err, organization.ErrContractDateRange), errors.Is(err, organization.ErrInvalidEmailDomain),
+		errors.Is(err, organization.ErrEmailDomainsTooLong):
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	case errors.Is(err, school.ErrMemberNotFound), errors.Is(err, school.ErrMemberOrganizationMismatch):
 		// 「存在しない」と「他学園に存在する」を同じ応答にする。打ち分けると、担当校を持つ

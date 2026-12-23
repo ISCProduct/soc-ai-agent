@@ -561,6 +561,7 @@ func main() {
 	authService.SetDeletionService(userDeletionService)
 	adminOrganizationController := admincontrollers.NewAdminOrganizationController(organizationService)
 	adminSchoolController := admincontrollers.NewAdminSchoolController(schoolService)
+	adminSchoolController.SetOrganizationService(organizationService)
 	// 掲載申請の審査キュー (#1507)。申請テーブルと承認リスト(school_company_approvals)を束ねる。
 	adminSchoolAppController := admincontrollers.NewAdminSchoolApplicationController(
 		schoolapproval.NewReviewService(repositories.NewSchoolCompanyApplicationRepository(db)),
