@@ -131,7 +131,10 @@ function AuthorizedPageContent() {
 
   const patchUser = async (user: AdminUser, body: Record<string, unknown>, doneMessage: string) => {
     const admin = authService.getStoredUser()
-    if (!admin?.email) return
+    if (!admin?.email) {
+      setRoleTarget(null)
+      return
+    }
     setLoading(true)
     setError('')
     setNotice('')
@@ -363,10 +366,10 @@ function AuthorizedPageContent() {
             title={granted ? `${name}を外す` : `${name}を付与`}
             message={
               granted
-                ? `${roleTarget.user.email} の${name}を外します。この操作のあと、該当の管理機能は使えなくなります。よろしいですか？`
-                : `${roleTarget.user.email} に${name}を付与します。管理画面の操作ができるようになります。よろしいですか？`
+                ? `${roleTarget.user.email} の${name}を外します。${roleTarget.field === 'is_admin' ? '管理画面の操作ができなくなります。' : '担当校の管理画面が見られなくなります。'}よろしいですか？`
+                : `${roleTarget.user.email} に${name}を付与します。${roleTarget.field === 'is_admin' ? '管理画面のすべての操作ができるようになります。' : '担当校の範囲だけ管理画面で見られるようになります。担当校がなければ何も表示されません。'}よろしいですか？`
             }
-            confirmLabel={granted ? '剥奪する' : '付与する'}
+            confirmLabel={granted ? '外す' : '付与する'}
             destructive={granted}
             onConfirm={() => handleConfirmRole(roleTarget)}
             onCancel={() => setRoleTarget(null)}

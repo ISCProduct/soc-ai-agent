@@ -8,9 +8,10 @@ jest.mock('next/navigation', () => ({
   useRouter: () => ({ replace: jest.fn() }),
 }))
 
+const mockGetStoredUser = jest.fn((): { user_id: number; email?: string; is_admin: boolean } | null => ({ user_id: 1, email: 'admin@example.com', is_admin: true }))
 jest.mock('@/lib/auth', () => ({
   authService: {
-    getStoredUser: () => ({ user_id: 1, email: 'admin@example.com', is_admin: true }),
+    getStoredUser: () => mockGetStoredUser(),
     getAdminFetchHeaders: () => ({}),
   },
 }))
@@ -486,9 +487,9 @@ describe('管理ユーザー画面 権限変更の確認と完了通知 (SOCAIAG
 
   const cases = [
     { label: '管理者にする', user: USER, confirm: '付与する', notice: 'student@example.com に管理者権限を付与しました', body: { is_admin: true } },
-    { label: '管理者権限を外す', user: { ...USER, is_admin: true }, confirm: '剥奪する', notice: 'student@example.com の管理者権限を外しました', body: { is_admin: false } },
+    { label: '管理者権限を外す', user: { ...USER, is_admin: true }, confirm: '外す', notice: 'student@example.com の管理者権限を外しました', body: { is_admin: false } },
     { label: '職員にする', user: USER, confirm: '付与する', notice: 'student@example.com に職員権限を付与しました', body: { is_staff: true } },
-    { label: '職員を外す', user: { ...USER, is_staff: true }, confirm: '剥奪する', notice: 'student@example.com の職員権限を外しました', body: { is_staff: false } },
+    { label: '職員を外す', user: { ...USER, is_staff: true }, confirm: '外す', notice: 'student@example.com の職員権限を外しました', body: { is_staff: false } },
   ]
 
   it.each(cases)('$label: 確認ダイアログで確定するまで PUT せず、確定後に完了を通知する', async ({ label, user, confirm, notice, body }) => {
@@ -528,5 +529,32 @@ describe('管理ユーザー画面 権限変更の確認と完了通知 (SOCAIAG
 
     expect(await screen.findByText('通信エラーが発生しました。しばらくしてから再試行してください。')).toBeInTheDocument()
     expect(screen.queryByText(/権限を付与しました/)).not.toBeInTheDocument()
+  })
+
+  it('管理者権限の説明は「すべての操作」、職員権限の説明は担当校の範囲に限る', async () => {
+    mockUser(USER)
+    render(<PageContent />)
+
+    fireEvent.click(await screen.findByRole('button', { name: '管理者にする' }))
+    expect(await screen.findByRole('dialog')).toHaveTextContent('管理画面のすべての操作ができるようになります')
+    fireEvent.click(screen.getByRole('button', { name: 'キャンセル' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    fireEvent.click(await screen.findByRole('button', { name: '職員にする' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent('担当校')
+    expect(dialog).not.toHaveTextContent('すべての操作')
+  })
+
+  it('管理者情報が取れないまま確定しても、確認ダイアログは閉じる', async () => {
+    mockUser(USER)
+    render(<PageContent />)
+
+    fireEvent.click(await screen.findByRole('button', { name: '管理者にする' }))
+    mockGetStoredUser.mockReturnValueOnce(null)
+    fireEvent.click(await screen.findByRole('button', { name: '付与する' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(putCalls(global.fetch as jest.Mock)).toHaveLength(0)
   })
 })

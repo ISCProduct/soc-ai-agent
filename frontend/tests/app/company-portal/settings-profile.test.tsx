@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import CompanyPortalSettingsPage from '@/app/company-portal/settings/page'
 import { companyAuthService } from '@/lib/company/auth'
 import { companyProfileService } from '@/lib/company/profile'
@@ -126,13 +126,13 @@ describe('企業ポータル設定: 担当者の無効化 (SOCAIAGENT-1010)', ()
     render(<CompanyPortalSettingsPage />)
 
     fireEvent.click(await screen.findByRole('button', { name: '無効にする' }))
-    expect(await screen.findByRole('dialog')).toHaveTextContent('yamada@example.com')
+    expect(await screen.findByRole('dialog')).toHaveTextContent('山田さんを無効にしますか？')
     expect(service.setDisabled).not.toHaveBeenCalled()
 
-    fireEvent.click(screen.getByRole('button', { name: '無効にして停止する' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '無効にする' }))
 
     await waitFor(() => expect(service.setDisabled).toHaveBeenCalledWith(2, true))
-    expect(await screen.findByText('yamada@example.com を無効にしました')).toBeInTheDocument()
+    expect(await screen.findByText('山田さんを無効にしました')).toBeInTheDocument()
   })
 
   it('キャンセルすると実行しない', async () => {
@@ -154,7 +154,7 @@ describe('企業ポータル設定: 担当者の無効化 (SOCAIAGENT-1010)', ()
 
     await waitFor(() => expect(service.setDisabled).toHaveBeenCalledWith(2, false))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    expect(await screen.findByText('yamada@example.com を有効にしました')).toBeInTheDocument()
+    expect(await screen.findByText('山田さんを有効にしました')).toBeInTheDocument()
   })
 
   it('失敗したときは完了通知を出さずエラーを出す', async () => {
@@ -163,7 +163,7 @@ describe('企業ポータル設定: 担当者の無効化 (SOCAIAGENT-1010)', ()
     render(<CompanyPortalSettingsPage />)
 
     fireEvent.click(await screen.findByRole('button', { name: '無効にする' }))
-    fireEvent.click(await screen.findByRole('button', { name: '無効にして停止する' }))
+    fireEvent.click(await within(await screen.findByRole('dialog')).findByRole('button', { name: '無効にする' }))
 
     expect(await screen.findByText('変更できませんでした')).toBeInTheDocument()
     expect(screen.queryByText(/無効にしました/)).not.toBeInTheDocument()
@@ -175,13 +175,40 @@ describe('企業ポータル設定: 担当者の無効化 (SOCAIAGENT-1010)', ()
     render(<CompanyPortalSettingsPage />)
 
     fireEvent.click(await screen.findByRole('button', { name: '無効にする' }))
-    fireEvent.click(await screen.findByRole('button', { name: '無効にして停止する' }))
+    fireEvent.click(await within(await screen.findByRole('dialog')).findByRole('button', { name: '無効にする' }))
     expect(await screen.findByText('変更できませんでした')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
 
     fireEvent.click(await screen.findByRole('button', { name: '無効にする' }))
-    fireEvent.click(await screen.findByRole('button', { name: '無効にして停止する' }))
+    fireEvent.click(await within(await screen.findByRole('dialog')).findByRole('button', { name: '無効にする' }))
 
-    expect(await screen.findByText('yamada@example.com を無効にしました')).toBeInTheDocument()
+    expect(await screen.findByText('山田さんを無効にしました')).toBeInTheDocument()
     expect(screen.queryByText('変更できませんでした')).not.toBeInTheDocument()
+  })
+
+  it('確認ダイアログは氏名と影響を示し、確定ボタンは「無効にする」', async () => {
+    service.listMembers.mockResolvedValue([member()] as never)
+    render(<CompanyPortalSettingsPage />)
+
+    fireEvent.click(await screen.findByRole('button', { name: '無効にする' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent('山田さんを無効にしますか？')
+    expect(dialog).toHaveTextContent('この担当者は企業ポータルにログインできなくなります')
+    expect(dialog).not.toHaveTextContent('yamada@example.com')
+  })
+
+  it('失敗したとき、前に出ていた完了通知は消える', async () => {
+    service.listMembers.mockResolvedValue([member({ disabled: true }), member({ id: 3, name: '佐藤', email: 's@example.com' })] as never)
+    service.setDisabled.mockResolvedValueOnce(undefined as never).mockRejectedValueOnce(new Error('変更できませんでした'))
+    render(<CompanyPortalSettingsPage />)
+
+    fireEvent.click(await screen.findByRole('button', { name: '有効にする' }))
+    expect(await screen.findByText('山田さんを有効にしました')).toBeInTheDocument()
+
+    fireEvent.click(await screen.findByRole('button', { name: '無効にする' }))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '無効にする' }))
+
+    expect(await screen.findByText('変更できませんでした')).toBeInTheDocument()
+    expect(screen.queryByText('山田さんを有効にしました')).not.toBeInTheDocument()
   })
 })

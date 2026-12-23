@@ -41,6 +41,9 @@ import {
   type ProfileUpdate,
 } from '@/lib/company/profile'
 
+// 確認・通知に出す呼び名。氏名が無ければ一覧に出しているメールを使う
+const memberLabel = (m: CompanyMember) => m.name || m.email
+
 export default function CompanyPortalSettingsPage() {
   const router = useRouter()
   const [loading, setLoading] = useState(true)
@@ -150,10 +153,12 @@ export default function CompanyPortalSettingsPage() {
 
   const toggleDisabled = async (member: CompanyMember) => {
     setSaving(true)
+    setNotice('')
+    setError('')
     try {
       await companyProfileService.setDisabled(member.id, !member.disabled)
       await load()
-      setNotice(`${member.email} を${member.disabled ? '有効' : '無効'}にしました`)
+      setNotice(`${memberLabel(member)}さんを${member.disabled ? '有効' : '無効'}にしました`)
     } catch (e) {
       setError(e instanceof Error ? e.message : '変更できませんでした')
     } finally {
@@ -435,9 +440,9 @@ export default function CompanyPortalSettingsPage() {
 
       <ConfirmDialog
         open={disableTarget !== null}
-        title="担当者を無効にする"
-        message={disableTarget ? `${disableTarget.email} を無効にします。この担当者はログインできなくなります。あとから「有効にする」で戻せます。よろしいですか？` : ''}
-        confirmLabel="無効にして停止する"
+        title={disableTarget ? `${memberLabel(disableTarget)}さんを無効にしますか？` : ''}
+        message="無効にすると、この担当者は企業ポータルにログインできなくなります。あとで「有効にする」で戻せます。"
+        confirmLabel="無効にする"
         destructive
         onConfirm={async () => {
           if (disableTarget) await toggleDisabled(disableTarget)
