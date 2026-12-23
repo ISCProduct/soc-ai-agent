@@ -62,6 +62,9 @@ function AuthorizedPageContent() {
   const [reloading, setReloading] = useState(false)
   // 完全削除の確認ダイアログで確認中のユーザー。null なら閉じている
   const [deleteTarget, setDeleteTarget] = useState<AdminUser | null>(null)
+  // 権限の付与・剥奪の確認ダイアログで確認中の操作。null なら閉じている
+  const [roleTarget, setRoleTarget] = useState<{ user: AdminUser; field: 'is_admin' | 'is_staff' } | null>(null)
+  const [notice, setNotice] = useState('')
   const [schoolId, setSchoolId] = useState<number | undefined>(undefined)
   // 担当校を持つ管理者(先生)かどうか。true のとき管理者権限の変更ボタンを出さない(#1157)。
   // null は「まだ分からない」。取得に失敗したときも安全側の true へ倒すので、
@@ -126,11 +129,12 @@ function AuthorizedPageContent() {
     return () => { cancelled = true; clearTimeout(timer) }
   }, [page, rowsPerPage, query, schoolId, reloadKey])
 
-  const patchUser = async (user: AdminUser, body: Record<string, unknown>) => {
+  const patchUser = async (user: AdminUser, body: Record<string, unknown>, doneMessage: string) => {
     const admin = authService.getStoredUser()
     if (!admin?.email) return
     setLoading(true)
     setError('')
+    setNotice('')
     try {
       const data = await adminFetchJson<AdminUser>(
         `/api/admin/users/${user.id}`,
@@ -142,15 +146,29 @@ function AuthorizedPageContent() {
         '権限更新に失敗しました',
       )
       setUsers((prev) => prev.map((item) => (item.id === user.id ? { ...item, ...data } : item)))
+      setNotice(doneMessage)
     } catch (e) {
       setError(toAdminErrorMessage(e))
     } finally {
       setLoading(false)
+      setRoleTarget(null)
     }
   }
 
-  const handleToggleAdmin = (user: AdminUser) => patchUser(user, { is_admin: !user.is_admin })
-  const handleToggleStaff = (user: AdminUser) => patchUser(user, { is_staff: !user.is_staff })
+  // 付与・剥奪は確認ダイアログで確定するまで実行しない
+  const roleText = (user: AdminUser, field: 'is_admin' | 'is_staff') => {
+    const granted = field === 'is_admin' ? user.is_admin : !!user.is_staff
+    const name = field === 'is_admin' ? '管理者権限' : '職員権限'
+    return { granted, name }
+  }
+  const handleConfirmRole = ({ user, field }: { user: AdminUser; field: 'is_admin' | 'is_staff' }) => {
+    const { granted, name } = roleText(user, field)
+    return patchUser(
+      user,
+      { [field]: !granted },
+      granted ? `${user.email} の${name}を外しました` : `${user.email} に${name}を付与しました`,
+    )
+  }
 
   // 完全削除は確認ダイアログで確定するまで実行しない
   const handleDeleteUser = async (user: AdminUser) => {
@@ -194,6 +212,12 @@ function AuthorizedPageContent() {
       />
 
       <ErrorAlert error={error} />
+
+      {notice && (
+        <Alert severity="success" sx={{ mb: 2 }} onClose={() => setNotice('')}>
+          {notice}
+        </Alert>
+      )}
 
       {accessError && (
         <Alert severity="warning" sx={{ mb: 2 }}>
@@ -273,7 +297,7 @@ function AuthorizedPageContent() {
                                   size="small"
                                   variant="outlined"
                                   disabled={loading}
-                                  onClick={() => handleToggleAdmin(user)}
+                                  onClick={() => setRoleTarget({ user, field: 'is_admin' })}
                                 >
                                   {user.is_admin ? '管理者権限を外す' : '管理者にする'}
                                 </Button>
@@ -282,7 +306,7 @@ function AuthorizedPageContent() {
                                   size="small"
                                   variant="outlined"
                                   disabled={loading}
-                                  onClick={() => handleToggleStaff(user)}
+                                  onClick={() => setRoleTarget({ user, field: 'is_staff' })}
                                 >
                                   {user.is_staff ? '職員を外す' : '職員にする'}
                                 </Button>
@@ -330,6 +354,25 @@ function AuthorizedPageContent() {
         }}
         onCancel={() => setDeleteTarget(null)}
       />
+
+      {roleTarget && (() => {
+        const { granted, name } = roleText(roleTarget.user, roleTarget.field)
+        return (
+          <ConfirmDialog
+            open
+            title={granted ? `${name}を外す` : `${name}を付与`}
+            message={
+              granted
+                ? `${roleTarget.user.email} の${name}を外します。この操作のあと、該当の管理機能は使えなくなります。よろしいですか？`
+                : `${roleTarget.user.email} に${name}を付与します。管理画面の操作ができるようになります。よろしいですか？`
+            }
+            confirmLabel={granted ? '剥奪する' : '付与する'}
+            destructive={granted}
+            onConfirm={() => handleConfirmRole(roleTarget)}
+            onCancel={() => setRoleTarget(null)}
+          />
+        )
+      })()}
     </PageContainer>
   )
 }

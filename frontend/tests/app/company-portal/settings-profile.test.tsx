@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import CompanyPortalSettingsPage from '@/app/company-portal/settings/page'
 import { companyAuthService } from '@/lib/company/auth'
 import { companyProfileService } from '@/lib/company/profile'
@@ -107,5 +107,65 @@ describe('企業ポータル設定: 設立年と従業員数', () => {
     fireEvent.change(await screen.findByLabelText('設立年'), { target: { value: '1799' } })
     fireEvent.click(screen.getByRole('button', { name: '保存' }))
     expect(await screen.findByText('設立年が不正です')).toBeInTheDocument()
+  })
+})
+
+const member = (over: Record<string, unknown> = {}) => ({
+  id: 2, name: '山田', email: 'yamada@example.com', role: 'member' as const, disabled: false, ...over,
+})
+
+describe('企業ポータル設定: 担当者の無効化 (SOCAIAGENT-1010)', () => {
+  beforeEach(() => {
+    auth.fetchMe.mockResolvedValue({ role: 'owner', company_user_id: 1, company_id: 1, email: 'a@example.com', name: '担当' })
+    service.get.mockResolvedValue(profile(0, 0))
+    service.setDisabled.mockReset().mockResolvedValue(undefined as never)
+  })
+
+  it('無効にするは確認ダイアログで確定するまで実行せず、確定後に完了を通知する', async () => {
+    service.listMembers.mockResolvedValue([member()] as never)
+    render(<CompanyPortalSettingsPage />)
+
+    fireEvent.click(await screen.findByRole('button', { name: '無効にする' }))
+    expect(await screen.findByRole('dialog')).toHaveTextContent('yamada@example.com')
+    expect(service.setDisabled).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: '無効にして停止する' }))
+
+    await waitFor(() => expect(service.setDisabled).toHaveBeenCalledWith(2, true))
+    expect(await screen.findByText('yamada@example.com を無効にしました')).toBeInTheDocument()
+  })
+
+  it('キャンセルすると実行しない', async () => {
+    service.listMembers.mockResolvedValue([member()] as never)
+    render(<CompanyPortalSettingsPage />)
+
+    fireEvent.click(await screen.findByRole('button', { name: '無効にする' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'キャンセル' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(service.setDisabled).not.toHaveBeenCalled()
+  })
+
+  it('有効にするは元に戻す操作なので確認なしで実行し、完了を通知する', async () => {
+    service.listMembers.mockResolvedValue([member({ disabled: true })] as never)
+    render(<CompanyPortalSettingsPage />)
+
+    fireEvent.click(await screen.findByRole('button', { name: '有効にする' }))
+
+    await waitFor(() => expect(service.setDisabled).toHaveBeenCalledWith(2, false))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(await screen.findByText('yamada@example.com を有効にしました')).toBeInTheDocument()
+  })
+
+  it('失敗したときは完了通知を出さずエラーを出す', async () => {
+    service.listMembers.mockResolvedValue([member()] as never)
+    service.setDisabled.mockRejectedValue(new Error('変更できませんでした'))
+    render(<CompanyPortalSettingsPage />)
+
+    fireEvent.click(await screen.findByRole('button', { name: '無効にする' }))
+    fireEvent.click(await screen.findByRole('button', { name: '無効にして停止する' }))
+
+    expect(await screen.findByText('変更できませんでした')).toBeInTheDocument()
+    expect(screen.queryByText(/無効にしました/)).not.toBeInTheDocument()
   })
 })

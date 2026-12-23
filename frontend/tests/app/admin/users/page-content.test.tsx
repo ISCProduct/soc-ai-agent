@@ -63,6 +63,7 @@ describe('管理ユーザー画面 通信失敗時の挙動 (#1066)', () => {
     expect(toggle).not.toBeDisabled()
 
     fireEvent.click(toggle)
+    fireEvent.click(await screen.findByRole('button', { name: '付与する' }))
 
     expect(await screen.findByText('通信エラーが発生しました。しばらくしてから再試行してください。')).toBeInTheDocument()
     // ローディング固着の回帰ガード: disabled のまま固まらないこと
@@ -93,6 +94,7 @@ describe('管理ユーザー画面 通信失敗時の挙動 (#1066)', () => {
     render(<PageContent />)
 
     fireEvent.click(await screen.findByRole('button', { name: '管理者にする' }))
+    fireEvent.click(await screen.findByRole('button', { name: '付与する' }))
 
     expect(await screen.findByText('自分自身の権限は変更できません')).toBeInTheDocument()
     await waitFor(() => expect(screen.getByRole('button', { name: '管理者にする' })).not.toBeDisabled())
@@ -242,6 +244,7 @@ describe('管理ユーザー画面 担当校スコープの取得失敗 (#1448)'
     render(<PageContent />)
 
     fireEvent.click(await screen.findByRole('button', { name: '職員にする' }))
+    fireEvent.click(await screen.findByRole('button', { name: '付与する' }))
 
     await waitFor(() => {
       const putCall = fetchMock.mock.calls.find((c) => (c[1]?.method || '').toUpperCase() === 'PUT')
@@ -458,5 +461,72 @@ describe('管理ユーザー画面 最終ページの削除', () => {
     expect(screen.getByText('student@example.com')).toBeInTheDocument()
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(listGets(fetchMock)).toHaveLength(getsBefore)
+  })
+})
+
+// 権限の付与・剥奪は確認してから実行し、完了を通知する（SOCAIAGENT-1010）
+describe('管理ユーザー画面 権限変更の確認と完了通知 (SOCAIAGENT-1010)', () => {
+  afterEach(() => {
+    global.fetch = originalFetch
+  })
+
+  function putCalls(fetchMock: jest.Mock) {
+    return fetchMock.mock.calls.filter((c) => (c[1]?.method || '').toUpperCase() === 'PUT')
+  }
+
+  function mockUser(user: Record<string, unknown>) {
+    const fetchMock = jest.fn().mockImplementation((_input: RequestInfo | URL, init?: RequestInit) => {
+      const method = (init?.method || 'GET').toUpperCase()
+      const body = method === 'GET' ? { users: [user], total: 1 } : { ...user, ...JSON.parse(String(init?.body)) }
+      return Promise.resolve({ ok: true, status: 200, text: async () => JSON.stringify(body) })
+    })
+    global.fetch = fetchMock as unknown as typeof fetch
+    return fetchMock
+  }
+
+  const cases = [
+    { label: '管理者にする', user: USER, confirm: '付与する', notice: 'student@example.com に管理者権限を付与しました', body: { is_admin: true } },
+    { label: '管理者権限を外す', user: { ...USER, is_admin: true }, confirm: '剥奪する', notice: 'student@example.com の管理者権限を外しました', body: { is_admin: false } },
+    { label: '職員にする', user: USER, confirm: '付与する', notice: 'student@example.com に職員権限を付与しました', body: { is_staff: true } },
+    { label: '職員を外す', user: { ...USER, is_staff: true }, confirm: '剥奪する', notice: 'student@example.com の職員権限を外しました', body: { is_staff: false } },
+  ]
+
+  it.each(cases)('$label: 確認ダイアログで確定するまで PUT せず、確定後に完了を通知する', async ({ label, user, confirm, notice, body }) => {
+    const fetchMock = mockUser(user)
+    render(<PageContent />)
+
+    fireEvent.click(await screen.findByRole('button', { name: label }))
+    expect(await screen.findByRole('dialog')).toHaveTextContent('student@example.com')
+    expect(putCalls(fetchMock)).toHaveLength(0)
+
+    fireEvent.click(screen.getByRole('button', { name: confirm }))
+
+    await waitFor(() => expect(putCalls(fetchMock)).toHaveLength(1))
+    expect(JSON.parse(putCalls(fetchMock)[0][1].body)).toEqual(body)
+    expect(await screen.findByText(notice)).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('キャンセルすると PUT せず、通知も出さない', async () => {
+    const fetchMock = mockUser(USER)
+    render(<PageContent />)
+
+    fireEvent.click(await screen.findByRole('button', { name: '管理者にする' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'キャンセル' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(putCalls(fetchMock)).toHaveLength(0)
+    expect(screen.queryByText(/権限を付与しました/)).not.toBeInTheDocument()
+  })
+
+  it('失敗したときは完了通知を出さない', async () => {
+    mockListThen(() => Promise.reject(new TypeError('Failed to fetch')))
+    render(<PageContent />)
+
+    fireEvent.click(await screen.findByRole('button', { name: '管理者にする' }))
+    fireEvent.click(await screen.findByRole('button', { name: '付与する' }))
+
+    expect(await screen.findByText('通信エラーが発生しました。しばらくしてから再試行してください。')).toBeInTheDocument()
+    expect(screen.queryByText(/権限を付与しました/)).not.toBeInTheDocument()
   })
 })

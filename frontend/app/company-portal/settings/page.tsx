@@ -24,6 +24,7 @@ import {
   Typography,
 } from '@mui/material'
 import { PageContainer } from '@/components/admin/PageContainer'
+import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { PageLoading } from '@/components/common/PageLoading'
 import { MarkLabel } from '@/components/company-portal/MarkLabel'
 import { memberMark, reviewMark } from '@/lib/company/marks'
@@ -48,6 +49,8 @@ export default function CompanyPortalSettingsPage() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [saving, setSaving] = useState(false)
+  // 無効化の確認ダイアログで確認中の担当者。null なら閉じている
+  const [disableTarget, setDisableTarget] = useState<CompanyMember | null>(null)
 
   const [inviteOpen, setInviteOpen] = useState(false)
   // 招待の失敗はダイアログの中に出す（画面側の error だとダイアログの裏に隠れる）
@@ -147,10 +150,12 @@ export default function CompanyPortalSettingsPage() {
     try {
       await companyProfileService.setDisabled(member.id, !member.disabled)
       await load()
+      setNotice(`${member.email} を${member.disabled ? '有効' : '無効'}にしました`)
     } catch (e) {
       setError(e instanceof Error ? e.message : '変更できませんでした')
     } finally {
       setSaving(false)
+      setDisableTarget(null)
     }
   }
 
@@ -352,7 +357,8 @@ export default function CompanyPortalSettingsPage() {
                         size="small"
                         variant="outlined"
                         disabled={saving}
-                        onClick={() => void toggleDisabled(m)}
+                        // 無効化はアクセス停止なので確認する。有効に戻す操作は確認なし
+                        onClick={() => (m.disabled ? void toggleDisabled(m) : setDisableTarget(m))}
                       >
                         {m.disabled ? '有効にする' : '無効にする'}
                       </Button>
@@ -417,6 +423,18 @@ export default function CompanyPortalSettingsPage() {
           </Button>
         </DialogActions>
       </Dialog>
+
+      <ConfirmDialog
+        open={disableTarget !== null}
+        title="担当者を無効にする"
+        message={disableTarget ? `${disableTarget.email} を無効にします。この担当者はログインできなくなります。あとから「有効にする」で戻せます。よろしいですか？` : ''}
+        confirmLabel="無効にして停止する"
+        destructive
+        onConfirm={async () => {
+          if (disableTarget) await toggleDisabled(disableTarget)
+        }}
+        onCancel={() => setDisableTarget(null)}
+      />
     </PageContainer>
   )
 }
