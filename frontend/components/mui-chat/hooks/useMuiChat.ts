@@ -23,6 +23,7 @@ import {
   isValidationFeedbackMessage,
   isValidationTerminationMessage,
   CHAT_UNSENT_DRAFT_KEY,
+  CHAT_COMPLETION_MESSAGE,
   saveUnsentDraft,
   takeUnsentDraft,
 } from '../utils'
@@ -378,15 +379,13 @@ export function useMuiChat() {
               return required > 0 && phase.valid_answers >= required
             }) ?? false
 
-          const completionText =
-            response.response?.includes('分析が完了しました') ||
-            response.response?.includes('最適な企業をマッチング')
+          // 完了の案内かどうかは、履歴の復元と同じ判定で見る（SOCAIAGENT-1012。判定を一か所にする）
+          const completionText = isHistoryCompletionMessage(response.response)
           if (response.is_complete === true && !completionText) {
             const completionMessage: Message = {
               id: makeMessageId(),
               role: 'assistant',
-              content:
-                '分析が完了しました！あなたに最適な企業をマッチングしました。「結果を見る」ボタンから詳細をご確認ください。',
+              content: CHAT_COMPLETION_MESSAGE,
               timestamp: new Date(),
             }
             newMessages.push(completionMessage)
@@ -440,8 +439,7 @@ export function useMuiChat() {
         const completionMessage: Message = {
           id: makeMessageId(),
           role: 'assistant',
-          content:
-            '分析が完了しました！あなたに最適な企業をマッチングしました。「結果を見る」ボタンから詳細をご確認ください。',
+          content: CHAT_COMPLETION_MESSAGE,
           timestamp: new Date(),
         }
         setMessages((prev) => [...prev, completionMessage])

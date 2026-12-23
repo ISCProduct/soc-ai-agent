@@ -354,3 +354,70 @@ func TestAxes_10軸の定義はひとつ(t *testing.T) {
 		}
 	}
 }
+
+// 適性検査だけの値の軸には印を付ける（SOCAIAGENT-1033）。傾向と内訳で同じ軸に付き、値そのものは変えない。
+func TestAxisScores_適性検査だけの軸に印を付ける(t *testing.T) {
+	t.Setenv("ASSESSMENT_SCORE_MERGE", "")
+	// チャットは 6 軸、適性検査は 10 軸。検査だけの 4 軸に印が付く
+	chatCats := axisNames[:6]
+	f := newAxisFixture(axisMatch(), nil)
+	f.scores.scores = nil
+	for _, c := range chatCats {
+		f.scores.scores = append(f.scores.scores, models.UserWeightScore{WeightCategory: c, Score: 50})
+	}
+	f.assessment.scores = map[string]float64{}
+	for _, c := range axisNames {
+		f.assessment.scores[c] = 70
+	}
+
+	mine, err := f.svc.GetMyAxisScores(7, "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	breakdown, err := f.svc.GetAxisBreakdown(5, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, a := range axes {
+		wantOnly := !slices.Contains(chatCats, a.category)
+		if mine[i].AssessmentOnly != wantOnly || breakdown.Axes[i].AssessmentOnly != wantOnly {
+			t.Errorf("%s: 傾向=%v 内訳=%v want %v", a.key, mine[i].AssessmentOnly, breakdown.Axes[i].AssessmentOnly, wantOnly)
+		}
+		// 値は今までどおり合流後のもの（検査だけの軸は 70、両方ある軸は 50 と 70 の合成）
+		if mine[i].Score == nil || breakdown.Axes[i].UserScore == nil || *mine[i].Score != *breakdown.Axes[i].UserScore {
+			t.Fatalf("%s: 傾向=%v 内訳=%v", a.key, mine[i].Score, breakdown.Axes[i].UserScore)
+		}
+		if wantOnly && *mine[i].Score != 70 {
+			t.Errorf("%s: 検査だけの軸の値 = %v, want 70", a.key, *mine[i].Score)
+		}
+	}
+}
+
+// 両方にある軸・チャットだけの軸・測れていない軸には印を付けない。合流を止めているときも付けない。
+func TestAxisScores_適性検査だけでない軸には印を付けない(t *testing.T) {
+	t.Setenv("ASSESSMENT_SCORE_MERGE", "")
+	f := newAxisFixture(axisMatch(), nil)
+	mine, err := f.svc.GetMyAxisScores(7, "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 技術: 両方。安定: チャットだけ。成長: 検査だけ。チームワーク: どちらにも無い
+	want := map[string]bool{"technical": false, "stability": false, "growth": true, "teamwork": false}
+	for _, m := range mine {
+		if w, ok := want[m.Key]; ok && m.AssessmentOnly != w {
+			t.Errorf("%s: AssessmentOnly = %v, want %v", m.Key, m.AssessmentOnly, w)
+		}
+	}
+
+	t.Setenv("ASSESSMENT_SCORE_MERGE", "false")
+	off := newAxisFixture(axisMatch(), nil)
+	mine, err = off.svc.GetMyAxisScores(7, "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range mine {
+		if m.AssessmentOnly {
+			t.Errorf("合流を止めているのに %s に印が付いた", m.Key)
+		}
+	}
+}
