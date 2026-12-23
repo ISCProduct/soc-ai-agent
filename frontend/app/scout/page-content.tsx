@@ -144,7 +144,7 @@ export default function PageContent() {
       }
       return { company_id: scout.company_id, scout_id: scout.id }
     } catch (error) {
-      throw new Error(actionErrorMessage(error, '承諾に失敗しました'))
+      throw new Error(actionErrorMessage(error, '承諾に失敗しました'), { cause: error })
     } finally {
       if (isCurrentAction(id, seq)) setPendingId((cur) => (cur === id ? null : cur))
     }
