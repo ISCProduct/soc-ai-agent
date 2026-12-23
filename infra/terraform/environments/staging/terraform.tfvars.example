@@ -16,6 +16,7 @@ domain_name = "shukatsu-ai.jp"
 # ai_model_premium = "gpt-4o"
 # ai_model_light   = "gpt-4o-mini"
 # 改善文だけ評価と同じ上位に戻すとき: es_improve_model = "gpt-4o"
+# 評価だけ別のモデルにするとき（面接には効かない、SOCAIAGENT-1083）: es_review_model = "gpt-4o-mini"
 
 # 工程別の A/B 割当（#1976）。候補の本文を登録した版だけが有効。
 # prompt_ab = { score_evaluation = "v2:50,v3:50" }
