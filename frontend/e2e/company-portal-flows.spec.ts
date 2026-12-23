@@ -114,8 +114,13 @@ test.describe('企業ポータルの表示モード', () => {
 
   test('新規登録から通常表示へ戻すと、ログイン画面でも通常表示になる', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 })
+    // 規約公開前は同意不要。取得に失敗した場合の無効状態とは区別して表示モードを確認する。
+    await page.route('**/api/terms/current', (route) => route.fulfill({
+      json: { terms_version: '', privacy_version: '2026-12-17', registration_required: false },
+    }))
     await page.goto('/company-portal/register')
     const submit = page.getByRole('button', { name: 'アカウントを作成', exact: true })
+    await expect(submit).toBeEnabled()
     await page.getByRole('radio', { name: highContrast }).check()
     await expect(submit).toHaveCSS('background-color', highContrastPrimary)
     await page.reload()

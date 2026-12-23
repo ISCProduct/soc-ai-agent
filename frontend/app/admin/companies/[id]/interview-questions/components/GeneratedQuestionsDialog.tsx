@@ -69,6 +69,8 @@ export function GeneratedQuestionsDialog({
                 onChange={() => onToggle(i)}
                 onClick={(e) => e.stopPropagation()}
                 size="small"
+                // 何を選ぶチェックかを、質問文で読み上げる（SOCAIAGENT-1021）
+                inputProps={{ 'aria-labelledby': `generated-question-${i}` }}
                 sx={{ mt: -0.5, flexShrink: 0 }}
               />
               <Box flex={1}>
@@ -78,7 +80,7 @@ export function GeneratedQuestionsDialog({
                   {q.is_required && <Chip label="必須" size="small" color="error" />}
                   <Chip label={`優先度 ${q.priority}`} size="small" variant="outlined" />
                 </Stack>
-                <Typography variant="body2">{q.question_text}</Typography>
+                <Typography variant="body2" id={`generated-question-${i}`}>{q.question_text}</Typography>
                 {q.evaluation_intent && (
                   <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>
                     観点: {q.evaluation_intent}

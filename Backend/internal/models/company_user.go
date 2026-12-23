@@ -1,6 +1,9 @@
 package models
 
-import "time"
+import (
+	"Backend/internal/terms"
+	"time"
+)
 
 // CompanyUserRole は企業ポータル内の権限。
 const (
@@ -27,9 +30,10 @@ type CompanyUser struct {
 	// DisabledAt が入っているアカウントはログインもトークン検証も通さない。
 	// 行を削除すると company_student_tags の作成者参照が壊れるため、
 	// アクセス剥奪はこの列で行う（#1196）。
-	DisabledAt *time.Time `json:"disabled_at,omitempty"`
-	CreatedAt  time.Time  `json:"created_at"`
-	UpdatedAt  time.Time  `json:"updated_at"`
+	DisabledAt          *time.Time     `json:"disabled_at,omitempty"`
+	CreatedAt           time.Time      `json:"created_at"`
+	UpdatedAt           time.Time      `json:"updated_at"`
+	RegistrationConsent terms.Versions `gorm:"-" json:"-"`
 }
 
 // Disabled は管理者によって無効化されているか。
