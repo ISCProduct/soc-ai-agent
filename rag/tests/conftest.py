@@ -65,10 +65,13 @@ def client():
 def _reset_vector_store_client():
     """各テスト前にベクトルストアのシングルトンをクリアする。"""
     import vector_store
-    from services.cache import clear_query_embedding_cache
+    from services.cache import clear_hints_result_cache, clear_query_embedding_cache
     vector_store.reset_chroma_client_for_tests()
     # クエリの埋め込みのキャッシュも、テストの間で持ち越さない（SOCAIAGENT-556）
     clear_query_embedding_cache()
+    # 面接ヒントの結果のキャッシュも同じ（SOCAIAGENT-1030）
+    clear_hints_result_cache()
     yield
     vector_store.reset_chroma_client_for_tests()
     clear_query_embedding_cache()
+    clear_hints_result_cache()

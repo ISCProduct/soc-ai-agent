@@ -21,6 +21,7 @@ import {
   type ScoutTemplate,
 } from '@/lib/company/scouts'
 import { companyProfileService } from '@/lib/company/profile'
+import { companyJobService, isPublished, type CompanyJob } from '@/lib/company/jobs'
 
 export function SendScoutDialog({
   open,
@@ -37,6 +38,10 @@ export function SendScoutDialog({
 }) {
   const [templates, setTemplates] = useState<ScoutTemplate[]>([])
   const [templateId, setTemplateId] = useState<number>(0)
+  // 添える求人（任意）。0 は添えない。選べるのは自社の公開中の求人だけ（SOCAIAGENT-1045）
+  const [jobs, setJobs] = useState<CompanyJob[]>([])
+  const [jobId, setJobId] = useState<number>(0)
+  const [jobsFailed, setJobsFailed] = useState(false)
   const [companyName, setCompanyName] = useState('')
   const [remainingMs, setRemainingMs] = useState(0)
   const [loading, setLoading] = useState(false)
@@ -49,17 +54,23 @@ export function SendScoutDialog({
     setError('')
     setNotice('')
     setCompanyName('')
+    setJobId(0)
+    setJobsFailed(false)
     try {
-      const [tpl, cool, profile] = await Promise.all([
+      const [tpl, cool, profile, jobList] = await Promise.all([
         companyScoutService.listTemplates(),
         companyScoutService.cooldown(userId),
         companyProfileService.get(),
+        // 求人は任意なので、読めなくてもスカウトは送れるようにする
+        companyJobService.list().catch(() => null),
       ])
       const name = profile.name?.trim() ?? ''
       if (!name) {
         throw new Error('企業名を取得できませんでした。時間をおいて再度開いてください。')
       }
       setTemplates(tpl.items)
+      setJobs(jobList ? jobList.jobs.filter(isPublished) : [])
+      setJobsFailed(jobList === null)
       setTemplateId(tpl.items[0]?.id ?? 0)
       setRemainingMs(cool.remaining_ms)
       setCompanyName(name)
@@ -98,6 +109,7 @@ export function SendScoutDialog({
         userId,
         templateId: template.id,
         message: preview,
+        jobPositionId: jobId || undefined,
       })
       setNotice(`${studentName}さんへスカウトを送りました`)
       setRemainingMs(24 * 60 * 60 * 1000)
@@ -152,6 +164,29 @@ export function SendScoutDialog({
                 ))}
               </Select>
             </FormControl>
+          )}
+          {!loading && jobs.length > 0 && (
+            <FormControl fullWidth>
+              <InputLabel id="send-scout-job">添える求人（任意）</InputLabel>
+              <Select
+                labelId="send-scout-job"
+                label="添える求人（任意）"
+                value={jobId}
+                onChange={(e) => setJobId(Number(e.target.value))}
+              >
+                <MenuItem value={0}>添えない</MenuItem>
+                {jobs.map((j) => (
+                  <MenuItem key={j.id} value={j.id}>
+                    {j.title}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+          )}
+          {!loading && jobsFailed && (
+            <Typography variant="body2" color="text.secondary">
+              求人を読み込めませんでした。求人を添えずに送れます。添える場合は閉じて開き直してください。
+            </Typography>
           )}
           <Typography variant="subtitle2">差し込み後の文面</Typography>
           <Typography

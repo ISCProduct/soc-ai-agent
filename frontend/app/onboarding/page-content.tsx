@@ -178,9 +178,9 @@ export default function PageContent() {
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.5 }}>
                       <Typography sx={{ fontWeight: 700, fontSize: 16 }}>{step.title}</Typography>
                       {isDone ? (
-                        <Chip label="完了" size="small" color="success" sx={{ fontSize: 11, height: 20 }} />
+                        <Chip label="完了" size="small" color="success" />
                       ) : (
-                        <Chip label={step.tag} size="small" sx={{ fontSize: 11, height: 20 }} />
+                        <Chip label={step.tag} size="small" />
                       )}
                     </Box>
                     <Typography sx={{ color: 'text.secondary', fontSize: 14 }}>{step.description}</Typography>
