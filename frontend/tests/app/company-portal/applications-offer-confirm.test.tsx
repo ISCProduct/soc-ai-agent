@@ -54,14 +54,15 @@ describe('内定の確認ダイアログ（SOCAIAGENT-1007）', () => {
     render(<CompanyPortalApplicationsPage />)
     fireEvent.click(await screen.findByRole('button', { name: '内定' }))
 
-    expect(await screen.findByRole('dialog')).toHaveTextContent('内定候補')
+    expect(await screen.findByRole('dialog')).toHaveTextContent('内定候補さんに内定を通知します。学生に通知されます。取り消せません。')
+    expect(screen.getByRole('dialog')).toHaveTextContent('内定を通知しますか？')
     expect(updateStatus).not.toHaveBeenCalled()
   })
 
   it('キャンセルすると更新しない', async () => {
     render(<CompanyPortalApplicationsPage />)
     fireEvent.click(await screen.findByRole('button', { name: '内定' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'キャンセル' }))
+    fireEvent.click(await screen.findByRole('button', { name: '戻る' }))
 
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(updateStatus).not.toHaveBeenCalled()
@@ -70,7 +71,7 @@ describe('内定の確認ダイアログ（SOCAIAGENT-1007）', () => {
   it('確定すると内定に更新する', async () => {
     render(<CompanyPortalApplicationsPage />)
     fireEvent.click(await screen.findByRole('button', { name: '内定' }))
-    fireEvent.click(await screen.findByRole('button', { name: '内定にする' }))
+    fireEvent.click(await screen.findByRole('button', { name: '内定を通知する' }))
 
     await waitFor(() => expect(updateStatus).toHaveBeenCalledWith(7, 'offered'))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
@@ -80,7 +81,7 @@ describe('内定の確認ダイアログ（SOCAIAGENT-1007）', () => {
     updateStatus.mockRejectedValueOnce(new Error('更新失敗（テスト）'))
     render(<CompanyPortalApplicationsPage />)
     fireEvent.click(await screen.findByRole('button', { name: '内定' }))
-    fireEvent.click(await screen.findByRole('button', { name: '内定にする' }))
+    fireEvent.click(await screen.findByRole('button', { name: '内定を通知する' }))
 
     expect(await screen.findByText('更新失敗（テスト）')).toBeInTheDocument()
     expect(screen.getByRole('dialog')).toBeInTheDocument()

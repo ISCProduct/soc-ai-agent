@@ -443,9 +443,11 @@ export default function CompanyPortalApplicationsPage() {
       )}
       <ConfirmDialog
         open={offering !== null}
-        title="内定にしますか"
-        message={`${offering?.student_name || '非公開の学生'}を内定にします。学生に内定の通知が届き、この画面からは取り消せません。`}
-        confirmLabel="内定にする"
+        title="内定を通知しますか？"
+        message={`${offering?.student_name || '非公開の学生'}さんに内定を通知します。学生に通知されます。取り消せません。`}
+        confirmLabel="内定を通知する"
+        cancelLabel="戻る"
+        destructive
         error={offerError}
         onConfirm={() => (offering ? onOffer(offering) : undefined)}
         onCancel={() => setOffering(null)}
