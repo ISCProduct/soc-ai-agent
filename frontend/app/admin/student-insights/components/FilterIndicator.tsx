@@ -12,6 +12,8 @@ export function FilterIndicator({
   total,
   overallTotal,
   loading,
+  failed,
+  hasNoData,
   onClear,
 }: {
   conditions: string[]
@@ -19,6 +21,10 @@ export function FilterIndicator({
   /** 絞り込み前の全体件数。取得できていなければ null */
   overallTotal: number | null
   loading: boolean
+  /** 一覧の取得に失敗したとき true。「該当 0人」と誤解されないよう件数を出さない */
+  failed: boolean
+  /** いま表示中の一覧に「分析データ不足」の生徒がいるか */
+  hasNoData: boolean
   onClear: () => void
 }) {
   if (conditions.length === 0) return null
@@ -33,15 +39,17 @@ export function FilterIndicator({
       <Stack direction="row" useFlexGap spacing={1} sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
         <Typography variant="body2" fontWeight={700}>絞り込み中:</Typography>
         {conditions.map((c) => <Chip key={c} label={c} size="small" />)}
-        {!loading && (
+        {!loading && !failed && (
           <Typography variant="body2">
             {overallTotal === null ? `該当 ${total}人` : `該当 ${total}人 / 全体 ${overallTotal}人`}
           </Typography>
         )}
       </Stack>
-      <Typography variant="caption" component="p" sx={{ mt: 0.5 }}>
-        条件に当てはまる生徒だけを表示しています。分析データが不足している生徒は、支援の要否や活動状況を判断できないため、この一覧に出ないことがあります。
-      </Typography>
+      {hasNoData && (
+        <Typography variant="caption" component="p" sx={{ mt: 0.5 }}>
+          「分析データ不足」の生徒は、支援の要否や活動状況を判断できません。
+        </Typography>
+      )}
     </Alert>
   )
 }

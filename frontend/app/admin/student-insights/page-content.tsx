@@ -71,6 +71,8 @@ function AuthorizedPageContent({ adminEmail }: { adminEmail: string }) {
         total={t.total}
         overallTotal={t.overallTotal}
         loading={t.loading}
+        failed={Boolean(t.loadError)}
+        hasNoData={t.students.some((s) => !s.data_available)}
         onClear={t.clearFilters}
       />
 
