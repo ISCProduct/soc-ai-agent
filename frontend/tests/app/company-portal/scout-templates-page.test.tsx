@@ -179,7 +179,47 @@ describe('スカウトテンプレート', () => {
     expect(screen.getByRole('button', { name: '削除' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'テンプレートを保存' })).toBeDisabled()
     await act(async () => refresh.reject(new Error('一覧を取得できませんでした')))
-    expect(screen.getByRole('alert')).toHaveTextContent('一覧を取得できませんでした 削除は完了しています。ページを再読み込みしてください。')
-    expect(screen.getByRole('button', { name: '削除' })).toBeEnabled()
+    // 一覧の取得の失敗として出し、ページ全体ではなくこの一覧を取り直せるようにする（SOCAIAGENT-1015）
+    expect(screen.getByRole('alert')).toHaveTextContent('一覧を取得できませんでした 削除は完了しています。')
+    expect(within(screen.getByRole('alert')).getByRole('button', { name: '再読み込み' })).toBeEnabled()
+    // 取得できなかった古い一覧（と削除ボタン）は出さない。操作は押せないまま固まらない
+    expect(screen.queryByRole('button', { name: '削除' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'テンプレートを保存' })).toBeEnabled()
+  })
+})
+
+// SOCAIAGENT-1015: 一覧の取得の失敗を「テンプレートが 0 件」と誤解させない
+describe('スカウトテンプレートの一覧の取得失敗', () => {
+  beforeEach(() => {
+    scouts.listTemplates.mockReset()
+  })
+
+  it('一覧の取得に失敗したら、エラーと再読み込みだけを出し「まだテンプレートがありません」は出さない', async () => {
+    scouts.listTemplates.mockRejectedValueOnce(new Error('リクエストに失敗しました'))
+    render(<ScoutTemplatesPage />)
+
+    expect(await screen.findByText('テンプレートを取得できませんでした')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '再読み込み' })).toBeInTheDocument()
+    expect(screen.queryByText('まだテンプレートがありません')).not.toBeInTheDocument()
+  })
+
+  it('再読み込みで取得できたら、エラーを消して一覧を出す', async () => {
+    scouts.listTemplates
+      .mockRejectedValueOnce(new Error('リクエストに失敗しました'))
+      .mockResolvedValueOnce({ items: [template(3, '既存', '本文')] })
+    render(<ScoutTemplatesPage />)
+
+    fireEvent.click(await screen.findByRole('button', { name: '再読み込み' }))
+
+    expect(await screen.findByText('既存')).toBeInTheDocument()
+    expect(screen.queryByText('テンプレートを取得できませんでした')).not.toBeInTheDocument()
+  })
+
+  it('取得できて 0 件のときは「まだテンプレートがありません」を出す', async () => {
+    scouts.listTemplates.mockResolvedValueOnce({ items: [] })
+    render(<ScoutTemplatesPage />)
+
+    expect(await screen.findByText('まだテンプレートがありません')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '再読み込み' })).not.toBeInTheDocument()
   })
 })

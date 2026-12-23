@@ -1,8 +1,10 @@
 package matching
 
 import (
+	"fmt"
 	"log"
 	"os"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -74,6 +76,11 @@ type ExclusionPlan struct {
 	CandidatesAfter       int            // 除外した場合に残る推薦候補数（プロファイルあり かつ 検証済み）
 	BySource              map[string]int // 未検証企業の source_type 別内訳
 	ExcludedIDs           map[uint]bool  // 除外対象の企業 ID（Applied のときだけ中身がある）
+
+	// UnverifiedRegistryVerified は、未検証のうち登記と照合できている（registry_status = verified）企業の数。
+	// source_type は最後に情報を取った取得元で上書きされるため、公的な情報から取り込んだ企業も、
+	// あとで web 検索やスクレイピングで補うと未検証になる。その数を見るためのもの（SOCAIAGENT-1037）。
+	UnverifiedRegistryVerified int
 }
 
 // PlanExclusion は除外の見積もりと、適用するかの判断（安全弁）を返す。副作用なし。
@@ -96,6 +103,9 @@ func PlanExclusion(companies []models.Company, profiles map[uint]*models.Company
 		}
 		plan.Unverified++
 		plan.BySource[strings.ToLower(strings.TrimSpace(c.SourceType))]++
+		if c.RegistryStatus == models.RegistryStatusVerified {
+			plan.UnverifiedRegistryVerified++
+		}
 		ids[c.ID] = true
 		if hasProfile {
 			plan.UnverifiedWithProfile++
@@ -112,6 +122,7 @@ var lastExclusionLog atomic.Int64
 
 // logExclusionPlan は除外の概況を1行で出す。計算のたびではなく 1 時間に 1 回まで。
 // 有効なのに安全弁で適用されない場合は警告として出す。
+// 未検証の内訳（source_type 別・登記照合済みの数）も出す。件数だけで、企業名は出さない（SOCAIAGENT-1037）。
 func logExclusionPlan(p ExclusionPlan) {
 	if !p.Enabled || p.UnverifiedWithProfile == 0 {
 		return
@@ -121,10 +132,54 @@ func logExclusionPlan(p ExclusionPlan) {
 		return
 	}
 	if !p.Applied {
-		log.Printf("[CalculateMatching] WARN 未検証の除外を適用しません: 除外後の候補 %d 件が下限 %d 件未満（公開 %d / プロファイルあり %d / 未検証 %d）\n",
-			p.CandidatesAfter, minCandidatesAfterExclusion, p.Total, p.WithProfile, p.Unverified)
+		log.Printf("[CalculateMatching] WARN 未検証の除外を適用しません: 除外後の候補 %d 件が下限 %d 件未満（公開 %d / プロファイルあり %d / 未検証 %d）%s\n",
+			p.CandidatesAfter, minCandidatesAfterExclusion, p.Total, p.WithProfile, p.Unverified, unverifiedBreakdown(p))
 		return
 	}
-	log.Printf("[CalculateMatching] 未検証の除外: 公開 %d / プロファイルあり %d / 除外 %d（うちプロファイルあり %d）/ 残る候補 %d\n",
-		p.Total, p.WithProfile, p.Unverified, p.UnverifiedWithProfile, p.CandidatesAfter)
+	log.Printf("[CalculateMatching] 未検証の除外: 公開 %d / プロファイルあり %d / 除外 %d（うちプロファイルあり %d）/ 残る候補 %d%s\n",
+		p.Total, p.WithProfile, p.Unverified, p.UnverifiedWithProfile, p.CandidatesAfter, unverifiedBreakdown(p))
+}
+
+// maxSourcesInLog は、ログに出す source_type の種類の上限。超えた分は「他 N 種 M 社」にまとめる。
+const maxSourcesInLog = 8
+
+// unverifiedBreakdown は、ログの末尾に付ける未検証の内訳（例: 「 未検証の内訳: 登記照合済み 80 / 取得元 gbizinfo+scrape=80, web_search=50」）。
+func unverifiedBreakdown(p ExclusionPlan) string {
+	return fmt.Sprintf(" 未検証の内訳: 登記照合済み %d / 取得元 %s", p.UnverifiedRegistryVerified, formatSourceCounts(p.BySource, maxSourcesInLog))
+}
+
+// formatSourceCounts は source_type 別の件数を、多い順（同数は名前順）に「名前=件数」で並べる。
+// limit を超えた種類は「他 N 種 M 社」にまとめる。空の source_type は「(空)」と書く。
+func formatSourceCounts(m map[string]int, limit int) string {
+	if len(m) == 0 {
+		return "なし"
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if m[keys[i]] != m[keys[j]] {
+			return m[keys[i]] > m[keys[j]]
+		}
+		return keys[i] < keys[j]
+	})
+	parts := make([]string, 0, limit+1)
+	rest, restCount := 0, 0
+	for i, k := range keys {
+		if i >= limit {
+			rest++
+			restCount += m[k]
+			continue
+		}
+		name := k
+		if name == "" {
+			name = "(空)"
+		}
+		parts = append(parts, fmt.Sprintf("%s=%d", name, m[k]))
+	}
+	if rest > 0 {
+		parts = append(parts, fmt.Sprintf("他 %d 種 %d 社", rest, restCount))
+	}
+	return strings.Join(parts, ", ")
 }

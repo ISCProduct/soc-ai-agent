@@ -1,6 +1,9 @@
 package models
 
-import "time"
+import (
+	"Backend/internal/terms"
+	"time"
+)
 
 // ユーザーロール。role 列（migrations/000001）に入る値。
 //
@@ -49,6 +52,9 @@ type User struct {
 	WithdrawnAt            *time.Time `gorm:"index;column:withdrawn_at" json:"withdrawn_at,omitempty"` // 退会日時（論理削除）
 	CreatedAt              time.Time
 	UpdatedAt              time.Time
+	RegistrationConsent    terms.Versions `gorm:"-" json:"-"`
+	// OAuthで新規作成した学生が、初回利用前の同意を済ませたかを追跡する。
+	TermsInitialPending bool `gorm:"not null;default:false" json:"-"`
 }
 
 // HasStaffRole は職員ロールを持つか。

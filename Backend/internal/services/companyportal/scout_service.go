@@ -69,7 +69,8 @@ type scoutStore interface {
 	LatestBetween(companyID, userID uint) (*models.Scout, error)
 	IsBlocked(userID, companyID uint) (bool, error)
 	BlockCompany(userID, companyID uint) error
-	ListBlockedCompanyIDs(userID uint) ([]uint, error)
+	// ListBlockedCompanies は学生本人のブロックを企業名つきで返す（SOCAIAGENT-1019）。
+	ListBlockedCompanies(ctx context.Context, userID uint) ([]repository.BlockedCompany, error)
 }
 
 type scoutVisibility interface {
@@ -731,6 +732,10 @@ func (s *ScoutService) BlockCompany(userID, companyID uint) error {
 	return s.store.BlockCompany(userID, companyID)
 }
 
-func (s *ScoutService) ListBlockedCompanyIDs(userID uint) ([]uint, error) {
-	return s.store.ListBlockedCompanyIDs(userID)
+// ListBlockedCompanies は学生本人がブロックした企業を、企業名つきでブロックした順に返す（SOCAIAGENT-1019）。
+func (s *ScoutService) ListBlockedCompanies(ctx context.Context, userID uint) ([]repository.BlockedCompany, error) {
+	if userID == 0 {
+		return nil, shared.ErrForbidden
+	}
+	return s.store.ListBlockedCompanies(ctx, userID)
 }

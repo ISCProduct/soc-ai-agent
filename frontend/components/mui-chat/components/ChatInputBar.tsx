@@ -99,7 +99,7 @@ export function ChatInputBar({
             結果を見る
           </Button>
           <Typography variant="caption" display="block" sx={{ mt: 1 }} color="text.secondary">
-            あなたに最適な企業をマッチングしました
+            回答と希望条件に近い企業を選びました
           </Typography>
         </Box>
       ) : (
@@ -229,6 +229,8 @@ export function ChatInputBar({
               minRows={showChoiceButtons ? 1 : 2}
               maxRows={showChoiceButtons ? 3 : 6}
               placeholder={inputPlaceholder}
+              // placeholder は入力すると消えるので、読み上げの名前を付ける（SOCAIAGENT-1021）
+              slotProps={{ htmlInput: { 'aria-label': 'メッセージを入力' } }}
               value={input}
               onChange={(e) => {
                 onInputChange(e.target.value)
