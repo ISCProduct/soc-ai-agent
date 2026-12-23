@@ -1439,7 +1439,7 @@ paths:
                   type: boolean
                   description: true で付ける、false で外す。未指定は反転（互換）
       responses:
-        "200": { description: 更新した（`{ ok: true }`） }
+        "200": { description: "更新した（`{ ok: true }` を返す）" }
         "400": { description: match_id が無い }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { description: 他人の match }
