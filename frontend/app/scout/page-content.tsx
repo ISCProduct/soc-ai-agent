@@ -21,6 +21,7 @@ import {
   Typography,
 } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
+import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { BackButton } from '@/components/common/BackButton'
 import { authService } from '@/lib/auth'
 import { BottomNavSpacer } from '@/components/common/BottomNavSpacer'
@@ -371,37 +372,27 @@ export default function PageContent() {
         </DialogActions>
       </Dialog>
 
-      <Dialog
+      <ConfirmDialog
         open={Boolean(declineTarget)}
-        onClose={() => setDeclineTarget(null)}
-        aria-labelledby="scout-decline-title"
-        aria-describedby="scout-decline-description"
-      >
-        <DialogTitle id="scout-decline-title">このスカウトを辞退しますか</DialogTitle>
-        <DialogContent>
-          <Typography id="scout-decline-description">
-            {declineTarget?.company_name}
-            からのスカウトを辞退します。辞退は取り消せません。
-            {declineTarget?.status === 'accepted' && '承諾済みですが、辞退すると企業側の扱いも辞退に変わります。'}
-            {declineTarget?.contact_shared_at && '開示したメールアドレスも、この企業の画面には表示されなくなります。'}
-          </Typography>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setDeclineTarget(null)}>キャンセル</Button>
-          <Button
-            color="error"
-            variant="contained"
-            onClick={() => {
-              if (!declineTarget) return
-              const id = declineTarget.id
-              setDeclineTarget(null)
-              void decline(id)
-            }}
-          >
-            辞退する
-          </Button>
-        </DialogActions>
-      </Dialog>
+        title="このスカウトを辞退しますか？"
+        message={
+          <>
+            {declineTarget?.company_name}からのスカウトを辞退します。辞退すると元に戻せません。
+            {/* Notion に無い追加: 状態に応じた補足 */}
+            {declineTarget?.status === 'accepted' && ' 承諾済みですが、辞退すると企業側の扱いも辞退に変わります。'}
+            {declineTarget?.contact_shared_at && ' 開示したメールアドレスも、この企業の画面には表示されなくなります。'}
+          </>
+        }
+        confirmLabel="辞退する"
+        destructive
+        onConfirm={async () => {
+          if (!declineTarget) return
+          await decline(declineTarget.id)
+          // 失敗の表示は既存のページ上部アラート。終わってから閉じる
+          setDeclineTarget(null)
+        }}
+        onCancel={() => setDeclineTarget(null)}
+      />
 
       <BottomNavSpacer />
     </Box>

@@ -200,12 +200,39 @@ describe('学生のスカウト受信箱', () => {
     render(<PageContent />)
     fireEvent.click(await screen.findByRole('button', { name: 'このスカウトを辞退' }))
     expect(decline).not.toHaveBeenCalled()
-    const dialog = await screen.findByRole('dialog', { name: 'このスカウトを辞退しますか' })
+    const dialog = await screen.findByRole('dialog', { name: 'このスカウトを辞退しますか？' })
     expect(dialog).toHaveTextContent('デモ株式会社')
-    expect(dialog).toHaveTextContent('辞退は取り消せません')
+    expect(dialog).toHaveTextContent('辞退すると元に戻せません。')
+    expect(within(dialog).getByRole('button', { name: 'キャンセル' })).toHaveFocus()
     fireEvent.click(within(dialog).getByRole('button', { name: 'キャンセル' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(decline).not.toHaveBeenCalled()
+  })
+
+  it('承諾済みでキャンセルしても表示は承諾済みのまま（SOCAIAGENT-1008）', async () => {
+    list.mockResolvedValue({ items: [{ ...scout(1, 'デモ株式会社'), status: 'accepted' }], total: 1, blocked_company_ids: [] })
+    render(<PageContent />)
+    fireEvent.click(await screen.findByRole('button', { name: 'このスカウトを辞退' }))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'キャンセル' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(decline).not.toHaveBeenCalled()
+    expect(screen.getByText('承諾済み')).toBeInTheDocument()
+  })
+
+  it('辞退の送信中はダイアログを閉じず、確定を連打しても1回しか呼ばない（SOCAIAGENT-1008）', async () => {
+    let resolveDecline: (v: { id: number; status: string }) => void = () => {}
+    decline.mockImplementation(() => new Promise((r) => { resolveDecline = r }))
+    render(<PageContent />)
+    fireEvent.click(await screen.findByRole('button', { name: 'このスカウトを辞退' }))
+    const dialog = await screen.findByRole('dialog')
+    const confirm = within(dialog).getByRole('button', { name: '辞退する' })
+    fireEvent.click(confirm)
+    fireEvent.click(confirm)
+    await waitFor(() => expect(decline).toHaveBeenCalledTimes(1))
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: '辞退する' })).toBeDisabled()
+    resolveDecline({ id: 1, status: 'declined' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
 
   it('辞退を確定すると decline を1回呼んでダイアログを閉じる（SOCAIAGENT-1008）', async () => {
