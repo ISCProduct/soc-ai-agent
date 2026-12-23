@@ -63,6 +63,9 @@ export function validateNewPassword(password: string, confirmPassword: string): 
   return null
 }
 
+/** 招待リンクが無効・期限切れで受諾できなかった。画面は再送の依頼などの次の行動を添える (SOCAIAGENT-1058) */
+export class InviteLinkError extends Error {}
+
 const NETWORK_ERROR_MESSAGE = 'サーバーに接続できませんでした。通信状態を確認して、もう一度お試しください。'
 const JAPANESE_TEXT = /[\u3040-\u30ff\u4e00-\u9fff]/
 // 400 の本文を画面に出す上限。Backend の理由（期限切れ・無効・パスワード長など）はこれより短い
@@ -195,7 +198,13 @@ export const companyAuthService = {
   },
 
   async acceptInvite(token: string, password: string, name?: string, termsVersions?: TermsVersions): Promise<CompanyAuthResponse> {
-    return postCompanyAuth('accept-invite', { token, password, name, ...termsVersions }, '招待の受諾に失敗しました。招待メールのリンクから開き直してください。')
+    try {
+      return await postCompanyAuth('accept-invite', { token, password, name, ...termsVersions }, '招待の受諾に失敗しました。招待メールのリンクから開き直してください。')
+    } catch (err) {
+      // Backend は無効・期限切れを同じコードで返すので、理由の文言で見分けて種類を分ける (SOCAIAGENT-1058)
+      if (err instanceof Error && err.message.startsWith('招待リンク')) throw new InviteLinkError(err.message)
+      throw err
+    }
   },
 
   // パスワード再設定メールを要求する。アカウントの存在有無を漏らさないため
