@@ -67,6 +67,19 @@ describe('学生のスカウト受信箱', () => {
     blockCompany.mockResolvedValue(undefined)
   })
 
+  it('企業が添えた公開中の求人の名前を出す（SOCAIAGENT-1045）', async () => {
+    list.mockReset()
+    list.mockResolvedValue({
+      items: [{ ...scout(1, 'デモ株式会社'), job_title: 'Webエンジニア' }, scout(2, '別の企業')],
+      total: 2,
+      blocked_company_ids: [],
+    })
+    render(<PageContent />)
+
+    expect(await screen.findByText('求人: Webエンジニア')).toBeInTheDocument()
+    expect(screen.getAllByText(/^求人:/)).toHaveLength(1)
+  })
+
   it('31件目以降は offset を付けて次ページを読む', async () => {
     let resolveNext!: (value: StudentScoutList) => void
     render(<PageContent />)

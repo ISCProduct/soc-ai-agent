@@ -63,9 +63,11 @@ type scoutResponse struct {
 	// StudentEmail は学生が自社へのメール開示に同意した承諾済みスカウトだけ入る。それ以外はキーごと出さない。
 	StudentEmail string `json:"student_email,omitempty"`
 	TemplateID   *uint  `json:"template_id,omitempty"`
-	Message      string `json:"message"`
-	Status       string `json:"status"`
-	CreatedAt    string `json:"created_at"`
+	// JobTitle は添えた求人が今も公開中のときだけ入る（SOCAIAGENT-1045）。
+	JobTitle  string `json:"job_title,omitempty"`
+	Message   string `json:"message"`
+	Status    string `json:"status"`
+	CreatedAt string `json:"created_at"`
 }
 
 func toScoutResponse(s *models.Scout) scoutResponse {
@@ -83,6 +85,7 @@ func toCompanyScoutResponse(v companyportal.CompanyScoutView) scoutResponse {
 	r := toScoutResponse(&v.Scout)
 	r.StudentName = v.StudentName
 	r.StudentEmail = v.StudentEmail
+	r.JobTitle = v.JobTitle
 	return r
 }
 
@@ -171,6 +174,8 @@ type sendScoutBody struct {
 	UserID     uint   `json:"user_id"`
 	TemplateID uint   `json:"template_id"`
 	Message    string `json:"message"`
+	// JobPositionID は添える自社の公開中の求人（任意。省略・0 は添えない）。
+	JobPositionID uint `json:"job_position_id"`
 }
 
 // Send POST /api/company-portal/scouts
@@ -188,9 +193,10 @@ func (c *CompanyPortalScoutController) Send(ctx echo.Context) error {
 		return httpapi.NewAPIError(http.StatusBadRequest, httpapi.ErrCodeValidationError, "Invalid request body")
 	}
 	res, err := c.scouts.Send(ctx.Request().Context(), companyID, companyUserID, companyportal.SendScoutInput{
-		UserID:     body.UserID,
-		TemplateID: body.TemplateID,
-		Message:    body.Message,
+		UserID:        body.UserID,
+		TemplateID:    body.TemplateID,
+		Message:       body.Message,
+		JobPositionID: body.JobPositionID,
 	})
 	if err != nil {
 		if errors.Is(err, companyportal.ErrScoutCooldown) {
@@ -264,6 +270,8 @@ func mapScoutError(err error) error {
 		return httpapi.NewAPIError(http.StatusNotFound, httpapi.ErrCodeNotFound, "学生が見つかりません（公開されていない可能性があります）")
 	case errors.Is(err, companyportal.ErrScoutQuotaExceeded):
 		return httpapi.NewAPIError(http.StatusTooManyRequests, httpapi.ErrCodeTooManyRequests, "スカウトの送信上限（1日・1か月）に達しました。時間をおいて送ってください")
+	case errors.Is(err, companyportal.ErrScoutJobUnavailable):
+		return httpapi.NewAPIError(http.StatusBadRequest, httpapi.ErrCodeValidationError, "選んだ求人は添えられません。自社の公開中の求人を選び直してください")
 	case errors.Is(err, companyportal.ErrScoutBlocked):
 		return httpapi.NewAPIError(http.StatusForbidden, httpapi.ErrCodeForbidden, "学生がこの企業をブロックしているため送れません")
 	case errors.As(err, &ve):

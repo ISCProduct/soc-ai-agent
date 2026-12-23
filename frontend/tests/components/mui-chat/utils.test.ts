@@ -21,6 +21,7 @@ import {
   writeStoredJobCategoryId,
   historyToMessages,
   isHistoryCompletionMessage,
+  CHAT_COMPLETION_MESSAGE,
 } from '@/components/mui-chat/utils'
 
 describe('extractChoices', () => {
@@ -464,6 +465,21 @@ describe('isHistoryCompletionMessage', () => {
     expect(isHistoryCompletionMessage('分析が完了しました！')).toBe(true)
     expect(isHistoryCompletionMessage('全てのフェーズが完了しています')).toBe(true)
     expect(isHistoryCompletionMessage('最適な企業をマッチングしました')).toBe(true)
+  })
+
+  // SOCAIAGENT-1012: 完了の案内から「最適」をやめた。新しい文も、過去の履歴に残る旧い文も完了と見分ける
+  it.each([
+    ['新しい完了の案内（フロントの定数）', CHAT_COMPLETION_MESSAGE],
+    ['新しい完了の案内（バックエンドの文）', '分析が完了しました。回答と希望条件に近い企業を選びました。「結果を見る」から詳細を確認できます。'],
+    ['旧い完了の案内（過去の履歴）', '分析が完了しました！あなたに最適な企業をマッチングしました。「結果を見る」ボタンから詳細をご確認ください。'],
+    ['旧い完了の案内の後半だけ', 'あなたに最適な企業をマッチングしました。'],
+  ])('%s を完了と見分ける', (_name, content) => {
+    expect(isHistoryCompletionMessage(content)).toBe(true)
+  })
+
+  it('新しい完了の案内は「最適」と断定しない', () => {
+    expect(CHAT_COMPLETION_MESSAGE).not.toContain('最適')
+    expect(CHAT_COMPLETION_MESSAGE.startsWith('分析が完了しました')).toBe(true)
   })
 
   it('通常の質問は完了にしない', () => {
