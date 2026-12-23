@@ -282,6 +282,13 @@ func (r *UserCompanyMatchRepository) ToggleFavorite(matchID uint) error {
 	return r.db.Model(&match).Update("is_favorited", !match.IsFavorited).Error
 }
 
+// SetFavorite お気に入りを指定値にする（読まずに書くので冪等。SOCAIAGENT-1074）
+func (r *UserCompanyMatchRepository) SetFavorite(ctx context.Context, matchID uint, favorited bool) error {
+	return r.db.WithContext(ctx).Model(&models.UserCompanyMatch{}).
+		Where("id = ?", matchID).
+		Update("is_favorited", favorited).Error
+}
+
 // MarkAsApplied 応募済みにする
 func (r *UserCompanyMatchRepository) MarkAsApplied(matchID uint) error {
 	return r.db.Model(&models.UserCompanyMatch{}).

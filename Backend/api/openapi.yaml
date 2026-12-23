@@ -1419,9 +1419,11 @@ paths:
   /api/chat/favorite:
     post:
       tags: [chat]
-      summary: 企業マッチのお気に入りを切り替える
+      summary: 企業マッチのお気に入りを付ける・外す
       description: >
         対象は `match_id`（その診断の `UserCompanyMatch` 1行）。`session_id` では切り替わらない。
+        `favorited` を指定するとその値にする（何度送っても同じ結果）。
+        `favorited` 未指定は旧クライアント互換のため現在値を反転する。
         診断をまたいで外すときは `/api/chat/favorites/remove` を使う。
       security: [{ userToken: [] }]
       requestBody:
@@ -1433,10 +1435,15 @@ paths:
               required: [match_id]
               properties:
                 match_id: { type: integer }
+                favorited:
+                  type: boolean
+                  description: true で付ける、false で外す。未指定は反転（互換）
       responses:
-        "200": { description: 切り替えた }
+        "200": { description: 更新した（`{ ok: true }`） }
         "400": { description: match_id が無い }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { description: 他人の match }
+        "404": { description: match が無い }
 
   /api/chat/matches/{id}/axes:
     get:

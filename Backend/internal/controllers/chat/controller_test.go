@@ -377,6 +377,65 @@ func TestChatController_ToggleFavorite_Success(t *testing.T) {
 	matchSvc.AssertExpectations(t)
 }
 
+// SOCAIAGENT-1074: favorited を指定すると SetFavorite（指定値に設定）、未指定は互換のため ToggleFavorite。
+func TestChatController_ToggleFavorite_ExplicitFavorited(t *testing.T) {
+	tests := []struct {
+		name       string
+		body       string
+		setup      func(m *mocks.MatchingServiceMock)
+		wantStatus int
+	}{
+		{
+			name:       "favorited=trueはSetFavorite(true)",
+			body:       `{"match_id":5,"favorited":true}`,
+			setup:      func(m *mocks.MatchingServiceMock) { m.On("SetFavorite", uint(5), uint(1), true).Return(nil) },
+			wantStatus: http.StatusOK,
+		},
+		{
+			name:       "favorited=falseはSetFavorite(false)",
+			body:       `{"match_id":5,"favorited":false}`,
+			setup:      func(m *mocks.MatchingServiceMock) { m.On("SetFavorite", uint(5), uint(1), false).Return(nil) },
+			wantStatus: http.StatusOK,
+		},
+		{
+			name:       "favorited未指定はToggleFavorite",
+			body:       `{"match_id":5}`,
+			setup:      func(m *mocks.MatchingServiceMock) { m.On("ToggleFavorite", uint(5), uint(1)).Return(nil) },
+			wantStatus: http.StatusOK,
+		},
+		{
+			name:       "他人のmatchは403",
+			body:       `{"match_id":5,"favorited":true}`,
+			setup:      func(m *mocks.MatchingServiceMock) { m.On("SetFavorite", uint(5), uint(1), true).Return(shared.ErrForbidden) },
+			wantStatus: http.StatusForbidden,
+		},
+		{
+			name:       "無いmatchは404",
+			body:       `{"match_id":5,"favorited":true}`,
+			setup:      func(m *mocks.MatchingServiceMock) { m.On("SetFavorite", uint(5), uint(1), true).Return(shared.ErrNotFound) },
+			wantStatus: http.StatusNotFound,
+		},
+		{
+			name:       "match_idなしは400",
+			body:       `{"favorited":true}`,
+			setup:      func(*mocks.MatchingServiceMock) {},
+			wantStatus: http.StatusBadRequest,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			matchSvc := &mocks.MatchingServiceMock{}
+			tt.setup(matchSvc)
+			req := httptest.NewRequest(http.MethodPost, "/api/chat/favorite", strings.NewReader(tt.body))
+			req.Header.Set("Content-Type", "application/json")
+			req = testsupport.WithUserID(req, 1)
+			rec := httptest.NewRecorder()
+			testsupport.AssertStatus(t, newChatController(nil, matchSvc, nil, nil, nil).ToggleFavorite, testsupport.NewCtx(req, rec), tt.wantStatus)
+			matchSvc.AssertExpectations(t)
+		})
+	}
+}
+
 // ===== GetAnalysisSummary =====
 
 func TestChatController_GetAnalysisSummary_Unauthorized(t *testing.T) {

@@ -28,7 +28,7 @@ import {
   fetchFavoriteStates,
   fetchSearchOptions,
   searchCompanies,
-  toggleFavorite,
+  setFavorite,
   type CompanyFavoriteState,
   type CompanySearchFilter,
   type CompanySearchOptions,
@@ -151,8 +151,9 @@ export default function CompanySearchPage() {
     setToggling(new Set(togglingRef.current))
     setFavoriteError('')
     try {
-      await toggleFavorite(state.match_id)
-      setFavorites((prev) => ({ ...prev, [state.company_id]: { ...state, is_favorited: !state.is_favorited } }))
+      const next = !state.is_favorited
+      await setFavorite(state.match_id, next)
+      setFavorites((prev) => ({ ...prev, [state.company_id]: { ...state, is_favorited: next } }))
     } catch {
       setFavoriteError('お気に入りを切り替えられませんでした。もう一度お試しください')
     } finally {
