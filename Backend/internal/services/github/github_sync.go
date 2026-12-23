@@ -30,7 +30,7 @@ func (s *GitHubService) SyncUserData(ctx context.Context, userID uint, force boo
 		return fmt.Errorf("get profile: %w", err)
 	}
 	if profile == nil {
-		return fmt.Errorf("github profile not found for user %d", userID)
+		return fmt.Errorf("%w for user %d", ErrProfileNotFound, userID)
 	}
 
 	// キャッシュチェック: 1時間以内に同期済みならスキップ（強制同期時はスキップしない）

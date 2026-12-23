@@ -40,6 +40,12 @@ const interviewReportLLMCallTimeout = 2 * time.Minute
 // レポートは作らずエラーを返し、ジョブの再試行（asynq: MaxRetry=3）に委ねる。
 // 再試行し切っても0件なら、レポートは未生成のままフロントのポーリングがタイムアウトし、
 // 「生成できなかった」ことがユーザーに見える状態で止まる。
+// ErrReportNotFound はメール送信しようとした面接レポートが無いことを表す。controller で 404 にする。
+var ErrReportNotFound = errors.New("report not found")
+
+// ErrGuestNoEmailReport はゲストにはレポートをメール送信できないことを表す。controller で 403 にする。
+var ErrGuestNoEmailReport = errors.New("guest users cannot receive email reports")
+
 var ErrNoUtterances = errors.New("interview: no utterances for session")
 
 // ErrSessionNotFinished は未終了セッションに対してレポート再生成を要求されたことを表す(#1476)。
@@ -620,15 +626,15 @@ func (s *InterviewService) SendReportEmail(userID, sessionID uint) error {
 
 	user, err := s.userRepo.GetUserByID(userID)
 	if err != nil || user == nil {
-		return errors.New("user not found")
+		return ErrUserNotFound
 	}
 	if user.IsGuest {
-		return errors.New("guest users cannot receive email reports")
+		return ErrGuestNoEmailReport
 	}
 
 	report, err := s.reportRepo.FindBySessionID(sessionID)
 	if err != nil {
-		return errors.New("report not found")
+		return ErrReportNotFound
 	}
 
 	var scores map[string]int
