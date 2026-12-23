@@ -436,8 +436,6 @@ UserRepository.GetUserByOAuth
 UserRepository.GetUserByVerificationToken
 UserRepository.ListStudentsPaged
 UserRepository.ListUsersPaged
-UserRepository.RenewEmailVerification
-UserRepository.UpdateUser
 UserScoreRecalculationRepository.Advance
 UserScoreRecalculationRepository.Cancel
 UserScoreRecalculationRepository.ClaimBatch

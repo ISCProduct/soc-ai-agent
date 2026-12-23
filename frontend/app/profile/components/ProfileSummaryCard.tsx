@@ -37,7 +37,7 @@ export function ProfileSummaryCard({ user, name, targetLevel, schoolName, displa
                 <Chip
                   label="GitHub連携済み"
                   size="small"
-                  sx={{ bgcolor: '#24292e', color: 'white', fontSize: '0.7rem' }}
+                  sx={{ bgcolor: '#24292e', color: 'white' }}
                 />
               )}
               {(targetLevel === '新卒' || targetLevel === '中途') && (

@@ -75,12 +75,17 @@ func axisScoresCtx(query string, userID uint) (echo.Context, *httptest.ResponseR
 func TestChatController_GetMyAxisScores(t *testing.T) {
 	score := 72.0
 	matchSvc := &mocks.MatchingServiceMock{}
-	matchSvc.On("GetMyAxisScores", uint(1), "s1").Return([]matching.MyAxisScore{{Key: "technical", Label: "技術志向", Score: &score}}, nil)
+	matchSvc.On("GetMyAxisScores", uint(1), "s1").Return([]matching.MyAxisScore{
+		{Key: "technical", Label: "技術志向", Score: &score},
+		{Key: "stability", Label: "安定志向", Score: &score, AssessmentOnly: true}, // 適性検査だけの軸（SOCAIAGENT-1033）
+	}, nil)
 	ctx, rec := axisScoresCtx("?session_id=s1", 1)
 	if err := newChatController(nil, matchSvc, nil, nil, nil).GetMyAxisScores(ctx); err != nil || rec.Code != http.StatusOK {
 		t.Fatalf("err = %v code = %d", err, rec.Code)
 	}
-	if body := rec.Body.String(); !strings.Contains(body, `"axes":[{"key":"technical","label":"技術志向","score":72}]`) {
+	want := `"axes":[{"key":"technical","label":"技術志向","score":72,"assessment_only":false},` +
+		`{"key":"stability","label":"安定志向","score":72,"assessment_only":true}]`
+	if body := rec.Body.String(); !strings.Contains(body, want) {
 		t.Fatalf("body = %s", body)
 	}
 	matchSvc.AssertExpectations(t)
