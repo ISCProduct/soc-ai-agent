@@ -7,6 +7,8 @@ export interface StudentScout {
   id: number
   company_id: number
   company_name: string
+  /** 企業が添えた求人の名前。求人が今も公開中のときだけ入る（SOCAIAGENT-1045） */
+  job_title?: string
   message: string
   status: ScoutStatus
   created_at: string
@@ -14,10 +16,19 @@ export interface StudentScout {
   contact_shared_at?: string | null
 }
 
+/** ブロック中の企業（SOCAIAGENT-1019）。企業名が取れない企業は name が空文字 */
+export interface BlockedCompany {
+  id: number
+  name: string
+}
+
 export interface StudentScoutList {
   items: StudentScout[]
   total: number
+  /** 互換のため残っている ID だけの一覧。画面は blocked_companies を使う */
   blocked_company_ids: number[]
+  /** ブロック中の企業をブロックした順に（SOCAIAGENT-1019）。古いバックエンドでは返らない */
+  blocked_companies?: BlockedCompany[]
   /** 承諾時にメール開示の同意欄を出すか */
   contact_share_enabled?: boolean
 }

@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { sendChatMessage, getChatHistory, type ChatRequest, type ChatResponse } from '@/lib/api'
 import type { ConsultIntent } from '@/lib/career-consult'
 import { CHAT_TOO_LONG_MESSAGE, UserFacingApiError, gatewayErrorPath } from '@/lib/user-facing-error'
+import { TermsConsentRequiredError, termsConsentPath } from '@/lib/terms'
 import { authService } from '@/lib/auth'
 import { buildResultsPath, getResultsSessionContext } from '@/lib/results-navigation'
 import { buildChoiceOutgoingMessage, resolveChatOutgoingMessage } from '@/lib/chat-choices'
@@ -22,6 +23,7 @@ import {
   isValidationFeedbackMessage,
   isValidationTerminationMessage,
   CHAT_UNSENT_DRAFT_KEY,
+  CHAT_COMPLETION_MESSAGE,
   saveUnsentDraft,
   takeUnsentDraft,
 } from '../utils'
@@ -95,7 +97,11 @@ export function useMuiChat() {
   }, [router])
 
   const isSessionExpiredError = (error: unknown): boolean =>
-    error instanceof UserFacingApiError && (error.status === 401 || error.status === 403)
+    !(error instanceof TermsConsentRequiredError) && error instanceof UserFacingApiError && (error.status === 401 || error.status === 403)
+
+  const redirectToTermsConsent = (error: TermsConsentRequiredError) => {
+    if (!error.redirectHandled) router.replace(termsConsentPath(window.location.pathname + window.location.search, 'student'))
+  }
 
   const applyHistoryOrGreeting = useCallback((history: Awaited<ReturnType<typeof getChatHistory>>) => {
     setHistoryLoadError(null)
@@ -174,6 +180,10 @@ export function useMuiChat() {
     try {
       await loadChatHistory(sessionId)
     } catch (error) {
+      if (error instanceof TermsConsentRequiredError) {
+        redirectToTermsConsent(error)
+        return
+      }
       if (isSessionExpiredError(error)) {
         redirectToLoginForExpiredSession()
         return
@@ -224,6 +234,10 @@ export function useMuiChat() {
       try {
         await loadChatHistory(storedSessionId)
       } catch (error) {
+        if (error instanceof TermsConsentRequiredError) {
+          redirectToTermsConsent(error)
+          return
+        }
         if (isSessionExpiredError(error)) {
           redirectToLoginForExpiredSession()
           return
@@ -365,15 +379,13 @@ export function useMuiChat() {
               return required > 0 && phase.valid_answers >= required
             }) ?? false
 
-          const completionText =
-            response.response?.includes('分析が完了しました') ||
-            response.response?.includes('最適な企業をマッチング')
+          // 完了の案内かどうかは、履歴の復元と同じ判定で見る（SOCAIAGENT-1012。判定を一か所にする）
+          const completionText = isHistoryCompletionMessage(response.response)
           if (response.is_complete === true && !completionText) {
             const completionMessage: Message = {
               id: makeMessageId(),
               role: 'assistant',
-              content:
-                '分析が完了しました！あなたに最適な企業をマッチングしました。「結果を見る」ボタンから詳細をご確認ください。',
+              content: CHAT_COMPLETION_MESSAGE,
               timestamp: new Date(),
             }
             newMessages.push(completionMessage)
@@ -401,6 +413,15 @@ export function useMuiChat() {
         return newMessages
       })
     } catch (error) {
+      if (error instanceof TermsConsentRequiredError) {
+        try {
+          saveUnsentDraft(sessionStorage, messageText, authService.getStoredUser()?.user_id)
+        } catch {
+          // ストレージが使えない場合も同意画面へ進む。
+        }
+        redirectToTermsConsent(error)
+        return
+      }
       if (isSessionExpiredError(error)) {
         redirectToLoginForExpiredSession()
         return
@@ -418,8 +439,7 @@ export function useMuiChat() {
         const completionMessage: Message = {
           id: makeMessageId(),
           role: 'assistant',
-          content:
-            '分析が完了しました！あなたに最適な企業をマッチングしました。「結果を見る」ボタンから詳細をご確認ください。',
+          content: CHAT_COMPLETION_MESSAGE,
           timestamp: new Date(),
         }
         setMessages((prev) => [...prev, completionMessage])

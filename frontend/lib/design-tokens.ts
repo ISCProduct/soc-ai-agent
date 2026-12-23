@@ -3,8 +3,8 @@
  *
  * これまで学生画面だけが根拠のあるテーマ（`student-theme.ts`: BIZ UDPGothic +
  * Wong 色覚セーフパレット）を持ち、管理画面は `primary: '#1976d2'` のみ、
- * つまり MUI 既定のままだった。企業ポータルは学生の青とも管理画面の藍とも
- * 分ける `COMPANY_COLORS` を持ち、`lib/company/theme.ts` がそれをテーマにする。
+ * つまり MUI 既定のままだった。企業ポータルは案C（白地・墨・藍・朱）の
+ * `COMPANY_COLORS` を持ち、`lib/company/theme.ts` がそれをテーマにする。
  *
  * ここはその土台を1か所にまとめる層で、テーマの生成は各 *-theme.ts が行う。
  *
@@ -76,43 +76,54 @@ export const ADMIN_COLORS = {
 } as const
 
 /**
- * 企業ポータルの配色。
+ * 企業ポータルの配色（案C: 白地・墨・藍・朱。SOCAIAGENT-910 / 982）。
  *
- * 学生の primary (#0072B2) と管理画面の indigo / teal のどちらとも分ける。
- * 主操作は採用パイプラインの終着（内定承諾）に寄せた緑。
- * 未対応の滞留にだけ amber、破壊的操作は管理画面と同じ seal。
- * 構造は影ではなく罫線（§18）。状態は色だけで伝えず、字形と文字を伴わせる（§19）。
+ * 値は Figma 変数「856 テーマ」の「企業・標準」に合わせる。各キーのコメントは対応する変数名。
+ * 朱（alert）は「止まっている・失敗」だけに使い、進行中の状態は墨で字形と文字を添える（§19）。
+ * 管理画面の色（ADMIN_COLORS）は参照しない。管理画面の変更に企業ポータルが引きずられないようにするため。
  */
 export const COMPANY_COLORS = {
-  /** 主操作。白文字を載せてコントラストを取る。 */
-  forest: '#1F5136',
-  /** 未対応・滞留。放置すると困る状態の文字色にだけ使う。 */
-  amber: ADMIN_COLORS.amber,
-  /** 破壊的操作。管理画面の seal と同じ値。 */
-  seal: ADMIN_COLORS.seal,
-  /** 画面の地。管理画面の寒色 rail と対になる温かい紙。 */
-  ground: '#F4F3EF',
-  paper: '#FFFFFF',
-  /** 本文。純黒ではなく緑に寄せた濃色。 */
-  ink: '#23282A',
-  /** 罫線。 */
-  rule: '#D7D6CE',
-  /** 補助文字。紙の上で 4.5:1 を満たす濃さ。 */
-  muted: '#3E4844',
+  /** 色/地。画面とカードの地。 */
+  ground: '#FFFFFF',
+  /** 色/文字。本文。 */
+  ink: '#1A1A1A',
+  /** 色/文字・補足。 */
+  inkSub: '#4A4A4A',
+  /** 色/見出しのマス。表の見出しの地。 */
+  cell: '#F2F4F8',
+  /** 色/枠・強。まとまりの構造を担う枠。 */
+  frame: '#1A1A1A',
+  /** 色/区切り。行の区切りは飾りで、白地で 3:1 に届かない（構造は frame が担う）。 */
+  rule: '#BDBDBD',
+  /** 色/主操作（藍）。 */
+  primary: '#23407A',
+  /** 色/主操作の上の文字。 */
+  onPrimary: '#FFFFFF',
+  /** 色/注意（朱）。止まっている・失敗だけに使う。 */
+  alert: '#B8322A',
+  /** 色/取り消し。削除など元に戻せない操作。 */
+  destructive: '#8E1F1A',
+  /** 色/読み込み中の帯。 */
+  skeleton: '#E6E8EC',
+  /** 色/フォーカス。 */
+  focus: '#23407A',
 } as const
 
-/** 企業ポータルの高コントラスト配色。文字と操作色は白地で 4.5:1 以上。 */
-export const COMPANY_HIGH_CONTRAST_COLORS = {
-  forest: '#103B28',
-  amber: '#684303',
-  seal: '#7D1827',
-  info: '#004A75',
+/** 企業ポータルの高コントラスト配色。Figma 変数「856 テーマ」の「企業・高コントラスト」。 */
+export const COMPANY_COLORS_HIGH_CONTRAST = {
   ground: '#FFFFFF',
-  paper: '#FFFFFF',
   ink: '#000000',
-  rule: '#404040',
-  muted: '#262626',
-} as const
+  inkSub: '#1A1A1A',
+  cell: '#FFFFFF',
+  frame: '#000000',
+  rule: '#595959',
+  primary: '#0F2A5C',
+  onPrimary: '#FFFFFF',
+  alert: '#8A1C14',
+  destructive: '#6E1410',
+  skeleton: '#BDBDBD',
+  focus: '#000000',
+} as const satisfies Record<keyof typeof COMPANY_COLORS, string>
 
 /**
  * データ鮮度の段階。管理画面の一覧で最も繰り返し現れる意味づけ。

@@ -5,6 +5,8 @@ import { AUTH_REFRESH_TIMEOUT_MS, fetchAndReadWithTimeout } from '@/lib/fetch-ti
 import { extractTenantSlug } from '@/lib/tenant'
 import type { User } from '@/lib/auth'
 import { fixUserNameMojibake } from './user-name'
+import { TERMS_RETURN_PATH_HEADER, termsConsentPath } from '@/lib/terms'
+import { isTermsConsentRequired, TermsConsentRequiredError } from '@/lib/user-facing-error'
 
 export interface SessionCredentials {
   userId: string
@@ -98,9 +100,18 @@ export async function getSessionUser(): Promise<User | null> {
       `${SERVER_BACKEND_URL}/api/auth/user`,
       { headers: authHeaders, cache: 'no-store' },
       AUTH_REFRESH_TIMEOUT_MS,
-      async (res) => (res.ok ? ((await res.json()) as Record<string, unknown>) : null),
+      async (res) => {
+        if (res.ok) return (await res.json()) as Record<string, unknown>
+        if (res.status === 403 && isTermsConsentRequired(res.status, await res.json().catch(() => null))) {
+          throw new TermsConsentRequiredError()
+        }
+        return null
+      },
     )
-  } catch {
+  } catch (error) {
+    if (error instanceof TermsConsentRequiredError) {
+      redirect(termsConsentPath(headerStore.get(TERMS_RETURN_PATH_HEADER) ?? '/', 'student'))
+    }
     return null
   }
   if (!data) return null
