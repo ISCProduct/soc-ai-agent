@@ -77,7 +77,10 @@ func main() {
 	// Backlog の Webhook を Discord へ転送する口。設定が無ければ無効（その URL は 404）。
 	relay := discord.NewBacklogWebhookRelayFromEnv()
 
-	lambda.Start(newLambdaHandler(handler, discord.NewWorkflowDispatcherFromEnv(), reminder, relay))
+	// CloudWatch アラームの SNS 通知を Discord へ流す口。未設定でも起動はする（SNS が来たらエラーにする）。
+	alarm := discord.NewAlarmRelayFromEnv()
+
+	lambda.Start(newLambdaHandler(handler, discord.NewWorkflowDispatcherFromEnv(), reminder, relay, alarm))
 }
 
 // schedulerEvent は EventBridge Scheduler から渡す固定ペイロード（#1388）。
@@ -109,8 +112,16 @@ const reminderSource = "backlog-deadline-reminder"
 //
 // 入口を分けずに1つの Lambda で受けるのは、本番を起動する口を増やさないため。
 // ALB 経由の受け口は staging が停止していても生きている（既存の構成）。
-func newLambdaHandler(h *discord.Handler, dispatcher *discord.WorkflowDispatcher, reminder *discord.ReminderService, relay *discord.BacklogWebhookRelay) func(context.Context, json.RawMessage) (any, error) {
+func newLambdaHandler(h *discord.Handler, dispatcher *discord.WorkflowDispatcher, reminder *discord.ReminderService, relay *discord.BacklogWebhookRelay, alarm *discord.AlarmRelay) func(context.Context, json.RawMessage) (any, error) {
 	return func(ctx context.Context, raw json.RawMessage) (any, error) {
+		// SNS（CloudWatch アラーム）からの呼び出し。ALB として解釈すると 400 を返すだけで通知が消える。
+		if ev, ok := decodeSNSEvent(raw); ok {
+			if err := alarm.Handle(ctx, ev); err != nil {
+				return nil, err
+			}
+			return map[string]string{"status": "relayed"}, nil
+		}
+
 		// EventBridge Scheduler からの呼び出しかを先に判定する。
 		// ALB のリクエストには source フィールドが無いので取り違えない。
 		var ev schedulerEvent
@@ -135,6 +146,15 @@ func newLambdaHandler(h *discord.Handler, dispatcher *discord.WorkflowDispatcher
 		}
 		return handleALB(ctx, h, req)
 	}
+}
+
+// decodeSNSEvent は SNS からの呼び出しなら true を返す（Records[0].EventSource == "aws:sns"）。
+func decodeSNSEvent(raw json.RawMessage) (events.SNSEvent, bool) {
+	var ev events.SNSEvent
+	if err := json.Unmarshal(raw, &ev); err != nil || len(ev.Records) == 0 || ev.Records[0].EventSource != "aws:sns" {
+		return events.SNSEvent{}, false
+	}
+	return ev, true
 }
 
 // backlogTokenParam は Backlog の Webhook を見分けて照合するクエリ。
