@@ -168,4 +168,20 @@ describe('企業ポータル設定: 担当者の無効化 (SOCAIAGENT-1010)', ()
     expect(await screen.findByText('変更できませんでした')).toBeInTheDocument()
     expect(screen.queryByText(/無効にしました/)).not.toBeInTheDocument()
   })
+
+  it('失敗のあとに再試行して成功したら、古いエラーを消して完了だけを出す', async () => {
+    service.listMembers.mockResolvedValue([member()] as never)
+    service.setDisabled.mockRejectedValueOnce(new Error('変更できませんでした')).mockResolvedValue(undefined as never)
+    render(<CompanyPortalSettingsPage />)
+
+    fireEvent.click(await screen.findByRole('button', { name: '無効にする' }))
+    fireEvent.click(await screen.findByRole('button', { name: '無効にして停止する' }))
+    expect(await screen.findByText('変更できませんでした')).toBeInTheDocument()
+
+    fireEvent.click(await screen.findByRole('button', { name: '無効にする' }))
+    fireEvent.click(await screen.findByRole('button', { name: '無効にして停止する' }))
+
+    expect(await screen.findByText('yamada@example.com を無効にしました')).toBeInTheDocument()
+    expect(screen.queryByText('変更できませんでした')).not.toBeInTheDocument()
+  })
 })

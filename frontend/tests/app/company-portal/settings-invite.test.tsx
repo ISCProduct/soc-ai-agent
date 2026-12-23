@@ -96,6 +96,7 @@ describe('企業ポータル設定: 担当者の招待', () => {
     service.setDisabled.mockResolvedValue({ ...invitedMember, id: 2, email: 'other@example.com', name: '他の担当', disabled: true })
     render(<CompanyPortalSettingsPage />)
     fireEvent.click(await screen.findByRole('button', { name: '無効にする' }))
+    fireEvent.click(await screen.findByRole('button', { name: '無効にして停止する' }))
     expect(await screen.findByText('取得失敗（テスト）')).toBeInTheDocument()
   })
 })
