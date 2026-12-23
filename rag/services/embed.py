@@ -11,6 +11,7 @@ import math
 import os
 import time
 from functools import lru_cache
+from types import SimpleNamespace
 from typing import List
 
 import openai
@@ -18,6 +19,7 @@ import tiktoken
 from fastapi import HTTPException
 from langchain_core.documents import Document
 
+from services import usage_meter
 from services.langchain_runtime import get_embeddings
 
 logger = logging.getLogger("main")
@@ -92,7 +94,9 @@ def embed_texts(texts: List[str]) -> List[List[float]]:
     last_err: Exception = RuntimeError("embed_texts: no attempts made")
     for attempt in range(1, m.EMBED_MAX_RETRIES + 1):
         try:
-            return embeddings.embed_documents(texts)
+            vectors = embeddings.embed_documents(texts)
+            _record_embedding_usage(texts, embedding_model)
+            return vectors
         except _PERMANENT_EMBED_ERRORS as exc:
             logger.warning("embed_texts permanent error, not retrying type=%s", type(exc).__name__)
             raise
@@ -108,6 +112,18 @@ def embed_texts(texts: List[str]) -> List[List[float]]:
                 )
                 time.sleep(wait)
     raise last_err
+
+
+def _record_embedding_usage(texts: List[str], model: str) -> None:
+    """埋め込みの使用量を今の metering に足す（SOCAIAGENT-1082）。
+
+    LangChain の embed_documents は usage を返さないので、送ったテキストのトークン数を数える（課金単位と同じ数え方）。
+    ローカルの埋め込みは OpenAI へ課金されないので記録しない。metering の外では record が何もしない。
+    """
+    if os.getenv("RAG_EMBEDDING_PROVIDER", "openai").strip().lower() == "local":
+        return
+    tokens = sum(count_tokens(t, model) for t in texts)
+    usage_meter.record(SimpleNamespace(prompt_tokens=tokens, completion_tokens=0), model)
 
 
 def cosine_similarity(a: List[float], b: List[float]) -> float:

@@ -384,7 +384,7 @@ func (ctrl *CompanyRelationController) GetInterviewHints(ctx echo.Context) error
 		httpapi.LogError(err)
 		return httpapi.AIBudgetUnavailable()
 	}
-	out, status, err := postInterviewHints(ctx.Request().Context(), req.CompanyName, req.Position, brief)
+	out, status, err := postInterviewHints(ctx.Request().Context(), ctrl.openaiClient, req.CompanyName, req.Position, brief)
 	if err != nil {
 		return err
 	}
@@ -467,7 +467,7 @@ func (ctrl *CompanyRelationController) companyBriefByName(name string) (string, 
 // companyBriefCandidates は企業名で探すときに見る候補数（完全一致の企業を見落とさないため）。
 const companyBriefCandidates = 20
 
-func postInterviewHints(ctx context.Context, companyName, position, companyBrief string) (*interviewHintsResponse, int, error) {
+func postInterviewHints(ctx context.Context, usageReporter *openai.Client, companyName, position, companyBrief string) (*interviewHintsResponse, int, error) {
 	ragURL := config.RAGReviewURL()
 	if ragURL == "" {
 		return nil, 0, echo.NewHTTPError(http.StatusServiceUnavailable, "RAG_REVIEW_URL is not configured")
@@ -486,6 +486,7 @@ func postInterviewHints(ctx context.Context, companyName, position, companyBrief
 	}
 	req.Header.Set("Content-Type", "application/json")
 	ragclient.SetAuthHeader(req)
+	started := time.Now()
 	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
 	if err != nil {
 		return nil, 0, echo.NewHTTPError(http.StatusBadGateway, "RAG service unavailable")
@@ -498,10 +499,19 @@ func postInterviewHints(ctx context.Context, companyName, position, companyBrief
 	if resp.StatusCode != http.StatusOK {
 		return nil, http.StatusBadGateway, echo.NewHTTPError(http.StatusBadGateway, "企業の面接傾向を取得できませんでした")
 	}
-	var out interviewHintsResponse
-	if err := json.Unmarshal(respBody, &out); err != nil {
+	// usage は記録だけに使い、公開の応答（interviewHintsResponse）には出さない（SOCAIAGENT-1082）
+	var raw struct {
+		interviewHintsResponse
+		Usage *openai.RAGUsage `json:"usage"`
+	}
+	if err := json.Unmarshal(respBody, &raw); err != nil {
 		return nil, 0, echo.NewHTTPError(http.StatusBadGateway, "企業の面接傾向を正しく読み取れませんでした")
 	}
+	// 覚えた結果を返したとき（AI を呼んでいない）は usage が無いので記録しない
+	if raw.Usage != nil && usageReporter != nil {
+		usageReporter.ReportRAGUsage(usagectx.WithFeature(ctx, usagectx.FeatureInterviewHints), *raw.Usage, time.Since(started))
+	}
+	out := raw.interviewHintsResponse
 	if out.StyleTags == nil || out.TopQuestions == nil {
 		return nil, 0, echo.NewHTTPError(http.StatusBadGateway, "企業の面接傾向を正しく読み取れませんでした")
 	}

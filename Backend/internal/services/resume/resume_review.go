@@ -181,7 +181,7 @@ func (s *ResumeService) requestReviewJSON(ctx context.Context, systemPrompt, use
 		// 復旧処理（'{' 〜 '}' の切り出し）は保険として残るだけで通らなくなる。
 		// JSON mode がプロンプトへ要求する "JSON" の語は、初回の ReviewSystemPrompt と
 		// やり直し側の system プロンプトの両方に入っている。
-		raw, err := s.aiClient.ResponsesJSONWithMaxTokens(aiCtx, systemPrompt, userPrompt, ReviewTemperature, maxTokens, model)
+		raw, err := s.aiClient.ResponsesJSONWithMaxTokens(aiCtx, systemPrompt, userPrompt, ReviewTemperature, maxTokens, model) // ai-usage: feature set by requestReviewJSON（この関数の先頭で付けている）
 		if err != nil {
 			return "", err
 		}

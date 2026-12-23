@@ -682,6 +682,7 @@ func main() {
 	studentSearchRepo := repositories.NewStudentSearchRepository(db)
 	companyStudentTagRepo := repositories.NewCompanyStudentTagRepository(db)
 	studentSemanticClient := hr.NewStudentSemanticClient()
+	studentSemanticClient.SetUsageReporter(aiClient) // 埋め込みの使用量を記録する（SOCAIAGENT-1082）
 	hrStudentAnalysisService.SetIdentityRevealer(studentSearchRepo)
 	// スカウト状態の一括付与にも使う（送信・テンプレートは後段で同じ repo を使う）
 	scoutRepo := repositories.NewScoutRepository(db)

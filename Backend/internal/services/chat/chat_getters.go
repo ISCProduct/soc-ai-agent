@@ -59,7 +59,7 @@ func (s *ChatService) aiCallWithRetries(ctx context.Context, prompt string) (str
 	var err error
 	backoffs := []time.Duration{500 * time.Millisecond, 1 * time.Second, 2 * time.Second}
 	for i := 0; i < len(backoffs); i++ {
-		resp, err = s.aiClient.Responses(ctx, prompt)
+		resp, err = s.aiClient.Responses(ctx, prompt) // ai-usage: feature set by questionAICall / chat_job_helpers（#1993。ここでは既定を付けない）
 		if err == nil && strings.TrimSpace(resp) != "" {
 			return resp, nil
 		}
@@ -83,7 +83,7 @@ func (s *ChatService) aiCallWithRetries(ctx context.Context, prompt string) (str
 		}
 	}
 	// last attempt with final call (no extra wait)
-	resp, err = s.aiClient.Responses(ctx, prompt)
+	resp, err = s.aiClient.Responses(ctx, prompt) // ai-usage: feature set by questionAICall / chat_job_helpers（#1993。ここでは既定を付けない）
 	if err != nil {
 		return "", err
 	}
