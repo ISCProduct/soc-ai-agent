@@ -308,6 +308,91 @@ describe('useResumePage handleReview のストリーム中断 (SOCAIAGENT-664)',
     expect(result.current.reviewProgress).toEqual({ stage: 3, percent: 100 })
   })
 
+  const PARTIAL = {
+    type: 'partial',
+    review: { score: 90, item_scores_json: '{"specificity":5,"achievement":4}', summary: '先出しの総評' },
+  }
+  const EARLY = { score: 90, itemScoresJson: '{"specificity":5,"achievement":4}', summary: '先出しの総評' }
+
+  it('partial を受け取ったら、complete の前にスコア・内訳・総評を保持する（SOCAIAGENT-1026）', async () => {
+    let release: () => void = () => {}
+    const gate = new Promise<void>((r) => {
+      release = r
+    })
+    const chunks = [new TextEncoder().encode(`data: ${JSON.stringify(PARTIAL)}\n\n`)]
+    const result = await setup(
+      () =>
+        ({
+          ok: true,
+          body: {
+            getReader: () => ({
+              read: async () => {
+                if (chunks.length) return { done: false, value: chunks.shift() }
+                await gate
+                return { done: true, value: undefined }
+              },
+              cancel: async () => undefined,
+            }),
+          },
+        }) as unknown as Response,
+    )
+    let pending: Promise<void> = Promise.resolve()
+    await act(async () => {
+      pending = result.current.handleReview()
+      await new Promise((r) => setTimeout(r, 0))
+    })
+    expect(result.current.earlyScore).toEqual(EARLY)
+    expect(result.current.review).toBeNull()
+    await act(async () => {
+      release()
+      await pending
+    })
+  })
+
+  it('partial のあと complete を受け取ったら先出しを消し、最終結果を使う', async () => {
+    const result = await setup(() => sse(PARTIAL, { type: 'complete', review: { id: 1, score: 90 }, items: [], annotated_available: true }))
+    await act(async () => {
+      await result.current.handleReview()
+    })
+    expect(result.current.earlyScore).toBeNull()
+    expect(result.current.review).not.toBeNull()
+  })
+
+  it('partial のあと error を受け取ったら先出しを消し、エラー表示にする', async () => {
+    const result = await setup(() => sse(PARTIAL, { type: 'error', message: 'レビューを作成できませんでした。時間をおいてもう一度お試しください。' }))
+    await act(async () => {
+      await result.current.handleReview()
+    })
+    expect(result.current.earlyScore).toBeNull()
+    expect(result.current.reviewError).not.toBe('')
+  })
+
+  it('partial のあと complete も error も無く閉じたら先出しを消し、中断として扱う', async () => {
+    const result = await setup(() => sse(PARTIAL))
+    await act(async () => {
+      await result.current.handleReview()
+    })
+    expect(result.current.earlyScore).toBeNull()
+    expect(result.current.reviewInterrupted).toBe(true)
+  })
+
+  it('partial が無い旧形式でも今までどおり complete で表示する', async () => {
+    const result = await setup(() => sse({ type: 'complete', review: { id: 1 }, items: [], annotated_available: true }))
+    await act(async () => {
+      await result.current.handleReview()
+    })
+    expect(result.current.earlyScore).toBeNull()
+    expect(result.current.review).not.toBeNull()
+  })
+
+  it('partial の score が数値でなければ無視する', async () => {
+    const result = await setup(() => sse({ type: 'partial', review: { score: 'x', summary: 'a' } }))
+    await act(async () => {
+      await result.current.handleReview()
+    })
+    expect(result.current.earlyScore).toBeNull()
+  })
+
   it('stage や percent が無い progress は無視する', async () => {
     const result = await setup(() => sse({ type: 'progress', stage: 1, percent: 30 }, { type: 'progress', message: '企業情報を確認しています' }))
     await act(async () => {
