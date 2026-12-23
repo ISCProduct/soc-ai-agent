@@ -32,6 +32,7 @@ import {
   SCOUT_STATUS_LABEL,
   studentScoutService,
   type StudentScout,
+  type StudentScoutList,
 } from '@/lib/scout/api'
 
 const PAGE_SIZE = 30
@@ -46,6 +47,24 @@ function actionErrorMessage(error: unknown, fallback: string): string {
   return error instanceof UserFacingApiError ? error.message : fallback
 }
 
+/** ブロック中の企業。name が null は企業名を受け取れていない（古いバックエンド。SOCAIAGENT-1019） */
+type BlockedEntry = { id: number; name: string | null }
+
+function toBlockedEntries(data: StudentScoutList): BlockedEntry[] {
+  if (data.blocked_companies) return data.blocked_companies.map((c) => ({ id: c.id, name: c.name }))
+  return (data.blocked_company_ids || []).map((id) => ({ id, name: null }))
+}
+
+/**
+ * ブロック中の企業の案内（SOCAIAGENT-1019）。内部の ID は出さず企業名で伝える。
+ * 企業名が空の企業は「退会した企業」。企業名を受け取れていないときは名前を挙げずに伝える。
+ */
+function blockedCompaniesNotice(blocked: BlockedEntry[]): string {
+  if (blocked.some((b) => b.name === null)) return 'ブロック中の企業があります。新しいスカウトは届きません。'
+  const names = blocked.map((b) => b.name?.trim() || '退会した企業')
+  return `ブロック中の企業: ${names.join('、')}。新しいスカウトは届きません。`
+}
+
 export default function PageContent() {
   const router = useRouter()
   const [loading, setLoading] = useState(true)
@@ -55,7 +74,7 @@ export default function PageContent() {
   const [items, setItems] = useState<StudentScout[]>([])
   const [total, setTotal] = useState(0)
   const [offset, setOffset] = useState(0)
-  const [blockedIds, setBlockedIds] = useState<number[]>([])
+  const [blocked, setBlocked] = useState<BlockedEntry[]>([])
   const [opened, setOpened] = useState<StudentScout | null>(null)
   const [blockError, setBlockError] = useState('')
   const [blockTarget, setBlockTarget] = useState<StudentScout | null>(null)
@@ -77,7 +96,7 @@ export default function PageContent() {
       if (seq !== loadSeq.current) return
       setItems(data.items)
       setTotal(data.total)
-      setBlockedIds(data.blocked_company_ids || [])
+      setBlocked(toBlockedEntries(data))
       setContactShareEnabled(data.contact_share_enabled === true)
       setOffset(nextOffset)
     } catch {
@@ -173,7 +192,9 @@ export default function PageContent() {
     setBlockError('')
     try {
       await studentScoutService.blockCompany(s.company_id)
-      setBlockedIds((prev) => (prev.includes(s.company_id) ? prev : [...prev, s.company_id]))
+      setBlocked((prev) => (
+        prev.some((b) => b.id === s.company_id) ? prev : [...prev, { id: s.company_id, name: s.company_name }]
+      ))
       setBlockTarget(null)
     } catch (error) {
       setBlockError(actionErrorMessage(error, 'ブロックに失敗しました'))
@@ -209,9 +230,9 @@ export default function PageContent() {
         </Alert>
       )}
 
-      {blockedIds.length > 0 && (
+      {blocked.length > 0 && (
         <Alert severity="info" sx={{ mb: 2 }}>
-          ブロック中の企業があります（ID: {blockedIds.join('、')}）。新しいスカウトは届きません。
+          {blockedCompaniesNotice(blocked)}
         </Alert>
       )}
 
@@ -355,6 +376,8 @@ export default function PageContent() {
           <Typography id="scout-block-description">
             {blockTarget?.company_name}
             からの新しいスカウトは届かなくなります。すでに届いている文面は履歴に残ります。
+            {/* 解除の API・画面は無いので、取り消せないことを先に伝える（SOCAIAGENT-1019） */}
+            ブロックは後から解除できません。
             {blockTarget?.contact_shared_at && '開示したメールアドレスも、この企業の画面には表示されなくなります。'}
           </Typography>
         </DialogContent>

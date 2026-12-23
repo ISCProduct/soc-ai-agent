@@ -7,6 +7,7 @@ import { PageContainer } from '@/components/admin/PageContainer'
 import { PageLoading } from '@/components/common/PageLoading'
 import { PipelineBand, pipelineTotal } from '@/components/company-portal/PipelineBand'
 import { companyAuthService } from '@/lib/company/auth'
+import { redirectCompanyTermsConsent } from '@/lib/terms'
 import { companyApplicationService, type CompanyDashboard } from '@/lib/company/applications'
 import { nextCompanyAction } from '@/lib/company/next-action'
 
@@ -24,7 +25,8 @@ export default function CompanyPortalDashboardPage() {
     }
     try {
       await companyAuthService.fetchMe()
-    } catch {
+    } catch (error) {
+      if (redirectCompanyTermsConsent(error, router.replace)) return
       companyAuthService.logout()
       router.replace('/company-portal/sign-in')
       return

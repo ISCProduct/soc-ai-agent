@@ -141,6 +141,15 @@ describe('server-auth', () => {
     await expect(requireSessionUser()).rejects.toThrow('REDIRECT:/login')
   })
 
+  it('SSR の認証済み API が規約未同意を返したらクエリ付きで同意画面へ送る', async () => {
+    process.env.E2E_MOCK_AUTH = 'false'
+    mockCookies.mockResolvedValue(loggedInCookies)
+    mockHeaders.mockResolvedValue(new Headers({ host: 'localhost:3000', 'X-Terms-Return-Path': '/interview?company_id=42&company_name=Test' }))
+    ;(global.fetch as jest.Mock).mockResolvedValue(Response.json({ code: 'TERMS_CONSENT_REQUIRED' }, { status: 403 }))
+    const { requireSessionUser } = await import('@/lib/auth/server')
+    await expect(requireSessionUser()).rejects.toThrow('REDIRECT:/terms/consent?portal=student&returnTo=%2Finterview%3Fcompany_id%3D42%26company_name%3DTest')
+  })
+
   // 本文の読み込みで失敗する場合（応答が途中で切れる等）も同じく倒す。
   it('getSessionUser は本文の読み込みに失敗しても null を返す', async () => {
     process.env.E2E_MOCK_AUTH = 'false'

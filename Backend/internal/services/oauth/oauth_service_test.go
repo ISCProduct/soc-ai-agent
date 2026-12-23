@@ -1,6 +1,7 @@
 package oauth
 
 import (
+	"Backend/internal/terms"
 	"context"
 	"errors"
 	"io"
@@ -124,12 +125,12 @@ func (r *oauthUserRepoStub) CreateUser(u *models.User) error {
 	return nil
 }
 
-func newOAuthTestService(repo *oauthUserRepoStub) *OAuthService {
+func newOAuthTestService(repo *oauthUserRepoStub, policy terms.Policy) *OAuthService {
 	endpoint := oauth2.Endpoint{AuthURL: "https://oauth.fake.test/auth", TokenURL: fakeTokenURL}
 	return NewOAuthService(repo, &config.OAuthConfig{
 		Google: &oauth2.Config{ClientID: "id", ClientSecret: "secret", Endpoint: endpoint},
 		GitHub: &oauth2.Config{ClientID: "id", ClientSecret: "secret", Endpoint: endpoint},
-	}, nil)
+	}, nil, policy)
 }
 
 // wantLogin は成功したときの期待。どのユーザーで、どの経路（新規作成・紐付け・既存）でログインしたか。
@@ -167,7 +168,7 @@ func checkLogin(t *testing.T, provider string, userToken, adminToken string, got
 		want := w.created
 		if got.Email != want.Email || got.Name != want.Name || got.OAuthProvider != want.OAuthProvider ||
 			got.OAuthID != want.OAuthID || got.AvatarURL != want.AvatarURL || got.OrganizationID != want.OrganizationID ||
-			got.IsAdmin || got.IsGuest {
+			got.IsAdmin || got.IsGuest || got.TermsInitialPending != want.TermsInitialPending {
 			t.Errorf("作ったユーザー = %+v\nwant %+v", got, want)
 		}
 	case w.linked != nil:
@@ -198,15 +199,17 @@ func TestHandleGoogleCallback(t *testing.T) {
 		tenant    uint
 		wantErr   string
 		want      wantLogin
+		policy    terms.Policy
 	}{
 		{
 			name:      "新規ユーザーを作る（テナントの組織IDを引き継ぐ）",
 			responses: map[string]fakeResponse{fakeTokenURL: okToken, googleUserInfoURL: {200, verified}},
 			repo:      &oauthUserRepoStub{},
 			tenant:    7,
+			policy:    terms.NewPolicy("2026-12-21", "テスト本文", false),
 			want: wantLogin{userID: 100, email: "new@example.com", created: &models.User{
 				Email: "new@example.com", Name: "新規", OAuthProvider: "google", OAuthID: "g-1",
-				AvatarURL: "https://img/p.png", OrganizationID: 7,
+				AvatarURL: "https://img/p.png", OrganizationID: 7, TermsInitialPending: true,
 			}},
 		},
 		{
@@ -349,7 +352,7 @@ func TestHandleGoogleCallback(t *testing.T) {
 			t.Setenv("ADMIN_SECRET", adminSecret)
 			fake := &fakeProvider{t: t, responses: tc.responses}
 
-			resp, err := newOAuthTestService(tc.repo).HandleGoogleCallback(fake.ctx(), "code", tc.tenant)
+			resp, err := newOAuthTestService(tc.repo, tc.policy).HandleGoogleCallback(fake.ctx(), "code", tc.tenant)
 			fake.checkBodies(t)
 
 			if tc.wantErr != "" {
@@ -384,15 +387,17 @@ func TestHandleGitHubCallback(t *testing.T) {
 		tenant    uint
 		wantErr   string
 		want      wantLogin
+		policy    terms.Policy
 	}{
 		{
 			name:      "公開メールで新規ユーザーを作り、名前が無ければ login を使う",
 			responses: map[string]fakeResponse{fakeTokenURL: okToken, githubUserURL: {200, publicEmail}},
 			repo:      &oauthUserRepoStub{},
 			tenant:    7,
+			policy:    terms.NewPolicy("2026-12-21", "テスト本文", false),
 			want: wantLogin{userID: 100, email: "octo@example.com", created: &models.User{
 				Email: "octo@example.com", Name: "octo", OAuthProvider: "github", OAuthID: "42",
-				AvatarURL: "https://img/octo.png", OrganizationID: 7,
+				AvatarURL: "https://img/octo.png", OrganizationID: 7, TermsInitialPending: true,
 			}},
 		},
 		{
@@ -593,7 +598,7 @@ func TestHandleGitHubCallback(t *testing.T) {
 			t.Setenv("ADMIN_SECRET", adminSecret)
 			fake := &fakeProvider{t: t, responses: tc.responses}
 
-			resp, err := newOAuthTestService(tc.repo).HandleGitHubCallback(fake.ctx(), "code", tc.tenant)
+			resp, err := newOAuthTestService(tc.repo, tc.policy).HandleGitHubCallback(fake.ctx(), "code", tc.tenant)
 			fake.checkBodies(t)
 
 			if tc.wantErr != "" {
@@ -627,7 +632,7 @@ func TestHandleGitHubCallback_本番で鍵未設定ならログインを失敗�
 		githubUserURL: {200, `{"id":42,"login":"octo","name":"Octo","email":"octo@example.com"}`},
 	}}
 	repo := &oauthUserRepoStub{}
-	s := newOAuthTestService(repo)
+	s := newOAuthTestService(repo, terms.Policy{})
 	s.githubService = &github.GitHubService{}
 
 	_, err := s.HandleGitHubCallback(fake.ctx(), "code", 0)
@@ -642,7 +647,7 @@ func TestHandleGitHubCallback_本番で鍵未設定ならログインを失敗�
 }
 
 func TestAuthURLs_CarryState(t *testing.T) {
-	svc := newOAuthTestService(&oauthUserRepoStub{})
+	svc := newOAuthTestService(&oauthUserRepoStub{}, terms.Policy{})
 	for name, u := range map[string]string{
 		"google": svc.GetGoogleAuthURL("state-123"),
 		"github": svc.GetGitHubAuthURL("state-123"),

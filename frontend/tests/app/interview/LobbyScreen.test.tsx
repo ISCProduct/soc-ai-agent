@@ -139,8 +139,7 @@ describe('LobbyScreen', () => {
 
     const footer = screen.getByRole('contentinfo')
     const links = Array.from(footer.querySelectorAll('a'))
-    expect(links.map((a) => a.getAttribute('href'))).toEqual(['/privacy'])
-    expect(footer.textContent).not.toContain('利用規約')
+    expect(links.map((a) => a.getAttribute('href'))).toEqual(['/terms', '/privacy'])
     expect(footer.textContent).not.toContain('ヘルプ')
   })
 
