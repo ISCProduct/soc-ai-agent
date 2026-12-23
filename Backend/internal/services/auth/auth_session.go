@@ -103,8 +103,8 @@ func (s *AuthService) Login(req LoginRequest, tenantOrgID uint) (*AuthResponse, 
 			return nil, errors.New("email_not_verified")
 		}
 
-		// 10日以上ログインなし → 再認証
-		if user.LastLoginAt != nil && time.Since(*user.LastLoginAt) > config.ReVerificationInactiveDuration {
+		// 本人と最後に確かめてから 10 日以上空いた → 再認証
+		if confirmed := lastConfirmedAt(user); confirmed != nil && time.Since(*confirmed) > config.ReVerificationInactiveDuration {
 			tokenBytes := make([]byte, 24)
 			if _, err := rand.Read(tokenBytes); err != nil {
 				return nil, fmt.Errorf("failed to generate re-verification token: %w", err)
@@ -260,4 +260,18 @@ func (s *AuthService) LogoutSession(refreshToken string) error {
 		return nil
 	}
 	return s.refreshTokens.Revoke(refreshToken)
+}
+
+// lastConfirmedAt は、本人と最後に確かめた時刻を返す。最終ログインと、メールの確認（再確認を含む）のうち新しいほう。
+// 再確認を済ませても最終ログイン時刻は書かないので、メールの確認の時刻も見ないと、次のログインでまた再確認を
+// 求めてしまう（SOCAIAGENT-1046）。まだ一度もログインしていない（最終ログインが無い）なら nil を返し、
+// 今までどおり再確認を求めない。
+func lastConfirmedAt(user *models.User) *time.Time {
+	if user.LastLoginAt == nil {
+		return nil
+	}
+	if user.EmailVerifiedAt != nil && user.EmailVerifiedAt.After(*user.LastLoginAt) {
+		return user.EmailVerifiedAt
+	}
+	return user.LastLoginAt
 }

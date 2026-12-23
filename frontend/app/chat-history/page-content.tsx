@@ -77,7 +77,7 @@ export default function PageContent() {
     return (
       <Container maxWidth="md" sx={{ py: 4 }}>
         <Paper sx={{ p: 4, textAlign: 'center' }}>
-          <Typography variant="h6" color="error" gutterBottom>
+          <Typography variant="h6" component="h2" color="error" gutterBottom>
             認証エラー
           </Typography>
           <Typography color="text.secondary" sx={{ mb: 2 }}>

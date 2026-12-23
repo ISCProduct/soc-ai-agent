@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"Backend/domain/repository"
 	"Backend/internal/controllers/httpapi"
 	"Backend/internal/models"
 	"Backend/internal/services/companyportal"
@@ -20,7 +21,7 @@ type studentScoutService interface {
 	Accept(ctx context.Context, userID, scoutID uint, shareEmail bool) (*models.Scout, error)
 	Decline(userID, scoutID uint) (*models.Scout, error)
 	BlockCompany(userID, companyID uint) error
-	ListBlockedCompanyIDs(userID uint) ([]uint, error)
+	ListBlockedCompanies(ctx context.Context, userID uint) ([]repository.BlockedCompany, error)
 	ContactShareEnabledFor(userID uint) (bool, error)
 }
 
@@ -44,6 +45,13 @@ type studentScoutItem struct {
 	CreatedAt string `json:"created_at"`
 	// ContactSharedAt はこの企業へメールアドレスを開示した日時。未開示なら null。
 	ContactSharedAt *string `json:"contact_shared_at"`
+}
+
+// blockedCompanyItem はブロック中の企業（SOCAIAGENT-1019）。企業の情報は ID と企業名だけ返す。
+// 名前が取れない企業は空文字で、画面側で「退会した企業」と出す。
+type blockedCompanyItem struct {
+	ID   uint   `json:"id"`
+	Name string `json:"name"`
 }
 
 func formatOptionalTime(t *time.Time) *string {
@@ -86,18 +94,26 @@ func (c *StudentScoutController) List(ctx echo.Context) error {
 	for i := range items {
 		out[i] = toStudentScoutItem(items[i])
 	}
-	blocked, err := c.scouts.ListBlockedCompanyIDs(userID)
+	blocked, err := c.scouts.ListBlockedCompanies(ctx.Request().Context(), userID)
 	if err != nil {
 		return mapStudentScoutError(err)
+	}
+	blockedIDs := make([]uint, len(blocked))
+	blockedItems := make([]blockedCompanyItem, len(blocked))
+	for i, b := range blocked {
+		blockedIDs[i] = b.ID
+		blockedItems[i] = blockedCompanyItem{ID: b.ID, Name: b.Name}
 	}
 	shareEnabled, err := c.scouts.ContactShareEnabledFor(userID)
 	if err != nil {
 		return mapStudentScoutError(err)
 	}
 	return ctx.JSON(http.StatusOK, map[string]any{
-		"items":               out,
-		"total":               total,
-		"blocked_company_ids": blocked,
+		"items": out,
+		"total": total,
+		// blocked_company_ids は古い画面のために残す。今の画面は企業名つきの blocked_companies を使う（SOCAIAGENT-1019）
+		"blocked_company_ids": blockedIDs,
+		"blocked_companies":   blockedItems,
 		// 承諾時にメール開示の同意欄を出すか（SOCAIAGENT-897）。ゲストには出さない。
 		"contact_share_enabled": shareEnabled,
 	})
