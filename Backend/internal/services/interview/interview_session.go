@@ -133,20 +133,23 @@ func (s *InterviewService) FinishSession(userID uint, sessionID uint) (*Intervie
 	}
 	session.Status = "finished"
 	s.capacityGate.Release(context.Background(), sessionID, session.OrganizationID)
-	if s.realtimeUsageService != nil {
-		if durationSec, cost, err := s.realtimeUsageService.CloseSession(sessionID, *session.EndedAt, nil); err == nil && durationSec >= 0 {
-			session.EstimatedCostUSD = cost
-		} else {
-			session.EstimatedCostUSD = s.estimateCost(session.StartedAt, session.EndedAt)
-		}
-	} else {
-		session.EstimatedCostUSD = s.estimateCost(session.StartedAt, session.EndedAt)
-	}
+	session.EstimatedCostUSD = s.finishCost(sessionID, session.StartedAt, *session.EndedAt)
 	if err := s.sessionRepo.Update(session); err != nil {
 		return nil, err
 	}
 	s.enqueueReportGeneration(sessionID)
 	return toSessionResponse(session), nil
+}
+
+// finishCost は終了時の費用推定。Realtime の実測があればそれを使い、無ければ時間から見積もる。
+// 学生の終了と期限切れの定期処理（SOCAIAGENT-1061）で共用する。
+func (s *InterviewService) finishCost(sessionID uint, startedAt *time.Time, endedAt time.Time) float64 {
+	if s.realtimeUsageService != nil {
+		if durationSec, cost, err := s.realtimeUsageService.CloseSession(sessionID, endedAt, nil); err == nil && durationSec >= 0 {
+			return cost
+		}
+	}
+	return s.estimateCost(startedAt, &endedAt)
 }
 
 // EnsureSessionOwnership はセッションが userID の所有物（または管理者操作）であることを検証する。

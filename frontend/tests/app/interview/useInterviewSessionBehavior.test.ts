@@ -31,7 +31,7 @@ const vadEnabled = () => (globalThis as { __mockVadEnabled?: boolean }).__mockVa
 import { useInterviewClock } from '@/app/interview/hooks/useInterviewClock'
 import { useInterviewMedia, type InterviewMedia } from '@/app/interview/hooks/useInterviewMedia'
 import type { InterviewCompany, InterviewStatus, Position } from '@/app/interview/types'
-import { FINISH_FAILED_MESSAGE, FORCED_STOP_MESSAGE } from '@/app/interview/finishOutcome'
+import { FINISH_FAILED_MESSAGE, FORCED_STOP_MESSAGE, NO_ANSWER_REPORT_MESSAGE } from '@/app/interview/finishOutcome'
 import type { User } from '@/lib/auth'
 
 type FakeResponse = {
@@ -468,6 +468,118 @@ describe('useInterviewSession の挙動', () => {
     expect(setStatus).toHaveBeenLastCalledWith('finished')
     expect(result.current.errorMessage).not.toBe('network')
     expect((media.stopStream as jest.Mock).mock.calls.length).toBe(stopCalls)
+
+    unmount()
+  })
+
+  const keepaliveFinishes = (inits: Array<{ url: string; init?: RequestInit }>) =>
+    inits.filter(c => c.url.endsWith('/finish') && c.init?.keepalive === true)
+
+  it('面接中にページを離れると、終了APIを keepalive で1回だけ送る（SOCAIAGENT-1061）', async () => {
+    const inits: Array<{ url: string; init?: RequestInit }> = []
+    route = (url, init) => { inits.push({ url, init }); return undefined }
+    const { result, unmount } = renderSession(fakeMedia())
+    await act(async () => { await result.current.handleJoin() })
+
+    act(() => { window.dispatchEvent(new Event('pagehide')) })
+    act(() => { window.dispatchEvent(new Event('pagehide')) })
+
+    const sent = keepaliveFinishes(inits)
+    expect(sent).toHaveLength(1)
+    expect(sent[0].url).toBe('/api/bff/interviews/1/finish')
+    expect(sent[0].init?.method).toBe('POST')
+    // 認証は Cookie を middleware が X-User-Token に載せ替える。同一オリジンで Cookie を送る
+    expect(sent[0].init?.credentials).toBe('same-origin')
+    expect(JSON.parse(String(sent[0].init?.body))).toEqual({ user_id: 7 })
+
+    unmount()
+  })
+
+  it('終了処理中にページを離れても、keepalive の終了は送らない（SOCAIAGENT-1061）', async () => {
+    const inits: Array<{ url: string; init?: RequestInit }> = []
+    route = (url, init) => { inits.push({ url, init }); return undefined }
+    const media = fakeMedia()
+    let releaseVideo: (b: Blob | null) => void = () => {}
+    ;(media.stopAndCollectVideoBlob as jest.Mock).mockImplementation(() => new Promise((r) => { releaseVideo = r }))
+    const { result, unmount } = renderSession(media)
+    await act(async () => { await result.current.handleJoin() })
+
+    let stop: Promise<void> = Promise.resolve()
+    await act(async () => { stop = result.current.handleStop() })
+    act(() => { window.dispatchEvent(new Event('pagehide')) })
+    await act(async () => { releaseVideo(null); await stop })
+
+    expect(keepaliveFinishes(inits)).toHaveLength(0)
+    expect(calls.filter(u => u.endsWith('/interviews/1/finish'))).toHaveLength(1)
+
+    unmount()
+  })
+
+  it('「再接続する」は元のセッションを終了してから新しいセッションを作る（SOCAIAGENT-1061）', async () => {
+    let startCount = 0
+    route = (url) => {
+      if (url.endsWith('/interviews/1/start')) {
+        startCount += 1
+        if (startCount === 1) return jsonResponse({ error: 'x' }, false)
+      }
+      return undefined
+    }
+    const { result, unmount } = renderSession(fakeMedia())
+    await act(async () => { await result.current.handleJoin() })
+    expect(setStatus).toHaveBeenLastCalledWith('error')
+
+    const before = calls.length
+    await act(async () => { await result.current.handleReconnect() })
+
+    const after = calls.slice(before).filter(u => !u.includes('/api/auth/session'))
+    const finishIdx = after.findIndex(u => u.endsWith('/interviews/1/finish'))
+    const createIdx = after.findIndex(u => /\/interviews$/.test(u))
+    expect(finishIdx).toBeGreaterThan(-1)
+    expect(finishIdx).toBeLessThan(createIdx)
+    expect(setStatus).toHaveBeenLastCalledWith('connected')
+
+    unmount()
+  })
+
+  it('再接続で元のセッションの終了が失敗しても、新しいセッションは作る（SOCAIAGENT-1061）', async () => {
+    let failStart = true
+    route = (url) => {
+      if (url.endsWith('/interviews/1/start') && failStart) { failStart = false; return jsonResponse({ error: 'x' }, false) }
+      if (url.endsWith('/interviews/1/finish')) return jsonResponse({ error: 'x' }, false)
+      return undefined
+    }
+    const { result, unmount } = renderSession(fakeMedia())
+    await act(async () => { await result.current.handleJoin() })
+    const before = calls.length
+
+    await act(async () => { await result.current.handleReconnect() })
+
+    expect(calls.slice(before).some(u => /\/interviews$/.test(u))).toBe(true)
+    expect(setStatus).toHaveBeenLastCalledWith('connected')
+
+    unmount()
+  })
+
+  it('エラー画面で回答0件のまま終了したら、終了APIは呼ぶがレポートは待たず、作られない旨を出す（SOCAIAGENT-1061）', async () => {
+    route = (url) => (url.endsWith('/interviews/1/start') ? jsonResponse({ error: 'x' }, false) : undefined)
+    const fakeMediaStable = fakeMedia()
+    const { result, rerender, unmount } = renderHook(
+      ({ status }: { status: InterviewStatus }) => useInterviewSession({
+        user, interviewCompany, companyQuestionHints: [], selectedPosition, media: fakeMediaStable, status, setStatus,
+      }),
+      { initialProps: { status: 'connecting' as InterviewStatus } },
+    )
+    await act(async () => { await result.current.handleJoin() })
+    rerender({ status: 'error' })
+
+    await act(async () => { await result.current.handleStop() })
+    await flush()
+
+    expect(calls.some(u => u.endsWith('/interviews/1/finish'))).toBe(true)
+    expect(calls.some(isDetail)).toBe(false)
+    expect(result.current.reportStatus).toBe('idle')
+    expect(result.current.errorMessage).toBe(NO_ANSWER_REPORT_MESSAGE)
+    expect(setStatus).toHaveBeenLastCalledWith('finished')
 
     unmount()
   })
