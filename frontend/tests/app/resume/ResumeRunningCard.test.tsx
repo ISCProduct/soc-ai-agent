@@ -32,6 +32,11 @@ describe('ResumeRunningCard', () => {
     expect(screen.getByText('指摘は作成中です。このまま少しお待ちください。')).toBeInTheDocument()
   })
 
+  it('先出しのスコア欄は status として読み上げ対象になる', () => {
+    renderCard({ stage: 2, percent: 70 }, { score: 90, summary: '具体性が高い書類です' })
+    expect(screen.getByRole('status')).toHaveTextContent('具体性が高い書類です')
+  })
+
   it('先出しが無いときはスコアの欄を出さない', () => {
     renderCard({ stage: 2, percent: 70 })
     expect(screen.queryByText('指摘は作成中です。このまま少しお待ちください。')).not.toBeInTheDocument()

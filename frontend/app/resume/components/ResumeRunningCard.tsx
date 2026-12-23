@@ -151,7 +151,7 @@ export function ResumeRunningCard({ progress, earlyScore = null, fileName, targe
           )}
         </Box>
         {earlyScore && (
-          <Box sx={{ width: '100%', px: 2.5, py: 2, bgcolor: UI.tint, border: `1px solid ${UI.rule}`, borderRadius: '8px' }}>
+          <Box role="status" sx={{ width: '100%', px: 2.5, py: 2, bgcolor: UI.tint, border: `1px solid ${UI.rule}`, borderRadius: '8px' }}>
             <Stack direction="row" alignItems="flex-end" spacing={0.5}>
               <Typography variant="h3" component="p" sx={{ lineHeight: 1.2, fontWeight: 700, color: UI.ink }}>{earlyScore.score}</Typography>
               <Typography variant="caption" component="p" sx={{ lineHeight: 2.55, color: UI.inkSoft }}>/100</Typography>
