@@ -590,7 +590,10 @@ func (s *ResumeService) ReviewDocumentStream(ctx context.Context, documentID uin
 	ragReport := s.streamRAGReport(ctx, w, text, companyName, jobTitle, doc.UserID)
 
 	// スコア・指摘事項を生成
-	review, items, err := s.buildReviewScoreItems(ctx, masked, companyName, jobTitle, candidateType, ragReport)
+	// スコアと総評は指摘より先に画面へ出す（SOCAIAGENT-1026）
+	review, items, err := s.buildReviewWithEarlyScore(ctx, masked, companyName, jobTitle, candidateType, ragReport, func(e *earlyScore) {
+		sendEvent(map[string]any{"type": "score", "score": e.Overall, "summary": e.Summary})
+	})
 	if err != nil {
 		log.Printf("resume_review_stream: build score failed: %v", err)
 		sendEvent(map[string]any{"type": "error", "message": reviewScoreErrorMessage(err)})

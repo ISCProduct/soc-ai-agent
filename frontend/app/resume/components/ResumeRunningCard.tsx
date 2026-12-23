@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Box, ButtonBase, Stack, Typography } from '@mui/material'
 import CheckIcon from '@mui/icons-material/Check'
 import { UI } from '@/lib/design/tokens'
-import type { ReviewProgress } from '../types'
+import type { EarlyScore, ReviewProgress } from '../types'
 import { nextDisplayPercent } from '../utils'
 
 /** Backend の progress.stage（0〜3）と同じ並び */
@@ -23,6 +23,8 @@ export function formatElapsed(seconds: number): string {
 
 type ResumeRunningCardProps = {
   progress: ReviewProgress | null
+  /** 指摘より先に届くスコアと総評。届くまでは null */
+  earlyScore?: EarlyScore | null
   fileName: string
   targetLabel: string
   candidateLabel: string
@@ -64,7 +66,7 @@ function StageRow({ index, current }: { index: number; current: number }) {
  * レビュー中。進み具合（％・段階）、経過時間と目安、中止の手段を出す。
  * ％は Backend が処理の節目ごとに送る目安で、実測の進捗ではない。受け取る前は 0% から始める。
  */
-export function ResumeRunningCard({ progress, fileName, targetLabel, candidateLabel, onCancel }: ResumeRunningCardProps) {
+export function ResumeRunningCard({ progress, earlyScore = null, fileName, targetLabel, candidateLabel, onCancel }: ResumeRunningCardProps) {
   const [elapsed, setElapsed] = useState(0)
   useEffect(() => {
     const startedAt = Date.now()
@@ -148,6 +150,18 @@ export function ResumeRunningCard({ progress, fileName, targetLabel, candidateLa
             </Box>
           )}
         </Box>
+        {earlyScore && (
+          <Box sx={{ width: '100%', px: 2.5, py: 2, bgcolor: UI.tint, border: `1px solid ${UI.rule}`, borderRadius: '8px' }}>
+            <Stack direction="row" alignItems="flex-end" spacing={0.5}>
+              <Typography variant="h3" component="p" sx={{ lineHeight: 1.2, fontWeight: 700, color: UI.ink }}>{earlyScore.score}</Typography>
+              <Typography variant="caption" component="p" sx={{ lineHeight: 2.55, color: UI.inkSoft }}>/100</Typography>
+            </Stack>
+            {earlyScore.summary && (
+              <Typography variant="body1" sx={{ mt: 1, color: UI.ink, overflowWrap: 'anywhere' }}>{earlyScore.summary}</Typography>
+            )}
+            <Typography variant="caption" component="p" sx={{ mt: 1, color: UI.inkSoft }}>指摘は作成中です。このまま少しお待ちください。</Typography>
+          </Box>
+        )}
         <Stack component="ol" sx={{ width: '100%', listStyle: 'none', m: 0, p: 0 }}>
           {REVIEW_STAGES.map((label, i) => (
             <StageRow key={label} index={i} current={stage} />

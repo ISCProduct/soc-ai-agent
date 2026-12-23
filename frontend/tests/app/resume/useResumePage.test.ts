@@ -308,6 +308,23 @@ describe('useResumePage handleReview のストリーム中断 (SOCAIAGENT-664)',
     expect(result.current.reviewProgress).toEqual({ stage: 3, percent: 100 })
   })
 
+  it('score を受け取ったら、complete の前にスコアと総評を保持する（SOCAIAGENT-1026）', async () => {
+    const result = await setup(() => sse({ type: 'score', score: 90, summary: '先出しの総評' }))
+    await act(async () => {
+      await result.current.handleReview()
+    })
+    expect(result.current.earlyScore).toEqual({ score: 90, summary: '先出しの総評' })
+    expect(result.current.review).toBeNull()
+  })
+
+  it('score の値が数値でなければ無視する', async () => {
+    const result = await setup(() => sse({ type: 'score', score: 'x', summary: 'a' }))
+    await act(async () => {
+      await result.current.handleReview()
+    })
+    expect(result.current.earlyScore).toBeNull()
+  })
+
   it('stage や percent が無い progress は無視する', async () => {
     const result = await setup(() => sse({ type: 'progress', stage: 1, percent: 30 }, { type: 'progress', message: '企業情報を確認しています' }))
     await act(async () => {

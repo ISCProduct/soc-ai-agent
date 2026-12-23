@@ -5,7 +5,7 @@ import { useSearchParams } from 'next/navigation'
 import { authService } from '@/lib/auth'
 import { userFacingApiMessage } from '@/lib/user-facing-error'
 import type { WeightScore } from '@/components/feedback/ScoreUpdateBanner'
-import type { CompanyCandidate, ReviewProgress, ReviewResult } from '../types'
+import type { CompanyCandidate, EarlyScore, ReviewProgress, ReviewResult } from '../types'
 import {
   isAnnotatedPdfResponse,
   mapDbCompanyResults,
@@ -68,6 +68,7 @@ export function useResumePage() {
   const [reviewError, setReviewError] = useState('')
   const [reviewInterrupted, setReviewInterrupted] = useState(false)
   const [reviewProgress, setReviewProgress] = useState<ReviewProgress | null>(null)
+  const [earlyScore, setEarlyScore] = useState<EarlyScore | null>(null)
   // 応募先の決め方: 企業を選ぶ / 職種だけで見る
   const [targetMode, setTargetMode] = useState<'company' | 'job'>('company')
   const jobTitle = targetMode === 'company' ? companyJobTitle : jobOnlyTitle
@@ -357,6 +358,7 @@ export function useResumePage() {
     setRagReport('')
     setScoresAfter(null)
     setReviewProgress(null)
+    setEarlyScore(null)
     setReviewLoading(true)
 
     if (userId && sessionId) {
@@ -433,6 +435,8 @@ export function useResumePage() {
             message?: string
             stage?: number
             percent?: number
+            score?: number
+            summary?: string
           }
           try {
             data = JSON.parse(line.slice(6))
@@ -446,6 +450,11 @@ export function useResumePage() {
               const next = { stage: data.stage as number, percent: Math.round(Math.min(100, Math.max(0, data.percent as number))) }
               // 届く順が前後しても、％と段階は逆戻りさせない
               setReviewProgress((prev) => (prev && (next.percent < prev.percent || next.stage < prev.stage) ? prev : next))
+            }
+          } else if (data.type === 'score') {
+            // 指摘より先に届く。数値でなければ捨て、complete を待つ
+            if (typeof data.score === 'number' && Number.isFinite(data.score)) {
+              setEarlyScore({ score: data.score, summary: data.summary ?? '' })
             }
           } else if (data.type === 'chunk') {
             setRagReport((prev) => prev + (data.text ?? ''))
@@ -563,6 +572,7 @@ export function useResumePage() {
     reviewError,
     reviewInterrupted,
     reviewProgress,
+    earlyScore,
     targetMode,
     chooseTargetMode,
     selectFile,
