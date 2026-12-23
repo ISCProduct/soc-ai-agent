@@ -358,6 +358,10 @@ GET /api/schedule/export/ics
 GET /api/scheduling/:token
 POST /api/scheduling/:token/confirm
 GET /api/technologies
+POST /api/terms/consent
+GET /api/terms/current
+GET /api/terms/document
+GET /api/terms/status
 GET /api/user/ai-budget
 GET /api/user/consultations
 POST /api/user/consultations

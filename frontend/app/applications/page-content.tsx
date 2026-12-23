@@ -252,7 +252,7 @@ function ApplicationsContent() {
               <CardContent>
                 <Stack direction="row" justifyContent="space-between" alignItems="flex-start" flexWrap="wrap" gap={1}>
                   <Box sx={{ minWidth: 0, flex: 1 }}>
-                    <Typography variant="h6" fontWeight="bold">
+                    <Typography variant="h6" component="h2" fontWeight="bold">
                       {app.company_name}
                     </Typography>
                     <Typography variant="body2" color="text.secondary">

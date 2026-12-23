@@ -413,6 +413,8 @@ components:
         certifications_acquired: { type: string }
         certifications_in_progress: { type: string }
         registration_token: { type: string }
+        terms_version: { type: string, format: date, description: 利用規約を公開している場合は現行版を指定する }
+        privacy_version: { type: string, format: date, description: 利用規約を公開している場合は現行版を指定する }
         promote_guest:
           type: boolean
           description: |
@@ -4525,6 +4527,8 @@ paths:
       description: |
         `is_admin`（管理者権限）と `is_staff`（職員ロール= users.role を staff にする）は
         権限の付与/剥奪にあたるため、無制限管理者のみ変更可能（担当校を持つ制限adminは403）。
+        担当校を持つ制限adminの編集は、担当校かを確かめたときの所属（学園・学校）のままの利用者にだけ保存する。
+        保存までに所属が変わっていたら保存せず 409（SOCAIAGENT-1051）。
       security: [{ adminAuth: [] }]
       parameters:
         - in: path
@@ -4548,6 +4552,8 @@ paths:
           description: 成功
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "409":
+          description: 保存しなかった。読んだ後に退会した、または（制限adminの編集で）所属が変わった
     delete:
       tags: [admin-users]
       summary: 利用者を削除
@@ -6233,6 +6239,87 @@ paths:
           description: 成功
         "401": { $ref: "#/components/responses/Unauthorized" }
 
+  /api/terms/current:
+    get:
+      tags: [auth]
+      summary: 公開中の利用規約とプライバシーポリシーの版を取得する
+      security: []
+      responses:
+        "200":
+          description: 現行の版と登録時の同意要否
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [terms_version, privacy_version, registration_required]
+                properties:
+                  terms_version: { type: string, description: 施行日 (YYYY-MM-DD)。公開前は空文字 }
+                  privacy_version: { type: string, format: date }
+                  registration_required: { type: boolean }
+
+  /api/terms/document:
+    get:
+      tags: [auth]
+      summary: 利用規約の本文を取得する
+      security: []
+      responses:
+        "200":
+          description: 公開前は施行日と本文が空文字
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [terms_version, body]
+                properties:
+                  terms_version: { type: string }
+                  body: { type: string, description: プレーンテキストの本文 }
+
+  /api/terms/status:
+    get:
+      tags: [auth]
+      summary: 認証済みアカウントの再同意要否を取得する
+      security: [{ userToken: [] }, { companyCookie: [] }]
+      responses:
+        "200":
+          description: 現行の版と再同意の要否
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [terms_version, privacy_version, required]
+                properties:
+                  terms_version: { type: string }
+                  privacy_version: { type: string, format: date }
+                  required: { type: boolean }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503":
+          description: 同意状況の取得に失敗
+
+  /api/terms/consent:
+    post:
+      tags: [auth]
+      summary: 認証した本人の現行版への同意を記録する
+      security: [{ userToken: [] }, { companyCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [terms_version, privacy_version]
+              properties:
+                terms_version: { type: string, format: date }
+                privacy_version: { type: string, format: date }
+      responses:
+        "204":
+          description: 同意を保存した。同じ版への再送では既存の日時を保持する
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: 同意対象外のアカウント
+        "409":
+          description: 公開前または現行版と不一致
+
   /api/technologies:
     get:
       tags: [user]
@@ -6501,6 +6588,8 @@ paths:
         `limit` と `offset` でページを送る。
         各項目の `contact_shared_at` はその企業へメールを開示した日時（未開示は null）。
         `contact_share_enabled` が false（機能無効・ゲスト）の間は承諾時の開示同意を受け付けない。
+        `blocked_companies` は本人がブロックした企業（`id` と `name` だけ）をブロックした順に返す。
+        企業名が取れない企業は `name` が空文字。`blocked_company_ids` は互換のため残している（同じ企業の ID だけ）。
       security: [{ userToken: [] }]
       responses:
         "200":
@@ -6932,6 +7021,20 @@ paths:
         審査前でもアカウントは作れる。学生検索とスカウトは `is_verified` が true になるまで使えない。
         IP 単位でログインと同じレート制限がかかる。
       security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [company_name, name, email, password]
+              properties:
+                company_name: { type: string }
+                name: { type: string }
+                email: { type: string, format: email }
+                password: { type: string, format: password }
+                terms_version: { type: string, format: date, description: 利用規約を公開している場合は現行版を指定する }
+                privacy_version: { type: string, format: date, description: 利用規約を公開している場合は現行版を指定する }
       responses:
         "201":
           description: 登録した
@@ -6969,6 +7072,19 @@ paths:
 
         追加の担当者は学校側の管理者、または既存の owner からの招待で入る。企業自身の初回登録は `/register`。
       security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, password]
+              properties:
+                token: { type: string }
+                password: { type: string, format: password }
+                name: { type: string }
+                terms_version: { type: string, format: date, description: 利用規約を公開している場合は現行版を指定する }
+                privacy_version: { type: string, format: date, description: 利用規約を公開している場合は現行版を指定する }
       responses:
         "200":
           description: 受諾した

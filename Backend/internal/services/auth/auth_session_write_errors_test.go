@@ -82,10 +82,15 @@ func loginTestUser(t *testing.T, cost int, lastLogin *time.Time) *models.User {
 	if err != nil {
 		t.Fatalf("hash: %v", err)
 	}
-	now := time.Now()
+	// メールの確認は最終ログインより前にする。確認が最終ログインより後なのは再確認を済ませた直後だけで、
+	// そのときは再確認を求めない（SOCAIAGENT-1046）
+	verified := time.Now()
+	if lastLogin != nil {
+		verified = lastLogin.Add(-time.Hour)
+	}
 	return &models.User{
 		ID: 1, Email: "user@example.com", Password: string(hash), Name: "User",
-		TargetLevel: "新卒", EmailVerifiedAt: &now, LastLoginAt: lastLogin,
+		TargetLevel: "新卒", EmailVerifiedAt: &verified, LastLoginAt: lastLogin,
 	}
 }
 
