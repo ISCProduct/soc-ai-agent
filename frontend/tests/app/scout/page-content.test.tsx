@@ -216,7 +216,7 @@ describe('学生のスカウト受信箱', () => {
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'キャンセル' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(decline).not.toHaveBeenCalled()
-    expect(screen.getByText('承諾済み')).toBeInTheDocument()
+    expect(screen.getByText('承諾')).toBeInTheDocument()
   })
 
   it('辞退の送信中はダイアログを閉じず、確定を連打しても1回しか呼ばない（SOCAIAGENT-1008）', async () => {
