@@ -27,7 +27,7 @@ import { PageContainer } from '@/components/admin/PageContainer'
 import { PageLoading } from '@/components/common/PageLoading'
 import { MarkLabel } from '@/components/company-portal/MarkLabel'
 import { memberMark, reviewMark } from '@/lib/company/marks'
-import { companyAuthService } from '@/lib/company/auth'
+import { companyAuthService, isCompanyAuthExpired } from '@/lib/company/auth'
 import {
   companyNameChangeNotice,
   companyProfileService,
@@ -96,9 +96,13 @@ export default function CompanyPortalSettingsPage() {
         setMyUserId(me.company_user_id)
         return load()
       })
-      .catch(() => {
-        companyAuthService.logout()
-        router.replace('/company-portal/sign-in')
+      .catch((e) => {
+        if (isCompanyAuthExpired(e)) {
+          companyAuthService.logout()
+          router.replace('/company-portal/sign-in')
+          return
+        }
+        setError(e instanceof Error ? e.message : 'ログイン状態を確認できませんでした')
       })
       .finally(() => setLoading(false))
   }, [router, load])

@@ -22,7 +22,7 @@ import { PageContainer } from '@/components/admin/PageContainer'
 import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ListSkeleton } from '@/components/common/ListSkeleton'
-import { companyAuthService } from '@/lib/company/auth'
+import { companyAuthService, isCompanyAuthExpired } from '@/lib/company/auth'
 import {
   companyInterviewQuestionService,
   type CompanyInterviewQuestion,
@@ -78,9 +78,13 @@ export default function CompanyPortalInterviewQuestionsPage() {
         setIsOwner(me.role === 'owner')
         return load()
       })
-      .catch(() => {
-        companyAuthService.logout()
-        router.replace('/company-portal/sign-in')
+      .catch((e) => {
+        if (isCompanyAuthExpired(e)) {
+          companyAuthService.logout()
+          router.replace('/company-portal/sign-in')
+        } else {
+          setLoadError(e instanceof Error ? e.message : 'ログイン状態を確認できませんでした')
+        }
         setLoading(false)
       })
   }, [router, load])

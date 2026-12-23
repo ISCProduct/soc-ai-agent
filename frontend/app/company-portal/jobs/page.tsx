@@ -26,7 +26,7 @@ import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { PageLoading } from '@/components/common/PageLoading'
 import { MarkLabel } from '@/components/company-portal/MarkLabel'
 import { jobPublishMark } from '@/lib/company/marks'
-import { companyAuthService } from '@/lib/company/auth'
+import { companyAuthService, isCompanyAuthExpired } from '@/lib/company/auth'
 import { companyJobService, isPublished, type CompanyJob, type JobInput } from '@/lib/company/jobs'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ListSkeleton } from '@/components/common/ListSkeleton'
@@ -82,9 +82,13 @@ export default function CompanyPortalJobsPage() {
         setIsOwner(me.role === 'owner')
         return load()
       })
-      .catch(() => {
-        companyAuthService.logout()
-        router.replace('/company-portal/sign-in')
+      .catch((e) => {
+        if (isCompanyAuthExpired(e)) {
+          companyAuthService.logout()
+          router.replace('/company-portal/sign-in')
+          return
+        }
+        setError(e instanceof Error ? e.message : 'ログイン状態を確認できませんでした')
       })
       .finally(() => setLoading(false))
   }, [router, load])

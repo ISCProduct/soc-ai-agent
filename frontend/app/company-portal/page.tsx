@@ -6,7 +6,7 @@ import { Alert, Box, Button, Paper, Stack, Typography } from '@mui/material'
 import { PageContainer } from '@/components/admin/PageContainer'
 import { PageLoading } from '@/components/common/PageLoading'
 import { PipelineBand, pipelineTotal } from '@/components/company-portal/PipelineBand'
-import { companyAuthService } from '@/lib/company/auth'
+import { companyAuthService, isCompanyAuthExpired } from '@/lib/company/auth'
 import { companyApplicationService, type CompanyDashboard } from '@/lib/company/applications'
 import { nextCompanyAction } from '@/lib/company/next-action'
 
@@ -24,9 +24,15 @@ export default function CompanyPortalDashboardPage() {
     }
     try {
       await companyAuthService.fetchMe()
-    } catch {
-      companyAuthService.logout()
-      router.replace('/company-portal/sign-in')
+    } catch (e) {
+      if (isCompanyAuthExpired(e)) {
+        companyAuthService.logout()
+        router.replace('/company-portal/sign-in')
+      } else {
+        setDashboard(null)
+        setError('ログイン状態を確認できませんでした。時間をおいて再度お試しください。')
+        setLoading(false)
+      }
       return
     }
 

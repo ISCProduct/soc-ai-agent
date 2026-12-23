@@ -19,6 +19,20 @@ export interface CompanyAuthResponse extends CompanyUser {
   refresh_token?: string
 }
 
+const FETCH_ME_RETRY_MESSAGE = 'ログイン状態を確認できませんでした。時間をおいて、ページを再読み込みしてください。'
+
+/** fetchMe が 401（認証切れ）のときだけ投げる。これだけがログアウト・サインイン遷移の対象 */
+export class CompanyAuthExpiredError extends Error {
+  constructor() {
+    super('セッションの有効期限が切れました')
+    this.name = 'CompanyAuthExpiredError'
+  }
+}
+
+export function isCompanyAuthExpired(e: unknown): boolean {
+  return e instanceof CompanyAuthExpiredError
+}
+
 function persistCompanyAuth(data: CompanyAuthResponse) {
   const session = getSessionStorage()
   if (!session) return
@@ -209,11 +223,20 @@ export const companyAuthService = {
   },
 
   async fetchMe(): Promise<CompanyAuthResponse> {
-    const res = await fetch('/api/company-auth/me', {
-      headers: this.getAuthHeaders(),
-    })
+    let res: Response
+    try {
+      res = await fetch('/api/company-auth/me', {
+        headers: this.getAuthHeaders(),
+      })
+    } catch {
+      throw new Error(FETCH_ME_RETRY_MESSAGE)
+    }
+    // 401 だけが認証切れ。5xx・通信失敗はログアウトさせず、再試行できるエラーにする (SOCAIAGENT-1016)
+    if (res.status === 401) {
+      throw new CompanyAuthExpiredError()
+    }
     if (!res.ok) {
-      throw new Error('セッションの取得に失敗しました')
+      throw new Error(FETCH_ME_RETRY_MESSAGE)
     }
     const data = (await res.json()) as CompanyAuthResponse
     persistCompanyAuth(data)
