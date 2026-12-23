@@ -379,6 +379,99 @@ describe('useInterviewSession の挙動', () => {
     unmount()
   })
 
+  it('セッション作成の応答前に終了したら、終了のまま留まり、作成されたセッションだけを閉じる（SOCAIAGENT-1060）', async () => {
+    const create = deferred<FakeResponse>()
+    route = (url) => (url.endsWith('/interviews') ? create.promise : undefined)
+    const { result, unmount } = renderSession(fakeMedia())
+
+    let join: Promise<void> = Promise.resolve()
+    await act(async () => { join = result.current.handleJoin() })
+    await act(async () => { await result.current.handleStop() })
+    expect(setStatus).toHaveBeenLastCalledWith('finished')
+
+    await act(async () => { create.resolve(jsonResponse({ id: 5, status: 'created' })); await join })
+    await flush()
+
+    expect(setStatus).toHaveBeenLastCalledWith('finished')
+    expect(setStatus).not.toHaveBeenCalledWith('connected')
+    expect(calls.some(u => u.endsWith('/interviews/5/start'))).toBe(false)
+    expect(calls.some(u => u.endsWith('/start-turn'))).toBe(false)
+    expect(calls.filter(u => u.endsWith('/interviews/5/finish'))).toHaveLength(1)
+    expect(result.current.session).toBeNull()
+
+    unmount()
+  })
+
+  it('開始の後・最初の質問の前に終了したら、面接画面へ戻さず通常の終了処理を行う（SOCAIAGENT-1060）', async () => {
+    const info = deferred<FakeResponse>()
+    route = (url) => (url.endsWith('/realtime/session-info') ? info.promise : undefined)
+    const { result, unmount } = renderSession(fakeMedia())
+
+    let join: Promise<void> = Promise.resolve()
+    await act(async () => { join = result.current.handleJoin() })
+    await flush()
+    expect(calls.some(u => u.endsWith('/interviews/1/start'))).toBe(true)
+    await act(async () => { await result.current.handleStop() })
+    await act(async () => { info.resolve(jsonResponse({ realtime_experiment: false })); await join })
+    await flush()
+
+    expect(setStatus).toHaveBeenLastCalledWith('finished')
+    expect(setStatus).not.toHaveBeenCalledWith('connected')
+    expect(calls.some(u => u.endsWith('/start-turn'))).toBe(false)
+    expect(calls.some(u => u.endsWith('/interviews/1/finish'))).toBe(true)
+
+    unmount()
+  })
+
+  it('2回目の接続中に終了しても、1回目のセッションでレポート取得・終了APIを呼ばない（SOCAIAGENT-1060）', async () => {
+    route = (url) => (isDetail(url) ? jsonResponse({ session: { id: 1 }, report: { id: 9 } }) : undefined)
+    const { result, unmount } = renderSession(fakeMedia())
+    await act(async () => { await result.current.handleJoin() })
+    await act(async () => { await result.current.handleStop() })
+    await flush()
+    expect(result.current.reportStatus).toBe('ready')
+
+    const create = deferred<FakeResponse>()
+    route = (url) => (url.endsWith('/interviews') ? create.promise : undefined)
+    const before = calls.length
+    let join: Promise<void> = Promise.resolve()
+    await act(async () => { join = result.current.handleJoin() })
+    await act(async () => { await result.current.handleStop() })
+    await act(async () => { create.resolve(jsonResponse({ id: 2, status: 'created' })); await join })
+    await flush()
+
+    const after = calls.slice(before)
+    expect(after.some(u => /\/interviews\/1(\/|\?|$)/.test(u))).toBe(false)
+    expect(after.filter(u => u.endsWith('/interviews/2/finish'))).toHaveLength(1)
+    expect(result.current.report).toBeNull()
+    expect(result.current.reportStatus).toBe('pending')
+    expect(setStatus).toHaveBeenLastCalledWith('finished')
+
+    unmount()
+  })
+
+  it('中止した参加処理が後から失敗しても、error に書き換えない（SOCAIAGENT-1060）', async () => {
+    let rejectCreate: (e: Error) => void = () => {}
+    route = (url) => (url.endsWith('/interviews')
+      ? new Promise<FakeResponse>((_, reject) => { rejectCreate = reject })
+      : undefined)
+    const media = fakeMedia()
+    const { result, unmount } = renderSession(media)
+
+    let join: Promise<void> = Promise.resolve()
+    await act(async () => { join = result.current.handleJoin() })
+    await act(async () => { await result.current.handleStop() })
+    const stopCalls = (media.stopStream as jest.Mock).mock.calls.length
+    await act(async () => { rejectCreate(new Error('network')); await join })
+
+    expect(setStatus).not.toHaveBeenCalledWith('error')
+    expect(setStatus).toHaveBeenLastCalledWith('finished')
+    expect(result.current.errorMessage).not.toBe('network')
+    expect((media.stopStream as jest.Mock).mock.calls.length).toBe(stopCalls)
+
+    unmount()
+  })
+
   it('参加に失敗したら error にしてメッセージを出し、メディアを止める', async () => {
     const media = fakeMedia()
     ;(media.ensureStream as jest.Mock).mockRejectedValue(new Error('NotAllowedError'))

@@ -107,6 +107,12 @@ export function useInterviewSession({
    * 「完了する」と時間切れが重なった場合も含め、1回の面接で終了処理を1回だけにする。次の参加で戻す。
    */
   const stoppingRef = useRef(false)
+  /**
+   * 参加処理の世代（SOCAIAGENT-1060）。参加・終了・アンマウントで進める。
+   * 「接続中...」の間に終了すると、裏で続く参加処理が後から面接画面へ戻してしまうため、
+   * handleJoin は各 await の後でこの値が変わっていないかを見て、変わっていたら中止する。
+   */
+  const joinGenerationRef = useRef(0)
   // 実験フラグがオンの面接だけ会話 Realtime を使う。オフなら null のまま Turn を使う。
   const realtimeRef = useRef<InterviewRealtime | null>(null)
   const realtimeAudioRef = useRef<HTMLAudioElement | null>(null)
@@ -228,7 +234,7 @@ export function useInterviewSession({
   useEffect(() => { userRef.current = user }, [user])
 
   // Cleanup on unmount
-  useEffect(() => () => cleanupConnection(true), [])
+  useEffect(() => () => { joinGenerationRef.current++; cleanupConnection(true) }, [])
 
   // Auto-scroll transcript
   useEffect(() => {
@@ -277,9 +283,21 @@ export function useInterviewSession({
     handleJoin()
   }
 
+  /**
+   * 画面がもう持っていないセッションをサーバー上で終了させる。結果は待たず、失敗は握る
+   * （FinishSession は冪等。取りこぼしはサーバーの定期処理が閉じる）。SOCAIAGENT-1060
+   */
+  const finishAbandonedSession = (sessionId: number, userId: number) =>
+    interviewApi.finishSession(sessionId, userId).then(() => undefined, () => undefined)
+
   const handleJoin = async () => {
     if (!user) return
+    const joinGeneration = ++joinGenerationRef.current
+    const aborted = () => joinGeneration !== joinGenerationRef.current
     stoppingRef.current = false
+    // 前回のセッションを、接続中の終了（handleStop）やレポートの再試行が拾わないようにする（SOCAIAGENT-1060）
+    sessionRef.current = null
+    setSession(null)
     companyContextGenerationRef.current++
     setErrorMessage(null)
     setTurnFailed(false)
@@ -316,23 +334,34 @@ export function useInterviewSession({
         }
         await aiAudioCtxRef.current.resume()
       } catch { /* 非対応環境は無視 */ }
+      if (aborted()) return
 
       const stream = await media.ensureStream()
+      if (aborted()) return
       // 取得の後に戻す。前に戻すと、ここで新しく取ったストリームには効かない（SOCAIAGENT-1059）
       media.enableAllTracks(stream)
 
       const nextGender = getNextAvatarGender()
       setAvatarGender(nextGender)
       const created = await interviewApi.createSession(user.user_id, 'ja', nextGender)
+      if (aborted()) {
+        // 終了（handleStop）はこのセッションを知らないので、ここで閉じる
+        void finishAbandonedSession(created.id, user.user_id)
+        return
+      }
       sessionRef.current = created
       setSession(created)
+      // ここから先の中止では閉じない。終了処理（handleStop）がこのセッションを拾い、
+      // 応答待ちのターンを待ってから終了APIを呼ぶ（先に閉じるとレポートが最後の回答抜きで作られる。#1476）
       await interviewApi.startSession(created.id, user.user_id)
+      if (aborted()) return
       let experiment = false
       try {
         experiment = (await interviewApi.getRealtimeSessionInfo()).realtime_experiment
       } catch {
         experiment = false
       }
+      if (aborted()) return
       // 割り込みは Turn のみ。接続済み画面へ切り替える前に実験経路を確定する。
       setRealtimeMode(experiment && !!stream)
       setStatus('connected')
@@ -371,6 +400,8 @@ export function useInterviewSession({
         await doStartTurn(created.id, user.user_id)
       }
     } catch (error: unknown) {
+      // 中止済みの参加処理は、終了後の画面や次の参加を書き換えない（SOCAIAGENT-1060）
+      if (aborted()) return
       setStatus('error')
       setErrorMessage(parseMediaError(error))
       cleanupConnection()
@@ -380,6 +411,8 @@ export function useInterviewSession({
   const handleStop = async (forced = false, limitReached = false) => {
     if (stoppingRef.current) return
     stoppingRef.current = true
+    // 接続中の参加処理を中止させる（SOCAIAGENT-1060）
+    joinGenerationRef.current++
     discardBargeInRecording()
     audioGenerationRef.current++
     stopAudioPlayback()
