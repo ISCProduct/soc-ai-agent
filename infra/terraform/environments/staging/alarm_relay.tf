@@ -16,6 +16,9 @@ locals {
   alarm_topics = {
     staging = aws_sns_topic.alarms.arn
     prod    = local.prod_alarm_topic_arn
+    # 本番の外形監視（Route53 のメトリクスは us-east-1 にしか出ない。prod/uptime_checks.tf）。
+    # 本番側で先にトピックを作ってから apply する（無いトピックは購読できない）。
+    prod_us_east_1 = "arn:aws:sns:us-east-1:${data.aws_caller_identity.current.account_id}:soc-app-alarms-us-east-1"
   }
 }
 

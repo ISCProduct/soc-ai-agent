@@ -296,6 +296,21 @@ jobs:
             guard_stop_against_deploy "停止処理(desired=0 / RDS停止)"
           fi
 
+          # 稼働中だけ有効な監視アラーム(SOCAIAGENT-1067)。対象は名前の接頭辞で決まる
+          # (prod/alarms.tf の uptime_alarm_prefix)。外形監視は us-east-1 にある。
+          # 停止を始める前に止める。止めずに落とすとターゲット0・/ready 失敗で誤報になる。
+          ALARM_TOGGLE_FAILED=""
+          if [ "$DESIRED" == "0" ]; then
+            for REGION in "$AWS_REGION" us-east-1; do
+              NAMES=$(aws cloudwatch describe-alarms --region "$REGION" --alarm-name-prefix "${PROJECT_NAME}-uptime-" \
+                --query 'MetricAlarms[?ActionsEnabled==`true`].AlarmName' --output text) || { ALARM_TOGGLE_FAILED=1; continue; }
+              [ -z "$NAMES" ] && continue
+              # shellcheck disable=SC2086 # 名前はスペース区切りで複数渡す
+              aws cloudwatch disable-alarm-actions --region "$REGION" --alarm-names $NAMES || ALARM_TOGGLE_FAILED=1
+              echo "監視アラームのアクションを無効化($REGION): $NAMES"
+            done
+          fi
+
           if [ "$DESIRED" == "1" ]; then
             # RDSを先に起動し、利用可能になってからECSを起動する
             # (backendがDB未起動のままタスク起動してクラッシュループするのを防ぐ。staging側の
@@ -401,6 +416,11 @@ jobs:
           # 失敗していればジョブを失敗させる(放置すると稼働日に0へ縮退して気づけない)。
           if [ -n "$AUTOSCALING_FAILED" ]; then
             echo "オートスケーリング下限(min_capacity)の同期に失敗しました" >&2
+            exit 1
+          fi
+
+          if [ -n "$ALARM_TOGGLE_FAILED" ]; then
+            echo "停止中の監視アラームの無効化に失敗しました(誤報が出ます。IAM: cloudwatch:DescribeAlarms / DisableAlarmActions)" >&2
             exit 1
           fi
 
@@ -518,6 +538,33 @@ jobs:
           echo "本番を起動しましたが backend の /health が 200 を返しませんでした" > "$RUNNER_TEMP/alert-reason.txt"
           echo "::error::本番を起動しましたが backend の /health が 200 を返しませんでした"
           exit 1
+
+      # 起動が済んだ(backend の /health が 200)ので、稼働中だけ有効な監視アラームを戻す(SOCAIAGENT-1067)。
+      # 毎時の判定でも打つ(冪等。切り替え忘れの保険)。無効になっていたものは先に OK へ戻してから有効にする。
+      # アクションは状態の変化でしか動かないので、停止中に ALARM になったまま有効にすると、
+      # 起動後に本当に落ちても通知が出ない。OK に戻せば、異常が続いていれば次の評価で ALARM へ変わって届く。
+      - name: 稼働中だけ有効な監視アラームを有効にする
+        if: steps.apply.outputs.desired == '1' && steps.whatsnew.outputs.healthy == '1'
+        run: |
+          set -e
+          for REGION in "$AWS_REGION" us-east-1; do
+            if ! DISABLED=$(aws cloudwatch describe-alarms --region "$REGION" --alarm-name-prefix "${PROJECT_NAME}-uptime-" \
+              --query 'MetricAlarms[?ActionsEnabled==`false`].AlarmName' --output text); then
+              echo "監視アラームを読めませんでした($REGION。IAM: cloudwatch:DescribeAlarms)" > "$RUNNER_TEMP/alert-reason.txt"
+              exit 1
+            fi
+            [ -z "$DISABLED" ] && continue
+            for NAME in $DISABLED; do
+              aws cloudwatch set-alarm-state --region "$REGION" --alarm-name "$NAME" \
+                --state-value OK --state-reason "本番の起動完了で監視を再開"
+            done
+            # shellcheck disable=SC2086 # 名前はスペース区切りで複数渡す
+            if ! aws cloudwatch enable-alarm-actions --region "$REGION" --alarm-names $DISABLED; then
+              echo "監視アラームを有効にできませんでした($REGION。IAM: cloudwatch:EnableAlarmActions / SetAlarmState)" > "$RUNNER_TEMP/alert-reason.txt"
+              exit 1
+            fi
+            echo "監視アラームのアクションを有効化($REGION): $DISABLED"
+          done
 
       # 鍵そのものが読めないのも、放っておいて直るものではない。
       # 取り込みを一度もできないまま緑で終わるのを防ぐ。
