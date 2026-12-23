@@ -11,7 +11,7 @@ interface WhatsNewViewProps {
 export function WhatsNewView({ entries, error }: WhatsNewViewProps) {
   return (
     <>
-      <Typography variant="h4" fontWeight="bold" gutterBottom>
+      <Typography variant="h4" component="h1" fontWeight="bold" gutterBottom>
         更新情報
       </Typography>
       <Divider sx={{ my: 3 }} />
@@ -31,7 +31,7 @@ export function WhatsNewView({ entries, error }: WhatsNewViewProps) {
               <Typography variant="caption" color="text.secondary">
                 {formatDate(entry.merged_at)}
               </Typography>
-              <Typography variant="h6" fontWeight="bold">
+              <Typography variant="h6" component="h2" fontWeight="bold">
                 {entry.title}
               </Typography>
               <Typography variant="body1" color="text.secondary" sx={{ mt: 0.5 }}>

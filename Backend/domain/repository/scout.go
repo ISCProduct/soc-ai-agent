@@ -13,3 +13,10 @@ type ScoutQuota struct {
 	Since time.Time
 	Limit int
 }
+
+// BlockedCompany は学生がブロックした企業（SOCAIAGENT-1019）。学生に返す企業の情報は ID と企業名だけ。
+// 企業の行が無く名前が取れないときは Name が空。
+type BlockedCompany struct {
+	ID   uint
+	Name string
+}

@@ -235,7 +235,7 @@ function AuthorizedPageContent() {
       </Paper>
 
       <Paper sx={{ p: 3 }}>
-        <Typography variant="h6" gutterBottom>
+        <Typography variant="h6" component="h2" gutterBottom>
           再埋め込み
         </Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>

@@ -253,8 +253,71 @@ describe('学生のスカウト受信箱', () => {
     fireEvent.click(screen.getByRole('button', { name: 'この企業をブロック' }))
     const blockDialog = await screen.findByRole('dialog', { name: 'この企業をブロックしますか' })
     expect(blockDialog).toHaveAccessibleDescription(
-      'デモ株式会社からの新しいスカウトは届かなくなります。すでに届いている文面は履歴に残ります。',
+      'デモ株式会社からの新しいスカウトは届かなくなります。すでに届いている文面は履歴に残ります。ブロックは後から解除できません。',
     )
+  })
+
+  describe('ブロック中の企業の案内（SOCAIAGENT-1019）', () => {
+    it('企業名で出し、ID は出さない', async () => {
+      list.mockResolvedValue({
+        items: [scout(1, 'デモ株式会社')],
+        total: 1,
+        blocked_company_ids: [12, 34],
+        blocked_companies: [{ id: 12, name: 'サンプル株式会社' }, { id: 34, name: 'サンプル商事' }],
+      })
+      render(<PageContent />)
+      const notice = await screen.findByText(/ブロック中の企業/)
+      expect(notice).toHaveTextContent('ブロック中の企業: サンプル株式会社、サンプル商事。新しいスカウトは届きません。')
+      expect(notice).not.toHaveTextContent('ID')
+      expect(notice.textContent).not.toMatch(/12|34/)
+    })
+
+    it('企業名が空の企業は「退会した企業」と出す', async () => {
+      list.mockResolvedValue({
+        items: [],
+        total: 0,
+        blocked_company_ids: [12, 34],
+        blocked_companies: [{ id: 12, name: '' }, { id: 34, name: 'サンプル商事' }],
+      })
+      render(<PageContent />)
+      expect(await screen.findByText(/ブロック中の企業/)).toHaveTextContent(
+        'ブロック中の企業: 退会した企業、サンプル商事。新しいスカウトは届きません。',
+      )
+    })
+
+    it('企業名を受け取れない古い応答でも ID は出さず、ブロック中であることだけ伝える', async () => {
+      list.mockResolvedValue({ items: [], total: 0, blocked_company_ids: [12] })
+      render(<PageContent />)
+      const notice = await screen.findByText(/ブロック中の企業/)
+      expect(notice).toHaveTextContent('ブロック中の企業があります。新しいスカウトは届きません。')
+      expect(notice.textContent).not.toMatch(/ID|12/)
+    })
+
+    it('ブロックがなければ案内を出さない', async () => {
+      list.mockResolvedValue({ items: [scout(1, 'デモ株式会社')], total: 1, blocked_company_ids: [], blocked_companies: [] })
+      render(<PageContent />)
+      expect(await screen.findByText('デモ株式会社')).toBeInTheDocument()
+      expect(screen.queryByText(/ブロック中の企業/)).not.toBeInTheDocument()
+    })
+
+    it('ブロックすると、その企業の名前が案内に加わる', async () => {
+      list.mockResolvedValue({
+        items: [scout(1, 'デモ株式会社')],
+        total: 1,
+        blocked_company_ids: [12],
+        blocked_companies: [{ id: 12, name: 'サンプル商事' }],
+      })
+      render(<PageContent />)
+      fireEvent.click(await screen.findByRole('button', { name: 'この企業をブロック' }))
+      const dialog = await screen.findByRole('dialog', { name: 'この企業をブロックしますか' })
+      expect(dialog).toHaveTextContent('ブロックは後から解除できません。')
+      fireEvent.click(within(dialog).getByRole('button', { name: 'ブロックする' }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      expect(blockCompany).toHaveBeenCalledWith(8)
+      expect(screen.getByText(/ブロック中の企業/)).toHaveTextContent(
+        'ブロック中の企業: サンプル商事、デモ株式会社。新しいスカウトは届きません。',
+      )
+    })
   })
 
   it('スカウトが0件のとき理由と次の操作を表示する（SOCAIAGENT-401）', async () => {
