@@ -22,7 +22,8 @@ import { PageContainer } from '@/components/admin/PageContainer'
 import { PageLoading } from '@/components/common/PageLoading'
 import { MarkLabel } from '@/components/company-portal/MarkLabel'
 import { PipelineBand, pipelineTotal } from '@/components/company-portal/PipelineBand'
-import { companyAuthService, isCompanyAuthExpired } from '@/lib/company/auth'
+import { useCompanyPortalAuth } from '@/lib/company/use-company-portal-auth'
+import { CompanyPortalAuthError } from '@/components/company-portal/CompanyPortalAuthError'
 import {
   ALLOWED_TRANSITIONS,
   companyApplicationService,
@@ -115,33 +116,18 @@ export default function CompanyPortalApplicationsPage() {
     }
   }, [])
 
+  const auth = useCompanyPortalAuth()
+  const me = auth.status === 'ready' ? auth.me : null
   useEffect(() => {
-    const stored = companyAuthService.getStoredUser()
-    if (!stored) {
-      router.replace('/company-portal/sign-in')
-      return
-    }
+    if (!me) return
     const initial = new URLSearchParams(window.location.search).get('status') ?? ''
     setStatus(initial)
-    companyAuthService
-      .fetchMe()
-      .then((me) => {
-        // 選考ステータスの変更は owner のみ。サーバー側でも弾くが、
-        // 操作できないものを見せない。
-        setIsOwner(me.role === 'owner')
-        setMyUserId(me.company_user_id)
-        return Promise.all([load(0, initial), loadCounts()])
-      })
-      .catch((e) => {
-        if (isCompanyAuthExpired(e)) {
-          companyAuthService.logout()
-          router.replace('/company-portal/sign-in')
-          return
-        }
-        setError(e instanceof Error ? e.message : 'ログイン状態を確認できませんでした')
-      })
-      .finally(() => setLoading(false))
-  }, [router, load, loadCounts])
+    // 選考ステータスの変更は owner のみ。サーバー側でも弾くが、操作できないものを見せない。
+    setIsOwner(me.role === 'owner')
+    setMyUserId(me.company_user_id)
+    // 一覧取得の失敗は load / loadCounts が各自で受けるので、認証とは切り離されている
+    void Promise.all([load(0, initial), loadCounts()]).finally(() => setLoading(false))
+  }, [me, load, loadCounts])
 
   const onChangeStatus = async (item: ApplicationListItem, next: string) => {
     if (next === 'rejected') {
@@ -194,7 +180,18 @@ export default function CompanyPortalApplicationsPage() {
     }
   }
 
-  if (loading) {
+  if (auth.status === 'error') {
+    return (
+      <PageContainer maxWidth={1080}>
+        <Typography variant="h4" component="h1" fontWeight="bold" sx={{ mb: 3 }}>
+          応募者
+        </Typography>
+        <CompanyPortalAuthError message={auth.message} retry={auth.retry} />
+      </PageContainer>
+    )
+  }
+
+  if (auth.status === 'loading' || loading) {
     return (
       <PageContainer maxWidth={1080}>
         <Typography variant="h4" component="h1" fontWeight="bold" sx={{ mb: 3 }}>

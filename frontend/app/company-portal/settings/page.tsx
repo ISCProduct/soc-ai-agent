@@ -1,7 +1,6 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { useRouter } from 'next/navigation'
 import {
   Alert,
   Box,
@@ -30,7 +29,8 @@ import { CalendarConnectionCard } from '@/components/company-portal/CalendarConn
 import { MarkLabel } from '@/components/company-portal/MarkLabel'
 import { SchedulingHoursCard } from '@/components/company-portal/SchedulingHoursCard'
 import { memberMark, reviewMark } from '@/lib/company/marks'
-import { companyAuthService, isCompanyAuthExpired } from '@/lib/company/auth'
+import { useCompanyPortalAuth } from '@/lib/company/use-company-portal-auth'
+import { CompanyPortalAuthError } from '@/components/company-portal/CompanyPortalAuthError'
 import {
   companyNameChangeNotice,
   companyProfileService,
@@ -41,7 +41,6 @@ import {
 } from '@/lib/company/profile'
 
 export default function CompanyPortalSettingsPage() {
-  const router = useRouter()
   const [loading, setLoading] = useState(true)
   const [isOwner, setIsOwner] = useState(false)
   const [myUserId, setMyUserId] = useState<number | null>(null)
@@ -86,29 +85,14 @@ export default function CompanyPortalSettingsPage() {
     }
   }, [])
 
+  const auth = useCompanyPortalAuth()
+  const me = auth.status === 'ready' ? auth.me : null
   useEffect(() => {
-    const stored = companyAuthService.getStoredUser()
-    if (!stored) {
-      router.replace('/company-portal/sign-in')
-      return
-    }
-    companyAuthService
-      .fetchMe()
-      .then((me) => {
-        setIsOwner(me.role === 'owner')
-        setMyUserId(me.company_user_id)
-        return load()
-      })
-      .catch((e) => {
-        if (isCompanyAuthExpired(e)) {
-          companyAuthService.logout()
-          router.replace('/company-portal/sign-in')
-          return
-        }
-        setError(e instanceof Error ? e.message : 'ログイン状態を確認できませんでした')
-      })
-      .finally(() => setLoading(false))
-  }, [router, load])
+    if (!me) return
+    setIsOwner(me.role === 'owner')
+    setMyUserId(me.company_user_id)
+    void load().finally(() => setLoading(false))
+  }, [me, load])
 
   const saveProfile = async () => {
     setSaving(true)
@@ -161,7 +145,18 @@ export default function CompanyPortalSettingsPage() {
     }
   }
 
-  if (loading) {
+  if (auth.status === 'error') {
+    return (
+      <PageContainer maxWidth={960}>
+        <Typography variant="h4" component="h1" fontWeight="bold" sx={{ mb: 3 }}>
+          設定
+        </Typography>
+        <CompanyPortalAuthError message={auth.message} retry={auth.retry} />
+      </PageContainer>
+    )
+  }
+
+  if (auth.status === 'loading' || loading) {
     return <PageLoading message="設定を読み込んでいます..." />
   }
 

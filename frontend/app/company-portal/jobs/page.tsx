@@ -1,7 +1,6 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { useRouter } from 'next/navigation'
 import {
   Alert,
   Button,
@@ -26,7 +25,8 @@ import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { PageLoading } from '@/components/common/PageLoading'
 import { MarkLabel } from '@/components/company-portal/MarkLabel'
 import { jobPublishMark } from '@/lib/company/marks'
-import { companyAuthService, isCompanyAuthExpired } from '@/lib/company/auth'
+import { useCompanyPortalAuth } from '@/lib/company/use-company-portal-auth'
+import { CompanyPortalAuthError } from '@/components/company-portal/CompanyPortalAuthError'
 import { companyJobService, isPublished, type CompanyJob, type JobInput } from '@/lib/company/jobs'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ListSkeleton } from '@/components/common/ListSkeleton'
@@ -42,7 +42,6 @@ const EMPTY_FORM: JobInput = {
 }
 
 export default function CompanyPortalJobsPage() {
-  const router = useRouter()
   const [loading, setLoading] = useState(true)
   const [isOwner, setIsOwner] = useState(false)
   const [jobs, setJobs] = useState<CompanyJob[]>([])
@@ -70,28 +69,13 @@ export default function CompanyPortalJobsPage() {
     }
   }, [])
 
+  const auth = useCompanyPortalAuth()
+  const me = auth.status === 'ready' ? auth.me : null
   useEffect(() => {
-    const stored = companyAuthService.getStoredUser()
-    if (!stored) {
-      router.replace('/company-portal/sign-in')
-      return
-    }
-    companyAuthService
-      .fetchMe()
-      .then((me) => {
-        setIsOwner(me.role === 'owner')
-        return load()
-      })
-      .catch((e) => {
-        if (isCompanyAuthExpired(e)) {
-          companyAuthService.logout()
-          router.replace('/company-portal/sign-in')
-          return
-        }
-        setError(e instanceof Error ? e.message : 'ログイン状態を確認できませんでした')
-      })
-      .finally(() => setLoading(false))
-  }, [router, load])
+    if (!me) return
+    setIsOwner(me.role === 'owner')
+    void load().finally(() => setLoading(false))
+  }, [me, load])
 
   const openCreate = () => {
     setEditingId(null)
@@ -175,7 +159,18 @@ export default function CompanyPortalJobsPage() {
     }
   }
 
-  if (loading) {
+  if (auth.status === 'error') {
+    return (
+      <PageContainer maxWidth={1080}>
+        <Typography variant="h4" component="h1" fontWeight="bold" sx={{ mb: 3 }}>
+          求人
+        </Typography>
+        <CompanyPortalAuthError message={auth.message} retry={auth.retry} />
+      </PageContainer>
+    )
+  }
+
+  if (auth.status === 'loading' || loading) {
     return (
       <PageContainer maxWidth={1080}>
         <Typography variant="h4" component="h1" fontWeight="bold" sx={{ mb: 3 }}>

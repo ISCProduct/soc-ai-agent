@@ -1,4 +1,4 @@
-import { companyAuthService, isCompanyAuthExpired } from '@/lib/company/auth'
+import { CompanyAuthHttpError, companyAuthService, isCompanyAuthExpired } from '@/lib/company/auth'
 
 const me = { company_user_id: 1, company_id: 2, email: 'a@example.com', name: '担当', role: 'owner' }
 
@@ -12,16 +12,20 @@ describe('companyAuthService.fetchMe', () => {
     await expect(companyAuthService.fetchMe()).resolves.toMatchObject({ company_user_id: 1 })
   })
 
-  it('401 は認証切れとして判定できる', async () => {
-    mockFetch(async () => ({ ok: false, status: 401, json: async () => ({}) }))
+  // 403 は /me ではアカウント無効化のとき（Backend の EchoCompanyAuth）だけ返るので認証切れ扱い
+  it.each([401, 403])('%i は認証切れとして判定できる', async (status) => {
+    mockFetch(async () => ({ ok: false, status, json: async () => ({}) }))
     const err = await companyAuthService.fetchMe().catch((e) => e)
     expect(isCompanyAuthExpired(err)).toBe(true)
+    expect(err).toBeInstanceOf(CompanyAuthHttpError)
+    expect(err.status).toBe(status)
   })
 
   it.each([500, 502, 503])('%i は認証切れにしない', async (status) => {
     mockFetch(async () => ({ ok: false, status, json: async () => ({}) }))
     const err = await companyAuthService.fetchMe().catch((e) => e)
-    expect(err).toBeInstanceOf(Error)
+    expect(err).toBeInstanceOf(CompanyAuthHttpError)
+    expect(err.status).toBe(status)
     expect(isCompanyAuthExpired(err)).toBe(false)
   })
 

@@ -21,16 +21,24 @@ export interface CompanyAuthResponse extends CompanyUser {
 
 const FETCH_ME_RETRY_MESSAGE = 'ログイン状態を確認できませんでした。時間をおいて、ページを再読み込みしてください。'
 
-/** fetchMe が 401（認証切れ）のときだけ投げる。これだけがログアウト・サインイン遷移の対象 */
-export class CompanyAuthExpiredError extends Error {
-  constructor() {
-    super('セッションの有効期限が切れました')
-    this.name = 'CompanyAuthExpiredError'
+/** fetchMe が !res.ok のとき投げる。status で認証切れ（401/403）か一時的な失敗かを判定する */
+export class CompanyAuthHttpError extends Error {
+  readonly status: number
+  constructor(status: number) {
+    super(isAuthStatus(status) ? 'セッションの有効期限が切れました' : FETCH_ME_RETRY_MESSAGE)
+    this.name = 'CompanyAuthHttpError'
+    this.status = status
   }
 }
 
+// /me の 403 は Backend の EchoCompanyAuth がアカウント無効化のときだけ返す。再ログインさせるべき状態なので認証切れ扱い
+function isAuthStatus(status: number): boolean {
+  return status === 401 || status === 403
+}
+
+/** 401/403 のときだけ true。通信失敗・5xx・その他は false（ログアウトしない） */
 export function isCompanyAuthExpired(e: unknown): boolean {
-  return e instanceof CompanyAuthExpiredError
+  return e instanceof CompanyAuthHttpError && isAuthStatus(e.status)
 }
 
 function persistCompanyAuth(data: CompanyAuthResponse) {
@@ -231,12 +239,9 @@ export const companyAuthService = {
     } catch {
       throw new Error(FETCH_ME_RETRY_MESSAGE)
     }
-    // 401 だけが認証切れ。5xx・通信失敗はログアウトさせず、再試行できるエラーにする (SOCAIAGENT-1016)
-    if (res.status === 401) {
-      throw new CompanyAuthExpiredError()
-    }
+    // 401/403 だけが認証切れ。5xx・通信失敗はログアウトさせず、再試行できるエラーにする (SOCAIAGENT-1016)
     if (!res.ok) {
-      throw new Error(FETCH_ME_RETRY_MESSAGE)
+      throw new CompanyAuthHttpError(res.status)
     }
     const data = (await res.json()) as CompanyAuthResponse
     persistCompanyAuth(data)
