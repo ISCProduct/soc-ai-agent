@@ -81,9 +81,8 @@ RAG_REVIEW_URL=http://rag-review:9000
 
 ローカル開発では、本番・staging とは別の開発用 Google Cloud プロジェクト `shukatsu-ai-dev` の OAuth クライアント「ローカル開発（localhost）」を使います（本番の OAuth クライアントはローカルで使わない）。
 
-1. 管理者（大橋）に次の2点を依頼する。
-   - ログインに使う Google アカウントを、開発用プロジェクトのテストユーザーに追加してもらう（テスト中のアプリは登録済みのアカウントしかログインできない）
-   - OAuth クライアントの JSON（`client_secret_….json`）を非公開の経路で受け取る。シークレットを含むので、公開チャンネル・Issue・PR には貼らない
+1. 管理者（大橋）から OAuth クライアントの JSON（`client_secret_….json`）を受け取る。シークレットを含むので、公開チャンネル・Issue・PR には貼らない。開発用プロジェクトは学校の組織内だけに公開しているため、ログインには学校アカウント（`@gn.iwasaki.ac.jp`）を使う（個人の Gmail ではログインできない）
+   - パスワードで暗号化したファイル（`google-oauth-dev.json.enc`）で受け取った場合は、パスワードを管理者から個別に受け取って復号する: `openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in google-oauth-dev.json.enc -out client_secret_dev.json`（`.env` に入れたら `client_secret_dev.json` は削除する）
 2. 受け取った JSON から `Backend/.env` に書き込む（値は画面に出ない）。
 
    ```sh
@@ -102,7 +101,8 @@ RAG_REVIEW_URL=http://rag-review:9000
 
 3. Docker Compose で起動している場合は、バックエンドを作り直して読み込ませる: `docker compose up -d --no-deps app`
 4. `http://localhost:3000/login` の「Googleでログイン」から試す。`http://localhost:8080/api/auth/google` を直接開くと `error=auth_failed` になる（画面のボタンから渡す値が足りないため）。
-5. カレンダー連携はプロフィール設定の「Googleカレンダーと連携する」から試す。テスト中のアプリなので「このアプリは Google で確認されていません」と出るが、「次へ」で進めてよい。
+5. カレンダー連携はプロフィール設定の「Googleカレンダーと連携する」から試す。
+6. ローカルの DB に同じメールアドレスのパスワード登録アカウントが既にあると、Google ログインは `error=auth_failed` になる（既存アカウントへの自動の紐付けはしない仕様）。そのアカウントでログインしてから連携するか、別のアカウントで試す。
 
 開発用クライアントに登録しているのは次の URI だけなので、`BASE_URL` は `http://localhost:8080`（既定値）のまま使う。
 
