@@ -122,13 +122,58 @@ def test_query_filters_by_company(client):
     assert abs(hits[0]["score"] - 0.9) < 1e-9
 
 
-def test_query_two_companies_uses_in(client):
+def _per_company_query(docs_by_company):
+    """where の company_id ごとに、距離の近い順の文書を n_results 件まで返すスタブ。"""
+    def query(*, query_embeddings, n_results, where, include):
+        cid = where["company_id"]
+        rows = docs_by_company.get(cid, [])[:n_results]
+        return {
+            "documents": [[text for text, _ in rows]],
+            "metadatas": [[{"company_id": cid} for _ in rows]],
+            "distances": [[dist for _, dist in rows]],
+        }
+    return query
+
+
+def _query_two(client, docs_by_company, top_k):
     col, chroma = _collection()
-    col.query.return_value = {"documents": [[]], "metadatas": [[]], "distances": [[]]}
+    col.query.side_effect = _per_company_query(docs_by_company)
     with patch.object(store, "get_chroma_client", return_value=chroma), \
          patch("routers.company_research.embed_texts", return_value=[[0.3]]):
-        client.post("/company-research/query", json={"company_ids": [5, 6], "question": "違いは？"})
-    assert col.query.call_args.kwargs["where"] == {"company_id": {"$in": [5, 6]}}
+        res = client.post("/company-research/query", json={"company_ids": [5, 6], "question": "違いは？", "top_k": top_k})
+    assert res.status_code == 200, res.text
+    return col, res.json()["hits"]
+
+
+# 企業 5 の文書はすべて企業 6 より質問に近い（$in の1回検索だと 5 だけで埋まる）
+_A_NEARER = {
+    5: [(f"A{i}", 0.01 * i) for i in range(10)],
+    6: [(f"B{i}", 0.5 + 0.01 * i) for i in range(10)],
+}
+
+
+def test_query_two_companies_searches_each_company(client):
+    col, hits = _query_two(client, _A_NEARER, 6)
+    assert [c.kwargs["where"] for c in col.query.call_args_list] == [{"company_id": 5}, {"company_id": 6}]
+    assert [h["text"] for h in hits] == ["A0", "A1", "A2", "B0", "B1", "B2"]
+    scores = [h["score"] for h in hits]
+    assert scores == sorted(scores, reverse=True)  # 距離の昇順
+
+
+def test_query_two_companies_odd_top_k_gives_first_company_more(client):
+    _, hits = _query_two(client, _A_NEARER, 5)
+    assert [h["company_id"] for h in hits].count(5) == 3
+    assert [h["company_id"] for h in hits].count(6) == 2
+
+
+def test_query_two_companies_top_k_one_returns_one_each(client):
+    _, hits = _query_two(client, _A_NEARER, 1)
+    assert sorted(h["text"] for h in hits) == ["A0", "B0"]
+
+
+def test_query_two_companies_does_not_fill_with_other_company(client):
+    _, hits = _query_two(client, {5: _A_NEARER[5]}, 6)
+    assert [h["text"] for h in hits] == ["A0", "A1", "A2"]
 
 
 def test_similar_companies_ranks_by_company_document_vectors(client):
