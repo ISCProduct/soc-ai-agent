@@ -222,7 +222,7 @@ export function StudentSearchContent() {
     const body = (
       <CardContent>
         <Stack direction="row" justifyContent="space-between" alignItems="flex-start" gap={1} flexWrap="wrap">
-          <Typography variant="h6">{student.name || student.pseudonym || '氏名非公開'}</Typography>
+          <Typography variant="h6" component="h2">{student.name || student.pseudonym || '氏名非公開'}</Typography>
           {statusLabel}
         </Stack>
         <Typography variant="body2" color="text.secondary">

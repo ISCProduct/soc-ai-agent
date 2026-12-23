@@ -43,15 +43,17 @@ afterEach(() => {
   global.fetch = originalFetch
 })
 
-describe('企業ページのマッチ度', () => {
-  it('matchScore が無いとき、0% とマッチ度を出さない', async () => {
+describe('企業ページの適合度', () => {
+  it('matchScore が無いとき、0% と適合度・説明を出さない', async () => {
     render(<PageContent />)
     await screen.findByText('サンプル株式会社')
-    expect(screen.queryByText('マッチ度')).not.toBeInTheDocument()
+    expect(screen.queryByText('適合度')).not.toBeInTheDocument()
+    expect(screen.queryByText(/計算した参考値です/)).not.toBeInTheDocument()
     expect(screen.queryByText('0%')).not.toBeInTheDocument()
   })
 
-  it('matchScore が数値のとき、パーセントとマッチ度を出す', async () => {
+  // SOCAIAGENT-1012: 推薦結果・お気に入りと同じ「適合度」と呼び、参考値の説明と推薦結果への行き先を添える
+  it('matchScore が数値のとき、パーセントと「適合度」・参考値の説明・推薦結果へのリンクを出す', async () => {
     global.fetch = jest.fn().mockImplementation(async (input: RequestInfo | URL) => {
       if (String(input) === '/api/companies/1') {
         return { ok: true, status: 200, json: async () => ({ id: 1, name: 'サンプル株式会社', matchScore: 87 }) }
@@ -61,7 +63,10 @@ describe('企業ページのマッチ度', () => {
     render(<PageContent />)
     await screen.findByText('サンプル株式会社')
     expect(screen.getByText('87%')).toBeInTheDocument()
-    expect(screen.getByText('マッチ度')).toBeInTheDocument()
+    expect(screen.getByText('適合度')).toBeInTheDocument()
+    expect(screen.queryByText('マッチ度')).not.toBeInTheDocument()
+    expect(screen.getByText('回答と希望条件から計算した参考値です。企業の良し悪しを決めるものではありません。')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '推薦結果でほかの企業と比べる' })).toHaveAttribute('href', '/results')
   })
 })
 

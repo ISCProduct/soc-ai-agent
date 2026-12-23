@@ -74,6 +74,7 @@ export function CompanyFilterBar({
           <TextField
             size="small"
             placeholder="企業名で探す"
+            inputProps={{ 'aria-label': '企業名で探す' }}
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
             sx={{ minWidth: { sm: 240 }, bgcolor: 'background.paper' }}

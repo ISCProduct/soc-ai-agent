@@ -71,9 +71,24 @@ func (s *AuthService) Login(req LoginRequest, tenantOrgID uint) (*AuthResponse, 
 			// 次回のログインでもう一度再ハッシュされる。失敗はログで分かるようにする（#2002）。
 			// 失敗時はメモリ上も元のハッシュに戻す。戻さないと、後の最終ログイン更新で新しいハッシュが
 			// 保存され、「保存に失敗した」というログと実際の状態がずれる（#2141 のレビュー）
-			if err := s.userRepo.UpdateUser(user); err != nil {
+			// ハッシュの列だけを、読んだときのハッシュのままの行に限って替える（SOCAIAGENT-968）。
+			// 読んだ後にパスワードが変わっていれば替えない（新しいパスワードを古いもので戻さない）。
+			if saved, err := s.userRepo.UpdatePasswordHash(context.Background(), user.ID, previous, user.Password); err != nil {
 				user.Password = previous
 				log.Printf("[AuthService] failed to save rehashed password user_id=%d: %v", user.ID, err)
+			} else if !saved {
+				// 読んだ後にハッシュが替わった。同じ利用者の同時のログイン（二重送信・2台の端末）が先に再ハッシュを
+				// 保存したか、パスワードが替わった（再設定の確定）。読み直して、入力のパスワードを今のハッシュで確かめ直し、
+				// 合えばそのハッシュで最終ログインを確定する（同時のログインを 401 にしない）。合わなければ拒否する
+				// （再設定の確定後に、古いパスワードで確かめたログインへトークンを出さない）。
+				current, err := s.userRepo.GetUserByID(user.ID)
+				if err != nil {
+					return nil, err
+				}
+				if current == nil || bcrypt.CompareHashAndPassword([]byte(current.Password), []byte(req.Password)) != nil {
+					return nil, errors.New("invalid email or password")
+				}
+				user.Password = current.Password
 			}
 		}
 	}
@@ -88,8 +103,8 @@ func (s *AuthService) Login(req LoginRequest, tenantOrgID uint) (*AuthResponse, 
 			return nil, errors.New("email_not_verified")
 		}
 
-		// 10日以上ログインなし → 再認証
-		if user.LastLoginAt != nil && time.Since(*user.LastLoginAt) > config.ReVerificationInactiveDuration {
+		// 本人と最後に確かめてから 10 日以上空いた → 再認証
+		if confirmed := lastConfirmedAt(user); confirmed != nil && time.Since(*confirmed) > config.ReVerificationInactiveDuration {
 			tokenBytes := make([]byte, 24)
 			if _, err := rand.Read(tokenBytes); err != nil {
 				return nil, fmt.Errorf("failed to generate re-verification token: %w", err)
@@ -100,8 +115,13 @@ func (s *AuthService) Login(req LoginRequest, tenantOrgID uint) (*AuthResponse, 
 			user.EmailVerifiedAt = nil
 			// トークンを保存できないままメールを送ると、届いたリンクが使えない（DB にトークンが無い）。
 			// 次のログインでも同じことが起きて抜け出せないので、メールは送らずにエラーを返す（#2002）
-			if err := s.userRepo.UpdateUser(user); err != nil {
+			saved, err := s.userRepo.RequireEmailReVerification(context.Background(), user.ID, user.EmailVerificationToken, reVerExpires)
+			if err != nil {
 				return nil, fmt.Errorf("failed to save re-verification token: %w", err)
+			}
+			if !saved {
+				// 読んだ後に退会した。退会した行へトークンを書かず、メールも送らない
+				return nil, errors.New("invalid email or password")
 			}
 			appURL := config.AppURL()
 			if s.jobs != nil {
@@ -129,9 +149,15 @@ func (s *AuthService) Login(req LoginRequest, tenantOrgID uint) (*AuthResponse, 
 	// 最終ログイン更新
 	now := time.Now()
 	user.LastLoginAt = &now
-	err = s.userRepo.UpdateUser(user)
+	// 最終ログイン時刻だけを、確かめたパスワードのハッシュのまま・未退会の行に限って書く（SOCAIAGENT-968）。
+	// トークンを出す直前に行う。読んだ後にパスワードが替わった（再設定の確定）・退会したなら、
+	// 古いパスワードで確かめたログインにトークンを出さない。
+	touched, err := s.userRepo.TouchLastLogin(context.Background(), user.ID, user.Password, now)
 	if err != nil {
 		return nil, err
+	}
+	if !touched {
+		return nil, errors.New("invalid email or password")
 	}
 
 	resp := &AuthResponse{
@@ -234,4 +260,18 @@ func (s *AuthService) LogoutSession(refreshToken string) error {
 		return nil
 	}
 	return s.refreshTokens.Revoke(refreshToken)
+}
+
+// lastConfirmedAt は、本人と最後に確かめた時刻を返す。最終ログインと、メールの確認（再確認を含む）のうち新しいほう。
+// 再確認を済ませても最終ログイン時刻は書かないので、メールの確認の時刻も見ないと、次のログインでまた再確認を
+// 求めてしまう（SOCAIAGENT-1046）。まだ一度もログインしていない（最終ログインが無い）なら nil を返し、
+// 今までどおり再確認を求めない。
+func lastConfirmedAt(user *models.User) *time.Time {
+	if user.LastLoginAt == nil {
+		return nil
+	}
+	if user.EmailVerifiedAt != nil && user.EmailVerifiedAt.After(*user.LastLoginAt) {
+		return user.EmailVerifiedAt
+	}
+	return user.LastLoginAt
 }

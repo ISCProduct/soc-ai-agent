@@ -3,7 +3,8 @@
  */
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { CHAT_UNSENT_DRAFT_KEY, useMuiChat } from '@/components/mui-chat/hooks/useMuiChat'
-import { UserFacingApiError } from '@/lib/user-facing-error'
+import { TermsConsentRequiredError, UserFacingApiError } from '@/lib/user-facing-error'
+import { authService } from '@/lib/auth'
 
 const mockReplace = jest.fn()
 jest.mock('next/navigation', () => ({
@@ -62,6 +63,16 @@ describe('useMuiChat 接続エラーで送れなかった文章', () => {
     await waitFor(() => expect(result.current.input).toBe('バックエンドの開発がしたいです'))
     expect(sessionStorage.getItem(CHAT_UNSENT_DRAFT_KEY)).toBeNull()
     expect(mockSendChatMessage).not.toHaveBeenCalled()
+  })
+
+  it('規約未同意の403でログアウトせず、送信前の文章を復元できるよう保存する', async () => {
+    mockSendChatMessage.mockRejectedValue(new TermsConsentRequiredError())
+    const { result } = renderHook(() => useMuiChat())
+    await waitFor(() => expect(result.current.mounted).toBe(true))
+    await act(async () => { await result.current.handleSend('こんにちは') })
+    expect(authService.logout).not.toHaveBeenCalled()
+    expect(mockReplace).toHaveBeenCalledWith(expect.stringMatching(/^\/terms\/consent\?portal=student/))
+    expect(JSON.parse(sessionStorage.getItem(CHAT_UNSENT_DRAFT_KEY) ?? 'null')).toEqual({ text: 'こんにちは', userId: 1 })
   })
 
   it('別の利用者が同じタブでチャットを開いても、前の利用者の文章は戻さずに消す（共用 PC）', async () => {

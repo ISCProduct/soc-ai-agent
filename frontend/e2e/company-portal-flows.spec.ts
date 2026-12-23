@@ -116,8 +116,13 @@ test.describe('企業ポータルの表示モード', () => {
 
   test('新規登録から通常表示へ戻すと、ログイン画面でも通常表示になる', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 })
+    // 規約公開前は同意不要。取得に失敗した場合の無効状態とは区別して表示モードを確認する。
+    await page.route('**/api/terms/current', (route) => route.fulfill({
+      json: { terms_version: '', privacy_version: '2026-12-17', registration_required: false },
+    }))
     await page.goto('/company-portal/register')
     const submit = page.getByRole('button', { name: 'アカウントを作成', exact: true })
+    await expect(submit).toBeEnabled()
     await page.getByRole('radio', { name: highContrast }).check()
     await expect(submit).toHaveCSS('background-color', highContrastPrimary)
     await page.reload()
@@ -276,6 +281,8 @@ test.describe('owner（管理者）', () => {
       'GET /students/201': () => ({ body: STUDENT_DETAIL }),
       'GET /tags': () => ({ body: { items: [] } }),
       'GET /scout-templates': () => ({ body: { items: [SCOUT_TEMPLATE] } }),
+      // 添える求人は任意（SOCAIAGENT-1045）。選ばずに送れば job_position_id は送らない
+      'GET /jobs': () => ({ body: { jobs: [], company_published: true } }),
       'GET /scouts/cooldown': () => ({ body: { user_id: 201, remaining_ms: 0, blocked: false } satisfies ScoutCooldown }),
       'POST /scouts': (req) => {
         const body = req.postDataJSON() as { message: string }
@@ -307,12 +314,53 @@ test.describe('owner（管理者）', () => {
     expect(api.unexpected).toEqual([])
   })
 
+  test('スカウトに自社の公開中の求人を添えて送る（SOCAIAGENT-1045）', async ({ page }) => {
+    const sent: Record<string, unknown>[] = []
+    const api = await mockCompanyPortalApi(page, {
+      'GET /students/201': () => ({ body: STUDENT_DETAIL }),
+      'GET /tags': () => ({ body: { items: [] } }),
+      'GET /scout-templates': () => ({ body: { items: [SCOUT_TEMPLATE] } }),
+      'GET /jobs': () => ({
+        body: {
+          jobs: [
+            { id: 30, title: 'Webエンジニア', data_status: 'published', is_active: true },
+            { id: 31, title: '下書きの求人', data_status: 'draft', is_active: true },
+          ],
+          company_published: true,
+        },
+      }),
+      'GET /scouts/cooldown': () => ({ body: { user_id: 201, remaining_ms: 0, blocked: false } satisfies ScoutCooldown }),
+      'POST /scouts': (req) => {
+        const body = req.postDataJSON() as { message: string }
+        sent.push(body)
+        const scout: CompanyScout = { id: 1, user_id: 201, message: body.message, status: 'sent', created_at: '2026-11-10T03:00:00Z' }
+        return { status: 201, body: scout }
+      },
+    })
+
+    await page.goto('/company-portal/students/201')
+    await page.getByRole('button', { name: 'スカウトする' }).click()
+
+    const dialog = page.getByRole('dialog', { name: 'スカウトを送る' })
+    await dialog.getByRole('combobox', { name: '添える求人（任意）' }).click()
+    // 下書きの求人は選べない
+    await expect(page.getByRole('option', { name: '下書きの求人' })).toHaveCount(0)
+    await page.getByRole('option', { name: 'Webエンジニア' }).click()
+
+    await dialog.getByRole('button', { name: 'スカウトを送る' }).click()
+    await expect.poll(() => sent.length).toBe(1)
+    expect(sent[0]).toMatchObject({ user_id: 201, template_id: 7, job_position_id: 30 })
+
+    expect(api.unexpected).toEqual([])
+  })
+
   test('送信間隔（クールダウン）中の学生にはスカウトを送れない', async ({ page }) => {
     // POST /scouts はモックしない。送ってしまえば unexpected に記録されて落ちる
     const api = await mockCompanyPortalApi(page, {
       'GET /students/201': () => ({ body: STUDENT_DETAIL }),
       'GET /tags': () => ({ body: { items: [] } }),
       'GET /scout-templates': () => ({ body: { items: [SCOUT_TEMPLATE] } }),
+      'GET /jobs': () => ({ body: { jobs: [], company_published: true } }),
       'GET /scouts/cooldown': () => ({
         body: { user_id: 201, remaining_ms: 60 * 60 * 1000, blocked: true } satisfies ScoutCooldown,
       }),

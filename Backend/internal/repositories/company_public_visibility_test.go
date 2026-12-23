@@ -70,12 +70,35 @@ func newCapturingDB(t *testing.T) (*gorm.DB, *[]string) {
 // 判定され、審査前の企業が未認証の公開APIへ出ていた（fail-open）。
 // 埋め漏れや、フラグを立てない経路が後から増えたときに備えて、
 // 投稿行側の条件も OR で残してある。
+//
+// 端点が複数あるときは、列ごとの NOT EXISTS を AND でつないで括弧で囲む（SOCAIAGENT-1028）。
+// c.id IN (端点...) の形は companies を主キーで引けず、関係一覧が遅くなる。
 func guard(cols ...string) string {
-	return normalizeSQL(`NOT EXISTS ( SELECT 1 FROM companies c
-		WHERE c.id IN (` + strings.Join(cols, ", ") + `)
+	return perColumn(cols, func(col string) string {
+		return `NOT EXISTS ( SELECT 1 FROM companies c
+		WHERE c.id = ` + col + `
 		AND (c.data_status <> 'published' OR c.is_active = false)
 		AND ( c.is_guest_entry = true
-		OR EXISTS (SELECT 1 FROM company_entry_submissions s WHERE s.company_id = c.id) ) )`)
+		OR EXISTS (SELECT 1 FROM company_entry_submissions s WHERE s.company_id = c.id) ) )`
+	})
+}
+
+// inactiveGuard は停止中の企業を端点に持つ行を除く条件。形は guard と同じく列ごと。
+func inactiveGuard(cols ...string) string {
+	return perColumn(cols, func(col string) string {
+		return `NOT EXISTS (SELECT 1 FROM companies c WHERE c.id = ` + col + ` AND c.is_active = false)`
+	})
+}
+
+func perColumn(cols []string, cond func(col string) string) string {
+	parts := make([]string, len(cols))
+	for i, c := range cols {
+		parts[i] = cond(c)
+	}
+	if len(parts) == 1 {
+		return normalizeSQL(parts[0])
+	}
+	return normalizeSQL("(" + strings.Join(parts, " AND ") + ")")
 }
 
 // publishedCompanyGuard は「企業が掲載承認済みで有効」を要求する条件。
@@ -166,7 +189,7 @@ func TestPublicCompanyEndpoints_ExcludeUnreviewedGuestEntries(t *testing.T) {
 // 管理者が公開した企業は、ゲスト投稿由来でも表示されなければならない。
 // 相関関係の一覧は、停止中の企業を端点に持つ行も除く（相関図で開けない企業を選ばせない）。
 func TestCompanyRelations_ExcludeInactiveCompanies(t *testing.T) {
-	want := normalizeSQL(`NOT EXISTS (SELECT 1 FROM companies c WHERE c.id IN (parent_id, child_id, from_id, to_id) AND c.is_active = false)`)
+	want := inactiveGuard("parent_id", "child_id", "from_id", "to_id")
 	for name, call := range map[string]func(db *gorm.DB){
 		"全相関関係":     func(db *gorm.DB) { _, _ = repositories.NewCompanyQueryRepository(db).GetAll() },
 		"企業ごとの相関関係": func(db *gorm.DB) { _, _ = repositories.NewCompanyQueryRepository(db).GetByCompanyID(1) },
@@ -189,14 +212,27 @@ func TestGuestEntryGuard_AllowsPublished(t *testing.T) {
 		"published を例外にする条件が無い。管理者が公開しても表示されなくなる")
 }
 
-// ガードの走査対象が company_entry_submissions 側であること（S-3）。
-// companies を端点ごとにフルスキャンする形に戻ると、無認証の
-// /api/companies/relations が企業数に比例して重くなる。
-func TestGuestEntryGuard_ScansSubmissionsOnce(t *testing.T) {
-	db, got := newCapturingDB(t)
-	_, _ = repositories.NewCompanyQueryRepository(db).GetAll()
-
-	require.Len(t, *got, 1)
-	require.Equal(t, 1, strings.Count((*got)[0], "company_entry_submissions"),
-		"端点ごとにサブクエリが分かれている。1本の NOT EXISTS にまとめること")
+// 関係一覧のガードは端点ごとに c.id = <列> で companies を引くこと（SOCAIAGENT-1028）。
+// c.id IN (parent_id, child_id, from_id, to_id) の形に戻ると、関係1行ごとに companies を
+// 主キーで引けなくなり、無認証の /api/companies/relations が企業数に比例して重くなる。
+// 端点が1本でも条件から漏れると、その端点から審査前・停止中の企業が出る。
+func TestCompanyRelations_GuardsUsePrimaryKeyPerEndpoint(t *testing.T) {
+	for name, call := range map[string]func(db *gorm.DB){
+		"全相関関係":     func(db *gorm.DB) { _, _ = repositories.NewCompanyQueryRepository(db).GetAll() },
+		"企業ごとの相関関係": func(db *gorm.DB) { _, _ = repositories.NewCompanyQueryRepository(db).GetByCompanyID(1) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			db, got := newCapturingDB(t)
+			call(db)
+			require.NotEmpty(t, *got)
+			sql := (*got)[0]
+			require.NotContains(t, sql, "c.id IN", "端点をまとめた IN に戻っている。主キーで引けなくなる")
+			for _, col := range []string{"parent_id", "child_id", "from_id", "to_id"} {
+				// ゲスト投稿のガードと停止中のガードで、端点ごとに1回ずつ。
+				require.Equal(t, 2, strings.Count(sql, "c.id = "+col+" "), "端点 %s の条件が想定の数ではない", col)
+			}
+			require.Equal(t, 4, strings.Count(sql, "company_entry_submissions"),
+				"ゲスト投稿のガードが端点4本それぞれに入っていない")
+		})
+	}
 }

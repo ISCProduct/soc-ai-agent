@@ -17,6 +17,8 @@ export interface CompanyScout {
   /** 学生が自社へのメール開示に同意した承諾済みスカウトだけ入る（SOCAIAGENT-897） */
   student_email?: string
   template_id?: number
+  /** 添えた求人の名前。求人が今も公開中のときだけ入る（SOCAIAGENT-1045） */
+  job_title?: string
   message: string
   status: ScoutStatus
   created_at: string
@@ -97,13 +99,15 @@ export const companyScoutService = {
     return request(`/scouts${search ? `?${search}` : ''}`)
   },
 
-  send(input: { userId: number; templateId: number; message?: string }): Promise<CompanyScout> {
+  send(input: { userId: number; templateId: number; message?: string; jobPositionId?: number }): Promise<CompanyScout> {
     return request('/scouts', {
       method: 'POST',
       body: JSON.stringify({
         user_id: input.userId,
         template_id: input.templateId,
         message: input.message ?? '',
+        // 求人は任意。選んでいなければ送らない（サーバー側で自社の公開中の求人か確かめる）
+        ...(input.jobPositionId ? { job_position_id: input.jobPositionId } : {}),
       }),
     })
   },

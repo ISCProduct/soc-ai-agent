@@ -2,6 +2,7 @@ package auth
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"log"
 	"strings"
@@ -17,19 +18,38 @@ import (
 
 // #2002: ログイン時の書き込みエラーを握りつぶさない。
 
-// failNthUpdateUserRepo は、n 回目の UpdateUser だけ失敗させる（それ以外は userRepoAuthStub と同じ）。
+// failNthUpdateUserRepo は、ログインが書く更新（再ハッシュ・再認証トークン・最終ログイン）を数え、
+// n 回目だけ失敗させる（それ以外は userRepoAuthStub と同じ）。
 type failNthUpdateUserRepo struct {
 	*userRepoAuthStub
 	failOn int
 	calls  int
 }
 
-func (r *failNthUpdateUserRepo) UpdateUser(user *models.User) error {
+func (r *failNthUpdateUserRepo) fail() bool {
 	r.calls++
-	if r.calls == r.failOn {
-		return errors.New("db down")
+	return r.calls == r.failOn
+}
+
+func (r *failNthUpdateUserRepo) UpdatePasswordHash(ctx context.Context, userID uint, oldHash, newHash string) (bool, error) {
+	if r.fail() {
+		return false, errors.New("db down")
 	}
-	return r.userRepoAuthStub.UpdateUser(user)
+	return r.userRepoAuthStub.UpdatePasswordHash(ctx, userID, oldHash, newHash)
+}
+
+func (r *failNthUpdateUserRepo) RequireEmailReVerification(ctx context.Context, userID uint, token string, expires time.Time) (bool, error) {
+	if r.fail() {
+		return false, errors.New("db down")
+	}
+	return r.userRepoAuthStub.RequireEmailReVerification(ctx, userID, token, expires)
+}
+
+func (r *failNthUpdateUserRepo) TouchLastLogin(ctx context.Context, userID uint, passwordHash string, at time.Time) (bool, error) {
+	if r.fail() {
+		return false, errors.New("db down")
+	}
+	return r.userRepoAuthStub.TouchLastLogin(ctx, userID, passwordHash, at)
 }
 
 // reVerificationJobsSpy は、再認証メールのジョブ投入を数える。
@@ -62,10 +82,15 @@ func loginTestUser(t *testing.T, cost int, lastLogin *time.Time) *models.User {
 	if err != nil {
 		t.Fatalf("hash: %v", err)
 	}
-	now := time.Now()
+	// メールの確認は最終ログインより前にする。確認が最終ログインより後なのは再確認を済ませた直後だけで、
+	// そのときは再確認を求めない（SOCAIAGENT-1046）
+	verified := time.Now()
+	if lastLogin != nil {
+		verified = lastLogin.Add(-time.Hour)
+	}
 	return &models.User{
 		ID: 1, Email: "user@example.com", Password: string(hash), Name: "User",
-		TargetLevel: "新卒", EmailVerifiedAt: &now, LastLoginAt: lastLogin,
+		TargetLevel: "新卒", EmailVerifiedAt: &verified, LastLoginAt: lastLogin,
 	}
 }
 
@@ -89,7 +114,7 @@ func TestLogin_RehashSaveFails_StillLogsIn(t *testing.T) {
 	}
 	// 後の最終ログイン更新は成功する。そこで新しいハッシュが保存されると、ログと実際がずれる（#2141 のレビュー）
 	if repo.calls != 2 {
-		t.Fatalf("UpdateUser の呼び出しが %d 回（再ハッシュと最終ログイン更新の2回のはず）", repo.calls)
+		t.Fatalf("更新の呼び出しが %d 回（再ハッシュと最終ログイン更新の2回のはず）", repo.calls)
 	}
 	if cost, _ := bcrypt.Cost([]byte(repo.user.Password)); cost != bcrypt.MinCost {
 		t.Errorf("再ハッシュの保存に失敗したのに、新しいハッシュ（cost=%d）が後から保存された", cost)

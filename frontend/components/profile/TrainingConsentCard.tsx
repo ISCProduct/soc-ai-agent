@@ -45,7 +45,7 @@ async function fetchConsent(): Promise<boolean> {
  * 記録される（#2168）。上げ忘れると、変更前の文言に同意した人も新しい文言に同意したように記録される。
  * 文言が更新された後の古い画面からの保存は拒否される（409）ので、再読み込みを促してスイッチを止める。
  */
-export function TrainingConsentCard() {
+export function TrainingConsentCard({ revokeOnly = false, disabled = false }: { revokeOnly?: boolean; disabled?: boolean } = {}) {
   const [allow, setAllow] = useState(false)
   const [loading, setLoading] = useState(true)
   const [loadAttempt, setLoadAttempt] = useState(0)
@@ -68,6 +68,7 @@ export function TrainingConsentCard() {
   }, [loadAttempt])
 
   const change = async (next: boolean) => {
+    if (revokeOnly && next) return
     const previous = allow
     setAllow(next)
     setSaving(true)
@@ -145,7 +146,7 @@ export function TrainingConsentCard() {
               control={
                 <Switch
                   checked={allow}
-                  disabled={saving || stale}
+                  disabled={saving || stale || disabled || (revokeOnly && !allow)}
                   onChange={(e) => void change(e.target.checked)}
                 />
               }

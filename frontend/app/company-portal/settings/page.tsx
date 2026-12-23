@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   Alert,
+  Box,
   Button,
   Dialog,
   DialogActions,
@@ -25,9 +26,12 @@ import {
 } from '@mui/material'
 import { PageContainer } from '@/components/admin/PageContainer'
 import { PageLoading } from '@/components/common/PageLoading'
+import { CalendarConnectionCard } from '@/components/company-portal/CalendarConnectionCard'
 import { MarkLabel } from '@/components/company-portal/MarkLabel'
+import { SchedulingHoursCard } from '@/components/company-portal/SchedulingHoursCard'
 import { memberMark, reviewMark } from '@/lib/company/marks'
 import { companyAuthService } from '@/lib/company/auth'
+import { redirectCompanyTermsConsent } from '@/lib/terms'
 import {
   companyNameChangeNotice,
   companyProfileService,
@@ -96,7 +100,8 @@ export default function CompanyPortalSettingsPage() {
         setMyUserId(me.company_user_id)
         return load()
       })
-      .catch(() => {
+      .catch((error: unknown) => {
+        if (redirectCompanyTermsConsent(error, router.replace)) return
         companyAuthService.logout()
         router.replace('/company-portal/sign-in')
       })
@@ -182,7 +187,7 @@ export default function CompanyPortalSettingsPage() {
         elevation={0}
         sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '4px', p: 3, mb: 3 }}
       >
-        <Typography variant="h6" gutterBottom>
+        <Typography variant="h6" component="h2" gutterBottom>
           企業情報
         </Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
@@ -308,7 +313,7 @@ export default function CompanyPortalSettingsPage() {
         sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '4px', p: 3, overflowX: 'auto' }}
       >
         <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 1 }}>
-          <Typography variant="h6">担当者</Typography>
+          <Typography variant="h6" component="h2">担当者</Typography>
           {isOwner && (
             <Button variant="contained" onClick={() => {
               setInviteError('')
@@ -364,6 +369,12 @@ export default function CompanyPortalSettingsPage() {
           </TableBody>
         </Table>
       </Paper>
+
+      {/* 面接官本人のカレンダー連携（SOCAIAGENT-923）。権限に関係なく自分の連携を操作できる */}
+      <Box sx={{ mt: 3 }}>
+        <CalendarConnectionCard />
+        <SchedulingHoursCard isOwner={isOwner} />
+      </Box>
 
       {/* 招待の処理中は閉じない（閉じると失敗がダイアログの中に出ても見えない） */}
       <Dialog open={inviteOpen} onClose={() => { if (!saving) setInviteOpen(false) }} fullWidth maxWidth="sm" aria-labelledby="portal-invite-title">

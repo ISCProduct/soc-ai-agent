@@ -60,3 +60,50 @@ go run ./cmd/aibench -diff /tmp/before.json,/tmp/after.json
   先に入れると、履歴書レビューなどが `unknown` のまま混ざり、前後の比較がずれる
 
 現時点では層の値はどちらも未設定（既定のまま）で、品質とコストの実測による採否の判断は未実施。
+
+## staging での明示設定と計測（SOCAIAGENT-1040）
+
+staging で層を明示し、ES 添削・要約のレイテンシと品質を前後比較する手順。**本番 apply はしない。** staging への反映は terraform-apply スキル経由で人が承認する。
+
+### 1. 設定前の解決結果を記録する
+
+rag-review コンテナ（または同等の環境変数を読めるシェル）で:
+
+```bash
+cd rag && python3 scripts/print_model_tiers.py
+```
+
+出力の `resolved:` を「設定前」として残す。
+
+### 2. staging に層を明示する
+
+`infra/terraform/environments/staging/terraform.tfvars`（リポジトリ外・秘密扱い）に例:
+
+```hcl
+ai_model_premium = "gpt-4o"
+ai_model_light   = "gpt-4o-mini"
+```
+
+apply 後、稼働中インスタンスは user_data だけでは変わらないので `/opt/app/.env` の同名変数も更新し、rag-review を再起動する。
+
+再確認:
+
+```bash
+cd rag && python3 scripts/print_model_tiers.py
+```
+
+`es_review` が premium、`es_improve` / `summary` が light になっていること。
+
+### 3. 前後比較（レイテンシ・費用・品質）
+
+- レイテンシ: 同条件の ES 添削を数件。評価・改善文・要約の所要を表にする
+- 費用: `usage.by_model` または `api_call_logs` の feature 別
+- 品質: 上記 aibench、または既存の ES サンプルで口調・妥当性が許容内か
+
+### 4. ロールバック
+
+1. tfvars の `ai_model_premium` / `ai_model_light` を空（または直前の値）に戻して staging apply
+2. `/opt/app/.env` からも削除または戻す
+3. rag-review 再起動 → `print_model_tiers.py` で設定前に戻ったことを確認
+
+改善文だけ上位に戻す場合は `es_improve_model`（`OPENAI_ES_IMPROVE_MODEL`）に評価と同じモデル名を入れる（SOCAIAGENT-559）。

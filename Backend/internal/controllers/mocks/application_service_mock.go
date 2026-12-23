@@ -42,8 +42,8 @@ func (m *ApplicationServiceMock) Accept(applicationID, userID uint, isAdmin bool
 	return args.Get(0).(*models.UserApplicationStatus), args.Error(1)
 }
 
-func (m *ApplicationServiceMock) ListForAdmin(userID, companyID uint, status string, schoolID *uint, limit, offset int) ([]*models.UserApplicationStatus, int64, error) {
-	args := m.Called(userID, companyID, status, schoolID, limit, offset)
+func (m *ApplicationServiceMock) ListForAdmin(userID, companyID uint, status string, schoolID *uint, studentName string, limit, offset int) ([]*models.UserApplicationStatus, int64, error) {
+	args := m.Called(userID, companyID, status, schoolID, studentName, limit, offset)
 	if args.Get(0) == nil {
 		return nil, 0, args.Error(2)
 	}
