@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { AI_BUDGET_EXCEEDED_CODE, aiBudgetExceededMessage, extractUserAuthHeaders } from '@/lib/api-proxy'
+import { AI_BUDGET_EXCEEDED_CODE, aiBudgetExceededMessage, extractUserAuthHeaders, termsConsentErrorResponse } from '@/lib/api-proxy'
 
 const BACKEND_URL = process.env.BACKEND_URL || process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:8080'
 
@@ -32,6 +32,8 @@ export async function POST(request: NextRequest) {
       let errorMessage = '企業の面接傾向を取得できませんでした'
       try {
         const data: unknown = await response.json()
+        const termsError = termsConsentErrorResponse(response.status, data)
+        if (termsError) return termsError
         const budgetMessage = aiBudgetExceededMessage(data)
         if (budgetMessage) {
           return NextResponse.json(

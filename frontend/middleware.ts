@@ -9,6 +9,7 @@ import {
   clearCompanySessionCookies,
 } from '@/lib/auth/session-cookies'
 import { extractTenantSlug, isAdminHost } from '@/lib/tenant'
+import { TERMS_RETURN_PATH_HEADER, termsAuthHeaders, termsConsentPath, termsPagePortal, termsReturnPath } from '@/lib/terms'
 
 // アクセストークンの残り有効期間がこの秒数を下回ったらリフレッシュする (#616)
 const REFRESH_MARGIN_SECONDS = 120
@@ -220,6 +221,7 @@ export async function middleware(request: NextRequest) {
   requestHeaders.delete('X-Company-User-ID')
   requestHeaders.delete('X-Company-User-Token')
   requestHeaders.delete('X-Tenant-Slug')
+  requestHeaders.delete(TERMS_RETURN_PATH_HEADER)
   // クライアントが新しい管理者トークンを名乗れないようにする。
   // 値を入れるのは、この下でリフレッシュに成功したときだけ。
   requestHeaders.delete('X-Refreshed-Admin-Token')
@@ -334,7 +336,31 @@ export async function middleware(request: NextRequest) {
   }
 
   let response: NextResponse
-  if (needsAdminRewrite) {
+  const portal = !needsAdminRewrite && request.method === 'GET' ? termsPagePortal(pathname) : null
+  const returnPath = pathname + request.nextUrl.search
+  if (portal === 'student') requestHeaders.set(TERMS_RETURN_PATH_HEADER, termsReturnPath(returnPath, portal))
+  let consentUrl: URL | undefined
+  if (portal && !request.headers.has('next-router-prefetch')) {
+    const headers = termsAuthHeaders(requestHeaders, portal)
+    if (headers.has('X-User-Token') || headers.has('X-Company-User-Token')) {
+      try {
+        const status = await fetch(`${SERVER_BACKEND_URL}/api/terms/status`, {
+          headers,
+          signal: AbortSignal.timeout(2_000),
+          cache: 'no-store',
+        })
+        if (status.ok && (await status.json()).required === true) {
+          consentUrl = new URL(termsConsentPath(returnPath, portal), request.nextUrl)
+        }
+      } catch {
+        // 通信断のときもデータの参照・変更はバックエンドの認証と同意判定で保護する。
+      }
+    }
+  }
+  if (consentUrl) {
+    response = NextResponse.redirect(consentUrl)
+    response.headers.set('Cache-Control', 'no-store')
+  } else if (needsAdminRewrite) {
     const url = request.nextUrl.clone()
     url.pathname = `/admin${pathname}`
     response = NextResponse.rewrite(url, { request: { headers: requestHeaders } })

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { extractUserAuthHeaders } from '@/lib/api-proxy'
+import { extractUserAuthHeaders, termsConsentErrorResponse } from '@/lib/api-proxy'
 
 const BACKEND_URL = process.env.BACKEND_URL || 'http://app:8080'
 
@@ -20,6 +20,10 @@ export async function GET(request: NextRequest) {
       { headers: extractUserAuthHeaders(request) },
     )
     if (!res.ok) {
+      if (res.status === 403) {
+        const termsError = termsConsentErrorResponse(res.status, await res.text())
+        if (termsError) return termsError
+      }
       return NextResponse.json({ weight_scores: [] }, { status: 200 })
     }
     const data = await res.json()

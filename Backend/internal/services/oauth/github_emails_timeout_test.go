@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"Backend/internal/services/tenantbinding/bindingtest"
+	"Backend/internal/terms"
 
 	"golang.org/x/oauth2"
 )
@@ -37,7 +38,7 @@ func TestHandleGitHubCallback_EmailsTimeoutIsUnverified(t *testing.T) {
 	ctx := context.WithValue(context.Background(), oauth2.HTTPClient, &http.Client{Transport: hangingEmails{fake: fake}})
 	repo := &oauthUserRepoStub{}
 	binder, _ := bindingtest.New()
-	svc := newOAuthTestService(repo)
+	svc := newOAuthTestService(repo, terms.Policy{})
 	svc.SetTenantBinder(binder)
 
 	start := time.Now()
