@@ -240,6 +240,7 @@ export function useResumePage() {
     setAnnotateError('')
     setReviewError('')
     setReviewInterrupted(false)
+    setEarlyScore(null)
     setReviewLoading(false)
     setLoading(true)
     try {
@@ -316,6 +317,7 @@ export function useResumePage() {
     setAnnotateError('')
     setReviewError('')
     setReviewInterrupted(false)
+    setEarlyScore(null)
     setReviewLoading(false)
   }
 
@@ -325,6 +327,7 @@ export function useResumePage() {
     setRagReport('')
     setReviewError('')
     setReviewInterrupted(false)
+    setEarlyScore(null)
     setReviewLoading(false)
   }
 
@@ -428,15 +431,14 @@ export function useResumePage() {
           let data: {
             type?: string
             text?: string
-            review?: ReviewResult['review']
+            // complete は完全な review、partial は score / item_scores_json / summary だけ。値は使う前に型を確かめる
+            review?: Partial<Record<keyof ReviewResult['review'], unknown>>
             items?: ReviewResult['items']
             annotated_available?: boolean
             format_findings?: ReviewResult['format_findings']
             message?: string
             stage?: number
             percent?: number
-            score?: number
-            summary?: string
           }
           try {
             data = JSON.parse(line.slice(6))
@@ -451,10 +453,15 @@ export function useResumePage() {
               // 届く順が前後しても、％と段階は逆戻りさせない
               setReviewProgress((prev) => (prev && (next.percent < prev.percent || next.stage < prev.stage) ? prev : next))
             }
-          } else if (data.type === 'score') {
-            // 指摘より先に届く。数値でなければ捨て、complete を待つ
-            if (typeof data.score === 'number' && Number.isFinite(data.score)) {
-              setEarlyScore({ score: data.score, summary: data.summary ?? '' })
+          } else if (data.type === 'partial') {
+            // 指摘より先に届く。数値でなければ捨て、complete を待つ（知らない形は無視）
+            const r = data.review
+            if (r && typeof r.score === 'number' && Number.isFinite(r.score)) {
+              setEarlyScore({
+                score: r.score,
+                itemScoresJson: typeof r.item_scores_json === 'string' ? r.item_scores_json : null,
+                summary: typeof r.summary === 'string' ? r.summary : '',
+              })
             }
           } else if (data.type === 'chunk') {
             setRagReport((prev) => prev + (data.text ?? ''))
@@ -464,7 +471,7 @@ export function useResumePage() {
             const annotatedAvailable = backendAnnotated || (documentId ? await checkAnnotatedPdfAvailable(documentId) : false)
             if (abortController.signal.aborted) return
             setReview({
-              review: data.review as ReviewResult['review'],
+              review: data.review as unknown as ReviewResult['review'],
               items: data.items ?? [],
               annotated_available: annotatedAvailable,
               format_findings: data.format_findings,
@@ -503,6 +510,8 @@ export function useResumePage() {
       setReviewError(messageFromFailure(err, MSG_REVIEW_FAILED))
     } finally {
       if (!abortController.signal.aborted) {
+        // complete・error・中断のどれでも先出しは消す（最終結果かエラー表示に置き換わる）
+        setEarlyScore(null)
         setReviewLoading(false)
       }
     }

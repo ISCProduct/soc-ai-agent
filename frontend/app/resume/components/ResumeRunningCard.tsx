@@ -1,11 +1,11 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { Box, ButtonBase, Stack, Typography } from '@mui/material'
+import { Box, ButtonBase, LinearProgress, Stack, Typography } from '@mui/material'
 import CheckIcon from '@mui/icons-material/Check'
 import { UI } from '@/lib/design/tokens'
 import type { EarlyScore, ReviewProgress } from '../types'
-import { nextDisplayPercent } from '../utils'
+import { nextDisplayPercent, parseItemScores, RUBRIC_SCORE_MAX } from '../utils'
 
 /** Backend の progress.stage（0〜3）と同じ並び */
 export const REVIEW_STAGES = ['書類を読み取る', '内容を確認する', 'レポートを書く', '仕上げをする'] as const
@@ -59,6 +59,36 @@ function StageRow({ index, current }: { index: number; current: number }) {
       </Typography>
       <Typography variant="caption" component="p" sx={{ fontWeight: state === 'current' ? 700 : 400, color: state === 'current' ? UI.mark : UI.inkSoft }}>{statusText}</Typography>
     </Stack>
+  )
+}
+
+/** 指摘より先に出す総合点・内訳・総評。指摘は作成中の表示にする（SOCAIAGENT-1026） */
+function EarlyScorePanel({ earlyScore }: { earlyScore: EarlyScore }) {
+  const itemScores = parseItemScores(earlyScore.itemScoresJson)
+  return (
+    <Box role="status" sx={{ width: '100%', px: 2.5, py: 2, bgcolor: UI.tint, border: `1px solid ${UI.rule}`, borderRadius: '8px' }}>
+      <Stack direction="row" alignItems="flex-end" spacing={0.5}>
+        <Typography variant="h3" component="p" sx={{ lineHeight: 1.2, fontWeight: 700, color: UI.ink }}>{earlyScore.score}</Typography>
+        <Typography variant="caption" component="p" sx={{ lineHeight: 2.55, color: UI.inkSoft }}>/100</Typography>
+      </Stack>
+      {earlyScore.summary && (
+        <Typography variant="body1" sx={{ mt: 1, color: UI.ink, overflowWrap: 'anywhere' }}>{earlyScore.summary}</Typography>
+      )}
+      {itemScores.length > 0 && (
+        <Stack spacing={1} sx={{ mt: 1.5 }}>
+          {itemScores.map((item) => (
+            <Box key={item.key}>
+              <Stack direction="row" justifyContent="space-between" sx={{ mb: 0.5 }}>
+                <Typography variant="caption" component="p" sx={{ color: UI.inkSoft }}>{item.label}</Typography>
+                <Typography variant="caption" component="p" sx={{ fontWeight: 700, color: UI.ink }}>{item.score} / {RUBRIC_SCORE_MAX}</Typography>
+              </Stack>
+              <LinearProgress variant="determinate" value={(item.score / RUBRIC_SCORE_MAX) * 100} aria-label={`${item.label} ${item.score} / ${RUBRIC_SCORE_MAX}`} sx={{ height: 6, borderRadius: 3 }} />
+            </Box>
+          ))}
+        </Stack>
+      )}
+      <Typography variant="caption" component="p" sx={{ mt: 1.5, color: UI.inkSoft }}>指摘を作成しています</Typography>
+    </Box>
   )
 }
 
@@ -150,18 +180,7 @@ export function ResumeRunningCard({ progress, earlyScore = null, fileName, targe
             </Box>
           )}
         </Box>
-        {earlyScore && (
-          <Box role="status" sx={{ width: '100%', px: 2.5, py: 2, bgcolor: UI.tint, border: `1px solid ${UI.rule}`, borderRadius: '8px' }}>
-            <Stack direction="row" alignItems="flex-end" spacing={0.5}>
-              <Typography variant="h3" component="p" sx={{ lineHeight: 1.2, fontWeight: 700, color: UI.ink }}>{earlyScore.score}</Typography>
-              <Typography variant="caption" component="p" sx={{ lineHeight: 2.55, color: UI.inkSoft }}>/100</Typography>
-            </Stack>
-            {earlyScore.summary && (
-              <Typography variant="body1" sx={{ mt: 1, color: UI.ink, overflowWrap: 'anywhere' }}>{earlyScore.summary}</Typography>
-            )}
-            <Typography variant="caption" component="p" sx={{ mt: 1, color: UI.inkSoft }}>指摘は作成中です。このまま少しお待ちください。</Typography>
-          </Box>
-        )}
+        {earlyScore && <EarlyScorePanel earlyScore={earlyScore} />}
         <Stack component="ol" sx={{ width: '100%', listStyle: 'none', m: 0, p: 0 }}>
           {REVIEW_STAGES.map((label, i) => (
             <StageRow key={label} index={i} current={stage} />
