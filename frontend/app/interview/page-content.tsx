@@ -454,6 +454,7 @@ function InterviewContent() {
         reportFailedByServer={session.reportFailedByServer}
         finishFailed={session.finishFailed}
         onRetryFinish={session.retryFinish}
+        finishRetrying={session.finishRetrying}
         utteranceSaveFailed={session.utteranceSaveFailed}
         videoUploadStatus={session.videoUploadStatus}
         videoUploadProgress={session.videoUploadProgress}

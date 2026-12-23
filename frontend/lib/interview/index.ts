@@ -1,5 +1,6 @@
 import { authService } from '../auth/index'
 import { fetchWithTimeout, LIST_FETCH_TIMEOUT_MS } from '../fetch-timeout'
+import { UserFacingApiError } from '../user-facing-error'
 import { extractApiErrorMessage, InterviewCapacityError } from '../interview/utils'
 
 /** 発話保存のタイムアウト。再試行前提なので一覧系より短くする（#1476） */
@@ -226,7 +227,8 @@ export const interviewApi = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ user_id: userId }),
     })
-    if (!res.ok) throw new Error(extractApiErrorMessage(await res.text()))
+    // 400（未終了）を呼び出し側が status で見分けられるようにする（SOCAIAGENT-1064）
+    if (!res.ok) throw new UserFacingApiError(extractApiErrorMessage(await res.text()), res.status)
   },
 
   async listPlayback(sessionId: number): Promise<InterviewPlayback> {

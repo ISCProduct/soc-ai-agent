@@ -78,6 +78,9 @@ export function useInterviewSession({
   const [scoresBefore, setScoresBefore] = useState<WeightScore[] | null>(null)
   /** 面接終了API(finishSession)が失敗したかどうか。true の間はレポート画面に再試行UIを出す(#1015) */
   const [finishFailed, setFinishFailed] = useState(false)
+  /** 終了の再試行(retryFinish)の実行中か。二重押下を防ぐ（SOCAIAGENT-1064） */
+  const [finishRetrying, setFinishRetrying] = useState(false)
+  const finishRetryingRef = useRef(false)
   /**
    * 発話を書き起こしへ保存できなかったか。true の間は面接画面・レポート画面に警告を出す(#1476)。
    * 発話はサーバーが /start-turn・/turn の中で保存し、失敗を応答の utterance_save_failed で返す(#1969)。
@@ -132,7 +135,14 @@ export function useInterviewSession({
     reportFailedByServer, setReportFailedByServer, reportStartedAt, reportRetryError, setReportRetryError,
     emailSending, emailSent, emailError, scoresAfter, stopReportPolling,
     startReportPolling, retryReportPolling, sendReportEmail, resetReportState,
-  } = useInterviewReport({ session, user })
+  } = useInterviewReport({
+    session,
+    user,
+    onNotFinished: () => {
+      setFinishFailed(true)
+      setErrorMessage(resolveFinishOutcomeMessage({ finishFailed: true, forced: false }))
+    },
+  })
   const {
     inFlightTurnRef, startTurnSettledRef, historyRef, companyContextRef, companyContextGenerationRef,
     doStartTurn, sendTurn, sendTurnText,
@@ -279,6 +289,8 @@ export function useInterviewSession({
     setScoresBefore(null)
     setVideoUploadStatus('idle'); setVideoUploadProgress(0); setVideoSizeWarning(null)
     setFinishFailed(false)
+    finishRetryingRef.current = false
+    setFinishRetrying(false)
     setVoiceDegradeReason(null)
     setTextContinueMode(false)
     sttFailStreakRef.current = 0
@@ -442,10 +454,12 @@ export function useInterviewSession({
       await interviewApi.finishSession(currentSession.id, currentUser.user_id)
     } catch {
       if (!isStaleStop()) {
-        // 終了APIの失敗を握りつぶさず、レポート画面にエラーと再試行手段を出す(#1015)
+        // 終了APIの失敗を握りつぶさず、レポート画面にエラーと再試行手段を出す(#1015)。
+        // 生成ジョブは入っていないので、ポーリングは終了の再試行が成功してから始める（SOCAIAGENT-1064）
         setFinishFailed(true)
         setErrorMessage(resolveFinishOutcomeMessage({ finishFailed: true, forced, limitReached }))
       }
+      return
     }
     if (!isStaleStop()) {
       // ポーリングは終了API（=レポート生成のキュー投入）の後に始める。
@@ -458,14 +472,28 @@ export function useInterviewSession({
   const retryFinish = async () => {
     const currentSession = sessionRef.current
     const currentUser = userRef.current
-    if (!currentSession || !currentUser) return
+    if (!currentSession || !currentUser || finishRetryingRef.current) return
+    finishRetryingRef.current = true
+    setFinishRetrying(true)
+    // 待ちのあいだに「もう一度練習する」と世代が進む。遅れた結果で新しい面接を書き換えない（SOCAIAGENT-1064）
+    const generation = companyContextGenerationRef.current
+    const isStale = () => generation !== companyContextGenerationRef.current
     try {
       await interviewApi.finishSession(currentSession.id, currentUser.user_id)
+      if (isStale()) return
       setFinishFailed(false)
       setErrorMessage(null)
+      // 終了できた＝生成ジョブが入ったので、ここからレポートを待つ（SOCAIAGENT-1064）
+      startReportPolling(currentSession.id, currentUser.user_id)
     } catch {
+      if (isStale()) return
       setFinishFailed(true)
       setErrorMessage(resolveFinishOutcomeMessage({ finishFailed: true, forced: false }))
+    } finally {
+      if (!isStale()) {
+        finishRetryingRef.current = false
+        setFinishRetrying(false)
+      }
     }
   }
 
@@ -519,6 +547,7 @@ export function useInterviewSession({
     scoresBefore,
     scoresAfter,
     finishFailed,
+    finishRetrying,
     utteranceSaveFailed,
     voiceDegradeText: voiceDegradeBannerText(voiceDegradeReason),
     textContinueMode,

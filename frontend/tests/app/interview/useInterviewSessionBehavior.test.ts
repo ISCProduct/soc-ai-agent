@@ -25,7 +25,7 @@ jest.mock('@/app/interview/hooks/useHandsFreeVad', () => ({
   },
 }))
 
-import { useInterviewSession } from '@/app/interview/hooks/useInterviewSession'
+import { useInterviewSession, REPORT_RETRY_FAILED_MESSAGE } from '@/app/interview/hooks/useInterviewSession'
 
 const vadEnabled = () => (globalThis as { __mockVadEnabled?: boolean }).__mockVadEnabled === true
 import { useInterviewClock } from '@/app/interview/hooks/useInterviewClock'
@@ -829,9 +829,8 @@ describe('useInterviewSession の挙動', () => {
     unmount()
   })
 
-  it('終了APIが失敗したら再試行UIを出し、retryFinish で成功したら消す', async () => {
-    let finishOk = false
-    route = (url) => (url.endsWith('/finish') && !finishOk ? jsonResponse({ error: 'x' }, false) : undefined)
+  it('終了APIが失敗したら再試行UIだけを出し、レポートのポーリングは始めない（SOCAIAGENT-1064）', async () => {
+    route = (url) => (url.endsWith('/finish') ? jsonResponse({ error: 'x' }, false) : undefined)
     const { result, unmount } = renderSession(fakeMedia())
     await act(async () => { await result.current.handleJoin() })
     await act(async () => { await result.current.handleStop() })
@@ -839,13 +838,150 @@ describe('useInterviewSession の挙動', () => {
 
     expect(result.current.finishFailed).toBe(true)
     expect(result.current.errorMessage).toBe(FINISH_FAILED_MESSAGE)
-    // 終了APIが失敗してもポーリングは始める
-    expect(calls.some(isDetail)).toBe(true)
+    expect(calls.some(isDetail)).toBe(false)
+
+    unmount()
+  })
+
+  it('終了の再試行に成功したら再試行UIを消し、ポーリングを始めてレポートを出す（SOCAIAGENT-1064）', async () => {
+    let finishOk = false
+    route = (url) => {
+      if (url.endsWith('/finish') && !finishOk) return jsonResponse({ error: 'x' }, false)
+      if (isDetail(url)) return jsonResponse({ session: { id: 1 }, report: { id: 3 } })
+      return undefined
+    }
+    const { result, unmount } = renderSession(fakeMedia())
+    await act(async () => { await result.current.handleJoin() })
+    await act(async () => { await result.current.handleStop() })
+    await flush()
+    expect(calls.some(isDetail)).toBe(false)
 
     finishOk = true
     await act(async () => { await result.current.retryFinish() })
+    await flush()
+    await flush()
+
     expect(result.current.finishFailed).toBe(false)
     expect(result.current.errorMessage).toBeNull()
+    expect(calls.some(isDetail)).toBe(true)
+    expect(result.current.reportStatus).toBe('ready')
+    expect(result.current.report).toEqual({ id: 3 })
+
+    unmount()
+  })
+
+  it('終了の再試行も失敗したら再試行UIを残し、ポーリングは始めない（SOCAIAGENT-1064）', async () => {
+    route = (url) => (url.endsWith('/finish') ? jsonResponse({ error: 'x' }, false) : undefined)
+    const { result, unmount } = renderSession(fakeMedia())
+    await act(async () => { await result.current.handleJoin() })
+    await act(async () => { await result.current.handleStop() })
+    await flush()
+
+    await act(async () => { await result.current.retryFinish() })
+
+    expect(result.current.finishFailed).toBe(true)
+    expect(result.current.errorMessage).toBe(FINISH_FAILED_MESSAGE)
+    expect(result.current.finishRetrying).toBe(false)
+    expect(calls.some(isDetail)).toBe(false)
+
+    unmount()
+  })
+
+  it('終了の再試行の実行中は finishRetrying になり、重ねて押しても終了APIは1回だけ（SOCAIAGENT-1064）', async () => {
+    let releaseFinish: (r: FakeResponse) => void = () => {}
+    let finishCount = 0
+    route = (url) => {
+      if (!url.endsWith('/finish')) return undefined
+      finishCount += 1
+      if (finishCount === 1) return jsonResponse({ error: 'x' }, false)
+      return new Promise<FakeResponse>((resolve) => { releaseFinish = resolve })
+    }
+    const { result, unmount } = renderSession(fakeMedia())
+    await act(async () => { await result.current.handleJoin() })
+    await act(async () => { await result.current.handleStop() })
+    await flush()
+
+    let first: Promise<void> = Promise.resolve()
+    await act(async () => { first = result.current.retryFinish() })
+    expect(result.current.finishRetrying).toBe(true)
+    await act(async () => { await result.current.retryFinish() })
+    expect(finishCount).toBe(2)
+
+    await act(async () => { releaseFinish(jsonResponse({ id: 1 })); await first })
+    expect(result.current.finishRetrying).toBe(false)
+    expect(result.current.finishFailed).toBe(false)
+
+    unmount()
+  })
+
+  it('終了の再試行中に次の面接を始めたら、遅れて成功しても新しい面接を書き換えない（SOCAIAGENT-1064）', async () => {
+    let releaseFinish: (r: FakeResponse) => void = () => {}
+    let finishCount = 0
+    route = (url) => {
+      if (!url.endsWith('/finish')) return undefined
+      finishCount += 1
+      if (finishCount === 1) return jsonResponse({ error: 'x' }, false)
+      return new Promise<FakeResponse>((resolve) => { releaseFinish = resolve })
+    }
+    const { result, unmount } = renderSession(fakeMedia())
+    await act(async () => { await result.current.handleJoin() })
+    await act(async () => { await result.current.handleStop() })
+    await flush()
+
+    let retry: Promise<void> = Promise.resolve()
+    await act(async () => { retry = result.current.retryFinish() })
+    await act(async () => { await result.current.handleJoin() })
+    const detailBefore = calls.filter(isDetail).length
+    expect(result.current.reportStatus).toBe('idle')
+
+    await act(async () => { releaseFinish(jsonResponse({ id: 1 })); await retry })
+    await flush()
+
+    expect(result.current.reportStatus).toBe('idle')
+    expect(calls.filter(isDetail)).toHaveLength(detailBefore)
+    expect(result.current.finishRetrying).toBe(false)
+
+    unmount()
+  })
+
+  it('レポートの再試行で未終了(400)が返ったら、終了の再試行表示に切り替える（SOCAIAGENT-1064）', async () => {
+    route = (url) => {
+      if (url.endsWith('/report/regenerate')) {
+        return { ...jsonResponse({ message: 'session is not finished' }, false), status: 400 }
+      }
+      if (isDetail(url)) return jsonResponse({ session: { id: 1 }, report: null })
+      return undefined
+    }
+    const { result, unmount } = renderSession(fakeMedia())
+    await act(async () => { await result.current.handleJoin() })
+    await act(async () => { await result.current.handleStop() })
+    await flush()
+    expect(result.current.finishFailed).toBe(false)
+
+    await act(async () => { await result.current.retryReportPolling() })
+
+    expect(result.current.finishFailed).toBe(true)
+    expect(result.current.errorMessage).toBe(FINISH_FAILED_MESSAGE)
+    expect(result.current.reportRetryError).toBe('')
+
+    unmount()
+  })
+
+  it('レポートの再試行が 400 以外で失敗したら、従来どおり再試行失敗の文言を出す', async () => {
+    route = (url) => {
+      if (url.endsWith('/report/regenerate')) return jsonResponse({ error: 'x' }, false)
+      if (isDetail(url)) return jsonResponse({ session: { id: 1 }, report: null })
+      return undefined
+    }
+    const { result, unmount } = renderSession(fakeMedia())
+    await act(async () => { await result.current.handleJoin() })
+    await act(async () => { await result.current.handleStop() })
+    await flush()
+
+    await act(async () => { await result.current.retryReportPolling() })
+
+    expect(result.current.finishFailed).toBe(false)
+    expect(result.current.reportRetryError).toBe(REPORT_RETRY_FAILED_MESSAGE)
 
     unmount()
   })
