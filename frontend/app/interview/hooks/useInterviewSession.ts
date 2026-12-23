@@ -304,7 +304,6 @@ export function useInterviewSession({
     // 前回の面接でハングしたターンを次の終了処理が待ち続けないよう、参加時に捨てる
     inFlightTurnRef.current = Promise.resolve()
     startTurnSettledRef.current = Promise.resolve()
-    media.setMicEnabled(true); media.setCameraEnabled(true)
     historyRef.current = []
     companyContextRef.current = { reading: '', readingResolved: false }
 
@@ -319,6 +318,8 @@ export function useInterviewSession({
       } catch { /* 非対応環境は無視 */ }
 
       const stream = await media.ensureStream()
+      // 取得の後に戻す。前に戻すと、ここで新しく取ったストリームには効かない（SOCAIAGENT-1059）
+      media.enableAllTracks(stream)
 
       const nextGender = getNextAvatarGender()
       setAvatarGender(nextGender)

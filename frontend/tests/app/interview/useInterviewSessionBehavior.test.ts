@@ -29,7 +29,7 @@ import { useInterviewSession, REPORT_RETRY_FAILED_MESSAGE } from '@/app/intervie
 
 const vadEnabled = () => (globalThis as { __mockVadEnabled?: boolean }).__mockVadEnabled === true
 import { useInterviewClock } from '@/app/interview/hooks/useInterviewClock'
-import type { InterviewMedia } from '@/app/interview/hooks/useInterviewMedia'
+import { useInterviewMedia, type InterviewMedia } from '@/app/interview/hooks/useInterviewMedia'
 import type { InterviewCompany, InterviewStatus, Position } from '@/app/interview/types'
 import { FINISH_FAILED_MESSAGE, FORCED_STOP_MESSAGE } from '@/app/interview/finishOutcome'
 import type { User } from '@/lib/auth'
@@ -112,6 +112,7 @@ function fakeMedia(): InterviewMedia {
     stopAndCollectVideoBlob: jest.fn().mockResolvedValue(null),
     setMicEnabled: jest.fn(),
     setCameraEnabled: jest.fn(),
+    enableAllTracks: jest.fn(),
   } as unknown as InterviewMedia
 }
 
@@ -334,6 +335,47 @@ describe('useInterviewSession の挙動', () => {
 
     expect(JSON.parse(startBodies[0]).resume_reference).toBe(wantJson)
     expect(turnBodies[0].get('resume_reference')).toBe(wantForm)
+    unmount()
+  })
+
+  it('準備画面でマイク・カメラをオフにして参加すると、実トラックも表示もオンに戻る（SOCAIAGENT-1059）', async () => {
+    const audio = { kind: 'audio', enabled: true, readyState: 'live', stop: jest.fn() }
+    const video = { kind: 'video', enabled: true, readyState: 'live', stop: jest.fn() }
+    const stream = {
+      getTracks: () => [audio, video],
+      getAudioTracks: () => [audio],
+      getVideoTracks: () => [video],
+    } as unknown as MediaStream
+    const getUserMedia = jest.fn().mockResolvedValue(stream)
+    Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia }, configurable: true })
+    const { result, unmount } = renderHook(() => {
+      const media = useInterviewMedia({ loading: false, status: 'lobby' })
+      const session = useInterviewSession({
+        user, interviewCompany, companyQuestionHints: [], selectedPosition, media, status: 'lobby', setStatus,
+      })
+      return { media, session }
+    })
+    await flush()
+    act(() => { result.current.media.toggleMic() })
+    act(() => { result.current.media.toggleCamera() })
+    expect(audio.enabled).toBe(false)
+    expect(video.enabled).toBe(false)
+    expect(result.current.media.micEnabled).toBe(false)
+
+    await act(async () => { await result.current.session.handleJoin() })
+
+    expect(audio.enabled).toBe(true)
+    expect(video.enabled).toBe(true)
+    expect(result.current.media.micEnabled).toBe(true)
+    expect(result.current.media.cameraEnabled).toBe(true)
+    // 追加のデバイス取得はしない
+    expect(getUserMedia).toHaveBeenCalledTimes(1)
+
+    // 面接中のカメラボタンも表示と実トラックが一致する
+    act(() => { result.current.media.toggleCamera() })
+    expect(result.current.media.cameraEnabled).toBe(false)
+    expect(video.enabled).toBe(false)
+
     unmount()
   })
 
