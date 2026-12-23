@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   Alert,
+  AlertTitle,
   Button,
   Dialog,
   DialogActions,
@@ -48,7 +49,11 @@ export default function CompanyPortalJobsPage() {
   const [isOwner, setIsOwner] = useState(false)
   const [jobs, setJobs] = useState<CompanyJob[]>([])
   const [companyPublished, setCompanyPublished] = useState(true)
+  // 操作（公開の切り替えなど）の失敗。一覧は消さない
   const [error, setError] = useState('')
+  // 一覧の取得の失敗（SOCAIAGENT-1015）。このときは「求人がまだありません」も古い一覧も出さず、再読み込みだけを出す
+  const [loadError, setLoadError] = useState('')
+  const [retrying, setRetrying] = useState(false)
   const [saving, setSaving] = useState(false)
 
   const [dialogOpen, setDialogOpen] = useState(false)
@@ -65,11 +70,22 @@ export default function CompanyPortalJobsPage() {
       const res = await companyJobService.list()
       setJobs(res.jobs)
       setCompanyPublished(res.companyPublished)
+      setLoadError('')
+      // 取り直せたら、前の操作の失敗も消す（今までどおり。SOCAIAGENT-785）
       setError('')
     } catch (e) {
-      setError(e instanceof Error ? e.message : '求人を取得できませんでした')
+      setLoadError((e instanceof Error && e.message) || '時間をおいて再読み込みしてください。')
     }
   }, [])
+
+  const retryLoad = async () => {
+    setRetrying(true)
+    try {
+      await load()
+    } finally {
+      setRetrying(false)
+    }
+  }
 
   useEffect(() => {
     const stored = companyAuthService.getStoredUser()
@@ -129,10 +145,11 @@ export default function CompanyPortalJobsPage() {
         const res = await companyJobService.list()
         setJobs(res.jobs)
         setCompanyPublished(res.companyPublished)
+        setLoadError('')
         setError('')
       } catch (e) {
-        const detail = e instanceof Error ? e.message : '求人を取得できませんでした'
-        setError(`${detail} 削除は完了しています。ページを再読み込みしてください。`)
+        const detail = (e instanceof Error && e.message) || '時間をおいて再読み込みしてください。'
+        setLoadError(`${detail} 削除は完了しています。`)
       }
     } catch (e) {
       setDeleteError((e instanceof Error && e.message) || '求人を削除できませんでした')
@@ -213,6 +230,20 @@ export default function CompanyPortalJobsPage() {
           {error}
         </Alert>
       )}
+      {loadError && (
+        <Alert
+          severity="error"
+          sx={{ mb: 2 }}
+          action={
+            <Button color="inherit" size="small" disabled={retrying} onClick={() => void retryLoad()}>
+              再読み込み
+            </Button>
+          }
+        >
+          <AlertTitle>求人を取得できませんでした</AlertTitle>
+          <span>{loadError}</span>
+        </Alert>
+      )}
 
       {!companyPublished && (
         <Alert severity="warning" sx={{ mb: 2 }}>
@@ -221,7 +252,8 @@ export default function CompanyPortalJobsPage() {
         </Alert>
       )}
 
-      {jobs.length === 0 ? (
+      {/* 取得に失敗したときは「求人がまだありません」と誤解させない。古い一覧も出さない */}
+      {loadError ? null : jobs.length === 0 ? (
         <Paper
           elevation={0}
           sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '4px' }}
