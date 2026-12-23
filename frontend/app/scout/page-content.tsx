@@ -241,6 +241,11 @@ export default function PageContent() {
               >
                 <Box>
                   <Typography fontWeight="bold">{s.company_name || `企業 #${s.company_id}`}</Typography>
+                  {s.job_title && (
+                    <Typography variant="body2" color="text.secondary">
+                      求人: {s.job_title}
+                    </Typography>
+                  )}
                   <Typography variant="caption" color="text.secondary">
                     {formatWhen(s.created_at)}
                   </Typography>

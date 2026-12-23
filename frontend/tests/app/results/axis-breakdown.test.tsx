@@ -47,9 +47,24 @@ test('10軸のスコアをキーで固定の並びにそろえ、無い軸・数
   ])
   expect(got).toHaveLength(10)
   // 表示名は推薦の一覧の「一致している項目」と同じ辞書（CATEGORY_SCORE_LABELS）
-  expect(got[0]).toEqual({ key: 'technical', label: '技術力', score: 80 })
-  expect(got[4]).toEqual({ key: 'stability', label: '安定志向', score: 42 })
-  expect(got[1]).toEqual({ key: 'teamwork', label: 'チームワーク', score: null })
+  expect(got[0]).toEqual({ key: 'technical', label: '技術力', score: 80, assessmentOnly: false })
+  expect(got[4]).toEqual({ key: 'stability', label: '安定志向', score: 42, assessmentOnly: false })
+  expect(got[1]).toEqual({ key: 'teamwork', label: 'チームワーク', score: null, assessmentOnly: false })
+})
+
+// SOCAIAGENT-1033: 適性検査だけの値の軸は、そうと分かるように印を付ける
+test('assessment_only が true の軸だけ assessmentOnly にする。測れていない軸・true 以外の値には付けない', () => {
+  const got = toMyCategoryScores([
+    { key: 'technical', label: '技術力', score: 70, assessment_only: true },
+    { key: 'stability', label: '安定志向', score: 50, assessment_only: false },
+    // 古いバックエンド（項目が無い）・真偽値でない値は付けない
+    { key: 'growth', label: '成長意欲', score: 60 },
+    { key: 'challenge', label: 'チャレンジ志向', score: 60, assessment_only: 'true' },
+    // 値が無い軸は「未計測」のまま。印は付けない
+    { key: 'teamwork', label: 'チームワーク', score: null, assessment_only: true },
+  ])
+  const byKey = Object.fromEntries(got.map((g) => [g.key, g.assessmentOnly]))
+  expect(byKey).toMatchObject({ technical: true, stability: false, growth: false, challenge: false, teamwork: false })
 })
 
 describe('あなたの10の傾向', () => {
@@ -64,6 +79,29 @@ describe('あなたの10の傾向', () => {
     expect(screen.queryByRole('img')).not.toBeInTheDocument()
     // 軸ごとの内訳と同じ、適性検査を合流させた値を取る（合流前の /api/chat/scores ではない）
     expect(urls[0]).toBe('/api/chat/axis-scores?session_id=s%201')
+  })
+
+  test('適性検査だけの値の軸は「適性検査のみ」と文字で出し、その意味を添える（SOCAIAGENT-1033）', async () => {
+    respond(() => [200, { axes: [
+      { key: 'technical', label: '技術力', score: 70, assessment_only: true },
+      { key: 'stability', label: '安定志向', score: 50, assessment_only: false },
+    ] }])
+    render(<MyCategoryScoresCard sessionId="s1" />)
+    const tech = (await screen.findByText('70')).closest('li') as HTMLElement
+    expect(within(tech).getByText('適性検査のみ')).toBeInTheDocument()
+    expect(within(screen.getByText('50').closest('li') as HTMLElement).queryByText('適性検査のみ')).not.toBeInTheDocument()
+    // 測れていない軸は「未計測」で、「適性検査のみ」は出さない
+    expect(within(screen.getByText('チームワーク').closest('li') as HTMLElement).queryByText('適性検査のみ')).not.toBeInTheDocument()
+    expect(screen.getAllByText('適性検査のみ')).toHaveLength(1)
+    expect(screen.getByText(/「適性検査のみ」の軸は、AI との対話ではまだ測れておらず/)).toBeInTheDocument()
+  })
+
+  test('適性検査だけの軸が無ければ、「適性検査のみ」もその説明も出さない', async () => {
+    respond(() => [200, { axes: [{ key: 'technical', label: '技術力', score: 80, assessment_only: false }] }])
+    render(<MyCategoryScoresCard sessionId="s1" />)
+    await screen.findByText('80')
+    expect(screen.queryByText('適性検査のみ')).not.toBeInTheDocument()
+    expect(screen.queryByText(/「適性検査のみ」の軸は/)).not.toBeInTheDocument()
   })
 
   test('スコアがまだ無ければ、対話を進めるよう案内する', async () => {
@@ -106,6 +144,32 @@ describe('軸ごとの内訳', () => {
     expect(screen.getByText(/AI との対話（と適性検査）から推定した参考値/)).toBeInTheDocument()
     expect(screen.getByText(/推薦の順位を決めるものではありません/)).toBeInTheDocument()
     expect(urls[0]).toBe('/api/chat/matches/10/axes')
+  })
+
+  test('適性検査だけの値の軸は、「あなた」の数値に「適性検査のみ」を添え、その意味を書く（SOCAIAGENT-1033）', async () => {
+    respond(() => [200, {
+      ...BREAKDOWN,
+      axes: [
+        { key: 'technical', label: '技術力', user_score: 72, company_weight: 80, match: 92, assessment_only: false },
+        { key: 'stability', label: '安定志向', user_score: 65, company_weight: 70, match: 95, assessment_only: true },
+        // 測れていない軸には出さない
+        { key: 'growth', label: '成長意欲', user_score: null, company_weight: 70, match: null, assessment_only: true },
+      ],
+    }])
+    render(<AxisBreakdownPanel matchId={10} />)
+    const table = await screen.findByRole('table')
+    expect(within(within(table).getByRole('row', { name: /安定志向/ })).getByText('適性検査のみ')).toBeInTheDocument()
+    expect(within(within(table).getByRole('row', { name: /技術力/ })).queryByText('適性検査のみ')).not.toBeInTheDocument()
+    expect(within(within(table).getByRole('row', { name: /成長意欲/ })).queryByText('適性検査のみ')).not.toBeInTheDocument()
+    expect(screen.getByText(/「適性検査のみ」の軸は、AI との対話ではまだ測れておらず/)).toBeInTheDocument()
+  })
+
+  test('適性検査だけの軸が無い（古いバックエンドで項目が無いときも）なら、「適性検査のみ」もその説明も出さない', async () => {
+    respond(() => [200, BREAKDOWN])
+    render(<AxisBreakdownPanel matchId={10} />)
+    await screen.findByRole('table')
+    expect(screen.queryByText('適性検査のみ')).not.toBeInTheDocument()
+    expect(screen.queryByText(/「適性検査のみ」の軸は/)).not.toBeInTheDocument()
   })
 
   test('見られない推薦（404）と、読み込みの失敗を区別して知らせる', async () => {
