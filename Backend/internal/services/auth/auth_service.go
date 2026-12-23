@@ -6,6 +6,7 @@ import (
 	"Backend/internal/services/refreshtoken"
 	"Backend/internal/services/shared"
 	"Backend/internal/services/tenantbinding"
+	"Backend/internal/terms"
 	"context"
 	"log"
 )
@@ -121,6 +122,7 @@ func (s *AuthService) issueRefreshToken(userID uint) string {
 }
 
 type RegisterRequest struct {
+	terms.Versions
 	// メール形式と名前の必須は、ここへ足すと今通っている登録が 400 になる。
 	// サービスが要求しているのはメールとパスワードの有無、パスワード長だけ。
 	Email                    string `json:"email"    validate:"required"`

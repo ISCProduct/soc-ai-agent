@@ -5,6 +5,7 @@ import { formatDate as formatLocaleDate } from '@/lib/i18n/format'
 import { useRouter } from 'next/navigation'
 import {
   Alert,
+  AlertTitle,
   Box,
   Button,
   Paper,
@@ -31,6 +32,7 @@ import {
   type ApplicationListItem,
 } from '@/lib/company/applications'
 import { applicationMark } from '@/lib/company/marks'
+import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ListSkeleton } from '@/components/common/ListSkeleton'
 import { SelectionBoard } from '@/components/company-portal/SelectionBoard'
@@ -77,11 +79,17 @@ export default function CompanyPortalApplicationsPage() {
   const [offset, setOffset] = useState(0)
   const [status, setStatus] = useState('')
   const [counts, setCounts] = useState<Record<string, number>>({})
+  // 操作（ステータス変更など）の失敗。一覧は消さない
   const [error, setError] = useState('')
+  // 一覧の取得の失敗（SOCAIAGENT-1015）。このときは「応募はまだありません」も古い一覧も出さず、再読み込みだけを出す
+  const [loadError, setLoadError] = useState('')
+  const [retrying, setRetrying] = useState(false)
   const [updatingId, setUpdatingId] = useState<number | null>(null)
   const [view, setView] = useState<View>('list')
   const [resumeApplication, setResumeApplication] = useState<number | null>(null)
   const [rejecting, setRejecting] = useState<Rejecting | null>(null)
+  const [offering, setOffering] = useState<ApplicationListItem | null>(null)
+  const [offerError, setOfferError] = useState('')
   const [scheduling, setScheduling] = useState<ApplicationListItem | null>(null)
   // カレンダーの空き時間からの日程調整（SOCAIAGENT-923）
   const [autoScheduling, setAutoScheduling] = useState<ApplicationListItem | null>(null)
@@ -109,15 +117,27 @@ export default function CompanyPortalApplicationsPage() {
       if (seq !== requestSeq.current) return
       setItems(res.applications ?? [])
       setTotal(res.total)
+      setLoadError('')
+      // 取り直せたら、前の操作の失敗も消す（今までどおり）
       setError('')
     } catch (e) {
       if (seq !== requestSeq.current) return
-      setError(e instanceof Error ? e.message : '応募者を取得できませんでした')
+      setLoadError((e instanceof Error && e.message) || '時間をおいて再読み込みしてください。')
     }
   }, [])
 
   const auth = useCompanyPortalAuth()
   const me = auth.status === 'ready' ? auth.me : null
+
+  const retryLoad = async () => {
+    setRetrying(true)
+    try {
+      await load(offset, status)
+    } finally {
+      setRetrying(false)
+    }
+  }
+
   useEffect(() => {
     if (!me) return
     const initial = new URLSearchParams(window.location.search).get('status') ?? ''
@@ -134,6 +154,12 @@ export default function CompanyPortalApplicationsPage() {
       setRejecting({ item, via: 'status' })
       return
     }
+    // 内定は学生に通知が届き、画面から戻せない（offered の遷移先は無い）ので確認を挟む（SOCAIAGENT-1007）。
+    if (next === 'offered') {
+      setOfferError('')
+      setOffering(item)
+      return
+    }
     setUpdatingId(item.id)
     try {
       await companyApplicationService.updateStatus(item.id, next)
@@ -143,6 +169,21 @@ export default function CompanyPortalApplicationsPage() {
     } finally {
       setUpdatingId(null)
     }
+  }
+
+  // 内定にする。失敗はダイアログの中に出し、開いたままにする。
+  const onOffer = async (item: ApplicationListItem) => {
+    setOfferError('')
+    try {
+      await companyApplicationService.updateStatus(item.id, 'offered')
+    } catch (e) {
+      setOfferError(e instanceof Error ? e.message : '更新できませんでした')
+      return
+    }
+    setOffering(null)
+    setError('')
+    setNotice(`${item.student_name || '非公開の学生'}を内定にしました。学生に通知が届きます。`)
+    await Promise.all([load(offset, status), loadCounts()])
   }
 
   // 不合格にする。失敗はダイアログの中に出すので、ここでは投げ直す。
@@ -221,6 +262,20 @@ export default function CompanyPortalApplicationsPage() {
           {notice}
         </Alert>
       )}
+      {loadError && (
+        <Alert
+          severity="error"
+          sx={{ mb: 2 }}
+          action={
+            <Button color="inherit" size="small" disabled={retrying} onClick={() => void retryLoad()}>
+              再読み込み
+            </Button>
+          }
+        >
+          <AlertTitle>応募を取得できませんでした</AlertTitle>
+          <span>{loadError}</span>
+        </Alert>
+      )}
 
       <ToggleButtonGroup
         exclusive
@@ -249,7 +304,8 @@ export default function CompanyPortalApplicationsPage() {
         />
       )}
 
-      {items.length === 0 && status ? (
+      {/* 取得に失敗したときは「応募はまだありません」と誤解させない。古い一覧も出さない */}
+      {loadError ? null : items.length === 0 && status ? (
         <Paper
           elevation={0}
           sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '4px' }}
@@ -376,7 +432,7 @@ export default function CompanyPortalApplicationsPage() {
         </Paper>
       )}
 
-      {total > PAGE_SIZE && (
+      {!loadError && total > PAGE_SIZE && (
         <Box sx={{ mt: 2, display: 'flex', gap: 1, alignItems: 'center' }}>
           <Button
             size="small"
@@ -418,6 +474,17 @@ export default function CompanyPortalApplicationsPage() {
           onConfirm={(at) => onReject(rejecting, at)}
         />
       )}
+      <ConfirmDialog
+        open={offering !== null}
+        title="内定を通知しますか？"
+        message={`${offering?.student_name || '非公開の学生'}さんに内定を通知します。学生に通知されます。取り消せません。`}
+        confirmLabel="内定を通知する"
+        cancelLabel="戻る"
+        destructive
+        error={offerError}
+        onConfirm={() => (offering ? onOffer(offering) : undefined)}
+        onCancel={() => setOffering(null)}
+      />
       {autoScheduling && (
         <SchedulingDialog
           key={autoScheduling.id}

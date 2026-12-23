@@ -173,7 +173,7 @@ export default function PageContent() {
     return (
       <Box sx={{ minHeight: 'var(--student-content-height, 100dvh)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         <Stack spacing={2} alignItems="center">
-          <Typography variant="h5" fontWeight={700}>企業情報の取得に失敗しました</Typography>
+          <Typography variant="h5" component="h1" fontWeight={700}>企業情報の取得に失敗しました</Typography>
           <Typography color="text.secondary">ネットワークまたはサーバーエラーが発生しました</Typography>
           <Stack direction="row" spacing={1}>
             <Button variant="contained" onClick={() => void fetchCompanyDetail()}>
@@ -192,7 +192,7 @@ export default function PageContent() {
     return (
       <Box sx={{ minHeight: 'var(--student-content-height, 100dvh)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         <Stack spacing={2} alignItems="center">
-          <Typography variant="h5" fontWeight={700}>企業が見つかりません</Typography>
+          <Typography variant="h5" component="h1" fontWeight={700}>企業が見つかりません</Typography>
           <Button component={Link} href="/companies" startIcon={<ArrowBackIcon />} variant="contained" sx={{ minHeight: 44 }}>
             企業一覧へ戻る
           </Button>
@@ -228,7 +228,7 @@ export default function PageContent() {
               <Box sx={{ flex: 1, minWidth: 0 }}>
                 <Stack direction="row" spacing={1.5} alignItems="center" sx={{ mb: 0.5 }}>
                   <BusinessIcon color="primary" sx={{ fontSize: 36 }} />
-                  <Typography variant="h4" fontWeight={700} sx={{ wordBreak: 'break-word' }}>
+                  <Typography variant="h4" component="h1" fontWeight={700} sx={{ wordBreak: 'break-word' }}>
                     {company.name}
                   </Typography>
                 </Stack>
@@ -242,7 +242,8 @@ export default function PageContent() {
                 <Box sx={{ textAlign: { xs: 'left', sm: 'right' } }}>
                   <Stack direction="row" spacing={0.75} alignItems="center" justifyContent={{ sm: 'flex-end' }}>
                     <StarIcon sx={{ color: '#f59e0b' }} />
-                    <Typography variant="h5" fontWeight={700} color="primary.main">
+                    {/* 数値の表示で見出しではない（SOCAIAGENT-1021） */}
+                    <Typography variant="h5" component="p" fontWeight={700} color="primary.main">
                       {company.matchScore}%
                     </Typography>
                   </Stack>

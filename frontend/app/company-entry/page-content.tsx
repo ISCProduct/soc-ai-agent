@@ -242,7 +242,7 @@ export default function PageContent() {
       {/* 担当者連絡先 */}
       <Card sx={{ mb: 3 }}>
         <CardContent>
-          <Typography variant="h6" gutterBottom>
+          <Typography variant="h6" component="h2" gutterBottom>
             担当者連絡先
           </Typography>
           <Stack spacing={2}>
@@ -306,7 +306,7 @@ export default function PageContent() {
       {/* 企業基本情報 */}
       <Card sx={{ mb: 3 }}>
         <CardContent>
-          <Typography variant="h6" gutterBottom>
+          <Typography variant="h6" component="h2" gutterBottom>
             企業基本情報
           </Typography>
           <Stack spacing={2}>
@@ -324,7 +324,7 @@ export default function PageContent() {
       {/* 従業員情報 */}
       <Card sx={{ mb: 3 }}>
         <CardContent>
-          <Typography variant="h6" gutterBottom>
+          <Typography variant="h6" component="h2" gutterBottom>
             従業員情報
           </Typography>
           <Stack spacing={2}>
@@ -339,7 +339,7 @@ export default function PageContent() {
       {/* 企業文化・働き方 */}
       <Card sx={{ mb: 3 }}>
         <CardContent>
-          <Typography variant="h6" gutterBottom>
+          <Typography variant="h6" component="h2" gutterBottom>
             企業文化・働き方
           </Typography>
           <Stack spacing={2}>
@@ -363,7 +363,7 @@ export default function PageContent() {
       {/* 技術情報・事業内容 */}
       <Card sx={{ mb: 3 }}>
         <CardContent>
-          <Typography variant="h6" gutterBottom>
+          <Typography variant="h6" component="h2" gutterBottom>
             技術情報・事業内容
           </Typography>
           <Stack spacing={2}>
@@ -378,7 +378,7 @@ export default function PageContent() {
       <Card sx={{ mb: 3 }}>
         <CardContent>
           <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 2 }}>
-            <Typography variant="h6">求人情報</Typography>
+            <Typography variant="h6" component="h2">求人情報</Typography>
             <Button startIcon={<AddIcon />} onClick={() => setJobPositions((prev) => [...prev, defaultJob()])}>
               求人を追加
             </Button>
@@ -424,7 +424,7 @@ export default function PageContent() {
       {/* 求める人物像（WeightProfile） */}
       <Card sx={{ mb: 3 }}>
         <CardContent>
-          <Typography variant="h6" gutterBottom>
+          <Typography variant="h6" component="h2" gutterBottom>
             求める人物像
           </Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
@@ -454,7 +454,7 @@ export default function PageContent() {
       <Card sx={{ mb: 3 }}>
         <CardContent>
           <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 2 }}>
-            <Typography variant="h6">卒業生就職情報（任意）</Typography>
+            <Typography variant="h6" component="h2">卒業生就職情報（任意）</Typography>
             <Button startIcon={<AddIcon />} onClick={() => setGraduates((prev) => [...prev, defaultGraduate()])}>
               追加
             </Button>

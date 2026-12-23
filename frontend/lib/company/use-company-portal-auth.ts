@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { companyAuthService, isCompanyAuthExpired, type CompanyAuthResponse } from '@/lib/company/auth'
+import { redirectCompanyTermsConsent } from '@/lib/terms'
 
 export type CompanyPortalAuth =
   | { status: 'loading' }
@@ -13,7 +14,7 @@ const FALLBACK_MESSAGE = 'ログイン状態を確認できませんでした。
 
 /**
  * 企業ポータルの認証確認（SOCAIAGENT-1016）。
- * 保存済みユーザーなし・401/403 はログアウトしてサインインへ。5xx・通信失敗はログアウトせず error + retry。
+ * 規約の再同意が必要なときはログアウトせず同意画面へ。保存済みユーザーなし・401/403 はログアウトしてサインインへ。5xx・通信失敗はログアウトせず error + retry。
  * ready になるまで呼び出し側はデータ取得・操作の表示をしない。
  */
 export function useCompanyPortalAuth(): CompanyPortalAuth {
@@ -38,6 +39,7 @@ export function useCompanyPortalAuth(): CompanyPortalAuth {
       })
       .catch((e: unknown) => {
         if (cancelled) return
+        if (redirectCompanyTermsConsent(e, router.replace)) return
         if (isCompanyAuthExpired(e)) {
           companyAuthService.logout()
           router.replace('/company-portal/sign-in')

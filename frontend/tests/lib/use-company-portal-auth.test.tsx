@@ -3,6 +3,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { useCompanyPortalAuth } from '@/lib/company/use-company-portal-auth'
 import { CompanyAuthHttpError, companyAuthService } from '@/lib/company/auth'
+import { TermsConsentRequiredError } from '@/lib/terms'
 
 const mockReplace = jest.fn()
 // 実物の useRouter と同じく、毎回同じ router を返す
@@ -15,7 +16,7 @@ const me = { company_user_id: 1, company_id: 2, email: 'a@example.com', name: '�
 
 function setup({ stored = true }: { stored?: boolean } = {}) {
   jest.spyOn(companyAuthService, 'getStoredUser').mockReturnValue(stored ? me : null)
-  const logout = jest.spyOn(companyAuthService, 'logout').mockImplementation(() => {})
+  const logout = jest.spyOn(companyAuthService, 'logout').mockResolvedValue(undefined)
   const fetchMe = jest.spyOn(companyAuthService, 'fetchMe')
   return { logout, fetchMe }
 }
@@ -43,6 +44,15 @@ describe('useCompanyPortalAuth', () => {
     renderHook(() => useCompanyPortalAuth())
     await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/company-portal/sign-in'))
     expect(logout).toHaveBeenCalledTimes(1)
+  })
+
+  it('規約の再同意が必要なときはログアウトせず同意画面へ移る', async () => {
+    const { logout, fetchMe } = setup()
+    fetchMe.mockRejectedValue(new TermsConsentRequiredError())
+    renderHook(() => useCompanyPortalAuth())
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledTimes(1))
+    expect(mockReplace.mock.calls[0][0]).not.toBe('/company-portal/sign-in')
+    expect(logout).not.toHaveBeenCalled()
   })
 
   it.each([500, 502, 503])('%i はログアウトせず error になる', async (status) => {
