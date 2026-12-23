@@ -13,12 +13,13 @@ type InterviewSessionRepository interface {
 	Update(session *models.InterviewSession) error
 	ListByUser(userID uint, limit int, offset int) ([]models.InterviewSession, error)
 	// schoolID / companyID が非nilの場合はその条件で絞り込む。
-	ListAll(limit int, offset int, schoolID *uint, companyID *uint) ([]models.InterviewSession, error)
+	// studentName が空でなければ学生の氏名の部分一致で絞る。返す行の StudentName に氏名が入る。
+	ListAll(limit int, offset int, schoolID *uint, companyID *uint, studentName string) ([]models.InterviewSession, error)
 	// ListFinishedByUser は完了済み（status="finished"）セッションを新しい順に最大 limit 件返す。
 	// トレンド分析用。
 	ListFinishedByUser(userID uint, limit int) ([]models.InterviewSession, error)
 	CountByUser(userID uint) (int64, error)
-	CountAll(schoolID *uint, companyID *uint) (int64, error)
+	CountAll(schoolID *uint, companyID *uint, studentName string) (int64, error)
 }
 
 // InterviewUtteranceRepository は面接発話ログの永続化インターフェース。
