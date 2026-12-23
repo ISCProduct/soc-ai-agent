@@ -62,6 +62,9 @@ type AxisRow struct {
 	UserScore     *float64 `json:"user_score"`
 	CompanyWeight int      `json:"company_weight"`
 	Match         *float64 `json:"match"`
+	// AssessmentOnly は、この軸の値が適性検査だけのものか（AI との対話ではまだ測れていない。SOCAIAGENT-1033）。
+	// 値は推薦の計算と同じ合流後のもので、見分けられるように印だけを付ける
+	AssessmentOnly bool `json:"assessment_only"`
 }
 
 // AxisNote は強み・補強ポイントの1件。
@@ -107,12 +110,16 @@ func (s *MatchingService) GetAxisBreakdown(matchID, userID uint) (*AxisBreakdown
 	if profile == nil {
 		return nil, shared.ErrNotFound
 	}
-	scoreMap, err := s.mergedSessionScores(userID, match.SessionID)
+	scoreMap, chat, err := s.mergedSessionScores(userID, match.SessionID)
 	if err != nil {
 		return nil, err
 	}
 
 	out := BuildAxisBreakdown(scoreMap, profile)
+	only := assessmentOnlyAxisKeys(scoreMap, chat)
+	for i := range out.Axes {
+		out.Axes[i].AssessmentOnly = only[out.Axes[i].Key]
+	}
 	out.MatchID = match.ID
 	out.CompanyID = match.CompanyID
 	out.CompanyName = match.Company.Name
@@ -123,19 +130,34 @@ func (s *MatchingService) GetAxisBreakdown(matchID, userID uint) (*AxisBreakdown
 // 「あなたの10の傾向」と「軸ごとの内訳」は、どちらもこれを使う（同じ画面で数値が食い違わないように）。
 // 推薦の計算（CalculateMatching）と同じく、チャットのスコアが1件も無ければ合流しない（空を返す）。
 // 合流させると、推薦が無い（スコアが無い）画面に、適性検査だけの傾向が並んで食い違う。
-func (s *MatchingService) mergedSessionScores(userID uint, sessionID string) (map[string]float64, error) {
+// 2 つ目の戻り値は合流前のチャットのスコア（どの軸が適性検査だけの値かを見分けるため。SOCAIAGENT-1033）。
+func (s *MatchingService) mergedSessionScores(userID uint, sessionID string) (merged, chat map[string]float64, err error) {
 	scores, err := s.userWeightScoreRepo.FindByUserAndSession(userID, sessionID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(scores) == 0 {
-		return map[string]float64{}, nil
+		return map[string]float64{}, map[string]float64{}, nil
 	}
-	scoreMap := make(map[string]float64, len(scores))
+	chat = make(map[string]float64, len(scores))
 	for _, sc := range scores {
-		scoreMap[sc.WeightCategory] = float64(sc.Score)
+		chat[sc.WeightCategory] = float64(sc.Score)
 	}
-	return s.mergeAssessmentScores(userID, scoreMap), nil
+	// 合流しないときは merged と chat が同じ map になる（どちらも読むだけ）
+	return s.mergeAssessmentScores(userID, chat), chat, nil
+}
+
+// assessmentOnlyAxisKeys は、合流後に値があるのにチャットのスコアが無い軸（＝適性検査だけの値）のキー（SOCAIAGENT-1033）。
+func assessmentOnlyAxisKeys(merged, chat map[string]float64) map[string]bool {
+	out := map[string]bool{}
+	for _, a := range axes {
+		_, inMerged := merged[a.category]
+		_, inChat := chat[a.category]
+		if inMerged && !inChat {
+			out[a.key] = true
+		}
+	}
+	return out
 }
 
 // MyAxisScore は「あなたの10の傾向」の1軸。Score が nil の軸は、まだ測れていない。
@@ -143,16 +165,23 @@ type MyAxisScore struct {
 	Key   string   `json:"key"`
 	Label string   `json:"label"`
 	Score *float64 `json:"score"`
+	// AssessmentOnly は、この軸の値が適性検査だけのものか（AxisRow.AssessmentOnly と同じ。SOCAIAGENT-1033）
+	AssessmentOnly bool `json:"assessment_only"`
 }
 
 // GetMyAxisScores は本人の診断（sessionID）の10軸のスコアを、軸ごとの内訳と同じ基準
 // （適性検査を合流させ、整数に丸めた値）で返す。他人の診断のスコアは、user_id で絞るので返らない。
 func (s *MatchingService) GetMyAxisScores(userID uint, sessionID string) ([]MyAxisScore, error) {
-	scoreMap, err := s.mergedSessionScores(userID, sessionID)
+	scoreMap, chat, err := s.mergedSessionScores(userID, sessionID)
 	if err != nil {
 		return nil, err
 	}
-	return BuildMyAxisScores(scoreMap), nil
+	out := BuildMyAxisScores(scoreMap)
+	only := assessmentOnlyAxisKeys(scoreMap, chat)
+	for i := range out {
+		out[i].AssessmentOnly = only[out[i].Key]
+	}
+	return out, nil
 }
 
 // BuildMyAxisScores は10軸の並び（axes）でスコアを返す。丸め方は BuildAxisBreakdown と同じ。

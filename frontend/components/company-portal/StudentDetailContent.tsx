@@ -239,6 +239,10 @@ export function StudentDetailContent({ userId }: { userId: number }) {
             <Typography variant="h6" gutterBottom>
               AI分析サマリー
             </Typography>
+            {/* SOCAIAGENT-1011: AI の要約を確定した評価として受け取らせない（UI ルール 6 章）。AI の出力そのものは変えない */}
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1.5 }}>
+              AIが面接・診断の記録から整理した参考情報です。適性を断定するものではありません。
+            </Typography>
             {summary.strengths && (
               <>
                 <Typography variant="subtitle2">強み</Typography>

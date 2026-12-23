@@ -109,6 +109,11 @@ export function ScoutHistoryContent() {
               <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1 }}>
                 {formatWhen(s.created_at)}
               </Typography>
+              {s.job_title && (
+                <Typography variant="body2" sx={{ mb: 1 }}>
+                  添えた求人: {s.job_title}
+                </Typography>
+              )}
               {s.student_email && (
                 <Typography variant="body2" sx={{ mb: 1 }}>
                   連絡先メール:{' '}
