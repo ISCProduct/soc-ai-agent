@@ -293,6 +293,9 @@ jobs:
       - name: ステージング起動待ち判定のテスト
         run: ./automation/test/staging-infra-wait-test.sh
 
+      - name: ステージングの利用規約設定同期のテスト
+        run: bash ./automation/test/staging-terms-env-test.sh
+
       # Discordコマンド登録の失敗理由が表示されること。
       # 以前は curl -sf で握り潰しており、登録できない原因が追えなかった。
       - name: Discord コマンド登録スクリプトのテスト

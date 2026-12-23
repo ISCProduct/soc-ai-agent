@@ -23,6 +23,7 @@ const COLUMNS = [
     links: [
       { label: 'パスワードをお忘れの方', href: '/forgot-password' },
       { label: 'プライバシーポリシー', href: '/privacy' },
+      { label: '利用規約', href: '/terms' },
     ],
   },
 ] as const

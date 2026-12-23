@@ -31,6 +31,7 @@ import { MarkLabel } from '@/components/company-portal/MarkLabel'
 import { SchedulingHoursCard } from '@/components/company-portal/SchedulingHoursCard'
 import { memberMark, reviewMark } from '@/lib/company/marks'
 import { companyAuthService } from '@/lib/company/auth'
+import { redirectCompanyTermsConsent } from '@/lib/terms'
 import {
   companyNameChangeNotice,
   companyProfileService,
@@ -99,7 +100,8 @@ export default function CompanyPortalSettingsPage() {
         setMyUserId(me.company_user_id)
         return load()
       })
-      .catch(() => {
+      .catch((error: unknown) => {
+        if (redirectCompanyTermsConsent(error, router.replace)) return
         companyAuthService.logout()
         router.replace('/company-portal/sign-in')
       })

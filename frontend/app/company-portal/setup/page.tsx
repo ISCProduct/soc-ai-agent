@@ -13,6 +13,8 @@ import {
   Typography,
 } from '@mui/material'
 import { companyAuthService } from '@/lib/company/auth'
+import { TermsConsentField, useTermsConsent } from '@/components/auth/TermsConsentField'
+import { TermsVersionError } from '@/lib/terms'
 import { PageLoading } from '@/components/common/PageLoading'
 
 function SetupContent() {
@@ -23,9 +25,11 @@ function SetupContent() {
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+  const consent = useTermsConsent()
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
+    if (!consent.canSubmit || loading) return
     if (!token) {
       setError('招待トークンが見つかりません')
       return
@@ -33,9 +37,10 @@ function SetupContent() {
     setError('')
     setLoading(true)
     try {
-      await companyAuthService.acceptInvite(token, password, name || undefined)
+      await companyAuthService.acceptInvite(token, password, name || undefined, consent.versions)
       router.push('/company-portal')
     } catch (err) {
+      if (err instanceof TermsVersionError) consent.reload()
       // 理由（パスワード違い・無効化・回数制限・期限切れなど）は companyAuthService が日本語にしている
       setError(err instanceof Error ? err.message : '招待の受諾に失敗しました。リンクの有効期限を確認してください')
       // 成功時は遷移するまで無効のままにして二重送信させない
@@ -84,12 +89,13 @@ function SetupContent() {
               autoComplete="new-password"
               sx={{ mb: 3 }}
             />
+            <TermsConsentField consent={consent} disabled={loading} />
             <Button
               type="submit"
               fullWidth
               variant="contained"
               size="large"
-              disabled={loading || !token}
+              disabled={loading || !token || !consent.canSubmit}
             >
               {loading ? <CircularProgress size={24} /> : '有効化してログイン'}
             </Button>

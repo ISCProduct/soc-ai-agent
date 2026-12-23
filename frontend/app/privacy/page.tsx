@@ -1,8 +1,13 @@
 import NextLink from 'next/link'
 import { Box, Container, Typography, Divider } from '@mui/material'
 import { BackButton } from '@/components/common/BackButton'
+import { loadTermsResource } from '@/lib/terms-server'
 
-export default function PrivacyPage() {
+export const dynamic = 'force-dynamic'
+
+export default async function PrivacyPage() {
+  const current = await loadTermsResource('current')
+  const version = typeof current?.privacy_version === 'string' ? current.privacy_version : null
   return (
     <Container maxWidth="md" sx={{ py: 6 }}>
       <BackButton />
@@ -10,9 +15,11 @@ export default function PrivacyPage() {
       <Typography variant="h4" component="h1" fontWeight="bold" gutterBottom>
         プライバシーポリシー
       </Typography>
-      <Typography variant="body2" color="text.secondary" gutterBottom>
-        最終更新日: 2026年12月22日
-      </Typography>
+      {version && (
+        <Typography variant="body2" color="text.secondary" gutterBottom>
+          最終更新日 <time dateTime={version}>{version}</time>
+        </Typography>
+      )}
       <Divider sx={{ my: 3 }} />
 
       <Box sx={{ '& h2': { mt: 4, mb: 1 }, '& h3': { mt: 2, mb: 1 }, '& p': { mb: 2 }, lineHeight: 1.8 }}>

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { buildProxyJsonResponse, buildProxyNetworkErrorResponse, extractUserAuthHeaders } from '@/lib/api-proxy'
+import { buildProxyJsonResponse, buildProxyNetworkErrorResponse, extractUserAuthHeaders, termsConsentErrorResponse } from '@/lib/api-proxy'
 import { validCompanyId } from '@/lib/company/correlation-proxy'
 
 export const dynamic = 'force-dynamic'
@@ -27,6 +27,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     })
     if (PASS_THROUGH.has(response.status)) {
       const data = (await response.json().catch(() => ({}))) as { error?: unknown; message?: unknown }
+      const termsError = termsConsentErrorResponse(response.status, data)
+      if (termsError) return termsError
       const error =
         (typeof data.error === 'string' && data.error.trim()) ||
         (typeof data.message === 'string' && data.message.trim()) ||

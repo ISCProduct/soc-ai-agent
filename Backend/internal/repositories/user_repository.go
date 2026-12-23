@@ -41,6 +41,9 @@ func (r *UserRepository) CreateUser(user *models.User) error {
 		if err := tx.Create(&membership).Error; err != nil {
 			return err
 		}
+		if err := appendTermsConsent(tx, models.TermsSubjectUser, m.ID, m.RegistrationConsent); err != nil {
+			return err
+		}
 		*user = *m
 		return nil
 	})
@@ -334,7 +337,24 @@ func (r *UserRepository) liveUser(ctx context.Context, userID uint) *gorm.DB {
 // is_admin=false も要求する。読取り後に管理者へ昇格した行へメール・パスワードだけ載せて
 // 管理者アカウントを成立させない（部分更新で is_admin を書き戻さなくなったため）。
 func (r *UserRepository) PromoteGuestUser(ctx context.Context, user *models.User) (bool, error) {
-	res := r.db.WithContext(ctx).Model(&models.User{}).
+	db := r.db.WithContext(ctx)
+	if user.RegistrationConsent.Terms == "" {
+		return promoteGuestUser(db, user)
+	}
+	var promoted bool
+	err := db.Transaction(func(tx *gorm.DB) error {
+		var err error
+		promoted, err = promoteGuestUser(tx, user)
+		if err != nil || !promoted {
+			return err
+		}
+		return appendTermsConsent(tx, models.TermsSubjectUser, user.ID, user.RegistrationConsent)
+	})
+	return promoted && err == nil, err
+}
+
+func promoteGuestUser(db *gorm.DB, user *models.User) (bool, error) {
+	res := db.Model(&models.User{}).
 		Where("id = ? AND is_guest = ? AND is_admin = ? AND withdrawn_at IS NULL", user.ID, true, false).
 		Updates(map[string]any{
 			"email":                      user.Email,
