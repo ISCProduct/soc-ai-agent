@@ -59,6 +59,12 @@ func setOutputTruncated(ctx context.Context, truncated bool) {
 // truncationReasonMaxTokens は Responses API が返す上限到達の理由。
 const truncationReasonMaxTokens = "max_output_tokens"
 
+// errEmptyResponse は Responses API が本文を返さなかったことを表す（呼び出し側は形式や上限を変えて再試行する）。
+var errEmptyResponse = errors.New("empty response from responses api")
+
+// errMaxOutputTokens は応答が max_output_tokens で途中で切れたことを表す。
+var errMaxOutputTokens = errors.New(truncationReasonMaxTokens)
+
 // Responses API の text.format.type に入れる値。
 //
 // textFormatNone は text を送らない（Chat Completions の response_format 未指定に相当）。
@@ -299,13 +305,16 @@ func extractResponsesText(parsed responsesResponse, respBody []byte) (string, er
 	}
 	if len(parts) == 0 {
 		if strings.TrimSpace(parsed.IncompleteDetails.Reason) != "" {
-			return "", errors.New("empty response from responses api: " + parsed.IncompleteDetails.Reason)
+			if parsed.IncompleteDetails.Reason == truncationReasonMaxTokens {
+				return "", fmt.Errorf("%w: %w", errEmptyResponse, errMaxOutputTokens)
+			}
+			return "", fmt.Errorf("%w: %s", errEmptyResponse, parsed.IncompleteDetails.Reason)
 		}
 		snippet := strings.TrimSpace(string(respBody))
 		if len(snippet) > 1000 {
 			snippet = snippet[:1000]
 		}
-		return "", errors.New("empty response from responses api: " + snippet)
+		return "", fmt.Errorf("%w: %s", errEmptyResponse, snippet)
 	}
 	return strings.Join(parts, "\n"), nil
 }
@@ -347,6 +356,16 @@ func isModelNotFoundErr(err error) bool {
 	}
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "model") && (strings.Contains(msg, "not found") || strings.Contains(msg, "does not exist") || strings.Contains(msg, "unsupported"))
+}
+
+// isMaxOutputTokensErr は出力上限に当たったエラーかを返す。
+// 番兵で包んだもののほか、API のエラー本文・空応答の本文に max_output_tokens が出る場合も従来どおり上限到達とみなす。
+// 外部の本文を文字列で見るのはこの関数の中だけにする。
+func isMaxOutputTokensErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	return errors.Is(err, errMaxOutputTokens) || strings.Contains(err.Error(), truncationReasonMaxTokens)
 }
 
 func (cli *Client) callResponsesAPIWithTempFallback(ctx context.Context, input any, model string, temperature *float32, maxOutputTokens int, textFormat string) (string, error) {
@@ -398,15 +417,15 @@ func (cli *Client) Responses(ctx context.Context, input string, modelOverride ..
 			},
 		}
 		content, err := cli.callResponsesAPI(ctxReq, messageInput, model, nil, 600, textFormatText)
-		if err != nil && strings.Contains(err.Error(), "empty response from responses api") {
+		if errors.Is(err, errEmptyResponse) {
 			// キャッシュ活用のため、system/user を分離したまま再試行する（combinedPrompt を作らない）
 			content, err = cli.callResponsesAPI(ctxReq, messageInput, model, nil, 600, textFormatNone)
 		}
-		if err != nil && strings.Contains(err.Error(), "empty response from responses api") {
+		if errors.Is(err, errEmptyResponse) {
 			// それでも空応答なら maxOutputTokens を増やして再試行（system/user を分離したまま）
 			content, err = cli.callResponsesAPI(ctxReq, messageInput, model, nil, 1200, textFormatNone)
 		}
-		if err != nil && strings.Contains(err.Error(), "max_output_tokens") {
+		if isMaxOutputTokensErr(err) {
 			content, err = cli.callResponsesAPI(ctxReq, messageInput, model, nil, 1200, textFormatText)
 		}
 		cancel()
@@ -484,15 +503,15 @@ func (cli *Client) ResponsesWithTemperature(ctx context.Context, systemPrompt, u
 			},
 		}
 		content, err := cli.callResponsesAPIWithTempFallback(ctxReq, messageInput, model, &temperature, 100, textFormatText)
-		if err != nil && strings.Contains(err.Error(), "empty response from responses api") {
+		if errors.Is(err, errEmptyResponse) {
 			// キャッシュを活かすために system/user を分離したまま再試行
 			content, err = cli.callResponsesAPIWithTempFallback(ctxReq, messageInput, model, &temperature, 100, textFormatNone)
 		}
-		if err != nil && strings.Contains(err.Error(), "empty response from responses api") {
+		if errors.Is(err, errEmptyResponse) {
 			// 空応答が続く場合は出力トークン上限を増やして再試行
 			content, err = cli.callResponsesAPIWithTempFallback(ctxReq, messageInput, model, &temperature, 200, textFormatNone)
 		}
-		if err != nil && strings.Contains(err.Error(), "max_output_tokens") {
+		if isMaxOutputTokensErr(err) {
 			content, err = cli.callResponsesAPIWithTempFallback(ctxReq, messageInput, model, &temperature, 200, textFormatText)
 		}
 		cancel()
@@ -746,10 +765,10 @@ func (cli *Client) attemptResponses(ctx context.Context, c *responsesCall) (cont
 	// 空応答のときに text.format を付け替えて試すのは JSON mode 以外だけ。
 	// JSON mode で text を落とすと出力形式の強制も一緒に消えるので、
 	// 同じ形式のまま外側のループで再試行させる。
-	if err != nil && !c.jsonMode && strings.Contains(err.Error(), "empty response from responses api") {
+	if !c.jsonMode && errors.Is(err, errEmptyResponse) {
 		content, err = call(c.maxOutputTokens, textFormatText)
 	}
-	if err != nil && strings.Contains(err.Error(), "max_output_tokens") {
+	if isMaxOutputTokensErr(err) {
 		content, err = call(c.maxOutputTokens*2, c.format)
 	}
 	return content, false, err
