@@ -6,7 +6,8 @@ import { Alert, Box, Button, Paper, Stack, Typography } from '@mui/material'
 import { PageContainer } from '@/components/admin/PageContainer'
 import { PageLoading } from '@/components/common/PageLoading'
 import { PipelineBand, pipelineTotal } from '@/components/company-portal/PipelineBand'
-import { companyAuthService } from '@/lib/company/auth'
+import { useCompanyPortalAuth } from '@/lib/company/use-company-portal-auth'
+import { CompanyPortalAuthError } from '@/components/company-portal/CompanyPortalAuthError'
 import { companyApplicationService, type CompanyDashboard } from '@/lib/company/applications'
 import { nextCompanyAction } from '@/lib/company/next-action'
 
@@ -16,20 +17,10 @@ export default function CompanyPortalDashboardPage() {
   const [dashboard, setDashboard] = useState<CompanyDashboard | null>(null)
   const [error, setError] = useState('')
 
-  const load = useCallback(async () => {
-    const stored = companyAuthService.getStoredUser()
-    if (!stored) {
-      router.replace('/company-portal/sign-in')
-      return
-    }
-    try {
-      await companyAuthService.fetchMe()
-    } catch {
-      companyAuthService.logout()
-      router.replace('/company-portal/sign-in')
-      return
-    }
+  const auth = useCompanyPortalAuth()
 
+  const load = useCallback(async () => {
+    setLoading(true)
     try {
       setDashboard(await companyApplicationService.fetchDashboard())
       setError('')
@@ -39,13 +30,22 @@ export default function CompanyPortalDashboardPage() {
     } finally {
       setLoading(false)
     }
-  }, [router])
+  }, [])
 
+  const authReady = auth.status === 'ready'
   useEffect(() => {
-    void load()
-  }, [load])
+    if (authReady) void load()
+  }, [authReady, load])
 
-  if (loading) {
+  if (auth.status === 'error') {
+    return (
+      <PageContainer maxWidth={960}>
+        <CompanyPortalAuthError message={auth.message} retry={auth.retry} />
+      </PageContainer>
+    )
+  }
+
+  if (auth.status === 'loading' || loading) {
     return <PageLoading message="ホームを読み込んでいます..." />
   }
 

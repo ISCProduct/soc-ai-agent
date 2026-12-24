@@ -45,6 +45,11 @@ func TestAuthServiceLogin_TenantHandoff(t *testing.T) {
 			binder, _ := bindingtest.New()
 			user := bindingTestUser(t, "s@a.example.ac.jp", tt.orgID, tt.verified)
 			user.LastLoginAt = tt.lastLogin
+			if tt.lastLogin != nil && user.EmailVerifiedAt != nil {
+				// メールの確認は最終ログインより前（確認が後なのは再確認を済ませた直後だけ。SOCAIAGENT-1046）
+				verified := tt.lastLogin.Add(-time.Hour)
+				user.EmailVerifiedAt = &verified
+			}
 			svc := NewAuthService(&userRepoAuthStub{user: user}, &pendingRepoAuthStub{}, nil)
 			svc.SetTenantBinder(binder)
 

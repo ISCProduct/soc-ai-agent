@@ -19,6 +19,11 @@ export type InterviewCompany = {
   culture?: string
   work_style?: string
   welfare_details?: string
+  /**
+   * 企業名の入力中にできた仮選択（まだ登録企業に解決しておらず、確定もしていない）。
+   * 選択画面ではこの間、面接傾向のヒントを読みに行かない（SOCAIAGENT-1030）。
+   */
+  provisional?: boolean
 }
 
 export type Position = {

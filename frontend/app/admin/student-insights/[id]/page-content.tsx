@@ -135,11 +135,11 @@ function Content({ studentId }: { studentId: string }) {
       <MuiLink component={NextLink} href="/admin/student-insights" sx={{ fontSize: 14 }}>
         ← 学生一覧へ戻る
       </MuiLink>
-      <Typography variant="h5" sx={{ fontWeight: 700, mt: 2, mb: 1 }}>
+      <Typography variant="h5" component="h1" sx={{ fontWeight: 700, mt: 2, mb: 1 }}>
         学生の詳細
       </Typography>
       {/* いまはES添削の履歴だけ。他の情報を足すときはここに節を増やす。 */}
-      <Typography variant="h6" sx={{ fontWeight: 700, mb: 3 }}>
+      <Typography variant="h6" component="h2" sx={{ fontWeight: 700, mb: 3 }}>
         ES添削の履歴
       </Typography>
 

@@ -3,6 +3,7 @@ package companyauth
 import (
 	"Backend/domain/repository"
 	"Backend/internal/services/shared"
+	"Backend/internal/terms"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -54,6 +55,7 @@ type InviteRequest struct {
 }
 
 type RegisterRequest struct {
+	terms.Versions
 	CompanyName string `json:"company_name"`
 	Name        string `json:"name"`
 	Email       string `json:"email"`
@@ -66,6 +68,7 @@ type LoginRequest struct {
 }
 
 type AcceptInviteRequest struct {
+	terms.Versions
 	Token    string `json:"token"`
 	Password string `json:"password"`
 	Name     string `json:"name"`
@@ -92,8 +95,8 @@ type AuthResponse struct {
 
 // companyMailer は企業担当者向けメールの送信面。
 type companyMailer interface {
-	SendCompanyUserInvite(email, companyName, inviteToken string) error
-	SendCompanyUserPasswordReset(email, resetToken string) error
+	SendCompanyUserInviteContext(ctx context.Context, email, companyName, inviteToken string) error
+	SendCompanyUserPasswordResetContext(ctx context.Context, email, resetToken string) error
 }
 
 // companyEmailJobs は企業担当者向けメールの永続キュー（SOCAIAGENT-953）。
@@ -216,7 +219,7 @@ func (s *CompanyUserService) Invite(companyID uint, req InviteRequest) (*models.
 		log.Printf("[CompanyUserService] enqueue invite email failed, fallback sync company_user_id=%d error=%v", user.ID, err)
 	}
 	if s.email != nil {
-		if err := s.email.SendCompanyUserInvite(emailAddr, company.Name, inviteToken); err != nil {
+		if err := s.email.SendCompanyUserInviteContext(context.Background(), emailAddr, company.Name, inviteToken); err != nil {
 			log.Printf("[CompanyUserService] invite email failed company_user_id=%d error=%v", user.ID, err)
 		}
 	}
@@ -247,11 +250,11 @@ func (s *CompanyUserService) DeliverCompanyInvite(ctx context.Context, companyUs
 	if err != nil {
 		return err
 	}
-	// メール送信は ctx を受けないので、打ち切られたジョブ（asynq の Timeout・停止）は送る前に止める。
+	// 打ち切られたジョブ（asynq の Timeout・停止）は送る前に止める。ctx は送信まで通す（冪等キーを含む。SOCAIAGENT-975）。
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return s.email.SendCompanyUserInvite(user.Email, company.Name, token)
+	return s.email.SendCompanyUserInviteContext(ctx, user.Email, company.Name, token)
 }
 
 // Register は企業担当者が招待なしでアカウントを作成する。
@@ -301,10 +304,11 @@ func (s *CompanyUserService) Register(req RegisterRequest) (*AuthResponse, error
 		IsGuestEntry:  false,
 	}
 	created := &models.CompanyUser{
-		Email:    emailAddr,
-		Password: string(hashed),
-		Name:     name,
-		Role:     models.CompanyUserRoleOwner,
+		Email:               emailAddr,
+		Password:            string(hashed),
+		Name:                name,
+		Role:                models.CompanyUserRoleOwner,
+		RegistrationConsent: req.Versions,
 	}
 	if err := s.users.CreateOwnerWithCompany(company, created); err != nil {
 		if errors.Is(err, repository.ErrCompanyUserEmailTaken) {
@@ -315,7 +319,7 @@ func (s *CompanyUserService) Register(req RegisterRequest) (*AuthResponse, error
 	return s.buildAuthResponse(created, true)
 }
 
-func (s *CompanyUserService) AcceptInvite(req AcceptInviteRequest) (*AuthResponse, error) {
+func (s *CompanyUserService) AcceptInvite(ctx context.Context, req AcceptInviteRequest) (*AuthResponse, error) {
 	token := strings.TrimSpace(req.Token)
 	password := req.Password
 	name := strings.TrimSpace(req.Name)
@@ -326,7 +330,8 @@ func (s *CompanyUserService) AcceptInvite(req AcceptInviteRequest) (*AuthRespons
 		return nil, err
 	}
 
-	user, err := s.users.FindByInviteTokenHash(hashToken(token))
+	tokenHash := hashToken(token)
+	user, err := s.users.FindByInviteTokenHash(tokenHash)
 	if err != nil {
 		return nil, err
 	}
@@ -353,8 +358,13 @@ func (s *CompanyUserService) AcceptInvite(req AcceptInviteRequest) (*AuthRespons
 	if name != "" {
 		user.Name = name
 	}
-	if err := s.users.Update(user); err != nil {
+	user.RegistrationConsent = req.Versions
+	activated, err := s.users.AcceptInvite(ctx, user, tokenHash)
+	if err != nil {
 		return nil, err
+	}
+	if !activated {
+		return nil, ErrInviteNotFound
 	}
 	return s.buildAuthResponse(user, true)
 }

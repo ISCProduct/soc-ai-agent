@@ -176,7 +176,7 @@ export function StudentDetailContent({ userId }: { userId: number }) {
 
       <Card elevation={0} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '10px', mb: 3 }}>
         <CardContent>
-          <Typography variant="h6" gutterBottom>
+          <Typography variant="h6" component="h2" gutterBottom>
             自社タグ
           </Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
@@ -236,8 +236,12 @@ export function StudentDetailContent({ userId }: { userId: number }) {
       {summary && (
         <Card elevation={0} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '10px', mb: 3 }}>
           <CardContent>
-            <Typography variant="h6" gutterBottom>
+            <Typography variant="h6" component="h2" gutterBottom>
               AI分析サマリー
+            </Typography>
+            {/* SOCAIAGENT-1011: AI の要約を確定した評価として受け取らせない（UI ルール 6 章）。AI の出力そのものは変えない */}
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1.5 }}>
+              AIが面接・診断の記録から整理した参考情報です。適性を断定するものではありません。
             </Typography>
             {summary.strengths && (
               <>
@@ -267,7 +271,7 @@ export function StudentDetailContent({ userId }: { userId: number }) {
 
       <Card elevation={0} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '10px' }}>
         <CardContent>
-          <Typography variant="h6" gutterBottom>
+          <Typography variant="h6" component="h2" gutterBottom>
             面接実績
           </Typography>
           {detail.analysis.interview_reports.length === 0 ? (

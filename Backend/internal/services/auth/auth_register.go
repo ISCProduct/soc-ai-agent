@@ -114,10 +114,6 @@ func (s *AuthService) Register(req RegisterRequest, tenantOrgID uint, promoteGue
 		}
 		claimCompanyID = pending.CompanyID
 		claimSubmissionID = pending.SubmissionID
-		// 使用済みトークンを削除
-		if err := s.pendingRepo.DeleteByEmail(req.Email); err != nil {
-			log.Printf("[AuthService] failed to delete used registration token for %s: %v", maskEmail(req.Email), err)
-		}
 	}
 	if req.TargetLevel == "" {
 		req.TargetLevel = "新卒"
@@ -194,6 +190,7 @@ func (s *AuthService) Register(req RegisterRequest, tenantOrgID uint, promoteGue
 	user.EmailVerificationToken = base64.URLEncoding.EncodeToString(tokenBytes)
 	emailVerExpires := time.Now().Add(24 * time.Hour)
 	user.EmailVerificationExpires = &emailVerExpires
+	user.RegistrationConsent = req.Versions
 
 	if promoting {
 		// 無条件 Save だと、日次掃除が先に退会させた行を本登録で上書きしてしまう（SOCAIAGENT-721）。
@@ -207,6 +204,13 @@ func (s *AuthService) Register(req RegisterRequest, tenantOrgID uint, promoteGue
 		log.Printf("[AuthService] guest promoted to registered account %s", guestPromotionLogLabel(user.ID))
 	} else if err := s.userRepo.CreateUser(user); err != nil {
 		return nil, fmt.Errorf("failed to create user: %w", err)
+	}
+
+	// 同意を含む登録の保存に失敗したときは、同じリンクで再試行できるようにする。
+	if req.RegistrationToken != "" {
+		if err := s.pendingRepo.DeleteByEmail(req.Email); err != nil {
+			log.Printf("[AuthService] failed to delete used registration token for %s: %v", maskEmail(req.Email), err)
+		}
 	}
 
 	if s.ownershipClaimer != nil {
@@ -279,13 +283,18 @@ func (s *AuthService) VerifyEmail(token string) error {
 	if user.EmailVerificationExpires != nil && time.Now().After(*user.EmailVerificationExpires) {
 		return errors.New("invalid or expired token")
 	}
+	// 認証済みの印とトークンの列だけを、トークンがまだ同じ行に限って書く（SOCAIAGENT-968）
 	now := time.Now()
+	verified, err := s.userRepo.MarkEmailVerified(context.Background(), user.ID, token, now)
+	if err != nil {
+		return err
+	}
+	if !verified {
+		return errors.New("invalid or expired token")
+	}
 	user.EmailVerifiedAt = &now
 	user.EmailVerificationToken = ""
 	user.EmailVerificationExpires = nil
-	if err := s.userRepo.UpdateUser(user); err != nil {
-		return err
-	}
 	// メールが確認できたので、既定組織にいればドメインの学園へ移す（SOCAIAGENT-988）。
 	// 移せなくても認証は済んでいる。次のログインでもう一度判定するので、ログに残して続ける。
 	var redirect *tenantbinding.RedirectError
