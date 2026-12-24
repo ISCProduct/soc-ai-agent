@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import chromadb
+import httpx
 import numpy as np
 import sentry_sdk
 
@@ -119,12 +120,38 @@ def get_chroma_client() -> Any:
                     _chroma_client = chromadb.HttpClient(
                         host=CHROMA_HOST, port=CHROMA_PORT, settings=client_settings
                     )
+                    _apply_http_timeout(_chroma_client)
                 else:
                     logger.info("chroma mode=persistent path=%s", CHROMA_DATA_DIR)
                     _chroma_client = chromadb.PersistentClient(
                         path=CHROMA_DATA_DIR, settings=client_settings
                     )
     return _chroma_client
+
+
+DEFAULT_CHROMA_HTTP_TIMEOUT_SECONDS = 30.0
+DEFAULT_CHROMA_HTTP_CONNECT_TIMEOUT_SECONDS = 5.0
+
+
+def _apply_http_timeout(client: Any) -> None:
+    """HttpClient の内部の httpx セッションにタイムアウトを付ける（SOCAIAGENT-1075）。
+
+    chromadb 0.6 は httpx.Client(timeout=None) で応答を無期限に待つ。_write_lock などを持ったまま
+    Chroma が無応答になると、そのプロセスの書き込みが全て止まるため。タイムアウトは httpx の例外として
+    呼び出し元の失敗経路（SOCAIAGENT-1071 で 503）へ出る。
+    private 属性（_server._session）に依存するので、chromadb の版は constraints.txt で固定し、
+    tests/test_chroma_http_timeout.py で内部構造を確かめている。見つからなければ ERROR を出して続ける。
+    """
+    read = settings.env_positive_float("CHROMA_HTTP_TIMEOUT_SECONDS", DEFAULT_CHROMA_HTTP_TIMEOUT_SECONDS)
+    connect = settings.env_positive_float(
+        "CHROMA_HTTP_CONNECT_TIMEOUT_SECONDS", DEFAULT_CHROMA_HTTP_CONNECT_TIMEOUT_SECONDS
+    )
+    session = getattr(getattr(client, "_server", None), "_session", None)
+    if not isinstance(session, httpx.Client):
+        logger.error("chroma http timeout not applied: internal httpx session not found")
+        return
+    session.timeout = httpx.Timeout(read, connect=connect)
+    logger.info("chroma http timeout read=%ss connect=%ss", read, connect)
 
 
 def _sanitize_collection_name(name: str) -> str:
