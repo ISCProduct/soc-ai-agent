@@ -20,7 +20,7 @@
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 
-METHODS="ChatCompletionJSON|ChatCompletionWithSchema|ChatCompletionWithSchemaSeed|ChatInterview|Embedding|Responses|ResponsesJSONWithMaxTokens|ResponsesWithMaxTokens|ResponsesWithTemperature|WebSearchJSON|TTS|Transcribe|TranscribeWithHints|TranscribeWithModel|CreateEmbeddings?"
+METHODS="ChatCompletionJSON|ChatCompletionWithSchema|ChatCompletionWithSchemaSeed|ChatInterview|Embedding|Responses|ResponsesJSONWithMaxTokens|ResponsesJSONStreamWithMaxTokens|ResponsesWithMaxTokens|ResponsesWithTemperature|WebSearchJSON|TTS|Transcribe|TranscribeWithHints|TranscribeWithModel|CreateEmbeddings?"
 hits=$(grep -rn -E "\.(${METHODS})\(" \
   "$ROOT/Backend/internal" "$ROOT/Backend/cmd" --include="*.go" \
   | grep -v "_test.go" \
