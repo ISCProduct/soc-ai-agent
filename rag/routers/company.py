@@ -13,7 +13,8 @@ from models import (
     CompanyHintsRequest,
     CompanyHintsResponse,
 )
-from services.cache import get_hints_result, hints_result_key, put_hints_result
+from services import cache_metrics
+from services.cache import get_hints_result, hints_result_key, put_hints_result, warm_sibling_collections
 from services.chunking import split_and_embed
 from services.sanitize import _sanitize_company_name_for_query, _sanitize_job_title
 from vector_store import build_cache_key, upsert_by_doc_type
@@ -119,13 +120,17 @@ async def _build_hints(
             research_cache_key, query=f"{safe_company_name} 採用 求める人物像"
         )
     if retrieved:
+        cache_metrics.record(cache_metrics.CACHE_HIT, safe_company_name, doc_type="interview_hints")
         result = await parse_hints("\n\n".join(retrieved))
         # 受け取ったオブジェクトは書き換えず、コピーに印を付ける
         return result.model_copy(update={"cached": True})
 
+    cache_metrics.record(cache_metrics.CACHE_MISS, safe_company_name, doc_type="interview_hints")
+
     # 既定はキャッシュ強制。明示オプトイン時のみ Web Search
     research_text = ""
     if m.ALLOW_WEB_SEARCH_FALLBACK:
+        cache_metrics.record(cache_metrics.WEB_SEARCH_STARTED, safe_company_name, doc_type="interview_hints")
         research_text = await m._run_hints_web_search_async(safe_company_name, role_label) or ""
         if research_text:
             await m.set_cached_context(
@@ -135,6 +140,8 @@ async def _build_hints(
             await m.set_cached_context(
                 research_cache_key, [research_text], source="web_search", doc_type="resume_review"
             )
+            # ES添削・企業調査でも同じ企業なら再検索しないよう、別コレクションにも warm（既定オフ）
+            await warm_sibling_collections(safe_company_name, research_text, request.company_name)
     else:
         logger.info(
             "hints cache miss; web_search skipped company=%s (RAG_ALLOW_WEB_SEARCH_FALLBACK=false)",
@@ -205,3 +212,13 @@ async def upsert_company_context(request: CompanyContextRequest) -> CompanyConte
         context_type=request.context_type,
         keys_updated=keys_updated,
     )
+
+
+@router.get("/company/cache-metrics")
+def company_cache_metrics() -> dict:
+    """企業コンテキスト取得経路のヒット率・Web Search 実行率（SOCAIAGENT-1038）。
+
+    内部認証ミドルウェアの対象なので X-Internal-Token が要る。値はプロセスローカルの累計
+    （ECS では1タスク分）。タスク横断の率は `rag.company_context` のログを集計する。
+    """
+    return cache_metrics.snapshot()
