@@ -34,9 +34,22 @@ resource "aws_lambda_permission" "alarm_sns" {
 }
 
 resource "aws_sns_topic_subscription" "alarm_discord" {
-  for_each = local.alarm_topics
+  # provider は for_each の要素ごとに変えられないため、us-east-1 のトピックは下で別に購読する。
+  for_each = { for k, v in local.alarm_topics : k => v if k != "prod_us_east_1" }
 
   topic_arn = each.value
+  protocol  = "lambda"
+  endpoint  = aws_lambda_function.discord.arn
+
+  depends_on = [aws_lambda_permission.alarm_sns]
+}
+
+# SNS の Subscribe はトピックのリージョンで呼ぶ必要がある。外形監視のトピックだけ us-east-1。
+# Lambda の呼び出し許可（aws_lambda_permission.alarm_sns）は Lambda のある東京のままでよい。
+resource "aws_sns_topic_subscription" "alarm_discord_us_east_1" {
+  provider = aws.us_east_1
+
+  topic_arn = local.alarm_topics["prod_us_east_1"]
   protocol  = "lambda"
   endpoint  = aws_lambda_function.discord.arn
 
