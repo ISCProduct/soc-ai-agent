@@ -122,8 +122,11 @@ def clear_hints_result_cache() -> None:
         _hints_results.clear()
 
 
+_DEFAULT_CONTEXT_QUERY = "採用 価値観 求める人物像"
+
+
 async def get_cached_context(
-        cache_key: str, query: str = "採用 価値観 求める人物像", allow_company_fallback: bool = True
+        cache_key: str, query: str = _DEFAULT_CONTEXT_QUERY, allow_company_fallback: bool = True
 ) -> List[str]:
     """ベクトルDBからキャッシュ済みドキュメントを類似度順で最大 5 件取得する。
 
@@ -192,8 +195,21 @@ async def warm_sibling_collections(
     written = 0
     for doc_type, role in (("company_research", "指定なし"), ("es_review", "general")):
         key = build_cache_key(doc_type, safe_company, role, company_original=company_original)
-        # 既に保存済みの内容（ES添削用の要約など）は別用途の要約で上書きしない（PR#3403 指摘）
-        if await get_cached_context(key, allow_company_fallback=False):
+        # 既に保存済みの内容（ES添削用の要約など）は別用途の要約で上書きしない（PR#3403 指摘）。
+        # 確認に失敗したときも「無い」とは限らないので書かない（get_cached_context は失敗を空にするので使わない）
+        try:
+            query_emb = await _query_embedding(_DEFAULT_CONTEXT_QUERY)
+            existing = await asyncio.to_thread(
+                get_cached_documents, key, query_emb, n_results=1,
+                allow_company_fallback=False, raise_on_error=True,
+            )
+        except Exception as exc:
+            logger.warning(
+                "cache warm siblings skipped: existing check failed company=%s doc_type=%s error=%s",
+                safe_company, doc_type, type(exc).__name__,
+            )
+            break
+        if existing:
             continue
         await set_cached_context(key, [summary], source="web_search", doc_type=doc_type)
         written += 1

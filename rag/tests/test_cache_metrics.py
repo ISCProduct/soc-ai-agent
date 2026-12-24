@@ -117,21 +117,68 @@ def test_warm_siblings_disabled_by_default(monkeypatch):
     assert calls == []
 
 
+def _patch_existing_check(monkeypatch, lookup):
+    """warm の既存確認（get_cached_documents を raise_on_error=True で呼ぶ）を差し替える。"""
+    seen = []
+
+    def fake(key, emb, **kw):
+        seen.append(kw)
+        return lookup()
+
+    monkeypatch.setattr(cache, "_query_embedding", async_fn_from_sync(lambda q: [0.1]))
+    monkeypatch.setattr(cache, "get_cached_documents", fake)
+    return seen
+
+
 def test_warm_siblings_enabled_writes_two_collections(monkeypatch):
+    """確認が空 → 書く。"""
     monkeypatch.setenv("RAG_CACHE_WARM_SIBLINGS", "1")
     calls = []
-    monkeypatch.setattr(cache, "get_cached_context", async_fn_from_sync(lambda *a, **k: []))
+    seen = _patch_existing_check(monkeypatch, lambda: [])
     monkeypatch.setattr(cache, "set_cached_context", async_fn_from_sync(lambda key, docs, **k: calls.append((key, k.get("doc_type")))))
     written = asyncio.run(cache.warm_sibling_collections("テスト株式会社", "サマリー", "テスト株式会社"))
     assert written == 2
     doc_types = {dt for _, dt in calls}
     assert doc_types == {"company_research", "es_review"}
+    assert len(seen) == 2
+    assert all(kw.get("raise_on_error") is True and kw.get("allow_company_fallback") is False for kw in seen)
 
 
 def test_warm_siblings_does_not_overwrite_existing(monkeypatch):
+    """確認がヒット → 書かない。"""
     monkeypatch.setenv("RAG_CACHE_WARM_SIBLINGS", "1")
     calls = []
-    monkeypatch.setattr(cache, "get_cached_context", async_fn_from_sync(lambda *a, **k: ["既存のES添削用要約"]))
+    _patch_existing_check(monkeypatch, lambda: ["既存のES添削用要約"])
+    monkeypatch.setattr(cache, "set_cached_context", async_fn_from_sync(lambda *a, **k: calls.append(a)))
+    assert asyncio.run(cache.warm_sibling_collections("テスト株式会社", "サマリー", "テスト株式会社")) == 0
+    assert calls == []
+
+
+def test_warm_siblings_skips_write_when_existing_check_fails(monkeypatch, caplog):
+    """確認が例外 → 書かない（「無い」と区別できないので上書きしない。PR#3403 2回目の指摘）。"""
+    monkeypatch.setenv("RAG_CACHE_WARM_SIBLINGS", "1")
+    calls = []
+
+    def boom():
+        raise RuntimeError("chroma down")
+
+    _patch_existing_check(monkeypatch, boom)
+    monkeypatch.setattr(cache, "set_cached_context", async_fn_from_sync(lambda *a, **k: calls.append(a)))
+    with caplog.at_level("WARNING", logger=cache.logger.name):
+        assert asyncio.run(cache.warm_sibling_collections("テスト株式会社", "サマリー", "テスト株式会社")) == 0
+    assert calls == []
+    assert any(r.levelname == "WARNING" and "テスト株式会社" in r.getMessage() for r in caplog.records)
+
+
+def test_warm_siblings_skips_write_when_embedding_fails(monkeypatch):
+    """埋め込みの計算が失敗しても書かない。"""
+    monkeypatch.setenv("RAG_CACHE_WARM_SIBLINGS", "1")
+    calls = []
+
+    async def boom(q):
+        raise RuntimeError("embed down")
+
+    monkeypatch.setattr(cache, "_query_embedding", boom)
     monkeypatch.setattr(cache, "set_cached_context", async_fn_from_sync(lambda *a, **k: calls.append(a)))
     assert asyncio.run(cache.warm_sibling_collections("テスト株式会社", "サマリー", "テスト株式会社")) == 0
     assert calls == []

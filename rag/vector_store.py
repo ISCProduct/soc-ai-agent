@@ -430,8 +430,13 @@ def get_cached_documents(
     query_embedding: List[float],
     n_results: int = 5,
     allow_company_fallback: bool = True,
+    raise_on_error: bool = False,
 ) -> List[str]:
-    """企業単位コレクションから類似ドキュメントを取得する。"""
+    """企業単位コレクションから類似ドキュメントを取得する。
+
+    raise_on_error=True なら、取得の失敗を空（キャッシュミス）にせず送出する。「無い」と「確認できない」を
+    区別したい呼び出し元（warm_sibling_collections の既存確認。PR#3403）だけが使う。既定は今までどおり空。
+    """
     meta = parse_cache_key(cache_key)
     collection_name = physical_collection_name(meta["collection"])
     try:
@@ -463,6 +468,7 @@ def get_cached_documents(
                 _build_where(_company_filter(meta)) if allow_company_fallback else None
             ),
             on_fallback=lambda: fell_back.append(True),
+            raise_on_error=raise_on_error,
         )
         if docs:
             logger.info(
@@ -481,6 +487,7 @@ def get_cached_documents(
                 query_embedding,
                 where=_build_where(_company_filter(meta)),
                 n_results=n_results,
+                raise_on_error=raise_on_error,
             )
             if docs:
                 logger.info(
@@ -498,6 +505,8 @@ def get_cached_documents(
     except Exception as exc:
         logger.exception("chromadb get failed key=%s error=%s", cache_key, exc)
         _count_cache_lookup(meta["collection"], "error")
+        if raise_on_error:
+            raise
         return []
 
 
@@ -595,6 +604,7 @@ def _vector_candidates(
     n_results: int,
     fallback_where: Optional[Dict[str, Any]],
     on_fallback: Optional[Callable[[], None]] = None,
+    raise_on_error: bool = False,
 ) -> Optional[List[Candidate]]:
     """HNSW の検索（collection.query）で近い chunk を取る。失敗したら None（キャッシュミス）。"""
     space = collection_space(collection)
@@ -620,6 +630,8 @@ def _vector_candidates(
             logger.warning(
                 "chromadb query failed; treated as cache miss where_keys=%s error=%s", _where_keys(where), first_exc
             )
+            if raise_on_error:
+                raise
             return None
         try:
             results = _run(fallback_where)
@@ -628,6 +640,8 @@ def _vector_candidates(
                 "chromadb query failed twice; treated as cache miss where_keys=%s fallback_keys=%s error=%s",
                 _where_keys(where), _where_keys(fallback_where), exc,
             )
+            if raise_on_error:
+                raise
             return None
         logger.info(
             "chromadb query failed; retried with fallback where_keys=%s fallback_keys=%s error=%s",
@@ -726,17 +740,21 @@ def _query_with_where(
     n_results: int,
     fallback_where: Optional[Dict[str, Any]] = None,
     on_fallback: Optional[Callable[[], None]] = None,
+    raise_on_error: bool = False,
 ) -> List[str]:
     # 全件を読んで計算する。読めないときだけ HNSW の検索を使う
     # on_fallback は fallback_where で再試行したときに呼ぶ（キャッシュの集計で職種一致と区別するため）
     candidates = _scan_candidates(collection, query_embedding, where)
     if candidates is None:
         candidates = _vector_candidates(
-            collection, query_embedding, where, n_results, fallback_where, on_fallback=on_fallback
+            collection, query_embedding, where, n_results, fallback_where,
+            on_fallback=on_fallback, raise_on_error=raise_on_error,
         )
         if candidates is None:
             return []
-    return _full_texts(collection, _select_hits(candidates, n_results, max_cosine_distance()))
+    return _full_texts(
+        collection, _select_hits(candidates, n_results, max_cosine_distance()), raise_on_error=raise_on_error
+    )
 
 
 def _own_full_text(doc: str, md: Dict[str, Any]) -> Optional[str]:
@@ -758,7 +776,9 @@ def _needs_parent(doc: str, md: Dict[str, Any]) -> bool:
     return bool(parent_id) and md.get("_id") is not None and parent_id != md["_id"] and _own_full_text(doc, md) is None
 
 
-def _full_texts(collection: Any, hits: List[Tuple[str, Dict[str, Any]]]) -> List[str]:
+def _full_texts(
+    collection: Any, hits: List[Tuple[str, Dict[str, Any]]], raise_on_error: bool = False
+) -> List[str]:
     """当たった chunk を、元の文書の全文に置き換える（SOCAIAGENT-660）。
 
     全文は文書の先頭の chunk が持つ。分割していない文書と、分割する前に書いた文書は本文をそのまま返す。
@@ -779,6 +799,8 @@ def _full_texts(collection: Any, hits: List[Tuple[str, Dict[str, Any]]]) -> List
         except Exception as exc:
             # 全文が分からないまま chunk の断片を返すと、文脈が欠けた回答の元になる
             logger.warning("chromadb parent lookup failed; treated as cache miss error=%s", type(exc).__name__)
+            if raise_on_error:
+                raise
             return []
     texts: List[str] = []
     dropped = 0
