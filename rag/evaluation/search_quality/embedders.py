@@ -37,10 +37,17 @@ def hash_embedder(dimensions: int = HASH_DIMENSIONS) -> Embedder:
 
 
 def openai_embedder() -> Embedder:
-    """本番と同じ埋め込み（OPENAI_API_KEY と OPENAI_EMBEDDING_MODEL を使う）。"""
+    """本番と同じ埋め込み（OPENAI_API_KEY と OPENAI_EMBEDDING_MODEL を使う）。
+
+    embed_texts は非同期（SOCAIAGENT-1039）。評価ランナーは同期なので _run_async で橋渡しする。
+    """
+    from services.async_utils import _run_async
     from services.embed import embed_texts
 
-    return embed_texts
+    def embed(texts: List[str]) -> List[List[float]]:
+        return _run_async(embed_texts, texts)
+
+    return embed
 
 
 def get_embedder(name: str) -> Embedder:

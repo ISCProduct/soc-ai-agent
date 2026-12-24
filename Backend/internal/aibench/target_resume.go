@@ -17,9 +17,9 @@ import (
 // そこでゴールデンセットは OCR 後の平文を持ち、resume.BuildReviewPromptFromText で
 // 本番と同一のプロンプトへ変換してから呼ぶ。
 //
-// companyInfo（RAGレポート・企業brief）は渡さない。企業情報は企業ごとに変わり、
-// 固定できない入力を混ぜると「誰が測っても同じ数字」にならないため。
-// 企業観点の評価が必要になったら、固定した企業briefをマニフェストへ足すこと。
+// companyInfo は既定で空。企業情報は企業ごとに変わり、固定できない入力を混ぜると
+// 「誰が測っても同じ数字」にならないため。企業観点を比べたいときは、固定した企業情報を
+// マニフェストの company_info に置く（例: 「brief + RAG レポート」と「brief のみ」の比較。SOCAIAGENT-1025）。
 type resumeTarget struct {
 	model string
 }
@@ -51,14 +51,19 @@ const resumePromptOverheadTokens = 2829
 
 func (t *resumeTarget) EstimateTokens(c Case) (int, int) {
 	// 出力は max_output_tokens を上限とする。
-	return ApproxTokensJA(c.Input.ResumeText) + resumePromptOverheadTokens, resume.ReviewMaxOutputTokens
+	return ApproxTokensJA(c.Input.ResumeText) + ApproxTokensJA(c.Input.CompanyInfo) + resumePromptOverheadTokens, resume.ReviewMaxOutputTokens
 }
 
 func (t *resumeTarget) Run(ctx context.Context, c Case) Observation {
-	prompt := resume.BuildReviewPromptFromTextWithConfidence(c.Input.ResumeText, c.Input.OCRLineConfidence, c.Input.CompanyName, c.Input.JobTitle, "", c.Input.CandidateType)
+	prompt := resumePrompt(c)
 	// 本番は JSON mode で呼ぶ（#1583）ので、ハーネスも true で揃える。
 	res := CallResponses(ctx, t.model, resume.ReviewSystemPrompt, prompt, resume.ReviewTemperature, resume.ReviewMaxOutputTokens, true)
 	return evaluateResumeResponse(newObservation(c), c, res)
+}
+
+// resumePrompt は本番と同じ user プロンプトをケースから作る。
+func resumePrompt(c Case) string {
+	return resume.BuildReviewPromptFromTextWithConfidence(c.Input.ResumeText, c.Input.OCRLineConfidence, c.Input.CompanyName, c.Input.JobTitle, c.Input.CompanyInfo, c.Input.CandidateType)
 }
 
 // resumeReviewResponse はプロンプトが指定している出力形式。
