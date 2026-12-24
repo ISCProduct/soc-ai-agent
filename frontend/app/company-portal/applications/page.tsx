@@ -23,8 +23,8 @@ import { PageContainer } from '@/components/admin/PageContainer'
 import { PageLoading } from '@/components/common/PageLoading'
 import { MarkLabel } from '@/components/company-portal/MarkLabel'
 import { PipelineBand, pipelineTotal } from '@/components/company-portal/PipelineBand'
-import { companyAuthService } from '@/lib/company/auth'
-import { redirectCompanyTermsConsent } from '@/lib/terms'
+import { useCompanyPortalAuth } from '@/lib/company/use-company-portal-auth'
+import { CompanyPortalAuthError } from '@/components/company-portal/CompanyPortalAuthError'
 import {
   ALLOWED_TRANSITIONS,
   companyApplicationService,
@@ -32,6 +32,7 @@ import {
   type ApplicationListItem,
 } from '@/lib/company/applications'
 import { applicationMark } from '@/lib/company/marks'
+import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ListSkeleton } from '@/components/common/ListSkeleton'
 import { SelectionBoard } from '@/components/company-portal/SelectionBoard'
@@ -87,6 +88,8 @@ export default function CompanyPortalApplicationsPage() {
   const [view, setView] = useState<View>('list')
   const [resumeApplication, setResumeApplication] = useState<number | null>(null)
   const [rejecting, setRejecting] = useState<Rejecting | null>(null)
+  const [offering, setOffering] = useState<ApplicationListItem | null>(null)
+  const [offerError, setOfferError] = useState('')
   const [scheduling, setScheduling] = useState<ApplicationListItem | null>(null)
   // カレンダーの空き時間からの日程調整（SOCAIAGENT-923）
   const [autoScheduling, setAutoScheduling] = useState<ApplicationListItem | null>(null)
@@ -123,6 +126,9 @@ export default function CompanyPortalApplicationsPage() {
     }
   }, [])
 
+  const auth = useCompanyPortalAuth()
+  const me = auth.status === 'ready' ? auth.me : null
+
   const retryLoad = async () => {
     setRetrying(true)
     try {
@@ -133,33 +139,25 @@ export default function CompanyPortalApplicationsPage() {
   }
 
   useEffect(() => {
-    const stored = companyAuthService.getStoredUser()
-    if (!stored) {
-      router.replace('/company-portal/sign-in')
-      return
-    }
+    if (!me) return
     const initial = new URLSearchParams(window.location.search).get('status') ?? ''
     setStatus(initial)
-    companyAuthService
-      .fetchMe()
-      .then((me) => {
-        // 選考ステータスの変更は owner のみ。サーバー側でも弾くが、
-        // 操作できないものを見せない。
-        setIsOwner(me.role === 'owner')
-        setMyUserId(me.company_user_id)
-        return Promise.all([load(0, initial), loadCounts()])
-      })
-      .catch((error: unknown) => {
-        if (redirectCompanyTermsConsent(error, router.replace)) return
-        companyAuthService.logout()
-        router.replace('/company-portal/sign-in')
-      })
-      .finally(() => setLoading(false))
-  }, [router, load, loadCounts])
+    // 選考ステータスの変更は owner のみ。サーバー側でも弾くが、操作できないものを見せない。
+    setIsOwner(me.role === 'owner')
+    setMyUserId(me.company_user_id)
+    // 一覧取得の失敗は load / loadCounts が各自で受けるので、認証とは切り離されている
+    void Promise.all([load(0, initial), loadCounts()]).finally(() => setLoading(false))
+  }, [me, load, loadCounts])
 
   const onChangeStatus = async (item: ApplicationListItem, next: string) => {
     if (next === 'rejected') {
       setRejecting({ item, via: 'status' })
+      return
+    }
+    // 内定は学生に通知が届き、画面から戻せない（offered の遷移先は無い）ので確認を挟む（SOCAIAGENT-1007）。
+    if (next === 'offered') {
+      setOfferError('')
+      setOffering(item)
       return
     }
     setUpdatingId(item.id)
@@ -171,6 +169,21 @@ export default function CompanyPortalApplicationsPage() {
     } finally {
       setUpdatingId(null)
     }
+  }
+
+  // 内定にする。失敗はダイアログの中に出し、開いたままにする。
+  const onOffer = async (item: ApplicationListItem) => {
+    setOfferError('')
+    try {
+      await companyApplicationService.updateStatus(item.id, 'offered')
+    } catch (e) {
+      setOfferError(e instanceof Error ? e.message : '更新できませんでした')
+      return
+    }
+    setOffering(null)
+    setError('')
+    setNotice(`${item.student_name || '非公開の学生'}を内定にしました。学生に通知が届きます。`)
+    await Promise.all([load(offset, status), loadCounts()])
   }
 
   // 不合格にする。失敗はダイアログの中に出すので、ここでは投げ直す。
@@ -208,7 +221,18 @@ export default function CompanyPortalApplicationsPage() {
     }
   }
 
-  if (loading) {
+  if (auth.status === 'error') {
+    return (
+      <PageContainer maxWidth={1080}>
+        <Typography variant="h4" component="h1" fontWeight="bold" sx={{ mb: 3 }}>
+          応募者
+        </Typography>
+        <CompanyPortalAuthError message={auth.message} retry={auth.retry} />
+      </PageContainer>
+    )
+  }
+
+  if (auth.status === 'loading' || loading) {
     return (
       <PageContainer maxWidth={1080}>
         <Typography variant="h4" component="h1" fontWeight="bold" sx={{ mb: 3 }}>
@@ -450,6 +474,17 @@ export default function CompanyPortalApplicationsPage() {
           onConfirm={(at) => onReject(rejecting, at)}
         />
       )}
+      <ConfirmDialog
+        open={offering !== null}
+        title="内定を通知しますか？"
+        message={`${offering?.student_name || '非公開の学生'}さんに内定を通知します。学生に通知されます。取り消せません。`}
+        confirmLabel="内定を通知する"
+        cancelLabel="戻る"
+        destructive
+        error={offerError}
+        onConfirm={() => (offering ? onOffer(offering) : undefined)}
+        onCancel={() => setOffering(null)}
+      />
       {autoScheduling && (
         <SchedulingDialog
           key={autoScheduling.id}
