@@ -189,3 +189,8 @@ Backend/l1_enrich_cache.jsonl
 l1_enrich_cache.jsonl
 automation/company_dataset/import-company-dataset-linux-amd64
 automation/company_dataset/import-market-info-linux-amd64
+
+# 認証情報に関わる資料・作業用の一時ファイル（コミットしない。公開リポジトリ）
+docs/wiki/backlog-api-key.pdf
+tmp-design/
+.claude/auto-review/
