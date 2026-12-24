@@ -158,7 +158,8 @@ func Testレビュー生成経路は必ず保存を通る(t *testing.T) {
 		}
 		// buildResumeReviewWithAI は内部で buildReviewScoreItems を呼ぶ委譲なので
 		// 二重に数えない。呼び出し元(= 保存が必要な地点)だけを数える。
-		if strings.Contains(t, "s.buildResumeReviewWithAI(") || strings.Contains(t, "s.buildReviewScoreItems(") {
+		// streamReportAndScore は採点を goroutine で呼ぶ委譲（SOCAIAGENT-1025）。呼び出し元を数える。
+		if strings.Contains(t, "s.buildResumeReviewWithAI(") || strings.Contains(t, "s.buildReviewScoreItems(") || strings.Contains(t, "s.streamReportAndScore(") {
 			if strings.Contains(t, "return s.buildReviewScoreItems(") {
 				continue // 委譲
 			}

@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { authService } from '@/lib/auth'
+import { UserFacingApiError } from '@/lib/user-facing-error'
 
 const resumeOption = z.object({ id: z.number(), filename: z.string(), created_at: z.string() })
 const activeResumeShare = z.object({ id: z.number(), company_name: z.string(), filename: z.string(), shared_at: z.string() })
@@ -21,7 +22,7 @@ async function request<T>(path = '', init?: RequestInit): Promise<T> {
   })
   if (!response.ok) {
     const body = await response.json().catch(() => null) as { message?: string; error?: string } | null
-    throw new Error(body?.message || body?.error || '履歴書の共有情報を取得または更新できませんでした')
+    throw new UserFacingApiError(body?.message || body?.error || '履歴書の共有情報を取得または更新できませんでした', response.status)
   }
   return response.status === 204 ? undefined as T : await response.json() as T
 }
