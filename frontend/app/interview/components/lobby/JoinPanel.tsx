@@ -11,7 +11,6 @@ import { MIN_TAP_SIZE, PANEL_WIDTH, textLinkSx } from './lobbyStyles'
 interface JoinPanelProps {
   companyName: string
   positionTitle: string
-  totalQuestionCount: number
   interviewCompany: InterviewCompany | null
   fromMatchingResults: boolean
   focusGoal?: FocusGoal | null
@@ -29,7 +28,6 @@ interface JoinPanelProps {
 export default function JoinPanel({
   companyName,
   positionTitle,
-  totalQuestionCount,
   interviewCompany,
   fromMatchingResults,
   focusGoal,
@@ -54,7 +52,7 @@ export default function JoinPanel({
           {positionTitle && ` ／ ${positionTitle}`}
         </Typography>
         <Typography sx={{ fontSize: 13, color: UI.inkSoft }}>
-          最大{interviewLimits.maxMinutes}分・質問{totalQuestionCount}問
+          最大{interviewLimits.maxMinutes}分・質問数は回答に応じて変わります
         </Typography>
       </Box>
       {isUnregistered && <UnregisteredWarning />}
