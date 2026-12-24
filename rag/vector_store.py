@@ -913,8 +913,10 @@ def set_cached_documents(
             meta["doc_type"],
         )
     except Exception as exc:
+        # 書けなかったのに成功扱いにしない。呼び出し元が失敗として扱う（SOCAIAGENT-1071）。
+        # 検索結果キャッシュ（services/cache.set_cached_context）は呼び出し元で握ってログのみにする
         logger.exception("chromadb set failed key=%s error=%s", cache_key, exc)
-        return
+        raise
 
 
 def _delete_stale_chunks(
@@ -986,6 +988,7 @@ def delete_company_documents(
     existing = _collection_names(client)
     deleted_total = 0
     per_collection: Dict[str, int] = {}
+    failed: List[str] = []
     filters = _company_filter({"company": company, "company_hash": _company_hash(company_original)})
     if doc_type:
         # company_context は resume_review と company_research が共有している。doc_type を指定したら
@@ -1013,10 +1016,14 @@ def delete_company_documents(
             removed = max(0, before - after)
         except Exception as exc:
             logger.warning("chromadb delete failed collection=%s company=%s err=%s", name, company, exc)
+            failed.append(name)
             removed = 0
         per_collection[name] = removed
         deleted_total += removed
 
+    # 消せなかったのに 0 件として成功扱いにしない。他のコレクションは試してから失敗を返す（SOCAIAGENT-1071）
+    if failed:
+        raise RuntimeError(f"chromadb delete failed collections={failed}")
     return {"deleted": deleted_total, "collections": per_collection}
 
 
