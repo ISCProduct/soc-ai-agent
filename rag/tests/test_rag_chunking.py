@@ -14,8 +14,9 @@ import vector_store as vs
 from evaluation.search_quality.embedders import hash_embedder
 from evaluation.search_quality.memory_store import MemoryClient
 from evaluation.search_quality.runner import use_chroma_client
-from services import cache, chunking, settings
+from services import chunking, settings
 from services.embed import _encoder_for
+from tests.async_helpers import embed_from_sync, run_cache_get, run_cache_set
 
 EMBED = hash_embedder()
 KEY = vs.build_cache_key("company_research", "ハヤテ物流", "エンジニア", company_original="ハヤテ物流")
@@ -35,7 +36,7 @@ def _tokens(text: str) -> int:
 @pytest.fixture
 def store():
     client = MemoryClient()
-    with use_chroma_client(client), patch("main.embed_texts", side_effect=EMBED):
+    with use_chroma_client(client), patch("main.embed_texts", new=embed_from_sync(EMBED)):
         yield client
 
 
@@ -111,7 +112,7 @@ def test_default_chunk_fits_embedding_limit():
 
 def test_set_cached_context_writes_chunks_with_index(store, monkeypatch):
     monkeypatch.setenv("RAG_CHUNK_TOKENS", "120")
-    cache.set_cached_context(KEY, [LONG_TEXT], source="web_search", doc_type="company_research")
+    run_cache_set(KEY, [LONG_TEXT], source="web_search", doc_type="company_research")
 
     got = store.get_collection(vs.physical_collection_name(vs.COLLECTION_COMPANY_CONTEXT)).get()
     metas = got["metadatas"]
@@ -124,20 +125,20 @@ def test_set_cached_context_writes_chunks_with_index(store, monkeypatch):
 def test_tail_only_word_returns_full_document(store, monkeypatch):
     """本文の末尾にだけある語で検索すると、その文書の全文が返る（chunk の断片ではない）。"""
     monkeypatch.setenv("RAG_CHUNK_TOKENS", "120")
-    cache.set_cached_context(KEY, [LONG_TEXT], source="web_search", doc_type="company_research")
+    run_cache_set(KEY, [LONG_TEXT], source="web_search", doc_type="company_research")
 
-    assert cache.get_cached_context(KEY, query="資格取得支援 受験料 報奨金") == [LONG_TEXT]
+    assert run_cache_get(KEY, query="資格取得支援 受験料 報奨金") == [LONG_TEXT]
 
 
 def test_chunks_of_one_document_do_not_push_out_other_documents(store, monkeypatch):
     """長い文書の chunk が上位を占めても、ほかの文書が押し出されず、同じ文書は1回だけ返る。"""
     monkeypatch.setenv("RAG_CHUNK_TOKENS", "64")
     other = "福利厚生: 社員寮と住宅手当があり、育児休業の取得実績もある。"
-    cache.set_cached_context(KEY, [LONG_TEXT, other], source="web_search", doc_type="company_research")
+    run_cache_set(KEY, [LONG_TEXT, other], source="web_search", doc_type="company_research")
     collection = store.get_collection(vs.physical_collection_name(vs.COLLECTION_COMPANY_CONTEXT))
     assert collection.count() > 6  # 長い文書だけで上位5件を超える
 
-    got = cache.get_cached_context(KEY, query="物流センター 検品 保管 仕分け")
+    got = run_cache_get(KEY, query="物流センター 検品 保管 仕分け")
 
     assert sorted(got) == sorted([LONG_TEXT, other])
 
@@ -145,20 +146,20 @@ def test_chunks_of_one_document_do_not_push_out_other_documents(store, monkeypat
 def test_full_text_is_stored_once_and_not_left_after_update(store, monkeypatch):
     """全文は先頭の chunk にだけ持たせる。短い本文へ更新すると、前の全文は残らない。"""
     monkeypatch.setenv("RAG_CHUNK_TOKENS", "120")
-    cache.set_cached_context(KEY, [LONG_TEXT], source="web_search", doc_type="company_research")
+    run_cache_set(KEY, [LONG_TEXT], source="web_search", doc_type="company_research")
     collection = store.get_collection(vs.physical_collection_name(vs.COLLECTION_COMPANY_CONTEXT))
     assert [m["parent_text"] for m in collection.get()["metadatas"] if m["parent_text"]] == [LONG_TEXT]
 
-    cache.set_cached_context(KEY, [TAIL], source="web_search", doc_type="company_research")
+    run_cache_set(KEY, [TAIL], source="web_search", doc_type="company_research")
 
     assert [m["parent_text"] for m in collection.get()["metadatas"]] == [""]
-    assert cache.get_cached_context(KEY, query="資格取得支援") == [TAIL]
+    assert run_cache_get(KEY, query="資格取得支援") == [TAIL]
 
 
 def test_parent_lookup_failure_is_cache_miss_not_fragment(store, monkeypatch):
     """先頭の chunk（全文）を引けないときは、断片を返さずキャッシュミスにする。"""
     monkeypatch.setenv("RAG_CHUNK_TOKENS", "120")
-    cache.set_cached_context(KEY, [LONG_TEXT], source="web_search", doc_type="company_research")
+    run_cache_set(KEY, [LONG_TEXT], source="web_search", doc_type="company_research")
     collection = store.get_collection(vs.physical_collection_name(vs.COLLECTION_COMPANY_CONTEXT))
 
     def broken_get(*args, **kwargs):
@@ -166,32 +167,32 @@ def test_parent_lookup_failure_is_cache_miss_not_fragment(store, monkeypatch):
 
     monkeypatch.setattr(collection, "get", broken_get)
 
-    assert cache.get_cached_context(KEY, query="資格取得支援 受験料 報奨金") == []
+    assert run_cache_get(KEY, query="資格取得支援 受験料 報奨金") == []
 
 
 def test_missing_parent_chunk_is_dropped_not_returned_as_fragment(store, monkeypatch):
     """先頭の chunk が消えている文書は返さない。ほかの文書は返る。"""
     monkeypatch.setenv("RAG_CHUNK_TOKENS", "120")
     other = "福利厚生: 社員寮と住宅手当があり、育児休業の取得実績もある。"
-    cache.set_cached_context(KEY, [LONG_TEXT, other], source="web_search", doc_type="company_research")
+    run_cache_set(KEY, [LONG_TEXT, other], source="web_search", doc_type="company_research")
     collection = store.get_collection(vs.physical_collection_name(vs.COLLECTION_COMPANY_CONTEXT))
     got = collection.get()
     parent_ids = [i for i, m in zip(got["ids"], got["metadatas"]) if m.get("parent_text") == LONG_TEXT]
     assert len(parent_ids) == 1
     collection.delete(ids=parent_ids)
 
-    result = cache.get_cached_context(KEY, query="資格取得支援 受験料 報奨金 社員寮 住宅手当")
+    result = run_cache_get(KEY, query="資格取得支援 受験料 報奨金 社員寮 住宅手当")
 
     assert result == [other]  # 長い文書の断片（chunk）は混ざらない
 
 
 def test_expired_long_document_is_not_returned(store, monkeypatch):
     monkeypatch.setenv("RAG_CHUNK_TOKENS", "120")
-    cache.set_cached_context(KEY, [LONG_TEXT], source="web_search", doc_type="company_research")
+    run_cache_set(KEY, [LONG_TEXT], source="web_search", doc_type="company_research")
     later = vs._now_ts() + vs.CACHE_TTL_SECONDS * 2
     monkeypatch.setattr(vs, "_now_ts", lambda: later)
 
-    assert cache.get_cached_context(KEY, query="資格取得支援") == []
+    assert run_cache_get(KEY, query="資格取得支援") == []
 
 
 def test_sentences_without_newlines_split_at_period(monkeypatch):
@@ -221,11 +222,11 @@ def test_special_token_string_does_not_raise():
 def test_fewer_chunks_on_update_leaves_no_old_chunk(store, monkeypatch):
     """3 chunk 以上 → 1 chunk への更新で、前回の余った chunk が残らない（SOCAIAGENT-659 と共通）。"""
     monkeypatch.setenv("RAG_CHUNK_TOKENS", "120")
-    cache.set_cached_context(KEY, [LONG_TEXT], source="web_search", doc_type="company_research")
+    run_cache_set(KEY, [LONG_TEXT], source="web_search", doc_type="company_research")
     collection = store.get_collection(vs.physical_collection_name(vs.COLLECTION_COMPANY_CONTEXT))
     assert collection.count() >= 3
 
-    cache.set_cached_context(KEY, [TAIL], source="web_search", doc_type="company_research")
+    run_cache_set(KEY, [TAIL], source="web_search", doc_type="company_research")
 
     got = collection.get()
     assert got["documents"] == [TAIL]
@@ -236,7 +237,7 @@ def test_company_context_endpoint_splits_before_embedding(client, monkeypatch):
     """/company/context も分割してから埋め込む（全文を1件で埋め込まない）。"""
     monkeypatch.setenv("RAG_CHUNK_TOKENS", "120")
     memory = MemoryClient()
-    with use_chroma_client(memory), patch("main.embed_texts", side_effect=EMBED) as embed:
+    with use_chroma_client(memory), patch("main.embed_texts", new=embed_from_sync(EMBED)) as embed:
         res = client.post(
             "/company/context",
             json={"company_name": "ハヤテ物流", "content": LONG_TEXT, "context_type": "general"},
@@ -375,7 +376,7 @@ def test_chunk_index_and_count_are_per_document(store, monkeypatch):
     """chunk_index / chunk_count は文書ごと。長い文書と短い文書を1回で書いても、短い文書は 0 / 1 になる。"""
     monkeypatch.setenv("RAG_CHUNK_TOKENS", "120")
     other = "福利厚生: 社員寮と住宅手当があり、育児休業の取得実績もある。"
-    cache.set_cached_context(KEY, [LONG_TEXT, other], source="web_search", doc_type="company_research")
+    run_cache_set(KEY, [LONG_TEXT, other], source="web_search", doc_type="company_research")
     got = store.get_collection(vs.physical_collection_name(vs.COLLECTION_COMPANY_CONTEXT)).get()
 
     short = [m for doc, m in zip(got["documents"], got["metadatas"]) if doc == other]
@@ -388,15 +389,15 @@ def test_chunk_index_and_count_are_per_document(store, monkeypatch):
 def test_single_chunk_document_keeps_original_whitespace(store):
     """chunk が1件でも、分割で前後の空白や改行が落ちるなら、返す全文は分割する前の本文のまま。"""
     original = "  採用情報: 新卒は毎年20名を採用する。\n"
-    cache.set_cached_context(KEY, [original], source="web_search", doc_type="company_research")
+    run_cache_set(KEY, [original], source="web_search", doc_type="company_research")
 
-    assert cache.get_cached_context(KEY, query="採用情報 新卒") == [original]
+    assert run_cache_get(KEY, query="採用情報 新卒") == [original]
 
 
 def test_parent_from_another_write_is_not_returned(store, monkeypatch):
     """別の書き込みの先頭 chunk（write_id が違う）が親になっているときは、別の文書の全文を返さず落とす。"""
     monkeypatch.setenv("RAG_CHUNK_TOKENS", "120")
-    cache.set_cached_context(KEY, [LONG_TEXT], source="web_search", doc_type="company_research")
+    run_cache_set(KEY, [LONG_TEXT], source="web_search", doc_type="company_research")
     collection = store.get_collection(vs.physical_collection_name(vs.COLLECTION_COMPANY_CONTEXT))
     got = collection.get()
     parent_id = next(i for i, m in zip(got["ids"], got["metadatas"]) if m.get("parent_text") == LONG_TEXT)
@@ -410,7 +411,7 @@ def test_parent_from_another_write_is_not_returned(store, monkeypatch):
 
     assert children and vs._full_texts(collection, children[:1]) == []
     # 全件を読む検索では、親と書き込みが違う chunk は文書の枠を取る前に外す（親の全文だけが返る）
-    assert cache.get_cached_context(KEY, query="資格取得支援 受験料 報奨金") == [LONG_TEXT]
+    assert run_cache_get(KEY, query="資格取得支援 受験料 報奨金") == [LONG_TEXT]
 
 
 def test_chunk_groups_mismatch_is_logged_and_written_unsplit(caplog):
@@ -424,7 +425,7 @@ def test_chunk_groups_mismatch_is_logged_and_written_unsplit(caplog):
 def test_index_status_counts_documents_and_chunks(store, monkeypatch):
     monkeypatch.setenv("RAG_CHUNK_TOKENS", "120")
     other = "福利厚生: 社員寮と住宅手当があり、育児休業の取得実績もある。"
-    cache.set_cached_context(KEY, [LONG_TEXT, other], source="web_search", doc_type="company_research")
+    run_cache_set(KEY, [LONG_TEXT, other], source="web_search", doc_type="company_research")
 
     status = vs.get_index_status(company="ハヤテ物流", company_original="ハヤテ物流")
 
@@ -438,7 +439,7 @@ def test_index_status_counts_documents_beyond_sample(store, monkeypatch, limit_s
     """chunk が出典の取得件数（20件）以上でも、company_count は chunk 数ではなく文書の数。"""
     monkeypatch.setenv("RAG_CHUNK_TOKENS", "64")
     other = "福利厚生: 社員寮と住宅手当があり、育児休業の取得実績もある。"
-    cache.set_cached_context(
+    run_cache_set(
         KEY, [LONG_TEXT + "\n\n" + LONG_TEXT, other], source="web_search", doc_type="company_research"
     )
     if not limit_supported:
@@ -460,7 +461,7 @@ def test_index_status_counts_documents_beyond_sample(store, monkeypatch, limit_s
 def test_parent_of_another_cache_key_is_not_returned(store, monkeypatch):
     """親の cache_key が子と違うときは、その全文を返さず落とす。"""
     monkeypatch.setenv("RAG_CHUNK_TOKENS", "120")
-    cache.set_cached_context(KEY, [LONG_TEXT], source="web_search", doc_type="company_research")
+    run_cache_set(KEY, [LONG_TEXT], source="web_search", doc_type="company_research")
     collection = store.get_collection(vs.physical_collection_name(vs.COLLECTION_COMPANY_CONTEXT))
     got = collection.get()
     parent_id = next(i for i, m in zip(got["ids"], got["metadatas"]) if m.get("parent_text") == LONG_TEXT)
@@ -483,8 +484,11 @@ def test_reembed_embeds_each_chunk(client, monkeypatch):
     """再取得も chunk ごとに埋め込み、各 chunk に自分の埋め込みを付ける（全文の埋め込みを使い回さない）。"""
     monkeypatch.setenv("RAG_CHUNK_TOKENS", "120")
     memory = MemoryClient()
-    with use_chroma_client(memory), patch("main.embed_texts", side_effect=EMBED), \
-            patch("main._run_async", return_value=LONG_TEXT):
+    async def _fetched_text(_company: str, _role: str) -> str:
+        return LONG_TEXT
+
+    with use_chroma_client(memory), patch("main.embed_texts", new=embed_from_sync(EMBED)), \
+            patch("main._run_web_search_pipeline", _fetched_text):
         res = client.post(
             "/vector/reembed", json={"company_name": "ハヤテ物流", "doc_type": "company_research"}
         )
@@ -499,8 +503,11 @@ def test_reembed_single_chunk_keeps_original_whitespace(client, monkeypatch):
     """再取得でも、1件の chunk で前後の空白や改行が落ちるなら、返す全文は分割する前の本文のまま。"""
     original = "  採用情報: 新卒は毎年20名を採用する。\n"
     memory = MemoryClient()
-    with use_chroma_client(memory), patch("main.embed_texts", side_effect=EMBED), \
-            patch("main._run_async", return_value=original):
+    async def _fetched_text(_company: str, _role: str) -> str:
+        return original
+
+    with use_chroma_client(memory), patch("main.embed_texts", new=embed_from_sync(EMBED)), \
+            patch("main._run_web_search_pipeline", _fetched_text):
         res = client.post(
             "/vector/reembed", json={"company_name": "ハヤテ物流", "doc_type": "company_research"}
         )
@@ -511,7 +518,7 @@ def test_reembed_single_chunk_keeps_original_whitespace(client, monkeypatch):
 
 def test_company_context_with_blank_content_writes_nothing(client):
     memory = MemoryClient()
-    with use_chroma_client(memory), patch("main.embed_texts", side_effect=EMBED) as embed:
+    with use_chroma_client(memory), patch("main.embed_texts", new=embed_from_sync(EMBED)) as embed:
         res = client.post(
             "/company/context",
             json={"company_name": "ハヤテ物流", "content": "   ", "context_type": "general"},
@@ -531,7 +538,7 @@ def _company_collection(store):
 def test_search_does_not_depend_on_vector_query(store, monkeypatch):
     """HNSW の検索が失敗しても（書き直したあとに起きる）、全件を読んで距離を計算するので文脈が返る。"""
     monkeypatch.setenv("RAG_CHUNK_TOKENS", "120")
-    cache.set_cached_context(KEY, [LONG_TEXT], source="web_search", doc_type="company_research")
+    run_cache_set(KEY, [LONG_TEXT], source="web_search", doc_type="company_research")
     collection = _company_collection(store)
 
     def failing_query(**_):
@@ -539,7 +546,7 @@ def test_search_does_not_depend_on_vector_query(store, monkeypatch):
 
     monkeypatch.setattr(collection, "query", failing_query)
 
-    assert cache.get_cached_context(KEY, query="資格取得支援 受験料 報奨金") == [LONG_TEXT]
+    assert run_cache_get(KEY, query="資格取得支援 受験料 報奨金") == [LONG_TEXT]
 
 
 def test_falls_back_to_vector_query_when_scan_fails(store, monkeypatch):
@@ -575,9 +582,9 @@ def test_nearest_document_of_split_text_is_returned_as_full_text(store, monkeypa
     """分割した文書だけがあり、全 chunk が閾値を超えても、いちばん近い chunk の全文を返す。"""
     monkeypatch.setenv("RAG_CHUNK_TOKENS", "120")
     monkeypatch.setenv("RAG_MAX_DISTANCE", "0.0001")
-    cache.set_cached_context(KEY, [LONG_TEXT], source="web_search", doc_type="company_research")
+    run_cache_set(KEY, [LONG_TEXT], source="web_search", doc_type="company_research")
 
-    assert cache.get_cached_context(KEY, query="資格取得支援 受験料 報奨金") == [LONG_TEXT]
+    assert run_cache_get(KEY, query="資格取得支援 受験料 報奨金") == [LONG_TEXT]
 
 
 def test_expired_chunk_is_not_used_as_nearest_candidate(store, monkeypatch):
@@ -606,7 +613,7 @@ def test_identical_documents_are_returned_once(store):
 def test_old_chunk_left_by_failed_cleanup_does_not_take_the_slot(store, monkeypatch):
     """前の書き込みの chunk が残っていて新しい chunk より近くても、文書の枠を取らず、新しい全文が返る。"""
     monkeypatch.setenv("RAG_CHUNK_TOKENS", "120")
-    cache.set_cached_context(KEY, [LONG_TEXT], source="web_search", doc_type="company_research")
+    run_cache_set(KEY, [LONG_TEXT], source="web_search", doc_type="company_research")
     collection = _company_collection(store)
     got = collection.get()
     head = next(m for m in got["metadatas"] if m.get("parent_text") == LONG_TEXT)
@@ -627,7 +634,7 @@ def test_old_chunk_left_by_failed_cleanup_does_not_take_the_slot(store, monkeypa
 def test_stale_parent_text_from_older_code_is_not_returned(store, monkeypatch):
     """前の版のコードが同じ ID を全文1件で書き直すと、Chroma のマージで古い parent_text が残る。古い全文は返さない。"""
     monkeypatch.setenv("RAG_CHUNK_TOKENS", "120")
-    cache.set_cached_context(KEY, [LONG_TEXT], source="web_search", doc_type="company_research")
+    run_cache_set(KEY, [LONG_TEXT], source="web_search", doc_type="company_research")
     collection = _company_collection(store)
     got = collection.get()
     head_id = next(i for i, m in zip(got["ids"], got["metadatas"]) if m.get("parent_text") == LONG_TEXT)
@@ -638,7 +645,7 @@ def test_stale_parent_text_from_older_code_is_not_returned(store, monkeypatch):
         ids=[head_id], documents=[new_text], embeddings=EMBED([new_text]), metadatas=[{"fetched_at_ts": vs._now_ts()}]
     )
 
-    assert cache.get_cached_context(KEY, query="資格取得支援 受験料") == [new_text]
+    assert run_cache_get(KEY, query="資格取得支援 受験料") == [new_text]
 
 
 @pytest.mark.parametrize("raw", ["inf", "-inf", "nan", "Infinity"])
@@ -735,7 +742,7 @@ def test_vector_query_result_without_ids_does_not_raise():
 def test_index_status_counts_legacy_documents_beyond_sample(store, monkeypatch):
     """分割する前に書いた文書（chunk_index なし）も、出典の取得件数を超えたあとの数え方で1件ずつ数える。"""
     monkeypatch.setenv("RAG_CHUNK_TOKENS", "64")
-    cache.set_cached_context(KEY, [LONG_TEXT + "\n\n" + LONG_TEXT], source="web_search", doc_type="company_research")
+    run_cache_set(KEY, [LONG_TEXT + "\n\n" + LONG_TEXT], source="web_search", doc_type="company_research")
     collection = _company_collection(store)
     meta = next(m for m in collection.get()["metadatas"] if m.get("chunk_index") == 0)
     legacy = {k: v for k, v in meta.items() if k not in ("chunk_index", "chunk_count", "parent_id", "parent_text", "write_id")}
