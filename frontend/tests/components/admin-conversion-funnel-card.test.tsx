@@ -96,3 +96,33 @@ test('学校を続けて切り替えたとき、古い条件の応答で表示�
   expect(screen.getByText('対象の学生 9 人')).toBeInTheDocument()
   expect(screen.queryByText('対象の学生 4 人')).not.toBeInTheDocument()
 })
+
+// SOCAIAGENT-1079: 読み込み中に日付を逆にしても、読み込み中の表示と前の結果を残さない
+test('読み込み中に開始日を終了日より後にすると、読み込み中と前の結果を消して案内だけを出す', async () => {
+  let first = true
+  const fn = jest.fn((_url: string) => {
+    if (first) {
+      first = false
+      return Promise.resolve({ ok: true, status: 200, json: async () => FUNNEL })
+    }
+    // 2回目以降は返さない（読み込み中のまま）
+    return new Promise(() => {})
+  })
+  global.fetch = fn as unknown as typeof fetch
+  render(<ConversionFunnelCard adminEmail="t@example.com" schoolId={3} />)
+  await screen.findByText('対象の学生 4 人')
+
+  fireEvent.change(screen.getByLabelText('開始日'), { target: { value: '2026-05-01' } })
+  await waitFor(() => expect(fn).toHaveBeenCalledTimes(2))
+  fireEvent.change(screen.getByLabelText('終了日'), { target: { value: '2026-04-01' } })
+
+  expect(await screen.findByText('開始日は終了日以前の日付にしてください')).toBeInTheDocument()
+  expect(screen.queryByText(/対象の学生 4 人/)).not.toBeInTheDocument()
+  expect(screen.queryByLabelText('ファネルを読み込み中')).not.toBeInTheDocument()
+  expect(fn).toHaveBeenCalledTimes(2)
+
+  // 正しい順に直すと、その期間で読み込み直す
+  fireEvent.change(screen.getByLabelText('終了日'), { target: { value: '2026-06-01' } })
+  await waitFor(() => expect(String(fn.mock.calls.at(-1)?.[0])).toContain('to=2026-06-01'))
+  expect(screen.queryByText('開始日は終了日以前の日付にしてください')).not.toBeInTheDocument()
+})
