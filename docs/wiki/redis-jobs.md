@@ -24,10 +24,10 @@ compose の `backend` サービスは `redis` に依存し、既定で `REDIS_UR
 - ユーザーグループは `app`（全コマンド・全キー・全チャンネル）と、無効にした `default` の2人。パスワードは `random_password.valkey_app_a` / `_b`（英数字48文字、ユーザーは両方を受け付け、URL には `valkey_app_active` の側を入れる）で、tfstate に平文で残るため state のアクセス権で守る
 - パラメータグループが無く noeviction は置けない。保存容量の上限（1GB）に達すると TTL 付きのキーだけを LRU で消し、消せなければ書き込みを OOM で拒否する。asynq のキューは TTL を持たないので黙って消えない。上限の75%で CloudWatch アラーム（`valkey-storage` / `valkey-ecpu`）が SNS に通知する
 - Serverless では `KEYS`・`CLIENT LIST`・`MEMORY` などが使えない。asynq の `Inspector.GetQueueInfo`（内部で `MEMORY USAGE`）は使わないこと。今使っているのは `GetTaskInfo` / `DeleteTask` だけ
-- 本番の同一タスク内 redis サイドカーは、下の切替で廃止する（全タスクで共有 Redis を正にするため）
+- 本番の同一タスク内 redis サイドカーは、下の切替で廃止した（全タスクで共有 Redis を正にするため。backend のタスク定義は `soc-backend` コンテナ1つで、`REDIS_URL` は `secrets` から渡る）
 - SG は backend タスクの SG からの 6379 のみ
 - #2809（SOCAIAGENT-820）のノード型（replication group）は本番に一度も apply されないまま Serverless に置き換え、定義も消した。本番はサイドカーから直接 Serverless へ移る
-- staging はこの対象外（別構成）
+- staging はこの対象外。EC2 上の docker compose で、同じインスタンスの `redis` コンテナ（`redis:7-alpine`）を使う
 
 ## 本番切替・ロールバック（サイドカー → Serverless。SOCAIAGENT-820 / 978）
 
@@ -111,8 +111,11 @@ Secrets Manager の version の置換は CD が止める対象なので、手元
 
 - ハンドラがエラーを返す → asynq が `MaxRetry` まで指数バックオフで再実行する（既定の遅延）。
 - 使い切る、または `asynq.SkipRetry` を包んで返す（壊れたペイロードなど直らない失敗）→ **archived**（DLQ 相当）へ移り、`Retention`（24時間）の間は残る。
-- archived は自動では再実行されない。確認・再投入は `asynq` CLI（`asynq dash` / `asynq task list --queue=default --state=archived` / `asynq task run`）か、`asynq.Inspector` の `RunTask` / `ArchiveTask` で行う。
-- 監視: ログの `[queue] task failed type=... err=...` を検知対象にする。archived 件数はダッシュボードで確認する。
+- archived は自動では再実行されない。確認・再投入は `asynq` CLI（`asynq task list --queue=default --state=archived` / `asynq task run`）か、`asynq.Inspector` の `RunTask` / `ArchiveTask` で行う。
+  - **本番（Valkey Serverless）では `asynq dash` と `asynq queue inspect` / `asynq stats` は使えない**。どれも内部で `Inspector.GetQueueInfo`（`MEMORY USAGE`）を呼ぶため（asynq v0.26.0 の `internal/rdb/inspect.go` の `memoryUsage`）。`asynq task list` / `asynq task run` は `MEMORY` を使わない
+  - 本番の Valkey は SG で backend タスクからの 6379 だけを通し、backend タスクは ECS Exec も無効なので、手元から CLI では繋がらない。本番の確認はログで行う
+  - ローカル・staging（同一インスタンス内の redis コンテナ）では `asynq dash` を使える
+- 監視: ログの `[queue] task failed type=... err=...` を検知対象にする。本番は `aws logs tail /ecs/soc-app/backend --since 1h --format short --filter-pattern '"[queue] task failed"'` で見る。
 - 投入に失敗した（Redis 不通）場合は呼び出し側が従来の `go func` へフォールバックする（上のフォールバック節）。
 - ジョブは **冪等であること**が移行の条件。ペイロードは ID のみで、個人情報の本文は載せない（worker が DB から読む）。
 
