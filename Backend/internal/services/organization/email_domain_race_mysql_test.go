@@ -58,7 +58,7 @@ func openEmailDomainRaceMySQL(t *testing.T) *gorm.DB {
 	sqlDB, _ := db.DB()
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	// テスト用の使い捨てデータベースにだけ、モデルどおりの表を作る（本番のスキーマ変更ではない）
-	if err := db.AutoMigrate(&models.Organization{}); err != nil {
+	if err := db.AutoMigrate(&models.Organization{}, &models.School{}); err != nil {
 		t.Fatalf("表の作成: %v", err)
 	}
 	return db
@@ -140,6 +140,53 @@ func TestEmailDomains_ConcurrentNameUpdateKeepsDomains_MySQL(t *testing.T) {
 		}
 		if got.Name != newName || got.EmailDomains != domain {
 			t.Fatalf("round %d: name=%q domains=%q, want %q / %q", i, got.Name, got.EmailDomains, newName, domain)
+		}
+	}
+}
+
+// SOCAIAGENT-989: 別々の学園の学校に同じドメインを同時に保存しても、通るのは1件だけ（学校の保存も学園と同じロックを取る）。
+func TestEmailDomains_ConcurrentSchoolSaveOnlyOneWins_MySQL(t *testing.T) {
+	db := openEmailDomainRaceMySQL(t)
+	ctx := context.Background()
+	orgs := organization.NewOrganizationService(repositories.NewOrganizationRepository(db))
+
+	const rounds = 20
+	for i := range rounds {
+		a := models.Organization{Name: "学園A", Slug: fmt.Sprintf("sa-%d", i), Status: models.OrgStatusActive, Plan: models.OrgPlanFree}
+		b := models.Organization{Name: "学園B", Slug: fmt.Sprintf("sb-%d", i), Status: models.OrgStatusActive, Plan: models.OrgPlanFree}
+		if err := db.Create(&a).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&b).Error; err != nil {
+			t.Fatal(err)
+		}
+		sa := models.School{OrganizationID: a.ID, Name: "A1校", Status: models.SchoolStatusActive}
+		sb := models.School{OrganizationID: b.ID, Name: "B1校", Status: models.SchoolStatusActive}
+		if err := db.Create(&sa).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&sb).Error; err != nil {
+			t.Fatal(err)
+		}
+		domain := fmt.Sprintf("school-%d.example.ac.jp", i)
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		errs := make([]error, 2)
+		for j, id := range []uint{sa.ID, sb.ID} {
+			wg.Go(func() {
+				<-start
+				_, errs[j] = orgs.UpdateSchool(ctx, id, organization.UpdateSchoolInput{EmailDomains: ptr([]string{domain})})
+			})
+		}
+		close(start)
+		wg.Wait()
+		if (errs[0] == nil) == (errs[1] == nil) {
+			t.Fatalf("round %d: 通ったのが1件でない errA=%v errB=%v", i, errs[0], errs[1])
+		}
+		for _, err := range errs {
+			if err != nil && !errors.Is(err, organization.ErrEmailDomainTaken) {
+				t.Fatalf("round %d: 重複以外のエラー %v", i, err)
+			}
 		}
 	}
 }

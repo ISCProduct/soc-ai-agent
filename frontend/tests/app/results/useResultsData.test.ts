@@ -434,3 +434,29 @@ describe('useResultsData handleFeedback', () => {
     expect(hook.result.current.snackbar).toMatchObject({ open: true, severity: 'error' })
   })
 })
+
+// SOCAIAGENT-1074: 結果画面のハートは「付ける」なので favorited: true を送る（二重送信でも反転しない）。
+describe('useResultsData お気に入りの追加', () => {
+  const event = { stopPropagation: jest.fn() } as unknown as Parameters<ReturnType<typeof useResultsData>['handleToggleFavorite']>[0]
+
+  it('未登録のハートを押すと favorited: true を送る', async () => {
+    params = new URLSearchParams({ user_id: '1', session_id: 'fav1' })
+    const fetchMock = jest.fn(async () => ({ ok: true, json: async () => ({}) }))
+    global.fetch = fetchMock as unknown as typeof fetch
+    const hook = renderHook(() => useResultsData())
+    await act(async () => {
+      recommendationResolvers['fav1']({
+        ok: true,
+        json: async () => ({ recommendations: [{ id: 1, category_name: 'A社', match_id: 10, score: 80 }] }),
+      })
+    })
+
+    await act(async () => {
+      await hook.result.current.handleToggleFavorite(event, hook.result.current.companies[0])
+    })
+    const bodies = fetchMock.mock.calls
+      .filter((c: unknown[]) => c[0] === '/api/chat/favorite')
+      .map((c: unknown[]) => JSON.parse((c[1] as { body: string }).body))
+    expect(bodies).toEqual([{ match_id: 10, favorited: true }])
+  })
+})

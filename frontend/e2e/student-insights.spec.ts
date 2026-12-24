@@ -69,7 +69,7 @@ test.describe('生徒の傾向分析', () => {
     await mockTendency(page, [STUDENT_WITH_DATA])
 
     await page.goto('/admin/student-insights')
-    await expect(page.getByRole('heading', { name: '生徒の傾向分析' })).toBeVisible({ timeout: 15000 })
+    await expect(page.getByRole('heading', { name: '学生の傾向分析' })).toBeVisible({ timeout: 15000 })
 
     const row = page.getByRole('row').filter({ hasText: '山田太郎' })
     await expect(row).toBeVisible({ timeout: 8000 })
@@ -134,8 +134,8 @@ test.describe('生徒の傾向分析', () => {
     await mockTendency(page, [])
 
     await page.goto('/admin/student-insights')
-    await expect(page.getByRole('heading', { name: '生徒の傾向分析' })).toBeVisible({ timeout: 15000 })
-    await expect(page.getByText('担当の生徒がまだいません')).toBeVisible({ timeout: 8000 })
+    await expect(page.getByRole('heading', { name: '学生の傾向分析' })).toBeVisible({ timeout: 15000 })
+    await expect(page.getByText('担当の学生がまだいません')).toBeVisible({ timeout: 8000 })
     await expect(page.getByText('あくまで参考情報')).toBeVisible()
   })
 })
@@ -175,13 +175,13 @@ test.describe('未活動の学生', () => {
     })
 
     await page.goto('/admin/student-insights?inactive_days=14')
-    await expect(page.getByText('条件に合う生徒はいません')).toBeVisible({ timeout: 15000 })
-    await expect(page.getByRole('checkbox', { name: '最近14日間、活動がない生徒のみ' })).toBeChecked()
+    await expect(page.getByText('条件に合う学生はいません')).toBeVisible({ timeout: 15000 })
+    await expect(page.getByRole('checkbox', { name: '最近14日間、活動がない学生のみ' })).toBeChecked()
     expect(seen.some((p) => p.get('inactive_days') === '14')).toBe(true)
 
     await page.getByRole('button', { name: '絞り込みを外す' }).click()
     await expect(page.getByRole('row').filter({ hasText: '山田太郎' })).toBeVisible()
-    await expect(page.getByRole('checkbox', { name: '最近14日間、活動がない生徒のみ' })).not.toBeChecked()
+    await expect(page.getByRole('checkbox', { name: '最近14日間、活動がない学生のみ' })).not.toBeChecked()
   })
 
   test('タブレット幅で絞り込みが折り返し、横にはみ出さない', async ({ page }) => {
@@ -190,7 +190,7 @@ test.describe('未活動の学生', () => {
     await mockTendency(page, [STUDENT_WITH_DATA])
 
     await page.goto('/admin/student-insights')
-    const lastFilter = page.getByRole('checkbox', { name: '履歴書要対応の生徒のみ' })
+    const lastFilter = page.getByRole('checkbox', { name: '履歴書要対応の学生のみ' })
     await expect(lastFilter).toBeVisible({ timeout: 15000 })
     const box = await lastFilter.boundingBox()
     expect(box && box.x + box.width).toBeLessThanOrEqual(768)
@@ -245,7 +245,7 @@ test.describe('教員の入口', () => {
 
     await section.getByRole('link', { name: '該当する学生を一覧で見る' }).click()
     await expect(page).toHaveURL(/\/admin\/student-insights\?inactive_days=14/, { timeout: 30000 })
-    await expect(page.getByRole('checkbox', { name: '最近14日間、活動がない生徒のみ' })).toBeChecked({ timeout: 15000 })
+    await expect(page.getByRole('checkbox', { name: '最近14日間、活動がない学生のみ' })).toBeChecked({ timeout: 15000 })
   })
 
   test('読み込みに失敗したら空ではなくエラーと再読み込みを出す', async ({ page }) => {

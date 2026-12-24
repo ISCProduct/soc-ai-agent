@@ -2,7 +2,6 @@ package chat
 
 import (
 	"Backend/internal/models"
-	"Backend/internal/openai"
 	"Backend/internal/usagectx"
 	"context"
 	"errors"
@@ -49,46 +48,40 @@ func (s *ChatService) questionAICall(ctx context.Context, prompt string) (string
 	return s.aiCallWithRetries(usagectx.WithDefaultFeature(ctx, usagectx.FeatureChatQuestion), prompt)
 }
 
-// aiCallWithRetries AI呼び出しをリトライして安定化させる（最大3回）
+// aiResponsesCall はテストで呼び出し回数を数えるための差し替え口。
+var aiResponsesCall = func(s *ChatService, ctx context.Context, prompt string) (string, error) {
+	return s.aiClient.Responses(ctx, prompt) // ai-usage: feature set by questionAICall / chat_job_helpers（#1993。ここでは既定を付けない）
+}
+
+// aiRetryBackoffs は空応答のときの再試行前の待ち。呼び出しは最大 len+1 回（4回）。
+var aiRetryBackoffs = []time.Duration{500 * time.Millisecond, 1 * time.Second, 2 * time.Second}
+
+// aiCallWithRetries AI呼び出しを空応答のときだけ再試行する（最大4回）
+//
+// エラーは1回で返す。エラーの再試行は openai クライアントの内側（最大5回）で済んでおり、
+// ここでも重ねると障害時に1回の質問で数十回送り、数分待たせていた（SOCAIAGENT-1084）。
 //
 // 機能名は呼び出し元で付ける（質問の生成・言い換えは questionAICall、職種の採点は chat_answer_eval）。
 // ここで既定を付けると、付け忘れた新しい用途が unknown にならずに別の機能へ計上され、
 // 「unknown の件数＝未計測の経路」という指標が効かなくなる（#1993）。
 func (s *ChatService) aiCallWithRetries(ctx context.Context, prompt string) (string, error) {
-	var resp string
-	var err error
-	backoffs := []time.Duration{500 * time.Millisecond, 1 * time.Second, 2 * time.Second}
-	for i := 0; i < len(backoffs); i++ {
-		resp, err = s.aiClient.Responses(ctx, prompt) // ai-usage: feature set by questionAICall / chat_job_helpers（#1993。ここでは既定を付けない）
-		if err == nil && strings.TrimSpace(resp) != "" {
-			return resp, nil
-		}
-		if err == nil {
-			err = errors.New("empty response")
-		}
-		// 伏字を準備できなかったときは、何度やっても同じ結果なので再試行しない（外部へは何も送っていない）
-		if errors.Is(err, openai.ErrInputGuardFailed) {
+	for i := 0; ; i++ {
+		resp, err := aiResponsesCall(s, ctx, prompt)
+		// 伏字を準備できなかったとき（外部へは何も送っていない）も含め、エラーは再試行しない
+		if err != nil {
 			return "", err
 		}
-		// log and wait before retry
-		log.Printf("Warning: AI call failed or empty response (attempt %d): %v\n", i+1, err)
-		if i == len(backoffs)-1 {
-			break
+		if strings.TrimSpace(resp) != "" {
+			return resp, nil
+		}
+		log.Printf("Warning: AI call returned empty response (attempt %d)\n", i+1)
+		if i >= len(aiRetryBackoffs) {
+			return "", errors.New("empty response")
 		}
 		select {
-		case <-time.After(backoffs[i]):
-			// continue
+		case <-time.After(aiRetryBackoffs[i]):
 		case <-ctx.Done():
 			return "", ctx.Err()
 		}
 	}
-	// last attempt with final call (no extra wait)
-	resp, err = s.aiClient.Responses(ctx, prompt) // ai-usage: feature set by questionAICall / chat_job_helpers（#1993。ここでは既定を付けない）
-	if err != nil {
-		return "", err
-	}
-	if strings.TrimSpace(resp) == "" {
-		return "", errors.New("empty response")
-	}
-	return resp, nil
 }
