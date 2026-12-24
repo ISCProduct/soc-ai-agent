@@ -1,7 +1,9 @@
 """企業研究AIの文章の分割・登録・検索（SOCAIAGENT-725）。本文は合成データ。"""
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from tests.async_helpers import async_fn_from_sync
 
 import company_research_store as store
 
@@ -39,7 +41,7 @@ def _collection():
 def test_index_replaces_document_chunks(client):
     col, chroma = _collection()
     with patch.object(store, "get_chroma_client", return_value=chroma), \
-         patch("routers.company_research.embed_texts", side_effect=lambda ts: [[0.1, 0.2] for _ in ts]):
+         patch("routers.company_research.embed_texts", new=async_fn_from_sync(lambda ts: [[0.1, 0.2] for _ in ts])):
         res = client.post("/company-research/index", json={
             "company_id": 5,
             "documents": [{"document_id": 11, "source_type": "edinet", "title": "事業の内容", "url": "https://example.com/x",
@@ -76,7 +78,7 @@ def test_index_embeds_outside_lock(client):
         return [[0.1, 0.2] for _ in ts]
 
     with patch.object(store, "get_chroma_client", return_value=chroma), \
-         patch("routers.company_research.embed_texts", side_effect=embed):
+         patch("routers.company_research.embed_texts", new=async_fn_from_sync(embed)):
         res = client.post("/company-research/index", json={
             "company_id": 5,
             "documents": [{"document_id": 11, "source_type": "edinet", "body": "合成の事業説明です。"}],
@@ -95,7 +97,7 @@ def test_index_rejects_stale_vectors_after_reset_during_embedding(client):
         return [[0.1, 0.2] for _ in ts]
 
     with patch.object(store, "get_chroma_client", return_value=chroma), \
-         patch("routers.company_research.embed_texts", side_effect=embed):
+         patch("routers.company_research.embed_texts", new=async_fn_from_sync(embed)):
         res = client.post("/company-research/index", json={
             "company_id": 5,
             "documents": [{"document_id": 11, "source_type": "edinet", "body": "合成の事業説明です。"}],
@@ -112,7 +114,7 @@ def test_query_filters_by_company(client):
         "distances": [[0.1, 0.2]],
     }
     with patch.object(store, "get_chroma_client", return_value=chroma), \
-         patch("routers.company_research.embed_texts", return_value=[[0.3, 0.4]]):
+         patch("routers.company_research.embed_texts", new=AsyncMock(return_value=[[0.3, 0.4]])):
         res = client.post("/company-research/query", json={"company_ids": [5], "question": "何をしている会社？"})
     assert res.status_code == 200, res.text
     assert col.query.call_args.kwargs["where"] == {"company_id": 5}
@@ -126,7 +128,7 @@ def test_query_two_companies_uses_in(client):
     col, chroma = _collection()
     col.query.return_value = {"documents": [[]], "metadatas": [[]], "distances": [[]]}
     with patch.object(store, "get_chroma_client", return_value=chroma), \
-         patch("routers.company_research.embed_texts", return_value=[[0.3]]):
+         patch("routers.company_research.embed_texts", new=AsyncMock(return_value=[[0.3]])):
         client.post("/company-research/query", json={"company_ids": [5, 6], "question": "違いは？"})
     assert col.query.call_args.kwargs["where"] == {"company_id": {"$in": [5, 6]}}
 
@@ -206,7 +208,7 @@ def test_split_text_overlap_never_exceeds_size():
 def test_index_accepts_special_token_text(client):
     col, chroma = _collection()
     with patch.object(store, "get_chroma_client", return_value=chroma), \
-         patch("routers.company_research.embed_texts", side_effect=lambda ts: [[0.1] for _ in ts]):
+         patch("routers.company_research.embed_texts", new=async_fn_from_sync(lambda ts: [[0.1] for _ in ts])):
         res = client.post("/company-research/index", json={
             "company_id": 5,
             "documents": [{"document_id": 12, "source_type": "edinet", "body": "合成の本文 <|endoftext|> です。"}],

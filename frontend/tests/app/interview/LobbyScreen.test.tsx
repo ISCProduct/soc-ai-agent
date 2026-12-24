@@ -14,7 +14,6 @@ describe('LobbyScreen', () => {
         userName="テストユーザー"
         companyName="テスト株式会社"
         positionTitle="SE"
-        totalQuestionCount={8}
         interviewCompany={{ id: 1, name: 'テスト株式会社', industry: 'IT' }}
         fromMatchingResults={false}
         lobbyPermissionError={null}
@@ -40,12 +39,14 @@ describe('LobbyScreen', () => {
     )
   }
 
-  it('見出し・企業名／職種・質問数を表示する', () => {
+  // SOCAIAGENT-1088: 質問数は開始後にサーバーが決め、深掘りで増えるので、開始前は件数を出さない
+  it('見出し・企業名／職種と、質問数が回答で変わることを表示し、固定の質問数は出さない', () => {
     renderScreen()
 
     expect(screen.getByText('面接の準備ができました')).toBeInTheDocument()
     expect(screen.getByText('テスト株式会社 ／ SE')).toBeInTheDocument()
-    expect(screen.getByText(/質問8問/)).toBeInTheDocument()
+    expect(screen.getByText(/最大\d+分・質問数は回答に応じて変わります/)).toBeInTheDocument()
+    expect(screen.queryByText(/質問\d+問/)).toBeNull()
   })
 
   it('未同意だと「面接を始める」は押せない', () => {
