@@ -49,3 +49,8 @@ output "ecr_push_commands" {
     docker push ${module.ecr.repository_urls["soc-frontend"]}:${var.image_tag}
   EOT
 }
+
+# GitHub の secret(TF_PLAN_ROLE_ARN_STAGING)に登録する値
+output "gha_terraform_plan_role_arn" {
+  value = aws_iam_role.tf_plan.arn
+}
