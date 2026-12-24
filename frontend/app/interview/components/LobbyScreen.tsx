@@ -18,7 +18,6 @@ export interface LobbyScreenProps {
   companyName: string
   /** 職種名。空なら企業名のみ表示する */
   positionTitle: string
-  totalQuestionCount: number
   interviewCompany: InterviewCompany | null
   /** マッチング結果画面から遷移してきた場合に表示するバナー用フラグ */
   fromMatchingResults: boolean
@@ -98,7 +97,6 @@ export default function LobbyScreen(props: LobbyScreenProps) {
         <JoinPanel
           companyName={props.companyName}
           positionTitle={props.positionTitle}
-          totalQuestionCount={props.totalQuestionCount}
           interviewCompany={props.interviewCompany}
           fromMatchingResults={props.fromMatchingResults}
           focusGoal={props.focusGoal}

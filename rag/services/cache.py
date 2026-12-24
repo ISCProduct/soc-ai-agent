@@ -4,6 +4,7 @@ patch("main.embed_texts") 互換のため実行時に main を参照する。
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -45,7 +46,7 @@ def _query_key(query: str) -> Tuple[str, str]:
     return (os.getenv("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small"), digest)
 
 
-def _query_embedding(query: str) -> List[float]:
+async def _query_embedding(query: str) -> List[float]:
     """クエリの埋め込み。同じモデル・同じ文は2回目から API を呼ばない。失敗は覚えない。"""
     import main as m
 
@@ -55,7 +56,7 @@ def _query_embedding(query: str) -> List[float]:
         if cached is not None:
             _query_embeddings.move_to_end(key)
             return cached
-    embedding = m.embed_texts([query])[0]
+    embedding = (await m.embed_texts([query]))[0]
     with _query_embeddings_lock:
         _query_embeddings[key] = embedding
         _query_embeddings.move_to_end(key)
@@ -121,7 +122,7 @@ def clear_hints_result_cache() -> None:
         _hints_results.clear()
 
 
-def get_cached_context(
+async def get_cached_context(
         cache_key: str, query: str = "採用 価値観 求める人物像", allow_company_fallback: bool = True
 ) -> List[str]:
     """ベクトルDBからキャッシュ済みドキュメントを類似度順で最大 5 件取得する。
@@ -129,16 +130,18 @@ def get_cached_context(
     allow_company_fallback=False なら、職種（役割）が一致しないときに同じ企業の別の役割の文書で代用しない。
     """
     try:
-        query_emb = _query_embedding(query)
-        return get_cached_documents(
-            cache_key, query_emb, n_results=5, allow_company_fallback=allow_company_fallback
+        query_emb = await _query_embedding(query)
+        # Chroma(HttpClient) は同期でブロックするので、イベントループを止めないよう別スレッドで呼ぶ(SOCAIAGENT-1039)
+        return await asyncio.to_thread(
+            get_cached_documents,
+            cache_key, query_emb, n_results=5, allow_company_fallback=allow_company_fallback,
         )
     except Exception as exc:
         logger.exception("chromadb get failed key=%s error=%s", cache_key, exc)
         return []
 
 
-def set_cached_context(
+async def set_cached_context(
         cache_key: str,
         docs: List[str],
         source: str = "unknown",
@@ -155,10 +158,11 @@ def set_cached_context(
     if not docs:
         return
     try:
-        chunked, embeddings = split_and_embed(docs, m.embed_texts)
+        chunked, embeddings = await split_and_embed(docs, m.embed_texts)
         if not chunked.chunks:
             return
-        set_cached_documents(
+        await asyncio.to_thread(
+            set_cached_documents,
             cache_key, chunked.chunks, embeddings, source=source, doc_type=doc_type,
             context_type=context_type, groups=chunked.groups,
         )
@@ -166,7 +170,7 @@ def set_cached_context(
         logger.exception("chromadb set failed key=%s error=%s", cache_key, exc)
 
 
-def warm_sibling_collections(
+async def warm_sibling_collections(
         safe_company: str, summary: str, company_original: Optional[str] = None
 ) -> int:
     """Web Search 結果を企業単位の別コレクション（company_research / es_review）にも書く（SOCAIAGENT-1038）。
@@ -189,9 +193,9 @@ def warm_sibling_collections(
     for doc_type, role in (("company_research", "指定なし"), ("es_review", "general")):
         key = build_cache_key(doc_type, safe_company, role, company_original=company_original)
         # 既に保存済みの内容（ES添削用の要約など）は別用途の要約で上書きしない（PR#3403 指摘）
-        if get_cached_context(key, allow_company_fallback=False):
+        if await get_cached_context(key, allow_company_fallback=False):
             continue
-        set_cached_context(key, [summary], source="web_search", doc_type=doc_type)
+        await set_cached_context(key, [summary], source="web_search", doc_type=doc_type)
         written += 1
     logger.info("cache warm siblings company=%s collections=%d", safe_company, written)
     return written
