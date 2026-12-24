@@ -298,7 +298,7 @@ func (s *InterviewService) transcribeTurnAudio(
 		// 再送は「取れれば良い」もの。既定の60秒を待つと、そのターンの応答が
 		// STTだけで最悪120秒かかる。面接の体感を優先して短く打ち切る。
 		retryCtx, cancelRetry := context.WithTimeout(ctx, sttFallbackTimeout)
-		retried, retryErr := s.openaiClient.TranscribeWithModel(
+		retried, retryErr := s.openaiClient.TranscribeWithModel( // ai-usage: feature set by recordSTTUsage（STT は記録層で記録しない。interview_stt で別に記録する）
 			retryCtx, audioData, audioFormat.AudioFilename(), sttHints, FallbackModel,
 		)
 		cancelRetry()

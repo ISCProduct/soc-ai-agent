@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -99,7 +102,7 @@ func (cli *Client) ReportAudioUsage(ctx context.Context, u AudioUsage) {
 	if u.Provider != "" {
 		provider = u.Provider
 	}
-	cli.OnUsage(Usage{
+	cli.emit(Usage{
 		Model:          u.Model,
 		Provider:       provider,
 		Feature:        usagectx.Feature(ctx),
@@ -138,7 +141,7 @@ func (cli *Client) ReportProxyUsage(ctx context.Context, u ProxyUsage) {
 	}
 	userID, orgID := usagectx.Actor(ctx)
 	promptVersion := usagectx.PromptVersionFromContext(ctx)
-	cli.OnUsage(Usage{
+	cli.emit(Usage{
 		Model:            u.Model,
 		Provider:         providerOpenAI,
 		Feature:          usagectx.Feature(ctx),
@@ -209,6 +212,47 @@ type Client struct {
 	OnUsage UsageHook // オプション: コール成功時にトークン使用量を通知
 }
 
+// emit は OnUsage へ通知する。機能名が無い（unknown）ときだけ、呼び出し元を1行ログに出す（SOCAIAGENT-1082）。
+// 既定の機能名は付けない（#1993。unknown の件数が付け忘れの指標）。出すのは file:line とモデル名だけで、本文は出さない。
+func (cli *Client) emit(u Usage) {
+	if u.Feature == usagectx.FeatureUnknown {
+		file, line := usageCaller()
+		log.Printf("[ai-usage] feature=unknown caller=%s:%d model=%s", file, line, u.Model)
+	}
+	cli.OnUsage(u)
+}
+
+// usageCaller は internal/openai（記録層・SDK ラッパー）の外にある最初の呼び出し元を返す。
+// テストファイルは呼び出し元として扱う。見つからなければ "unknown", 0。
+func usageCaller() (string, int) {
+	pcs := make([]uintptr, 32)
+	n := runtime.Callers(3, pcs)
+	frames := runtime.CallersFrames(pcs[:n])
+	for {
+		f, more := frames.Next()
+		dir := filepath.ToSlash(filepath.Dir(f.File))
+		inOpenAI := strings.HasSuffix(dir, "/internal/openai") && !strings.HasSuffix(f.File, "_test.go")
+		if f.File != "" && !inOpenAI && !strings.HasPrefix(f.Function, "runtime.") {
+			return trimBackendPath(f.File), f.Line
+		}
+		if !more {
+			return "unknown", 0
+		}
+	}
+}
+
+// trimBackendPath はビルド環境の絶対パスを落として Backend/ 以下だけにする。
+func trimBackendPath(file string) string {
+	file = filepath.ToSlash(file)
+	if i := strings.LastIndex(file, "/internal/"); i >= 0 {
+		return file[i+1:]
+	}
+	if i := strings.LastIndex(file, "/cmd/"); i >= 0 {
+		return file[i+1:]
+	}
+	return filepath.Base(file)
+}
+
 // reportUsage は使用量を OnUsage に通知する。
 // provider と「フォールバック経由か」をここで一括して埋める。
 func (cli *Client) reportUsage(ctx context.Context, r usageReport) {
@@ -223,7 +267,7 @@ func (cli *Client) reportUsage(ctx context.Context, r usageReport) {
 	}
 	userID, orgID := usagectx.Actor(ctx)
 	promptVersion := usagectx.PromptVersionFromContext(ctx)
-	cli.OnUsage(Usage{
+	cli.emit(Usage{
 		Model:            r.model,
 		PromptTokens:     r.promptTokens,
 		CompletionTokens: r.completionTokens,
