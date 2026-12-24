@@ -476,6 +476,45 @@ describe('useInterviewSession の挙動', () => {
   const keepaliveFinishes = (inits: Array<{ url: string; init?: RequestInit }>) =>
     inits.filter(c => c.url.endsWith('/finish') && c.init?.keepalive === true)
 
+  it('開始の応答待ち中にページを離れる（アンマウント）と、作成済みセッションを keepalive で終了する（SOCAIAGENT-1060）', async () => {
+    const inits: Array<{ url: string; init?: RequestInit }> = []
+    const start = deferred<FakeResponse>()
+    route = (url, init) => {
+      inits.push({ url, init })
+      return url.endsWith('/interviews/1/start') ? start.promise : undefined
+    }
+    const { result, unmount } = renderSession(fakeMedia())
+    let join: Promise<void> = Promise.resolve()
+    await act(async () => { join = result.current.handleJoin() })
+    await flush()
+
+    unmount()
+    await act(async () => { start.resolve(jsonResponse({ id: 1, status: 'in_progress' })); await join })
+    await flush()
+
+    expect(keepaliveFinishes(inits)).toHaveLength(1)
+    expect(calls.some(u => u.endsWith('/start-turn'))).toBe(false)
+  })
+
+  it('作成直後に中止したセッションの終了が通信エラーでも、短く再試行する（SOCAIAGENT-1060）', async () => {
+    const create = deferred<FakeResponse>()
+    let finishTries = 0
+    route = (url) => {
+      if (url.endsWith('/interviews')) return create.promise
+      if (url.endsWith('/interviews/5/finish') && ++finishTries === 1) throw new Error('network')
+      return undefined
+    }
+    const { result, unmount } = renderSession(fakeMedia())
+    let join: Promise<void> = Promise.resolve()
+    await act(async () => { join = result.current.handleJoin() })
+    await act(async () => { await result.current.handleStop() })
+    await act(async () => { create.resolve(jsonResponse({ id: 5, status: 'created' })); await join })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 1500)) })
+
+    expect(finishTries).toBeGreaterThanOrEqual(2)
+    unmount()
+  })
+
   it('面接中にページを離れると、終了APIを keepalive で1回だけ送る（SOCAIAGENT-1061）', async () => {
     const inits: Array<{ url: string; init?: RequestInit }> = []
     route = (url, init) => { inits.push({ url, init }); return undefined }
@@ -1677,6 +1716,12 @@ describe('useInterviewSession の挙動', () => {
   it('終了せずに入り直しても前回のタイマーは残らず、画面を離れたあとに時間切れの終了処理を呼ばない', async () => {
     fakeTimersExceptDate()
     try {
+      const timerFinishes: string[] = []
+      route = (url, init) => {
+        // アンマウント時の keepalive の終了（SOCAIAGENT-1060）は意図した送信なので除く
+        if (url.endsWith('/finish') && init?.keepalive !== true) timerFinishes.push(url)
+        return undefined
+      }
       const { result, unmount } = renderSession(fakeMedia())
       await act(async () => { await result.current.handleJoin() })
       await act(async () => { await result.current.handleJoin() })
@@ -1686,7 +1731,7 @@ describe('useInterviewSession の挙動', () => {
       skipClock(30 * 60 * 1000)
       await act(async () => { await jest.advanceTimersByTimeAsync(2000) })
 
-      expect(calls.filter(u => u.endsWith('/finish'))).toHaveLength(0)
+      expect(timerFinishes).toHaveLength(0)
     } finally {
       jest.useRealTimers()
     }

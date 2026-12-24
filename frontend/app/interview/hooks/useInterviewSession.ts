@@ -234,7 +234,17 @@ export function useInterviewSession({
   useEffect(() => { userRef.current = user }, [user])
 
   // Cleanup on unmount
-  useEffect(() => () => { joinGenerationRef.current++; cleanupConnection(true) }, [])
+  // 参加処理の応答待ち中に離れても、作成済みのセッションが in_progress のまま残らないよう keepalive で終了する
+  // （終了処理中は handleStop に任せる。pagehide と同様、冪等な終了APIなので二重送信は無害。SOCAIAGENT-1060）
+  useEffect(() => () => {
+    joinGenerationRef.current++
+    const currentSession = sessionRef.current
+    const currentUser = userRef.current
+    if (currentSession && currentUser && !stoppingRef.current) {
+      interviewApi.finishSessionKeepalive(currentSession.id, currentUser.user_id)
+    }
+    cleanupConnection(true)
+  }, [])
 
   // ページを離れる（リロード・タブを閉じる・戻る）と面接が in_progress のまま残り、同時面接の枠を塞ぐ。
   // 面接中だけ、離れる瞬間に終了APIを keepalive で送る（SOCAIAGENT-1061）。終了処理中なら handleStop に任せる。
@@ -302,11 +312,19 @@ export function useInterviewSession({
   }
 
   /**
-   * 画面がもう持っていないセッションをサーバー上で終了させる。結果は待たず、失敗は握る
-   * （FinishSession は冪等。取りこぼしはサーバーの定期処理が閉じる）。SOCAIAGENT-1060
+   * 画面がもう持っていないセッションをサーバー上で終了させる。失敗は握り、短く2回まで再試行する
+   * （FinishSession は冪等）。それでも失敗した in_progress は定期処理（CloseStaleSessions）が閉じる。
+   * ready のまま残った行（開始前に中止して終了も失敗）は定期処理の対象外だが、枠は取っていないので残るだけ。SOCAIAGENT-1060
    */
-  const finishAbandonedSession = (sessionId: number, userId: number) =>
-    interviewApi.finishSession(sessionId, userId).then(() => undefined, () => undefined)
+  const finishAbandonedSession = async (sessionId: number, userId: number) => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 500))
+      try {
+        await interviewApi.finishSession(sessionId, userId)
+        return
+      } catch { /* 再試行する */ }
+    }
+  }
 
   const handleJoin = async () => {
     if (!user) return

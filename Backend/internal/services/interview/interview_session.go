@@ -6,6 +6,7 @@ import (
 	"log"
 
 	"Backend/internal/models"
+	"Backend/internal/repositories"
 	"Backend/internal/services/shared"
 	"errors"
 	"fmt"
@@ -88,6 +89,13 @@ func (s *InterviewService) CreateSession(userID uint, language string, interview
 	return toSessionResponse(session), nil
 }
 
+// startSessionStore は終了と取り合っても終了を上書きしない開始。InterviewSessionRepository が実装する。
+type startSessionStore interface {
+	MarkStartedIfNotFinished(ctx context.Context, id uint, startedAt time.Time) (bool, error)
+}
+
+var _ startSessionStore = (*repositories.InterviewSessionRepository)(nil)
+
 func (s *InterviewService) StartSession(userID uint, sessionID uint) (*InterviewSessionResponse, error) {
 	session, err := s.sessionRepo.FindByID(sessionID)
 	if err != nil {
@@ -108,7 +116,17 @@ func (s *InterviewService) StartSession(userID uint, sessionID uint) (*Interview
 		session.StartedAt = &now
 	}
 	session.Status = "in_progress"
-	if err := s.sessionRepo.Update(session); err != nil {
+	if store, ok := s.sessionRepo.(startSessionStore); ok {
+		// 読んだ後に終了が入っていたら in_progress に戻さない（全体保存だと終了を上書きする）。
+		started, err := store.MarkStartedIfNotFinished(context.Background(), sessionID, *session.StartedAt)
+		if err == nil && !started {
+			err = shared.ErrSessionFinished
+		}
+		if err != nil {
+			s.capacityGate.Release(context.Background(), sessionID, session.OrganizationID)
+			return nil, err
+		}
+	} else if err := s.sessionRepo.Update(session); err != nil {
 		s.capacityGate.Release(context.Background(), sessionID, session.OrganizationID)
 		return nil, err
 	}
