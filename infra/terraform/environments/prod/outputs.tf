@@ -58,3 +58,7 @@ output "gha_terraform_plan_role_arn" {
 output "gha_terraform_apply_role_arn" {
   value = aws_iam_role.tf_apply.arn
 }
+
+output "waf_web_acl_arn" {
+  value = aws_wafv2_web_acl.prod.arn
+}
