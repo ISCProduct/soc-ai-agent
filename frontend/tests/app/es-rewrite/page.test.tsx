@@ -3,7 +3,7 @@
  */
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import ESRewritePage from '@/app/es-rewrite/page-content'
-import { esReviewStreamFetchMock } from './review-stream-mock'
+import { esReviewImproveErrorFetchMock, esReviewStreamFetchMock } from './review-stream-mock'
 
 jest.mock('next/navigation', () => ({
   useRouter: () => ({ push: jest.fn() }),
@@ -604,6 +604,41 @@ describe('ESRewritePage 差分と指摘アンカー (#1532)', () => {
 
     fireEvent.change(originalField, { target: { value: '別の文章に変更しました。' } })
     expect(anchor).toHaveTextContent('頑張り')
+
+    fireEvent.click(sourceLink)
+    expect(document.activeElement).toBe(anchor)
+  })
+
+  it('改善文が失敗して評価だけのときも、指摘から原文の該当箇所へ移動できる', async () => {
+    ;(global.fetch as jest.Mock).mockResolvedValue(esReviewImproveErrorFetchMock({
+        specificity_score: 7,
+        star_score: 6,
+        company_fit_score: null,
+        length_balance_score: 5,
+        feedback: '行動を具体的に説明しましょう。',
+        improved_text: '',
+        improved_length_satisfied: null,
+        feedback_items: [
+          {
+            score_key: 'specificity_score',
+            source_excerpt: '頑張りました',
+            issue: '行動の具体性が不足しています。',
+            suggestion: 'どのように取り組んだかを書きましょう。',
+          },
+        ],
+      }, '改善文を作成できませんでした。'))
+
+    render(<ESRewritePage />)
+    fireEvent.click(screen.getByRole('button', { name: 'ES添削' }))
+    fireEvent.change(screen.getByPlaceholderText(/チームで開発した経験があります/), { target: { value: '私は頑張りました。' } })
+    fireEvent.click(screen.getByRole('button', { name: '添削する' }))
+
+    await screen.findByText('改善文を作成できませんでした。')
+    const sourceLink = screen.getByRole('link', { name: '原文の該当箇所を見る' })
+    const anchor = document.getElementById('es-original-anchor-0')
+    expect(anchor).toHaveTextContent('頑張りました')
+    // 改善文が無いので差分（削除のハイライト）は出さない
+    expect(document.querySelector('del')).toBeNull()
 
     fireEvent.click(sourceLink)
     expect(document.activeElement).toBe(anchor)

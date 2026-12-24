@@ -15,10 +15,22 @@ function encodeSseChunk(text: string): Uint8Array {
 }
 
 export function esReviewStreamFetchMock(result: Record<string, unknown>) {
-  const chunks = [
-    encodeSseChunk(`data: ${asciiJson({ type: 'evaluation', result: { ...result, improved_text: '' } })}\n\n`),
-    encodeSseChunk(`data: ${asciiJson({ type: 'complete', result })}\n\n`),
-  ]
+  return sseFetchMock([
+    { type: 'evaluation', result: { ...result, improved_text: '' } },
+    { type: 'complete', result },
+  ])
+}
+
+/** 評価のあと改善文だけ失敗する（improve_error）応答 */
+export function esReviewImproveErrorFetchMock(result: Record<string, unknown>, message: string) {
+  return sseFetchMock([
+    { type: 'evaluation', result: { ...result, improved_text: '' } },
+    { type: 'improve_error', message },
+  ])
+}
+
+function sseFetchMock(events: unknown[]) {
+  const chunks = events.map(event => encodeSseChunk(`data: ${asciiJson(event)}\n\n`))
   return {
     ok: true,
     body: {
