@@ -11,7 +11,7 @@
 import asyncio
 import json
 import re
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi import BackgroundTasks
@@ -181,10 +181,14 @@ def test_es_review_caches_unwrapped_context(monkeypatch):
     from routers.es import es_review
 
     cached = MagicMock()
-    monkeypatch.setattr(main, "get_cached_context", MagicMock(return_value=[]))
-    monkeypatch.setattr(main, "set_cached_context", cached)
+    from tests.async_helpers import async_fn_from_sync
+
+    monkeypatch.setattr(main, "get_cached_context", AsyncMock(return_value=[]))
+    monkeypatch.setattr(main, "set_cached_context", async_fn_from_sync(cached))
     monkeypatch.setattr(main, "ALLOW_WEB_SEARCH_FALLBACK", True)
-    monkeypatch.setattr(main, "_run_async", lambda *_a, **_kw: _POISONED_CONTEXT)
+    from tests.async_helpers import make_run_async_stub
+
+    monkeypatch.setattr(main, "_run_async", make_run_async_stub(default_return=_POISONED_CONTEXT))
     run_review = MagicMock(return_value=MagicMock())
     monkeypatch.setattr(main, "_run_es_review", run_review)
 
@@ -478,12 +482,12 @@ def test_hints_router_sanitizes_position(monkeypatch):
     with patch.object(company_router, "upsert_by_doc_type", MagicMock()):
         import main
 
-        monkeypatch.setattr(main, "set_cached_context", MagicMock(), raising=False)
+        monkeypatch.setattr(main, "set_cached_context", AsyncMock(), raising=False)
         monkeypatch.setattr(
             main, "_parse_hints_from_text", lambda *a, **kw: ([], []), raising=False
         )
         try:
-            company_router.company_hints(request, BackgroundTasks())
+            asyncio.run(company_router.company_hints(request, BackgroundTasks()))
         except Exception:
             # 目的はキャッシュキーへ渡る職種の検査。以降の処理は問わない
             pass

@@ -1,9 +1,10 @@
 import { Box } from '@mui/material'
 import type { MarkTone } from '@/lib/company/marks'
 
+// 朱（warning / error）は止まっている・失敗だけに使う。対応待ち（attention）は墨で、字形と文字で区別する。
 const TONE_COLOR: Record<MarkTone, string> = {
   neutral: 'text.primary',
-  attention: 'warning.main',
+  attention: 'text.primary',
   progress: 'primary.main',
   stop: 'error.main',
 }
