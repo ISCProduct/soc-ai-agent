@@ -461,8 +461,9 @@ func (s *ApplicationService) GetApplicationsByUser(userID uint) ([]*models.UserA
 // ListForAdmin 管理者向けに条件を指定して応募一覧を取得する（§10.5）。
 // userID/companyID が 0、status が空文字の場合はその条件を絞り込まない。
 // schoolID は担当校を持つ管理者(先生)向けの絞り込み。nil は絞り込みなし(プラットフォーム管理者)。
-func (s *ApplicationService) ListForAdmin(userID, companyID uint, status string, schoolID *uint, limit, offset int) ([]*models.UserApplicationStatus, int64, error) {
-	return s.appRepo.FindAll(userID, companyID, status, schoolID, limit, offset)
+// studentName は学生の氏名の部分一致で絞る（空なら絞らない）。
+func (s *ApplicationService) ListForAdmin(userID, companyID uint, status string, schoolID *uint, studentName string, limit, offset int) ([]*models.UserApplicationStatus, int64, error) {
+	return s.appRepo.FindAll(userID, companyID, status, schoolID, studentName, limit, offset)
 }
 
 // OwnerSchoolID は応募データを所有するユーザーの学校ID(未所属ならnil)を返す(#1157)。
@@ -476,7 +477,7 @@ func (s *ApplicationService) ListForOwner(userID, companyID uint, status string,
 	if err := s.requireCompanyOwner(userID, companyID); err != nil {
 		return nil, 0, err
 	}
-	return s.appRepo.FindAll(0, companyID, status, nil, limit, offset)
+	return s.appRepo.FindAll(0, companyID, status, nil, "", limit, offset)
 }
 
 // UpdateStatusAsOwner は企業オーナーによる選考ステータス更新。

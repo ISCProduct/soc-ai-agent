@@ -230,6 +230,14 @@ curl -H "X-Internal-Token: $RAG_INTERNAL_TOKEN" http://localhost:9000/vector/sta
 - 出力の形はどちらの経路も同じ（1行 = 1ブロック、座標は 150dpi の画素）。文字データのブロックは `confidence` を持たない（不明扱い）。ページには経路 `source`（`text` / `ocr`）が付く。
 - 文字データだけの PDF では OCR のモデルを読み込まない。ページごとの経路・ブロック数・時間を stderr に出す（本文は出さない）。Go 側は stderr を失敗時にしかログに残さないので、成功時の内訳は残らない。
 
+### レポートと採点の並行（SOCAIAGENT-1025）
+
+- Backend の `ReviewDocumentStream` は、RAG の `/resume/review/stream` を画面へ中継しながら、スコア・指摘の生成（採点）を同時に走らせる（`streamReportAndScore`）。完了までの時間が「レポート + 採点」の足し算ではなくなる。
+- ストリーム経路の採点の企業情報は企業 brief だけで、RAG レポートは使わない（「重視傾向」は brief にしか無い。#1124）。非ストリームの `POST /api/resume/review` は今までどおり「brief + RAG レポート」で採点する。
+- brief は1回だけ引き、RAG と採点の両方に渡す。SSE に書くのは中継側だけで、採点側は書かない。
+- 採点が先に失敗しても、レポートは最後まで流してから `error` を送る。SSE のイベントの種類・形・順は変えていない。
+- ログに `resume_review_stream: timing rag_ms=… score_ms=… total_ms=…`（どれも brief を引いた後、中継と採点を始めた時点からの経過）を出す。
+
 ### 書類の表示（SOCAIAGENT-664）
 
 - レビュー結果の左側は、実際の書類（PDF）を `react-pdf`（PDF.js）で描き、指摘の位置に番号つきの強調を重ねる。書類は `GET /api/resume/document`（DOCX・Google Docs もレビュー時に PDF へ変換済みの `NormalizedPath`）から取る。

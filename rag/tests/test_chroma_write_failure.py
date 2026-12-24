@@ -1,4 +1,5 @@
 """Chroma への保存・削除が失敗したら 200 を返さず 503 にする（SOCAIAGENT-1071）。本文は合成データ。"""
+import asyncio
 from unittest.mock import patch
 
 import pytest
@@ -63,4 +64,7 @@ def test_search_cache_write_failure_is_only_logged(broken):
     from services.cache import set_cached_context
 
     with patch("main.embed_texts", side_effect=lambda docs: [EMB] * len(docs)):
-        set_cached_context(vs.build_cache_key("es_review", "架空商事", "general"), ["合成の要約"], doc_type="es_review")
+        # 保存は async（SOCAIAGENT-1039）。await して実際に書き込みまで走らせ、例外が外へ出ないことを見る
+        asyncio.run(
+            set_cached_context(vs.build_cache_key("es_review", "架空商事", "general"), ["合成の要約"], doc_type="es_review")
+        )
