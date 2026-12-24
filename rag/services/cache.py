@@ -6,12 +6,15 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import logging
 import os
 import threading
+import time
 from collections import OrderedDict
 from typing import List, Optional, Tuple
 
+from models import CompanyHintsResponse
 from services.chunking import split_and_embed
 from services.langchain_runtime import embedding_cache_fingerprint
 from vector_store import get_cached_documents, set_cached_documents
@@ -64,6 +67,57 @@ def clear_query_embedding_cache() -> None:
     """テスト用。埋め込みを差し替えるテストの間で持ち越さない。"""
     with _query_embeddings_lock:
         _query_embeddings.clear()
+
+
+# 面接ヒントの結果のキャッシュ（SOCAIAGENT-1030）。
+#
+# 同じ企業・職種・概要でも毎回 AI を呼んでいた。（サニタイズ前の企業名, 職種, 概要）の SHA-256 で
+# 覚え、2回目は AI も Chroma も呼ばずに返す。覚えるのは企業の面接傾向（style_tags / top_questions）
+# だけで、学生の情報は入らない。プロセス内だけで外へ出さない。
+# 概要ありは概要がキーに入るので変われば別キー。期限は、概要なしの経路で Chroma の中身が変わったとき用。
+# ponytail: プロセス内なのでタスク複数・再起動では当たりにくい。当たり率（hints done lru_hit）が低ければ共有キャッシュへ
+_HINTS_CACHE_MAX = 256
+_HINTS_CACHE_TTL_SEC = 6 * 60 * 60
+_hints_results: "OrderedDict[str, Tuple[float, CompanyHintsResponse]]" = OrderedDict()
+_hints_results_lock = threading.Lock()
+
+
+def hints_result_key(company_original: str, role_label: str, company_context: str) -> str:
+    """面接ヒントの結果のキー。入力の長さによらず固定長。JSON の配列にして組み合わせの衝突を避ける。"""
+    raw = json.dumps([company_original, role_label, company_context], ensure_ascii=False)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def get_hints_result(key: str) -> Optional[CompanyHintsResponse]:
+    """覚えた結果のコピー（cached=True）。無い・期限切れは None。"""
+    now = time.monotonic()
+    with _hints_results_lock:
+        entry = _hints_results.get(key)
+        if entry is None:
+            return None
+        stored_at, result = entry
+        if now - stored_at > _HINTS_CACHE_TTL_SEC:
+            del _hints_results[key]
+            return None
+        _hints_results.move_to_end(key)
+        return result.model_copy(update={"cached": True}, deep=True)
+
+
+def put_hints_result(key: str, result: CompanyHintsResponse) -> None:
+    """結果を覚える。空のヒント（失敗・打ち切り）は覚えず、次に取り直せるようにする。"""
+    if not result.style_tags and not result.top_questions:
+        return
+    with _hints_results_lock:
+        _hints_results[key] = (time.monotonic(), result.model_copy(update={"cached": False}, deep=True))
+        _hints_results.move_to_end(key)
+        while len(_hints_results) > _HINTS_CACHE_MAX:
+            _hints_results.popitem(last=False)
+
+
+def clear_hints_result_cache() -> None:
+    """テスト用。"""
+    with _hints_results_lock:
+        _hints_results.clear()
 
 
 async def get_cached_context(

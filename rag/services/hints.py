@@ -22,6 +22,11 @@ from services.sanitize import (
 
 logger = logging.getLogger("main")
 
+# ヒントの構造化の AI は、Backend が RAG を待つ 30 秒より先に終わらせる（SOCAIAGENT-1030）。
+# 再試行もしない。Backend が諦めた後に AI を待ち続け、捨てられる応答に課金されるのを防ぐ。
+# RAG_OPENAI_TIMEOUT_SEC は他の処理も使うので変えない。
+HINTS_PARSE_TIMEOUT_SEC = 20
+
 
 def _hints_search_params(company_name: str, position: str) -> Optional[tuple[str, str, List[str]]]:
     """面接調査の (サニタイズ済み企業名, 職種, 3軸クエリ) を組む。API キーが無ければ None。
@@ -188,7 +193,7 @@ def _parse_hints_from_text(company_name: str, position: str, research_text: str)
     api_key = os.getenv("OPENAI_API_KEY")
     if not api_key:
         return CompanyHintsResponse(style_tags=[], top_questions=[])
-    client = m.OpenAI(api_key=api_key, timeout=m.OPENAI_TIMEOUT_SEC)
+    client = m.OpenAI(api_key=api_key, timeout=HINTS_PARSE_TIMEOUT_SEC, max_retries=0)
     # 構造化JSON抽出には通常の chat モデルを使用（search-preview は json_object 非対応）
     model = hints_parse_model()
     role_text = position or "一般職"

@@ -27,6 +27,30 @@ export function looksLikeHtml(raw: string): boolean {
 /** チャット本文が上限を超えたときにサーバーが返す文言（SOCAIAGENT-702）。原因なのでそのまま見せる */
 export const CHAT_TOO_LONG_MESSAGE = '文字数が上限を超えています'
 
+export const TERMS_CONSENT_REQUIRED_CODE = 'TERMS_CONSENT_REQUIRED'
+export const TERMS_CONSENT_REQUIRED_MESSAGE = '最新版の利用規約とプライバシーポリシーへの同意が必要です。'
+
+export function isTermsConsentRequired(status: number, data: unknown): boolean {
+  return status === 403 && typeof data === 'object' && data !== null &&
+    'code' in data && data.code === TERMS_CONSENT_REQUIRED_CODE
+}
+
+export function isTermsConsentRequiredText(status: number, raw: string): boolean {
+  if (status !== 403) return false
+  try {
+    return isTermsConsentRequired(status, JSON.parse(raw))
+  } catch {
+    return false
+  }
+}
+
+export class TermsConsentRequiredError extends UserFacingApiError {
+  constructor(readonly redirectHandled = false) {
+    super(TERMS_CONSENT_REQUIRED_MESSAGE, 403)
+    this.name = 'TermsConsentRequiredError'
+  }
+}
+
 export function userFacingApiMessage(status: number, raw = ''): string {
   if (isGatewayStatus(status) || looksLikeHtml(raw)) {
     return GATEWAY_USER_MESSAGE
@@ -34,6 +58,7 @@ export function userFacingApiMessage(status: number, raw = ''): string {
   if (status === 400 && raw.includes(CHAT_TOO_LONG_MESSAGE)) {
     return CHAT_TOO_LONG_MESSAGE
   }
+  if (isTermsConsentRequiredText(status, raw)) return TERMS_CONSENT_REQUIRED_MESSAGE
   if (status === 401 || status === 403) {
     return 'ログインの有効期限が切れました。再度ログインしてください。'
   }

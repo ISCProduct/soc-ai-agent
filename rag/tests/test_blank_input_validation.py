@@ -3,6 +3,7 @@ import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from fastapi import BackgroundTasks
 
 from tests.async_helpers import constant_embed
 
@@ -32,8 +33,8 @@ def test_hints_position_blank_equals_empty(monkeypatch, blank):
         lambda *args, **kwargs: CompanyHintsResponse(style_tags=[], top_questions=[]),
     )
 
-    asyncio.run(company_router.company_hints(CompanyHintsRequest(company_name="a", position=blank)))
-    asyncio.run(company_router.company_hints(CompanyHintsRequest(company_name="a", position="")))
+    asyncio.run(company_router.company_hints(CompanyHintsRequest(company_name="a", position=blank), BackgroundTasks()))
+    asyncio.run(company_router.company_hints(CompanyHintsRequest(company_name="a", position=""), BackgroundTasks()))
 
     assert len(seen) == 4
     roles_blank = [args[2] for args in seen[:2]]

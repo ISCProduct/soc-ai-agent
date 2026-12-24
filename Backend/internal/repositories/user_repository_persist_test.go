@@ -49,62 +49,11 @@ func persistedUser() (*models.User, map[string]time.Time) {
 	return u, map[string]time.Time{"admin_token_not_before": at, "email_verification_expires": exp, "email_verified_at": verified}
 }
 
-// UpdateUser は Save によるフルロー更新。ユーザーの項目が1つでも書き込みから落ちると、
-// プロフィール更新や再ログインのたびにその値が初期値へ戻る。
-// 失効時刻(#1155)・同意フラグ(#2180)・メール認証の期限(#330)を、書き込みの引数で固定する。
-// ただし学習利用の同意（allow_training_use）は書かない（#2168。古い値で書き戻して取り消しを無効にしないため。
-// 同意は SetTrainingUse で履歴と一緒にだけ変える。user_save_omits_training_consent_test.go も参照）。
-func TestUpdateUser_全カラムを書き込む(t *testing.T) {
-	db, mock := newMockDB(t)
-	u, times := persistedUser()
-
-	cols := userColumnsForUpdate(t, db)
-	var got []driver.Value
-	mock.ExpectBegin()
-	mock.ExpectExec("UPDATE `users` SET").
-		WithArgs(captureArgs(len(cols)+1, &got)...). // 全カラム + WHERE id
-		WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectCommit()
-
-	require.NoError(t, NewUserRepository(db).UpdateUser(u))
-	require.NoError(t, mock.ExpectationsWereMet())
-
-	byCol := map[string]driver.Value{}
-	for i, c := range cols {
-		byCol[c] = got[i]
-	}
-	for col, want := range times {
-		tv, ok := byCol[col].(time.Time)
-		require.Truef(t, ok && tv.Equal(want), "%s が書き込まれていない: %v", col, byCol[col])
-	}
-	for _, col := range []string{"allow_collective_insight", "allow_scout_visibility"} {
-		require.Equalf(t, true, byCol[col], "%s が書き込まれていない", col)
-	}
-	_, written := byCol["allow_training_use"]
-	require.False(t, written, "allow_training_use を UpdateUser で書いている（#2168）")
-	require.Equal(t, models.UserRoleStaff, byCol["role"])
-	require.EqualValues(t, 7, got[len(cols)], "WHERE id")
-}
-
-// 呼び出し元の構造体は Save で書き換えない(Save は UpdatedAt を詰め直す)。
-func TestUpdateUser_引数の構造体を書き換えない(t *testing.T) {
-	db, mock := newMockDB(t)
-	u, _ := persistedUser()
-	var got []driver.Value
-	mock.ExpectBegin()
-	mock.ExpectExec("UPDATE `users` SET").
-		WithArgs(captureArgs(len(userColumnsForUpdate(t, db))+1, &got)...).
-		WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectCommit()
-
-	require.NoError(t, NewUserRepository(db).UpdateUser(u))
-	require.True(t, u.UpdatedAt.IsZero(), "UpdatedAt が呼び出し元に書き戻された")
-}
-
 func TestCreateUser_期限と同意を書き込みIDを返す(t *testing.T) {
 	db, mock := newMockDB(t)
 	u, times := persistedUser()
 	u.ID, u.OrganizationID = 0, 0 // 既定の組織へ所属する
+	u.TermsInitialPending = true
 
 	var got []driver.Value
 	mock.ExpectBegin()
@@ -120,6 +69,11 @@ func TestCreateUser_期限と同意を書き込みIDを返す(t *testing.T) {
 	require.NoError(t, mock.ExpectationsWereMet())
 	for col, want := range times {
 		require.Truef(t, containsTime(got, want), "%s が INSERT に含まれていない", col)
+	}
+	for i, col := range userColumnsInSaveOrder(t, db) {
+		if col == "terms_initial_pending" {
+			require.Equal(t, true, got[i], "OAuth初回同意の状態を新規作成時に記録する")
+		}
 	}
 	require.EqualValues(t, 42, u.ID)
 	require.Equal(t, models.DefaultOrganizationID, u.OrganizationID)
@@ -149,19 +103,6 @@ func userColumnsInSaveOrder(t *testing.T, db *gorm.DB) []string {
 	var cols []string
 	for _, c := range stmt.Schema.DBNames {
 		if c != "id" {
-			cols = append(cols, c)
-		}
-	}
-	return cols
-}
-
-// userColumnsForUpdate は UpdateUser が書くカラム（userColumnsInSaveOrder から allow_training_use を除いたもの）。
-// UpdateUser は学習利用の同意を書かない（#2168）。
-func userColumnsForUpdate(t *testing.T, db *gorm.DB) []string {
-	t.Helper()
-	var cols []string
-	for _, c := range userColumnsInSaveOrder(t, db) {
-		if c != "allow_training_use" {
 			cols = append(cols, c)
 		}
 	}

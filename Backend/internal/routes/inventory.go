@@ -1,12 +1,14 @@
 package routes
 
 import (
+	"Backend/internal/terms"
 	"cmp"
 	"slices"
 	"strings"
 
 	admincontrollers "Backend/internal/controllers/admin"
 	companycontrollers "Backend/internal/controllers/company"
+	schedulecontrollers "Backend/internal/controllers/schedule"
 	usercontrollers "Backend/internal/controllers/user"
 
 	"github.com/labstack/echo/v4"
@@ -56,6 +58,7 @@ func Inventory() []Route {
 	e := echo.New()
 	api := e.Group("/api")
 
+	SetupTermsRoutes(e, api, terms.Policy{}, nil, "", nil, nil, "", nil)
 	SetupAuthRoutes(api, nil, nil, "", nil, nil)
 	budget := NewAIBudgetGuards(nil)
 	SetupChatRoutes(api, nil, "", nil, nil, budget)
@@ -76,6 +79,8 @@ func Inventory() []Route {
 	SetupPortfolioRoutes(api, nil, "", nil, nil)
 	SetupNotificationRoutes(api, nil, "", nil, nil)
 	SetupGoogleCalendarRoutes(api, nil, "", nil, nil)
+	SetupCompanyCalendarRoutes(api, &companycontrollers.CompanyPortalCalendarController{}, "", nil)
+	SetupSchedulingRoutes(api, &schedulecontrollers.SchedulingController{}, "", nil, "", nil, nil)
 	SetupApplicationRoutes(api, nil, nil, "", nil, nil)
 	// company_auth_routes.go と user_routes.go は一部のコントローラを `!= nil` で囲んでいる。
 	// nil を渡すとそのブロックが登録されず、カタログから静かに漏れる。

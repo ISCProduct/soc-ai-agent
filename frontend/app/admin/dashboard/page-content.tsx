@@ -282,6 +282,7 @@ function AuthorizedPageContent({ adminEmail }: { adminEmail: string }) {
       >
         <TextField
           placeholder="名前・メール・学校名で検索"
+          inputProps={{ 'aria-label': '名前・メール・学校名で検索' }}
           value={query}
           onChange={e => { setQuery(e.target.value); setPage(0) }}
           size="small"

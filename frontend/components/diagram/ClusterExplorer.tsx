@@ -69,6 +69,7 @@ export default function ClusterExplorer({
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="企業名で絞り込み"
+          inputProps={{ 'aria-label': '企業名で絞り込み' }}
           sx={{ mb: 2, bgcolor: '#fff' }}
         />
         {filteredClusters.length === 0 ? (

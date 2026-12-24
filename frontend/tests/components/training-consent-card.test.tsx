@@ -78,6 +78,17 @@ describe('TrainingConsentCard', () => {
     expect(await consentSwitch()).not.toBeChecked()
   })
 
+  it('規約未同意時は学習利用を取り消せるが、再度オンにはできない', async () => {
+    getReply = { ok: true, body: { allow_training_use: true } }
+    putReply = { ok: true, body: { allow_training_use: false } }
+    render(<TrainingConsentCard revokeOnly />)
+    fireEvent.click(await consentSwitch())
+    await screen.findByText('学習への利用をオフにしました')
+    expect(await consentSwitch()).toBeDisabled()
+    fireEvent.click(await consentSwitch())
+    expect(putBodies).toEqual([{ allow_training_use: false, consent_text_version: TRAINING_CONSENT_TEXT_VERSION }])
+  })
+
   it('保存に失敗したら、今の値を取り直して表示する（保存されていなければオフのまま）', async () => {
     putReply = { ok: false }
     render(<TrainingConsentCard />)

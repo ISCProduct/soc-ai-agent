@@ -172,3 +172,7 @@ done
 
 `secret_values_managed_outside` は `false`（既定）のまま、tfvars に値を入れて一度 apply する。
 作成後は tfvars から値を消し、`secret_values_managed_outside = true` にする。
+
+## 利用規約の公開・改定（SOCAIAGENT-896）
+
+[利用規約の公開・改定手順](terms-publication.md) を参照する。
