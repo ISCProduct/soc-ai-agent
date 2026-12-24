@@ -79,5 +79,9 @@ service_secret_plain = "change-me-service-secret"
 # backlog_webhook_token       = "<openssl rand -hex 24 などで作る>"
 # discord_backlog_webhook_url = "https://discord.com/api/webhooks/<id>/<token>"
 
+# CloudWatch アラーム（本番・staging）の投稿先 Webhook URL（alarm_relay.tf）。秘密値なので tfvars には書かず
+# export TF_VAR_alarm_discord_webhook_url=... で渡す。未設定だとアラームは Discord に届かない。
+# alarm_discord_webhook_url = "https://discord.com/api/webhooks/<id>/<token>"
+
 # お問い合わせフォーム（SOCAIAGENT-895）の通知先。既定が無いので必ず指定する（カンマ区切り）
 contact_notify_emails = "<運営の受付アドレス>"
