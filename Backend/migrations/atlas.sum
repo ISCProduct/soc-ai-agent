@@ -1,4 +1,4 @@
-h1:ETh903IkCJarfcNt/4/DDB3s9iHnhSJb0+iKXdVS5nc=
+h1:SwBwQ/JIC12gEIypTuU78z0Kpn2MGe4MDiUdN+L5ctc=
 000001_init_schema.up.sql h1:7/a/jDWOYKJebsHYFwcxHFTwpMlrRtMNTUDw9MasZUk=
 000002_create_user_refresh_tokens.up.sql h1:TwVBfn19t4a8Ljhh3cdNHHBlYs8ohnAOKGPbYkyof6Y=
 000003_add_withdrawn_users.up.sql h1:/yGy9guVbBsBonDXe6n7eE167F0OKoSBsgBIqFGMIjs=
@@ -142,3 +142,5 @@ h1:ETh903IkCJarfcNt/4/DDB3s9iHnhSJb0+iKXdVS5nc=
 20261222153900_create_company_scheduling_settings.up.sql h1:n5VgEggR96iBiHPsgLI2No7wcBG0nJHTyy+rN8d198o=
 20261222153901_create_scheduling_requests.up.sql h1:EG28g5iPPkmHi1g6ZtWTcKLVdYLuNOxWDUVFFIEQjUU=
 20261222153902_create_scheduling_slots.up.sql h1:CKvTzS3OhLvLxnzdT94Gxqx1P1gwxBr5TouIfVuS8/A=
+20261222153903_create_terms_consents.up.sql h1:dsWEnFvhzMb+bF6VL+vaV3GPPaZIPr+K2DnYpCmDiNg=
+20261223120000_add_email_domains_and_contract_to_schools.up.sql h1:h1ysP7XlyniepAfA1DW00aaDpHI2pobc6jvABCiYS00=

@@ -5,6 +5,7 @@ package auth_test
 // 実行: cd Backend && go test ./internal/controllers/auth/... -run Auth -v
 
 import (
+	"Backend/internal/terms"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -22,7 +23,7 @@ import (
 )
 
 func newAuthController(svc *mocks.AuthServiceMock) *authcontrollers.AuthController {
-	return authcontrollers.NewAuthController(svc, "test-user-secret")
+	return authcontrollers.NewAuthController(svc, "test-user-secret", terms.Policy{})
 }
 
 // ---- Register ----
@@ -31,13 +32,13 @@ func TestAuthController_Register_InvalidBody(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/auth/register", bytes.NewBufferString("not-json"))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
-	testsupport.AssertStatus(t, authcontrollers.NewAuthController(nil, "test-user-secret").Register, testsupport.NewCtx(req, rec), http.StatusBadRequest)
+	testsupport.AssertStatus(t, authcontrollers.NewAuthController(nil, "test-user-secret", terms.Policy{}).Register, testsupport.NewCtx(req, rec), http.StatusBadRequest)
 }
 
 func TestAuthController_Register_EmailExists(t *testing.T) {
 	svc := &mocks.AuthServiceMock{}
 	regReq := auth.RegisterRequest{Email: "dup@example.com", Password: "pass1234", Name: "テスト"}
-	svc.On("Register", regReq, uint(0), uint(0)).Return(nil, errors.New("email already exists"))
+	svc.On("Register", regReq, uint(0), uint(0)).Return(nil, auth.ErrEmailAlreadyExists)
 
 	body, _ := json.Marshal(regReq)
 	req := httptest.NewRequest(http.MethodPost, "/api/auth/register", bytes.NewBuffer(body))
@@ -61,13 +62,27 @@ func TestAuthController_Register_Success(t *testing.T) {
 	svc.AssertExpectations(t)
 }
 
+func TestAuthController_Register_CurrentTerms(t *testing.T) {
+	policy := terms.NewPolicy("2026-12-21", "テスト本文", false)
+	svc := &mocks.AuthServiceMock{}
+	regReq := auth.RegisterRequest{Email: "new@example.com", Password: "pass1234", Name: "テスト", Versions: policy.Versions}
+	svc.On("Register", regReq, uint(0), uint(0)).Return(&auth.AuthResponse{}, nil)
+	body, _ := json.Marshal(regReq)
+	req := httptest.NewRequest(http.MethodPost, "/api/auth/register", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	ctrl := authcontrollers.NewAuthController(svc, "test-user-secret", policy)
+	testsupport.AssertStatus(t, ctrl.Register, testsupport.NewCtx(req, rec), http.StatusCreated)
+	svc.AssertExpectations(t)
+}
+
 // ---- Login ----
 
 func TestAuthController_Login_InvalidBody(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/auth/login", bytes.NewBufferString("not-json"))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
-	testsupport.AssertStatus(t, authcontrollers.NewAuthController(nil, "test-user-secret").Login, testsupport.NewCtx(req, rec), http.StatusBadRequest)
+	testsupport.AssertStatus(t, authcontrollers.NewAuthController(nil, "test-user-secret", terms.Policy{}).Login, testsupport.NewCtx(req, rec), http.StatusBadRequest)
 }
 
 func TestAuthController_Login_InvalidCredentials(t *testing.T) {
@@ -127,12 +142,12 @@ func TestAuthController_CreateGuest_Success(t *testing.T) {
 func TestAuthController_GetUser_Unauthorized(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/auth/user", nil)
 	rec := httptest.NewRecorder()
-	testsupport.AssertStatus(t, authcontrollers.NewAuthController(nil, "test-user-secret").GetUser, testsupport.NewCtx(req, rec), http.StatusUnauthorized)
+	testsupport.AssertStatus(t, authcontrollers.NewAuthController(nil, "test-user-secret", terms.Policy{}).GetUser, testsupport.NewCtx(req, rec), http.StatusUnauthorized)
 }
 
 func TestAuthController_GetUser_NotFound(t *testing.T) {
 	svc := &mocks.AuthServiceMock{}
-	svc.On("GetUser", uint(1)).Return(nil, errors.New("user not found"))
+	svc.On("GetUser", uint(1)).Return(nil, auth.ErrUserNotFound)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/auth/user", nil)
 	req = testsupport.WithUserID(req, 1)
@@ -156,7 +171,7 @@ func TestAuthController_GetUser_Success(t *testing.T) {
 
 func TestAuthController_RequestRegistration_Conflict(t *testing.T) {
 	svc := &mocks.AuthServiceMock{}
-	svc.On("RequestRegistration", "dup@example.com").Return(errors.New("email already exists"))
+	svc.On("RequestRegistration", "dup@example.com").Return(auth.ErrEmailAlreadyExists)
 
 	body, _ := json.Marshal(map[string]string{"email": "dup@example.com"})
 	req := httptest.NewRequest(http.MethodPost, "/api/auth/request-registration", bytes.NewBuffer(body))
@@ -187,7 +202,7 @@ func TestAuthController_RequestRegistration_Success(t *testing.T) {
 func TestAuthController_VerifyRegistration_MissingToken(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/auth/verify-registration", nil)
 	rec := httptest.NewRecorder()
-	testsupport.AssertStatus(t, authcontrollers.NewAuthController(nil, "test-user-secret").VerifyRegistration, testsupport.NewCtx(req, rec), http.StatusBadRequest)
+	testsupport.AssertStatus(t, authcontrollers.NewAuthController(nil, "test-user-secret", terms.Policy{}).VerifyRegistration, testsupport.NewCtx(req, rec), http.StatusBadRequest)
 }
 
 func TestAuthController_VerifyRegistration_InvalidToken(t *testing.T) {
@@ -219,7 +234,7 @@ func TestAuthController_VerifyRegistration_Success(t *testing.T) {
 func TestAuthController_UpdateProfile_Unauthorized(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPut, "/api/auth/profile", nil)
 	rec := httptest.NewRecorder()
-	testsupport.AssertStatus(t, authcontrollers.NewAuthController(nil, "test-user-secret").UpdateProfile, testsupport.NewCtx(req, rec), http.StatusUnauthorized)
+	testsupport.AssertStatus(t, authcontrollers.NewAuthController(nil, "test-user-secret", terms.Policy{}).UpdateProfile, testsupport.NewCtx(req, rec), http.StatusUnauthorized)
 }
 
 func TestAuthController_UpdateProfile_Success(t *testing.T) {
@@ -304,7 +319,7 @@ func TestAuthController_VerifyEmail_Success(t *testing.T) {
 func TestAuthController_DeleteAccount_Unauthorized(t *testing.T) {
 	req := httptest.NewRequest(http.MethodDelete, "/api/auth/account", nil)
 	rec := httptest.NewRecorder()
-	testsupport.AssertStatus(t, authcontrollers.NewAuthController(nil, "test-user-secret").DeleteAccount, testsupport.NewCtx(req, rec), http.StatusUnauthorized)
+	testsupport.AssertStatus(t, authcontrollers.NewAuthController(nil, "test-user-secret", terms.Policy{}).DeleteAccount, testsupport.NewCtx(req, rec), http.StatusUnauthorized)
 }
 
 func TestAuthController_DeleteAccount_Success(t *testing.T) {

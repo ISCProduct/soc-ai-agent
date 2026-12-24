@@ -18,6 +18,9 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
+// ErrEmailAlreadyExists は登録しようとしたメールアドレスが登録済みであることを表す。controller で 409 にする。
+var ErrEmailAlreadyExists = errors.New("email already exists")
+
 func (s *AuthService) RequestRegistration(email string) error {
 	if email == "" {
 		return errors.New("email is required")
@@ -29,7 +32,7 @@ func (s *AuthService) RequestRegistration(email string) error {
 		return fmt.Errorf("failed to check existing user: %w", err)
 	}
 	if existing != nil {
-		return errors.New("email already exists")
+		return ErrEmailAlreadyExists
 	}
 
 	// 以前の仮登録を削除
@@ -101,6 +104,8 @@ func (s *AuthService) Register(req RegisterRequest, tenantOrgID uint, promoteGue
 	}
 	// 学園のホストでも、未確認のメールでは学園に入れない（既定組織で作り、メール認証の完了時に移す）
 	tenantOrgID = decision.OrgID
+	// メールのドメインで学校まで決まったときの学校（SOCAIAGENT-989）。決まらなければ従来の学校名で解決する
+	domainSchoolID := decision.SchoolID
 
 	// トークン検証
 	var claimCompanyID, claimSubmissionID *uint
@@ -114,10 +119,6 @@ func (s *AuthService) Register(req RegisterRequest, tenantOrgID uint, promoteGue
 		}
 		claimCompanyID = pending.CompanyID
 		claimSubmissionID = pending.SubmissionID
-		// 使用済みトークンを削除
-		if err := s.pendingRepo.DeleteByEmail(req.Email); err != nil {
-			log.Printf("[AuthService] failed to delete used registration token for %s: %v", maskEmail(req.Email), err)
-		}
 	}
 	if req.TargetLevel == "" {
 		req.TargetLevel = "新卒"
@@ -139,7 +140,7 @@ func (s *AuthService) Register(req RegisterRequest, tenantOrgID uint, promoteGue
 		return nil, fmt.Errorf("failed to check existing user: %w", err)
 	}
 	if existingUser != nil {
-		return nil, errors.New("email already exists")
+		return nil, ErrEmailAlreadyExists
 	}
 
 	// パスワードハッシュ化
@@ -170,7 +171,10 @@ func (s *AuthService) Register(req RegisterRequest, tenantOrgID uint, promoteGue
 		promoting = true
 	} else {
 		// 新規作成なので保つべき既存値は無い。解決できなければ nil のままにする。
-		newUserSchoolID, _ := s.resolveSchoolID(req.SchoolName, tenantOrgID)
+		newUserSchoolID := domainSchoolID
+		if newUserSchoolID == nil {
+			newUserSchoolID, _ = s.resolveSchoolID(req.SchoolName, tenantOrgID)
+		}
 		user = &models.User{
 			Email:                    req.Email,
 			Password:                 string(hashedPassword),
@@ -194,6 +198,7 @@ func (s *AuthService) Register(req RegisterRequest, tenantOrgID uint, promoteGue
 	user.EmailVerificationToken = base64.URLEncoding.EncodeToString(tokenBytes)
 	emailVerExpires := time.Now().Add(24 * time.Hour)
 	user.EmailVerificationExpires = &emailVerExpires
+	user.RegistrationConsent = req.Versions
 
 	if promoting {
 		// 無条件 Save だと、日次掃除が先に退会させた行を本登録で上書きしてしまう（SOCAIAGENT-721）。
@@ -207,6 +212,13 @@ func (s *AuthService) Register(req RegisterRequest, tenantOrgID uint, promoteGue
 		log.Printf("[AuthService] guest promoted to registered account %s", guestPromotionLogLabel(user.ID))
 	} else if err := s.userRepo.CreateUser(user); err != nil {
 		return nil, fmt.Errorf("failed to create user: %w", err)
+	}
+
+	// 同意を含む登録の保存に失敗したときは、同じリンクで再試行できるようにする。
+	if req.RegistrationToken != "" {
+		if err := s.pendingRepo.DeleteByEmail(req.Email); err != nil {
+			log.Printf("[AuthService] failed to delete used registration token for %s: %v", maskEmail(req.Email), err)
+		}
 	}
 
 	if s.ownershipClaimer != nil {

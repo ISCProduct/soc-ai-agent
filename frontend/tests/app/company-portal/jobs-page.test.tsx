@@ -296,3 +296,44 @@ describe('求人の保存失敗と再取得（SOCAIAGENT-785）', () => {
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
   })
 })
+
+// SOCAIAGENT-1015: 一覧の取得の失敗を「求人が 0 件」と誤解させない。操作の失敗では一覧を消さない
+describe('求人一覧の取得失敗', () => {
+  beforeEach(() => {
+    list.mockReset()
+    setPublished.mockReset()
+  })
+
+  it('一覧の取得に失敗したら、エラーと再読み込みだけを出し「求人がまだありません」は出さない', async () => {
+    list.mockRejectedValueOnce(new Error('リクエストに失敗しました'))
+    render(<CompanyPortalJobsPage />)
+
+    expect(await screen.findByText('求人を取得できませんでした')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '再読み込み' })).toBeInTheDocument()
+    expect(screen.queryByText('求人がまだありません')).not.toBeInTheDocument()
+  })
+
+  it('再読み込みで取得できたら、エラーを消して一覧を出す', async () => {
+    list
+      .mockRejectedValueOnce(new Error('リクエストに失敗しました'))
+      .mockResolvedValueOnce({ jobs: [JOB], companyPublished: true })
+    render(<CompanyPortalJobsPage />)
+
+    fireEvent.click(await screen.findByRole('button', { name: '再読み込み' }))
+
+    expect(await screen.findByText('バックエンド')).toBeInTheDocument()
+    expect(screen.queryByText('求人を取得できませんでした')).not.toBeInTheDocument()
+  })
+
+  it('公開の切り替え（操作）が失敗しても、一覧は消さず再読み込みも出さない', async () => {
+    list.mockResolvedValue({ jobs: [JOB], companyPublished: true })
+    setPublished.mockRejectedValueOnce(new Error('公開失敗（テスト）'))
+    render(<CompanyPortalJobsPage />)
+
+    fireEvent.click(await screen.findByRole('button', { name: '公開する' }))
+
+    expect(await screen.findByText('公開失敗（テスト）')).toBeInTheDocument()
+    expect(screen.getByText('バックエンド')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '再読み込み' })).not.toBeInTheDocument()
+  })
+})

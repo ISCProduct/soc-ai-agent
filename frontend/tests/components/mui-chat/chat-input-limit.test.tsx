@@ -35,6 +35,16 @@ function renderBar(overrides: Partial<ComponentProps<typeof ChatInputBar>> = {})
   return { onSend }
 }
 
+// SOCAIAGENT-1012: 推薦は AI の推定なので、完了時の案内で「最適」と断定しない
+describe('診断完了時の入力欄', () => {
+  it('「結果を見る」の下の案内は「最適」と断定しない', () => {
+    renderBar({ analysisComplete: true })
+    expect(screen.getByRole('button', { name: '結果を見る' })).toBeInTheDocument()
+    expect(screen.getByText('回答と希望条件に近い企業を選びました')).toBeInTheDocument()
+    expect(screen.queryByText(/最適/)).not.toBeInTheDocument()
+  })
+})
+
 describe('チャット本文の文字数上限', () => {
   it('上限は 2000 字', () => {
     expect(CHAT_MESSAGE_MAX_CHARS).toBe(2000)

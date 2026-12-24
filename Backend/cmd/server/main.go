@@ -86,6 +86,7 @@ import (
 	"Backend/internal/services/training/scorerexport"
 	"Backend/internal/services/userpreference"
 	"Backend/internal/services/videoretention"
+	"Backend/internal/terms"
 	"Backend/internal/usagectx"
 	"context"
 	"log"
@@ -322,7 +323,8 @@ func main() {
 	authService.SetResendLimiter(middleware.VerificationResendEmailRateLimiter)
 	skillScoreService := skillscore.NewSkillScoreService(skillScoreRepo)
 	githubService := github.NewGitHubService(githubRepo, skillScoreService, aiClient)
-	oauthService := oauth.NewOAuthService(userRepo, oauthConfig, githubService)
+	termsPolicy := terms.FromEnvironment()
+	oauthService := oauth.NewOAuthService(userRepo, oauthConfig, githubService, termsPolicy)
 	oauthService.SetRefreshTokenService(refreshTokenService)
 	chatService := chat.NewChatService(aiClient, questionWeightRepo, chatMessageRepo, userWeightScoreRepo, aiGeneratedQuestionRepo, predefinedQuestionRepo, jobCategoryRepo, userRepo, userEmbeddingRepo, jobEmbeddingRepo, phaseRepo, progressRepo, sessionValidationRepo, conversationContextRepo)
 	chatService.SetGrowthRecorder(growthRecorder)
@@ -474,7 +476,7 @@ func main() {
 	oauthService.SetTenantBinder(tenantBinder)
 	// ルートでのログインを学園のサブドメインへ受け渡すコードも、OAuth と同じ保管先に置く（SOCAIAGENT-988）
 	oauthCodes := auth.NewOAuthCodeStore(rdb)
-	authController := authcontrollers.NewAuthController(authService, cfg.UserSecret)
+	authController := authcontrollers.NewAuthController(authService, cfg.UserSecret, termsPolicy)
 	authController.SetOAuthCodeStore(oauthCodes)
 	oauthController := authcontrollers.NewOAuthController(oauthService, organizationService, oauthCodes)
 	chatController := chatcontrollers.NewChatController(chatService, matchingService, analysisService, userRepo, emailService)
@@ -562,6 +564,7 @@ func main() {
 	authService.SetDeletionService(userDeletionService)
 	adminOrganizationController := admincontrollers.NewAdminOrganizationController(organizationService)
 	adminSchoolController := admincontrollers.NewAdminSchoolController(schoolService)
+	adminSchoolController.SetOrganizationService(organizationService)
 	// 掲載申請の審査キュー (#1507)。申請テーブルと承認リスト(school_company_approvals)を束ねる。
 	adminSchoolAppController := admincontrollers.NewAdminSchoolApplicationController(
 		schoolapproval.NewReviewService(repositories.NewSchoolCompanyApplicationRepository(db)),
@@ -616,7 +619,7 @@ func main() {
 	if qClient != nil {
 		companyUserService.SetJobEnqueuer(qClient)
 	}
-	companyAuthController := companycontrollers.NewCompanyAuthController(companyUserService)
+	companyAuthController := companycontrollers.NewCompanyAuthController(companyUserService, termsPolicy)
 	companyPortalController := companycontrollers.NewCompanyPortalController(companyUserService)
 	adminCompanyUserController := companycontrollers.NewAdminCompanyUserController(companyUserService)
 	releaseNoteService := release.NewReleaseNoteService(repositories.NewReleaseNoteRepository(db), userRepo, aiClient)
@@ -697,6 +700,7 @@ func main() {
 	userPreferenceController := usercontrollers.NewUserPreferenceController(userpreference.NewService(userPreferenceRepo), scoutIndexSyncer, industryRepo)
 	integratedProfileController := usercontrollers.NewIntegratedProfileController(crossFeatureService, interviewSessionRepo, resumeRepo)
 	entitlementController := usercontrollers.NewEntitlementController(organizationService)
+	entitlementController.SetSchoolService(schoolService)
 	scoreValidationRepo := repositories.NewScoreValidationRepository(db)
 	scoreValidationService := admin.NewScoreValidationService(scoreValidationRepo)
 	scoreValidationController := admincontrollers.NewAdminScoreValidationController(scoreValidationService)
@@ -715,6 +719,8 @@ func main() {
 
 	// APIルートグループ
 	api := e.Group("/api")
+	routes.SetupTermsRoutes(e, api, termsPolicy, repositories.NewTermsConsentRepository(db),
+		cfg.UserSecret, userDeletionService, organizationService, cfg.CompanyUserSecret, companyUserRepo)
 
 	// ルーティング設定
 	routes.SetupAuthRoutes(api, authController, oauthController, cfg.UserSecret, userDeletionService, organizationService)
@@ -877,7 +883,7 @@ func main() {
 	// 共有シークレットのみで認証する(#861)
 	api.POST("/admin/whats-new/ingest", releaseNoteController.Ingest, routes.EchoStaticSecretAuth(cfg.ServiceSecret))
 
-	startMaintenanceJobs(crawlService, userDeletionService, notificationService, pendingRegistrationRepo, refreshTokenRepo, companyUserRefreshRepo, scoreValidationService, apiCallLogRepo, contactInquiryRepo, videoretention.NewPurger(videoRepo, s3UploadService), videoUploadSweeper(videoRepo, s3UploadService))
+	startMaintenanceJobs(crawlService, userDeletionService, notificationService, pendingRegistrationRepo, refreshTokenRepo, companyUserRefreshRepo, scoreValidationService, apiCallLogRepo, contactInquiryRepo, videoretention.NewPurger(videoRepo, s3UploadService), videoUploadSweeper(videoRepo, s3UploadService), interviewService)
 
 	startServer(e, cfg.ServerPort, interviewService, queueServer, crawlService)
 }

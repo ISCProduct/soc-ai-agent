@@ -171,6 +171,9 @@ func (s *InterviewService) GetTrend(userID uint, limit int) ([]InterviewTrendPoi
 }
 
 // ErrRealtimeExperimentOff は実験フラグが無いときに Realtime 経路を閉じる。
+// ErrRealtimeCapacityExceeded は Realtime の同時接続数が上限に達したことを表す。controller で 429 にする。
+var ErrRealtimeCapacityExceeded = errors.New("realtime capacity exceeded")
+
 var ErrRealtimeExperimentOff = errors.New("realtime experiment is off")
 
 // RealtimeExperimentEnabled は staging 実験の会話 Realtime を使うか。
@@ -235,7 +238,7 @@ func (s *InterviewService) mintRealtimeSecret(ctx context.Context, userID uint, 
 			return "", nil, err
 		}
 		if !allowed {
-			return "", nil, fmt.Errorf("realtime capacity exceeded: active=%d limit=%d", active, maxAllowed)
+			return "", nil, fmt.Errorf("%w: active=%d limit=%d", ErrRealtimeCapacityExceeded, active, maxAllowed)
 		}
 	}
 	instructions, directive, err := s.realtimeInstructions(ctx, session, userID, in, "", start)
