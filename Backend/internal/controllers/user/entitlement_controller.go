@@ -48,11 +48,17 @@ func (c *EntitlementController) GetEntitlements(ctx echo.Context) error {
 			plan = p
 		}
 		// 担当校のある先生・職員は、管理 API（CSV 出力など）と同じく担当校のうち最も高いプランで見せる。
-		// 取得に失敗したときは利用者自身の判定のまま（API 側が fail-closed なので、画面が先走っても実行はできない）
+		// 取得に失敗したときは free（管理 API 側も fail-closed なので、画面と実行の判定をそろえる）
 		if c.schools != nil && userID != 0 {
-			if schools, err := c.schools.ListAdminSchools(userID); err == nil && len(schools) > 0 {
+			schools, err := c.schools.ListAdminSchools(userID)
+			switch {
+			case err != nil:
+				plan = entitlement.PlanFree
+			case len(schools) > 0:
 				if org, err := c.orgs.Get(orgID); err == nil && org != nil {
 					plan = organization.AdminPlan(org, schools)
+				} else {
+					plan = entitlement.PlanFree
 				}
 			}
 		}

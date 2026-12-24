@@ -128,7 +128,6 @@ func TestEntitlementController_GetEntitlements_AdminUsesAssignedSchoolsPlan(t *t
 		{"学園は未契約・担当校の1つが standard", fakeAdminSchools{schools: []models.School{{ID: 1, OrganizationID: 1}, {ID: 2, OrganizationID: 1, Plan: &std}}}, "standard"},
 		{"担当校のうち最も高い", fakeAdminSchools{schools: []models.School{{ID: 1, OrganizationID: 1, Plan: &std}, {ID: 2, OrganizationID: 1, Plan: &pro}}}, "pro"},
 		{"担当校が無ければ利用者自身の判定のまま（free）", fakeAdminSchools{}, "free"},
-		{"担当校を取れなければ利用者自身の判定のまま（free）", fakeAdminSchools{err: errors.New("db")}, "free"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -148,4 +147,22 @@ func TestEntitlementController_GetEntitlements_AdminUsesAssignedSchoolsPlan(t *t
 			assert.Equal(t, tc.want, body["plan"])
 		})
 	}
+}
+
+// 担当校を取れないときは、学園が pro でも画面には free を返す（管理 API の fail-closed と判定をそろえる）。
+func TestEntitlementController_GetEntitlements_AdminSchoolsError_FailsClosed(t *testing.T) {
+	repo := &mocks.OrganizationRepositoryMock{}
+	repo.On("FindByID", uint(1)).Return(&models.Organization{ID: 1, Plan: "pro"}, nil)
+	repo.On("FindUserSchool", mock.Anything, uint(5)).Return(nil, nil)
+	c := usercontrollers.NewEntitlementController(organization.NewOrganizationService(repo))
+	c.SetSchoolService(fakeAdminSchools{err: errors.New("db")})
+
+	req := withOrganizationID(httptest.NewRequest(http.MethodGet, "/api/entitlements", nil), 1)
+	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDContextKey, uint(5)))
+	rec := httptest.NewRecorder()
+	testsupport.AssertStatus(t, c.GetEntitlements, testsupport.NewCtx(req, rec), http.StatusOK)
+
+	var body map[string]any
+	assert.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	assert.Equal(t, "free", body["plan"])
 }
