@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -481,7 +482,7 @@ func TestApplicationController_AdminList_Success(t *testing.T) {
 	apps := []*models.UserApplicationStatus{
 		{UserID: 1, CompanyID: 2, Status: "document_screening"},
 	}
-	svc.On("ListForAdmin", uint(1), uint(2), "document_screening", (*uint)(nil), 50, 0).Return(apps, int64(1), nil)
+	svc.On("ListForAdmin", uint(1), uint(2), "document_screening", (*uint)(nil), "", 50, 0).Return(apps, int64(1), nil)
 
 	req := testsupport.WithSchoolFilter(httptest.NewRequest(http.MethodGet, "/api/admin/applications?user_id=1&company_id=2&status=document_screening", nil), nil)
 	rec := httptest.NewRecorder()
@@ -495,7 +496,7 @@ func TestApplicationController_AdminList_Success(t *testing.T) {
 
 func TestApplicationController_AdminList_NoFilters(t *testing.T) {
 	svc := &mocks.ApplicationServiceMock{}
-	svc.On("ListForAdmin", uint(0), uint(0), "", (*uint)(nil), 50, 0).Return([]*models.UserApplicationStatus{}, int64(0), nil)
+	svc.On("ListForAdmin", uint(0), uint(0), "", (*uint)(nil), "", 50, 0).Return([]*models.UserApplicationStatus{}, int64(0), nil)
 
 	req := testsupport.WithSchoolFilter(httptest.NewRequest(http.MethodGet, "/api/admin/applications", nil), nil)
 	rec := httptest.NewRecorder()
@@ -526,7 +527,7 @@ func TestApplicationController_ListLimit(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			svc := &mocks.ApplicationServiceMock{}
-			svc.On("ListForAdmin", uint(0), uint(0), "", (*uint)(nil), tt.wantLimit, tt.wantOffset).
+			svc.On("ListForAdmin", uint(0), uint(0), "", (*uint)(nil), "", tt.wantLimit, tt.wantOffset).
 				Return([]*models.UserApplicationStatus{{UserID: 1, CompanyID: 2}}, int64(321), nil)
 			req := testsupport.WithSchoolFilter(httptest.NewRequest(http.MethodGet, "/api/admin/applications"+tt.query, nil), nil)
 			rec := httptest.NewRecorder()
@@ -544,7 +545,7 @@ func TestApplicationController_ListLimit(t *testing.T) {
 // 先生が他校の生徒の user_id を指定しても、学校で絞り込まれたクエリになるため他校のデータは返らない。
 func TestApplicationController_AdminList_ScopedToSchool(t *testing.T) {
 	svc := &mocks.ApplicationServiceMock{}
-	svc.On("ListForAdmin", uint(42), uint(0), "", uintPtr(5), 50, 0).Return([]*models.UserApplicationStatus{}, int64(0), nil)
+	svc.On("ListForAdmin", uint(42), uint(0), "", uintPtr(5), "", 50, 0).Return([]*models.UserApplicationStatus{}, int64(0), nil)
 
 	req := testsupport.WithSchoolFilter(httptest.NewRequest(http.MethodGet, "/api/admin/applications?user_id=42", nil), uintPtr(5))
 	rec := httptest.NewRecorder()
@@ -559,7 +560,7 @@ func TestApplicationController_AdminList_RequiresSchoolScope(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/admin/applications", nil)
 	rec := httptest.NewRecorder()
 	testsupport.AssertStatus(t, newApplicationController(svc).AdminList, testsupport.NewCtx(req, rec), http.StatusForbidden)
-	svc.AssertNotCalled(t, "ListForAdmin", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+	svc.AssertNotCalled(t, "ListForAdmin", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 }
 
 // ---- List ----
@@ -815,4 +816,52 @@ func TestApplicationController_List_公開日時前の不採用を見せない(t
 	assert.Equal(t, "rejected", resp.Applications[1].Status)
 	assert.NotContains(t, body, "result_disclose_at")
 	assert.NotContains(t, body, "status_before_result")
+}
+
+// 管理者の一覧は氏名の検索語をサービスへ渡し、学生の氏名を返す（SOCAIAGENT-1014）。
+func TestApplicationController_AdminList_StudentName(t *testing.T) {
+	svc := &mocks.ApplicationServiceMock{}
+	apps := []*models.UserApplicationStatus{
+		{ID: 9, UserID: 1, CompanyID: 2, Status: "applied", User: models.User{ID: 1, Name: "テスト太郎", Email: "taro@example.test"}},
+	}
+	svc.On("ListForAdmin", uint(0), uint(0), "", (*uint)(nil), "テスト", 50, 0).Return(apps, int64(1), nil)
+
+	req := testsupport.WithSchoolFilter(httptest.NewRequest(http.MethodGet, "/api/admin/applications?q=%E3%83%86%E3%82%B9%E3%83%88", nil), nil)
+	rec := httptest.NewRecorder()
+	testsupport.AssertStatus(t, newApplicationController(svc).AdminList, testsupport.NewCtx(req, rec), http.StatusOK)
+
+	var resp struct {
+		Applications []map[string]any `json:"applications"`
+	}
+	require.NoError(t, json.NewDecoder(rec.Body).Decode(&resp))
+	require.Len(t, resp.Applications, 1)
+	assert.Equal(t, "テスト太郎", resp.Applications[0]["user_name"])
+	assert.Equal(t, "taro@example.test", resp.Applications[0]["user_email"])
+	svc.AssertExpectations(t)
+}
+
+// 長すぎる q は 400（切り捨てない）。
+func TestApplicationController_AdminList_LongQueryIs400(t *testing.T) {
+	req := testsupport.WithSchoolFilter(httptest.NewRequest(http.MethodGet, "/api/admin/applications?q="+strings.Repeat("a", 101), nil), nil)
+	rec := httptest.NewRecorder()
+	testsupport.AssertStatus(t, newApplicationController(&mocks.ApplicationServiceMock{}).AdminList, testsupport.NewCtx(req, rec), http.StatusBadRequest)
+}
+
+// 企業オーナー向けの一覧には学生の氏名を出さない。
+func TestApplicationController_HRList_OmitsStudentName(t *testing.T) {
+	svc := &mocks.ApplicationServiceMock{}
+	apps := []*models.UserApplicationStatus{
+		{ID: 9, UserID: 1, CompanyID: 2, Status: "applied", User: models.User{ID: 1, Name: "テスト太郎"}},
+	}
+	svc.On("ListForOwner", uint(5), uint(2), "", 50, 0).Return(apps, int64(1), nil)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/hr/applications?company_id=2", nil)
+	req = testsupport.WithUserID(req, 5)
+	rec := httptest.NewRecorder()
+	testsupport.AssertStatus(t, newApplicationController(svc).HRList, testsupport.NewCtx(req, rec), http.StatusOK)
+
+	assert.NotContains(t, rec.Body.String(), "user_name")
+	assert.NotContains(t, rec.Body.String(), "user_email")
+	assert.NotContains(t, rec.Body.String(), "テスト太郎")
+	svc.AssertExpectations(t)
 }

@@ -50,6 +50,8 @@ type UserCompanyMatchRepository interface {
 	FindByID(id uint) (*models.UserCompanyMatch, error)
 	MarkAsViewed(matchID uint) error
 	ToggleFavorite(matchID uint) error
+	// SetFavorite はお気に入りを指定値にする（読まずに書くので冪等。SOCAIAGENT-1074）。
+	SetFavorite(ctx context.Context, matchID uint, favorited bool) error
 	// UnfavoriteCompany はそのユーザーの、その企業のお気に入りを診断をまたいで外す。
 	UnfavoriteCompany(ctx context.Context, userID uint, companyID uint) error
 	MarkAsApplied(matchID uint) error
