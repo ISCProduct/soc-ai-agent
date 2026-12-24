@@ -88,6 +88,7 @@ func NewServer(rdb *redis.Client) *Server {
 			QueueDefault:  3,
 		},
 		ErrorHandler: asynq.ErrorHandlerFunc(func(ctx context.Context, task *asynq.Task, err error) {
+			// 文言はメトリクスフィルタ（infra/terraform/environments/prod/log_alarms.tf）が参照する。変えるならフィルタも直す。
 			log.Printf("[queue] task failed type=%s err=%v", task.Type(), err)
 		}),
 	})
@@ -95,6 +96,7 @@ func NewServer(rdb *redis.Client) *Server {
 		Concurrency: matchingConcurrency,
 		Queues:      map[string]int{QueueMatching: 1},
 		ErrorHandler: asynq.ErrorHandlerFunc(func(ctx context.Context, task *asynq.Task, err error) {
+			// 文言はメトリクスフィルタ（infra/terraform/environments/prod/log_alarms.tf）が参照する。変えるならフィルタも直す。
 			log.Printf("[queue] task failed type=%s err=%v", task.Type(), err)
 		}),
 	})
