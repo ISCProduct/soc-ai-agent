@@ -299,14 +299,20 @@ jobs:
           # 稼働中だけ有効な監視アラーム(SOCAIAGENT-1067)。対象は名前の接頭辞で決まる
           # (prod/alarms.tf の uptime_alarm_prefix)。外形監視は us-east-1 にある。
           # 停止を始める前に止める。止めずに落とすとターゲット0・/ready 失敗で誤報になる。
-          ALARM_TOGGLE_FAILED=""
+          # 無効化に失敗したら ECS/RDS の停止に入る前にここで失敗させる(誤報を出さない)。
           if [ "$DESIRED" == "0" ]; then
             for REGION in "$AWS_REGION" us-east-1; do
               NAMES=$(aws cloudwatch describe-alarms --region "$REGION" --alarm-name-prefix "${PROJECT_NAME}-uptime-" \
-                --query 'MetricAlarms[?ActionsEnabled==`true`].AlarmName' --output text) || { ALARM_TOGGLE_FAILED=1; continue; }
+                --query 'MetricAlarms[?ActionsEnabled==`true`].AlarmName' --output text) || {
+                echo "監視アラームを読めないため停止しません($REGION。IAM: cloudwatch:DescribeAlarms)" >&2
+                exit 1
+              }
               [ -z "$NAMES" ] && continue
               # shellcheck disable=SC2086 # 名前はスペース区切りで複数渡す
-              aws cloudwatch disable-alarm-actions --region "$REGION" --alarm-names $NAMES || ALARM_TOGGLE_FAILED=1
+              aws cloudwatch disable-alarm-actions --region "$REGION" --alarm-names $NAMES || {
+                echo "監視アラームの無効化に失敗したため停止しません($REGION。IAM: cloudwatch:DisableAlarmActions)" >&2
+                exit 1
+              }
               echo "監視アラームのアクションを無効化($REGION): $NAMES"
             done
           fi
@@ -416,11 +422,6 @@ jobs:
           # 失敗していればジョブを失敗させる(放置すると稼働日に0へ縮退して気づけない)。
           if [ -n "$AUTOSCALING_FAILED" ]; then
             echo "オートスケーリング下限(min_capacity)の同期に失敗しました" >&2
-            exit 1
-          fi
-
-          if [ -n "$ALARM_TOGGLE_FAILED" ]; then
-            echo "停止中の監視アラームの無効化に失敗しました(誤報が出ます。IAM: cloudwatch:DescribeAlarms / DisableAlarmActions)" >&2
             exit 1
           fi
 

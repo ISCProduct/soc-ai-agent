@@ -19,6 +19,9 @@ type sessionRepoStub struct {
 	sessions      map[uint]*models.InterviewSession
 	updateCalls   int
 	lastCompanyID *uint
+	// listed は ListAll が返す行。lastStudentName は直近の ListAll / CountAll に渡された氏名の検索語。
+	listed          []models.InterviewSession
+	lastStudentName string
 }
 
 func newSessionRepoStub(sessions ...*models.InterviewSession) *sessionRepoStub {
@@ -51,9 +54,10 @@ func (r *sessionRepoStub) ListByUser(userID uint, limit int, offset int) ([]mode
 	return nil, nil
 }
 
-func (r *sessionRepoStub) ListAll(limit int, offset int, schoolID *uint, companyID *uint) ([]models.InterviewSession, error) {
+func (r *sessionRepoStub) ListAll(limit int, offset int, schoolID *uint, companyID *uint, studentName string) ([]models.InterviewSession, error) {
 	r.lastCompanyID = companyID
-	return nil, nil
+	r.lastStudentName = studentName
+	return r.listed, nil
 }
 
 func (r *sessionRepoStub) ListFinishedByUser(userID uint, limit int) ([]models.InterviewSession, error) {
@@ -61,7 +65,7 @@ func (r *sessionRepoStub) ListFinishedByUser(userID uint, limit int) ([]models.I
 }
 
 func (r *sessionRepoStub) CountByUser(userID uint) (int64, error) { return 0, nil }
-func (r *sessionRepoStub) CountAll(schoolID *uint, companyID *uint) (int64, error) {
+func (r *sessionRepoStub) CountAll(schoolID *uint, companyID *uint, studentName string) (int64, error) {
 	r.lastCompanyID = companyID
 	return 0, nil
 }
@@ -352,4 +356,90 @@ func TestStartSession_OrgCapacityReleasedOnFinish(t *testing.T) {
 	assert.NoError(t, err)
 	_, err = svc.StartSession(2, 2)
 	assert.NoError(t, err, "終了で学校枠が空く")
+}
+
+// 管理者向けの一覧だけが学生の氏名を返し、氏名の検索語をリポジトリへ渡す（SOCAIAGENT-1014）。
+func TestListAllSessionsAdmin_ReturnsStudentNameAndPassesQuery(t *testing.T) {
+	repo := newSessionRepoStub()
+	repo.listed = []models.InterviewSession{{ID: 1, UserID: 7, StudentName: "テスト太郎", StudentEmail: "taro@example.test"}}
+	svc := newTestInterviewService(repo)
+
+	got, _, err := svc.ListAllSessionsAdmin(20, 0, nil, nil, "テスト")
+	assert.NoError(t, err)
+	assert.Equal(t, "テスト", repo.lastStudentName)
+	if assert.Len(t, got, 1) {
+		assert.Equal(t, "テスト太郎", got[0].StudentName)
+		assert.Equal(t, "taro@example.test", got[0].StudentEmail)
+	}
+}
+
+// 企業オーナー向けの一覧には学生の氏名を出さない。
+func TestListSessionsForOwner_OmitsStudentName(t *testing.T) {
+	repo := newSessionRepoStub()
+	repo.listed = []models.InterviewSession{{ID: 1, UserID: 7, StudentName: "テスト太郎", StudentEmail: "taro@example.test"}}
+	svc := newTestInterviewService(repo)
+	svc.SetCompanyOwnerChecker(func(uint, uint) (bool, error) { return true, nil })
+
+	got, _, err := svc.ListSessionsForOwner(1, 10, 20, 0)
+	assert.NoError(t, err)
+	if assert.Len(t, got, 1) {
+		assert.Empty(t, got[0].StudentName)
+		assert.Empty(t, got[0].StudentEmail)
+	}
+	assert.Empty(t, repo.lastStudentName)
+}
+
+// racingStartRepo は StartSession が状態を読んだ直後に、別リクエストの FinishSession が finished を保存した状況を作る（SOCAIAGENT-1060）。
+// MarkStartedIfNotFinished は本物と同じく finished の行を更新しない。
+type racingStartRepo struct {
+	*sessionRepoStub
+	racing bool
+}
+
+func (r *racingStartRepo) FindByID(id uint) (*models.InterviewSession, error) {
+	s, err := r.sessionRepoStub.FindByID(id)
+	if err != nil {
+		return nil, err
+	}
+	snapshot := *s
+	if r.racing {
+		s.Status = "finished"
+	}
+	return &snapshot, nil
+}
+
+func (r *racingStartRepo) MarkStartedIfNotFinished(_ context.Context, id uint, startedAt time.Time) (bool, error) {
+	s := r.sessions[id]
+	if s.Status == "finished" {
+		return false, nil
+	}
+	s.Status = "in_progress"
+	s.StartedAt = &startedAt
+	return true, nil
+}
+
+func TestStartSession_DoesNotRevertConcurrentFinish(t *testing.T) {
+	t.Parallel()
+
+	repo := &racingStartRepo{sessionRepoStub: newSessionRepoStub(&models.InterviewSession{ID: 1, UserID: 10, Status: "ready"}), racing: true}
+	svc := NewInterviewService(repo, nil, nil, nil, nil, nil, nil)
+
+	_, err := svc.StartSession(10, 1)
+
+	assert.ErrorIs(t, err, shared.ErrSessionFinished)
+	assert.Equal(t, "finished", repo.sessions[1].Status, "終了を in_progress に戻さない")
+	assert.Equal(t, 0, repo.updateCalls, "全体保存はしない")
+}
+
+func TestStartSession_StartsReadySession(t *testing.T) {
+	t.Parallel()
+
+	repo := &racingStartRepo{sessionRepoStub: newSessionRepoStub(&models.InterviewSession{ID: 1, UserID: 10, Status: "ready"})}
+	svc := NewInterviewService(repo, nil, nil, nil, nil, nil, nil)
+
+	resp, err := svc.StartSession(10, 1)
+
+	assert.NoError(t, err)
+	assert.Equal(t, "in_progress", resp.Status)
+	assert.Equal(t, "in_progress", repo.sessions[1].Status)
 }

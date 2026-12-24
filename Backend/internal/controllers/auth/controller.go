@@ -153,7 +153,7 @@ func (c *AuthController) Register(ctx echo.Context) error {
 		if errors.Is(err, auth.ErrGuestNotPromotable) {
 			return httpapi.NewAPIError(http.StatusConflict, httpapi.ErrCodeValidationError, "このアカウントはゲストではないため引き継げません。ログインしてご利用ください。")
 		}
-		if err.Error() == "email already exists" {
+		if errors.Is(err, auth.ErrEmailAlreadyExists) {
 			if isProduction() {
 				// 経路の区別だけで足りる。メールアドレスは出さない（#1999）。
 				slog.WarnContext(ctx.Request().Context(), "register email already exists")
@@ -225,7 +225,7 @@ func (c *AuthController) GetUser(ctx echo.Context) error {
 
 	resp, err := c.authService.GetUser(userID)
 	if err != nil {
-		if err.Error() == "user not found" {
+		if errors.Is(err, auth.ErrUserNotFound) {
 			return httpapi.NewAPIError(http.StatusNotFound, httpapi.ErrCodeNotFound, err.Error())
 		}
 		return httpapi.InternalError(err)
@@ -259,7 +259,7 @@ func (c *AuthController) RequestRegistration(ctx echo.Context) error {
 			slog.WarnContext(ctx.Request().Context(), "request registration failed", "email", auth.MaskEmail(body.Email), "err", err)
 			return ctx.JSON(http.StatusOK, map[string]string{"message": "confirmation email sent"})
 		}
-		if err.Error() == "email already exists" {
+		if errors.Is(err, auth.ErrEmailAlreadyExists) {
 			return httpapi.NewAPIError(http.StatusConflict, httpapi.ErrCodeDuplicateEmail, err.Error())
 		}
 		return httpapi.NewAPIError(http.StatusBadRequest, httpapi.ErrCodeValidationError, err.Error())
@@ -310,7 +310,7 @@ func (c *AuthController) UpdateProfile(ctx echo.Context) error {
 
 	resp, err := c.authService.UpdateProfile(req)
 	if err != nil {
-		if err.Error() == "user not found" {
+		if errors.Is(err, auth.ErrUserNotFound) {
 			return httpapi.NewAPIError(http.StatusNotFound, httpapi.ErrCodeNotFound, err.Error())
 		}
 		return httpapi.NewAPIError(http.StatusBadRequest, httpapi.ErrCodeValidationError, err.Error())

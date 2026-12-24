@@ -18,7 +18,7 @@ export function ResultsLoadingView() {
   return (
     <Box sx={{ maxWidth: 960, mx: 'auto', p: { xs: 2, sm: 3 } }}>
       <Typography variant="body1" color="text.secondary" sx={{ mb: 2 }}>
-        希望条件との一致度を計算しています
+        希望条件との適合度を計算しています
       </Typography>
       <ListSkeleton rows={4} label="おすすめ企業を読み込み中" />
     </Box>

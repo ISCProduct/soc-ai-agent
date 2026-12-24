@@ -64,7 +64,7 @@ func (b *Binder) ForNew(ctx context.Context, email string, verified, deferrable 
 		return Decision{Outcome: Proceed, OrgID: hostOrgID}, nil
 	}
 	in := Input{HostOrgID: hostOrgID, EmailVerified: verified, Deferrable: deferrable}
-	domainOrg, err := b.orgs.ResolveByEmail(ctx, email)
+	domainOrg, domainSchool, err := b.orgs.ResolveByEmail(ctx, email)
 	if err != nil {
 		return Decision{}, err
 	}
@@ -76,12 +76,18 @@ func (b *Binder) ForNew(ctx context.Context, email string, verified, deferrable 
 		if err != nil {
 			return Decision{}, err
 		}
-		in.HostHasDomains = len(host.EmailDomainList()) > 0
+		if in.HostHasDomains, err = b.orgs.HostHasEmailDomains(ctx, host); err != nil {
+			return Decision{}, err
+		}
 	}
 	d := Decide(in)
 	if d.Outcome == Reject {
 		logResult("mismatch_"+d.Reason, d.OrgID, nil)
 		return d, b.redirectError(d.OrgID, d.Reason)
+	}
+	// ドメインで決まった学校は、学園に結び付けて作るときだけ入れる（SOCAIAGENT-989）
+	if domainSchool != nil && d.OrgID == domainOrg.ID {
+		d.SchoolID = &domainSchool.ID
 	}
 	return d, nil
 }
@@ -114,18 +120,20 @@ func (b *Binder) ForExisting(ctx context.Context, user *models.User, verified bo
 	}
 	in := Input{Existing: true, IsAdmin: user.IsAdmin, IsPlatformAdmin: platform, UserOrgID: user.OrganizationID, HostOrgID: hostOrgID, EmailVerified: verified}
 	// ドメインを引くのは既定組織の利用者だけ（それ以外は移さず、案内も利用者の学園にする）
+	var domainSchool *models.School
 	if !platform && user.OrganizationID == defaultOrg {
-		domainOrg, err := b.orgs.ResolveByEmail(ctx, user.Email)
+		domainOrg, school, err := b.orgs.ResolveByEmail(ctx, user.Email)
 		if err != nil {
 			return err
 		}
 		if domainOrg != nil {
 			in.DomainOrgID = domainOrg.ID
+			domainSchool = school
 		}
 	}
 	d := Decide(in)
 	if d.Move {
-		if err := b.Move(ctx, user, d.OrgID); err != nil {
+		if err := b.Move(ctx, user, d.OrgID, schoolIDOf(domainSchool)); err != nil {
 			return err
 		}
 	}
@@ -156,9 +164,25 @@ func (b *Binder) isPlatformAdmin(user *models.User) (bool, error) {
 	return len(schools) == 0, nil
 }
 
-// Move は既定組織にいる利用者を学園 orgID へ移し、学校名から学園の学校を解決し直す。user も書き換える。
-func (b *Binder) Move(ctx context.Context, user *models.User, orgID uint) error {
-	schoolID := b.resolveSchoolID(user.SchoolName, orgID)
+// schoolIDOf は学校の ID。学校が決まっていなければ nil。
+func schoolIDOf(s *models.School) *uint {
+	if s == nil {
+		return nil
+	}
+	return &s.ID
+}
+
+// Move は既定組織にいる利用者を学園 orgID へ移し、学校を決め直す。user も書き換える。
+// 学校の優先順位は、利用者の今の school_id が移し先の学園の学校ならそのまま（上書きしない）→
+// メールのドメインで決まった学校（domainSchoolID）→ 従来の学校名での解決。決まらなければ nil（J2）。
+func (b *Binder) Move(ctx context.Context, user *models.User, orgID uint, domainSchoolID *uint) error {
+	schoolID := b.keepSchoolID(user.SchoolID, orgID)
+	if schoolID == nil {
+		schoolID = domainSchoolID
+	}
+	if schoolID == nil {
+		schoolID = b.resolveSchoolID(user.SchoolName, orgID)
+	}
 	moved, err := b.orgs.MoveUserFromDefault(ctx, user.ID, orgID, schoolID)
 	if err != nil {
 		return err
@@ -170,6 +194,18 @@ func (b *Binder) Move(ctx context.Context, user *models.User, orgID uint) error 
 	user.SchoolID = schoolID
 	logResult("moved", orgID, schoolID)
 	return nil
+}
+
+// keepSchoolID は利用者がすでに持っている school_id が移し先の学園の学校なら、それを返す。そうでなければ nil。
+func (b *Binder) keepSchoolID(current *uint, orgID uint) *uint {
+	if b.schools == nil || current == nil {
+		return nil
+	}
+	school, err := b.schools.FindByID(*current)
+	if err != nil || school == nil || school.OrganizationID != orgID {
+		return nil
+	}
+	return current
 }
 
 // resolveSchoolID は学校名を学園の学校に解決する（AuthService.resolveSchoolID と同じ照合）。決まらなければ nil（J2）。
