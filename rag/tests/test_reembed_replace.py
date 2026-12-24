@@ -187,20 +187,22 @@ def _patch_fetch(monkeypatch, research=None, hints=None, es=None):
     """Web 検索の結果を差し替える。値が例外ならそれを投げる。"""
     import main
 
-    def run_async(fn, company, role):
-        value = research if role == "指定なし" else es
+    from tests.async_helpers import embed_from_sync
+
+    async def web_search(company: str, role: str):
+        value = es if role == "" else research
         if isinstance(value, Exception):
             raise value
         return value
 
-    def run_hints(company, role):
+    async def hints_search(company: str, role: str):
         if isinstance(hints, Exception):
             raise hints
         return hints
 
-    monkeypatch.setattr(main, "_run_async", run_async)
-    monkeypatch.setattr(main, "_run_hints_web_search", run_hints)
-    monkeypatch.setattr(main, "embed_texts", lambda texts: [EMB for _ in texts])
+    monkeypatch.setattr(main, "_run_web_search_pipeline", web_search)
+    monkeypatch.setattr(main, "_run_hints_web_search_async", hints_search)
+    monkeypatch.setattr(main, "embed_texts", embed_from_sync(lambda texts: [EMB for _ in texts]))
 
 
 def test_reembed_web_search_exception_returns_502_and_keeps_data(client, chroma, monkeypatch):

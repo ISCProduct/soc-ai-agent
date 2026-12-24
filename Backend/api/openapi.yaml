@@ -4768,6 +4768,12 @@ paths:
             type: integer
           description: 対象学生での絞り込み。認証には使わない
         - in: query
+          name: q
+          schema:
+            type: string
+            maxLength: 100
+          description: 学生の氏名の部分一致（氏名のみ。メールは検索対象外）。前後の空白は除き、100文字を超えると 400。応答の各行に `user_name` と `user_email`（管理者向けのみ）を含める
+        - in: query
           name: company_id
           schema:
             type: integer
@@ -4818,6 +4824,12 @@ paths:
         担当校スコープが掛かる。`EchoAdminSchoolScope` が未適用のルートからは fail-closed で拒否する（#1157）。学園側管理者・教員は自分の担当校の範囲しか見えない。
       security: [{ adminAuth: [] }]
       parameters:
+        - in: query
+          name: q
+          schema:
+            type: string
+            maxLength: 100
+          description: 学生の氏名の部分一致（氏名のみ）。応答の各セッションに `user_name` と `user_email`（管理者向けのみ）を含める
         - in: query
           name: limit
           schema:

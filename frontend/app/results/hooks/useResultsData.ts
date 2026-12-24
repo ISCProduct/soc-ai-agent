@@ -480,7 +480,7 @@ export function useResultsData() {
     } catch (error) {
       const message = error instanceof Error && error.message ? error.message : '応募に失敗しました'
       setSnackbar({ open: true, message, severity: 'error' })
-      throw new Error(message)
+      throw new Error(message, { cause: error })
     } finally {
       setApplyingId(null)
     }
