@@ -77,7 +77,7 @@ export default function SelectedCompanyCard({
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
               <Typography sx={{ fontSize: 14 }}>❓</Typography>
               <Typography sx={{ fontSize: 13, color: UI.inkSoft }}>
-                {selectedPosition.questions}問（1問あたり約{Math.round(questionDurationSeconds / 60)}分）
+                質問数は回答に応じて変わります（1問あたり約{Math.round(questionDurationSeconds / 60)}分）
               </Typography>
             </Box>
           </Box>

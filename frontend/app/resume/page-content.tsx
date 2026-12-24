@@ -53,6 +53,7 @@ function ResumeContent() {
     reviewError,
     reviewInterrupted,
     reviewProgress,
+    earlyScore,
     review,
     ragReport,
     handleReview,
@@ -144,6 +145,7 @@ function ResumeContent() {
         {phase === 'running' && (
           <ResumeRunningCard
             progress={reviewProgress}
+            earlyScore={earlyScore}
             fileName={fileName}
             targetLabel={targetLabel}
             candidateLabel={candidateLabel}
