@@ -75,20 +75,31 @@ func findOrgsWithEmailDomains(db *gorm.DB) ([]models.Organization, error) {
 	return orgs, err
 }
 
-// lockOrganizations は学園の更新を直列にする（SOCAIAGENT-987）。
+// ListSchoolsWithEmailDomains はメールのドメインを設定した学校を返す（SOCAIAGENT-989）。
+func (r *OrganizationRepository) ListSchoolsWithEmailDomains(ctx context.Context) ([]models.School, error) {
+	return findSchoolsWithEmailDomains(r.db.WithContext(ctx))
+}
+
+func findSchoolsWithEmailDomains(db *gorm.DB) ([]models.School, error) {
+	var schools []models.School
+	err := db.Where("email_domains <> ''").Order("id ASC").Find(&schools).Error
+	return schools, err
+}
+
+// lockOrganizations は学園・学校のドメインの更新を直列にする（SOCAIAGENT-987・989）。
 // 学園の全行を FOR UPDATE で取り、トランザクションが終わるまで、同じロックを取る別の更新を待たせる。
-// 学校のドメイン（SOCAIAGENT-989）を足すときも、同じロックを先頭で取ってから学校を読む。
-// ponytail: 学園の全行を取るので、学園の更新どうしは学園をまたいで1件ずつになる（システム管理者の操作だけで頻度は低い）。
+// 学園の保存（UpdateLocked）も学校の保存（UpdateSchoolLocked）も、先頭で同じロックを取ってから学園・学校を読む。
+// ponytail: 学園の全行を取るので、学園・学校の更新どうしは学園をまたいで1件ずつになる（システム管理者の操作だけで頻度は低い）。
 func lockOrganizations(tx *gorm.DB) error {
 	var ids []uint
 	return tx.Raw("SELECT id FROM organizations ORDER BY id FOR UPDATE").Scan(&ids).Error
 }
 
-// UpdateLocked は学園 id を更新する。ロックを取ってから最新の行とドメインを設定した学園を読み、apply で値を変えて
+// UpdateLocked は学園 id を更新する。ロックを取ってから最新の行とドメインを設定した学園・学校を読み、apply で値を変えて
 // 重複を確かめ、通れば保存する。ドメインを含まない更新も同じ道を通す。先に読んだ古い行で保存すると、
 // 間に入った別の保存（ドメインや名前）を古い値で消してしまうため。学園が無ければ nil, nil。
 func (r *OrganizationRepository) UpdateLocked(ctx context.Context, id uint,
-	apply func(org *models.Organization, orgsWithDomains []models.Organization) error) (*models.Organization, error) {
+	apply func(org *models.Organization, orgsWithDomains []models.Organization, schoolsWithDomains []models.School) error) (*models.Organization, error) {
 	var org *models.Organization
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := lockOrganizations(tx); err != nil {
@@ -105,7 +116,11 @@ func (r *OrganizationRepository) UpdateLocked(ctx context.Context, id uint,
 		if err != nil {
 			return err
 		}
-		if err := apply(&row, orgs); err != nil {
+		schools, err := findSchoolsWithEmailDomains(tx)
+		if err != nil {
+			return err
+		}
+		if err := apply(&row, orgs, schools); err != nil {
 			return err
 		}
 		if err := tx.Save(&row).Error; err != nil {
@@ -118,6 +133,59 @@ func (r *OrganizationRepository) UpdateLocked(ctx context.Context, id uint,
 		return nil, err
 	}
 	return org, nil
+}
+
+// UpdateSchoolLocked は学校 id を更新する。学園の保存と同じロックを先に取り、最新の学校の行と
+// ドメインを設定した学園・学校を読んで apply で確かめ、通れば保存する。学校が無ければ nil, nil。
+func (r *OrganizationRepository) UpdateSchoolLocked(ctx context.Context, id uint,
+	apply func(school *models.School, orgsWithDomains []models.Organization, schoolsWithDomains []models.School) error) (*models.School, error) {
+	var school *models.School
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockOrganizations(tx); err != nil {
+			return err
+		}
+		var row models.School
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&row, id).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			return err
+		}
+		orgs, err := findOrgsWithEmailDomains(tx)
+		if err != nil {
+			return err
+		}
+		schools, err := findSchoolsWithEmailDomains(tx)
+		if err != nil {
+			return err
+		}
+		if err := apply(&row, orgs, schools); err != nil {
+			return err
+		}
+		if err := tx.Save(&row).Error; err != nil {
+			return err
+		}
+		school = &row
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return school, nil
+}
+
+// FindUserSchool は利用者の school_id の学校を返す。未設定・学校が無ければ nil, nil。
+func (r *OrganizationRepository) FindUserSchool(ctx context.Context, userID uint) (*models.School, error) {
+	var school models.School
+	err := r.db.WithContext(ctx).Joins("JOIN users ON users.school_id = schools.id").
+		Where("users.id = ?", userID).First(&school).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &school, nil
 }
 
 func (r *OrganizationRepository) List(limit, offset int) ([]models.Organization, int64, error) {
@@ -323,7 +391,7 @@ func (r *OrganizationRepository) MoveUserFromDefault(ctx context.Context, userID
 func (r *OrganizationRepository) ListBindableDefaultUsers(ctx context.Context) ([]models.User, error) {
 	var users []models.User
 	err := r.db.WithContext(ctx).
-		Select("id", "email", "school_name", "organization_id", "is_admin", "email_verified_at", "oauth_provider").
+		Select("id", "email", "school_name", "school_id", "organization_id", "is_admin", "email_verified_at", "oauth_provider").
 		Where("organization_id = ? AND is_admin = ? AND is_guest = ? AND withdrawn_at IS NULL", models.DefaultOrganizationID, false, false).
 		Where("email_verified_at IS NOT NULL OR oauth_provider = ?", "google").
 		Order("id ASC").Find(&users).Error
