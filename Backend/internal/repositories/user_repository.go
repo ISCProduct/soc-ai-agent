@@ -98,6 +98,15 @@ func scopeUsersBySchool(q *gorm.DB, schoolID *uint) *gorm.DB {
 		Where("users.organization_id = (SELECT organization_id FROM schools WHERE id = ?)", *schoolID)
 }
 
+// scopeUsersByName は users を JOIN 済みのクエリを、氏名の部分一致で絞る。空文字は絞らない。
+// LIKE のワイルドカードは文字どおりに扱う。氏名以外（メール等）は検索対象にしない。
+func scopeUsersByName(q *gorm.DB, name string) *gorm.DB {
+	if name == "" {
+		return q
+	}
+	return q.Where("users.name LIKE ? ESCAPE '!'", "%"+escapeCompanyNameLike(name)+"%")
+}
+
 // ListUsersPaged ページング付きユーザー一覧を取得
 // schoolID が非nilの場合は個別校で絞り込む。
 func (r *UserRepository) ListUsersPaged(limit, offset int, query string, schoolID *uint) ([]models.User, int64, error) {

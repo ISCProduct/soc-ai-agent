@@ -5,6 +5,7 @@ import { authService } from '@/lib/auth'
 import { adminFetchJson, adminPermissionErrorOptions, toAdminErrorMessage } from '@/lib/admin/fetch'
 import type { SchoolAccessResolution } from '@/lib/admin/school-access'
 import { displayIndustries, INACTIVE_DAYS, type StudentTendency } from '@/lib/admin/student-insights'
+import { LOW_MATCH_THRESHOLD } from '@/lib/low-match'
 import { sendTeacherGuidance } from '@/lib/teacher-guidance'
 
 const TENDENCIES_ERROR = '傾向分析データの取得に失敗しました'
@@ -96,7 +97,35 @@ export function useStudentTendencies(email: string) {
   }, [adminEmail, schoolRequired, schoolId, page, rowsPerPage, query, lowMatchOnly, resumeNeedsAttentionOnly, inactiveOnly])
 
   const filtered = Boolean(query) || lowMatchOnly || resumeNeedsAttentionOnly || inactiveOnly
+  const conditions = [
+    ...(query ? [`検索: ${query}`] : []),
+    ...(inactiveOnly ? [`最近${INACTIVE_DAYS}日間、活動がない`] : []),
+    ...(lowMatchOnly ? [`マッチ度${LOW_MATCH_THRESHOLD}未満の応募がある`] : []),
+    ...(resumeNeedsAttentionOnly ? ['履歴書要対応'] : []),
+  ]
+
+  // 絞り込み前の全体件数。既存APIを条件なし・limit=1で呼んで total だけ使う（担当校は維持）
+  const [baselineTotal, setBaselineTotal] = useState<number | null>(null)
+  useEffect(() => {
+    if (!filtered || !adminEmail || schoolRequired === null) return
+    if (schoolRequired && schoolId === undefined) return
+    let cancelled = false
+    const params = new URLSearchParams({ limit: '1', offset: '0', ...(schoolId !== undefined ? { school_id: String(schoolId) } : {}) })
+    setBaselineTotal(null)
+    adminFetchJson<{ total?: number }>(`/api/admin/teacher/students/tendency-analysis?${params}`, {
+      headers: authService.getAdminFetchHeaders(),
+    }, TENDENCIES_ERROR)
+      .then((d) => { if (!cancelled) setBaselineTotal(d.total ?? 0) })
+      .catch(() => { /* 全体件数が取れなくても一覧は使える。件数だけ出さない */ })
+    return () => { cancelled = true }
+  }, [filtered, adminEmail, schoolRequired, schoolId])
+  const overallTotal = filtered ? baselineTotal : total
+
   const clearFilters = () => {
+    // 教員入口のリンクで付いた絞り込みの URL パラメータも消す（担当校など他のパラメータは残す）
+    const url = new URL(window.location.href)
+    for (const k of ['inactive_days', 'low_match_only', 'resume_needs_attention_only']) url.searchParams.delete(k)
+    window.history.replaceState(window.history.state, '', url)
     setQuery('')
     setLowMatchOnly(false)
     setResumeNeedsAttentionOnly(false)
@@ -159,6 +188,8 @@ export function useStudentTendencies(email: string) {
     setSchoolId,
     onSchoolResolved,
     filtered,
+    conditions,
+    overallTotal,
     clearFilters,
     sendGuidance,
   }
