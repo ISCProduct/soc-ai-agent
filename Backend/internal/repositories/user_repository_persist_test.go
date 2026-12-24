@@ -53,6 +53,7 @@ func TestCreateUser_期限と同意を書き込みIDを返す(t *testing.T) {
 	db, mock := newMockDB(t)
 	u, times := persistedUser()
 	u.ID, u.OrganizationID = 0, 0 // 既定の組織へ所属する
+	u.TermsInitialPending = true
 
 	var got []driver.Value
 	mock.ExpectBegin()
@@ -68,6 +69,11 @@ func TestCreateUser_期限と同意を書き込みIDを返す(t *testing.T) {
 	require.NoError(t, mock.ExpectationsWereMet())
 	for col, want := range times {
 		require.Truef(t, containsTime(got, want), "%s が INSERT に含まれていない", col)
+	}
+	for i, col := range userColumnsInSaveOrder(t, db) {
+		if col == "terms_initial_pending" {
+			require.Equal(t, true, got[i], "OAuth初回同意の状態を新規作成時に記録する")
+		}
 	}
 	require.EqualValues(t, 42, u.ID)
 	require.Equal(t, models.DefaultOrganizationID, u.OrganizationID)

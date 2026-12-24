@@ -1,6 +1,7 @@
 package company_test
 
 import (
+	"Backend/internal/terms"
 	"bytes"
 	"net/http"
 	"net/http/httptest"
@@ -20,7 +21,7 @@ func TestCompanyAuthController_Login_InvalidBody(t *testing.T) {
 	rec := httptest.NewRecorder()
 	c := e.NewContext(req, rec)
 
-	err := companycontrollers.NewCompanyAuthController(&companyauth.CompanyUserService{}).Login(c)
+	err := companycontrollers.NewCompanyAuthController(&companyauth.CompanyUserService{}, terms.Policy{}).Login(c)
 	assert.Error(t, err)
 }
 
@@ -30,6 +31,6 @@ func TestCompanyAuthController_Me_Unauthorized(t *testing.T) {
 	rec := httptest.NewRecorder()
 	c := e.NewContext(req, rec)
 
-	err := companycontrollers.NewCompanyAuthController(&companyauth.CompanyUserService{}).Me(c)
+	err := companycontrollers.NewCompanyAuthController(&companyauth.CompanyUserService{}, terms.Policy{}).Me(c)
 	assert.Error(t, err)
 }

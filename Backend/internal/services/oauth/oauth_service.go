@@ -9,6 +9,7 @@ import (
 	"Backend/internal/services/github"
 	"Backend/internal/services/refreshtoken"
 	"Backend/internal/services/tenantbinding"
+	"Backend/internal/terms"
 	"context"
 	"encoding/json"
 	"errors"
@@ -31,6 +32,7 @@ type OAuthService struct {
 	oauthConfig   *config.OAuthConfig
 	githubService *github.GitHubService
 	refreshTokens *refreshtoken.RefreshTokenService
+	termsPolicy   terms.Policy
 	// binder はメールのドメインから学園に結び付け、学園のサブドメインへ移すかを決める（SOCAIAGENT-988）。
 	binder *tenantbinding.Binder
 }
@@ -58,11 +60,12 @@ func (s *OAuthService) issueRefreshToken(userID uint) string {
 	return token
 }
 
-func NewOAuthService(userRepo repository.UserRepository, oauthConfig *config.OAuthConfig, githubService *github.GitHubService) *OAuthService {
+func NewOAuthService(userRepo repository.UserRepository, oauthConfig *config.OAuthConfig, githubService *github.GitHubService, termsPolicy terms.Policy) *OAuthService {
 	return &OAuthService{
 		userRepo:      userRepo,
 		oauthConfig:   oauthConfig,
 		githubService: githubService,
+		termsPolicy:   termsPolicy,
 	}
 }
 
@@ -220,17 +223,18 @@ func (s *OAuthService) HandleGoogleCallback(ctx context.Context, code string, te
 		}
 		// 新規ユーザー作成
 		user = &models.User{
-			Email:          userInfo.Email,
-			Name:           userInfo.Name,
-			OAuthProvider:  "google",
-			OAuthID:        userInfo.ID,
-			AvatarURL:      userInfo.Picture,
-			IsGuest:        false,
-			TargetLevel:    "未設定",
-			SchoolName:     config.SchoolName(),
-			IsAdmin:        false,
-			OrganizationID: decision.OrgID,
-			SchoolID:       decision.SchoolID, // メールのドメインで学校まで決まったときだけ（SOCAIAGENT-989）
+			Email:               userInfo.Email,
+			Name:                userInfo.Name,
+			OAuthProvider:       "google",
+			TermsInitialPending: s.termsPolicy.Published(),
+			OAuthID:             userInfo.ID,
+			AvatarURL:           userInfo.Picture,
+			IsGuest:             false,
+			TargetLevel:         "未設定",
+			SchoolName:          config.SchoolName(),
+			IsAdmin:             false,
+			OrganizationID:      decision.OrgID,
+			SchoolID:            decision.SchoolID, // メールのドメインで学校まで決まったときだけ（SOCAIAGENT-989）
 		}
 		if err := s.userRepo.CreateUser(user); err != nil {
 			return nil, fmt.Errorf("failed to create user: %w", err)
@@ -344,17 +348,18 @@ func (s *OAuthService) HandleGitHubCallback(ctx context.Context, code string, te
 			name = userInfo.Login
 		}
 		user = &models.User{
-			Email:          email,
-			Name:           name,
-			OAuthProvider:  "github",
-			OAuthID:        oauthID,
-			AvatarURL:      userInfo.AvatarURL,
-			IsGuest:        false,
-			TargetLevel:    "未設定",
-			SchoolName:     config.SchoolName(),
-			IsAdmin:        false,
-			OrganizationID: decision.OrgID,
-			SchoolID:       decision.SchoolID, // メールのドメインで学校まで決まったときだけ（SOCAIAGENT-989）
+			Email:               email,
+			Name:                name,
+			OAuthProvider:       "github",
+			TermsInitialPending: s.termsPolicy.Published(),
+			OAuthID:             oauthID,
+			AvatarURL:           userInfo.AvatarURL,
+			IsGuest:             false,
+			TargetLevel:         "未設定",
+			SchoolName:          config.SchoolName(),
+			IsAdmin:             false,
+			OrganizationID:      decision.OrgID,
+			SchoolID:            decision.SchoolID, // メールのドメインで学校まで決まったときだけ（SOCAIAGENT-989）
 		}
 		if err := s.userRepo.CreateUser(user); err != nil {
 			return nil, fmt.Errorf("failed to create user: %w", err)

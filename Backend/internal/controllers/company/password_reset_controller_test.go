@@ -5,6 +5,7 @@ package company_test
 // 実行: cd Backend && go test ./internal/controllers/company/... -run CompanyPasswordReset -v
 
 import (
+	"Backend/internal/terms"
 	"bytes"
 	"net/http"
 	"net/http/httptest"
@@ -40,7 +41,7 @@ func newCompanyAuthControllerWithMock(t *testing.T) (*companycontrollers.Company
 		nil,
 		"test-company-secret",
 	)
-	return companycontrollers.NewCompanyAuthController(svc), mock
+	return companycontrollers.NewCompanyAuthController(svc, terms.Policy{}), mock
 }
 
 func postJSON(t *testing.T, path, body string) (echo.Context, *httptest.ResponseRecorder) {

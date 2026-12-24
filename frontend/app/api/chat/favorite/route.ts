@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { extractUserAuthHeaders } from '@/lib/api-proxy'
+import { extractUserAuthHeaders, termsConsentErrorResponse } from '@/lib/api-proxy'
 
 const BACKEND_URL = process.env.BACKEND_URL || 'http://app:8080'
 
@@ -16,7 +16,7 @@ export async function POST(request: NextRequest) {
     const text = await response.text()
 
     if (!response.ok) {
-      return NextResponse.json(
+      return termsConsentErrorResponse(response.status, text) ?? NextResponse.json(
         { error: text || 'Failed to toggle favorite' },
         { status: response.status }
       )

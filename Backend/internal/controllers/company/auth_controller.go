@@ -4,6 +4,7 @@ import (
 	"Backend/internal/controllers/httpapi"
 	companyauth "Backend/internal/services/companyauth"
 	"Backend/internal/services/shared"
+	"Backend/internal/terms"
 	"errors"
 	"net/http"
 
@@ -11,11 +12,12 @@ import (
 )
 
 type CompanyAuthController struct {
-	svc *companyauth.CompanyUserService
+	svc         *companyauth.CompanyUserService
+	termsPolicy terms.Policy
 }
 
-func NewCompanyAuthController(svc *companyauth.CompanyUserService) *CompanyAuthController {
-	return &CompanyAuthController{svc: svc}
+func NewCompanyAuthController(svc *companyauth.CompanyUserService, termsPolicy terms.Policy) *CompanyAuthController {
+	return &CompanyAuthController{svc: svc, termsPolicy: termsPolicy}
 }
 
 func (c *CompanyAuthController) Login(ctx echo.Context) error {
@@ -40,6 +42,11 @@ func (c *CompanyAuthController) Register(ctx echo.Context) error {
 	if err := ctx.Bind(&req); err != nil {
 		return httpapi.NewAPIError(http.StatusBadRequest, httpapi.ErrCodeValidationError, "リクエストの形式が正しくありません")
 	}
+	accepted, err := c.termsPolicy.Registration(req.Versions)
+	if err != nil {
+		return httpapi.NewAPIError(http.StatusBadRequest, "TERMS_VERSIONS_REQUIRED", err.Error())
+	}
+	req.Versions = accepted
 	resp, err := c.svc.Register(req)
 	if err != nil {
 		return mapCompanyAuthError(err)
@@ -52,7 +59,12 @@ func (c *CompanyAuthController) AcceptInvite(ctx echo.Context) error {
 	if err := ctx.Bind(&req); err != nil {
 		return httpapi.NewAPIError(http.StatusBadRequest, httpapi.ErrCodeValidationError, "Invalid request body")
 	}
-	resp, err := c.svc.AcceptInvite(req)
+	accepted, err := c.termsPolicy.Registration(req.Versions)
+	if err != nil {
+		return httpapi.NewAPIError(http.StatusBadRequest, "TERMS_VERSIONS_REQUIRED", err.Error())
+	}
+	req.Versions = accepted
+	resp, err := c.svc.AcceptInvite(ctx.Request().Context(), req)
 	if err != nil {
 		return mapCompanyAuthError(err)
 	}

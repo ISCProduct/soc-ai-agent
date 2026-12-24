@@ -1,3 +1,5 @@
+import { TermsConsentRequiredError, TermsVersionError, type TermsVersions } from '@/lib/terms'
+
 const COMPANY_AUTH_USER_KEY = 'company_user'
 
 function getSessionStorage(): Storage | null {
@@ -17,6 +19,28 @@ export interface CompanyAuthResponse extends CompanyUser {
   // ログイン系の Route Handler は Cookie を張ってトークンを取り除くので、通常は届かない
   token?: string
   refresh_token?: string
+}
+
+const FETCH_ME_RETRY_MESSAGE = 'ログイン状態を確認できませんでした。時間をおいて、ページを再読み込みしてください。'
+
+/** fetchMe が !res.ok のとき投げる。status で認証切れ（401/403）か一時的な失敗かを判定する */
+export class CompanyAuthHttpError extends Error {
+  readonly status: number
+  constructor(status: number) {
+    super(isAuthStatus(status) ? 'セッションの有効期限が切れました' : FETCH_ME_RETRY_MESSAGE)
+    this.name = 'CompanyAuthHttpError'
+    this.status = status
+  }
+}
+
+// /me の 403 は Backend の EchoCompanyAuth がアカウント無効化のときだけ返す。再ログインさせるべき状態なので認証切れ扱い
+function isAuthStatus(status: number): boolean {
+  return status === 401 || status === 403
+}
+
+/** 401/403 のときだけ true。通信失敗・5xx・その他は false（ログアウトしない） */
+export function isCompanyAuthExpired(e: unknown): boolean {
+  return e instanceof CompanyAuthHttpError && isAuthStatus(e.status)
 }
 
 function persistCompanyAuth(data: CompanyAuthResponse) {
@@ -82,6 +106,7 @@ async function companyAuthFailureMessage(res: Response, fallback: string): Promi
   if (res.status === 429) {
     return '試行回数の上限に達しました。しばらく時間をおいて再度お試しください。'
   }
+  if (res.status === 400 && body.code === 'TERMS_VERSIONS_REQUIRED') throw new TermsVersionError()
   if (res.status === 503) {
     return '現在この機能を利用できません。時間をおいて再度お試しください。'
   }
@@ -154,10 +179,17 @@ export const companyAuthService = {
     return {}
   },
 
-  logout() {
+  logout(reportFailure = false): Promise<void> {
     getSessionStorage()?.removeItem(COMPANY_AUTH_USER_KEY)
     // httpOnly Cookieを削除（Backend側でリフレッシュトークンも失効させる）
-    fetch('/api/company-auth/session', { method: 'DELETE' }).catch(() => {})
+    return fetch('/api/company-auth/session', { method: 'DELETE', signal: AbortSignal.timeout(5_000) }).then(
+      (response) => {
+        if (reportFailure && !response.ok) throw new Error('ログアウトできませんでした。')
+      },
+      (error: unknown) => {
+        if (reportFailure) throw error
+      },
+    )
   },
 
   async login(email: string, password: string): Promise<CompanyAuthResponse> {
@@ -169,6 +201,7 @@ export const companyAuthService = {
     name: string
     email: string
     password: string
+    termsVersions?: TermsVersions
   }): Promise<CompanyAuthResponse> {
     return postCompanyAuth(
       'register',
@@ -177,13 +210,14 @@ export const companyAuthService = {
         name: input.name,
         email: input.email,
         password: input.password,
+        ...input.termsVersions,
       },
       'アカウントの作成に失敗しました。時間をおいて再度お試しください。',
     )
   },
 
-  async acceptInvite(token: string, password: string, name?: string): Promise<CompanyAuthResponse> {
-    return postCompanyAuth('accept-invite', { token, password, name }, '招待の受諾に失敗しました。招待メールのリンクから開き直してください。')
+  async acceptInvite(token: string, password: string, name?: string, termsVersions?: TermsVersions): Promise<CompanyAuthResponse> {
+    return postCompanyAuth('accept-invite', { token, password, name, ...termsVersions }, '招待の受諾に失敗しました。招待メールのリンクから開き直してください。')
   },
 
   // パスワード再設定メールを要求する。アカウントの存在有無を漏らさないため
@@ -209,11 +243,21 @@ export const companyAuthService = {
   },
 
   async fetchMe(): Promise<CompanyAuthResponse> {
-    const res = await fetch('/api/company-auth/me', {
-      headers: this.getAuthHeaders(),
-    })
+    let res: Response
+    try {
+      res = await fetch('/api/company-auth/me', {
+        headers: this.getAuthHeaders(),
+      })
+    } catch {
+      throw new Error(FETCH_ME_RETRY_MESSAGE)
+    }
+    // 401/403 だけが認証切れ。5xx・通信失敗はログアウトさせず、再試行できるエラーにする (SOCAIAGENT-1016)
     if (!res.ok) {
-      throw new Error('セッションの取得に失敗しました')
+      if (res.status === 403) {
+        const body: { code?: string } | null = await res.json().catch(() => null)
+        if (body?.code === 'TERMS_CONSENT_REQUIRED') throw new TermsConsentRequiredError()
+      }
+      throw new CompanyAuthHttpError(res.status)
     }
     const data = (await res.json()) as CompanyAuthResponse
     persistCompanyAuth(data)

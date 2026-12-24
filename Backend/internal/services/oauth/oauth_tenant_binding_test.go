@@ -8,6 +8,7 @@ import (
 	"Backend/internal/services/auth"
 	"Backend/internal/services/tenantbinding"
 	"Backend/internal/services/tenantbinding/bindingtest"
+	"Backend/internal/terms"
 )
 
 // SOCAIAGENT-988: Google・GitHub のログインが学園の判別を通ることを確かめる。
@@ -36,7 +37,7 @@ func runBindingCases(t *testing.T, provider string, cases []bindingCase) {
 			if tt.teacherID != 0 {
 				orgRepo.Schools.AdminSchools[tt.teacherID] = []models.School{{ID: bindingtest.SchoolA, OrganizationID: bindingtest.OrgA}}
 			}
-			svc := newOAuthTestService(tt.repo)
+			svc := newOAuthTestService(tt.repo, terms.Policy{})
 			svc.SetTenantBinder(binder)
 
 			var err error
