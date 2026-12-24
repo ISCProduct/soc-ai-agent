@@ -495,6 +495,21 @@ describe('useInterviewSession の挙動', () => {
     unmount()
   })
 
+  it('bfcache に入るだけ(persisted=true)なら終了を送らず、破棄される(persisted=false)ときだけ送る（SOCAIAGENT-1061）', async () => {
+    const inits: Array<{ url: string; init?: RequestInit }> = []
+    route = (url, init) => { inits.push({ url, init }); return undefined }
+    const { result, unmount } = renderSession(fakeMedia())
+    await act(async () => { await result.current.handleJoin() })
+
+    act(() => { window.dispatchEvent(Object.assign(new Event('pagehide'), { persisted: true })) })
+    expect(keepaliveFinishes(inits)).toHaveLength(0)
+
+    act(() => { window.dispatchEvent(Object.assign(new Event('pagehide'), { persisted: false })) })
+    expect(keepaliveFinishes(inits)).toHaveLength(1)
+
+    unmount()
+  })
+
   it('終了処理中にページを離れても、keepalive の終了は送らない（SOCAIAGENT-1061）', async () => {
     const inits: Array<{ url: string; init?: RequestInit }> = []
     route = (url, init) => { inits.push({ url, init }); return undefined }

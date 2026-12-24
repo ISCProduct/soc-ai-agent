@@ -241,7 +241,9 @@ export function useInterviewSession({
   useEffect(() => {
     if (status !== 'connected') return
     let sentSessionId: number | null = null
-    const onPageHide = () => {
+    const onPageHide = (event: PageTransitionEvent) => {
+      // bfcache に入るだけ（persisted=true）なら戻ったとき面接が続くので終了しない。取りこぼしは定期処理が閉じる
+      if (event.persisted) return
       const currentSession = sessionRef.current
       const currentUser = userRef.current
       if (stoppingRef.current || !currentSession || !currentUser || sentSessionId === currentSession.id) return
