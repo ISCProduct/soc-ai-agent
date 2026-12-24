@@ -44,6 +44,9 @@ type Input struct {
 // Decision は判定の結果。
 type Decision struct {
 	Outcome Outcome
+	// SchoolID は、新規の利用者を結び付ける学校（メールのドメインで1校に決まったとき。Binder.ForNew が入れる）。
+	// nil は決まらなかった（J2: 学園だけ結び付け、school_id は未設定のまま）。
+	SchoolID *uint
 	// OrgID は、新規なら作成する学園（0 は呼び出し側の既定どおり）、既存なら判定後の学園、
 	// Reject なら案内する学園（0 は案内なし）。
 	OrgID uint

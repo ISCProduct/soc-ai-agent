@@ -102,6 +102,11 @@ func (m *MatchingServiceMock) ToggleFavorite(matchID uint, userID uint) error {
 	return args.Error(0)
 }
 
+func (m *MatchingServiceMock) SetFavorite(_ context.Context, matchID uint, userID uint, favorited bool) error {
+	args := m.Called(matchID, userID, favorited)
+	return args.Error(0)
+}
+
 func (m *MatchingServiceMock) ListFavoriteCompanies(_ context.Context, userID uint, offset, limit int) ([]*models.UserCompanyMatch, int, []uint, error) {
 	args := m.Called(userID, offset, limit)
 	var page []*models.UserCompanyMatch

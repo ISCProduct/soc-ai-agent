@@ -18,7 +18,7 @@ const lengthScoreMax = 40
 
 func LightweightAnswerScore(answer string) int {
 	trimmed := strings.TrimSpace(answer)
-	if trimmed == "" || trimmed == "（聞き取れませんでした）" {
+	if IsUnintelligibleAnswer(trimmed) {
 		return 0
 	}
 	score := utf8.RuneCountInString(trimmed) * lengthScoreMax / 80
