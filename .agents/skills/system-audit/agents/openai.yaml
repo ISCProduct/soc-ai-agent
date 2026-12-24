@@ -1,0 +1,6 @@
+interface:
+  display_name: "system-audit"
+  short_description: "稼働点検とUI/UX監査 → issue-gate で PASS したものだけ起票"
+  default_prompt: "Use $system-audit to check the system and UI/UX, then gate improvements before creating issues."
+policy:
+  allow_implicit_invocation: false
