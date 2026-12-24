@@ -51,19 +51,22 @@ resource "aws_iam_role_policy_attachment" "tf_plan_readonly" {
 }
 
 locals {
-  # plan が値を読むシークレット: 設定(tfvars・backend.hcl)と、secret_version を持つもの。
+  # plan が値を読むシークレット(secret_version を持つもの)。
   # secret_version を増やしたらここにも足す(足さないと plan の refresh が AccessDenied になる)。
   tf_plan_secret_names = [
-    "terraform-staging",
     "db",
     "app-env",
     "discord-backlog-bot",
   ]
   # 末尾の6文字は Secrets Manager が付けるランダムな接尾辞。
-  tf_plan_secret_arns = [
-    for n in local.tf_plan_secret_names :
-    "arn:aws:secretsmanager:${var.region}:${data.aws_caller_identity.current.account_id}:secret:${var.project_name}/${n}-??????"
-  ]
+  tf_plan_secret_arns = concat(
+    [
+      for n in local.tf_plan_secret_names :
+      "arn:aws:secretsmanager:${var.region}:${data.aws_caller_identity.current.account_id}:secret:${var.project_name}/${n}-??????"
+    ],
+    # 設定(tfvars・backend.hcl)は本番と同じ接頭辞 soc-app の下に置く
+    ["arn:aws:secretsmanager:${var.region}:${data.aws_caller_identity.current.account_id}:secret:soc-app/terraform-staging-??????"],
+  )
   # plan が値を読む SSM パラメータ(aws_ssm_parameter の refresh)
   tf_plan_ssm_arns = [
     "arn:aws:ssm:${var.region}:${data.aws_caller_identity.current.account_id}:parameter/${var.project_name}/*",
