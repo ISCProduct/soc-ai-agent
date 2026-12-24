@@ -493,3 +493,21 @@ variable "valkey_app_active" {
     error_message = "valkey_app_active は a か b。"
   }
 }
+
+# AWS WAF（SOCAIAGENT-1090）。count で導入し、ログ確認後に block へ切り替える
+variable "waf_mode" {
+  type        = string
+  description = "WAF ルールの動作。count（記録のみ）または block（遮断）"
+  default     = "count"
+
+  validation {
+    condition     = contains(["count", "block"], var.waf_mode)
+    error_message = "waf_mode は \"count\" か \"block\" を指定してください。"
+  }
+}
+
+variable "waf_rate_limit" {
+  type        = number
+  description = "WAF の IP 単位レート上限（5分あたりのリクエスト数）"
+  default     = 2000
+}
