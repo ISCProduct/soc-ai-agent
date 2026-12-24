@@ -118,6 +118,9 @@ class CompanyHintsResponse(BaseModel):
     style_tags: List[str]
     top_questions: List[str]
     cached: bool = False
+    # AI の使用量（ヒント作成の構造化・Web Search。SOCAIAGENT-1082）。形は ESReviewUsage と同じ。
+    # Backend が api_call_logs へ記録する。覚えた結果を返すとき（AI を呼ばない）は付けない。公開 API へは出さない
+    usage: Optional["ESReviewUsage"] = None
 
 
 # ES本文の入力上限(#1564)。
@@ -261,6 +264,8 @@ class CompanyContextResponse(BaseModel):
     company: str
     context_type: str
     keys_updated: int
+    # 埋め込みの使用量（SOCAIAGENT-1082）。形は ESReviewUsage と同じ。Backend が記録する
+    usage: Optional["ESReviewUsage"] = None
 
 
 class VectorStatusResponse(BaseModel):

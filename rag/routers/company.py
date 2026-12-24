@@ -12,8 +12,9 @@ from models import (
     CompanyContextResponse,
     CompanyHintsRequest,
     CompanyHintsResponse,
+    ESReviewUsage,
 )
-from services import cache_metrics
+from services import cache_metrics, usage_meter
 from services.cache import get_hints_result, hints_result_key, put_hints_result, warm_sibling_collections
 from services.chunking import split_and_embed
 from services.sanitize import _sanitize_company_name_for_query, _sanitize_job_title
@@ -63,10 +64,20 @@ async def company_hints(request: CompanyHintsRequest, background_tasks: Backgrou
 
     # llm_ms は AI 単体ではなく、AI を含むヒント作成の時間。概要なしの経路では Chroma の検索も含む
     llm_started = time.monotonic()
-    result = await _build_hints(request, safe_company_name, role_label, background_tasks)
+    # AI の使用量を集めて応答に載せる（SOCAIAGENT-1082）。覚える結果には載せない。
+    # 載せると、覚えた結果を返すたびに AI を呼んでいないのに同じ使用量が記録される
+    with usage_meter.metering() as meter:
+        result = await _build_hints(request, safe_company_name, role_label, background_tasks)
     put_hints_result(result_key, result)
     _log_hints_done(False, request.company_context, _ms_since(llm_started), started)
-    return result
+    return _with_usage(result, meter)
+
+
+def _with_usage(result: CompanyHintsResponse, meter: usage_meter.UsageMeter) -> CompanyHintsResponse:
+    usage = usage_meter.usage_payload(meter)
+    if not usage:
+        return result
+    return result.model_copy(update={"usage": ESReviewUsage(**usage)})
 
 
 def _ms_since(started: float) -> int:
@@ -163,8 +174,9 @@ async def upsert_company_context(request: CompanyContextRequest) -> CompanyConte
     source = "job_fetch"
 
     try:
-        # トークン数で分割して chunk ごとに埋め込む（SOCAIAGENT-660）
-        chunked, embeddings = await split_and_embed([request.content], m.embed_texts)
+        # トークン数で分割して chunk ごとに埋め込む（SOCAIAGENT-660）。埋め込みの使用量を集める（SOCAIAGENT-1082）
+        with usage_meter.metering() as meter:
+            chunked, embeddings = await split_and_embed([request.content], m.embed_texts)
     except Exception as exc:
         logger.exception("company context embed failed company=%s error=%s", safe_company, exc)
         raise HTTPException(status_code=500, detail="embedding failed") from exc
@@ -206,11 +218,13 @@ async def upsert_company_context(request: CompanyContextRequest) -> CompanyConte
         "company context upserted company=%s type=%s source=%s keys=%d chars=%d chunks=%d",
         safe_company, request.context_type, source, keys_updated, len(request.content), len(chunked.chunks),
     )
+    usage = usage_meter.usage_payload(meter)
     return CompanyContextResponse(
         status="ok",
         company=safe_company,
         context_type=request.context_type,
         keys_updated=keys_updated,
+        usage=ESReviewUsage(**usage) if usage else None,
     )
 
 
