@@ -4,6 +4,8 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import CompanyPortalApplicationsPage from '@/app/company-portal/applications/page'
 import { companyApplicationService } from '@/lib/company/applications'
+import { companyAuthService } from '@/lib/company/auth'
+import { useRouter } from 'next/navigation'
 
 jest.mock('next/navigation', () => {
   const router = { replace: jest.fn(), push: jest.fn() }
@@ -11,6 +13,7 @@ jest.mock('next/navigation', () => {
 })
 
 jest.mock('@/lib/company/auth', () => ({
+  isCompanyAuthExpired: (e: unknown) => (e as { status?: number })?.status === 401 || (e as { status?: number })?.status === 403,
   companyAuthService: {
     getStoredUser: () => ({ id: 1 }),
     fetchMe: jest.fn().mockResolvedValue({ role: 'owner', name: '担当' }),
@@ -31,6 +34,36 @@ jest.mock('@/lib/company/applications', () => ({
 const list = companyApplicationService.list as jest.Mock
 
 describe('応募管理', () => {
+  it('認証確認が 503 のときはログアウトせず、エラーと再読み込みを出し、再読み込みで復帰する（SOCAIAGENT-1016）', async () => {
+    const fetchMe = companyAuthService.fetchMe as jest.Mock
+    const router = useRouter() as unknown as { replace: jest.Mock }
+    router.replace.mockClear()
+    fetchMe.mockRejectedValueOnce({ status: 503 })
+
+    render(<CompanyPortalApplicationsPage />)
+
+    expect(await screen.findByText(/ログイン状態を確認できませんでした/)).toBeInTheDocument()
+    expect(router.replace).not.toHaveBeenCalled()
+    expect(companyAuthService.logout).not.toHaveBeenCalled()
+    expect(list).not.toHaveBeenCalled()
+
+    list.mockResolvedValueOnce({ applications: [], total: 0 })
+    fireEvent.click(screen.getByRole('button', { name: '再読み込み' }))
+    expect(await screen.findByText('応募はまだありません')).toBeInTheDocument()
+  })
+
+  it('認証確認が 401 のときはログアウトしてサインインへ移る（SOCAIAGENT-1016）', async () => {
+    const fetchMe = companyAuthService.fetchMe as jest.Mock
+    const router = useRouter() as unknown as { replace: jest.Mock }
+    router.replace.mockClear()
+    fetchMe.mockRejectedValueOnce({ status: 401 })
+
+    render(<CompanyPortalApplicationsPage />)
+
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/company-portal/sign-in'))
+    expect(companyAuthService.logout).toHaveBeenCalled()
+  })
+
   it('応募が0件（絞り込みなし）のとき理由と次の操作を表示する（SOCAIAGENT-401）', async () => {
     list.mockResolvedValueOnce({ applications: [], total: 0 })
 

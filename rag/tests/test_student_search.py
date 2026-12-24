@@ -1,7 +1,7 @@
 """#1094 企業向け学生セマンティック検索の単体テスト。"""
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import student_profile_store as sps
 
@@ -96,7 +96,7 @@ def test_query_students_skips_rows_without_user_id():
 
 
 def test_student_index_endpoint(client):
-    with patch("routers.student_search.embed_texts", return_value=[[0.1, 0.2]]), \
+    with patch("routers.student_search.embed_texts", new=AsyncMock(return_value=[[0.1, 0.2]])), \
             patch("routers.student_search.upsert_student") as upsert:
         res = client.post("/student-search/index", json={"user_id": 7, "text": "React"})
     assert res.status_code == 200
@@ -114,7 +114,7 @@ def test_student_index_rejects_invalid_user_id(client):
 
 
 def test_student_query_endpoint(client):
-    with patch("routers.student_search.embed_texts", return_value=[[0.1, 0.2]]), \
+    with patch("routers.student_search.embed_texts", new=AsyncMock(return_value=[[0.1, 0.2]])), \
             patch("routers.student_search.query_students",
                   return_value=[{"user_id": 5, "score": 0.9}]):
         res = client.post("/student-search/query", json={"query": "React"})
@@ -129,7 +129,7 @@ def test_student_query_rejects_empty_query(client):
 
 def test_student_query_caps_top_k(client):
     """top_k は MAX_TOP_K で頭打ちにし、過大なリクエストで負荷が跳ねないようにする。"""
-    with patch("routers.student_search.embed_texts", return_value=[[0.1]]), \
+    with patch("routers.student_search.embed_texts", new=AsyncMock(return_value=[[0.1]])), \
             patch("routers.student_search.query_students", return_value=[]) as q:
         res = client.post("/student-search/query", json={"query": "React", "top_k": 99999})
     assert res.status_code == 200
@@ -137,7 +137,7 @@ def test_student_query_caps_top_k(client):
 
 
 def test_student_query_embedding_failure_returns_503(client):
-    with patch("routers.student_search.embed_texts", side_effect=RuntimeError("openai down")):
+    with patch("routers.student_search.embed_texts", new=AsyncMock(side_effect=RuntimeError("openai down"))):
         res = client.post("/student-search/query", json={"query": "React"})
     assert res.status_code == 503
 
@@ -184,13 +184,13 @@ def test_student_query_uses_default_min_score(client, monkeypatch):
     from routers import student_search
 
     monkeypatch.delenv("STUDENT_SEARCH_MIN_SCORE", raising=False)
-    with patch("routers.student_search.embed_texts", return_value=[[0.1]]), \
+    with patch("routers.student_search.embed_texts", new=AsyncMock(return_value=[[0.1]])), \
             patch("routers.student_search.query_students", return_value=[]) as q:
         client.post("/student-search/query", json={"query": "React"})
     assert q.call_args.args[2] == student_search.DEFAULT_MIN_SCORE
 
     monkeypatch.setenv("STUDENT_SEARCH_MIN_SCORE", "0.5")
-    with patch("routers.student_search.embed_texts", return_value=[[0.1]]), \
+    with patch("routers.student_search.embed_texts", new=AsyncMock(return_value=[[0.1]])), \
             patch("routers.student_search.query_students", return_value=[]) as q:
         client.post("/student-search/query", json={"query": "React"})
     assert q.call_args.args[2] == 0.5
@@ -204,7 +204,7 @@ def test_student_query_uses_default_min_score(client, monkeypatch):
 def test_student_query_request_min_score_overrides_default(client, monkeypatch):
     """リクエストの min_score が既定より優先する。0 を渡せば絞らない。範囲外は 422。"""
     monkeypatch.setenv("STUDENT_SEARCH_MIN_SCORE", "0.5")
-    with patch("routers.student_search.embed_texts", return_value=[[0.1]]), \
+    with patch("routers.student_search.embed_texts", new=AsyncMock(return_value=[[0.1]])), \
             patch("routers.student_search.query_students", return_value=[]) as q:
         res = client.post("/student-search/query", json={"query": "React", "min_score": 0})
     assert res.status_code == 200

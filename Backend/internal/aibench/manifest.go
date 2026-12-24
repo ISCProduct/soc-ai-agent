@@ -97,6 +97,8 @@ type Input struct {
 	// 省略した行は信頼度不明。resume.OCRRewriteMinConfidence 未満の行へ
 	// rewrite を出すと rewrite_on_low_confidence になる（#1942）。
 	OCRLineConfidence []float64 `json:"ocr_line_confidence,omitempty"`
+	// CompanyInfo は採点プロンプトの「企業情報(参考)」。省略すると空（企業情報なし）で測る（SOCAIAGENT-1025）。
+	CompanyInfo string `json:"company_info,omitempty"`
 	// 面接レポート
 	Transcript string `json:"transcript,omitempty"`
 	Lang       string `json:"lang,omitempty"`

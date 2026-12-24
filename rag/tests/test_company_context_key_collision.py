@@ -2,9 +2,11 @@
 
 /company/context の jobs と persona、履歴書レビューの brief が同じキーに書かれても、互いに上書きしないこと。
 """
+import asyncio
 from unittest.mock import patch
 
 import vector_store as vs
+from tests.async_helpers import embed_from_sync
 from models import CompanyContextRequest, ReviewRequest
 from routers.company import upsert_company_context
 from services.context import _gather_context
@@ -22,10 +24,12 @@ def chroma(monkeypatch):
 
 
 def test_jobs_persona_brief_all_survive(chroma):
-    with patch("main.embed_texts", side_effect=lambda docs: [EMB] * len(docs)):
+    with patch("main.embed_texts", new=embed_from_sync(lambda docs: [EMB] * len(docs))):
         for context_type, content in (("jobs", "求人情報"), ("persona", "人物像")):
-            upsert_company_context(
-                CompanyContextRequest(company_name="テスト株式会社", content=content, context_type=context_type)
+            asyncio.run(
+                upsert_company_context(
+                    CompanyContextRequest(company_name="テスト株式会社", content=content, context_type=context_type)
+                )
             )
         # 職種なしの履歴書レビュー（role=指定なし）が brief を company_context に書く
         _gather_context(ReviewRequest(company_name="テスト株式会社", company_context="ブリーフ", resume_text="x"))
