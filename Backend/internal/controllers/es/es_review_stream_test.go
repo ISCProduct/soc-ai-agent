@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestReviewStream_RelaysEvaluationThenComplete(t *testing.T) {
@@ -67,5 +68,37 @@ func TestReviewStream_ImproveErrorForwarded(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "改善側で失敗") {
 		t.Fatalf("body = %s", rec.Body.String())
+	}
+}
+
+// 無通信の上限より長くかかっても、RAG のハートビート（SSE コメント行）があれば切れず、
+// ブラウザ側にもコメント行を流して経路上の無通信切断を防ぐ。
+func TestReviewStream_KeepaliveExtendsIdleTimeout(t *testing.T) {
+	const evalJSON = `{"specificity_score":7,"star_score":6,"length_balance_score":5,"feedback":"評価","improved_text":""}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		f := w.(http.Flusher)
+		for range 5 {
+			_, _ = fmt.Fprint(w, ": keepalive\n\n")
+			f.Flush()
+			time.Sleep(300 * time.Millisecond)
+		}
+		_, _ = fmt.Fprintf(w, "data: {\"type\":\"evaluation\",\"result\":%s}\n\n", evalJSON)
+		_, _ = fmt.Fprint(w, "data: {\"type\":\"improve_error\",\"message\":\"改善側で失敗\"}\n\n")
+	}))
+	defer srv.Close()
+	t.Setenv("RAG_REVIEW_URL", srv.URL)
+	t.Setenv("RESUME_RAG_STREAM_IDLE_SECONDS", "1")
+
+	ctx, rec := newCtx(http.MethodPost, "/api/es/review/stream", `{"es_text":"元の文章"}`)
+	if err := NewESReviewController(nil).ReviewStream(ctx); err != nil {
+		t.Fatalf("ReviewStream: %v", err)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `"type":"evaluation"`) || !strings.Contains(body, "改善側で失敗") {
+		t.Fatalf("ハートビートがあるのに切れた: body = %s", body)
+	}
+	if !strings.Contains(body, ": keepalive\n\n") {
+		t.Fatalf("ブラウザへハートビートを流していない: body = %s", body)
 	}
 }

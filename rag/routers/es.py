@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import logging
+import queue
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from typing import Dict, Generator, List, Optional
 
@@ -22,7 +24,39 @@ ES_REVIEW_IMPROVE_ERROR_MESSAGE = (
     "時間をおいて再度お試しください。"
 )
 
+# 処理中に送る SSE コメント行の間隔。Backend の無通信切断（既定60秒）より十分短くする
+ES_REVIEW_KEEPALIVE_SEC = 15.0
+_SSE_KEEPALIVE = ": keepalive\n\n"
+
 router = APIRouter()
+
+
+def _with_keepalive(events: Generator[str, None, None]) -> Generator[str, None, None]:
+    """events を別スレッドで進め、ES_REVIEW_KEEPALIVE_SEC 何も出ない間はコメント行を挟む。
+
+    評価・改善文の生成は同期で長いと60秒近くかかり、その間 SSE が無通信になる。
+    コメント行はクライアントの SSE 解析では無視される。
+    """
+    q: queue.Queue[Optional[str]] = queue.Queue()
+
+    def pump() -> None:
+        try:
+            for item in events:
+                q.put(item)
+        finally:
+            q.put(None)
+
+    # ponytail: 利用者が切断してもスレッドは処理を最後まで進める（各 AI 呼び出しの期限で止まる）
+    threading.Thread(target=usage_meter.bind(pump), daemon=True).start()
+    while True:
+        try:
+            item = q.get(timeout=ES_REVIEW_KEEPALIVE_SEC)
+        except queue.Empty:
+            yield _SSE_KEEPALIVE
+            continue
+        if item is None:
+            return
+        yield item
 
 
 # 観点ごとの Web Search の職種（パイプラインの job_title）と、キャッシュキーの役割。
@@ -139,7 +173,7 @@ def es_review_stream(request: ESReviewRequest) -> StreamingResponse:
                         )
                     )
 
-    return StreamingResponse(generate(), media_type="text/event-stream")
+    return StreamingResponse(_with_keepalive(generate()), media_type="text/event-stream")
 
 
 def _with_research_usage(response: ESReviewResponse, meter: usage_meter.UsageMeter) -> ESReviewResponse:

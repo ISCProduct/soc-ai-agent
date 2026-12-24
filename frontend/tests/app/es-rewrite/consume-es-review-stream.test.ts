@@ -72,4 +72,21 @@ describe('consumeEsReviewStream', () => {
     await consumeEsReviewStream(res, { onEvaluation: () => undefined, onComplete, onImproveError: () => undefined })
     expect(onComplete.mock.calls[0][0].feedback).toBe('評価の講評です')
   })
+
+  it('ハートビートのコメント行を挟んでも結果を読める', async () => {
+    const partial = { specificity_score: 7, star_score: 6, company_fit_score: null, length_balance_score: 5, feedback: 'a', improved_text: '' }
+    const res = sseResponse([
+      ': keepalive\n\n',
+      `data: ${JSON.stringify({ type: 'evaluation', result: partial })}\n\n`,
+      ': keepalive\n\n',
+      `data: ${JSON.stringify({ type: 'complete', result: { ...partial, improved_text: 'b' } })}\n\n`,
+    ])
+    const onEvaluation = jest.fn()
+    const onComplete = jest.fn()
+
+    await consumeEsReviewStream(res, { onEvaluation, onComplete, onImproveError: () => undefined })
+
+    expect(onEvaluation).toHaveBeenCalledTimes(1)
+    expect(onComplete.mock.calls[0][0].improved_text).toBe('b')
+  })
 })

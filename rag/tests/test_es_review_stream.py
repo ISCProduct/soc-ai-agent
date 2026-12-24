@@ -111,3 +111,31 @@ def test_stream_failure_before_evaluation(mock_iter, mock_ctx, monkeypatch):
     events = _collect_sse(es_review_stream(ESReviewRequest(es_text="学生時代に力を入れたことは、プログラミングです。")))
 
     assert events == [{"type": "error", "message": ES_REVIEW_STREAM_ERROR_MESSAGE}]
+
+@patch("routers.es._es_review_context")
+@patch("main._iter_es_review")
+def test_stream_sends_keepalive_before_slow_evaluation(mock_iter, mock_ctx, monkeypatch):
+    """評価が長引いても、最初の evaluation より前にコメント行のハートビートを送る（Backend の無通信切断を防ぐ）。"""
+    import time
+
+    from models import ESReviewRequest
+
+    monkeypatch.setattr("routers.es.ES_REVIEW_KEEPALIVE_SEC", 0.05)
+    mock_ctx.return_value = MagicMock(context_docs=[], safe_company_name="", context_source="none")
+
+    def fake_iter(**_kwargs):
+        time.sleep(0.3)
+        yield "evaluation", _evaluation_partial()
+        return _final_response()
+
+    mock_iter.side_effect = fake_iter
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+
+    async def _consume() -> list[str]:
+        response = es_review_stream(ESReviewRequest(es_text="学生時代に力を入れたことは、プログラミングです。"))
+        return [raw if isinstance(raw, str) else raw.decode() async for raw in response.body_iterator]
+
+    chunks = asyncio.run(_consume())
+    first_eval = next(i for i, c in enumerate(chunks) if '"evaluation"' in c)
+    assert ": keepalive\n\n" in chunks[:first_eval]
+    assert '"complete"' in chunks[-1]

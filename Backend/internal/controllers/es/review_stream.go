@@ -180,6 +180,12 @@ func relayESReviewRAGStream(ctx echo.Context, c *ESReviewController, req esRevie
 
 	for scanner.Scan() {
 		line := scanner.Text()
+		if strings.HasPrefix(line, ":") {
+			// RAG のハートビート（SSE コメント行）。ブラウザまでの経路（ALB/CloudFront）の無通信切断も防ぐため流す
+			fmt.Fprint(w, ": keepalive\n\n")
+			flushESStreamSSE(w)
+			continue
+		}
 		if !strings.HasPrefix(line, "data: ") {
 			continue
 		}
