@@ -93,7 +93,7 @@ Google SRE の多重ウィンドウ・バーンレートアラート（1h+5m で
 
 ### 通知先
 
-本番のアラームは `infra/terraform/environments/prod/alarms.tf` にある。SNS トピック `soc-app-alarms` からメール（`alarm_email`）へ送る。購読はメールの Confirm まで有効にならない。起動失敗などの運用通知（#1355、`Backend/cmd/discord-lambda`）とは別経路である。
+本番のアラームは `infra/terraform/environments/prod/alarms.tf` にある。SNS トピック `soc-app-alarms` から Lambda `soc-stg-discord` が Discord の運用チャンネルへ投稿する（`infra/terraform/environments/staging/alarm_relay.tf`）。メール（`alarm_email`）の併用もできる。
 
 staging には CloudWatch アラームが無い。
 
