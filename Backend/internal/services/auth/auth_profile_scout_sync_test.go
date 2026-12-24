@@ -88,3 +88,28 @@ func TestUpdateProfile_KeepsSchoolIDWhenSchoolNameUnchanged(t *testing.T) {
 		assert.Nil(t, user.SchoolID)
 	})
 }
+
+// SOCAIAGENT-989: 自己申告の学校名では、ドメインで所属を決める学校（契約プランが付く）へは入れない。
+func TestUpdateProfile_CannotSelfDeclareDomainManagedSchool(t *testing.T) {
+	t.Setenv("USER_SECRET", "user-secret")
+	domains := "b.example.com"
+	repo := &orgScopedSchoolRepo{schools: []models.School{
+		{ID: 1, Name: "自由校", OrganizationID: models.DefaultOrganizationID},
+		{ID: 2, Name: "契約校", OrganizationID: models.DefaultOrganizationID, EmailDomains: domains},
+	}}
+	newSvc := func(user *models.User) *AuthService {
+		service := NewAuthService(&userRepoAuthStub{user: user}, &pendingRepoAuthStub{}, nil)
+		service.SetSchoolRepo(repo)
+		return service
+	}
+
+	user := &models.User{ID: 7, Email: "s@example.com", Name: "学生", TargetLevel: "新卒"}
+	_, err := newSvc(user).UpdateProfile(UpdateProfileRequest{UserID: 7, SchoolName: "契約校"})
+	require.NoError(t, err)
+	assert.Nil(t, user.SchoolID, "ドメイン管理の学校は自己申告で入れない")
+
+	_, err = newSvc(user).UpdateProfile(UpdateProfileRequest{UserID: 7, SchoolName: "自由校"})
+	require.NoError(t, err)
+	require.NotNil(t, user.SchoolID)
+	assert.Equal(t, uint(1), *user.SchoolID)
+}

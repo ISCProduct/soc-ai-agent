@@ -3,6 +3,7 @@ package auth
 import (
 	"Backend/domain/repository"
 	"Backend/internal/config"
+	"Backend/internal/models"
 	"Backend/internal/services/shared"
 	"context"
 	"crypto/rand"
@@ -79,7 +80,7 @@ func (s *AuthService) UpdateProfile(req UpdateProfileRequest) (*AuthResponse, er
 	// 学校名が変わっていないときは触らない。ドメインで決まった所属（SOCAIAGENT-989）を、
 	// 名前の再解決（一致しなければ nil）で消さないため。
 	nameUnchanged := user.SchoolID != nil && req.SchoolName == user.SchoolName
-	if schoolID, err := s.resolveSchoolID(req.SchoolName, user.OrganizationID); err == nil && !nameUnchanged {
+	if schoolID, err := s.resolveSchoolID(req.SchoolName, user.OrganizationID); err == nil && !nameUnchanged && !s.domainManagedSchool(req.SchoolName, user) {
 		if schoolID == nil {
 			log.Printf("[Auth] school_id unresolved on profile update: user=%d organization=%d name=%q",
 				user.ID, user.OrganizationID, req.SchoolName)
@@ -220,4 +221,17 @@ func (s *AuthService) ResetPassword(token, newPassword string) error {
 func hashPasswordResetToken(plain string) string {
 	sum := sha256.Sum256([]byte(plain))
 	return hex.EncodeToString(sum[:])
+}
+
+// domainManagedSchool は、申告された学校名が、メールのドメインで所属を決める学校か。
+// 自己申告で別の学校の契約プランへ切り替えられるのを防ぐ（SOCAIAGENT-989）。いま入っている学校は除く。
+func (s *AuthService) domainManagedSchool(name string, user *models.User) bool {
+	if s.schoolRepo == nil || name == "" {
+		return false
+	}
+	school, err := s.schoolRepo.FindByName(name, user.OrganizationID)
+	if err != nil || school == nil || len(school.EmailDomainList()) == 0 {
+		return false
+	}
+	return user.SchoolID == nil || *user.SchoolID != school.ID
 }
