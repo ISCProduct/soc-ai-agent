@@ -146,3 +146,15 @@ func TestSchool_MarshalJSON_ContractFields(t *testing.T) {
 		t.Errorf("未設定の json = %s", string(b))
 	}
 }
+
+// 名前と契約を同時に送って名前が重複するときは、契約を保存しない（契約だけ保存された状態にしない）。
+func TestAdminSchoolController_Update_NameConflictDoesNotSaveContract(t *testing.T) {
+	ctrl, schoolRepo, repo := newContractCtrl()
+	schoolRepo.On("FindByID", uint(3)).Return(&models.School{ID: 3, OrganizationID: 7, Name: "学校"}, nil)
+	schoolRepo.On("ListNamesByOrganization", uint(7)).Return([]models.School{{ID: 3, Name: "学校"}, {ID: 4, Name: "別の学校"}}, nil)
+	ctx, _ := newSchoolJSONCtx(http.MethodPut, "/api/admin/schools/3", `{"name":"別の学校","plan":"standard"}`, "3")
+	testsupport.AssertStatus(t, ctrl.Update, ctx, http.StatusConflict)
+	if repo.saved != nil {
+		t.Fatalf("名前が通らないのに契約が保存された: %+v", repo.saved)
+	}
+}

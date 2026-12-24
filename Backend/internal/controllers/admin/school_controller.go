@@ -141,7 +141,13 @@ func (c *AdminSchoolController) Update(ctx echo.Context) error {
 	}
 	var updated any
 	// 契約は検証と重複の確認で失敗しやすいので先に保存する（失敗しても名前だけ変わった状態にしない）。
-	// 名前の保存は別のロックなので、名前だけが重複で失敗したときは契約が先に保存済みになる（ponytail: 1トランザクションに統合は必要になったら）
+	// 名前の保存は別のロックなので、確認と保存の間に割り込まれたときだけ、契約が先に保存済みになる（ponytail: 1トランザクションに統合は必要になったら）
+	// 名前も同時に変えるときは、契約を保存する前に名前が通るかを確かめる（契約だけ保存された状態を避ける）
+	if hasContract && req.Name != nil {
+		if err = c.schools.CheckName(ctx.Request().Context(), id, *req.Name); err != nil {
+			return mapSchoolError(err)
+		}
+	}
 	if hasContract {
 		if updated, err = c.orgs.UpdateSchool(ctx.Request().Context(), id, contract); err != nil {
 			return mapSchoolError(err)
