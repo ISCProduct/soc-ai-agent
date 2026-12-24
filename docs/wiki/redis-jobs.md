@@ -24,10 +24,10 @@ compose の `backend` サービスは `redis` に依存し、既定で `REDIS_UR
 - ユーザーグループは `app`（全コマンド・全キー・全チャンネル）と、無効にした `default` の2人。パスワードは `random_password.valkey_app_a` / `_b`（英数字48文字、ユーザーは両方を受け付け、URL には `valkey_app_active` の側を入れる）で、tfstate に平文で残るため state のアクセス権で守る
 - パラメータグループが無く noeviction は置けない。保存容量の上限（1GB）に達すると TTL 付きのキーだけを LRU で消し、消せなければ書き込みを OOM で拒否する。asynq のキューは TTL を持たないので黙って消えない。上限の75%で CloudWatch アラーム（`valkey-storage` / `valkey-ecpu`）が SNS に通知する
 - Serverless では `KEYS`・`CLIENT LIST`・`MEMORY` などが使えない。asynq の `Inspector.GetQueueInfo`（内部で `MEMORY USAGE`）は使わないこと。今使っているのは `GetTaskInfo` / `DeleteTask` と、`queue-stats`（下の「キューの状態を確かめる」）の `List*Tasks` だけ
-- 本番の同一タスク内 redis サイドカーは、下の切替で廃止する（全タスクで共有 Redis を正にするため）
+- 本番の同一タスク内 redis サイドカーは、下の切替で廃止した（全タスクで共有 Redis を正にするため。backend のタスク定義は `soc-backend` コンテナ1つで、`REDIS_URL` は `secrets` から渡る）
 - SG は backend タスクの SG からの 6379 のみ
 - #2809（SOCAIAGENT-820）のノード型（replication group）は本番に一度も apply されないまま Serverless に置き換え、定義も消した。本番はサイドカーから直接 Serverless へ移る
-- staging はこの対象外（別構成）
+- staging はこの対象外。EC2 上の docker compose で、同じインスタンスの `redis` コンテナ（`redis:7-alpine`）を使う
 
 ## 本番切替・ロールバック（サイドカー → Serverless。SOCAIAGENT-820 / 978）
 
@@ -112,7 +112,8 @@ Secrets Manager の version の置換は CD が止める対象なので、手元
 - ハンドラがエラーを返す → asynq が `MaxRetry` まで指数バックオフで再実行する（既定の遅延）。
 - 使い切る、または `asynq.SkipRetry` を包んで返す（壊れたペイロードなど直らない失敗）→ **archived**（DLQ 相当）へ移り、`Retention`（24時間）の間は残る。
 - archived は自動では再実行されない。確認は下の「キューの状態を確かめる」の `queue-stats` で行う。本番では `asynq` CLI・ダッシュボード（`asynq dash`）は使えない（Valkey へは backend タスクの SG からしか繋がらず ECS Exec も無効。`asynq dash` などが使う `GetQueueInfo` は Serverless で動かない）。再投入・削除の手段は本番には用意していない（`asynq.Inspector` の `RunTask` / `DeleteTask` を使うコードを別途書く必要がある）。
-- 監視: ログの `[queue] task failed type=... err=...` を検知対象にする。retry・archived の件数は `queue-stats` で確認する。
+  - ローカル・staging（同一インスタンス内の redis コンテナ）では `asynq dash` を使える
+- 監視: ログの `[queue] task failed type=... err=...` を検知対象にする。本番は `aws logs tail /ecs/soc-app/backend --since 1h --format short --filter-pattern '"[queue] task failed"'` で見る。retry・archived の件数は `queue-stats` で確認する。
 - 投入に失敗した（Redis 不通）場合は呼び出し側が従来の `go func` へフォールバックする（上のフォールバック節）。
 - ジョブは **冪等であること**が移行の条件。ペイロードは ID のみで、個人情報の本文は載せない（worker が DB から読む）。
 
