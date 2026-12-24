@@ -48,7 +48,6 @@ var studentDerivedFeatures = map[string]struct{}{
 	usagectx.FeatureChatSummary:       {},
 	usagectx.FeatureChatQuestion:      {},
 	usagectx.FeatureEmbedding:         {},
-	usagectx.FeatureAnalysisScoring:   {},
 	usagectx.FeatureInterviewTurn:     {},
 	usagectx.FeatureInterviewReport:   {},
 	usagectx.FeatureInterviewRealtime: {},

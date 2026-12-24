@@ -33,13 +33,17 @@ func (ScoutTemplate) TableName() string { return "scout_templates" }
 
 // Scout は企業から学生へのスカウト送信履歴。
 type Scout struct {
-	ID         uint   `gorm:"primaryKey" json:"id"`
-	CompanyID  uint   `gorm:"not null;index" json:"company_id"`
-	UserID     uint   `gorm:"not null;index" json:"user_id"`
-	TemplateID *uint  `json:"template_id,omitempty"`
-	SentBy     uint   `gorm:"not null" json:"sent_by"`
-	Message    string `gorm:"type:text;not null" json:"message"`
-	Status     string `gorm:"type:varchar(16);not null;default:'sent'" json:"status"`
+	ID         uint  `gorm:"primaryKey" json:"id"`
+	CompanyID  uint  `gorm:"not null;index" json:"company_id"`
+	UserID     uint  `gorm:"not null;index" json:"user_id"`
+	TemplateID *uint `json:"template_id,omitempty"`
+	// JobPositionID はスカウトに添えた自社の求人（SOCAIAGENT-1045、任意）。求人が物理削除されたら NULL。
+	JobPositionID *uint `json:"job_position_id,omitempty"`
+	// JobPosition は一覧で求人名を出すために読む（論理削除済みは読まれない）。応答には出さない。
+	JobPosition *CompanyJobPosition `gorm:"foreignKey:JobPositionID" json:"-"`
+	SentBy      uint                `gorm:"not null" json:"sent_by"`
+	Message     string              `gorm:"type:text;not null" json:"message"`
+	Status      string              `gorm:"type:varchar(16);not null;default:'sent'" json:"status"`
 	// ContactSharedAt は学生が承諾時に「この企業へメールアドレスを開示する」と同意した日時（SOCAIAGENT-897）。
 	// NULL は未同意。開示は取り消せないため、一度入れたら戻さない。
 	// 応答へは各 DTO で明示して出す（モデルをそのまま返して企業側へ漏らさない）。

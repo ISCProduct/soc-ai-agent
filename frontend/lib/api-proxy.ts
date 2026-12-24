@@ -1,7 +1,7 @@
 import { timingSafeEqual } from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { parseProxyResponse, type ParsedProxyResponse, type ProxyResponseData } from '@/lib/proxy-response'
-import { looksLikeHtml, userFacingApiMessage } from '@/lib/user-facing-error'
+import { isTermsConsentRequired, looksLikeHtml, TERMS_CONSENT_REQUIRED_CODE, TERMS_CONSENT_REQUIRED_MESSAGE, userFacingApiMessage } from '@/lib/user-facing-error'
 
 export interface ProxyErrorBody {
   error: string
@@ -12,6 +12,14 @@ export interface ProxyErrorBody {
 
 // バックエンドが AI の利用上限で止めたときの code。文言もそのまま利用者へ見せる。
 export const AI_BUDGET_EXCEEDED_CODE = 'ai_budget_exceeded'
+
+/** 各 BFF が独自の文言に整形する場合も、規約未同意のコードをクライアントに渡す。 */
+export function termsConsentErrorResponse(status: number, data: unknown): NextResponse | null {
+  if (status !== 403) return null
+  if (typeof data === 'string') data = parseProxyResponse(data, false)
+  if (!isTermsConsentRequired(status, data)) return null
+  return NextResponse.json({ error: TERMS_CONSENT_REQUIRED_MESSAGE, code: TERMS_CONSENT_REQUIRED_CODE, status }, { status })
+}
 
 /** AI の利用上限で止められた応答なら、利用者向けの文言を返す。 */
 export function aiBudgetExceededMessage(data: unknown): string | undefined {
@@ -139,6 +147,9 @@ export async function buildProxyJsonResponse(response: Response): Promise<NextRe
   if (response.ok) {
     return NextResponse.json(data, { status: response.status })
   }
+
+  const termsError = termsConsentErrorResponse(response.status, data)
+  if (termsError) return termsError
 
   const budgetMessage = aiBudgetExceededMessage(data)
   if (budgetMessage) {

@@ -1,6 +1,6 @@
 import { authService } from '@/lib/auth'
 import type { ConsultIntent } from '@/lib/career-consult'
-import { UserFacingApiError, userFacingApiMessage } from '@/lib/user-facing-error'
+import { isTermsConsentRequiredText, TermsConsentRequiredError, UserFacingApiError, userFacingApiMessage } from '@/lib/user-facing-error'
 
 const API_BASE = '/api'
 
@@ -103,6 +103,7 @@ export async function sendChatMessage(request: ChatRequest): Promise<ChatRespons
         if (!response.ok) {
             const errorText = await response.text().catch(() => '')
             console.error('[API] Chat error:', response.status, errorText.slice(0, 200))
+            if (isTermsConsentRequiredText(response.status, errorText)) throw new TermsConsentRequiredError()
             throw new UserFacingApiError(userFacingApiMessage(response.status, errorText), response.status)
         }
 
@@ -121,6 +122,7 @@ export async function getChatHistory(sessionId: string): Promise<ChatHistory[]> 
     if (!response.ok) {
         const errorText = await response.text().catch(() => '')
         console.error('[API] History error:', response.status, errorText.slice(0, 200))
+        if (isTermsConsentRequiredText(response.status, errorText)) throw new TermsConsentRequiredError()
         throw new UserFacingApiError(userFacingApiMessage(response.status, errorText), response.status)
     }
 

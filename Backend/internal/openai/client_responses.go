@@ -1,6 +1,7 @@
 package openai
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -78,6 +79,7 @@ type responsesRequest struct {
 	MaxOutputTokens int              `json:"max_output_tokens,omitempty"`
 	Temperature     *float32         `json:"temperature,omitempty"`
 	Text            any              `json:"text,omitempty"`
+	Stream          bool             `json:"stream,omitempty"`
 	Reasoning       any              `json:"reasoning,omitempty"`
 	Tools           []map[string]any `json:"tools,omitempty"`
 	ToolChoice      any              `json:"tool_choice,omitempty"`
@@ -753,4 +755,126 @@ func (cli *Client) attemptResponses(ctx context.Context, c *responsesCall) (cont
 		content, err = call(c.maxOutputTokens*2, c.format)
 	}
 	return content, false, err
+}
+
+// ResponsesJSONStreamWithMaxTokens は ResponsesJSONWithMaxTokens と同じ入力・JSON mode で、
+// Responses API を stream:true で呼ぶ（SOCAIAGENT-1026）。本文の差分（delta）が届くたびに onDelta を呼び、
+// 連結した全文を返す。入力ガード・使用量の記録・出力切れフラグは非ストリームと同じ。
+//
+// ストリームが失敗したら（接続・非2xx・途中切断・空応答）、既存の非ストリーム関数に1度だけ切り替える。
+// 形式落とし・温度の代替・再試行はそちらに任せ、ここには複製しない。
+// 切り替え後は onDelta を呼ばない（全文が揃ってから返るため）。
+func (cli *Client) ResponsesJSONStreamWithMaxTokens(ctx context.Context, systemPrompt, userPrompt string, temperature float32, maxOutputTokens int, onDelta func(string), modelOverride ...string) (string, error) {
+	if onDelta == nil {
+		return cli.ResponsesJSONWithMaxTokens(ctx, systemPrompt, userPrompt, temperature, maxOutputTokens, modelOverride...)
+	}
+	if err := cli.ensureText(); err != nil {
+		return "", err
+	}
+	guarded, err := guardInput(ctx, userPrompt)
+	if err != nil {
+		return "", err
+	}
+	if !strings.Contains(strings.ToLower(systemPrompt+guarded), "json") {
+		systemPrompt += "\n出力は JSON のみ。"
+	}
+	model := cli.DefaultModel
+	if len(modelOverride) > 0 && modelOverride[0] != "" {
+		model = modelOverride[0]
+	}
+	if strings.TrimSpace(model) == "" {
+		model = "gpt-4o-mini"
+	}
+
+	text, err := cli.streamResponsesJSON(ctx, systemPrompt, guarded, model, temperature, maxOutputTokens, onDelta)
+	if err == nil {
+		return text, nil
+	}
+	if ctx.Err() != nil {
+		return "", err
+	}
+	log.Printf("[openai] responses stream failed, falling back to non-stream (stream_fallback=1) model=%s: %s", model, truncateErrForLog(err))
+	return cli.ResponsesJSONWithMaxTokens(ctx, systemPrompt, userPrompt, temperature, maxOutputTokens, model)
+}
+
+// streamResponsesJSON はストリームを1回だけ読む。再試行はしない。
+func (cli *Client) streamResponsesJSON(ctx context.Context, systemPrompt, userPrompt, model string, temperature float32, maxOutputTokens int, onDelta func(string)) (string, error) {
+	payload := responsesRequest{
+		Model: model,
+		Input: []map[string]any{
+			{"role": "system", "content": []map[string]string{{"type": "input_text", "text": systemPrompt}}},
+			{"role": "user", "content": []map[string]string{{"type": "input_text", "text": userPrompt}}},
+		},
+		MaxOutputTokens: maxOutputTokens,
+		Temperature:     &temperature,
+		Text:            map[string]any{"format": map[string]string{"type": textFormatJSON}},
+		Stream:          true,
+	}
+	if isReasoningModel(model) {
+		payload.Reasoning = map[string]string{"effort": "low"}
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return "", err
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, responsesMaxTokensAttemptCap)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, cli.BaseURL()+"/responses", bytes.NewReader(body))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+cli.textKey)
+	req.Header.Set("Content-Type", "application/json")
+	start := time.Now()
+	resp, err := cli.httpClientFor("text", responsesMaxTokensAttemptCap).Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return "", &ResponsesAPIError{StatusCode: resp.StatusCode, Body: string(b)}
+	}
+
+	var sb strings.Builder
+	var final *responsesResponse
+	sc := bufio.NewScanner(resp.Body)
+	sc.Buffer(make([]byte, 0, 64*1024), 1<<20)
+	for sc.Scan() {
+		data, ok := strings.CutPrefix(sc.Text(), "data:")
+		if !ok {
+			continue
+		}
+		var ev struct {
+			Type     string            `json:"type"`
+			Delta    string            `json:"delta"`
+			Response responsesResponse `json:"response"`
+			Message  string            `json:"message"`
+		}
+		if err := json.Unmarshal([]byte(strings.TrimSpace(data)), &ev); err != nil {
+			continue
+		}
+		switch ev.Type {
+		case "response.output_text.delta":
+			sb.WriteString(ev.Delta)
+			onDelta(ev.Delta)
+		case "response.completed", "response.incomplete":
+			final = &ev.Response
+		case "response.failed", "error":
+			return "", fmt.Errorf("responses stream error: %s", ev.Message)
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return "", err
+	}
+	if final == nil {
+		return "", errors.New("responses stream ended without completion")
+	}
+	text := strings.TrimSpace(sb.String())
+	if text == "" {
+		return "", errors.New("empty response from responses api (stream)")
+	}
+	setOutputTruncated(ctx, final.IncompleteDetails.Reason == truncationReasonMaxTokens)
+	cli.recordResponsesUsage(ctx, payload, final.Usage, time.Since(start))
+	return text, nil
 }

@@ -24,6 +24,8 @@ export function ProfileSummaryCard({ user, name, targetLevel, schoolName, displa
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 2.5, flexWrap: 'wrap' }}>
           <Avatar
             src={user.avatar_url || undefined}
+            // 名前はすぐ横の見出しで読まれるので、アイコンは飾りとして読み上げない（SOCAIAGENT-1021）
+            alt=""
             sx={{ width: 72, height: 72, fontSize: '1.8rem', bgcolor: 'primary.main' }}
           >
             {!user.avatar_url && avatarLetter}
@@ -37,7 +39,7 @@ export function ProfileSummaryCard({ user, name, targetLevel, schoolName, displa
                 <Chip
                   label="GitHub連携済み"
                   size="small"
-                  sx={{ bgcolor: '#24292e', color: 'white', fontSize: '0.7rem' }}
+                  sx={{ bgcolor: '#24292e', color: 'white' }}
                 />
               )}
               {(targetLevel === '新卒' || targetLevel === '中途') && (

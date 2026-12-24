@@ -4,6 +4,7 @@ import { FormEvent, useCallback, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   Alert,
+  AlertTitle,
   Box,
   Button,
   Paper,
@@ -22,7 +23,9 @@ export default function CompanyPortalScoutTemplatesPage() {
   const router = useRouter()
   const [loading, setLoading] = useState(true)
   const [items, setItems] = useState<ScoutTemplate[]>([])
-  const [error, setError] = useState('')
+  // 一覧の取得の失敗（SOCAIAGENT-1015）。このときは「まだテンプレートがありません」も古い一覧も出さず、再読み込みだけを出す
+  const [loadError, setLoadError] = useState('')
+  const [retrying, setRetrying] = useState(false)
   const [title, setTitle] = useState('')
   const [body, setBody] = useState('')
   const [editingId, setEditingId] = useState<number | null>(null)
@@ -38,12 +41,21 @@ export default function CompanyPortalScoutTemplatesPage() {
     try {
       const res = await companyScoutService.listTemplates()
       setItems(res.items)
-      setError('')
+      setLoadError('')
     } catch (e) {
-      const detail = (e instanceof Error && e.message) || 'テンプレートを取得できませんでした'
-      setError(afterDelete ? `${detail} 削除は完了しています。ページを再読み込みしてください。` : detail)
+      const detail = (e instanceof Error && e.message) || '時間をおいて再読み込みしてください。'
+      setLoadError(afterDelete ? `${detail} 削除は完了しています。` : detail)
     }
   }, [])
+
+  const retryLoad = async () => {
+    setRetrying(true)
+    try {
+      await load()
+    } finally {
+      setRetrying(false)
+    }
+  }
 
   useEffect(() => {
     if (!companyAuthService.getStoredUser()) {
@@ -126,9 +138,18 @@ export default function CompanyPortalScoutTemplatesPage() {
         {'{{学生名}}'} と {'{{企業名}}'} は送信時に自動で入ります。
       </Typography>
 
-      {error && (
-        <Alert severity="error" sx={{ mb: 2 }}>
-          {error}
+      {loadError && (
+        <Alert
+          severity="error"
+          sx={{ mb: 2 }}
+          action={
+            <Button color="inherit" size="small" disabled={retrying} onClick={() => void retryLoad()}>
+              再読み込み
+            </Button>
+          }
+        >
+          <AlertTitle>テンプレートを取得できませんでした</AlertTitle>
+          <span>{loadError}</span>
         </Alert>
       )}
 
@@ -164,7 +185,8 @@ export default function CompanyPortalScoutTemplatesPage() {
         </Stack>
       </Box>
 
-      {items.length === 0 ? (
+      {/* 取得に失敗したときは「まだテンプレートがありません」と誤解させない。古い一覧も出さない */}
+      {loadError ? null : items.length === 0 ? (
         <Paper variant="outlined">
           <EmptyState
             title="まだテンプレートがありません"

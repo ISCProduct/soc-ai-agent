@@ -10,9 +10,12 @@ domain_name = "shukatsu-ai.jp"
 # 全工程共通のラベル。本文の更新時に同じリリースで変更する。
 # prompt_version  = "v2"
 # prompt_versions = { question_generation = "v2" }
-# 工程ごとのモデルの二層化（#1526）。空なら今までの既定。切り替える前に aibench で品質とコストを測る。
+# 工程ごとのモデルの二層化（#1526 / SOCAIAGENT-1040）。空なら今までの既定。
+# staging で明示して測る手順は docs/wiki/model-tiers.md「staging での明示設定と計測」を参照。
+# 切り替える前に aibench と print_model_tiers.py で品質・解決結果を記録する。
 # ai_model_premium = "gpt-4o"
 # ai_model_light   = "gpt-4o-mini"
+# 改善文だけ評価と同じ上位に戻すとき: es_improve_model = "gpt-4o"
 
 # 工程別の A/B 割当（#1976）。候補の本文を登録した版だけが有効。
 # prompt_ab = { score_evaluation = "v2:50,v3:50" }
@@ -75,6 +78,10 @@ service_secret_plain = "change-me-service-secret"
 # https://<backend_domain>/api/discord/interactions?backlog_token=<backlog_webhook_token>）
 # backlog_webhook_token       = "<openssl rand -hex 24 などで作る>"
 # discord_backlog_webhook_url = "https://discord.com/api/webhooks/<id>/<token>"
+
+# CloudWatch アラーム（本番・staging）の投稿先 Webhook URL（alarm_relay.tf）。秘密値なので tfvars には書かず
+# export TF_VAR_alarm_discord_webhook_url=... で渡す。未設定だとアラームは Discord に届かない。
+# alarm_discord_webhook_url = "https://discord.com/api/webhooks/<id>/<token>"
 
 # お問い合わせフォーム（SOCAIAGENT-895）の通知先。既定が無いので必ず指定する（カンマ区切り）
 contact_notify_emails = "<運営の受付アドレス>"

@@ -194,11 +194,9 @@ def _es_review_context(request: ESReviewRequest) -> _ESReviewContext:
         if request.company_context:
             context_docs = [request.company_context]
             context_source = "company_brief"
-            m.set_cached_context(
-                cache_key,
-                context_docs,
-                source="company_brief",
-                doc_type="es_review",
+            # es route は同期のまま。非同期化した cache 関数は _run_async で橋渡しする（SOCAIAGENT-1039）
+            m._run_async(
+                m.set_cached_context, cache_key, context_docs, "company_brief", "es_review"
             )
         else:
             # 一般の観点は常に、エンジニア向けは技術スタックがあるときだけ（観点ごとに別のキャッシュ）
@@ -213,7 +211,7 @@ def _es_review_context(request: ESReviewRequest) -> _ESReviewContext:
                 # 両方の観点とも、キーが無いときに同じ企業の別の役割の文書で代用しない。一般の観点が
                 # エンジニア向けの要約を拾うと、スタック無しの ES がそれを一般の企業情報として使うため。
                 # 無ければ Web Search に進む
-                docs = m.get_cached_context(keys[v], query=query, allow_company_fallback=False)
+                docs = m._run_async(m.get_cached_context, keys[v], query, False)
                 if docs:
                     parts[v] = docs
             missing = [v for v in views if v not in parts]
@@ -225,7 +223,7 @@ def _es_review_context(request: ESReviewRequest) -> _ESReviewContext:
                     for v, summary in summaries.items():
                         if summary:
                             parts[v] = [summary]
-                            m.set_cached_context(keys[v], [summary], source="web_search", doc_type="es_review")
+                            m._run_async(m.set_cached_context, keys[v], [summary], "web_search", "es_review")
                     searched = any(summaries.get(v) for v in missing)
                 except Exception as exc:
                     logger.warning("es review web search failed company=%s error=%s", safe_company_name, exc)

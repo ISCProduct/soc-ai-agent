@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"errors"
 	"os"
 	"strings"
@@ -196,7 +197,7 @@ func TestResendVerificationEmail_EnqueueFailureDoesNotLeak(t *testing.T) {
 // renewFailRepo は、RenewEmailVerification だけを失敗させる。
 type renewFailRepo struct{ *userRepoAuthStub }
 
-func (renewFailRepo) RenewEmailVerification(uint, string, time.Time) (bool, error) {
+func (renewFailRepo) RenewEmailVerification(context.Context, uint, string, time.Time) (bool, error) {
 	return false, errors.New("db down")
 }
 
@@ -250,7 +251,7 @@ func (r *verifiedAfterReadRepo) GetUserByEmail(email string) (*models.User, erro
 	}
 	snapshot := *u // 読んだ時点のコピー(未認証)
 	now := time.Now()
-	u.EmailVerifiedAt = &now // その直後に認証が完了した
+	r.user.EmailVerifiedAt = &now // その直後に、保存先(元の行)で認証が完了した
 	return &snapshot, nil
 }
 

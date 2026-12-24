@@ -49,6 +49,7 @@ from services.es_review import _iter_es_review, _run_es_review, count_es_chars  
 from services.hints import (  # noqa: F401
     _parse_hints_from_text,
     _run_hints_web_search,
+    _run_hints_web_search_async,
     _run_hints_web_search_pipeline,
 )
 from services.logging_setup import (

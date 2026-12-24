@@ -10,6 +10,7 @@ import {
   Card,
   CardContent,
   Chip,
+  Link as MuiLink,
   Stack,
   Tab,
   Tabs,
@@ -172,7 +173,7 @@ export default function PageContent() {
     return (
       <Box sx={{ minHeight: 'var(--student-content-height, 100dvh)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         <Stack spacing={2} alignItems="center">
-          <Typography variant="h5" fontWeight={700}>企業情報の取得に失敗しました</Typography>
+          <Typography variant="h5" component="h1" fontWeight={700}>企業情報の取得に失敗しました</Typography>
           <Typography color="text.secondary">ネットワークまたはサーバーエラーが発生しました</Typography>
           <Stack direction="row" spacing={1}>
             <Button variant="contained" onClick={() => void fetchCompanyDetail()}>
@@ -191,7 +192,7 @@ export default function PageContent() {
     return (
       <Box sx={{ minHeight: 'var(--student-content-height, 100dvh)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         <Stack spacing={2} alignItems="center">
-          <Typography variant="h5" fontWeight={700}>企業が見つかりません</Typography>
+          <Typography variant="h5" component="h1" fontWeight={700}>企業が見つかりません</Typography>
           <Button component={Link} href="/companies" startIcon={<ArrowBackIcon />} variant="contained" sx={{ minHeight: 44 }}>
             企業一覧へ戻る
           </Button>
@@ -227,7 +228,7 @@ export default function PageContent() {
               <Box sx={{ flex: 1, minWidth: 0 }}>
                 <Stack direction="row" spacing={1.5} alignItems="center" sx={{ mb: 0.5 }}>
                   <BusinessIcon color="primary" sx={{ fontSize: 36 }} />
-                  <Typography variant="h4" fontWeight={700} sx={{ wordBreak: 'break-word' }}>
+                  <Typography variant="h4" component="h1" fontWeight={700} sx={{ wordBreak: 'break-word' }}>
                     {company.name}
                   </Typography>
                 </Stack>
@@ -241,11 +242,22 @@ export default function PageContent() {
                 <Box sx={{ textAlign: { xs: 'left', sm: 'right' } }}>
                   <Stack direction="row" spacing={0.75} alignItems="center" justifyContent={{ sm: 'flex-end' }}>
                     <StarIcon sx={{ color: '#f59e0b' }} />
-                    <Typography variant="h5" fontWeight={700} color="primary.main">
+                    {/* 数値の表示で見出しではない（SOCAIAGENT-1021） */}
+                    <Typography variant="h5" component="p" fontWeight={700} color="primary.main">
                       {company.matchScore}%
                     </Typography>
                   </Stack>
-                  <Typography variant="body2" color="text.secondary">マッチ度</Typography>
+                  <Typography variant="body2" color="text.secondary">適合度</Typography>
+                  {/*
+                    SOCAIAGENT-1012: 推薦結果・お気に入りと同じ「適合度」と呼び、AI の推定であることを添える。
+                    文は推薦結果の説明（ResultsHeader）とそろえる。
+                  */}
+                  <Typography variant="caption" color="text.secondary" sx={{ display: 'block', maxWidth: 260, ml: { sm: 'auto' } }}>
+                    回答と希望条件から計算した参考値です。企業の良し悪しを決めるものではありません。
+                  </Typography>
+                  <MuiLink component={Link} href="/results" variant="caption">
+                    推薦結果でほかの企業と比べる
+                  </MuiLink>
                 </Box>
               )}
             </Stack>

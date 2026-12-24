@@ -24,7 +24,10 @@ var (
 	ErrScoutCooldown   = errors.New("scout cooldown active")
 	ErrScoutBlocked    = errors.New("scout blocked by student")
 	ErrScoutNotVisible = errors.New("student not visible for scout")
-	ErrScoutNotFound   = shared.ErrNotFound
+	// ErrScoutJobUnavailable は添えた求人が使えないとき（SOCAIAGENT-1045）。
+	// 他社・非公開・削除済み・存在しないを区別しない（求人 ID の有無を探らせない）。
+	ErrScoutJobUnavailable = errors.New("scout job position unavailable")
+	ErrScoutNotFound       = shared.ErrNotFound
 	// ErrScoutQuotaExceeded は企業ごとの日次・月次の送信上限に達したとき（SOCAIAGENT-694）。
 	ErrScoutQuotaExceeded = repository.ErrScoutQuotaExceeded
 )
@@ -66,7 +69,8 @@ type scoutStore interface {
 	LatestBetween(companyID, userID uint) (*models.Scout, error)
 	IsBlocked(userID, companyID uint) (bool, error)
 	BlockCompany(userID, companyID uint) error
-	ListBlockedCompanyIDs(userID uint) ([]uint, error)
+	// ListBlockedCompanies は学生本人のブロックを企業名つきで返す（SOCAIAGENT-1019）。
+	ListBlockedCompanies(ctx context.Context, userID uint) ([]repository.BlockedCompany, error)
 }
 
 type scoutVisibility interface {
@@ -81,10 +85,12 @@ type scoutUserReader interface {
 
 type scoutCompanyReader interface {
 	FindByID(id uint) (*models.Company, error)
+	// FindJobPositionByID は論理削除済みを返さない（repository.ErrNotFound）。
+	FindJobPositionByID(id uint) (*models.CompanyJobPosition, error)
 }
 
 type scoutMailer interface {
-	SendScoutOfferEmail(toEmail, studentName, companyName, message, appURL string) error
+	SendScoutOfferEmailContext(ctx context.Context, toEmail, studentName, companyName, message, appURL string) error
 }
 
 // scoutEmailJobs はスカウト通知メールの永続キュー（SOCAIAGENT-953）。
@@ -256,6 +262,8 @@ type SendScoutInput struct {
 	TemplateID uint
 	// Message を渡すとテンプレート差し込み結果を上書きできる（プレビュー確定文）。
 	Message string
+	// JobPositionID は添える自社の公開中の求人（任意、0 は添えない。SOCAIAGENT-1045）。
+	JobPositionID uint
 }
 
 type SendScoutResult struct {
@@ -344,13 +352,20 @@ func (s *ScoutService) Send(ctx context.Context, companyID, companyUserID uint, 
 		return nil, &shared.ValidationError{Message: "文面が長すぎます"}
 	}
 
+	// 求人の検証は保存より前。使えない求人ならスカウトを保存しない。
+	jobPositionID, err := s.publishedJobID(companyID, in.JobPositionID)
+	if err != nil {
+		return nil, err
+	}
+
 	scout := &models.Scout{
-		CompanyID:  companyID,
-		UserID:     in.UserID,
-		TemplateID: templateID,
-		SentBy:     companyUserID,
-		Message:    message,
-		Status:     models.ScoutStatusSent,
+		CompanyID:     companyID,
+		UserID:        in.UserID,
+		TemplateID:    templateID,
+		JobPositionID: jobPositionID,
+		SentBy:        companyUserID,
+		Message:       message,
+		Status:        models.ScoutStatusSent,
 	}
 	// 上限超過は保存・通知・メールより前に止まる（SOCAIAGENT-694）。
 	now := s.now()
@@ -381,6 +396,32 @@ func (s *ScoutService) Send(ctx context.Context, companyID, companyUserID uint, 
 	return &SendScoutResult{Scout: scout}, nil
 }
 
+// publishedJobID は添える求人が自社の公開中の求人なら ID を返す。jobID が 0 なら添えない（nil）。
+// 所有は認証済みの companyID と照合する。ログには企業 ID と求人 ID だけを残す。
+func (s *ScoutService) publishedJobID(companyID, jobID uint) (*uint, error) {
+	if jobID == 0 {
+		return nil, nil
+	}
+	job, err := s.companies.FindJobPositionByID(jobID)
+	if err != nil && !errors.Is(err, repository.ErrNotFound) {
+		return nil, fmt.Errorf("job position lookup: %w", err)
+	}
+	if err != nil || job == nil || job.CompanyID != companyID || !jobPublished(job) {
+		log.Printf("[ScoutService] 求人を添えられない company_id=%d job_position_id=%d", companyID, jobID)
+		return nil, ErrScoutJobUnavailable
+	}
+	id := job.ID
+	return &id, nil
+}
+
+// publishedJobTitle は一覧に出す求人名。送信後に非公開・削除になった求人は出さない（空）。
+func publishedJobTitle(job *models.CompanyJobPosition) string {
+	if !jobPublished(job) {
+		return ""
+	}
+	return job.Title
+}
+
 // sendOfferEmail はキューがあれば投入だけして返る（メール基盤の遅さで API を止めない）。
 // キューが無い・投入に失敗したときは今までどおり直接送る。
 func (s *ScoutService) sendOfferEmail(scoutID uint, student *models.User, companyName, message string) {
@@ -394,7 +435,7 @@ func (s *ScoutService) sendOfferEmail(scoutID uint, student *models.User, compan
 	if s.mailer == nil {
 		return
 	}
-	if err := s.mailer.SendScoutOfferEmail(student.Email, student.Name, companyName, message, s.mailAppURL()); err != nil {
+	if err := s.mailer.SendScoutOfferEmailContext(context.Background(), student.Email, student.Name, companyName, message, s.mailAppURL()); err != nil {
 		log.Printf("[ScoutService] メール送信失敗 scout_id=%d: %v", scoutID, err)
 	}
 }
@@ -454,11 +495,11 @@ func (s *ScoutService) DeliverScoutOffer(ctx context.Context, scoutID, userID ui
 	if err != nil {
 		return err
 	}
-	// メール送信は ctx を受けないので、打ち切られたジョブ（asynq の Timeout・停止）は送る前に止める。
+	// 打ち切られたジョブ（asynq の Timeout・停止）は送る前に止める。ctx は送信まで通す（冪等キーを含む。SOCAIAGENT-975）。
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return s.mailer.SendScoutOfferEmail(student.Email, student.Name, company.Name, message, s.mailAppURL())
+	return s.mailer.SendScoutOfferEmailContext(ctx, student.Email, student.Name, company.Name, message, s.mailAppURL())
 }
 
 type CompanyScoutView struct {
@@ -466,6 +507,8 @@ type CompanyScoutView struct {
 	StudentName string `json:"student_name"`
 	// StudentEmail は学生がこの企業へのメール開示に同意したスカウトだけ入る（SOCAIAGENT-897）。
 	StudentEmail string `json:"student_email,omitempty"`
+	// JobTitle は添えた求人が今も公開中のときだけ入る（SOCAIAGENT-1045）。
+	JobTitle string `json:"job_title,omitempty"`
 }
 
 // ContactShareEnabled はメール開示同意の機能が有効か。画面で同意欄を出すかの判定に使う。
@@ -541,6 +584,7 @@ func (s *ScoutService) ListCompanyScouts(ctx context.Context, companyID uint, li
 			Scout:        rows[i],
 			StudentName:  name,
 			StudentEmail: email,
+			JobTitle:     publishedJobTitle(rows[i].JobPosition),
 		})
 	}
 	return out, total, nil
@@ -549,6 +593,8 @@ func (s *ScoutService) ListCompanyScouts(ctx context.Context, companyID uint, li
 type StudentScoutView struct {
 	models.Scout
 	CompanyName string `json:"company_name"`
+	// JobTitle は添えた求人が今も公開中のときだけ入る（下書き・非公開・削除済みの求人名は出さない）。
+	JobTitle string `json:"job_title,omitempty"`
 }
 
 func (s *ScoutService) ListStudentScouts(userID uint, limit, offset int) ([]StudentScoutView, int64, error) {
@@ -571,7 +617,7 @@ func (s *ScoutService) ListStudentScouts(userID uint, limit, offset int) ([]Stud
 		if c, err := s.companies.FindByID(rows[i].CompanyID); err == nil && c != nil {
 			name = c.Name
 		}
-		out = append(out, StudentScoutView{Scout: rows[i], CompanyName: name})
+		out = append(out, StudentScoutView{Scout: rows[i], CompanyName: name, JobTitle: publishedJobTitle(rows[i].JobPosition)})
 	}
 	return out, total, nil
 }
@@ -686,6 +732,10 @@ func (s *ScoutService) BlockCompany(userID, companyID uint) error {
 	return s.store.BlockCompany(userID, companyID)
 }
 
-func (s *ScoutService) ListBlockedCompanyIDs(userID uint) ([]uint, error) {
-	return s.store.ListBlockedCompanyIDs(userID)
+// ListBlockedCompanies は学生本人がブロックした企業を、企業名つきでブロックした順に返す（SOCAIAGENT-1019）。
+func (s *ScoutService) ListBlockedCompanies(ctx context.Context, userID uint) ([]repository.BlockedCompany, error) {
+	if userID == 0 {
+		return nil, shared.ErrForbidden
+	}
+	return s.store.ListBlockedCompanies(ctx, userID)
 }

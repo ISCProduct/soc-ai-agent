@@ -4,13 +4,17 @@ patch("main.embed_texts") 互換のため実行時に main を参照する。
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import json
 import logging
 import os
 import threading
+import time
 from collections import OrderedDict
 from typing import List, Optional, Tuple
 
+from models import CompanyHintsResponse
 from services.chunking import split_and_embed
 from services.langchain_runtime import embedding_cache_fingerprint
 from vector_store import get_cached_documents, set_cached_documents
@@ -40,7 +44,7 @@ def _query_key(query: str) -> Tuple[str, str]:
     return (os.getenv("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small"), digest)
 
 
-def _query_embedding(query: str) -> List[float]:
+async def _query_embedding(query: str) -> List[float]:
     """クエリの埋め込み。同じモデル・同じ文は2回目から API を呼ばない。失敗は覚えない。"""
     import main as m
 
@@ -50,7 +54,7 @@ def _query_embedding(query: str) -> List[float]:
         if cached is not None:
             _query_embeddings.move_to_end(key)
             return cached
-    embedding = m.embed_texts([query])[0]
+    embedding = (await m.embed_texts([query]))[0]
     with _query_embeddings_lock:
         _query_embeddings[key] = embedding
         _query_embeddings.move_to_end(key)
@@ -65,7 +69,58 @@ def clear_query_embedding_cache() -> None:
         _query_embeddings.clear()
 
 
-def get_cached_context(
+# 面接ヒントの結果のキャッシュ（SOCAIAGENT-1030）。
+#
+# 同じ企業・職種・概要でも毎回 AI を呼んでいた。（サニタイズ前の企業名, 職種, 概要）の SHA-256 で
+# 覚え、2回目は AI も Chroma も呼ばずに返す。覚えるのは企業の面接傾向（style_tags / top_questions）
+# だけで、学生の情報は入らない。プロセス内だけで外へ出さない。
+# 概要ありは概要がキーに入るので変われば別キー。期限は、概要なしの経路で Chroma の中身が変わったとき用。
+# ponytail: プロセス内なのでタスク複数・再起動では当たりにくい。当たり率（hints done lru_hit）が低ければ共有キャッシュへ
+_HINTS_CACHE_MAX = 256
+_HINTS_CACHE_TTL_SEC = 6 * 60 * 60
+_hints_results: "OrderedDict[str, Tuple[float, CompanyHintsResponse]]" = OrderedDict()
+_hints_results_lock = threading.Lock()
+
+
+def hints_result_key(company_original: str, role_label: str, company_context: str) -> str:
+    """面接ヒントの結果のキー。入力の長さによらず固定長。JSON の配列にして組み合わせの衝突を避ける。"""
+    raw = json.dumps([company_original, role_label, company_context], ensure_ascii=False)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def get_hints_result(key: str) -> Optional[CompanyHintsResponse]:
+    """覚えた結果のコピー（cached=True）。無い・期限切れは None。"""
+    now = time.monotonic()
+    with _hints_results_lock:
+        entry = _hints_results.get(key)
+        if entry is None:
+            return None
+        stored_at, result = entry
+        if now - stored_at > _HINTS_CACHE_TTL_SEC:
+            del _hints_results[key]
+            return None
+        _hints_results.move_to_end(key)
+        return result.model_copy(update={"cached": True}, deep=True)
+
+
+def put_hints_result(key: str, result: CompanyHintsResponse) -> None:
+    """結果を覚える。空のヒント（失敗・打ち切り）は覚えず、次に取り直せるようにする。"""
+    if not result.style_tags and not result.top_questions:
+        return
+    with _hints_results_lock:
+        _hints_results[key] = (time.monotonic(), result.model_copy(update={"cached": False}, deep=True))
+        _hints_results.move_to_end(key)
+        while len(_hints_results) > _HINTS_CACHE_MAX:
+            _hints_results.popitem(last=False)
+
+
+def clear_hints_result_cache() -> None:
+    """テスト用。"""
+    with _hints_results_lock:
+        _hints_results.clear()
+
+
+async def get_cached_context(
         cache_key: str, query: str = "採用 価値観 求める人物像", allow_company_fallback: bool = True
 ) -> List[str]:
     """ベクトルDBからキャッシュ済みドキュメントを類似度順で最大 5 件取得する。
@@ -73,16 +128,18 @@ def get_cached_context(
     allow_company_fallback=False なら、職種（役割）が一致しないときに同じ企業の別の役割の文書で代用しない。
     """
     try:
-        query_emb = _query_embedding(query)
-        return get_cached_documents(
-            cache_key, query_emb, n_results=5, allow_company_fallback=allow_company_fallback
+        query_emb = await _query_embedding(query)
+        # Chroma(HttpClient) は同期でブロックするので、イベントループを止めないよう別スレッドで呼ぶ(SOCAIAGENT-1039)
+        return await asyncio.to_thread(
+            get_cached_documents,
+            cache_key, query_emb, n_results=5, allow_company_fallback=allow_company_fallback,
         )
     except Exception as exc:
         logger.exception("chromadb get failed key=%s error=%s", cache_key, exc)
         return []
 
 
-def set_cached_context(
+async def set_cached_context(
         cache_key: str,
         docs: List[str],
         source: str = "unknown",
@@ -99,10 +156,11 @@ def set_cached_context(
     if not docs:
         return
     try:
-        chunked, embeddings = split_and_embed(docs, m.embed_texts)
+        chunked, embeddings = await split_and_embed(docs, m.embed_texts)
         if not chunked.chunks:
             return
-        set_cached_documents(
+        await asyncio.to_thread(
+            set_cached_documents,
             cache_key, chunked.chunks, embeddings, source=source, doc_type=doc_type,
             context_type=context_type, groups=chunked.groups,
         )

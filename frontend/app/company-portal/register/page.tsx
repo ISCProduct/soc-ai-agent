@@ -13,6 +13,8 @@ import {
   Typography,
 } from '@mui/material'
 import { StudentThemeToggle } from '@/components/layout/StudentThemeToggle'
+import { TermsConsentField, useTermsConsent } from '@/components/auth/TermsConsentField'
+import { TermsVersionError } from '@/lib/terms'
 import {
   COMPANY_PASSWORD_MIN_LENGTH,
   companyAuthService,
@@ -28,9 +30,11 @@ export default function CompanyPortalRegisterPage() {
   const [confirmPassword, setConfirmPassword] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+  const consent = useTermsConsent()
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
+    if (!consent.canSubmit || loading) return
     setError('')
 
     const passwordError = validateNewPassword(password, confirmPassword)
@@ -50,9 +54,11 @@ export default function CompanyPortalRegisterPage() {
         name: name.trim(),
         email: email.trim(),
         password,
+        termsVersions: consent.versions,
       })
       router.push('/company-portal')
     } catch (err) {
+      if (err instanceof TermsVersionError) consent.reload()
       setError(err instanceof Error ? err.message : 'アカウントの作成に失敗しました')
       // 成功時は遷移するまで無効のままにして二重送信させない
       setLoading(false)
@@ -135,7 +141,8 @@ export default function CompanyPortalRegisterPage() {
               autoComplete="new-password"
               sx={{ mb: 3 }}
             />
-            <Button type="submit" fullWidth variant="contained" size="large" disabled={loading}>
+            <TermsConsentField consent={consent} disabled={loading} />
+            <Button type="submit" fullWidth variant="contained" size="large" disabled={loading || !consent.canSubmit}>
               アカウントを作成
             </Button>
           </Box>
