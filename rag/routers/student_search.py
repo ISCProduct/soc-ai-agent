@@ -6,6 +6,7 @@ Backend から呼ばれ、学生プロフィールのベクトル登録・検索
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 
@@ -73,13 +74,13 @@ class StudentQueryResponse(BaseModel):
 
 
 @router.post("/student-search/index")
-def student_index(request: StudentIndexRequest) -> dict:
+async def student_index(request: StudentIndexRequest) -> dict:
     """学生プロフィールをベクトル化して登録・更新する。"""
     try:
         # 埋め込みの使用量を集めて応答に載せる（SOCAIAGENT-1082）
         with usage_meter.metering() as meter:
-            embedding = embed_texts([request.text])[0]
-        upsert_student(request.user_id, request.text, embedding)
+            embedding = (await embed_texts([request.text]))[0]
+        await asyncio.to_thread(upsert_student, request.user_id, request.text, embedding)
     except HTTPException:
         raise
     except Exception as exc:
@@ -90,14 +91,14 @@ def student_index(request: StudentIndexRequest) -> dict:
 
 
 @router.post("/student-search/query", response_model=StudentQueryResponse)
-def student_query(request: StudentQueryRequest) -> StudentQueryResponse:
+async def student_query(request: StudentQueryRequest) -> StudentQueryResponse:
     """自然文クエリに意味的に近い学生を関連度順で返す。"""
     top_k = min(request.top_k, MAX_TOP_K)
     try:
         with usage_meter.metering() as meter:
-            embedding = embed_texts([request.query])[0]
+            embedding = (await embed_texts([request.query]))[0]
         min_score = request.min_score if request.min_score is not None else default_min_score()
-        hits = query_students(embedding, top_k, min_score)
+        hits = await asyncio.to_thread(query_students, embedding, top_k, min_score)
     except HTTPException:
         raise
     except Exception as exc:

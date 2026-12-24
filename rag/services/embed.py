@@ -6,13 +6,14 @@ patch("main.embed_texts") / patch("main.EMBED_MAX_RETRIES") 互換のため、
 """
 from __future__ import annotations
 
+import asyncio
+import inspect
 import logging
 import math
 import os
-import time
 from functools import lru_cache
 from types import SimpleNamespace
-from typing import List
+from typing import Any, List
 
 import openai
 import tiktoken
@@ -71,7 +72,20 @@ def _truncate_text(text: str, model: str) -> str:
     return text
 
 
-def embed_texts(texts: List[str]) -> List[List[float]]:
+async def _embed_documents(embeddings: Any, texts: List[str]) -> List[List[float]]:
+    """埋め込み本体を非同期で実行する（SOCAIAGENT-1039）。
+
+    LangChain の OpenAIEmbeddings は非同期の aembed_documents を持つので、あればそれを await する。
+    互換サーバや差し替え実装で同期しか無い場合は、asyncio.to_thread で別スレッドに逃がし、
+    イベントループ（と呼び出し元のリクエスト処理）を止めない。
+    """
+    aembed = getattr(embeddings, "aembed_documents", None)
+    if inspect.iscoroutinefunction(aembed):
+        return await aembed(texts)
+    return await asyncio.to_thread(embeddings.embed_documents, texts)
+
+
+async def embed_texts(texts: List[str]) -> List[List[float]]:
     import main as m
 
     embedding_model = os.getenv("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small")
@@ -83,18 +97,15 @@ def embed_texts(texts: List[str]) -> List[List[float]]:
     except ValueError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
-    # #994: FastAPIの同期routeはStarletteのスレッドプール(既定サイズに上限あり)で
-    # 実行されるため、ここのtime.sleepはイベントループ自体はブロックしないが、
-    # OpenAI側が不安定な間に同時リクエストが多いとプールを専有し得る。
-    # 暫定対応として、最大待機時間を明示的に上限で頭打ちにして
-    # 1リクエストあたりの専有時間を抑える運用でしのぐ。根本対応(非同期化)が必要に
-    # なったら、embed_texts自体をasync defにしてasyncio.sleepへ切り替え、
-    # 呼び出し元(company.py/cache.py等)もawaitするよう連鎖的に変更する。
+    # #994 / SOCAIAGENT-1039: 以前は同期の time.sleep で待っていたため、FastAPI の同期 route を
+    # 実行する Starlette のスレッドプール（既定サイズに上限あり）を、OpenAI 側が不安定な間に
+    # 専有し得た。非同期化して asyncio.sleep で待つことで、待機中はイベントループへ処理を返し、
+    # 他のリクエストを止めない。最大待機は引き続き上限で頭打ちにする。
     max_retry_wait_seconds = 5
     last_err: Exception = RuntimeError("embed_texts: no attempts made")
     for attempt in range(1, m.EMBED_MAX_RETRIES + 1):
         try:
-            vectors = embeddings.embed_documents(texts)
+            vectors = await _embed_documents(embeddings, texts)
             _record_embedding_usage(texts, embedding_model)
             return vectors
         except _PERMANENT_EMBED_ERRORS as exc:
@@ -110,7 +121,7 @@ def embed_texts(texts: List[str]) -> List[List[float]]:
                     wait,
                     exc,
                 )
-                time.sleep(wait)
+                await asyncio.sleep(wait)
     raise last_err
 
 
@@ -139,7 +150,7 @@ def cosine_similarity(a: List[float], b: List[float]) -> float:
     return dot / (math.sqrt(norm_a) * math.sqrt(norm_b))
 
 
-def retrieve_docs(docs: List[str], query: str) -> List[str]:
+async def retrieve_docs(docs: List[str], query: str) -> List[str]:
     """クエリに近いドキュメント上位を返す（LangChain Document + 埋め込み類似度）。"""
     import main as m
 
@@ -148,7 +159,7 @@ def retrieve_docs(docs: List[str], query: str) -> List[str]:
 
     # Document 化して LC 上の単位を揃える（本文は page_content）
     documents = [Document(page_content=doc) for doc in docs]
-    embeddings = m.embed_texts([d.page_content for d in documents] + [query])
+    embeddings = await m.embed_texts([d.page_content for d in documents] + [query])
     doc_embeddings = embeddings[:-1]
     query_embedding = embeddings[-1]
 

@@ -5,6 +5,7 @@ AI を呼ぶテストのダブルは、本物と同じく usage_meter.record を
 """
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -87,7 +88,7 @@ def test_embed_texts_records_tokens(monkeypatch):
     fake = MagicMock()
     fake.embed_documents.return_value = [[0.1], [0.2]]
     with patch.object(embed_mod, "get_embeddings", return_value=fake), usage_meter.metering() as meter:
-        embed_mod.embed_texts(["合成の文その一", "合成の文その二"])
+        asyncio.run(embed_mod.embed_texts(["合成の文その一", "合成の文その二"]))  # embed_texts は async（SOCAIAGENT-1039）
 
     rows = meter.by_model()
     assert len(rows) == 1
@@ -102,6 +103,6 @@ def test_embed_texts_local_provider_is_not_recorded(monkeypatch):
     fake = MagicMock()
     fake.embed_documents.return_value = [[0.1]]
     with patch.object(embed_mod, "get_embeddings", return_value=fake), usage_meter.metering() as meter:
-        embed_mod.embed_texts(["合成の文"])
+        asyncio.run(embed_mod.embed_texts(["合成の文"]))  # embed_texts は async（SOCAIAGENT-1039）
 
     assert meter.is_empty()
