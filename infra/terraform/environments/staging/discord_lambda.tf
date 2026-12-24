@@ -248,3 +248,23 @@ output "discord_interactions_endpoint" {
   description = "Discord Developer Portal の INTERACTIONS ENDPOINT URL に設定する値"
   value       = "https://${local.backend_domain}/api/discord/interactions"
 }
+
+# この Lambda の失敗（SOCAIAGENT-1067）。本番の起動トリガー・朝のリマインド・アラーム中継が乗っているので、
+# 停止中も常時有効にする。通知はこの Lambda 自身を通るため、Lambda が完全に壊れていると届かない
+# （alarm_email を併用すればメールにも届く）。
+resource "aws_cloudwatch_metric_alarm" "discord_lambda_errors" {
+  alarm_name          = "${var.project_name}-discord-lambda-errors"
+  comparison_operator = "GreaterThanThreshold"
+  evaluation_periods  = 1
+  metric_name         = "Errors"
+  namespace           = "AWS/Lambda"
+  period              = 300
+  statistic           = "Sum"
+  threshold           = 0
+  dimensions          = { FunctionName = aws_lambda_function.discord.function_name }
+  treat_missing_data  = "notBreaching"
+  alarm_description   = "Discord Lambda（本番の起動トリガー・リマインド・アラーム中継）が失敗した。ログ /aws/lambda/${var.project_name}-discord の [Scheduler] / [Reminder] / [Alarm] 行を見る"
+  alarm_actions       = [aws_sns_topic.alarms.arn]
+  ok_actions          = [aws_sns_topic.alarms.arn]
+  tags                = local.tags
+}
