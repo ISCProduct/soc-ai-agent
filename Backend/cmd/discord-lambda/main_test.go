@@ -67,7 +67,7 @@ func TestHandleScheduled_未設定ならエラーにする(t *testing.T) {
 
 func TestBacklogWebhook_クエリで振り分け未設定なら404(t *testing.T) {
 	// Backlog の Webhook は同じパスに backlog_token を付けて届く。中継が未設定なら 404 で、Discord の処理へは流さない
-	handler := newLambdaHandler(nil, nil, nil, nil)
+	handler := newLambdaHandler(nil, nil, nil, nil, nil)
 	raw := json.RawMessage(`{"httpMethod":"POST","path":"/api/discord/interactions","queryStringParameters":{"backlog_token":"x"},"body":"{}","isBase64Encoded":false}`)
 	resp, err := handler(context.Background(), raw)
 	if err != nil {
@@ -76,5 +76,33 @@ func TestBacklogWebhook_クエリで振り分け未設定なら404(t *testing.T)
 	b, _ := json.Marshal(resp)
 	if !strings.Contains(string(b), `"statusCode":404`) {
 		t.Fatalf("404 のはず: %s", b)
+	}
+}
+
+func TestDecodeSNSEvent(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  string
+		want bool
+	}{
+		{name: "SNSイベント", raw: `{"Records":[{"EventSource":"aws:sns","Sns":{"TopicArn":"arn:aws:sns:ap-northeast-1:123456789012:soc-stg-alarms","Message":"{}"}}]}`, want: true},
+		{name: "SNS以外のRecords", raw: `{"Records":[{"eventSource":"aws:sqs"}]}`},
+		{name: "ALBリクエスト", raw: `{"httpMethod":"POST","path":"/api/discord/interactions","body":"{}"}`},
+		{name: "スケジューラ", raw: `{"source":"prod-uptime-scheduler","workflow":"prod-uptime-scheduler.yml"}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, got := decodeSNSEvent(json.RawMessage(tt.raw)); got != tt.want {
+				t.Errorf("got %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestNewLambdaHandler_SNSは中継が未設定ならerror(t *testing.T) {
+	// ALB として 400 を返して成功扱いにすると、アラームが黙って消える
+	raw := json.RawMessage(`{"Records":[{"EventSource":"aws:sns","Sns":{"TopicArn":"arn:aws:sns:ap-northeast-1:123456789012:soc-stg-alarms","Message":"{}"}}]}`)
+	if _, err := newLambdaHandler(nil, nil, nil, nil, nil)(context.Background(), raw); err == nil {
+		t.Fatal("未設定を成功扱いにしてはいけない")
 	}
 }
