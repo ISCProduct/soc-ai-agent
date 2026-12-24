@@ -68,6 +68,10 @@ output "gha_staging_uptime_role_arn" {
   value = aws_iam_role.gha_staging_uptime.arn
 }
 
+output "waf_web_acl_arn" {
+  value = aws_wafv2_web_acl.prod.arn
+}
+
 output "alarm_topic_arn" {
   description = "アラームの SNS トピック。staging の alarm_relay.tf が Discord 中継 Lambda を購読させる（prod_alarm_topic_arn）"
   value       = aws_sns_topic.alarms.arn
