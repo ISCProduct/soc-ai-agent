@@ -393,7 +393,7 @@ export function useResultsData() {
       const res = await fetch('/api/chat/favorite', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authService.getUserFetchHeaders() },
-        body: JSON.stringify({ match_id: company.matchId }),
+        body: JSON.stringify({ match_id: company.matchId, favorited: true }),
       })
       if (res.ok) {
         setCompanies((prev) => prev.map((c) =>

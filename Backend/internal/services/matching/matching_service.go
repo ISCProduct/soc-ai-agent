@@ -521,9 +521,25 @@ func (s *MatchingService) GetTopMatches(ctx context.Context, userID uint, sessio
 	return s.matchRepo.FindTopMatchesByUserAndSession(userID, sessionID, limit)
 }
 
-// ToggleFavorite お気に入りをトグル
+// ToggleFavorite お気に入りをトグル（favorited 未指定の旧クライアント向けの互換経路）
 // userID を検証し、マッチングレコードの所有者のみが操作できることを保証する
 func (s *MatchingService) ToggleFavorite(matchID uint, userID uint) error {
+	if err := s.checkMatchOwner(matchID, userID); err != nil {
+		return err
+	}
+	return s.matchRepo.ToggleFavorite(matchID)
+}
+
+// SetFavorite お気に入りを指定値にする（冪等。SOCAIAGENT-1074）。所有者確認は ToggleFavorite と共通。
+func (s *MatchingService) SetFavorite(ctx context.Context, matchID uint, userID uint, favorited bool) error {
+	if err := s.checkMatchOwner(matchID, userID); err != nil {
+		return err
+	}
+	return s.matchRepo.SetFavorite(ctx, matchID, favorited)
+}
+
+// checkMatchOwner は match が無ければ shared.ErrNotFound、他人のものなら shared.ErrForbidden を返す。
+func (s *MatchingService) checkMatchOwner(matchID uint, userID uint) error {
 	match, err := s.matchRepo.FindByID(matchID)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
@@ -534,7 +550,7 @@ func (s *MatchingService) ToggleFavorite(matchID uint, userID uint) error {
 	if match.UserID != userID {
 		return shared.ErrForbidden
 	}
-	return s.matchRepo.ToggleFavorite(matchID)
+	return nil
 }
 
 // ListFavoriteCompanies は過去の診断を含め、お気に入り企業を1社1行で返す。
