@@ -56,6 +56,18 @@ func (r *InterviewSessionRepository) MarkFinishedIfInProgress(ctx context.Contex
 	return res.RowsAffected == 1, nil
 }
 
+// MarkStartedIfNotFinished は finished でないときだけ in_progress にして開始時刻を入れる。更新できたら true。
+// 開始の応答待ち中に終了が入っても、古い状態を保存して in_progress に戻さないため（SOCAIAGENT-1060）。
+func (r *InterviewSessionRepository) MarkStartedIfNotFinished(ctx context.Context, id uint, startedAt time.Time) (bool, error) {
+	res := r.db.WithContext(ctx).Model(&models.InterviewSession{}).
+		Where("id = ? AND status <> ? AND deleted_at IS NULL", id, "finished").
+		Updates(map[string]any{"status": "in_progress", "started_at": startedAt})
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected == 1, nil
+}
+
 func (r *InterviewSessionRepository) ListByUser(userID uint, limit int, offset int) ([]models.InterviewSession, error) {
 	var sessions []models.InterviewSession
 	query := r.db.Where("user_id = ?", userID).Order("created_at DESC, id DESC") // id で同じ時刻の並びを固定する（SOCAIAGENT-781）

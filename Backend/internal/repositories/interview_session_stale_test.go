@@ -76,3 +76,23 @@ func TestMarkFinishedIfInProgress(t *testing.T) {
 		})
 	}
 }
+
+// 開始の条件付き更新は finished の行を変えない（SOCAIAGENT-1060）。
+func TestMarkStartedIfNotFinished(t *testing.T) {
+	startedAt := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	const q = "UPDATE `interview_sessions` SET `started_at`=\\?,`status`=\\?,`updated_at`=\\? WHERE id = \\? AND status <> \\? AND deleted_at IS NULL"
+	for name, rows := range map[string]int64{"更新できたら true": 1, "finished なら false": 0} {
+		t.Run(name, func(t *testing.T) {
+			db, mock := newMockDB(t)
+			mock.ExpectBegin()
+			mock.ExpectExec(q).WithArgs(startedAt, "in_progress", sqlmock.AnyArg(), 7, "finished").WillReturnResult(sqlmock.NewResult(0, rows))
+			mock.ExpectCommit()
+
+			got, err := NewInterviewSessionRepository(db).MarkStartedIfNotFinished(context.Background(), 7, startedAt)
+
+			require.NoError(t, err)
+			assert.Equal(t, rows == 1, got)
+			assert.NoError(t, mock.ExpectationsWereMet())
+		})
+	}
+}
