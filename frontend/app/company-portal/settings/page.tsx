@@ -1,7 +1,6 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { useRouter } from 'next/navigation'
 import {
   Alert,
   Box,
@@ -25,13 +24,14 @@ import {
   Typography,
 } from '@mui/material'
 import { PageContainer } from '@/components/admin/PageContainer'
+import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { PageLoading } from '@/components/common/PageLoading'
 import { CalendarConnectionCard } from '@/components/company-portal/CalendarConnectionCard'
 import { MarkLabel } from '@/components/company-portal/MarkLabel'
 import { SchedulingHoursCard } from '@/components/company-portal/SchedulingHoursCard'
 import { memberMark, reviewMark } from '@/lib/company/marks'
-import { companyAuthService } from '@/lib/company/auth'
-import { redirectCompanyTermsConsent } from '@/lib/terms'
+import { useCompanyPortalAuth } from '@/lib/company/use-company-portal-auth'
+import { CompanyPortalAuthError } from '@/components/company-portal/CompanyPortalAuthError'
 import {
   companyNameChangeNotice,
   companyProfileService,
@@ -41,8 +41,10 @@ import {
   type ProfileUpdate,
 } from '@/lib/company/profile'
 
+// 確認・通知に出す呼び名。氏名が無ければ一覧に出しているメールを使う
+const memberLabel = (m: CompanyMember) => m.name || m.email
+
 export default function CompanyPortalSettingsPage() {
-  const router = useRouter()
   const [loading, setLoading] = useState(true)
   const [isOwner, setIsOwner] = useState(false)
   const [myUserId, setMyUserId] = useState<number | null>(null)
@@ -52,6 +54,8 @@ export default function CompanyPortalSettingsPage() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [saving, setSaving] = useState(false)
+  // 無効化の確認ダイアログで確認中の担当者。null なら閉じている
+  const [disableTarget, setDisableTarget] = useState<CompanyMember | null>(null)
 
   const [inviteOpen, setInviteOpen] = useState(false)
   // 招待の失敗はダイアログの中に出す（画面側の error だとダイアログの裏に隠れる）
@@ -87,26 +91,14 @@ export default function CompanyPortalSettingsPage() {
     }
   }, [])
 
+  const auth = useCompanyPortalAuth()
+  const me = auth.status === 'ready' ? auth.me : null
   useEffect(() => {
-    const stored = companyAuthService.getStoredUser()
-    if (!stored) {
-      router.replace('/company-portal/sign-in')
-      return
-    }
-    companyAuthService
-      .fetchMe()
-      .then((me) => {
-        setIsOwner(me.role === 'owner')
-        setMyUserId(me.company_user_id)
-        return load()
-      })
-      .catch((error: unknown) => {
-        if (redirectCompanyTermsConsent(error, router.replace)) return
-        companyAuthService.logout()
-        router.replace('/company-portal/sign-in')
-      })
-      .finally(() => setLoading(false))
-  }, [router, load])
+    if (!me) return
+    setIsOwner(me.role === 'owner')
+    setMyUserId(me.company_user_id)
+    void load().finally(() => setLoading(false))
+  }, [me, load])
 
   const saveProfile = async () => {
     setSaving(true)
@@ -149,17 +141,32 @@ export default function CompanyPortalSettingsPage() {
 
   const toggleDisabled = async (member: CompanyMember) => {
     setSaving(true)
+    setNotice('')
+    setError('')
     try {
       await companyProfileService.setDisabled(member.id, !member.disabled)
       await load()
+      setNotice(`${memberLabel(member)}さんを${member.disabled ? '有効' : '無効'}にしました`)
     } catch (e) {
       setError(e instanceof Error ? e.message : '変更できませんでした')
     } finally {
       setSaving(false)
+      setDisableTarget(null)
     }
   }
 
-  if (loading) {
+  if (auth.status === 'error') {
+    return (
+      <PageContainer maxWidth={960}>
+        <Typography variant="h4" component="h1" fontWeight="bold" sx={{ mb: 3 }}>
+          設定
+        </Typography>
+        <CompanyPortalAuthError message={auth.message} retry={auth.retry} />
+      </PageContainer>
+    )
+  }
+
+  if (auth.status === 'loading' || loading) {
     return <PageLoading message="設定を読み込んでいます..." />
   }
 
@@ -357,7 +364,8 @@ export default function CompanyPortalSettingsPage() {
                         size="small"
                         variant="outlined"
                         disabled={saving}
-                        onClick={() => void toggleDisabled(m)}
+                        // 無効化はアクセス停止なので確認する。有効に戻す操作は確認なし
+                        onClick={() => (m.disabled ? void toggleDisabled(m) : setDisableTarget(m))}
                       >
                         {m.disabled ? '有効にする' : '無効にする'}
                       </Button>
@@ -428,6 +436,18 @@ export default function CompanyPortalSettingsPage() {
           </Button>
         </DialogActions>
       </Dialog>
+
+      <ConfirmDialog
+        open={disableTarget !== null}
+        title={disableTarget ? `${memberLabel(disableTarget)}さんを無効にしますか？` : ''}
+        message="無効にすると、この担当者は企業ポータルにログインできなくなります。あとで「有効にする」で戻せます。"
+        confirmLabel="無効にする"
+        destructive
+        onConfirm={async () => {
+          if (disableTarget) await toggleDisabled(disableTarget)
+        }}
+        onCancel={() => setDisableTarget(null)}
+      />
     </PageContainer>
   )
 }

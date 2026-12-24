@@ -77,6 +77,40 @@ RAG_REVIEW_URL=http://rag-review:9000
 
 > **最小構成**: `OPENAI_API_KEY` のみ設定すれば、AI 機能を除くほとんどの機能が動作します。
 
+#### Google ログイン・Google カレンダー連携を使う場合（任意）
+
+ローカル開発では、本番・staging とは別の開発用 Google Cloud プロジェクト `shukatsu-ai-dev` の OAuth クライアント「ローカル開発（localhost）」を使います（本番の OAuth クライアントはローカルで使わない）。
+
+1. 管理者（大橋）が Google ドライブで学校アカウント宛てに共有した OAuth クライアントの JSON をダウンロードする。シークレットを含むので、公開チャンネル・Issue・PR には貼らず、`.env` に入れたらダウンロードしたファイルは削除する。開発用プロジェクトは学校の組織内だけに公開しているため、ログインにも学校アカウント（`@gn.iwasaki.ac.jp`）を使う（個人の Gmail ではログインできない）
+2. 受け取った JSON から `Backend/.env` に書き込む（値は画面に出ない）。
+
+   ```sh
+   python3 - path/to/client_secret_xxx.json <<'EOF'
+   import json, re, sys
+   web = json.load(open(sys.argv[1]))['web']
+   path = 'Backend/.env'
+   s = open(path).read()
+   for k, v in (('GOOGLE_CLIENT_ID', web['client_id']), ('GOOGLE_CLIENT_SECRET', web['client_secret'])):
+       line = f'{k}={v}'
+       s = re.sub(rf'^{k}=.*$', lambda _: line, s, flags=re.M) if re.search(rf'^{k}=', s, re.M) else s + f'\n{line}\n'
+   open(path, 'w').write(s)
+   print('GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET を更新しました')
+   EOF
+   ```
+
+3. Docker Compose で起動している場合は、バックエンドを作り直して読み込ませる: `docker compose up -d --no-deps app`
+4. `http://localhost:3000/login` の「Googleでログイン」から試す。`http://localhost:8080/api/auth/google` を直接開くと `error=auth_failed` になる（画面のボタンから渡す値が足りないため）。
+5. カレンダー連携はプロフィール設定の「Googleカレンダーと連携する」から試す。
+6. ローカルの DB に同じメールアドレスのパスワード登録アカウントが既にあると、Google ログインは `error=auth_failed` になる（既存アカウントへの自動の紐付けはしない仕様）。そのアカウントでログインしてから連携するか、別のアカウントで試す。
+
+開発用クライアントに登録しているのは次の URI だけなので、`BASE_URL` は `http://localhost:8080`（既定値）のまま使う。
+
+| 種類 | URI |
+|---|---|
+| JavaScript 生成元 | `http://localhost:3000` |
+| リダイレクト URI | `http://localhost:8080/api/auth/google/callback`（ログイン） |
+| リダイレクト URI | `http://localhost:8080/api/google-calendar/callback`（学生・企業のカレンダー連携） |
+
 ### フロントエンド（`frontend/.env.local`）
 
 ```sh
