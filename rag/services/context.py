@@ -31,19 +31,21 @@ def _gather_context(request: ReviewRequest) -> Tuple[List[str], str]:
         "interview_hints", safe_company_name, role_label, company_original=request.company_name
     )
 
+    # resume route は同期のまま（重い生成処理を持つ）なので、非同期化した cache 関数は
+    # _run_async（独立イベントループ）で橋渡しして呼ぶ（SOCAIAGENT-1039）。引数は位置で渡す。
     if request.company_context:
         docs = [request.company_context]
         # brief は別種類として書き、同じキーの取得済み求人情報・企業調査を上書きしない（SOCAIAGENT-740）
-        m.set_cached_context(
-            cache_key, docs, source="company_brief", doc_type="resume_review", context_type="brief"
+        m._run_async(
+            m.set_cached_context, cache_key, docs, "company_brief", "resume_review", "brief"
         )
         return docs, "company_brief"
 
     # キャッシュヒット: 即時返却（自キー→面接ヒント側キーの順で確認）
     try:
-        retrieved = m.get_cached_context(cache_key)
+        retrieved = m._run_async(m.get_cached_context, cache_key)
         if not retrieved:
-            retrieved = m.get_cached_context(hints_cache_key)
+            retrieved = m._run_async(m.get_cached_context, hints_cache_key)
     except Exception as exc:
         logger.error("get_cached_context failed error=%s", exc, exc_info=True)
         retrieved = None
@@ -56,11 +58,8 @@ def _gather_context(request: ReviewRequest) -> Tuple[List[str], str]:
             report = m.run_deep_research(safe_company_name, role_label)
             if report:
                 retrieved = [report]
-                m.set_cached_context(
-                    cache_key,
-                    retrieved,
-                    source="deep_research",
-                    doc_type="resume_review",
+                m._run_async(
+                    m.set_cached_context, cache_key, retrieved, "deep_research", "resume_review"
                 )
                 return retrieved, "deep_research"
             logger.warning("deep research returned empty result")
@@ -76,18 +75,12 @@ def _gather_context(request: ReviewRequest) -> Tuple[List[str], str]:
             summary = m._run_async(m._run_web_search_pipeline, safe_company_name, role_label)
             if summary:
                 retrieved = [summary]
-                m.set_cached_context(
-                    cache_key,
-                    retrieved,
-                    source="web_search",
-                    doc_type="resume_review",
+                m._run_async(
+                    m.set_cached_context, cache_key, retrieved, "web_search", "resume_review"
                 )
                 # 面接ヒント側でも同じ検索結果を再利用できるよう書き込む（Web検索の二重実行を防ぐ）
-                m.set_cached_context(
-                    hints_cache_key,
-                    retrieved,
-                    source="web_search",
-                    doc_type="interview_hints",
+                m._run_async(
+                    m.set_cached_context, hints_cache_key, retrieved, "web_search", "interview_hints"
                 )
                 return retrieved, "web_search"
             logger.warning("web search pipeline returned empty result company=%s", safe_company_name)

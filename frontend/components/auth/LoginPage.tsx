@@ -207,7 +207,7 @@ export function LoginPage({ onAuthSuccess, initialTab = 0, loginErrorCode = null
             ログイン・新規登録
           </Typography>
           <Typography variant="body2" align="center" color="text.secondary" sx={{ mb: 3 }}>
-            4万社から最適な企業を選定
+            4万社の中から、あなたに合いそうな企業を探せます
           </Typography>
 
           {loginErrorCode !== dismissedLoginErrorCode && loginErrorMessage && (
@@ -366,6 +366,16 @@ export function LoginPage({ onAuthSuccess, initialTab = 0, loginErrorCode = null
             <Typography variant="caption" color="text.secondary" sx={{ display: 'block', px: 0.5 }}>
               ゲストでは以下が利用できません: {GUEST_LIMITATIONS.join(' / ')}。
               あとからアカウント登録すると解放されます。
+            </Typography>
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', px: 0.5 }}>
+              教員・職員の方も、このページからログインできます。
+            </Typography>
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', px: 0.5 }}>
+              企業の採用担当者の方は{' '}
+              <Link href="/company-portal/sign-in" className="auth-link">
+                企業ポータルのログイン
+              </Link>
+              へ
             </Typography>
           </Box>
 
