@@ -1,30 +1,35 @@
 import { createTheme } from '@mui/material/styles'
-import { COMPANY_COLORS, COMPANY_HIGH_CONTRAST_COLORS, FONT_STACK_PROPORTIONAL } from '../design-tokens'
+import { COMPANY_COLORS, COMPANY_COLORS_HIGH_CONTRAST, FONT_STACK_PROPORTIONAL } from '../design-tokens'
 import { FOCUS_WIDTH, type StudentThemeMode } from '../student-theme'
 
 /**
  * 企業ポータルのテーマ。
  *
- * 学生画面の青でも管理画面の藍でもない。採用担当者が「次に何をするか」を
- * 読むための密度にし、角丸は業務画面として 4px に抑える。
+ * 案C の配色（白地・墨・藍＝主操作・朱＝止まっている/失敗）。採用担当者が
+ * 「次に何をするか」を読むための密度にし、角丸は業務画面として 4px に抑える。
+ *
+ * secondary・success・info も藍にして MUI 既定の紫・緑・水色を出さない。
+ * warning と error はどちらも朱で、見分けは文字とアイコンで付ける。
  */
 export function createCompanyMuiTheme(mode: StudentThemeMode = 'comfortable') {
   const highContrast = mode === 'high-contrast'
-  const colors = highContrast ? COMPANY_HIGH_CONTRAST_COLORS : COMPANY_COLORS
+  const colors = highContrast ? COMPANY_COLORS_HIGH_CONTRAST : COMPANY_COLORS
   const focusWidth = FOCUS_WIDTH[mode]
-  const focusRing = { outline: `${focusWidth}px solid ${colors.forest}`, outlineOffset: 2 }
+  const accent = { main: colors.primary, contrastText: colors.onPrimary }
+  const alert = { main: colors.alert, contrastText: colors.onPrimary }
+  const focusRing = { outline: `${focusWidth}px solid ${colors.focus}`, outlineOffset: 2 }
 
   return createTheme({
     palette: {
       mode: 'light',
-      primary: { main: colors.forest, contrastText: '#FFFFFF' },
-      secondary: { main: colors.amber, contrastText: '#FFFFFF' },
-      error: { main: colors.seal, contrastText: '#FFFFFF' },
-      warning: { main: colors.amber, contrastText: '#FFFFFF' },
-      success: { main: colors.forest, contrastText: '#FFFFFF' },
-      ...(highContrast && { info: { main: COMPANY_HIGH_CONTRAST_COLORS.info, contrastText: '#FFFFFF' } }),
-      background: { default: colors.ground, paper: colors.paper },
-      text: { primary: colors.ink, secondary: colors.muted },
+      primary: accent,
+      secondary: accent,
+      success: accent,
+      info: accent,
+      error: alert,
+      warning: alert,
+      background: { default: colors.ground, paper: colors.ground },
+      text: { primary: colors.ink, secondary: colors.inkSub },
       divider: colors.rule,
     },
     typography: {
@@ -96,7 +101,7 @@ export function createCompanyMuiTheme(mode: StudentThemeMode = 'comfortable') {
             fontWeight: 700,
             fontSize: '0.875rem',
             color: colors.ink,
-            backgroundColor: colors.ground,
+            backgroundColor: colors.cell,
             borderBottom: `1px solid ${colors.rule}`,
           },
           sizeSmall: { paddingTop: 12, paddingBottom: 12 },
@@ -106,7 +111,7 @@ export function createCompanyMuiTheme(mode: StudentThemeMode = 'comfortable') {
         styleOverrides: {
           body: { fontFamily: FONT_STACK_PROPORTIONAL, backgroundColor: colors.ground },
           '*:focus-visible': focusRing,
-          ...(highContrast && { '.auth-link': { color: colors.forest } }),
+          ...(highContrast && { '.auth-link': { color: colors.primary } }),
         },
       },
     },
