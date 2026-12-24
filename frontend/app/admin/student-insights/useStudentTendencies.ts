@@ -10,7 +10,7 @@ import { sendTeacherGuidance } from '@/lib/teacher-guidance'
 
 const TENDENCIES_ERROR = '傾向分析データの取得に失敗しました'
 const TENDENCIES_ERROR_OPTIONS = adminPermissionErrorOptions(
-  TENDENCIES_ERROR, '生徒の傾向分析を閲覧する権限がありません。',
+  TENDENCIES_ERROR, '学生の傾向分析を閲覧する権限がありません。',
 )
 
 export type GuidanceKind = 'low_match' | 'resume'
@@ -103,7 +103,7 @@ export function useStudentTendencies(email: string) {
   const conditions = [
     ...(query ? [`検索: ${query}`] : []),
     ...(inactiveOnly ? [`最近${INACTIVE_DAYS}日間、活動がない`] : []),
-    ...(lowMatchOnly ? [`マッチ度${LOW_MATCH_THRESHOLD}未満の応募がある`] : []),
+    ...(lowMatchOnly ? [`適合度${LOW_MATCH_THRESHOLD}未満の応募がある`] : []),
     ...(resumeNeedsAttentionOnly ? ['履歴書要対応'] : []),
   ]
 

@@ -21,7 +21,7 @@ type State = { kind: 'loading' } | { kind: 'error' } | { kind: 'ready'; rows: Ro
 
 const CONDITIONS = [
   { key: 'inactive', label: `最近${INACTIVE_DAYS}日間、活動がありません`, param: `inactive_days=${INACTIVE_DAYS}` },
-  { key: 'low_match', label: `マッチ度${LOW_MATCH_THRESHOLD}未満の企業への応募が進行中です`, param: 'low_match_only=true' },
+  { key: 'low_match', label: `適合度${LOW_MATCH_THRESHOLD}未満の企業への応募が進行中です`, param: 'low_match_only=true' },
   { key: 'resume', label: '履歴書が未提出か、見直しが必要です', param: 'resume_needs_attention_only=true' },
 ] as const
 
@@ -94,7 +94,7 @@ export function StudentsNeedingAttention({ schoolId }: { schoolId: SchoolScope }
             </Alert>
           ) : rows.length === 0 ? (
             <Typography variant="body2" color="text.secondary">
-              {`いま当てはまる学生はいません（最近${INACTIVE_DAYS}日間の未活動・低マッチの応募・履歴書の見直し）。生徒全体は傾向分析で確認できます。`}
+              {`いま当てはまる学生はいません（最近${INACTIVE_DAYS}日間の未活動・低マッチの応募・履歴書の見直し）。学生全体は傾向分析で確認できます。`}
             </Typography>
           ) : (
             <Stack divider={<Divider flexItem />} spacing={1.5}>
