@@ -104,6 +104,8 @@ func (s *AuthService) Register(req RegisterRequest, tenantOrgID uint, promoteGue
 	}
 	// 学園のホストでも、未確認のメールでは学園に入れない（既定組織で作り、メール認証の完了時に移す）
 	tenantOrgID = decision.OrgID
+	// メールのドメインで学校まで決まったときの学校（SOCAIAGENT-989）。決まらなければ従来の学校名で解決する
+	domainSchoolID := decision.SchoolID
 
 	// トークン検証
 	var claimCompanyID, claimSubmissionID *uint
@@ -169,7 +171,10 @@ func (s *AuthService) Register(req RegisterRequest, tenantOrgID uint, promoteGue
 		promoting = true
 	} else {
 		// 新規作成なので保つべき既存値は無い。解決できなければ nil のままにする。
-		newUserSchoolID, _ := s.resolveSchoolID(req.SchoolName, tenantOrgID)
+		newUserSchoolID := domainSchoolID
+		if newUserSchoolID == nil {
+			newUserSchoolID, _ = s.resolveSchoolID(req.SchoolName, tenantOrgID)
+		}
 		user = &models.User{
 			Email:                    req.Email,
 			Password:                 string(hashedPassword),

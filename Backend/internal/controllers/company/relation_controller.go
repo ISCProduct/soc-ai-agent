@@ -377,6 +377,10 @@ func (ctrl *CompanyRelationController) GetInterviewHints(ctx echo.Context) error
 	if err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, "Failed to fetch company")
 	}
+	// 部分一致で見つかった別企業の概要は、この企業の情報ではないので RAG にも応答にも渡さない
+	if !exact {
+		brief = ""
+	}
 	if err := usagectx.CheckAIBudget(ctx.Request().Context()); err != nil {
 		if errors.Is(err, usagectx.ErrAIBudgetExceeded) {
 			return httpapi.AIBudgetExceeded(ctx)
