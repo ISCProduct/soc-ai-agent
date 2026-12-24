@@ -56,7 +56,7 @@ func CurrentPlan() PlanID {
 // contractPlan は契約のplan文字列と終了日から有効なプランを返す。
 // 契約終了日が過去、またはplan文字列が不正/未設定なら ok=false。契約開始日は見ない（既存の挙動）。
 func contractPlan(planStr string, end *time.Time) (PlanID, bool) {
-	if end != nil && end.Before(time.Now()) {
+	if end != nil && isContractExpired(*end, time.Now()) {
 		return PlanFree, false
 	}
 	switch strings.ToLower(strings.TrimSpace(planStr)) {
@@ -98,6 +98,19 @@ func HigherPlan(a, b PlanID) PlanID {
 		return b
 	}
 	return a
+}
+
+// jst は契約日の暦日判定に使う。日本は夏時間が無いので tzdata 不要の固定オフセットで足りる。
+var jst = time.FixedZone("JST", 9*60*60)
+
+// isContractExpired は JST の今日が契約終了日より後なら true（終了日当日は有効, SOCAIAGENT-1070）。
+// end は DATE 列なので In() せず、読み出したロケーションでの Y/M/D をそのまま暦日とみなす。
+// now は JST に直してから Y/M/D を取るので、コンテナの TZ に依らない。
+func isContractExpired(end, now time.Time) bool {
+	endDay := time.Date(end.Year(), end.Month(), end.Day(), 0, 0, 0, 0, time.UTC)
+	n := now.In(jst)
+	today := time.Date(n.Year(), n.Month(), n.Day(), 0, 0, 0, 0, time.UTC)
+	return today.After(endDay)
 }
 
 func Can(plan PlanID, feature Feature) bool {

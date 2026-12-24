@@ -102,3 +102,50 @@ func TestHigherPlan(t *testing.T) {
 		}
 	}
 }
+
+// TestIsContractExpired は契約終了日当日（JST）を有料扱いにし、翌日 JST 0:00 から期限切れにする(SOCAIAGENT-1070)。
+// end は DATE 列の読み出しを模して UTC / JST の両ロケーションで作り、どちらでも同じ結果になることを確かめる。
+func TestIsContractExpired(t *testing.T) {
+	jst := time.FixedZone("JST", 9*60*60)
+	ends := map[string]time.Time{
+		"end=UTC": time.Date(2026, 3, 31, 0, 0, 0, 0, time.UTC),
+		"end=JST": time.Date(2026, 3, 31, 0, 0, 0, 0, jst),
+	}
+	cases := []struct {
+		name string
+		now  time.Time
+		want bool
+	}{
+		{"当日0:00 JSTは有料", time.Date(2026, 3, 31, 0, 0, 0, 0, jst), false},
+		{"当日8:59 JSTは有料", time.Date(2026, 3, 31, 8, 59, 0, 0, jst), false},
+		{"当日9:00 JSTは有料", time.Date(2026, 3, 31, 9, 0, 0, 0, jst), false},
+		{"当日23:59:59 JSTは有料", time.Date(2026, 3, 31, 23, 59, 59, 0, jst), false},
+		{"翌日0:00 JSTは期限切れ", time.Date(2026, 4, 1, 0, 0, 0, 0, jst), true},
+		{"翌日0:00 JSTをUTCで表しても期限切れ", time.Date(2026, 3, 31, 15, 0, 0, 0, time.UTC), true},
+		{"当日23:59 JSTをUTCで表しても有料", time.Date(2026, 3, 31, 14, 59, 0, 0, time.UTC), false},
+		{"前日は有料", time.Date(2026, 3, 30, 12, 0, 0, 0, jst), false},
+	}
+	for endName, end := range ends {
+		for _, tc := range cases {
+			t.Run(endName+"/"+tc.name, func(t *testing.T) {
+				if got := isContractExpired(end, tc.now); got != tc.want {
+					t.Fatalf("isContractExpired(%v, %v) = %v, want %v", end, tc.now, got, tc.want)
+				}
+			})
+		}
+	}
+}
+
+// SOCAIAGENT-1070: 学校の契約も終了日当日（JST）は有効、翌日から学園の契約に戻る。
+func TestEffectivePlan_SchoolEndDateInclusive(t *testing.T) {
+	pro := "pro"
+	now := time.Now().In(jst)
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	yesterday := today.AddDate(0, 0, -1)
+	if got := EffectivePlan(&pro, &today, "", nil); got != PlanPro {
+		t.Errorf("終了日が今日: got %s, want pro", got)
+	}
+	if got := EffectivePlan(&pro, &yesterday, "standard", nil); got != PlanStandard {
+		t.Errorf("終了日が昨日: got %s, want standard（学園へ戻る）", got)
+	}
+}
