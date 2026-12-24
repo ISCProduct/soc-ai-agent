@@ -379,7 +379,7 @@ describe('useInterviewSession の挙動', () => {
     unmount()
   })
 
-  it('セッション作成の応答前に終了したら、終了のまま留まり、作成されたセッションだけを閉じる（SOCAIAGENT-1060）', async () => {
+  it('セッション作成の応答前に終了したら、選択画面に戻ったまま留まり、作成されたセッションだけを閉じる（SOCAIAGENT-1060）', async () => {
     const create = deferred<FakeResponse>()
     route = (url) => (url.endsWith('/interviews') ? create.promise : undefined)
     const { result, unmount } = renderSession(fakeMedia())
@@ -387,12 +387,12 @@ describe('useInterviewSession の挙動', () => {
     let join: Promise<void> = Promise.resolve()
     await act(async () => { join = result.current.handleJoin() })
     await act(async () => { await result.current.handleStop() })
-    expect(setStatus).toHaveBeenLastCalledWith('finished')
+    expect(setStatus).toHaveBeenLastCalledWith('selection')
 
     await act(async () => { create.resolve(jsonResponse({ id: 5, status: 'created' })); await join })
     await flush()
 
-    expect(setStatus).toHaveBeenLastCalledWith('finished')
+    expect(setStatus).toHaveBeenLastCalledWith('selection')
     expect(setStatus).not.toHaveBeenCalledWith('connected')
     expect(calls.some(u => u.endsWith('/interviews/5/start'))).toBe(false)
     expect(calls.some(u => u.endsWith('/start-turn'))).toBe(false)
@@ -444,8 +444,9 @@ describe('useInterviewSession の挙動', () => {
     expect(after.some(u => /\/interviews\/1(\/|\?|$)/.test(u))).toBe(false)
     expect(after.filter(u => u.endsWith('/interviews/2/finish'))).toHaveLength(1)
     expect(result.current.report).toBeNull()
-    expect(result.current.reportStatus).toBe('pending')
-    expect(setStatus).toHaveBeenLastCalledWith('finished')
+    // セッションが無いので、レポート待ち(止まったままの進捗カード)にせず選択画面へ戻す
+    expect(result.current.reportStatus).toBe('idle')
+    expect(setStatus).toHaveBeenLastCalledWith('selection')
 
     unmount()
   })
@@ -465,7 +466,7 @@ describe('useInterviewSession の挙動', () => {
     await act(async () => { rejectCreate(new Error('network')); await join })
 
     expect(setStatus).not.toHaveBeenCalledWith('error')
-    expect(setStatus).toHaveBeenLastCalledWith('finished')
+    expect(setStatus).toHaveBeenLastCalledWith('selection')
     expect(result.current.errorMessage).not.toBe('network')
     expect((media.stopStream as jest.Mock).mock.calls.length).toBe(stopCalls)
 

@@ -452,10 +452,11 @@ export function useInterviewSession({
     const currentSession = sessionRef.current
     const currentUser = userRef.current
     if (!currentUser || !currentSession) {
+      // セッションが無い(接続中など)ならレポートは作られない。待ちにせず選択画面へ戻す
       setFinishFailed(false)
-      setStatus('finished')
-      setReportStatus('pending')
-      setErrorMessage(resolveFinishOutcomeMessage({ finishFailed: false, forced, limitReached }))
+      setReportStatus('idle')
+      setErrorMessage(null)
+      setStatus('selection')
       return
     }
 
