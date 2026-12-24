@@ -123,6 +123,7 @@ function fakeMedia(): InterviewMedia {
     stopAndCollectVideoBlob: jest.fn().mockResolvedValue(null),
     setMicEnabled: jest.fn(),
     setCameraEnabled: jest.fn(),
+    enableAllTracks: jest.fn(),
   } as unknown as InterviewMedia
 }
 
