@@ -1373,8 +1373,11 @@ GET /api/admin/audit-logs
 `terraform.tfvars` の `sentry_dsn` に値を入れる。空なら `InitSentry` が no-op に
 なるので、未設定のままでも起動はする。
 
-**CloudWatch アラーム** — SNS トピック `soc-app-alarms` 経由。
-`alarm_email` にアドレスを設定し、届いたメールで **Confirm するまで有効にならない**。
+**CloudWatch アラーム** — SNS トピック `soc-app-alarms` 経由で Discord の運用チャンネルへ届く。
+中継は staging の Lambda `soc-stg-discord`（`infra/terraform/environments/staging/alarm_relay.tf`）。
+投稿先は staging terraform の `alarm_discord_webhook_url`（秘密値。`TF_VAR_` で渡し、tfvars には書かない）。
+メール（`alarm_email`）も併用できる。メールは届いたメールで **Confirm するまで有効にならない**。
+確認は `aws cloudwatch set-alarm-state --alarm-name <名前> --state-value ALARM --state-reason test`（次の評価で元に戻る）。
 
 | アラーム | 条件 |
 | --- | --- |
@@ -1388,7 +1391,21 @@ GET /api/admin/audit-logs
 **staging のアラーム** — SNS トピック `soc-stg-alarms`（prod とは別）。
 `infra/terraform/environments/staging/alarms.tf` に、prod と同じ5本（`target-5xx` / `target-latency` /
 `rds-free-storage` / `rds-connections` / `rds-cpu`）を置く。しきい値と「停止中は鳴らさない」設計も prod と同じ。
-通知先は staging の `alarm_email`（空なら誰にも届かない）。反映は `terraform apply`（staging）で行う。
+通知先は本番と同じ Discord の運用チャンネル（同じ Lambda が中継し、通知に「staging」と出る）。反映は `terraform apply`（staging）で行う。
+
+**稼働監視**（`prod/alarms.tf` の後半、`prod/uptime_checks.tf`）— 名前が `soc-app-uptime-` で始まるアラームは
+稼働中だけ有効。`prod-uptime-scheduler.yml` が起動完了（backend の `/health` が 200）で有効にし、停止を始める前に無効にする。
+
+| アラーム | 条件 | 停止中 |
+| --- | --- | --- |
+| `uptime-be-healthy-hosts` / `uptime-fe-healthy-hosts` | TG の健全なターゲットが3分続けて0台 | 無効 |
+| `uptime-rag-running` | rag-review のタスクが3分続けて0台（ECS の CPU 指標の欠損） | 無効 |
+| `uptime-elb-502` / `uptime-elb-504` | ALB 自身の 502 / 504 が5分で5件超（503 は停止中の値なので対象外） | 無効 |
+| `uptime-ready-check`（us-east-1） | Route53 ヘルスチェックで `https://api.<domain>/ready` が3分続けて失敗 | 無効 |
+| EventBridge `soc-app-ecs-deploy-failed` | ECS の `SERVICE_DEPLOYMENT_FAILED` | 常時 |
+| `soc-stg-discord-lambda-errors`（staging） | Discord Lambda（起動トリガー・リマインド・アラーム中継）の Errors が5分で1件以上 | 常時 |
+
+有効/無効の確認: `aws cloudwatch describe-alarms --alarm-name-prefix soc-app-uptime- --query 'MetricAlarms[].[AlarmName,ActionsEnabled]'`（外形監視は `--region us-east-1` を付ける）。
 
 ### 設計上の要点: 計画停止中に鳴らさない
 

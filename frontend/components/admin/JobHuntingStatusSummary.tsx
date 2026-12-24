@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { Alert, Box, Button, Card, CardContent, Skeleton, Stack, Typography } from '@mui/material'
 import { authService } from '@/lib/auth'
-import { getAdminSchoolAccess } from '@/lib/admin/school-access'
+import type { SchoolScope } from '@/lib/admin/school-access'
 import { alertActionBelowOnXsSx } from '@/components/admin/StudentsNeedingAttention'
 import type { FunnelResponse, FunnelStage } from '@/components/admin/ConversionFunnelCard'
 
@@ -21,12 +21,9 @@ const TILE_STAGES: { stage: FunnelStage['stage']; label: string }[] = [
   { stage: 'offered', label: '内定がある学生' },
 ]
 
-async function loadTiles(): Promise<Tile[] | null> {
-  const access = await getAdminSchoolAccess()
-  // ponytail: 担当校が複数ある教員は先頭校だけを数える（StudentsNeedingAttention と同じ）。
-  const school = access.restricted ? access.schools[0]?.id : undefined
-  if (access.restricted && school === undefined) return null
-  const qs = school !== undefined ? `?school_id=${school}` : ''
+async function loadTiles(school: Exclude<SchoolScope, undefined>): Promise<Tile[] | null> {
+  if (school === 'none') return null
+  const qs = school === 'all' ? '' : `?school_id=${school}`
   const res = await fetch(`/api/admin/dashboard/funnel${qs}`, {
     headers: authService.getAdminFetchHeaders(),
     cache: 'no-store',
@@ -46,16 +43,18 @@ async function loadTiles(): Promise<Tile[] | null> {
 /**
  * 教員の入口の先頭に出す「就活状況」（SOCAIAGENT-679）。
  * 担当の学生数・応募した学生・内定がある学生を人数で出し、詳しい段階はダッシュボードのファネルへ送る。
+ * 数える学校は入口で選ぶ（SOCAIAGENT-1054）。学校が決まるまでは取得せず読み込み中のまま。
  */
-export function JobHuntingStatusSummary() {
+export function JobHuntingStatusSummary({ schoolId }: { schoolId: SchoolScope }) {
   const [state, setState] = useState<State>({ kind: 'loading' })
 
   const load = useCallback((isStale: () => boolean = () => false) => {
     setState({ kind: 'loading' })
-    loadTiles()
+    if (schoolId === undefined) return
+    loadTiles(schoolId)
       .then((tiles) => { if (!isStale()) setState(tiles ? { kind: 'ready', tiles } : { kind: 'empty' }) })
       .catch(() => { if (!isStale()) setState({ kind: 'error' }) })
-  }, [])
+  }, [schoolId])
 
   useEffect(() => {
     let stale = false

@@ -1,11 +1,13 @@
 """
 追加テスト: OpenAI 429 リトライ、キャッシュ例外ハンドリング、CrewAI モック
 """
-from unittest.mock import MagicMock, patch
+import asyncio
+from unittest.mock import AsyncMock, MagicMock, patch
 
 
 # rag をパスに追加は conftest.py が担当しているためここでは不要
 import main
+from tests.async_helpers import run_cache_set
 
 
 class TestEmbedTextsRetry429:
@@ -22,8 +24,8 @@ class TestEmbedTextsRetry429:
         with patch.dict("os.environ", {"OPENAI_API_KEY": "sk-test"}):
             with patch("services.embed.get_embeddings", return_value=mock_emb):
                 with patch("main.EMBED_MAX_RETRIES", 2):
-                    with patch("time.sleep"):
-                        result = main.embed_texts(["hello"])
+                    with patch("services.embed.asyncio.sleep", new_callable=AsyncMock):
+                        result = asyncio.run(main.embed_texts(["hello"]))
 
         assert result == [[0.9]]
         assert mock_emb.embed_documents.call_count == 2
@@ -32,13 +34,13 @@ class TestEmbedTextsRetry429:
 class TestCacheBehavior:
     def test_set_cached_context_handles_chromadb_exception(self):
         # embed / upsert が例外でも set_cached_context は例外を伝播させない
-        with patch("main.embed_texts", side_effect=Exception("chroma failure")):
-            main.set_cached_context("key", ["doc1"])  # should not raise
+        with patch("main.embed_texts", new=AsyncMock(side_effect=Exception("chroma failure"))):
+            run_cache_set("key", ["doc1"])  # should not raise
 
     def test_set_cached_context_ignores_empty_docs(self):
         # ドキュメントが空のときは早期リターンして何もしない
         # ここでは単に例外が出ないことを確認する
-        main.set_cached_context("key", [])
+        run_cache_set("key", [])
 
 
 class TestRunCrewAI:

@@ -8,6 +8,7 @@ import { BottomNavSpacer } from '@/components/common/BottomNavSpacer'
 import { CONTENT_MAX_WIDTH, UI } from '@/lib/design/tokens'
 import { createTextDiff, findUniqueTextRange } from './text-diff'
 import { readApiErrorMessage } from './api-error'
+import { consumeEsReviewStream } from './consume-es-review-stream'
 import { CHAR_LIMIT_MAX, CHAR_LIMIT_MIN, type CharLimitMode, type EsMode, type ReviewResult, type RewriteResult } from './types'
 import EsRewriteHeader from './components/EsRewriteHeader'
 import ModeToggle from './components/ModeToggle'
@@ -22,7 +23,7 @@ function ESRewriteContent() {
 
   const [mode, setMode] = useState<EsMode>('rewrite')
   const [originalText, setOriginalText] = useState('')
-  const [questionType, setQuestionType] = useState('学チカ')
+  const [questionType, setQuestionType] = useState('ガクチカ')
   // 設問文。同一設問の前回結果と突き合わせるキーになる(#1531)。
   // 種別だけだと「学チカ」と「ガクチカ」が別扱いになり、差分が永久に出ない。
   const [question, setQuestion] = useState('')
@@ -42,6 +43,9 @@ function ESRewriteContent() {
   // 実行時に使った上限。入力欄はあとから編集できるため結果と一緒に保持する
   const [requestedCharLimit, setRequestedCharLimit] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // 評価は出たが改善文をまだ待っている間（SOCAIAGENT-1041）
+  const [reviewImproving, setReviewImproving] = useState(false)
+  const [improveError, setImproveError] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
   // 「コピーしました」を戻すタイマー。アンマウント時に解除する
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -97,10 +101,12 @@ function ESRewriteContent() {
     const submittedText = originalText
     setLoading(true)
     setError(null)
+    setImproveError(null)
+    setReviewImproving(false)
     setReviewResult(null)
 
     try {
-      const res = await fetch('/api/es/review', {
+      const res = await fetch('/api/es/review/stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -115,11 +121,27 @@ function ESRewriteContent() {
       setReviewedCompany(companyName.trim())
       setReviewedOriginalText(submittedText)
       setRequestedCharLimit(charLimitInvalid ? null : parsedCharLimit)
-      setReviewResult(await res.json())
+
+      await consumeEsReviewStream(res, {
+        onEvaluation: (partial) => {
+          setReviewResult(partial)
+          setReviewImproving(true)
+        },
+        onComplete: (full) => {
+          setReviewResult(full)
+          setReviewImproving(false)
+          setImproveError(null)
+        },
+        onImproveError: (message) => {
+          setReviewImproving(false)
+          setImproveError(message)
+        },
+      })
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : '添削に失敗しました。再試行してください。')
     } finally {
       setLoading(false)
+      setReviewImproving(false)
     }
   }
 
@@ -166,8 +188,8 @@ function ESRewriteContent() {
         mode={mode}
         // 送信中に切り替えると、返ってきた結果やエラーが切り替え後の画面に混ざるため止める
         disabled={loading}
-        onSelectReview={() => { setMode('review'); setRewriteResult(null); setError(null) }}
-        onSelectRewrite={() => { setMode('rewrite'); setReviewResult(null); setError(null) }}
+        onSelectReview={() => { setMode('review'); setRewriteResult(null); setError(null); setImproveError(null) }}
+        onSelectRewrite={() => { setMode('rewrite'); setReviewResult(null); setError(null); setImproveError(null) }}
       />
 
       {/* Main */}
@@ -216,6 +238,8 @@ function ESRewriteContent() {
               anchoredFeedback={anchoredFeedback}
               copied={copied}
               onCopy={handleCopy}
+              improveLoading={reviewImproving}
+              improveError={improveError}
             />
           )}
 

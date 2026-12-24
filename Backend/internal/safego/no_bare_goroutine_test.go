@@ -40,6 +40,9 @@ var allowed = map[string]string{
 	// 読み上げを文ごとに同時に作る。panic を失敗として結果へ返す必要があり、
 	// safego.Go だと失敗が空の音声として扱われ、途中が欠けた音声をつなげてしまう。
 	"internal/openai/tts.go": "結果を返す goroutine（自前 recover 済み）",
+	// 職務経歴書レビューの採点を RAG レポートの中継と同時に走らせる（SOCAIAGENT-1025）。
+	// safego.Go だと panic 時に送信が飛び、受信側の <-scored が永久にブロックする。
+	"internal/services/resume/score_async.go": "結果を返す goroutine（自前 recover 済み）",
 }
 
 func TestNoBareGoroutine(t *testing.T) {

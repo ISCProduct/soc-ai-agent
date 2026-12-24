@@ -2,7 +2,7 @@ import type { FormatFinding } from '@/components/feedback/FormatFindingsSection'
 
 // ES添削・リライト画面で共有する型と定数（#2569 で page-content.tsx から分離）
 
-export const QUESTION_TYPES = ['志望動機', '自己PR', '学チカ', 'ガクチカ', 'その他']
+export const QUESTION_TYPES = ['志望動機', '自己PR', 'ガクチカ', 'その他']
 
 // RAG側 models.ES_TEXT_MAX_LENGTH と合わせる。
 // 10,000字だった頃は7,300字を超えた入力が必ず 422 になっていた（#1564）

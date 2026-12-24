@@ -1,6 +1,7 @@
 """企業ヒント・企業コンテキストエンドポイント。"""
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 
@@ -12,7 +13,8 @@ from models import (
     CompanyHintsRequest,
     CompanyHintsResponse,
 )
-from services.cache import get_hints_result, hints_result_key, put_hints_result
+from services import cache_metrics
+from services.cache import get_hints_result, hints_result_key, put_hints_result, warm_sibling_collections
 from services.chunking import split_and_embed
 from services.sanitize import _sanitize_company_name_for_query, _sanitize_job_title
 from vector_store import build_cache_key, upsert_by_doc_type
@@ -22,13 +24,13 @@ logger = logging.getLogger("main")
 router = APIRouter()
 
 
-def _write_hints_context(cache_key: str, company_context: str) -> None:
+async def _write_hints_context(cache_key: str, company_context: str) -> None:
     """概要を Chroma へ書く。応答の後（BackgroundTasks）で動き、失敗は応答に影響させずログに残す。"""
     import main as m
 
     started = time.monotonic()
     try:
-        m.set_cached_context(
+        await m.set_cached_context(
             cache_key,
             [company_context],
             source="company_brief",
@@ -43,7 +45,7 @@ def _write_hints_context(cache_key: str, company_context: str) -> None:
 
 
 @router.post("/company/hints", response_model=CompanyHintsResponse)
-def company_hints(request: CompanyHintsRequest, background_tasks: BackgroundTasks) -> CompanyHintsResponse:
+async def company_hints(request: CompanyHintsRequest, background_tasks: BackgroundTasks) -> CompanyHintsResponse:
     started = time.monotonic()
     # 入力値サニタイズ（#331: クエリインジェクション対策）
     safe_company_name = _sanitize_company_name_for_query(request.company_name)
@@ -61,7 +63,7 @@ def company_hints(request: CompanyHintsRequest, background_tasks: BackgroundTask
 
     # llm_ms は AI 単体ではなく、AI を含むヒント作成の時間。概要なしの経路では Chroma の検索も含む
     llm_started = time.monotonic()
-    result = _build_hints(request, safe_company_name, role_label, background_tasks)
+    result = await _build_hints(request, safe_company_name, role_label, background_tasks)
     put_hints_result(result_key, result)
     _log_hints_done(False, request.company_context, _ms_since(llm_started), started)
     return result
@@ -79,7 +81,7 @@ def _log_hints_done(lru_hit: bool, company_context: str, llm_ms: int, started: f
     )
 
 
-def _build_hints(
+async def _build_hints(
         request: CompanyHintsRequest, safe_company_name: str, role_label: str, background_tasks: BackgroundTasks,
 ) -> CompanyHintsResponse:
     import main as m
@@ -93,9 +95,16 @@ def _build_hints(
         "resume_review", safe_company_name, role_label, company_original=request.company_name
     )
 
+    # _parse_hints_from_text は同期で OpenAI を呼ぶ（ブロッキング）。async route のイベントループを
+    # 止めないよう別スレッドに逃がす（SOCAIAGENT-1039）。
+    async def parse_hints(text: str) -> CompanyHintsResponse:
+        return await asyncio.to_thread(
+            m._parse_hints_from_text, safe_company_name, role_label, text
+        )
+
     # Backend 共有 brief があれば Search せず構造化（Phase 1B）
     if request.company_context:
-        result = m._parse_hints_from_text(safe_company_name, role_label, request.company_context)
+        result = await parse_hints(request.company_context)
         # Chroma への書き込みは応答の後に回す（SOCAIAGENT-1030）。裏の企業調査と重なると書き込みが
         # 長く待たされ、応答がそのぶん遅れていた。書いた概要は、概要なしで呼ばれたときの検索に使われる。
         # 呼び出し元が先に切断しても BackgroundTasks は走る（tests/test_hints_speed.py で実サーバーで確認）
@@ -103,41 +112,47 @@ def _build_hints(
         return result
 
     # キャッシュヒット: そのまま構造化して返す（自キー→履歴書レビュー側キーの順で確認）
-    retrieved = m.get_cached_context(
+    retrieved = await m.get_cached_context(
         cache_key, query=f"{safe_company_name} 面接 よく聞かれる質問"
     )
     if not retrieved:
-        retrieved = m.get_cached_context(
+        retrieved = await m.get_cached_context(
             research_cache_key, query=f"{safe_company_name} 採用 求める人物像"
         )
     if retrieved:
-        result = m._parse_hints_from_text(safe_company_name, role_label, "\n\n".join(retrieved))
+        cache_metrics.record(cache_metrics.CACHE_HIT, safe_company_name, doc_type="interview_hints")
+        result = await parse_hints("\n\n".join(retrieved))
         # 受け取ったオブジェクトは書き換えず、コピーに印を付ける
         return result.model_copy(update={"cached": True})
+
+    cache_metrics.record(cache_metrics.CACHE_MISS, safe_company_name, doc_type="interview_hints")
 
     # 既定はキャッシュ強制。明示オプトイン時のみ Web Search
     research_text = ""
     if m.ALLOW_WEB_SEARCH_FALLBACK:
-        research_text = m._run_hints_web_search(safe_company_name, role_label) or ""
+        cache_metrics.record(cache_metrics.WEB_SEARCH_STARTED, safe_company_name, doc_type="interview_hints")
+        research_text = await m._run_hints_web_search_async(safe_company_name, role_label) or ""
         if research_text:
-            m.set_cached_context(
+            await m.set_cached_context(
                 cache_key, [research_text], source="web_search", doc_type="interview_hints"
             )
             # 履歴書レビュー側でも同じ検索結果を再利用できるよう書き込む（Web検索の二重実行を防ぐ）
-            m.set_cached_context(
+            await m.set_cached_context(
                 research_cache_key, [research_text], source="web_search", doc_type="resume_review"
             )
+            # ES添削・企業調査でも同じ企業なら再検索しないよう、別コレクションにも warm（既定オフ）
+            await warm_sibling_collections(safe_company_name, research_text, request.company_name)
     else:
         logger.info(
             "hints cache miss; web_search skipped company=%s (RAG_ALLOW_WEB_SEARCH_FALLBACK=false)",
             safe_company_name,
         )
 
-    return m._parse_hints_from_text(safe_company_name, role_label, research_text)
+    return await parse_hints(research_text)
 
 
 @router.post("/company/context", response_model=CompanyContextResponse)
-def upsert_company_context(request: CompanyContextRequest) -> CompanyContextResponse:
+async def upsert_company_context(request: CompanyContextRequest) -> CompanyContextResponse:
     """バックエンドが取得した求人情報・人物像をベクトルDBへ横断書き込みする。"""
     import main as m
 
@@ -149,7 +164,7 @@ def upsert_company_context(request: CompanyContextRequest) -> CompanyContextResp
 
     try:
         # トークン数で分割して chunk ごとに埋め込む（SOCAIAGENT-660）
-        chunked, embeddings = split_and_embed([request.content], m.embed_texts)
+        chunked, embeddings = await split_and_embed([request.content], m.embed_texts)
     except Exception as exc:
         logger.exception("company context embed failed company=%s error=%s", safe_company, exc)
         raise HTTPException(status_code=500, detail="embedding failed") from exc
@@ -165,20 +180,27 @@ def upsert_company_context(request: CompanyContextRequest) -> CompanyContextResp
     if not chunked.chunks:
         targets = []
     keys_updated = 0
-    for doc_type, role in targets:
-        upsert_by_doc_type(
-            company=safe_company,
-            role=role,
-            doc_type=doc_type,
-            docs=chunked.chunks,
-            embeddings=embeddings,
-            groups=chunked.groups,
-            source=source,
-            company_original=request.company_name,
-            # jobs と persona が同じキーで後勝ちにならないよう種類ごとに別文書にする（SOCAIAGENT-740）
-            context_type=raw_type,
-        )
-        keys_updated += 1
+    try:
+        for doc_type, role in targets:
+            # Chroma への書き込みは同期でブロックするので別スレッドで行う（SOCAIAGENT-1039）
+            await asyncio.to_thread(
+                upsert_by_doc_type,
+                company=safe_company,
+                role=role,
+                doc_type=doc_type,
+                docs=chunked.chunks,
+                embeddings=embeddings,
+                groups=chunked.groups,
+                source=source,
+                company_original=request.company_name,
+                # jobs と persona が同じキーで後勝ちにならないよう種類ごとに別文書にする（SOCAIAGENT-740）
+                context_type=raw_type,
+            )
+            keys_updated += 1
+    except Exception as exc:
+        # 書けていないのに 200 を返さない。本文は固定文（例外文・登録内容は出さない。SOCAIAGENT-1071）
+        logger.error("company context write failed company=%s error=%s", safe_company, type(exc).__name__)
+        raise HTTPException(status_code=503, detail="company context write failed") from exc
 
     logger.info(
         "company context upserted company=%s type=%s source=%s keys=%d chars=%d chunks=%d",
@@ -190,3 +212,13 @@ def upsert_company_context(request: CompanyContextRequest) -> CompanyContextResp
         context_type=request.context_type,
         keys_updated=keys_updated,
     )
+
+
+@router.get("/company/cache-metrics")
+def company_cache_metrics() -> dict:
+    """企業コンテキスト取得経路のヒット率・Web Search 実行率（SOCAIAGENT-1038）。
+
+    内部認証ミドルウェアの対象なので X-Internal-Token が要る。値はプロセスローカルの累計
+    （ECS では1タスク分）。タスク横断の率は `rag.company_context` のログを集計する。
+    """
+    return cache_metrics.snapshot()

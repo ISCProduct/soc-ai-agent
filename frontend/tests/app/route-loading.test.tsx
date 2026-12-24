@@ -34,7 +34,7 @@ const STUDENT_ROUTES: [route: string, message: string][] = [
   ['resume', '履歴書レビューを読み込み中...'],
   ['correlation-diagram', '企業相関図を読み込み中...'],
   // #2084 で足したもの
-  ['es-rewrite', 'ESリライト・添削を読み込み中...'],
+  ['es-rewrite', 'ES添削・リライトを読み込み中...'],
   ['company', '企業情報を読み込み中...'],
 ]
 

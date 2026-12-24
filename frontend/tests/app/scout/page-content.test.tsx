@@ -167,6 +167,7 @@ describe('学生のスカウト受信箱', () => {
       fireEvent.click(within(dialog).getByRole('button', { name: action === accept ? '承諾する' : 'ブロックする' }))
       expect(await within(dialog).findByRole('alert')).toHaveTextContent(message)
     } else {
+      fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '辞退する' }))
       expect(await screen.findByRole('alert')).toHaveTextContent(message)
     }
   })
@@ -186,11 +187,72 @@ describe('学生のスカウト受信箱', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'このスカウトを辞退' })).toBeEnabled())
 
     fireEvent.click(screen.getByRole('button', { name: 'このスカウトを辞退' }))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '辞退する' }))
     await waitFor(() => expect(decline).toHaveBeenCalledWith(1))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
 
     fireEvent.click(screen.getByRole('button', { name: 'この企業をブロック' }))
     fireEvent.click(await screen.findByRole('button', { name: 'ブロックする' }))
     await waitFor(() => expect(blockCompany).toHaveBeenCalledWith(8))
+  })
+
+  it('辞退は確認ダイアログを出し、キャンセルでは API を呼ばない（SOCAIAGENT-1008）', async () => {
+    render(<PageContent />)
+    fireEvent.click(await screen.findByRole('button', { name: 'このスカウトを辞退' }))
+    expect(decline).not.toHaveBeenCalled()
+    const dialog = await screen.findByRole('dialog', { name: 'このスカウトを辞退しますか？' })
+    expect(dialog).toHaveTextContent('デモ株式会社')
+    expect(dialog).toHaveTextContent('辞退すると元に戻せません。')
+    expect(within(dialog).getByRole('button', { name: 'キャンセル' })).toHaveFocus()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'キャンセル' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(decline).not.toHaveBeenCalled()
+  })
+
+  it('承諾済みでキャンセルしても表示は承諾済みのまま（SOCAIAGENT-1008）', async () => {
+    list.mockResolvedValue({ items: [{ ...scout(1, 'デモ株式会社'), status: 'accepted' }], total: 1, blocked_company_ids: [] })
+    render(<PageContent />)
+    fireEvent.click(await screen.findByRole('button', { name: 'このスカウトを辞退' }))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'キャンセル' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(decline).not.toHaveBeenCalled()
+    expect(screen.getByText('承諾')).toBeInTheDocument()
+  })
+
+  it('辞退の送信中はダイアログを閉じず、確定を連打しても1回しか呼ばない（SOCAIAGENT-1008）', async () => {
+    let resolveDecline: (v: { id: number; status: string }) => void = () => {}
+    decline.mockImplementation(() => new Promise((r) => { resolveDecline = r }))
+    render(<PageContent />)
+    fireEvent.click(await screen.findByRole('button', { name: 'このスカウトを辞退' }))
+    const dialog = await screen.findByRole('dialog')
+    const confirm = within(dialog).getByRole('button', { name: '辞退する' })
+    fireEvent.click(confirm)
+    fireEvent.click(confirm)
+    await waitFor(() => expect(decline).toHaveBeenCalledTimes(1))
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: '辞退する' })).toBeDisabled()
+    resolveDecline({ id: 1, status: 'declined' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('辞退を確定すると decline を1回呼んでダイアログを閉じる（SOCAIAGENT-1008）', async () => {
+    render(<PageContent />)
+    fireEvent.click(await screen.findByRole('button', { name: 'このスカウトを辞退' }))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '辞退する' }))
+    await waitFor(() => expect(decline).toHaveBeenCalledTimes(1))
+    expect(decline).toHaveBeenCalledWith(1)
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('承諾済みの辞退では、企業の画面から見えなくなることを確認文に含める（SOCAIAGENT-1008）', async () => {
+    list.mockResolvedValue({
+      items: [{ ...scout(1, 'デモ株式会社'), status: 'accepted', contact_shared_at: '2026-12-12T10:00:00Z' }],
+      total: 1,
+      blocked_company_ids: [],
+    })
+    render(<PageContent />)
+    fireEvent.click(await screen.findByRole('button', { name: 'このスカウトを辞退' }))
+    expect(await screen.findByRole('dialog')).toHaveTextContent('承諾済みですが、辞退すると')
   })
 
   it('処理中の行は承諾と辞退を同時に押せない', async () => {
