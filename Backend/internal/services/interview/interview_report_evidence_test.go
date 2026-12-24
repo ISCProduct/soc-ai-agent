@@ -290,19 +290,8 @@ func TestGenerateReport_EvidenceVerification(t *testing.T) {
 			wantTeacher:  genuineTeacherEvidence(),
 			why:          "教員向けの捏造では再生成が走っていない",
 		},
-		{
-			name: "受験者の発話が無ければ全項目が空になるがレポートは保存する",
-			utterances: []models.InterviewUtterance{
-				{Role: "ai", Text: "学生時代に力を入れたことを教えてください。"},
-			},
-			responses: []string{reportJSON(t, genuineEvidence(), genuineTeacherEvidence())},
-			wantCalls: reportGenerationAttempts,
-			wantEvidence: map[string]string{
-				"logic": "", "specificity": "", "ownership": "", "communication": "", "enthusiasm": "",
-			},
-			wantTeacher: map[string]string{"logic": "", "ownership": ""},
-			why:         "照合先が無いのに根拠を保存している、またはレポートごと落としている",
-		},
+		// 受験者の発話が0件のケースは SOCAIAGENT-1063 で LLM を呼ばずに止めるようにした
+		// （TestGenerateReport_NoValidAnswers）。
 	}
 
 	for _, tt := range tests {
