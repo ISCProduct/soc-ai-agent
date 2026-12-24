@@ -74,20 +74,20 @@ def es_review_stream(request: ESReviewRequest) -> StreamingResponse:
 
         sent_eval = False
         with usage_meter.metering() as meter:
-            ctx = _es_review_context(request)
-            gen = m._iter_es_review(
-                es_text=request.es_text,
-                question_type=request.question_type,
-                company_name=ctx.safe_company_name,
-                context_docs=ctx.context_docs,
-                company_context_source=ctx.context_source,
-                tech_stack=request.tech_stack,
-                char_limit=request.char_limit,
-                char_limit_mode=request.char_limit_mode,
-                include_feedback_items=request.include_feedback_items,
-                stream_evaluation=True,
-            )
             try:
+                ctx = _es_review_context(request)
+                gen = m._iter_es_review(
+                    es_text=request.es_text,
+                    question_type=request.question_type,
+                    company_name=ctx.safe_company_name,
+                    context_docs=ctx.context_docs,
+                    company_context_source=ctx.context_source,
+                    tech_stack=request.tech_stack,
+                    char_limit=request.char_limit,
+                    char_limit_mode=request.char_limit_mode,
+                    include_feedback_items=request.include_feedback_items,
+                    stream_evaluation=True,
+                )
                 while True:
                     phase, partial = next(gen)
                     if phase != "evaluation":

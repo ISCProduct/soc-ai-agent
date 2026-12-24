@@ -45,6 +45,7 @@ export default function ReviewResultPanel({
   improveLoading = false,
   improveError = null,
 }: Props) {
+  const showComparison = Boolean(reviewResult.improved_text) || reviewResult.improved_length_satisfied === false
   return (
     <Stack spacing={2}>
       {/* Score gauges */}
@@ -134,8 +135,22 @@ export default function ReviewResultPanel({
         </Paper>
       )}
 
+      {/* 改善文がまだ無い（評価だけ・改善文の失敗）ときも、指摘のリンク先になる原文は出す */}
+      {!showComparison && anchoredFeedback.length > 0 && (
+        <Paper elevation={0} sx={{ p: 3, borderRadius: 2, border: `1px solid ${UI.ruleSoft}`, bgcolor: UI.field }}>
+          <Typography variant="caption" component="p" sx={{ fontWeight: 700, mb: 1, color: UI.inkFaint }}>
+            元の文章
+          </Typography>
+          <HighlightedDiffText
+            segments={[{ text: reviewedOriginalText, kind: 'unchanged', start: 0, end: reviewedOriginalText.length }]}
+            anchors={anchoredFeedback}
+            ariaLabel="指摘箇所を示した元の文章"
+          />
+        </Paper>
+      )}
+
       {/* Before / After comparison */}
-      {(reviewResult.improved_text || reviewResult.improved_length_satisfied === false) && (
+      {showComparison && (
         <Paper elevation={0} sx={{ p: 3, borderRadius: 2, border: `1px solid ${UI.ruleSoft}`, bgcolor: UI.field }}>
           <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 2 }}>
             <Typography variant="h6" component="p" sx={{ fontWeight: 700 }}>改善後テキスト</Typography>

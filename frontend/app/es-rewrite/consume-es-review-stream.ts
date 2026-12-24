@@ -16,8 +16,10 @@ export async function consumeEsReviewStream(response: Response, handlers: Stream
 
   const reader = response.body.getReader()
   const decoder = typeof TextDecoder !== 'undefined' ? new TextDecoder() : null
-  const decodeBytes = (value: Uint8Array): string => {
-    if (decoder) return decoder.decode(value)
+  const decodeBytes = (value?: Uint8Array): string => {
+    // stream: true で文字の途中で切れたバイトを次のチャンクへ持ち越す。value なしは終端の flush
+    if (decoder) return value ? decoder.decode(value, { stream: true }) : decoder.decode()
+    if (!value) return ''
     let text = ''
     for (let i = 0; i < value.length; i += 1) text += String.fromCharCode(value[i])
     return text
@@ -28,9 +30,8 @@ export async function consumeEsReviewStream(response: Response, handlers: Stream
   try {
     while (true) {
       const { done, value } = await reader.read()
-      if (value) {
-        buffer += decodeBytes(value)
-      }
+      buffer += decodeBytes(value)
+      if (done) buffer += decodeBytes()
       const lines = buffer.split('\n')
       buffer = done ? '' : (lines.pop() ?? '')
 
