@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import logging
 import os
-from typing import Callable, Iterable, List, NamedTuple, Sequence, Tuple
+from typing import Awaitable, Callable, Iterable, List, NamedTuple, Sequence, Tuple
 
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
@@ -98,11 +98,14 @@ def chunk_documents(docs: Iterable[str]) -> ChunkedDocs:
     return ChunkedDocs(chunks, groups)
 
 
-def split_and_embed(
-    docs: Sequence[str], embed: Callable[[List[str]], List[List[float]]]
+async def split_and_embed(
+    docs: Sequence[str], embed: Callable[[List[str]], Awaitable[List[List[float]]]]
 ) -> Tuple[ChunkedDocs, List[List[float]]]:
-    """書き込み口の共通処理。分割して chunk ごとに埋め込む。書くものが無ければ埋め込みを呼ばない。"""
+    """書き込み口の共通処理。分割して chunk ごとに埋め込む。書くものが無ければ埋め込みを呼ばない。
+
+    embed は非同期（embed_texts）なので await する（SOCAIAGENT-1039）。
+    """
     chunked = chunk_documents(docs)
     if not chunked.chunks:
         return chunked, []
-    return chunked, embed(chunked.chunks)
+    return chunked, await embed(chunked.chunks)
