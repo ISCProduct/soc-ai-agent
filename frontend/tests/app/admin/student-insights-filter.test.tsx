@@ -70,7 +70,7 @@ test('教員入口のリンクで絞り込み済みで開くと、適用中の�
   const status = await screen.findByTestId('student-filter-indicator')
   await waitFor(() => expect(status).toHaveTextContent(`該当 ${FILTERED_TOTAL}人 / 全体 ${OVERALL_TOTAL}人`))
   expect(status).toHaveTextContent('絞り込み中')
-  expect(status).toHaveTextContent('マッチ度')
+  expect(status).toHaveTextContent('適合度')
   expect(status).toHaveTextContent('活動がない')
   expect(status).not.toHaveTextContent('履歴書要対応')
 })
