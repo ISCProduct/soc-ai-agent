@@ -62,6 +62,9 @@ export function ConversionFunnelCard({ adminEmail, schoolId }: Props) {
     const seq = ++requestSeq.current
     const isLatest = () => seq === requestSeq.current
     if (from && to && from > to) {
+      // 読み込み中に逆にしたとき、読み込み中の表示と前の期間の結果を残さない（SOCAIAGENT-1079）
+      setLoading(false)
+      setData(null)
       setError('開始日は終了日以前の日付にしてください')
       return
     }

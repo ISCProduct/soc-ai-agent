@@ -1,6 +1,6 @@
 """ES添削のWeb検索2回(一般/エンジニア)が同時実行されることのテスト(SOCAIAGENT-682)。"""
 import threading
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -11,8 +11,8 @@ from routers.es import es_review
 def _call(pipeline):
     run_review = MagicMock(return_value="ok")
     with patch("main._run_web_search_pipeline", pipeline), \
-         patch("main.get_cached_context", return_value=[]), \
-         patch("main.set_cached_context") as set_cache, \
+         patch("main.get_cached_context", new=AsyncMock(return_value=[])), \
+         patch("main.set_cached_context", new_callable=AsyncMock) as set_cache, \
          patch("main.ALLOW_WEB_SEARCH_FALLBACK", True), \
          patch("main._run_es_review", run_review):
         # エンジニア向けは技術スタックがあるときだけ足す（#2082）
@@ -61,7 +61,7 @@ def test_片方が例外ならコンテキストなしで続行する(failing_jo
     kwargs, set_cache = _call(pipeline)
     assert kwargs["context_docs"] == []
     assert kwargs["company_context_source"] == "none"
-    set_cache.assert_not_called()
+    set_cache.assert_not_awaited()
 
 
 def test_2回が同時に実行される():

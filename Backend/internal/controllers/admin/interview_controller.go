@@ -486,7 +486,11 @@ func (c *AdminInterviewController) ListSessions(ctx echo.Context) error {
 		companyID = &v
 	}
 
-	sessions, total, err := c.interviewService.ListAllSessionsAdmin(limit, offset, schoolID, companyID)
+	q, err := httpapi.NameQuery(ctx, "q")
+	if err != nil {
+		return err
+	}
+	sessions, total, err := c.interviewService.ListAllSessionsAdmin(limit, offset, schoolID, companyID, q)
 	if err != nil {
 		return httpapi.InternalError(err)
 	}
