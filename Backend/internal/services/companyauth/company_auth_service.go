@@ -421,7 +421,7 @@ func (s *CompanyUserService) EnsureCompanyAccess(companyUserID, companyID uint) 
 		return err
 	}
 	if user == nil || user.CompanyID != companyID {
-		return errors.New("forbidden")
+		return shared.ErrForbidden
 	}
 	return nil
 }

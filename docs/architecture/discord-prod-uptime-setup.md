@@ -391,8 +391,10 @@ GitHub Actions側（`prod-uptime-scheduler.yml`）は既存の `AWS_ACCESS_KEY_I
 `AWS_SECRET_ACCESS_KEY` シークレットを使用する。このIAMユーザーに
 `ssm:GetParameter`、`ecs:DescribeServices` / `ecs:UpdateService`、
 `rds:DescribeDBInstances` / `rds:StartDBInstance` / `rds:StopDBInstance`、
-`application-autoscaling:DescribeScalableTargets` / `RegisterScalableTarget`
-の権限が必要。
+`application-autoscaling:DescribeScalableTargets` / `RegisterScalableTarget`、
+稼働中だけ有効な監視アラームの切り替え用に `cloudwatch:DescribeAlarms` / `EnableAlarmActions` /
+`DisableAlarmActions` / `SetAlarmState`（対象は `arn:aws:cloudwatch:*:<アカウント>:alarm:soc-app-uptime-*`。
+外形監視のアラームは us-east-1 にある）の権限が必要。
 
 ## 動作確認
 
