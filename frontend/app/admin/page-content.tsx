@@ -13,13 +13,14 @@ import {
 } from '@mui/material'
 import { authService } from '@/lib/auth'
 import { useRequireAdminRole } from '@/app/admin/hooks/useRequireAdminRole'
-import { getAdminSchoolAccess, toSchoolAccessErrorMessage } from '@/lib/admin/school-access'
+import type { AdminSchoolAccess, SchoolAccessResolution, SchoolScope } from '@/lib/admin/school-access'
 import { visibleAdminNav } from '@/lib/admin/nav'
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader'
 import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContainer'
 import { StudentsNeedingAttention } from '@/components/admin/StudentsNeedingAttention'
 import { JobHuntingStatusSummary } from '@/components/admin/JobHuntingStatusSummary'
 import { InterviewVideoRetentionCard } from '@/components/admin/InterviewVideoRetentionCard'
+import { SchoolFilterSelect } from '@/components/admin/SchoolFilterSelect'
 
 type HubCard = {
   title: string
@@ -74,16 +75,22 @@ function AuthorizedPageContent({ isAdmin }: { isAdmin: boolean }) {
   const [companyCount, setCompanyCount] = useState<number | null>(null)
   const [restricted, setRestricted] = useState<boolean | null>(null)
   const [accessError, setAccessError] = useState<string | null>(null)
+  // 就活状況・対応が必要な学生を数える学校（SOCAIAGENT-1054）。学校アクセスの取得は SchoolFilterSelect が行う。
+  const [access, setAccess] = useState<AdminSchoolAccess | null>(null)
+  const [schoolId, setSchoolId] = useState<number | undefined>(undefined)
+
+  const onSchoolResolved = (result: SchoolAccessResolution) => {
+    if (result.ok) {
+      setAccess(result.access)
+      setRestricted(result.access.restricted)
+    } else {
+      setAccessError(result.error)
+      setRestricted(true)
+    }
+  }
 
   useEffect(() => {
     const load = async () => {
-      try {
-        const access = await getAdminSchoolAccess()
-        setRestricted(access.restricted)
-      } catch (error: unknown) {
-        setAccessError(toSchoolAccessErrorMessage(error))
-        setRestricted(true)
-      }
       try {
         const companiesRes = await fetch('/api/admin/companies', {
           headers: authService.getAdminFetchHeaders(),
@@ -98,6 +105,15 @@ function AuthorizedPageContent({ isAdmin }: { isAdmin: boolean }) {
   }, [])
 
   const isPlatform = restricted === false
+  // 学校の解決前は undefined（カードは取得しない）
+  const scope: SchoolScope = !access
+    ? undefined
+    : access.restricted && access.schools.length === 0
+      ? 'none'
+      : schoolId ?? (access.restricted ? undefined : 'all')
+  const scopeName = typeof scope === 'number'
+    ? access?.schools.find((s) => s.id === scope)?.name
+    : scope === 'all' ? '全学校' : undefined
   const title = isPlatform ? 'システム管理メニュー' : '学校運営・教員メニュー'
   const description = isPlatform
     ? 'プラットフォーム横断の設定・監視・バッチ操作を行います。'
@@ -120,8 +136,21 @@ function AuthorizedPageContent({ isAdmin }: { isAdmin: boolean }) {
       )}
 
       {/* 教員の入口は「就活状況 → 対応が必要な学生 → メニュー」の順（school-career-ui-design §5 / SOCAIAGENT-679） */}
-      <JobHuntingStatusSummary />
-      <StudentsNeedingAttention />
+      {/* 学校アクセスの取得に失敗したときは上の警告だけを出し、カードは取得しない */}
+      {!accessError && (
+        <>
+          <Box
+            sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1.5, mb: 1 }}
+          >
+            <SchoolFilterSelect value={schoolId} onChange={setSchoolId} onResolved={onSchoolResolved} />
+            {scopeName && (
+              <Typography variant="body2" color="text.secondary">{`対象: ${scopeName}`}</Typography>
+            )}
+          </Box>
+          <JobHuntingStatusSummary schoolId={scope} />
+          <StudentsNeedingAttention schoolId={scope} />
+        </>
+      )}
       <InterviewVideoRetentionCard />
 
       <Typography variant="h6" component="h2" sx={{ mt: 1, mb: 1.5 }}>

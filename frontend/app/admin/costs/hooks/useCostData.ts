@@ -41,7 +41,10 @@ export function useCostData(adminEmail: string, dailyDays: DayRange, breakdownAx
   useEffect(() => {
     if (!adminEmail) return
 
-    const options = { headers: { 'X-Admin-Email': adminEmail } }
+    // 条件を続けて変えたとき、古い要求の応答で表示を上書きしないよう、前の要求は中断して結果を捨てる（SOCAIAGENT-1079）
+    const controller = new AbortController()
+    const { signal } = controller
+    const options = { headers: { 'X-Admin-Email': adminEmail }, signal }
 
     async function fetchCosts() {
       setLoading(true)
@@ -54,6 +57,7 @@ export function useCostData(adminEmail: string, dailyDays: DayRange, breakdownAx
           fetch(`/api/admin/costs/breakdown?by=${breakdownAxis}&days=${dailyDays}`, options),
         ])
         const [sumData, dailyData, monthlyData, breakdownData] = await Promise.all(responses.map(readCostJson))
+        if (signal.aborted) return
         const failure =
           costErrorMessage(sumData) ||
           costErrorMessage(dailyData) ||
@@ -71,14 +75,18 @@ export function useCostData(adminEmail: string, dailyDays: DayRange, breakdownAx
           breakdown: (breakdownData.breakdown as BreakdownRow[] | undefined) ?? [],
         })
       } catch (e: unknown) {
+        if (signal.aborted) return
         setError(e instanceof Error ? e.message : '取得に失敗しました')
       } finally {
-        setLoading(false)
-        setLoadedOnce(true)
+        if (!signal.aborted) {
+          setLoading(false)
+          setLoadedOnce(true)
+        }
       }
     }
 
     void fetchCosts()
+    return () => controller.abort()
   }, [adminEmail, dailyDays, breakdownAxis])
 
   return {

@@ -5,9 +5,11 @@
 """
 import json
 import re
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+
+from tests.async_helpers import async_fn_from_sync, make_run_async_stub
 from fastapi import HTTPException
 
 from models import ESReviewRequest
@@ -593,10 +595,15 @@ def test_router_reports_context_source(
     """/es/review が企業コンテキストの取得元を _run_es_review へ渡し、レスポンスへ載せる(L3)。"""
     import main
 
-    monkeypatch.setattr(main, "set_cached_context", MagicMock())
-    monkeypatch.setattr(main, "get_cached_context", MagicMock(return_value=cached))
+    monkeypatch.setattr(main, "set_cached_context", AsyncMock())
+    monkeypatch.setattr(main, "get_cached_context", AsyncMock(return_value=cached))
     monkeypatch.setattr(main, "ALLOW_WEB_SEARCH_FALLBACK", web_search_enabled)
-    monkeypatch.setattr(main, "_run_async", MagicMock(return_value=web_summary))  # 1本ごとに要約の文字列を返す
+    monkeypatch.setattr(main, "embed_texts", AsyncMock(return_value=[[0.1]]))
+    monkeypatch.setattr(
+        main,
+        "_run_async",
+        make_run_async_stub(default_return=web_summary),
+    )  # Web Search 要約だけスタブ。cache は本物に通す
     fake = MagicMock(side_effect=lambda **kwargs: _fake_review_response(
         kwargs["company_context_source"]
     ))
@@ -621,7 +628,7 @@ def test_router_without_company_name_reports_none(monkeypatch, client):
     """企業名が無ければ検索もせず none になる。"""
     import main
 
-    cache = MagicMock(return_value=[])
+    cache = AsyncMock(return_value=[])
     monkeypatch.setattr(main, "get_cached_context", cache)
     fake = MagicMock(return_value=_fake_review_response("none"))
     monkeypatch.setattr(main, "_run_es_review", fake)
@@ -632,7 +639,7 @@ def test_router_without_company_name_reports_none(monkeypatch, client):
     )
 
     assert resp.status_code == 200
-    cache.assert_not_called()
+    cache.assert_not_awaited()
     assert fake.call_args.kwargs["company_context_source"] == "none"
 
 
@@ -674,8 +681,8 @@ def test_es_web_search_runs_engineer_only_with_tech_stack(monkeypatch, client, t
         calls.append(role)
         return f"{role or '一般'}の要約"
 
-    monkeypatch.setattr(main, "set_cached_context", MagicMock())
-    monkeypatch.setattr(main, "get_cached_context", MagicMock(return_value=[]))
+    monkeypatch.setattr(main, "set_cached_context", AsyncMock())
+    monkeypatch.setattr(main, "get_cached_context", AsyncMock(return_value=[]))
     monkeypatch.setattr(main, "ALLOW_WEB_SEARCH_FALLBACK", True)
     monkeypatch.setattr(main, "_run_web_search_pipeline", fake_pipeline)
     fake = MagicMock(side_effect=lambda **kwargs: _fake_review_response(kwargs["company_context_source"]))
@@ -710,7 +717,7 @@ def test_es_cache_keys_are_separate_for_engineer_view(monkeypatch, client):
     store = {}
     calls = []
 
-    def get_cached(key, query="", allow_company_fallback=True):
+    def get_cached(key, query="", allow_company_fallback=True, **_kwargs):
         return store.get(key, [])
 
     def set_cached(key, docs, source="", doc_type=None):
@@ -720,8 +727,8 @@ def test_es_cache_keys_are_separate_for_engineer_view(monkeypatch, client):
         calls.append(role)
         return f"{role or '一般'}の要約"
 
-    monkeypatch.setattr(main, "get_cached_context", get_cached)
-    monkeypatch.setattr(main, "set_cached_context", set_cached)
+    monkeypatch.setattr(main, "get_cached_context", async_fn_from_sync(get_cached))
+    monkeypatch.setattr(main, "set_cached_context", async_fn_from_sync(set_cached))
     monkeypatch.setattr(main, "ALLOW_WEB_SEARCH_FALLBACK", True)
     monkeypatch.setattr(main, "_run_web_search_pipeline", fake_pipeline)
     fake = MagicMock(side_effect=lambda **kwargs: _fake_review_response(kwargs["company_context_source"]))
@@ -745,14 +752,17 @@ def test_es_cache_lookups_never_fall_back_to_other_role_docs(monkeypatch, client
     スタック無しの ES がそれを一般の企業情報として使う（レビューの Mid）。"""
     import main
 
-    got = MagicMock(return_value=[])
+    got = AsyncMock(return_value=[])
     monkeypatch.setattr(main, "get_cached_context", got)
     monkeypatch.setattr(main, "ALLOW_WEB_SEARCH_FALLBACK", False)
     monkeypatch.setattr(main, "_run_es_review", MagicMock(side_effect=lambda **kw: _fake_review_response(kw["company_context_source"])))
 
     _post(client, "Go")
 
-    fallbacks = {c.args[0].endswith("::es_review::engineer"): c.kwargs["allow_company_fallback"] for c in got.call_args_list}
+    fallbacks = {
+        c.args[0].endswith("::es_review::engineer"): (c.args[2] if len(c.args) > 2 else c.kwargs["allow_company_fallback"])
+        for c in got.call_args_list
+    }
     assert fallbacks == {False: False, True: False}
 
 

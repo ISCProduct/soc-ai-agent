@@ -1,9 +1,17 @@
 'use client'
 
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, TextField, Typography } from '@mui/material'
+import { Button, Dialog, DialogActions, DialogContent, DialogTitle, Link, MenuItem, Stack, TextField, Typography } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
 import { resumeSharing, type ResumeOption, type ResumeShareContext } from '@/lib/resume-sharing'
+import { UserFacingApiError } from '@/lib/user-facing-error'
+
+const createdAtFormat: Intl.DateTimeFormatOptions = { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }
+
+/** fetch の通信失敗は TypeError。呼び出し元が Error で包んだときは cause を見る */
+function isNetworkError(cause: unknown): boolean {
+  return cause instanceof TypeError || (cause instanceof Error && cause.cause instanceof TypeError)
+}
 
 type Props = {
   company: string
@@ -50,14 +58,16 @@ export function ResumeConsentDialog({ company, action, onClose, onSubmit, childr
         try {
           await resumeSharing.create(saved, selected)
         } catch (cause) {
-          const detail = cause instanceof Error ? cause.message : '通信エラー'
-          setError(`${action}は完了しました。履歴書の共有に失敗しました。${detail}`)
+          // Backend が返した理由だけをそのまま出し、英語の例外文は出さない
+          const reason = cause instanceof UserFacingApiError ? cause.message.replace(/。?$/, '。') : '通信できませんでした。'
+          setError(`${action}は完了しました。履歴書はまだ共有されていません。${reason}「共有を再試行」を押すと共有だけをやり直します。`)
           return
         }
       }
       onClose()
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : `${action}に失敗しました。もう一度お試しください。`)
+      if (isNetworkError(cause)) setError(`${action}できませんでした。通信状態を確認して、もう一度お試しください。`)
+      else setError(cause instanceof Error ? cause.message : `${action}に失敗しました。もう一度お試しください。`)
     } finally {
       submitting.current = false
       setPending(false)
@@ -85,14 +95,17 @@ export function ResumeConsentDialog({ company, action, onClose, onSubmit, childr
           ) : options === null ? (
             <Typography role="status" variant="body2">履歴書を読み込んでいます</Typography>
           ) : options.length === 0 ? (
-            <Typography variant="body2">共有できる履歴書PDFがありません。</Typography>
+            <Typography variant="body2">
+              共有できる履歴書PDFがありません。共有せずに進めることもできます。
+              <Link href="/resume" target="_blank" rel="noopener noreferrer">履歴書PDFを用意する（新しいタブで開きます）</Link>
+            </Typography>
           ) : (
             <TextField select fullWidth label="共有する履歴書（任意）" value={selected}
               disabled={pending || Boolean(context)} onChange={(event) => setSelected(Number(event.target.value))}>
               <MenuItem value={0}>共有しない</MenuItem>
               {options.map((doc) => (
                 <MenuItem key={doc.id} value={doc.id} sx={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
-                  {doc.filename || '履歴書PDF'}（{new Date(doc.created_at).toLocaleString('ja-JP')}、版 {doc.id}）
+                  {doc.filename || '履歴書PDF'}（{new Date(doc.created_at).toLocaleString('ja-JP', createdAtFormat)}）
                 </MenuItem>
               ))}
             </TextField>

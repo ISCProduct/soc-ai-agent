@@ -396,7 +396,7 @@ export function useResultsData() {
       const res = await fetch('/api/chat/favorite', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authService.getUserFetchHeaders() },
-        body: JSON.stringify({ match_id: company.matchId }),
+        body: JSON.stringify({ match_id: company.matchId, favorited: true }),
       })
       if (res.ok) {
         setCompanies((prev) => prev.map((c) =>
@@ -486,7 +486,7 @@ export function useResultsData() {
       // fetch 自体の失敗（通信断）は TypeError。それ以外の想定外は 5xx と同じ扱いにする
       failure ??= applyFailureMessage(error instanceof TypeError ? null : 500, undefined)
       setSnackbar({ open: true, severity: 'error', ...failure })
-      throw new Error(failure.message)
+      throw new Error(failure.message, { cause: error })
     } finally {
       setApplyingId(null)
     }
