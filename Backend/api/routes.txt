@@ -290,6 +290,7 @@ GET /api/company-portal/tags
 POST /api/contact
 GET /api/entitlements
 POST /api/es/review
+POST /api/es/review/stream
 POST /api/es/rewrite
 GET /api/github/profile
 GET /api/github/repo/summaries

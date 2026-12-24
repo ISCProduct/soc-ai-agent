@@ -643,3 +643,54 @@ def test_get_cached_documents_counts_lookup_result_without_company():
         1,
         attributes={"collection": vs.COLLECTION_INTERVIEW_HINTS, "result": "miss"},
     )
+
+
+def _failing_collection_client(*, query_fails: bool, parent_lookup_fails: bool):
+    """scan（collection.get）は失敗させ、query か親の取得を失敗させる Chroma の代役。"""
+    collection = MagicMock()
+    collection.count.return_value = 1
+    collection.metadata = {"hnsw:space": "cosine"}
+
+    def get_side_effect(**kwargs):
+        if "ids" in kwargs and parent_lookup_fails:
+            raise RuntimeError("parent lookup down")
+        raise RuntimeError("scan down")
+
+    collection.get.side_effect = get_side_effect
+    if query_fails:
+        collection.query.side_effect = RuntimeError("query down")
+    else:
+        fresh = datetime.now(timezone.utc).isoformat()
+        collection.query.return_value = {
+            "documents": [["後ろの chunk"]],
+            "metadatas": [[{"parent_id": "p1", "write_id": "w", "cache_key": "k", "fetched_at": fresh}]],
+            "distances": [[0.01]],
+            "ids": [["c2"]],
+        }
+    col_obj = MagicMock()
+    col_obj.name = vs.physical_collection_name(vs.COLLECTION_ES_REVIEW)
+    client = MagicMock()
+    client.list_collections.return_value = [col_obj]
+    client.get_collection.return_value = collection
+    return client
+
+
+def test_get_cached_documents_raise_on_error_distinguishes_failure_from_miss():
+    """raise_on_error=True なら、取得の失敗を空（＝無い）にせず送出する（PR#3403）。既定は今までどおり空。"""
+    vs.reset_chroma_client_for_tests()
+    key = vs.build_cache_key("es_review", "Acme", "general", company_original="Acme")
+    cases = [
+        ("client", None),
+        ("query", _failing_collection_client(query_fails=True, parent_lookup_fails=False)),
+        ("parent", _failing_collection_client(query_fails=False, parent_lookup_fails=True)),
+    ]
+    for name, client in cases:
+        kwargs = {"side_effect": RuntimeError("connect down")} if client is None else {"return_value": client}
+        with patch.object(vs, "get_chroma_client", **kwargs):
+            assert vs.get_cached_documents(key, [0.1, 0.2], allow_company_fallback=False) == [], name
+            try:
+                vs.get_cached_documents(key, [0.1, 0.2], allow_company_fallback=False, raise_on_error=True)
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError(f"{name}: raise_on_error=True なのに例外が送出されなかった")

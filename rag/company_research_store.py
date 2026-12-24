@@ -130,29 +130,39 @@ def reset_collection() -> None:
 
 
 def query(company_ids: List[int], embedding: List[float], top_k: int) -> List[Dict[str, Any]]:
-    """企業IDで絞って、質問に近いチャンクを関連度順に返す。"""
+    """企業IDで絞って、質問に近いチャンクを関連度順に返す。
+
+    2社比較では企業ごとに検索して合算する（1回の検索で top_k を共有すると、質問に近い片方の
+    企業だけで埋まるため）。件数は1社目が top_k - top_k // 2、2社目が top_k // 2（各最低1件）。
+    片方の文書が足りなくても、もう片方で埋めない。
+    """
     if not company_ids:
         return []
     ids = [int(c) for c in company_ids]
-    where: Dict[str, Any] = {"company_id": ids[0]} if len(ids) == 1 else {"company_id": {"$in": ids}}
+    if len(ids) == 1:
+        quotas = [(ids[0], top_k)]
+    else:
+        quotas = [(ids[0], max(1, top_k - top_k // 2)), (ids[1], max(1, top_k // 2))]
     collection = _collection()
-    result = collection.query(
-        query_embeddings=[embedding],
-        n_results=top_k,
-        where=where,
-        include=["documents", "metadatas", "distances"],
-    )
-    docs = (result.get("documents") or [[]])[0]
-    metas = (result.get("metadatas") or [[]])[0]
-    dists = (result.get("distances") or [[]])[0]
-    hits: List[Dict[str, Any]] = []
-    for text, meta, dist in zip(docs, metas, dists):
-        meta = meta or {}
-        # 念のため企業IDをもう一度確かめる（where の書き間違いで他社の文章が混ざらないように）
-        if int(meta.get("company_id", -1)) not in ids:
-            continue
-        hits.append({"text": text, "score": 1.0 - float(dist), **meta})
-    return hits
+    rows: List[tuple[float, str, Dict[str, Any]]] = []
+    for cid, n in quotas:
+        result = collection.query(
+            query_embeddings=[embedding],
+            n_results=n,
+            where={"company_id": cid},
+            include=["documents", "metadatas", "distances"],
+        )
+        docs = (result.get("documents") or [[]])[0]
+        metas = (result.get("metadatas") or [[]])[0]
+        dists = (result.get("distances") or [[]])[0]
+        for text, meta, dist in zip(docs, metas, dists):
+            meta = meta or {}
+            # 念のため企業IDをもう一度確かめる（where の書き間違いで他社の文章が混ざらないように）
+            if int(meta.get("company_id", -1)) != cid:
+                continue
+            rows.append((float(dist), text, meta))
+    rows.sort(key=lambda row: row[0])
+    return [{"text": text, "score": 1.0 - dist, **meta} for dist, text, meta in rows]
 
 
 def similar_companies(company_id: int, limit: int) -> List[Dict[str, Any]]:
