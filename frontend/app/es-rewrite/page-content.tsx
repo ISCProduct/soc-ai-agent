@@ -22,7 +22,7 @@ function ESRewriteContent() {
 
   const [mode, setMode] = useState<EsMode>('rewrite')
   const [originalText, setOriginalText] = useState('')
-  const [questionType, setQuestionType] = useState('学チカ')
+  const [questionType, setQuestionType] = useState('ガクチカ')
   // 設問文。同一設問の前回結果と突き合わせるキーになる(#1531)。
   // 種別だけだと「学チカ」と「ガクチカ」が別扱いになり、差分が永久に出ない。
   const [question, setQuestion] = useState('')

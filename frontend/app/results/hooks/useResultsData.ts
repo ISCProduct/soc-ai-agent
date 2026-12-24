@@ -393,7 +393,7 @@ export function useResultsData() {
       const res = await fetch('/api/chat/favorite', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authService.getUserFetchHeaders() },
-        body: JSON.stringify({ match_id: company.matchId }),
+        body: JSON.stringify({ match_id: company.matchId, favorited: true }),
       })
       if (res.ok) {
         setCompanies((prev) => prev.map((c) =>
@@ -480,7 +480,7 @@ export function useResultsData() {
     } catch (error) {
       const message = error instanceof Error && error.message ? error.message : '応募に失敗しました'
       setSnackbar({ open: true, message, severity: 'error' })
-      throw new Error(message)
+      throw new Error(message, { cause: error })
     } finally {
       setApplyingId(null)
     }
