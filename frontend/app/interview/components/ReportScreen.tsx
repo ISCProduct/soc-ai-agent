@@ -40,6 +40,8 @@ export interface ReportScreenProps extends Pick<ReportBodyProps, 'userId' | 'ema
   /** 面接終了API(finishSession)が失敗したか(#1015) */
   finishFailed?: boolean
   onRetryFinish?: () => void
+  /** 終了の再試行の実行中。ボタンを押せなくする（SOCAIAGENT-1064） */
+  finishRetrying?: boolean
   utteranceSaveFailed?: boolean
   videoUploadStatus: VideoUploadStatus
   videoUploadProgress: number
@@ -55,12 +57,16 @@ export default function ReportScreen(props: ReportScreenProps) {
   const { reportStatus, reportProgress, report, reportFailedByServer = false, onRetryReport, onPracticeAgain } = props
   const view = resolveReportView({ reportStatus, reportProgress, report })
   const metaLine = buildMetaLine(props)
-  const showsCard = view === 'fallback' || view === 'progress' || view === 'stalled'
+  // 終了に失敗している間はレポートの生成が始まっていない。進捗もレポートの再試行も出さず、
+  // WarningBanners の終了の再試行だけを出す（SOCAIAGENT-1064）
+  const finishFailed = props.finishFailed === true
+  const showsCard = !finishFailed && (view === 'fallback' || view === 'progress' || view === 'stalled')
+  const showsFailed = !finishFailed && view === 'failed'
 
   const primary: ActionButtonsProps['primary'] =
     view === 'ready' ? { kind: 'view', enabled: true }
     : showsCard ? { kind: 'view', enabled: false }
-    : view === 'failed' && onRetryReport ? { kind: 'retry', label: resolveRetryLabel(reportFailedByServer), onClick: onRetryReport }
+    : showsFailed && onRetryReport ? { kind: 'retry', label: resolveRetryLabel(reportFailedByServer), onClick: onRetryReport }
     : null
 
   // レポートの待ちの状態を読み上げに伝える（#2217 のレビュー）。要素ごと差し込んだ status は読まれないことがあるので、
@@ -88,7 +94,7 @@ export default function ReportScreen(props: ReportScreenProps) {
             uploadProgress={props.videoUploadProgress}
           />
         )}
-        {view === 'failed' && <FailedView detail={resolveFailureDetail(reportStatus, reportFailedByServer)} retryError={props.reportRetryError} />}
+        {showsFailed && <FailedView detail={resolveFailureDetail(reportStatus, reportFailedByServer)} retryError={props.reportRetryError} />}
         {view === 'ready' && report && <ReadyCard report={report} />}
         {/* 進捗カードの外では、完了済みの動画アップロードは出さない（進行中・失敗だけ知らせる） */}
         {!showsCard && props.videoUploadStatus !== 'done' && (
