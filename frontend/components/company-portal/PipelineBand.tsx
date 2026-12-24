@@ -33,7 +33,8 @@ export function PipelineBand({
             key={status}
             size="small"
             variant="outlined"
-            color={mark.tone === 'stop' ? 'error' : mark.tone === 'attention' ? 'warning' : 'primary'}
+            // 朱は止まっている段階（不採用）だけ。対応待ちの段階は墨にし、字形と文字で区別する。
+            color={mark.tone === 'stop' ? 'error' : mark.tone === 'attention' ? 'inherit' : 'primary'}
             aria-pressed={active}
             onClick={() => onSelect(active ? '' : status)}
             sx={{ fontWeight: active ? 700 : 500, borderWidth: active ? 2 : 1 }}
