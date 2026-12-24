@@ -35,7 +35,7 @@ func (m *mockSessionRepo) ListByUser(userID uint, limit, offset int) ([]models.I
 	args := m.Called(userID, limit, offset)
 	return args.Get(0).([]models.InterviewSession), args.Error(1)
 }
-func (m *mockSessionRepo) ListAll(limit, offset int, schoolID *uint, companyID *uint) ([]models.InterviewSession, error) {
+func (m *mockSessionRepo) ListAll(limit, offset int, schoolID *uint, companyID *uint, studentName string) ([]models.InterviewSession, error) {
 	args := m.Called(limit, offset, schoolID, companyID)
 	return args.Get(0).([]models.InterviewSession), args.Error(1)
 }
@@ -47,7 +47,7 @@ func (m *mockSessionRepo) CountByUser(userID uint) (int64, error) {
 	args := m.Called(userID)
 	return args.Get(0).(int64), args.Error(1)
 }
-func (m *mockSessionRepo) CountAll(schoolID *uint, companyID *uint) (int64, error) {
+func (m *mockSessionRepo) CountAll(schoolID *uint, companyID *uint, studentName string) (int64, error) {
 	args := m.Called(schoolID, companyID)
 	return args.Get(0).(int64), args.Error(1)
 }

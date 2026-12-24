@@ -57,7 +57,7 @@ func TestFetchRAGReportStream_IdleTimeout(t *testing.T) {
 			s := &ResumeService{}
 
 			started := time.Now()
-			body, err := s.fetchRAGReportStream(context.Background(), "本文", "テスト社", "", 0)
+			body, err := s.fetchRAGReportStream(context.Background(), "本文", "テスト社", "", "", 0)
 			if err == nil {
 				_, err = io.ReadAll(body)
 				body.Close()
@@ -94,7 +94,7 @@ func TestStreamRAGReport_KeepsStreamingWhileDataFlows(t *testing.T) {
 	s := &ResumeService{}
 	rec := httptest.NewRecorder()
 
-	report := s.streamRAGReport(context.Background(), rec, "本文", "テスト社", "", 0)
+	report := s.streamRAGReport(context.Background(), rec, "本文", "テスト社", "", "", 0)
 
 	if report != "01234" {
 		t.Fatalf("途中で切られた: %q", report)
@@ -117,7 +117,7 @@ func TestStreamRAGReport_DiscardsPartialReportOnIdle(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 
-	report := s.streamRAGReport(context.Background(), rec, "本文", "テスト社", "", 0)
+	report := s.streamRAGReport(context.Background(), rec, "本文", "テスト社", "", "", 0)
 
 	if report != "" {
 		t.Fatalf("途中までのレポートを採点に渡している: %q", report)
