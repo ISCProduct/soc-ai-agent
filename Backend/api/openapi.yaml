@@ -4084,11 +4084,15 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
     put:
       tags: [admin-schools]
-      summary: 学校の名前を変える
+      summary: 学校の名前・メールのドメイン・契約を変える
       description: |
-        システム管理者のみ（担当校のある学校の管理者・職員は自校でも 403）。SOCAIAGENT-984。
-        変えられるのは名前だけで、`organization_id`・`status` などは送っても無視する。
-        名前は前後の空白を除いて1〜255文字。
+        システム管理者のみ（担当校のある学校の管理者・職員は自校でも 403）。SOCAIAGENT-984・989。
+        変えられるのは名前・メールのドメイン・契約（プラン・契約期間）だけで、`organization_id`・`status` などは送っても無視する。
+        送らなかった項目は変えない（名前も契約も送らないと名前が必須で 400）。名前は前後の空白を除いて1〜255文字。
+        `plan` を null か空文字にすると、学校の契約をやめて学園の契約を引き継ぐ。学校の契約が期限切れ・不正なときも学園の契約になる。
+        メールのドメインの形・保存は学園（`PUT /api/admin/organizations/{id}`）と同じ。
+        同じドメインは1つの学園にしか属さない。別の学園の学園・学校と重なると 409。同じ学園の中の学園・学校どうしは重なってよい。
+        `GET` の応答にも `email_domains`（配列）・`plan`（null は学園を引き継ぐ）・`contract_start_date`・`contract_end_date` を含む。
       security: [{ adminAuth: [] }]
       parameters:
         - in: path
@@ -4102,17 +4106,20 @@ paths:
           application/json:
             schema:
               type: object
-              required: [name]
               properties:
                 name: { type: string, maxLength: 255 }
+                email_domains: { type: array, items: { type: string }, description: 学校のメールのドメイン。省略すると変えない。空の配列で消す }
+                plan: { type: string, nullable: true, enum: [free, standard, pro], description: 学校の契約プラン。null か空文字で学園を引き継ぐ }
+                contract_start_date: { type: string, nullable: true, description: YYYY-MM-DD。空か null で解除 }
+                contract_end_date: { type: string, nullable: true, description: YYYY-MM-DD。空か null で解除 }
       responses:
         "200":
           description: 更新した学校
-        "400": { description: 名前が空・長すぎ、または本文が不正 }
+        "400": { description: 名前が空・長すぎ、プラン・日付・ドメインの形が不正、または本文が不正 }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/PlatformAdminOnly" }
         "404": { description: 学校が見つからない }
-        "409": { description: 同じ学園に同じ名前の学校がある（空白・「学校法人」などの違いは同じとみなす） }
+        "409": { description: 同じ学園に同じ名前の学校がある（空白・「学校法人」などの違いは同じとみなす）、またはドメインが別の学園で使われている }
 
   /api/admin/schools/{id}/members:
     post:

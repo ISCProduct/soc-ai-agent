@@ -3,6 +3,7 @@
 import { useRef, useState } from 'react'
 import type { User } from '@/lib/auth'
 import { interviewApi, InterviewReport, InterviewSession } from '@/lib/interview'
+import { UserFacingApiError } from '@/lib/user-facing-error'
 import { WeightScore } from '@/components/feedback/ScoreUpdateBanner'
 import {
   evaluateReportPollTick,
@@ -33,13 +34,15 @@ export const SCORE_COMPARISON_URL = '/api/user/weight-scores'
 type UseInterviewReportArgs = {
   session: InterviewSession | null
   user: User | null
+  /** レポートの再生成が 400（面接が未終了）で断られたとき。終了の再試行へ切り替える（SOCAIAGENT-1064） */
+  onNotFinished?: () => void
 }
 
 /**
  * 面接後のレポート（生成待ちのポーリング・再試行・面接後スコア・メール送信）。
  * ポーリングの停止（stopReportPolling）は cleanupConnection も呼ぶ。
  */
-export function useInterviewReport({ session, user }: UseInterviewReportArgs) {
+export function useInterviewReport({ session, user, onNotFinished }: UseInterviewReportArgs) {
   const [report, setReport] = useState<InterviewReport | null>(null)
   const [reportStatus, setReportStatus] = useState<ReportStatus>('idle')
   /** レポート生成の進捗表示（バックエンドが返さない間は null で従来表示）。SOCAIAGENT-652 */
@@ -176,15 +179,24 @@ export function useInterviewReport({ session, user }: UseInterviewReportArgs) {
       ?? (session && user ? { sessionId: session.id, userId: user.user_id } : null)
     if (!target) return
     setReportRetryError('')
+    // 待ちのあいだに次の面接が始まったら、遅れた結果で新しい面接の画面を書き換えない
+    const generation = pollGenerationRef.current
     try {
       await interviewApi.regenerateReport(target.sessionId, target.userId)
     } catch (e) {
+      if (generation !== pollGenerationRef.current) return
+      // 未終了の 400 は、レポートではなく終了をやり直す必要がある（SOCAIAGENT-1064）
+      if (e instanceof UserFacingApiError && e.status === 400 && onNotFinished) {
+        onNotFinished()
+        return
+      }
       // 再投入が失敗した＝ジョブは入り直っていない。ここでポーリングへ戻すと、
       // ユーザーは失敗を知らされないまま「生成中」をさらに3分見せられて再びタイムアウトする(#1476)。
       console.error('[report regenerate error]', e)
       setReportRetryError(REPORT_RETRY_FAILED_MESSAGE)
       return
     }
+    if (generation !== pollGenerationRef.current) return
     startReportPolling(target.sessionId, target.userId)
   }
 

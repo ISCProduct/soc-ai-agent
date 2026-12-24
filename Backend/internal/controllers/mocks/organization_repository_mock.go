@@ -54,10 +54,34 @@ func (m *OrganizationRepositoryMock) ListWithEmailDomains(ctx context.Context) (
 	return nil, args.Error(1)
 }
 
-func (m *OrganizationRepositoryMock) UpdateLocked(ctx context.Context, id uint, apply func(*models.Organization, []models.Organization) error) (*models.Organization, error) {
+func (m *OrganizationRepositoryMock) ListSchoolsWithEmailDomains(ctx context.Context) ([]models.School, error) {
+	args := m.Called(ctx)
+	if v := args.Get(0); v != nil {
+		return v.([]models.School), args.Error(1)
+	}
+	return nil, args.Error(1)
+}
+
+func (m *OrganizationRepositoryMock) UpdateLocked(ctx context.Context, id uint, apply func(*models.Organization, []models.Organization, []models.School) error) (*models.Organization, error) {
 	args := m.Called(ctx, id, apply)
 	if v := args.Get(0); v != nil {
 		return v.(*models.Organization), args.Error(1)
+	}
+	return nil, args.Error(1)
+}
+
+func (m *OrganizationRepositoryMock) UpdateSchoolLocked(ctx context.Context, id uint, apply func(*models.School, []models.Organization, []models.School) error) (*models.School, error) {
+	args := m.Called(ctx, id, apply)
+	if v := args.Get(0); v != nil {
+		return v.(*models.School), args.Error(1)
+	}
+	return nil, args.Error(1)
+}
+
+func (m *OrganizationRepositoryMock) FindUserSchool(ctx context.Context, userID uint) (*models.School, error) {
+	args := m.Called(ctx, userID)
+	if v := args.Get(0); v != nil {
+		return v.(*models.School), args.Error(1)
 	}
 	return nil, args.Error(1)
 }

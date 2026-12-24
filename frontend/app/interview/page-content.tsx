@@ -453,6 +453,7 @@ function InterviewContent() {
         reportFailedByServer={session.reportFailedByServer}
         finishFailed={session.finishFailed}
         onRetryFinish={session.retryFinish}
+        finishRetrying={session.finishRetrying}
         utteranceSaveFailed={session.utteranceSaveFailed}
         videoUploadStatus={session.videoUploadStatus}
         videoUploadProgress={session.videoUploadProgress}
@@ -512,7 +513,7 @@ function InterviewContent() {
       onStartRecording={session.startRecording}
       onStopRecording={session.stopRecording}
       onSubmitTextAnswer={(text) => { void session.sendTurnText(text) }}
-      onJoin={session.handleJoin}
+      onJoin={() => { void session.handleReconnect() }}
       onStop={session.handleStop}
     />
   )

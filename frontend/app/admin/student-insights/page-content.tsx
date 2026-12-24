@@ -38,15 +38,15 @@ function AuthorizedPageContent({ adminEmail }: { adminEmail: string }) {
   return (
     <PageContainer maxWidth={ADMIN_PAGE_WIDTH.wide}>
       <AdminPageHeader
-        title="生徒の傾向分析"
-        description="担当する生徒のスコア傾向を、タイプと向いている業界で一覧比較します。"
+        title="学生の傾向分析"
+        description="担当する学生のスコア傾向を、タイプと向いている業界で一覧比較します。"
         backHref="/admin"
       />
 
       {/* 教育現場での誤用を防ぐため、断定的な評価ではないことを明示する */}
       <Alert severity="info" sx={{ mb: 2 }}>
         ここに表示されるタイプや業界は、これまでのスコアから算出した<strong>あくまで参考情報</strong>です。
-        生徒の適性や進路を断定するものではありません。面談のきっかけとしてご活用ください。
+        学生の適性や進路を断定するものではありません。面談のきっかけとしてご活用ください。
       </Alert>
 
       <ErrorAlert error={t.loadError} />
@@ -90,20 +90,20 @@ function AuthorizedPageContent({ adminEmail }: { adminEmail: string }) {
           </TableHead>
           <TableBody>
             {t.loading ? (
-              <TableSkeletonRows rows={5} columns={STUDENT_COLUMNS} label="生徒の一覧を読み込み中" />
+              <TableSkeletonRows rows={5} columns={STUDENT_COLUMNS} label="学生の一覧を読み込み中" />
             ) : t.students.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={STUDENT_COLUMNS}>
                   {t.loadError || t.error ? null : t.filtered ? (
                     <EmptyState
-                      title="条件に合う生徒はいません"
-                      description="絞り込みを外すと、担当の生徒全員を表示します。"
+                      title="条件に合う学生はいません"
+                      description="絞り込みを外すと、担当の学生全員を表示します。"
                       action={<Button variant="outlined" onClick={t.clearFilters}>絞り込みを外す</Button>}
                     />
                   ) : (
                     <EmptyState
-                      title="担当の生徒がまだいません"
-                      description="生徒が学校のアカウントで登録すると、ここに並びます。"
+                      title="担当の学生がまだいません"
+                      description="学生が学校のアカウントで登録すると、ここに並びます。"
                     />
                   )}
                 </TableCell>
