@@ -166,6 +166,8 @@ resource "aws_lambda_function" "discord" {
       DISCORD_BACKLOG_WEBHOOK_URL = var.discord_backlog_webhook_url
       BACKLOG_REVIEWER_IDS        = var.backlog_reviewer_ids
       DISCORD_LINKS_TABLE         = aws_dynamodb_table.discord_links.name
+      # CloudWatch アラームの SNS 通知の投稿先（alarm_relay.tf）。未設定なら SNS が来たときにエラーにする
+      ALARM_DISCORD_WEBHOOK_URL = var.alarm_discord_webhook_url
     }
   }
 
