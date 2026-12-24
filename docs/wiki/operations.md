@@ -1,6 +1,10 @@
 # 運用手順書
 
 > インフラ（terraform）の反映は [terraform apply 手順書](./terraform-apply-runbook.md) に従う。
+> 障害に気づいたら、まず [障害時の初動チェックリスト](./incident-first-response.md) を使う。
+>
+> 環境の前提: 本番は ECS on Fargate（クラスタ `soc-app`）、staging は EC2（ASG）上の docker compose（ECS クラスタは無い）。
+> このページの `docker compose` のコマンドは staging（インスタンスの `/opt/app`）かローカル用で、本番では使わない。
 
 ## 目次
 
@@ -24,17 +28,22 @@
 
 ## 1. デプロイ手順
 
-### Docker Compose（ステージング/本番）
+### デプロイの経路
+
+- **本番（ECS on Fargate）**: `main` への push で `deployment.yml` が自動デプロイする（中身は 1.1 節）。手でコンテナを起動・再起動しない。
+- **staging（EC2 + docker compose）**: `develop` への push で `deployment.yml` が SSH でインスタンスに入り、`/opt/app` で `docker compose pull` → `migrate up` → `up -d` を行う。
+- **ローカル**: リポジトリ直下で `docker compose up -d --build`。
+
+### ログを見る
 
 ```sh
-# イメージビルド & 起動
-docker compose up -d --build
+# 本番（CloudWatch Logs。ロググループは backend / frontend / rag-review / chroma）
+aws logs tail /ecs/soc-app/backend --since 30m --format short
+aws logs tail /ecs/soc-app/backend --follow --format short
 
-# バックエンドのみ再起動
-docker compose restart app
-
-# ログ確認
-docker compose logs -f app
+# staging（インスタンスの /opt/app で。サービス名は backend / frontend / edge / rag-review / chroma / redis）
+docker compose logs -f backend
+docker compose restart backend   # staging だけ。本番は再起動しない
 ```
 
 ### メール送信（Resend / #758）
@@ -52,8 +61,10 @@ Resend ダッシュボードで `shukatsu-ai.jp` が Verified であること。
 ### ヘルスチェック確認
 
 ```sh
-curl http://localhost:8080/healthz
-# → {"status":"ok"}
+curl -s https://api.shukatsu-ai.jp/healthz       # 本番（生存のみ）
+curl -s https://api.shukatsu-ai.jp/ready         # 本番（DB まで見る。失敗で 503）
+curl -s https://api-stg.shukatsu-ai.jp/healthz   # staging
+curl -s http://localhost:8080/healthz            # ローカル
 ```
 
 ### プロセス停止（SIGTERM）
@@ -174,10 +185,10 @@ ECSとRDSが承認まで課金され続ける。未開始のデプロイの上�
 かつデプロイ側のRDS起動ループが `stopping` を待って `stopped` を見るたび
 `start-db-instance` を打ち直すため。
 
-これが無かった 2026-09-25 は、デプロイの最中にスケジューラがRDSを停止し、起動した
-backend がDBへ繋がらずヘルスチェックに落ち、ECSのサーキットブレーカーが旧リビジョンへ
-ロールバックした。その旧イメージはECRから失効していたため、**backend が起動不能な
-タスク定義を指したまま残った**（停止日なので即時の障害にはならず、次の稼働日に発覚する）。
+見送らないと、デプロイの最中にスケジューラがRDSを停止し、起動した backend がDBへ繋がらず
+ヘルスチェックに落ち、ECSのサーキットブレーカーが旧リビジョンへ戻す。その旧イメージが
+ECRから失効していると、**backend が起動不能なタスク定義を指したまま残る**（停止日なので
+即時の障害にはならず、次の稼働日に発覚する）。
 
 見送りは「最大1時間、停止が遅れる」だけで、デプロイ自身が最後に必ず0へ戻す。
 
@@ -213,7 +224,7 @@ ECRに在るかは見ない。そこで、デプロイの最後に
 判断材料を running / pending にしているのは、**失うものがあるかを決めるのは稼働中・起動中の
 タスクであって desired ではない**ため。desired=0 まで求めると、停止日デプロイの一時起動中や、
 0へ戻すステップが `override=on` で見送られた場合に「検知はするが直せない」で終わる
-（2026-09-25 の事故がそのまま残る）。
+（上の「起動不能なタスク定義のまま残る」状態が解消されない）。
 `pending` も見るのは、旧イメージを既に pull し終えたタスクが RUNNING へ遷移する直前に
 ECRのタグが失効した場合、`running=0` でも「これから起動するタスク」が居るため。
 そこで向け直すと、回復しかけた本番を直前にヘルスチェックで落ちた定義へ入れ替えて再び止める。
@@ -423,14 +434,17 @@ RAG（Python）の依存は、`RAG Python Tests` の `Dependency audit (pip-audi
 ### ログ確認コマンド
 
 ```sh
-# バックエンドのエラーログ
-docker compose logs app | grep -i "error\|failed\|panic"
+# 本番: バックエンドのエラーログ（リクエストログは JSON）
+aws logs tail /ecs/soc-app/backend --since 1h --format short --filter-pattern '{ $.level = "ERROR" }'
+aws logs tail /ecs/soc-app/backend --since 1h --format short --filter-pattern '?panic ?failed'
 
-# クロス機能連携の警告
-docker compose logs app | grep "\[CrossFeature\]"
+# 本番: クロス機能連携の警告 / 面接レポート生成の状況
+aws logs tail /ecs/soc-app/backend --since 1h --format short --filter-pattern '"[CrossFeature]"'
+aws logs tail /ecs/soc-app/backend --since 1h --format short --filter-pattern '"[Interview]"'
 
-# 面接レポート生成の状況
-docker compose logs app | grep "\[Interview\]"
+# staging（/opt/app で）
+docker compose logs backend | grep -i "error\|failed\|panic"
+docker compose logs backend | grep "\[Interview\]"
 ```
 
 ### ログのメトリクスフィルタ（本番、SOCAIAGENT-1068）
@@ -471,7 +485,12 @@ docker compose logs app | grep "\[Interview\]"
 
 ```sh
 RID=<X-Request-ID の値>
-docker compose logs app        | grep "$RID"
+# 本番
+for g in backend rag-review frontend; do
+  aws logs tail "/ecs/soc-app/$g" --since 2h --format short --filter-pattern "\"$RID\""
+done
+# staging（/opt/app で）
+docker compose logs backend    | grep "$RID"
 docker compose logs rag-review | grep "$RID"
 ```
 
@@ -581,7 +600,7 @@ CloudWatch メトリクス）。
 ### なぜ前日に起動するのか
 
 `prod-uptime-scheduler.yml` は `cron: "5 * * * *"` と書いてあるが、GitHub ホストの scheduled workflow は
-ベストエフォートで、実測の発火間隔は **平均約4時間・最大5.5時間**だった（直近18間隔で1時間以内は0回、#1388）。
+ベストエフォートで、**1時間ごとには発火しない**（数時間空くことがある。#1388）。
 
 JST 0時に稼働日へ入っても、次の発火は数時間後になる。**当日の朝に本番が上がっていない可能性がある。**
 #1355 の失敗通知は「ジョブが動いて失敗した」ときに鳴るもので、**発火しなければ鳴らない**。
@@ -618,13 +637,13 @@ EventBridge Scheduler へ移すまで（#1388）は、以下を手順として�
    ```
 
    **4サービス全部を見ること。** 起動ジョブは `chroma rag-review backend frontend` を
-   回しており、ここから漏れると稼働日でも RAG 機能だけ落ちる（実際に起きている）。
+   回しており、ここから漏れると稼働日でも RAG 機能だけ落ちる。
 
 3. **主要フローを1回ずつ手で通す**（チャット / 面接 / 履歴書レビュー）
 
    起動しただけでは、シークレットの参照ミスや外部APIキーの失効は分からない。
-   実際に rev 70/71 は**存在しないシークレットARN**を参照しており、起動すら
-   できない状態のまま停止中だったため誰も気づかなかった（#1371）。
+   存在しないシークレットを参照するタスク定義は起動すらできないが、停止中は
+   誰も起動しないので気づけない（#1371）。
 
 ### 当日
 
@@ -943,9 +962,8 @@ aws ecs wait services-stable --cluster soc-app --services backend frontend
 staging は EC2 上の docker compose で、全コンテナが `/opt/app/.env`（0600）を共有する。
 **シークレットは user_data に平文で置かない。** user_data は launch template の
 バージョンとして保存されるため、`ec2:DescribeLaunchTemplateVersions` を持つ IAM ユーザー
-なら誰でも読めてしまう（インスタンス上からは IMDS 経由でも読める）。実際にこの経路で
-staging の `ADMIN_SECRET` が読め、本番と同値だったため本番の管理者権限が取れる状態に
-なっていた。
+なら誰でも読めてしまう（インスタンス上からは IMDS 経由でも読める）。staging と本番で
+同じ値のシークレットも使わない。
 
 | 値 | 置き場所 |
 | --- | --- |
@@ -1049,21 +1067,26 @@ curl -i -X POST https://shukatsu-ai.jp/api/company-auth/login \
 
 ## 4. 障害対応
 
+最初の確認は [障害時の初動チェックリスト](./incident-first-response.md)（症状別。アラームの Runbook の飛び先）。
+この節は症状ごとの補足。
+
 ### 面接レポートが生成されない
 
 **原因候補:**
-1. `generateReport` ワーカーがパニック
+1. `interview:report` ジョブの失敗（リトライを使い切って archived）
 2. OpenAI APIキー無効
 
 **対処:**
 ```sh
-# ログ確認
-docker compose logs app | grep "\[Interview\] Report generation failed"
-
-# 対象セッションIDを特定してAPIを直接叩いて再生成
-curl -X POST http://localhost:8080/api/interviews/{sessionID}/send-report \
-  -d '{"user_id": 1}'
+# 本番
+aws logs tail /ecs/soc-app/backend --since 1h --format short \
+  --filter-pattern '?"[Interview] Report generation failed" ?"[queue] task failed"'
+# staging（/opt/app で）
+docker compose logs backend | grep "\[Interview\] Report generation failed"
 ```
+
+回復は利用者のレポート画面の「再試行」（`POST /api/interviews/:id/report/regenerate`）。
+仕組みは [redis-jobs.md「未生成レポートの再生成」](./redis-jobs.md#未生成レポートの再生成1476)。
 
 ### 職務経歴書レビューが失敗する
 
@@ -1072,7 +1095,15 @@ curl -X POST http://localhost:8080/api/interviews/{sessionID}/send-report \
 2. RAGサービス（rag-review）が停止
 3. PDFからテキスト抽出不可
 
-**対処:**
+**本番:**
+```sh
+aws ecs describe-services --cluster soc-app --services rag-review chroma \
+  --query 'services[].{n:serviceName,d:desiredCount,r:runningCount}' --output text
+aws logs tail /ecs/soc-app/rag-review --since 30m --format short
+aws logs tail /ecs/soc-app/chroma --since 30m --format short
+```
+
+**ローカル（staging はインスタンスの `/opt/app` で `docker compose ps` と `logs` だけを使う）:**
 ```sh
 # RAG + Chroma を確実に起動（ビルド込み）
 make rag-up
@@ -1157,9 +1188,6 @@ browser → ALB frontend(90) → edge nginx(90) → Next.js BFF
   ではこの帯が最も頻出で、`enable_access_logs` で見えた ELB 5xx の第一候補でもある。
 - **staging ではこのリスクを再現できない**。edge nginx は `upstream ... keepalive` を
   持たないため nginx → Next.js は毎回新規接続になる。
-- **RAG（uvicorn）は未対応**。`rag/Dockerfile` の uvicorn は `--timeout-keep-alive` 未指定
-  （既定5秒）で、Go の `IdleConnTimeout`（既定90秒）に対して同じクラスのレースが残る。
-  #1556 以前からの既存問題。
 
 **切り分け:**
 
@@ -1173,7 +1201,7 @@ browser → ALB frontend(90) → edge nginx(90) → Next.js BFF
 aws s3 cp s3://<alb-access-logs-bucket>/<prefix>/<file>.log.gz - | gunzip | grep 'es/review'
 
 # Go 側。context deadline exceeded なら 85秒に到達している
-docker compose logs app | grep es_review                         # staging
+docker compose logs backend | grep es_review                     # staging（/opt/app で）
 aws logs tail /ecs/<project>/backend --filter-pattern es_review   # 本番
 ```
 
@@ -1228,14 +1256,21 @@ WHERE website_url LIKE '%.example.com%'
 
 ### バックアップ・DR体制（#620）
 
-本番/staging は RDS（MySQL）を使用。2026-08時点の実設定（`infra/terraform/modules/rds/`、Terraform管理）:
+本番/staging は RDS（MySQL）を使用。設定は Terraform 管理（`infra/terraform/modules/rds/`）:
 
-| 項目 | 設定 |
-|---|---|
-| 保存データ暗号化 | `storage_encrypted = true`（デフォルトAWS管理キー） |
-| 自動バックアップ | 有効、保持期間 7日（`BackupRetentionPeriod`） |
-| 削除保護 | `deletion_protection = true` |
-| PITR（ポイントインタイムリカバリ） | RDS自動バックアップの範囲内（過去7日以内の任意時点） |
+| 項目 | 本番（`soc-app-mysql`） | staging（`soc-stg-mysql`） |
+|---|---|---|
+| 保存データ暗号化 | `storage_encrypted = true`（デフォルトAWS管理キー） | 同左 |
+| 自動バックアップの保持期間 | 7日（`rds_backup_retention_period`） | 3日（`modules/rds` の既定値） |
+| 削除保護 | `deletion_protection = true` | 無効 |
+| PITR（ポイントインタイムリカバリ） | 保持期間内の任意時点 | 同左 |
+
+実値は次で確かめる（読み取りのみ）:
+
+```sh
+aws rds describe-db-instances \
+  --query 'DBInstances[].{id:DBInstanceIdentifier,retention:BackupRetentionPeriod,deletion:DeletionProtection}' --output table
+```
 
 S3（履歴書・面接動画）は `infra/terraform/modules/s3/` でサーバーサイド暗号化（SSE）を設定済み。
 
@@ -1343,16 +1378,8 @@ GET /api/admin/audit-logs
 
 ## 本番の可観測性（#1497）
 
-2026-09 の本番調査で、**障害を検知・追跡する手段が無い**ことが分かった。
-
-| 仕組み | 当時の状態 |
-| --- | --- |
-| ALB アクセスログ | 無効。5xx の発生元を特定できない |
-| Sentry | **本番のみ未設定**（staging にはある） |
-| CloudWatch アラーム | prod / staging とも **0件** |
-
-14日間に ELB 5xx が **50,997件** 出ていたにもかかわらず誰も気付いておらず、
-同時期に本番デプロイのマイグレーションも3回連続で失敗していた。
+本番で障害を検知・追跡するために、ALB アクセスログ・Sentry・CloudWatch アラームを入れた。
+アラームが鳴ったときの初動は [障害時の初動チェックリスト](./incident-first-response.md)。
 
 ### 入れたもの
 
@@ -1374,7 +1401,9 @@ GET /api/admin/audit-logs
 | `target-5xx` | アプリの5xxが5分で5件超 |
 | `target-latency` | p95応答が3秒超（2回連続） |
 | `rds-free-storage` | 空き2GiB未満 |
+| `rds-connections` | 接続数がしきい値超を2回 |
 | `rds-cpu` | CPU 80%超が10分 |
+| `valkey-storage` / `valkey-ecpu` | Valkey Serverless の保存容量・ECPU が上限の75%（[redis-jobs.md](./redis-jobs.md)） |
 
 **staging のアラーム** — SNS トピック `soc-stg-alarms`（prod とは別）。
 `infra/terraform/environments/staging/alarms.tf` に、prod と同じ5本（`target-5xx` / `target-latency` /

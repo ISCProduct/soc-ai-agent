@@ -299,7 +299,7 @@ func (s *CompanyValidationService) validateWithWebSearch(ctx context.Context, qu
 
 exists=false の場合は canonical_name を空文字、evidence_urls を空配列にしてください。`, shared.InlinePromptName(query))
 
-		text, err := s.openaiClient.WebSearchJSON(ctx, prompt, companyValidationMaxTok)
+		text, err := s.openaiClient.WebSearchJSON(ctx, prompt, companyValidationMaxTok) // ai-usage: feature set by validateWithWebSearch（この関数の先頭で付けている）
 		if err != nil {
 			log.Printf("[CompanyValidation] web search failed query=%q err=%s", query, truncateRunes(err.Error(), 300))
 			return nil, err

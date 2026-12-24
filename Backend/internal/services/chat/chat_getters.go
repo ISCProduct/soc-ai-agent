@@ -50,7 +50,7 @@ func (s *ChatService) questionAICall(ctx context.Context, prompt string) (string
 
 // aiResponsesCall はテストで呼び出し回数を数えるための差し替え口。
 var aiResponsesCall = func(s *ChatService, ctx context.Context, prompt string) (string, error) {
-	return s.aiClient.Responses(ctx, prompt)
+	return s.aiClient.Responses(ctx, prompt) // ai-usage: feature set by questionAICall / chat_job_helpers（#1993。ここでは既定を付けない）
 }
 
 // aiRetryBackoffs は空応答のときの再試行前の待ち。呼び出しは最大 len+1 回（4回）。
