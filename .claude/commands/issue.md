@@ -59,11 +59,27 @@ argument-hint: <実装したい機能やバグの概要>
    proj  = bl_request(base, api_key, "GET", f"/projects/{proj_key}")
    types = bl_request(base, api_key, "GET", f"/projects/{proj_key}/issueTypes")
    # 優先度は /priorities（高=2 / 中=3 / 低=4）。不明なら 中。
-   res = bl_request(base, api_key, "POST", "/issues", {
+   payload = {
        "projectId": proj["id"], "summary": "...", "description": "...",
        "issueTypeId": next(t["id"] for t in types if t["name"] == "開発要望"),
        "priorityId": 3,
-   })
+   }
+   # 期限（dueDate: "YYYY-MM-DD"）を付けるときは、同じ月の「YYYY年M月リリース」を milestoneId に入れる。
+   # 無ければ作る（startDate=月初 / releaseDueDate=月末）。期限なしならマイルストーンは付けない。
+   due = None
+   if due:
+       payload["dueDate"] = due
+       vers = bl_request(base, api_key, "GET", f"/projects/{proj_key}/versions")
+       name = f"{due[:4]}年{int(due[5:7])}月リリース"
+       v = next((v for v in vers if v["name"] == name), None)
+       if v is None:  # 月の作り方: POST /projects/{key}/versions name / startDate / releaseDueDate
+           raise SystemExit(f"マイルストーン {name} が無い。先に作る")
+       payload["milestoneId"] = [v["id"]]
+   # カテゴリ（機能領域）は GET /projects/{key}/categories から選び categoryId=[id] で付ける。
+   # 担当者は必ず付ける（空のまま起票しない）。既定は大橋和幸（GET /projects/{key}/users の id。2505302）。
+   # 引数やユーザーの指示で別の人が決まっていればその人。
+   payload["assigneeId"] = 2505302
+   res = bl_request(base, api_key, "POST", "/issues", payload)
    # res["issueKey"] が SOCAIAGENT-N。親子にする場合は parentIssueId を渡す。
    ```
 
