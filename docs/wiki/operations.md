@@ -443,11 +443,11 @@ docker compose logs app | grep "\[Interview\]"
 | `InterviewReportFailed` | `[Interview] Report generation failed` | 5分で1件以上 |
 | `QueueTaskFailed` | `[queue] task failed`（再試行中を含む） | 5分で5件以上 |
 | `RedisUnavailable` | `Redis に繋がらない` / `Redis 失敗のため` | 5分で1件以上 |
-| `BatchOK`（次元 `BatchName`） | 日次バッチの成功ログ `{"msg":"[batch] ok","name":"<バッチ名>"}` | 26時間続けて0件（`<project>-batch-stale-<バッチ名>`） |
+| `BatchOK`（次元 `BatchName`） | 日次バッチの成功ログ `{"msg":"[batch] ok","name":"<バッチ名>"}` | 稼働中（Backend の ALB ターゲットが健全）の26時間続けて0件（`<project>-batch-stale-<バッチ名>`） |
 
 - 文言を変えるとフィルタが黙って拾わなくなります。Backend 側の該当行には「メトリクスフィルタが参照」とコメントがあるので、変えるときは `log_alarms.tf` も直してください。
 - 日次バッチを足したら、`startMaintenanceJobs` で `dailyBatch("<名前>", ...)` に包み、`log_alarms.tf` の `daily_batches` に同じ名前を足します。
-- `batch-stale-*` は停止中（データ無し）に ALARM になります。停止中は起動停止の切り替えでアクションを止めます。
+- `batch-stale-*` は停止中の時間を正常として扱うため、起動停止の切り替えで止める必要はありません。ただし起動が26時間連続しないとバッチ停止は検知されません。
 - 適用順: 成功ログを出す Backend を本番に入れてから terraform を apply します。逆だと `batch-stale-*` が鳴ります。
 
 ---

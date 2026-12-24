@@ -101,28 +101,58 @@ resource "aws_cloudwatch_log_metric_filter" "batch_ok" {
   }
 }
 
-# 26時間続けて成功ログが無ければ鳴らす。1時間ごとに数え、26時間すべて 0（データ無し）のとき。
-# データ無し＝成功していないので breaching。計画停止中は鳴るので、停止中は
-# 起動停止の切り替え（SOCAIAGENT-1067）でアクションを止める対象に含める（アラーム名の接頭辞 batch-stale-）。
+# 26時間続けて成功ログが無ければ鳴らす。1時間ごとに数え、26時間すべて「稼働中なのに成功0件」のとき。
+# 計画停止中に鳴らさないため、Backend の ALB ターゲットが健全な時間（HealthyHostCount>0）だけ
+# 成功数を見て、停止中の時間は 1（正常）に置き換える。起動停止の切り替え側の操作は要らない。
+# ponytail: 起動中が26時間連続しない（週末をまたぐ短い起動）と、その間のバッチ停止は検知しない。
 resource "aws_cloudwatch_metric_alarm" "batch_stale" {
   for_each            = local.daily_batches
   alarm_name          = "${var.project_name}-batch-stale-${each.key}"
   comparison_operator = "LessThanThreshold"
   evaluation_periods  = 26
   datapoints_to_alarm = 26
-  metric_name         = "BatchOK"
-  namespace           = local.log_metrics_namespace
-  period              = 3600
-  statistic           = "Sum"
   threshold           = 1
-  dimensions = {
-    BatchName = each.key
+  treat_missing_data  = "notBreaching"
+  alarm_description   = "日次バッチ ${each.key} の成功ログが、稼働中の26時間続けて出ていない"
+  alarm_actions       = [aws_sns_topic.alarms.arn]
+  ok_actions          = [aws_sns_topic.alarms.arn]
+  tags                = local.tags
+
+  metric_query {
+    id          = "ok"
+    return_data = false
+    metric {
+      metric_name = "BatchOK"
+      namespace   = local.log_metrics_namespace
+      period      = 3600
+      stat        = "Sum"
+      dimensions = {
+        BatchName = each.key
+      }
+    }
   }
-  treat_missing_data = "breaching"
-  alarm_description  = "日次バッチ ${each.key} の成功ログが26時間出ていない"
-  alarm_actions      = [aws_sns_topic.alarms.arn]
-  ok_actions         = [aws_sns_topic.alarms.arn]
-  tags               = local.tags
+
+  metric_query {
+    id          = "hosts"
+    return_data = false
+    metric {
+      metric_name = "HealthyHostCount"
+      namespace   = "AWS/ApplicationELB"
+      period      = 3600
+      stat        = "Maximum"
+      dimensions = {
+        LoadBalancer = local.alb_dimension.LoadBalancer
+        TargetGroup  = replace(module.alb.backend_target_group_arn, "/^.*:/", "")
+      }
+    }
+  }
+
+  metric_query {
+    id          = "e1"
+    expression  = "IF(hosts > 0, FILL(ok, 0), 1)"
+    label       = "稼働中の成功数（停止中は1）"
+    return_data = true
+  }
 
   depends_on = [aws_cloudwatch_log_metric_filter.batch_ok]
 }
