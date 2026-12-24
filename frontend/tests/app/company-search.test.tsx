@@ -93,7 +93,21 @@ test('お気に入りは推薦にある企業だけハートを出し、切り�
   fireEvent.click(heart)
   expect(await within(items[1]).findByRole('button', { name: 'B社をお気に入りから外す' })).toHaveAttribute('aria-pressed', 'true')
   const toggle = calls.find((c) => c.url === '/api/chat/favorite')
-  expect(toggle?.init?.body).toBe(JSON.stringify({ match_id: 50 }))
+  // SOCAIAGENT-1074: 画面上の現在値の逆を送る（反転を API 任せにしない）
+  expect(toggle?.init?.body).toBe(JSON.stringify({ match_id: 50, favorited: true }))
+})
+
+test('お気に入り済みのハートを押すと favorited: false を送って外す', async () => {
+  const calls = mockFetch((url, init) =>
+    url.startsWith('/api/companies/search/favorites')
+      ? [200, { favorites: [{ company_id: 2, match_id: 50, is_favorited: true }] }]
+      : defaultRoutes(url, init),
+  )
+  render(<CompanySearchPage />)
+  fireEvent.click(await screen.findByRole('button', { name: 'B社をお気に入りから外す' }))
+  expect(await screen.findByRole('button', { name: 'B社をお気に入りに入れる' })).toHaveAttribute('aria-pressed', 'false')
+  const toggle = calls.find((c) => c.url === '/api/chat/favorite')
+  expect(toggle?.init?.body).toBe(JSON.stringify({ match_id: 50, favorited: false }))
 })
 
 test('お気に入りの状態が取れなくても一覧は出し、失敗と再試行を出す（推薦が無いのと区別する）', async () => {

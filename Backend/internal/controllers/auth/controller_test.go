@@ -127,7 +127,7 @@ func decodeAuthErrResp(t *testing.T, rec *httptest.ResponseRecorder) middleware.
 func TestRegister_DuplicateEmail_ReturnsDuplicateEmailCode(t *testing.T) {
 	svc := &mockAuthService{
 		registerFn: func(_ auth.RegisterRequest, _ uint) (*auth.AuthResponse, error) {
-			return nil, errors.New("email already exists")
+			return nil, auth.ErrEmailAlreadyExists
 		},
 	}
 	e, ctrl := newAuthTestServer(svc)
@@ -265,7 +265,7 @@ func TestGetUser_Unauthorized_WhenNoUserIDInContext(t *testing.T) {
 func TestRequestRegistration_DuplicateEmail(t *testing.T) {
 	svc := &mockAuthService{
 		requestRegistrationFn: func(_ string) error {
-			return errors.New("email already exists")
+			return auth.ErrEmailAlreadyExists
 		},
 	}
 	e, ctrl := newAuthTestServer(svc)

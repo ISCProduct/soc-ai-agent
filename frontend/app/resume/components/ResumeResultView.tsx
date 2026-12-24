@@ -138,7 +138,7 @@ export function ResumeResultView({ review, scoresBefore, scoresAfter, annotateEr
       */}
       {scoresAfter && review.review.score !== null && (
         <Box sx={{ mb: 2 }}>
-          <ScoreUpdateBanner beforeScores={scoresBefore} afterScores={scoresAfter} title="職務経歴書レビュー結果がプロフィールスコアに反映されました" />
+          <ScoreUpdateBanner beforeScores={scoresBefore} afterScores={scoresAfter} title="履歴書レビューの結果がプロフィールスコアに反映されました" />
         </Box>
       )}
 

@@ -303,6 +303,16 @@ export function useInterviewMedia({ loading, status }: UseInterviewMediaArgs) {
     return videoBlob
   }
 
+  /**
+   * 参加時にマイク・カメラをオンへ戻す。表示の状態だけでなく実トラックも揃える（SOCAIAGENT-1059）。
+   * 準備画面でオフにしたトラックは同じストリームのまま面接へ持ち込まれるため、状態だけ戻すと送られない。
+   */
+  const enableAllTracks = (stream: MediaStream) => {
+    stream.getTracks().forEach((t) => { t.enabled = true })
+    setMicEnabled(true)
+    setCameraEnabled(true)
+  }
+
   const toggleMic = () => {
     if (!streamRef.current) return
     const next = !micEnabled
@@ -330,6 +340,7 @@ export function useInterviewMedia({ loading, status }: UseInterviewMediaArgs) {
     setLobbyPermissionError,
     toggleMic,
     toggleCamera,
+    enableAllTracks,
     ensureStream,
     stopStream,
     startVideoRecording,

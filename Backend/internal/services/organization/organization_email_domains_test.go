@@ -16,7 +16,8 @@ import (
 // emailDomainOrgRepo は学園のメールのドメインのテスト用。使うメソッドだけを実装する。
 type emailDomainOrgRepo struct {
 	repository.OrganizationRepository
-	orgs map[uint]*models.Organization
+	orgs    map[uint]*models.Organization
+	schools map[uint]*models.School
 	// beforeRead は学園を読む直前に1回だけ呼ぶ。読んでから保存するまでの間に入る別の保存を再現する。
 	beforeRead func()
 }
@@ -35,6 +36,34 @@ func (r *emailDomainOrgRepo) FindByID(id uint) (*models.Organization, error) {
 	}
 	cp := *o
 	r.fireBeforeRead() // 読んだあと（保存の前）に別の保存が入る
+	return &cp, nil
+}
+
+func (r *emailDomainOrgRepo) ListSchoolsWithEmailDomains(context.Context) ([]models.School, error) {
+	var out []models.School
+	for _, sc := range r.schools {
+		if sc.EmailDomains != "" {
+			out = append(out, *sc)
+		}
+	}
+	return out, nil
+}
+
+// UpdateSchoolLocked は UpdateLocked と同じく、最新の学校を読み、apply が通れば保存する。
+func (r *emailDomainOrgRepo) UpdateSchoolLocked(ctx context.Context, id uint,
+	apply func(school *models.School, orgsWithDomains []models.Organization, schoolsWithDomains []models.School) error) (*models.School, error) {
+	sc, ok := r.schools[id]
+	if !ok {
+		return nil, nil
+	}
+	cp := *sc
+	orgs, _ := r.ListWithEmailDomains(ctx)
+	schools, _ := r.ListSchoolsWithEmailDomains(ctx)
+	if err := apply(&cp, orgs, schools); err != nil {
+		return nil, err
+	}
+	saved := cp
+	r.schools[id] = &saved
 	return &cp, nil
 }
 
@@ -57,7 +86,7 @@ func (r *emailDomainOrgRepo) ListWithEmailDomains(context.Context) ([]models.Org
 // UpdateLocked は本物と同じく、ロックを取ったあと（＝先に入った保存が終わったあと）の最新の学園を読み、
 // apply が通れば保存する。
 func (r *emailDomainOrgRepo) UpdateLocked(ctx context.Context, id uint,
-	apply func(org *models.Organization, orgsWithDomains []models.Organization) error) (*models.Organization, error) {
+	apply func(org *models.Organization, orgsWithDomains []models.Organization, schoolsWithDomains []models.School) error) (*models.Organization, error) {
 	r.fireBeforeRead() // ロックを取る前に終わった別の保存
 	o, ok := r.orgs[id]
 	if !ok {
@@ -65,7 +94,8 @@ func (r *emailDomainOrgRepo) UpdateLocked(ctx context.Context, id uint,
 	}
 	org := *o
 	orgs, _ := r.ListWithEmailDomains(ctx)
-	if err := apply(&org, orgs); err != nil {
+	schools, _ := r.ListSchoolsWithEmailDomains(ctx)
+	if err := apply(&org, orgs, schools); err != nil {
 		return nil, err
 	}
 	return &org, r.Update(&org)
@@ -77,6 +107,11 @@ func newEmailDomainService() (*OrganizationService, *emailDomainOrgRepo) {
 	repo := &emailDomainOrgRepo{orgs: map[uint]*models.Organization{
 		1: {ID: 1, Name: "学園A", Slug: "a", Status: models.OrgStatusActive},
 		2: {ID: 2, Name: "学園B", Slug: "b", Status: models.OrgStatusActive, EmailDomains: "b.example.ac.jp"},
+	}, schools: map[uint]*models.School{
+		// 学園Bの学校 B1 と、学園Aの学校 A1（ドメインなし）・A2
+		21: {ID: 21, OrganizationID: 2, Name: "B1校", Status: models.SchoolStatusActive, EmailDomains: "b1.example.ac.jp"},
+		11: {ID: 11, OrganizationID: 1, Name: "A1校", Status: models.SchoolStatusActive},
+		12: {ID: 12, OrganizationID: 1, Name: "A2校", Status: models.SchoolStatusActive},
 	}}
 	return NewOrganizationService(repo), repo
 }
