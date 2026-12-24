@@ -46,9 +46,9 @@ test.each([
     .map(([url]) => String(url))
     .filter((url) => url.includes('tendency-analysis'))
   expect(tendencyUrls.length).toBeGreaterThan(0)
-  for (const url of tendencyUrls) {
-    const params = new URL(url, 'http://localhost').searchParams
-    expect(params.get('school_id')).toBe(expected)
-    expect(params.get('inactive_days')).toBe('14')
-  }
+  const paramsList = tendencyUrls.map((url) => new URL(url, 'http://localhost').searchParams)
+  // 学校は全体件数の取得（SOCAIAGENT-1043、条件なし limit=1）も含めて全呼び出しで維持する
+  for (const params of paramsList) expect(params.get('school_id')).toBe(expected)
+  // 絞り込み条件は一覧の取得にだけ付く
+  expect(paramsList.some((params) => params.get('inactive_days') === '14')).toBe(true)
 })
