@@ -213,6 +213,8 @@ func AllowedInterviewVideoRetention(days *int) bool {
 }
 
 // UpdateInterviewVideoRetention は学校管理者の設定を保存する。nil は期限なし。
+// 契約・ドメインの保存（学園の行をロックして保存する）と同時に走っても、古い行で上書きしないよう、
+// 名前の変更と同じく学園の行のロックを取り、読み直した最新の行に対して保存する。
 func (s *SchoolService) UpdateInterviewVideoRetention(id uint, days *int) (*models.School, error) {
 	if !AllowedInterviewVideoRetention(days) {
 		return nil, ErrInvalidVideoRetention
@@ -221,11 +223,26 @@ func (s *SchoolService) UpdateInterviewVideoRetention(id uint, days *int) (*mode
 	if err != nil {
 		return nil, err
 	}
-	found.InterviewVideoRetentionDays = days
-	if err := s.repo.Update(found); err != nil {
+	var updated *models.School
+	err = s.repo.WithOrganizationLock(context.Background(), found.OrganizationID, func(tx repository.SchoolRepository) error {
+		current, err := tx.FindByID(id)
+		if err != nil {
+			return err
+		}
+		if current == nil {
+			return ErrSchoolNotFound
+		}
+		current.InterviewVideoRetentionDays = days
+		if err := tx.Update(current); err != nil {
+			return err
+		}
+		updated = current
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
-	return found, nil
+	return updated, nil
 }
 
 // List は学校の一覧。organizationID が nil なら全学園。

@@ -716,3 +716,20 @@ func (s *OrganizationService) HostHasEmailDomains(ctx context.Context, org *mode
 	}
 	return false, nil
 }
+
+// AdminPlan は管理者・職員の担当校のうち最も高い有効なプランを返す（SOCAIAGENT-989）。
+// 担当校の有効プラン = 学校の有効な契約 → 学園 → free。担当校が0件（システム管理者）は学園の契約。
+// 担当校は学園をまたげない（#1675）ので、org と学園が違う学校は数えない（またいでいたら学園の契約では判定せず free 扱い）。
+func AdminPlan(org *models.Organization, schools []models.School) entitlement.PlanID {
+	if len(schools) == 0 {
+		return EffectivePlan(nil, org)
+	}
+	best := entitlement.PlanFree
+	for i := range schools {
+		if schools[i].OrganizationID != org.ID {
+			continue
+		}
+		best = entitlement.HigherPlan(best, EffectivePlan(&schools[i], org))
+	}
+	return best
+}

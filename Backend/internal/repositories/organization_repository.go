@@ -391,7 +391,7 @@ func (r *OrganizationRepository) MoveUserFromDefault(ctx context.Context, userID
 func (r *OrganizationRepository) ListBindableDefaultUsers(ctx context.Context) ([]models.User, error) {
 	var users []models.User
 	err := r.db.WithContext(ctx).
-		Select("id", "email", "school_name", "organization_id", "is_admin", "email_verified_at", "oauth_provider").
+		Select("id", "email", "school_name", "school_id", "organization_id", "is_admin", "email_verified_at", "oauth_provider").
 		Where("organization_id = ? AND is_admin = ? AND is_guest = ? AND withdrawn_at IS NULL", models.DefaultOrganizationID, false, false).
 		Where("email_verified_at IS NOT NULL OR oauth_provider = ?", "google").
 		Order("id ASC").Find(&users).Error

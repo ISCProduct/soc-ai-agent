@@ -94,18 +94,7 @@ func (c *AdminDashboardController) currentAdminPlan(ctx echo.Context) entitlemen
 	if err != nil {
 		return entitlement.PlanFree
 	}
-	if len(schools) == 0 {
-		return organization.EffectivePlan(nil, org)
-	}
-	best := entitlement.PlanFree
-	for i := range schools {
-		if schools[i].OrganizationID != org.ID {
-			// 担当校は学園をまたげない（#1675）が、またいでいたら学園の契約では判定せず free 扱いにする
-			continue
-		}
-		best = entitlement.HigherPlan(best, organization.EffectivePlan(&schools[i], org))
-	}
-	return best
+	return organization.AdminPlan(org, schools)
 }
 
 type UserScoreSummary struct {
