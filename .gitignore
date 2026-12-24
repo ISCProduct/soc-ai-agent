@@ -194,3 +194,4 @@ automation/company_dataset/import-market-info-linux-amd64
 docs/wiki/backlog-api-key.pdf
 tmp-design/
 .claude/auto-review/
+.claude/crew/
