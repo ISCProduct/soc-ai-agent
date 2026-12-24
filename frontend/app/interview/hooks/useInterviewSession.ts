@@ -14,7 +14,7 @@ import { useInterviewClock } from './useInterviewClock'
 import { useInterviewReport, SCORE_COMPARISON_URL } from './useInterviewReport'
 import { useInterviewTurns } from './useInterviewTurns'
 import { createInterviewRealtime, type InterviewRealtime } from './useInterviewRealtime'
-import { resolveFinishOutcomeMessage } from '../finishOutcome'
+import { NO_ANSWER_REPORT_MESSAGE, resolveFinishOutcomeMessage } from '../finishOutcome'
 import {
   nextSttFailStreak,
   shouldEnterTextContinue,
@@ -236,6 +236,24 @@ export function useInterviewSession({
   // Cleanup on unmount
   useEffect(() => () => { joinGenerationRef.current++; cleanupConnection(true) }, [])
 
+  // ページを離れる（リロード・タブを閉じる・戻る）と面接が in_progress のまま残り、同時面接の枠を塞ぐ。
+  // 面接中だけ、離れる瞬間に終了APIを keepalive で送る（SOCAIAGENT-1061）。終了処理中なら handleStop に任せる。
+  useEffect(() => {
+    if (status !== 'connected') return
+    let sentSessionId: number | null = null
+    const onPageHide = (event: PageTransitionEvent) => {
+      // bfcache に入るだけ（persisted=true）なら戻ったとき面接が続くので終了しない。取りこぼしは定期処理が閉じる
+      if (event.persisted) return
+      const currentSession = sessionRef.current
+      const currentUser = userRef.current
+      if (stoppingRef.current || !currentSession || !currentUser || sentSessionId === currentSession.id) return
+      sentSessionId = currentSession.id
+      interviewApi.finishSessionKeepalive(currentSession.id, currentUser.user_id)
+    }
+    window.addEventListener('pagehide', onPageHide)
+    return () => window.removeEventListener('pagehide', onPageHide)
+  }, [status])
+
   // Auto-scroll transcript
   useEffect(() => {
     transcriptEndRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -408,6 +426,17 @@ export function useInterviewSession({
     }
   }
 
+  /**
+   * エラー画面の「再接続する」（SOCAIAGENT-1061）。元のセッションを閉じてから参加し直す。
+   * そのまま参加すると元のセッションが in_progress のまま残り、枠を塞ぐ。閉じられなくても参加は続ける。
+   */
+  const handleReconnect = async () => {
+    const previous = sessionRef.current
+    const currentUser = userRef.current
+    if (previous && currentUser) await finishAbandonedSession(previous.id, currentUser.user_id)
+    await handleJoin()
+  }
+
   const handleStop = async (forced = false, limitReached = false) => {
     if (stoppingRef.current) return
     stoppingRef.current = true
@@ -428,6 +457,16 @@ export function useInterviewSession({
       setReportStatus('idle')
       setErrorMessage(null)
       setStatus('selection')
+      return
+    }
+
+    // 接続エラーのまま回答が1件も無ければ、レポートは作られない。終了だけして待たせない（SOCAIAGENT-1061）
+    if (status === 'error' && !utterances.some((u) => u.role === 'user')) {
+      void finishAbandonedSession(currentSession.id, currentUser.user_id)
+      setFinishFailed(false)
+      setStatus('finished')
+      setReportStatus('idle')
+      setErrorMessage(NO_ANSWER_REPORT_MESSAGE)
       return
     }
 
@@ -598,6 +637,7 @@ export function useInterviewSession({
     transcriptEndRef,
     handleJoin,
     handleJoinWithConsent,
+    handleReconnect,
     handleStop,
     startRecording: () => {
       if (stoppingRef.current) return
