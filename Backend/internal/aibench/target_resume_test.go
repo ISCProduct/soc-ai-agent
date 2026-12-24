@@ -1,6 +1,7 @@
 package aibench
 
 import (
+	"strings"
 	"testing"
 
 	"Backend/internal/services/resume"
@@ -17,5 +18,18 @@ func TestResumePromptOverheadTokens_MatchesPrompt(t *testing.T) {
 	const tolerance = 30
 	if diff := got - resumePromptOverheadTokens; diff > tolerance || diff < -tolerance {
 		t.Fatalf("定型文の実測 %d トークンに対し resumePromptOverheadTokens=%d。測り直して更新すること", got, resumePromptOverheadTokens)
+	}
+}
+
+// マニフェストの company_info が、本番と同じプロンプトの「企業情報(参考)」に載る（SOCAIAGENT-1025）。
+func TestResumePrompt_UsesCompanyInfo(t *testing.T) {
+	const info = "重視傾向: 合成の企業情報"
+	c := Case{Input: Input{ResumeText: "合成の職務経歴", CompanyName: "株式会社テスト", CompanyInfo: info}}
+	if !strings.Contains(resumePrompt(c), info) {
+		t.Fatal("company_info がプロンプトに載っていない")
+	}
+	c.Input.CompanyInfo = ""
+	if strings.Contains(resumePrompt(c), info) {
+		t.Fatal("company_info を省略しても企業情報が載っている")
 	}
 }
