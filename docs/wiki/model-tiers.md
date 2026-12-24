@@ -34,7 +34,7 @@ LLM を使う工程を「学生に見える判断」と「内部の定型処理�
 prod は工程ごとの環境変数をいくつか明示している（例: RAG の `OPENAI_HINTS_PARSE_MODEL`）。明示している工程は層の設定より優先されるので、
 層で一括に切り替えたいときはその値も見直す。
 
-Terraform では変数 `ai_model_premium` / `ai_model_light`（既定は空）で prod の Backend・rag-review と staging の `.env` に渡す。
+Terraform では変数 `ai_model_premium` / `ai_model_light`（既定は空。工程ごとには `es_review_model` / `es_improve_model`）で prod の Backend・rag-review と staging の `.env` に渡す。
 staging は新規インスタンスの user_data にしか届かないので、稼働中のインスタンスは `/opt/app/.env` も手で更新する。
 
 ## 切り替える前に測る
@@ -107,3 +107,5 @@ cd rag && python3 scripts/print_model_tiers.py
 3. rag-review 再起動 → `print_model_tiers.py` で設定前に戻ったことを確認
 
 改善文だけ上位に戻す場合は `es_improve_model`（`OPENAI_ES_IMPROVE_MODEL`）に評価と同じモデル名を入れる（SOCAIAGENT-559）。
+
+ES添削の評価だけモデルを変える場合は `es_review_model`（`OPENAI_ES_REVIEW_MODEL`、SOCAIAGENT-1083）に入れる。`AI_MODEL_PREMIUM` と違い面接などほかの上位の工程には効かない。空なら今まで通り（`OPENAI_CHAT_MODEL` → gpt-4o）。戻すときは空に戻して apply する。
