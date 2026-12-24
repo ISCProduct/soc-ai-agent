@@ -1171,9 +1171,6 @@ browser → ALB frontend(90) → edge nginx(90) → Next.js BFF
   ではこの帯が最も頻出で、`enable_access_logs` で見えた ELB 5xx の第一候補でもある。
 - **staging ではこのリスクを再現できない**。edge nginx は `upstream ... keepalive` を
   持たないため nginx → Next.js は毎回新規接続になる。
-- **RAG（uvicorn）は未対応**。`rag/Dockerfile` の uvicorn は `--timeout-keep-alive` 未指定
-  （既定5秒）で、Go の `IdleConnTimeout`（既定90秒）に対して同じクラスのレースが残る。
-  #1556 以前からの既存問題。
 
 **切り分け:**
 
