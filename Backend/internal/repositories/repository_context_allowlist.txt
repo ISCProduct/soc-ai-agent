@@ -351,7 +351,6 @@ ScoutRepository.FindByIDForUser
 ScoutRepository.FindTemplate
 ScoutRepository.IsBlocked
 ScoutRepository.LatestBetween
-ScoutRepository.ListBlockedCompanyIDs
 ScoutRepository.ListByCompany
 ScoutRepository.ListByUser
 ScoutRepository.ListTemplates
@@ -436,8 +435,6 @@ UserRepository.GetUserByOAuth
 UserRepository.GetUserByVerificationToken
 UserRepository.ListStudentsPaged
 UserRepository.ListUsersPaged
-UserRepository.RenewEmailVerification
-UserRepository.UpdateUser
 UserScoreRecalculationRepository.Advance
 UserScoreRecalculationRepository.Cancel
 UserScoreRecalculationRepository.ClaimBatch

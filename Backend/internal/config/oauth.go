@@ -11,7 +11,10 @@ import (
 type OAuthConfig struct {
 	Google         *oauth2.Config
 	GoogleCalendar *oauth2.Config
-	GitHub         *oauth2.Config
+	// GoogleCalendarCompany は企業の面接官のカレンダー連携（SOCAIAGENT-923）。
+	// Google Cloud のリダイレクト URI を増やさないため、学生の連携と同じコールバックを使い、state で区別する。
+	GoogleCalendarCompany *oauth2.Config
+	GitHub                *oauth2.Config
 }
 
 func LoadOAuthConfig() *OAuthConfig {
@@ -35,6 +38,17 @@ func LoadOAuthConfig() *OAuthConfig {
 			RedirectURL:  baseURL + "/api/google-calendar/callback",
 			Scopes: []string{
 				"https://www.googleapis.com/auth/calendar.events",
+			},
+			Endpoint: google.Endpoint,
+		},
+		// 空き時間の参照（freebusy）と面接の予定の作成だけを求める。予定の中身は読まない。
+		GoogleCalendarCompany: &oauth2.Config{
+			ClientID:     os.Getenv("GOOGLE_CLIENT_ID"),
+			ClientSecret: os.Getenv("GOOGLE_CLIENT_SECRET"),
+			RedirectURL:  baseURL + "/api/google-calendar/callback",
+			Scopes: []string{
+				"https://www.googleapis.com/auth/calendar.events",
+				"https://www.googleapis.com/auth/calendar.freebusy",
 			},
 			Endpoint: google.Endpoint,
 		},

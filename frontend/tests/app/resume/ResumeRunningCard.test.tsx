@@ -4,9 +4,9 @@
 import { act, render, screen } from '@testing-library/react'
 import { ResumeRunningCard, formatElapsed } from '@/app/resume/components/ResumeRunningCard'
 
-function renderCard(progress: { stage: number; percent: number } | null) {
+function renderCard(progress: { stage: number; percent: number } | null, earlyScore: { score: number; itemScoresJson?: string | null; summary: string } | null = null) {
   return render(
-    <ResumeRunningCard progress={progress} fileName="履歴書.pdf" targetLabel="サンプル株式会社" candidateLabel="新卒" onCancel={() => {}} />,
+    <ResumeRunningCard progress={progress} earlyScore={earlyScore} fileName="履歴書.pdf" targetLabel="サンプル株式会社" candidateLabel="新卒" onCancel={() => {}} />,
   )
 }
 
@@ -23,6 +23,25 @@ describe('ResumeRunningCard', () => {
     expect(screen.getAllByText('完了')).toHaveLength(2)
     expect(screen.getAllByText('進行中')).toHaveLength(1)
     expect(screen.getAllByText('待機中')).toHaveLength(1)
+  })
+
+  it('先出しのスコア・内訳・総評があれば、指摘を待たずに出す（SOCAIAGENT-1026）', () => {
+    renderCard({ stage: 2, percent: 70 }, { score: 90, itemScoresJson: '{"specificity":5,"achievement":3}', summary: '具体性が高い書類です' })
+    expect(screen.getByText('具体性が高い書類です')).toBeInTheDocument()
+    expect(screen.getByText('90')).toBeInTheDocument()
+    expect(screen.getByText('5 / 5')).toBeInTheDocument()
+    expect(screen.getByText('3 / 5')).toBeInTheDocument()
+    expect(screen.getByText('指摘を作成しています')).toBeInTheDocument()
+  })
+
+  it('先出しのスコア欄は status として読み上げ対象になる', () => {
+    renderCard({ stage: 2, percent: 70 }, { score: 90, summary: '具体性が高い書類です' })
+    expect(screen.getAllByRole('status').some((e) => e.textContent?.includes('具体性が高い書類です'))).toBe(true)
+  })
+
+  it('先出しが無いときはスコアの欄を出さない', () => {
+    renderCard({ stage: 2, percent: 70 })
+    expect(screen.queryByText('指摘を作成しています')).not.toBeInTheDocument()
   })
 
   it('次の進捗が来なくても、時間に応じて少しずつ進む（SOCAIAGENT-844）', () => {
