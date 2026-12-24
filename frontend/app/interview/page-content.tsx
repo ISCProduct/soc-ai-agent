@@ -395,7 +395,6 @@ function InterviewContent() {
         userName={user.name}
         companyName={companyName}
         positionTitle={selectedPosition.title}
-        totalQuestionCount={totalQuestionCount}
         interviewCompany={interviewCompany}
         fromMatchingResults={Boolean(searchParams.get('company_name'))}
         lobbyPermissionError={media.lobbyPermissionError}

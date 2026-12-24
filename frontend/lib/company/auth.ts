@@ -21,6 +21,28 @@ export interface CompanyAuthResponse extends CompanyUser {
   refresh_token?: string
 }
 
+const FETCH_ME_RETRY_MESSAGE = 'ログイン状態を確認できませんでした。時間をおいて、ページを再読み込みしてください。'
+
+/** fetchMe が !res.ok のとき投げる。status で認証切れ（401/403）か一時的な失敗かを判定する */
+export class CompanyAuthHttpError extends Error {
+  readonly status: number
+  constructor(status: number) {
+    super(isAuthStatus(status) ? 'セッションの有効期限が切れました' : FETCH_ME_RETRY_MESSAGE)
+    this.name = 'CompanyAuthHttpError'
+    this.status = status
+  }
+}
+
+// /me の 403 は Backend の EchoCompanyAuth がアカウント無効化のときだけ返す。再ログインさせるべき状態なので認証切れ扱い
+function isAuthStatus(status: number): boolean {
+  return status === 401 || status === 403
+}
+
+/** 401/403 のときだけ true。通信失敗・5xx・その他は false（ログアウトしない） */
+export function isCompanyAuthExpired(e: unknown): boolean {
+  return e instanceof CompanyAuthHttpError && isAuthStatus(e.status)
+}
+
 function persistCompanyAuth(data: CompanyAuthResponse) {
   const session = getSessionStorage()
   if (!session) return
@@ -62,6 +84,9 @@ export function validateNewPassword(password: string, confirmPassword: string): 
   }
   return null
 }
+
+/** 招待リンクが無効・期限切れで受諾できなかった。画面は再送の依頼などの次の行動を添える (SOCAIAGENT-1058) */
+export class InviteLinkError extends Error {}
 
 const NETWORK_ERROR_MESSAGE = 'サーバーに接続できませんでした。通信状態を確認して、もう一度お試しください。'
 const JAPANESE_TEXT = /[\u3040-\u30ff\u4e00-\u9fff]/
@@ -195,7 +220,13 @@ export const companyAuthService = {
   },
 
   async acceptInvite(token: string, password: string, name?: string, termsVersions?: TermsVersions): Promise<CompanyAuthResponse> {
-    return postCompanyAuth('accept-invite', { token, password, name, ...termsVersions }, '招待の受諾に失敗しました。招待メールのリンクから開き直してください。')
+    try {
+      return await postCompanyAuth('accept-invite', { token, password, name, ...termsVersions }, '招待の受諾に失敗しました。招待メールのリンクから開き直してください。')
+    } catch (err) {
+      // Backend は無効・期限切れを同じコードで返すので、理由の文言で見分けて種類を分ける (SOCAIAGENT-1058)
+      if (err instanceof Error && err.message.startsWith('招待リンク')) throw new InviteLinkError(err.message)
+      throw err
+    }
   },
 
   // パスワード再設定メールを要求する。アカウントの存在有無を漏らさないため
@@ -221,15 +252,21 @@ export const companyAuthService = {
   },
 
   async fetchMe(): Promise<CompanyAuthResponse> {
-    const res = await fetch('/api/company-auth/me', {
-      headers: this.getAuthHeaders(),
-    })
+    let res: Response
+    try {
+      res = await fetch('/api/company-auth/me', {
+        headers: this.getAuthHeaders(),
+      })
+    } catch {
+      throw new Error(FETCH_ME_RETRY_MESSAGE)
+    }
+    // 401/403 だけが認証切れ。5xx・通信失敗はログアウトさせず、再試行できるエラーにする (SOCAIAGENT-1016)
     if (!res.ok) {
       if (res.status === 403) {
         const body: { code?: string } | null = await res.json().catch(() => null)
         if (body?.code === 'TERMS_CONSENT_REQUIRED') throw new TermsConsentRequiredError()
       }
-      throw new Error('セッションの取得に失敗しました')
+      throw new CompanyAuthHttpError(res.status)
     }
     const data = (await res.json()) as CompanyAuthResponse
     persistCompanyAuth(data)
