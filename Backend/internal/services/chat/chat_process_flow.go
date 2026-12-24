@@ -48,8 +48,12 @@ func (s *ChatService) handleInvalidAnswerFlow(ctx context.Context, req ChatReque
 	return chatResponse, nil
 }
 
+// chatCompletionMessage は診断完了の案内（SOCAIAGENT-1012）。推薦は AI の推定なので「最適」と断定しない。
+// 先頭の「分析が完了しました」は、フロントが履歴から完了を判定する目印（HISTORY_COMPLETION_MARKERS）なので変えない。
+const chatCompletionMessage = "分析が完了しました。回答と希望条件に近い企業を選びました。「結果を見る」から詳細を確認できます。"
+
 func (s *ChatService) handleAllPhasesCompletedFromPhaseError(ctx context.Context, req ChatRequest, history []models.ChatMessage) (*ChatResponse, error) {
-	completionMsg := "分析が完了しました！あなたに最適な企業をマッチングしました。「結果を見る」ボタンから詳細をご確認ください。"
+	completionMsg := chatCompletionMessage
 
 	assistantMsg := &models.ChatMessage{
 		SessionID: req.SessionID,
@@ -89,7 +93,7 @@ func (s *ChatService) handleAllPhasesCompletedFromCount(
 		return nil, false
 	}
 
-	completionMsg := "分析が完了しました！あなたに最適な企業をマッチングしました。「結果を見る」ボタンから詳細をご確認ください。"
+	completionMsg := chatCompletionMessage
 	assistantMsg := &models.ChatMessage{
 		SessionID: req.SessionID,
 		UserID:    req.UserID,

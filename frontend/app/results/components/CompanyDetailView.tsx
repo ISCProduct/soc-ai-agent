@@ -90,10 +90,11 @@ export default function CompanyDetailView({
               {/* 企業名とマッチスコア */}
               <Box sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, justifyContent: 'space-between', alignItems: { xs: 'flex-start', sm: 'flex-start' }, mb: 3, gap: 1 }}>
                 <Box>
-                  <Typography variant="h4" fontWeight="bold" gutterBottom sx={{ typography: { xs: 'h5', sm: 'h4' } }}>
+                  {/* 詳細を開いている間は一覧（と、その h1）を出さないので、企業名を主見出しにする（SOCAIAGENT-1021） */}
+                  <Typography variant="h4" component="h1" fontWeight="bold" gutterBottom sx={{ typography: { xs: 'h5', sm: 'h4' } }}>
                     {company.name}
                   </Typography>
-                  <Typography variant="h6" component="h6" color="text.secondary">
+                  <Typography variant="h6" component="p" color="text.secondary">
                     {industryLabel(company)}
                   </Typography>
                 </Box>
@@ -123,7 +124,7 @@ export default function CompanyDetailView({
               {/* タブ0: 基本情報 */}
               <TabPanel idPrefix={DETAIL_TABS_ID} value={0} selectedValue={detailTab}>
                 <Box sx={{ mb: 4 }}>
-                  <Typography variant="h6" fontWeight="bold" gutterBottom>
+                  <Typography variant="h6" component="h2" fontWeight="bold" gutterBottom>
                     📍 基本情報
                   </Typography>
                   <Stack spacing={2}>
@@ -164,7 +165,7 @@ export default function CompanyDetailView({
 
                 {company.techStack && company.techStack.length > 0 && (
                   <Box sx={{ mb: 4 }}>
-                    <Typography variant="h6" fontWeight="bold" gutterBottom>
+                    <Typography variant="h6" component="h2" fontWeight="bold" gutterBottom>
                       🛠️ 技術スタック
                     </Typography>
                     <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
@@ -183,7 +184,7 @@ export default function CompanyDetailView({
 
                 {company.tags && company.tags.length > 0 && (
                   <Box sx={{ mb: 4 }}>
-                    <Typography variant="h6" fontWeight="bold" gutterBottom>
+                    <Typography variant="h6" component="h2" fontWeight="bold" gutterBottom>
                       🏷️ 企業タグ
                     </Typography>
                     <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>

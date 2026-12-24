@@ -37,6 +37,7 @@ type UserRepository interface {
 	UpdateProfile(ctx context.Context, userID uint, changes ProfileChanges) (bool, error)
 	// AdminUpdateUser は管理画面のユーザー編集で、changes に入っている列だけを書く（未退会の行に限る）。
 	// 書く項目が無いときは書かず、未退会の行があるかだけを返す。
+	// changes.Scope があれば、所属がそのままの行に限る。未退会なのに所属が変わっていたら ErrUserScopeChanged。
 	AdminUpdateUser(ctx context.Context, userID uint, changes AdminUserChanges) (bool, error)
 	// ListDashboardUsers は管理ダッシュボードのユーザー一覧を、絞り込み後の全員を対象に sort の順で並べてから
 	// ページを切り出す（SOCAIAGENT-955）。絞り込みは ListUsersPaged と同じ。sort が不正なら ErrInvalidDashboardUserSort。
@@ -64,6 +65,9 @@ type PendingRegistrationRepository interface {
 	DeleteExpired(now time.Time, limit int) (int64, error)
 }
 
+// ErrUserScopeChanged は、管理画面の編集で確かめた所属（学園・学校）が、保存までの間に変わっていたことを表す（SOCAIAGENT-1051）。
+var ErrUserScopeChanged = errors.New("user scope changed")
+
 // AdminUserChanges は管理画面のユーザー編集で、リクエストに含まれていた項目（SOCAIAGENT-968）。
 // nil の項目は書かない。リクエストに無い列を読んだ時点の値で書き戻すと、その間に別の管理者が
 // 変えた値（権限の取り消しなど）を戻してしまうため。
@@ -73,6 +77,16 @@ type AdminUserChanges struct {
 	Name        *string
 	TargetLevel *string
 	SchoolName  *string
+	// Scope は保存の条件にする所属。担当校に限られる管理者の編集で、担当校かを確かめたときの所属を入れる。
+	// 確かめた後に別の処理が所属を変えていたら保存しない（担当外になった利用者を書き換えない。SOCAIAGENT-1051）。
+	// nil なら所属を条件にしない（制限の無い管理者）。
+	Scope *AdminUserScope
+}
+
+// AdminUserScope は利用者の所属（学園と学校）。学校が無い（nil）ことも所属の値として扱う。
+type AdminUserScope struct {
+	OrganizationID uint
+	SchoolID       *uint
 }
 
 // ApplyTo は changes の項目を u（応答に使うメモリ上の行）に反映する。DB に書く内容と応答を、同じ changes から作る。

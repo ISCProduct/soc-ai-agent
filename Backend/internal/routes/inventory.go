@@ -1,6 +1,7 @@
 package routes
 
 import (
+	"Backend/internal/terms"
 	"cmp"
 	"slices"
 	"strings"
@@ -57,6 +58,7 @@ func Inventory() []Route {
 	e := echo.New()
 	api := e.Group("/api")
 
+	SetupTermsRoutes(e, api, terms.Policy{}, nil, "", nil, nil, "", nil)
 	SetupAuthRoutes(api, nil, nil, "", nil, nil)
 	budget := NewAIBudgetGuards(nil)
 	SetupChatRoutes(api, nil, "", nil, nil, budget)

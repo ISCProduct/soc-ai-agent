@@ -8,6 +8,7 @@ import (
 
 	companycontrollers "Backend/internal/controllers/company"
 	"Backend/internal/middleware"
+	"Backend/internal/models"
 	"Backend/internal/repositories"
 
 	"github.com/labstack/echo/v4"
@@ -48,6 +49,9 @@ func EchoCompanyAuth(companySecret string, users *repositories.CompanyUserReposi
 			// ハンドラごとに引き直すと、引き忘れた経路だけ権限判定が抜ける。
 			ctx = context.WithValue(ctx, middleware.CompanyUserRoleContextKey, user.Role)
 			c.SetRequest(c.Request().WithContext(ctx))
+			if err := requireTermsConsent(c, models.TermsSubjectCompanyUser, companyUserID); err != nil {
+				return err
+			}
 			return next(c)
 		}
 	}
