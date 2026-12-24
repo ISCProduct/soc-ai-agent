@@ -42,6 +42,11 @@ const interviewReportLLMCallTimeout = 2 * time.Minute
 // 「生成できなかった」ことがユーザーに見える状態で止まる。
 var ErrNoUtterances = errors.New("interview: no utterances for session")
 
+// ErrNoValidAnswers は発話はあるが、受験者の回答がすべて「聞き取れなかった」定型句（または空）の
+// セッションのレポート生成エラー（SOCAIAGENT-1063）。ErrNoUtterances をラップするので
+// errors.Is(err, ErrNoUtterances) も真になる。LLM を呼ばないので再試行されても費用は掛からない。
+var ErrNoValidAnswers = fmt.Errorf("%w: all user answers are unintelligible", ErrNoUtterances)
+
 // ErrSessionNotFinished は未終了セッションに対してレポート再生成を要求されたことを表す(#1476)。
 var ErrSessionNotFinished = errors.New("interview: session is not finished")
 
@@ -353,6 +358,14 @@ func (s *InterviewService) generateReport(ctx context.Context, sessionID uint) e
 	if len(utterances) == 0 {
 		return fmt.Errorf("%w (session=%d)", ErrNoUtterances, sessionID)
 	}
+	// 聞き取れなかった回答は採点入力から外す（SOCAIAGENT-1063）。保存済みの書き起こしは変えない。
+	// 以降の LLM 採点・根拠照合・シャドー採点・スコア反映はすべて除外後の発話を使う。
+	userTurns := countUserTurns(utterances)
+	utterances = filterScorableUtterances(utterances)
+	if countUserTurns(utterances) == 0 {
+		log.Printf("[Interview] report skipped: no valid answers session=%d user_turns=%d", sessionID, userTurns)
+		return fmt.Errorf("%w (session=%d)", ErrNoValidAnswers, sessionID)
+	}
 
 	if err := usagectx.CheckAIBudget(ctx); err != nil {
 		return fmt.Errorf("interview report session=%d: %w", sessionID, err)
@@ -369,6 +382,29 @@ func (s *InterviewService) generateReport(ctx context.Context, sessionID uint) e
 	// ローカル採点はレポート保存の後。失敗しても、上で書いた LLM の採点はそのまま残す。
 	s.recordShadowScore(ctx, session.UserID, sessionID, utterances)
 	return s.applyReportScores(session, report, utterances)
+}
+
+// filterScorableUtterances は受験者の回答のうち「聞き取れなかった」定型句を除いた新しい配列を返す。
+// 面接官の発話は文脈として残す。元の配列は書き換えない。
+func filterScorableUtterances(utterances []models.InterviewUtterance) []models.InterviewUtterance {
+	out := make([]models.InterviewUtterance, 0, len(utterances))
+	for _, u := range utterances {
+		if u.Role == "user" && IsUnintelligibleAnswer(u.Text) {
+			continue
+		}
+		out = append(out, u)
+	}
+	return out
+}
+
+func countUserTurns(utterances []models.InterviewUtterance) int {
+	n := 0
+	for _, u := range utterances {
+		if u.Role == "user" {
+			n++
+		}
+	}
+	return n
 }
 
 // reportCandidate は、スコアが妥当だった候補と、その根拠を実発話と照合した結果。
