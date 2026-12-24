@@ -63,7 +63,7 @@ describe('ESRewritePage 操作の固定 (#2569)', () => {
     expect(url).toBe('/api/es/rewrite')
     expect(JSON.parse(init.body)).toEqual({
       original_text: '元の合成文章です。',
-      question_type: '学チカ',
+      question_type: 'ガクチカ',
       tech_stack: 'React',
       company_name: '',
     })

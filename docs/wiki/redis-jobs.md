@@ -23,7 +23,7 @@ compose の `backend` サービスは `redis` に依存し、既定で `REDIS_UR
   パスワード入りなので ECS タスク定義では `environment` ではなく `secrets`（Secrets Manager `soc-app/redis-url` の `redis_url` キー）で渡す
 - ユーザーグループは `app`（全コマンド・全キー・全チャンネル）と、無効にした `default` の2人。パスワードは `random_password.valkey_app_a` / `_b`（英数字48文字、ユーザーは両方を受け付け、URL には `valkey_app_active` の側を入れる）で、tfstate に平文で残るため state のアクセス権で守る
 - パラメータグループが無く noeviction は置けない。保存容量の上限（1GB）に達すると TTL 付きのキーだけを LRU で消し、消せなければ書き込みを OOM で拒否する。asynq のキューは TTL を持たないので黙って消えない。上限の75%で CloudWatch アラーム（`valkey-storage` / `valkey-ecpu`）が SNS に通知する
-- Serverless では `KEYS`・`CLIENT LIST`・`MEMORY` などが使えない。asynq の `Inspector.GetQueueInfo`（内部で `MEMORY USAGE`）は使わないこと。今使っているのは `GetTaskInfo` / `DeleteTask` だけ
+- Serverless では `KEYS`・`CLIENT LIST`・`MEMORY` などが使えない。asynq の `Inspector.GetQueueInfo`（内部で `MEMORY USAGE`）は使わないこと。今使っているのは `GetTaskInfo` / `DeleteTask` と、`queue-stats`（下の「キューの状態を確かめる」）の `List*Tasks` だけ
 - 本番の同一タスク内 redis サイドカーは、下の切替で廃止する（全タスクで共有 Redis を正にするため）
 - SG は backend タスクの SG からの 6379 のみ
 - #2809（SOCAIAGENT-820）のノード型（replication group）は本番に一度も apply されないまま Serverless に置き換え、定義も消した。本番はサイドカーから直接 Serverless へ移る
@@ -111,10 +111,54 @@ Secrets Manager の version の置換は CD が止める対象なので、手元
 
 - ハンドラがエラーを返す → asynq が `MaxRetry` まで指数バックオフで再実行する（既定の遅延）。
 - 使い切る、または `asynq.SkipRetry` を包んで返す（壊れたペイロードなど直らない失敗）→ **archived**（DLQ 相当）へ移り、`Retention`（24時間）の間は残る。
-- archived は自動では再実行されない。確認・再投入は `asynq` CLI（`asynq dash` / `asynq task list --queue=default --state=archived` / `asynq task run`）か、`asynq.Inspector` の `RunTask` / `ArchiveTask` で行う。
-- 監視: ログの `[queue] task failed type=... err=...` を検知対象にする。archived 件数はダッシュボードで確認する。
+- archived は自動では再実行されない。確認は下の「キューの状態を確かめる」の `queue-stats` で行う。本番では `asynq` CLI・ダッシュボード（`asynq dash`）は使えない（Valkey へは backend タスクの SG からしか繋がらず ECS Exec も無効。`asynq dash` などが使う `GetQueueInfo` は Serverless で動かない）。再投入・削除の手段は本番には用意していない（`asynq.Inspector` の `RunTask` / `DeleteTask` を使うコードを別途書く必要がある）。
+- 監視: ログの `[queue] task failed type=... err=...` を検知対象にする。retry・archived の件数は `queue-stats` で確認する。
 - 投入に失敗した（Redis 不通）場合は呼び出し側が従来の `go func` へフォールバックする（上のフォールバック節）。
 - ジョブは **冪等であること**が移行の条件。ペイロードは ID のみで、個人情報の本文は載せない（worker が DB から読む）。
+
+## キューの状態を確かめる（queue-stats。SOCAIAGENT-1087）
+
+`/bin/queue-stats`（`Backend/cmd/queue-stats`）は、キュー×状態（pending / active / scheduled / retry / archived）の件数、種別ごとの件数、retry・archived の明細（種別・再試行回数・最終失敗時刻・最終エラー）を出す読み取り専用のコマンド。
+
+- 出力は JSON 1行と、読みやすい表。ペイロード・接続情報は出さない。最終エラーはメールアドレスを伏せ、200文字までに切る
+- 明細は最終失敗時刻の新しい順に `-details` 件（既定 20）。件数は全件
+- オプション: `-queues default,critical,matching`（既定）/ `-details 20`
+- `REDIS_URL` に接続できないときは終了コード 1（メッセージに URL は出さない）
+- 使うのは `Inspector.List*Tasks` だけ（`GetQueueInfo`・`MEMORY`・`KEYS` と、削除・再実行などの書き込みは使わない）
+
+ローカル:
+
+```bash
+cd Backend && REDIS_URL=redis://localhost:6379/0 go run ./cmd/queue-stats
+```
+
+本番（backend のタスク定義・SG で1回だけ Fargate タスクを動かし、CloudWatch Logs で読む。`ecs:RunTask` の権限が要る。`.github/workflows/import-market-info.yml` と同じ形）:
+
+```bash
+CLUSTER=soc-app
+aws ecs describe-services --cluster "$CLUSTER" --services backend --query 'services[0]' --output json > /tmp/service.json
+TASK_DEF=$(jq -r '.taskDefinition' /tmp/service.json)
+NETWORK=$(jq -c '.networkConfiguration' /tmp/service.json)
+aws ecs describe-task-definition --task-definition "$TASK_DEF" --query taskDefinition --output json > /tmp/td.json
+CONTAINER=$(jq -r '.containerDefinitions[0].name' /tmp/td.json)
+LOG_GROUP=$(jq -r '.containerDefinitions[0].logConfiguration.options["awslogs-group"]' /tmp/td.json)
+LOG_PREFIX=$(jq -r '.containerDefinitions[0].logConfiguration.options["awslogs-stream-prefix"]' /tmp/td.json)
+
+TASK_ARN=$(aws ecs run-task --cluster "$CLUSTER" --task-definition "$TASK_DEF" --launch-type FARGATE --count 1 \
+  --network-configuration "$NETWORK" \
+  --overrides "$(jq -cn --arg n "$CONTAINER" '{containerOverrides:[{name:$n,command:["/bin/queue-stats"]}]}')" \
+  --started-by queue-stats --query 'tasks[0].taskArn' --output text)
+aws ecs wait tasks-stopped --cluster "$CLUSTER" --tasks "$TASK_ARN"
+aws ecs describe-tasks --cluster "$CLUSTER" --tasks "$TASK_ARN" \
+  --query "tasks[0].containers[?name=='$CONTAINER'].exitCode | [0]" --output text
+aws logs get-log-events --log-group-name "$LOG_GROUP" \
+  --log-stream-name "$LOG_PREFIX/$CONTAINER/${TASK_ARN##*/}" --query 'events[].message' --output text
+```
+
+- `REDIS_URL` はタスク定義の `secrets` から入るので、コマンドラインに渡さない
+- イメージは稼働中の backend と同じ。`/bin/queue-stats` を含むイメージがデプロイされる前は使えない
+- staging は ECS ではなく EC2 上の docker compose なので、ホスト上で backend コンテナに `docker exec <backend コンテナ> /bin/queue-stats` で実行する
+- Serverless 上での `List*Tasks`（Lua の `LRANGE` / `ZRANGE` + `HMGET`）の動作は本番でしか確かめられない。初回の本番実行の結果（エラーになったら使えなかったコマンド名）をここに追記する
 
 ## go func / goroutine の棚卸しと移行優先度（SOCAIAGENT-824）
 
