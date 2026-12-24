@@ -3,6 +3,7 @@
  */
 import { act, render, screen, fireEvent } from '@testing-library/react'
 import ESRewritePage from '@/app/es-rewrite/page-content'
+import { esReviewStreamFetchMock } from './review-stream-mock'
 
 // 部品分割（#2569）の前に、既存テストが触れていない操作を固定する。
 const mockPush = jest.fn()
@@ -79,7 +80,7 @@ describe('ESRewritePage 操作の固定 (#2569)', () => {
   })
 
   it('質問種別のチップを選ぶと送信内容に反映される', async () => {
-    ;(global.fetch as jest.Mock).mockResolvedValue({ ok: true, json: async () => REVIEW_RESULT })
+    ;(global.fetch as jest.Mock).mockResolvedValue(esReviewStreamFetchMock(REVIEW_RESULT))
     render(<ESRewritePage />)
 
     fireEvent.click(screen.getByRole('button', { name: 'ES添削' }))
@@ -89,7 +90,7 @@ describe('ESRewritePage 操作の固定 (#2569)', () => {
 
     await screen.findByText('添削スコア')
     const [url, init] = (global.fetch as jest.Mock).mock.calls[0] as [string, { body: string }]
-    expect(url).toBe('/api/es/review')
+    expect(url).toBe('/api/es/review/stream')
     expect(JSON.parse(init.body)).toEqual({
       es_text: '元の合成文章です。',
       question: '',
@@ -119,13 +120,14 @@ describe('ESRewritePage 操作の固定 (#2569)', () => {
   it('改善文をコピーすると2秒だけ「コピーしました」に変わる', async () => {
     const writeText = jest.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
-    ;(global.fetch as jest.Mock).mockResolvedValue({ ok: true, json: async () => REVIEW_RESULT })
+    ;(global.fetch as jest.Mock).mockResolvedValue(esReviewStreamFetchMock(REVIEW_RESULT))
     render(<ESRewritePage />)
 
     fireEvent.click(screen.getByRole('button', { name: 'ES添削' }))
     fireEvent.change(screen.getByPlaceholderText(ES_PLACEHOLDER), { target: { value: '元の合成文章です。' } })
     fireEvent.click(screen.getByRole('button', { name: '添削する' }))
     await screen.findByText('添削スコア')
+    await screen.findByRole('button', { name: '改善文をコピー' })
 
     jest.useFakeTimers()
     await act(async () => {
