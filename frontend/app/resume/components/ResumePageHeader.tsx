@@ -1,6 +1,6 @@
 'use client'
 
-import { Box, ButtonBase, Stack, Typography } from '@mui/material'
+import { Box, ButtonBase, Link as MuiLink, Stack, Typography } from '@mui/material'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import DescriptionIcon from '@mui/icons-material/Description'
 import Link from 'next/link'
@@ -54,7 +54,7 @@ export function ResumePageHeader({
         component="h1"
         sx={{ lineHeight: 1.35, fontWeight: 700, color: UI.ink }}
       >
-        {result ? 'レビュー結果' : '履歴書・ES のレビュー'}
+        {result ? 'レビュー結果' : '履歴書レビュー'}
       </Typography>
       {result ? (
         <Stack direction="row" alignItems="flex-start" spacing={1} sx={{ typography: 'caption', color: UI.inkSoft }}>
@@ -63,6 +63,14 @@ export function ResumePageHeader({
         </Stack>
       ) : (
         <>
+          {phase === 'input' && (
+            // 役割の一文。ES の設問ごとの添削と取り違えないよう相互にリンクする（SOCAIAGENT-1055）
+            <Typography variant="body1" sx={{ lineHeight: 1.75, color: UI.inkSoft, maxWidth: 760 }}>
+              履歴書の PDF を読み込み、全体を見直します。ES の設問ごとの文章を直したいときは「
+              <MuiLink component={Link} href="/es-rewrite">ES添削・リライト</MuiLink>
+              」へ。
+            </Typography>
+          )}
           {phase === 'input' && (
             <Typography variant="body1" sx={{ lineHeight: 1.75, color: UI.inkSoft, maxWidth: 760 }}>
               書類を読んで、直したほうがよい点を、書き換え案つきでお伝えします。結果は注釈つきPDFでも受け取れます。

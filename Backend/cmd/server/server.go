@@ -191,7 +191,7 @@ func videoUploadSweeper(repo *repositories.InterviewVideoRepository, s3 *storage
 }
 
 // startMaintenanceJobs は定期実行ジョブを safego 経由で起動する。
-func startMaintenanceJobs(crawlService *company.CrawlService, userDeletionService *auth.UserDeletionService, notificationService *notificationsvc.Service, pendingRegistrationRepo *repositories.PendingRegistrationRepository, refreshTokenRepo *repositories.UserRefreshTokenRepository, companyUserRefreshRepo *repositories.CompanyUserRefreshTokenRepository, scoreValidationService *admin.ScoreValidationService, apiCallLogRepo *repositories.APICallLogRepository, contactInquiryRepo *repositories.ContactInquiryRepository, videoRetention *videoretention.Purger, videoUploads *interview.VideoUploadService) {
+func startMaintenanceJobs(crawlService *company.CrawlService, userDeletionService *auth.UserDeletionService, notificationService *notificationsvc.Service, pendingRegistrationRepo *repositories.PendingRegistrationRepository, refreshTokenRepo *repositories.UserRefreshTokenRepository, companyUserRefreshRepo *repositories.CompanyUserRefreshTokenRepository, scoreValidationService *admin.ScoreValidationService, apiCallLogRepo *repositories.APICallLogRepository, contactInquiryRepo *repositories.ContactInquiryRepository, videoRetention *videoretention.Purger, videoUploads *interview.VideoUploadService, interviewService *interview.InterviewService) {
 	// 以下の定期実行は safego 経由で起動する。素の go だと 1 回の panic で
 	// Backend プロセスが丸ごと落ち、全ユーザーが 502 になる(#1405, #1446)。
 	// Every は各回を個別に recover するので、1 回落ちても次の回は走る。
@@ -268,6 +268,21 @@ func startMaintenanceJobs(crawlService *company.CrawlService, userDeletionServic
 			}
 			if n > 0 {
 				slog.Info("settled stale interview video uploads", "count", n)
+			}
+		})
+	}
+
+	// リロード・タブを閉じる・再接続で in_progress のまま残った面接を閉じる（SOCAIAGENT-1061）。
+	// 枠は TTL でも空くが、履歴の「進行中」とレポートの取りこぼしはこれで直す。複数タスクで走っても条件付き更新で1回だけ。
+	if interviewService != nil && interview.StaleSessionSweepEnabled() {
+		safego.Every(5*time.Minute, false, func() {
+			closed, enqueued, err := interviewService.CloseStaleSessions(context.Background(), time.Now())
+			if err != nil {
+				slog.Warn("interview stale session sweep failed", "error", err)
+				return
+			}
+			if closed > 0 {
+				slog.Info("interview stale sessions closed", "count", closed, "reports_enqueued", enqueued)
 			}
 		})
 	}
