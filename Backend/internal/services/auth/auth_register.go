@@ -18,6 +18,9 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
+// ErrEmailAlreadyExists は登録しようとしたメールアドレスが登録済みであることを表す。controller で 409 にする。
+var ErrEmailAlreadyExists = errors.New("email already exists")
+
 func (s *AuthService) RequestRegistration(email string) error {
 	if email == "" {
 		return errors.New("email is required")
@@ -29,7 +32,7 @@ func (s *AuthService) RequestRegistration(email string) error {
 		return fmt.Errorf("failed to check existing user: %w", err)
 	}
 	if existing != nil {
-		return errors.New("email already exists")
+		return ErrEmailAlreadyExists
 	}
 
 	// 以前の仮登録を削除
@@ -137,7 +140,7 @@ func (s *AuthService) Register(req RegisterRequest, tenantOrgID uint, promoteGue
 		return nil, fmt.Errorf("failed to check existing user: %w", err)
 	}
 	if existingUser != nil {
-		return nil, errors.New("email already exists")
+		return nil, ErrEmailAlreadyExists
 	}
 
 	// パスワードハッシュ化

@@ -32,16 +32,25 @@ test.describe('学生画面の配色トークン', () => {
 
   test('ES添削結果: 差分の凡例と本文が線で区別でき、色が表示設定に追従する', async ({ page }) => {
     const improvedText = 'チームで予約システムを開発しました。'
-    await page.route('**/api/es/review', route => route.fulfill({ json: {
+    const reviewResult = {
       specificity_score: 7,
       star_score: 6,
+      company_fit_score: null,
       length_balance_score: 5,
       improved_text: improvedText,
       feedback: '担当した作業を具体的に書くと、経験が伝わります。',
       improved_text_length: improvedText.length,
       improved_length_satisfied: false,
-      improved_length_issue: 'short',
-    } }))
+      improved_length_issue: 'short' as const,
+    }
+    await page.route('**/api/es/review/stream', route => route.fulfill({
+      contentType: 'text/event-stream',
+      body: [
+        `data: ${JSON.stringify({ type: 'evaluation', result: { ...reviewResult, improved_text: '' } })}\n\n`,
+        `data: ${JSON.stringify({ type: 'complete', result: reviewResult })}\n\n`,
+      ].join(''),
+    }))
+    await page.route('**/api/es/review', route => route.fulfill({ json: reviewResult }))
 
     async function openResult() {
       await page.goto('/es-rewrite')
