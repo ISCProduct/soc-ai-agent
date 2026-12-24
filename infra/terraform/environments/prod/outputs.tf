@@ -58,3 +58,12 @@ output "gha_terraform_plan_role_arn" {
 output "gha_terraform_apply_role_arn" {
   value = aws_iam_role.tf_apply.arn
 }
+
+# GitHub の secrets(PROD_UPTIME_ROLE_ARN / STAGING_UPTIME_ROLE_ARN)に登録する値(SOCAIAGENT-1086)
+output "gha_prod_uptime_role_arn" {
+  value = aws_iam_role.gha_prod_uptime.arn
+}
+
+output "gha_staging_uptime_role_arn" {
+  value = aws_iam_role.gha_staging_uptime.arn
+}
