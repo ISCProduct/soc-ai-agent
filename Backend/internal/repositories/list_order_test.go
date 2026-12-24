@@ -66,7 +66,7 @@ func TestListQueriesHaveUniqueOrder(t *testing.T) {
 			name:    "面接一覧（管理者・絞り込みなし）",
 			wantSQL: order("interview_sessions.created_at DESC, interview_sessions.id DESC"),
 			run: func(db *gorm.DB) error {
-				_, err := repositories.NewInterviewSessionRepository(db).ListAll(2, 2, nil, nil)
+				_, err := repositories.NewInterviewSessionRepository(db).ListAll(2, 2, nil, nil, "")
 				return err
 			},
 		},
@@ -76,7 +76,7 @@ func TestListQueriesHaveUniqueOrder(t *testing.T) {
 			wantSQL: regexp.QuoteMeta("JOIN users ON users.id = interview_sessions.user_id") + `.*` +
 				order("interview_sessions.created_at DESC, interview_sessions.id DESC"),
 			run: func(db *gorm.DB) error {
-				_, err := repositories.NewInterviewSessionRepository(db).ListAll(2, 2, &schoolID, nil)
+				_, err := repositories.NewInterviewSessionRepository(db).ListAll(2, 2, &schoolID, nil, "")
 				return err
 			},
 		},
