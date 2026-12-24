@@ -153,7 +153,7 @@ export function LandingVisual() {
         </Box>
       </Box>
 
-      {/* 3. マッチ度（CompanyCard と同じ「マッチ度 ％」で出す） */}
+      {/* 3. 適合度（推薦一覧の FitScore と同じ「適合度」で出す / SOCAIAGENT-1055） */}
       <Box
         sx={{
           ...SHEET,
@@ -163,7 +163,7 @@ export function LandingVisual() {
           ...delay(5),
         }}
       >
-        <Box sx={TAG}>マッチ度</Box>
+        <Box sx={TAG}>適合度</Box>
         <Box sx={{ display: 'grid' }}>
           {[
             { n: '株式会社サンプルソフト', m: 92 },
@@ -212,7 +212,7 @@ export function LandingVisual() {
           ))}
         </Box>
         <Box sx={{ mt: 1.5, fontSize: 10, lineHeight: 1.8, color: LP.muted }}>
-          ※ 整理した強みと、企業が求める人物像の一致度です
+          ※ 整理した強みと、企業が求める人物像の適合度です
         </Box>
       </Box>
     </Box>

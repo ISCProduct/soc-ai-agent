@@ -4,6 +4,7 @@ import (
 	"Backend/domain/repository"
 	"Backend/internal/controllers/httpapi"
 	"Backend/internal/services/diagnosis"
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -31,7 +32,7 @@ func (c *AdminDiagnosisQualityController) GetBySession(ctx echo.Context) error {
 	}
 	report, err := c.service.FindReport(uint(userID64), sessionID)
 	if err != nil {
-		if err == repository.ErrNotFound {
+		if errors.Is(err, repository.ErrNotFound) {
 			return ctx.JSON(http.StatusNotFound, map[string]string{"error": "not found"})
 		}
 		return httpapi.InternalError(err)
