@@ -150,9 +150,12 @@ func (s *InterviewService) FinishSession(userID uint, sessionID uint) (*Intervie
 		session.EndedAt = &now
 	}
 	session.Status = "finished"
-	s.capacityGate.Release(context.Background(), sessionID, session.OrganizationID)
 	session.EstimatedCostUSD = s.finishCost(sessionID, session.StartedAt, *session.EndedAt)
-	if err := s.sessionRepo.Update(session); err != nil {
+	err = s.sessionRepo.Update(session)
+	// 枠は保存の後で返す。先に返すと、その直後に開始が枠を取って in_progress にしたあと
+	// 古い状態の finished で上書きされ、終了済みの行に枠が残る（SOCAIAGENT-1060）。返却は冪等。
+	s.capacityGate.Release(context.Background(), sessionID, session.OrganizationID)
+	if err != nil {
 		return nil, err
 	}
 	s.enqueueReportGeneration(sessionID)
