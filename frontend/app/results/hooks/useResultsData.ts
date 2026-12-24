@@ -27,9 +27,12 @@ import type {
   PreferenceSummary,
 } from '../types'
 import {
+  applyFailureMessage,
+  emailFailureMessage,
   mapRecommendationToCompany,
   parseAnalysisResponse,
   parseRecommendationsResponse,
+  type FailureMessage,
 } from '../utils'
 import {
   FAVORITES_PAGE_SIZE,
@@ -248,7 +251,7 @@ export function useResultsData() {
       const result = await sendAnalysisReport(Number(userId), sessionId)
       setSnackbar({ open: true, message: result.message || '分析レポートを送信しました', severity: 'success' })
     } catch (err) {
-      setSnackbar({ open: true, message: err instanceof Error ? err.message : 'メール送信に失敗しました', severity: 'error' })
+      setSnackbar({ open: true, message: emailFailureMessage(err), severity: 'error' })
     } finally {
       setEmailSending(false)
     }
@@ -442,6 +445,7 @@ export function useResultsData() {
   const runApply = async (company: Company) => {
     if (!company.matchId) return null
     setApplyingId(company.matchId)
+    let failure: FailureMessage | undefined
     try {
       const res = await fetch('/api/applications', {
         method: 'POST',
@@ -470,17 +474,19 @@ export function useResultsData() {
       } else {
         // 403 は「受付が閉じた」とは限らない（他人の match への応募もある）。決めつけず取り直す。
         if (res.status === 403) setApplyEnabled(await fetchApplyEnabled(authService.getUserFetchHeaders()))
-        let message = '応募に失敗しました'
+        let body: string | undefined
         try {
           const err = await res.json()
-          if (err?.error) message = err.error
+          if (typeof err?.error === 'string') body = err.error
         } catch { /* ignore */ }
-        throw new Error(message)
+        failure = applyFailureMessage(res.status, body)
+        throw new Error(failure.message)
       }
     } catch (error) {
-      const message = error instanceof Error && error.message ? error.message : '応募に失敗しました'
-      setSnackbar({ open: true, message, severity: 'error' })
-      throw new Error(message)
+      // fetch 自体の失敗（通信断）は TypeError。それ以外の想定外は 5xx と同じ扱いにする
+      failure ??= applyFailureMessage(error instanceof TypeError ? null : 500, undefined)
+      setSnackbar({ open: true, severity: 'error', ...failure })
+      throw new Error(failure.message)
     } finally {
       setApplyingId(null)
     }
