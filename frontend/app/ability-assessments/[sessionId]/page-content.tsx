@@ -48,6 +48,8 @@ export default function PageContent() {
   // 中断の確認中。保存キューを待っている間に二重で押させない。
   const [leaving, setLeaving] = useState(false)
   const [remaining, setRemaining] = useState<number | null>(null)
+  // 締切時刻（ms）。残り時間は毎回これと Date.now() の差で出す（裏タブ・スリープで tick が間引かれても狂わない）。
+  const [deadline, setDeadline] = useState<number | null>(null)
   // 同じ問題への保存は直列に送る。後から選んだ値が先に届いて古い値で上書きされるのを防ぐ。
   const queues = useRef<Record<string, Promise<void>>>({})
   // 最後の保存が失敗している問題。提出直前に見る（state は submit のクロージャでは古いため ref で持つ）。
@@ -71,6 +73,7 @@ export default function PageContent() {
       setAnswers(s.answers ?? {})
       setPage(firstUnansweredPage(s))
       setRemaining(s.remaining_seconds ?? null)
+      setDeadline(s.remaining_seconds == null ? null : Date.now() + s.remaining_seconds * 1000)
     } catch (e) {
       if (request !== loadRequest.current) return
       if (e instanceof AbilityApiError && e.status === 410) {
@@ -97,17 +100,26 @@ export default function PageContent() {
   // 残り時間の表示。サーバが凍結した締め切りから数える。
   // 0 になったら回答を止めるが、判定はサーバが行う（この時計は表示とUIの切り替え用）。
   useEffect(() => {
-    if (remaining === null) return
-    if (remaining <= 0) {
+    if (deadline === null) return
+    let id: ReturnType<typeof setInterval> | undefined
+    const tick = () => {
+      const left = Math.max(0, Math.ceil((deadline - Date.now()) / 1000))
+      setRemaining(left)
+      if (left > 0) return
       timeUpRef.current = true
       setTimeUp(true)
-      return
+      clearInterval(id)
     }
-    const id = setInterval(() => {
-      setRemaining((prev) => (prev === null ? null : Math.max(0, prev - 1)))
-    }, 1000)
-    return () => clearInterval(id)
-  }, [remaining])
+    tick()
+    // 裏タブではブラウザが interval を間引くので、前面に戻ったら即座に数え直す
+    const onVisible = () => { if (document.visibilityState === 'visible') tick() }
+    if (!timeUpRef.current) id = setInterval(tick, 1000)
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      clearInterval(id)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [deadline])
 
   const answer = (questionId: number, choice: number) => {
     const key = String(questionId)
@@ -128,6 +140,7 @@ export default function PageContent() {
           timeUpRef.current = true
           setTimeUp(true)
           setRemaining(0)
+          setDeadline(null)
           failed.current.delete(key)
           setSaveState((prev) => ({ ...prev, [key]: 'error' }))
           return

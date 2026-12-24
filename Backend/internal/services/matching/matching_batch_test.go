@@ -157,6 +157,7 @@ func (s *matchingMatchRepo) FindFavoritedByUser(context.Context, uint) ([]*model
 func (s *matchingMatchRepo) FindByID(uint) (*models.UserCompanyMatch, error)     { return nil, nil }
 func (s *matchingMatchRepo) MarkAsViewed(uint) error                             { return nil }
 func (s *matchingMatchRepo) ToggleFavorite(uint) error                           { return nil }
+func (s *matchingMatchRepo) SetFavorite(context.Context, uint, bool) error       { return nil }
 func (s *matchingMatchRepo) UnfavoriteCompany(context.Context, uint, uint) error { return nil }
 func (s *matchingMatchRepo) MarkAsApplied(uint) error                            { return nil }
 func (s *matchingMatchRepo) GetMatchStatistics(uint, string) (map[string]any, error) {

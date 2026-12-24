@@ -51,7 +51,8 @@ func (s *stubMatchingService) GetTopMatchesByScore(context.Context, uint, string
 func (s *stubMatchingService) GetTopMatches(context.Context, uint, string, int) ([]*models.UserCompanyMatch, error) {
 	return nil, nil
 }
-func (s *stubMatchingService) ToggleFavorite(uint, uint) error { return nil }
+func (s *stubMatchingService) ToggleFavorite(uint, uint) error                     { return nil }
+func (s *stubMatchingService) SetFavorite(context.Context, uint, uint, bool) error { return nil }
 func (s *stubMatchingService) ListFavoriteCompanies(context.Context, uint, int, int) ([]*models.UserCompanyMatch, int, []uint, error) {
 	return nil, 0, nil, nil
 }

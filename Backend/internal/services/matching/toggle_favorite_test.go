@@ -20,6 +20,7 @@ type stubToggleFavoriteMatchRepo struct {
 	favorited      []*models.UserCompanyMatch
 	unfavUser      uint
 	unfavCompany   uint
+	setCalls       []bool
 }
 
 func (s *stubToggleFavoriteMatchRepo) CreateOrUpdate(*models.UserCompanyMatch) error { return nil }
@@ -38,6 +39,13 @@ func (s *stubToggleFavoriteMatchRepo) FindByID(uint) (*models.UserCompanyMatch, 
 func (s *stubToggleFavoriteMatchRepo) MarkAsViewed(uint) error { return nil }
 func (s *stubToggleFavoriteMatchRepo) ToggleFavorite(uint) error {
 	s.toggleCalled = true
+	return nil
+}
+func (s *stubToggleFavoriteMatchRepo) SetFavorite(_ context.Context, _ uint, favorited bool) error {
+	s.setCalls = append(s.setCalls, favorited)
+	if s.findByIDResult != nil {
+		s.findByIDResult.IsFavorited = favorited
+	}
 	return nil
 }
 func (s *stubToggleFavoriteMatchRepo) UnfavoriteCompany(_ context.Context, userID uint, companyID uint) error {
@@ -157,4 +165,48 @@ func TestListFavoriteCompanies_OffsetReturnsLaterCompanies(t *testing.T) {
 
 func (s *stubToggleFavoriteMatchRepo) FindTopMatchesByScore(_ context.Context, userID uint, sessionID string, limit int) ([]*models.UserCompanyMatch, error) {
 	return s.FindTopMatchesByUserAndSession(userID, sessionID, limit)
+}
+
+// SOCAIAGENT-1074: SetFavorite は現在値に依らず指定値にする（冪等）。他人は 403、無ければ 404。
+func TestSetFavorite(t *testing.T) {
+	tests := []struct {
+		name      string
+		current   *models.UserCompanyMatch
+		findErr   error
+		favorited bool
+		calls     int
+		wantErr   error
+		wantState bool
+	}{
+		{name: "登録済みにtrueでも登録済みのまま", current: &models.UserCompanyMatch{ID: 1, UserID: 1, IsFavorited: true}, favorited: true, calls: 1, wantState: true},
+		{name: "未登録にtrueを2回でも登録済み", current: &models.UserCompanyMatch{ID: 1, UserID: 1}, favorited: true, calls: 2, wantState: true},
+		{name: "登録済みにfalseで外れる", current: &models.UserCompanyMatch{ID: 1, UserID: 1, IsFavorited: true}, favorited: false, calls: 1, wantState: false},
+		{name: "未登録にfalseでも未登録のまま", current: &models.UserCompanyMatch{ID: 1, UserID: 1}, favorited: false, calls: 1, wantState: false},
+		{name: "他人のmatchは403", current: &models.UserCompanyMatch{ID: 1, UserID: 2}, favorited: true, calls: 1, wantErr: shared.ErrForbidden},
+		{name: "無いmatchは404", findErr: gorm.ErrRecordNotFound, favorited: true, calls: 1, wantErr: shared.ErrNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := &stubToggleFavoriteMatchRepo{findByIDResult: tt.current, findByIDErr: tt.findErr}
+			s := &MatchingService{matchRepo: repo}
+			for range tt.calls {
+				err := s.SetFavorite(context.Background(), 1, 1, tt.favorited)
+				if !errors.Is(err, tt.wantErr) {
+					t.Fatalf("err = %v, want %v", err, tt.wantErr)
+				}
+			}
+			if tt.wantErr != nil {
+				if len(repo.setCalls) != 0 {
+					t.Fatalf("SetFavorite on repo called %v, want none", repo.setCalls)
+				}
+				return
+			}
+			if repo.toggleCalled {
+				t.Fatal("ToggleFavorite must not be used for explicit favorited")
+			}
+			if repo.findByIDResult.IsFavorited != tt.wantState {
+				t.Fatalf("is_favorited = %v, want %v", repo.findByIDResult.IsFavorited, tt.wantState)
+			}
+		})
+	}
 }
