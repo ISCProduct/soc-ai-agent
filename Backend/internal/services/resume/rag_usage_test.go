@@ -40,7 +40,7 @@ func TestFetchRAGReport_RecordsUsage(t *testing.T) {
 	t.Setenv("RAG_REVIEW_URL", srv.URL)
 	s, got := newUsageRecordingService()
 
-	report, err := s.fetchRAGReport(context.Background(), "本文", "テスト社", "", 0)
+	report, err := s.fetchRAGReport(context.Background(), "本文", "テスト社", "", "", 0)
 
 	if err != nil || report != "レポート" {
 		t.Fatalf("report=%q err=%v", report, err)
@@ -60,7 +60,7 @@ func TestStreamRAGReport_RecordsUsageFromDoneEvent(t *testing.T) {
 	s, got := newUsageRecordingService()
 	rec := httptest.NewRecorder()
 
-	report := s.streamRAGReport(context.Background(), rec, "本文", "テスト社", "", 0)
+	report := s.streamRAGReport(context.Background(), rec, "本文", "テスト社", "", "", 0)
 
 	if report != "前半" {
 		t.Fatalf("report = %q", report)
@@ -80,7 +80,7 @@ func TestFetchRAGReport_WithoutUsage(t *testing.T) {
 	t.Setenv("RAG_REVIEW_URL", srv.URL)
 	s, got := newUsageRecordingService()
 
-	if report, err := s.fetchRAGReport(context.Background(), "本文", "テスト社", "", 0); err != nil || report != "レポート" {
+	if report, err := s.fetchRAGReport(context.Background(), "本文", "テスト社", "", "", 0); err != nil || report != "レポート" {
 		t.Fatalf("report=%q err=%v", report, err)
 	}
 	if len(*got) != 0 {
