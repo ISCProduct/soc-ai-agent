@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"Backend/domain/repository"
 	"Backend/internal/config"
 	"Backend/internal/services/shared"
 	"context"
@@ -60,14 +61,19 @@ func (s *AuthService) UpdateProfile(req UpdateProfileRequest) (*AuthResponse, er
 		return nil, errors.New("user not found")
 	}
 
+	// 書くのは、このリクエストで決まった項目だけ（SOCAIAGENT-968）。空の名前・志望区分は「変えない」なので書かない。
+	// 読んだ時点の値で書き戻すと、その間に管理画面で直した名前などを消してしまう。
+	changes := repository.ProfileChanges{
+		SchoolName:               &req.SchoolName, // 空文字でも、送られた学校名をそのまま保存する
+		CertificationsAcquired:   &req.CertificationsAcquired,
+		CertificationsInProgress: &req.CertificationsInProgress,
+	}
 	if req.Name != "" {
-		user.Name = req.Name
+		changes.Name = &req.Name
 	}
 	if req.TargetLevel != "" {
-		user.TargetLevel = req.TargetLevel
+		changes.TargetLevel = &req.TargetLevel
 	}
-	// Always persist the provided school name, even when it is an empty string.
-	user.SchoolName = req.SchoolName
 	// 一時的な DB エラーで在学生の school_id を消さない。消すと担当校の教員の一覧から
 	// 黙って外れる。解決を試みられたときだけ反映する（ゲスト昇格と同じ方針 / #1675）。
 	if schoolID, err := s.resolveSchoolID(req.SchoolName, user.OrganizationID); err == nil {
@@ -75,14 +81,18 @@ func (s *AuthService) UpdateProfile(req UpdateProfileRequest) (*AuthResponse, er
 			log.Printf("[Auth] school_id unresolved on profile update: user=%d organization=%d name=%q",
 				user.ID, user.OrganizationID, req.SchoolName)
 		}
-		user.SchoolID = schoolID
+		changes.SetSchoolID, changes.SchoolID = true, schoolID
 	}
-	user.CertificationsAcquired = req.CertificationsAcquired
-	user.CertificationsInProgress = req.CertificationsInProgress
 
-	if err := s.userRepo.UpdateUser(user); err != nil {
+	saved, err := s.userRepo.UpdateProfile(context.Background(), user.ID, changes)
+	if err != nil {
 		return nil, fmt.Errorf("failed to update user: %w", err)
 	}
+	if !saved {
+		return nil, errors.New("user not found")
+	}
+	// 応答は、書いた内容と同じ changes から作る（書いた値と応答の食い違いを作らない）
+	changes.ApplyTo(user)
 
 	// 資格情報はスカウト検索のベクトル化対象に含まれるため、
 	// 希望条件の保存だけでなくプロフィール更新でもインデックスを同期する (#1094)
@@ -130,13 +140,18 @@ func (s *AuthService) RequestPasswordReset(email string) error {
 	user.PasswordResetTokenHash = &tokenHash
 	user.PasswordResetExpiresAt = &expiresAt
 
-	if err := s.userRepo.UpdateUser(user); err != nil {
+	saved, err := s.userRepo.SetPasswordResetToken(context.Background(), user.ID, tokenHash, expiresAt)
+	if err != nil {
 		return fmt.Errorf("failed to update user: %w", err)
+	}
+	if !saved {
+		// 読んだ後に退会した。存在しないときと同じく成功を返し、メールは送らない
+		return nil
 	}
 
 	appURL := config.AppURL()
 	if s.jobs != nil {
-		if err := s.jobs.EnqueueEmailPasswordReset(user.Email, token, appURL); err != nil {
+		if err := s.jobs.EnqueueEmailPasswordReset(user.ID, token); err != nil {
 			log.Printf("[AuthService] enqueue password reset email failed, fallback sync: %v", err)
 			return s.emailService.SendPasswordResetEmail(user.Email, token, appURL)
 		}
@@ -175,18 +190,18 @@ func (s *AuthService) ResetPassword(token, newPassword string) error {
 		return fmt.Errorf("failed to hash password: %w", err)
 	}
 
-	user.Password = string(hashedPassword)
-	user.PasswordResetTokenHash = nil
-	user.PasswordResetExpiresAt = nil
 	// 管理者トークンも失効させる(#1155)。リフレッシュトークンだけ失効させても、
 	// 管理者トークンは TTL 切れまで使えてしまい「漏洩に気づいてパスワードを変えた」が効かない。
 	// Go から書き、Go から読む（loc=Local と MySQL の session TZ の差に依存しない）
+	// トークンが一致し期限内の行に限って書く。読んだ後に使われた・替わったトークンでは確定しない（SOCAIAGENT-968）
 	now := time.Now()
-	user.AdminTokenNotBefore = &now
-	user.UserTokenNotBefore = &now
-
-	if err := s.userRepo.UpdateUser(user); err != nil {
+	completed, err := s.userRepo.CompletePasswordReset(context.Background(), user.ID,
+		hashPasswordResetToken(token), string(hashedPassword), now)
+	if err != nil {
 		return err
+	}
+	if !completed {
+		return ErrPasswordResetTokenInvalid
 	}
 
 	// パスワード変更時は全端末のリフレッシュトークンを失効させる (#616)

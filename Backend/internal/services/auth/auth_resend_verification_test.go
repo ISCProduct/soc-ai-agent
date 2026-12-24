@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"errors"
 	"os"
 	"strings"
@@ -23,15 +24,15 @@ import (
 // resendJobsSpy は、認証メールのジョブ投入を記録する。
 type resendJobsSpy struct {
 	shared.JobEnqueuer
-	calls    int
-	lastTo   string
-	lastTok  string
-	enqueueE error
+	calls      int
+	lastUserID uint
+	lastTok    string
+	enqueueE   error
 }
 
-func (s *resendJobsSpy) EnqueueEmailVerification(_ uint, email, _, token, _ string) error {
+func (s *resendJobsSpy) EnqueueEmailVerification(userID uint, token string) error {
 	s.calls++
-	s.lastTo, s.lastTok = email, token
+	s.lastUserID, s.lastTok = userID, token
 	return s.enqueueE
 }
 
@@ -110,8 +111,9 @@ func TestResendVerificationEmail(t *testing.T) {
 			if jobs.lastTok != tt.user.EmailVerificationToken {
 				t.Fatalf("保存したトークンと送るトークンが同じ: 保存=%q 送信=%q", tt.user.EmailVerificationToken, jobs.lastTok)
 			}
-			if jobs.lastTo != "user@example.com" {
-				t.Fatalf("送り先 = %q", jobs.lastTo)
+			// 宛先はジョブに載せず、ワーカーがユーザー ID で引き直す（SOCAIAGENT-969）
+			if jobs.lastUserID != tt.user.ID {
+				t.Fatalf("送り先のユーザー ID = %d, want %d", jobs.lastUserID, tt.user.ID)
 			}
 			exp := tt.user.EmailVerificationExpires
 			if exp == nil || time.Until(*exp) < 23*time.Hour || time.Until(*exp) > 25*time.Hour {
@@ -195,7 +197,7 @@ func TestResendVerificationEmail_EnqueueFailureDoesNotLeak(t *testing.T) {
 // renewFailRepo は、RenewEmailVerification だけを失敗させる。
 type renewFailRepo struct{ *userRepoAuthStub }
 
-func (renewFailRepo) RenewEmailVerification(uint, string, time.Time) (bool, error) {
+func (renewFailRepo) RenewEmailVerification(context.Context, uint, string, time.Time) (bool, error) {
 	return false, errors.New("db down")
 }
 
@@ -249,7 +251,7 @@ func (r *verifiedAfterReadRepo) GetUserByEmail(email string) (*models.User, erro
 	}
 	snapshot := *u // 読んだ時点のコピー(未認証)
 	now := time.Now()
-	u.EmailVerifiedAt = &now // その直後に認証が完了した
+	r.user.EmailVerifiedAt = &now // その直後に、保存先(元の行)で認証が完了した
 	return &snapshot, nil
 }
 

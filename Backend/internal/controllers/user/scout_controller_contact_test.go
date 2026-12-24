@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"Backend/domain/repository"
 	"Backend/internal/middleware"
 	"Backend/internal/models"
 	"Backend/internal/services/companyportal"
@@ -21,6 +22,9 @@ type fakeStudentScoutService struct {
 	gotShare bool
 	called   bool
 	shareErr error
+	// blocked・blockedErr は ListBlockedCompanies が返すもの（SOCAIAGENT-1019）
+	blocked    []repository.BlockedCompany
+	blockedErr error
 }
 
 func (f *fakeStudentScoutService) ListStudentScouts(uint, int, int) ([]companyportal.StudentScoutView, int64, error) {
@@ -39,8 +43,11 @@ func (f *fakeStudentScoutService) Accept(_ context.Context, _, id uint, share bo
 }
 func (f *fakeStudentScoutService) Decline(uint, uint) (*models.Scout, error) { return nil, nil }
 func (f *fakeStudentScoutService) BlockCompany(uint, uint) error             { return nil }
-func (f *fakeStudentScoutService) ListBlockedCompanyIDs(uint) ([]uint, error) {
-	return []uint{}, nil
+func (f *fakeStudentScoutService) ListBlockedCompanies(context.Context, uint) ([]repository.BlockedCompany, error) {
+	if f.blockedErr != nil {
+		return nil, f.blockedErr
+	}
+	return f.blocked, nil
 }
 func (f *fakeStudentScoutService) ContactShareEnabledFor(uint) (bool, error) {
 	if f.shareErr != nil {

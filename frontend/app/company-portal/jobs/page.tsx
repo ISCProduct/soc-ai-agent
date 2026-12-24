@@ -1,9 +1,9 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { useRouter } from 'next/navigation'
 import {
   Alert,
+  AlertTitle,
   Button,
   Dialog,
   DialogActions,
@@ -22,10 +22,12 @@ import {
   Typography,
 } from '@mui/material'
 import { PageContainer } from '@/components/admin/PageContainer'
+import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { PageLoading } from '@/components/common/PageLoading'
 import { MarkLabel } from '@/components/company-portal/MarkLabel'
 import { jobPublishMark } from '@/lib/company/marks'
-import { companyAuthService } from '@/lib/company/auth'
+import { useCompanyPortalAuth } from '@/lib/company/use-company-portal-auth'
+import { CompanyPortalAuthError } from '@/components/company-portal/CompanyPortalAuthError'
 import { companyJobService, isPublished, type CompanyJob, type JobInput } from '@/lib/company/jobs'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ListSkeleton } from '@/components/common/ListSkeleton'
@@ -41,12 +43,15 @@ const EMPTY_FORM: JobInput = {
 }
 
 export default function CompanyPortalJobsPage() {
-  const router = useRouter()
   const [loading, setLoading] = useState(true)
   const [isOwner, setIsOwner] = useState(false)
   const [jobs, setJobs] = useState<CompanyJob[]>([])
   const [companyPublished, setCompanyPublished] = useState(true)
+  // 操作（公開の切り替えなど）の失敗。一覧は消さない
   const [error, setError] = useState('')
+  // 一覧の取得の失敗（SOCAIAGENT-1015）。このときは「求人がまだありません」も古い一覧も出さず、再読み込みだけを出す
+  const [loadError, setLoadError] = useState('')
+  const [retrying, setRetrying] = useState(false)
   const [saving, setSaving] = useState(false)
 
   const [dialogOpen, setDialogOpen] = useState(false)
@@ -56,41 +61,41 @@ export default function CompanyPortalJobsPage() {
   const [saveError, setSaveError] = useState('')
   const [editingId, setEditingId] = useState<number | null>(null)
   const [form, setForm] = useState<JobInput>(EMPTY_FORM)
+  const editingJobTitle = jobs.find((job) => job.id === editingId)?.title.trim() || 'この求人'
 
   const load = useCallback(async () => {
     try {
       const res = await companyJobService.list()
       setJobs(res.jobs)
       setCompanyPublished(res.companyPublished)
+      setLoadError('')
+      // 取り直せたら、前の操作の失敗も消す（今までどおり。SOCAIAGENT-785）
       setError('')
     } catch (e) {
-      setError(e instanceof Error ? e.message : '求人を取得できませんでした')
+      setLoadError((e instanceof Error && e.message) || '時間をおいて再読み込みしてください。')
     }
   }, [])
 
-  useEffect(() => {
-    const stored = companyAuthService.getStoredUser()
-    if (!stored) {
-      router.replace('/company-portal/sign-in')
-      return
+  const retryLoad = async () => {
+    setRetrying(true)
+    try {
+      await load()
+    } finally {
+      setRetrying(false)
     }
-    companyAuthService
-      .fetchMe()
-      .then((me) => {
-        setIsOwner(me.role === 'owner')
-        return load()
-      })
-      .catch(() => {
-        companyAuthService.logout()
-        router.replace('/company-portal/sign-in')
-      })
-      .finally(() => setLoading(false))
-  }, [router, load])
+  }
+
+  const auth = useCompanyPortalAuth()
+  const me = auth.status === 'ready' ? auth.me : null
+  useEffect(() => {
+    if (!me) return
+    setIsOwner(me.role === 'owner')
+    void load().finally(() => setLoading(false))
+  }, [me, load])
 
   const openCreate = () => {
     setEditingId(null)
     setForm(EMPTY_FORM)
-    setDeleteError('')
     setSaveError('')
     setDialogOpen(true)
   }
@@ -107,7 +112,6 @@ export default function CompanyPortalJobsPage() {
       work_location: job.work_location,
       remote_option: job.remote_option,
     })
-    setDeleteError('')
     setSaveError('')
     setDialogOpen(true)
   }
@@ -127,13 +131,14 @@ export default function CompanyPortalJobsPage() {
         const res = await companyJobService.list()
         setJobs(res.jobs)
         setCompanyPublished(res.companyPublished)
+        setLoadError('')
         setError('')
       } catch (e) {
-        const detail = e instanceof Error ? e.message : '求人を取得できませんでした'
-        setError(`${detail} 削除は完了しています。ページを再読み込みしてください。`)
+        const detail = (e instanceof Error && e.message) || '時間をおいて再読み込みしてください。'
+        setLoadError(`${detail} 削除は完了しています。`)
       }
     } catch (e) {
-      setDeleteError(e instanceof Error ? e.message : '削除できませんでした')
+      setDeleteError((e instanceof Error && e.message) || '求人を削除できませんでした')
     } finally {
       setSaving(false)
     }
@@ -171,7 +176,18 @@ export default function CompanyPortalJobsPage() {
     }
   }
 
-  if (loading) {
+  if (auth.status === 'error') {
+    return (
+      <PageContainer maxWidth={1080}>
+        <Typography variant="h4" component="h1" fontWeight="bold" sx={{ mb: 3 }}>
+          求人
+        </Typography>
+        <CompanyPortalAuthError message={auth.message} retry={auth.retry} />
+      </PageContainer>
+    )
+  }
+
+  if (auth.status === 'loading' || loading) {
     return (
       <PageContainer maxWidth={1080}>
         <Typography variant="h4" component="h1" fontWeight="bold" sx={{ mb: 3 }}>
@@ -211,6 +227,20 @@ export default function CompanyPortalJobsPage() {
           {error}
         </Alert>
       )}
+      {loadError && (
+        <Alert
+          severity="error"
+          sx={{ mb: 2 }}
+          action={
+            <Button color="inherit" size="small" disabled={retrying} onClick={() => void retryLoad()}>
+              再読み込み
+            </Button>
+          }
+        >
+          <AlertTitle>求人を取得できませんでした</AlertTitle>
+          <span>{loadError}</span>
+        </Alert>
+      )}
 
       {!companyPublished && (
         <Alert severity="warning" sx={{ mb: 2 }}>
@@ -219,7 +249,8 @@ export default function CompanyPortalJobsPage() {
         </Alert>
       )}
 
-      {jobs.length === 0 ? (
+      {/* 取得に失敗したときは「求人がまだありません」と誤解させない。古い一覧も出さない */}
+      {loadError ? null : jobs.length === 0 ? (
         <Paper
           elevation={0}
           sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '4px' }}
@@ -361,7 +392,14 @@ export default function CompanyPortalJobsPage() {
         </DialogContent>
         <DialogActions sx={{ justifyContent: 'space-between', px: 3, pb: 2 }}>
           {editingId !== null ? (
-            <Button color="error" disabled={saving} onClick={() => setConfirmOpen(true)}>
+            <Button
+              color="error"
+              disabled={saving}
+              onClick={() => {
+                setDeleteError('')
+                setConfirmOpen(true)
+              }}
+            >
               この求人を削除
             </Button>
           ) : (
@@ -380,34 +418,17 @@ export default function CompanyPortalJobsPage() {
         </DialogActions>
       </Dialog>
 
-      <Dialog
+      <ConfirmDialog
         open={confirmOpen}
-        onClose={() => { if (!saving) setConfirmOpen(false) }}
-        fullWidth
-        maxWidth="xs"
-        aria-labelledby="portal-job-delete-title"
-        aria-describedby="portal-job-delete-description"
-      >
-        <DialogTitle id="portal-job-delete-title">求人を削除</DialogTitle>
-        <DialogContent>
-          <Typography id="portal-job-delete-description" variant="body2">
-            「{form.title.trim() || 'この求人'}」を削除します。学生の企業詳細からも消えます。削除した求人は元に戻せません。
-          </Typography>
-          {deleteError && (
-            <Alert severity="error" sx={{ mt: 2 }}>
-              {deleteError}
-            </Alert>
-          )}
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setConfirmOpen(false)} disabled={saving}>
-            戻る
-          </Button>
-          <Button color="error" variant="contained" disabled={saving} onClick={() => void remove()}>
-            削除する
-          </Button>
-        </DialogActions>
-      </Dialog>
+        title="求人を削除"
+        message={`「${editingJobTitle}」を削除します。学生の企業詳細からも消えます。削除した求人は元に戻せません。`}
+        confirmLabel="削除する"
+        destructive
+        busy={saving}
+        error={deleteError}
+        onConfirm={remove}
+        onCancel={() => setConfirmOpen(false)}
+      />
     </PageContainer>
   )
 }

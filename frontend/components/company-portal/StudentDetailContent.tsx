@@ -17,6 +17,7 @@ import {
 import { visuallyHidden } from '@mui/utils'
 import { PageContainer } from '@/components/admin/PageContainer'
 import { companyAuthService } from '@/lib/company/auth'
+import { SharedResumeDialog } from '@/components/resume-sharing/SharedResumeDialog'
 import { companyStudentService, StudentDetail, StudentTag } from '@/lib/company/students'
 import { FetchTimeoutError } from '@/lib/fetch-timeout'
 import { UserFacingApiError } from '@/lib/user-facing-error'
@@ -43,6 +44,7 @@ function parseJsonList(raw: string): string[] {
 }
 
 export function StudentDetailContent({ userId }: { userId: number }) {
+  const [resumeOpen, setResumeOpen] = useState(false)
   const router = useRouter()
   const [detail, setDetail] = useState<StudentDetail | null>(null)
   const [tags, setTags] = useState<StudentTag[]>([])
@@ -167,10 +169,14 @@ export function StudentDetailContent({ userId }: { userId: number }) {
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
         学生プロフィール
       </Typography>
+      {detail.scout_accepted && (
+        <Button variant="outlined" sx={{ mb: 2 }} onClick={() => setResumeOpen(true)}>共有された履歴書を見る</Button>
+      )}
+      {resumeOpen && <SharedResumeDialog key={userId} scope="students" id={userId} onClose={() => setResumeOpen(false)} />}
 
       <Card elevation={0} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '10px', mb: 3 }}>
         <CardContent>
-          <Typography variant="h6" gutterBottom>
+          <Typography variant="h6" component="h2" gutterBottom>
             自社タグ
           </Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
@@ -230,8 +236,12 @@ export function StudentDetailContent({ userId }: { userId: number }) {
       {summary && (
         <Card elevation={0} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '10px', mb: 3 }}>
           <CardContent>
-            <Typography variant="h6" gutterBottom>
+            <Typography variant="h6" component="h2" gutterBottom>
               AI分析サマリー
+            </Typography>
+            {/* SOCAIAGENT-1011: AI の要約を確定した評価として受け取らせない（UI ルール 6 章）。AI の出力そのものは変えない */}
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1.5 }}>
+              AIが面接・診断の記録から整理した参考情報です。適性を断定するものではありません。
             </Typography>
             {summary.strengths && (
               <>
@@ -261,7 +271,7 @@ export function StudentDetailContent({ userId }: { userId: number }) {
 
       <Card elevation={0} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '10px' }}>
         <CardContent>
-          <Typography variant="h6" gutterBottom>
+          <Typography variant="h6" component="h2" gutterBottom>
             面接実績
           </Typography>
           {detail.analysis.interview_reports.length === 0 ? (

@@ -62,7 +62,7 @@ export default function FavoritesCompareList({
           fontWeight: 400,
         },
         '& th': {
-          fontSize: 13,
+          typography: 'caption',
           color: UI.inkSoft,
           py: 1,
         },
@@ -92,19 +92,19 @@ export default function FavoritesCompareList({
             px: 0,
           },
           '& td::before': {
+            typography: 'caption',
             content: 'attr(data-label)',
             display: 'inline-block',
             minWidth: '9em',
             marginRight: '0.75em',
             color: UI.inkSoft,
-            fontSize: 13,
           },
           '& td[data-label=""]::before': { display: 'none' },
         },
       }}
     >
       <caption style={{ captionSide: 'top', textAlign: 'left', paddingBottom: 8 }}>
-        <Typography component="span" sx={{ fontSize: 14, color: UI.inkSoft }}>
+        <Typography variant="caption" component="span" sx={{ color: UI.inkSoft }}>
           業界・職種・総合の適合度と、10軸の適合度を揃えています。企業名を押すと詳細を開けます。
         </Typography>
       </caption>
@@ -129,7 +129,7 @@ export default function FavoritesCompareList({
           <Box component="tr" key={company.matchId ?? company.id}>
             <Box component="td" data-label="">
               <Typography
-                component="button"
+                variant="subtitle1" component="button"
                 type="button"
                 onClick={() => onSelectCompany(company)}
                 sx={{
@@ -137,8 +137,6 @@ export default function FavoritesCompareList({
                   border: 0,
                   background: 'none',
                   cursor: 'pointer',
-                  font: 'inherit',
-                  fontSize: { xs: 17, sm: 16 },
                   fontWeight: 700,
                   color: UI.ink,
                   textAlign: 'left',
@@ -149,19 +147,19 @@ export default function FavoritesCompareList({
               </Typography>
             </Box>
             <Box component="td" data-label="業界">
-              <Typography sx={{ fontSize: 14, color: UI.ink }}>{industryLabel(company)}</Typography>
+              <Typography variant="caption" component="p" sx={{ color: UI.ink }}>{industryLabel(company)}</Typography>
             </Box>
             <Box component="td" data-label="職種">
-              <Typography sx={{ fontSize: 14, color: UI.ink }}>{jobTitleLabel(company)}</Typography>
+              <Typography variant="caption" component="p" sx={{ color: UI.ink }}>{jobTitleLabel(company)}</Typography>
             </Box>
             <Box component="td" data-label="適合度">
-              <Typography sx={{ fontSize: 18, fontWeight: 700, color: UI.ink, fontVariantNumeric: 'tabular-nums' }}>
+              <Typography variant="h6" component="p" sx={{ fontWeight: 700, color: UI.ink, fontVariantNumeric: 'tabular-nums' }}>
                 {company.matchScore}
               </Typography>
             </Box>
             {AXIS_KEYS.map((key) => (
               <Box component="td" data-label={CATEGORY_SCORE_LABELS[key]} key={key}>
-                <Typography sx={{ fontSize: 14, color: UI.ink, fontVariantNumeric: 'tabular-nums' }}>
+                <Typography variant="caption" component="p" sx={{ color: UI.ink, fontVariantNumeric: 'tabular-nums' }}>
                   {axisScoreLabel(company, key)}
                 </Typography>
               </Box>

@@ -1,9 +1,11 @@
 """永続キャッシュにはリクエスト固有ノンスを含めない(#1604)。"""
+import asyncio
 import re
 from unittest.mock import MagicMock
 
 import main
 import pytest
+from fastapi import BackgroundTasks
 
 from models import CompanyHintsRequest, ESReviewRequest, ReviewRequest
 
@@ -88,7 +90,10 @@ def test_company_hints_cache_writes_unwrapped_context(monkeypatch, source: str) 
         company_context=_EXTERNAL_CONTEXT if source == "company_brief" else "",
     )
 
-    company_router.company_hints(request)
+    # 概要ありの書き込みは応答の後（BackgroundTasks）に回った（SOCAIAGENT-1030）。積んだ分も流して数える
+    background_tasks = BackgroundTasks()
+    company_router.company_hints(request, background_tasks)
+    asyncio.run(background_tasks())
 
     assert len(writes) == (2 if source == "web_search" else 1)
 

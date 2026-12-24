@@ -41,6 +41,9 @@ func (r *UserRepository) CreateUser(user *models.User) error {
 		if err := tx.Create(&membership).Error; err != nil {
 			return err
 		}
+		if err := appendTermsConsent(tx, models.TermsSubjectUser, m.ID, m.RegistrationConsent); err != nil {
+			return err
+		}
 		*user = *m
 		return nil
 	})
@@ -93,6 +96,15 @@ func scopeUsersBySchool(q *gorm.DB, schoolID *uint) *gorm.DB {
 	}
 	return q.Where("users.school_id = ?", *schoolID).
 		Where("users.organization_id = (SELECT organization_id FROM schools WHERE id = ?)", *schoolID)
+}
+
+// scopeUsersByName は users を JOIN 済みのクエリを、氏名の部分一致で絞る。空文字は絞らない。
+// LIKE のワイルドカードは文字どおりに扱う。氏名以外（メール等）は検索対象にしない。
+func scopeUsersByName(q *gorm.DB, name string) *gorm.DB {
+	if name == "" {
+		return q
+	}
+	return q.Where("users.name LIKE ? ESCAPE '!'", "%"+escapeCompanyNameLike(name)+"%")
 }
 
 // ListUsersPaged ページング付きユーザー一覧を取得
@@ -175,14 +187,189 @@ func (r *UserRepository) ListDashboardUsers(ctx context.Context, sort repository
 	return ms, total, nil
 }
 
-// UpdateUser ユーザー情報更新
-//
-// 学習利用の同意（allow_training_use）は書かない（#2168）。UpdateUser は読み込んだ時点の値で全カラムを
-// 保存するので、その間に本人が同意を変えると、古い値で書き戻して取り消しを無効にしてしまう。
-// 同意は PUT /api/user/training-consent（UserPreferenceRepository.SetTrainingUse）で、履歴と一緒にだけ変える。
-func (r *UserRepository) UpdateUser(user *models.User) error {
-	m := *user
-	return r.db.Omit("allow_training_use").Save(&m).Error
+// users の更新は、用途ごとに書く列を決めて Updates(map) で書く（SOCAIAGENT-968）。
+// 読み込んだ行を丸ごと Save すると、読んでから書くまでの間に別の処理が書いた列を、読んだ時点の値で
+// 上書きしてしまう。構造体での Updates はゼロ値（nil・空文字・false）を飛ばすので使わない。
+// どのメソッドも学習利用の同意（allow_training_use）は書かない（#2168。SetTrainingUse で履歴と一緒にだけ変える）。
+
+// TouchLastLogin はパスワードでのログインを確定する。パスワードのハッシュが確かめたとき（passwordHash）のまま・
+// 未退会の行に限って最終ログイン時刻だけを書く。読んだ後にパスワードが替わった（再設定の確定など）・退会したときは
+// false を返す（エラーではない）。呼び出し側は false ならトークンを出さない。
+// MySQL は値の変わらない更新を 0 件と数える。同じミリ秒に同時にログインした 2 本目は、最終ログイン時刻も
+// updated_at も同じ値になり 0 件になる。0 件のときは同じ条件の行を数え直し、残っていれば確定とする。
+func (r *UserRepository) TouchLastLogin(ctx context.Context, userID uint, passwordHash string, at time.Time) (bool, error) {
+	if passwordHash == "" {
+		return false, nil
+	}
+	sameLogin := func() *gorm.DB {
+		return r.liveUser(ctx, userID).Where("password = ?", passwordHash)
+	}
+	res := sameLogin().Updates(map[string]any{"last_login_at": at})
+	if res.Error != nil || res.RowsAffected > 0 {
+		return res.RowsAffected > 0, res.Error
+	}
+	var n int64
+	err := sameLogin().Count(&n).Error
+	return n > 0, err
+}
+
+// UpdatePasswordHash はパスワードのハッシュを、今のハッシュが oldHash のままの行に限って newHash へ替える。
+// 読んだ後にパスワードが変わっていれば書かずに false を返す（エラーではない）。
+func (r *UserRepository) UpdatePasswordHash(ctx context.Context, userID uint, oldHash, newHash string) (bool, error) {
+	res := r.db.WithContext(ctx).Model(&models.User{}).
+		Where("id = ? AND password = ? AND withdrawn_at IS NULL", userID, oldHash).
+		Updates(map[string]any{"password": newHash})
+	return res.RowsAffected > 0, res.Error
+}
+
+// RequireEmailReVerification はメールの確認をやり直させる。認証済みの印を外し、新しいトークンと期限を書く。
+// 退会済みの行には書かず false を返す。
+func (r *UserRepository) RequireEmailReVerification(ctx context.Context, userID uint, token string, expires time.Time) (bool, error) {
+	res := r.db.WithContext(ctx).Model(&models.User{}).
+		Where("id = ? AND withdrawn_at IS NULL", userID).
+		Updates(map[string]any{
+			"email_verified_at":          nil,
+			"email_verification_token":   token,
+			"email_verification_expires": expires,
+		})
+	return res.RowsAffected > 0, res.Error
+}
+
+// MarkEmailVerified はメールを認証済みにし、トークンを消す。トークンがまだ token のまま・期限内
+// （期限が無いか、期限が at より後）の行に限る。期限も SQL の中で見る（CompletePasswordReset と同じ）。
+// 読んだ後にトークンが替わった・消えた（退会を含む）・期限が切れたときは書かずに false を返す。
+func (r *UserRepository) MarkEmailVerified(ctx context.Context, userID uint, token string, at time.Time) (bool, error) {
+	if token == "" {
+		return false, nil
+	}
+	res := r.db.WithContext(ctx).Model(&models.User{}).
+		Where("id = ? AND email_verification_token = ? AND (email_verification_expires IS NULL OR email_verification_expires > ?) AND withdrawn_at IS NULL",
+			userID, token, at).
+		Updates(map[string]any{
+			"email_verified_at":          at,
+			"email_verification_token":   "",
+			"email_verification_expires": nil,
+		})
+	return res.RowsAffected > 0, res.Error
+}
+
+// SetPasswordResetToken はパスワード再設定トークンのハッシュと期限だけを書く。退会済みの行には書かず false を返す。
+func (r *UserRepository) SetPasswordResetToken(ctx context.Context, userID uint, tokenHash string, expires time.Time) (bool, error) {
+	res := r.db.WithContext(ctx).Model(&models.User{}).
+		Where("id = ? AND withdrawn_at IS NULL", userID).
+		Updates(map[string]any{
+			"password_reset_token_hash": tokenHash,
+			"password_reset_expires_at": expires,
+		})
+	return res.RowsAffected > 0, res.Error
+}
+
+// CompletePasswordReset は再設定を確定する。トークンのハッシュが一致し、期限内（expires_at > now）の行に限って、
+// パスワードを替え、トークンを消し、それより前に出したトークンを無効にする時刻を書く。
+// 使い終わった・期限切れ・別のトークンに替わったときは 0 件になり false を返す（エラーではない）。
+func (r *UserRepository) CompletePasswordReset(ctx context.Context, userID uint, tokenHash, newPasswordHash string, now time.Time) (bool, error) {
+	if tokenHash == "" {
+		return false, nil
+	}
+	res := r.db.WithContext(ctx).Model(&models.User{}).
+		Where("id = ? AND password_reset_token_hash = ? AND password_reset_expires_at > ? AND withdrawn_at IS NULL",
+			userID, tokenHash, now).
+		Updates(map[string]any{
+			"password":                  newPasswordHash,
+			"password_reset_token_hash": nil,
+			"password_reset_expires_at": nil,
+			"admin_token_not_before":    now,
+			"user_token_not_before":     now,
+		})
+	return res.RowsAffected > 0, res.Error
+}
+
+// UpdateProfile は本人のプロフィール編集で、changes に入っている列だけを書く。退会済みの行には書かず false を返す。
+func (r *UserRepository) UpdateProfile(ctx context.Context, userID uint, changes repository.ProfileChanges) (bool, error) {
+	fields := map[string]any{}
+	putIfSet(fields, "name", changes.Name)
+	putIfSet(fields, "target_level", changes.TargetLevel)
+	putIfSet(fields, "school_name", changes.SchoolName)
+	putIfSet(fields, "certifications_acquired", changes.CertificationsAcquired)
+	putIfSet(fields, "certifications_in_progress", changes.CertificationsInProgress)
+	if changes.SetSchoolID {
+		fields["school_id"] = changes.SchoolID
+	}
+	return r.updateLiveUser(ctx, userID, fields)
+}
+
+// AdminUpdateUser は管理画面のユーザー編集で、changes に入っている列（権限・ロール・名前・志望区分・学校名）だけを書く。
+// 未退会の行に限る。読んだ後に退会した行へ、読んだ時点の is_admin を書き戻さない（退会は is_admin を外す）。
+// リクエストに無い列は書かない（その間に別の管理者が外した権限を戻さない）。
+// changes.Scope があれば、所属がその値のままの行に限る（SOCAIAGENT-1051）。書けなかったときは、
+// 未退会の行が残っていれば所属が変わったとみなして repository.ErrUserScopeChanged を返す。
+func (r *UserRepository) AdminUpdateUser(ctx context.Context, userID uint, changes repository.AdminUserChanges) (bool, error) {
+	fields := map[string]any{}
+	if changes.IsAdmin != nil {
+		fields["is_admin"] = *changes.IsAdmin
+	}
+	putIfSet(fields, "role", changes.Role)
+	putIfSet(fields, "name", changes.Name)
+	putIfSet(fields, "target_level", changes.TargetLevel)
+	putIfSet(fields, "school_name", changes.SchoolName)
+	if changes.Scope == nil {
+		return r.updateLiveUser(ctx, userID, fields)
+	}
+	scope := *changes.Scope
+	inScope := func() *gorm.DB {
+		q := r.liveUser(ctx, userID).Where("organization_id = ?", scope.OrganizationID)
+		if scope.SchoolID == nil {
+			return q.Where("school_id IS NULL")
+		}
+		return q.Where("school_id = ?", *scope.SchoolID)
+	}
+	ok, err := updateRows(inScope, fields)
+	if err != nil || ok {
+		return ok, err
+	}
+	// 所属の条件で 0 件。未退会の行が残っていれば、所属が変わった
+	var n int64
+	if err := r.liveUser(ctx, userID).Count(&n).Error; err != nil {
+		return false, err
+	}
+	if n > 0 {
+		return false, repository.ErrUserScopeChanged
+	}
+	return false, nil
+}
+
+func putIfSet(fields map[string]any, column string, v *string) {
+	if v != nil {
+		fields[column] = *v
+	}
+}
+
+// updateLiveUser は未退会の行に fields を書き、書けたら true を返す。
+// fields が空なら書かず、未退会の行があるかだけを返す（空の UPDATE は 0 件になり、退会と区別できないため）。
+// 書いた結果が 0 件のときも、未退会の行があるかを数え直す。MySQL の変更行数は「値が変わった行」の数で
+// （DSN に clientFoundRows が無い）、同じ値を同じミリ秒内（updated_at は datetime(3)）に書き直すと 0 になり、
+// そのままでは退会と取り違えて 409 にしてしまう。
+func (r *UserRepository) updateLiveUser(ctx context.Context, userID uint, fields map[string]any) (bool, error) {
+	return updateRows(func() *gorm.DB { return r.liveUser(ctx, userID) }, fields)
+}
+
+// updateRows は rows（呼ぶたびに新しいクエリを返す）の行に fields を書き、書けたら true を返す。
+// 0 件のときの数え直しは updateLiveUser と同じ（同じ値の書き直しで変更行数が 0 になるため）。
+func updateRows(rows func() *gorm.DB, fields map[string]any) (bool, error) {
+	if len(fields) > 0 {
+		res := rows().Updates(fields)
+		if res.Error != nil || res.RowsAffected > 0 {
+			return res.RowsAffected > 0, res.Error
+		}
+	}
+	var n int64
+	err := rows().Count(&n).Error
+	return n > 0, err
+}
+
+// liveUser は未退会の userID の行に絞ったクエリを返す。
+func (r *UserRepository) liveUser(ctx context.Context, userID uint) *gorm.DB {
+	return r.db.WithContext(ctx).Model(&models.User{}).Where("id = ? AND withdrawn_at IS NULL", userID)
 }
 
 // PromoteGuestUser はゲストの本登録を、まだゲスト・非管理者・未退会の行に限って書く（SOCAIAGENT-721）。
@@ -190,7 +377,24 @@ func (r *UserRepository) UpdateUser(user *models.User) error {
 // is_admin=false も要求する。読取り後に管理者へ昇格した行へメール・パスワードだけ載せて
 // 管理者アカウントを成立させない（部分更新で is_admin を書き戻さなくなったため）。
 func (r *UserRepository) PromoteGuestUser(ctx context.Context, user *models.User) (bool, error) {
-	res := r.db.WithContext(ctx).Model(&models.User{}).
+	db := r.db.WithContext(ctx)
+	if user.RegistrationConsent.Terms == "" {
+		return promoteGuestUser(db, user)
+	}
+	var promoted bool
+	err := db.Transaction(func(tx *gorm.DB) error {
+		var err error
+		promoted, err = promoteGuestUser(tx, user)
+		if err != nil || !promoted {
+			return err
+		}
+		return appendTermsConsent(tx, models.TermsSubjectUser, user.ID, user.RegistrationConsent)
+	})
+	return promoted && err == nil, err
+}
+
+func promoteGuestUser(db *gorm.DB, user *models.User) (bool, error) {
+	res := db.Model(&models.User{}).
 		Where("id = ? AND is_guest = ? AND is_admin = ? AND withdrawn_at IS NULL", user.ID, true, false).
 		Updates(map[string]any{
 			"email":                      user.Email,
@@ -229,9 +433,9 @@ func (r *UserRepository) GetUserByVerificationToken(token string) (*models.User,
 }
 
 // RenewEmailVerification はメール認証トークンと期限だけを、未認証の行に限って更新する。
-// 行を丸ごと保存(UpdateUser)しないので、他の処理が同時に書いた列(認証済みの印など)を巻き戻さない。
-func (r *UserRepository) RenewEmailVerification(userID uint, token string, expires time.Time) (bool, error) {
-	res := r.db.Model(&models.User{}).
+// 行を丸ごと保存しないので、他の処理が同時に書いた列(認証済みの印など)を巻き戻さない。
+func (r *UserRepository) RenewEmailVerification(ctx context.Context, userID uint, token string, expires time.Time) (bool, error) {
+	res := r.db.WithContext(ctx).Model(&models.User{}).
 		Where("id = ? AND email_verified_at IS NULL", userID).
 		Updates(map[string]any{
 			"email_verification_token":   token,

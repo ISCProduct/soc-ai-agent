@@ -40,6 +40,7 @@ export function StudentFilters({
     <Stack direction="row" useFlexGap spacing={2} mb={2} sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
       <TextField
         placeholder="氏名・メール・学校名で検索"
+        inputProps={{ 'aria-label': '氏名・メール・学校名で検索' }}
         value={query}
         onChange={(e) => onQueryChange(e.target.value)}
         sx={{ flex: '1 1 240px' }}

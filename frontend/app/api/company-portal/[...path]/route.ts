@@ -25,6 +25,8 @@ async function proxy(request: NextRequest, path: string[]) {
     if (value) headers[name] = value
   }
 
+  const isResumePdf = path.length === 1 && path[0] === 'resume-pdf'
+  if (isResumePdf) headers['X-Resume-View'] = request.headers.get('x-resume-view') || ''
   const hasBody = request.method !== 'GET' && request.method !== 'DELETE'
   try {
     const res = await fetch(target, {
@@ -34,10 +36,24 @@ async function proxy(request: NextRequest, path: string[]) {
       cache: 'no-store',
     })
 
+    if (isResumePdf && res.ok) {
+      return new NextResponse(res.body, {
+        status: res.status,
+        headers: {
+          'Content-Type': 'application/pdf',
+          'Content-Disposition': 'inline',
+          'Cache-Control': 'private, no-store',
+        },
+      })
+    }
     const text = await res.text()
+    const cacheControl = res.headers.get('Cache-Control')
     return new NextResponse(text || null, {
       status: res.status,
-      headers: { 'Content-Type': res.headers.get('Content-Type') || 'application/json' },
+      headers: {
+        'Content-Type': res.headers.get('Content-Type') || 'application/json',
+        ...(cacheControl ? { 'Cache-Control': cacheControl } : {}),
+      },
     })
   } catch (error) {
     console.error('company-portal proxy error:', error)

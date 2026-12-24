@@ -1,15 +1,22 @@
 import { test, expect, type Page } from '@playwright/test'
 import { setupAuth, TEST_USER } from './fixtures/auth'
+import { mockChatHistory, mockEmptyChatAuxRoutes } from './fixtures/chat'
 
 function json(body: unknown) {
   return { status: 200, contentType: 'application/json', body: JSON.stringify(body) }
 }
 
 async function mockHome(page: Page, opts: { schedule: unknown[]; applications: unknown[]; guidances: unknown[] }) {
+  await mockChatHistory(page, [])
+  await mockEmptyChatAuxRoutes(page)
+  const noLimit = { limit_usd: 0, remaining_usd: 0 }
+  await page.route('**/api/user/ai-budget', (route) => route.fulfill(json({
+    allowed: true, school_blocked: false, limit_configured: false,
+    user: { daily: noLimit, monthly: noLimit },
+  })))
   await page.route('**/api/schedule', (route) => route.fulfill(json(opts.schedule)))
   await page.route('**/api/applications', (route) => route.fulfill(json({ applications: opts.applications })))
   await page.route('**/api/bff/user/guidances', (route) => route.fulfill(json({ guidances: opts.guidances })))
-  await page.route('**/api/whats-new', (route) => route.fulfill(json([])))
   await page.route('**/api/resume/status', (route) =>
     route.fulfill(json({ has_document: false, latest_score: null, needs_attention: true })),
   )
@@ -71,6 +78,23 @@ test.describe('ホームの次にやること（狭い画面）', () => {
 })
 
 test.describe('全画面メニュー', () => {
+  test('機能ページを直リンクで開いてもホームへ戻れる', async ({ page }) => {
+    test.setTimeout(60_000)
+    await page.setViewportSize({ width: 375, height: 800 })
+    await setupAuth(page, TEST_USER)
+    await mockHome(page, { schedule: [], applications: [], guidances: [] })
+    await page.route('**/api/companies?*', (route) => route.fulfill(json({ companies: [], total: 0 })))
+
+    await page.goto('/interview', { waitUntil: 'domcontentloaded' })
+    await page.getByRole('link', { name: 'ホームへ戻る', exact: true }).click()
+    await expect(page).toHaveURL('/')
+
+    await page.goto('/privacy')
+    await page.goto('/schedule')
+    await page.getByRole('link', { name: 'ホームへ戻る', exact: true }).click()
+    await expect(page).toHaveURL('/')
+  })
+
   test('共通ヘッダーは操作が有効になる前後で同じ高さを保つ', async ({ page }) => {
     await setupAuth(page, TEST_USER)
     await page.setViewportSize({ width: 390, height: 800 })

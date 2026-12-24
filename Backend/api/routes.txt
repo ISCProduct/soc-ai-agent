@@ -1,7 +1,7 @@
 # 実装に登録されている全エンドポイント。
 # 手で編集しない。次のコマンドで生成する:
 #   cd Backend && go test ./internal/routes/ -run TestRouteCatalog -update
-# 合計 364 本
+# 合計 386 本
 GET /api/ability-assessments
 POST /api/ability-assessments/:templateId/sessions
 GET /api/ability-assessments/sessions/:sessionId
@@ -240,8 +240,15 @@ POST /api/company-auth/reset-password
 POST /api/company-entry
 GET /api/company-portal/applications
 POST /api/company-portal/applications/:id/interviews
+GET /api/company-portal/applications/:id/resume
+GET /api/company-portal/applications/:id/scheduling
+POST /api/company-portal/applications/:id/scheduling
 PATCH /api/company-portal/applications/:id/stage
 PATCH /api/company-portal/applications/:id/status
+GET /api/company-portal/calendar/connections
+DELETE /api/company-portal/calendar/connections/:provider
+GET /api/company-portal/calendar/oauth/:provider/start
+POST /api/company-portal/calendar/oauth/complete
 GET /api/company-portal/companies/:id
 GET /api/company-portal/company
 PATCH /api/company-portal/company
@@ -259,6 +266,10 @@ POST /api/company-portal/jobs/:id/publish
 GET /api/company-portal/members
 POST /api/company-portal/members
 PATCH /api/company-portal/members/:userID
+GET /api/company-portal/resume-pdf
+GET /api/company-portal/scheduling/hours
+PATCH /api/company-portal/scheduling/hours
+GET /api/company-portal/scheduling/interviewers
 GET /api/company-portal/school-applications
 POST /api/company-portal/school-applications
 DELETE /api/company-portal/school-applications/:id
@@ -271,6 +282,7 @@ POST /api/company-portal/scouts
 GET /api/company-portal/scouts/cooldown
 GET /api/company-portal/students
 GET /api/company-portal/students/:userID
+GET /api/company-portal/students/:userID/resume
 POST /api/company-portal/students/:userID/tags
 DELETE /api/company-portal/students/:userID/tags/:tagID
 POST /api/company-portal/students/semantic-search
@@ -302,6 +314,7 @@ POST /api/interviews
 GET /api/interviews/:id
 POST /api/interviews/:id/finish
 GET /api/interviews/:id/phrase-suggestions
+POST /api/interviews/:id/realtime-utterance
 GET /api/interviews/:id/report
 POST /api/interviews/:id/report/regenerate
 POST /api/interviews/:id/send-report
@@ -323,8 +336,13 @@ POST /api/notifications/:id/read
 POST /api/notifications/read-all
 GET /api/notifications/unread-count
 GET /api/portfolio
+POST /api/realtime/call
 GET /api/realtime/session-info
 POST /api/realtime/token
+GET /api/resume-shares
+POST /api/resume-shares
+DELETE /api/resume-shares/:id
+GET /api/resume-shares/documents
 GET /api/resume/annotated
 GET /api/resume/document
 POST /api/resume/review
@@ -337,7 +355,13 @@ DELETE /api/schedule/:id
 GET /api/schedule/:id
 PUT /api/schedule/:id
 GET /api/schedule/export/ics
+GET /api/scheduling/:token
+POST /api/scheduling/:token/confirm
 GET /api/technologies
+POST /api/terms/consent
+GET /api/terms/current
+GET /api/terms/document
+GET /api/terms/status
 GET /api/user/ai-budget
 GET /api/user/consultations
 POST /api/user/consultations

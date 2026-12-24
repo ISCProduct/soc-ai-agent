@@ -90,20 +90,18 @@ export default function CompanyDetailView({
               {/* 企業名とマッチスコア */}
               <Box sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, justifyContent: 'space-between', alignItems: { xs: 'flex-start', sm: 'flex-start' }, mb: 3, gap: 1 }}>
                 <Box>
-                  <Typography variant="h4" fontWeight="bold" gutterBottom sx={{ fontSize: { xs: '1.4rem', sm: '2.125rem' } }}>
+                  {/* 詳細を開いている間は一覧（と、その h1）を出さないので、企業名を主見出しにする（SOCAIAGENT-1021） */}
+                  <Typography variant="h4" component="h1" fontWeight="bold" gutterBottom sx={{ typography: { xs: 'h5', sm: 'h4' } }}>
                     {company.name}
                   </Typography>
-                  <Typography variant="h6" color="text.secondary" sx={{ fontSize: { xs: '1rem', sm: '1.25rem' } }}>
+                  <Typography variant="h6" component="p" color="text.secondary">
                     {industryLabel(company)}
                   </Typography>
                 </Box>
                 <Box sx={{ textAlign: { xs: 'left', sm: 'right' }, display: 'flex', alignItems: 'center', gap: 1, flexDirection: { xs: 'row', sm: 'column' } }}>
-                  {/*
-                    3.75rem は一覧側(26px)と揃わず、遷移すると別画面に見えた。
-                    数字を大きくしても意味は増えないので、一覧に合わせる。
-                  */}
-                  <Typography sx={{
-                    fontSize: { xs: 26, sm: 32 }, fontWeight: 700, color: UI.ink,
+                  {/* 適合度の数字は一覧の FitScore と同じ variant に揃える。 */}
+                  <Typography variant="h5" component="p" sx={{
+                    fontWeight: 700, color: UI.ink,
                     fontVariantNumeric: 'tabular-nums', lineHeight: 1,
                   }}>
                     {company.matchScore}
@@ -126,7 +124,7 @@ export default function CompanyDetailView({
               {/* タブ0: 基本情報 */}
               <TabPanel idPrefix={DETAIL_TABS_ID} value={0} selectedValue={detailTab}>
                 <Box sx={{ mb: 4 }}>
-                  <Typography variant="h6" fontWeight="bold" gutterBottom>
+                  <Typography variant="h6" component="h2" fontWeight="bold" gutterBottom>
                     📍 基本情報
                   </Typography>
                   <Stack spacing={2}>
@@ -157,17 +155,17 @@ export default function CompanyDetailView({
                   かえって読み飛ばされる。見出しの重さと行長で階層を作る。
                 */}
                 <Box sx={{ mb: 4 }}>
-                  <Typography sx={{ fontSize: 17, fontWeight: 700, color: UI.ink, mb: 1 }}>
+                  <Typography variant="h6" component="p" sx={{ fontWeight: 700, color: UI.ink, mb: 1 }}>
                     この企業をすすめる理由
                   </Typography>
-                  <Typography sx={{ fontSize: 15, lineHeight: 1.9, color: UI.ink, maxWidth: '68ch' }}>
+                  <Typography variant="body1" sx={{ lineHeight: 1.9, color: UI.ink, maxWidth: '68ch' }}>
                     {company.description}
                   </Typography>
                 </Box>
 
                 {company.techStack && company.techStack.length > 0 && (
                   <Box sx={{ mb: 4 }}>
-                    <Typography variant="h6" fontWeight="bold" gutterBottom>
+                    <Typography variant="h6" component="h2" fontWeight="bold" gutterBottom>
                       🛠️ 技術スタック
                     </Typography>
                     <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
@@ -177,7 +175,7 @@ export default function CompanyDetailView({
                           label={tech}
                           color="primary"
                           variant="filled"
-                          sx={{ fontSize: '0.95rem', py: 2.5 }}
+                          sx={{ typography: 'caption', py: 2.5 }}
                         />
                       ))}
                     </Stack>
@@ -186,7 +184,7 @@ export default function CompanyDetailView({
 
                 {company.tags && company.tags.length > 0 && (
                   <Box sx={{ mb: 4 }}>
-                    <Typography variant="h6" fontWeight="bold" gutterBottom>
+                    <Typography variant="h6" component="h2" fontWeight="bold" gutterBottom>
                       🏷️ 企業タグ
                     </Typography>
                     <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>

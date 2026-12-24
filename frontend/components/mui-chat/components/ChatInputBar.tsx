@@ -88,9 +88,9 @@ export function ChatInputBar({
             size="large"
             onClick={onShowCompletionModal}
             sx={{
+              typography: 'button',
               py: 2,
               px: 4,
-              fontSize: '1.1rem',
               fontWeight: 'bold',
               bgcolor: CHAT_ACCENT,
               '&:hover': { bgcolor: CHAT_ACCENT_HOVER },
@@ -99,7 +99,7 @@ export function ChatInputBar({
             結果を見る
           </Button>
           <Typography variant="caption" display="block" sx={{ mt: 1 }} color="text.secondary">
-            あなたに最適な企業をマッチングしました
+            回答と希望条件に近い企業を選びました
           </Typography>
         </Box>
       ) : (
@@ -145,6 +145,7 @@ export function ChatInputBar({
                       disabled={isLoading}
                       className={styles.choiceButton}
                       sx={{
+                        typography: 'button',
                         borderRadius: 1.5,
                         ...(selected
                           ? {
@@ -169,7 +170,7 @@ export function ChatInputBar({
                         <Box component="span" sx={{ flex: 1 }}>
                           {choice.label}. {choice.text}
                         </Box>
-                        {selected && <Check aria-hidden sx={{ fontSize: 18, flexShrink: 0 }} />}
+                        {selected && <Check aria-hidden sx={{ width: 18, height: 18, flexShrink: 0 }} />}
                       </Box>
                     </Button>
                   )
@@ -228,6 +229,8 @@ export function ChatInputBar({
               minRows={showChoiceButtons ? 1 : 2}
               maxRows={showChoiceButtons ? 3 : 6}
               placeholder={inputPlaceholder}
+              // placeholder は入力すると消えるので、読み上げの名前を付ける（SOCAIAGENT-1021）
+              slotProps={{ htmlInput: { 'aria-label': 'メッセージを入力' } }}
               value={input}
               onChange={(e) => {
                 onInputChange(e.target.value)

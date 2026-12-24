@@ -172,16 +172,29 @@ var errReviewOutputTruncated error = &shared.ValidationError{
 // ctx はリクエストの ctx を渡す（#1993）。context.Background() から始めると、機能名・実行主体
 // （利用者単位の予算ブレーカー #1776 が数える）・クライアント切断時のキャンセルがすべて届かない。
 func (s *ResumeService) requestReviewJSON(ctx context.Context, systemPrompt, userPrompt, model string) (string, error) {
+	return s.requestReviewJSONStream(ctx, systemPrompt, userPrompt, model, nil)
+}
+
+// requestReviewJSONStream は requestReviewJSON の onDelta 付き。onDelta があるときは初回（通常枠）だけ
+// ストリームで呼び、本文の差分ごとに onDelta を呼ぶ。倍枠のやり直しは非ストリームで onDelta を呼ばない
+// （先出しの値は初回のものに固定するため。SOCAIAGENT-1026）。
+func (s *ResumeService) requestReviewJSONStream(ctx context.Context, systemPrompt, userPrompt, model string, onDelta func(string)) (string, error) {
 	ctx = usagectx.WithFeature(ctx, usagectx.FeatureResumeReview)
 	// 同じ枠・同じ温度でやり直しても同じ位置で切れるので、枠を倍にする方だけ試す。
-	for _, maxTokens := range []int{ReviewMaxOutputTokens, ReviewMaxOutputTokens * 2} {
+	for i, maxTokens := range []int{ReviewMaxOutputTokens, ReviewMaxOutputTokens * 2} {
 		// 上限到達を検知するためフラグ付きのコンテキストで呼ぶ（#1529）。
 		aiCtx := openai.WithTruncationFlag(ctx)
 		// JSON mode で呼ぶ（#1583）。素の JSON しか返らなくなるので、decodeJSON の
 		// 復旧処理（'{' 〜 '}' の切り出し）は保険として残るだけで通らなくなる。
 		// JSON mode がプロンプトへ要求する "JSON" の語は、初回の ReviewSystemPrompt と
 		// やり直し側の system プロンプトの両方に入っている。
-		raw, err := s.aiClient.ResponsesJSONWithMaxTokens(aiCtx, systemPrompt, userPrompt, ReviewTemperature, maxTokens, model)
+		var raw string
+		var err error
+		if i == 0 && onDelta != nil {
+			raw, err = s.aiClient.ResponsesJSONStreamWithMaxTokens(aiCtx, systemPrompt, userPrompt, ReviewTemperature, maxTokens, onDelta, model)
+		} else {
+			raw, err = s.aiClient.ResponsesJSONWithMaxTokens(aiCtx, systemPrompt, userPrompt, ReviewTemperature, maxTokens, model)
+		}
 		if err != nil {
 			return "", err
 		}
@@ -496,7 +509,9 @@ func reviewProgressEvent(stage, percent int, message string) map[string]any {
 	return map[string]any{"type": "progress", "stage": stage, "percent": percent, "message": message}
 }
 
-func (s *ResumeService) ReviewDocumentStream(ctx context.Context, documentID uint, requestingUserID uint, companyName, jobTitle, candidateType string, w http.ResponseWriter) error {
+func (s *ResumeService) ReviewDocumentStream(ctx context.Context, documentID uint, requestingUserID uint, companyName, jobTitle, candidateType string, rw http.ResponseWriter) error {
+	// RAG の中継と採点の先出しが同じ w に書いても、SSE の1行が混ざらないようにする
+	w := &lockedSSEWriter{w: rw}
 	sendEvent := func(v map[string]any) {
 		data, _ := json.Marshal(v)
 		fmt.Fprintf(w, "data: %s\n\n", data)
@@ -589,7 +604,9 @@ func (s *ResumeService) ReviewDocumentStream(ctx context.Context, documentID uin
 
 	// RAGレポートを画面へ中継しながら、スコア・指摘事項を同時に作る（SOCAIAGENT-1025）
 	sendEvent(reviewProgressEvent(2, 50, "レポートを書いています"))
-	review, items, err := s.streamReportAndScore(ctx, w, masked, text, companyName, jobTitle, candidateType, doc.UserID)
+	review, items, err := s.streamReportAndScore(ctx, w, masked, text, companyName, jobTitle, candidateType, doc.UserID, func(p partialReview) {
+		sendEvent(map[string]any{"type": "partial", "review": p})
+	})
 	if err != nil {
 		log.Printf("resume_review_stream: build score failed: %v", err)
 		sendEvent(map[string]any{"type": "error", "message": reviewScoreErrorMessage(err)})
@@ -673,26 +690,35 @@ func (s *ResumeService) streamRAGReport(ctx context.Context, w http.ResponseWrit
 //
 // 以前は中継を終えてから採点していたので、2つの AI の待ちが足し算になっていた。
 // 採点の企業情報は brief だけで、RAG レポートは使わない（「重視傾向」は brief にしか無い。#1124）。
-// w に書くのは呼び出した goroutine（streamRAGReport）だけで、採点の goroutine は w に触れない。
+// 採点の goroutine が w に書くのは onPartial（スコアの先出し。SOCAIAGENT-1026）だけ。w は lockedSSEWriter で
+// 1イベント = 1回の Write なので、中継の chunk と混ざらない。
 // 採点が先に失敗しても中継は最後まで続け、エラーは中継を終えてから返す（画面のレポートを途中で止めない）。
-func (s *ResumeService) streamReportAndScore(ctx context.Context, w http.ResponseWriter, masked llmBlocks, text, companyName, jobTitle, candidateType string, userID uint) (*models.ResumeReview, []models.ResumeReviewItem, error) {
+func (s *ResumeService) streamReportAndScore(ctx context.Context, w http.ResponseWriter, masked llmBlocks, text, companyName, jobTitle, candidateType string, userID uint, onPartial func(partialReview)) (*models.ResumeReview, []models.ResumeReviewItem, error) {
 	// brief は1回だけ引いて両方に渡す。未生成の企業ではここで AI の生成が走るので、二重にしない
 	brief := s.lookupCompanyBriefFromCache(companyName)
 	// 計測は brief の後から。初回の企業では brief の生成時間が rag_ms と score_ms の両方に乗ってしまうため
 	started := time.Now()
 	var scoreElapsed time.Duration
+	partialMs := int64(-1)
+	var timedPartial func(partialReview)
+	if onPartial != nil {
+		timedPartial = func(p partialReview) {
+			partialMs = time.Since(started).Milliseconds()
+			onPartial(p)
+		}
+	}
 	scored := goScore(func() (*models.ResumeReview, []models.ResumeReviewItem, error) {
 		defer func() { scoreElapsed = time.Since(started) }()
-		return s.buildReviewScoreItems(ctx, masked, companyName, jobTitle, candidateType, brief)
+		return s.buildReviewScoreItemsStream(ctx, masked, companyName, jobTitle, candidateType, brief, timedPartial)
 	})
 	s.streamRAGReport(ctx, w, text, companyName, jobTitle, brief, userID)
 	ragElapsed := time.Since(started)
 
 	// 学生がページを離れたら、採点も同じ ctx で止まってすぐ戻る（再試行の待ちも ctx を見る）
 	res := <-scored
-	// scoreElapsed はチャネルの送信より前に書かれているので、ここで読んでも競合しない
-	log.Printf("resume_review_stream: timing rag_ms=%d score_ms=%d total_ms=%d",
-		ragElapsed.Milliseconds(), scoreElapsed.Milliseconds(), time.Since(started).Milliseconds())
+	// scoreElapsed・partialMs はチャネルの送信より前に書かれているので、ここで読んでも競合しない
+	log.Printf("resume_review_stream: timing rag_ms=%d score_ms=%d partial_ms=%d total_ms=%d",
+		ragElapsed.Milliseconds(), scoreElapsed.Milliseconds(), partialMs, time.Since(started).Milliseconds())
 	return res.review, res.items, res.err
 }
 
@@ -822,6 +848,14 @@ func (s *ResumeService) buildResumeReviewWithAI(ctx context.Context, blocks llmB
 // buildReviewScoreItems は companyInfo（企業情報。brief を含めるのは呼び出し側）を受け取り、
 // OpenAI でスコア・指摘事項を生成する。
 func (s *ResumeService) buildReviewScoreItems(ctx context.Context, blocks llmBlocks, companyName, jobTitle, candidateType, companyInfo string) (*models.ResumeReview, []models.ResumeReviewItem, error) {
+	return s.buildReviewScoreItemsStream(ctx, blocks, companyName, jobTitle, candidateType, companyInfo, nil)
+}
+
+// buildReviewScoreItemsStream は buildReviewScoreItems の先出し付き（SOCAIAGENT-1026）。
+// onPartial があるとき、初回の呼び出しをストリームで受け、scores と summary が読めて
+// ルーブリック検証を通った時点で onPartial を1回だけ呼ぶ。送った値は最終値として固定し、
+// 倍枠のやり直し・ストリーム失敗後の呼び直し・指摘の作り直しで上書きしない（指摘だけ後の結果を使う）。
+func (s *ResumeService) buildReviewScoreItemsStream(ctx context.Context, blocks llmBlocks, companyName, jobTitle, candidateType, companyInfo string, onPartial func(partialReview)) (*models.ResumeReview, []models.ResumeReviewItem, error) {
 	if s.aiClient == nil {
 		return nil, nil, fmt.Errorf("AIクライアントが初期化されていません")
 	}
@@ -829,7 +863,13 @@ func (s *ResumeService) buildReviewScoreItems(ctx context.Context, blocks llmBlo
 	prompt := buildReviewPrompt(text, companyName, jobTitle, companyInfo, candidateType)
 
 	modelOverride := ReviewModel()
-	raw, err := s.requestReviewJSON(ctx, ReviewSystemPrompt, prompt, modelOverride)
+	var tracker *partialTracker
+	var onDelta func(string)
+	if onPartial != nil {
+		tracker = &partialTracker{candidateType: candidateType, onPartial: onPartial}
+		onDelta = tracker.onDelta
+	}
+	raw, err := s.requestReviewJSONStream(ctx, ReviewSystemPrompt, prompt, modelOverride, onDelta)
 	if err != nil {
 		log.Printf("resume_review: openai review failed: %v", err)
 		if errors.Is(err, errReviewOutputTruncated) {
@@ -843,6 +883,9 @@ func (s *ResumeService) buildReviewScoreItems(ctx context.Context, blocks llmBlo
 		log.Printf("resume_review: decode failed: %v", err)
 		return nil, nil, fmt.Errorf("AIレビュー結果の解析に失敗しました。再度お試しください")
 	}
+
+	// 先出しした値で確定する。最終のレスポンスの scores / summary は使わない
+	tracker.lock(&response)
 
 	if response.Summary == "" {
 		response.Summary = "内容を確認しました。具体性と成果の明確化が改善ポイントです。"

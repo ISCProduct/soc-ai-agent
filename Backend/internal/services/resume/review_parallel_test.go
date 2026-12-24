@@ -153,7 +153,7 @@ func TestStreamReportAndScore(t *testing.T) {
 			svc, ai, reader := newParallelService(t, 0, responsesBody(t, aiOut, ""))
 			rec := httptest.NewRecorder()
 
-			review, items, err := svc.streamReportAndScore(context.Background(), rec, maskedForTest(t, reviewBlocks()), "本文", "株式会社テスト", "エンジニア", candidateTypeNewGrad, 0)
+			review, items, err := svc.streamReportAndScore(context.Background(), rec, maskedForTest(t, reviewBlocks()), "本文", "株式会社テスト", "エンジニア", candidateTypeNewGrad, 0, nil)
 
 			if tt.wantErr {
 				if err == nil {
@@ -209,7 +209,7 @@ func TestStreamReportAndScore_RunsConcurrently(t *testing.T) {
 	svc, ai, _ := newParallelService(t, wait, responsesBody(t, reviewJSON(t, parallelScores), ""))
 
 	started := time.Now()
-	_, _, err := svc.streamReportAndScore(context.Background(), httptest.NewRecorder(), maskedForTest(t, reviewBlocks()), "本文", "株式会社テスト", "エンジニア", candidateTypeNewGrad, 0)
+	_, _, err := svc.streamReportAndScore(context.Background(), httptest.NewRecorder(), maskedForTest(t, reviewBlocks()), "本文", "株式会社テスト", "エンジニア", candidateTypeNewGrad, 0, nil)
 	elapsed := time.Since(started)
 
 	if err != nil {
@@ -221,6 +221,48 @@ func TestStreamReportAndScore_RunsConcurrently(t *testing.T) {
 	// 採点は1回だけ（同時に走らせても、やり直しや二重起動で呼び出しが増えない）
 	if got := len(ai.recorded()); got != 1 {
 		t.Fatalf("採点の呼び出し回数 = %d, want 1", got)
+	}
+}
+
+// 採点を中継と同時に走らせても、スコアの先出し（SOCAIAGENT-1026）はレポートの中継中に画面へ届く。
+func TestStreamReportAndScore_PartialArrivesDuringRelay(t *testing.T) {
+	gotPartial := make(chan struct{})
+	newRAGStreamServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		writeSSE(w, `{"type":"chunk","text":"前半"}`)
+		select { // partial が届くまでレポートを終えない
+		case <-gotPartial:
+		case <-time.After(5 * time.Second):
+		}
+		writeSSE(w, `{"type":"chunk","text":"後半"}`)
+		writeSSE(w, `{"type":"done"}`)
+	})
+	full := orderedReviewJSON(t, rubricScores(5, 4, 4, 5, 4), "先出しの総評")
+	stub := &streamStub{stream: func(w http.ResponseWriter, _ func()) {
+		_, _ = io.WriteString(w, deltaEvent(full))
+		_, _ = io.WriteString(w, doneEvent)
+	}}
+	svc := stub.service(t)
+	rec := httptest.NewRecorder()
+	w := &lockedSSEWriter{w: rec}
+
+	var partials []partialReview
+	review, _, err := svc.streamReportAndScore(context.Background(), w, maskedForTest(t, reviewBlocks()), "本文", "株式会社テスト", "エンジニア", candidateTypeNewGrad, 0, func(p partialReview) {
+		partials = append(partials, p)
+		close(gotPartial)
+	})
+
+	if err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	if len(partials) != 1 || partials[0].Summary != "先出しの総評" {
+		t.Fatalf("partial が1回届いていない: %+v", partials)
+	}
+	if review.Summary != "先出しの総評" {
+		t.Errorf("最終値が partial と一致しない: %q", review.Summary)
+	}
+	if body := rec.Body.String(); !strings.Contains(body, "前半") || !strings.Contains(body, "後半") {
+		t.Errorf("レポートが最後まで中継されていない:\n%s", body)
 	}
 }
 
@@ -237,7 +279,7 @@ func TestStreamReportAndScore_CancelReturnsWithoutLeak(t *testing.T) {
 	time.AfterFunc(100*time.Millisecond, cancel)
 
 	started := time.Now()
-	_, _, err := svc.streamReportAndScore(ctx, httptest.NewRecorder(), maskedForTest(t, reviewBlocks()), "本文", "株式会社テスト", "エンジニア", candidateTypeNewGrad, 0)
+	_, _, err := svc.streamReportAndScore(ctx, httptest.NewRecorder(), maskedForTest(t, reviewBlocks()), "本文", "株式会社テスト", "エンジニア", candidateTypeNewGrad, 0, nil)
 
 	if err == nil {
 		t.Fatal("キャンセルしたのにエラーにならない")

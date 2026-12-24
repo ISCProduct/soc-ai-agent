@@ -28,6 +28,10 @@ jest.mock('@/lib/scout/api', () => ({
   },
 }))
 
+jest.mock('@/lib/resume-sharing', () => ({
+  resumeSharing: { documents: jest.fn().mockResolvedValue([]), create: jest.fn() },
+}))
+
 const list = studentScoutService.list as jest.Mock
 const view = studentScoutService.view as jest.Mock
 const accept = studentScoutService.accept as jest.Mock
@@ -61,6 +65,19 @@ describe('学生のスカウト受信箱', () => {
     accept.mockResolvedValue({ id: 1, status: 'accepted' })
     decline.mockResolvedValue({ id: 1, status: 'declined' })
     blockCompany.mockResolvedValue(undefined)
+  })
+
+  it('企業が添えた公開中の求人の名前を出す（SOCAIAGENT-1045）', async () => {
+    list.mockReset()
+    list.mockResolvedValue({
+      items: [{ ...scout(1, 'デモ株式会社'), job_title: 'Webエンジニア' }, scout(2, '別の企業')],
+      total: 2,
+      blocked_company_ids: [],
+    })
+    render(<PageContent />)
+
+    expect(await screen.findByText('求人: Webエンジニア')).toBeInTheDocument()
+    expect(screen.getAllByText(/^求人:/)).toHaveLength(1)
   })
 
   it('31件目以降は offset を付けて次ページを読む', async () => {
@@ -145,11 +162,12 @@ describe('学生のスカウト受信箱', () => {
     render(<PageContent />)
     fireEvent.click(await screen.findByRole('button', { name: button }))
 
-    if (action === blockCompany) {
+    if (action === accept || action === blockCompany) {
       const dialog = await screen.findByRole('dialog')
-      fireEvent.click(within(dialog).getByRole('button', { name: 'ブロックする' }))
+      fireEvent.click(within(dialog).getByRole('button', { name: action === accept ? '承諾する' : 'ブロックする' }))
       expect(await within(dialog).findByRole('alert')).toHaveTextContent(message)
     } else {
+      fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '辞退する' }))
       expect(await screen.findByRole('alert')).toHaveTextContent(message)
     }
   })
@@ -164,15 +182,77 @@ describe('学生のスカウト受信箱', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
 
     fireEvent.click(screen.getByRole('button', { name: 'このスカウトを承諾' }))
+    fireEvent.click(await screen.findByRole('button', { name: '承諾する' }))
     await waitFor(() => expect(accept).toHaveBeenCalledWith(1))
     await waitFor(() => expect(screen.getByRole('button', { name: 'このスカウトを辞退' })).toBeEnabled())
 
     fireEvent.click(screen.getByRole('button', { name: 'このスカウトを辞退' }))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '辞退する' }))
     await waitFor(() => expect(decline).toHaveBeenCalledWith(1))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
 
     fireEvent.click(screen.getByRole('button', { name: 'この企業をブロック' }))
     fireEvent.click(await screen.findByRole('button', { name: 'ブロックする' }))
     await waitFor(() => expect(blockCompany).toHaveBeenCalledWith(8))
+  })
+
+  it('辞退は確認ダイアログを出し、キャンセルでは API を呼ばない（SOCAIAGENT-1008）', async () => {
+    render(<PageContent />)
+    fireEvent.click(await screen.findByRole('button', { name: 'このスカウトを辞退' }))
+    expect(decline).not.toHaveBeenCalled()
+    const dialog = await screen.findByRole('dialog', { name: 'このスカウトを辞退しますか？' })
+    expect(dialog).toHaveTextContent('デモ株式会社')
+    expect(dialog).toHaveTextContent('辞退すると元に戻せません。')
+    expect(within(dialog).getByRole('button', { name: 'キャンセル' })).toHaveFocus()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'キャンセル' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(decline).not.toHaveBeenCalled()
+  })
+
+  it('承諾済みでキャンセルしても表示は承諾済みのまま（SOCAIAGENT-1008）', async () => {
+    list.mockResolvedValue({ items: [{ ...scout(1, 'デモ株式会社'), status: 'accepted' }], total: 1, blocked_company_ids: [] })
+    render(<PageContent />)
+    fireEvent.click(await screen.findByRole('button', { name: 'このスカウトを辞退' }))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'キャンセル' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(decline).not.toHaveBeenCalled()
+    expect(screen.getByText('承諾')).toBeInTheDocument()
+  })
+
+  it('辞退の送信中はダイアログを閉じず、確定を連打しても1回しか呼ばない（SOCAIAGENT-1008）', async () => {
+    let resolveDecline: (v: { id: number; status: string }) => void = () => {}
+    decline.mockImplementation(() => new Promise((r) => { resolveDecline = r }))
+    render(<PageContent />)
+    fireEvent.click(await screen.findByRole('button', { name: 'このスカウトを辞退' }))
+    const dialog = await screen.findByRole('dialog')
+    const confirm = within(dialog).getByRole('button', { name: '辞退する' })
+    fireEvent.click(confirm)
+    fireEvent.click(confirm)
+    await waitFor(() => expect(decline).toHaveBeenCalledTimes(1))
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: '辞退する' })).toBeDisabled()
+    resolveDecline({ id: 1, status: 'declined' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('辞退を確定すると decline を1回呼んでダイアログを閉じる（SOCAIAGENT-1008）', async () => {
+    render(<PageContent />)
+    fireEvent.click(await screen.findByRole('button', { name: 'このスカウトを辞退' }))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '辞退する' }))
+    await waitFor(() => expect(decline).toHaveBeenCalledTimes(1))
+    expect(decline).toHaveBeenCalledWith(1)
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('承諾済みの辞退では、企業の画面から見えなくなることを確認文に含める（SOCAIAGENT-1008）', async () => {
+    list.mockResolvedValue({
+      items: [{ ...scout(1, 'デモ株式会社'), status: 'accepted', contact_shared_at: '2026-12-12T10:00:00Z' }],
+      total: 1,
+      blocked_company_ids: [],
+    })
+    render(<PageContent />)
+    fireEvent.click(await screen.findByRole('button', { name: 'このスカウトを辞退' }))
+    expect(await screen.findByRole('dialog')).toHaveTextContent('承諾済みですが、辞退すると')
   })
 
   it('処理中の行は承諾と辞退を同時に押せない', async () => {
@@ -188,15 +268,38 @@ describe('学生のスカウト受信箱', () => {
     expect(await screen.findByText('デモ株式会社')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'このスカウトを承諾' }))
+    expect(accept).not.toHaveBeenCalled()
+    fireEvent.click(await screen.findByRole('button', { name: '承諾する' }))
     expect(accept).toHaveBeenCalledTimes(1)
-    expect(screen.getByRole('button', { name: 'このスカウトを辞退' })).toBeDisabled()
-
-    fireEvent.click(screen.getByRole('button', { name: 'このスカウトを辞退' }))
+    expect(screen.getByRole('button', { name: '処理中…' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'このスカウトを辞退' })).not.toBeInTheDocument()
     expect(decline).not.toHaveBeenCalled()
 
     resolveAccept({ id: 1, status: 'accepted' })
     expect(await screen.findByText('承諾', { selector: '.MuiChip-label' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'このスカウトを承諾' })).not.toBeInTheDocument()
+  })
+
+  it('承諾に失敗した理由を確認ダイアログ内で読み上げ、再試行できる', async () => {
+    accept.mockRejectedValueOnce(new UserFacingApiError('辞退したスカウトは承諾できません', 422))
+    render(<PageContent />)
+    fireEvent.click(await screen.findByRole('button', { name: 'このスカウトを承諾' }))
+    const dialog = await screen.findByRole('dialog', { name: 'デモ株式会社への承諾' })
+    fireEvent.click(within(dialog).getByRole('button', { name: '承諾する' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('辞退したスカウトは承諾できません')
+    fireEvent.click(within(dialog).getByRole('button', { name: '承諾する' }))
+    await waitFor(() => expect(accept).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('承諾の内部エラーは利用者向けのメッセージで表示する', async () => {
+    accept.mockRejectedValueOnce(new Error('internal error'))
+    render(<PageContent />)
+    fireEvent.click(await screen.findByRole('button', { name: 'このスカウトを承諾' }))
+    const dialog = await screen.findByRole('dialog', { name: 'デモ株式会社への承諾' })
+    fireEvent.click(within(dialog).getByRole('button', { name: '承諾する' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('承諾に失敗しました')
+    expect(dialog).not.toHaveTextContent('internal error')
   })
 
   // スクリーンリーダーが何のダイアログかを読み上げられるよう、タイトルを名前にする（#2101）
@@ -212,8 +315,71 @@ describe('学生のスカウト受信箱', () => {
     fireEvent.click(screen.getByRole('button', { name: 'この企業をブロック' }))
     const blockDialog = await screen.findByRole('dialog', { name: 'この企業をブロックしますか' })
     expect(blockDialog).toHaveAccessibleDescription(
-      'デモ株式会社からの新しいスカウトは届かなくなります。すでに届いている文面は履歴に残ります。',
+      'デモ株式会社からの新しいスカウトは届かなくなります。すでに届いている文面は履歴に残ります。ブロックは後から解除できません。',
     )
+  })
+
+  describe('ブロック中の企業の案内（SOCAIAGENT-1019）', () => {
+    it('企業名で出し、ID は出さない', async () => {
+      list.mockResolvedValue({
+        items: [scout(1, 'デモ株式会社')],
+        total: 1,
+        blocked_company_ids: [12, 34],
+        blocked_companies: [{ id: 12, name: 'サンプル株式会社' }, { id: 34, name: 'サンプル商事' }],
+      })
+      render(<PageContent />)
+      const notice = await screen.findByText(/ブロック中の企業/)
+      expect(notice).toHaveTextContent('ブロック中の企業: サンプル株式会社、サンプル商事。新しいスカウトは届きません。')
+      expect(notice).not.toHaveTextContent('ID')
+      expect(notice.textContent).not.toMatch(/12|34/)
+    })
+
+    it('企業名が空の企業は「退会した企業」と出す', async () => {
+      list.mockResolvedValue({
+        items: [],
+        total: 0,
+        blocked_company_ids: [12, 34],
+        blocked_companies: [{ id: 12, name: '' }, { id: 34, name: 'サンプル商事' }],
+      })
+      render(<PageContent />)
+      expect(await screen.findByText(/ブロック中の企業/)).toHaveTextContent(
+        'ブロック中の企業: 退会した企業、サンプル商事。新しいスカウトは届きません。',
+      )
+    })
+
+    it('企業名を受け取れない古い応答でも ID は出さず、ブロック中であることだけ伝える', async () => {
+      list.mockResolvedValue({ items: [], total: 0, blocked_company_ids: [12] })
+      render(<PageContent />)
+      const notice = await screen.findByText(/ブロック中の企業/)
+      expect(notice).toHaveTextContent('ブロック中の企業があります。新しいスカウトは届きません。')
+      expect(notice.textContent).not.toMatch(/ID|12/)
+    })
+
+    it('ブロックがなければ案内を出さない', async () => {
+      list.mockResolvedValue({ items: [scout(1, 'デモ株式会社')], total: 1, blocked_company_ids: [], blocked_companies: [] })
+      render(<PageContent />)
+      expect(await screen.findByText('デモ株式会社')).toBeInTheDocument()
+      expect(screen.queryByText(/ブロック中の企業/)).not.toBeInTheDocument()
+    })
+
+    it('ブロックすると、その企業の名前が案内に加わる', async () => {
+      list.mockResolvedValue({
+        items: [scout(1, 'デモ株式会社')],
+        total: 1,
+        blocked_company_ids: [12],
+        blocked_companies: [{ id: 12, name: 'サンプル商事' }],
+      })
+      render(<PageContent />)
+      fireEvent.click(await screen.findByRole('button', { name: 'この企業をブロック' }))
+      const dialog = await screen.findByRole('dialog', { name: 'この企業をブロックしますか' })
+      expect(dialog).toHaveTextContent('ブロックは後から解除できません。')
+      fireEvent.click(within(dialog).getByRole('button', { name: 'ブロックする' }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      expect(blockCompany).toHaveBeenCalledWith(8)
+      expect(screen.getByText(/ブロック中の企業/)).toHaveTextContent(
+        'ブロック中の企業: サンプル商事、デモ株式会社。新しいスカウトは届きません。',
+      )
+    })
   })
 
   it('スカウトが0件のとき理由と次の操作を表示する（SOCAIAGENT-401）', async () => {
@@ -256,7 +422,7 @@ describe('学生のスカウト受信箱', () => {
       expect(await screen.findByText('デモ株式会社')).toBeInTheDocument()
 
       fireEvent.click(screen.getByRole('button', { name: 'このスカウトを承諾' }))
-      const dialog = await screen.findByRole('dialog', { name: 'このスカウトを承諾しますか' })
+      const dialog = await screen.findByRole('dialog', { name: 'デモ株式会社への承諾' })
       expect(dialog).toHaveTextContent('開示した後は取り消せません')
       expect(dialog).toHaveTextContent('辞退・ブロック・公開設定をオフにすると、この企業の画面には表示されなくなります')
       const checkbox = screen.getByRole('checkbox', { name: /デモ株式会社にメールアドレスを開示する/ })

@@ -84,7 +84,7 @@ export default function InterviewSettings({
             sx={{
               px: 2, py: 0.6, borderRadius: 2, textTransform: 'none', fontWeight: 600, fontSize: 13,
               bgcolor: positionCategory === 'general' ? UI.mark : UI.tint,
-              color: positionCategory === 'general' ? '#fff' : UI.inkSoft,
+              color: positionCategory === 'general' ? UI.field : UI.inkSoft,
               '&:hover': { bgcolor: positionCategory === 'general' ? `color-mix(in srgb, ${UI.mark} 88%, transparent)` : UI.ruleSoft },
             }}
           >
@@ -102,7 +102,7 @@ export default function InterviewSettings({
             sx={{
               px: 2, py: 0.6, borderRadius: 2, textTransform: 'none', fontWeight: 600, fontSize: 13,
               bgcolor: positionCategory === 'sier' ? UI.mark : UI.tint,
-              color: positionCategory === 'sier' ? '#fff' : UI.inkSoft,
+              color: positionCategory === 'sier' ? UI.field : UI.inkSoft,
               '&:hover': { bgcolor: positionCategory === 'sier' ? `color-mix(in srgb, ${UI.mark} 88%, transparent)` : UI.ruleSoft },
             }}
           >

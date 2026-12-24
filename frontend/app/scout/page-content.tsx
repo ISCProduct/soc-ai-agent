@@ -16,22 +16,24 @@ import {
   DialogContent,
   DialogTitle,
   FormControlLabel,
-  IconButton,
   Paper,
   Stack,
   Typography,
 } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
-import { ArrowBack } from '@mui/icons-material'
+import { ConfirmDialog } from '@/components/common/ConfirmDialog'
+import { BackButton } from '@/components/common/BackButton'
 import { authService } from '@/lib/auth'
 import { BottomNavSpacer } from '@/components/common/BottomNavSpacer'
 import { EmptyState } from '@/components/common/EmptyState'
+import { ResumeConsentDialog } from '@/components/resume-sharing/ResumeConsentDialog'
 import { UserFacingApiError } from '@/lib/user-facing-error'
 import ScoutLoading from './loading'
 import {
   SCOUT_STATUS_LABEL,
   studentScoutService,
   type StudentScout,
+  type StudentScoutList,
 } from '@/lib/scout/api'
 
 const PAGE_SIZE = 30
@@ -46,6 +48,24 @@ function actionErrorMessage(error: unknown, fallback: string): string {
   return error instanceof UserFacingApiError ? error.message : fallback
 }
 
+/** ブロック中の企業。name が null は企業名を受け取れていない（古いバックエンド。SOCAIAGENT-1019） */
+type BlockedEntry = { id: number; name: string | null }
+
+function toBlockedEntries(data: StudentScoutList): BlockedEntry[] {
+  if (data.blocked_companies) return data.blocked_companies.map((c) => ({ id: c.id, name: c.name }))
+  return (data.blocked_company_ids || []).map((id) => ({ id, name: null }))
+}
+
+/**
+ * ブロック中の企業の案内（SOCAIAGENT-1019）。内部の ID は出さず企業名で伝える。
+ * 企業名が空の企業は「退会した企業」。企業名を受け取れていないときは名前を挙げずに伝える。
+ */
+function blockedCompaniesNotice(blocked: BlockedEntry[]): string {
+  if (blocked.some((b) => b.name === null)) return 'ブロック中の企業があります。新しいスカウトは届きません。'
+  const names = blocked.map((b) => b.name?.trim() || '退会した企業')
+  return `ブロック中の企業: ${names.join('、')}。新しいスカウトは届きません。`
+}
+
 export default function PageContent() {
   const router = useRouter()
   const [loading, setLoading] = useState(true)
@@ -55,10 +75,11 @@ export default function PageContent() {
   const [items, setItems] = useState<StudentScout[]>([])
   const [total, setTotal] = useState(0)
   const [offset, setOffset] = useState(0)
-  const [blockedIds, setBlockedIds] = useState<number[]>([])
+  const [blocked, setBlocked] = useState<BlockedEntry[]>([])
   const [opened, setOpened] = useState<StudentScout | null>(null)
   const [blockError, setBlockError] = useState('')
   const [blockTarget, setBlockTarget] = useState<StudentScout | null>(null)
+  const [declineTarget, setDeclineTarget] = useState<StudentScout | null>(null)
   const [pendingId, setPendingId] = useState<number | null>(null)
   const [contactShareEnabled, setContactShareEnabled] = useState(false)
   const [acceptTarget, setAcceptTarget] = useState<StudentScout | null>(null)
@@ -77,7 +98,7 @@ export default function PageContent() {
       if (seq !== loadSeq.current) return
       setItems(data.items)
       setTotal(data.total)
-      setBlockedIds(data.blocked_company_ids || [])
+      setBlocked(toBlockedEntries(data))
       setContactShareEnabled(data.contact_share_enabled === true)
       setOffset(nextOffset)
     } catch {
@@ -125,14 +146,15 @@ export default function PageContent() {
   }
 
   // shareEmail は開示同意の機能が有効なときだけ渡す（無効なら従来どおり本文なしで承諾）
-  const accept = async (id: number, shareEmail?: boolean) => {
+  const accept = async (scout: StudentScout, shareEmail?: boolean) => {
+    const id = scout.id
     const seq = beginAction(id)
     setNotice('')
     try {
       const res = await (shareEmail === undefined
         ? studentScoutService.accept(id)
         : studentScoutService.accept(id, shareEmail))
-      if (!isCurrentAction(id, seq)) return
+      if (!isCurrentAction(id, seq)) return null
       setItems((prev) =>
         prev.map((x) =>
           x.id === id ? { ...x, status: res.status, contact_shared_at: res.contact_shared_at ?? null } : x,
@@ -141,29 +163,17 @@ export default function PageContent() {
       if (shareEmail && !res.contact_shared_at) {
         setNotice('承諾しました。メールアドレスは開示されていません。')
       }
+      return { company_id: scout.company_id, scout_id: scout.id }
     } catch (error) {
-      if (!isCurrentAction(id, seq)) return
-      setActionError(actionErrorMessage(error, '承諾に失敗しました'))
+      throw new Error(actionErrorMessage(error, '承諾に失敗しました'))
     } finally {
       if (isCurrentAction(id, seq)) setPendingId((cur) => (cur === id ? null : cur))
     }
   }
 
   const openAccept = (s: StudentScout) => {
-    if (!contactShareEnabled) {
-      void accept(s.id)
-      return
-    }
     setShareEmail(false)
     setAcceptTarget(s)
-  }
-
-  const confirmAccept = () => {
-    if (!acceptTarget) return
-    const id = acceptTarget.id
-    const share = shareEmail
-    setAcceptTarget(null)
-    void accept(id, share)
   }
 
   const decline = async (id: number) => {
@@ -184,7 +194,9 @@ export default function PageContent() {
     setBlockError('')
     try {
       await studentScoutService.blockCompany(s.company_id)
-      setBlockedIds((prev) => (prev.includes(s.company_id) ? prev : [...prev, s.company_id]))
+      setBlocked((prev) => (
+        prev.some((b) => b.id === s.company_id) ? prev : [...prev, { id: s.company_id, name: s.company_name }]
+      ))
       setBlockTarget(null)
     } catch (error) {
       setBlockError(actionErrorMessage(error, 'ブロックに失敗しました'))
@@ -201,15 +213,11 @@ export default function PageContent() {
 
   return (
     <Box sx={{ maxWidth: 800, mx: 'auto', p: { xs: 2, sm: 3 } }}>
-      <Stack direction="row" alignItems="center" spacing={1} mb={1}>
-        <IconButton onClick={() => router.back()} aria-label="戻る">
-          <ArrowBack />
-        </IconButton>
-        <Typography variant="h5" component="h1" fontWeight="bold">
-          受け取ったスカウト
-        </Typography>
-      </Stack>
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 2, pl: 6 }}>
+      <BackButton marginBottom={1} />
+      <Typography variant="h5" component="h1" fontWeight="bold" mb={1}>
+        受け取ったスカウト
+      </Typography>
+      <Typography variant="body2" color="text.secondary" mb={2}>
         企業からのオファーを確認できます。承諾すると、その企業に氏名・学校・写真が見えるようになります。
       </Typography>
 
@@ -224,9 +232,9 @@ export default function PageContent() {
         </Alert>
       )}
 
-      {blockedIds.length > 0 && (
+      {blocked.length > 0 && (
         <Alert severity="info" sx={{ mb: 2 }}>
-          ブロック中の企業があります（ID: {blockedIds.join('、')}）。新しいスカウトは届きません。
+          {blockedCompaniesNotice(blocked)}
         </Alert>
       )}
 
@@ -256,6 +264,11 @@ export default function PageContent() {
               >
                 <Box>
                   <Typography fontWeight="bold">{s.company_name || `企業 #${s.company_id}`}</Typography>
+                  {s.job_title && (
+                    <Typography variant="body2" color="text.secondary">
+                      求人: {s.job_title}
+                    </Typography>
+                  )}
                   <Typography variant="caption" color="text.secondary">
                     {formatWhen(s.created_at)}
                   </Typography>
@@ -281,7 +294,7 @@ export default function PageContent() {
                   </Button>
                 )}
                 {s.status !== 'declined' && (
-                  <Button size="small" disabled={pendingId === s.id} onClick={() => void decline(s.id)}>
+                  <Button size="small" disabled={pendingId === s.id} onClick={() => setDeclineTarget(s)}>
                     このスカウトを辞退
                   </Button>
                 )}
@@ -332,33 +345,26 @@ export default function PageContent() {
         </DialogActions>
       </Dialog>
 
-      <Dialog
-        open={Boolean(acceptTarget)}
-        onClose={() => setAcceptTarget(null)}
-        fullWidth
-        maxWidth="sm"
-        aria-labelledby="scout-accept-title"
-      >
-        <DialogTitle id="scout-accept-title">このスカウトを承諾しますか</DialogTitle>
-        <DialogContent>
-          <Typography variant="body2" sx={{ mb: 2 }}>
-            承諾すると、{acceptTarget?.company_name}に氏名・学校・写真が見えるようになります。
+      {acceptTarget && (
+        <ResumeConsentDialog company={acceptTarget.company_name} action="承諾"
+          onClose={() => setAcceptTarget(null)}
+          onSubmit={() => accept(acceptTarget, contactShareEnabled ? shareEmail : undefined)}>
+          <Typography variant="body2">
+            承諾すると、{acceptTarget.company_name}に氏名・学校・写真が見えるようになります。
           </Typography>
-          <FormControlLabel
-            control={<Checkbox checked={shareEmail} onChange={(e) => setShareEmail(e.target.checked)} />}
-            label={`${acceptTarget?.company_name ?? 'この企業'}にメールアドレスを開示する（選考の連絡を受けるため）`}
-          />
-          <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-            開示するのはこの企業だけです。開示した後は取り消せません（企業が控えた連絡先は消せません）。辞退・ブロック・公開設定をオフにすると、この企業の画面には表示されなくなります。チェックしなくても承諾はできます。
-          </Typography>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setAcceptTarget(null)}>キャンセル</Button>
-          <Button variant="contained" onClick={confirmAccept}>
-            承諾する
-          </Button>
-        </DialogActions>
-      </Dialog>
+          {contactShareEnabled && (
+            <>
+              <FormControlLabel
+                control={<Checkbox checked={shareEmail} onChange={(e) => setShareEmail(e.target.checked)} />}
+                label={`${acceptTarget.company_name}にメールアドレスを開示する（選考の連絡を受けるため）`}
+              />
+              <Typography variant="body2" color="text.secondary">
+                開示するのはこの企業だけです。開示した後は取り消せません（企業が控えた連絡先は消せません）。辞退・ブロック・公開設定をオフにすると、この企業の画面には表示されなくなります。チェックしなくても承諾はできます。
+              </Typography>
+            </>
+          )}
+        </ResumeConsentDialog>
+      )}
 
       <Dialog
         open={Boolean(blockTarget)}
@@ -372,6 +378,8 @@ export default function PageContent() {
           <Typography id="scout-block-description">
             {blockTarget?.company_name}
             からの新しいスカウトは届かなくなります。すでに届いている文面は履歴に残ります。
+            {/* 解除の API・画面は無いので、取り消せないことを先に伝える（SOCAIAGENT-1019） */}
+            ブロックは後から解除できません。
             {blockTarget?.contact_shared_at && '開示したメールアドレスも、この企業の画面には表示されなくなります。'}
           </Typography>
         </DialogContent>
@@ -386,6 +394,28 @@ export default function PageContent() {
           </Button>
         </DialogActions>
       </Dialog>
+
+      <ConfirmDialog
+        open={Boolean(declineTarget)}
+        title="このスカウトを辞退しますか？"
+        message={
+          <>
+            {declineTarget?.company_name}からのスカウトを辞退します。辞退すると元に戻せません。
+            {/* Notion に無い追加: 状態に応じた補足 */}
+            {declineTarget?.status === 'accepted' && ' 承諾済みですが、辞退すると企業側の扱いも辞退に変わります。'}
+            {declineTarget?.contact_shared_at && ' 開示したメールアドレスも、この企業の画面には表示されなくなります。'}
+          </>
+        }
+        confirmLabel="辞退する"
+        destructive
+        onConfirm={async () => {
+          if (!declineTarget) return
+          await decline(declineTarget.id)
+          // 失敗の表示は既存のページ上部アラート。終わってから閉じる
+          setDeclineTarget(null)
+        }}
+        onCancel={() => setDeclineTarget(null)}
+      />
 
       <BottomNavSpacer />
     </Box>

@@ -6,6 +6,8 @@ import (
 	"Backend/internal/config"
 	"Backend/internal/models"
 	"fmt"
+	"maps"
+	"sort"
 )
 
 // RelationGraphMaxDepth/MaxNodes はデフォルト値。環境変数で上書き可能。
@@ -51,6 +53,11 @@ type CompanyRelationGraph struct {
 	CapitalEdges      []RelationGraphCapitalEdge   `json:"capital_edges"`
 	BusinessRelations []RelationGraphBusinessEntry `json:"business_relations"`
 	Truncated         bool                         `json:"truncated"`
+	// 取引先が公開条件を満たす場合だけ true（表示上限とは独立）。
+	hasRegisteredBusinessPartners bool
+	businessTruncated             bool
+	capitalNodeIDs                map[uint]struct{}
+	businessNodeIDs               map[uint]struct{}
 }
 
 // CompanyRelationGraphService は起点企業から資本関係を多段階（親会社→子会社→孫会社等）に辿り、
@@ -74,6 +81,10 @@ func (s *CompanyRelationGraphService) SetExcludeNode(fn func(*models.Company, *m
 // BuildGraph は companyID を起点に資本関係を BFS で辿ったグラフを返す。
 // 取引関係は起点企業から直接分のみ付加する（取引先の取引先までは辿らない）。
 func (s *CompanyRelationGraphService) BuildGraph(companyID uint) (*CompanyRelationGraph, error) {
+	return s.buildGraph(companyID, false)
+}
+
+func (s *CompanyRelationGraphService) buildGraph(companyID uint, includeBusinessNodes bool) (*CompanyRelationGraph, error) {
 	graph := &CompanyRelationGraph{
 		CompanyID:         companyID,
 		Nodes:             []RelationGraphNode{},
@@ -83,6 +94,7 @@ func (s *CompanyRelationGraphService) BuildGraph(companyID uint) (*CompanyRelati
 	nodeSeen := map[uint]struct{}{}
 	capitalEdgeSeen := map[string]struct{}{}
 	businessSeen := map[string]struct{}{}
+	verifiedPartners := map[uint]bool{}
 
 	// companyCache は FindByIDs でバッチ取得した企業をキャッシュする。
 	companyCache := map[uint]*models.Company{}
@@ -98,7 +110,7 @@ func (s *CompanyRelationGraphService) BuildGraph(companyID uint) (*CompanyRelati
 
 	// addNode はキャッシュ済みの企業データでグラフにノードを追加する。
 	// 除外対象は枠に数えず、経由にも使わない（呼び出し側が SetExcludeNode で指定）。
-	addNode := func(id uint) bool {
+	addNode := func(id uint, limit int) bool {
 		if _, ok := nodeSeen[id]; ok {
 			return true
 		}
@@ -110,7 +122,7 @@ func (s *CompanyRelationGraphService) BuildGraph(companyID uint) (*CompanyRelati
 		if s.excludeNode != nil && s.excludeNode(company, market) {
 			return false
 		}
-		if len(nodeSeen) >= RelationGraphMaxNodes {
+		if len(nodeSeen) >= limit {
 			graph.Truncated = true
 			return false
 		}
@@ -138,7 +150,7 @@ func (s *CompanyRelationGraphService) BuildGraph(companyID uint) (*CompanyRelati
 			marketInfoCache[k] = v
 		}
 	}
-	addNode(companyID)
+	addNode(companyID, RelationGraphMaxNodes)
 
 	type queueItem struct {
 		id    uint
@@ -150,7 +162,7 @@ func (s *CompanyRelationGraphService) BuildGraph(companyID uint) (*CompanyRelati
 	for len(queue) > 0 {
 		// BFS の各段で、キュー内の全ノードの関係をバッチ取得する
 		var currentBatch []queueItem
-		for len(queue) > 0 && len(nodeSeen) < RelationGraphMaxNodes {
+		for len(queue) > 0 {
 			currentBatch = append(currentBatch, queue[0])
 			queue = queue[1:]
 		}
@@ -209,10 +221,6 @@ func (s *CompanyRelationGraphService) BuildGraph(companyID uint) (*CompanyRelati
 		}
 
 		for _, item := range currentBatch {
-			if len(nodeSeen) >= RelationGraphMaxNodes {
-				graph.Truncated = true
-				break
-			}
 
 			for _, rel := range relByCompany[item.id] {
 				if models.IsCapitalRelationType(rel.RelationType) {
@@ -232,6 +240,10 @@ func (s *CompanyRelationGraphService) BuildGraph(companyID uint) (*CompanyRelati
 					if item.depth >= RelationGraphMaxDepth {
 						for _, nextID := range []uint{*rel.ParentID, *rel.ChildID} {
 							if nextID != item.id {
+								company := companyCache[nextID]
+								if company == nil || (s.excludeNode != nil && s.excludeNode(company, marketInfoCache[nextID])) {
+									continue
+								}
 								if _, ok := nodeSeen[nextID]; !ok {
 									graph.Truncated = true
 								}
@@ -243,7 +255,7 @@ func (s *CompanyRelationGraphService) BuildGraph(companyID uint) (*CompanyRelati
 						if nextID == item.id {
 							continue
 						}
-						if !addNode(nextID) {
+						if !addNode(nextID, RelationGraphMaxNodes) {
 							continue
 						}
 						if _, ok := queued[nextID]; !ok {
@@ -267,15 +279,22 @@ func (s *CompanyRelationGraphService) BuildGraph(companyID uint) (*CompanyRelati
 				default:
 					continue
 				}
-				key := fmt.Sprintf("%d-%s", partnerID, rel.RelationType)
-				if _, ok := businessSeen[key]; ok {
+				if partnerID == companyID {
 					continue
 				}
+				key := fmt.Sprintf("%d-%s", partnerID, rel.RelationType)
 				partner, ok := companyCache[partnerID]
 				if !ok {
 					continue
 				}
 				if s.excludeNode != nil && s.excludeNode(partner, marketInfoCache[partnerID]) {
+					continue
+				}
+				graph.hasRegisteredBusinessPartners = true
+				if rel.VerificationStatus == "verified" {
+					verifiedPartners[partnerID] = true
+				}
+				if _, ok := businessSeen[key]; ok {
 					continue
 				}
 				businessSeen[key] = struct{}{}
@@ -289,5 +308,32 @@ func (s *CompanyRelationGraphService) BuildGraph(companyID uint) (*CompanyRelati
 		}
 	}
 
+	graph.capitalNodeIDs = maps.Clone(nodeSeen)
+	graph.businessNodeIDs = map[uint]struct{}{}
+	if includeBusinessNodes {
+		// 資本関係の探索終了後、別枠で公開済みの直接取引先を追加する。
+		sort.SliceStable(graph.BusinessRelations, func(i, j int) bool {
+			a, b := graph.BusinessRelations[i], graph.BusinessRelations[j]
+			if verifiedPartners[a.CompanyID] != verifiedPartners[b.CompanyID] {
+				return verifiedPartners[a.CompanyID]
+			}
+			if a.Name != b.Name {
+				return a.Name < b.Name
+			}
+			return a.CompanyID < b.CompanyID
+		})
+		for _, relation := range graph.BusinessRelations {
+			if _, seen := graph.businessNodeIDs[relation.CompanyID]; seen {
+				continue
+			}
+			if len(graph.businessNodeIDs) >= RelationGraphMaxNodes {
+				graph.businessTruncated = true
+				break
+			}
+			if addNode(relation.CompanyID, 2*RelationGraphMaxNodes) {
+				graph.businessNodeIDs[relation.CompanyID] = struct{}{}
+			}
+		}
+	}
 	return graph, nil
 }

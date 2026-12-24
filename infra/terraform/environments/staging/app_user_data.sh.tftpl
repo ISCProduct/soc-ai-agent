@@ -127,6 +127,7 @@ EOF
 # BFF_INTERNAL_TOKEN は staging 全インスタンスで同一でなければならないため、
 # ここで生成せず Secrets Manager の値をそのまま使う(#1407)。
 # SENTRY_DSN が空なら Backend/RAG は Sentry を初期化しない(#1185)。
+# 利用規約の本文は terms_body_base64 として取得するため、複数行の本文も .env の1行で保てる。
 set +x
 {
   printf '%s' "$app_secrets" | jq -r 'to_entries[] | "\(.key | ascii_upcase)=\(.value)"'

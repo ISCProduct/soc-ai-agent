@@ -5,6 +5,7 @@ import { formatDate as formatLocaleDate } from '@/lib/i18n/format'
 import { useRouter } from 'next/navigation'
 import {
   Alert,
+  AlertTitle,
   Box,
   Button,
   Paper,
@@ -22,7 +23,8 @@ import { PageContainer } from '@/components/admin/PageContainer'
 import { PageLoading } from '@/components/common/PageLoading'
 import { MarkLabel } from '@/components/company-portal/MarkLabel'
 import { PipelineBand, pipelineTotal } from '@/components/company-portal/PipelineBand'
-import { companyAuthService } from '@/lib/company/auth'
+import { useCompanyPortalAuth } from '@/lib/company/use-company-portal-auth'
+import { CompanyPortalAuthError } from '@/components/company-portal/CompanyPortalAuthError'
 import {
   ALLOWED_TRANSITIONS,
   companyApplicationService,
@@ -30,10 +32,13 @@ import {
   type ApplicationListItem,
 } from '@/lib/company/applications'
 import { applicationMark } from '@/lib/company/marks'
+import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ListSkeleton } from '@/components/common/ListSkeleton'
 import { SelectionBoard } from '@/components/company-portal/SelectionBoard'
+import { SharedResumeDialog } from '@/components/resume-sharing/SharedResumeDialog'
 import { InterviewDialog } from '@/components/company-portal/InterviewDialog'
+import { SchedulingDialog } from '@/components/company-portal/SchedulingDialog'
 import { RejectDialog } from '@/components/company-portal/RejectDialog'
 import {
   INTERVIEW_STAGES,
@@ -74,11 +79,21 @@ export default function CompanyPortalApplicationsPage() {
   const [offset, setOffset] = useState(0)
   const [status, setStatus] = useState('')
   const [counts, setCounts] = useState<Record<string, number>>({})
+  // 操作（ステータス変更など）の失敗。一覧は消さない
   const [error, setError] = useState('')
+  // 一覧の取得の失敗（SOCAIAGENT-1015）。このときは「応募はまだありません」も古い一覧も出さず、再読み込みだけを出す
+  const [loadError, setLoadError] = useState('')
+  const [retrying, setRetrying] = useState(false)
   const [updatingId, setUpdatingId] = useState<number | null>(null)
   const [view, setView] = useState<View>('list')
+  const [resumeApplication, setResumeApplication] = useState<number | null>(null)
   const [rejecting, setRejecting] = useState<Rejecting | null>(null)
+  const [offering, setOffering] = useState<ApplicationListItem | null>(null)
+  const [offerError, setOfferError] = useState('')
   const [scheduling, setScheduling] = useState<ApplicationListItem | null>(null)
+  // カレンダーの空き時間からの日程調整（SOCAIAGENT-923）
+  const [autoScheduling, setAutoScheduling] = useState<ApplicationListItem | null>(null)
+  const [myUserId, setMyUserId] = useState<number | null>(null)
   const [notice, setNotice] = useState('')
   const requestSeq = useRef(0)
 
@@ -102,39 +117,47 @@ export default function CompanyPortalApplicationsPage() {
       if (seq !== requestSeq.current) return
       setItems(res.applications ?? [])
       setTotal(res.total)
+      setLoadError('')
+      // 取り直せたら、前の操作の失敗も消す（今までどおり）
       setError('')
     } catch (e) {
       if (seq !== requestSeq.current) return
-      setError(e instanceof Error ? e.message : '応募者を取得できませんでした')
+      setLoadError((e instanceof Error && e.message) || '時間をおいて再読み込みしてください。')
     }
   }, [])
 
-  useEffect(() => {
-    const stored = companyAuthService.getStoredUser()
-    if (!stored) {
-      router.replace('/company-portal/sign-in')
-      return
+  const auth = useCompanyPortalAuth()
+  const me = auth.status === 'ready' ? auth.me : null
+
+  const retryLoad = async () => {
+    setRetrying(true)
+    try {
+      await load(offset, status)
+    } finally {
+      setRetrying(false)
     }
+  }
+
+  useEffect(() => {
+    if (!me) return
     const initial = new URLSearchParams(window.location.search).get('status') ?? ''
     setStatus(initial)
-    companyAuthService
-      .fetchMe()
-      .then((me) => {
-        // 選考ステータスの変更は owner のみ。サーバー側でも弾くが、
-        // 操作できないものを見せない。
-        setIsOwner(me.role === 'owner')
-        return Promise.all([load(0, initial), loadCounts()])
-      })
-      .catch(() => {
-        companyAuthService.logout()
-        router.replace('/company-portal/sign-in')
-      })
-      .finally(() => setLoading(false))
-  }, [router, load, loadCounts])
+    // 選考ステータスの変更は owner のみ。サーバー側でも弾くが、操作できないものを見せない。
+    setIsOwner(me.role === 'owner')
+    setMyUserId(me.company_user_id)
+    // 一覧取得の失敗は load / loadCounts が各自で受けるので、認証とは切り離されている
+    void Promise.all([load(0, initial), loadCounts()]).finally(() => setLoading(false))
+  }, [me, load, loadCounts])
 
   const onChangeStatus = async (item: ApplicationListItem, next: string) => {
     if (next === 'rejected') {
       setRejecting({ item, via: 'status' })
+      return
+    }
+    // 内定は学生に通知が届き、画面から戻せない（offered の遷移先は無い）ので確認を挟む（SOCAIAGENT-1007）。
+    if (next === 'offered') {
+      setOfferError('')
+      setOffering(item)
       return
     }
     setUpdatingId(item.id)
@@ -146,6 +169,21 @@ export default function CompanyPortalApplicationsPage() {
     } finally {
       setUpdatingId(null)
     }
+  }
+
+  // 内定にする。失敗はダイアログの中に出し、開いたままにする。
+  const onOffer = async (item: ApplicationListItem) => {
+    setOfferError('')
+    try {
+      await companyApplicationService.updateStatus(item.id, 'offered')
+    } catch (e) {
+      setOfferError(e instanceof Error ? e.message : '更新できませんでした')
+      return
+    }
+    setOffering(null)
+    setError('')
+    setNotice(`${item.student_name || '非公開の学生'}を内定にしました。学生に通知が届きます。`)
+    await Promise.all([load(offset, status), loadCounts()])
   }
 
   // 不合格にする。失敗はダイアログの中に出すので、ここでは投げ直す。
@@ -183,7 +221,18 @@ export default function CompanyPortalApplicationsPage() {
     }
   }
 
-  if (loading) {
+  if (auth.status === 'error') {
+    return (
+      <PageContainer maxWidth={1080}>
+        <Typography variant="h4" component="h1" fontWeight="bold" sx={{ mb: 3 }}>
+          応募者
+        </Typography>
+        <CompanyPortalAuthError message={auth.message} retry={auth.retry} />
+      </PageContainer>
+    )
+  }
+
+  if (auth.status === 'loading' || loading) {
     return (
       <PageContainer maxWidth={1080}>
         <Typography variant="h4" component="h1" fontWeight="bold" sx={{ mb: 3 }}>
@@ -211,6 +260,20 @@ export default function CompanyPortalApplicationsPage() {
       {notice && (
         <Alert severity="success" sx={{ mb: 2 }} role="status">
           {notice}
+        </Alert>
+      )}
+      {loadError && (
+        <Alert
+          severity="error"
+          sx={{ mb: 2 }}
+          action={
+            <Button color="inherit" size="small" disabled={retrying} onClick={() => void retryLoad()}>
+              再読み込み
+            </Button>
+          }
+        >
+          <AlertTitle>応募を取得できませんでした</AlertTitle>
+          <span>{loadError}</span>
         </Alert>
       )}
 
@@ -241,7 +304,8 @@ export default function CompanyPortalApplicationsPage() {
         />
       )}
 
-      {items.length === 0 && status ? (
+      {/* 取得に失敗したときは「応募はまだありません」と誤解させない。古い一覧も出さない */}
+      {loadError ? null : items.length === 0 && status ? (
         <Paper
           elevation={0}
           sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '4px' }}
@@ -285,6 +349,7 @@ export default function CompanyPortalApplicationsPage() {
           onMove={(item, next) => void onMoveStage(item, next)}
           onReject={(item) => setRejecting({ item, via: 'stage' })}
           onSchedule={setScheduling}
+          onAutoSchedule={setAutoScheduling}
         />
       ) : (
         <Paper
@@ -320,6 +385,8 @@ export default function CompanyPortalApplicationsPage() {
                           非公開の学生
                         </Typography>
                       )}
+                      <Button size="small" aria-label={`${item.student_name || `応募番号${item.id}の学生`}の履歴書を見る`}
+                        onClick={() => setResumeApplication(item.id)}>履歴書を見る</Button>
                     </TableCell>
                     <TableCell>
                       <MarkLabel {...applicationMark(item.status)} />
@@ -365,7 +432,7 @@ export default function CompanyPortalApplicationsPage() {
         </Paper>
       )}
 
-      {total > PAGE_SIZE && (
+      {!loadError && total > PAGE_SIZE && (
         <Box sx={{ mt: 2, display: 'flex', gap: 1, alignItems: 'center' }}>
           <Button
             size="small"
@@ -395,6 +462,9 @@ export default function CompanyPortalApplicationsPage() {
         </Box>
       )}
 
+      {resumeApplication !== null && (
+        <SharedResumeDialog scope="applications" id={resumeApplication} onClose={() => setResumeApplication(null)} />
+      )}
       {rejecting && (
         <RejectDialog
           key={rejecting.item.id}
@@ -402,6 +472,31 @@ export default function CompanyPortalApplicationsPage() {
           studentLabel={rejecting.item.student_name || '非公開の学生'}
           onClose={() => setRejecting(null)}
           onConfirm={(at) => onReject(rejecting, at)}
+        />
+      )}
+      <ConfirmDialog
+        open={offering !== null}
+        title="内定を通知しますか？"
+        message={`${offering?.student_name || '非公開の学生'}さんに内定を通知します。学生に通知されます。取り消せません。`}
+        confirmLabel="内定を通知する"
+        cancelLabel="戻る"
+        destructive
+        error={offerError}
+        onConfirm={() => (offering ? onOffer(offering) : undefined)}
+        onCancel={() => setOffering(null)}
+      />
+      {autoScheduling && (
+        <SchedulingDialog
+          key={autoScheduling.id}
+          applicationId={autoScheduling.id}
+          studentLabel={autoScheduling.student_name || '非公開の学生'}
+          defaultStage={defaultInterviewStage(autoScheduling)}
+          myUserId={myUserId}
+          onClose={() => setAutoScheduling(null)}
+          onCreated={(req) => {
+            setAutoScheduling(null)
+            setNotice(`面接の候補を ${req.slots.length} 件作り、学生に知らせました。学生が選ぶと面接が確定し、カレンダーに予定が入ります。`)
+          }}
         />
       )}
       {scheduling && (

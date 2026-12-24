@@ -117,14 +117,16 @@ test.describe('レスポンシブ: 結果画面の列揃え', () => {
       route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(RECOMMENDATIONS) }),
     )
 
-    for (const width of [2000, 1440, 1024]) {
+    for (const width of [2000, 1440, 1024, 375]) {
       await page.setViewportSize({ width, height: 900 })
       await page.goto('/results?user_id=1&session_id=layout-check')
 
       const heading = page.getByRole('heading', { level: 1 })
       await expect(heading).toBeVisible()
+      await expect(heading).toHaveCSS('line-height', width >= 900 ? '37.8px' : '29.7px')
       const firstRow = page.locator('ol > li').first()
       await expect(firstRow).toBeVisible()
+      await expect(firstRow.getByText('適合度', { exact: true })).toHaveCSS('font-size', '14px')
 
       const h = await heading.boundingBox()
       const r = await firstRow.boundingBox()
@@ -135,6 +137,42 @@ test.describe('レスポンシブ: 結果画面の列揃え', () => {
         Math.abs((h?.x ?? 0) - (r?.x ?? 0)),
         `${width}px で見出し(x=${h?.x})と一覧(x=${r?.x})の左端がずれている`,
       ).toBeLessThanOrEqual(1)
+    }
+  })
+
+  test('適合度・業界名・補足は役割に合った文字サイズと太さになる', async ({ page }) => {
+    const referenceNote = '参考: 回答の傾向と離れている項目があります。'
+    const [first, ...others] = RECOMMENDATIONS.recommendations
+    const reference = { ...first, is_reference: true, fit_note: referenceNote, job_matched: true }
+    await setupAuth(page, TEST_USER)
+    await stubApi(page)
+    await page.route('**/api/chat/recommendations*', (route) => route.fulfill({
+      json: { ...RECOMMENDATIONS, recommendations: [reference, ...others] },
+    }))
+    await page.route('**/api/chat/favorites*', (route) => route.fulfill({
+      json: { recommendations: [reference], favorite_company_ids: [reference.id], total: 1 },
+    }))
+
+    for (const width of [375, 1440]) {
+      await page.setViewportSize({ width, height: 900 })
+      await page.goto('/results?user_id=1&session_id=layout-check')
+
+      const companyButton = page.getByRole('button', { name: reference.category_name, exact: true })
+      const row = page.locator('ol > li').filter({ has: companyButton })
+      const score = String(reference.score)
+      await expect(row.getByText(score, { exact: true })).toHaveCSS('font-size', '22px')
+      await expect(row.locator('p').getByText(referenceNote, { exact: true })).toHaveCSS('font-size', '14px')
+
+      await companyButton.click()
+      await expect(page.getByText(score, { exact: true })).toHaveCSS('font-size', '22px')
+      // 業界名は見出しではない（詳細では企業名が h1。SOCAIAGENT-1021）。文字の大きさ・太さは変えていない
+      const industryLabel = page.getByText(reference.industry, { exact: true })
+      await expect(industryLabel).toHaveCSS('font-size', '18px')
+      await expect(industryLabel).toHaveCSS('font-weight', '700')
+      await page.getByRole('button', { name: '企業一覧に戻る' }).click()
+
+      await page.getByRole('button', { name: /お気に入りだけ/ }).click()
+      await expect(page.locator('caption').getByText(/^業界・職種・総合の適合度/)).toHaveCSS('font-size', '14px')
     }
   })
 
@@ -516,6 +554,28 @@ test.describe('レスポンシブ: 面接履歴画面の列揃え', () => {
 // ヘッダーの帯は全幅の左寄せ、本文は maxWidth で中央寄せだったため、
 // 広い画面ほど見出しと入力欄の左端がずれる。帯は本文領域の幅いっぱいに広げ、中身を入力欄と同じ列に入れる。
 test.describe('レスポンシブ: ES添削画面の列揃え', () => {
+  test('添削とリライトの送信ボタンはPCとスマートフォンで16pxを保つ', async ({ page }) => {
+    await setupAuth(page, TEST_USER)
+    await stubApi(page)
+
+    for (const width of [375, 1440]) {
+      await page.setViewportSize({ width, height: 900 })
+      await page.goto('/es-rewrite')
+      const form = page.getByTestId('es-rewrite-form').filter({ visible: true })
+      // 入力欄の名前は aria-label の「ES本文」（SOCAIAGENT-1021。以前は placeholder が名前だった）
+      await form.getByRole('textbox', { name: 'ES本文' }).fill('チームで開発した経験があります。')
+
+      const rewrite = form.getByRole('button', { name: '書き直す', exact: true })
+      await expect(rewrite).toBeEnabled()
+      await expect(rewrite, `${width}px: リライトの送信ボタン`).toHaveCSS('font-size', '16px')
+
+      await page.getByRole('button', { name: 'ES添削', exact: true }).click()
+      const review = form.getByRole('button', { name: '添削する', exact: true })
+      await expect(review).toBeEnabled()
+      await expect(review, `${width}px: 添削の送信ボタン`).toHaveCSS('font-size', '16px')
+    }
+  })
+
   test('ヘッダーと本文の左端が揃い、戻るボタンは列の右端に揃う', async ({ page }) => {
     await setupAuth(page, TEST_USER)
     await stubApi(page)
@@ -530,7 +590,8 @@ test.describe('レスポンシブ: ES添削画面の列揃え', () => {
       const form = page.getByTestId('es-rewrite-form').filter({ visible: true })
       const backButton = page.getByRole('button', { name: 'ホームへ戻る' })
 
-      await expect(headerRow.getByText('ES添削・リライト', { exact: true })).toBeVisible({ timeout: 15000 })
+      await expect(headerRow.getByRole('heading', { level: 1, name: 'ES添削・リライト' })).toBeVisible({ timeout: 15000 })
+      await expect(headerRow.getByText('書いた文章を読み、直したほうがよい点と書き直し例を返します')).toHaveCSS('font-size', '16px')
       await expect(form).toBeVisible()
 
       const headerRowBox = await headerRow.boundingBox()

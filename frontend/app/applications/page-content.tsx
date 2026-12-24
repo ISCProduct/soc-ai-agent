@@ -1,5 +1,6 @@
 'use client'
 
+import { ResumeShareManagement } from '@/components/resume-sharing/ResumeShareManagement'
 import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { ErrorState } from '@/components/common/ErrorState'
 import { useState, useEffect, Suspense, useCallback } from 'react'
@@ -19,10 +20,11 @@ import {
   FormControl,
   InputLabel,
   Snackbar,
-  IconButton,
 } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
-import { ArrowBack, Edit, Check, VideoCall } from '@mui/icons-material'
+import { ConfirmDialog } from '@/components/common/ConfirmDialog'
+import { Edit, Check, VideoCall } from '@mui/icons-material'
+import { BackButton } from '@/components/common/BackButton'
 import { authService } from '@/lib/auth'
 import { getResultsPathOrChat } from '@/lib/results-navigation'
 import { fetchWithTimeout } from '@/lib/fetch-timeout'
@@ -133,6 +135,8 @@ function ApplicationsContent() {
   const [loadError, setLoadError] = useState<string | null>(null)
   const [editingId, setEditingId] = useState<number | null>(null)
   const [editStatus, setEditStatus] = useState('')
+  const [confirmOpen, setConfirmOpen] = useState(false)
+  const [confirmError, setConfirmError] = useState<string | undefined>()
   const [saving, setSaving] = useState(false)
   const [snackbar, setSnackbar] = useState<{ open: boolean; message: string; severity: 'success' | 'error' }>({
     open: false,
@@ -169,18 +173,25 @@ function ApplicationsContent() {
   }, [router, loadApplications])
 
   const startEdit = (app: Application) => {
-    const next = userNextStatuses(app.status)
     setEditingId(app.id)
-    setEditStatus(next[0] ?? app.status)
+    // 辞退・内定承諾は戻せないため、初期は未選択にして意図して選ばせる（SOCAIAGENT-1009）
+    setEditStatus('')
   }
 
   const cancelEdit = () => {
     setEditingId(null)
     setEditStatus('')
+    setConfirmOpen(false)
+    setConfirmError(undefined)
   }
+
+  // 確定ボタンの名前は選んだ内容にする
+  const confirmButtonLabel = (status: string) =>
+    status === 'withdrawn' ? '辞退を確定する' : status === 'accepted' ? '内定を承諾する' : '確定する'
 
   const saveEdit = async (appId: number) => {
     setSaving(true)
+    setConfirmError(undefined)
     try {
       const res = await fetch(`/api/applications/${appId}`, {
         method: 'PUT',
@@ -191,7 +202,7 @@ function ApplicationsContent() {
         body: JSON.stringify({ status: editStatus }),
       })
       if (!res.ok) {
-        let message = 'ステータスの更新に失敗しました'
+        let message = '応募状況の更新に失敗しました'
         try {
           const body = await res.json()
           if (body?.error) message = body.error
@@ -201,10 +212,11 @@ function ApplicationsContent() {
       setApplications(prev =>
         prev.map(a => (a.id === appId ? { ...a, status: editStatus } : a))
       )
-      setSnackbar({ open: true, message: 'ステータスを更新しました', severity: 'success' })
+      setSnackbar({ open: true, message: '応募状況を更新しました', severity: 'success' })
       cancelEdit()
     } catch (e) {
-      setSnackbar({ open: true, message: e instanceof Error ? e.message : 'ステータスの更新に失敗しました', severity: 'error' })
+      // 失敗はダイアログを閉じず、その中に理由を出す
+      setConfirmError(e instanceof Error ? e.message : '応募状況の更新に失敗しました')
     } finally {
       setSaving(false)
     }
@@ -212,14 +224,10 @@ function ApplicationsContent() {
 
   return (
     <Box sx={{ maxWidth: 800, mx: 'auto', p: { xs: 2, sm: 3 } }}>
-      <Stack direction="row" alignItems="center" spacing={1} mb={3}>
-        <IconButton onClick={() => router.back()} aria-label="前の画面へ戻る">
-          <ArrowBack />
-        </IconButton>
-        <Typography variant="h5" component="h1" fontWeight="bold">
-          選考管理
-        </Typography>
-      </Stack>
+      <BackButton marginBottom={1} />
+      <Typography variant="h5" component="h1" fontWeight="bold" mb={3}>
+        選考管理
+      </Typography>
 
       {loading ? (
         <ListSkeleton rows={3} label="応募を読み込み中" />
@@ -244,7 +252,7 @@ function ApplicationsContent() {
               <CardContent>
                 <Stack direction="row" justifyContent="space-between" alignItems="flex-start" flexWrap="wrap" gap={1}>
                   <Box sx={{ minWidth: 0, flex: 1 }}>
-                    <Typography variant="h6" fontWeight="bold">
+                    <Typography variant="h6" component="h2" fontWeight="bold">
                       {app.company_name}
                     </Typography>
                     <Typography variant="body2" color="text.secondary">
@@ -269,11 +277,11 @@ function ApplicationsContent() {
                 {editingId === app.id ? (
                   <Box mt={2}>
                     <FormControl fullWidth size="small" sx={{ mb: 2 }}>
-                      <InputLabel id="application-edit-status-label">選考ステータス</InputLabel>
+                      <InputLabel id="application-edit-status-label">応募状況</InputLabel>
                       <Select
                         labelId="application-edit-status-label"
                         value={editStatus}
-                        label="選考ステータス"
+                        label="応募状況"
                         onChange={e => setEditStatus(e.target.value)}
                       >
                         {userNextStatuses(app.status).map(value => (
@@ -288,15 +296,28 @@ function ApplicationsContent() {
                         variant="contained"
                         size="small"
                         startIcon={<Check />}
-                        onClick={() => saveEdit(app.id)}
-                        disabled={saving}
+                        onClick={() => setConfirmOpen(true)}
+                        disabled={saving || !editStatus}
+                        sx={{ minHeight: 44 }}
                       >
-                        保存
+                        {confirmButtonLabel(editStatus)}
                       </Button>
                       <Button variant="outlined" size="small" onClick={cancelEdit} disabled={saving}>
                         キャンセル
                       </Button>
                     </Stack>
+                    <ConfirmDialog
+                      open={confirmOpen}
+                      title={`${app.company_name}の応募状況を変更しますか`}
+                      message="変更すると、この結果は自分では元に戻せません。内容を確認のうえ、確定してください。"
+                      confirmLabel={confirmButtonLabel(editStatus)}
+                      cancelLabel="やめる"
+                      destructive={editStatus === 'withdrawn'}
+                      busy={saving}
+                      error={confirmError}
+                      onConfirm={() => saveEdit(app.id)}
+                      onCancel={() => { setConfirmOpen(false); setConfirmError(undefined) }}
+                    />
                   </Box>
                 ) : (
                   <Box mt={1}>
@@ -330,6 +351,8 @@ function ApplicationsContent() {
           ))}
         </Stack>
       )}
+
+      <ResumeShareManagement />
 
       <Snackbar
         open={snackbar.open}

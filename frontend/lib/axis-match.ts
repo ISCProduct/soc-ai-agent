@@ -25,6 +25,8 @@ export type AxisRow = {
   user_score: number | null
   company_weight: number
   match: number | null
+  /** user_score が適性検査だけの値（AI との対話ではまだ測れていない）なら true（SOCAIAGENT-1033）。古いバックエンドは返さない */
+  assessment_only?: boolean
 }
 
 export type AxisNote = { key: string; text: string }
@@ -39,8 +41,11 @@ export type AxisBreakdown = {
   unmeasured: string[]
 }
 
-/** 自分の10カテゴリのスコア。測れていない軸は null */
-export type MyCategoryScore = { key: string; label: string; score: number | null }
+/**
+ * 自分の10カテゴリのスコア。測れていない軸は null。
+ * assessmentOnly は、score が適性検査だけの値（AI との対話ではまだ測れていない）か（SOCAIAGENT-1033）
+ */
+export type MyCategoryScore = { key: string; label: string; score: number | null; assessmentOnly: boolean }
 
 /** 見られない推薦（他人・存在しない・企業のプロファイルが無い）。読み込みの失敗と区別する */
 export class AxisBreakdownNotFoundError extends Error {
@@ -60,19 +65,26 @@ export async function fetchAxisBreakdown(matchId: number): Promise<AxisBreakdown
   return (await res.json()) as AxisBreakdown
 }
 
-type AxisScoreRow = { key?: unknown; label?: unknown; score?: unknown }
+type AxisScoreRow = { key?: unknown; label?: unknown; score?: unknown; assessment_only?: unknown }
 
 /** /api/chat/axis-scores の axes を、キーで10軸の並びにそろえる。無い軸・数値でない値は未計測（null） */
 export function toMyCategoryScores(rows: AxisScoreRow[]): MyCategoryScore[] {
-  const byKey = new Map<string, number>()
+  const byKey = new Map<string, { score: number; assessmentOnly: boolean }>()
   for (const r of rows) {
-    if (typeof r.key === 'string' && typeof r.score === 'number' && Number.isFinite(r.score)) byKey.set(r.key, r.score)
+    if (typeof r.key === 'string' && typeof r.score === 'number' && Number.isFinite(r.score)) {
+      byKey.set(r.key, { score: r.score, assessmentOnly: r.assessment_only === true })
+    }
   }
-  return AXIS_KEYS.map((key) => ({
-    key,
-    label: axisLabel(key),
-    score: byKey.has(key) ? Math.round(byKey.get(key) as number) : null,
-  }))
+  return AXIS_KEYS.map((key) => {
+    const row = byKey.get(key)
+    return {
+      key,
+      label: axisLabel(key),
+      score: row ? Math.round(row.score) : null,
+      // 測れていない軸には付けない（値が無いので「適性検査のみ」と出すものが無い）
+      assessmentOnly: row?.assessmentOnly ?? false,
+    }
+  })
 }
 
 /**

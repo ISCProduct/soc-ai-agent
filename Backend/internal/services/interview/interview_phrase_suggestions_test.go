@@ -33,14 +33,14 @@ func (m *mockInterviewSessionRepo) Update(s *models.InterviewSession) error { re
 func (m *mockInterviewSessionRepo) ListByUser(userID uint, limit, offset int) ([]models.InterviewSession, error) {
 	return nil, nil
 }
-func (m *mockInterviewSessionRepo) ListAll(limit, offset int, schoolID *uint, companyID *uint) ([]models.InterviewSession, error) {
+func (m *mockInterviewSessionRepo) ListAll(limit, offset int, schoolID *uint, companyID *uint, studentName string) ([]models.InterviewSession, error) {
 	return nil, nil
 }
 func (m *mockInterviewSessionRepo) ListFinishedByUser(userID uint, limit int) ([]models.InterviewSession, error) {
 	return nil, nil
 }
 func (m *mockInterviewSessionRepo) CountByUser(userID uint) (int64, error) { return 0, nil }
-func (m *mockInterviewSessionRepo) CountAll(schoolID *uint, companyID *uint) (int64, error) {
+func (m *mockInterviewSessionRepo) CountAll(schoolID *uint, companyID *uint, studentName string) (int64, error) {
 	return 0, nil
 }
 
@@ -56,8 +56,9 @@ func (m *mockInterviewUtterRepo) FindBySessionID(sessionID uint) ([]models.Inter
 
 // mockUserRepo は repository.UserRepository の最小モック実装。
 type mockUserRepo2 struct {
-	user *models.User
-	err  error
+	repository.UserRepository // 用途ごとの更新（SOCAIAGENT-968）は使わない
+	user                      *models.User
+	err                       error
 }
 
 func (m *mockUserRepo2) GetUserByID(id uint) (*models.User, error)         { return m.user, m.err }
@@ -69,12 +70,11 @@ func (m *mockUserRepo2) ListUsersPaged(limit, offset int, query string, schoolID
 func (m *mockUserRepo2) ListDashboardUsers(context.Context, repository.DashboardUserSort, int, int, string, *uint) ([]models.User, int64, error) {
 	return nil, 0, nil
 }
-func (m *mockUserRepo2) UpdateUser(u *models.User) error { return nil }
 func (m *mockUserRepo2) PromoteGuestUser(context.Context, *models.User) (bool, error) {
 	return true, nil
 }
 func (m *mockUserRepo2) DeleteUser(id uint) error { return nil }
-func (m *mockUserRepo2) RenewEmailVerification(uint, string, time.Time) (bool, error) {
+func (m *mockUserRepo2) RenewEmailVerification(context.Context, uint, string, time.Time) (bool, error) {
 	return false, nil
 }
 func (m *mockUserRepo2) GetUserByVerificationToken(token string) (*models.User, error) {

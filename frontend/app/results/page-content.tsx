@@ -15,6 +15,7 @@ import {
 import ResultsListView from './components/ResultsListView'
 import AnalysisScoreCard from './components/AnalysisScoreCard'
 import MyCategoryScoresCard from './components/MyCategoryScoresCard'
+import { ResumeConsentDialog } from '@/components/resume-sharing/ResumeConsentDialog'
 import { LowMatchConfirmDialog } from '@/app/results/components/LowMatchConfirmDialog'
 
 /** ReactFlow 依存の詳細ビューは一覧表示では不要のため遅延ロード */
@@ -97,6 +98,9 @@ function ResultsContent() {
     cancelLowMatchApply,
     confirmLowMatchApply,
     handleCloseDetail,
+    resumeConsentTarget,
+    closeResumeConsent,
+    submitApplication,
     handleCloseSnackbar,
     navigate,
   } = useResultsData()
@@ -154,7 +158,7 @@ function ResultsContent() {
         />
         {/* 推薦が0件でも、自分の10の傾向は見られるようにする（推薦とは別に取れる情報） */}
         <MyCategoryScoresCard key={sessionId} sessionId={sessionId} />
-        <ResultsNoMatchView onReset={handleReset} />
+        <ResultsNoMatchView onReset={handleReset} onBackToChat={handleBack} />
       </ResultsFallbackColumn>
     )
   }
@@ -216,6 +220,10 @@ function ResultsContent() {
       onApply={handleApply}
       onNavigate={navigate}
     />
+    {resumeConsentTarget && (
+      <ResumeConsentDialog company={resumeConsentTarget.name} action="応募"
+        onClose={closeResumeConsent} onSubmit={submitApplication} />
+    )}
     {/* マッチ度が低い企業への応募前の確認(#1028)。応募はブロックしない */}
     {lowMatchTarget && (
       <LowMatchConfirmDialog

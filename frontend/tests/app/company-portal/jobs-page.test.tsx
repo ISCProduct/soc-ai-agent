@@ -63,6 +63,7 @@ async function openNewJob(title: string) {
 
 describe('求人管理', () => {
   beforeEach(() => {
+    remove.mockReset()
     list.mockResolvedValue({
       jobs: [
         {
@@ -100,6 +101,28 @@ describe('求人管理', () => {
     })
 
     expect(remove).toHaveBeenCalledWith(7)
+  })
+
+  it('削除失敗の理由を確認ダイアログ内に表示し、戻って開き直すと消える', async () => {
+    remove.mockRejectedValueOnce(new Error('この求人は現在削除できません'))
+    render(<CompanyPortalJobsPage />)
+    await screen.findByText(JOB.title)
+    fireEvent.click(screen.getByRole('button', { name: '編集' }))
+    const openDelete = () => fireEvent.click(screen.getByRole('button', { name: 'この求人を削除' }))
+
+    openDelete()
+    const dialog = screen.getByRole('dialog', { name: '求人を削除' })
+    const confirm = within(dialog).getByRole('button', { name: '削除する' })
+    const cancel = within(dialog).getByRole('button', { name: 'キャンセル' })
+    expect(cancel).toHaveFocus()
+    await act(async () => { fireEvent.click(confirm) })
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('この求人は現在削除できません')
+    expect(remove).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(cancel)
+    await waitFor(() => expect(dialog).not.toBeInTheDocument())
+    openDelete()
+    expect(within(screen.getByRole('dialog', { name: '求人を削除' })).queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it('削除後の一覧再取得に失敗してもエラーを残し、消した求人は一覧から外す', async () => {
@@ -271,5 +294,46 @@ describe('求人の保存失敗と再取得（SOCAIAGENT-785）', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '公開する' }))
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+  })
+})
+
+// SOCAIAGENT-1015: 一覧の取得の失敗を「求人が 0 件」と誤解させない。操作の失敗では一覧を消さない
+describe('求人一覧の取得失敗', () => {
+  beforeEach(() => {
+    list.mockReset()
+    setPublished.mockReset()
+  })
+
+  it('一覧の取得に失敗したら、エラーと再読み込みだけを出し「求人がまだありません」は出さない', async () => {
+    list.mockRejectedValueOnce(new Error('リクエストに失敗しました'))
+    render(<CompanyPortalJobsPage />)
+
+    expect(await screen.findByText('求人を取得できませんでした')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '再読み込み' })).toBeInTheDocument()
+    expect(screen.queryByText('求人がまだありません')).not.toBeInTheDocument()
+  })
+
+  it('再読み込みで取得できたら、エラーを消して一覧を出す', async () => {
+    list
+      .mockRejectedValueOnce(new Error('リクエストに失敗しました'))
+      .mockResolvedValueOnce({ jobs: [JOB], companyPublished: true })
+    render(<CompanyPortalJobsPage />)
+
+    fireEvent.click(await screen.findByRole('button', { name: '再読み込み' }))
+
+    expect(await screen.findByText('バックエンド')).toBeInTheDocument()
+    expect(screen.queryByText('求人を取得できませんでした')).not.toBeInTheDocument()
+  })
+
+  it('公開の切り替え（操作）が失敗しても、一覧は消さず再読み込みも出さない', async () => {
+    list.mockResolvedValue({ jobs: [JOB], companyPublished: true })
+    setPublished.mockRejectedValueOnce(new Error('公開失敗（テスト）'))
+    render(<CompanyPortalJobsPage />)
+
+    fireEvent.click(await screen.findByRole('button', { name: '公開する' }))
+
+    expect(await screen.findByText('公開失敗（テスト）')).toBeInTheDocument()
+    expect(screen.getByText('バックエンド')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '再読み込み' })).not.toBeInTheDocument()
   })
 })

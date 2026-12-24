@@ -79,6 +79,33 @@ describe('StudentDetailContent', () => {
     globalThis.fetch = originalFetch
   })
 
+  // SOCAIAGENT-1011: AI の要約を確定した評価として受け取らせない
+  it('AI分析サマリーの見出しの直下に、AIが整理した参考情報である旨を出す', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, {
+      analysis: {
+        user_id: 5,
+        name: '山田太郎',
+        chat_summary: { strengths: '粘り強い', weaknesses: '発言が短い', recommended_working_style: 'チーム' },
+        interview_reports: [],
+      },
+      tags: [],
+    }))
+    render(<StudentDetailContent userId={5} />)
+
+    const heading = await screen.findByText('AI分析サマリー')
+    const note = screen.getByText('AIが面接・診断の記録から整理した参考情報です。適性を断定するものではありません。')
+    expect(heading.nextElementSibling).toBe(note)
+    expect(screen.getByText('発言が短い')).toBeInTheDocument()
+  })
+
+  it('AI分析サマリーが無い学生には、注記も出さない', async () => {
+    visibleStudent('山田太郎')
+    render(<StudentDetailContent userId={5} />)
+
+    expect(await screen.findByRole('heading', { level: 1, name: '山田太郎' })).toBeInTheDocument()
+    expect(screen.queryByText(/整理した参考情報です/)).not.toBeInTheDocument()
+  })
+
   it('公開済み学生の氏名を見出しとスカウト文面に使う', async () => {
     visibleStudent('山田太郎')
     render(<StudentDetailContent userId={5} />)
