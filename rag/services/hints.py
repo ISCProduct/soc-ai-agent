@@ -28,26 +28,57 @@ logger = logging.getLogger("main")
 HINTS_PARSE_TIMEOUT_SEC = 20
 
 
-def _run_hints_web_search(company_name: str, position: str) -> Optional[str]:
-    """OpenAI Web Search APIで面接傾向を多角的に調査し、採用観点でLLM要約して返す。
+def _hints_search_params(company_name: str, position: str) -> Optional[tuple[str, str, List[str]]]:
+    """面接調査の (サニタイズ済み企業名, 職種, 3軸クエリ) を組む。API キーが無ければ None。
 
-    3軸のクエリ（面接スタイル・頻出質問・採用基準）を並列実行して情報ヒット率を高める。
+    同期版・非同期版の両方で使う共通処理（SOCAIAGENT-1039）。
     """
-    import main as m
-
     api_key = os.getenv("OPENAI_API_KEY")
     if not api_key:
         return None
     safe_company = _sanitize_company_name_for_query(company_name)
     role_text = _sanitize_job_title(position) if position else "一般職"
-    # 面接調査に特化した3軸クエリ
+    # 面接調査に特化した3軸クエリ（面接スタイル・頻出質問・採用基準）
     queries = [
         f"{safe_company} {role_text} 面接 選考スタイル 特徴 体験談",
         f"{safe_company} {role_text} 面接 よく聞かれる質問 口コミ",
         f"{safe_company} 採用 求める人物像 評価軸 公式",
     ]
+    return safe_company, role_text, queries
+
+
+def _run_hints_web_search(company_name: str, position: str) -> Optional[str]:
+    """OpenAI Web Search APIで面接傾向を多角的に調査し、採用観点でLLM要約して返す（同期呼び出し元向け）。
+
+    3軸のクエリ（面接スタイル・頻出質問・採用基準）を並列実行して情報ヒット率を高める。
+    """
+    import main as m
+
+    params = _hints_search_params(company_name, position)
+    if params is None:
+        return None
+    safe_company, role_text, queries = params
     try:
         summary = m._run_async(m._run_hints_web_search_pipeline, safe_company, role_text, queries)
+        return summary if summary else None
+    except Exception as exc:
+        logger.warning("hints web search failed company=%s error=%s", safe_company, exc)
+        return None
+
+
+async def _run_hints_web_search_async(company_name: str, position: str) -> Optional[str]:
+    """_run_hints_web_search の非同期版。async route からは await で直接呼ぶ（SOCAIAGENT-1039）。
+
+    同期版は内部で asyncio.run する _run_async を使うため、実行中のイベントループからは呼べない。
+    """
+    import main as m
+
+    params = _hints_search_params(company_name, position)
+    if params is None:
+        return None
+    safe_company, role_text, queries = params
+    try:
+        summary = await m._run_hints_web_search_pipeline(safe_company, role_text, queries)
         return summary if summary else None
     except Exception as exc:
         logger.warning("hints web search failed company=%s error=%s", safe_company, exc)

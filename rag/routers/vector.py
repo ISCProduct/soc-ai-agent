@@ -1,9 +1,10 @@
 """ベクトルストア管理エンドポイント。"""
 from __future__ import annotations
 
+import asyncio
 import logging
 import threading
-from typing import Callable, Dict, List, Optional, Set
+from typing import Awaitable, Callable, Dict, List, Optional, Set
 
 from fastapi import APIRouter, HTTPException
 
@@ -77,21 +78,21 @@ def _refresh_targets(doc_type: Optional[str]) -> List[str]:
 
 
 @router.post("/vector/reembed", response_model=VectorReembedResponse)
-def vector_reembed(request: VectorReembedRequest) -> VectorReembedResponse:
+async def vector_reembed(request: VectorReembedRequest) -> VectorReembedResponse:
     """企業ベクトルを再取得して置き換える（本体は _vector_reembed）。
 
     取り直しの Web Search・要約の使用量を集め、usage に載せて返す（SOCAIAGENT-555）。
     Backend が記録し、管理画面へは出さない。
     """
     with usage_meter.metering() as meter:
-        response = _vector_reembed(request)
+        response = await _vector_reembed(request)
     usage = usage_meter.usage_payload(meter)
     if usage:
         response.usage = ESReviewUsage(**usage)
     return response
 
 
-def _vector_reembed(request: VectorReembedRequest) -> VectorReembedResponse:
+async def _vector_reembed(request: VectorReembedRequest) -> VectorReembedResponse:
     """企業ベクトルを再取得して置き換える。refresh=false なら削除だけ。
 
     SOCAIAGENT-658: 以前は「削除 → 再取得」の順で、再取得が例外・空だと企業データが空のまま残った。
@@ -118,8 +119,9 @@ def _vector_reembed(request: VectorReembedRequest) -> VectorReembedResponse:
         if not request.refresh:
             # 削除だけの依頼（今までどおり）
             try:
-                deleted_info = delete_company_documents(
-                    safe_company, doc_type=doc_type, company_original=request.company_name
+                deleted_info = await asyncio.to_thread(
+                    delete_company_documents,
+                    safe_company, doc_type=doc_type, company_original=request.company_name,
                 )
             except Exception as exc:
                 logger.error("vector delete failed company=%s error=%s", safe_company, type(exc).__name__)
@@ -135,10 +137,11 @@ def _vector_reembed(request: VectorReembedRequest) -> VectorReembedResponse:
 
         # 職種ラベルが違うので検索も別物（「指定なし」と空 → 「一般職」でクエリ・キャッシュ・要約が分かれる）。
         # 共有すると es_review の中身が変わるため、まとめない(#774)。
-        fetchers: Dict[str, Callable[[], Optional[str]]] = {
-            "company_research": lambda: m._run_async(m._run_web_search_pipeline, safe_company, "指定なし"),
-            "interview_hints": lambda: m._run_hints_web_search(safe_company, "一般職"),
-            "es_review": lambda: m._run_async(m._run_web_search_pipeline, safe_company, ""),
+        # async route なので _run_async（内部で asyncio.run）は使えず、非同期版を await する（SOCAIAGENT-1039）。
+        fetchers: Dict[str, Callable[[], Awaitable[Optional[str]]]] = {
+            "company_research": lambda: m._run_web_search_pipeline(safe_company, "指定なし"),
+            "interview_hints": lambda: m._run_hints_web_search_async(safe_company, "一般職"),
+            "es_review": lambda: m._run_web_search_pipeline(safe_company, ""),
         }
         cache_keys = {
             "company_research": build_cache_key(
@@ -154,13 +157,14 @@ def _vector_reembed(request: VectorReembedRequest) -> VectorReembedResponse:
         collections: Dict[str, int] = {}
         for target in _refresh_targets(doc_type):
             try:
-                text = fetchers[target]()
+                text = await fetchers[target]()
                 if not text:
                     results.append(VectorReembedResult(doc_type=target, status="unchanged"))
                     continue
                 # ほかの書き込み口と同じく、トークン数で分割してから埋め込む（SOCAIAGENT-660）
-                chunked, embeddings = split_and_embed([text], m.embed_texts)
-                outcome = replace_documents(
+                chunked, embeddings = await split_and_embed([text], m.embed_texts)
+                outcome = await asyncio.to_thread(
+                    replace_documents,
                     cache_keys[target], chunked.chunks, embeddings, groups=chunked.groups, source="web_search", doc_type=target,
                     purge_doc_types=_purge_doc_types(doc_type, target),
                 )

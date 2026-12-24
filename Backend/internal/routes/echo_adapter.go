@@ -2,6 +2,7 @@ package routes
 
 import (
 	"Backend/internal/middleware"
+	"Backend/internal/models"
 	"Backend/internal/repositories"
 	"Backend/internal/services/auth"
 	"Backend/internal/services/organization"
@@ -90,6 +91,9 @@ func EchoUserAuth(userSecret string, access auth.UserAccessGuard, orgs ...Organi
 			orgID, _ := middleware.OrganizationIDFromContext(ctx)
 			ctx = usagectx.WithActor(ctx, userID, orgID)
 			c.SetRequest(c.Request().WithContext(ctx))
+			if err := requireTermsConsent(c, models.TermsSubjectUser, userID); err != nil {
+				return err
+			}
 			return next(c)
 		}
 	}
@@ -157,6 +161,9 @@ func EchoOptionalUserAuth(userSecret string, access auth.UserAccessGuard, orgs .
 			// AI利用量の配賦先も載せる（#1294）。未ログインのときは従来どおり NULL のまま。
 			ctx = usagectx.WithActor(ctx, userID, orgID)
 			c.SetRequest(c.Request().WithContext(ctx))
+			if err := requireTermsConsent(c, models.TermsSubjectUser, userID); err != nil {
+				return err
+			}
 			return next(c)
 		}
 	}

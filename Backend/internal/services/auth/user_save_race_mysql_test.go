@@ -57,8 +57,15 @@ func openUserRaceMySQL(t *testing.T) (app, other *gorm.DB) {
 	_, _ = rand.Read(suffix)
 	name := fmt.Sprintf("user_save_race_%x", suffix)
 	if _, err := admin.Exec("CREATE DATABASE `" + name + "` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"); err != nil {
+		_ = admin.Close()
 		t.Fatalf("テスト用データベースの作成: %v", err)
 	}
+	// 作った直後に後片付けを登録する。この後の接続が失敗して t.Fatalf で止まっても、データベースを残さない。
+	// t.Cleanup は後に登録したものから動くので、各接続を閉じてからデータベースを消す（SOCAIAGENT-1051）
+	t.Cleanup(func() {
+		_, _ = admin.Exec("DROP DATABASE `" + name + "`")
+		_ = admin.Close()
+	})
 	cfg.DBName = name
 	cfg.ParseTime = true
 	open := func() *gorm.DB {
@@ -72,10 +79,6 @@ func openUserRaceMySQL(t *testing.T) (app, other *gorm.DB) {
 		return db
 	}
 	app, other = open(), open()
-	t.Cleanup(func() {
-		_, _ = admin.Exec("DROP DATABASE `" + name + "`")
-		_ = admin.Close()
-	})
 	// テスト用の使い捨てデータベースにだけ、モデルどおりの users 表を作る（本番のスキーマ変更ではない）
 	if err := app.AutoMigrate(&models.User{}); err != nil {
 		t.Fatalf("users 表の作成: %v", err)

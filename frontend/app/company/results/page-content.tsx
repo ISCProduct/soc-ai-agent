@@ -14,7 +14,8 @@ export default function PageContent() {
 
   return (
     <Box sx={{ p: 4 }}>
-      <Typography variant="body2" color="text.secondary">
+      {/* 移動するまでの短い画面だが、見出しで移動する人に何の画面かを伝える（SOCAIAGENT-1021） */}
+      <Typography variant="body2" component="h1" color="text.secondary">
         結果ページへ移動中です...
       </Typography>
     </Box>

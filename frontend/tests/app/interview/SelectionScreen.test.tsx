@@ -176,6 +176,14 @@ describe('SelectionScreen', () => {
     expect(screen.getAllByText(POSITIONS[0].title).length).toBeGreaterThan(0)
   })
 
+  // SOCAIAGENT-1088: 選んだ職種の固定の質問数は実際の数と違うので出さない
+  it('所要時間欄は質問数が回答で変わることを表示し、固定の質問数は出さない', () => {
+    renderScreen()
+
+    expect(screen.getByText('質問数は回答に応じて変わります（1問あたり約3分）')).toBeInTheDocument()
+    expect(screen.queryByText(/\d+問（/)).toBeNull()
+  })
+
   it('面接傾向の取得失敗を表示して再試行できる', () => {
     const retry = jest.fn()
     renderScreen({

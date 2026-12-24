@@ -12,7 +12,7 @@ import {
   TableHead,
   TablePagination,
   TableRow,
-  Typography,
+  TextField,
 } from '@mui/material'
 import { authService } from '@/lib/auth'
 import { PageContainer, ADMIN_PAGE_WIDTH } from '@/components/admin/PageContainer'
@@ -28,13 +28,15 @@ import { ListSkeleton } from '@/components/common/ListSkeleton'
 type InterviewSession = {
   id: number
   user_id: number
+  /** 学生の氏名。権限のある管理者にだけ返る。未登録は空 */
+  user_name?: string
   status: string
   company_name?: string
   position?: string
   language?: string
   started_at?: string
   finished_at?: string
-  created_at: string
+  created_at?: string
 }
 
 const STATUS_LABEL: Record<string, { label: string; color: 'default' | 'primary' | 'success' | 'error' }> = {
@@ -59,6 +61,20 @@ function AuthorizedPageContent() {
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const [schoolId, setSchoolId] = useState<number | undefined>(undefined)
+  /** 入力中の氏名。入力が止まってから appliedQuery に反映して取り直す */
+  const [query, setQuery] = useState('')
+  const [appliedQuery, setAppliedQuery] = useState('')
+
+  // 入力が止まってから検索する。検索語が変わったらページを先頭に戻す
+  useEffect(() => {
+    const next = query.trim()
+    if (next === appliedQuery) return
+    const timer = setTimeout(() => {
+      setAppliedQuery(next)
+      setPage(0)
+    }, 400)
+    return () => clearTimeout(timer)
+  }, [query, appliedQuery])
 
   useEffect(() => {
     // ページ・学校を素早く切り替えたとき、後着の古い応答で一覧を上書きしない
@@ -71,6 +87,7 @@ function AuthorizedPageContent() {
         limit: String(rowsPerPage),
       })
       if (schoolId !== undefined) params.set('school_id', String(schoolId))
+      if (appliedQuery) params.set('q', appliedQuery)
       try {
         const response = await fetch(`/api/admin/interviews?${params}`, {
           headers: authService.getAdminFetchHeaders(),
@@ -91,7 +108,7 @@ function AuthorizedPageContent() {
     }
     fetchSessions()
     return () => { stale = true }
-  }, [page, rowsPerPage, schoolId])
+  }, [page, rowsPerPage, schoolId, appliedQuery])
 
   const handleChangePage = (_: unknown, newPage: number) => setPage(newPage)
   const handleChangeRowsPerPage = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -111,13 +128,26 @@ function AuthorizedPageContent() {
 
       <AdminPanel title="セッション一覧">
         <AdminPanelBody>
-          <Stack sx={{ mb: 2 }}>
+          <Stack direction="row" spacing={2} alignItems="center" sx={{ mb: 2, flexWrap: 'wrap' }}>
+            <TextField
+              size="small"
+              type="search"
+              label="学生の氏名で検索"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              sx={{ minWidth: 240 }}
+            />
             <SchoolFilterSelect value={schoolId} onChange={(id) => { setSchoolId(id); setPage(0) }} />
           </Stack>
           {loading ? (
             <ListSkeleton rows={3} label="面接セッションを読み込み中" />
           ) : sessions.length === 0 ? (
-            error ? null : (
+            error ? null : appliedQuery ? (
+              <EmptyState
+                title="この条件に当てはまる面接セッションはありません"
+                description="氏名の検索語を変えるか、学校の絞り込みを見直してください。"
+              />
+            ) : (
               <EmptyState
                 title="まだ面接セッションはありません"
                 description="学生がAI面接を受けると、ここに一覧で表示されます。学校を絞り込んでいる場合は、ほかの学校も確認してください。"
@@ -128,13 +158,11 @@ function AuthorizedPageContent() {
               <AdminTableWrapper>
                   <TableHead>
                     <TableRow>
-                      <TableCell>ID</TableCell>
-                      <TableCell>ユーザーID</TableCell>
+                      <TableCell>学生</TableCell>
                       <TableCell>志望企業</TableCell>
                       <TableCell>ポジション</TableCell>
                       <TableCell>ステータス</TableCell>
                       <TableCell>開始日時</TableCell>
-                      <TableCell>作成日時</TableCell>
                       <TableCell align="right">操作</TableCell>
                     </TableRow>
                   </TableHead>
@@ -143,8 +171,7 @@ function AuthorizedPageContent() {
                       const st = STATUS_LABEL[session.status] ?? { label: session.status, color: 'default' as const }
                       return (
                         <TableRow key={session.id}>
-                          <TableCell>{session.id}</TableCell>
-                          <TableCell>{session.user_id}</TableCell>
+                          <TableCell>{session.user_name || '氏名未登録'}</TableCell>
                           <TableCell>{session.company_name || '—'}</TableCell>
                           <TableCell>{session.position || '—'}</TableCell>
                           <TableCell>
@@ -154,9 +181,6 @@ function AuthorizedPageContent() {
                             {session.started_at
                               ? formatDateTime(session.started_at)
                               : '—'}
-                          </TableCell>
-                          <TableCell>
-                            {formatDateTime(session.created_at)}
                           </TableCell>
                           <TableCell align="right">
                             <Button

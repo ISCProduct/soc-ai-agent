@@ -51,7 +51,7 @@ function VerifyEmailContent() {
         {status === 'success' && (
           <>
             <CheckCircleIcon sx={{ fontSize: 56, color: '#34a853', mb: 2 }} />
-            <Typography variant="h6" fontWeight="bold" sx={{ mb: 1 }}>
+            <Typography variant="h6" component="h1" fontWeight="bold" sx={{ mb: 1 }}>
               認証完了
             </Typography>
             <Typography color="text.secondary" sx={{ mb: 3 }}>{message}</Typography>
@@ -63,7 +63,7 @@ function VerifyEmailContent() {
         {status === 'error' && (
           <>
             <ErrorIcon sx={{ fontSize: 56, color: '#ea4335', mb: 2 }} />
-            <Typography variant="h6" fontWeight="bold" sx={{ mb: 1 }}>
+            <Typography variant="h6" component="h1" fontWeight="bold" sx={{ mb: 1 }}>
               認証エラー
             </Typography>
             <Typography color="text.secondary" sx={{ mb: 3 }}>{message}</Typography>

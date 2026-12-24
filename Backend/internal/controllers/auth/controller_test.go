@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"Backend/internal/terms"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -83,7 +84,7 @@ func newAuthTestServer(svc interfaces.AuthService) (*echo.Echo, *AuthController)
 	e := echo.New()
 	e.HTTPErrorHandler = middleware.CustomHTTPErrorHandler
 	e.Validator = middleware.NewCustomValidator()
-	ctrl := NewAuthController(svc, authTestUserSecret)
+	ctrl := NewAuthController(svc, authTestUserSecret, terms.Policy{})
 	return e, ctrl
 }
 

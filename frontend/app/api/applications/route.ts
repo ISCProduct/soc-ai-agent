@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { extractUserAuthHeaders, backendErrorMessage } from '@/lib/api-proxy'
+import { extractUserAuthHeaders, backendErrorMessage, termsConsentErrorResponse } from '@/lib/api-proxy'
 
 const BACKEND_URL = process.env.BACKEND_URL || 'http://app:8080'
 
@@ -18,7 +18,7 @@ export async function POST(request: NextRequest) {
     })
     const text = await response.text()
     if (!response.ok) {
-      return NextResponse.json({ error: backendErrorMessage(text, 'Failed to apply') }, { status: response.status })
+      return termsConsentErrorResponse(response.status, text) ?? NextResponse.json({ error: backendErrorMessage(text, 'Failed to apply') }, { status: response.status })
     }
     return NextResponse.json(JSON.parse(text), { status: 201 })
   } catch (error) {
@@ -43,7 +43,7 @@ export async function GET(request: NextRequest) {
     })
     const text = await response.text()
     if (!response.ok) {
-      return NextResponse.json({ error: backendErrorMessage(text, '応募データの取得に失敗しました') }, { status: response.status })
+      return termsConsentErrorResponse(response.status, text) ?? NextResponse.json({ error: backendErrorMessage(text, '応募データの取得に失敗しました') }, { status: response.status })
     }
     return NextResponse.json(JSON.parse(text))
   } catch (error) {
