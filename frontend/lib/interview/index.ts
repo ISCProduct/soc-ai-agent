@@ -197,6 +197,24 @@ export const interviewApi = {
   },
 
   /**
+   * ページを離れるとき（pagehide）に面接を終了させる（SOCAIAGENT-1061）。
+   * keepalive でページが閉じても送り切る。認証は Cookie を middleware が X-User-Token に載せ替えるので、
+   * 同一オリジンで Cookie を送る。sendBeacon はヘッダーを付けられないので使わない。
+   * 応答は待たない（離脱中は受け取れない）。届かなかった分はサーバーの定期処理が閉じる。
+   */
+  finishSessionKeepalive(sessionId: number, userId: number): void {
+    const headers = new Headers(authService.getUserFetchHeaders())
+    headers.set('Content-Type', 'application/json')
+    fetch(`/api/bff/interviews/${sessionId}/finish`, {
+      method: 'POST',
+      keepalive: true,
+      credentials: 'same-origin',
+      headers,
+      body: JSON.stringify({ user_id: userId }),
+    }).catch(() => {})
+  },
+
+  /**
    * 学生の発話を保存する。半開きの接続で固まると面接ターンごと止まるため、必ずタイムアウトを付ける。
    * サーバーが受け付けるのは role=user だけ(#1969)。面接官の発話は /start-turn・/turn の中で
    * サーバーが保存する。

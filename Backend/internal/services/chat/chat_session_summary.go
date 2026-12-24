@@ -40,19 +40,17 @@ func (s *ChatService) buildAndSaveSessionSummary(ctx context.Context, userID uin
 	userContext := strings.Join(shared.DiagnosisUserTexts(msgs, summaryWindow), "\n---\n")
 
 	// スコア要約
-	scores, _ := s.userWeightScoreRepo.FindByUserAndSession(userID, sessionID)
-	// 簡易的に上位3カテゴリを列挙
+	// 点数順の上位3カテゴリ。読めないときは誤った要約を作らない（SOCAIAGENT-1073）
+	scores, err := s.userWeightScoreRepo.FindTopCategories(userID, sessionID, 3)
+	if err != nil {
+		return nil, fmt.Errorf("load top categories: %w", err)
+	}
 	topCats := ""
-	if len(scores) > 0 {
-		for i, sc := range scores {
-			if i >= 3 {
-				break
-			}
-			if i > 0 {
-				topCats += "\n"
-			}
-			topCats += fmt.Sprintf("- %s: %.0f", sc.WeightCategory, sc.Score)
+	for i, sc := range scores {
+		if i > 0 {
+			topCats += "\n"
 		}
+		topCats += fmt.Sprintf("- %s: %.0f", sc.WeightCategory, sc.Score)
 	}
 
 	contextBytes, _ := json.Marshal(map[string]any{

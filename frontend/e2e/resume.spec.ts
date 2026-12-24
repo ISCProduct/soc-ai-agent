@@ -20,7 +20,7 @@ test.describe('職務経歴書レビューフロー', () => {
     await page.setViewportSize({ width: 375, height: 800 })
     await page.route('**/api/companies?*', (route) => route.fulfill({ json: { companies: [] } }))
     await page.goto('/resume')
-    const pageHeading = page.getByRole('heading', { level: 1, name: '履歴書・ES のレビュー' })
+    const pageHeading = page.getByRole('heading', { level: 1, name: '履歴書レビュー' })
     await expect(pageHeading).toBeVisible({ timeout: 8000 })
     // 入力の流れ（書類 → 応募先 → 結果）が見え、書類が無いうちは開始できない
     const sectionHeading = page.getByRole('heading', { level: 2, name: /レビューする書類/ })
@@ -101,7 +101,7 @@ test.describe('職務経歴書レビューフロー', () => {
     })
 
     await page.goto('/resume')
-    await expect(page.getByRole('heading', { name: '履歴書・ES のレビュー' })).toBeVisible({ timeout: 8000 })
+    await expect(page.getByRole('heading', { name: '履歴書レビュー' })).toBeVisible({ timeout: 8000 })
 
     // ファイルを選ぶと、そのまま読み込まれる
     await page.locator('input[type=file]').setInputFiles({ name: '履歴書.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4') })

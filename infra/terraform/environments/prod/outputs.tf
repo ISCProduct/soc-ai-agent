@@ -58,3 +58,8 @@ output "gha_terraform_plan_role_arn" {
 output "gha_terraform_apply_role_arn" {
   value = aws_iam_role.tf_apply.arn
 }
+
+output "alarm_topic_arn" {
+  description = "アラームの SNS トピック。staging の alarm_relay.tf が Discord 中継 Lambda を購読させる（prod_alarm_topic_arn）"
+  value       = aws_sns_topic.alarms.arn
+}

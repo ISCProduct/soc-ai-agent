@@ -208,7 +208,7 @@ func NeedsDeepening(answer string, depth int) bool {
 		return false
 	}
 	trimmed := strings.TrimSpace(answer)
-	if trimmed == "" || trimmed == "（聞き取れませんでした）" {
+	if IsUnintelligibleAnswer(trimmed) {
 		return true
 	}
 	if utf8.RuneCountInString(trimmed) < minDeepeningRunes {

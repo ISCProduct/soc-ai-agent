@@ -513,7 +513,7 @@ function InterviewContent() {
       onStartRecording={session.startRecording}
       onStopRecording={session.stopRecording}
       onSubmitTextAnswer={(text) => { void session.sendTurnText(text) }}
-      onJoin={session.handleJoin}
+      onJoin={() => { void session.handleReconnect() }}
       onStop={session.handleStop}
     />
   )
