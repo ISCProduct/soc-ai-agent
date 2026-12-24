@@ -203,10 +203,10 @@ func (c *InterviewController) SendReport(ctx echo.Context) error {
 		if errors.Is(err, shared.ErrForbidden) {
 			return echo.NewHTTPError(http.StatusForbidden, err.Error())
 		}
-		if err.Error() == "user not found" || err.Error() == "report not found" {
+		if errors.Is(err, interviewsvc.ErrUserNotFound) || errors.Is(err, interviewsvc.ErrReportNotFound) {
 			return echo.NewHTTPError(http.StatusNotFound, err.Error())
 		}
-		if err.Error() == "guest users cannot receive email reports" {
+		if errors.Is(err, interviewsvc.ErrGuestNoEmailReport) {
 			return echo.NewHTTPError(http.StatusForbidden, err.Error())
 		}
 		return httpapi.InternalError(err)

@@ -171,7 +171,7 @@ describe('API コストモニタリングの画面', () => {
       '/api/admin/costs/monthly?months=12',
     ])
     for (const call of fetchMock.mock.calls.filter((c) => costCalls(fetchMock).includes(String(c[0])))) {
-      expect(call[1]).toEqual({ headers: { 'X-Admin-Email': 'admin@example.com' } })
+      expect(call[1]).toEqual({ headers: { 'X-Admin-Email': 'admin@example.com' }, signal: expect.any(AbortSignal) })
     }
     // 過去30日：1.25 + 2.5、コール数 11 + 22
     expect(kpiValue('過去30日合計コスト')).toHaveTextContent(/^\$3\.7500$/)

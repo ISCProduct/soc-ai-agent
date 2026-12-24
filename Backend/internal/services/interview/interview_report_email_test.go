@@ -78,3 +78,26 @@ func TestSendReportEmail_Success(t *testing.T) {
 	err := svc.SendReportEmail(1, 1)
 	require.NoError(t, err)
 }
+
+// SOCAIAGENT-1078: Controller が errors.Is で 404/403 に振り分けられるよう、番兵を返す（文言は従来どおり）。
+func TestSendReportEmail_番兵エラー(t *testing.T) {
+	owned := &mockInterviewSessionRepo{session: &models.InterviewSession{ID: 1, UserID: 1}}
+	for _, tc := range []struct {
+		name    string
+		users   *mockUserRepo2
+		reports *mockInterviewReportRepo
+		want    error
+		msg     string
+	}{
+		{"ユーザー無し", &mockUserRepo2{}, &mockInterviewReportRepo{}, interview.ErrUserNotFound, "user not found"},
+		{"ゲスト", &mockUserRepo2{user: &models.User{ID: 1, IsGuest: true}}, &mockInterviewReportRepo{}, interview.ErrGuestNoEmailReport, "guest users cannot receive email reports"},
+		{"レポート無し", &mockUserRepo2{user: &models.User{ID: 1}}, &mockInterviewReportRepo{err: errors.New("record not found")}, interview.ErrReportNotFound, "report not found"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := interview.NewInterviewService(owned, &mockInterviewUtterRepo{}, tc.reports, tc.users, nil, nil, nil)
+			err := svc.SendReportEmail(1, 1)
+			assert.ErrorIs(t, err, tc.want)
+			assert.EqualError(t, err, tc.msg)
+		})
+	}
+}

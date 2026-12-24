@@ -38,7 +38,7 @@ func TestAuthController_Register_InvalidBody(t *testing.T) {
 func TestAuthController_Register_EmailExists(t *testing.T) {
 	svc := &mocks.AuthServiceMock{}
 	regReq := auth.RegisterRequest{Email: "dup@example.com", Password: "pass1234", Name: "テスト"}
-	svc.On("Register", regReq, uint(0), uint(0)).Return(nil, errors.New("email already exists"))
+	svc.On("Register", regReq, uint(0), uint(0)).Return(nil, auth.ErrEmailAlreadyExists)
 
 	body, _ := json.Marshal(regReq)
 	req := httptest.NewRequest(http.MethodPost, "/api/auth/register", bytes.NewBuffer(body))
@@ -147,7 +147,7 @@ func TestAuthController_GetUser_Unauthorized(t *testing.T) {
 
 func TestAuthController_GetUser_NotFound(t *testing.T) {
 	svc := &mocks.AuthServiceMock{}
-	svc.On("GetUser", uint(1)).Return(nil, errors.New("user not found"))
+	svc.On("GetUser", uint(1)).Return(nil, auth.ErrUserNotFound)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/auth/user", nil)
 	req = testsupport.WithUserID(req, 1)
@@ -171,7 +171,7 @@ func TestAuthController_GetUser_Success(t *testing.T) {
 
 func TestAuthController_RequestRegistration_Conflict(t *testing.T) {
 	svc := &mocks.AuthServiceMock{}
-	svc.On("RequestRegistration", "dup@example.com").Return(errors.New("email already exists"))
+	svc.On("RequestRegistration", "dup@example.com").Return(auth.ErrEmailAlreadyExists)
 
 	body, _ := json.Marshal(map[string]string{"email": "dup@example.com"})
 	req := httptest.NewRequest(http.MethodPost, "/api/auth/request-registration", bytes.NewBuffer(body))

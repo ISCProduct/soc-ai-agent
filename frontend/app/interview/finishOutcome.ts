@@ -5,6 +5,8 @@
 
 export const FINISH_FAILED_MESSAGE = '面接の終了処理に失敗しました。お手数ですが再試行してください。'
 export const FORCED_STOP_MESSAGE = '時間上限に達したため面接を終了しました。'
+/** 回答が1件も無いまま接続エラーから終了したとき。レポートは作られないので待たせない（SOCAIAGENT-1061） */
+export const NO_ANSWER_REPORT_MESSAGE = '回答が無いためレポートは作られません。'
 export const LIMIT_REACHED_MESSAGE = '回数または時間の上限に達したため面接を終了しました。ここまでの内容で結果を作成します。'
 
 /**
