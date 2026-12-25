@@ -21,7 +21,7 @@ import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import PsychologyIcon from '@mui/icons-material/Psychology'
 import dynamic from 'next/dynamic'
 import { authService, User } from '@/lib/auth'
-import { interviewApi, InterviewDetail, InterviewPlayback, InterviewSession, InterviewTrendPoint, TeacherReport } from '@/lib/interview'
+import { interviewApi, interviewSessionTitle, InterviewDetail, InterviewPlayback, InterviewSession, InterviewTrendPoint, TeacherReport } from '@/lib/interview'
 import ReviewPlayer from '@/components/interview/ReviewPlayer'
 import InterviewSummary from '../components/InterviewSummary'
 import { VideoRetentionNote } from '@/components/interview/VideoRetentionNote'
@@ -235,7 +235,7 @@ export default function PageContent() {
       <Box sx={{ display: 'flex', maxWidth: INTERVIEW_HISTORY_CONTENT_MAX_WIDTH, mx: 'auto', p: { xs: 2, md: 4 }, gap: 3, flexDirection: { xs: 'column', md: 'row' }, alignItems: 'flex-start' }}>
         {/* Session list */}
         <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography variant="h6" component="h2" sx={{ fontWeight: 700, mb: 2 }}>セッション一覧</Typography>
+          <Typography variant="h6" component="h2" sx={{ fontWeight: 700, mb: 2 }}>練習の一覧</Typography>
           <VideoRetentionNote />
           {loading ? (
             <ListSkeleton rows={3} label="面接履歴を読み込み中" />
@@ -272,8 +272,9 @@ export default function PageContent() {
                     <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
                       <Box>
                         <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 0.5 }}>
+                          {/* 内部の ID ではなく、企業名・職種で見分ける（SOCAIAGENT-1017） */}
                           <Typography sx={{ fontWeight: 600, fontSize: 15 }}>
-                            面接セッション #{s.id}
+                            {interviewSessionTitle(s)}
                           </Typography>
                           {statusLabel(s.status)}
                         </Stack>
@@ -283,12 +284,7 @@ export default function PageContent() {
                             : formatDateTime(s.created_at, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Tokyo' })}
                         </Typography>
                       </Box>
-                      <Box sx={{ textAlign: 'right' }}>
-                        <Typography sx={{ fontSize: 13, fontWeight: 600, color: UI.inkSoft }}>
-                          ${s.estimated_cost_usd.toFixed(3)}
-                        </Typography>
-                        <Typography variant="caption" color="text.secondary">推定コスト</Typography>
-                      </Box>
+                      {/* 推定コスト（運用費）は学生に見せない（SOCAIAGENT-1017）。集計は管理画面で見る */}
                     </Stack>
                   </CardActionArea>
                 </Paper>
@@ -317,7 +313,7 @@ export default function PageContent() {
             </Paper>
           ) : !selectedDetail ? (
             <Paper elevation={0} sx={{ p: 3, borderRadius: 2, border: `1px solid ${UI.ruleSoft}`, bgcolor: UI.field }}>
-              <Typography color="text.secondary" fontSize={14}>左のセッションを選択すると詳細が表示されます。</Typography>
+              <Typography color="text.secondary" fontSize={14}>一覧から練習を選ぶと詳細が表示されます。</Typography>
             </Paper>
           ) : (
             <Stack spacing={2}>

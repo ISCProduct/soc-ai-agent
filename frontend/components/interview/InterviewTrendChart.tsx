@@ -10,7 +10,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import type { InterviewTrendPoint } from '@/lib/interview'
+import { interviewTrendAxisLabels, type InterviewTrendPoint } from '@/lib/interview'
 import { COMFORTABLE_PRIMARY as PRIMARY } from '@/lib/student-theme'
 
 type InterviewTrendChartProps = {
@@ -25,9 +25,11 @@ type InterviewTrendChartProps = {
 // 「各スコアは0〜5の整数」と定義されている。
 // 以前は 0〜10 になっており、満点でもグラフの中央にしか描かれていなかった。
 export default function InterviewTrendChart({ points }: InterviewTrendChartProps) {
+  // 横軸は内部の ID ではなく日付（SOCAIAGENT-1017）。教員・管理の画面でも同じ
+  const labels = interviewTrendAxisLabels(points)
   const data = points.map((p, i) => ({
     ...p,
-    label: `#${p.session_id}`,
+    label: labels[i],
     index: i + 1,
   }))
 

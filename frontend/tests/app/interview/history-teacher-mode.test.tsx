@@ -48,6 +48,7 @@ const mockPlayback = interviewApi.listPlayback as jest.MockedFunction<typeof int
 const session = {
   id: 1, user_id: 1, status: 'completed', language: 'ja', estimated_cost_usd: 0,
   template_version: 'v1', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+  company_name: '企業1', position: 'エンジニア',
 }
 const teacherReport = {
   overall_comment: '面接官視点の総評', detailed_evidence: { 具体性: '' }, coaching_points: ['指導の着眼点'],
@@ -91,7 +92,7 @@ describe('面接履歴の教員モード', () => {
     it(`教員モードのチップ: ${tt.name}`, async () => {
       mockUser.mockReturnValue(tt.user)
       render(<PageContent />)
-      await screen.findByText('面接セッション #1')
+      await screen.findByText('企業1・エンジニアの練習')
       if (tt.wantChip) {
         expect(screen.getByText('教員モード')).toBeInTheDocument()
       } else {
@@ -105,7 +106,7 @@ describe('面接履歴の教員モード', () => {
     mockUser.mockReturnValue(baseUser)
     mockDetail.mockResolvedValue(detailWithTeacherReport)
     render(<PageContent />)
-    const row = await screen.findByText('面接セッション #1')
+    const row = await screen.findByText('企業1・エンジニアの練習')
     await act(async () => { fireEvent.click(row) })
 
     expect(screen.getByText('教員用詳細レポート')).toBeInTheDocument()
@@ -118,7 +119,7 @@ describe('面接履歴の教員モード', () => {
     mockUser.mockReturnValue({ ...baseUser, is_staff: true })
     mockDetail.mockResolvedValue(detailWithoutTeacherReport)
     render(<PageContent />)
-    const row = await screen.findByText('面接セッション #1')
+    const row = await screen.findByText('企業1・エンジニアの練習')
     await act(async () => { fireEvent.click(row) })
 
     expect(screen.queryByText('教員用詳細レポート')).not.toBeInTheDocument()
@@ -130,7 +131,7 @@ describe('面接履歴の教員モード', () => {
     const theme = createStudentMuiTheme(mode)
     render(<ThemeProvider theme={theme}><CssBaseline /><PageContent /></ThemeProvider>)
 
-    const row = await screen.findByText('面接セッション #1')
+    const row = await screen.findByText('企業1・エンジニアの練習')
     await act(async () => { fireEvent.click(row) })
     const chip = screen.getByText('教員モード').closest('.MuiChip-root')!
     expect(chip).toHaveStyle({ backgroundColor: theme.palette.primary.main, color: theme.palette.primary.contrastText })
@@ -148,7 +149,7 @@ describe('面接履歴の教員モード', () => {
     mockUser.mockReturnValue({ ...baseUser, is_staff: true })
     const theme = createTheme({ palette: { mode: 'dark' } })
     render(<ThemeProvider theme={theme}><PageContent /></ThemeProvider>)
-    const row = await screen.findByText('面接セッション #1')
+    const row = await screen.findByText('企業1・エンジニアの練習')
     await act(async () => { fireEvent.click(row) })
 
     const heading = screen.getByText('教員用詳細レポート')

@@ -275,10 +275,14 @@ test.describe('レスポンシブ: AI面接・企業選択画面の列揃え', (
 test.describe('レスポンシブ: 面接履歴画面の列揃え', () => {
   // ヘッダー行・トレンド・履歴一覧の左端 = max(0, (画面幅 - 1100) / 2) + 左右余白（md 以上 32px / md 未満 16px）。
   // 例: 2000px → 482 / 1440px → 202 / 1024px → 32 / 768px → 16。列幅の定数を変えたら、この式に従って変わる。
+  // 履歴の見出しは「企業名・職種の練習」（SOCAIAGENT-1017。内部の ID は出さない）
+  const SESSION_TITLE = 'テスト株式会社・バックエンドエンジニアの練習'
   const SESSION_RESPONSE: { sessions: InterviewSession[]; total: number; page: number; limit: number } = {
     sessions: [{
       id: 1,
       user_id: 1,
+      company_name: 'テスト株式会社',
+      position: 'バックエンドエンジニア',
       status: 'finished',
       language: 'ja',
       started_at: '2026-10-01T01:00:00Z',
@@ -328,7 +332,7 @@ test.describe('レスポンシブ: 面接履歴画面の列揃え', () => {
     const backButton = page.getByRole('button', { name: '面接画面へ戻る' })
     const listContent = historyContent === 'session'
       ? page.locator('.MuiPaper-root').filter({
-          has: page.getByText('面接セッション #1', { exact: true }),
+          has: page.getByText(SESSION_TITLE, { exact: true }),
         }).first()
       : page.locator('.MuiPaper-root').filter({ hasText: 'まだ面接の練習記録がありません' }).first()
 
@@ -435,7 +439,7 @@ test.describe('レスポンシブ: 面接履歴画面の列揃え', () => {
       await page.setViewportSize({ width, height: 900 })
       await page.goto('/interview/history')
       await page.waitForFunction((w: number) => document.documentElement.clientWidth === w, width)
-      await page.getByText('面接セッション #1', { exact: true }).click()
+      await page.getByText(SESSION_TITLE, { exact: true }).click()
       // 詳細パネルが開いたこと。教員用レポートまで出てから測る。
       await expect(page.getByText('教員用詳細レポート', { exact: true })).toBeVisible({ timeout: 15000 })
 
@@ -469,7 +473,7 @@ test.describe('レスポンシブ: 面接履歴画面の列揃え', () => {
         await page.waitForFunction((w: number) => document.documentElement.clientWidth === w, width)
         await expect(
           historyContent === 'session'
-            ? page.getByText('面接セッション #1', { exact: true })
+            ? page.getByText(SESSION_TITLE, { exact: true })
             : page.getByText('まだ面接の練習記録がありません'),
         ).toBeVisible({ timeout: 15000 })
         const measurement = await measureAlignment(page, historyContent)
