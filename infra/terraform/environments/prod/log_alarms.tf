@@ -76,7 +76,7 @@ resource "aws_cloudwatch_metric_alarm" "backend_error" {
   threshold           = each.value.threshold
   # 停止中はログが出ない＝正常扱い
   treat_missing_data = "notBreaching"
-  alarm_description  = "${each.value.description}。本文は CloudWatch Logs の ${module.backend.log_group_name} で確認する"
+  alarm_description  = "${each.value.description}。本文は CloudWatch Logs の ${module.backend.log_group_name} で確認する。Runbook: ${local.runbook_url}#common"
   alarm_actions      = [aws_sns_topic.alarms.arn]
   ok_actions         = [aws_sns_topic.alarms.arn]
   tags               = local.tags
@@ -113,7 +113,7 @@ resource "aws_cloudwatch_metric_alarm" "batch_stale" {
   datapoints_to_alarm = 26
   threshold           = 1
   treat_missing_data  = "notBreaching"
-  alarm_description   = "日次バッチ ${each.key} の成功ログが、稼働中の26時間続けて出ていない"
+  alarm_description   = "日次バッチ ${each.key} の成功ログが、稼働中の26時間続けて出ていない。Runbook: ${local.runbook_url}#common"
   alarm_actions       = [aws_sns_topic.alarms.arn]
   ok_actions          = [aws_sns_topic.alarms.arn]
   tags                = local.tags
