@@ -29,10 +29,14 @@ locals {
 
 # アプリが返した 5xx。ALB自身が返す503(ターゲット全滅=計画停止)とは別物で、
 # こちらは稼働中にしか出ない。1件でも出たら中身を見る必要がある。
+# staging は compose 再起動でデプロイするため、デプロイ中に一時的な 5xx が出る。
+# 5分×3回連続で超えたときだけ鳴らし、デプロイの瞬間ではなく続く障害に反応させる
+# （prod は1回で鳴らす。SOCAIAGENT-1094）。
 resource "aws_cloudwatch_metric_alarm" "target_5xx" {
   alarm_name          = "${var.project_name}-target-5xx"
   comparison_operator = "GreaterThanThreshold"
-  evaluation_periods  = 1
+  evaluation_periods  = 3
+  datapoints_to_alarm = 3
   metric_name         = "HTTPCode_Target_5XX_Count"
   namespace           = "AWS/ApplicationELB"
   period              = 300
@@ -47,10 +51,12 @@ resource "aws_cloudwatch_metric_alarm" "target_5xx" {
 }
 
 # 応答が遅い。体感で分かる前に気付くため。
+# target_5xx と同じ理由で、デプロイ中の一時的な遅延では鳴らさず5分×3回連続で鳴らす（SOCAIAGENT-1094）。
 resource "aws_cloudwatch_metric_alarm" "target_latency" {
   alarm_name          = "${var.project_name}-target-latency"
   comparison_operator = "GreaterThanThreshold"
-  evaluation_periods  = 2
+  evaluation_periods  = 3
+  datapoints_to_alarm = 3
   metric_name         = "TargetResponseTime"
   namespace           = "AWS/ApplicationELB"
   period              = 300
