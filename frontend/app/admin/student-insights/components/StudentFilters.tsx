@@ -40,6 +40,7 @@ export function StudentFilters({
     <Stack direction="row" useFlexGap spacing={2} mb={2} sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
       <TextField
         placeholder="氏名・メール・学校名で検索"
+        inputProps={{ 'aria-label': '氏名・メール・学校名で検索' }}
         value={query}
         onChange={(e) => onQueryChange(e.target.value)}
         sx={{ flex: '1 1 240px' }}
@@ -55,7 +56,7 @@ export function StudentFilters({
             onChange={(e) => onInactiveOnlyChange(e.target.checked)}
           />
         }
-        label={`最近${INACTIVE_DAYS}日間、活動がない生徒のみ`}
+        label={`最近${INACTIVE_DAYS}日間、活動がない学生のみ`}
         slotProps={{ typography: { variant: 'body2' } }}
         sx={{ minHeight: 44 }}
       />
@@ -66,7 +67,7 @@ export function StudentFilters({
             onChange={(e) => onLowMatchOnlyChange(e.target.checked)}
           />
         }
-        label={`マッチ度${LOW_MATCH_THRESHOLD}未満の応募がある生徒のみ`}
+        label={`適合度${LOW_MATCH_THRESHOLD}未満の応募がある学生のみ`}
         slotProps={{ typography: { variant: 'body2' } }}
         sx={{ minHeight: 44 }}
       />
@@ -77,7 +78,7 @@ export function StudentFilters({
             onChange={(e) => onResumeNeedsAttentionOnlyChange(e.target.checked)}
           />
         }
-        label="履歴書要対応の生徒のみ"
+        label="履歴書要対応の学生のみ"
         slotProps={{ typography: { variant: 'body2' } }}
         sx={{ minHeight: 44 }}
       />

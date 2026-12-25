@@ -6,6 +6,7 @@ package integration_test
 // 実行: cd Backend && go test ./test/integration/... -v
 
 import (
+	"Backend/internal/terms"
 	"bytes"
 	"encoding/json"
 	"net/http"
@@ -60,7 +61,7 @@ func newAuthController(t *testing.T, db *gorm.DB) *authcontrollers.AuthControlle
 	pendingRepo := repositories.NewPendingRegistrationRepository(db)
 	emailService := email.NewEmailService() // SMTP未設定時はログ出力のみ
 	authService := auth.NewAuthService(userRepo, pendingRepo, emailService)
-	return authcontrollers.NewAuthController(authService, "test-user-secret")
+	return authcontrollers.NewAuthController(authService, "test-user-secret", terms.Policy{})
 }
 
 // TestLogin_Integration は POST /api/auth/login の完全な統合フローを検証する
@@ -99,7 +100,7 @@ func TestLogin_Integration(t *testing.T) {
 			true, now, now,
 		))
 
-	// UpdateUser: LastLoginAt 更新
+	// TouchLastLogin: LastLoginAt 更新
 	mock.ExpectBegin()
 	mock.ExpectExec("UPDATE `users`").WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectCommit()

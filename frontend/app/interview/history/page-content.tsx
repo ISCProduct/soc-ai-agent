@@ -235,7 +235,7 @@ export default function PageContent() {
       <Box sx={{ display: 'flex', maxWidth: INTERVIEW_HISTORY_CONTENT_MAX_WIDTH, mx: 'auto', p: { xs: 2, md: 4 }, gap: 3, flexDirection: { xs: 'column', md: 'row' }, alignItems: 'flex-start' }}>
         {/* Session list */}
         <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography variant="h6" sx={{ fontWeight: 700, mb: 2 }}>練習の一覧</Typography>
+          <Typography variant="h6" component="h2" sx={{ fontWeight: 700, mb: 2 }}>練習の一覧</Typography>
           <VideoRetentionNote />
           {loading ? (
             <ListSkeleton rows={3} label="面接履歴を読み込み中" />
@@ -304,7 +304,7 @@ export default function PageContent() {
 
         {/* Detail panel */}
         <Box sx={{ width: { xs: '100%', md: 420 }, flexShrink: 0 }}>
-          <Typography variant="h6" sx={{ fontWeight: 700, mb: 2 }}>詳細・レポート</Typography>
+          <Typography variant="h6" component="h2" sx={{ fontWeight: 700, mb: 2 }}>詳細・レポート</Typography>
           {detailLoading ? (
             <PageLoading message="面接の詳細を読み込み中" fullScreen={false} />
           ) : detailError ? (

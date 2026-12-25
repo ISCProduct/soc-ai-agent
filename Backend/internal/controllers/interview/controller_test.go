@@ -735,7 +735,7 @@ func TestInterviewController_SendReport_NotFound(t *testing.T) {
 	c.SetParamValues("2")
 
 	svc := &mocks.InterviewServiceMock{}
-	svc.On("SendReportEmail", uint(1), uint(2)).Return(errors.New("report not found"))
+	svc.On("SendReportEmail", uint(1), uint(2)).Return(interview.ErrReportNotFound)
 	testsupport.AssertStatus(t, newInterviewController(svc).SendReport, c, http.StatusNotFound)
 }
 
@@ -748,7 +748,7 @@ func TestInterviewController_SendReport_GuestForbidden(t *testing.T) {
 	c.SetParamValues("2")
 
 	svc := &mocks.InterviewServiceMock{}
-	svc.On("SendReportEmail", uint(1), uint(2)).Return(errors.New("guest users cannot receive email reports"))
+	svc.On("SendReportEmail", uint(1), uint(2)).Return(interview.ErrGuestNoEmailReport)
 	testsupport.AssertStatus(t, newInterviewController(svc).SendReport, c, http.StatusForbidden)
 }
 

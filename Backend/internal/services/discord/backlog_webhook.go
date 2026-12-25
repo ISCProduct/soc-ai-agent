@@ -223,21 +223,26 @@ func truncate(s string, n int) string {
 }
 
 func (r *BacklogWebhookRelay) post(ctx context.Context, content string) error {
-	body, err := json.Marshal(map[string]any{
+	return postDiscordWebhook(ctx, r.http, r.webhookURL, map[string]any{
 		"username": "Backlog",
 		"content":  content,
 		// 課題名やコメントに @everyone などが含まれていても誰にも通知しない。
 		"allowed_mentions": map[string]any{"parse": []string{}},
 	})
+}
+
+// postDiscordWebhook は Discord の Webhook へ JSON を投稿する（Backlog 中継・アラーム中継で共用）。
+func postDiscordWebhook(ctx context.Context, client *http.Client, webhookURL string, payload map[string]any) error {
+	body, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.webhookURL, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, webhookURL, bytes.NewReader(body))
 	if err != nil {
 		return errors.New("discord 投稿のリクエスト作成に失敗しました")
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := r.http.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		// url.Error には Webhook URL（トークン入り）が含まれるので理由だけ残す。
 		var ue *url.Error

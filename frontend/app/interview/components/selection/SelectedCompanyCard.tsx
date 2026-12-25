@@ -77,7 +77,7 @@ export default function SelectedCompanyCard({
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
               <Typography sx={{ fontSize: 14 }}>❓</Typography>
               <Typography sx={{ fontSize: 13, color: UI.inkSoft }}>
-                {selectedPosition.questions}問（1問あたり約{Math.round(questionDurationSeconds / 60)}分）
+                質問数は回答に応じて変わります（1問あたり約{Math.round(questionDurationSeconds / 60)}分）
               </Typography>
             </Box>
           </Box>
@@ -93,7 +93,12 @@ export default function SelectedCompanyCard({
               {interviewCompany.name} の面接傾向
             </Typography>
           </Box>
-          {hintsLoading ? (
+          {interviewCompany.provisional ? (
+            // 企業名の入力中はヒントを読みに行かない（SOCAIAGENT-1030）。「まだありません」と誤解させない
+            <Typography sx={{ fontSize: 12, color: '#92400e' }}>
+              企業名が確定すると、面接傾向を表示します。
+            </Typography>
+          ) : hintsLoading ? (
             <ListSkeleton rows={2} rowHeight={56} label="企業情報を読み込み中..." />
           ) : hintsError ? (
             <ErrorState

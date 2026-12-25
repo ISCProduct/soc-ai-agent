@@ -10,3 +10,8 @@ output "task_definition_arn" {
 output "task_role_name" {
   value = aws_iam_role.task.name
 }
+
+# 呼び出し側でログのメトリクスフィルタ（prod/log_alarms.tf）を置くために使う
+output "log_group_name" {
+  value = aws_cloudwatch_log_group.this.name
+}

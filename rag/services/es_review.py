@@ -21,7 +21,7 @@ import os
 import re
 import time
 import unicodedata
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Generator, List, Optional, Tuple
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
@@ -39,6 +39,8 @@ logger = logging.getLogger("main")
 #   v5 でリライト経路では表示しない指摘出力を省いた(#1532)
 #   v6 で改善文の目標字数を数値で明示する。元より短いときと目標上限を
 #   超えたときは警告し、効果の無かった作り直しは呼ばない(#1606)
+#   v7 で字数超過の作り直しを最大1回にした。最初の改善文には今まで通り評価のフィードバックを渡す。
+#   評価と同時に作る案は、改善文の点数が下がったので採らなかった(SOCAIAGENT-1027)
 _PROMPT_VERSION = prompt_version("es_review")
 
 # 日本語の出力トークン見積もり。tiktoken(o200k_base)の実測レートは素材で大きく散る
@@ -84,8 +86,9 @@ _CHAR_LIMIT_RANGE = {
     "within": (0.85, 1.00),  # 「400字以内」: 超過不可
     "around": (0.90, 1.10),  # 「400字程度」: +10%まで許容
 }
-# 字数超過で改善文だけを作り直す上限回数(#1523)
-_MAX_CHAR_LIMIT_RETRIES = 2
+# 字数超過で改善文だけを作り直す上限回数(#1523)。
+# 2回目の作り直しは最悪時間を延ばすだけだったので1回にした(SOCAIAGENT-1027)
+_MAX_CHAR_LIMIT_RETRIES = 1
 
 _TOO_LONG_MESSAGE = "文章が長すぎて添削できませんでした。文字数を減らしてお試しください。"
 # 第1呼び出し(評価)の出力量はESの長さに依存しないため、ESを短くしても直らない。
@@ -641,7 +644,7 @@ def _length_instruction(char_limit: Optional[int], mode: str, source_chars: int)
     )
 
 
-def _run_es_review(
+def _iter_es_review(
         es_text: str,
         question_type: str,
         company_name: str,
@@ -651,7 +654,17 @@ def _run_es_review(
         char_limit: Optional[int] = None,
         char_limit_mode: str = "within",
         include_feedback_items: bool = True,
-) -> ESReviewResponse:
+        stream_evaluation: bool = False,
+) -> Generator[Tuple[str, ESReviewResponse], None, ESReviewResponse]:
+    """ES添削の本体。評価（第1呼び出し）→改善文（第2呼び出し）を直列で回す。
+
+    stream_evaluation=True のとき、評価が終わった時点で改善文を待たずに
+    ("evaluation", 評価だけの応答) を yield する（改善文は空）。呼び出し側は
+    これを先に画面へ出し、戻り値（完成した応答）で改善文を追える（SOCAIAGENT-1041）。
+    改善文の生成が失敗したときは、評価を yield 済みなら例外がそのまま呼び出し側へ
+    伝わる（評価は残し、改善側の失敗だけを伝えられる）。
+    stream_evaluation=False（既定）のときは何も yield せず、従来どおり完成した応答を返す。
+    """
     api_key = os.getenv("OPENAI_API_KEY")
     if not api_key:
         raise HTTPException(status_code=500, detail="OPENAI_API_KEY is required")
@@ -889,6 +902,40 @@ source_excerpt は【ES文章】内の連続した文章を正確に引用して
         )
         feedback = review.feedback
 
+        # 企業適合度・企業特化アドバイス・指摘項目は評価の出力だけで決まる（改善文には依存しない）。
+        # 改善文より先に画面へ出せるよう、改善文の生成前にまとめておく（SOCAIAGENT-1041）。
+        company_fit = review.company_fit_score
+        company_strategy = review_data.get("company_strategy")
+        if not has_company_context:
+            # #1524: 企業情報が無いときはモデルが値を返しても必ず null にする
+            company_fit = None
+            company_strategy = None
+        eval_fields: Dict[str, Any] = dict(
+            # 測れなかったスコアは null（5 で補わない。SOCAIAGENT-662）
+            specificity_score=review.specificity_score,
+            star_score=review.star_score,
+            company_fit_score=company_fit,
+            length_balance_score=review.length_balance_score,
+            feedback=feedback,
+            feedback_items=(
+                _parse_feedback_items(
+                    review_data.get("feedback_items"),
+                    es_text,
+                    include_company_fit=has_company_context,
+                )
+                if include_feedback_items
+                else []
+            ),
+            company_strategy=str(company_strategy) if company_strategy is not None else None,
+            company_context_source=company_context_source if has_company_context else "none",
+        )
+        # 評価だけ先に流す。改善文はこの後に生成して追う（受け入れ1・2）。
+        if stream_evaluation:
+            yield (
+                "evaluation",
+                ESReviewResponse(**eval_fields, improved_text="", usage=tally.to_model()),
+            )
+
         improved_data = _call_json_with_retry(
             client,
             improve_model,
@@ -999,32 +1046,10 @@ source_excerpt は【ES文章】内の連続した文章を正確に引用して
             else:
                 improved_length_satisfied = True
 
-        # 検証済みの値を使う（数値にできなければ null。5 で補わない。#1524、SOCAIAGENT-662）
-        company_fit = review.company_fit_score
-        company_strategy = review_data.get("company_strategy")
-        if not has_company_context:
-            # #1524: 企業情報が無いときはモデルが値を返しても必ず null にする
-            company_fit = None
-            company_strategy = None
+        # eval_fields は評価の yield と共用（企業適合度・企業特化アドバイス・指摘項目を含む）
         return ESReviewResponse(
-            # 測れなかったスコアは null（5 で補わない。SOCAIAGENT-662）
-            specificity_score=review.specificity_score,
-            star_score=review.star_score,
-            company_fit_score=company_fit,
-            length_balance_score=review.length_balance_score,
-            feedback=feedback,
-            feedback_items=(
-                _parse_feedback_items(
-                    review_data.get("feedback_items"),
-                    es_text,
-                    include_company_fit=has_company_context,
-                )
-                if include_feedback_items
-                else []
-            ),
+            **eval_fields,
             improved_text=improved_text,
-            company_strategy=str(company_strategy) if company_strategy is not None else None,
-            company_context_source=company_context_source if has_company_context else "none",
             star=_parse_star(improved_data.get("star")),
             improved_text_length=improved_length,
             char_limit_satisfied=(
@@ -1040,3 +1065,38 @@ source_excerpt は【ES文章】内の連続した文章を正確に引用して
         # 例外の本文は ES 本文を含みうるので、応答にもログにも出さない（SOCAIAGENT-701）
         logger.warning("es review failed error=%s", type(exc).__name__)
         raise HTTPException(status_code=500, detail="ES review failed") from exc
+
+
+def _run_es_review(
+        es_text: str,
+        question_type: str,
+        company_name: str,
+        context_docs: List[str],
+        company_context_source: str = "none",
+        tech_stack: str = "",
+        char_limit: Optional[int] = None,
+        char_limit_mode: str = "within",
+        include_feedback_items: bool = True,
+) -> ESReviewResponse:
+    """非ストリーム経路。評価→改善文を最後まで回し、完成した応答を返す（従来の振る舞い）。
+
+    ES添削の `/es/review`・ESリライトの両方がここを通る。_iter_es_review を
+    stream_evaluation=False で駆動するだけなので、途中の yield は発生しない。
+    """
+    gen = _iter_es_review(
+        es_text=es_text,
+        question_type=question_type,
+        company_name=company_name,
+        context_docs=context_docs,
+        company_context_source=company_context_source,
+        tech_stack=tech_stack,
+        char_limit=char_limit,
+        char_limit_mode=char_limit_mode,
+        include_feedback_items=include_feedback_items,
+        stream_evaluation=False,
+    )
+    try:
+        while True:
+            next(gen)
+    except StopIteration as stop:
+        return stop.value

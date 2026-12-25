@@ -150,7 +150,7 @@ func (r *ScoutRepository) ListByCompany(companyID uint, limit, offset int) ([]mo
 		return nil, 0, err
 	}
 	items := []models.Scout{}
-	err := q.Order("id DESC").Limit(limit).Offset(offset).Find(&items).Error
+	err := q.Preload("JobPosition").Order("id DESC").Limit(limit).Offset(offset).Find(&items).Error
 	return items, total, err
 }
 
@@ -161,7 +161,7 @@ func (r *ScoutRepository) ListByUser(userID uint, limit, offset int) ([]models.S
 		return nil, 0, err
 	}
 	items := []models.Scout{}
-	err := q.Order("id DESC").Limit(limit).Offset(offset).Find(&items).Error
+	err := q.Preload("JobPosition").Order("id DESC").Limit(limit).Offset(offset).Find(&items).Error
 	return items, total, err
 }
 
@@ -300,10 +300,32 @@ func (r *ScoutRepository) BlockCompany(userID, companyID uint) error {
 	return r.db.Clauses(clause.OnConflict{DoNothing: true}).Create(&b).Error
 }
 
-func (r *ScoutRepository) ListBlockedCompanyIDs(userID uint) ([]uint, error) {
-	ids := []uint{}
-	err := r.db.Model(&models.ScoutCompanyBlock{}).
-		Where("user_id = ?", userID).
-		Pluck("company_id", &ids).Error
-	return ids, err
+// ListBlockedCompanies は学生本人のブロックを、企業名つきでブロックした順に返す（SOCAIAGENT-1019）。
+// 企業の列は名前だけを読む。企業の行が無いブロックも落とさず、名前を空で返す。
+func (r *ScoutRepository) ListBlockedCompanies(ctx context.Context, userID uint) ([]repository.BlockedCompany, error) {
+	var rows []struct {
+		CompanyID uint
+		Name      *string
+	}
+	err := r.db.WithContext(ctx).
+		Table("scout_company_blocks AS b").
+		Select("b.company_id AS company_id, c.name AS name").
+		// 論理削除した企業も、行が無いときと同じく名前を空にする（画面では「退会した企業」。SOCAIAGENT-1019 のレビュー）。
+		// Table と生の JOIN なので、GORM の論理削除の条件は自動では付かない
+		Joins("LEFT JOIN companies AS c ON c.id = b.company_id AND c.deleted_at IS NULL").
+		Where("b.user_id = ?", userID).
+		Order("b.id ASC").
+		Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	out := make([]repository.BlockedCompany, 0, len(rows))
+	for _, row := range rows {
+		name := ""
+		if row.Name != nil {
+			name = *row.Name
+		}
+		out = append(out, repository.BlockedCompany{ID: row.CompanyID, Name: name})
+	}
+	return out, nil
 }

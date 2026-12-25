@@ -304,12 +304,17 @@ type InterviewSessionResponse struct {
 	Status            string     `json:"status"`
 	Language          string     `json:"language"`
 	InterviewerGender string     `json:"interviewer_gender"`
+	CompanyName       string     `json:"company_name"`
+	Position          string     `json:"position"`
 	StartedAt         *time.Time `json:"started_at,omitempty"`
 	EndedAt           *time.Time `json:"ended_at,omitempty"`
 	EstimatedCostUSD  float64    `json:"estimated_cost_usd"`
 	TemplateVersion   string     `json:"template_version"`
 	CreatedAt         time.Time  `json:"created_at"`
 	UpdatedAt         time.Time  `json:"updated_at"`
+	// StudentName は管理者向けの一覧（ListAllSessionsAdmin）だけが入れる。ほかの経路では空で、JSON に出ない。
+	StudentName  string `json:"user_name,omitempty"`
+	StudentEmail string `json:"user_email,omitempty"`
 }
 
 type InterviewDetailResponse struct {
@@ -433,6 +438,8 @@ func toSessionResponse(session *models.InterviewSession) *InterviewSessionRespon
 		Status:            session.Status,
 		Language:          lang,
 		InterviewerGender: gender,
+		CompanyName:       session.CompanyName,
+		Position:          session.Position,
 		StartedAt:         session.StartedAt,
 		EndedAt:           session.EndedAt,
 		EstimatedCostUSD:  session.EstimatedCostUSD,

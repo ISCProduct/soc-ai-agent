@@ -1,6 +1,7 @@
 import { formatDate, formatDateTime } from '@/lib/i18n/format'
 import { authService } from '../auth/index'
 import { fetchWithTimeout, LIST_FETCH_TIMEOUT_MS } from '../fetch-timeout'
+import { UserFacingApiError } from '../user-facing-error'
 import { extractApiErrorMessage, InterviewCapacityError } from '../interview/utils'
 
 /** 発話保存のタイムアウト。再試行前提なので一覧系より短くする（#1476） */
@@ -125,7 +126,11 @@ export function interviewSessionTitle(session: Pick<InterviewSession, 'company_n
  */
 export function interviewTrendAxisLabels(points: Array<Pick<InterviewTrendPoint, 'created_at'>>): string[] {
   const valid = (iso: string) => iso !== '' && !Number.isNaN(new Date(iso).getTime())
-  const day = (iso: string) => formatDate(iso, { month: 'numeric', day: 'numeric', timeZone: 'Asia/Tokyo' })
+  // 年をまたぐ履歴だけ年も付ける（同じ月日を見分けるため）。1 年に収まるなら月/日だけ。
+  const years = new Set(points.filter((p) => valid(p.created_at)).map((p) => formatDate(p.created_at, { year: 'numeric', timeZone: 'Asia/Tokyo' })))
+  const withYear = years.size > 1
+  const day = (iso: string) =>
+    formatDate(iso, { ...(withYear ? { year: 'numeric' as const } : {}), month: 'numeric', day: 'numeric', timeZone: 'Asia/Tokyo' })
   const days = points.map((p) => (valid(p.created_at) ? day(p.created_at) : null))
   const perDay = new Map<string, number>()
   for (const d of days) if (d) perDay.set(d, (perDay.get(d) ?? 0) + 1)
@@ -231,6 +236,24 @@ export const interviewApi = {
   },
 
   /**
+   * ページを離れるとき（pagehide）に面接を終了させる（SOCAIAGENT-1061）。
+   * keepalive でページが閉じても送り切る。認証は Cookie を middleware が X-User-Token に載せ替えるので、
+   * 同一オリジンで Cookie を送る。sendBeacon はヘッダーを付けられないので使わない。
+   * 応答は待たない（離脱中は受け取れない）。届かなかった分はサーバーの定期処理が閉じる。
+   */
+  finishSessionKeepalive(sessionId: number, userId: number): void {
+    const headers = new Headers(authService.getUserFetchHeaders())
+    headers.set('Content-Type', 'application/json')
+    fetch(`/api/bff/interviews/${sessionId}/finish`, {
+      method: 'POST',
+      keepalive: true,
+      credentials: 'same-origin',
+      headers,
+      body: JSON.stringify({ user_id: userId }),
+    }).catch(() => {})
+  },
+
+  /**
    * 学生の発話を保存する。半開きの接続で固まると面接ターンごと止まるため、必ずタイムアウトを付ける。
    * サーバーが受け付けるのは role=user だけ(#1969)。面接官の発話は /start-turn・/turn の中で
    * サーバーが保存する。
@@ -261,7 +284,8 @@ export const interviewApi = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ user_id: userId }),
     })
-    if (!res.ok) throw new Error(extractApiErrorMessage(await res.text()))
+    // 400（未終了）を呼び出し側が status で見分けられるようにする（SOCAIAGENT-1064）
+    if (!res.ok) throw new UserFacingApiError(extractApiErrorMessage(await res.text()), res.status)
   },
 
   async listPlayback(sessionId: number): Promise<InterviewPlayback> {

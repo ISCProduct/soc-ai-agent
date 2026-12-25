@@ -1,7 +1,6 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { useRouter } from 'next/navigation'
 import {
   Alert,
   Box,
@@ -22,7 +21,8 @@ import { PageContainer } from '@/components/admin/PageContainer'
 import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ListSkeleton } from '@/components/common/ListSkeleton'
-import { companyAuthService } from '@/lib/company/auth'
+import { useCompanyPortalAuth } from '@/lib/company/use-company-portal-auth'
+import { CompanyPortalAuthError } from '@/components/company-portal/CompanyPortalAuthError'
 import {
   companyInterviewQuestionService,
   type CompanyInterviewQuestion,
@@ -38,7 +38,6 @@ const EMPTY_FORM: CompanyInterviewQuestionInput = {
 }
 
 export default function CompanyPortalInterviewQuestionsPage() {
-  const router = useRouter()
   const [loading, setLoading] = useState(true)
   const [isOwner, setIsOwner] = useState(false)
   const [questions, setQuestions] = useState<CompanyInterviewQuestion[]>([])
@@ -66,24 +65,13 @@ export default function CompanyPortalInterviewQuestionsPage() {
     }
   }, [])
 
+  const auth = useCompanyPortalAuth()
+  const me = auth.status === 'ready' ? auth.me : null
   useEffect(() => {
-    const stored = companyAuthService.getStoredUser()
-    if (!stored) {
-      router.replace('/company-portal/sign-in')
-      return
-    }
-    companyAuthService
-      .fetchMe()
-      .then((me) => {
-        setIsOwner(me.role === 'owner')
-        return load()
-      })
-      .catch(() => {
-        companyAuthService.logout()
-        router.replace('/company-portal/sign-in')
-        setLoading(false)
-      })
-  }, [router, load])
+    if (!me) return
+    setIsOwner(me.role === 'owner')
+    void load()
+  }, [me, load])
 
   const openCreate = () => {
     setEditingId(null)
@@ -136,6 +124,17 @@ export default function CompanyPortalInterviewQuestionsPage() {
     } catch (error) {
       setDeleteError((error instanceof Error && error.message) || '面接質問を削除できませんでした')
     }
+  }
+
+  if (auth.status === 'error') {
+    return (
+      <PageContainer maxWidth={960}>
+        <Typography variant="h4" component="h1" fontWeight="bold" sx={{ mb: 3 }}>
+          面接質問
+        </Typography>
+        <CompanyPortalAuthError message={auth.message} retry={auth.retry} />
+      </PageContainer>
+    )
   }
 
   return (

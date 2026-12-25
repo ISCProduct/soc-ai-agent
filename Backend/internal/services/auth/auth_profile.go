@@ -1,7 +1,9 @@
 package auth
 
 import (
+	"Backend/domain/repository"
 	"Backend/internal/config"
+	"Backend/internal/models"
 	"Backend/internal/services/shared"
 	"context"
 	"crypto/rand"
@@ -16,6 +18,9 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
+// ErrUserNotFound は対象のユーザーが存在しないことを表す。controller で 404 にする。
+var ErrUserNotFound = errors.New("user not found")
+
 // GetUser ユーザー情報取得
 func (s *AuthService) GetUser(userID uint) (*AuthResponse, error) {
 	user, err := s.userRepo.GetUserByID(userID)
@@ -23,7 +28,7 @@ func (s *AuthService) GetUser(userID uint) (*AuthResponse, error) {
 		return nil, fmt.Errorf("failed to get user: %w", err)
 	}
 	if user == nil {
-		return nil, errors.New("user not found")
+		return nil, ErrUserNotFound
 	}
 
 	resp := &AuthResponse{
@@ -57,32 +62,44 @@ func (s *AuthService) UpdateProfile(req UpdateProfileRequest) (*AuthResponse, er
 		return nil, fmt.Errorf("failed to get user: %w", err)
 	}
 	if user == nil {
-		return nil, errors.New("user not found")
+		return nil, ErrUserNotFound
 	}
 
+	// 書くのは、このリクエストで決まった項目だけ（SOCAIAGENT-968）。空の名前・志望区分は「変えない」なので書かない。
+	// 読んだ時点の値で書き戻すと、その間に管理画面で直した名前などを消してしまう。
+	changes := repository.ProfileChanges{
+		SchoolName:               &req.SchoolName, // 空文字でも、送られた学校名をそのまま保存する
+		CertificationsAcquired:   &req.CertificationsAcquired,
+		CertificationsInProgress: &req.CertificationsInProgress,
+	}
 	if req.Name != "" {
-		user.Name = req.Name
+		changes.Name = &req.Name
 	}
 	if req.TargetLevel != "" {
-		user.TargetLevel = req.TargetLevel
+		changes.TargetLevel = &req.TargetLevel
 	}
-	// Always persist the provided school name, even when it is an empty string.
-	user.SchoolName = req.SchoolName
 	// 一時的な DB エラーで在学生の school_id を消さない。消すと担当校の教員の一覧から
 	// 黙って外れる。解決を試みられたときだけ反映する（ゲスト昇格と同じ方針 / #1675）。
-	if schoolID, err := s.resolveSchoolID(req.SchoolName, user.OrganizationID); err == nil {
+	// 学校名が変わっていないときは触らない。ドメインで決まった所属（SOCAIAGENT-989）を、
+	// 名前の再解決（一致しなければ nil）で消さないため。
+	nameUnchanged := user.SchoolID != nil && req.SchoolName == user.SchoolName
+	if schoolID, err := s.resolveSchoolID(req.SchoolName, user.OrganizationID); err == nil && !nameUnchanged && !s.domainManagedSchool(req.SchoolName, user) {
 		if schoolID == nil {
 			log.Printf("[Auth] school_id unresolved on profile update: user=%d organization=%d name=%q",
 				user.ID, user.OrganizationID, req.SchoolName)
 		}
-		user.SchoolID = schoolID
+		changes.SetSchoolID, changes.SchoolID = true, schoolID
 	}
-	user.CertificationsAcquired = req.CertificationsAcquired
-	user.CertificationsInProgress = req.CertificationsInProgress
 
-	if err := s.userRepo.UpdateUser(user); err != nil {
+	saved, err := s.userRepo.UpdateProfile(context.Background(), user.ID, changes)
+	if err != nil {
 		return nil, fmt.Errorf("failed to update user: %w", err)
 	}
+	if !saved {
+		return nil, ErrUserNotFound
+	}
+	// 応答は、書いた内容と同じ changes から作る（書いた値と応答の食い違いを作らない）
+	changes.ApplyTo(user)
 
 	// 資格情報はスカウト検索のベクトル化対象に含まれるため、
 	// 希望条件の保存だけでなくプロフィール更新でもインデックスを同期する (#1094)
@@ -130,8 +147,13 @@ func (s *AuthService) RequestPasswordReset(email string) error {
 	user.PasswordResetTokenHash = &tokenHash
 	user.PasswordResetExpiresAt = &expiresAt
 
-	if err := s.userRepo.UpdateUser(user); err != nil {
+	saved, err := s.userRepo.SetPasswordResetToken(context.Background(), user.ID, tokenHash, expiresAt)
+	if err != nil {
 		return fmt.Errorf("failed to update user: %w", err)
+	}
+	if !saved {
+		// 読んだ後に退会した。存在しないときと同じく成功を返し、メールは送らない
+		return nil
 	}
 
 	appURL := config.AppURL()
@@ -175,18 +197,18 @@ func (s *AuthService) ResetPassword(token, newPassword string) error {
 		return fmt.Errorf("failed to hash password: %w", err)
 	}
 
-	user.Password = string(hashedPassword)
-	user.PasswordResetTokenHash = nil
-	user.PasswordResetExpiresAt = nil
 	// 管理者トークンも失効させる(#1155)。リフレッシュトークンだけ失効させても、
 	// 管理者トークンは TTL 切れまで使えてしまい「漏洩に気づいてパスワードを変えた」が効かない。
 	// Go から書き、Go から読む（loc=Local と MySQL の session TZ の差に依存しない）
+	// トークンが一致し期限内の行に限って書く。読んだ後に使われた・替わったトークンでは確定しない（SOCAIAGENT-968）
 	now := time.Now()
-	user.AdminTokenNotBefore = &now
-	user.UserTokenNotBefore = &now
-
-	if err := s.userRepo.UpdateUser(user); err != nil {
+	completed, err := s.userRepo.CompletePasswordReset(context.Background(), user.ID,
+		hashPasswordResetToken(token), string(hashedPassword), now)
+	if err != nil {
 		return err
+	}
+	if !completed {
+		return ErrPasswordResetTokenInvalid
 	}
 
 	// パスワード変更時は全端末のリフレッシュトークンを失効させる (#616)
@@ -202,4 +224,17 @@ func (s *AuthService) ResetPassword(token, newPassword string) error {
 func hashPasswordResetToken(plain string) string {
 	sum := sha256.Sum256([]byte(plain))
 	return hex.EncodeToString(sum[:])
+}
+
+// domainManagedSchool は、申告された学校名が、メールのドメインで所属を決める学校か。
+// 自己申告で別の学校の契約プランへ切り替えられるのを防ぐ（SOCAIAGENT-989）。いま入っている学校は除く。
+func (s *AuthService) domainManagedSchool(name string, user *models.User) bool {
+	if s.schoolRepo == nil || name == "" {
+		return false
+	}
+	school, err := s.schoolRepo.FindByName(name, user.OrganizationID)
+	if err != nil || school == nil || len(school.EmailDomainList()) == 0 {
+		return false
+	}
+	return user.SchoolID == nil || *user.SchoolID != school.ID
 }

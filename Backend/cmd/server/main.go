@@ -28,6 +28,7 @@ import (
 	"Backend/internal/infrastructure/redisx"
 	"Backend/internal/logger"
 	"Backend/internal/middleware"
+	"Backend/internal/models"
 	"Backend/internal/observability"
 	"Backend/internal/openai"
 	"Backend/internal/queue"
@@ -42,6 +43,7 @@ import (
 	"Backend/internal/services/application"
 	assessmentsvc "Backend/internal/services/assessment"
 	"Backend/internal/services/auth"
+	calendarsvc "Backend/internal/services/calendar"
 	"Backend/internal/services/chat"
 	"Backend/internal/services/company"
 	"Backend/internal/services/companyauth"
@@ -84,6 +86,7 @@ import (
 	"Backend/internal/services/training/scorerexport"
 	"Backend/internal/services/userpreference"
 	"Backend/internal/services/videoretention"
+	"Backend/internal/terms"
 	"Backend/internal/usagectx"
 	"context"
 	"log"
@@ -320,7 +323,8 @@ func main() {
 	authService.SetResendLimiter(middleware.VerificationResendEmailRateLimiter)
 	skillScoreService := skillscore.NewSkillScoreService(skillScoreRepo)
 	githubService := github.NewGitHubService(githubRepo, skillScoreService, aiClient)
-	oauthService := oauth.NewOAuthService(userRepo, oauthConfig, githubService)
+	termsPolicy := terms.FromEnvironment()
+	oauthService := oauth.NewOAuthService(userRepo, oauthConfig, githubService, termsPolicy)
 	oauthService.SetRefreshTokenService(refreshTokenService)
 	chatService := chat.NewChatService(aiClient, questionWeightRepo, chatMessageRepo, userWeightScoreRepo, aiGeneratedQuestionRepo, predefinedQuestionRepo, jobCategoryRepo, userRepo, userEmbeddingRepo, jobEmbeddingRepo, phaseRepo, progressRepo, sessionValidationRepo, conversationContextRepo)
 	chatService.SetGrowthRecorder(growthRecorder)
@@ -390,7 +394,6 @@ func main() {
 		aiClient,
 		nil,
 	)
-	analysisService.SetSubjectReader(subjectReader) // 直近の発言を外の LLM へ送る前に、同じ辞書で伏字にする
 	interviewService := interview.NewInterviewService(interviewSessionRepo, interviewUtteranceRepo, interviewReportRepo, userRepo, emailService, aiClient, realtimeUsageService)
 	// 保存先は採点フラグと別に置く。フラグを切ったあとも、保存済みの結果を管理者が読めるようにする。
 	shadowStore := repositories.NewInterviewShadowScoreRepository(db)
@@ -473,7 +476,7 @@ func main() {
 	oauthService.SetTenantBinder(tenantBinder)
 	// ルートでのログインを学園のサブドメインへ受け渡すコードも、OAuth と同じ保管先に置く（SOCAIAGENT-988）
 	oauthCodes := auth.NewOAuthCodeStore(rdb)
-	authController := authcontrollers.NewAuthController(authService, cfg.UserSecret)
+	authController := authcontrollers.NewAuthController(authService, cfg.UserSecret, termsPolicy)
 	authController.SetOAuthCodeStore(oauthCodes)
 	oauthController := authcontrollers.NewOAuthController(oauthService, organizationService, oauthCodes)
 	chatController := chatcontrollers.NewChatController(chatService, matchingService, analysisService, userRepo, emailService)
@@ -561,6 +564,7 @@ func main() {
 	authService.SetDeletionService(userDeletionService)
 	adminOrganizationController := admincontrollers.NewAdminOrganizationController(organizationService)
 	adminSchoolController := admincontrollers.NewAdminSchoolController(schoolService)
+	adminSchoolController.SetOrganizationService(organizationService)
 	// 掲載申請の審査キュー (#1507)。申請テーブルと承認リスト(school_company_approvals)を束ねる。
 	adminSchoolAppController := admincontrollers.NewAdminSchoolApplicationController(
 		schoolapproval.NewReviewService(repositories.NewSchoolCompanyApplicationRepository(db)),
@@ -615,7 +619,7 @@ func main() {
 	if qClient != nil {
 		companyUserService.SetJobEnqueuer(qClient)
 	}
-	companyAuthController := companycontrollers.NewCompanyAuthController(companyUserService)
+	companyAuthController := companycontrollers.NewCompanyAuthController(companyUserService, termsPolicy)
 	companyPortalController := companycontrollers.NewCompanyPortalController(companyUserService)
 	adminCompanyUserController := companycontrollers.NewAdminCompanyUserController(companyUserService)
 	releaseNoteService := release.NewReleaseNoteService(repositories.NewReleaseNoteRepository(db), userRepo, aiClient)
@@ -633,6 +637,14 @@ func main() {
 	// 取りこぼし（保存直後の送信の失敗・デプロイや OOM でのプロセス停止）を拾い直す。
 	safego.Every(30*time.Second, false, calendarSyncService.RunPending)
 	googleCalendarController := schedulecontrollers.NewGoogleCalendarController(calendarSyncService)
+	// 面接官のカレンダー連携（SOCAIAGENT-923）。コールバックは学生の連携と同じで、state で振り分ける。
+	// Microsoft は運営用の Entra テナントができてから Provider を足す。
+	calendarProviders := map[string]calendarsvc.Provider{}
+	if oauthConfig.GoogleCalendarCompany.ClientID != "" {
+		calendarProviders[models.CalendarProviderGoogle] = calendarsvc.NewGoogleProvider(oauthConfig.GoogleCalendarCompany)
+	}
+	calendarConnectionService := calendarsvc.NewConnectionService(repositories.NewCalendarConnectionRepository(db), calendarProviders, config.TokenEncryptionKey())
+	googleCalendarController.SetCompanyCallback(calendarConnectionService)
 	scheduleController := schedulecontrollers.NewScheduleController(scheduleService)
 	esReviewController := escontrollers.NewESReviewController(aiClient)
 	// ES添削の結果を履歴として残し、前回との差分とスコア連携を行う(#1531)。
@@ -671,6 +683,7 @@ func main() {
 	studentSearchRepo := repositories.NewStudentSearchRepository(db)
 	companyStudentTagRepo := repositories.NewCompanyStudentTagRepository(db)
 	studentSemanticClient := hr.NewStudentSemanticClient()
+	studentSemanticClient.SetUsageReporter(aiClient) // 埋め込みの使用量を記録する（SOCAIAGENT-1082）
 	hrStudentAnalysisService.SetIdentityRevealer(studentSearchRepo)
 	// スカウト状態の一括付与にも使う（送信・テンプレートは後段で同じ repo を使う）
 	scoutRepo := repositories.NewScoutRepository(db)
@@ -688,6 +701,7 @@ func main() {
 	userPreferenceController := usercontrollers.NewUserPreferenceController(userpreference.NewService(userPreferenceRepo), scoutIndexSyncer, industryRepo)
 	integratedProfileController := usercontrollers.NewIntegratedProfileController(crossFeatureService, interviewSessionRepo, resumeRepo)
 	entitlementController := usercontrollers.NewEntitlementController(organizationService)
+	entitlementController.SetSchoolService(schoolService)
 	scoreValidationRepo := repositories.NewScoreValidationRepository(db)
 	scoreValidationService := admin.NewScoreValidationService(scoreValidationRepo)
 	scoreValidationController := admincontrollers.NewAdminScoreValidationController(scoreValidationService)
@@ -706,6 +720,8 @@ func main() {
 
 	// APIルートグループ
 	api := e.Group("/api")
+	routes.SetupTermsRoutes(e, api, termsPolicy, repositories.NewTermsConsentRepository(db),
+		cfg.UserSecret, userDeletionService, organizationService, cfg.CompanyUserSecret, companyUserRepo)
 
 	// ルーティング設定
 	routes.SetupAuthRoutes(api, authController, oauthController, cfg.UserSecret, userDeletionService, organizationService)
@@ -774,6 +790,7 @@ func main() {
 	routes.SetupPortfolioRoutes(api, portfoliocontrollers.NewController(portfoliosvc.NewService(repositories.NewPortfolioRepository(db), repositories.NewUserWeightScoreRepository(db))), cfg.UserSecret, userDeletionService, organizationService)
 	routes.SetupNotificationRoutes(api, notificationcontrollers.NewController(notificationService), cfg.UserSecret, userDeletionService, organizationService)
 	routes.SetupGoogleCalendarRoutes(api, googleCalendarController, cfg.UserSecret, userDeletionService, organizationService)
+	routes.SetupCompanyCalendarRoutes(api, companycontrollers.NewCompanyPortalCalendarController(calendarConnectionService), cfg.CompanyUserSecret, companyUserRepo)
 	routes.SetupApplicationRoutes(api, appController, hrStudentAnalysisController, cfg.UserSecret, userDeletionService, organizationService)
 	// 企業ポータルのダッシュボードと応募者管理 (#1320)。
 	// 応募・求人・学生の集計はそれぞれ既存のリポジトリを使い、新しいテーブルは作らない。
@@ -781,6 +798,11 @@ func main() {
 		appService, companyRepo, studentSearchRepo,
 	)
 	companyPortalApplicationController.SetSelection(selectionService)
+	// 面接の日程調整（SOCAIAGENT-923）。面接官の空き時間から候補を作り、学生が選んだら予定と面接（911）を作る。
+	schedulingService := calendarsvc.NewSchedulingService(calendarConnectionService, repositories.NewSchedulingRepository(db),
+		appStatusRepo, companyUserRepo, companyRepo, selectionService, notificationService)
+	routes.SetupSchedulingRoutes(api, schedulecontrollers.NewSchedulingController(schedulingService),
+		cfg.CompanyUserSecret, companyUserRepo, cfg.UserSecret, userDeletionService, organizationService)
 	// 企業ポータルの求人管理 (#1321)。既存の CompanyRepository を使い、新しいテーブルは作らない。
 	companyPortalJobController := companycontrollers.NewCompanyPortalJobController(
 		companyportal.NewJobService(companyRepo),
@@ -862,7 +884,7 @@ func main() {
 	// 共有シークレットのみで認証する(#861)
 	api.POST("/admin/whats-new/ingest", releaseNoteController.Ingest, routes.EchoStaticSecretAuth(cfg.ServiceSecret))
 
-	startMaintenanceJobs(crawlService, userDeletionService, notificationService, pendingRegistrationRepo, refreshTokenRepo, companyUserRefreshRepo, scoreValidationService, apiCallLogRepo, contactInquiryRepo, videoretention.NewPurger(videoRepo, s3UploadService), videoUploadSweeper(videoRepo, s3UploadService))
+	startMaintenanceJobs(crawlService, userDeletionService, notificationService, pendingRegistrationRepo, refreshTokenRepo, companyUserRefreshRepo, scoreValidationService, apiCallLogRepo, contactInquiryRepo, videoretention.NewPurger(videoRepo, s3UploadService), videoUploadSweeper(videoRepo, s3UploadService), interviewService)
 
 	startServer(e, cfg.ServerPort, interviewService, queueServer, crawlService)
 }

@@ -1,7 +1,11 @@
 """空白だけの職種・本文と context_type の上限（SOCAIAGENT-773）。"""
-from unittest.mock import MagicMock
+import asyncio
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from fastapi import BackgroundTasks
+
+from tests.async_helpers import constant_embed
 
 from models import CompanyContextRequest, CompanyHintsRequest, CompanyHintsResponse, ESReviewRequest, ReviewRequest
 
@@ -21,7 +25,7 @@ def test_hints_position_blank_equals_empty(monkeypatch, blank):
         return "k"
 
     monkeypatch.setattr(company_router, "build_cache_key", capture)
-    monkeypatch.setattr(main, "get_cached_context", lambda *args, **kwargs: None)
+    monkeypatch.setattr(main, "get_cached_context", AsyncMock(return_value=None))
     monkeypatch.setattr(main, "ALLOW_WEB_SEARCH_FALLBACK", False)
     monkeypatch.setattr(
         main,
@@ -29,8 +33,8 @@ def test_hints_position_blank_equals_empty(monkeypatch, blank):
         lambda *args, **kwargs: CompanyHintsResponse(style_tags=[], top_questions=[]),
     )
 
-    company_router.company_hints(CompanyHintsRequest(company_name="a", position=blank))
-    company_router.company_hints(CompanyHintsRequest(company_name="a", position=""))
+    asyncio.run(company_router.company_hints(CompanyHintsRequest(company_name="a", position=blank), BackgroundTasks()))
+    asyncio.run(company_router.company_hints(CompanyHintsRequest(company_name="a", position=""), BackgroundTasks()))
 
     assert len(seen) == 4
     roles_blank = [args[2] for args in seen[:2]]
@@ -122,7 +126,7 @@ def test_context_type_normalizes_to_job_fetch(client, monkeypatch, context_type)
     def record_upsert(**kwargs):
         sources.append(kwargs["source"])
 
-    monkeypatch.setattr(main, "embed_texts", lambda docs: [[0.1] for _ in docs])
+    monkeypatch.setattr(main, "embed_texts", constant_embed())
     monkeypatch.setattr(company_router, "upsert_by_doc_type", record_upsert)
 
     response = client.post(

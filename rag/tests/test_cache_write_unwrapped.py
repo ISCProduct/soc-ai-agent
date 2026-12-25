@@ -1,9 +1,13 @@
 """永続キャッシュにはリクエスト固有ノンスを含めない(#1604)。"""
+import asyncio
 import re
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import main
 import pytest
+from fastapi import BackgroundTasks
+
+from tests.async_helpers import async_fn_from_sync, constant_embed, make_run_async_stub
 
 from models import CompanyHintsRequest, ESReviewRequest, ReviewRequest
 
@@ -19,11 +23,11 @@ def _assert_unwrapped(docs: list[str]) -> None:
 def _cache_recorder(monkeypatch) -> list[tuple]:
     writes: list[tuple] = []
 
-    def record(cache_key: str, docs: list[str], **kwargs) -> None:
+    def record(cache_key: str, docs: list[str], *args, **kwargs) -> None:
         _assert_unwrapped(docs)
-        writes.append((cache_key, docs, kwargs))
+        writes.append((cache_key, docs, {**dict(zip(("source", "doc_type", "context_type"), args)), **kwargs}))
 
-    monkeypatch.setattr(main, "set_cached_context", record, raising=False)
+    monkeypatch.setattr(main, "set_cached_context", async_fn_from_sync(record), raising=False)
     return writes
 
 
@@ -32,10 +36,12 @@ def test_es_review_cache_writes_unwrapped_context(monkeypatch, source: str) -> N
     from routers.es import es_review
 
     writes = _cache_recorder(monkeypatch)
-    monkeypatch.setattr(main, "get_cached_context", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr(main, "get_cached_context", AsyncMock(return_value=[]))
     monkeypatch.setattr(main, "ALLOW_WEB_SEARCH_FALLBACK", source == "web_search")
     monkeypatch.setattr(
-        main, "_run_async", lambda *_args, **_kwargs: _EXTERNAL_CONTEXT
+        main,
+        "_run_async",
+        make_run_async_stub(default_return=_EXTERNAL_CONTEXT),
     )
     monkeypatch.setattr(main, "_run_es_review", lambda **_kwargs: MagicMock())
 
@@ -54,13 +60,15 @@ def test_resume_context_cache_writes_unwrapped_context(monkeypatch, source: str)
     from services.context import _gather_context
 
     writes = _cache_recorder(monkeypatch)
-    monkeypatch.setattr(main, "get_cached_context", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr(main, "get_cached_context", AsyncMock(return_value=[]))
     monkeypatch.setattr(main, "USE_DEEP_RESEARCH", source == "deep_research")
     monkeypatch.setattr(main, "STRICT_DEEP_RESEARCH", False)
     monkeypatch.setattr(main, "ALLOW_WEB_SEARCH_FALLBACK", source == "web_search")
     monkeypatch.setattr(main, "run_deep_research", lambda *_args: _EXTERNAL_CONTEXT)
     monkeypatch.setattr(
-        main, "_run_async", lambda *_args, **_kwargs: _EXTERNAL_CONTEXT
+        main,
+        "_run_async",
+        make_run_async_stub(default_return=_EXTERNAL_CONTEXT),
     )
 
     request = ReviewRequest(
@@ -82,13 +90,22 @@ def test_company_hints_cache_writes_unwrapped_context(monkeypatch, source: str) 
     monkeypatch.setattr(
         main, "_parse_hints_from_text", lambda *_args, **_kwargs: MagicMock()
     )
-    monkeypatch.setattr(main, "_run_hints_web_search", lambda *_args: _EXTERNAL_CONTEXT)
+    monkeypatch.setattr(main, "get_cached_context", AsyncMock(return_value=[]))
+    monkeypatch.setattr(main, "embed_texts", constant_embed())
+
+    async def _hints_search(_company: str, _role: str) -> str:
+        return _EXTERNAL_CONTEXT
+
+    monkeypatch.setattr(main, "_run_hints_web_search_async", _hints_search)
     request = CompanyHintsRequest(
         company_name="テスト株式会社",
         company_context=_EXTERNAL_CONTEXT if source == "company_brief" else "",
     )
 
-    company_router.company_hints(request)
+    # 概要ありの書き込みは応答の後（BackgroundTasks）に回った（SOCAIAGENT-1030）。積んだ分も流して数える
+    background_tasks = BackgroundTasks()
+    asyncio.run(company_router.company_hints(request, background_tasks))
+    asyncio.run(background_tasks())
 
     assert len(writes) == (2 if source == "web_search" else 1)
 
@@ -107,12 +124,18 @@ def test_vector_reembed_cache_writes_unwrapped_context(monkeypatch, doc_type: st
         return {"collection": "c", "replaced": len(docs), "deleted": 0}
 
     monkeypatch.setattr(vector_router, "replace_documents", record_replace)
-    monkeypatch.setattr(main, "embed_texts", lambda docs: [[0.1] for _ in docs])
-    monkeypatch.setattr(main, "_run_async", lambda *_args, **_kwargs: _EXTERNAL_CONTEXT)
-    monkeypatch.setattr(main, "_run_hints_web_search", lambda *_args: _EXTERNAL_CONTEXT)
+    monkeypatch.setattr(main, "embed_texts", constant_embed())
 
-    result = vector_router.vector_reembed(
-        VectorReembedRequest(company_name="テスト株式会社", doc_type=doc_type)
+    async def _fetched_text(_company: str, _role: str) -> str:
+        return _EXTERNAL_CONTEXT
+
+    monkeypatch.setattr(main, "_run_web_search_pipeline", _fetched_text)
+    monkeypatch.setattr(main, "_run_hints_web_search_async", _fetched_text)
+
+    result = asyncio.run(
+        vector_router.vector_reembed(
+            VectorReembedRequest(company_name="テスト株式会社", doc_type=doc_type)
+        )
     )
 
     assert result.refreshed
@@ -130,10 +153,12 @@ def test_company_context_upsert_stores_unwrapped_content(monkeypatch) -> None:
         _assert_unwrapped(docs)
         seen_docs.append(docs)
 
-    monkeypatch.setattr(main, "embed_texts", lambda docs: [[0.1] for _ in docs])
+    monkeypatch.setattr(main, "embed_texts", constant_embed())
     monkeypatch.setattr(company_router, "upsert_by_doc_type", record_upsert)
-    company_router.upsert_company_context(
-        CompanyContextRequest(company_name="テスト株式会社", content=_EXTERNAL_CONTEXT)
+    asyncio.run(
+        company_router.upsert_company_context(
+            CompanyContextRequest(company_name="テスト株式会社", content=_EXTERNAL_CONTEXT)
+        )
     )
 
     assert len(seen_docs) == 3

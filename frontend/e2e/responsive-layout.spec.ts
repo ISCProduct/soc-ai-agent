@@ -165,9 +165,10 @@ test.describe('レスポンシブ: 結果画面の列揃え', () => {
 
       await companyButton.click()
       await expect(page.getByText(score, { exact: true })).toHaveCSS('font-size', '22px')
-      const industryHeading = page.getByRole('heading', { level: 6, name: reference.industry, exact: true })
-      await expect(industryHeading).toHaveCSS('font-size', '18px')
-      await expect(industryHeading).toHaveCSS('font-weight', '700')
+      // 業界名は見出しではない（詳細では企業名が h1。SOCAIAGENT-1021）。文字の大きさ・太さは変えていない
+      const industryLabel = page.getByText(reference.industry, { exact: true })
+      await expect(industryLabel).toHaveCSS('font-size', '18px')
+      await expect(industryLabel).toHaveCSS('font-weight', '700')
       await page.getByRole('button', { name: '企業一覧に戻る' }).click()
 
       await page.getByRole('button', { name: /お気に入りだけ/ }).click()
@@ -565,7 +566,8 @@ test.describe('レスポンシブ: ES添削画面の列揃え', () => {
       await page.setViewportSize({ width, height: 900 })
       await page.goto('/es-rewrite')
       const form = page.getByTestId('es-rewrite-form').filter({ visible: true })
-      await form.getByRole('textbox', { name: /^例）チームで開発した経験/ }).fill('チームで開発した経験があります。')
+      // 入力欄の名前は aria-label の「ES本文」（SOCAIAGENT-1021。以前は placeholder が名前だった）
+      await form.getByRole('textbox', { name: 'ES本文' }).fill('チームで開発した経験があります。')
 
       const rewrite = form.getByRole('button', { name: '書き直す', exact: true })
       await expect(rewrite).toBeEnabled()

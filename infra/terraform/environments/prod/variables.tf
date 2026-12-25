@@ -350,6 +350,17 @@ variable "es_improve_model" {
   }
 }
 
+variable "es_review_model" {
+  type        = string
+  description = "ES添削の評価のモデル（OPENAI_ES_REVIEW_MODEL、SOCAIAGENT-1083）。空なら上位の層（既定 gpt-4o）。AI_MODEL_PREMIUM と違い面接には効かない"
+  default     = ""
+
+  validation {
+    condition     = var.es_review_model == "" || can(regex("^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$", var.es_review_model))
+    error_message = "es_review_model はモデル名（英数字・.・_・:・-）か空文字にしてください。"
+  }
+}
+
 # OpenAI 障害時の音声面接の縮退（#1833）。空なら縮退しない（今まで通り OpenAI だけ）。
 # ローカルの推論先は #1832 で用意する。詳細は docs/wiki/ai-failover.md
 variable "ai_failover_local_stt_url" {
@@ -454,6 +465,24 @@ variable "contact_notify_emails" {
   description = "お問い合わせフォーム（SOCAIAGENT-895）の受付を知らせる運営のメールアドレス（カンマ区切り）。開示請求・削除依頼もここに届く。既定は置かない（決めずに apply させない）"
 }
 
+variable "terms_version" {
+  type        = string
+  description = "運営承認済み利用規約の施行日（YYYY-MM-DD）。本文と揃えて設定する"
+  default     = ""
+}
+
+variable "terms_body" {
+  type        = string
+  description = "運営承認済み利用規約のプレーンテキスト本文"
+  default     = ""
+}
+
+variable "terms_reconsent_enabled" {
+  type        = bool
+  description = "既存利用者への事前告知後に再同意を有効にする"
+  default     = false
+}
+
 variable "valkey_app_active" {
   description = "REDIS_URL に入れる Valkey ユーザー app のパスワード(a / b)。ローテーションで切り替える(docs/wiki/redis-jobs.md)"
   type        = string
@@ -463,4 +492,22 @@ variable "valkey_app_active" {
     condition     = contains(["a", "b"], var.valkey_app_active)
     error_message = "valkey_app_active は a か b。"
   }
+}
+
+# AWS WAF（SOCAIAGENT-1090）。count で導入し、ログ確認後に block へ切り替える
+variable "waf_mode" {
+  type        = string
+  description = "WAF ルールの動作。count（記録のみ）または block（遮断）"
+  default     = "count"
+
+  validation {
+    condition     = contains(["count", "block"], var.waf_mode)
+    error_message = "waf_mode は \"count\" か \"block\" を指定してください。"
+  }
+}
+
+variable "waf_rate_limit" {
+  type        = number
+  description = "WAF の IP 単位レート上限（5分あたりのリクエスト数）"
+  default     = 2000
 }

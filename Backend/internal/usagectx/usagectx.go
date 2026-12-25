@@ -34,7 +34,6 @@ const (
 	FeatureChatAnswerCheck   = "chat_answer_check"
 	FeatureChatSummary       = "chat_summary"
 	FeatureChatQuestion      = "chat_question"
-	FeatureAnalysisScoring   = "analysis_scoring"
 	FeatureInterviewTurn     = "interview_turn"
 	FeatureInterviewReport   = "interview_report"
 	FeatureInterviewRealtime = "interview_realtime"
@@ -49,11 +48,20 @@ const (
 	// FeatureCompanyVectorReembed は管理画面からの企業情報のベクトルの取り直し（RAG 経由）。
 	// 管理者の手動の操作で、企業 Search の月次予算の判定を通らないので、企業検索（company_search）とは分ける。
 	FeatureCompanyVectorReembed = "company_vector_reembed"
-	FeatureMatchingReason       = "matching_reason"
-	FeatureDiagnosisQuality     = "diagnosis_quality"
-	FeatureGitHubSummary        = "github_summary"
-	FeatureReleaseNote          = "release_note"
-	FeatureEmbedding            = "embedding"
+	// 以下は RAG 経由で、以前は使用量を返していなかった経路（SOCAIAGENT-1082）。
+	// FeatureInterviewHints は面接の企業ヒント（/company/hints）の構造化・Web Search。
+	FeatureInterviewHints = "interview_hints"
+	// FeatureCompanyContextEmbed は取得した求人・人物像の RAG 登録（/company/context）の埋め込み。
+	FeatureCompanyContextEmbed = "company_context_embed"
+	// FeatureStudentSearch は企業の学生検索（/student-search/query）の検索文の埋め込み。
+	FeatureStudentSearch = "student_search"
+	// FeatureStudentIndex は学生プロフィールの検索用の登録（/student-search/index）の埋め込み。
+	FeatureStudentIndex     = "student_index"
+	FeatureMatchingReason   = "matching_reason"
+	FeatureDiagnosisQuality = "diagnosis_quality"
+	FeatureGitHubSummary    = "github_summary"
+	FeatureReleaseNote      = "release_note"
+	FeatureEmbedding        = "embedding"
 )
 
 type featureKey struct{}

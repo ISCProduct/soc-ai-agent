@@ -34,7 +34,7 @@ LLM を使う工程を「学生に見える判断」と「内部の定型処理�
 prod は工程ごとの環境変数をいくつか明示している（例: RAG の `OPENAI_HINTS_PARSE_MODEL`）。明示している工程は層の設定より優先されるので、
 層で一括に切り替えたいときはその値も見直す。
 
-Terraform では変数 `ai_model_premium` / `ai_model_light`（既定は空）で prod の Backend・rag-review と staging の `.env` に渡す。
+Terraform では変数 `ai_model_premium` / `ai_model_light`（既定は空。工程ごとには `es_review_model` / `es_improve_model`）で prod の Backend・rag-review と staging の `.env` に渡す。
 staging は新規インスタンスの user_data にしか届かないので、稼働中のインスタンスは `/opt/app/.env` も手で更新する。
 
 ## 切り替える前に測る
@@ -60,3 +60,52 @@ go run ./cmd/aibench -diff /tmp/before.json,/tmp/after.json
   先に入れると、履歴書レビューなどが `unknown` のまま混ざり、前後の比較がずれる
 
 現時点では層の値はどちらも未設定（既定のまま）で、品質とコストの実測による採否の判断は未実施。
+
+## staging での明示設定と計測（SOCAIAGENT-1040）
+
+staging で層を明示し、ES 添削・要約のレイテンシと品質を前後比較する手順。**本番 apply はしない。** staging への反映は terraform-apply スキル経由で人が承認する。
+
+### 1. 設定前の解決結果を記録する
+
+rag-review コンテナ（または同等の環境変数を読めるシェル）で:
+
+```bash
+cd rag && python3 scripts/print_model_tiers.py
+```
+
+出力の `resolved:` を「設定前」として残す。
+
+### 2. staging に層を明示する
+
+`infra/terraform/environments/staging/terraform.tfvars`（リポジトリ外・秘密扱い）に例:
+
+```hcl
+ai_model_premium = "gpt-4o"
+ai_model_light   = "gpt-4o-mini"
+```
+
+apply 後、稼働中インスタンスは user_data だけでは変わらないので `/opt/app/.env` の同名変数も更新し、rag-review を再起動する。
+
+再確認:
+
+```bash
+cd rag && python3 scripts/print_model_tiers.py
+```
+
+`es_review` が premium、`es_improve` / `summary` が light になっていること。
+
+### 3. 前後比較（レイテンシ・費用・品質）
+
+- レイテンシ: 同条件の ES 添削を数件。評価・改善文・要約の所要を表にする
+- 費用: `usage.by_model` または `api_call_logs` の feature 別
+- 品質: 上記 aibench、または既存の ES サンプルで口調・妥当性が許容内か
+
+### 4. ロールバック
+
+1. tfvars の `ai_model_premium` / `ai_model_light` を空（または直前の値）に戻して staging apply
+2. `/opt/app/.env` からも削除または戻す
+3. rag-review 再起動 → `print_model_tiers.py` で設定前に戻ったことを確認
+
+改善文だけ上位に戻す場合は `es_improve_model`（`OPENAI_ES_IMPROVE_MODEL`）に評価と同じモデル名を入れる（SOCAIAGENT-559）。
+
+ES添削の評価だけモデルを変える場合は `es_review_model`（`OPENAI_ES_REVIEW_MODEL`、SOCAIAGENT-1083）に入れる。`AI_MODEL_PREMIUM` と違い面接などほかの上位の工程には効かない。空なら今まで通り（`OPENAI_CHAT_MODEL` → gpt-4o）。戻すときは空に戻して apply する。

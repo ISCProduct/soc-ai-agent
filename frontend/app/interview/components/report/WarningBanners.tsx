@@ -9,12 +9,14 @@ export type WarningBannersProps = {
   errorMessage: string | null
   finishFailed?: boolean
   onRetryFinish?: () => void
+  /** 終了の再試行の実行中（二重押下を防ぐ。SOCAIAGENT-1064） */
+  finishRetrying?: boolean
   /** 発話が保存できていない。レポートが欠ける理由として必ず出す（#1476） */
   utteranceSaveFailed?: boolean
   videoSizeWarning: string | null
 }
 
-export default function WarningBanners({ errorMessage, finishFailed, onRetryFinish, utteranceSaveFailed, videoSizeWarning }: WarningBannersProps) {
+export default function WarningBanners({ errorMessage, finishFailed, onRetryFinish, finishRetrying = false, utteranceSaveFailed, videoSizeWarning }: WarningBannersProps) {
   return (
     <>
       {errorMessage && (
@@ -23,7 +25,7 @@ export default function WarningBanners({ errorMessage, finishFailed, onRetryFini
           <Box sx={{ flex: 1 }}>
             <Typography variant="body2" sx={{ color: 'inherit' }}>{errorMessage}</Typography>
             {finishFailed && onRetryFinish && (
-              <Button variant="contained" onClick={onRetryFinish} sx={{ ...primaryButtonSx, mt: 1.5, minHeight: MIN_TAP_SIZE }}>
+              <Button variant="contained" onClick={onRetryFinish} disabled={finishRetrying} sx={{ ...primaryButtonSx, mt: 1.5, minHeight: MIN_TAP_SIZE }}>
                 再試行
               </Button>
             )}

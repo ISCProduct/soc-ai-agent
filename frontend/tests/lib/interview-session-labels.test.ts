@@ -52,6 +52,16 @@ describe('interviewTrendAxisLabels', () => {
     ])).toEqual(['—', '—', '11/1'])
   })
 
+  it('年をまたぐ履歴は年も付け、同じ月日でも見分けられる', () => {
+    const labels = interviewTrendAxisLabels([
+      { created_at: '2025-12-22T01:00:00Z' },
+      { created_at: '2026-12-22T01:00:00Z' },
+    ])
+    expect(labels[0]).toContain('2025')
+    expect(labels[1]).toContain('2026')
+    expect(labels[0]).not.toEqual(labels[1])
+  })
+
   it('ID のような # は出さない', () => {
     const labels = interviewTrendAxisLabels([{ created_at: '2026-11-01T01:00:00Z' }])
     expect(labels.join('')).not.toContain('#')

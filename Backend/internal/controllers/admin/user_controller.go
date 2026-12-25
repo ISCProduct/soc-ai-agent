@@ -116,19 +116,28 @@ func (c *AdminUserController) List(ctx echo.Context) error {
 	})
 }
 
-// denyIfRestricted は呼び出し元が担当校を持つ管理者(制限admin)なら 403 を返す(#1157)。
-func (c *AdminUserController) denyIfRestricted(ctx echo.Context, message string) error {
+// isRestrictedAdmin は呼び出し元が担当校を持つ管理者(制限admin)かを返す(#1157)。
+func (c *AdminUserController) isRestrictedAdmin(ctx echo.Context) (bool, error) {
 	if c.schools == nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, "school access check is not configured")
+		return false, echo.NewHTTPError(http.StatusInternalServerError, "school access check is not configured")
 	}
 	adminUserID, ok := middleware.AdminUserIDFromContext(ctx.Request().Context())
 	if !ok {
-		return echo.NewHTTPError(http.StatusUnauthorized, "Unauthorized")
+		return false, echo.NewHTTPError(http.StatusUnauthorized, "Unauthorized")
 	}
 	isPlatform := middleware.AdminIsPlatformFromContext(ctx.Request().Context())
 	restricted, _, err := c.schools.ResolveAccess(isPlatform, adminUserID)
 	if err != nil {
-		return httpapi.InternalError(err)
+		return false, httpapi.InternalError(err)
+	}
+	return restricted, nil
+}
+
+// denyIfRestricted は呼び出し元が担当校を持つ管理者(制限admin)なら 403 を返す(#1157)。
+func (c *AdminUserController) denyIfRestricted(ctx echo.Context, message string) error {
+	restricted, err := c.isRestrictedAdmin(ctx)
+	if err != nil {
+		return err
 	}
 	if restricted {
 		return echo.NewHTTPError(http.StatusForbidden, message)
@@ -157,6 +166,9 @@ func (c *AdminUserController) Update(ctx echo.Context) error {
 	if err := c.ensureSchoolAccess(ctx, user); err != nil {
 		return err
 	}
+	// 書くのはリクエストに含まれていた項目だけ（SOCAIAGENT-968）。読んだ時点の値で書き戻すと、
+	// その間に別の管理者が外した権限・ロールが戻ってしまう。
+	var changes repository.AdminUserChanges
 	if payload.IsAdmin != nil {
 		// 担当校を持つ管理者(先生)が自校の生徒に is_admin を付けると、その生徒は
 		// admin_school_memberships が0件のため ResolveAdminAccess の仕様
@@ -165,7 +177,7 @@ func (c *AdminUserController) Update(ctx echo.Context) error {
 		if err := c.denyIfRestricted(ctx, "管理者権限の変更は無制限管理者のみ可能です"); err != nil {
 			return err
 		}
-		user.IsAdmin = *payload.IsAdmin
+		changes.IsAdmin = payload.IsAdmin
 	}
 	if payload.IsStaff != nil {
 		// 職員ロールの付与/剥奪は管理エリアへのアクセス権の変更そのもの。
@@ -174,35 +186,51 @@ func (c *AdminUserController) Update(ctx echo.Context) error {
 		if err := c.denyIfRestricted(ctx, "職員ロールの変更は無制限管理者のみ可能です"); err != nil {
 			return err
 		}
+		role := models.UserRoleStudent
 		if *payload.IsStaff {
-			user.Role = models.UserRoleStaff
-		} else {
-			user.Role = models.UserRoleStudent
+			role = models.UserRoleStaff
 		}
+		changes.Role = &role
 	}
 	if payload.Name != nil {
-		user.Name = strings.TrimSpace(*payload.Name)
+		name := strings.TrimSpace(*payload.Name)
+		changes.Name = &name
 	}
 	if payload.TargetLevel != nil {
 		level := strings.TrimSpace(*payload.TargetLevel)
 		if level != "" && level != "新卒" && level != "中途" {
 			return echo.NewHTTPError(http.StatusBadRequest, "target_level must be 新卒 or 中途")
 		}
-		user.TargetLevel = level
+		changes.TargetLevel = &level
 	}
 	if payload.SchoolName != nil {
-		user.SchoolName = strings.TrimSpace(*payload.SchoolName)
+		schoolName := strings.TrimSpace(*payload.SchoolName)
+		changes.SchoolName = &schoolName
 	}
-	if err := c.repo.UpdateUser(user); err != nil {
+	// 担当校に限られる管理者は、担当校かを確かめたときの所属を保存の条件にする（SOCAIAGENT-1051）。
+	// 確かめた後に所属が変わって担当外になった利用者を、そのまま書き換えないため。
+	restricted, err := c.isRestrictedAdmin(ctx)
+	if err != nil {
+		return err
+	}
+	if restricted {
+		changes.Scope = &repository.AdminUserScope{OrganizationID: user.OrganizationID, SchoolID: user.SchoolID}
+	}
+	updated, err := c.repo.AdminUpdateUser(ctx.Request().Context(), user.ID, changes)
+	if errors.Is(err, repository.ErrUserScopeChanged) {
+		return echo.NewHTTPError(http.StatusConflict, "所属が変わったため保存しませんでした。一覧を読み込み直してください")
+	}
+	if err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, "failed to update user")
 	}
+	if !updated {
+		// 読んだ後に退会した。退会した行は書き換えない（SOCAIAGENT-968）
+		return echo.NewHTTPError(http.StatusConflict, "user has been withdrawn")
+	}
+	// 監査ログには、このリクエストで変えた項目だけを残す。応答は、書いた内容と同じ changes から作る（SOCAIAGENT-968）
+	changes.ApplyTo(user)
 	actor := ctx.Request().Header.Get("X-Admin-Email")
-	c.audit.Record(actor, "user.update", "user", user.ID, map[string]any{
-		"is_admin":     user.IsAdmin,
-		"role":         user.Role,
-		"target_level": user.TargetLevel,
-		"school_name":  user.SchoolName,
-	})
+	c.audit.Record(actor, "user.update", "user", user.ID, changes.AuditFields())
 	return ctx.JSON(http.StatusOK, toAdminUserResponse(user))
 }
 
@@ -227,10 +255,9 @@ func (c *AdminUserController) Delete(ctx echo.Context) error {
 	if err := c.ensureSchoolAccess(ctx, user); err != nil {
 		return err
 	}
-	// 退会は is_admin を false にするため、管理者アカウントの退会は「権限の変更」と同じ影響を持つ。
-	// 制限adminが同僚の管理者や（users.school_id が偶然一致した）無制限管理者を降格させられないようにする(#1157)
-	if user.IsAdmin {
-		if err := c.denyIfRestricted(ctx, "管理者アカウントの退会は無制限管理者のみ可能です"); err != nil {
+	// 退会は管理者・職員の権限変更と同じ影響を持つため、権限変更と同じく無制限管理者に限る(#1157, SOCAIAGENT-1081)
+	if user.IsAdmin || user.Role == models.UserRoleStaff {
+		if err := c.denyIfRestricted(ctx, "管理者・職員アカウントの退会は無制限管理者のみ可能です"); err != nil {
 			return err
 		}
 	}

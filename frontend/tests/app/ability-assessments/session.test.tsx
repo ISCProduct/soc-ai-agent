@@ -95,6 +95,62 @@ describe('能力検査の受検画面', () => {
     expect(screen.getByRole('button', { name: '提出する' })).toBeEnabled()
   })
 
+  // SOCAIAGENT-1072: 1 秒ごとに 1 減らす方式だと、裏タブ・スリープで tick が間引かれて表示が多く残る。
+  // 締切時刻からの差で数える。setSystemTime は時計だけを進め、tick を発火させない（間引きの再現）。
+  it('tick が間引かれても、締切時刻からの差で残り時間を出す', async () => {
+    jest.useFakeTimers()
+    mockSession(view({ remaining_seconds: 600 }))
+    render(<PageContent />)
+    await waitFor(() => expect(screen.getByTestId('ability-remaining')).toHaveTextContent('10:00'))
+
+    jest.setSystemTime(Date.now() + 299_000)
+    await act(async () => { jest.advanceTimersByTime(1000) })
+
+    expect(screen.getByTestId('ability-remaining')).toHaveTextContent('5:00')
+  })
+
+  it('裏タブ中に締切を過ぎたら、タブに戻った時点で時間切れにする', async () => {
+    jest.useFakeTimers()
+    mockSession(view({ remaining_seconds: 600 }))
+    render(<PageContent />)
+    await waitFor(() => expect(screen.getByText(/「審議」の意味は/)).toBeInTheDocument())
+
+    jest.setSystemTime(Date.now() + 700_000)
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+
+    expect(screen.getByTestId('ability-time-up')).toBeInTheDocument()
+    expect(screen.getByLabelText('調べて話し合う')).toBeDisabled()
+  })
+
+  it('前面では 1 秒ごとに減り、60 秒以下で警告を出す', async () => {
+    jest.useFakeTimers()
+    mockSession(view({ remaining_seconds: 61 }))
+    render(<PageContent />)
+    await waitFor(() => expect(screen.getByTestId('ability-remaining')).toHaveTextContent('1:01'))
+    expect(screen.getByTestId('ability-remaining')).not.toHaveTextContent('まもなく締め切られます')
+
+    await act(async () => { jest.advanceTimersByTime(1000) })
+
+    const el = screen.getByTestId('ability-remaining')
+    expect(el).toHaveTextContent('1:00')
+    expect(el).toHaveTextContent('まもなく締め切られます')
+  })
+
+  it('アンマウントしたらタイマーと visibilitychange の登録を外す', async () => {
+    jest.useFakeTimers()
+    const remove = jest.spyOn(document, 'removeEventListener')
+    mockSession(view({ remaining_seconds: 600 }))
+    const { unmount } = render(<PageContent />)
+    await waitFor(() => expect(screen.getByTestId('ability-remaining')).toBeInTheDocument())
+    expect(jest.getTimerCount()).toBe(1)
+
+    unmount()
+
+    expect(jest.getTimerCount()).toBe(0)
+    expect(remove).toHaveBeenCalledWith('visibilitychange', expect.any(Function))
+    remove.mockRestore()
+  })
+
   it('回答の保存が410なら「保存できませんでした」ではなく時間切れとして伝える', async () => {
     // 制限時間なしの状態から始める。残り時間のタイマーを動かさず、410 の扱いだけを見る。
     mockApi.mockImplementation(async (path, init) => {

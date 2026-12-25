@@ -41,6 +41,7 @@ func (s *stubApplyMatchRepo) FindByID(uint) (*models.UserCompanyMatch, error) {
 }
 func (s *stubApplyMatchRepo) MarkAsViewed(uint) error                             { return nil }
 func (s *stubApplyMatchRepo) ToggleFavorite(uint) error                           { return nil }
+func (s *stubApplyMatchRepo) SetFavorite(context.Context, uint, bool) error       { return nil }
 func (s *stubApplyMatchRepo) UnfavoriteCompany(context.Context, uint, uint) error { return nil }
 func (s *stubApplyMatchRepo) MarkAsApplied(uint) error                            { return nil }
 func (s *stubApplyMatchRepo) GetMatchStatistics(uint, string) (map[string]any, error) {

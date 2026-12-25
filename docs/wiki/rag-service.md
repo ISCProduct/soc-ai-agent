@@ -173,14 +173,14 @@ curl -H "X-Internal-Token: $RAG_INTERNAL_TOKEN" http://localhost:9000/vector/sta
 
 - 字数の数え方は `services/es_review.py` の **`count_es_chars` が唯一の定義**: 改行と前後の空白は数えず、それ以外（全角・半角・記号・文中の空白）は1文字。プロンプトの指示・生成後の検査・`length_balance_score` の採点基準・FEの表示はすべてこの値に揃える（FEで数え直さない）
 - 目標レンジは `_CHAR_LIMIT_RANGE`: `within` = 指定字数の85〜100%、`around` = 90〜110%
-- 生成後にサーバ側で字数を検査し、許容上限を超えていたら**改善文だけ**を最大2回（`_MAX_CHAR_LIMIT_RETRIES`）作り直す。再生成プロンプトには「直前は N 字で、目標の M 字を超えた」と実測値を入れる（モデルの自己申告には頼らない）。評価（第1呼び出し）は作り直さない
+- 生成後にサーバ側で字数を検査し、許容上限を超えていたら**改善文だけ**を最大1回（`_MAX_CHAR_LIMIT_RETRIES`。SOCAIAGENT-1027 で2回から減らした）作り直す。再生成プロンプトには「直前は N 字で、目標の M 字を超えた」と実測値を入れる（モデルの自己申告には頼らない）。評価（第1呼び出し）は作り直さない
 - 再生成は**開始から45秒（`_CHAR_LIMIT_RETRY_DEADLINE_SEC`）を超えたら、次の呼び出しを始めない**。#1556 で CloudFront / ALB は90秒、Backend は85秒。45は境界が60秒だった頃の数字のまま。すでに走っている呼び出しは最大60秒（SDKの再試行でさらに伸びる）なので、このゲートは全体を85秒以内に収める保証ではない。始めなければ、生成済みの本文は `char_limit_satisfied: false` として届く
 - それでも収まらない場合は**切り詰めず**、`char_limit_satisfied: false` と `improved_text_length` を返す。FEは字数を出し、収まらなかったことを警告で明示する
 - `char_limit` 指定時の改善文の出力予算は、入力長ではなく指定字数から見積もる（長いESを短く直す指定が通常ケース）。**`char_limit` が無いときは `max_tokens` を渡さない**（#1564。入力長へ比例させると天井で飽和して無駄な再試行を1回挟み、定数を常に渡すと出力上限4,096のモデルへ差し替えた瞬間に全リクエストが400になる）
 
 ### 長文で改善文が縮むとき（#1606）
 
-- プロンプト版は `es_review_v6`。`char_limit` が無いときの字数指示は「110〜130%を目安」ではなく、`count_es_chars` で数えた元の字数と目標レンジ（切り上げた110〜130%）を書く。要約して短くしないことも書く
+- プロンプト版は `es_review_v7`（v7 で字数超過の作り直しを最大1回にした。評価と最初の改善文を同時に呼ぶ案は、改善文から `feedback` が抜けて点数が下がったので採らなかった / SOCAIAGENT-1027）。`char_limit` が無いときの字数指示は「110〜130%を目安」ではなく、`count_es_chars` で数えた元の字数と目標レンジ（切り上げた110〜130%）を書く。要約して短くしないことも書く
 - 生成後、改善文が元の文章（100%）を下回っていても**追加の呼び出しはしない**。2026-11-05 の gpt-4o 実測（6,000字・1本）では、作り直しが 349字から 369字までしか伸びず、目標の 6,600〜7,800字に届かなかった。効果の無い呼び出しへ課金しない
 - 短いまま `improved_length_satisfied: false` と `improved_length_issue: short` で返す。FEは「生成された文章が元の文章より短くなりました」と出し、このまま提出せず元の文章と見比べるよう案内する。100%はハーネスの `improved_text_ratio` の下限と同じ。ハーネスの `runeLen` は改行を数えるので、改行のある文章ではここの `count_es_chars` と値は一致しない
 - 目標上限（切り上げた130%）を超えたときも追加の呼び出しはせず、`improved_length_satisfied: false` と `improved_length_issue: long` で返す。FEは「元の文章の130%を超えています」と出し、残す内容を選んで短くするよう案内する。130%はプロンプトの目標上限で、ハーネスの上限 1.45 より手前で警告する。理由を分けているので、長い文章に「短くなりました」とは出さない
@@ -229,6 +229,14 @@ curl -H "X-Internal-Token: $RAG_INTERNAL_TOKEN" http://localhost:9000/vector/sta
 - 文字データはページの範囲内だけを読み、MuPDF が字幅から空白を補わないようにする（数字が「2 0 0 4」のように割れると伏字をすり抜けるため）。空白を位置だけで空けた英単語は、英数字どうし（数字どうしは除く）の間が文字の大きさの `WORD_GAP` 以上空いていれば空白を入れる。少しずらして重ね描きした疑似太字は1行にまとめる。
 - 出力の形はどちらの経路も同じ（1行 = 1ブロック、座標は 150dpi の画素）。文字データのブロックは `confidence` を持たない（不明扱い）。ページには経路 `source`（`text` / `ocr`）が付く。
 - 文字データだけの PDF では OCR のモデルを読み込まない。ページごとの経路・ブロック数・時間を stderr に出す（本文は出さない）。Go 側は stderr を失敗時にしかログに残さないので、成功時の内訳は残らない。
+
+### レポートと採点の並行（SOCAIAGENT-1025）
+
+- Backend の `ReviewDocumentStream` は、RAG の `/resume/review/stream` を画面へ中継しながら、スコア・指摘の生成（採点）を同時に走らせる（`streamReportAndScore`）。完了までの時間が「レポート + 採点」の足し算ではなくなる。
+- ストリーム経路の採点の企業情報は企業 brief だけで、RAG レポートは使わない（「重視傾向」は brief にしか無い。#1124）。非ストリームの `POST /api/resume/review` は今までどおり「brief + RAG レポート」で採点する。
+- brief は1回だけ引き、RAG と採点の両方に渡す。SSE に書くのは中継側だけで、採点側は書かない。
+- 採点が先に失敗しても、レポートは最後まで流してから `error` を送る。SSE のイベントの種類・形・順は変えていない。
+- ログに `resume_review_stream: timing rag_ms=… score_ms=… total_ms=…`（どれも brief を引いた後、中継と採点を始めた時点からの経過）を出す。
 
 ### 書類の表示（SOCAIAGENT-664）
 
@@ -378,6 +386,9 @@ ES添削が全滅する。ローカルLLM（#1124 / #775 / #1131）でも vLLM /
 # 独立 Chroma（推奨）
 CHROMA_HOST=chroma
 CHROMA_PORT=8000
+# Chroma への HTTP 呼び出しのタイムアウト秒（SOCAIAGENT-1075）。未設定・不正値は既定値
+CHROMA_HTTP_TIMEOUT_SECONDS=30
+CHROMA_HTTP_CONNECT_TIMEOUT_SECONDS=5
 
 # CHROMA_HOST 未設定時のみ PersistentClient 用
 RAG_CHROMA_DATA_DIR=/app/chroma_db

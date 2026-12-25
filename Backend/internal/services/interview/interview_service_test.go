@@ -35,7 +35,7 @@ func (m *mockSessionRepo) ListByUser(userID uint, limit, offset int) ([]models.I
 	args := m.Called(userID, limit, offset)
 	return args.Get(0).([]models.InterviewSession), args.Error(1)
 }
-func (m *mockSessionRepo) ListAll(limit, offset int, schoolID *uint, companyID *uint) ([]models.InterviewSession, error) {
+func (m *mockSessionRepo) ListAll(limit, offset int, schoolID *uint, companyID *uint, studentName string) ([]models.InterviewSession, error) {
 	args := m.Called(limit, offset, schoolID, companyID)
 	return args.Get(0).([]models.InterviewSession), args.Error(1)
 }
@@ -47,7 +47,7 @@ func (m *mockSessionRepo) CountByUser(userID uint) (int64, error) {
 	args := m.Called(userID)
 	return args.Get(0).(int64), args.Error(1)
 }
-func (m *mockSessionRepo) CountAll(schoolID *uint, companyID *uint) (int64, error) {
+func (m *mockSessionRepo) CountAll(schoolID *uint, companyID *uint, studentName string) (int64, error) {
 	args := m.Called(schoolID, companyID)
 	return args.Get(0).(int64), args.Error(1)
 }
@@ -82,7 +82,11 @@ func (m *mockReportRepo) FindBySessionIDs(ids []uint) ([]models.InterviewReport,
 }
 func (m *mockReportRepo) Upsert(r *models.InterviewReport) error { return m.Called(r).Error(0) }
 
-type mockUserRepo struct{ mock.Mock }
+// mockUserRepo は面接サービスが使う読み取りだけを持つ。用途ごとの更新（SOCAIAGENT-968）は使わないので埋め込みに任せる。
+type mockUserRepo struct {
+	mock.Mock
+	repository.UserRepository
+}
 
 func (m *mockUserRepo) CreateUser(u *models.User) error { return m.Called(u).Error(0) }
 func (m *mockUserRepo) GetUserByEmail(e string) (*models.User, error) {
@@ -106,13 +110,12 @@ func (m *mockUserRepo) ListUsersPaged(l, o int, q string, schoolID *uint) ([]mod
 func (m *mockUserRepo) ListDashboardUsers(context.Context, repository.DashboardUserSort, int, int, string, *uint) ([]models.User, int64, error) {
 	return nil, 0, nil
 }
-func (m *mockUserRepo) UpdateUser(u *models.User) error { return m.Called(u).Error(0) }
 func (m *mockUserRepo) PromoteGuestUser(_ context.Context, u *models.User) (bool, error) {
 	args := m.Called(u)
 	return args.Bool(0), args.Error(1)
 }
 func (m *mockUserRepo) DeleteUser(id uint) error { return m.Called(id).Error(0) }
-func (m *mockUserRepo) RenewEmailVerification(id uint, token string, expires time.Time) (bool, error) {
+func (m *mockUserRepo) RenewEmailVerification(_ context.Context, id uint, token string, expires time.Time) (bool, error) {
 	args := m.Called(id, token, expires)
 	return args.Bool(0), args.Error(1)
 }

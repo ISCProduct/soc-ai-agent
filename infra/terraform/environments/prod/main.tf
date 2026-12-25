@@ -751,7 +751,10 @@ module "backend" {
     COMPANY_RESEARCH_CHAT_ENABLED   = "true"
     COMPANY_RESEARCH_ONDEMAND_FILL  = "true"
     # お問い合わせ（SOCAIAGENT-895）の通知先。未設定だと受付は保存されるが運営に届かない
-    CONTACT_NOTIFY_EMAILS = var.contact_notify_emails
+    CONTACT_NOTIFY_EMAILS   = var.contact_notify_emails
+    TERMS_VERSION           = var.terms_version
+    TERMS_BODY              = var.terms_body
+    TERMS_RECONSENT_ENABLED = tostring(var.terms_reconsent_enabled)
     # AI面接の読み上げを Amazon Polly にする（SOCAIAGENT-999。OpenAI の tts-1 は 2027-01-06 に終了）。
     # 権限は下の backend_polly。Polly が失敗したら OpenAI で読み上げる
     TTS_PROVIDER = "polly"
@@ -876,6 +879,7 @@ module "rag_review" {
     AI_MODEL_PREMIUM         = var.ai_model_premium
     AI_MODEL_LIGHT           = var.ai_model_light
     OPENAI_ES_IMPROVE_MODEL  = var.es_improve_model
+    OPENAI_ES_REVIEW_MODEL   = var.es_review_model
     OPENAI_EMBEDDING_MODEL   = "text-embedding-3-small"
     OPENAI_HINTS_MODEL       = "gpt-4o-mini"
     OPENAI_HINTS_PARSE_MODEL = "gpt-4o-mini"

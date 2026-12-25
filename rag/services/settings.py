@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import os
 from typing import Optional
 
@@ -24,6 +25,21 @@ def env_int(name: str, default: int, minimum: Optional[int] = None) -> int:
     if minimum is not None and value < minimum:
         logging.getLogger("main").warning("%s=%d is below the minimum; using %d", name, value, minimum)
         return minimum
+    return value
+
+
+def env_positive_float(name: str, default: float) -> float:
+    """正の有限な小数の環境変数。未設定は default。数値でない・0 以下は default にして警告する。"""
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        value = 0.0
+    if not math.isfinite(value) or value <= 0:
+        logging.getLogger("main").warning("invalid %s=%r; using %s", name, raw, default)
+        return default
     return value
 
 

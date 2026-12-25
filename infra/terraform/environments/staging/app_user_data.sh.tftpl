@@ -86,6 +86,7 @@ OPENAI_MODEL=${openai_model}
 AI_MODEL_PREMIUM=${ai_model_premium}
 AI_MODEL_LIGHT=${ai_model_light}
 OPENAI_ES_IMPROVE_MODEL=${es_improve_model}
+OPENAI_ES_REVIEW_MODEL=${es_review_model}
 AI_FAILOVER_LOCAL_STT_URL=${ai_failover_local_stt_url}
 AI_FAILOVER_LOCAL_LLM_URL=${ai_failover_local_llm_url}
 AI_FAILOVER_LOCAL_LLM_MODEL=${ai_failover_local_llm_model}
@@ -127,6 +128,7 @@ EOF
 # BFF_INTERNAL_TOKEN は staging 全インスタンスで同一でなければならないため、
 # ここで生成せず Secrets Manager の値をそのまま使う(#1407)。
 # SENTRY_DSN が空なら Backend/RAG は Sentry を初期化しない(#1185)。
+# 利用規約の本文は terms_body_base64 として取得するため、複数行の本文も .env の1行で保てる。
 set +x
 {
   printf '%s' "$app_secrets" | jq -r 'to_entries[] | "\(.key | ascii_upcase)=\(.value)"'

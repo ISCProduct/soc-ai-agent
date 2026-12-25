@@ -78,12 +78,12 @@ export async function fetchFavoriteStates(companyIds: number[]): Promise<Company
   return data.favorites ?? []
 }
 
-/** お気に入りの切り替え（推薦の match_id に付く。結果画面と同じ API） */
-export async function toggleFavorite(matchId: number): Promise<void> {
+/** お気に入りを指定値にする（推薦の match_id に付く。結果画面と同じ API。冪等: SOCAIAGENT-1074） */
+export async function setFavorite(matchId: number, favorited: boolean): Promise<void> {
   const res = await fetch('/api/chat/favorite', {
     method: 'POST',
     headers: { ...authService.getUserFetchHeaders(), 'Content-Type': 'application/json' },
-    body: JSON.stringify({ match_id: matchId }),
+    body: JSON.stringify({ match_id: matchId, favorited }),
   })
   if (!res.ok) throw new Error(`favorite ${res.status}`)
 }

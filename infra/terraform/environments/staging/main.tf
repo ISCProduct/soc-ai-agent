@@ -373,6 +373,10 @@ resource "aws_secretsmanager_secret_version" "app_env" {
     rag_sentry_dsn = var.rag_sentry_dsn
     # お問い合わせ（SOCAIAGENT-895）の通知先。デプロイ時の継ぎ足しで稼働中インスタンスの .env にも届く
     contact_notify_emails = var.contact_notify_emails
+    # 利用規約の公開設定。既存の app-env は運営が更新し、デプロイ時に3項目を同期する。
+    terms_version           = ""
+    terms_body_base64       = ""
+    terms_reconsent_enabled = "false"
 
     # 管理者トークン(X-Admin-Token)のHMAC鍵。CI には渡さない(#1158)。
     admin_secret = var.admin_secret_plain
@@ -466,6 +470,7 @@ resource "aws_launch_template" "app" {
     ai_model_premium              = var.ai_model_premium
     ai_model_light                = var.ai_model_light
     es_improve_model              = var.es_improve_model
+    es_review_model               = var.es_review_model
     ai_failover_local_stt_url     = var.ai_failover_local_stt_url
     ai_failover_local_llm_url     = var.ai_failover_local_llm_url
     ai_failover_local_llm_model   = var.ai_failover_local_llm_model

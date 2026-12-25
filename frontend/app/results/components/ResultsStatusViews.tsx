@@ -1,5 +1,6 @@
 'use client'
 
+import NextLink from 'next/link'
 import {
   Box,
   Typography,
@@ -17,7 +18,7 @@ export function ResultsLoadingView() {
   return (
     <Box sx={{ maxWidth: 960, mx: 'auto', p: { xs: 2, sm: 3 } }}>
       <Typography variant="body1" color="text.secondary" sx={{ mb: 2 }}>
-        希望条件との一致度を計算しています
+        希望条件との適合度を計算しています
       </Typography>
       <ListSkeleton rows={4} label="おすすめ企業を読み込み中" />
     </Box>
@@ -118,8 +119,19 @@ export function ResultsErrorView({
   )
 }
 
-/** 企業リストが空（エラーではない） */
-export function ResultsNoMatchView({ onReset }: { onReset: NavigateHandler }) {
+/**
+ * 企業リストが空（エラーではない）。行き止まりにしない（SOCAIAGENT-1018、UI ルール 24 章）。
+ * なぜ無いかと、診断を捨てずに進める操作（企業を探す・AIとの相談を続ける）を出す。
+ * 「最初からやり直す」はブラウザ側の診断の記録を消して新しく始めるので、控えめな見た目にし、どうなるかを添える。
+ * サーバーの会話は消えず、チャット履歴に残る（SOCAIAGENT-1013 と同じ説明）。
+ */
+export function ResultsNoMatchView({
+  onReset,
+  onBackToChat,
+}: {
+  onReset: NavigateHandler
+  onBackToChat: NavigateHandler
+}) {
   return (
     <Box sx={{
       display: 'flex',
@@ -128,13 +140,30 @@ export function ResultsNoMatchView({ onReset }: { onReset: NavigateHandler }) {
       flexDirection: 'column',
       gap: 2,
       py: 6,
+      px: 3,
     }}>
-      <Typography variant="h6" color="text.secondary">
+      <Typography variant="h6" component="p" sx={{ textAlign: 'center', fontWeight: 700 }}>
         適合する企業が見つかりませんでした
       </Typography>
-      <Button variant="outlined" onClick={onReset}>
-        最初からやり直す
-      </Button>
+      <Typography variant="body2" color="text.secondary" sx={{ textAlign: 'center', maxWidth: '44ch' }}>
+        今の診断結果に合う企業が、公開中の企業の中に見つかりませんでした。相談を続けて希望を見直すか、企業一覧から探すと見つかる可能性があります。
+      </Typography>
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ width: { xs: '100%', sm: 'auto' } }}>
+        <Button variant="contained" component={NextLink} href="/companies">
+          企業を探す
+        </Button>
+        <Button variant="outlined" onClick={onBackToChat}>
+          AIとの相談を続ける
+        </Button>
+      </Stack>
+      <Stack alignItems="center" spacing={0.5}>
+        <Button variant="text" onClick={onReset} aria-describedby="results-no-match-reset-note">
+          最初からやり直す
+        </Button>
+        <Typography id="results-no-match-reset-note" variant="caption" color="text.secondary" sx={{ textAlign: 'center' }}>
+          新しい診断を最初から始めます。今の診断の会話はチャット履歴に残ります。
+        </Typography>
+      </Stack>
     </Box>
   )
 }
