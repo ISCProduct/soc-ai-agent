@@ -6,15 +6,17 @@ RAG サービス単体・統合テスト
 
 モジュールスタブ（crewai・chromadb）は conftest.py で一元管理している。
 """
+import asyncio
 import os
 import re
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import openai
 import pytest
 
 import main
+from tests.async_helpers import make_run_async_stub
 
 
 def _status_error(cls: type[openai.APIStatusError], status: int) -> openai.APIStatusError:
@@ -87,7 +89,7 @@ class TestEmbedTexts:
         p, mock_emb = self._patch_embeddings(return_value=[[0.1, 0.2, 0.3]])
         with patch.dict("os.environ", {"OPENAI_API_KEY": "sk-test"}):
             with p:
-                result = main.embed_texts(["hello world"])
+                result = asyncio.run(main.embed_texts(["hello world"]))
         assert result == [[0.1, 0.2, 0.3]]
         mock_emb.embed_documents.assert_called_once()
 
@@ -95,7 +97,7 @@ class TestEmbedTexts:
         p, mock_emb = self._patch_embeddings(return_value=[[0.1], [0.2]])
         with patch.dict("os.environ", {"OPENAI_API_KEY": "sk-test"}):
             with p:
-                result = main.embed_texts(["text1", "text2"])
+                result = asyncio.run(main.embed_texts(["text1", "text2"]))
         assert len(result) == 2
         mock_emb.embed_documents.assert_called_once()
 
@@ -106,8 +108,8 @@ class TestEmbedTexts:
         with patch.dict("os.environ", {"OPENAI_API_KEY": "sk-test"}):
             with p:
                 with patch("main.EMBED_MAX_RETRIES", 2):
-                    with patch("time.sleep"):
-                        result = main.embed_texts(["test"])
+                    with patch("services.embed.asyncio.sleep", new_callable=AsyncMock):
+                        result = asyncio.run(main.embed_texts(["test"]))
 
         assert result == [[0.5]]
         assert mock_emb.embed_documents.call_count == 2
@@ -122,10 +124,10 @@ class TestEmbedTexts:
         with patch.dict("os.environ", {"OPENAI_API_KEY": "sk-test"}):
             with p:
                 with patch("main.EMBED_MAX_RETRIES", 7):
-                    with patch("time.sleep") as mock_sleep:
-                        main.embed_texts(["test"])
+                    with patch("services.embed.asyncio.sleep", new_callable=AsyncMock) as mock_sleep:
+                        asyncio.run(main.embed_texts(["test"]))
 
-        waits = [call.args[0] for call in mock_sleep.call_args_list]
+        waits = [call.args[0] for call in mock_sleep.await_args_list]
         assert waits == [1, 2, 4, 5, 5, 5]  # 2**0..2**5(1,2,4,8,16,32)のうち8以降は5に頭打ち
         assert all(w <= 5 for w in waits)
 
@@ -136,9 +138,9 @@ class TestEmbedTexts:
         with patch.dict("os.environ", {"OPENAI_API_KEY": "sk-test"}):
             with p:
                 with patch("main.EMBED_MAX_RETRIES", 2):
-                    with patch("time.sleep"):
+                    with patch("services.embed.asyncio.sleep", new_callable=AsyncMock):
                         with pytest.raises(Exception, match="persistent error"):
-                            main.embed_texts(["test"])
+                            asyncio.run(main.embed_texts(["test"]))
 
         assert mock_emb.embed_documents.call_count == 2
 
@@ -147,7 +149,7 @@ class TestEmbedTexts:
         env = {k: v for k, v in os.environ.items() if k != "OPENAI_API_KEY"}
         with patch.dict("os.environ", env, clear=True):
             with pytest.raises(HTTPException) as exc_info:
-                main.embed_texts(["test"])
+                asyncio.run(main.embed_texts(["test"]))
         assert exc_info.value.status_code == 500
 
     @pytest.mark.parametrize(
@@ -165,11 +167,11 @@ class TestEmbedTexts:
         with patch.dict("os.environ", {"OPENAI_API_KEY": "sk-test"}):
             with p:
                 with patch("main.EMBED_MAX_RETRIES", 3):
-                    with patch("time.sleep") as mock_sleep:
+                    with patch("services.embed.asyncio.sleep", new_callable=AsyncMock) as mock_sleep:
                         with pytest.raises(type(exc)):
-                            main.embed_texts(["test"])
+                            asyncio.run(main.embed_texts(["test"]))
         assert mock_emb.embed_documents.call_count == 1
-        mock_sleep.assert_not_called()
+        mock_sleep.assert_not_awaited()
 
     @pytest.mark.parametrize(
         "exc",
@@ -185,8 +187,8 @@ class TestEmbedTexts:
         with patch.dict("os.environ", {"OPENAI_API_KEY": "sk-test"}):
             with p:
                 with patch("main.EMBED_MAX_RETRIES", 3):
-                    with patch("time.sleep"):
-                        result = main.embed_texts(["test"])
+                    with patch("services.embed.asyncio.sleep", new_callable=AsyncMock):
+                        result = asyncio.run(main.embed_texts(["test"]))
         assert result == [[0.5]]
         assert mock_emb.embed_documents.call_count == 2
 
@@ -196,23 +198,23 @@ class TestEmbedTexts:
 class TestRetrieveDocs:
     def test_returns_most_similar_first(self):
         # doc0 に似たクエリ → doc0 が先頭
-        with patch("main.embed_texts") as mock_embed:
+        with patch("main.embed_texts", new_callable=AsyncMock) as mock_embed:
             mock_embed.return_value = [
                 [1.0, 0.0],  # doc0
                 [0.0, 1.0],  # doc1
                 [1.0, 0.0],  # query (doc0 に類似)
             ]
-            result = main.retrieve_docs(["doc0", "doc1"], "query")
+            result = asyncio.run(main.retrieve_docs(["doc0", "doc1"], "query"))
         assert result[0] == "doc0"
 
     def test_empty_docs_returns_empty(self):
-        assert main.retrieve_docs([], "query") == []
+        assert asyncio.run(main.retrieve_docs([], "query")) == []
 
     def test_returns_at_most_5(self):
         docs = [f"doc{i}" for i in range(10)]
         embeddings = [[float(i), 0.0] for i in range(10)] + [[1.0, 0.0]]
-        with patch("main.embed_texts", return_value=embeddings):
-            result = main.retrieve_docs(docs, "query")
+        with patch("main.embed_texts", new=AsyncMock(return_value=embeddings)):
+            result = asyncio.run(main.retrieve_docs(docs, "query"))
         assert len(result) <= 5
 
 
@@ -236,11 +238,11 @@ class TestReviewEndpoint:
 
     def test_review_success_web_search_path(self):
 
-        with patch("main.get_cached_context", return_value=[]), \
+        with patch("main.get_cached_context", new=AsyncMock(return_value=[])), \
              patch("main.USE_DEEP_RESEARCH", False), \
              patch("main.ALLOW_WEB_SEARCH_FALLBACK", True), \
-             patch("main._run_async", return_value="企業の採用情報: チームワークを重視"), \
-             patch("main.set_cached_context"), \
+             patch("main._run_async", side_effect=make_run_async_stub(default_return="企業の採用情報: チームワークを重視")), \
+             patch("main.set_cached_context", new_callable=AsyncMock), \
              patch("routers.resume.generate_resume_report", return_value="【企業別レビュー報告書】\nレポート内容"):
 
             client = _auth_client()
@@ -259,7 +261,7 @@ class TestReviewEndpoint:
 
         cached_docs = ["企業の採用価値観: チームワーク重視"]
 
-        with patch("main.get_cached_context", return_value=cached_docs), \
+        with patch("main.get_cached_context", new=AsyncMock(return_value=cached_docs)), \
              patch("routers.resume.generate_resume_report", return_value="キャッシュヒット時のレポート") as mock_crewai:
 
             client = _auth_client()
@@ -277,7 +279,7 @@ class TestReviewEndpoint:
     def test_review_no_context_fallback(self):
         """Deep Research・Web Search 両方無効時もコンテキストなしでレポートを返す。"""
 
-        with patch("main.get_cached_context", return_value=[]), \
+        with patch("main.get_cached_context", new=AsyncMock(return_value=[])), \
              patch("main.USE_DEEP_RESEARCH", False), \
              patch("main.ALLOW_WEB_SEARCH_FALLBACK", False), \
              patch("routers.resume.generate_resume_report", return_value="外部コンテキストなしのレポート") as mock_crewai:
@@ -295,11 +297,17 @@ class TestReviewEndpoint:
     def test_review_prefers_company_context_over_web_search(self):
         """Backend brief（company_context）があるとき Search しない。"""
 
-        with patch("main.get_cached_context", return_value=[]) as mock_cache, \
+        non_cache_async: list[str] = []
+
+        def _track_non_cache(fn, /, *args, **kwargs):
+            non_cache_async.append(getattr(fn, "__name__", ""))
+            return None
+
+        with patch("main.get_cached_context", new_callable=AsyncMock, return_value=[]) as mock_cache, \
              patch("main.USE_DEEP_RESEARCH", True), \
              patch("main.ALLOW_WEB_SEARCH_FALLBACK", True), \
-             patch("main._run_async") as mock_async, \
-             patch("main.set_cached_context"), \
+             patch("main._run_async", side_effect=make_run_async_stub(default_callable=_track_non_cache)), \
+             patch("main.set_cached_context", new_callable=AsyncMock), \
              patch("routers.resume.generate_resume_report", return_value="brief利用レポート") as mock_crewai:
 
             client = _auth_client()
@@ -310,8 +318,8 @@ class TestReviewEndpoint:
             })
 
         assert resp.status_code == 200
-        mock_async.assert_not_called()
-        mock_cache.assert_not_called()
+        assert non_cache_async == []
+        mock_cache.assert_not_awaited()
         call_kwargs = mock_crewai.call_args
         assert call_kwargs.args[2] == "company_brief"
         assert call_kwargs.args[1] == ["企業名: テスト企業\n事業: SaaS"]
@@ -326,7 +334,7 @@ class TestReviewEndpoint:
 
     def test_hints_skips_web_search_when_fallback_disabled(self):
 
-        with patch("main.get_cached_context", return_value=[]), \
+        with patch("main.get_cached_context", new=AsyncMock(return_value=[])), \
              patch("main.ALLOW_WEB_SEARCH_FALLBACK", False), \
              patch("main._run_hints_web_search") as mock_search, \
              patch("main._parse_hints_from_text", return_value=main.CompanyHintsResponse(
@@ -345,7 +353,7 @@ class TestReviewEndpoint:
 
     def test_hints_does_not_call_llm_when_research_empty(self):
         """キャッシュミス・Web検索無効で調査テキストが空なら OpenAI を呼ばない（SOCAIAGENT-741）。"""
-        with patch("main.get_cached_context", return_value=[]), \
+        with patch("main.get_cached_context", new=AsyncMock(return_value=[])), \
              patch("main.ALLOW_WEB_SEARCH_FALLBACK", False), \
              patch.dict("os.environ", {"OPENAI_API_KEY": "sk-test"}), \
              patch("main.OpenAI") as mock_openai:
@@ -398,18 +406,19 @@ class TestCrossFeatureWebSearchCacheSharing:
         hints_key = build_cache_key("interview_hints", company_name, role, company_original=company_name)
         store: dict[str, list[str]] = {}
 
-        def fake_get(key, query="採用 価値観 求める人物像"):
+        def fake_get(key, query="採用 価値観 求める人物像", allow_company_fallback=True, **_kwargs):
             return store.get(key, [])
 
-        def fake_set(key, docs, source="unknown", doc_type=None):
+        def fake_set(key, docs, *args, source="unknown", doc_type=None, **kwargs):
             store[key] = docs
 
         # 1回目: resume/review がキャッシュミスして Web 検索を実行する
-        with patch("main.get_cached_context", side_effect=fake_get), \
-             patch("main.set_cached_context", side_effect=fake_set), \
+        with patch("main.get_cached_context", new=AsyncMock(side_effect=fake_get)), \
+             patch("main.set_cached_context", new=AsyncMock(side_effect=fake_set)), \
              patch("main.USE_DEEP_RESEARCH", False), \
              patch("main.ALLOW_WEB_SEARCH_FALLBACK", True), \
-             patch("main._run_async", return_value=f"{company_name}の採用情報: チームワークを重視"), \
+             patch("main._run_async", side_effect=make_run_async_stub(
+                 default_return=f"{company_name}の採用情報: チームワークを重視")), \
              patch("routers.resume.generate_resume_report", return_value="レポート"):
 
             client = _auth_client()
@@ -426,8 +435,8 @@ class TestCrossFeatureWebSearchCacheSharing:
         assert store[hints_key] == store[resume_key]
 
         # 2回目: company/hints を呼んでも Web 検索は行われず、共有キャッシュから構造化するだけ
-        with patch("main.get_cached_context", side_effect=fake_get), \
-             patch("main.set_cached_context", side_effect=fake_set), \
+        with patch("main.get_cached_context", new=AsyncMock(side_effect=fake_get)), \
+             patch("main.set_cached_context", new=AsyncMock(side_effect=fake_set)), \
              patch("main.ALLOW_WEB_SEARCH_FALLBACK", True), \
              patch("main._run_hints_web_search") as mock_search:
 
@@ -449,17 +458,23 @@ class TestCrossFeatureWebSearchCacheSharing:
         hints_key = build_cache_key("interview_hints", company_name, role, company_original=company_name)
         store: dict[str, list[str]] = {}
 
-        def fake_get(key, query="採用 価値観 求める人物像"):
+        def fake_get(key, query="採用 価値観 求める人物像", allow_company_fallback=True, **_kwargs):
             return store.get(key, [])
 
-        def fake_set(key, docs, source="unknown", doc_type=None):
+        def fake_set(key, docs, *args, source="unknown", doc_type=None, **kwargs):
             store[key] = docs
 
+        hints_summary = f"{company_name}の面接情報: 深掘り質問が多い"
+
+        async def fake_hints_search(_company: str, _role: str) -> str:
+            return hints_summary
+
         # 1回目: company/hints がキャッシュミスして Web 検索を実行する
-        with patch("main.get_cached_context", side_effect=fake_get), \
-             patch("main.set_cached_context", side_effect=fake_set), \
+        with patch("main.get_cached_context", new=AsyncMock(side_effect=fake_get)), \
+             patch("main.set_cached_context", new=AsyncMock(side_effect=fake_set)), \
              patch("main.ALLOW_WEB_SEARCH_FALLBACK", True), \
-             patch("main._run_hints_web_search", return_value=f"{company_name}の面接情報: 深掘り質問が多い"):
+             patch("main._run_hints_web_search_async", fake_hints_search), \
+             patch("main.embed_texts", new=AsyncMock(return_value=[[0.1]])):
 
             client = _auth_client()
             resp = client.post("/company/hints", json={
@@ -473,11 +488,17 @@ class TestCrossFeatureWebSearchCacheSharing:
         assert store[resume_key] == store[hints_key]
 
         # 2回目: resume/review を呼んでも Web 検索は行われず、共有キャッシュを再利用するだけ
-        with patch("main.get_cached_context", side_effect=fake_get), \
-             patch("main.set_cached_context", side_effect=fake_set), \
+        non_cache_async: list[str] = []
+
+        def _track_non_cache(fn, /, *args, **kwargs):
+            non_cache_async.append(getattr(fn, "__name__", ""))
+            return None
+
+        with patch("main.get_cached_context", new=AsyncMock(side_effect=fake_get)), \
+             patch("main.set_cached_context", new=AsyncMock(side_effect=fake_set)), \
              patch("main.USE_DEEP_RESEARCH", False), \
              patch("main.ALLOW_WEB_SEARCH_FALLBACK", True), \
-             patch("main._run_async") as mock_async, \
+             patch("main._run_async", side_effect=make_run_async_stub(default_callable=_track_non_cache)), \
              patch("routers.resume.generate_resume_report", return_value="レポート") as mock_crewai:
 
             client = _auth_client()
@@ -487,7 +508,7 @@ class TestCrossFeatureWebSearchCacheSharing:
                 "job_title": role,
             })
         assert resp.status_code == 200
-        mock_async.assert_not_called()
+        assert non_cache_async == []
         call_kwargs = mock_crewai.call_args
         assert call_kwargs.args[2] == "cache"
 
@@ -496,7 +517,7 @@ class TestFailureCases:
     def test_chromadb_connection_failure_fallback(self):
         """ChromaDB 接続で例外が出てもエンドポイントが 200 を返すことを確認する。"""
 
-        with patch("main.get_cached_context", side_effect=Exception("ChromaDB connection failed")), \
+        with patch("main.get_cached_context", new=AsyncMock(side_effect=Exception("ChromaDB connection failed"))), \
              patch("routers.resume.generate_resume_report", return_value="外部依存失敗時のレポート"):
 
             client = _auth_client()

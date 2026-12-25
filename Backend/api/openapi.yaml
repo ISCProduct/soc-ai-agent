@@ -1419,9 +1419,11 @@ paths:
   /api/chat/favorite:
     post:
       tags: [chat]
-      summary: 企業マッチのお気に入りを切り替える
+      summary: 企業マッチのお気に入りを付ける・外す
       description: >
         対象は `match_id`（その診断の `UserCompanyMatch` 1行）。`session_id` では切り替わらない。
+        `favorited` を指定するとその値にする（何度送っても同じ結果）。
+        `favorited` 未指定は旧クライアント互換のため現在値を反転する。
         診断をまたいで外すときは `/api/chat/favorites/remove` を使う。
       security: [{ userToken: [] }]
       requestBody:
@@ -1433,10 +1435,15 @@ paths:
               required: [match_id]
               properties:
                 match_id: { type: integer }
+                favorited:
+                  type: boolean
+                  description: true で付ける、false で外す。未指定は反転（互換）
       responses:
-        "200": { description: 切り替えた }
+        "200": { description: "更新した（`{ ok: true }` を返す）" }
         "400": { description: match_id が無い }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { description: 他人の match }
+        "404": { description: match が無い }
 
   /api/chat/matches/{id}/axes:
     get:
@@ -4761,6 +4768,12 @@ paths:
             type: integer
           description: 対象学生での絞り込み。認証には使わない
         - in: query
+          name: q
+          schema:
+            type: string
+            maxLength: 100
+          description: 学生の氏名の部分一致（氏名のみ。メールは検索対象外）。前後の空白は除き、100文字を超えると 400。応答の各行に `user_name` と `user_email`（管理者向けのみ）を含める
+        - in: query
           name: company_id
           schema:
             type: integer
@@ -4811,6 +4824,12 @@ paths:
         担当校スコープが掛かる。`EchoAdminSchoolScope` が未適用のルートからは fail-closed で拒否する（#1157）。学園側管理者・教員は自分の担当校の範囲しか見えない。
       security: [{ adminAuth: [] }]
       parameters:
+        - in: query
+          name: q
+          schema:
+            type: string
+            maxLength: 100
+          description: 学生の氏名の部分一致（氏名のみ）。応答の各セッションに `user_name` と `user_email`（管理者向けのみ）を含める
         - in: query
           name: limit
           schema:
