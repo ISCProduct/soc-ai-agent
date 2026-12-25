@@ -29,28 +29,51 @@ locals {
 
 # アプリが返した 5xx。ALB自身が返す503(ターゲット全滅=計画停止)とは別物で、
 # こちらは稼働中にしか出ない。1件でも出たら中身を見る必要がある。
+# staging は compose 再起動でデプロイするため、デプロイ中に一時的な 5xx が出る。
+# 5分×3回連続で超えたときだけ鳴らし、デプロイの瞬間ではなく続く障害に反応させる
+# （prod は1回で鳴らす。SOCAIAGENT-1094）。
+# 5xx の件数は 5xx が無い5分には値が出ない（0 ではなく欠損）。CloudWatch は欠損を飛ばして
+# 直近の実データで判定するので、そのままだと間隔の空いたデプロイ3回でも「3回連続」になる。
+# FILL で欠損を 0 に埋め、本当に続けて超えたときだけ鳴らす。
 resource "aws_cloudwatch_metric_alarm" "target_5xx" {
   alarm_name          = "${var.project_name}-target-5xx"
   comparison_operator = "GreaterThanThreshold"
-  evaluation_periods  = 1
-  metric_name         = "HTTPCode_Target_5XX_Count"
-  namespace           = "AWS/ApplicationELB"
-  period              = 300
-  statistic           = "Sum"
+  evaluation_periods  = 3
+  datapoints_to_alarm = 3
   threshold           = 5
-  dimensions          = local.alb_dimension
   treat_missing_data  = "notBreaching"
   alarm_description   = "アプリが5xxを返している。計画停止中のELB 5xxとは別で、稼働中のみ発生する"
   alarm_actions       = [aws_sns_topic.alarms.arn]
   ok_actions          = [aws_sns_topic.alarms.arn]
   tags                = local.tags
+
+  metric_query {
+    id          = "m1"
+    return_data = false
+    metric {
+      metric_name = "HTTPCode_Target_5XX_Count"
+      namespace   = "AWS/ApplicationELB"
+      period      = 300
+      stat        = "Sum"
+      dimensions  = local.alb_dimension
+    }
+  }
+
+  metric_query {
+    id          = "e1"
+    expression  = "FILL(m1, 0)"
+    label       = "アプリの5xx件数（欠損は0）"
+    return_data = true
+  }
 }
 
 # 応答が遅い。体感で分かる前に気付くため。
+# target_5xx と同じ理由で、デプロイ中の一時的な遅延では鳴らさず5分×3回連続で鳴らす（SOCAIAGENT-1094）。
 resource "aws_cloudwatch_metric_alarm" "target_latency" {
   alarm_name          = "${var.project_name}-target-latency"
   comparison_operator = "GreaterThanThreshold"
-  evaluation_periods  = 2
+  evaluation_periods  = 3
+  datapoints_to_alarm = 3
   metric_name         = "TargetResponseTime"
   namespace           = "AWS/ApplicationELB"
   period              = 300
