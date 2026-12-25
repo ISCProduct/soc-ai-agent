@@ -27,6 +27,13 @@ export type ReviewProgress = {
   percent: number
 }
 
+/** 指摘より先に届くスコア・内訳・総評（SOCAIAGENT-1026）。最終結果と同じ値 */
+export type EarlyScore = {
+  score: number
+  itemScoresJson?: string | null
+  summary: string
+}
+
 export type ReviewResult = {
   review: {
     id: number

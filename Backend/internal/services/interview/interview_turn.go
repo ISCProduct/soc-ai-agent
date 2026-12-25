@@ -13,6 +13,10 @@ import (
 
 // interviewFallbackReplyText はChat失敗時に返す面接官としての言い換え応答。
 // 生のAPIエラーをユーザーに見せず、面接を自然に継続させるためのフォールバック(#910)。
+// UnintelligibleAnswerText は音声が聞き取れなかったときに回答として保存する定型句。
+// 履歴には表示するが、採点からは外す（SOCAIAGENT-1063、IsUnintelligibleAnswer）。
+const UnintelligibleAnswerText = "（聞き取れませんでした）"
+
 const interviewFallbackReplyText = "すみません、うまく聞き取れませんでした。もう一度お答えいただけますか？"
 
 // 面接官の文脈に渡す履歴の上限（#1636）。
@@ -81,7 +85,7 @@ func (s *InterviewService) Turn(
 	userText, sttOutcome := s.resolveTurnAnswer(ctx, sessionID, turnCount, audioData, answerText, companyID, companyName, companyInfo)
 	// テキスト回答経路では STT を呼ばない。音声経路で空・失敗のときだけ「聞き取れなかった」扱い。
 	// 同じ文言を文字で送った本登録済みの回答は sttFailed にしない。
-	sttFailed := !usedAnswerText && userText == "（聞き取れませんでした）"
+	sttFailed := !usedAnswerText && userText == UnintelligibleAnswerText
 
 	// WEB検索・手入力で company_id=0 でも、企業名が DB 登録と一致すれば解決する (#567)
 	companyContext := <-companyContextCh
@@ -294,7 +298,7 @@ func (s *InterviewService) transcribeTurnAudio(
 		// 再送は「取れれば良い」もの。既定の60秒を待つと、そのターンの応答が
 		// STTだけで最悪120秒かかる。面接の体感を優先して短く打ち切る。
 		retryCtx, cancelRetry := context.WithTimeout(ctx, sttFallbackTimeout)
-		retried, retryErr := s.openaiClient.TranscribeWithModel(
+		retried, retryErr := s.openaiClient.TranscribeWithModel( // ai-usage: feature set by recordSTTUsage（STT は記録層で記録しない。interview_stt で別に記録する）
 			retryCtx, audioData, audioFormat.AudioFilename(), sttHints, FallbackModel,
 		)
 		cancelRetry()
@@ -324,7 +328,7 @@ func (s *InterviewService) transcribeTurnAudio(
 		userText = ""
 	}
 	if strings.TrimSpace(userText) == "" {
-		userText = "（聞き取れませんでした）"
+		userText = UnintelligibleAnswerText
 	}
 	return userText, sttOutcome
 }

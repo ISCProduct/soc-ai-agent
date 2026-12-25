@@ -325,6 +325,19 @@ variable "discord_reminder_webhook_url" {
   default     = ""
 }
 
+variable "alarm_discord_webhook_url" {
+  type        = string
+  sensitive   = true
+  description = "CloudWatch アラーム（本番・staging）を投稿する Discord Webhook URL。値は tfvars に書かず TF_VAR_ / Secrets Manager から渡す。未設定だと通知は届かず Lambda がエラーになる"
+  default     = ""
+}
+
+variable "prod_alarm_topic_arn" {
+  type        = string
+  description = "本番のアラーム SNS トピック ARN（prod の output alarm_topic_arn）。空なら soc-app-alarms を同アカウント・同リージョンで組み立てる"
+  default     = ""
+}
+
 variable "backlog_reviewer_ids" {
   type        = string
   description = "PR確認待ちの課題でレビューを促す Backlog ユーザーID(カンマ区切り)。空なら促さない"
@@ -446,6 +459,17 @@ variable "es_improve_model" {
   validation {
     condition     = var.es_improve_model == "" || can(regex("^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$", var.es_improve_model))
     error_message = "es_improve_model はモデル名（英数字・.・_・:・-）か空文字にしてください。"
+  }
+}
+
+variable "es_review_model" {
+  type        = string
+  description = "ES添削の評価のモデル（OPENAI_ES_REVIEW_MODEL、SOCAIAGENT-1083）。空なら上位の層（既定 gpt-4o）。AI_MODEL_PREMIUM と違い面接には効かない"
+  default     = ""
+
+  validation {
+    condition     = var.es_review_model == "" || can(regex("^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$", var.es_review_model))
+    error_message = "es_review_model はモデル名（英数字・.・_・:・-）か空文字にしてください。"
   }
 }
 

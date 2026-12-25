@@ -41,6 +41,7 @@ func NewFromEnv() *redis.Client {
 		// クライアントは返す（go-redis は呼び出しごとに再接続する）。nil にすると復旧後もタスクの寿命中ずっと
 		// インメモリのままになり、共有レート制限・面接上限・asynq が効かない。各利用箇所は呼び出しごとの
 		// エラーでインメモリへ落ちる。
+		// 文言はメトリクスフィルタ（infra/terraform/environments/prod/log_alarms.tf）が参照する。変えるならフィルタも直す。
 		log.Printf("[redis] 起動時に Redis に繋がらない。呼び出しごとにインメモリへフォールバックし、復旧後は自動で Redis を使う%s: %v", hint, err)
 		return client
 	}

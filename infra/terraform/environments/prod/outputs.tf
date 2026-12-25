@@ -58,3 +58,21 @@ output "gha_terraform_plan_role_arn" {
 output "gha_terraform_apply_role_arn" {
   value = aws_iam_role.tf_apply.arn
 }
+
+# GitHub の secrets(PROD_UPTIME_ROLE_ARN / STAGING_UPTIME_ROLE_ARN)に登録する値(SOCAIAGENT-1086)
+output "gha_prod_uptime_role_arn" {
+  value = aws_iam_role.gha_prod_uptime.arn
+}
+
+output "gha_staging_uptime_role_arn" {
+  value = aws_iam_role.gha_staging_uptime.arn
+}
+
+output "waf_web_acl_arn" {
+  value = aws_wafv2_web_acl.prod.arn
+}
+
+output "alarm_topic_arn" {
+  description = "アラームの SNS トピック。staging の alarm_relay.tf が Discord 中継 Lambda を購読させる（prod_alarm_topic_arn）"
+  value       = aws_sns_topic.alarms.arn
+}

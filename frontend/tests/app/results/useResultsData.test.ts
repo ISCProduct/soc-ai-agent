@@ -227,6 +227,37 @@ describe('useResultsData handleApply と応募の開閉', () => {
     await act(async () => { await expect(result.current.submitApplication()).rejects.toThrow('応募は現在受け付けていません') })
     expect(result.current.applyEnabled).toBe(false)
   })
+
+  // SOCAIAGENT-1085: 英語の本文をそのまま出さず、次にできることを日本語で出す
+  async function submitWith(applyResponse: () => Promise<unknown>) {
+    global.fetch = jest.fn(async (url: string) => {
+      if (url === '/api/applications/availability') return { ok: true, json: async () => ({ enabled: true }) }
+      if (url === '/api/applications') return applyResponse()
+      return { ok: true, json: async () => ({}) }
+    }) as unknown as typeof fetch
+    const { result } = renderHook(() => useResultsData())
+    await act(async () => {})
+    await act(async () => { await result.current.handleApply(event, company) })
+    await act(async () => { await expect(result.current.submitApplication()).rejects.toThrow() })
+    return result.current.snackbar
+  }
+
+  it('409（重複）は「すでに応募しています」と選考管理への導線を出す', async () => {
+    const snackbar = await submitWith(async () => ({ ok: false, status: 409, json: async () => ({ error: 'duplicate_active_application' }) }))
+    expect(snackbar).toMatchObject({
+      open: true,
+      severity: 'error',
+      message: 'この企業にはすでに応募しています。選考管理で状況を確認できます。',
+      actionHref: '/applications',
+      actionLabel: '選考管理を見る',
+    })
+  })
+
+  it('通信断（fetch が TypeError）は接続確認の案内を出す', async () => {
+    const snackbar = await submitWith(async () => { throw new TypeError('Failed to fetch') })
+    expect(snackbar.message).toBe('通信できませんでした。接続を確認して、もう一度お試しください。')
+    expect(snackbar.actionHref).toBeUndefined()
+  })
 })
 
 describe('useResultsData お気に入りの解除', () => {
@@ -432,5 +463,31 @@ describe('useResultsData handleFeedback', () => {
     })
     expect(hook.result.current.companies[0].feedback).toBeUndefined()
     expect(hook.result.current.snackbar).toMatchObject({ open: true, severity: 'error' })
+  })
+})
+
+// SOCAIAGENT-1074: 結果画面のハートは「付ける」なので favorited: true を送る（二重送信でも反転しない）。
+describe('useResultsData お気に入りの追加', () => {
+  const event = { stopPropagation: jest.fn() } as unknown as Parameters<ReturnType<typeof useResultsData>['handleToggleFavorite']>[0]
+
+  it('未登録のハートを押すと favorited: true を送る', async () => {
+    params = new URLSearchParams({ user_id: '1', session_id: 'fav1' })
+    const fetchMock = jest.fn(async () => ({ ok: true, json: async () => ({}) }))
+    global.fetch = fetchMock as unknown as typeof fetch
+    const hook = renderHook(() => useResultsData())
+    await act(async () => {
+      recommendationResolvers['fav1']({
+        ok: true,
+        json: async () => ({ recommendations: [{ id: 1, category_name: 'A社', match_id: 10, score: 80 }] }),
+      })
+    })
+
+    await act(async () => {
+      await hook.result.current.handleToggleFavorite(event, hook.result.current.companies[0])
+    })
+    const bodies = fetchMock.mock.calls
+      .filter((c: unknown[]) => c[0] === '/api/chat/favorite')
+      .map((c: unknown[]) => JSON.parse((c[1] as { body: string }).body))
+    expect(bodies).toEqual([{ match_id: 10, favorited: true }])
   })
 })
