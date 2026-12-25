@@ -464,3 +464,47 @@ func TestCompanyRelationController_GetInterviewHints_ChecksBudgetBeforeRAG(t *te
 		})
 	}
 }
+
+// SOCAIAGENT-1082: RAG が返した面接ヒントの使用量を機能名付きで記録し、公開の応答には出さない。
+func TestCompanyRelationController_GetInterviewHints_RecordsRAGUsage(t *testing.T) {
+	cases := []struct {
+		name      string
+		body      string
+		wantCalls int
+	}{
+		{"AI を呼んだら記録する", `{"style_tags":["論理重視"],"top_questions":["志望動機は？"],"usage":{"model":"gpt-test","prompt_tokens":30,"completion_tokens":10,"calls":1}}`, 1},
+		{"覚えた結果（usage なし）は記録しない", `{"style_tags":["論理重視"],"top_questions":["志望動機は？"],"cached":true}`, 0},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			repo := &mocks.CompanyRelationQueryRepositoryMock{}
+			repo.On("GetCompaniesFiltered", 20, 0, "", "テスト株式会社", "").Return([]models.Company{
+				{ID: 1, Name: "テスト株式会社", Description: "会社概要"},
+			}, int64(1), nil)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(c.body))
+			}))
+			t.Cleanup(srv.Close)
+			t.Setenv("RAG_REVIEW_URL", srv.URL)
+
+			var got []openai.Usage
+			cli := &openai.Client{OnUsage: func(u openai.Usage) { got = append(got, u) }}
+			ctrl := companycontrollers.NewCompanyRelationController(repo, cli)
+
+			req := httptest.NewRequest(http.MethodPost, "/api/companies/interview-hints", strings.NewReader(`{"company_name":"テスト株式会社","position":"エンジニア"}`))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			testsupport.AssertStatus(t, ctrl.GetInterviewHints, testsupport.NewCtx(req, rec), http.StatusOK)
+
+			if len(got) != c.wantCalls {
+				t.Fatalf("記録 = %d 件, want %d", len(got), c.wantCalls)
+			}
+			if c.wantCalls > 0 && (got[0].Feature != usagectx.FeatureInterviewHints || got[0].PromptTokens != 30) {
+				t.Fatalf("記録 = %+v", got[0])
+			}
+			if strings.Contains(rec.Body.String(), "usage") {
+				t.Fatalf("公開の応答に usage を出している: %s", rec.Body.String())
+			}
+		})
+	}
+}
