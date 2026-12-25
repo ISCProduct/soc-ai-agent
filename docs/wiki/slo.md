@@ -104,12 +104,14 @@ staging にも同じ5本のアラームがある（`infra/terraform/environments
 | アラーム | 実装 |
 |---|---|
 | `target-5xx` | 5分でアプリの 5xx が 5件超。ELB 自身の 5xx は見ない |
-| `target-latency` | p95 が 3秒超を 2回 |
+| `target-latency` | backend TG（`soc-app-be-tg`）の p95 が 10秒超を 3回（5分×3 = 15分） |
 | `rds-free-storage` | 空き 2GiB 未満 |
 | `rds-connections` | 接続数が 68 超を 2回 |
 | `rds-cpu` | CPU 80% 超が 10分 |
 
-`treat_missing_data` は `notBreaching`。設計表の「5xx が 10件」「p95 が 10秒」「HealthyHostCount が 0」は、この Terraform には無い。
+`treat_missing_data` は `notBreaching`。設計表の「5xx が 10件」は、この Terraform には無い（実装は5件）。「HealthyHostCount が 0」は `soc-app-uptime-*-healthy-hosts`（`operations.md` の「稼働監視」）。
+
+各アラームの説明の末尾に、対処手順（[incident-first-response.md](./incident-first-response.md) の該当節）へのリンクがある。
 
 ## エラーバジェットポリシー
 

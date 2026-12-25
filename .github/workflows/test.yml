@@ -199,6 +199,10 @@ jobs:
       - name: 本番 uptime 判定のテスト
         run: ./automation/test/prod-uptime-decision-test.sh
 
+      # アラームの説明の Runbook リンクと、飛び先の節（アンカー）の実在（SOCAIAGENT-1069）。
+      - name: アラームの Runbook リンクの検査
+        run: python3 automation/test/alarm-runbook-test.py
+
       # ブランチ作成→処理中、PR オープン→PR確認待ちの Backlog 同期。
       # 後退させない・push で戻さない、が崩れるとレビュー待ちの課題が処理中へ戻る。
       - name: PR → Backlog ステータス同期の検査

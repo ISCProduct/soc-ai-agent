@@ -145,7 +145,7 @@ resource "aws_elasticache_serverless_cache" "valkey" {
 # 上限の75%で知らせる(AWS 推奨)。停止中はデータが出ないので notBreaching(alarms.tf の方針)。
 resource "aws_cloudwatch_metric_alarm" "valkey_storage" {
   alarm_name          = "${var.project_name}-valkey-storage"
-  alarm_description   = "Valkey の保存容量が上限(1GB)の75%を超えた。上限に達するとジョブ投入が OOM で失敗する"
+  alarm_description   = "Valkey の保存容量が上限(1GB)の75%を超えた。上限に達するとジョブ投入が OOM で失敗する。Runbook: ${local.runbook_url}#valkey-storage"
   namespace           = "AWS/ElastiCache"
   metric_name         = "BytesUsedForCache"
   dimensions          = { clusterId = aws_elasticache_serverless_cache.valkey.name }
@@ -163,7 +163,7 @@ resource "aws_cloudwatch_metric_alarm" "valkey_storage" {
 # ECPU/秒の上限(5000)の75%。超えると ElastiCache が要求を絞る。
 resource "aws_cloudwatch_metric_alarm" "valkey_ecpu" {
   alarm_name          = "${var.project_name}-valkey-ecpu"
-  alarm_description   = "Valkey の ECPU が上限(5000/秒)の75%を超えた。上限を超えると要求が絞られる"
+  alarm_description   = "Valkey の ECPU が上限(5000/秒)の75%を超えた。上限を超えると要求が絞られる。Runbook: ${local.runbook_url}#valkey-ecpu"
   namespace           = "AWS/ElastiCache"
   metric_name         = "ElastiCacheProcessingUnits"
   dimensions          = { clusterId = aws_elasticache_serverless_cache.valkey.name }

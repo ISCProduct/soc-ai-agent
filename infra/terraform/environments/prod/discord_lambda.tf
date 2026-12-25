@@ -243,7 +243,7 @@ resource "aws_cloudwatch_metric_alarm" "discord_lambda_errors" {
   statistic           = "Sum"
   threshold           = 0
   treat_missing_data  = "notBreaching"
-  alarm_description   = "Discord Lambda の失敗。朝のリマインドは再試行しないので、この通知が障害の知らせになる"
+  alarm_description   = "Discord Lambda の失敗。朝のリマインドは再試行しないので、この通知が障害の知らせになる。Runbook: ${local.runbook_url}#site-down"
   alarm_actions       = [aws_sns_topic.alarms.arn]
   ok_actions          = [aws_sns_topic.alarms.arn]
 

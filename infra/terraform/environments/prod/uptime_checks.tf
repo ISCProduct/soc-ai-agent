@@ -42,7 +42,7 @@ resource "aws_cloudwatch_metric_alarm" "uptime_ready_check" {
   treat_missing_data  = "breaching"
   # 停止中は /ready が失敗するのが正常。切り替えは prod-uptime-scheduler.yml（alarms.tf の説明を参照）。
   actions_enabled   = false
-  alarm_description = "外形監視: https://${local.backend_domain}/ready が3分続けて失敗。稼働中のみ有効"
+  alarm_description = "外形監視: https://${local.backend_domain}/ready が3分続けて失敗。稼働中のみ有効。Runbook: ${local.runbook_url}#site-down"
   alarm_actions     = [aws_sns_topic.alarms_us_east_1.arn]
   ok_actions        = [aws_sns_topic.alarms_us_east_1.arn]
   tags              = local.tags
