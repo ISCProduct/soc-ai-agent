@@ -70,7 +70,7 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(*timeout)*time.Second)
 	defer cancel()
 
-	resp, err := aiCli.Responses(ctx, prompt, *model)
+	resp, err := aiCli.Responses(ctx, prompt, *model) // ai-usage: feature set by none（開発用。OnUsage を設定しないので記録されない）
 	if err != nil {
 		log.Fatalf("OpenAI request failed: %v", err)
 	}

@@ -3,6 +3,7 @@ package interview
 import (
 	"Backend/internal/openai"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -35,9 +36,17 @@ const minDurationForLengthCheck = 3.0
 // unintelligibleMarkers は「聞き取れなかった」に相当する認識結果。
 // 既存の空文字フォールバック（interview_turn.go）が入れる文言も含む。
 var unintelligibleMarkers = []string{
-	"（聞き取れませんでした）",
+	UnintelligibleAnswerText,
 	"(聞き取れませんでした)",
 	"聞き取れませんでした",
+}
+
+// IsUnintelligibleAnswer は回答が「聞き取れなかった」の定型句（または空白のみ）かを判定する（SOCAIAGENT-1063）。
+// 定型句を含むだけの長文は通常の回答として扱う。STT 再送判定（NeedsSTTFallback）は
+// 部分一致で疑うが、採点から外すのは回答そのものが定型句のときだけにする。
+func IsUnintelligibleAnswer(text string) bool {
+	trimmed := strings.TrimSpace(text)
+	return trimmed == "" || slices.Contains(unintelligibleMarkers, trimmed)
 }
 
 // roleConfusionPattern は面接で意味が変わる取り違え。

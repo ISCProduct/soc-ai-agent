@@ -506,7 +506,7 @@ role_fit / completeness / readability、各0〜5）の加重和から本番と�
 target ごとの `input`:
 
 - `es`: `es_text`（必須）, `question_type`, `company_name`
-- `resume`: `resume_text`（必須。**1行=1ブロック**として本番のOCRブロックに変換される）, `company_name`, `job_title`, `candidate_type`（**`new_grad` / `mid_career` のみ**。ルーブリックの重みをこの値で引くため、他の値だと本番と違う条件で測ることになる）
+- `resume`: `resume_text`（必須。**1行=1ブロック**として本番のOCRブロックに変換される）, `company_name`, `job_title`, `candidate_type`（**`new_grad` / `mid_career` のみ**。ルーブリックの重みをこの値で引くため、他の値だと本番と違う条件で測ることになる）、`company_info`（省略可。採点プロンプトの「企業情報(参考)」。省略すると企業情報なしで測る。SOCAIAGENT-1025）
 - `interview-report`: `transcript`（必須。`Interviewer: ` / `User: ` 行。`interview.BuildTranscript` と同形式）, `lang`, 任意で `axis_labels`（軸別の人手ラベル。`{"logic": 0-5, ...}`。ルーブリックの軸のみ）, `fairness_pair` / `context_variant`（公平性ペア。両方必要）
 
 `transcript` の役割ラベルは必須。根拠の捏造チェック（`ValidateEvidence`）が

@@ -54,6 +54,7 @@ func recoverAndLog() {
 	if r == nil {
 		return
 	}
+	// 文言はメトリクスフィルタ（infra/terraform/environments/prod/log_alarms.tf）が参照する。変えるならフィルタも直す。
 	slog.Error("goroutine が panic しました", "panic", r, "stack", string(debug.Stack()))
 	// Sentry 未初期化なら CurrentHub にクライアントが無く、何もしない。
 	sentry.CurrentHub().Recover(r)

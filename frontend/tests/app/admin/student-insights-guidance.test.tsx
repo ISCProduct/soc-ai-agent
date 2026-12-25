@@ -66,7 +66,7 @@ test('片方の案内を送っても、もう片方の案内は送信できる',
 
 test.each([
   [{ message: '指定された学校のデータは閲覧できません' }, '指定された学校のデータは閲覧できません'],
-  [{ error: 'Forbidden' }, '生徒の傾向分析を閲覧する権限がありません。担当の管理者に確認してください。'],
+  [{ error: 'Forbidden' }, '学生の傾向分析を閲覧する権限がありません。担当の管理者に確認してください。'],
 ])('傾向分析APIの403を表示し、該当生徒なしの案内は出さない (%j)', async (body, message) => {
   global.fetch = jest.fn().mockImplementation(async (input: RequestInfo | URL) => {
     if (String(input) === '/api/admin/me/school-access') {
@@ -77,7 +77,7 @@ test.each([
 
   render(<PageContent />)
   expect(await screen.findByText(message)).toBeInTheDocument()
-  expect(screen.queryByText('担当の生徒がまだいません')).not.toBeInTheDocument()
+  expect(screen.queryByText('担当の学生がまだいません')).not.toBeInTheDocument()
 })
 
 test('担当校がない職員には担当校の設定が必要なことを伝える', async () => {
@@ -91,7 +91,7 @@ test('担当校がない職員には担当校の設定が必要なことを伝�
 
   expect(await screen.findByText(/担当校が設定されていません/)).toBeInTheDocument()
   expect(global.fetch).toHaveBeenCalledTimes(1)
-  expect(screen.queryByText('生徒の一覧を読み込み中')).not.toBeInTheDocument()
+  expect(screen.queryByText('学生の一覧を読み込み中')).not.toBeInTheDocument()
 })
 
 test('学校アクセスの取得に失敗したら、理由を表示して傾向分析APIの呼び出しを止める', async () => {
@@ -105,6 +105,6 @@ test('学校アクセスの取得に失敗したら、理由を表示して傾�
   expect(await screen.findByText(/学校アクセス情報を確認する権限がありません/)).toBeInTheDocument()
   const urls = jest.mocked(global.fetch).mock.calls.map(([url]) => String(url))
   expect(urls).toEqual(['/api/admin/me/school-access'])
-  expect(screen.queryByText('生徒の一覧を読み込み中')).not.toBeInTheDocument()
-  expect(screen.queryByText('担当の生徒がまだいません')).not.toBeInTheDocument()
+  expect(screen.queryByText('学生の一覧を読み込み中')).not.toBeInTheDocument()
+  expect(screen.queryByText('担当の学生がまだいません')).not.toBeInTheDocument()
 })

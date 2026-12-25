@@ -48,13 +48,22 @@ _current: contextvars.ContextVar[Optional[UsageMeter]] = contextvars.ContextVar(
 
 @contextmanager
 def metering() -> Iterator[UsageMeter]:
-    """この中で記録した使用量を集める。入れ子にしたときは内側に集める。"""
+    """この中で記録した使用量を集める。入れ子にしたときは内側に集める。
+
+    StreamingResponse の generator は消費側（asyncio.run 等）で Context が
+    切り替わることがある。yield をまたいだ reset が ValueError になるので、
+    そのときは握りつぶす（SOCAIAGENT-1041）。
+    """
     meter = UsageMeter()
     token = _current.set(meter)
     try:
         yield meter
     finally:
-        _current.reset(token)
+        try:
+            _current.reset(token)
+        except ValueError:
+            # Token を作った Context と reset する Context が違う
+            pass
 
 
 def _as_int(value: Any) -> int:

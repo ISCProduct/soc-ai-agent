@@ -333,7 +333,7 @@ func (c *ChatController) Chat(ctx echo.Context) error {
 		return httpapi.InternalError(err)
 	}
 	if err := c.ensureSessionNotOwnedByOthers(req.SessionID, userID); err != nil {
-		if err == shared.ErrForbidden {
+		if errors.Is(err, shared.ErrForbidden) {
 			return echo.NewHTTPError(http.StatusForbidden, "Forbidden")
 		}
 		return httpapi.InternalError(err)
@@ -366,7 +366,7 @@ func (c *ChatController) GetHistory(ctx echo.Context) error {
 
 	history, err := c.checkSessionOwnership(sessionID, userID)
 	if err != nil {
-		if err == shared.ErrForbidden {
+		if errors.Is(err, shared.ErrForbidden) {
 			return echo.NewHTTPError(http.StatusForbidden, "Forbidden")
 		}
 		return httpapi.InternalError(err)
@@ -528,7 +528,8 @@ func (c *ChatController) SubmitMatchFeedback(ctx echo.Context) error {
 	return ctx.JSON(http.StatusOK, map[string]bool{"ok": true})
 }
 
-// ToggleFavorite お気に入りをトグル (POST /api/chat/favorite)
+// ToggleFavorite お気に入りを付ける・外す (POST /api/chat/favorite)
+// favorited を指定するとその値にする（冪等。SOCAIAGENT-1074）。未指定は旧クライアント互換で反転する。
 func (c *ChatController) ToggleFavorite(ctx echo.Context) error {
 	userID, ok := httpapi.UserID(ctx)
 	if !ok {
@@ -536,17 +537,24 @@ func (c *ChatController) ToggleFavorite(ctx echo.Context) error {
 	}
 
 	var req struct {
-		MatchID uint `json:"match_id"`
+		MatchID   uint  `json:"match_id"`
+		Favorited *bool `json:"favorited"`
 	}
 	if err := ctx.Bind(&req); err != nil || req.MatchID == 0 {
 		return echo.NewHTTPError(http.StatusBadRequest, "match_id is required")
 	}
 
-	if err := c.matchingService.ToggleFavorite(req.MatchID, userID); err != nil {
-		if err == shared.ErrForbidden {
+	var err error
+	if req.Favorited != nil {
+		err = c.matchingService.SetFavorite(ctx.Request().Context(), req.MatchID, userID, *req.Favorited)
+	} else {
+		err = c.matchingService.ToggleFavorite(req.MatchID, userID)
+	}
+	if err != nil {
+		if errors.Is(err, shared.ErrForbidden) {
 			return echo.NewHTTPError(http.StatusForbidden, "Forbidden")
 		}
-		if err == shared.ErrNotFound {
+		if errors.Is(err, shared.ErrNotFound) {
 			return echo.NewHTTPError(http.StatusNotFound, "match not found")
 		}
 		return httpapi.InternalError(err)

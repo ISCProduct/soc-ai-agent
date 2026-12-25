@@ -12,10 +12,13 @@ import {
   TextField,
   Typography,
 } from '@mui/material'
-import { companyAuthService } from '@/lib/company/auth'
+import { companyAuthService, InviteLinkError } from '@/lib/company/auth'
 import { TermsConsentField, useTermsConsent } from '@/components/auth/TermsConsentField'
 import { TermsVersionError } from '@/lib/terms'
 import { PageLoading } from '@/components/common/PageLoading'
+
+const INVITE_LINK_NEXT_ACTION =
+  '招待メールのリンクをもう一度開いてください。開けない場合や期限が切れている場合は、招待した方に招待の再送を依頼してください。'
 
 function SetupContent() {
   const router = useRouter()
@@ -24,17 +27,16 @@ function SetupContent() {
   const [name, setName] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
+  const [linkError, setLinkError] = useState(false)
   const [loading, setLoading] = useState(false)
   const consent = useTermsConsent()
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     if (!consent.canSubmit || loading) return
-    if (!token) {
-      setError('招待トークンが見つかりません')
-      return
-    }
+    if (!token) return
     setError('')
+    setLinkError(false)
     setLoading(true)
     try {
       await companyAuthService.acceptInvite(token, password, name || undefined, consent.versions)
@@ -43,6 +45,7 @@ function SetupContent() {
       if (err instanceof TermsVersionError) consent.reload()
       // 理由（パスワード違い・無効化・回数制限・期限切れなど）は companyAuthService が日本語にしている
       setError(err instanceof Error ? err.message : '招待の受諾に失敗しました。リンクの有効期限を確認してください')
+      setLinkError(err instanceof InviteLinkError)
       // 成功時は遷移するまで無効のままにして二重送信させない
       setLoading(false)
     }
@@ -68,8 +71,12 @@ function SetupContent() {
             パスワードを設定してログインを完了してください。
           </Typography>
 
-          {!token && <Alert severity="error" sx={{ mb: 2 }}>招待リンクが無効です</Alert>}
-          {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+          {(!token || error) && (
+            <Alert severity="error" sx={{ mb: 2 }}>
+              <div>{token ? error : '招待リンクが無効です。'}</div>
+              {(!token || linkError) && <div>{INVITE_LINK_NEXT_ACTION}</div>}
+            </Alert>
+          )}
 
           <Box component="form" onSubmit={handleSubmit}>
             <TextField
