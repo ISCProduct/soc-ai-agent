@@ -564,6 +564,7 @@ func main() {
 	authService.SetDeletionService(userDeletionService)
 	adminOrganizationController := admincontrollers.NewAdminOrganizationController(organizationService)
 	adminSchoolController := admincontrollers.NewAdminSchoolController(schoolService)
+	adminSchoolController.SetOrganizationService(organizationService)
 	// 掲載申請の審査キュー (#1507)。申請テーブルと承認リスト(school_company_approvals)を束ねる。
 	adminSchoolAppController := admincontrollers.NewAdminSchoolApplicationController(
 		schoolapproval.NewReviewService(repositories.NewSchoolCompanyApplicationRepository(db)),
@@ -682,6 +683,7 @@ func main() {
 	studentSearchRepo := repositories.NewStudentSearchRepository(db)
 	companyStudentTagRepo := repositories.NewCompanyStudentTagRepository(db)
 	studentSemanticClient := hr.NewStudentSemanticClient()
+	studentSemanticClient.SetUsageReporter(aiClient) // 埋め込みの使用量を記録する（SOCAIAGENT-1082）
 	hrStudentAnalysisService.SetIdentityRevealer(studentSearchRepo)
 	// スカウト状態の一括付与にも使う（送信・テンプレートは後段で同じ repo を使う）
 	scoutRepo := repositories.NewScoutRepository(db)
@@ -699,6 +701,7 @@ func main() {
 	userPreferenceController := usercontrollers.NewUserPreferenceController(userpreference.NewService(userPreferenceRepo), scoutIndexSyncer, industryRepo)
 	integratedProfileController := usercontrollers.NewIntegratedProfileController(crossFeatureService, interviewSessionRepo, resumeRepo)
 	entitlementController := usercontrollers.NewEntitlementController(organizationService)
+	entitlementController.SetSchoolService(schoolService)
 	scoreValidationRepo := repositories.NewScoreValidationRepository(db)
 	scoreValidationService := admin.NewScoreValidationService(scoreValidationRepo)
 	scoreValidationController := admincontrollers.NewAdminScoreValidationController(scoreValidationService)
@@ -881,7 +884,7 @@ func main() {
 	// 共有シークレットのみで認証する(#861)
 	api.POST("/admin/whats-new/ingest", releaseNoteController.Ingest, routes.EchoStaticSecretAuth(cfg.ServiceSecret))
 
-	startMaintenanceJobs(crawlService, userDeletionService, notificationService, pendingRegistrationRepo, refreshTokenRepo, companyUserRefreshRepo, scoreValidationService, apiCallLogRepo, contactInquiryRepo, videoretention.NewPurger(videoRepo, s3UploadService), videoUploadSweeper(videoRepo, s3UploadService))
+	startMaintenanceJobs(crawlService, userDeletionService, notificationService, pendingRegistrationRepo, refreshTokenRepo, companyUserRefreshRepo, scoreValidationService, apiCallLogRepo, contactInquiryRepo, videoretention.NewPurger(videoRepo, s3UploadService), videoUploadSweeper(videoRepo, s3UploadService), interviewService)
 
 	startServer(e, cfg.ServerPort, interviewService, queueServer, crawlService)
 }

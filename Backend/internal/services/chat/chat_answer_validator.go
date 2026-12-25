@@ -295,7 +295,7 @@ func (s *ChatService) answerSimilarity(ctx context.Context, question, answer str
 		}
 		s.questionEmb.put(qText, qEmb)
 	}
-	aEmb, err := s.aiClient.Embedding(embCtx, answer)
+	aEmb, err := s.aiClient.Embedding(embCtx, answer) // ai-usage: feature set by answerSimilarity（この関数の先頭で付けている）
 	if err != nil {
 		log.Printf("[Validation] Embedding error for answer: %v\n", err)
 		return 0, false

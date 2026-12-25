@@ -148,6 +148,14 @@ terraform plan -lock-timeout=60s            # 差分が出ないこと
 - RDS クラス変更は再起動を伴う（`apply_immediately=true`）。**RDS が停止している日は変更できない**。停止日に変更する場合は、先に RDS を起動してから行う（起動はコストと公開 URL に影響するので、運用担当が判断する）。
 - CPU / メモリ変更は次の本番デプロイまで反映されない。chroma は専用のデプロイ経路がないため、`aws ecs update-service --force-new-deployment` で強制再デプロイする。
 
+### SOCAIAGENT-1090 AWS WAF（本番 ALB）
+
+- 変数は `waf_mode`（`count` / `block`、既定 `count`）と `waf_rate_limit`（IP 単位・5 分あたり、既定 2000）。初回は `count` のまま apply する。
+- レート制限は経路で 2 本に分かれる。`rate-per-ip-cloudfront` は CloudFront 経由（`X-Origin-Token` が一致）を X-Forwarded-For の先頭の IP で、`rate-per-ip-direct` は ALB 直（`api.` と直叩き）を接続元 IP で数える。IP 評価（`AWSManagedRulesAmazonIpReputationList`）は ALB 直だけを見る。Count のログはこの 2 本を分けて確認する。
+- apply 前: 本番 ALB に手動で付けた Web ACL が無いことを確認する（`aws wafv2 get-web-acl-for-resource --resource-arn <ALB の ARN>` が空）。plan は WAF 関連 4 リソースの追加だけであること。
+- apply 後: ロググループ `aws-waf-logs-soc-ai-agent-prod` に COUNT / BLOCK の記録が出ること、通常の操作が止まっていないことを確認する。
+- Block への切替は、Count で 7 日以上ログを見て誤検知が無いことを確かめてから、`waf_mode = "block"` の PR で行う。戻すときは `waf_mode = "count"` にして apply する。
+
 ### 820 と 821 の順序
 
 両方が同じ `main.tf` / `variables.tf` を触る。**820 を先に apply し、ログで接続を確認してから 821** を適用する。間に本番デプロイが挟まれば、毎回 §2 の preflight をやり直す。

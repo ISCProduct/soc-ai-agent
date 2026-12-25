@@ -25,6 +25,7 @@ import (
 	authsvc "Backend/internal/services/auth"
 	"Backend/internal/services/flywheel"
 	githubservice "Backend/internal/services/github"
+	interviewsvc "Backend/internal/services/interview"
 	"Backend/internal/services/shared"
 
 	"github.com/labstack/echo/v4"
@@ -449,7 +450,7 @@ func TestRealtimeController_Token_TooManyRequests(t *testing.T) {
 	rec := httptest.NewRecorder()
 
 	svc := &mocks.InterviewServiceMock{}
-	svc.On("CreateRealtimeToken", tmock.Anything, uint(1), uint(2)).Return("", errors.New("realtime capacity exceeded: max 10 concurrent sessions"))
+	svc.On("CreateRealtimeToken", tmock.Anything, uint(1), uint(2)).Return("", fmt.Errorf("%w: max 10 concurrent sessions", interviewsvc.ErrRealtimeCapacityExceeded))
 	testsupport.AssertStatus(t, newRealtimeController(svc, nil).Token, testsupport.NewCtx(req, rec), http.StatusTooManyRequests)
 }
 

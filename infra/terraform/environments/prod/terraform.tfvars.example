@@ -16,6 +16,7 @@ domain_name = "shukatsu-ai.jp"
 # 工程ごとのモデルの二層化（#1526）。空なら今までの既定。切り替える前に aibench で品質とコストを測る。
 # ai_model_premium = "gpt-4o"
 # ai_model_light   = "gpt-4o-mini"
+# ES添削の評価だけ別のモデルにするとき（面接には効かない、SOCAIAGENT-1083）: es_review_model = "gpt-4o-mini"
 
 # 既存 ECR のイメージ（本番タグを指定）
 backend_image  = "ACCOUNT_ID.dkr.ecr.ap-northeast-1.amazonaws.com/soc-backend:latest"

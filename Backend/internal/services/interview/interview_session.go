@@ -6,6 +6,7 @@ import (
 	"log"
 
 	"Backend/internal/models"
+	"Backend/internal/repositories"
 	"Backend/internal/services/shared"
 	"errors"
 	"fmt"
@@ -88,6 +89,13 @@ func (s *InterviewService) CreateSession(userID uint, language string, interview
 	return toSessionResponse(session), nil
 }
 
+// startSessionStore は終了と取り合っても終了を上書きしない開始。InterviewSessionRepository が実装する。
+type startSessionStore interface {
+	MarkStartedIfNotFinished(ctx context.Context, id uint, startedAt time.Time) (bool, error)
+}
+
+var _ startSessionStore = (*repositories.InterviewSessionRepository)(nil)
+
 func (s *InterviewService) StartSession(userID uint, sessionID uint) (*InterviewSessionResponse, error) {
 	session, err := s.sessionRepo.FindByID(sessionID)
 	if err != nil {
@@ -108,7 +116,17 @@ func (s *InterviewService) StartSession(userID uint, sessionID uint) (*Interview
 		session.StartedAt = &now
 	}
 	session.Status = "in_progress"
-	if err := s.sessionRepo.Update(session); err != nil {
+	if store, ok := s.sessionRepo.(startSessionStore); ok {
+		// 読んだ後に終了が入っていたら in_progress に戻さない（全体保存だと終了を上書きする）。
+		started, err := store.MarkStartedIfNotFinished(context.Background(), sessionID, *session.StartedAt)
+		if err == nil && !started {
+			err = shared.ErrSessionFinished
+		}
+		if err != nil {
+			s.capacityGate.Release(context.Background(), sessionID, session.OrganizationID)
+			return nil, err
+		}
+	} else if err := s.sessionRepo.Update(session); err != nil {
 		s.capacityGate.Release(context.Background(), sessionID, session.OrganizationID)
 		return nil, err
 	}
@@ -132,21 +150,27 @@ func (s *InterviewService) FinishSession(userID uint, sessionID uint) (*Intervie
 		session.EndedAt = &now
 	}
 	session.Status = "finished"
+	session.EstimatedCostUSD = s.finishCost(sessionID, session.StartedAt, *session.EndedAt)
+	err = s.sessionRepo.Update(session)
+	// 枠は保存の後で返す。先に返すと、その直後に開始が枠を取って in_progress にしたあと
+	// 古い状態の finished で上書きされ、終了済みの行に枠が残る（SOCAIAGENT-1060）。返却は冪等。
 	s.capacityGate.Release(context.Background(), sessionID, session.OrganizationID)
-	if s.realtimeUsageService != nil {
-		if durationSec, cost, err := s.realtimeUsageService.CloseSession(sessionID, *session.EndedAt, nil); err == nil && durationSec >= 0 {
-			session.EstimatedCostUSD = cost
-		} else {
-			session.EstimatedCostUSD = s.estimateCost(session.StartedAt, session.EndedAt)
-		}
-	} else {
-		session.EstimatedCostUSD = s.estimateCost(session.StartedAt, session.EndedAt)
-	}
-	if err := s.sessionRepo.Update(session); err != nil {
+	if err != nil {
 		return nil, err
 	}
 	s.enqueueReportGeneration(sessionID)
 	return toSessionResponse(session), nil
+}
+
+// finishCost は終了時の費用推定。Realtime の実測があればそれを使い、無ければ時間から見積もる。
+// 学生の終了と期限切れの定期処理（SOCAIAGENT-1061）で共用する。
+func (s *InterviewService) finishCost(sessionID uint, startedAt *time.Time, endedAt time.Time) float64 {
+	if s.realtimeUsageService != nil {
+		if durationSec, cost, err := s.realtimeUsageService.CloseSession(sessionID, endedAt, nil); err == nil && durationSec >= 0 {
+			return cost
+		}
+	}
+	return s.estimateCost(startedAt, &endedAt)
 }
 
 // EnsureSessionOwnership はセッションが userID の所有物（または管理者操作）であることを検証する。
@@ -361,16 +385,30 @@ func duplicatesServerSavedUserUtterance(existing []models.InterviewUtterance, te
 
 // ListAllSessionsAdmin lists all interview sessions without performing a user-level admin check.
 // The caller (admin middleware) is responsible for ensuring only admins can invoke this.
-func (s *InterviewService) ListAllSessionsAdmin(limit int, offset int, schoolID *uint, companyID *uint) ([]InterviewSessionResponse, int64, error) {
-	total, err := s.sessionRepo.CountAll(schoolID, companyID)
+// studentName は氏名の部分一致で絞る（空なら絞らない）。レスポンスには学生の氏名を含める。
+func (s *InterviewService) ListAllSessionsAdmin(limit int, offset int, schoolID *uint, companyID *uint, studentName string) ([]InterviewSessionResponse, int64, error) {
+	sessions, total, err := s.listSessions(limit, offset, schoolID, companyID, studentName)
 	if err != nil {
 		return nil, 0, err
 	}
-	sessions, err := s.sessionRepo.ListAll(limit, offset, schoolID, companyID)
+	out := toSessionResponses(sessions)
+	for i := range out {
+		out[i].StudentName = sessions[i].StudentName
+		out[i].StudentEmail = sessions[i].StudentEmail
+	}
+	return out, total, nil
+}
+
+func (s *InterviewService) listSessions(limit int, offset int, schoolID *uint, companyID *uint, studentName string) ([]models.InterviewSession, int64, error) {
+	total, err := s.sessionRepo.CountAll(schoolID, companyID, studentName)
 	if err != nil {
 		return nil, 0, err
 	}
-	return toSessionResponses(sessions), total, nil
+	sessions, err := s.sessionRepo.ListAll(limit, offset, schoolID, companyID, studentName)
+	if err != nil {
+		return nil, 0, err
+	}
+	return sessions, total, nil
 }
 
 // ListSessionsForOwner は企業オーナー向け面接一覧。company_id 必須、所有権がなければ 403。
@@ -386,7 +424,12 @@ func (s *InterviewService) ListSessionsForOwner(userID, companyID uint, limit in
 		return nil, 0, shared.ErrForbidden
 	}
 	cid := companyID
-	return s.ListAllSessionsAdmin(limit, offset, nil, &cid)
+	// 企業オーナーには学生の氏名を返さない（氏名は管理者向けだけ）。
+	sessions, total, err := s.listSessions(limit, offset, nil, &cid, "")
+	if err != nil {
+		return nil, 0, err
+	}
+	return toSessionResponses(sessions), total, nil
 }
 
 // ListSessions は学生用の一覧で、本人のセッションだけを返す。
