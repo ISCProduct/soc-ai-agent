@@ -758,6 +758,8 @@ module "backend" {
     # AI面接の読み上げを Amazon Polly にする（SOCAIAGENT-999。OpenAI の tts-1 は 2027-01-06 に終了）。
     # 権限は下の backend_polly。Polly が失敗したら OpenAI で読み上げる
     TTS_PROVIDER = "polly"
+    # 会話 Realtime（SOCAIAGENT-1097）。既定 false。true にするのは承認後。false に戻すと Turn。
+    INTERVIEW_REALTIME_EXPERIMENT = var.interview_realtime_experiment
     }, {
     for stage, version in var.prompt_versions :
     "PROMPT_VERSION_${upper(stage)}" => version

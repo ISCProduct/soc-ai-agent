@@ -18,6 +18,9 @@ domain_name = "shukatsu-ai.jp"
 # ai_model_light   = "gpt-4o-mini"
 # ES添削の評価だけ別のモデルにするとき（面接には効かない、SOCAIAGENT-1083）: es_review_model = "gpt-4o-mini"
 
+# 会話 Realtime（SOCAIAGENT-1097）。既定 false は Turn。true にするのは承認後の apply。false に戻すと Turn。
+# interview_realtime_experiment = "false"
+
 # 既存 ECR のイメージ（本番タグを指定）
 backend_image  = "ACCOUNT_ID.dkr.ecr.ap-northeast-1.amazonaws.com/soc-backend:latest"
 frontend_image = "ACCOUNT_ID.dkr.ecr.ap-northeast-1.amazonaws.com/soc-frontend:latest"

@@ -192,6 +192,24 @@ jobs:
           container-name: soc-backend
           image: ${{ env.ECR_REGISTRY }}/soc-backend:${{ env.IMAGE_TAG }}
 
+      # 会話 Realtime のフラグ（SOCAIAGENT-1097）。キーが無いときだけ false を足す。
+      # 既にある true / false は上書きしない。オンは承認後に true へ変える。
+      - name: Add Realtime flag when absent
+        if: steps.changes.outputs.backend == 'true'
+        run: |
+          TASK_DEF="${{ steps.render-backend.outputs.task-definition }}"
+          jq '
+            .containerDefinitions |= map(
+              if .name == "soc-backend" then
+                .environment = (.environment // [])
+                | if any(.environment[]?; .name == "INTERVIEW_REALTIME_EXPERIMENT") then .
+                  else .environment += [{name: "INTERVIEW_REALTIME_EXPERIMENT", value: "false"}]
+                  end
+              else . end
+            )
+          ' "$TASK_DEF" > task-def.realtime.json
+          mv task-def.realtime.json "$TASK_DEF"
+
       # プロンプト版の設定を、マイグレーションとサービスの差し替えより前に確かめる（SOCAIAGENT-661）。
       # Backend は宣言されていない版を指定されると起動しないので、新しいイメージとタスク定義の
       # PROMPT_VERSION* で同じ検証だけを実行し、起動できない設定ならここでジョブを止める。

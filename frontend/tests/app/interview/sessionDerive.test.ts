@@ -65,4 +65,15 @@ describe('turnPhaseOf / talkDisabled', () => {
   it('未接続なら押せない', () => {
     expect(talkDisabled({ ...base, isConnected: false })).toBe(true)
   })
+  it('質問が途中で切れたら、あなたの番とは出さない', () => {
+    const phase = turnPhaseOf({ ...base, questionCutOff: true })
+    expect(phase).not.toBe('yourTurn')
+    expect(PHASE_VIEW[phase].statusText).not.toContain('あなたの番')
+    expect(talkDisabled({ ...base, isConnected: true, questionCutOff: true })).toBe(true)
+  })
+  it('録音中に質問が途中で切れても、話し終わる操作は止めない', () => {
+    const flags = { ...base, isRecording: true, questionCutOff: true }
+    expect(turnPhaseOf(flags)).toBe('recording')
+    expect(talkDisabled({ ...flags, isConnected: true })).toBe(false)
+  })
 })
