@@ -70,6 +70,7 @@ export function useInterviewSession({
   const [handsFreeMode, setHandsFreeMode] = useState(false)
   const [bargeInEnabled, setBargeInEnabled] = useState(true)
   const [realtimeMode, setRealtimeMode] = useState(false)
+  const [questionCutOff, setQuestionCutOff] = useState(false)
   const [consentDialogOpen, setConsentDialogOpen] = useState(false)
   const [consentGiven, setConsentGiven] = useState(false)
   const [videoUploadStatus, setVideoUploadStatus] = useState<'idle' | 'uploading' | 'done' | 'error'>('idle')
@@ -337,6 +338,7 @@ export function useInterviewSession({
     companyContextGenerationRef.current++
     setErrorMessage(null)
     setTurnFailed(false)
+    setQuestionCutOff(false)
     setUtterances([])
     setPartialUser(''); setPartialAi('')
     resetReportState()
@@ -391,6 +393,7 @@ export function useInterviewSession({
       // 応答待ちのターンを待ってから終了APIを呼ぶ（先に閉じるとレポートが最後の回答抜きで作られる。#1476）
       await interviewApi.startSession(created.id, user.user_id)
       if (aborted()) return
+      // session-info が落ちても、本番既定の Turn では面接を始められるようにする。
       let experiment = false
       try {
         experiment = (await interviewApi.getRealtimeSessionInfo()).realtime_experiment
@@ -431,6 +434,7 @@ export function useInterviewSession({
           setQuestionCategory,
           setIsDeepeningQuestion,
           setTotalQuestionCount,
+          setQuestionCutOff,
         })
       } else {
         await doStartTurn(created.id, user.user_id)
@@ -626,6 +630,8 @@ export function useInterviewSession({
     setBargeInEnabled,
     bargeInStatus,
     realtimeMode,
+    questionCutOff,
+    retryRealtimeQuestion: () => { realtimeRef.current?.retryQuestion() },
     questionPlaying,
     consentDialogOpen,
     setConsentDialogOpen,

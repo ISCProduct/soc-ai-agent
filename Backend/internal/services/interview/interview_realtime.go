@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -203,6 +204,10 @@ type RealtimeUtteranceResult struct {
 	TotalQuestions   int    `json:"total_questions,omitempty"`
 }
 
+func realtimeMaxOutputTokens() int {
+	return shared.GetIntEnv("OPENAI_REALTIME_MAX_OUTPUT_TOKENS", openai.DefaultRealtimeMaxOutputTokens)
+}
+
 func (s *InterviewService) CreateRealtimeToken(ctx context.Context, userID uint, sessionID uint) (string, error) {
 	secret, _, err := s.mintRealtimeSecret(ctx, userID, sessionID, RealtimeCallInput{TotalQuestions: 1}, true)
 	return secret, err
@@ -253,7 +258,7 @@ func (s *InterviewService) mintRealtimeSecret(ctx context.Context, userID uint, 
 	model := shared.GetEnv("OPENAI_REALTIME_MODEL", "gpt-realtime-2.1-mini")
 	voice := realtimeVoiceForLangAndGender(lang, gender)
 	transcribeModel := shared.GetEnv("OPENAI_REALTIME_TRANSCRIBE_MODEL", "gpt-transcribe")
-	maxTokens := shared.GetIntEnv("OPENAI_REALTIME_MAX_OUTPUT_TOKENS", 400)
+	maxTokens := realtimeMaxOutputTokens()
 	resp, err := s.openaiClient.CreateRealtimeClientSecret(ctx, openai.RealtimeSessionRequest{
 		Model:           model,
 		Voice:           voice,
@@ -296,24 +301,233 @@ func (s *InterviewService) realtimeInstructions(ctx context.Context, session *mo
 	if total <= 0 {
 		total = 1
 	}
-	plan := s.planTurnQuestion(ctx, session, userID, companyID, position, companyName, userText, start, total)
-	prompt := s.interviewerSystemPrompt(ctx, session, plan.directive, userID, buildInterviewSystemPrompt(
+	customQuestions := s.fetchCustomQuestions(companyID, position)
+	skillScores := s.fetchSkillScores(userID)
+	var directive *questionDirective
+	if !start {
+		held, err := s.holdRealtimeMotivation(session)
+		if err != nil {
+			return "", nil, err
+		}
+		directive = held
+	}
+	if directive == nil {
+		plan := s.planTurnQuestion(ctx, session, userID, companyID, position, companyName, userText, start, total)
+		directive = plan.directive
+		customQuestions = plan.customQuestions
+		skillScores = plan.skillScores
+		if plan.totalQuestions > 0 {
+			total = plan.totalQuestions
+		}
+	} else if directive.TotalQuestions > 0 {
+		total = directive.TotalQuestions
+	}
+	return s.realtimePrompt(ctx, session, userID, in, directive, companyName, companyReading, position, companyInfo, customQuestions, skillScores, total, start)
+}
+
+// realtimeAskedInstructions は今 asked の質問の指示を、計画を進めずに返す。
+// 同じ発話の再送で、自己紹介のあとに志望動機を飛ばさないために使う。
+func (s *InterviewService) realtimeAskedInstructions(ctx context.Context, session *models.InterviewSession, userID uint, in RealtimeCallInput) (string, *questionDirective, error) {
+	companyID := s.resolveCompanyID(in.CompanyID, in.CompanyName)
+	if companyID == 0 {
+		companyID = session.CompanyID
+	}
+	companyName := in.CompanyName
+	if companyName == "" {
+		companyName = session.CompanyName
+	}
+	position := in.Position
+	if position == "" {
+		position = session.Position
+	}
+	companyReading := in.CompanyReading
+	if companyName != "" && companyReading == "" {
+		companyReading = s.resolveCompanyReading(ctx, companyID, companyName)
+	}
+	companyInfo := s.resolveCompanyInfoForPosition(companyID, companyName, position, in.CompanyInfo)
+	customQuestions := s.fetchCustomQuestions(companyID, position)
+	skillScores := s.fetchSkillScores(userID)
+	total := in.TotalQuestions
+	if total <= 0 {
+		total = 1
+	}
+	var directive *questionDirective
+	start := true
+	if s.questionStateRepo != nil {
+		asked, err := s.questionStateRepo.FindLatestAsked(session.ID)
+		if err != nil {
+			return "", nil, err
+		}
+		if asked != nil {
+			start = false
+			states, err := s.questionStateRepo.FindBySessionID(session.ID)
+			if err != nil {
+				return "", nil, err
+			}
+			if len(states) > 0 {
+				total = len(states)
+			}
+			directive = directiveFromAsked(asked, states, total)
+		}
+	}
+	return s.realtimePrompt(ctx, session, userID, in, directive, companyName, companyReading, position, companyInfo, customQuestions, skillScores, total, start)
+}
+
+func (s *InterviewService) realtimePrompt(ctx context.Context, session *models.InterviewSession, userID uint, in RealtimeCallInput, directive *questionDirective, companyName, companyReading, position, companyInfo string, customQuestions []models.InterviewCompanyQuestion, skillScores []models.SkillScore, total int, start bool) (string, *questionDirective, error) {
+	promptDirective := realtimePromptDirective(directive)
+	prompt := s.interviewerSystemPrompt(ctx, session, directive, userID, buildInterviewSystemPrompt(
 		companyName,
 		companyReading,
 		position,
-		companyInfoForDirective(companyInfo, plan.directive),
+		companyInfoForDirective(companyInfo, directive),
 		in.CompanyType,
-		plan.customQuestions,
-		plan.skillScores,
+		customQuestions,
+		skillScores,
 		0,
 		0,
 		1,
-		plan.totalQuestions,
+		total,
 		0,
 		180,
-		plan.directive,
+		promptDirective,
 	))
-	return prompt, plan.directive, nil
+	return prompt + realtimeQuestionRules(start, directive), directive, nil
+}
+
+// directiveFromAsked は保存済みの asked 行から、計画を進めずに指示を組み直す。
+// ponytail: 深掘りの DeepeningFocus は行に残っていないので再送では空。汎用の深掘り指示になる。
+func directiveFromAsked(asked *models.InterviewQuestionState, states []models.InterviewQuestionState, total int) *questionDirective {
+	directive := &questionDirective{
+		Text:              asked.QuestionText,
+		Source:            asked.Source,
+		Category:          asked.Category,
+		CompanyQuestionID: asked.CompanyQuestionID,
+		TargetAxis:        derefAxis(asked.TargetAxis),
+		IsDeepening:       asked.Source == questionSourceFollowUp || asked.Depth > 0,
+		TotalQuestions:    total,
+		state:             asked,
+	}
+	if directive.IsDeepening && asked.ParentStateID != nil {
+		for i := range states {
+			if states[i].ID == *asked.ParentStateID {
+				directive.DeepeningOf = states[i].QuestionText
+				break
+			}
+		}
+	}
+	return directive
+}
+
+type realtimeSaveLocker interface {
+	LockRealtimeSave(ctx context.Context, sessionID uint) (func(), error)
+}
+
+func (s *InterviewService) lockRealtimeSave(ctx context.Context, sessionID uint) (func(), error) {
+	actual, _ := s.realtimeSaveLocks.LoadOrStore(sessionID, &sync.Mutex{})
+	mu := actual.(*sync.Mutex)
+	mu.Lock()
+	unlockLocal := mu.Unlock
+	locker, ok := s.utterRepo.(realtimeSaveLocker)
+	if !ok {
+		return unlockLocal, nil
+	}
+	unlockDB, err := locker.LockRealtimeSave(ctx, sessionID)
+	if err != nil {
+		unlockLocal()
+		return nil, err
+	}
+	return func() {
+		unlockDB()
+		unlockLocal()
+	}, nil
+}
+
+func (s *InterviewService) realtimeUserUtteranceSaved(sessionID uint, clientUtteranceID string) (bool, error) {
+	id := strings.TrimSpace(clientUtteranceID)
+	if id == "" || s.utterRepo == nil {
+		return false, nil
+	}
+	existing, err := s.utterRepo.FindBySessionID(sessionID)
+	if err != nil {
+		return false, err
+	}
+	for _, utterance := range existing {
+		if utterance.ClientUtteranceID != nil && *utterance.ClientUtteranceID == id {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// realtimeSelfIntroQuestion は Realtime の冒頭だけ、キューの「自己紹介・志望動機」の代わりに渡す質問文。
+const realtimeSelfIntroQuestion = "自己紹介をしてください。"
+
+// realtimeMotivationPrompt は志望動機ターンで【今回の質問】に渡す文。記録上の質問文は「志望動機」のまま。
+const realtimeMotivationPrompt = "志望動機を一文で教えてください。"
+
+// realtimePromptDirective は軸計画の記録は変えず、Realtime の【今回の質問】だけ自己紹介か志望動機の文にする。
+func realtimePromptDirective(directive *questionDirective) *questionDirective {
+	if directive == nil || directive.IsDeepening || directive.Category != interviewTopics[0] {
+		return directive
+	}
+	shown := *directive
+	switch directive.Text {
+	case interviewTopics[0]:
+		shown.Text = realtimeSelfIntroQuestion
+	case realtimeMotivationQuestion:
+		shown.Text = realtimeMotivationPrompt
+	default:
+		return directive
+	}
+	return &shown
+}
+
+// realtimeMotivationQuestion は自己紹介のあと、冒頭スロットを閉じる前に聞く質問文。
+const realtimeMotivationQuestion = "志望動機"
+
+// holdRealtimeMotivation は自己紹介の回答だけでは冒頭スロットを進めず、志望動機を聞く。
+// Turn の advanceQuestionPlan は変えない。
+func (s *InterviewService) holdRealtimeMotivation(session *models.InterviewSession) (*questionDirective, error) {
+	if s.questionStateRepo == nil || session == nil {
+		return nil, nil
+	}
+	asked, err := s.questionStateRepo.FindLatestAsked(session.ID)
+	if err != nil || asked == nil {
+		return nil, err
+	}
+	if asked.Source != questionSourceTopic || asked.Category != interviewTopics[0] || asked.Depth != 0 || asked.QuestionText != interviewTopics[0] {
+		return nil, nil
+	}
+	asked.QuestionText = realtimeMotivationQuestion
+	if err := s.questionStateRepo.Update(asked); err != nil {
+		return nil, err
+	}
+	total := 0
+	if count, err := s.questionStateRepo.CountBySessionID(session.ID); err == nil {
+		total = int(count)
+	}
+	return &questionDirective{
+		Text:           realtimeMotivationQuestion,
+		Source:         asked.Source,
+		Category:       asked.Category,
+		TotalQuestions: total,
+		state:          asked,
+	}, nil
+}
+
+// realtimeQuestionRules は Realtime 経路だけに足す質問の指示。軸計画は変えない。
+func realtimeQuestionRules(start bool, directive *questionDirective) string {
+	if directive != nil && directive.Category == interviewTopics[0] && directive.Text == realtimeMotivationQuestion && !directive.IsDeepening {
+		return "\n\n【Realtimeの質問】\n次は志望動機だけを一文で聞いてください。自己紹介は繰り返さないでください。"
+	}
+	opening := directive != nil && directive.Category == interviewTopics[0] && directive.Text == interviewTopics[0] && !directive.IsDeepening
+	if opening || (start && directive == nil) {
+		return "\n\n【Realtimeの質問】\n最初の質問では自己紹介だけを一文で聞いてください。志望動機、志望理由、興味を持った理由は最初の質問に入れないでください。"
+	}
+	if directive != nil && directive.IsDeepening && strings.TrimSpace(directive.DeepeningFocus) == "" {
+		return "\n\n【Realtimeの深掘り】\n深掘りでは、直前の回答に出た成果・役割・数字のいずれかを聞いてください。"
+	}
+	return ""
 }
 
 // SaveRealtimeUtterance は実験経路の書き起こしを保存する。
@@ -333,10 +547,27 @@ func (s *InterviewService) SaveRealtimeUtterance(ctx context.Context, userID, se
 	}
 	switch role {
 	case "user":
-		if err := s.SaveUtterance(userID, sessionID, "user", text, clientUtteranceID); err != nil {
+		unlock, err := s.lockRealtimeSave(ctx, sessionID)
+		if err != nil {
 			return nil, err
 		}
-		instructions, directive, err := s.realtimeInstructions(ctx, session, userID, in, text, false)
+		defer unlock()
+		replay, err := s.realtimeUserUtteranceSaved(sessionID, clientUtteranceID)
+		if err != nil {
+			return nil, err
+		}
+		if !replay {
+			if err := s.SaveUtterance(userID, sessionID, "user", text, clientUtteranceID); err != nil {
+				return nil, err
+			}
+		}
+		var instructions string
+		var directive *questionDirective
+		if replay {
+			instructions, directive, err = s.realtimeAskedInstructions(ctx, session, userID, in)
+		} else {
+			instructions, directive, err = s.realtimeInstructions(ctx, session, userID, in, text, false)
+		}
 		if err != nil {
 			return nil, err
 		}

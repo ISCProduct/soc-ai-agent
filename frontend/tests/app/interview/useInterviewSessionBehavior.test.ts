@@ -212,20 +212,22 @@ describe('useInterviewSession の挙動', () => {
     route = (url) => {
       if (url.endsWith('/realtime/session-info')) return jsonResponse({ realtime_experiment: true })
       if (url.endsWith('/realtime/call')) return jsonResponse({ sdp: 'test-answer' })
-      if (url.endsWith('/realtime-utterance')) return jsonResponse({ text: '回答' })
+      if (url.endsWith('/realtime-utterance')) return jsonResponse({ text: '回答', instructions: '次の指示' })
       return undefined
     }
     let onMessage: ((message: { data: string }) => void) | undefined
-    const receive = (event: Record<string, string>) => onMessage?.({ data: JSON.stringify(event) })
+    const receive = (event: Record<string, unknown>) => onMessage?.({ data: JSON.stringify(event) })
     const channel = {
       readyState: 'open',
       addEventListener: (type: string, listener: (message: { data: string }) => void) => {
         if (type === 'message') onMessage = listener
       },
       send: jest.fn((body: string) => {
-        if (JSON.parse(body).type === 'input_audio_buffer.commit') {
+        const sent = JSON.parse(body) as { type?: string }
+        if (sent.type === 'input_audio_buffer.commit') {
           receive({ type: 'conversation.item.input_audio_transcription.completed', transcript: '回答' })
         }
+        if (sent.type === 'session.update') receive({ type: 'session.updated' })
       }),
       close: jest.fn(),
     }
@@ -255,7 +257,7 @@ describe('useInterviewSession の挙動', () => {
       act(() => { peer.ontrack?.({ streams: [media.streamRef.current!] }) })
       expect(result.current.aiSpeaking).toBe(true)
       expect(result.current.questionPlaying).toBe(false)
-      act(() => receive({ type: 'response.done' }))
+      act(() => receive({ type: 'response.done', response: { status: 'completed' } }))
       expect(result.current.aiSpeaking).toBe(false)
       act(() => { result.current.startRecording() })
       expect(result.current.isRecording).toBe(true)
@@ -263,12 +265,1109 @@ describe('useInterviewSession の挙動', () => {
       act(() => { result.current.stopRecording() })
       await flush()
       expect(channel.send).toHaveBeenCalledWith(JSON.stringify({ type: 'input_audio_buffer.commit' }))
+      expect(channel.send.mock.calls.filter((call) => JSON.parse(String(call[0])).type === 'response.create')).toHaveLength(2)
       expect(calls.some(u => u.endsWith('/turn'))).toBe(false)
 
       await act(async () => { await result.current.handleStop() })
       expect(peer.close).toHaveBeenCalledTimes(1)
       expect(pause).toHaveBeenCalled()
       expect(result.current.aiSpeaking).toBe(false)
+    } finally {
+      unmount()
+      if (originalPeer) Object.defineProperty(globalThis, 'RTCPeerConnection', originalPeer)
+      else Reflect.deleteProperty(globalThis, 'RTCPeerConnection')
+    }
+  })
+
+  it('出力上限で切れた面接官の発話は保存せず、再試行を出す', async () => {
+    const savedRoles: string[] = []
+    route = (url, init) => {
+      if (url.endsWith('/realtime/session-info')) return jsonResponse({ realtime_experiment: true })
+      if (url.endsWith('/realtime/call')) return jsonResponse({ sdp: 'test-answer' })
+      if (url.endsWith('/realtime-utterance')) {
+        const body = JSON.parse(String(init?.body)) as { role?: string }
+        if (body.role) savedRoles.push(body.role)
+        return jsonResponse({ text: '途中で切れた質問' })
+      }
+      return undefined
+    }
+    let onMessage: ((message: { data: string }) => void) | undefined
+    const receive = (event: Record<string, unknown>) => onMessage?.({ data: JSON.stringify(event) })
+    const channel = {
+      readyState: 'open',
+      addEventListener: (type: string, listener: (message: { data: string }) => void) => {
+        if (type === 'message') onMessage = listener
+      },
+      send: jest.fn(),
+      close: jest.fn(),
+    }
+    const peer = {
+      ontrack: null as ((event: { streams: MediaStream[] }) => void) | null,
+      iceGatheringState: 'complete',
+      localDescription: { sdp: 'test-offer' },
+      addTrack: jest.fn(),
+      createDataChannel: () => channel,
+      createOffer: async () => ({ type: 'offer', sdp: 'test-offer' }),
+      setLocalDescription: async () => {},
+      setRemoteDescription: async () => {},
+      close: jest.fn(),
+    }
+    const originalPeer = Object.getOwnPropertyDescriptor(globalThis, 'RTCPeerConnection')
+    Object.defineProperty(globalThis, 'RTCPeerConnection', { configurable: true, value: jest.fn(() => peer) })
+    HTMLMediaElement.prototype.play = jest.fn().mockResolvedValue(undefined)
+    const media = fakeMedia()
+    const { result, unmount } = renderSession(media)
+    try {
+      await act(async () => { await result.current.handleJoin() })
+      act(() => receive({ type: 'response.output_audio_transcript.done', transcript: '途中で切れた質問' }))
+      await flush()
+      act(() => receive({
+        type: 'response.done',
+        response: { status: 'incomplete', status_details: { reason: 'max_output_tokens' } },
+      }))
+      await flush()
+      expect(savedRoles).not.toContain('ai')
+      expect(result.current.utterances.some((u) => u.role === 'ai')).toBe(false)
+      expect(result.current.questionCutOff).toBe(true)
+    } finally {
+      unmount()
+      if (originalPeer) Object.defineProperty(globalThis, 'RTCPeerConnection', originalPeer)
+      else Reflect.deleteProperty(globalThis, 'RTCPeerConnection')
+    }
+  })
+
+  it('session-info の取得に失敗したら、既定の Turn で始める', async () => {
+    route = (url) => {
+      if (url.endsWith('/realtime/session-info')) return jsonResponse({ error: 'unavailable' }, false)
+      return undefined
+    }
+    const { result, unmount } = renderSession(fakeMedia())
+    await act(async () => { await result.current.handleJoin() })
+    expect(setStatus).toHaveBeenCalledWith('connected')
+    expect(setStatus).not.toHaveBeenCalledWith('error')
+    expect(result.current.realtimeMode).toBe(false)
+    expect(calls.some(u => u.endsWith('/start-turn'))).toBe(true)
+    unmount()
+  })
+
+  it('Realtime の接続に失敗したら、接続済みのまま進めない', async () => {
+    route = (url) => {
+      if (url.endsWith('/realtime/session-info')) return jsonResponse({ realtime_experiment: true })
+      if (url.endsWith('/realtime/call')) return jsonResponse({ error: 'call failed' }, false)
+      return undefined
+    }
+    const originalPeer = Object.getOwnPropertyDescriptor(globalThis, 'RTCPeerConnection')
+    Object.defineProperty(globalThis, 'RTCPeerConnection', {
+      configurable: true,
+      value: jest.fn(() => ({
+        ontrack: null,
+        iceGatheringState: 'complete',
+        localDescription: { sdp: 'test-offer' },
+        addTrack: jest.fn(),
+        createDataChannel: () => ({ readyState: 'open', addEventListener: jest.fn(), send: jest.fn(), close: jest.fn() }),
+        createOffer: async () => ({ type: 'offer', sdp: 'test-offer' }),
+        setLocalDescription: async () => {},
+        setRemoteDescription: async () => {},
+        close: jest.fn(),
+      })),
+    })
+    const { result, unmount } = renderSession(fakeMedia())
+    try {
+      await act(async () => { await result.current.handleJoin() })
+      expect(setStatus).toHaveBeenLastCalledWith('error')
+      expect(result.current.errorMessage).toBeTruthy()
+    } finally {
+      unmount()
+      if (originalPeer) Object.defineProperty(globalThis, 'RTCPeerConnection', originalPeer)
+      else Reflect.deleteProperty(globalThis, 'RTCPeerConnection')
+    }
+  })
+
+  it('指示文の更新に失敗したら、前の指示のまま次の質問を始めない', async () => {
+    route = (url) => {
+      if (url.endsWith('/realtime/session-info')) return jsonResponse({ realtime_experiment: true })
+      if (url.endsWith('/realtime/call')) return jsonResponse({ sdp: 'test-answer' })
+      if (url.endsWith('/realtime-utterance')) return jsonResponse({ error: 'save failed' }, false)
+      return undefined
+    }
+    let onMessage: ((message: { data: string }) => void) | undefined
+    const receive = (event: Record<string, unknown>) => onMessage?.({ data: JSON.stringify(event) })
+    const channel = {
+      readyState: 'open',
+      addEventListener: (type: string, listener: (message: { data: string }) => void) => {
+        if (type === 'message') onMessage = listener
+      },
+      send: jest.fn((body: string) => {
+        if (JSON.parse(body).type === 'input_audio_buffer.commit') {
+          receive({ type: 'conversation.item.input_audio_transcription.completed', transcript: '回答' })
+        }
+      }),
+      close: jest.fn(),
+    }
+    const peer = {
+      ontrack: null as ((event: { streams: MediaStream[] }) => void) | null,
+      iceGatheringState: 'complete',
+      localDescription: { sdp: 'test-offer' },
+      addTrack: jest.fn(),
+      createDataChannel: () => channel,
+      createOffer: async () => ({ type: 'offer', sdp: 'test-offer' }),
+      setLocalDescription: async () => {},
+      setRemoteDescription: async () => {},
+      close: jest.fn(),
+    }
+    const originalPeer = Object.getOwnPropertyDescriptor(globalThis, 'RTCPeerConnection')
+    Object.defineProperty(globalThis, 'RTCPeerConnection', { configurable: true, value: jest.fn(() => peer) })
+    HTMLMediaElement.prototype.play = jest.fn().mockResolvedValue(undefined)
+    const media = fakeMedia()
+    const { result, unmount } = renderSession(media)
+    try {
+      await act(async () => { await result.current.handleJoin() })
+      const createsBefore = channel.send.mock.calls.filter((call) => JSON.parse(String(call[0])).type === 'response.create').length
+      act(() => { result.current.startRecording() })
+      act(() => { result.current.stopRecording() })
+      await flush()
+      const createsAfter = channel.send.mock.calls.filter((call) => JSON.parse(String(call[0])).type === 'response.create').length
+      expect(createsAfter).toBe(createsBefore)
+      expect(result.current.errorMessage).toBe('次の質問の準備ができませんでした。もう一度お試しください。')
+    } finally {
+      unmount()
+      if (originalPeer) Object.defineProperty(globalThis, 'RTCPeerConnection', originalPeer)
+      else Reflect.deleteProperty(globalThis, 'RTCPeerConnection')
+    }
+  })
+
+  it('指示文の更新が終わるまで、次の質問を始めない', async () => {
+    route = (url) => {
+      if (url.endsWith('/realtime/session-info')) return jsonResponse({ realtime_experiment: true })
+      if (url.endsWith('/realtime/call')) return jsonResponse({ sdp: 'test-answer' })
+      if (url.endsWith('/realtime-utterance')) return jsonResponse({ text: '回答', instructions: '次の指示' })
+      return undefined
+    }
+    let onMessage: ((message: { data: string }) => void) | undefined
+    const receive = (event: Record<string, unknown>) => onMessage?.({ data: JSON.stringify(event) })
+    const channel = {
+      readyState: 'open',
+      addEventListener: (type: string, listener: (message: { data: string }) => void) => {
+        if (type === 'message') onMessage = listener
+      },
+      send: jest.fn((body: string) => {
+        if (JSON.parse(body).type === 'input_audio_buffer.commit') {
+          receive({ type: 'conversation.item.input_audio_transcription.completed', transcript: '回答' })
+        }
+      }),
+      close: jest.fn(),
+    }
+    const peer = {
+      ontrack: null,
+      iceGatheringState: 'complete',
+      localDescription: { sdp: 'test-offer' },
+      addTrack: jest.fn(),
+      createDataChannel: () => channel,
+      createOffer: async () => ({ type: 'offer', sdp: 'test-offer' }),
+      setLocalDescription: async () => {},
+      setRemoteDescription: async () => {},
+      close: jest.fn(),
+    }
+    const originalPeer = Object.getOwnPropertyDescriptor(globalThis, 'RTCPeerConnection')
+    Object.defineProperty(globalThis, 'RTCPeerConnection', { configurable: true, value: jest.fn(() => peer) })
+    HTMLMediaElement.prototype.play = jest.fn().mockResolvedValue(undefined)
+    const { result, unmount } = renderSession(fakeMedia())
+    try {
+      await act(async () => { await result.current.handleJoin() })
+      act(() => receive({ type: 'response.created', response: { id: 'resp_1' } }))
+      act(() => receive({ type: 'response.done', response: { id: 'resp_1', status: 'completed' } }))
+      const createsBefore = channel.send.mock.calls.filter((call) => JSON.parse(String(call[0])).type === 'response.create').length
+      act(() => { result.current.startRecording() })
+      act(() => { result.current.stopRecording() })
+      await flush()
+      expect(channel.send.mock.calls.some((call) => JSON.parse(String(call[0])).type === 'session.update')).toBe(true)
+      expect(channel.send.mock.calls.filter((call) => JSON.parse(String(call[0])).type === 'response.create')).toHaveLength(createsBefore)
+      act(() => receive({ type: 'session.updated' }))
+      await flush()
+      expect(channel.send.mock.calls.filter((call) => JSON.parse(String(call[0])).type === 'response.create')).toHaveLength(createsBefore + 1)
+    } finally {
+      unmount()
+      if (originalPeer) Object.defineProperty(globalThis, 'RTCPeerConnection', originalPeer)
+      else Reflect.deleteProperty(globalThis, 'RTCPeerConnection')
+    }
+  })
+
+  it('再試行のあと、前の質問の字幕を新しい質問として保存しない', async () => {
+    const savedAi: string[] = []
+    route = (url, init) => {
+      if (url.endsWith('/realtime/session-info')) return jsonResponse({ realtime_experiment: true })
+      if (url.endsWith('/realtime/call')) return jsonResponse({ sdp: 'test-answer' })
+      if (url.endsWith('/realtime-utterance')) {
+        const body = JSON.parse(String(init?.body)) as { role?: string; text?: string }
+        if (body.role === 'ai' && body.text) savedAi.push(body.text)
+        return jsonResponse({ text: body.text || '', instructions: '次の指示' })
+      }
+      return undefined
+    }
+    let onMessage: ((message: { data: string }) => void) | undefined
+    const receive = (event: Record<string, unknown>) => onMessage?.({ data: JSON.stringify(event) })
+    const channel = {
+      readyState: 'open',
+      addEventListener: (type: string, listener: (message: { data: string }) => void) => {
+        if (type === 'message') onMessage = listener
+      },
+      send: jest.fn(),
+      close: jest.fn(),
+    }
+    const peer = {
+      ontrack: null,
+      iceGatheringState: 'complete',
+      localDescription: { sdp: 'test-offer' },
+      addTrack: jest.fn(),
+      createDataChannel: () => channel,
+      createOffer: async () => ({ type: 'offer', sdp: 'test-offer' }),
+      setLocalDescription: async () => {},
+      setRemoteDescription: async () => {},
+      close: jest.fn(),
+    }
+    const originalPeer = Object.getOwnPropertyDescriptor(globalThis, 'RTCPeerConnection')
+    Object.defineProperty(globalThis, 'RTCPeerConnection', { configurable: true, value: jest.fn(() => peer) })
+    HTMLMediaElement.prototype.play = jest.fn().mockResolvedValue(undefined)
+    const { result, unmount } = renderSession(fakeMedia())
+    try {
+      await act(async () => { await result.current.handleJoin() })
+      act(() => receive({ type: 'response.created', response: { id: 'resp_1' } }))
+      act(() => receive({
+        type: 'response.done',
+        response: { id: 'resp_1', status: 'incomplete', status_details: { reason: 'max_output_tokens' } },
+      }))
+      await act(async () => { result.current.retryRealtimeQuestion() })
+      act(() => receive({ type: 'response.created', response: { id: 'resp_2' } }))
+      act(() => receive({ type: 'response.output_audio_transcript.done', response_id: 'resp_2', transcript: '自己紹介をお願いします。' }))
+      act(() => receive({ type: 'response.done', response: { id: 'resp_2', status: 'completed' } }))
+      act(() => receive({ type: 'response.output_audio_transcript.done', response_id: 'resp_1', transcript: '途中で切れた質問' }))
+      await flush()
+      expect(savedAi).toEqual(['自己紹介をお願いします。'])
+    } finally {
+      unmount()
+      if (originalPeer) Object.defineProperty(globalThis, 'RTCPeerConnection', originalPeer)
+      else Reflect.deleteProperty(globalThis, 'RTCPeerConnection')
+    }
+  })
+
+  it('指示文の更新に失敗したあとは、答え直さず同じ指示で再試行する', async () => {
+    let userSaves = 0
+    route = (url, init) => {
+      if (url.endsWith('/realtime/session-info')) return jsonResponse({ realtime_experiment: true })
+      if (url.endsWith('/realtime/call')) return jsonResponse({ sdp: 'test-answer' })
+      if (url.endsWith('/realtime-utterance')) {
+        const body = JSON.parse(String(init?.body)) as { role?: string }
+        if (body.role === 'user') userSaves += 1
+        return jsonResponse({ text: '回答', instructions: '次の指示' })
+      }
+      return undefined
+    }
+    let failUpdate = false
+    let onMessage: ((message: { data: string }) => void) | undefined
+    const receive = (event: Record<string, unknown>) => onMessage?.({ data: JSON.stringify(event) })
+    const channel = {
+      readyState: 'open',
+      addEventListener: (type: string, listener: (message: { data: string }) => void) => {
+        if (type === 'message') onMessage = listener
+      },
+      send: jest.fn((body: string) => {
+        const sent = JSON.parse(body) as { type?: string }
+        if (sent.type === 'input_audio_buffer.commit') {
+          receive({ type: 'conversation.item.input_audio_transcription.completed', transcript: '回答' })
+        }
+        if (sent.type === 'session.update') {
+          receive(failUpdate ? { type: 'error' } : { type: 'session.updated' })
+        }
+      }),
+      close: jest.fn(),
+    }
+    const peer = {
+      ontrack: null,
+      iceGatheringState: 'complete',
+      localDescription: { sdp: 'test-offer' },
+      addTrack: jest.fn(),
+      createDataChannel: () => channel,
+      createOffer: async () => ({ type: 'offer', sdp: 'test-offer' }),
+      setLocalDescription: async () => {},
+      setRemoteDescription: async () => {},
+      close: jest.fn(),
+    }
+    const originalPeer = Object.getOwnPropertyDescriptor(globalThis, 'RTCPeerConnection')
+    Object.defineProperty(globalThis, 'RTCPeerConnection', { configurable: true, value: jest.fn(() => peer) })
+    HTMLMediaElement.prototype.play = jest.fn().mockResolvedValue(undefined)
+    const { result, unmount } = renderSession(fakeMedia())
+    try {
+      await act(async () => { await result.current.handleJoin() })
+      act(() => receive({ type: 'response.created', response: { id: 'resp_1' } }))
+      act(() => receive({ type: 'response.done', response: { id: 'resp_1', status: 'completed' } }))
+      failUpdate = true
+      act(() => { result.current.startRecording() })
+      act(() => { result.current.stopRecording() })
+      await flush()
+      expect(result.current.questionCutOff).toBe(true)
+      act(() => { result.current.startRecording() })
+      expect(result.current.isRecording).toBe(false)
+      expect(userSaves).toBe(1)
+      const updatesBefore = channel.send.mock.calls.filter((call) => JSON.parse(String(call[0])).type === 'session.update').length
+      failUpdate = false
+      await act(async () => { result.current.retryRealtimeQuestion() })
+      await flush()
+      const updates = channel.send.mock.calls
+        .map((call) => JSON.parse(String(call[0])) as { type?: string; session?: { instructions?: string } })
+        .filter((event) => event.type === 'session.update')
+      expect(updates).toHaveLength(updatesBefore + 1)
+      expect(updates.at(-1)?.session?.instructions).toBe('次の指示')
+      expect(userSaves).toBe(1)
+      expect(channel.send.mock.calls.filter((call) => JSON.parse(String(call[0])).type === 'response.create').length).toBeGreaterThan(1)
+    } finally {
+      unmount()
+      if (originalPeer) Object.defineProperty(globalThis, 'RTCPeerConnection', originalPeer)
+      else Reflect.deleteProperty(globalThis, 'RTCPeerConnection')
+    }
+  })
+
+  it('再試行の送信に失敗したら、途中で切れた質問へ答えさせない', async () => {
+    route = (url) => {
+      if (url.endsWith('/realtime/session-info')) return jsonResponse({ realtime_experiment: true })
+      if (url.endsWith('/realtime/call')) return jsonResponse({ sdp: 'test-answer' })
+      if (url.endsWith('/realtime-utterance')) return jsonResponse({ text: '回答', instructions: '次の指示' })
+      return undefined
+    }
+    let failCreate = false
+    let onMessage: ((message: { data: string }) => void) | undefined
+    const receive = (event: Record<string, unknown>) => onMessage?.({ data: JSON.stringify(event) })
+    const channel = {
+      readyState: 'open',
+      addEventListener: (type: string, listener: (message: { data: string }) => void) => {
+        if (type === 'message') onMessage = listener
+      },
+      send: jest.fn((body: string) => {
+        if (failCreate && JSON.parse(body).type === 'response.create') throw new Error('send failed')
+      }),
+      close: jest.fn(),
+    }
+    const peer = {
+      ontrack: null,
+      iceGatheringState: 'complete',
+      localDescription: { sdp: 'test-offer' },
+      addTrack: jest.fn(),
+      createDataChannel: () => channel,
+      createOffer: async () => ({ type: 'offer', sdp: 'test-offer' }),
+      setLocalDescription: async () => {},
+      setRemoteDescription: async () => {},
+      close: jest.fn(),
+    }
+    const originalPeer = Object.getOwnPropertyDescriptor(globalThis, 'RTCPeerConnection')
+    Object.defineProperty(globalThis, 'RTCPeerConnection', { configurable: true, value: jest.fn(() => peer) })
+    HTMLMediaElement.prototype.play = jest.fn().mockResolvedValue(undefined)
+    const { result, unmount } = renderSession(fakeMedia())
+    try {
+      await act(async () => { await result.current.handleJoin() })
+      act(() => receive({
+        type: 'response.done',
+        response: { status: 'incomplete', status_details: { reason: 'max_output_tokens' } },
+      }))
+      failCreate = true
+      await act(async () => { result.current.retryRealtimeQuestion() })
+      await flush()
+      expect(result.current.questionCutOff).toBe(true)
+      act(() => { result.current.startRecording() })
+      expect(result.current.isRecording).toBe(false)
+      expect(channel.send.mock.calls.some((call) => JSON.parse(String(call[0])).type === 'input_audio_buffer.clear')).toBe(false)
+    } finally {
+      unmount()
+      if (originalPeer) Object.defineProperty(globalThis, 'RTCPeerConnection', originalPeer)
+      else Reflect.deleteProperty(globalThis, 'RTCPeerConnection')
+    }
+  })
+
+  it('回答の保存だけ失敗したら、同じ保存を送り直すまで答え直させない', async () => {
+    const userSaveIds: string[] = []
+    let failUserSave = true
+    route = (url, init) => {
+      if (url.endsWith('/realtime/session-info')) return jsonResponse({ realtime_experiment: true })
+      if (url.endsWith('/realtime/call')) return jsonResponse({ sdp: 'test-answer' })
+      if (url.endsWith('/realtime-utterance')) {
+        const body = JSON.parse(String(init?.body)) as { role?: string; client_utterance_id?: string }
+        if (body.role === 'user') {
+          userSaveIds.push(body.client_utterance_id || '')
+          if (failUserSave) return jsonResponse({ error: 'timeout' }, false)
+        }
+        return jsonResponse({ text: '回答', instructions: '次の指示' })
+      }
+      return undefined
+    }
+    let onMessage: ((message: { data: string }) => void) | undefined
+    const receive = (event: Record<string, unknown>) => onMessage?.({ data: JSON.stringify(event) })
+    const channel = {
+      readyState: 'open',
+      addEventListener: (type: string, listener: (message: { data: string }) => void) => {
+        if (type === 'message') onMessage = listener
+      },
+      send: jest.fn((body: string) => {
+        const sent = JSON.parse(body) as { type?: string }
+        if (sent.type === 'input_audio_buffer.commit') {
+          receive({ type: 'conversation.item.input_audio_transcription.completed', transcript: '自己紹介です' })
+        }
+        if (sent.type === 'session.update') receive({ type: 'session.updated' })
+      }),
+      close: jest.fn(),
+    }
+    const peer = {
+      ontrack: null,
+      iceGatheringState: 'complete',
+      localDescription: { sdp: 'test-offer' },
+      addTrack: jest.fn(),
+      createDataChannel: () => channel,
+      createOffer: async () => ({ type: 'offer', sdp: 'test-offer' }),
+      setLocalDescription: async () => {},
+      setRemoteDescription: async () => {},
+      close: jest.fn(),
+    }
+    const originalPeer = Object.getOwnPropertyDescriptor(globalThis, 'RTCPeerConnection')
+    Object.defineProperty(globalThis, 'RTCPeerConnection', { configurable: true, value: jest.fn(() => peer) })
+    HTMLMediaElement.prototype.play = jest.fn().mockResolvedValue(undefined)
+    const { result, unmount } = renderSession(fakeMedia())
+    try {
+      await act(async () => { await result.current.handleJoin() })
+      act(() => receive({ type: 'response.created', response: { id: 'resp_1' } }))
+      act(() => receive({ type: 'response.done', response: { id: 'resp_1', status: 'completed' } }))
+      act(() => { result.current.startRecording() })
+      act(() => { result.current.stopRecording() })
+      await flush()
+      expect(result.current.questionCutOff).toBe(true)
+      act(() => { result.current.startRecording() })
+      expect(result.current.isRecording).toBe(false)
+      expect(userSaveIds).toHaveLength(1)
+      failUserSave = false
+      await act(async () => { result.current.retryRealtimeQuestion() })
+      await flush()
+      expect(userSaveIds).toHaveLength(2)
+      expect(userSaveIds[1]).toBe(userSaveIds[0])
+      expect(channel.send.mock.calls.some((call) => JSON.parse(String(call[0])).type === 'session.update')).toBe(true)
+    } finally {
+      unmount()
+      if (originalPeer) Object.defineProperty(globalThis, 'RTCPeerConnection', originalPeer)
+      else Reflect.deleteProperty(globalThis, 'RTCPeerConnection')
+    }
+  })
+
+  it('保存が4秒を超えても、終わるまで答え直させない', async () => {
+    let releaseSave: (() => void) | undefined
+    const saveGate = new Promise<void>((resolve) => { releaseSave = resolve })
+    route = (url, init) => {
+      if (url.endsWith('/realtime/session-info')) return jsonResponse({ realtime_experiment: true })
+      if (url.endsWith('/realtime/call')) return jsonResponse({ sdp: 'test-answer' })
+      if (url.endsWith('/realtime-utterance')) {
+        const body = JSON.parse(String(init?.body)) as { role?: string }
+        if (body.role === 'user') {
+          return saveGate.then(() => jsonResponse({ text: '自己紹介です', instructions: '次の指示' }))
+        }
+        return jsonResponse({ text: '質問', instructions: '次の指示' })
+      }
+      return undefined
+    }
+    let onMessage: ((message: { data: string }) => void) | undefined
+    const receive = (event: Record<string, unknown>) => onMessage?.({ data: JSON.stringify(event) })
+    const channel = {
+      readyState: 'open',
+      addEventListener: (type: string, listener: (message: { data: string }) => void) => {
+        if (type === 'message') onMessage = listener
+      },
+      send: jest.fn((body: string) => {
+        const sent = JSON.parse(body) as { type?: string }
+        if (sent.type === 'input_audio_buffer.commit') {
+          receive({ type: 'conversation.item.input_audio_transcription.completed', transcript: '自己紹介です' })
+        }
+        if (sent.type === 'session.update') receive({ type: 'session.updated' })
+      }),
+      close: jest.fn(),
+    }
+    const peer = {
+      ontrack: null,
+      iceGatheringState: 'complete',
+      localDescription: { sdp: 'test-offer' },
+      addTrack: jest.fn(),
+      createDataChannel: () => channel,
+      createOffer: async () => ({ type: 'offer', sdp: 'test-offer' }),
+      setLocalDescription: async () => {},
+      setRemoteDescription: async () => {},
+      close: jest.fn(),
+    }
+    const originalPeer = Object.getOwnPropertyDescriptor(globalThis, 'RTCPeerConnection')
+    Object.defineProperty(globalThis, 'RTCPeerConnection', { configurable: true, value: jest.fn(() => peer) })
+    HTMLMediaElement.prototype.play = jest.fn().mockResolvedValue(undefined)
+    const { result, unmount } = renderSession(fakeMedia())
+    try {
+      await act(async () => { await result.current.handleJoin() })
+      act(() => receive({ type: 'response.created', response: { id: 'resp_1' } }))
+      act(() => receive({ type: 'response.done', response: { id: 'resp_1', status: 'completed' } }))
+      act(() => { result.current.startRecording() })
+      act(() => { result.current.stopRecording() })
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 4500)) })
+      expect(result.current.turnPending).toBe(true)
+      act(() => { result.current.startRecording() })
+      expect(result.current.isRecording).toBe(false)
+      releaseSave?.()
+      await flush()
+      expect(channel.send.mock.calls.some((call) => JSON.parse(String(call[0])).type === 'session.update')).toBe(true)
+    } finally {
+      releaseSave?.()
+      unmount()
+      if (originalPeer) Object.defineProperty(globalThis, 'RTCPeerConnection', originalPeer)
+      else Reflect.deleteProperty(globalThis, 'RTCPeerConnection')
+    }
+  })
+
+  it('書き起こしが4秒より遅れても、届くまで答え直させず保存する', async () => {
+    let userSaves = 0
+    route = (url, init) => {
+      if (url.endsWith('/realtime/session-info')) return jsonResponse({ realtime_experiment: true })
+      if (url.endsWith('/realtime/call')) return jsonResponse({ sdp: 'test-answer' })
+      if (url.endsWith('/realtime-utterance')) {
+        const body = JSON.parse(String(init?.body)) as { role?: string }
+        if (body.role === 'user') userSaves += 1
+        return jsonResponse({ text: '自己紹介です', instructions: '次の指示' })
+      }
+      return undefined
+    }
+    let onMessage: ((message: { data: string }) => void) | undefined
+    const receive = (event: Record<string, unknown>) => onMessage?.({ data: JSON.stringify(event) })
+    const channel = {
+      readyState: 'open',
+      addEventListener: (type: string, listener: (message: { data: string }) => void) => {
+        if (type === 'message') onMessage = listener
+      },
+      send: jest.fn((body: string) => {
+        const sent = JSON.parse(body) as { type?: string }
+        if (sent.type === 'session.update') receive({ type: 'session.updated' })
+      }),
+      close: jest.fn(),
+    }
+    const peer = {
+      ontrack: null,
+      iceGatheringState: 'complete',
+      localDescription: { sdp: 'test-offer' },
+      addTrack: jest.fn(),
+      createDataChannel: () => channel,
+      createOffer: async () => ({ type: 'offer', sdp: 'test-offer' }),
+      setLocalDescription: async () => {},
+      setRemoteDescription: async () => {},
+      close: jest.fn(),
+    }
+    const originalPeer = Object.getOwnPropertyDescriptor(globalThis, 'RTCPeerConnection')
+    Object.defineProperty(globalThis, 'RTCPeerConnection', { configurable: true, value: jest.fn(() => peer) })
+    HTMLMediaElement.prototype.play = jest.fn().mockResolvedValue(undefined)
+    const { result, unmount } = renderSession(fakeMedia())
+    try {
+      await act(async () => { await result.current.handleJoin() })
+      act(() => receive({ type: 'response.created', response: { id: 'resp_1' } }))
+      act(() => receive({ type: 'response.done', response: { id: 'resp_1', status: 'completed' } }))
+      act(() => { result.current.startRecording() })
+      act(() => { result.current.stopRecording() })
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 4500)) })
+      expect(result.current.turnPending).toBe(true)
+      expect(userSaves).toBe(0)
+      act(() => { result.current.startRecording() })
+      expect(result.current.isRecording).toBe(false)
+      act(() => receive({ type: 'conversation.item.input_audio_transcription.completed', transcript: '自己紹介です' }))
+      await flush()
+      expect(userSaves).toBe(1)
+      expect(channel.send.mock.calls.some((call) => JSON.parse(String(call[0])).type === 'session.update')).toBe(true)
+    } finally {
+      unmount()
+      if (originalPeer) Object.defineProperty(globalThis, 'RTCPeerConnection', originalPeer)
+      else Reflect.deleteProperty(globalThis, 'RTCPeerConnection')
+    }
+  }, 10000)
+
+  it('保存が終わった次の質問では、もう一度答えられる', async () => {
+    route = (url) => {
+      if (url.endsWith('/realtime/session-info')) return jsonResponse({ realtime_experiment: true })
+      if (url.endsWith('/realtime/call')) return jsonResponse({ sdp: 'test-answer' })
+      if (url.endsWith('/realtime-utterance')) return jsonResponse({ text: '自己紹介です', instructions: '次の指示' })
+      return undefined
+    }
+    let onMessage: ((message: { data: string }) => void) | undefined
+    const receive = (event: Record<string, unknown>) => onMessage?.({ data: JSON.stringify(event) })
+    const channel = {
+      readyState: 'open',
+      addEventListener: (type: string, listener: (message: { data: string }) => void) => {
+        if (type === 'message') onMessage = listener
+      },
+      send: jest.fn((body: string) => {
+        const sent = JSON.parse(body) as { type?: string }
+        if (sent.type === 'input_audio_buffer.commit') {
+          receive({ type: 'conversation.item.input_audio_transcription.completed', transcript: '自己紹介です' })
+        }
+        if (sent.type === 'session.update') receive({ type: 'session.updated' })
+      }),
+      close: jest.fn(),
+    }
+    const peer = {
+      ontrack: null,
+      iceGatheringState: 'complete',
+      localDescription: { sdp: 'test-offer' },
+      addTrack: jest.fn(),
+      createDataChannel: () => channel,
+      createOffer: async () => ({ type: 'offer', sdp: 'test-offer' }),
+      setLocalDescription: async () => {},
+      setRemoteDescription: async () => {},
+      close: jest.fn(),
+    }
+    const originalPeer = Object.getOwnPropertyDescriptor(globalThis, 'RTCPeerConnection')
+    Object.defineProperty(globalThis, 'RTCPeerConnection', { configurable: true, value: jest.fn(() => peer) })
+    HTMLMediaElement.prototype.play = jest.fn().mockResolvedValue(undefined)
+    const { result, unmount } = renderSession(fakeMedia())
+    try {
+      await act(async () => { await result.current.handleJoin() })
+      act(() => receive({ type: 'response.created', response: { id: 'resp_1' } }))
+      act(() => receive({ type: 'response.done', response: { id: 'resp_1', status: 'completed' } }))
+      act(() => { result.current.startRecording() })
+      act(() => { result.current.stopRecording() })
+      await flush()
+      act(() => receive({ type: 'response.created', response: { id: 'resp_2' } }))
+      act(() => receive({ type: 'response.done', response: { id: 'resp_2', status: 'completed' } }))
+      act(() => { result.current.startRecording() })
+      expect(result.current.isRecording).toBe(true)
+    } finally {
+      unmount()
+      if (originalPeer) Object.defineProperty(globalThis, 'RTCPeerConnection', originalPeer)
+      else Reflect.deleteProperty(globalThis, 'RTCPeerConnection')
+    }
+  })
+
+  it('打ち切ったあとに答え直しても、前の書き起こしでは計画を進めない', async () => {
+    const userTexts: string[] = []
+    route = (url, init) => {
+      if (url.endsWith('/realtime/session-info')) return jsonResponse({ realtime_experiment: true })
+      if (url.endsWith('/realtime/call')) return jsonResponse({ sdp: 'test-answer' })
+      if (url.endsWith('/realtime-utterance')) {
+        const body = JSON.parse(String(init?.body)) as { role?: string; text?: string }
+        if (body.role === 'user') userTexts.push(body.text || '')
+        return jsonResponse({ text: body.text || '回答', instructions: '次の指示' })
+      }
+      return undefined
+    }
+    let commits = 0
+    let onMessage: ((message: { data: string }) => void) | undefined
+    const receive = (event: Record<string, unknown>) => onMessage?.({ data: JSON.stringify(event) })
+    const channel = {
+      readyState: 'open',
+      addEventListener: (type: string, listener: (message: { data: string }) => void) => {
+        if (type === 'message') onMessage = listener
+      },
+      send: jest.fn((body: string) => {
+        const sent = JSON.parse(body) as { type?: string }
+        if (sent.type === 'input_audio_buffer.commit') {
+          commits += 1
+          receive({ type: 'input_audio_buffer.committed', item_id: `item_${commits}` })
+        }
+        if (sent.type === 'session.update') receive({ type: 'session.updated' })
+      }),
+      close: jest.fn(),
+    }
+    const peer = {
+      ontrack: null,
+      iceGatheringState: 'complete',
+      localDescription: { sdp: 'test-offer' },
+      addTrack: jest.fn(),
+      createDataChannel: () => channel,
+      createOffer: async () => ({ type: 'offer', sdp: 'test-offer' }),
+      setLocalDescription: async () => {},
+      setRemoteDescription: async () => {},
+      close: jest.fn(),
+    }
+    const originalPeer = Object.getOwnPropertyDescriptor(globalThis, 'RTCPeerConnection')
+    Object.defineProperty(globalThis, 'RTCPeerConnection', { configurable: true, value: jest.fn(() => peer) })
+    HTMLMediaElement.prototype.play = jest.fn().mockResolvedValue(undefined)
+    const { result, unmount } = renderSession(fakeMedia())
+    try {
+      await act(async () => { await result.current.handleJoin() })
+      act(() => receive({ type: 'response.created', response: { id: 'resp_1' } }))
+      act(() => receive({ type: 'response.done', response: { id: 'resp_1', status: 'completed' } }))
+      act(() => { result.current.startRecording() })
+      act(() => { result.current.stopRecording() })
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 15500)) })
+      expect(result.current.questionCutOff).toBe(true)
+      await act(async () => { result.current.retryRealtimeQuestion() })
+      await flush()
+      act(() => receive({ type: 'response.created', response: { id: 'resp_2' } }))
+      act(() => receive({ type: 'response.done', response: { id: 'resp_2', status: 'completed' } }))
+      act(() => { result.current.startRecording() })
+      expect(result.current.isRecording).toBe(true)
+      act(() => { result.current.stopRecording() })
+      act(() => receive({ type: 'conversation.item.input_audio_transcription.completed', item_id: 'item_1', transcript: '古い自己紹介' }))
+      await flush()
+      expect(userTexts).toEqual([])
+      act(() => receive({ type: 'conversation.item.input_audio_transcription.completed', item_id: 'item_2', transcript: '答え直した自己紹介' }))
+      await flush()
+      expect(userTexts).toEqual(['答え直した自己紹介'])
+    } finally {
+      unmount()
+      if (originalPeer) Object.defineProperty(globalThis, 'RTCPeerConnection', originalPeer)
+      else Reflect.deleteProperty(globalThis, 'RTCPeerConnection')
+    }
+  }, 20000)
+
+  it('committed が遅れた打ち切りのあとでも、答え直しの書き起こしを保存する', async () => {
+    const userTexts: string[] = []
+    route = (url, init) => {
+      if (url.endsWith('/realtime/session-info')) return jsonResponse({ realtime_experiment: true })
+      if (url.endsWith('/realtime/call')) return jsonResponse({ sdp: 'test-answer' })
+      if (url.endsWith('/realtime-utterance')) {
+        const body = JSON.parse(String(init?.body)) as { role?: string; text?: string }
+        if (body.role === 'user') userTexts.push(body.text || '')
+        return jsonResponse({ text: body.text || '回答', instructions: '次の指示' })
+      }
+      return undefined
+    }
+    let onMessage: ((message: { data: string }) => void) | undefined
+    const receive = (event: Record<string, unknown>) => onMessage?.({ data: JSON.stringify(event) })
+    const channel = {
+      readyState: 'open',
+      addEventListener: (type: string, listener: (message: { data: string }) => void) => {
+        if (type === 'message') onMessage = listener
+      },
+      send: jest.fn((body: string) => {
+        const sent = JSON.parse(body) as { type?: string }
+        if (sent.type === 'session.update') receive({ type: 'session.updated' })
+      }),
+      close: jest.fn(),
+    }
+    const peer = {
+      ontrack: null,
+      iceGatheringState: 'complete',
+      localDescription: { sdp: 'test-offer' },
+      addTrack: jest.fn(),
+      createDataChannel: () => channel,
+      createOffer: async () => ({ type: 'offer', sdp: 'test-offer' }),
+      setLocalDescription: async () => {},
+      setRemoteDescription: async () => {},
+      close: jest.fn(),
+    }
+    const originalPeer = Object.getOwnPropertyDescriptor(globalThis, 'RTCPeerConnection')
+    Object.defineProperty(globalThis, 'RTCPeerConnection', { configurable: true, value: jest.fn(() => peer) })
+    HTMLMediaElement.prototype.play = jest.fn().mockResolvedValue(undefined)
+    const { result, unmount } = renderSession(fakeMedia())
+    try {
+      await act(async () => { await result.current.handleJoin() })
+      act(() => receive({ type: 'response.created', response: { id: 'resp_1' } }))
+      act(() => receive({ type: 'response.done', response: { id: 'resp_1', status: 'completed' } }))
+      act(() => { result.current.startRecording() })
+      act(() => { result.current.stopRecording() })
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 15500)) })
+      expect(result.current.questionCutOff).toBe(true)
+      await act(async () => { result.current.retryRealtimeQuestion() })
+      await flush()
+      act(() => receive({ type: 'response.created', response: { id: 'resp_2' } }))
+      act(() => receive({ type: 'response.done', response: { id: 'resp_2', status: 'completed' } }))
+      act(() => { result.current.startRecording() })
+      act(() => { result.current.stopRecording() })
+      act(() => receive({ type: 'conversation.item.input_audio_transcription.completed', item_id: 'item_2', transcript: '答え直した自己紹介' }))
+      act(() => receive({ type: 'conversation.item.input_audio_transcription.completed', item_id: 'item_1', transcript: '古い自己紹介' }))
+      act(() => receive({ type: 'input_audio_buffer.committed', item_id: 'item_1' }))
+      act(() => receive({ type: 'input_audio_buffer.committed', item_id: 'item_2' }))
+      await flush()
+      expect(userTexts).toEqual(['答え直した自己紹介'])
+    } finally {
+      unmount()
+      if (originalPeer) Object.defineProperty(globalThis, 'RTCPeerConnection', originalPeer)
+      else Reflect.deleteProperty(globalThis, 'RTCPeerConnection')
+    }
+  }, 20000)
+
+  it('commit が失敗したあと答え直しても、次の書き起こしを保存する', async () => {
+    const userTexts: string[] = []
+    route = (url, init) => {
+      if (url.endsWith('/realtime/session-info')) return jsonResponse({ realtime_experiment: true })
+      if (url.endsWith('/realtime/call')) return jsonResponse({ sdp: 'test-answer' })
+      if (url.endsWith('/realtime-utterance')) {
+        const body = JSON.parse(String(init?.body)) as { role?: string; text?: string }
+        if (body.role === 'user') userTexts.push(body.text || '')
+        return jsonResponse({ text: body.text || '回答', instructions: '次の指示' })
+      }
+      return undefined
+    }
+    let commits = 0
+    let onMessage: ((message: { data: string }) => void) | undefined
+    const receive = (event: Record<string, unknown>) => onMessage?.({ data: JSON.stringify(event) })
+    const channel = {
+      readyState: 'open',
+      addEventListener: (type: string, listener: (message: { data: string }) => void) => {
+        if (type === 'message') onMessage = listener
+      },
+      send: jest.fn((body: string) => {
+        const sent = JSON.parse(body) as { type?: string }
+        if (sent.type === 'input_audio_buffer.commit') {
+          commits += 1
+          if (commits === 1) receive({ type: 'error', error: { code: 'input_audio_buffer_commit_empty' } })
+          else {
+            receive({ type: 'input_audio_buffer.committed', item_id: 'item_2' })
+            receive({ type: 'conversation.item.input_audio_transcription.completed', item_id: 'item_2', transcript: '答え直した自己紹介' })
+          }
+        }
+        if (sent.type === 'session.update') receive({ type: 'session.updated' })
+      }),
+      close: jest.fn(),
+    }
+    const peer = {
+      ontrack: null,
+      iceGatheringState: 'complete',
+      localDescription: { sdp: 'test-offer' },
+      addTrack: jest.fn(),
+      createDataChannel: () => channel,
+      createOffer: async () => ({ type: 'offer', sdp: 'test-offer' }),
+      setLocalDescription: async () => {},
+      setRemoteDescription: async () => {},
+      close: jest.fn(),
+    }
+    const originalPeer = Object.getOwnPropertyDescriptor(globalThis, 'RTCPeerConnection')
+    Object.defineProperty(globalThis, 'RTCPeerConnection', { configurable: true, value: jest.fn(() => peer) })
+    HTMLMediaElement.prototype.play = jest.fn().mockResolvedValue(undefined)
+    const { result, unmount } = renderSession(fakeMedia())
+    try {
+      await act(async () => { await result.current.handleJoin() })
+      act(() => receive({ type: 'response.created', response: { id: 'resp_1' } }))
+      act(() => receive({ type: 'response.done', response: { id: 'resp_1', status: 'completed' } }))
+      act(() => { result.current.startRecording() })
+      act(() => { result.current.stopRecording() })
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 15500)) })
+      expect(result.current.questionCutOff).toBe(true)
+      await act(async () => { result.current.retryRealtimeQuestion() })
+      await flush()
+      act(() => receive({ type: 'response.created', response: { id: 'resp_2' } }))
+      act(() => receive({ type: 'response.done', response: { id: 'resp_2', status: 'completed' } }))
+      act(() => { result.current.startRecording() })
+      act(() => { result.current.stopRecording() })
+      await flush()
+      expect(userTexts).toEqual(['答え直した自己紹介'])
+    } finally {
+      unmount()
+      if (originalPeer) Object.defineProperty(globalThis, 'RTCPeerConnection', originalPeer)
+      else Reflect.deleteProperty(globalThis, 'RTCPeerConnection')
+    }
+  }, 20000)
+
+  it('書き起こしが届かないまま打ち切ったら、遅れて届いても保存しない', async () => {
+    let userSaves = 0
+    route = (url, init) => {
+      if (url.endsWith('/realtime/session-info')) return jsonResponse({ realtime_experiment: true })
+      if (url.endsWith('/realtime/call')) return jsonResponse({ sdp: 'test-answer' })
+      if (url.endsWith('/realtime-utterance')) {
+        const body = JSON.parse(String(init?.body)) as { role?: string }
+        if (body.role === 'user') userSaves += 1
+        return jsonResponse({ text: '自己紹介です', instructions: '次の指示' })
+      }
+      return undefined
+    }
+    let onMessage: ((message: { data: string }) => void) | undefined
+    const receive = (event: Record<string, unknown>) => onMessage?.({ data: JSON.stringify(event) })
+    const channel = {
+      readyState: 'open',
+      addEventListener: (type: string, listener: (message: { data: string }) => void) => {
+        if (type === 'message') onMessage = listener
+      },
+      send: jest.fn((body: string) => {
+        const sent = JSON.parse(body) as { type?: string }
+        if (sent.type === 'session.update') receive({ type: 'session.updated' })
+      }),
+      close: jest.fn(),
+    }
+    const peer = {
+      ontrack: null,
+      iceGatheringState: 'complete',
+      localDescription: { sdp: 'test-offer' },
+      addTrack: jest.fn(),
+      createDataChannel: () => channel,
+      createOffer: async () => ({ type: 'offer', sdp: 'test-offer' }),
+      setLocalDescription: async () => {},
+      setRemoteDescription: async () => {},
+      close: jest.fn(),
+    }
+    const originalPeer = Object.getOwnPropertyDescriptor(globalThis, 'RTCPeerConnection')
+    Object.defineProperty(globalThis, 'RTCPeerConnection', { configurable: true, value: jest.fn(() => peer) })
+    HTMLMediaElement.prototype.play = jest.fn().mockResolvedValue(undefined)
+    const { result, unmount } = renderSession(fakeMedia())
+    try {
+      await act(async () => { await result.current.handleJoin() })
+      act(() => receive({ type: 'response.created', response: { id: 'resp_1' } }))
+      act(() => receive({ type: 'response.done', response: { id: 'resp_1', status: 'completed' } }))
+      act(() => { result.current.startRecording() })
+      act(() => { result.current.stopRecording() })
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 15500)) })
+      expect(result.current.questionCutOff).toBe(true)
+      act(() => { result.current.startRecording() })
+      expect(result.current.isRecording).toBe(false)
+      act(() => receive({ type: 'conversation.item.input_audio_transcription.completed', transcript: '自己紹介です' }))
+      await flush()
+      expect(userSaves).toBe(0)
+    } finally {
+      unmount()
+      if (originalPeer) Object.defineProperty(globalThis, 'RTCPeerConnection', originalPeer)
+      else Reflect.deleteProperty(globalThis, 'RTCPeerConnection')
+    }
+  }, 20000)
+
+  it('再試行中にもう一度押しても、同じ保存を並走させない', async () => {
+    const userSaveIds: string[] = []
+    let releaseRetry: (() => void) | undefined
+    const retryGate = new Promise<void>((resolve) => { releaseRetry = resolve })
+    let userSaves = 0
+    route = (url, init) => {
+      if (url.endsWith('/realtime/session-info')) return jsonResponse({ realtime_experiment: true })
+      if (url.endsWith('/realtime/call')) return jsonResponse({ sdp: 'test-answer' })
+      if (url.endsWith('/realtime-utterance')) {
+        const body = JSON.parse(String(init?.body)) as { role?: string; client_utterance_id?: string }
+        if (body.role === 'user') {
+          userSaves += 1
+          userSaveIds.push(body.client_utterance_id || '')
+          if (userSaves === 1) return jsonResponse({ error: 'timeout' }, false)
+          return retryGate.then(() => jsonResponse({ text: '回答', instructions: '次の指示' }))
+        }
+        return jsonResponse({ text: '回答', instructions: '次の指示' })
+      }
+      return undefined
+    }
+    let onMessage: ((message: { data: string }) => void) | undefined
+    const receive = (event: Record<string, unknown>) => onMessage?.({ data: JSON.stringify(event) })
+    const channel = {
+      readyState: 'open',
+      addEventListener: (type: string, listener: (message: { data: string }) => void) => {
+        if (type === 'message') onMessage = listener
+      },
+      send: jest.fn((body: string) => {
+        const sent = JSON.parse(body) as { type?: string }
+        if (sent.type === 'input_audio_buffer.commit') {
+          receive({ type: 'conversation.item.input_audio_transcription.completed', transcript: '自己紹介です' })
+        }
+        if (sent.type === 'session.update') receive({ type: 'session.updated' })
+      }),
+      close: jest.fn(),
+    }
+    const peer = {
+      ontrack: null,
+      iceGatheringState: 'complete',
+      localDescription: { sdp: 'test-offer' },
+      addTrack: jest.fn(),
+      createDataChannel: () => channel,
+      createOffer: async () => ({ type: 'offer', sdp: 'test-offer' }),
+      setLocalDescription: async () => {},
+      setRemoteDescription: async () => {},
+      close: jest.fn(),
+    }
+    const originalPeer = Object.getOwnPropertyDescriptor(globalThis, 'RTCPeerConnection')
+    Object.defineProperty(globalThis, 'RTCPeerConnection', { configurable: true, value: jest.fn(() => peer) })
+    HTMLMediaElement.prototype.play = jest.fn().mockResolvedValue(undefined)
+    const { result, unmount } = renderSession(fakeMedia())
+    try {
+      await act(async () => { await result.current.handleJoin() })
+      act(() => receive({ type: 'response.created', response: { id: 'resp_1' } }))
+      act(() => receive({ type: 'response.done', response: { id: 'resp_1', status: 'completed' } }))
+      act(() => { result.current.startRecording() })
+      act(() => { result.current.stopRecording() })
+      await flush()
+      expect(result.current.questionCutOff).toBe(true)
+      act(() => { result.current.retryRealtimeQuestion() })
+      act(() => { result.current.retryRealtimeQuestion() })
+      await flush()
+      expect(userSaveIds).toHaveLength(2)
+      releaseRetry?.()
+      await flush()
+    } finally {
+      releaseRetry?.()
+      unmount()
+      if (originalPeer) Object.defineProperty(globalThis, 'RTCPeerConnection', originalPeer)
+      else Reflect.deleteProperty(globalThis, 'RTCPeerConnection')
+    }
+  })
+
+  it('質問の開始後に error が来たら、答えさせず再試行を出す', async () => {
+    route = (url) => {
+      if (url.endsWith('/realtime/session-info')) return jsonResponse({ realtime_experiment: true })
+      if (url.endsWith('/realtime/call')) return jsonResponse({ sdp: 'test-answer' })
+      if (url.endsWith('/realtime-utterance')) return jsonResponse({ text: '回答', instructions: '次の指示' })
+      return undefined
+    }
+    let onMessage: ((message: { data: string }) => void) | undefined
+    const receive = (event: Record<string, unknown>) => onMessage?.({ data: JSON.stringify(event) })
+    const channel = {
+      readyState: 'open',
+      addEventListener: (type: string, listener: (message: { data: string }) => void) => {
+        if (type === 'message') onMessage = listener
+      },
+      send: jest.fn(),
+      close: jest.fn(),
+    }
+    const peer = {
+      ontrack: null,
+      iceGatheringState: 'complete',
+      localDescription: { sdp: 'test-offer' },
+      addTrack: jest.fn(),
+      createDataChannel: () => channel,
+      createOffer: async () => ({ type: 'offer', sdp: 'test-offer' }),
+      setLocalDescription: async () => {},
+      setRemoteDescription: async () => {},
+      close: jest.fn(),
+    }
+    const originalPeer = Object.getOwnPropertyDescriptor(globalThis, 'RTCPeerConnection')
+    Object.defineProperty(globalThis, 'RTCPeerConnection', { configurable: true, value: jest.fn(() => peer) })
+    HTMLMediaElement.prototype.play = jest.fn().mockResolvedValue(undefined)
+    const { result, unmount } = renderSession(fakeMedia())
+    try {
+      await act(async () => { await result.current.handleJoin() })
+      act(() => receive({ type: 'error' }))
+      expect(result.current.questionCutOff).toBe(true)
+      act(() => { result.current.startRecording() })
+      expect(result.current.isRecording).toBe(false)
+    } finally {
+      unmount()
+      if (originalPeer) Object.defineProperty(globalThis, 'RTCPeerConnection', originalPeer)
+      else Reflect.deleteProperty(globalThis, 'RTCPeerConnection')
+    }
+  })
+
+  it('質問が途中で切れている間は、回答を始めない', async () => {
+    route = (url) => {
+      if (url.endsWith('/realtime/session-info')) return jsonResponse({ realtime_experiment: true })
+      if (url.endsWith('/realtime/call')) return jsonResponse({ sdp: 'test-answer' })
+      if (url.endsWith('/realtime-utterance')) return jsonResponse({ text: '回答', instructions: '次の指示' })
+      return undefined
+    }
+    let onMessage: ((message: { data: string }) => void) | undefined
+    const receive = (event: Record<string, unknown>) => onMessage?.({ data: JSON.stringify(event) })
+    const channel = {
+      readyState: 'open',
+      addEventListener: (type: string, listener: (message: { data: string }) => void) => {
+        if (type === 'message') onMessage = listener
+      },
+      send: jest.fn(),
+      close: jest.fn(),
+    }
+    const peer = {
+      ontrack: null,
+      iceGatheringState: 'complete',
+      localDescription: { sdp: 'test-offer' },
+      addTrack: jest.fn(),
+      createDataChannel: () => channel,
+      createOffer: async () => ({ type: 'offer', sdp: 'test-offer' }),
+      setLocalDescription: async () => {},
+      setRemoteDescription: async () => {},
+      close: jest.fn(),
+    }
+    const originalPeer = Object.getOwnPropertyDescriptor(globalThis, 'RTCPeerConnection')
+    Object.defineProperty(globalThis, 'RTCPeerConnection', { configurable: true, value: jest.fn(() => peer) })
+    HTMLMediaElement.prototype.play = jest.fn().mockResolvedValue(undefined)
+    const { result, unmount } = renderSession(fakeMedia())
+    try {
+      await act(async () => { await result.current.handleJoin() })
+      act(() => receive({
+        type: 'response.done',
+        response: { status: 'incomplete', status_details: { reason: 'max_output_tokens' } },
+      }))
+      act(() => { result.current.startRecording() })
+      expect(result.current.isRecording).toBe(false)
+      expect(channel.send.mock.calls.some((call) => JSON.parse(String(call[0])).type === 'input_audio_buffer.clear')).toBe(false)
     } finally {
       unmount()
       if (originalPeer) Object.defineProperty(globalThis, 'RTCPeerConnection', originalPeer)

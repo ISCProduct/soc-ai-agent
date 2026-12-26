@@ -1,6 +1,10 @@
 package repositories
 
 import (
+	"context"
+	"database/sql"
+	"fmt"
+
 	"Backend/internal/models"
 
 	"gorm.io/gorm"
@@ -44,6 +48,32 @@ func createUtteranceIdempotent(db *gorm.DB, utterance *models.InterviewUtterance
 		Columns:   []clause.Column{{Name: "session_id"}, {Name: "client_utterance_id"}},
 		DoUpdates: clause.Assignments(map[string]any{"id": gorm.Expr("id")}),
 	}).Create(utterance).Error
+}
+
+// LockRealtimeSave は同じ面接の Realtime 発話保存を、別プロセスとも直列にする。
+func (r *InterviewUtteranceRepository) LockRealtimeSave(ctx context.Context, sessionID uint) (func(), error) {
+	sqlDB, err := r.db.DB()
+	if err != nil {
+		return nil, err
+	}
+	conn, err := sqlDB.Conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	name := fmt.Sprintf("soc-rt-save-%d", sessionID)
+	var got sql.NullInt64
+	if err := conn.QueryRowContext(ctx, "SELECT GET_LOCK(?, 10)", name).Scan(&got); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	if !got.Valid || got.Int64 != 1 {
+		_ = conn.Close()
+		return nil, fmt.Errorf("realtime save lock timeout")
+	}
+	return func() {
+		_, _ = conn.ExecContext(context.Background(), "SELECT RELEASE_LOCK(?)", name)
+		_ = conn.Close()
+	}, nil
 }
 
 func (r *InterviewUtteranceRepository) FindBySessionID(sessionID uint) ([]models.InterviewUtterance, error) {

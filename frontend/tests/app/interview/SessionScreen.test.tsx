@@ -117,6 +117,30 @@ describe('SessionScreen', () => {
     expect(screen.getByRole('button', { name: '質問を聞いています' })).toBeDisabled()
   })
 
+  it('接続中の失敗は、何が起きたかと次の操作が分かる文で出す', () => {
+    renderScreen({ errorMessage: '次の質問の準備ができませんでした。もう一度お試しください。' })
+    expect(screen.getByRole('alert')).toHaveTextContent('次の質問の準備ができませんでした。もう一度お試しください。')
+  })
+
+  it('質問が途中で切れたら再試行を出し、話すボタンは押せない', () => {
+    const onRetryQuestion = jest.fn()
+    renderScreen({ questionCutOff: true, onRetryQuestion })
+    expect(screen.getByRole('alert')).toHaveTextContent('面接官の質問を最後まで聞けませんでした。もう一度質問を聞いてください。')
+    expect(screen.getByRole('button', { name: '質問をやり直せます' })).toBeDisabled()
+    expect(screen.queryByText('あなたの番です。準備ができたら「話す」を押してください')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '質問をもう一度聞く' }))
+    expect(onRetryQuestion).toHaveBeenCalledTimes(1)
+  })
+
+  it('再試行の処理中は、質問をもう一度聞くボタンを押せない', () => {
+    const onRetryQuestion = jest.fn()
+    renderScreen({ questionCutOff: true, turnPending: true, onRetryQuestion })
+    const retry = screen.getByRole('button', { name: '質問をもう一度聞く' })
+    expect(retry).toBeDisabled()
+    fireEvent.click(retry)
+    expect(onRetryQuestion).not.toHaveBeenCalled()
+  })
+
   it('字幕を非表示にしても割り込みの案内と全文の記録を表示できる', () => {
     const onToggle = jest.fn()
     const question = '学んだことを、具体的な事例とともに教えてください。'

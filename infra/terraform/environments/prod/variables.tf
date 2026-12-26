@@ -511,3 +511,16 @@ variable "waf_rate_limit" {
   description = "WAF の IP 単位レート上限（5分あたりのリクエスト数）"
   default     = 2000
 }
+
+# 会話 Realtime（SOCAIAGENT-1097）。既定はオフで Turn のまま。オンにするのは承認後の apply。
+# オフに戻すと Turn に戻る。既存のタスク定義の値は、この変数を変えるまでデプロイが上書きしない。
+variable "interview_realtime_experiment" {
+  type        = string
+  description = "本番の会話 Realtime。true のときだけ Realtime。false なら Turn"
+  default     = "false"
+
+  validation {
+    condition     = contains(["true", "false"], var.interview_realtime_experiment)
+    error_message = "interview_realtime_experiment は \"true\" か \"false\" を指定してください。"
+  }
+}
