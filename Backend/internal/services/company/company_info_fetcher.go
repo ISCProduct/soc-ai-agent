@@ -28,6 +28,7 @@ type CompanyInfoResult struct {
 	Description        string `json:"description"`
 	Industry           string `json:"industry"`
 	Location           string `json:"location"`
+	CorporateNumber    string `json:"corporate_number,omitempty"`
 	WebsiteURL         string `json:"website_url"`
 	FoundedYear        int    `json:"founded_year"`
 	EmployeeCount      int    `json:"employee_count"`
@@ -70,6 +71,7 @@ type CompanyInfoFetcher struct {
 type HoujinAddressFinder interface {
 	Enabled() bool
 	FindByNumber(ctx context.Context, corporateNumber string) (*houjinbangou.Corporation, error)
+	ResolveCorporateNumber(ctx context.Context, name, locationHint string) (*houjinbangou.Corporation, error)
 }
 
 // SetHoujinAddressFinder は gBiz に所在地が無い企業を法人番号 API で補うクライアントを注入する（SOCAIAGENT-825）。
@@ -352,6 +354,9 @@ func (f *CompanyInfoFetcher) ProvisionByName(ctx context.Context, companyName st
 			LastFetchConfidence: result.Confidence,
 		}
 		applyCompanyInfoResult(company, result)
+		if strings.TrimSpace(company.CorporateNumber) == "" {
+			company.CorporateNumber = strings.TrimSpace(result.CorporateNumber)
+		}
 		if strings.TrimSpace(company.Name) == "" {
 			company.Name = name
 		}
@@ -427,37 +432,88 @@ func (f *CompanyInfoFetcher) Acquire(ctx context.Context, companyName, websiteUR
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 
+	var result *CompanyInfoResult
+	var err error
 	if f.gbiz != nil {
-		if result, err := f.acquireFromGBizName(ctx, companyName); err == nil && gbizResultUseful(result) {
-			return f.enrichGapsWithAI(ctx, 0, companyName, websiteURL, result)
+		if gbizResult, gbizErr := f.acquireFromGBizName(ctx, companyName); gbizErr == nil && gbizResultUseful(gbizResult) {
+			result, err = f.enrichGapsWithAI(ctx, 0, companyName, websiteURL, gbizResult)
 		}
 	}
-
-	return aiOnlyResult(f.acquireViaAISearch(ctx, companyName, websiteURL))
+	if result == nil && err == nil {
+		result, err = aiOnlyResult(f.acquireViaAISearch(ctx, companyName, websiteURL))
+	}
+	if err != nil {
+		return result, err
+	}
+	f.applyRegistryLocation(ctx, companyName, "", "", result)
+	return result, nil
 }
 
 func (f *CompanyInfoFetcher) acquireForCompany(ctx context.Context, company *models.Company) (*CompanyInfoResult, error) {
 	result, err := f.acquireForCompanyBase(ctx, company)
-	if err == nil {
-		f.fillLocationFromHoujin(ctx, company, result)
+	if err != nil {
+		return result, err
 	}
-	return result, err
+	source := ""
+	if company.FieldSources != nil {
+		source = company.FieldSources[companyfetch.FieldLocation]
+	}
+	f.applyRegistryLocation(ctx, company.Name, company.CorporateNumber, source, result)
+	if strings.TrimSpace(company.CorporateNumber) == "" && result != nil && result.CorporateNumber != "" {
+		company.CorporateNumber = result.CorporateNumber
+		// SaveFetchedInfo は法人番号の列を書かない。gBiz の名前検索と同じく、ここで保存する。
+		if f.repo != nil {
+			if saveErr := f.repo.Update(company); saveErr != nil {
+				log.Printf("corporate number save failed company_id=%d: %v", company.ID, saveErr)
+			}
+		}
+	}
+	return result, nil
 }
 
-// fillLocationFromHoujin は所在地が空で法人番号が分かっている企業に限り、国税庁 API の所在地で埋める。
-// 呼び出しは1企業1回まで。APP_ID 未設定・取得失敗・閉鎖法人は何もしない（空のまま。AI の所在地は入れない）。
+// fillLocationFromHoujin は法人番号が分かっている企業の所在地を、国税庁 API の登記で置き換える。
+// 企業が自社プロフィールで書いた所在地は置き換えない。APP_ID 未設定・取得失敗・閉鎖法人は何もしない。
 func (f *CompanyInfoFetcher) fillLocationFromHoujin(ctx context.Context, company *models.Company, result *CompanyInfoResult) {
-	number := strings.TrimSpace(company.CorporateNumber)
-	if result == nil || result.Location != "" || number == "" || f.houjin == nil || !f.houjin.Enabled() {
+	source := ""
+	if company != nil && company.FieldSources != nil {
+		source = company.FieldSources[companyfetch.FieldLocation]
+	}
+	number := ""
+	name := ""
+	if company != nil {
+		number = company.CorporateNumber
+		name = company.Name
+	}
+	f.applyRegistryLocation(ctx, name, number, source, result)
+}
+
+// applyRegistryLocation は商号か法人番号で登記を引き、所在地をその住所にする。
+// 所在地のヒントに既存の値は使わない。未検証の住所で別法人に寄せないため。
+func (f *CompanyInfoFetcher) applyRegistryLocation(ctx context.Context, companyName, corporateNumber, locationSource string, result *CompanyInfoResult) {
+	if result == nil || locationSource == companyfetch.FieldSrcCompany || f.houjin == nil || !f.houjin.Enabled() {
 		return
 	}
-	corp, err := f.houjin.FindByNumber(ctx, number)
+	number := strings.TrimSpace(result.CorporateNumber)
+	if number == "" {
+		number = strings.TrimSpace(corporateNumber)
+	}
+	var corp *houjinbangou.Corporation
+	var err error
+	if number == "" {
+		corp, err = f.houjin.ResolveCorporateNumber(ctx, companyName, "")
+	} else {
+		corp, err = f.houjin.FindByNumber(ctx, number)
+	}
 	if err != nil {
-		log.Printf("houjinbangou location lookup failed company_id=%d: %v", company.ID, err)
+		log.Printf("houjinbangou location lookup failed name=%s: %v", companyName, err)
 		return
 	}
 	if corp == nil || corp.IsClosed() || corp.Address() == "" {
 		return
+	}
+	result.CorporateNumber = corp.CorporateNumber
+	if result.CorporateNumber == "" {
+		result.CorporateNumber = number
 	}
 	result.Location = corp.Address()
 	result.setFieldSource(companyfetch.FieldLocation, companyfetch.FieldSrcHoujin)
@@ -553,12 +609,16 @@ func (f *CompanyInfoFetcher) acquireFromGBizName(ctx context.Context, companyNam
 	if len(hits) == 0 {
 		return nil, fmt.Errorf("gbizinfo: no match for %s", companyName)
 	}
-	hit := hits[0]
+	hit := pickGBizHit(hits, companyName, "")
+	if hit == nil {
+		return nil, fmt.Errorf("gbizinfo: 商号が一致する法人を特定できませんでした: %s", companyName)
+	}
 	basis := ""
 	if hit.EmployeeNumber > 0 {
 		basis = models.EmployeeCountBasisStandalone
 	}
-	return &CompanyInfoResult{
+	result := &CompanyInfoResult{
+		CorporateNumber:    hit.CorporateNumber,
 		Location:           hit.Location,
 		WebsiteURL:         hit.CompanyURL,
 		EmployeeCount:      hit.EmployeeNumber,
@@ -566,14 +626,16 @@ func (f *CompanyInfoFetcher) acquireFromGBizName(ctx context.Context, companyNam
 		Source:             companyfetch.SourceGBiz,
 		Confidence:         companyfetch.ConfidenceHigh,
 		ModelUsed:          "gbizinfo",
-	}, nil
+	}
+	result.markFieldSources(companyfetch.FieldSrcGBiz)
+	return result, nil
 }
 
 func gbizResultUseful(r *CompanyInfoResult) bool {
 	if r == nil {
 		return false
 	}
-	return r.Location != "" || r.WebsiteURL != "" || r.EmployeeCount > 0 || r.FoundedYear > 0 || r.Description != ""
+	return r.CorporateNumber != "" || r.Location != "" || r.WebsiteURL != "" || r.EmployeeCount > 0 || r.FoundedYear > 0 || r.Description != ""
 }
 
 // enrichGapsWithAI は gBiz で埋まった結果の空欄だけ、安価 AI Search で補完する。
@@ -830,7 +892,7 @@ func buildCompanyInfoSearchPrompts(companyName, websiteURL string) (searchPrompt
 		siteHint = fmt.Sprintf("（参考公式URL: %s）", websiteURL)
 	}
 	searchPrompt = fmt.Sprintf(
-		`日本の企業「%s」%sについて、公開情報から確認できる事実だけを調べてください。対象: 企業概要・業種・本社所在地・公式サイトURL・設立年・従業員数・主要事業・企業文化・勤務スタイル・技術スタック・福利厚生。従業員数は根拠のある数字だけを書き、連結か単体かが根拠から分かるときだけ明記してください（分からなければ区別を書かない）。有価証券報告書に基づくとは断定しないでください（有報の数字は EDINET の取り込み経由でのみ扱います）。各事実の根拠URLを含めてください。不明な項目は推測せず「不明」と書いてください。非上場企業も含め、公式サイト・採用ページ・登記情報などから確認できる範囲のみ。`,
+		`日本の企業「%s」%sについて、公開情報から確認できる事実だけを調べてください。対象: 企業概要・業種・公式サイトURL・設立年・従業員数・主要事業・企業文化・勤務スタイル・技術スタック・福利厚生。所在地は調べないでください。従業員数は根拠のある数字だけを書き、連結か単体かが根拠から分かるときだけ明記してください（分からなければ区別を書かない）。有価証券報告書に基づくとは断定しないでください（有報の数字は EDINET の取り込み経由でのみ扱います）。各事実の根拠URLを含めてください。不明な項目は推測せず「不明」と書いてください。非上場企業も含め、公式サイト・採用ページなどから確認できる範囲のみ。`,
 		shared.InlinePromptName(companyName), siteHint,
 	)
 	parseUser = fmt.Sprintf(
@@ -857,7 +919,7 @@ func (f *CompanyInfoFetcher) acquireCheapExtract(ctx context.Context, companyNam
 	systemPrompt := prompts.Body(prompts.StageCompanyExtraction, promptVersionFromContext(ctx), prompts.BodyCompanyExtractFacts, companyExtractFactsSystemPrompt)
 	userPrompt := buildCompanyInfoExtractUser(companyName, websiteURL, factsText)
 	if strings.TrimSpace(factsText) == "" {
-		return f.acquireViaAISearch(ctx, companyName, websiteURL)
+		return aiOnlyResult(f.acquireViaAISearch(ctx, companyName, websiteURL))
 	}
 
 	raw, model, err := f.llm.ExtractJSONWithSchema(ctx, systemPrompt, userPrompt, CompanyInfoExtractMaxTokens, companyInfoResponseSchema())
@@ -872,6 +934,8 @@ func (f *CompanyInfoFetcher) acquireCheapExtract(ctx context.Context, companyNam
 	result.ModelUsed = model
 	result.Confidence = companyfetch.ConfidenceMedium
 	result.PromptVersion = promptVersionFromContext(ctx)
+	// 事実テキストからの抽出でも、所在地は AI の値を採用しない。
+	result.Location = ""
 	return result, nil
 }
 
@@ -944,7 +1008,8 @@ func applyCompanyInfoResult(company *models.Company, result *CompanyInfoResult) 
 	set := func(field string, has, curEmpty, changed bool, apply func()) bool {
 		src := result.FieldSources[field]
 		cur := company.FieldSources[field]
-		if !has || (!curEmpty && cur == "" && src != "") || !companyfetch.FieldSourceMayReplace(field, cur, src) {
+		officialLocation := field == companyfetch.FieldLocation && (src == companyfetch.FieldSrcHoujin || src == companyfetch.FieldSrcGBiz)
+		if !has || (!officialLocation && !curEmpty && cur == "" && src != "") || !companyfetch.FieldSourceMayReplace(field, cur, src) {
 			return false
 		}
 		apply()

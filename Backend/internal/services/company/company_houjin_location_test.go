@@ -22,6 +22,9 @@ func (f *fakeHoujin) FindByNumber(context.Context, string) (*houjinbangou.Corpor
 	f.calls++
 	return f.corp, f.err
 }
+func (f *fakeHoujin) ResolveCorporateNumber(context.Context, string, string) (*houjinbangou.Corporation, error) {
+	return nil, f.err
+}
 
 // gBiz 所在地が無い企業だけ法人番号 API で埋める（SOCAIAGENT-825）。合成データのみ。
 func TestFillLocationFromHoujin(t *testing.T) {
@@ -35,9 +38,9 @@ func TestFillLocationFromHoujin(t *testing.T) {
 		wantSrc   string
 		wantCalls int
 	}{
-		{"gBiz所在地あり -> gBiz維持・API不呼出", "1234567890123",
+		{"gBiz所在地あり -> 登記で置き換える", "1234567890123",
 			CompanyInfoResult{Location: "大阪府（gBiz）", FieldSources: map[string]string{"location": "gbizinfo"}},
-			&fakeHoujin{enabled: true, corp: corp}, "大阪府（gBiz）", "gbizinfo", 0},
+			&fakeHoujin{enabled: true, corp: corp}, "東京都千代田区テスト1-1", "houjin_bangou", 1},
 		{"gBiz無し+法人番号あり -> 法人番号API", "1234567890123",
 			CompanyInfoResult{}, &fakeHoujin{enabled: true, corp: corp}, "東京都千代田区テスト1-1", "houjin_bangou", 1},
 		{"法人番号無し -> 空", "", CompanyInfoResult{}, &fakeHoujin{enabled: true, corp: corp}, "", "", 0},

@@ -64,7 +64,6 @@ func (s *CrawlService) executeJobSiteCompanyCrawl(source *models.CrawlSource) er
 			Industry:        extracted.Industry,
 			EmployeeCount:   extracted.EmployeeCount,
 			FoundedYear:     extracted.FoundedYear,
-			Location:        extracted.Location,
 			WebsiteURL:      extracted.WebsiteURL,
 			FieldSources:    companyfetch.FieldSourcesFor(companyfetch.FieldWebsiteURL, companyfetch.FieldSrcJobSite, extracted.WebsiteURL),
 			Culture:         extracted.Culture,
@@ -94,9 +93,6 @@ func (s *CrawlService) executeJobSiteCompanyCrawl(source *models.CrawlSource) er
 	}
 	if extracted.FoundedYear > 0 {
 		company.FoundedYear = extracted.FoundedYear
-	}
-	if extracted.Location != "" {
-		company.Location = extracted.Location
 	}
 	setJobSiteWebsiteURL(company, extracted.WebsiteURL)
 	if extracted.Culture != "" {
