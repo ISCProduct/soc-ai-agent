@@ -564,6 +564,10 @@ func (s *InterviewService) SaveRealtimeUtterance(ctx context.Context, userID, se
 		var instructions string
 		var directive *questionDirective
 		if replay {
+			// 保存は済んだが志望動機への更新が失敗していると、asked は自己紹介のまま残る。
+			if _, err := s.holdRealtimeMotivation(session); err != nil {
+				return nil, err
+			}
 			instructions, directive, err = s.realtimeAskedInstructions(ctx, session, userID, in)
 		} else {
 			instructions, directive, err = s.realtimeInstructions(ctx, session, userID, in, text, false)

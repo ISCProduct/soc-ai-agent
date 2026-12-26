@@ -4,15 +4,25 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"os"
+	"strconv"
+	"sync"
+	"time"
 
 	"Backend/internal/models"
 
+	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
 type InterviewUtteranceRepository struct {
 	db *gorm.DB
+	// lockDB は GET_LOCK 専用。問い合わせ用プールと分ける。
+	// 同じプールだと、ロックが接続を握ったまま続きの読み取りが空き接続を待ち、保存が止まる。
+	lockOnce sync.Once
+	lockDB   *sql.DB
+	lockErr  error
 }
 
 func NewInterviewUtteranceRepository(db *gorm.DB) *InterviewUtteranceRepository {
@@ -52,7 +62,7 @@ func createUtteranceIdempotent(db *gorm.DB, utterance *models.InterviewUtterance
 
 // LockRealtimeSave は同じ面接の Realtime 発話保存を、別プロセスとも直列にする。
 func (r *InterviewUtteranceRepository) LockRealtimeSave(ctx context.Context, sessionID uint) (func(), error) {
-	sqlDB, err := r.db.DB()
+	sqlDB, err := r.realtimeLockDB(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -74,6 +84,39 @@ func (r *InterviewUtteranceRepository) LockRealtimeSave(ctx context.Context, ses
 		_, _ = conn.ExecContext(context.Background(), "SELECT RELEASE_LOCK(?)", name)
 		_ = conn.Close()
 	}, nil
+}
+
+// realtimeLockDB は保存ロック専用の接続を返す。DSN が取れないときだけ問い合わせ用プールを使う。
+func (r *InterviewUtteranceRepository) realtimeLockDB(ctx context.Context) (*sql.DB, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	r.lockOnce.Do(func() {
+		dialector, ok := r.db.Dialector.(*mysql.Dialector)
+		if !ok || dialector.DSN == "" {
+			r.lockDB, r.lockErr = r.db.DB()
+			return
+		}
+		db, err := sql.Open("mysql", dialector.DSN)
+		if err != nil {
+			r.lockErr = err
+			return
+		}
+		maxOpen := 30
+		if value, err := strconv.Atoi(os.Getenv("DB_MAX_OPEN_CONNS")); err == nil && value > 0 {
+			maxOpen = value
+		}
+		// 待機接続まで問い合わせプールと同じ本数にすると、RDS の接続上限に近づく。
+		idle := 10
+		if idle > maxOpen {
+			idle = maxOpen
+		}
+		db.SetMaxOpenConns(maxOpen)
+		db.SetMaxIdleConns(idle)
+		db.SetConnMaxLifetime(5 * time.Minute)
+		r.lockDB = db
+	})
+	return r.lockDB, r.lockErr
 }
 
 func (r *InterviewUtteranceRepository) FindBySessionID(sessionID uint) ([]models.InterviewUtterance, error) {

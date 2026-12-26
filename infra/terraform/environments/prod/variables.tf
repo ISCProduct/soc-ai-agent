@@ -513,7 +513,9 @@ variable "waf_rate_limit" {
 }
 
 # 会話 Realtime（SOCAIAGENT-1097）。既定はオフで Turn のまま。オンにするのは承認後の apply。
-# オフに戻すと Turn に戻る。既存のタスク定義の値は、この変数を変えるまでデプロイが上書きしない。
+# オフに戻すと Turn に戻る。初回の apply は既定の false をタスク定義に書く。
+# その後の backend デプロイは、キーが既にあれば true / false を上書きしない。
+# この変数を変えて apply すると、タスク定義の値が変わる。
 variable "interview_realtime_experiment" {
   type        = string
   description = "本番の会話 Realtime。true のときだけ Realtime。false なら Turn"

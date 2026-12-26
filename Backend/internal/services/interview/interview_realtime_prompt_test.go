@@ -2,6 +2,7 @@ package interview
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -160,6 +161,52 @@ func TestRealtimeInstructionsAskMotivationBeforeAdvancing(t *testing.T) {
 	asked, err = repo.FindLatestAsked(1)
 	if err != nil || asked == nil || asked.Category == interviewTopics[0] && asked.QuestionText == interviewTopics[0] {
 		t.Fatalf("志望動機のあと冒頭が未回答のまま: %+v, %v", asked, err)
+	}
+}
+
+// failMotivationUpdateRepo は、自己紹介のあとの志望動機への更新だけを一度失敗させる。
+type failMotivationUpdateRepo struct {
+	memoryQuestionRepo
+	failed bool
+}
+
+func (r *failMotivationUpdateRepo) Update(state *models.InterviewQuestionState) error {
+	if !r.failed && state.QuestionText == realtimeMotivationQuestion {
+		r.failed = true
+		return errors.New("motivation update failed")
+	}
+	return r.memoryQuestionRepo.Update(state)
+}
+
+func TestSaveRealtimeUtteranceReplayRetriesMotivationAfterUpdateFailure(t *testing.T) {
+	t.Setenv("INTERVIEW_REALTIME_EXPERIMENT", "true")
+	questions := &failMotivationUpdateRepo{}
+	utterances := &utterRepoStub{}
+	session := &models.InterviewSession{ID: 1, UserID: 1, Status: "in_progress"}
+	s := &InterviewService{
+		sessionRepo:       newSessionRepoStub(session),
+		utterRepo:         utterances,
+		questionStateRepo: questions,
+	}
+	ctx := context.Background()
+	in := RealtimeCallInput{TotalQuestions: 1}
+	if _, _, err := s.realtimeInstructions(ctx, session, 1, in, "", true); err != nil {
+		t.Fatal(err)
+	}
+	answer := "大学では情報系を専攻し、授業でWebアプリを3つ作りました。チームでは進行役を担当し、資料も作りました。"
+	if _, err := s.SaveRealtimeUtterance(ctx, 1, 1, "user", answer, "answer-1", in); err == nil {
+		t.Fatal("志望動機への更新失敗が保存成功になった")
+	}
+	replay, err := s.SaveRealtimeUtterance(ctx, 1, 1, "user", answer, "answer-1", in)
+	if err != nil || replay == nil {
+		t.Fatalf("replay = %+v, %v", replay, err)
+	}
+	if !strings.Contains(replay.Instructions, "志望動機だけ") {
+		t.Fatalf("更新失敗後の再送が自己紹介を聞き直した: %s", replay.Instructions)
+	}
+	asked, err := questions.FindLatestAsked(1)
+	if err != nil || asked == nil || asked.QuestionText != realtimeMotivationQuestion {
+		t.Fatalf("再送後も志望動機に進んでいない: %+v, %v", asked, err)
 	}
 }
 

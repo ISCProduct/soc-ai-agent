@@ -1,5 +1,5 @@
 import { authService } from '../auth/index'
-import { fetchWithTimeout, LIST_FETCH_TIMEOUT_MS } from '../fetch-timeout'
+import { fetchAndReadWithTimeout, fetchWithTimeout, LIST_FETCH_TIMEOUT_MS } from '../fetch-timeout'
 import { UserFacingApiError } from '../user-facing-error'
 import { extractApiErrorMessage, InterviewCapacityError } from '../interview/utils'
 
@@ -326,13 +326,17 @@ export const interviewApi = {
     company_type: string
     total_questions: number
   }): Promise<{ text: string; instructions?: string; question_category?: string; is_deepening?: boolean; total_questions?: number }> {
-    const res = await interviewFetch(`/api/bff/interviews/${sessionId}/realtime-utterance`, {
+    const headers = new Headers({ 'Content-Type': 'application/json' })
+    Object.entries(authService.getUserFetchHeaders()).forEach(([k, v]) => headers.set(k, v))
+    // ヘッダー受信後に本文が止まっても、回答待ちが残らないようにする。
+    return fetchAndReadWithTimeout(`/api/bff/interviews/${sessionId}/realtime-utterance`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(body),
-    }, 15_000)
-    if (!res.ok) throw new Error(extractApiErrorMessage(await res.text()))
-    return res.json()
+    }, 15_000, async (res) => {
+      if (!res.ok) throw new Error(extractApiErrorMessage(await res.text()))
+      return res.json()
+    })
   },
 
   async createRealtimeToken(userId: number, interviewId: number): Promise<string> {

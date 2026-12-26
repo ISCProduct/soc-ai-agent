@@ -45,5 +45,8 @@ export function turnPhaseOf({ isRecording, turnPending, aiSpeaking, canBargeIn, 
 
 /** 未接続・送信中・面接官の発話中は押せない（面接官の発話に被せて録音しない）。 */
 export function talkDisabled(flags: TurnFlags & { isConnected: boolean }): boolean {
-  return !flags.isConnected || flags.turnPending || flags.aiSpeaking || !!flags.questionCutOff
+  if (!flags.isConnected) return true
+  // 録音中は「話し終わった」を残す。途中切れの表示だけでは停止できない。
+  if (flags.isRecording) return flags.aiSpeaking
+  return flags.turnPending || flags.aiSpeaking || !!flags.questionCutOff
 }
