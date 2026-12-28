@@ -253,15 +253,16 @@ export default function PageContent() {
     reportRetryingSessions.current.add(sessionId)
     setReportRetrying(true)
     setReportRetryError(null)
+    // 仕様は押してから10分。応答が遅れても、起点は押下時刻にする
+    const started = Date.now()
     try {
       await interviewApi.regenerateReport(sessionId, user.user_id)
-      const started = Date.now()
       reportRetryStartedBySession.current.set(sessionId, started)
       writeHistoryReportRetry(sessionId, started)
       // 応答前に別の面接へ移って戻っていても、今見ている面接なら生成中へ切り替える
       if (selectedSessionId.current !== sessionId) return
       setReportRetryStartedAt(started)
-      setReportNowMs(started)
+      setReportNowMs(Date.now())
       setReportRetryError(null)
     } catch {
       if (selectedSessionId.current !== sessionId) return

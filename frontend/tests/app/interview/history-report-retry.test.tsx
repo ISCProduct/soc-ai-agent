@@ -289,6 +289,24 @@ describe('面接履歴のレポート失敗と再生成', () => {
     expect(screen.getByRole('button', { name: 'もう一度作る' })).toBeEnabled()
   })
 
+  it('再生成の応答が遅くても、押してから10分で届かなければ失敗に戻す', async () => {
+    const s = session()
+    mockList.mockResolvedValue({ sessions: [s], total: 1 })
+    mockDetail.mockResolvedValue(detailOf(s))
+    let release!: () => void
+    mockRegenerate.mockReturnValue(new Promise<void>((resolve) => { release = resolve }))
+    await openSession()
+    const button = await screen.findByRole('button', { name: 'もう一度作る' })
+    await act(async () => { fireEvent.click(button) })
+    await act(async () => { jest.advanceTimersByTime(2 * 60_000) })
+    await act(async () => { release() })
+    expect(await screen.findByRole('status')).toHaveTextContent('レポートを生成中です...')
+    // 応答までの2分を含めて、押下から10分
+    await act(async () => { jest.advanceTimersByTime(8 * 60_000) })
+    expect(await screen.findByRole('alert')).toHaveTextContent('レポートを作れませんでした')
+    expect(screen.getByRole('button', { name: 'もう一度作る' })).toBeEnabled()
+  })
+
   it('画面を離れるとポーリングを止める', async () => {
     const s = session()
     mockList.mockResolvedValue({ sessions: [s], total: 1 })
