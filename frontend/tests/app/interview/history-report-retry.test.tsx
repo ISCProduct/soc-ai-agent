@@ -251,6 +251,21 @@ describe('面接履歴のレポート失敗と再生成', () => {
     expect(mockDetail.mock.calls.length).toBeGreaterThan(callsAfterFirstPoll)
   })
 
+  it('詳細の応答が15秒かかっても、取り直しは10秒ごとに始める', async () => {
+    const s = session({ ended_at: new Date(NOW - 9 * 60_000).toISOString() })
+    mockList.mockResolvedValue({ sessions: [s], total: 1 })
+    mockDetail.mockResolvedValueOnce(detailOf(s))
+    mockDetail.mockImplementation(() => new Promise((resolve) => {
+      window.setTimeout(() => resolve(detailOf(s)), 15_000)
+    }))
+    await openSession()
+    expect(await screen.findByRole('status')).toHaveTextContent('レポートを生成中です...')
+    await act(async () => { jest.advanceTimersByTime(10_000) })
+    const callsAfterFirstPoll = mockDetail.mock.calls.length
+    await act(async () => { jest.advanceTimersByTime(10_000) })
+    expect(mockDetail.mock.calls.length).toBeGreaterThan(callsAfterFirstPoll)
+  })
+
   it('再投入のあと再読み込みしても、10分未満なら生成中のままにする', async () => {
     const s = session()
     mockList.mockResolvedValue({ sessions: [s], total: 1 })
@@ -408,6 +423,7 @@ describe('面接履歴のレポート失敗と再生成', () => {
     mockDetail.mockResolvedValueOnce(detailOf(s))
     mockDetail.mockImplementationOnce(() => new Promise((resolve) => { releaseLate = resolve }))
     mockDetail.mockImplementationOnce(() => new Promise((resolve) => { releaseNewer = resolve }))
+    mockDetail.mockResolvedValue(detailOf(s))
     await openSession()
     expect(await screen.findByRole('status')).toHaveTextContent('レポートを生成中です...')
     await act(async () => { jest.advanceTimersByTime(10_000) })

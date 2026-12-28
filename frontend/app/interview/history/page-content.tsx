@@ -28,7 +28,6 @@ import { VideoRetentionNote } from '@/components/interview/VideoRetentionNote'
 import AxisComparison from '@/components/interview/AxisComparison'
 import { parseJsonSafe } from '@/lib/interview/utils'
 import {
-  HISTORY_REPORT_POLL_HANG_MS,
   HISTORY_REPORT_POLL_MS,
   HISTORY_REPORT_RETRY_FAILED_MESSAGE,
   HISTORY_REPORT_STALE_MS,
@@ -84,10 +83,8 @@ export default function PageContent() {
   const trendGen = useRef(0)
   const sessionsGen = useRef(0)
   const detailGen = useRef(0)
-  // 同じ詳細の取り直しは、後から出した要求の応答だけを採用する
+  // 同じ詳細の取り直しは、後から出した要求の応答だけを採用する。届いたレポートだけは例外
   const detailPollSeq = useRef(0)
-  const detailPollInFlight = useRef(false)
-  const detailPollStartedAt = useRef(0)
   const selectedSessionId = useRef<number | null>(null)
   const reportRetryStartedBySession = useRef(new Map<number, number>())
   const reportRetryingSessions = useRef(new Set<number>())
@@ -183,7 +180,6 @@ export default function PageContent() {
     if (!user) return
     const gen = ++detailGen.current
     detailPollSeq.current += 1
-    detailPollInFlight.current = false
     setDetailLoading(true)
     setSelectedDetail(null)
     setDetailError(null)
@@ -225,19 +221,12 @@ export default function PageContent() {
     const gen = detailGen.current
     const timer = window.setInterval(() => {
       setReportNowMs(Date.now())
-      // 前の取得が終わる前に次を出すと、遅い応答がすべて捨てられる。止まり続けた取得だけは打ち切る
-      if (detailPollInFlight.current) {
-        if (Date.now() - detailPollStartedAt.current < HISTORY_REPORT_POLL_HANG_MS) return
-        detailPollSeq.current += 1
-        detailPollInFlight.current = false
-      }
-      detailPollInFlight.current = true
-      detailPollStartedAt.current = Date.now()
+      // 前の取得が10秒を超えても、仕様どおり次の取り直しは止めない
       const seq = ++detailPollSeq.current
       void interviewApi.getDetail(sessionId, user.user_id)
         .then((detail) => {
           if (detailGen.current !== gen || detail.session.id !== sessionId) return
-          // 期限切れや打ち切りのあとでも、届いたレポートは捨てない
+          // 後から始めた取得のあとでも、届いたレポートは捨てない
           if (detailPollSeq.current !== seq && !detail.report) return
           // 先に届いたレポートを、あとから返ったレポートなしの詳細で消さない
           setSelectedDetail((current) => {
@@ -253,14 +242,9 @@ export default function PageContent() {
         .catch(() => {
           // 次の間隔で取り直す。失敗を生成中の表示で上書きしない
         })
-        .finally(() => {
-          if (detailPollSeq.current === seq) detailPollInFlight.current = false
-        })
     }, HISTORY_REPORT_POLL_MS)
     return () => {
       window.clearInterval(timer)
-      // 生成中を抜けたあとも取得中の印が残ると、再投入後の取り直しが始まらない
-      detailPollInFlight.current = false
     }
   }, [user, selectedDetail?.session.id, reportState])
 
