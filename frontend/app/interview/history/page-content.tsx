@@ -32,6 +32,7 @@ import {
   HISTORY_REPORT_RETRY_FAILED_MESSAGE,
   historyReportState,
 } from '../historyReport'
+import { parseReportProgress } from '../reportProgress'
 
 import { INTERVIEW_HISTORY_CONTENT_MAX_WIDTH, UI } from '@/lib/design/tokens'
 import { EmptyState } from '@/components/common/EmptyState'
@@ -79,10 +80,14 @@ export default function PageContent() {
   const trendGen = useRef(0)
   const sessionsGen = useRef(0)
   const detailGen = useRef(0)
+  // 同じ詳細の取り直しは、後から出した要求の応答だけを採用する
+  const detailPollSeq = useRef(0)
+  const reportRetryStartedBySession = useRef(new Map<number, number>())
   const [reportNowMs, setReportNowMs] = useState(() => Date.now())
   const [reportRetrying, setReportRetrying] = useState(false)
   const [reportRetryError, setReportRetryError] = useState<string | null>(null)
   const [reportRetryStartedAt, setReportRetryStartedAt] = useState<number | null>(null)
+  const [reportRetryHoldFailed, setReportRetryHoldFailed] = useState(false)
 
   const limit = 10
 
@@ -169,17 +174,24 @@ export default function PageContent() {
     setSelectedSession(session)
     if (!user) return
     const gen = ++detailGen.current
+    detailPollSeq.current += 1
     setDetailLoading(true)
     setSelectedDetail(null)
     setDetailError(null)
     setReportRetrying(false)
     setReportRetryError(null)
-    setReportRetryStartedAt(null)
+    const retryStarted = reportRetryStartedBySession.current.get(session.id) ?? null
+    setReportRetryStartedAt(retryStarted)
+    setReportRetryHoldFailed(false)
     setReportNowMs(Date.now())
     try {
       const detail = await interviewApi.getDetail(session.id, user.user_id)
       if (detailGen.current !== gen) return
       setSelectedDetail(detail)
+      if (detail.report) {
+        reportRetryStartedBySession.current.delete(session.id)
+        setReportRetryStartedAt(null)
+      }
     } catch {
       if (detailGen.current !== gen) return
       setDetailError('面接詳細の取得に失敗しました')
@@ -189,7 +201,13 @@ export default function PageContent() {
   }
 
   const reportState = selectedDetail
-    ? historyReportState(selectedDetail.session, Boolean(selectedDetail.report), reportNowMs, reportRetryStartedAt)
+    ? historyReportState(
+      selectedDetail.session,
+      Boolean(selectedDetail.report),
+      reportNowMs,
+      reportRetryStartedAt,
+      reportRetryHoldFailed,
+    )
     : null
 
   useEffect(() => {
@@ -198,11 +216,17 @@ export default function PageContent() {
     const gen = detailGen.current
     const timer = window.setInterval(() => {
       setReportNowMs(Date.now())
+      const seq = ++detailPollSeq.current
       void interviewApi.getDetail(sessionId, user.user_id)
         .then((detail) => {
-          if (detailGen.current !== gen) return
+          if (detailGen.current !== gen || detailPollSeq.current !== seq) return
           setSelectedDetail(detail)
-          if (detail.report) setReportRetryStartedAt(null)
+          const stage = parseReportProgress(detail.session)?.stage
+          if (stage && stage !== 'failed') setReportRetryHoldFailed(false)
+          if (detail.report) {
+            reportRetryStartedBySession.current.delete(sessionId)
+            setReportRetryStartedAt(null)
+          }
         })
         .catch(() => {
           // 次の間隔で取り直す。失敗を生成中の表示で上書きしない
@@ -219,8 +243,10 @@ export default function PageContent() {
     setReportRetryError(null)
     try {
       await interviewApi.regenerateReport(sessionId, user.user_id)
-      if (detailGen.current !== gen) return
       const started = Date.now()
+      reportRetryStartedBySession.current.set(sessionId, started)
+      if (detailGen.current !== gen) return
+      setReportRetryHoldFailed(parseReportProgress(selectedDetail.session)?.stage === 'failed')
       setReportRetryStartedAt(started)
       setReportNowMs(started)
     } catch {
