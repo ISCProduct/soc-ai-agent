@@ -30,7 +30,10 @@ import { parseJsonSafe } from '@/lib/interview/utils'
 import {
   HISTORY_REPORT_POLL_MS,
   HISTORY_REPORT_RETRY_FAILED_MESSAGE,
+  clearHistoryReportRetry,
   historyReportState,
+  readHistoryReportRetry,
+  writeHistoryReportRetry,
 } from '../historyReport'
 
 import { INTERVIEW_HISTORY_CONTENT_MAX_WIDTH, UI } from '@/lib/design/tokens'
@@ -84,6 +87,7 @@ export default function PageContent() {
   const detailPollInFlight = useRef(false)
   const selectedSessionId = useRef<number | null>(null)
   const reportRetryStartedBySession = useRef(new Map<number, number>())
+  const reportRetryingSessions = useRef(new Set<number>())
   const [reportNowMs, setReportNowMs] = useState(() => Date.now())
   const [reportRetrying, setReportRetrying] = useState(false)
   const [reportRetryError, setReportRetryError] = useState<string | null>(null)
@@ -180,9 +184,10 @@ export default function PageContent() {
     setDetailLoading(true)
     setSelectedDetail(null)
     setDetailError(null)
-    setReportRetrying(false)
+    setReportRetrying(reportRetryingSessions.current.has(session.id))
     setReportRetryError(null)
-    const retryStarted = reportRetryStartedBySession.current.get(session.id) ?? null
+    const retryStarted = reportRetryStartedBySession.current.get(session.id) ?? readHistoryReportRetry(session.id)
+    if (retryStarted != null) reportRetryStartedBySession.current.set(session.id, retryStarted)
     setReportRetryStartedAt(retryStarted)
     setReportNowMs(Date.now())
     try {
@@ -191,6 +196,7 @@ export default function PageContent() {
       setSelectedDetail(detail)
       if (detail.report) {
         reportRetryStartedBySession.current.delete(session.id)
+        clearHistoryReportRetry(session.id)
         setReportRetryStartedAt(null)
       }
     } catch {
@@ -226,6 +232,7 @@ export default function PageContent() {
           setSelectedDetail(detail)
           if (detail.report) {
             reportRetryStartedBySession.current.delete(sessionId)
+            clearHistoryReportRetry(sessionId)
             setReportRetryStartedAt(null)
           }
         })
@@ -237,28 +244,31 @@ export default function PageContent() {
         })
     }, HISTORY_REPORT_POLL_MS)
     return () => { window.clearInterval(timer) }
-  }, [user, selectedDetail, reportState])
+  }, [user, selectedDetail?.session.id, reportState])
 
   const handleRetryReport = async () => {
     if (!user || !selectedDetail || reportRetrying) return
     const sessionId = selectedDetail.session.id
-    const gen = detailGen.current
+    if (reportRetryingSessions.current.has(sessionId)) return
+    reportRetryingSessions.current.add(sessionId)
     setReportRetrying(true)
     setReportRetryError(null)
     try {
       await interviewApi.regenerateReport(sessionId, user.user_id)
       const started = Date.now()
       reportRetryStartedBySession.current.set(sessionId, started)
+      writeHistoryReportRetry(sessionId, started)
       // 応答前に別の面接へ移って戻っていても、今見ている面接なら生成中へ切り替える
       if (selectedSessionId.current !== sessionId) return
       setReportRetryStartedAt(started)
       setReportNowMs(started)
       setReportRetryError(null)
     } catch {
-      if (detailGen.current !== gen) return
+      if (selectedSessionId.current !== sessionId) return
       setReportRetryError(HISTORY_REPORT_RETRY_FAILED_MESSAGE)
     } finally {
-      if (detailGen.current === gen) setReportRetrying(false)
+      reportRetryingSessions.current.delete(sessionId)
+      if (selectedSessionId.current === sessionId) setReportRetrying(false)
     }
   }
 

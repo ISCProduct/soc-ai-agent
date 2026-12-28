@@ -76,6 +76,7 @@ describe('面接履歴のレポート失敗と再生成', () => {
     mockUser.mockReturnValue(user)
     mockTrend.mockResolvedValue([])
     mockPlayback.mockResolvedValue({ videos: [], cues: [], anchor: 'session_started_at' })
+    sessionStorage.clear()
   })
 
   afterEach(() => {
@@ -232,6 +233,60 @@ describe('面接履歴のレポート失敗と再生成', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('レポートを作れませんでした')
     await act(async () => { release() })
     expect(await screen.findByRole('status')).toHaveTextContent('レポートを生成中です...')
+  })
+
+  it('詳細の応答が遅くても、取り直しは10秒間隔のまま進む', async () => {
+    const s = session({ ended_at: new Date(NOW - 9 * 60_000).toISOString() })
+    mockList.mockResolvedValue({ sessions: [s], total: 1 })
+    mockDetail.mockResolvedValueOnce(detailOf(s))
+    mockDetail.mockImplementation(() => new Promise((resolve) => {
+      window.setTimeout(() => resolve(detailOf(s)), 5_000)
+    }))
+    await openSession()
+    expect(await screen.findByRole('status')).toHaveTextContent('レポートを生成中です...')
+    await act(async () => { jest.advanceTimersByTime(10_000) })
+    await act(async () => { jest.advanceTimersByTime(5_000) })
+    const callsAfterFirstPoll = mockDetail.mock.calls.length
+    await act(async () => { jest.advanceTimersByTime(5_000) })
+    expect(mockDetail.mock.calls.length).toBeGreaterThan(callsAfterFirstPoll)
+  })
+
+  it('再投入のあと再読み込みしても、10分未満なら生成中のままにする', async () => {
+    const s = session()
+    mockList.mockResolvedValue({ sessions: [s], total: 1 })
+    mockDetail.mockResolvedValue(detailOf(s))
+    mockRegenerate.mockResolvedValue()
+    const view = render(<PageContent />)
+    const card = await screen.findByRole('button', { name: /企業1・エンジニアの練習/ })
+    await act(async () => { fireEvent.click(card) })
+    await act(async () => { fireEvent.click(await screen.findByRole('button', { name: 'もう一度作る' })) })
+    expect(await screen.findByRole('status')).toHaveTextContent('レポートを生成中です...')
+    view.unmount()
+    render(<PageContent />)
+    const cardAgain = await screen.findByRole('button', { name: /企業1・エンジニアの練習/ })
+    await act(async () => { fireEvent.click(cardAgain) })
+    expect(await screen.findByRole('status')).toHaveTextContent('レポートを生成中です...')
+    expect(screen.queryByRole('button', { name: 'もう一度作る' })).not.toBeInTheDocument()
+  })
+
+  it('再投入中に別の面接へ移って戻っても、送信中はボタンを押せない', async () => {
+    const first = session()
+    const second = session({ id: 2, company_name: '企業2', position: '営業' })
+    mockList.mockResolvedValue({ sessions: [first, second], total: 2 })
+    mockDetail.mockImplementation(async (id: number) => detailOf(id === 2 ? second : first))
+    let rejectRetry!: (error: Error) => void
+    mockRegenerate.mockReturnValue(new Promise<void>((_resolve, reject) => { rejectRetry = reject }))
+    render(<PageContent />)
+    const firstCard = await screen.findByRole('button', { name: /企業1・エンジニアの練習/ })
+    await act(async () => { fireEvent.click(firstCard) })
+    const retry = await screen.findByRole('button', { name: 'もう一度作る' })
+    await act(async () => { fireEvent.click(retry) })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /企業2・営業の練習/ })) })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /企業1・エンジニアの練習/ })) })
+    expect(await screen.findByRole('button', { name: 'もう一度作る' })).toBeDisabled()
+    await act(async () => { rejectRetry(new UserFacingApiError('queue', 503)) })
+    expect(await screen.findByText(HISTORY_REPORT_RETRY_FAILED_MESSAGE)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'もう一度作る' })).toBeEnabled()
   })
 
   it('画面を離れるとポーリングを止める', async () => {

@@ -7,6 +7,35 @@ export const HISTORY_REPORT_STALE_MS = 10 * 60 * 1000
 export const HISTORY_REPORT_POLL_MS = 10 * 1000
 export const HISTORY_REPORT_RETRY_FAILED_MESSAGE = '時間をおいて再試行してください'
 
+const retryStorageKey = (sessionId: number) => `history-report-retry:${sessionId}`
+
+export function readHistoryReportRetry(sessionId: number): number | null {
+  try {
+    const raw = sessionStorage.getItem(retryStorageKey(sessionId))
+    if (!raw) return null
+    const started = Number(raw)
+    return Number.isFinite(started) ? started : null
+  } catch {
+    return null
+  }
+}
+
+export function writeHistoryReportRetry(sessionId: number, startedAtMs: number) {
+  try {
+    sessionStorage.setItem(retryStorageKey(sessionId), String(startedAtMs))
+  } catch {
+    // 保存できなくても、同じ画面のあいだはメモリ上の起点で判定する
+  }
+}
+
+export function clearHistoryReportRetry(sessionId: number) {
+  try {
+    sessionStorage.removeItem(retryStorageKey(sessionId))
+  } catch {
+    // 消せなくても、レポート到着後は ready になる
+  }
+}
+
 export type HistoryReportState = 'not_finished' | 'ready' | 'generating' | 'failed'
 
 type HistoryReportSession = {
