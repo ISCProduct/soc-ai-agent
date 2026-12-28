@@ -27,6 +27,11 @@ import InterviewSummary from '../components/InterviewSummary'
 import { VideoRetentionNote } from '@/components/interview/VideoRetentionNote'
 import AxisComparison from '@/components/interview/AxisComparison'
 import { parseJsonSafe } from '@/lib/interview/utils'
+import {
+  HISTORY_REPORT_POLL_MS,
+  HISTORY_REPORT_RETRY_FAILED_MESSAGE,
+  historyReportState,
+} from '../historyReport'
 
 import { INTERVIEW_HISTORY_CONTENT_MAX_WIDTH, UI } from '@/lib/design/tokens'
 import { EmptyState } from '@/components/common/EmptyState'
@@ -74,6 +79,10 @@ export default function PageContent() {
   const trendGen = useRef(0)
   const sessionsGen = useRef(0)
   const detailGen = useRef(0)
+  const [reportNowMs, setReportNowMs] = useState(() => Date.now())
+  const [reportRetrying, setReportRetrying] = useState(false)
+  const [reportRetryError, setReportRetryError] = useState<string | null>(null)
+  const [reportRetryStartedAt, setReportRetryStartedAt] = useState<number | null>(null)
 
   const limit = 10
 
@@ -163,6 +172,10 @@ export default function PageContent() {
     setDetailLoading(true)
     setSelectedDetail(null)
     setDetailError(null)
+    setReportRetrying(false)
+    setReportRetryError(null)
+    setReportRetryStartedAt(null)
+    setReportNowMs(Date.now())
     try {
       const detail = await interviewApi.getDetail(session.id, user.user_id)
       if (detailGen.current !== gen) return
@@ -172,6 +185,49 @@ export default function PageContent() {
       setDetailError('面接詳細の取得に失敗しました')
     } finally {
       if (detailGen.current === gen) setDetailLoading(false)
+    }
+  }
+
+  const reportState = selectedDetail
+    ? historyReportState(selectedDetail.session, Boolean(selectedDetail.report), reportNowMs, reportRetryStartedAt)
+    : null
+
+  useEffect(() => {
+    if (!user || !selectedDetail || reportState !== 'generating') return
+    const sessionId = selectedDetail.session.id
+    const gen = detailGen.current
+    const timer = window.setInterval(() => {
+      setReportNowMs(Date.now())
+      void interviewApi.getDetail(sessionId, user.user_id)
+        .then((detail) => {
+          if (detailGen.current !== gen) return
+          setSelectedDetail(detail)
+          if (detail.report) setReportRetryStartedAt(null)
+        })
+        .catch(() => {
+          // 次の間隔で取り直す。失敗を生成中の表示で上書きしない
+        })
+    }, HISTORY_REPORT_POLL_MS)
+    return () => { window.clearInterval(timer) }
+  }, [user, selectedDetail, reportState])
+
+  const handleRetryReport = async () => {
+    if (!user || !selectedDetail || reportRetrying) return
+    const sessionId = selectedDetail.session.id
+    const gen = detailGen.current
+    setReportRetrying(true)
+    setReportRetryError(null)
+    try {
+      await interviewApi.regenerateReport(sessionId, user.user_id)
+      if (detailGen.current !== gen) return
+      const started = Date.now()
+      setReportRetryStartedAt(started)
+      setReportNowMs(started)
+    } catch {
+      if (detailGen.current !== gen) return
+      setReportRetryError(HISTORY_REPORT_RETRY_FAILED_MESSAGE)
+    } finally {
+      if (detailGen.current === gen) setReportRetrying(false)
     }
   }
 
@@ -411,9 +467,30 @@ export default function PageContent() {
                 </>
               ) : (
                 <Paper elevation={0} sx={{ p: 2.5, borderRadius: 2, border: `1px solid ${UI.ruleSoft}`, bgcolor: UI.field }}>
-                  <Typography variant="body2" color="text.secondary" role="status">
-                    {selectedDetail.session.status === 'finished' ? 'レポートを生成中です...' : 'レポートは面接終了後に生成されます。'}
-                  </Typography>
+                  {reportState === 'failed' ? (
+                    <Stack spacing={1.5}>
+                      <Typography variant="body2" color="text.secondary" role="alert">
+                        レポートを作れませんでした
+                      </Typography>
+                      <Button
+                        variant="contained"
+                        onClick={() => void handleRetryReport()}
+                        disabled={reportRetrying}
+                        sx={{ alignSelf: 'flex-start', minHeight: 44 }}
+                      >
+                        もう一度作る
+                      </Button>
+                      {reportRetryError && (
+                        <Typography variant="body2" color="text.secondary" role="alert">
+                          {reportRetryError}
+                        </Typography>
+                      )}
+                    </Stack>
+                  ) : (
+                    <Typography variant="body2" color="text.secondary" role="status">
+                      {reportState === 'generating' ? 'レポートを生成中です...' : 'レポートは面接終了後に生成されます。'}
+                    </Typography>
+                  )}
                 </Paper>
               )}
 
