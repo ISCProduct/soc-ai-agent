@@ -239,7 +239,11 @@ export default function PageContent() {
           if (detailGen.current !== gen || detail.session.id !== sessionId) return
           // 期限切れや打ち切りのあとでも、届いたレポートは捨てない
           if (detailPollSeq.current !== seq && !detail.report) return
-          setSelectedDetail(detail)
+          // 先に届いたレポートを、あとから返ったレポートなしの詳細で消さない
+          setSelectedDetail((current) => {
+            if (current?.session.id === sessionId && current.report && !detail.report) return current
+            return detail
+          })
           if (detail.report) {
             reportRetryStartedBySession.current.delete(sessionId)
             clearHistoryReportRetry(sessionId)
