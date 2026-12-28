@@ -40,6 +40,8 @@ const session = {
   template_version: 'v1',
   created_at: '2026-01-01T00:00:00Z',
   updated_at: '2026-01-01T00:00:00Z',
+  company_name: '企業1',
+  position: 'エンジニア',
 }
 const detail: InterviewDetail = {
   session,
@@ -66,17 +68,32 @@ describe('面接履歴のカードのキーボード操作', () => {
 
   it('セッションのカードは button で、押すと詳細を取りに行く', async () => {
     render(<PageContent />)
-    const card = await screen.findByRole('button', { name: /面接セッション #1/ })
+    const card = await screen.findByRole('button', { name: /企業1・エンジニアの練習/ })
     expect(card.tagName).toBe('BUTTON')
     await act(async () => { fireEvent.click(card) })
     expect(mockDetail).toHaveBeenCalledWith(1, 1)
   })
 
+  it('カードには内部の ID も推定コストも出さない（SOCAIAGENT-1017）', async () => {
+    render(<PageContent />)
+    const card = await screen.findByRole('button', { name: /企業1・エンジニアの練習/ })
+    expect(card.textContent).not.toMatch(/#\d/)
+    expect(card.textContent).not.toContain('$')
+    expect(screen.queryByText('推定コスト')).not.toBeInTheDocument()
+    expect(screen.queryByText(/面接セッション/)).not.toBeInTheDocument()
+  })
+
+  it('企業名も職種も無い記録は「面接練習」と出す（SOCAIAGENT-1017）', async () => {
+    mockList.mockResolvedValue({ sessions: [{ ...session, company_name: '', position: '' }], total: 1 })
+    render(<PageContent />)
+    expect(await screen.findByRole('button', { name: /面接練習/ })).toBeInTheDocument()
+  })
+
   it('選択中のカードは現在の項目になる', async () => {
     render(<PageContent />)
-    const card = await screen.findByRole('button', { name: /面接セッション #1/ })
+    const card = await screen.findByRole('button', { name: /企業1・エンジニアの練習/ })
     expect(card).not.toHaveAttribute('aria-current')
     await act(async () => { fireEvent.click(card) })
-    expect(screen.getByRole('button', { name: /面接セッション #1/ })).toHaveAttribute('aria-current', 'true')
+    expect(screen.getByRole('button', { name: /企業1・エンジニアの練習/ })).toHaveAttribute('aria-current', 'true')
   })
 })
