@@ -349,6 +349,49 @@ describe('面接履歴のレポート失敗と再生成', () => {
     expect(await screen.findByText('総評')).toBeInTheDocument()
   })
 
+  it('期限直前に始めた取得でレポートが期限後に届いても表示する', async () => {
+    const s = session({ ended_at: new Date(NOW - HISTORY_REPORT_STALE_MS + 15_000).toISOString() })
+    mockList.mockResolvedValue({ sessions: [s], total: 1 })
+    mockDetail.mockResolvedValueOnce(detailOf(s))
+    mockDetail.mockImplementationOnce(() => new Promise((resolve) => {
+      window.setTimeout(() => resolve(detailOf(s, {
+        session_id: 1,
+        summary_text: 'できた',
+        scores_json: '{}',
+        evidence_json: '{}',
+        created_at: '2026-12-28T12:00:00Z',
+        updated_at: '2026-12-28T12:00:00Z',
+      })), 10_000)
+    }))
+    await openSession()
+    expect(await screen.findByRole('status')).toHaveTextContent('レポートを生成中です...')
+    await act(async () => { jest.advanceTimersByTime(10_000) })
+    await act(async () => { jest.advanceTimersByTime(5_000) })
+    await act(async () => { jest.advanceTimersByTime(5_000) })
+    expect(await screen.findByText('総評')).toBeInTheDocument()
+  })
+
+  it('詳細取得が止まったら、次の間隔で取り直してレポートを出す', async () => {
+    const s = session({ ended_at: new Date(NOW - 9 * 60_000).toISOString() })
+    mockList.mockResolvedValue({ sessions: [s], total: 1 })
+    mockDetail.mockResolvedValueOnce(detailOf(s))
+    mockDetail.mockImplementationOnce(() => new Promise(() => {}))
+    mockDetail.mockResolvedValue(detailOf(s, {
+      session_id: 1,
+      summary_text: 'できた',
+      scores_json: '{}',
+      evidence_json: '{}',
+      created_at: '2026-12-28T12:00:00Z',
+      updated_at: '2026-12-28T12:00:00Z',
+    }))
+    await openSession()
+    expect(await screen.findByRole('status')).toHaveTextContent('レポートを生成中です...')
+    await act(async () => { jest.advanceTimersByTime(10_000) })
+    await act(async () => { jest.advanceTimersByTime(30_000) })
+    await act(async () => { jest.advanceTimersByTime(10_000) })
+    expect(await screen.findByText('総評')).toBeInTheDocument()
+  })
+
   it('画面を離れるとポーリングを止める', async () => {
     const s = session()
     mockList.mockResolvedValue({ sessions: [s], total: 1 })

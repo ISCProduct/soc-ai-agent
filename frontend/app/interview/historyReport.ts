@@ -5,6 +5,8 @@ import { parseReportProgress } from './reportProgress'
 
 export const HISTORY_REPORT_STALE_MS = 10 * 60 * 1000
 export const HISTORY_REPORT_POLL_MS = 10 * 1000
+// ヘッダー待ちは15秒で切れるが、本文の読み込みは止まっても戻らない
+export const HISTORY_REPORT_POLL_HANG_MS = 30 * 1000
 export const HISTORY_REPORT_RETRY_FAILED_MESSAGE = '時間をおいて再試行してください'
 
 const retryStorageKey = (sessionId: number) => `history-report-retry:${sessionId}`

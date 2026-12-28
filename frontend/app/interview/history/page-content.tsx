@@ -28,6 +28,7 @@ import { VideoRetentionNote } from '@/components/interview/VideoRetentionNote'
 import AxisComparison from '@/components/interview/AxisComparison'
 import { parseJsonSafe } from '@/lib/interview/utils'
 import {
+  HISTORY_REPORT_POLL_HANG_MS,
   HISTORY_REPORT_POLL_MS,
   HISTORY_REPORT_RETRY_FAILED_MESSAGE,
   HISTORY_REPORT_STALE_MS,
@@ -86,6 +87,7 @@ export default function PageContent() {
   // 同じ詳細の取り直しは、後から出した要求の応答だけを採用する
   const detailPollSeq = useRef(0)
   const detailPollInFlight = useRef(false)
+  const detailPollStartedAt = useRef(0)
   const selectedSessionId = useRef<number | null>(null)
   const reportRetryStartedBySession = useRef(new Map<number, number>())
   const reportRetryingSessions = useRef(new Set<number>())
@@ -223,13 +225,20 @@ export default function PageContent() {
     const gen = detailGen.current
     const timer = window.setInterval(() => {
       setReportNowMs(Date.now())
-      // 前の取得が終わる前に次を出すと、遅い応答がすべて捨てられる
-      if (detailPollInFlight.current) return
+      // 前の取得が終わる前に次を出すと、遅い応答がすべて捨てられる。止まり続けた取得だけは打ち切る
+      if (detailPollInFlight.current) {
+        if (Date.now() - detailPollStartedAt.current < HISTORY_REPORT_POLL_HANG_MS) return
+        detailPollSeq.current += 1
+        detailPollInFlight.current = false
+      }
       detailPollInFlight.current = true
+      detailPollStartedAt.current = Date.now()
       const seq = ++detailPollSeq.current
       void interviewApi.getDetail(sessionId, user.user_id)
         .then((detail) => {
-          if (detailGen.current !== gen || detailPollSeq.current !== seq) return
+          if (detailGen.current !== gen || detail.session.id !== sessionId) return
+          // 期限切れや打ち切りのあとでも、届いたレポートは捨てない
+          if (detailPollSeq.current !== seq && !detail.report) return
           setSelectedDetail(detail)
           if (detail.report) {
             reportRetryStartedBySession.current.delete(sessionId)
@@ -247,7 +256,6 @@ export default function PageContent() {
     return () => {
       window.clearInterval(timer)
       // 生成中を抜けたあとも取得中の印が残ると、再投入後の取り直しが始まらない
-      detailPollSeq.current += 1
       detailPollInFlight.current = false
     }
   }, [user, selectedDetail?.session.id, reportState])
