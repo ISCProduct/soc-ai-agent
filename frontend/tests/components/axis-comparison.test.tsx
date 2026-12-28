@@ -6,6 +6,7 @@ import AxisComparison from '@/components/interview/AxisComparison'
 import { interviewApi, type InterviewTrendPoint } from '@/lib/interview'
 
 jest.mock('@/lib/interview', () => ({
+  interviewComparisonLabels: jest.requireActual('@/lib/interview').interviewComparisonLabels,
   interviewApi: { compareAxes: jest.fn() },
 }))
 
@@ -60,6 +61,23 @@ describe('回ごとの比較', () => {
 
     expect(await screen.findByText('伸びた（+2）')).toBeInTheDocument()
     expect(screen.getByText('落ちた（-2）')).toBeInTheDocument()
+    await waitFor(() => {
+      expect(compareAxes).toHaveBeenCalledWith(10, 11)
+    })
+  })
+
+  it('同じ分に終わった2回は、選択肢を秒まで出して見分けられる（SOCAIAGENT-1017）', async () => {
+    compareAxes.mockResolvedValue({ base_session_id: 10, target_session_id: 11, axes: [] })
+    render(<AxisComparison points={[
+      { ...points[0], created_at: '2026-11-01T01:00:10Z' },
+      { ...points[1], created_at: '2026-11-01T01:00:40Z' },
+    ]} />)
+
+    const before = screen.getByRole('combobox', { name: '比較する前の回' })
+    const after = screen.getByRole('combobox', { name: '比較するあとの回' })
+    expect(before).toHaveTextContent('10:00:10')
+    expect(after).toHaveTextContent('10:00:40')
+    expect(before.textContent).not.toContain('#')
     await waitFor(() => {
       expect(compareAxes).toHaveBeenCalledWith(10, 11)
     })

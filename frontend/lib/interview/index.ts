@@ -143,6 +143,36 @@ export function interviewTrendAxisLabels(points: Array<Pick<InterviewTrendPoint,
   })
 }
 
+/**
+ * 回ごとの比較で選ぶ回の呼び名（SOCAIAGENT-1017）。内部の ID は出さず、日本時間の日時で見分ける。
+ * 同じ分に終わった回が複数あるときは秒まで出す。秒まで同じなら、古い順に「（n 回目）」を足す。
+ * 日時が読めない回は「日時不明」。
+ */
+export function interviewComparisonLabels(points: Array<Pick<InterviewTrendPoint, 'created_at'>>): string[] {
+  const base: Intl.DateTimeFormatOptions = { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Tokyo' }
+  const valid = (iso: string) => iso !== '' && !Number.isNaN(new Date(iso).getTime())
+  const countOf = (labels: string[]) => {
+    const counts = new Map<string, number>()
+    for (const label of labels) counts.set(label, (counts.get(label) ?? 0) + 1)
+    return counts
+  }
+  const byMinute = points.map((p) => (valid(p.created_at) ? formatDateTime(p.created_at, base) : '日時不明'))
+  const minuteCounts = countOf(byMinute)
+  const bySecond = points.map((p, i) =>
+    (minuteCounts.get(byMinute[i]) ?? 0) > 1 && valid(p.created_at)
+      ? formatDateTime(p.created_at, { ...base, second: '2-digit' })
+      : byMinute[i],
+  )
+  const secondCounts = countOf(bySecond)
+  const seen = new Map<string, number>()
+  return bySecond.map((label) => {
+    if ((secondCounts.get(label) ?? 0) < 2) return label
+    const n = (seen.get(label) ?? 0) + 1
+    seen.set(label, n)
+    return `${label}（${n} 回目）`
+  })
+}
+
 export type InterviewTrendPoint = {
   session_id: number
   created_at: string

@@ -1,7 +1,7 @@
 'use client'
 
 import { ErrorState } from '@/components/common/ErrorState'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Box,
   MenuItem,
@@ -11,26 +11,12 @@ import {
   Typography,
 } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
-import { formatDateTime } from '@/lib/i18n/format'
-import { interviewApi, type AxisComparisonResult, type InterviewTrendPoint } from '@/lib/interview'
+import { interviewApi, interviewComparisonLabels, type AxisComparisonResult, type InterviewTrendPoint } from '@/lib/interview'
 import { UI } from '@/lib/design/tokens'
 import { PageLoading } from '@/components/common/PageLoading'
 
 type AxisComparisonProps = {
   points: InterviewTrendPoint[]
-}
-
-function sessionLabel(point: InterviewTrendPoint): string {
-  const when = formatDateTime(point.created_at, {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    timeZone: 'Asia/Tokyo',
-  })
-  // 内部の ID は出さない（SOCAIAGENT-1017）。日時で見分ける
-  return when
 }
 
 function formatScore(value: number | null): string {
@@ -54,6 +40,8 @@ export default function AxisComparison({ points }: AxisComparisonProps) {
   const [error, setError] = useState<string | null>(null)
   const [retryToken, setRetryToken] = useState(0)
   const requestGen = useRef(0)
+  // 内部の ID は出さず日時で見分ける。同じ分の回は秒まで出す（SOCAIAGENT-1017）
+  const labels = useMemo(() => interviewComparisonLabels(points), [points])
 
   useEffect(() => {
     if (points.length < 2) {
@@ -114,8 +102,8 @@ export default function AxisComparison({ points }: AxisComparisonProps) {
               value={baseId}
               onChange={(event) => setBaseId(Number(event.target.value))}
             >
-              {points.map((point) => (
-                <MenuItem key={point.session_id} value={point.session_id}>{sessionLabel(point)}</MenuItem>
+              {points.map((point, i) => (
+                <MenuItem key={point.session_id} value={point.session_id}>{labels[i]}</MenuItem>
               ))}
             </TextField>
             <TextField
@@ -125,8 +113,8 @@ export default function AxisComparison({ points }: AxisComparisonProps) {
               value={targetId}
               onChange={(event) => setTargetId(Number(event.target.value))}
             >
-              {points.map((point) => (
-                <MenuItem key={point.session_id} value={point.session_id}>{sessionLabel(point)}</MenuItem>
+              {points.map((point, i) => (
+                <MenuItem key={point.session_id} value={point.session_id}>{labels[i]}</MenuItem>
               ))}
             </TextField>
           </Stack>
