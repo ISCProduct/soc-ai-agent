@@ -1,3 +1,4 @@
+import { formatDate, formatDateTime } from '@/lib/i18n/format'
 import { authService } from '../auth/index'
 import { fetchWithTimeout, LIST_FETCH_TIMEOUT_MS } from '../fetch-timeout'
 import { UserFacingApiError } from '../user-facing-error'
@@ -20,6 +21,9 @@ export type InterviewSession = {
   template_version: string
   created_at: string
   updated_at: string
+  /** 練習した企業名と職種（SOCAIAGENT-1017）。企業を選ばずに練習した記録・古い記録では空 */
+  company_name?: string
+  position?: string
   /** レポート生成の進捗（SOCAIAGENT-652）。旧バックエンドでは返らない */
   report_stage?: 'queued' | 'loading' | 'generating' | 'saving' | 'done' | 'failed'
   report_percent?: number
@@ -102,6 +106,71 @@ export type InterviewDetail = {
   session: InterviewSession
   utterances: InterviewUtterance[]
   report?: InterviewReport
+}
+
+/**
+ * 学生に見せる面接の記録の呼び名（SOCAIAGENT-1017）。内部の ID は出さず、企業名・職種で見分ける。
+ * 企業名も職種も無い記録（企業を選ばずに練習した・古い記録）は「面接練習」。日時は呼び出し側で並べる。
+ */
+export function interviewSessionTitle(session: Pick<InterviewSession, 'company_name' | 'position'>): string {
+  const company = session.company_name?.trim()
+  const position = session.position?.trim()
+  if (company && position) return `${company}・${position}の練習`
+  if (company || position) return `${company || position}の練習`
+  return '面接練習'
+}
+
+/**
+ * 推移グラフの横軸の文字（SOCAIAGENT-1017）。内部の ID ではなく日付（日本時間の M/D）で出す。
+ * 同じ日の練習が複数あるときは、見分けられるよう時刻も付ける。日時が読めない点は「—」。
+ */
+export function interviewTrendAxisLabels(points: Array<Pick<InterviewTrendPoint, 'created_at'>>): string[] {
+  const valid = (iso: string) => iso !== '' && !Number.isNaN(new Date(iso).getTime())
+  // 年をまたぐ履歴だけ年も付ける（同じ月日を見分けるため）。1 年に収まるなら月/日だけ。
+  const years = new Set(points.filter((p) => valid(p.created_at)).map((p) => formatDate(p.created_at, { year: 'numeric', timeZone: 'Asia/Tokyo' })))
+  const withYear = years.size > 1
+  const day = (iso: string) =>
+    formatDate(iso, { ...(withYear ? { year: 'numeric' as const } : {}), month: 'numeric', day: 'numeric', timeZone: 'Asia/Tokyo' })
+  const days = points.map((p) => (valid(p.created_at) ? day(p.created_at) : null))
+  const perDay = new Map<string, number>()
+  for (const d of days) if (d) perDay.set(d, (perDay.get(d) ?? 0) + 1)
+  return points.map((p, i) => {
+    const d = days[i]
+    if (!d) return '—'
+    if ((perDay.get(d) ?? 0) < 2) return d
+    const time = formatDateTime(p.created_at, { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Tokyo' })
+    return `${d} ${time}`
+  })
+}
+
+/**
+ * 回ごとの比較で選ぶ回の呼び名（SOCAIAGENT-1017）。内部の ID は出さず、日本時間の日時で見分ける。
+ * 同じ分に終わった回が複数あるときは秒まで出す。秒まで同じなら、古い順に「（n 回目）」を足す。
+ * 日時が読めない回は「日時不明」。
+ */
+export function interviewComparisonLabels(points: Array<Pick<InterviewTrendPoint, 'created_at'>>): string[] {
+  const base: Intl.DateTimeFormatOptions = { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Tokyo' }
+  const valid = (iso: string) => iso !== '' && !Number.isNaN(new Date(iso).getTime())
+  const countOf = (labels: string[]) => {
+    const counts = new Map<string, number>()
+    for (const label of labels) counts.set(label, (counts.get(label) ?? 0) + 1)
+    return counts
+  }
+  const byMinute = points.map((p) => (valid(p.created_at) ? formatDateTime(p.created_at, base) : '日時不明'))
+  const minuteCounts = countOf(byMinute)
+  const bySecond = points.map((p, i) =>
+    (minuteCounts.get(byMinute[i]) ?? 0) > 1 && valid(p.created_at)
+      ? formatDateTime(p.created_at, { ...base, second: '2-digit' })
+      : byMinute[i],
+  )
+  const secondCounts = countOf(bySecond)
+  const seen = new Map<string, number>()
+  return bySecond.map((label) => {
+    if ((secondCounts.get(label) ?? 0) < 2) return label
+    const n = (seen.get(label) ?? 0) + 1
+    seen.set(label, n)
+    return `${label}（${n} 回目）`
+  })
 }
 
 export type InterviewTrendPoint = {
