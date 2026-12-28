@@ -25,6 +25,7 @@ import {
 import { edgeTypes } from './CustomEdge'
 import { createDiagramData } from './createDiagramData'
 import { resolveCompanyNameFromRelations } from '../utils'
+import { UI } from '@/lib/design/tokens'
 import { RelationTextList, type RelationEdgeData } from '@/components/diagram/RelationTextList'
 import { PageLoading } from '@/components/common/PageLoading'
 
@@ -97,11 +98,11 @@ export default function CompanyRelationDiagram({
       {type === 'capital' ? (
         <Box sx={{ typography: 'caption', mb: 2, display: 'flex', gap: 3, flexWrap: 'wrap' }}>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-            <Box sx={{ width: 40, height: 2, bgcolor: '#555' }} />
+            <Box sx={{ width: 40, height: 2, bgcolor: UI.inkSoft }} />
             <span>子会社（実線）</span>
           </Box>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-            <Box sx={{ width: 40, height: 2, borderTop: '2px dashed #555' }} />
+            <Box sx={{ width: 40, height: 2, borderTop: `2px dashed ${UI.inkSoft}` }} />
             <span>関連会社（破線）</span>
           </Box>
           <span>数字は出典のある保有割合（線の上の数字）</span>
@@ -124,7 +125,7 @@ export default function CompanyRelationDiagram({
       )}
       <Box
         role="group"
-        aria-label={`${type === 'capital' ? '資本関連図' : 'ビジネス関連図'}。図の下の一覧でも同じ内容を確認できます`}
+        aria-label={`${type === 'capital' ? '資本関係の図' : '取引・協力関係の図'}。図の下の一覧でも同じ内容を確認できます`}
         sx={{ height: { xs: 320, sm: 450, md: 600 }, border: '1px solid #e0e0e0', borderRadius: 1 }}
       >
         <ReactFlow
@@ -152,9 +153,9 @@ export default function CompanyRelationDiagram({
           <MiniMap
             nodeColor={(node) => {
               const border = node.style?.border as string
-              // createDiagramData のフォーカス枠色（#FFC107）と一致させる
-              if (border?.includes('#FFC107')) return '#FFC107'
-              return '#2196F3'
+              // createDiagramData のフォーカス枠色（UI.flag）と一致させる
+              if (border?.includes(UI.flag)) return UI.flag
+              return UI.mark
             }}
             maskColor="rgba(0, 0, 0, 0.1)"
             position="bottom-left"

@@ -136,7 +136,7 @@ function FocusedExplorer({ companyId, onFocus, initialMode }: { companyId: numbe
     <div className={styles.filters}>
       <div className={styles.relationshipControls}>
         <Tabs value={mode} onChange={(_, value: CorrelationMode) => { setMode(value); setSelectedId(null); setTag(null); setAll(false); setExpandedIds(new Set()); graphRef.current?.scrollTo({ top: 0 }) }} aria-label="会社の関係" variant="fullWidth" className={styles.tabs}>
-          <Tab value="capital" label="親会社・子会社" id="capital-tab" aria-controls="correlation-panel" />
+          <Tab value="capital" label="資本関係" id="capital-tab" aria-controls="correlation-panel" />
           <Tab value="business" label="取引・協力関係" id="business-tab" aria-controls="correlation-panel" />
         </Tabs>
         <div className={styles.relationshipActions}>
