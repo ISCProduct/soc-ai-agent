@@ -381,13 +381,13 @@ export default function PageContent() {
                     sx={{ p: 2.5 }}
                   >
                     <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
-                      <Box>
-                        <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 0.5 }}>
-                          {/* 内部の ID ではなく、企業名・職種で見分ける（SOCAIAGENT-1017） */}
-                          <Typography sx={{ fontWeight: 600, fontSize: 15 }}>
+                      <Box sx={{ minWidth: 0, flex: 1 }}>
+                        <Stack direction="row" spacing={1} alignItems="flex-start" sx={{ mb: 0.5 }}>
+                          {/* 内部の ID ではなく、企業名・職種で見分ける（SOCAIAGENT-1017）。長い企業名は折り返してカードに収める */}
+                          <Typography sx={{ fontWeight: 600, fontSize: 15, minWidth: 0, overflowWrap: 'anywhere' }}>
                             {interviewSessionTitle(s)}
                           </Typography>
-                          {statusLabel(s.status)}
+                          <Box sx={{ flexShrink: 0 }}>{statusLabel(s.status)}</Box>
                         </Stack>
                         <Typography variant="body2" color="text.secondary">
                           {s.started_at
