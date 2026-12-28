@@ -244,7 +244,12 @@ export default function PageContent() {
           if (detailPollSeq.current === seq) detailPollInFlight.current = false
         })
     }, HISTORY_REPORT_POLL_MS)
-    return () => { window.clearInterval(timer) }
+    return () => {
+      window.clearInterval(timer)
+      // 生成中を抜けたあとも取得中の印が残ると、再投入後の取り直しが始まらない
+      detailPollSeq.current += 1
+      detailPollInFlight.current = false
+    }
   }, [user, selectedDetail?.session.id, reportState])
 
   // 取り直しは10秒間隔なので、押下から10分ちょうどに失敗表示へ戻す
