@@ -89,6 +89,14 @@ describe('面接履歴のカードのキーボード操作', () => {
     expect(await screen.findByRole('button', { name: /面接練習/ })).toBeInTheDocument()
   })
 
+  it('長い企業名の見出しは折り返して、カードからはみ出さない（SOCAIAGENT-1017）', async () => {
+    const longName = 'とても長い名前の株式会社'.repeat(6)
+    mockList.mockResolvedValue({ sessions: [{ ...session, company_name: longName }], total: 1 })
+    render(<PageContent />)
+    const title = await screen.findByText(`${longName}・エンジニアの練習`)
+    expect(title).toHaveStyle({ overflowWrap: 'anywhere', minWidth: '0' })
+  })
+
   it('選択中のカードは現在の項目になる', async () => {
     render(<PageContent />)
     const card = await screen.findByRole('button', { name: /企業1・エンジニアの練習/ })
