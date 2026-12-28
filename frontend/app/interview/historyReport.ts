@@ -22,13 +22,11 @@ export function historyReportState(
   hasReport: boolean,
   nowMs: number,
   retryStartedAtMs?: number | null,
-  retryHoldFailed = false,
 ): HistoryReportState {
   if (session.status !== 'finished') return 'not_finished'
   if (hasReport) return 'ready'
+  // 再投入後の失敗は、サーバーが失敗を返さないため起点から10分で判定する
   if (retryStartedAtMs != null) {
-    // 再投入前から残っている failed は、段階が進むまで失敗とみなさない
-    if (!retryHoldFailed && parseReportProgress(session)?.stage === 'failed') return 'failed'
     return nowMs - retryStartedAtMs >= HISTORY_REPORT_STALE_MS ? 'failed' : 'generating'
   }
   if (parseReportProgress(session)?.stage === 'failed') return 'failed'

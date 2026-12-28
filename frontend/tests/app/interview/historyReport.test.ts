@@ -45,24 +45,13 @@ describe('historyReportState', () => {
     expect(historyReportState(session, false, retryAt + HISTORY_REPORT_STALE_MS, retryAt)).toBe('failed')
   })
 
-  it('再投入後に report_stage が failed なら10分待たず failed', () => {
+  it('再投入から10分未満なら、report_stage が failed でも generating', () => {
     const retryAt = endedMs + HISTORY_REPORT_STALE_MS + 60_000
     expect(historyReportState(
       { status: 'finished', ended_at: ended, report_stage: 'failed' },
       false,
       retryAt + 60_000,
       retryAt,
-    )).toBe('failed')
-  })
-
-  it('再投入直後に以前の failed が残っていても、段階が進むまでは generating', () => {
-    const retryAt = endedMs + HISTORY_REPORT_STALE_MS + 60_000
-    expect(historyReportState(
-      { status: 'finished', ended_at: ended, report_stage: 'failed' },
-      false,
-      retryAt + 60_000,
-      retryAt,
-      true,
     )).toBe('generating')
   })
 })
