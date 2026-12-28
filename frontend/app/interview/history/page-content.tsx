@@ -30,6 +30,7 @@ import { parseJsonSafe } from '@/lib/interview/utils'
 import {
   HISTORY_REPORT_POLL_MS,
   HISTORY_REPORT_RETRY_FAILED_MESSAGE,
+  HISTORY_REPORT_STALE_MS,
   clearHistoryReportRetry,
   historyReportState,
   readHistoryReportRetry,
@@ -245,6 +246,17 @@ export default function PageContent() {
     }, HISTORY_REPORT_POLL_MS)
     return () => { window.clearInterval(timer) }
   }, [user, selectedDetail?.session.id, reportState])
+
+  // 取り直しは10秒間隔なので、押下から10分ちょうどに失敗表示へ戻す
+  useEffect(() => {
+    if (reportState !== 'generating' || !selectedDetail) return
+    let deadline = Number.NaN
+    if (reportRetryStartedAt != null) deadline = reportRetryStartedAt + HISTORY_REPORT_STALE_MS
+    else if (selectedDetail.session.ended_at) deadline = Date.parse(selectedDetail.session.ended_at) + HISTORY_REPORT_STALE_MS
+    if (Number.isNaN(deadline)) return
+    const timer = window.setTimeout(() => setReportNowMs(Date.now()), Math.max(0, deadline - Date.now()))
+    return () => window.clearTimeout(timer)
+  }, [reportState, reportRetryStartedAt, selectedDetail])
 
   const handleRetryReport = async () => {
     if (!user || !selectedDetail || reportRetrying) return
