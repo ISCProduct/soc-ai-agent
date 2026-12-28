@@ -22,9 +22,9 @@ var (
 	ErrHintsRAGUnavailable   = errors.New("RAG service unavailable")
 	ErrHintsRAGBadResponse   = errors.New("企業の面接傾向を取得できませんでした")
 	ErrHintsRAGInvalidBody   = errors.New("企業の面接傾向を正しく読み取れませんでした")
-	ErrHintsRAGEncode        = errors.New("Failed to encode request")
-	ErrHintsRAGRequest       = errors.New("Failed to create RAG request")
-	ErrHintsRAGRead          = errors.New("Failed to read RAG response")
+	ErrHintsRAGEncode        = errors.New("failed to encode request")
+	ErrHintsRAGRequest       = errors.New("failed to create RAG request")
+	ErrHintsRAGRead          = errors.New("failed to read RAG response")
 )
 
 const companyBriefCandidates = 20
