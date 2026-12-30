@@ -1407,7 +1407,10 @@ GET /api/admin/audit-logs
 
 **staging のアラーム** — SNS トピック `soc-stg-alarms`（prod とは別）。
 `infra/terraform/environments/staging/alarms.tf` に、prod と同じ5本（`target-5xx` / `target-latency` /
-`rds-free-storage` / `rds-connections` / `rds-cpu`）を置く。しきい値と「停止中は鳴らさない」設計も prod と同じ。
+`rds-free-storage` / `rds-connections` / `rds-cpu`）を置く。しきい値と「停止中は鳴らさない」設計は prod と同じ。
+ただし `target-5xx` / `target-latency` は5分×3回連続（15分）で超えたときだけ鳴る（prod の `target-5xx` は1回で鳴る）。
+staging は compose 再起動でデプロイするのでデプロイ中に一時的な 5xx・遅延が出る。それでは鳴らさず、続く障害にだけ反応させるため。
+5xx の件数は 5xx が無い5分には値が出ない（欠損）。欠損を飛ばすと間隔の空いたデプロイが「連続」に数えられるので、`target-5xx` は `FILL(m1, 0)` で欠損を0に埋めて判定する。
 通知先は本番と同じ Discord の運用チャンネル（同じ Lambda が中継し、通知に「staging」と出る）。反映は `terraform apply`（staging）で行う。
 
 **稼働監視**（`prod/alarms.tf` の後半、`prod/uptime_checks.tf`）— 名前が `soc-app-uptime-` で始まるアラームは
