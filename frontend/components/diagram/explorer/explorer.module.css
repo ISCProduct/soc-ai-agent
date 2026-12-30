@@ -158,6 +158,7 @@
 .relationship + .relationship { border-top:1px solid var(--ui-rule,#d0d7de); padding-top:12px; }
 .relationship p:last-child { margin-bottom:8px; }
 .relationshipKind { margin-bottom:6px; font-size:13px; font-weight:700; }
+.unverified { margin:0 0 4px; font-size:14px; font-weight:700; color:var(--ui-flag,#b44a00); }
 .relationshipCompanies { display:grid; gap:6px; margin:0 0 8px; padding:0; list-style:none; }
 .relationshipCompany {
   display:flex;

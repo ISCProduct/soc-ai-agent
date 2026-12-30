@@ -55,7 +55,7 @@ describe('CompanyDetailView のタブと中身の対応', () => {
     render(<ControlledDetailView />)
 
     const tabs = screen.getAllByRole('tab')
-    expect(tabs.map((t) => t.textContent)).toEqual(['基本情報', '資本関連図', 'ビジネス関連図'])
+    expect(tabs.map((t) => t.textContent)).toEqual(['基本情報', '資本関係', '取引・協力関係'])
 
     const ids = new Set<string>()
     for (const tab of tabs) {

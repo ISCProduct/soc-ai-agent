@@ -76,7 +76,7 @@ describe('企業ページ（/company/[id]）の関連図タブと中身の対応
     await screen.findByText('サンプル株式会社')
 
     const tabs = screen.getAllByRole('tab')
-    expect(tabs.map((t) => t.textContent)).toEqual(['資本関連図', 'ビジネス関連図'])
+    expect(tabs.map((t) => t.textContent)).toEqual(['資本関係', '取引・協力関係'])
     expect(tabs[0].id).not.toBe(tabs[1].id)
 
     for (const tab of tabs) {
@@ -96,7 +96,8 @@ describe('企業ページ（/company/[id]）の関連図タブと中身の対応
     const [capitalTab, businessTab] = screen.getAllByRole('tab')
     const panel = screen.getByRole('tabpanel')
 
-    expect(panel).toHaveTextContent('実線：子会社')
+    // 凡例は図の部品が1行で持つ。ページ側に箇条書きの凡例を重ねて置かない
+    expect(panel).not.toHaveTextContent('黄色でハイライト')
     expect(screen.getByTestId('company-diagram')).toHaveTextContent('capital')
 
     fireEvent.click(businessTab)
@@ -104,7 +105,7 @@ describe('企業ページ（/company/[id]）の関連図タブと中身の対応
     expect(capitalTab).toHaveAttribute('aria-selected', 'false')
     expect(screen.getByRole('tabpanel')).toBe(panel)
     expect(panel).toHaveAttribute('aria-labelledby', businessTab.id)
-    expect(panel).toHaveTextContent('青い矢印：ビジネス取引関係')
+    expect(panel).not.toHaveTextContent('青い矢印')
     expect(screen.getByTestId('company-diagram')).toHaveTextContent('business')
     // 切り替えでデータの取得と「読み込み中」がやり直しにならない
     expect(mockDiagramMounts).toBe(1)
