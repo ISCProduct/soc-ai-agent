@@ -138,6 +138,7 @@ func (g *CapacityGate) warnThrottled(op string, err error) {
 	defer g.mu.Unlock()
 	if now := g.now(); now.Sub(g.lastWarn) >= warnInterval {
 		g.lastWarn = now
+		// 文言はメトリクスフィルタ（infra/terraform/environments/prod/log_alarms.tf）が参照する。変えるならフィルタも直す。
 		log.Printf("[Interview] capacity gate: Redis 失敗のためメモリで判定を継続 (%s): %v", op, err)
 	}
 }

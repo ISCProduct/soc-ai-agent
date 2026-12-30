@@ -462,6 +462,17 @@ variable "es_improve_model" {
   }
 }
 
+variable "es_review_model" {
+  type        = string
+  description = "ES添削の評価のモデル（OPENAI_ES_REVIEW_MODEL、SOCAIAGENT-1083）。空なら上位の層（既定 gpt-4o）。AI_MODEL_PREMIUM と違い面接には効かない"
+  default     = ""
+
+  validation {
+    condition     = var.es_review_model == "" || can(regex("^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$", var.es_review_model))
+    error_message = "es_review_model はモデル名（英数字・.・_・:・-）か空文字にしてください。"
+  }
+}
+
 # OpenAI 障害時の音声面接の縮退（#1833）。空なら縮退しない（今まで通り OpenAI だけ）。
 # ローカルの推論先は #1832 で用意する。詳細は docs/wiki/ai-failover.md
 variable "ai_failover_local_stt_url" {
@@ -517,4 +528,10 @@ variable "discord_backlog_webhook_url" {
 variable "contact_notify_emails" {
   type        = string
   description = "お問い合わせフォーム（SOCAIAGENT-895）の受付を知らせる運営のメールアドレス（カンマ区切り）。開示請求・削除依頼もここに届く。既定は置かない（決めずに apply させない）"
+}
+
+variable "github_repository" {
+  description = "Terraform の plan(差分検出)を動かす GitHub リポジトリ(owner/name)。OIDC ロールの信頼条件に使う"
+  type        = string
+  default     = "ISCProduct/soc-ai-agent"
 }

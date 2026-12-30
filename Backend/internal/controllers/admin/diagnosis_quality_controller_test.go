@@ -81,6 +81,16 @@ func TestAdminDiagnosisQuality_GetBySession(t *testing.T) {
 		assert.NoError(t, mock.ExpectationsWereMet())
 	})
 
+	// SOCAIAGENT-1078: 未検出を文脈付きで包んで返しても 404 のまま
+	t.Run("包んだ未検出も404", func(t *testing.T) {
+		c, mock := newDiagnosisQualityController(t)
+		mock.ExpectQuery(selectQualityBySession).WithArgs(uint(7), "sess-1", 1).WillReturnError(fmt.Errorf("ctx: %w", gorm.ErrRecordNotFound))
+		rec := httptest.NewRecorder()
+		testsupport.AssertStatus(t, c.GetBySession, testsupport.NewCtx(diagnosisQualityRequest("?user_id=7&session_id=sess-1"), rec), http.StatusNotFound)
+		assert.Equal(t, "not found", decodeDiagnosisQuality(t, rec)["error"])
+		assert.NoError(t, mock.ExpectationsWereMet())
+	})
+
 	// DB のエラー文は本文に出さず、共通のエラーハンドラで 500 と固定文言にする（SOCAIAGENT-971）
 	t.Run("DBエラーは500で、DBのエラー文を返さない", func(t *testing.T) {
 		c, mock := newDiagnosisQualityController(t)

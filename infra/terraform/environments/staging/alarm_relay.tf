@@ -16,6 +16,9 @@ locals {
   alarm_topics = {
     staging = aws_sns_topic.alarms.arn
     prod    = local.prod_alarm_topic_arn
+    # 本番の外形監視（Route53 のメトリクスは us-east-1 にしか出ない。prod/uptime_checks.tf）。
+    # 本番側で先にトピックを作ってから apply する（無いトピックは購読できない）。
+    prod_us_east_1 = "arn:aws:sns:us-east-1:${data.aws_caller_identity.current.account_id}:soc-app-alarms-us-east-1"
   }
 }
 
@@ -31,9 +34,22 @@ resource "aws_lambda_permission" "alarm_sns" {
 }
 
 resource "aws_sns_topic_subscription" "alarm_discord" {
-  for_each = local.alarm_topics
+  # provider は for_each の要素ごとに変えられないため、us-east-1 のトピックは下で別に購読する。
+  for_each = { for k, v in local.alarm_topics : k => v if k != "prod_us_east_1" }
 
   topic_arn = each.value
+  protocol  = "lambda"
+  endpoint  = aws_lambda_function.discord.arn
+
+  depends_on = [aws_lambda_permission.alarm_sns]
+}
+
+# SNS の Subscribe はトピックのリージョンで呼ぶ必要がある。外形監視のトピックだけ us-east-1。
+# Lambda の呼び出し許可（aws_lambda_permission.alarm_sns）は Lambda のある東京のままでよい。
+resource "aws_sns_topic_subscription" "alarm_discord_us_east_1" {
+  provider = aws.us_east_1
+
+  topic_arn = local.alarm_topics["prod_us_east_1"]
   protocol  = "lambda"
   endpoint  = aws_lambda_function.discord.arn
 

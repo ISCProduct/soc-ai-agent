@@ -23,6 +23,7 @@ type bindingCase struct {
 	wantSlug    string
 	wantCreated uint // 新規に作った利用者の学園（0 は作らない）
 	wantMoveTo  uint
+	wantSchool  uint // 新規に作った利用者の学校（0 は未設定）。既存の利用者の移し先の学校も見る
 	teacherID   uint // 担当校を持たせる管理者（0 はなし）
 }
 
@@ -74,6 +75,15 @@ func runBindingCases(t *testing.T, provider string, cases []bindingCase) {
 			case len(tt.repo.created) != 0 && tt.repo.created[0].OrganizationID != 0:
 				t.Fatalf("学園に結び付けてはいけない: %+v", tt.repo.created[0])
 			}
+			if tt.wantCreated != 0 {
+				got := tt.repo.created[0].SchoolID
+				if (tt.wantSchool == 0) != (got == nil) || (got != nil && *got != tt.wantSchool) {
+					t.Fatalf("作った利用者の学校 = %v, want %d", got, tt.wantSchool)
+				}
+			}
+			if tt.wantSchool != 0 && tt.wantMoveTo != 0 && (orgRepo.Moves[0].SchoolID == nil || *orgRepo.Moves[0].SchoolID != tt.wantSchool) {
+				t.Fatalf("移し先の学校 = %v, want %d", orgRepo.Moves[0].SchoolID, tt.wantSchool)
+			}
 			if tt.wantMoveTo == 0 && len(orgRepo.Moves) != 0 {
 				t.Fatalf("移してはいけない: %+v", orgRepo.Moves)
 			}
@@ -102,6 +112,10 @@ func TestHandleGoogleCallback_TenantBinding(t *testing.T) {
 	runBindingCases(t, "google", []bindingCase{
 		{name: "新規・A のドメイン・ルート → A で作り、A のサブドメインへ（コードは出さない）", responses: resp("s@a.example.ac.jp"),
 			repo: &oauthUserRepoStub{}, wantErr: "tenant_redirect", wantSlug: "a", wantCreated: bindingtest.OrgA},
+		{name: "新規・A1 のドメイン・ルート → A・A1 で作り、A のサブドメインへ（SOCAIAGENT-989）", responses: resp("s@a1.example.ac.jp"),
+			repo: &oauthUserRepoStub{}, wantErr: "tenant_redirect", wantSlug: "a", wantCreated: bindingtest.OrgA, wantSchool: bindingtest.SchoolA},
+		{name: "既存・既定組織・A1 のドメイン・ルート → A・A1 へ移す（SOCAIAGENT-989）", responses: resp("s@a1.example.ac.jp"),
+			repo: existing(models.DefaultOrganizationID, "s@a1.example.ac.jp"), wantErr: "tenant_redirect", wantSlug: "a", wantMoveTo: bindingtest.OrgA, wantSchool: bindingtest.SchoolA},
 		{name: "新規・A のドメイン・学園A → A で作ってログイン（学校は未設定）", responses: resp("s@a.example.ac.jp"),
 			repo: &oauthUserRepoStub{}, host: bindingtest.OrgA, wantCreated: bindingtest.OrgA},
 		{name: "新規・A のドメイン・学園B → 拒否して A を案内（作らない）", responses: resp("s@a.example.ac.jp"),

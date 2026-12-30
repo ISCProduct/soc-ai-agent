@@ -45,7 +45,7 @@ from services.embed import (  # noqa: F401
     embed_texts,
     retrieve_docs,
 )
-from services.es_review import _run_es_review, count_es_chars  # noqa: F401
+from services.es_review import _iter_es_review, _run_es_review, count_es_chars  # noqa: F401
 from services.hints import (  # noqa: F401
     _parse_hints_from_text,
     _run_hints_web_search,

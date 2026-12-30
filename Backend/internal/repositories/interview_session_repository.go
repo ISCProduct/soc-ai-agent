@@ -35,6 +35,39 @@ func (r *InterviewSessionRepository) Update(session *models.InterviewSession) er
 	return r.db.Save(session).Error
 }
 
+// ListStaleInProgress は startedBefore より前に始まったまま in_progress の面接を、古い順に最大 limit 件返す。
+// 離脱・再接続で残った面接を定期処理で閉じるため（SOCAIAGENT-1061）。
+func (r *InterviewSessionRepository) ListStaleInProgress(ctx context.Context, startedBefore time.Time, limit int) ([]models.InterviewSession, error) {
+	var sessions []models.InterviewSession
+	err := r.db.WithContext(ctx).Where("status = ? AND started_at < ? AND deleted_at IS NULL", "in_progress", startedBefore).
+		Order("started_at ASC, id ASC").Limit(limit).Find(&sessions).Error
+	return sessions, err
+}
+
+// MarkFinishedIfInProgress は in_progress のときだけ finished にする。更新できたら true。
+// 複数タスクの定期処理や学生の終了と取り合っても、勝った1つだけが枠の返却とレポート投入を行う（SOCAIAGENT-1061）。
+func (r *InterviewSessionRepository) MarkFinishedIfInProgress(ctx context.Context, id uint, endedAt time.Time) (bool, error) {
+	res := r.db.WithContext(ctx).Model(&models.InterviewSession{}).
+		Where("id = ? AND status = ? AND deleted_at IS NULL", id, "in_progress").
+		Updates(map[string]any{"status": "finished", "ended_at": endedAt})
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected == 1, nil
+}
+
+// MarkStartedIfNotFinished は finished でないときだけ in_progress にして開始時刻を入れる。更新できたら true。
+// 開始の応答待ち中に終了が入っても、古い状態を保存して in_progress に戻さないため（SOCAIAGENT-1060）。
+func (r *InterviewSessionRepository) MarkStartedIfNotFinished(ctx context.Context, id uint, startedAt time.Time) (bool, error) {
+	res := r.db.WithContext(ctx).Model(&models.InterviewSession{}).
+		Where("id = ? AND status <> ? AND deleted_at IS NULL", id, "finished").
+		Updates(map[string]any{"status": "in_progress", "started_at": startedAt})
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected == 1, nil
+}
+
 func (r *InterviewSessionRepository) ListByUser(userID uint, limit int, offset int) ([]models.InterviewSession, error) {
 	var sessions []models.InterviewSession
 	query := r.db.Where("user_id = ?", userID).Order("created_at DESC, id DESC") // id で同じ時刻の並びを固定する（SOCAIAGENT-781）

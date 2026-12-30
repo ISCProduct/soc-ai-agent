@@ -3,6 +3,8 @@ package company
 import (
 	"Backend/internal/controllers/httpapi"
 	companyauth "Backend/internal/services/companyauth"
+	"Backend/internal/services/shared"
+	"errors"
 	"net/http"
 
 	"github.com/labstack/echo/v4"
@@ -118,7 +120,7 @@ func (c *CompanyPortalController) GetCompany(ctx echo.Context) error {
 		return err
 	}
 	if err := c.svc.EnsureCompanyAccess(companyUserID, companyID); err != nil {
-		if err.Error() == "forbidden" {
+		if errors.Is(err, shared.ErrForbidden) {
 			return httpapi.NewAPIError(http.StatusForbidden, httpapi.ErrCodeForbidden, "Forbidden")
 		}
 		return httpapi.InternalError(err)

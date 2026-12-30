@@ -184,6 +184,30 @@ describe('ReportScreen', () => {
     expect(onRetryFinish).toHaveBeenCalledTimes(1)
   })
 
+  it('finishFailed の間は「生成中」の進捗もレポートの再試行も出さず、終了の再試行だけを出す（SOCAIAGENT-1064）', () => {
+    renderScreen({
+      errorMessage: '面接の終了処理に失敗しました。お手数ですが再試行してください。',
+      reportStatus: 'timeout',
+      finishFailed: true,
+      onRetryFinish: noop,
+      onRetryReport: noop,
+    })
+    expect(screen.getAllByRole('button', { name: '再試行' })).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: /もう一度試す/ })).not.toBeInTheDocument()
+    expect(screen.getByTestId('report-status-announcer')).toHaveTextContent('')
+  })
+
+  it('finishFailed で pending のときも進捗カードを出さない（SOCAIAGENT-1064）', () => {
+    renderScreen({ errorMessage: 'x', reportStatus: 'pending', finishFailed: true, onRetryFinish: noop })
+    expect(screen.getByTestId('report-status-announcer')).toHaveTextContent('')
+    expect(screen.queryByText(/作っています|生成中/)).not.toBeInTheDocument()
+  })
+
+  it('終了の再試行の実行中はボタンを押せない（SOCAIAGENT-1064）', () => {
+    renderScreen({ errorMessage: 'x', finishFailed: true, onRetryFinish: noop, finishRetrying: true })
+    expect(screen.getByRole('button', { name: '再試行' })).toBeDisabled()
+  })
+
   it('finishFailed が false の場合、errorMessageがあっても再試行ボタンは出さない', () => {
     renderScreen({
       errorMessage: '時間上限に達したため面接を終了しました。',
