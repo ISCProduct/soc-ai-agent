@@ -319,11 +319,13 @@ describe('useInterviewSession の挙動', () => {
     const { result, unmount } = renderSession(media)
     try {
       await act(async () => { await result.current.handleJoin() })
-      act(() => receive({ type: 'response.output_audio_transcript.done', transcript: '途中で切れた質問' }))
+      // response.created が無いと字幕は保存判定の前に無視されるので、実際の順で送る。
+      act(() => receive({ type: 'response.created', response: { id: 'resp_cut' } }))
+      act(() => receive({ type: 'response.output_audio_transcript.done', response_id: 'resp_cut', transcript: '途中で切れた質問' }))
       await flush()
       act(() => receive({
         type: 'response.done',
-        response: { status: 'incomplete', status_details: { reason: 'max_output_tokens' } },
+        response: { id: 'resp_cut', status: 'incomplete', status_details: { reason: 'max_output_tokens' } },
       }))
       await flush()
       expect(savedRoles).not.toContain('ai')
@@ -1149,6 +1151,153 @@ describe('useInterviewSession の挙動', () => {
     }
   }, 20000)
 
+  /** Realtime の DataChannel と PeerConnection の偽物。onSend で送信イベントへの応答を決める。 */
+  const fakeRealtime = (onSend: (sent: { type?: string }, receive: (event: Record<string, unknown>) => void) => void) => {
+    let onMessage: ((message: { data: string }) => void) | undefined
+    const receive = (event: Record<string, unknown>) => onMessage?.({ data: JSON.stringify(event) })
+    const channel = {
+      readyState: 'open',
+      addEventListener: (type: string, listener: (message: { data: string }) => void) => {
+        if (type === 'message') onMessage = listener
+      },
+      send: jest.fn((body: string) => onSend(JSON.parse(body) as { type?: string }, receive)),
+      close: jest.fn(),
+    }
+    const peer = {
+      ontrack: null,
+      iceGatheringState: 'complete',
+      localDescription: { sdp: 'test-offer' },
+      addTrack: jest.fn(),
+      createDataChannel: () => channel,
+      createOffer: async () => ({ type: 'offer', sdp: 'test-offer' }),
+      setLocalDescription: async () => {},
+      setRemoteDescription: async () => {},
+      close: jest.fn(),
+    }
+    const originalPeer = Object.getOwnPropertyDescriptor(globalThis, 'RTCPeerConnection')
+    Object.defineProperty(globalThis, 'RTCPeerConnection', { configurable: true, value: jest.fn(() => peer) })
+    HTMLMediaElement.prototype.play = jest.fn().mockResolvedValue(undefined)
+    const restore = () => {
+      if (originalPeer) Object.defineProperty(globalThis, 'RTCPeerConnection', originalPeer)
+      else Reflect.deleteProperty(globalThis, 'RTCPeerConnection')
+    }
+    return { receive, channel, restore }
+  }
+
+  it('打ち切り後に遅れて届いた commit の error で、再試行した質問と次の回答を止めない', async () => {
+    const userTexts: string[] = []
+    route = (url, init) => {
+      if (url.endsWith('/realtime/session-info')) return jsonResponse({ realtime_experiment: true })
+      if (url.endsWith('/realtime/call')) return jsonResponse({ sdp: 'test-answer' })
+      if (url.endsWith('/realtime-utterance')) {
+        const body = JSON.parse(String(init?.body)) as { role?: string; text?: string }
+        if (body.role === 'user') userTexts.push(body.text || '')
+        return jsonResponse({ text: body.text || '回答', instructions: '次の指示' })
+      }
+      return undefined
+    }
+    let commits = 0
+    const rt = fakeRealtime((sent, receive) => {
+      if (sent.type === 'session.update') receive({ type: 'session.updated' })
+      if (sent.type === 'input_audio_buffer.commit') {
+        commits += 1
+        // 1回目は応答なし（遅れて error が来る）。2回目は正常に届く。
+        if (commits === 2) {
+          receive({ type: 'input_audio_buffer.committed', item_id: 'item_2' })
+          receive({ type: 'conversation.item.input_audio_transcription.completed', item_id: 'item_2', transcript: '答え直した自己紹介' })
+        }
+      }
+    })
+    const { result, unmount } = renderSession(fakeMedia())
+    try {
+      await act(async () => { await result.current.handleJoin() })
+      act(() => rt.receive({ type: 'response.created', response: { id: 'resp_1' } }))
+      act(() => rt.receive({ type: 'response.done', response: { id: 'resp_1', status: 'completed' } }))
+      act(() => { result.current.startRecording() })
+      act(() => { result.current.stopRecording() })
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 15500)) })
+      expect(result.current.questionCutOff).toBe(true)
+      await act(async () => { result.current.retryRealtimeQuestion() })
+      await flush()
+      act(() => rt.receive({ type: 'response.created', response: { id: 'resp_2' } }))
+      act(() => rt.receive({ type: 'error', error: { code: 'input_audio_buffer_commit_empty' } }))
+      act(() => rt.receive({ type: 'response.done', response: { id: 'resp_2', status: 'completed' } }))
+      expect(result.current.questionCutOff).toBe(false)
+      act(() => { result.current.startRecording() })
+      expect(result.current.isRecording).toBe(true)
+      act(() => { result.current.stopRecording() })
+      await flush()
+      expect(userTexts).toEqual(['答え直した自己紹介'])
+    } finally {
+      unmount()
+      rt.restore()
+    }
+  }, 20000)
+
+  it('正常に完了した質問には、途中で届いた error のあとでも答えられる', async () => {
+    route = (url) => {
+      if (url.endsWith('/realtime/session-info')) return jsonResponse({ realtime_experiment: true })
+      if (url.endsWith('/realtime/call')) return jsonResponse({ sdp: 'test-answer' })
+      return undefined
+    }
+    const rt = fakeRealtime((sent, receive) => {
+      if (sent.type === 'session.update') receive({ type: 'session.updated' })
+    })
+    const { result, unmount } = renderSession(fakeMedia())
+    try {
+      await act(async () => { await result.current.handleJoin() })
+      act(() => rt.receive({ type: 'response.created', response: { id: 'resp_1' } }))
+      act(() => rt.receive({ type: 'error', error: { code: 'unknown' } }))
+      act(() => rt.receive({ type: 'response.done', response: { id: 'resp_1', status: 'completed' } }))
+      expect(result.current.questionCutOff).toBe(false)
+      act(() => { result.current.startRecording() })
+      expect(result.current.isRecording).toBe(true)
+    } finally {
+      unmount()
+      rt.restore()
+    }
+  })
+
+  it('指示文の更新に失敗したあと再試行が通ったら、準備失敗の文を消す', async () => {
+    route = (url) => {
+      if (url.endsWith('/realtime/session-info')) return jsonResponse({ realtime_experiment: true })
+      if (url.endsWith('/realtime/call')) return jsonResponse({ sdp: 'test-answer' })
+      if (url.endsWith('/realtime-utterance')) return jsonResponse({ text: '回答', instructions: '次の指示' })
+      return undefined
+    }
+    let updates = 0
+    const rt = fakeRealtime((sent, receive) => {
+      if (sent.type === 'session.update') {
+        updates += 1
+        receive(updates === 1 ? { type: 'error', error: { code: 'session_update_failed' } } : { type: 'session.updated' })
+      }
+      if (sent.type === 'input_audio_buffer.commit') {
+        receive({ type: 'input_audio_buffer.committed', item_id: 'item_1' })
+        receive({ type: 'conversation.item.input_audio_transcription.completed', item_id: 'item_1', transcript: '自己紹介です' })
+      }
+    })
+    const { result, unmount } = renderSession(fakeMedia())
+    try {
+      await act(async () => { await result.current.handleJoin() })
+      act(() => rt.receive({ type: 'response.created', response: { id: 'resp_1' } }))
+      act(() => rt.receive({ type: 'response.done', response: { id: 'resp_1', status: 'completed' } }))
+      act(() => { result.current.startRecording() })
+      act(() => { result.current.stopRecording() })
+      await flush()
+      await flush()
+      expect(result.current.errorMessage).toBe('次の質問の準備ができませんでした。もう一度お試しください。')
+      await act(async () => { result.current.retryRealtimeQuestion() })
+      await flush()
+      act(() => rt.receive({ type: 'response.created', response: { id: 'resp_2' } }))
+      act(() => rt.receive({ type: 'response.done', response: { id: 'resp_2', status: 'completed' } }))
+      expect(result.current.questionCutOff).toBe(false)
+      expect(result.current.errorMessage).toBeNull()
+    } finally {
+      unmount()
+      rt.restore()
+    }
+  })
+
   it('書き起こしが届かないまま打ち切ったら、遅れて届いても保存しない', async () => {
     let userSaves = 0
     route = (url, init) => {
@@ -1847,6 +1996,8 @@ describe('useInterviewSession の挙動', () => {
     await flush()
     await flush()
     expect(result.current.turnFailed).toBe(false)
+    // 接続中はエラー文も帯に出るので、送り直しが通ったら前回の失敗文を残さない。
+    expect(result.current.errorMessage).toBeNull()
 
     unmount()
   })

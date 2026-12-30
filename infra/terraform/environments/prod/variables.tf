@@ -516,6 +516,8 @@ variable "waf_rate_limit" {
 # オフに戻すと Turn に戻る。初回の apply は既定の false をタスク定義に書く。
 # その後の backend デプロイは、キーが既にあれば true / false を上書きしない。
 # この変数を変えて apply すると、タスク定義の値が変わる。
+# apply はタスク定義の新しいリビジョンを作るだけで、稼働中のタスクは切り替わらない。
+# 有効化・停止は、その後の backend デプロイで新しいリビジョンのタスクに入れ替わり、旧タスクが止まった時点で完了する。
 variable "interview_realtime_experiment" {
   type        = string
   description = "本番の会話 Realtime。true のときだけ Realtime。false なら Turn"

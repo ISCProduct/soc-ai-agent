@@ -60,13 +60,27 @@ func createUtteranceIdempotent(db *gorm.DB, utterance *models.InterviewUtterance
 	}).Create(utterance).Error
 }
 
+// 保存ロック用プールの上限。問い合わせ用プール（DB_MAX_OPEN_CONNS）とは別に RDS の接続枠を使うので、
+// 同時に保存処理へ入る面接の数だけにする。埋まったら realtimeLockConnWait だけ待ってエラーにし、
+// クライアントは同じ発話 ID で再送する（重複保存はしない）。
+// 本番 db.t4g.micro（max_connections 約85）で 2 タスクなら (30+5)×2=70 本に収まる。
+const defaultRealtimeLockMaxConns = 5
+
+// realtimeLockConnWait はロック用の空き接続を待つ上限。GET_LOCK 自体の待ち（10秒）とは別。
+var realtimeLockConnWait = 10 * time.Second
+
+// realtimeLockReleaseTimeout は RELEASE_LOCK の上限。応答が無くても接続を閉じればロックは外れる。
+const realtimeLockReleaseTimeout = 3 * time.Second
+
 // LockRealtimeSave は同じ面接の Realtime 発話保存を、別プロセスとも直列にする。
 func (r *InterviewUtteranceRepository) LockRealtimeSave(ctx context.Context, sessionID uint) (func(), error) {
 	sqlDB, err := r.realtimeLockDB(ctx)
 	if err != nil {
 		return nil, err
 	}
-	conn, err := sqlDB.Conn(ctx)
+	connCtx, cancel := context.WithTimeout(ctx, realtimeLockConnWait)
+	conn, err := sqlDB.Conn(connCtx)
+	cancel()
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +95,9 @@ func (r *InterviewUtteranceRepository) LockRealtimeSave(ctx context.Context, ses
 		return nil, fmt.Errorf("realtime save lock timeout")
 	}
 	return func() {
-		_, _ = conn.ExecContext(context.Background(), "SELECT RELEASE_LOCK(?)", name)
+		releaseCtx, cancel := context.WithTimeout(context.Background(), realtimeLockReleaseTimeout)
+		defer cancel()
+		_, _ = conn.ExecContext(releaseCtx, "SELECT RELEASE_LOCK(?)", name)
 		_ = conn.Close()
 	}, nil
 }
@@ -97,26 +113,24 @@ func (r *InterviewUtteranceRepository) realtimeLockDB(ctx context.Context) (*sql
 			r.lockDB, r.lockErr = r.db.DB()
 			return
 		}
-		db, err := sql.Open("mysql", dialector.DSN)
-		if err != nil {
-			r.lockErr = err
-			return
-		}
-		maxOpen := 30
-		if value, err := strconv.Atoi(os.Getenv("DB_MAX_OPEN_CONNS")); err == nil && value > 0 {
-			maxOpen = value
-		}
-		// 待機接続まで問い合わせプールと同じ本数にすると、RDS の接続上限に近づく。
-		idle := 10
-		if idle > maxOpen {
-			idle = maxOpen
-		}
-		db.SetMaxOpenConns(maxOpen)
-		db.SetMaxIdleConns(idle)
-		db.SetConnMaxLifetime(5 * time.Minute)
-		r.lockDB = db
+		r.lockDB, r.lockErr = openRealtimeLockDB(dialector.DSN)
 	})
 	return r.lockDB, r.lockErr
+}
+
+func openRealtimeLockDB(dsn string) (*sql.DB, error) {
+	db, err := sql.Open("mysql", dsn)
+	if err != nil {
+		return nil, err
+	}
+	maxOpen := defaultRealtimeLockMaxConns
+	if value, err := strconv.Atoi(os.Getenv("DB_REALTIME_LOCK_MAX_CONNS")); err == nil && value > 0 {
+		maxOpen = value
+	}
+	db.SetMaxOpenConns(maxOpen)
+	db.SetMaxIdleConns(min(2, maxOpen))
+	db.SetConnMaxLifetime(5 * time.Minute)
+	return db, nil
 }
 
 func (r *InterviewUtteranceRepository) FindBySessionID(sessionID uint) ([]models.InterviewUtterance, error) {

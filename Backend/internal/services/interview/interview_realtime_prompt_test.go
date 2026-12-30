@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"Backend/internal/models"
+	"Backend/internal/services/shared"
 )
 
 func TestRealtimeQuestionRules(t *testing.T) {
@@ -315,5 +316,72 @@ func TestSaveRealtimeUtteranceConcurrentReplayDoesNotSkipMotivation(t *testing.T
 	}
 	if states[1].Status != questionStatusPending {
 		t.Fatalf("同時再送で次のトピックが開いた: %+v", states[1])
+	}
+}
+
+// 軸質問を含むキューでは、志望動機への切り替えと再送でも実キューの進行表示を保つこと。
+func TestRealtimeDirectivesKeepAxisQueuePlan(t *testing.T) {
+	repo := &memoryQuestionRepo{}
+	if err := repo.CreateBatch([]models.InterviewQuestionState{
+		{SessionID: 1, Source: questionSourceTopic, Category: interviewTopics[0], QuestionText: interviewTopics[0], Status: questionStatusAsked},
+		{SessionID: 1, Source: questionSourceAxis, Category: "axis", QuestionText: "軸の質問", Status: questionStatusPending},
+		{SessionID: 1, Source: questionSourceTopic, Category: interviewTopics[1], QuestionText: interviewTopics[1], Status: questionStatusPending},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s := &InterviewService{questionStateRepo: repo}
+	held, err := s.holdRealtimeMotivation(&models.InterviewSession{ID: 1})
+	if err != nil || held == nil {
+		t.Fatalf("held = %+v, %v", held, err)
+	}
+	if len(held.Plan) != 3 || held.PlanPosition != 1 || held.PendingQuestions != 2 {
+		t.Fatalf("志望動機の指示で実キューの進行が消えた: plan=%v pos=%d pending=%d", held.Plan, held.PlanPosition, held.PendingQuestions)
+	}
+
+	states, _ := repo.FindBySessionID(1)
+	asked, _ := repo.FindLatestAsked(1)
+	replay := directiveFromAsked(asked, states, len(states))
+	if len(replay.Plan) != 3 || replay.PlanPosition != 1 || replay.PendingQuestions != 2 {
+		t.Fatalf("再送の指示で実キューの進行が消えた: plan=%v pos=%d pending=%d", replay.Plan, replay.PlanPosition, replay.PendingQuestions)
+	}
+
+	// 深掘りの再送は親質問の位置を使う。
+	parent := states[1].ID
+	followUp := models.InterviewQuestionState{ID: 99, SessionID: 1, Source: questionSourceFollowUp, Category: "axis", QuestionText: "深掘り", Status: questionStatusAsked, Depth: 1, ParentStateID: &parent}
+	states[0].Status = questionStatusAnswered
+	states[1].Status = questionStatusAnswered
+	states = append(states, followUp)
+	deep := directiveFromAsked(&followUp, states, len(states))
+	if len(deep.Plan) != 3 || deep.PlanPosition != 2 || deep.PendingQuestions != 1 {
+		t.Fatalf("深掘りの再送で親質問の位置になっていない: plan=%v pos=%d pending=%d", deep.Plan, deep.PlanPosition, deep.PendingQuestions)
+	}
+}
+
+// finishDuringLockRepo は、保存ロックを待つ間に面接が終了した状態を作る。
+type finishDuringLockRepo struct {
+	utterRepoStub
+	sessions *sessionRepoStub
+}
+
+func (r *finishDuringLockRepo) LockRealtimeSave(_ context.Context, sessionID uint) (func(), error) {
+	finished := *r.sessions.sessions[sessionID]
+	finished.Status = "finished"
+	r.sessions.sessions[sessionID] = &finished
+	return func() {}, nil
+}
+
+// ロック待ちの間に終了した面接へ、回答を保存して質問を進めないこと。
+func TestSaveRealtimeUtteranceRechecksFinishedAfterLock(t *testing.T) {
+	t.Setenv("INTERVIEW_REALTIME_EXPERIMENT", "true")
+	session := &models.InterviewSession{ID: 1, UserID: 1, Status: "in_progress"}
+	sessions := newSessionRepoStub(session)
+	utterances := &finishDuringLockRepo{sessions: sessions}
+	s := &InterviewService{sessionRepo: sessions, utterRepo: utterances, questionStateRepo: &memoryQuestionRepo{}}
+	_, err := s.SaveRealtimeUtterance(context.Background(), 1, 1, "user", "回答です", "answer-1", RealtimeCallInput{TotalQuestions: 1})
+	if !errors.Is(err, shared.ErrSessionFinished) {
+		t.Fatalf("err = %v, want ErrSessionFinished", err)
+	}
+	if len(utterances.utterances) != 0 {
+		t.Fatalf("終了後に回答を保存した: %+v", utterances.utterances)
 	}
 }

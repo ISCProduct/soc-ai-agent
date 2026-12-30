@@ -19,6 +19,7 @@ domain_name = "shukatsu-ai.jp"
 # ES添削の評価だけ別のモデルにするとき（面接には効かない、SOCAIAGENT-1083）: es_review_model = "gpt-4o-mini"
 
 # 会話 Realtime（SOCAIAGENT-1097）。既定 false は Turn。true にするのは承認後の apply。false に戻すと Turn。
+# apply だけでは稼働中のタスクは変わらない。backend デプロイで新しいタスクに入れ替わって反映される。
 # interview_realtime_experiment = "false"
 
 # 既存 ECR のイメージ（本番タグを指定）

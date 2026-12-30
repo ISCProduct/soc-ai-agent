@@ -35,6 +35,12 @@ type RealtimeSession = CompanyFields & {
   setQuestionCutOff: Dispatch<SetStateAction<boolean>>
 }
 
+const PREPARE_FAILED = '次の質問の準備ができませんでした。もう一度お試しください。'
+const RESPONSE_FAILED = '面接官の応答を受け取れませんでした。もう一度お試しください。'
+const ANSWER_UNHEARD = '回答を聞き取れませんでした。もう一度質問を聞いてください。'
+/** 質問の再試行で解決する失敗。質問が正常に完了したら消す。音声再生の失敗などは残す。 */
+const RETRY_RESOLVED_ERRORS = new Set([PREPARE_FAILED, RESPONSE_FAILED, ANSWER_UNHEARD])
+
 /**
  * 実験用の会話 Realtime。既定の Turn は呼ばない。
  * SDP は自社の /realtime/call が中継する。staging の CSP は api.openai.com への接続を許可していない。
@@ -102,7 +108,7 @@ export function createInterviewRealtime() {
       if (role === 'user' && !saved.instructions) {
         pendingUserText = text.trim()
         blockUntilRetry()
-        session.setErrorMessage('次の質問の準備ができませんでした。もう一度お試しください。')
+        session.setErrorMessage(PREPARE_FAILED)
         return { ok: false, text: saved.text || text.trim() }
       }
       if (saved.instructions) pendingInstructions = saved.instructions
@@ -121,7 +127,7 @@ export function createInterviewRealtime() {
       if (role === 'user') {
         pendingUserText = text.trim()
         blockUntilRetry()
-        session.setErrorMessage('次の質問の準備ができませんでした。もう一度お試しください。')
+        session.setErrorMessage(PREPARE_FAILED)
       }
       return { ok: false, text: text.trim() }
     } finally {
@@ -168,7 +174,7 @@ export function createInterviewRealtime() {
       if (closed) return
       if (!ok) {
         blockUntilRetry()
-        session?.setErrorMessage('次の質問の準備ができませんでした。もう一度お試しください。')
+        session?.setErrorMessage(PREPARE_FAILED)
         return
       }
       pendingInstructions = ''
@@ -227,6 +233,7 @@ export function createInterviewRealtime() {
       item_id?: string
       response_id?: string
       response?: { id?: string; status?: string; status_details?: { reason?: string } | null } | null
+      error?: { code?: string } | null
     }
     try {
       event = JSON.parse(raw) as typeof event
@@ -288,11 +295,19 @@ export function createInterviewRealtime() {
         session.setTurnPending(false)
         return
       }
+      // 遅れて届いた error が内部の中断だけを残すと、表示は回答できるのに回答を始められない。
+      responseCutOff = false
       session.setQuestionCutOff(false)
       session.setTurnPending(false)
+      session.setErrorMessage((prev) => (prev && RETRY_RESOLVED_ERRORS.has(prev) ? null : prev))
       commitAiTranscript()
     }
     if (event.type === 'error') {
+      // 打ち切った commit の空バッファ error は committed の代わり。破棄待ちを1件解き、今の質問は止めない。
+      if (!awaitingCommit && abandonedCommits > 0 && event.error?.code === 'input_audio_buffer_commit_empty') {
+        abandonedCommits -= 1
+        return
+      }
       if (sessionWait) {
         sessionWait(false)
         sessionWait = null
@@ -307,7 +322,7 @@ export function createInterviewRealtime() {
         settle('')
       }
       blockUntilRetry()
-      session.setErrorMessage('面接官の応答を受け取れませんでした。もう一度お試しください。')
+      session.setErrorMessage(RESPONSE_FAILED)
     }
   }
 
@@ -424,7 +439,7 @@ export function createInterviewRealtime() {
       if (!saved) {
         if (dropTranscript) {
           blockUntilRetry()
-          session.setErrorMessage('回答を聞き取れませんでした。もう一度質問を聞いてください。')
+          session.setErrorMessage(ANSWER_UNHEARD)
           return
         }
         session.setTurnPending(false)

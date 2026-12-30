@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -415,7 +416,19 @@ func directiveFromAsked(asked *models.InterviewQuestionState, states []models.In
 			}
 		}
 	}
+	setQueueFromAsked(directive, states, asked)
 	return directive
+}
+
+// setQueueFromAsked は通常経路（describeQueue）と同じ進行表示を、保存済みの asked 行から組み直す。
+// 深掘りは親質問の位置を使う。
+func setQueueFromAsked(directive *questionDirective, states []models.InterviewQuestionState, asked *models.InterviewQuestionState) {
+	id := asked.ID
+	if asked.Source == questionSourceFollowUp && asked.ParentStateID != nil {
+		id = *asked.ParentStateID
+	}
+	current := slices.IndexFunc(states, func(st models.InterviewQuestionState) bool { return st.ID == id })
+	directive.Plan, directive.PlanPosition, directive.PendingQuestions = describeQueue(states, current)
 }
 
 type realtimeSaveLocker interface {
@@ -502,17 +515,17 @@ func (s *InterviewService) holdRealtimeMotivation(session *models.InterviewSessi
 	if err := s.questionStateRepo.Update(asked); err != nil {
 		return nil, err
 	}
-	total := 0
-	if count, err := s.questionStateRepo.CountBySessionID(session.ID); err == nil {
-		total = int(count)
+	directive := &questionDirective{
+		Text:     realtimeMotivationQuestion,
+		Source:   asked.Source,
+		Category: asked.Category,
+		state:    asked,
 	}
-	return &questionDirective{
-		Text:           realtimeMotivationQuestion,
-		Source:         asked.Source,
-		Category:       asked.Category,
-		TotalQuestions: total,
-		state:          asked,
-	}, nil
+	if states, err := s.questionStateRepo.FindBySessionID(session.ID); err == nil {
+		directive.TotalQuestions = len(states)
+		setQueueFromAsked(directive, states, asked)
+	}
+	return directive, nil
 }
 
 // realtimeQuestionRules は Realtime 経路だけに足す質問の指示。軸計画は変えない。
@@ -552,6 +565,11 @@ func (s *InterviewService) SaveRealtimeUtterance(ctx context.Context, userID, se
 			return nil, err
 		}
 		defer unlock()
+		// ロックを待つ間に終了・更新されていることがある。読み直さないと、終了した面接を古い行で進めてしまう。
+		session, err = s.loadTurnSession(userID, sessionID)
+		if err != nil {
+			return nil, err
+		}
 		replay, err := s.realtimeUserUtteranceSaved(sessionID, clientUtteranceID)
 		if err != nil {
 			return nil, err
