@@ -6,6 +6,7 @@ import {
   isRelationDescriptionFallback,
   isSourceTagDescription,
   sanitizeRelationDescription,
+  stripSourceNote,
 } from '@/lib/relation-labels'
 
 describe('relation-labels', () => {
@@ -49,5 +50,13 @@ describe('relation-labels', () => {
     expect(isClearOrganizationName('その他')).toBe(false)
     expect(isClearOrganizationName('株式会社')).toBe(false)
     expect(isClearOrganizationName('')).toBe(false)
+  })
+
+  it('stripSourceNote: 末尾の「(出所: …)」だけを外す（全角・半角の括弧）', () => {
+    expect(stripSourceNote('連結子会社（出所: 公開情報）')).toBe('連結子会社')
+    expect(stripSourceNote('連結子会社 (出所：公開情報)')).toBe('連結子会社')
+    expect(stripSourceNote('（出所: 公開情報）')).toBe('')
+    expect(stripSourceNote('出所不明の取引先')).toBe('出所不明の取引先')
+    expect(stripSourceNote('出所: 公開情報 を参照した取引')).toBe('出所: 公開情報 を参照した取引')
   })
 })

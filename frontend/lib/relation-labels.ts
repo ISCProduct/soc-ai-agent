@@ -59,6 +59,14 @@ export function sanitizeRelationDescription(description: string): string {
   return trimmed
 }
 
+/**
+ * 本文末尾の「（出所: 公開情報）」を外す。取り込み・シード由来の定型句で、
+ * 根拠が未確認の行に出所を断定する形で残ると「根拠未確認」の表示と矛盾する。
+ */
+export function stripSourceNote(text: string): string {
+  return text.replace(/\s*[（(]\s*出所\s*[:：][^）)]*[）)]\s*$/, '').trim()
+}
+
 const RELATION_TYPE_LABELS_SHORT: Record<string, string> = {
   capital_subsidiary: '子会社',
   capital_affiliate: '関連',

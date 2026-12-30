@@ -27,6 +27,7 @@ import { UI } from '@/lib/design/tokens';
 import { ratioDisclosure } from '@/lib/company/ratio-disclosure';
 import { layoutBusinessGraph, layoutCapitalGraphFromEdges } from '@/lib/relation-graph';
 import { edgeTypes } from '@/components/diagram/RelationEdge';
+import { RelationLegend } from '@/components/diagram/RelationLegend';
 import { RelationTextList, type RelationEdgeData } from '@/components/diagram/RelationTextList';
 
 type DiagramType = 'capital' | 'business';
@@ -72,7 +73,7 @@ function companyFlowNode(
         id: String(compId),
         type: 'default',
         position: { x: position.x, y: position.y },
-        ariaLabel: `${name}（${marketLabels[marketType]}${isFocusCompany ? '・この企業' : ''}）`,
+        ariaLabel: `${name}（${marketLabels[marketType]}${isFocusCompany ? '・表示中の企業' : ''}）`,
         data: {
             label: (
                 <Box sx={{ textAlign: 'center', p: 1 }}>
@@ -97,11 +98,11 @@ function companyFlowNode(
         },
         style: {
             background: isFocusCompany ? UI.flagTint : '#fff',
-            border: `3px solid ${isFocusCompany ? UI.flag : marketColors[marketType]}`,
+            border: isFocusCompany ? `3px solid ${UI.flag}` : `1px solid ${marketColors[marketType]}`,
             borderRadius: '8px',
             padding: '10px',
             minWidth: '200px',
-                    },
+        },
     };
 }
 
@@ -327,32 +328,17 @@ export default function CompanyDiagram({ companyId, diagramType }: CompanyDiagra
         );
     }
 
-    if (nodes.length === 0) {
+    if (nodes.length === 0 || edges.length === 0) {
         return (
-            <Box sx={{ width: '100%', height: '500px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <Typography>関連企業データがありません</Typography>
-            </Box>
+            <Typography color="text.secondary" sx={{ py: 3 }}>
+                この企業の{diagramType === 'capital' ? '資本関係' : '取引・協力関係'}はまだ登録されていません。
+            </Typography>
         );
     }
 
     return (
         <Box>
-            <Box component="section" aria-label="凡例: 線と枠の意味" sx={{ display: 'flex', gap: 2, flexWrap: 'wrap', fontSize: '14px', color: 'text.secondary', mb: 1 }}>
-                {diagramType === 'capital' ? (
-                    <>
-                        <span>実線: 子会社（矢印は親→子）</span>
-                        <span>破線: 関連会社</span>
-                        <span>数字: 出典のある保有割合</span>
-                    </>
-                ) : (
-                    <>
-                        <span>線: 取引（矢印は取引の向き）</span>
-                        <span>点線: 親会社からの出資</span>
-                    </>
-                )}
-                <span>太枠: この企業</span>
-                <span>枠の色とラベル: 市場区分</span>
-            </Box>
+            <RelationLegend type={diagramType} />
             <Box
                 role="group"
                 aria-label={`${getCompanyName(companyId)}の${diagramType === 'capital' ? '資本関係の図' : '取引・協力関係の図'}。${flowNodes.length}社・${flowEdges.length}件の関係。図の下の一覧でも同じ内容を確認できます`}
