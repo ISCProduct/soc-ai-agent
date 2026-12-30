@@ -16,3 +16,13 @@ test('結果画面の資本関係図は、出典のある比率だけをラベ�
   ], [])
   expect(edges.map((edge) => edge.label)).toEqual(['100%', '51%（未確認）', ''])
 })
+
+test.each(['capital', 'business'] as const)('結果画面の関係図（%s）は、線・矢印・起点の枠に直書きの色を使わず、表示設定に追従するトークンを使う', (type) => {
+  const rels = type === 'capital'
+    ? [relation(1, 2, { ratio: 100, source_type: 'edinet', source_url: 'https://example.com/yuho', source_as_of: '2026-06-30T00:00:00Z' })]
+    : [relation(1, 2, { relation_type: 'business_partner', from_id: 1, to_id: 2, description: '合成の説明' })]
+  const { nodes, edges } = createDiagramData('1', type, rels, [])
+  const painted = JSON.stringify({ nodes: nodes.map((n) => n.style), edges: edges.map((e) => [e.style, e.markerEnd]) })
+  expect(painted).not.toMatch(/#(2196F3|FFC107|555)/i)
+  expect(painted).toContain('var(--ui-')
+})
