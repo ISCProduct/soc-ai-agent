@@ -15,7 +15,7 @@
 # crewai は依存衝突のため requirements.txt から除外済み（langchain 上限は crewai 制約によらない）。
 # 2026-08 に 1.x 系列へ移行（#894）。langchain-community は未使用のため削除。
 langchain>=1.7.0,<2.0
-langchain-core>=1.9.5,<2.0
+langchain-core>=1.9.6,<2.0
 langchain-openai>=1.8.11,<2.0
 langchain-text-splitters>=1.2.0,<2.0
 
@@ -57,7 +57,7 @@ httpx>=0.29.0,<0.30
 # --- メトリクス（#1186） ---
 # /metrics の公開に使用。8.x を fastapi 0.141.1 と組み合わせて動作確認済み。
 # 9.x は未検証のため上限を設定する。
-prometheus-fastapi-instrumentator>=8.1.0,<9.0
+prometheus-fastapi-instrumentator>=8.1.1,<9.0
 # 上記の推移的依存。Prometheus テキスト形式の互換を保つため 0.x 系に固定。
 prometheus-client>=0.27.0,<1.0
 
