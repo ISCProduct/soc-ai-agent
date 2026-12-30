@@ -29,7 +29,7 @@ func (b *Binder) BindDefaultUsers(ctx context.Context, dryRun bool) (Summary, er
 	}
 	for i := range users {
 		u := &users[i]
-		org, err := b.orgs.ResolveByEmail(ctx, u.Email)
+		org, school, err := b.orgs.ResolveByEmail(ctx, u.Email)
 		if err != nil {
 			return sum, err
 		}
@@ -50,7 +50,7 @@ func (b *Binder) BindDefaultUsers(ctx context.Context, dryRun bool) (Summary, er
 		if dryRun {
 			continue
 		}
-		if err := b.Move(ctx, u, org.ID); err != nil {
+		if err := b.Move(ctx, u, org.ID, schoolIDOf(school)); err != nil {
 			return sum, fmt.Errorf("user_id=%d: %w", u.ID, err)
 		}
 		sum.Moved++

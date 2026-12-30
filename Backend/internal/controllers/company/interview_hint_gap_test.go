@@ -135,3 +135,47 @@ func TestReportInterviewHintGap_RejectsAnonymousAndTooLongNames(t *testing.T) {
 		t.Fatalf("長すぎる名前を記録した: %+v", gaps.recorded)
 	}
 }
+
+// 完全一致の企業が無いとき、部分一致の別企業の概要を RAG にも応答にも渡さない（SOCAIAGENT-1080）。
+func TestGetInterviewHints_SendsBriefOnlyForExactMatch(t *testing.T) {
+	visible := models.Company{ID: 7, Name: "架空株式会社", Description: "会社概要", IsActive: true}
+	other := models.Company{ID: 8, Name: "架空株式会社ホールディングス", Description: "別企業", IsActive: true}
+	for _, tc := range []struct {
+		name      string
+		companies []models.Company
+		wantBrief bool
+	}{
+		{"完全一致あり", []models.Company{visible}, true},
+		{"部分一致の別企業だけ", []models.Company{other}, false},
+		{"該当なし", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &mocks.CompanyRelationQueryRepositoryMock{}
+			repo.On("GetCompaniesFiltered", 20, 0, "", "架空株式会社", "").Return(tc.companies, int64(len(tc.companies)), nil)
+			var sent map[string]string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_ = json.NewDecoder(r.Body).Decode(&sent)
+				_, _ = w.Write([]byte(`{"style_tags":[],"top_questions":[]}`))
+			}))
+			t.Cleanup(srv.Close)
+			t.Setenv("RAG_REVIEW_URL", srv.URL)
+
+			ctrl := newCompanyRelationController(repo)
+			rec := httptest.NewRecorder()
+			req := hintsRequest(t, "/api/companies/interview-hints", "架空株式会社", 42)
+			testsupport.AssertStatus(t, ctrl.GetInterviewHints, testsupport.NewCtx(req, rec), http.StatusOK)
+			var out struct {
+				CompanyBrief string `json:"company_brief"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+				t.Fatal(err)
+			}
+			if got := sent["company_context"] != ""; got != tc.wantBrief {
+				t.Fatalf("RAG への company_context: 期待 %v, 実際 %q", tc.wantBrief, sent["company_context"])
+			}
+			if got := out.CompanyBrief != ""; got != tc.wantBrief {
+				t.Fatalf("応答の company_brief: 期待 %v, 実際 %q", tc.wantBrief, out.CompanyBrief)
+			}
+		})
+	}
+}

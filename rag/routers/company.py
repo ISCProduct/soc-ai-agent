@@ -12,8 +12,10 @@ from models import (
     CompanyContextResponse,
     CompanyHintsRequest,
     CompanyHintsResponse,
+    ESReviewUsage,
 )
-from services.cache import get_hints_result, hints_result_key, put_hints_result
+from services import cache_metrics, usage_meter
+from services.cache import get_hints_result, hints_result_key, put_hints_result, warm_sibling_collections
 from services.chunking import split_and_embed
 from services.sanitize import _sanitize_company_name_for_query, _sanitize_job_title
 from vector_store import build_cache_key, upsert_by_doc_type
@@ -62,10 +64,20 @@ async def company_hints(request: CompanyHintsRequest, background_tasks: Backgrou
 
     # llm_ms は AI 単体ではなく、AI を含むヒント作成の時間。概要なしの経路では Chroma の検索も含む
     llm_started = time.monotonic()
-    result = await _build_hints(request, safe_company_name, role_label, background_tasks)
+    # AI の使用量を集めて応答に載せる（SOCAIAGENT-1082）。覚える結果には載せない。
+    # 載せると、覚えた結果を返すたびに AI を呼んでいないのに同じ使用量が記録される
+    with usage_meter.metering() as meter:
+        result = await _build_hints(request, safe_company_name, role_label, background_tasks)
     put_hints_result(result_key, result)
     _log_hints_done(False, request.company_context, _ms_since(llm_started), started)
-    return result
+    return _with_usage(result, meter)
+
+
+def _with_usage(result: CompanyHintsResponse, meter: usage_meter.UsageMeter) -> CompanyHintsResponse:
+    usage = usage_meter.usage_payload(meter)
+    if not usage:
+        return result
+    return result.model_copy(update={"usage": ESReviewUsage(**usage)})
 
 
 def _ms_since(started: float) -> int:
@@ -119,13 +131,17 @@ async def _build_hints(
             research_cache_key, query=f"{safe_company_name} 採用 求める人物像"
         )
     if retrieved:
+        cache_metrics.record(cache_metrics.CACHE_HIT, safe_company_name, doc_type="interview_hints")
         result = await parse_hints("\n\n".join(retrieved))
         # 受け取ったオブジェクトは書き換えず、コピーに印を付ける
         return result.model_copy(update={"cached": True})
 
+    cache_metrics.record(cache_metrics.CACHE_MISS, safe_company_name, doc_type="interview_hints")
+
     # 既定はキャッシュ強制。明示オプトイン時のみ Web Search
     research_text = ""
     if m.ALLOW_WEB_SEARCH_FALLBACK:
+        cache_metrics.record(cache_metrics.WEB_SEARCH_STARTED, safe_company_name, doc_type="interview_hints")
         research_text = await m._run_hints_web_search_async(safe_company_name, role_label) or ""
         if research_text:
             await m.set_cached_context(
@@ -135,6 +151,8 @@ async def _build_hints(
             await m.set_cached_context(
                 research_cache_key, [research_text], source="web_search", doc_type="resume_review"
             )
+            # ES添削・企業調査でも同じ企業なら再検索しないよう、別コレクションにも warm（既定オフ）
+            await warm_sibling_collections(safe_company_name, research_text, request.company_name)
     else:
         logger.info(
             "hints cache miss; web_search skipped company=%s (RAG_ALLOW_WEB_SEARCH_FALLBACK=false)",
@@ -156,8 +174,9 @@ async def upsert_company_context(request: CompanyContextRequest) -> CompanyConte
     source = "job_fetch"
 
     try:
-        # トークン数で分割して chunk ごとに埋め込む（SOCAIAGENT-660）
-        chunked, embeddings = await split_and_embed([request.content], m.embed_texts)
+        # トークン数で分割して chunk ごとに埋め込む（SOCAIAGENT-660）。埋め込みの使用量を集める（SOCAIAGENT-1082）
+        with usage_meter.metering() as meter:
+            chunked, embeddings = await split_and_embed([request.content], m.embed_texts)
     except Exception as exc:
         logger.exception("company context embed failed company=%s error=%s", safe_company, exc)
         raise HTTPException(status_code=500, detail="embedding failed") from exc
@@ -173,30 +192,47 @@ async def upsert_company_context(request: CompanyContextRequest) -> CompanyConte
     if not chunked.chunks:
         targets = []
     keys_updated = 0
-    for doc_type, role in targets:
-        # Chroma への書き込みは同期でブロックするので別スレッドで行う（SOCAIAGENT-1039）
-        await asyncio.to_thread(
-            upsert_by_doc_type,
-            company=safe_company,
-            role=role,
-            doc_type=doc_type,
-            docs=chunked.chunks,
-            embeddings=embeddings,
-            groups=chunked.groups,
-            source=source,
-            company_original=request.company_name,
-            # jobs と persona が同じキーで後勝ちにならないよう種類ごとに別文書にする（SOCAIAGENT-740）
-            context_type=raw_type,
-        )
-        keys_updated += 1
+    try:
+        for doc_type, role in targets:
+            # Chroma への書き込みは同期でブロックするので別スレッドで行う（SOCAIAGENT-1039）
+            await asyncio.to_thread(
+                upsert_by_doc_type,
+                company=safe_company,
+                role=role,
+                doc_type=doc_type,
+                docs=chunked.chunks,
+                embeddings=embeddings,
+                groups=chunked.groups,
+                source=source,
+                company_original=request.company_name,
+                # jobs と persona が同じキーで後勝ちにならないよう種類ごとに別文書にする（SOCAIAGENT-740）
+                context_type=raw_type,
+            )
+            keys_updated += 1
+    except Exception as exc:
+        # 書けていないのに 200 を返さない。本文は固定文（例外文・登録内容は出さない。SOCAIAGENT-1071）
+        logger.error("company context write failed company=%s error=%s", safe_company, type(exc).__name__)
+        raise HTTPException(status_code=503, detail="company context write failed") from exc
 
     logger.info(
         "company context upserted company=%s type=%s source=%s keys=%d chars=%d chunks=%d",
         safe_company, request.context_type, source, keys_updated, len(request.content), len(chunked.chunks),
     )
+    usage = usage_meter.usage_payload(meter)
     return CompanyContextResponse(
         status="ok",
         company=safe_company,
         context_type=request.context_type,
         keys_updated=keys_updated,
+        usage=ESReviewUsage(**usage) if usage else None,
     )
+
+
+@router.get("/company/cache-metrics")
+def company_cache_metrics() -> dict:
+    """企業コンテキスト取得経路のヒット率・Web Search 実行率（SOCAIAGENT-1038）。
+
+    内部認証ミドルウェアの対象なので X-Internal-Token が要る。値はプロセスローカルの累計
+    （ECS では1タスク分）。タスク横断の率は `rag.company_context` のログを集計する。
+    """
+    return cache_metrics.snapshot()

@@ -38,10 +38,10 @@ func (s *InterviewService) withTurnBudget(ctx context.Context) (context.Context,
 // transcribe は STT を呼ぶ。
 func (s *InterviewService) transcribe(ctx context.Context, audio []byte, filename, hints string) (string, aifailover.Outcome, error) {
 	if s.speech == nil {
-		text, err := s.openaiClient.TranscribeWithHints(ctx, audio, filename, hints)
+		text, err := s.openaiClient.TranscribeWithHints(ctx, audio, filename, hints) // ai-usage: feature set by recordSTTUsage（STT は記録層で記録しない。interview_stt で別に記録する）
 		return text, aifailover.Outcome{PrimaryTried: true}, err
 	}
-	return s.speech.Transcribe(ctx, audio, filename, hints)
+	return s.speech.Transcribe(ctx, audio, filename, hints) // ai-usage: feature set by recordSTTUsage（STT は記録層で記録しない。interview_stt で別に記録する）
 }
 
 // chatInterview は面接官の応答を作る。
@@ -58,7 +58,7 @@ func (s *InterviewService) chatInterview(ctx context.Context, systemPrompt strin
 // speak は読み上げの音声を作る。ローカルは WAV を返す。
 func (s *InterviewService) speak(ctx context.Context, text, voice string) ([]byte, aifailover.Outcome, error) {
 	if s.speech == nil {
-		audio, err := s.openaiClient.TTS(ctx, text, voice)
+		audio, err := s.openaiClient.TTS(ctx, text, voice) // ai-usage: feature set by recordTTSUsage（TTS は記録層で記録しない。interview_tts で別に記録する）
 		return audio, aifailover.Outcome{PrimaryTried: true}, err
 	}
 	return s.speech.Speak(ctx, text, voice)

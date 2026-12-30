@@ -13,7 +13,8 @@ import os
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from models import COMPANY_CONTEXT_MAX_LENGTH
+from models import COMPANY_CONTEXT_MAX_LENGTH, ESReviewUsage
+from services import usage_meter
 from services.embed import embed_texts
 from student_profile_store import delete_student, query_students, upsert_student
 
@@ -68,13 +69,17 @@ class StudentHit(BaseModel):
 
 class StudentQueryResponse(BaseModel):
     hits: list[StudentHit]
+    # 埋め込みの使用量（SOCAIAGENT-1082）。Backend が記録する
+    usage: ESReviewUsage | None = None
 
 
 @router.post("/student-search/index")
 async def student_index(request: StudentIndexRequest) -> dict:
     """学生プロフィールをベクトル化して登録・更新する。"""
     try:
-        embedding = (await embed_texts([request.text]))[0]
+        # 埋め込みの使用量を集めて応答に載せる（SOCAIAGENT-1082）
+        with usage_meter.metering() as meter:
+            embedding = (await embed_texts([request.text]))[0]
         await asyncio.to_thread(upsert_student, request.user_id, request.text, embedding)
     except HTTPException:
         raise
@@ -82,7 +87,7 @@ async def student_index(request: StudentIndexRequest) -> dict:
         # 例外の本文は学生のテキストを含みうるので、応答にもログにも出さない（SOCAIAGENT-701）
         logger.error("student index failed user_id=%s error=%s", request.user_id, type(exc).__name__)
         raise HTTPException(status_code=503, detail="student index failed") from exc
-    return {"status": "ok", "user_id": request.user_id}
+    return {"status": "ok", "user_id": request.user_id, "usage": usage_meter.usage_payload(meter)}
 
 
 @router.post("/student-search/query", response_model=StudentQueryResponse)
@@ -90,7 +95,8 @@ async def student_query(request: StudentQueryRequest) -> StudentQueryResponse:
     """自然文クエリに意味的に近い学生を関連度順で返す。"""
     top_k = min(request.top_k, MAX_TOP_K)
     try:
-        embedding = (await embed_texts([request.query]))[0]
+        with usage_meter.metering() as meter:
+            embedding = (await embed_texts([request.query]))[0]
         min_score = request.min_score if request.min_score is not None else default_min_score()
         hits = await asyncio.to_thread(query_students, embedding, top_k, min_score)
     except HTTPException:
@@ -98,7 +104,8 @@ async def student_query(request: StudentQueryRequest) -> StudentQueryResponse:
     except Exception as exc:
         logger.error("student query failed error=%s", type(exc).__name__)
         raise HTTPException(status_code=503, detail="student query failed") from exc
-    return StudentQueryResponse(hits=[StudentHit(**h) for h in hits])
+    usage = usage_meter.usage_payload(meter)
+    return StudentQueryResponse(hits=[StudentHit(**h) for h in hits], usage=ESReviewUsage(**usage) if usage else None)
 
 
 @router.delete("/student-search/{user_id}")

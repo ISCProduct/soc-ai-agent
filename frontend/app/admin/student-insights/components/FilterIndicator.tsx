@@ -47,7 +47,7 @@ export function FilterIndicator({
       </Stack>
       {hasNoData && (
         <Typography variant="caption" component="p" sx={{ mt: 0.5 }}>
-          「分析データ不足」の生徒は、支援の要否や活動状況を判断できません。
+          「分析データ不足」の学生は、支援の要否や活動状況を判断できません。
         </Typography>
       )}
     </Alert>

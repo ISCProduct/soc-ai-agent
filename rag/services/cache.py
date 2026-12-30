@@ -17,9 +17,11 @@ from typing import List, Optional, Tuple
 from models import CompanyHintsResponse
 from services.chunking import split_and_embed
 from services.langchain_runtime import embedding_cache_fingerprint
-from vector_store import get_cached_documents, set_cached_documents
+from vector_store import build_cache_key, get_cached_documents, set_cached_documents
 
 logger = logging.getLogger("main")
+
+_WARM_TRUTHY = frozenset({"1", "true", "on", "yes"})
 
 
 # 検索クエリの埋め込みのキャッシュ（SOCAIAGENT-556）。
@@ -120,8 +122,11 @@ def clear_hints_result_cache() -> None:
         _hints_results.clear()
 
 
+_DEFAULT_CONTEXT_QUERY = "採用 価値観 求める人物像"
+
+
 async def get_cached_context(
-        cache_key: str, query: str = "採用 価値観 求める人物像", allow_company_fallback: bool = True
+        cache_key: str, query: str = _DEFAULT_CONTEXT_QUERY, allow_company_fallback: bool = True
 ) -> List[str]:
     """ベクトルDBからキャッシュ済みドキュメントを類似度順で最大 5 件取得する。
 
@@ -166,3 +171,47 @@ async def set_cached_context(
         )
     except Exception as exc:
         logger.exception("chromadb set failed key=%s error=%s", cache_key, exc)
+
+
+async def warm_sibling_collections(
+        safe_company: str, summary: str, company_original: Optional[str] = None
+) -> int:
+    """Web Search 結果を企業単位の別コレクション（company_research / es_review）にも書く（SOCAIAGENT-1038）。
+
+    既定は無効（RAG_CACHE_WARM_SIBLINGS 未設定＝現状維持）。有効時のみ、取得済みのサマリーを会社単位
+    ロールで upsert し、ES添削・企業調査の後続リクエストが同じ企業で Web Search を踏まないようにする。
+
+    - 同じキーに既存のキャッシュがあれば書かない（別用途の要約で置き換えない）。
+    - TTL は延長しない（fetched_at は書き込み時刻のまま）。危険な TTL 全面延長はしない。
+    - 品質は Web Search と同じサマリーを流用する（新たに LLM/検索は呼ばない）。
+    戻り値は新規に書き込んだコレクション数（テスト・計測用）。
+    """
+    if not summary:
+        return 0
+    if os.getenv("RAG_CACHE_WARM_SIBLINGS", "").strip().lower() not in _WARM_TRUTHY:
+        return 0
+    # ponytail: コレクションごとに埋め込みを再計算する O(コレクション数)。Web Search 1回（数万トークン）に
+    # 比べれば小さく、ノブ有効時だけ走る。将来は埋め込みを1回計算して共有すれば1回に減らせる。
+    written = 0
+    for doc_type, role in (("company_research", "指定なし"), ("es_review", "general")):
+        key = build_cache_key(doc_type, safe_company, role, company_original=company_original)
+        # 既に保存済みの内容（ES添削用の要約など）は別用途の要約で上書きしない（PR#3403 指摘）。
+        # 確認に失敗したときも「無い」とは限らないので書かない（get_cached_context は失敗を空にするので使わない）
+        try:
+            query_emb = await _query_embedding(_DEFAULT_CONTEXT_QUERY)
+            existing = await asyncio.to_thread(
+                get_cached_documents, key, query_emb, n_results=1,
+                allow_company_fallback=False, raise_on_error=True,
+            )
+        except Exception as exc:
+            logger.warning(
+                "cache warm siblings skipped: existing check failed company=%s doc_type=%s error=%s",
+                safe_company, doc_type, type(exc).__name__,
+            )
+            break
+        if existing:
+            continue
+        await set_cached_context(key, [summary], source="web_search", doc_type=doc_type)
+        written += 1
+    logger.info("cache warm siblings company=%s collections=%d", safe_company, written)
+    return written

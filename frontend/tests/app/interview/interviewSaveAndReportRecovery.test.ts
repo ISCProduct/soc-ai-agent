@@ -149,4 +149,14 @@ describe('レポート再生成API (#1476)', () => {
 
     await expect(interviewApi.regenerateReport(42, 7)).rejects.toThrow()
   })
+
+  it('失敗のエラーに HTTP status を持たせる（未終了の 400 を文言でなく status で見分ける。SOCAIAGENT-1064）', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: false,
+      status: 400,
+      text: async () => JSON.stringify({ message: 'session is not finished' }),
+    }) as unknown as typeof fetch
+
+    await expect(interviewApi.regenerateReport(42, 7)).rejects.toMatchObject({ status: 400 })
+  })
 })
