@@ -26,8 +26,11 @@ interface SchoolFilterSelectProps {
 export function SchoolFilterSelect({ value, onChange, onResolved }: SchoolFilterSelectProps) {
   const [access, setAccess] = useState<AdminSchoolAccess | null>(null)
   const notifyResolved = useEffectEvent((access: AdminSchoolAccess) => {
-    if (access.restricted && access.schools.length > 0) {
-      onChange(access.schools[0].id)
+    // 初期値（URL の school_id など）は選べる学校に含まれるときだけ使う。含まれなければ
+    // 担当校のある管理者は1校目、システム管理者は全学校にする（SOCAIAGENT-1054）。
+    if (value === undefined || !access.schools.some((s) => s.id === value)) {
+      const fallback = access.restricted ? access.schools[0]?.id : undefined
+      if (fallback !== value) onChange(fallback)
     }
     onResolved?.({ ok: true, access })
   })

@@ -16,6 +16,7 @@ import {
 } from '@mui/material'
 import { authService } from '@/lib/auth'
 import { ListSkeleton } from '@/components/common/ListSkeleton'
+import { displayQuestionType } from '@/lib/es-templates'
 import { adminFetchJson, adminPermissionErrorOptions, toAdminErrorMessage } from '@/lib/admin/fetch'
 import { getAdminSchoolAccess, toSchoolAccessErrorMessage } from '@/lib/admin/school-access'
 
@@ -44,7 +45,7 @@ type ScoreKey = 'specificity_score' | 'star_score' | 'length_balance_score' | 'c
 
 const SCORE_LABELS: { key: ScoreKey; label: string }[] = [
   { key: 'specificity_score', label: '具体性' },
-  { key: 'star_score', label: 'STAR' },
+  { key: 'star_score', label: 'STAR法準拠' },
   { key: 'length_balance_score', label: '文字数' },
   { key: 'company_fit_score', label: '企業適合' },
 ]
@@ -157,7 +158,7 @@ function Content({ studentId }: { studentId: string }) {
           {reviews.map((r) => (
             <Paper key={r.id} elevation={0} sx={{ p: { xs: 2, sm: 3 }, borderRadius: 2, border: '1px solid', borderColor: 'divider' }}>
               <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" sx={{ mb: 1 }}>
-                <Chip size="small" label={r.question_type} />
+                <Chip size="small" label={displayQuestionType(r.question_type)} />
                 {r.company_name && <Chip size="small" variant="outlined" label={r.company_name} />}
                 <Typography sx={{ fontSize: 12, color: 'text.secondary', ml: 'auto' }}>
                   {formatDateTime(r.created_at)}

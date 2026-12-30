@@ -333,3 +333,46 @@ export function resolveCompanyNameFromRelations(
   }
   return `企業 ${id}`
 }
+
+const MSG_OFFLINE = '通信できませんでした。接続を確認して、もう一度お試しください。'
+const JAPANESE_TEXT = /[\u3040-\u30ff\u4e00-\u9fff]/
+const CONNECTION_FAILURE = /Failed to (fetch|connect to backend)/
+const MAX_SERVER_MESSAGE_LENGTH = 200
+
+/** サーバーの文言が日本語で短ければそのまま使う（英語や長文は既定文に置き換える） */
+function japaneseServerMessage(body: string | undefined): string | undefined {
+  return body && JAPANESE_TEXT.test(body) && body.length <= MAX_SERVER_MESSAGE_LENGTH ? body : undefined
+}
+
+export interface FailureMessage {
+  message: string
+  actionHref?: string
+  actionLabel?: string
+}
+
+/**
+ * 応募 API の失敗を、次にできることがわかる日本語にする。
+ * status=null は fetch 自体が失敗した（通信断）とき。
+ */
+export function applyFailureMessage(status: number | null, body: string | undefined): FailureMessage {
+  if (status === null) return { message: MSG_OFFLINE }
+  if (status === 409 || body === 'duplicate_active_application') {
+    return {
+      message: 'この企業にはすでに応募しています。選考管理で状況を確認できます。',
+      actionHref: '/applications',
+      actionLabel: '選考管理を見る',
+    }
+  }
+  const japanese = japaneseServerMessage(body)
+  if (status === 404 || (status === 400 && !japanese)) {
+    return { message: '推薦結果が更新されたため応募できませんでした。画面を再読み込みしてからもう一度お試しください。' }
+  }
+  return { message: japanese ?? '応募できませんでした。時間をおいてもう一度お試しください。' }
+}
+
+/** 分析レポートのメール送信の失敗を日本語にする（sendAnalysisReport が投げた例外を受け取る） */
+export function emailFailureMessage(err: unknown): string {
+  if (err instanceof TypeError || (err instanceof Error && CONNECTION_FAILURE.test(err.message))) return MSG_OFFLINE
+  return japaneseServerMessage(err instanceof Error ? err.message : undefined)
+    ?? 'メールを送信できませんでした。時間をおいてもう一度お試しください。'
+}

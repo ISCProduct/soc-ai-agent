@@ -130,10 +130,10 @@ func (s *Speech) Enabled() bool {
 func (s *Speech) Transcribe(ctx context.Context, audio []byte, filename, hints string) (string, Outcome, error) {
 	var local func(context.Context) (string, error)
 	if s.stt != nil {
-		local = func(c context.Context) (string, error) { return s.stt.Transcribe(c, audio, filename, hints) }
+		local = func(c context.Context) (string, error) { return s.stt.Transcribe(c, audio, filename, hints) } // ai-usage: feature set by none（ローカルの STT。OpenAI へ課金されない）
 	}
 	return run(ctx, s, StageSTT, s.sttBreaker, func(c context.Context) (string, error) {
-		return s.primary.TranscribeWithHints(c, audio, filename, hints)
+		return s.primary.TranscribeWithHints(c, audio, filename, hints) // ai-usage: feature set by recordSTTUsage（STT は記録層で記録しない。interview_stt で別に記録する）
 	}, local)
 }
 
@@ -144,7 +144,7 @@ func (s *Speech) Chat(ctx context.Context, systemPrompt string, history []map[st
 		local = func(c context.Context) (string, error) { return s.llm.Chat(c, systemPrompt, history) }
 	}
 	return run(ctx, s, StageLLM, s.llmBreaker, func(c context.Context) (string, error) {
-		return s.primary.ChatInterview(c, systemPrompt, history)
+		return s.primary.ChatInterview(c, systemPrompt, history) // ai-usage: feature set by chatInterview
 	}, local)
 }
 
@@ -155,7 +155,7 @@ func (s *Speech) Speak(ctx context.Context, text, voice string) ([]byte, Outcome
 		local = func(c context.Context) ([]byte, error) { return s.tts.Speak(c, text, voice) }
 	}
 	return run(ctx, s, StageTTS, s.ttsBreaker, func(c context.Context) ([]byte, error) {
-		return s.primary.TTS(c, text, voice)
+		return s.primary.TTS(c, text, voice) // ai-usage: feature set by recordTTSUsage（TTS は記録層で記録しない。interview_tts で別に記録する）
 	}, local)
 }
 

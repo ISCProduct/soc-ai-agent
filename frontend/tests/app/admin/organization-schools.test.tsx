@@ -271,3 +271,100 @@ describe('学園の編集画面', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 })
+
+// SOCAIAGENT-989: 学校のメールのドメインと契約（システム管理者のみ）
+describe('学校のメールのドメインと契約', () => {
+  const C: OrganizationSchool = {
+    ...A,
+    email_domains: ['a1.example.ac.jp'],
+    plan: 'standard',
+    contract_start_date: '2027-04-01',
+    contract_end_date: '2028-03-31',
+  }
+
+  async function openEdit(school: OrganizationSchool) {
+    renderSection()
+    fireEvent.click(await screen.findByRole('button', { name: `${school.name} を編集` }))
+    return screen.findByRole('dialog', { name: '学校を編集' })
+  }
+
+  it('一覧に契約プランを出し、空は「学園を継承」と出す', async () => {
+    mockFetch(listWith([C, B]))
+    renderSection()
+    const rowC = (await screen.findAllByRole('row', { name: /情報科学専門学校/ }))[0]
+    expect(within(rowC).getByText('Standard（2028-03-31 まで）')).toBeInTheDocument()
+    const rowB = screen.getByRole('row', { name: /横浜デジタルアーツ専門学校/ })
+    expect(within(rowB).getByText('学園を継承')).toBeInTheDocument()
+  })
+
+  it('編集ダイアログに今の値を出し、契約が空なら「学園を継承」を選んだ状態にする', async () => {
+    mockFetch(listWith([B]))
+    const dialog = await openEdit(B)
+    expect(within(dialog).getByLabelText(/メールのドメイン/)).toHaveValue('')
+    expect(within(dialog).getByRole('combobox', { name: '契約プラン' })).toHaveTextContent('学園を継承')
+    expect(within(dialog).getByLabelText('契約開始日')).toHaveValue('')
+  })
+
+  it('変えた項目だけを PUT し、一覧の行を更新する', async () => {
+    mockFetch((url, init) =>
+      init?.method === 'PUT'
+        ? reply(200, { ...A, email_domains: ['a1.example.ac.jp'], plan: 'pro', contract_start_date: null, contract_end_date: '2028-03-31' })
+        : listWith([A])(url, init)
+    )
+    const dialog = await openEdit(A)
+    fireEvent.change(within(dialog).getByLabelText(/メールのドメイン/), { target: { value: 'A1.example.ac.jp, a1.example.ac.jp' } })
+    fireEvent.mouseDown(within(dialog).getByRole('combobox', { name: '契約プラン' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'Pro' }))
+    fireEvent.change(within(dialog).getByLabelText('契約終了日'), { target: { value: '2028-03-31' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: '保存する' }))
+
+    expect(await screen.findByText('「情報科学専門学校」の設定を保存しました')).toBeInTheDocument()
+    const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')
+    expect(put?.[0]).toBe('/api/admin/schools/3')
+    // 名前・契約開始日は変えていないので送らない
+    expect(JSON.parse(String(put?.[1]?.body))).toEqual({
+      email_domains: ['a1.example.ac.jp'],
+      plan: 'pro',
+      contract_end_date: '2028-03-31',
+    })
+    expect(within(screen.getByRole('row', { name: /情報科学専門学校/ })).getByText('Pro（2028-03-31 まで）')).toBeInTheDocument()
+  })
+
+  it('契約プランを「学園を継承」に戻すと plan に null を送る', async () => {
+    mockFetch((url, init) => (init?.method === 'PUT' ? reply(200, { ...C, plan: null }) : listWith([C])(url, init)))
+    const dialog = await openEdit(C)
+    fireEvent.mouseDown(within(dialog).getByRole('combobox', { name: '契約プラン' }))
+    fireEvent.click(await screen.findByRole('option', { name: '学園を継承' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: '保存する' }))
+    await screen.findByText('「情報科学専門学校」の設定を保存しました')
+    const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')
+    expect(JSON.parse(String(put?.[1]?.body))).toEqual({ plan: null })
+  })
+
+  it('ドメインが別の学園と重なる（409）理由をダイアログに出し、入力値を残す', async () => {
+    mockFetch((url, init) =>
+      init?.method === 'PUT' ? reply(409, { error: 'このドメインは別の学園で使われています: b.example.ac.jp' }) : listWith([A])(url, init)
+    )
+    const dialog = await openEdit(A)
+    fireEvent.change(within(dialog).getByLabelText(/メールのドメイン/), { target: { value: 'b.example.ac.jp' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: '保存する' }))
+    expect(await within(dialog).findByText(/別の学園で使われています: b.example.ac.jp/)).toBeInTheDocument()
+    expect(within(dialog).getByLabelText(/メールのドメイン/)).toHaveValue('b.example.ac.jp')
+  })
+
+  it('何も変えずに保存したら送らず閉じる', async () => {
+    mockFetch(listWith([C]))
+    const dialog = await openEdit(C)
+    fireEvent.click(within(dialog).getByRole('button', { name: '保存する' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(fetchMock.mock.calls.every(([, init]) => !init?.method || init.method === 'GET')).toBe(true)
+  })
+
+  it('追加のダイアログには契約の欄を出さない（追加後に編集で設定する）', async () => {
+    mockFetch(listWith([A]))
+    renderSection()
+    await openAddDialog()
+    const dialog = await screen.findByRole('dialog', { name: '学校を追加' })
+    expect(within(dialog).queryByLabelText('契約開始日')).not.toBeInTheDocument()
+  })
+})

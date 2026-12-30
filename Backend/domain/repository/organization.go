@@ -15,9 +15,16 @@ type OrganizationRepository interface {
 	List(limit, offset int) ([]models.Organization, int64, error)
 	// ListWithEmailDomains はメールのドメインを設定した学園を返す（SOCAIAGENT-987）。
 	ListWithEmailDomains(ctx context.Context) ([]models.Organization, error)
-	// UpdateLocked は学園の更新のロックを取ってから、最新の学園の行とドメインを設定した学園を読み、apply が通れば保存する。
+	// ListSchoolsWithEmailDomains はメールのドメインを設定した学校を返す（SOCAIAGENT-989）。
+	ListSchoolsWithEmailDomains(ctx context.Context) ([]models.School, error)
+	// UpdateLocked は学園の更新のロックを取ってから、最新の学園の行と、ドメインを設定した学園・学校を読み、apply が通れば保存する。
 	// 確認と保存は1つのトランザクション（同時の保存で重複が両方通らず、間に入った保存を古い値で消さない）。学園が無ければ nil, nil。
-	UpdateLocked(ctx context.Context, id uint, apply func(org *models.Organization, orgsWithDomains []models.Organization) error) (*models.Organization, error)
+	UpdateLocked(ctx context.Context, id uint, apply func(org *models.Organization, orgsWithDomains []models.Organization, schoolsWithDomains []models.School) error) (*models.Organization, error)
+	// UpdateSchoolLocked は学校 id の更新を、学園の保存（UpdateLocked）と同じロックの中で行う（SOCAIAGENT-989）。
+	// 学園・学校のドメインの重なりを同時の保存でも両方通さない。学校が無ければ nil, nil。
+	UpdateSchoolLocked(ctx context.Context, id uint, apply func(school *models.School, orgsWithDomains []models.Organization, schoolsWithDomains []models.School) error) (*models.School, error)
+	// FindUserSchool は利用者の school_id の学校を返す。未設定・学校が無ければ nil, nil（SOCAIAGENT-989）。
+	FindUserSchool(ctx context.Context, userID uint) (*models.School, error)
 	// MoveUserFromDefault は既定組織にいる利用者（システム管理者を除く）を学園へ移す（SOCAIAGENT-988）。
 	// 関連データの organization_id と学校も1つのトランザクションで付け替える。移さなかったら false。
 	MoveUserFromDefault(ctx context.Context, userID, organizationID uint, schoolID *uint) (bool, error)

@@ -227,6 +227,37 @@ describe('useResultsData handleApply と応募の開閉', () => {
     await act(async () => { await expect(result.current.submitApplication()).rejects.toThrow('応募は現在受け付けていません') })
     expect(result.current.applyEnabled).toBe(false)
   })
+
+  // SOCAIAGENT-1085: 英語の本文をそのまま出さず、次にできることを日本語で出す
+  async function submitWith(applyResponse: () => Promise<unknown>) {
+    global.fetch = jest.fn(async (url: string) => {
+      if (url === '/api/applications/availability') return { ok: true, json: async () => ({ enabled: true }) }
+      if (url === '/api/applications') return applyResponse()
+      return { ok: true, json: async () => ({}) }
+    }) as unknown as typeof fetch
+    const { result } = renderHook(() => useResultsData())
+    await act(async () => {})
+    await act(async () => { await result.current.handleApply(event, company) })
+    await act(async () => { await expect(result.current.submitApplication()).rejects.toThrow() })
+    return result.current.snackbar
+  }
+
+  it('409（重複）は「すでに応募しています」と選考管理への導線を出す', async () => {
+    const snackbar = await submitWith(async () => ({ ok: false, status: 409, json: async () => ({ error: 'duplicate_active_application' }) }))
+    expect(snackbar).toMatchObject({
+      open: true,
+      severity: 'error',
+      message: 'この企業にはすでに応募しています。選考管理で状況を確認できます。',
+      actionHref: '/applications',
+      actionLabel: '選考管理を見る',
+    })
+  })
+
+  it('通信断（fetch が TypeError）は接続確認の案内を出す', async () => {
+    const snackbar = await submitWith(async () => { throw new TypeError('Failed to fetch') })
+    expect(snackbar.message).toBe('通信できませんでした。接続を確認して、もう一度お試しください。')
+    expect(snackbar.actionHref).toBeUndefined()
+  })
 })
 
 describe('useResultsData お気に入りの解除', () => {

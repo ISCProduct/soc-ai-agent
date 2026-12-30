@@ -12,7 +12,7 @@ import {
 describe('ResultsStatusViews', () => {
   it('loading ビューは一覧の形の Skeleton と計算中であることを示す', () => {
     render(<ResultsLoadingView />)
-    expect(screen.getByText('希望条件との一致度を計算しています')).toBeInTheDocument()
+    expect(screen.getByText('希望条件との適合度を計算しています')).toBeInTheDocument()
     expect(screen.getByRole('status', { name: 'おすすめ企業を読み込み中' })).toBeInTheDocument()
   })
 

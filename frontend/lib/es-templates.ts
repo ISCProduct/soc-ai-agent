@@ -6,8 +6,15 @@
  * 例文は「型」を見せるためのもので、そのまま提出させない。固有の内容は【 】で空けておき、自分の経験で埋める。
  */
 
-/** 設問の種類。ES 添削画面の「質問種別」と同じ値（学チカ・ガクチカは同じガイドを使う） */
-export type EsQuestionType = '志望動機' | '自己PR' | '学チカ' | 'ガクチカ' | 'その他'
+/** 設問の種類。ES 添削画面の「質問種別」と同じ値 */
+export type EsQuestionType = '志望動機' | '自己PR' | 'ガクチカ' | 'その他'
+
+// 以前の選択肢「学チカ」で保存された記録は、表示時に「ガクチカ」へ読み替える（SOCAIAGENT-1055）。
+// 保存済みデータは書き換えない。
+/** 保存済みの設問の種類を、いまの呼び名で返す */
+export function displayQuestionType(questionType: string): string {
+  return questionType === '学チカ' ? 'ガクチカ' : questionType
+}
 
 export type EsExample = {
   /** 絞り込みの値（志望動機は業界、自己PR は職種、ガクチカは経験の種類） */
@@ -218,14 +225,13 @@ const OTHER: EsGuide = {
 export const ES_GUIDES: Record<EsQuestionType, EsGuide> = {
   志望動機: MOTIVATION,
   自己PR: SELF_PR,
-  学チカ: GAKUCHIKA,
   ガクチカ: GAKUCHIKA,
   その他: OTHER,
 }
 
 /** 設問の種類のガイド。知らない種類は「その他」 */
 export function guideFor(questionType: string): EsGuide {
-  return ES_GUIDES[questionType as EsQuestionType] ?? OTHER
+  return ES_GUIDES[displayQuestionType(questionType) as EsQuestionType] ?? OTHER
 }
 
 /** ガイドの例文の絞り込みの値（並びは例文の順） */

@@ -137,6 +137,21 @@ func (s *SchoolService) Create(ctx context.Context, input CreateSchoolInput) (*m
 	return school, nil
 }
 
+// CheckName は名前の変更が通るか（形・同じ学園での重複）を、保存せずに確かめる。
+// 名前と契約を同時に変えるとき、契約を保存したあとで名前が失敗する部分更新を避けるため、先に呼ぶ。
+// ロックの外の確認なので、確認から保存までの間に割り込まれると保存側の確認で弾かれる（そのときは契約だけ保存済みになる）。
+func (s *SchoolService) CheckName(ctx context.Context, id uint, rawName string) error {
+	name, err := normalizeSchoolName(rawName)
+	if err != nil {
+		return err
+	}
+	found, err := s.Get(id)
+	if err != nil {
+		return err
+	}
+	return ensureNameAvailable(ctx, s.repo, found.OrganizationID, name, id)
+}
+
 // UpdateName は学校の名前だけを変える。学園・状態は変えない（学園をまたぐ付け替えを防ぐ）。
 func (s *SchoolService) UpdateName(ctx context.Context, id uint, rawName string) (*models.School, error) {
 	name, err := normalizeSchoolName(rawName)
@@ -198,6 +213,8 @@ func AllowedInterviewVideoRetention(days *int) bool {
 }
 
 // UpdateInterviewVideoRetention は学校管理者の設定を保存する。nil は期限なし。
+// 契約・ドメインの保存（学園の行をロックして保存する）と同時に走っても、古い行で上書きしないよう、
+// 名前の変更と同じく学園の行のロックを取り、読み直した最新の行に対して保存する。
 func (s *SchoolService) UpdateInterviewVideoRetention(id uint, days *int) (*models.School, error) {
 	if !AllowedInterviewVideoRetention(days) {
 		return nil, ErrInvalidVideoRetention
@@ -206,11 +223,26 @@ func (s *SchoolService) UpdateInterviewVideoRetention(id uint, days *int) (*mode
 	if err != nil {
 		return nil, err
 	}
-	found.InterviewVideoRetentionDays = days
-	if err := s.repo.Update(found); err != nil {
+	var updated *models.School
+	err = s.repo.WithOrganizationLock(context.Background(), found.OrganizationID, func(tx repository.SchoolRepository) error {
+		current, err := tx.FindByID(id)
+		if err != nil {
+			return err
+		}
+		if current == nil {
+			return ErrSchoolNotFound
+		}
+		current.InterviewVideoRetentionDays = days
+		if err := tx.Update(current); err != nil {
+			return err
+		}
+		updated = current
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
-	return found, nil
+	return updated, nil
 }
 
 // List は学校の一覧。organizationID が nil なら全学園。
@@ -274,6 +306,11 @@ func (s *SchoolService) EffectiveSchoolID(organizationID uint, schoolID *uint) (
 
 func (s *SchoolService) RemoveMember(userID, schoolID uint) error {
 	return s.repo.RemoveMember(userID, schoolID)
+}
+
+// ListAdminSchools は管理者・職員の担当校を返す（担当校が0件なら空）。契約プランの判定に使う（SOCAIAGENT-989）。
+func (s *SchoolService) ListAdminSchools(userID uint) ([]models.School, error) {
+	return s.repo.ListSchoolsForAdmin(userID)
 }
 
 // ResolveAdminAccess はユーザーの担当校一覧（membership）だけを返す。is_admin は見ない。

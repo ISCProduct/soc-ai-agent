@@ -90,7 +90,7 @@ func main() {
 		ctx, cancel := context.WithTimeout(r.Context(), time.Duration(*timeoutSec)*time.Second)
 		defer cancel()
 
-		resp, err := aiCli.Responses(ctx, req.Prompt, req.Model)
+		resp, err := aiCli.Responses(ctx, req.Prompt, req.Model) // ai-usage: feature set by none（開発用。OnUsage を設定しないので記録されない）
 		if err != nil {
 			w.WriteHeader(http.StatusInternalServerError)
 			_ = json.NewEncoder(w).Encode(chatResponse{Error: fmt.Sprintf("openai request failed: %v", err)})

@@ -136,15 +136,15 @@ export default function PageContent() {
                 <ListItem disablePadding>
                   <ListItemButton onClick={() => handleSessionClick(session.session_id)}>
                     <ChatIcon sx={{ mr: 2, color: 'primary.main' }} />
+                    {/* 内部の ID は出さず、始めた日時で見分ける（SOCAIAGENT-1017。一覧 API は最初の発言を返さない）。
+                        始めた日時は見出しに出すので、下の行には重ねて出さない */}
                     <ListItemText
-                      primary={`セッション: ${session.session_id.substring(0, 8)}...`}
+                      primary={`${formatDate(session.started_at)} の相談`}
                       secondary={
                         <>
                           <Typography component="span" variant="body2" color="text.primary">
                             メッセージ数: {session.message_count}
                           </Typography>
-                          <br />
-                          開始: {formatDate(session.started_at)}
                           <br />
                           最終更新: {formatDate(session.last_message_at)}
                         </>
