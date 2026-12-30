@@ -2,6 +2,7 @@ package repositories
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -139,6 +140,10 @@ func (r *CompanyRepository) SaveSelfDeclaredProfile(ctx context.Context, company
 // SaveFetchedInfo は企業情報の取得（AI・gBiz 等）の結果のうち、変わった項目（fields: field_sources のキー）と、
 // 取得の記録（取得元・URL・取得日時・モデル・確度・プロンプトの版）だけを書く。
 // 書く時点で取得元が company（企業の自己申告）の項目は、列も取得元も書かない（取得中に企業が保存した値を残す）。
+//
+// company.CorporateNumber があれば、同じ UPDATE で法人番号が空の行にだけ書く（登記で分かった番号。PR #3545）。
+// 番号と取得結果を1文で書くので、片方だけ保存されることはない。取得中に別の法人番号が入った行は書かず、
+// ErrCompanyChangedDuringFetch を返す（取得した法人の所在地を、別の法人番号の企業に書かない）。
 func (r *CompanyRepository) SaveFetchedInfo(ctx context.Context, company *models.Company, fields []string) error {
 	fields = slices.Clone(fields)
 	slices.Sort(fields)
@@ -190,7 +195,27 @@ func (r *CompanyRepository) SaveFetchedInfo(ctx context.Context, company *models
 	if expr != "" {
 		sets = append(sets, "`field_sources` = "+expr)
 	}
+	const emptyNumber = "(`corporate_number` IS NULL OR `corporate_number` = '')"
+	where := " WHERE `id` = ? AND `deleted_at` IS NULL"
+	number := strings.TrimSpace(company.CorporateNumber)
+	if number != "" {
+		sets = append(sets, "`corporate_number` = IF("+emptyNumber+", ?, `corporate_number`)")
+		args = append(args, number)
+	}
 	args = append(args, company.ID)
-	sql := "UPDATE `companies` SET " + strings.Join(sets, ", ") + " WHERE `id` = ? AND `deleted_at` IS NULL"
-	return r.db.WithContext(ctx).Exec(sql, args...).Error
+	if number != "" {
+		where += " AND (" + emptyNumber + " OR `corporate_number` = ?)"
+		args = append(args, number)
+	}
+	res := r.db.WithContext(ctx).Exec("UPDATE `companies` SET "+strings.Join(sets, ", ")+where, args...)
+	if res.Error != nil {
+		return res.Error
+	}
+	if number != "" && res.RowsAffected == 0 {
+		return ErrCompanyChangedDuringFetch
+	}
+	return nil
 }
+
+// ErrCompanyChangedDuringFetch は、取得中に企業の法人番号が別の値に変わった（または削除された）ため、取得結果を保存しなかったことを表す。
+var ErrCompanyChangedDuringFetch = errors.New("取得中に企業の法人番号が変わったため、取得結果を保存しませんでした")

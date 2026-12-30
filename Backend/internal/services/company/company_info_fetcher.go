@@ -146,7 +146,7 @@ func (f *CompanyInfoFetcher) FetchAndSave(ctx context.Context, companyID uint, f
 	}
 	var result *CompanyInfoResult
 	if f.flight != nil {
-		v, ferr := f.flight.Do("info", normalizeCompanyKey(company.Name), run)
+		v, ferr := f.flight.Do("info", infoFlightKey(company), run)
 		err = ferr
 		if v != nil {
 			result, _ = v.(*CompanyInfoResult)
@@ -168,6 +168,11 @@ func (f *CompanyInfoFetcher) FetchAndSave(ctx context.Context, companyID uint, f
 	before := *company
 	before.FieldSources = maps.Clone(company.FieldSources)
 	applyCompanyInfoResult(company, result)
+	// 登記で分かった法人番号は、差分保存と同じ UPDATE で、番号が空の行にだけ書く（SaveFetchedInfo）。
+	// 行全体の保存（Update=Save）にすると、取得中に企業が保存した所在地を古い値で戻してしまう。
+	if strings.TrimSpace(company.CorporateNumber) == "" && result.CorporateNumber != "" {
+		company.CorporateNumber = result.CorporateNumber
+	}
 	now := time.Now()
 	company.SourceType = result.Source
 	// Search フォールバック時も SourceURL を明示更新し、旧スクレイプ URL の残存を防ぐ
@@ -445,7 +450,7 @@ func (f *CompanyInfoFetcher) Acquire(ctx context.Context, companyName, websiteUR
 	if err != nil {
 		return result, err
 	}
-	f.applyRegistryLocation(ctx, companyName, "", "", result)
+	f.applyRegistryLocation(ctx, companyName, "", "", "", result)
 	return result, nil
 }
 
@@ -458,16 +463,8 @@ func (f *CompanyInfoFetcher) acquireForCompany(ctx context.Context, company *mod
 	if company.FieldSources != nil {
 		source = company.FieldSources[companyfetch.FieldLocation]
 	}
-	f.applyRegistryLocation(ctx, company.Name, company.CorporateNumber, source, result)
-	if strings.TrimSpace(company.CorporateNumber) == "" && result != nil && result.CorporateNumber != "" {
-		company.CorporateNumber = result.CorporateNumber
-		// SaveFetchedInfo は法人番号の列を書かない。gBiz の名前検索と同じく、ここで保存する。
-		if f.repo != nil {
-			if saveErr := f.repo.Update(company); saveErr != nil {
-				log.Printf("corporate number save failed company_id=%d: %v", company.ID, saveErr)
-			}
-		}
-	}
+	// 法人番号の保存は FetchAndSave の差分保存でまとめて行う（ここでは書かない）。
+	f.applyRegistryLocation(ctx, company.Name, company.CorporateNumber, company.Location, source, result)
 	return result, nil
 }
 
@@ -484,12 +481,17 @@ func (f *CompanyInfoFetcher) fillLocationFromHoujin(ctx context.Context, company
 		number = company.CorporateNumber
 		name = company.Name
 	}
-	f.applyRegistryLocation(ctx, name, number, source, result)
+	location := ""
+	if company != nil {
+		location = company.Location
+	}
+	f.applyRegistryLocation(ctx, name, number, location, source, result)
 }
 
 // applyRegistryLocation は商号か法人番号で登記を引き、所在地をその住所にする。
-// 所在地のヒントに既存の値は使わない。未検証の住所で別法人に寄せないため。
-func (f *CompanyInfoFetcher) applyRegistryLocation(ctx context.Context, companyName, corporateNumber, locationSource string, result *CompanyInfoResult) {
+// 法人番号が無いときの名前検索には既存の所在地（locationHint）を渡し、日次の法人番号補完・gBiz の番号解決と
+// 同じ所在地の照合を通す。照合で拒否される候補の番号と住所は採らない（取得側が番号の新しい書き込み元になるため）。
+func (f *CompanyInfoFetcher) applyRegistryLocation(ctx context.Context, companyName, corporateNumber, locationHint, locationSource string, result *CompanyInfoResult) {
 	if result == nil || locationSource == companyfetch.FieldSrcCompany || f.houjin == nil || !f.houjin.Enabled() {
 		return
 	}
@@ -500,7 +502,7 @@ func (f *CompanyInfoFetcher) applyRegistryLocation(ctx context.Context, companyN
 	var corp *houjinbangou.Corporation
 	var err error
 	if number == "" {
-		corp, err = f.houjin.ResolveCorporateNumber(ctx, companyName, "")
+		corp, err = f.houjin.ResolveCorporateNumber(ctx, companyName, locationHint)
 	} else {
 		corp, err = f.houjin.FindByNumber(ctx, number)
 	}
@@ -1075,4 +1077,10 @@ func buildCompanyFactsText(company *models.Company) string {
 		fmt.Fprintf(&b, "主要事業: %s\n", company.MainBusiness)
 	}
 	return b.String()
+}
+
+// infoFlightKey は企業情報取得の singleflight のキー。商号だけだと、商号が同じで法人番号や所在地が違う別企業が
+// 先行側の登記住所・法人番号を共有して自社の行に保存してしまう。取得の入力になる番号と所在地もキーに含める。
+func infoFlightKey(c *models.Company) string {
+	return normalizeCompanyKey(c.Name) + "\x00" + strings.TrimSpace(c.CorporateNumber) + "\x00" + strings.TrimSpace(c.Location)
 }

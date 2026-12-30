@@ -79,15 +79,15 @@ func gbizNameServer(t *testing.T, hits []map[string]any) *gbizinfo.GBizInfoServi
 func TestAcquire_先頭ヒットの別会社所在地を採らない(t *testing.T) {
 	ai := companyInfoAIServer(t, `{"description":"架空の事業","industry":"IT","location":"北海道札幌市","website_url":"https://example.invalid","founded_year":2000,"employee_count":10,"main_business":"開発","culture":"","work_style":"","tech_stack":"","welfare_details":""}`)
 	gbiz := gbizNameServer(t, []map[string]any{
-		{"corporate_number": "1000000000001", "name": "株式会社別会社サイボウズ", "location": "大阪府大阪市北区", "company_url": "https://other.example.invalid", "employee_number": 3},
-		{"corporate_number": "1000000000002", "name": "サイボウズ株式会社", "location": "東京都中央区日本橋", "company_url": "https://cybozu.example.invalid", "employee_number": 100},
+		{"corporate_number": "1000000000001", "name": "株式会社別会社テスト架空", "location": "大阪府大阪市北区", "company_url": "https://other.example.invalid", "employee_number": 3},
+		{"corporate_number": "1000000000002", "name": "テスト架空株式会社", "location": "東京都中央区日本橋", "company_url": "https://testco.example.invalid", "employee_number": 100},
 	})
 	f := NewCompanyInfoFetcher(nil, openai.NewWithBaseURL(ai.URL, "gpt-4o-mini"), gbiz)
 	f.SetHoujinAddressFinder(&numberHoujin{corp: houjinbangou.Corporation{
 		CorporateNumber: "1000000000002", PrefectureName: "東京都", CityName: "中央区", StreetNumber: "日本橋2-2-1",
 	}})
 
-	got, err := f.Acquire(context.Background(), "サイボウズ株式会社", "")
+	got, err := f.Acquire(context.Background(), "テスト架空株式会社", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestAcquire_商号が一致しなければAIの所在地を入れない(t *
 	})
 	f := NewCompanyInfoFetcher(nil, openai.NewWithBaseURL(ai.URL, "gpt-4o-mini"), gbiz)
 
-	got, err := f.Acquire(context.Background(), "サイボウズ株式会社", "")
+	got, err := f.Acquire(context.Background(), "テスト架空株式会社", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestAcquire_商号が一致しなければAIの所在地を入れない(t *
 func TestProvisionByName_法人番号と登記所在地を保存する(t *testing.T) {
 	ai := companyInfoAIServer(t, `{"description":"架空の事業","industry":"IT","location":"北海道札幌市","website_url":"https://example.invalid","founded_year":2000,"employee_count":10,"main_business":"開発","culture":"","work_style":"","tech_stack":"","welfare_details":""}`)
 	gbiz := gbizNameServer(t, []map[string]any{
-		{"corporate_number": "1000000000002", "name": "サイボウズ株式会社", "location": "東京都中央区", "company_url": "https://cybozu.example.invalid", "employee_number": 100},
+		{"corporate_number": "1000000000002", "name": "テスト架空株式会社", "location": "東京都中央区", "company_url": "https://testco.example.invalid", "employee_number": 100},
 	})
 	repo := &provisionRepoStub{}
 	f := NewCompanyInfoFetcher(repo, openai.NewWithBaseURL(ai.URL, "gpt-4o-mini"), gbiz)
@@ -132,7 +132,7 @@ func TestProvisionByName_法人番号と登記所在地を保存する(t *testin
 		CorporateNumber: "1000000000002", PrefectureName: "東京都", CityName: "中央区", StreetNumber: "日本橋2-2-1",
 	}})
 
-	got, err := f.ProvisionByName(context.Background(), "サイボウズ株式会社")
+	got, err := f.ProvisionByName(context.Background(), "テスト架空株式会社")
 	if err != nil {
 		t.Fatal(err)
 	}
