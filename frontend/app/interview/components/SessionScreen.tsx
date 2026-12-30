@@ -69,6 +69,7 @@ export interface SessionScreenProps {
   onStartRecording: () => void
   onStopRecording: () => void
   onSubmitTextAnswer?: (text: string) => void
+  /** エラー時の「再接続する」。元のセッションを終了してから参加し直す（SOCAIAGENT-1061） */
   onJoin: () => void
   onStop: (forced: boolean) => void
 }

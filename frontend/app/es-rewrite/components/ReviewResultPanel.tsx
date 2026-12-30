@@ -1,4 +1,4 @@
-import { Box, Button, Chip, Divider, IconButton, Paper, Stack, Tooltip, Typography } from '@mui/material'
+import { Box, Button, Chip, CircularProgress, Divider, IconButton, Paper, Stack, Tooltip, Typography } from '@mui/material'
 import { Alert } from '@/components/common/Alert'
 import ContentCopyIcon from '@mui/icons-material/ContentCopy'
 import CheckIcon from '@mui/icons-material/Check'
@@ -28,6 +28,8 @@ type Props = {
   anchoredFeedback: AnchoredFeedbackItem[]
   copied: boolean
   onCopy: (text: string) => void
+  improveLoading?: boolean
+  improveError?: string | null
 }
 
 // ES添削の結果（スコア・形式チェック・フィードバック・企業別アドバイス・改善前後の差分）
@@ -40,7 +42,10 @@ export default function ReviewResultPanel({
   anchoredFeedback,
   copied,
   onCopy,
+  improveLoading = false,
+  improveError = null,
 }: Props) {
+  const showComparison = Boolean(reviewResult.improved_text) || reviewResult.improved_length_satisfied === false
   return (
     <Stack spacing={2}>
       {/* Score gauges */}
@@ -113,8 +118,39 @@ export default function ReviewResultPanel({
         </Paper>
       )}
 
+      {improveError && (
+        <Alert severity="warning" role="status">
+          {improveError}
+        </Alert>
+      )}
+
+      {improveLoading && !reviewResult.improved_text && !improveError && (
+        <Paper elevation={0} sx={{ p: 3, borderRadius: 2, border: `1px solid ${UI.ruleSoft}`, bgcolor: UI.field }}>
+          <Stack direction="row" spacing={1.5} alignItems="center" role="status" aria-live="polite">
+            <CircularProgress size={20} aria-hidden />
+            <Typography variant="body2" sx={{ color: UI.inkSoft }}>
+              改善文を作成しています…
+            </Typography>
+          </Stack>
+        </Paper>
+      )}
+
+      {/* 改善文がまだ無い（評価だけ・改善文の失敗）ときも、指摘のリンク先になる原文は出す */}
+      {!showComparison && anchoredFeedback.length > 0 && (
+        <Paper elevation={0} sx={{ p: 3, borderRadius: 2, border: `1px solid ${UI.ruleSoft}`, bgcolor: UI.field }}>
+          <Typography variant="caption" component="p" sx={{ fontWeight: 700, mb: 1, color: UI.inkFaint }}>
+            元の文章
+          </Typography>
+          <HighlightedDiffText
+            segments={[{ text: reviewedOriginalText, kind: 'unchanged', start: 0, end: reviewedOriginalText.length }]}
+            anchors={anchoredFeedback}
+            ariaLabel="指摘箇所を示した元の文章"
+          />
+        </Paper>
+      )}
+
       {/* Before / After comparison */}
-      {(reviewResult.improved_text || reviewResult.improved_length_satisfied === false) && (
+      {showComparison && (
         <Paper elevation={0} sx={{ p: 3, borderRadius: 2, border: `1px solid ${UI.ruleSoft}`, bgcolor: UI.field }}>
           <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 2 }}>
             <Typography variant="h6" component="p" sx={{ fontWeight: 700 }}>改善後テキスト</Typography>

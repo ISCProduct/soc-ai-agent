@@ -221,18 +221,26 @@ func (s *JobFetchService) pushContextToRAG(requestID, companyName, contextType, 
 	req.Header.Set("Content-Type", "application/json")
 	ragclient.SetAuthHeader(req)
 	client := &http.Client{}
+	started := time.Now()
 	resp, err := client.Do(req)
 	if err != nil {
 		log.Printf("rag push failed company=%q type=%s error=%v", companyName, contextType, err)
 		return
 	}
 	defer resp.Body.Close()
-	// 接続を使い回せるよう本文を読み捨てる（RAG のエラー文には登録した内容が入りうるので、ログには出さない）
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64*1024))
+	// 本文は使用量を読むためだけに使う（RAG のエラー文には登録した内容が入りうるので、ログには出さない）
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
 	// RAG 側の失敗（2xx 以外）を成功として記録しない（SOCAIAGENT-966）
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		log.Printf("rag push failed company=%q type=%s status=%d", companyName, contextType, resp.StatusCode)
 		return
+	}
+	// 埋め込みの使用量を記録する（SOCAIAGENT-1082）。古い RAG は usage を返さないので記録しない
+	var parsed struct {
+		Usage *openai.RAGUsage `json:"usage"`
+	}
+	if json.Unmarshal(respBody, &parsed) == nil && parsed.Usage != nil {
+		s.openaiClient.ReportRAGUsage(usagectx.WithFeature(ctx, usagectx.FeatureCompanyContextEmbed), *parsed.Usage, time.Since(started))
 	}
 	log.Printf("rag push ok company=%q type=%s status=%d", companyName, contextType, resp.StatusCode)
 }

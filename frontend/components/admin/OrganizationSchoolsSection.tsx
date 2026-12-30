@@ -10,6 +10,7 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  MenuItem,
   Stack,
   Table,
   TableBody,
@@ -24,6 +25,7 @@ import { authService } from '@/lib/auth'
 import { Alert } from '@/components/common/Alert'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ListSkeleton } from '@/components/common/ListSkeleton'
+import { parseDomains } from '@/components/admin/OrganizationEmailDomainsSection'
 
 export type OrganizationSchool = {
   id: number
@@ -31,7 +33,17 @@ export type OrganizationSchool = {
   name: string
   status: string
   interview_video_retention_days: number | null
+  // メールのドメインと契約（SOCAIAGENT-989）。plan が null の学校は学園の契約を引き継ぐ
+  email_domains?: string[]
+  plan?: SchoolPlan | null
+  contract_start_date?: string | null
+  contract_end_date?: string | null
 }
+
+export type SchoolPlan = 'free' | 'standard' | 'pro'
+
+const PLAN_LABELS: Record<SchoolPlan, string> = { free: 'Free', standard: 'Standard', pro: 'Pro' }
+const INHERIT_LABEL = '学園を継承'
 
 const NAME_MAX = 255
 
@@ -87,6 +99,12 @@ export function useOrganizationSchools(organizationId: string) {
   return { state, reload, upsert }
 }
 
+/** 一覧に出す契約。plan が空の学校は学園の契約を引き継ぐ。 */
+function contractLabel(s: OrganizationSchool): string {
+  if (!s.plan) return INHERIT_LABEL
+  return PLAN_LABELS[s.plan] + (s.contract_end_date ? `（${s.contract_end_date} まで）` : '')
+}
+
 function retentionLabel(days: number | null): string {
   return days == null ? '期限なし' : `${days}日`
 }
@@ -104,7 +122,13 @@ type SchoolDialogProps = {
 function SchoolDialog({ target, organizationId, organizationName, onClose, onSaved }: SchoolDialogProps) {
   const editing = target.mode === 'edit' ? target.school : null
   const [name, setName] = useState(editing?.name ?? '')
+  // 契約（編集のときだけ。システム管理者のみがこの画面を開ける）。空のプランは学園を継承
+  const [domains, setDomains] = useState((editing?.email_domains ?? []).join('\n'))
+  const [plan, setPlan] = useState<SchoolPlan | ''>(editing?.plan ?? '')
+  const [startDate, setStartDate] = useState(editing?.contract_start_date ?? '')
+  const [endDate, setEndDate] = useState(editing?.contract_end_date ?? '')
   const [fieldError, setFieldError] = useState('')
+  const [contractError, setContractError] = useState('')
   const [failed, setFailed] = useState(false)
   const [saving, setSaving] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -123,17 +147,29 @@ function SchoolDialog({ target, organizationId, organizationName, onClose, onSav
       inputRef.current?.focus()
       return
     }
-    if (editing && trimmed === editing.name) {
-      onClose()
-      return
+    // 編集では、変えた項目だけを送る（名前だけ変えたときに契約を巻き込まない）
+    const changes: Record<string, unknown> = {}
+    if (editing) {
+      if (trimmed !== editing.name) changes.name = trimmed
+      const nextDomains = parseDomains(domains)
+      if (nextDomains.join(',') !== (editing.email_domains ?? []).join(',')) changes.email_domains = nextDomains
+      if (plan !== (editing.plan ?? '')) changes.plan = plan === '' ? null : plan
+      if (startDate !== (editing.contract_start_date ?? '')) changes.contract_start_date = startDate
+      if (endDate !== (editing.contract_end_date ?? '')) changes.contract_end_date = endDate
+      if (Object.keys(changes).length === 0) {
+        onClose()
+        return
+      }
     }
+    const contractChanged = Object.keys(changes).some((k) => k !== 'name')
     setFieldError('')
+    setContractError('')
     setSaving(true)
     try {
       const res = await fetch(editing ? `/api/admin/schools/${editing.id}` : '/api/admin/schools', {
         method: editing ? 'PUT' : 'POST',
         headers: { ...authService.getAdminFetchHeaders(), 'Content-Type': 'application/json' },
-        body: JSON.stringify(editing ? { name: trimmed } : { organization_id: Number(organizationId), name: trimmed }),
+        body: JSON.stringify(editing ? changes : { organization_id: Number(organizationId), name: trimmed }),
       })
       const data = (await res.json().catch(() => ({}))) as Partial<OrganizationSchool> & { error?: unknown }
       if (res.ok) {
@@ -144,9 +180,13 @@ function SchoolDialog({ target, organizationId, organizationName, onClose, onSav
         return
       }
       if ((res.status === 400 || res.status === 409) && typeof data.error === 'string') {
-        // 入力の誤り（空・長すぎ・同名）は欄の下に出し、入力値は残す
-        setFieldError(data.error)
-        inputRef.current?.focus()
+        // 入力の誤り（空・長すぎ・同名・ドメインの重なりなど）は画面に出し、入力値は残す
+        if (contractChanged) {
+          setContractError(data.error)
+        } else {
+          setFieldError(data.error)
+          inputRef.current?.focus()
+        }
         return
       }
       setFailed(true)
@@ -205,6 +245,68 @@ function SchoolDialog({ target, organizationId, organizationName, onClose, onSav
             }
             autoFocus
           />
+          {editing && (
+            <>
+              <Typography component="h3" variant="subtitle2" fontWeight={700} sx={{ pt: 1 }}>
+                メールのドメインと契約
+              </Typography>
+              <Typography variant="body2" color="text.secondary">
+                学生がこの学校のドメインのメールで登録すると、この学校に結び付きます。契約が空の学校は、学園の契約を引き継ぎます。
+              </Typography>
+              {contractError && (
+                <Alert severity="error" role="alert">
+                  {contractError}
+                </Alert>
+              )}
+              <TextField
+                label="メールのドメイン（複数可）"
+                value={domains}
+                onChange={(e) => setDomains(e.target.value)}
+                multiline
+                minRows={2}
+                disabled={saving}
+                helperText="1行に1つ（例: example.ac.jp）。別の学園のドメインとは重なりません。空なら学園のドメインで判別します"
+                slotProps={{ htmlInput: { spellCheck: false, autoComplete: 'off' } }}
+              />
+              <TextField
+                select
+                label="契約プラン"
+                value={plan}
+                onChange={(e) => setPlan(e.target.value as SchoolPlan | '')}
+                disabled={saving}
+                helperText="「学園を継承」は、学園の契約プランと期間をそのまま使います"
+                slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}
+              >
+                <MenuItem value="">{INHERIT_LABEL}</MenuItem>
+                <MenuItem value="free">Free</MenuItem>
+                <MenuItem value="standard">Standard</MenuItem>
+                <MenuItem value="pro">Pro</MenuItem>
+              </TextField>
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+                <TextField
+                  label="契約開始日"
+                  type="date"
+                  value={startDate}
+                  onChange={(e) => setStartDate(e.target.value)}
+                  disabled={saving}
+                  slotProps={{ inputLabel: { shrink: true } }}
+                  fullWidth
+                />
+                <TextField
+                  label="契約終了日"
+                  type="date"
+                  value={endDate}
+                  onChange={(e) => setEndDate(e.target.value)}
+                  disabled={saving}
+                  slotProps={{ inputLabel: { shrink: true } }}
+                  fullWidth
+                />
+              </Stack>
+              <Typography variant="caption" color="text.secondary">
+                日付欄を空にすると契約期間の設定を解除します。契約が終了日を過ぎると、学園の契約に戻ります。
+              </Typography>
+            </>
+          )}
           {!editing && (
             <Typography variant="body2" color="text.secondary">
               追加すると「有効」・面接動画の保持期間「90日」で作られます。保持期間はあとから学校の管理者が変えられます。
@@ -247,7 +349,12 @@ export function OrganizationSchoolsSection({ organizationId, organizationName }:
     const target = dialog
     upsert(school)
     setDialog(null)
-    setNotice(target?.mode === 'edit' ? `「${school.name}」に名前を変えました` : `「${school.name}」を追加しました`)
+    if (target?.mode === 'edit') {
+      // 名前を変えたときは名前を、契約・ドメインだけを変えたときはその旨を知らせる
+      setNotice(target.school.name !== school.name ? `「${school.name}」に名前を変えました` : `「${school.name}」の設定を保存しました`)
+    } else {
+      setNotice(`「${school.name}」を追加しました`)
+    }
   }
 
   const count = state.kind === 'ready' ? `（${state.schools.length}校）` : ''
@@ -310,11 +417,12 @@ export function OrganizationSchoolsSection({ organizationId, organizationName }:
 
       {state.kind === 'ready' && state.schools.length > 0 && (
         <TableContainer sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1, overflowX: 'auto' }}>
-          <Table size="small" sx={{ minWidth: 720 }}>
+          <Table size="small" sx={{ minWidth: 840 }}>
             <TableHead>
               <TableRow>
                 <TableCell>学校名</TableCell>
                 <TableCell>状態</TableCell>
+                <TableCell>契約プラン</TableCell>
                 <TableCell>面接動画の保持期間</TableCell>
                 <TableCell>操作</TableCell>
               </TableRow>
@@ -338,6 +446,7 @@ export function OrganizationSchoolsSection({ organizationId, organizationName }:
                       <Chip size="small" variant="outlined" label="停止中" />
                     )}
                   </TableCell>
+                  <TableCell>{contractLabel(s)}</TableCell>
                   <TableCell>{retentionLabel(s.interview_video_retention_days)}</TableCell>
                   <TableCell>
                     <Button

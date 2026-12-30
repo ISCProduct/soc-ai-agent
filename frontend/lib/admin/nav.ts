@@ -152,8 +152,8 @@ export const ADMIN_NAV: AdminNavGroup[] = [
         cta: 'ダッシュボードへ',
       },
       {
-        title: '生徒の傾向分析',
-        description: '担当する生徒のタイプと向いている業界を一覧比較します（参考情報）。',
+        title: '学生の傾向分析',
+        description: '担当する学生のタイプと向いている業界を一覧比較します（参考情報）。',
         href: '/admin/student-insights',
         cta: '傾向分析へ',
       },

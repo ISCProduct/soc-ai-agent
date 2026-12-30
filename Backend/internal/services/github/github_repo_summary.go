@@ -21,6 +21,9 @@ import (
 
 // ErrInvalidRepoFullName full_name が GitHub の "owner/repo" の形になっていないことを表す。
 // コントローラはこのエラーを 400 に変える。
+// ErrProfileNotFound は GitHub プロフィールが未連携であることを表す。controller で 404 にする。
+var ErrProfileNotFound = errors.New("github profile not found")
+
 var ErrInvalidRepoFullName = errors.New("full_name は owner/repo の形式で指定してください")
 
 // ErrInvalidRepoSummaryOutput モデルの出力が要約として保存できる形になっていないことを表す。
@@ -116,7 +119,7 @@ func (s *GitHubService) SummarizeRepo(ctx context.Context, userID uint, fullName
 
 	profile, err := s.githubRepo.GetProfile(userID)
 	if err != nil || profile == nil {
-		return nil, fmt.Errorf("github profile not found")
+		return nil, ErrProfileNotFound
 	}
 
 	client := &http.Client{Timeout: 30 * time.Second}

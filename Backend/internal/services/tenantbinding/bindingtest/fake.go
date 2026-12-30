@@ -57,6 +57,20 @@ func (r *OrgRepo) ListWithEmailDomains(context.Context) ([]models.Organization, 
 	return out, nil
 }
 
+// ListSchoolsWithEmailDomains は Schools（学校）のうちドメインを設定した学校を返す。
+func (r *OrgRepo) ListSchoolsWithEmailDomains(context.Context) ([]models.School, error) {
+	var out []models.School
+	if r.Schools == nil {
+		return out, nil
+	}
+	for _, sc := range r.Schools.Schools {
+		if sc.EmailDomains != "" {
+			out = append(out, sc)
+		}
+	}
+	return out, nil
+}
+
 func (r *OrgRepo) MoveUserFromDefault(_ context.Context, userID, orgID uint, schoolID *uint) (bool, error) {
 	r.Moves = append(r.Moves, Move{UserID: userID, OrgID: orgID, SchoolID: schoolID})
 	return true, nil
@@ -74,6 +88,15 @@ func (r *SchoolRepo) ListSchoolsForAdmin(userID uint) ([]models.School, error) {
 	return r.AdminSchools[userID], nil
 }
 
+func (r *SchoolRepo) FindByID(id uint) (*models.School, error) {
+	for i := range r.Schools {
+		if r.Schools[i].ID == id {
+			return &r.Schools[i], nil
+		}
+	}
+	return nil, nil
+}
+
 func (r *SchoolRepo) FindByName(name string, orgID uint) (*models.School, error) {
 	for i := range r.Schools {
 		if r.Schools[i].Name == name && r.Schools[i].OrganizationID == orgID {
@@ -83,7 +106,7 @@ func (r *SchoolRepo) FindByName(name string, orgID uint) (*models.School, error)
 	return nil, nil
 }
 
-// 学園の例。A（slug a, ドメイン a.example.ac.jp, 学校 A1）・B（slug b, ドメイン b.example.ac.jp）・
+// 学園の例。A（slug a, ドメイン a.example.ac.jp, 学校 A1（ドメイン a1.example.ac.jp））・B（slug b, ドメイン b.example.ac.jp）・
 // C（slug c, ドメインなし）。
 const (
 	OrgA    uint = 10
@@ -100,7 +123,7 @@ func New() (*tenantbinding.Binder, *OrgRepo) {
 		OrgB:                         {ID: OrgB, Slug: "b", Status: models.OrgStatusActive, EmailDomains: "b.example.ac.jp"},
 		OrgC:                         {ID: OrgC, Slug: "c", Status: models.OrgStatusActive},
 	}}
-	schools := &SchoolRepo{Schools: []models.School{{ID: SchoolA, OrganizationID: OrgA, Name: "A1校", Status: models.SchoolStatusActive}},
+	schools := &SchoolRepo{Schools: []models.School{{ID: SchoolA, OrganizationID: OrgA, Name: "A1校", Status: models.SchoolStatusActive, EmailDomains: "a1.example.ac.jp"}},
 		AdminSchools: map[uint][]models.School{}}
 	repo.Schools = schools
 	return tenantbinding.NewBinder(organization.NewOrganizationService(repo), schools), repo

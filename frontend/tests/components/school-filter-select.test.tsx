@@ -67,3 +67,28 @@ test.each([
   expect(onChange).not.toHaveBeenCalled()
   expect(screen.queryByRole('combobox', { name: '学校' })).not.toBeInTheDocument()
 })
+
+// SOCAIAGENT-1054: 一覧へ URL の school_id 付きで来たとき、担当校に含まれる値だけを初期値に使う。
+test.each([
+  ['担当校に含まれる値はそのまま使う', 7, []],
+  ['担当校に含まれない値は1校目にする', 99, [5]],
+])('初期値: %s', async (_, value, expected) => {
+  const access = { restricted: true, schools: [school, { ...school, id: 7, name: '第二学校' }] }
+  respond(200, access)
+  const onChange = jest.fn()
+  const onResolved = jest.fn()
+
+  render(<SchoolFilterSelect value={value} onChange={onChange} onResolved={onResolved} />)
+  await waitFor(() => expect(onResolved).toHaveBeenCalled())
+  expect(onChange.mock.calls.map(([id]) => id)).toEqual(expected)
+})
+
+test('システム管理者で一覧にない学校が初期値なら全学校に戻す', async () => {
+  respond(200, { restricted: false, schools: [school] })
+  const onChange = jest.fn()
+  const onResolved = jest.fn()
+
+  render(<SchoolFilterSelect value={99} onChange={onChange} onResolved={onResolved} />)
+  await waitFor(() => expect(onResolved).toHaveBeenCalled())
+  expect(onChange).toHaveBeenCalledWith(undefined)
+})

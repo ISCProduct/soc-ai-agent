@@ -29,7 +29,7 @@ func (p *OpenAISearchProvider) Search(ctx context.Context, query string, maxToke
 	if model == "" {
 		model = SearchModel()
 	}
-	text, err := p.Client.WebSearchJSON(ctx, query, maxTokens, model)
+	text, err := p.Client.WebSearchJSON(ctx, query, maxTokens, model) // ai-usage: feature set by SearchLiteJSON（company_search の既定。呼び出し元の機能名を保つ）
 	if err != nil {
 		return "", model, providerSearchError("openai", err)
 	}

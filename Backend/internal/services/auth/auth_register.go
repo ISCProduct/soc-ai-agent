@@ -18,6 +18,9 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
+// ErrEmailAlreadyExists は登録しようとしたメールアドレスが登録済みであることを表す。controller で 409 にする。
+var ErrEmailAlreadyExists = errors.New("email already exists")
+
 func (s *AuthService) RequestRegistration(email string) error {
 	if email == "" {
 		return errors.New("email is required")
@@ -29,7 +32,7 @@ func (s *AuthService) RequestRegistration(email string) error {
 		return fmt.Errorf("failed to check existing user: %w", err)
 	}
 	if existing != nil {
-		return errors.New("email already exists")
+		return ErrEmailAlreadyExists
 	}
 
 	// 以前の仮登録を削除
@@ -101,6 +104,8 @@ func (s *AuthService) Register(req RegisterRequest, tenantOrgID uint, promoteGue
 	}
 	// 学園のホストでも、未確認のメールでは学園に入れない（既定組織で作り、メール認証の完了時に移す）
 	tenantOrgID = decision.OrgID
+	// メールのドメインで学校まで決まったときの学校（SOCAIAGENT-989）。決まらなければ従来の学校名で解決する
+	domainSchoolID := decision.SchoolID
 
 	// トークン検証
 	var claimCompanyID, claimSubmissionID *uint
@@ -135,7 +140,7 @@ func (s *AuthService) Register(req RegisterRequest, tenantOrgID uint, promoteGue
 		return nil, fmt.Errorf("failed to check existing user: %w", err)
 	}
 	if existingUser != nil {
-		return nil, errors.New("email already exists")
+		return nil, ErrEmailAlreadyExists
 	}
 
 	// パスワードハッシュ化
@@ -166,7 +171,10 @@ func (s *AuthService) Register(req RegisterRequest, tenantOrgID uint, promoteGue
 		promoting = true
 	} else {
 		// 新規作成なので保つべき既存値は無い。解決できなければ nil のままにする。
-		newUserSchoolID, _ := s.resolveSchoolID(req.SchoolName, tenantOrgID)
+		newUserSchoolID := domainSchoolID
+		if newUserSchoolID == nil {
+			newUserSchoolID, _ = s.resolveSchoolID(req.SchoolName, tenantOrgID)
+		}
 		user = &models.User{
 			Email:                    req.Email,
 			Password:                 string(hashedPassword),

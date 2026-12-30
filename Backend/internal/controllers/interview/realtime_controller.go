@@ -57,7 +57,7 @@ func (c *RealtimeController) Token(ctx echo.Context) error {
 		if errors.Is(err, shared.ErrForbidden) {
 			return echo.NewHTTPError(http.StatusForbidden, err.Error())
 		}
-		if strings.Contains(err.Error(), "realtime capacity exceeded") {
+		if errors.Is(err, interviewsvc.ErrRealtimeCapacityExceeded) {
 			return httpapi.CapacityFullError(ctx, "global")
 		}
 		// AI プロバイダ未設定・ローカル構成では 503 + 固定文言にする。
@@ -195,7 +195,7 @@ func realtimeCallError(err error) error {
 	if errors.Is(err, shared.ErrForbidden) {
 		return echo.NewHTTPError(http.StatusForbidden, err.Error())
 	}
-	if strings.Contains(err.Error(), "realtime capacity exceeded") {
+	if errors.Is(err, interviewsvc.ErrRealtimeCapacityExceeded) {
 		return echo.NewHTTPError(http.StatusTooManyRequests, "realtime capacity exceeded")
 	}
 	if errors.Is(err, openai.ErrAIUnavailable) {

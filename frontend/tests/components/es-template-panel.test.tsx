@@ -36,7 +36,7 @@ describe('辞書', () => {
     expect(ES_GUIDES['志望動機'].tagLabel).toBe('業界')
     expect(exampleTags(ES_GUIDES['志望動機'])).toContain('IT・ソフトウェア')
     expect(ES_GUIDES['自己PR'].tagLabel).toBe('職種')
-    expect(ES_GUIDES['学チカ']).toBe(ES_GUIDES['ガクチカ'])
+    expect(guideFor('学チカ')).toBe(ES_GUIDES['ガクチカ'])
     expect(guideFor('知らない種類')).toBe(ES_GUIDES['その他'])
   })
 
