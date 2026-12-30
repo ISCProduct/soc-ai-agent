@@ -8,7 +8,7 @@ import { ErrorAlert } from '@/components/common/ErrorAlert'
 import { ADMIN_PAGE_WIDTH } from '@/components/admin/PageContainer'
 
 /** 改行・カンマ・空白で区切ったドメインを、小文字・重複なしの一覧にする（Backend も同じようにそろえる）。 */
-function parseDomains(text: string): string[] {
+export function parseDomains(text: string): string[] {
   const out: string[] = []
   for (const d of text.split(/[\s,]+/)) {
     const v = d.trim().toLowerCase()

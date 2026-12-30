@@ -191,9 +191,9 @@ func (s *ResumeService) requestReviewJSONStream(ctx context.Context, systemPromp
 		var raw string
 		var err error
 		if i == 0 && onDelta != nil {
-			raw, err = s.aiClient.ResponsesJSONStreamWithMaxTokens(aiCtx, systemPrompt, userPrompt, ReviewTemperature, maxTokens, onDelta, model)
+			raw, err = s.aiClient.ResponsesJSONStreamWithMaxTokens(aiCtx, systemPrompt, userPrompt, ReviewTemperature, maxTokens, onDelta, model) // ai-usage: feature set by requestReviewJSONStream（この関数の先頭で付けている）
 		} else {
-			raw, err = s.aiClient.ResponsesJSONWithMaxTokens(aiCtx, systemPrompt, userPrompt, ReviewTemperature, maxTokens, model)
+			raw, err = s.aiClient.ResponsesJSONWithMaxTokens(aiCtx, systemPrompt, userPrompt, ReviewTemperature, maxTokens, model) // ai-usage: feature set by requestReviewJSONStream（この関数の先頭で付けている）
 		}
 		if err != nil {
 			return "", err

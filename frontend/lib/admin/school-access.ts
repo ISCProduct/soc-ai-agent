@@ -18,6 +18,15 @@ export interface AdminSchoolAccess {
   schools: AdminSchool[]
 }
 
+/**
+ * 入口のカードが数える範囲（SOCAIAGENT-1054）。
+ * 学校ID / 'all' = システム管理者の全学校（school_id を付けない）/ 'none' = 担当校が無い / undefined = 学校の解決前（取得しない）。
+ */
+export type SchoolScope = number | 'all' | 'none' | undefined
+
+/** SchoolScope を API の school_id クエリ（先頭の & 付き）にする。 */
+export const schoolIdQuery = (scope: SchoolScope) => (typeof scope === 'number' ? `&school_id=${scope}` : '')
+
 export type SchoolAccessResolution =
   | { ok: true; access: AdminSchoolAccess }
   | { ok: false; error: string }

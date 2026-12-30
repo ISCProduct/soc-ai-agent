@@ -333,7 +333,7 @@ func (c *ChatController) Chat(ctx echo.Context) error {
 		return httpapi.InternalError(err)
 	}
 	if err := c.ensureSessionNotOwnedByOthers(req.SessionID, userID); err != nil {
-		if err == shared.ErrForbidden {
+		if errors.Is(err, shared.ErrForbidden) {
 			return echo.NewHTTPError(http.StatusForbidden, "Forbidden")
 		}
 		return httpapi.InternalError(err)
@@ -366,7 +366,7 @@ func (c *ChatController) GetHistory(ctx echo.Context) error {
 
 	history, err := c.checkSessionOwnership(sessionID, userID)
 	if err != nil {
-		if err == shared.ErrForbidden {
+		if errors.Is(err, shared.ErrForbidden) {
 			return echo.NewHTTPError(http.StatusForbidden, "Forbidden")
 		}
 		return httpapi.InternalError(err)
@@ -551,10 +551,10 @@ func (c *ChatController) ToggleFavorite(ctx echo.Context) error {
 		err = c.matchingService.ToggleFavorite(req.MatchID, userID)
 	}
 	if err != nil {
-		if err == shared.ErrForbidden {
+		if errors.Is(err, shared.ErrForbidden) {
 			return echo.NewHTTPError(http.StatusForbidden, "Forbidden")
 		}
-		if err == shared.ErrNotFound {
+		if errors.Is(err, shared.ErrNotFound) {
 			return echo.NewHTTPError(http.StatusNotFound, "match not found")
 		}
 		return httpapi.InternalError(err)

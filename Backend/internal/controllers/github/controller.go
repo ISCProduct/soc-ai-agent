@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strings"
 
 	"github.com/labstack/echo/v4"
 )
@@ -97,7 +96,7 @@ func (c *GitHubController) SyncAndWait(ctx echo.Context) error {
 		if errors.As(err, &reauthErr) {
 			return echo.NewHTTPError(http.StatusForbidden, err.Error())
 		}
-		if strings.Contains(err.Error(), "github profile not found") {
+		if errors.Is(err, github.ErrProfileNotFound) {
 			return echo.NewHTTPError(http.StatusNotFound, "GitHubプロフィールが見つかりません。GitHubアカウントを連携してください。")
 		}
 		return httpapi.InternalError(err)

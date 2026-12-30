@@ -5,12 +5,14 @@ import (
 	"slices"
 
 	"Backend/domain/repository"
+	"Backend/internal/entitlement"
 	"Backend/internal/models"
 	"Backend/internal/repositories"
 
 	"errors"
 	"fmt"
 	"golang.org/x/net/idna"
+	"log"
 	"regexp"
 	"strings"
 	"time"
@@ -18,6 +20,7 @@ import (
 
 var (
 	ErrOrganizationNotFound = errors.New("organization not found")
+	ErrSchoolNotFound       = errors.New("school not found")
 	ErrMembershipNotFound   = errors.New("membership not found")
 	ErrCrossOrganization    = errors.New("cross-organization access denied")
 	ErrInvalidOrgRole       = errors.New("invalid organization role")
@@ -135,7 +138,7 @@ func (s *OrganizationService) Update(ctx context.Context, id uint, input UpdateO
 	}
 	// 値の確認・重複の確認・保存は、ロックを取って読み直した最新の行に対して1つのトランザクションで行う。
 	// ドメインを含まない更新も同じ道を通す（先に読んだ古い行で保存すると、間に入った別の保存を消すため）
-	org, err := s.repo.UpdateLocked(ctx, id, func(org *models.Organization, orgsWithDomains []models.Organization) error {
+	org, err := s.repo.UpdateLocked(ctx, id, func(org *models.Organization, orgsWithDomains []models.Organization, schoolsWithDomains []models.School) error {
 		if err := applyOrganizationUpdate(org, input); err != nil {
 			return err
 		}
@@ -143,7 +146,7 @@ func (s *OrganizationService) Update(ctx context.Context, id uint, input UpdateO
 			return nil
 		}
 		org.EmailDomains = *domains
-		return checkEmailDomainConflicts(org, orgsWithDomains)
+		return checkEmailDomainConflicts(org.ID, org.EmailDomainList(), orgsWithDomains, schoolsWithDomains)
 	})
 	if err != nil {
 		return nil, err
@@ -177,28 +180,33 @@ func applyOrganizationUpdate(org *models.Organization, input UpdateOrganizationI
 		}
 		org.Plan = plan
 	}
-	startDate := org.ContractStartDate
-	if input.ContractStartDate != nil {
-		d, err := parseContractDate(*input.ContractStartDate)
-		if err != nil {
-			return err
-		}
-		startDate = d
-	}
-	endDate := org.ContractEndDate
-	if input.ContractEndDate != nil {
-		d, err := parseContractDate(*input.ContractEndDate)
-		if err != nil {
-			return err
-		}
-		endDate = d
-	}
-	if err := validateContractDateRange(startDate, endDate); err != nil {
+	startDate, endDate, err := resolveContractDates(org.ContractStartDate, org.ContractEndDate, input.ContractStartDate, input.ContractEndDate)
+	if err != nil {
 		return err
 	}
 	org.ContractStartDate = startDate
 	org.ContractEndDate = endDate
 	return nil
+}
+
+// resolveContractDates は契約日の更新を確かめる。入力が nil の側は今の値のまま。空文字は未設定（クリア）。
+// 学園と学校で同じ規則（形式・開始日≦終了日）にそろえる。
+func resolveContractDates(curStart, curEnd *time.Time, inStart, inEnd *string) (start, end *time.Time, err error) {
+	start, end = curStart, curEnd
+	if inStart != nil {
+		if start, err = parseContractDate(*inStart); err != nil {
+			return nil, nil, err
+		}
+	}
+	if inEnd != nil {
+		if end, err = parseContractDate(*inEnd); err != nil {
+			return nil, nil, err
+		}
+	}
+	if err := validateContractDateRange(start, end); err != nil {
+		return nil, nil, err
+	}
+	return start, end, nil
 }
 
 // normalizeEmailDomain は1つのドメインを保存・照合の形にそろえる。前後の空白と末尾のドットを除き、
@@ -234,20 +242,75 @@ func normalizeEmailDomains(in []string) (string, error) {
 	return joined, nil
 }
 
-// checkEmailDomainConflicts は、1つのドメインが1つの学園にだけ属することを確かめる。別の学園と重なれば 409。
-func checkEmailDomainConflicts(org *models.Organization, orgs []models.Organization) error {
-	domains := org.EmailDomainList()
-	for _, o := range orgs {
-		if o.ID == org.ID {
-			continue
+// checkEmailDomainConflicts は、1つのドメインが1つの学園にだけ属することを確かめる（SOCAIAGENT-989）。
+// orgID の学園（またはその学校）の domains が、別の学園の学園・学校のドメインと重なれば 409。
+// 同じ学園の中の学園・学校どうしは重なってよい。
+func checkEmailDomainConflicts(orgID uint, domains []string, orgs []models.Organization, schools []models.School) error {
+	for _, d := range domains {
+		for i := range orgs {
+			if orgs[i].ID != orgID && slices.Contains(orgs[i].EmailDomainList(), d) {
+				return fmt.Errorf("%w: %s", ErrEmailDomainTaken, d)
+			}
 		}
-		for _, d := range domains {
-			if slices.Contains(o.EmailDomainList(), d) {
+		for i := range schools {
+			if schools[i].OrganizationID != orgID && slices.Contains(schools[i].EmailDomainList(), d) {
 				return fmt.Errorf("%w: %s", ErrEmailDomainTaken, d)
 			}
 		}
 	}
 	return nil
+}
+
+// UpdateSchoolInput は学校のメールのドメインと契約の更新（SOCAIAGENT-989）。nil の項目は変えない。
+type UpdateSchoolInput struct {
+	EmailDomains *[]string
+	// Plan の空文字は未設定（学園の契約を引き継ぐ）に戻す。
+	Plan              *string
+	ContractStartDate *string
+	ContractEndDate   *string
+}
+
+// UpdateSchool は学校のメールのドメインと契約を保存する。学園の保存と同じロックの中で、
+// 最新の学校の行に値を入れ、ドメインが別の学園と重ならないことを確かめてから保存する。学校が無ければ ErrSchoolNotFound。
+func (s *OrganizationService) UpdateSchool(ctx context.Context, id uint, input UpdateSchoolInput) (*models.School, error) {
+	var domains *string
+	if input.EmailDomains != nil {
+		d, err := normalizeEmailDomains(*input.EmailDomains)
+		if err != nil {
+			return nil, err
+		}
+		domains = &d
+	}
+	school, err := s.repo.UpdateSchoolLocked(ctx, id, func(sc *models.School, orgs []models.Organization, schools []models.School) error {
+		if input.Plan != nil {
+			plan := strings.TrimSpace(*input.Plan)
+			switch {
+			case plan == "":
+				sc.Plan = nil
+			case validOrgPlan(plan):
+				sc.Plan = &plan
+			default:
+				return ErrInvalidOrgPlan
+			}
+		}
+		start, end, err := resolveContractDates(sc.ContractStartDate, sc.ContractEndDate, input.ContractStartDate, input.ContractEndDate)
+		if err != nil {
+			return err
+		}
+		sc.ContractStartDate, sc.ContractEndDate = start, end
+		if domains == nil {
+			return nil
+		}
+		sc.EmailDomains = *domains
+		return checkEmailDomainConflicts(sc.OrganizationID, sc.EmailDomainList(), orgs, schools)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if school == nil {
+		return nil, ErrSchoolNotFound
+	}
+	return school, nil
 }
 
 // FindByEmailDomain はメールのドメインを email_domains に持つ学園を返す。無ければ nil（SOCAIAGENT-987）。
@@ -493,18 +556,87 @@ func (s *OrganizationService) AssignUserToDefaultOrganization(userID uint, asAdm
 	return err
 }
 
-// ResolveByEmail はメールアドレスのドメインから学園を返す（SOCAIAGENT-988）。一致が無い・無効な学園なら nil。
-// 988 では学園のドメインだけを見る（学校のドメインは SOCAIAGENT-989 で足す）。
-func (s *OrganizationService) ResolveByEmail(ctx context.Context, email string) (*models.Organization, error) {
+// ResolveByEmail はメールアドレスのドメインから学園と学校を返す（SOCAIAGENT-988・989）。
+//   - 学校のドメインに1校だけ一致したら、その学校と学園
+//   - 複数校に一致したら学園だけ（学校は決められない）
+//   - 学校に一致が無ければ、学園のドメインに一致した学園
+//
+// 無効（disabled）な学校・学園は一致扱いにしない。一致が無ければ nil, nil, nil。
+func (s *OrganizationService) ResolveByEmail(ctx context.Context, email string) (*models.Organization, *models.School, error) {
 	at := strings.LastIndex(email, "@")
 	if at < 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
-	org, err := s.FindByEmailDomain(ctx, email[at+1:])
+	domain, err := normalizeEmailDomain(email[at+1:])
+	if err != nil {
+		return nil, nil, nil // ドメインの形でなければ、どの学園にも一致しない
+	}
+	schools, err := s.repo.ListSchoolsWithEmailDomains(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	var matched []models.School
+	for _, sc := range schools {
+		if sc.Status != models.SchoolStatusDisabled && slices.Contains(sc.EmailDomainList(), domain) {
+			matched = append(matched, sc)
+		}
+	}
+	if len(matched) > 0 {
+		org, err := s.repo.FindByID(matched[0].OrganizationID)
+		if err != nil {
+			return nil, nil, err
+		}
+		// 学校のドメインは学園をまたいで重ならない（保存時に検査）。万一またいでいたら、決められないので一致なしにする
+		sameOrg := !slices.ContainsFunc(matched, func(sc models.School) bool { return sc.OrganizationID != matched[0].OrganizationID })
+		if org != nil && org.Status != models.OrgStatusDisabled && sameOrg {
+			if len(matched) == 1 {
+				return org, &matched[0], nil
+			}
+			return org, nil, nil
+		}
+		if !sameOrg {
+			return nil, nil, nil
+		}
+	}
+	org, err := s.FindByEmailDomain(ctx, domain)
 	if err != nil || org == nil || org.Status == models.OrgStatusDisabled {
-		return nil, err
+		return nil, nil, err
 	}
-	return org, nil
+	return org, nil, nil
+}
+
+// EffectivePlan は学校の契約を優先し、無い・使えない（未設定・不正・期限切れ）ときは学園の契約で決める（SOCAIAGENT-989）。
+// school が nil（学校が未確定）なら学園の契約。契約の機能行列（entitlement の matrix）は変えない。
+func EffectivePlan(school *models.School, org *models.Organization) entitlement.PlanID {
+	if school == nil {
+		return entitlement.PlanForContract(org.Plan, org.ContractEndDate)
+	}
+	return entitlement.EffectivePlan(school.Plan, school.ContractEndDate, org.Plan, org.ContractEndDate)
+}
+
+// UserPlan は利用者の有効なプランを返す。学校が決まっていれば学校の契約を優先し、学校が取れない・失敗したときは
+// 学園の契約にする。学園が取れなければエラー（呼び出し側は fail-closed の free にする）。
+func (s *OrganizationService) UserPlan(ctx context.Context, orgID, userID uint) (entitlement.PlanID, error) {
+	org, err := s.repo.FindByID(orgID)
+	if err != nil {
+		return entitlement.PlanFree, err
+	}
+	if org == nil {
+		return entitlement.PlanFree, ErrOrganizationNotFound
+	}
+	var school *models.School
+	if userID != 0 {
+		if school, err = s.repo.FindUserSchool(ctx, userID); err != nil {
+			// 学校の契約が free で学園が上位のとき、取得失敗で上位プランを返さないよう fail-closed にする
+			log.Printf("[Entitlement] 学校の取得に失敗したので free にします: user_id=%d err=%v", userID, err)
+			return entitlement.PlanFree, err
+		}
+	}
+	// 学園をまたいだ school_id は使わない（自己申告から解決される school_id を信用しすぎない, #1675）
+	if school != nil && school.OrganizationID != orgID {
+		school = nil
+	}
+	return EffectivePlan(school, org), nil
 }
 
 // MoveUserFromDefault は既定組織にいる利用者を学園へ移す（SOCAIAGENT-988）。移さなかったら false。
@@ -566,4 +698,38 @@ func FormatOrgError(err error) string {
 		return ""
 	}
 	return fmt.Sprintf("%v", err)
+}
+
+// HostHasEmailDomains は学園、または配下の有効な学校にメールのドメインが設定されているか（J6の判定用）。
+func (s *OrganizationService) HostHasEmailDomains(ctx context.Context, org *models.Organization) (bool, error) {
+	if len(org.EmailDomainList()) > 0 {
+		return true, nil
+	}
+	schools, err := s.repo.ListSchoolsWithEmailDomains(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, sc := range schools {
+		if sc.OrganizationID == org.ID && sc.Status != models.SchoolStatusDisabled {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// AdminPlan は管理者・職員の担当校のうち最も高い有効なプランを返す（SOCAIAGENT-989）。
+// 担当校の有効プラン = 学校の有効な契約 → 学園 → free。担当校が0件（システム管理者）は学園の契約。
+// 担当校は学園をまたげない（#1675）ので、org と学園が違う学校は数えない（またいでいたら学園の契約では判定せず free 扱い）。
+func AdminPlan(org *models.Organization, schools []models.School) entitlement.PlanID {
+	if len(schools) == 0 {
+		return EffectivePlan(nil, org)
+	}
+	best := entitlement.PlanFree
+	for i := range schools {
+		if schools[i].OrganizationID != org.ID {
+			continue
+		}
+		best = entitlement.HigherPlan(best, EffectivePlan(&schools[i], org))
+	}
+	return best
 }

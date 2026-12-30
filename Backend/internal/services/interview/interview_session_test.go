@@ -388,3 +388,58 @@ func TestListSessionsForOwner_OmitsStudentName(t *testing.T) {
 	}
 	assert.Empty(t, repo.lastStudentName)
 }
+
+// racingStartRepo は StartSession が状態を読んだ直後に、別リクエストの FinishSession が finished を保存した状況を作る（SOCAIAGENT-1060）。
+// MarkStartedIfNotFinished は本物と同じく finished の行を更新しない。
+type racingStartRepo struct {
+	*sessionRepoStub
+	racing bool
+}
+
+func (r *racingStartRepo) FindByID(id uint) (*models.InterviewSession, error) {
+	s, err := r.sessionRepoStub.FindByID(id)
+	if err != nil {
+		return nil, err
+	}
+	snapshot := *s
+	if r.racing {
+		s.Status = "finished"
+	}
+	return &snapshot, nil
+}
+
+func (r *racingStartRepo) MarkStartedIfNotFinished(_ context.Context, id uint, startedAt time.Time) (bool, error) {
+	s := r.sessions[id]
+	if s.Status == "finished" {
+		return false, nil
+	}
+	s.Status = "in_progress"
+	s.StartedAt = &startedAt
+	return true, nil
+}
+
+func TestStartSession_DoesNotRevertConcurrentFinish(t *testing.T) {
+	t.Parallel()
+
+	repo := &racingStartRepo{sessionRepoStub: newSessionRepoStub(&models.InterviewSession{ID: 1, UserID: 10, Status: "ready"}), racing: true}
+	svc := NewInterviewService(repo, nil, nil, nil, nil, nil, nil)
+
+	_, err := svc.StartSession(10, 1)
+
+	assert.ErrorIs(t, err, shared.ErrSessionFinished)
+	assert.Equal(t, "finished", repo.sessions[1].Status, "終了を in_progress に戻さない")
+	assert.Equal(t, 0, repo.updateCalls, "全体保存はしない")
+}
+
+func TestStartSession_StartsReadySession(t *testing.T) {
+	t.Parallel()
+
+	repo := &racingStartRepo{sessionRepoStub: newSessionRepoStub(&models.InterviewSession{ID: 1, UserID: 10, Status: "ready"})}
+	svc := NewInterviewService(repo, nil, nil, nil, nil, nil, nil)
+
+	resp, err := svc.StartSession(10, 1)
+
+	assert.NoError(t, err)
+	assert.Equal(t, "in_progress", resp.Status)
+	assert.Equal(t, "in_progress", repo.sessions[1].Status)
+}

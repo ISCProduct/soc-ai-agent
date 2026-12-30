@@ -15,4 +15,5 @@ func SetupESRoutes(api *echo.Group, esRewriteController *escontrollers.ESRewrite
 	es := api.Group("/es", echoGuestAIRateLimit(), EchoOptionalUserAuth(userSecret, access, orgs))
 	es.POST("/rewrite", esRewriteController.Rewrite, budget.Immediate)
 	es.POST("/review", esReviewController.Review, budget.Immediate)
+	es.POST("/review/stream", esReviewController.ReviewStream, budget.Immediate)
 }

@@ -14,7 +14,7 @@ import { useInterviewClock } from './useInterviewClock'
 import { useInterviewReport, SCORE_COMPARISON_URL } from './useInterviewReport'
 import { useInterviewTurns } from './useInterviewTurns'
 import { createInterviewRealtime, type InterviewRealtime } from './useInterviewRealtime'
-import { resolveFinishOutcomeMessage } from '../finishOutcome'
+import { NO_ANSWER_REPORT_MESSAGE, resolveFinishOutcomeMessage } from '../finishOutcome'
 import {
   nextSttFailStreak,
   shouldEnterTextContinue,
@@ -78,6 +78,9 @@ export function useInterviewSession({
   const [scoresBefore, setScoresBefore] = useState<WeightScore[] | null>(null)
   /** 面接終了API(finishSession)が失敗したかどうか。true の間はレポート画面に再試行UIを出す(#1015) */
   const [finishFailed, setFinishFailed] = useState(false)
+  /** 終了の再試行(retryFinish)の実行中か。二重押下を防ぐ（SOCAIAGENT-1064） */
+  const [finishRetrying, setFinishRetrying] = useState(false)
+  const finishRetryingRef = useRef(false)
   /**
    * 発話を書き起こしへ保存できなかったか。true の間は面接画面・レポート画面に警告を出す(#1476)。
    * 発話はサーバーが /start-turn・/turn の中で保存し、失敗を応答の utterance_save_failed で返す(#1969)。
@@ -104,6 +107,12 @@ export function useInterviewSession({
    * 「完了する」と時間切れが重なった場合も含め、1回の面接で終了処理を1回だけにする。次の参加で戻す。
    */
   const stoppingRef = useRef(false)
+  /**
+   * 参加処理の世代（SOCAIAGENT-1060）。参加・終了・アンマウントで進める。
+   * 「接続中...」の間に終了すると、裏で続く参加処理が後から面接画面へ戻してしまうため、
+   * handleJoin は各 await の後でこの値が変わっていないかを見て、変わっていたら中止する。
+   */
+  const joinGenerationRef = useRef(0)
   // 実験フラグがオンの面接だけ会話 Realtime を使う。オフなら null のまま Turn を使う。
   const realtimeRef = useRef<InterviewRealtime | null>(null)
   const realtimeAudioRef = useRef<HTMLAudioElement | null>(null)
@@ -132,7 +141,14 @@ export function useInterviewSession({
     reportFailedByServer, setReportFailedByServer, reportStartedAt, reportRetryError, setReportRetryError,
     emailSending, emailSent, emailError, scoresAfter, stopReportPolling,
     startReportPolling, retryReportPolling, sendReportEmail, resetReportState,
-  } = useInterviewReport({ session, user })
+  } = useInterviewReport({
+    session,
+    user,
+    onNotFinished: () => {
+      setFinishFailed(true)
+      setErrorMessage(resolveFinishOutcomeMessage({ finishFailed: true, forced: false }))
+    },
+  })
   const {
     inFlightTurnRef, startTurnSettledRef, historyRef, companyContextRef, companyContextGenerationRef,
     doStartTurn, sendTurn, sendTurnText,
@@ -218,7 +234,35 @@ export function useInterviewSession({
   useEffect(() => { userRef.current = user }, [user])
 
   // Cleanup on unmount
-  useEffect(() => () => cleanupConnection(true), [])
+  // 参加処理の応答待ち中に離れても、作成済みのセッションが in_progress のまま残らないよう keepalive で終了する
+  // （終了処理中は handleStop に任せる。pagehide と同様、冪等な終了APIなので二重送信は無害。SOCAIAGENT-1060）
+  useEffect(() => () => {
+    joinGenerationRef.current++
+    const currentSession = sessionRef.current
+    const currentUser = userRef.current
+    if (currentSession && currentUser && !stoppingRef.current) {
+      interviewApi.finishSessionKeepalive(currentSession.id, currentUser.user_id)
+    }
+    cleanupConnection(true)
+  }, [])
+
+  // ページを離れる（リロード・タブを閉じる・戻る）と面接が in_progress のまま残り、同時面接の枠を塞ぐ。
+  // 面接中だけ、離れる瞬間に終了APIを keepalive で送る（SOCAIAGENT-1061）。終了処理中なら handleStop に任せる。
+  useEffect(() => {
+    if (status !== 'connected') return
+    let sentSessionId: number | null = null
+    const onPageHide = (event: PageTransitionEvent) => {
+      // bfcache に入るだけ（persisted=true）なら戻ったとき面接が続くので終了しない。取りこぼしは定期処理が閉じる
+      if (event.persisted) return
+      const currentSession = sessionRef.current
+      const currentUser = userRef.current
+      if (stoppingRef.current || !currentSession || !currentUser || sentSessionId === currentSession.id) return
+      sentSessionId = currentSession.id
+      interviewApi.finishSessionKeepalive(currentSession.id, currentUser.user_id)
+    }
+    window.addEventListener('pagehide', onPageHide)
+    return () => window.removeEventListener('pagehide', onPageHide)
+  }, [status])
 
   // Auto-scroll transcript
   useEffect(() => {
@@ -267,9 +311,29 @@ export function useInterviewSession({
     handleJoin()
   }
 
+  /**
+   * 画面がもう持っていないセッションをサーバー上で終了させる。失敗は握り、短く2回まで再試行する
+   * （FinishSession は冪等）。それでも失敗した in_progress は定期処理（CloseStaleSessions）が閉じる。
+   * ready のまま残った行（開始前に中止して終了も失敗）は定期処理の対象外だが、枠は取っていないので残るだけ。SOCAIAGENT-1060
+   */
+  const finishAbandonedSession = async (sessionId: number, userId: number) => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 500))
+      try {
+        await interviewApi.finishSession(sessionId, userId)
+        return
+      } catch { /* 再試行する */ }
+    }
+  }
+
   const handleJoin = async () => {
     if (!user) return
+    const joinGeneration = ++joinGenerationRef.current
+    const aborted = () => joinGeneration !== joinGenerationRef.current
     stoppingRef.current = false
+    // 前回のセッションを、接続中の終了（handleStop）やレポートの再試行が拾わないようにする（SOCAIAGENT-1060）
+    sessionRef.current = null
+    setSession(null)
     companyContextGenerationRef.current++
     setErrorMessage(null)
     setTurnFailed(false)
@@ -279,6 +343,8 @@ export function useInterviewSession({
     setScoresBefore(null)
     setVideoUploadStatus('idle'); setVideoUploadProgress(0); setVideoSizeWarning(null)
     setFinishFailed(false)
+    finishRetryingRef.current = false
+    setFinishRetrying(false)
     setVoiceDegradeReason(null)
     setTextContinueMode(false)
     sttFailStreakRef.current = 0
@@ -292,7 +358,6 @@ export function useInterviewSession({
     // 前回の面接でハングしたターンを次の終了処理が待ち続けないよう、参加時に捨てる
     inFlightTurnRef.current = Promise.resolve()
     startTurnSettledRef.current = Promise.resolve()
-    media.setMicEnabled(true); media.setCameraEnabled(true)
     historyRef.current = []
     companyContextRef.current = { reading: '', readingResolved: false }
 
@@ -305,21 +370,34 @@ export function useInterviewSession({
         }
         await aiAudioCtxRef.current.resume()
       } catch { /* 非対応環境は無視 */ }
+      if (aborted()) return
 
       const stream = await media.ensureStream()
+      if (aborted()) return
+      // 取得の後に戻す。前に戻すと、ここで新しく取ったストリームには効かない（SOCAIAGENT-1059）
+      media.enableAllTracks(stream)
 
       const nextGender = getNextAvatarGender()
       setAvatarGender(nextGender)
       const created = await interviewApi.createSession(user.user_id, 'ja', nextGender)
+      if (aborted()) {
+        // 終了（handleStop）はこのセッションを知らないので、ここで閉じる
+        void finishAbandonedSession(created.id, user.user_id)
+        return
+      }
       sessionRef.current = created
       setSession(created)
+      // ここから先の中止では閉じない。終了処理（handleStop）がこのセッションを拾い、
+      // 応答待ちのターンを待ってから終了APIを呼ぶ（先に閉じるとレポートが最後の回答抜きで作られる。#1476）
       await interviewApi.startSession(created.id, user.user_id)
+      if (aborted()) return
       let experiment = false
       try {
         experiment = (await interviewApi.getRealtimeSessionInfo()).realtime_experiment
       } catch {
         experiment = false
       }
+      if (aborted()) return
       // 割り込みは Turn のみ。接続済み画面へ切り替える前に実験経路を確定する。
       setRealtimeMode(experiment && !!stream)
       setStatus('connected')
@@ -358,15 +436,30 @@ export function useInterviewSession({
         await doStartTurn(created.id, user.user_id)
       }
     } catch (error: unknown) {
+      // 中止済みの参加処理は、終了後の画面や次の参加を書き換えない（SOCAIAGENT-1060）
+      if (aborted()) return
       setStatus('error')
       setErrorMessage(parseMediaError(error))
       cleanupConnection()
     }
   }
 
+  /**
+   * エラー画面の「再接続する」（SOCAIAGENT-1061）。元のセッションを閉じてから参加し直す。
+   * そのまま参加すると元のセッションが in_progress のまま残り、枠を塞ぐ。閉じられなくても参加は続ける。
+   */
+  const handleReconnect = async () => {
+    const previous = sessionRef.current
+    const currentUser = userRef.current
+    if (previous && currentUser) await finishAbandonedSession(previous.id, currentUser.user_id)
+    await handleJoin()
+  }
+
   const handleStop = async (forced = false, limitReached = false) => {
     if (stoppingRef.current) return
     stoppingRef.current = true
+    // 接続中の参加処理を中止させる（SOCAIAGENT-1060）
+    joinGenerationRef.current++
     discardBargeInRecording()
     audioGenerationRef.current++
     stopAudioPlayback()
@@ -377,10 +470,21 @@ export function useInterviewSession({
     const currentSession = sessionRef.current
     const currentUser = userRef.current
     if (!currentUser || !currentSession) {
+      // セッションが無い(接続中など)ならレポートは作られない。待ちにせず選択画面へ戻す
+      setFinishFailed(false)
+      setReportStatus('idle')
+      setErrorMessage(null)
+      setStatus('selection')
+      return
+    }
+
+    // 接続エラーのまま回答が1件も無ければ、レポートは作られない。終了だけして待たせない（SOCAIAGENT-1061）
+    if (status === 'error' && !utterances.some((u) => u.role === 'user')) {
+      void finishAbandonedSession(currentSession.id, currentUser.user_id)
       setFinishFailed(false)
       setStatus('finished')
-      setReportStatus('pending')
-      setErrorMessage(resolveFinishOutcomeMessage({ finishFailed: false, forced, limitReached }))
+      setReportStatus('idle')
+      setErrorMessage(NO_ANSWER_REPORT_MESSAGE)
       return
     }
 
@@ -442,10 +546,12 @@ export function useInterviewSession({
       await interviewApi.finishSession(currentSession.id, currentUser.user_id)
     } catch {
       if (!isStaleStop()) {
-        // 終了APIの失敗を握りつぶさず、レポート画面にエラーと再試行手段を出す(#1015)
+        // 終了APIの失敗を握りつぶさず、レポート画面にエラーと再試行手段を出す(#1015)。
+        // 生成ジョブは入っていないので、ポーリングは終了の再試行が成功してから始める（SOCAIAGENT-1064）
         setFinishFailed(true)
         setErrorMessage(resolveFinishOutcomeMessage({ finishFailed: true, forced, limitReached }))
       }
+      return
     }
     if (!isStaleStop()) {
       // ポーリングは終了API（=レポート生成のキュー投入）の後に始める。
@@ -458,14 +564,28 @@ export function useInterviewSession({
   const retryFinish = async () => {
     const currentSession = sessionRef.current
     const currentUser = userRef.current
-    if (!currentSession || !currentUser) return
+    if (!currentSession || !currentUser || finishRetryingRef.current) return
+    finishRetryingRef.current = true
+    setFinishRetrying(true)
+    // 待ちのあいだに「もう一度練習する」と世代が進む。遅れた結果で新しい面接を書き換えない（SOCAIAGENT-1064）
+    const generation = companyContextGenerationRef.current
+    const isStale = () => generation !== companyContextGenerationRef.current
     try {
       await interviewApi.finishSession(currentSession.id, currentUser.user_id)
+      if (isStale()) return
       setFinishFailed(false)
       setErrorMessage(null)
+      // 終了できた＝生成ジョブが入ったので、ここからレポートを待つ（SOCAIAGENT-1064）
+      startReportPolling(currentSession.id, currentUser.user_id)
     } catch {
+      if (isStale()) return
       setFinishFailed(true)
       setErrorMessage(resolveFinishOutcomeMessage({ finishFailed: true, forced: false }))
+    } finally {
+      if (!isStale()) {
+        finishRetryingRef.current = false
+        setFinishRetrying(false)
+      }
     }
   }
 
@@ -519,6 +639,7 @@ export function useInterviewSession({
     scoresBefore,
     scoresAfter,
     finishFailed,
+    finishRetrying,
     utteranceSaveFailed,
     voiceDegradeText: voiceDegradeBannerText(voiceDegradeReason),
     textContinueMode,
@@ -534,6 +655,7 @@ export function useInterviewSession({
     transcriptEndRef,
     handleJoin,
     handleJoinWithConsent,
+    handleReconnect,
     handleStop,
     startRecording: () => {
       if (stoppingRef.current) return

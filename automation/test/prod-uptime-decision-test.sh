@@ -156,8 +156,20 @@ else
 fi
 ran=$((ran + 1))
 
+# 稼働中だけ有効な監視アラームの接頭辞が terraform と一致する(SOCAIAGENT-1067)。
+# ずれると停止中に誤報が出る、または起動後も監視が無効のまま残る。
+ALARMS_TF="$(dirname "$0")/../../infra/terraform/environments/prod/alarms.tf"
+if grep -q 'uptime_alarm_prefix = "${var.project_name}-uptime-"' "$ALARMS_TF" \
+  && [ "$(grep -c -- '--alarm-name-prefix "${PROJECT_NAME}-uptime-"' "$WORKFLOW")" = 2 ]; then
+  echo "ok   監視アラームの接頭辞が terraform とワークフロー(無効化・有効化)で一致する(静的確認)"
+else
+  echo "NG   監視アラームの接頭辞が terraform とワークフローで一致しません"
+  fail=1
+fi
+ran=$((ran + 1))
+
 # 関数名の打ち間違い等でケースが丸ごと実行されないまま PASS になるのを防ぐ
-EXPECTED_CASES=28
+EXPECTED_CASES=29
 if [ "$ran" != "$EXPECTED_CASES" ]; then
   echo "NG   実行されたケースが $ran 件。想定は $EXPECTED_CASES 件(ケースの追加時は EXPECTED_CASES も更新すること)"
   fail=1
