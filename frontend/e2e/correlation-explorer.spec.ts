@@ -73,7 +73,7 @@ test('PC: keyboard selection, close focus, expansion and a textual relationship 
   expect(await helpTriangleRotation()).toBe('90deg')
   await expect(businessHelp).toContainText('この図では、どちらの会社が商品やサービスを提供したかは分かりません。')
   await expect(capitalHelp).toHaveCount(0)
-  await page.getByRole('tab', { name: '親会社・子会社' }).click()
+  await page.getByRole('tab', { name: '資本関係' }).click()
   await help.click()
   await expect(capitalHelp).not.toBeVisible()
   expect(await helpTriangleRotation()).toBe('none')
@@ -87,7 +87,7 @@ test('PC: keyboard selection, close focus, expansion and a textual relationship 
   const relationshipsHeading = detail.getByRole('heading', { name: '会社同士のつながり' })
   const relationshipLabel = detail.getByText('親会社', { exact: true }).first()
   const relationshipName = relationshipLabel.locator('..').getByText('青葉テクノロジー', { exact: true })
-  const relationshipNote = detail.getByText('事業上の役割や協力内容はまだ登録されていません。', { exact: true }).first()
+  const relationshipNote = detail.getByText('内容は未登録', { exact: true }).first()
   const headingLeft = (await relationshipsHeading.boundingBox())!.x
   const labelBox = (await relationshipLabel.boundingBox())!
   const nameBox = (await relationshipName.boundingBox())!
@@ -344,7 +344,7 @@ test('29 companies stay readable and a company can be selected from the entry sc
   await expect(page.getByRole('textbox', { name: '企業名で検索' })).toBeVisible()
   await page.getByRole('textbox', { name: '企業名で検索' }).fill('青葉テクノロジー')
   await page.getByRole('button', { name: /青葉テクノロジー/ }).click()
-  await expect(page.getByRole('tab', { name: '親会社・子会社' })).toBeVisible()
+  await expect(page.getByRole('tab', { name: '資本関係' })).toBeVisible()
 })
 
 test('back goes from a directly opened diagram to the picker, then home without returning to the diagram', async ({ page }) => {
