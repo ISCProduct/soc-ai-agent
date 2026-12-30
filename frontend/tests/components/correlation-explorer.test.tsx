@@ -14,7 +14,7 @@ const mockFetchCompare = jest.mocked(fetchCorrelationCompare)
 
 test.each([
   { initial: 'capital', mode: 'business', tab: '取引・協力関係', target: 10, name: 'あおば取引先' },
-  { initial: 'business', mode: 'capital', tab: '親会社・子会社', target: 4, name: 'あおばクラウド' },
+  { initial: 'business', mode: 'capital', tab: '資本関係', target: 4, name: 'あおばクラウド' },
 ] as const)('following a company preserves the current $mode tab after switching tabs', async ({ initial, mode, tab, target, name }) => {
   const onFocus = jest.fn()
   const { rerender } = render(<CorrelationExplorer companyId={1} initialMode={initial} onFocus={onFocus} />)
@@ -61,8 +61,8 @@ test.each([true, false])('details limit relationships and reveal comparisons on 
     fireEvent.click(screen.getByRole('button', { name: '残りのつながりを見る（1件）' }))
     expect(relationships.getByText('あおば保守')).toBeInTheDocument()
     // develop（根拠の確認状態と出典）の表示が、一覧の形でも残ること
-    expect(relationships.getAllByText('根拠未確認').length).toBeGreaterThan(0)
-    expect(relationships.getByText('公開資料で確認済み')).toBeInTheDocument()
+    expect(relationships.getAllByText('○ 根拠未確認').length).toBeGreaterThan(0)
+    expect(relationships.queryByText('公開資料で確認済み')).not.toBeInTheDocument()
     expect(relationships.getByText('青葉クラウドは青葉保守を子会社として紹介しています。')).toBeInTheDocument()
     expect(relationships.getByRole('link', { name: '出典: 企業公式資料 / 会社概要（2026年12月1日時点）' })).toHaveAttribute('href', 'https://example.com/evidence')
     fireEvent.click(screen.getByRole('button', { name: 'つながりを折りたたむ' }))
@@ -96,8 +96,8 @@ test('business details retain verification and source evidence', () => {
   map.business_edges[0] = { ...map.business_edges[0], verification_status: 'verified', source_title: '企業公式資料', source_url: 'https://example.com/business', source_excerpt: '共同の保守業務' }
   map.business_edges.push({ ...map.business_edges[0], id: 2, from_id: 2, verification_status: 'legacy', source_title: undefined, source_url: undefined, source_excerpt: undefined })
   render(<CompanyDetails node={map.nodes[0]} map={map} mode="business" onClose={jest.fn()} onFocus={jest.fn()} />)
-  expect(screen.getByText('公開資料で確認済み')).toBeInTheDocument()
-  expect(screen.getByText('根拠未確認')).toBeInTheDocument()
+  expect(screen.queryByText('公開資料で確認済み')).not.toBeInTheDocument()
+  expect(screen.getByText('○ 根拠未確認')).toBeInTheDocument()
   expect(screen.getByText('共同の保守業務')).toBeInTheDocument()
   expect(screen.getByRole('link', { name: '出典: 企業公式資料' })).toHaveAttribute('href', 'https://example.com/business')
 })
@@ -138,7 +138,7 @@ test('shows the business limit only on the business tab', async () => {
   render(<CorrelationExplorer companyId={1} initialMode="business" onFocus={jest.fn()} />)
   expect(await screen.findByText('表示上限のため一部の取引・協力先を省略しています。')).toBeInTheDocument()
   screen.getByRole('tabpanel').scrollTo = jest.fn()
-  fireEvent.click(screen.getByRole('tab', { name: '親会社・子会社' }))
+  fireEvent.click(screen.getByRole('tab', { name: '資本関係' }))
   expect(screen.queryByText('表示上限のため一部の取引・協力先を省略しています。')).not.toBeInTheDocument()
 })
 
@@ -203,7 +203,7 @@ test('mobile details explain the relationship, compare actual businesses and ret
   render(<CorrelationExplorer companyId={1} onFocus={jest.fn()} />)
   fireEvent.click(await screen.findByRole('button', { name: 'あおばクラウドの情報を見る' }))
   const sheet = await screen.findByRole('dialog')
-  expect(within(sheet).getAllByText(/事業上の役割や協力内容はまだ登録/)).toHaveLength(2)
+  expect(within(sheet).getAllByText(/内容は未登録/)).toHaveLength(2)
   fireEvent.click(within(sheet).getByRole('button', { name: '起点の企業と比較する' }))
   expect(await within(sheet).findByRole('heading', { name: '青葉テクノロジー', level: 4 })).toBeInTheDocument()
   expect(within(sheet).getByRole('link', { name: '企業詳細を見る' })).toHaveAttribute('href', '/company/4')

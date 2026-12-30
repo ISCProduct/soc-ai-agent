@@ -42,7 +42,7 @@ export interface CompanyDetailViewProps {
 }
 
 /**
- * 選択企業の詳細（基本情報 / 資本関連図 / ビジネス関連図）。
+ * 選択企業の詳細（基本情報 / 資本関係 / 取引・協力関係）。
  */
 export default function CompanyDetailView({
   company,
@@ -116,8 +116,8 @@ export default function CompanyDetailView({
               <Box sx={{ borderBottom: 1, borderColor: 'divider', mb: 3 }}>
                 <Tabs value={detailTab} onChange={(_e, newValue: number) => onDetailTabChange(newValue)}>
                   <Tab label="基本情報" {...tabA11yProps(DETAIL_TABS_ID, 0)} />
-                  <Tab label="資本関連図" {...tabA11yProps(DETAIL_TABS_ID, 1)} />
-                  <Tab label="ビジネス関連図" {...tabA11yProps(DETAIL_TABS_ID, 2)} />
+                  <Tab label="資本関係" {...tabA11yProps(DETAIL_TABS_ID, 1)} />
+                  <Tab label="取引・協力関係" {...tabA11yProps(DETAIL_TABS_ID, 2)} />
                 </Tabs>
               </Box>
 
@@ -196,7 +196,7 @@ export default function CompanyDetailView({
                 )}
               </TabPanel>
 
-              {/* タブ1: 資本関連図 */}
+              {/* タブ1: 資本関係 */}
               <TabPanel idPrefix={DETAIL_TABS_ID} value={1} selectedValue={detailTab}>
                 <CompanyRelationDiagram
                   companyId={company.id}
@@ -208,7 +208,7 @@ export default function CompanyDetailView({
                 />
               </TabPanel>
 
-              {/* タブ2: ビジネス関連図 */}
+              {/* タブ2: 取引・協力関係 */}
               <TabPanel idPrefix={DETAIL_TABS_ID} value={2} selectedValue={detailTab}>
                 <CompanyRelationDiagram
                   companyId={company.id}
