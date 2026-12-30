@@ -16,7 +16,7 @@ numpy>=1.26.4,<3.0
 # openai SDK 2.x 系（litellm との両立）
 openai>=3.68.0,<4.0
 # /metrics 公開（#1186）
-prometheus-fastapi-instrumentator==8.1.0
+prometheus-fastapi-instrumentator==8.1.1
 # エラートラッキング（#1185）。DSN 未設定時は起動時に何もしない。
 # extras は付けない。CI が本ファイルを -c constraints としても使うため、
 # pip が "Constraints cannot have extras" で落ちる（rag-tests.yml）。
