@@ -263,7 +263,7 @@ resource "aws_cloudwatch_metric_alarm" "discord_lambda_errors" {
   threshold           = 0
   dimensions          = { FunctionName = aws_lambda_function.discord.function_name }
   treat_missing_data  = "notBreaching"
-  alarm_description   = "Discord Lambda（本番の起動トリガー・リマインド・アラーム中継）が失敗した。ログ /aws/lambda/${var.project_name}-discord の [Scheduler] / [Reminder] / [Alarm] 行を見る"
+  alarm_description   = "Discord Lambda（本番の起動トリガー・リマインド・アラーム中継）が失敗した。ログ /aws/lambda/${var.project_name}-discord の [Scheduler] / [Reminder] / [Alarm] 行を見る。Runbook: ${local.runbook_url}#site-down"
   alarm_actions       = [aws_sns_topic.alarms.arn]
   ok_actions          = [aws_sns_topic.alarms.arn]
   tags                = local.tags

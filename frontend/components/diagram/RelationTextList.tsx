@@ -32,7 +32,7 @@ type Props = {
  * 図は視覚とマウス前提なので、読み上げ・キーボードの利用者にも同じ情報を別経路で渡す。
  */
 export function RelationTextList({ edges, companyCount, getCompanyName, onSelectCompany, focusCompanyId, listMaxHeight = 220 }: Props) {
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(true)
   const listId = useId()
   const summary = `${companyCount}社・${edges.length}件の関係`
 
