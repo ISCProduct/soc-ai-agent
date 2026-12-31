@@ -2,21 +2,23 @@
 # terraform apply の事前/事後確認（読み取りのみ。AWS・tfvars を書き換えない。--write 除く）
 #
 # 使い方:
-#   infra/scripts/tf-preflight.sh <prod|staging> [--post] [--tfvars FILE] [--write]
+#   infra/scripts/tf-preflight.sh <prod|staging> [--post] [--tfvars FILE] [--write] [--skip-deploy-check]
 #     既定      apply 前。稼働中の image/desiredCount と tfvars を比較し、差分があれば非0
 #     --post    apply 後。稼働中タスク定義の image が ECR に在るか、running==desired かだけ確認
 #     --tfvars  比較する tfvars（既定: infra/terraform/environments/<env>/terraform.tfvars）
 #     --write   差分を --tfvars のファイルへ書き込む（worktree 側のコピー専用。メイン作業ツリーには使わない）
+#     --skip-deploy-check  Deploy 実行中の確認を飛ばす（plan だけの PR 用。apply する前には使わない）
 # 終了コード: 0=問題なし / 1=問題あり / 2=使い方の誤り
 # 手順: docs/wiki/terraform-apply-runbook.md
 set -uo pipefail
 
 ENV_NAME="${1:-}"; shift || true
-POST=0; WRITE=0; TFVARS=""
+POST=0; WRITE=0; TFVARS=""; DEPLOY_CHECK=1
 while [ $# -gt 0 ]; do
   case "$1" in
     --post) POST=1 ;;
     --write) WRITE=1 ;;
+    --skip-deploy-check) DEPLOY_CHECK=0 ;;
     --tfvars) TFVARS="${2:-}"; shift ;;
     *) echo "不明な引数: $1" >&2; exit 2 ;;
   esac
@@ -61,7 +63,7 @@ ecr_has() {
 say "== tf-preflight $ENV_NAME ($([ $POST = 1 ] && echo 事後 || echo 事前)) =="
 
 # 1. Deploy ワークフローが動いていないこと（apply と競合させない）
-if [ $POST = 0 ]; then
+if [ $POST = 0 ] && [ $DEPLOY_CHECK = 1 ]; then
   if n=$(gh run list --workflow Deploy --status in_progress --json databaseId --jq length 2>/dev/null) && \
      q=$(gh run list --workflow Deploy --status queued --json databaseId --jq length 2>/dev/null); then
     if [ "$((n + q))" -gt 0 ]; then bad "Deploy ワークフローが実行中/待機中（$((n + q)) 件）。完了を待つ"; else ok "Deploy ワークフローは動いていない"; fi

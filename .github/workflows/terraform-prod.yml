@@ -31,8 +31,10 @@ on:
 permissions:
   contents: read
 
+# main の run はワークフロー単位では待たせない。まとめて待たせると、承認待ちの古い run がある間は
+# 新しい run が 0 ジョブの pending で止まり、古い run を取り消すジョブも動かない。直列化は apply ジョブで行う
 concurrency:
-  group: terraform-prod-${{ github.event_name == 'pull_request' && github.event.pull_request.number || 'main' }}
+  group: terraform-prod-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
   cancel-in-progress: false
 
 env:
@@ -104,10 +106,12 @@ jobs:
       - name: 稼働中の image / desiredCount に合わせる
         env:
           GH_TOKEN: ${{ github.token }}
+          # PR は plan だけで apply と競合しないので、Deploy の実行中チェックを飛ばす
+          SKIP: ${{ github.event_name == 'pull_request' && '--skip-deploy-check' || '' }}
         run: |
           # 1回目で tfvars のコピーを稼働中の値へ直し、2回目でそれ以外の NG が無いことを確かめる
-          infra/scripts/tf-preflight.sh prod --tfvars "$TF_DIR/terraform.tfvars" --write >/dev/null || true
-          infra/scripts/tf-preflight.sh prod --tfvars "$TF_DIR/terraform.tfvars"
+          infra/scripts/tf-preflight.sh prod --tfvars "$TF_DIR/terraform.tfvars" --write $SKIP >/dev/null || true
+          infra/scripts/tf-preflight.sh prod --tfvars "$TF_DIR/terraform.tfvars" $SKIP
 
       - name: plan
         working-directory: ${{ env.TF_DIR }}
@@ -159,9 +163,33 @@ jobs:
           echo "::error::RDS・ECS サービス・ALB・CloudFront・シークレット・S3 バケット・EFS などの作り直し／削除が含まれます。自動の apply はしません"
           exit 1
 
+  # 古い承認待ちの run を取り消す。plan の後に置くのは、後から承認待ちに入った古い run が
+  # 「新しい run がある」と気づいて apply を飛ばせるようにするため
+  supersede:
+    needs: [ready, plan]
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.plan.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    outputs:
+      stale: ${{ steps.supersede.outputs.stale }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - id: supersede
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: infra/scripts/tf-supersede.sh
+
   apply:
-    needs: plan
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.plan.outputs.count != '0' && needs.plan.outputs.danger == 'false'
+    needs: [plan, supersede]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.plan.outputs.count != '0' && needs.plan.outputs.danger == 'false' && needs.supersede.outputs.stale == 'false'
+    concurrency:
+      group: terraform-prod-apply
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 60
     # 承認者(required reviewers)の承認後に始まる。main だけがこの Environment を使える(デプロイブランチの制限)
