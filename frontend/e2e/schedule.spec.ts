@@ -230,7 +230,9 @@ test.describe('選考スケジュール管理フロー', () => {
     await expect(monthHeading).toHaveText(currentMonth)
 
     await today.focus()
-    await page.keyboard.press('ArrowRight')
+    // 月末に → を押すと翌月の表示に切り替わり、today のボタンが消えて判定できないため、月末だけ ← で同じ月の中を移る
+    const isLastDayOfMonth = new Date(_now.getFullYear(), _now.getMonth(), _now.getDate() + 1).getDate() === 1
+    await page.keyboard.press(isLastDayOfMonth ? 'ArrowLeft' : 'ArrowRight')
     await expect(today).not.toBeFocused()
     await page.keyboard.press('Enter')
     await expect(page.getByRole('dialog', { name: 'イベントを追加' })).toBeVisible()
