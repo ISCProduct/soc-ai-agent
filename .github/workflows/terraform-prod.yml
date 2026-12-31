@@ -215,6 +215,13 @@ jobs:
 
       - uses: actions/checkout@v7
 
+      # 「失敗したジョブだけ再実行」では supersede が走り直さないので、apply の直前にも確かめる
+      - name: より新しい run が無いことを確かめる
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: infra/scripts/tf-supersede.sh --check-only
+
       - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
         with:
           terraform_version: ${{ env.TF_VERSION }}
