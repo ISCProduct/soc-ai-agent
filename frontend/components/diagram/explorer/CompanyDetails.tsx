@@ -13,6 +13,14 @@ import { formatAsOf, ratioDisclosure, safeSourceURL, sourceName } from '@/lib/co
 import { askResearchChat, MAX_RESEARCH_QUESTION_LENGTH, ResearchChatError, type ResearchChatAnswer } from '@/lib/company/research-chat'
 import styles from './explorer.module.css'
 import { ListSkeleton } from '@/components/common/ListSkeleton'
+import { stripSourceNote } from '@/lib/relation-labels'
+
+/** 関係の説明文。根拠が確認できていない行では、本文末尾の出所の断定（「出所: 公開情報」）を出さない。 */
+function relationDescription(edge: { description: string; description_known?: boolean; verification_status?: string }): string {
+  if (!edge.description_known || !edge.description.trim()) return '内容は未登録'
+  const text = edge.verification_status === 'verified' ? edge.description : stripSourceNote(edge.description)
+  return text || '内容は未登録'
+}
 
 export function CompanyDetails({ node, map, mode, onClose, onFocus }: {
   node: CorrelationNode; map: CorrelationMap; mode: CorrelationMode; onClose: () => void; onFocus: (id: number) => void
@@ -160,7 +168,7 @@ export function CompanyDetails({ node, map, mode, onClose, onFocus }: {
             </ul>
             {edge.verification_status !== 'verified' && <p className={styles.unverified}>○ 根拠未確認</p>}
             {ratio && <p className={styles.ratio}>{ratio.text}</p>}
-            <p>{edge.description_known && edge.description.trim() ? edge.description : '内容は未登録'}</p>
+            <p>{relationDescription(edge)}</p>
             {edge.source_excerpt && <blockquote className={styles.evidenceExcerpt}>{edge.source_excerpt}</blockquote>}
             {sourceURL && <MuiLink href={sourceURL} target="_blank" rel="noopener noreferrer">出典: {sourceName(edge)}{edge.source_locator ? ` / ${edge.source_locator}` : ''}{formatAsOf(edge.source_as_of) ? `（${formatAsOf(edge.source_as_of)}）` : ''}</MuiLink>}
           </div>
@@ -174,7 +182,7 @@ export function CompanyDetails({ node, map, mode, onClose, onFocus }: {
               {relationshipParty(other)}
             </ul>
             {edge.verification_status !== 'verified' && <p className={styles.unverified}>○ 根拠未確認</p>}
-            <p>{edge.description_known && edge.description.trim() ? edge.description : '内容は未登録'}</p>
+            <p>{relationDescription(edge)}</p>
             {edge.source_excerpt && <blockquote className={styles.evidenceExcerpt}>{edge.source_excerpt}</blockquote>}
             {sourceURL && <MuiLink href={sourceURL} target="_blank" rel="noopener noreferrer">出典: {sourceName(edge)}{edge.source_locator ? ` / ${edge.source_locator}` : ''}{formatAsOf(edge.source_as_of) ? `（${formatAsOf(edge.source_as_of)}）` : ''}</MuiLink>}
           </div>

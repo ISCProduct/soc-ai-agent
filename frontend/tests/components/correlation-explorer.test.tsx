@@ -343,3 +343,14 @@ describe('保有割合の表示（SOCAIAGENT-1003）', () => {
     expect(screen.getByRole('link', { name: '出典: 有価証券報告書（金融庁 EDINET）（2026年6月30日時点）' })).toBeInTheDocument()
   })
 })
+
+test('根拠未確認の行には「(出所: …)」を出さず、確認済みの行は本文をそのまま出す', () => {
+  const map = sampleMap()
+  map.business_edges[0] = { ...map.business_edges[0], verification_status: 'unverified', description: '共同の保守業務（出所: 公開情報）', description_known: true }
+  map.business_edges.push({ ...map.business_edges[0], id: 2, from_id: 2, verification_status: 'verified', description: '資材の調達（出所: 公開情報）' })
+  render(<CompanyDetails node={map.nodes[0]} map={map} mode="business" onClose={jest.fn()} onFocus={jest.fn()} />)
+  expect(screen.getByText('○ 根拠未確認')).toBeInTheDocument()
+  expect(screen.getByText('共同の保守業務')).toBeInTheDocument()
+  expect(screen.queryByText(/共同の保守業務.*出所/)).not.toBeInTheDocument()
+  expect(screen.getByText('資材の調達（出所: 公開情報）')).toBeInTheDocument()
+})

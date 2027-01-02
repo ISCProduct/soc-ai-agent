@@ -83,11 +83,11 @@ export function createDiagramData(
       },
       style: {
         background: isFocusCompany ? UI.flagTint : '#fff',
-        border: `3px solid ${isFocusCompany ? UI.flag : marketColors[marketType]}`,
+        border: isFocusCompany ? `3px solid ${UI.flag}` : `1px solid ${marketColors[marketType]}`,
         borderRadius: '8px',
         padding: '10px',
         minWidth: '200px',
-              },
+      },
     })
   })
 
