@@ -28,6 +28,8 @@ curl -s http://localhost:9000/health
 
 ## 3. ドライラン → 本番移行
 
+移行元を `PersistentClient` で読むので、`requirements-dev.txt` を入れた venv で実行する（本番のイメージの `chromadb-client` では動かない。SOCAIAGENT-1105）。
+
 ```sh
 cd rag
 # venv がある場合
@@ -62,19 +64,8 @@ curl -sG 'http://localhost:9000/vector/status' --data-urlencode 'company=legacyi
 
 Http 側が壊れた・移行失敗時:
 
-1. `rag-review` を止め、`CHROMA_HOST` を空にする（Persistent フォールバック）
-2. 退避した `chroma_db` を `RAG_CHROMA_DATA_DIR`（既定 `/app/chroma_db`）にマウントして再起動
-
-```yaml
-# 一時的な compose override 例
-services:
-  rag-review:
-    environment:
-      - CHROMA_HOST=
-      - RAG_CHROMA_DATA_DIR=/data/chroma_db
-    volumes:
-      - ./backup/chroma_db_YYYYMMDD:/data/chroma_db
-```
+本番のイメージは `chromadb-client` だけを持つので、`CHROMA_HOST` を空にする Persistent フォールバックは使えない（SOCAIAGENT-1105）。
+戻すときは Http 側のまま、退避した `chroma_db` を移行元にして「3. ドライラン → 本番移行」をやり直す（退避データは消さない）。
 
 ## 関連
 

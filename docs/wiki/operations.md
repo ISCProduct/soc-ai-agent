@@ -423,7 +423,9 @@ RAG（Python）の依存は、`RAG Python Tests` の `Dependency audit (pip-audi
 - `forbidden_patterns` は大文字小文字を区別せずに探す（`CHROMA_SERVER_AUTHZ_PROVIDER` なども拾う）。ただし目安で、動的 import などの書き方は拾えない
 - ワークフローのトークンは読み取りだけ（`permissions: contents: read`）
 
-**現在の例外（期限 2026-12-31）:** chromadb 0.6.3 の PYSEC-2026-3813 / 3814 / 3815（Chroma サーバーの HTTP API の認可漏れ・`trust_remote_code` によるコード実行・RBAC のテナント確認漏れ）。修正版がない。RAG の chromadb パッケージはクライアント（`HttpClient`）か埋め込み（`PersistentClient`）として使い、サーバーを動かさない。ただし別コンテナで動かしている `chromadb/chroma:0.6.3`（docker-compose・staging・prod）のサーバーは対象なので、修正版が出たらサーバーのイメージも上げる。
+**現在の例外（期限 2027-03-31）:** orjson の PYSEC-2026-4403〜4406（修正版が未リリース）。
+
+chromadb の PYSEC-2026-3813 / 3814 / 3815 は、本番の依存をクライアント専用の `chromadb-client` にして例外から外した（SOCAIAGENT-1105）。本番の依存に `chromadb` 本体が混ざると、audit ジョブが失敗する。ただし別コンテナで動かしている `chromadb/chroma:0.6.3`（docker-compose・staging・prod）のサーバーは引き続き対象で、pip-audit では見ていないので、修正版が出たらサーバーのイメージを上げる。
 
 ### 面接セッション監視
 

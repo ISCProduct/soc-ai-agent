@@ -106,6 +106,7 @@ from vector_store import (  # noqa: E402, F401
     describe_backend as describe_chroma_backend,
     get_cached_documents,
     get_chroma_client,
+    require_backend,
     get_index_status,
     ping_chroma,
     set_cached_documents,
@@ -207,6 +208,12 @@ async def _trace_id_middleware(request: Request, call_next: Callable) -> Any:
         return response
     finally:
         _trace_id_var.reset(token)
+
+
+@app.on_event("startup")
+def check_chroma_backend() -> None:
+    """繋ぎ先が無いまま起動して、検索が黙って全部失敗するのを防ぐ（SOCAIAGENT-1105）。"""
+    require_backend()
 
 
 @app.on_event("startup")
