@@ -4,20 +4,27 @@ name: RAG Lint
 # どちらが落ちたかを分けて見られるようにする。
 on:
   push:
+    branches: [develop, release, main]
     paths:
       - 'rag/**'
       - '.github/workflows/rag-lint.yml'
-  # PR ではパスで絞らず毎回動かす。必須チェックにしているため、絞ると rag を触らない PR で
-  # 結果が返らず「待機中」のままマージできなくなる。必須でなかった間は、赤いままマージされて
-  # develop が壊れた（#2426 と #2429 の組み合わせ。#2462 で修正）。
+  # 必須チェック名を残すため PR は常に起動し、ジョブ単位で判定する。
   pull_request:
 
 permissions:
   contents: read
 
 jobs:
+  changes:
+    uses: ./.github/workflows/ci-changes.yml
+
   lint:
     name: Lint and type check
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (needs.changes.result != 'success' || !needs.changes.outputs.targets ||
+       contains(fromJSON(needs.changes.outputs.targets), 'rag'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:

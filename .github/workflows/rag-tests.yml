@@ -4,14 +4,13 @@ on:
   # このワークフロー自体を変えたときも走らせる（キャッシュなどの設定変更を検証できるように）
   # 例外リストと判定スクリプトを変えたときも、脆弱性スキャンを走らせる（SOCAIAGENT-578）
   push:
+    branches: [develop, release, main]
     paths:
       - 'rag/**'
       - '.github/workflows/rag-tests.yml'
       - '.github/pip-audit-allowlist.json'
       - '.github/scripts/pip_audit_filter.py'
-  # PR ではパスで絞らず毎回動かす。必須チェックにするため（rag-lint.yml / #2462 と同じ）。
-  # 絞ると rag を触らない PR で結果が返らず待機のままマージできなくなる。
-  # 必須でなかった間は赤のままマージされ develop が壊れた。
+  # 必須チェック名を残すため PR は常に起動し、ジョブ単位で判定する。
   pull_request:
   # 依存を変えなくても新しい脆弱性は公開されるので、週1回は検査する。例外の期限切れもここで気づく
   # （SOCAIAGENT-578）。月曜 9:00 JST。
@@ -25,8 +24,16 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    uses: ./.github/workflows/ci-changes.yml
+
   test:
     name: RAG Python Tests
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (needs.changes.result != 'success' || !needs.changes.outputs.targets ||
+       contains(fromJSON(needs.changes.outputs.targets), 'rag'))
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -86,6 +93,11 @@ jobs:
   # 見ているが、pip の依存は見ていなかった（#295 の Pillow のような再発を検知できない）。
   audit:
     name: Dependency audit (pip-audit)
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (needs.changes.result != 'success' || !needs.changes.outputs.targets ||
+       contains(fromJSON(needs.changes.outputs.targets), 'audit'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

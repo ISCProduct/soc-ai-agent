@@ -22,8 +22,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    uses: ./.github/workflows/ci-changes.yml
+
   test-backend:
     name: Go Unit Tests
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (needs.changes.result != 'success' || !needs.changes.outputs.targets ||
+       contains(fromJSON(needs.changes.outputs.targets), 'backend'))
     runs-on: ubuntu-latest
     # テストは -race 付きで7〜9分かかり、10分では develop を取り込んだ PR が打ち切られていた(2026-12-22)。
     timeout-minutes: 15
@@ -148,6 +156,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+
+      - name: CI の変更ファイル判定
+        run: python3 automation/test/ci-changes-test.py
 
       # Backlog 同期スクリプトの自己チェック。
       - name: Backlog クライアントの自己チェック
@@ -403,6 +414,11 @@ jobs:
   # backend を使わない init なので認証情報は要らない（plan / apply はここでは行わない）。
   terraform-check:
     name: Terraform Validate
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (needs.changes.result != 'success' || !needs.changes.outputs.targets ||
+       contains(fromJSON(needs.changes.outputs.targets), 'terraform'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -427,12 +443,16 @@ jobs:
   # 既存コードの指摘で PR 全体を落とさない。差分に入った行だけを見る。
   lint-go:
     name: Go Lint
+    needs: changes
+    if: >-
+      github.event_name == 'pull_request' && !cancelled() &&
+      (needs.changes.result != 'success' || !needs.changes.outputs.targets ||
+       contains(fromJSON(needs.changes.outputs.targets), 'backend'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
       pull-requests: read
-    if: github.event_name == 'pull_request'
 
     steps:
       - uses: actions/checkout@v7
@@ -454,6 +474,11 @@ jobs:
   # 既存の HIGH / CRITICAL は .trivyignore に載せ、新しいチェックIDだけ落とす。
   terraform-misconfig:
     name: Terraform Misconfig
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (needs.changes.result != 'success' || !needs.changes.outputs.targets ||
+       contains(fromJSON(needs.changes.outputs.targets), 'terraform'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -488,6 +513,11 @@ jobs:
 
   test-frontend-unit:
     name: Frontend Unit Tests
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (needs.changes.result != 'success' || !needs.changes.outputs.targets ||
+       contains(fromJSON(needs.changes.outputs.targets), 'frontend'))
     runs-on: ubuntu-latest
     # audit-frontend と同じ理由で 5分では不足する
     timeout-minutes: 10
@@ -531,6 +561,11 @@ jobs:
 
   e2e-frontend:
     name: Frontend E2E Tests (Playwright)
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (needs.changes.result != 'success' || !needs.changes.outputs.targets ||
+       contains(fromJSON(needs.changes.outputs.targets), 'e2e'))
     runs-on: ubuntu-latest
     # Playwrightのブラウザインストール(apt-get/ネットワーク)が稀にハングし、
     # デフォルトの6時間上限まで実行され続けてランナー枠を圧迫することがあったため設定
@@ -589,10 +624,14 @@ jobs:
   # 解析は Atlas Cloud 不要・使い捨ての MySQL(docker://mysql/8/dev) だけで完結する。
   atlas-migrate-lint:
     name: Atlas migrate lint
+    needs: changes
+    if: >-
+      github.event_name == 'pull_request' && !cancelled() &&
+      (needs.changes.result != 'success' || !needs.changes.outputs.targets ||
+       contains(fromJSON(needs.changes.outputs.targets), 'atlas'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # base との差分に対して lint する。push では比較対象の base が無いためスキップする。
-    if: github.event_name == 'pull_request'
     permissions:
       contents: read
     steps:
