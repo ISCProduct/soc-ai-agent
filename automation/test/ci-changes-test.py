@@ -35,11 +35,11 @@ class ChangeTest(unittest.TestCase):
         self.git("init", "-q")
         self.base = self.commit("Backend/old.go")
 
-    def check(self, expected, event="pull_request", ref="refs/pull/1/merge", base=None):
+    def check(self, expected, event="pull_request", ref="refs/pull/1/merge", base=None, branch="develop"):
         output = self.root / ".git/output"
         output.write_text("")
         env = dict(os.environ, BASE=base or self.base, GITHUB_EVENT_NAME=event,
-                   GITHUB_REF=ref, GITHUB_OUTPUT=str(output))
+                   GITHUB_REF=ref, GITHUB_BASE_REF=branch, GITHUB_OUTPUT=str(output))
         subprocess.run([sys.executable, SCRIPT], env=env, cwd=self.root, check=True)
         key, value = output.read_text().strip().split("=", 1)
         self.assertEqual(key, "targets")
@@ -50,6 +50,8 @@ class ChangeTest(unittest.TestCase):
             ("README.md", set()),
             ("docs/wiki/how to.md", set()),
             ("docs/architecture/aws.drawio.xml", set()),
+            ("frontend/tests/page.test.tsx", {"frontend"}),
+            ("frontend/tests/fixtures/contrast.ts", {"frontend", "e2e"}),
             ("frontend/tests/a.ts", {"frontend", "e2e"}),
             ("frontend/lib/low-match.ts", {"frontend", "e2e", "backend"}),
             ("Backend/migrations/001.sql", {"backend", "atlas"}),
@@ -72,6 +74,11 @@ class ChangeTest(unittest.TestCase):
         self.commit("README.md")
         self.commit("frontend/new.ts")
         self.check({"backend", "frontend", "e2e"}, "push", "refs/heads/develop")
+
+    def test_other_base_branch(self):
+        self.commit("Backend/main.go", "rag/main.py")
+        self.check({"rag", "audit"}, branch="feature/parent")
+        self.check({"backend", "rag", "audit"}, branch="release")
 
     def test_full_checks(self):
         self.commit("README.md")
