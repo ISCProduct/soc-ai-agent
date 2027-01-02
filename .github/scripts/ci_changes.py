@@ -25,6 +25,9 @@ def targets_for(path):
                             "Backend/go.mod", "Backend/go.sum")):
             targets.add("rag")
         return targets
+    # E2E も tests/fixtures を読むため、単体テスト本体だけを除外。
+    if path.startswith("frontend/tests/") and path.endswith((".test.ts", ".test.tsx")):
+        return {"frontend"}
     if path.startswith("frontend/"):
         # Playwright は実バックエンドに接続せず、API をモックする。
         targets = {"frontend", "e2e"}
@@ -68,5 +71,10 @@ def select(event, ref, base):
 
 if __name__ == "__main__":
     selected = select(os.environ["GITHUB_EVENT_NAME"], os.environ["GITHUB_REF"], os.environ["BASE"])
+    # develop/release/main 以外を対象とする PR では従来の RAG 検査だけを実行。
+    if os.environ["GITHUB_EVENT_NAME"] == "pull_request" and os.environ["GITHUB_BASE_REF"] not in (
+        "develop", "release", "main"
+    ):
+        selected = selected & {"rag", "audit"}
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
         print("targets=" + json.dumps(sorted(selected)), file=output)
