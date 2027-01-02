@@ -23,6 +23,7 @@ import {
     type MarketType,
 } from '@/lib/company/data';
 import { formatRelationLabel } from '@/lib/relation-labels';
+import { UI } from '@/lib/design/tokens';
 import { ratioDisclosure } from '@/lib/company/ratio-disclosure';
 import { layoutBusinessGraph, layoutCapitalGraphFromEdges } from '@/lib/relation-graph';
 import { edgeTypes } from '@/components/diagram/RelationEdge';
@@ -95,13 +96,12 @@ function companyFlowNode(
             ),
         },
         style: {
-            background: isFocusCompany ? '#FFF3CD' : '#fff',
-            border: `3px solid ${isFocusCompany ? '#FFC107' : marketColors[marketType]}`,
+            background: isFocusCompany ? UI.flagTint : '#fff',
+            border: `3px solid ${isFocusCompany ? UI.flag : marketColors[marketType]}`,
             borderRadius: '8px',
             padding: '10px',
             minWidth: '200px',
-            boxShadow: isFocusCompany ? '0 4px 12px rgba(255, 193, 7, 0.3)' : undefined,
-        },
+                    },
     };
 }
 
@@ -184,13 +184,13 @@ export default function CompanyDiagram({ companyId, diagramType }: CompanyDiagra
                 data: { kind: rel.relation_type === 'capital_affiliate' ? '関連会社' : '子会社', ratioText: ratio?.text, ratioSource: ratio?.source ?? undefined },
                 animated: false,
                 style: {
-                    stroke: '#555',
+                    stroke: UI.inkSoft,
                     strokeWidth: 2,
                     strokeDasharray: rel.relation_type === 'capital_affiliate' ? '5,5' : 'none',
                 },
                 markerEnd: {
                     type: MarkerType.ArrowClosed,
-                    color: '#555',
+                    color: UI.inkSoft,
                 },
                 };
             });
@@ -249,12 +249,12 @@ export default function CompanyDiagram({ companyId, diagramType }: CompanyDiagra
                         // 動きを減らす設定では止める。向きは矢印で残る
                         animated: !reduceMotion,
                         style: {
-                            stroke: '#2196F3',
+                            stroke: UI.mark,
                             strokeWidth: 2,
                         },
                         markerEnd: {
                             type: MarkerType.ArrowClosed,
-                            color: '#2196F3',
+                            color: UI.mark,
                         },
                     });
                 }
@@ -273,7 +273,7 @@ export default function CompanyDiagram({ companyId, diagramType }: CompanyDiagra
                         data: { kind: '親会社からの出資' },
                         animated: false,
                         style: {
-                            stroke: '#999',
+                            stroke: UI.inkFaint,
                             strokeWidth: 1,
                             strokeDasharray: '2,2',
                         },
@@ -337,24 +337,25 @@ export default function CompanyDiagram({ companyId, diagramType }: CompanyDiagra
 
     return (
         <Box>
-            <Box component="section" aria-label="凡例: 線と枠の意味" sx={{ display: 'flex', gap: 2, flexWrap: 'wrap', fontSize: '12px', mb: 1 }}>
+            <Box component="section" aria-label="凡例: 線と枠の意味" sx={{ display: 'flex', gap: 2, flexWrap: 'wrap', fontSize: '14px', color: 'text.secondary', mb: 1 }}>
                 {diagramType === 'capital' ? (
                     <>
-                        <span>実線: 子会社（矢印は親→子、数字は出典のある保有割合）</span>
+                        <span>実線: 子会社（矢印は親→子）</span>
                         <span>破線: 関連会社</span>
+                        <span>数字: 出典のある保有割合</span>
                     </>
                 ) : (
                     <>
-                        <span>青線: 取引（矢印は取引の向き）</span>
-                        <span>灰色の点線: 親会社からの出資</span>
+                        <span>線: 取引（矢印は取引の向き）</span>
+                        <span>点線: 親会社からの出資</span>
                     </>
                 )}
-                <span>黄色の太枠: この企業</span>
+                <span>太枠: この企業</span>
                 <span>枠の色とラベル: 市場区分</span>
             </Box>
             <Box
                 role="group"
-                aria-label={`${getCompanyName(companyId)}の${diagramType === 'capital' ? '資本関連図' : 'ビジネス関連図'}。${flowNodes.length}社・${flowEdges.length}件の関係。図の下の一覧でも同じ内容を確認できます`}
+                aria-label={`${getCompanyName(companyId)}の${diagramType === 'capital' ? '資本関係の図' : '取引・協力関係の図'}。${flowNodes.length}社・${flowEdges.length}件の関係。図の下の一覧でも同じ内容を確認できます`}
                 sx={{ width: '100%', height: '500px' }}
             >
                 <ReactFlow
