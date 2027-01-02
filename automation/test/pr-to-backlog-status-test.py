@@ -14,6 +14,32 @@ script = textwrap.dedent(body)
 
 FAILED = []
 
+
+def check_event(event, payload, sync, notify):
+    # 本番と同じイベントファイル・GITHUB_OUTPUT 経由で、通知と同期を別々に検証する。
+    with tempfile.TemporaryDirectory() as d:
+        with open(f"{d}/event", "w") as f:
+            json.dump(payload, f)
+        subprocess.run(
+            [sys.executable, f"{REPO}/.github/scripts/backlog_events.py"],
+            env=dict(os.environ, GITHUB_EVENT_NAME=event, GITHUB_EVENT_PATH=f"{d}/event",
+                     GITHUB_OUTPUT=f"{d}/out"), check=True,
+        )
+        with open(f"{d}/out") as f:
+            actual = dict(line.strip().split("=", 1) for line in f)
+        if actual != {"sync": str(sync).lower(), "notify": str(notify).lower()}:
+            FAILED.append(f"{event} {payload}: {actual}")
+
+
+for branch in ("main", "develop", "release", "feature/example"):
+    for created in (True, False):
+        check_event("push", {"ref": f"refs/heads/{branch}", "created": created},
+                    created and branch == "feature/example", True)
+for action in ("opened", "synchronize", "closed", "reopened", "edited", "ready_for_review"):
+    check_event("pull_request", {"action": action}, True, action not in ("edited", "ready_for_review"))
+check_event("workflow_dispatch", {}, True, False)
+
+
 def run(name, env, issue_status, pr=None, expect_patch=None, hits=(), expect_warn=False,
         desc='本文', expect_desc=None, routes=(), expect_rc=0):
     d = tempfile.mkdtemp()
