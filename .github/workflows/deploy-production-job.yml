@@ -186,7 +186,7 @@ jobs:
       - name: Render backend task definition
         if: steps.changes.outputs.backend == 'true'
         id: render-backend
-        uses: aws-actions/amazon-ecs-render-task-definition@8d79160660ad39c402a16e5fc7cd2a32e8f7d6b7 # v1
+        uses: aws-actions/amazon-ecs-render-task-definition@312c0ac6c469114106a46ec75c89d84f232c0ddc # v1
         with:
           task-definition: backend-task-def.json
           container-name: soc-backend
@@ -346,7 +346,7 @@ jobs:
       - name: Render rag-review task definition
         if: steps.changes.outputs.rag == 'true'
         id: render-rag-review
-        uses: aws-actions/amazon-ecs-render-task-definition@8d79160660ad39c402a16e5fc7cd2a32e8f7d6b7 # v1
+        uses: aws-actions/amazon-ecs-render-task-definition@312c0ac6c469114106a46ec75c89d84f232c0ddc # v1
         with:
           task-definition: rag-review-task-def.json
           container-name: rag-review
@@ -387,7 +387,7 @@ jobs:
       - name: Render frontend task definition
         if: steps.changes.outputs.frontend == 'true'
         id: render-frontend
-        uses: aws-actions/amazon-ecs-render-task-definition@8d79160660ad39c402a16e5fc7cd2a32e8f7d6b7 # v1
+        uses: aws-actions/amazon-ecs-render-task-definition@312c0ac6c469114106a46ec75c89d84f232c0ddc # v1
         with:
           task-definition: frontend-task-def.json
           container-name: soc-frontend
