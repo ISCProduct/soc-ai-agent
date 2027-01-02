@@ -10,6 +10,7 @@ import ApplicationsPage from '@/app/applications/page-content'
 import SchedulePage from '@/app/schedule/page-content'
 import { stageShort } from '@/app/schedule/schedule-stage'
 import { SCHEDULE_STAGES } from '@/lib/student-theme'
+import { fixDate } from '../env/fix-date'
 
 jest.mock('next/navigation', () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
@@ -114,10 +115,14 @@ describe('メールの形式の誤り', () => {
 })
 
 describe('カレンダーの帯', () => {
+  beforeEach(() => fixDate(new Date('2027-01-15T12:00:00+09:00')))
+  afterEach(() => {
+    jest.useRealTimers()
+  })
+
   it('帯に、色だけでなく種類の略称を出す', async () => {
-    // 今月の 10 日・11 日（UTC 03:00。日本時間でも UTC でも同じ日になる）
-    const now = new Date()
-    const day = (d: number) => new Date(Date.UTC(now.getFullYear(), now.getMonth(), d, 3, 0)).toISOString()
+    // 固定した月の 10 日・11 日（UTC 03:00。日本時間でも UTC でも同じ日になる）
+    const day = (d: number) => new Date(Date.UTC(2027, 0, d, 3, 0)).toISOString()
     mockFetchJson({
       '/api/schedule': [
         { id: 1, user_id: 1, company_name: 'A社', stage: '1次面接', title: '', scheduled_at: day(10), notes: '' },
