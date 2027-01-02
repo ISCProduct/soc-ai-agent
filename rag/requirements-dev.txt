@@ -2,7 +2,7 @@
 # ここに書いたものは本番に入らない。
 # requirements.txt を入れた環境には重ねて入れず、別の venv に入れる（chromadb-client と chromadb が混ざるため）。
 # インストール: pip install -r requirements-dev.txt -c constraints.txt
-# 依存の脆弱性スキャン（pip-audit）は、検査する依存に混ぜないよう CI で別の環境に入れる（rag-tests.yml）ので、ここには書かない。
+# 依存の脆弱性スキャン（pip-audit）は、検査する依存に混ぜないよう CI で別の環境に入れる（test.yml）ので、ここには書かない。
 -r requirements-common.txt
 # 埋め込みモード（PersistentClient / EphemeralClient）を使うので、本番と違い chromadb 本体を入れる。版は本番の client と揃える
 chromadb>=0.6.3,<0.7.0
