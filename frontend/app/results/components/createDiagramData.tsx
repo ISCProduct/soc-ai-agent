@@ -14,6 +14,7 @@ import {
   type MarketType,
 } from '@/lib/company/data'
 import { formatRelationLabel } from '@/lib/relation-labels'
+import { UI } from '@/lib/design/tokens'
 import { ratioDisclosure } from '@/lib/company/ratio-disclosure'
 import { layoutBusinessGraph, layoutCapitalGraphFromEdges } from '@/lib/relation-graph'
 import type { RelationEdgeData } from '@/components/diagram/RelationTextList'
@@ -81,13 +82,12 @@ export function createDiagramData(
         ),
       },
       style: {
-        background: isFocusCompany ? '#FFF3CD' : '#fff',
-        border: `3px solid ${isFocusCompany ? '#FFC107' : marketColors[marketType]}`,
+        background: isFocusCompany ? UI.flagTint : '#fff',
+        border: `3px solid ${isFocusCompany ? UI.flag : marketColors[marketType]}`,
         borderRadius: '8px',
         padding: '10px',
         minWidth: '200px',
-        boxShadow: isFocusCompany ? '0 4px 12px rgba(255, 193, 7, 0.3)' : undefined,
-      },
+              },
     })
   })
 
@@ -105,13 +105,13 @@ export function createDiagramData(
           label: ratio?.short ?? '',
           data: { kind: rel.relation_type === 'capital_affiliate' ? '関連会社' : '子会社', ratioText: ratio?.text, ratioSource: ratio?.source ?? undefined },
           style: {
-            stroke: '#555',
+            stroke: UI.inkSoft,
             strokeWidth: 2,
             strokeDasharray: rel.relation_type === 'capital_affiliate' ? '5,5' : 'none',
           },
           markerEnd: {
             type: MarkerType.ArrowClosed,
-            color: '#555',
+            color: UI.inkSoft,
           },
         })
       }
@@ -126,12 +126,12 @@ export function createDiagramData(
           data: { kind: '取引' },
           animated: true,
           style: {
-            stroke: '#2196F3',
+            stroke: UI.mark,
             strokeWidth: 2,
           },
           markerEnd: {
             type: MarkerType.ArrowClosed,
-            color: '#2196F3',
+            color: UI.mark,
           },
         })
       }

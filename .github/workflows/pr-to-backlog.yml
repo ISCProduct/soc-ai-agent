@@ -2,6 +2,7 @@ name: PR → Backlog 同期
 
 # PR に Backlog 課題キー（例: SOCAIAGENT-8）が含まれる場合に Backlog 課題を自動更新します。
 #
+# コミットと PR のコメント通知もこのジョブで行う。同期が失敗しても通知は実行する。
 # 動作:
 #   - ブランチ作成時（新しいブランチの最初の push）: ステータスを「処理中」に変更
 #       課題キーはブランチ名から解決する（SOCAIAGENT-123 を直接含む場合、または
@@ -74,10 +75,10 @@ on:
   # edited: 本文やタイトルに後からキーを書き足したとき、次の push を待たずに同期する。
   pull_request:
     types: [opened, reopened, ready_for_review, synchronize, edited, closed]
-  # ブランチ作成の検知用。実際に動くのは新しいブランチの最初の push（下の job の if）だけ
+  # 全ブランチでコミットを通知。ステータス同期は作業ブランチ作成時だけ。
   push:
-    # gh-readonly-queue/** はマージキューが作る一時ブランチ
-    branches-ignore: [main, develop, release, 'gh-readonly-queue/**']
+    # gh-readonly-queue/** はマージキューが作る一時ブランチ。除かないとコミット通知が二重になる（SOCAIAGENT-1103）。
+    branches: ['**', '!gh-readonly-queue/**']
   workflow_dispatch:
     inputs:
       pr_number:
@@ -101,7 +102,6 @@ jobs:
     if: >-
       github.actor != 'dependabot[bot]'
       && github.event.pull_request.user.login != 'dependabot[bot]'
-      && (github.event_name != 'push' || github.event.created)
       && (github.event_name != 'pull_request'
           || github.event.pull_request.head.repo.full_name == github.repository)
 
@@ -112,8 +112,19 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts/backlog_client.py
+            .github/scripts/backlog_events.py
+          sparse-checkout-cone-mode: false
+
+      - name: 同期・通知の対象イベントを判定
+        id: events
+        run: python3 .github/scripts/backlog_events.py
 
       - name: PR を Backlog 課題へ反映
+        if: steps.events.outputs.sync == 'true'
         env:
           BACKLOG_API_KEY: ${{ secrets.BACKLOG_API_KEY }}
           BACKLOG_SPACE_ID: ${{ secrets.BACKLOG_SPACE_ID }}
@@ -625,3 +636,37 @@ jobs:
                     f"Actions の「PR → Backlog 同期」を pr_number={PR_NUMBER} で手動実行してください。")
               sys.exit(1)
           PYEOF
+
+      # 同期が失敗しても通知を試みる。どちらの失敗もジョブに残す。
+      - name: Backlog ホスト名を解決
+        id: resolve
+        if: "!cancelled() && steps.events.outputs.notify == 'true'"
+        env:
+          BACKLOG_SPACE_ID: ${{ secrets.BACKLOG_SPACE_ID }}
+          BACKLOG_DOMAIN: ${{ secrets.BACKLOG_DOMAIN }}
+          BACKLOG_API_KEY: ${{ secrets.BACKLOG_API_KEY }}
+        run: |
+          python3 - <<'PYEOF'
+          import os
+          import sys
+
+          sys.path.insert(0, ".github/scripts")
+          from backlog_client import env_optional, normalize_space_id, resolve_bl_base
+
+          space_id = normalize_space_id(os.environ["BACKLOG_SPACE_ID"])
+          api_key = os.environ["BACKLOG_API_KEY"]
+          domain = env_optional("BACKLOG_DOMAIN")
+          _, resolved = resolve_bl_base(space_id, api_key, domain)
+          host = f"{space_id}.{resolved}"
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"host={host}\n")
+          print(f"host={host}", flush=True)
+          PYEOF
+
+      - name: Backlog にコミット・PR を通知
+        if: "!cancelled() && steps.resolve.outcome == 'success'"
+        uses: bicstone/backlog-notify@bed3fe95e306428ee0992a90a1f5bbfc9c9839d2 # v6
+        with:
+          project_key: ${{ secrets.BACKLOG_PROJECT_KEY }}
+          api_host: ${{ steps.resolve.outputs.host }}
+          api_key: ${{ secrets.BACKLOG_API_KEY }}
