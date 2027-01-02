@@ -498,7 +498,7 @@ variable "valkey_app_active" {
 variable "waf_mode" {
   type        = string
   description = "WAF ルールの動作。count（記録のみ）または block（遮断）"
-  default     = "count"
+  default     = "block"
 
   validation {
     condition     = contains(["count", "block"], var.waf_mode)

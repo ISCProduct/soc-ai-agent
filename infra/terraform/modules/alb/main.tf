@@ -224,9 +224,49 @@ resource "aws_lb_listener" "https" {
   ssl_policy        = "ELBSecurityPolicy-TLS13-1-2-2021-06"
   certificate_arn   = aws_acm_certificate_validation.this.certificate_arn
 
+  # origin_token を渡した環境では、どのルールにも一致しないリクエストは 404 で返す。
+  # frontend へは下の frontend ルール(Host + CloudFront が付けるヘッダー)だけが通す。
   default_action {
+    type             = local.require_origin_token ? "fixed-response" : "forward"
+    target_group_arn = local.require_origin_token ? null : aws_lb_target_group.frontend.arn
+
+    dynamic "fixed_response" {
+      for_each = local.require_origin_token ? [1] : []
+      content {
+        content_type = "text/plain"
+        message_body = "Not Found"
+        status_code  = "404"
+      }
+    }
+  }
+}
+
+locals {
+  # トークンは機密扱いなので、有無だけを取り出して count / for_each に使う
+  require_origin_token = nonsensitive(var.origin_token != "")
+}
+
+resource "aws_lb_listener_rule" "frontend" {
+  count        = local.require_origin_token ? 1 : 0
+  listener_arn = aws_lb_listener.https.arn
+  priority     = 200 # backend(api.) の 100 より後。ワイルドカードは api. にも一致するため
+
+  action {
     type             = "forward"
     target_group_arn = aws_lb_target_group.frontend.arn
+  }
+
+  condition {
+    host_header {
+      values = [var.frontend_domain_name, "*.${var.frontend_domain_name}"]
+    }
+  }
+
+  condition {
+    http_header {
+      http_header_name = "X-Origin-Token"
+      values           = [var.origin_token]
+    }
   }
 }
 
