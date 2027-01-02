@@ -35,6 +35,7 @@ jobs:
           cache: pip
           cache-dependency-path: |
             rag/requirements.txt
+            rag/requirements-common.txt
             rag/constraints.txt
 
       # 設定は rag/ruff.toml（F・E9 だけ）

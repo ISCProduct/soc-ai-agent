@@ -9,7 +9,7 @@ ENV PIP_DISABLE_PIP_VERSION_CHECK=1
 ENV PIP_DEFAULT_TIMEOUT=120
 ENV PIP_RETRIES=5
 
-COPY requirements.txt /app/requirements.txt
+COPY requirements.txt requirements-common.txt /app/
 COPY constraints.txt /app/constraints.txt
 RUN --mount=type=cache,target=/root/.cache/pip \
     pip install --prefer-binary --timeout 120 --retries 5 -r /app/requirements.txt -c /app/constraints.txt
@@ -43,8 +43,8 @@ RUN groupadd --gid 10001 app \
  && useradd --uid 10001 --gid 10001 --create-home --home-dir /home/app --shell /bin/sh app
 
 # 実行時に書き込む先の所有権を合わせる。
-#  - /app/chroma_db : CHROMA_HOST 未設定時の PersistentClient フォールバック先
-#                     (vector_store.py の DEFAULT_CHROMA_DATA_DIR)
+#  - /app/chroma_db : vector_store.py の DEFAULT_CHROMA_DATA_DIR（開発用の埋め込みモードの保存先。
+#                     本番の依存は chromadb-client なので、このイメージでは CHROMA_HOST が必須）
 #  - /app/search_logs : 検索ログとクエリキャッシュ (services/settings.py)
 #  - /data : compose の rag_data ボリュームのマウント先。イメージ側に用意しておかないと
 #            Docker が root 所有で作り、非rootから書けなくなる。

@@ -23,6 +23,7 @@ from packaging.version import Version
 _RAG_DIR = os.path.join(os.path.dirname(__file__), "..")
 _REPO_ROOT = os.path.join(_RAG_DIR, "..")
 _REQUIREMENTS_TXT = os.path.join(_RAG_DIR, "requirements.txt")
+_REQUIREMENTS_COMMON_TXT = os.path.join(_RAG_DIR, "requirements-common.txt")
 _CONSTRAINTS_TXT = os.path.join(_RAG_DIR, "constraints.txt")
 _REQUIREMENTS_DEV_TXT = os.path.join(_RAG_DIR, "requirements-dev.txt")
 _FRONTEND_PACKAGE_JSON = os.path.join(_REPO_ROOT, "frontend", "package.json")
@@ -74,15 +75,30 @@ class TestChromadbVersionConstraint:
         )
 
     def test_requirements_txt_upper_bound_matches_constraints(self):
-        """requirements.txt と constraints.txt の chromadb 上限が一致している。"""
-        req_upper = _extract_upper_bound(_REQUIREMENTS_TXT, "chromadb")
-        con_upper = _extract_upper_bound(_CONSTRAINTS_TXT, "chromadb")
-        assert req_upper is not None, "requirements.txt に chromadb の上限が設定されていない"
-        assert con_upper is not None, "constraints.txt に chromadb の上限が設定されていない"
-        assert req_upper == con_upper, (
-            f"requirements.txt (<{req_upper}) と constraints.txt (<{con_upper}) の "
-            "chromadb 上限が不一致。両ファイルを揃えること。"
-        )
+        """本番（chromadb-client）・開発（chromadb）の宣言が、constraints.txt の上限と一致している。"""
+        for filepath, package in (
+            (_REQUIREMENTS_TXT, "chromadb-client"),
+            (_REQUIREMENTS_DEV_TXT, "chromadb"),
+        ):
+            req_upper = _extract_upper_bound(filepath, package)
+            con_upper = _extract_upper_bound(_CONSTRAINTS_TXT, package)
+            assert req_upper is not None, f"{filepath} に {package} の上限が設定されていない"
+            assert req_upper == con_upper, (
+                f"{package}: 宣言 (<{req_upper}) と constraints.txt (<{con_upper}) の上限が不一致。両ファイルを揃えること。"
+            )
+
+    def test_client_and_full_package_have_same_version_range(self):
+        """テストで使う chromadb 本体と、本番の chromadb-client の版の範囲が同じ（SOCAIAGENT-1105）。"""
+        client = _parse_version_spec(_REQUIREMENTS_TXT, "chromadb-client")
+        full = _parse_version_spec(_REQUIREMENTS_DEV_TXT, "chromadb")
+        assert client is not None and full is not None
+        assert Requirement(client).specifier == Requirement(full).specifier
+
+    def test_production_does_not_declare_full_chromadb(self):
+        """本番の依存に chromadb 本体を入れない（chromadb-client と同じモジュールを上書きし合う）。"""
+        for filepath in (_REQUIREMENTS_TXT, _REQUIREMENTS_COMMON_TXT):
+            assert _parse_version_spec(filepath, "chromadb") is None
+        assert _parse_version_spec(_REQUIREMENTS_DEV_TXT, "chromadb-client") is None
 
 
 # ── constraints.txt コメント整合性 ─────────────────────────────────────────
@@ -162,20 +178,20 @@ class TestLangchainInRequirements:
             "langchain-text-splitters",
         ]
         for pkg in required:
-            spec = _parse_version_spec(_REQUIREMENTS_TXT, pkg)
-            assert spec is not None, f"requirements.txt に {pkg} が無い。LangChain 導入を反映すること。"
+            spec = _parse_version_spec(_REQUIREMENTS_COMMON_TXT, pkg)
+            assert spec is not None, f"requirements-common.txt に {pkg} が無い。LangChain 導入を反映すること。"
             con = _parse_version_spec(_CONSTRAINTS_TXT, pkg)
             assert con is not None, f"constraints.txt に {pkg} が無い"
 
     def test_langchain_major_version_is_1x(self):
         """requirements と constraints の langchain 系下限が 1.x である。"""
         for pkg in ("langchain", "langchain-core", "langchain-openai", "langchain-text-splitters"):
-            lower = _extract_lower_bound(_REQUIREMENTS_TXT, pkg)
-            assert lower is not None, f"requirements.txt に {pkg} の下限が無い"
+            lower = _extract_lower_bound(_REQUIREMENTS_COMMON_TXT, pkg)
+            assert lower is not None, f"requirements-common.txt に {pkg} の下限が無い"
             assert Version(lower) >= Version("1.0"), (
                 f"{pkg} の下限 {lower} が 1.x 未満。LangChain 1.x 移行 (#894) を反映すること。"
             )
-            req_upper = _extract_upper_bound(_REQUIREMENTS_TXT, pkg)
+            req_upper = _extract_upper_bound(_REQUIREMENTS_COMMON_TXT, pkg)
             con_upper = _extract_upper_bound(_CONSTRAINTS_TXT, pkg)
             assert req_upper == con_upper, (
                 f"{pkg}: requirements (<{req_upper}) と constraints (<{con_upper}) の上限不一致"
@@ -183,7 +199,7 @@ class TestLangchainInRequirements:
 
     def test_langchain_community_not_listed(self):
         """未使用の langchain-community は requirements から削除済み。"""
-        assert _parse_version_spec(_REQUIREMENTS_TXT, "langchain-community") is None
+        assert _parse_version_spec(_REQUIREMENTS_COMMON_TXT, "langchain-community") is None
         assert _parse_version_spec(_CONSTRAINTS_TXT, "langchain-community") is None
 
 
@@ -212,7 +228,10 @@ def _declared_requirements(filepath: str) -> tuple[list[Requirement], list[tuple
     return reqs, errors
 
 
-_DECLARED, _DECLARED_ERRORS = _declared_requirements(_REQUIREMENTS_TXT)
+_COMMON_DECLARED, _COMMON_ERRORS = _declared_requirements(_REQUIREMENTS_COMMON_TXT)
+_PROD_ONLY_DECLARED, _PROD_ONLY_ERRORS = _declared_requirements(_REQUIREMENTS_TXT)
+_DECLARED = _COMMON_DECLARED + _PROD_ONLY_DECLARED
+_DECLARED_ERRORS = _COMMON_ERRORS + _PROD_ONLY_ERRORS
 _CONSTRAINTS_DECLARED, _CONSTRAINTS_ERRORS = _declared_requirements(_CONSTRAINTS_TXT)
 
 
@@ -231,6 +250,10 @@ def _installed_version(req: Requirement) -> str:
             "`pip install -r requirements.txt -c constraints.txt` で環境を作り直すこと"
         )
         raise AssertionError("unreachable")  # pytest.fail は必ず送出する
+
+
+# テストは requirements-dev.txt の環境で走る。本番の chromadb-client はここには入らず、代わりに chromadb 本体が入る
+_INSTALLED_DECLARED = _COMMON_DECLARED + _declared_requirements(_REQUIREMENTS_DEV_TXT)[0]
 
 
 class TestDeclaredPackagesMatchInstalled:
@@ -274,7 +297,7 @@ class TestDeclaredPackagesMatchInstalled:
             f"{req.name}: 宣言 {req.specifier or '(指定なし)'} が上限・下限の両方を縛っていない"
         )
 
-    @pytest.mark.parametrize("req", _DECLARED, ids=[r.name for r in _DECLARED])
+    @pytest.mark.parametrize("req", _INSTALLED_DECLARED, ids=[r.name for r in _INSTALLED_DECLARED])
     def test_installed_satisfies_requirements(self, req: Requirement):
         """インストール済み版が requirements.txt の宣言を満たしている。"""
         _skip_if_marker_not_applicable(req)
@@ -331,7 +354,11 @@ class TestDevRequirementsAreSeparated:
                 for line in f
                 if (m := re.match(r"^(?:-r|--requirement)\s*=?\s*(\S+)", line.strip()))
             ]
-        assert "requirements.txt" in includes, "requirements-dev.txt は -r requirements.txt で本番の依存を含める"
+        assert "requirements-common.txt" in includes, "requirements-dev.txt は -r requirements-common.txt で本番と同じ依存を含める"
+
+    def test_requirements_txt_includes_common(self):
+        with open(_REQUIREMENTS_TXT, encoding="utf-8") as f:
+            assert "-r requirements-common.txt" in f.read().splitlines()
 
     def test_dev_requirements_declare_test_tools(self):
         assert not _DEV_DECLARED_ERRORS, f"requirements-dev.txt にパースできない行がある: {_DEV_DECLARED_ERRORS}"

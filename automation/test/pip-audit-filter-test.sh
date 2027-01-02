@@ -116,13 +116,14 @@ if [ $? -eq 0 ] && grep -qF "::warning::" <<< "$out"; then echo "ok   期限が�
 out=$(python3 "$FILTER" --report "$WORK/listed.json" --allowlist "$WORK/allow.json" --source-root "$WORK/clean-src" --today 2026-11-01 2>&1)
 if [ $? -eq 0 ] && ! grep -qF "::warning::" <<< "$out"; then echo "ok   期限まで余裕があれば警告しない"; else echo "FAIL 期限まで余裕があれば警告しない"; echo "$out" | sed 's/^/    /'; fail=$((fail + 1)); fi
 
-# 本物の例外リストの禁止パターンが、サーバーを動かす書き方を拾うこと
+# 本物の例外リストの禁止パターンが、orjson を直接使う書き方を拾うこと
 REAL_ALLOW="$ROOT/.github/pip-audit-allowlist.json"
 cat > "$WORK/real.json" <<'EOF'
-{"dependencies": [{"name": "chromadb", "version": "0.6.3", "vulns": [
-  {"id": "PYSEC-2026-3813", "fix_versions": [], "aliases": []},
-  {"id": "PYSEC-2026-3814", "fix_versions": [], "aliases": []},
-  {"id": "PYSEC-2026-3815", "fix_versions": [], "aliases": []}]}], "fixes": []}
+{"dependencies": [{"name": "orjson", "version": "3.13.0", "vulns": [
+  {"id": "PYSEC-2026-4403", "fix_versions": [], "aliases": []},
+  {"id": "PYSEC-2026-4404", "fix_versions": [], "aliases": []},
+  {"id": "PYSEC-2026-4405", "fix_versions": [], "aliases": []},
+  {"id": "PYSEC-2026-4406", "fix_versions": [], "aliases": []}]}], "fixes": []}
 EOF
 real_check() {
   local name="$1" file="$2" content="$3" out rc
@@ -136,12 +137,9 @@ real_check() {
     echo "ok   禁止パターン: $name"
   fi
 }
-real_check "Dockerfile の exec 形式の chroma run" Dockerfile 'CMD ["chroma", "run", "--path", "/data"]'
-real_check "シェルの chroma run" start.sh 'exec chroma run --host 0.0.0.0'
-real_check "from chromadb import app" server.py 'from chromadb import app'
-real_check "from chromadb.app import" server.py 'from chromadb.app import app'
-real_check "大文字の環境変数の認可プロバイダ" settings.toml 'CHROMA_SERVER_AUTHZ_PROVIDER = "x"'
-real_check "trust_remote_code" embed.py 'fn = Embedder(trust_remote_code=True)'
+real_check "import orjson" cache.py 'import orjson'
+real_check "まとめて import" cache.py 'import json, orjson'
+real_check "from orjson import" cache.py 'from orjson import loads'
 
 if [ "$fail" -gt 0 ]; then
   echo "FAILED ($fail)"

@@ -1,6 +1,7 @@
 """ベクトルストア（Chroma）クライアントと企業単位コレクション操作。
 
 #573: 本番では CHROMA_HOST 経由の HttpClient、未設定時は PersistentClient にフォールバックする。
+SOCAIAGENT-1105: 本番の依存は chromadb-client なので、フォールバックは requirements-dev.txt の環境だけで使える。
 """
 from __future__ import annotations
 
@@ -101,6 +102,15 @@ def _collection_names(client: Any) -> set:
     return names
 
 
+def require_backend() -> None:
+    """クライアント専用の chromadb-client で CHROMA_HOST が無ければ、理由を示して失敗させる（SOCAIAGENT-1105）。"""
+    if not CHROMA_HOST and getattr(chromadb, "is_thin_client", False):
+        raise RuntimeError(
+            "CHROMA_HOST が未設定です。この環境の chromadb-client は PersistentClient にフォールバックできません。"
+            "CHROMA_HOST を設定するか、requirements-dev.txt の環境を使ってください。"
+        )
+
+
 def get_chroma_client() -> Any:
     """Chroma クライアントを返す。CHROMA_HOST があれば HttpClient。"""
     global _chroma_client
@@ -122,6 +132,7 @@ def get_chroma_client() -> Any:
                     )
                     _apply_http_timeout(_chroma_client)
                 else:
+                    require_backend()
                     logger.info("chroma mode=persistent path=%s", CHROMA_DATA_DIR)
                     _chroma_client = chromadb.PersistentClient(
                         path=CHROMA_DATA_DIR, settings=client_settings

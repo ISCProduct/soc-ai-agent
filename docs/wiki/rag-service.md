@@ -10,7 +10,7 @@ SOC AI Agent の RAG（Retrieval-Augmented Generation）サービスは Python /
 |------|------|
 | 既定 | Docker Compose の `chroma` サービス（`chromadb/chroma:0.6.3`） |
 | RAG 接続 | `CHROMA_HOST` / `CHROMA_PORT` → `HttpClient` |
-| フォールバック | `CHROMA_HOST` 未設定時は `PersistentClient`（ローカル開発・単体テスト） |
+| フォールバック | `CHROMA_HOST` 未設定時は `PersistentClient`。`requirements-dev.txt` の環境（ローカル開発・単体テスト）だけで使える。本番の依存（`chromadb-client`）では起動時にエラーになる |
 | 永続化 | compose named volume `chroma_data`（`chroma` 再作成でも保持） |
 | コレクション | `company_context` / `interview_hints` / `es_review`（企業メタデータ付き） |
 | 旧データ移行 | [chroma-migration.md](./chroma-migration.md)（#585） |
@@ -553,8 +553,9 @@ GET /training/export
 | `rag/training_api.py` | ファインチューニングデータ出力 API |
 | `rag/training/` | LoRA 学習・データ出力スクリプト |
 | `rag/constraints.txt` | バージョン制約ファイル（`-c` で渡す。単体で `-r` に渡さない） |
-| `rag/requirements.txt` | 直接依存の宣言（主インストール元。全件に上下限つき。`test_requirements_declaration_is_bounded` が強制する） |
-| `rag/requirements-dev.txt` | テスト用の依存（`-r requirements.txt` ＋ pytest・coverage・pytest-cov）。CI のテストはこちらを入れる。本番のイメージには入れない |
+| `rag/requirements-common.txt` | chromadb 以外の直接依存。下の2つが読む（全件に上下限つき。`test_requirements_declaration_is_bounded` が強制する） |
+| `rag/requirements.txt` | 本番の依存（共通 ＋ `chromadb-client`。SOCAIAGENT-1105） |
+| `rag/requirements-dev.txt` | 開発・テスト用の依存（共通 ＋ `chromadb` 本体 ＋ pytest・coverage・pytest-cov）。CI のテストはこちらを入れる。本番のイメージには入れない |
 | `rag/training/export_training_data.py` | ログからトレーニングデータを生成 |
 
 ---
@@ -571,17 +572,21 @@ docker compose logs -f rag-review
 # Python 環境での直接起動（デバッグ時）
 cd rag
 pip install -r requirements.txt -c constraints.txt
-LOG_LEVEL=DEBUG python3 main.py
+docker compose up -d chroma   # 本番と同じ chromadb-client はサーバーが必要
+CHROMA_HOST=localhost LOG_LEVEL=DEBUG python3 main.py
 ```
+
+サーバーなし（埋め込みの `PersistentClient`）で動かすときは、別の venv に `requirements-dev.txt` を入れ、`CHROMA_HOST` を空にして `RAG_CHROMA_DATA_DIR` に書き込める場所を指定する。
+`chromadb` と `chromadb-client` は同じモジュールを上書きし合うので、同じ venv に両方入れない。以前 `chromadb` を入れた venv は作り直す。
 
 ### テスト
 
 テスト用の道具（pytest・coverage・pytest-cov）は `requirements-dev.txt` に分けてある（SOCAIAGENT-665）。
-本番のイメージ（`rag/Dockerfile`）は `requirements.txt` だけを入れるので、pytest は入らない。
+本番のイメージ（`rag/Dockerfile`）は `requirements.txt` だけを入れるので、pytest と `chromadb` 本体は入らない。
 
 ```sh
 cd rag
-pip install -r requirements-dev.txt -c constraints.txt   # -r requirements.txt を含む
+pip install -r requirements-dev.txt -c constraints.txt   # 別の venv に入れる（chromadb 本体を含む）
 python3 -m pytest tests/ -v
 ```
 

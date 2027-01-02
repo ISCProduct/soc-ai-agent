@@ -24,6 +24,8 @@ langchain-text-splitters>=1.2.0,<2.0
 # これらの API は 0.6.x で互換性を確認済み。
 # 0.7.0 以降は API 変更リスクがあるため、requirements.txt と合わせ <0.7.0 に固定。
 chromadb>=0.6.3,<0.7.0
+# 本番が入れるのはこちら（SOCAIAGENT-1105）。サーバー（chromadb/chroma:0.6.3）と版を揃える。
+chromadb-client>=0.6.3,<0.7.0
 # chromadb 0.6.x は posthog.capture(user_id, event, props) の古い呼び方をする。posthog 6 以降は
 # 引数の形が変わり、接続や操作のたびに "Failed to send telemetry event ... capture() takes 1
 # positional argument" が ERROR ログに出て Sentry のエラー枠を食っていた（SOCAIAGENT-1022）。

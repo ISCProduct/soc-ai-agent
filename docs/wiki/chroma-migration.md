@@ -28,6 +28,8 @@ curl -s http://localhost:9000/health
 
 ## 3. ドライラン → 本番移行
 
+移行元を `PersistentClient` で読むので、`requirements-dev.txt` を入れた venv で実行する（本番のイメージの `chromadb-client` では動かない。SOCAIAGENT-1105）。
+
 ```sh
 cd rag
 # venv がある場合
@@ -62,18 +64,14 @@ curl -sG 'http://localhost:9000/vector/status' --data-urlencode 'company=legacyi
 
 Http 側が壊れた・移行失敗時:
 
-1. `rag-review` を止め、`CHROMA_HOST` を空にする（Persistent フォールバック）
-2. 退避した `chroma_db` を `RAG_CHROMA_DATA_DIR`（既定 `/app/chroma_db`）にマウントして再起動
+本番のイメージは `chromadb-client` だけを持つので、`CHROMA_HOST` を空にする Persistent フォールバックは使えない（SOCAIAGENT-1105）。
 
-```yaml
-# 一時的な compose override 例
-services:
-  rag-review:
-    environment:
-      - CHROMA_HOST=
-      - RAG_CHROMA_DATA_DIR=/data/chroma_db
-    volumes:
-      - ./backup/chroma_db_YYYYMMDD:/data/chroma_db
+1. `rag-review` を止める
+2. 退避した `chroma_db` を読む必要があるときは、`requirements-dev.txt` の venv で `CHROMA_HOST` を空にし、`RAG_CHROMA_DATA_DIR` に退避先を指定して起動する
+
+```sh
+cd rag
+CHROMA_HOST= RAG_CHROMA_DATA_DIR=./backup/chroma_db_YYYYMMDD .venv/bin/python main.py
 ```
 
 ## 関連

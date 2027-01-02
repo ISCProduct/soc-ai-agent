@@ -227,11 +227,12 @@ cd rag
 
 # 依存インストール（requirements.txt の宣言を constraints.txt で縛る）
 pip install -r requirements.txt -c constraints.txt
-# テストも動かすなら、テスト用の依存（requirements-dev.txt、-r requirements.txt を含む）を入れる
-pip install -r requirements-dev.txt -c constraints.txt
+# テストを動かすときは、別の venv に requirements-dev.txt を入れる（本番と違い chromadb 本体が入り、混ぜられない）
+# pip install -r requirements-dev.txt -c constraints.txt
 
-# サービス起動（http://localhost:9000）
-python3 main.py
+# サービス起動（http://localhost:9000）。requirements.txt は Chroma サーバーが必要
+docker compose up -d chroma
+CHROMA_HOST=localhost python3 main.py
 ```
 
 > **重要**: 必ず `-c constraints.txt` を付けてください。`pip install -r constraints.txt`（constraints を requirements として渡す形）だと、`requirements.txt` にしか宣言が無いパッケージ（uvicorn 等）が推移的依存として最新版で入り、宣言と実インストールが乖離します（#1159）。乖離は `rag/tests/test_dependency_constraints.py` が検知して落ちます。

@@ -38,7 +38,7 @@ k は学生検索が 1・3・5・10、企業リサーチが 1・3・5（本番�
 
 ## 実行方法
 
-前提: `rag/requirements.txt` を入れた環境で実行する（`pip install -r requirements.txt -c constraints.txt`）。
+前提: `rag/requirements-dev.txt` を入れた環境で実行する（`pip install -r requirements-dev.txt -c constraints.txt`）。`--store chroma` はメモリ上の Chroma を使うので `chromadb` 本体が要る。
 費用のかからない既定（ハッシュ埋め込み・メモリ上のストア）でも、検索経路の `vector_store` が chromadb を import するため。
 
 ```sh

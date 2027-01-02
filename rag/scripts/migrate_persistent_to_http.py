@@ -12,7 +12,8 @@
   ... --dry-run を外す
 
 ロールバック:
-  rag-review の CHROMA_HOST を空にし、RAG_CHROMA_DATA_DIR に旧 path をマウントして再起動。
+  docs/wiki/chroma-migration.md の「ロールバック」を参照。
+  このスクリプトは chromadb 本体が要る（requirements-dev.txt の環境で実行する）。
 """
 from __future__ import annotations
 

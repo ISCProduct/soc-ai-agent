@@ -50,6 +50,7 @@ jobs:
           cache: pip
           cache-dependency-path: |
             rag/requirements.txt
+            rag/requirements-common.txt
             rag/requirements-dev.txt
             rag/constraints.txt
 
@@ -64,7 +65,8 @@ jobs:
           # tiktoken の ==ピンを超えて解決しても `|| true` で失敗が隠れ、
           # 宣言と実インストールが乖離した状態でテストが走りえた。
           # テスト用ツール（pytest・coverage・pytest-cov）は requirements-dev.txt に分けた（SOCAIAGENT-665）。
-          # requirements-dev.txt は -r requirements.txt を含むので、本番の依存も同じピンで入る。
+          # requirements-dev.txt は本番と同じ requirements-common.txt を読む。Chroma だけは本番（chromadb-client）と
+          # 違い、埋め込みモードを使うテストのために chromadb 本体を入れる（SOCAIAGENT-1105）。
           pip install -r rag/requirements-dev.txt -c rag/constraints.txt
 
       - name: Run tests with coverage
@@ -101,6 +103,7 @@ jobs:
           cache: pip
           cache-dependency-path: |
             rag/requirements.txt
+            rag/requirements-common.txt
             rag/constraints.txt
 
       # 本番と同じ手順（-c constraints.txt）で入れて、実際に入った版を書き出す。
@@ -112,6 +115,12 @@ jobs:
           "$RUNNER_TEMP/rag/bin/pip" install -r rag/requirements.txt -c rag/constraints.txt
           "$RUNNER_TEMP/rag/bin/pip" freeze --exclude-editable > "$RUNNER_TEMP/frozen.txt"
           wc -l < "$RUNNER_TEMP/frozen.txt"
+          # 本番の依存はクライアント専用の chromadb-client だけ（SOCAIAGENT-1105）。chromadb 本体が推移的にでも
+          # 混ざると同じモジュールを上書きし合い、外した脆弱性の例外も戻ってしまう。
+          grep -qi '^chromadb-client==' "$RUNNER_TEMP/frozen.txt"
+          if grep -iE '^chromadb(==| @)' "$RUNNER_TEMP/frozen.txt"; then
+            echo "::error::本番の依存に chromadb 本体が入っています"; exit 1
+          fi
 
       # pip-audit は検査対象と別の環境に入れ、検査対象の依存に混ぜない。版は固定する。
       # 修正版のない脆弱性は .github/pip-audit-allowlist.json に理由と期限を付けて載せる。
