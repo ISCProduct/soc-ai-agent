@@ -35,44 +35,31 @@ terraform output backend_hcl_example
 
 出力の bucket / dynamodb_table を控える。
 
-### 2. staging の tfvars
+### 2. 設定（tfvars / backend.hcl）
+
+正は Secrets Manager の `soc-app/terraform-staging`（キー `tfvars` / `backend_hcl`）。手元にファイルは置かない。
 
 ```bash
-cd ../environments/staging
-cp terraform.tfvars.example terraform.tfvars
-# ACCOUNT_ID / イメージタグ / openai_secret_arn を編集
+infra/scripts/tf-staging.sh edit    # 値の変更。表示はキー名と変化の有無だけ
 ```
 
-`*.tfvars` は gitignore 済み。
+環境を一から作るときだけ、`terraform.tfvars.example` と `backend.hcl.example` を元にファイルを作り、シークレットを登録してから削除する。
 
 シークレット（`openai_api_key_plain` などの `*_plain` 変数）は **初回 apply で
 Secrets Manager `<project>/app-env` へ書き込まれるだけ**で、以降は Secrets Manager 側が正。
 2回目以降は tfvars に平文を置かずに `secret_values_managed_outside = true` で apply できる。
 詳細は下の「シークレット」を参照。
 
-### 3. remote state（推奨）
+### 3. plan / apply
 
-`versions.tf` の `backend "s3"` ブロックコメントを外し:
-
-```bash
-cp backend.hcl.example backend.hcl
-# bucket / dynamodb_table を bootstrap 出力に合わせて編集
-terraform init -backend-config=backend.hcl
-```
-
-初回だけローカル state で試す場合は backend をコメントのまま:
+リポジトリのルートで実行する。
 
 ```bash
-terraform init
+infra/scripts/tf-staging.sh plan
+infra/scripts/tf-staging.sh apply <照合値>
 ```
 
-### 4. plan / apply
-
-```bash
-terraform plan -out=stg.plan
-terraform apply stg.plan
-terraform output
-```
+詳しくは [terraform-apply-runbook.md](../../../../docs/wiki/terraform-apply-runbook.md)。
 
 公開 URL（ALB経由・HTTPS）:
 
@@ -83,7 +70,9 @@ terraform output
 
 ALB追加により月額コストが staging に上乗せされる（目安 $16〜20/月、常時起動）。`aws-ecs-ec2-cost-estimate.md` は ALBなし試算のため要再計算。
 
-### 5. 破棄（検証後）
+### 4. 破棄（検証後）
+
+`tf-staging.sh` は destroy に対応しない。実行が必要なときは担当者が判断し、設定を一時的に取り出して行い、終わったら削除する。
 
 ```bash
 terraform destroy

@@ -10,7 +10,10 @@
 | 本番 | `infra/terraform/environments/prod` | ECS on Fargate（クラスタ `soc-app`: backend / frontend / rag-review / chroma） | S3（`-backend-config=backend.hcl`） |
 | staging | `infra/terraform/environments/staging` | EC2 上の compose（ECS サービスなし） | S3（同上） |
 
-`backend.hcl` と `terraform.tfvars` は git 管理外（`.gitignore` 済み）。メインの作業ツリーにある実ファイルを使う。worktree で作業するときはコピーし、**終わったら削除する**。
+`backend.hcl` と `terraform.tfvars` は git 管理外（`.gitignore` 済み）。
+
+- **staging**: 正は Secrets Manager の `soc-app/terraform-staging`。手元にファイルは置かず、`infra/scripts/tf-staging.sh` を使う（下の「staging の plan / apply」）。
+- **本番**: 手元で実行するときはメインの作業ツリーにある実ファイルを使う。worktree で作業するときはコピーし、**終わったら削除する**。
 
 | 状況 | apply が要るか | いつ・誰が |
 |------|---------------|-----------|
@@ -19,7 +22,31 @@
 | タスク定義の環境変数・コンテナ構成を変える変更 | 要る。さらに次の本番デプロイ or 強制再デプロイで反映 | 同上 |
 | 一斉利用日の値（`peak.tfvars.example`） | 当日前に適用、終了後に戻す | 運用担当 |
 
-staging は develop にマージ後、本番と同じ手順（Deploy 実行中でないことを確認してから）で適用する。
+staging は develop にマージ後、下の手順で適用する。
+
+### staging の plan / apply
+
+どの端末でも、AWS の認証と `terraform` / `jq` / `gh` があれば実行できる。
+
+```bash
+infra/scripts/tf-staging.sh plan              # 事前確認 → init → plan。変更一覧と照合値を出す
+infra/scripts/tf-staging.sh apply <照合値>     # plan し直し、照合値が同じなら apply → 事後確認
+```
+
+- **最新の develop を取り込んだ作業ツリーで実行する**。古いブランチや main で plan すると、develop にだけある定義が「削除」として出る。身に覚えのない削除があれば apply しない。
+- 設定は実行のたびに Secrets Manager から一時ディレクトリ（本人のみ読める）へ取り出し、終了時に plan ファイルごと削除する。事前確認（§2）はスクリプトが実行する。
+- `apply` は、止める対象（§3）の作り直し・削除があるとき、または確認した plan と変更一覧が違うときは実行しない。照合するのは操作とリソースのアドレスだけで、属性の値は照合しない。
+- 出力は操作とアドレスだけ。属性まで読むときは人が手元で `plan --show` を使う（値を含み得るので、出力を共有しない。AI は使わない）。
+- `-target` などの引数は `plan` と `apply` の両方に同じものを付ける。
+- 手元の `terraform.tfvars` が残っていて中身が違うと実行しない。
+
+設定を変えるとき（変数の追加・値の変更）:
+
+```bash
+infra/scripts/tf-staging.sh edit              # $EDITOR で直す → キー名と変化の有無を確認 → yes で書き戻す
+```
+
+新しい変数を足す PR は、マージ前にここで値を入れておく。直前の版は Secrets Manager の `AWSPREVIOUS` に残る。
 
 ## 2. 事前確認
 
@@ -43,6 +70,8 @@ infra/scripts/tf-preflight.sh prod      # staging は staging
 本番は普段停止している（`prod-uptime-scheduler.yml`、展示・指定日のみ稼働）。**稼働日か停止日かで tfvars の期待値が変わる**。停止日は desired=0 が正で、稼働日は 1 以上。preflight は「いまの実態」に合わせる案を出すので、稼働日に tfvars を実態へ寄せたまま停止日に apply すると、min が稼働値で残る点に注意する。
 
 ## 3. plan の読み方
+
+本番を手元で実行する場合（staging は §1 の `tf-staging.sh`）:
 
 ```bash
 cd infra/terraform/environments/<env>
