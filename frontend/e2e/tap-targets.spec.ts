@@ -176,7 +176,7 @@ test.describe('学生画面の押せる範囲（#2214）', () => {
 
   test('企業相関図の切り替え（Tab）は 44x44 以上', async ({ page }) => {
     await openCorrelationDiagram(page)
-    for (const name of ['親会社・子会社', '取引・協力関係']) {
+    for (const name of ['資本関係', '取引・協力関係']) {
       await expectMinBox(page.getByRole('tab', { name, exact: true }), 44, 44)
     }
   })
