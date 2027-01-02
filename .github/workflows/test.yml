@@ -176,6 +176,8 @@ jobs:
         run: ./infra/scripts/test/tf-preflight-test.sh
       - name: tf-plan-summary の自己チェック
         run: ./infra/scripts/test/tf-plan-summary-test.sh
+      - name: tf-staging の自己チェック
+        run: ./infra/scripts/test/tf-staging-test.sh
 
       # 版番号の比較対象。checkout の既定は fetch-depth=1 で origin/develop を
       # 持たないため、ここで取得する。
