@@ -77,7 +77,8 @@ on:
     types: [opened, reopened, ready_for_review, synchronize, edited, closed]
   # 全ブランチでコミットを通知。ステータス同期は作業ブランチ作成時だけ。
   push:
-    branches: ['**']
+    # gh-readonly-queue/** はマージキューが作る一時ブランチ。除かないとコミット通知が二重になる（SOCAIAGENT-1103）。
+    branches: ['**', '!gh-readonly-queue/**']
   workflow_dispatch:
     inputs:
       pr_number:

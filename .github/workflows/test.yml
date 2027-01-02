@@ -8,6 +8,10 @@ on:
       - main
   # RAG は全 PR でチェック名を返す。通常の検査は従来の3ブランチが対象。
   pull_request:
+  # マージキューの検査。無いと必須チェックが報告されず、キューが進まない（SOCAIAGENT-1103）。
+  # 必須チェックのジョブだけ走らせる（対象は ci_changes.py の MERGE_GROUP）。
+  merge_group:
+    types: [checks_requested]
   # 月曜 9:00 JST。依存の新規脆弱性・例外期限の確認と RAG テスト。
   schedule:
     - cron: '0 0 * * 1'
@@ -24,7 +28,7 @@ concurrency:
 
 jobs:
   changes:
-    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    if: contains(fromJSON('["push","pull_request","merge_group"]'), github.event_name)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -174,7 +178,7 @@ jobs:
 
   test-workflow-scripts:
     name: Workflow Scripts
-    if: github.event_name == 'push' || contains(fromJSON('["develop","release","main"]'), github.base_ref)
+    if: github.event_name == 'push' || github.event_name == 'merge_group' || contains(fromJSON('["develop","release","main"]'), github.base_ref)
     runs-on: ubuntu-latest
     timeout-minutes: 5
 
@@ -224,10 +228,20 @@ jobs:
       # BASE_REF を渡すと develop 側との衝突も見る。これが無いと、自分の
       # ブランチ内では一意でも develop と衝突していることにマージまで
       # 気づけない（#1585 と #1621 が両方 develop の 000042 と衝突していた）。
+      # develop のマージキューでは、先に並んでいる PR を含む base と比べる。origin/develop と比べると、
+      # 先行 PR より小さい版番号が通り、そのマイグレーションは適用されないまま残る。
+      - name: マージキューの base を取得
+        if: github.event_name == 'merge_group'
+        run: git fetch --depth=1 origin "${{ github.event.merge_group.base_sha }}"
+
       - name: マイグレーション版番号の重複検査
         env:
-          BASE_REF: origin/develop
+          BASE_REF: ${{ github.event.merge_group.base_ref == 'refs/heads/develop' && github.event.merge_group.base_sha || 'origin/develop' }}
         run: ./automation/test/migration-version-unique-test.sh
+
+      # 必須チェックの merge_group と、キューの一時ブランチの push 除外。
+      - name: マージキュー対応の検査
+        run: ./automation/test/merge-queue-trigger-test.sh
 
       # 本番の起動/停止判定。間違えると展示会当日に本番が落ちたまま、
       # または止めたはずの本番が課金され続ける。

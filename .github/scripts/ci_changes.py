@@ -5,6 +5,8 @@ import os
 import subprocess
 
 ALL = {"backend", "frontend", "e2e", "terraform", "atlas", "rag", "audit"}
+# マージキューでは必須チェックのジョブだけを、差分で絞らず走らせる（SOCAIAGENT-1103）。
+MERGE_GROUP = {"backend", "frontend", "rag"}
 
 
 def targets_for(path):
@@ -52,6 +54,8 @@ def targets_for(path):
 
 
 def select(event, ref, base):
+    if event == "merge_group":
+        return MERGE_GROUP
     if event not in ("pull_request", "push") or ref == "refs/heads/main" or not base:
         return ALL
     try:

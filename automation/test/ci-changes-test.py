@@ -87,6 +87,11 @@ class ChangeTest(unittest.TestCase):
         self.check(ALL, "workflow_dispatch")
         self.check(ALL, base="0" * 40)
 
+    def test_merge_group(self):
+        self.commit("README.md", "infra/terraform/foo.tf")
+        self.check({"backend", "frontend", "rag"}, "merge_group",
+                   "refs/heads/gh-readonly-queue/develop/pr-1-abc", branch="")
+
 
 if __name__ == "__main__":
     unittest.main()
