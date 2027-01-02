@@ -1,9 +1,13 @@
 import { test, expect } from '@playwright/test'
 import { setupAuth, TEST_USER } from './fixtures/auth'
 
-// 月末でも翌月にならないよう、当月15日を使用する
-const _now = new Date()
-const _mid = new Date(_now.getFullYear(), _now.getMonth(), 15, 10, 0, 0)
+// 実行日の実時刻を使うと月末などで落ちるため、時計を固定する（SOCAIAGENT-1104）。
+// CI の runner は UTC なので、ブラウザは日本時間にし、テスト側の日時も +09:00 で指定する。
+// 固定できるのはブラウザの時計だけで、/schedule はサーバー（実時刻）でも描画される。同じ月だと
+// サーバー側の「今日」の印が残って2つになるため、必ず月が食い違う過去の日時にして描き直させる
+const _now = new Date('2020-01-15T09:00:00+09:00')
+// 現在時刻と同じにしない。時計が止まっているため、画面が「次の予定」の再判定を繰り返し続ける
+const _mid = new Date('2020-01-15T10:00:00+09:00')
 
 const MOCK_EVENTS = [
   {
@@ -23,15 +27,19 @@ const MOCK_EVENTS = [
     company_name: 'サンプル工業',
     title: '書類選考',
     stage: '書類選考',
-    scheduled_at: new Date(_now.getFullYear(), _now.getMonth(), 16, 14, 0, 0).toISOString(),
+    scheduled_at: new Date('2020-01-16T14:00:00+09:00').toISOString(),
     notes: '',
     created_at: _mid.toISOString(),
     updated_at: _mid.toISOString(),
   },
 ]
 
+test.use({ timezoneId: 'Asia/Tokyo' })
+
 test.describe('選考スケジュール管理フロー', () => {
   test.beforeEach(async ({ page }) => {
+    // Date だけを固定し、タイマーは本物のまま動かす
+    await page.clock.setFixedTime(_now)
     await setupAuth(page, TEST_USER)
 
     await page.route('**/api/schedule*', async (route) => {
@@ -46,7 +54,7 @@ test.describe('選考スケジュール管理フロー', () => {
         await route.fulfill({
           status: 201,
           contentType: 'application/json',
-          body: JSON.stringify({ event: { id: 3, company_name: '新規企業', stage: '書類選考', scheduled_at: new Date().toISOString() } }),
+          body: JSON.stringify({ event: { id: 3, company_name: '新規企業', stage: '書類選考', scheduled_at: _now.toISOString() } }),
         })
       } else if (method === 'PUT') {
         await route.fulfill({
@@ -230,7 +238,9 @@ test.describe('選考スケジュール管理フロー', () => {
     await expect(monthHeading).toHaveText(currentMonth)
 
     await today.focus()
-    await page.keyboard.press('ArrowRight')
+    // 月末に → を押すと翌月の表示に切り替わり、today のボタンが消えて判定できないため、月末だけ ← で同じ月の中を移る
+    const isLastDayOfMonth = new Date(_now.getFullYear(), _now.getMonth(), _now.getDate() + 1).getDate() === 1
+    await page.keyboard.press(isLastDayOfMonth ? 'ArrowLeft' : 'ArrowRight')
     await expect(today).not.toBeFocused()
     await page.keyboard.press('Enter')
     await expect(page.getByRole('dialog', { name: 'イベントを追加' })).toBeVisible()
@@ -238,11 +248,11 @@ test.describe('選考スケジュール管理フロー', () => {
 
   test('スマホの次の予定に表示月をまたいで直近2件を表示する', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 })
-    const now = new Date()
+    const now = _now
     const past = new Date(now.getTime() - 60 * 60_000)
     const interview = new Date(now.getTime() + 30 * 60_000)
-    const deadline = new Date(now.getFullYear(), now.getMonth() + 1, 1, 10)
-    const later = new Date(now.getFullYear(), now.getMonth() + 1, 2, 10)
+    const deadline = new Date('2020-02-01T10:00:00+09:00')
+    const later = new Date('2020-02-02T10:00:00+09:00')
     let events = [
       { ...MOCK_EVENTS[1], id: 4, company_name: '後日の予定', title: '', scheduled_at: later.toISOString() },
       { ...MOCK_EVENTS[1], company_name: 'みらいソフト', title: 'エントリーシート提出締切', scheduled_at: deadline.toISOString() },
@@ -261,7 +271,8 @@ test.describe('選考スケジュール管理フロー', () => {
     const rows = upcoming.getByRole('listitem')
     await expect(rows).toHaveText([/一次面接.*さくらテクノロジー.*1次面接/s, /エントリーシート提出締切.*みらいソフト.*書類選考/s])
     await expect(rows.nth(0).locator('time')).toHaveAttribute('datetime', interview.toISOString())
-    const interviewDayLabel = interview.toDateString() === now.toDateString() ? '今日' : '明日'
+    const jstDay = (date: Date) => date.toLocaleDateString('ja-JP', { timeZone: 'Asia/Tokyo' })
+    const interviewDayLabel = jstDay(interview) === jstDay(now) ? '今日' : '明日'
     await expect(rows.nth(0).locator('time').getByText(interviewDayLabel, { exact: true })).toBeVisible()
     await expect(rows.nth(1).locator('time')).toHaveAttribute('datetime', deadline.toISOString())
     await expect(upcoming).toBeInViewport({ ratio: 1 })

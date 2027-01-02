@@ -3,6 +3,7 @@
  */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import SchedulePage from '@/app/schedule/page-content'
+import { fixDate } from '../../env/fix-date'
 
 jest.mock('next/navigation', () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
@@ -16,12 +17,14 @@ jest.mock('@/lib/auth', () => ({
 }))
 
 const originalFetch = global.fetch
+beforeEach(() => fixDate(now))
 afterEach(() => {
   global.fetch = originalFetch
+  jest.useRealTimers()
 })
 
-// 今月の d 日（UTC 03:00。日本時間でも UTC でも同じ日になる）
-const now = new Date()
+// 固定した月の d 日（UTC 03:00。日本時間でも UTC でも同じ日になる）
+const now = new Date('2027-01-15T12:00:00+09:00')
 const dayIso = (d: number) => new Date(Date.UTC(now.getFullYear(), now.getMonth(), d, 3, 0)).toISOString()
 const label = (d: number) => `${now.getFullYear()}年${now.getMonth() + 1}月${d}日`
 

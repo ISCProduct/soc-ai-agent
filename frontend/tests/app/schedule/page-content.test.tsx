@@ -3,6 +3,7 @@
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import PageContent from '@/app/schedule/page-content'
+import { fixDate } from '../../env/fix-date'
 
 // #2092: 選考スケジュールの画面の回帰テスト（カレンダーの描画・保存・日本時間での日付の表示）。
 // 日時は実行環境のタイムゾーンで扱われる（利用者の端末＝日本時間）。テストも日本時間に固定し
@@ -62,8 +63,13 @@ function openAddDialog() {
 
 describe('選考スケジュールの画面', () => {
   beforeEach(() => {
+    fixDate(new Date('2027-01-15T12:00:00+09:00'))
     mockStoredUser = { user_id: 1 }
     mockPush.mockClear()
+  })
+
+  afterEach(() => {
+    jest.useRealTimers()
   })
 
   it('未ログインならログイン画面へ送る', () => {

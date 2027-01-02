@@ -3,10 +3,10 @@
  */
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import PageContent from '@/app/schedule/page-content'
+import { fixDate } from '../../env/fix-date'
 
 // 予定の削除は、window.confirm ではなく確認ダイアログで確定してから行う（SOCAIAGENT-534）。
 // 編集ダイアログから削除するときは、編集ダイアログを残したまま確認ダイアログを重ね、確定したときだけ両方を閉じる。
-
 jest.mock('next/navigation', () => ({
   useRouter: () => ({ push: jest.fn(), back: jest.fn(), replace: jest.fn() }),
 }))
@@ -15,13 +15,7 @@ jest.mock('@/lib/auth', () => ({
   authService: { getStoredUser: () => ({ user_id: 1 }) },
 }))
 
-/** 今月10日の予定（UTC 03:00。日本時間でも UTC でも同じ日になる） */
-function thisMonthIso() {
-  const now = new Date()
-  return new Date(Date.UTC(now.getFullYear(), now.getMonth(), 10, 3, 0)).toISOString()
-}
-
-const EVENT = { id: 7, user_id: 1, company_name: 'テスト株式会社', stage: '一次面接', title: '', scheduled_at: thisMonthIso(), notes: '' }
+const EVENT = { id: 7, user_id: 1, company_name: 'テスト株式会社', stage: '一次面接', title: '', scheduled_at: '2027-01-10T03:00:00.000Z', notes: '' }
 
 const originalFetch = global.fetch
 
@@ -63,7 +57,9 @@ async function requestDeleteFromEditDialog() {
 }
 
 describe('選考スケジュール 予定の削除の確認', () => {
+  beforeEach(() => fixDate(new Date('2027-01-15T12:00:00+09:00')))
   afterEach(() => {
+    jest.useRealTimers()
     global.fetch = originalFetch
     jest.restoreAllMocks()
   })
