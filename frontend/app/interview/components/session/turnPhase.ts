@@ -2,7 +2,7 @@
  * 面接の「今だれの番か」と、それに応じたボタン・字幕の文言を決める。
  * if の連鎖を避け、状態 → 表示 の対応を PHASE_VIEW の表で持つ。
  */
-export type TurnPhase = 'listening' | 'listeningBargeIn' | 'thinking' | 'recording' | 'yourTurn'
+export type TurnPhase = 'listening' | 'listeningBargeIn' | 'thinking' | 'recording' | 'yourTurn' | 'cutOff'
 
 export type PhaseIcon = 'speaker' | 'mic' | 'stop' | 'spinner'
 
@@ -23,6 +23,7 @@ export const PHASE_VIEW: Record<TurnPhase, PhaseView> = {
   thinking: { talkLabel: '考えています', talkIcon: 'spinner', talkTone: 'quiet', statusText: '面接官が考えています…' },
   recording: { talkLabel: '話し終わった', talkIcon: 'stop', talkTone: 'recording', statusText: '回答中' },
   yourTurn: { talkLabel: '話す', talkIcon: 'mic', talkTone: 'primary', statusText: 'あなたの番です。準備ができたら「話す」を押してください' },
+  cutOff: { talkLabel: '質問をやり直せます', talkIcon: 'spinner', talkTone: 'quiet', statusText: '質問を最後まで聞けませんでした。再試行してください' },
 }
 
 interface TurnFlags {
@@ -30,11 +31,13 @@ interface TurnFlags {
   turnPending: boolean
   aiSpeaking: boolean
   canBargeIn?: boolean
+  questionCutOff?: boolean
 }
 
 /** 録音中は最優先（止める手段を隠さない）。次に送信中、面接官の発話中、それ以外はあなたの番。 */
-export function turnPhaseOf({ isRecording, turnPending, aiSpeaking, canBargeIn }: TurnFlags): TurnPhase {
+export function turnPhaseOf({ isRecording, turnPending, aiSpeaking, canBargeIn, questionCutOff }: TurnFlags): TurnPhase {
   if (isRecording) return 'recording'
+  if (questionCutOff) return 'cutOff'
   if (turnPending) return 'thinking'
   if (aiSpeaking) return canBargeIn ? 'listeningBargeIn' : 'listening'
   return 'yourTurn'
@@ -42,5 +45,8 @@ export function turnPhaseOf({ isRecording, turnPending, aiSpeaking, canBargeIn }
 
 /** 未接続・送信中・面接官の発話中は押せない（面接官の発話に被せて録音しない）。 */
 export function talkDisabled(flags: TurnFlags & { isConnected: boolean }): boolean {
-  return !flags.isConnected || flags.turnPending || flags.aiSpeaking
+  if (!flags.isConnected) return true
+  // 録音中は「話し終わった」を残す。途中切れの表示だけでは停止できない。
+  if (flags.isRecording) return flags.aiSpeaking
+  return flags.turnPending || flags.aiSpeaking || !!flags.questionCutOff
 }

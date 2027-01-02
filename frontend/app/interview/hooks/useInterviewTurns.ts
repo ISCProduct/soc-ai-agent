@@ -139,6 +139,8 @@ export function useInterviewTurns({
   const historyRef = useRef<{ role: string; content: string }[]>([])
   const companyContextRef = useRef({ reading: '', readingResolved: false })
   const companyContextGenerationRef = useRef(0)
+  // 直前のターン送信失敗で出した文。送り直しの成功で、この文だけを消す。
+  const turnErrorRef = useRef<string | null>(null)
   /**
    * /turn に送る進行状況の最新値(#2573)。sendTurn は録音を始めたレンダーの閉包で呼ばれるため、
    * 引数の値をそのまま読むと録音開始時点の残り時間・経過・質問番号が送られる。毎レンダー更新して送信時に読む。
@@ -342,10 +344,16 @@ export function useInterviewTurns({
         if (companyContextGeneration !== companyContextGenerationRef.current) return
         setTurnFailed(false)
         setTurnPending(false)
+        // 接続中はエラー文も帯に出る。送り直しが通ったら、前回の送信失敗の文だけ消す。
+        const failed = turnErrorRef.current
+        turnErrorRef.current = null
+        if (failed) setErrorMessage((prev) => (prev === failed ? null : prev))
       })
     } catch (e: unknown) {
       if (companyContextGeneration === companyContextGenerationRef.current) {
-        setErrorMessage(parseMediaError(e))
+        const message = parseMediaError(e)
+        turnErrorRef.current = message
+        setErrorMessage(message)
         setTurnFailed(true)
         setTurnPending(false)
       }

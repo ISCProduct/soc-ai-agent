@@ -11,6 +11,10 @@ import (
 	"time"
 )
 
+// DefaultRealtimeMaxOutputTokens は音声出力を含む1応答の上限。
+// OpenAI の範囲は 1〜4096。400 では面接官の発話が文の途中で切れた。
+const DefaultRealtimeMaxOutputTokens = 2000
+
 // テストから差し替える。本番は OpenAI の現行 URL。
 var (
 	realtimeClientSecretsURL = "https://api.openai.com/v1/realtime/client_secrets"
@@ -88,7 +92,10 @@ func (req RealtimeSessionRequest) payload() realtimeClientSecretRequest {
 	}
 	maxTokens := req.MaxOutputTokens
 	if maxTokens <= 0 {
-		maxTokens = 400
+		maxTokens = DefaultRealtimeMaxOutputTokens
+	}
+	if maxTokens > 4096 {
+		maxTokens = 4096
 	}
 	return realtimeClientSecretRequest{
 		ExpiresAfter: &realtimeExpiresAfter{Anchor: "created_at", Seconds: 600},

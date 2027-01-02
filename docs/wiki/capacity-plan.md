@@ -28,6 +28,7 @@ SOCAIAGENT-821。ECS の max=2、RDS `db.t4g.micro`、RAG/Chroma 単一という
 - frontend タスク数 = (R × 1/3) ÷ (Cf × u) ≒ 2.4 → 3 台（SSR は全リクエストの約 1/3 と仮定）
 - rag-review タスク数 = W ÷ Cr ≒ 3.3 → 4 台
 - DB 接続: backend は 1 タスクあたり最大 30 接続（`DB_MAX_OPEN_CONNS` 既定）。実使用は 1 タスク 10 程度と仮定すると 8 台で約 80。
+  Realtime 面接を有効にすると、発話保存のロック用に 1 タスクあたり最大 5 接続（`DB_REALTIME_LOCK_MAX_CONNS` 既定）が別に加わる。
   MySQL の既定式（`DBInstanceClassMemory/12582880`）での `max_connections` は micro 約 85 / small 約 170 / medium 約 340。
   micro では最大台数で余裕がなくなる。
 

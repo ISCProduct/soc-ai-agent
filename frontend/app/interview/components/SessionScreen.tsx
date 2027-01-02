@@ -55,6 +55,9 @@ export interface SessionScreenProps {
   utteranceSaveFailed?: boolean
   /** 回答の送信が失敗している間 true。面接を止めずに知らせる（SOCAIAGENT-800） */
   turnFailed?: boolean
+  /** 面接官の質問が途中で切れた。完了した質問としては進めない */
+  questionCutOff?: boolean
+  onRetryQuestion?: () => void
   /** 音声縮退・テキスト継続の案内（#1831） */
   voiceDegradeText?: string | null
   textContinueMode?: boolean
@@ -109,6 +112,10 @@ export default function SessionScreen(props: SessionScreenProps) {
         utteranceSaveFailed={!!props.utteranceSaveFailed}
         voiceDegradeText={props.voiceDegradeText}
         turnFailed={!!props.turnFailed && status === 'connected'}
+        questionCutOff={!!props.questionCutOff && status === 'connected'}
+        onRetryQuestion={props.onRetryQuestion}
+        retryDisabled={props.turnPending}
+        errorText={isConnected ? props.errorMessage : null}
       />
 
       <Box sx={{ position: 'relative', flex: 1, minHeight: 0, display: 'flex', gap: 1.5, p: 1.5 }}>
@@ -162,7 +169,7 @@ export default function SessionScreen(props: SessionScreenProps) {
 
       {props.textContinueMode && props.onSubmitTextAnswer && (
         <TextAnswerBar
-          disabled={!isConnected || props.turnPending || props.isRecording || props.aiSpeaking}
+          disabled={!isConnected || props.turnPending || props.isRecording || props.aiSpeaking || !!props.questionCutOff}
           onSubmit={props.onSubmitTextAnswer}
         />
       )}

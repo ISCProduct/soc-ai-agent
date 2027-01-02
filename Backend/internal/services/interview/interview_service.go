@@ -46,13 +46,15 @@ type InterviewService struct {
 	aiBudget             costs.AIBudgetStatusProvider
 	companyQuestionRepo  repository.InterviewCompanyQuestionRepository
 	questionStateRepo    repository.InterviewQuestionStateRepository
-	researchRepo         repository.InterviewResearchRepository
-	researchTTL          time.Duration // 生成時に環境変数から1回だけ読む
-	skipScoreThreshold   *int          // 生成時に環境変数から1回だけ読む
-	skillScoreRepo       SkillScoreReader
-	companyRepo          shared.CompanyBriefReader
-	resumeReader         ResumeTextReader
-	jobCh                chan uint
+	// realtimeSaveLocks は同じセッションの Realtime 発話保存を直列にする。
+	realtimeSaveLocks  sync.Map
+	researchRepo       repository.InterviewResearchRepository
+	researchTTL        time.Duration // 生成時に環境変数から1回だけ読む
+	skipScoreThreshold *int          // 生成時に環境変数から1回だけ読む
+	skillScoreRepo     SkillScoreReader
+	companyRepo        shared.CompanyBriefReader
+	resumeReader       ResumeTextReader
+	jobCh              chan uint
 	// workerStop を閉じると、処理中の1件が終わったあとでワーカーが抜ける。
 	// jobCh 自体は閉じない。閉じると、停止後に残った FinishSession が
 	// closed channel へ送って panic する。

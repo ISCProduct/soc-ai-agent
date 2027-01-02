@@ -61,6 +61,9 @@ func TestCreateRealtimeClientSecretUsesCurrentEndpoint(t *testing.T) {
 	if input["turn_detection"] != nil {
 		t.Fatalf("manual turn must disable vad: %v", input["turn_detection"])
 	}
+	if session["max_output_tokens"] != float64(2000) {
+		t.Fatalf("max_output_tokens = %v, want 2000", session["max_output_tokens"])
+	}
 }
 
 func TestExchangeRealtimeSDPRejectsNonSDP(t *testing.T) {
