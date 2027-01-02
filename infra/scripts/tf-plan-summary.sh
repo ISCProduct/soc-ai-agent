@@ -40,7 +40,7 @@ case "$MODE" in
 esac
 
 n() { printf '%s\n' "$LIST" | awk -F'\t' -v op="$1" '$1==op' | grep -c . || true; }
-echo "### Terraform plan（本番）"
+echo "### Terraform plan（${TF_ENV_LABEL:-本番}）"
 echo
 if [ -z "$LIST" ]; then
   echo "差分なし。"

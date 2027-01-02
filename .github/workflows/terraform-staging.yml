@@ -1,0 +1,142 @@
+# staging の Terraform の差分を GitHub Actions で検出する(plan のみ。apply は絶対にしない)。
+#
+#   PR(同じリポジトリから)        : plan → 値を含まない要約を PR にコメント
+#   schedule(毎日1回・深夜) / 手動 : plan → 差分が1件でもあれば失敗にして Discord へ通知(ドリフト検出)
+#
+# 公開リポジトリなので plan の出力はログに出さない(要約だけ)。tfvars の値はマスクする。
+# 設定(tfvars と backend.hcl)は Secrets Manager の soc-app/terraform-staging(キー tfvars / backend_hcl)から読む。
+# ロールは infra/terraform/environments/staging/ci_terraform.tf(plan 専用・読み取りのみ)。
+# 本番の terraform-prod.yml と違い、staging は EC2(ASG)上の compose なので tf-preflight は使わない。
+# Secret TF_PLAN_ROLE_ARN_STAGING が未設定の間は何もしない(初回の準備は terraform-apply-runbook.md)。
+name: Terraform (staging)
+
+on:
+  pull_request:
+    paths:
+      - 'infra/terraform/environments/staging/**'
+      - 'infra/terraform/modules/**'
+      - 'infra/scripts/tf-plan-summary.sh'
+      - '.github/scripts/tf-load-config.sh'
+      - '.github/workflows/terraform-staging.yml'
+  schedule:
+    - cron: '17 17 * * *' # 毎日 02:17 JST
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: terraform-staging-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+env:
+  TF_DIR: infra/terraform/environments/staging
+  TF_VERSION: 1.15.8
+  AWS_REGION: ap-northeast-1
+  TF_CONFIG_SECRET: soc-app/terraform-staging
+  TF_ENV_LABEL: staging
+
+jobs:
+  # 初回の準備(ロールの作成と Secrets の登録)が済むまでは何もしない。フォークの PR も secrets が無いのでここで止まる。
+  # Dependabot の PR には secrets が渡らないので最初から動かさない
+  ready:
+    if: github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ok: ${{ steps.check.outputs.ok }}
+    steps:
+      - id: check
+        env:
+          PLAN_ROLE: ${{ secrets.TF_PLAN_ROLE_ARN_STAGING }}
+        run: |
+          if [ -n "$PLAN_ROLE" ]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::TF_PLAN_ROLE_ARN_STAGING が未設定のため plan をスキップします（terraform-apply-runbook.md の「staging の差分検出」）"
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  plan:
+    needs: ready
+    # フォークからの PR には AWS の権限を渡さない
+    if: needs.ready.outputs.ok == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: AWS 認証（plan ロール）
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6
+        with:
+          role-to-assume: ${{ secrets.TF_PLAN_ROLE_ARN_STAGING }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: 設定を読み込む
+        run: .github/scripts/tf-load-config.sh
+
+      - name: plan
+        working-directory: ${{ env.TF_DIR }}
+        run: |
+          set -euo pipefail
+          terraform init -input=false -backend-config=backend.hcl >/dev/null
+          # state をロックしない(読み取りロールで書けない・手元の apply を塞がない)
+          if ! terraform plan -input=false -lock=false -no-color -out=tf.plan >/dev/null 2>plan.err; then
+            echo "::error::terraform plan に失敗しました（末尾のみ。12桁の数字は伏字）"
+            tail -20 plan.err | sed -E 's/[0-9]{12}/************/g'
+            exit 1
+          fi
+          terraform show -json tf.plan > plan.json
+
+      - name: 要約
+        id: summary
+        run: |
+          set -uo pipefail
+          # 止める対象(終了コード3)は apply しない staging では失敗にしない。要約には出る
+          rc=0; infra/scripts/tf-plan-summary.sh "$TF_DIR/plan.json" > summary.md || rc=$?
+          [ "$rc" = 0 ] || [ "$rc" = 3 ] || exit "$rc"
+          cat summary.md >> "$GITHUB_STEP_SUMMARY"
+          echo "count=$(infra/scripts/tf-plan-summary.sh --count "$TF_DIR/plan.json")" >> "$GITHUB_OUTPUT"
+
+      - name: PR にコメント
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          marker='<!-- terraform-staging-plan -->'
+          { echo "$marker"; cat summary.md; echo; echo "対象コミット: ${{ github.event.pull_request.head.sha }}"; } > body.md
+          id=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" --paginate \
+            --jq ".[] | select(.body | startswith(\"$marker\")) | .id" | tail -1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${id}" -F body=@body.md >/dev/null
+          else
+            gh pr comment "$PR" --body-file body.md >/dev/null
+          fi
+
+      # ドリフト検出: PR 以外(定期・手動)で差分が1件でもあれば失敗にする
+      - name: 差分があれば失敗にする
+        if: github.event_name != 'pull_request' && steps.summary.outputs.count != '0'
+        run: |
+          echo "::error::staging の実態と Terraform の定義に差分が ${{ steps.summary.outputs.count }} 件あります（要約は実行のサマリーを確認）。この workflow は apply しません"
+          exit 1
+
+      - name: 失敗をDiscordへ通知
+        if: failure() && github.event_name != 'pull_request'
+        env:
+          DISCORD_OPS_WEBHOOK_URL: ${{ secrets.DISCORD_OPS_WEBHOOK_URL }}
+          DISCORD_RELEASE_WEBHOOK_URL: ${{ secrets.DISCORD_RELEASE_WEBHOOK_URL }}
+        run: |
+          ./automation/ops/notify-discord.sh "⚠️ **staging の Terraform に差分、または plan の失敗があります**
+          手元で terraform plan を確認してください。この workflow は apply しません。
+          Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
