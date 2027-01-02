@@ -38,7 +38,9 @@ def backlog_keys(title: str, body: str) -> list[str]:
     keys = list(dict.fromkeys(re.findall(KEY, title)))
     if keys:
         return keys
-    m = re.search(rf"(?:backlog-key:|[Bb]acklog\s*[：:]?)\s*({KEY})", body)
+    # pr-to-backlog.yml と同じ順(明示マーカーが先)。食い違うと同期先と本文の課題がずれる。
+    m = (re.search(rf"<!--\s*backlog-key:\s*({KEY})\s*-->", body)
+         or re.search(rf"[Bb]acklog\s*[：:]?\s*({KEY})", body))
     if m:
         return [m.group(1)]
     found = set(re.findall(KEY, body))
@@ -89,13 +91,18 @@ def build(base: str, head: str) -> str:
 
 
 def merge_body(current: str, generated: str) -> str:
-    """マーカーの間だけを差し替える。マーカーが無ければ末尾へ足す。手書きは消さない。"""
-    block = f"{START}\n{generated}\n{END}"
-    current = current.replace("\r\n", "\n")
-    if START in current and END in current:
-        before, rest = current.split(START, 1)
-        return before + block + rest.split(END, 1)[1]
-    return f"{current.rstrip()}\n\n{block}".lstrip()
+    """マーカー行の間だけを差し替える。マーカーが無ければ末尾へ足す。手書きは消さない。"""
+    block = [START, *generated.split("\n"), END]
+    lines = current.replace("\r\n", "\n").split("\n")
+    # 行全体が一致するものだけをマーカーとみなす（説明文中の言及は無視する）
+    starts = [i for i, line in enumerate(lines) if line.strip() == START]
+    ends = [i for i, line in enumerate(lines) if line.strip() == END]
+    if not starts and not ends:
+        return f"{current.rstrip()}\n\n".lstrip() + "\n".join(block)
+    if len(starts) != 1 or len(ends) != 1 or starts[0] > ends[0]:
+        raise RuntimeError("本文のマーカーが対になっていません。直してから実行してください")
+    lines[starts[0]:ends[0] + 1] = block
+    return "\n".join(lines)
 
 
 def update_pr(number: str) -> None:
@@ -115,7 +122,8 @@ def main(argv: list[str]) -> int:
     if len(argv) == 2 and argv[0] == "--pr" and argv[1].isdigit():
         update_pr(argv[1])
     elif len(argv) == 2 and not argv[0].startswith("-"):
-        print(build(argv[0], argv[1]))
+        # マーカー付きで出す。この出力で作ったPRも後から更新できる
+        print(merge_body("", build(argv[0], argv[1])))
     else:
         print("使い方: release_body.py <base> <head> | --pr <番号>", file=sys.stderr)
         return 2

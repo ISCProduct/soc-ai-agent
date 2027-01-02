@@ -75,6 +75,21 @@ assert first == f"手書き\n\n{rb.START}\nA\n{rb.END}"
 assert rb.merge_body(first + "\n\n## 順番の注意", "B") == f"手書き\n\n{rb.START}\nB\n{rb.END}\n\n## 順番の注意"
 assert rb.merge_body("", "A") == f"{rb.START}\nA\n{rb.END}"
 
+# 説明文中のマーカーの言及は無視し、更新を繰り返しても手書きは残る
+noted = f"`{rb.START}` の説明\n手順"
+assert rb.merge_body(rb.merge_body(noted, "A"), "B") == f"{noted}\n\n{rb.START}\nB\n{rb.END}"
+
+# 対になっていないマーカーは書き換えない
+for bad in (rb.START, f"{rb.END}\n{rb.START}", f"{first}\n{first}"):
+    try:
+        rb.merge_body(bad, "B")
+        raise AssertionError(f"受け付けた: {bad}")
+    except RuntimeError:
+        pass
+
+# 明示マーカーは「Backlog:」記述より優先する
+assert rb.backlog_keys("t", "Backlog: SOCAIAGENT-10\n<!-- backlog-key:SOCAIAGENT-20 -->") == ["SOCAIAGENT-20"]
+
 # 昇格PR以外の本文は書き換えない
 rb.run = lambda *a, **k: json.dumps({"baseRefName": "develop", "headRefName": "feature/x", "state": "OPEN"})
 try:
