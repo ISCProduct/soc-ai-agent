@@ -91,3 +91,10 @@ variable "access_logs_retention_days" {
   description = "アクセスログの保持日数"
   default     = 30
 }
+
+variable "origin_token" {
+  type        = string
+  description = "CloudFront が X-Origin-Token に付ける値。指定すると frontend へはこのヘッダーが一致するリクエストだけを通し、既定アクションは 404 になる。空なら既定アクションが frontend への forward"
+  default     = ""
+  sensitive   = true
+}

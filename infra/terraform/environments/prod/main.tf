@@ -678,7 +678,9 @@ module "alb" {
   enable_access_logs = true
   # 学園マルチテナント(<学園slug>.shukatsu-ai.jp)とadmin.shukatsu-ai.jp用のワイルドカードSAN
   additional_san_domains = ["*.${var.domain_name}"]
-  tags                   = local.tags
+  # frontend は CloudFront 経由だけを通す。CloudFront を使わない構成では従来どおり直接 forward する
+  origin_token = var.enable_error_fallback ? random_password.cloudfront_origin_token.result : ""
+  tags         = local.tags
 }
 
 module "backend" {

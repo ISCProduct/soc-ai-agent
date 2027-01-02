@@ -173,6 +173,19 @@ resource "aws_cloudfront_origin_request_policy" "all_viewer" {
   }
 }
 
+# WAF のレート制限が見る接続元 IP。ビューアーが同名ヘッダーを送っても、ここで上書きする。
+resource "aws_cloudfront_function" "viewer_ip" {
+  name    = "${var.project_name}-${var.env}-viewer-ip"
+  runtime = "cloudfront-js-2.0"
+  publish = true
+  code    = <<-JS
+    function handler(event) {
+      event.request.headers['x-viewer-ip'] = { value: event.viewer.ip };
+      return event.request;
+    }
+  JS
+}
+
 resource "aws_cloudfront_distribution" "app" {
   enabled             = true
   is_ipv6_enabled     = true
@@ -225,6 +238,11 @@ resource "aws_cloudfront_distribution" "app" {
     cache_policy_id            = aws_cloudfront_cache_policy.no_cache.id
     origin_request_policy_id   = aws_cloudfront_origin_request_policy.all_viewer.id
     response_headers_policy_id = aws_cloudfront_response_headers_policy.hsts.id
+
+    function_association {
+      event_type   = "viewer-request"
+      function_arn = aws_cloudfront_function.viewer_ip.arn
+    }
   }
 
   # 静的ページ自体はS3から直接取得(GET/HEADのみのため制約なし)

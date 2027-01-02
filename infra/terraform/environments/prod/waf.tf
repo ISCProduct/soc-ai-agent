@@ -1,9 +1,9 @@
 # 本番 ALB の入口に置く AWS WAF（SOCAIAGENT-1090）
-# waf_mode = "count" で導入し、ログを確認してから "block" に切り替える。
+# Count で導入してログを確認し、waf_mode = "block" に切り替えた（SOCAIAGENT-1106）。
 # 戻すときは waf_mode = "count" にするだけでよい。
 #
 # 経路の判別: CloudFront は ALB へ X-Origin-Token（random_password.cloudfront_origin_token）を必ず付ける。
-# これが一致するリクエストだけを「CloudFront 経由」と見なし、送信元は X-Forwarded-For から取る。
+# これが一致するリクエストだけを「CloudFront 経由」と見なし、送信元は CloudFront Function が付ける X-Viewer-IP から取る。
 # 一致しないもの（api. や ALB の直叩き）は接続元 IP で数える。
 
 locals {
@@ -14,6 +14,26 @@ locals {
     "AWSManagedRulesSQLiRuleSet",
   ]
 
+  # block でも Count のままにするルール（正規の利用に当たる、または当たりうる）
+  waf_count_rules = {
+    AWSManagedRulesCommonRuleSet = [
+      "SizeRestrictions_BODY", # 面接動画（最大500MB）などのファイル送信と、CI の更新情報の取り込みが上限を超える
+      "NoUserAgent_HEADER",    # frontend(BFF) から api. への呼び出しは User-Agent を付けない
+      # 以下は本文の中身を見るルール。ES・職務経歴書・チャット・PR 本文などの自由記述に当たりうる
+      "CrossSiteScripting_BODY",
+      "GenericLFI_BODY",
+      "GenericRFI_BODY",
+      "EC2MetaDataSSRF_BODY",
+    ]
+    AWSManagedRulesSQLiRuleSet = ["SQLi_BODY"]
+  }
+
+  # 接続元 IP で数えない通信の目印（ヘッダー名 = 値）
+  waf_trusted_headers = {
+    "x-origin-token"   = random_password.cloudfront_origin_token.result
+    "x-internal-token" = random_password.bff_internal_token.result
+  }
+
   # ログに残さないヘッダ（認証トークン・Cookie）
   waf_redacted_headers = [
     "authorization",
@@ -23,6 +43,7 @@ locals {
     "x-admin-email",
     "x-company-user-token",
     "x-origin-token",
+    "x-internal-token",
   ]
 }
 
@@ -80,9 +101,8 @@ resource "aws_wafv2_web_acl" "prod" {
             }
           }
 
-          # 面接動画（最大500MB）などの大きな本文が ALB を通るため、本文サイズ制限は常に count
           dynamic "rule_action_override" {
-            for_each = rule.value == "AWSManagedRulesCommonRuleSet" ? ["SizeRestrictions_BODY"] : []
+            for_each = lookup(local.waf_count_rules, rule.value, [])
             content {
               name = rule_action_override.value
               action_to_use {
@@ -101,7 +121,7 @@ resource "aws_wafv2_web_acl" "prod" {
     }
   }
 
-  # CloudFront 経由: X-Forwarded-For の先頭の IP（CloudFront が付けた利用者の IP）で数える
+  # CloudFront 経由: CloudFront Function が付ける X-Viewer-IP（接続元 IP）で数える
   rule {
     name     = "rate-per-ip-cloudfront"
     priority = length(local.waf_managed_rule_groups)
@@ -119,12 +139,12 @@ resource "aws_wafv2_web_acl" "prod" {
 
     statement {
       rate_based_statement {
-        limit                 = var.waf_rate_limit
+        limit                 = var.waf_rate_limit_cloudfront
         aggregate_key_type    = "FORWARDED_IP"
         evaluation_window_sec = 300
 
         forwarded_ip_config {
-          header_name       = "X-Forwarded-For"
+          header_name       = "X-Viewer-IP"
           fallback_behavior = "MATCH"
         }
 
@@ -153,7 +173,9 @@ resource "aws_wafv2_web_acl" "prod" {
     }
   }
 
-  # ALB 直（api. と直叩き）: 接続元 IP で数える
+  # ALB 直（api. と直叩き）: 接続元 IP で数える。
+  # BFF(frontend) も api. を通るが、全利用者が BFF の出口 IP 1つに見えるので、内部トークンが一致する通信は除く。
+  # その元になった利用者のアクセスは、上の rate-per-ip-cloudfront で数えている。
   rule {
     name     = "rate-per-ip-direct"
     priority = length(local.waf_managed_rule_groups) + 1
@@ -178,17 +200,24 @@ resource "aws_wafv2_web_acl" "prod" {
         scope_down_statement {
           not_statement {
             statement {
-              byte_match_statement {
-                search_string         = random_password.cloudfront_origin_token.result
-                positional_constraint = "EXACTLY"
-                field_to_match {
-                  single_header {
-                    name = "x-origin-token"
+              or_statement {
+                dynamic "statement" {
+                  for_each = local.waf_trusted_headers
+                  content {
+                    byte_match_statement {
+                      search_string         = statement.value
+                      positional_constraint = "EXACTLY"
+                      field_to_match {
+                        single_header {
+                          name = statement.key
+                        }
+                      }
+                      text_transformation {
+                        priority = 0
+                        type     = "NONE"
+                      }
+                    }
                   }
-                }
-                text_transformation {
-                  priority = 0
-                  type     = "NONE"
                 }
               }
             }
@@ -211,6 +240,9 @@ resource "aws_wafv2_web_acl" "prod" {
   }
 
   tags = local.tags
+
+  # X-Viewer-IP を付け始めてから、レート制限の参照先を切り替える
+  depends_on = [module.cloudfront_app_proxy]
 }
 
 resource "aws_wafv2_web_acl_association" "alb" {
