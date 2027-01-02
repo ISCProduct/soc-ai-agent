@@ -94,9 +94,11 @@ terraform plan -lock-timeout=60s            # 差分が出ないこと
 
 | きっかけ | 動き |
 | --- | --- |
-| 本番の Terraform を触る PR（同じリポジトリから） | plan ロールで plan → 値を含まない要約（操作とリソースのアドレスだけ）を PR にコメント。止める対象があれば失敗 |
-| main への push | Deploy の完了を待つ → `tf-preflight.sh --write` で稼働中の image / desiredCount に合わせる → plan → 要約 → Environment `production-terraform` の承認待ち → 同じ変更一覧か照合して apply → `tf-preflight.sh --post` |
+| 本番の Terraform を触る PR（同じリポジトリから） | plan ロールで plan（`Deploy` 実行中の確認は飛ばす）→ 値を含まない要約（操作とリソースのアドレスだけ）を PR にコメント。止める対象があれば失敗 |
+| main への push | Deploy の完了を待つ → `tf-preflight.sh --write` で稼働中の image / desiredCount に合わせる → plan → 要約 → Environment `production-terraform` の承認待ち（古い承認待ちの run はここで取り消す）→ 同じ変更一覧か照合して apply → `tf-preflight.sh --post` |
 
+- 承認するのは最新の run だけ。新しい main の run は、古い承認待ちの run を取り消す（実行中・完了の run は取り消さない）。古い run を再実行しても apply は飛ばされるので、やり直すときは手動実行（workflow_dispatch）する。状態の確認と取り消しの間の数秒に古い run を承認すると、始まった apply が取り消される可能性がある。
+- 別の run の apply 中に出た plan は、apply 時の照合で「変更一覧が違う」になることがある。そのときは手動実行でやり直す。
 - 止める対象（自動の apply をしない）: RDS・ECS サービス／クラスタ・ALB／ターゲットグループ・CloudFront・Secrets Manager のシークレット／version・S3 バケット・EFS（chroma）の作り直し／削除（`infra/scripts/tf-plan-summary.sh` の `DANGER_TYPES`）。手元でこの手順書どおりに行う。
 - 公開リポジトリなので、plan / apply の出力はログにもコメントにも出さない。失敗時のエラーだけ末尾20行を、12桁の数字を伏字にして出す。
 - 照合は「操作とアドレスの一覧」の sha256。値だけが変わった場合（image の更新など）は照合で止まらない。

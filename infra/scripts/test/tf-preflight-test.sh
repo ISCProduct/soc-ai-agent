@@ -51,6 +51,7 @@ run "差分なし→0" 0 FAKE_IMG="$REAL" FAKE_DESIRED=1 "$SCRIPT" prod --tfvars
 run "desired 差分→非0" 1 FAKE_IMG="$REAL" FAKE_DESIRED=0 "$SCRIPT" prod --tfvars "$T/tfvars"
 run "image 差分→非0" 1 FAKE_IMG="${REAL%abc}def" FAKE_DESIRED=1 "$SCRIPT" prod --tfvars "$T/tfvars"
 run "Deploy 実行中→非0" 1 FAKE_IMG="$REAL" FAKE_DESIRED=1 FAKE_RUNNING=1 "$SCRIPT" prod --tfvars "$T/tfvars"
+run "--skip-deploy-check は Deploy 実行中でも→0" 0 FAKE_IMG="$REAL" FAKE_DESIRED=1 FAKE_RUNNING=1 "$SCRIPT" prod --tfvars "$T/tfvars" --skip-deploy-check
 run "ECR に無い→非0" 1 FAKE_IMG="$REAL" FAKE_DESIRED=1 FAKE_ECR_MISSING=1 "$SCRIPT" prod --tfvars "$T/tfvars"
 run "--post は tfvars 不問で成功" 0 FAKE_IMG="$REAL" FAKE_DESIRED=1 "$SCRIPT" prod --post --tfvars "$T/none"
 PH="ACCOUNT_ID.dkr.ecr.ap-northeast-1.amazonaws.com/soc-backend:latest"
