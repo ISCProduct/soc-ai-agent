@@ -48,7 +48,7 @@ type RelationTab = 'capital' | 'business'
 
 const RELATION_TABS_ID = 'company-relation'
 /**
- * 資本関連図とビジネス関連図は、1つの tabpanel を2つのタブで共有する
+ * 資本関係と取引・協力関係は、1つの tabpanel を2つのタブで共有する
  * （共通の TabPanel は使わない）。タブごとに中身を分けると、切り替えのたびに
  * CompanyDiagram が作り直されて、データの取得と「読み込み中」の表示が
  * やり直しになるため。
@@ -537,7 +537,7 @@ export default function PageContent() {
                 value="capital"
                 icon={<AccountTreeIcon />}
                 iconPosition="start"
-                label="資本関連図"
+                label="資本関係"
                 id={relationTabId('capital')}
                 aria-controls={RELATION_TABPANEL_ID}
               />
@@ -545,34 +545,14 @@ export default function PageContent() {
                 value="business"
                 icon={<HubIcon />}
                 iconPosition="start"
-                label="ビジネス関連図"
+                label="取引・協力関係"
                 id={relationTabId('business')}
                 aria-controls={RELATION_TABPANEL_ID}
               />
             </Tabs>
 
             <div role="tabpanel" id={RELATION_TABPANEL_ID} aria-labelledby={relationTabId(activeTab)}>
-              {activeTab === 'capital' ? (
-                <Box>
-                  <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
-                    • 黄色でハイライトされた企業が現在表示中の企業です
-                  </Typography>
-                  <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-                    • 実線：子会社、破線：関連会社
-                  </Typography>
-                  <CompanyDiagram companyId={company.id} diagramType="capital" />
-                </Box>
-              ) : (
-                <Box>
-                  <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
-                    • 黄色でハイライトされた企業が現在表示中の企業です
-                  </Typography>
-                  <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-                    • 青い矢印：ビジネス取引関係、灰色の点線：資本関係（親会社）
-                  </Typography>
-                  <CompanyDiagram companyId={company.id} diagramType="business" />
-                </Box>
-              )}
+              <CompanyDiagram companyId={company.id} diagramType={activeTab} />
             </div>
           </CardContent>
         </Card>
