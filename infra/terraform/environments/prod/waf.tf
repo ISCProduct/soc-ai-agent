@@ -28,6 +28,12 @@ locals {
     AWSManagedRulesSQLiRuleSet = ["SQLi_BODY"]
   }
 
+  # 接続元 IP で数えない通信の目印（ヘッダー名 = 値）
+  waf_trusted_headers = {
+    "x-origin-token"   = random_password.cloudfront_origin_token.result
+    "x-internal-token" = random_password.bff_internal_token.result
+  }
+
   # ログに残さないヘッダ（認証トークン・Cookie）
   waf_redacted_headers = [
     "authorization",
@@ -37,6 +43,7 @@ locals {
     "x-admin-email",
     "x-company-user-token",
     "x-origin-token",
+    "x-internal-token",
   ]
 }
 
@@ -132,7 +139,7 @@ resource "aws_wafv2_web_acl" "prod" {
 
     statement {
       rate_based_statement {
-        limit                 = var.waf_rate_limit
+        limit                 = var.waf_rate_limit_cloudfront
         aggregate_key_type    = "FORWARDED_IP"
         evaluation_window_sec = 300
 
@@ -166,7 +173,9 @@ resource "aws_wafv2_web_acl" "prod" {
     }
   }
 
-  # ALB 直（api. と直叩き）: 接続元 IP で数える
+  # ALB 直（api. と直叩き）: 接続元 IP で数える。
+  # BFF(frontend) も api. を通るが、全利用者が BFF の出口 IP 1つに見えるので、内部トークンが一致する通信は除く。
+  # その元になった利用者のアクセスは、上の rate-per-ip-cloudfront で数えている。
   rule {
     name     = "rate-per-ip-direct"
     priority = length(local.waf_managed_rule_groups) + 1
@@ -191,17 +200,24 @@ resource "aws_wafv2_web_acl" "prod" {
         scope_down_statement {
           not_statement {
             statement {
-              byte_match_statement {
-                search_string         = random_password.cloudfront_origin_token.result
-                positional_constraint = "EXACTLY"
-                field_to_match {
-                  single_header {
-                    name = "x-origin-token"
+              or_statement {
+                dynamic "statement" {
+                  for_each = local.waf_trusted_headers
+                  content {
+                    byte_match_statement {
+                      search_string         = statement.value
+                      positional_constraint = "EXACTLY"
+                      field_to_match {
+                        single_header {
+                          name = statement.key
+                        }
+                      }
+                      text_transformation {
+                        priority = 0
+                        type     = "NONE"
+                      }
+                    }
                   }
-                }
-                text_transformation {
-                  priority = 0
-                  type     = "NONE"
                 }
               }
             }

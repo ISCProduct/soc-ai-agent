@@ -150,9 +150,10 @@ terraform plan -lock-timeout=60s            # 差分が出ないこと
 
 ### SOCAIAGENT-1090 AWS WAF（本番 ALB）
 
-- 変数は `waf_mode`（`count` / `block`、既定 `block`）と `waf_rate_limit`（IP 単位・5 分あたり、既定 2000）。一部のルールは block でも Count のまま（`waf.tf` の `waf_count_rules`）。
-- レート制限は経路で 2 本に分かれる。`rate-per-ip-cloudfront` は CloudFront 経由（`X-Origin-Token` が一致）を CloudFront Function が付ける `X-Viewer-IP` で、`rate-per-ip-direct` は ALB 直（`api.` と直叩き）を接続元 IP で数える。IP 評価（`AWSManagedRulesAmazonIpReputationList`）は ALB 直だけを見る。Count のログはこの 2 本を分けて確認する。
+- 変数は `waf_mode`（`count` / `block`、既定 `block`）と IP 単位・5 分あたりの上限 `waf_rate_limit`（ALB 直、既定 2000）と `waf_rate_limit_cloudfront`（CloudFront 経由、既定 20000。教室は全員が同じ IP になるため高くしている）。一部のルールは block でも Count のまま（`waf.tf` の `waf_count_rules`）。
+- レート制限は経路で 2 本に分かれる。`rate-per-ip-cloudfront` は CloudFront 経由（`X-Origin-Token` が一致）を CloudFront Function が付ける `X-Viewer-IP` で、`rate-per-ip-direct` は ALB 直（`api.` と直叩き）を接続元 IP で数える。frontend(BFF) から `api.` への通信は、内部トークン（`X-Internal-Token`）が一致すれば数えない。IP 評価（`AWSManagedRulesAmazonIpReputationList`）は ALB 直だけを見る。Count のログはこの 2 本を分けて確認する。
 - ALB の HTTPS リスナーは既定で 404 を返す。frontend へは、Host が本番ドメインで CloudFront の `X-Origin-Token` が一致するリクエストだけを通す（`modules/alb`）。
+- apply の順序: 内部トークンを全 API 呼び出しに付ける frontend（`frontend/lib/bff-fetch.ts`）が本番に出てから apply する。先に apply すると、BFF の通信が `rate-per-ip-direct` に数えられ、利用が集中したときに全員が遮断される。
 - apply 直後: サイト・学校サブドメインの画面表示、ログイン、`api.` の `/ready`、管理画面（BFF 経由）、CI の更新情報の取り込みを確認する。リスナーの変更とルールの作成の間の数秒は、frontend が 404 になることがある。
 - WAF のログ（`aws-waf-logs-soc-ai-agent-prod`）の BLOCK に正規の利用が無いことを、apply 直後と利用者が集中する日に確認する（特に `rate-per-ip-direct`。同じ出口 IP の利用者は合算される）。
 - ロールバック（急ぐとき）: WAF は `waf_mode = "count"`。ALB は `environments/prod/main.tf` の `origin_token` を `""` にする（既定アクションが frontend への forward に戻り、ルールは削除される）。どちらも PR で main へ戻して apply する。

@@ -508,6 +508,15 @@ variable "waf_mode" {
 
 variable "waf_rate_limit" {
   type        = number
-  description = "WAF の IP 単位レート上限（5分あたりのリクエスト数）"
+  description = "WAF の IP 単位レート上限（5分あたりのリクエスト数）。ALB 直（api. と直叩き）に使う"
   default     = 2000
+}
+
+# 学校の教室は全員が同じ出口 IP になり、静的ファイルも CloudFront でキャッシュせず ALB へ届く。
+# 公開画面の初回表示は1人 28〜59 件（2027-01-02 実測）なので、2000 では40人の一斉ログインで超える。
+# 100人 ×（初回 約60 + 続く操作 約100）= 16000 に余裕を見た値。
+variable "waf_rate_limit_cloudfront" {
+  type        = number
+  description = "WAF の IP 単位レート上限（5分あたりのリクエスト数）。CloudFront 経由に使う"
+  default     = 20000
 }
