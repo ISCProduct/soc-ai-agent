@@ -232,7 +232,7 @@ pip install -r requirements.txt -c constraints.txt
 
 # サービス起動（http://localhost:9000）。requirements.txt は Chroma サーバーが必要
 docker compose up -d chroma
-CHROMA_HOST=localhost python3 main.py
+CHROMA_HOST=localhost python3 -m uvicorn main:app --port 9000
 ```
 
 > **重要**: 必ず `-c constraints.txt` を付けてください。`pip install -r constraints.txt`（constraints を requirements として渡す形）だと、`requirements.txt` にしか宣言が無いパッケージ（uvicorn 等）が推移的依存として最新版で入り、宣言と実インストールが乖離します（#1159）。乖離は `rag/tests/test_dependency_constraints.py` が検知して落ちます。

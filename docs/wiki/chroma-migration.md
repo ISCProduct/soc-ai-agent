@@ -65,14 +65,7 @@ curl -sG 'http://localhost:9000/vector/status' --data-urlencode 'company=legacyi
 Http 側が壊れた・移行失敗時:
 
 本番のイメージは `chromadb-client` だけを持つので、`CHROMA_HOST` を空にする Persistent フォールバックは使えない（SOCAIAGENT-1105）。
-
-1. `rag-review` を止める
-2. 退避した `chroma_db` を読む必要があるときは、`requirements-dev.txt` の venv で `CHROMA_HOST` を空にし、`RAG_CHROMA_DATA_DIR` に退避先を指定して起動する
-
-```sh
-cd rag
-CHROMA_HOST= RAG_CHROMA_DATA_DIR=./backup/chroma_db_YYYYMMDD .venv/bin/python main.py
-```
+戻すときは Http 側のまま、退避した `chroma_db` を移行元にして「3. ドライラン → 本番移行」をやり直す（退避データは消さない）。
 
 ## 関連
 

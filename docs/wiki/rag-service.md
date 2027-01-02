@@ -573,7 +573,7 @@ docker compose logs -f rag-review
 cd rag
 pip install -r requirements.txt -c constraints.txt
 docker compose up -d chroma   # 本番と同じ chromadb-client はサーバーが必要
-CHROMA_HOST=localhost LOG_LEVEL=DEBUG python3 main.py
+CHROMA_HOST=localhost LOG_LEVEL=DEBUG python3 -m uvicorn main:app --port 9000
 ```
 
 サーバーなし（埋め込みの `PersistentClient`）で動かすときは、別の venv に `requirements-dev.txt` を入れ、`CHROMA_HOST` を空にして `RAG_CHROMA_DATA_DIR` に書き込める場所を指定する。
