@@ -610,6 +610,7 @@ cpr "123"
 | ワークフロー | `./automation/test/*.sh` | Workflow Scripts |
 
 - **ブランチフロー**: `feature/* → develop → release → main`（各段でPRレビュー必須）
+- **昇格PRの本文**: `git fetch origin && python3 .github/scripts/release_body.py origin/release origin/develop` で生成（release → main は `origin/main origin/release`）。開いている昇格PRは `gh workflow run release-body.yml -f pr_number=<番号>` で更新
 - **デプロイ**: develop push → staging へ自動デプロイ、main push → 本番へ自動デプロイ。`release` は中間ゲート（自動デプロイなし）
 - **反映後スモーク**: staging デプロイ後に Playwright スモークが走ります（`frontend/e2e/smoke/`）
 
