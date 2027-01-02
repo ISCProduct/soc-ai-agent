@@ -81,3 +81,26 @@ func TestJobSiteCrawl_URLを書き換えたら出所を求人サイトにする(
 		assert.Equal(t, companyfetch.FieldSrcJobSite, repo.saved.FieldSources[companyfetch.FieldWebsiteURL])
 	})
 }
+
+func TestJobSiteCrawl_所在地を書き換えない(t *testing.T) {
+	page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `<html><body>株式会社架空本社 本社所在地 北海道札幌市</body></html>`)
+	}))
+	t.Cleanup(page.Close)
+	allowTestServer(t, page)
+	client, _, _ := irLLM(t, `{"name":"株式会社架空本社","location":"北海道札幌市"}`)
+
+	existing := &models.Company{ID: 1, Name: "株式会社架空本社", Location: "東京都中央区", FieldSources: map[string]string{companyfetch.FieldLocation: companyfetch.FieldSrcHoujin}}
+	repo := &jobSiteCompanyRepo{company: existing}
+	s := NewCrawlService(nil, repo, nil, client)
+	require.NoError(t, s.executeJobSiteCompanyCrawl(&models.CrawlSource{SourceURL: page.URL + "/company/1", SourceType: "job_site"}))
+	require.NotNil(t, repo.saved)
+	assert.Equal(t, "東京都中央区", repo.saved.Location)
+	assert.Equal(t, companyfetch.FieldSrcHoujin, repo.saved.FieldSources[companyfetch.FieldLocation])
+
+	created := &jobSiteCompanyRepo{}
+	s = NewCrawlService(nil, created, nil, client)
+	require.NoError(t, s.executeJobSiteCompanyCrawl(&models.CrawlSource{SourceURL: page.URL + "/company/1", SourceType: "job_site"}))
+	require.NotNil(t, created.saved)
+	assert.Empty(t, created.saved.Location)
+}
