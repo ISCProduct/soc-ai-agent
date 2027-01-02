@@ -213,6 +213,10 @@ jobs:
       - name: デプロイ済み issue 解決の自己チェック
         run: python3 .github/scripts/resolve_deployed_issues.py
 
+      # 昇格PRの本文生成。混ざる・欠ける・手書きを消すとリリース内容を誤って伝える。
+      - name: 昇格PR本文の生成の検査
+        run: python3 automation/test/release-body-test.py
+
       # Dependabot のPRで必ず失敗するワークフローが無いこと。
       # Dependabot 起因の実行には通常の secrets が渡らない（GitHubの仕様）。
       # 本番は通常日はRDSが停止している。ガードが外れると main へのマージが
