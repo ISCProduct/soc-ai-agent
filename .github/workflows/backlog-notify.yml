@@ -14,7 +14,8 @@ name: Backlog 通知 (commit / PR)
 
 on:
   push:
-    branches: ['**']
+    # マージキューの一時ブランチは同じコミットを二重に通知するので除く
+    branches: ['**', '!gh-readonly-queue/**']
   pull_request:
     types: [opened, synchronize, reopened, closed]
 

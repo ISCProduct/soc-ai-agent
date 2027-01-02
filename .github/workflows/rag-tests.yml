@@ -4,6 +4,9 @@ on:
   # このワークフロー自体を変えたときも走らせる（キャッシュなどの設定変更を検証できるように）
   # 例外リストと判定スクリプトを変えたときも、脆弱性スキャンを走らせる（SOCAIAGENT-578）
   push:
+    # マージキューの一時ブランチは merge_group で検査するので、push では走らせない。
+    branches-ignore:
+      - 'gh-readonly-queue/**'
     paths:
       - 'rag/**'
       - '.github/workflows/rag-tests.yml'
@@ -13,6 +16,9 @@ on:
   # 絞ると rag を触らない PR で結果が返らず待機のままマージできなくなる。
   # 必須でなかった間は赤のままマージされ develop が壊れた。
   pull_request:
+  # マージキューの検査。無いと必須チェックが報告されず、キューが進まない（SOCAIAGENT-1103）。
+  merge_group:
+    types: [checks_requested]
   # 依存を変えなくても新しい脆弱性は公開されるので、週1回は検査する。例外の期限切れもここで気づく
   # （SOCAIAGENT-578）。月曜 9:00 JST。
   schedule:
@@ -86,6 +92,8 @@ jobs:
   # 見ているが、pip の依存は見ていなかった（#295 の Pillow のような再発を検知できない）。
   audit:
     name: Dependency audit (pip-audit)
+    # 必須チェックではないので、マージキューでは走らせない。
+    if: github.event_name != 'merge_group'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

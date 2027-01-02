@@ -4,6 +4,9 @@ name: RAG Lint
 # どちらが落ちたかを分けて見られるようにする。
 on:
   push:
+    # マージキューの一時ブランチは merge_group で検査するので、push では走らせない。
+    branches-ignore:
+      - 'gh-readonly-queue/**'
     paths:
       - 'rag/**'
       - '.github/workflows/rag-lint.yml'
@@ -11,6 +14,9 @@ on:
   # 結果が返らず「待機中」のままマージできなくなる。必須でなかった間は、赤いままマージされて
   # develop が壊れた（#2426 と #2429 の組み合わせ。#2462 で修正）。
   pull_request:
+  # マージキューの検査。無いと必須チェックが報告されず、キューが進まない（SOCAIAGENT-1103）。
+  merge_group:
+    types: [checks_requested]
 
 permissions:
   contents: read

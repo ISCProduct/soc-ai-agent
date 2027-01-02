@@ -76,7 +76,8 @@ on:
     types: [opened, reopened, ready_for_review, synchronize, edited, closed]
   # ブランチ作成の検知用。実際に動くのは新しいブランチの最初の push（下の job の if）だけ
   push:
-    branches-ignore: [main, develop, release]
+    # gh-readonly-queue/** はマージキューが作る一時ブランチ
+    branches-ignore: [main, develop, release, 'gh-readonly-queue/**']
   workflow_dispatch:
     inputs:
       pr_number:

@@ -11,6 +11,9 @@ on:
       - develop
       - release
       - main
+  # マージキューの検査。無いと必須チェックが報告されず、キューが進まない（SOCAIAGENT-1103）。
+  merge_group:
+    types: [checks_requested]
 
 # 本ワークフローはチェックアウトとテスト実行のみで、リポジトリへの書き込みを行わない。
 # 既定の GITHUB_TOKEN 権限を継承せず、最小権限を明示する。
@@ -189,10 +192,20 @@ jobs:
       # BASE_REF を渡すと develop 側との衝突も見る。これが無いと、自分の
       # ブランチ内では一意でも develop と衝突していることにマージまで
       # 気づけない（#1585 と #1621 が両方 develop の 000042 と衝突していた）。
+      # develop のマージキューでは、先に並んでいる PR を含む base と比べる。origin/develop と比べると、
+      # 先行 PR より小さい版番号が通り、そのマイグレーションは適用されないまま残る。
+      - name: マージキューの base を取得
+        if: github.event_name == 'merge_group'
+        run: git fetch --depth=1 origin "${{ github.event.merge_group.base_sha }}"
+
       - name: マイグレーション版番号の重複検査
         env:
-          BASE_REF: origin/develop
+          BASE_REF: ${{ github.event.merge_group.base_ref == 'refs/heads/develop' && github.event.merge_group.base_sha || 'origin/develop' }}
         run: ./automation/test/migration-version-unique-test.sh
+
+      # 必須チェックの merge_group と、キューの一時ブランチの push 除外。
+      - name: マージキュー対応の検査
+        run: ./automation/test/merge-queue-trigger-test.sh
 
       # 本番の起動/停止判定。間違えると展示会当日に本番が落ちたまま、
       # または止めたはずの本番が課金され続ける。
@@ -399,6 +412,8 @@ jobs:
   # backend を使わない init なので認証情報は要らない（plan / apply はここでは行わない）。
   terraform-check:
     name: Terraform Validate
+    # 必須チェックではないので、マージキューでは走らせない。
+    if: github.event_name != 'merge_group'
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -450,6 +465,8 @@ jobs:
   # 既存の HIGH / CRITICAL は .trivyignore に載せ、新しいチェックIDだけ落とす。
   terraform-misconfig:
     name: Terraform Misconfig
+    # 必須チェックではないので、マージキューでは走らせない。
+    if: github.event_name != 'merge_group'
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -527,6 +544,8 @@ jobs:
 
   e2e-frontend:
     name: Frontend E2E Tests (Playwright)
+    # 必須チェックではないので、マージキューでは走らせない。
+    if: github.event_name != 'merge_group'
     runs-on: ubuntu-latest
     # Playwrightのブラウザインストール(apt-get/ネットワーク)が稀にハングし、
     # デフォルトの6時間上限まで実行され続けてランナー枠を圧迫することがあったため設定
